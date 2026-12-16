@@ -111,6 +111,9 @@ function createSyntecAtcProfile(id) {
   };
 }
 
+// src/lib/artcamTdb.ts
+var ARTCAM_TDB_TOOL_LIBRARY_ID = "artcam-2018-tdb-v1";
+
 // src/lib/polyboard.ts
 var DEFAULT_METHOD_ID = "method-standard-flush";
 var WORKSHOP_METHOD_ID = "method-workshop-white";
@@ -754,8 +757,17 @@ function fittingHardwareBom(cabs, S) {
   for (const cab of cabs) {
     const qty = Math.max(1, cab.qty || 1);
     const method = resolveCabinetMethod(cab, S);
-    const deductFront = method.structure.carcassDepthMode !== "deduct-back-only";
-    const D = Math.max(100, cab.depth - (deductFront && cab.hasFronts !== false ? S.mdfThk : 0));
+    const frontThkVal = (() => {
+      for (const r3 of cab.rows) for (const col of r3.columns) if (col.door) {
+        if (col.door.material === "glass") return S.glassThk;
+        return col.door.material === "mdf" ? col.door.mdfThk || S.mdfThk : S.bodyThk;
+      }
+      return S.mdfThk;
+    })();
+    const backThkVal = cab.hasBack !== false && cab.backMaterial === "plywood" ? S.bodyThk : S.backThk;
+    const joint = solveCarcassJoints(cab, S, method, cab.height, frontThkVal, backThkVal);
+    const D = joint.depthMm;
+    const boxCount = Array.isArray(cab.stack) && cab.stack.length >= 2 && cab.stack.every((h) => h > 0) ? cab.stack.length : 1;
     const addRule = (rule, joints) => {
       if (rule.type === "none" || joints <= 0) return;
       const n = fittingPositions(D, rule).length * joints * qty;
@@ -766,8 +778,8 @@ function fittingHardwareBom(cabs, S) {
       else if (rule.type === "confirmat") confirmatCount += n;
       else if (rule.type === "cabineo") cabineoCount += n;
     };
-    addRule(method.fittings.topSide, 2);
-    addRule(method.fittings.bottomSide, 2);
+    addRule(method.fittings.topSide, 2 * boxCount);
+    addRule(method.fittings.bottomSide, 2 * boxCount);
     const rowDividers = Math.max(0, cab.rows.length - 1);
     addRule(method.fittings.fixedShelfJoin, rowDividers * 2);
     let colDividers = 0;
@@ -1439,6 +1451,38 @@ function migrateDrawerProfile(p, fallbackId) {
     archived: p?.archived === true
   };
 }
+function validateDrawerProfile(profile) {
+  const issues = [];
+  for (const lengthCm of profile.lengthsCm) {
+    const key = String(lengthCm);
+    const maxMm = lengthCm * 10;
+    const pattern = profile.parametersByLength?.[key]?.holePatternX ?? profile.holePatterns[key];
+    if (!Array.isArray(pattern) || pattern.length === 0) {
+      issues.push({ level: "warning", lengthCm, message: `${maxMm}mm slide has no profile hole pattern and will use the project drilling table.` });
+      continue;
+    }
+    const invalid = pattern.filter((position) => !Number.isFinite(position) || position <= 0 || position >= maxMm);
+    if (invalid.length) {
+      issues.push({ level: "error", lengthCm, message: `${maxMm}mm profile hole positions must be positive and below ${maxMm}mm (${invalid.join(", ")}mm are invalid).` });
+    }
+    if (new Set(pattern).size !== pattern.length) {
+      issues.push({ level: "error", lengthCm, message: `${maxMm}mm profile hole pattern contains duplicate positions.` });
+    }
+    if (pattern.some((position, index) => index > 0 && position <= pattern[index - 1])) {
+      issues.push({ level: "warning", lengthCm, message: `${maxMm}mm profile hole positions are not in increasing order.` });
+    }
+    const depthOffset = profile.parametersByLength?.[key]?.drawerBoxDepthFix ?? profile.boxDepthFixByLength?.[key] ?? profile.boxDepthFix;
+    if (depthOffset !== void 0 && depthOffset >= maxMm) {
+      issues.push({ level: "warning", lengthCm, message: `${maxMm}mm box depth offset leaves no usable drawer depth.` });
+    }
+  }
+  for (const key of Object.keys(profile.holePatterns)) {
+    if (!profile.lengthsCm.includes(Number(key))) {
+      issues.push({ level: "warning", message: `Hole pattern for ${Number(key) * 10}mm is stored but that slide length is not enabled in this profile.` });
+    }
+  }
+  return issues;
+}
 function normalizeDrawerProfiles(list) {
   const seen = /* @__PURE__ */ new Set();
   const out = [];
@@ -1464,6 +1508,21 @@ function normalizeDrawerProfiles(list) {
 function resolveDrawerProfile(id, S) {
   const list = normalizeDrawerProfiles(S?.drawerProfiles);
   return list.find((p) => p.id === id) ?? list.find((p) => p.id === S?.defaultDrawerProfileId) ?? list.find((p) => p.id === UNIVERSAL_PROFILE_ID) ?? list.find((p) => p.id === DOMICILE_PROFILE_ID) ?? list[0];
+}
+function profileSignature(p) {
+  if (!p) return "";
+  const lens = [...p.lengthsCm].sort((a, b) => a - b);
+  const pats = lens.map((l) => {
+    const key = String(l);
+    const pattern = `${l}:${(p.holePatterns[key] ?? []).join(",")}`;
+    const back = p.boxBackDeductByLength?.[key];
+    const depth = p.boxDepthFixByLength?.[key];
+    const legacyDimensions = back === void 0 && depth === void 0 ? "" : `:b${back ?? "-"}:d${depth ?? "-"}`;
+    const configured = p.parametersByLength?.[key];
+    const parameterDimensions = configured && Object.keys(configured).length ? `:p${JSON.stringify(configured)}` : "";
+    return `${pattern}${legacyDimensions}${parameterDimensions}`;
+  });
+  return `b${p.boxBackDeduct ?? "-"}|d${p.boxDepthFix ?? "-"}|${pats.join("|")}`;
 }
 function slideDepthForCabinet(carcassDepthMm, isKitchen = false) {
   if (isKitchen) {
@@ -1660,6 +1719,84 @@ function makeCabinet(type, w, h, d, name, settings = DEFAULT_SETTINGS) {
     ...DEFAULT_CUTS
   };
 }
+var stripDraw = (d) => ({
+  frontHeight: d.frontHeight,
+  hidden: d.hidden,
+  slideDepthCm: d.slideDepthCm,
+  ...d.profileId ? { profileId: d.profileId } : {},
+  ...d.isLastDrawer !== void 0 ? { isLastDrawer: d.isLastDrawer } : {},
+  frontMdf: !!d.frontMdf,
+  // manual Y override + per-drawer slide-hole X override survive duplication /
+  // library saves (undefined / empty collapse away in JSON)
+  ...d.yOffset != null ? { yOffset: d.yOffset } : {},
+  ...d.holePatternX?.length ? { holePatternX: [...d.holePatternX] } : {}
+});
+var stripCol = (col) => ({
+  width: col.width,
+  shelves: col.shelves,
+  fixed: !!col.fixed,
+  door: col.door ? {
+    ...col.door,
+    hingeCount: col.door.hingeCount ?? null,
+    finish: col.door.finish ?? null
+  } : null,
+  drawers: col.drawers.map(stripDraw),
+  splitter: !!col.splitter,
+  splitterShelves: col.splitterShelves,
+  drawerAlign: col.drawerAlign ?? "bottom",
+  drawerOffsetY: col.drawerOffsetY,
+  shelfMode: col.shelfMode ?? "auto",
+  shelfPositions: col.shelfPositions ?? null,
+  rail: col.rail ?? "off",
+  railHeight: col.railHeight ?? null,
+  railShelf: !!col.railShelf,
+  railShelfCount: col.railShelfCount ?? null,
+  mdfBack: !!col.mdfBack,
+  mdfBackThk: col.mdfBackThk ?? null,
+  // nested geometry must be captured too, or structurally different cabinets
+  // would wrongly be considered "the same config" and folded together
+  rows: (col.rows ?? []).map(stripRow),
+  sub: (col.sub ?? []).map(stripCol)
+});
+var stripRow = (r3) => ({ h: r3.h, columns: r3.columns.map(stripCol) });
+var stripIds = (c) => ({
+  type: c.type,
+  width: c.width,
+  height: c.height,
+  depth: c.depth,
+  isKitchen: c.isKitchen,
+  hasToeKick: c.hasToeKick,
+  hasFronts: c.hasFronts,
+  hasBack: c.hasBack,
+  backMaterial: c.backMaterial ?? "veneer",
+  matId: c.matId ?? null,
+  lCutW: c.lCutW,
+  lCutH: c.lCutH,
+  cCutW: c.cCutW,
+  cCutTopH: c.cCutTopH,
+  cCutMidH: c.cCutMidH,
+  cCutOffsetFromBottom: c.cCutOffsetFromBottom,
+  stack: c.stack ?? null,
+  fullDoor: c.fullDoor ?? null,
+  fullDoorHinges: c.fullDoorHinges ?? null,
+  slot: c.slot ?? "none",
+  slotFromFront: c.slotFromFront ?? null,
+  methodId: c.methodId ?? null,
+  structureOverride: c.structureOverride ?? null,
+  panelOverrides: c.panelOverrides ?? null,
+  cutouts: (c.cutouts ?? []).map(({ id: _id, ...cutout }) => cutout),
+  covers: (c.covers ?? []).map((cv) => ({
+    side: cv.side,
+    w: cv.w,
+    h: cv.h,
+    thk: cv.thk,
+    mat: cv.mat,
+    finish: cv.finish ?? null,
+    matId: cv.matId ?? null
+  })),
+  rows: c.rows.map(stripRow)
+});
+var sameConfig = (a, b) => JSON.stringify(stripIds(a)) === JSON.stringify(stripIds(b));
 function nextCopyName(name, taken = []) {
   const m = name.match(/^(.*?)(\d+)(\D*)$/);
   const build = (n2) => {
@@ -1673,6 +1810,188 @@ function nextCopyName(name, taken = []) {
   while (used.has(out)) out = build(++n);
   return out;
 }
+var SETTINGS_META = [
+  { key: "bodyThk", label: "Body / box plywood thickness", unit: "mm", group: "Materials" },
+  { key: "mdfThk", label: "MDF door & drawer front thickness", unit: "mm", group: "Materials" },
+  { key: "backThk", label: "Back panel thickness", unit: "mm", group: "Materials" },
+  { key: "glassThk", label: "Glass / aluminum front thickness", unit: "mm", group: "Materials" },
+  { key: "drawerThk", label: "Drawer box side thickness", unit: "mm", group: "Materials" },
+  { key: "hiddenFrontDeduct", label: "Hidden drawer front deduction (57 new / 90 legacy)", unit: "mm", group: "Construction" },
+  { key: "hiddenFrontInset", label: "Hidden drawer front inlay depth", unit: "mm", group: "Construction" },
+  { key: "bitDiameter", label: "Router bit diameter", unit: "mm", group: "Drilling" },
+  { key: "holeDiameter", label: "Shelf pin hole diameter", unit: "mm", group: "Drilling" },
+  { key: "slideHoleDiameter", label: "Drawer slide hole diameter", unit: "mm", group: "Drilling" },
+  { key: "grooveWidth", label: "Drawer groove width", unit: "mm", group: "Drilling" },
+  { key: "grooveFromBottom", label: "Groove distance from bottom", unit: "mm", group: "Drilling" },
+  { key: "grooveShorter", label: "Groove shorter than slider by", unit: "mm", group: "Drilling" },
+  { key: "slotWidth", label: "Linear slot width (side panels)", unit: "mm", group: "Drilling" },
+  { key: "slotFromFront", label: "Linear slot center from front edge", unit: "mm", group: "Drilling" },
+  { key: "drawerHoleYStart", label: "First drawer slide-hole Y (from bottom)", unit: "mm", group: "Drilling" },
+  { key: "drawerHoleYStep", label: "Drawer slide-hole Y step", unit: "mm", group: "Drilling" },
+  { key: "kitchenHoleYStart", label: "Kitchen drawer \u2014 first slide-hole Y (from bottom)", unit: "mm", group: "Kitchen drawer" },
+  { key: "kitchenHoleLastOffset", label: "Kitchen drawer \u2014 last slide-hole offset", unit: "mm", group: "Kitchen drawer" },
+  { key: "drawerBoxFrontDeduct", label: "Drawer box width \u2212 front (divider)", unit: "mm", group: "Drilling" },
+  { key: "drawerBoxBackDeduct", label: "Drawer box width \u2212 back", unit: "mm", group: "Drilling" },
+  { key: "drawerBoxHiddenExtra", label: "Drawer box width \u2212 extra (hidden)", unit: "mm", group: "Drilling" },
+  { key: "drawerBoxDepthFix", label: "Drawer box depth = slide \u2212 offset", unit: "mm", group: "Drilling" },
+  { key: "drawerBottomThk", label: "Drawer bottom sheet thickness", unit: "mm", group: "Drawer construction" },
+  { key: "drawerSideHeightDeduct", label: "Drawer side height deduction from front", unit: "mm", group: "Drawer construction" },
+  { key: "drawerFrontBackHeightDeduct", label: "Drawer front/back height deduction from side", unit: "mm", group: "Drawer construction" },
+  { key: "drawerSideMinHeight", label: "Minimum drawer side height", unit: "mm", group: "Drawer construction" },
+  { key: "drawerFrontBackMinHeight", label: "Minimum drawer front/back height", unit: "mm", group: "Drawer construction" },
+  { key: "drawerBoxMinWidth", label: "Minimum drawer box width", unit: "mm", group: "Drawer construction" },
+  { key: "drawerBoxMinDepth", label: "Minimum drawer box depth", unit: "mm", group: "Drawer construction" },
+  { key: "drawerGrooveMinLength", label: "Minimum drawer groove length", unit: "mm", group: "Drawer construction" },
+  { key: "drawerBottomWidthExtra", label: "Drawer bottom width extra", unit: "mm", group: "Drawer construction" },
+  { key: "drawerCornerHoleOffset", label: "Drawer connector hole inset", unit: "mm", group: "Drawer construction" },
+  { key: "drawerCornerHoleDiameter", label: "Drawer connector hole diameter", unit: "mm", group: "Drawer construction" },
+  { key: "kitchenDrawerBottomWidthDeduct", label: "Kitchen drawer bottom width deduction", unit: "mm", group: "Drawer construction" },
+  { key: "kitchenDrawerBackWidthDeduct", label: "Kitchen drawer back width deduction", unit: "mm", group: "Drawer construction" },
+  { key: "kitchenDrawerHiddenExtra", label: "Kitchen hidden drawer extra width deduction", unit: "mm", group: "Drawer construction" },
+  { key: "kitchenDrawerBottomDepthDeduct", label: "Kitchen drawer bottom depth deduction", unit: "mm", group: "Drawer construction" },
+  { key: "kitchenDrawerMinWidth", label: "Minimum kitchen drawer width", unit: "mm", group: "Drawer construction" },
+  { key: "kitchenDrawerMinDepth", label: "Minimum kitchen drawer depth", unit: "mm", group: "Drawer construction" },
+  { key: "kitchenDrawerBottomThicknessRatio", label: "Kitchen drawer bottom thickness ratio", unit: "ratio", group: "Drawer construction" },
+  { key: "kitchenDrawerBoxThk", label: "Kitchen drawer box thickness", unit: "mm", group: "Drawer construction" },
+  { key: "kitchenDrawerBottomYOffset", label: "Kitchen drawer bottom vertical position", unit: "mm", group: "Drawer construction" },
+  { key: "kitchenDrawerBackMaxHeight", label: "Maximum kitchen drawer back height", unit: "mm", group: "Drawer construction" },
+  { key: "kitchenDrawerBackYOffset", label: "Kitchen drawer back vertical position", unit: "mm", group: "Drawer construction" },
+  { key: "kitchenDrawerBackInset", label: "Kitchen drawer back depth inset", unit: "mm", group: "Drawer construction" },
+  { key: "kitchenDrawerBackHeightThreshold", label: "Kitchen drawer back height threshold", unit: "mm", group: "Drawer construction" },
+  { key: "kitchenDrawerBackHeightShort", label: "Kitchen drawer back height below threshold", unit: "mm", group: "Drawer construction" },
+  { key: "kitchenDrawerBackHeightTall", label: "Kitchen drawer back height above threshold", unit: "mm", group: "Drawer construction" },
+  { key: "dividerDeduct", label: "Vertical divider height deduction", unit: "mm", group: "Construction" },
+  { key: "shelfGapMin", label: "Shelf gap minimum", unit: "mm", group: "Shelf system" },
+  { key: "shelfGapMax", label: "Shelf gap maximum", unit: "mm", group: "Shelf system" },
+  { key: "shelfGapTarget", label: "Shelf gap target", unit: "mm", group: "Shelf system" },
+  { key: "shelfIncrease", label: "Shelf width shaving", unit: "mm", group: "Shelf system" },
+  { key: "shelfFrontSetback", label: "Shelf front setback", unit: "mm", group: "Shelf system" },
+  { key: "shelfHoleCenter", label: "Pin column offset from edges", unit: "mm", group: "Shelf system" },
+  { key: "shelfHoleSpacing", label: "Pin hole spacing", unit: "mm", group: "Shelf system" },
+  { key: "shelfHolesPerSide", label: "Pin holes per shelf position", unit: "n", group: "Shelf system" },
+  { key: "kickHeight", label: "Toe kick height", unit: "mm", group: "Construction" },
+  { key: "kickDepth", label: "Toe kick recess depth", unit: "mm", group: "Construction" },
+  { key: "doorGap", label: "Front reveal gap", unit: "mm", group: "Construction" },
+  { key: "sheetMargin", label: "Sheet edge margin", unit: "mm", group: "Nesting" },
+  { key: "partClearance", label: "Part clearance (kerf)", unit: "mm", group: "Nesting" },
+  { key: "maxSheets", label: "Max sheets per material", unit: "n", group: "Nesting" },
+  { key: "timeBudget", label: "Optimizer time budget", unit: "s/group", group: "Nesting" },
+  { key: "sheetFullThreshold", label: "Sheet full threshold (0\u20131)", unit: "ratio", group: "Nesting" },
+  { key: "minOffcut", label: "Min offcut dimension", unit: "mm", group: "Nesting" },
+  { key: "bomWastePct", label: "BOM waste / loss allowance (net \u2192 order qty)", unit: "%", group: "BOM" }
+];
+function validateSettings(settings) {
+  const issues = [];
+  const machineProfileIds = /* @__PURE__ */ new Set();
+  for (const profile of settings.machineProfiles ?? []) {
+    const usesImportedTdb = profile.toolLibraryId === ATC_TDB_TOOL_LIBRARY_ID || profile.toolLibraryId === ARTCAM_TDB_TOOL_LIBRARY_ID;
+    let hasUnsetTdbMachineData = false;
+    if (!profile.id || machineProfileIds.has(profile.id)) {
+      issues.push({ level: "error", message: "Machine/tool profile ids must be present and unique." });
+    }
+    machineProfileIds.add(profile.id);
+    if (!profile.name.trim()) issues.push({ level: "error", message: "Machine/tool profile names cannot be empty." });
+    for (const [label, value] of [
+      ["tool diameter", profile.toolDiameter],
+      ["maximum step-down", profile.maxStepDown],
+      ["cutting feed", profile.feedRate],
+      ["plunge feed", profile.plungeRate],
+      ["rapid feed", profile.rapidRate]
+    ]) {
+      if (!Number.isFinite(value) || value <= 0) {
+        const unsetTdbValue = usesImportedTdb && label !== "tool diameter" && Number.isFinite(value) && value === 0;
+        if (unsetTdbValue) hasUnsetTdbMachineData = true;
+        else issues.push({ level: "error", message: `${profile.name}: ${label} must be a finite value greater than zero.` });
+      }
+    }
+    if (!Number.isFinite(profile.spindleSpeed) || profile.spindleSpeed < 0 || profile.spindleSpeedConfigured && profile.spindleSpeed <= 0) {
+      issues.push({ level: "error", message: `${profile.name}: spindle speed must be a finite, non-negative value.` });
+    }
+    if (profile.tools.length !== 12 || new Set(profile.tools.map((tool) => tool.toolNumber)).size !== 12) {
+      issues.push({ level: "error", message: `${profile.name}: configure all twelve unique tool slots (T1\u2013T12).` });
+    }
+    for (const tool of profile.tools) {
+      if (!Number.isInteger(tool.toolNumber) || tool.toolNumber < 1 || tool.toolNumber > 12) {
+        issues.push({ level: "error", message: `${profile.name}: tool numbers must be from T1 to T12.` });
+      }
+      if (tool.enabled && !tool.name.trim()) issues.push({ level: "error", message: `${profile.name}: enabled T${tool.toolNumber} needs a name.` });
+      if (tool.enabled) {
+        for (const [label, value] of [
+          ["diameter", tool.diameter],
+          ["maximum step-down", tool.maxStepDown],
+          ["spindle speed", tool.spindleSpeed],
+          ["cut feed", tool.feedRate],
+          ["plunge feed", tool.plungeRate]
+        ]) {
+          if (!Number.isFinite(value) || value <= 0) {
+            const unsetTdbValue = usesImportedTdb && label !== "diameter" && Number.isFinite(value) && value === 0;
+            if (unsetTdbValue) hasUnsetTdbMachineData = true;
+            else issues.push({ level: "error", message: `${profile.name} T${tool.toolNumber}: ${label} must be a finite value greater than zero.` });
+          }
+        }
+        if (!Number.isFinite(tool.stepOverPercent) || tool.stepOverPercent <= 0 || tool.stepOverPercent > 100) {
+          issues.push({ level: "error", message: `${profile.name} T${tool.toolNumber}: stepover must be greater than zero and at most 100% of cutter diameter.` });
+        }
+      }
+    }
+    if (hasUnsetTdbMachineData) {
+      issues.push({
+        level: "warning",
+        message: `${profile.name}: some tool feeds or the rapid rate are still unset; confirm them from the machine before CNC export.`
+      });
+    }
+    if (!profile.tools.some((tool) => tool.toolNumber === profile.activeCutToolNumber && tool.enabled && tool.kind === "router")) {
+      issues.push({ level: "error", message: `${profile.name}: active cutting tool must be an enabled router tool.` });
+    }
+    if (profile.activeDrillToolNumber !== 0 && !profile.tools.some((tool) => tool.toolNumber === profile.activeDrillToolNumber && tool.enabled && tool.kind === "drill")) {
+      issues.push({ level: "error", message: `${profile.name}: active drill tool must be enabled and configured as a drill.` });
+    }
+  }
+  if (!(settings.machineProfiles ?? []).some((profile) => profile.id === settings.activeMachineProfileId)) {
+    issues.push({ level: "error", message: "Select a valid active machine/tool profile." });
+  }
+  for (const meta of SETTINGS_META) {
+    const value = settings[meta.key];
+    if (typeof value !== "number" || !Number.isFinite(value)) {
+      issues.push({ level: "error", message: `${meta.label} must be a finite number.` });
+    } else if (value < 0) {
+      issues.push({ level: "error", message: `${meta.label} cannot be negative.` });
+    }
+  }
+  if (settings.sheetFullThreshold < 0 || settings.sheetFullThreshold > 1) {
+    issues.push({ level: "error", message: "Sheet full threshold must be between 0 and 1." });
+  }
+  if (settings.shelfGapMin > settings.shelfGapMax) {
+    issues.push({ level: "error", message: "Minimum shelf gap cannot exceed maximum shelf gap." });
+  }
+  if (settings.shelfGapTarget < settings.shelfGapMin || settings.shelfGapTarget > settings.shelfGapMax) {
+    issues.push({ level: "warning", message: "Shelf gap target is outside the configured minimum/maximum range." });
+  }
+  for (const lengthCm of AVAILABLE_DRAWER_DEPTHS) {
+    const key = String(lengthCm);
+    const pattern = settings.slideHolePatterns?.[key];
+    if (!Array.isArray(pattern) || pattern.length === 0) {
+      issues.push({ level: "warning", message: `${lengthCm * 10}mm slide has no Settings hole pattern; drilling will use its geometric fallback.` });
+      continue;
+    }
+    const invalid = pattern.filter((position) => !Number.isFinite(position) || position <= 0 || position >= lengthCm * 10);
+    if (invalid.length) {
+      issues.push({ level: "error", message: `${lengthCm * 10}mm slide hole positions must be positive and less than the slide length (${invalid.join(", ")}mm are invalid).` });
+    }
+    if (new Set(pattern).size !== pattern.length) {
+      issues.push({ level: "error", message: `${lengthCm * 10}mm slide hole pattern contains duplicate positions.` });
+    }
+  }
+  const kitchenPattern = settings.slideHolePatterns?.kitchen ?? [];
+  const invalidKitchen = kitchenPattern.filter((position) => !Number.isFinite(position) || position <= 0 || position >= 500);
+  if (invalidKitchen.length) {
+    issues.push({ level: "error", message: `Kitchen slide hole positions must be positive and less than 500mm (${invalidKitchen.join(", ")}mm are invalid).` });
+  }
+  if (new Set(kitchenPattern).size !== kitchenPattern.length) {
+    issues.push({ level: "error", message: "Kitchen slide hole pattern contains duplicate positions." });
+  }
+  return issues;
+}
 
 // src/lib/model.ts
 var hasKick = (c, S) => {
@@ -1681,6 +2000,7 @@ var hasKick = (c, S) => {
   return c.hasToeKick === true && TYPE_META[c.type].kick;
 };
 var kickH = (c, S) => hasKick(c) ? S.kickHeight : 0;
+var boxHeight = (c, S) => c.height - kickH(c, S);
 var backThkOf = (c, S) => c.hasBack !== false && c.backMaterial === "plywood" ? S.bodyThk : S.backThk;
 var carcassDepth = (c, S) => {
   const deductFront = resolveCabinetMethod(c, S).structure.carcassDepthMode !== "deduct-back-only";
@@ -1704,6 +2024,7 @@ var isCorner = (t) => t === "cornerBase" || t === "cornerWall";
 var isNotched = (t) => t === "L" || t === "C";
 var stackOn = (c) => Array.isArray(c.stack) && c.stack.length >= 2 && c.stack.every((h) => h > 0);
 var stackedHeights = (c) => stackOn(c) ? c.stack : [];
+var stackTotal = (c) => stackedHeights(c).reduce((a, h) => a + h, 0);
 var bandStr = (b) => [b.top && "T", b.bottom && "B", b.left && "L", b.right && "R"].filter(Boolean).join(",") || "\u2014";
 function partId(p) {
   return `${p.cabId}|${p.name}|${Math.round(p.w * 10)}x${Math.round(p.h * 10)}|${p.material}|${p.thickness}|${cutoutSignature(p)}`;
@@ -2198,6 +2519,7 @@ function buildBody(cab, S, mk, T) {
         suppressDoor: fullDoorCols.has(ci),
         depthMm: D,
         sideYOffset: joint.sideYOffset,
+        topOver: joint.topOver,
         centerDividerY: method.structure.dividerCenterY !== false,
         shortDividerThresholdMm: method.structure.shortDividerThresholdMm ?? 330,
         dividerRowH: row2.h,
@@ -2263,7 +2585,7 @@ function buildStackedBody(cab, S, mk, T) {
         });
       }
     }
-    mk({
+    const topPart = mk({
       name: `Top${bTag}`,
       w: joint.topW,
       h: D,
@@ -2273,7 +2595,7 @@ function buildStackedBody(cab, S, mk, T) {
       note: `box ${bi + 1} \xB7 ${joint.topOver ? "overpassing \xB7 " : ""}banding: front`,
       noRotate: true
     });
-    mk({
+    const bottomPart = mk({
       name: `Bottom${bTag}`,
       w: joint.bottomW,
       h: D,
@@ -2283,7 +2605,20 @@ function buildStackedBody(cab, S, mk, T) {
       note: `box ${bi + 1} \xB7 ${joint.bottomOver ? "overpassing \xB7 " : ""}banding: front`,
       noRotate: true
     });
-    if (bi === 0 && bKick > 0 && S.kickInNesting !== false) {
+    if (cab.hasBack !== false && (joint.backMode === "grooved" || joint.backMode === "rabbeted")) {
+      const gx1 = joint.backInsetFromRear;
+      const gx2 = gx1 + joint.grooveWidthMm;
+      if (gx2 < D - 12) {
+        sideL.grooves.push({ x1: gx1, y1: 0, x2: gx2, y2: sideL.h, width: joint.grooveWidthMm, kind: "back-groove" });
+        sideR.grooves.push({ x1: D - gx2, y1: 0, x2: D - gx1, y2: sideR.h, width: joint.grooveWidthMm, kind: "back-groove" });
+        topPart.grooves.push({ x1: 0, y1: gx1, x2: topPart.w, y2: gx2, width: joint.grooveWidthMm, kind: "back-groove" });
+        bottomPart.grooves.push({ x1: 0, y1: gx1, x2: bottomPart.w, y2: gx2, width: joint.grooveWidthMm, kind: "back-groove" });
+        const bgLabel = ` \xB7 back ${joint.backMode} ${Math.round(joint.grooveWidthMm * 10) / 10}mm @ ${Math.round(gx1)}mm from rear`;
+        sideL.note += bgLabel;
+        sideR.note += bgLabel;
+      }
+    }
+    if (bi === 0 && bKick > 0 && S.kickInNesting !== false && joint.plinthMode === "separate-box") {
       mk({ name: "Toe kick front", w: insideW, h: S.kickHeight, material: "plywood", thickness: T, matId: defaultPlyId(S) });
       mk({
         name: "Toe kick side",
@@ -2299,23 +2634,24 @@ function buildStackedBody(cab, S, mk, T) {
     if (cab.hasBack !== false) {
       const plyBack = cab.backMaterial === "plywood";
       const backT = plyBack ? T : S.backThk;
+      const modeNote = joint.backMode === "grooved" ? ` \xB7 grooved (+${joint.grooveDepthMm}mm dado)` : joint.backMode === "rabbeted" ? ` \xB7 rabbeted (+${joint.grooveDepthMm}mm)` : joint.backMode === "inset" ? " \xB7 inset" : "";
       mk({
         name: `Back${bTag}`,
-        w: Math.max(W - 2, bH - 2),
-        h: Math.min(W - 2, bH - 2),
+        w: joint.backW,
+        h: joint.backH,
         material: plyBack ? "plywood" : "back",
         thickness: backT,
         matId: cabinetPly.id,
         grain: cabinetPly.solid !== true,
         noRotate: true,
-        note: plyBack ? `box ${bi + 1} back \xB7 PLYWOOD ${backT}mm \xB7 follows ${cabinetPly.name}${cabinetPly.solid !== true ? " \xB7 grain locked" : ""}` : `box ${bi + 1} back \xB7 follows ${cabinetPly.name}${cabinetPly.solid !== true ? " \xB7 grain locked" : ""}`
+        note: plyBack ? `box ${bi + 1} back \xB7 PLYWOOD ${backT}mm \xB7 follows ${cabinetPly.name}${cabinetPly.solid !== true ? " \xB7 grain locked" : ""}${modeNote}` : `box ${bi + 1} back \xB7 follows ${cabinetPly.name}${cabinetPly.solid !== true ? " \xB7 grain locked" : ""}${modeNote}`
       });
     }
     const rows = cab.rows.map((r3, i) => ({ r: r3, i })).filter(({ r: r3 }) => (r3.box ?? 0) === bi);
     let y0 = 0;
     rows.forEach(({ r: r3, i }, idx) => {
       const lays = columnLayout(cab, r3, S);
-      const jointBox = solveCarcassJoints(cab, S, method, bH, frontThk(cab, S), backThkOf(cab, S));
+      const jointBox = joint;
       if (idx > 0)
         mk({
           name: `Row section R${i + 1}/R${i + 2}`,
@@ -2323,7 +2659,7 @@ function buildStackedBody(cab, S, mk, T) {
           h: jointBox.depthMm,
           material: "plywood",
           thickness: T,
-          band: { top: true },
+          band: methodDefaultBand("splitter", method, { top: true }),
           note: `box ${bi + 1} row divider \xB7 banding: front`,
           noRotate: true
         });
@@ -2359,6 +2695,7 @@ function buildStackedBody(cab, S, mk, T) {
           suppressAllDoors: cabDoor ? true : void 0,
           depthMm: jointBox.depthMm,
           sideYOffset: jointBox.sideYOffset,
+          topOver: jointBox.topOver,
           centerDividerY: stackMethod.structure.dividerCenterY !== false,
           shortDividerThresholdMm: stackMethod.structure.shortDividerThresholdMm ?? 330,
           dividerRowH: r3.h,
@@ -2367,6 +2704,10 @@ function buildStackedBody(cab, S, mk, T) {
       });
       y0 += r3.h;
     });
+    applyJointFittings(topPart, sideL, "left", "top", joint.topOver, method.fittings.topSide, T, false);
+    applyJointFittings(topPart, sideR, "right", "top", joint.topOver, method.fittings.topSide, T, true);
+    applyJointFittings(bottomPart, sideL, "left", "bottom", joint.bottomOver, method.fittings.bottomSide, T, false);
+    applyJointFittings(bottomPart, sideR, "right", "bottom", joint.bottomOver, method.fittings.bottomSide, T, true);
   });
   if (cabDoor) genCabinetFullDoor(S, mk, cab);
 }
@@ -2375,6 +2716,7 @@ function buildColumn(cab, S, mk, lay, faceW, rowH, y0, tag, sides) {
   const col = lay.col;
   const D = sides.depthMm ?? effectiveCarcassDepth(cab, S);
   const ySideOff = sides.sideYOffset ?? 0;
+  const topOver = sides.topOver === true;
   const centerDivY = sides.centerDividerY !== false;
   const shortDivThreshold = sides.shortDividerThresholdMm ?? 330;
   const hasDr = columnHasDrawers(col);
@@ -2425,6 +2767,7 @@ function buildColumn(cab, S, mk, lay, faceW, rowH, y0, tag, sides) {
           rowY: sy,
           depthMm: D,
           sideYOffset: ySideOff,
+          topOver,
           centerDividerY: centerDivY,
           shortDividerThresholdMm: shortDivThreshold,
           dividerRowH: divBaseH,
@@ -2479,11 +2822,13 @@ function buildColumn(cab, S, mk, lay, faceW, rowH, y0, tag, sides) {
     const n = Math.max(1, Math.round(S.shelfHolesPerSide));
     const leftDivShortCenter = !sides.first && !!sides.dividerL && sides.dividerL.h < shortDivThreshold && col.shelves === 1 && !hasDr && col.shelfMode !== "manual";
     const rightDivShortCenter = !sides.last && !!sides.dividerR && sides.dividerR.h < shortDivThreshold && col.shelves === 1 && !hasDr && col.shelfMode !== "manual";
+    const minShelfY = ySideOff > 0 ? ySideOff + 8 : S.bodyThk + 4;
+    const maxShelfY = topOver ? ySideOff + sides.L.h - 8 : ySideOff + sides.L.h - S.bodyThk - 4;
     for (let k = 0; k < col.shelves; k++) {
       const sy = shelfZoneY + positions[k];
       for (let j = 0; j < n; j++) {
         const offsetJ = (j - (n - 1) / 2) * S.shelfHoleSpacing;
-        const yy = clamp(sy + offsetJ, S.bodyThk + 4, ySideOff + sides.L.h - S.bodyThk - 4);
+        const yy = clamp(sy + offsetJ, minShelfY, maxShelfY);
         const yyLeftDiv = leftDivShortCenter && sides.dividerL ? sides.dividerL.h / 2 + offsetJ : void 0;
         const yyRightDiv = rightDivShortCenter && sides.dividerR ? sides.dividerR.h / 2 + offsetJ : void 0;
         [S.shelfHoleCenter, D - S.shelfHoleCenter].forEach((x) => {
@@ -2522,10 +2867,12 @@ function buildColumn(cab, S, mk, lay, faceW, rowH, y0, tag, sides) {
       noRotate: true
     });
     const per = Math.max(1, Math.round(S.shelfHolesPerSide));
+    const minSplitShelfY = ySideOff > 0 ? ySideOff + 8 : S.bodyThk + 4;
+    const maxSplitShelfY = topOver ? ySideOff + sides.L.h - 8 : ySideOff + sides.L.h - S.bodyThk - 4;
     for (let k = 0; k < n; k++) {
       const sy = shelfZoneY + positions[k];
       for (let j = 0; j < per; j++) {
-        const yy = clamp(sy + (j - (per - 1) / 2) * S.shelfHoleSpacing, S.bodyThk + 4, sides.L.h - S.bodyThk - 4);
+        const yy = clamp(sy + (j - (per - 1) / 2) * S.shelfHoleSpacing, minSplitShelfY, maxSplitShelfY);
         [S.shelfHoleCenter, D - S.shelfHoleCenter].forEach((x) => {
           drillLeft(x, yy, S.holeDiameter, "shelf");
           drillRight(x, yy, S.holeDiameter, "shelf");
@@ -2534,23 +2881,27 @@ function buildColumn(cab, S, mk, lay, faceW, rowH, y0, tag, sides) {
     }
   }
   if (hasDr) {
+    const minDrawerY = Math.max(12, ySideOff + 8);
+    const maxDrawerY = ySideOff + sides.L.h - 12;
     col.drawers.forEach((dr0, i) => {
       const dr = cab.isKitchen ? { ...dr0, hidden: false } : dr0;
       const drawerSettings = drawerSettingsFor(dr, S, cab.isKitchen, cab);
       const pattern = resolveSlidePatternX(dr, cab.isKitchen, drawerSettings, cab);
-      const y = clamp(y0 + bank.y + effectiveDrawerHoleY(dr, col.drawers, cab.isKitchen, i, S, cab), 12, sides.L.h - 12);
+      const y = clamp(y0 + bank.y + effectiveDrawerHoleY(dr, col.drawers, cab.isKitchen, i, S, cab), minDrawerY, maxDrawerY);
       pattern.forEach((p) => {
         const xL = D - p;
         drillLeft(xL, y, drawerSettings.slideHoleDiameter, "slide");
         drillRight(xL, y, drawerSettings.slideHoleDiameter, "slide");
       });
-      if (cab.isKitchen) genKitchenDrawer(drawerSettings, mk, dr, faceW, tag, i);
+      if (cab.isKitchen) genKitchenDrawer(drawerSettings, mk, dr, faceW, tag, i, cab);
       else genStandardDrawer(drawerSettings, mk, dr, faceW, tag, i, cab.width, lay.w, cab);
     });
   }
   const subs = col.sub ?? [];
   if (subs.length > 0) {
     const subH = rowH / subs.length;
+    const minSubDrawerY = Math.max(12, ySideOff + 8);
+    const maxSubDrawerY = ySideOff + sides.L.h - 12;
     subs.forEach((sub, si) => {
       const stag = `${tag}.${si + 1}`;
       if (sub.drawers.length > 0) {
@@ -2559,13 +2910,13 @@ function buildColumn(cab, S, mk, lay, faceW, rowH, y0, tag, sides) {
           const d2 = cab.isKitchen ? { ...dr, hidden: false } : dr;
           const drawerSettings = drawerSettingsFor(d2, S, cab.isKitchen, cab);
           const pattern = resolveSlidePatternX(d2, cab.isKitchen, drawerSettings, cab);
-          const ySub = clamp(y0 + si * subH + subBank.y + effectiveDrawerHoleY(d2, sub.drawers, cab.isKitchen, di, S, cab), 12, sides.L.h - 12);
+          const ySub = clamp(y0 + si * subH + subBank.y + effectiveDrawerHoleY(d2, sub.drawers, cab.isKitchen, di, S, cab), minSubDrawerY, maxSubDrawerY);
           pattern.forEach((p) => {
             const xL = D - p;
             drillLeft(xL, ySub, drawerSettings.slideHoleDiameter, "slide");
             drillRight(xL, ySub, drawerSettings.slideHoleDiameter, "slide");
           });
-          if (cab.isKitchen) genKitchenDrawer(drawerSettings, mk, d2, lay.w, stag, di);
+          if (cab.isKitchen) genKitchenDrawer(drawerSettings, mk, d2, lay.w, stag, di, cab);
           else genStandardDrawer(drawerSettings, mk, d2, lay.w, stag, di, void 0, void 0, cab);
         });
       } else if (sub.fixed) {
@@ -2639,8 +2990,10 @@ function buildColumn(cab, S, mk, lay, faceW, rowH, y0, tag, sides) {
     const rh0 = col.railHeight ?? (rail === "suits" ? S.railSuitsH : rail === "dresses" ? S.railDressesH : S.railDouble1);
     const railHeights = rail === "double" ? [rh0, S.railDouble2] : [rh0];
     const railCenterX = D / 2;
+    const minRailY = ySideOff + 8;
+    const maxRailY = ySideOff + sides.L.h - 8;
     railHeights.forEach((ry) => {
-      const yy = clamp(y0 + ry, 8, sides.L.h - 8);
+      const yy = clamp(y0 + ry, minRailY, maxRailY);
       drillLeft(railCenterX, yy, S.bitDiameter, "shelf");
       drillRight(railCenterX, yy, S.bitDiameter, "shelf");
     });
@@ -2662,9 +3015,14 @@ function buildColumn(cab, S, mk, lay, faceW, rowH, y0, tag, sides) {
         noRotate: true
       });
       const n = Math.max(1, Math.round(S.shelfHolesPerSide));
+      const minRailShelfY = ySideOff > 0 ? ySideOff + 8 : S.bodyThk + 4;
+      const maxRailShelfY = Math.min(
+        y0 + rowH - S.bodyThk - 4,
+        topOver ? ySideOff + sides.L.h - 8 : ySideOff + sides.L.h - S.bodyThk - 4
+      );
       for (const y of ys) {
         for (let j = 0; j < n; j++) {
-          const yy = clamp(y0 + y + (j - (n - 1) / 2) * S.shelfHoleSpacing, S.bodyThk + 4, y0 + rowH - S.bodyThk - 4);
+          const yy = clamp(y0 + y + (j - (n - 1) / 2) * S.shelfHoleSpacing, Math.max(y0 + 4, minRailShelfY), maxRailShelfY);
           [S.shelfHoleCenter, D - S.shelfHoleCenter].forEach((x) => {
             drillLeft(x, yy, S.holeDiameter, "shelf");
             drillRight(x, yy, S.holeDiameter, "shelf");
@@ -2777,8 +3135,8 @@ function genStandardDrawer(S, mk, dr, faceW, tag, i, cabOuterW, sectionW, cab) {
     note: `veneer drawer bottom \xB7 follows ${cabinetPly.name}${cabinetPly.solid !== true ? " \xB7 grain locked" : ""}`
   });
 }
-function genKitchenDrawer(S, mk, dr, faceW, tag, i) {
-  const drawerSettings = drawerSettingsFor(dr, S, true);
+function genKitchenDrawer(S, mk, dr, faceW, tag, i, cab) {
+  const drawerSettings = drawerSettingsFor(dr, S, true, cab);
   const label = dr.hidden ? "Hidden kitchen drawer" : "Kitchen drawer";
   const slideCm = Math.round(dr.slideDepthCm ?? KITCHEN_SLIDE_CM);
   if (dr.frontMdf)
@@ -3222,6 +3580,107 @@ function bandingByMaterial(cabs, S, ov = {}, panels = [], rot = {}) {
     agg.set(key, cur);
   });
   return [...agg.entries()].map(([material, v]) => ({ material, mm: v.mm, meters: v.mm / 1e3, isPlywood: v.isPlywood, matId: v.matId })).sort((a, b) => b.mm - a.mm);
+}
+function validateCabinet(c, S) {
+  const out = [];
+  const BH = boxHeight(c, S);
+  const sum = c.rows.reduce((a, r3) => a + r3.h, 0);
+  if (stackOn(c)) {
+    const heights = stackedHeights(c);
+    if (Math.abs(stackTotal(c) - c.height) > 0.5)
+      out.push({ level: "err", msg: `Boxes \u03A3 ${Math.round(stackTotal(c))}mm \u2260 cabinet height ${Math.round(c.height)}mm` });
+    heights.forEach((bh, bi) => {
+      const bsum = c.rows.filter((r3) => (r3.box ?? 0) === bi).reduce((a, r3) => a + r3.h, 0);
+      const target = bi === 0 ? bh - kickH(c, S) : bh;
+      if (Math.abs(bsum - target) > 0.5)
+        out.push({
+          level: "err",
+          msg: `Box ${bi + 1}: rows \u03A3 ${Math.round(bsum)}mm \u2260 box ${Math.round(target)}mm = ${Math.round(Math.abs(target - bsum))}mm ${bsum < target ? "missing" : "over"}`
+        });
+    });
+    if (c.rows.some((r3) => (r3.box ?? 0) >= heights.length))
+      out.push({ level: "err", msg: "A row is assigned to a box that no longer exists" });
+  } else if (Math.abs(sum - BH) > 0.5) {
+    const diff = Math.round(Math.abs(BH - sum));
+    const dir = sum < BH ? "missing" : "over";
+    out.push({ level: "err", msg: `Row heights \u03A3 ${Math.round(sum)}mm \u2260 box height ${Math.round(BH)}mm = ${diff}mm ${dir}` });
+  }
+  if (c.width <= 0 || c.height <= 0) out.push({ level: "err", msg: "Dimensions must be greater than zero" });
+  if (c.depth < 50) out.push({ level: "err", msg: "Cabinet depth must be at least 50mm" });
+  if (c.rows.length === 0) out.push({ level: "warn", msg: "No rows defined \u2014 empty carcass" });
+  if (stackOn(c) && isCorner(c.type))
+    out.push({ level: "err", msg: "Stacked boxes are not supported on corner cabinets" });
+  else if (stackOn(c) && isNotched(c.type))
+    out.push({ level: "warn", msg: "Stacked boxes drop the L/C side notch \u2014 use one box" });
+  if (isNotched(c.type)) {
+    if (c.type === "L" && (c.lCutW <= 0 || c.lCutH <= 0)) out.push({ level: "warn", msg: "L notch is zero \u2014 panel will be a plain rectangle" });
+    if (c.type === "C" && c.cCutOffsetFromBottom + c.cCutMidH > BH - c.cCutTopH)
+      out.push({ level: "warn", msg: "C mid notch overlaps the top notch \u2014 it will be clipped" });
+  }
+  if ((c.slot ?? "none") !== "none" && (isCorner(c.type) || isNotched(c.type)))
+    out.push({ level: "warn", msg: "Linear slot is skipped on corner / notched side panels" });
+  c.rows.forEach((r3, i) => {
+    const lays = columnLayout(c, r3, S);
+    const used = lays.reduce((a, l) => a + l.w, 0) + Math.max(0, lays.length - 1) * S.bodyThk;
+    if (lays.length > 1 && used > c.width - 2 * S.bodyThk + 1)
+      out.push({ level: "err", msg: `Row ${i + 1}: columns \u03A3 ${Math.round(used)}mm exceed inner width ${Math.round(c.width - 2 * S.bodyThk)}mm` });
+    lays.forEach((lay, ci) => {
+      const col = lay.col;
+      const label = lays.length > 1 ? `Row ${i + 1} col ${ci + 1}` : `Row ${i + 1}`;
+      const faceW = lays.length === 1 ? c.width : columnFaceWidth(c, lay, S);
+      if (columnHasDrawers(col)) {
+        const fh = col.drawers.reduce((a, d) => a + d.frontHeight, 0);
+        if (Math.abs(fh - r3.h) > 20) out.push({ level: "warn", msg: `${label}: drawer fronts \u03A3${Math.round(fh)}mm vs row ${Math.round(r3.h)}mm` });
+        col.drawers.forEach((d, di) => {
+          if (d.slideDepthCm * 10 > c.depth) out.push({ level: "warn", msg: `${label}: ${d.slideDepthCm * 10}mm slide deeper than cabinet (${c.depth}mm)` });
+          if (d.profileId) {
+            const prof = drawerProfileOf(d, S);
+            const lengthCm = Math.round(d.slideDepthCm);
+            const profileIssues = validateDrawerProfile(prof).filter((issue) => issue.lengthCm === lengthCm);
+            for (const issue of profileIssues) {
+              out.push({
+                level: issue.level === "error" ? "err" : "warn",
+                msg: `${label}: drawer ${di + 1} \u2014 ${prof.brand} ${prof.model}: ${issue.message}`
+              });
+            }
+            if (!prof.verified) {
+              out.push({ level: "warn", msg: `${label}: drawer ${di + 1} uses UNVERIFIED profile "${prof.brand} ${prof.model}" \u2014 verify against the manufacturer drawing` });
+            }
+            const live = S.drawerProfiles?.find((p) => p.id === d.profileId);
+            if (d.pinnedProfileSig && live && d.pinnedProfileSig !== profileSignature(live)) {
+              out.push({ level: "warn", msg: `${label}: drawer ${di + 1} \u2014 library profile "${prof.brand} ${prof.model}" changed since assignment; this drawer now uses the updated configuration.` });
+            }
+          }
+        });
+        {
+          const Dv = effectiveCarcassDepth(c, S);
+          const bkV = drawerBank(col, r3.h, S);
+          col.drawers.forEach((d, di) => {
+            const drawerSettings = drawerSettingsFor(d, S, c.isKitchen, c);
+            const pat = resolveSlidePatternX(d, c.isKitchen, drawerSettings, c);
+            const bad = pat.filter((v) => !Number.isFinite(v) || v < 0);
+            if (bad.length) out.push({ level: "warn", msg: `${label}: drawer ${di + 1} slide-hole X has invalid values (${bad.join(", ")}) \u2014 check Settings \u2192 Drilling` });
+            const maxX = Math.max(...pat);
+            if (Number.isFinite(maxX) && maxX > Dv) out.push({ level: "warn", msg: `${label}: drawer ${di + 1} slide-hole X ${maxX}mm exceeds carcass depth ${Math.round(Dv)}mm \u2014 holes would miss the panel` });
+            const hy = bkV.y + effectiveDrawerHoleY(d, col.drawers, c.isKitchen, di, S, c);
+            if (hy > r3.h - 12) out.push({ level: "warn", msg: `${label}: drawer ${di + 1} slide holes at Y ${Math.round(hy)}mm fall outside the row (${Math.round(r3.h)}mm)` });
+          });
+        }
+        if (findNearestDrawerDepth(c.depth) < 25) out.push({ level: "warn", msg: `${label}: too shallow for any slide` });
+      } else if (col.door && !col.fixed) {
+        const { w: dw, h: dh } = doorDims(faceW, r3.h, col.door, S);
+        if (dw < 130) out.push({ level: "warn", msg: `${label}: door leaf ${Math.round(dw)}mm wide (too narrow)` });
+        if (dw > 620) out.push({ level: "warn", msg: `${label}: door leaf ${Math.round(dw)}mm wide (consider double)` });
+        if (dh >= 900 && doorHingeCount(dh) < 3) out.push({ level: "warn", msg: `${label}: tall door needs 3 hinges` });
+      }
+      if (!columnHasDrawers(col) && col.shelves > 0) {
+        const gap = shelfGap(r3.h, col.shelves, S);
+        if (gap < S.shelfGapMin - 25 || gap > S.shelfGapMax + 25)
+          out.push({ level: "warn", msg: `${label}: shelf gap ${Math.round(gap)}mm outside ${S.shelfGapMin}\u2013${S.shelfGapMax}mm` });
+      }
+    });
+  });
+  return out;
 }
 
 // src/lib/catalog.ts
@@ -5202,7 +5661,7 @@ function labelsHtml(cabs, S, ov = {}, panels = [], rot = {}, size = {}, cutList 
   const cards = [];
   allParts2(cabs, S, ov, panels, rot, {}, size, cutList).forEach((p, idx) => {
     const partNo = p.partNumber ?? idx + 1;
-    const isDivOpp = /vertical divider|sub col divider/i.test(p.name) && !!p.band.left && !p.band.right;
+    const isDivOpp = /vertical divider|sub col divider/i.test(p.name) && (!!p.band.left && !p.band.right || !!p.band.top && !p.band.bottom);
     const frontTag = isDivOpp ? "FRONT: LEFT (opp Side L)" : /side panel L/i.test(p.name) ? "FRONT: RIGHT" : /side panel R/i.test(p.name) ? "FRONT: LEFT" : p.band.top ? "FRONT: TOP" : "";
     const qrSvg = renderPartMatrixSvg(`${partNo}|${p.cabName}|${p.name}|${p.w}x${p.h}x${p.thickness}|${bandStr(p.band)}`, 36);
     for (let i = 0; i < p.qty; i++) {
@@ -5536,6 +5995,127 @@ function clientQuoteHtml(cabs, S, opts = {}) {
 }
 function escH(s) {
   return s.replace(/[<>&'"]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", "'": "&apos;", '"': "&quot;" })[c]);
+}
+
+// src/lib/cutoutChecks.ts
+function cutoutBounds(cutout) {
+  if (cutout.shape === "circle") {
+    const radius = (cutout.diameter ?? 0) / 2;
+    return { left: cutout.x - radius, right: cutout.x + radius, bottom: cutout.y - radius, top: cutout.y + radius };
+  }
+  return {
+    left: cutout.x,
+    right: cutout.x + (cutout.width ?? 0),
+    bottom: cutout.y,
+    top: cutout.y + (cutout.height ?? 0)
+  };
+}
+function overlaps(a, b) {
+  return a.left < b.right - 0.01 && a.right > b.left + 0.01 && a.bottom < b.top - 0.01 && a.top > b.bottom + 0.01;
+}
+function circleIntersectsBounds(circle2, bounds) {
+  const nearestX = Math.max(bounds.left, Math.min(circle2.x, bounds.right));
+  const nearestY = Math.max(bounds.bottom, Math.min(circle2.y, bounds.top));
+  return Math.hypot(circle2.x - nearestX, circle2.y - nearestY) < circle2.radius - 0.01;
+}
+function cutoutIntersectsHole(cutout, hole) {
+  const holeCircle = { x: hole.x, y: hole.y, radius: hole.dia / 2 };
+  if (cutout.shape === "circle") {
+    return Math.hypot(cutout.x - holeCircle.x, cutout.y - holeCircle.y) < (cutout.diameter ?? 0) / 2 + holeCircle.radius - 0.01;
+  }
+  return circleIntersectsBounds(holeCircle, cutoutBounds(cutout));
+}
+function grooveBounds(groove) {
+  return {
+    left: Math.min(groove.x1, groove.x2),
+    right: Math.max(groove.x1, groove.x2),
+    bottom: Math.min(groove.y1, groove.y2),
+    top: Math.max(groove.y1, groove.y2)
+  };
+}
+function pointInPolygon(x, y, polygon) {
+  let inside = false;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const [xi, yi] = polygon[i];
+    const [xj, yj] = polygon[j];
+    if (yi > y !== yj > y && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+function distanceToSegment(px, py, ax, ay, bx, by) {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const lengthSquared = dx * dx + dy * dy;
+  const t = lengthSquared === 0 ? 0 : Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lengthSquared));
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+}
+function cutoutFitsPolygon(cutout, outline) {
+  if (outline.length < 3) return false;
+  if (cutout.shape === "circle") {
+    const radius = (cutout.diameter ?? 0) / 2;
+    return pointInPolygon(cutout.x, cutout.y, outline) && outline.every(([x, y], i) => {
+      const [nx, ny] = outline[(i + 1) % outline.length];
+      return distanceToSegment(cutout.x, cutout.y, x, y, nx, ny) >= radius - 0.01;
+    });
+  }
+  const bounds = cutoutBounds(cutout);
+  const corners = [
+    [bounds.left, bounds.bottom],
+    [bounds.right, bounds.bottom],
+    [bounds.right, bounds.top],
+    [bounds.left, bounds.top]
+  ];
+  if (!corners.every(([x, y]) => pointInPolygon(x, y, outline))) return false;
+  const intersects = (a, b, c, d) => {
+    const cross = (p, q, r3) => (q[0] - p[0]) * (r3[1] - p[1]) - (q[1] - p[1]) * (r3[0] - p[0]);
+    const abC = cross(a, b, c);
+    const abD = cross(a, b, d);
+    const cdA = cross(c, d, a);
+    const cdB = cross(c, d, b);
+    return abC * abD < -0.01 && cdA * cdB < -0.01;
+  };
+  for (let i = 0; i < outline.length; i++) {
+    const edgeA = outline[i];
+    const edgeB = outline[(i + 1) % outline.length];
+    if (corners.some((corner, j) => intersects(corner, corners[(j + 1) % corners.length], edgeA, edgeB))) return false;
+  }
+  return true;
+}
+function cutoutGeometryIssues(part) {
+  const cutouts = part.cutouts ?? [];
+  const issues = [];
+  for (let i = 0; i < cutouts.length; i++) {
+    const cutout = cutouts[i];
+    const name = cutout.label || cutout.id;
+    if (part.shape === "poly" && !cutoutFitsPolygon(cutout, part.outline)) {
+      issues.push(`Cutout "${name}" does not fit entirely within the shaped panel outline.`);
+    }
+    for (const hole of part.holes) {
+      if (cutoutIntersectsHole(cutout, hole)) {
+        issues.push(`Cutout "${name}" intersects a ${hole.kind} drilling hole (\xD8${hole.dia}mm).`);
+      }
+    }
+    for (const groove of part.grooves) {
+      if (overlaps(cutoutBounds(cutout), grooveBounds(groove))) {
+        issues.push(`Cutout "${name}" intersects a ${groove.kind === "slot" ? "slot" : "groove"}.`);
+      }
+    }
+    for (let j = i + 1; j < cutouts.length; j++) {
+      const other = cutouts[j];
+      let intersects;
+      if (cutout.shape === "circle" && other.shape === "circle") {
+        intersects = Math.hypot(cutout.x - other.x, cutout.y - other.y) < ((cutout.diameter ?? 0) + (other.diameter ?? 0)) / 2 - 0.01;
+      } else if (cutout.shape === "circle") {
+        intersects = circleIntersectsBounds({ x: cutout.x, y: cutout.y, radius: (cutout.diameter ?? 0) / 2 }, cutoutBounds(other));
+      } else if (other.shape === "circle") {
+        intersects = circleIntersectsBounds({ x: other.x, y: other.y, radius: (other.diameter ?? 0) / 2 }, cutoutBounds(cutout));
+      } else {
+        intersects = overlaps(cutoutBounds(cutout), cutoutBounds(other));
+      }
+      if (intersects) issues.push(`Cutouts "${name}" and "${other.label || other.id}" overlap.`);
+    }
+  }
+  return issues;
 }
 
 // src/lib/toolpath.ts
@@ -6049,6 +6629,191 @@ function offsetEntities(fragment, dx, dy) {
   return out.join("\n");
 }
 
+// src/lib/preflight.ts
+function collectProductionIssues(cabinets, settings, panels = [], sizeOverride = {}, grain = {}, rotation = {}, skipNest = {}, cutListOverrides = {}) {
+  const issues = [];
+  const activeMachine = settings.machineProfiles?.find((profile) => profile.id === settings.activeMachineProfileId);
+  const activeToolDiameter = activeMachine?.toolDiameter ?? settings.bitDiameter;
+  for (const issue of validateSettings(settings)) {
+    issues.push({ level: issue.level, area: "Settings", message: issue.message, targetTab: "settings" });
+  }
+  for (const cabinet of cabinets) {
+    for (const issue of validateCabinet(cabinet, settings)) {
+      issues.push({
+        level: issue.level === "err" ? "error" : "warning",
+        area: cabinet.name,
+        message: issue.msg,
+        targetTab: "edit",
+        cabinetId: cabinet.id
+      });
+    }
+    const baseParts = generateCabinetParts(cabinet, settings);
+    for (const cutout of cabinet.cutouts ?? []) {
+      const target = baseParts.find(
+        (part) => part.name === cutout.partName && Math.abs(part.w - cutout.partW) < 0.05 && Math.abs(part.h - cutout.partH) < 0.05
+      );
+      if (!target) {
+        issues.push({
+          level: "error",
+          area: cabinet.name,
+          message: `Cutout "${cutout.label || cutout.id}" targets a panel that no longer exists (${cutout.partName} ${cutout.partW}\xD7${cutout.partH}mm).`,
+          targetTab: "drill",
+          cabinetId: cabinet.id
+        });
+      }
+    }
+  }
+  for (const panel of panels) {
+    if (!Number.isFinite(panel.w) || !Number.isFinite(panel.h) || panel.w <= 0 || panel.h <= 0) {
+      issues.push({ level: "error", area: panel.name, message: "Panel length and width must be finite values greater than zero.", targetTab: "cut" });
+    }
+    if (panel.pack != null && (!Number.isFinite(panel.pack) || panel.pack < 1)) {
+      issues.push({ level: "error", area: panel.name, message: "Panel pack quantity must be at least one.", targetTab: "cut" });
+    }
+  }
+  if (settings.sheetMargin < settings.bitDiameter / 2) {
+    issues.push({
+      level: "warning",
+      area: "Nesting",
+      message: `Sheet edge margin (${settings.sheetMargin}mm) is less than half the router bit diameter (${settings.bitDiameter / 2}mm).`,
+      targetTab: "settings"
+    });
+  }
+  if (settings.partClearance < settings.bitDiameter) {
+    issues.push({
+      level: "warning",
+      area: "Nesting",
+      message: `Part clearance (${settings.partClearance}mm) is less than the router bit diameter (${settings.bitDiameter}mm).`,
+      targetTab: "settings"
+    });
+  }
+  const generatedParts = allPartsMerged(cabinets, settings, grain, panels, rotation, skipNest, sizeOverride, cutListOverrides);
+  for (const part of generatedParts) {
+    const area = `${part.cabName} \xB7 ${part.name}`;
+    if (!Number.isFinite(part.w) || !Number.isFinite(part.h) || part.w <= 0 || part.h <= 0) {
+      issues.push({
+        level: "error",
+        area,
+        message: "Generated part dimensions must be finite values greater than zero.",
+        targetTab: part.cabId.startsWith("panel:") ? "cut" : "edit",
+        cabinetId: cabinets.some((cabinet) => cabinet.id === part.cabId) ? part.cabId : void 0
+      });
+      continue;
+    }
+    if (!Number.isInteger(part.qty) || part.qty < 1) {
+      issues.push({
+        level: "error",
+        area,
+        message: "Generated part quantity must be a positive whole number.",
+        targetTab: part.cabId.startsWith("panel:") ? "cut" : "edit",
+        cabinetId: cabinets.some((cabinet) => cabinet.id === part.cabId) ? part.cabId : void 0
+      });
+    }
+    if (!part.reference && !part.skipNest) {
+      const canRotate = !settings.grainLock && !part.grain && !part.noRotate;
+      const fits = (sheetW, sheetH) => part.w <= sheetW && part.h <= sheetH || canRotate && part.h <= sheetW && part.w <= sheetH;
+      let sheet = sheetDimsFor(part.material, settings);
+      if (part.material === "mdf" && settings.mdfSheet === "auto" && !fits(sheet.w - 2 * settings.sheetMargin, sheet.h - 2 * settings.sheetMargin)) {
+        const large = { w: 3050, h: 1220 };
+        if (fits(large.w - 2 * settings.sheetMargin, large.h - 2 * settings.sheetMargin)) sheet = large;
+      }
+      if (!fits(sheet.w - 2 * settings.sheetMargin, sheet.h - 2 * settings.sheetMargin)) {
+        issues.push({
+          level: "warning",
+          area,
+          message: `${Math.round(part.w)}\xD7${Math.round(part.h)}mm part cannot fit the configured ${sheet.w}\xD7${sheet.h}mm sheet with the current edge margin and rotation/grain rules.`,
+          targetTab: "nest",
+          cabinetId: cabinets.some((cabinet) => cabinet.id === part.cabId) ? part.cabId : void 0
+        });
+      }
+    }
+    if (part.reference) continue;
+    for (const hole of part.holes) {
+      const radius = hole.dia / 2;
+      if (!Number.isFinite(hole.x) || !Number.isFinite(hole.y) || !Number.isFinite(hole.dia) || !Number.isFinite(hole.depth) || hole.dia <= 0 || hole.depth <= 0 || hole.x - radius < -0.01 || hole.y - radius < -0.01 || hole.x + radius > part.w + 0.01 || hole.y + radius > part.h + 0.01) {
+        issues.push({
+          level: "error",
+          area,
+          message: `${hole.kind} drilling hole (${hole.x}, ${hole.y}) \xD8${hole.dia}mm is invalid or intersects the part edge (${part.w}\xD7${part.h}mm).`,
+          targetTab: "drill",
+          cabinetId: cabinets.some((cabinet) => cabinet.id === part.cabId) ? part.cabId : void 0
+        });
+      }
+    }
+    for (const groove of part.grooves) {
+      if (!Number.isFinite(groove.x1) || !Number.isFinite(groove.y1) || !Number.isFinite(groove.x2) || !Number.isFinite(groove.y2) || !Number.isFinite(groove.width) || groove.width <= 0 || Math.min(groove.x1, groove.x2) < -0.01 || Math.max(groove.x1, groove.x2) > part.w + 0.01 || Math.min(groove.y1, groove.y2) < -0.01 || Math.max(groove.y1, groove.y2) > part.h + 0.01) {
+        issues.push({
+          level: "error",
+          area,
+          message: `Groove geometry is invalid or extends outside the ${part.w}\xD7${part.h}mm part.`,
+          targetTab: "drill",
+          cabinetId: cabinets.some((cabinet) => cabinet.id === part.cabId) ? part.cabId : void 0
+        });
+      }
+    }
+    for (const cutout of part.cutouts ?? []) {
+      const dimensions = cutout.shape === "circle" ? { left: cutout.x - (cutout.diameter ?? 0) / 2, right: cutout.x + (cutout.diameter ?? 0) / 2, bottom: cutout.y - (cutout.diameter ?? 0) / 2, top: cutout.y + (cutout.diameter ?? 0) / 2, valid: Number.isFinite(cutout.diameter) && (cutout.diameter ?? 0) > 0 } : { left: cutout.x, right: cutout.x + (cutout.width ?? 0), bottom: cutout.y, top: cutout.y + (cutout.height ?? 0), valid: Number.isFinite(cutout.width) && Number.isFinite(cutout.height) && (cutout.width ?? 0) > 0 && (cutout.height ?? 0) > 0 };
+      if (!["rect", "circle"].includes(cutout.shape) || !Number.isFinite(cutout.x) || !Number.isFinite(cutout.y) || !dimensions.valid || dimensions.left < -0.01 || dimensions.bottom < -0.01 || dimensions.right > part.w + 0.01 || dimensions.top > part.h + 0.01) {
+        issues.push({
+          level: "error",
+          area,
+          message: `Cutout "${cutout.label || cutout.id}" has invalid dimensions or extends outside the ${part.w}\xD7${part.h}mm panel.`,
+          targetTab: "drill",
+          cabinetId: cabinets.some((cabinet) => cabinet.id === part.cabId) ? part.cabId : void 0
+        });
+        continue;
+      }
+      const edgeClearance = Math.min(dimensions.left, dimensions.bottom, part.w - dimensions.right, part.h - dimensions.top);
+      const minOpeningWidth = cutout.shape === "circle" ? cutout.diameter ?? 0 : Math.min(cutout.width ?? 0, cutout.height ?? 0);
+      if (minOpeningWidth <= activeToolDiameter) {
+        issues.push({
+          level: "error",
+          area,
+          message: `Cutout "${cutout.label || cutout.id}" is too small for the active ${activeToolDiameter}mm tool to follow its full outline.`,
+          targetTab: "drill",
+          cabinetId: cabinets.some((cabinet) => cabinet.id === part.cabId) ? part.cabId : void 0
+        });
+      }
+      if (edgeClearance < activeToolDiameter / 2) {
+        issues.push({
+          level: "warning",
+          area,
+          message: `Cutout "${cutout.label || cutout.id}" is only ${Math.max(0, edgeClearance).toFixed(1)}mm from the panel edge; keep at least ${activeToolDiameter / 2}mm for the router bit.`,
+          targetTab: "drill",
+          cabinetId: cabinets.some((cabinet) => cabinet.id === part.cabId) ? part.cabId : void 0
+        });
+      }
+    }
+    for (const message of cutoutGeometryIssues(part)) {
+      issues.push({
+        level: "error",
+        area,
+        message,
+        targetTab: "drill",
+        cabinetId: cabinets.some((cabinet) => cabinet.id === part.cabId) ? part.cabId : void 0
+      });
+    }
+  }
+  const overrideCount = Object.keys(sizeOverride).length;
+  if (overrideCount > 0) {
+    issues.push({
+      level: "warning",
+      area: "Cut sizing",
+      message: `${overrideCount} nest-only size override${overrideCount === 1 ? " is" : "s are"} active; sheet sizes can differ from 3D geometry and drilling.`,
+      targetTab: "cut"
+    });
+  }
+  return issues;
+}
+
+// src/lib/users.ts
+var IZZAT_USER_NAME = "\u0639\u0632\u0627\u062A \u0627\u0628\u0648 \u0631\u064A\u0627\u0634";
+var QARNAWI_USER_NAME = "\u0645\u062D\u0645\u062F \u0627\u0644\u0642\u0631\u0646\u0627\u0648\u064A";
+var DEFAULT_WORKSHOP_USERS = [
+  { name: IZZAT_USER_NAME, defaultMethodId: IZZAT_METHOD_ID },
+  { name: QARNAWI_USER_NAME, defaultMethodId: QARNAWI_METHOD_ID }
+];
+
 // tests/polyboard.regression.test.ts
 var baseSettings = {
   ...JSON.parse(JSON.stringify(DEFAULT_SETTINGS)),
@@ -6239,14 +7004,18 @@ console.log("PASS polyboard: methods, overpass/underpass joints, grooved backs, 
   import_strict.default.equal(sideL.band.right, true, "Side panel L front edge is on RIGHT");
   import_strict.default.equal(div.band.left, true, "Vertical divider R1C1 front edge is on LEFT (opposite Side panel L)");
   import_strict.default.equal(!!div.band.right, false, "Vertical divider R1C1 rear edge is NOT front-banded");
+  const expectedYs = 4 * (migratedSettings.shelfHolesPerSide ?? 3);
   const sideShelfYs = [...new Set(sideL.holes.filter((h) => h.kind === "shelf").map((h) => h.y))].sort((a, b) => a - b);
   const divShelfYs = [...new Set(div.holes.filter((h) => h.kind === "shelf").map((h) => h.y))].sort((a, b) => a - b);
-  import_strict.default.equal(sideShelfYs.length, 4);
-  import_strict.default.equal(divShelfYs.length, 4);
-  for (let i = 0; i < 4; i++) {
-    import_strict.default.ok(Math.abs(sideShelfYs[i] - 16.5 - divShelfYs[i]) < 0.25, `shelf ${i + 1} divider Y matches Side L in cabinet coords`);
+  import_strict.default.equal(sideShelfYs.length, expectedYs);
+  import_strict.default.equal(divShelfYs.length, expectedYs);
+  for (let i = 0; i < sideShelfYs.length; i++) {
+    import_strict.default.ok(Math.abs(sideShelfYs[i] - 16.5 - divShelfYs[i]) < 0.25, `shelf hole ${i + 1} divider Y matches Side L in cabinet coords`);
   }
-  import_strict.default.ok(Math.abs(divShelfYs[0] - (div.h - divShelfYs[3])) < 0.25, "Vertical divider shelf grid has symmetric top & bottom margins");
+  import_strict.default.ok(
+    Math.abs(divShelfYs[0] - (div.h - divShelfYs[divShelfYs.length - 1])) < 0.25,
+    "Vertical divider shelf grid has symmetric top & bottom margins"
+  );
   const sideLFromFront = sideL.w - Math.max(...sideL.holes.filter((h) => h.kind === "shelf").map((h) => h.x));
   const divFromFront = Math.min(...div.holes.filter((h) => h.kind === "shelf").map((h) => h.x));
   import_strict.default.ok(Math.abs(sideLFromFront - divFromFront) < 0.25, "Vertical divider shelf pin distance from front edge equals Side panel L");
@@ -6259,8 +7028,8 @@ console.log("PASS polyboard: methods, overpass/underpass joints, grooved backs, 
       id: "r1",
       h: 340,
       columns: [
-        mkColumn({ shelves: 1, w: 400 }),
-        mkColumn({ shelves: 0, w: 200 })
+        mkColumn({ shelves: 1, width: 400 }),
+        mkColumn({ shelves: 0, width: 200 })
       ]
     }
   ];
@@ -6281,7 +7050,7 @@ console.log("PASS polyboard: methods, overpass/underpass joints, grooved backs, 
   const media = buildFromCatalogPreset("media-floating-console", {}, [alcove, hiddenTower, bookcase], baseSettings);
   import_strict.default.ok(alcove && hiddenTower && bookcase && media, "all 4 Khazana presets build valid cabinets");
   import_strict.default.equal(alcove.rows[0]?.columns.length, 2, "Wardrobe Split Shelf + 200mm Alcove creates 2 columns");
-  import_strict.default.equal(alcove.rows[0]?.columns[1]?.w, 200, "Second alcove column is 200mm wide");
+  import_strict.default.equal(alcove.rows[0]?.columns[1]?.width, 200, "Second alcove column is 200mm wide");
   const cab1 = { ...alcove, layout: { x: 0, y: 0 }, plan: { x: 0, z: 0 } };
   const snapFlush = snapCabinetNextInRun(hiddenTower, [cab1], true);
   import_strict.default.equal(snapFlush.layoutX, cab1.width, "flush snap places next cabinet at exact right edge without gap");
@@ -6357,4 +7126,99 @@ console.log("PASS polyboard: methods, overpass/underpass joints, grooved backs, 
   import_strict.default.equal(iTop.w, 867, "\u0639\u0632\u0627\u062A \u0627\u0628\u0648 \u0631\u064A\u0627\u0634 keeps top/bottom inside sides (900 - 33 = 867)");
   import_strict.default.equal(carcassDepth(iBox, izzatSettings), 551, "\u0639\u0632\u0627\u062A \u0627\u0628\u0648 \u0631\u064A\u0627\u0634 deducts front + back (575 - 19 - 5 = 551)");
 }
-console.log("PASS polyboard: workshop 16.5mm method, cab #9 divider alignment/centering, Khazana presets, shop drawing & client quote");
+{
+  const methods = migrateManufacturingMethods(void 0);
+  import_strict.default.equal(DEFAULT_WORKSHOP_USERS.length, 2, "2 seeded workshop users linked to \u0639\u0632\u0627\u062A \u0627\u0628\u0648 \u0631\u064A\u0627\u0634 and \u0645\u062D\u0645\u062F \u0627\u0644\u0642\u0631\u0646\u0627\u0648\u064A");
+  import_strict.default.equal(DEFAULT_WORKSHOP_USERS[0].name, IZZAT_USER_NAME);
+  import_strict.default.equal(DEFAULT_WORKSHOP_USERS[0].defaultMethodId, IZZAT_METHOD_ID);
+  import_strict.default.equal(DEFAULT_WORKSHOP_USERS[1].name, QARNAWI_USER_NAME);
+  import_strict.default.equal(DEFAULT_WORKSHOP_USERS[1].defaultMethodId, QARNAWI_METHOD_ID);
+  const userConfigs = [
+    { label: "Default", methodId: DEFAULT_METHOD_ID, expectTopOver: false, expectDepth: 551 },
+    { label: IZZAT_USER_NAME, methodId: IZZAT_METHOD_ID, expectTopOver: false, expectDepth: 551 },
+    { label: QARNAWI_USER_NAME, methodId: QARNAWI_METHOD_ID, expectTopOver: true, expectDepth: 570 }
+  ];
+  for (const cfg of userConfigs) {
+    const method = methods.find((m) => m.id === cfg.methodId);
+    const s = applyMethodWorkshopSettings({ ...baseSettings, activeMethodId: cfg.methodId }, method);
+    const customCab = makeCabinet("custom", 900, 800, 575, `Audit-${cfg.label}`, s);
+    customCab.hasFronts = true;
+    customCab.hasBack = true;
+    customCab.rows[0].columns = [
+      {
+        ...mkColumn({
+          shelves: 1,
+          drawers: [
+            mkDrawer(200, { slideDepthCm: 50 }),
+            mkDrawer(200, { slideDepthCm: 50 }),
+            mkDrawer(200, { slideDepthCm: 50 }),
+            mkDrawer(200, { slideDepthCm: 50 })
+          ]
+        })
+      }
+    ];
+    import_strict.default.equal(effectiveCarcassDepth(customCab, s), cfg.expectDepth, `${cfg.label}: carcass depth = ${cfg.expectDepth}`);
+    const parts = generateCabinetParts(customCab, s);
+    const sideL = parts.find((p) => p.panelKey === "side-L");
+    const sideR = parts.find((p) => p.panelKey === "side-R");
+    const top = parts.find((p) => p.panelKey === "top");
+    const bottom = parts.find((p) => p.panelKey === "bottom");
+    for (const part of parts) {
+      for (const h of part.holes) {
+        import_strict.default.ok(h.x >= 0 && h.x <= part.w, `${cfg.label} ${part.name} hole x=${h.x} inside [0, ${part.w}]`);
+        import_strict.default.ok(h.y >= 0 && h.y <= part.h, `${cfg.label} ${part.name} hole y=${h.y} inside [0, ${part.h}]`);
+      }
+    }
+    if (cfg.expectTopOver) {
+      import_strict.default.equal(top.w, 900);
+      import_strict.default.equal(bottom.w, 900);
+      import_strict.default.equal(sideL.h, 767);
+      import_strict.default.equal(sideR.h, 767);
+      const slideYs = sideL.holes.filter((h) => h.kind === "slide").map((h) => h.y);
+      import_strict.default.ok(slideYs.length > 0, "\u0645\u062D\u0645\u062F \u0627\u0644\u0642\u0631\u0646\u0627\u0648\u064A emits drawer slide bores");
+      import_strict.default.ok(Math.max(...slideYs) <= sideL.h, "slide bores remain inside overpass side panel height");
+    } else {
+      import_strict.default.equal(sideL.h, 800);
+      import_strict.default.equal(top.w, 867);
+      import_strict.default.equal(bottom.w, 867);
+    }
+    const cabIssues = validateCabinet(customCab, s);
+    import_strict.default.equal(cabIssues.filter((i) => i.level === "err").length, 0, `${cfg.label} passes validateCabinet without errors`);
+    const prodIssues = collectProductionIssues([customCab], s);
+    import_strict.default.equal(prodIssues.filter((i) => i.level === "error").length, 0, `${cfg.label} passes preflight without blocking errors`);
+  }
+  const euroMethod = methods.find((m) => m.id === "method-euro-minifix");
+  const euroSettings = { ...baseSettings, activeMethodId: euroMethod.id };
+  const stackedCab = makeCabinet("tall", 800, 2100, 600, "Stacked Euro Tower", euroSettings);
+  stackedCab.hasToeKick = true;
+  stackedCab.stack = [1300, 700];
+  stackedCab.rows = [
+    { id: "r1", h: 1300, box: 0, columns: [mkColumn({ shelves: 2 })] },
+    { id: "r2", h: 700, box: 1, columns: [mkColumn({ shelves: 1 })] }
+  ];
+  const stackedParts = generateCabinetParts(stackedCab, euroSettings);
+  const backB1 = stackedParts.find((p) => p.name === "Back B1");
+  const backB2 = stackedParts.find((p) => p.name === "Back B2");
+  import_strict.default.ok(backB1 && backB2, "stacked boxes emit Back B1 and Back B2");
+  const topB1 = stackedParts.find((p) => p.name === "Top B1");
+  const sideLB1 = stackedParts.find((p) => p.name === "Side panel L B1");
+  import_strict.default.ok(topB1.grooves.some((g) => g.kind === "back-groove"), "stacked box Top B1 receives back-groove");
+  import_strict.default.ok(sideLB1.grooves.some((g) => g.kind === "back-groove"), "stacked box Side panel L B1 receives back-groove");
+  import_strict.default.ok(!stackedParts.some((p) => p.name.startsWith("Toe kick")), "legs plinth omits stacked toe-kick wood parts");
+  const euroHw = fittingHardwareBom([stackedCab], euroSettings);
+  const minifixItem = euroHw.find((r3) => r3.item.includes("Minifix"));
+  import_strict.default.ok(minifixItem && minifixItem.qty >= 16, `stacked 2-box cabinet multiplies Minifix cams (${minifixItem?.qty})`);
+  const customDrawerMethod = { ...methods.find((m) => m.id === QARNAWI_METHOD_ID), defaultDrawerProfileId: BLUM_PROFILE_ID };
+  const profSettings = applyMethodWorkshopSettings(
+    { ...baseSettings, manufacturingMethods: [...methods.filter((m) => m.id !== QARNAWI_METHOD_ID), customDrawerMethod], activeMethodId: QARNAWI_METHOD_ID },
+    customDrawerMethod
+  );
+  const kitchenCab = makeCabinet("cooktopBase", 600, 720, 560, "Kitchen-Profile-Check", profSettings);
+  kitchenCab.isKitchen = true;
+  const db = drawerBoxDims(567, kitchenCab.rows[0].columns[0].drawers[0], profSettings, kitchenCab);
+  import_strict.default.equal(db.profile.id, BLUM_PROFILE_ID, "kitchen drawer inherits method.defaultDrawerProfileId");
+  const cabA = makeCabinet("custom", 600, 720, 560, "CabA", profSettings);
+  const cabB = { ...makeCabinet("custom", 600, 720, 560, "CabB", profSettings), backMaterial: "plywood" };
+  import_strict.default.equal(sameConfig(cabA, cabB), false, "sameConfig distinguishes cabinets with different backMaterial");
+}
+console.log("PASS polyboard: workshop 16.5mm method, cab #9 divider alignment/centering, Khazana presets, shop drawing, client quote, and all-user audit");

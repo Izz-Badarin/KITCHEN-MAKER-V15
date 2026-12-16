@@ -831,7 +831,7 @@ function buildColumn3D(
       dg.position.set(faceCx, fcy, frontZ);
       const w = faceW;
       const fw = faceW - 2 * gap;
-      const drawerSettings = drawerSettingsFor(dr, S, cab.isKitchen);
+      const drawerSettings = drawerSettingsFor(dr, S, cab.isKitchen, cab);
       // MDF fronts are opt-in for every drawer. A VISIBLE front sits ON the
       // overlay front plane (like a door, flush with the cabinet face); a
       // HIDDEN front is inlaid inside the carcass so a door can close over it.
@@ -853,7 +853,7 @@ function buildColumn3D(
         dg.add(bk);
         drawersAcc.push({ node: dg, baseZ: frontZ, dist: bd * 0.6, cur: 0 });
       } else {
-        const dims = drawerBoxDims(faceW, dr, S);
+        const dims = drawerBoxDims(faceW, dr, drawerSettings, cab);
         const sd = Math.min(d - 60, dims.boxD);
         const boxH = dims.sideH;
         const boxW = dims.boxW;

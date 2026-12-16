@@ -36353,6 +36353,7 @@ function buildBody(cab, S2, mk, T) {
         suppressDoor: fullDoorCols.has(ci),
         depthMm: D,
         sideYOffset: joint.sideYOffset,
+        topOver: joint.topOver,
         centerDividerY: method.structure.dividerCenterY !== false,
         shortDividerThresholdMm: method.structure.shortDividerThresholdMm ?? 330,
         dividerRowH: row2.h,
@@ -36418,7 +36419,7 @@ function buildStackedBody(cab, S2, mk, T) {
         });
       }
     }
-    mk({
+    const topPart = mk({
       name: `Top${bTag}`,
       w: joint.topW,
       h: D,
@@ -36428,7 +36429,7 @@ function buildStackedBody(cab, S2, mk, T) {
       note: `box ${bi + 1} \xB7 ${joint.topOver ? "overpassing \xB7 " : ""}banding: front`,
       noRotate: true
     });
-    mk({
+    const bottomPart = mk({
       name: `Bottom${bTag}`,
       w: joint.bottomW,
       h: D,
@@ -36438,7 +36439,20 @@ function buildStackedBody(cab, S2, mk, T) {
       note: `box ${bi + 1} \xB7 ${joint.bottomOver ? "overpassing \xB7 " : ""}banding: front`,
       noRotate: true
     });
-    if (bi === 0 && bKick > 0 && S2.kickInNesting !== false) {
+    if (cab.hasBack !== false && (joint.backMode === "grooved" || joint.backMode === "rabbeted")) {
+      const gx1 = joint.backInsetFromRear;
+      const gx2 = gx1 + joint.grooveWidthMm;
+      if (gx2 < D - 12) {
+        sideL.grooves.push({ x1: gx1, y1: 0, x2: gx2, y2: sideL.h, width: joint.grooveWidthMm, kind: "back-groove" });
+        sideR.grooves.push({ x1: D - gx2, y1: 0, x2: D - gx1, y2: sideR.h, width: joint.grooveWidthMm, kind: "back-groove" });
+        topPart.grooves.push({ x1: 0, y1: gx1, x2: topPart.w, y2: gx2, width: joint.grooveWidthMm, kind: "back-groove" });
+        bottomPart.grooves.push({ x1: 0, y1: gx1, x2: bottomPart.w, y2: gx2, width: joint.grooveWidthMm, kind: "back-groove" });
+        const bgLabel = ` \xB7 back ${joint.backMode} ${Math.round(joint.grooveWidthMm * 10) / 10}mm @ ${Math.round(gx1)}mm from rear`;
+        sideL.note += bgLabel;
+        sideR.note += bgLabel;
+      }
+    }
+    if (bi === 0 && bKick > 0 && S2.kickInNesting !== false && joint.plinthMode === "separate-box") {
       mk({ name: "Toe kick front", w: insideW, h: S2.kickHeight, material: "plywood", thickness: T, matId: defaultPlyId(S2) });
       mk({
         name: "Toe kick side",
@@ -36454,23 +36468,24 @@ function buildStackedBody(cab, S2, mk, T) {
     if (cab.hasBack !== false) {
       const plyBack = cab.backMaterial === "plywood";
       const backT = plyBack ? T : S2.backThk;
+      const modeNote = joint.backMode === "grooved" ? ` \xB7 grooved (+${joint.grooveDepthMm}mm dado)` : joint.backMode === "rabbeted" ? ` \xB7 rabbeted (+${joint.grooveDepthMm}mm)` : joint.backMode === "inset" ? " \xB7 inset" : "";
       mk({
         name: `Back${bTag}`,
-        w: Math.max(W - 2, bH - 2),
-        h: Math.min(W - 2, bH - 2),
+        w: joint.backW,
+        h: joint.backH,
         material: plyBack ? "plywood" : "back",
         thickness: backT,
         matId: cabinetPly.id,
         grain: cabinetPly.solid !== true,
         noRotate: true,
-        note: plyBack ? `box ${bi + 1} back \xB7 PLYWOOD ${backT}mm \xB7 follows ${cabinetPly.name}${cabinetPly.solid !== true ? " \xB7 grain locked" : ""}` : `box ${bi + 1} back \xB7 follows ${cabinetPly.name}${cabinetPly.solid !== true ? " \xB7 grain locked" : ""}`
+        note: plyBack ? `box ${bi + 1} back \xB7 PLYWOOD ${backT}mm \xB7 follows ${cabinetPly.name}${cabinetPly.solid !== true ? " \xB7 grain locked" : ""}${modeNote}` : `box ${bi + 1} back \xB7 follows ${cabinetPly.name}${cabinetPly.solid !== true ? " \xB7 grain locked" : ""}${modeNote}`
       });
     }
     const rows = cab.rows.map((r3, i) => ({ r: r3, i })).filter(({ r: r3 }) => (r3.box ?? 0) === bi);
     let y0 = 0;
     rows.forEach(({ r: r3, i }, idx) => {
       const lays = columnLayout(cab, r3, S2);
-      const jointBox = solveCarcassJoints(cab, S2, method, bH, frontThk(cab, S2), backThkOf(cab, S2));
+      const jointBox = joint;
       if (idx > 0)
         mk({
           name: `Row section R${i + 1}/R${i + 2}`,
@@ -36478,7 +36493,7 @@ function buildStackedBody(cab, S2, mk, T) {
           h: jointBox.depthMm,
           material: "plywood",
           thickness: T,
-          band: { top: true },
+          band: methodDefaultBand("splitter", method, { top: true }),
           note: `box ${bi + 1} row divider \xB7 banding: front`,
           noRotate: true
         });
@@ -36514,6 +36529,7 @@ function buildStackedBody(cab, S2, mk, T) {
           suppressAllDoors: cabDoor ? true : void 0,
           depthMm: jointBox.depthMm,
           sideYOffset: jointBox.sideYOffset,
+          topOver: jointBox.topOver,
           centerDividerY: stackMethod.structure.dividerCenterY !== false,
           shortDividerThresholdMm: stackMethod.structure.shortDividerThresholdMm ?? 330,
           dividerRowH: r3.h,
@@ -36522,6 +36538,10 @@ function buildStackedBody(cab, S2, mk, T) {
       });
       y0 += r3.h;
     });
+    applyJointFittings(topPart, sideL, "left", "top", joint.topOver, method.fittings.topSide, T, false);
+    applyJointFittings(topPart, sideR, "right", "top", joint.topOver, method.fittings.topSide, T, true);
+    applyJointFittings(bottomPart, sideL, "left", "bottom", joint.bottomOver, method.fittings.bottomSide, T, false);
+    applyJointFittings(bottomPart, sideR, "right", "bottom", joint.bottomOver, method.fittings.bottomSide, T, true);
   });
   if (cabDoor) genCabinetFullDoor(S2, mk, cab);
 }
@@ -36530,6 +36550,7 @@ function buildColumn(cab, S2, mk, lay, faceW, rowH, y0, tag, sides) {
   const col = lay.col;
   const D = sides.depthMm ?? effectiveCarcassDepth(cab, S2);
   const ySideOff = sides.sideYOffset ?? 0;
+  const topOver = sides.topOver === true;
   const centerDivY = sides.centerDividerY !== false;
   const shortDivThreshold = sides.shortDividerThresholdMm ?? 330;
   const hasDr = columnHasDrawers(col);
@@ -36580,6 +36601,7 @@ function buildColumn(cab, S2, mk, lay, faceW, rowH, y0, tag, sides) {
           rowY: sy,
           depthMm: D,
           sideYOffset: ySideOff,
+          topOver,
           centerDividerY: centerDivY,
           shortDividerThresholdMm: shortDivThreshold,
           dividerRowH: divBaseH,
@@ -36634,11 +36656,13 @@ function buildColumn(cab, S2, mk, lay, faceW, rowH, y0, tag, sides) {
     const n = Math.max(1, Math.round(S2.shelfHolesPerSide));
     const leftDivShortCenter = !sides.first && !!sides.dividerL && sides.dividerL.h < shortDivThreshold && col.shelves === 1 && !hasDr && col.shelfMode !== "manual";
     const rightDivShortCenter = !sides.last && !!sides.dividerR && sides.dividerR.h < shortDivThreshold && col.shelves === 1 && !hasDr && col.shelfMode !== "manual";
+    const minShelfY = ySideOff > 0 ? ySideOff + 8 : S2.bodyThk + 4;
+    const maxShelfY = topOver ? ySideOff + sides.L.h - 8 : ySideOff + sides.L.h - S2.bodyThk - 4;
     for (let k = 0; k < col.shelves; k++) {
       const sy = shelfZoneY + positions[k];
       for (let j = 0; j < n; j++) {
         const offsetJ = (j - (n - 1) / 2) * S2.shelfHoleSpacing;
-        const yy = clamp2(sy + offsetJ, S2.bodyThk + 4, ySideOff + sides.L.h - S2.bodyThk - 4);
+        const yy = clamp2(sy + offsetJ, minShelfY, maxShelfY);
         const yyLeftDiv = leftDivShortCenter && sides.dividerL ? sides.dividerL.h / 2 + offsetJ : void 0;
         const yyRightDiv = rightDivShortCenter && sides.dividerR ? sides.dividerR.h / 2 + offsetJ : void 0;
         [S2.shelfHoleCenter, D - S2.shelfHoleCenter].forEach((x) => {
@@ -36677,10 +36701,12 @@ function buildColumn(cab, S2, mk, lay, faceW, rowH, y0, tag, sides) {
       noRotate: true
     });
     const per = Math.max(1, Math.round(S2.shelfHolesPerSide));
+    const minSplitShelfY = ySideOff > 0 ? ySideOff + 8 : S2.bodyThk + 4;
+    const maxSplitShelfY = topOver ? ySideOff + sides.L.h - 8 : ySideOff + sides.L.h - S2.bodyThk - 4;
     for (let k = 0; k < n; k++) {
       const sy = shelfZoneY + positions[k];
       for (let j = 0; j < per; j++) {
-        const yy = clamp2(sy + (j - (per - 1) / 2) * S2.shelfHoleSpacing, S2.bodyThk + 4, sides.L.h - S2.bodyThk - 4);
+        const yy = clamp2(sy + (j - (per - 1) / 2) * S2.shelfHoleSpacing, minSplitShelfY, maxSplitShelfY);
         [S2.shelfHoleCenter, D - S2.shelfHoleCenter].forEach((x) => {
           drillLeft(x, yy, S2.holeDiameter, "shelf");
           drillRight(x, yy, S2.holeDiameter, "shelf");
@@ -36689,23 +36715,27 @@ function buildColumn(cab, S2, mk, lay, faceW, rowH, y0, tag, sides) {
     }
   }
   if (hasDr) {
+    const minDrawerY = Math.max(12, ySideOff + 8);
+    const maxDrawerY = ySideOff + sides.L.h - 12;
     col.drawers.forEach((dr0, i) => {
       const dr = cab.isKitchen ? { ...dr0, hidden: false } : dr0;
       const drawerSettings = drawerSettingsFor(dr, S2, cab.isKitchen, cab);
       const pattern = resolveSlidePatternX(dr, cab.isKitchen, drawerSettings, cab);
-      const y = clamp2(y0 + bank.y + effectiveDrawerHoleY(dr, col.drawers, cab.isKitchen, i, S2, cab), 12, sides.L.h - 12);
+      const y = clamp2(y0 + bank.y + effectiveDrawerHoleY(dr, col.drawers, cab.isKitchen, i, S2, cab), minDrawerY, maxDrawerY);
       pattern.forEach((p) => {
         const xL = D - p;
         drillLeft(xL, y, drawerSettings.slideHoleDiameter, "slide");
         drillRight(xL, y, drawerSettings.slideHoleDiameter, "slide");
       });
-      if (cab.isKitchen) genKitchenDrawer(drawerSettings, mk, dr, faceW, tag, i);
+      if (cab.isKitchen) genKitchenDrawer(drawerSettings, mk, dr, faceW, tag, i, cab);
       else genStandardDrawer(drawerSettings, mk, dr, faceW, tag, i, cab.width, lay.w, cab);
     });
   }
   const subs = col.sub ?? [];
   if (subs.length > 0) {
     const subH = rowH / subs.length;
+    const minSubDrawerY = Math.max(12, ySideOff + 8);
+    const maxSubDrawerY = ySideOff + sides.L.h - 12;
     subs.forEach((sub, si) => {
       const stag = `${tag}.${si + 1}`;
       if (sub.drawers.length > 0) {
@@ -36714,13 +36744,13 @@ function buildColumn(cab, S2, mk, lay, faceW, rowH, y0, tag, sides) {
           const d2 = cab.isKitchen ? { ...dr, hidden: false } : dr;
           const drawerSettings = drawerSettingsFor(d2, S2, cab.isKitchen, cab);
           const pattern = resolveSlidePatternX(d2, cab.isKitchen, drawerSettings, cab);
-          const ySub = clamp2(y0 + si * subH + subBank.y + effectiveDrawerHoleY(d2, sub.drawers, cab.isKitchen, di, S2, cab), 12, sides.L.h - 12);
+          const ySub = clamp2(y0 + si * subH + subBank.y + effectiveDrawerHoleY(d2, sub.drawers, cab.isKitchen, di, S2, cab), minSubDrawerY, maxSubDrawerY);
           pattern.forEach((p) => {
             const xL = D - p;
             drillLeft(xL, ySub, drawerSettings.slideHoleDiameter, "slide");
             drillRight(xL, ySub, drawerSettings.slideHoleDiameter, "slide");
           });
-          if (cab.isKitchen) genKitchenDrawer(drawerSettings, mk, d2, lay.w, stag, di);
+          if (cab.isKitchen) genKitchenDrawer(drawerSettings, mk, d2, lay.w, stag, di, cab);
           else genStandardDrawer(drawerSettings, mk, d2, lay.w, stag, di, void 0, void 0, cab);
         });
       } else if (sub.fixed) {
@@ -36794,8 +36824,10 @@ function buildColumn(cab, S2, mk, lay, faceW, rowH, y0, tag, sides) {
     const rh0 = col.railHeight ?? (rail === "suits" ? S2.railSuitsH : rail === "dresses" ? S2.railDressesH : S2.railDouble1);
     const railHeights = rail === "double" ? [rh0, S2.railDouble2] : [rh0];
     const railCenterX = D / 2;
+    const minRailY = ySideOff + 8;
+    const maxRailY = ySideOff + sides.L.h - 8;
     railHeights.forEach((ry) => {
-      const yy = clamp2(y0 + ry, 8, sides.L.h - 8);
+      const yy = clamp2(y0 + ry, minRailY, maxRailY);
       drillLeft(railCenterX, yy, S2.bitDiameter, "shelf");
       drillRight(railCenterX, yy, S2.bitDiameter, "shelf");
     });
@@ -36817,9 +36849,14 @@ function buildColumn(cab, S2, mk, lay, faceW, rowH, y0, tag, sides) {
         noRotate: true
       });
       const n = Math.max(1, Math.round(S2.shelfHolesPerSide));
+      const minRailShelfY = ySideOff > 0 ? ySideOff + 8 : S2.bodyThk + 4;
+      const maxRailShelfY = Math.min(
+        y0 + rowH - S2.bodyThk - 4,
+        topOver ? ySideOff + sides.L.h - 8 : ySideOff + sides.L.h - S2.bodyThk - 4
+      );
       for (const y of ys) {
         for (let j = 0; j < n; j++) {
-          const yy = clamp2(y0 + y + (j - (n - 1) / 2) * S2.shelfHoleSpacing, S2.bodyThk + 4, y0 + rowH - S2.bodyThk - 4);
+          const yy = clamp2(y0 + y + (j - (n - 1) / 2) * S2.shelfHoleSpacing, Math.max(y0 + 4, minRailShelfY), maxRailShelfY);
           [S2.shelfHoleCenter, D - S2.shelfHoleCenter].forEach((x) => {
             drillLeft(x, yy, S2.holeDiameter, "shelf");
             drillRight(x, yy, S2.holeDiameter, "shelf");
@@ -36932,8 +36969,8 @@ function genStandardDrawer(S2, mk, dr, faceW, tag, i, cabOuterW, sectionW, cab) 
     note: `veneer drawer bottom \xB7 follows ${cabinetPly.name}${cabinetPly.solid !== true ? " \xB7 grain locked" : ""}`
   });
 }
-function genKitchenDrawer(S2, mk, dr, faceW, tag, i) {
-  const drawerSettings = drawerSettingsFor(dr, S2, true);
+function genKitchenDrawer(S2, mk, dr, faceW, tag, i, cab) {
+  const drawerSettings = drawerSettingsFor(dr, S2, true, cab);
   const label = dr.hidden ? "Hidden kitchen drawer" : "Kitchen drawer";
   const slideCm = Math.round(dr.slideDepthCm ?? KITCHEN_SLIDE_CM);
   if (dr.frontMdf)
@@ -37464,7 +37501,7 @@ function validateCabinet(c, S2) {
           }
         });
         {
-          const Dv = carcassDepth(c, S2);
+          const Dv = effectiveCarcassDepth(c, S2);
           const bkV = drawerBank(col, r3.h, S2);
           col.drawers.forEach((d, di) => {
             const drawerSettings = drawerSettingsFor(d, S2, c.isKitchen, c);
@@ -41572,7 +41609,7 @@ function buildColumn3D(cab, S2, col, faceW, faceCx, clearW, d, y0, rowH, wg, doo
       dg.position.set(faceCx, fcy, frontZ);
       const w = faceW;
       const fw = faceW - 2 * gap;
-      const drawerSettings = drawerSettingsFor(dr, S2, cab.isKitchen);
+      const drawerSettings = drawerSettingsFor(dr, S2, cab.isKitchen, cab);
       if (dr.frontMdf && cab.hasFronts !== false) {
         const inset = drawerSettings.hiddenFrontInset || 30;
         const fwMdf = dr.hidden ? Math.max(60, w - drawerSettings.hiddenFrontDeduct) : fw;
@@ -41591,7 +41628,7 @@ function buildColumn3D(cab, S2, col, faceW, faceCx, clearW, d, y0, rowH, wg, doo
         dg.add(bk);
         drawersAcc.push({ node: dg, baseZ: frontZ, dist: bd * 0.6, cur: 0 });
       } else {
-        const dims = drawerBoxDims(faceW, dr, S2);
+        const dims = drawerBoxDims(faceW, dr, drawerSettings, cab);
         const sd = Math.min(d - 60, dims.boxD);
         const boxH = dims.sideH;
         const boxW = dims.boxW;

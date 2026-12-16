@@ -1276,6 +1276,7 @@ const stripDraw = (d: DrawerSpec) => ({
   frontHeight: d.frontHeight,
   hidden: d.hidden,
   slideDepthCm: d.slideDepthCm,
+  ...(d.profileId ? { profileId: d.profileId } : {}),
   ...(d.isLastDrawer !== undefined ? { isLastDrawer: d.isLastDrawer } : {}),
   frontMdf: !!d.frontMdf,
   // manual Y override + per-drawer slide-hole X override survive duplication /
@@ -1322,6 +1323,7 @@ const stripIds = (c: Cabinet) => ({
   hasToeKick: c.hasToeKick,
   hasFronts: c.hasFronts,
   hasBack: c.hasBack,
+  backMaterial: c.backMaterial ?? "veneer",
   matId: c.matId ?? null,
   lCutW: c.lCutW,
   lCutH: c.lCutH,
@@ -1333,6 +1335,7 @@ const stripIds = (c: Cabinet) => ({
   fullDoor: c.fullDoor ?? null,
   fullDoorHinges: c.fullDoorHinges ?? null,
   slot: c.slot ?? "none",
+  slotFromFront: c.slotFromFront ?? null,
   methodId: c.methodId ?? null,
   structureOverride: c.structureOverride ?? null,
   panelOverrides: c.panelOverrides ?? null,

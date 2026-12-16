@@ -15,6 +15,7 @@ import {
   RotateCcw,
   Search,
   Settings2,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
 } from "lucide-react";
@@ -104,6 +105,7 @@ export function ProjectExplorer({
   onOpenRoom,
   onAddFromCatalog,
   onOpenWizard,
+  onOpenCustomBuilder,
 }: {
   project: ProjectInfo;
   cabinets: Cabinet[];
@@ -123,6 +125,7 @@ export function ProjectExplorer({
   onOpenRoom?: () => void;
   onAddFromCatalog: (payload: CatalogDragPayload) => void;
   onOpenWizard: () => void;
+  onOpenCustomBuilder?: () => void;
 }) {
   const [mode, setMode] = useState<"tree" | "catalog">("tree");
   const [search, setSearch] = useState("");
@@ -219,6 +222,16 @@ export function ProjectExplorer({
         >
           <Sparkles size={15} />
         </button>
+        {onOpenCustomBuilder && (
+          <button
+            type="button"
+            onClick={onOpenCustomBuilder}
+            title="Custom Cabinet Builder"
+            className="cad-toolbtn !p-1.5 text-amber-700 dark:text-amber-300"
+          >
+            <SlidersHorizontal size={15} />
+          </button>
+        )}
         <button
           type="button"
           onClick={onOpenSettings}
@@ -242,6 +255,17 @@ export function ProjectExplorer({
           </span>
         </div>
         <div className="flex items-center gap-1 shrink-0">
+          {onOpenCustomBuilder && (
+            <button
+              type="button"
+              onClick={onOpenCustomBuilder}
+              title="Design a custom cabinet from scratch"
+              className="cad-toolbtn !px-1.5 !py-0.5 text-[10.5px] font-semibold text-amber-700 dark:text-amber-300"
+            >
+              <SlidersHorizontal size={11} />
+              <span>Custom</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onOpenWizard}
@@ -322,7 +346,7 @@ export function ProjectExplorer({
               <p className="text-[11.5px] text-ink-400">
                 {cabinets.length === 0 ? "No cabinets yet" : "No matching cabinets"}
               </p>
-              <div className="flex items-center justify-center gap-1.5">
+              <div className="flex flex-wrap items-center justify-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => setMode("catalog")}
@@ -330,6 +354,15 @@ export function ProjectExplorer({
                 >
                   <LayoutGrid size={11} /> Catalog
                 </button>
+                {onOpenCustomBuilder && (
+                  <button
+                    type="button"
+                    onClick={onOpenCustomBuilder}
+                    className="cad-toolbtn text-amber-700 dark:text-amber-300 border-slate-200 dark:border-white/[0.1]"
+                  >
+                    <SlidersHorizontal size={11} /> Custom
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={onOpenWizard}

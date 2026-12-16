@@ -36,6 +36,7 @@ import {
   Ruler,
   Save,
   Settings2,
+  SlidersHorizontal,
   Sparkles,
   SquareMousePointer,
   Sun,
@@ -340,6 +341,11 @@ export default function App() {
   const [toast, setToast] = useState<{ tone: "ok" | "warn" | "err"; text: string } | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(false);
+  const [wizardMode, setWizardMode] = useState<"preset" | "custom">("preset");
+  const openWizard = useCallback((mode: "preset" | "custom" = "preset") => {
+    setWizardMode(mode);
+    setWizardOpen(true);
+  }, []);
   const [methodsModalOpen, setMethodsModalOpen] = useState(false);
   const [viewportSplit, setViewportSplit] = useState<"split" | "2d" | "3d">("split");
   const [cadMenuOpen, setCadMenuOpen] = useState<"file" | "edit" | "view" | "output" | null>(null);
@@ -1226,6 +1232,7 @@ export default function App() {
         existingCabinets={cabinets}
         settings={settings}
         onCreateCabinet={handleWizardCreate}
+        initialMode={wizardMode}
       />
 
       <MethodsModal
@@ -1408,7 +1415,8 @@ export default function App() {
                 </button>
                 {cadMenuOpen === "edit" && (
                   <div className="absolute left-0 mt-1 w-52 rounded-md border border-slate-200 dark:border-white/[0.12] bg-white dark:bg-[#0a111c] p-1 shadow-xl z-50">
-                    <button type="button" onClick={() => { setCadMenuOpen(null); setWizardOpen(true); }} className="flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-slate-100 dark:hover:bg-white/[0.06]"><Sparkles size={13} /> Guided Cabinet Wizard…</button>
+                    <button type="button" onClick={() => { setCadMenuOpen(null); openWizard("custom"); }} className="flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-slate-100 dark:hover:bg-white/[0.06]"><SlidersHorizontal size={13} /> Custom Cabinet Builder…</button>
+                    <button type="button" onClick={() => { setCadMenuOpen(null); openWizard("preset"); }} className="flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-slate-100 dark:hover:bg-white/[0.06]"><Sparkles size={13} /> Guided Cabinet Wizard…</button>
                     {activeCab && (
                       <>
                         <button type="button" onClick={() => { setCadMenuOpen(null); handleDuplicateCabinet(activeCab.id); }} className="flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-slate-100 dark:hover:bg-white/[0.06]"><Copy size={13} /> Duplicate {activeCab.name}</button>
@@ -1747,7 +1755,17 @@ export default function App() {
 
             <button
               type="button"
-              onClick={() => setWizardOpen(true)}
+              onClick={() => openWizard("custom")}
+              className="cad-toolbtn"
+              title="Design a custom cabinet from scratch (dimensions, rows, columns, doors, drawers, method)"
+            >
+              <SlidersHorizontal size={13} className="text-amber-600 dark:text-amber-400" />
+              <span>Custom</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openWizard("preset")}
               className="cad-toolbtn"
               title="Launch 3-step Guided Kitchen & Wardrobe Wizard"
             >
@@ -2013,7 +2031,8 @@ export default function App() {
                 placeInLayout: stage === "layout" && layoutView !== "room3d",
               })
             }
-            onOpenWizard={() => setWizardOpen(true)}
+            onOpenWizard={() => openWizard("preset")}
+            onOpenCustomBuilder={() => openWizard("custom")}
           />
         )}
 
@@ -2047,7 +2066,10 @@ export default function App() {
                   icon={<Box size={28} />}
                 />
                 <div className="flex flex-wrap items-center justify-center gap-2">
-                  <Btn variant="ok" onClick={() => setWizardOpen(true)}>
+                  <Btn variant="primary" onClick={() => openWizard("custom")}>
+                    <SlidersHorizontal size={14} /> Custom Cabinet
+                  </Btn>
+                  <Btn variant="ok" onClick={() => openWizard("preset")}>
                     <Sparkles size={14} /> Guided Kitchen Builder
                   </Btn>
                   <Btn onClick={() => setDesignView("project")}>
@@ -2114,7 +2136,8 @@ export default function App() {
               setLibrary={setLibraryState}
               panels={panels}
               setPanels={setPanels}
-              onOpenWizard={() => setWizardOpen(true)}
+              onOpenWizard={() => openWizard("preset")}
+              onOpenCustomBuilder={() => openWizard("custom")}
               onEdit={(id) => {
                 setSelectedId(id);
                 setSelectedZone(null);

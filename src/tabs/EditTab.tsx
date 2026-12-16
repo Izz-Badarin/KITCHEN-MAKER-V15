@@ -1830,7 +1830,7 @@ function ColumnEditor({
           )}
 
           {col.drawers.map((d, di) => {
-            const effectiveDrawerSettings = drawerSettingsFor(d, settings, cab.isKitchen);
+            const effectiveDrawerSettings = drawerSettingsFor(d, settings, cab.isKitchen, cab);
             const boxBackDeduct = d.boxBackDeductOverride ?? effectiveDrawerSettings.drawerBoxBackDeduct;
             const boxDepthFix = d.boxDepthFixOverride ?? effectiveDrawerSettings.drawerBoxDepthFix;
             const duplicateDrawer = () => patchCol(r.id, col.id, { drawers: [...col.drawers, { ...d, id: uid(), frontHeight: d.frontHeight, isLastDrawer: undefined, yOffset: d.yOffset, holePatternX: d.holePatternX ? [...d.holePatternX] : undefined }] });

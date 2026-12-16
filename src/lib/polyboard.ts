@@ -832,8 +832,17 @@ export function fittingHardwareBom(cabs: Cabinet[], S: Settings): FittingHardwar
   for (const cab of cabs) {
     const qty = Math.max(1, cab.qty || 1);
     const method = resolveCabinetMethod(cab, S);
-    const deductFront = method.structure.carcassDepthMode !== "deduct-back-only";
-    const D = Math.max(100, cab.depth - (deductFront && cab.hasFronts !== false ? S.mdfThk : 0));
+    const frontThkVal = (() => {
+      for (const r of cab.rows) for (const col of r.columns) if (col.door) {
+        if (col.door.material === "glass") return S.glassThk;
+        return col.door.material === "mdf" ? col.door.mdfThk || S.mdfThk : S.bodyThk;
+      }
+      return S.mdfThk;
+    })();
+    const backThkVal = cab.hasBack !== false && cab.backMaterial === "plywood" ? S.bodyThk : S.backThk;
+    const joint = solveCarcassJoints(cab, S, method, cab.height, frontThkVal, backThkVal);
+    const D = joint.depthMm;
+    const boxCount = Array.isArray(cab.stack) && cab.stack.length >= 2 && cab.stack.every((h) => h > 0) ? cab.stack.length : 1;
 
     const addRule = (rule: FittingLinkRule, joints: number) => {
       if (rule.type === "none" || joints <= 0) return;
@@ -846,8 +855,8 @@ export function fittingHardwareBom(cabs: Cabinet[], S: Settings): FittingHardwar
       else if (rule.type === "cabineo") cabineoCount += n;
     };
 
-    addRule(method.fittings.topSide, 2);
-    addRule(method.fittings.bottomSide, 2);
+    addRule(method.fittings.topSide, 2 * boxCount);
+    addRule(method.fittings.bottomSide, 2 * boxCount);
 
     const rowDividers = Math.max(0, cab.rows.length - 1);
     addRule(method.fittings.fixedShelfJoin, rowDividers * 2);

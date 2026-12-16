@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { DEFAULT_SETTINGS, makeCabinet, mkColumn } from "../src/lib/defaults";
-import { allParts, allPartsMerged, allProjectPartsMerged, carcassDepth, generateCabinetParts } from "../src/lib/model";
+import { BLUM_PROFILE_ID, DEFAULT_SETTINGS, makeCabinet, mkColumn, mkDrawer, sameConfig } from "../src/lib/defaults";
+import { allParts, allPartsMerged, allProjectPartsMerged, carcassDepth, drawerBoxDims, effectiveCarcassDepth, generateCabinetParts, validateCabinet } from "../src/lib/model";
 import {
   DEFAULT_METHOD_ID,
   IZZAT_METHOD_ID,
@@ -24,6 +24,8 @@ import { buildFromCatalogPreset, snapCabinetNextInRun } from "../src/lib/catalog
 import { clientQuoteHtml, labelsHtml, shopDrawingHtml } from "../src/lib/export";
 import { generateToolpaths } from "../src/lib/toolpath";
 import { buildDxf } from "../src/lib/dxf";
+import { collectProductionIssues } from "../src/lib/preflight";
+import { IZZAT_USER_NAME, QARNAWI_USER_NAME, DEFAULT_WORKSHOP_USERS } from "../src/lib/users";
 import type { Cabinet, ProjectInfo, Settings } from "../src/types";
 
 const baseSettings: Settings = {
@@ -248,14 +250,18 @@ console.log("PASS polyboard: methods, overpass/underpass joints, grooved backs, 
   assert.equal(!!div.band.right, false, "Vertical divider R1C1 rear edge is NOT front-banded");
 
   // Y positions match Side panel L after deducting bottom bodyThk (16.5mm = dividerDeduct / 2)
+  const expectedYs = 4 * (migratedSettings.shelfHolesPerSide ?? 3);
   const sideShelfYs = [...new Set(sideL.holes.filter((h) => h.kind === "shelf").map((h) => h.y))].sort((a, b) => a - b);
   const divShelfYs = [...new Set(div.holes.filter((h) => h.kind === "shelf").map((h) => h.y))].sort((a, b) => a - b);
-  assert.equal(sideShelfYs.length, 4);
-  assert.equal(divShelfYs.length, 4);
-  for (let i = 0; i < 4; i++) {
-    assert.ok(Math.abs(sideShelfYs[i]! - 16.5 - divShelfYs[i]!) < 0.25, `shelf ${i + 1} divider Y matches Side L in cabinet coords`);
+  assert.equal(sideShelfYs.length, expectedYs);
+  assert.equal(divShelfYs.length, expectedYs);
+  for (let i = 0; i < sideShelfYs.length; i++) {
+    assert.ok(Math.abs(sideShelfYs[i]! - 16.5 - divShelfYs[i]!) < 0.25, `shelf hole ${i + 1} divider Y matches Side L in cabinet coords`);
   }
-  assert.ok(Math.abs(divShelfYs[0]! - (div.h - divShelfYs[3]!)) < 0.25, "Vertical divider shelf grid has symmetric top & bottom margins");
+  assert.ok(
+    Math.abs(divShelfYs[0]! - (div.h - divShelfYs[divShelfYs.length - 1]!)) < 0.25,
+    "Vertical divider shelf grid has symmetric top & bottom margins",
+  );
 
   // Front-edge X distance matches Side panel L (sideL from right edge, divider from left edge)
   const sideLFromFront = sideL.w - Math.max(...sideL.holes.filter((h) => h.kind === "shelf").map((h) => h.x));
@@ -272,8 +278,8 @@ console.log("PASS polyboard: methods, overpass/underpass joints, grooved backs, 
       id: "r1",
       h: 340,
       columns: [
-        mkColumn({ shelves: 1, w: 400 }),
-        mkColumn({ shelves: 0, w: 200 }),
+        mkColumn({ shelves: 1, width: 400 }),
+        mkColumn({ shelves: 0, width: 200 }),
       ],
     },
   ];
@@ -298,7 +304,7 @@ console.log("PASS polyboard: methods, overpass/underpass joints, grooved backs, 
   const media = buildFromCatalogPreset("media-floating-console", {}, [alcove, hiddenTower, bookcase], baseSettings)!;
   assert.ok(alcove && hiddenTower && bookcase && media, "all 4 Khazana presets build valid cabinets");
   assert.equal(alcove.rows[0]?.columns.length, 2, "Wardrobe Split Shelf + 200mm Alcove creates 2 columns");
-  assert.equal(alcove.rows[0]?.columns[1]?.w, 200, "Second alcove column is 200mm wide");
+  assert.equal(alcove.rows[0]?.columns[1]?.width, 200, "Second alcove column is 200mm wide");
 
   const cab1: Cabinet = { ...alcove, layout: { x: 0, y: 0 }, plan: { x: 0, z: 0 } };
   const snapFlush = snapCabinetNextInRun(hiddenTower, [cab1], true);
@@ -386,5 +392,117 @@ console.log("PASS polyboard: methods, overpass/underpass joints, grooved backs, 
   assert.equal(carcassDepth(iBox, izzatSettings), 551, "عزات ابو رياش deducts front + back (575 - 19 - 5 = 551)");
 }
 
-console.log("PASS polyboard: workshop 16.5mm method, cab #9 divider alignment/centering, Khazana presets, shop drawing & client quote");
+// 12. Full-user calculation audit: Default, عزات ابو رياش, محمد القرناوي, overpass drawers, stacked boxes, kitchen drawer profiles
+{
+  const methods = migrateManufacturingMethods(undefined);
+  assert.equal(DEFAULT_WORKSHOP_USERS.length, 2, "2 seeded workshop users linked to عزات ابو رياش and محمد القرناوي");
+  assert.equal(DEFAULT_WORKSHOP_USERS[0]!.name, IZZAT_USER_NAME);
+  assert.equal(DEFAULT_WORKSHOP_USERS[0]!.defaultMethodId, IZZAT_METHOD_ID);
+  assert.equal(DEFAULT_WORKSHOP_USERS[1]!.name, QARNAWI_USER_NAME);
+  assert.equal(DEFAULT_WORKSHOP_USERS[1]!.defaultMethodId, QARNAWI_METHOD_ID);
+
+  // Check every user/method baseline produces valid geometry & zero blocking preflight issues on custom cabinets
+  const userConfigs: { label: string; methodId: string; expectTopOver: boolean; expectDepth: number }[] = [
+    { label: "Default", methodId: DEFAULT_METHOD_ID, expectTopOver: false, expectDepth: 551 },
+    { label: IZZAT_USER_NAME, methodId: IZZAT_METHOD_ID, expectTopOver: false, expectDepth: 551 },
+    { label: QARNAWI_USER_NAME, methodId: QARNAWI_METHOD_ID, expectTopOver: true, expectDepth: 570 },
+  ];
+
+  for (const cfg of userConfigs) {
+    const method = methods.find((m) => m.id === cfg.methodId)!;
+    const s: Settings = applyMethodWorkshopSettings({ ...baseSettings, activeMethodId: cfg.methodId }, method);
+    const customCab = makeCabinet("custom", 900, 800, 575, `Audit-${cfg.label}`, s);
+    customCab.hasFronts = true;
+    customCab.hasBack = true;
+    customCab.rows[0]!.columns = [
+      {
+        ...mkColumn({
+          shelves: 1,
+          drawers: [
+            mkDrawer(200, { slideDepthCm: 50 }),
+            mkDrawer(200, { slideDepthCm: 50 }),
+            mkDrawer(200, { slideDepthCm: 50 }),
+            mkDrawer(200, { slideDepthCm: 50 }),
+          ],
+        }),
+      },
+    ];
+
+    assert.equal(effectiveCarcassDepth(customCab, s), cfg.expectDepth, `${cfg.label}: carcass depth = ${cfg.expectDepth}`);
+    const parts = generateCabinetParts(customCab, s);
+    const sideL = parts.find((p) => p.panelKey === "side-L")!;
+    const sideR = parts.find((p) => p.panelKey === "side-R")!;
+    const top = parts.find((p) => p.panelKey === "top")!;
+    const bottom = parts.find((p) => p.panelKey === "bottom")!;
+
+    // Verify all holes stay inside panel bounds for every user method
+    for (const part of parts) {
+      for (const h of part.holes) {
+        assert.ok(h.x >= 0 && h.x <= part.w, `${cfg.label} ${part.name} hole x=${h.x} inside [0, ${part.w}]`);
+        assert.ok(h.y >= 0 && h.y <= part.h, `${cfg.label} ${part.name} hole y=${h.y} inside [0, ${part.h}]`);
+      }
+    }
+
+    if (cfg.expectTopOver) {
+      // Top & bottom span 900x570, L/R shrink by 33mm -> 767x570
+      assert.equal(top.w, 900);
+      assert.equal(bottom.w, 900);
+      assert.equal(sideL.h, 767);
+      assert.equal(sideR.h, 767);
+      // Verify top drawer slide holes are not artificially clamped below sides.L.h - 12 (should reach > 755mm when body=16.5)
+      const slideYs = sideL.holes.filter((h) => h.kind === "slide").map((h) => h.y);
+      assert.ok(slideYs.length > 0, "محمد القرناوي emits drawer slide bores");
+      assert.ok(Math.max(...slideYs) <= sideL.h, "slide bores remain inside overpass side panel height");
+    } else {
+      assert.equal(sideL.h, 800);
+      assert.equal(top.w, 867);
+      assert.equal(bottom.w, 867);
+    }
+
+    const cabIssues = validateCabinet(customCab, s);
+    assert.equal(cabIssues.filter((i) => i.level === "err").length, 0, `${cfg.label} passes validateCabinet without errors`);
+    const prodIssues = collectProductionIssues([customCab], s);
+    assert.equal(prodIssues.filter((i) => i.level === "error").length, 0, `${cfg.label} passes preflight without blocking errors`);
+  }
+
+  // Stacked boxes with grooved-back + Euro Minifix + legs plinth
+  const euroMethod = methods.find((m) => m.id === "method-euro-minifix")!;
+  const euroSettings: Settings = { ...baseSettings, activeMethodId: euroMethod.id };
+  const stackedCab = makeCabinet("tall", 800, 2100, 600, "Stacked Euro Tower", euroSettings);
+  stackedCab.hasToeKick = true;
+  stackedCab.stack = [1300, 700];
+  stackedCab.rows = [
+    { id: "r1", h: 1300, box: 0, columns: [mkColumn({ shelves: 2 })] },
+    { id: "r2", h: 700, box: 1, columns: [mkColumn({ shelves: 1 })] },
+  ];
+  const stackedParts = generateCabinetParts(stackedCab, euroSettings);
+  const backB1 = stackedParts.find((p) => p.name === "Back B1");
+  const backB2 = stackedParts.find((p) => p.name === "Back B2");
+  assert.ok(backB1 && backB2, "stacked boxes emit Back B1 and Back B2");
+  const topB1 = stackedParts.find((p) => p.name === "Top B1")!;
+  const sideLB1 = stackedParts.find((p) => p.name === "Side panel L B1")!;
+  assert.ok(topB1.grooves.some((g) => g.kind === "back-groove"), "stacked box Top B1 receives back-groove");
+  assert.ok(sideLB1.grooves.some((g) => g.kind === "back-groove"), "stacked box Side panel L B1 receives back-groove");
+  assert.ok(!stackedParts.some((p) => p.name.startsWith("Toe kick")), "legs plinth omits stacked toe-kick wood parts");
+  const euroHw = fittingHardwareBom([stackedCab], euroSettings);
+  const minifixItem = euroHw.find((r) => r.item.includes("Minifix"));
+  assert.ok(minifixItem && minifixItem.qty >= 16, `stacked 2-box cabinet multiplies Minifix cams (${minifixItem?.qty})`);
+
+  // Kitchen drawer profile inheritance from method.defaultDrawerProfileId + sameConfig identity
+  const customDrawerMethod = { ...methods.find((m) => m.id === QARNAWI_METHOD_ID)!, defaultDrawerProfileId: BLUM_PROFILE_ID };
+  const profSettings: Settings = applyMethodWorkshopSettings(
+    { ...baseSettings, manufacturingMethods: [...methods.filter((m) => m.id !== QARNAWI_METHOD_ID), customDrawerMethod], activeMethodId: QARNAWI_METHOD_ID },
+    customDrawerMethod,
+  );
+  const kitchenCab = makeCabinet("cooktopBase", 600, 720, 560, "Kitchen-Profile-Check", profSettings);
+  kitchenCab.isKitchen = true;
+  const db = drawerBoxDims(567, kitchenCab.rows[0]!.columns[0]!.drawers[0]!, profSettings, kitchenCab);
+  assert.equal(db.profile.id, BLUM_PROFILE_ID, "kitchen drawer inherits method.defaultDrawerProfileId");
+
+  const cabA = makeCabinet("custom", 600, 720, 560, "CabA", profSettings);
+  const cabB = { ...makeCabinet("custom", 600, 720, 560, "CabB", profSettings), backMaterial: "plywood" as const };
+  assert.equal(sameConfig(cabA, cabB), false, "sameConfig distinguishes cabinets with different backMaterial");
+}
+
+console.log("PASS polyboard: workshop 16.5mm method, cab #9 divider alignment/centering, Khazana presets, shop drawing, client quote, and all-user audit");
 

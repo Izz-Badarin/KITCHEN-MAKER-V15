@@ -382,7 +382,9 @@ export function labelsHtml(cabs: Cabinet[], S: Settings, ov: GrainOverrides = {}
   const cards: string[] = [];
   allParts(cabs, S, ov, panels, rot, {}, size, cutList).forEach((p, idx) => {
     const partNo = p.partNumber ?? idx + 1;
-    const isDivOpp = /vertical divider|sub col divider/i.test(p.name) && !!p.band.left && !p.band.right;
+    const isDivOpp =
+      /vertical divider|sub col divider/i.test(p.name) &&
+      ((!!p.band.left && !p.band.right) || (!!p.band.top && !p.band.bottom));
     const frontTag = isDivOpp
       ? "FRONT: LEFT (opp Side L)"
       : /side panel L/i.test(p.name)

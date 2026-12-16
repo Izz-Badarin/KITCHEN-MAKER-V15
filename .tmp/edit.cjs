@@ -982,6 +982,12 @@ var carcassDepth = (c, S) => {
   const deductFront = resolveCabinetMethod(c, S).structure.carcassDepthMode !== "deduct-back-only";
   return Math.max(40, c.depth - (deductFront && c.hasFronts !== false ? frontThk(c, S) : 0) - (c.hasBack !== false ? backThkOf(c, S) : 0));
 };
+function effectiveCarcassDepth(c, S) {
+  const method = resolveCabinetMethod(c, S);
+  if (method.structure.backMode === "applied") return carcassDepth(c, S);
+  const deductFront = method.structure.carcassDepthMode !== "deduct-back-only";
+  return Math.max(40, c.depth - (deductFront && c.hasFronts !== false ? frontThk(c, S) : 0));
+}
 function frontThk(c, S) {
   for (const r of c.rows) for (const col of r.columns) if (col.door) {
     const d = col.door;
@@ -1204,7 +1210,7 @@ function validateCabinet(c, S) {
           }
         });
         {
-          const Dv = carcassDepth(c, S);
+          const Dv = effectiveCarcassDepth(c, S);
           const bkV = drawerBank(col, r.h, S);
           col.drawers.forEach((d, di) => {
             const drawerSettings = drawerSettingsFor(d, S, c.isKitchen, c);

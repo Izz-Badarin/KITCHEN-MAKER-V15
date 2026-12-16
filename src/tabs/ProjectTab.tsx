@@ -13,6 +13,7 @@ import {
   Ruler,
   ScanSearch,
   Search,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   UserPlus,
@@ -99,6 +100,7 @@ export function ProjectTab({
   panels = [],
   setPanels,
   onOpenWizard,
+  onOpenCustomBuilder,
 }: {
   cabinets: Cabinet[];
   settings: Settings;
@@ -114,6 +116,7 @@ export function ProjectTab({
   panels?: PanelItem[];
   setPanels?: (fn: (p: PanelItem[]) => PanelItem[]) => void;
   onOpenWizard?: () => void;
+  onOpenCustomBuilder?: () => void;
 }) {
   const [name, setName] = useState("");
   const [type, setType] = useState<CabinetType>("custom");
@@ -247,11 +250,18 @@ export function ProjectTab({
             <span className="flex items-center gap-1.5 font-display text-[12.5px] font-semibold text-ink-100">
               <Box size={15} className="text-sky-600 dark:text-sky-400" /> Add Cabinet
             </span>
-            {onOpenWizard && (
-              <Btn size="sm" variant="primary" onClick={onOpenWizard} title="Open 3-step Guided Kitchen & Wardrobe Builder">
-                <Sparkles size={12} /> Guided Builder
-              </Btn>
-            )}
+            <div className="flex items-center gap-1.5">
+              {onOpenCustomBuilder && (
+                <Btn size="sm" variant="default" onClick={onOpenCustomBuilder} title="Build any custom cabinet from scratch (dimensions, rows, columns, doors, drawers, method)">
+                  <SlidersHorizontal size={12} /> Custom
+                </Btn>
+              )}
+              {onOpenWizard && (
+                <Btn size="sm" variant="primary" onClick={onOpenWizard} title="Open 3-step Guided Kitchen & Wardrobe Builder">
+                  <Sparkles size={12} /> Guided
+                </Btn>
+              )}
+            </div>
           </div>
           <div className="p-4">
 
