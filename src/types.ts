@@ -310,6 +310,8 @@ export interface Cabinet {
   qty: number;
   isKitchen: boolean;
   hasToeKick: boolean;
+  /** Per-cabinet toe kick height (mm); overrides Settings.kickHeight when > 0, 0 disables toe kick. */
+  kickHeight?: number;
   hasFronts: boolean;
   hasBack: boolean;
   /**
@@ -914,6 +916,9 @@ export interface MethodWorkshopSnapshot {
   mdfThk?: number;
   backThk?: number;
   dividerDeduct?: number;
+  shelfGapMin?: number;
+  shelfGapMax?: number;
+  shelfGapTarget?: number;
   shelfHoleCenter?: number;
   shelfHoleSpacing?: number;
   shelfHolesPerSide?: number;

@@ -44,7 +44,7 @@ const check = (label: string, ok: boolean, detail = "") => {
 
 const S: Settings = { ...DEFAULT_SETTINGS };
 
-/* 1 — toe kick: sides = carcass depth − kickDepth, front = width − 2×thk */
+/* 1 — toe kick: front = width − 10, sides = outer depth − 75 − bodyThk (×2) */
 {
   const c = makeCabinet("base", 600, 720, 600, "KickTest");
   c.hasToeKick = true;
@@ -54,8 +54,12 @@ const S: Settings = { ...DEFAULT_SETTINGS };
   const side = kick.find((p) => p.name.includes("side"));
   check("kick exists on base unit", kick.length >= 2, `${kick.length}`);
   check("kick height = setting", !!front && Math.min(front.w, front.h) === S.kickHeight, `${front?.w}×${front?.h}`);
-  check("kick front w = 600−2×16.5", !!front && Math.max(front.w, front.h) === 567, `${front?.w}×${front?.h}`);
-  check("kick side w = carcassDepth−50", !!side && Math.min(side.w, side.h) === S.kickHeight && Math.max(side.w, side.h) === Math.round(carcassDepth(c, S)) - S.kickDepth, `${side?.w}×${side?.h} (carcass=${Math.round(carcassDepth(c, S))})`);
+  check("kick front w = 600−10", !!front && Math.max(front.w, front.h) === 590, `${front?.w}×${front?.h}`);
+  check(
+    "kick side w = D−75−bodyThk",
+    !!side && Math.min(side.w, side.h) === S.kickHeight && Math.max(side.w, side.h) === Math.round((c.depth - 75 - S.bodyThk) * 10) / 10 && side.qty === 2,
+    `${side?.w}×${side?.h} qty=${side?.qty}`,
+  );
   check("no kick on wall unit", allParts([makeCabinet("wall", 800, 720, 350, "W")], S).every((p) => !p.name.includes("Toe kick")));
   check("kickH helper", kickH(c, S) === S.kickHeight && kickH(makeCabinet("wall", 800, 720, 350, "W"), S) === 0);
 }

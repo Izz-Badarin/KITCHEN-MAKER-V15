@@ -459,9 +459,9 @@ export function CadSplit2DCanvas({
                 ) : (
                   <g>
                     <rect
-                      x={padL + (method.structure.plinthMode === "integrated-sides" ? T : 18)}
+                      x={padL + 5}
                       y={sy(kh)}
-                      width={Math.max(20, W - (method.structure.plinthMode === "integrated-sides" ? 2 * T : 36))}
+                      width={Math.max(20, W - 10)}
                       height={kh}
                       fill={palette.mutedFill}
                       stroke={palette.dimStroke}
@@ -924,18 +924,33 @@ export function CadSplit2DCanvas({
                       />
                     )}
 
-                    {/* Toe Kick Section */}
-                    {kh > 0 && (
-                      <rect
-                        x={padL + Math.max(0, carcD - 30 - T)}
-                        y={sy(kh)}
-                        width={T}
-                        height={kh}
-                        fill={palette.mutedFill}
-                        stroke={palette.dimStroke}
-                        strokeWidth={1.5}
-                      />
-                    )}
+                    {/* Toe Kick Section (side panel (D - 75 - T) + front plank 75mm behind outer front D) */}
+                    {kh > 0 && (() => {
+                      const kickSideW = Math.max(20, D - 75 - T);
+                      return (
+                        <g>
+                          <rect
+                            x={xRear}
+                            y={sy(kh)}
+                            width={kickSideW}
+                            height={kh}
+                            fill={palette.mutedFill}
+                            stroke={palette.dimStroke}
+                            strokeWidth={1.2}
+                            strokeDasharray="4 3"
+                          />
+                          <rect
+                            x={xRear + kickSideW}
+                            y={sy(kh)}
+                            width={T}
+                            height={kh}
+                            fill={palette.mutedFill}
+                            stroke={palette.dimStroke}
+                            strokeWidth={1.6}
+                          />
+                        </g>
+                      );
+                    })()}
 
                     {/* Internal Shelves & Row Dividers in Cross-Section */}
                     {rowGeoms.map(({ row, ri, yBottom }) => (

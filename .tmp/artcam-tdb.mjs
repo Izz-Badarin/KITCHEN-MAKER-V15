@@ -340,13 +340,23 @@ var WORKSHOP_165_SNAPSHOT = {
   shelfIncrease: 0.5,
   slotWidth: 18.5,
   slotFromFront: 80,
-  kickInNesting: false,
+  kickInNesting: true,
   clampHoles: false,
   bandMarkers: false,
   mdfSheet: "3050x1220",
   plyName: "Polyboard WHITE",
   plyColor: "#ffffff",
   plySolid: true
+};
+var QARNAWI_WORKSHOP_SNAPSHOT = {
+  ...WORKSHOP_165_SNAPSHOT,
+  shelfGapMin: 400,
+  shelfGapMax: 450,
+  shelfGapTarget: 425,
+  shelfFrontSetback: 20,
+  shelfHolesPerSide: 1,
+  shelfHoleCenter: 59,
+  kickInNesting: true
 };
 function defaultManufacturingMethods() {
   return [
@@ -463,7 +473,7 @@ function defaultManufacturingMethods() {
         fixedShelfJoin: { ...NO_FITTING },
         backJoin: { ...NO_FITTING }
       },
-      workshopSettings: { ...WORKSHOP_165_SNAPSHOT }
+      workshopSettings: { ...QARNAWI_WORKSHOP_SNAPSHOT }
     },
     {
       id: "method-euro-minifix",
@@ -590,7 +600,20 @@ function migrateManufacturingMethods(raw) {
         fixedShelfJoin: cleanRule(item.fittings?.fixedShelfJoin, matchingBuiltin.fittings.fixedShelfJoin),
         backJoin: cleanRule(item.fittings?.backJoin, matchingBuiltin.fittings.backJoin)
       },
-      ...item.workshopSettings ? { workshopSettings: { ...item.workshopSettings } } : matchingBuiltin.workshopSettings ? { workshopSettings: { ...matchingBuiltin.workshopSettings } } : {}
+      ...(() => {
+        const rawWs = item.workshopSettings ? { ...item.workshopSettings } : matchingBuiltin.workshopSettings ? { ...matchingBuiltin.workshopSettings } : void 0;
+        if (!rawWs) return {};
+        if (item.id === QARNAWI_METHOD_ID) {
+          const isLegacyWorkshopWs = rawWs.shelfHoleCenter === 39 && rawWs.shelfHolesPerSide === 3 && rawWs.shelfFrontSetback === 5 && rawWs.shelfGapMin == null;
+          return {
+            workshopSettings: isLegacyWorkshopWs ? { ...rawWs, ...QARNAWI_WORKSHOP_SNAPSHOT } : { ...QARNAWI_WORKSHOP_SNAPSHOT, ...rawWs, kickInNesting: true }
+          };
+        }
+        if (item.id === IZZAT_METHOD_ID || item.id === WORKSHOP_METHOD_ID) {
+          return { workshopSettings: { ...rawWs, kickInNesting: true } };
+        }
+        return { workshopSettings: rawWs };
+      })()
     });
   }
   if (!out.some((m) => m.id === DEFAULT_METHOD_ID)) out.unshift(std);
@@ -968,6 +991,20 @@ function migrateSettings(raw) {
   base.bomWastePct = wastePctOf(base);
   base.manufacturingMethods = migrateManufacturingMethods(raw?.manufacturingMethods);
   base.activeMethodId = base.manufacturingMethods.some((m) => m.id === raw?.activeMethodId) ? raw.activeMethodId : DEFAULT_METHOD_ID;
+  if (base.activeMethodId === IZZAT_METHOD_ID || base.activeMethodId === QARNAWI_METHOD_ID || base.activeMethodId === WORKSHOP_METHOD_ID) {
+    base.kickInNesting = true;
+  }
+  if (base.activeMethodId === QARNAWI_METHOD_ID) {
+    const isLegacyQarnawi = raw?.shelfHoleCenter === 39 && raw?.shelfHolesPerSide === 3 && raw?.shelfFrontSetback === 5 && raw?.shelfGapMin == null;
+    if (isLegacyQarnawi || raw?.shelfHoleCenter == null) {
+      base.shelfGapMin = QARNAWI_WORKSHOP_SNAPSHOT.shelfGapMin ?? 400;
+      base.shelfGapMax = QARNAWI_WORKSHOP_SNAPSHOT.shelfGapMax ?? 450;
+      base.shelfGapTarget = QARNAWI_WORKSHOP_SNAPSHOT.shelfGapTarget ?? 425;
+      base.shelfFrontSetback = QARNAWI_WORKSHOP_SNAPSHOT.shelfFrontSetback ?? 20;
+      base.shelfHolesPerSide = QARNAWI_WORKSHOP_SNAPSHOT.shelfHolesPerSide ?? 1;
+      base.shelfHoleCenter = QARNAWI_WORKSHOP_SNAPSHOT.shelfHoleCenter ?? 59;
+    }
+  }
   if (!raw?.colorEdge || raw.colorEdge === "#f5b33c") base.colorEdge = "#0284c7";
   return base;
 }

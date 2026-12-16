@@ -41,7 +41,7 @@ import {
   validateCabinet,
 } from "../lib/model";
 import { assignDrawerProfile } from "../lib/drawerHardware";
-import { defaultManufacturingMethods, resolveCabinetMethod, solveCarcassJoints } from "../lib/polyboard";
+import { defaultManufacturingMethods, resolveCabinetMethod, resolveCabinetShelfSettings, solveCarcassJoints } from "../lib/polyboard";
 import { resizeRowsToTarget } from "../lib/editCabinet";
 import {
   CATALOG_CATEGORIES,
@@ -96,7 +96,8 @@ function detectColumnKind(col: ColumnSpec): ColumnContentKind {
 
 function buildInitialCustomCabinet(existingCabinets: Cabinet[], settings: Settings): Cabinet {
   const name = nextCopyName("Custom-01", existingCabinets.map((c) => c.name));
-  const base = makeCabinet("custom", 600, 720, 560, name, settings);
+  const kick = TYPE_META.custom.kick ? settings.kickHeight : 0;
+  const base = makeCabinet("custom", 600, 720 + kick, 560, name, settings, { kickHeight: kick, hasToeKick: kick > 0 });
   return {
     ...base,
     hasFronts: true,
@@ -127,12 +128,16 @@ export function QuickAddWizardModal({
   const [category, setCategory] = useState<CatalogCategory | "all">("base");
   const [presetId, setPresetId] = useState<string>(CATALOG_PRESETS[0].id);
   const [width, setWidth] = useState<number>(CATALOG_PRESETS[0].defaultDims[0]);
-  const [height, setHeight] = useState<number>(CATALOG_PRESETS[0].defaultDims[1]);
+  const [boxH, setBoxH] = useState<number>(
+    Math.max(120, CATALOG_PRESETS[0].defaultDims[1] - (CATALOG_PRESETS[0].defaultToeKick ? settings.kickHeight : 0)),
+  );
+  const [presetKickH, setPresetKickH] = useState<number>(
+    CATALOG_PRESETS[0].defaultToeKick && TYPE_META[CATALOG_PRESETS[0].type].kick ? settings.kickHeight : 0,
+  );
   const [depth, setDepth] = useState<number>(CATALOG_PRESETS[0].defaultDims[2]);
   const [qty, setQty] = useState<number>(1);
   const [name, setName] = useState<string>(CATALOG_PRESETS[0].name);
   const [isKitchen, setIsKitchen] = useState<boolean>(CATALOG_PRESETS[0].defaultKitchen);
-  const [hasToeKick, setHasToeKick] = useState<boolean>(CATALOG_PRESETS[0].defaultToeKick);
   const [frontChoice, setFrontChoice] = useState<FrontChoice>("preset");
   const [shelves, setShelves] = useState<number>(1);
   const [finish, setFinish] = useState<"white" | "oak">(settings.mdfFinish ?? "white");
@@ -173,28 +178,35 @@ export function QuickAddWizardModal({
   const selectPreset = (id: string) => {
     const p = CATALOG_PRESETS.find((item) => item.id === id);
     if (!p) return;
+    const defaultKick = p.defaultToeKick && TYPE_META[p.type].kick ? settings.kickHeight : 0;
     setPresetId(p.id);
     setWidth(p.defaultDims[0]);
-    setHeight(p.defaultDims[1]);
+    setBoxH(Math.max(120, p.defaultDims[1] - defaultKick));
+    setPresetKickH(defaultKick);
     setDepth(p.defaultDims[2]);
     setIsKitchen(p.defaultKitchen);
-    setHasToeKick(p.defaultToeKick);
     setName(p.name);
     setFrontChoice("preset");
   };
+
+  const effPresetKick = TYPE_META[preset.type].kick ? Math.max(0, Math.round(presetKickH * 10) / 10) : 0;
+  const presetTotalH = Math.max(120, Math.round(boxH + effPresetKick));
+  const presetHasToeKick = effPresetKick > 0;
 
   const draftCabinet = useMemo<Cabinet>(() => {
     const base = {
       ...preset.build(
         {
           width,
-          height,
+          height: presetTotalH,
           depth,
           name,
           qty,
           isKitchen,
-          hasToeKick,
+          hasToeKick: presetHasToeKick,
+          kickHeight: effPresetKick,
           doorFinish: finish,
+          methodId: presetMethodId || settings.activeMethodId,
         },
         settings,
       ),
@@ -259,7 +271,7 @@ export function QuickAddWizardModal({
       hasFronts,
       rows: [{ id: uid(), h: BH, columns: [col] }],
     };
-  }, [preset, width, height, depth, name, qty, isKitchen, hasToeKick, finish, frontChoice, shelves, settings, presetMethodId, presetMatId]);
+  }, [preset, width, presetTotalH, depth, name, qty, isKitchen, presetHasToeKick, effPresetKick, finish, frontChoice, shelves, settings, presetMethodId, presetMatId]);
 
   const activeRow = useMemo(
     () => customCab.rows.find((r) => r.id === selectedRowId) ?? customCab.rows[0] ?? null,
@@ -291,20 +303,28 @@ export function QuickAddWizardModal({
     setCustomCab((prev) => mutator(prev));
   };
 
-  const setCustomHeightOrKick = (nextHeight: number, nextKick: boolean, nextType: CabinetType = customCab.type) => {
+  const setCustomBoxHeight = (nextBoxH: number) => {
     updateCustom((prev) => {
-      const H = Math.max(120, Math.round(nextHeight));
-      const allowedKick = nextKick && TYPE_META[nextType].kick;
-      const nextCab: Cabinet = {
+      const targetBH = Math.max(80, Math.round(nextBoxH));
+      const curKick = kickH(prev, settings);
+      return {
+        ...prev,
+        height: targetBH + curKick,
+        rows: resizeRowsToTarget(prev.rows, targetBH),
+      };
+    });
+  };
+
+  const setCustomKickHeight = (nextKickH: number, nextType: CabinetType = customCab.type) => {
+    updateCustom((prev) => {
+      const curBH = boxHeight(prev, settings);
+      const effKick = TYPE_META[nextType].kick ? Math.max(0, Math.round(nextKickH * 10) / 10) : 0;
+      return {
         ...prev,
         type: nextType,
-        height: H,
-        hasToeKick: allowedKick,
-      };
-      const targetBH = boxHeight(nextCab, settings);
-      return {
-        ...nextCab,
-        rows: resizeRowsToTarget(prev.rows, targetBH),
+        kickHeight: effKick,
+        hasToeKick: effKick > 0,
+        height: curBH + effKick,
       };
     });
   };
@@ -412,6 +432,8 @@ export function QuickAddWizardModal({
     const slideCm = AVAILABLE_DRAWER_DEPTHS.includes(slideRaw) ? slideRaw : 45;
     const defaultProfId = customJoint.method.defaultDrawerProfileId || settings.defaultDrawerProfileId;
 
+    const cabS = resolveCabinetShelfSettings(customCab, settings);
+
     updateActiveCol((col, row) => {
       if (kind === "open") {
         return {
@@ -421,7 +443,7 @@ export function QuickAddWizardModal({
           drawers: [],
           rail: "off",
           splitter: false,
-          shelves: Math.max(1, col.shelves || recommendedShelves(row.h, settings)),
+          shelves: Math.max(1, col.shelves || recommendedShelves(row.h, cabS)),
         };
       }
       if (kind === "fixed") {
@@ -437,7 +459,7 @@ export function QuickAddWizardModal({
           fixed: false,
           drawers: [],
           rail: "off",
-          shelves: Math.max(1, col.shelves || recommendedShelves(row.h, settings)),
+          shelves: Math.max(1, col.shelves || recommendedShelves(row.h, cabS)),
           door: mkDoor(doorType, {
             swing,
             material,
@@ -644,7 +666,10 @@ export function QuickAddWizardModal({
                         value={customCab.type}
                         onChange={(e) => {
                           const nextType = e.target.value as CabinetType;
-                          setCustomHeightOrKick(customCab.height, customCab.hasToeKick, nextType);
+                          const nextKick = TYPE_META[nextType].kick
+                            ? (customCab.kickHeight ?? (customCab.hasToeKick ? settings.kickHeight : settings.kickHeight))
+                            : 0;
+                          setCustomKickHeight(nextKick, nextType);
                         }}
                       >
                         {Object.entries(TYPE_META).map(([k, meta]) => (
@@ -663,7 +688,7 @@ export function QuickAddWizardModal({
                     </Field>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-2.5">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                     <Field label="Width (mm)">
                       <Num
                         min={120}
@@ -671,11 +696,21 @@ export function QuickAddWizardModal({
                         onChange={(v) => updateCustom((prev) => ({ ...prev, width: Math.max(120, Math.round(v)) }))}
                       />
                     </Field>
-                    <Field label="Height (mm)">
+                    <Field label="Box Height (mm)">
                       <Num
-                        min={120}
-                        value={customCab.height}
-                        onChange={(v) => setCustomHeightOrKick(v, customCab.hasToeKick)}
+                        min={80}
+                        value={boxHeight(customCab, settings)}
+                        onChange={(v) => setCustomBoxHeight(v)}
+                      />
+                    </Field>
+                    <Field label="Toe Kick (mm)">
+                      <Num
+                        min={0}
+                        allowEmptyZero
+                        placeholder="0"
+                        disabled={!TYPE_META[customCab.type].kick}
+                        value={kickH(customCab, settings)}
+                        onChange={(v) => setCustomKickHeight(v)}
                       />
                     </Field>
                     <Field label="Depth (mm)">
@@ -703,14 +738,14 @@ export function QuickAddWizardModal({
                         {qw}
                       </button>
                     ))}
-                    <span className="text-ink-400 ml-2 mr-1">H:</span>
+                    <span className="text-ink-400 ml-2 mr-1">Box H:</span>
                     {[720, 800, 900, 2100].map((qh) => (
                       <button
                         key={qh}
                         type="button"
-                        onClick={() => setCustomHeightOrKick(qh, customCab.hasToeKick)}
+                        onClick={() => setCustomBoxHeight(qh)}
                         className={`rounded border px-2 py-0.5 font-mono tabular-nums ${
-                          customCab.height === qh
+                          Math.round(boxHeight(customCab, settings)) === qh
                             ? "border-sky-500 bg-sky-500/15 text-sky-800 dark:text-sky-200 font-semibold"
                             : "border-slate-200 dark:border-white/[0.08] bg-white dark:bg-ink-900 text-ink-300"
                         }`}
@@ -718,6 +753,9 @@ export function QuickAddWizardModal({
                         {qh}
                       </button>
                     ))}
+                    <span className="ml-auto font-mono text-[11px] tabular-nums text-sky-700 dark:text-sky-300">
+                      Total H: {Math.round(customCab.height)} mm
+                    </span>
                   </div>
 
                   {isNotched(customCab.type) && (
@@ -804,16 +842,12 @@ export function QuickAddWizardModal({
                   </div>
 
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                    <label className={`flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-[11.5px] cursor-pointer ${TYPE_META[customCab.type].kick ? "" : "opacity-50 cursor-not-allowed"} border-slate-200 dark:border-white/[0.08] bg-white dark:bg-ink-900`}>
-                      <input
-                        type="checkbox"
-                        className="chk !h-3.5 !w-3.5"
-                        disabled={!TYPE_META[customCab.type].kick}
-                        checked={customCab.hasToeKick && TYPE_META[customCab.type].kick}
-                        onChange={(e) => setCustomHeightOrKick(customCab.height, e.target.checked)}
-                      />
-                      <span>Toe kick ({settings.kickHeight}mm)</span>
-                    </label>
+                    <div className={`flex items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-[11.5px] ${TYPE_META[customCab.type].kick ? "" : "opacity-50"} border-slate-200 dark:border-white/[0.08] bg-white dark:bg-ink-900`}>
+                      <span>Toe kick</span>
+                      <span className="font-mono text-[11px] tabular-nums text-sky-700 dark:text-sky-300">
+                        {kickH(customCab, settings) > 0 ? `${kickH(customCab, settings)}mm` : "Off"}
+                      </span>
+                    </div>
                     <label className="flex items-center gap-2 rounded-md border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-ink-900 px-2.5 py-1.5 text-[11.5px] cursor-pointer">
                       <input
                         type="checkbox"
@@ -1403,12 +1437,22 @@ export function QuickAddWizardModal({
                     </Field>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-3">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                     <Field label="Width (mm)">
                       <Num min={120} value={width} onChange={(v) => setWidth(Math.max(120, Math.round(v)))} />
                     </Field>
-                    <Field label="Height (mm)">
-                      <Num min={120} value={height} onChange={(v) => setHeight(Math.max(120, Math.round(v)))} />
+                    <Field label="Box Height (mm)">
+                      <Num min={80} value={boxH} onChange={(v) => setBoxH(Math.max(80, Math.round(v)))} />
+                    </Field>
+                    <Field label="Toe Kick (mm)">
+                      <Num
+                        min={0}
+                        allowEmptyZero
+                        placeholder="0"
+                        disabled={!TYPE_META[preset.type].kick}
+                        value={effPresetKick}
+                        onChange={(v) => setPresetKickH(Math.max(0, v))}
+                      />
                     </Field>
                     <Field label="Depth (mm)">
                       <Num min={100} value={depth} onChange={(v) => setDepth(Math.max(100, Math.round(v)))} />
@@ -1465,21 +1509,20 @@ export function QuickAddWizardModal({
                       <input type="checkbox" className="chk" checked={isKitchen} onChange={(e) => setIsKitchen(e.target.checked)} />
                     </label>
 
-                    <label className={`flex cursor-pointer items-center justify-between rounded-xl border p-3 ${hasToeKick && TYPE_META[preset.type].kick ? "border-amber-500/45 bg-amber-50 dark:border-amber-400/40 dark:bg-amber-400/10" : "border-slate-200 dark:border-white/[0.08] bg-slate-50 dark:bg-ink-950/60"}`}>
+                    <div className={`flex items-center justify-between rounded-xl border p-3 ${presetHasToeKick ? "border-amber-500/45 bg-amber-50 dark:border-amber-400/40 dark:bg-amber-400/10" : "border-slate-200 dark:border-white/[0.08] bg-slate-50 dark:bg-ink-950/60"}`}>
                       <div>
-                        <div className="text-[12.5px] font-semibold text-ink-100">Toe Kick ({settings.kickHeight} mm)</div>
+                        <div className="text-[12.5px] font-semibold text-ink-100">
+                          Total Height: {presetTotalH} mm
+                        </div>
                         <div className="text-[11px] text-ink-400">
-                          {TYPE_META[preset.type].kick ? "Recessed plinth under carcass" : "Wall unit — no toe kick"}
+                          {TYPE_META[preset.type].kick
+                            ? presetHasToeKick
+                              ? `Box ${boxH}mm + Toe kick ${effPresetKick}mm`
+                              : "Toe kick disabled (enter > 0 to enable)"
+                            : "Wall unit — no toe kick"}
                         </div>
                       </div>
-                      <input
-                        type="checkbox"
-                        className="chk"
-                        disabled={!TYPE_META[preset.type].kick}
-                        checked={hasToeKick && TYPE_META[preset.type].kick}
-                        onChange={(e) => setHasToeKick(e.target.checked)}
-                      />
-                    </label>
+                    </div>
                   </div>
                 </div>
               )}
@@ -1508,7 +1551,8 @@ export function QuickAddWizardModal({
                             onClick={() => {
                               setFrontChoice(val);
                               if (val === "mdf-double" || val === "mdf-single" || val === "glass-double" || val === "open" || val === "hidden-3") {
-                                setShelves(Math.max(1, recommendedShelves(Math.max(200, height - (hasToeKick ? settings.kickHeight : 0)), settings)));
+                                const cabS = resolveCabinetShelfSettings({ methodId: presetMethodId || settings.activeMethodId }, settings);
+                                setShelves(Math.max(1, recommendedShelves(Math.max(200, boxH), cabS)));
                               }
                             }}
                             className={`rounded-lg border px-2.5 py-2 text-left text-[11.5px] font-medium transition-colors ${

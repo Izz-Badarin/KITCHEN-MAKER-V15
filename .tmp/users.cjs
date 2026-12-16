@@ -124,13 +124,23 @@ var WORKSHOP_165_SNAPSHOT = {
   shelfIncrease: 0.5,
   slotWidth: 18.5,
   slotFromFront: 80,
-  kickInNesting: false,
+  kickInNesting: true,
   clampHoles: false,
   bandMarkers: false,
   mdfSheet: "3050x1220",
   plyName: "Polyboard WHITE",
   plyColor: "#ffffff",
   plySolid: true
+};
+var QARNAWI_WORKSHOP_SNAPSHOT = {
+  ...WORKSHOP_165_SNAPSHOT,
+  shelfGapMin: 400,
+  shelfGapMax: 450,
+  shelfGapTarget: 425,
+  shelfFrontSetback: 20,
+  shelfHolesPerSide: 1,
+  shelfHoleCenter: 59,
+  kickInNesting: true
 };
 function defaultManufacturingMethods() {
   return [
@@ -247,7 +257,7 @@ function defaultManufacturingMethods() {
         fixedShelfJoin: { ...NO_FITTING },
         backJoin: { ...NO_FITTING }
       },
-      workshopSettings: { ...WORKSHOP_165_SNAPSHOT }
+      workshopSettings: { ...QARNAWI_WORKSHOP_SNAPSHOT }
     },
     {
       id: "method-euro-minifix",

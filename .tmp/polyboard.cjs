@@ -133,13 +133,23 @@ var WORKSHOP_165_SNAPSHOT = {
   shelfIncrease: 0.5,
   slotWidth: 18.5,
   slotFromFront: 80,
-  kickInNesting: false,
+  kickInNesting: true,
   clampHoles: false,
   bandMarkers: false,
   mdfSheet: "3050x1220",
   plyName: "Polyboard WHITE",
   plyColor: "#ffffff",
   plySolid: true
+};
+var QARNAWI_WORKSHOP_SNAPSHOT = {
+  ...WORKSHOP_165_SNAPSHOT,
+  shelfGapMin: 400,
+  shelfGapMax: 450,
+  shelfGapTarget: 425,
+  shelfFrontSetback: 20,
+  shelfHolesPerSide: 1,
+  shelfHoleCenter: 59,
+  kickInNesting: true
 };
 function defaultManufacturingMethods() {
   return [
@@ -256,7 +266,7 @@ function defaultManufacturingMethods() {
         fixedShelfJoin: { ...NO_FITTING },
         backJoin: { ...NO_FITTING }
       },
-      workshopSettings: { ...WORKSHOP_165_SNAPSHOT }
+      workshopSettings: { ...QARNAWI_WORKSHOP_SNAPSHOT }
     },
     {
       id: "method-euro-minifix",
@@ -383,7 +393,20 @@ function migrateManufacturingMethods(raw) {
         fixedShelfJoin: cleanRule(item.fittings?.fixedShelfJoin, matchingBuiltin.fittings.fixedShelfJoin),
         backJoin: cleanRule(item.fittings?.backJoin, matchingBuiltin.fittings.backJoin)
       },
-      ...item.workshopSettings ? { workshopSettings: { ...item.workshopSettings } } : matchingBuiltin.workshopSettings ? { workshopSettings: { ...matchingBuiltin.workshopSettings } } : {}
+      ...(() => {
+        const rawWs = item.workshopSettings ? { ...item.workshopSettings } : matchingBuiltin.workshopSettings ? { ...matchingBuiltin.workshopSettings } : void 0;
+        if (!rawWs) return {};
+        if (item.id === QARNAWI_METHOD_ID) {
+          const isLegacyWorkshopWs = rawWs.shelfHoleCenter === 39 && rawWs.shelfHolesPerSide === 3 && rawWs.shelfFrontSetback === 5 && rawWs.shelfGapMin == null;
+          return {
+            workshopSettings: isLegacyWorkshopWs ? { ...rawWs, ...QARNAWI_WORKSHOP_SNAPSHOT } : { ...QARNAWI_WORKSHOP_SNAPSHOT, ...rawWs, kickInNesting: true }
+          };
+        }
+        if (item.id === IZZAT_METHOD_ID || item.id === WORKSHOP_METHOD_ID) {
+          return { workshopSettings: { ...rawWs, kickInNesting: true } };
+        }
+        return { workshopSettings: rawWs };
+      })()
     });
   }
   if (!out.some((m) => m.id === DEFAULT_METHOD_ID)) out.unshift(std);
@@ -427,6 +450,9 @@ function extractMethodFromCabinet(cab, S, customName, customId) {
       mdfThk: S.mdfThk,
       backThk: S.backThk,
       dividerDeduct: S.dividerDeduct,
+      shelfGapMin: S.shelfGapMin,
+      shelfGapMax: S.shelfGapMax,
+      shelfGapTarget: S.shelfGapTarget,
       shelfHoleCenter: S.shelfHoleCenter,
       shelfHoleSpacing: S.shelfHoleSpacing,
       shelfHolesPerSide: S.shelfHolesPerSide,
@@ -482,6 +508,9 @@ function extractMethodFromProjectJson(rawText, customName, cabinetIndex = 0) {
         mdfThk,
         backThk,
         dividerDeduct,
+        shelfGapMin: Number.isFinite(rs.shelfGapMin) ? rs.shelfGapMin : 300,
+        shelfGapMax: Number.isFinite(rs.shelfGapMax) ? rs.shelfGapMax : 350,
+        shelfGapTarget: Number.isFinite(rs.shelfGapTarget) ? rs.shelfGapTarget : 325,
         shelfHoleCenter,
         shelfHoleSpacing,
         shelfHolesPerSide,
@@ -489,7 +518,7 @@ function extractMethodFromProjectJson(rawText, customName, cabinetIndex = 0) {
         shelfIncrease: Number.isFinite(rs.shelfIncrease) ? rs.shelfIncrease : 0.5,
         slotWidth: Number.isFinite(rs.slotWidth) ? rs.slotWidth : 18.5,
         slotFromFront: Number.isFinite(rs.slotFromFront) ? rs.slotFromFront : 80,
-        kickInNesting: rs.kickInNesting ?? false,
+        kickInNesting: rs.kickInNesting ?? true,
         clampHoles: rs.clampHoles ?? false,
         bandMarkers: rs.bandMarkers ?? false,
         mdfSheet: rs.mdfSheet ?? "3050x1220",
@@ -543,6 +572,9 @@ function applyMethodWorkshopSettings(S, method) {
     mdfThk: ws.mdfThk ?? S.mdfThk,
     backThk: ws.backThk ?? S.backThk,
     dividerDeduct: ws.dividerDeduct ?? S.dividerDeduct,
+    shelfGapMin: ws.shelfGapMin ?? S.shelfGapMin,
+    shelfGapMax: ws.shelfGapMax ?? S.shelfGapMax,
+    shelfGapTarget: ws.shelfGapTarget ?? S.shelfGapTarget,
     shelfHoleCenter: ws.shelfHoleCenter ?? S.shelfHoleCenter,
     shelfHoleSpacing: ws.shelfHoleSpacing ?? S.shelfHoleSpacing,
     shelfHolesPerSide: ws.shelfHolesPerSide ?? S.shelfHolesPerSide,
@@ -557,6 +589,38 @@ function applyMethodWorkshopSettings(S, method) {
     plyMaterials: nextPlyMaterials,
     defaultPlyId: nextDefaultPlyId,
     defaultDrawerProfileId: nextDefaultDrawerProfileId
+  };
+}
+var STANDARD_SHELF_BASELINE = {
+  shelfGapMin: 300,
+  shelfGapMax: 350,
+  shelfGapTarget: 325,
+  shelfFrontSetback: 5,
+  shelfHoleCenter: 39,
+  shelfHoleSpacing: 32,
+  shelfHolesPerSide: 3,
+  shelfIncrease: 0.5
+};
+function resolveCabinetShelfSettings(cab, S) {
+  const list = S.manufacturingMethods?.length ? S.manufacturingMethods : defaultManufacturingMethods();
+  const method = (cab?.methodId ? list.find((m) => m.id === cab.methodId) : void 0) ?? list.find((m) => m.id === S.activeMethodId);
+  if (!method) return S;
+  const isExplicitCabMethod = Boolean(cab?.methodId && cab.methodId !== S.activeMethodId);
+  const isQarnawi = method.id === QARNAWI_METHOD_ID;
+  const ws = isQarnawi ? { ...QARNAWI_WORKSHOP_SNAPSHOT, ...method.workshopSettings ?? {} } : method.workshopSettings;
+  if (!ws && !isExplicitCabMethod) return S;
+  const effectiveWs = ws ?? (isExplicitCabMethod && S.activeMethodId === QARNAWI_METHOD_ID ? STANDARD_SHELF_BASELINE : void 0);
+  if (!effectiveWs || !isExplicitCabMethod && !isQarnawi) return S;
+  return {
+    ...S,
+    shelfGapMin: effectiveWs.shelfGapMin ?? S.shelfGapMin,
+    shelfGapMax: effectiveWs.shelfGapMax ?? S.shelfGapMax,
+    shelfGapTarget: effectiveWs.shelfGapTarget ?? S.shelfGapTarget,
+    shelfFrontSetback: effectiveWs.shelfFrontSetback ?? S.shelfFrontSetback,
+    shelfHoleCenter: effectiveWs.shelfHoleCenter ?? S.shelfHoleCenter,
+    shelfHoleSpacing: effectiveWs.shelfHoleSpacing ?? S.shelfHoleSpacing,
+    shelfHolesPerSide: effectiveWs.shelfHolesPerSide ?? S.shelfHolesPerSide,
+    shelfIncrease: effectiveWs.shelfIncrease ?? S.shelfIncrease
   };
 }
 function resolveCabinetMethod(cab, S) {
@@ -1052,9 +1116,18 @@ var BLUM_PROFILE_ID = "blum-tandem";
 var DOMICILE_PROFILE_ID = "domicile-standard";
 var DEFAULT_DRAWER_PROFILE_ID = UNIVERSAL_PROFILE_ID;
 var DEFAULT_MACHINE_PROFILE_ID = "generic-router-estimate";
+function defaultMachineTools(toolDiameter = 4, maxStepDown = 3, feedRate = 2400, plungeRate = 600) {
+  return Array.from({ length: 12 }, (_, index) => {
+    const toolNumber = index + 1;
+    if (toolNumber === 1) return { toolNumber, name: "End mill", kind: "router", enabled: true, diameter: toolDiameter, maxStepDown, stepOverPercent: 40, spindleSpeed: 0, feedRate, plungeRate };
+    if (toolNumber === 2) return { toolNumber, name: "Drill bit", kind: "drill", enabled: true, diameter: 4.9, maxStepDown: 3, stepOverPercent: 40, spindleSpeed: 0, feedRate: 1200, plungeRate: 400 };
+    return { toolNumber, name: "", kind: "router", enabled: false, diameter: 4, maxStepDown: 3, stepOverPercent: 40, spindleSpeed: 0, feedRate: 2400, plungeRate: 600, passDepth: 3 };
+  });
+}
 var defaultMachineProfiles = () => [
   createSyntecAtcProfile(DEFAULT_MACHINE_PROFILE_ID)
 ];
+var STOCK_PLY_NAME = "Default Polyboard";
 var PLY_WHITE = "#f2f1ed";
 var defaultPlyMaterials = () => [
   { id: DEFAULT_PLY_ID, name: "Plywood White", color: PLY_WHITE, opacity: 1, solid: true },
@@ -1094,6 +1167,15 @@ var DEFAULT_SLIDE_HOLE_PATTERNS = {
   // kitchen-mode drawers use a dedicated industry pattern (always 50cm slide)
   kitchen: [38, 61, 261.5, 294.5]
 };
+var PREVIOUS_DEFAULT_SLIDE_HOLE_PATTERNS = {
+  "25": [39, 71, 125, 217],
+  "30": [39, 71, 150, 267],
+  "35": [39, 71, 175, 317],
+  "40": [39, 71, 200, 367],
+  "45": [39, 71, 225, 417],
+  "50": [39, 71, 250, 467]
+};
+var LEGACY_SHARED_SLIDE_HOLE_PATTERN = [39, 71, 167, 231];
 function normalizeSlidePatterns(p) {
   const out = {};
   for (const k of [...AVAILABLE_DRAWER_DEPTHS.map(String), "kitchen"]) {
@@ -1101,6 +1183,334 @@ function normalizeSlidePatterns(p) {
     out[k] = Array.isArray(arr) && arr.length ? arr.map(Number) : [...DEFAULT_SLIDE_HOLE_PATTERNS[k]];
   }
   return out;
+}
+function migrateSettings(raw) {
+  const base = { ...DEFAULT_SETTINGS, ...raw ?? {} };
+  const savedMachineProfiles = Array.isArray(raw?.machineProfiles) ? raw.machineProfiles : defaultMachineProfiles();
+  const defaultAtcProfile = createSyntecAtcProfile("atc-migration-default");
+  base.machineProfiles = savedMachineProfiles.filter((profile) => profile && typeof profile.id === "string").map((profile) => {
+    if (profile.customConfigured === true || profile.toolLibraryId === "custom-cnc-v1") {
+      const fallbackTools = defaultMachineTools();
+      const tools2 = Array.from({ length: 12 }, (_, index) => {
+        const toolNumber = index + 1;
+        const savedTool = Array.isArray(profile.tools) ? profile.tools.find((tool) => tool.toolNumber === toolNumber) : void 0;
+        return { ...fallbackTools[index], ...savedTool ?? {}, toolNumber };
+      });
+      const validControllers2 = /* @__PURE__ */ new Set(["grbl", "mach3", "linuxcnc", "syntec-atc", "artcam-atc", "iso-tap"]);
+      const controller = validControllers2.has(profile.controller) ? profile.controller : "syntec-atc";
+      const activeCutTool = tools2.find(
+        (tool) => tool.toolNumber === profile.activeCutToolNumber && tool.enabled && tool.kind === "router"
+      ) ?? tools2.find((tool) => tool.enabled && tool.kind === "router") ?? tools2[0];
+      return {
+        ...profile,
+        id: profile.id || uid(),
+        name: typeof profile.name === "string" && profile.name.trim() ? profile.name.trim() : "Custom CNC Machine",
+        customConfigured: true,
+        controller,
+        tools: tools2,
+        activeCutToolNumber: activeCutTool?.toolNumber ?? 1,
+        activeDrillToolNumber: tools2.some(
+          (tool) => tool.toolNumber === profile.activeDrillToolNumber && tool.enabled && tool.kind === "drill"
+        ) ? profile.activeDrillToolNumber : 0
+      };
+    }
+    if (profile.toolLibraryId === ARTCAM_TDB_TOOL_LIBRARY_ID) {
+      const defaults = defaultMachineTools();
+      const tools2 = Array.from({ length: 12 }, (_, index) => {
+        const toolNumber = index + 1;
+        const savedTool = Array.isArray(profile.tools) ? profile.tools.find((tool) => tool.toolNumber === toolNumber) : void 0;
+        return { ...defaults[index], ...savedTool ?? {}, toolNumber };
+      });
+      const activeCutTool = tools2.find(
+        (tool) => tool.toolNumber === profile.activeCutToolNumber && tool.enabled && tool.kind === "router"
+      ) ?? tools2.find((tool) => tool.enabled && tool.kind === "router");
+      const hasCabinetToolMap = tools2.some(
+        (tool) => tool.toolNumber === ATC_T4_CUT_TOOL_NUMBER && tool.enabled && tool.toolShape === "end-mill"
+      ) && tools2.some(
+        (tool) => tool.toolNumber === ATC_T5_LINEAR_CLEAR_TOOL_NUMBER && tool.enabled && tool.toolShape === "end-mill"
+      );
+      return {
+        ...profile,
+        id: profile.id || uid(),
+        controller: "syntec-atc",
+        operationToolingId: hasCabinetToolMap ? ATC_OPERATION_TOOLING_RULES_ID : "",
+        tools: tools2,
+        activeCutToolNumber: hasCabinetToolMap ? ATC_T4_CUT_TOOL_NUMBER : activeCutTool?.toolNumber ?? 1,
+        activeDrillToolNumber: tools2.some(
+          (tool) => tool.toolNumber === profile.activeDrillToolNumber && tool.enabled && tool.kind === "drill"
+        ) ? profile.activeDrillToolNumber : 0,
+        sourceTdbWarnings: Array.isArray(profile.sourceTdbWarnings) ? profile.sourceTdbWarnings : []
+      };
+    }
+    const legacySyntecAtcPreset = profile.controller === "syntec-atc" && (profile.toolLibraryId === "atc-tools-tdb-v1" || profile.name === "Syntec ATC \xB7 ATC TOOLS.tdb");
+    const importedAtcToolLibrary = profile.toolLibraryId === ATC_TDB_TOOL_LIBRARY_ID || profile.toolLibraryId === "atc-tools-tdb-v1" || profile.name === "Syntec ATC \xB7 ATC TOOLS.tdb" || profile.name === "Syntec ATC \xB7 ATC CNC.tdb";
+    const migrateToTdbTools = !importedAtcToolLibrary;
+    const initializeReferenceToolData = !profile.tools?.length || profile.tools.some((tool) => !Number.isFinite(tool.stepOverPercent) || !Number.isFinite(tool.spindleSpeed));
+    const initializeAtcTooling = profile.operationToolingId !== ATC_OPERATION_TOOLING_RULES_ID;
+    const savedProfileName = typeof profile.name === "string" && profile.name.trim() ? profile.name.trim() : "Machine profile";
+    const tools = Array.from({ length: 12 }, (_, index) => {
+      const toolNumber = index + 1;
+      const savedTool = Array.isArray(profile.tools) ? profile.tools.find((tool) => tool.toolNumber === toolNumber) : void 0;
+      const sourceTool = ATC_TOOL_LIBRARY.find((tool) => tool.toolNumber === toolNumber);
+      const fallback = defaultAtcProfile.tools[index];
+      return {
+        ...fallback,
+        ...!migrateToTdbTools ? savedTool ?? {} : {},
+        toolNumber,
+        name: sourceTool?.name ?? fallback.name,
+        toolShape: sourceTool?.toolShape ?? fallback.toolShape,
+        kind: !migrateToTdbTools && !(initializeAtcTooling && toolNumber === ATC_T5_TOOL_NUMBER && savedTool?.kind === "drill" && Math.abs((savedTool.diameter ?? 0) - 5) <= 0.1) ? savedTool?.kind === "drill" ? "drill" : fallback.kind : fallback.kind,
+        enabled: legacySyntecAtcPreset ? fallback.enabled : migrateToTdbTools ? fallback.enabled : initializeAtcTooling && [
+          ATC_T4_CUT_TOOL_NUMBER,
+          ATC_T5_LINEAR_CLEAR_TOOL_NUMBER
+        ].includes(toolNumber) ? true : typeof savedTool?.enabled === "boolean" ? savedTool.enabled : fallback.enabled,
+        diameter: sourceTool?.diameter ?? fallback.diameter,
+        sourceDescription: sourceTool?.sourceDescription,
+        sourceStepOverMm: sourceTool?.sourceStepOverMm,
+        sourceSpindleSpeedRpm: sourceTool?.sourceSpindleSpeedRpm,
+        sourceFeedRateMmPerSec: sourceTool?.sourceFeedRateMmPerSec,
+        sourcePlungeRateMmPerSec: sourceTool?.sourcePlungeRateMmPerSec,
+        maxStepDown: legacySyntecAtcPreset || migrateToTdbTools || initializeReferenceToolData ? fallback.maxStepDown : savedTool && Number.isFinite(savedTool.maxStepDown) && savedTool.maxStepDown > 0 ? savedTool.maxStepDown : fallback.maxStepDown,
+        stepOverPercent: legacySyntecAtcPreset || initializeReferenceToolData || !savedTool || !Number.isFinite(savedTool.stepOverPercent) ? fallback.stepOverPercent : savedTool.stepOverPercent,
+        spindleSpeed: legacySyntecAtcPreset || initializeReferenceToolData || !savedTool || !Number.isFinite(savedTool.spindleSpeed) ? fallback.spindleSpeed : savedTool.spindleSpeed,
+        feedRate: legacySyntecAtcPreset || migrateToTdbTools || initializeReferenceToolData ? fallback.feedRate : savedTool && Number.isFinite(savedTool.feedRate) && savedTool.feedRate > 0 ? savedTool.feedRate : fallback.feedRate,
+        plungeRate: legacySyntecAtcPreset || migrateToTdbTools || initializeReferenceToolData ? fallback.plungeRate : savedTool && Number.isFinite(savedTool.plungeRate) && savedTool.plungeRate > 0 ? savedTool.plungeRate : fallback.plungeRate,
+        passDepth: 0
+      };
+    });
+    const activeCutToolNumber = tools.find((tool) => tool.toolNumber === ATC_T4_CUT_TOOL_NUMBER)?.toolNumber ?? tools.find((tool) => tool.enabled && tool.kind === "router")?.toolNumber ?? 1;
+    const requestedDrillTool = tools.find(
+      (tool) => tool.toolNumber === profile.activeDrillToolNumber && tool.enabled && tool.kind === "drill"
+    );
+    const activeDrillToolNumber = requestedDrillTool?.toolNumber ?? tools.find((tool) => tool.enabled && tool.kind === "drill")?.toolNumber ?? 0;
+    return {
+      ...profile,
+      id: profile.id || uid(),
+      name: legacySyntecAtcPreset || savedProfileName === "Syntec ATC \xB7 ATC TOOLS.tdb" ? "Syntec ATC \xB7 ATC CNC.tdb" : migrateToTdbTools && (savedProfileName === "GRBL router" || savedProfileName === "Generic router (estimate only)") ? "Syntec ATC \xB7 ATC CNC.tdb" : savedProfileName,
+      controller: "syntec-atc",
+      toolLibraryId: ATC_TDB_TOOL_LIBRARY_ID,
+      operationToolingId: ATC_OPERATION_TOOLING_RULES_ID,
+      spindleSpeedConfigured: legacySyntecAtcPreset || initializeReferenceToolData ? defaultAtcProfile.spindleSpeedConfigured : !migrateToTdbTools && profile.spindleSpeedConfigured === true,
+      spindleSpeed: legacySyntecAtcPreset || initializeReferenceToolData ? defaultAtcProfile.spindleSpeed : !migrateToTdbTools && profile.spindleSpeedConfigured === true && Number.isFinite(profile.spindleSpeed) && profile.spindleSpeed > 0 ? profile.spindleSpeed : 0,
+      toolDiameter: defaultAtcProfile.toolDiameter,
+      maxStepDown: legacySyntecAtcPreset || migrateToTdbTools ? 0 : Number.isFinite(profile.maxStepDown) ? profile.maxStepDown : 0,
+      feedRate: legacySyntecAtcPreset || migrateToTdbTools ? 0 : Number.isFinite(profile.feedRate) ? profile.feedRate : 0,
+      plungeRate: legacySyntecAtcPreset || migrateToTdbTools ? 0 : Number.isFinite(profile.plungeRate) ? profile.plungeRate : 0,
+      rapidRate: legacySyntecAtcPreset || migrateToTdbTools ? 0 : Number.isFinite(profile.rapidRate) ? profile.rapidRate : 0,
+      tools,
+      activeCutToolNumber,
+      activeDrillToolNumber
+    };
+  }).map((profile) => {
+    const firstTool = profile.tools.find((tool) => tool.toolNumber === profile.activeCutToolNumber);
+    return {
+      ...profile,
+      toolDiameter: firstTool.diameter,
+      maxStepDown: firstTool.maxStepDown,
+      feedRate: firstTool.feedRate,
+      plungeRate: firstTool.plungeRate
+    };
+  });
+  const savedCncSimulation = raw?.cncSimulation;
+  const cncDefaults = DEFAULT_SETTINGS.cncSimulation;
+  const positiveCncValue = (value, fallback) => typeof value === "number" && Number.isFinite(value) && value > 0 ? value : fallback;
+  const validControllers = /* @__PURE__ */ new Set(["grbl", "mach3", "linuxcnc", "syntec-atc", "artcam-atc", "iso-tap"]);
+  const validOffsets = /* @__PURE__ */ new Set(["G54", "G55", "G56", "G57", "G58", "G59"]);
+  const validHoldDown = /* @__PURE__ */ new Set(["tabs", "onion-skin", "both"]);
+  const validPark = /* @__PURE__ */ new Set(["safe-z", "g28", "g53-z0"]);
+  base.cncSimulation = {
+    safeZ: positiveCncValue(savedCncSimulation?.safeZ, cncDefaults.safeZ),
+    origin: savedCncSimulation?.origin === "bottom-right" || savedCncSimulation?.origin === "top-left" || savedCncSimulation?.origin === "top-right" ? savedCncSimulation.origin : cncDefaults.origin,
+    grooveDepth: positiveCncValue(savedCncSimulation?.grooveDepth, cncDefaults.grooveDepth),
+    tabCount: typeof savedCncSimulation?.tabCount === "number" && Number.isInteger(savedCncSimulation.tabCount) && savedCncSimulation.tabCount >= 2 ? savedCncSimulation.tabCount : cncDefaults.tabCount,
+    tabWidth: positiveCncValue(savedCncSimulation?.tabWidth, cncDefaults.tabWidth),
+    tabThickness: positiveCncValue(savedCncSimulation?.tabThickness, cncDefaults.tabThickness),
+    playbackSpeed: positiveCncValue(savedCncSimulation?.playbackSpeed, cncDefaults.playbackSpeed),
+    showToolEnvelope: typeof savedCncSimulation?.showToolEnvelope === "boolean" ? savedCncSimulation.showToolEnvelope : cncDefaults.showToolEnvelope,
+    showTabMarkers: typeof savedCncSimulation?.showTabMarkers === "boolean" ? savedCncSimulation.showTabMarkers : cncDefaults.showTabMarkers,
+    controller: savedCncSimulation?.controller && validControllers.has(savedCncSimulation.controller) ? savedCncSimulation.controller : cncDefaults.controller,
+    emitMetricG21: typeof savedCncSimulation?.emitMetricG21 === "boolean" ? savedCncSimulation.emitMetricG21 : cncDefaults.emitMetricG21,
+    workOffset: savedCncSimulation?.workOffset && validOffsets.has(savedCncSimulation.workOffset) ? savedCncSimulation.workOffset : cncDefaults.workOffset,
+    rampEnabled: typeof savedCncSimulation?.rampEnabled === "boolean" ? savedCncSimulation.rampEnabled : cncDefaults.rampEnabled,
+    rampLengthMm: positiveCncValue(savedCncSimulation?.rampLengthMm, cncDefaults.rampLengthMm ?? 24),
+    holdDownMode: savedCncSimulation?.holdDownMode && validHoldDown.has(savedCncSimulation.holdDownMode) ? savedCncSimulation.holdDownMode : cncDefaults.holdDownMode,
+    onionSkinMm: positiveCncValue(savedCncSimulation?.onionSkinMm, cncDefaults.onionSkinMm ?? 0.3),
+    useCannedDrill: typeof savedCncSimulation?.useCannedDrill === "boolean" ? savedCncSimulation.useCannedDrill : cncDefaults.useCannedDrill,
+    vacuumControl: typeof savedCncSimulation?.vacuumControl === "boolean" ? savedCncSimulation.vacuumControl : false,
+    parkMode: savedCncSimulation?.parkMode && validPark.has(savedCncSimulation.parkMode) ? savedCncSimulation.parkMode : cncDefaults.parkMode,
+    optimizeRapids: typeof savedCncSimulation?.optimizeRapids === "boolean" ? savedCncSimulation.optimizeRapids : cncDefaults.optimizeRapids,
+    viewMode: savedCncSimulation?.viewMode === "3d" ? "3d" : "2d",
+    machineHomeX: typeof savedCncSimulation?.machineHomeX === "number" && Number.isFinite(savedCncSimulation.machineHomeX) ? savedCncSimulation.machineHomeX : 0,
+    machineHomeY: typeof savedCncSimulation?.machineHomeY === "number" && Number.isFinite(savedCncSimulation.machineHomeY) ? savedCncSimulation.machineHomeY : 3e3,
+    machineParkZ: positiveCncValue(savedCncSimulation?.machineParkZ, cncDefaults.machineParkZ ?? 100)
+  };
+  for (const profile of base.machineProfiles) {
+    let activeCutTool = profile.tools.find(
+      (tool) => tool.toolNumber === profile.activeCutToolNumber && tool.enabled && tool.kind === "router"
+    );
+    if (!activeCutTool) {
+      activeCutTool = profile.tools.find((tool) => tool.enabled && tool.kind === "router");
+      if (!activeCutTool) {
+        activeCutTool = profile.tools.find((tool) => tool.toolNumber === 1);
+        const defaultRouter = defaultMachineTools(profile.toolDiameter, profile.maxStepDown, profile.feedRate, profile.plungeRate)[0];
+        Object.assign(activeCutTool, defaultRouter);
+      }
+      profile.activeCutToolNumber = activeCutTool.toolNumber;
+    }
+    let activeDrillTool = profile.activeDrillToolNumber === 0 ? void 0 : profile.tools.find(
+      (tool) => tool.toolNumber === profile.activeDrillToolNumber && tool.enabled && tool.kind === "drill"
+    );
+    if (profile.activeDrillToolNumber !== 0 && !activeDrillTool) {
+      activeDrillTool = profile.tools.find((tool) => tool.toolNumber === 2 && tool.toolNumber !== activeCutTool.toolNumber);
+      if (!activeDrillTool) {
+        activeDrillTool = profile.tools.find((tool) => tool.toolNumber !== activeCutTool.toolNumber);
+      }
+      const defaultDrill = defaultMachineTools()[1];
+      Object.assign(activeDrillTool, defaultDrill);
+      profile.activeDrillToolNumber = activeDrillTool.toolNumber;
+    }
+    const firstTool = profile.toolLibraryId === ARTCAM_TDB_TOOL_LIBRARY_ID || profile.customConfigured === true || profile.toolLibraryId === "custom-cnc-v1" ? profile.tools.find((tool) => tool.toolNumber === profile.activeCutToolNumber) ?? profile.tools.find((tool) => tool.enabled && tool.kind === "router") ?? profile.tools[0] : profile.tools.find((tool) => tool.toolNumber === 1);
+    profile.toolDiameter = firstTool.diameter;
+    profile.maxStepDown = firstTool.maxStepDown;
+    profile.feedRate = firstTool.feedRate;
+    profile.plungeRate = firstTool.plungeRate;
+  }
+  if (!base.machineProfiles.length) base.machineProfiles = defaultMachineProfiles();
+  if (!base.machineProfiles.some((profile) => profile.id === base.activeMachineProfileId)) {
+    base.activeMachineProfileId = base.machineProfiles[0].id;
+  }
+  base.toolpathValidationRecords = Array.isArray(raw?.toolpathValidationRecords) ? raw.toolpathValidationRecords.filter(
+    (record) => !!record && typeof record.id === "string" && typeof record.jobName === "string" && typeof record.partKey === "string" && typeof record.geometrySignature === "string" && typeof record.profileId === "string" && Number.isFinite(record.appCutDistanceMm) && Number.isFinite(record.appEstimatedSeconds) && Number.isFinite(record.referenceCutDistanceMm) && Number.isFinite(record.referenceSeconds) && typeof record.recordedAt === "string"
+  ) : [];
+  if (raw?.drawerBottomThk == null) base.drawerBottomThk = base.backThk;
+  if (raw?.kitchenDrawerBoxThk == null) base.kitchenDrawerBoxThk = base.bodyThk;
+  const patArr = raw?.slideHolePattern;
+  const savedPatterns = raw?.slideHolePatterns;
+  if ((!savedPatterns || typeof savedPatterns !== "object" || Array.isArray(savedPatterns)) && Array.isArray(patArr) && patArr.length) {
+    base.slideHolePatterns = Object.fromEntries(AVAILABLE_DRAWER_DEPTHS.map((k) => [String(k), patArr.map(Number)]));
+  }
+  base.slideHolePatterns = normalizeSlidePatterns(base.slideHolePatterns);
+  const lengthKeys = AVAILABLE_DRAWER_DEPTHS.map(String);
+  const legacyPatternRepeatedForEveryLength = !Array.isArray(patArr) && lengthKeys.every(
+    (key) => JSON.stringify(base.slideHolePatterns[key]) === JSON.stringify(LEGACY_SHARED_SLIDE_HOLE_PATTERN)
+  );
+  if (legacyPatternRepeatedForEveryLength) {
+    for (const key of lengthKeys) base.slideHolePatterns[key] = [...DEFAULT_SLIDE_HOLE_PATTERNS[key]];
+  }
+  for (const key of lengthKeys) {
+    if (JSON.stringify(base.slideHolePatterns[key]) === JSON.stringify(PREVIOUS_DEFAULT_SLIDE_HOLE_PATTERNS[key])) {
+      base.slideHolePatterns[key] = [...DEFAULT_SLIDE_HOLE_PATTERNS[key]];
+    }
+  }
+  base.drawerProfiles = normalizeDrawerProfiles(raw?.drawerProfiles ?? [
+    {
+      ...universalProfile(),
+      holePatterns: Object.fromEntries(AVAILABLE_DRAWER_DEPTHS.map((cm) => [String(cm), [...base.slideHolePatterns[String(cm)]]]))
+    },
+    blumProfile(),
+    {
+      ...domicileProfile(),
+      holePatterns: Object.fromEntries(AVAILABLE_DRAWER_DEPTHS.map((cm) => [String(cm), [...base.slideHolePatterns[String(cm)]]]))
+    }
+  ]);
+  if (!base.drawerProfiles.some((p) => p.id === base.defaultDrawerProfileId && !p.archived)) {
+    base.defaultDrawerProfileId = DEFAULT_DRAWER_PROFILE_ID;
+  }
+  const syncBaselineIds = /* @__PURE__ */ new Set([UNIVERSAL_PROFILE_ID, DOMICILE_PROFILE_ID]);
+  base.drawerProfiles = base.drawerProfiles.map((profile) => {
+    if (!syncBaselineIds.has(profile.id)) return profile;
+    const profilePatternsAreSame = lengthKeys.every((key) => {
+      const current = profile.parametersByLength?.[key]?.holePatternX ?? profile.holePatterns[key];
+      const first = profile.parametersByLength?.[lengthKeys[0]]?.holePatternX ?? profile.holePatterns[lengthKeys[0]];
+      return JSON.stringify(current) === JSON.stringify(first);
+    });
+    let holePatterns = profile.holePatterns;
+    let parametersByLength = profile.parametersByLength ?? {};
+    let changed = false;
+    for (const cm of AVAILABLE_DRAWER_DEPTHS) {
+      const key = String(cm);
+      const current = profile.parametersByLength?.[key]?.holePatternX ?? profile.holePatterns[key];
+      const untouchedDefault = JSON.stringify(current) === JSON.stringify(DEFAULT_SLIDE_HOLE_PATTERNS[key]) || JSON.stringify(current) === JSON.stringify(PREVIOUS_DEFAULT_SLIDE_HOLE_PATTERNS[key]);
+      const duplicateLegacyPattern = profilePatternsAreSame && JSON.stringify(base.slideHolePatterns[key]) !== JSON.stringify(current);
+      if (untouchedDefault && JSON.stringify(current) !== JSON.stringify(base.slideHolePatterns[key]) || duplicateLegacyPattern) {
+        if (!changed) holePatterns = { ...profile.holePatterns };
+        if (!changed) parametersByLength = { ...parametersByLength };
+        holePatterns[key] = [...base.slideHolePatterns[key]];
+        parametersByLength[key] = { ...parametersByLength[key] ?? {}, holePatternX: [...base.slideHolePatterns[key]] };
+        changed = true;
+      }
+    }
+    return changed ? { ...profile, holePatterns, parametersByLength } : profile;
+  });
+  base.sheetW = 2440;
+  base.sheetH = 1220;
+  if (base.mdfSheet !== "3050x1220" && base.mdfSheet !== "2440x1220") base.mdfSheet = "auto";
+  const normDim = (v, fb) => typeof v === "number" && Number.isFinite(v) && v >= 200 ? Math.round(v) : fb;
+  const savedSheets = raw?.materialSheets;
+  base.materialSheets = {
+    plywood: {
+      w: normDim(savedSheets?.plywood?.w, 2440),
+      h: normDim(savedSheets?.plywood?.h, 1220)
+    },
+    back: {
+      w: normDim(savedSheets?.back?.w, 2440),
+      h: normDim(savedSheets?.back?.h, 1220)
+    },
+    mdf: {
+      w: normDim(savedSheets?.mdf?.w, base.mdfSheet === "3050x1220" ? 3050 : 2440),
+      h: normDim(savedSheets?.mdf?.h, 1220)
+    }
+  };
+  base.offcutLibrary = Array.isArray(raw?.offcutLibrary) ? raw.offcutLibrary.filter((o) => o && typeof o.id === "string" && Number.isFinite(o.w) && o.w >= 100 && Number.isFinite(o.h) && o.h >= 100 && Number.isFinite(o.thickness) && o.thickness > 0).map((o) => ({
+    id: o.id,
+    material: o.material,
+    matId: o.matId ?? null,
+    thickness: Number(o.thickness),
+    w: Math.round(o.w),
+    h: Math.round(o.h),
+    ...typeof o.label === "string" && o.label.trim() ? { label: o.label.trim() } : {},
+    ...typeof o.createdAt === "string" ? { createdAt: o.createdAt } : {}
+  })) : [];
+  base.useSavedOffcuts = raw?.useSavedOffcuts === true;
+  const savedLib = Array.isArray((raw ?? {}).plyMaterials) ? (raw ?? {}).plyMaterials : null;
+  const lib = (savedLib && savedLib.length ? savedLib : defaultPlyMaterials()).map((m) => ({
+    id: m.id || uid(),
+    name: (m.name || "Plywood").trim(),
+    color: /^#[0-9a-fA-F]{6}$/.test(m.color || "") ? m.color : DEFAULT_PLY_COLOR,
+    opacity: Math.min(1, Math.max(0.05, Number(m.opacity) || 1)),
+    solid: m.solid === true,
+    grainRot: m.grainRot === 90 ? 90 : 0,
+    ...typeof m.sheetW === "number" && Number.isFinite(m.sheetW) && m.sheetW >= 200 ? { sheetW: Math.round(m.sheetW) } : {},
+    ...typeof m.sheetH === "number" && Number.isFinite(m.sheetH) && m.sheetH >= 200 ? { sheetH: Math.round(m.sheetH) } : {}
+  }));
+  for (const m of lib) {
+    if (m.id === DEFAULT_PLY_ID && m.name === STOCK_PLY_NAME && m.color === DEFAULT_PLY_COLOR && !m.solid) {
+      m.name = "Plywood White";
+      m.color = PLY_WHITE;
+      m.solid = true;
+    }
+  }
+  base.plyMaterials = lib;
+  base.defaultPlyId = lib.some((m) => m.id === base.defaultPlyId) ? base.defaultPlyId : lib[0].id;
+  base.bomWastePct = wastePctOf(base);
+  base.manufacturingMethods = migrateManufacturingMethods(raw?.manufacturingMethods);
+  base.activeMethodId = base.manufacturingMethods.some((m) => m.id === raw?.activeMethodId) ? raw.activeMethodId : DEFAULT_METHOD_ID;
+  if (base.activeMethodId === IZZAT_METHOD_ID || base.activeMethodId === QARNAWI_METHOD_ID || base.activeMethodId === WORKSHOP_METHOD_ID) {
+    base.kickInNesting = true;
+  }
+  if (base.activeMethodId === QARNAWI_METHOD_ID) {
+    const isLegacyQarnawi = raw?.shelfHoleCenter === 39 && raw?.shelfHolesPerSide === 3 && raw?.shelfFrontSetback === 5 && raw?.shelfGapMin == null;
+    if (isLegacyQarnawi || raw?.shelfHoleCenter == null) {
+      base.shelfGapMin = QARNAWI_WORKSHOP_SNAPSHOT.shelfGapMin ?? 400;
+      base.shelfGapMax = QARNAWI_WORKSHOP_SNAPSHOT.shelfGapMax ?? 450;
+      base.shelfGapTarget = QARNAWI_WORKSHOP_SNAPSHOT.shelfGapTarget ?? 425;
+      base.shelfFrontSetback = QARNAWI_WORKSHOP_SNAPSHOT.shelfFrontSetback ?? 20;
+      base.shelfHolesPerSide = QARNAWI_WORKSHOP_SNAPSHOT.shelfHolesPerSide ?? 1;
+      base.shelfHoleCenter = QARNAWI_WORKSHOP_SNAPSHOT.shelfHoleCenter ?? 59;
+    }
+  }
+  if (!raw?.colorEdge || raw.colorEdge === "#f5b33c") base.colorEdge = "#0284c7";
+  return base;
 }
 var DEFAULT_SETTINGS = {
   bodyThk: 16.5,
@@ -1632,9 +2042,10 @@ function recommendedShelves(H, S) {
 var row = (h, cols) => ({ id: uid(), h, columns: cols });
 function defaultRows(type, height, width, S = DEFAULT_SETTINGS) {
   void width;
-  const kick = TYPE_META[type].kick ? S.kickHeight : 0;
+  const effS = resolveCabinetShelfSettings({ methodId: S.activeMethodId }, S);
+  const kick = TYPE_META[type].kick ? effS.kickHeight : 0;
   const BH = height - kick;
-  const shel = (H) => recommendedShelves(H, S);
+  const shel = (H) => recommendedShelves(H, effS);
   if (BH < 300) return [row(Math.max(80, BH), [mkColumn()])];
   switch (type) {
     case "custom":
@@ -1693,12 +2104,15 @@ function defaultRows(type, height, width, S = DEFAULT_SETTINGS) {
     }
   }
 }
-function makeCabinet(type, w, h, d, name, settings = DEFAULT_SETTINGS) {
+function makeCabinet(type, w, h, d, name, settings = DEFAULT_SETTINGS, opts) {
   const meta = TYPE_META[type];
-  void meta;
   const W = Math.max(120, Math.round(w));
   const H = Math.max(120, Math.round(h));
   const D = Math.max(100, Math.round(d));
+  const allowKick = meta.kick;
+  const explicitKick = opts?.kickHeight !== void 0 ? Number.isFinite(opts.kickHeight) && opts.kickHeight > 0 ? Math.round(opts.kickHeight * 10) / 10 : 0 : void 0;
+  const hasToeKick = allowKick ? explicitKick !== void 0 ? explicitKick > 0 && opts?.hasToeKick !== false : opts?.hasToeKick === true : false;
+  const effectiveKick = hasToeKick ? explicitKick ?? settings.kickHeight : 0;
   return {
     id: uid(),
     name: name.trim() || meta.label,
@@ -1709,13 +2123,12 @@ function makeCabinet(type, w, h, d, name, settings = DEFAULT_SETTINGS) {
     qty: 1,
     isKitchen: false,
     // kitchen mode is OFF until the user turns it on
-    hasToeKick: false,
-    // toe kick is OFF until the user enables it
+    hasToeKick,
+    ...explicitKick !== void 0 ? { kickHeight: hasToeKick ? effectiveKick : 0 } : !allowKick ? { kickHeight: 0 } : {},
     hasFronts: ["base", "tall", "doorBase", "sinkBase", "cooktopBase"].includes(type),
     hasBack: true,
-    // New cabinets start with toe kicks OFF, so the first row set must fill the
-    // full cabinet height. The Edit tab resizes rows when a kick is enabled.
-    rows: defaultRows(type, H, W, { ...settings, kickHeight: 0 }),
+    // When toe kick is OFF, rows fill full cabinet height; otherwise rows fill H - kick.
+    rows: defaultRows(type, H, W, { ...settings, kickHeight: effectiveKick }),
     ...DEFAULT_CUTS
   };
 }
@@ -1766,6 +2179,7 @@ var stripIds = (c) => ({
   depth: c.depth,
   isKitchen: c.isKitchen,
   hasToeKick: c.hasToeKick,
+  kickHeight: c.hasToeKick && TYPE_META[c.type].kick && typeof c.kickHeight === "number" && Number.isFinite(c.kickHeight) && c.kickHeight > 0 ? Math.round(c.kickHeight * 10) / 10 : null,
   hasFronts: c.hasFronts,
   hasBack: c.hasBack,
   backMaterial: c.backMaterial ?? "veneer",
@@ -1996,10 +2410,17 @@ function validateSettings(settings) {
 // src/lib/model.ts
 var hasKick = (c, S) => {
   if (typeof c === "string") return TYPE_META[c].kick;
-  void S;
-  return c.hasToeKick === true && TYPE_META[c.type].kick;
+  if (c.hasToeKick !== true || !TYPE_META[c.type].kick) return false;
+  if (typeof c.kickHeight === "number" && Number.isFinite(c.kickHeight)) return c.kickHeight > 0;
+  return S ? S.kickHeight > 0 : true;
 };
-var kickH = (c, S) => hasKick(c) ? S.kickHeight : 0;
+var kickH = (c, S) => {
+  if (!hasKick(c, S)) return 0;
+  if (typeof c.kickHeight === "number" && Number.isFinite(c.kickHeight)) {
+    return Math.max(0, Math.round(c.kickHeight * 10) / 10);
+  }
+  return Math.max(0, S.kickHeight);
+};
 var boxHeight = (c, S) => c.height - kickH(c, S);
 var backThkOf = (c, S) => c.hasBack !== false && c.backMaterial === "plywood" ? S.bodyThk : S.backThk;
 var carcassDepth = (c, S) => {
@@ -2442,17 +2863,26 @@ function buildBody(cab, S, mk, T) {
     }
   }
   if (kick > 0 && S.kickInNesting !== false && joint.plinthMode === "separate-box") {
-    mk({ panelKey: "kick-front", name: "Toe kick front", w: insideW, h: S.kickHeight, material: "plywood", thickness: T, matId: defaultPlyId(S) });
+    mk({
+      panelKey: "kick-front",
+      name: "Toe kick front",
+      w: Math.max(20, W - 10),
+      h: kick,
+      material: "plywood",
+      thickness: T,
+      matId: defaultPlyId(S),
+      note: "front plinth (W - 10) \xB7 75mm front setback"
+    });
     mk({
       panelKey: "kick-side",
       name: "Toe kick side",
-      w: Math.max(20, D - S.kickDepth),
-      h: S.kickHeight,
+      w: Math.max(20, cab.depth - 75 - T),
+      h: kick,
       qty: 2,
       material: "plywood",
       thickness: T,
       matId: defaultPlyId(S),
-      note: "full-depth side"
+      note: "plinth side ((D - 75) - T)"
     });
   }
   if (cab.hasBack !== false) {
@@ -2550,7 +2980,6 @@ function buildStackedBody(cab, S, mk, T) {
     const bH = Math.max(40, bh - bKick);
     const joint = solveCarcassJoints(cab, S, method, bH, frontThk(cab, S), backThkOf(cab, S));
     const D = joint.depthMm;
-    const insideW = joint.insideW;
     const bTag = ` B${bi + 1}`;
     const sideL = mk({
       name: `Side panel L${bTag}`,
@@ -2619,16 +3048,26 @@ function buildStackedBody(cab, S, mk, T) {
       }
     }
     if (bi === 0 && bKick > 0 && S.kickInNesting !== false && joint.plinthMode === "separate-box") {
-      mk({ name: "Toe kick front", w: insideW, h: S.kickHeight, material: "plywood", thickness: T, matId: defaultPlyId(S) });
       mk({
+        panelKey: "kick-front",
+        name: "Toe kick front",
+        w: Math.max(20, W - 10),
+        h: bKick,
+        material: "plywood",
+        thickness: T,
+        matId: defaultPlyId(S),
+        note: "front plinth (W - 10) \xB7 75mm front setback"
+      });
+      mk({
+        panelKey: "kick-side",
         name: "Toe kick side",
-        w: Math.max(20, D - S.kickDepth),
-        h: S.kickHeight,
+        w: Math.max(20, cab.depth - 75 - T),
+        h: bKick,
         qty: 2,
         material: "plywood",
         thickness: T,
         matId: defaultPlyId(S),
-        note: "full-depth side"
+        note: "plinth side ((D - 75) - T)"
       });
     }
     if (cab.hasBack !== false) {
@@ -2713,6 +3152,7 @@ function buildStackedBody(cab, S, mk, T) {
 }
 function buildColumn(cab, S, mk, lay, faceW, rowH, y0, tag, sides) {
   const T = S.bodyThk;
+  const cabS = resolveCabinetShelfSettings(cab, S);
   const col = lay.col;
   const D = sides.depthMm ?? effectiveCarcassDepth(cab, S);
   const ySideOff = sides.sideYOffset ?? 0;
@@ -2805,12 +3245,12 @@ function buildColumn(cab, S, mk, lay, faceW, rowH, y0, tag, sides) {
   if (col.shelves > 0 && shelfZoneH > 20) {
     const manual = col.shelfMode === "manual" && (col.shelfPositions?.length ?? 0) > 0;
     const positions = manual ? (col.shelfPositions ?? []).slice(0, col.shelves).map((y) => clamp(y, 4, shelfZoneH - 4)) : Array.from({ length: col.shelves }, (_, k) => shelfZoneH * (k + 1) / (col.shelves + 1));
-    const gap = manual ? 0 : shelfGap(shelfZoneH, col.shelves, S);
+    const gap = manual ? 0 : shelfGap(shelfZoneH, col.shelves, cabS);
     mk({
       panelKey: `shelf:${col.id}`,
       name: `Shelf${tag}`,
-      w: lay.w - S.shelfIncrease,
-      h: D - S.shelfFrontSetback,
+      w: lay.w - cabS.shelfIncrease,
+      h: D - cabS.shelfFrontSetback,
       qty: col.shelves,
       material: "plywood",
       thickness: T,
@@ -2819,7 +3259,7 @@ function buildColumn(cab, S, mk, lay, faceW, rowH, y0, tag, sides) {
       grain: true,
       noRotate: true
     });
-    const n = Math.max(1, Math.round(S.shelfHolesPerSide));
+    const n = Math.max(1, Math.round(cabS.shelfHolesPerSide));
     const leftDivShortCenter = !sides.first && !!sides.dividerL && sides.dividerL.h < shortDivThreshold && col.shelves === 1 && !hasDr && col.shelfMode !== "manual";
     const rightDivShortCenter = !sides.last && !!sides.dividerR && sides.dividerR.h < shortDivThreshold && col.shelves === 1 && !hasDr && col.shelfMode !== "manual";
     const minShelfY = ySideOff > 0 ? ySideOff + 8 : S.bodyThk + 4;
@@ -2827,13 +3267,13 @@ function buildColumn(cab, S, mk, lay, faceW, rowH, y0, tag, sides) {
     for (let k = 0; k < col.shelves; k++) {
       const sy = shelfZoneY + positions[k];
       for (let j = 0; j < n; j++) {
-        const offsetJ = (j - (n - 1) / 2) * S.shelfHoleSpacing;
+        const offsetJ = (j - (n - 1) / 2) * cabS.shelfHoleSpacing;
         const yy = clamp(sy + offsetJ, minShelfY, maxShelfY);
         const yyLeftDiv = leftDivShortCenter && sides.dividerL ? sides.dividerL.h / 2 + offsetJ : void 0;
         const yyRightDiv = rightDivShortCenter && sides.dividerR ? sides.dividerR.h / 2 + offsetJ : void 0;
-        [S.shelfHoleCenter, D - S.shelfHoleCenter].forEach((x) => {
-          drillLeft(x, yy, S.holeDiameter, "shelf", yyLeftDiv);
-          drillRight(x, yy, S.holeDiameter, "shelf", yyRightDiv);
+        [cabS.shelfHoleCenter, D - cabS.shelfHoleCenter].forEach((x) => {
+          drillLeft(x, yy, cabS.holeDiameter, "shelf", yyLeftDiv);
+          drillRight(x, yy, cabS.holeDiameter, "shelf", yyRightDiv);
         });
       }
     }
@@ -2856,26 +3296,26 @@ function buildColumn(cab, S, mk, lay, faceW, rowH, y0, tag, sides) {
     const positions = manual ? (col.shelfPositions ?? []).slice(0, n).map((y) => clamp(y, 4, shelfZoneH - 4)) : Array.from({ length: n }, (_, k) => shelfZoneH * (k + 1) / (n + 1));
     mk({
       name: `Shelf above splitter${tag}`,
-      w: lay.w - S.shelfIncrease,
-      h: D - S.shelfFrontSetback,
+      w: lay.w - cabS.shelfIncrease,
+      h: D - cabS.shelfFrontSetback,
       qty: n,
       material: "plywood",
       thickness: T,
       band: { top: true },
-      note: manual ? `above drawer splitter \xB7 manual Y: ${positions.map((y) => Math.round(y)).join(", ")}mm \xB7 banding: front` : `above the drawer splitter \xB7 gap ~${Math.round(shelfGap(shelfZoneH, n, S))}mm \xB7 banding: front`,
+      note: manual ? `above drawer splitter \xB7 manual Y: ${positions.map((y) => Math.round(y)).join(", ")}mm \xB7 banding: front` : `above the drawer splitter \xB7 gap ~${Math.round(shelfGap(shelfZoneH, n, cabS))}mm \xB7 banding: front`,
       grain: true,
       noRotate: true
     });
-    const per = Math.max(1, Math.round(S.shelfHolesPerSide));
+    const per = Math.max(1, Math.round(cabS.shelfHolesPerSide));
     const minSplitShelfY = ySideOff > 0 ? ySideOff + 8 : S.bodyThk + 4;
     const maxSplitShelfY = topOver ? ySideOff + sides.L.h - 8 : ySideOff + sides.L.h - S.bodyThk - 4;
     for (let k = 0; k < n; k++) {
       const sy = shelfZoneY + positions[k];
       for (let j = 0; j < per; j++) {
-        const yy = clamp(sy + (j - (per - 1) / 2) * S.shelfHoleSpacing, minSplitShelfY, maxSplitShelfY);
-        [S.shelfHoleCenter, D - S.shelfHoleCenter].forEach((x) => {
-          drillLeft(x, yy, S.holeDiameter, "shelf");
-          drillRight(x, yy, S.holeDiameter, "shelf");
+        const yy = clamp(sy + (j - (per - 1) / 2) * cabS.shelfHoleSpacing, minSplitShelfY, maxSplitShelfY);
+        [cabS.shelfHoleCenter, D - cabS.shelfHoleCenter].forEach((x) => {
+          drillLeft(x, yy, cabS.holeDiameter, "shelf");
+          drillRight(x, yy, cabS.holeDiameter, "shelf");
         });
       }
     }
@@ -2933,8 +3373,8 @@ function buildColumn(cab, S, mk, lay, faceW, rowH, y0, tag, sides) {
       } else if (sub.shelves > 0) {
         mk({
           name: `Shelf${stag}`,
-          w: lay.w - S.shelfIncrease,
-          h: D - S.shelfFrontSetback,
+          w: lay.w - cabS.shelfIncrease,
+          h: D - cabS.shelfFrontSetback,
           qty: sub.shelves,
           material: "plywood",
           thickness: T,
@@ -2999,22 +3439,22 @@ function buildColumn(cab, S, mk, lay, faceW, rowH, y0, tag, sides) {
     });
   }
   if (rail !== "off" && col.railShelf) {
-    const ys = railShelfYs(col, S, rowH);
+    const ys = railShelfYs(col, cabS, rowH);
     if (ys.length > 0) {
       const mode = col.railShelfMode ?? "auto";
       mk({
         name: `Shelf above rail${tag}`,
-        w: lay.w - S.shelfIncrease,
-        h: D - S.shelfFrontSetback,
+        w: lay.w - cabS.shelfIncrease,
+        h: D - cabS.shelfFrontSetback,
         qty: ys.length,
         material: "plywood",
         thickness: T,
         band: { top: true },
-        note: mode === "manual" ? `above ${rail} rail \xB7 manual Y: ${ys.map((y) => Math.round(y)).join(", ")}mm \xB7 banding: front` : `above ${rail} rail \xB7 auto ${ys.length} shelf${ys.length > 1 ? "s" : ""} (first @ rail +${Math.round(Math.max(10, Math.min(150, S.railShelfGap || 60)))}mm, rest \u2265 ${Math.max(50, S.railShelfMinGap || 250)}mm) \xB7 banding: front`,
+        note: mode === "manual" ? `above ${rail} rail \xB7 manual Y: ${ys.map((y) => Math.round(y)).join(", ")}mm \xB7 banding: front` : `above ${rail} rail \xB7 auto ${ys.length} shelf${ys.length > 1 ? "s" : ""} (first @ rail +${Math.round(Math.max(10, Math.min(150, cabS.railShelfGap || 60)))}mm, rest \u2265 ${Math.max(50, cabS.railShelfMinGap || 250)}mm) \xB7 banding: front`,
         grain: true,
         noRotate: true
       });
-      const n = Math.max(1, Math.round(S.shelfHolesPerSide));
+      const n = Math.max(1, Math.round(cabS.shelfHolesPerSide));
       const minRailShelfY = ySideOff > 0 ? ySideOff + 8 : S.bodyThk + 4;
       const maxRailShelfY = Math.min(
         y0 + rowH - S.bodyThk - 4,
@@ -3022,10 +3462,10 @@ function buildColumn(cab, S, mk, lay, faceW, rowH, y0, tag, sides) {
       );
       for (const y of ys) {
         for (let j = 0; j < n; j++) {
-          const yy = clamp(y0 + y + (j - (n - 1) / 2) * S.shelfHoleSpacing, Math.max(y0 + 4, minRailShelfY), maxRailShelfY);
-          [S.shelfHoleCenter, D - S.shelfHoleCenter].forEach((x) => {
-            drillLeft(x, yy, S.holeDiameter, "shelf");
-            drillRight(x, yy, S.holeDiameter, "shelf");
+          const yy = clamp(y0 + y + (j - (n - 1) / 2) * cabS.shelfHoleSpacing, Math.max(y0 + 4, minRailShelfY), maxRailShelfY);
+          [cabS.shelfHoleCenter, D - cabS.shelfHoleCenter].forEach((x) => {
+            drillLeft(x, yy, cabS.holeDiameter, "shelf");
+            drillRight(x, yy, cabS.holeDiameter, "shelf");
           });
         }
       }
@@ -3339,25 +3779,27 @@ function buildCorner(cab, S, mk, T) {
     top.shape = "poly";
     top.outline = pentagonOutline(W, D, K);
   }
-  if (kick) {
+  if (kick > 0 && S.kickInNesting !== false) {
     mk({
+      panelKey: "kick-front",
       name: "Toe kick front",
-      w: Ld - 20,
-      h: S.kickHeight,
+      w: Math.max(20, Ld - 20),
+      h: kick,
       material: "plywood",
       thickness: T,
       matId: defaultPlyId(S),
-      note: "no banding \u2014 matches standard kick"
+      note: "corner front plinth \xB7 75mm front setback"
     });
     mk({
+      panelKey: "kick-side",
       name: "Toe kick side",
-      w: Math.max(20, D - S.kickDepth),
-      h: S.kickHeight,
+      w: Math.max(20, D - 75 - T),
+      h: kick,
       qty: 2,
       material: "plywood",
       thickness: T,
       matId: defaultPlyId(S),
-      note: "full-depth side"
+      note: "plinth side ((D - 75) - T)"
     });
   }
   cab.rows.forEach((row2, ri) => {
@@ -3583,6 +4025,7 @@ function bandingByMaterial(cabs, S, ov = {}, panels = [], rot = {}) {
 }
 function validateCabinet(c, S) {
   const out = [];
+  const cabS = resolveCabinetShelfSettings(c, S);
   const BH = boxHeight(c, S);
   const sum = c.rows.reduce((a, r3) => a + r3.h, 0);
   if (stackOn(c)) {
@@ -3674,793 +4117,13 @@ function validateCabinet(c, S) {
         if (dh >= 900 && doorHingeCount(dh) < 3) out.push({ level: "warn", msg: `${label}: tall door needs 3 hinges` });
       }
       if (!columnHasDrawers(col) && col.shelves > 0) {
-        const gap = shelfGap(r3.h, col.shelves, S);
-        if (gap < S.shelfGapMin - 25 || gap > S.shelfGapMax + 25)
-          out.push({ level: "warn", msg: `${label}: shelf gap ${Math.round(gap)}mm outside ${S.shelfGapMin}\u2013${S.shelfGapMax}mm` });
+        const gap = shelfGap(r3.h, col.shelves, cabS);
+        if (gap < cabS.shelfGapMin - 25 || gap > cabS.shelfGapMax + 25)
+          out.push({ level: "warn", msg: `${label}: shelf gap ${Math.round(gap)}mm outside ${cabS.shelfGapMin}\u2013${cabS.shelfGapMax}mm` });
       }
     });
   });
   return out;
-}
-
-// src/lib/catalog.ts
-function evenDrawerHeights(totalH, count) {
-  const n = Math.max(1, Math.round(count));
-  const h = Math.max(80, Math.round(totalH));
-  const base = Math.floor(h / n);
-  return Array.from({ length: n }, (_, i) => i === n - 1 ? h - base * (n - 1) : base);
-}
-function proportionedKitchenDrawerHeights(totalH, count) {
-  const n = Math.max(1, Math.round(count));
-  const h = Math.max(120, Math.round(totalH));
-  if (n === 1) return [h];
-  if (n === 2) {
-    const a = Math.floor(h / 2);
-    return [h - a, a];
-  }
-  if (n === 3) {
-    const top = Math.max(110, Math.round(h * 0.22));
-    const rem = Math.max(160, h - top);
-    const bot = Math.floor(rem / 2);
-    const mid = rem - bot;
-    return [bot, mid, top];
-  }
-  if (n === 4) {
-    const top1 = Math.max(100, Math.round(h * 0.18));
-    const top2 = Math.max(100, Math.round(h * 0.18));
-    const rem = Math.max(160, h - top1 - top2);
-    const bot = Math.round(rem * 0.56);
-    const mid = rem - bot;
-    return [bot, mid, top2, top1];
-  }
-  return evenDrawerHeights(h, n);
-}
-function makePresetCabinet(type, opts, defaults, settings, buildRows) {
-  const width = Math.max(120, Math.round(opts.width ?? defaults.w));
-  const height = Math.max(120, Math.round(opts.height ?? defaults.h));
-  const depth = Math.max(100, Math.round(opts.depth ?? defaults.d));
-  const isKitchen = opts.isKitchen ?? defaults.isKitchen;
-  const allowKick = TYPE_META[type].kick;
-  const hasToeKick = allowKick ? opts.hasToeKick ?? defaults.hasToeKick : false;
-  const kick = hasToeKick ? settings.kickHeight : 0;
-  const boxH = Math.max(100, height - kick);
-  const netDepth = Math.max(40, depth - (defaults.hasFronts ? settings.mdfThk : 0) - settings.backThk);
-  const slideCm = slideDepthForCabinet(netDepth, isKitchen);
-  const finish = opts.doorFinish ?? settings.mdfFinish ?? "white";
-  return {
-    id: uid(),
-    name: (opts.name || defaults.name).trim() || defaults.name,
-    type,
-    width,
-    height,
-    depth,
-    qty: Math.max(1, Math.round(opts.qty ?? 1)),
-    isKitchen,
-    hasToeKick,
-    hasFronts: defaults.hasFronts,
-    hasBack: true,
-    rows: buildRows(boxH, width, slideCm, finish),
-    ...DEFAULT_CUTS
-  };
-}
-function drawerList(heights, slideCm, extra) {
-  return heights.map((fh) => mkDrawer(fh, { slideDepthCm: slideCm, frontMdf: true, ...extra }));
-}
-function rowOf(h, ...columns) {
-  return { id: uid(), h: Math.max(1, Math.round(h)), columns };
-}
-function doorSpec(type, material, finish, settings, swing = "left") {
-  return mkDoor(type, {
-    material,
-    finish,
-    mdfThk: settings.mdfThk,
-    swing
-  });
-}
-var CATALOG_PRESETS = [
-  /* ================= BASE & DRAWERS ================= */
-  {
-    id: "base-2-drawers",
-    category: "base",
-    name: "2-Drawer Pot Bank",
-    subtitle: "2 deep pot & pan drawers",
-    type: "base",
-    defaultDims: [800, 720, 560],
-    quickWidths: [600, 800, 900, 1e3],
-    defaultKitchen: true,
-    defaultToeKick: true,
-    preview: "drawers-2",
-    build: (opts, settings) => makePresetCabinet(
-      "base",
-      opts,
-      { w: 800, h: 720, d: 560, name: "2-Drawer Base", isKitchen: true, hasToeKick: true, hasFronts: true },
-      settings,
-      (bh, _w, slideCm) => [rowOf(bh, mkColumn({ drawers: drawerList(proportionedKitchenDrawerHeights(bh, 2), slideCm) }))]
-    )
-  },
-  {
-    id: "base-3-drawers",
-    category: "base",
-    name: "3-Drawer Kitchen Bank",
-    subtitle: "Top cutlery + 2 deep drawers",
-    type: "base",
-    defaultDims: [600, 720, 560],
-    quickWidths: [450, 600, 800, 900],
-    defaultKitchen: true,
-    defaultToeKick: true,
-    preview: "drawers-3",
-    build: (opts, settings) => makePresetCabinet(
-      "base",
-      opts,
-      { w: 600, h: 720, d: 560, name: "3-Drawer Base", isKitchen: true, hasToeKick: true, hasFronts: true },
-      settings,
-      (bh, _w, slideCm) => [rowOf(bh, mkColumn({ drawers: drawerList(proportionedKitchenDrawerHeights(bh, 3), slideCm) }))]
-    )
-  },
-  {
-    id: "base-4-drawers",
-    category: "base",
-    name: "4-Drawer Bank",
-    subtitle: "2 cutlery + 2 utility drawers",
-    type: "base",
-    defaultDims: [600, 720, 560],
-    quickWidths: [450, 600, 800],
-    defaultKitchen: true,
-    defaultToeKick: true,
-    preview: "drawers-4",
-    build: (opts, settings) => makePresetCabinet(
-      "base",
-      opts,
-      { w: 600, h: 720, d: 560, name: "4-Drawer Base", isKitchen: true, hasToeKick: true, hasFronts: true },
-      settings,
-      (bh, _w, slideCm) => [rowOf(bh, mkColumn({ drawers: drawerList(proportionedKitchenDrawerHeights(bh, 4), slideCm) }))]
-    )
-  },
-  {
-    id: "base-drawer-door",
-    category: "base",
-    name: "1 Drawer + Door Base",
-    subtitle: "Top drawer over shelved cupboard",
-    type: "doorBase",
-    defaultDims: [600, 720, 560],
-    quickWidths: [450, 600, 800, 900],
-    defaultKitchen: true,
-    defaultToeKick: true,
-    preview: "drawer-door",
-    build: (opts, settings) => makePresetCabinet(
-      "doorBase",
-      opts,
-      { w: 600, h: 720, d: 560, name: "Drawer + Door Base", isKitchen: true, hasToeKick: true, hasFronts: true },
-      settings,
-      (bh, width, slideCm, finish) => {
-        const topH = Math.min(200, Math.max(120, Math.round(bh * 0.25)));
-        const botH = Math.max(120, bh - topH);
-        const doorType = width >= 550 ? "double" : "single";
-        return [
-          rowOf(botH, mkColumn({ shelves: Math.max(1, recommendedShelves(botH, settings)), door: doorSpec(doorType, "mdf", finish, settings) })),
-          rowOf(topH, mkColumn({ drawers: drawerList([topH], slideCm) }))
-        ];
-      }
-    )
-  },
-  {
-    id: "base-double-door",
-    category: "base",
-    name: "Kitchen Door Base",
-    subtitle: "Doors with adjustable shelf",
-    type: "doorBase",
-    defaultDims: [800, 720, 560],
-    quickWidths: [400, 450, 600, 800, 900],
-    defaultKitchen: true,
-    defaultToeKick: true,
-    preview: "double-door",
-    build: (opts, settings) => makePresetCabinet(
-      "doorBase",
-      opts,
-      { w: 800, h: 720, d: 560, name: "Door Base", isKitchen: true, hasToeKick: true, hasFronts: true },
-      settings,
-      (bh, width, _slideCm, finish) => {
-        const doorType = width >= 550 ? "double" : "single";
-        return [
-          rowOf(bh, mkColumn({ shelves: Math.max(1, recommendedShelves(bh, settings)), door: doorSpec(doorType, "mdf", finish, settings) }))
-        ];
-      }
-    )
-  },
-  {
-    id: "base-sink",
-    category: "base",
-    name: "Sink Base Unit",
-    subtitle: "Clear plumbing space + double doors",
-    type: "sinkBase",
-    defaultDims: [900, 720, 560],
-    quickWidths: [800, 900, 1e3],
-    defaultKitchen: true,
-    defaultToeKick: true,
-    preview: "sink",
-    build: (opts, settings) => makePresetCabinet(
-      "sinkBase",
-      opts,
-      { w: 900, h: 720, d: 560, name: "Sink Base", isKitchen: true, hasToeKick: true, hasFronts: true },
-      settings,
-      (bh, _w, _slideCm, finish) => [rowOf(bh, mkColumn({ shelves: 0, door: doorSpec("double", "mdf", finish, settings) }))]
-    )
-  },
-  {
-    id: "base-cooktop",
-    category: "base",
-    name: "Cooktop Drawer Base",
-    subtitle: "Shallow utensil + 2 deep pan drawers",
-    type: "cooktopBase",
-    defaultDims: [800, 720, 560],
-    quickWidths: [600, 800, 900],
-    defaultKitchen: true,
-    defaultToeKick: true,
-    preview: "drawers-3",
-    build: (opts, settings) => makePresetCabinet(
-      "cooktopBase",
-      opts,
-      { w: 800, h: 720, d: 560, name: "Cooktop Base", isKitchen: true, hasToeKick: true, hasFronts: true },
-      settings,
-      (bh, _w, slideCm) => [rowOf(bh, mkColumn({ drawers: drawerList(proportionedKitchenDrawerHeights(bh, 3), slideCm) }))]
-    )
-  },
-  {
-    id: "base-corner",
-    category: "base",
-    name: "Corner Base 900",
-    subtitle: "5-sided corner unit with shelves",
-    type: "cornerBase",
-    defaultDims: [900, 720, 900],
-    quickWidths: [850, 900, 950],
-    defaultKitchen: true,
-    defaultToeKick: true,
-    preview: "corner",
-    build: (opts, settings) => makePresetCabinet(
-      "cornerBase",
-      opts,
-      { w: 900, h: 720, d: 900, name: "Corner Base", isKitchen: true, hasToeKick: true, hasFronts: true },
-      settings,
-      (bh, _w, _slideCm, finish) => [
-        rowOf(bh, mkColumn({ shelves: Math.max(1, recommendedShelves(bh, settings)), door: doorSpec("single", "mdf", finish, settings) }))
-      ]
-    )
-  },
-  /* ================= WALL & GLASS ================= */
-  {
-    id: "wall-single",
-    category: "wall",
-    name: "Wall Single Door",
-    subtitle: "Upper cupboard \xB7 2 shelves",
-    type: "wall",
-    defaultDims: [450, 720, 350],
-    quickWidths: [400, 450, 500, 600],
-    defaultKitchen: true,
-    defaultToeKick: false,
-    preview: "wall-single",
-    build: (opts, settings) => makePresetCabinet(
-      "wall",
-      opts,
-      { w: 450, h: 720, d: 350, name: "Wall Single", isKitchen: true, hasToeKick: false, hasFronts: true },
-      settings,
-      (bh, _w, _slideCm, finish) => [
-        rowOf(bh, mkColumn({ shelves: Math.max(2, recommendedShelves(bh, settings)), door: doorSpec("single", "mdf", finish, settings) }))
-      ]
-    )
-  },
-  {
-    id: "wall-double",
-    category: "wall",
-    name: "Wall Double Door",
-    subtitle: "Upper double cupboard \xB7 2 shelves",
-    type: "wall",
-    defaultDims: [800, 720, 350],
-    quickWidths: [600, 800, 900, 1e3],
-    defaultKitchen: true,
-    defaultToeKick: false,
-    preview: "wall-double",
-    build: (opts, settings) => makePresetCabinet(
-      "wall",
-      opts,
-      { w: 800, h: 720, d: 350, name: "Wall Double", isKitchen: true, hasToeKick: false, hasFronts: true },
-      settings,
-      (bh, _w, _slideCm, finish) => [
-        rowOf(bh, mkColumn({ shelves: Math.max(2, recommendedShelves(bh, settings)), door: doorSpec("double", "mdf", finish, settings) }))
-      ]
-    )
-  },
-  {
-    id: "wall-glass",
-    category: "wall",
-    name: "Glass Display Wall",
-    subtitle: "Aluminum-framed glass double doors",
-    type: "wall",
-    defaultDims: [800, 720, 350],
-    quickWidths: [600, 800, 900],
-    defaultKitchen: true,
-    defaultToeKick: false,
-    preview: "wall-glass",
-    build: (opts, settings) => makePresetCabinet(
-      "wall",
-      opts,
-      { w: 800, h: 720, d: 350, name: "Glass Wall", isKitchen: true, hasToeKick: false, hasFronts: true },
-      settings,
-      (bh, width, _slideCm, finish) => {
-        const dt = width >= 550 ? "double" : "single";
-        return [rowOf(bh, mkColumn({ shelves: Math.max(2, recommendedShelves(bh, settings)), door: doorSpec(dt, "glass", finish, settings) }))];
-      }
-    )
-  },
-  {
-    id: "wall-open",
-    category: "wall",
-    name: "Open Wall Shelves",
-    subtitle: "Open display shelves \xB7 no doors",
-    type: "openWall",
-    defaultDims: [600, 720, 350],
-    quickWidths: [400, 600, 800, 900],
-    defaultKitchen: true,
-    defaultToeKick: false,
-    preview: "wall-open",
-    build: (opts, settings) => makePresetCabinet(
-      "openWall",
-      opts,
-      { w: 600, h: 720, d: 350, name: "Open Wall", isKitchen: true, hasToeKick: false, hasFronts: false },
-      settings,
-      (bh) => [rowOf(bh, mkColumn({ shelves: Math.max(2, recommendedShelves(bh, settings)) }))]
-    )
-  },
-  {
-    id: "wall-top-lift",
-    category: "wall",
-    name: "Top / Over-Fridge Box",
-    subtitle: "Compact upper bridging unit",
-    type: "wall",
-    defaultDims: [800, 400, 350],
-    quickWidths: [600, 800, 900, 1e3],
-    defaultKitchen: true,
-    defaultToeKick: false,
-    preview: "wall-top",
-    build: (opts, settings) => makePresetCabinet(
-      "wall",
-      opts,
-      { w: 800, h: 400, d: 350, name: "Top Wall Box", isKitchen: true, hasToeKick: false, hasFronts: true },
-      settings,
-      (bh, width, _slideCm, finish) => [
-        rowOf(bh, mkColumn({ shelves: 0, door: doorSpec(width >= 550 ? "double" : "single", "mdf", finish, settings) }))
-      ]
-    )
-  },
-  {
-    id: "wall-corner",
-    category: "wall",
-    name: "Corner Wall 700",
-    subtitle: "5-sided upper corner cupboard",
-    type: "cornerWall",
-    defaultDims: [700, 720, 700],
-    quickWidths: [650, 700, 750],
-    defaultKitchen: true,
-    defaultToeKick: false,
-    preview: "corner",
-    build: (opts, settings) => makePresetCabinet(
-      "cornerWall",
-      opts,
-      { w: 700, h: 720, d: 700, name: "Corner Wall", isKitchen: true, hasToeKick: false, hasFronts: true },
-      settings,
-      (bh, _w, _slideCm, finish) => [
-        rowOf(bh, mkColumn({ shelves: Math.max(2, recommendedShelves(bh, settings)), door: doorSpec("single", "mdf", finish, settings) }))
-      ]
-    )
-  },
-  /* ================= TALL & APPLIANCES ================= */
-  {
-    id: "tall-pantry-drawers",
-    category: "tall",
-    name: "Tall Pantry + Inner Drawers",
-    subtitle: "Lower inner drawers + shelved pantry",
-    type: "tall",
-    defaultDims: [600, 2100, 560],
-    quickWidths: [450, 600, 800],
-    defaultKitchen: false,
-    defaultToeKick: true,
-    preview: "tall-pantry",
-    build: (opts, settings) => makePresetCabinet(
-      "tall",
-      opts,
-      { w: 600, h: 2100, d: 560, name: "Tall Pantry", isKitchen: false, hasToeKick: true, hasFronts: true },
-      settings,
-      (bh, width, slideCm, finish) => {
-        const lowerH = Math.min(720, Math.round(bh * 0.36));
-        const upperH = Math.max(200, bh - lowerH);
-        const doorType = width >= 550 ? "double" : "single";
-        return [
-          rowOf(
-            lowerH,
-            mkColumn({
-              door: doorSpec(doorType, "mdf", finish, settings),
-              drawers: drawerList(evenDrawerHeights(lowerH - 80, 3), slideCm, { hidden: true, frontMdf: true })
-            })
-          ),
-          rowOf(
-            upperH,
-            mkColumn({
-              shelves: Math.max(3, recommendedShelves(upperH, settings)),
-              door: doorSpec(doorType, "mdf", finish, settings)
-            })
-          )
-        ];
-      }
-    )
-  },
-  {
-    id: "tall-oven-microwave",
-    category: "tall",
-    name: "Oven & Microwave Tower",
-    subtitle: "2 drawers + oven + microwave + top",
-    type: "tall",
-    defaultDims: [600, 2100, 560],
-    quickWidths: [600, 650],
-    defaultKitchen: true,
-    defaultToeKick: true,
-    preview: "tall-oven",
-    build: (opts, settings) => makePresetCabinet(
-      "tall",
-      opts,
-      { w: 600, h: 2100, d: 560, name: "Oven Tower", isKitchen: true, hasToeKick: true, hasFronts: true },
-      settings,
-      (bh, width, slideCm, finish) => {
-        const scale = Math.min(1, bh / 2e3);
-        const drawersH = Math.round(600 * scale);
-        const ovenH = Math.round(600 * scale);
-        const microH = Math.round(380 * scale);
-        const topH = Math.max(180, bh - drawersH - ovenH - microH);
-        const doorType = width >= 550 ? "double" : "single";
-        return [
-          rowOf(drawersH, mkColumn({ drawers: drawerList(evenDrawerHeights(drawersH, 2), slideCm) })),
-          rowOf(ovenH, mkColumn()),
-          rowOf(microH, mkColumn()),
-          rowOf(topH, mkColumn({ shelves: Math.max(1, recommendedShelves(topH, settings)), door: doorSpec(doorType, "mdf", finish, settings) }))
-        ];
-      }
-    )
-  },
-  {
-    id: "tall-utility",
-    category: "tall",
-    name: "Tall Broom / Utility",
-    subtitle: "Double-bay broom & shelf closet",
-    type: "tall",
-    defaultDims: [800, 2100, 560],
-    quickWidths: [600, 800, 900],
-    defaultKitchen: true,
-    defaultToeKick: true,
-    preview: "tall-utility",
-    build: (opts, settings) => makePresetCabinet(
-      "tall",
-      opts,
-      { w: 800, h: 2100, d: 560, name: "Tall Utility", isKitchen: true, hasToeKick: true, hasFronts: true },
-      settings,
-      (bh, _w, _slideCm, finish) => {
-        const topH = Math.round(bh * 0.24);
-        const mainH = Math.max(300, bh - topH);
-        return [
-          rowOf(
-            mainH,
-            mkColumn({ width: 0, shelves: 0, door: doorSpec("single", "mdf", finish, settings, "left") }),
-            mkColumn({ width: 0, shelves: Math.max(3, recommendedShelves(mainH, settings)), door: doorSpec("single", "mdf", finish, settings, "right") })
-          ),
-          rowOf(topH, mkColumn({ shelves: 0, door: doorSpec("double", "mdf", finish, settings) }))
-        ];
-      }
-    )
-  },
-  {
-    id: "tall-fridge",
-    category: "tall",
-    name: "Fridge Housing + Top",
-    subtitle: "Appliance opening + top storage door",
-    type: "fridgeHousing",
-    defaultDims: [900, 2100, 650],
-    quickWidths: [800, 900, 1e3],
-    defaultKitchen: true,
-    defaultToeKick: true,
-    preview: "tall-fridge",
-    build: (opts, settings) => makePresetCabinet(
-      "fridgeHousing",
-      opts,
-      { w: 900, h: 2100, d: 650, name: "Fridge Housing", isKitchen: true, hasToeKick: true, hasFronts: true },
-      settings,
-      (bh, _w, _slideCm, finish) => {
-        const appH = Math.min(1760, Math.round(bh * 0.82));
-        const topH = Math.max(160, bh - appH);
-        return [
-          rowOf(appH, mkColumn()),
-          rowOf(topH, mkColumn({ shelves: 0, door: doorSpec("double", "mdf", finish, settings) }))
-        ];
-      }
-    )
-  },
-  /* ================= WARDROBE ================= */
-  {
-    id: "wardrobe-rail",
-    category: "wardrobe",
-    name: "Wardrobe Rail + Shelf",
-    subtitle: "Suits hanging rail + auto top shelf",
-    type: "tall",
-    defaultDims: [800, 2100, 600],
-    quickWidths: [600, 800, 900, 1e3],
-    defaultKitchen: false,
-    defaultToeKick: true,
-    preview: "wardrobe-rail",
-    build: (opts, settings) => makePresetCabinet(
-      "tall",
-      opts,
-      { w: 800, h: 2100, d: 600, name: "Wardrobe Rail", isKitchen: false, hasToeKick: true, hasFronts: true },
-      settings,
-      (bh, width, _slideCm, finish) => [
-        rowOf(
-          bh,
-          mkColumn({
-            rail: "suits",
-            railShelf: true,
-            railShelfMode: "auto",
-            door: doorSpec(width >= 550 ? "double" : "single", "mdf", finish, settings)
-          })
-        )
-      ]
-    )
-  },
-  {
-    id: "wardrobe-double-rail",
-    category: "wardrobe",
-    name: "Double-Hang Wardrobe",
-    subtitle: "2 stacked short-hang rails",
-    type: "tall",
-    defaultDims: [900, 2100, 600],
-    quickWidths: [800, 900, 1e3],
-    defaultKitchen: false,
-    defaultToeKick: true,
-    preview: "wardrobe-double-rail",
-    build: (opts, settings) => makePresetCabinet(
-      "tall",
-      opts,
-      { w: 900, h: 2100, d: 600, name: "Double Rail Wardrobe", isKitchen: false, hasToeKick: true, hasFronts: true },
-      settings,
-      (bh, width, _slideCm, finish) => [
-        rowOf(
-          bh,
-          mkColumn({
-            rail: "double",
-            railShelf: true,
-            railShelfMode: "auto",
-            door: doorSpec(width >= 550 ? "double" : "single", "mdf", finish, settings)
-          })
-        )
-      ]
-    )
-  },
-  {
-    id: "wardrobe-inner-drawers",
-    category: "wardrobe",
-    name: "Wardrobe + Inner Drawers",
-    subtitle: "3 inner drawers + splitter + shelves",
-    type: "tall",
-    defaultDims: [800, 2100, 600],
-    quickWidths: [600, 800, 900],
-    defaultKitchen: false,
-    defaultToeKick: true,
-    preview: "wardrobe-inner-drawers",
-    build: (opts, settings) => makePresetCabinet(
-      "tall",
-      opts,
-      { w: 800, h: 2100, d: 600, name: "Wardrobe + Drawers", isKitchen: false, hasToeKick: true, hasFronts: true },
-      settings,
-      (bh, width, slideCm, finish) => {
-        const bankH = Math.min(540, Math.round(bh * 0.28));
-        return [
-          rowOf(
-            bh,
-            mkColumn({
-              shelves: 3,
-              splitter: true,
-              splitterShelves: 3,
-              door: doorSpec(width >= 550 ? "double" : "single", "mdf", finish, settings),
-              drawers: drawerList(evenDrawerHeights(bankH, 3), slideCm, { hidden: true, frontMdf: true })
-            })
-          )
-        ];
-      }
-    )
-  },
-  {
-    id: "wardrobe-split-bay",
-    category: "wardrobe",
-    name: "2-Bay Wardrobe System",
-    subtitle: "Left hanging bay + right shelves & drawers",
-    type: "tall",
-    defaultDims: [1e3, 2100, 600],
-    quickWidths: [900, 1e3, 1200],
-    defaultKitchen: false,
-    defaultToeKick: true,
-    preview: "wardrobe-split",
-    build: (opts, settings) => makePresetCabinet(
-      "tall",
-      opts,
-      { w: 1e3, h: 2100, d: 600, name: "2-Bay Wardrobe", isKitchen: false, hasToeKick: true, hasFronts: true },
-      settings,
-      (bh, _w, slideCm, finish) => {
-        const botH = Math.round(bh * 0.34);
-        const topH = Math.max(300, bh - botH);
-        return [
-          rowOf(
-            botH,
-            mkColumn({ rail: "suits", door: doorSpec("single", "mdf", finish, settings, "left") }),
-            mkColumn({
-              drawers: drawerList(evenDrawerHeights(botH, 3), slideCm, { hidden: false, frontMdf: true })
-            })
-          ),
-          rowOf(
-            topH,
-            mkColumn({
-              rail: "suits",
-              railShelf: true,
-              railShelfMode: "auto",
-              door: doorSpec("single", "mdf", finish, settings, "left")
-            }),
-            mkColumn({
-              shelves: Math.max(2, recommendedShelves(topH, settings)),
-              door: doorSpec("single", "mdf", finish, settings, "right")
-            })
-          )
-        ];
-      }
-    )
-  },
-  {
-    id: "wardrobe-split-shelf-alcove",
-    category: "wardrobe",
-    name: "Split Shelf + 200mm Alcove",
-    subtitle: "4-shelf bay + full-height 200mm side compartment",
-    type: "custom",
-    defaultDims: [750, 1800, 580],
-    quickWidths: [750, 800, 900],
-    defaultKitchen: false,
-    defaultToeKick: false,
-    preview: "wardrobe-split",
-    build: (opts, settings) => makePresetCabinet(
-      "custom",
-      opts,
-      { w: 750, h: 1800, d: 580, name: "Split Shelf Tower", isKitchen: false, hasToeKick: false, hasFronts: false },
-      settings,
-      (bh) => [
-        rowOf(
-          bh,
-          mkColumn({ width: 0, shelves: 4 }),
-          mkColumn({ width: 200, shelves: 0 })
-        )
-      ]
-    )
-  },
-  {
-    id: "wardrobe-hidden-drawers-tower",
-    category: "wardrobe",
-    name: "Dressing Inner-Drawer Tower",
-    subtitle: "Upper MDF doors + 3 inner drawers + open shoe bay",
-    type: "custom",
-    defaultDims: [690, 1810, 440],
-    quickWidths: [600, 690, 800],
-    defaultKitchen: false,
-    defaultToeKick: false,
-    preview: "wardrobe-inner-drawers",
-    build: (opts, settings) => makePresetCabinet(
-      "custom",
-      opts,
-      { w: 690, h: 1810, d: 440, name: "Dressing Tower", isKitchen: false, hasToeKick: false, hasFronts: true },
-      settings,
-      (bh, width, slideCm, finish) => {
-        const botH = Math.round(bh * 0.43);
-        const topH = Math.max(300, bh - botH);
-        const drawerBankH = Math.min(480, Math.round(topH * 0.48));
-        const doorType = width >= 550 ? "double" : "single";
-        return [
-          rowOf(botH, mkColumn({ shelves: 1 })),
-          rowOf(
-            topH,
-            mkColumn({
-              shelves: 1,
-              splitter: true,
-              door: doorSpec(doorType, "mdf", finish, settings),
-              drawers: drawerList(evenDrawerHeights(drawerBankH, 3), slideCm, { hidden: true, frontMdf: true })
-            })
-          )
-        ];
-      }
-    )
-  },
-  {
-    id: "tall-bookcase-display",
-    category: "tall",
-    name: "Tall Display Bookcase",
-    subtitle: "Full-height 5-shelf open display tower",
-    type: "custom",
-    defaultDims: [680, 2180, 300],
-    quickWidths: [600, 680, 800],
-    defaultKitchen: false,
-    defaultToeKick: false,
-    preview: "bookcase-tower",
-    build: (opts, settings) => makePresetCabinet(
-      "custom",
-      opts,
-      { w: 680, h: 2180, d: 300, name: "Bookcase Tower", isKitchen: false, hasToeKick: false, hasFronts: false },
-      settings,
-      (bh) => [rowOf(bh, mkColumn({ shelves: 5 }))]
-    )
-  },
-  /* ================= TV & LIVING ================= */
-  {
-    id: "media-floating-console",
-    category: "media",
-    name: "Floating TV / Media Console",
-    subtitle: "Wall-hung 3-bay drawer media unit",
-    type: "custom",
-    defaultDims: [1600, 360, 440],
-    quickWidths: [1400, 1600, 1800, 2e3],
-    defaultKitchen: false,
-    defaultToeKick: false,
-    preview: "media-console",
-    build: (opts, settings) => makePresetCabinet(
-      "custom",
-      opts,
-      { w: 1600, h: 360, d: 440, name: "TV Console", isKitchen: false, hasToeKick: false, hasFronts: true },
-      settings,
-      (bh, _w, slideCm) => [
-        rowOf(
-          bh,
-          mkColumn({ drawers: drawerList([bh], slideCm, { hidden: false, frontMdf: true }) }),
-          mkColumn({ drawers: drawerList([bh], slideCm, { hidden: false, frontMdf: true }) }),
-          mkColumn({ drawers: drawerList([bh], slideCm, { hidden: false, frontMdf: true }) })
-        )
-      ]
-    )
-  }
-];
-function findCatalogPreset(id) {
-  return CATALOG_PRESETS.find((p) => p.id === id);
-}
-function snapCabinetNextInRun(cab, existingCabinets, snapFlush = true) {
-  const isWallType = cab.type === "wall" || cab.type === "openWall" || cab.type === "cornerWall";
-  const gap = snapFlush ? 0 : 4;
-  let floorRight = 0;
-  let wallRight = 0;
-  let cursor = 0;
-  for (const c of existingCabinets) {
-    const cx = c.plan?.x ?? c.layout?.x ?? cursor;
-    const isWall = c.type === "wall" || c.type === "openWall" || c.type === "cornerWall";
-    const right = cx + c.width;
-    if (isWall) wallRight = Math.max(wallRight, right);
-    else floorRight = Math.max(floorRight, right);
-    cursor = Math.max(cursor + c.width + 4, right + 4);
-  }
-  const hasAnyWall = existingCabinets.some((c) => c.type === "wall" || c.type === "openWall" || c.type === "cornerWall");
-  const hasAnyFloor = existingCabinets.some((c) => !(c.type === "wall" || c.type === "openWall" || c.type === "cornerWall"));
-  const layoutX = Math.round(
-    isWallType ? hasAnyWall ? wallRight + gap : 0 : hasAnyFloor ? floorRight + gap : 0
-  );
-  const layoutY = isWallType ? 1400 : 0;
-  const planX = Math.round(
-    isWallType ? hasAnyWall ? wallRight + gap : 0 : hasAnyFloor ? floorRight + gap : 0
-  );
-  return { layoutX, layoutY, planX, planZ: 0 };
-}
-function buildFromCatalogPreset(presetId, opts, existingCabinets, settings = DEFAULT_SETTINGS) {
-  const preset = findCatalogPreset(presetId);
-  if (!preset) return null;
-  const cab = preset.build(opts, settings);
-  const usedNames = existingCabinets.map((c) => c.name);
-  if (usedNames.includes(cab.name)) {
-    cab.name = nextCopyName(cab.name, usedNames);
-  }
-  return cab;
 }
 
 // src/lib/nesting.ts
@@ -5489,6 +5152,790 @@ function nestParts(parts, S) {
   });
   out.sort((a, b) => a.key.localeCompare(b.key));
   return out;
+}
+
+// src/lib/catalog.ts
+function evenDrawerHeights(totalH, count) {
+  const n = Math.max(1, Math.round(count));
+  const h = Math.max(80, Math.round(totalH));
+  const base = Math.floor(h / n);
+  return Array.from({ length: n }, (_, i) => i === n - 1 ? h - base * (n - 1) : base);
+}
+function proportionedKitchenDrawerHeights(totalH, count) {
+  const n = Math.max(1, Math.round(count));
+  const h = Math.max(120, Math.round(totalH));
+  if (n === 1) return [h];
+  if (n === 2) {
+    const a = Math.floor(h / 2);
+    return [h - a, a];
+  }
+  if (n === 3) {
+    const top = Math.max(110, Math.round(h * 0.22));
+    const rem = Math.max(160, h - top);
+    const bot = Math.floor(rem / 2);
+    const mid = rem - bot;
+    return [bot, mid, top];
+  }
+  if (n === 4) {
+    const top1 = Math.max(100, Math.round(h * 0.18));
+    const top2 = Math.max(100, Math.round(h * 0.18));
+    const rem = Math.max(160, h - top1 - top2);
+    const bot = Math.round(rem * 0.56);
+    const mid = rem - bot;
+    return [bot, mid, top2, top1];
+  }
+  return evenDrawerHeights(h, n);
+}
+function makePresetCabinet(type, opts, defaults, settings, buildRows) {
+  const cabSettings = resolveCabinetShelfSettings({ methodId: opts.methodId ?? settings.activeMethodId }, settings);
+  const width = Math.max(120, Math.round(opts.width ?? defaults.w));
+  const height = Math.max(120, Math.round(opts.height ?? defaults.h));
+  const depth = Math.max(100, Math.round(opts.depth ?? defaults.d));
+  const isKitchen = opts.isKitchen ?? defaults.isKitchen;
+  const allowKick = TYPE_META[type].kick;
+  const explicitKick = opts.kickHeight !== void 0 ? Number.isFinite(opts.kickHeight) && opts.kickHeight > 0 ? Math.round(opts.kickHeight * 10) / 10 : 0 : void 0;
+  const hasToeKick = allowKick ? explicitKick !== void 0 ? explicitKick > 0 && opts.hasToeKick !== false : opts.hasToeKick ?? defaults.hasToeKick : false;
+  const kick = hasToeKick ? explicitKick ?? settings.kickHeight : 0;
+  const boxH = Math.max(100, height - kick);
+  const netDepth = Math.max(40, depth - (defaults.hasFronts ? settings.mdfThk : 0) - settings.backThk);
+  const slideCm = slideDepthForCabinet(netDepth, isKitchen);
+  const finish = opts.doorFinish ?? settings.mdfFinish ?? "white";
+  return {
+    id: uid(),
+    name: (opts.name || defaults.name).trim() || defaults.name,
+    type,
+    width,
+    height,
+    depth,
+    qty: Math.max(1, Math.round(opts.qty ?? 1)),
+    isKitchen,
+    hasToeKick,
+    ...explicitKick !== void 0 ? { kickHeight: hasToeKick ? kick : 0 } : !allowKick ? { kickHeight: 0 } : {},
+    ...opts.methodId ? { methodId: opts.methodId } : {},
+    hasFronts: defaults.hasFronts,
+    hasBack: true,
+    rows: buildRows(boxH, width, slideCm, finish, cabSettings),
+    ...DEFAULT_CUTS
+  };
+}
+function drawerList(heights, slideCm, extra) {
+  return heights.map((fh) => mkDrawer(fh, { slideDepthCm: slideCm, frontMdf: true, ...extra }));
+}
+function rowOf(h, ...columns) {
+  return { id: uid(), h: Math.max(1, Math.round(h)), columns };
+}
+function doorSpec(type, material, finish, settings, swing = "left") {
+  return mkDoor(type, {
+    material,
+    finish,
+    mdfThk: settings.mdfThk,
+    swing
+  });
+}
+var CATALOG_PRESETS = [
+  /* ================= BASE & DRAWERS ================= */
+  {
+    id: "base-2-drawers",
+    category: "base",
+    name: "2-Drawer Pot Bank",
+    subtitle: "2 deep pot & pan drawers",
+    type: "base",
+    defaultDims: [800, 720, 560],
+    quickWidths: [600, 800, 900, 1e3],
+    defaultKitchen: true,
+    defaultToeKick: true,
+    preview: "drawers-2",
+    build: (opts, settings) => makePresetCabinet(
+      "base",
+      opts,
+      { w: 800, h: 720, d: 560, name: "2-Drawer Base", isKitchen: true, hasToeKick: true, hasFronts: true },
+      settings,
+      (bh, _w, slideCm) => [rowOf(bh, mkColumn({ drawers: drawerList(proportionedKitchenDrawerHeights(bh, 2), slideCm) }))]
+    )
+  },
+  {
+    id: "base-3-drawers",
+    category: "base",
+    name: "3-Drawer Kitchen Bank",
+    subtitle: "Top cutlery + 2 deep drawers",
+    type: "base",
+    defaultDims: [600, 720, 560],
+    quickWidths: [450, 600, 800, 900],
+    defaultKitchen: true,
+    defaultToeKick: true,
+    preview: "drawers-3",
+    build: (opts, settings) => makePresetCabinet(
+      "base",
+      opts,
+      { w: 600, h: 720, d: 560, name: "3-Drawer Base", isKitchen: true, hasToeKick: true, hasFronts: true },
+      settings,
+      (bh, _w, slideCm) => [rowOf(bh, mkColumn({ drawers: drawerList(proportionedKitchenDrawerHeights(bh, 3), slideCm) }))]
+    )
+  },
+  {
+    id: "base-4-drawers",
+    category: "base",
+    name: "4-Drawer Bank",
+    subtitle: "2 cutlery + 2 utility drawers",
+    type: "base",
+    defaultDims: [600, 720, 560],
+    quickWidths: [450, 600, 800],
+    defaultKitchen: true,
+    defaultToeKick: true,
+    preview: "drawers-4",
+    build: (opts, settings) => makePresetCabinet(
+      "base",
+      opts,
+      { w: 600, h: 720, d: 560, name: "4-Drawer Base", isKitchen: true, hasToeKick: true, hasFronts: true },
+      settings,
+      (bh, _w, slideCm) => [rowOf(bh, mkColumn({ drawers: drawerList(proportionedKitchenDrawerHeights(bh, 4), slideCm) }))]
+    )
+  },
+  {
+    id: "base-drawer-door",
+    category: "base",
+    name: "1 Drawer + Door Base",
+    subtitle: "Top drawer over shelved cupboard",
+    type: "doorBase",
+    defaultDims: [600, 720, 560],
+    quickWidths: [450, 600, 800, 900],
+    defaultKitchen: true,
+    defaultToeKick: true,
+    preview: "drawer-door",
+    build: (opts, settings) => makePresetCabinet(
+      "doorBase",
+      opts,
+      { w: 600, h: 720, d: 560, name: "Drawer + Door Base", isKitchen: true, hasToeKick: true, hasFronts: true },
+      settings,
+      (bh, width, slideCm, finish, cabS) => {
+        const topH = Math.min(200, Math.max(120, Math.round(bh * 0.25)));
+        const botH = Math.max(120, bh - topH);
+        const doorType = width >= 550 ? "double" : "single";
+        return [
+          rowOf(botH, mkColumn({ shelves: Math.max(1, recommendedShelves(botH, cabS)), door: doorSpec(doorType, "mdf", finish, settings) })),
+          rowOf(topH, mkColumn({ drawers: drawerList([topH], slideCm) }))
+        ];
+      }
+    )
+  },
+  {
+    id: "base-double-door",
+    category: "base",
+    name: "Kitchen Door Base",
+    subtitle: "Doors with adjustable shelf",
+    type: "doorBase",
+    defaultDims: [800, 720, 560],
+    quickWidths: [400, 450, 600, 800, 900],
+    defaultKitchen: true,
+    defaultToeKick: true,
+    preview: "double-door",
+    build: (opts, settings) => makePresetCabinet(
+      "doorBase",
+      opts,
+      { w: 800, h: 720, d: 560, name: "Door Base", isKitchen: true, hasToeKick: true, hasFronts: true },
+      settings,
+      (bh, width, _slideCm, finish, cabS) => {
+        const doorType = width >= 550 ? "double" : "single";
+        return [
+          rowOf(bh, mkColumn({ shelves: Math.max(1, recommendedShelves(bh, cabS)), door: doorSpec(doorType, "mdf", finish, settings) }))
+        ];
+      }
+    )
+  },
+  {
+    id: "base-sink",
+    category: "base",
+    name: "Sink Base Unit",
+    subtitle: "Clear plumbing space + double doors",
+    type: "sinkBase",
+    defaultDims: [900, 720, 560],
+    quickWidths: [800, 900, 1e3],
+    defaultKitchen: true,
+    defaultToeKick: true,
+    preview: "sink",
+    build: (opts, settings) => makePresetCabinet(
+      "sinkBase",
+      opts,
+      { w: 900, h: 720, d: 560, name: "Sink Base", isKitchen: true, hasToeKick: true, hasFronts: true },
+      settings,
+      (bh, _w, _slideCm, finish) => [rowOf(bh, mkColumn({ shelves: 0, door: doorSpec("double", "mdf", finish, settings) }))]
+    )
+  },
+  {
+    id: "base-cooktop",
+    category: "base",
+    name: "Cooktop Drawer Base",
+    subtitle: "Shallow utensil + 2 deep pan drawers",
+    type: "cooktopBase",
+    defaultDims: [800, 720, 560],
+    quickWidths: [600, 800, 900],
+    defaultKitchen: true,
+    defaultToeKick: true,
+    preview: "drawers-3",
+    build: (opts, settings) => makePresetCabinet(
+      "cooktopBase",
+      opts,
+      { w: 800, h: 720, d: 560, name: "Cooktop Base", isKitchen: true, hasToeKick: true, hasFronts: true },
+      settings,
+      (bh, _w, slideCm) => [rowOf(bh, mkColumn({ drawers: drawerList(proportionedKitchenDrawerHeights(bh, 3), slideCm) }))]
+    )
+  },
+  {
+    id: "base-corner",
+    category: "base",
+    name: "Corner Base 900",
+    subtitle: "5-sided corner unit with shelves",
+    type: "cornerBase",
+    defaultDims: [900, 720, 900],
+    quickWidths: [850, 900, 950],
+    defaultKitchen: true,
+    defaultToeKick: true,
+    preview: "corner",
+    build: (opts, settings) => makePresetCabinet(
+      "cornerBase",
+      opts,
+      { w: 900, h: 720, d: 900, name: "Corner Base", isKitchen: true, hasToeKick: true, hasFronts: true },
+      settings,
+      (bh, _w, _slideCm, finish, cabS) => [
+        rowOf(bh, mkColumn({ shelves: Math.max(1, recommendedShelves(bh, cabS)), door: doorSpec("single", "mdf", finish, settings) }))
+      ]
+    )
+  },
+  /* ================= WALL & GLASS ================= */
+  {
+    id: "wall-single",
+    category: "wall",
+    name: "Wall Single Door",
+    subtitle: "Upper cupboard \xB7 2 shelves",
+    type: "wall",
+    defaultDims: [450, 720, 350],
+    quickWidths: [400, 450, 500, 600],
+    defaultKitchen: true,
+    defaultToeKick: false,
+    preview: "wall-single",
+    build: (opts, settings) => makePresetCabinet(
+      "wall",
+      opts,
+      { w: 450, h: 720, d: 350, name: "Wall Single", isKitchen: true, hasToeKick: false, hasFronts: true },
+      settings,
+      (bh, _w, _slideCm, finish, cabS) => [
+        rowOf(bh, mkColumn({ shelves: Math.max(2, recommendedShelves(bh, cabS)), door: doorSpec("single", "mdf", finish, settings) }))
+      ]
+    )
+  },
+  {
+    id: "wall-double",
+    category: "wall",
+    name: "Wall Double Door",
+    subtitle: "Upper double cupboard \xB7 2 shelves",
+    type: "wall",
+    defaultDims: [800, 720, 350],
+    quickWidths: [600, 800, 900, 1e3],
+    defaultKitchen: true,
+    defaultToeKick: false,
+    preview: "wall-double",
+    build: (opts, settings) => makePresetCabinet(
+      "wall",
+      opts,
+      { w: 800, h: 720, d: 350, name: "Wall Double", isKitchen: true, hasToeKick: false, hasFronts: true },
+      settings,
+      (bh, _w, _slideCm, finish, cabS) => [
+        rowOf(bh, mkColumn({ shelves: Math.max(2, recommendedShelves(bh, cabS)), door: doorSpec("double", "mdf", finish, settings) }))
+      ]
+    )
+  },
+  {
+    id: "wall-glass",
+    category: "wall",
+    name: "Glass Display Wall",
+    subtitle: "Aluminum-framed glass double doors",
+    type: "wall",
+    defaultDims: [800, 720, 350],
+    quickWidths: [600, 800, 900],
+    defaultKitchen: true,
+    defaultToeKick: false,
+    preview: "wall-glass",
+    build: (opts, settings) => makePresetCabinet(
+      "wall",
+      opts,
+      { w: 800, h: 720, d: 350, name: "Glass Wall", isKitchen: true, hasToeKick: false, hasFronts: true },
+      settings,
+      (bh, width, _slideCm, finish, cabS) => {
+        const dt = width >= 550 ? "double" : "single";
+        return [rowOf(bh, mkColumn({ shelves: Math.max(2, recommendedShelves(bh, cabS)), door: doorSpec(dt, "glass", finish, settings) }))];
+      }
+    )
+  },
+  {
+    id: "wall-open",
+    category: "wall",
+    name: "Open Wall Shelves",
+    subtitle: "Open display shelves \xB7 no doors",
+    type: "openWall",
+    defaultDims: [600, 720, 350],
+    quickWidths: [400, 600, 800, 900],
+    defaultKitchen: true,
+    defaultToeKick: false,
+    preview: "wall-open",
+    build: (opts, settings) => makePresetCabinet(
+      "openWall",
+      opts,
+      { w: 600, h: 720, d: 350, name: "Open Wall", isKitchen: true, hasToeKick: false, hasFronts: false },
+      settings,
+      (bh, _w, _sc, _f, cabS) => [rowOf(bh, mkColumn({ shelves: Math.max(2, recommendedShelves(bh, cabS)) }))]
+    )
+  },
+  {
+    id: "wall-top-lift",
+    category: "wall",
+    name: "Top / Over-Fridge Box",
+    subtitle: "Compact upper bridging unit",
+    type: "wall",
+    defaultDims: [800, 400, 350],
+    quickWidths: [600, 800, 900, 1e3],
+    defaultKitchen: true,
+    defaultToeKick: false,
+    preview: "wall-top",
+    build: (opts, settings) => makePresetCabinet(
+      "wall",
+      opts,
+      { w: 800, h: 400, d: 350, name: "Top Wall Box", isKitchen: true, hasToeKick: false, hasFronts: true },
+      settings,
+      (bh, width, _slideCm, finish) => [
+        rowOf(bh, mkColumn({ shelves: 0, door: doorSpec(width >= 550 ? "double" : "single", "mdf", finish, settings) }))
+      ]
+    )
+  },
+  {
+    id: "wall-corner",
+    category: "wall",
+    name: "Corner Wall 700",
+    subtitle: "5-sided upper corner cupboard",
+    type: "cornerWall",
+    defaultDims: [700, 720, 700],
+    quickWidths: [650, 700, 750],
+    defaultKitchen: true,
+    defaultToeKick: false,
+    preview: "corner",
+    build: (opts, settings) => makePresetCabinet(
+      "cornerWall",
+      opts,
+      { w: 700, h: 720, d: 700, name: "Corner Wall", isKitchen: true, hasToeKick: false, hasFronts: true },
+      settings,
+      (bh, _w, _slideCm, finish, cabS) => [
+        rowOf(bh, mkColumn({ shelves: Math.max(2, recommendedShelves(bh, cabS)), door: doorSpec("single", "mdf", finish, settings) }))
+      ]
+    )
+  },
+  /* ================= TALL & APPLIANCES ================= */
+  {
+    id: "tall-pantry-drawers",
+    category: "tall",
+    name: "Tall Pantry + Inner Drawers",
+    subtitle: "Lower inner drawers + shelved pantry",
+    type: "tall",
+    defaultDims: [600, 2100, 560],
+    quickWidths: [450, 600, 800],
+    defaultKitchen: false,
+    defaultToeKick: true,
+    preview: "tall-pantry",
+    build: (opts, settings) => makePresetCabinet(
+      "tall",
+      opts,
+      { w: 600, h: 2100, d: 560, name: "Tall Pantry", isKitchen: false, hasToeKick: true, hasFronts: true },
+      settings,
+      (bh, width, slideCm, finish, cabS) => {
+        const lowerH = Math.min(720, Math.round(bh * 0.36));
+        const upperH = Math.max(200, bh - lowerH);
+        const doorType = width >= 550 ? "double" : "single";
+        return [
+          rowOf(
+            lowerH,
+            mkColumn({
+              door: doorSpec(doorType, "mdf", finish, settings),
+              drawers: drawerList(evenDrawerHeights(lowerH - 80, 3), slideCm, { hidden: true, frontMdf: true })
+            })
+          ),
+          rowOf(
+            upperH,
+            mkColumn({
+              shelves: Math.max(3, recommendedShelves(upperH, cabS)),
+              door: doorSpec(doorType, "mdf", finish, settings)
+            })
+          )
+        ];
+      }
+    )
+  },
+  {
+    id: "tall-oven-microwave",
+    category: "tall",
+    name: "Oven & Microwave Tower",
+    subtitle: "2 drawers + oven + microwave + top",
+    type: "tall",
+    defaultDims: [600, 2100, 560],
+    quickWidths: [600, 650],
+    defaultKitchen: true,
+    defaultToeKick: true,
+    preview: "tall-oven",
+    build: (opts, settings) => makePresetCabinet(
+      "tall",
+      opts,
+      { w: 600, h: 2100, d: 560, name: "Oven Tower", isKitchen: true, hasToeKick: true, hasFronts: true },
+      settings,
+      (bh, width, slideCm, finish, cabS) => {
+        const scale = Math.min(1, bh / 2e3);
+        const drawersH = Math.round(600 * scale);
+        const ovenH = Math.round(600 * scale);
+        const microH = Math.round(380 * scale);
+        const topH = Math.max(180, bh - drawersH - ovenH - microH);
+        const doorType = width >= 550 ? "double" : "single";
+        return [
+          rowOf(drawersH, mkColumn({ drawers: drawerList(evenDrawerHeights(drawersH, 2), slideCm) })),
+          rowOf(ovenH, mkColumn()),
+          rowOf(microH, mkColumn()),
+          rowOf(topH, mkColumn({ shelves: Math.max(1, recommendedShelves(topH, cabS)), door: doorSpec(doorType, "mdf", finish, settings) }))
+        ];
+      }
+    )
+  },
+  {
+    id: "tall-utility",
+    category: "tall",
+    name: "Tall Broom / Utility",
+    subtitle: "Double-bay broom & shelf closet",
+    type: "tall",
+    defaultDims: [800, 2100, 560],
+    quickWidths: [600, 800, 900],
+    defaultKitchen: true,
+    defaultToeKick: true,
+    preview: "tall-utility",
+    build: (opts, settings) => makePresetCabinet(
+      "tall",
+      opts,
+      { w: 800, h: 2100, d: 560, name: "Tall Utility", isKitchen: true, hasToeKick: true, hasFronts: true },
+      settings,
+      (bh, _w, _slideCm, finish, cabS) => {
+        const topH = Math.round(bh * 0.24);
+        const mainH = Math.max(300, bh - topH);
+        return [
+          rowOf(
+            mainH,
+            mkColumn({ width: 0, shelves: 0, door: doorSpec("single", "mdf", finish, settings, "left") }),
+            mkColumn({ width: 0, shelves: Math.max(3, recommendedShelves(mainH, cabS)), door: doorSpec("single", "mdf", finish, settings, "right") })
+          ),
+          rowOf(topH, mkColumn({ shelves: 0, door: doorSpec("double", "mdf", finish, settings) }))
+        ];
+      }
+    )
+  },
+  {
+    id: "tall-fridge",
+    category: "tall",
+    name: "Fridge Housing + Top",
+    subtitle: "Appliance opening + top storage door",
+    type: "fridgeHousing",
+    defaultDims: [900, 2100, 650],
+    quickWidths: [800, 900, 1e3],
+    defaultKitchen: true,
+    defaultToeKick: true,
+    preview: "tall-fridge",
+    build: (opts, settings) => makePresetCabinet(
+      "fridgeHousing",
+      opts,
+      { w: 900, h: 2100, d: 650, name: "Fridge Housing", isKitchen: true, hasToeKick: true, hasFronts: true },
+      settings,
+      (bh, _w, _slideCm, finish) => {
+        const appH = Math.min(1760, Math.round(bh * 0.82));
+        const topH = Math.max(160, bh - appH);
+        return [
+          rowOf(appH, mkColumn()),
+          rowOf(topH, mkColumn({ shelves: 0, door: doorSpec("double", "mdf", finish, settings) }))
+        ];
+      }
+    )
+  },
+  /* ================= WARDROBE ================= */
+  {
+    id: "wardrobe-rail",
+    category: "wardrobe",
+    name: "Wardrobe Rail + Shelf",
+    subtitle: "Suits hanging rail + auto top shelf",
+    type: "tall",
+    defaultDims: [800, 2100, 600],
+    quickWidths: [600, 800, 900, 1e3],
+    defaultKitchen: false,
+    defaultToeKick: true,
+    preview: "wardrobe-rail",
+    build: (opts, settings) => makePresetCabinet(
+      "tall",
+      opts,
+      { w: 800, h: 2100, d: 600, name: "Wardrobe Rail", isKitchen: false, hasToeKick: true, hasFronts: true },
+      settings,
+      (bh, width, _slideCm, finish) => [
+        rowOf(
+          bh,
+          mkColumn({
+            rail: "suits",
+            railShelf: true,
+            railShelfMode: "auto",
+            door: doorSpec(width >= 550 ? "double" : "single", "mdf", finish, settings)
+          })
+        )
+      ]
+    )
+  },
+  {
+    id: "wardrobe-double-rail",
+    category: "wardrobe",
+    name: "Double-Hang Wardrobe",
+    subtitle: "2 stacked short-hang rails",
+    type: "tall",
+    defaultDims: [900, 2100, 600],
+    quickWidths: [800, 900, 1e3],
+    defaultKitchen: false,
+    defaultToeKick: true,
+    preview: "wardrobe-double-rail",
+    build: (opts, settings) => makePresetCabinet(
+      "tall",
+      opts,
+      { w: 900, h: 2100, d: 600, name: "Double Rail Wardrobe", isKitchen: false, hasToeKick: true, hasFronts: true },
+      settings,
+      (bh, width, _slideCm, finish) => [
+        rowOf(
+          bh,
+          mkColumn({
+            rail: "double",
+            railShelf: true,
+            railShelfMode: "auto",
+            door: doorSpec(width >= 550 ? "double" : "single", "mdf", finish, settings)
+          })
+        )
+      ]
+    )
+  },
+  {
+    id: "wardrobe-inner-drawers",
+    category: "wardrobe",
+    name: "Wardrobe + Inner Drawers",
+    subtitle: "3 inner drawers + splitter + shelves",
+    type: "tall",
+    defaultDims: [800, 2100, 600],
+    quickWidths: [600, 800, 900],
+    defaultKitchen: false,
+    defaultToeKick: true,
+    preview: "wardrobe-inner-drawers",
+    build: (opts, settings) => makePresetCabinet(
+      "tall",
+      opts,
+      { w: 800, h: 2100, d: 600, name: "Wardrobe + Drawers", isKitchen: false, hasToeKick: true, hasFronts: true },
+      settings,
+      (bh, width, slideCm, finish) => {
+        const bankH = Math.min(540, Math.round(bh * 0.28));
+        return [
+          rowOf(
+            bh,
+            mkColumn({
+              shelves: 3,
+              splitter: true,
+              splitterShelves: 3,
+              door: doorSpec(width >= 550 ? "double" : "single", "mdf", finish, settings),
+              drawers: drawerList(evenDrawerHeights(bankH, 3), slideCm, { hidden: true, frontMdf: true })
+            })
+          )
+        ];
+      }
+    )
+  },
+  {
+    id: "wardrobe-split-bay",
+    category: "wardrobe",
+    name: "2-Bay Wardrobe System",
+    subtitle: "Left hanging bay + right shelves & drawers",
+    type: "tall",
+    defaultDims: [1e3, 2100, 600],
+    quickWidths: [900, 1e3, 1200],
+    defaultKitchen: false,
+    defaultToeKick: true,
+    preview: "wardrobe-split",
+    build: (opts, settings) => makePresetCabinet(
+      "tall",
+      opts,
+      { w: 1e3, h: 2100, d: 600, name: "2-Bay Wardrobe", isKitchen: false, hasToeKick: true, hasFronts: true },
+      settings,
+      (bh, _w, slideCm, finish, cabS) => {
+        const botH = Math.round(bh * 0.34);
+        const topH = Math.max(300, bh - botH);
+        return [
+          rowOf(
+            botH,
+            mkColumn({ rail: "suits", door: doorSpec("single", "mdf", finish, settings, "left") }),
+            mkColumn({
+              drawers: drawerList(evenDrawerHeights(botH, 3), slideCm, { hidden: false, frontMdf: true })
+            })
+          ),
+          rowOf(
+            topH,
+            mkColumn({
+              rail: "suits",
+              railShelf: true,
+              railShelfMode: "auto",
+              door: doorSpec("single", "mdf", finish, settings, "left")
+            }),
+            mkColumn({
+              shelves: Math.max(2, recommendedShelves(topH, cabS)),
+              door: doorSpec("single", "mdf", finish, settings, "right")
+            })
+          )
+        ];
+      }
+    )
+  },
+  {
+    id: "wardrobe-split-shelf-alcove",
+    category: "wardrobe",
+    name: "Split Shelf + 200mm Alcove",
+    subtitle: "4-shelf bay + full-height 200mm side compartment",
+    type: "custom",
+    defaultDims: [750, 1800, 580],
+    quickWidths: [750, 800, 900],
+    defaultKitchen: false,
+    defaultToeKick: false,
+    preview: "wardrobe-split",
+    build: (opts, settings) => makePresetCabinet(
+      "custom",
+      opts,
+      { w: 750, h: 1800, d: 580, name: "Split Shelf Tower", isKitchen: false, hasToeKick: false, hasFronts: false },
+      settings,
+      (bh) => [
+        rowOf(
+          bh,
+          mkColumn({ width: 0, shelves: 4 }),
+          mkColumn({ width: 200, shelves: 0 })
+        )
+      ]
+    )
+  },
+  {
+    id: "wardrobe-hidden-drawers-tower",
+    category: "wardrobe",
+    name: "Dressing Inner-Drawer Tower",
+    subtitle: "Upper MDF doors + 3 inner drawers + open shoe bay",
+    type: "custom",
+    defaultDims: [690, 1810, 440],
+    quickWidths: [600, 690, 800],
+    defaultKitchen: false,
+    defaultToeKick: false,
+    preview: "wardrobe-inner-drawers",
+    build: (opts, settings) => makePresetCabinet(
+      "custom",
+      opts,
+      { w: 690, h: 1810, d: 440, name: "Dressing Tower", isKitchen: false, hasToeKick: false, hasFronts: true },
+      settings,
+      (bh, width, slideCm, finish) => {
+        const botH = Math.round(bh * 0.43);
+        const topH = Math.max(300, bh - botH);
+        const drawerBankH = Math.min(480, Math.round(topH * 0.48));
+        const doorType = width >= 550 ? "double" : "single";
+        return [
+          rowOf(botH, mkColumn({ shelves: 1 })),
+          rowOf(
+            topH,
+            mkColumn({
+              shelves: 1,
+              splitter: true,
+              door: doorSpec(doorType, "mdf", finish, settings),
+              drawers: drawerList(evenDrawerHeights(drawerBankH, 3), slideCm, { hidden: true, frontMdf: true })
+            })
+          )
+        ];
+      }
+    )
+  },
+  {
+    id: "tall-bookcase-display",
+    category: "tall",
+    name: "Tall Display Bookcase",
+    subtitle: "Full-height 5-shelf open display tower",
+    type: "custom",
+    defaultDims: [680, 2180, 300],
+    quickWidths: [600, 680, 800],
+    defaultKitchen: false,
+    defaultToeKick: false,
+    preview: "bookcase-tower",
+    build: (opts, settings) => makePresetCabinet(
+      "custom",
+      opts,
+      { w: 680, h: 2180, d: 300, name: "Bookcase Tower", isKitchen: false, hasToeKick: false, hasFronts: false },
+      settings,
+      (bh) => [rowOf(bh, mkColumn({ shelves: 5 }))]
+    )
+  },
+  /* ================= TV & LIVING ================= */
+  {
+    id: "media-floating-console",
+    category: "media",
+    name: "Floating TV / Media Console",
+    subtitle: "Wall-hung 3-bay drawer media unit",
+    type: "custom",
+    defaultDims: [1600, 360, 440],
+    quickWidths: [1400, 1600, 1800, 2e3],
+    defaultKitchen: false,
+    defaultToeKick: false,
+    preview: "media-console",
+    build: (opts, settings) => makePresetCabinet(
+      "custom",
+      opts,
+      { w: 1600, h: 360, d: 440, name: "TV Console", isKitchen: false, hasToeKick: false, hasFronts: true },
+      settings,
+      (bh, _w, slideCm) => [
+        rowOf(
+          bh,
+          mkColumn({ drawers: drawerList([bh], slideCm, { hidden: false, frontMdf: true }) }),
+          mkColumn({ drawers: drawerList([bh], slideCm, { hidden: false, frontMdf: true }) }),
+          mkColumn({ drawers: drawerList([bh], slideCm, { hidden: false, frontMdf: true }) })
+        )
+      ]
+    )
+  }
+];
+function findCatalogPreset(id) {
+  return CATALOG_PRESETS.find((p) => p.id === id);
+}
+function snapCabinetNextInRun(cab, existingCabinets, snapFlush = true) {
+  const isWallType = cab.type === "wall" || cab.type === "openWall" || cab.type === "cornerWall";
+  const gap = snapFlush ? 0 : 4;
+  let floorRight = 0;
+  let wallRight = 0;
+  let cursor = 0;
+  for (const c of existingCabinets) {
+    const cx = c.plan?.x ?? c.layout?.x ?? cursor;
+    const isWall = c.type === "wall" || c.type === "openWall" || c.type === "cornerWall";
+    const right = cx + c.width;
+    if (isWall) wallRight = Math.max(wallRight, right);
+    else floorRight = Math.max(floorRight, right);
+    cursor = Math.max(cursor + c.width + 4, right + 4);
+  }
+  const hasAnyWall = existingCabinets.some((c) => c.type === "wall" || c.type === "openWall" || c.type === "cornerWall");
+  const hasAnyFloor = existingCabinets.some((c) => !(c.type === "wall" || c.type === "openWall" || c.type === "cornerWall"));
+  const layoutX = Math.round(
+    isWallType ? hasAnyWall ? wallRight + gap : 0 : hasAnyFloor ? floorRight + gap : 0
+  );
+  const layoutY = isWallType ? 1400 : 0;
+  const planX = Math.round(
+    isWallType ? hasAnyWall ? wallRight + gap : 0 : hasAnyFloor ? floorRight + gap : 0
+  );
+  return { layoutX, layoutY, planX, planZ: 0 };
+}
+function buildFromCatalogPreset(presetId, opts, existingCabinets, settings = DEFAULT_SETTINGS) {
+  const preset = findCatalogPreset(presetId);
+  if (!preset) return null;
+  const cab = preset.build(opts, settings);
+  const usedNames = existingCabinets.map((c) => c.name);
+  if (usedNames.includes(cab.name)) {
+    cab.name = nextCopyName(cab.name, usedNames);
+  }
+  return cab;
 }
 
 // src/lib/layout2d.ts
@@ -7220,5 +7667,84 @@ console.log("PASS polyboard: methods, overpass/underpass joints, grooved backs, 
   const cabA = makeCabinet("custom", 600, 720, 560, "CabA", profSettings);
   const cabB = { ...makeCabinet("custom", 600, 720, 560, "CabB", profSettings), backMaterial: "plywood" };
   import_strict.default.equal(sameConfig(cabA, cabB), false, "sameConfig distinguishes cabinets with different backMaterial");
+}
+{
+  const methods = migrateManufacturingMethods(void 0);
+  const checkMethods = [DEFAULT_METHOD_ID, WORKSHOP_METHOD_ID, IZZAT_METHOD_ID, QARNAWI_METHOD_ID];
+  for (const mId of checkMethods) {
+    const method = methods.find((m) => m.id === mId);
+    const s = migrateSettings(applyMethodWorkshopSettings({ ...baseSettings, activeMethodId: mId }, method));
+    import_strict.default.equal(s.kickInNesting, true, `${method.name}: kickInNesting enabled for all users`);
+    const cab = makeCabinet("doorBase", 800, 820, 575, `Kick-${mId}`, s, { kickHeight: 100, hasToeKick: true });
+    import_strict.default.equal(boxHeight(cab, s), 720);
+    import_strict.default.equal(kickH(cab, s), 100);
+    const raw = generateCabinetParts(cab, s);
+    const rawFront = raw.find((p) => p.panelKey === "kick-front");
+    const rawSides = raw.find((p) => p.panelKey === "kick-side");
+    import_strict.default.ok(rawFront && rawFront.w === 790 && rawFront.h === 100 && rawFront.qty === 1, `${method.name}: raw kick front 790x100 (got ${rawFront?.w}x${rawFront?.h})`);
+    import_strict.default.ok(rawSides && rawSides.w === 483.5 && rawSides.h === 100 && rawSides.qty === 2, `${method.name}: raw kick sides 483.5x100 x2 (got ${rawSides?.w}x${rawSides?.h} x${rawSides?.qty})`);
+    const cut = allParts([cab], s);
+    const kickFront = cut.find((p) => p.panelKey === "kick-front");
+    const kickSides = cut.find((p) => p.panelKey === "kick-side");
+    import_strict.default.ok(kickFront && Math.max(kickFront.w, kickFront.h) === 790 && Math.min(kickFront.w, kickFront.h) === 100 && kickFront.qty === 1, `${method.name}: cut kick front 790x100 (got ${kickFront?.w}x${kickFront?.h})`);
+    import_strict.default.ok(kickSides && Math.max(kickSides.w, kickSides.h) === 483.5 && Math.min(kickSides.w, kickSides.h) === 100 && kickSides.qty === 2, `${method.name}: cut kick sides 483.5x100 x2 (got ${kickSides?.w}x${kickSides?.h} x${kickSides?.qty})`);
+    const groups = nestParts(cut, s);
+    const nestedParts = groups.flatMap((g) => g.sheets.flatMap((sh) => sh.placed));
+    import_strict.default.ok(nestedParts.some((pl) => pl.part.name.includes("Toe kick front")), `${method.name}: toe kick front included in nesting`);
+    import_strict.default.equal(nestedParts.filter((pl) => pl.part.name.includes("Toe kick side")).length, 2, `${method.name}: both toe kick sides included in nesting`);
+    const dxf = buildDxf([cab], s, null, true);
+    import_strict.default.ok(dxf.includes("Toe kick front") && dxf.includes("Toe kick side"), `${method.name}: toe kick emitted in DXF`);
+  }
+  const sDefault = migrateSettings({ ...baseSettings, kickHeight: 100 });
+  const cabNoKick = makeCabinet("base", 800, 720, 575, "NoKick", sDefault, { kickHeight: 0, hasToeKick: false });
+  import_strict.default.equal(kickH(cabNoKick, sDefault), 0);
+  import_strict.default.equal(boxHeight(cabNoKick, sDefault), 720);
+  import_strict.default.ok(!allParts([cabNoKick], sDefault).some((p) => p.name.includes("Toe kick")), "kickHeight=0 omits toe kick parts");
+  const cab120 = makeCabinet("base", 800, 840, 575, "Kick120", sDefault, { kickHeight: 120, hasToeKick: true });
+  import_strict.default.equal(kickH(cab120, sDefault), 120);
+  import_strict.default.equal(boxHeight(cab120, sDefault), 720);
+  import_strict.default.equal(cab120.rows[0].h, 720, "box height / interior rows stay 720 when kickHeight is 120");
+  const front120 = allParts([cab120], sDefault).find((p) => p.panelKey === "kick-front");
+  import_strict.default.ok(front120 && Math.max(front120.w, front120.h) === 790 && Math.min(front120.w, front120.h) === 120, "per-cabinet kickHeight=120 controls part height");
+  import_strict.default.equal(sameConfig(cabNoKick, cab120), false, "sameConfig distinguishes different kickHeight values");
+  const wallCab = makeCabinet("wall", 800, 720, 350, "WallUnit", sDefault, { kickHeight: 100, hasToeKick: true });
+  import_strict.default.equal(kickH(wallCab, sDefault), 0);
+  import_strict.default.ok(!allParts([wallCab], sDefault).some((p) => p.name.includes("Toe kick")), "wall unit omits toe kick");
+  const qMethod = methods.find((m) => m.id === QARNAWI_METHOD_ID);
+  const qSettings = migrateSettings(applyMethodWorkshopSettings({ ...baseSettings, activeMethodId: QARNAWI_METHOD_ID }, qMethod));
+  import_strict.default.equal(qSettings.shelfFrontSetback, 20);
+  import_strict.default.equal(qSettings.shelfGapMin, 400);
+  import_strict.default.equal(qSettings.shelfGapMax, 450);
+  import_strict.default.equal(qSettings.shelfGapTarget, 425);
+  import_strict.default.equal(qSettings.shelfHolesPerSide, 1);
+  import_strict.default.equal(qSettings.shelfHoleCenter, 59);
+  import_strict.default.equal(recommendedShelves(900, qSettings), 1, "Qarnawi recommends 1 shelf for 900mm height (~442mm gap in 400-450 range)");
+  const qShelfCab = makeCabinet("doorBase", 800, 900, 575, "QarnawiShelfCab", qSettings, { kickHeight: 0, hasToeKick: false });
+  qShelfCab.hasFronts = true;
+  qShelfCab.hasBack = true;
+  qShelfCab.methodId = QARNAWI_METHOD_ID;
+  qShelfCab.rows[0].h = 900;
+  qShelfCab.rows[0].columns = [mkColumn({ shelves: 1 })];
+  const iShelfCab = makeCabinet("doorBase", 800, 900, 575, "IzzatShelfCab", qSettings, { kickHeight: 0, hasToeKick: false });
+  iShelfCab.hasFronts = true;
+  iShelfCab.hasBack = true;
+  iShelfCab.methodId = IZZAT_METHOD_ID;
+  iShelfCab.rows[0].h = 900;
+  iShelfCab.rows[0].columns = [mkColumn({ shelves: 1 })];
+  const qParts = generateCabinetParts(qShelfCab, qSettings);
+  const qShelf = qParts.find((p) => p.name.startsWith("Shelf"));
+  const qSideL = qParts.find((p) => p.panelKey === "side-L");
+  const qShelfHoles = qSideL.holes.filter((h) => h.kind === "shelf");
+  import_strict.default.equal(qShelf.h, qSideL.w - 20, "Qarnawi shelf depth = carcass depth - 20mm");
+  import_strict.default.equal(qShelfHoles.length, 2, "Qarnawi drills 1 pin hole front + 1 pin hole back per shelf (2 total on Side L)");
+  import_strict.default.ok(qShelfHoles.some((h) => h.x === 59) && qShelfHoles.some((h) => h.x === qSideL.w - 59), "Qarnawi shelf holes centered at 59mm from front and rear edges");
+  import_strict.default.equal(validateCabinet(qShelfCab, qSettings).filter((v) => v.msg.includes("Shelf spacing")).length, 0, "Qarnawi 900mm 1-shelf spacing passes 400-450mm validation without warning");
+  const iParts = generateCabinetParts(iShelfCab, qSettings);
+  const iShelf = iParts.find((p) => p.name.startsWith("Shelf"));
+  const iSideL = iParts.find((p) => p.panelKey === "side-L");
+  const iShelfHoles = iSideL.holes.filter((h) => h.kind === "shelf");
+  import_strict.default.equal(iShelf.h, iSideL.w - 5, "Izzat shelf depth = carcass depth - 5mm even when active project method is Qarnawi");
+  import_strict.default.equal(iShelfHoles.length, 6, "Izzat keeps 3 pin holes per side edge (6 total on Side L)");
+  import_strict.default.ok(iShelfHoles.some((h) => h.x === 39), "Izzat keeps 39mm edge setback");
 }
 console.log("PASS polyboard: workshop 16.5mm method, cab #9 divider alignment/centering, Khazana presets, shop drawing, client quote, and all-user audit");

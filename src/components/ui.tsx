@@ -175,6 +175,8 @@ export function Num({
   name,
   disabled,
   required,
+  allowEmptyZero,
+  placeholder,
   "aria-labelledby": ariaLabelledBy,
   "aria-label": ariaLabel,
   "aria-describedby": ariaDescribedBy,
@@ -189,6 +191,8 @@ export function Num({
   name?: string;
   disabled?: boolean;
   required?: boolean;
+  allowEmptyZero?: boolean;
+  placeholder?: string;
   "aria-labelledby"?: string;
   "aria-label"?: string;
   "aria-describedby"?: string;
@@ -196,7 +200,8 @@ export function Num({
   // Draft typing: while the user edits, the raw text is kept locally so clearing
   // the field does NOT immediately write 0 into the cabinet (which used to fire
   // re-nesting / validation on garbage mid-typing). Valid numbers commit live;
-  // an empty/invalid draft reverts to the previous value on blur.
+  // an empty/invalid draft reverts to the previous value on blur unless
+  // allowEmptyZero is set (e.g. Toe Kick height = 0 disables toe kick).
   const [draft, setDraft] = useState<string | null>(null);
   const canonical = Number.isFinite(value) ? String(Math.round(value * 100) / 100) : "0";
   return (
@@ -209,6 +214,7 @@ export function Num({
       step={step}
       disabled={disabled}
       required={required}
+      placeholder={placeholder}
       inputMode="decimal"
       aria-labelledby={ariaLabelledBy}
       aria-label={ariaLabel}
@@ -219,14 +225,21 @@ export function Num({
       onChange={(e) => {
         const raw = e.target.value;
         setDraft(raw);
+        if (raw.trim() === "") {
+          if (allowEmptyZero) onChange(0);
+          return;
+        }
         const v = parseFloat(raw);
-        // commit only complete numbers — an empty box or a lone "-" stays local
-        if (raw.trim() !== "" && Number.isFinite(v)) onChange(v);
+        if (Number.isFinite(v)) onChange(v);
       }}
       onBlur={() => {
         if (draft !== null) {
-          const v = parseFloat(draft);
-          if (!Number.isFinite(v)) onChange(value); // restore the previous value
+          if (draft.trim() === "") {
+            onChange(allowEmptyZero ? 0 : value);
+          } else {
+            const v = parseFloat(draft);
+            if (!Number.isFinite(v)) onChange(value);
+          }
           setDraft(null);
         }
       }}

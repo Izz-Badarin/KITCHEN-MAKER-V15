@@ -124,13 +124,23 @@ var WORKSHOP_165_SNAPSHOT = {
   shelfIncrease: 0.5,
   slotWidth: 18.5,
   slotFromFront: 80,
-  kickInNesting: false,
+  kickInNesting: true,
   clampHoles: false,
   bandMarkers: false,
   mdfSheet: "3050x1220",
   plyName: "Polyboard WHITE",
   plyColor: "#ffffff",
   plySolid: true
+};
+var QARNAWI_WORKSHOP_SNAPSHOT = {
+  ...WORKSHOP_165_SNAPSHOT,
+  shelfGapMin: 400,
+  shelfGapMax: 450,
+  shelfGapTarget: 425,
+  shelfFrontSetback: 20,
+  shelfHolesPerSide: 1,
+  shelfHoleCenter: 59,
+  kickInNesting: true
 };
 function defaultManufacturingMethods() {
   return [
@@ -247,7 +257,7 @@ function defaultManufacturingMethods() {
         fixedShelfJoin: { ...NO_FITTING },
         backJoin: { ...NO_FITTING }
       },
-      workshopSettings: { ...WORKSHOP_165_SNAPSHOT }
+      workshopSettings: { ...QARNAWI_WORKSHOP_SNAPSHOT }
     },
     {
       id: "method-euro-minifix",
@@ -325,6 +335,38 @@ function defaultManufacturingMethods() {
       }
     }
   ];
+}
+var STANDARD_SHELF_BASELINE = {
+  shelfGapMin: 300,
+  shelfGapMax: 350,
+  shelfGapTarget: 325,
+  shelfFrontSetback: 5,
+  shelfHoleCenter: 39,
+  shelfHoleSpacing: 32,
+  shelfHolesPerSide: 3,
+  shelfIncrease: 0.5
+};
+function resolveCabinetShelfSettings(cab, S) {
+  const list = S.manufacturingMethods?.length ? S.manufacturingMethods : defaultManufacturingMethods();
+  const method = (cab?.methodId ? list.find((m) => m.id === cab.methodId) : void 0) ?? list.find((m) => m.id === S.activeMethodId);
+  if (!method) return S;
+  const isExplicitCabMethod = Boolean(cab?.methodId && cab.methodId !== S.activeMethodId);
+  const isQarnawi = method.id === QARNAWI_METHOD_ID;
+  const ws = isQarnawi ? { ...QARNAWI_WORKSHOP_SNAPSHOT, ...method.workshopSettings ?? {} } : method.workshopSettings;
+  if (!ws && !isExplicitCabMethod) return S;
+  const effectiveWs = ws ?? (isExplicitCabMethod && S.activeMethodId === QARNAWI_METHOD_ID ? STANDARD_SHELF_BASELINE : void 0);
+  if (!effectiveWs || !isExplicitCabMethod && !isQarnawi) return S;
+  return {
+    ...S,
+    shelfGapMin: effectiveWs.shelfGapMin ?? S.shelfGapMin,
+    shelfGapMax: effectiveWs.shelfGapMax ?? S.shelfGapMax,
+    shelfGapTarget: effectiveWs.shelfGapTarget ?? S.shelfGapTarget,
+    shelfFrontSetback: effectiveWs.shelfFrontSetback ?? S.shelfFrontSetback,
+    shelfHoleCenter: effectiveWs.shelfHoleCenter ?? S.shelfHoleCenter,
+    shelfHoleSpacing: effectiveWs.shelfHoleSpacing ?? S.shelfHoleSpacing,
+    shelfHolesPerSide: effectiveWs.shelfHolesPerSide ?? S.shelfHolesPerSide,
+    shelfIncrease: effectiveWs.shelfIncrease ?? S.shelfIncrease
+  };
 }
 function resolveCabinetMethod(cab, S) {
   const list = S.manufacturingMethods?.length ? S.manufacturingMethods : defaultManufacturingMethods();
@@ -881,9 +923,10 @@ function recommendedShelves(H, S) {
 var row = (h, cols) => ({ id: uid(), h, columns: cols });
 function defaultRows(type, height, width, S = DEFAULT_SETTINGS) {
   void width;
-  const kick = TYPE_META[type].kick ? S.kickHeight : 0;
+  const effS = resolveCabinetShelfSettings({ methodId: S.activeMethodId }, S);
+  const kick = TYPE_META[type].kick ? effS.kickHeight : 0;
   const BH = height - kick;
-  const shel = (H) => recommendedShelves(H, S);
+  const shel = (H) => recommendedShelves(H, effS);
   if (BH < 300) return [row(Math.max(80, BH), [mkColumn()])];
   switch (type) {
     case "custom":
@@ -942,12 +985,15 @@ function defaultRows(type, height, width, S = DEFAULT_SETTINGS) {
     }
   }
 }
-function makeCabinet(type, w, h, d, name, settings = DEFAULT_SETTINGS) {
+function makeCabinet(type, w, h, d, name, settings = DEFAULT_SETTINGS, opts) {
   const meta = TYPE_META[type];
-  void meta;
   const W = Math.max(120, Math.round(w));
   const H = Math.max(120, Math.round(h));
   const D = Math.max(100, Math.round(d));
+  const allowKick = meta.kick;
+  const explicitKick = opts?.kickHeight !== void 0 ? Number.isFinite(opts.kickHeight) && opts.kickHeight > 0 ? Math.round(opts.kickHeight * 10) / 10 : 0 : void 0;
+  const hasToeKick = allowKick ? explicitKick !== void 0 ? explicitKick > 0 && opts?.hasToeKick !== false : opts?.hasToeKick === true : false;
+  const effectiveKick = hasToeKick ? explicitKick ?? settings.kickHeight : 0;
   return {
     id: uid(),
     name: name.trim() || meta.label,
@@ -958,13 +1004,12 @@ function makeCabinet(type, w, h, d, name, settings = DEFAULT_SETTINGS) {
     qty: 1,
     isKitchen: false,
     // kitchen mode is OFF until the user turns it on
-    hasToeKick: false,
-    // toe kick is OFF until the user enables it
+    hasToeKick,
+    ...explicitKick !== void 0 ? { kickHeight: hasToeKick ? effectiveKick : 0 } : !allowKick ? { kickHeight: 0 } : {},
     hasFronts: ["base", "tall", "doorBase", "sinkBase", "cooktopBase"].includes(type),
     hasBack: true,
-    // New cabinets start with toe kicks OFF, so the first row set must fill the
-    // full cabinet height. The Edit tab resizes rows when a kick is enabled.
-    rows: defaultRows(type, H, W, { ...settings, kickHeight: 0 }),
+    // When toe kick is OFF, rows fill full cabinet height; otherwise rows fill H - kick.
+    rows: defaultRows(type, H, W, { ...settings, kickHeight: effectiveKick }),
     ...DEFAULT_CUTS
   };
 }
@@ -972,10 +1017,17 @@ function makeCabinet(type, w, h, d, name, settings = DEFAULT_SETTINGS) {
 // src/lib/model.ts
 var hasKick = (c, S) => {
   if (typeof c === "string") return TYPE_META[c].kick;
-  void S;
-  return c.hasToeKick === true && TYPE_META[c.type].kick;
+  if (c.hasToeKick !== true || !TYPE_META[c.type].kick) return false;
+  if (typeof c.kickHeight === "number" && Number.isFinite(c.kickHeight)) return c.kickHeight > 0;
+  return S ? S.kickHeight > 0 : true;
 };
-var kickH = (c, S) => hasKick(c) ? S.kickHeight : 0;
+var kickH = (c, S) => {
+  if (!hasKick(c, S)) return 0;
+  if (typeof c.kickHeight === "number" && Number.isFinite(c.kickHeight)) {
+    return Math.max(0, Math.round(c.kickHeight * 10) / 10);
+  }
+  return Math.max(0, S.kickHeight);
+};
 var boxHeight = (c, S) => c.height - kickH(c, S);
 var backThkOf = (c, S) => c.hasBack !== false && c.backMaterial === "plywood" ? S.bodyThk : S.backThk;
 var carcassDepth = (c, S) => {
@@ -1140,6 +1192,7 @@ function doorDims(faceW, rowH, door, S) {
 var columnHasDrawers = (c) => c.drawers.length > 0;
 function validateCabinet(c, S) {
   const out = [];
+  const cabS = resolveCabinetShelfSettings(c, S);
   const BH = boxHeight(c, S);
   const sum = c.rows.reduce((a, r) => a + r.h, 0);
   if (stackOn(c)) {
@@ -1231,9 +1284,9 @@ function validateCabinet(c, S) {
         if (dh >= 900 && doorHingeCount(dh) < 3) out.push({ level: "warn", msg: `${label}: tall door needs 3 hinges` });
       }
       if (!columnHasDrawers(col) && col.shelves > 0) {
-        const gap = shelfGap(r.h, col.shelves, S);
-        if (gap < S.shelfGapMin - 25 || gap > S.shelfGapMax + 25)
-          out.push({ level: "warn", msg: `${label}: shelf gap ${Math.round(gap)}mm outside ${S.shelfGapMin}\u2013${S.shelfGapMax}mm` });
+        const gap = shelfGap(r.h, col.shelves, cabS);
+        if (gap < cabS.shelfGapMin - 25 || gap > cabS.shelfGapMax + 25)
+          out.push({ level: "warn", msg: `${label}: shelf gap ${Math.round(gap)}mm outside ${cabS.shelfGapMin}\u2013${cabS.shelfGapMax}mm` });
       }
     });
   });

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, FileImage, Layers2, RotateCcw, RotateCw, Ruler } from "lucide-react";
 import type { Cabinet, PanelItem, Settings } from "../types";
-import { backThkOf, columnHasDrawers, columnLayout, coverPanelDims, drawerBank, hasKick, railShelfYs, stackOn, stackedHeights } from "../lib/model";
+import { backThkOf, columnHasDrawers, columnLayout, coverPanelDims, drawerBank, hasKick, kickH, railShelfYs, stackOn, stackedHeights } from "../lib/model";
 import { Btn, Empty } from "../components/ui";
 import { downloadRaw, frontElevationDxf, frontElevationHtml, openPrintWindow } from "../lib/export";
 import { layoutCabs, panelPositions, type CabPos } from "../lib/layout2d";
@@ -1118,7 +1118,7 @@ export function buildSideSvg(cabs: Cabinet[], S: Settings, panels: PanelItem[] =
 
   pos.forEach((p, ci) => {
     const cab = p.cab;
-    const kick = hasKick(cab, S) ? S.kickHeight : 0;
+    const kick = kickH(cab, S);
     const D = cab.depth;
     const Hc = cab.height;
     const frontThk = cab.hasFronts !== false ? S.mdfThk : 0;
@@ -1143,11 +1143,12 @@ export function buildSideSvg(cabs: Cabinet[], S: Settings, panels: PanelItem[] =
       const full = cab.fullDoor && cab.fullDoor !== "off";
       out += `<text x="${f(x + dw + 6)}" y="${f(top + (Hc - kick) * sc * 0.4)}" fill="${pal.doorText}" font-size="7.5" transform="rotate(-90 ${f(x + dw + 6)} ${f(top + (Hc - kick) * sc * 0.4)})" text-anchor="middle">${full ? (String(cab.fullDoor).startsWith("glass") ? "GLASS" : "FULL DOOR") : "FRONTS"}</text>`;
     }
-    // toe kick recess: board face kickDepth behind the carcass front
+    // toe kick recess: board face 75mm behind the cabinet outer depth D
     if (kick > 0) {
-      const kbW = Math.max(0, bodyW - (S.kickDepth + frontThk) * sc);
+      const kbW = Math.max(0, (D - 75) * sc);
+      const recessW = Math.max(0, dw - kbW);
       out += `<rect x="${f(x)}" y="${f(floor - kick * sc)}" width="${f(kbW)}" height="${f(kick * sc)}" fill="url(#kickhatch)" stroke="${pal.kickStroke}"/>`;
-      out += `<rect x="${f(x + kbW)}" y="${f(floor - kick * sc)}" width="${f(frontThk * sc)}" height="${f(kick * sc)}" fill="none" stroke="${pal.sideSub}" stroke-width="0.7" stroke-dasharray="3 3"/>`;
+      out += `<rect x="${f(x + kbW)}" y="${f(floor - kick * sc)}" width="${f(recessW)}" height="${f(kick * sc)}" fill="none" stroke="${pal.sideSub}" stroke-width="0.7" stroke-dasharray="3 3"/>`;
     }
     // stacked boxes: joint line
     if (stackOn(cab)) {

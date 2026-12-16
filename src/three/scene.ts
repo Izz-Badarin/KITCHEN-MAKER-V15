@@ -16,7 +16,6 @@ import {
   drawerSettingsFor,
   effectiveCarcassDepth,
   frontThk,
-  hasKick,
   isCorner,
   isNotched,
   kickH,
@@ -25,7 +24,7 @@ import {
   stackOn,
   stackedHeights,
 } from "../lib/model";
-import { computeAutoCountertopRuns, resolveCabinetMethod, solveCarcassJoints } from "../lib/polyboard";
+import { computeAutoCountertopRuns, resolveCabinetMethod, resolveCabinetShelfSettings, solveCarcassJoints } from "../lib/polyboard";
 import { DEFAULT_DRAWER_PROFILE_ID, DEFAULT_MACHINE_PROFILE_ID, DEFAULT_SLIDE_HOLE_PATTERNS, defaultDrawerProfiles, defaultMachineProfiles, plyMaterialById, plyMaterialOf } from "../lib/defaults";
 import { detectClosedRoomLoop, wallUnitAndNormal } from "../lib/roomPlanner";
 import { modelBounds } from "./bounds";
@@ -381,7 +380,7 @@ export function buildCabinetGroup(cab: Cabinet, S: Settings): BuiltCabinet {
       grp.add(wg);
       buildWing3D(cab, S, cab.width, D, bH, wg, doors, drawers, T, plyMaterialOf(S, cab), {
         boxIndex: bi,
-        skipKick: true,
+        skipKick: bi > 0,
         skipFullDoors: true,
         fullH,
       });
@@ -592,13 +591,15 @@ function buildWing3D(
         }
       }
     } else {
-      const front = box(w - 2 * T, kick - 4, T, mats.kick, "kick", false, "kick-front");
-      front.position.set(w / 2, -kick / 2 - 1, d - S.kickDepth - T / 2);
+      const rearZ = joint.backMode === "applied" && cab.hasBack !== false ? -backThkOf(cab, S) : 0;
+      const sideDepth = Math.max(20, cab.depth - 75 - T);
+      const frontW = Math.max(20, w - 10);
+      const front = box(frontW, kick - 2, T, mats.kick, "kick", false, "kick-front");
+      front.position.set(w / 2, -kick / 2 - 1, rearZ + cab.depth - 75 - T / 2);
       wg.add(front);
-      const sideDepth = Math.max(20, d - S.kickDepth);
-      [-1, 1].forEach((s) => {
-        const side = box(T, kick - 4, sideDepth, mats.kick, "kick", false, "kick-side");
-        side.position.set(w / 2 + s * (w / 2 - T * 1.5), -kick / 2 - 1, sideDepth / 2);
+      [5 + T / 2, w - 5 - T / 2].forEach((sx) => {
+        const side = box(T, kick - 2, sideDepth, mats.kick, "kick", false, "kick-side");
+        side.position.set(sx, -kick / 2 - 1, rearZ + sideDepth / 2);
         wg.add(side);
       });
     }
@@ -667,6 +668,7 @@ function buildColumn3D(
   skipFullDoors?: boolean,
   suppressDoor?: boolean,
 ) {
+  const cabS = resolveCabinetShelfSettings(cab, S);
   const drawerBoxMat = plyBoxMat(ply);
   // column → row split: render each stacked sub-row (which may split into columns again)
   const nested = col.rows ?? [];
@@ -717,7 +719,7 @@ function buildColumn3D(
       const shPly = shOvMat ? plyMaterialById(S, shOvMat) : ply;
       for (let k = 0; k < shelvesAbove; k++) {
         const sy2 = shY + positions[k];
-        const sd = d - S.shelfFrontSetback - 6;
+        const sd = d - cabS.shelfFrontSetback - 6;
         const sh = box(clearW - 6, T, sd, woodMat(clearW, d, shPly, false, true), "shelf", true, shKey);
         sh.position.set(faceCx, sy2, sd / 2 + 2);
         wg.add(sh);
@@ -770,9 +772,9 @@ function buildColumn3D(
       // fill the rest only when the space is big enough), so 3D always shows
       // exactly what the cut list cuts
       if (col.railShelf) {
-        for (const shelfY of railShelfYs(col, S, rowH)) {
+        for (const shelfY of railShelfYs(col, cabS, rowH)) {
           if (shelfY >= rowH - 10) continue;
-          const sd = d - S.shelfFrontSetback - 6;
+          const sd = d - cabS.shelfFrontSetback - 6;
           const sh = box(clearW - 6, T, sd, woodMat(clearW, d, ply, false, true), "shelf");
           sh.position.set(faceCx, y0 + shelfY, sd / 2 + 2);
           wg.add(sh);
@@ -796,7 +798,7 @@ function buildColumn3D(
         if (sub.shelves > 0) {
           for (let k = 0; k < sub.shelves; k++) {
             const sy2 = baseY + (subH * (k + 1)) / (sub.shelves + 1);
-            const sd3 = d - S.shelfFrontSetback - 6;
+            const sd3 = d - cabS.shelfFrontSetback - 6;
             const sh = box(clearW - 6, T, sd3, woodMat(clearW, d, ply, false, true), "shelf");
             sh.position.set(faceCx, sy2, sd3 / 2 + 2);
             wg.add(sh);
@@ -1184,10 +1186,10 @@ function buildDims(cab: Cabinet, S: Settings, dims: THREE.Group) {
   dims.add(dimLine(new THREE.Vector3(0, H + 130, 60), new THREE.Vector3(W, H + 130, 60), `${W}`));
   dims.add(dimLine(new THREE.Vector3(W + 150, 0, 60), new THREE.Vector3(W + 150, H, 60), `${H}`));
   dims.add(dimLine(new THREE.Vector3(-150, 40, 0), new THREE.Vector3(-150, 40, -D), `${D}`));
-  const kick = hasKick(cab, S) ? S.kickHeight : 0;
+  const kick = kickH(cab, S);
   if (kick > 0) {
     const kickColor = activeViewerTheme === "light" ? "#0369a1" : "#7dd3fc";
-    const sp = textSprite(`kick ${S.kickHeight}`, kickColor);
+    const sp = textSprite(`kick ${Math.round(kick)}`, kickColor);
     sp.position.set(-280, kick / 2, 120);
     dims.add(sp);
   }

@@ -26,6 +26,7 @@ import {
 import { nestParts } from "./nesting";
 import { frontElevationSvg } from "./export";
 import { applyWaste, bomOrderQty, partMatName, wastePctOf } from "./defaults";
+import { resolveCabinetShelfSettings } from "./polyboard";
 import type { CabShots } from "./cabShots";
 
 const escH = (s: string) =>
@@ -271,9 +272,11 @@ function buildExplodeParts(cab: Cabinet, S: Settings): XpPart[] {
     add({ x: T, y: H - T, z: BT, w: W - 2 * T, h: T, d: d, ox: 0, oy: 0.35 * BH, oz: 0, c: XP_PAL.ply }, "Top (pentagon)");
     add({ x: T, y: kick, z: BT, w: W - 2 * T, h: T, d: d, ox: 0, oy: -0.2 * H, oz: 0, c: XP_PAL.ply }, "Bottom (pentagon)");
     if (cab.hasBack !== false) add({ x: 1, y: kick, z: 0, w: W - 2, h: BH, d: BT, ox: 0, oy: 0, oz: -0.5 * D, c: XP_PAL.back }, "Back");
-    if (kick > 0) add({ x: T, y: 0, z: D - S.kickDepth, w: W - 2 * T, h: kick, d: S.kickDepth, ox: 0, oy: -0.12 * H, oz: 0.5 * D, c: XP_PAL.kick }, "Toe kick front");
+    if (kick > 0) add({ x: 5, y: 0, z: Math.max(20, D - 75 - T), w: Math.max(20, W - 10), h: kick, d: T, ox: 0, oy: -0.12 * H, oz: 0.5 * D, c: XP_PAL.kick }, "Toe kick front");
     return parts;
   }
+
+  const cabS = resolveCabinetShelfSettings(cab, S);
 
   const stacked = modelStackOn(cab);
   const rows = cab.rows;
@@ -288,9 +291,10 @@ function buildExplodeParts(cab: Cabinet, S: Settings): XpPart[] {
 
   // ---- kick ----
   if (kick > 0) {
-    add({ x: T, y: 0, z: D - S.kickDepth, w: W - 2 * T, h: kick, d: S.kickDepth, ox: 0, oy: -0.14 * H, oz: 0.5 * D, c: XP_PAL.kick }, "Toe kick front");
-    add({ x: 0, y: 0, z: D - S.kickDepth, w: T, h: kick, d: S.kickDepth, ox: -0.3 * W, oy: -0.14 * H, oz: 0.5 * D, c: XP_PAL.kick }, "Toe kick side L");
-    add({ x: W - T, y: 0, z: D - S.kickDepth, w: T, h: kick, d: S.kickDepth, ox: 0.3 * W, oy: -0.14 * H, oz: 0.5 * D, c: XP_PAL.kick }, "Toe kick side R");
+    const sideD = Math.max(20, D - 75 - T);
+    add({ x: 5, y: 0, z: sideD, w: Math.max(20, W - 10), h: kick, d: T, ox: 0, oy: -0.14 * H, oz: 0.5 * D, c: XP_PAL.kick }, "Toe kick front");
+    add({ x: 5, y: 0, z: 0, w: T, h: kick, d: sideD, ox: -0.3 * W, oy: -0.14 * H, oz: 0.5 * D, c: XP_PAL.kick }, "Toe kick side L");
+    add({ x: W - 5 - T, y: 0, z: 0, w: T, h: kick, d: sideD, ox: 0.3 * W, oy: -0.14 * H, oz: 0.5 * D, c: XP_PAL.kick }, "Toe kick side R");
   }
 
   // ---- back: one per box (stacked) or one for the whole body ----
@@ -350,13 +354,13 @@ function buildExplodeParts(cab: Cabinet, S: Settings): XpPart[] {
       // shelves
       shelfYs(col.shelves).forEach((sy, k) => {
         const sh = (aboveBank ? k : col.shelves - 1 - k); // fan order
-        add({ x: innerX + (lay.w - (lay.w - S.shelfIncrease)) / 2, y: y0 + sy, z: BT, w: lay.w - S.shelfIncrease, h: T, d: carcD - S.shelfFrontSetback, ox: 0, oy: 0.06 * H + 40 * sh, oz: 0.55 * D + 25 * sh, c: XP_PAL.ply }, `Shelf${cTag} #${k + 1}`);
+        add({ x: innerX + (lay.w - (lay.w - cabS.shelfIncrease)) / 2, y: y0 + sy, z: BT, w: lay.w - cabS.shelfIncrease, h: T, d: carcD - cabS.shelfFrontSetback, ox: 0, oy: 0.06 * H + 40 * sh, oz: 0.55 * D + 25 * sh, c: XP_PAL.ply }, `Shelf${cTag} #${k + 1}`);
       });
 
       // rail shelves
       if (col.rail && col.rail !== "off" && col.railShelf) {
-        railShelfYs(col, S, row.h).forEach((sy, k) =>
-          add({ x: innerX, y: y0 + sy, z: BT, w: lay.w - S.shelfIncrease, h: T, d: carcD - S.shelfFrontSetback, ox: 0, oy: 0.06 * H + 40 * k, oz: 0.55 * D + 25 * k, c: XP_PAL.ply }, `Shelf above rail${cTag} #${k + 1}`),
+        railShelfYs(col, cabS, row.h).forEach((sy, k) =>
+          add({ x: innerX, y: y0 + sy, z: BT, w: lay.w - cabS.shelfIncrease, h: T, d: carcD - cabS.shelfFrontSetback, ox: 0, oy: 0.06 * H + 40 * k, oz: 0.55 * D + 25 * k, c: XP_PAL.ply }, `Shelf above rail${cTag} #${k + 1}`),
         );
       }
 
@@ -372,14 +376,14 @@ function buildExplodeParts(cab: Cabinet, S: Settings): XpPart[] {
           dy += dr.frontHeight;
         });
         if (col.splitter)
-          add({ x: innerX, y: y0 + bank.y + bank.h - T, z: BT, w: lay.w, h: T, d: carcD - S.shelfFrontSetback, ox: 0, oy: 0.1 * H, oz: 0.8 * D, c: XP_PAL.ply }, `Drawer splitter${cTag}`);
+          add({ x: innerX, y: y0 + bank.y + bank.h - T, z: BT, w: lay.w, h: T, d: carcD - cabS.shelfFrontSetback, ox: 0, oy: 0.1 * H, oz: 0.8 * D, c: XP_PAL.ply }, `Drawer splitter${cTag}`);
         (col.splitterShelves ?? 0) > 0 &&
-          add({ x: innerX, y: y0 + bank.y + bank.h + T, z: BT, w: lay.w - S.shelfIncrease, h: T, d: carcD - S.shelfFrontSetback, ox: 0, oy: 0.12 * H, oz: 0.8 * D, c: XP_PAL.ply }, `Shelf above splitter${cTag}`);
+          add({ x: innerX, y: y0 + bank.y + bank.h + T, z: BT, w: lay.w - cabS.shelfIncrease, h: T, d: carcD - cabS.shelfFrontSetback, ox: 0, oy: 0.12 * H, oz: 0.8 * D, c: XP_PAL.ply }, `Shelf above splitter${cTag}`);
       }
 
       // fixed panel
       if (col.fixed)
-        add({ x: innerX, y: y0 + T, z: BT, w: lay.w, h: row.h - 2 * T, d: carcD - S.shelfFrontSetback, ox: 0, oy: 0.05 * H, oz: 0.6 * D, c: XP_PAL.ply }, `Fixed panel${cTag}`);
+        add({ x: innerX, y: y0 + T, z: BT, w: lay.w, h: row.h - 2 * T, d: carcD - cabS.shelfFrontSetback, ox: 0, oy: 0.05 * H, oz: 0.6 * D, c: XP_PAL.ply }, `Fixed panel${cTag}`);
 
       // doors (same suppression as the generator)
       const cabDoor = stacked && !!cab.fullDoor && cab.fullDoor !== "off";
@@ -963,7 +967,8 @@ function perCabinetHardware(cab: Cabinet, S: Settings): string {
   }
   // shelves coexist with drawers (they sit above/below the bank), so they count
   // even in drawer columns — plus splitter shelves and rail shelves
-  const totalShelves = cab.rows.reduce((a,r)=> a + r.columns.reduce((aa,c)=> aa + c.shelves + (c.splitterShelves ?? 0) + (c.railShelf? railShelfYs(c,S,r.h).length:0) ,0),0);
+  const cabS = resolveCabinetShelfSettings(cab, S);
+  const totalShelves = cab.rows.reduce((a,r)=> a + r.columns.reduce((aa,c)=> aa + c.shelves + (c.splitterShelves ?? 0) + (c.railShelf? railShelfYs(c,cabS,r.h).length:0) ,0),0);
   const shelfPins = totalShelves*4;
   const wastePct = wastePctOf(S);
   const hwRow = (item: string, qty: number, unit: string, note: string) =>

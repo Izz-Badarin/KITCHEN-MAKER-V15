@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { BLUM_PROFILE_ID, DEFAULT_SETTINGS, makeCabinet, mkColumn, mkDrawer, sameConfig } from "../src/lib/defaults";
-import { allParts, allPartsMerged, allProjectPartsMerged, carcassDepth, drawerBoxDims, effectiveCarcassDepth, generateCabinetParts, validateCabinet } from "../src/lib/model";
+import { BLUM_PROFILE_ID, DEFAULT_SETTINGS, makeCabinet, migrateSettings, mkColumn, mkDrawer, recommendedShelves, sameConfig } from "../src/lib/defaults";
+import { allParts, allPartsMerged, allProjectPartsMerged, boxHeight, carcassDepth, drawerBoxDims, effectiveCarcassDepth, generateCabinetParts, kickH, validateCabinet } from "../src/lib/model";
+import { nestParts } from "../src/lib/nesting";
 import {
   DEFAULT_METHOD_ID,
   IZZAT_METHOD_ID,
@@ -502,6 +503,109 @@ console.log("PASS polyboard: methods, overpass/underpass joints, grooved backs, 
   const cabA = makeCabinet("custom", 600, 720, 560, "CabA", profSettings);
   const cabB = { ...makeCabinet("custom", 600, 720, 560, "CabB", profSettings), backMaterial: "plywood" as const };
   assert.equal(sameConfig(cabA, cabB), false, "sameConfig distinguishes cabinets with different backMaterial");
+}
+
+// 13. Universal 3-part toe kick, per-cabinet kickHeight, & محمد القرناوي exclusive shelf standard
+{
+  const methods = migrateManufacturingMethods(undefined);
+  const checkMethods = [DEFAULT_METHOD_ID, WORKSHOP_METHOD_ID, IZZAT_METHOD_ID, QARNAWI_METHOD_ID];
+
+  for (const mId of checkMethods) {
+    const method = methods.find((m) => m.id === mId)!;
+    const s = migrateSettings(applyMethodWorkshopSettings({ ...baseSettings, activeMethodId: mId }, method));
+    assert.equal(s.kickInNesting, true, `${method.name}: kickInNesting enabled for all users`);
+
+    // 800 x 575, 16.5mm body, 100mm toe kick -> front 790x100, sides 483.5x100 (qty 2)
+    const cab = makeCabinet("doorBase", 800, 820, 575, `Kick-${mId}`, s, { kickHeight: 100, hasToeKick: true });
+    assert.equal(boxHeight(cab, s), 720);
+    assert.equal(kickH(cab, s), 100);
+
+    const raw = generateCabinetParts(cab, s);
+    const rawFront = raw.find((p) => p.panelKey === "kick-front");
+    const rawSides = raw.find((p) => p.panelKey === "kick-side");
+    assert.ok(rawFront && rawFront.w === 790 && rawFront.h === 100 && rawFront.qty === 1, `${method.name}: raw kick front 790x100 (got ${rawFront?.w}x${rawFront?.h})`);
+    assert.ok(rawSides && rawSides.w === 483.5 && rawSides.h === 100 && rawSides.qty === 2, `${method.name}: raw kick sides 483.5x100 x2 (got ${rawSides?.w}x${rawSides?.h} x${rawSides?.qty})`);
+
+    const cut = allParts([cab], s);
+    const kickFront = cut.find((p) => p.panelKey === "kick-front");
+    const kickSides = cut.find((p) => p.panelKey === "kick-side");
+    assert.ok(kickFront && Math.max(kickFront.w, kickFront.h) === 790 && Math.min(kickFront.w, kickFront.h) === 100 && kickFront.qty === 1, `${method.name}: cut kick front 790x100 (got ${kickFront?.w}x${kickFront?.h})`);
+    assert.ok(kickSides && Math.max(kickSides.w, kickSides.h) === 483.5 && Math.min(kickSides.w, kickSides.h) === 100 && kickSides.qty === 2, `${method.name}: cut kick sides 483.5x100 x2 (got ${kickSides?.w}x${kickSides?.h} x${kickSides?.qty})`);
+
+    const groups = nestParts(cut, s);
+    const nestedParts = groups.flatMap((g) => g.sheets.flatMap((sh) => sh.placed));
+    assert.ok(nestedParts.some((pl) => pl.part.name.includes("Toe kick front")), `${method.name}: toe kick front included in nesting`);
+    assert.equal(nestedParts.filter((pl) => pl.part.name.includes("Toe kick side")).length, 2, `${method.name}: both toe kick sides included in nesting`);
+
+    const dxf = buildDxf([cab], s, null, true);
+    assert.ok(dxf.includes("Toe kick front") && dxf.includes("Toe kick side"), `${method.name}: toe kick emitted in DXF`);
+  }
+
+  // Per-cabinet kickHeight overrides & row preservation
+  const sDefault = migrateSettings({ ...baseSettings, kickHeight: 100 });
+  const cabNoKick = makeCabinet("base", 800, 720, 575, "NoKick", sDefault, { kickHeight: 0, hasToeKick: false });
+  assert.equal(kickH(cabNoKick, sDefault), 0);
+  assert.equal(boxHeight(cabNoKick, sDefault), 720);
+  assert.ok(!allParts([cabNoKick], sDefault).some((p) => p.name.includes("Toe kick")), "kickHeight=0 omits toe kick parts");
+
+  const cab120 = makeCabinet("base", 800, 840, 575, "Kick120", sDefault, { kickHeight: 120, hasToeKick: true });
+  assert.equal(kickH(cab120, sDefault), 120);
+  assert.equal(boxHeight(cab120, sDefault), 720);
+  assert.equal(cab120.rows[0]!.h, 720, "box height / interior rows stay 720 when kickHeight is 120");
+  const front120 = allParts([cab120], sDefault).find((p) => p.panelKey === "kick-front");
+  assert.ok(front120 && Math.max(front120.w, front120.h) === 790 && Math.min(front120.w, front120.h) === 120, "per-cabinet kickHeight=120 controls part height");
+  assert.equal(sameConfig(cabNoKick, cab120), false, "sameConfig distinguishes different kickHeight values");
+
+  // Wall unit never gets toe kick even if kickHeight passed
+  const wallCab = makeCabinet("wall", 800, 720, 350, "WallUnit", sDefault, { kickHeight: 100, hasToeKick: true });
+  assert.equal(kickH(wallCab, sDefault), 0);
+  assert.ok(!allParts([wallCab], sDefault).some((p) => p.name.includes("Toe kick")), "wall unit omits toe kick");
+
+  // محمد القرناوي exclusive shelf & boring standard vs عزات ابو رياش in the same project
+  const qMethod = methods.find((m) => m.id === QARNAWI_METHOD_ID)!;
+  const qSettings = migrateSettings(applyMethodWorkshopSettings({ ...baseSettings, activeMethodId: QARNAWI_METHOD_ID }, qMethod));
+  assert.equal(qSettings.shelfFrontSetback, 20);
+  assert.equal(qSettings.shelfGapMin, 400);
+  assert.equal(qSettings.shelfGapMax, 450);
+  assert.equal(qSettings.shelfGapTarget, 425);
+  assert.equal(qSettings.shelfHolesPerSide, 1);
+  assert.equal(qSettings.shelfHoleCenter, 59);
+
+  // Automatic shelf count at 900mm height -> Qarnawi targets 425mm (1 shelf), Izzat targets 325mm (2 shelves)
+  assert.equal(recommendedShelves(900, qSettings), 1, "Qarnawi recommends 1 shelf for 900mm height (~442mm gap in 400-450 range)");
+
+  const qShelfCab = makeCabinet("doorBase", 800, 900, 575, "QarnawiShelfCab", qSettings, { kickHeight: 0, hasToeKick: false });
+  qShelfCab.hasFronts = true;
+  qShelfCab.hasBack = true;
+  qShelfCab.methodId = QARNAWI_METHOD_ID;
+  qShelfCab.rows[0]!.h = 900;
+  qShelfCab.rows[0]!.columns = [mkColumn({ shelves: 1 })];
+
+  const iShelfCab = makeCabinet("doorBase", 800, 900, 575, "IzzatShelfCab", qSettings, { kickHeight: 0, hasToeKick: false });
+  iShelfCab.hasFronts = true;
+  iShelfCab.hasBack = true;
+  iShelfCab.methodId = IZZAT_METHOD_ID;
+  iShelfCab.rows[0]!.h = 900;
+  iShelfCab.rows[0]!.columns = [mkColumn({ shelves: 1 })];
+
+  // Qarnawi shelf depth = D - 20; pin holes: 1 per edge at X=59 and X=D-59
+  const qParts = generateCabinetParts(qShelfCab, qSettings);
+  const qShelf = qParts.find((p) => p.name.startsWith("Shelf"))!;
+  const qSideL = qParts.find((p) => p.panelKey === "side-L")!;
+  const qShelfHoles = qSideL.holes.filter((h) => h.kind === "shelf");
+  assert.equal(qShelf.h, qSideL.w - 20, "Qarnawi shelf depth = carcass depth - 20mm");
+  assert.equal(qShelfHoles.length, 2, "Qarnawi drills 1 pin hole front + 1 pin hole back per shelf (2 total on Side L)");
+  assert.ok(qShelfHoles.some((h) => h.x === 59) && qShelfHoles.some((h) => h.x === qSideL.w - 59), "Qarnawi shelf holes centered at 59mm from front and rear edges");
+  assert.equal(validateCabinet(qShelfCab, qSettings).filter((v) => v.msg.includes("Shelf spacing")).length, 0, "Qarnawi 900mm 1-shelf spacing passes 400-450mm validation without warning");
+
+  // Izzat cabinet in the same Qarnawi project keeps Izzat's standard (5mm setback, 3 holes per edge at 39mm)
+  const iParts = generateCabinetParts(iShelfCab, qSettings);
+  const iShelf = iParts.find((p) => p.name.startsWith("Shelf"))!;
+  const iSideL = iParts.find((p) => p.panelKey === "side-L")!;
+  const iShelfHoles = iSideL.holes.filter((h) => h.kind === "shelf");
+  assert.equal(iShelf.h, iSideL.w - 5, "Izzat shelf depth = carcass depth - 5mm even when active project method is Qarnawi");
+  assert.equal(iShelfHoles.length, 6, "Izzat keeps 3 pin holes per side edge (6 total on Side L)");
+  assert.ok(iShelfHoles.some((h) => h.x === 39), "Izzat keeps 39mm edge setback");
 }
 
 console.log("PASS polyboard: workshop 16.5mm method, cab #9 divider alignment/centering, Khazana presets, shop drawing, client quote, and all-user audit");

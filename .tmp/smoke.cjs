@@ -33219,13 +33219,23 @@ var WORKSHOP_165_SNAPSHOT = {
   shelfIncrease: 0.5,
   slotWidth: 18.5,
   slotFromFront: 80,
-  kickInNesting: false,
+  kickInNesting: true,
   clampHoles: false,
   bandMarkers: false,
   mdfSheet: "3050x1220",
   plyName: "Polyboard WHITE",
   plyColor: "#ffffff",
   plySolid: true
+};
+var QARNAWI_WORKSHOP_SNAPSHOT = {
+  ...WORKSHOP_165_SNAPSHOT,
+  shelfGapMin: 400,
+  shelfGapMax: 450,
+  shelfGapTarget: 425,
+  shelfFrontSetback: 20,
+  shelfHolesPerSide: 1,
+  shelfHoleCenter: 59,
+  kickInNesting: true
 };
 function defaultManufacturingMethods() {
   return [
@@ -33342,7 +33352,7 @@ function defaultManufacturingMethods() {
         fixedShelfJoin: { ...NO_FITTING },
         backJoin: { ...NO_FITTING }
       },
-      workshopSettings: { ...WORKSHOP_165_SNAPSHOT }
+      workshopSettings: { ...QARNAWI_WORKSHOP_SNAPSHOT }
     },
     {
       id: "method-euro-minifix",
@@ -33469,7 +33479,20 @@ function migrateManufacturingMethods(raw) {
         fixedShelfJoin: cleanRule(item.fittings?.fixedShelfJoin, matchingBuiltin.fittings.fixedShelfJoin),
         backJoin: cleanRule(item.fittings?.backJoin, matchingBuiltin.fittings.backJoin)
       },
-      ...item.workshopSettings ? { workshopSettings: { ...item.workshopSettings } } : matchingBuiltin.workshopSettings ? { workshopSettings: { ...matchingBuiltin.workshopSettings } } : {}
+      ...(() => {
+        const rawWs = item.workshopSettings ? { ...item.workshopSettings } : matchingBuiltin.workshopSettings ? { ...matchingBuiltin.workshopSettings } : void 0;
+        if (!rawWs) return {};
+        if (item.id === QARNAWI_METHOD_ID) {
+          const isLegacyWorkshopWs = rawWs.shelfHoleCenter === 39 && rawWs.shelfHolesPerSide === 3 && rawWs.shelfFrontSetback === 5 && rawWs.shelfGapMin == null;
+          return {
+            workshopSettings: isLegacyWorkshopWs ? { ...rawWs, ...QARNAWI_WORKSHOP_SNAPSHOT } : { ...QARNAWI_WORKSHOP_SNAPSHOT, ...rawWs, kickInNesting: true }
+          };
+        }
+        if (item.id === IZZAT_METHOD_ID || item.id === WORKSHOP_METHOD_ID) {
+          return { workshopSettings: { ...rawWs, kickInNesting: true } };
+        }
+        return { workshopSettings: rawWs };
+      })()
     });
   }
   if (!out.some((m2) => m2.id === DEFAULT_METHOD_ID)) out.unshift(std);
@@ -33480,6 +33503,38 @@ function migrateManufacturingMethods(raw) {
   const qarnawiPreset = builtins.find((b) => b.id === QARNAWI_METHOD_ID);
   if (qarnawiPreset && !out.some((m2) => m2.id === QARNAWI_METHOD_ID)) out.splice(Math.min(3, out.length), 0, qarnawiPreset);
   return out;
+}
+var STANDARD_SHELF_BASELINE = {
+  shelfGapMin: 300,
+  shelfGapMax: 350,
+  shelfGapTarget: 325,
+  shelfFrontSetback: 5,
+  shelfHoleCenter: 39,
+  shelfHoleSpacing: 32,
+  shelfHolesPerSide: 3,
+  shelfIncrease: 0.5
+};
+function resolveCabinetShelfSettings(cab, S2) {
+  const list = S2.manufacturingMethods?.length ? S2.manufacturingMethods : defaultManufacturingMethods();
+  const method = (cab?.methodId ? list.find((m2) => m2.id === cab.methodId) : void 0) ?? list.find((m2) => m2.id === S2.activeMethodId);
+  if (!method) return S2;
+  const isExplicitCabMethod = Boolean(cab?.methodId && cab.methodId !== S2.activeMethodId);
+  const isQarnawi = method.id === QARNAWI_METHOD_ID;
+  const ws = isQarnawi ? { ...QARNAWI_WORKSHOP_SNAPSHOT, ...method.workshopSettings ?? {} } : method.workshopSettings;
+  if (!ws && !isExplicitCabMethod) return S2;
+  const effectiveWs = ws ?? (isExplicitCabMethod && S2.activeMethodId === QARNAWI_METHOD_ID ? STANDARD_SHELF_BASELINE : void 0);
+  if (!effectiveWs || !isExplicitCabMethod && !isQarnawi) return S2;
+  return {
+    ...S2,
+    shelfGapMin: effectiveWs.shelfGapMin ?? S2.shelfGapMin,
+    shelfGapMax: effectiveWs.shelfGapMax ?? S2.shelfGapMax,
+    shelfGapTarget: effectiveWs.shelfGapTarget ?? S2.shelfGapTarget,
+    shelfFrontSetback: effectiveWs.shelfFrontSetback ?? S2.shelfFrontSetback,
+    shelfHoleCenter: effectiveWs.shelfHoleCenter ?? S2.shelfHoleCenter,
+    shelfHoleSpacing: effectiveWs.shelfHoleSpacing ?? S2.shelfHoleSpacing,
+    shelfHolesPerSide: effectiveWs.shelfHolesPerSide ?? S2.shelfHolesPerSide,
+    shelfIncrease: effectiveWs.shelfIncrease ?? S2.shelfIncrease
+  };
 }
 function resolveCabinetMethod(cab, S2) {
   const list = S2.manufacturingMethods?.length ? S2.manufacturingMethods : defaultManufacturingMethods();
@@ -34139,6 +34194,20 @@ function migrateSettings(raw) {
   base.bomWastePct = wastePctOf(base);
   base.manufacturingMethods = migrateManufacturingMethods(raw?.manufacturingMethods);
   base.activeMethodId = base.manufacturingMethods.some((m2) => m2.id === raw?.activeMethodId) ? raw.activeMethodId : DEFAULT_METHOD_ID;
+  if (base.activeMethodId === IZZAT_METHOD_ID || base.activeMethodId === QARNAWI_METHOD_ID || base.activeMethodId === WORKSHOP_METHOD_ID) {
+    base.kickInNesting = true;
+  }
+  if (base.activeMethodId === QARNAWI_METHOD_ID) {
+    const isLegacyQarnawi = raw?.shelfHoleCenter === 39 && raw?.shelfHolesPerSide === 3 && raw?.shelfFrontSetback === 5 && raw?.shelfGapMin == null;
+    if (isLegacyQarnawi || raw?.shelfHoleCenter == null) {
+      base.shelfGapMin = QARNAWI_WORKSHOP_SNAPSHOT.shelfGapMin ?? 400;
+      base.shelfGapMax = QARNAWI_WORKSHOP_SNAPSHOT.shelfGapMax ?? 450;
+      base.shelfGapTarget = QARNAWI_WORKSHOP_SNAPSHOT.shelfGapTarget ?? 425;
+      base.shelfFrontSetback = QARNAWI_WORKSHOP_SNAPSHOT.shelfFrontSetback ?? 20;
+      base.shelfHolesPerSide = QARNAWI_WORKSHOP_SNAPSHOT.shelfHolesPerSide ?? 1;
+      base.shelfHoleCenter = QARNAWI_WORKSHOP_SNAPSHOT.shelfHoleCenter ?? 59;
+    }
+  }
   if (!raw?.colorEdge || raw.colorEdge === "#f5b33c") base.colorEdge = "#0284c7";
   return base;
 }
@@ -34665,9 +34734,10 @@ function recommendedShelves(H, S2) {
 var row = (h, cols) => ({ id: uid(), h, columns: cols });
 function defaultRows(type, height, width, S2 = DEFAULT_SETTINGS) {
   void width;
-  const kick = TYPE_META[type].kick ? S2.kickHeight : 0;
+  const effS = resolveCabinetShelfSettings({ methodId: S2.activeMethodId }, S2);
+  const kick = TYPE_META[type].kick ? effS.kickHeight : 0;
   const BH = height - kick;
-  const shel = (H) => recommendedShelves(H, S2);
+  const shel = (H) => recommendedShelves(H, effS);
   if (BH < 300) return [row(Math.max(80, BH), [mkColumn()])];
   switch (type) {
     case "custom":
@@ -34726,12 +34796,15 @@ function defaultRows(type, height, width, S2 = DEFAULT_SETTINGS) {
     }
   }
 }
-function makeCabinet(type, w, h, d, name, settings = DEFAULT_SETTINGS) {
+function makeCabinet(type, w, h, d, name, settings = DEFAULT_SETTINGS, opts) {
   const meta = TYPE_META[type];
-  void meta;
   const W = Math.max(120, Math.round(w));
   const H = Math.max(120, Math.round(h));
   const D = Math.max(100, Math.round(d));
+  const allowKick = meta.kick;
+  const explicitKick = opts?.kickHeight !== void 0 ? Number.isFinite(opts.kickHeight) && opts.kickHeight > 0 ? Math.round(opts.kickHeight * 10) / 10 : 0 : void 0;
+  const hasToeKick = allowKick ? explicitKick !== void 0 ? explicitKick > 0 && opts?.hasToeKick !== false : opts?.hasToeKick === true : false;
+  const effectiveKick = hasToeKick ? explicitKick ?? settings.kickHeight : 0;
   return {
     id: uid(),
     name: name.trim() || meta.label,
@@ -34742,13 +34815,12 @@ function makeCabinet(type, w, h, d, name, settings = DEFAULT_SETTINGS) {
     qty: 1,
     isKitchen: false,
     // kitchen mode is OFF until the user turns it on
-    hasToeKick: false,
-    // toe kick is OFF until the user enables it
+    hasToeKick,
+    ...explicitKick !== void 0 ? { kickHeight: hasToeKick ? effectiveKick : 0 } : !allowKick ? { kickHeight: 0 } : {},
     hasFronts: ["base", "tall", "doorBase", "sinkBase", "cooktopBase"].includes(type),
     hasBack: true,
-    // New cabinets start with toe kicks OFF, so the first row set must fill the
-    // full cabinet height. The Edit tab resizes rows when a kick is enabled.
-    rows: defaultRows(type, H, W, { ...settings, kickHeight: 0 }),
+    // When toe kick is OFF, rows fill full cabinet height; otherwise rows fill H - kick.
+    rows: defaultRows(type, H, W, { ...settings, kickHeight: effectiveKick }),
     ...DEFAULT_CUTS
   };
 }
@@ -35817,10 +35889,17 @@ function nestParts(parts, S2) {
 // src/lib/model.ts
 var hasKick = (c, S2) => {
   if (typeof c === "string") return TYPE_META[c].kick;
-  void S2;
-  return c.hasToeKick === true && TYPE_META[c.type].kick;
+  if (c.hasToeKick !== true || !TYPE_META[c.type].kick) return false;
+  if (typeof c.kickHeight === "number" && Number.isFinite(c.kickHeight)) return c.kickHeight > 0;
+  return S2 ? S2.kickHeight > 0 : true;
 };
-var kickH = (c, S2) => hasKick(c) ? S2.kickHeight : 0;
+var kickH = (c, S2) => {
+  if (!hasKick(c, S2)) return 0;
+  if (typeof c.kickHeight === "number" && Number.isFinite(c.kickHeight)) {
+    return Math.max(0, Math.round(c.kickHeight * 10) / 10);
+  }
+  return Math.max(0, S2.kickHeight);
+};
 var boxHeight = (c, S2) => c.height - kickH(c, S2);
 var backThkOf = (c, S2) => c.hasBack !== false && c.backMaterial === "plywood" ? S2.bodyThk : S2.backThk;
 var carcassDepth = (c, S2) => {
@@ -36276,17 +36355,26 @@ function buildBody(cab, S2, mk, T) {
     }
   }
   if (kick > 0 && S2.kickInNesting !== false && joint.plinthMode === "separate-box") {
-    mk({ panelKey: "kick-front", name: "Toe kick front", w: insideW, h: S2.kickHeight, material: "plywood", thickness: T, matId: defaultPlyId(S2) });
+    mk({
+      panelKey: "kick-front",
+      name: "Toe kick front",
+      w: Math.max(20, W - 10),
+      h: kick,
+      material: "plywood",
+      thickness: T,
+      matId: defaultPlyId(S2),
+      note: "front plinth (W - 10) \xB7 75mm front setback"
+    });
     mk({
       panelKey: "kick-side",
       name: "Toe kick side",
-      w: Math.max(20, D - S2.kickDepth),
-      h: S2.kickHeight,
+      w: Math.max(20, cab.depth - 75 - T),
+      h: kick,
       qty: 2,
       material: "plywood",
       thickness: T,
       matId: defaultPlyId(S2),
-      note: "full-depth side"
+      note: "plinth side ((D - 75) - T)"
     });
   }
   if (cab.hasBack !== false) {
@@ -36384,7 +36472,6 @@ function buildStackedBody(cab, S2, mk, T) {
     const bH = Math.max(40, bh - bKick);
     const joint = solveCarcassJoints(cab, S2, method, bH, frontThk(cab, S2), backThkOf(cab, S2));
     const D = joint.depthMm;
-    const insideW = joint.insideW;
     const bTag = ` B${bi + 1}`;
     const sideL = mk({
       name: `Side panel L${bTag}`,
@@ -36453,16 +36540,26 @@ function buildStackedBody(cab, S2, mk, T) {
       }
     }
     if (bi === 0 && bKick > 0 && S2.kickInNesting !== false && joint.plinthMode === "separate-box") {
-      mk({ name: "Toe kick front", w: insideW, h: S2.kickHeight, material: "plywood", thickness: T, matId: defaultPlyId(S2) });
       mk({
+        panelKey: "kick-front",
+        name: "Toe kick front",
+        w: Math.max(20, W - 10),
+        h: bKick,
+        material: "plywood",
+        thickness: T,
+        matId: defaultPlyId(S2),
+        note: "front plinth (W - 10) \xB7 75mm front setback"
+      });
+      mk({
+        panelKey: "kick-side",
         name: "Toe kick side",
-        w: Math.max(20, D - S2.kickDepth),
-        h: S2.kickHeight,
+        w: Math.max(20, cab.depth - 75 - T),
+        h: bKick,
         qty: 2,
         material: "plywood",
         thickness: T,
         matId: defaultPlyId(S2),
-        note: "full-depth side"
+        note: "plinth side ((D - 75) - T)"
       });
     }
     if (cab.hasBack !== false) {
@@ -36547,6 +36644,7 @@ function buildStackedBody(cab, S2, mk, T) {
 }
 function buildColumn(cab, S2, mk, lay, faceW, rowH, y0, tag, sides) {
   const T = S2.bodyThk;
+  const cabS = resolveCabinetShelfSettings(cab, S2);
   const col = lay.col;
   const D = sides.depthMm ?? effectiveCarcassDepth(cab, S2);
   const ySideOff = sides.sideYOffset ?? 0;
@@ -36639,12 +36737,12 @@ function buildColumn(cab, S2, mk, lay, faceW, rowH, y0, tag, sides) {
   if (col.shelves > 0 && shelfZoneH > 20) {
     const manual = col.shelfMode === "manual" && (col.shelfPositions?.length ?? 0) > 0;
     const positions = manual ? (col.shelfPositions ?? []).slice(0, col.shelves).map((y) => clamp2(y, 4, shelfZoneH - 4)) : Array.from({ length: col.shelves }, (_, k) => shelfZoneH * (k + 1) / (col.shelves + 1));
-    const gap = manual ? 0 : shelfGap(shelfZoneH, col.shelves, S2);
+    const gap = manual ? 0 : shelfGap(shelfZoneH, col.shelves, cabS);
     mk({
       panelKey: `shelf:${col.id}`,
       name: `Shelf${tag}`,
-      w: lay.w - S2.shelfIncrease,
-      h: D - S2.shelfFrontSetback,
+      w: lay.w - cabS.shelfIncrease,
+      h: D - cabS.shelfFrontSetback,
       qty: col.shelves,
       material: "plywood",
       thickness: T,
@@ -36653,7 +36751,7 @@ function buildColumn(cab, S2, mk, lay, faceW, rowH, y0, tag, sides) {
       grain: true,
       noRotate: true
     });
-    const n = Math.max(1, Math.round(S2.shelfHolesPerSide));
+    const n = Math.max(1, Math.round(cabS.shelfHolesPerSide));
     const leftDivShortCenter = !sides.first && !!sides.dividerL && sides.dividerL.h < shortDivThreshold && col.shelves === 1 && !hasDr && col.shelfMode !== "manual";
     const rightDivShortCenter = !sides.last && !!sides.dividerR && sides.dividerR.h < shortDivThreshold && col.shelves === 1 && !hasDr && col.shelfMode !== "manual";
     const minShelfY = ySideOff > 0 ? ySideOff + 8 : S2.bodyThk + 4;
@@ -36661,13 +36759,13 @@ function buildColumn(cab, S2, mk, lay, faceW, rowH, y0, tag, sides) {
     for (let k = 0; k < col.shelves; k++) {
       const sy = shelfZoneY + positions[k];
       for (let j = 0; j < n; j++) {
-        const offsetJ = (j - (n - 1) / 2) * S2.shelfHoleSpacing;
+        const offsetJ = (j - (n - 1) / 2) * cabS.shelfHoleSpacing;
         const yy = clamp2(sy + offsetJ, minShelfY, maxShelfY);
         const yyLeftDiv = leftDivShortCenter && sides.dividerL ? sides.dividerL.h / 2 + offsetJ : void 0;
         const yyRightDiv = rightDivShortCenter && sides.dividerR ? sides.dividerR.h / 2 + offsetJ : void 0;
-        [S2.shelfHoleCenter, D - S2.shelfHoleCenter].forEach((x) => {
-          drillLeft(x, yy, S2.holeDiameter, "shelf", yyLeftDiv);
-          drillRight(x, yy, S2.holeDiameter, "shelf", yyRightDiv);
+        [cabS.shelfHoleCenter, D - cabS.shelfHoleCenter].forEach((x) => {
+          drillLeft(x, yy, cabS.holeDiameter, "shelf", yyLeftDiv);
+          drillRight(x, yy, cabS.holeDiameter, "shelf", yyRightDiv);
         });
       }
     }
@@ -36690,26 +36788,26 @@ function buildColumn(cab, S2, mk, lay, faceW, rowH, y0, tag, sides) {
     const positions = manual ? (col.shelfPositions ?? []).slice(0, n).map((y) => clamp2(y, 4, shelfZoneH - 4)) : Array.from({ length: n }, (_, k) => shelfZoneH * (k + 1) / (n + 1));
     mk({
       name: `Shelf above splitter${tag}`,
-      w: lay.w - S2.shelfIncrease,
-      h: D - S2.shelfFrontSetback,
+      w: lay.w - cabS.shelfIncrease,
+      h: D - cabS.shelfFrontSetback,
       qty: n,
       material: "plywood",
       thickness: T,
       band: { top: true },
-      note: manual ? `above drawer splitter \xB7 manual Y: ${positions.map((y) => Math.round(y)).join(", ")}mm \xB7 banding: front` : `above the drawer splitter \xB7 gap ~${Math.round(shelfGap(shelfZoneH, n, S2))}mm \xB7 banding: front`,
+      note: manual ? `above drawer splitter \xB7 manual Y: ${positions.map((y) => Math.round(y)).join(", ")}mm \xB7 banding: front` : `above the drawer splitter \xB7 gap ~${Math.round(shelfGap(shelfZoneH, n, cabS))}mm \xB7 banding: front`,
       grain: true,
       noRotate: true
     });
-    const per = Math.max(1, Math.round(S2.shelfHolesPerSide));
+    const per = Math.max(1, Math.round(cabS.shelfHolesPerSide));
     const minSplitShelfY = ySideOff > 0 ? ySideOff + 8 : S2.bodyThk + 4;
     const maxSplitShelfY = topOver ? ySideOff + sides.L.h - 8 : ySideOff + sides.L.h - S2.bodyThk - 4;
     for (let k = 0; k < n; k++) {
       const sy = shelfZoneY + positions[k];
       for (let j = 0; j < per; j++) {
-        const yy = clamp2(sy + (j - (per - 1) / 2) * S2.shelfHoleSpacing, minSplitShelfY, maxSplitShelfY);
-        [S2.shelfHoleCenter, D - S2.shelfHoleCenter].forEach((x) => {
-          drillLeft(x, yy, S2.holeDiameter, "shelf");
-          drillRight(x, yy, S2.holeDiameter, "shelf");
+        const yy = clamp2(sy + (j - (per - 1) / 2) * cabS.shelfHoleSpacing, minSplitShelfY, maxSplitShelfY);
+        [cabS.shelfHoleCenter, D - cabS.shelfHoleCenter].forEach((x) => {
+          drillLeft(x, yy, cabS.holeDiameter, "shelf");
+          drillRight(x, yy, cabS.holeDiameter, "shelf");
         });
       }
     }
@@ -36767,8 +36865,8 @@ function buildColumn(cab, S2, mk, lay, faceW, rowH, y0, tag, sides) {
       } else if (sub.shelves > 0) {
         mk({
           name: `Shelf${stag}`,
-          w: lay.w - S2.shelfIncrease,
-          h: D - S2.shelfFrontSetback,
+          w: lay.w - cabS.shelfIncrease,
+          h: D - cabS.shelfFrontSetback,
           qty: sub.shelves,
           material: "plywood",
           thickness: T,
@@ -36833,22 +36931,22 @@ function buildColumn(cab, S2, mk, lay, faceW, rowH, y0, tag, sides) {
     });
   }
   if (rail !== "off" && col.railShelf) {
-    const ys = railShelfYs(col, S2, rowH);
+    const ys = railShelfYs(col, cabS, rowH);
     if (ys.length > 0) {
       const mode = col.railShelfMode ?? "auto";
       mk({
         name: `Shelf above rail${tag}`,
-        w: lay.w - S2.shelfIncrease,
-        h: D - S2.shelfFrontSetback,
+        w: lay.w - cabS.shelfIncrease,
+        h: D - cabS.shelfFrontSetback,
         qty: ys.length,
         material: "plywood",
         thickness: T,
         band: { top: true },
-        note: mode === "manual" ? `above ${rail} rail \xB7 manual Y: ${ys.map((y) => Math.round(y)).join(", ")}mm \xB7 banding: front` : `above ${rail} rail \xB7 auto ${ys.length} shelf${ys.length > 1 ? "s" : ""} (first @ rail +${Math.round(Math.max(10, Math.min(150, S2.railShelfGap || 60)))}mm, rest \u2265 ${Math.max(50, S2.railShelfMinGap || 250)}mm) \xB7 banding: front`,
+        note: mode === "manual" ? `above ${rail} rail \xB7 manual Y: ${ys.map((y) => Math.round(y)).join(", ")}mm \xB7 banding: front` : `above ${rail} rail \xB7 auto ${ys.length} shelf${ys.length > 1 ? "s" : ""} (first @ rail +${Math.round(Math.max(10, Math.min(150, cabS.railShelfGap || 60)))}mm, rest \u2265 ${Math.max(50, cabS.railShelfMinGap || 250)}mm) \xB7 banding: front`,
         grain: true,
         noRotate: true
       });
-      const n = Math.max(1, Math.round(S2.shelfHolesPerSide));
+      const n = Math.max(1, Math.round(cabS.shelfHolesPerSide));
       const minRailShelfY = ySideOff > 0 ? ySideOff + 8 : S2.bodyThk + 4;
       const maxRailShelfY = Math.min(
         y0 + rowH - S2.bodyThk - 4,
@@ -36856,10 +36954,10 @@ function buildColumn(cab, S2, mk, lay, faceW, rowH, y0, tag, sides) {
       );
       for (const y of ys) {
         for (let j = 0; j < n; j++) {
-          const yy = clamp2(y0 + y + (j - (n - 1) / 2) * S2.shelfHoleSpacing, Math.max(y0 + 4, minRailShelfY), maxRailShelfY);
-          [S2.shelfHoleCenter, D - S2.shelfHoleCenter].forEach((x) => {
-            drillLeft(x, yy, S2.holeDiameter, "shelf");
-            drillRight(x, yy, S2.holeDiameter, "shelf");
+          const yy = clamp2(y0 + y + (j - (n - 1) / 2) * cabS.shelfHoleSpacing, Math.max(y0 + 4, minRailShelfY), maxRailShelfY);
+          [cabS.shelfHoleCenter, D - cabS.shelfHoleCenter].forEach((x) => {
+            drillLeft(x, yy, cabS.holeDiameter, "shelf");
+            drillRight(x, yy, cabS.holeDiameter, "shelf");
           });
         }
       }
@@ -37173,25 +37271,27 @@ function buildCorner(cab, S2, mk, T) {
     top.shape = "poly";
     top.outline = pentagonOutline(W, D, K);
   }
-  if (kick) {
+  if (kick > 0 && S2.kickInNesting !== false) {
     mk({
+      panelKey: "kick-front",
       name: "Toe kick front",
-      w: Ld - 20,
-      h: S2.kickHeight,
+      w: Math.max(20, Ld - 20),
+      h: kick,
       material: "plywood",
       thickness: T,
       matId: defaultPlyId(S2),
-      note: "no banding \u2014 matches standard kick"
+      note: "corner front plinth \xB7 75mm front setback"
     });
     mk({
+      panelKey: "kick-side",
       name: "Toe kick side",
-      w: Math.max(20, D - S2.kickDepth),
-      h: S2.kickHeight,
+      w: Math.max(20, D - 75 - T),
+      h: kick,
       qty: 2,
       material: "plywood",
       thickness: T,
       matId: defaultPlyId(S2),
-      note: "full-depth side"
+      note: "plinth side ((D - 75) - T)"
     });
   }
   cab.rows.forEach((row2, ri) => {
@@ -37431,6 +37531,7 @@ function bandingByMaterial(cabs, S2, ov = {}, panels = [], rot = {}) {
 }
 function validateCabinet(c, S2) {
   const out = [];
+  const cabS = resolveCabinetShelfSettings(c, S2);
   const BH = boxHeight(c, S2);
   const sum = c.rows.reduce((a, r3) => a + r3.h, 0);
   if (stackOn(c)) {
@@ -37522,9 +37623,9 @@ function validateCabinet(c, S2) {
         if (dh >= 900 && doorHingeCount(dh) < 3) out.push({ level: "warn", msg: `${label}: tall door needs 3 hinges` });
       }
       if (!columnHasDrawers(col) && col.shelves > 0) {
-        const gap = shelfGap(r3.h, col.shelves, S2);
-        if (gap < S2.shelfGapMin - 25 || gap > S2.shelfGapMax + 25)
-          out.push({ level: "warn", msg: `${label}: shelf gap ${Math.round(gap)}mm outside ${S2.shelfGapMin}\u2013${S2.shelfGapMax}mm` });
+        const gap = shelfGap(r3.h, col.shelves, cabS);
+        if (gap < cabS.shelfGapMin - 25 || gap > cabS.shelfGapMax + 25)
+          out.push({ level: "warn", msg: `${label}: shelf gap ${Math.round(gap)}mm outside ${cabS.shelfGapMin}\u2013${cabS.shelfGapMax}mm` });
       }
     });
   });
@@ -38649,7 +38750,7 @@ function buildSideSvg(cabs, S2, panels = [], theme = "dark") {
   out += `<text x="${W / 2}" y="44" fill="${pal.sideSub}" font-size="10" text-anchor="middle">left side viewed \xB7 kick recess, veneer back, overlay front and covers shown to scale</text>`;
   pos.forEach((p, ci) => {
     const cab = p.cab;
-    const kick = hasKick(cab, S2) ? S2.kickHeight : 0;
+    const kick = kickH(cab, S2);
     const D = cab.depth;
     const Hc = cab.height;
     const frontThk2 = cab.hasFronts !== false ? S2.mdfThk : 0;
@@ -38670,9 +38771,10 @@ function buildSideSvg(cabs, S2, panels = [], theme = "dark") {
       out += `<text x="${f(x + dw + 6)}" y="${f(top + (Hc - kick) * sc * 0.4)}" fill="${pal.doorText}" font-size="7.5" transform="rotate(-90 ${f(x + dw + 6)} ${f(top + (Hc - kick) * sc * 0.4)})" text-anchor="middle">${full ? String(cab.fullDoor).startsWith("glass") ? "GLASS" : "FULL DOOR" : "FRONTS"}</text>`;
     }
     if (kick > 0) {
-      const kbW = Math.max(0, bodyW - (S2.kickDepth + frontThk2) * sc);
+      const kbW = Math.max(0, (D - 75) * sc);
+      const recessW = Math.max(0, dw - kbW);
       out += `<rect x="${f(x)}" y="${f(floor - kick * sc)}" width="${f(kbW)}" height="${f(kick * sc)}" fill="url(#kickhatch)" stroke="${pal.kickStroke}"/>`;
-      out += `<rect x="${f(x + kbW)}" y="${f(floor - kick * sc)}" width="${f(frontThk2 * sc)}" height="${f(kick * sc)}" fill="none" stroke="${pal.sideSub}" stroke-width="0.7" stroke-dasharray="3 3"/>`;
+      out += `<rect x="${f(x + kbW)}" y="${f(floor - kick * sc)}" width="${f(recessW)}" height="${f(kick * sc)}" fill="none" stroke="${pal.sideSub}" stroke-width="0.7" stroke-dasharray="3 3"/>`;
     }
     if (stackOn(cab)) {
       let cum = kick;
@@ -38892,9 +38994,10 @@ function buildExplodeParts(cab, S2) {
     add({ x: T, y: H - T, z: BT, w: W - 2 * T, h: T, d, ox: 0, oy: 0.35 * BH, oz: 0, c: XP_PAL.ply }, "Top (pentagon)");
     add({ x: T, y: kick, z: BT, w: W - 2 * T, h: T, d, ox: 0, oy: -0.2 * H, oz: 0, c: XP_PAL.ply }, "Bottom (pentagon)");
     if (cab.hasBack !== false) add({ x: 1, y: kick, z: 0, w: W - 2, h: BH, d: BT, ox: 0, oy: 0, oz: -0.5 * D, c: XP_PAL.back }, "Back");
-    if (kick > 0) add({ x: T, y: 0, z: D - S2.kickDepth, w: W - 2 * T, h: kick, d: S2.kickDepth, ox: 0, oy: -0.12 * H, oz: 0.5 * D, c: XP_PAL.kick }, "Toe kick front");
+    if (kick > 0) add({ x: 5, y: 0, z: Math.max(20, D - 75 - T), w: Math.max(20, W - 10), h: kick, d: T, ox: 0, oy: -0.12 * H, oz: 0.5 * D, c: XP_PAL.kick }, "Toe kick front");
     return parts;
   }
+  const cabS = resolveCabinetShelfSettings(cab, S2);
   const stacked = stackOn(cab);
   const rows = cab.rows;
   const rowY0 = [];
@@ -38906,9 +39009,10 @@ function buildExplodeParts(cab, S2) {
     });
   }
   if (kick > 0) {
-    add({ x: T, y: 0, z: D - S2.kickDepth, w: W - 2 * T, h: kick, d: S2.kickDepth, ox: 0, oy: -0.14 * H, oz: 0.5 * D, c: XP_PAL.kick }, "Toe kick front");
-    add({ x: 0, y: 0, z: D - S2.kickDepth, w: T, h: kick, d: S2.kickDepth, ox: -0.3 * W, oy: -0.14 * H, oz: 0.5 * D, c: XP_PAL.kick }, "Toe kick side L");
-    add({ x: W - T, y: 0, z: D - S2.kickDepth, w: T, h: kick, d: S2.kickDepth, ox: 0.3 * W, oy: -0.14 * H, oz: 0.5 * D, c: XP_PAL.kick }, "Toe kick side R");
+    const sideD = Math.max(20, D - 75 - T);
+    add({ x: 5, y: 0, z: sideD, w: Math.max(20, W - 10), h: kick, d: T, ox: 0, oy: -0.14 * H, oz: 0.5 * D, c: XP_PAL.kick }, "Toe kick front");
+    add({ x: 5, y: 0, z: 0, w: T, h: kick, d: sideD, ox: -0.3 * W, oy: -0.14 * H, oz: 0.5 * D, c: XP_PAL.kick }, "Toe kick side L");
+    add({ x: W - 5 - T, y: 0, z: 0, w: T, h: kick, d: sideD, ox: 0.3 * W, oy: -0.14 * H, oz: 0.5 * D, c: XP_PAL.kick }, "Toe kick side R");
   }
   if (cab.hasBack !== false) {
     if (stacked) {
@@ -38953,11 +39057,11 @@ function buildExplodeParts(cab, S2) {
         add({ x: faceX, y: y0, z: BT, w: faceW, h: row2.h, d: col.mdfBackThk ?? S2.mdfThk, ox: 0, oy: 0, oz: -0.28 * D, c: XP_PAL.mdf }, `MDF back panel${cTag}`);
       shelfYs(col.shelves).forEach((sy, k) => {
         const sh = aboveBank ? k : col.shelves - 1 - k;
-        add({ x: innerX + (lay.w - (lay.w - S2.shelfIncrease)) / 2, y: y0 + sy, z: BT, w: lay.w - S2.shelfIncrease, h: T, d: carcD - S2.shelfFrontSetback, ox: 0, oy: 0.06 * H + 40 * sh, oz: 0.55 * D + 25 * sh, c: XP_PAL.ply }, `Shelf${cTag} #${k + 1}`);
+        add({ x: innerX + (lay.w - (lay.w - cabS.shelfIncrease)) / 2, y: y0 + sy, z: BT, w: lay.w - cabS.shelfIncrease, h: T, d: carcD - cabS.shelfFrontSetback, ox: 0, oy: 0.06 * H + 40 * sh, oz: 0.55 * D + 25 * sh, c: XP_PAL.ply }, `Shelf${cTag} #${k + 1}`);
       });
       if (col.rail && col.rail !== "off" && col.railShelf) {
-        railShelfYs(col, S2, row2.h).forEach(
-          (sy, k) => add({ x: innerX, y: y0 + sy, z: BT, w: lay.w - S2.shelfIncrease, h: T, d: carcD - S2.shelfFrontSetback, ox: 0, oy: 0.06 * H + 40 * k, oz: 0.55 * D + 25 * k, c: XP_PAL.ply }, `Shelf above rail${cTag} #${k + 1}`)
+        railShelfYs(col, cabS, row2.h).forEach(
+          (sy, k) => add({ x: innerX, y: y0 + sy, z: BT, w: lay.w - cabS.shelfIncrease, h: T, d: carcD - cabS.shelfFrontSetback, ox: 0, oy: 0.06 * H + 40 * k, oz: 0.55 * D + 25 * k, c: XP_PAL.ply }, `Shelf above rail${cTag} #${k + 1}`)
         );
       }
       if (hasDr) {
@@ -38971,11 +39075,11 @@ function buildExplodeParts(cab, S2) {
           dy += dr.frontHeight;
         });
         if (col.splitter)
-          add({ x: innerX, y: y0 + bank.y + bank.h - T, z: BT, w: lay.w, h: T, d: carcD - S2.shelfFrontSetback, ox: 0, oy: 0.1 * H, oz: 0.8 * D, c: XP_PAL.ply }, `Drawer splitter${cTag}`);
-        (col.splitterShelves ?? 0) > 0 && add({ x: innerX, y: y0 + bank.y + bank.h + T, z: BT, w: lay.w - S2.shelfIncrease, h: T, d: carcD - S2.shelfFrontSetback, ox: 0, oy: 0.12 * H, oz: 0.8 * D, c: XP_PAL.ply }, `Shelf above splitter${cTag}`);
+          add({ x: innerX, y: y0 + bank.y + bank.h - T, z: BT, w: lay.w, h: T, d: carcD - cabS.shelfFrontSetback, ox: 0, oy: 0.1 * H, oz: 0.8 * D, c: XP_PAL.ply }, `Drawer splitter${cTag}`);
+        (col.splitterShelves ?? 0) > 0 && add({ x: innerX, y: y0 + bank.y + bank.h + T, z: BT, w: lay.w - cabS.shelfIncrease, h: T, d: carcD - cabS.shelfFrontSetback, ox: 0, oy: 0.12 * H, oz: 0.8 * D, c: XP_PAL.ply }, `Shelf above splitter${cTag}`);
       }
       if (col.fixed)
-        add({ x: innerX, y: y0 + T, z: BT, w: lay.w, h: row2.h - 2 * T, d: carcD - S2.shelfFrontSetback, ox: 0, oy: 0.05 * H, oz: 0.6 * D, c: XP_PAL.ply }, `Fixed panel${cTag}`);
+        add({ x: innerX, y: y0 + T, z: BT, w: lay.w, h: row2.h - 2 * T, d: carcD - cabS.shelfFrontSetback, ox: 0, oy: 0.05 * H, oz: 0.6 * D, c: XP_PAL.ply }, `Fixed panel${cTag}`);
       const cabDoor = stacked && !!cab.fullDoor && cab.fullDoor !== "off";
       const fullCols = /* @__PURE__ */ new Set();
       rows.forEach((r3) => r3.columns.forEach((c, i) => {
@@ -39488,7 +39592,8 @@ function perCabinetHardware(cab, S2) {
     const dd = doorDims(cab.width, fullSpan, fdSpec, S2);
     hinges += dd.count * effectiveHingeCount(fdSpec, dd.h);
   }
-  const totalShelves = cab.rows.reduce((a, r3) => a + r3.columns.reduce((aa, c) => aa + c.shelves + (c.splitterShelves ?? 0) + (c.railShelf ? railShelfYs(c, S2, r3.h).length : 0), 0), 0);
+  const cabS = resolveCabinetShelfSettings(cab, S2);
+  const totalShelves = cab.rows.reduce((a, r3) => a + r3.columns.reduce((aa, c) => aa + c.shelves + (c.splitterShelves ?? 0) + (c.railShelf ? railShelfYs(c, cabS, r3.h).length : 0), 0), 0);
   const shelfPins = totalShelves * 4;
   const wastePct = wastePctOf(S2);
   const hwRow = (item, qty, unit, note) => `<tr><td>${item}</td><td class="num">${qty}</td><td class="num"><b>${bomOrderQty(qty, unit, item, wastePct)}</b></td><td>${unit}</td><td class="small">${note}</td></tr>`;
@@ -41275,7 +41380,7 @@ function buildCabinetGroup(cab, S2) {
       grp.add(wg);
       buildWing3D(cab, S2, cab.width, D, bH, wg, doors, drawers, T, plyMaterialOf(S2, cab), {
         boxIndex: bi,
-        skipKick: true,
+        skipKick: bi > 0,
         skipFullDoors: true,
         fullH
       });
@@ -41413,13 +41518,15 @@ function buildWing3D(cab, S2, w, d, BH, wg, doors, drawersAcc, T, ply, o) {
         }
       }
     } else {
-      const front = box(w - 2 * T, kick - 4, T, mats.kick, "kick", false, "kick-front");
-      front.position.set(w / 2, -kick / 2 - 1, d - S2.kickDepth - T / 2);
+      const rearZ = joint.backMode === "applied" && cab.hasBack !== false ? -backThkOf(cab, S2) : 0;
+      const sideDepth = Math.max(20, cab.depth - 75 - T);
+      const frontW = Math.max(20, w - 10);
+      const front = box(frontW, kick - 2, T, mats.kick, "kick", false, "kick-front");
+      front.position.set(w / 2, -kick / 2 - 1, rearZ + cab.depth - 75 - T / 2);
       wg.add(front);
-      const sideDepth = Math.max(20, d - S2.kickDepth);
-      [-1, 1].forEach((s) => {
-        const side = box(T, kick - 4, sideDepth, mats.kick, "kick", false, "kick-side");
-        side.position.set(w / 2 + s * (w / 2 - T * 1.5), -kick / 2 - 1, sideDepth / 2);
+      [5 + T / 2, w - 5 - T / 2].forEach((sx) => {
+        const side = box(T, kick - 2, sideDepth, mats.kick, "kick", false, "kick-side");
+        side.position.set(sx, -kick / 2 - 1, rearZ + sideDepth / 2);
         wg.add(side);
       });
     }
@@ -41464,6 +41571,7 @@ function buildWing3D(cab, S2, w, d, BH, wg, doors, drawersAcc, T, ply, o) {
   });
 }
 function buildColumn3D(cab, S2, col, faceW, faceCx, clearW, d, y0, rowH, wg, doors, drawersAcc, T, gap, ply, fullH, skipFullDoors, suppressDoor) {
+  const cabS = resolveCabinetShelfSettings(cab, S2);
   const drawerBoxMat = plyBoxMat(ply);
   const nested = col.rows ?? [];
   if (nested.length > 0) {
@@ -41507,7 +41615,7 @@ function buildColumn3D(cab, S2, col, faceW, faceCx, clearW, d, y0, rowH, wg, doo
       const shPly = shOvMat ? plyMaterialById(S2, shOvMat) : ply;
       for (let k = 0; k < shelvesAbove; k++) {
         const sy2 = shY + positions[k];
-        const sd = d - S2.shelfFrontSetback - 6;
+        const sd = d - cabS.shelfFrontSetback - 6;
         const sh = box(clearW - 6, T, sd, woodMat(clearW, d, shPly, false, true), "shelf", true, shKey);
         sh.position.set(faceCx, sy2, sd / 2 + 2);
         wg.add(sh);
@@ -41551,9 +41659,9 @@ function buildColumn3D(cab, S2, col, faceW, faceCx, clearW, d, y0, rowH, wg, doo
         drawRail(S2.railDouble2);
       }
       if (col.railShelf) {
-        for (const shelfY of railShelfYs(col, S2, rowH)) {
+        for (const shelfY of railShelfYs(col, cabS, rowH)) {
           if (shelfY >= rowH - 10) continue;
-          const sd = d - S2.shelfFrontSetback - 6;
+          const sd = d - cabS.shelfFrontSetback - 6;
           const sh = box(clearW - 6, T, sd, woodMat(clearW, d, ply, false, true), "shelf");
           sh.position.set(faceCx, y0 + shelfY, sd / 2 + 2);
           wg.add(sh);
@@ -41575,7 +41683,7 @@ function buildColumn3D(cab, S2, col, faceW, faceCx, clearW, d, y0, rowH, wg, doo
         if (sub.shelves > 0) {
           for (let k = 0; k < sub.shelves; k++) {
             const sy2 = baseY + subH * (k + 1) / (sub.shelves + 1);
-            const sd3 = d - S2.shelfFrontSetback - 6;
+            const sd3 = d - cabS.shelfFrontSetback - 6;
             const sh = box(clearW - 6, T, sd3, woodMat(clearW, d, ply, false, true), "shelf");
             sh.position.set(faceCx, sy2, sd3 / 2 + 2);
             wg.add(sh);
@@ -41899,10 +42007,10 @@ function buildDims(cab, S2, dims) {
   dims.add(dimLine(new Vector3(0, H + 130, 60), new Vector3(W, H + 130, 60), `${W}`));
   dims.add(dimLine(new Vector3(W + 150, 0, 60), new Vector3(W + 150, H, 60), `${H}`));
   dims.add(dimLine(new Vector3(-150, 40, 0), new Vector3(-150, 40, -D), `${D}`));
-  const kick = hasKick(cab, S2) ? S2.kickHeight : 0;
+  const kick = kickH(cab, S2);
   if (kick > 0) {
     const kickColor = activeViewerTheme === "light" ? "#0369a1" : "#7dd3fc";
-    const sp = textSprite(`kick ${S2.kickHeight}`, kickColor);
+    const sp = textSprite(`kick ${Math.round(kick)}`, kickColor);
     sp.position.set(-280, kick / 2, 120);
     dims.add(sp);
   }
@@ -42977,8 +43085,12 @@ var S = { ...DEFAULT_SETTINGS };
   const side = kick.find((p) => p.name.includes("side"));
   check("kick exists on base unit", kick.length >= 2, `${kick.length}`);
   check("kick height = setting", !!front && Math.min(front.w, front.h) === S.kickHeight, `${front?.w}\xD7${front?.h}`);
-  check("kick front w = 600\u22122\xD716.5", !!front && Math.max(front.w, front.h) === 567, `${front?.w}\xD7${front?.h}`);
-  check("kick side w = carcassDepth\u221250", !!side && Math.min(side.w, side.h) === S.kickHeight && Math.max(side.w, side.h) === Math.round(carcassDepth(c, S)) - S.kickDepth, `${side?.w}\xD7${side?.h} (carcass=${Math.round(carcassDepth(c, S))})`);
+  check("kick front w = 600\u221210", !!front && Math.max(front.w, front.h) === 590, `${front?.w}\xD7${front?.h}`);
+  check(
+    "kick side w = D\u221275\u2212bodyThk",
+    !!side && Math.min(side.w, side.h) === S.kickHeight && Math.max(side.w, side.h) === Math.round((c.depth - 75 - S.bodyThk) * 10) / 10 && side.qty === 2,
+    `${side?.w}\xD7${side?.h} qty=${side?.qty}`
+  );
   check("no kick on wall unit", allParts([makeCabinet("wall", 800, 720, 350, "W")], S).every((p) => !p.name.includes("Toe kick")));
   check("kickH helper", kickH(c, S) === S.kickHeight && kickH(makeCabinet("wall", 800, 720, 350, "W"), S) === 0);
 }

@@ -120,9 +120,10 @@ export function ProjectTab({
 }) {
   const [name, setName] = useState("");
   const [type, setType] = useState<CabinetType>("custom");
-  // system defaults — 600 × 720 × 560. These are only ever changed by the user.
+  // system defaults — 600 × 720 box + optional toe kick × 560.
   const [w, setW] = useState(DEFAULT_DIMS[0]);
-  const [h, setH] = useState(DEFAULT_DIMS[1]);
+  const [boxH, setBoxH] = useState(DEFAULT_DIMS[1]);
+  const [kickHVal, setKickHVal] = useState<number>(TYPE_META.custom.kick ? settings.kickHeight : 0);
   const [d, setD] = useState(DEFAULT_DIMS[2]);
   const [qty, setQty] = useState(1);
   const [validation, setValidation] = useState<{ cab: string; level: string; msg: string }[] | null>(null);
@@ -135,6 +136,9 @@ export function ProjectTab({
   const [showLibrary, setShowLibrary] = useState(false);
   const [clearArmed, setClearArmed] = useState(false);
 
+  const effKick = TYPE_META[type].kick ? Math.max(0, Math.round(kickHVal * 10) / 10) : 0;
+  const totalH = Math.max(120, Math.round(boxH + effKick));
+
   /** add a cabinet — identical configurations just bump the quantity */
   const addCabinet = (cab: Cabinet) => {
     setCabinets((cs) => {
@@ -145,7 +149,15 @@ export function ProjectTab({
   };
 
   const add = () => {
-    const c = makeCabinet(type, w, h, d, name || `${TYPE_META[type].label}-${String(cabinets.length + 1).padStart(2, "0")}`, settings);
+    const c = makeCabinet(
+      type,
+      w,
+      totalH,
+      d,
+      name || `${TYPE_META[type].label}-${String(cabinets.length + 1).padStart(2, "0")}`,
+      settings,
+      { kickHeight: effKick, hasToeKick: effKick > 0 },
+    );
     c.qty = Math.max(1, Math.round(qty));
     addCabinet(c);
     setName("");
@@ -223,7 +235,10 @@ export function ProjectTab({
     ? cabinets.filter((c) => `${c.name} ${TYPE_META[c.type].label} ${c.width}${c.height}${c.depth}`.toLowerCase().includes(search.toLowerCase()))
     : cabinets;
 
-  const previewCabinet = useMemo(() => makeCabinet(type, w, h, d, `${TYPE_META[type].label} preview`, settings), [type, w, h, d, settings]);
+  const previewCabinet = useMemo(
+    () => makeCabinet(type, w, totalH, d, `${TYPE_META[type].label} preview`, settings, { kickHeight: effKick, hasToeKick: effKick > 0 }),
+    [type, w, totalH, d, effKick, settings],
+  );
 
   return (
     <>
@@ -275,7 +290,8 @@ export function ProjectTab({
                   const [nextW, nextH, nextD] = TYPE_META[nextType].dims;
                   setType(nextType);
                   setW(nextW);
-                  setH(nextH);
+                  setBoxH(nextH);
+                  setKickHVal(TYPE_META[nextType].kick ? settings.kickHeight : 0);
                   setD(nextD);
                 }}
               >
@@ -303,21 +319,21 @@ export function ProjectTab({
                 />
               </div>
               <div className="mt-2 flex items-center justify-between text-[11px] font-mono tabular-nums text-ink-400">
-                <span>{w} × {h} × {d} mm</span>
-                <span>{TYPE_META[type].kick ? "Toe kick" : "Wall mounted"}</span>
+                <span>{w} × {totalH} × {d} mm</span>
+                <span>{TYPE_META[type].kick ? (effKick > 0 ? `Box ${boxH} + Kick ${effKick}` : "No toe kick") : "Wall mounted"}</span>
               </div>
             </div>
 
             {quick.length > 0 && (
               <div>
-                <div className="field-label !mb-1.5">Quick size</div>
+                <div className="field-label !mb-1.5">Quick size (W × Box H)</div>
                 <div className="flex flex-wrap gap-1.5">
                   {quick.map(([qw, qh, qd]) => {
-                    const active = w === qw && h === qh && d === qd;
+                    const active = w === qw && boxH === qh && d === qd;
                     return (
                       <button
                         key={`${qw}x${qh}`}
-                        onClick={() => { setW(qw); setH(qh); setD(qd); }}
+                        onClick={() => { setW(qw); setBoxH(qh); setD(qd); }}
                         className={`cad-toolbtn border px-2.5 py-1 font-mono text-[11.5px] tabular-nums ${
                           active
                             ? "active"
@@ -332,11 +348,27 @@ export function ProjectTab({
               </div>
             )}
 
-            <div className="grid grid-cols-4 gap-2">
-              <Field label="W mm"><Num value={w} onChange={setW} /></Field>
-              <Field label="H mm"><Num value={h} onChange={setH} /></Field>
-              <Field label="D mm"><Num value={d} onChange={setD} /></Field>
-              <Field label="Qty"><Num value={qty} onChange={(v) => setQty(Math.max(1, Math.round(v)))} /></Field>
+            <div className="grid grid-cols-3 gap-2">
+              <Field label="W mm"><Num min={120} value={w} onChange={(v) => setW(Math.max(120, Math.round(v)))} /></Field>
+              <Field label="Box H mm"><Num min={80} value={boxH} onChange={(v) => setBoxH(Math.max(80, Math.round(v)))} /></Field>
+              <Field label="Kick mm">
+                <Num
+                  min={0}
+                  allowEmptyZero
+                  placeholder="0"
+                  disabled={!TYPE_META[type].kick}
+                  value={effKick}
+                  onChange={(v) => setKickHVal(Math.max(0, v))}
+                />
+              </Field>
+            </div>
+            <div className="grid grid-cols-[1fr_1fr_auto] items-end gap-2">
+              <Field label="D mm"><Num min={50} value={d} onChange={(v) => setD(Math.max(50, Math.round(v)))} /></Field>
+              <Field label="Qty"><Num min={1} value={qty} onChange={(v) => setQty(Math.max(1, Math.round(v)))} /></Field>
+              <div className="rounded-[4px] border border-slate-200 dark:border-white/[0.08] bg-slate-50 dark:bg-[#09101a] px-2.5 py-1.5 text-right font-mono text-[11px] tabular-nums text-ink-300">
+                <div className="text-[9.5px] uppercase tracking-wider text-ink-400">Total H</div>
+                <div className="font-semibold text-sky-700 dark:text-sky-300">{totalH} mm</div>
+              </div>
             </div>
 
             <Field label="Name (optional)">

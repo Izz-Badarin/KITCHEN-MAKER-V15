@@ -9,7 +9,16 @@ import {
   createSyntecAtcProfile,
 } from "./atcTools";
 import { ARTCAM_TDB_TOOL_LIBRARY_ID } from "./artcamTdb";
-import { DEFAULT_METHOD_ID, defaultManufacturingMethods, migrateManufacturingMethods } from "./polyboard";
+import {
+  DEFAULT_METHOD_ID,
+  IZZAT_METHOD_ID,
+  QARNAWI_METHOD_ID,
+  QARNAWI_WORKSHOP_SNAPSHOT,
+  WORKSHOP_METHOD_ID,
+  defaultManufacturingMethods,
+  migrateManufacturingMethods,
+  resolveCabinetShelfSettings,
+} from "./polyboard";
 
 export const uid = () => Math.random().toString(36).slice(2, 10);
 
@@ -523,6 +532,28 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
   base.activeMethodId = base.manufacturingMethods.some((m) => m.id === raw?.activeMethodId)
     ? raw!.activeMethodId
     : DEFAULT_METHOD_ID;
+  if (
+    base.activeMethodId === IZZAT_METHOD_ID ||
+    base.activeMethodId === QARNAWI_METHOD_ID ||
+    base.activeMethodId === WORKSHOP_METHOD_ID
+  ) {
+    base.kickInNesting = true;
+  }
+  if (base.activeMethodId === QARNAWI_METHOD_ID) {
+    const isLegacyQarnawi =
+      raw?.shelfHoleCenter === 39 &&
+      raw?.shelfHolesPerSide === 3 &&
+      raw?.shelfFrontSetback === 5 &&
+      raw?.shelfGapMin == null;
+    if (isLegacyQarnawi || raw?.shelfHoleCenter == null) {
+      base.shelfGapMin = QARNAWI_WORKSHOP_SNAPSHOT.shelfGapMin ?? 400;
+      base.shelfGapMax = QARNAWI_WORKSHOP_SNAPSHOT.shelfGapMax ?? 450;
+      base.shelfGapTarget = QARNAWI_WORKSHOP_SNAPSHOT.shelfGapTarget ?? 425;
+      base.shelfFrontSetback = QARNAWI_WORKSHOP_SNAPSHOT.shelfFrontSetback ?? 20;
+      base.shelfHolesPerSide = QARNAWI_WORKSHOP_SNAPSHOT.shelfHolesPerSide ?? 1;
+      base.shelfHoleCenter = QARNAWI_WORKSHOP_SNAPSHOT.shelfHoleCenter ?? 59;
+    }
+  }
   if (!raw?.colorEdge || raw.colorEdge === "#f5b33c") base.colorEdge = "#0284c7";
   return base;
 }
@@ -1180,9 +1211,10 @@ const row = (h: number, cols: ColumnSpec[]): RowSpec => ({ id: uid(), h, columns
  */
 export function defaultRows(type: CabinetType, height: number, width: number, S: Settings = DEFAULT_SETTINGS): RowSpec[] {
   void width;
-  const kick = TYPE_META[type].kick ? S.kickHeight : 0;
+  const effS = resolveCabinetShelfSettings({ methodId: S.activeMethodId }, S);
+  const kick = TYPE_META[type].kick ? effS.kickHeight : 0;
   const BH = height - kick;
-  const shel = (H: number) => recommendedShelves(H, S);
+  const shel = (H: number) => recommendedShelves(H, effS);
   if (BH < 300) return [row(Math.max(80, BH), [mkColumn()])];
   switch (type) {
     case "custom":
@@ -1245,12 +1277,27 @@ export function defaultRows(type: CabinetType, height: number, width: number, S:
 /** system default cabinet dimensions */
 export const DEFAULT_DIMS: [number, number, number] = [600, 720, 560];
 
-export function makeCabinet(type: CabinetType, w: number, h: number, d: number, name: string, settings: Settings = DEFAULT_SETTINGS): Cabinet {
+export function makeCabinet(
+  type: CabinetType,
+  w: number,
+  h: number,
+  d: number,
+  name: string,
+  settings: Settings = DEFAULT_SETTINGS,
+  opts?: { kickHeight?: number; hasToeKick?: boolean },
+): Cabinet {
   const meta = TYPE_META[type];
-  void meta;
   const W = Math.max(120, Math.round(w));
   const H = Math.max(120, Math.round(h));
   const D = Math.max(100, Math.round(d));
+  const allowKick = meta.kick;
+  const explicitKick = opts?.kickHeight !== undefined
+    ? (Number.isFinite(opts.kickHeight) && opts.kickHeight > 0 ? Math.round(opts.kickHeight * 10) / 10 : 0)
+    : undefined;
+  const hasToeKick = allowKick
+    ? (explicitKick !== undefined ? explicitKick > 0 && opts?.hasToeKick !== false : opts?.hasToeKick === true)
+    : false;
+  const effectiveKick = hasToeKick ? (explicitKick ?? settings.kickHeight) : 0;
   return {
     id: uid(),
     name: name.trim() || meta.label,
@@ -1260,12 +1307,12 @@ export function makeCabinet(type: CabinetType, w: number, h: number, d: number, 
     depth: D,
     qty: 1,
     isKitchen: false, // kitchen mode is OFF until the user turns it on
-    hasToeKick: false, // toe kick is OFF until the user enables it
+    hasToeKick,
+    ...(explicitKick !== undefined ? { kickHeight: hasToeKick ? effectiveKick : 0 } : !allowKick ? { kickHeight: 0 } : {}),
     hasFronts: ["base", "tall", "doorBase", "sinkBase", "cooktopBase"].includes(type),
     hasBack: true,
-    // New cabinets start with toe kicks OFF, so the first row set must fill the
-    // full cabinet height. The Edit tab resizes rows when a kick is enabled.
-    rows: defaultRows(type, H, W, { ...settings, kickHeight: 0 }),
+    // When toe kick is OFF, rows fill full cabinet height; otherwise rows fill H - kick.
+    rows: defaultRows(type, H, W, { ...settings, kickHeight: effectiveKick }),
     ...DEFAULT_CUTS,
   };
 }
@@ -1321,6 +1368,9 @@ const stripIds = (c: Cabinet) => ({
   depth: c.depth,
   isKitchen: c.isKitchen,
   hasToeKick: c.hasToeKick,
+  kickHeight: c.hasToeKick && TYPE_META[c.type].kick && typeof c.kickHeight === "number" && Number.isFinite(c.kickHeight) && c.kickHeight > 0
+    ? Math.round(c.kickHeight * 10) / 10
+    : null,
   hasFronts: c.hasFronts,
   hasBack: c.hasBack,
   backMaterial: c.backMaterial ?? "veneer",
@@ -1476,7 +1526,10 @@ export function migrateCabinet(c: Cabinet): Cabinet {
     isKitchen: c.isKitchen ?? false,
     // kept inline-true only if the user explicitly enabled it — legacy cabinets
     // without the field must behave as "toe kick OFF" so nothing shows by default.
-    hasToeKick: c.hasToeKick === true,
+    hasToeKick:
+      c.hasToeKick === true &&
+      TYPE_META[c.type].kick &&
+      !(typeof c.kickHeight === "number" && Number.isFinite(c.kickHeight) && c.kickHeight <= 0),
     rows,
     // drop corrupt placements — a NaN layout/plan would poison 3D camera framing
     layout: finiteLayout(c.layout),
@@ -1489,6 +1542,11 @@ export function migrateCabinet(c: Cabinet): Cabinet {
         }
       : null,
   };
+  if (typeof out.kickHeight === "number" && Number.isFinite(out.kickHeight) && out.kickHeight >= 0) {
+    out.kickHeight = TYPE_META[out.type].kick ? Math.round(out.kickHeight * 10) / 10 : 0;
+  } else {
+    delete out.kickHeight;
+  }
   if (!Number.isFinite(out.slotFromFront)) delete out.slotFromFront;
   if (out.stack) out.stack = out.stack.map((h) => finite(h, 400));
   return out;

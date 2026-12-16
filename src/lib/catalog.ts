@@ -11,6 +11,7 @@ import {
   slideDepthForCabinet,
   uid,
 } from "./defaults";
+import { resolveCabinetShelfSettings } from "./polyboard";
 
 export const CATALOG_DRAG_MIME = "application/x-cnc-catalog-preset";
 
@@ -48,6 +49,8 @@ export interface CatalogBuildOptions {
   qty?: number;
   isKitchen?: boolean;
   hasToeKick?: boolean;
+  kickHeight?: number;
+  methodId?: string | null;
   doorFinish?: "white" | "oak";
 }
 
@@ -124,15 +127,21 @@ function makePresetCabinet(
   opts: CatalogBuildOptions,
   defaults: { w: number; h: number; d: number; name: string; isKitchen: boolean; hasToeKick: boolean; hasFronts: boolean },
   settings: Settings,
-  buildRows: (boxH: number, width: number, slideCm: number, finish: "white" | "oak") => RowSpec[],
+  buildRows: (boxH: number, width: number, slideCm: number, finish: "white" | "oak", cabSettings: Settings) => RowSpec[],
 ): Cabinet {
+  const cabSettings = resolveCabinetShelfSettings({ methodId: opts.methodId ?? settings.activeMethodId }, settings);
   const width = Math.max(120, Math.round(opts.width ?? defaults.w));
   const height = Math.max(120, Math.round(opts.height ?? defaults.h));
   const depth = Math.max(100, Math.round(opts.depth ?? defaults.d));
   const isKitchen = opts.isKitchen ?? defaults.isKitchen;
   const allowKick = TYPE_META[type].kick;
-  const hasToeKick = allowKick ? (opts.hasToeKick ?? defaults.hasToeKick) : false;
-  const kick = hasToeKick ? settings.kickHeight : 0;
+  const explicitKick = opts.kickHeight !== undefined
+    ? (Number.isFinite(opts.kickHeight) && opts.kickHeight > 0 ? Math.round(opts.kickHeight * 10) / 10 : 0)
+    : undefined;
+  const hasToeKick = allowKick
+    ? (explicitKick !== undefined ? explicitKick > 0 && opts.hasToeKick !== false : (opts.hasToeKick ?? defaults.hasToeKick))
+    : false;
+  const kick = hasToeKick ? (explicitKick ?? settings.kickHeight) : 0;
   const boxH = Math.max(100, height - kick);
   const netDepth = Math.max(40, depth - (defaults.hasFronts ? settings.mdfThk : 0) - settings.backThk);
   const slideCm = slideDepthForCabinet(netDepth, isKitchen);
@@ -148,9 +157,11 @@ function makePresetCabinet(
     qty: Math.max(1, Math.round(opts.qty ?? 1)),
     isKitchen,
     hasToeKick,
+    ...(explicitKick !== undefined ? { kickHeight: hasToeKick ? kick : 0 } : !allowKick ? { kickHeight: 0 } : {}),
+    ...(opts.methodId ? { methodId: opts.methodId } : {}),
     hasFronts: defaults.hasFronts,
     hasBack: true,
-    rows: buildRows(boxH, width, slideCm, finish),
+    rows: buildRows(boxH, width, slideCm, finish, cabSettings),
     ...DEFAULT_CUTS,
   };
 }
@@ -261,12 +272,12 @@ export const CATALOG_PRESETS: CatalogPreset[] = [
         opts,
         { w: 600, h: 720, d: 560, name: "Drawer + Door Base", isKitchen: true, hasToeKick: true, hasFronts: true },
         settings,
-        (bh, width, slideCm, finish) => {
+        (bh, width, slideCm, finish, cabS) => {
           const topH = Math.min(200, Math.max(120, Math.round(bh * 0.25)));
           const botH = Math.max(120, bh - topH);
           const doorType: DoorSpec["type"] = width >= 550 ? "double" : "single";
           return [
-            rowOf(botH, mkColumn({ shelves: Math.max(1, recommendedShelves(botH, settings)), door: doorSpec(doorType, "mdf", finish, settings) })),
+            rowOf(botH, mkColumn({ shelves: Math.max(1, recommendedShelves(botH, cabS)), door: doorSpec(doorType, "mdf", finish, settings) })),
             rowOf(topH, mkColumn({ drawers: drawerList([topH], slideCm) })),
           ];
         },
@@ -289,10 +300,10 @@ export const CATALOG_PRESETS: CatalogPreset[] = [
         opts,
         { w: 800, h: 720, d: 560, name: "Door Base", isKitchen: true, hasToeKick: true, hasFronts: true },
         settings,
-        (bh, width, _slideCm, finish) => {
+        (bh, width, _slideCm, finish, cabS) => {
           const doorType: DoorSpec["type"] = width >= 550 ? "double" : "single";
           return [
-            rowOf(bh, mkColumn({ shelves: Math.max(1, recommendedShelves(bh, settings)), door: doorSpec(doorType, "mdf", finish, settings) })),
+            rowOf(bh, mkColumn({ shelves: Math.max(1, recommendedShelves(bh, cabS)), door: doorSpec(doorType, "mdf", finish, settings) })),
           ];
         },
       ),
@@ -354,8 +365,8 @@ export const CATALOG_PRESETS: CatalogPreset[] = [
         opts,
         { w: 900, h: 720, d: 900, name: "Corner Base", isKitchen: true, hasToeKick: true, hasFronts: true },
         settings,
-        (bh, _w, _slideCm, finish) => [
-          rowOf(bh, mkColumn({ shelves: Math.max(1, recommendedShelves(bh, settings)), door: doorSpec("single", "mdf", finish, settings) })),
+        (bh, _w, _slideCm, finish, cabS) => [
+          rowOf(bh, mkColumn({ shelves: Math.max(1, recommendedShelves(bh, cabS)), door: doorSpec("single", "mdf", finish, settings) })),
         ],
       ),
   },
@@ -378,8 +389,8 @@ export const CATALOG_PRESETS: CatalogPreset[] = [
         opts,
         { w: 450, h: 720, d: 350, name: "Wall Single", isKitchen: true, hasToeKick: false, hasFronts: true },
         settings,
-        (bh, _w, _slideCm, finish) => [
-          rowOf(bh, mkColumn({ shelves: Math.max(2, recommendedShelves(bh, settings)), door: doorSpec("single", "mdf", finish, settings) })),
+        (bh, _w, _slideCm, finish, cabS) => [
+          rowOf(bh, mkColumn({ shelves: Math.max(2, recommendedShelves(bh, cabS)), door: doorSpec("single", "mdf", finish, settings) })),
         ],
       ),
   },
@@ -400,8 +411,8 @@ export const CATALOG_PRESETS: CatalogPreset[] = [
         opts,
         { w: 800, h: 720, d: 350, name: "Wall Double", isKitchen: true, hasToeKick: false, hasFronts: true },
         settings,
-        (bh, _w, _slideCm, finish) => [
-          rowOf(bh, mkColumn({ shelves: Math.max(2, recommendedShelves(bh, settings)), door: doorSpec("double", "mdf", finish, settings) })),
+        (bh, _w, _slideCm, finish, cabS) => [
+          rowOf(bh, mkColumn({ shelves: Math.max(2, recommendedShelves(bh, cabS)), door: doorSpec("double", "mdf", finish, settings) })),
         ],
       ),
   },
@@ -422,9 +433,9 @@ export const CATALOG_PRESETS: CatalogPreset[] = [
         opts,
         { w: 800, h: 720, d: 350, name: "Glass Wall", isKitchen: true, hasToeKick: false, hasFronts: true },
         settings,
-        (bh, width, _slideCm, finish) => {
+        (bh, width, _slideCm, finish, cabS) => {
           const dt: DoorSpec["type"] = width >= 550 ? "double" : "single";
-          return [rowOf(bh, mkColumn({ shelves: Math.max(2, recommendedShelves(bh, settings)), door: doorSpec(dt, "glass", finish, settings) }))];
+          return [rowOf(bh, mkColumn({ shelves: Math.max(2, recommendedShelves(bh, cabS)), door: doorSpec(dt, "glass", finish, settings) }))];
         },
       ),
   },
@@ -445,7 +456,7 @@ export const CATALOG_PRESETS: CatalogPreset[] = [
         opts,
         { w: 600, h: 720, d: 350, name: "Open Wall", isKitchen: true, hasToeKick: false, hasFronts: false },
         settings,
-        (bh) => [rowOf(bh, mkColumn({ shelves: Math.max(2, recommendedShelves(bh, settings)) }))],
+        (bh, _w, _sc, _f, cabS) => [rowOf(bh, mkColumn({ shelves: Math.max(2, recommendedShelves(bh, cabS)) }))],
       ),
   },
   {
@@ -487,8 +498,8 @@ export const CATALOG_PRESETS: CatalogPreset[] = [
         opts,
         { w: 700, h: 720, d: 700, name: "Corner Wall", isKitchen: true, hasToeKick: false, hasFronts: true },
         settings,
-        (bh, _w, _slideCm, finish) => [
-          rowOf(bh, mkColumn({ shelves: Math.max(2, recommendedShelves(bh, settings)), door: doorSpec("single", "mdf", finish, settings) })),
+        (bh, _w, _slideCm, finish, cabS) => [
+          rowOf(bh, mkColumn({ shelves: Math.max(2, recommendedShelves(bh, cabS)), door: doorSpec("single", "mdf", finish, settings) })),
         ],
       ),
   },
@@ -511,7 +522,7 @@ export const CATALOG_PRESETS: CatalogPreset[] = [
         opts,
         { w: 600, h: 2100, d: 560, name: "Tall Pantry", isKitchen: false, hasToeKick: true, hasFronts: true },
         settings,
-        (bh, width, slideCm, finish) => {
+        (bh, width, slideCm, finish, cabS) => {
           const lowerH = Math.min(720, Math.round(bh * 0.36));
           const upperH = Math.max(200, bh - lowerH);
           const doorType: DoorSpec["type"] = width >= 550 ? "double" : "single";
@@ -526,7 +537,7 @@ export const CATALOG_PRESETS: CatalogPreset[] = [
             rowOf(
               upperH,
               mkColumn({
-                shelves: Math.max(3, recommendedShelves(upperH, settings)),
+                shelves: Math.max(3, recommendedShelves(upperH, cabS)),
                 door: doorSpec(doorType, "mdf", finish, settings),
               }),
             ),
@@ -551,7 +562,7 @@ export const CATALOG_PRESETS: CatalogPreset[] = [
         opts,
         { w: 600, h: 2100, d: 560, name: "Oven Tower", isKitchen: true, hasToeKick: true, hasFronts: true },
         settings,
-        (bh, width, slideCm, finish) => {
+        (bh, width, slideCm, finish, cabS) => {
           const scale = Math.min(1, bh / 2000);
           const drawersH = Math.round(600 * scale);
           const ovenH = Math.round(600 * scale);
@@ -562,7 +573,7 @@ export const CATALOG_PRESETS: CatalogPreset[] = [
             rowOf(drawersH, mkColumn({ drawers: drawerList(evenDrawerHeights(drawersH, 2), slideCm) })),
             rowOf(ovenH, mkColumn()),
             rowOf(microH, mkColumn()),
-            rowOf(topH, mkColumn({ shelves: Math.max(1, recommendedShelves(topH, settings)), door: doorSpec(doorType, "mdf", finish, settings) })),
+            rowOf(topH, mkColumn({ shelves: Math.max(1, recommendedShelves(topH, cabS)), door: doorSpec(doorType, "mdf", finish, settings) })),
           ];
         },
       ),
@@ -584,14 +595,14 @@ export const CATALOG_PRESETS: CatalogPreset[] = [
         opts,
         { w: 800, h: 2100, d: 560, name: "Tall Utility", isKitchen: true, hasToeKick: true, hasFronts: true },
         settings,
-        (bh, _w, _slideCm, finish) => {
+        (bh, _w, _slideCm, finish, cabS) => {
           const topH = Math.round(bh * 0.24);
           const mainH = Math.max(300, bh - topH);
           return [
             rowOf(
               mainH,
               mkColumn({ width: 0, shelves: 0, door: doorSpec("single", "mdf", finish, settings, "left") }),
-              mkColumn({ width: 0, shelves: Math.max(3, recommendedShelves(mainH, settings)), door: doorSpec("single", "mdf", finish, settings, "right") }),
+              mkColumn({ width: 0, shelves: Math.max(3, recommendedShelves(mainH, cabS)), door: doorSpec("single", "mdf", finish, settings, "right") }),
             ),
             rowOf(topH, mkColumn({ shelves: 0, door: doorSpec("double", "mdf", finish, settings) })),
           ];
@@ -738,7 +749,7 @@ export const CATALOG_PRESETS: CatalogPreset[] = [
         opts,
         { w: 1000, h: 2100, d: 600, name: "2-Bay Wardrobe", isKitchen: false, hasToeKick: true, hasFronts: true },
         settings,
-        (bh, _w, slideCm, finish) => {
+        (bh, _w, slideCm, finish, cabS) => {
           const botH = Math.round(bh * 0.34);
           const topH = Math.max(300, bh - botH);
           return [
@@ -758,7 +769,7 @@ export const CATALOG_PRESETS: CatalogPreset[] = [
                 door: doorSpec("single", "mdf", finish, settings, "left"),
               }),
               mkColumn({
-                shelves: Math.max(2, recommendedShelves(topH, settings)),
+                shelves: Math.max(2, recommendedShelves(topH, cabS)),
                 door: doorSpec("single", "mdf", finish, settings, "right"),
               }),
             ),

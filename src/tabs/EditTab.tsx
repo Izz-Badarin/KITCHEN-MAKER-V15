@@ -28,7 +28,7 @@ import { boxHeight, carcassDepth, columnFaceWidth, columnHasDrawers, columnLayou
 import { MATERIAL_LABEL } from "../types";
 import { assignDrawerProfile } from "../lib/drawerHardware";
 import { appendStackedBox, manualShelfPositions, remainingSectionHeight, removeStackedBox, resizeRowsToTarget, splitColumnIntoRows, splitRowsAcrossBoxes } from "../lib/editCabinet";
-import { defaultManufacturingMethods, resolveCabinetMethod } from "../lib/polyboard";
+import { defaultManufacturingMethods, resolveCabinetMethod, resolveCabinetShelfSettings } from "../lib/polyboard";
 import { ROUTED_DOOR_PRESETS, generateRoutedDoorToolpaths, type RoutedDoorConfig, type RoutedDoorProfileKind } from "../lib/routedDoors";
 /* English-only labels */
 const L: Record<string, string> = {
@@ -360,7 +360,8 @@ export function EditTab({
   const applyPreset = (preset: "drawers2" | "drawers3" | "drawers4" | "doubleDoor" | "glassDoor" | "wardrobeRail" | "shelves" | "tall" | "split") => {
     runCabinetUpdate((c) => {
       const BH = boxHeight(c, settings);
-      const baseColumn = mkColumn({ shelves: preset === "shelves" ? recommendedShelves(BH, settings) : 0 });
+      const cabS = resolveCabinetShelfSettings(c, settings);
+      const baseColumn = mkColumn({ shelves: preset === "shelves" ? recommendedShelves(BH, cabS) : 0 });
       const finish = settings.mdfFinish ?? "white";
       if (preset === "drawers2" || preset === "drawers3" || preset === "drawers4") {
         const count = preset === "drawers2" ? 2 : preset === "drawers3" ? 3 : 4;
@@ -389,7 +390,7 @@ export function EditTab({
             {
               id: uid(),
               h: BH,
-              columns: [mkColumn({ shelves: Math.max(1, recommendedShelves(BH, settings)), door: mkDoor(doorType, { material: mat, finish, mdfThk: settings.mdfThk }) })],
+              columns: [mkColumn({ shelves: Math.max(1, recommendedShelves(BH, cabS)), door: mkDoor(doorType, { material: mat, finish, mdfThk: settings.mdfThk }) })],
             },
           ],
         };
@@ -413,8 +414,8 @@ export function EditTab({
         return {
           ...c,
           rows: [
-            { id: uid(), h: lower, columns: [mkColumn({ shelves: recommendedShelves(lower, settings) })] },
-            { id: uid(), h: BH - lower, columns: [mkColumn({ shelves: recommendedShelves(BH - lower, settings) })] },
+            { id: uid(), h: lower, columns: [mkColumn({ shelves: recommendedShelves(lower, cabS) })] },
+            { id: uid(), h: BH - lower, columns: [mkColumn({ shelves: recommendedShelves(BH - lower, cabS) })] },
           ],
         };
       }
@@ -428,7 +429,7 @@ export function EditTab({
       }
       return {
         ...c,
-        rows: [{ ...c.rows[0], id: uid(), h: BH, columns: [mkColumn({ shelves: recommendedShelves(BH, settings) })] }],
+        rows: [{ ...c.rows[0], id: uid(), h: BH, columns: [mkColumn({ shelves: recommendedShelves(BH, cabS) })] }],
       };
     });
   };
@@ -453,11 +454,12 @@ export function EditTab({
     });
   };
   const autoFitShelves = () => {
+    const cabS = resolveCabinetShelfSettings(cab, settings);
     setRows((rs) => rs.map((r) => ({
       ...r,
       columns: r.columns.map((col) => ({
         ...col,
-        shelves: Math.max(0, Math.round(recommendedShelves(Math.max(0, r.h - (col.drawers.length ? drawerBank(col, r.h, settings).h : 0)), settings))),
+        shelves: Math.max(0, Math.round(recommendedShelves(Math.max(0, r.h - (col.drawers.length ? drawerBank(col, r.h, settings).h : 0)), cabS))),
       })),
     })));
   };
@@ -937,8 +939,67 @@ export function EditTab({
                     <PropRow label={t(lang, "width") + " (mm)"}>
                       <Num className="!py-1 !text-[11.5px]" min={120} value={cab.width} onChange={(v) => updateCabinet(cab.id, (c) => ({ ...c, width: Math.max(120, Math.round(v)) }))} />
                     </PropRow>
-                    <PropRow label={t(lang, "height") + " (mm)"}>
-                      <Num className="!py-1 !text-[11.5px]" min={120} value={cab.height} onChange={(v) => updateCabinet(cab.id, (c) => ({ ...c, height: Math.max(120, Math.round(v)) }))} />
+                    <PropRow label="Box height (mm)">
+                      <Num
+                        className="!py-1 !text-[11.5px]"
+                        min={80}
+                        value={boxHeight(cab, settings)}
+                        onChange={(v) =>
+                          updateCabinet(cab.id, (c) => {
+                            const nextBH = Math.max(80, Math.round(v));
+                            const curKick = kickH(c, settings);
+                            const nextH = nextBH + curKick;
+                            if (stackOn(c) && c.stack) {
+                              const oldBH = Math.max(1, boxHeight(c, settings));
+                              const ratio = nextBH / oldBH;
+                              const boxCarc = c.stack.map((h, bi) => Math.max(40, Math.round((h - (bi === 0 ? curKick : 0)) * ratio)));
+                              const sumCarc = boxCarc.reduce((a, x) => a + x, 0);
+                              boxCarc[boxCarc.length - 1] = Math.max(40, boxCarc[boxCarc.length - 1] + (nextBH - sumCarc));
+                              const nextStack = boxCarc.map((h, bi) => (bi === 0 ? h + curKick : h));
+                              return {
+                                ...c,
+                                height: nextH,
+                                stack: nextStack,
+                                rows: splitRowsAcrossBoxes(c.rows, boxCarc),
+                              };
+                            }
+                            return {
+                              ...c,
+                              height: nextH,
+                              rows: resizeRowsToTarget(c.rows, nextBH),
+                            };
+                          })
+                        }
+                      />
+                    </PropRow>
+                    <PropRow label="Toe kick (mm)">
+                      <Num
+                        className="!py-1 !text-[11.5px]"
+                        min={0}
+                        allowEmptyZero
+                        placeholder="0"
+                        disabled={!TYPE_META[cab.type].kick}
+                        value={kickH(cab, settings)}
+                        onChange={(v) =>
+                          updateCabinet(cab.id, (c) => {
+                            const effKick = TYPE_META[c.type].kick ? Math.max(0, Math.round(v * 10) / 10) : 0;
+                            const curBH = boxHeight(c, settings);
+                            const oldKick = kickH(c, settings);
+                            const nextH = curBH + effKick;
+                            const nextStack =
+                              stackOn(c) && c.stack
+                                ? c.stack.map((bh, bi) => (bi === 0 ? Math.max(40, bh + (effKick - oldKick)) : bh))
+                                : c.stack;
+                            return {
+                              ...c,
+                              kickHeight: effKick,
+                              hasToeKick: effKick > 0,
+                              height: nextH,
+                              stack: nextStack,
+                            };
+                          })
+                        }
+                      />
                     </PropRow>
                     <PropRow label={t(lang, "depth") + " (mm)"}>
                       <Num className="!py-1 !text-[11.5px]" min={50} value={cab.depth} onChange={(v) => updateCabinet(cab.id, (c) => {
@@ -956,7 +1017,9 @@ export function EditTab({
                       <Num className="!py-1 !text-[11.5px]" value={cab.qty} onChange={(v) => updateCabinet(cab.id, (c) => ({ ...c, qty: Math.max(1, Math.round(v)) }))} />
                     </PropRow>
                     <div className="flex flex-wrap items-center gap-2 border-t border-slate-200/70 dark:border-white/[0.06] bg-slate-50/70 dark:bg-[#09111e]/70 px-2.5 py-1.5 text-[11px] font-mono tabular-nums text-ink-300">
-                      <span>Box H {Math.round(BH)}mm</span>
+                      <span>Total H {Math.round(cab.height)}mm</span>
+                      <span className="text-ink-500">·</span>
+                      <span>Box {Math.round(BH)}mm</span>
                       <span className="text-ink-500">·</span>
                       <span className={Math.abs(rowSum - BH) < 1 ? "text-emerald-700 dark:text-emerald-300" : "text-red-700 dark:text-red-300"}>Rows Σ {Math.round(rowSum)}mm</span>
                       <span className="text-ink-500">·</span>
@@ -993,7 +1056,6 @@ export function EditTab({
                     <PropRow label="Shell Parts">
                       <div className="flex flex-wrap gap-2 py-0.5">
                         {([
-                          ["hasToeKick", t(lang, "toeKick")],
                           ["hasFronts", t(lang, "fronts")],
                           ["hasBack", t(lang, "back")],
                         ] as const).map(([key, label]) => (
@@ -1007,12 +1069,6 @@ export function EditTab({
                                 updateCabinet(cab.id, (current) => ({
                                   ...current,
                                   [key]: checked,
-                                  ...(key === "hasToeKick" ? {
-                                    rows: resizeRowsToTarget(
-                                      current.rows,
-                                      current.height - (checked && TYPE_META[current.type].kick ? settings.kickHeight : 0),
-                                    ),
-                                  } : {}),
                                 }));
                               }}
                             />
@@ -1334,7 +1390,7 @@ export function EditTab({
                       onClick={() =>
                         updateCabinet(cab.id, (c) => {
                           if (stackOn(c)) return { ...c, stack: null, rows: c.rows.map((r) => ({ ...r, box: undefined })) };
-                          const kickH2 = c.hasToeKick && TYPE_META[c.type].kick ? settings.kickHeight : 0;
+                          const kickH2 = kickH(c, settings);
                           const stack = [Math.round(c.height / 2), c.height - Math.round(c.height / 2)];
                           const boxHeights = stack.map((h, i) => (i === 0 ? Math.max(0, h - kickH2) : h));
                           const rows = splitRowsAcrossBoxes(c.rows, boxHeights);
@@ -1352,7 +1408,8 @@ export function EditTab({
                       </p>
                       <div className="mt-2.5 space-y-1.5">
                         {stackedHeights(cab).map((bh, bi) => {
-                          const target = bi === 0 ? bh - (cab.hasToeKick ? settings.kickHeight : 0) : bh;
+                          const cabKick = kickH(cab, settings);
+                          const target = bi === 0 ? bh - cabKick : bh;
                           const bsum = cab.rows.filter((r) => (r.box ?? 0) === bi).reduce((a, r) => a + r.h, 0);
                           const isLast = bi === stackedHeights(cab).length - 1;
                           return (
@@ -1373,7 +1430,7 @@ export function EditTab({
                                 }}
                               />
                               <span className="text-[11px] text-ink-500">mm</span>
-                              {bi === 0 && cab.hasToeKick && <Chip>incl. kick</Chip>}
+                              {bi === 0 && cabKick > 0 && <Chip>incl. kick</Chip>}
                               <Chip tone={Math.abs(bsum - target) < 1 ? "green" : "amber"}>{Math.round(bsum)}/{Math.round(target)}</Chip>
                               {stackedHeights(cab).length > 2 && (
                                 <Btn
@@ -1674,8 +1731,9 @@ function ColumnEditor({
   const bank = drawerBank(col, r.h, settings);
   const aboveBank = col.drawerAlign !== "top";
   const shelfZoneH = Math.max(0, aboveBank ? r.h - bank.y - bank.h : bank.y);
+  const cabS = resolveCabinetShelfSettings(cab, settings);
   const manualShelfYs = manualShelfPositions(shelfZoneH, col.shelves, col.shelfPositions ?? []);
-  const shelfGapNow = col.shelves > 0 ? Math.round(shelfGap(shelfZoneH, col.shelves, settings)) : 0;
+  const shelfGapNow = col.shelves > 0 ? Math.round(shelfGap(shelfZoneH, col.shelves, cabS)) : 0;
   // door W×H (rule F) + auto hinge count (rule E) — same math as the model
   const BH = boxHeight(cab, settings);
   const faceW = !lay || r.columns.length === 1 ? cab.width : columnFaceWidth(cab, lay, settings);
@@ -1685,7 +1743,7 @@ function ColumnEditor({
   // shelves above the rail (rule D) — auto preview count / manual Y list
   const railH = col.railHeight ?? (col.rail === "suits" ? settings.railSuitsH : col.rail === "dresses" ? settings.railDressesH : settings.railDouble1);
   const railMode = col.railShelfMode ?? "auto";
-  const autoRailYs = col.railShelf ? railShelfYs({ ...col, railShelfMode: "auto" }, settings, r.h) : [];
+  const autoRailYs = col.railShelf ? railShelfYs({ ...col, railShelfMode: "auto" }, cabS, r.h) : [];
   const manualRailCount = Math.max(1, Math.round(col.railShelfCount ?? (col.shelfPositions?.length || 1)));
   const manualRailYs = manualShelfPositions(Math.max(0, r.h - railH), manualRailCount, (col.shelfPositions ?? []).slice(0, manualRailCount));
   return (
@@ -1760,13 +1818,13 @@ function ColumnEditor({
           {t(lang, "shelves")}
           <Num className="!w-[62px] !py-1 !px-2" value={col.shelves} onChange={(v) => patchCol(r.id, col.id, { shelves: Math.max(0, Math.round(v)) })} />
         </label>
-        <Btn size="sm" onClick={() => patchCol(r.id, col.id, { shelves: recommendedShelves(shelfZoneH, settings) })}>{t(lang, "auto")}</Btn>
+        <Btn size="sm" onClick={() => patchCol(r.id, col.id, { shelves: recommendedShelves(shelfZoneH, cabS) })}>{t(lang, "auto")}</Btn>
         {col.shelves > 0 && shelfZoneH > 20 && (
-          <Chip tone={shelfGapNow >= settings.shelfGapMin && shelfGapNow <= settings.shelfGapMax ? "green" : "amber"}>
+          <Chip tone={shelfGapNow >= cabS.shelfGapMin && shelfGapNow <= cabS.shelfGapMax ? "green" : "amber"}>
             {t(lang, "gap")} {shelfGapNow}mm
           </Chip>
         )}
-        {col.shelves > 0 && <Chip>{(Math.max(0, lay?.w ?? 0) - settings.shelfIncrease).toFixed(0)}mm</Chip>}
+        {col.shelves > 0 && <Chip>{(Math.max(0, lay?.w ?? 0) - cabS.shelfIncrease).toFixed(0)}mm</Chip>}
         {hasDr && col.shelves > 0 && <Chip tone="cyan">{aboveBank ? "shelves above · drawers below" : "shelves below · drawers top"} · +splitter</Chip>}
       </div>
 
@@ -2065,7 +2123,7 @@ function ColumnEditor({
               ))}
               <p className="text-[10.5px] text-sky-700 dark:text-sky-300/85 leading-snug">
                 Type the Y of each shelf in mm measured from the <b>bottom of this section</b>. Pin holes are drilled at each Y
-                (2 columns × {Math.max(1, Math.round(settings.shelfHolesPerSide))} pins per side, {settings.shelfHoleSpacing}mm apart).
+                (2 columns × {Math.max(1, Math.round(cabS.shelfHolesPerSide))} pins per side{Math.round(cabS.shelfHolesPerSide) > 1 ? `, ${cabS.shelfHoleSpacing}mm apart` : ` at ${cabS.shelfHoleCenter}mm from edges`}).
               </p>
             </div>
           )}
@@ -2522,15 +2580,15 @@ function ColumnEditor({
                       <Btn
                         size="sm"
                         title="Auto shelf count for this sub-section"
-                        onClick={() => setSub({ shelves: recommendedShelves(r.h / Math.max(1, (col.sub ?? []).length), settings) })}
+                        onClick={() => setSub({ shelves: recommendedShelves(r.h / Math.max(1, (col.sub ?? []).length), cabS) })}
                       >
                         {t(lang, "auto")}
                       </Btn>
                       <Chip>
                         {t(lang, "gap")}{" "}
-                        {Math.round(shelfGap(r.h / Math.max(1, (col.sub ?? []).length), Math.max(1, sub.shelves), settings))}mm
+                        {Math.round(shelfGap(r.h / Math.max(1, (col.sub ?? []).length), Math.max(1, sub.shelves), cabS))}mm
                       </Chip>
-                      <Chip>{Math.round(Math.max(0, (lay?.w ?? 0) - settings.shelfIncrease))}mm</Chip>
+                      <Chip>{Math.round(Math.max(0, (lay?.w ?? 0) - cabS.shelfIncrease))}mm</Chip>
                     </>
                   )}
                   <Btn size="sm" variant="danger" className="ml-auto" onClick={() => patchCol(r.id, col.id, { sub: (col.sub ?? []).filter((x) => x.id !== sub.id) })}>

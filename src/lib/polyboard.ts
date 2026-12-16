@@ -40,13 +40,24 @@ export const WORKSHOP_165_SNAPSHOT: MethodWorkshopSnapshot = {
   shelfIncrease: 0.5,
   slotWidth: 18.5,
   slotFromFront: 80,
-  kickInNesting: false,
+  kickInNesting: true,
   clampHoles: false,
   bandMarkers: false,
   mdfSheet: "3050x1220",
   plyName: "Polyboard WHITE",
   plyColor: "#ffffff",
   plySolid: true,
+};
+
+export const QARNAWI_WORKSHOP_SNAPSHOT: MethodWorkshopSnapshot = {
+  ...WORKSHOP_165_SNAPSHOT,
+  shelfGapMin: 400,
+  shelfGapMax: 450,
+  shelfGapTarget: 425,
+  shelfFrontSetback: 20,
+  shelfHolesPerSide: 1,
+  shelfHoleCenter: 59,
+  kickInNesting: true,
 };
 
 export function defaultManufacturingMethods(): ManufacturingMethod[] {
@@ -167,7 +178,7 @@ export function defaultManufacturingMethods(): ManufacturingMethod[] {
         fixedShelfJoin: { ...NO_FITTING },
         backJoin: { ...NO_FITTING },
       },
-      workshopSettings: { ...WORKSHOP_165_SNAPSHOT },
+      workshopSettings: { ...QARNAWI_WORKSHOP_SNAPSHOT },
     },
     {
       id: "method-euro-minifix",
@@ -325,11 +336,30 @@ export function migrateManufacturingMethods(raw?: Partial<ManufacturingMethod>[]
         fixedShelfJoin: cleanRule(item.fittings?.fixedShelfJoin, matchingBuiltin.fittings.fixedShelfJoin),
         backJoin: cleanRule(item.fittings?.backJoin, matchingBuiltin.fittings.backJoin),
       },
-      ...(item.workshopSettings
-        ? { workshopSettings: { ...item.workshopSettings } }
-        : matchingBuiltin.workshopSettings
-          ? { workshopSettings: { ...matchingBuiltin.workshopSettings } }
-          : {}),
+      ...(() => {
+        const rawWs = item.workshopSettings
+          ? { ...item.workshopSettings }
+          : matchingBuiltin.workshopSettings
+            ? { ...matchingBuiltin.workshopSettings }
+            : undefined;
+        if (!rawWs) return {};
+        if (item.id === QARNAWI_METHOD_ID) {
+          const isLegacyWorkshopWs =
+            rawWs.shelfHoleCenter === 39 &&
+            rawWs.shelfHolesPerSide === 3 &&
+            rawWs.shelfFrontSetback === 5 &&
+            rawWs.shelfGapMin == null;
+          return {
+            workshopSettings: isLegacyWorkshopWs
+              ? { ...rawWs, ...QARNAWI_WORKSHOP_SNAPSHOT }
+              : { ...QARNAWI_WORKSHOP_SNAPSHOT, ...rawWs, kickInNesting: true },
+          };
+        }
+        if (item.id === IZZAT_METHOD_ID || item.id === WORKSHOP_METHOD_ID) {
+          return { workshopSettings: { ...rawWs, kickInNesting: true } };
+        }
+        return { workshopSettings: rawWs };
+      })(),
     });
   }
   if (!out.some((m) => m.id === DEFAULT_METHOD_ID)) out.unshift(std);
@@ -380,6 +410,9 @@ export function extractMethodFromCabinet(
       mdfThk: S.mdfThk,
       backThk: S.backThk,
       dividerDeduct: S.dividerDeduct,
+      shelfGapMin: S.shelfGapMin,
+      shelfGapMax: S.shelfGapMax,
+      shelfGapTarget: S.shelfGapTarget,
       shelfHoleCenter: S.shelfHoleCenter,
       shelfHoleSpacing: S.shelfHoleSpacing,
       shelfHolesPerSide: S.shelfHolesPerSide,
@@ -467,6 +500,9 @@ export function extractMethodFromProjectJson(
         mdfThk,
         backThk,
         dividerDeduct,
+        shelfGapMin: Number.isFinite(rs.shelfGapMin) ? rs.shelfGapMin! : 300,
+        shelfGapMax: Number.isFinite(rs.shelfGapMax) ? rs.shelfGapMax! : 350,
+        shelfGapTarget: Number.isFinite(rs.shelfGapTarget) ? rs.shelfGapTarget! : 325,
         shelfHoleCenter,
         shelfHoleSpacing,
         shelfHolesPerSide,
@@ -474,7 +510,7 @@ export function extractMethodFromProjectJson(
         shelfIncrease: Number.isFinite(rs.shelfIncrease) ? rs.shelfIncrease! : 0.5,
         slotWidth: Number.isFinite(rs.slotWidth) ? rs.slotWidth! : 18.5,
         slotFromFront: Number.isFinite(rs.slotFromFront) ? rs.slotFromFront! : 80,
-        kickInNesting: rs.kickInNesting ?? false,
+        kickInNesting: rs.kickInNesting ?? true,
         clampHoles: rs.clampHoles ?? false,
         bandMarkers: rs.bandMarkers ?? false,
         mdfSheet: rs.mdfSheet ?? "3050x1220",
@@ -536,6 +572,9 @@ export function applyMethodWorkshopSettings(S: Settings, method: ManufacturingMe
     mdfThk: ws.mdfThk ?? S.mdfThk,
     backThk: ws.backThk ?? S.backThk,
     dividerDeduct: ws.dividerDeduct ?? S.dividerDeduct,
+    shelfGapMin: ws.shelfGapMin ?? S.shelfGapMin,
+    shelfGapMax: ws.shelfGapMax ?? S.shelfGapMax,
+    shelfGapTarget: ws.shelfGapTarget ?? S.shelfGapTarget,
     shelfHoleCenter: ws.shelfHoleCenter ?? S.shelfHoleCenter,
     shelfHoleSpacing: ws.shelfHoleSpacing ?? S.shelfHoleSpacing,
     shelfHolesPerSide: ws.shelfHolesPerSide ?? S.shelfHolesPerSide,
@@ -550,6 +589,48 @@ export function applyMethodWorkshopSettings(S: Settings, method: ManufacturingMe
     plyMaterials: nextPlyMaterials,
     defaultPlyId: nextDefaultPlyId,
     defaultDrawerProfileId: nextDefaultDrawerProfileId,
+  };
+}
+
+const STANDARD_SHELF_BASELINE: MethodWorkshopSnapshot = {
+  shelfGapMin: 300,
+  shelfGapMax: 350,
+  shelfGapTarget: 325,
+  shelfFrontSetback: 5,
+  shelfHoleCenter: 39,
+  shelfHoleSpacing: 32,
+  shelfHolesPerSide: 3,
+  shelfIncrease: 0.5,
+};
+
+/** Resolve per-cabinet shelf spacing, setback, and boring rules honoring cab.methodId. */
+export function resolveCabinetShelfSettings(
+  cab: Pick<Cabinet, "methodId"> | null | undefined,
+  S: Settings,
+): Settings {
+  const list = S.manufacturingMethods?.length ? S.manufacturingMethods : defaultManufacturingMethods();
+  const method =
+    (cab?.methodId ? list.find((m) => m.id === cab.methodId) : undefined) ??
+    list.find((m) => m.id === S.activeMethodId);
+  if (!method) return S;
+  const isExplicitCabMethod = Boolean(cab?.methodId && cab.methodId !== S.activeMethodId);
+  const isQarnawi = method.id === QARNAWI_METHOD_ID;
+  const ws = isQarnawi
+    ? { ...QARNAWI_WORKSHOP_SNAPSHOT, ...(method.workshopSettings ?? {}) }
+    : method.workshopSettings;
+  if (!ws && !isExplicitCabMethod) return S;
+  const effectiveWs = ws ?? (isExplicitCabMethod && S.activeMethodId === QARNAWI_METHOD_ID ? STANDARD_SHELF_BASELINE : undefined);
+  if (!effectiveWs || (!isExplicitCabMethod && !isQarnawi)) return S;
+  return {
+    ...S,
+    shelfGapMin: effectiveWs.shelfGapMin ?? S.shelfGapMin,
+    shelfGapMax: effectiveWs.shelfGapMax ?? S.shelfGapMax,
+    shelfGapTarget: effectiveWs.shelfGapTarget ?? S.shelfGapTarget,
+    shelfFrontSetback: effectiveWs.shelfFrontSetback ?? S.shelfFrontSetback,
+    shelfHoleCenter: effectiveWs.shelfHoleCenter ?? S.shelfHoleCenter,
+    shelfHoleSpacing: effectiveWs.shelfHoleSpacing ?? S.shelfHoleSpacing,
+    shelfHolesPerSide: effectiveWs.shelfHolesPerSide ?? S.shelfHolesPerSide,
+    shelfIncrease: effectiveWs.shelfIncrease ?? S.shelfIncrease,
   };
 }
 

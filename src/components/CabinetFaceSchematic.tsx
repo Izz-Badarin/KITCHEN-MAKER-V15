@@ -25,6 +25,7 @@ import {
 } from "../lib/model";
 import { evenDrawerHeights } from "../lib/catalog";
 import { manualShelfPositions } from "../lib/editCabinet";
+import { resolveCabinetShelfSettings } from "../lib/polyboard";
 
 export type FaceZoneSelection = {
   cabinetId: string;
@@ -115,9 +116,10 @@ export const CabinetFaceSchematic = memo(function CabinetFaceSchematic({
   const doorLineStroke = isDark ? "#94a3b8" : "#475569";
   const hangerStroke = isDark ? "#cbd5e1" : "#475569";
 
+  const cabS = resolveCabinetShelfSettings(cabinet, settings);
   const W = Math.max(120, cabinet.width);
   const H = Math.max(120, cabinet.height);
-  const kick = hasKick(cabinet) ? kickH(cabinet, settings) : 0;
+  const kick = hasKick(cabinet, settings) ? kickH(cabinet, settings) : 0;
   const BH = boxHeight(cabinet, settings);
   const stacked = stackOn(cabinet);
   const boxHeights = stackedHeights(cabinet);
@@ -212,7 +214,7 @@ export const CabinetFaceSchematic = memo(function CabinetFaceSchematic({
                 fixed: false,
                 drawers: [],
                 door,
-                shelves: col.shelves > 0 ? col.shelves : recommendedShelves(rowH, settings),
+                shelves: col.shelves > 0 ? col.shelves : recommendedShelves(rowH, cabS),
                 rows: undefined,
               };
             }
@@ -227,8 +229,8 @@ export const CabinetFaceSchematic = memo(function CabinetFaceSchematic({
                 fixed: false,
                 drawers,
                 splitter: true,
-                splitterShelves: Math.max(1, recommendedShelves(Math.max(150, rowH - bankH), settings)),
-                shelves: Math.max(1, recommendedShelves(Math.max(150, rowH - bankH), settings)),
+                splitterShelves: Math.max(1, recommendedShelves(Math.max(150, rowH - bankH), cabS)),
+                shelves: Math.max(1, recommendedShelves(Math.max(150, rowH - bankH), cabS)),
                 door: mkFrontDoor(c.width >= 550 ? "double" : "single", "mdf"),
                 rows: undefined,
               };
@@ -271,7 +273,7 @@ export const CabinetFaceSchematic = memo(function CabinetFaceSchematic({
         id: uid(),
         h: topH,
         box: targetRow.box,
-        columns: [mkColumn({ shelves: recommendedShelves(topH, settings) })],
+        columns: [mkColumn({ shelves: recommendedShelves(topH, cabS) })],
       };
       const rows = [...c.rows.slice(0, idx), bottomRow, topRow, ...c.rows.slice(idx + 1)];
       return { ...c, rows };
@@ -282,7 +284,7 @@ export const CabinetFaceSchematic = memo(function CabinetFaceSchematic({
     if (!onUpdateCabinet || !targetRow) return;
     onUpdateCabinet((c) => ({
       ...c,
-      rows: c.rows.map((r) => (r.id === targetRow.id ? { ...r, columns: [...r.columns, mkColumn({ shelves: recommendedShelves(r.h, settings) })] } : r)),
+      rows: c.rows.map((r) => (r.id === targetRow.id ? { ...r, columns: [...r.columns, mkColumn({ shelves: recommendedShelves(r.h, cabS) })] } : r)),
     }));
   };
 
@@ -479,7 +481,7 @@ export const CabinetFaceSchematic = memo(function CabinetFaceSchematic({
                 const isSelected = row.id === selectedRowId && (!selectedColId || col.id === selectedColId);
                 const isDirectTarget = row.id === targetRow?.id && col.id === targetCol?.id;
 
-                const shelfYs = shelfYsForCol(col, row.h, settings);
+                const shelfYs = shelfYsForCol(col, row.h, cabS);
                 const hasDrawers = col.drawers.length > 0;
                 const bank = hasDrawers ? drawerBank(col, row.h, settings) : null;
 
