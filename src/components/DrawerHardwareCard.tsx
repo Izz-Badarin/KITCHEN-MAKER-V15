@@ -1,10 +1,10 @@
 import { useState } from "react";
 import { AlertTriangle, BadgeCheck, Copy, Download, Plus, Trash2, Upload, Wrench } from "lucide-react";
 import type { DrawerLengthParameters, DrawerSlideProfile, Settings } from "../types";
-import { AVAILABLE_DRAWER_DEPTHS, DOMICILE_PROFILE_ID, migrateDrawerProfile, normalizeDrawerProfiles, uid, updateSlideHolePattern, validateDrawerProfile } from "../lib/defaults";
+import { AVAILABLE_DRAWER_DEPTHS, DOMICILE_PROFILE_ID, UNIVERSAL_PROFILE_ID, migrateDrawerProfile, normalizeDrawerProfiles, uid, updateSlideHolePattern, validateDrawerProfile } from "../lib/defaults";
 import { Btn, Chip, Field, Num } from "./ui";
 
-/** every profile in the library, DOMICILE guaranteed present */
+/** every profile in the library, Universal, Blum & DOMICILE guaranteed present */
 const listOf = (S: Settings) => normalizeDrawerProfiles(S.drawerProfiles);
 const LENGTH_PARAMETER_FIELDS: { key: Exclude<keyof DrawerLengthParameters, "holePatternX" | "drawerBoxBackDeduct" | "drawerBoxDepthFix">; label: string }[] = [
   { key: "drawerThk", label: "Box side thickness" },
@@ -68,7 +68,7 @@ export function DrawerHardwareCard({
   setSettings: (s: Settings) => void;
 }) {
   const list = listOf(settings);
-  const [openId, setOpenId] = useState<string>(settings.defaultDrawerProfileId ?? DOMICILE_PROFILE_ID);
+  const [openId, setOpenId] = useState<string>(settings.defaultDrawerProfileId ?? UNIVERSAL_PROFILE_ID);
   const [peek, setPeek] = useState("");
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [armedDeleteId, setArmedDeleteId] = useState<string | null>(null);
@@ -109,7 +109,7 @@ export function DrawerHardwareCard({
   /** per-length pattern editing: "39, 71, 263, 341" ↔ number[] */
   const setLengthPattern = (profile: DrawerSlideProfile, lenCm: number, raw: string) => {
     const vals = raw.split(/[,\s]+/).map((s) => parseFloat(s)).filter((v) => Number.isFinite(v) && v > 0);
-    if (profile.id === DOMICILE_PROFILE_ID) {
+    if (profile.id === UNIVERSAL_PROFILE_ID || profile.id === DOMICILE_PROFILE_ID) {
       setSettings(updateSlideHolePattern(settings, String(lenCm), vals));
       return;
     }
@@ -225,9 +225,9 @@ export function DrawerHardwareCard({
         </div>
       )}
       <p className="hint">
-        One entry per slide <b>brand + model</b>. Each profile carries its own hole pattern for every slide length, so different
-        hardware drills differently at the same depth. Assign a profile in <b>Edit Cabinet</b>; edits here update assigned drawers
-        immediately. Drawers without a profile use the per-length Settings drilling table. <b>DOMICILE</b> is an unverified local baseline.
+        One entry per slide <b>brand + model</b>. <b>Universal</b> stays first across all methods alongside <b>Blum</b>, <b>DOMICILE</b>,
+        and any custom/by-hand profile you add or tune. Assign a profile in <b>Edit Cabinet</b> or set a method default in <b>Methods</b>;
+        drawers with manual hole/Y overrides always keep their by-hand values.
       </p>
 
       <div className="mt-4">

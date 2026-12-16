@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { createUser, getActiveUserId, listUsers, setActiveUserId, userStorageKey } from "../src/lib/users";
+import { createUser, ensureActiveUser, getActiveUserId, IZZAT_USER_NAME, listUsers, QARNAWI_USER_NAME, setActiveUserId, userStorageKey } from "../src/lib/users";
+import { IZZAT_METHOD_ID, QARNAWI_METHOD_ID } from "../src/lib/polyboard";
 import { listBackups, rotateBackups } from "../src/lib/storage";
 
 const values = new Map<string, string>();
@@ -32,4 +33,12 @@ assert.equal(listBackups(version, first.id).length, 1, "first user lists only it
 assert.equal(listBackups(version, second.id).length, 1, "second user lists only its own backup");
 assert.match(storage.getItem(listBackups(version, first.id)[0].key) ?? "", /first-user-backup/);
 assert.match(storage.getItem(listBackups(version, second.id)[0].key) ?? "", /second-user-backup/);
-console.log("PASS users: creation ordering, isolated storage keys, and per-user backup scopes");
+
+// Fresh launch seeds the two linked workshop users bound to their relative methods
+const ensured = ensureActiveUser(100, false);
+const izzat = ensured.users.find((u) => u.name === IZZAT_USER_NAME);
+const qarnawi = ensured.users.find((u) => u.name === QARNAWI_USER_NAME);
+assert.ok(izzat && qarnawi, "linked users عزات ابو رياش and محمد القرناوي are seeded");
+assert.equal(izzat.defaultMethodId, IZZAT_METHOD_ID, "عزات ابو رياش user is bound to عزات ابو رياش method");
+assert.equal(qarnawi.defaultMethodId, QARNAWI_METHOD_ID, "محمد القرناوي user is bound to محمد القرناوي method");
+console.log("PASS users: creation ordering, isolated storage keys, per-user backup scopes, and linked workshop users");

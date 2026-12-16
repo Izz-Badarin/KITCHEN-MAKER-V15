@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { DEFAULT_SETTINGS, DEFAULT_SLIDE_HOLE_PATTERNS, DOMICILE_PROFILE_ID, makeCabinet, duplicateCabinet, migrateSettings, profileSignature, slideDepthForCabinet, updateSlideHolePattern, validateSettings, validateDrawerProfile } from "../src/lib/defaults";
+import { BLUM_PROFILE_ID, DEFAULT_SETTINGS, DEFAULT_SLIDE_HOLE_PATTERNS, DOMICILE_PROFILE_ID, UNIVERSAL_PROFILE_ID, makeCabinet, duplicateCabinet, migrateSettings, profileSignature, selectableDrawerProfiles, slideDepthForCabinet, updateSlideHolePattern, validateSettings, validateDrawerProfile } from "../src/lib/defaults";
 import { assignDrawerProfile } from "../src/lib/drawerHardware";
 import { carcassDepth, drawerBoxDims, drawerSettingsFor, effectiveDrawerHoleY, generateCabinetParts, drillOps, resolveSlidePatternX } from "../src/lib/model";
+import { QARNAWI_METHOD_ID } from "../src/lib/polyboard";
 import type { DrawerSpec, Settings } from "../src/types";
 
 const settings: Settings = JSON.parse(JSON.stringify(DEFAULT_SETTINGS));
@@ -286,4 +287,31 @@ const legacySlideYs = drillOps([legacyCab], settings).filter((op) => op.type ===
 assert.ok([70, 140, 210].every((position) => legacySlideYs.includes(position)), "Settings table positions reach generated drilling for unassigned drawers");
 assert.equal(drawerBoxDims(600, legacy, settings).boxD, 330, "default profile depth offset applies when the drawer is unassigned");
 assert.deepEqual(resolveSlidePatternX({ ...drawer, holePatternX: [50, 150] }, false, settings), [50, 150], "manual override wins");
+
+// Universal is first across methods, with Blum, DOMICILE, and hand-made profiles selectable
+const orderedOpts = selectableDrawerProfiles(DEFAULT_SETTINGS.drawerProfiles);
+assert.equal(orderedOpts[0]?.id, UNIVERSAL_PROFILE_ID, "Universal profile is always ordered first");
+assert.ok(orderedOpts.some((p) => p.id === BLUM_PROFILE_ID), "Blum profile is included");
+assert.ok(orderedOpts.some((p) => p.id === DOMICILE_PROFILE_ID), "DOMICILE profile is included");
+
+// Method-level default slide brand applies to unassigned drawers while manual holePatternX still wins
+const blumMethodSettings = migrateSettings({
+  ...DEFAULT_SETTINGS,
+  manufacturingMethods: DEFAULT_SETTINGS.manufacturingMethods.map((m) =>
+    m.id === QARNAWI_METHOD_ID ? { ...m, defaultDrawerProfileId: BLUM_PROFILE_ID } : m,
+  ),
+  activeMethodId: QARNAWI_METHOD_ID,
+});
+const qCab = makeCabinet("base", 600, 720, 560, "Method Slide Test", blumMethodSettings);
+const unassigned45 = { id: "d-method", frontHeight: 160, hidden: false, slideDepthCm: 45 };
+assert.deepEqual(
+  resolveSlidePatternX(unassigned45, false, blumMethodSettings, qCab),
+  blumMethodSettings.drawerProfiles.find((p) => p.id === BLUM_PROFILE_ID)!.holePatterns["45"],
+  "method defaultDrawerProfileId applies to unassigned drawers",
+);
+assert.deepEqual(
+  resolveSlidePatternX({ ...unassigned45, holePatternX: [37, 165, 293] }, false, blumMethodSettings, qCab),
+  [37, 165, 293],
+  "by-hand manual holePatternX overrides method default slide brand",
+);
 console.log("PASS hardware: live profile-to-drilling connection, per-length patterns, overrides, and save/reload");

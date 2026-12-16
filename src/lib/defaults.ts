@@ -19,9 +19,13 @@ export const DEFAULT_PLY_ID = "ply-default";
 export const DEFAULT_PLY_COLOR = "#b78a58";
 
 /* ---- drawer slide hardware library ids (declared early: DEFAULT_SETTINGS uses them) ---- */
+/** id of the built-in Universal profile (always first, tracks Settings / by-hand rules) */
+export const UNIVERSAL_PROFILE_ID = "universal-standard";
+/** id of the built-in Blum concealed slide profile */
+export const BLUM_PROFILE_ID = "blum-tandem";
 /** id of the built-in local-brand profile */
 export const DOMICILE_PROFILE_ID = "domicile-standard";
-export const DEFAULT_DRAWER_PROFILE_ID = DOMICILE_PROFILE_ID;
+export const DEFAULT_DRAWER_PROFILE_ID = UNIVERSAL_PROFILE_ID;
 export const DEFAULT_MACHINE_PROFILE_ID = "generic-router-estimate";
 export function defaultMachineTools(toolDiameter = 4, maxStepDown = 3, feedRate = 2400, plungeRate = 600): MachineToolSlot[] {
   return Array.from({ length: 12 }, (_, index) => {
@@ -410,45 +414,50 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
       base.slideHolePatterns[key] = [...DEFAULT_SLIDE_HOLE_PATTERNS[key]];
     }
   }
-  // drawer slide hardware library — always present, ids unique, DOMICILE guaranteed
-  // Preserve the shop's actual saved table when introducing its local profile.
-  base.drawerProfiles = normalizeDrawerProfiles(raw?.drawerProfiles ?? [{
-    ...domicileProfile(),
-    holePatterns: Object.fromEntries(AVAILABLE_DRAWER_DEPTHS.map((cm) => [String(cm), [...base.slideHolePatterns[String(cm)]]])),
-  }]);
+  // drawer slide hardware library — always present, Universal first, Blum & DOMICILE included
+  // Preserve the shop's actual saved table when introducing baseline profiles.
+  base.drawerProfiles = normalizeDrawerProfiles(raw?.drawerProfiles ?? [
+    {
+      ...universalProfile(),
+      holePatterns: Object.fromEntries(AVAILABLE_DRAWER_DEPTHS.map((cm) => [String(cm), [...base.slideHolePatterns[String(cm)]]])),
+    },
+    blumProfile(),
+    {
+      ...domicileProfile(),
+      holePatterns: Object.fromEntries(AVAILABLE_DRAWER_DEPTHS.map((cm) => [String(cm), [...base.slideHolePatterns[String(cm)]]])),
+    },
+  ]);
   if (!base.drawerProfiles.some((p) => p.id === base.defaultDrawerProfileId && !p.archived)) {
-    base.defaultDrawerProfileId = DOMICILE_PROFILE_ID;
+    base.defaultDrawerProfileId = DEFAULT_DRAWER_PROFILE_ID;
   }
-  const domicile = base.drawerProfiles.find((profile) => profile.id === DOMICILE_PROFILE_ID);
-  if (domicile) {
+  const syncBaselineIds = new Set([UNIVERSAL_PROFILE_ID, DOMICILE_PROFILE_ID]);
+  base.drawerProfiles = base.drawerProfiles.map((profile) => {
+    if (!syncBaselineIds.has(profile.id)) return profile;
     const profilePatternsAreSame = lengthKeys.every((key) => {
-      const current = domicile.parametersByLength?.[key]?.holePatternX ?? domicile.holePatterns[key];
-      const first = domicile.parametersByLength?.[lengthKeys[0]]?.holePatternX ?? domicile.holePatterns[lengthKeys[0]];
+      const current = profile.parametersByLength?.[key]?.holePatternX ?? profile.holePatterns[key];
+      const first = profile.parametersByLength?.[lengthKeys[0]]?.holePatternX ?? profile.holePatterns[lengthKeys[0]];
       return JSON.stringify(current) === JSON.stringify(first);
     });
-    base.drawerProfiles = base.drawerProfiles.map((profile) => {
-      if (profile.id !== DOMICILE_PROFILE_ID) return profile;
-      let holePatterns = profile.holePatterns;
-      let parametersByLength = profile.parametersByLength ?? {};
-      let changed = false;
-      for (const cm of AVAILABLE_DRAWER_DEPTHS) {
-        const key = String(cm);
-        const current = profile.parametersByLength?.[key]?.holePatternX ?? profile.holePatterns[key];
-        const untouchedDefault = JSON.stringify(current) === JSON.stringify(DEFAULT_SLIDE_HOLE_PATTERNS[key]) ||
-          JSON.stringify(current) === JSON.stringify(PREVIOUS_DEFAULT_SLIDE_HOLE_PATTERNS[key]);
-        const duplicateLegacyPattern = profilePatternsAreSame &&
-          JSON.stringify(base.slideHolePatterns[key]) !== JSON.stringify(current);
-        if ((untouchedDefault && JSON.stringify(current) !== JSON.stringify(base.slideHolePatterns[key])) || duplicateLegacyPattern) {
-          if (!changed) holePatterns = { ...profile.holePatterns };
-          if (!changed) parametersByLength = { ...parametersByLength };
-          holePatterns[key] = [...base.slideHolePatterns[key]];
-          parametersByLength[key] = { ...(parametersByLength[key] ?? {}), holePatternX: [...base.slideHolePatterns[key]] };
-          changed = true;
-        }
+    let holePatterns = profile.holePatterns;
+    let parametersByLength = profile.parametersByLength ?? {};
+    let changed = false;
+    for (const cm of AVAILABLE_DRAWER_DEPTHS) {
+      const key = String(cm);
+      const current = profile.parametersByLength?.[key]?.holePatternX ?? profile.holePatterns[key];
+      const untouchedDefault = JSON.stringify(current) === JSON.stringify(DEFAULT_SLIDE_HOLE_PATTERNS[key]) ||
+        JSON.stringify(current) === JSON.stringify(PREVIOUS_DEFAULT_SLIDE_HOLE_PATTERNS[key]);
+      const duplicateLegacyPattern = profilePatternsAreSame &&
+        JSON.stringify(base.slideHolePatterns[key]) !== JSON.stringify(current);
+      if ((untouchedDefault && JSON.stringify(current) !== JSON.stringify(base.slideHolePatterns[key])) || duplicateLegacyPattern) {
+        if (!changed) holePatterns = { ...profile.holePatterns };
+        if (!changed) parametersByLength = { ...parametersByLength };
+        holePatterns[key] = [...base.slideHolePatterns[key]];
+        parametersByLength[key] = { ...(parametersByLength[key] ?? {}), holePatternX: [...base.slideHolePatterns[key]] };
+        changed = true;
       }
-      return changed ? { ...profile, holePatterns, parametersByLength } : profile;
-    });
-  }
+    }
+    return changed ? { ...profile, holePatterns, parametersByLength } : profile;
+  });
   // sheet size baseline remains 2440×1220; per-material sheet sizes live in materialSheets
   base.sheetW = 2440;
   base.sheetH = 1220;
@@ -771,6 +780,40 @@ export const KITCHEN_LAST_DRAWER_OFFSET = 55;
  * them. Measure your slide, correct the numbers, then tick "Verified" and record
  * the source — only then does it stop being flagged as unverified.
  */
+export function universalProfile(): DrawerSlideProfile {
+  return {
+    id: UNIVERSAL_PROFILE_ID,
+    brand: "Universal",
+    model: "Universal Standard (By-Hand / Settings)",
+    lengthsCm: [...AVAILABLE_DRAWER_DEPTHS],
+    holePatterns: Object.fromEntries(
+      AVAILABLE_DRAWER_DEPTHS.map((d) => [String(d), [...(DEFAULT_SLIDE_HOLE_PATTERNS[String(d)] ?? getDrawerHolePattern(d))]]),
+    ),
+    verified: false,
+    notes: "Universal default baseline — tracks your active Settings → Drilling & Drawer construction rules and preserves manual per-drawer overrides.",
+  };
+}
+
+export function blumProfile(): DrawerSlideProfile {
+  const blumPatterns: Record<string, number[]> = {
+    "25": [37, 69, 165, 229],
+    "30": [37, 69, 165, 229],
+    "35": [37, 69, 165, 261],
+    "40": [37, 69, 165, 293],
+    "45": [37, 69, 261, 357],
+    "50": [37, 69, 261, 389],
+  };
+  return {
+    id: BLUM_PROFILE_ID,
+    brand: "Blum",
+    model: "TANDEM / MOVENTO Concealed Slide",
+    lengthsCm: [...AVAILABLE_DRAWER_DEPTHS],
+    holePatterns: blumPatterns,
+    verified: false,
+    notes: "Blum concealed runner starting pattern (37mm System-32 front setback). Verify hole positions and box deductions against your specific Blum series before CNC production.",
+  };
+}
+
 export function domicileProfile(): DrawerSlideProfile {
   return {
     id: DOMICILE_PROFILE_ID,
@@ -786,7 +829,7 @@ export function domicileProfile(): DrawerSlideProfile {
 }
 
 export function defaultDrawerProfiles(): DrawerSlideProfile[] {
-  return [domicileProfile()];
+  return [universalProfile(), blumProfile(), domicileProfile()];
 }
 
 /** positive-integer mm/cm value or 0 when not usable */
@@ -901,7 +944,7 @@ export function validateDrawerProfile(profile: DrawerSlideProfile): DrawerProfil
   return issues;
 }
 
-/** always returns a usable profile list — DOMICILE is never missing, ids unique */
+/** always returns a usable profile list — Universal first, Blum & DOMICILE guaranteed, ids unique */
 export function normalizeDrawerProfiles(list?: (Partial<DrawerSlideProfile> | null | undefined)[] | null): DrawerSlideProfile[] {
   const seen = new Set<string>();
   const out: DrawerSlideProfile[] = [];
@@ -911,16 +954,27 @@ export function normalizeDrawerProfiles(list?: (Partial<DrawerSlideProfile> | nu
     seen.add(p.id);
     out.push(p);
   }
-  if (!out.some((p) => p.id === DOMICILE_PROFILE_ID)) out.unshift(domicileProfile());
+  const univIdx = out.findIndex((p) => p.id === UNIVERSAL_PROFILE_ID);
+  if (univIdx < 0) out.unshift(universalProfile());
+  else if (univIdx > 0) {
+    const [univ] = out.splice(univIdx, 1);
+    out.unshift(univ);
+  }
+  if (!out.some((p) => p.id === BLUM_PROFILE_ID)) out.splice(1, 0, blumProfile());
+  if (!out.some((p) => p.id === DOMICILE_PROFILE_ID)) {
+    const blumIdx = out.findIndex((p) => p.id === BLUM_PROFILE_ID);
+    out.splice(blumIdx >= 0 ? blumIdx + 1 : 1, 0, domicileProfile());
+  }
   return out;
 }
 
-/** Update the settings drilling table and keep the built-in local profile on that same baseline. */
+/** Update the settings drilling table and keep the built-in Universal & DOMICILE baselines synchronized. */
 export function updateSlideHolePattern(settings: Settings, key: string, positions: number[]): Settings {
   const slideHolePatterns = normalizeSlidePatterns({ ...settings.slideHolePatterns, [key]: positions });
   if (key === "kitchen") return { ...settings, slideHolePatterns };
+  const syncIds = new Set([UNIVERSAL_PROFILE_ID, DOMICILE_PROFILE_ID]);
   const drawerProfiles = normalizeDrawerProfiles(settings.drawerProfiles).map((profile) =>
-    profile.id === DOMICILE_PROFILE_ID
+    syncIds.has(profile.id)
       ? {
           ...profile,
           holePatterns: { ...profile.holePatterns, [key]: [...slideHolePatterns[key]] },
@@ -936,7 +990,7 @@ export function updateSlideHolePattern(settings: Settings, key: string, position
 
 /**
  * The profile a drawer drills with: explicit drawer id → project default →
- * first entry. Never returns undefined (DOMICILE is always present).
+ * Universal → DOMICILE → first entry. Never returns undefined.
  */
 export function resolveDrawerProfile(
   id: string | undefined | null,
@@ -946,6 +1000,7 @@ export function resolveDrawerProfile(
   return (
     list.find((p) => p.id === id) ??
     list.find((p) => p.id === S?.defaultDrawerProfileId) ??
+    list.find((p) => p.id === UNIVERSAL_PROFILE_ID) ??
     list.find((p) => p.id === DOMICILE_PROFILE_ID) ??
     list[0]
   );

@@ -28036,6 +28036,11 @@ function createSyntecAtcProfile(id) {
     workAreaZ: 160,
     maxSpindleRpm: 24e3,
     toolChangerSlots: 12,
+    homeX: 0,
+    homeY: 3e3,
+    parkZ: 100,
+    defaultSafeZ: 50,
+    defaultWorkOffset: "G54",
     postDialectId: "syntec-e60-atc",
     controller: "syntec-atc",
     toolLibraryId: ATC_TDB_TOOL_LIBRARY_ID,
@@ -32257,7 +32262,7 @@ react/cjs/react-jsx-runtime.development.js:
 
 lucide-react/dist/esm/Icon.mjs:
   (**
-   * @license lucide-react v1.90.0 - ISC
+   * @license lucide-react v1.93.0 - ISC
    *
    * This source code is licensed under the ISC license.
    * See the LICENSE file in the root directory of this source tree.

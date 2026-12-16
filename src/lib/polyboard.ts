@@ -22,6 +22,9 @@ import type {
 
 export const DEFAULT_METHOD_ID = "method-standard-flush";
 export const WORKSHOP_METHOD_ID = "method-workshop-white";
+export const IZZAT_METHOD_ID = "method-izzat-abu-rayash";
+export const QARNAWI_METHOD_ID = "method-mohammad-qarnawi";
+const UNIVERSAL_DRAWER_PROFILE_ID = "universal-standard";
 
 const NO_FITTING: FittingLinkRule = { type: "none", edgeInsetMm: 37, countRule: "auto" };
 
@@ -57,6 +60,7 @@ export function defaultManufacturingMethods(): ManufacturingMethod[] {
         topPriority: "underpass",
         bottomPriority: "underpass",
         backMode: "applied",
+        carcassDepthMode: "deduct-front-and-back",
         backGrooveDepthMm: 8,
         backRearClearanceMm: 12,
         plinthMode: "separate-box",
@@ -66,6 +70,7 @@ export function defaultManufacturingMethods(): ManufacturingMethod[] {
       },
       edgeRules: "carcassFrontOnly",
       edgeThicknessMm: 1,
+      defaultDrawerProfileId: UNIVERSAL_DRAWER_PROFILE_ID,
       fittings: {
         topSide: { ...NO_FITTING },
         bottomSide: { ...NO_FITTING },
@@ -84,6 +89,7 @@ export function defaultManufacturingMethods(): ManufacturingMethod[] {
         topPriority: "underpass",
         bottomPriority: "underpass",
         backMode: "applied",
+        carcassDepthMode: "deduct-front-and-back",
         backGrooveDepthMm: 8,
         backRearClearanceMm: 12,
         plinthMode: "separate-box",
@@ -93,6 +99,67 @@ export function defaultManufacturingMethods(): ManufacturingMethod[] {
       },
       edgeRules: "carcassFrontOnly",
       edgeThicknessMm: 1,
+      defaultDrawerProfileId: UNIVERSAL_DRAWER_PROFILE_ID,
+      fittings: {
+        topSide: { ...NO_FITTING },
+        bottomSide: { ...NO_FITTING },
+        divisionJoin: { ...NO_FITTING },
+        fixedShelfJoin: { ...NO_FITTING },
+        backJoin: { ...NO_FITTING },
+      },
+      workshopSettings: { ...WORKSHOP_165_SNAPSHOT },
+    },
+    {
+      id: IZZAT_METHOD_ID,
+      name: "عزات ابو رياش",
+      description:
+        "Sides full height (H), top & bottom inside sides (W - 33), 16.5mm carcass, Universal slides first.",
+      builtin: false,
+      structure: {
+        topPriority: "underpass",
+        bottomPriority: "underpass",
+        backMode: "applied",
+        carcassDepthMode: "deduct-front-and-back",
+        backGrooveDepthMm: 8,
+        backRearClearanceMm: 12,
+        plinthMode: "separate-box",
+        dividerOppositeSideL: true,
+        dividerCenterY: true,
+        shortDividerThresholdMm: 330,
+      },
+      edgeRules: "carcassFrontOnly",
+      edgeThicknessMm: 1,
+      defaultDrawerProfileId: UNIVERSAL_DRAWER_PROFILE_ID,
+      fittings: {
+        topSide: { ...NO_FITTING },
+        bottomSide: { ...NO_FITTING },
+        divisionJoin: { ...NO_FITTING },
+        fixedShelfJoin: { ...NO_FITTING },
+        backJoin: { ...NO_FITTING },
+      },
+      workshopSettings: { ...WORKSHOP_165_SNAPSHOT },
+    },
+    {
+      id: QARNAWI_METHOD_ID,
+      name: "محمد القرناوي",
+      description:
+        "Top & bottom full width overpass (W × D-5), sides inside (H-33 × D-5), 5mm back-only depth deduction, Universal slides first.",
+      builtin: false,
+      structure: {
+        topPriority: "overpass",
+        bottomPriority: "overpass",
+        backMode: "applied",
+        carcassDepthMode: "deduct-back-only",
+        backGrooveDepthMm: 8,
+        backRearClearanceMm: 12,
+        plinthMode: "separate-box",
+        dividerOppositeSideL: true,
+        dividerCenterY: true,
+        shortDividerThresholdMm: 330,
+      },
+      edgeRules: "carcassFrontOnly",
+      edgeThicknessMm: 1,
+      defaultDrawerProfileId: UNIVERSAL_DRAWER_PROFILE_ID,
       fittings: {
         topSide: { ...NO_FITTING },
         bottomSide: { ...NO_FITTING },
@@ -111,12 +178,14 @@ export function defaultManufacturingMethods(): ManufacturingMethod[] {
         topPriority: "underpass",
         bottomPriority: "underpass",
         backMode: "grooved",
+        carcassDepthMode: "deduct-front-and-back",
         backGrooveDepthMm: 8,
         backRearClearanceMm: 12,
         plinthMode: "legs",
       },
       edgeRules: "visibleSidesAndFront",
       edgeThicknessMm: 1,
+      defaultDrawerProfileId: UNIVERSAL_DRAWER_PROFILE_ID,
       fittings: {
         topSide: { type: "minifix", edgeInsetMm: 37, countRule: "auto" },
         bottomSide: { type: "minifix", edgeInsetMm: 37, countRule: "auto" },
@@ -134,12 +203,14 @@ export function defaultManufacturingMethods(): ManufacturingMethod[] {
         topPriority: "overpass",
         bottomPriority: "overpass",
         backMode: "grooved",
+        carcassDepthMode: "deduct-front-and-back",
         backGrooveDepthMm: 9,
         backRearClearanceMm: 14,
         plinthMode: "separate-box",
       },
       edgeRules: "allSides",
       edgeThicknessMm: 2,
+      defaultDrawerProfileId: UNIVERSAL_DRAWER_PROFILE_ID,
       fittings: {
         topSide: { type: "confirmat", edgeInsetMm: 37, countRule: "auto" },
         bottomSide: { type: "confirmat", edgeInsetMm: 37, countRule: "auto" },
@@ -157,12 +228,14 @@ export function defaultManufacturingMethods(): ManufacturingMethod[] {
         topPriority: "overpass",
         bottomPriority: "underpass",
         backMode: "applied",
+        carcassDepthMode: "deduct-front-and-back",
         backGrooveDepthMm: 8,
         backRearClearanceMm: 10,
         plinthMode: "integrated-sides",
       },
       edgeRules: "carcassFrontOnly",
       edgeThicknessMm: 0.4,
+      defaultDrawerProfileId: UNIVERSAL_DRAWER_PROFILE_ID,
       fittings: {
         topSide: { type: "confirmat", edgeInsetMm: 37, countRule: "auto" },
         bottomSide: { type: "confirmat", edgeInsetMm: 37, countRule: "auto" },
@@ -214,6 +287,12 @@ export function migrateManufacturingMethods(raw?: Partial<ManufacturingMethod>[]
           item.structure?.backMode === "inset"
             ? item.structure.backMode
             : "applied",
+        carcassDepthMode:
+          item.structure?.carcassDepthMode === "deduct-back-only"
+            ? "deduct-back-only"
+            : item.structure?.carcassDepthMode === "deduct-front-and-back"
+              ? "deduct-front-and-back"
+              : matchingBuiltin.structure.carcassDepthMode ?? "deduct-front-and-back",
         backGrooveDepthMm: Number.isFinite(item.structure?.backGrooveDepthMm)
           ? Math.max(4, Math.min(14, Number(item.structure!.backGrooveDepthMm)))
           : matchingBuiltin.structure.backGrooveDepthMm,
@@ -235,6 +314,10 @@ export function migrateManufacturingMethods(raw?: Partial<ManufacturingMethod>[]
           ? item.edgeRules
           : "carcassFrontOnly",
       edgeThicknessMm: thk,
+      defaultDrawerProfileId:
+        typeof item.defaultDrawerProfileId === "string" && item.defaultDrawerProfileId.trim()
+          ? item.defaultDrawerProfileId.trim()
+          : matchingBuiltin.defaultDrawerProfileId ?? UNIVERSAL_DRAWER_PROFILE_ID,
       fittings: {
         topSide: cleanRule(item.fittings?.topSide, matchingBuiltin.fittings.topSide),
         bottomSide: cleanRule(item.fittings?.bottomSide, matchingBuiltin.fittings.bottomSide),
@@ -252,6 +335,10 @@ export function migrateManufacturingMethods(raw?: Partial<ManufacturingMethod>[]
   if (!out.some((m) => m.id === DEFAULT_METHOD_ID)) out.unshift(std);
   const wsPreset = builtins.find((b) => b.id === WORKSHOP_METHOD_ID);
   if (wsPreset && !out.some((m) => m.id === WORKSHOP_METHOD_ID)) out.splice(1, 0, wsPreset);
+  const izzatPreset = builtins.find((b) => b.id === IZZAT_METHOD_ID);
+  if (izzatPreset && !out.some((m) => m.id === IZZAT_METHOD_ID)) out.splice(Math.min(2, out.length), 0, izzatPreset);
+  const qarnawiPreset = builtins.find((b) => b.id === QARNAWI_METHOD_ID);
+  if (qarnawiPreset && !out.some((m) => m.id === QARNAWI_METHOD_ID)) out.splice(Math.min(3, out.length), 0, qarnawiPreset);
   return out;
 }
 
@@ -276,6 +363,7 @@ export function extractMethodFromCabinet(
       topPriority: base.structure.topPriority,
       bottomPriority: base.structure.bottomPriority,
       backMode: base.structure.backMode,
+      carcassDepthMode: base.structure.carcassDepthMode ?? "deduct-front-and-back",
       backGrooveDepthMm: base.structure.backGrooveDepthMm,
       backRearClearanceMm: base.structure.backRearClearanceMm,
       plinthMode: base.structure.plinthMode,
@@ -285,6 +373,7 @@ export function extractMethodFromCabinet(
     },
     edgeRules: base.edgeRules,
     edgeThicknessMm: base.edgeThicknessMm,
+    defaultDrawerProfileId: base.defaultDrawerProfileId ?? S.defaultDrawerProfileId ?? UNIVERSAL_DRAWER_PROFILE_ID,
     fittings: JSON.parse(JSON.stringify(base.fittings)),
     workshopSettings: {
       bodyThk: S.bodyThk,
@@ -411,8 +500,17 @@ export function extractMethodFromProjectJson(
 
 /** Apply a Method's workshopSettings snapshot onto active project Settings (optionally when switching into Workshop mode). */
 export function applyMethodWorkshopSettings(S: Settings, method: ManufacturingMethod): Settings {
+  const nextDefaultDrawerProfileId =
+    method.defaultDrawerProfileId &&
+    (!S.drawerProfiles?.length || S.drawerProfiles.some((p) => p.id === method.defaultDrawerProfileId))
+      ? method.defaultDrawerProfileId
+      : S.defaultDrawerProfileId;
   const ws = method.workshopSettings;
-  if (!ws) return S;
+  if (!ws) {
+    return nextDefaultDrawerProfileId !== S.defaultDrawerProfileId
+      ? { ...S, defaultDrawerProfileId: nextDefaultDrawerProfileId }
+      : S;
+  }
   let nextPlyMaterials = [...(S.plyMaterials ?? [])];
   let nextDefaultPlyId = S.defaultPlyId;
   if (ws.plyName) {
@@ -451,6 +549,7 @@ export function applyMethodWorkshopSettings(S: Settings, method: ManufacturingMe
     mdfSheet: (ws.mdfSheet as Settings["mdfSheet"]) ?? S.mdfSheet,
     plyMaterials: nextPlyMaterials,
     defaultPlyId: nextDefaultPlyId,
+    defaultDrawerProfileId: nextDefaultDrawerProfileId,
   };
 }
 
@@ -480,6 +579,7 @@ export function methodUsesCustomGeometry(method: ManufacturingMethod): boolean {
     s.topPriority !== "underpass" ||
     s.bottomPriority !== "underpass" ||
     s.backMode !== "applied" ||
+    s.carcassDepthMode === "deduct-back-only" ||
     s.plinthMode !== "separate-box"
   );
 }
@@ -518,7 +618,8 @@ export function solveCarcassJoints(
   const backMode = method.structure.backMode;
   const plinthMode = method.structure.plinthMode;
 
-  const frontDeduction = cab.hasFronts !== false ? frontThkVal : 0;
+  const deductFront = method.structure.carcassDepthMode !== "deduct-back-only";
+  const frontDeduction = deductFront && cab.hasFronts !== false ? frontThkVal : 0;
   const appliedBackDeduction = backMode === "applied" && cab.hasBack !== false ? backThkVal : 0;
   const depthMm = Math.max(40, cab.depth - frontDeduction - appliedBackDeduction);
 
@@ -731,7 +832,8 @@ export function fittingHardwareBom(cabs: Cabinet[], S: Settings): FittingHardwar
   for (const cab of cabs) {
     const qty = Math.max(1, cab.qty || 1);
     const method = resolveCabinetMethod(cab, S);
-    const D = Math.max(100, cab.depth - (cab.hasFronts !== false ? S.mdfThk : 0));
+    const deductFront = method.structure.carcassDepthMode !== "deduct-back-only";
+    const D = Math.max(100, cab.depth - (deductFront && cab.hasFronts !== false ? S.mdfThk : 0));
 
     const addRule = (rule: FittingLinkRule, joints: number) => {
       if (rule.type === "none" || joints <= 0) return;

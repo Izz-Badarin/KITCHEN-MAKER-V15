@@ -370,7 +370,8 @@ export function buildCabinetGroup(cab: Cabinet, S: Settings): BuiltCabinet {
     const D = effectiveCarcassDepth(cab, S);
     const heights = stackedHeights(cab);
     const fullH = heights.reduce((a, h) => a + h, 0) - kick;
-    const z0 = -cab.depth + (cab.hasFronts !== false ? frontThk(cab, S) : 0);
+    const deductFront = resolveCabinetMethod(cab, S).structure.carcassDepthMode !== "deduct-back-only";
+    const z0 = -cab.depth + (deductFront && cab.hasFronts !== false ? frontThk(cab, S) : 0);
     let yBase = kick;
     heights.forEach((bh, bi) => {
       const bKick = bi === 0 ? kick : 0;
@@ -394,8 +395,9 @@ export function buildCabinetGroup(cab: Cabinet, S: Settings): BuiltCabinet {
   } else {
     const D = effectiveCarcassDepth(cab, S);
     const wg = new THREE.Group();
-    // overall depth = back panel + carcass + front, so the carcass starts after the back (or flush rear when grooved)
-    wg.position.set(0, kick, -cab.depth + (cab.hasFronts !== false ? frontThk(cab, S) : 0));
+    const deductFront = resolveCabinetMethod(cab, S).structure.carcassDepthMode !== "deduct-back-only";
+    // overall depth = back panel + carcass (+ front when deducted inside box depth)
+    wg.position.set(0, kick, -cab.depth + (deductFront && cab.hasFronts !== false ? frontThk(cab, S) : 0));
     grp.add(wg);
     buildWing3D(cab, S, cab.width, D, BH, wg, doors, drawers, T, plyMaterialOf(S, cab), { fullH: BH });
   }

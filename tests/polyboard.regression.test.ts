@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { DEFAULT_SETTINGS, makeCabinet, mkColumn } from "../src/lib/defaults";
-import { allPartsMerged, allProjectPartsMerged, generateCabinetParts } from "../src/lib/model";
+import { allParts, allPartsMerged, allProjectPartsMerged, carcassDepth, generateCabinetParts } from "../src/lib/model";
 import {
   DEFAULT_METHOD_ID,
+  IZZAT_METHOD_ID,
+  QARNAWI_METHOD_ID,
   WORKSHOP_METHOD_ID,
   WORKSHOP_165_SNAPSHOT,
   applyMethodWorkshopSettings,
@@ -337,6 +339,51 @@ console.log("PASS polyboard: methods, overpass/underpass joints, grooved backs, 
   assert.ok(quote.includes("Client Cabinetry Quote"), "clientQuoteHtml emits commercial client proposal");
   assert.ok(quote.includes("Valid for 14 days"), "clientQuoteHtml embeds quote notes");
   assert.ok(quote.includes("Fabrication & Margin (25%)"), "clientQuoteHtml displays configured markup percentage");
+}
+
+// 11. Shop methods: عزات ابو رياش (sides full height) & محمد القرناوي (900×800×575 → Top/Bot 900×570, L/R 767×570)
+{
+  const methods = migrateManufacturingMethods(undefined);
+  const izzatMethod = methods.find((m) => m.id === IZZAT_METHOD_ID)!;
+  const qarnawiMethod = methods.find((m) => m.id === QARNAWI_METHOD_ID)!;
+  assert.ok(izzatMethod && izzatMethod.name === "عزات ابو رياش", "عزات ابو رياش method is seeded");
+  assert.ok(qarnawiMethod && qarnawiMethod.name === "محمد القرناوي", "محمد القرناوي method is seeded");
+  assert.equal(izzatMethod.defaultDrawerProfileId, "universal-standard", "عزات ابو رياش defaults to Universal slide brand");
+  assert.equal(qarnawiMethod.defaultDrawerProfileId, "universal-standard", "محمد القرناوي defaults to Universal slide brand");
+
+  const qarnawiSettings = applyMethodWorkshopSettings({ ...baseSettings, activeMethodId: qarnawiMethod.id }, qarnawiMethod);
+  const qBox = { ...makeCabinet("doorBase", 900, 800, 575, "Qarnawi-900", qarnawiSettings), hasToeKick: false, hasFronts: true, hasBack: true };
+  qBox.rows[0]!.h = 800;
+  assert.equal(carcassDepth(qBox, qarnawiSettings), 570, "محمد القرناوي deducts 5mm back only (575 - 5 = 570)");
+
+  const qRawParts = generateCabinetParts(qBox, qarnawiSettings);
+  const qTop = qRawParts.find((p) => p.panelKey === "top")!;
+  const qBot = qRawParts.find((p) => p.panelKey === "bottom")!;
+  const qSideL = qRawParts.find((p) => p.panelKey === "side-L")!;
+  const qSideR = qRawParts.find((p) => p.panelKey === "side-R")!;
+  assert.equal(qTop.w, 900);
+  assert.equal(qTop.h, 570);
+  assert.equal(qBot.w, 900);
+  assert.equal(qBot.h, 570);
+  assert.equal(qSideL.w, 570);
+  assert.equal(qSideL.h, 767, "Side L height is 800 - 33 = 767");
+  assert.equal(qSideR.w, 570);
+  assert.equal(qSideR.h, 767, "Side R height is 800 - 33 = 767");
+
+  const qCutListParts = allParts([qBox], qarnawiSettings);
+  const cutSideL = qCutListParts.find((p) => p.panelKey === "side-L")!;
+  assert.equal(cutSideL.w, 767);
+  assert.equal(cutSideL.h, 570);
+
+  const izzatSettings = applyMethodWorkshopSettings({ ...baseSettings, activeMethodId: izzatMethod.id }, izzatMethod);
+  const iBox = { ...makeCabinet("doorBase", 900, 800, 575, "Izzat-900", izzatSettings), hasToeKick: false, hasFronts: true, hasBack: true };
+  iBox.rows[0]!.h = 800;
+  const iRawParts = generateCabinetParts(iBox, izzatSettings);
+  const iTop = iRawParts.find((p) => p.panelKey === "top")!;
+  const iSideL = iRawParts.find((p) => p.panelKey === "side-L")!;
+  assert.equal(iSideL.h, 800, "عزات ابو رياش keeps full 800mm side height");
+  assert.equal(iTop.w, 867, "عزات ابو رياش keeps top/bottom inside sides (900 - 33 = 867)");
+  assert.equal(carcassDepth(iBox, izzatSettings), 551, "عزات ابو رياش deducts front + back (575 - 19 - 5 = 551)");
 }
 
 console.log("PASS polyboard: workshop 16.5mm method, cab #9 divider alignment/centering, Khazana presets, shop drawing & client quote");

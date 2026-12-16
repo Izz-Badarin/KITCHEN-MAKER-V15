@@ -43,7 +43,7 @@ export function SettingsTab({
   users?: User[];
   activeUserId?: string;
   onSwitchUser?: (id: string) => boolean | void;
-  onCreateUser?: (name: string) => boolean | void;
+  onCreateUser?: (name: string, defaultMethodId?: string) => boolean | void;
   onRenameUser?: (id: string, name: string) => void;
   onDeleteUser?: (id: string) => void;
 }) {
@@ -1012,7 +1012,7 @@ function UsersCard({
   activeUserId: string;
   settings: Settings;
   onSwitchUser: (id: string) => boolean | void;
-  onCreateUser: (name: string) => boolean | void;
+  onCreateUser: (name: string, defaultMethodId?: string) => boolean | void;
   onRenameUser: (id: string, name: string) => void;
   onDeleteUser: (id: string) => void;
 }) {
@@ -1118,8 +1118,13 @@ function UsersCard({
                   </form>
                 ) : (
                   <>
-                    <div className={`truncate text-[13px] font-semibold ${isActive ? "text-sky-900 dark:text-sky-200" : "text-ink-100"}`}>{u.name}</div>
+                    <div dir="auto" className={`truncate text-[13px] font-semibold ${isActive ? "text-sky-900 dark:text-sky-200" : "text-ink-100"}`}>{u.name}</div>
                     <div className="font-mono text-[10px] tabular-nums text-ink-400">
+                      {u.defaultMethodId && (
+                        <span>
+                          Method: {(settings.manufacturingMethods ?? []).find((m) => m.id === u.defaultMethodId)?.name ?? u.defaultMethodId} ·{" "}
+                        </span>
+                      )}
                       {savedSettings ? `${savedSettings.bodyThk ?? "?"}mm board · ${profileCount} slide profiles · ${lengthCount} lengths` : "No saved setup yet"}
                       {!isActive && ` · last used ${new Date(u.lastActive).toLocaleDateString()}`}
                     </div>
@@ -1163,8 +1168,9 @@ function UsersCard({
         onClose={() => setSwitcherOpen(false)}
         users={users}
         activeUserId={activeUserId}
+        methods={settings.manufacturingMethods}
         onSelect={(id) => onSwitchUser(id)}
-        onCreate={(name) => onCreateUser(name)}
+        onCreate={(name, defaultMethodId) => onCreateUser(name, defaultMethodId)}
       />
       <div className="mt-4 flex gap-2 flex-wrap">
         <Btn size="sm" title="Download this user's raw saved data as .json" onClick={() => {

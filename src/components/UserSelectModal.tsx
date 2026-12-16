@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { Check, Plus, UserRound, X } from "lucide-react";
-import type { User } from "../types";
+import { Check, Layers, Plus, UserRound, X } from "lucide-react";
+import type { ManufacturingMethod, User } from "../types";
 import { cn } from "../utils/cn";
 
 /** localStorage flag: skip the launch user-picker next time */
@@ -25,6 +25,7 @@ export function UserSelectModal({
   onClose,
   users,
   activeUserId,
+  methods = [],
   onSelect,
   onCreate,
   launchMode = false,
@@ -35,8 +36,9 @@ export function UserSelectModal({
   onClose: () => void;
   users: User[];
   activeUserId: string | null;
+  methods?: ManufacturingMethod[];
   onSelect: (id: string) => boolean | void;
-  onCreate: (name: string) => boolean | void;
+  onCreate: (name: string, defaultMethodId?: string) => boolean | void;
   launchMode?: boolean;
   /** show the close (X) even in launch mode — used when opened via Logout / switch from inside the app */
   closable?: boolean;
@@ -46,6 +48,7 @@ export function UserSelectModal({
   const [skipNext, setSkipNext] = useState(false);
   const [createMode, setCreateMode] = useState(false);
   const [newUserName, setNewUserName] = useState("");
+  const [newUserMethodId, setNewUserMethodId] = useState<string>("");
   const [createError, setCreateError] = useState("");
 
   useEffect(() => {
@@ -58,11 +61,13 @@ export function UserSelectModal({
 
   return (
     <div className="fixed inset-0 z-[200] flex items-center justify-center bg-slate-900/75 dark:bg-ink-950/92 p-4">
-      <div className="anim-rise w-full max-w-[440px] rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-ink-900 shadow-2xl dark:shadow-[0_30px_80px_-20px_rgba(0,0,0,0.9)]">
+      <div className="anim-rise w-full max-w-[460px] rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-ink-900 shadow-2xl dark:shadow-[0_30px_80px_-20px_rgba(0,0,0,0.9)]">
         <div className="flex items-center justify-between border-b border-slate-200 dark:border-white/[0.06] px-5 py-4">
           <div>
             <h2 className="font-display text-[16px] font-bold text-ink-100">{title ?? "Choose user"}</h2>
-            <p className="mt-0.5 text-[11px] text-ink-400">No password — each user's settings &amp; projects are saved in this browser.</p>
+            <p className="mt-0.5 text-[11px] text-ink-400">
+              Each user starts with their linked manufacturing method, settings &amp; projects saved locally.
+            </p>
           </div>
           {(closable || !launchMode) && (
             <button className="text-ink-400 hover:text-ink-100" onClick={onClose} title="Close">
@@ -71,9 +76,10 @@ export function UserSelectModal({
           )}
         </div>
 
-        <div className="max-h-[320px] space-y-1.5 overflow-y-auto px-4 py-4">
+        <div className="max-h-[340px] space-y-1.5 overflow-y-auto px-4 py-4">
           {users.map((u) => {
             const active = u.id === pickedId;
+            const linkedMethod = u.defaultMethodId ? methods.find((m) => m.id === u.defaultMethodId) : undefined;
             return (
               <button
                 key={u.id}
@@ -92,8 +98,15 @@ export function UserSelectModal({
                   {initials(u.name)}
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className={cn("block truncate text-[13.5px] font-semibold", active ? "text-amber-900 dark:text-amber-200" : "text-ink-100")}>{u.name}</span>
-                  <span className="block font-mono text-[10px] text-ink-400">
+                  <span dir="auto" className={cn("block truncate text-[13.5px] font-semibold", active ? "text-amber-900 dark:text-amber-200" : "text-ink-100")}>
+                    {u.name}
+                  </span>
+                  {linkedMethod && (
+                    <span dir="auto" className="mt-0.5 inline-flex items-center gap-1 rounded bg-sky-500/12 px-1.5 py-0.5 text-[10px] font-medium text-sky-700 dark:text-sky-300">
+                      <Layers size={10} /> Method: {linkedMethod.name}
+                    </span>
+                  )}
+                  <span className="mt-0.5 block font-mono text-[10px] text-ink-400">
                     {u.id === activeUserId ? "active now" : `last used ${new Date(u.lastActive).toLocaleString()}`}
                   </span>
                 </span>
@@ -103,7 +116,7 @@ export function UserSelectModal({
           })}
           {createMode ? (
             <form
-              className="flex items-center gap-2 rounded-xl border border-amber-400/50 bg-amber-50/70 dark:bg-amber-400/[0.04] p-2"
+              className="space-y-2 rounded-xl border border-amber-400/50 bg-amber-50/70 dark:bg-amber-400/[0.04] p-2.5"
               onSubmit={(e) => {
                 e.preventDefault();
                 const name = newUserName.trim();
@@ -112,41 +125,58 @@ export function UserSelectModal({
                   setCreateError("A user with this name already exists.");
                   return;
                 }
-                if (onCreate(name) !== false) {
+                if (onCreate(name, newUserMethodId || undefined) !== false) {
                   setCreateMode(false);
                   setNewUserName("");
+                  setNewUserMethodId("");
                   setCreateError("");
                   onClose();
                 }
               }}
             >
-              <input
-                autoFocus
-                className="inp min-w-0 flex-1 !py-2 text-[12px]"
-                aria-label="New user name"
-                placeholder="User name"
-                maxLength={48}
-                value={newUserName}
-                onChange={(e) => { setNewUserName(e.target.value); setCreateError(""); }}
-              />
-              <button
-                type="submit"
-                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-amber-glow text-slate-950 transition hover:brightness-105 disabled:pointer-events-none disabled:opacity-40"
-                aria-label="Create user"
-                title="Create user"
-                disabled={!newUserName.trim()}
-              >
-                <Check size={15} />
-              </button>
-              <button
-                type="button"
-                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-ink-400 transition hover:bg-slate-200/70 dark:hover:bg-white/[0.05] hover:text-ink-100"
-                aria-label="Cancel creating user"
-                title="Cancel"
-                onClick={() => { setCreateMode(false); setNewUserName(""); }}
-              >
-                <X size={15} />
-              </button>
+              <div className="flex items-center gap-2">
+                <input
+                  autoFocus
+                  dir="auto"
+                  className="inp min-w-0 flex-1 !py-2 text-[12px]"
+                  aria-label="New user name"
+                  placeholder="User name"
+                  maxLength={48}
+                  value={newUserName}
+                  onChange={(e) => { setNewUserName(e.target.value); setCreateError(""); }}
+                />
+                <button
+                  type="submit"
+                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-amber-glow text-slate-950 transition hover:brightness-105 disabled:pointer-events-none disabled:opacity-40"
+                  aria-label="Create user"
+                  title="Create user"
+                  disabled={!newUserName.trim()}
+                >
+                  <Check size={15} />
+                </button>
+                <button
+                  type="button"
+                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-ink-400 transition hover:bg-slate-200/70 dark:hover:bg-white/[0.05] hover:text-ink-100"
+                  aria-label="Cancel creating user"
+                  title="Cancel"
+                  onClick={() => { setCreateMode(false); setNewUserName(""); setNewUserMethodId(""); }}
+                >
+                  <X size={15} />
+                </button>
+              </div>
+              {methods.length > 0 && (
+                <select
+                  aria-label="Default manufacturing method for new user"
+                  className="inp w-full !py-1.5 text-[11.5px]"
+                  value={newUserMethodId}
+                  onChange={(e) => setNewUserMethodId(e.target.value)}
+                >
+                  <option value="">Default method ({methods[0]?.name})</option>
+                  {methods.map((m) => (
+                    <option key={m.id} value={m.id}>{m.name}</option>
+                  ))}
+                </select>
+              )}
             </form>
           ) : (
             <button
@@ -157,7 +187,7 @@ export function UserSelectModal({
                 <Plus size={15} />
               </span>
               <span className="text-[13.5px] font-semibold">New user</span>
-              <span className="ml-auto text-[10.5px] text-ink-500">own settings &amp; projects</span>
+              <span className="ml-auto text-[10.5px] text-ink-500">own method &amp; projects</span>
             </button>
           )}
           {createError && <p className="px-2 pt-1 text-[11px] text-red-600 dark:text-red-300" role="alert">{createError}</p>}

@@ -6,11 +6,20 @@
  * Shared registry keys:
  *   cnc-users-v{ver}        — the user list
  *   cnc-active-user-v{ver}  — id of the active user
- * Fully offline (localStorage only). A legacy single-user install is adopted
- * into a "Default" user on first run — nothing is lost.
+ * Fully offline (localStorage only). Linked shop users automatically seed their
+ * relative manufacturing method on first launch while preserving legacy saves.
  */
 import type { User } from "../types";
 import { uid } from "./defaults";
+import { IZZAT_METHOD_ID, QARNAWI_METHOD_ID } from "./polyboard";
+
+export const IZZAT_USER_NAME = "عزات ابو رياش";
+export const QARNAWI_USER_NAME = "محمد القرناوي";
+
+export const DEFAULT_WORKSHOP_USERS: { name: string; defaultMethodId: string }[] = [
+  { name: IZZAT_USER_NAME, defaultMethodId: IZZAT_METHOD_ID },
+  { name: QARNAWI_USER_NAME, defaultMethodId: QARNAWI_METHOD_ID },
+];
 
 const usersKey = (version: number) => `cnc-users-v${version}`;
 const activeUserKey = (version: number) => `cnc-active-user-v${version}`;
@@ -23,7 +32,9 @@ function readUsers(version: number): User[] {
     const raw = localStorage.getItem(usersKey(version));
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.filter((u: any) => u && typeof u.id === "string" && typeof u.name === "string") : [];
+    return Array.isArray(parsed)
+      ? parsed.filter((u: unknown): u is User => Boolean(u && typeof u === "object" && typeof (u as User).id === "string" && typeof (u as User).name === "string"))
+      : [];
   } catch {
     return [];
   }
@@ -62,8 +73,15 @@ export function setActiveUserId(id: string, version: number) {
 }
 
 /** create a user record; the app activates it only after saving the current user */
-export function createUser(name: string, version: number): User {
-  const user: User = { id: uid(), name: name.trim() || "User", createdAt: Date.now(), lastActive: Date.now() };
+export function createUser(name: string, version: number, defaultMethodId?: string): User {
+  const trimmedMethodId = defaultMethodId?.trim();
+  const user: User = {
+    id: uid(),
+    name: name.trim() || "User",
+    createdAt: Date.now(),
+    lastActive: Date.now(),
+    ...(trimmedMethodId ? { defaultMethodId: trimmedMethodId } : {}),
+  };
   const users = readUsers(version);
   users.push(user);
   saveUsers(users, version);
@@ -95,29 +113,65 @@ export function deleteUser(id: string, version: number) {
 }
 
 /**
- * Make sure a user exists and is active. Migration paths:
- *  · no registry + legacy blob exists → create a "Default" user that adopts it
- *  · no registry + nothing stored     → create a fresh "Default" user
- *  · registry exists, marker missing  → activate the MRU user
+ * Make sure linked workshop users exist and an active user is selected. Migration paths:
+ *  · no registry + legacy blob exists → create "Default" to adopt it AND seed the two linked shop users
+ *  · no registry + nothing stored     → seed "عزات ابو رياش" + "محمد القرناوي" and activate the first
+ *  · registry exists, missing linked  → append missing linked shop users without touching existing users
  */
 export function ensureActiveUser(
   version: number,
   legacyDataExists: boolean,
 ): { user: User; users: User[]; migratedFromLegacy: boolean } {
-  let users = listUsers(version);
+  const rawUsers = readUsers(version);
   let activeId = getActiveUserId(version);
   let migratedFromLegacy = false;
+  const now = Date.now();
 
-  if (!users.length) {
-    const user: User = { id: uid(), name: "Default", createdAt: Date.now(), lastActive: Date.now() };
-    users = [user];
-    saveUsers(users, version);
-    activeId = user.id;
-    migratedFromLegacy = legacyDataExists;
+  if (!rawUsers.length) {
+    const seeded: User[] = DEFAULT_WORKSHOP_USERS.map((preset, idx) => ({
+      id: uid(),
+      name: preset.name,
+      defaultMethodId: preset.defaultMethodId,
+      createdAt: now,
+      lastActive: now - (legacyDataExists ? idx + 1 : idx),
+    }));
+    if (legacyDataExists) {
+      const legacyUser: User = { id: uid(), name: "Default", createdAt: now, lastActive: now };
+      seeded.unshift(legacyUser);
+      activeId = legacyUser.id;
+      migratedFromLegacy = true;
+    } else {
+      activeId = seeded[0]!.id;
+    }
+    saveUsers(seeded, version);
     try {
-      localStorage.setItem(activeUserKey(version), user.id);
+      localStorage.setItem(activeUserKey(version), activeId);
     } catch {}
-  } else if (!activeId || !users.some((u) => u.id === activeId)) {
+  } else {
+    let changed = false;
+    DEFAULT_WORKSHOP_USERS.forEach((preset, idx) => {
+      const existing = rawUsers.find((u) => u.name.trim() === preset.name);
+      if (existing) {
+        if (!existing.defaultMethodId) {
+          existing.defaultMethodId = preset.defaultMethodId;
+          changed = true;
+        }
+      } else {
+        rawUsers.push({
+          id: uid(),
+          name: preset.name,
+          defaultMethodId: preset.defaultMethodId,
+          createdAt: now,
+          lastActive: Math.max(0, Math.min(...rawUsers.map((u) => u.lastActive ?? now)) - (idx + 1)),
+        });
+        changed = true;
+      }
+    });
+    if (changed) saveUsers(rawUsers, version);
+  }
+
+  const users = listUsers(version);
+  if (!activeId || !users.some((u) => u.id === activeId)) {
     activeId = users[0].id;
     try {
       localStorage.setItem(activeUserKey(version), activeId);

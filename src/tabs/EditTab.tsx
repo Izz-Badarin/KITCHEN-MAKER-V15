@@ -1873,35 +1873,40 @@ function ColumnEditor({
                     {AVAILABLE_DRAWER_DEPTHS.map((cm) => <option key={cm} value={cm}>{cm * 10}mm</option>)}
                   </select>
                   {(() => {
+                    const opts = selectableDrawerProfiles(settings.drawerProfiles ?? []);
+                    const methodProfId = resolveCabinetMethod(cab, settings).defaultDrawerProfileId;
+                    const methodProf = methodProfId ? opts.find((p) => p.id === methodProfId) : undefined;
                     const prof = d.profileId
                       ? settings.drawerProfiles?.find((profile) => profile.id === d.profileId)
                         ?? (d.profileSnapshot?.id === d.profileId ? d.profileSnapshot : resolveDrawerProfile(d.profileId, settings))
-                      : undefined;
+                      : methodProf;
                     const slideLength = Math.round(d.slideDepthCm);
                     const lengthKey = String(cab.isKitchen && (slideLength === 45 || slideLength === 50) ? 50 : slideLength);
-                    const pat = prof
+                    const useProfPattern = Boolean(d.profileId || (methodProf && methodProf.id !== "universal-standard"));
+                    const pat = useProfPattern && prof
                       ? prof.parametersByLength?.[lengthKey]?.holePatternX ?? prof.holePatterns[lengthKey]
                       : settings.slideHolePatterns?.[lengthKey];
-                    const opts = selectableDrawerProfiles(settings.drawerProfiles ?? []);
                     if (d.profileId && prof && !opts.some((p) => p.id === d.profileId)) opts.push(prof);
                     const missing = !!d.profileId && (!pat || !pat.length);
                     return (
                       <select
-                        className={`inp !w-[170px] !py-1 !px-1.5 text-[11px] ${missing ? "!border-amber-400/60" : ""}`}
+                        className={`inp !w-[178px] !py-1 !px-1.5 text-[11px] ${missing ? "!border-amber-400/60" : ""}`}
                         value={d.profileId ?? ""}
                         onChange={(e) =>
                           patchDrawer(r.id, col.id, d.id, assignDrawerProfile(e.target.value, settings))
                         }
                         title={
                           prof
-                            ? `${prof.brand} ${prof.model}${prof.verified ? "" : " (UNVERIFIED)"}\n` +
+                            ? `${prof.brand} ${prof.model}${d.profileId ? "" : " (Method default)"}${prof.verified ? "" : " (UNVERIFIED)"}\n` +
                               `Hole X for ${Math.round(d.slideDepthCm * 10)}mm: ${pat?.length ? pat.join(", ") : "no pattern — falls back to Settings → Drilling"}\n` +
                               (prof.source ? `Source: ${prof.source}\n` : "") +
                               (prof.notes ?? "")
-                            : `Legacy Settings drilling table\nHole X for ${Math.round(d.slideDepthCm * 10)}mm: ${pat?.length ? pat.join(", ") : "no pattern"}`
+                            : `Universal / Settings drilling table\nHole X for ${Math.round(d.slideDepthCm * 10)}mm: ${pat?.length ? pat.join(", ") : "no pattern"}`
                         }
                       >
-                        <option value="">Legacy · Settings drilling table</option>
+                        <option value="">
+                          {methodProf ? `Method default · ${methodProf.brand}` : "Universal · By-hand / Settings table"}
+                        </option>
                         {opts.map((p) => (
                           <option key={p.id} value={p.id}>
                             {p.brand} · {p.model}{p.verified ? "" : " ⚠"}

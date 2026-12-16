@@ -251,20 +251,29 @@ function parsePersisted(raw: string | null): PersistState | null {
   }
 }
 
-const freshState = (): PersistState => ({
-  settings: { ...DEFAULT_SETTINGS },
-  cabinets: demoCabinets(),
-  project: defaultProject(),
-  customers: [],
-  library: builtinLibrary(DEFAULT_SETTINGS),
-  grain: {},
-  rotation: {},
-  skipNest: {},
-  sizeOverride: {},
-  cutListOverrides: {},
-});
+function freshStateForUser(user?: User | null): PersistState {
+  let nextSettings: Settings = { ...DEFAULT_SETTINGS };
+  if (user?.defaultMethodId) {
+    const linkedMethod = (nextSettings.manufacturingMethods ?? []).find((m) => m.id === user.defaultMethodId);
+    if (linkedMethod) {
+      nextSettings = applyMethodWorkshopSettings({ ...nextSettings, activeMethodId: linkedMethod.id }, linkedMethod);
+    }
+  }
+  return {
+    settings: nextSettings,
+    cabinets: demoCabinets(nextSettings),
+    project: defaultProject(),
+    customers: [],
+    library: builtinLibrary(nextSettings),
+    grain: {},
+    rotation: {},
+    skipNest: {},
+    sizeOverride: {},
+    cutListOverrides: {},
+  };
+}
 
-function loadPersistedForUser(userId: string): PersistState {
+function loadPersistedForUser(userId: string, user?: User | null): PersistState {
   const raw = loadRaw(userStorageKey(userId, SETTINGS_VERSION));
   if (raw) {
     const parsed = parsePersisted(raw);
@@ -273,7 +282,7 @@ function loadPersistedForUser(userId: string): PersistState {
       rotateBackups(SETTINGS_VERSION, raw, `corrupt-${userId}`);
     } catch {}
   }
-  return freshState();
+  return freshStateForUser(user);
 }
 
 export default function App() {
@@ -283,7 +292,7 @@ export default function App() {
     if (res.migratedFromLegacy && legacyRaw && !loadRaw(userStorageKey(res.user.id, SETTINGS_VERSION))) {
       saveRaw(userStorageKey(res.user.id, SETTINGS_VERSION), legacyRaw);
     }
-    return { user: res.user, users: res.users, state: loadPersistedForUser(res.user.id) };
+    return { user: res.user, users: res.users, state: loadPersistedForUser(res.user.id, res.user) };
   });
 
   const [activeUserId, setActiveUserIdState] = useState<string>(boot.user.id);
@@ -630,9 +639,11 @@ export default function App() {
         return false;
       }
       setActiveUserId(id, SETTINGS_VERSION);
-      const st = loadPersistedForUser(id);
+      const allUsers = listUsers(SETTINGS_VERSION);
+      const targetUser = allUsers.find((u) => u.id === id) ?? null;
+      const st = loadPersistedForUser(id, targetUser);
       setActiveUserIdState(id);
-      setUsers(listUsers(SETTINGS_VERSION));
+      setUsers(allUsers);
       setSettingsState(st.settings);
       setCabinetsState(st.cabinets);
       setProjectState(st.project);
@@ -656,8 +667,8 @@ export default function App() {
   );
 
   const handleCreateUser = useCallback(
-    (name: string) => {
-      const u = createUser(name, SETTINGS_VERSION);
+    (name: string, defaultMethodId?: string) => {
+      const u = createUser(name, SETTINGS_VERSION, defaultMethodId);
       setUsers(listUsers(SETTINGS_VERSION));
       return switchToUser(u.id);
     },
@@ -1202,6 +1213,7 @@ export default function App() {
         }}
         users={users}
         activeUserId={activeUserId}
+        methods={settings.manufacturingMethods}
         launchMode
         closable={gateClosable}
         onSelect={switchToUser}

@@ -461,6 +461,8 @@ export interface User {
   createdAt: number;
   /** epoch ms — orders the picker by most-recently-used */
   lastActive: number;
+  /** linked ManufacturingMethod id activated when this user starts/switches */
+  defaultMethodId?: string;
 }
 
 /* ---------- settings ---------- */
@@ -893,6 +895,7 @@ export interface Settings {
 
 export type JointPriority = "overpass" | "underpass";
 export type BackMountMode = "applied" | "grooved" | "rabbeted" | "inset";
+export type CarcassDepthMode = "deduct-front-and-back" | "deduct-back-only";
 export type PlinthMode = "separate-box" | "integrated-sides" | "legs";
 export type FittingType = "none" | "minifix" | "dowel" | "confirmat" | "cabineo";
 export type EdgeRuleMode = "carcassFrontOnly" | "visibleSidesAndFront" | "allSides";
@@ -936,6 +939,8 @@ export interface ManufacturingMethod {
     topPriority: JointPriority;
     bottomPriority: JointPriority;
     backMode: BackMountMode;
+    /** Whether cabinet depth deducts front + back ("deduct-front-and-back", default) or back only ("deduct-back-only", e.g. 575 - 5 = 570) */
+    carcassDepthMode?: CarcassDepthMode;
     backGrooveDepthMm: number;
     backRearClearanceMm: number;
     plinthMode: PlinthMode;
@@ -946,6 +951,8 @@ export interface ManufacturingMethod {
     /** Span threshold (mm, default 330) below which single shelves center strictly on divider */
     shortDividerThresholdMm?: number;
   };
+  /** Default drawer slide profile id for this method (Universal first, Blum, DOMICILE, or custom) */
+  defaultDrawerProfileId?: string;
   edgeRules: EdgeRuleMode;
   edgeThicknessMm: EdgeBandingThickness;
   fittings: {

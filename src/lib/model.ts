@@ -9,6 +9,7 @@ import {
   KITCHEN_SLIDE_CM,
   KITCHEN_SLIDE_PATTERN,
   TYPE_META,
+  UNIVERSAL_PROFILE_ID,
   defaultPlyId,
   doorHingeCount,
   findNearestDrawerDepth,
@@ -60,14 +61,17 @@ export const boxHeight = (c: Cabinet, S: Settings) => c.height - kickH(c, S);
 export const backThkOf = (c: Cabinet, S: Settings): number =>
   c.hasBack !== false && c.backMaterial === "plywood" ? S.bodyThk : S.backThk;
 
-export const carcassDepth = (c: Cabinet, S: Settings) =>
-  Math.max(40, c.depth - (c.hasFronts !== false ? frontThk(c, S) : 0) - (c.hasBack !== false ? backThkOf(c, S) : 0));
+export const carcassDepth = (c: Cabinet, S: Settings) => {
+  const deductFront = resolveCabinetMethod(c, S).structure.carcassDepthMode !== "deduct-back-only";
+  return Math.max(40, c.depth - (deductFront && c.hasFronts !== false ? frontThk(c, S) : 0) - (c.hasBack !== false ? backThkOf(c, S) : 0));
+};
 
 /** Effective carcass side/top/bottom depth honoring the resolved Polyboard back mounting mode. */
 export function effectiveCarcassDepth(c: Cabinet, S: Settings): number {
   const method = resolveCabinetMethod(c, S);
   if (method.structure.backMode === "applied") return carcassDepth(c, S);
-  return Math.max(40, c.depth - (c.hasFronts !== false ? frontThk(c, S) : 0));
+  const deductFront = method.structure.carcassDepthMode !== "deduct-back-only";
+  return Math.max(40, c.depth - (deductFront && c.hasFronts !== false ? frontThk(c, S) : 0));
 }
 
 /** thickness of the front material actually used on this cabinet (glass / aluminum
@@ -288,32 +292,48 @@ export function columnFaceX(lay: ColLayout, S: Settings): number {
 
 /* ================= drawer math ================= */
 
+function methodDefaultProfileId(
+  dr: { profileId?: string },
+  S: Settings,
+  cab?: Cabinet,
+): string | undefined {
+  if (dr.profileId) return dr.profileId;
+  if (!cab) return undefined;
+  const methodProfId = resolveCabinetMethod(cab, S).defaultDrawerProfileId;
+  if (methodProfId && methodProfId !== UNIVERSAL_PROFILE_ID) return methodProfId;
+  return undefined;
+}
+
 /** Use the live assigned profile; a saved snapshot is only a fallback if it was removed. */
 export function drawerProfileOf(
   dr: { profileId?: string; profileSnapshot?: DrawerSlideProfile },
   S: Settings,
+  cab?: Cabinet,
 ): DrawerSlideProfile {
-  if (dr.profileId) {
-    const liveProfile = S.drawerProfiles?.find((profile) => profile.id === dr.profileId);
+  const effectiveId = methodDefaultProfileId(dr, S, cab);
+  if (effectiveId) {
+    const liveProfile = S.drawerProfiles?.find((profile) => profile.id === effectiveId);
     if (liveProfile) return liveProfile;
-    if (dr.profileSnapshot?.id === dr.profileId) return dr.profileSnapshot;
+    if (dr.profileSnapshot?.id === effectiveId) return dr.profileSnapshot;
   }
-  return resolveDrawerProfile(dr.profileId, S);
+  return resolveDrawerProfile(effectiveId, S);
 }
 
 export function drawerSettingsFor(
   drawer: { slideDepthCm: number; profileId?: string; profileSnapshot?: DrawerSlideProfile },
   S: Settings,
   isKitchen = false,
+  cab?: Cabinet,
 ): Settings {
-  const profile = drawerProfileOf(drawer, S);
+  const effectiveId = methodDefaultProfileId(drawer, S, cab);
+  const profile = drawerProfileOf(drawer, S, cab);
   const length = Math.round(drawer.slideDepthCm);
   const sharedKitchenLength = isKitchen && (length === 45 || length === 50);
   const key = String(sharedKitchenLength ? 50 : length);
   const params: DrawerLengthParameters = sharedKitchenLength
     ? { ...profile.parametersByLength?.["45"], ...profile.parametersByLength?.["50"] }
     : profile.parametersByLength?.[key] ?? {};
-  const pattern = drawer.profileId ? params.holePatternX : undefined;
+  const pattern = effectiveId ? params.holePatternX : undefined;
   return {
     ...S,
     ...params,
@@ -327,12 +347,13 @@ export function drawerBoxDims(
   faceW: number,
   drawer: { frontHeight: number; hidden: boolean; slideDepthCm: number; profileId?: string; profileSnapshot?: DrawerSlideProfile; boxBackDeductOverride?: number; boxDepthFixOverride?: number },
   S: Settings,
+  cab?: Cabinet,
 ) {
-  const drawerSettings = drawerSettingsFor(drawer, S);
+  const drawerSettings = drawerSettingsFor(drawer, S, false, cab);
   const slideMm = drawer.slideDepthCm * 10;
   // hardware profile may override the project-wide box deductions (different
   // slide brands have different box widths / nose depths)
-  const prof = drawerProfileOf(drawer, S);
+  const prof = drawerProfileOf(drawer, S, cab);
   const backDeduct = drawer.boxBackDeductOverride ?? drawerSettings.drawerBoxBackDeduct;
   const depthFix = drawer.boxDepthFixOverride ?? drawerSettings.drawerBoxDepthFix;
   const boxW = Math.max(drawerSettings.drawerBoxMinWidth, faceW - S.bodyThk - backDeduct - (drawer.hidden ? drawerSettings.drawerBoxHiddenExtra : 0));
@@ -342,10 +363,10 @@ export function drawerBoxDims(
   return { slideMm, boxW, boxD, sideH, fbH, backDeduct, profile: prof };
 }
 
-export function drawerHoleHeights(drawers: { frontHeight: number; slideDepthCm?: number; profileId?: string; profileSnapshot?: DrawerSlideProfile }[], S: Settings): number[] {
+export function drawerHoleHeights(drawers: { frontHeight: number; slideDepthCm?: number; profileId?: string; profileSnapshot?: DrawerSlideProfile }[], S: Settings, cab?: Cabinet): number[] {
   let cum = 0;
   return drawers.map((d, i) => {
-    const drawerSettings = d.slideDepthCm ? drawerSettingsFor(d as { slideDepthCm: number; profileId?: string; profileSnapshot?: DrawerSlideProfile }, S) : S;
+    const drawerSettings = d.slideDepthCm ? drawerSettingsFor(d as { slideDepthCm: number; profileId?: string; profileSnapshot?: DrawerSlideProfile }, S, false, cab) : S;
     const yStart = drawerSettings.drawerHoleYStart ?? FIRST_DRAWER_HOLE_HEIGHT;
     const yStep = drawerSettings.drawerHoleYStep ?? DRAWER_HEIGHT_INCREMENT;
     const y = i === 0 ? yStart : yStep + cum;
@@ -354,13 +375,13 @@ export function drawerHoleHeights(drawers: { frontHeight: number; slideDepthCm?:
   });
 }
 
-function kitchenHoleHeights(drawers: { frontHeight: number; slideDepthCm?: number; profileId?: string; profileSnapshot?: DrawerSlideProfile; isLastDrawer?: boolean }[], S: Settings): number[] {
+function kitchenHoleHeights(drawers: { frontHeight: number; slideDepthCm?: number; profileId?: string; profileSnapshot?: DrawerSlideProfile; isLastDrawer?: boolean }[], S: Settings, cab?: Cabinet): number[] {
   const n = drawers.length;
   const hasManualLast = drawers.some((d) => d.isLastDrawer !== undefined);
   const lastIndex = hasManualLast ? drawers.findIndex((d) => d.isLastDrawer === true) : n - 1;
   let cum = 0;
   return drawers.map((d, i) => {
-    const drawerSettings = d.slideDepthCm ? drawerSettingsFor(d as { slideDepthCm: number; profileId?: string; profileSnapshot?: DrawerSlideProfile }, S, true) : S;
+    const drawerSettings = d.slideDepthCm ? drawerSettingsFor(d as { slideDepthCm: number; profileId?: string; profileSnapshot?: DrawerSlideProfile }, S, true, cab) : S;
     const start = drawerSettings.kitchenHoleYStart ?? KITCHEN_FIRST_HOLE_Y;
     const last = drawerSettings.kitchenHoleLastOffset ?? KITCHEN_LAST_DRAWER_OFFSET;
     const y = i === lastIndex ? cum + last : i === 0 ? start : start + cum;
@@ -370,14 +391,14 @@ function kitchenHoleHeights(drawers: { frontHeight: number; slideDepthCm?: numbe
 }
 
 /** auto slide-hole Y (from the row/bank bottom) for the drawer at index i, honoring kitchen mode */
-export function autoDrawerHoleY(drawers: { frontHeight: number; slideDepthCm?: number; profileId?: string; profileSnapshot?: DrawerSlideProfile; isLastDrawer?: boolean }[], isKitchen: boolean, i: number, S: Settings): number {
-  const ys = isKitchen ? kitchenHoleHeights(drawers, S) : drawerHoleHeights(drawers, S);
+export function autoDrawerHoleY(drawers: { frontHeight: number; slideDepthCm?: number; profileId?: string; profileSnapshot?: DrawerSlideProfile; isLastDrawer?: boolean }[], isKitchen: boolean, i: number, S: Settings, cab?: Cabinet): number {
+  const ys = isKitchen ? kitchenHoleHeights(drawers, S, cab) : drawerHoleHeights(drawers, S, cab);
   return ys[Math.min(i, Math.max(0, ys.length - 1))];
 }
 
 /** effective Y for a drawer: manual override wins, otherwise the auto rule */
-export function effectiveDrawerHoleY(dr: { yOffset?: number; frontHeight: number }, drawers: { frontHeight: number; slideDepthCm?: number; profileId?: string; profileSnapshot?: DrawerSlideProfile; isLastDrawer?: boolean }[], isKitchen: boolean, i: number, S: Settings): number {
-  return typeof dr.yOffset === "number" && Number.isFinite(dr.yOffset) ? dr.yOffset : autoDrawerHoleY(drawers, isKitchen, i, S);
+export function effectiveDrawerHoleY(dr: { yOffset?: number; frontHeight: number }, drawers: { frontHeight: number; slideDepthCm?: number; profileId?: string; profileSnapshot?: DrawerSlideProfile; isLastDrawer?: boolean }[], isKitchen: boolean, i: number, S: Settings, cab?: Cabinet): number {
+  return typeof dr.yOffset === "number" && Number.isFinite(dr.yOffset) ? dr.yOffset : autoDrawerHoleY(drawers, isKitchen, i, S, cab);
 }
 /**
  * Where a column's drawer bank starts inside its section, and how tall it is.
@@ -413,12 +434,14 @@ export function resolveSlidePatternX(
   dr: { slideDepthCm: number; holePatternX?: number[]; profileId?: string; profileSnapshot?: DrawerSlideProfile },
   isKitchen: boolean,
   S: Settings,
+  cab?: Cabinet,
 ): number[] {
   if (dr.holePatternX && dr.holePatternX.length) return dr.holePatternX;
   const dCm = Math.round(dr.slideDepthCm);
   const key = String(dCm);
-  if (dr.profileId) {
-    const profile = drawerProfileOf(dr, S);
+  const effectiveId = methodDefaultProfileId(dr, S, cab);
+  if (effectiveId) {
+    const profile = drawerProfileOf(dr, S, cab);
     let profileKey = key;
     if (isKitchen && (dCm === 45 || dCm === 50)) {
       profileKey = profile.parametersByLength?.["50"]?.holePatternX || profile.holePatterns["50"] ? "50" : "45";
@@ -851,8 +874,7 @@ function buildStackedBody(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
   const kick = kickH(cab, S);
   const cabinetPly = plyMaterialOf(S, cab); // per-cabinet plywood — backs follow it (Phase #3)
   const W = cab.width;
-  const D = carcassDepth(cab, S);
-  const insideW = W - 2 * T;
+  const method = resolveCabinetMethod(cab, S);
   const heights = stackedHeights(cab);
   const fullH = heights.reduce((a, h) => a + h, 0) - kick; // total carcass height (door span)
   const slot = cab.slot ?? "none";
@@ -864,24 +886,27 @@ function buildStackedBody(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
   heights.forEach((bh, bi) => {
     const bKick = bi === 0 ? kick : 0;
     const bH = Math.max(40, bh - bKick); // this box's carcass height
+    const joint = solveCarcassJoints(cab, S, method, bH, frontThk(cab, S), backThkOf(cab, S));
+    const D = joint.depthMm;
+    const insideW = joint.insideW;
     const bTag = ` B${bi + 1}`;
 
     const sideL = mk({
       name: `Side panel L${bTag}`,
       w: D,
-      h: bH,
+      h: joint.sideH,
       material: "plywood",
       thickness: T,
-      band: { right: true },
-      note: `box ${bi + 1} · banding: front`,
+      band: methodDefaultBand("side-L", method, { right: true }),
+      note: `box ${bi + 1} · ${joint.topOver || joint.bottomOver ? "underpass · " : ""}banding: front`,
     });
     const sideR = mk({
       name: `Side panel R${bTag}`,
       w: D,
-      h: bH,
+      h: joint.sideH,
       material: "plywood",
       thickness: T,
-      band: { left: true },
+      band: methodDefaultBand("side-R", method, { left: true }),
       note: `box ${bi + 1} · mirrored · banding: front`,
     });
 
@@ -903,8 +928,26 @@ function buildStackedBody(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
       }
     }
 
-    mk({ name: `Top${bTag}`, w: insideW, h: D, material: "plywood", thickness: T, band: { top: true }, note: `box ${bi + 1} · banding: front`, noRotate: true });
-    mk({ name: `Bottom${bTag}`, w: insideW, h: D, material: "plywood", thickness: T, band: { top: true }, note: `box ${bi + 1} · banding: front`, noRotate: true });
+    mk({
+      name: `Top${bTag}`,
+      w: joint.topW,
+      h: D,
+      material: "plywood",
+      thickness: T,
+      band: methodDefaultBand("top", method, { top: true }),
+      note: `box ${bi + 1} · ${joint.topOver ? "overpassing · " : ""}banding: front`,
+      noRotate: true,
+    });
+    mk({
+      name: `Bottom${bTag}`,
+      w: joint.bottomW,
+      h: D,
+      material: "plywood",
+      thickness: T,
+      band: methodDefaultBand("bottom", method, { top: true }),
+      note: `box ${bi + 1} · ${joint.bottomOver ? "overpassing · " : ""}banding: front`,
+      noRotate: true,
+    });
 
     // toe kick only under the bottom box — always the DEFAULT plywood
     if (bi === 0 && bKick > 0 && S.kickInNesting !== false) {
@@ -946,25 +989,26 @@ function buildStackedBody(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
     let y0 = 0;
     rows.forEach(({ r, i }, idx) => {
       const lays = columnLayout(cab, r, S);
+      const jointBox = solveCarcassJoints(cab, S, method, bH, frontThk(cab, S), backThkOf(cab, S));
       if (idx > 0)
         mk({
           name: `Row section R${i + 1}/R${i + 2}`,
-          w: insideW,
-          h: D,
+          w: jointBox.insideW,
+          h: jointBox.depthMm,
           material: "plywood",
           thickness: T,
           band: { top: true },
           note: `box ${bi + 1} row divider · banding: front`,
           noRotate: true,
         });
-      const stackMethod = resolveCabinetMethod(cab, S);
+      const stackMethod = method;
       const stackOppositeL = stackMethod.structure.dividerOppositeSideL !== false;
       lays.forEach((lay, ci) => {
         if (lay.last) return;
         const dvBand = stackOppositeL ? { left: true } : { right: true };
         const dv = mk({
           name: `Vertical divider R${i + 1}C${ci + 1}${bTag}`,
-          w: D,
+          w: jointBox.depthMm,
           h: Math.max(20, r.h - S.dividerDeduct),
           material: "plywood",
           thickness: T,
@@ -987,6 +1031,8 @@ function buildStackedBody(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
           fullH,
           suppressDoor: fullDoorCols.has(ci),
           suppressAllDoors: cabDoor ? true : undefined,
+          depthMm: jointBox.depthMm,
+          sideYOffset: jointBox.sideYOffset,
           centerDividerY: stackMethod.structure.dividerCenterY !== false,
           shortDividerThresholdMm: stackMethod.structure.shortDividerThresholdMm ?? 330,
           dividerRowH: r.h,
@@ -1227,14 +1273,14 @@ function buildColumn(
     col.drawers.forEach((dr0, i) => {
       // kitchen mode has no hidden drawers
       const dr = cab.isKitchen ? { ...dr0, hidden: false } : dr0;
-      // ONE shared resolver — per-drawer X override → kitchen@50cm → per-depth
+      // ONE shared resolver — per-drawer X override → profile (drawer or method default) → kitchen@50cm → per-depth
       // settings table → geometric fallback (same precedence as validation).
-      const drawerSettings = drawerSettingsFor(dr, S, cab.isKitchen);
-      const pattern = resolveSlidePatternX(dr, cab.isKitchen, drawerSettings);
+      const drawerSettings = drawerSettingsFor(dr, S, cab.isKitchen, cab);
+      const pattern = resolveSlidePatternX(dr, cab.isKitchen, drawerSettings, cab);
       // manual per-drawer Y override wins; otherwise the automatic stack rule.
       // Y is measured from the BANK bottom (which itself may be lifted by the
       // column's drawerAlign), so the holes follow the bank wherever it sits.
-      const y = clamp(y0 + bank.y + effectiveDrawerHoleY(dr, col.drawers, cab.isKitchen, i, S), 12, sides.L.h - 12);
+      const y = clamp(y0 + bank.y + effectiveDrawerHoleY(dr, col.drawers, cab.isKitchen, i, S, cab), 12, sides.L.h - 12);
       pattern.forEach((p) => {
         const xL = D - p; // measured from the front edge
         drillLeft(xL, y, drawerSettings.slideHoleDiameter, "slide");
@@ -1257,9 +1303,9 @@ function buildColumn(
         const subBank = drawerBank(sub, subH, S);
         sub.drawers.forEach((dr, di) => {
           const d2 = cab.isKitchen ? { ...dr, hidden: false } : dr;
-          const drawerSettings = drawerSettingsFor(d2, S, cab.isKitchen);
-          const pattern = resolveSlidePatternX(d2, cab.isKitchen, drawerSettings);
-          const ySub = clamp(y0 + si * subH + subBank.y + effectiveDrawerHoleY(d2, sub.drawers, cab.isKitchen, di, S), 12, sides.L.h - 12);
+          const drawerSettings = drawerSettingsFor(d2, S, cab.isKitchen, cab);
+          const pattern = resolveSlidePatternX(d2, cab.isKitchen, drawerSettings, cab);
+          const ySub = clamp(y0 + si * subH + subBank.y + effectiveDrawerHoleY(d2, sub.drawers, cab.isKitchen, di, S, cab), 12, sides.L.h - 12);
           pattern.forEach((p) => {
             const xL = D - p; // measured from the front edge
             drillLeft(xL, ySub, drawerSettings.slideHoleDiameter, "slide");
@@ -1470,8 +1516,8 @@ function genStandardDrawer(
   sectionW?: number,
   cab?: Cabinet,
 ) {
-  const drawerSettings = drawerSettingsFor(dr, S);
-  const { boxD, sideH, fbH, slideMm, backDeduct } = drawerBoxDims(faceW, dr, drawerSettings);
+  const drawerSettings = drawerSettingsFor(dr, S, false, cab);
+  const { boxD, sideH, fbH, slideMm, backDeduct } = drawerBoxDims(faceW, dr, drawerSettings, cab);
   const dt = drawerSettings.drawerThk;
   const label = dr.hidden ? "Hidden drawer" : "Drawer";
   const secW = sectionW ?? faceW;
@@ -2344,12 +2390,13 @@ export function validateCabinet(c: Cabinet, S: Settings): { level: "err" | "warn
           const Dv = carcassDepth(c, S);
           const bkV = drawerBank(col, r.h, S);
           col.drawers.forEach((d, di) => {
-            const pat = resolveSlidePatternX(d, c.isKitchen, S);
+            const drawerSettings = drawerSettingsFor(d, S, c.isKitchen, c);
+            const pat = resolveSlidePatternX(d, c.isKitchen, drawerSettings, c);
             const bad = pat.filter((v) => !Number.isFinite(v) || v < 0);
             if (bad.length) out.push({ level: "warn", msg: `${label}: drawer ${di + 1} slide-hole X has invalid values (${bad.join(", ")}) — check Settings → Drilling` });
             const maxX = Math.max(...pat);
             if (Number.isFinite(maxX) && maxX > Dv) out.push({ level: "warn", msg: `${label}: drawer ${di + 1} slide-hole X ${maxX}mm exceeds carcass depth ${Math.round(Dv)}mm — holes would miss the panel` });
-            const hy = bkV.y + effectiveDrawerHoleY(d, col.drawers, c.isKitchen, di, S);
+            const hy = bkV.y + effectiveDrawerHoleY(d, col.drawers, c.isKitchen, di, S, c);
             if (hy > r.h - 12) out.push({ level: "warn", msg: `${label}: drawer ${di + 1} slide holes at Y ${Math.round(hy)}mm fall outside the row (${Math.round(r.h)}mm)` });
           });
         }

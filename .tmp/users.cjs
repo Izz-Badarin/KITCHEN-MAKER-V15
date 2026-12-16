@@ -83,6 +83,11 @@ function createSyntecAtcProfile(id) {
     workAreaZ: 160,
     maxSpindleRpm: 24e3,
     toolChangerSlots: 12,
+    homeX: 0,
+    homeY: 3e3,
+    parkZ: 100,
+    defaultSafeZ: 50,
+    defaultWorkOffset: "G54",
     postDialectId: "syntec-e60-atc",
     controller: "syntec-atc",
     toolLibraryId: ATC_TDB_TOOL_LIBRARY_ID,
@@ -103,6 +108,9 @@ function createSyntecAtcProfile(id) {
 // src/lib/polyboard.ts
 var DEFAULT_METHOD_ID = "method-standard-flush";
 var WORKSHOP_METHOD_ID = "method-workshop-white";
+var IZZAT_METHOD_ID = "method-izzat-abu-rayash";
+var QARNAWI_METHOD_ID = "method-mohammad-qarnawi";
+var UNIVERSAL_DRAWER_PROFILE_ID = "universal-standard";
 var NO_FITTING = { type: "none", edgeInsetMm: 37, countRule: "auto" };
 var WORKSHOP_165_SNAPSHOT = {
   bodyThk: 16.5,
@@ -135,6 +143,7 @@ function defaultManufacturingMethods() {
         topPriority: "underpass",
         bottomPriority: "underpass",
         backMode: "applied",
+        carcassDepthMode: "deduct-front-and-back",
         backGrooveDepthMm: 8,
         backRearClearanceMm: 12,
         plinthMode: "separate-box",
@@ -144,6 +153,7 @@ function defaultManufacturingMethods() {
       },
       edgeRules: "carcassFrontOnly",
       edgeThicknessMm: 1,
+      defaultDrawerProfileId: UNIVERSAL_DRAWER_PROFILE_ID,
       fittings: {
         topSide: { ...NO_FITTING },
         bottomSide: { ...NO_FITTING },
@@ -161,6 +171,7 @@ function defaultManufacturingMethods() {
         topPriority: "underpass",
         bottomPriority: "underpass",
         backMode: "applied",
+        carcassDepthMode: "deduct-front-and-back",
         backGrooveDepthMm: 8,
         backRearClearanceMm: 12,
         plinthMode: "separate-box",
@@ -170,6 +181,65 @@ function defaultManufacturingMethods() {
       },
       edgeRules: "carcassFrontOnly",
       edgeThicknessMm: 1,
+      defaultDrawerProfileId: UNIVERSAL_DRAWER_PROFILE_ID,
+      fittings: {
+        topSide: { ...NO_FITTING },
+        bottomSide: { ...NO_FITTING },
+        divisionJoin: { ...NO_FITTING },
+        fixedShelfJoin: { ...NO_FITTING },
+        backJoin: { ...NO_FITTING }
+      },
+      workshopSettings: { ...WORKSHOP_165_SNAPSHOT }
+    },
+    {
+      id: IZZAT_METHOD_ID,
+      name: "\u0639\u0632\u0627\u062A \u0627\u0628\u0648 \u0631\u064A\u0627\u0634",
+      description: "Sides full height (H), top & bottom inside sides (W - 33), 16.5mm carcass, Universal slides first.",
+      builtin: false,
+      structure: {
+        topPriority: "underpass",
+        bottomPriority: "underpass",
+        backMode: "applied",
+        carcassDepthMode: "deduct-front-and-back",
+        backGrooveDepthMm: 8,
+        backRearClearanceMm: 12,
+        plinthMode: "separate-box",
+        dividerOppositeSideL: true,
+        dividerCenterY: true,
+        shortDividerThresholdMm: 330
+      },
+      edgeRules: "carcassFrontOnly",
+      edgeThicknessMm: 1,
+      defaultDrawerProfileId: UNIVERSAL_DRAWER_PROFILE_ID,
+      fittings: {
+        topSide: { ...NO_FITTING },
+        bottomSide: { ...NO_FITTING },
+        divisionJoin: { ...NO_FITTING },
+        fixedShelfJoin: { ...NO_FITTING },
+        backJoin: { ...NO_FITTING }
+      },
+      workshopSettings: { ...WORKSHOP_165_SNAPSHOT }
+    },
+    {
+      id: QARNAWI_METHOD_ID,
+      name: "\u0645\u062D\u0645\u062F \u0627\u0644\u0642\u0631\u0646\u0627\u0648\u064A",
+      description: "Top & bottom full width overpass (W \xD7 D-5), sides inside (H-33 \xD7 D-5), 5mm back-only depth deduction, Universal slides first.",
+      builtin: false,
+      structure: {
+        topPriority: "overpass",
+        bottomPriority: "overpass",
+        backMode: "applied",
+        carcassDepthMode: "deduct-back-only",
+        backGrooveDepthMm: 8,
+        backRearClearanceMm: 12,
+        plinthMode: "separate-box",
+        dividerOppositeSideL: true,
+        dividerCenterY: true,
+        shortDividerThresholdMm: 330
+      },
+      edgeRules: "carcassFrontOnly",
+      edgeThicknessMm: 1,
+      defaultDrawerProfileId: UNIVERSAL_DRAWER_PROFILE_ID,
       fittings: {
         topSide: { ...NO_FITTING },
         bottomSide: { ...NO_FITTING },
@@ -188,12 +258,14 @@ function defaultManufacturingMethods() {
         topPriority: "underpass",
         bottomPriority: "underpass",
         backMode: "grooved",
+        carcassDepthMode: "deduct-front-and-back",
         backGrooveDepthMm: 8,
         backRearClearanceMm: 12,
         plinthMode: "legs"
       },
       edgeRules: "visibleSidesAndFront",
       edgeThicknessMm: 1,
+      defaultDrawerProfileId: UNIVERSAL_DRAWER_PROFILE_ID,
       fittings: {
         topSide: { type: "minifix", edgeInsetMm: 37, countRule: "auto" },
         bottomSide: { type: "minifix", edgeInsetMm: 37, countRule: "auto" },
@@ -211,12 +283,14 @@ function defaultManufacturingMethods() {
         topPriority: "overpass",
         bottomPriority: "overpass",
         backMode: "grooved",
+        carcassDepthMode: "deduct-front-and-back",
         backGrooveDepthMm: 9,
         backRearClearanceMm: 14,
         plinthMode: "separate-box"
       },
       edgeRules: "allSides",
       edgeThicknessMm: 2,
+      defaultDrawerProfileId: UNIVERSAL_DRAWER_PROFILE_ID,
       fittings: {
         topSide: { type: "confirmat", edgeInsetMm: 37, countRule: "auto" },
         bottomSide: { type: "confirmat", edgeInsetMm: 37, countRule: "auto" },
@@ -234,12 +308,14 @@ function defaultManufacturingMethods() {
         topPriority: "overpass",
         bottomPriority: "underpass",
         backMode: "applied",
+        carcassDepthMode: "deduct-front-and-back",
         backGrooveDepthMm: 8,
         backRearClearanceMm: 10,
         plinthMode: "integrated-sides"
       },
       edgeRules: "carcassFrontOnly",
       edgeThicknessMm: 0.4,
+      defaultDrawerProfileId: UNIVERSAL_DRAWER_PROFILE_ID,
       fittings: {
         topSide: { type: "confirmat", edgeInsetMm: 37, countRule: "auto" },
         bottomSide: { type: "confirmat", edgeInsetMm: 37, countRule: "auto" },
@@ -255,8 +331,10 @@ function defaultManufacturingMethods() {
 var uid = () => Math.random().toString(36).slice(2, 10);
 var DEFAULT_PLY_ID = "ply-default";
 var DEFAULT_PLY_COLOR = "#b78a58";
+var UNIVERSAL_PROFILE_ID = "universal-standard";
+var BLUM_PROFILE_ID = "blum-tandem";
 var DOMICILE_PROFILE_ID = "domicile-standard";
-var DEFAULT_DRAWER_PROFILE_ID = DOMICILE_PROFILE_ID;
+var DEFAULT_DRAWER_PROFILE_ID = UNIVERSAL_PROFILE_ID;
 var DEFAULT_MACHINE_PROFILE_ID = "generic-router-estimate";
 var defaultMachineProfiles = () => [
   createSyntecAtcProfile(DEFAULT_MACHINE_PROFILE_ID)
@@ -447,6 +525,38 @@ function getDrawerHolePattern(slideDepthCm) {
   const lower = [...AVAILABLE_DRAWER_DEPTHS].reverse().find((x) => x <= d);
   return DRAWER_HOLE_PATTERNS[lower ?? AVAILABLE_DRAWER_DEPTHS[0]];
 }
+function universalProfile() {
+  return {
+    id: UNIVERSAL_PROFILE_ID,
+    brand: "Universal",
+    model: "Universal Standard (By-Hand / Settings)",
+    lengthsCm: [...AVAILABLE_DRAWER_DEPTHS],
+    holePatterns: Object.fromEntries(
+      AVAILABLE_DRAWER_DEPTHS.map((d) => [String(d), [...DEFAULT_SLIDE_HOLE_PATTERNS[String(d)] ?? getDrawerHolePattern(d)]])
+    ),
+    verified: false,
+    notes: "Universal default baseline \u2014 tracks your active Settings \u2192 Drilling & Drawer construction rules and preserves manual per-drawer overrides."
+  };
+}
+function blumProfile() {
+  const blumPatterns = {
+    "25": [37, 69, 165, 229],
+    "30": [37, 69, 165, 229],
+    "35": [37, 69, 165, 261],
+    "40": [37, 69, 165, 293],
+    "45": [37, 69, 261, 357],
+    "50": [37, 69, 261, 389]
+  };
+  return {
+    id: BLUM_PROFILE_ID,
+    brand: "Blum",
+    model: "TANDEM / MOVENTO Concealed Slide",
+    lengthsCm: [...AVAILABLE_DRAWER_DEPTHS],
+    holePatterns: blumPatterns,
+    verified: false,
+    notes: "Blum concealed runner starting pattern (37mm System-32 front setback). Verify hole positions and box deductions against your specific Blum series before CNC production."
+  };
+}
 function domicileProfile() {
   return {
     id: DOMICILE_PROFILE_ID,
@@ -461,10 +571,16 @@ function domicileProfile() {
   };
 }
 function defaultDrawerProfiles() {
-  return [domicileProfile()];
+  return [universalProfile(), blumProfile(), domicileProfile()];
 }
 
 // src/lib/users.ts
+var IZZAT_USER_NAME = "\u0639\u0632\u0627\u062A \u0627\u0628\u0648 \u0631\u064A\u0627\u0634";
+var QARNAWI_USER_NAME = "\u0645\u062D\u0645\u062F \u0627\u0644\u0642\u0631\u0646\u0627\u0648\u064A";
+var DEFAULT_WORKSHOP_USERS = [
+  { name: IZZAT_USER_NAME, defaultMethodId: IZZAT_METHOD_ID },
+  { name: QARNAWI_USER_NAME, defaultMethodId: QARNAWI_METHOD_ID }
+];
 var usersKey = (version2) => `cnc-users-v${version2}`;
 var activeUserKey = (version2) => `cnc-active-user-v${version2}`;
 var userStorageKey = (id, version2) => `cnc-cabinet-designer-pro-v${version2}-u-${id}`;
@@ -473,7 +589,7 @@ function readUsers(version2) {
     const raw = localStorage.getItem(usersKey(version2));
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.filter((u) => u && typeof u.id === "string" && typeof u.name === "string") : [];
+    return Array.isArray(parsed) ? parsed.filter((u) => Boolean(u && typeof u === "object" && typeof u.id === "string" && typeof u.name === "string")) : [];
   } catch {
     return [];
   }
@@ -506,12 +622,78 @@ function setActiveUserId(id, version2) {
     saveUsers(users, version2);
   }
 }
-function createUser(name, version2) {
-  const user = { id: uid(), name: name.trim() || "User", createdAt: Date.now(), lastActive: Date.now() };
+function createUser(name, version2, defaultMethodId) {
+  const trimmedMethodId = defaultMethodId?.trim();
+  const user = {
+    id: uid(),
+    name: name.trim() || "User",
+    createdAt: Date.now(),
+    lastActive: Date.now(),
+    ...trimmedMethodId ? { defaultMethodId: trimmedMethodId } : {}
+  };
   const users = readUsers(version2);
   users.push(user);
   saveUsers(users, version2);
   return user;
+}
+function ensureActiveUser(version2, legacyDataExists) {
+  const rawUsers = readUsers(version2);
+  let activeId = getActiveUserId(version2);
+  let migratedFromLegacy = false;
+  const now = Date.now();
+  if (!rawUsers.length) {
+    const seeded = DEFAULT_WORKSHOP_USERS.map((preset, idx) => ({
+      id: uid(),
+      name: preset.name,
+      defaultMethodId: preset.defaultMethodId,
+      createdAt: now,
+      lastActive: now - (legacyDataExists ? idx + 1 : idx)
+    }));
+    if (legacyDataExists) {
+      const legacyUser = { id: uid(), name: "Default", createdAt: now, lastActive: now };
+      seeded.unshift(legacyUser);
+      activeId = legacyUser.id;
+      migratedFromLegacy = true;
+    } else {
+      activeId = seeded[0].id;
+    }
+    saveUsers(seeded, version2);
+    try {
+      localStorage.setItem(activeUserKey(version2), activeId);
+    } catch {
+    }
+  } else {
+    let changed = false;
+    DEFAULT_WORKSHOP_USERS.forEach((preset, idx) => {
+      const existing = rawUsers.find((u) => u.name.trim() === preset.name);
+      if (existing) {
+        if (!existing.defaultMethodId) {
+          existing.defaultMethodId = preset.defaultMethodId;
+          changed = true;
+        }
+      } else {
+        rawUsers.push({
+          id: uid(),
+          name: preset.name,
+          defaultMethodId: preset.defaultMethodId,
+          createdAt: now,
+          lastActive: Math.max(0, Math.min(...rawUsers.map((u) => u.lastActive ?? now)) - (idx + 1))
+        });
+        changed = true;
+      }
+    });
+    if (changed) saveUsers(rawUsers, version2);
+  }
+  const users = listUsers(version2);
+  if (!activeId || !users.some((u) => u.id === activeId)) {
+    activeId = users[0].id;
+    try {
+      localStorage.setItem(activeUserKey(version2), activeId);
+    } catch {
+    }
+  }
+  const user = users.find((u) => u.id === activeId) ?? users[0];
+  return { user, users, migratedFromLegacy };
 }
 
 // src/lib/storage.ts
@@ -599,4 +781,10 @@ import_strict.default.equal(listBackups(version, first.id).length, 1, "first use
 import_strict.default.equal(listBackups(version, second.id).length, 1, "second user lists only its own backup");
 import_strict.default.match(storage.getItem(listBackups(version, first.id)[0].key) ?? "", /first-user-backup/);
 import_strict.default.match(storage.getItem(listBackups(version, second.id)[0].key) ?? "", /second-user-backup/);
-console.log("PASS users: creation ordering, isolated storage keys, and per-user backup scopes");
+var ensured = ensureActiveUser(100, false);
+var izzat = ensured.users.find((u) => u.name === IZZAT_USER_NAME);
+var qarnawi = ensured.users.find((u) => u.name === QARNAWI_USER_NAME);
+import_strict.default.ok(izzat && qarnawi, "linked users \u0639\u0632\u0627\u062A \u0627\u0628\u0648 \u0631\u064A\u0627\u0634 and \u0645\u062D\u0645\u062F \u0627\u0644\u0642\u0631\u0646\u0627\u0648\u064A are seeded");
+import_strict.default.equal(izzat.defaultMethodId, IZZAT_METHOD_ID, "\u0639\u0632\u0627\u062A \u0627\u0628\u0648 \u0631\u064A\u0627\u0634 user is bound to \u0639\u0632\u0627\u062A \u0627\u0628\u0648 \u0631\u064A\u0627\u0634 method");
+import_strict.default.equal(qarnawi.defaultMethodId, QARNAWI_METHOD_ID, "\u0645\u062D\u0645\u062F \u0627\u0644\u0642\u0631\u0646\u0627\u0648\u064A user is bound to \u0645\u062D\u0645\u062F \u0627\u0644\u0642\u0631\u0646\u0627\u0648\u064A method");
+console.log("PASS users: creation ordering, isolated storage keys, per-user backup scopes, and linked workshop users");

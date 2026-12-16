@@ -3,6 +3,7 @@ import { Check, Copy, FileUp, Layers, Plus, Sparkles, Trash2, Upload, X } from "
 import type {
   BackMountMode,
   Cabinet,
+  CarcassDepthMode,
   EdgeBandingThickness,
   EdgeRuleMode,
   FittingLinkRule,
@@ -19,7 +20,7 @@ import {
   extractMethodFromProjectJson,
   type ImportedJsonMethodResult,
 } from "../lib/polyboard";
-import { uid } from "../lib/defaults";
+import { UNIVERSAL_PROFILE_ID, normalizeDrawerProfiles, uid } from "../lib/defaults";
 import { Btn, Field, Num } from "./ui";
 
 const JOINT_LABELS: { key: keyof ManufacturingMethod["fittings"]; label: string }[] = [
@@ -63,6 +64,7 @@ export function MethodsModal({
 
   if (!open) return null;
 
+  const drawerProfiles = normalizeDrawerProfiles(settings.drawerProfiles);
   const active = methods.find((m) => m.id === selectedId) ?? methods[0];
   const isBuiltin = active.id === DEFAULT_METHOD_ID || !!active.builtin;
   const selectedCabinet = cabinets.find((c) => c.id === selectedCabinetId) ?? cabinets[0] ?? null;
@@ -237,6 +239,7 @@ export function MethodsModal({
               {methods.map((m) => {
                 const isSel = m.id === active.id;
                 const isProjDef = settings.activeMethodId === m.id;
+                const slideProf = drawerProfiles.find((p) => p.id === (m.defaultDrawerProfileId ?? UNIVERSAL_PROFILE_ID)) ?? drawerProfiles[0];
                 return (
                   <button
                     key={m.id}
@@ -249,7 +252,7 @@ export function MethodsModal({
                     }`}
                   >
                     <div className="flex items-center justify-between gap-1">
-                      <span className={`truncate text-[12px] font-semibold ${isSel ? "text-sky-800 dark:text-sky-200" : "text-ink-100"}`}>
+                      <span dir="auto" className={`truncate text-[12px] font-semibold ${isSel ? "text-sky-800 dark:text-sky-200" : "text-ink-100"}`}>
                         {m.name}
                       </span>
                       {isProjDef && (
@@ -259,8 +262,8 @@ export function MethodsModal({
                       )}
                     </div>
                     <div className="mt-0.5 truncate text-[10px] text-ink-400">
-                      {m.structure.topPriority}/{m.structure.bottomPriority} · {m.structure.backMode} back
-                      {m.workshopSettings ? ` · ${m.workshopSettings.bodyThk}mm` : ""}
+                      {m.structure.topPriority}/{m.structure.bottomPriority} · {m.structure.carcassDepthMode === "deduct-back-only" ? "depth -5mm back" : `${m.structure.backMode} back`}
+                      {slideProf ? ` · ${slideProf.brand}` : ""}
                     </div>
                   </button>
                 );
@@ -436,7 +439,22 @@ export function MethodsModal({
                 </Field>
               </div>
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <Field label="Depth Deduction Rule">
+                  <select
+                    className="inp !py-1.5 text-[12px]"
+                    disabled={isBuiltin}
+                    value={active.structure.carcassDepthMode ?? "deduct-front-and-back"}
+                    onChange={(e) =>
+                      updateMethod({
+                        structure: { ...active.structure, carcassDepthMode: e.target.value as CarcassDepthMode },
+                      })
+                    }
+                  >
+                    <option value="deduct-front-and-back">Deduct Front + Back (Standard)</option>
+                    <option value="deduct-back-only">Deduct Back Only (-5mm · Doors Outside)</option>
+                  </select>
+                </Field>
                 <Field label="Back Panel Mounting">
                   <select
                     className="inp !py-1.5 text-[12px]"
@@ -509,10 +527,24 @@ export function MethodsModal({
               </div>
             </div>
 
-            {/* Section 2: Edge Banding */}
+            {/* Section 2: Edge Banding & Drawer Slide Brand */}
             <div className="rounded-xl border border-slate-200 dark:border-white/[0.08] bg-slate-50/70 dark:bg-ink-950/50 p-3.5 space-y-3">
-              <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-200">Edge Banding Defaults</div>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-200">Edge Banding &amp; Default Drawer Slide Hardware</div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <Field label="Default Slide Brand (Universal First)">
+                  <select
+                    className="inp !py-1.5 text-[12px]"
+                    disabled={isBuiltin}
+                    value={active.defaultDrawerProfileId ?? UNIVERSAL_PROFILE_ID}
+                    onChange={(e) => updateMethod({ defaultDrawerProfileId: e.target.value })}
+                  >
+                    {drawerProfiles.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.brand} · {p.model}{p.archived ? " (archived)" : ""}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
                 <Field label="Automatic Banding Rule">
                   <select
                     className="inp !py-1.5 text-[12px]"
@@ -538,6 +570,9 @@ export function MethodsModal({
                   </select>
                 </Field>
               </div>
+              <p className="text-[10.5px] text-ink-400">
+                Universal is ordered first across all methods; Blum, DOMICILE, and any by-hand custom profile remain selectable per cabinet or drawer.
+              </p>
             </div>
 
             {/* Section 3: Fitting Links */}
@@ -637,7 +672,13 @@ export function MethodsModal({
                 size="sm"
                 variant="ok"
                 onClick={() => {
-                  onUpdateSettings((s) => ({ ...s, activeMethodId: active.id }));
+                  onUpdateSettings((s) => ({
+                    ...s,
+                    activeMethodId: active.id,
+                    ...(active.defaultDrawerProfileId && s.drawerProfiles?.some((p) => p.id === active.defaultDrawerProfileId)
+                      ? { defaultDrawerProfileId: active.defaultDrawerProfileId }
+                      : {}),
+                  }));
                   onApplyToAllCabinets(active.id);
                   onClose();
                 }}
