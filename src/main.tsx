@@ -10,15 +10,24 @@ import App from "./App";
 if ("serviceWorker" in navigator && location.protocol !== "file:") {
   if (import.meta.env.PROD) {
     window.addEventListener("load", () => {
+      const hadController = !!navigator.serviceWorker.controller;
+      let reloading = false;
+      navigator.serviceWorker.addEventListener("controllerchange", () => {
+        if (!hadController || reloading) return;
+        reloading = true;
+        window.location.reload();
+      });
       navigator.serviceWorker
         .register("./sw.js")
         .then((reg) => {
+          reg.update().catch(() => {});
           reg.addEventListener("updatefound", () => {
             const nw = reg.installing;
             if (!nw) return;
             nw.addEventListener("statechange", () => {
               if (nw.state === "installed" && navigator.serviceWorker.controller) {
-                console.log("[CNC-PRO] New offline version ready — reload to update");
+                console.log("[CNC-PRO] New offline version ready — updating");
+                nw.postMessage({ type: "SKIP_WAITING" });
               }
             });
           });

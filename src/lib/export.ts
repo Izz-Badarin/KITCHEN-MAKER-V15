@@ -338,8 +338,8 @@ export function cutListHtml(cabs: Cabinet[], S: Settings, ov: GrainOverrides = {
   const parts = allParts(cabs, S, ov, panels, rot, {}, size, cutList);
   const trs = parts
     .map(
-      (p, i) => `<tr><td>${p.partNumber ?? i + 1}</td><td>${p.cabName}</td><td>${p.name}</td><td>${matLabel(S, p)}</td>
-      <td>${p.thickness}</td><td>${p.w}</td><td>${p.h}</td><td>${p.qty}</td><td>${bandStr(p.band)}</td><td>${((bandLengthMm(p) * p.qty) / 1000).toFixed(2)}</td><td>${p.holes.length * p.qty}</td></tr>`,
+      (p, i) => `<tr><td>${p.partNumber ?? i + 1}</td><td>${escH(p.cabName)}</td><td>${escH(p.name)}</td><td>${escH(matLabel(S, p))}</td>
+      <td>${p.thickness}</td><td>${p.w}</td><td>${p.h}</td><td>${p.qty}</td><td>${escH(bandStr(p.band))}</td><td>${((bandLengthMm(p) * p.qty) / 1000).toFixed(2)}</td><td>${p.holes.length * p.qty}</td></tr>`,
     )
     .join("");
   return `<!doctype html><html><head><meta charset="utf-8"><title>Cut list</title>
@@ -778,7 +778,7 @@ export function clientQuoteHtml(cabs: Cabinet[], S: Settings, opts: ClientQuoteO
 }
 
 export function openPrintWindow(html: string) {
-  // Print cleanly via hidden frame so it always works inside sandboxed iframes
+  // Print cleanly via hidden frame so it always works offline and inside sandboxed iframes
   try {
     const iframe = document.createElement("iframe");
     iframe.style.position = "fixed";
@@ -786,15 +786,29 @@ export function openPrintWindow(html: string) {
     iframe.style.height = "0";
     iframe.style.border = "0";
     iframe.style.visibility = "hidden";
-    iframe.srcdoc = html;
+    // Strip inline auto-print trigger so parent onload drives printing once without double-dialogs
+    iframe.srcdoc = html.replace(/<script>\s*window\.onload\s*=\s*\(\)\s*=>\s*window\.print\(\)\s*<\/script>/gi, "");
+    const cleanup = () => {
+      try {
+        iframe.remove();
+      } catch {}
+    };
     iframe.onload = () => {
       try {
-        iframe.contentWindow?.focus();
-        iframe.contentWindow?.print();
+        const win = iframe.contentWindow;
+        if (!win) {
+          download("print-report.html", html, "text/html");
+          cleanup();
+          return;
+        }
+        win.addEventListener("afterprint", cleanup, { once: true });
+        win.focus();
+        win.print();
+        window.setTimeout(cleanup, 60000);
       } catch {
         download("print-report.html", html, "text/html");
+        cleanup();
       }
-      window.setTimeout(() => iframe.remove(), 4000);
     };
     document.body.appendChild(iframe);
   } catch {

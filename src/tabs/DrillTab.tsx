@@ -256,7 +256,7 @@ export function DrillTab({
   };
 
   return (
-    <div className="cad-pane flex flex-1 min-h-0 flex-col overflow-hidden bg-ink-900 dark:bg-[#0b121e]">
+    <div className="cad-pane flex flex-1 min-h-0 flex-col lg:overflow-hidden bg-ink-900 dark:bg-[#0b121e]">
       {/* Header bar */}
       <div className="cad-pane-header shrink-0 flex-wrap gap-2 py-2">
         <div className="flex items-center gap-2 min-w-0">

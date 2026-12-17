@@ -15,7 +15,7 @@
    Robust offline for plane mode: cache-first, navigation fallback, background sync safe.
    Works when served via http(s) — file:// can't use SW, but single-file build works there without SW.
 */
-const CACHE = "cnc-cabinet-designer-v21";
+const CACHE = "cnc-cabinet-designer-v22";
 const PRECACHE = ["./", "./index.html", "./manifest.webmanifest", "./icon.svg"];
 
 self.addEventListener("install", (event) => {
@@ -62,13 +62,15 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Navigation: try network first, fallback to cache index.html (SPA)
+  // Navigation: try fresh network first, fallback to cache index.html (SPA)
   if (req.mode === "navigate") {
     event.respondWith(
-      fetch(req)
+      fetch(req, { cache: "no-cache" })
         .then((res) => {
-          const copy = res.clone();
-          caches.open(CACHE).then((c) => c.put(req, copy)).catch(() => {});
+          if (res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE).then((c) => c.put("./index.html", copy)).catch(() => {});
+          }
           return res;
         })
         .catch(() => caches.match("./index.html").then((c) => c || caches.match("./")))

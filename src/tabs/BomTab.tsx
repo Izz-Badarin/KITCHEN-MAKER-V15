@@ -354,7 +354,7 @@ export function BomTab({ cabinets, settings, panels = [], grain = {}, rotation =
           </div>
         </div>
 
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto overflow-y-hidden">
           <table className="tbl w-full">
             <caption className="sr-only">BOM quantities, editable unit prices, and estimated extended cost</caption>
             <thead><tr><th scope="col">Category</th><th scope="col">Item</th><th scope="col" className="!text-right" title="Real (net) quantity">Net</th><th scope="col" className="!text-right" title={`Order = net + ${wastePct}% waste ONLY for edge banding, shelf pins and hinges; all other items are ordered at the exact net (Settings → BOM)`}>Order (+{wastePct}%)</th><th scope="col">Unit</th><th scope="col">Unit cost</th><th scope="col" className="!text-right">Extended cost</th><th scope="col">Note</th></tr></thead>

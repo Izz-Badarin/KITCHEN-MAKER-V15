@@ -204,7 +204,7 @@ export function CutListTab({
   const overriddenInView = filtered.filter((p) => p.sizeOverride).length;
 
   return (
-    <div className="cad-pane rounded-[5px] border border-slate-200 dark:border-white/[0.08] overflow-hidden anim-rise">
+    <div className="cad-pane shrink-0 rounded-[5px] border border-slate-200 dark:border-white/[0.08] overflow-hidden anim-rise">
       <div className="cad-pane-header flex-wrap gap-2">
         <div className="flex items-center gap-2">
           <LayoutList size={15} className="text-sky-600 dark:text-sky-400" />
@@ -313,7 +313,7 @@ export function CutListTab({
         </div>
       </div>
 
-      <div className="p-4 space-y-4">
+      <div className="p-2.5 sm:p-4 space-y-4">
         <p className="hint">
           Span panels (tops, bottoms, shelves, sections) and backs keep their <span className="text-sky-700 dark:text-sky-300 font-medium">grain along the length</span>; every
           other piece is <span className="text-sky-700 dark:text-sky-300 font-medium">rotated once (length ↔ width)</span> before grain lock is applied. {t(lang, "grainHint")} The{" "}
@@ -387,7 +387,7 @@ export function CutListTab({
                   <RotateCw size={12} /> Rotate group 90°
                 </button>
               </div>
-              <div className="overflow-x-auto">
+              <div className="overflow-x-auto overflow-y-hidden">
                 <table className="tbl w-full min-w-[860px]">
                 <caption className="sr-only">{matLabel} {thk} mm material cut list</caption>
                 <thead className="bg-slate-100/90 dark:bg-ink-900/80">

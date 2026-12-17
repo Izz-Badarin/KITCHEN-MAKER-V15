@@ -2051,7 +2051,7 @@ export default function App() {
           className={`flex min-w-0 shrink-0 lg:shrink lg:min-h-0 flex-1 flex-col ${
             isViewportLockedHeight
               ? "lg:overflow-hidden"
-              : "lg:overflow-y-auto lg:overscroll-y-contain p-2.5 sm:p-3 lg:p-4"
+              : "lg:overflow-y-auto lg:overscroll-y-contain [&>*]:shrink-0 p-2.5 sm:p-3 lg:p-4"
           }`}
         >
           {stage === "design" && designView === "studio" && (

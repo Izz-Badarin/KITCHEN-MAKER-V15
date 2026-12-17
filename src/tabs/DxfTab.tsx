@@ -118,7 +118,7 @@ export function DxfTab({
   };
 
   return (
-    <div className="cad-pane rounded-[5px] border border-slate-200 dark:border-white/[0.08] overflow-hidden anim-rise">
+    <div className="cad-pane shrink-0 rounded-[5px] border border-slate-200 dark:border-white/[0.08] overflow-hidden anim-rise">
       <div className="cad-pane-header flex-wrap gap-2">
         <div className="flex items-center gap-2">
           <FolderDown size={15} className="text-sky-600 dark:text-sky-400" />
@@ -144,7 +144,7 @@ export function DxfTab({
         )}
       </div>
 
-      <div className="p-4 space-y-4">
+      <div className="p-2.5 sm:p-4 space-y-4">
         {hasOverride && (
           <div className="flex items-start gap-2 rounded-[4px] border border-amber-500/35 dark:border-amber-400/40 bg-amber-50 dark:bg-amber-400/10 px-3 py-2 text-[12px] text-amber-900 dark:text-amber-200">
             <Layers size={15} className="mt-0.5 shrink-0 text-amber-600 dark:text-amber-400" />
@@ -210,7 +210,7 @@ export function DxfTab({
           </div>
         )}
 
-        <div className="overflow-x-auto rounded-[4px] border border-slate-200 dark:border-white/[0.08]">
+        <div className="overflow-x-auto overflow-y-hidden rounded-[4px] border border-slate-200 dark:border-white/[0.08]">
           <table className="tbl w-full min-w-[560px]">
             <thead>
               <tr><th>File</th><th>Contents</th><th className="!text-right">Sheets</th><th className="!text-right">Parts</th><th className="!text-right">Avg util</th></tr>
