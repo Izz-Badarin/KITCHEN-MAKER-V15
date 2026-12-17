@@ -1284,15 +1284,19 @@ export function generateRoomParts(project: ProjectInfo | undefined | null, cabs:
   });
 
   if (room.continuousPlinth) {
-    for (const slab of slabs) {
-      const hasKicked = cabs.some((c) => c.hasToeKick && BASE_TYPES.has(c.type));
-      if (hasKicked) {
+    const kickedHeights = cabs
+      .filter((c) => c.hasToeKick && BASE_TYPES.has(c.type))
+      .map((c) => (typeof c.kickHeight === "number" && Number.isFinite(c.kickHeight) && c.kickHeight >= 0 ? c.kickHeight : S.kickHeight))
+      .filter((h) => h > 0);
+    const plinthH = kickedHeights.length > 0 ? Math.max(...kickedHeights) : 0;
+    if (plinthH > 0) {
+      for (const slab of slabs) {
         parts.push({
           cabId: `room:plinth:${slab.id}`,
           cabName: "Room Elements",
           name: `Continuous Plinth Fascia (${slab.id})`,
           w: Math.max(40, Math.round((slab.width - room.countertop.sideOverhang * 2) * 10) / 10),
-          h: S.kickHeight,
+          h: plinthH,
           qty: 1,
           material: "plywood",
           thickness: S.bodyThk,
@@ -1303,7 +1307,7 @@ export function generateRoomParts(project: ProjectInfo | undefined | null, cabs:
           shape: "rect",
           outline: [],
           grain: true,
-          note: `Continuous room toe-kick strip · ${S.kickHeight}mm`,
+          note: `Continuous room toe-kick strip · ${plinthH}mm`,
         });
       }
     }

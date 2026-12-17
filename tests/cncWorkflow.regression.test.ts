@@ -18,7 +18,10 @@ import {
   reNestUnlockedPartsOnSheet,
 } from "../src/lib/camEngine";
 import { runCncValidation } from "../src/lib/cncValidation";
+import { buildDxfFromSheets } from "../src/lib/dxf";
+import { generateCncSheetProgram } from "../src/lib/gcode";
 import { toolpathGeometrySignature } from "../src/lib/toolpath";
+import { createZipArchive } from "../src/lib/zip";
 import type { CncOperationSpec, CncProjectState, ProjectInfo } from "../src/types";
 
 const syntecE60 = createSyntecE60AtcPreset(SYNTEC_E60_ATC_MACHINE_ID);
@@ -225,4 +228,91 @@ const serialized = JSON.parse(JSON.stringify(fakeProject)) as Partial<ProjectInf
 assert.equal(serialized.cncState?.workflowMode, "point-to-point");
 assert.equal(serialized.cncState?.operationOverrides?.[`${partCanonicalKey(sidePanel)}::profile`]?.stepDown, 4.5);
 
-console.log("All 10 CNC workflow regression scenarios passed.");
+// Scenario 11: Out-of-the-box DEFAULT_SETTINGS produce ready-to-run CNC G-code, validation pass, PTP, ZIP & R12 DXF
+const defaultProfile = DEFAULT_SETTINGS.machineProfiles.find((m) => m.id === DEFAULT_SETTINGS.activeMachineProfileId);
+assert.ok(defaultProfile && defaultProfile.rapidRate > 0 && defaultProfile.customConfigured, "DEFAULT_SETTINGS must activate a ready-to-run machine preset");
+const drawerBaseCab = makeCabinet("base", 600, 720, 560, "Default Drawer Base", DEFAULT_SETTINGS);
+drawerBaseCab.rows[0].columns[0].drawers = [
+  { id: "d-top", frontHeight: 160, hidden: false, slideDepthCm: 45, profileId: DEFAULT_SETTINGS.defaultDrawerProfileId },
+];
+const defaultDoorCab = makeCabinet("doorBase", 800, 720, 560, "Default Door Base", DEFAULT_SETTINGS);
+const defaultTallCab = makeCabinet("tall", 600, 2100, 560, "Default Tall", DEFAULT_SETTINGS);
+const oobParts = allPartsMerged([drawerBaseCab, defaultDoorCab, defaultTallCab], DEFAULT_SETTINGS).filter((p) => !p.reference);
+const oobGroups = await runNesting(oobParts, DEFAULT_SETTINGS, () => {}, () => false);
+assert.ok(oobGroups.length > 0 && oobGroups[0].sheets.length > 0, "Out-of-the-box nesting succeeds with zero setup");
+
+const oobZipFiles: { name: string; content: string }[] = [];
+for (const grp of oobGroups) {
+  for (const sheet of grp.sheets) {
+    const nc = generateCncSheetProgram(
+      sheet,
+      defaultProfile,
+      {
+        stockWidth: sheet.sheetW,
+        stockHeight: sheet.sheetH,
+        stockThickness: sheet.thickness,
+        safeZ: defaultProfile.defaultSafeZ ?? 100,
+        origin: DEFAULT_SETTINGS.cncSimulation.origin,
+        clamps: [],
+      },
+      {
+        grooveDepth: DEFAULT_SETTINGS.cncSimulation.grooveDepth,
+        tabCount: DEFAULT_SETTINGS.cncSimulation.tabCount,
+        tabWidth: DEFAULT_SETTINGS.cncSimulation.tabWidth,
+        tabThickness: DEFAULT_SETTINGS.cncSimulation.tabThickness,
+        sheetMargin: DEFAULT_SETTINGS.sheetMargin,
+        workOffset: "G54",
+        rampEnabled: true,
+        rampLengthMm: 24,
+        holdDownMode: "tabs",
+        machineHomeX: defaultProfile.homeX ?? 0,
+        machineHomeY: defaultProfile.homeY ?? 3060,
+        machineParkZ: defaultProfile.parkZ ?? 100,
+      },
+      grp.unplaced,
+    );
+    assert.deepEqual(nc.issues, [], `Out-of-the-box ${grp.material} sheet ${sheet.index + 1} must emit CNC G-code with zero issues`);
+    assert.ok(nc.program.includes("(STOCK)") && nc.program.includes("G90 G80 G54") && nc.program.includes("M30"), "Sheet NC program contains valid Syntec header & footer");
+    oobZipFiles.push({ name: `${grp.material}-${sheet.thickness}mm-sheet-${sheet.index + 1}.TXT`, content: nc.program });
+  }
+}
+const oobZip = createZipArchive(oobZipFiles);
+assert.ok(oobZip.byteLength > 100 && oobZip[0] === 0x50 && oobZip[1] === 0x4b, "Batch CNC export builds valid PK ZIP archive");
+
+const oobDxf = buildDxfFromSheets([{ key: oobGroups[0].key, sheet: oobGroups[0].sheets[0] }], DEFAULT_SETTINGS, true);
+assert.ok(oobDxf.includes("ENTITIES") && oobDxf.trimEnd().endsWith("EOF"), "Nested sheet emits valid AutoCAD R12 DXF");
+
+const oobDoorPart = oobParts.find((p) => /door/i.test(p.name) && p.holes.some((h) => Math.abs(h.dia - 35) <= 1));
+assert.ok(oobDoorPart, "Default Door Base cabinet yields door panel with 35mm hinge bores");
+const oobDoorOps = recognizePartOperations(oobDoorPart, defaultProfile, DEFAULT_SETTINGS);
+const oobPtp = generatePointToPointProgram(
+  oobDoorPart,
+  oobDoorOps,
+  defaultProfile,
+  { safeZ: defaultProfile.defaultSafeZ ?? 100, origin: "bottom-left" },
+  { workOffset: "G54", machineHomeX: 0, machineHomeY: 3060, machineParkZ: 100 },
+);
+assert.deepEqual(oobPtp.issues, [], "Point-to-Point Syntec export runs with zero issues out-of-the-box");
+assert.ok(oobPtp.program.includes("M30") && oobPtp.extension === ".TXT", "Point-to-Point outputs ready Syntec .TXT program");
+
+const oobOpsMap = new Map(oobParts.map((p) => [partCanonicalKey(p), recognizePartOperations(p, defaultProfile, DEFAULT_SETTINGS)]));
+const oobReport = runCncValidation({
+  mode: "nesting",
+  profile: defaultProfile,
+  controller: defaultProfile.controller,
+  parts: oobParts,
+  selectedPartKeys: new Set(oobParts.map(partCanonicalKey)),
+  operationsByPart: oobOpsMap,
+  activeSheet: oobGroups[0].sheets[0],
+  unplacedCount: oobGroups[0].unplaced,
+  safeZ: defaultProfile.defaultSafeZ ?? 100,
+  machineHomeX: defaultProfile.homeX ?? 0,
+  machineHomeY: defaultProfile.homeY ?? 3060,
+  machineParkZ: defaultProfile.parkZ ?? 100,
+  hasGeneratedToolpaths: true,
+  hasSimulated: true,
+});
+assert.equal(oobReport.canExport, true, "Out-of-the-box CNC validation passes immediately without blocking");
+assert.equal(oobReport.errors.length, 0);
+
+console.log("All 11 CNC workflow regression scenarios passed.");

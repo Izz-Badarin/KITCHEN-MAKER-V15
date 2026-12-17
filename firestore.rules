@@ -48,7 +48,11 @@ service cloud.firestore {
 
     function isValidProject(data, userId) {
       return data.keys().hasAll(['ownerUid', 'name', 'status', 'cabinetCount', 'settings', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerUid', 'name', 'status', 'clientName', 'notes', 'cabinetCount', 'settings', 'room', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerUid', 'name', 'status', 'clientName', 'customerId', 'notes',
+          'cabinetCount', 'settings', 'room', 'panels', 'bomCurrency', 'bomUnitCosts',
+          'overrides', 'createdAt', 'updatedAt'
+        ])
         && data.ownerUid is string
         && data.ownerUid == userId
         && data.ownerUid == request.auth.uid
@@ -56,8 +60,9 @@ service cloud.firestore {
         && data.name is string
         && data.name.size() >= 1
         && data.name.size() <= 120
-        && data.status in ['draft', 'quoted', 'released', 'manufacturing']
+        && data.status in ['draft', 'quoted', 'production', 'done', 'released', 'manufacturing']
         && (!('clientName' in data) || (data.clientName is string && data.clientName.size() <= 120))
+        && (!('customerId' in data) || (data.customerId is string && data.customerId.size() <= 128))
         && (!('notes' in data) || (data.notes is string && data.notes.size() <= 2000))
         && data.cabinetCount is number
         && data.cabinetCount >= 0
@@ -65,6 +70,10 @@ service cloud.firestore {
         && data.settings is map
         && data.settings.keys().size() <= 250
         && (!('room' in data) || (data.room is map && data.room.keys().size() <= 60))
+        && (!('panels' in data) || (data.panels is list && data.panels.size() <= 200 && (data.panels.size() == 0 || data.panels[0] is map)))
+        && (!('bomCurrency' in data) || (data.bomCurrency is string && data.bomCurrency.size() <= 16))
+        && (!('bomUnitCosts' in data) || (data.bomUnitCosts is map && data.bomUnitCosts.keys().size() <= 200))
+        && (!('overrides' in data) || (data.overrides is map && data.overrides.keys().size() <= 10))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -149,7 +158,8 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'name', 'status', 'clientName', 'notes', 'cabinetCount', 'settings', 'room', 'updatedAt'
+            'name', 'status', 'clientName', 'customerId', 'notes', 'cabinetCount',
+            'settings', 'room', 'panels', 'bomCurrency', 'bomUnitCosts', 'overrides', 'updatedAt'
           ]);
         allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(projectId) && isOwner(userId);
 

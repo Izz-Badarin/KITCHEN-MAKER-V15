@@ -1,10 +1,12 @@
 import { useMemo, useState } from "react";
-import { AlertCircle, Check, Clipboard, Download, FileCode2, Layers, ShieldCheck } from "lucide-react";
+import { AlertCircle, Check, Clipboard, Cpu, Download, FileArchive, FileCode2, ShieldCheck } from "lucide-react";
 import type { CncController, CncWorkflowMode, MachineToolProfile, Part, Settings } from "../../types";
 import type { Sheet } from "../../lib/nesting";
 import type { CncValidationReport } from "../../lib/cncValidation";
+import { SYNTEC_E60_VERIFIED_MACHINE_ID } from "../../lib/atcTools";
 import { cncProgramExtension, cncProgramFormatLabel } from "../../lib/gcode";
 import { buildSheetMachiningIR, postProcessorRegistry } from "../../lib/postProcessors";
+import { toSyntecCrlf } from "../../lib/syntecPostProcessor";
 import { downloadRaw } from "../../lib/export";
 import { Btn } from "../ui";
 
@@ -29,6 +31,9 @@ export function CncExportPanel({
   rpmVerified,
   onDownloadCurrent,
   onDownloadAllSheets,
+  totalProjectSheets,
+  onDownloadAllProjectZip,
+  onUseReadySyntecPreset,
   batchExportMessage,
   estimatedSeconds,
 }: {
@@ -52,6 +57,9 @@ export function CncExportPanel({
   rpmVerified: boolean;
   onDownloadCurrent: () => void;
   onDownloadAllSheets: () => void;
+  totalProjectSheets?: number;
+  onDownloadAllProjectZip?: () => void;
+  onUseReadySyntecPreset?: () => void;
   batchExportMessage: string;
   estimatedSeconds: number | null;
 }) {
@@ -132,7 +140,7 @@ export function CncExportPanel({
 
       {/* Validation Status */}
       {!validationReport.canExport ? (
-        <div className="rounded-[5px] border border-red-500/40 bg-red-50 dark:bg-red-500/[0.08] p-2.5 text-[11px] text-red-800 dark:text-red-200 space-y-1" role="alert">
+        <div className="rounded-[5px] border border-red-500/40 bg-red-50 dark:bg-red-500/[0.08] p-2.5 text-[11px] text-red-800 dark:text-red-200 space-y-2" role="alert">
           <div className="flex items-center gap-1.5 font-semibold">
             <AlertCircle size={13} /> Export Blocked ({validationReport.errors.length} error{validationReport.errors.length === 1 ? "" : "s"})
           </div>
@@ -141,6 +149,11 @@ export function CncExportPanel({
               <li key={e.id}>{e.title}: {e.message}</li>
             ))}
           </ul>
+          {onUseReadySyntecPreset && profile?.id !== SYNTEC_E60_VERIFIED_MACHINE_ID && (!profile || profile.rapidRate <= 0 || profile.tools.some((t) => t.enabled && t.maxStepDown <= 0)) && (
+            <Btn size="sm" variant="primary" onClick={onUseReadySyntecPreset}>
+              <Cpu size={12} /> Switch to Ready Syntec E60 Preset
+            </Btn>
+          )}
         </div>
       ) : (
         <div className="rounded-[5px] border border-teal-500/35 bg-teal-50 dark:bg-teal-400/[0.08] px-2.5 py-2 text-[11px] text-teal-900 dark:text-teal-200 flex items-center gap-2">
@@ -158,20 +171,30 @@ export function CncExportPanel({
             {mode === "point-to-point" ? (activePart?.name ?? "this panel") : `Sheet ${(sheet?.index ?? 0) + 1}`}.
           </span>
         </label>
-        {mode === "nesting" && allSheets.length > 1 && (
+        {mode === "nesting" && ((totalProjectSheets ?? allSheets.length) > 1 || allSheets.length > 1) && (
           <label className="flex items-start gap-2 text-[10.5px] leading-snug text-ink-200 cursor-pointer">
             <input type="checkbox" className="chk mt-0.5 !h-3.5 !w-3.5" checked={batchAcknowledged} onChange={(e) => setBatchAcknowledged(e.target.checked)} />
-            <span>I verified layouts and clamp/vacuum hold-down across all {allSheets.length} sheets for batch export.</span>
+            <span>I verified layouts and clamp/vacuum hold-down across all {totalProjectSheets ?? allSheets.length} sheets for batch export.</span>
           </label>
         )}
 
         <div className="flex flex-wrap gap-1.5 pt-1">
           <Btn size="sm" variant="primary" disabled={!canSingleExport} onClick={onDownloadCurrent}>
-            <Download size={12} /> {mode === "point-to-point" ? "Export Panel NC" : `Download Sheet ${(sheet?.index ?? 0) + 1}`}
+            <Download size={12} /> {mode === "point-to-point" ? "Export Panel NC" : `Download Sheet ${(sheet?.index ?? 0) + 1} (${programExtension || cncProgramExtension(postController)})`}
           </Btn>
           {mode === "nesting" && (
             <Btn size="sm" disabled={!canBatchExport} onClick={onDownloadAllSheets}>
-              <Layers size={12} /> Batch Export All ({allSheets.length})
+              <FileArchive size={12} /> Material ZIP ({allSheets.length})
+            </Btn>
+          )}
+          {mode === "nesting" && onDownloadAllProjectZip && (totalProjectSheets ?? allSheets.length) > allSheets.length && (
+            <Btn
+              size="sm"
+              variant="ok"
+              disabled={!validationReport.canExport || !rpmVerified || !batchAcknowledged}
+              onClick={onDownloadAllProjectZip}
+            >
+              <FileArchive size={12} /> All Project Sheets ZIP ({totalProjectSheets})
             </Btn>
           )}
           <Btn size="sm" variant="default" disabled={!validationReport.canExport || !program} onClick={() => void handleCopy()}>
@@ -229,7 +252,8 @@ export function CncExportPanel({
               onClick={() => {
                 if (!dialectOutput || !sheet) return;
                 const name = `sheet-${sheet.index + 1}-${flipSide}-${dialectOutput.profile.id}${dialectOutput.profile.fileExtension}`.replace(/[^\w.-]+/g, "_");
-                downloadRaw(name, dialectOutput.content, "text/plain");
+                const payload = dialectOutput.profile.fileExtension === ".TXT" ? toSyntecCrlf(dialectOutput.content) : dialectOutput.content;
+                downloadRaw(name, payload, "text/plain");
               }}
             >
               <Download size={11} /> Export {dialectOutput?.profile.fileExtension ?? ""}

@@ -72,6 +72,7 @@ import {
 } from "../lib/camEngine";
 import { runCncValidation, type CncValidationIssue } from "../lib/cncValidation";
 import { downloadBlob, downloadRaw } from "../lib/export";
+import { createZipArchive } from "../lib/zip";
 import { useUiTheme } from "../lib/theme";
 import { Btn, Empty } from "../components/ui";
 import {
@@ -254,6 +255,7 @@ export function CncTab({
   }, [partsForNesting, settings, runId]);
 
   const groups = nestProgress.groups;
+  const totalProjectSheets = useMemo(() => groups.reduce((sum, g) => sum + g.sheets.length, 0), [groups]);
   const activeGroup = groups.find((g) => g.key === groupKey) ?? groups[0] ?? null;
   const activeSheet = activeGroup?.sheets[sheetIndex] ?? activeGroup?.sheets[0] ?? null;
   const activeSheetIndex = activeGroup?.sheets[sheetIndex] ? sheetIndex : 0;
@@ -502,7 +504,15 @@ export function CncTab({
             ...profile,
             controller: postController,
             spindleSpeed: spindleRpm,
-            tools: profile.tools.map((t) => ({ ...t, spindleSpeed: spindleRpm > 0 ? spindleRpm : t.spindleSpeed })),
+            tools: profile.tools.map((t) => ({
+              ...t,
+              spindleSpeed:
+                t.kind === "router" || t.spindleSpeed <= 0
+                  ? spindleRpm > 0
+                    ? spindleRpm
+                    : t.spindleSpeed
+                  : t.spindleSpeed,
+            })),
           }
         : undefined,
     [profile, postController, spindleRpm],
@@ -1091,27 +1101,86 @@ export function CncTab({
     downloadRaw(`${baseName.replace(/[^\w.-]+/g, "_")}${activeProgramExt}`, payload, "text/plain");
   };
 
-  const handleDownloadAllSheets = () => {
-    if (!validationReport.canExport || !activeGroup || !configuredProfile) return;
+  const handleDownloadAllSheets = (allProjectGroups = false) => {
+    if (!validationReport.canExport || !configuredProfile) return;
+    const targetGroups = allProjectGroups ? groups : activeGroup ? [activeGroup] : [];
+    if (!targetGroups.length) return;
     const files: { name: string; content: string }[] = [];
-    for (const s of activeGroup.sheets) {
-      const lay = layoutBySheet[s.index] ?? {};
-      const cand: Sheet = {
-        ...s,
-        placed: s.placed.map((p, idx) => (lay[idx] ? { ...p, ...lay[idx] } : p)),
-      };
-      const res = generateCncSheetProgram(cand, configuredProfile, { ...sheetSetup, stockWidth: s.sheetW, stockHeight: s.sheetH, stockThickness: s.thickness }, sheetOptions, activeGroup.unplaced);
-      if (res.issues.length) {
-        setBatchExportMessage(`Export blocked on Sheet ${s.index + 1}: ${res.issues[0]}`);
-        return;
+    const ext = cncProgramExtension(postController);
+    for (const grp of targetGroups) {
+      const grpClampAxis = grp.clampAxis ?? (settings.nestDirection === "Y" ? "Y" : "X");
+      for (const s of grp.sheets) {
+        const lay = grp.key === groupKey ? (layoutBySheet[s.index] ?? {}) : {};
+        const cand: Sheet = {
+          ...s,
+          placed: s.placed.map((p, idx) => {
+            const pKey = partCanonicalKey(p.part);
+            const lock = cncState.lockedPlacements?.[pKey];
+            if (lock && lock.sheetIndex === s.index) {
+              return { ...p, x: lock.x, y: lock.y };
+            }
+            return lay[idx] ? { ...p, ...lay[idx] } : p;
+          }),
+        };
+        const candScrewHoles =
+          screwHolesEnabled && screwHoleToolNumber > 0
+            ? cncSheetClampHoleLocations(cand, margin, ATC_CLAMP_HOLE_DIAMETER, Math.max(5, settings.partClearance), origin, grpClampAxis).map(([x, y]) => ({
+                x,
+                y,
+                diameter: ATC_CLAMP_HOLE_DIAMETER,
+                depth: screwHoleDepth,
+                toolNumber: screwHoleToolNumber,
+              }))
+            : [];
+        const candDefaultOrder = cncSheetPartOrder(cand, candScrewHoles.map((h) => [h.x, h.y]), margin);
+        const candPartOrder =
+          postController === "syntec-atc"
+            ? candDefaultOrder
+            : (grp.key === groupKey ? partOrderBySheet[s.index] : undefined) ?? candDefaultOrder;
+        const candDefaultStarts = profile ? cncSheetDefaultStartNodes(cand, profile, margin, candPartOrder) : {};
+        const candStartNodes = Object.fromEntries(
+          cand.placed.map((placed, idx) => [
+            idx,
+            startNodePreferences[`${grp.key}:${partStartPreferenceKey(placed.part)}`] ??
+              startNodePreferences[`${grp.key}:similar:${partStartSimilarityPreferenceKey(placed.part)}`] ??
+              candDefaultStarts[idx] ??
+              0,
+          ]),
+        );
+        const res = generateCncSheetProgram(
+          cand,
+          configuredProfile,
+          { ...sheetSetup, stockWidth: cand.sheetW, stockHeight: cand.sheetH, stockThickness: cand.thickness },
+          {
+            ...sheetOptions,
+            partOrder: candPartOrder,
+            startNodesByPart: candStartNodes,
+            screwHoles: candScrewHoles,
+          },
+          grp.unplaced,
+        );
+        if (res.issues.length) {
+          setBatchExportMessage(`Export blocked on ${grp.material.toUpperCase()} Sheet ${s.index + 1}: ${res.issues[0]}`);
+          return;
+        }
+        files.push({
+          name: `${s.material}-${s.thickness}mm-sheet-${s.index + 1}-${postController}${ext}`.replace(/[^\w.-]+/g, "_"),
+          content: isSyntecOutput ? toSyntecCrlf(res.program) : res.program,
+        });
       }
-      files.push({
-        name: `${s.material}-${s.thickness}mm-sheet-${s.index + 1}-${postController}${cncProgramExtension(postController)}`.replace(/[^\w.-]+/g, "_"),
-        content: isSyntecOutput ? toSyntecCrlf(res.program) : res.program,
-      });
     }
-    files.forEach(({ name, content }) => downloadBlob(name, new Blob([content], { type: "text/plain;charset=utf-8" })));
-    setBatchExportMessage(`Started ${files.length} NC file download(s).`);
+    if (!files.length) return;
+    if (files.length === 1) {
+      downloadRaw(files[0].name, files[0].content, "text/plain");
+      setBatchExportMessage(`Downloaded ${files[0].name}.`);
+      return;
+    }
+    const zipBytes = createZipArchive(files);
+    const zipName = allProjectGroups
+      ? `all-project-sheets-${postController}.zip`
+      : `${activeGroup?.material ?? "sheet"}-${activeGroup?.thickness ?? 18}mm-all-sheets-${postController}.zip`;
+    downloadBlob(zipName.replace(/[^\w.-]+/g, "_"), new Blob([zipBytes as unknown as BlobPart], { type: "application/zip" }));
+    setBatchExportMessage(`Exported ${files.length} ready NC files into ${zipName}.`);
   };
 
   // Keyboard shortcuts
@@ -1268,9 +1337,23 @@ export function CncTab({
             <Btn
               size="sm"
               variant="ok"
-              disabled={!validationReport.canExport || !acknowledged || !rpmVerified || !activeProgram}
-              onClick={handleDownloadCurrent}
-              title={validationReport.canExport ? "Export NC Program" : "Complete validation & Step 6 sign-off first"}
+              disabled={!validationReport.canExport || !activeProgram}
+              onClick={() => {
+                if (!acknowledged || !rpmVerified) {
+                  setStep(6);
+                  setRightOpen(true);
+                  setBatchExportMessage("Confirm safety sign-off in Step 6 to download your NC file.");
+                  return;
+                }
+                handleDownloadCurrent();
+              }}
+              title={
+                !validationReport.canExport || !activeProgram
+                  ? "Resolve validation errors to enable CNC export"
+                  : !acknowledged || !rpmVerified
+                    ? "Click to open Step 6 sign-off and download NC file"
+                    : "Export NC Program"
+              }
             >
               <Download size={12} /> Export {activeProgramExt}
             </Btn>
@@ -1707,7 +1790,9 @@ export function CncTab({
                 batchAcknowledged={batchAcknowledged}
                 setBatchAcknowledged={setBatchAcknowledged}
                 onDownloadCurrent={handleDownloadCurrent}
-                onDownloadAllSheets={handleDownloadAllSheets}
+                onDownloadAllSheets={() => handleDownloadAllSheets(false)}
+                totalProjectSheets={totalProjectSheets}
+                onDownloadAllProjectZip={() => handleDownloadAllSheets(true)}
                 batchExportMessage={batchExportMessage}
                 estimatedSeconds={estimatedCutSeconds}
               />

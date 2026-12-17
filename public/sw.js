@@ -1,4 +1,6 @@
-/* CNC Cabinet Designer Pro — offline service worker v20
+/* CNC Cabinet Designer Pro — offline service worker v24
+   v24: out-of-the-box ready Syntec E60 CNC defaults, groove cutter assignment fix, and ZIP batch NC export.
+   v23: global undo/redo, cut-list search/sort, cloud delete/fidelity, CAD kickHeight fix, hardened API routes.
    v20: refreshes cached application code for corrected ArtCAM TDB profiles and T4/T5 routing.
    v18: keeps the application tab row visible while the project toolbar auto-hides.
    v12: small nesting groups explore remnant-focused randomized layouts.
@@ -15,7 +17,7 @@
    Robust offline for plane mode: cache-first, navigation fallback, background sync safe.
    Works when served via http(s) — file:// can't use SW, but single-file build works there without SW.
 */
-const CACHE = "cnc-cabinet-designer-v22";
+const CACHE = "cnc-cabinet-designer-v24";
 const PRECACHE = ["./", "./index.html", "./manifest.webmanifest", "./icon.svg"];
 
 self.addEventListener("install", (event) => {

@@ -33,6 +33,7 @@ import {
   PencilRuler,
   Plus,
   QrCode,
+  Redo2,
   Ruler,
   Save,
   Settings2,
@@ -41,6 +42,7 @@ import {
   SquareMousePointer,
   Sun,
   Trash2,
+  Undo2,
   UnfoldVertical,
   UserRound,
   Wifi,
@@ -49,6 +51,7 @@ import {
 import { onAuthStateChanged, type User as FirebaseUser } from "firebase/auth";
 import {
   auth,
+  deleteCloudProject,
   ensureUserProfileDoc,
   isCloudSupported,
   listCloudProjects,
@@ -388,7 +391,8 @@ export default function App() {
   }, [toast]);
 
   useEffect(() => {
-    if (!menuOpen && !cadMenuOpen) return;
+    const anyModal = !!confirmDialog || !!saveAsDialog?.open || cloudProjectsOpen;
+    if (!menuOpen && !cadMenuOpen && !anyModal) return;
     const onDown = (e: MouseEvent) => {
       if (menuOpen && !menuRef.current?.contains(e.target as Node)) setMenuOpen(false);
       if (cadMenuOpen && !cadMenuRef.current?.contains(e.target as Node)) setCadMenuOpen(null);
@@ -397,6 +401,9 @@ export default function App() {
       if (e.key === "Escape") {
         setMenuOpen(false);
         setCadMenuOpen(null);
+        if (confirmDialog) setConfirmDialog(null);
+        else if (saveAsDialog?.open) setSaveAsDialog(null);
+        else if (cloudProjectsOpen) setCloudProjectsOpen(false);
       }
     };
     window.addEventListener("mousedown", onDown);
@@ -405,7 +412,7 @@ export default function App() {
       window.removeEventListener("mousedown", onDown);
       window.removeEventListener("keydown", onKey);
     };
-  }, [menuOpen, cadMenuOpen]);
+  }, [menuOpen, cadMenuOpen, confirmDialog, saveAsDialog, cloudProjectsOpen]);
 
   const [gateOpen, setGateOpen] = useState(() => {
     try {
@@ -619,6 +626,89 @@ export default function App() {
     [emitCabinetParams, emitRoomMove],
   );
 
+  // Global bounded undo/redo across cabinet & project mutations (RoomPlanner & CncTab keep their own local undo)
+  type GlobalSnap = { cabinets: Cabinet[]; project: ProjectInfo };
+  const globalPastRef = useRef<GlobalSnap[]>([]);
+  const globalFutureRef = useRef<GlobalSnap[]>([]);
+  const settledHistoryRef = useRef<GlobalSnap>({ cabinets: boot.state.cabinets, project: boot.state.project });
+  const historyBurstTimerRef = useRef<number | null>(null);
+  const skipHistoryRef = useRef(false);
+  const [historyCounts, setHistoryCounts] = useState({ past: 0, future: 0 });
+
+  const resetGlobalHistory = useCallback((nextCabs: Cabinet[], nextProject: ProjectInfo) => {
+    if (historyBurstTimerRef.current !== null) {
+      window.clearTimeout(historyBurstTimerRef.current);
+      historyBurstTimerRef.current = null;
+    }
+    skipHistoryRef.current = true;
+    globalPastRef.current = [];
+    globalFutureRef.current = [];
+    settledHistoryRef.current = JSON.parse(JSON.stringify({ cabinets: nextCabs, project: nextProject })) as GlobalSnap;
+    setHistoryCounts({ past: 0, future: 0 });
+  }, []);
+
+  useEffect(() => {
+    if (skipHistoryRef.current) {
+      skipHistoryRef.current = false;
+      settledHistoryRef.current = JSON.parse(JSON.stringify({ cabinets, project })) as GlobalSnap;
+      return;
+    }
+    if (historyBurstTimerRef.current === null) {
+      const before = JSON.parse(JSON.stringify(settledHistoryRef.current)) as GlobalSnap;
+      globalPastRef.current = [...globalPastRef.current.slice(-34), before];
+      globalFutureRef.current = [];
+      setHistoryCounts({ past: globalPastRef.current.length, future: 0 });
+    } else {
+      window.clearTimeout(historyBurstTimerRef.current);
+    }
+    historyBurstTimerRef.current = window.setTimeout(() => {
+      historyBurstTimerRef.current = null;
+      settledHistoryRef.current = JSON.parse(JSON.stringify({ cabinets, project })) as GlobalSnap;
+    }, 450);
+  }, [cabinets, project]);
+
+  const performGlobalUndo = useCallback(() => {
+    if (globalPastRef.current.length === 0) return;
+    if (historyBurstTimerRef.current !== null) {
+      window.clearTimeout(historyBurstTimerRef.current);
+      historyBurstTimerRef.current = null;
+    }
+    const prevSnap = globalPastRef.current[globalPastRef.current.length - 1];
+    const currentSnap = JSON.parse(
+      JSON.stringify({ cabinets: stateRef.current.cabinets, project: stateRef.current.project }),
+    ) as GlobalSnap;
+    globalPastRef.current = globalPastRef.current.slice(0, -1);
+    globalFutureRef.current = [currentSnap, ...globalFutureRef.current.slice(0, 34)];
+    skipHistoryRef.current = true;
+    settledHistoryRef.current = JSON.parse(JSON.stringify(prevSnap)) as GlobalSnap;
+    setCabinetsState(prevSnap.cabinets.map(migrateCabinet));
+    setProjectState(sanitizeProject(prevSnap.project));
+    setSelectedId((cur) => (cur && prevSnap.cabinets.some((c) => c.id === cur) ? cur : (prevSnap.cabinets[0]?.id ?? null)));
+    setHistoryCounts({ past: globalPastRef.current.length, future: globalFutureRef.current.length });
+    showToast("Undid last change", "ok");
+  }, [showToast]);
+
+  const performGlobalRedo = useCallback(() => {
+    if (globalFutureRef.current.length === 0) return;
+    if (historyBurstTimerRef.current !== null) {
+      window.clearTimeout(historyBurstTimerRef.current);
+      historyBurstTimerRef.current = null;
+    }
+    const nextSnap = globalFutureRef.current[0];
+    const currentSnap = JSON.parse(
+      JSON.stringify({ cabinets: stateRef.current.cabinets, project: stateRef.current.project }),
+    ) as GlobalSnap;
+    globalFutureRef.current = globalFutureRef.current.slice(1);
+    globalPastRef.current = [...globalPastRef.current.slice(-34), currentSnap];
+    skipHistoryRef.current = true;
+    settledHistoryRef.current = JSON.parse(JSON.stringify(nextSnap)) as GlobalSnap;
+    setCabinetsState(nextSnap.cabinets.map(migrateCabinet));
+    setProjectState(sanitizeProject(nextSnap.project));
+    setSelectedId((cur) => (cur && nextSnap.cabinets.some((c) => c.id === cur) ? cur : (nextSnap.cabinets[0]?.id ?? null)));
+    setHistoryCounts({ past: globalPastRef.current.length, future: globalFutureRef.current.length });
+    showToast("Redid change", "ok");
+  }, [showToast]);
+
   const deletedUserIdsRef = useRef<Set<string>>(new Set());
 
   const saveActiveUserNow = useCallback(() => {
@@ -652,6 +742,7 @@ export default function App() {
       const st = loadPersistedForUser(id, targetUser);
       setActiveUserIdState(id);
       setUsers(allUsers);
+      resetGlobalHistory(st.cabinets, st.project);
       setSettingsState(st.settings);
       setCabinetsState(st.cabinets);
       setProjectState(st.project);
@@ -671,7 +762,7 @@ export default function App() {
       setQuotaWarn(null);
       return true;
     },
-    [activeUserId, saveActiveUserNow],
+    [activeUserId, resetGlobalHistory, saveActiveUserNow],
   );
 
   const handleCreateUser = useCallback(
@@ -935,8 +1026,10 @@ export default function App() {
         );
       } catch {}
     }
+    const freshProj = defaultProject();
+    resetGlobalHistory([], freshProj);
     setCabinetsState([]);
-    setProjectState(defaultProject());
+    setProjectState(freshProj);
     setGrainState({});
     setRotationState({});
     setSkipNestState({});
@@ -952,7 +1045,7 @@ export default function App() {
     setLastSavedAt(new Date());
     setMenuOpen(false);
     setCadMenuOpen(null);
-  }, [activeUserId, cabinets, customers, cutListOverrides, grain, library, panels.length, project, rotation, settings, sizeOverride, skipNest]);
+  }, [activeUserId, cabinets, customers, cutListOverrides, grain, library, panels.length, project, resetGlobalHistory, rotation, settings, sizeOverride, skipNest]);
 
   const newProject = () => {
     const hasWork = cabinets.length > 0 || (project.name && project.name !== "Untitled Project") || panels.length > 0;
@@ -1067,9 +1160,11 @@ export default function App() {
         library?: LibraryItem[];
       };
       const loadedCabs = (data.cabinets ?? []).map(migrateCabinet);
+      const loadedProj = sanitizeProject({ ...defaultProject(), ...(data.project ?? {}) });
+      resetGlobalHistory(loadedCabs, loadedProj);
       setCabinetsState(loadedCabs);
       setSettingsState(migrateSettings(data.settings ?? DEFAULT_SETTINGS));
-      setProjectState(sanitizeProject({ ...defaultProject(), ...(data.project ?? {}) }));
+      setProjectState(loadedProj);
       setCustomersState(data.customers ?? []);
       setGrainState((data.grain ?? {}) as GrainOverrides);
       setRotationState((data.rotation ?? {}) as RotationOverrides);
@@ -1114,14 +1209,24 @@ export default function App() {
     }
     setCloudBusy(true);
     try {
-      await saveProjectToCloud(firebaseUser, project.name || "Untitled Project", project, cabinets, settings);
+      await saveProjectToCloud(firebaseUser, project.name || "Untitled Project", project, cabinets, settings, {
+        grain,
+        rotation,
+        skipNest,
+        sizeOverride,
+        cutListOverrides,
+      });
+      if (cloudProjectsOpen) {
+        const refreshed = await listCloudProjects(firebaseUser);
+        setCloudProjects(refreshed);
+      }
       showToast(`Saved "${project.name || "Untitled Project"}" to Cloud.`, "ok");
     } catch (err) {
       showToast("Cloud save failed: " + (err instanceof Error ? err.message : String(err)), "err");
     } finally {
       setCloudBusy(false);
     }
-  }, [cabinets, firebaseUser, handleCloudSignIn, project, settings, showToast]);
+  }, [cabinets, cloudProjectsOpen, cutListOverrides, firebaseUser, grain, handleCloudSignIn, project, rotation, settings, showToast, sizeOverride, skipNest]);
 
   const handleOpenCloudProjects = useCallback(async () => {
     if (!firebaseUser) {
@@ -1147,10 +1252,18 @@ export default function App() {
       try {
         const res = await loadProjectFromCloud(firebaseUser, projectId);
         if (res) {
-          setCabinetsState((res.cabinets ?? []).map(migrateCabinet));
+          const loadedCabs = (res.cabinets ?? []).map(migrateCabinet);
+          const loadedProj = sanitizeProject({ ...defaultProject(), ...res.project });
+          resetGlobalHistory(loadedCabs, loadedProj);
+          setCabinetsState(loadedCabs);
           setSettingsState(migrateSettings(res.settings));
-          setProjectState((prev) => sanitizeProject({ ...prev, ...res.project }));
-          setSelectedId(res.cabinets[0]?.id ?? null);
+          setProjectState(loadedProj);
+          setGrainState(res.overrides?.grain ?? {});
+          setRotationState(res.overrides?.rotation ?? {});
+          setSkipNestState(res.overrides?.skipNest ?? {});
+          setSizeOverrideState(res.overrides?.sizeOverride ?? {});
+          setCutListOverridesState(res.overrides?.cutListOverrides ?? {});
+          setSelectedId(loadedCabs[0]?.id ?? null);
           setSelectedZone(null);
           setCloudProjectsOpen(false);
           showToast(`Loaded "${res.project.name || projectId}" from Cloud.`, "ok");
@@ -1160,6 +1273,31 @@ export default function App() {
       } finally {
         setCloudBusy(false);
       }
+    },
+    [firebaseUser, resetGlobalHistory, showToast],
+  );
+
+  const handleDeleteCloudProject = useCallback(
+    (cp: CloudProjectSummary) => {
+      if (!firebaseUser) return;
+      setConfirmDialog({
+        title: "Delete Cloud Project",
+        message: `Permanently delete "${cp.name}" from your Cloud workspace?`,
+        confirmLabel: "Delete Cloud Project",
+        tone: "danger",
+        onConfirm: () => {
+          setCloudBusy(true);
+          void deleteCloudProject(firebaseUser, cp.id)
+            .then(() => {
+              setCloudProjects((prev) => prev.filter((item) => item.id !== cp.id));
+              showToast(`Deleted "${cp.name}" from Cloud.`, "ok");
+            })
+            .catch(() => {
+              showToast("Could not delete Cloud project.", "err");
+            })
+            .finally(() => setCloudBusy(false));
+        },
+      });
     },
     [firebaseUser, showToast],
   );
@@ -1185,6 +1323,31 @@ export default function App() {
     stage === "layout" ||
     (stage === "nest" && nestView === "nest") ||
     (stage === "cam" && (camView === "drill" || camView === "cnc"));
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || !(e.ctrlKey || e.metaKey)) return;
+      if (gateOpen || wizardOpen || methodsModalOpen || confirmDialog || saveAsDialog?.open || cloudProjectsOpen) return;
+      if (activeDocId === "room3d" || activeDocId === "cnc") return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName ?? "";
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target?.isContentEditable) return;
+      const k = e.key.toLowerCase();
+      if (k === "z" && !e.shiftKey) {
+        if (globalPastRef.current.length > 0) {
+          e.preventDefault();
+          performGlobalUndo();
+        }
+      } else if ((k === "z" && e.shiftKey) || k === "y") {
+        if (globalFutureRef.current.length > 0) {
+          e.preventDefault();
+          performGlobalRedo();
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [activeDocId, cloudProjectsOpen, confirmDialog, gateOpen, methodsModalOpen, performGlobalRedo, performGlobalUndo, saveAsDialog?.open, wizardOpen]);
 
   const selectionBreadcrumb = (() => {
     if (!activeCab) return "No cabinet selected";
@@ -1269,7 +1432,14 @@ export default function App() {
       />
 
       {confirmDialog && (
-        <div className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/60 p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setConfirmDialog(null);
+          }}
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/60 p-4"
+        >
           <div className="max-h-[90dvh] w-full max-w-[420px] overflow-y-auto rounded-md border border-slate-200 dark:border-white/[0.12] bg-white dark:bg-[#0b1322] p-5 shadow-2xl space-y-4">
             <div className="flex items-start gap-2.5">
               <AlertTriangle size={18} className={confirmDialog.tone === "danger" ? "text-red-500 shrink-0 mt-0.5" : "text-orange-500 shrink-0 mt-0.5"} />
@@ -1297,7 +1467,14 @@ export default function App() {
       )}
 
       {saveAsDialog?.open && (
-        <div className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/60 p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setSaveAsDialog(null);
+          }}
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/60 p-4"
+        >
           <form
             className="max-h-[90dvh] w-full max-w-[420px] overflow-y-auto rounded-md border border-slate-200 dark:border-white/[0.12] bg-white dark:bg-[#0b1322] p-5 shadow-2xl space-y-4"
             onSubmit={(e) => {
@@ -1327,14 +1504,21 @@ export default function App() {
       )}
 
       {cloudProjectsOpen && (
-        <div className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/60 p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setCloudProjectsOpen(false);
+          }}
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/60 p-4"
+        >
           <div className="flex max-h-[90dvh] w-full max-w-[480px] flex-col overflow-hidden rounded-md border border-slate-200 dark:border-white/[0.12] bg-white dark:bg-[#0b1322] p-5 shadow-2xl gap-3">
             <div className="flex shrink-0 items-center justify-between">
               <h3 className="font-display text-[15px] font-bold text-ink-100 flex items-center gap-2">
                 <Cloud size={16} className="text-sky-600 dark:text-sky-400" />
                 Cloud Projects
               </h3>
-              <button type="button" onClick={() => setCloudProjectsOpen(false)} className="text-ink-400 hover:text-ink-100">
+              <button type="button" aria-label="Close Cloud Projects dialog" onClick={() => setCloudProjectsOpen(false)} className="text-ink-400 hover:text-ink-100">
                 <X size={15} />
               </button>
             </div>
@@ -1344,18 +1528,38 @@ export default function App() {
             )}
             <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain divide-y divide-slate-200 dark:divide-white/[0.08] rounded border border-slate-200 dark:border-white/[0.08]">
               {cloudProjects.map((cp) => (
-                <button
+                <div
                   key={cp.id}
-                  type="button"
-                  onClick={() => void handleLoadCloudProject(cp.id)}
-                  className="flex w-full items-center justify-between px-3 py-2 text-left hover:bg-sky-50 dark:hover:bg-sky-400/10"
+                  className="flex w-full items-center justify-between gap-2 px-3 py-2 hover:bg-sky-50 dark:hover:bg-sky-400/10"
                 >
-                  <div>
-                    <div className="text-[12.5px] font-semibold text-ink-100">{cp.name}</div>
+                  <button
+                    type="button"
+                    disabled={cloudBusy}
+                    onClick={() => void handleLoadCloudProject(cp.id)}
+                    className="flex-1 text-left min-w-0"
+                  >
+                    <div className="text-[12.5px] font-semibold text-ink-100 truncate">{cp.name}</div>
                     <div className="text-[11px] text-ink-400 capitalize">{cp.status} · {cp.cabinetCount} cabinets</div>
-                  </div>
-                  <span className="text-[11px] font-medium text-sky-600 dark:text-sky-400">Open →</span>
-                </button>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={cloudBusy}
+                    onClick={() => void handleLoadCloudProject(cp.id)}
+                    className="shrink-0 text-[11px] font-medium text-sky-600 dark:text-sky-400 hover:underline px-1.5"
+                  >
+                    Open →
+                  </button>
+                  <button
+                    type="button"
+                    disabled={cloudBusy}
+                    onClick={() => handleDeleteCloudProject(cp)}
+                    title={`Delete "${cp.name}" from Cloud`}
+                    aria-label={`Delete ${cp.name} from Cloud`}
+                    className="shrink-0 rounded p-1 text-ink-400 hover:bg-red-500/10 hover:text-red-500"
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                </div>
               ))}
             </div>
             <div className="flex items-center justify-end gap-2 pt-1">
@@ -1763,6 +1967,29 @@ export default function App() {
               </button>
             )}
 
+            <div className="inline-flex items-center gap-0.5">
+              <button
+                type="button"
+                disabled={historyCounts.past === 0}
+                onClick={performGlobalUndo}
+                title="Undo last project change (Ctrl+Z)"
+                aria-label="Undo last project change"
+                className="cad-toolbtn disabled:opacity-35 disabled:pointer-events-none"
+              >
+                <Undo2 size={13} />
+              </button>
+              <button
+                type="button"
+                disabled={historyCounts.future === 0}
+                onClick={performGlobalRedo}
+                title="Redo project change (Ctrl+Y / Ctrl+Shift+Z)"
+                aria-label="Redo project change"
+                className="cad-toolbtn disabled:opacity-35 disabled:pointer-events-none"
+              >
+                <Redo2 size={13} />
+              </button>
+            </div>
+
             <button
               type="button"
               onClick={() => openWizard("custom")}
@@ -2088,6 +2315,16 @@ export default function App() {
                   </Btn>
                   <Btn variant="ok" onClick={() => openWizard("preset")}>
                     <Sparkles size={14} /> Guided Kitchen Builder
+                  </Btn>
+                  <Btn
+                    onClick={() => {
+                      const starter = demoCabinets(settings);
+                      setCabinetsState(starter);
+                      setSelectedId(starter[0]?.id ?? null);
+                      showToast("Loaded sample kitchen starter cabinets.", "ok");
+                    }}
+                  >
+                    <Box size={14} /> Sample Kitchen
                   </Btn>
                   <Btn onClick={() => setDesignView("project")}>
                     <Plus size={14} /> Open Project & Library

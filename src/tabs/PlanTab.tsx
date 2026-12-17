@@ -159,9 +159,10 @@ export function PlanTab({
       cs.map((c) => {
         if (c.id !== id) return c;
         const nextRot = rotDeg !== undefined ? ((rotDeg % 360) + 360) % 360 : (c.plan?.rotDeg ?? 0);
+        const { rotDeg: _ignoredRot, ...restPlan } = c.plan ?? {};
         return {
           ...c,
-          plan: { x: Math.round(x), z: Math.round(z), ...(nextRot ? { rotDeg: nextRot } : {}) },
+          plan: { ...restPlan, x: Math.round(x), z: Math.round(z), ...(nextRot ? { rotDeg: nextRot } : {}) },
         };
       }),
     );
@@ -434,15 +435,19 @@ export function PlanTab({
 
   const liveCabinetsForPreview = useMemo(
     () =>
-      active.map((p) => ({
-        ...p.cab,
-        plan: {
-          x: p.x,
-          z: p.z,
-          ...(p.rotDeg ? { rotDeg: p.rotDeg } : {}),
-        },
-        layout: { x: p.x, y: p.cab.layout?.y ?? 0 },
-      })),
+      active.map((p) => {
+        const { rotDeg: _ignoredRot, ...restPlan } = p.cab.plan ?? {};
+        return {
+          ...p.cab,
+          plan: {
+            ...restPlan,
+            x: p.x,
+            z: p.z,
+            ...(p.rotDeg ? { rotDeg: p.rotDeg } : {}),
+          },
+          layout: { x: p.x, y: p.cab.layout?.y ?? 0 },
+        };
+      }),
     [active],
   );
 

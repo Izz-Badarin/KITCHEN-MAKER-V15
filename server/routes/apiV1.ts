@@ -29,8 +29,12 @@ export function createApiV1Router(): Router {
         return;
       }
       const cab = migrateCabinet(body.cabinet);
-      if (!Number.isFinite(cab.width) || cab.width < 50 || cab.width > 10000) {
-        res.status(400).json({ error: "Cabinet width must be between 50mm and 10000mm" });
+      if (
+        !Number.isFinite(cab.width) || cab.width < 50 || cab.width > 10000 ||
+        !Number.isFinite(cab.height) || cab.height < 50 || cab.height > 10000 ||
+        !Number.isFinite(cab.depth) || cab.depth < 50 || cab.depth > 10000
+      ) {
+        res.status(400).json({ error: "Cabinet dimensions must be between 50mm and 10000mm" });
         return;
       }
       const settings = body.settings ? migrateSettings(body.settings) : DEFAULT_SETTINGS;
@@ -52,14 +56,14 @@ export function createApiV1Router(): Router {
   router.post("/rooms/snap-place", (req, res) => {
     try {
       const body = req.body as { cabinet?: Cabinet; cabinets?: Cabinet[]; room?: RoomConfig; gridMm?: number };
-      if (!body?.cabinet) {
+      if (!body?.cabinet || typeof body.cabinet !== "object") {
         res.status(400).json({ error: "Missing candidate cabinet" });
         return;
       }
       const room = migrateRoomConfig(body.room);
-      const existing = Array.isArray(body.cabinets) ? body.cabinets.map(migrateCabinet) : [];
+      const existing = Array.isArray(body.cabinets) ? body.cabinets.slice(0, 250).map(migrateCabinet) : [];
       const candidate = migrateCabinet(body.cabinet);
-      const grid = Math.max(10, Math.min(250, Number(body.gridMm ?? 50)));
+      const grid = Math.max(10, Math.min(250, Number(body.gridMm ?? 50) || 50));
       const placement = findRoomPlacement(candidate, existing, room, grid);
       const dims = getRoomDimensions(room);
       const issues = getRoomPlacementIssues([...existing, { ...candidate, plan: { x: placement.x, z: placement.z } }], room);
@@ -144,17 +148,30 @@ export function createApiV1Router(): Router {
         sheetIndex?: number;
         side?: "front" | "back";
       };
-      const cabinets = Array.isArray(body?.cabinets) ? body.cabinets.map(migrateCabinet) : [];
+      const cabinets = Array.isArray(body?.cabinets) ? body.cabinets.slice(0, 250).map(migrateCabinet) : [];
       const settings = body?.settings ? migrateSettings(body.settings) : DEFAULT_SETTINGS;
-      const dialectId = body?.dialectId || "syntec-syntec-6ma-atc";
+      const dialectId = body?.dialectId || "syntec-industrial-atc-syntec-6ma-atc";
       const side = body?.side === "back" ? "back" : "front";
+
+      if (
+        body?.sheetIndex !== undefined &&
+        (typeof body.sheetIndex !== "number" || !Number.isInteger(body.sheetIndex) || body.sheetIndex < 0)
+      ) {
+        res.status(400).json({ error: "sheetIndex must be a non-negative integer" });
+        return;
+      }
 
       const parts = allParts(cabinets, settings);
       const groups = nestParts(parts, settings);
       const allSheets = groups.flatMap((g) => g.sheets);
-      const targetSheet = allSheets[body?.sheetIndex ?? 0] ?? allSheets[0];
-      if (!targetSheet) {
+      if (allSheets.length === 0) {
         res.status(400).json({ error: "No nested sheets available for CNC emission" });
+        return;
+      }
+      const idx = body?.sheetIndex ?? 0;
+      const targetSheet = allSheets[idx];
+      if (!targetSheet) {
+        res.status(400).json({ error: `sheetIndex ${idx} out of range (0..${allSheets.length - 1})` });
         return;
       }
       const ir = buildSheetMachiningIR(targetSheet, settings, side);

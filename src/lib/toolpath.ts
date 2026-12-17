@@ -212,9 +212,10 @@ export function generateToolpaths(part: Part, toolInput: number | MachineToolPro
   const toolDiameter = cutTool.diameter;
   if (!Number.isFinite(toolDiameter) || toolDiameter <= 0 || !Number.isFinite(drillTool.diameter) || drillTool.diameter <= 0) return [];
   const atcTooling = typeof toolInput !== "number" && toolInput.operationToolingId === ATC_OPERATION_TOOLING_RULES_ID;
-  const t5ClearTool = atcTooling
+  const t5RawTool = atcTooling
     ? toolInput.tools.find((tool) => tool.toolNumber === ATC_T5_LINEAR_CLEAR_TOOL_NUMBER)
     : undefined;
+  const t5ClearTool = t5RawTool && t5RawTool.enabled && t5RawTool.kind === "router" ? t5RawTool : undefined;
   const t4CutTool = atcTooling
     ? toolInput.tools.find((tool) => tool.toolNumber === ATC_T4_CUT_TOOL_NUMBER)
     : undefined;
@@ -298,13 +299,24 @@ export function generateToolpaths(part: Part, toolInput: number | MachineToolPro
     }
   });
   part.grooves.forEach((groove, index) => {
-    const grooveTool = atcTooling
-      ? groove.kind === "slot"
-        ? t4CutTool ?? cutTool
-        : groove.kind === "back-groove" && groove.width < (t5ClearTool?.diameter ?? 6)
-          ? t4CutTool ?? cutTool
-          : t5ClearTool ?? cutTool
-      : cutTool;
+    let grooveTool = cutTool;
+    if (atcTooling) {
+      if (groove.kind === "slot") {
+        grooveTool = t4CutTool ?? cutTool;
+      } else if (t5ClearTool && t5ClearTool.diameter <= groove.width + 0.01 && (groove.kind !== "back-groove" || groove.width >= t5ClearTool.diameter)) {
+        grooveTool = t5ClearTool;
+      } else {
+        const fittingRouters = toolInput.tools
+          .filter((tool) => tool.enabled && tool.kind === "router" && tool.diameter > 0 && tool.diameter <= groove.width + 0.01)
+          .sort((a, b) => {
+            const aPref = a.toolShape === "grooving-cutter" ? 1 : 0;
+            const bPref = b.toolShape === "grooving-cutter" ? 1 : 0;
+            if (aPref !== bPref) return bPref - aPref;
+            return b.diameter - a.diameter;
+          });
+        grooveTool = fittingRouters[0] ?? t4CutTool ?? cutTool;
+      }
+    }
     const grooveRadius = grooveTool.diameter / 2;
     paths.push(...pathsForGroove(part, index, grooveRadius, stepoverPercent(grooveTool)).map((path) => ({
       ...path,

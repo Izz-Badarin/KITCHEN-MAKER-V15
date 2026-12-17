@@ -51,11 +51,15 @@
         },
         "status": {
           "type": "string",
-          "enum": ["draft", "quoted", "released", "manufacturing"]
+          "enum": ["draft", "quoted", "production", "done", "released", "manufacturing"]
         },
         "clientName": {
           "type": "string",
           "maxLength": 120
+        },
+        "customerId": {
+          "type": "string",
+          "maxLength": 128
         },
         "notes": {
           "type": "string",
@@ -68,6 +72,19 @@
           "type": "object"
         },
         "room": {
+          "type": "object"
+        },
+        "panels": {
+          "type": "array"
+        },
+        "bomCurrency": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "bomUnitCosts": {
+          "type": "object"
+        },
+        "overrides": {
           "type": "object"
         },
         "createdAt": {

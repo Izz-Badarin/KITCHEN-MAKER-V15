@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   AlertTriangle,
   ArrowDown,
@@ -144,6 +144,8 @@ export function CncRightInspector({
   setBatchAcknowledged,
   onDownloadCurrent,
   onDownloadAllSheets,
+  totalProjectSheets,
+  onDownloadAllProjectZip,
   batchExportMessage,
   estimatedSeconds,
 }: {
@@ -244,11 +246,17 @@ export function CncRightInspector({
   setBatchAcknowledged: (v: boolean) => void;
   onDownloadCurrent: () => void;
   onDownloadAllSheets: () => void;
+  totalProjectSheets?: number;
+  onDownloadAllProjectZip?: () => void;
   batchExportMessage: string;
   estimatedSeconds: number | null;
 }) {
   const [tab, setTab] = useState<"context" | "sheet" | "export">("context");
-  const effectiveTab = step === 6 ? "export" : step === 2 ? "context" : tab;
+  useEffect(() => {
+    if (step === 6) setTab("export");
+    else if (step === 2) setTab("context");
+  }, [step]);
+  const effectiveTab = tab;
 
   const isOutdatedPart = partOps.some((o) => o.outdated);
   const drillUnit = profile?.extensionDrillUnit;
@@ -316,6 +324,9 @@ export function CncRightInspector({
             rpmVerified={rpmVerified}
             onDownloadCurrent={onDownloadCurrent}
             onDownloadAllSheets={onDownloadAllSheets}
+            totalProjectSheets={totalProjectSheets}
+            onDownloadAllProjectZip={onDownloadAllProjectZip}
+            onUseReadySyntecPreset={() => onSelectPresetMachine("syntec-e60-atc-verified")}
             batchExportMessage={batchExportMessage}
             estimatedSeconds={estimatedSeconds}
           />

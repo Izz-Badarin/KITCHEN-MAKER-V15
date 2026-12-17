@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import type { Server as HttpServer } from "http";
 import { WebSocketServer, WebSocket } from "ws";
 import type { Cabinet, Settings } from "../../src/types.ts";
@@ -5,6 +6,9 @@ import { DEFAULT_SETTINGS, migrateCabinet, migrateSettings } from "../../src/lib
 import { allParts, validateCabinet } from "../../src/lib/model.ts";
 import { getRoomDimensions } from "../../src/lib/roomPlanner.ts";
 import type { RoomConfig } from "../../src/types.ts";
+
+const MAX_WS_PAYLOAD_BYTES = 2 * 1024 * 1024;
+const MAX_ROOM_MEMBERS = 100;
 
 interface ClientSession {
   ws: WebSocket;
@@ -32,7 +36,7 @@ export type WsIncoming =
     };
 
 export function attachWebSocketSyncHub(httpServer: HttpServer) {
-  const wss = new WebSocketServer({ noServer: true });
+  const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_WS_PAYLOAD_BYTES });
   const rooms = new Map<string, Set<ClientSession>>();
 
   const broadcastRoom = (projectId: string, payload: unknown, exclude?: WebSocket) => {
@@ -68,43 +72,77 @@ export function attachWebSocketSyncHub(httpServer: HttpServer) {
   wss.on("connection", (ws) => {
     const session: ClientSession = {
       ws,
-      clientId: Math.random().toString(36).slice(2, 10),
+      clientId: crypto.randomUUID().slice(0, 12),
       projectId: "default",
       displayName: "Designer",
     };
 
-    const joinRoom = (projectId: string, displayName?: string) => {
+    const sendError = (error: string) => {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: "session:error", error }));
+      }
+    };
+
+    const joinRoom = (rawProjectId: string, displayName?: string) => {
+      const targetRoomId = rawProjectId.trim().replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 120) || "default";
+      let nextSet = rooms.get(targetRoomId);
+      if (nextSet && !nextSet.has(session) && nextSet.size >= MAX_ROOM_MEMBERS) {
+        sendError("Project collaboration room is at full capacity");
+        return false;
+      }
+
       const prevSet = rooms.get(session.projectId);
-      if (prevSet) {
+      if (prevSet && session.projectId !== targetRoomId) {
         prevSet.delete(session);
         if (prevSet.size === 0) rooms.delete(session.projectId);
         else broadcastPresence(session.projectId);
       }
-      session.projectId = projectId.slice(0, 120) || "default";
-      if (displayName) session.displayName = displayName.slice(0, 60);
-      let nextSet = rooms.get(session.projectId);
+
+      session.projectId = targetRoomId;
+      if (typeof displayName === "string" && displayName.trim()) {
+        session.displayName = displayName.trim().slice(0, 60);
+      }
       if (!nextSet) {
         nextSet = new Set();
         rooms.set(session.projectId, nextSet);
       }
       nextSet.add(session);
-      ws.send(JSON.stringify({ type: "session:ack", clientId: session.clientId, projectId: session.projectId }));
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: "session:ack", clientId: session.clientId, projectId: session.projectId }));
+      }
       broadcastPresence(session.projectId);
+      return true;
     };
 
-    joinRoom("default");
+    if (!joinRoom("default")) {
+      ws.close(1013, "Server room capacity reached");
+      return;
+    }
 
     ws.on("message", (buf) => {
       try {
+        const byteSize = Buffer.isBuffer(buf)
+          ? buf.byteLength
+          : Array.isArray(buf)
+            ? buf.reduce((s, b) => s + b.byteLength, 0)
+            : (buf as ArrayBuffer).byteLength;
+        if (byteSize > MAX_WS_PAYLOAD_BYTES) {
+          sendError("Message payload exceeds 2MB limit");
+          return;
+        }
+
         const msg = JSON.parse(buf.toString()) as WsIncoming;
-        if (!msg || typeof msg !== "object" || typeof msg.type !== "string") return;
+        if (!msg || typeof msg !== "object" || typeof msg.type !== "string") {
+          sendError("Invalid message structure");
+          return;
+        }
 
         if (msg.type === "project:join" && typeof msg.projectId === "string") {
           joinRoom(msg.projectId, msg.displayName);
           return;
         }
 
-        if (msg.type === "cabinet:update_params" && msg.cabinet) {
+        if (msg.type === "cabinet:update_params" && msg.cabinet && typeof msg.cabinet === "object") {
           const cab = migrateCabinet(msg.cabinet);
           const settings = msg.settings ? migrateSettings(msg.settings) : DEFAULT_SETTINGS;
           const parts = allParts([cab], settings);
@@ -124,9 +162,9 @@ export function attachWebSocketSyncHub(httpServer: HttpServer) {
           return;
         }
 
-        if (msg.type === "room:move_cabinet" && msg.cabinet) {
+        if (msg.type === "room:move_cabinet" && msg.cabinet && typeof msg.cabinet === "object") {
           const cab = migrateCabinet(msg.cabinet);
-          const snap = Math.max(5, Math.min(200, Number(msg.snapThresholdMm ?? 35)));
+          const snap = Math.max(5, Math.min(200, Number(msg.snapThresholdMm ?? 35) || 35));
           const dims = msg.room ? getRoomDimensions(msg.room) : { width: 3600, depth: 3000, height: 2400 };
           let x = cab.plan?.x ?? cab.layout?.x ?? 0;
           let z = cab.plan?.z ?? 0;
@@ -152,7 +190,7 @@ export function attachWebSocketSyncHub(httpServer: HttpServer) {
           broadcastRoom(session.projectId, snapped, ws);
         }
       } catch {
-        // Ignore malformed socket frames cleanly
+        sendError("Invalid JSON message format");
       }
     });
 

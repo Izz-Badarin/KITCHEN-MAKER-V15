@@ -6,7 +6,11 @@ import {
   ATC_T5_TOOL_NUMBER,
   ATC_TDB_TOOL_LIBRARY_ID,
   ATC_TOOL_LIBRARY,
+  SYNTEC_E60_VERIFIED_MACHINE_ID,
+  createAtcWithDrillUnitPreset,
   createSyntecAtcProfile,
+  createSyntecE60AtcPreset,
+  createSyntecE60VerifiedPreset,
 } from "./atcTools";
 import { ARTCAM_TDB_TOOL_LIBRARY_ID } from "./artcamTdb";
 import {
@@ -670,8 +674,13 @@ export const DEFAULT_SETTINGS: Settings = {
 
   // BOM waste / loss allowance — every net BOM qty gets an "order" qty on top
   bomWastePct: 10,
-  machineProfiles: defaultMachineProfiles(),
-  activeMachineProfileId: DEFAULT_MACHINE_PROFILE_ID,
+  machineProfiles: [
+    createSyntecAtcProfile(DEFAULT_MACHINE_PROFILE_ID),
+    createSyntecE60VerifiedPreset(),
+    createSyntecE60AtcPreset(),
+    createAtcWithDrillUnitPreset(),
+  ],
+  activeMachineProfileId: SYNTEC_E60_VERIFIED_MACHINE_ID,
   cncSimulation: {
     safeZ: 50,
     origin: "bottom-left",

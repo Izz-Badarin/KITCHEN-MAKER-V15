@@ -12,6 +12,7 @@ import {
   type SkipNestOverrides,
 } from "../lib/model";
 import { partMatName } from "../lib/defaults";
+import { labelsHtml, openPrintWindow } from "../lib/export";
 import { listShopLabelStages, saveShopLabelStage, type ShopLabelStage } from "../lib/firebase";
 import { Btn, Empty } from "../components/ui";
 
@@ -234,7 +235,12 @@ export function ShopFloorTab({
                 <Cloud size={12} /> {syncNotice || "Cloud sync active"}
               </span>
             )}
-            <Btn size="sm" onClick={() => window.print()}>
+            <Btn
+              size="sm"
+              variant="ok"
+              onClick={() => openPrintWindow(labelsHtml(cabinets, settings, grain, panels, rotation, sizeOverride, cutListOverrides))}
+              title="Print formatted shop-floor QR & edge-banding label cards"
+            >
               <Printer size={12} /> Print Labels
             </Btn>
           </div>

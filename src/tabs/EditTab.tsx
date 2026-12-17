@@ -287,10 +287,16 @@ export function EditTab({
   const [templateOpen, setTemplateOpen] = useState(false);
   const [templateName, setTemplateName] = useState("");
   const [history, setHistory] = useState<{ past: Cabinet[]; future: Cabinet[] }>({ past: [], future: [] });
+  const lastHistoryPushRef = useRef<{ cabId: string; ts: number }>({ cabId: "", ts: 0 });
   /** stacked-boxes view: which box's rows are shown / targeted by Add & Even ("all" = every box) */
   const [boxSel, setBoxSel] = useState<"all" | number>("all");
   const single = useMemo(() => (cab ? [cab] : []), [cab]);
   const issues = useMemo(() => (cab ? validateCabinet(cab, settings) : []), [cab, settings]);
+
+  useEffect(() => {
+    setHistory({ past: [], future: [] });
+    lastHistoryPushRef.current = { cabId: cabId ?? "", ts: 0 };
+  }, [cabId]);
 
   useEffect(() => {
     if (focusedZone && cab && focusedZone.cabinetId === cab.id && !focusedZone.panelKey && (focusedZone.rowId || focusedZone.colId)) {
@@ -341,8 +347,16 @@ export function EditTab({
   const cloneCabinet = (source: Cabinet): Cabinet => JSON.parse(JSON.stringify(source));
   const runCabinetUpdate = (mutator: (c: Cabinet) => Cabinet) => {
     if (!cab) return;
-    const before = cloneCabinet(cab);
-    setHistory((prev) => ({ ...prev, past: [...prev.past, before], future: [] }));
+    const now = Date.now();
+    const shouldCoalesce =
+      lastHistoryPushRef.current.cabId === cab.id && now - lastHistoryPushRef.current.ts < 550;
+    lastHistoryPushRef.current = { cabId: cab.id, ts: now };
+    if (!shouldCoalesce) {
+      const before = cloneCabinet(cab);
+      setHistory((prev) => ({ past: [...prev.past.slice(-39), before], future: [] }));
+    } else {
+      setHistory((prev) => (prev.future.length > 0 ? { ...prev, future: [] } : prev));
+    }
     updateCabinet(cab.id, mutator);
   };
   const undoCabinet = () => {
@@ -910,7 +924,7 @@ export function EditTab({
                       </select>
                     </PropRow>
                     <PropRow label="Cabinet name">
-                      <input className="inp !py-1 text-[11.5px]" value={cab.name} onChange={(e) => updateCabinet(cab.id, (c) => ({ ...c, name: e.target.value }))} />
+                      <input className="inp !py-1 text-[11.5px]" value={cab.name} onChange={(e) => runCabinetUpdate((c) => ({ ...c, name: e.target.value }))} />
                     </PropRow>
                     <PropRow label="Method">
                       <select
@@ -939,7 +953,7 @@ export function EditTab({
                     }
                   >
                     <PropRow label={t(lang, "width") + " (mm)"}>
-                      <Num className="!py-1 !text-[11.5px]" min={120} value={cab.width} onChange={(v) => updateCabinet(cab.id, (c) => ({ ...c, width: Math.max(120, Math.round(v)) }))} />
+                      <Num className="!py-1 !text-[11.5px]" min={120} value={cab.width} onChange={(v) => runCabinetUpdate((c) => ({ ...c, width: Math.max(120, Math.round(v)) }))} />
                     </PropRow>
                     <PropRow label="Box height (mm)">
                       <Num
@@ -947,7 +961,7 @@ export function EditTab({
                         min={80}
                         value={boxHeight(cab, settings)}
                         onChange={(v) =>
-                          updateCabinet(cab.id, (c) => {
+                          runCabinetUpdate((c) => {
                             const nextBH = Math.max(80, Math.round(v));
                             const curKick = kickH(c, settings);
                             const nextH = nextBH + curKick;
@@ -983,7 +997,7 @@ export function EditTab({
                         disabled={!TYPE_META[cab.type].kick}
                         value={kickH(cab, settings)}
                         onChange={(v) =>
-                          updateCabinet(cab.id, (c) => {
+                          runCabinetUpdate((c) => {
                             const effKick = TYPE_META[c.type].kick ? Math.max(0, Math.round(v * 10) / 10) : 0;
                             const curBH = boxHeight(c, settings);
                             const oldKick = kickH(c, settings);
@@ -1004,7 +1018,7 @@ export function EditTab({
                       />
                     </PropRow>
                     <PropRow label={t(lang, "depth") + " (mm)"}>
-                      <Num className="!py-1 !text-[11.5px]" min={50} value={cab.depth} onChange={(v) => updateCabinet(cab.id, (c) => {
+                      <Num className="!py-1 !text-[11.5px]" min={50} value={cab.depth} onChange={(v) => runCabinetUpdate((c) => {
                         const depth = Math.max(50, Math.round(v));
                         const updated = { ...c, depth };
                         if (!c.isKitchen) return updated;
@@ -1016,7 +1030,7 @@ export function EditTab({
                       })} />
                     </PropRow>
                     <PropRow label={t(lang, "qty")}>
-                      <Num className="!py-1 !text-[11.5px]" value={cab.qty} onChange={(v) => updateCabinet(cab.id, (c) => ({ ...c, qty: Math.max(1, Math.round(v)) }))} />
+                      <Num className="!py-1 !text-[11.5px]" value={cab.qty} onChange={(v) => runCabinetUpdate((c) => ({ ...c, qty: Math.max(1, Math.round(v)) }))} />
                     </PropRow>
                     <div className="flex flex-wrap items-center gap-2 border-t border-slate-200/70 dark:border-white/[0.06] bg-slate-50/70 dark:bg-[#09111e]/70 px-2.5 py-1.5 text-[11px] font-mono tabular-nums text-ink-300">
                       <span>Total H {Math.round(cab.height)}mm</span>

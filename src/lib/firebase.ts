@@ -2,7 +2,9 @@ import { initializeApp, getApps, getApp } from "firebase/app";
 import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, type Auth, type User as FirebaseUser } from "firebase/auth";
 import {
   collection,
+  deleteDoc,
   doc,
+  getDoc,
   getDocFromServer,
   getDocs,
   getFirestore,
@@ -11,11 +13,19 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  updateDoc,
   writeBatch,
   type Firestore,
 } from "firebase/firestore";
 import firebaseConfig from "../../firebase-applet-config.json";
-import type { Cabinet, ProjectInfo, Settings } from "../types";
+import type { Cabinet, ProjectInfo, ProjectStatus, Settings } from "../types";
+import type {
+  CutListOverrides,
+  GrainOverrides,
+  RotationOverrides,
+  SizeOverrides,
+  SkipNestOverrides,
+} from "./model";
 
 export const isCloudSupported = (): boolean =>
   typeof window !== "undefined" && window.location.protocol !== "file:";
@@ -126,21 +136,44 @@ function cleanFirestoreValue<T>(val: T): T {
 
 const sanitizeId = (raw: string) => raw.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 120) || "item";
 
+const VALID_PROJECT_STATUSES: ProjectStatus[] = ["draft", "quoted", "production", "done"];
+function normalizeCloudStatus(raw: unknown): ProjectStatus {
+  if (raw === "released" || raw === "manufacturing") return "production";
+  if (typeof raw === "string" && (VALID_PROJECT_STATUSES as string[]).includes(raw)) {
+    return raw as ProjectStatus;
+  }
+  return "draft";
+}
+
 export async function ensureUserProfileDoc(user: FirebaseUser): Promise<void> {
   if (!db) return;
   const path = `users/${user.uid}`;
   const ref = doc(db, "users", user.uid);
   try {
-    const existingSnap = await getDocs(query(collection(db, "users", user.uid, "projects"), limit(1))).catch(() => null);
-    void existingSnap;
-    const payload: Record<string, unknown> = {
-      uid: user.uid,
-      displayName: (user.displayName || user.email?.split("@")[0] || "Designer").slice(0, 80),
-      updatedAt: serverTimestamp(),
-      createdAt: serverTimestamp(),
-    };
-    if (user.email) payload.email = user.email.slice(0, 160);
-    await setDoc(ref, payload, { merge: true });
+    const snap = await getDoc(ref);
+    const displayName = (user.displayName || user.email?.split("@")[0] || "Designer").slice(0, 80);
+    const email = user.email ? user.email.slice(0, 160) : undefined;
+    if (!snap.exists()) {
+      const createPayload: Record<string, unknown> = {
+        uid: user.uid,
+        displayName,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (email) createPayload.email = email;
+      await setDoc(ref, createPayload);
+    } else {
+      const existingData = snap.data();
+      if (existingData.displayName === displayName && (email ?? existingData.email) === existingData.email) {
+        return;
+      }
+      const updatePayload: Record<string, unknown> = {
+        displayName,
+        updatedAt: serverTimestamp(),
+      };
+      if (email) updatePayload.email = email;
+      await updateDoc(ref, updatePayload);
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -149,9 +182,17 @@ export async function ensureUserProfileDoc(user: FirebaseUser): Promise<void> {
 export interface CloudProjectSummary {
   id: string;
   name: string;
-  status: string;
+  status: ProjectStatus;
   clientName?: string;
   cabinetCount: number;
+}
+
+export interface CloudProjectOverrides {
+  grain?: GrainOverrides;
+  rotation?: RotationOverrides;
+  skipNest?: SkipNestOverrides;
+  sizeOverride?: SizeOverrides;
+  cutListOverrides?: CutListOverrides;
 }
 
 export async function saveProjectToCloud(
@@ -160,6 +201,7 @@ export async function saveProjectToCloud(
   project: ProjectInfo,
   cabinets: Cabinet[],
   settings: Settings,
+  overrides?: CloudProjectOverrides,
 ): Promise<string> {
   if (!db) throw new Error("Cloud sync is unavailable offline.");
   const projectId = sanitizeId(projectIdRaw);
@@ -167,41 +209,81 @@ export async function saveProjectToCloud(
   try {
     await ensureUserProfileDoc(user);
     const projectRef = doc(db, "users", user.uid, "projects", projectId);
-    const projectPayload: Record<string, unknown> = {
-      ownerUid: user.uid,
+    const projSnap = await getDoc(projectRef);
+
+    const mutableProjectFields: Record<string, unknown> = {
       name: (project.name || "Untitled Project").slice(0, 120),
-      status: ["draft", "quoted", "released", "manufacturing"].includes(project.status) ? project.status : "draft",
+      status: normalizeCloudStatus(project.status),
+      notes: (project.notes || "").slice(0, 2000),
       cabinetCount: cabinets.length,
       settings: cleanFirestoreValue(settings),
+      panels: cleanFirestoreValue((project.panels ?? []).slice(0, 200)),
+      bomCurrency: (project.bomCurrency || "USD").slice(0, 16),
+      bomUnitCosts: cleanFirestoreValue(project.bomUnitCosts ?? {}),
       updatedAt: serverTimestamp(),
-      createdAt: serverTimestamp(),
     };
-    if (project.notes) projectPayload.notes = project.notes.slice(0, 2000);
-    if (project.room) projectPayload.room = cleanFirestoreValue(project.room);
+    if (project.customerId) {
+      mutableProjectFields.customerId = project.customerId.slice(0, 128);
+    }
+    if (project.room) {
+      mutableProjectFields.room = cleanFirestoreValue(project.room);
+    }
+    if (overrides) {
+      mutableProjectFields.overrides = cleanFirestoreValue({
+        grain: overrides.grain ?? {},
+        rotation: overrides.rotation ?? {},
+        skipNest: overrides.skipNest ?? {},
+        sizeOverride: overrides.sizeOverride ?? {},
+        cutListOverrides: overrides.cutListOverrides ?? {},
+      });
+    }
 
-    await setDoc(projectRef, projectPayload, { merge: true });
+    if (!projSnap.exists()) {
+      await setDoc(projectRef, {
+        ...mutableProjectFields,
+        ownerUid: user.uid,
+        createdAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(projectRef, mutableProjectFields);
+    }
+
+    const cabColRef = collection(db, "users", user.uid, "projects", projectId, "cabinets");
+    const existingSnap = await getDocs(query(cabColRef, limit(200)));
+    const existingIds = new Set(existingSnap.docs.map((d) => d.id));
+    const targetCabs = cabinets.slice(0, 100);
+    const nextIds = new Set(targetCabs.map((c) => sanitizeId(c.id)));
 
     const batch = writeBatch(db);
-    for (const cab of cabinets.slice(0, 100)) {
+    for (const existingDoc of existingSnap.docs) {
+      if (!nextIds.has(existingDoc.id)) {
+        batch.delete(existingDoc.ref);
+      }
+    }
+
+    for (const cab of targetCabs) {
       const cabId = sanitizeId(cab.id);
       const cabRef = doc(db, "users", user.uid, "projects", projectId, "cabinets", cabId);
-      batch.set(
-        cabRef,
-        {
+      const mutableCabFields = {
+        name: (cab.name || "Cabinet").slice(0, 80),
+        type: (cab.type || "base").slice(0, 40),
+        width: Math.max(50, Math.min(10000, Number(cab.width) || 600)),
+        height: Math.max(50, Math.min(10000, Number(cab.height) || 720)),
+        depth: Math.max(50, Math.min(10000, Number(cab.depth) || 560)),
+        qty: Math.max(1, Math.min(500, Math.round(Number(cab.qty) || 1))),
+        spec: cleanFirestoreValue(cab),
+        updatedAt: serverTimestamp(),
+      };
+      if (existingIds.has(cabId)) {
+        batch.update(cabRef, mutableCabFields);
+      } else {
+        batch.set(cabRef, {
+          ...mutableCabFields,
           ownerUid: user.uid,
           projectId,
-          name: (cab.name || "Cabinet").slice(0, 80),
-          type: (cab.type || "base").slice(0, 40),
-          width: Math.max(50, Math.min(10000, Number(cab.width) || 600)),
-          height: Math.max(50, Math.min(10000, Number(cab.height) || 720)),
-          depth: Math.max(50, Math.min(10000, Number(cab.depth) || 560)),
-          qty: Math.max(1, Math.min(500, Math.round(Number(cab.qty) || 1))),
-          spec: cleanFirestoreValue(cab),
           createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        },
-        { merge: true },
-      );
+        });
+      }
     }
     await batch.commit();
     return projectId;
@@ -221,7 +303,7 @@ export async function listCloudProjects(user: FirebaseUser): Promise<CloudProjec
       return {
         id: d.id,
         name: String(data.name || "Untitled"),
-        status: String(data.status || "draft"),
+        status: normalizeCloudStatus(data.status),
         clientName: typeof data.clientName === "string" ? data.clientName : undefined,
         cabinetCount: Number(data.cabinetCount || 0),
       };
@@ -234,7 +316,12 @@ export async function listCloudProjects(user: FirebaseUser): Promise<CloudProjec
 export async function loadProjectFromCloud(
   user: FirebaseUser,
   projectId: string,
-): Promise<{ project: Partial<ProjectInfo>; settings: Partial<Settings>; cabinets: Cabinet[] } | null> {
+): Promise<{
+  project: Partial<ProjectInfo>;
+  settings: Partial<Settings>;
+  cabinets: Cabinet[];
+  overrides: CloudProjectOverrides;
+} | null> {
   if (!db) return null;
   const path = `users/${user.uid}/projects/${projectId}`;
   try {
@@ -245,18 +332,47 @@ export async function loadProjectFromCloud(
       query(collection(db, "users", user.uid, "projects", projectId, "cabinets"), limit(200)),
     );
     const cabinets = cabSnap.docs.map((d) => d.data().spec as Cabinet).filter(Boolean);
+    const rawOverrides = (data.overrides && typeof data.overrides === "object" ? data.overrides : {}) as CloudProjectOverrides;
     return {
       project: {
         name: String(data.name || "Untitled Project"),
-        status: (data.status as ProjectInfo["status"]) || "draft",
+        status: normalizeCloudStatus(data.status),
+        customerId: typeof data.customerId === "string" ? data.customerId : null,
         notes: typeof data.notes === "string" ? data.notes : "",
+        panels: Array.isArray(data.panels) ? (data.panels as ProjectInfo["panels"]) : [],
+        bomCurrency: typeof data.bomCurrency === "string" ? (data.bomCurrency as ProjectInfo["bomCurrency"]) : "USD",
+        bomUnitCosts: (data.bomUnitCosts as ProjectInfo["bomUnitCosts"]) ?? {},
         room: data.room as ProjectInfo["room"] | undefined,
       },
       settings: (data.settings as Partial<Settings>) ?? {},
       cabinets,
+      overrides: {
+        grain: rawOverrides.grain ?? {},
+        rotation: rawOverrides.rotation ?? {},
+        skipNest: rawOverrides.skipNest ?? {},
+        sizeOverride: rawOverrides.sizeOverride ?? {},
+        cutListOverrides: rawOverrides.cutListOverrides ?? {},
+      },
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function deleteCloudProject(user: FirebaseUser, projectIdRaw: string): Promise<void> {
+  if (!db) throw new Error("Cloud sync is unavailable offline.");
+  const projectId = sanitizeId(projectIdRaw);
+  const path = `users/${user.uid}/projects/${projectId}`;
+  try {
+    const cabSnap = await getDocs(query(collection(db, "users", user.uid, "projects", projectId, "cabinets"), limit(200)));
+    const labelSnap = await getDocs(query(collection(db, "users", user.uid, "projects", projectId, "shopLabels"), limit(200)));
+    const batch = writeBatch(db);
+    cabSnap.docs.forEach((d) => batch.delete(d.ref));
+    labelSnap.docs.forEach((d) => batch.delete(d.ref));
+    await batch.commit();
+    await deleteDoc(doc(db, "users", user.uid, "projects", projectId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
 

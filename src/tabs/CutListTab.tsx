@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Compass, Download, FileSpreadsheet, FileText, LayoutList, Printer, Tags, Lock, RotateCw } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronDown, Compass, Download, FileSpreadsheet, FileText, LayoutList, Printer, Search, Tags, Lock, RotateCw, X } from "lucide-react";
 import type { Cabinet, PanelItem, ProjectInfo, Settings } from "../types";
 import { MATERIAL_LABEL } from "../types";
 import { allProjectPartsMerged, bandLengthMm, bandStr, partToggleId, type CutListOverrides, type GrainOverrides, type RotationOverrides, type SizeOverrides, type SkipNestOverrides } from "../lib/model";
@@ -85,6 +85,10 @@ export function CutListTab({
   const autoPartNumber = useMemo(() => new Map(parts.map((p, index) => [partToggleId(p), index + 1])), [parts]);
   const [filterCab, setFilterCab] = useState<string>("all");
   const [filterMat, setFilterMat] = useState<string>("all");
+  const [searchQuery, setSearchQuery] = useState<string>("");
+  const [sortBy, setSortBy] = useState<"default" | "number" | "cab" | "part" | "length" | "width" | "qty" | "bend" | "holes">("default");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [cutListDrafts, setCutListDrafts] = useState<Record<string, string>>({});
   const [allowInvalidExport, setAllowInvalidExport] = useState(false);
   const preflightIssues = useMemo(
@@ -138,15 +142,16 @@ export function CutListTab({
       return next;
     });
   };
-  const filtered = useMemo(
-    () =>
-      parts.filter(
-        (p) =>
-          (filterCab === "all" || p.cabName === filterCab) &&
-          (filterMat === "all" || p.material + "@" + p.thickness + "@" + (p.matId ?? "def") === filterMat),
-      ),
-    [parts, filterCab, filterMat],
-  );
+  const filtered = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return parts.filter((p) => {
+      if (filterCab !== "all" && p.cabName !== filterCab) return false;
+      if (filterMat !== "all" && p.material + "@" + p.thickness + "@" + (p.matId ?? "def") !== filterMat) return false;
+      if (!q) return true;
+      const numStr = String(p.partNumber ?? autoPartNumber.get(partToggleId(p)) ?? "");
+      return `${numStr} ${p.cabName} ${p.name} ${p.note}`.toLowerCase().includes(q);
+    });
+  }, [parts, filterCab, filterMat, searchQuery, autoPartNumber]);
   const cabOptions = [...new Set(parts.map((p) => p.cabName))].sort();
   const matOptions = (() => {
     const seen = new Map<string, string>();
@@ -170,6 +175,24 @@ export function CutListTab({
       return n;
     });
 
+  const toggleSort = (col: Exclude<typeof sortBy, "default">) => {
+    if (sortBy === col) {
+      if (sortDir === "asc") setSortDir("desc");
+      else {
+        setSortBy("default");
+        setSortDir("asc");
+      }
+    } else {
+      setSortBy(col);
+      setSortDir("asc");
+    }
+  };
+
+  const sortIndicator = (col: Exclude<typeof sortBy, "default">) => {
+    if (sortBy !== col) return null;
+    return sortDir === "asc" ? <ArrowUp size={11} className="inline ml-0.5 text-sky-600 dark:text-sky-400" /> : <ArrowDown size={11} className="inline ml-0.5 text-sky-600 dark:text-sky-400" />;
+  };
+
   const byMat = useMemo(() => {
     const m = new Map<string, typeof parts>();
     filtered.forEach((p) => {
@@ -178,8 +201,27 @@ export function CutListTab({
       if (!m.has(key)) m.set(key, []);
       m.get(key)!.push(p);
     });
-    return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0]));
-  }, [filtered]);
+    const entries = [...m.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+    if (sortBy === "default") return entries;
+    const dir = sortDir === "asc" ? 1 : -1;
+    return entries.map(([key, list]) => {
+      const sorted = [...list].sort((a, b) => {
+        if (sortBy === "number") {
+          const na = a.partNumber ?? autoPartNumber.get(partToggleId(a)) ?? 0;
+          const nb = b.partNumber ?? autoPartNumber.get(partToggleId(b)) ?? 0;
+          return (na - nb) * dir;
+        }
+        if (sortBy === "cab") return a.cabName.localeCompare(b.cabName) * dir;
+        if (sortBy === "part") return a.name.localeCompare(b.name) * dir;
+        if (sortBy === "length") return (a.w - b.w) * dir;
+        if (sortBy === "width") return (a.h - b.h) * dir;
+        if (sortBy === "qty") return (a.qty - b.qty) * dir;
+        if (sortBy === "bend") return (bandLengthMm(a) * a.qty - bandLengthMm(b) * b.qty) * dir;
+        return (a.holes.length * a.qty - b.holes.length * b.qty) * dir;
+      });
+      return [key, sorted] as [string, typeof parts];
+    });
+  }, [filtered, sortBy, sortDir, autoPartNumber]);
 
   if (cabinets.length === 0 && panels.length === 0) {
     return (
@@ -241,6 +283,27 @@ export function CutListTab({
       <div className="cad-toolbar justify-between gap-2">
         <div className="flex gap-1.5 flex-wrap items-center">
           <span className="text-[11px] font-medium text-ink-400">Filter:</span>
+          <label className="relative">
+            <Search size={12} className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-ink-400" />
+            <input
+              type="text"
+              aria-label="Search cut list parts"
+              placeholder="Search part / cabinet / #…"
+              className="inp !w-[180px] !pl-7 !pr-6 !py-1 text-[11.5px]"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                aria-label="Clear cut list search"
+                onClick={() => setSearchQuery("")}
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 text-ink-400 hover:text-ink-100"
+              >
+                <X size={11} />
+              </button>
+            )}
+          </label>
           <select
             className="inp !w-auto !py-1 !px-2 text-[11.5px]"
             value={filterCab}
@@ -259,6 +322,19 @@ export function CutListTab({
             <option value="all">All materials</option>
             {matOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
           </select>
+          {byMat.length > 1 && (
+            <Btn
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                const anyExpanded = byMat.some(([k]) => !collapsedGroups[k]);
+                setCollapsedGroups(Object.fromEntries(byMat.map(([k]) => [k, anyExpanded])));
+              }}
+              title="Expand or collapse all material groups"
+            >
+              {byMat.some(([k]) => !collapsedGroups[k]) ? "Collapse all" : "Expand all"}
+            </Btn>
+          )}
           {excludedInView > 0 && <Chip tone="amber">Excluded: {excludedInView}</Chip>}
           {overriddenInView > 0 && (
             <span title="These parts are cut at edited sizes that don't match the 3D model — nesting/DXF show the override, drilling stays on the real geometry">
@@ -356,10 +432,17 @@ export function CutListTab({
               list.forEach((p) => (ng[partToggleId(p)] = v));
               return ng;
             });
+          const isCollapsed = !!collapsedGroups[key];
           return (
             <div key={key} className="rounded-[5px] border border-slate-200 dark:border-white/[0.08] overflow-hidden bg-white dark:bg-[#0b121e]">
               <div className="cad-pane-header">
-                <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCollapsedGroups((prev) => ({ ...prev, [key]: !prev[key] }))}
+                  className="flex items-center gap-2 text-left hover:opacity-85"
+                  aria-expanded={!isCollapsed}
+                >
+                  <ChevronDown size={13} className={`text-ink-400 transition-transform ${isCollapsed ? "-rotate-90" : ""}`} />
                   <Download size={13} className="text-sky-600 dark:text-sky-400" />
                   {ply && <span className="inline-block h-3 w-3 rounded-[2px] border border-black/15" style={{ background: ply.color }} />}
                   <span className="font-display text-[12.5px] font-semibold text-ink-100">
@@ -367,7 +450,7 @@ export function CutListTab({
                   </span>
                   <Chip tone="cobalt">{area.toFixed(2)} m²</Chip>
                   <Chip>{list.reduce((a, p) => a + p.qty, 0)} {t(lang, "parts")}</Chip>
-                </div>
+                </button>
                 <button
                   className="cad-toolbtn !border-slate-300 dark:!border-white/[0.1] !text-[11px]"
                   title="Rotate every piece of this group 90° (toggles off when all are already rotated)"
@@ -387,15 +470,16 @@ export function CutListTab({
                   <RotateCw size={12} /> Rotate group 90°
                 </button>
               </div>
+              {!isCollapsed && (
               <div className="overflow-x-auto overflow-y-hidden">
                 <table className="tbl w-full min-w-[860px]">
                 <caption className="sr-only">{matLabel} {thk} mm material cut list</caption>
                 <thead className="bg-slate-100/90 dark:bg-ink-900/80">
                   <tr>
                     <th scope="col" className="!text-center" title="Included in nesting — uncheck to exclude this part from sheet nesting + DXF (it stays in the cut list & BOM)">In nesting</th>
-                    <th scope="col">#</th>
-                    <th scope="col">{t(lang, "cabinets")}</th>
-                    <th scope="col">{t(lang, "part")}</th>
+                    <th scope="col" className="cursor-pointer select-none hover:text-sky-700 dark:hover:text-sky-300" onClick={() => toggleSort("number")} title="Sort by part number"># {sortIndicator("number")}</th>
+                    <th scope="col" className="cursor-pointer select-none hover:text-sky-700 dark:hover:text-sky-300" onClick={() => toggleSort("cab")} title="Sort by cabinet">{t(lang, "cabinets")} {sortIndicator("cab")}</th>
+                    <th scope="col" className="cursor-pointer select-none hover:text-sky-700 dark:hover:text-sky-300" onClick={() => toggleSort("part")} title="Sort by part name">{t(lang, "part")} {sortIndicator("part")}</th>
                     <th scope="col" className="!text-center" title="Rotate this piece 90° — length ↔ width, holes, grooves and banding all follow; nesting, DXF, drilling and BOM update to match">
                       <RotateCw size={13} className="inline text-cyan-700 dark:text-cyan-300" />
                     </th>
@@ -411,12 +495,12 @@ export function CutListTab({
                         onChange={(e) => setGroupGrain(e.target.checked)}
                       />
                     </th>
-                    <th scope="col" className="!text-right" title="Nest-only Length (mm) — editable for the sheet; the 3D model is unchanged">{t(lang, "length")}</th>
-                    <th scope="col" className="!text-right" title="Nest-only Width (mm) — editable for the sheet; the 3D model is unchanged">{t(lang, "width")}</th>
-                    <th scope="col" className="!text-right">{t(lang, "qty")}</th>
+                    <th scope="col" className="!text-right cursor-pointer select-none hover:text-sky-700 dark:hover:text-sky-300" onClick={() => toggleSort("length")} title="Nest-only Length (mm) — click to sort">{t(lang, "length")} {sortIndicator("length")}</th>
+                    <th scope="col" className="!text-right cursor-pointer select-none hover:text-sky-700 dark:hover:text-sky-300" onClick={() => toggleSort("width")} title="Nest-only Width (mm) — click to sort">{t(lang, "width")} {sortIndicator("width")}</th>
+                    <th scope="col" className="!text-right cursor-pointer select-none hover:text-sky-700 dark:hover:text-sky-300" onClick={() => toggleSort("qty")} title="Sort by quantity">{t(lang, "qty")} {sortIndicator("qty")}</th>
                     <th scope="col">{t(lang, "banding")}</th>
-                    <th scope="col" className="!text-right" title="Total banded-edge length for this row (incl. qty) — edge-banding tape to buy">{t(lang, "bend")}</th>
-                    <th scope="col" className="!text-right">{t(lang, "holes")}</th>
+                    <th scope="col" className="!text-right cursor-pointer select-none hover:text-sky-700 dark:hover:text-sky-300" onClick={() => toggleSort("bend")} title="Total banded-edge length (click to sort)">{t(lang, "bend")} {sortIndicator("bend")}</th>
+                    <th scope="col" className="!text-right cursor-pointer select-none hover:text-sky-700 dark:hover:text-sky-300" onClick={() => toggleSort("holes")} title="Sort by hole count">{t(lang, "holes")} {sortIndicator("holes")}</th>
                     <th scope="col">{t(lang, "shape")}</th>
                   </tr>
                 </thead>
@@ -552,9 +636,15 @@ export function CutListTab({
                 </tbody>
               </table>
             </div>
+              )}
           </div>
         );
       })}
+      {byMat.length === 0 && (
+        <div className="rounded-[5px] border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0b121e] p-6 text-center text-[13px] text-ink-400">
+          No cut-list parts match the active filter{searchQuery ? ` “${searchQuery}”` : ""}.
+        </div>
+      )}
       </div>
     </div>
   );

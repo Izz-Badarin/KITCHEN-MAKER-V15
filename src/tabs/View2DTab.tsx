@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, FileImage, Layers2, RotateCcw, RotateCw, Ruler } from "lucide-react";
 import type { Cabinet, PanelItem, Settings } from "../types";
-import { backThkOf, columnHasDrawers, columnLayout, coverPanelDims, drawerBank, hasKick, kickH, railShelfYs, stackOn, stackedHeights } from "../lib/model";
+import { backThkOf, columnHasDrawers, columnLayout, coverPanelDims, drawerBank, kickH, railShelfYs, stackOn, stackedHeights } from "../lib/model";
 import { Btn, Empty } from "../components/ui";
 import { downloadRaw, frontElevationDxf, frontElevationHtml, openPrintWindow } from "../lib/export";
 import { layoutCabs, panelPositions, type CabPos } from "../lib/layout2d";
@@ -778,7 +778,7 @@ export function buildFrontSvg(cabs: Cabinet[], S: Settings, opts?: SvgOpts, pane
 
   draw.forEach((p, ci) => {
     const cab = p.cab;
-    const kick = hasKick(cab) ? S.kickHeight : 0;
+    const kick = kickH(cab, S);
     const x = left + (p.x - minX) * sc;
     const floor = base - p.y * sc; // this cabinet's floor line (lifted when stacked)
     const cw = cab.width * sc;
