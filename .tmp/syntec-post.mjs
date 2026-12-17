@@ -358,21 +358,48 @@ function createDefaultExtensionDrillUnit() {
 var SYNTEC_E60_VERIFIED_MACHINE_ID = "syntec-e60-atc-verified";
 var SYNTEC_E60_ATC_MACHINE_ID = "syntec-e60-atc-12";
 var ATC_DRILL_UNIT_MACHINE_ID = "atc-12-extension-drill-unit";
+var IZZAT_MACHINE_PROFILE_ID = "syntec-izzat-12";
+var QARNAWI_MACHINE_PROFILE_ID = "syntec-qarnawi-20";
 function buildFullCabinet12ToolRack() {
   const allMat = ["plywood", "mdf", "back"];
   return [
     { toolNumber: 1, toolId: "TL-01-COMP6", name: "T1 Compression \xD86mm", kind: "router", toolShape: "compression", holderInfo: "ISO30-ER32 Collet 6mm", enabled: true, diameter: 6, cuttingLength: 24, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 9, stepOverPercent: 45, spindleSpeed: 18e3, feedRate: 7200, plungeRate: 3e3 },
     { toolNumber: 2, toolId: "TL-02-COMP8", name: "T2 Compression \xD88mm", kind: "router", toolShape: "compression", holderInfo: "ISO30-ER32 Collet 8mm", enabled: true, diameter: 8, cuttingLength: 32, overallLength: 80, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 10, stepOverPercent: 45, spindleSpeed: 18e3, feedRate: 8500, plungeRate: 3500 },
     { toolNumber: 3, toolId: "TL-03-EM12", name: "T3 End Mill \xD812.7mm", kind: "router", toolShape: "end-mill", holderInfo: "ISO30-ER32 Collet 12.7mm", enabled: true, diameter: 12.7, cuttingLength: 35, overallLength: 85, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 12, stepOverPercent: 40, spindleSpeed: 16e3, feedRate: 6e3, plungeRate: 3e3 },
-    { toolNumber: 4, toolId: "TL-04-SLOT4", name: "4.000 mm dia. slot drill", kind: "router", toolShape: "slot-drill", holderInfo: "ISO30-ER32 Collet 4mm (Verified K4)", enabled: true, diameter: 4, cuttingLength: 20, overallLength: 60, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 9.5, stepOverPercent: 40, spindleSpeed: 15e3, feedRate: 3600, plungeRate: 2400 },
+    { toolNumber: 4, toolId: "TL-04-SLOT4", name: "4.000 mm dia. slot drill", kind: "router", toolShape: "slot-drill", holderInfo: "ISO30-ER32 Collet 4mm (Verified K4)", enabled: true, diameter: 4, cuttingLength: 24, overallLength: 60, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8.25, stepOverPercent: 40, spindleSpeed: 15e3, feedRate: 6e3, plungeRate: 3e3 },
     { toolNumber: 5, toolId: "TL-05-UP5", name: "T5 Upcut Groove \xD85mm", kind: "router", toolShape: "upcut", holderInfo: "ISO30-ER32 Collet 5mm", enabled: true, diameter: 5, cuttingLength: 22, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 6, stepOverPercent: 40, spindleSpeed: 18e3, feedRate: 6e3, plungeRate: 3e3 },
-    { toolNumber: 6, toolId: "TL-06-BALL6", name: "T6 Ball Nose \xD86mm", kind: "router", toolShape: "ball-nose", holderInfo: "ISO30-ER32 Collet 6mm", enabled: true, diameter: 6, cuttingLength: 22, overallLength: 70, rotationDir: "CW", compatibleMaterials: ["mdf", "plywood"], maxStepDown: 4, stepOverPercent: 20, spindleSpeed: 18e3, feedRate: 5e3, plungeRate: 2200 },
+    { toolNumber: 6, toolId: "TL-06-BALL6", name: "T6 Ball Nose \xD86mm", kind: "router", toolShape: "ball-nose", holderInfo: "ISO30-ER32 Collet 6mm", enabled: true, diameter: 6, cuttingLength: 22, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 4, stepOverPercent: 20, spindleSpeed: 18e3, feedRate: 5e3, plungeRate: 2200 },
     { toolNumber: 7, toolId: "TL-07-HINGE35", name: "T7 Hinge Boring \xD835mm", kind: "drill", toolShape: "hinge-boring", holderInfo: "ISO30 Boring Arbor 10mm Shank", enabled: true, diameter: 35, cuttingLength: 20, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 15, stepOverPercent: 100, spindleSpeed: 4500, feedRate: 1800, plungeRate: 1500 },
     { toolNumber: 8, toolId: "TL-08-DRILL5", name: "T8 Brad-Point Drill \xD85mm", kind: "drill", toolShape: "drill", holderInfo: "ISO30-ER32 Collet 5mm", enabled: true, diameter: 5, cuttingLength: 35, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 15, stepOverPercent: 100, spindleSpeed: 6e3, feedRate: 2e3, plungeRate: 2400 },
     { toolNumber: 9, toolId: "TL-09-GROOVE8", name: "T9 Grooving Cutter \xD88mm", kind: "router", toolShape: "grooving-cutter", holderInfo: "ISO30-ER32 Collet 8mm", enabled: true, diameter: 8, cuttingLength: 25, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8, stepOverPercent: 45, spindleSpeed: 18e3, feedRate: 6500, plungeRate: 2800 },
     { toolNumber: 10, toolId: "TL-10-DRILL10", name: "T10 Dowel/Clamp Drill \xD810mm", kind: "drill", toolShape: "drill", holderInfo: "ISO30-ER32 Collet 10mm", enabled: true, diameter: 10, cuttingLength: 40, overallLength: 75, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 18, stepOverPercent: 100, spindleSpeed: 5e3, feedRate: 2e3, plungeRate: 2e3 },
-    { toolNumber: 11, toolId: "TL-11-VBIT32", name: "T11 V-Bit 90\xB0 \xD832mm", kind: "router", toolShape: "v-bit", holderInfo: "ISO30-ER32 Collet 12mm", enabled: true, diameter: 32, cuttingLength: 16, overallLength: 65, rotationDir: "CW", compatibleMaterials: ["mdf", "plywood"], maxStepDown: 4, stepOverPercent: 25, spindleSpeed: 16e3, feedRate: 4800, plungeRate: 2e3 },
+    { toolNumber: 11, toolId: "TL-11-VBIT32", name: "T11 V-Bit 90\xB0 \xD832mm", kind: "router", toolShape: "v-bit", holderInfo: "ISO30-ER32 Collet 12mm", enabled: true, diameter: 32, cuttingLength: 16, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 4, stepOverPercent: 25, spindleSpeed: 16e3, feedRate: 4800, plungeRate: 2e3 },
     { toolNumber: 12, toolId: "TL-12-SHAKER19", name: "T12 Pocket Clear \xD819.05mm", kind: "router", toolShape: "end-mill", holderInfo: "ISO30-ER32 Collet 12.7mm", enabled: true, diameter: 19.05, cuttingLength: 30, overallLength: 75, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8, stepOverPercent: 55, spindleSpeed: 16e3, feedRate: 8e3, plungeRate: 3e3 }
+  ];
+}
+function buildFullCabinet20ToolRack() {
+  const allMat = ["plywood", "mdf", "back"];
+  return [
+    { toolNumber: 1, toolId: "TL-01-COMP6", name: "T1 Compression \xD86mm", kind: "router", toolShape: "compression", holderInfo: "ISO30-ER32 Collet 6mm", enabled: true, diameter: 6, cuttingLength: 24, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 9, stepOverPercent: 45, spindleSpeed: 18e3, feedRate: 7200, plungeRate: 3e3 },
+    { toolNumber: 2, toolId: "TL-02-SLOT4", name: "4.000 mm dia. slot drill", kind: "router", toolShape: "slot-drill", holderInfo: "ISO30-ER32 Collet 4mm (S1-S11/V1-V6)", enabled: true, diameter: 4, cuttingLength: 24, overallLength: 60, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8.25, stepOverPercent: 40, spindleSpeed: 15e3, feedRate: 6e3, plungeRate: 3e3 },
+    { toolNumber: 3, toolId: "TL-03-COMP8", name: "T3 Compression \xD88mm", kind: "router", toolShape: "compression", holderInfo: "ISO30-ER32 Collet 8mm", enabled: true, diameter: 8, cuttingLength: 32, overallLength: 80, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 10, stepOverPercent: 45, spindleSpeed: 18e3, feedRate: 8500, plungeRate: 3500 },
+    { toolNumber: 4, toolId: "TL-04-EM10", name: "T4 End Mill \xD810mm", kind: "router", toolShape: "end-mill", holderInfo: "ISO30-ER32 Collet 10mm", enabled: true, diameter: 10, cuttingLength: 32, overallLength: 80, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 10, stepOverPercent: 45, spindleSpeed: 18e3, feedRate: 7800, plungeRate: 3200 },
+    { toolNumber: 5, toolId: "TL-05-UP5", name: "T5 Upcut Groove \xD85mm", kind: "router", toolShape: "upcut", holderInfo: "ISO30-ER32 Collet 5mm", enabled: true, diameter: 5, cuttingLength: 22, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 6, stepOverPercent: 40, spindleSpeed: 18e3, feedRate: 6e3, plungeRate: 3e3 },
+    { toolNumber: 6, toolId: "TL-06-BALL6", name: "T6 Ball Nose \xD86mm", kind: "router", toolShape: "ball-nose", holderInfo: "ISO30-ER32 Collet 6mm", enabled: true, diameter: 6, cuttingLength: 22, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 4, stepOverPercent: 20, spindleSpeed: 18e3, feedRate: 5e3, plungeRate: 2200 },
+    { toolNumber: 7, toolId: "TL-07-HINGE35", name: "T7 Hinge Boring \xD835mm", kind: "drill", toolShape: "hinge-boring", holderInfo: "ISO30 Boring Arbor 10mm Shank", enabled: true, diameter: 35, cuttingLength: 20, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 15, stepOverPercent: 100, spindleSpeed: 4500, feedRate: 1800, plungeRate: 1500 },
+    { toolNumber: 8, toolId: "TL-08-DRILL5", name: "T8 Brad-Point Drill \xD85mm", kind: "drill", toolShape: "drill", holderInfo: "ISO30-ER32 Collet 5mm", enabled: true, diameter: 5, cuttingLength: 35, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 15, stepOverPercent: 100, spindleSpeed: 6e3, feedRate: 2e3, plungeRate: 2400 },
+    { toolNumber: 9, toolId: "TL-09-GROOVE8", name: "T9 Grooving Cutter \xD88mm", kind: "router", toolShape: "grooving-cutter", holderInfo: "ISO30-ER32 Collet 8mm", enabled: true, diameter: 8, cuttingLength: 25, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8, stepOverPercent: 45, spindleSpeed: 18e3, feedRate: 6500, plungeRate: 2800 },
+    { toolNumber: 10, toolId: "TL-10-DRILL10", name: "T10 Dowel/Clamp Drill \xD810mm", kind: "drill", toolShape: "drill", holderInfo: "ISO30-ER32 Collet 10mm", enabled: true, diameter: 10, cuttingLength: 40, overallLength: 75, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 18, stepOverPercent: 100, spindleSpeed: 5e3, feedRate: 2e3, plungeRate: 2e3 },
+    { toolNumber: 11, toolId: "TL-11-VBIT32", name: "T11 V-Bit 90\xB0 \xD832mm", kind: "router", toolShape: "v-bit", holderInfo: "ISO30-ER32 Collet 12mm", enabled: true, diameter: 32, cuttingLength: 16, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 4, stepOverPercent: 25, spindleSpeed: 16e3, feedRate: 4800, plungeRate: 2e3 },
+    { toolNumber: 12, toolId: "TL-12-SHAKER19", name: "T12 Pocket Clear \xD819.05mm", kind: "router", toolShape: "end-mill", holderInfo: "ISO30-ER32 Collet 12.7mm", enabled: true, diameter: 19.05, cuttingLength: 30, overallLength: 75, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8, stepOverPercent: 55, spindleSpeed: 16e3, feedRate: 8e3, plungeRate: 3e3 },
+    { toolNumber: 13, toolId: "TL-13-EM12", name: "T13 End Mill \xD812.7mm", kind: "router", toolShape: "end-mill", holderInfo: "ISO30-ER32 Collet 12.7mm", enabled: true, diameter: 12.7, cuttingLength: 35, overallLength: 85, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 12, stepOverPercent: 40, spindleSpeed: 16e3, feedRate: 6500, plungeRate: 3e3 },
+    { toolNumber: 14, toolId: "TL-14-DOWN6", name: "T14 Downcut \xD86mm", kind: "router", toolShape: "downcut", holderInfo: "ISO30-ER32 Collet 6mm", enabled: true, diameter: 6, cuttingLength: 24, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8, stepOverPercent: 45, spindleSpeed: 18e3, feedRate: 6800, plungeRate: 2800 },
+    { toolNumber: 15, toolId: "TL-15-UP3", name: "T15 Fine Slot \xD83mm", kind: "router", toolShape: "upcut", holderInfo: "ISO30-ER32 Collet 3mm", enabled: true, diameter: 3, cuttingLength: 18, overallLength: 55, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 4.5, stepOverPercent: 40, spindleSpeed: 18e3, feedRate: 4200, plungeRate: 2e3 },
+    { toolNumber: 16, toolId: "TL-16-GROOVE57", name: "T16 Back Groove \xD85.7mm", kind: "router", toolShape: "grooving-cutter", holderInfo: "ISO30-ER32 Collet 6mm", enabled: true, diameter: 5.7, cuttingLength: 22, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 7, stepOverPercent: 45, spindleSpeed: 16e3, feedRate: 5800, plungeRate: 2600 },
+    { toolNumber: 17, toolId: "TL-17-DRILL8", name: "T17 Dowel Drill \xD88mm", kind: "drill", toolShape: "drill", holderInfo: "ISO30-ER32 Collet 8mm", enabled: true, diameter: 8, cuttingLength: 35, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 16, stepOverPercent: 100, spindleSpeed: 5500, feedRate: 2400, plungeRate: 2200 },
+    { toolNumber: 18, toolId: "TL-18-ROUND9", name: "T18 Roundover \xD89.525mm", kind: "router", toolShape: "roundover", holderInfo: "ISO30-ER32 Collet 9.5mm", enabled: true, diameter: 9.525, cuttingLength: 18, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 5, stepOverPercent: 30, spindleSpeed: 15e3, feedRate: 5500, plungeRate: 2200 },
+    { toolNumber: 19, toolId: "TL-19-SURF38", name: "T19 Surfacing Mill \xD838mm", kind: "router", toolShape: "hand", holderInfo: "ISO30-ER32 Collet 12mm", enabled: true, diameter: 38, cuttingLength: 14, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 2, stepOverPercent: 50, spindleSpeed: 15e3, feedRate: 7e3, plungeRate: 2e3 },
+    { toolNumber: 20, toolId: "TL-20-COMP10", name: "T20 Compression \xD810mm", kind: "router", toolShape: "compression", holderInfo: "ISO30-ER32 Collet 10mm", enabled: true, diameter: 10, cuttingLength: 35, overallLength: 85, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 11, stepOverPercent: 45, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 3500 }
   ];
 }
 function createSyntecE60VerifiedPreset(id = SYNTEC_E60_VERIFIED_MACHINE_ID) {
@@ -559,6 +586,122 @@ function createAtcWithDrillUnitPreset(id = ATC_DRILL_UNIT_MACHINE_ID) {
       "drill-hinge",
       "drill-shelf",
       "drill-edge",
+      "groove",
+      "rabbet",
+      "cutout",
+      "engrave"
+    ]
+  };
+}
+function createIzzat12ToolPreset(id = IZZAT_MACHINE_PROFILE_ID) {
+  const tools = buildFullCabinet12ToolRack();
+  const primaryCut = tools.find((t) => t.toolNumber === 4);
+  return {
+    id,
+    name: "Syntec ATC \xB7 \u0639\u0632\u0627\u062A (12-Tool)",
+    manufacturer: "Syntec",
+    controllerModel: "Syntec E60 (Syntec-MM-Arcs-ATC *.TXT)",
+    machineCategory: "nesting",
+    axisConfig: "3-Axis XYZ \xB7 12-Tool Linear ATC",
+    workAreaX: 3050,
+    workAreaY: 3050,
+    workAreaZ: 160,
+    maxSpindleRpm: 24e3,
+    toolChangerSlots: 12,
+    homeX: 0,
+    homeY: 3050,
+    parkZ: 100,
+    defaultSafeZ: 50,
+    defaultWorkOffset: "G54",
+    verificationMap: {
+      controllerFormat: "confirmed",
+      toolChangeParkCoords: "confirmed",
+      spindleRpm: "confirmed",
+      safeZHeight: "confirmed",
+      multiToolSequence: "configured",
+      workAreaTravel: "configured",
+      toolChangerSlots: "confirmed"
+    },
+    machineNotes: "\u0639\u0632\u0627\u062A \u0627\u0628\u0648 \u0631\u064A\u0627\u0634 shared Syntec controller \xB7 12-Tool ATC \xB7 Bottom-referenced Z0 \xB7 T4 (4.000 mm) default for cuts & circular G2 holes.",
+    postDialectId: "syntec-e60-atc",
+    customConfigured: true,
+    controller: "syntec-atc",
+    toolLibraryId: CUSTOM_CNC_TOOL_LIBRARY_ID,
+    spindleSpeed: primaryCut.spindleSpeed,
+    spindleSpeedConfigured: true,
+    toolDiameter: primaryCut.diameter,
+    maxStepDown: primaryCut.maxStepDown,
+    feedRate: primaryCut.feedRate,
+    plungeRate: primaryCut.plungeRate,
+    rapidRate: 15e3,
+    tools,
+    activeCutToolNumber: 4,
+    activeDrillToolNumber: 0,
+    supportedOperations: [
+      "profile",
+      "pocket",
+      "drill-through",
+      "drill-blind",
+      "drill-hinge",
+      "drill-shelf",
+      "groove",
+      "rabbet",
+      "cutout",
+      "engrave"
+    ]
+  };
+}
+function createQarnawi20ToolPreset(id = QARNAWI_MACHINE_PROFILE_ID) {
+  const tools = buildFullCabinet20ToolRack();
+  const primaryCut = tools.find((t) => t.toolNumber === 2);
+  return {
+    id,
+    name: "Syntec ATC \xB7 \u0645\u062D\u0645\u062F (20-Tool)",
+    manufacturer: "Syntec",
+    controllerModel: "Syntec E60 (Syntec-MM-Arcs-ATC *.TXT)",
+    machineCategory: "nesting",
+    axisConfig: "3-Axis XYZ \xB7 20-Tool Linear ATC",
+    workAreaX: 3050,
+    workAreaY: 3050,
+    workAreaZ: 160,
+    maxSpindleRpm: 24e3,
+    toolChangerSlots: 20,
+    homeX: 0,
+    homeY: 3050,
+    parkZ: 120,
+    defaultSafeZ: 50,
+    defaultWorkOffset: "G54",
+    verificationMap: {
+      controllerFormat: "confirmed",
+      toolChangeParkCoords: "confirmed",
+      spindleRpm: "confirmed",
+      safeZHeight: "confirmed",
+      multiToolSequence: "configured",
+      workAreaTravel: "configured",
+      toolChangerSlots: "confirmed"
+    },
+    machineNotes: "\u0645\u062D\u0645\u062F \u0627\u0644\u0642\u0631\u0646\u0627\u0648\u064A shared Syntec controller \xB7 20-Tool ATC \xB7 Bottom-referenced Z0 \xB7 T2 (4.000 mm) default for cuts & circular G2 holes (F6000/F3000, Park Z120).",
+    postDialectId: "syntec-e60-atc",
+    customConfigured: true,
+    controller: "syntec-atc",
+    toolLibraryId: CUSTOM_CNC_TOOL_LIBRARY_ID,
+    spindleSpeed: primaryCut.spindleSpeed,
+    spindleSpeedConfigured: true,
+    toolDiameter: primaryCut.diameter,
+    maxStepDown: primaryCut.maxStepDown,
+    feedRate: primaryCut.feedRate,
+    plungeRate: primaryCut.plungeRate,
+    rapidRate: 15e3,
+    tools,
+    activeCutToolNumber: 2,
+    activeDrillToolNumber: 0,
+    supportedOperations: [
+      "profile",
+      "pocket",
+      "drill-through",
+      "drill-blind",
+      "drill-hinge",
+      "drill-shelf",
       "groove",
       "rabbet",
       "cutout",
@@ -986,16 +1129,18 @@ function generateToolpaths(part, toolInput, drillToolDiameter) {
           depth: holeDepth
         });
       }
-      paths.push({
-        id: `hole-${index}-center`,
-        kind: "hole",
-        center: [hole.x, hole.y],
-        radius: 0,
-        closed: false,
-        toolNumber: holeTool.toolNumber,
-        toolDiameter: holeTool.diameter,
-        depth: holeDepth
-      });
+      if (atcTooling || pathRadius > holeTool.diameter / 2) {
+        paths.push({
+          id: `hole-${index}-center`,
+          kind: "hole",
+          center: [hole.x, hole.y],
+          radius: 0,
+          closed: false,
+          toolNumber: holeTool.toolNumber,
+          toolDiameter: holeTool.diameter,
+          depth: holeDepth
+        });
+      }
     } else {
       paths.push({
         id: `hole-${index}`,
@@ -1188,8 +1333,8 @@ function validateToolpathSetup(part, profile, setup, paths = generateToolpaths(p
     issues.push({ level: "error", message: "The part outline cannot be offset into a valid cutter path." });
   }
   part.holes.forEach((hole, holeIndex) => {
-    const holePaths = paths.filter((path2) => path2.id === `hole-${holeIndex}` || path2.id.startsWith(`hole-${holeIndex}-`));
-    const pathTool = holePaths.length ? profile.tools?.find((tool) => tool.toolNumber === holePaths[0].toolNumber) : void 0;
+    const holePaths2 = paths.filter((path2) => path2.id === `hole-${holeIndex}` || path2.id.startsWith(`hole-${holeIndex}-`));
+    const pathTool = holePaths2.length ? profile.tools?.find((tool) => tool.toolNumber === holePaths2[0].toolNumber) : void 0;
     const holeTool = pathTool ?? (drillTool.kind === "drill" ? drillTool : cutTool);
     if (holeTool.kind === "drill") {
       if (holeTool.diameter > hole.dia) issues.push({ level: "error", message: `T${holeTool.toolNumber} drill \xD8${holeTool.diameter}mm is larger than the ${hole.kind} hole \xD8${hole.dia}mm.` });
@@ -1197,7 +1342,7 @@ function validateToolpathSetup(part, profile, setup, paths = generateToolpaths(p
     } else if (holeTool.diameter >= hole.dia) {
       issues.push({ level: "error", message: `T${holeTool.toolNumber} router \xD8${holeTool.diameter}mm cannot clear the ${hole.kind} hole \xD8${hole.dia}mm.` });
     }
-    if (holePaths.some((path2) => path2.depth != null && path2.depth > part.thickness)) {
+    if (holePaths2.some((path2) => path2.depth != null && path2.depth > part.thickness)) {
       issues.push({ level: "error", message: `The ${hole.kind} hole depth exceeds the part thickness.` });
     }
   });
@@ -1265,17 +1410,28 @@ function selectToolForOperation(profile, opType, featureDiameterOrWidth, face = 
     }
   }
   const enabled = profile.tools.filter((t) => t.enabled);
+  const activeCut = enabled.find((t) => t.toolNumber === profile.activeCutToolNumber && t.kind === "router") ?? enabled.find((t) => t.kind === "router") ?? profile.tools.find((t) => t.toolNumber === profile.activeCutToolNumber) ?? profile.tools[0] ?? null;
+  const singleMainToolMode = profile.activeDrillToolNumber === 0 && !drillUnit?.enabled;
   if (opType === "drill-hinge") {
+    if (singleMainToolMode && activeCut && activeCut.diameter > 0 && activeCut.diameter < featureDiameterOrWidth) {
+      return { tool: activeCut, drillSpindle: null };
+    }
     const hingeTool = enabled.find((t) => t.toolShape === "hinge-boring" && Math.abs(t.diameter - featureDiameterOrWidth) <= 1) ?? enabled.find((t) => t.kind === "drill" && Math.abs(t.diameter - 35) <= 1);
     if (hingeTool) return { tool: hingeTool, drillSpindle: null };
   }
   if (opType === "drill-shelf" || opType === "drill-blind" || opType === "drill-through") {
+    if (singleMainToolMode && activeCut && activeCut.diameter > 0 && activeCut.diameter < featureDiameterOrWidth) {
+      return { tool: activeCut, drillSpindle: null };
+    }
     const exactDrill = enabled.find((t) => t.kind === "drill" && Math.abs(t.diameter - featureDiameterOrWidth) <= 0.35);
     if (exactDrill) return { tool: exactDrill, drillSpindle: null };
     const smallerRouter = enabled.filter((t) => t.kind === "router" && t.diameter > 0 && t.diameter <= featureDiameterOrWidth + 0.05).sort((a, b) => b.diameter - a.diameter)[0];
     if (smallerRouter) return { tool: smallerRouter, drillSpindle: null };
   }
   if (opType === "groove" || opType === "rabbet") {
+    if (singleMainToolMode && activeCut && activeCut.diameter > 0 && activeCut.diameter <= featureDiameterOrWidth + 0.05) {
+      return { tool: activeCut, drillSpindle: null };
+    }
     const groover = enabled.find((t) => t.toolShape === "grooving-cutter" && t.diameter <= featureDiameterOrWidth + 0.05) ?? enabled.find((t) => t.toolNumber === 5 && t.diameter <= featureDiameterOrWidth + 0.05) ?? enabled.filter((t) => t.kind === "router" && t.diameter > 0 && t.diameter <= featureDiameterOrWidth + 0.05).sort((a, b) => b.diameter - a.diameter)[0];
     if (groover) return { tool: groover, drillSpindle: null };
   }
@@ -1283,7 +1439,6 @@ function selectToolForOperation(profile, opType, featureDiameterOrWidth, face = 
     const vbit = enabled.find((t) => t.toolShape === "v-bit") ?? enabled.find((t) => t.kind === "router" && t.diameter <= 6);
     if (vbit) return { tool: vbit, drillSpindle: null };
   }
-  const activeCut = enabled.find((t) => t.toolNumber === profile.activeCutToolNumber && t.kind === "router") ?? enabled.find((t) => t.kind === "router") ?? profile.tools.find((t) => t.toolNumber === profile.activeCutToolNumber) ?? profile.tools[0] ?? null;
   return { tool: activeCut, drillSpindle: null };
 }
 function recognizePartOperations(part, profile, settings, cncState) {
@@ -1300,6 +1455,7 @@ function recognizePartOperations(part, profile, settings, cncState) {
     return {
       ...op,
       ...ov,
+      cutDirection: "conventional",
       outdated: isOutdated
     };
   };
@@ -1709,11 +1865,10 @@ function generateOperationToolpaths(op, part, profile) {
     const pts = op.points && op.points.length >= 3 ? op.points : [[0, 0], [part.w, 0], [part.w, part.h], [0, part.h]];
     const outward = op.compensation === "center" || op.compensation === "controller-g41" || op.compensation === "controller-g42" ? 0 : op.compensation === "computer-right" ? -(toolDia / 2) : toolDia / 2;
     const compensated = outward === 0 ? pts : offsetPolygon(pts, outward) ?? pts;
-    const directed = op.cutDirection === "climb" ? [...compensated].reverse() : compensated;
     return [{
       id: op.id,
       kind: "profile",
-      points: directed,
+      points: compensated,
       closed: true,
       toolNumber: op.toolNumber,
       toolDiameter: toolDia,
@@ -2783,16 +2938,18 @@ var DEFAULT_SETTINGS = {
   // BOM waste / loss allowance — every net BOM qty gets an "order" qty on top
   bomWastePct: 10,
   machineProfiles: [
+    createIzzat12ToolPreset(),
+    createQarnawi20ToolPreset(),
     createSyntecAtcProfile(DEFAULT_MACHINE_PROFILE_ID),
     createSyntecE60VerifiedPreset(),
     createSyntecE60AtcPreset(),
     createAtcWithDrillUnitPreset()
   ],
-  activeMachineProfileId: SYNTEC_E60_VERIFIED_MACHINE_ID,
+  activeMachineProfileId: IZZAT_MACHINE_PROFILE_ID,
   cncSimulation: {
     safeZ: 50,
     origin: "bottom-left",
-    materialZZero: "top",
+    materialZZero: "bottom",
     grooveDepth: 6,
     tabCount: 4,
     tabWidth: 12,
@@ -2813,7 +2970,7 @@ var DEFAULT_SETTINGS = {
     optimizeRapids: true,
     viewMode: "2d",
     machineHomeX: 0,
-    machineHomeY: 3e3,
+    machineHomeY: 3050,
     machineParkZ: 100
   },
   toolpathValidationRecords: [],
@@ -5431,8 +5588,10 @@ assert.ok(
   validationReport.infos.some((i) => i.code === "SYNTEC_SPECS_UNVERIFIED"),
   "validation emits SYNTEC_SPECS_UNVERIFIED info when hardware specs remain unverified"
 );
-assert.equal(DEFAULT_SETTINGS.bodyThk, 16.5, "default material thickness matches 16.5 mm setup");
-assert.equal(DEFAULT_SETTINGS.cncSimulation.materialZZero, "top", "default Material Z Zero matches Top of Material");
+assert.equal(DEFAULT_SETTINGS.bodyThk, 16.5, "default plywood thickness matches 16.5 mm setup");
+assert.equal(DEFAULT_SETTINGS.mdfThk, 19, "default MDF thickness matches 19 mm setup");
+assert.equal(DEFAULT_SETTINGS.backThk, 5, "default veneer back thickness matches 5 mm setup");
+assert.equal(DEFAULT_SETTINGS.cncSimulation.materialZZero, "bottom", "default Material Z Zero uses Bottom of Material");
 var topZPart = {
   ...testPart,
   thickness: 16.5,
@@ -5527,5 +5686,125 @@ assert.equal(topZInvalidReport.canExport, false, "validation blocks non-positive
 assert.ok(
   topZInvalidReport.errors.some((e) => e.code === "SAFE_Z_COLLISION") && topZInvalidReport.errors.some((e) => e.code === "SYNTEC_PARK_Z_LOW"),
   "validation emits SAFE_Z_COLLISION and SYNTEC_PARK_Z_LOW when safeZ <= 0 or parkZ <= 0"
+);
+var izzatProfile = createIzzat12ToolPreset();
+var qarnawiProfile = createQarnawi20ToolPreset();
+assert.equal(izzatProfile.id, IZZAT_MACHINE_PROFILE_ID);
+assert.equal(izzatProfile.tools.length, 12, "\u0639\u0632\u0627\u062A profile has 12 ATC slots");
+assert.equal(izzatProfile.activeCutToolNumber, 4, "\u0639\u0632\u0627\u062A defaults to T4 4mm main cutter");
+assert.equal(izzatProfile.activeDrillToolNumber, 0, "\u0639\u0632\u0627\u062A routes holes with active cutter by default");
+assert.equal(qarnawiProfile.id, QARNAWI_MACHINE_PROFILE_ID);
+assert.equal(qarnawiProfile.tools.length, 20, "\u0645\u062D\u0645\u062F profile has 20 ATC slots");
+assert.equal(qarnawiProfile.activeCutToolNumber, 2, "\u0645\u062D\u0645\u062F defaults to T2 4mm main cutter");
+assert.equal(qarnawiProfile.activeDrillToolNumber, 0, "\u0645\u062D\u0645\u062F routes holes with active cutter by default");
+assert.ok(
+  qarnawiProfile.tools.every(
+    (t) => t.compatibleMaterials?.includes("plywood") && t.compatibleMaterials?.includes("mdf") && t.compatibleMaterials?.includes("back")
+  ),
+  "any tool in \u0645\u062D\u0645\u062F's 20-tool rack can be used on Plywood, MDF, and Veneer"
+);
+var shelfPart = {
+  ...testPart,
+  thickness: 16.5,
+  holes: [{ x: 40, y: 80, dia: 4.9, depth: 12, kind: "shelf" }],
+  grooves: []
+};
+var shelfPaths = generateToolpaths(shelfPart, qarnawiProfile);
+var holePaths = shelfPaths.filter((p) => p.kind === "hole");
+assert.equal(holePaths.length, 1, "4mm cutter on \xD84.9mm shelf hole emits a single circular sweep without redundant center plunge");
+assert.equal(holePaths[0].toolNumber, 2, "shelf hole defaults to \u0645\u062D\u0645\u062F's T2 4mm cutter");
+assert.ok((holePaths[0].radius ?? 0) > 0, "circular pocket path uses positive arc radius");
+for (const [mat, thk] of [["plywood", 16.5], ["mdf", 19], ["back", 5]]) {
+  const matPart = {
+    ...shelfPart,
+    material: mat,
+    thickness: thk,
+    holes: shelfPart.holes.map((h) => ({ ...h, depth: Math.min(h.depth, thk) }))
+  };
+  const matSheet = {
+    index: 0,
+    key: `${mat}@${thk}@def`,
+    material: mat,
+    matId: null,
+    thickness: thk,
+    sheetW: mat === "mdf" ? 3050 : 2440,
+    sheetH: 1220,
+    placed: [{ part: matPart, x: 25, y: 20, w: matPart.w, h: matPart.h, rotated: false }],
+    offcuts: [],
+    util: 0.14,
+    usedArea: 403200,
+    strategy: "test"
+  };
+  const out = generateCncSheetProgram(
+    matSheet,
+    qarnawiProfile,
+    { stockWidth: matSheet.sheetW, stockHeight: matSheet.sheetH, stockThickness: thk, safeZ: 50, origin: "bottom-left", clamps: [] },
+    { grooveDepth: 6, tabCount: 4, tabWidth: 8, tabThickness: 2, sheetMargin: 4.1, materialZZero: "bottom", machineHomeX: 0, machineHomeY: 3050, machineParkZ: 120 }
+  );
+  assert.deepEqual(out.issues, [], `${mat} ${thk}mm bottom-Z0 Syntec program builds cleanly`);
+  assert.ok(out.program.includes("Z0.0000"), `${mat} ${thk}mm bottom-Z0 cuts down to spoilerboard Z0.0000`);
+  assert.ok(out.program.includes("T2\n") && out.program.includes("G3 ") && out.program.includes("G0 Z120.0000"), `${mat} uses T2, circular G3 arc, and Z120 park`);
+}
+var opsWithClimbOverride = recognizePartOperations(shelfPart, qarnawiProfile, DEFAULT_SETTINGS, {
+  workflowMode: "nesting",
+  basicMode: true,
+  selectedPartKeys: [],
+  operationOverrides: {
+    [`${partCanonicalKey(shelfPart)}::profile`]: { cutDirection: "climb" }
+  },
+  customOperations: {},
+  partGeometrySignatures: {},
+  lockedPlacements: {}
+});
+var profileOp = opsWithClimbOverride.find((o) => o.type === "profile");
+assert.equal(profileOp.cutDirection, "conventional", "CAM engine locks cutDirection to conventional even if override asks for climb");
+assert.ok(generateOperationToolpaths(profileOp, shelfPart, qarnawiProfile).length > 0);
+var multiPartSheet = {
+  index: 0,
+  key: "plywood@16.5@def",
+  material: "plywood",
+  matId: null,
+  thickness: 16.5,
+  sheetW: 2440,
+  sheetH: 1220,
+  placed: [
+    { part: { ...shelfPart, name: "BottomLeft", w: 300, h: 300, holes: [] }, x: 50, y: 50, w: 300, h: 300, rotated: false },
+    { part: { ...shelfPart, name: "TopRight", w: 300, h: 300, holes: [] }, x: 1800, y: 800, w: 300, h: 300, rotated: false }
+  ],
+  offcuts: [],
+  util: 0.1,
+  usedArea: 18e4,
+  strategy: "test"
+};
+var trblOrder = cncSheetPartOrder(multiPartSheet, [], 4.1);
+assert.deepEqual(trblOrder, [1, 0], "unnumbered sheet parts default to Top-Right -> Bottom-Left cut order");
+var defaultNodes = cncSheetDefaultStartNodes(multiPartSheet, qarnawiProfile, 4.1, trblOrder);
+assert.equal(defaultNodes[0], 1, "bottom-edge midpoint node is chosen by default");
+assert.equal(defaultNodes[1], 1, "bottom-edge midpoint node is chosen for top-right part");
+var defaultSyntecOrder = generateCncSheetProgram(
+  multiPartSheet,
+  qarnawiProfile,
+  { stockWidth: 2440, stockHeight: 1220, stockThickness: 16.5, safeZ: 50, origin: "bottom-left", clamps: [] },
+  { grooveDepth: 6, tabCount: 4, tabWidth: 8, tabThickness: 2, sheetMargin: 4.1, partOrder: trblOrder, materialZZero: "bottom", machineHomeX: 0, machineHomeY: 3050, machineParkZ: 120 }
+);
+assert.deepEqual(defaultSyntecOrder.issues, [], "default TR->BL Syntec sheet builds with zero issues");
+var defaultTopRightIdx = defaultSyntecOrder.moves.findIndex((m) => m.operationId === "part-2-part-profile");
+var defaultBottomLeftIdx = defaultSyntecOrder.moves.findIndex((m) => m.operationId === "part-1-part-profile");
+assert.ok(
+  defaultTopRightIdx >= 0 && defaultBottomLeftIdx > defaultTopRightIdx,
+  "Syntec output cuts Top-Right part before Bottom-Left part by default"
+);
+var customSyntecOrder = generateCncSheetProgram(
+  multiPartSheet,
+  qarnawiProfile,
+  { stockWidth: 2440, stockHeight: 1220, stockThickness: 16.5, safeZ: 50, origin: "bottom-left", clamps: [] },
+  { grooveDepth: 6, tabCount: 4, tabWidth: 8, tabThickness: 2, sheetMargin: 4.1, partOrder: [0, 1], materialZZero: "bottom", machineHomeX: 0, machineHomeY: 3050, machineParkZ: 120 }
+);
+assert.deepEqual(customSyntecOrder.issues, [], "custom sequence Syntec sheet builds with zero issues");
+var customFirstIdx = customSyntecOrder.moves.findIndex((m) => m.operationId === "part-1-part-profile");
+var customSecondIdx = customSyntecOrder.moves.findIndex((m) => m.operationId === "part-2-part-profile");
+assert.ok(
+  customFirstIdx >= 0 && customSecondIdx > customFirstIdx,
+  "Syntec output honors custom operator part sequence [0, 1]"
 );
 console.log("syntecPost.regression.test.ts: ALL PASSED");

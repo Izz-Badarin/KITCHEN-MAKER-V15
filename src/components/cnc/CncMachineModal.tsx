@@ -5,6 +5,8 @@ import type { CncController, CncOperationType, CncWorkOffset, MachineCategory, M
 import {
   ATC_DRILL_UNIT_MACHINE_ID,
   BUILTIN_MACHINE_PRESETS,
+  IZZAT_MACHINE_PROFILE_ID,
+  QARNAWI_MACHINE_PROFILE_ID,
   SYNTEC_E60_ATC_MACHINE_ID,
   SYNTEC_E60_VERIFIED_MACHINE_ID,
   createDefaultExtensionDrillUnit,
@@ -146,14 +148,14 @@ export function CncMachineModal({
             <Cpu size={16} className="text-sky-600 dark:text-sky-400 shrink-0" />
             <div>
               <h2 className="text-sm font-semibold text-ink-100">CNC Machine Manager</h2>
-              <p className="text-[11px] text-ink-400">Configure Syntec E60 ATC, 12-Tool ATC + Extension Drill Unit, or custom machines</p>
+              <p className="text-[11px] text-ink-400">Configure Syntec E60 ATC (12-Tool / 20-Tool), Drill Unit, or custom machines</p>
             </div>
           </div>
           <div className="flex items-center gap-1.5">
             <Btn size="sm" variant={wizardOpen ? "primary" : "default"} onClick={() => setWizardOpen((v) => !v)}>
               {wizardOpen ? "Full Profile Editor" : "Machine Setup Wizard"}
             </Btn>
-            <Btn size="sm" onClick={onOpenToolLibrary}>Edit 12-Tool ATC Library</Btn>
+            <Btn size="sm" onClick={onOpenToolLibrary}>Edit {selected?.toolChangerSlots ?? selected?.tools.length ?? 12}-Tool ATC Library</Btn>
             <Btn size="sm" variant="ghost" onClick={onClose} ariaLabel="Close Machine Manager"><X size={15} /></Btn>
           </div>
         </div>
@@ -177,6 +179,12 @@ export function CncMachineModal({
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5">
                       <span className="truncate text-xs font-semibold text-ink-100">{preset.label}</span>
+                      {preset.id === IZZAT_MACHINE_PROFILE_ID && (
+                        <span className="rounded-[3px] border border-sky-500/35 bg-sky-50 dark:bg-sky-400/10 px-1 py-0.5 font-mono text-[9px] text-sky-700 dark:text-sky-300">12-ATC</span>
+                      )}
+                      {preset.id === QARNAWI_MACHINE_PROFILE_ID && (
+                        <span className="rounded-[3px] border border-teal-500/35 bg-teal-50 dark:bg-teal-400/10 px-1 py-0.5 font-mono text-[9px] text-teal-700 dark:text-teal-300">20-ATC</span>
+                      )}
                       {preset.id === SYNTEC_E60_VERIFIED_MACHINE_ID && (
                         <span className="rounded-[3px] border border-emerald-500/35 bg-emerald-50 dark:bg-emerald-400/10 px-1 py-0.5 font-mono text-[9px] text-emerald-700 dark:text-emerald-300">K4 REF</span>
                       )}

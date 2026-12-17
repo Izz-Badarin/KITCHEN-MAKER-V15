@@ -68,7 +68,7 @@ export function CncToolLibraryModal({
   const duplicateToEmptySlot = (source: MachineToolSlot) => {
     const empty = tools.find((t) => !t.enabled || !t.name.trim());
     if (!empty) {
-      setStatusMsg("All 12 ATC slots are occupied. Select a slot to edit or overwrite.");
+      setStatusMsg(`All ${tools.length} ATC slots are occupied. Select a slot to edit or overwrite.`);
       return;
     }
     updateTool(empty.toolNumber, {
@@ -100,14 +100,14 @@ export function CncToolLibraryModal({
   };
 
   return createPortal(
-    <div className="fixed inset-0 z-[145] flex items-center justify-center bg-slate-900/75 dark:bg-[#05080f]/85 p-3 sm:p-6" role="dialog" aria-modal="true" aria-label="12-Tool ATC Library">
+    <div className="fixed inset-0 z-[145] flex items-center justify-center bg-slate-900/75 dark:bg-[#05080f]/85 p-3 sm:p-6" role="dialog" aria-modal="true" aria-label={`${tools.length}-Tool ATC Library`}>
       <div className="flex max-h-[90dvh] w-full max-w-5xl flex-col overflow-hidden rounded-[6px] border border-slate-300 dark:border-white/[0.12] bg-white dark:bg-[#0b121e] shadow-2xl">
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-white/[0.08] bg-slate-50 dark:bg-[#09101a] px-4 py-2.5">
           <div className="flex items-center gap-2 min-w-0">
             <Wrench size={16} className="text-sky-600 dark:text-sky-400 shrink-0" />
             <div>
               <h2 className="text-sm font-semibold text-ink-100">ATC Tool Library · {profile.name}</h2>
-              <p className="text-[11px] text-ink-400">12 Automatic Tool Changer Slots · Diameter, Cutting Length, Speeds &amp; Feeds</p>
+              <p className="text-[11px] text-ink-400">{tools.length} Automatic Tool Changer Slots · Diameter, Cutting Length, Speeds &amp; Feeds</p>
             </div>
           </div>
           <div className="flex items-center gap-1.5">
@@ -306,7 +306,7 @@ export function CncToolLibraryModal({
 
         <div className="flex items-center justify-between border-t border-slate-200 dark:border-white/[0.08] bg-slate-50 dark:bg-[#09101a] px-4 py-2">
           <span className="text-[11px] text-ink-400">
-            {tools.filter((t) => t.enabled).length} of 12 ATC slots enabled
+            {tools.filter((t) => t.enabled).length} of {tools.length} ATC slots enabled
           </span>
           <Btn size="sm" variant="primary" onClick={onClose}>Done</Btn>
         </div>

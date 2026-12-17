@@ -5,6 +5,7 @@ import {
   ChevronRight,
   Crosshair,
   Eye,
+  ListOrdered,
   Lock,
   Maximize2,
   Minus,
@@ -72,8 +73,15 @@ export function CncViewportCanvas({
   partOrder: _partOrder,
   cutSequenceByPart,
   startNodesByPart,
+  defaultStartNodes,
   onSetPartStartNode,
+  onResetPartStartNode,
   onSetPartPlacement,
+  arrangeSequenceActive = false,
+  arrangePickedOrder = [],
+  onToggleArrangeSequence,
+  onArrangePickPart,
+  onResetPartOrder,
   lockedPlacements,
   onToggleLockPart,
   onReNestUnlocked,
@@ -126,7 +134,7 @@ export function CncViewportCanvas({
   programExtension = ".TXT",
   postController = "syntec-atc",
   workOffset = "G54",
-  materialZZero = "top",
+  materialZZero = "bottom",
   validationReport,
   compareK4Default = false,
   estimatedCutSeconds,
@@ -159,8 +167,15 @@ export function CncViewportCanvas({
   partOrder: number[];
   cutSequenceByPart: Map<number, number>;
   startNodesByPart: Record<number, number>;
+  defaultStartNodes?: Record<number, number>;
   onSetPartStartNode: (partIndex: number, nodeIndex: number) => void;
+  onResetPartStartNode?: (partIndex: number) => void;
   onSetPartPlacement: (partIndex: number, x: number, y: number) => boolean;
+  arrangeSequenceActive?: boolean;
+  arrangePickedOrder?: number[];
+  onToggleArrangeSequence?: () => void;
+  onArrangePickPart?: (partIndex: number) => void;
+  onResetPartOrder?: () => void;
   lockedPlacements: Record<string, CncLockedPlacement>;
   onToggleLockPart: (partKey: string) => void;
   onReNestUnlocked: () => void;
@@ -330,6 +345,11 @@ export function CncViewportCanvas({
 
   const beginPartDrag = (event: PointerEventType<SVGGElement>, partIndex: number) => {
     if (!placedSheet) return;
+    if (arrangeSequenceActive && onArrangePickPart) {
+      event.stopPropagation();
+      onArrangePickPart(partIndex);
+      return;
+    }
     const placed = placedSheet.placed[partIndex];
     if (!placed) return;
     const pKey = partCanonicalKey(placed.part);
@@ -340,6 +360,7 @@ export function CncViewportCanvas({
     }
   };
   const updatePartDrag = (event: PointerEventType<SVGGElement>) => {
+    if (arrangeSequenceActive) return;
     const drag = dragState.current;
     if (!drag || drag.pointerId !== event.pointerId || !placedSheet) return;
     const placed = placedSheet.placed[drag.index];
@@ -357,6 +378,7 @@ export function CncViewportCanvas({
     onSetPartPlacement(drag.index, drag.x + dx, drag.y - dy);
   };
   const endPartDrag = (event: PointerEventType<SVGGElement>) => {
+    if (arrangeSequenceActive) return;
     const drag = dragState.current;
     if (drag?.pointerId !== event.pointerId || !placedSheet) return;
     dragState.current = null;
@@ -472,12 +494,28 @@ export function CncViewportCanvas({
         <div className="flex flex-wrap items-center gap-1.5">
           {mode === "nesting" && placedSheet && (
             <>
-              <Btn size="sm" variant="default" className="!py-0.5 !px-2 text-[10px]" onClick={onReNestUnlocked} title="Keep locked parts fixed and re-pack remaining parts">
+              {onToggleArrangeSequence && (
+                <Btn
+                  size="sm"
+                  variant={arrangeSequenceActive ? "ok" : "default"}
+                  className="!py-0.5 !px-2 text-[10px] whitespace-nowrap shrink-0"
+                  onClick={onToggleArrangeSequence}
+                  title="Click parts directly on the sheet to set custom cut sequence (1, 2, 3…)"
+                >
+                  <ListOrdered size={11} /> {arrangeSequenceActive ? `Picking (${arrangePickedOrder.length}/${placedSheet.placed.length}) · Done` : "Arrange Sequence"}
+                </Btn>
+              )}
+              {arrangeSequenceActive && onResetPartOrder && (
+                <Btn size="sm" variant="ghost" className="!py-0.5 !px-1.5 text-[10px] whitespace-nowrap shrink-0" onClick={onResetPartOrder} title="Reset to Top-Right → Bottom-Left">
+                  Reset TR→BL
+                </Btn>
+              )}
+              <Btn size="sm" variant="default" className="!py-0.5 !px-2 text-[10px] whitespace-nowrap shrink-0" onClick={onReNestUnlocked} title="Keep locked parts fixed and re-pack remaining parts">
                 <RefreshCw size={11} /> Re-nest Unlocked
               </Btn>
-              <div className="flex items-center gap-0.5 rounded-[4px] border border-slate-200 dark:border-white/[0.08] px-1 py-0.5">
+              <div className="flex items-center gap-0.5 rounded-[4px] border border-slate-200 dark:border-white/[0.08] px-1 py-0.5 shrink-0">
                 <Btn size="sm" variant="ghost" className="!p-0.5" disabled={activeSheetIndex <= 0} onClick={() => onSheetIndexChange(activeSheetIndex - 1)}><ChevronLeft size={12} /></Btn>
-                <span className="px-1 font-mono text-[10px] text-ink-200 tabular-nums">Sheet {activeSheetIndex + 1}/{allSheets.length}</span>
+                <span className="px-1 font-mono text-[10px] text-ink-200 tabular-nums whitespace-nowrap">Sheet {activeSheetIndex + 1}/{allSheets.length}</span>
                 <Btn size="sm" variant="ghost" className="!p-0.5" disabled={activeSheetIndex >= allSheets.length - 1} onClick={() => onSheetIndexChange(activeSheetIndex + 1)}><ChevronRight size={12} /></Btn>
               </div>
             </>
@@ -556,6 +594,11 @@ export function CncViewportCanvas({
         {placementMessage && mode === "nesting" && viewMode === "2d" && (
           <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-20 rounded-[4px] border border-sky-500/40 bg-white/95 dark:bg-[#09101a]/95 px-2.5 py-1 text-[10.5px] text-sky-700 dark:text-sky-200 shadow-sm">
             {placementMessage}
+          </div>
+        )}
+        {arrangeSequenceActive && mode === "nesting" && viewMode === "2d" && placedSheet && (
+          <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-20 rounded-[4px] border border-teal-500/50 bg-white/95 dark:bg-[#09101a]/95 px-2.5 py-1 text-[10.5px] text-teal-800 dark:text-teal-200 shadow-sm">
+            Arrange Sequence active — click parts in cut order (next: #{arrangePickedOrder.length + 1}; click #{arrangePickedOrder.length || 1} again to undo)
           </div>
         )}
 
@@ -800,6 +843,7 @@ export function CncViewportCanvas({
                 const pKey = partCanonicalKey(placed.part);
                 const isLocked = Boolean(lockedPlacements[pKey]);
                 const cutSequence = cutSequenceByPart.get(index) ?? index + 1;
+                const isPickedInSequence = arrangeSequenceActive && arrangePickedOrder.includes(index);
                 const centerX = sx(placed.y + margin + placed.h / 2);
                 const centerY = sy(placed.x + margin + placed.w / 2);
                 const badgeWidth = Math.max(19, String(cutSequence).length * 7 + 7);
@@ -817,25 +861,29 @@ export function CncViewportCanvas({
                     onKeyDown={(e) => {
                       if (e.key === "Enter" || e.key === " ") {
                         e.preventDefault();
+                        if (arrangeSequenceActive && onArrangePickPart) {
+                          onArrangePickPart(index);
+                          return;
+                        }
                         onFocusBoard(focusBoard === index ? null : index);
                         onSelectTarget({ kind: "part", partKey: pKey, placedIndex: index });
                       }
                     }}
-                    style={{ cursor: isLocked ? "pointer" : "grab", touchAction: "none" }}
+                    style={{ cursor: arrangeSequenceActive ? "crosshair" : isLocked ? "pointer" : "grab", touchAction: "none" }}
                   >
                     <polygon
                       points={polygon}
-                      fill={focusBoard === index ? (isDark ? "#334155" : "#cbd5e1") : (isDark ? "#17212e" : "#ffffff")}
-                      fillOpacity={focusBoard === index ? 0.5 : isDark ? 0.28 : 0.85}
-                      stroke={isLocked ? "#f59e0b" : isDark ? "#f8fafc" : "#0f172a"}
-                      strokeWidth={isLocked || focusBoard === index ? "2.4" : "1.6"}
+                      fill={isPickedInSequence ? (isDark ? "#0f3b3a" : "#ccfbf1") : focusBoard === index ? (isDark ? "#334155" : "#cbd5e1") : (isDark ? "#17212e" : "#ffffff")}
+                      fillOpacity={isPickedInSequence ? 0.55 : focusBoard === index ? 0.5 : isDark ? 0.28 : 0.85}
+                      stroke={isPickedInSequence ? "#14b8a6" : isLocked ? "#f59e0b" : isDark ? "#f8fafc" : "#0f172a"}
+                      strokeWidth={isPickedInSequence || isLocked || focusBoard === index ? "2.4" : "1.6"}
                       strokeDasharray={isLocked ? "5 3" : undefined}
                       opacity={isFocused ? 1 : 0.35}
                     />
                     <title>{`Cut ${cutSequence} · ${placed.part.name} · ${placed.w}×${placed.h}mm${isLocked ? " (LOCKED)" : ""}`}</title>
                     <g pointerEvents="none" opacity={isFocused ? 1 : 0.35}>
-                      <rect x={centerX - badgeWidth / 2} y={centerY - 17} width={badgeWidth} height="16" rx="3" fill={isDark ? "#111827" : "#fef3c7"} stroke={isLocked ? "#f59e0b" : isDark ? "#fbbf24" : "#b45309"} strokeWidth="1" />
-                      <text x={centerX} y={centerY - 6} fill={isDark ? "#fcd34d" : "#92400e"} fontSize="9" fontWeight="700" textAnchor="middle">
+                      <rect x={centerX - badgeWidth / 2} y={centerY - 17} width={badgeWidth} height="16" rx="3" fill={isPickedInSequence ? "#0d9488" : isDark ? "#111827" : "#fef3c7"} stroke={isPickedInSequence ? "#5eead4" : isLocked ? "#f59e0b" : isDark ? "#fbbf24" : "#b45309"} strokeWidth="1" />
+                      <text x={centerX} y={centerY - 6} fill={isPickedInSequence ? "#ffffff" : isDark ? "#fcd34d" : "#92400e"} fontSize="9" fontWeight="700" textAnchor="middle">
                         {isLocked ? "🔒" : ""}{String(cutSequence).padStart(2, "0")}
                       </text>
                     </g>
@@ -967,9 +1015,9 @@ export function CncViewportCanvas({
           <div className="text-xs text-ink-400">Select parts or sheets to inspect toolpaths.</div>
         )}
 
-        {/* Quick floating lock button when a board is focused in Nesting Mode */}
+        {/* Quick floating lock & start-node controls when a board is focused in Nesting Mode */}
         {mode === "nesting" && viewMode === "2d" && placedSheet && focusBoard != null && placedSheet.placed[focusBoard] && (
-          <div className="absolute bottom-3 left-3 z-20 flex items-center gap-1.5 rounded-[4px] border border-slate-300 dark:border-white/[0.15] bg-white/95 dark:bg-[#09101a]/95 px-2.5 py-1 shadow-md text-[10.5px]">
+          <div className="absolute bottom-3 left-3 z-20 flex flex-wrap items-center gap-1.5 rounded-[4px] border border-slate-300 dark:border-white/[0.15] bg-white/95 dark:bg-[#09101a]/95 px-2.5 py-1 shadow-md text-[10.5px]">
             <span className="font-semibold text-ink-100">{placedSheet.placed[focusBoard].part.name}</span>
             <Btn
               size="sm"
@@ -981,6 +1029,17 @@ export function CncViewportCanvas({
                 ? <><Lock size={10} /> Locked</>
                 : <><Unlock size={10} /> Lock Part</>}
             </Btn>
+            {onResetPartStartNode && defaultStartNodes && startNodesByPart[focusBoard] !== defaultStartNodes[focusBoard] && (
+              <Btn
+                size="sm"
+                variant="default"
+                className="!py-0.5 !px-1.5 text-[10px]"
+                onClick={() => onResetPartStartNode(focusBoard)}
+                title="Snap start cut point to the midpoint of the part's bottom-most edge"
+              >
+                Bottom Midpoint
+              </Btn>
+            )}
             <Btn size="sm" variant="ghost" className="!py-0.5 !px-1 text-[10px]" onClick={() => onFocusBoard(null)}>Show Sheet</Btn>
           </div>
         )}

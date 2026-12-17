@@ -229,9 +229,10 @@ assert.ok(cutoutGeometryIssues(polygonPart).some((message) => message.includes("
 const migratedMachineSettings = migrateSettings({ bodyThk: 18 });
 assert.equal(migratedMachineSettings.machineProfiles.length, 1, "legacy settings receive a default machine/tool profile");
 assert.equal(migratedMachineSettings.activeMachineProfileId, migratedMachineSettings.machineProfiles[0].id, "legacy settings select the migrated default profile");
+const tdbMachine = settings.machineProfiles.find((profile) => !profile.customConfigured) ?? settings.machineProfiles[0];
 const invalidMachineSettings: Settings = {
   ...settings,
-  machineProfiles: [{ ...settings.machineProfiles[0], feedRate: 0 }],
+  machineProfiles: [{ ...tdbMachine, feedRate: 0 }],
 };
 assert.ok(validateSettings(invalidMachineSettings).some((issue) => issue.level === "warning" && issue.message.includes("tool feeds")), "missing machine rates are warned until explicitly configured");
 const estimate = estimatePartToolpath(partWithCutouts!, settings.machineProfiles[0]);

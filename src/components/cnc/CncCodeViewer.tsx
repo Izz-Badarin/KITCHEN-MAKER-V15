@@ -60,7 +60,7 @@ export function CncCodeViewer({
   extension,
   controller,
   workOffset,
-  materialZZero = "top",
+  materialZZero = "bottom",
   simTimeline,
   activeLineNumber,
   onJumpToCodeLine,

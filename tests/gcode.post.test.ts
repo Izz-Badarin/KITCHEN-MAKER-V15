@@ -34,6 +34,7 @@ import { createZipArchive } from "../src/lib/zip";
 
 const profile = {
   ...DEFAULT_SETTINGS.machineProfiles[0],
+  customConfigured: false,
   controller: "grbl" as const,
   toolLibraryId: undefined,
   operationToolingId: undefined,

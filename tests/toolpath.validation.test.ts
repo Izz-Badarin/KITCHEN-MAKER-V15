@@ -226,9 +226,10 @@ assert.equal(migratedLegacyProfile.toolLibraryId, "atc-tools-tdb-v2", "migrated 
 const legacyRpmProfile = { ...legacyProfile, spindleSpeed: 18000 } as typeof DEFAULT_SETTINGS.machineProfiles[number];
 const migratedUnverifiedRpm = migrateSettings({ machineProfiles: [legacyRpmProfile] }).machineProfiles[0];
 assert.equal(migratedUnverifiedRpm.spindleSpeed, 15000, "legacy estimated RPM is replaced by the spindle speed in the Syntec reference");
+const tdbBaseProfile = DEFAULT_SETTINGS.machineProfiles.find((item) => !item.customConfigured) ?? DEFAULT_SETTINGS.machineProfiles[0];
 const profileWithoutDrill = {
-  ...DEFAULT_SETTINGS.machineProfiles[0],
-  tools: DEFAULT_SETTINGS.machineProfiles[0].tools.map((tool) => tool.toolNumber === 5 ? { ...tool, kind: "router" as const } : tool),
+  ...tdbBaseProfile,
+  tools: tdbBaseProfile.tools.map((tool) => tool.toolNumber === 5 ? { ...tool, kind: "router" as const } : tool),
 };
 const repairedProfileSettings = migrateSettings({
   ...DEFAULT_SETTINGS,
@@ -241,6 +242,11 @@ assert.equal(repairedProfileSettings.machineProfiles[0].activeDrillToolNumber, 0
 assert.ok(
   !validateSettings(repairedProfileSettings).some((issue) => issue.message.includes("active drill tool must be enabled")),
   "migrated profiles retain their valid cutter setup without fabricating a drill",
+);
+assert.equal(
+  validateSettings(DEFAULT_SETTINGS).filter((issue) => issue.level === "error").length,
+  0,
+  "default settings with 12-tool عزات and 20-tool محمد profiles pass settings validation cleanly",
 );
 
 console.log("PASS toolpath validation fixtures: rectangle, concave profile, cutouts, holes, grooves, stock/clamp clearance, CAM comparison, migration");

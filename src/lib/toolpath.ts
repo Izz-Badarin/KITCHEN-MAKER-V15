@@ -275,16 +275,18 @@ export function generateToolpaths(part: Part, toolInput: number | MachineToolPro
           depth: holeDepth,
         });
       }
-      paths.push({
-        id: `hole-${index}-center`,
-        kind: "hole",
-        center: [hole.x, hole.y],
-        radius: 0,
-        closed: false,
-        toolNumber: holeTool.toolNumber,
-        toolDiameter: holeTool.diameter,
-        depth: holeDepth,
-      });
+      if (atcTooling || pathRadius > holeTool.diameter / 2) {
+        paths.push({
+          id: `hole-${index}-center`,
+          kind: "hole",
+          center: [hole.x, hole.y],
+          radius: 0,
+          closed: false,
+          toolNumber: holeTool.toolNumber,
+          toolDiameter: holeTool.diameter,
+          depth: holeDepth,
+        });
+      }
     } else {
       paths.push({
         id: `hole-${index}`,

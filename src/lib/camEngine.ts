@@ -61,8 +61,18 @@ export function selectToolForOperation(
   }
 
   const enabled = profile.tools.filter((t) => t.enabled);
+  const activeCut =
+    enabled.find((t) => t.toolNumber === profile.activeCutToolNumber && t.kind === "router") ??
+    enabled.find((t) => t.kind === "router") ??
+    profile.tools.find((t) => t.toolNumber === profile.activeCutToolNumber) ??
+    profile.tools[0] ??
+    null;
+  const singleMainToolMode = profile.activeDrillToolNumber === 0 && !drillUnit?.enabled;
 
   if (opType === "drill-hinge") {
+    if (singleMainToolMode && activeCut && activeCut.diameter > 0 && activeCut.diameter < featureDiameterOrWidth) {
+      return { tool: activeCut, drillSpindle: null };
+    }
     const hingeTool =
       enabled.find((t) => t.toolShape === "hinge-boring" && Math.abs(t.diameter - featureDiameterOrWidth) <= 1) ??
       enabled.find((t) => t.kind === "drill" && Math.abs(t.diameter - 35) <= 1);
@@ -70,6 +80,9 @@ export function selectToolForOperation(
   }
 
   if (opType === "drill-shelf" || opType === "drill-blind" || opType === "drill-through") {
+    if (singleMainToolMode && activeCut && activeCut.diameter > 0 && activeCut.diameter < featureDiameterOrWidth) {
+      return { tool: activeCut, drillSpindle: null };
+    }
     const exactDrill = enabled.find((t) => t.kind === "drill" && Math.abs(t.diameter - featureDiameterOrWidth) <= 0.35);
     if (exactDrill) return { tool: exactDrill, drillSpindle: null };
     const smallerRouter = enabled
@@ -79,6 +92,9 @@ export function selectToolForOperation(
   }
 
   if (opType === "groove" || opType === "rabbet") {
+    if (singleMainToolMode && activeCut && activeCut.diameter > 0 && activeCut.diameter <= featureDiameterOrWidth + 0.05) {
+      return { tool: activeCut, drillSpindle: null };
+    }
     const groover =
       enabled.find((t) => t.toolShape === "grooving-cutter" && t.diameter <= featureDiameterOrWidth + 0.05) ??
       enabled.find((t) => t.toolNumber === 5 && t.diameter <= featureDiameterOrWidth + 0.05) ??
@@ -93,12 +109,6 @@ export function selectToolForOperation(
     if (vbit) return { tool: vbit, drillSpindle: null };
   }
 
-  const activeCut =
-    enabled.find((t) => t.toolNumber === profile.activeCutToolNumber && t.kind === "router") ??
-    enabled.find((t) => t.kind === "router") ??
-    profile.tools.find((t) => t.toolNumber === profile.activeCutToolNumber) ??
-    profile.tools[0] ??
-    null;
   return { tool: activeCut, drillSpindle: null };
 }
 
@@ -127,6 +137,7 @@ export function recognizePartOperations(
     return {
       ...op,
       ...ov,
+      cutDirection: "conventional",
       outdated: isOutdated,
     };
   };
@@ -607,11 +618,10 @@ export function generateOperationToolpaths(
           ? -(toolDia / 2)
           : toolDia / 2;
     const compensated = outward === 0 ? pts : (offsetPolygon(pts, outward) ?? pts);
-    const directed = op.cutDirection === "climb" ? [...compensated].reverse() : compensated;
     return [{
       id: op.id,
       kind: "profile",
-      points: directed,
+      points: compensated,
       closed: true,
       toolNumber: op.toolNumber,
       toolDiameter: toolDia,

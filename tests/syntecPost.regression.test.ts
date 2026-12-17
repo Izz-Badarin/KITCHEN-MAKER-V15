@@ -9,19 +9,30 @@ import {
   toSyntecCrlf,
 } from "../src/lib/syntecPostProcessor";
 import {
+  createIzzat12ToolPreset,
+  createQarnawi20ToolPreset,
   createSyntecE60VerifiedPreset,
+  IZZAT_MACHINE_PROFILE_ID,
   optimizeAtcOperationSequence,
+  QARNAWI_MACHINE_PROFILE_ID,
   recommendAtcToolForOperation,
   SYNTEC_E60_VERIFIED_MACHINE_ID,
 } from "../src/lib/atcTools";
 import {
+  generateOperationToolpaths,
   generatePointToPointProgram,
   partCanonicalKey,
   recognizePartOperations,
 } from "../src/lib/camEngine";
 import { runCncValidation } from "../src/lib/cncValidation";
 import { DEFAULT_SETTINGS } from "../src/lib/defaults";
-import { generateCncProgram, generateCncSheetProgram } from "../src/lib/gcode";
+import {
+  cncSheetDefaultStartNodes,
+  cncSheetPartOrder,
+  generateCncProgram,
+  generateCncSheetProgram,
+} from "../src/lib/gcode";
+import { generateToolpaths } from "../src/lib/toolpath";
 import { buildSheetMachiningIR, postProcessorRegistry } from "../src/lib/postProcessors";
 import type { Sheet } from "../src/lib/nesting";
 import type { CncOperationSpec, Part } from "../src/types";
@@ -335,10 +346,12 @@ assert.ok(
   "validation emits SYNTEC_SPECS_UNVERIFIED info when hardware specs remain unverified",
 );
 
-// 7. ArtCAM Material Setup Default: 16.5 mm Material Thickness + Top of Material Z Zero
+// 7. Workshop Material Defaults: 16.5 mm Plywood, 19 mm MDF, 5 mm Veneer + Bottom of Material Z Zero
 
-assert.equal(DEFAULT_SETTINGS.bodyThk, 16.5, "default material thickness matches 16.5 mm setup");
-assert.equal(DEFAULT_SETTINGS.cncSimulation.materialZZero, "top", "default Material Z Zero matches Top of Material");
+assert.equal(DEFAULT_SETTINGS.bodyThk, 16.5, "default plywood thickness matches 16.5 mm setup");
+assert.equal(DEFAULT_SETTINGS.mdfThk, 19, "default MDF thickness matches 19 mm setup");
+assert.equal(DEFAULT_SETTINGS.backThk, 5, "default veneer back thickness matches 5 mm setup");
+assert.equal(DEFAULT_SETTINGS.cncSimulation.materialZZero, "bottom", "default Material Z Zero uses Bottom of Material");
 
 const topZPart: Part = {
   ...testPart,
@@ -440,6 +453,138 @@ assert.ok(
   topZInvalidReport.errors.some((e) => e.code === "SAFE_Z_COLLISION") &&
     topZInvalidReport.errors.some((e) => e.code === "SYNTEC_PARK_Z_LOW"),
   "validation emits SAFE_Z_COLLISION and SYNTEC_PARK_Z_LOW when safeZ <= 0 or parkZ <= 0",
+);
+
+// 8. Linked User Profiles (عزات 12-Tool / محمد 20-Tool), T2=4mm All Holes & Cuts, Bottom Z0 Materials, Conventional Lock & Custom Syntec Order
+const izzatProfile = createIzzat12ToolPreset();
+const qarnawiProfile = createQarnawi20ToolPreset();
+assert.equal(izzatProfile.id, IZZAT_MACHINE_PROFILE_ID);
+assert.equal(izzatProfile.tools.length, 12, "عزات profile has 12 ATC slots");
+assert.equal(izzatProfile.activeCutToolNumber, 4, "عزات defaults to T4 4mm main cutter");
+assert.equal(izzatProfile.activeDrillToolNumber, 0, "عزات routes holes with active cutter by default");
+assert.equal(qarnawiProfile.id, QARNAWI_MACHINE_PROFILE_ID);
+assert.equal(qarnawiProfile.tools.length, 20, "محمد profile has 20 ATC slots");
+assert.equal(qarnawiProfile.activeCutToolNumber, 2, "محمد defaults to T2 4mm main cutter");
+assert.equal(qarnawiProfile.activeDrillToolNumber, 0, "محمد routes holes with active cutter by default");
+assert.ok(
+  qarnawiProfile.tools.every((t) =>
+    t.compatibleMaterials?.includes("plywood") &&
+    t.compatibleMaterials?.includes("mdf") &&
+    t.compatibleMaterials?.includes("back"),
+  ),
+  "any tool in محمد's 20-tool rack can be used on Plywood, MDF, and Veneer",
+);
+
+// T2=4mm circular-mills 4.9mm shelf hole with single G3 arc sweep and no extra center plunge
+const shelfPart: Part = {
+  ...testPart,
+  thickness: 16.5,
+  holes: [{ x: 40, y: 80, dia: 4.9, depth: 12, kind: "shelf" }],
+  grooves: [],
+};
+const shelfPaths = generateToolpaths(shelfPart, qarnawiProfile);
+const holePaths = shelfPaths.filter((p) => p.kind === "hole");
+assert.equal(holePaths.length, 1, "4mm cutter on Ø4.9mm shelf hole emits a single circular sweep without redundant center plunge");
+assert.equal(holePaths[0].toolNumber, 2, "shelf hole defaults to محمد's T2 4mm cutter");
+assert.ok((holePaths[0].radius ?? 0) > 0, "circular pocket path uses positive arc radius");
+
+// Bottom Z0 works cleanly across Plywood 16.5mm, MDF 19mm, and Veneer 5mm
+for (const [mat, thk] of [["plywood", 16.5], ["mdf", 19], ["back", 5]] as const) {
+  const matPart: Part = {
+    ...shelfPart,
+    material: mat,
+    thickness: thk,
+    holes: shelfPart.holes.map((h) => ({ ...h, depth: Math.min(h.depth, thk) })),
+  };
+  const matSheet: Sheet = {
+    index: 0,
+    key: `${mat}@${thk}@def`,
+    material: mat,
+    matId: null,
+    thickness: thk,
+    sheetW: mat === "mdf" ? 3050 : 2440,
+    sheetH: 1220,
+    placed: [{ part: matPart, x: 25, y: 20, w: matPart.w, h: matPart.h, rotated: false }],
+    offcuts: [],
+    util: 0.14,
+    usedArea: 403200,
+    strategy: "test",
+  };
+  const out = generateCncSheetProgram(
+    matSheet,
+    qarnawiProfile,
+    { stockWidth: matSheet.sheetW, stockHeight: matSheet.sheetH, stockThickness: thk, safeZ: 50, origin: "bottom-left", clamps: [] },
+    { grooveDepth: 6, tabCount: 4, tabWidth: 8, tabThickness: 2, sheetMargin: 4.1, materialZZero: "bottom", machineHomeX: 0, machineHomeY: 3050, machineParkZ: 120 },
+  );
+  assert.deepEqual(out.issues, [], `${mat} ${thk}mm bottom-Z0 Syntec program builds cleanly`);
+  assert.ok(out.program.includes("Z0.0000"), `${mat} ${thk}mm bottom-Z0 cuts down to spoilerboard Z0.0000`);
+  assert.ok(out.program.includes("T2\n") && out.program.includes("G3 ") && out.program.includes("G0 Z120.0000"), `${mat} uses T2, circular G3 arc, and Z120 park`);
+}
+
+// Climb cutDirection is always forced back to conventional in CAM engine
+const opsWithClimbOverride = recognizePartOperations(shelfPart, qarnawiProfile, DEFAULT_SETTINGS, {
+  workflowMode: "nesting",
+  basicMode: true,
+  selectedPartKeys: [],
+  operationOverrides: {
+    [`${partCanonicalKey(shelfPart)}::profile`]: { cutDirection: "climb" },
+  },
+  customOperations: {},
+  partGeometrySignatures: {},
+  lockedPlacements: {},
+});
+const profileOp = opsWithClimbOverride.find((o) => o.type === "profile")!;
+assert.equal(profileOp.cutDirection, "conventional", "CAM engine locks cutDirection to conventional even if override asks for climb");
+assert.ok(generateOperationToolpaths(profileOp, shelfPart, qarnawiProfile).length > 0);
+
+// Top-Right -> Bottom-Left default order & custom click-order override on Syntec sheet
+const multiPartSheet: Sheet = {
+  index: 0,
+  key: "plywood@16.5@def",
+  material: "plywood",
+  matId: null,
+  thickness: 16.5,
+  sheetW: 2440,
+  sheetH: 1220,
+  placed: [
+    { part: { ...shelfPart, name: "BottomLeft", w: 300, h: 300, holes: [] }, x: 50, y: 50, w: 300, h: 300, rotated: false },
+    { part: { ...shelfPart, name: "TopRight", w: 300, h: 300, holes: [] }, x: 1800, y: 800, w: 300, h: 300, rotated: false },
+  ],
+  offcuts: [],
+  util: 0.1,
+  usedArea: 180000,
+  strategy: "test",
+};
+const trblOrder = cncSheetPartOrder(multiPartSheet, [], 4.1);
+assert.deepEqual(trblOrder, [1, 0], "unnumbered sheet parts default to Top-Right -> Bottom-Left cut order");
+const defaultNodes = cncSheetDefaultStartNodes(multiPartSheet, qarnawiProfile, 4.1, trblOrder);
+assert.equal(defaultNodes[0], 1, "bottom-edge midpoint node is chosen by default");
+assert.equal(defaultNodes[1], 1, "bottom-edge midpoint node is chosen for top-right part");
+const defaultSyntecOrder = generateCncSheetProgram(
+  multiPartSheet,
+  qarnawiProfile,
+  { stockWidth: 2440, stockHeight: 1220, stockThickness: 16.5, safeZ: 50, origin: "bottom-left", clamps: [] },
+  { grooveDepth: 6, tabCount: 4, tabWidth: 8, tabThickness: 2, sheetMargin: 4.1, partOrder: trblOrder, materialZZero: "bottom", machineHomeX: 0, machineHomeY: 3050, machineParkZ: 120 },
+);
+assert.deepEqual(defaultSyntecOrder.issues, [], "default TR->BL Syntec sheet builds with zero issues");
+const defaultTopRightIdx = defaultSyntecOrder.moves.findIndex((m) => m.operationId === "part-2-part-profile");
+const defaultBottomLeftIdx = defaultSyntecOrder.moves.findIndex((m) => m.operationId === "part-1-part-profile");
+assert.ok(
+  defaultTopRightIdx >= 0 && defaultBottomLeftIdx > defaultTopRightIdx,
+  "Syntec output cuts Top-Right part before Bottom-Left part by default",
+);
+const customSyntecOrder = generateCncSheetProgram(
+  multiPartSheet,
+  qarnawiProfile,
+  { stockWidth: 2440, stockHeight: 1220, stockThickness: 16.5, safeZ: 50, origin: "bottom-left", clamps: [] },
+  { grooveDepth: 6, tabCount: 4, tabWidth: 8, tabThickness: 2, sheetMargin: 4.1, partOrder: [0, 1], materialZZero: "bottom", machineHomeX: 0, machineHomeY: 3050, machineParkZ: 120 },
+);
+assert.deepEqual(customSyntecOrder.issues, [], "custom sequence Syntec sheet builds with zero issues");
+const customFirstIdx = customSyntecOrder.moves.findIndex((m) => m.operationId === "part-1-part-profile");
+const customSecondIdx = customSyntecOrder.moves.findIndex((m) => m.operationId === "part-2-part-profile");
+assert.ok(
+  customFirstIdx >= 0 && customSecondIdx > customFirstIdx,
+  "Syntec output honors custom operator part sequence [0, 1]",
 );
 
 console.log("syntecPost.regression.test.ts: ALL PASSED");

@@ -12,13 +12,18 @@
 import type { User } from "../types";
 import { uid } from "./defaults";
 import { IZZAT_METHOD_ID, QARNAWI_METHOD_ID } from "./polyboard";
+import { IZZAT_MACHINE_PROFILE_ID, QARNAWI_MACHINE_PROFILE_ID } from "./atcTools";
 
 export const IZZAT_USER_NAME = "عزات ابو رياش";
 export const QARNAWI_USER_NAME = "محمد القرناوي";
 
-export const DEFAULT_WORKSHOP_USERS: { name: string; defaultMethodId: string }[] = [
-  { name: IZZAT_USER_NAME, defaultMethodId: IZZAT_METHOD_ID },
-  { name: QARNAWI_USER_NAME, defaultMethodId: QARNAWI_METHOD_ID },
+export const DEFAULT_WORKSHOP_USERS: {
+  name: string;
+  defaultMethodId: string;
+  defaultMachineProfileId: string;
+}[] = [
+  { name: IZZAT_USER_NAME, defaultMethodId: IZZAT_METHOD_ID, defaultMachineProfileId: IZZAT_MACHINE_PROFILE_ID },
+  { name: QARNAWI_USER_NAME, defaultMethodId: QARNAWI_METHOD_ID, defaultMachineProfileId: QARNAWI_MACHINE_PROFILE_ID },
 ];
 
 const usersKey = (version: number) => `cnc-users-v${version}`;
@@ -73,14 +78,21 @@ export function setActiveUserId(id: string, version: number) {
 }
 
 /** create a user record; the app activates it only after saving the current user */
-export function createUser(name: string, version: number, defaultMethodId?: string): User {
+export function createUser(
+  name: string,
+  version: number,
+  defaultMethodId?: string,
+  defaultMachineProfileId?: string,
+): User {
   const trimmedMethodId = defaultMethodId?.trim();
+  const trimmedMachineId = defaultMachineProfileId?.trim();
   const user: User = {
     id: uid(),
     name: name.trim() || "User",
     createdAt: Date.now(),
     lastActive: Date.now(),
     ...(trimmedMethodId ? { defaultMethodId: trimmedMethodId } : {}),
+    ...(trimmedMachineId ? { defaultMachineProfileId: trimmedMachineId } : {}),
   };
   const users = readUsers(version);
   users.push(user);
@@ -132,6 +144,7 @@ export function ensureActiveUser(
       id: uid(),
       name: preset.name,
       defaultMethodId: preset.defaultMethodId,
+      defaultMachineProfileId: preset.defaultMachineProfileId,
       createdAt: now,
       lastActive: now - (legacyDataExists ? idx + 1 : idx),
     }));
@@ -156,11 +169,16 @@ export function ensureActiveUser(
           existing.defaultMethodId = preset.defaultMethodId;
           changed = true;
         }
+        if (!existing.defaultMachineProfileId) {
+          existing.defaultMachineProfileId = preset.defaultMachineProfileId;
+          changed = true;
+        }
       } else {
         rawUsers.push({
           id: uid(),
           name: preset.name,
           defaultMethodId: preset.defaultMethodId,
+          defaultMachineProfileId: preset.defaultMachineProfileId,
           createdAt: now,
           lastActive: Math.max(0, Math.min(...rawUsers.map((u) => u.lastActive ?? now)) - (idx + 1)),
         });

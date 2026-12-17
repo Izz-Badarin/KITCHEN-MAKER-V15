@@ -465,6 +465,8 @@ export interface User {
   lastActive: number;
   /** linked ManufacturingMethod id activated when this user starts/switches */
   defaultMethodId?: string;
+  /** linked CNC MachineToolProfile id activated when this user starts/switches */
+  defaultMachineProfileId?: string;
 }
 
 /* ---------- settings ---------- */

@@ -33,6 +33,7 @@ import type {
   CncWorkOffset,
   CncWorkflowMode,
   PanelItem,
+  PartMaterial,
   ProjectInfo,
   Settings,
 } from "../types";
@@ -139,10 +140,7 @@ export function CncTab({
   const isDark = useUiTheme() === "dark";
 
   const parts = useMemo(
-    () =>
-      allPartsMerged(cabinets, settings, grain, panels, rotation, skipNest, sizeOverride, cutListOverrides).map(
-        (part, index) => (Number.isFinite(part.partNumber) ? part : { ...part, partNumber: index + 1 }),
-      ),
+    () => allPartsMerged(cabinets, settings, grain, panels, rotation, skipNest, sizeOverride, cutListOverrides),
     [cabinets, settings, grain, panels, rotation, skipNest, sizeOverride, cutListOverrides],
   );
   const machinableParts = useMemo(() => parts.filter((p) => !p.reference), [parts]);
@@ -273,10 +271,12 @@ export function CncTab({
   }, [groups, groupKey]);
 
   // Sheet Layout, Cut Order & Start Node Preferences
-  const [partOrderBySheet, setPartOrderBySheet] = useState<Record<number, number[]>>({});
+  const [partOrderBySheet, setPartOrderBySheet] = useState<Record<string, number[]>>({});
   const [layoutBySheet, setLayoutBySheet] = useState<Record<number, Record<number, { x: number; y: number }>>>({});
   const [startNodePreferences, setStartNodePreferences] = useState<Record<string, number>>({});
   const [applyStartNodeToSimilar, setApplyStartNodeToSimilar] = useState(false);
+  const [arrangeSequenceActive, setArrangeSequenceActive] = useState(false);
+  const [arrangePickedOrder, setArrangePickedOrder] = useState<number[]>([]);
   const [focusBoard, setFocusBoard] = useState<number | null>(null);
   const [placementMessage, setPlacementMessage] = useState("");
 
@@ -340,11 +340,11 @@ export function CncTab({
   const [parkMode, setParkMode] = useState<CncParkMode>(() => simCfg.parkMode ?? "safe-z");
   const [optimizeRapids, setOptimizeRapids] = useState<boolean>(() => simCfg.optimizeRapids ?? true);
   const [machineHomeX, setMachineHomeX] = useState<number>(() => simCfg.machineHomeX ?? 0);
-  const [machineHomeY, setMachineHomeY] = useState<number>(() => simCfg.machineHomeY ?? 3000);
+  const [machineHomeY, setMachineHomeY] = useState<number>(() => simCfg.machineHomeY ?? 3050);
   const [machineParkZ, setMachineParkZ] = useState<number>(() => simCfg.machineParkZ ?? 100);
   const [safeZ, setSafeZ] = useState<number>(() => simCfg.safeZ ?? 50);
   const [origin, setOrigin] = useState<WorkOrigin>(() => simCfg.origin ?? "bottom-left");
-  const [materialZZero, setMaterialZZero] = useState<CncMaterialZZero>(() => simCfg.materialZZero ?? "top");
+  const [materialZZero, setMaterialZZero] = useState<CncMaterialZZero>(() => simCfg.materialZZero ?? "bottom");
   const [grooveDepth, setGrooveDepth] = useState<number>(() => simCfg.grooveDepth ?? 8);
   const [tabCount, setTabCount] = useState<number>(() => simCfg.tabCount ?? 4);
   const [tabWidth, setTabWidth] = useState<number>(() => simCfg.tabWidth ?? 8);
@@ -440,14 +440,14 @@ export function CncTab({
     [placedSheet, screwHolesEnabled, screwHoleToolNumber, margin, settings.partClearance, origin, clampAxis, screwHoleDepth],
   );
 
+  const sheetOrderKey = placedSheet ? `${groupKey}::${placedSheet.index}` : "";
+
   const defaultPartOrder = useMemo(
     () => (placedSheet ? cncSheetPartOrder(placedSheet, screwHoles.map((h) => [h.x, h.y]), margin) : []),
     [placedSheet, screwHoles, margin],
   );
   const partOrder = placedSheet
-    ? postController === "syntec-atc"
-      ? defaultPartOrder
-      : partOrderBySheet[placedSheet.index] ?? defaultPartOrder
+    ? partOrderBySheet[sheetOrderKey] ?? defaultPartOrder
     : [];
   const cutSequenceByPart = useMemo(() => new Map(partOrder.map((idx, order) => [idx, order + 1])), [partOrder]);
 
@@ -1064,6 +1064,139 @@ export function CncTab({
     });
   };
 
+  useEffect(() => {
+    setArrangeSequenceActive(false);
+    setArrangePickedOrder([]);
+  }, [groupKey, activeSheetIndex]);
+
+  const handleToggleArrangeSequence = () => {
+    if (!placedSheet) return;
+    setArrangeSequenceActive((prev) => {
+      const next = !prev;
+      setArrangePickedOrder([]);
+      if (next) setFocusBoard(null);
+      return next;
+    });
+  };
+
+  const handleArrangePickPart = (partIndex: number) => {
+    if (!placedSheet || !sheetOrderKey) return;
+    const isUndoLast = arrangePickedOrder.at(-1) === partIndex;
+    const nextPicked = isUndoLast
+      ? arrangePickedOrder.slice(0, -1)
+      : [...arrangePickedOrder.filter((i) => i !== partIndex), partIndex];
+    setArrangePickedOrder(nextPicked);
+    if (nextPicked.length === 0) {
+      setPartOrderBySheet((all) => {
+        const next = { ...all };
+        delete next[sheetOrderKey];
+        return next;
+      });
+      return;
+    }
+    const combined = [...nextPicked, ...defaultPartOrder.filter((i) => !nextPicked.includes(i))];
+    pushUndo();
+    setPartOrderBySheet((all) => ({ ...all, [sheetOrderKey]: combined }));
+    if (nextPicked.length >= placedSheet.placed.length) {
+      setArrangeSequenceActive(false);
+      setArrangePickedOrder([]);
+      setPlacementMessage(`Cut sequence set for all ${placedSheet.placed.length} parts.`);
+    }
+  };
+
+  const handleResetPartOrder = () => {
+    if (!sheetOrderKey) return;
+    pushUndo();
+    setArrangePickedOrder([]);
+    setPartOrderBySheet((all) => {
+      const next = { ...all };
+      delete next[sheetOrderKey];
+      return next;
+    });
+  };
+
+  const handleResetPartStartNode = (partIndex: number) => {
+    if (!placedSheet) return;
+    const placed = placedSheet.placed[partIndex];
+    if (!placed) return;
+    const simKey = `${groupKey}:similar:${partStartSimilarityPreferenceKey(placed.part)}`;
+    setStartNodePreferences((cur) => {
+      const next = { ...cur };
+      delete next[`${groupKey}:${partStartPreferenceKey(placed.part)}`];
+      if (applyStartNodeToSimilar && activeGroup) {
+        delete next[simKey];
+        for (const cs of activeGroup.sheets) {
+          for (const c of cs.placed) {
+            if (partStartSimilarityPreferenceKey(c.part) === partStartSimilarityPreferenceKey(placed.part)) {
+              delete next[`${groupKey}:${partStartPreferenceKey(c.part)}`];
+            }
+          }
+        }
+      }
+      return next;
+    });
+  };
+
+  const handleJumpToMaterial = (mat: PartMaterial) => {
+    const match = groups.find((g) => g.material === mat);
+    if (match) {
+      setGroupKey(match.key);
+      setSheetIndex(0);
+      setFocusBoard(null);
+    }
+  };
+
+  const handleApplyMaterialSheetPreset = (mat: "plywood" | "mdf" | "back", w: number, h: number) => {
+    const curSheets = settings.materialSheets ?? {
+      plywood: { w: 2440, h: 1220 },
+      back: { w: 2440, h: 1220 },
+      mdf: { w: 2440, h: 1220 },
+    };
+    const nextPlyMaterials = mat === "plywood" && settings.plyMaterials
+      ? settings.plyMaterials.map((pm) =>
+          !activeGroup?.matId || pm.id === activeGroup.matId ? { ...pm, sheetW: undefined, sheetH: undefined } : pm,
+        )
+      : settings.plyMaterials;
+    setSettings({
+      ...settings,
+      ...(mat === "mdf" ? { mdfSheet: w === 3050 ? "3050x1220" : "2440x1220" } : {}),
+      ...(nextPlyMaterials ? { plyMaterials: nextPlyMaterials } : {}),
+      materialSheets: {
+        ...curSheets,
+        [mat]: { w, h },
+      },
+    });
+    setRunId((r) => r + 1);
+  };
+
+  const handleQuickMainToolChange = (toolNumber: number) => {
+    if (!profile) return;
+    const picked = profile.tools.find((t) => t.toolNumber === toolNumber);
+    if (!picked) return;
+    setAcknowledged(false);
+    setSettings({
+      ...settings,
+      machineProfiles: (settings.machineProfiles ?? []).map((p) => {
+        if (p.id !== profile.id) return p;
+        return {
+          ...p,
+          customConfigured: true,
+          activeCutToolNumber: toolNumber,
+          activeDrillToolNumber: 0,
+          ...(picked.diameter > 0 ? { toolDiameter: picked.diameter } : {}),
+          ...(picked.maxStepDown > 0 ? { maxStepDown: picked.maxStepDown } : {}),
+          ...(picked.feedRate > 0 ? { feedRate: picked.feedRate } : {}),
+          ...(picked.plungeRate > 0 ? { plungeRate: picked.plungeRate } : {}),
+          ...(picked.spindleSpeed > 0 ? { spindleSpeed: picked.spindleSpeed } : {}),
+          tools: p.tools.map((t) =>
+            t.toolNumber === toolNumber ? { ...t, enabled: true, kind: "router" } : t,
+          ),
+        };
+      }),
+    });
+    if (picked.spindleSpeed > 0) setSpindleRpm(picked.spindleSpeed);
+  };
+
   const handleAutoSelectToolsForPart = (targetPartKey?: string) => {
     if (!profile) return;
     const keys = targetPartKey ? [targetPartKey] : [...selectedPartKeys];
@@ -1141,10 +1274,7 @@ export function CncTab({
               }))
             : [];
         const candDefaultOrder = cncSheetPartOrder(cand, candScrewHoles.map((h) => [h.x, h.y]), margin);
-        const candPartOrder =
-          postController === "syntec-atc"
-            ? candDefaultOrder
-            : (grp.key === groupKey ? partOrderBySheet[s.index] : undefined) ?? candDefaultOrder;
+        const candPartOrder = partOrderBySheet[`${grp.key}::${s.index}`] ?? candDefaultOrder;
         const candDefaultStarts = profile ? cncSheetDefaultStartNodes(cand, profile, margin, candPartOrder) : {};
         const candStartNodes = Object.fromEntries(
           cand.placed.map((placed, idx) => [
@@ -1424,6 +1554,115 @@ export function CncTab({
             </Btn>
           </div>
         </div>
+        {/* Material Jump & Sheet Preset Bar */}
+        {workflowMode === "nesting" && (
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[10.5px]">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[9.5px] font-semibold uppercase tracking-wider text-ink-400">Material:</span>
+              {([
+                { mat: "plywood" as const, label: "Plywood", thk: settings.bodyThk },
+                { mat: "mdf" as const, label: "MDF", thk: settings.mdfThk },
+                { mat: "back" as const, label: "Veneer", thk: settings.backThk },
+              ]).map((item) => {
+                const matching = groups.filter((g) => g.material === item.mat);
+                const sheetCount = matching.reduce((sum, g) => sum + g.sheets.length, 0);
+                const isActive = activeGroup?.material === item.mat;
+                return (
+                  <button
+                    key={item.mat}
+                    type="button"
+                    disabled={!matching.length}
+                    onClick={() => handleJumpToMaterial(item.mat)}
+                    className={`inline-flex items-center gap-1.5 rounded-[4px] border px-2 py-0.5 font-medium whitespace-nowrap shrink-0 transition-colors ${
+                      isActive
+                        ? "border-sky-500 bg-sky-600 text-white"
+                        : matching.length
+                          ? "border-slate-300 dark:border-white/[0.12] bg-slate-50 dark:bg-black/25 text-ink-200 hover:border-sky-500/50"
+                          : "border-slate-200 dark:border-white/[0.06] text-ink-500 opacity-50 cursor-not-allowed"
+                    }`}
+                  >
+                    <span>{item.label}</span>
+                    <span className={`font-mono text-[9.5px] tabular-nums ${isActive ? "text-sky-100" : "text-ink-400"}`}>
+                      {item.thk}mm · {sheetCount}sh
+                    </span>
+                  </button>
+                );
+              })}
+
+              {activeGroup && (activeGroup.material === "plywood" || activeGroup.material === "mdf" || activeGroup.material === "back") && (
+                <div className="inline-flex items-center gap-1 rounded-[4px] border border-slate-200 dark:border-white/[0.08] bg-slate-50 dark:bg-black/20 px-1.5 py-0.5">
+                  <span className="text-[9.5px] text-ink-400">Sheet:</span>
+                  {(activeGroup.material === "mdf"
+                    ? [
+                        { w: 3050, h: 1220, label: "3050×1220" },
+                        { w: 2400, h: 1200, label: "2400×1200" },
+                      ]
+                    : [
+                        { w: 1200, h: 2440, label: "1200×2440" },
+                        { w: 2440, h: 1220, label: "2440×1220" },
+                      ]
+                  ).map((preset) => {
+                    const activeMat = activeGroup.material as "plywood" | "mdf" | "back";
+                    const curW = activeSheet?.sheetW ?? (activeMat === "mdf" && settings.mdfSheet === "3050x1220" ? 3050 : settings.materialSheets?.[activeMat]?.w ?? 2440);
+                    const curH = activeSheet?.sheetH ?? (settings.materialSheets?.[activeMat]?.h ?? 1220);
+                    const isPresetActive = Math.abs(curW - preset.w) < 1 && Math.abs(curH - preset.h) < 1;
+                    return (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        onClick={() => handleApplyMaterialSheetPreset(activeMat, preset.w, preset.h)}
+                        className={`rounded-[3px] px-1.5 py-0.5 font-mono text-[9.5px] tabular-nums whitespace-nowrap shrink-0 transition-colors ${
+                          isPresetActive
+                            ? "bg-sky-500/20 text-sky-700 dark:text-sky-200 font-semibold border border-sky-500/40"
+                            : "text-ink-300 hover:text-ink-100"
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {profile && (
+                <label className="inline-flex items-center gap-1 text-[9.5px] text-ink-400">
+                  <span className="whitespace-nowrap">Main Cut &amp; Hole Tool:</span>
+                  <select
+                    className="inp !w-auto !py-0.5 !px-1.5 font-mono text-[10px]"
+                    value={profile.activeCutToolNumber}
+                    onChange={(e) => handleQuickMainToolChange(Number(e.target.value))}
+                    aria-label="Main Cut & Hole ATC Tool"
+                  >
+                    {profile.tools
+                      .filter((t) => t.kind === "router" && (t.enabled || t.diameter > 0))
+                      .map((t) => (
+                        <option key={t.toolNumber} value={t.toolNumber}>
+                          T{t.toolNumber} · Ø{t.diameter}mm {t.name ? `(${t.name.slice(0, 18)})` : ""}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  const nextZ = materialZZero === "bottom" ? "top" : "bottom";
+                  setMaterialZZero(nextZ);
+                  if (nextZ === "bottom" && safeZ <= simThk) setSafeZ(Math.max(50, Math.ceil(simThk + 10)));
+                }}
+                className="rounded-[4px] border border-slate-300 dark:border-white/[0.12] bg-slate-50 dark:bg-black/25 px-2 py-0.5 font-mono text-[9.5px] text-ink-200 hover:border-sky-500/50 whitespace-nowrap shrink-0"
+                title="Click to switch Material Z Zero reference"
+              >
+                Z0: <strong className="text-sky-600 dark:text-sky-300">{materialZZero === "bottom" ? "Bottom" : "Top"}</strong>
+              </button>
+              <span className="rounded-[4px] border border-slate-200 dark:border-white/[0.08] bg-slate-50 dark:bg-black/20 px-2 py-0.5 font-mono text-[9.5px] text-ink-400 whitespace-nowrap shrink-0">
+                Dir: Conventional
+              </span>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Nesting Status / Error Banner */}
@@ -1519,6 +1758,13 @@ export function CncTab({
           partOrder={partOrder}
           cutSequenceByPart={cutSequenceByPart}
           startNodesByPart={startNodesByPart}
+          defaultStartNodes={defaultStartNodes}
+          onResetPartStartNode={handleResetPartStartNode}
+          arrangeSequenceActive={arrangeSequenceActive}
+          arrangePickedOrder={arrangePickedOrder}
+          onToggleArrangeSequence={handleToggleArrangeSequence}
+          onArrangePickPart={handleArrangePickPart}
+          onResetPartOrder={handleResetPartOrder}
           onSetPartStartNode={(pIdx, nIdx) => {
             if (!placedSheet) return;
             const placed = placedSheet.placed[pIdx];
@@ -1670,28 +1916,26 @@ export function CncTab({
                 paths={paths}
                 partOrder={partOrder}
                 startNodesByPart={startNodesByPart}
+                defaultStartNodes={defaultStartNodes}
                 focusBoard={focusBoard}
                 onFocusBoard={setFocusBoard}
+                onResetPartStartNode={handleResetPartStartNode}
+                arrangeSequenceActive={arrangeSequenceActive}
+                onToggleArrangeSequence={handleToggleArrangeSequence}
                 onMovePartOrder={(idx, delta) => {
-                  if (!placedSheet) return;
+                  if (!placedSheet || !sheetOrderKey) return;
+                  pushUndo();
                   setPartOrderBySheet((all) => {
-                    const cur = all[placedSheet.index] ?? defaultPartOrder;
+                    const cur = all[sheetOrderKey] ?? defaultPartOrder;
                     const pos = cur.indexOf(idx);
                     const tgt = pos + delta;
                     if (pos < 0 || tgt < 0 || tgt >= cur.length) return all;
                     const next = [...cur];
                     [next[pos], next[tgt]] = [next[tgt], next[pos]];
-                    return { ...all, [placedSheet.index]: next };
+                    return { ...all, [sheetOrderKey]: next };
                   });
                 }}
-                onRestoreNestOrder={() => {
-                  if (!placedSheet) return;
-                  setPartOrderBySheet((c) => {
-                    const n = { ...c };
-                    delete n[placedSheet.index];
-                    return n;
-                  });
-                }}
+                onRestoreNestOrder={handleResetPartOrder}
                 onRestoreNestLayout={() => {
                   if (!placedSheet) return;
                   setLayoutBySheet((c) => {

@@ -79,6 +79,8 @@ import {
   type LibraryItem,
 } from "./lib/defaults";
 import { applyMethodWorkshopSettings, defaultManufacturingMethods, extractMethodFromCabinet, migrateRoomConfig } from "./lib/polyboard";
+import { BUILTIN_MACHINE_PRESETS, SYNTEC_E60_VERIFIED_MACHINE_ID } from "./lib/atcTools";
+import { DEFAULT_MACHINE_PROFILE_ID } from "./lib/defaults";
 import {
   allParts,
   validateCabinet,
@@ -256,6 +258,49 @@ function parsePersisted(raw: string | null): PersistState | null {
   }
 }
 
+function applyUserMachineProfile(nextSettings: Settings, user?: User | null, forceUserDefault = false): Settings {
+  const existingProfiles = Array.isArray(nextSettings.machineProfiles) ? [...nextSettings.machineProfiles] : [];
+  // Ensure linked shop presets exist in the profile list so switching or inspecting works immediately
+  for (const preset of BUILTIN_MACHINE_PRESETS) {
+    if (!existingProfiles.some((p) => p.id === preset.id) && preset.id.startsWith("syntec-")) {
+      if (preset.id === "syntec-izzat-12" || preset.id === "syntec-qarnawi-20") {
+        existingProfiles.push(preset.factory());
+      }
+    }
+  }
+  const targetId = user?.defaultMachineProfileId;
+  const shouldActivateTarget =
+    !!targetId &&
+    (forceUserDefault ||
+      !nextSettings.activeMachineProfileId ||
+      nextSettings.activeMachineProfileId === SYNTEC_E60_VERIFIED_MACHINE_ID ||
+      nextSettings.activeMachineProfileId === DEFAULT_MACHINE_PROFILE_ID);
+
+  const activeId = shouldActivateTarget ? targetId : nextSettings.activeMachineProfileId;
+  const activeProfile =
+    existingProfiles.find((p) => p.id === activeId) ?? existingProfiles[0];
+
+  if (!activeProfile) {
+    return { ...nextSettings, machineProfiles: existingProfiles };
+  }
+
+  return {
+    ...nextSettings,
+    machineProfiles: existingProfiles,
+    activeMachineProfileId: activeProfile.id,
+    cncSimulation: {
+      ...nextSettings.cncSimulation,
+      controller: activeProfile.controller,
+      workOffset: activeProfile.defaultWorkOffset ?? nextSettings.cncSimulation.workOffset ?? "G54",
+      machineHomeX: activeProfile.homeX ?? nextSettings.cncSimulation.machineHomeX ?? 0,
+      machineHomeY: activeProfile.homeY ?? nextSettings.cncSimulation.machineHomeY ?? 3050,
+      machineParkZ: activeProfile.parkZ ?? nextSettings.cncSimulation.machineParkZ ?? 100,
+      safeZ: Math.max(activeProfile.defaultSafeZ ?? 50, nextSettings.cncSimulation.safeZ ?? 50),
+      materialZZero: forceUserDefault ? "bottom" : (nextSettings.cncSimulation.materialZZero ?? "bottom"),
+    },
+  };
+}
+
 function freshStateForUser(user?: User | null): PersistState {
   let nextSettings: Settings = { ...DEFAULT_SETTINGS };
   if (user?.defaultMethodId) {
@@ -264,6 +309,7 @@ function freshStateForUser(user?: User | null): PersistState {
       nextSettings = applyMethodWorkshopSettings({ ...nextSettings, activeMethodId: linkedMethod.id }, linkedMethod);
     }
   }
+  nextSettings = applyUserMachineProfile(nextSettings, user, true);
   return {
     settings: nextSettings,
     cabinets: demoCabinets(nextSettings),
@@ -282,7 +328,12 @@ function loadPersistedForUser(userId: string, user?: User | null): PersistState 
   const raw = loadRaw(userStorageKey(userId, SETTINGS_VERSION));
   if (raw) {
     const parsed = parsePersisted(raw);
-    if (parsed) return parsed;
+    if (parsed) {
+      return {
+        ...parsed,
+        settings: applyUserMachineProfile(parsed.settings, user, false),
+      };
+    }
     try {
       rotateBackups(SETTINGS_VERSION, raw, `corrupt-${userId}`);
     } catch {}

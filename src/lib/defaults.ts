@@ -6,8 +6,10 @@ import {
   ATC_T5_TOOL_NUMBER,
   ATC_TDB_TOOL_LIBRARY_ID,
   ATC_TOOL_LIBRARY,
-  SYNTEC_E60_VERIFIED_MACHINE_ID,
+  IZZAT_MACHINE_PROFILE_ID,
   createAtcWithDrillUnitPreset,
+  createIzzat12ToolPreset,
+  createQarnawi20ToolPreset,
   createSyntecAtcProfile,
   createSyntecE60AtcPreset,
   createSyntecE60VerifiedPreset,
@@ -155,12 +157,30 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
     .map((profile) => {
       if (profile.customConfigured === true || profile.toolLibraryId === "custom-cnc-v1") {
         const fallbackTools = defaultMachineTools();
-        const tools = Array.from({ length: 12 }, (_, index) => {
+        const slotCount = Math.max(
+          12,
+          profile.toolChangerSlots ?? 0,
+          Array.isArray(profile.tools) ? profile.tools.length : 0,
+        );
+        const tools = Array.from({ length: slotCount }, (_, index) => {
           const toolNumber = index + 1;
           const savedTool = Array.isArray(profile.tools)
             ? profile.tools.find((tool) => tool.toolNumber === toolNumber)
             : undefined;
-          return { ...fallbackTools[index]!, ...(savedTool ?? {}), toolNumber };
+          const fb = fallbackTools[index] ?? {
+            toolNumber,
+            name: "",
+            kind: "router" as const,
+            enabled: false,
+            diameter: 4,
+            maxStepDown: 3,
+            stepOverPercent: 40,
+            spindleSpeed: 0,
+            feedRate: 2400,
+            plungeRate: 600,
+            passDepth: 3,
+          };
+          return { ...fb, ...(savedTool ?? {}), toolNumber };
         });
         const validControllers = new Set(["grbl", "mach3", "linuxcnc", "syntec-atc", "artcam-atc", "iso-tap"]);
         const controller = validControllers.has(profile.controller) ? profile.controller : ("syntec-atc" as const);
@@ -173,6 +193,7 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
           name: typeof profile.name === "string" && profile.name.trim() ? profile.name.trim() : "Custom CNC Machine",
           customConfigured: true,
           controller,
+          toolChangerSlots: profile.toolChangerSlots ?? slotCount,
           tools,
           activeCutToolNumber: activeCutTool?.toolNumber ?? 1,
           activeDrillToolNumber: tools.some((tool) =>
@@ -333,7 +354,7 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
     materialZZero:
       savedCncSimulation?.materialZZero === "top" || savedCncSimulation?.materialZZero === "bottom"
         ? savedCncSimulation.materialZZero
-        : cncDefaults.materialZZero ?? "top",
+        : cncDefaults.materialZZero ?? "bottom",
     grooveDepth: positiveCncValue(savedCncSimulation?.grooveDepth, cncDefaults.grooveDepth),
     tabCount: typeof savedCncSimulation?.tabCount === "number" && Number.isInteger(savedCncSimulation.tabCount) && savedCncSimulation.tabCount >= 2 ? savedCncSimulation.tabCount : cncDefaults.tabCount,
     tabWidth: positiveCncValue(savedCncSimulation?.tabWidth, cncDefaults.tabWidth),
@@ -354,7 +375,7 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
     optimizeRapids: typeof savedCncSimulation?.optimizeRapids === "boolean" ? savedCncSimulation.optimizeRapids : cncDefaults.optimizeRapids,
     viewMode: savedCncSimulation?.viewMode === "3d" ? "3d" : "2d",
     machineHomeX: typeof savedCncSimulation?.machineHomeX === "number" && Number.isFinite(savedCncSimulation.machineHomeX) ? savedCncSimulation.machineHomeX : 0,
-    machineHomeY: typeof savedCncSimulation?.machineHomeY === "number" && Number.isFinite(savedCncSimulation.machineHomeY) ? savedCncSimulation.machineHomeY : 3000,
+    machineHomeY: typeof savedCncSimulation?.machineHomeY === "number" && Number.isFinite(savedCncSimulation.machineHomeY) ? savedCncSimulation.machineHomeY : 3050,
     machineParkZ: positiveCncValue(savedCncSimulation?.machineParkZ, cncDefaults.machineParkZ ?? 100),
   };
   for (const profile of base.machineProfiles) {
@@ -679,16 +700,18 @@ export const DEFAULT_SETTINGS: Settings = {
   // BOM waste / loss allowance — every net BOM qty gets an "order" qty on top
   bomWastePct: 10,
   machineProfiles: [
+    createIzzat12ToolPreset(),
+    createQarnawi20ToolPreset(),
     createSyntecAtcProfile(DEFAULT_MACHINE_PROFILE_ID),
     createSyntecE60VerifiedPreset(),
     createSyntecE60AtcPreset(),
     createAtcWithDrillUnitPreset(),
   ],
-  activeMachineProfileId: SYNTEC_E60_VERIFIED_MACHINE_ID,
+  activeMachineProfileId: IZZAT_MACHINE_PROFILE_ID,
   cncSimulation: {
     safeZ: 50,
     origin: "bottom-left",
-    materialZZero: "top",
+    materialZZero: "bottom",
     grooveDepth: 6,
     tabCount: 4,
     tabWidth: 12,
@@ -709,7 +732,7 @@ export const DEFAULT_SETTINGS: Settings = {
     optimizeRapids: true,
     viewMode: "2d",
     machineHomeX: 0,
-    machineHomeY: 3000,
+    machineHomeY: 3050,
     machineParkZ: 100,
   },
   toolpathValidationRecords: [],
@@ -1689,12 +1712,18 @@ export function validateSettings(settings: Settings): SettingsIssue[] {
       (profile.spindleSpeedConfigured && profile.spindleSpeed <= 0)) {
       issues.push({ level: "error", message: `${profile.name}: spindle speed must be a finite, non-negative value.` });
     }
-    if (profile.tools.length !== 12 || new Set(profile.tools.map((tool) => tool.toolNumber)).size !== 12) {
-      issues.push({ level: "error", message: `${profile.name}: configure all twelve unique tool slots (T1–T12).` });
+    const slotCount = profile.toolChangerSlots === 20 || profile.tools.length > 12 ? 20 : 12;
+    if (profile.tools.length !== slotCount || new Set(profile.tools.map((tool) => tool.toolNumber)).size !== slotCount) {
+      issues.push({
+        level: "error",
+        message: slotCount === 20
+          ? `${profile.name}: configure all 20 unique tool slots (T1–T20).`
+          : `${profile.name}: configure all twelve unique tool slots (T1–T12).`,
+      });
     }
     for (const tool of profile.tools) {
-      if (!Number.isInteger(tool.toolNumber) || tool.toolNumber < 1 || tool.toolNumber > 12) {
-        issues.push({ level: "error", message: `${profile.name}: tool numbers must be from T1 to T12.` });
+      if (!Number.isInteger(tool.toolNumber) || tool.toolNumber < 1 || tool.toolNumber > slotCount) {
+        issues.push({ level: "error", message: `${profile.name}: tool numbers must be from T1 to T${slotCount}.` });
       }
       if (tool.enabled && !tool.name.trim()) issues.push({ level: "error", message: `${profile.name}: enabled T${tool.toolNumber} needs a name.` });
       if (tool.enabled) {

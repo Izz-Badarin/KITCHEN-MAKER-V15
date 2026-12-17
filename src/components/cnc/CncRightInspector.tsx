@@ -37,6 +37,8 @@ import {
   ATC_CLAMP_HOLE_DIAMETER,
   ATC_DRILL_UNIT_MACHINE_ID,
   BUILTIN_MACHINE_PRESETS,
+  IZZAT_MACHINE_PROFILE_ID,
+  QARNAWI_MACHINE_PROFILE_ID,
   SYNTEC_E60_VERIFIED_MACHINE_ID,
 } from "../../lib/atcTools";
 import { cncProfileStartNodePoints } from "../../lib/gcode";
@@ -72,6 +74,7 @@ export function CncRightInspector({
   paths,
   partOrder,
   startNodesByPart,
+  defaultStartNodes,
   focusBoard,
   onFocusBoard,
   onMovePartOrder,
@@ -79,6 +82,9 @@ export function CncRightInspector({
   onRestoreNestLayout,
   onReNestUnlocked,
   onSetPartPlacement,
+  onResetPartStartNode,
+  arrangeSequenceActive = false,
+  onToggleArrangeSequence,
   applyStartNodeToSimilar,
   onToggleApplyStartNodeSimilar,
   // Setup & Safety controls
@@ -178,6 +184,7 @@ export function CncRightInspector({
   paths: Toolpath[];
   partOrder: number[];
   startNodesByPart: Record<number, number>;
+  defaultStartNodes?: Record<number, number>;
   focusBoard: number | null;
   onFocusBoard: (idx: number | null) => void;
   onMovePartOrder: (idx: number, delta: -1 | 1) => void;
@@ -185,6 +192,9 @@ export function CncRightInspector({
   onRestoreNestLayout: () => void;
   onReNestUnlocked: () => void;
   onSetPartPlacement: (idx: number, x: number, y: number) => void;
+  onResetPartStartNode?: (partIndex: number) => void;
+  arrangeSequenceActive?: boolean;
+  onToggleArrangeSequence?: () => void;
   applyStartNodeToSimilar: boolean;
   onToggleApplyStartNodeSimilar: (v: boolean) => void;
   postController: CncController;
@@ -353,17 +363,21 @@ export function CncRightInspector({
                 )}
               </div>
               <div className="font-mono text-[9.5px] text-ink-400 tabular-nums">
-                {profile?.controllerModel ?? profile?.controller} · {profile?.workAreaX ?? 2440}×{profile?.workAreaY ?? 1220}×{profile?.workAreaZ ?? 160}mm · {profile?.tools.filter((t) => t.enabled).length ?? 0}/12 ATC
+                {profile?.controllerModel ?? profile?.controller} · {profile?.workAreaX ?? 2440}×{profile?.workAreaY ?? 1220}×{profile?.workAreaZ ?? 160}mm · {profile?.tools.filter((t) => t.enabled).length ?? 0}/{profile?.toolChangerSlots ?? profile?.tools.length ?? 12} ATC
               </div>
               <div className="space-y-1">
                 {BUILTIN_MACHINE_PRESETS.map((preset) => {
                   const isAct = profile?.id === preset.id;
                   const shortTag =
-                    preset.id === SYNTEC_E60_VERIFIED_MACHINE_ID
-                      ? "K4.TXT Ref · Z100 · Y3060"
-                      : preset.id === ATC_DRILL_UNIT_MACHINE_ID
-                        ? "9V + 6H Edge Boring"
-                        : "12-Slot Router · TDB";
+                    preset.id === IZZAT_MACHINE_PROFILE_ID
+                      ? "12-ATC · T4 4mm"
+                      : preset.id === QARNAWI_MACHINE_PROFILE_ID
+                        ? "20-ATC · T2 4mm"
+                        : preset.id === SYNTEC_E60_VERIFIED_MACHINE_ID
+                          ? "K4.TXT Ref · Z100 · Y3060"
+                          : preset.id === ATC_DRILL_UNIT_MACHINE_ID
+                            ? "9V + 6H Edge Boring"
+                            : "12-Slot Router · TDB";
                   return (
                     <button
                       key={preset.id}
@@ -538,9 +552,8 @@ export function CncRightInspector({
                       </select>
                     </label>
                     <label className="text-[9.5px] text-ink-400">Cut Direction
-                      <select className="inp mt-0.5 !py-1 text-[10px]" value={selectedOperation.cutDirection} onChange={(e) => onUpdateOperation(selectedOperation.id, { cutDirection: e.target.value as CncCutDirection })}>
-                        <option value="conventional">Conventional</option>
-                        <option value="climb">Climb</option>
+                      <select className="inp mt-0.5 !py-1 text-[10px]" value="conventional" disabled onChange={(e) => onUpdateOperation(selectedOperation.id, { cutDirection: e.target.value as CncCutDirection })}>
+                        <option value="conventional">Conventional (All Cuts)</option>
                       </select>
                     </label>
                     <label className="text-[9.5px] text-ink-400">Compensation
@@ -680,8 +693,13 @@ export function CncRightInspector({
                   </Btn>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
+                  {onToggleArrangeSequence && (
+                    <Btn size="sm" variant={arrangeSequenceActive ? "ok" : "default"} className="!py-0.5 !px-1.5 text-[9.5px]" onClick={onToggleArrangeSequence}>
+                      {arrangeSequenceActive ? "Finish Sequence" : "Arrange Sequence"}
+                    </Btn>
+                  )}
                   <Btn size="sm" variant="ghost" className="!py-0.5 !px-1.5 text-[9.5px]" onClick={onRestoreNestLayout}>Restore Layout</Btn>
-                  <Btn size="sm" variant="ghost" className="!py-0.5 !px-1.5 text-[9.5px]" onClick={onRestoreNestOrder}>Restore Cut Order</Btn>
+                  <Btn size="sm" variant="ghost" className="!py-0.5 !px-1.5 text-[9.5px]" onClick={onRestoreNestOrder} title="Reset to Top-Right → Bottom-Left default order">Reset (TR→BL)</Btn>
                 </div>
                 <label className="flex items-center gap-1.5 text-[9.5px] text-ink-300">
                   <input type="checkbox" className="chk !h-3 !w-3" checked={applyStartNodeToSimilar} onChange={(e) => onToggleApplyStartNodeSimilar(e.target.checked)} />
@@ -697,6 +715,14 @@ export function CncRightInspector({
                       <input type="number" step="0.5" className="inp mt-0.5 !py-0.5 font-mono text-[10px]" value={placedSheet.placed[focusBoard].y}
                         onChange={(e) => onSetPartPlacement(focusBoard, placedSheet.placed[focusBoard].x, Number(e.target.value))} />
                     </label>
+                    {onResetPartStartNode && defaultStartNodes && startNodesByPart[focusBoard] !== defaultStartNodes[focusBoard] && (
+                      <div className="col-span-2 flex items-center justify-between pt-0.5">
+                        <span className="text-[9px] text-ink-400">Start point customized (N{(startNodesByPart[focusBoard] ?? 0) + 1})</span>
+                        <Btn size="sm" variant="ghost" className="!py-0.5 !px-1.5 text-[9px]" onClick={() => onResetPartStartNode(focusBoard)}>
+                          Reset Bottom Midpoint
+                        </Btn>
+                      </div>
+                    )}
                   </div>
                 )}
                 <div className="max-h-44 overflow-y-auto rounded-[4px] border border-slate-200 dark:border-white/[0.06] divide-y divide-slate-200/60 dark:divide-white/[0.04]">
@@ -714,8 +740,8 @@ export function CncRightInspector({
                           {nodeCount > 0 && <span className="ml-1 text-[8.5px] text-ink-400">N{selNode + 1}</span>}
                         </button>
                         <div className="flex items-center shrink-0">
-                          <Btn size="sm" variant="ghost" className="!px-1 !py-0.5" disabled={postController === "syntec-atc" || orderIdx === 0} onClick={() => onMovePartOrder(partIndex, -1)}><ArrowUp size={11} /></Btn>
-                          <Btn size="sm" variant="ghost" className="!px-1 !py-0.5" disabled={postController === "syntec-atc" || orderIdx === partOrder.length - 1} onClick={() => onMovePartOrder(partIndex, 1)}><ArrowDown size={11} /></Btn>
+                          <Btn size="sm" variant="ghost" className="!px-1 !py-0.5" disabled={orderIdx === 0} onClick={() => onMovePartOrder(partIndex, -1)}><ArrowUp size={11} /></Btn>
+                          <Btn size="sm" variant="ghost" className="!px-1 !py-0.5" disabled={orderIdx === partOrder.length - 1} onClick={() => onMovePartOrder(partIndex, 1)}><ArrowDown size={11} /></Btn>
                         </div>
                       </div>
                     );
