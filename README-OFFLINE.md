@@ -10,13 +10,18 @@ Plane mode: copy `dist/` folder to USB, shop PC, tablet — double-click `index.
 
 Double-click **`start-offline.bat`**. It will:
 
-1. Build the app the first time (needs internet once for `npm install`).
-2. Open the built offline app in your default browser.
-3. On later runs, it checks if `src/` is newer than `dist/index.html` — rebuilds only if needed. Otherwise opens instantly, even offline.
+1. Build `dist/` automatically if missing or if source files changed (needs internet once for `npm install` when `node_modules` is absent, then works offline forever).
+2. Start a zero-dependency local offline web server on `http://127.0.0.1:4173/` and open it in your default browser (so `localStorage`, IndexedDB, Web Workers, and PWA caching all work cleanly with no `file://` restrictions).
+3. If `dist/` is already built and you are offline, it launches immediately without needing internet; if already running, a second double-click opens a new browser tab cleanly.
 
-After the first build you can run it offline forever — even with no network, in airplane mode.
+On macOS/Linux, you can also run:
 
-> The built app lives in the **`dist/`** folder as a single self-contained file: **`dist/index.html`** (~1.2MB, JS+CSS+Worker inlined). Plus `manifest.webmanifest`, `sw.js`, `icon.svg` for PWA install. You can copy the whole `dist/` folder anywhere (USB stick, shop PC) and double-click `index.html` — it runs with zero server.
+```sh
+npm run build
+npm run start:offline
+```
+
+> The built app lives in the **`dist/`** folder as a single self-contained file: **`dist/index.html`** (JS+CSS+Worker inlined) plus `manifest.webmanifest`, `sw.js`, `icon.svg`. You can still copy `dist/` to a USB stick or shop PC without Node.js and double-click `dist/index.html` directly.
 
 ---
 

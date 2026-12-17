@@ -1305,7 +1305,7 @@ function OfflineStoragePanel({ userId, onSaveCurrent }: { userId?: string; onSav
             {typeof navigator !== "undefined" && !navigator.onLine ? <WifiOff size={15} className="text-amber-600 dark:text-amber-300" /> : <ShieldCheck size={15} className="text-emerald-600 dark:text-emerald-400" />}
             <span className="font-mono text-[12.5px] text-ink-100">{location.protocol === "file:" ? "FILE:// SINGLE-FILE" : typeof navigator !== "undefined" && navigator.onLine ? "ONLINE (offline-ready)" : "OFFLINE / PLANE MODE"}</span>
           </div>
-          <div className="text-[11px] text-ink-400 mt-1">SW: {"serviceWorker" in navigator ? (location.protocol === "file:" ? "N/A file:// (single-file works)" : "supported — v18 offline cache") : "not supported"}</div>
+          <div className="text-[11px] text-ink-400 mt-1">SW: {"serviceWorker" in navigator ? (location.protocol === "file:" ? "N/A file:// (single-file works)" : "supported — v21 offline cache") : "not supported"}</div>
         </div>
         <div className="rounded-[4px] border border-slate-200 dark:border-white/[0.07] bg-slate-50 dark:bg-[#09101a] p-3">
           <div className="text-[10.5px] uppercase tracking-wide font-semibold text-ink-400">Backups (last 5 kept)</div>

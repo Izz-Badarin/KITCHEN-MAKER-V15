@@ -32388,7 +32388,7 @@ react/cjs/react-jsx-runtime.development.js:
 
 lucide-react/dist/esm/Icon.mjs:
   (**
-   * @license lucide-react v1.93.0 - ISC
+   * @license lucide-react v1.94.0 - ISC
    *
    * This source code is licensed under the ISC license.
    * See the LICENSE file in the root directory of this source tree.

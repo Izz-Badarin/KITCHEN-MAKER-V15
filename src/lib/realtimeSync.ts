@@ -26,16 +26,19 @@ export function useRealtimeSync(
   useEffect(() => {
     if (typeof window === "undefined" || window.location.protocol === "file:") return;
     let closedByEffect = false;
+    let everConnected = false;
     let reconnectTimer: number | null = null;
     let attempt = 0;
 
     const connect = () => {
       if (closedByEffect) return;
+      if (typeof navigator !== "undefined" && navigator.onLine === false) return;
       const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
       const ws = new WebSocket(`${proto}//${window.location.host}/ws`);
       wsRef.current = ws;
 
       ws.onopen = () => {
+        everConnected = true;
         attempt = 0;
         setConnected(true);
         ws.send(JSON.stringify({ type: "project:join", projectId, displayName }));
@@ -71,7 +74,7 @@ export function useRealtimeSync(
       ws.onclose = () => {
         setConnected(false);
         wsRef.current = null;
-        if (!closedByEffect) {
+        if (!closedByEffect && (everConnected || attempt < 1)) {
           const delay = Math.min(8000, 600 * Math.pow(1.6, attempt++));
           reconnectTimer = window.setTimeout(connect, delay);
         }

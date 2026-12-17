@@ -50,6 +50,7 @@ import { onAuthStateChanged, type User as FirebaseUser } from "firebase/auth";
 import {
   auth,
   ensureUserProfileDoc,
+  isCloudSupported,
   listCloudProjects,
   loadProjectFromCloud,
   saveProjectToCloud,
@@ -366,6 +367,7 @@ export default function App() {
   const uiTheme = useUiTheme();
 
   useEffect(() => {
+    if (!auth) return;
     const unsub = onAuthStateChanged(auth, (user) => {
       setFirebaseUser(user);
       if (user) {
@@ -1089,6 +1091,14 @@ export default function App() {
   };
 
   const handleCloudSignIn = useCallback(async () => {
+    if (!isCloudSupported()) {
+      showToast("Cloud sync requires running over http(s) — local autosave is active.", "warn");
+      return;
+    }
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      showToast("You are offline — Cloud sign-in requires internet. Local autosave is active.", "warn");
+      return;
+    }
     try {
       await signInWithGoogle();
       showToast("Signed in to Cloud workspace.", "ok");

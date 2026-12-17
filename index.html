@@ -9,8 +9,15 @@
     <title>CNC Cabinet Designer Pro v11 — Offline</title>
     <meta property="og:title" content="CNC Cabinet Designer Pro v11 — Offline" />
     <meta property="og:description" content="CNC Cabinet Designer Pro v11 — 100% offline, plane mode ready, cabinet design, cut lists, nesting, drilling, hardware and DXF export" />
-    <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+    <script>
+      if (location.protocol !== "file:") {
+        var ml = document.createElement("link");
+        ml.rel = "manifest";
+        ml.href = "./manifest.webmanifest";
+        document.head.appendChild(ml);
+      }
+    </script>
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -30,32 +37,30 @@
     <script>
       (function () {
         if (!("serviceWorker" in navigator) || location.protocol === "file:") return;
-        var isDevHost =
-          location.hostname === "localhost" ||
-          location.hostname === "127.0.0.1" ||
-          location.hostname.indexOf("ais-dev-") === 0 ||
-          location.port === "3000";
-        if (!isDevHost || !navigator.serviceWorker.controller) return;
-        Promise.all([
-          navigator.serviceWorker.getRegistrations().then(function (rs) {
-            return Promise.all(rs.map(function (r) { return r.unregister(); }));
-          }),
-          "caches" in window
-            ? caches.keys().then(function (ks) {
-                return Promise.all(
-                  ks
-                    .filter(function (k) { return k.indexOf("cnc-") === 0; })
-                    .map(function (k) { return caches.delete(k); })
-                );
-              })
-            : Promise.resolve(),
-        ]).then(function () {
-          try {
-            if (!sessionStorage.getItem("cnc-dev-sw-reset")) {
-              sessionStorage.setItem("cnc-dev-sw-reset", "1");
-              location.reload();
-            }
-          } catch {}
+        window.addEventListener("DOMContentLoaded", function () {
+          var isViteDev = !!document.querySelector('script[src="/src/main.tsx"]');
+          if (!isViteDev || !navigator.serviceWorker.controller) return;
+          Promise.all([
+            navigator.serviceWorker.getRegistrations().then(function (rs) {
+              return Promise.all(rs.map(function (r) { return r.unregister(); }));
+            }),
+            "caches" in window
+              ? caches.keys().then(function (ks) {
+                  return Promise.all(
+                    ks
+                      .filter(function (k) { return k.indexOf("cnc-") === 0; })
+                      .map(function (k) { return caches.delete(k); })
+                  );
+                })
+              : Promise.resolve(),
+          ]).then(function () {
+            try {
+              if (!sessionStorage.getItem("cnc-dev-sw-reset")) {
+                sessionStorage.setItem("cnc-dev-sw-reset", "1");
+                location.reload();
+              }
+            } catch {}
+          });
         });
       })();
     </script>
@@ -64,6 +69,7 @@
       (function () {
         if (location.protocol !== "file:") return;
         window.addEventListener("DOMContentLoaded", function () {
+          if (!document.querySelector('script[src="/src/main.tsx"]')) return;
           setTimeout(function () {
             var root = document.getElementById("root");
             if (!root || root.innerHTML.trim() !== "") return;

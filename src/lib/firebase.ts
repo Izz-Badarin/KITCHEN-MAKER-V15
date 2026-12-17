@@ -1,5 +1,5 @@
 import { initializeApp, getApps, getApp } from "firebase/app";
-import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, type User as FirebaseUser } from "firebase/auth";
+import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, type Auth, type User as FirebaseUser } from "firebase/auth";
 import {
   collection,
   doc,
@@ -12,17 +12,44 @@ import {
   serverTimestamp,
   setDoc,
   writeBatch,
+  type Firestore,
 } from "firebase/firestore";
 import firebaseConfig from "../../firebase-applet-config.json";
 import type { Cabinet, ProjectInfo, Settings } from "../types";
 
-const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
-export const auth = getAuth(app);
-export const googleProvider = new GoogleAuthProvider();
+export const isCloudSupported = (): boolean =>
+  typeof window !== "undefined" && window.location.protocol !== "file:";
 
-export const signInWithGoogle = () => signInWithPopup(auth, googleProvider);
-export const signOutFirebase = () => signOut(auth);
+let dbInstance: Firestore | null = null;
+let authInstance: Auth | null = null;
+let providerInstance: GoogleAuthProvider | null = null;
+
+if (isCloudSupported()) {
+  try {
+    const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
+    dbInstance = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+    authInstance = getAuth(app);
+    providerInstance = new GoogleAuthProvider();
+  } catch (err) {
+    console.warn("[CNC-PRO] Firebase disabled in offline/restricted environment:", err);
+  }
+}
+
+export const db = dbInstance;
+export const auth = authInstance;
+export const googleProvider = providerInstance;
+
+export const signInWithGoogle = () => {
+  if (!auth || !googleProvider) {
+    return Promise.reject(new Error("Cloud sign-in is unavailable in file:// or restricted offline mode."));
+  }
+  return signInWithPopup(auth, googleProvider);
+};
+
+export const signOutFirebase = () => {
+  if (!auth) return Promise.resolve();
+  return signOut(auth);
+};
 
 export enum OperationType {
   CREATE = "create",
@@ -51,13 +78,13 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
-      userId: auth.currentUser?.uid,
-      email: auth.currentUser?.email,
-      emailVerified: auth.currentUser?.emailVerified,
-      isAnonymous: auth.currentUser?.isAnonymous,
-      tenantId: auth.currentUser?.tenantId,
+      userId: auth?.currentUser?.uid,
+      email: auth?.currentUser?.email,
+      emailVerified: auth?.currentUser?.emailVerified,
+      isAnonymous: auth?.currentUser?.isAnonymous,
+      tenantId: auth?.currentUser?.tenantId,
       providerInfo:
-        auth.currentUser?.providerData?.map((p) => ({
+        auth?.currentUser?.providerData?.map((p) => ({
           providerId: p.providerId,
           email: p.email,
         })) || [],
@@ -70,11 +97,13 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
 }
 
 async function testConnection() {
+  if (!db || !isCloudSupported()) return;
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return;
   try {
     await getDocFromServer(doc(db, "test", "connection"));
   } catch (error) {
     if (error instanceof Error && error.message.includes("the client is offline")) {
-      console.error("Please check your Firebase configuration.");
+      console.warn("[CNC-PRO] Firestore offline — local storage active.");
     }
   }
 }
@@ -98,6 +127,7 @@ function cleanFirestoreValue<T>(val: T): T {
 const sanitizeId = (raw: string) => raw.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 120) || "item";
 
 export async function ensureUserProfileDoc(user: FirebaseUser): Promise<void> {
+  if (!db) return;
   const path = `users/${user.uid}`;
   const ref = doc(db, "users", user.uid);
   try {
@@ -131,6 +161,7 @@ export async function saveProjectToCloud(
   cabinets: Cabinet[],
   settings: Settings,
 ): Promise<string> {
+  if (!db) throw new Error("Cloud sync is unavailable offline.");
   const projectId = sanitizeId(projectIdRaw);
   const projectPath = `users/${user.uid}/projects/${projectId}`;
   try {
@@ -180,6 +211,7 @@ export async function saveProjectToCloud(
 }
 
 export async function listCloudProjects(user: FirebaseUser): Promise<CloudProjectSummary[]> {
+  if (!db) return [];
   const path = `users/${user.uid}/projects`;
   try {
     const q = query(collection(db, "users", user.uid, "projects"), orderBy("updatedAt", "desc"), limit(50));
@@ -203,6 +235,7 @@ export async function loadProjectFromCloud(
   user: FirebaseUser,
   projectId: string,
 ): Promise<{ project: Partial<ProjectInfo>; settings: Partial<Settings>; cabinets: Cabinet[] } | null> {
+  if (!db) return null;
   const path = `users/${user.uid}/projects/${projectId}`;
   try {
     const projSnap = await getDocFromServer(doc(db, "users", user.uid, "projects", projectId));
@@ -235,6 +268,7 @@ export async function saveShopLabelStage(
   partKey: string,
   stage: ShopLabelStage,
 ): Promise<void> {
+  if (!db) return;
   const projectId = sanitizeId(projectIdRaw);
   const labelId = sanitizeId(partKey);
   const path = `users/${user.uid}/projects/${projectId}/shopLabels/${labelId}`;
@@ -259,6 +293,7 @@ export async function listShopLabelStages(
   user: FirebaseUser,
   projectIdRaw: string,
 ): Promise<Record<string, ShopLabelStage>> {
+  if (!db) return {};
   const projectId = sanitizeId(projectIdRaw);
   const path = `users/${user.uid}/projects/${projectId}/shopLabels`;
   try {
