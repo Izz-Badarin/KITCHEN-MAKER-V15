@@ -1075,10 +1075,12 @@ export interface RoomConfig {
 export type CncHoldDownMode = "tabs" | "onion-skin" | "both";
 export type CncWorkOffset = "G54" | "G55" | "G56" | "G57" | "G58" | "G59";
 export type CncParkMode = "safe-z" | "g28" | "g53-z0";
+export type CncMaterialZZero = "top" | "bottom";
 
 export interface CncSimulationSettings {
   safeZ: number;
   origin: WorkOriginSetting;
+  materialZZero?: CncMaterialZZero;
   grooveDepth: number;
   tabCount: number;
   tabWidth: number;

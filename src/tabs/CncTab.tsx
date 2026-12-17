@@ -24,6 +24,7 @@ import type {
   Cabinet,
   CncController,
   CncHoldDownMode,
+  CncMaterialZZero,
   CncOperationSpec,
   CncOperationType,
   CncPanelFace,
@@ -343,6 +344,7 @@ export function CncTab({
   const [machineParkZ, setMachineParkZ] = useState<number>(() => simCfg.machineParkZ ?? 100);
   const [safeZ, setSafeZ] = useState<number>(() => simCfg.safeZ ?? 50);
   const [origin, setOrigin] = useState<WorkOrigin>(() => simCfg.origin ?? "bottom-left");
+  const [materialZZero, setMaterialZZero] = useState<CncMaterialZZero>(() => simCfg.materialZZero ?? "top");
   const [grooveDepth, setGrooveDepth] = useState<number>(() => simCfg.grooveDepth ?? 8);
   const [tabCount, setTabCount] = useState<number>(() => simCfg.tabCount ?? 4);
   const [tabWidth, setTabWidth] = useState<number>(() => simCfg.tabWidth ?? 8);
@@ -378,10 +380,14 @@ export function CncTab({
     if (profile.parkZ !== undefined) setMachineParkZ(profile.parkZ);
     if (profile.defaultWorkOffset) setWorkOffset(profile.defaultWorkOffset);
     const thk = activeSheet?.thickness ?? 18;
-    if (profile.defaultSafeZ != null) {
-      setSafeZ(Math.max(profile.defaultSafeZ, thk + 10));
-    } else if ((profile.controller === "syntec-atc" || profile.controller === "artcam-atc") && safeZ <= thk) {
-      setSafeZ(Math.max(50, thk + 10));
+    if (materialZZero === "bottom") {
+      if (profile.defaultSafeZ != null) {
+        setSafeZ(Math.max(profile.defaultSafeZ, thk + 10));
+      } else if ((profile.controller === "syntec-atc" || profile.controller === "artcam-atc") && safeZ <= thk) {
+        setSafeZ(Math.max(50, thk + 10));
+      }
+    } else if (profile.defaultSafeZ != null) {
+      setSafeZ(Math.max(10, profile.defaultSafeZ));
     }
   }, [profileId]);
 
@@ -535,9 +541,9 @@ export function CncTab({
       ops,
       configuredProfile,
       { safeZ, origin },
-      { workOffset, useCannedDrill, machineHomeX, machineHomeY, machineParkZ },
+      { workOffset, materialZZero, useCannedDrill, machineHomeX, machineHomeY, machineParkZ },
     );
-  }, [workflowMode, activePart, configuredProfile, operationsByPart, safeZ, origin, workOffset, useCannedDrill, machineHomeX, machineHomeY, machineParkZ]);
+  }, [workflowMode, activePart, configuredProfile, operationsByPart, safeZ, origin, workOffset, materialZZero, useCannedDrill, machineHomeX, machineHomeY, machineParkZ]);
 
   const sheetSetup: ToolpathSetup = {
     stockWidth: placedSheet?.sheetW ?? 2440,
@@ -562,6 +568,7 @@ export function CncTab({
     toolNumber: postController === "artcam-atc" ? (profile?.activeCutToolNumber || 4) : undefined,
     emitMetricG21: true,
     workOffset,
+    materialZZero,
     rampEnabled,
     rampLengthMm,
     holdDownMode,
@@ -634,6 +641,7 @@ export function CncTab({
         activeSheet: placedSheet,
         unplacedCount: activeGroup?.unplaced ?? 0,
         safeZ,
+        materialZZero,
         machineHomeX,
         machineHomeY,
         machineParkZ,
@@ -642,7 +650,7 @@ export function CncTab({
         hasGeneratedToolpaths: paths.length > 0,
         hasSimulated,
       }),
-    [workflowMode, configuredProfile, postController, machinableParts, selectedPartKeys, operationsByPart, placedSheet, activeGroup?.unplaced, safeZ, machineHomeX, machineHomeY, machineParkZ, spindleRpm, rawSheetIssues, paths.length, hasSimulated],
+    [workflowMode, configuredProfile, postController, machinableParts, selectedPartKeys, operationsByPart, placedSheet, activeGroup?.unplaced, safeZ, materialZZero, machineHomeX, machineHomeY, machineParkZ, spindleRpm, rawSheetIssues, paths.length, hasSimulated],
   );
 
   const activeOperationsForAtc = useMemo(() => {
@@ -1606,6 +1614,7 @@ export function CncTab({
           programExtension={activeProgramExt}
           postController={postController}
           workOffset={workOffset}
+          materialZZero={materialZZero}
           validationReport={validationReport}
           compareK4Default={compareK4Requested}
           estimatedCutSeconds={estimatedCutSeconds}
@@ -1722,6 +1731,13 @@ export function CncTab({
                 onChangeOrigin={setOrigin}
                 workOffset={workOffset}
                 onChangeWorkOffset={setWorkOffset}
+                materialZZero={materialZZero}
+                onChangeMaterialZZero={(z) => {
+                  setMaterialZZero(z);
+                  if (z === "bottom" && safeZ <= simThk) {
+                    setSafeZ(Math.max(50, Math.ceil(simThk + 10)));
+                  }
+                }}
                 parkMode={parkMode}
                 onChangeParkMode={setParkMode}
                 machineHomeX={machineHomeX}
@@ -1755,6 +1771,7 @@ export function CncTab({
                     cncSimulation: {
                       safeZ,
                       origin,
+                      materialZZero,
                       grooveDepth,
                       tabCount,
                       tabWidth,

@@ -23,6 +23,7 @@ import {
 import type {
   CncController,
   CncLockedPlacement,
+  CncMaterialZZero,
   CncOperationSpec,
   CncOperationType,
   CncPanelFace,
@@ -125,6 +126,7 @@ export function CncViewportCanvas({
   programExtension = ".TXT",
   postController = "syntec-atc",
   workOffset = "G54",
+  materialZZero = "top",
   validationReport,
   compareK4Default = false,
   estimatedCutSeconds,
@@ -208,6 +210,7 @@ export function CncViewportCanvas({
   programExtension?: string;
   postController?: CncController;
   workOffset?: CncWorkOffset;
+  materialZZero?: CncMaterialZZero;
   validationReport?: CncValidationReport;
   compareK4Default?: boolean;
   estimatedCutSeconds: number | null;
@@ -562,6 +565,7 @@ export function CncViewportCanvas({
             extension={programExtension}
             controller={postController}
             workOffset={workOffset}
+            materialZZero={materialZZero}
             simTimeline={simTimeline}
             activeLineNumber={activeLineNumber}
             onJumpToCodeLine={onJumpToCodeLine}

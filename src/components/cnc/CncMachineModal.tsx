@@ -301,14 +301,14 @@ export function CncMachineModal({
                       <label className="text-[10.5px] text-ink-300">Max Spindle RPM
                         <input type="number" className="inp mt-1 font-mono" value={selected.maxSpindleRpm ?? 24000} onChange={(e) => updateProfile({ maxSpindleRpm: Number(e.target.value) || 24000 })} />
                       </label>
-                      <label className="text-[10.5px] text-ink-300">Bottom-Ref Safe Z (mm)
+                      <label className="text-[10.5px] text-ink-300">Safe Z Clearance (mm)
                         <input type="number" className="inp mt-1 font-mono" value={selected.defaultSafeZ ?? 100} onChange={(e) => updateProfile({ defaultSafeZ: Number(e.target.value) || 100 })} />
                       </label>
                       <label className="text-[10.5px] text-ink-300">Park Clearance Z (mm)
                         <input type="number" className="inp mt-1 font-mono" value={selected.parkZ ?? 100} onChange={(e) => updateProfile({ parkZ: Number(e.target.value) || 100 })} />
                       </label>
                       <div className="sm:col-span-3 flex items-center justify-between pt-1">
-                        <span className="text-[10.5px] text-ink-400">K4.TXT confirmed S15000 &amp; Z100.0000 bottom-referenced clearance.</span>
+                        <span className="text-[10.5px] text-ink-400">Supports Top of Material Z0 (negative cut Z, default) or Bottom/Spoilerboard Z0.</span>
                         <Btn size="sm" variant="ok" onClick={() => { setVerification("spindleRpm", "confirmed"); setVerification("safeZHeight", "confirmed"); setWizardStep(3); }}>
                           <CheckCircle2 size={12} /> Confirm Spindle &amp; Z &amp; Next
                         </Btn>

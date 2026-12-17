@@ -733,6 +733,7 @@ export function generatePointToPointProgram(
   setup: Pick<ToolpathSetup, "safeZ" | "origin">,
   options: {
     workOffset?: CncWorkOffset;
+    materialZZero?: "top" | "bottom";
     useCannedDrill?: boolean;
     machineHomeX?: number;
     machineHomeY?: number;
@@ -764,10 +765,13 @@ export function generatePointToPointProgram(
 
   const workOffset = options.workOffset ?? profile.defaultWorkOffset ?? "G54";
   const isSyntec = profile.controller === "syntec-atc" || profile.controller === "artcam-atc";
-  const safeZ = Math.max(setup.safeZ, isSyntec ? part.thickness + 10 : 5);
+  const isBottomReferenced = isSyntec && options.materialZZero !== "top";
+  const safeZ = Math.max(setup.safeZ, isBottomReferenced ? part.thickness + 10 : 5);
   const homeX = options.machineHomeX ?? profile.homeX ?? 0;
   const homeY = options.machineHomeY ?? profile.homeY ?? (isSyntec ? 3060 : 0);
-  const parkZ = Math.max(part.thickness + 10, options.machineParkZ ?? profile.parkZ ?? safeZ);
+  const parkZ = isBottomReferenced
+    ? Math.max(part.thickness + 10, options.machineParkZ ?? profile.parkZ ?? safeZ)
+    : Math.max(5, options.machineParkZ ?? profile.parkZ ?? safeZ);
   const rapidRate = profile.rapidRate > 0 ? profile.rapidRate : 10000;
   const drillUnit = profile.extensionDrillUnit;
 
@@ -821,7 +825,7 @@ export function generatePointToPointProgram(
   };
   const xyFmt = (val: number) => (isSyntec ? val.toFixed(4) : val.toFixed(3));
   const zOut = (topRelZ: number) =>
-    isSyntec ? (part.thickness + topRelZ).toFixed(4) : topRelZ.toFixed(3);
+    isSyntec ? (isBottomReferenced ? part.thickness + topRelZ : topRelZ).toFixed(4) : topRelZ.toFixed(3);
   const cleanComment = (s: string) => s.replace(/[()]/g, "").trim();
 
   if (isSyntec) {

@@ -34260,6 +34260,7 @@ function migrateSettings(raw) {
   base.cncSimulation = {
     safeZ: positiveCncValue(savedCncSimulation?.safeZ, cncDefaults.safeZ),
     origin: savedCncSimulation?.origin === "bottom-right" || savedCncSimulation?.origin === "top-left" || savedCncSimulation?.origin === "top-right" ? savedCncSimulation.origin : cncDefaults.origin,
+    materialZZero: savedCncSimulation?.materialZZero === "top" || savedCncSimulation?.materialZZero === "bottom" ? savedCncSimulation.materialZZero : cncDefaults.materialZZero ?? "top",
     grooveDepth: positiveCncValue(savedCncSimulation?.grooveDepth, cncDefaults.grooveDepth),
     tabCount: typeof savedCncSimulation?.tabCount === "number" && Number.isInteger(savedCncSimulation.tabCount) && savedCncSimulation.tabCount >= 2 ? savedCncSimulation.tabCount : cncDefaults.tabCount,
     tabWidth: positiveCncValue(savedCncSimulation?.tabWidth, cncDefaults.tabWidth),
@@ -34578,6 +34579,7 @@ var DEFAULT_SETTINGS = {
   cncSimulation: {
     safeZ: 50,
     origin: "bottom-left",
+    materialZZero: "top",
     grooveDepth: 6,
     tabCount: 4,
     tabWidth: 12,

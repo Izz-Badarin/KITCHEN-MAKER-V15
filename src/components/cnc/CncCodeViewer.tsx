@@ -1,6 +1,6 @@
 import { useMemo, useRef, useEffect, useState, Fragment, type ReactNode } from "react";
 import { CheckCircle2, Columns2, Copy, FileCode2, HelpCircle, Search, AlertTriangle } from "lucide-react";
-import type { CncController, CncWorkOffset } from "../../types";
+import type { CncController, CncMaterialZZero, CncWorkOffset } from "../../types";
 import type { CncSimTimeline } from "./cncTypes";
 import type { CncValidationReport } from "../../lib/cncValidation";
 import {
@@ -60,6 +60,7 @@ export function CncCodeViewer({
   extension,
   controller,
   workOffset,
+  materialZZero = "top",
   simTimeline,
   activeLineNumber,
   onJumpToCodeLine,
@@ -70,6 +71,7 @@ export function CncCodeViewer({
   extension: string;
   controller: CncController;
   workOffset: CncWorkOffset;
+  materialZZero?: CncMaterialZZero;
   simTimeline: CncSimTimeline;
   activeLineNumber: number | null;
   onJumpToCodeLine: (lineNumber: number) => void;
@@ -120,7 +122,7 @@ export function CncCodeViewer({
           </span>
           {isSyntec && (
             <span className="text-[9.5px] text-slate-400">
-              CRLF · {workOffset} · Bottom Z0 · 4-dec
+              CRLF · {workOffset} · {materialZZero === "top" ? "Top Z0" : "Bottom Z0"} · 4-dec
             </span>
           )}
           {validationReport && validationReport.errors.length > 0 && (

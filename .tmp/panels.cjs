@@ -28685,6 +28685,7 @@ var DEFAULT_SETTINGS = {
   cncSimulation: {
     safeZ: 50,
     origin: "bottom-left",
+    materialZZero: "top",
     grooveDepth: 6,
     tabCount: 4,
     tabWidth: 12,

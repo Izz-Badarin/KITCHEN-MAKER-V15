@@ -21,6 +21,7 @@ import {
 } from "../src/lib/camEngine";
 import { runCncValidation } from "../src/lib/cncValidation";
 import { DEFAULT_SETTINGS } from "../src/lib/defaults";
+import { generateCncProgram, generateCncSheetProgram } from "../src/lib/gcode";
 import { buildSheetMachiningIR, postProcessorRegistry } from "../src/lib/postProcessors";
 import type { Sheet } from "../src/lib/nesting";
 import type { CncOperationSpec, Part } from "../src/types";
@@ -332,6 +333,113 @@ assert.ok(
 assert.ok(
   validationReport.infos.some((i) => i.code === "SYNTEC_SPECS_UNVERIFIED"),
   "validation emits SYNTEC_SPECS_UNVERIFIED info when hardware specs remain unverified",
+);
+
+// 7. ArtCAM Material Setup Default: 16.5 mm Material Thickness + Top of Material Z Zero
+
+assert.equal(DEFAULT_SETTINGS.bodyThk, 16.5, "default material thickness matches 16.5 mm setup");
+assert.equal(DEFAULT_SETTINGS.cncSimulation.materialZZero, "top", "default Material Z Zero matches Top of Material");
+
+const topZPart: Part = {
+  ...testPart,
+  thickness: 16.5,
+  holes: [{ x: 37, y: 128, dia: 5, depth: 12, kind: "shelf" }],
+  grooves: [{ x1: 18, y1: 10, x2: 18, y2: 710, width: 6, kind: "back-groove" }],
+};
+const configuredTopProfile = {
+  ...verifiedPreset,
+  rapidRate: 6000,
+  tools: verifiedPreset.tools.map((tool) => (tool.enabled ? { ...tool, maxStepDown: 6 } : tool)),
+};
+
+const topZSingle = generateCncProgram(
+  topZPart,
+  configuredTopProfile,
+  { stockWidth: 600, stockHeight: 800, stockThickness: 16.5, safeZ: 50, origin: "bottom-left", clamps: [] },
+  { grooveDepth: 8, tabCount: 4, tabWidth: 8, tabThickness: 2, materialZZero: "top", machineHomeX: 0, machineHomeY: 3060, machineParkZ: 100 },
+);
+assert.deepEqual(topZSingle.issues, [], "Top-of-Material Syntec part program generates with zero issues");
+assert.ok(topZSingle.program.includes("(STOCK) (X=600.000, Y=800.000, Z=16.500)"), "Top-of-Material stock header reports 16.500 mm thickness");
+assert.ok(topZSingle.program.includes("G90 G80 G54"), "Top-of-Material Syntec header includes G90 G80 G54");
+assert.ok(topZSingle.program.includes("Z-16.5000"), "Top-of-Material Z0 cuts down to negative full thickness Z-16.5000");
+assert.ok(topZSingle.program.includes("G0 Z50.0000"), "Top-of-Material Z0 uses positive safe Z above top face");
+assert.ok(topZSingle.program.includes("G0 Z100.0000\nG0 X0.0000 Y3060.0000\nM5\nM30"), "Top-of-Material Syntec ends with G0 [ZH], G0 [XH] [YH], M5, M30");
+
+const topZSheet: Sheet = {
+  index: 0,
+  key: "plywood@16.5@def",
+  material: "plywood",
+  matId: null,
+  thickness: 16.5,
+  sheetW: 2440,
+  sheetH: 1220,
+  placed: [{ part: { ...topZPart, holes: [], grooves: [] }, x: 25, y: 20, w: topZPart.w, h: topZPart.h, rotated: false }],
+  offcuts: [],
+  util: 0.14,
+  usedArea: 403200,
+  strategy: "test",
+};
+const topZSheetOut = generateCncSheetProgram(
+  topZSheet,
+  configuredTopProfile,
+  { stockWidth: 2440, stockHeight: 1220, stockThickness: 16.5, safeZ: 50, origin: "bottom-left", clamps: [] },
+  { grooveDepth: 8, tabCount: 4, tabWidth: 8, tabThickness: 2, sheetMargin: 10, materialZZero: "top", machineHomeX: 0, machineHomeY: 3060, machineParkZ: 100 },
+);
+assert.deepEqual(topZSheetOut.issues, [], "Top-of-Material Syntec nested sheet program generates with zero issues");
+assert.ok(topZSheetOut.program.includes("(STOCK) (X=2440.000, Y=1220.000, Z=16.500)") && topZSheetOut.program.includes("Z-16.5000"), "Nested Top-of-Material sheet program emits Z-16.5000 cut depth");
+
+const topZOps = recognizePartOperations(topZPart, configuredTopProfile, DEFAULT_SETTINGS);
+const topZPtp = generatePointToPointProgram(
+  topZPart,
+  topZOps,
+  configuredTopProfile,
+  { safeZ: 50, origin: "bottom-left" },
+  { workOffset: "G54", materialZZero: "top", machineHomeX: 0, machineHomeY: 3060, machineParkZ: 100 },
+);
+assert.deepEqual(topZPtp.issues, [], "Point-to-Point Top-of-Material Syntec export produces zero issues");
+assert.ok(topZPtp.program.includes("Z-16.5000"), "Point-to-Point Top-of-Material emits negative Z-16.5000");
+
+const topZValidReport = runCncValidation({
+  mode: "point-to-point",
+  profile: configuredTopProfile,
+  controller: "syntec-atc",
+  parts: [topZPart],
+  selectedPartKeys: new Set([partCanonicalKey(topZPart)]),
+  operationsByPart: new Map([[partCanonicalKey(topZPart), topZOps]]),
+  activeSheet: null,
+  unplacedCount: 0,
+  safeZ: 50,
+  materialZZero: "top",
+  machineHomeX: 0,
+  machineHomeY: 3060,
+  machineParkZ: 50,
+  hasGeneratedToolpaths: true,
+  hasSimulated: true,
+});
+assert.equal(topZValidReport.canExport, true, "validation allows positive safeZ & parkZ above top face when Material Z Zero is top");
+
+const topZInvalidReport = runCncValidation({
+  mode: "point-to-point",
+  profile: configuredTopProfile,
+  controller: "syntec-atc",
+  parts: [topZPart],
+  selectedPartKeys: new Set([partCanonicalKey(topZPart)]),
+  operationsByPart: new Map([[partCanonicalKey(topZPart), topZOps]]),
+  activeSheet: null,
+  unplacedCount: 0,
+  safeZ: 0,
+  materialZZero: "top",
+  machineHomeX: 0,
+  machineHomeY: 3060,
+  machineParkZ: 0,
+  hasGeneratedToolpaths: true,
+  hasSimulated: true,
+});
+assert.equal(topZInvalidReport.canExport, false, "validation blocks non-positive safeZ/parkZ in Top-of-Material mode");
+assert.ok(
+  topZInvalidReport.errors.some((e) => e.code === "SAFE_Z_COLLISION") &&
+    topZInvalidReport.errors.some((e) => e.code === "SYNTEC_PARK_Z_LOW"),
+  "validation emits SAFE_Z_COLLISION and SYNTEC_PARK_Z_LOW when safeZ <= 0 or parkZ <= 0",
 );
 
 console.log("syntecPost.regression.test.ts: ALL PASSED");

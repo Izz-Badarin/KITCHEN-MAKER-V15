@@ -1130,6 +1130,7 @@ function migrateSettings(raw) {
   base.cncSimulation = {
     safeZ: positiveCncValue(savedCncSimulation?.safeZ, cncDefaults.safeZ),
     origin: savedCncSimulation?.origin === "bottom-right" || savedCncSimulation?.origin === "top-left" || savedCncSimulation?.origin === "top-right" ? savedCncSimulation.origin : cncDefaults.origin,
+    materialZZero: savedCncSimulation?.materialZZero === "top" || savedCncSimulation?.materialZZero === "bottom" ? savedCncSimulation.materialZZero : cncDefaults.materialZZero ?? "top",
     grooveDepth: positiveCncValue(savedCncSimulation?.grooveDepth, cncDefaults.grooveDepth),
     tabCount: typeof savedCncSimulation?.tabCount === "number" && Number.isInteger(savedCncSimulation.tabCount) && savedCncSimulation.tabCount >= 2 ? savedCncSimulation.tabCount : cncDefaults.tabCount,
     tabWidth: positiveCncValue(savedCncSimulation?.tabWidth, cncDefaults.tabWidth),
@@ -1448,6 +1449,7 @@ var DEFAULT_SETTINGS = {
   cncSimulation: {
     safeZ: 50,
     origin: "bottom-left",
+    materialZZero: "top",
     grooveDepth: 6,
     tabCount: 4,
     tabWidth: 12,
@@ -5553,10 +5555,11 @@ function generatePointToPointProgram(part, operations, profile, setup, options =
   }
   const workOffset = options.workOffset ?? profile.defaultWorkOffset ?? "G54";
   const isSyntec = profile.controller === "syntec-atc" || profile.controller === "artcam-atc";
-  const safeZ = Math.max(setup.safeZ, isSyntec ? part.thickness + 10 : 5);
+  const isBottomReferenced = isSyntec && options.materialZZero !== "top";
+  const safeZ = Math.max(setup.safeZ, isBottomReferenced ? part.thickness + 10 : 5);
   const homeX = options.machineHomeX ?? profile.homeX ?? 0;
   const homeY = options.machineHomeY ?? profile.homeY ?? (isSyntec ? 3060 : 0);
-  const parkZ = Math.max(part.thickness + 10, options.machineParkZ ?? profile.parkZ ?? safeZ);
+  const parkZ = isBottomReferenced ? Math.max(part.thickness + 10, options.machineParkZ ?? profile.parkZ ?? safeZ) : Math.max(5, options.machineParkZ ?? profile.parkZ ?? safeZ);
   const rapidRate = profile.rapidRate > 0 ? profile.rapidRate : 1e4;
   const drillUnit = profile.extensionDrillUnit;
   const lines = [];
@@ -5595,7 +5598,7 @@ function generatePointToPointProgram(part, operations, profile, setup, options =
     return [mx, my];
   };
   const xyFmt = (val) => isSyntec ? val.toFixed(4) : val.toFixed(3);
-  const zOut = (topRelZ) => isSyntec ? (part.thickness + topRelZ).toFixed(4) : topRelZ.toFixed(3);
+  const zOut = (topRelZ) => isSyntec ? (isBottomReferenced ? part.thickness + topRelZ : topRelZ).toFixed(4) : topRelZ.toFixed(3);
   const cleanComment = (s) => s.replace(/[()]/g, "").trim();
   if (isSyntec) {
     emit(`(${cleanComment(`${part.cabName} - ${part.name}`)})`);
@@ -5787,6 +5790,7 @@ function runCncValidation(input) {
     activeSheet,
     unplacedCount,
     safeZ,
+    materialZZero,
     machineHomeX,
     machineHomeY,
     machineParkZ,
@@ -5795,6 +5799,7 @@ function runCncValidation(input) {
     hasGeneratedToolpaths,
     hasSimulated
   } = input;
+  const isBottomZ = (controller === "syntec-atc" || controller === "artcam-atc") && materialZZero !== "top";
   const activeParts = parts2.filter((p) => !p.reference && (selectedPartKeys.size === 0 || selectedPartKeys.has(partCanonicalKey(p))));
   if (!activeParts.length) {
     issues.push({
@@ -5865,13 +5870,22 @@ function runCncValidation(input) {
         });
       }
       const stockThk = activeSheet?.thickness ?? activeParts[0]?.thickness ?? 18;
-      if (!Number.isFinite(parkZ) || parkZ <= stockThk) {
+      if (isBottomZ && (!Number.isFinite(parkZ) || parkZ <= stockThk)) {
         issues.push({
           id: "syntec-park-z-low",
           code: "SYNTEC_PARK_Z_LOW",
           severity: "error",
           title: "Park Z does not clear stock",
           message: `Bottom-referenced Syntec Park Z (${parkZ}mm) must be higher than material thickness (${stockThk}mm).`,
+          stepTarget: 2
+        });
+      } else if (!isBottomZ && (!Number.isFinite(parkZ) || parkZ <= 0)) {
+        issues.push({
+          id: "syntec-park-z-low",
+          code: "SYNTEC_PARK_Z_LOW",
+          severity: "error",
+          title: "Park Z does not clear material top",
+          message: `Top-referenced Syntec Park Z (${parkZ}mm) must be positive above material top (Z=0).`,
           stepTarget: 2
         });
       }
@@ -5887,13 +5901,22 @@ function runCncValidation(input) {
           stepTarget: 2
         });
       }
-      if (safeZ <= activeSheet.thickness && (controller === "syntec-atc" || controller === "artcam-atc")) {
+      if (isBottomZ && safeZ <= activeSheet.thickness) {
         issues.push({
           id: "safe-z-too-low-sheet",
           code: "SAFE_Z_COLLISION",
           severity: "error",
           title: "Safe Z clearance is below top of stock",
           message: `Bottom-referenced controller (${controller}) requires Safe Z (${safeZ}mm) > sheet thickness (${activeSheet.thickness}mm).`,
+          stepTarget: 3
+        });
+      } else if (!isBottomZ && safeZ <= 0) {
+        issues.push({
+          id: "safe-z-too-low-sheet",
+          code: "SAFE_Z_COLLISION",
+          severity: "error",
+          title: "Safe Z must be above material top",
+          message: `Top-referenced Material Z Zero requires Safe Z (${safeZ}mm) > 0mm.`,
           stepTarget: 3
         });
       }
@@ -5950,6 +5973,29 @@ function runCncValidation(input) {
         });
       }
       if (mode === "point-to-point") {
+        if (isBottomZ && safeZ <= part.thickness) {
+          issues.push({
+            id: `safe-z-too-low-ptp-${pKey}`,
+            code: "SAFE_Z_COLLISION",
+            severity: "error",
+            title: "Safe Z clearance is below top of part",
+            message: `Bottom-referenced controller (${controller}) requires Safe Z (${safeZ}mm) > part thickness (${part.thickness}mm).`,
+            affectedPartKey: pKey,
+            affectedPartName: part.name,
+            stepTarget: 3
+          });
+        } else if (!isBottomZ && safeZ <= 0) {
+          issues.push({
+            id: `safe-z-too-low-ptp-${pKey}`,
+            code: "SAFE_Z_COLLISION",
+            severity: "error",
+            title: "Safe Z must be above material top",
+            message: `Top-referenced Material Z Zero requires Safe Z (${safeZ}mm) > 0mm.`,
+            affectedPartKey: pKey,
+            affectedPartName: part.name,
+            stepTarget: 3
+          });
+        }
         if (safeZ > workZ) {
           issues.push({
             id: `safe-z-ptp-${pKey}`,
@@ -6465,12 +6511,15 @@ function offsetEntities(fragment, dx, dy) {
 
 // src/lib/gcode.ts
 var CNC_CLAMP_HOLE_EDGE_CLEARANCE = 10;
-function validateSyntecMachineCoordinates(options, stockThickness) {
+function validateSyntecMachineCoordinates(options, stockThickness, bottomReferenced) {
   if (options.machineHomeX != null && !Number.isFinite(options.machineHomeX) || options.machineHomeY != null && !Number.isFinite(options.machineHomeY)) {
     return ["Syntec home X and Y coordinates must be finite values."];
   }
   const parkZ = options.machineParkZ ?? 100;
-  return !Number.isFinite(parkZ) || parkZ <= stockThickness ? [`Syntec park Z must be a finite value above the stock thickness (${number(stockThickness)}mm).`] : [];
+  if (bottomReferenced) {
+    return !Number.isFinite(parkZ) || parkZ <= stockThickness ? [`Syntec park Z must be a finite value above the stock thickness (${number(stockThickness)}mm).`] : [];
+  }
+  return !Number.isFinite(parkZ) || parkZ <= 0 ? ["Syntec park Z must be a finite positive value above top of material (Z=0)."] : [];
 }
 function controllerName(controller) {
   if (controller === "grbl") return "GRBL";
@@ -6752,18 +6801,19 @@ function generateCncSheetProgram(sheet, profile, setup, options, unplacedCount =
     issues.push("Choose a supported CNC post-processor in Settings \u2192 Workshop.");
   }
   if (!sheet.placed.length) return { program: "", issues: [...new Set(issues)], moves: [] };
+  const isBottomRef = options.materialZZero !== "top";
   if (profile.controller === "artcam-atc") {
     if (!Number.isInteger(options.toolNumber)) issues.push("Select one tool for the ArtCAM-reference single-tool file.");
     else if (!profile.tools.some((tool) => tool.toolNumber === options.toolNumber && tool.enabled)) {
       issues.push(`T${options.toolNumber} must be an enabled tool in the active machine profile.`);
     }
-    if (setup.safeZ <= sheet.thickness) issues.push("ArtCAM-reference safe Z must be above the sheet top surface (stock thickness).");
+    if (isBottomRef && setup.safeZ <= sheet.thickness) issues.push("ArtCAM-reference safe Z must be above the sheet top surface (stock thickness).");
   }
-  if (profile.controller === "syntec-atc" && setup.safeZ <= sheet.thickness) {
+  if (profile.controller === "syntec-atc" && isBottomRef && setup.safeZ <= sheet.thickness) {
     issues.push("Syntec safe Z must be above the sheet top surface (stock thickness) because this post uses bottom-referenced Z.");
   }
   if (profile.controller === "syntec-atc") {
-    issues.push(...validateSyntecMachineCoordinates(options, sheet.thickness));
+    issues.push(...validateSyntecMachineCoordinates(options, sheet.thickness, isBottomRef));
   }
   if (issues.length) return { program: "", issues: [...new Set(issues)], moves: [] };
   const paths = generateCncSheetToolpaths(
@@ -7014,7 +7064,7 @@ function renderProgram(part, profile, setup, options, paths, stockLeft, stockBot
   }
   const isArtcamReference = profile.controller === "artcam-atc";
   const isSyntec = profile.controller === "syntec-atc";
-  const isBottomReferenced = isArtcamReference || isSyntec;
+  const isBottomReferenced = (isArtcamReference || isSyntec) && options.materialZZero !== "top";
   const workOffset = options.workOffset ?? "G54";
   const parkMode = options.parkMode ?? "safe-z";
   const vacuumControl = options.vacuumControl === true && !isSyntec;
@@ -7175,11 +7225,11 @@ function renderProgram(part, profile, setup, options, paths, stockLeft, stockBot
       emitLine("G4 P2");
       if (vacuumControl) emitLine("M8");
     }
-    const format = isBottomReferenced ? artcamNumber : number;
+    const format = isSyntec || isArtcamReference || isBottomReferenced ? artcamNumber : number;
     const clearanceZ = format(setup.safeZ);
     const plungeFeedStr = isSyntec ? String(Math.round(tool.plungeRate)) : format(tool.plungeRate);
     const cutFeedStr = isSyntec ? String(Math.round(tool.feedRate)) : format(tool.feedRate);
-    const zCoord = (topRelDepth) => isBottomReferenced ? artcamNumber(setup.stockThickness + topRelDepth) : number(topRelDepth);
+    const zCoord = (topRelDepth) => isBottomReferenced ? artcamNumber(setup.stockThickness + topRelDepth) : isSyntec || isArtcamReference ? artcamNumber(topRelDepth) : number(topRelDepth);
     for (const path of toolPaths) {
       const depth = pathDepth(part, path, options);
       const stepDown = tool.maxStepDown;
@@ -7202,7 +7252,7 @@ function renderProgram(part, profile, setup, options, paths, stockLeft, stockBot
         const sheetPt = rawSheetPts[0];
         const mPt = xyAtOrigin(sheetPt, setup, stockLeft, stockBottom);
         const rTopRel = Math.min(clearanceTopRel, 2);
-        const rZ = isBottomReferenced ? artcamNumber(setup.stockThickness + rTopRel) : number(rTopRel);
+        const rZ = zCoord(rTopRel);
         const targetZ = zCoord(-depth);
         const lClear = emitLine(`G0 Z${clearanceZ}`);
         recordMove(lClear, {
@@ -7304,7 +7354,7 @@ function renderProgram(part, profile, setup, options, paths, stockLeft, stockBot
           to: [sheetPassPts[0][0], sheetPassPts[0][1], clearanceTopRel],
           feedRate: rapidRate
         });
-        const cutZ = isBottomReferenced ? artcamNumber(setup.stockThickness - passDepth) : `-${number(passDepth)}`;
+        const cutZ = zCoord(-passDepth);
         const useArc = useArcForAllPosts && path.center && path.radius != null && path.radius > 0 && !useTabs;
         if (isDirectDrill) {
           const lPlunge2 = emitLine(`G1 Z${cutZ} F${plungeFeedStr}`);
@@ -7550,8 +7600,8 @@ function renderProgram(part, profile, setup, options, paths, stockLeft, stockBot
               const point = xy[index];
               const sPt = sheetPassPts[index];
               const z = -passDepth;
-              if (isBottomReferenced) {
-                const move = `X${artcamNumber(point[0])} Y${artcamNumber(point[1])} Z${artcamNumber(setup.stockThickness + z)}`;
+              if (isSyntec || isArtcamReference || isBottomReferenced) {
+                const move = `X${artcamNumber(point[0])} Y${artcamNumber(point[1])} Z${zCoord(z)}`;
                 const lc = emitLine(isSyntec && index > 1 ? move : `G1 ${move} F${cutFeedStr}`);
                 recordMove(lc, {
                   kind: "cut",
@@ -7607,8 +7657,8 @@ function renderProgram(part, profile, setup, options, paths, stockLeft, stockBot
               const midpoint = (prevDist + (distances[index] ?? 0)) / 2;
               const inTab = useTabs && tabCenters.some((center) => Math.abs(midpoint - center) <= options.tabWidth / 2 + 1e-8);
               const z = inTab ? -Math.max(0, passDepth - options.tabThickness) : -passDepth;
-              if (isBottomReferenced) {
-                const move = `X${artcamNumber(point[0])} Y${artcamNumber(point[1])} Z${artcamNumber(setup.stockThickness + z)}`;
+              if (isSyntec || isArtcamReference || isBottomReferenced) {
+                const move = `X${artcamNumber(point[0])} Y${artcamNumber(point[1])} Z${zCoord(z)}`;
                 const lc = emitLine(isSyntec && index > rampEndIndex + 1 ? move : `G1 ${move} F${cutFeedStr}`);
                 recordMove(lc, {
                   kind: "cut",
@@ -7676,8 +7726,8 @@ function renderProgram(part, profile, setup, options, paths, stockLeft, stockBot
           const midpoint = ((distances[index - 1] ?? 0) + (distances[index] ?? 0)) / 2;
           const inTab = useTabs && tabCenters.some((center) => Math.abs(midpoint - center) <= options.tabWidth / 2 + 1e-8);
           const z = inTab ? -Math.max(0, passDepth - options.tabThickness) : -passDepth;
-          if (isBottomReferenced) {
-            const move = `X${artcamNumber(point[0])} Y${artcamNumber(point[1])} Z${artcamNumber(setup.stockThickness + z)}`;
+          if (isSyntec || isArtcamReference || isBottomReferenced) {
+            const move = `X${artcamNumber(point[0])} Y${artcamNumber(point[1])} Z${zCoord(z)}`;
             const lc = emitLine(isSyntec && index > 1 ? move : `G1 ${move} F${cutFeedStr}`);
             recordMove(lc, {
               kind: "cut",

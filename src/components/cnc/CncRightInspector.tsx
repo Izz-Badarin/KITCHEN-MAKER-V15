@@ -19,6 +19,7 @@ import type {
   CncCutDirection,
   CncEntryStrategy,
   CncHoldDownMode,
+  CncMaterialZZero,
   CncOperationSpec,
   CncOperationType,
   CncPanelFace,
@@ -105,6 +106,8 @@ export function CncRightInspector({
   onChangeOrigin,
   workOffset,
   onChangeWorkOffset,
+  materialZZero,
+  onChangeMaterialZZero,
   parkMode,
   onChangeParkMode,
   machineHomeX,
@@ -208,6 +211,8 @@ export function CncRightInspector({
   onChangeOrigin: (o: WorkOrigin) => void;
   workOffset: CncWorkOffset;
   onChangeWorkOffset: (w: CncWorkOffset) => void;
+  materialZZero: CncMaterialZZero;
+  onChangeMaterialZZero: (z: CncMaterialZZero) => void;
   parkMode: CncParkMode;
   onChangeParkMode: (p: CncParkMode) => void;
   machineHomeX: number;
@@ -260,7 +265,9 @@ export function CncRightInspector({
 
   const isOutdatedPart = partOps.some((o) => o.outdated);
   const drillUnit = profile?.extensionDrillUnit;
-  const isSyntecBottomRef = postController === "syntec-atc" || postController === "artcam-atc";
+  const isSyntecPost = postController === "syntec-atc" || postController === "artcam-atc";
+  const isSyntecBottomRef = isSyntecPost && materialZZero === "bottom";
+  const activeStockThk = mode === "point-to-point" ? (activePart?.thickness ?? settings.bodyThk) : (placedSheet?.thickness ?? settings.bodyThk);
 
   return (
     <aside className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-slate-50/80 dark:bg-[#09101a]" aria-label="CNC Context Inspector">
@@ -637,7 +644,12 @@ export function CncRightInspector({
 
             {/* Quick Safety Summary */}
             <div className="rounded-[5px] border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0d1626] p-2.5 space-y-2">
-              <div className="text-[10.5px] font-semibold text-ink-200">Spindle &amp; Clearance Sign-off</div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10.5px] font-semibold text-ink-200">Spindle &amp; Clearance Sign-off</span>
+                <span className="font-mono text-[9px] text-sky-700 dark:text-sky-300">
+                  Z0: {materialZZero === "top" ? "Top of Material" : "Bottom (Table)"}
+                </span>
+              </div>
               <div className="grid grid-cols-2 gap-2">
                 <label className="text-[9.5px] text-ink-400">Spindle RPM
                   <input type="number" min="1" step="500" className="inp mt-0.5 !py-1 font-mono text-[10.5px]" value={spindleRpm}
@@ -712,6 +724,99 @@ export function CncRightInspector({
               </div>
             )}
 
+            {/* ArtCAM-Style Material Setup Card */}
+            <div className="rounded-[5px] border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0d1626] p-2.5 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold text-ink-100">Material Setup</span>
+                <span className="font-mono text-[9.5px] text-sky-700 dark:text-sky-300">
+                  {activeStockThk.toFixed(1)} mm · {materialZZero === "top" ? "Top Z0" : "Bottom Z0"}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5 text-[9.5px]">
+                <div className="rounded-[4px] border border-slate-200 dark:border-white/[0.07] bg-slate-50 dark:bg-black/20 px-2 py-1">
+                  <span className="block text-ink-400">Model Thickness</span>
+                  <strong className="font-mono text-ink-100">0.000 mm</strong>
+                </div>
+                <div className="rounded-[4px] border border-slate-200 dark:border-white/[0.07] bg-slate-50 dark:bg-black/20 px-2 py-1">
+                  <span className="block text-ink-400">Material Thickness</span>
+                  <strong className="font-mono text-ink-100">{activeStockThk.toFixed(1)} mm</strong>
+                </div>
+              </div>
+              <div className="flex items-center gap-2.5 rounded-[4px] border border-slate-200 dark:border-white/[0.07] bg-slate-50/70 dark:bg-black/20 p-2">
+                <svg viewBox="0 0 76 74" className="h-[62px] w-[64px] shrink-0" aria-hidden="true">
+                  {/* Top & Bottom guide lines */}
+                  <line x1="18" y1="12" x2="36" y2="12" stroke="currentColor" strokeOpacity="0.35" strokeWidth="1.2" />
+                  <line x1="18" y1="62" x2="36" y2="62" stroke="currentColor" strokeOpacity="0.35" strokeWidth="1.2" />
+                  <line x1="10" y1="20" x2="10" y2="54" stroke="currentColor" strokeOpacity="0.35" strokeWidth="1.2" />
+                  {/* Top Radio Indicator */}
+                  <circle
+                    cx="10"
+                    cy="12"
+                    r="6"
+                    fill={materialZZero === "top" ? "#0284c7" : "none"}
+                    stroke={materialZZero === "top" ? "#0284c7" : "currentColor"}
+                    strokeOpacity={materialZZero === "top" ? 1 : 0.45}
+                    strokeWidth="1.8"
+                  />
+                  {materialZZero === "top" && <circle cx="10" cy="12" r="2.2" fill="#ffffff" />}
+                  {/* Bottom Radio Indicator */}
+                  <circle
+                    cx="10"
+                    cy="62"
+                    r="6"
+                    fill={materialZZero === "bottom" ? "#0284c7" : "none"}
+                    stroke={materialZZero === "bottom" ? "#0284c7" : "currentColor"}
+                    strokeOpacity={materialZZero === "bottom" ? 1 : 0.45}
+                    strokeWidth="1.8"
+                  />
+                  {materialZZero === "bottom" && <circle cx="10" cy="62" r="2.2" fill="#ffffff" />}
+                  {/* 3D Material Block */}
+                  <polygon points="36,16 62,16 70,10 44,10" fill="#cbd5e1" stroke="#475569" strokeWidth="1.2" />
+                  <polygon points="36,16 62,16 62,64 36,64" fill="#94a3b8" stroke="#475569" strokeWidth="1.2" />
+                  <polygon points="62,16 70,10 70,58 62,64" fill="#64748b" stroke="#475569" strokeWidth="1.2" />
+                  {/* Z Datum Arrow */}
+                  {materialZZero === "top" ? (
+                    <g>
+                      <circle cx="53" cy="13" r="2.2" fill="#dc2626" />
+                      <line x1="53" y1="13" x2="53" y2="3" stroke="#dc2626" strokeWidth="1.8" />
+                      <polygon points="53,1 50,6 56,6" fill="#dc2626" />
+                    </g>
+                  ) : (
+                    <g>
+                      <circle cx="53" cy="64" r="2.2" fill="#dc2626" />
+                      <line x1="53" y1="64" x2="53" y2="53" stroke="#dc2626" strokeWidth="1.8" />
+                      <polygon points="53,51 50,56 56,56" fill="#dc2626" />
+                    </g>
+                  )}
+                </svg>
+                <div className="flex-1 min-w-0 space-y-1">
+                  <div className="text-[9.5px] font-semibold text-ink-200">Material Z Zero</div>
+                  <label className="flex items-center gap-1.5 text-[10px] text-ink-100 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="cnc-material-z-zero"
+                      checked={materialZZero === "top"}
+                      onChange={() => onChangeMaterialZZero("top")}
+                    />
+                    <span>Top of Material (Z− cuts)</span>
+                  </label>
+                  <label className="flex items-center gap-1.5 text-[10px] text-ink-300 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="cnc-material-z-zero"
+                      checked={materialZZero === "bottom"}
+                      onChange={() => onChangeMaterialZZero("bottom")}
+                    />
+                    <span>Bottom of Material (Table)</span>
+                  </label>
+                  <div className="flex items-center justify-between pt-0.5 font-mono text-[9px] text-ink-400">
+                    <span>Top Off: {activeStockThk.toFixed(1)}</span>
+                    <span>Bottom Off: 0.0</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
             {/* Milling & Post Settings */}
             <div className="rounded-[5px] border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0d1626] p-2.5 space-y-2">
               <div className="flex items-center justify-between">
@@ -776,7 +881,7 @@ export function CncRightInspector({
                       <input type="number" min="2" max="80" step="2" disabled={!rampEnabled} className="inp mt-0.5 !py-1 font-mono text-[10px]" value={rampLengthMm}
                         onChange={(e) => onChangeRampLengthMm(Number(e.target.value) || 20)} />
                     </label>
-                    {isSyntecBottomRef && (
+                    {(isSyntecBottomRef || isSyntecPost) && (
                       <>
                         <label className="text-[9.5px] text-ink-400">Home X (mm)
                           <input type="number" className="inp mt-0.5 !py-1 font-mono text-[10px]" value={machineHomeX} onChange={(e) => onChangeMachineHomeX(Number(e.target.value) || 0)} />

@@ -1,5 +1,6 @@
 import type {
   CncController,
+  CncMaterialZZero,
   CncOperationSpec,
   CncWorkflowMode,
   MachineToolProfile,
@@ -41,6 +42,7 @@ export interface CncValidationInput {
   activeSheet: Sheet | null;
   unplacedCount: number;
   safeZ: number;
+  materialZZero?: CncMaterialZZero;
   machineHomeX?: number;
   machineHomeY?: number;
   machineParkZ?: number;
@@ -62,6 +64,7 @@ export function runCncValidation(input: CncValidationInput): CncValidationReport
     activeSheet,
     unplacedCount,
     safeZ,
+    materialZZero,
     machineHomeX,
     machineHomeY,
     machineParkZ,
@@ -70,6 +73,8 @@ export function runCncValidation(input: CncValidationInput): CncValidationReport
     hasGeneratedToolpaths,
     hasSimulated,
   } = input;
+
+  const isBottomZ = (controller === "syntec-atc" || controller === "artcam-atc") && materialZZero !== "top";
 
   const activeParts = parts.filter((p) => !p.reference && (selectedPartKeys.size === 0 || selectedPartKeys.has(partCanonicalKey(p))));
 
@@ -148,13 +153,22 @@ export function runCncValidation(input: CncValidationInput): CncValidationReport
         });
       }
       const stockThk = activeSheet?.thickness ?? activeParts[0]?.thickness ?? 18;
-      if (!Number.isFinite(parkZ) || parkZ <= stockThk) {
+      if (isBottomZ && (!Number.isFinite(parkZ) || parkZ <= stockThk)) {
         issues.push({
           id: "syntec-park-z-low",
           code: "SYNTEC_PARK_Z_LOW",
           severity: "error",
           title: "Park Z does not clear stock",
           message: `Bottom-referenced Syntec Park Z (${parkZ}mm) must be higher than material thickness (${stockThk}mm).`,
+          stepTarget: 2,
+        });
+      } else if (!isBottomZ && (!Number.isFinite(parkZ) || parkZ <= 0)) {
+        issues.push({
+          id: "syntec-park-z-low",
+          code: "SYNTEC_PARK_Z_LOW",
+          severity: "error",
+          title: "Park Z does not clear material top",
+          message: `Top-referenced Syntec Park Z (${parkZ}mm) must be positive above material top (Z=0).`,
           stepTarget: 2,
         });
       }
@@ -171,13 +185,22 @@ export function runCncValidation(input: CncValidationInput): CncValidationReport
           stepTarget: 2,
         });
       }
-      if (safeZ <= activeSheet.thickness && (controller === "syntec-atc" || controller === "artcam-atc")) {
+      if (isBottomZ && safeZ <= activeSheet.thickness) {
         issues.push({
           id: "safe-z-too-low-sheet",
           code: "SAFE_Z_COLLISION",
           severity: "error",
           title: "Safe Z clearance is below top of stock",
           message: `Bottom-referenced controller (${controller}) requires Safe Z (${safeZ}mm) > sheet thickness (${activeSheet.thickness}mm).`,
+          stepTarget: 3,
+        });
+      } else if (!isBottomZ && safeZ <= 0) {
+        issues.push({
+          id: "safe-z-too-low-sheet",
+          code: "SAFE_Z_COLLISION",
+          severity: "error",
+          title: "Safe Z must be above material top",
+          message: `Top-referenced Material Z Zero requires Safe Z (${safeZ}mm) > 0mm.`,
           stepTarget: 3,
         });
       }
@@ -241,6 +264,29 @@ export function runCncValidation(input: CncValidationInput): CncValidationReport
       }
 
       if (mode === "point-to-point") {
+        if (isBottomZ && safeZ <= part.thickness) {
+          issues.push({
+            id: `safe-z-too-low-ptp-${pKey}`,
+            code: "SAFE_Z_COLLISION",
+            severity: "error",
+            title: "Safe Z clearance is below top of part",
+            message: `Bottom-referenced controller (${controller}) requires Safe Z (${safeZ}mm) > part thickness (${part.thickness}mm).`,
+            affectedPartKey: pKey,
+            affectedPartName: part.name,
+            stepTarget: 3,
+          });
+        } else if (!isBottomZ && safeZ <= 0) {
+          issues.push({
+            id: `safe-z-too-low-ptp-${pKey}`,
+            code: "SAFE_Z_COLLISION",
+            severity: "error",
+            title: "Safe Z must be above material top",
+            message: `Top-referenced Material Z Zero requires Safe Z (${safeZ}mm) > 0mm.`,
+            affectedPartKey: pKey,
+            affectedPartName: part.name,
+            stepTarget: 3,
+          });
+        }
         if (safeZ > workZ) {
           issues.push({
             id: `safe-z-ptp-${pKey}`,
