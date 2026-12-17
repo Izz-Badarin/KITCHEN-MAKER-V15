@@ -11,6 +11,25 @@ import { conventionalCutPoints } from "../../lib/gcode";
 import { toolpathGeometrySignature } from "../../lib/toolpath";
 
 export type CncStepId = 1 | 2 | 3 | 4 | 5 | 6;
+export type CncPrimaryStepId = "setup" | "simulate" | "export";
+
+export const CNC_PRIMARY_STEPS: ReadonlyArray<{
+  id: CncPrimaryStepId;
+  num: 1 | 2 | 3;
+  shortLabel: string;
+  label: string;
+  description: string;
+}> = [
+  { id: "setup", num: 1, shortLabel: "1. Setup", label: "Setup", description: "Machine, ATC tooling, Z0 & hold-down" },
+  { id: "simulate", num: 2, shortLabel: "2. Sequence & Simulate", label: "Sequence & Simulate", description: "1:1 bed inspection, cut order & depth passes" },
+  { id: "export", num: 3, shortLabel: "3. Export", label: "Export", description: "Preflight sign-off & Syntec .TXT export" },
+];
+
+export function mapValidationStepToPrimary(stepTarget: CncStepId): CncPrimaryStepId {
+  if (stepTarget <= 3) return "setup";
+  if (stepTarget <= 5) return "simulate";
+  return "export";
+}
 
 export const CNC_WORKFLOW_STEPS: ReadonlyArray<{
   id: CncStepId;
@@ -340,3 +359,99 @@ export function buildGeometryPreviewMoves(
 export function formatWorkflowModeLabel(mode: CncWorkflowMode): string {
   return mode === "nesting" ? "Nesting CNC" : "Point-to-Point CNC";
 }
+
+export type CncBedOrientation = "horizontal" | "vertical";
+
+export interface MachineBedLayout {
+  bedShort: number;
+  bedLong: number;
+  totalLong: number;
+  totalShort: number;
+  sheetW: number;
+  sheetH: number;
+  sheetSpanLong: number;
+  sheetSpanShort: number;
+  sheetMappedAlongLong: boolean;
+  originBed: [number, number];
+  parkBed: [number, number];
+  sheetToBed: (sx: number, sy: number) => [number, number];
+  simPointToBed: (
+    pt: [number, number],
+    isMachineHomeCoord: boolean,
+  ) => [number, number];
+}
+
+export function resolveMachineBedLayout(params: {
+  sheetW: number;
+  sheetH: number;
+  workAreaX?: number;
+  workAreaY?: number;
+  homeX?: number;
+  homeY?: number;
+  origin?: WorkOrigin;
+}): MachineBedLayout {
+  const workAreaX = params.workAreaX && params.workAreaX > 0 ? params.workAreaX : 1220;
+  const workAreaY = params.workAreaY && params.workAreaY > 0 ? params.workAreaY : 3050;
+  const bedShort = Math.min(workAreaX, workAreaY);
+  const bedLong = Math.max(workAreaX, workAreaY);
+  const sheetW = Math.max(10, params.sheetW || 2440);
+  const sheetH = Math.max(10, params.sheetH || 1220);
+
+  const sheetMappedAlongLong =
+    sheetW > bedShort + 0.5 && sheetH <= bedShort + 0.5
+      ? true
+      : sheetW <= bedShort + 0.5 && sheetH > bedShort + 0.5
+        ? false
+        : sheetW >= sheetH;
+
+  const sheetSpanLong = sheetMappedAlongLong ? sheetW : sheetH;
+  const sheetSpanShort = sheetMappedAlongLong ? sheetH : sheetW;
+  const totalLong = Math.max(bedLong, sheetSpanLong);
+  const totalShort = Math.max(bedShort, sheetSpanShort);
+
+  const sheetToBed = (sx: number, sy: number): [number, number] =>
+    sheetMappedAlongLong ? [sx, sy] : [sy, sx];
+
+  const origin = params.origin ?? "bottom-left";
+  const oxSheet = origin.includes("right") ? sheetW : 0;
+  const oySheet = origin.includes("top") ? sheetH : 0;
+  const originBed = sheetToBed(oxSheet, oySheet);
+
+  const homeX = params.homeX ?? 0;
+  const homeY = params.homeY ?? 3050;
+  const rawParkU = workAreaY >= workAreaX ? homeY : homeX;
+  const rawParkV = workAreaY >= workAreaX ? homeX : homeY;
+  const parkBed: [number, number] = [
+    Math.max(0, Math.min(totalLong, rawParkU)),
+    Math.max(0, Math.min(totalShort, rawParkV)),
+  ];
+
+  const simPointToBed = (
+    pt: [number, number],
+    isMachineHomeCoord: boolean,
+  ): [number, number] => {
+    if (isMachineHomeCoord) {
+      const u = workAreaY >= workAreaX ? pt[1] : pt[0];
+      const v = workAreaY >= workAreaX ? pt[0] : pt[1];
+      return [u, v];
+    }
+    return sheetToBed(pt[0], pt[1]);
+  };
+
+  return {
+    bedShort,
+    bedLong,
+    totalLong,
+    totalShort,
+    sheetW,
+    sheetH,
+    sheetSpanLong,
+    sheetSpanShort,
+    sheetMappedAlongLong,
+    originBed,
+    parkBed,
+    sheetToBed,
+    simPointToBed,
+  };
+}
+

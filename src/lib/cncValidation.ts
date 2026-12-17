@@ -175,13 +175,15 @@ export function runCncValidation(input: CncValidationInput): CncValidationReport
     }
 
     if (mode === "nesting" && activeSheet) {
-      if (activeSheet.sheetW > workX + 0.5 || activeSheet.sheetH > workY + 0.5) {
+      const fitsDirect = activeSheet.sheetW <= workX + 0.5 && activeSheet.sheetH <= workY + 0.5;
+      const fitsRotated = activeSheet.sheetH <= workX + 0.5 && activeSheet.sheetW <= workY + 0.5;
+      if (!fitsDirect && !fitsRotated) {
         issues.push({
           id: "sheet-exceeds-bed",
           code: "WORK_AREA_EXCEEDED",
           severity: "error",
           title: "Sheet exceeds machine working envelope",
-          message: `Sheet ${activeSheet.sheetW}×${activeSheet.sheetH}mm exceeds ${profile.name} working area (${workX}×${workY}mm).`,
+          message: `Sheet ${activeSheet.sheetW}×${activeSheet.sheetH}mm exceeds ${profile.name} working bed (${workX}×${workY}mm).`,
           stepTarget: 2,
         });
       }
@@ -234,20 +236,19 @@ export function runCncValidation(input: CncValidationInput): CncValidationReport
       const pKey = partCanonicalKey(part);
       const ops = operationsByPart.get(pKey) ?? [];
 
-      if (part.w > workX + 0.5 || part.h > workY + 0.5) {
-        const fitsRotated = !part.grain && part.h <= workX + 0.5 && part.w <= workY + 0.5;
-        if (!fitsRotated) {
-          issues.push({
-            id: `part-oversize-${pKey}`,
-            code: "PART_EXCEEDS_BED",
-            severity: "error",
-            title: `${part.name} exceeds machine bed`,
-            message: `${part.name} (${part.w}×${part.h}mm) does not fit inside ${workX}×${workY}mm working area.`,
-            affectedPartKey: pKey,
-            affectedPartName: part.name,
-            stepTarget: 2,
-          });
-        }
+      const partFitsDirect = part.w <= workX + 0.5 && part.h <= workY + 0.5;
+      const partFitsAlongBed = part.h <= workX + 0.5 && part.w <= workY + 0.5;
+      if (!partFitsDirect && !partFitsAlongBed) {
+        issues.push({
+          id: `part-oversize-${pKey}`,
+          code: "PART_EXCEEDS_BED",
+          severity: "error",
+          title: `${part.name} exceeds machine bed`,
+          message: `${part.name} (${part.w}×${part.h}mm) does not fit inside ${workX}×${workY}mm working bed.`,
+          affectedPartKey: pKey,
+          affectedPartName: part.name,
+          stepTarget: 2,
+        });
       }
 
       if (ops.some((o) => o.outdated)) {

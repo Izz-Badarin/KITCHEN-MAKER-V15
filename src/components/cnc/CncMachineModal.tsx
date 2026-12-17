@@ -234,7 +234,7 @@ export function CncMachineModal({
                     {isAct && <span className="shrink-0 rounded-[3px] bg-teal-600 dark:bg-teal-400 px-1 py-0.5 font-mono text-[8.5px] font-bold text-white dark:text-slate-950">ACTIVE</span>}
                   </div>
                   <div className="mt-0.5 truncate font-mono text-[9.5px] text-ink-400">
-                    {p.controllerModel ?? p.controller} · {p.workAreaX ?? 2440}×{p.workAreaY ?? 1220}mm
+                    {p.controllerModel ?? p.controller} · {p.workAreaX ?? 1220}×{p.workAreaY ?? 3050}mm
                   </div>
                   <div className="mt-1.5 flex items-center justify-between gap-1">
                     {!isAct && (
@@ -283,10 +283,10 @@ export function CncMachineModal({
                   {wizardStep === 1 && (
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                       <label className="text-[10.5px] text-ink-300">Physical X Travel (mm)
-                        <input type="number" className="inp mt-1 font-mono" value={selected.workAreaX ?? 2440} onChange={(e) => updateProfile({ workAreaX: Number(e.target.value) || 2440 })} />
+                        <input type="number" className="inp mt-1 font-mono" value={selected.workAreaX ?? 1220} onChange={(e) => updateProfile({ workAreaX: Number(e.target.value) || 1220 })} />
                       </label>
                       <label className="text-[10.5px] text-ink-300">Physical Y Travel (mm)
-                        <input type="number" className="inp mt-1 font-mono" value={selected.workAreaY ?? 1220} onChange={(e) => updateProfile({ workAreaY: Number(e.target.value) || 1220 })} />
+                        <input type="number" className="inp mt-1 font-mono" value={selected.workAreaY ?? 3050} onChange={(e) => updateProfile({ workAreaY: Number(e.target.value) || 3050 })} />
                       </label>
                       <label className="text-[10.5px] text-ink-300">Physical Z Stroke (mm)
                         <input type="number" className="inp mt-1 font-mono" value={selected.workAreaZ ?? 160} onChange={(e) => updateProfile({ workAreaZ: Number(e.target.value) || 160 })} />
@@ -403,10 +403,10 @@ export function CncMachineModal({
                 </label>
 
                 <label className="text-[10.5px] text-ink-400">Work Area X (mm)
-                  <input type="number" className="inp mt-1 font-mono" min={300} step={10} value={selected.workAreaX ?? 2440} onChange={(e) => updateProfile({ workAreaX: Number(e.target.value) || 2440 })} />
+                  <input type="number" className="inp mt-1 font-mono" min={300} step={10} value={selected.workAreaX ?? 1220} onChange={(e) => updateProfile({ workAreaX: Number(e.target.value) || 1220 })} />
                 </label>
                 <label className="text-[10.5px] text-ink-400">Work Area Y (mm)
-                  <input type="number" className="inp mt-1 font-mono" min={300} step={10} value={selected.workAreaY ?? 1220} onChange={(e) => updateProfile({ workAreaY: Number(e.target.value) || 1220 })} />
+                  <input type="number" className="inp mt-1 font-mono" min={300} step={10} value={selected.workAreaY ?? 3050} onChange={(e) => updateProfile({ workAreaY: Number(e.target.value) || 3050 })} />
                 </label>
                 <label className="text-[10.5px] text-ink-400">Max Z Travel (mm)
                   <input type="number" className="inp mt-1 font-mono" min={40} step={5} value={selected.workAreaZ ?? 160} onChange={(e) => updateProfile({ workAreaZ: Number(e.target.value) || 160 })} />

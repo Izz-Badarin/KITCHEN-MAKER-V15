@@ -7,6 +7,7 @@ import {
   ATC_TDB_TOOL_LIBRARY_ID,
   ATC_TOOL_LIBRARY,
   IZZAT_MACHINE_PROFILE_ID,
+  QARNAWI_MACHINE_PROFILE_ID,
   createAtcWithDrillUnitPreset,
   createIzzat12ToolPreset,
   createQarnawi20ToolPreset,
@@ -187,12 +188,19 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
         const activeCutTool = tools.find((tool) =>
           tool.toolNumber === profile.activeCutToolNumber && tool.enabled && tool.kind === "router",
         ) ?? tools.find((tool) => tool.enabled && tool.kind === "router") ?? tools[0];
+        const normalizedWorkAreaX =
+          (profile.id === IZZAT_MACHINE_PROFILE_ID || profile.id === QARNAWI_MACHINE_PROFILE_ID) &&
+          profile.workAreaX === 3050 &&
+          profile.workAreaY === 3050
+            ? 1220
+            : profile.workAreaX;
         return {
           ...profile,
           id: profile.id || uid(),
           name: typeof profile.name === "string" && profile.name.trim() ? profile.name.trim() : "Custom CNC Machine",
           customConfigured: true,
           controller,
+          workAreaX: normalizedWorkAreaX,
           toolChangerSlots: profile.toolChangerSlots ?? slotCount,
           tools,
           activeCutToolNumber: activeCutTool?.toolNumber ?? 1,

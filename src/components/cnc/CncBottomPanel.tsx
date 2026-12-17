@@ -17,8 +17,14 @@ import {
 import type { CncController, CncWorkflowMode, MachineToolProfile } from "../../types";
 import type { CncValidationIssue, CncValidationReport } from "../../lib/cncValidation";
 import type { AtcOptimizationPlan } from "../../lib/atcTools";
-import type { CncStepId } from "./cncTypes";
+import { mapValidationStepToPrimary, type CncPrimaryStepId } from "./cncTypes";
 import { Btn } from "../ui";
+
+const STEP_SHORT_LABEL: Record<CncPrimaryStepId, string> = {
+  setup: "1. Setup",
+  simulate: "2. Sim",
+  export: "3. Export",
+};
 
 export type CncBottomTab = "issues" | "stats" | "nc" | "export";
 
@@ -57,7 +63,7 @@ export function CncBottomPanel({
   onToggleCollapsed: () => void;
   heightPx: number;
   onChangeHeightPx: (h: number) => void;
-  onJumpToStep: (step: CncStepId) => void;
+  onJumpToStep: (step: CncPrimaryStepId) => void;
   onJumpToIssue: (issue: CncValidationIssue) => void;
   mode: CncWorkflowMode;
   controller: CncController;
@@ -123,7 +129,7 @@ export function CncBottomPanel({
           <button
             type="button"
             onClick={onToggleCollapsed}
-            className="flex items-center gap-1 text-[10.5px] font-semibold uppercase tracking-wider text-ink-200 hover:text-ink-100 mr-1"
+            className="flex items-center gap-1 text-[10.5px] font-semibold uppercase tracking-wider text-ink-200 hover:text-ink-100 mr-1 whitespace-nowrap shrink-0"
             aria-expanded={!collapsed}
           >
             {collapsed ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
@@ -133,7 +139,7 @@ export function CncBottomPanel({
           <button
             type="button"
             onClick={() => { setActiveTab("issues"); if (collapsed) onToggleCollapsed(); }}
-            className={`inline-flex items-center gap-1 rounded-[3px] px-2 py-0.5 text-[10px] font-medium transition-colors ${
+            className={`inline-flex items-center gap-1 rounded-[3px] px-2 py-0.5 text-[10px] font-medium whitespace-nowrap shrink-0 transition-colors ${
               activeTab === "issues" && !collapsed
                 ? "bg-sky-600 text-white"
                 : "text-ink-300 hover:bg-slate-200/70 dark:hover:bg-white/[0.06]"
@@ -148,7 +154,7 @@ export function CncBottomPanel({
           <button
             type="button"
             onClick={() => { setActiveTab("stats"); if (collapsed) onToggleCollapsed(); }}
-            className={`inline-flex items-center gap-1 rounded-[3px] px-2 py-0.5 text-[10px] font-medium transition-colors ${
+            className={`inline-flex items-center gap-1 rounded-[3px] px-2 py-0.5 text-[10px] font-medium whitespace-nowrap shrink-0 transition-colors ${
               activeTab === "stats" && !collapsed
                 ? "bg-sky-600 text-white"
                 : "text-ink-300 hover:bg-slate-200/70 dark:hover:bg-white/[0.06]"
@@ -161,7 +167,7 @@ export function CncBottomPanel({
           <button
             type="button"
             onClick={() => { setActiveTab("nc"); if (collapsed) onToggleCollapsed(); }}
-            className={`inline-flex items-center gap-1 rounded-[3px] px-2 py-0.5 text-[10px] font-medium transition-colors ${
+            className={`inline-flex items-center gap-1 rounded-[3px] px-2 py-0.5 text-[10px] font-medium whitespace-nowrap shrink-0 transition-colors ${
               activeTab === "nc" && !collapsed
                 ? "bg-sky-600 text-white"
                 : "text-ink-300 hover:bg-slate-200/70 dark:hover:bg-white/[0.06]"
@@ -174,7 +180,7 @@ export function CncBottomPanel({
           <button
             type="button"
             onClick={() => { setActiveTab("export"); if (collapsed) onToggleCollapsed(); }}
-            className={`inline-flex items-center gap-1 rounded-[3px] px-2 py-0.5 text-[10px] font-medium transition-colors ${
+            className={`inline-flex items-center gap-1 rounded-[3px] px-2 py-0.5 text-[10px] font-medium whitespace-nowrap shrink-0 transition-colors ${
               activeTab === "export" && !collapsed
                 ? "bg-sky-600 text-white"
                 : "text-ink-300 hover:bg-slate-200/70 dark:hover:bg-white/[0.06]"
@@ -185,21 +191,21 @@ export function CncBottomPanel({
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 font-mono text-[9.5px] tabular-nums">
+        <div className="flex flex-wrap items-center gap-2.5 font-mono text-[10px] tabular-nums whitespace-nowrap shrink-0">
           <span className="hidden md:inline text-ink-400">
-            Cycle: <b className="text-ink-100">{fmtSec(estimatedSeconds)}</b>
+            Cycle <b className="text-ink-100">{fmtSec(estimatedSeconds)}</b>
           </span>
           <span className="hidden lg:inline text-ink-400">
-            Sequence: <b className="text-sky-700 dark:text-sky-300">{atcPlan.steps.map((s) => `T${s.toolNumber}`).join("→") || "—"}</b>
+            · ATC <b className="text-sky-700 dark:text-sky-300">{atcPlan.steps.map((s) => `T${s.toolNumber}`).join("→") || "—"}</b>
           </span>
           <span
-            className={`inline-flex items-center gap-1 rounded-[3px] border px-1.5 py-0.5 text-[9.5px] font-semibold ${
+            className={`inline-flex items-center gap-1 font-semibold ${
               report.errors.length === 0
-                ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-                : "border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300"
+                ? "text-emerald-700 dark:text-emerald-300"
+                : "text-rose-700 dark:text-rose-300"
             }`}
           >
-            {report.errors.length === 0 ? <CheckCircle2 size={10} /> : <AlertCircle size={10} />}
+            {report.errors.length === 0 ? <CheckCircle2 size={11} /> : <AlertCircle size={11} />}
             {report.errors.length === 0 ? `Ready (${programExtension})` : `${report.errors.length} Blocker`}
           </span>
         </div>
@@ -249,8 +255,8 @@ export function CncBottomPanel({
                     <Btn size="sm" variant="default" className="!py-0.5 !px-1.5 text-[9.5px]" onClick={() => onJumpToIssue(issue)}>
                       Fix
                     </Btn>
-                    <Btn size="sm" variant="ghost" className="!py-0.5 !px-1 text-[9.5px]" onClick={() => onJumpToStep(issue.stepTarget)}>
-                      S{issue.stepTarget}
+                    <Btn size="sm" variant="ghost" className="!py-0.5 !px-1.5 text-[9.5px]" onClick={() => onJumpToStep(mapValidationStepToPrimary(issue.stepTarget))}>
+                      {STEP_SHORT_LABEL[mapValidationStepToPrimary(issue.stepTarget)]}
                     </Btn>
                   </div>
                 </div>
@@ -371,12 +377,12 @@ export function CncBottomPanel({
                     ? "All hard blockers clear and operator sign-offs confirmed. Export uses CRLF line endings for Syntec .TXT."
                     : report.errors.length > 0
                       ? `${report.errors.length} validation error(s) must be resolved before exporting.`
-                      : "Complete Spindle RPM and Export Checklist sign-offs in Step 6 to enable program download."}
+                      : "Complete Spindle RPM and Export Checklist sign-offs in 3. Export to enable program download."}
                 </p>
               </div>
               <div className="flex items-center gap-2 shrink-0">
-                <Btn size="sm" variant="default" onClick={() => onJumpToStep(6)}>
-                  Review Step 6 Checklist
+                <Btn size="sm" variant="default" onClick={() => onJumpToStep("export")}>
+                  Review 3. Export
                 </Btn>
                 <Btn size="sm" variant="ok" disabled={!canExport || !program} onClick={onDownloadCurrent}>
                   <Download size={12} /> {exportLabel}

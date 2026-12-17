@@ -1,3 +1,6 @@
 # session/export patch artifacts (kept on disk, never committed)
 /*.patch
 node_modules
+dist
+build
+release

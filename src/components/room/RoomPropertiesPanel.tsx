@@ -92,13 +92,13 @@ export function RoomPropertiesPanel({
 
   if (collapsed) {
     return (
-      <aside className="flex w-full lg:w-10 shrink-0 flex-row lg:flex-col items-center gap-2 border-t lg:border-t-0 lg:border-l border-slate-200 bg-slate-50 px-2 py-1.5 lg:px-0 lg:py-2 dark:border-white/[0.08] dark:bg-[#0b121e]">
+      <aside className="flex w-full lg:w-10 shrink-0 flex-row lg:flex-col items-center gap-2 border-t lg:border-t-0 lg:border-l border-slate-300/70 bg-ink-950/60 px-2 py-1.5 lg:px-0 lg:py-2 dark:border-white/[0.08] dark:bg-[#0b121e]">
         <button
           type="button"
           onClick={onToggleCollapse}
           title="Expand inspector panel"
           aria-label="Expand right inspector panel"
-          className="flex h-7 w-7 items-center justify-center rounded border border-slate-200 bg-white text-ink-300 hover:text-ink-100 dark:border-white/[0.1] dark:bg-white/[0.04]"
+          className="flex h-7 w-7 items-center justify-center rounded border border-slate-300/70 bg-ink-850 text-ink-300 hover:text-ink-100 dark:border-white/[0.1] dark:bg-white/[0.04]"
         >
           <ChevronLeft size={14} />
         </button>
@@ -140,8 +140,8 @@ export function RoomPropertiesPanel({
   const cabIssues = selectedCab ? issues.filter((i) => i.cabinetId === selectedCab.id) : [];
 
   return (
-    <aside className="flex w-full max-h-[340px] lg:max-h-none lg:w-[264px] xl:w-[292px] min-h-0 shrink-0 flex-col border-t lg:border-t-0 lg:border-l border-slate-200 bg-white dark:border-white/[0.08] dark:bg-[#0b121e]">
-      <div className="flex items-center justify-between border-b border-slate-200 px-2.5 py-2 dark:border-white/[0.08]">
+    <aside className="flex w-full max-h-[340px] lg:max-h-none lg:w-[264px] xl:w-[292px] min-h-0 shrink-0 flex-col border-t lg:border-t-0 lg:border-l border-slate-300/70 bg-ink-900 dark:border-white/[0.08] dark:bg-[#0b121e]">
+      <div className="flex items-center justify-between border-b border-slate-300/70 px-2.5 py-2 dark:border-white/[0.08]">
         <span className="truncate text-[11px] font-bold uppercase tracking-wider text-ink-300">
           {selectedCab
             ? "Cabinet Properties"
@@ -156,7 +156,7 @@ export function RoomPropertiesPanel({
           onClick={onToggleCollapse}
           title="Collapse inspector panel"
           aria-label="Collapse right inspector panel"
-          className="flex h-6 w-6 items-center justify-center rounded text-ink-400 hover:bg-slate-100 hover:text-ink-100 dark:hover:bg-white/[0.06]"
+          className="flex h-6 w-6 items-center justify-center rounded text-ink-400 hover:bg-slate-200/70 hover:text-ink-100 dark:hover:bg-white/[0.06]"
         >
           <ChevronRight size={14} />
         </button>
@@ -186,6 +186,32 @@ export function RoomPropertiesPanel({
                 <span className="font-mono text-[11.5px] tabular-nums text-ink-200">
                   {cabinets.length}
                 </span>
+              </PropRow>
+              <PropRow label="Color Mode">
+                <div className="grid grid-cols-2 gap-1 rounded-[4px] border border-slate-300/70 bg-ink-950/60 p-0.5 dark:border-white/[0.1] dark:bg-[#09101a]">
+                  <button
+                    type="button"
+                    onClick={() => onChangeRoom({ ...room, roomColorMode: "category" }, "Color by cabinet type")}
+                    className={`rounded-[3px] px-1.5 py-0.5 text-[10.5px] font-semibold transition-colors ${
+                      (room.roomColorMode ?? "category") === "category"
+                        ? "bg-sky-600 text-white dark:bg-sky-400 dark:text-slate-950"
+                        : "text-ink-400 hover:text-ink-100"
+                    }`}
+                  >
+                    Types
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onChangeRoom({ ...room, roomColorMode: "finish" }, "Color by material finish")}
+                    className={`rounded-[3px] px-1.5 py-0.5 text-[10.5px] font-semibold transition-colors ${
+                      room.roomColorMode === "finish"
+                        ? "bg-sky-600 text-white dark:bg-sky-400 dark:text-slate-950"
+                        : "text-ink-400 hover:text-ink-100"
+                    }`}
+                  >
+                    Finishes
+                  </button>
+                </div>
               </PropRow>
               <div className="p-2.5">
                 <Btn

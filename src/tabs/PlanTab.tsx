@@ -5,6 +5,7 @@ import {
   Box,
   Download,
   Magnet,
+  Palette,
   Plus,
   RotateCcw,
   RotateCw,
@@ -23,6 +24,7 @@ import { isCorner } from "../lib/model";
 import { applyRoomPreset, computeAutoCountertopRuns, migrateRoomConfig } from "../lib/polyboard";
 import { CATALOG_DRAG_MIME, findCatalogPreset, type CatalogDragPayload } from "../lib/catalog";
 import { useUiTheme } from "../lib/theme";
+import { getArchitecturalPalette, getCabinetCategoryColors, ROOM_LEGEND_ITEMS } from "../lib/roomPalette";
 import { Btn, Chip } from "../components/ui";
 import { ThreeCanvas } from "../components/ThreeCanvas";
 
@@ -107,8 +109,10 @@ export function PlanTab({
   const [catalogDragOver, setCatalogDragOver] = useState(false);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const isDark = useUiTheme() === "dark";
+  const arch = useMemo(() => getArchitecturalPalette(isDark), [isDark]);
 
   const room = useMemo(() => migrateRoomConfig(project?.room), [project?.room]);
+  const isCategoryColor = (room.roomColorMode ?? "category") === "category";
 
   const updateRoom = (mutator: (prev: RoomConfig) => RoomConfig) => {
     if (!setProject) return;
@@ -694,6 +698,19 @@ export function PlanTab({
         >
           3D Walls
         </button>
+        <button
+          type="button"
+          onClick={() =>
+            updateRoom((p) => ({
+              ...p,
+              roomColorMode: (p.roomColorMode ?? "category") === "category" ? "finish" : "category",
+            }))
+          }
+          className={`cad-toolbtn ${isCategoryColor ? "active" : ""}`}
+          title="Switch between cabinet-type color coding and material finishes"
+        >
+          <Palette size={11} /> {isCategoryColor ? "Colors: Types" : "Colors: Finish"}
+        </button>
         <div className="flex-1" />
         <Btn size="sm" onClick={addFillerStrip}>
           <Plus size={12} /> Add Filler Strip
@@ -711,8 +728,19 @@ export function PlanTab({
       <div className={`flex-1 min-h-0 grid lg:overflow-hidden ${show3DPreview ? "lg:grid-cols-[minmax(0,1fr)_390px]" : "grid-cols-1"}`}>
         <div
           ref={wrapRef}
-          className="blueprint-grid h-[340px] sm:h-[420px] lg:h-auto lg:min-h-0 overflow-auto overscroll-contain bg-slate-50 dark:bg-[#09121e]"
+          className="relative blueprint-grid h-[340px] sm:h-[420px] lg:h-auto lg:min-h-0 overflow-auto overscroll-contain bg-slate-50 dark:bg-[#09121e]"
         >
+          <div className="pointer-events-none sticky left-2.5 bottom-2.5 z-10 hidden sm:inline-flex flex-wrap items-center gap-x-2.5 gap-y-1 float-left ml-2.5 mt-2 rounded-[4px] border border-slate-300/70 dark:border-white/[0.12] bg-white/95 dark:bg-[#0b121e]/90 px-2.5 py-1 shadow-sm text-[10px]">
+            {ROOM_LEGEND_ITEMS.filter((i) => i.id !== "door" && i.id !== "window").map((item) => (
+              <span key={item.id} className="inline-flex items-center gap-1 font-medium text-ink-200">
+                <span
+                  className="h-2 w-2 rounded-[2px] border border-black/15 dark:border-white/20"
+                  style={{ backgroundColor: item.color }}
+                />
+                {item.label}
+              </span>
+            ))}
+          </div>
           <svg width={W} height={H} style={{ display: "block" }} onPointerDown={() => setSelId(null)}>
             {/* Architectural room walls */}
             {room.walls.map((w) => {
@@ -730,7 +758,7 @@ export function PlanTab({
                     y1={y1}
                     x2={x2}
                     y2={y2}
-                    stroke={isDark ? "#475569" : "#334155"}
+                    stroke={arch.wallStroke}
                     strokeWidth={thkPx}
                     strokeLinecap="square"
                   />
@@ -772,35 +800,41 @@ export function PlanTab({
                       width={Math.max(4, sw)}
                       height={Math.max(4, sd)}
                       rx={2}
-                      fill={isDark ? "rgba(14, 165, 233, 0.08)" : "rgba(2, 132, 199, 0.09)"}
-                      stroke={isDark ? "#38bdf8" : "#0284c7"}
+                      fill={arch.countertopFill}
+                      stroke={arch.countertopStroke}
                       strokeWidth={1.2}
                       strokeDasharray="6 3"
                     />
-                    {slab.cutouts.map((co) => (
-                      <g key={co.id}>
-                        <rect
-                          x={sx + co.x * SCALE * zoom}
-                          y={sy + co.z * SCALE * zoom}
-                          width={co.width * SCALE * zoom}
-                          height={co.depth * SCALE * zoom}
-                          rx={2}
-                          fill={isDark ? "rgba(251, 146, 60, 0.14)" : "rgba(194, 89, 11, 0.12)"}
-                          stroke={isDark ? "#fb923c" : "#c2590b"}
-                          strokeWidth={1.2}
-                          strokeDasharray="4 2"
-                        />
-                        <text
-                          x={sx + (co.x + co.width / 2) * SCALE * zoom}
-                          y={sy + (co.z + co.depth / 2) * SCALE * zoom + 3}
-                          textAnchor="middle"
-                          fill={isDark ? "#fdba74" : "#9a3412"}
-                          fontSize={9}
-                        >
-                          {co.label}
-                        </text>
-                      </g>
-                    ))}
+                    {slab.cutouts.map((co) => {
+                      const isSinkCutout = `${co.id} ${co.label ?? ""}`.toLowerCase().includes("sink");
+                      const coFill = isSinkCutout ? arch.sinkCutoutFill : arch.hobCutoutFill;
+                      const coStroke = isSinkCutout ? arch.sinkCutoutStroke : arch.hobCutoutStroke;
+                      return (
+                        <g key={co.id}>
+                          <rect
+                            x={sx + co.x * SCALE * zoom}
+                            y={sy + co.z * SCALE * zoom}
+                            width={co.width * SCALE * zoom}
+                            height={co.depth * SCALE * zoom}
+                            rx={2}
+                            fill={coFill}
+                            stroke={coStroke}
+                            strokeWidth={1.2}
+                            strokeDasharray="4 2"
+                          />
+                          <text
+                            x={sx + (co.x + co.width / 2) * SCALE * zoom}
+                            y={sy + (co.z + co.depth / 2) * SCALE * zoom + 3}
+                            textAnchor="middle"
+                            fill={coStroke}
+                            fontSize={9}
+                            fontWeight={600}
+                          >
+                            {co.label}
+                          </text>
+                        </g>
+                      );
+                    })}
                   </g>
                 );
               })}
@@ -812,8 +846,13 @@ export function PlanTab({
               const w = Math.max(4, p.w * SCALE * zoom);
               const d = Math.max(4, p.d * SCALE * zoom);
               const selected = p.cab.id === selId || p.cab.id === drag?.id;
-              const isWall = p.cab.type === "wall" || p.cab.type === "cornerWall";
-              const fill = isDark ? (isWall ? "#16324a" : "#1a3048") : isWall ? "#e0f2fe" : "#e2e8f0";
+              const isWall = p.cab.type === "wall" || p.cab.type === "cornerWall" || p.cab.type === "openWall";
+              const catColors = getCabinetCategoryColors(p.cab, isDark);
+              const customFinish = p.cab.roomFinishColor || p.cab.plan?.finishColor;
+              const useFinish = !isCategoryColor && !!customFinish;
+              const fill = useFinish ? customFinish! : catColors.fill;
+              const stroke = selected ? (isDark ? "#38bdf8" : "#0284c7") : catColors.stroke;
+              const textFill = selected ? (isDark ? "#e0f2fe" : "#0c4a6e") : useFinish ? (isDark ? "#f1f5f9" : "#0f172a") : catColors.text;
               const tick = frontTickCoords(px, py, w, d, p.rotDeg);
               return (
                 <g
@@ -832,30 +871,43 @@ export function PlanTab({
                     height={d}
                     rx={2}
                     fill={fill}
-                    stroke={selected ? (isDark ? "#38bdf8" : "#0284c7") : isDark ? "#3f6c99" : "#475569"}
-                    strokeWidth={selected ? 2.2 : 1.1}
+                    fillOpacity={isWall ? 0.74 : 0.94}
+                    stroke={stroke}
+                    strokeWidth={selected ? 2.2 : 1.25}
+                    strokeDasharray={isWall ? "5 2" : undefined}
                   />
+                  {w > 14 && d > 14 && (
+                    <rect
+                      x={px + 3}
+                      y={py + 3}
+                      width={5}
+                      height={5}
+                      rx={1}
+                      fill={catColors.swatch}
+                      className="pointer-events-none"
+                    />
+                  )}
                   {isCorner(p.cab.type) && (
                     <line
                       x1={px}
                       y1={py}
                       x2={px + w}
                       y2={py + d}
-                      stroke={isDark ? "#fb923c" : "#c2590b"}
+                      stroke={catColors.stroke}
                       strokeWidth={1.3}
                       strokeDasharray="4 2"
                     />
                   )}
                   <text
-                    x={px + 5}
+                    x={px + 11}
                     y={py + 14}
-                    fill={selected ? (isDark ? "#7dd3fc" : "#0369a1") : isDark ? "#dbeafe" : "#0f172a"}
+                    fill={textFill}
                     fontSize={10.5}
                     fontWeight={600}
                   >
                     {p.cab.name}
                   </text>
-                  <text x={px + 5} y={py + 26} fill={isDark ? "#94a3b8" : "#475569"} fontSize={9}>
+                  <text x={px + 5} y={py + 26} fill={textFill} fillOpacity={0.82} fontSize={9}>
                     {Math.round(p.w)}×{Math.round(p.d)} {p.rotDeg ? `· ${p.rotDeg}°` : ""}
                   </text>
                   <line
@@ -863,8 +915,8 @@ export function PlanTab({
                     y1={tick.y1}
                     x2={tick.x2}
                     y2={tick.y2}
-                    stroke={isDark ? "#38bdf8" : "#0284c7"}
-                    strokeWidth={2.2}
+                    stroke={useFinish ? arch.frontIndicator : catColors.stroke}
+                    strokeWidth={2.5}
                   />
                 </g>
               );
@@ -892,15 +944,15 @@ export function PlanTab({
                     width={fw}
                     height={fd}
                     rx={1.5}
-                    fill={isDark ? "rgba(251, 146, 60, 0.25)" : "rgba(194, 89, 11, 0.18)"}
-                    stroke={selected ? (isDark ? "#38bdf8" : "#0284c7") : isDark ? "#fb923c" : "#c2590b"}
+                    fill={arch.fillerFill}
+                    stroke={selected ? (isDark ? "#38bdf8" : "#0284c7") : arch.fillerStroke}
                     strokeWidth={selected ? 2 : 1.3}
                   />
                   <text
                     x={fx + fw / 2}
                     y={fy + fd / 2 + 3}
                     textAnchor="middle"
-                    fill={isDark ? "#fdba74" : "#9a3412"}
+                    fill={arch.fillerStroke}
                     fontSize={8.5}
                     fontWeight={600}
                   >

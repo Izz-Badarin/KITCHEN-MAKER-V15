@@ -387,7 +387,7 @@ function createIzzat12ToolPreset(id = IZZAT_MACHINE_PROFILE_ID) {
     controllerModel: "Syntec E60 (Syntec-MM-Arcs-ATC *.TXT)",
     machineCategory: "nesting",
     axisConfig: "3-Axis XYZ \xB7 12-Tool Linear ATC",
-    workAreaX: 3050,
+    workAreaX: 1220,
     workAreaY: 3050,
     workAreaZ: 160,
     maxSpindleRpm: 24e3,
@@ -406,7 +406,7 @@ function createIzzat12ToolPreset(id = IZZAT_MACHINE_PROFILE_ID) {
       workAreaTravel: "configured",
       toolChangerSlots: "confirmed"
     },
-    machineNotes: "\u0639\u0632\u0627\u062A \u0627\u0628\u0648 \u0631\u064A\u0627\u0634 shared Syntec controller \xB7 12-Tool ATC \xB7 Bottom-referenced Z0 \xB7 T4 (4.000 mm) default for cuts & circular G2 holes.",
+    machineNotes: "\u0639\u0632\u0627\u062A \u0627\u0628\u0648 \u0631\u064A\u0627\u0634 shared Syntec controller \xB7 1220\xD73050 mm bed \xB7 12-Tool ATC \xB7 Bottom-referenced Z0 \xB7 T4 (4.000 mm) default for cuts & circular G2 holes.",
     postDialectId: "syntec-e60-atc",
     customConfigured: true,
     controller: "syntec-atc",
@@ -445,7 +445,7 @@ function createQarnawi20ToolPreset(id = QARNAWI_MACHINE_PROFILE_ID) {
     controllerModel: "Syntec E60 (Syntec-MM-Arcs-ATC *.TXT)",
     machineCategory: "nesting",
     axisConfig: "3-Axis XYZ \xB7 20-Tool Linear ATC",
-    workAreaX: 3050,
+    workAreaX: 1220,
     workAreaY: 3050,
     workAreaZ: 160,
     maxSpindleRpm: 24e3,
@@ -464,7 +464,7 @@ function createQarnawi20ToolPreset(id = QARNAWI_MACHINE_PROFILE_ID) {
       workAreaTravel: "configured",
       toolChangerSlots: "confirmed"
     },
-    machineNotes: "\u0645\u062D\u0645\u062F \u0627\u0644\u0642\u0631\u0646\u0627\u0648\u064A shared Syntec controller \xB7 20-Tool ATC \xB7 Bottom-referenced Z0 \xB7 T2 (4.000 mm) default for cuts & circular G2 holes (F6000/F3000, Park Z120).",
+    machineNotes: "\u0645\u062D\u0645\u062F \u0627\u0644\u0642\u0631\u0646\u0627\u0648\u064A shared Syntec controller \xB7 1220\xD73050 mm bed \xB7 20-Tool ATC \xB7 Bottom-referenced Z0 \xB7 T2 (4.000 mm) default for cuts & circular G2 holes (F6000/F3000, Park Z120).",
     postDialectId: "syntec-e60-atc",
     customConfigured: true,
     controller: "syntec-atc",
@@ -1269,7 +1269,8 @@ function defaultRoomConfig(preset = "straight") {
     cabinetClearanceMm: 0,
     showWallsIn3D: true,
     showCountertopIn3D: true,
-    showDimensions: true
+    showDimensions: true,
+    roomColorMode: "category"
   });
 }
 function applyRoomPreset(preset, prev) {
@@ -1603,12 +1604,14 @@ function migrateSettings(raw) {
       const activeCutTool = tools2.find(
         (tool) => tool.toolNumber === profile.activeCutToolNumber && tool.enabled && tool.kind === "router"
       ) ?? tools2.find((tool) => tool.enabled && tool.kind === "router") ?? tools2[0];
+      const normalizedWorkAreaX = (profile.id === IZZAT_MACHINE_PROFILE_ID || profile.id === QARNAWI_MACHINE_PROFILE_ID) && profile.workAreaX === 3050 && profile.workAreaY === 3050 ? 1220 : profile.workAreaX;
       return {
         ...profile,
         id: profile.id || uid(),
         name: typeof profile.name === "string" && profile.name.trim() ? profile.name.trim() : "Custom CNC Machine",
         customConfigured: true,
         controller,
+        workAreaX: normalizedWorkAreaX,
         toolChangerSlots: profile.toolChangerSlots ?? slotCount,
         tools: tools2,
         activeCutToolNumber: activeCutTool?.toolNumber ?? 1,

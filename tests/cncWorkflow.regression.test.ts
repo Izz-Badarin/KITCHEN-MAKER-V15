@@ -6,6 +6,8 @@ import {
   ATC_DRILL_UNIT_MACHINE_ID,
   SYNTEC_E60_ATC_MACHINE_ID,
   createAtcWithDrillUnitPreset,
+  createIzzat12ToolPreset,
+  createQarnawi20ToolPreset,
   createSyntecE60AtcPreset,
   exportToolLibraryJson,
   importToolLibraryJson,
@@ -20,6 +22,7 @@ import {
 import { runCncValidation } from "../src/lib/cncValidation";
 import { buildDxfFromSheets } from "../src/lib/dxf";
 import { generateCncSheetProgram } from "../src/lib/gcode";
+import { resolveMachineBedLayout } from "../src/components/cnc/cncTypes";
 import { toolpathGeometrySignature } from "../src/lib/toolpath";
 import { createZipArchive } from "../src/lib/zip";
 import type { CncOperationSpec, CncProjectState, ProjectInfo } from "../src/types";
@@ -315,4 +318,106 @@ const oobReport = runCncValidation({
 assert.equal(oobReport.canExport, true, "Out-of-the-box CNC validation passes immediately without blocking");
 assert.equal(oobReport.errors.length, 0);
 
-console.log("All 11 CNC workflow regression scenarios passed.");
+// Scenario 12: 1220x3050 Machine Presets, orientation-aware sheet/part envelope validation & 1:1 bed mapping
+const izzat = createIzzat12ToolPreset();
+const qarnawi = createQarnawi20ToolPreset();
+assert.equal(izzat.workAreaX, 1220, "Izzat preset uses 1220mm X bed width");
+assert.equal(izzat.workAreaY, 3050, "Izzat preset uses 3050mm Y bed length");
+assert.equal(qarnawi.workAreaX, 1220, "Qarnawi preset uses 1220mm X bed width");
+assert.equal(qarnawi.workAreaY, 3050, "Qarnawi preset uses 3050mm Y bed length");
+
+for (const [sw, sh] of [
+  [2440, 1220],
+  [2400, 1200],
+  [3050, 1220],
+  [1200, 2400],
+] as const) {
+  const sheetReport = runCncValidation({
+    mode: "nesting",
+    profile: izzat,
+    controller: izzat.controller,
+    parts: oobParts,
+    selectedPartKeys: new Set(oobParts.map(partCanonicalKey)),
+    operationsByPart: oobOpsMap,
+    activeSheet: { ...oobGroups[0].sheets[0], sheetW: sw, sheetH: sh },
+    unplacedCount: 0,
+    safeZ: izzat.defaultSafeZ ?? 100,
+    machineHomeX: izzat.homeX ?? 0,
+    machineHomeY: izzat.homeY ?? 3050,
+    machineParkZ: izzat.parkZ ?? 100,
+    hasGeneratedToolpaths: true,
+    hasSimulated: true,
+  });
+  assert.equal(
+    sheetReport.errors.some((e) => e.code === "WORK_AREA_EXCEEDED"),
+    false,
+    `Sheet ${sw}x${sh}mm must fit 1220x3050 bed without WORK_AREA_EXCEEDED`,
+  );
+}
+
+const tallGrainPart = oobParts.find((p) => p.w > 1220 || p.h > 1220) ?? {
+  ...sidePanel,
+  w: 2100,
+  h: 600,
+  grain: true,
+};
+const tallPtpReport = runCncValidation({
+  mode: "point-to-point",
+  profile: izzat,
+  controller: izzat.controller,
+  parts: [tallGrainPart],
+  selectedPartKeys: new Set([partCanonicalKey(tallGrainPart)]),
+  operationsByPart: new Map([[partCanonicalKey(tallGrainPart), recognizePartOperations(tallGrainPart, izzat, DEFAULT_SETTINGS)]]),
+  activeSheet: null,
+  unplacedCount: 0,
+  safeZ: izzat.defaultSafeZ ?? 100,
+  machineHomeX: izzat.homeX ?? 0,
+  machineHomeY: izzat.homeY ?? 3050,
+  machineParkZ: izzat.parkZ ?? 100,
+  hasGeneratedToolpaths: true,
+  hasSimulated: true,
+});
+assert.equal(
+  tallPtpReport.errors.some((e) => e.code === "PART_EXCEEDS_BED"),
+  false,
+  "Grain-locked 2100x600 panel must fit rotated along 3050mm bed axis",
+);
+
+const oversizedSheetReport = runCncValidation({
+  mode: "nesting",
+  profile: izzat,
+  controller: izzat.controller,
+  parts: oobParts,
+  selectedPartKeys: new Set(oobParts.map(partCanonicalKey)),
+  operationsByPart: oobOpsMap,
+  activeSheet: { ...oobGroups[0].sheets[0], sheetW: 1500, sheetH: 3200 },
+  unplacedCount: 0,
+  safeZ: izzat.defaultSafeZ ?? 100,
+  machineHomeX: izzat.homeX ?? 0,
+  machineHomeY: izzat.homeY ?? 3050,
+  machineParkZ: izzat.parkZ ?? 100,
+  hasGeneratedToolpaths: true,
+  hasSimulated: true,
+});
+assert.equal(
+  oversizedSheetReport.errors.some((e) => e.code === "WORK_AREA_EXCEEDED"),
+  true,
+  "Oversized 1500x3200 sheet must trigger WORK_AREA_EXCEEDED on 1220x3050 bed",
+);
+
+const bed2440 = resolveMachineBedLayout({
+  sheetW: 2440,
+  sheetH: 1220,
+  workAreaX: izzat.workAreaX,
+  workAreaY: izzat.workAreaY,
+  homeX: izzat.homeX,
+  homeY: izzat.homeY,
+  origin: "bottom-left",
+});
+assert.equal(bed2440.bedShort, 1220);
+assert.equal(bed2440.bedLong, 3050);
+assert.equal(bed2440.sheetMappedAlongLong, true);
+assert.deepEqual(bed2440.parkBed, [3050, 0]);
+assert.deepEqual(bed2440.simPointToBed([0, 3050], true), [3050, 0]);
+
+console.log("All 12 CNC workflow regression scenarios passed.");

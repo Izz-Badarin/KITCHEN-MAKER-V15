@@ -24,7 +24,7 @@
     <meta name="apple-mobile-web-app-title" content="Cabinets" />
     <meta name="application-name" content="CNC Cabinet Designer Pro" />
     <meta name="apple-touch-fullscreen" content="yes" />
-    <!-- Apply saved theme before first paint (defaults to crisp daylight light theme) -->
+    <!-- Apply saved theme before first paint (defaults to Light Theme) -->
     <script>
       (function () {
         try {
@@ -82,7 +82,7 @@
               ".btn{display:inline-block;margin:14px 0;background:#0284c7;color:#ffffff;font-weight:700;padding:13px 24px;border-radius:10px;text-decoration:none;font-size:15px}" +
               ".btn:hover{background:#0369a1}" +
               "code{background:#e2e8f0;padding:2px 7px;border-radius:6px;color:#0369a1;font-size:13px}" +
-              ".alt{font-size:12px;color:#64748b}.warn{margin-top:18px;padding:10px 14px;border-radius:8px;background:#e0f2fe;border:1px solid #7dd3fc;color:#0c4a6e;font-size:12px;text-align:left}";
+              ".alt{font-size:12px;color:#64748b}.warn{margin-top:18px;padding:10px 14px;border-radius:8px;background:#e0f2fe;border:1px solid #bae6fd;color:#0c4a6e;font-size:12px;text-align:left}";
             document.head.appendChild(style);
             root.innerHTML =
               '<div class="wrap">' +
@@ -93,7 +93,7 @@
               '<a class="btn" href="./dist/index.html">Launch Offline App →</a>' +
               "<p class=\"alt\">If that page is missing, run <code>npm install</code> then <code>npm run build</code> once,<br/>" +
               "or simply double-click <code>start-offline.bat</code> — it builds and launches automatically.</p>" +
-              '<div class="warn"><b>Plane mode tip:</b> The built <code>dist/index.html</code> is a single 1.2MB file with everything inlined — 3D, nesting worker, textures, no CDN. Copy the whole <code>dist/</code> folder to USB, shop PC, or tablet and double-click. It works with no internet, no server, no install.</div>' +
+              '<div class="warn"><b>Plane mode tip:</b> The built <code>dist/index.html</code> is a single self-contained file with everything inlined — 3D, nesting worker, textures, no CDN. Copy the whole <code>dist/</code> folder or launch the desktop app offline.</div>' +
               "</div>";
           }, 400);
         });

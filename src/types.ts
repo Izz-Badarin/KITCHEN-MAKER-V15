@@ -1072,6 +1072,7 @@ export interface RoomConfig {
   showWallsIn3D: boolean;
   showCountertopIn3D: boolean;
   showDimensions?: boolean;
+  roomColorMode?: "category" | "finish";
 }
 
 export type CncHoldDownMode = "tabs" | "onion-skin" | "both";

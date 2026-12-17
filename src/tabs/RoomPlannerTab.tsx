@@ -14,6 +14,7 @@ import {
   Magnet,
   Maximize2,
   MousePointer2,
+  Palette,
   PenTool,
   Redo2,
   Ruler,
@@ -465,7 +466,7 @@ export function RoomPlannerTab({
   return (
     <div className="flex min-h-0 flex-1 flex-col lg:overflow-hidden rounded-md border border-slate-200 bg-white shadow-sm dark:border-white/[0.08] dark:bg-[#0b121e]">
       {/* ================= 1. GUIDED WORKFLOW STEP STRIP ================= */}
-      <div className="flex shrink-0 items-center justify-between gap-2 overflow-x-auto border-b border-slate-200 bg-slate-50/90 px-3 py-1.5 text-[11px] dark:border-white/[0.08] dark:bg-[#09101a]">
+      <div className="flex shrink-0 items-center justify-between gap-2 overflow-x-auto border-b border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px] dark:border-white/[0.08] dark:bg-[#09101a]">
         <div className="flex items-center gap-1 whitespace-nowrap">
           {(
             [
@@ -589,7 +590,7 @@ export function RoomPlannerTab({
             <Square size={12} /> New Room
           </button>
           {quickRoomOpen && (
-            <div className="absolute left-0 top-full z-40 mt-1 w-64 rounded-md border border-slate-200 bg-white p-2.5 shadow-xl dark:border-white/[0.14] dark:bg-[#0a111c] space-y-1.5">
+            <div className="absolute left-0 top-full z-40 mt-1 w-64 rounded-md border border-slate-300/80 bg-ink-850 p-2.5 shadow-xl dark:border-white/[0.14] dark:bg-[#0a111c] space-y-1.5">
               <div className="text-[10.5px] font-bold uppercase tracking-wider text-ink-400">
                 Quick Room Templates
               </div>
@@ -724,7 +725,7 @@ export function RoomPlannerTab({
         <span className="mx-0.5 h-4 w-px bg-slate-200 dark:bg-white/[0.1]" />
 
         {/* 2D / Split / 3D Switcher */}
-        <div className="flex items-center rounded-[5px] border border-slate-200 bg-slate-50 p-0.5 dark:border-white/[0.1] dark:bg-[#09101a]">
+        <div className="flex items-center rounded-[5px] border border-slate-300/70 bg-ink-950/70 p-0.5 dark:border-white/[0.1] dark:bg-[#09101a]">
           <button
             type="button"
             onClick={() => setViewMode("2d")}
@@ -799,7 +800,7 @@ export function RoomPlannerTab({
             <Magnet size={12} /> Snap
           </button>
           {snapPopoverOpen && (
-            <div className="absolute right-0 top-full z-40 mt-1 w-64 rounded-md border border-slate-200 bg-white p-3 shadow-xl dark:border-white/[0.14] dark:bg-[#0a111c] space-y-2.5 text-[11.5px]">
+            <div className="absolute right-0 top-full z-40 mt-1 w-64 rounded-md border border-slate-300/80 bg-ink-850 p-3 shadow-xl dark:border-white/[0.14] dark:bg-[#0a111c] space-y-2.5 text-[11.5px]">
               <div className="text-[10.5px] font-bold uppercase tracking-wider text-ink-400">
                 CAD Snapping Rules
               </div>
@@ -887,6 +888,23 @@ export function RoomPlannerTab({
         </button>
         <button
           type="button"
+          className={`cad-toolbtn ${(room.roomColorMode ?? "category") === "category" ? "active" : ""}`}
+          onClick={() =>
+            commitRoom(
+              {
+                ...room,
+                roomColorMode: (room.roomColorMode ?? "category") === "category" ? "finish" : "category",
+              },
+              "Toggle room color mode",
+            )
+          }
+          title="Switch between cabinet-type color coding and material finishes"
+        >
+          <Palette size={12} />{" "}
+          {(room.roomColorMode ?? "category") === "category" ? "Colors: Types" : "Colors: Finish"}
+        </button>
+        <button
+          type="button"
           className="cad-toolbtn ml-auto"
           onClick={() => setConfirmAutoArrange(true)}
           disabled={cabinets.length === 0}
@@ -946,11 +964,11 @@ export function RoomPlannerTab({
         />
 
         {/* CENTER VIEWPORT */}
-        <div className="flex min-w-0 min-h-0 flex-1 flex-col sm:flex-row lg:overflow-hidden bg-slate-100 dark:bg-[#070c14]">
+        <div className="flex min-w-0 min-h-0 flex-1 flex-col sm:flex-row lg:overflow-hidden bg-ink-950 dark:bg-[#070c14]">
           {(viewMode === "2d" || viewMode === "split") && (
             <div
               className={`relative flex min-w-0 h-[320px] sm:h-[380px] lg:h-auto lg:flex-1 overflow-hidden ${
-                viewMode === "split" ? "border-b sm:border-b-0 sm:border-r border-slate-200 dark:border-white/[0.1]" : ""
+                viewMode === "split" ? "border-b sm:border-b-0 sm:border-r border-slate-300/70 dark:border-white/[0.1]" : ""
               }`}
             >
               <RoomPlan2DCanvas
@@ -959,6 +977,7 @@ export function RoomPlannerTab({
                 tool={tool}
                 selection={selection}
                 showDimensions={room.showDimensions !== false}
+                colorMode={room.roomColorMode ?? "category"}
                 onSelect={handleSelect}
                 onChangeRoom={commitRoom}
                 onCommitCabinets={commitCabinets}
@@ -976,7 +995,7 @@ export function RoomPlannerTab({
 
           {(viewMode === "3d" || viewMode === "split") && (
             <div
-              className={`relative flex min-w-0 h-[320px] sm:h-[380px] lg:h-auto lg:flex-1 overflow-hidden bg-gradient-to-br from-sky-50 via-slate-50 to-amber-50/50 dark:from-[#0a1524] dark:via-[#0f1a2b] dark:to-[#181520] ${
+              className={`relative flex min-w-0 h-[320px] sm:h-[380px] lg:h-auto lg:flex-1 overflow-hidden bg-[#eef2f7] dark:bg-[#070b12] ${
                 dragOver3D ? "ring-2 ring-inset ring-sky-500" : ""
               }`}
               onDragOver={(e) => {
@@ -1016,12 +1035,12 @@ export function RoomPlannerTab({
                 }
                 onEmptyClick={() => handleSelect({ kind: "none" })}
               />
-              <div className="pointer-events-none absolute left-2.5 top-2.5 rounded-[4px] border border-slate-200/80 bg-white/85 px-2 py-0.5 text-[10px] font-semibold text-ink-300 backdrop-blur dark:border-white/[0.1] dark:bg-[#0b121e]/85">
+              <div className="pointer-events-none absolute left-2.5 top-2.5 rounded-[4px] border border-slate-300/70 bg-ink-850/90 px-2 py-0.5 text-[10px] font-semibold text-ink-300 backdrop-blur dark:border-white/[0.1] dark:bg-[#0b121e]/85">
                 3D Perspective · Orbit: Drag · Pan: Right-drag · Zoom: Wheel
               </div>
               {dragOver3D && (
                 <div className="pointer-events-none absolute inset-3 z-10 flex items-center justify-center rounded-md border-2 border-dashed border-sky-500 bg-sky-500/10">
-                  <div className="rounded-md border border-sky-500/40 bg-white/95 px-4 py-2.5 text-xs font-semibold text-sky-800 shadow-lg dark:bg-[#0c1523]/95 dark:text-sky-200">
+                  <div className="rounded-md border border-sky-500/40 bg-ink-850/95 px-4 py-2.5 text-xs font-semibold text-sky-800 shadow-lg dark:bg-[#0c1523]/95 dark:text-sky-200">
                     Drop to auto-place cabinet into room
                   </div>
                 </div>
@@ -1049,7 +1068,7 @@ export function RoomPlannerTab({
       </div>
 
       {/* ================= 4. BOTTOM CAD STATUS BAR ================= */}
-      <footer className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px] dark:border-white/[0.08] dark:bg-[#09101a]">
+      <footer className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-slate-300/70 bg-ink-950/70 px-3 py-1.5 text-[11px] dark:border-white/[0.08] dark:bg-[#09101a]">
         <div className="flex items-center gap-3">
           <span className="font-semibold text-ink-100 uppercase tracking-wider text-[10px]">
             {tool === "select"

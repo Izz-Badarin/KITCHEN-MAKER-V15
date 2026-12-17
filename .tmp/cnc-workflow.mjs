@@ -362,7 +362,7 @@ function createIzzat12ToolPreset(id = IZZAT_MACHINE_PROFILE_ID) {
     controllerModel: "Syntec E60 (Syntec-MM-Arcs-ATC *.TXT)",
     machineCategory: "nesting",
     axisConfig: "3-Axis XYZ \xB7 12-Tool Linear ATC",
-    workAreaX: 3050,
+    workAreaX: 1220,
     workAreaY: 3050,
     workAreaZ: 160,
     maxSpindleRpm: 24e3,
@@ -381,7 +381,7 @@ function createIzzat12ToolPreset(id = IZZAT_MACHINE_PROFILE_ID) {
       workAreaTravel: "configured",
       toolChangerSlots: "confirmed"
     },
-    machineNotes: "\u0639\u0632\u0627\u062A \u0627\u0628\u0648 \u0631\u064A\u0627\u0634 shared Syntec controller \xB7 12-Tool ATC \xB7 Bottom-referenced Z0 \xB7 T4 (4.000 mm) default for cuts & circular G2 holes.",
+    machineNotes: "\u0639\u0632\u0627\u062A \u0627\u0628\u0648 \u0631\u064A\u0627\u0634 shared Syntec controller \xB7 1220\xD73050 mm bed \xB7 12-Tool ATC \xB7 Bottom-referenced Z0 \xB7 T4 (4.000 mm) default for cuts & circular G2 holes.",
     postDialectId: "syntec-e60-atc",
     customConfigured: true,
     controller: "syntec-atc",
@@ -420,7 +420,7 @@ function createQarnawi20ToolPreset(id = QARNAWI_MACHINE_PROFILE_ID) {
     controllerModel: "Syntec E60 (Syntec-MM-Arcs-ATC *.TXT)",
     machineCategory: "nesting",
     axisConfig: "3-Axis XYZ \xB7 20-Tool Linear ATC",
-    workAreaX: 3050,
+    workAreaX: 1220,
     workAreaY: 3050,
     workAreaZ: 160,
     maxSpindleRpm: 24e3,
@@ -439,7 +439,7 @@ function createQarnawi20ToolPreset(id = QARNAWI_MACHINE_PROFILE_ID) {
       workAreaTravel: "configured",
       toolChangerSlots: "confirmed"
     },
-    machineNotes: "\u0645\u062D\u0645\u062F \u0627\u0644\u0642\u0631\u0646\u0627\u0648\u064A shared Syntec controller \xB7 20-Tool ATC \xB7 Bottom-referenced Z0 \xB7 T2 (4.000 mm) default for cuts & circular G2 holes (F6000/F3000, Park Z120).",
+    machineNotes: "\u0645\u062D\u0645\u062F \u0627\u0644\u0642\u0631\u0646\u0627\u0648\u064A shared Syntec controller \xB7 1220\xD73050 mm bed \xB7 20-Tool ATC \xB7 Bottom-referenced Z0 \xB7 T2 (4.000 mm) default for cuts & circular G2 holes (F6000/F3000, Park Z120).",
     postDialectId: "syntec-e60-atc",
     customConfigured: true,
     controller: "syntec-atc",
@@ -1172,12 +1172,14 @@ function migrateSettings(raw) {
       const activeCutTool = tools2.find(
         (tool) => tool.toolNumber === profile.activeCutToolNumber && tool.enabled && tool.kind === "router"
       ) ?? tools2.find((tool) => tool.enabled && tool.kind === "router") ?? tools2[0];
+      const normalizedWorkAreaX = (profile.id === IZZAT_MACHINE_PROFILE_ID || profile.id === QARNAWI_MACHINE_PROFILE_ID) && profile.workAreaX === 3050 && profile.workAreaY === 3050 ? 1220 : profile.workAreaX;
       return {
         ...profile,
         id: profile.id || uid(),
         name: typeof profile.name === "string" && profile.name.trim() ? profile.name.trim() : "Custom CNC Machine",
         customConfigured: true,
         controller,
+        workAreaX: normalizedWorkAreaX,
         toolChangerSlots: profile.toolChangerSlots ?? slotCount,
         tools: tools2,
         activeCutToolNumber: activeCutTool?.toolNumber ?? 1,
@@ -6068,13 +6070,15 @@ function runCncValidation(input) {
       }
     }
     if (mode === "nesting" && activeSheet) {
-      if (activeSheet.sheetW > workX + 0.5 || activeSheet.sheetH > workY + 0.5) {
+      const fitsDirect = activeSheet.sheetW <= workX + 0.5 && activeSheet.sheetH <= workY + 0.5;
+      const fitsRotated = activeSheet.sheetH <= workX + 0.5 && activeSheet.sheetW <= workY + 0.5;
+      if (!fitsDirect && !fitsRotated) {
         issues.push({
           id: "sheet-exceeds-bed",
           code: "WORK_AREA_EXCEEDED",
           severity: "error",
           title: "Sheet exceeds machine working envelope",
-          message: `Sheet ${activeSheet.sheetW}\xD7${activeSheet.sheetH}mm exceeds ${profile.name} working area (${workX}\xD7${workY}mm).`,
+          message: `Sheet ${activeSheet.sheetW}\xD7${activeSheet.sheetH}mm exceeds ${profile.name} working bed (${workX}\xD7${workY}mm).`,
           stepTarget: 2
         });
       }
@@ -6122,20 +6126,19 @@ function runCncValidation(input) {
     for (const part of activeParts) {
       const pKey = partCanonicalKey(part);
       const ops = operationsByPart.get(pKey) ?? [];
-      if (part.w > workX + 0.5 || part.h > workY + 0.5) {
-        const fitsRotated = !part.grain && part.h <= workX + 0.5 && part.w <= workY + 0.5;
-        if (!fitsRotated) {
-          issues.push({
-            id: `part-oversize-${pKey}`,
-            code: "PART_EXCEEDS_BED",
-            severity: "error",
-            title: `${part.name} exceeds machine bed`,
-            message: `${part.name} (${part.w}\xD7${part.h}mm) does not fit inside ${workX}\xD7${workY}mm working area.`,
-            affectedPartKey: pKey,
-            affectedPartName: part.name,
-            stepTarget: 2
-          });
-        }
+      const partFitsDirect = part.w <= workX + 0.5 && part.h <= workY + 0.5;
+      const partFitsAlongBed = part.h <= workX + 0.5 && part.w <= workY + 0.5;
+      if (!partFitsDirect && !partFitsAlongBed) {
+        issues.push({
+          id: `part-oversize-${pKey}`,
+          code: "PART_EXCEEDS_BED",
+          severity: "error",
+          title: `${part.name} exceeds machine bed`,
+          message: `${part.name} (${part.w}\xD7${part.h}mm) does not fit inside ${workX}\xD7${workY}mm working bed.`,
+          affectedPartKey: pKey,
+          affectedPartName: part.name,
+          stepTarget: 2
+        });
       }
       if (ops.some((o) => o.outdated)) {
         issues.push({
@@ -8008,6 +8011,57 @@ function renderProgram(part, profile, setup, options, paths, stockLeft, stockBot
   };
 }
 
+// src/components/cnc/cncTypes.ts
+function resolveMachineBedLayout(params) {
+  const workAreaX = params.workAreaX && params.workAreaX > 0 ? params.workAreaX : 1220;
+  const workAreaY = params.workAreaY && params.workAreaY > 0 ? params.workAreaY : 3050;
+  const bedShort = Math.min(workAreaX, workAreaY);
+  const bedLong = Math.max(workAreaX, workAreaY);
+  const sheetW = Math.max(10, params.sheetW || 2440);
+  const sheetH = Math.max(10, params.sheetH || 1220);
+  const sheetMappedAlongLong = sheetW > bedShort + 0.5 && sheetH <= bedShort + 0.5 ? true : sheetW <= bedShort + 0.5 && sheetH > bedShort + 0.5 ? false : sheetW >= sheetH;
+  const sheetSpanLong = sheetMappedAlongLong ? sheetW : sheetH;
+  const sheetSpanShort = sheetMappedAlongLong ? sheetH : sheetW;
+  const totalLong = Math.max(bedLong, sheetSpanLong);
+  const totalShort = Math.max(bedShort, sheetSpanShort);
+  const sheetToBed = (sx, sy) => sheetMappedAlongLong ? [sx, sy] : [sy, sx];
+  const origin = params.origin ?? "bottom-left";
+  const oxSheet = origin.includes("right") ? sheetW : 0;
+  const oySheet = origin.includes("top") ? sheetH : 0;
+  const originBed = sheetToBed(oxSheet, oySheet);
+  const homeX = params.homeX ?? 0;
+  const homeY = params.homeY ?? 3050;
+  const rawParkU = workAreaY >= workAreaX ? homeY : homeX;
+  const rawParkV = workAreaY >= workAreaX ? homeX : homeY;
+  const parkBed = [
+    Math.max(0, Math.min(totalLong, rawParkU)),
+    Math.max(0, Math.min(totalShort, rawParkV))
+  ];
+  const simPointToBed = (pt, isMachineHomeCoord) => {
+    if (isMachineHomeCoord) {
+      const u = workAreaY >= workAreaX ? pt[1] : pt[0];
+      const v = workAreaY >= workAreaX ? pt[0] : pt[1];
+      return [u, v];
+    }
+    return sheetToBed(pt[0], pt[1]);
+  };
+  return {
+    bedShort,
+    bedLong,
+    totalLong,
+    totalShort,
+    sheetW,
+    sheetH,
+    sheetSpanLong,
+    sheetSpanShort,
+    sheetMappedAlongLong,
+    originBed,
+    parkBed,
+    sheetToBed,
+    simPointToBed
+  };
+}
+
 // src/lib/zip.ts
 var encoder = new TextEncoder();
 function write16(view, offset, value) {
@@ -8350,4 +8404,100 @@ var oobReport = runCncValidation({
 });
 assert.equal(oobReport.canExport, true, "Out-of-the-box CNC validation passes immediately without blocking");
 assert.equal(oobReport.errors.length, 0);
-console.log("All 11 CNC workflow regression scenarios passed.");
+var izzat = createIzzat12ToolPreset();
+var qarnawi = createQarnawi20ToolPreset();
+assert.equal(izzat.workAreaX, 1220, "Izzat preset uses 1220mm X bed width");
+assert.equal(izzat.workAreaY, 3050, "Izzat preset uses 3050mm Y bed length");
+assert.equal(qarnawi.workAreaX, 1220, "Qarnawi preset uses 1220mm X bed width");
+assert.equal(qarnawi.workAreaY, 3050, "Qarnawi preset uses 3050mm Y bed length");
+for (const [sw, sh] of [
+  [2440, 1220],
+  [2400, 1200],
+  [3050, 1220],
+  [1200, 2400]
+]) {
+  const sheetReport = runCncValidation({
+    mode: "nesting",
+    profile: izzat,
+    controller: izzat.controller,
+    parts: oobParts,
+    selectedPartKeys: new Set(oobParts.map(partCanonicalKey)),
+    operationsByPart: oobOpsMap,
+    activeSheet: { ...oobGroups[0].sheets[0], sheetW: sw, sheetH: sh },
+    unplacedCount: 0,
+    safeZ: izzat.defaultSafeZ ?? 100,
+    machineHomeX: izzat.homeX ?? 0,
+    machineHomeY: izzat.homeY ?? 3050,
+    machineParkZ: izzat.parkZ ?? 100,
+    hasGeneratedToolpaths: true,
+    hasSimulated: true
+  });
+  assert.equal(
+    sheetReport.errors.some((e) => e.code === "WORK_AREA_EXCEEDED"),
+    false,
+    `Sheet ${sw}x${sh}mm must fit 1220x3050 bed without WORK_AREA_EXCEEDED`
+  );
+}
+var tallGrainPart = oobParts.find((p) => p.w > 1220 || p.h > 1220) ?? {
+  ...sidePanel,
+  w: 2100,
+  h: 600,
+  grain: true
+};
+var tallPtpReport = runCncValidation({
+  mode: "point-to-point",
+  profile: izzat,
+  controller: izzat.controller,
+  parts: [tallGrainPart],
+  selectedPartKeys: /* @__PURE__ */ new Set([partCanonicalKey(tallGrainPart)]),
+  operationsByPart: /* @__PURE__ */ new Map([[partCanonicalKey(tallGrainPart), recognizePartOperations(tallGrainPart, izzat, DEFAULT_SETTINGS)]]),
+  activeSheet: null,
+  unplacedCount: 0,
+  safeZ: izzat.defaultSafeZ ?? 100,
+  machineHomeX: izzat.homeX ?? 0,
+  machineHomeY: izzat.homeY ?? 3050,
+  machineParkZ: izzat.parkZ ?? 100,
+  hasGeneratedToolpaths: true,
+  hasSimulated: true
+});
+assert.equal(
+  tallPtpReport.errors.some((e) => e.code === "PART_EXCEEDS_BED"),
+  false,
+  "Grain-locked 2100x600 panel must fit rotated along 3050mm bed axis"
+);
+var oversizedSheetReport = runCncValidation({
+  mode: "nesting",
+  profile: izzat,
+  controller: izzat.controller,
+  parts: oobParts,
+  selectedPartKeys: new Set(oobParts.map(partCanonicalKey)),
+  operationsByPart: oobOpsMap,
+  activeSheet: { ...oobGroups[0].sheets[0], sheetW: 1500, sheetH: 3200 },
+  unplacedCount: 0,
+  safeZ: izzat.defaultSafeZ ?? 100,
+  machineHomeX: izzat.homeX ?? 0,
+  machineHomeY: izzat.homeY ?? 3050,
+  machineParkZ: izzat.parkZ ?? 100,
+  hasGeneratedToolpaths: true,
+  hasSimulated: true
+});
+assert.equal(
+  oversizedSheetReport.errors.some((e) => e.code === "WORK_AREA_EXCEEDED"),
+  true,
+  "Oversized 1500x3200 sheet must trigger WORK_AREA_EXCEEDED on 1220x3050 bed"
+);
+var bed2440 = resolveMachineBedLayout({
+  sheetW: 2440,
+  sheetH: 1220,
+  workAreaX: izzat.workAreaX,
+  workAreaY: izzat.workAreaY,
+  homeX: izzat.homeX,
+  homeY: izzat.homeY,
+  origin: "bottom-left"
+});
+assert.equal(bed2440.bedShort, 1220);
+assert.equal(bed2440.bedLong, 3050);
+assert.equal(bed2440.sheetMappedAlongLong, true);
+assert.deepEqual(bed2440.parkBed, [3050, 0]);
+assert.deepEqual(bed2440.simPointToBed([0, 3050], true), [3050, 0]);
+console.log("All 12 CNC workflow regression scenarios passed.");

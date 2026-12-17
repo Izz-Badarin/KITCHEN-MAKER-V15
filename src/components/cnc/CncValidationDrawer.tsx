@@ -1,7 +1,13 @@
 import { AlertCircle, AlertTriangle, CheckCircle2, Info, X, ArrowRight } from "lucide-react";
 import type { CncValidationIssue, CncValidationReport } from "../../lib/cncValidation";
-import type { CncStepId } from "./cncTypes";
+import { mapValidationStepToPrimary } from "./cncTypes";
 import { Btn } from "../ui";
+
+const PRIMARY_STEP_BADGE = {
+  setup: "1. Setup",
+  simulate: "2. Simulate",
+  export: "3. Export",
+} as const;
 
 export function CncValidationDrawer({
   open,
@@ -72,7 +78,7 @@ export function CncValidationDrawer({
                       </div>
                     </div>
                     <Btn size="sm" variant="ghost" className="shrink-0 !py-0.5 text-[10px]" onClick={() => onJumpToIssue(issue)}>
-                      Step {issue.stepTarget as CncStepId} <ArrowRight size={11} />
+                      {PRIMARY_STEP_BADGE[mapValidationStepToPrimary(issue.stepTarget)]} <ArrowRight size={11} />
                     </Btn>
                   </div>
                 ))}

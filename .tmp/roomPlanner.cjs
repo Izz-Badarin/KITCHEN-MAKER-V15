@@ -381,7 +381,7 @@ function createIzzat12ToolPreset(id = IZZAT_MACHINE_PROFILE_ID) {
     controllerModel: "Syntec E60 (Syntec-MM-Arcs-ATC *.TXT)",
     machineCategory: "nesting",
     axisConfig: "3-Axis XYZ \xB7 12-Tool Linear ATC",
-    workAreaX: 3050,
+    workAreaX: 1220,
     workAreaY: 3050,
     workAreaZ: 160,
     maxSpindleRpm: 24e3,
@@ -400,7 +400,7 @@ function createIzzat12ToolPreset(id = IZZAT_MACHINE_PROFILE_ID) {
       workAreaTravel: "configured",
       toolChangerSlots: "confirmed"
     },
-    machineNotes: "\u0639\u0632\u0627\u062A \u0627\u0628\u0648 \u0631\u064A\u0627\u0634 shared Syntec controller \xB7 12-Tool ATC \xB7 Bottom-referenced Z0 \xB7 T4 (4.000 mm) default for cuts & circular G2 holes.",
+    machineNotes: "\u0639\u0632\u0627\u062A \u0627\u0628\u0648 \u0631\u064A\u0627\u0634 shared Syntec controller \xB7 1220\xD73050 mm bed \xB7 12-Tool ATC \xB7 Bottom-referenced Z0 \xB7 T4 (4.000 mm) default for cuts & circular G2 holes.",
     postDialectId: "syntec-e60-atc",
     customConfigured: true,
     controller: "syntec-atc",
@@ -439,7 +439,7 @@ function createQarnawi20ToolPreset(id = QARNAWI_MACHINE_PROFILE_ID) {
     controllerModel: "Syntec E60 (Syntec-MM-Arcs-ATC *.TXT)",
     machineCategory: "nesting",
     axisConfig: "3-Axis XYZ \xB7 20-Tool Linear ATC",
-    workAreaX: 3050,
+    workAreaX: 1220,
     workAreaY: 3050,
     workAreaZ: 160,
     maxSpindleRpm: 24e3,
@@ -458,7 +458,7 @@ function createQarnawi20ToolPreset(id = QARNAWI_MACHINE_PROFILE_ID) {
       workAreaTravel: "configured",
       toolChangerSlots: "confirmed"
     },
-    machineNotes: "\u0645\u062D\u0645\u062F \u0627\u0644\u0642\u0631\u0646\u0627\u0648\u064A shared Syntec controller \xB7 20-Tool ATC \xB7 Bottom-referenced Z0 \xB7 T2 (4.000 mm) default for cuts & circular G2 holes (F6000/F3000, Park Z120).",
+    machineNotes: "\u0645\u062D\u0645\u062F \u0627\u0644\u0642\u0631\u0646\u0627\u0648\u064A shared Syntec controller \xB7 1220\xD73050 mm bed \xB7 20-Tool ATC \xB7 Bottom-referenced Z0 \xB7 T2 (4.000 mm) default for cuts & circular G2 holes (F6000/F3000, Park Z120).",
     postDialectId: "syntec-e60-atc",
     customConfigured: true,
     controller: "syntec-atc",
@@ -776,7 +776,8 @@ function defaultRoomConfig(preset = "straight") {
     cabinetClearanceMm: 0,
     showWallsIn3D: true,
     showCountertopIn3D: true,
-    showDimensions: true
+    showDimensions: true,
+    roomColorMode: "category"
   });
 }
 function applyRoomPreset(preset, prev) {
@@ -873,7 +874,8 @@ function migrateRoomConfig(raw) {
     cabinetClearanceMm: Number.isFinite(raw.cabinetClearanceMm) && (raw.cabinetClearanceMm ?? 0) >= 0 ? raw.cabinetClearanceMm : def.cabinetClearanceMm,
     showWallsIn3D: raw.showWallsIn3D ?? def.showWallsIn3D,
     showCountertopIn3D: raw.showCountertopIn3D ?? def.showCountertopIn3D,
-    showDimensions: raw.showDimensions ?? def.showDimensions
+    showDimensions: raw.showDimensions ?? def.showDimensions,
+    roomColorMode: raw.roomColorMode === "finish" ? "finish" : def.roomColorMode ?? "category"
   };
 }
 
@@ -1979,6 +1981,278 @@ function detectRoomIssuesExtended(cabinets, room2) {
   return baseIssues;
 }
 
+// src/lib/roomPalette.ts
+var ROOM_CATEGORY_PALETTE = {
+  base: {
+    id: "base",
+    label: "Base Cabinet",
+    shortLabel: "Base",
+    swatchHex: "#2563eb",
+    fillDark: "#173258",
+    strokeDark: "#60a5fa",
+    textDark: "#dbeafe",
+    fillLight: "#bfd9fb",
+    strokeLight: "#1d4ed8",
+    textLight: "#172554",
+    carcass3D: "#27476e",
+    front3D: "#3b82f6",
+    accent3D: "#93c5fd"
+  },
+  sink: {
+    id: "sink",
+    label: "Sink Base",
+    shortLabel: "Sink",
+    swatchHex: "#06b6d4",
+    fillDark: "#11495c",
+    strokeDark: "#22d3ee",
+    textDark: "#cffafe",
+    fillLight: "#a5f3fc",
+    strokeLight: "#0e7490",
+    textLight: "#083344",
+    carcass3D: "#155e75",
+    front3D: "#06b6d4",
+    accent3D: "#67e8f9"
+  },
+  cooktop: {
+    id: "cooktop",
+    label: "Cooktop / Hob",
+    shortLabel: "Hob",
+    swatchHex: "#f97316",
+    fillDark: "#5e2812",
+    strokeDark: "#fb923c",
+    textDark: "#ffedd5",
+    fillLight: "#fed7aa",
+    strokeLight: "#c2410c",
+    textLight: "#431407",
+    carcass3D: "#7c2d12",
+    front3D: "#ea580c",
+    accent3D: "#fdba74"
+  },
+  wall: {
+    id: "wall",
+    label: "Wall / Upper",
+    shortLabel: "Upper",
+    swatchHex: "#14b8a6",
+    fillDark: "#124947",
+    strokeDark: "#2dd4bf",
+    textDark: "#ccfbf1",
+    fillLight: "#99f6e4",
+    strokeLight: "#0f766e",
+    textLight: "#042f2e",
+    carcass3D: "#115e59",
+    front3D: "#14b8a6",
+    accent3D: "#5eead4"
+  },
+  tall: {
+    id: "tall",
+    label: "Tall / Pantry",
+    shortLabel: "Tall",
+    swatchHex: "#f59e0b",
+    fillDark: "#57370e",
+    strokeDark: "#fbbf24",
+    textDark: "#fef3c7",
+    fillLight: "#fde68a",
+    strokeLight: "#b45309",
+    textLight: "#451a03",
+    carcass3D: "#78350f",
+    front3D: "#d97706",
+    accent3D: "#fcd34d"
+  },
+  fridge: {
+    id: "fridge",
+    label: "Fridge Housing",
+    shortLabel: "Fridge",
+    swatchHex: "#6366f1",
+    fillDark: "#282b66",
+    strokeDark: "#818cf8",
+    textDark: "#e0e7ff",
+    fillLight: "#c7d2fe",
+    strokeLight: "#4338ca",
+    textLight: "#1e1b4b",
+    carcass3D: "#312e81",
+    front3D: "#6366f1",
+    accent3D: "#a5b4fc"
+  },
+  corner: {
+    id: "corner",
+    label: "Corner Unit",
+    shortLabel: "Corner",
+    swatchHex: "#a855f7",
+    fillDark: "#3e2262",
+    strokeDark: "#c084fc",
+    textDark: "#f3e8ff",
+    fillLight: "#e9d5ff",
+    strokeLight: "#7e22ce",
+    textLight: "#3b0764",
+    carcass3D: "#581c87",
+    front3D: "#9333ea",
+    accent3D: "#d8b4fe"
+  },
+  appliance: {
+    id: "appliance",
+    label: "Oven / Appliance",
+    shortLabel: "Oven",
+    swatchHex: "#f43f5e",
+    fillDark: "#5b1c2d",
+    strokeDark: "#fb7185",
+    textDark: "#ffe4e6",
+    fillLight: "#fecdd3",
+    strokeLight: "#be123c",
+    textLight: "#4c0519",
+    carcass3D: "#881337",
+    front3D: "#e11d48",
+    accent3D: "#fda4af"
+  },
+  wardrobe: {
+    id: "wardrobe",
+    label: "Wardrobe / Closet",
+    shortLabel: "Wardrobe",
+    swatchHex: "#10b981",
+    fillDark: "#104637",
+    strokeDark: "#34d399",
+    textDark: "#d1fae5",
+    fillLight: "#a7f3d0",
+    strokeLight: "#047857",
+    textLight: "#022c22",
+    carcass3D: "#065f46",
+    front3D: "#10b981",
+    accent3D: "#6ee7b7"
+  },
+  media: {
+    id: "media",
+    label: "Media / Bookcase",
+    shortLabel: "Living",
+    swatchHex: "#8b5cf6",
+    fillDark: "#31245b",
+    strokeDark: "#a78bfa",
+    textDark: "#ede9fe",
+    fillLight: "#ddd6fe",
+    strokeLight: "#6d28d9",
+    textLight: "#2e1065",
+    carcass3D: "#4c1d95",
+    front3D: "#7c3aed",
+    accent3D: "#c4b5fd"
+  }
+};
+function getArchitecturalPalette(isDark) {
+  if (isDark) {
+    return {
+      floorFill: "rgba(18, 30, 48, 0.72)",
+      floor3D: "#152033",
+      wallStroke: "#4b5e7c",
+      wallSelected: "#38bdf8",
+      wallEdge: "#7c94b5",
+      wall3D: "#33445e",
+      wallCap3D: "#64748b",
+      doorFill: "rgba(217, 119, 6, 0.22)",
+      doorStroke: "#f59e0b",
+      doorSwing: "#fbbf24",
+      door3DLeaf: "#d9822b",
+      door3DFrame: "#475569",
+      windowFill: "rgba(14, 165, 233, 0.16)",
+      windowStroke: "#38bdf8",
+      windowGlass: "#7dd3fc",
+      window3DGlass: "#38bdf8",
+      window3DFrame: "#334155",
+      archwayStroke: "#2dd4bf",
+      archwayFill: "rgba(45, 212, 191, 0.14)",
+      archway3DFrame: "#14b8a6",
+      countertopFill: "rgba(56, 189, 248, 0.14)",
+      countertopStroke: "#38bdf8",
+      sinkCutoutFill: "rgba(6, 182, 212, 0.26)",
+      sinkCutoutStroke: "#22d3ee",
+      hobCutoutFill: "rgba(249, 115, 22, 0.26)",
+      hobCutoutStroke: "#fb923c",
+      fillerFill: "rgba(245, 158, 11, 0.34)",
+      fillerStroke: "#fbbf24",
+      filler3D: "#f59e0b",
+      frontIndicator: "#38bdf8"
+    };
+  }
+  return {
+    floorFill: "rgba(226, 232, 240, 0.55)",
+    floor3D: "#dce4ee",
+    wallStroke: "#334155",
+    wallSelected: "#0284c7",
+    wallEdge: "#1e293b",
+    wall3D: "#cbd5e1",
+    wallCap3D: "#64748b",
+    doorFill: "rgba(217, 119, 6, 0.18)",
+    doorStroke: "#b45309",
+    doorSwing: "#d97706",
+    door3DLeaf: "#c97a2c",
+    door3DFrame: "#334155",
+    windowFill: "rgba(2, 132, 199, 0.15)",
+    windowStroke: "#0284c7",
+    windowGlass: "#0ea5e9",
+    window3DGlass: "#38bdf8",
+    window3DFrame: "#1e293b",
+    archwayStroke: "#0f766e",
+    archwayFill: "rgba(15, 118, 110, 0.14)",
+    archway3DFrame: "#0f766e",
+    countertopFill: "rgba(2, 132, 199, 0.12)",
+    countertopStroke: "#0284c7",
+    sinkCutoutFill: "rgba(6, 182, 212, 0.22)",
+    sinkCutoutStroke: "#0891b2",
+    hobCutoutFill: "rgba(249, 115, 22, 0.22)",
+    hobCutoutStroke: "#c2410c",
+    fillerFill: "rgba(245, 158, 11, 0.28)",
+    fillerStroke: "#b45309",
+    filler3D: "#d97706",
+    frontIndicator: "#0284c7"
+  };
+}
+function hasRailInCabinet(cab) {
+  return (cab.rows ?? []).some((r) => (r.columns ?? []).some((c) => !!c.rail && c.rail !== "off"));
+}
+function hasOvenTowerSignature(cab) {
+  const n = cab.name.toLowerCase();
+  return n.includes("oven") || n.includes("microwave") || n.includes("appliance");
+}
+function hasMediaSignature(cab) {
+  const n = cab.name.toLowerCase();
+  return n.includes("tv") || n.includes("media") || n.includes("bookcase") || n.includes("console") || n.includes("living");
+}
+function hasWardrobeSignature(cab) {
+  const n = cab.name.toLowerCase();
+  return !cab.isKitchen || hasRailInCabinet(cab) || n.includes("wardrobe") || n.includes("closet") || n.includes("dressing");
+}
+function resolveCabinetColorCategory(cab) {
+  const t = cab.type;
+  if (t === "sinkBase") return "sink";
+  if (t === "cooktopBase") return "cooktop";
+  if (t === "fridgeHousing") return "fridge";
+  if (t === "cornerBase" || t === "cornerWall" || t === "L" || t === "C") return "corner";
+  if (t === "wall" || t === "openWall") return "wall";
+  if (hasOvenTowerSignature(cab)) return "appliance";
+  if (t === "tall") return hasWardrobeSignature(cab) ? "wardrobe" : "tall";
+  if (hasMediaSignature(cab)) return "media";
+  if (hasWardrobeSignature(cab)) return "wardrobe";
+  return "base";
+}
+function getCabinetCategoryColors(cab, isDark) {
+  const cat = resolveCabinetColorCategory(cab);
+  const entry = ROOM_CATEGORY_PALETTE[cat];
+  return {
+    category: cat,
+    entry,
+    fill: isDark ? entry.fillDark : entry.fillLight,
+    stroke: isDark ? entry.strokeDark : entry.strokeLight,
+    text: isDark ? entry.textDark : entry.textLight,
+    swatch: entry.swatchHex
+  };
+}
+var ROOM_LEGEND_ITEMS = [
+  { id: "base", label: "Base", color: ROOM_CATEGORY_PALETTE.base.swatchHex },
+  { id: "wall", label: "Upper", color: ROOM_CATEGORY_PALETTE.wall.swatchHex },
+  { id: "tall", label: "Tall", color: ROOM_CATEGORY_PALETTE.tall.swatchHex },
+  { id: "corner", label: "Corner", color: ROOM_CATEGORY_PALETTE.corner.swatchHex },
+  { id: "sink", label: "Sink", color: ROOM_CATEGORY_PALETTE.sink.swatchHex },
+  { id: "cooktop", label: "Hob", color: ROOM_CATEGORY_PALETTE.cooktop.swatchHex },
+  { id: "door", label: "Door", color: "#f59e0b" },
+  { id: "window", label: "Window", color: "#38bdf8" }
+];
+
 // tests/roomPlanner.regression.test.ts
 var room = createRectangularRoom(defaultRoomConfig("straight"), {
   width: 3600,
@@ -2085,8 +2359,30 @@ var distances = computeCabinetDistances(midCab, runCabinets, room);
 import_strict.default.equal(distances.leftMm, 0, "snapped middle cabinet has 0mm left clearance to neighbor");
 import_strict.default.equal(distances.rightMm, 0, "snapped middle cabinet has 0mm right clearance to neighbor");
 import_strict.default.equal(distances.backMm, 0, "snapped middle cabinet has 0mm back clearance to north wall");
-var serialized = JSON.stringify(roomWithOpenings);
+var serialized = JSON.stringify({ ...roomWithOpenings, roomColorMode: "finish" });
 var migrated = migrateRoomConfig(JSON.parse(serialized));
 import_strict.default.equal(migrated.openings?.length, 2, "migrateRoomConfig preserves valid wall openings after JSON roundtrip");
 import_strict.default.equal(migrated.snapGridMm, roomWithOpenings.snapGridMm, "migrateRoomConfig preserves grid snap step");
-console.log("PASS room planner: dimensions, L/U/polygon shapes, openings, smart snapping, resize, distances, and roundtrip checks");
+import_strict.default.equal(migrated.roomColorMode, "finish", "migrateRoomConfig preserves explicit finish color mode");
+import_strict.default.equal(migrateRoomConfig({}).roomColorMode, "category", "default roomColorMode is category");
+var sinkCab = makeCabinet("sinkBase", 800, 720, 560, "Sink Base", DEFAULT_SETTINGS);
+var hobCab = makeCabinet("cooktopBase", 900, 720, 560, "Hob Base", DEFAULT_SETTINGS);
+var wallCab = makeCabinet("wall", 600, 720, 320, "Wall Upper", DEFAULT_SETTINGS);
+var cornerCab = makeCabinet("cornerBase", 900, 720, 900, "Corner Base", DEFAULT_SETTINGS);
+var fridgeCab = makeCabinet("fridgeHousing", 700, 2100, 620, "Fridge Tower", DEFAULT_SETTINGS);
+import_strict.default.equal(resolveCabinetColorCategory(sinkCab), "sink");
+import_strict.default.equal(resolveCabinetColorCategory(hobCab), "cooktop");
+import_strict.default.equal(resolveCabinetColorCategory(wallCab), "wall");
+import_strict.default.equal(resolveCabinetColorCategory(cornerCab), "corner");
+import_strict.default.equal(resolveCabinetColorCategory(fridgeCab), "fridge");
+import_strict.default.notEqual(
+  getCabinetCategoryColors(sinkCab, true).fill,
+  getCabinetCategoryColors(hobCab, true).fill,
+  "sink and cooktop cabinets render with distinct category fill colors"
+);
+import_strict.default.notEqual(
+  getArchitecturalPalette(true).doorStroke,
+  getArchitecturalPalette(true).windowStroke,
+  "doors and windows use distinct architectural accent colors"
+);
+console.log("PASS room planner: dimensions, L/U/polygon shapes, openings, smart snapping, resize, distances, color palette, and roundtrip checks");

@@ -43,7 +43,7 @@ import {
 } from "../../lib/atcTools";
 import { cncProfileStartNodePoints } from "../../lib/gcode";
 import type { Toolpath } from "../../lib/toolpath";
-import type { CncSelectionTarget, CncStepId } from "./cncTypes";
+import type { CncSelectionTarget, CncPrimaryStepId } from "./cncTypes";
 import { CncExportPanel } from "./CncExportPanel";
 import { Btn } from "../ui";
 
@@ -158,7 +158,7 @@ export function CncRightInspector({
   batchExportMessage,
   estimatedSeconds,
 }: {
-  step: CncStepId;
+  step: CncPrimaryStepId;
   mode: CncWorkflowMode;
   basicMode: boolean;
   onToggleBasicMode: () => void;
@@ -266,11 +266,12 @@ export function CncRightInspector({
   batchExportMessage: string;
   estimatedSeconds: number | null;
 }) {
-  const [tab, setTab] = useState<"context" | "sheet" | "export">("context");
+  const [tab, setTab] = useState<"setup" | "inspect" | "export">("setup");
   useEffect(() => {
-    if (step === 6) setTab("export");
-    else if (step === 2) setTab("context");
-  }, [step]);
+    if (step === "export") setTab("export");
+    else if (step === "setup") setTab("setup");
+    else if (selectedOperation || focusBoard != null) setTab("inspect");
+  }, [step, selectedOperation, focusBoard]);
   const effectiveTab = tab;
 
   const isOutdatedPart = partOps.some((o) => o.outdated);
@@ -283,25 +284,25 @@ export function CncRightInspector({
     <aside className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-slate-50/80 dark:bg-[#09101a]" aria-label="CNC Context Inspector">
       {/* Inspector Header & Sub-Tabs */}
       <div className="shrink-0 flex items-center justify-between gap-1.5 border-b border-slate-200 dark:border-white/[0.08] bg-slate-100/80 dark:bg-[#0d1524] px-2.5 py-1.5">
-        <div className="flex items-center gap-1 rounded-[4px] border border-slate-300 dark:border-white/[0.1] bg-white dark:bg-black/25 p-0.5 text-[10px]">
+        <div className="flex items-center gap-0.5 rounded-[4px] border border-slate-300 dark:border-white/[0.1] bg-white dark:bg-black/25 p-0.5 text-[10px]">
           <button
             type="button"
-            onClick={() => setTab("context")}
-            className={`rounded-[3px] px-2 py-0.5 font-medium ${effectiveTab === "context" ? "bg-sky-600 text-white" : "text-ink-300 hover:text-ink-100"}`}
+            onClick={() => setTab("setup")}
+            className={`rounded-[3px] px-2 py-0.5 font-medium whitespace-nowrap shrink-0 ${effectiveTab === "setup" ? "bg-sky-600 text-white" : "text-ink-300 hover:text-ink-100"}`}
           >
-            {selectedOperation ? "Operation" : step === 2 ? "Machine" : "Inspector"}
+            Setup
           </button>
           <button
             type="button"
-            onClick={() => setTab("sheet")}
-            className={`rounded-[3px] px-2 py-0.5 font-medium ${effectiveTab === "sheet" ? "bg-sky-600 text-white" : "text-ink-300 hover:text-ink-100"}`}
+            onClick={() => setTab("inspect")}
+            className={`rounded-[3px] px-2 py-0.5 font-medium whitespace-nowrap shrink-0 ${effectiveTab === "inspect" ? "bg-sky-600 text-white" : "text-ink-300 hover:text-ink-100"}`}
           >
-            Setup &amp; Nest
+            Inspect &amp; Nest
           </button>
           <button
             type="button"
             onClick={() => setTab("export")}
-            className={`rounded-[3px] px-2 py-0.5 font-medium ${effectiveTab === "export" ? "bg-sky-600 text-white" : "text-ink-300 hover:text-ink-100"}`}
+            className={`rounded-[3px] px-2 py-0.5 font-medium whitespace-nowrap shrink-0 ${effectiveTab === "export" ? "bg-sky-600 text-white" : "text-ink-300 hover:text-ink-100"}`}
           >
             Export
           </button>
@@ -309,7 +310,7 @@ export function CncRightInspector({
         <button
           type="button"
           onClick={onToggleBasicMode}
-          className="inline-flex items-center gap-1 rounded-[4px] border border-slate-300 dark:border-white/[0.12] bg-white dark:bg-black/30 px-1.5 py-0.5 text-[10px] font-medium text-ink-200 hover:border-sky-500/50"
+          className="inline-flex items-center gap-1 rounded-[4px] border border-slate-300 dark:border-white/[0.12] bg-white dark:bg-black/30 px-1.5 py-0.5 text-[10px] font-medium text-ink-200 hover:border-sky-500/50 whitespace-nowrap shrink-0"
           title="Switch between Basic guided settings and full Advanced CAM parameters"
         >
           <SlidersHorizontal size={11} />
@@ -347,59 +348,73 @@ export function CncRightInspector({
             batchExportMessage={batchExportMessage}
             estimatedSeconds={estimatedSeconds}
           />
-        ) : effectiveTab === "context" ? (
+        ) : effectiveTab === "inspect" ? (
           <div className="p-2.5 space-y-2.5">
-            {/* Step 2 Machine Switcher Card */}
-            <div className="rounded-[5px] border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0d1626] p-2.5 space-y-2">
-              <div className="flex items-center justify-between gap-1.5">
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <Cpu size={13} className="text-sky-600 dark:text-sky-400 shrink-0" />
-                  <span className="truncate text-[11px] font-semibold text-ink-100">{profile?.name ?? "No Machine"}</span>
+            {mode === "nesting" && placedSheet && (
+              <div className="rounded-[5px] border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0d1626] p-2.5 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-ink-100">Sheet Nesting &amp; Cut Order</span>
+                  <Btn size="sm" variant="primary" className="!py-0.5 !px-2 text-[9.5px] whitespace-nowrap shrink-0" onClick={onReNestUnlocked}>
+                    <RefreshCw size={10} /> Re-nest Unlocked
+                  </Btn>
                 </div>
-                {profile?.extensionDrillUnit?.enabled && (
-                  <span className="shrink-0 rounded-[3px] border border-teal-500/35 bg-teal-50 dark:bg-teal-400/10 px-1 py-0.5 font-mono text-[9px] text-teal-700 dark:text-teal-300">
-                    <Drill size={9} className="inline mr-0.5" />9V+6H
-                  </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {onToggleArrangeSequence && (
+                    <Btn size="sm" variant={arrangeSequenceActive ? "ok" : "default"} className="!py-0.5 !px-1.5 text-[9.5px] whitespace-nowrap shrink-0" onClick={onToggleArrangeSequence}>
+                      {arrangeSequenceActive ? "Finish Sequence" : "Arrange Sequence"}
+                    </Btn>
+                  )}
+                  <Btn size="sm" variant="ghost" className="!py-0.5 !px-1.5 text-[9.5px] whitespace-nowrap shrink-0" onClick={onRestoreNestLayout}>Restore Layout</Btn>
+                  <Btn size="sm" variant="ghost" className="!py-0.5 !px-1.5 text-[9.5px] whitespace-nowrap shrink-0" onClick={onRestoreNestOrder} title="Reset to Top-Right → Bottom-Left default order">Reset (TR→BL)</Btn>
+                </div>
+                <label className="flex items-center gap-1.5 text-[9.5px] text-ink-300">
+                  <input type="checkbox" className="chk !h-3 !w-3" checked={applyStartNodeToSimilar} onChange={(e) => onToggleApplyStartNodeSimilar(e.target.checked)} />
+                  Apply chosen start node to similar parts
+                </label>
+                {focusBoard != null && placedSheet.placed[focusBoard] && (
+                  <div className="grid grid-cols-2 gap-1.5 rounded-[4px] border border-slate-200 dark:border-white/[0.07] bg-slate-50 dark:bg-black/20 p-1.5">
+                    <label className="text-[9px] text-ink-400">Placed X (mm)
+                      <input type="number" step="0.5" className="inp mt-0.5 !py-0.5 font-mono text-[10px]" value={placedSheet.placed[focusBoard].x}
+                        onChange={(e) => onSetPartPlacement(focusBoard, Number(e.target.value), placedSheet.placed[focusBoard].y)} />
+                    </label>
+                    <label className="text-[9px] text-ink-400">Placed Y (mm)
+                      <input type="number" step="0.5" className="inp mt-0.5 !py-0.5 font-mono text-[10px]" value={placedSheet.placed[focusBoard].y}
+                        onChange={(e) => onSetPartPlacement(focusBoard, placedSheet.placed[focusBoard].x, Number(e.target.value))} />
+                    </label>
+                    {onResetPartStartNode && defaultStartNodes && startNodesByPart[focusBoard] !== defaultStartNodes[focusBoard] && (
+                      <div className="col-span-2 flex items-center justify-between pt-0.5">
+                        <span className="text-[9px] text-ink-400">Start point customized (N{(startNodesByPart[focusBoard] ?? 0) + 1})</span>
+                        <Btn size="sm" variant="ghost" className="!py-0.5 !px-1.5 text-[9px]" onClick={() => onResetPartStartNode(focusBoard)}>
+                          Reset Bottom Midpoint
+                        </Btn>
+                      </div>
+                    )}
+                  </div>
                 )}
+                <div className="max-h-44 overflow-y-auto rounded-[4px] border border-slate-200 dark:border-white/[0.06] divide-y divide-slate-200/60 dark:divide-white/[0.04]">
+                  {partOrder.map((partIndex, orderIdx) => {
+                    const placed = placedSheet.placed[partIndex];
+                    if (!placed) return null;
+                    const profilePath = paths.find((p) => p.id.startsWith(`part-${partIndex + 1}-`) && p.kind === "profile");
+                    const nodeCount = profilePath?.points?.length ? cncProfileStartNodePoints(profilePath.points).length : 0;
+                    const selNode = (startNodesByPart[partIndex] ?? 0) % Math.max(1, nodeCount);
+                    return (
+                      <div key={`${placed.part.name}-${partIndex}`} className={`flex items-center justify-between gap-1 px-2 py-1 text-[10px] ${focusBoard === partIndex ? "bg-sky-500/10" : ""}`}>
+                        <button type="button" onClick={() => onFocusBoard(focusBoard === partIndex ? null : partIndex)} className="min-w-0 flex-1 text-left truncate">
+                          <span className="font-mono text-sky-600 dark:text-sky-300 mr-1">{String(orderIdx + 1).padStart(2, "0")}</span>
+                          <span className="font-medium text-ink-100">{placed.part.name}</span>
+                          {nodeCount > 0 && <span className="ml-1 text-[8.5px] text-ink-400">N{selNode + 1}</span>}
+                        </button>
+                        <div className="flex items-center shrink-0">
+                          <Btn size="sm" variant="ghost" className="!px-1 !py-0.5" disabled={orderIdx === 0} onClick={() => onMovePartOrder(partIndex, -1)}><ArrowUp size={11} /></Btn>
+                          <Btn size="sm" variant="ghost" className="!px-1 !py-0.5" disabled={orderIdx === partOrder.length - 1} onClick={() => onMovePartOrder(partIndex, 1)}><ArrowDown size={11} /></Btn>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
-              <div className="font-mono text-[9.5px] text-ink-400 tabular-nums">
-                {profile?.controllerModel ?? profile?.controller} · {profile?.workAreaX ?? 2440}×{profile?.workAreaY ?? 1220}×{profile?.workAreaZ ?? 160}mm · {profile?.tools.filter((t) => t.enabled).length ?? 0}/{profile?.toolChangerSlots ?? profile?.tools.length ?? 12} ATC
-              </div>
-              <div className="space-y-1">
-                {BUILTIN_MACHINE_PRESETS.map((preset) => {
-                  const isAct = profile?.id === preset.id;
-                  const shortTag =
-                    preset.id === IZZAT_MACHINE_PROFILE_ID
-                      ? "12-ATC · T4 4mm"
-                      : preset.id === QARNAWI_MACHINE_PROFILE_ID
-                        ? "20-ATC · T2 4mm"
-                        : preset.id === SYNTEC_E60_VERIFIED_MACHINE_ID
-                          ? "K4.TXT Ref · Z100 · Y3060"
-                          : preset.id === ATC_DRILL_UNIT_MACHINE_ID
-                            ? "9V + 6H Edge Boring"
-                            : "12-Slot Router · TDB";
-                  return (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      onClick={() => onSelectPresetMachine(preset.id)}
-                      className={`w-full rounded-[4px] border px-2 py-1 text-left text-[10px] transition-colors flex items-center justify-between gap-2 ${
-                        isAct
-                          ? "border-sky-500 bg-sky-500/[0.1] text-ink-100 font-semibold"
-                          : "border-slate-200 dark:border-white/[0.08] text-ink-300 hover:border-sky-500/40"
-                      }`}
-                    >
-                      <span className="truncate">{preset.label}</span>
-                      <span className="truncate font-mono text-[8.5px] text-ink-400 shrink-0">{shortTag}</span>
-                    </button>
-                  );
-                })}
-              </div>
-              <div className="flex items-center gap-1.5">
-                <Btn size="sm" className="flex-1" onClick={onOpenMachineModal}>Setup Wizard</Btn>
-                <Btn size="sm" className="flex-1" onClick={onOpenToolLibrary}><Wrench size={11} /> Tool Library</Btn>
-              </div>
-            </div>
+            )}
 
             {/* Selected Operation Inspector */}
             {selectedOperation && (
@@ -655,12 +670,68 @@ export function CncRightInspector({
               </div>
             )}
 
+          </div>
+        ) : (
+          /* SETUP & MACHINE CONFIGURATION TAB */
+          <div className="p-2.5 space-y-2.5">
+            {/* Machine Switcher Card */}
+            <div className="rounded-[5px] border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0d1626] p-2.5 space-y-2">
+              <div className="flex items-center justify-between gap-1.5">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <Cpu size={13} className="text-sky-600 dark:text-sky-400 shrink-0" />
+                  <span className="truncate text-[11px] font-semibold text-ink-100">{profile?.name ?? "No Machine"}</span>
+                </div>
+                {profile?.extensionDrillUnit?.enabled && (
+                  <span className="shrink-0 font-mono text-[9px] text-teal-700 dark:text-teal-300">
+                    <Drill size={9} className="inline mr-0.5" />9V+6H
+                  </span>
+                )}
+              </div>
+              <div className="font-mono text-[9.5px] text-ink-400 tabular-nums">
+                {profile?.controllerModel ?? profile?.controller} · {profile?.workAreaX ?? 1220}×{profile?.workAreaY ?? 3050}×{profile?.workAreaZ ?? 160}mm · {profile?.tools.filter((t) => t.enabled).length ?? 0}/{profile?.toolChangerSlots ?? profile?.tools.length ?? 12} ATC
+              </div>
+              <div className="space-y-1">
+                {BUILTIN_MACHINE_PRESETS.map((preset) => {
+                  const isAct = profile?.id === preset.id;
+                  const shortTag =
+                    preset.id === IZZAT_MACHINE_PROFILE_ID
+                      ? "1220×3050 · T4 4mm"
+                      : preset.id === QARNAWI_MACHINE_PROFILE_ID
+                        ? "1220×3050 · T2 4mm"
+                        : preset.id === SYNTEC_E60_VERIFIED_MACHINE_ID
+                          ? "K4.TXT Ref · Z100"
+                          : preset.id === ATC_DRILL_UNIT_MACHINE_ID
+                            ? "9V + 6H Edge"
+                            : "12-Slot Router";
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => onSelectPresetMachine(preset.id)}
+                      className={`w-full rounded-[4px] border px-2 py-1 text-left text-[10px] transition-colors flex items-center justify-between gap-2 ${
+                        isAct
+                          ? "border-sky-500 bg-sky-500/[0.1] text-ink-100 font-semibold"
+                          : "border-slate-200 dark:border-white/[0.08] text-ink-300 hover:border-sky-500/40"
+                      }`}
+                    >
+                      <span className="truncate">{preset.label}</span>
+                      <span className="truncate font-mono text-[8.5px] text-ink-400 shrink-0">{shortTag}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="flex items-center gap-1.5">
+                <Btn size="sm" className="flex-1 whitespace-nowrap" onClick={onOpenMachineModal}>Setup Wizard</Btn>
+                <Btn size="sm" className="flex-1 whitespace-nowrap" onClick={onOpenToolLibrary}><Wrench size={11} /> Tool Library</Btn>
+              </div>
+            </div>
+
             {/* Quick Safety Summary */}
             <div className="rounded-[5px] border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0d1626] p-2.5 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[10.5px] font-semibold text-ink-200">Spindle &amp; Clearance Sign-off</span>
                 <span className="font-mono text-[9px] text-sky-700 dark:text-sky-300">
-                  Z0: {materialZZero === "top" ? "Top of Material" : "Bottom (Table)"}
+                  Z0: {materialZZero === "top" ? "Top" : "Bottom (Table)"}
                 </span>
               </div>
               <div className="grid grid-cols-2 gap-2">
@@ -680,75 +751,6 @@ export function CncRightInspector({
                 <span>I verified this RPM ({spindleRpm}) against the physical machine/controller.</span>
               </label>
             </div>
-          </div>
-        ) : (
-          /* SETUP & NESTING PARAMETERS TAB */
-          <div className="p-2.5 space-y-2.5">
-            {mode === "nesting" && placedSheet && (
-              <div className="rounded-[5px] border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0d1626] p-2.5 space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-semibold text-ink-100">Sheet Nesting &amp; Cut Order</span>
-                  <Btn size="sm" variant="primary" className="!py-0.5 !px-2 text-[9.5px]" onClick={onReNestUnlocked}>
-                    <RefreshCw size={10} /> Re-nest Unlocked
-                  </Btn>
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {onToggleArrangeSequence && (
-                    <Btn size="sm" variant={arrangeSequenceActive ? "ok" : "default"} className="!py-0.5 !px-1.5 text-[9.5px]" onClick={onToggleArrangeSequence}>
-                      {arrangeSequenceActive ? "Finish Sequence" : "Arrange Sequence"}
-                    </Btn>
-                  )}
-                  <Btn size="sm" variant="ghost" className="!py-0.5 !px-1.5 text-[9.5px]" onClick={onRestoreNestLayout}>Restore Layout</Btn>
-                  <Btn size="sm" variant="ghost" className="!py-0.5 !px-1.5 text-[9.5px]" onClick={onRestoreNestOrder} title="Reset to Top-Right → Bottom-Left default order">Reset (TR→BL)</Btn>
-                </div>
-                <label className="flex items-center gap-1.5 text-[9.5px] text-ink-300">
-                  <input type="checkbox" className="chk !h-3 !w-3" checked={applyStartNodeToSimilar} onChange={(e) => onToggleApplyStartNodeSimilar(e.target.checked)} />
-                  Apply chosen start node to similar parts
-                </label>
-                {focusBoard != null && placedSheet.placed[focusBoard] && (
-                  <div className="grid grid-cols-2 gap-1.5 rounded-[4px] border border-slate-200 dark:border-white/[0.07] bg-slate-50 dark:bg-black/20 p-1.5">
-                    <label className="text-[9px] text-ink-400">Placed X (mm)
-                      <input type="number" step="0.5" className="inp mt-0.5 !py-0.5 font-mono text-[10px]" value={placedSheet.placed[focusBoard].x}
-                        onChange={(e) => onSetPartPlacement(focusBoard, Number(e.target.value), placedSheet.placed[focusBoard].y)} />
-                    </label>
-                    <label className="text-[9px] text-ink-400">Placed Y (mm)
-                      <input type="number" step="0.5" className="inp mt-0.5 !py-0.5 font-mono text-[10px]" value={placedSheet.placed[focusBoard].y}
-                        onChange={(e) => onSetPartPlacement(focusBoard, placedSheet.placed[focusBoard].x, Number(e.target.value))} />
-                    </label>
-                    {onResetPartStartNode && defaultStartNodes && startNodesByPart[focusBoard] !== defaultStartNodes[focusBoard] && (
-                      <div className="col-span-2 flex items-center justify-between pt-0.5">
-                        <span className="text-[9px] text-ink-400">Start point customized (N{(startNodesByPart[focusBoard] ?? 0) + 1})</span>
-                        <Btn size="sm" variant="ghost" className="!py-0.5 !px-1.5 text-[9px]" onClick={() => onResetPartStartNode(focusBoard)}>
-                          Reset Bottom Midpoint
-                        </Btn>
-                      </div>
-                    )}
-                  </div>
-                )}
-                <div className="max-h-44 overflow-y-auto rounded-[4px] border border-slate-200 dark:border-white/[0.06] divide-y divide-slate-200/60 dark:divide-white/[0.04]">
-                  {partOrder.map((partIndex, orderIdx) => {
-                    const placed = placedSheet.placed[partIndex];
-                    if (!placed) return null;
-                    const profilePath = paths.find((p) => p.id.startsWith(`part-${partIndex + 1}-`) && p.kind === "profile");
-                    const nodeCount = profilePath?.points?.length ? cncProfileStartNodePoints(profilePath.points).length : 0;
-                    const selNode = (startNodesByPart[partIndex] ?? 0) % Math.max(1, nodeCount);
-                    return (
-                      <div key={`${placed.part.name}-${partIndex}`} className={`flex items-center justify-between gap-1 px-2 py-1 text-[10px] ${focusBoard === partIndex ? "bg-sky-500/10" : ""}`}>
-                        <button type="button" onClick={() => onFocusBoard(focusBoard === partIndex ? null : partIndex)} className="min-w-0 flex-1 text-left truncate">
-                          <span className="font-mono text-sky-600 dark:text-sky-300 mr-1">{String(orderIdx + 1).padStart(2, "0")}</span>
-                          <span className="font-medium text-ink-100">{placed.part.name}</span>
-                          {nodeCount > 0 && <span className="ml-1 text-[8.5px] text-ink-400">N{selNode + 1}</span>}
-                        </button>
-                        <div className="flex items-center shrink-0">
-                          <Btn size="sm" variant="ghost" className="!px-1 !py-0.5" disabled={orderIdx === 0} onClick={() => onMovePartOrder(partIndex, -1)}><ArrowUp size={11} /></Btn>
-                          <Btn size="sm" variant="ghost" className="!px-1 !py-0.5" disabled={orderIdx === partOrder.length - 1} onClick={() => onMovePartOrder(partIndex, 1)}><ArrowDown size={11} /></Btn>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
 
             {/* ArtCAM-Style Material Setup Card */}
             <div className="rounded-[5px] border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0d1626] p-2.5 space-y-2">

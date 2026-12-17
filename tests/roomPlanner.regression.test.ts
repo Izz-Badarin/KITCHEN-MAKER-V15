@@ -18,6 +18,11 @@ import {
   snapCabinetInRoom,
 } from "../src/lib/roomPlanner";
 import { defaultRoomConfig, migrateRoomConfig } from "../src/lib/polyboard";
+import {
+  getArchitecturalPalette,
+  getCabinetCategoryColors,
+  resolveCabinetColorCategory,
+} from "../src/lib/roomPalette";
 
 const room = createRectangularRoom(defaultRoomConfig("straight"), {
   width: 3600,
@@ -146,10 +151,35 @@ assert.equal(distances.leftMm, 0, "snapped middle cabinet has 0mm left clearance
 assert.equal(distances.rightMm, 0, "snapped middle cabinet has 0mm right clearance to neighbor");
 assert.equal(distances.backMm, 0, "snapped middle cabinet has 0mm back clearance to north wall");
 
-// Test G: Project JSON migration roundtrip preserves openings and snap configuration
-const serialized = JSON.stringify(roomWithOpenings);
+// Test G: Project JSON migration roundtrip preserves openings, snap configuration, and roomColorMode
+const serialized = JSON.stringify({ ...roomWithOpenings, roomColorMode: "finish" });
 const migrated = migrateRoomConfig(JSON.parse(serialized));
 assert.equal(migrated.openings?.length, 2, "migrateRoomConfig preserves valid wall openings after JSON roundtrip");
 assert.equal(migrated.snapGridMm, roomWithOpenings.snapGridMm, "migrateRoomConfig preserves grid snap step");
+assert.equal(migrated.roomColorMode, "finish", "migrateRoomConfig preserves explicit finish color mode");
+assert.equal(migrateRoomConfig({}).roomColorMode, "category", "default roomColorMode is category");
 
-console.log("PASS room planner: dimensions, L/U/polygon shapes, openings, smart snapping, resize, distances, and roundtrip checks");
+// Test H: Color-coded Room Planner category and architectural palette mapping
+const sinkCab = makeCabinet("sinkBase", 800, 720, 560, "Sink Base", DEFAULT_SETTINGS);
+const hobCab = makeCabinet("cooktopBase", 900, 720, 560, "Hob Base", DEFAULT_SETTINGS);
+const wallCab = makeCabinet("wall", 600, 720, 320, "Wall Upper", DEFAULT_SETTINGS);
+const cornerCab = makeCabinet("cornerBase", 900, 720, 900, "Corner Base", DEFAULT_SETTINGS);
+const fridgeCab = makeCabinet("fridgeHousing", 700, 2100, 620, "Fridge Tower", DEFAULT_SETTINGS);
+
+assert.equal(resolveCabinetColorCategory(sinkCab), "sink");
+assert.equal(resolveCabinetColorCategory(hobCab), "cooktop");
+assert.equal(resolveCabinetColorCategory(wallCab), "wall");
+assert.equal(resolveCabinetColorCategory(cornerCab), "corner");
+assert.equal(resolveCabinetColorCategory(fridgeCab), "fridge");
+assert.notEqual(
+  getCabinetCategoryColors(sinkCab, true).fill,
+  getCabinetCategoryColors(hobCab, true).fill,
+  "sink and cooktop cabinets render with distinct category fill colors",
+);
+assert.notEqual(
+  getArchitecturalPalette(true).doorStroke,
+  getArchitecturalPalette(true).windowStroke,
+  "doors and windows use distinct architectural accent colors",
+);
+
+console.log("PASS room planner: dimensions, L/U/polygon shapes, openings, smart snapping, resize, distances, color palette, and roundtrip checks");

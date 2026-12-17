@@ -31,6 +31,11 @@ import {
   type SnapGuideLine,
 } from "../../lib/roomPlanner";
 import { useUiTheme } from "../../lib/theme";
+import {
+  getArchitecturalPalette,
+  getCabinetCategoryColors,
+  ROOM_LEGEND_ITEMS,
+} from "../../lib/roomPalette";
 import type { RoomCursorReadout, RoomSelection, RoomTool } from "./roomTypes";
 
 interface ContextMenuState {
@@ -57,6 +62,7 @@ export function RoomPlan2DCanvas({
   tool,
   selection,
   showDimensions,
+  colorMode = "category",
   onSelect,
   onChangeRoom,
   onCommitCabinets,
@@ -74,6 +80,7 @@ export function RoomPlan2DCanvas({
   tool: RoomTool;
   selection: RoomSelection;
   showDimensions: boolean;
+  colorMode?: "category" | "finish";
   onSelect: (sel: RoomSelection) => void;
   onChangeRoom: (nextRoom: RoomConfig, historyLabel?: string) => void;
   onCommitCabinets: (nextCabinets: Cabinet[], historyLabel?: string) => void;
@@ -88,6 +95,7 @@ export function RoomPlan2DCanvas({
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const isDark = useUiTheme() === "dark";
+  const arch = useMemo(() => getArchitecturalPalette(isDark), [isDark]);
 
   // View transform: screen = world * scale + pan
   const [view, setView] = useState<{ scale: number; panX: number; panY: number }>({
@@ -805,12 +813,13 @@ export function RoomPlan2DCanvas({
     const p1 = worldToScreen(sx, sy);
     const p2 = worldToScreen(ex, ey);
     const isSel = selection.kind === "opening" && selection.id === op.id;
-    const strokeCol = isSel ? (isDark ? "#fb923c" : "#ea580c") : op.kind === "window" ? (isDark ? "#38bdf8" : "#0284c7") : isDark ? "#f8fafc" : "#0f172a";
+    const selCol = isDark ? "#fb923c" : "#ea580c";
     const thickPx = Math.max(5, wall.thickness * view.scale);
     const widthPx = Math.hypot(p2.x - p1.x, p2.y - p1.y);
     const angleDeg = (Math.atan2(p2.y - p1.y, p2.x - p1.x) * 180) / Math.PI;
 
     if (op.kind === "window") {
+      const strokeCol = isSel ? selCol : arch.windowStroke;
       return (
         <g
           key={op.id}
@@ -833,14 +842,15 @@ export function RoomPlan2DCanvas({
           }}
           style={{ cursor: tool === "select" ? "pointer" : undefined }}
         >
-          <rect x={0} y={-thickPx / 2 - 2} width={widthPx} height={thickPx + 4} fill={isDark ? "#0b121e" : "#ffffff"} stroke={strokeCol} strokeWidth={isSel ? 2.2 : 1.4} />
-          <line x1={2} y1={-1.5} x2={widthPx - 2} y2={-1.5} stroke={isDark ? "#38bdf8" : "#0284c7"} strokeWidth={1.3} />
-          <line x1={2} y1={1.5} x2={widthPx - 2} y2={1.5} stroke={isDark ? "#38bdf8" : "#0284c7"} strokeWidth={1.3} />
+          <rect x={0} y={-thickPx / 2 - 2} width={widthPx} height={thickPx + 4} fill={arch.windowFill} stroke={strokeCol} strokeWidth={isSel ? 2.2 : 1.5} />
+          <line x1={2} y1={-1.5} x2={widthPx - 2} y2={-1.5} stroke={arch.windowGlass} strokeWidth={1.6} />
+          <line x1={2} y1={1.5} x2={widthPx - 2} y2={1.5} stroke={arch.windowGlass} strokeWidth={1.6} />
         </g>
       );
     }
 
     if (op.kind === "archway") {
+      const strokeCol = isSel ? selCol : arch.archwayStroke;
       return (
         <g
           key={op.id}
@@ -852,12 +862,14 @@ export function RoomPlan2DCanvas({
           }}
           style={{ cursor: tool === "select" ? "pointer" : undefined }}
         >
-          <rect x={0} y={-thickPx / 2 - 2} width={widthPx} height={thickPx + 4} fill={isDark ? "#0b121e" : "#ffffff"} stroke={strokeCol} strokeWidth={1.2} strokeDasharray="4 3" />
+          <rect x={0} y={-thickPx / 2 - 2} width={widthPx} height={thickPx + 4} fill={arch.archwayFill} stroke={strokeCol} strokeWidth={isSel ? 2.2 : 1.4} strokeDasharray="4 3" />
         </g>
       );
     }
 
-    // Architectural door with dashed swing arc
+    // Architectural door with warm amber-gold leaf & swing arc
+    const strokeCol = isSel ? selCol : arch.doorStroke;
+    const swingCol = isSel ? selCol : arch.doorSwing;
     const inwardSign = op.openInward !== false ? 1 : -1;
     // Check whether (nx, ny) points same side as local +y after wall rotation
     const wallSideCross = tx * ny - ty * nx;
@@ -890,13 +902,13 @@ export function RoomPlan2DCanvas({
         }}
         style={{ cursor: tool === "select" ? "pointer" : undefined }}
       >
-        <rect x={0} y={-thickPx / 2 - 2} width={widthPx} height={thickPx + 4} fill={isDark ? "#0b121e" : "#ffffff"} stroke={strokeCol} strokeWidth={isSel ? 2 : 1.1} />
-        <line x1={hx} y1={0} x2={hx} y2={arcY} stroke={strokeCol} strokeWidth={2.2} />
+        <rect x={0} y={-thickPx / 2 - 2} width={widthPx} height={thickPx + 4} fill={arch.doorFill} stroke={strokeCol} strokeWidth={isSel ? 2.2 : 1.3} />
+        <line x1={hx} y1={0} x2={hx} y2={arcY} stroke={strokeCol} strokeWidth={2.5} strokeLinecap="round" />
         <path
           d={`M ${tipX} 0 A ${widthPx} ${widthPx} 0 0 ${sweepFlag} ${hx} ${arcY}`}
           fill="none"
-          stroke={strokeCol}
-          strokeWidth={1.1}
+          stroke={swingCol}
+          strokeWidth={1.25}
           strokeDasharray="4 3"
         />
       </g>
@@ -921,11 +933,11 @@ export function RoomPlan2DCanvas({
       onDrop={handleDrop}
     >
       {/* Top-right subtle zoom + fit floating controls */}
-      <div className="pointer-events-auto absolute right-2.5 top-2.5 z-10 flex items-center gap-1 rounded-[4px] border border-slate-200 dark:border-white/[0.12] bg-white/95 dark:bg-[#0b121e]/95 px-1.5 py-1 shadow-sm text-[11px] font-mono tabular-nums">
+      <div className="pointer-events-auto absolute right-2.5 top-2.5 z-10 flex items-center gap-1 rounded-[4px] border border-slate-300/80 dark:border-white/[0.12] bg-ink-850/95 dark:bg-[#0b121e]/95 px-1.5 py-1 shadow-sm text-[11px] font-mono tabular-nums">
         <button
           type="button"
           onClick={() => setView((v) => ({ ...v, scale: Math.max(0.03, v.scale * 0.85) }))}
-          className="px-1.5 py-0.5 rounded hover:bg-slate-100 dark:hover:bg-white/[0.08]"
+          className="px-1.5 py-0.5 rounded hover:bg-slate-200/70 dark:hover:bg-white/[0.08]"
           title="Zoom Out"
         >
           −
@@ -934,25 +946,38 @@ export function RoomPlan2DCanvas({
         <button
           type="button"
           onClick={() => setView((v) => ({ ...v, scale: Math.min(0.8, v.scale * 1.18) }))}
-          className="px-1.5 py-0.5 rounded hover:bg-slate-100 dark:hover:bg-white/[0.08]"
+          className="px-1.5 py-0.5 rounded hover:bg-slate-200/70 dark:hover:bg-white/[0.08]"
           title="Zoom In"
         >
           +
         </button>
-        <div className="mx-0.5 h-3.5 w-px bg-slate-200 dark:bg-white/[0.12]" />
+        <div className="mx-0.5 h-3.5 w-px bg-slate-300/80 dark:bg-white/[0.12]" />
         <button
           type="button"
           onClick={fitView}
-          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-slate-100 dark:hover:bg-white/[0.08] font-sans font-medium text-ink-200"
+          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-slate-200/70 dark:hover:bg-white/[0.08] font-sans font-medium text-ink-200"
           title="Fit Room to Viewport"
         >
           <Maximize2 size={11} /> Fit
         </button>
       </div>
 
+      {/* Bottom-left color legend bar */}
+      <div className="pointer-events-none absolute left-2.5 bottom-2.5 z-10 hidden sm:flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded-[4px] border border-slate-300/70 dark:border-white/[0.12] bg-ink-850/90 dark:bg-[#0b121e]/90 px-2.5 py-1 shadow-sm backdrop-blur-sm text-[10px]">
+        {ROOM_LEGEND_ITEMS.map((item) => (
+          <span key={item.id} className="inline-flex items-center gap-1 font-medium text-ink-200">
+            <span
+              className="h-2 w-2 rounded-[2px] border border-black/15 dark:border-white/20"
+              style={{ backgroundColor: item.color }}
+            />
+            {item.label}
+          </span>
+        ))}
+      </div>
+
       {/* Draw Wall floating keyboard length bar */}
       {tool === "draw-wall" && (
-        <div className="pointer-events-none absolute left-3 top-2.5 z-10 rounded-[4px] border border-sky-500/40 bg-white/95 dark:bg-[#0b121e]/95 px-2.5 py-1.5 shadow-md text-[11px]">
+        <div className="pointer-events-none absolute left-3 top-2.5 z-10 rounded-[4px] border border-sky-500/40 bg-ink-850/95 dark:bg-[#0b121e]/95 px-2.5 py-1.5 shadow-md text-[11px]">
           <div className="font-semibold text-sky-700 dark:text-sky-300">
             {drawStart ? "Draw Wall — Click next point or type mm + Enter" : "Draw Wall — Click first corner point"}
           </div>
@@ -966,7 +991,7 @@ export function RoomPlan2DCanvas({
 
       {catalogDragOver && (
         <div className="pointer-events-none absolute inset-4 z-30 flex items-center justify-center rounded-[5px] border-2 border-dashed border-sky-500 bg-sky-500/10">
-          <span className="rounded-[4px] border border-sky-500/40 bg-white dark:bg-[#0b121e] px-3.5 py-2 text-[12px] font-semibold text-sky-800 dark:text-sky-200 shadow-lg">
+          <span className="rounded-[4px] border border-sky-500/40 bg-ink-850 dark:bg-[#0b121e] px-3.5 py-2 text-[12px] font-semibold text-sky-800 dark:text-sky-200 shadow-lg">
             Drop to place cabinet &amp; auto-snap to nearest wall
           </span>
         </div>
@@ -1013,7 +1038,7 @@ export function RoomPlan2DCanvas({
                 return `${s.x},${s.y}`;
               })
               .join(" ")}
-            fill={isDark ? "rgba(30, 41, 59, 0.38)" : "rgba(226, 232, 240, 0.48)"}
+            fill={arch.floorFill}
             stroke="none"
           />
         )}
@@ -1032,25 +1057,28 @@ export function RoomPlan2DCanvas({
                   width={wPx}
                   height={dPx}
                   rx={2}
-                  fill={isDark ? "rgba(56, 189, 248, 0.08)" : "rgba(2, 132, 199, 0.08)"}
-                  stroke={isDark ? "#38bdf8" : "#0284c7"}
-                  strokeWidth={1}
+                  fill={arch.countertopFill}
+                  stroke={arch.countertopStroke}
+                  strokeWidth={1.15}
                   strokeDasharray="6 3"
                 />
-                {slab.cutouts.map((co) => (
-                  <rect
-                    key={co.id}
-                    x={p.x + co.x * view.scale}
-                    y={p.y + co.z * view.scale}
-                    width={Math.max(4, co.width * view.scale)}
-                    height={Math.max(4, co.depth * view.scale)}
-                    rx={2}
-                    fill={isDark ? "rgba(251, 146, 60, 0.14)" : "rgba(194, 89, 11, 0.12)"}
-                    stroke={isDark ? "#fb923c" : "#c2590b"}
-                    strokeWidth={1.1}
-                    strokeDasharray="3 2"
-                  />
-                ))}
+                {slab.cutouts.map((co) => {
+                  const isSinkCutout = `${co.id} ${co.label ?? ""}`.toLowerCase().includes("sink");
+                  return (
+                    <rect
+                      key={co.id}
+                      x={p.x + co.x * view.scale}
+                      y={p.y + co.z * view.scale}
+                      width={Math.max(4, co.width * view.scale)}
+                      height={Math.max(4, co.depth * view.scale)}
+                      rx={2}
+                      fill={isSinkCutout ? arch.sinkCutoutFill : arch.hobCutoutFill}
+                      stroke={isSinkCutout ? arch.sinkCutoutStroke : arch.hobCutoutStroke}
+                      strokeWidth={1.35}
+                      strokeDasharray="3 2"
+                    />
+                  );
+                })}
               </g>
             );
           })}
@@ -1076,7 +1104,7 @@ export function RoomPlan2DCanvas({
                 y1={p1.y}
                 x2={p2.x}
                 y2={p2.y}
-                stroke={selected ? (isDark ? "#38bdf8" : "#0284c7") : isDark ? "#475569" : "#334155"}
+                stroke={selected ? arch.wallSelected : arch.wallStroke}
                 strokeWidth={thickPx}
                 strokeLinecap="square"
                 onPointerDown={(e) => {
@@ -1097,6 +1125,16 @@ export function RoomPlan2DCanvas({
                 }}
                 style={{ cursor: tool === "select" ? "pointer" : undefined }}
               />
+              <line
+                x1={p1.x}
+                y1={p1.y}
+                x2={p2.x}
+                y2={p2.y}
+                stroke={selected ? "#7dd3fc" : arch.wallEdge}
+                strokeWidth={1.1}
+                strokeOpacity={0.85}
+                className="pointer-events-none"
+              />
               {showDimensions && (
                 <g
                   onClick={(e) => openWallDimEditor(w, e)}
@@ -1108,8 +1146,8 @@ export function RoomPlan2DCanvas({
                     width={56}
                     height={18}
                     rx={3}
-                    fill={selected ? (isDark ? "#0284c7" : "#0369a1") : isDark ? "rgba(11,18,30,0.92)" : "rgba(255,255,255,0.94)"}
-                    stroke={selected ? "#38bdf8" : isDark ? "#334155" : "#cbd5e1"}
+                    fill={selected ? (isDark ? "#0284c7" : "#0369a1") : isDark ? "rgba(11,18,30,0.92)" : "rgba(255,255,255,0.96)"}
+                    stroke={selected ? "#38bdf8" : isDark ? "#334155" : "#94a3b8"}
                     strokeWidth={1}
                   />
                   <text
@@ -1186,9 +1224,9 @@ export function RoomPlan2DCanvas({
               y={p.y}
               width={Math.max(4, f.width * view.scale)}
               height={Math.max(4, f.depth * view.scale)}
-              fill={isDark ? "rgba(251, 146, 60, 0.25)" : "rgba(194, 89, 11, 0.18)"}
-              stroke={isDark ? "#fb923c" : "#c2590b"}
-              strokeWidth={1}
+              fill={arch.fillerFill}
+              stroke={arch.fillerStroke}
+              strokeWidth={1.15}
             />
           );
         })}
@@ -1221,15 +1259,10 @@ export function RoomPlan2DCanvas({
           const isSel = selection.kind === "cabinet" && selection.id === cab.id;
           const isUpper = cab.type === "wall" || cab.type === "openWall" || cab.type === "cornerWall";
           const iss = issueByCab.get(cab.id);
-          const baseFill = cab.roomFinishColor || cab.plan?.finishColor
-            ? cab.roomFinishColor || cab.plan?.finishColor
-            : isDark
-              ? isUpper
-                ? "#16334d"
-                : "#1b2e47"
-              : isUpper
-                ? "#e0f2fe"
-                : "#e2e8f0";
+          const catColors = getCabinetCategoryColors(cab, isDark);
+          const customFinish = cab.roomFinishColor || cab.plan?.finishColor;
+          const useFinishColor = colorMode === "finish" && !!customFinish;
+          const baseFill = useFinishColor ? customFinish! : catColors.fill;
           const strokeCol = iss
             ? iss.severity === "err"
               ? "#ef4444"
@@ -1238,9 +1271,16 @@ export function RoomPlan2DCanvas({
               ? isDark
                 ? "#38bdf8"
                 : "#0284c7"
-              : isDark
-                ? "#4a76a8"
-                : "#475569";
+              : catColors.stroke;
+          const textCol = isSel
+            ? isDark
+              ? "#e0f2fe"
+              : "#0c4a6e"
+            : useFinishColor
+              ? isDark
+                ? "#f1f5f9"
+                : "#0f172a"
+              : catColors.text;
 
           // Front face indicator line matching 0=South(+Z), 90=East(+X), 180=North(-Z), 270=West(-X)
           const r = Math.round(fp.rotDeg / 90) % 4;
@@ -1281,18 +1321,30 @@ export function RoomPlan2DCanvas({
                 height={dPx}
                 rx={2}
                 fill={baseFill}
-                fillOpacity={isUpper ? 0.65 : 0.92}
+                fillOpacity={isUpper ? 0.72 : 0.92}
                 stroke={strokeCol}
-                strokeWidth={isSel ? 2.4 : iss ? 2 : 1.2}
+                strokeWidth={isSel ? 2.4 : iss ? 2 : 1.35}
                 strokeDasharray={isUpper ? "5 2" : undefined}
               />
+              {/* Distinct category marker accent dot in corner */}
+              {wPx > 14 && dPx > 14 && (
+                <rect
+                  x={pos.x + 3}
+                  y={pos.y + 3}
+                  width={5}
+                  height={5}
+                  rx={1}
+                  fill={catColors.swatch}
+                  className="pointer-events-none"
+                />
+              )}
               {isCorner(cab.type) && (
                 <line
                   x1={pos.x}
                   y1={pos.y}
                   x2={pos.x + wPx}
                   y2={pos.y + dPx}
-                  stroke={isDark ? "#fb923c" : "#c2590b"}
+                  stroke={catColors.stroke}
                   strokeWidth={1.2}
                   strokeDasharray="4 2"
                 />
@@ -1302,7 +1354,7 @@ export function RoomPlan2DCanvas({
                 y1={frontLine.y1}
                 x2={frontLine.x2}
                 y2={frontLine.y2}
-                stroke={isDark ? "#38bdf8" : "#0284c7"}
+                stroke={useFinishColor ? arch.frontIndicator : catColors.stroke}
                 strokeWidth={3}
               />
               {wPx > 32 && dPx > 22 && (
@@ -1311,7 +1363,7 @@ export function RoomPlan2DCanvas({
                     x={pos.x + wPx / 2}
                     y={pos.y + dPx / 2 - 2}
                     textAnchor="middle"
-                    fill={isSel ? (isDark ? "#7dd3fc" : "#0369a1") : isDark ? "#f1f5f9" : "#0f172a"}
+                    fill={textCol}
                     fontSize={10.5}
                     fontWeight={600}
                     className="pointer-events-none"
@@ -1322,7 +1374,8 @@ export function RoomPlan2DCanvas({
                     x={pos.x + wPx / 2}
                     y={pos.y + dPx / 2 + 10}
                     textAnchor="middle"
-                    fill={isDark ? "#cbd5e1" : "#334155"}
+                    fill={textCol}
+                    fillOpacity={0.82}
                     fontSize={9}
                     fontFamily="var(--font-mono)"
                     className="pointer-events-none"
@@ -1468,7 +1521,7 @@ export function RoomPlan2DCanvas({
       {/* Clickable inline dimension editor popover */}
       {dimEditor && (
         <div
-          className="absolute z-30 w-[210px] rounded-md border border-slate-200 dark:border-white/[0.15] bg-white dark:bg-[#0b121e] p-2.5 shadow-xl space-y-2"
+          className="absolute z-30 w-[210px] rounded-md border border-slate-300/80 dark:border-white/[0.15] bg-ink-850 dark:bg-[#0b121e] p-2.5 shadow-xl space-y-2"
           style={{ left: dimEditor.screenX, top: dimEditor.screenY }}
           onPointerDown={(e) => e.stopPropagation()}
         >
@@ -1504,7 +1557,7 @@ export function RoomPlan2DCanvas({
       {/* Right-click CAD Context Menu */}
       {ctxMenu && (
         <div
-          className="absolute z-40 w-48 rounded-md border border-slate-200 dark:border-white/[0.15] bg-white dark:bg-[#0a111c] p-1 shadow-xl text-[12px]"
+          className="absolute z-40 w-48 rounded-md border border-slate-300/80 dark:border-white/[0.15] bg-ink-850 dark:bg-[#0a111c] p-1 shadow-xl text-[12px]"
           style={{
             left: Math.min(size.w - 200, Math.max(8, ctxMenu.screenX)),
             top: Math.min(size.h - 190, Math.max(8, ctxMenu.screenY)),

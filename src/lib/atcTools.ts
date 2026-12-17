@@ -367,7 +367,7 @@ export function createIzzat12ToolPreset(id = IZZAT_MACHINE_PROFILE_ID): MachineT
     controllerModel: "Syntec E60 (Syntec-MM-Arcs-ATC *.TXT)",
     machineCategory: "nesting",
     axisConfig: "3-Axis XYZ · 12-Tool Linear ATC",
-    workAreaX: 3050,
+    workAreaX: 1220,
     workAreaY: 3050,
     workAreaZ: 160,
     maxSpindleRpm: 24000,
@@ -387,7 +387,7 @@ export function createIzzat12ToolPreset(id = IZZAT_MACHINE_PROFILE_ID): MachineT
       toolChangerSlots: "confirmed",
     },
     machineNotes:
-      "عزات ابو رياش shared Syntec controller · 12-Tool ATC · Bottom-referenced Z0 · T4 (4.000 mm) default for cuts & circular G2 holes.",
+      "عزات ابو رياش shared Syntec controller · 1220×3050 mm bed · 12-Tool ATC · Bottom-referenced Z0 · T4 (4.000 mm) default for cuts & circular G2 holes.",
     postDialectId: "syntec-e60-atc",
     customConfigured: true,
     controller: "syntec-atc",
@@ -422,7 +422,7 @@ export function createQarnawi20ToolPreset(id = QARNAWI_MACHINE_PROFILE_ID): Mach
     controllerModel: "Syntec E60 (Syntec-MM-Arcs-ATC *.TXT)",
     machineCategory: "nesting",
     axisConfig: "3-Axis XYZ · 20-Tool Linear ATC",
-    workAreaX: 3050,
+    workAreaX: 1220,
     workAreaY: 3050,
     workAreaZ: 160,
     maxSpindleRpm: 24000,
@@ -442,7 +442,7 @@ export function createQarnawi20ToolPreset(id = QARNAWI_MACHINE_PROFILE_ID): Mach
       toolChangerSlots: "confirmed",
     },
     machineNotes:
-      "محمد القرناوي shared Syntec controller · 20-Tool ATC · Bottom-referenced Z0 · T2 (4.000 mm) default for cuts & circular G2 holes (F6000/F3000, Park Z120).",
+      "محمد القرناوي shared Syntec controller · 1220×3050 mm bed · 20-Tool ATC · Bottom-referenced Z0 · T2 (4.000 mm) default for cuts & circular G2 holes (F6000/F3000, Park Z120).",
     postDialectId: "syntec-e60-atc",
     customConfigured: true,
     controller: "syntec-atc",
@@ -473,13 +473,13 @@ export const BUILTIN_MACHINE_PRESETS: ReadonlyArray<{
   {
     id: IZZAT_MACHINE_PROFILE_ID,
     label: "Syntec ATC · عزات (12-Tool)",
-    subtitle: "Shared Syntec Controller · 12-Slot ATC · T4 = 4mm Cut & Hole Default",
+    subtitle: "1220×3050 mm Bed · 12-Slot ATC · T4 = 4mm Cut & Hole Default",
     factory: () => createIzzat12ToolPreset(IZZAT_MACHINE_PROFILE_ID),
   },
   {
     id: QARNAWI_MACHINE_PROFILE_ID,
     label: "Syntec ATC · محمد (20-Tool)",
-    subtitle: "Shared Syntec Controller · 20-Slot ATC · T2 = 4mm Cut & Hole Default · Park Z120",
+    subtitle: "1220×3050 mm Bed · 20-Slot ATC · T2 = 4mm Cut & Hole Default · Park Z120",
     factory: () => createQarnawi20ToolPreset(QARNAWI_MACHINE_PROFILE_ID),
   },
   {

@@ -75,23 +75,24 @@ export function CadSplit2DCanvas({
   const carcD = Math.round(effectiveCarcassDepth(cabinet, settings));
   const rawCarcD = Math.round(carcassDepth(cabinet, settings));
 
-  // Color tokens aligned to Architectural Blueprint Cobalt & Drafting Steel
+  // Clean Light CAD drafting schematic palette
   const palette = useMemo(
     () => ({
-      panelFill: isDark ? "#132237" : "#dbeafe",
-      panelStroke: isDark ? "#38bdf8" : "#0369a1",
-      doorFill: isDark ? "rgba(15, 118, 110, 0.14)" : "rgba(255, 255, 255, 0.72)",
-      doorStroke: isDark ? "#2dd4bf" : "#0f766e",
-      drawerFill: isDark ? "rgba(56, 189, 248, 0.10)" : "rgba(14, 165, 233, 0.10)",
-      zoneActiveFill: isDark ? "rgba(56, 189, 248, 0.14)" : "rgba(2, 132, 199, 0.10)",
+      panelFill: isDark ? "#172d4d" : "#e2e8f0",
+      panelStroke: isDark ? "#38bdf8" : "#334155",
+      doorFill: isDark ? "rgba(56, 189, 248, 0.14)" : "rgba(2, 132, 199, 0.08)",
+      doorStroke: isDark ? "#7dd3fc" : "#0284c7",
+      drawerFill: isDark ? "rgba(148, 163, 184, 0.12)" : "rgba(15, 23, 42, 0.05)",
+      drawerStroke: isDark ? "#94a3b8" : "#475569",
+      zoneActiveFill: isDark ? "rgba(56, 189, 248, 0.18)" : "rgba(2, 132, 199, 0.12)",
       zoneActiveStroke: isDark ? "#38bdf8" : "#0284c7",
-      panelSelFill: isDark ? "rgba(251, 146, 60, 0.28)" : "rgba(194, 89, 11, 0.22)",
-      panelSelStroke: isDark ? "#fb923c" : "#c2590b",
-      dimStroke: isDark ? "#64748b" : "#475569",
-      dimText: isDark ? "#cbd5e1" : "#1e293b",
+      panelSelFill: isDark ? "rgba(251, 146, 60, 0.34)" : "rgba(234, 88, 12, 0.22)",
+      panelSelStroke: isDark ? "#fb923c" : "#c2410c",
+      dimStroke: isDark ? "#94a3b8" : "#64748b",
+      dimText: isDark ? "#e2e8f0" : "#0f172a",
       accentText: isDark ? "#7dd3fc" : "#0369a1",
-      mutedFill: isDark ? "#0f172a" : "#e2e8f0",
-      backFill: isDark ? "#1e293b" : "#cbd5e1",
+      mutedFill: isDark ? "#132036" : "#e2e8f0",
+      backFill: isDark ? "#243652" : "#cbd5e1",
     }),
     [isDark],
   );
@@ -340,11 +341,11 @@ export function CadSplit2DCanvas({
       : "Cabinet Box";
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-[#f3f6fa] dark:bg-[#08101c] blueprint-grid select-none">
+    <div className="flex h-full min-h-0 flex-col bg-ink-900 dark:bg-[#08101c] blueprint-grid select-none">
       {/* Top 2D Drafting Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-white/[0.08] bg-white/95 dark:bg-[#0d1526] px-3 py-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-300/80 dark:border-white/[0.08] bg-[#e2eaf4] dark:bg-[#0d1526] px-3 py-1.5">
         <div className="flex items-center gap-1.5">
-          <div className="inline-flex rounded-md border border-slate-300 dark:border-white/[0.1] bg-slate-100 dark:bg-ink-900 p-0.5 text-[11px]">
+          <div className="inline-flex rounded-md border border-slate-300 dark:border-white/[0.1] bg-ink-900 dark:bg-ink-900 p-0.5 text-[11px]">
             <button
               type="button"
               onClick={() => setViewMode("front")}
@@ -368,7 +369,7 @@ export function CadSplit2DCanvas({
               <ScanEye size={11} /> Section
             </button>
           </div>
-          <span className="hidden sm:inline-flex items-center gap-1 rounded border border-slate-200 dark:border-white/[0.08] bg-slate-50 dark:bg-ink-900/70 px-2 py-0.5 text-[10.5px] font-medium text-sky-700 dark:text-sky-300">
+          <span className="hidden sm:inline-flex items-center gap-1 rounded border border-slate-300 dark:border-white/[0.08] bg-ink-850 dark:bg-ink-900/70 px-2 py-0.5 text-[10.5px] font-medium text-sky-700 dark:text-sky-300">
             <Layers size={11} /> {method.name}
           </span>
         </div>
@@ -377,8 +378,8 @@ export function CadSplit2DCanvas({
           <span
             className={`font-mono text-[10.5px] px-2 py-0.5 rounded border ${
               selectedPanelKey
-                ? "border-orange-500/40 bg-orange-50 text-orange-800 dark:border-orange-400/40 dark:bg-orange-400/10 dark:text-orange-200"
-                : "border-sky-500/30 bg-sky-50 text-sky-800 dark:border-sky-400/30 dark:bg-sky-400/10 dark:text-sky-200"
+                ? "border-orange-500/40 bg-orange-500/12 text-orange-800 dark:border-orange-400/40 dark:bg-orange-400/10 dark:text-orange-200"
+                : "border-sky-500/35 bg-sky-500/12 text-sky-800 dark:border-sky-400/30 dark:bg-sky-400/10 dark:text-sky-200"
             }`}
           >
             {selectedLabel}
@@ -390,26 +391,26 @@ export function CadSplit2DCanvas({
                 type="button"
                 onClick={handleQuickSplitH}
                 title="Split selected section into stacked rows"
-                className="inline-flex items-center gap-1 rounded border border-slate-300 dark:border-white/[0.1] bg-white dark:bg-ink-900 px-2 py-0.5 text-[10.5px] font-medium text-ink-200 hover:border-sky-500/50 hover:text-sky-700 dark:hover:text-sky-300"
+                className="inline-flex items-center gap-1 rounded border border-slate-300 dark:border-white/[0.1] bg-ink-850 dark:bg-ink-900 px-2 py-0.5 text-[10.5px] font-medium text-ink-200 hover:border-sky-500/50 hover:text-sky-700 dark:hover:text-sky-300"
               >
-                <Rows3 size={11} /> Split H
+                <Rows3 size={11} className="text-sky-600 dark:text-sky-400" /> Split H
               </button>
               <button
                 type="button"
                 onClick={handleQuickSplitV}
                 title="Split selected row into side-by-side columns"
-                className="inline-flex items-center gap-1 rounded border border-slate-300 dark:border-white/[0.1] bg-white dark:bg-ink-900 px-2 py-0.5 text-[10.5px] font-medium text-ink-200 hover:border-sky-500/50 hover:text-sky-700 dark:hover:text-sky-300"
+                className="inline-flex items-center gap-1 rounded border border-slate-300 dark:border-white/[0.1] bg-ink-850 dark:bg-ink-900 px-2 py-0.5 text-[10.5px] font-medium text-ink-200 hover:border-teal-500/50 hover:text-teal-700 dark:hover:text-teal-300"
               >
-                <Columns3 size={11} /> Split V
+                <Columns3 size={11} className="text-teal-600 dark:text-teal-400" /> Split V
               </button>
               {cabinet.rows.length > 1 && (
                 <button
                   type="button"
                   onClick={handleEqualizeRows}
                   title="Equalize row heights"
-                  className="inline-flex items-center gap-1 rounded border border-slate-300 dark:border-white/[0.1] bg-white dark:bg-ink-900 px-2 py-0.5 text-[10.5px] font-medium text-ink-200 hover:border-sky-500/50 hover:text-sky-700 dark:hover:text-sky-300"
+                  className="inline-flex items-center gap-1 rounded border border-slate-300 dark:border-white/[0.1] bg-ink-850 dark:bg-ink-900 px-2 py-0.5 text-[10.5px] font-medium text-ink-200 hover:border-amber-500/50 hover:text-amber-700 dark:hover:text-amber-300"
                 >
-                  <ArrowDownUp size={11} /> Equal
+                  <ArrowDownUp size={11} className="text-amber-600 dark:text-amber-400" /> Equal
                 </button>
               )}
             </div>
@@ -590,7 +591,7 @@ export function CadSplit2DCanvas({
                                   width={Math.max(8, cellW - 6)}
                                   height={fH}
                                   fill={palette.drawerFill}
-                                  stroke={palette.panelStroke}
+                                  stroke={palette.drawerStroke}
                                   strokeWidth={1.6}
                                   strokeDasharray={dr.hidden ? "5 3" : undefined}
                                 />
@@ -1021,7 +1022,7 @@ export function CadSplit2DCanvas({
 
         {/* Live Dragging Readout Chip */}
         {drag && (
-          <div className="pointer-events-none absolute left-1/2 top-4 -translate-x-1/2 rounded-md border border-sky-500/50 bg-white dark:bg-[#0d1526] px-3 py-1 font-mono text-[11.5px] font-semibold text-sky-700 dark:text-sky-300 shadow-lg">
+          <div className="pointer-events-none absolute left-1/2 top-4 -translate-x-1/2 rounded-md border border-sky-500/50 bg-ink-850 dark:bg-[#0d1526] px-3 py-1 font-mono text-[11.5px] font-semibold text-sky-700 dark:text-sky-300 shadow-lg">
             {drag.kind === "row"
               ? `R${drag.rowIdx + 1}: ${Math.round(drag.origH1 + drag.deltaMm)}mm · R${drag.rowIdx + 2}: ${Math.round(drag.origH2 - drag.deltaMm)}mm`
               : `C${drag.colIdx + 1}: ${Math.round(drag.origW1 + drag.deltaMm)}mm · C${drag.colIdx + 2}: ${Math.round(drag.origW2 - drag.deltaMm)}mm`}

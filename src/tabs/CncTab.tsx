@@ -2,8 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   AlertTriangle,
-  ArrowLeft,
-  ArrowRight,
   Check,
   CheckCircle2,
   Cpu,
@@ -12,10 +10,8 @@ import {
   PanelLeftOpen,
   PanelRightClose,
   PanelRightOpen,
-  Play,
   Redo2,
   RotateCcw,
-  SlidersHorizontal,
   Undo2,
   Wand2,
   Wrench,
@@ -78,17 +74,18 @@ import { createZipArchive } from "../lib/zip";
 import { useUiTheme } from "../lib/theme";
 import { Btn, Empty } from "../components/ui";
 import {
-  CNC_WORKFLOW_STEPS,
+  CNC_PRIMARY_STEPS,
   buildBackplot,
   buildGeometryPreviewMoves,
   hasRenderableToolpath,
+  mapValidationStepToPrimary,
   partStartPreferenceKey,
   partStartSimilarityPreferenceKey,
   pathLength,
   toolpathPassCount,
   type CncHistorySnapshot,
+  type CncPrimaryStepId,
   type CncSelectionTarget,
-  type CncStepId,
 } from "../components/cnc/cncTypes";
 import { CncLeftTreePanel } from "../components/cnc/CncLeftTreePanel";
 import { CncRightInspector } from "../components/cnc/CncRightInspector";
@@ -175,17 +172,17 @@ export function CncTab({
     settings.machineProfiles?.find((item) => item.id === settings.activeMachineProfileId) ??
     settings.machineProfiles?.[0];
 
-  // Step & Workspace Layout State
-  const [step, setStep] = useState<CncStepId>(1);
+  // Step & Workspace Layout State (Board-First Collapsible Layout)
+  const [step, setStep] = useState<CncPrimaryStepId>("simulate");
   const [viewMode, setViewMode] = useState<"2d" | "3d" | "gcode">(() => settings.cncSimulation.viewMode ?? "2d");
-  const [leftOpen, setLeftOpen] = useState(true);
-  const [rightOpen, setRightOpen] = useState(true);
-  const [leftWidth, setLeftWidth] = useState(280);
-  const [rightWidth, setRightWidth] = useState(340);
+  const [leftOpen, setLeftOpen] = useState(false);
+  const [rightOpen, setRightOpen] = useState(false);
+  const [leftWidth, setLeftWidth] = useState(272);
+  const [rightWidth, setRightWidth] = useState(332);
   const [machineModalOpen, setMachineModalOpen] = useState(false);
   const [toolModalOpen, setToolModalOpen] = useState(false);
-  const [bottomCollapsed, setBottomCollapsed] = useState(false);
-  const [bottomHeight, setBottomHeight] = useState(156);
+  const [bottomCollapsed, setBottomCollapsed] = useState(true);
+  const [bottomHeight, setBottomHeight] = useState(160);
   const [compareK4Requested, setCompareK4Requested] = useState(false);
 
   const workflowMode: CncWorkflowMode = cncState.workflowMode ?? "nesting";
@@ -1367,8 +1364,21 @@ export function CncTab({
     window.addEventListener("mouseup", onUp);
   };
 
+  const selectPrimaryStep = useCallback((nextStep: CncPrimaryStepId) => {
+    setStep(nextStep);
+    if (nextStep === "setup" || nextStep === "export") {
+      setRightOpen(true);
+    } else {
+      setLeftOpen(false);
+      setRightOpen(false);
+      setViewMode((cur) => (cur === "gcode" ? "2d" : cur));
+    }
+  }, []);
+
   const handleJumpToIssue = (issue: CncValidationIssue) => {
-    setStep(issue.stepTarget);
+    const target = mapValidationStepToPrimary(issue.stepTarget);
+    setStep(target);
+    setRightOpen(true);
     if (issue.affectedOperationId && issue.affectedPartKey) {
       setSelection({ kind: "operation", partKey: issue.affectedPartKey, operationId: issue.affectedOperationId });
       setPtpPartKey(issue.affectedPartKey);
@@ -1376,7 +1386,7 @@ export function CncTab({
       setSelection({ kind: "part", partKey: issue.affectedPartKey });
       setPtpPartKey(issue.affectedPartKey);
     }
-    if (issue.stepTarget === 5) setViewMode("2d");
+    if (target === "simulate") setViewMode("2d");
   };
 
   if (!machinableParts.length) {
@@ -1391,96 +1401,108 @@ export function CncTab({
     );
   }
 
-  const stepErrors = (s: CncStepId) => validationReport.errors.some((e) => e.stepTarget === s);
-  const stepWarnings = (s: CncStepId) => validationReport.warnings.some((w) => w.stepTarget === s);
+  const stepErrors = (s: CncPrimaryStepId) =>
+    validationReport.errors.some((e) => mapValidationStepToPrimary(e.stepTarget) === s);
+  const stepWarnings = (s: CncPrimaryStepId) =>
+    validationReport.warnings.some((w) => mapValidationStepToPrimary(w.stepTarget) === s);
   const ptpCandidates = partsForNesting.length ? partsForNesting : machinableParts;
   const ptpIdx = activePtpPart ? Math.max(0, ptpCandidates.findIndex((p) => partCanonicalKey(p) === partCanonicalKey(activePtpPart))) : 0;
 
   return (
     <div className="cad-pane flex flex-1 min-h-0 flex-col lg:overflow-hidden bg-ink-900 dark:bg-[#0b121e] anim-rise">
-      {/* TOP BAR: 6-STEP GUIDED WORKFLOW + GLOBAL MODE CONTROLS */}
-      <div className="shrink-0 border-b border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#09101a] px-2.5 py-1.5 space-y-1.5">
+      {/* SLIM TOP HEADER: MODE + 3-STEP WORKFLOW + GLOBAL ACTIONS */}
+      <div className="shrink-0 border-b border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#09101a] px-2.5 py-1.5 space-y-1">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          {/* Workflow Mode Toggle & Undo/Redo */}
-          <div className="flex flex-wrap items-center gap-1.5">
+          {/* Left: Workflow Mode + Undo/Redo */}
+          <div className="flex items-center gap-1.5 shrink-0">
             <div className="inline-flex rounded-[4px] border border-slate-300 dark:border-white/[0.12] bg-slate-100 dark:bg-black/30 p-0.5 text-[10.5px]">
               {(["nesting", "point-to-point"] as const).map((wm) => (
                 <button
                   key={wm}
                   type="button"
                   onClick={() => updateCncState((p) => ({ ...p, workflowMode: wm }))}
-                  className={`rounded-[3px] px-2.5 py-0.5 font-semibold transition-colors ${
+                  className={`rounded-[3px] px-2 py-0.5 font-semibold whitespace-nowrap shrink-0 transition-colors ${
                     workflowMode === wm ? "bg-sky-600 text-white" : "text-ink-300 hover:text-ink-100"
                   }`}
                 >
-                  {wm === "nesting" ? "Nesting CNC" : "Point-to-Point CNC"}
+                  {wm === "nesting" ? "Nesting" : "PTP"}
                 </button>
               ))}
             </div>
-
             <Btn size="sm" variant="ghost" onClick={handleUndo} disabled={!undoStack.length} title="Undo (Ctrl+Z)"><Undo2 size={12} /></Btn>
             <Btn size="sm" variant="ghost" onClick={handleRedo} disabled={!redoStack.length} title="Redo (Ctrl+Y)"><Redo2 size={12} /></Btn>
-
-            <button
-              type="button"
-              onClick={() => updateCncState((p) => ({ ...p, basicMode: !(p.basicMode ?? true) }))}
-              className="inline-flex items-center gap-1 rounded-[4px] border border-slate-300 dark:border-white/[0.12] px-2 py-0.5 text-[10.5px] font-medium text-ink-200 hover:border-sky-500/50"
-            >
-              <SlidersHorizontal size={11} />
-              {basicMode ? "Basic Mode" : "Advanced Mode"}
-            </button>
           </div>
 
-          {/* Right Quick Actions */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            {placedSheet && (
-              <span className="hidden xl:inline font-mono text-[10px] text-ink-400 mr-1">
-                {placedSheet.material.toUpperCase()} {placedSheet.thickness}mm
-              </span>
-            )}
-            <Btn size="sm" onClick={() => setMachineModalOpen(true)}>
-              <Cpu size={12} /> {profile?.name ?? "Machine Setup"}
+          {/* Center: Simplified 3-Step Workflow Bar */}
+          <nav className="flex items-center gap-1 min-w-0 overflow-x-auto" aria-label="CNC 3-Step Workflow">
+            {CNC_PRIMARY_STEPS.map((s) => {
+              const active = step === s.id;
+              const hasErr = stepErrors(s.id);
+              const hasWarn = !hasErr && stepWarnings(s.id);
+              const stepOrder = s.num;
+              const currentNum = step === "setup" ? 1 : step === "simulate" ? 2 : 3;
+              const completed = stepOrder < currentNum && !hasErr;
+              return (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => selectPrimaryStep(s.id)}
+                  title={s.description}
+                  className={`inline-flex items-center gap-1.5 rounded-[4px] border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                    active
+                      ? "border-sky-500 bg-sky-500/[0.12] dark:border-sky-400/70 dark:bg-sky-400/[0.15] text-ink-100"
+                      : hasErr
+                        ? "border-red-500/40 bg-red-50/50 dark:bg-red-500/[0.06] text-ink-200 hover:border-red-500/70"
+                        : "border-slate-200 dark:border-white/[0.08] bg-slate-50/70 dark:bg-black/20 text-ink-300 hover:text-ink-100"
+                  }`}
+                >
+                  <span>{s.shortLabel}</span>
+                  {hasErr ? (
+                    <AlertCircle size={12} className="text-red-500 shrink-0" />
+                  ) : hasWarn ? (
+                    <AlertTriangle size={12} className="text-amber-500 shrink-0" />
+                  ) : completed ? (
+                    <Check size={12} className="text-teal-500 shrink-0" />
+                  ) : null}
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Right: Machine, Tools, Validate, Export, Drawer Toggles */}
+          <div className="flex flex-wrap items-center gap-1 shrink-0">
+            <Btn size="sm" className="whitespace-nowrap shrink-0" onClick={() => setMachineModalOpen(true)} title="Machine profile & bed setup">
+              <Cpu size={12} /> <span className="max-w-[140px] truncate">{profile?.name ?? "Machine"}</span>
             </Btn>
-            <Btn size="sm" onClick={() => setToolModalOpen(true)}>
+            <Btn size="sm" className="whitespace-nowrap shrink-0" onClick={() => setToolModalOpen(true)}>
               <Wrench size={12} /> Tools ({profile?.tools.filter((t) => t.enabled).length ?? 0})
             </Btn>
-            <Btn size="sm" variant="default" onClick={() => handleAutoSelectToolsForPart()} title="Auto-select recommended ATC cutters & drills">
+            <Btn size="sm" variant="default" className="hidden xl:inline-flex whitespace-nowrap shrink-0" onClick={() => handleAutoSelectToolsForPart()} title="Auto-select recommended ATC cutters & drills">
               <Wand2 size={12} /> Auto-Tools
             </Btn>
             {workflowMode === "nesting" && (
-              <Btn size="sm" onClick={() => setRunId((r) => r + 1)} disabled={nestProgress.running}>
+              <Btn size="sm" className="whitespace-nowrap shrink-0" onClick={() => setRunId((r) => r + 1)} disabled={nestProgress.running}>
                 <RotateCcw size={12} className={nestProgress.running ? "animate-spin" : ""} /> Re-nest
               </Btn>
             )}
             <Btn
               size="sm"
-              variant="default"
-              onClick={() => {
-                setStep(5);
-                setViewMode("2d");
-                setHasSimulated(true);
-                setPlaying((v) => !v);
-              }}
-            >
-              <Play size={12} /> {playing ? "Pause" : "Simulate"}
-            </Btn>
-            <Btn
-              size="sm"
               variant={validationReport.errors.length > 0 ? "warn" : "default"}
+              className="whitespace-nowrap shrink-0"
               onClick={() => setBottomCollapsed(false)}
               title="Run & inspect safety diagnostics"
             >
-              <CheckCircle2 size={12} /> Validate ({validationReport.errors.length}E)
+              <CheckCircle2 size={12} /> {validationReport.errors.length > 0 ? `Check (${validationReport.errors.length}E)` : "Valid"}
             </Btn>
             <Btn
               size="sm"
               variant="ok"
+              className="whitespace-nowrap shrink-0"
               disabled={!validationReport.canExport || !activeProgram}
               onClick={() => {
                 if (!acknowledged || !rpmVerified) {
-                  setStep(6);
-                  setRightOpen(true);
-                  setBatchExportMessage("Confirm safety sign-off in Step 6 to download your NC file.");
+                  selectPrimaryStep("export");
+                  setBatchExportMessage("Confirm safety sign-off in 3. Export to download your NC file.");
                   return;
                 }
                 handleDownloadCurrent();
@@ -1489,68 +1511,17 @@ export function CncTab({
                 !validationReport.canExport || !activeProgram
                   ? "Resolve validation errors to enable CNC export"
                   : !acknowledged || !rpmVerified
-                    ? "Click to open Step 6 sign-off and download NC file"
+                    ? "Open 3. Export sign-off to download NC file"
                     : "Export NC Program"
               }
             >
               <Download size={12} /> Export {activeProgramExt}
             </Btn>
-            <Btn size="sm" variant="ghost" onClick={() => setLeftOpen((v) => !v)} title="Toggle Project Tree">
+            <Btn size="sm" variant={leftOpen ? "primary" : "ghost"} className="whitespace-nowrap shrink-0" onClick={() => setLeftOpen((v) => !v)} title="Toggle Parts Tree Drawer">
               {leftOpen ? <PanelLeftClose size={13} /> : <PanelLeftOpen size={13} />}
             </Btn>
-            <Btn size="sm" variant="ghost" onClick={() => setRightOpen((v) => !v)} title="Toggle Context Inspector">
+            <Btn size="sm" variant={rightOpen ? "primary" : "ghost"} className="whitespace-nowrap shrink-0" onClick={() => setRightOpen((v) => !v)} title="Toggle Inspector Drawer">
               {rightOpen ? <PanelRightClose size={13} /> : <PanelRightOpen size={13} />}
-            </Btn>
-          </div>
-        </div>
-
-        {/* 6-Step Guided Stepper Bar */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-          <div className="flex flex-1 items-center gap-1 min-w-0">
-            {CNC_WORKFLOW_STEPS.map((s) => {
-              const active = step === s.id;
-              const hasErr = stepErrors(s.id);
-              const hasWarn = !hasErr && stepWarnings(s.id);
-              const completed = s.id < step && !hasErr;
-              return (
-                <button
-                  key={s.id}
-                  type="button"
-                  onClick={() => {
-                    setStep(s.id);
-                    if (s.id === 5) setViewMode("2d");
-                  }}
-                  className={`flex min-w-[110px] flex-1 items-center justify-between gap-1.5 rounded-[4px] border px-2 py-1 text-left transition-colors ${
-                    active
-                      ? "border-sky-500 bg-sky-500/[0.12] dark:border-sky-400/70 dark:bg-sky-400/[0.14] text-ink-100"
-                      : hasErr
-                        ? "border-red-500/40 bg-red-50/50 dark:bg-red-500/[0.06] text-ink-200 hover:border-red-500/70"
-                        : "border-slate-200 dark:border-white/[0.08] bg-slate-50/70 dark:bg-black/20 text-ink-300 hover:text-ink-100"
-                  }`}
-                >
-                  <div className="min-w-0">
-                    <div className="truncate text-[10.5px] font-semibold">{s.shortLabel}</div>
-                    <div className="hidden xl:block truncate text-[9px] text-ink-400">{s.description}</div>
-                  </div>
-                  <span className="shrink-0">
-                    {hasErr ? (
-                      <AlertCircle size={12} className="text-red-500" />
-                    ) : hasWarn ? (
-                      <AlertTriangle size={12} className="text-amber-500" />
-                    ) : completed ? (
-                      <Check size={12} className="text-teal-500" />
-                    ) : null}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-          <div className="flex shrink-0 items-center gap-1">
-            <Btn size="sm" variant="default" disabled={step <= 1} onClick={() => setStep((s) => Math.max(1, s - 1) as CncStepId)}>
-              <ArrowLeft size={11} /> Back
-            </Btn>
-            <Btn size="sm" variant="primary" disabled={step >= 6} onClick={() => setStep((s) => Math.min(6, s + 1) as CncStepId)}>
-              Next <ArrowRight size={11} />
             </Btn>
           </div>
         </div>
@@ -1657,8 +1628,8 @@ export function CncTab({
               >
                 Z0: <strong className="text-sky-600 dark:text-sky-300">{materialZZero === "bottom" ? "Bottom" : "Top"}</strong>
               </button>
-              <span className="rounded-[4px] border border-slate-200 dark:border-white/[0.08] bg-slate-50 dark:bg-black/20 px-2 py-0.5 font-mono text-[9.5px] text-ink-400 whitespace-nowrap shrink-0">
-                Dir: Conventional
+              <span className="font-mono text-[10px] text-ink-400 tabular-nums whitespace-nowrap shrink-0">
+                Bed {profile?.workAreaX ?? 1220}×{profile?.workAreaY ?? 3050}mm · Conventional
               </span>
             </div>
           </div>
@@ -1674,6 +1645,18 @@ export function CncTab({
 
       {/* MAIN 3-COLUMN WORKSPACE: LEFT TREE | CENTER VIEWPORT | RIGHT INSPECTOR */}
       <div className="flex flex-1 min-h-0 flex-col lg:flex-row lg:overflow-hidden">
+        {!leftOpen && (
+          <button
+            type="button"
+            onClick={() => setLeftOpen(true)}
+            className="hidden lg:flex w-6 shrink-0 flex-col items-center justify-center gap-2 border-r border-slate-200 dark:border-white/[0.08] bg-slate-100/80 dark:bg-[#09101a] text-[9.5px] font-semibold uppercase tracking-wider text-ink-400 hover:bg-sky-500/10 hover:text-sky-600 dark:hover:text-sky-300 transition-colors"
+            title="Expand Parts & Sheets Tree"
+            aria-label="Expand Parts & Sheets Tree"
+          >
+            <PanelLeftOpen size={12} />
+            <span className="[writing-mode:vertical-rl] rotate-180 whitespace-nowrap">Parts &amp; Sheets</span>
+          </button>
+        )}
         {leftOpen && (
           <>
             <div
@@ -1747,6 +1730,8 @@ export function CncTab({
           onChangeViewMode={setViewMode}
           isDark={isDark}
           profile={profile}
+          machineHomeX={machineHomeX}
+          machineHomeY={machineHomeY}
           placedSheet={placedSheet}
           allSheets={activeGroup?.sheets ?? []}
           activeSheetIndex={activeSheetIndex}
@@ -1878,6 +1863,18 @@ export function CncTab({
           placementMessage={placementMessage}
         />
 
+        {!rightOpen && (
+          <button
+            type="button"
+            onClick={() => setRightOpen(true)}
+            className="hidden lg:flex w-6 shrink-0 flex-col items-center justify-center gap-2 border-l border-slate-200 dark:border-white/[0.08] bg-slate-100/80 dark:bg-[#09101a] text-[9.5px] font-semibold uppercase tracking-wider text-ink-400 hover:bg-sky-500/10 hover:text-sky-600 dark:hover:text-sky-300 transition-colors"
+            title="Expand Setup, Inspector & Export Drawer"
+            aria-label="Expand Setup, Inspector & Export Drawer"
+          >
+            <PanelRightOpen size={12} />
+            <span className="[writing-mode:vertical-rl] whitespace-nowrap">Setup &amp; Export</span>
+          </button>
+        )}
         {rightOpen && (
           <>
             <div
@@ -2069,7 +2066,7 @@ export function CncTab({
         onToggleCollapsed={() => setBottomCollapsed((v) => !v)}
         heightPx={bottomHeight}
         onChangeHeightPx={setBottomHeight}
-        onJumpToStep={(s) => setStep(s)}
+        onJumpToStep={(s) => selectPrimaryStep(s)}
         onJumpToIssue={handleJumpToIssue}
         mode={workflowMode}
         controller={postController}

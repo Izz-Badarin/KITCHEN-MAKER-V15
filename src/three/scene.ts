@@ -27,6 +27,7 @@ import {
 import { computeAutoCountertopRuns, resolveCabinetMethod, resolveCabinetShelfSettings, solveCarcassJoints } from "../lib/polyboard";
 import { DEFAULT_DRAWER_PROFILE_ID, DEFAULT_MACHINE_PROFILE_ID, DEFAULT_SLIDE_HOLE_PATTERNS, defaultDrawerProfiles, defaultMachineProfiles, plyMaterialById, plyMaterialOf } from "../lib/defaults";
 import { detectClosedRoomLoop, wallUnitAndNormal } from "../lib/roomPlanner";
+import { getArchitecturalPalette, resolveCabinetColorCategory, ROOM_CATEGORY_PALETTE } from "../lib/roomPalette";
 import { modelBounds } from "./bounds";
 
 /* ================= materials ================= */
@@ -116,7 +117,23 @@ const DEFAULT_SETTINGS_FALLBACK: Settings = {
   bomWastePct: 10,
 };
 
-function cabinetDisplaySettings(cabinet: Cabinet, settings: Settings): Settings {
+function cabinetDisplaySettings(cabinet: Cabinet, settings: Settings, useCategoryColors = false): Settings {
+  if (useCategoryColors) {
+    const pal = ROOM_CATEGORY_PALETTE[resolveCabinetColorCategory(cabinet)];
+    return {
+      ...settings,
+      mdfFinish: "white",
+      colorPlywood: pal.carcass3D,
+      colorMdf: pal.front3D,
+      colorBack: pal.carcass3D,
+      colorKick: pal.carcass3D,
+      plyMaterials: settings.plyMaterials.map((material) => ({
+        ...material,
+        color: pal.carcass3D,
+        solid: true,
+      })),
+    };
+  }
   const color = cabinet.roomFinishColor ?? cabinet.plan?.finishColor;
   if (!color || !/^#[0-9a-f]{6}$/i.test(color)) return settings;
   return {
@@ -1692,10 +1709,13 @@ export class CabinetViewer {
         x = Math.max(x, cab.layout!.x + q * (cab.width + spacing));
       }
     });
+    const useCategoryColors = !!opts.room && (opts.room.roomColorMode ?? "category") === "category";
     cabs.forEach((cab) => {
       const q = Math.max(1, cab.qty || 1);
+      const cabS = cabinetDisplaySettings(cab, S, useCategoryColors);
+      if (cabS !== S) mats = m(cabS);
       for (let i = 0; i < q; i++) {
-        const bc = buildCabinetGroup(cab, cabinetDisplaySettings(cab, S));
+        const bc = buildCabinetGroup(cab, cabS);
         bc.group.scale.setScalar(0.001);
         const rotDeg = cab.plan?.rotDeg && Number.isFinite(cab.plan.rotDeg) ? cab.plan.rotDeg : 0;
         if (opts.room) {
@@ -1744,6 +1764,7 @@ export class CabinetViewer {
         this.lastDimsData.push({ cab, S });
         this.applyLayers(bc);
       }
+      if (cabS !== S) mats = m(S);
     });
 
     if (opts.panels && opts.panels.length) {
@@ -2062,6 +2083,8 @@ export class CabinetViewer {
 function buildRoom3D(room: RoomConfig, cabs: Cabinet[], S: Settings, root: THREE.Group, theme: "light" | "dark") {
   const grp = new THREE.Group();
   grp.scale.setScalar(0.001);
+  const arch = getArchitecturalPalette(theme === "dark");
+  const isCategoryColor = (room.roomColorMode ?? "category") === "category";
   const walls = room.walls ?? [];
   const wallXs = walls.flatMap((wall) => [wall.x1, wall.x2]);
   const wallZs = walls.flatMap((wall) => [wall.y1, wall.y2]);
@@ -2074,7 +2097,7 @@ function buildRoom3D(room: RoomConfig, cabs: Cabinet[], S: Settings, root: THREE
   const floorMaxX = wallWidth >= 500 ? Math.max(...wallXs) : minX + floorWidth;
   const floorMaxZ = wallDepth >= 500 ? Math.max(...wallZs) : minZ + floorDepth;
   const floorMat = new THREE.MeshStandardMaterial({
-    color: theme === "light" ? "#d5dde8" : "#152033",
+    color: arch.floor3D,
     roughness: 0.92,
     metalness: 0.02,
   });
@@ -2097,28 +2120,43 @@ function buildRoom3D(room: RoomConfig, cabs: Cabinet[], S: Settings, root: THREE
 
   if (room.showWallsIn3D) {
     const wallMat = new THREE.MeshStandardMaterial({
-      color: theme === "light" ? "#e2e8f0" : "#223047",
-      roughness: 0.88,
-      metalness: 0.02,
+      color: arch.wall3D,
+      roughness: 0.85,
+      metalness: 0.03,
       transparent: true,
-      opacity: 0.56,
+      opacity: 0.62,
     });
-    const frameMat = new THREE.MeshStandardMaterial({
-      color: theme === "light" ? "#475569" : "#94a3b8",
+    const wallCapMat = new THREE.MeshStandardMaterial({
+      color: arch.wallCap3D,
       roughness: 0.55,
-      metalness: 0.08,
+      metalness: 0.1,
+    });
+    const doorFrameMat = new THREE.MeshStandardMaterial({
+      color: arch.door3DFrame,
+      roughness: 0.52,
+      metalness: 0.1,
+    });
+    const winFrameMat = new THREE.MeshStandardMaterial({
+      color: arch.window3DFrame,
+      roughness: 0.45,
+      metalness: 0.18,
+    });
+    const archFrameMat = new THREE.MeshStandardMaterial({
+      color: arch.archway3DFrame,
+      roughness: 0.5,
+      metalness: 0.1,
     });
     const doorLeafMat = new THREE.MeshStandardMaterial({
-      color: theme === "light" ? "#c8a982" : "#9c7b56",
-      roughness: 0.65,
-      metalness: 0.04,
+      color: arch.door3DLeaf,
+      roughness: 0.62,
+      metalness: 0.05,
     });
     const winGlassMat = new THREE.MeshStandardMaterial({
-      color: "#7dd3fc",
+      color: arch.window3DGlass,
       roughness: 0.08,
-      metalness: 0.1,
+      metalness: 0.12,
       transparent: true,
-      opacity: 0.34,
+      opacity: 0.42,
       depthWrite: false,
     });
 
@@ -2132,6 +2170,12 @@ function buildRoom3D(room: RoomConfig, cabs: Cabinet[], S: Settings, root: THREE
       wallGrp.position.set(w.x1 - nx * outward, 0, w.y1 - ny * outward);
       wallGrp.rotation.y = -Math.atan2(w.y2 - w.y1, w.x2 - w.x1);
       wallGrp.userData = { wallId: w.id };
+
+      // Crisp wall top coping accent strip
+      const coping = new THREE.Mesh(new THREE.BoxGeometry(len, 14, w.thickness + 6), wallCapMat);
+      coping.position.set(len / 2, w.height + 7, 0);
+      coping.userData = { wallId: w.id };
+      wallGrp.add(coping);
 
       const wallOpenings = openings
         .filter((op) => op.wallId === w.id)
@@ -2164,6 +2208,8 @@ function buildRoom3D(room: RoomConfig, cabs: Cabinet[], S: Settings, root: THREE
         const opGrp = new THREE.Group();
         opGrp.position.set(op.start + opW / 2, op.sillMm, 0);
         opGrp.userData = { wallId: w.id, openingId: op.id };
+
+        const frameMat = op.kind === "window" ? winFrameMat : op.kind === "archway" ? archFrameMat : doorFrameMat;
 
         // Architectural jambs + header frame
         const jambT = 36;
@@ -2216,9 +2262,11 @@ function buildRoom3D(room: RoomConfig, cabs: Cabinet[], S: Settings, root: THREE
   }
 
   for (const f of room.fillers ?? []) {
-    const mat = f.mat === "mdf"
-      ? new THREE.MeshStandardMaterial({ color: S.colorMdf, roughness: 0.6 })
-      : new THREE.MeshStandardMaterial({ color: plyMaterialById(S, f.matId ?? null).color, roughness: 0.72 });
+    const mat = isCategoryColor
+      ? new THREE.MeshStandardMaterial({ color: arch.filler3D, roughness: 0.55 })
+      : f.mat === "mdf"
+        ? new THREE.MeshStandardMaterial({ color: S.colorMdf, roughness: 0.6 })
+        : new THREE.MeshStandardMaterial({ color: plyMaterialById(S, f.matId ?? null).color, roughness: 0.72 });
     const fm = new THREE.Mesh(new THREE.BoxGeometry(f.width, f.height, f.depth), mat);
     fm.position.set(f.x + f.width / 2, f.y + f.height / 2, f.z + f.depth / 2);
     fm.castShadow = true;
@@ -2233,7 +2281,8 @@ function buildRoom3D(room: RoomConfig, cabs: Cabinet[], S: Settings, root: THREE
       roughness: 0.38,
       metalness: 0.08,
     });
-    const cutMat = new THREE.MeshBasicMaterial({ color: "#0284c7", transparent: true, opacity: 0.55 });
+    const sinkCutMat = new THREE.MeshBasicMaterial({ color: "#06b6d4", transparent: true, opacity: 0.68 });
+    const hobCutMat = new THREE.MeshBasicMaterial({ color: "#f97316", transparent: true, opacity: 0.68 });
     for (const slab of slabs) {
       const top = new THREE.Mesh(new THREE.BoxGeometry(slab.width, slab.thickness, slab.depth), ctMat);
       top.position.set(slab.x + slab.width / 2, slab.y + slab.thickness / 2, slab.z + slab.depth / 2);
@@ -2248,7 +2297,8 @@ function buildRoom3D(room: RoomConfig, cabs: Cabinet[], S: Settings, root: THREE
       }
 
       for (const co of slab.cutouts) {
-        const cm = new THREE.Mesh(new THREE.BoxGeometry(co.width, 4, co.depth), cutMat);
+        const isSink = `${co.id} ${co.label ?? ""}`.toLowerCase().includes("sink");
+        const cm = new THREE.Mesh(new THREE.BoxGeometry(co.width, 4, co.depth), isSink ? sinkCutMat : hobCutMat);
         cm.position.set(slab.x + co.x + co.width / 2, slab.y + slab.thickness + 2, slab.z + co.z + co.depth / 2);
         grp.add(cm);
       }

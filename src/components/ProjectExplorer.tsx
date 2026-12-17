@@ -1,6 +1,5 @@
 import { useMemo, useState } from "react";
 import {
-  Box,
   ChevronDown,
   ChevronRight,
   Copy,
@@ -287,7 +286,7 @@ export function ProjectExplorer({
       </div>
 
       {/* Mode Switcher: Project Tree | Catalog */}
-      <div className="grid grid-cols-2 border-b border-slate-200 dark:border-white/[0.08] bg-slate-100/90 dark:bg-[#09111e]">
+      <div className="grid grid-cols-2 border-b border-slate-200 dark:border-white/[0.08] bg-slate-100 dark:bg-[#09111e]">
         <button
           type="button"
           onClick={() => setMode("tree")}
@@ -384,7 +383,7 @@ export function ProjectExplorer({
             return (
               <div
                 key={cab.id}
-                className={isSelected ? "bg-sky-50/70 dark:bg-sky-400/[0.06]" : "hover:bg-slate-50 dark:hover:bg-white/[0.02]"}
+                className={isSelected ? "bg-sky-500/12 dark:bg-sky-400/[0.08]" : "hover:bg-slate-50 dark:hover:bg-white/[0.02]"}
               >
                 <div className="group flex items-center gap-1 px-2 py-1.5">
                   <button
@@ -402,7 +401,6 @@ export function ProjectExplorer({
                     className="flex min-w-0 flex-1 flex-col text-left"
                   >
                     <div className="flex items-center gap-1.5">
-                      <Box size={12} className={isSelected ? "text-sky-700 dark:text-sky-300 shrink-0" : "text-ink-400 shrink-0"} />
                       <span className={`truncate text-[12px] font-medium ${isSelected ? "text-sky-900 dark:text-sky-100 font-semibold" : "text-ink-100"}`}>
                         {cab.name}
                       </span>
@@ -410,7 +408,7 @@ export function ProjectExplorer({
                         <span className="font-mono text-[10px] tabular-nums text-sky-700 dark:text-sky-300">×{cab.qty}</span>
                       )}
                     </div>
-                    <div className="flex items-center gap-1.5 pl-4 font-mono text-[10px] tabular-nums text-ink-400">
+                    <div className="flex items-center gap-1.5 font-mono text-[10px] tabular-nums text-ink-400">
                       <span>{cab.width}×{cab.height}×{cab.depth}</span>
                       {health && health.err > 0 && (
                         <span className="text-red-700 dark:text-red-300">· {health.err} err</span>
@@ -442,7 +440,7 @@ export function ProjectExplorer({
                 </div>
 
                 {isOpen && (
-                  <div className="border-t border-slate-200/70 dark:border-white/[0.05] bg-white/60 dark:bg-[#09111e]/50 px-2 py-1 pl-5 space-y-0.5">
+                  <div className="border-t border-slate-300/70 dark:border-white/[0.05] bg-ink-850/75 dark:bg-[#09111e]/50 px-2 py-1 pl-5 space-y-0.5">
                     {stacked && (
                       <div className="px-1.5 py-0.5 text-[10px] font-mono tabular-nums text-ink-400">
                         {boxHeights.length} boxes ({boxHeights.join(" + ")})
@@ -604,7 +602,7 @@ export function ProjectExplorer({
                 ["H", quickH, setQuickH],
                 ["D", quickD, setQuickD],
               ] as const).map(([lbl, val, setter]) => (
-                <label key={lbl} className="flex items-center gap-1 rounded-[4px] border border-slate-300 dark:border-white/[0.08] bg-white dark:bg-[#0b121e] px-1.5 py-0.5">
+                <label key={lbl} className="flex items-center gap-1 rounded-[4px] border border-slate-300 dark:border-white/[0.08] bg-ink-850 dark:bg-[#0b121e] px-1.5 py-0.5">
                   <span className="font-mono text-[10px] text-ink-400">{lbl}</span>
                   <input
                     type="number"
@@ -634,7 +632,7 @@ export function ProjectExplorer({
                   className={`rounded-[3px] border px-1.5 py-0.5 font-mono text-[10px] tabular-nums transition-colors ${
                     quickW === wChip
                       ? "border-sky-600 bg-sky-600 dark:bg-sky-400 text-white dark:text-slate-950 font-semibold"
-                      : "border-slate-300 dark:border-white/[0.08] bg-white dark:bg-[#0b121e] text-ink-300 dark:text-ink-400 hover:text-ink-100"
+                      : "border-slate-300 dark:border-white/[0.08] bg-ink-850 dark:bg-[#0b121e] text-ink-300 dark:text-ink-400 hover:text-ink-100"
                   }`}
                 >
                   {wChip}
@@ -692,7 +690,7 @@ export function ProjectExplorer({
             <div className="px-2.5 py-1 text-[10px] text-ink-400 bg-slate-50/70 dark:bg-[#09111e]/50">
               Drag onto viewport or click <b className="text-ink-200">+</b> to insert
             </div>
-            {filteredPresets.map((preset) => {
+            {filteredPresets.map((preset: CatalogPreset) => {
               const wShown = quickW ?? preset.defaultDims[0];
               const hShown = quickH ?? preset.defaultDims[1];
               const dShown = quickD ?? preset.defaultDims[2];

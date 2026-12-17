@@ -33473,7 +33473,7 @@ function createIzzat12ToolPreset(id = IZZAT_MACHINE_PROFILE_ID) {
     controllerModel: "Syntec E60 (Syntec-MM-Arcs-ATC *.TXT)",
     machineCategory: "nesting",
     axisConfig: "3-Axis XYZ \xB7 12-Tool Linear ATC",
-    workAreaX: 3050,
+    workAreaX: 1220,
     workAreaY: 3050,
     workAreaZ: 160,
     maxSpindleRpm: 24e3,
@@ -33492,7 +33492,7 @@ function createIzzat12ToolPreset(id = IZZAT_MACHINE_PROFILE_ID) {
       workAreaTravel: "configured",
       toolChangerSlots: "confirmed"
     },
-    machineNotes: "\u0639\u0632\u0627\u062A \u0627\u0628\u0648 \u0631\u064A\u0627\u0634 shared Syntec controller \xB7 12-Tool ATC \xB7 Bottom-referenced Z0 \xB7 T4 (4.000 mm) default for cuts & circular G2 holes.",
+    machineNotes: "\u0639\u0632\u0627\u062A \u0627\u0628\u0648 \u0631\u064A\u0627\u0634 shared Syntec controller \xB7 1220\xD73050 mm bed \xB7 12-Tool ATC \xB7 Bottom-referenced Z0 \xB7 T4 (4.000 mm) default for cuts & circular G2 holes.",
     postDialectId: "syntec-e60-atc",
     customConfigured: true,
     controller: "syntec-atc",
@@ -33531,7 +33531,7 @@ function createQarnawi20ToolPreset(id = QARNAWI_MACHINE_PROFILE_ID) {
     controllerModel: "Syntec E60 (Syntec-MM-Arcs-ATC *.TXT)",
     machineCategory: "nesting",
     axisConfig: "3-Axis XYZ \xB7 20-Tool Linear ATC",
-    workAreaX: 3050,
+    workAreaX: 1220,
     workAreaY: 3050,
     workAreaZ: 160,
     maxSpindleRpm: 24e3,
@@ -33550,7 +33550,7 @@ function createQarnawi20ToolPreset(id = QARNAWI_MACHINE_PROFILE_ID) {
       workAreaTravel: "configured",
       toolChangerSlots: "confirmed"
     },
-    machineNotes: "\u0645\u062D\u0645\u062F \u0627\u0644\u0642\u0631\u0646\u0627\u0648\u064A shared Syntec controller \xB7 20-Tool ATC \xB7 Bottom-referenced Z0 \xB7 T2 (4.000 mm) default for cuts & circular G2 holes (F6000/F3000, Park Z120).",
+    machineNotes: "\u0645\u062D\u0645\u062F \u0627\u0644\u0642\u0631\u0646\u0627\u0648\u064A shared Syntec controller \xB7 1220\xD73050 mm bed \xB7 20-Tool ATC \xB7 Bottom-referenced Z0 \xB7 T2 (4.000 mm) default for cuts & circular G2 holes (F6000/F3000, Park Z120).",
     postDialectId: "syntec-e60-atc",
     customConfigured: true,
     controller: "syntec-atc",
@@ -34301,12 +34301,14 @@ function migrateSettings(raw) {
       const activeCutTool = tools2.find(
         (tool) => tool.toolNumber === profile.activeCutToolNumber && tool.enabled && tool.kind === "router"
       ) ?? tools2.find((tool) => tool.enabled && tool.kind === "router") ?? tools2[0];
+      const normalizedWorkAreaX = (profile.id === IZZAT_MACHINE_PROFILE_ID || profile.id === QARNAWI_MACHINE_PROFILE_ID) && profile.workAreaX === 3050 && profile.workAreaY === 3050 ? 1220 : profile.workAreaX;
       return {
         ...profile,
         id: profile.id || uid(),
         name: typeof profile.name === "string" && profile.name.trim() ? profile.name.trim() : "Custom CNC Machine",
         customConfigured: true,
         controller,
+        workAreaX: normalizedWorkAreaX,
         toolChangerSlots: profile.toolChangerSlots ?? slotCount,
         tools: tools2,
         activeCutToolNumber: activeCutTool?.toolNumber ?? 1,
@@ -41437,6 +41439,266 @@ function detectClosedRoomLoop(walls, tolMm = 20) {
   return null;
 }
 
+// src/lib/roomPalette.ts
+var ROOM_CATEGORY_PALETTE = {
+  base: {
+    id: "base",
+    label: "Base Cabinet",
+    shortLabel: "Base",
+    swatchHex: "#2563eb",
+    fillDark: "#173258",
+    strokeDark: "#60a5fa",
+    textDark: "#dbeafe",
+    fillLight: "#bfd9fb",
+    strokeLight: "#1d4ed8",
+    textLight: "#172554",
+    carcass3D: "#27476e",
+    front3D: "#3b82f6",
+    accent3D: "#93c5fd"
+  },
+  sink: {
+    id: "sink",
+    label: "Sink Base",
+    shortLabel: "Sink",
+    swatchHex: "#06b6d4",
+    fillDark: "#11495c",
+    strokeDark: "#22d3ee",
+    textDark: "#cffafe",
+    fillLight: "#a5f3fc",
+    strokeLight: "#0e7490",
+    textLight: "#083344",
+    carcass3D: "#155e75",
+    front3D: "#06b6d4",
+    accent3D: "#67e8f9"
+  },
+  cooktop: {
+    id: "cooktop",
+    label: "Cooktop / Hob",
+    shortLabel: "Hob",
+    swatchHex: "#f97316",
+    fillDark: "#5e2812",
+    strokeDark: "#fb923c",
+    textDark: "#ffedd5",
+    fillLight: "#fed7aa",
+    strokeLight: "#c2410c",
+    textLight: "#431407",
+    carcass3D: "#7c2d12",
+    front3D: "#ea580c",
+    accent3D: "#fdba74"
+  },
+  wall: {
+    id: "wall",
+    label: "Wall / Upper",
+    shortLabel: "Upper",
+    swatchHex: "#14b8a6",
+    fillDark: "#124947",
+    strokeDark: "#2dd4bf",
+    textDark: "#ccfbf1",
+    fillLight: "#99f6e4",
+    strokeLight: "#0f766e",
+    textLight: "#042f2e",
+    carcass3D: "#115e59",
+    front3D: "#14b8a6",
+    accent3D: "#5eead4"
+  },
+  tall: {
+    id: "tall",
+    label: "Tall / Pantry",
+    shortLabel: "Tall",
+    swatchHex: "#f59e0b",
+    fillDark: "#57370e",
+    strokeDark: "#fbbf24",
+    textDark: "#fef3c7",
+    fillLight: "#fde68a",
+    strokeLight: "#b45309",
+    textLight: "#451a03",
+    carcass3D: "#78350f",
+    front3D: "#d97706",
+    accent3D: "#fcd34d"
+  },
+  fridge: {
+    id: "fridge",
+    label: "Fridge Housing",
+    shortLabel: "Fridge",
+    swatchHex: "#6366f1",
+    fillDark: "#282b66",
+    strokeDark: "#818cf8",
+    textDark: "#e0e7ff",
+    fillLight: "#c7d2fe",
+    strokeLight: "#4338ca",
+    textLight: "#1e1b4b",
+    carcass3D: "#312e81",
+    front3D: "#6366f1",
+    accent3D: "#a5b4fc"
+  },
+  corner: {
+    id: "corner",
+    label: "Corner Unit",
+    shortLabel: "Corner",
+    swatchHex: "#a855f7",
+    fillDark: "#3e2262",
+    strokeDark: "#c084fc",
+    textDark: "#f3e8ff",
+    fillLight: "#e9d5ff",
+    strokeLight: "#7e22ce",
+    textLight: "#3b0764",
+    carcass3D: "#581c87",
+    front3D: "#9333ea",
+    accent3D: "#d8b4fe"
+  },
+  appliance: {
+    id: "appliance",
+    label: "Oven / Appliance",
+    shortLabel: "Oven",
+    swatchHex: "#f43f5e",
+    fillDark: "#5b1c2d",
+    strokeDark: "#fb7185",
+    textDark: "#ffe4e6",
+    fillLight: "#fecdd3",
+    strokeLight: "#be123c",
+    textLight: "#4c0519",
+    carcass3D: "#881337",
+    front3D: "#e11d48",
+    accent3D: "#fda4af"
+  },
+  wardrobe: {
+    id: "wardrobe",
+    label: "Wardrobe / Closet",
+    shortLabel: "Wardrobe",
+    swatchHex: "#10b981",
+    fillDark: "#104637",
+    strokeDark: "#34d399",
+    textDark: "#d1fae5",
+    fillLight: "#a7f3d0",
+    strokeLight: "#047857",
+    textLight: "#022c22",
+    carcass3D: "#065f46",
+    front3D: "#10b981",
+    accent3D: "#6ee7b7"
+  },
+  media: {
+    id: "media",
+    label: "Media / Bookcase",
+    shortLabel: "Living",
+    swatchHex: "#8b5cf6",
+    fillDark: "#31245b",
+    strokeDark: "#a78bfa",
+    textDark: "#ede9fe",
+    fillLight: "#ddd6fe",
+    strokeLight: "#6d28d9",
+    textLight: "#2e1065",
+    carcass3D: "#4c1d95",
+    front3D: "#7c3aed",
+    accent3D: "#c4b5fd"
+  }
+};
+function getArchitecturalPalette(isDark) {
+  if (isDark) {
+    return {
+      floorFill: "rgba(18, 30, 48, 0.72)",
+      floor3D: "#152033",
+      wallStroke: "#4b5e7c",
+      wallSelected: "#38bdf8",
+      wallEdge: "#7c94b5",
+      wall3D: "#33445e",
+      wallCap3D: "#64748b",
+      doorFill: "rgba(217, 119, 6, 0.22)",
+      doorStroke: "#f59e0b",
+      doorSwing: "#fbbf24",
+      door3DLeaf: "#d9822b",
+      door3DFrame: "#475569",
+      windowFill: "rgba(14, 165, 233, 0.16)",
+      windowStroke: "#38bdf8",
+      windowGlass: "#7dd3fc",
+      window3DGlass: "#38bdf8",
+      window3DFrame: "#334155",
+      archwayStroke: "#2dd4bf",
+      archwayFill: "rgba(45, 212, 191, 0.14)",
+      archway3DFrame: "#14b8a6",
+      countertopFill: "rgba(56, 189, 248, 0.14)",
+      countertopStroke: "#38bdf8",
+      sinkCutoutFill: "rgba(6, 182, 212, 0.26)",
+      sinkCutoutStroke: "#22d3ee",
+      hobCutoutFill: "rgba(249, 115, 22, 0.26)",
+      hobCutoutStroke: "#fb923c",
+      fillerFill: "rgba(245, 158, 11, 0.34)",
+      fillerStroke: "#fbbf24",
+      filler3D: "#f59e0b",
+      frontIndicator: "#38bdf8"
+    };
+  }
+  return {
+    floorFill: "rgba(226, 232, 240, 0.55)",
+    floor3D: "#dce4ee",
+    wallStroke: "#334155",
+    wallSelected: "#0284c7",
+    wallEdge: "#1e293b",
+    wall3D: "#cbd5e1",
+    wallCap3D: "#64748b",
+    doorFill: "rgba(217, 119, 6, 0.18)",
+    doorStroke: "#b45309",
+    doorSwing: "#d97706",
+    door3DLeaf: "#c97a2c",
+    door3DFrame: "#334155",
+    windowFill: "rgba(2, 132, 199, 0.15)",
+    windowStroke: "#0284c7",
+    windowGlass: "#0ea5e9",
+    window3DGlass: "#38bdf8",
+    window3DFrame: "#1e293b",
+    archwayStroke: "#0f766e",
+    archwayFill: "rgba(15, 118, 110, 0.14)",
+    archway3DFrame: "#0f766e",
+    countertopFill: "rgba(2, 132, 199, 0.12)",
+    countertopStroke: "#0284c7",
+    sinkCutoutFill: "rgba(6, 182, 212, 0.22)",
+    sinkCutoutStroke: "#0891b2",
+    hobCutoutFill: "rgba(249, 115, 22, 0.22)",
+    hobCutoutStroke: "#c2410c",
+    fillerFill: "rgba(245, 158, 11, 0.28)",
+    fillerStroke: "#b45309",
+    filler3D: "#d97706",
+    frontIndicator: "#0284c7"
+  };
+}
+function hasRailInCabinet(cab) {
+  return (cab.rows ?? []).some((r3) => (r3.columns ?? []).some((c) => !!c.rail && c.rail !== "off"));
+}
+function hasOvenTowerSignature(cab) {
+  const n = cab.name.toLowerCase();
+  return n.includes("oven") || n.includes("microwave") || n.includes("appliance");
+}
+function hasMediaSignature(cab) {
+  const n = cab.name.toLowerCase();
+  return n.includes("tv") || n.includes("media") || n.includes("bookcase") || n.includes("console") || n.includes("living");
+}
+function hasWardrobeSignature(cab) {
+  const n = cab.name.toLowerCase();
+  return !cab.isKitchen || hasRailInCabinet(cab) || n.includes("wardrobe") || n.includes("closet") || n.includes("dressing");
+}
+function resolveCabinetColorCategory(cab) {
+  const t = cab.type;
+  if (t === "sinkBase") return "sink";
+  if (t === "cooktopBase") return "cooktop";
+  if (t === "fridgeHousing") return "fridge";
+  if (t === "cornerBase" || t === "cornerWall" || t === "L" || t === "C") return "corner";
+  if (t === "wall" || t === "openWall") return "wall";
+  if (hasOvenTowerSignature(cab)) return "appliance";
+  if (t === "tall") return hasWardrobeSignature(cab) ? "wardrobe" : "tall";
+  if (hasMediaSignature(cab)) return "media";
+  if (hasWardrobeSignature(cab)) return "wardrobe";
+  return "base";
+}
+var ROOM_LEGEND_ITEMS = [
+  { id: "base", label: "Base", color: ROOM_CATEGORY_PALETTE.base.swatchHex },
+  { id: "wall", label: "Upper", color: ROOM_CATEGORY_PALETTE.wall.swatchHex },
+  { id: "tall", label: "Tall", color: ROOM_CATEGORY_PALETTE.tall.swatchHex },
+  { id: "corner", label: "Corner", color: ROOM_CATEGORY_PALETTE.corner.swatchHex },
+  { id: "sink", label: "Sink", color: ROOM_CATEGORY_PALETTE.sink.swatchHex },
+  { id: "cooktop", label: "Hob", color: ROOM_CATEGORY_PALETTE.cooktop.swatchHex },
+  { id: "door", label: "Door", color: "#f59e0b" },
+  { id: "window", label: "Window", color: "#38bdf8" }
+];
+
 // src/three/scene.ts
 var woodTex = null;
 function getWoodTexture() {
@@ -41589,7 +41851,23 @@ var DEFAULT_SETTINGS_FALLBACK = {
   toolpathValidationRecords: [],
   bomWastePct: 10
 };
-function cabinetDisplaySettings(cabinet, settings) {
+function cabinetDisplaySettings(cabinet, settings, useCategoryColors = false) {
+  if (useCategoryColors) {
+    const pal = ROOM_CATEGORY_PALETTE[resolveCabinetColorCategory(cabinet)];
+    return {
+      ...settings,
+      mdfFinish: "white",
+      colorPlywood: pal.carcass3D,
+      colorMdf: pal.front3D,
+      colorBack: pal.carcass3D,
+      colorKick: pal.carcass3D,
+      plyMaterials: settings.plyMaterials.map((material) => ({
+        ...material,
+        color: pal.carcass3D,
+        solid: true
+      }))
+    };
+  }
   const color = cabinet.roomFinishColor ?? cabinet.plan?.finishColor;
   if (!color || !/^#[0-9a-f]{6}$/i.test(color)) return settings;
   return {
@@ -42853,10 +43131,13 @@ var CabinetViewer = class {
         x = Math.max(x, cab.layout.x + q * (cab.width + spacing));
       }
     });
+    const useCategoryColors = !!opts.room && (opts.room.roomColorMode ?? "category") === "category";
     cabs.forEach((cab) => {
       const q = Math.max(1, cab.qty || 1);
+      const cabS = cabinetDisplaySettings(cab, S2, useCategoryColors);
+      if (cabS !== S2) mats = m(cabS);
       for (let i = 0; i < q; i++) {
-        const bc = buildCabinetGroup(cab, cabinetDisplaySettings(cab, S2));
+        const bc = buildCabinetGroup(cab, cabS);
         bc.group.scale.setScalar(1e-3);
         const rotDeg = cab.plan?.rotDeg && Number.isFinite(cab.plan.rotDeg) ? cab.plan.rotDeg : 0;
         if (opts.room) {
@@ -42905,6 +43186,7 @@ var CabinetViewer = class {
         this.lastDimsData.push({ cab, S: S2 });
         this.applyLayers(bc);
       }
+      if (cabS !== S2) mats = m(S2);
     });
     if (opts.panels && opts.panels.length) {
       let px2 = x + 80;
@@ -43199,6 +43481,8 @@ var CabinetViewer = class {
 function buildRoom3D(room, cabs, S2, root, theme) {
   const grp = new Group();
   grp.scale.setScalar(1e-3);
+  const arch = getArchitecturalPalette(theme === "dark");
+  const isCategoryColor = (room.roomColorMode ?? "category") === "category";
   const walls = room.walls ?? [];
   const wallXs = walls.flatMap((wall) => [wall.x1, wall.x2]);
   const wallZs = walls.flatMap((wall) => [wall.y1, wall.y2]);
@@ -43211,7 +43495,7 @@ function buildRoom3D(room, cabs, S2, root, theme) {
   const floorMaxX = wallWidth >= 500 ? Math.max(...wallXs) : minX + floorWidth;
   const floorMaxZ = wallDepth >= 500 ? Math.max(...wallZs) : minZ + floorDepth;
   const floorMat = new MeshStandardMaterial({
-    color: theme === "light" ? "#d5dde8" : "#152033",
+    color: arch.floor3D,
     roughness: 0.92,
     metalness: 0.02
   });
@@ -43232,28 +43516,43 @@ function buildRoom3D(room, cabs, S2, root, theme) {
   }
   if (room.showWallsIn3D) {
     const wallMat = new MeshStandardMaterial({
-      color: theme === "light" ? "#e2e8f0" : "#223047",
-      roughness: 0.88,
-      metalness: 0.02,
+      color: arch.wall3D,
+      roughness: 0.85,
+      metalness: 0.03,
       transparent: true,
-      opacity: 0.56
+      opacity: 0.62
     });
-    const frameMat = new MeshStandardMaterial({
-      color: theme === "light" ? "#475569" : "#94a3b8",
+    const wallCapMat = new MeshStandardMaterial({
+      color: arch.wallCap3D,
       roughness: 0.55,
-      metalness: 0.08
+      metalness: 0.1
+    });
+    const doorFrameMat = new MeshStandardMaterial({
+      color: arch.door3DFrame,
+      roughness: 0.52,
+      metalness: 0.1
+    });
+    const winFrameMat = new MeshStandardMaterial({
+      color: arch.window3DFrame,
+      roughness: 0.45,
+      metalness: 0.18
+    });
+    const archFrameMat = new MeshStandardMaterial({
+      color: arch.archway3DFrame,
+      roughness: 0.5,
+      metalness: 0.1
     });
     const doorLeafMat = new MeshStandardMaterial({
-      color: theme === "light" ? "#c8a982" : "#9c7b56",
-      roughness: 0.65,
-      metalness: 0.04
+      color: arch.door3DLeaf,
+      roughness: 0.62,
+      metalness: 0.05
     });
     const winGlassMat = new MeshStandardMaterial({
-      color: "#7dd3fc",
+      color: arch.window3DGlass,
       roughness: 0.08,
-      metalness: 0.1,
+      metalness: 0.12,
       transparent: true,
-      opacity: 0.34,
+      opacity: 0.42,
       depthWrite: false
     });
     const openings = room.openings ?? [];
@@ -43265,6 +43564,10 @@ function buildRoom3D(room, cabs, S2, root, theme) {
       wallGrp.position.set(w.x1 - nx * outward, 0, w.y1 - ny * outward);
       wallGrp.rotation.y = -Math.atan2(w.y2 - w.y1, w.x2 - w.x1);
       wallGrp.userData = { wallId: w.id };
+      const coping = new Mesh(new BoxGeometry(len, 14, w.thickness + 6), wallCapMat);
+      coping.position.set(len / 2, w.height + 7, 0);
+      coping.userData = { wallId: w.id };
+      wallGrp.add(coping);
       const wallOpenings = openings.filter((op) => op.wallId === w.id).map((op) => ({
         ...op,
         start: Math.max(0, Math.min(len - 40, op.offsetMm)),
@@ -43290,6 +43593,7 @@ function buildRoom3D(room, cabs, S2, root, theme) {
         const opGrp = new Group();
         opGrp.position.set(op.start + opW / 2, op.sillMm, 0);
         opGrp.userData = { wallId: w.id, openingId: op.id };
+        const frameMat = op.kind === "window" ? winFrameMat : op.kind === "archway" ? archFrameMat : doorFrameMat;
         const jambT = 36;
         const jDepth = w.thickness + 16;
         const leftJamb = new Mesh(new BoxGeometry(jambT, op.heightMm, jDepth), frameMat);
@@ -43336,7 +43640,7 @@ function buildRoom3D(room, cabs, S2, root, theme) {
     }
   }
   for (const f3 of room.fillers ?? []) {
-    const mat = f3.mat === "mdf" ? new MeshStandardMaterial({ color: S2.colorMdf, roughness: 0.6 }) : new MeshStandardMaterial({ color: plyMaterialById(S2, f3.matId ?? null).color, roughness: 0.72 });
+    const mat = isCategoryColor ? new MeshStandardMaterial({ color: arch.filler3D, roughness: 0.55 }) : f3.mat === "mdf" ? new MeshStandardMaterial({ color: S2.colorMdf, roughness: 0.6 }) : new MeshStandardMaterial({ color: plyMaterialById(S2, f3.matId ?? null).color, roughness: 0.72 });
     const fm = new Mesh(new BoxGeometry(f3.width, f3.height, f3.depth), mat);
     fm.position.set(f3.x + f3.width / 2, f3.y + f3.height / 2, f3.z + f3.depth / 2);
     fm.castShadow = true;
@@ -43350,7 +43654,8 @@ function buildRoom3D(room, cabs, S2, root, theme) {
       roughness: 0.38,
       metalness: 0.08
     });
-    const cutMat = new MeshBasicMaterial({ color: "#0284c7", transparent: true, opacity: 0.55 });
+    const sinkCutMat = new MeshBasicMaterial({ color: "#06b6d4", transparent: true, opacity: 0.68 });
+    const hobCutMat = new MeshBasicMaterial({ color: "#f97316", transparent: true, opacity: 0.68 });
     for (const slab of slabs) {
       const top = new Mesh(new BoxGeometry(slab.width, slab.thickness, slab.depth), ctMat);
       top.position.set(slab.x + slab.width / 2, slab.y + slab.thickness / 2, slab.z + slab.depth / 2);
@@ -43363,7 +43668,8 @@ function buildRoom3D(room, cabs, S2, root, theme) {
         grp.add(bs);
       }
       for (const co of slab.cutouts) {
-        const cm = new Mesh(new BoxGeometry(co.width, 4, co.depth), cutMat);
+        const isSink = `${co.id} ${co.label ?? ""}`.toLowerCase().includes("sink");
+        const cm = new Mesh(new BoxGeometry(co.width, 4, co.depth), isSink ? sinkCutMat : hobCutMat);
         cm.position.set(slab.x + co.x + co.width / 2, slab.y + slab.thickness + 2, slab.z + co.z + co.depth / 2);
         grp.add(cm);
       }

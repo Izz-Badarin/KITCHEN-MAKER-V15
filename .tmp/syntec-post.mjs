@@ -603,7 +603,7 @@ function createIzzat12ToolPreset(id = IZZAT_MACHINE_PROFILE_ID) {
     controllerModel: "Syntec E60 (Syntec-MM-Arcs-ATC *.TXT)",
     machineCategory: "nesting",
     axisConfig: "3-Axis XYZ \xB7 12-Tool Linear ATC",
-    workAreaX: 3050,
+    workAreaX: 1220,
     workAreaY: 3050,
     workAreaZ: 160,
     maxSpindleRpm: 24e3,
@@ -622,7 +622,7 @@ function createIzzat12ToolPreset(id = IZZAT_MACHINE_PROFILE_ID) {
       workAreaTravel: "configured",
       toolChangerSlots: "confirmed"
     },
-    machineNotes: "\u0639\u0632\u0627\u062A \u0627\u0628\u0648 \u0631\u064A\u0627\u0634 shared Syntec controller \xB7 12-Tool ATC \xB7 Bottom-referenced Z0 \xB7 T4 (4.000 mm) default for cuts & circular G2 holes.",
+    machineNotes: "\u0639\u0632\u0627\u062A \u0627\u0628\u0648 \u0631\u064A\u0627\u0634 shared Syntec controller \xB7 1220\xD73050 mm bed \xB7 12-Tool ATC \xB7 Bottom-referenced Z0 \xB7 T4 (4.000 mm) default for cuts & circular G2 holes.",
     postDialectId: "syntec-e60-atc",
     customConfigured: true,
     controller: "syntec-atc",
@@ -661,7 +661,7 @@ function createQarnawi20ToolPreset(id = QARNAWI_MACHINE_PROFILE_ID) {
     controllerModel: "Syntec E60 (Syntec-MM-Arcs-ATC *.TXT)",
     machineCategory: "nesting",
     axisConfig: "3-Axis XYZ \xB7 20-Tool Linear ATC",
-    workAreaX: 3050,
+    workAreaX: 1220,
     workAreaY: 3050,
     workAreaZ: 160,
     maxSpindleRpm: 24e3,
@@ -680,7 +680,7 @@ function createQarnawi20ToolPreset(id = QARNAWI_MACHINE_PROFILE_ID) {
       workAreaTravel: "configured",
       toolChangerSlots: "confirmed"
     },
-    machineNotes: "\u0645\u062D\u0645\u062F \u0627\u0644\u0642\u0631\u0646\u0627\u0648\u064A shared Syntec controller \xB7 20-Tool ATC \xB7 Bottom-referenced Z0 \xB7 T2 (4.000 mm) default for cuts & circular G2 holes (F6000/F3000, Park Z120).",
+    machineNotes: "\u0645\u062D\u0645\u062F \u0627\u0644\u0642\u0631\u0646\u0627\u0648\u064A shared Syntec controller \xB7 1220\xD73050 mm bed \xB7 20-Tool ATC \xB7 Bottom-referenced Z0 \xB7 T2 (4.000 mm) default for cuts & circular G2 holes (F6000/F3000, Park Z120).",
     postDialectId: "syntec-e60-atc",
     customConfigured: true,
     controller: "syntec-atc",
@@ -2236,13 +2236,15 @@ function runCncValidation(input) {
       }
     }
     if (mode === "nesting" && activeSheet) {
-      if (activeSheet.sheetW > workX + 0.5 || activeSheet.sheetH > workY + 0.5) {
+      const fitsDirect = activeSheet.sheetW <= workX + 0.5 && activeSheet.sheetH <= workY + 0.5;
+      const fitsRotated = activeSheet.sheetH <= workX + 0.5 && activeSheet.sheetW <= workY + 0.5;
+      if (!fitsDirect && !fitsRotated) {
         issues.push({
           id: "sheet-exceeds-bed",
           code: "WORK_AREA_EXCEEDED",
           severity: "error",
           title: "Sheet exceeds machine working envelope",
-          message: `Sheet ${activeSheet.sheetW}\xD7${activeSheet.sheetH}mm exceeds ${profile.name} working area (${workX}\xD7${workY}mm).`,
+          message: `Sheet ${activeSheet.sheetW}\xD7${activeSheet.sheetH}mm exceeds ${profile.name} working bed (${workX}\xD7${workY}mm).`,
           stepTarget: 2
         });
       }
@@ -2290,20 +2292,19 @@ function runCncValidation(input) {
     for (const part of activeParts) {
       const pKey = partCanonicalKey(part);
       const ops = operationsByPart.get(pKey) ?? [];
-      if (part.w > workX + 0.5 || part.h > workY + 0.5) {
-        const fitsRotated = !part.grain && part.h <= workX + 0.5 && part.w <= workY + 0.5;
-        if (!fitsRotated) {
-          issues.push({
-            id: `part-oversize-${pKey}`,
-            code: "PART_EXCEEDS_BED",
-            severity: "error",
-            title: `${part.name} exceeds machine bed`,
-            message: `${part.name} (${part.w}\xD7${part.h}mm) does not fit inside ${workX}\xD7${workY}mm working area.`,
-            affectedPartKey: pKey,
-            affectedPartName: part.name,
-            stepTarget: 2
-          });
-        }
+      const partFitsDirect = part.w <= workX + 0.5 && part.h <= workY + 0.5;
+      const partFitsAlongBed = part.h <= workX + 0.5 && part.w <= workY + 0.5;
+      if (!partFitsDirect && !partFitsAlongBed) {
+        issues.push({
+          id: `part-oversize-${pKey}`,
+          code: "PART_EXCEEDS_BED",
+          severity: "error",
+          title: `${part.name} exceeds machine bed`,
+          message: `${part.name} (${part.w}\xD7${part.h}mm) does not fit inside ${workX}\xD7${workY}mm working bed.`,
+          affectedPartKey: pKey,
+          affectedPartName: part.name,
+          stepTarget: 2
+        });
       }
       if (ops.some((o) => o.outdated)) {
         issues.push({

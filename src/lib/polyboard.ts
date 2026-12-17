@@ -988,6 +988,7 @@ export function defaultRoomConfig(preset: RoomLayoutPreset = "straight"): RoomCo
     showWallsIn3D: true,
     showCountertopIn3D: true,
     showDimensions: true,
+    roomColorMode: "category",
   });
 }
 
@@ -1095,6 +1096,7 @@ export function migrateRoomConfig(raw?: Partial<RoomConfig> | null): RoomConfig 
     showWallsIn3D: raw.showWallsIn3D ?? def.showWallsIn3D,
     showCountertopIn3D: raw.showCountertopIn3D ?? def.showCountertopIn3D,
     showDimensions: raw.showDimensions ?? def.showDimensions,
+    roomColorMode: raw.roomColorMode === "finish" ? "finish" : def.roomColorMode ?? "category",
   };
 }
 

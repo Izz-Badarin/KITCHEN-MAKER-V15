@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { Move3d, PencilRuler, SlidersHorizontal, X } from "lucide-react";
+import { Move3d, Palette, PencilRuler, SlidersHorizontal, X } from "lucide-react";
 import type { Cabinet, PanelItem, RoomConfig, Settings } from "../types";
 import { Btn, Empty, Field, Num } from "../components/ui";
 import { ThreeCanvas } from "../components/ThreeCanvas";
@@ -25,6 +25,7 @@ export function View3DTab({
   onExplodeChange,
   showDims: controlledDims,
   onToggleDims,
+  onToggleColorMode,
 }: {
   cabinets: Cabinet[];
   settings: Settings;
@@ -43,6 +44,7 @@ export function View3DTab({
   onExplodeChange?: (value: number) => void;
   showDims?: boolean;
   onToggleDims?: () => void;
+  onToggleColorMode?: () => void;
 }) {
   const viewer = useRef<CabinetViewer | null>(null);
   const [spacing, setSpacing] = useState(0);
@@ -140,6 +142,16 @@ export function View3DTab({
           {selectedCab && onEditCabinet && (
             <Btn size="sm" variant="ok" onClick={() => onEditCabinet(selectedCab.id)}>
               <PencilRuler size={12} /> Edit {selectedCab.name}
+            </Btn>
+          )}
+          {room && onToggleColorMode && (
+            <Btn
+              size="sm"
+              variant={(room.roomColorMode ?? "category") === "category" ? "primary" : "default"}
+              onClick={onToggleColorMode}
+              title="Switch between cabinet-type color coding and material finishes in 3D Plan"
+            >
+              <Palette size={12} /> {(room.roomColorMode ?? "category") === "category" ? "Colors: Types" : "Colors: Finish"}
             </Btn>
           )}
           <Btn size="sm" variant={drawerOpen ? "primary" : "default"} onClick={() => setDrawerOpen((v) => !v)}>

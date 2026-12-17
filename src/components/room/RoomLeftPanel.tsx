@@ -36,6 +36,7 @@ import {
   createUShapeRoom,
   getRoomDimensions,
 } from "../../lib/roomPlanner";
+import { ROOM_CATEGORY_PALETTE, resolvePresetColorCategory } from "../../lib/roomPalette";
 import { CatalogThumb } from "../CatalogThumb";
 import { Btn, Field, Num } from "../ui";
 import {
@@ -176,13 +177,13 @@ export function RoomLeftPanel({
 
   if (collapsed) {
     return (
-      <aside className="flex w-full lg:w-10 shrink-0 flex-row lg:flex-col items-center gap-2 border-b lg:border-b-0 lg:border-r border-slate-200 bg-slate-50 px-2 py-1.5 lg:px-0 lg:py-2 dark:border-white/[0.08] dark:bg-[#0b121e]">
+      <aside className="flex w-full lg:w-10 shrink-0 flex-row lg:flex-col items-center gap-2 border-b lg:border-b-0 lg:border-r border-slate-300/70 bg-ink-950/60 px-2 py-1.5 lg:px-0 lg:py-2 dark:border-white/[0.08] dark:bg-[#0b121e]">
         <button
           type="button"
           onClick={onToggleCollapse}
           title="Expand left library panel"
           aria-label="Expand left library panel"
-          className="flex h-7 w-7 items-center justify-center rounded border border-slate-200 bg-white text-ink-300 hover:text-ink-100 dark:border-white/[0.1] dark:bg-white/[0.04]"
+          className="flex h-7 w-7 items-center justify-center rounded border border-slate-300/70 bg-ink-850 text-ink-300 hover:text-ink-100 dark:border-white/[0.1] dark:bg-white/[0.04]"
         >
           <ChevronRight size={14} />
         </button>
@@ -221,9 +222,9 @@ export function RoomLeftPanel({
   }
 
   return (
-    <aside className="flex w-full max-h-[300px] lg:max-h-none lg:w-[256px] xl:w-[276px] min-h-0 shrink-0 flex-col border-b lg:border-b-0 lg:border-r border-slate-200 bg-white dark:border-white/[0.08] dark:bg-[#0b121e]">
+    <aside className="flex w-full max-h-[300px] lg:max-h-none lg:w-[256px] xl:w-[276px] min-h-0 shrink-0 flex-col border-b lg:border-b-0 lg:border-r border-slate-300/70 bg-ink-900 dark:border-white/[0.08] dark:bg-[#0b121e]">
       {/* Header + Tabs */}
-      <div className="flex items-center justify-between border-b border-slate-200 px-2.5 py-2 dark:border-white/[0.08]">
+      <div className="flex items-center justify-between border-b border-slate-300/70 px-2.5 py-2 dark:border-white/[0.08]">
         <span className="text-[11px] font-bold uppercase tracking-wider text-ink-300">
           Build & Catalog
         </span>
@@ -232,13 +233,13 @@ export function RoomLeftPanel({
           onClick={onToggleCollapse}
           title="Collapse panel"
           aria-label="Collapse left panel"
-          className="flex h-6 w-6 items-center justify-center rounded text-ink-400 hover:bg-slate-100 hover:text-ink-100 dark:hover:bg-white/[0.06]"
+          className="flex h-6 w-6 items-center justify-center rounded text-ink-400 hover:bg-slate-200/70 hover:text-ink-100 dark:hover:bg-white/[0.06]"
         >
           <ChevronLeft size={14} />
         </button>
       </div>
 
-      <div className="grid grid-cols-4 border-b border-slate-200 bg-slate-50/70 p-1 gap-1 dark:border-white/[0.08] dark:bg-[#09101a]">
+      <div className="grid grid-cols-4 border-b border-slate-300/70 bg-ink-950/60 p-1 gap-1 dark:border-white/[0.08] dark:bg-[#09101a]">
         {(
           [
             { id: "room", label: "Room" },
@@ -415,54 +416,61 @@ export function RoomLeftPanel({
               <div className="space-y-1.5">
                 {(
                   [
-                    {
-                      toolId: "place-door" as const,
-                      kind: "door" as const,
-                      title: "Hinged Door",
-                      sub: "900 × 2100 mm · Swing arc & clearance check",
-                      icon: DoorOpen,
-                    },
-                    {
-                      toolId: "place-window" as const,
-                      kind: "window" as const,
-                      title: "Window Opening",
-                      sub: "1200 × 1100 mm · 900 mm sill (base fits under)",
-                      icon: SquareSplitHorizontal,
-                    },
-                    {
-                      toolId: "place-archway" as const,
-                      kind: "archway" as const,
-                      title: "Open Archway",
-                      sub: "1100 × 2100 mm · Pass-through opening",
-                      icon: Square,
-                    },
-                  ]
-                ).map((item) => {
-                  const Icon = item.icon;
-                  const active = tool === item.toolId;
-                  return (
-                    <div
-                      key={item.toolId}
-                      className={`rounded-[5px] border p-2 transition-colors ${
-                        active
-                          ? "border-sky-600 bg-sky-50 dark:border-sky-400 dark:bg-sky-400/12"
-                          : "border-slate-200 bg-slate-50/70 dark:border-white/[0.08] dark:bg-white/[0.02]"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <button
-                          type="button"
-                          onClick={() => onToolChange(active ? "select" : item.toolId)}
-                          className="flex min-w-0 flex-1 items-center gap-2 text-left"
-                        >
-                          <Icon size={15} className={active ? "text-sky-600 dark:text-sky-300" : "text-ink-300"} />
-                          <div className="min-w-0">
-                            <div className="truncate text-[12px] font-semibold text-ink-100">
-                              {item.title}
+                      {
+                        toolId: "place-door" as const,
+                        kind: "door" as const,
+                        title: "Hinged Door",
+                        sub: "900 × 2100 mm · Swing arc & clearance check",
+                        icon: DoorOpen,
+                        colorHex: "#f59e0b",
+                      },
+                      {
+                        toolId: "place-window" as const,
+                        kind: "window" as const,
+                        title: "Window Opening",
+                        sub: "1200 × 1100 mm · 900 mm sill (base fits under)",
+                        icon: SquareSplitHorizontal,
+                        colorHex: "#38bdf8",
+                      },
+                      {
+                        toolId: "place-archway" as const,
+                        kind: "archway" as const,
+                        title: "Open Archway",
+                        sub: "1100 × 2100 mm · Pass-through opening",
+                        icon: Square,
+                        colorHex: "#2dd4bf",
+                      },
+                    ]
+                  ).map((item) => {
+                    const Icon = item.icon;
+                    const active = tool === item.toolId;
+                    return (
+                      <div
+                        key={item.toolId}
+                        className={`rounded-[5px] border p-2 transition-colors ${
+                          active
+                            ? "border-sky-600 bg-sky-50 dark:border-sky-400 dark:bg-sky-400/12"
+                            : "border-slate-300/70 bg-ink-850/70 dark:border-white/[0.08] dark:bg-white/[0.02]"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => onToolChange(active ? "select" : item.toolId)}
+                            className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                          >
+                            <span
+                              className="h-2.5 w-2.5 shrink-0 rounded-[2px]"
+                              style={{ backgroundColor: item.colorHex }}
+                            />
+                            <Icon size={15} style={{ color: item.colorHex }} />
+                            <div className="min-w-0">
+                              <div className="truncate text-[12px] font-semibold text-ink-100">
+                                {item.title}
+                              </div>
+                              <div className="truncate text-[10px] text-ink-400">{item.sub}</div>
                             </div>
-                            <div className="truncate text-[10px] text-ink-400">{item.sub}</div>
-                          </div>
-                        </button>
+                          </button>
                         <Btn
                           size="sm"
                           variant={active ? "primary" : "default"}
@@ -492,15 +500,21 @@ export function RoomLeftPanel({
                   {openings.map((op) => {
                     const wall = room.walls.find((w) => w.id === op.wallId);
                     const isSel = selection.kind === "opening" && selection.id === op.id;
+                    const opDotColor =
+                      op.kind === "window" ? "#38bdf8" : op.kind === "archway" ? "#2dd4bf" : "#f59e0b";
                     return (
                       <div
                         key={op.id}
                         className={`flex items-center gap-2 rounded-[5px] border px-2 py-1.5 text-[11px] ${
                           isSel
                             ? "border-amber-500 bg-amber-50/70 dark:border-amber-400 dark:bg-amber-400/10"
-                            : "border-slate-200 dark:border-white/[0.08]"
+                            : "border-slate-300/70 dark:border-white/[0.08]"
                         }`}
                       >
+                        <span
+                          className="h-2.5 w-2.5 shrink-0 rounded-[2px]"
+                          style={{ backgroundColor: opDotColor }}
+                        />
                         <button
                           type="button"
                           onClick={() => onSelect({ kind: "opening", id: op.id, wallId: op.wallId })}
@@ -584,6 +598,7 @@ export function RoomLeftPanel({
             <div className="space-y-1.5">
               {filteredPresets.map((preset: CatalogPreset) => {
                 const isAppliance = ROOM_APPLIANCE_PRESET_IDS.has(preset.id);
+                const catColor = ROOM_CATEGORY_PALETTE[resolvePresetColorCategory(preset)];
                 const payload: CatalogDragPayload = {
                   presetId: preset.id,
                   width: preset.defaultDims[0],
@@ -601,11 +616,16 @@ export function RoomLeftPanel({
                       e.dataTransfer.setData(CATALOG_DRAG_MIME, JSON.stringify(payload));
                       e.dataTransfer.effectAllowed = "copy";
                     }}
-                    className="group flex items-center gap-2 rounded-[5px] border border-slate-200 bg-slate-50/60 p-1.5 transition-colors hover:border-sky-400 hover:bg-sky-50/40 dark:border-white/[0.08] dark:bg-white/[0.02] dark:hover:border-sky-400/60 dark:hover:bg-sky-400/[0.06] cursor-grab active:cursor-grabbing"
+                    className="group flex items-center gap-2 rounded-[5px] border border-slate-300/70 bg-ink-850/75 p-1.5 transition-colors hover:border-sky-400 hover:bg-sky-500/10 dark:border-white/[0.08] dark:bg-white/[0.02] dark:hover:border-sky-400/60 dark:hover:bg-sky-400/[0.06] cursor-grab active:cursor-grabbing"
                   >
                     <CatalogThumb kind={preset.preview} className="h-10 w-8" />
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1">
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className="h-2.5 w-2.5 shrink-0 rounded-[2px]"
+                          style={{ backgroundColor: catColor.swatchHex }}
+                          title={catColor.label}
+                        />
                         <span className="truncate text-[11.5px] font-semibold text-ink-100">
                           {preset.name}
                         </span>
@@ -615,7 +635,7 @@ export function RoomLeftPanel({
                           {preset.defaultDims[0]}×{preset.defaultDims[1]}×{preset.defaultDims[2]}
                         </span>
                         {isAppliance && (
-                          <span className="rounded-[3px] border border-amber-500/30 bg-amber-50 px-1 text-[9px] font-semibold text-amber-700 dark:bg-amber-400/10 dark:text-amber-300">
+                          <span className="rounded-[3px] border border-amber-500/30 bg-amber-500/15 px-1 text-[9px] font-semibold text-amber-700 dark:text-amber-300">
                             Appliance
                           </span>
                         )}

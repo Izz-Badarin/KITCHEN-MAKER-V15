@@ -1491,7 +1491,7 @@ export default function App() {
           }}
           className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/60 p-4"
         >
-          <div className="max-h-[90dvh] w-full max-w-[420px] overflow-y-auto rounded-md border border-slate-200 dark:border-white/[0.12] bg-white dark:bg-[#0b1322] p-5 shadow-2xl space-y-4">
+          <div className="max-h-[90dvh] w-full max-w-[420px] overflow-y-auto rounded-md border border-slate-300 dark:border-white/[0.12] bg-ink-850 dark:bg-[#0b1322] p-5 shadow-2xl space-y-4">
             <div className="flex items-start gap-2.5">
               <AlertTriangle size={18} className={confirmDialog.tone === "danger" ? "text-red-500 shrink-0 mt-0.5" : "text-orange-500 shrink-0 mt-0.5"} />
               <div>
@@ -1527,7 +1527,7 @@ export default function App() {
           className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/60 p-4"
         >
           <form
-            className="max-h-[90dvh] w-full max-w-[420px] overflow-y-auto rounded-md border border-slate-200 dark:border-white/[0.12] bg-white dark:bg-[#0b1322] p-5 shadow-2xl space-y-4"
+            className="max-h-[90dvh] w-full max-w-[420px] overflow-y-auto rounded-md border border-slate-300 dark:border-white/[0.12] bg-ink-850 dark:bg-[#0b1322] p-5 shadow-2xl space-y-4"
             onSubmit={(e) => {
               e.preventDefault();
               const trimmed = saveAsDialog.value.trim() || "cabinet-project";
@@ -1563,7 +1563,7 @@ export default function App() {
           }}
           className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/60 p-4"
         >
-          <div className="flex max-h-[90dvh] w-full max-w-[480px] flex-col overflow-hidden rounded-md border border-slate-200 dark:border-white/[0.12] bg-white dark:bg-[#0b1322] p-5 shadow-2xl gap-3">
+          <div className="flex max-h-[90dvh] w-full max-w-[480px] flex-col overflow-hidden rounded-md border border-slate-300 dark:border-white/[0.12] bg-ink-850 dark:bg-[#0b1322] p-5 shadow-2xl gap-3">
             <div className="flex shrink-0 items-center justify-between">
               <h3 className="font-display text-[15px] font-bold text-ink-100 flex items-center gap-2">
                 <Cloud size={16} className="text-sky-600 dark:text-sky-400" />
@@ -1624,7 +1624,7 @@ export default function App() {
       )}
 
       {dragOver && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-white/90 dark:bg-ink-950/85 pointer-events-none">
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-ink-950/90 dark:bg-ink-950/85 pointer-events-none">
           <div className="rounded-md border-2 border-dashed border-sky-500 bg-sky-500/10 px-10 py-12 text-center">
             <FolderOpen size={32} className="mx-auto text-sky-600 dark:text-sky-400 mb-3" />
             <p className="font-display font-bold text-sky-900 dark:text-sky-100">Drop project .json to load</p>
@@ -1634,31 +1634,31 @@ export default function App() {
       )}
 
       {/* POLYBOARD DESKTOP CAD HEADER: Menu Bar + Icon Command Toolbar + Document Tabs */}
-      <header className="sticky top-0 lg:static z-40 shrink-0 bg-ink-900 dark:bg-[#08101c] select-none">
+      <header className="sticky top-0 lg:static z-40 shrink-0 bg-white dark:bg-[#08101c] select-none">
         {/* BAND 1: Classic CAD Desktop Menu Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-white/[0.08] px-2.5 py-1">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#091220] px-2.5 py-1">
           <div className="flex min-w-0 items-center gap-2">
             <div className="flex items-center gap-1.5 pr-1">
-              <div className="flex h-6 w-6 flex-none items-center justify-center rounded-[4px] bg-sky-600 dark:bg-sky-400">
+              <div className="flex h-6 w-6 flex-none items-center justify-center rounded-[4px] bg-sky-600 dark:bg-sky-400 shadow-sm">
                 <Box size={13} className="text-white dark:text-slate-950" strokeWidth={2.4} />
               </div>
               <span className="hidden lg:inline font-display text-[12.5px] font-bold tracking-tight text-ink-100 whitespace-nowrap">
-                CNC <span className="text-sky-600 dark:text-sky-400">Workbench</span>
+                CNC <span className="text-sky-700 dark:text-sky-400">Workbench</span>
               </span>
             </div>
 
             {/* CAD Dropdown Menu Strip */}
-            <div ref={cadMenuRef} className="hidden md:flex items-center gap-0.5 pl-1.5 border-l border-slate-200 dark:border-white/[0.08] text-[11.5px]">
+            <div ref={cadMenuRef} className="hidden md:flex items-center gap-0.5 pl-1.5 border-l border-slate-300/80 dark:border-white/[0.08] text-[11.5px]">
               <div className="relative">
                 <button
                   type="button"
                   onClick={() => setCadMenuOpen((v) => (v === "file" ? null : "file"))}
-                  className={`rounded-[3px] px-2 py-0.5 font-medium transition-colors ${cadMenuOpen === "file" ? "bg-sky-500/15 text-sky-700 dark:text-sky-300" : "text-ink-300 hover:bg-slate-100 dark:hover:bg-white/[0.06] hover:text-ink-100"}`}
+                  className={`rounded-[3px] px-2 py-0.5 font-medium transition-colors ${cadMenuOpen === "file" ? "bg-sky-500/18 text-sky-800 dark:text-sky-300" : "text-ink-300 hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.06] hover:text-ink-100"}`}
                 >
                   File
                 </button>
                 {cadMenuOpen === "file" && (
-                  <div className="absolute left-0 mt-1 w-48 rounded-md border border-slate-200 dark:border-white/[0.12] bg-white dark:bg-[#0a111c] p-1 shadow-xl z-50">
+                  <div className="absolute left-0 mt-1 w-48 rounded-md border border-slate-300 dark:border-white/[0.12] bg-ink-850 dark:bg-[#0a111c] p-1 shadow-xl z-50">
                     <button type="button" onClick={() => { setCadMenuOpen(null); newProject(); }} className="flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-slate-100 dark:hover:bg-white/[0.06]"><FilePlus2 size={13} /> New Project</button>
                     <button type="button" onClick={() => { setCadMenuOpen(null); fileRef.current?.click(); }} className="flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-slate-100 dark:hover:bg-white/[0.06]"><FolderOpen size={13} /> Open .json…</button>
                     <button type="button" onClick={() => { setCadMenuOpen(null); saveProject(false); }} className="flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-slate-100 dark:hover:bg-white/[0.06]"><Save size={13} /> Export .json</button>
@@ -1679,7 +1679,7 @@ export default function App() {
                   Edit
                 </button>
                 {cadMenuOpen === "edit" && (
-                  <div className="absolute left-0 mt-1 w-52 rounded-md border border-slate-200 dark:border-white/[0.12] bg-white dark:bg-[#0a111c] p-1 shadow-xl z-50">
+                  <div className="absolute left-0 mt-1 w-52 rounded-md border border-slate-300 dark:border-white/[0.12] bg-ink-850 dark:bg-[#0a111c] p-1 shadow-xl z-50">
                     <button type="button" onClick={() => { setCadMenuOpen(null); openWizard("custom"); }} className="flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-slate-100 dark:hover:bg-white/[0.06]"><SlidersHorizontal size={13} /> Custom Cabinet Builder…</button>
                     <button type="button" onClick={() => { setCadMenuOpen(null); openWizard("preset"); }} className="flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-slate-100 dark:hover:bg-white/[0.06]"><Sparkles size={13} /> Guided Cabinet Wizard…</button>
                     {activeCab && (
@@ -1712,7 +1712,7 @@ export default function App() {
                   View
                 </button>
                 {cadMenuOpen === "view" && (
-                  <div className="absolute left-0 mt-1 w-52 rounded-md border border-slate-200 dark:border-white/[0.12] bg-white dark:bg-[#0a111c] p-1 shadow-xl z-50">
+                  <div className="absolute left-0 mt-1 w-52 rounded-md border border-slate-300 dark:border-white/[0.12] bg-ink-850 dark:bg-[#0a111c] p-1 shadow-xl z-50">
                     <button type="button" onClick={() => { setCadMenuOpen(null); setStage("design"); setDesignView("studio"); setViewportSplit("split"); }} className="flex w-full items-center justify-between rounded-[4px] px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-slate-100 dark:hover:bg-white/[0.06]"><span>Split 2D + 3D</span>{viewportSplit === "split" && <span className="text-sky-600 dark:text-sky-400">✓</span>}</button>
                     <button type="button" onClick={() => { setCadMenuOpen(null); setStage("design"); setDesignView("studio"); setViewportSplit("2d"); }} className="flex w-full items-center justify-between rounded-[4px] px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-slate-100 dark:hover:bg-white/[0.06]"><span>2D Drafting Only</span>{viewportSplit === "2d" && <span className="text-sky-600 dark:text-sky-400">✓</span>}</button>
                     <button type="button" onClick={() => { setCadMenuOpen(null); setStage("design"); setDesignView("studio"); setViewportSplit("3d"); }} className="flex w-full items-center justify-between rounded-[4px] px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-slate-100 dark:hover:bg-white/[0.06]"><span>3D Studio Only</span>{viewportSplit === "3d" && <span className="text-sky-600 dark:text-sky-400">✓</span>}</button>
@@ -1733,7 +1733,7 @@ export default function App() {
                   Output
                 </button>
                 {cadMenuOpen === "output" && (
-                  <div className="absolute left-0 mt-1 w-48 rounded-md border border-slate-200 dark:border-white/[0.12] bg-white dark:bg-[#0a111c] p-1 shadow-xl z-50">
+                  <div className="absolute left-0 mt-1 w-48 rounded-md border border-slate-300 dark:border-white/[0.12] bg-ink-850 dark:bg-[#0a111c] p-1 shadow-xl z-50">
                     <button type="button" onClick={() => { setCadMenuOpen(null); navigateToLegacyTab("cut"); }} className="flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-slate-100 dark:hover:bg-white/[0.06]">Cut List</button>
                     <button type="button" onClick={() => { setCadMenuOpen(null); navigateToLegacyTab("nest"); }} className="flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-slate-100 dark:hover:bg-white/[0.06]">Sheet Nesting</button>
                     <button type="button" onClick={() => { setCadMenuOpen(null); navigateToLegacyTab("bom"); }} className="flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-slate-100 dark:hover:bg-white/[0.06]">BOM & Costing</button>
@@ -1843,7 +1843,7 @@ export default function App() {
               {menuOpen && (
                 <div
                   role="menu"
-                  className="absolute right-0 mt-1 w-[256px] rounded-md border border-slate-200 dark:border-white/[0.12] bg-white dark:bg-[#0a111c] p-1.5 shadow-xl z-50"
+                  className="absolute right-0 mt-1 w-[256px] rounded-md border border-slate-300 dark:border-white/[0.12] bg-ink-850 dark:bg-[#0a111c] p-1.5 shadow-xl z-50"
                 >
                   <div className="flex items-center justify-between border-b border-slate-200 dark:border-white/[0.06] px-2.5 py-2 mb-1">
                     <div className="min-w-0">
@@ -1968,7 +1968,7 @@ export default function App() {
                     <LogOut size={14} className="text-ink-400" /> Switch User / Logout
                   </button>
 
-                  {installPrompt && (
+                  {installPrompt && !window.cncDesktop?.isDesktop && (
                     <button
                       type="button"
                       role="menuitem"
@@ -2047,7 +2047,7 @@ export default function App() {
               className="cad-toolbtn"
               title="Design a custom cabinet from scratch (dimensions, rows, columns, doors, drawers, method)"
             >
-              <SlidersHorizontal size={13} className="text-amber-600 dark:text-amber-400" />
+              <SlidersHorizontal size={13} />
               <span>Custom</span>
             </button>
 
@@ -2067,13 +2067,13 @@ export default function App() {
               className="cad-toolbtn"
               title="Configure Manufacturing Methods & Joint Priority"
             >
-              <Layers size={13} className="text-sky-600 dark:text-sky-400" />
+              <Layers size={13} />
               <span>Methods</span>
             </button>
 
             <div className="mx-1 h-4 w-px bg-slate-200 dark:bg-white/[0.1]" />
 
-            <div className="inline-flex items-center rounded-[4px] border border-slate-200 dark:border-white/[0.1] bg-white dark:bg-ink-900 p-0.5 text-[11px]">
+            <div className="inline-flex items-center rounded-[4px] border border-slate-300 dark:border-white/[0.12] bg-ink-900 dark:bg-[#08101c] p-0.5 text-[11px]">
               {([
                 { id: "split", label: "2D+3D", icon: <Columns2 size={11} /> },
                 { id: "2d", label: "2D", icon: null },
@@ -2156,7 +2156,7 @@ export default function App() {
               onClick={() => navigateToLegacyTab("plan")}
               className={`cad-toolbtn ${activeDocId === "plan" ? "active" : ""}`}
             >
-              <LayoutGrid size={12} className="text-teal-600 dark:text-teal-300" />
+              <LayoutGrid size={12} />
               <span>Room Mode</span>
             </button>
             <button
@@ -2164,7 +2164,7 @@ export default function App() {
               onClick={() => navigateToLegacyTab("cut")}
               className={`cad-toolbtn ${activeDocId === "cut" ? "active" : ""}`}
             >
-              <LayoutList size={12} className="text-sky-600 dark:text-sky-400" />
+              <LayoutList size={12} />
               <span>Cut List</span>
             </button>
             <button
@@ -2172,7 +2172,7 @@ export default function App() {
               onClick={() => navigateToLegacyTab("nest")}
               className={`cad-toolbtn ${activeDocId === "nest" ? "active" : ""}`}
             >
-              <Package size={12} className="text-sky-600 dark:text-sky-400" />
+              <Package size={12} />
               <span>Nesting</span>
             </button>
             <button
@@ -2180,7 +2180,7 @@ export default function App() {
               onClick={() => navigateToLegacyTab("dxf")}
               className={`cad-toolbtn ${activeDocId === "dxf" ? "active" : ""}`}
             >
-              <FolderDown size={12} className="text-sky-600 dark:text-sky-400" />
+              <FolderDown size={12} />
               <span>DXF</span>
             </button>
 
@@ -2201,16 +2201,17 @@ export default function App() {
         {/* BAND 3: Grouped workspaces and contextual views */}
         <nav
           aria-label="Workbench navigation"
-          className="flex items-center gap-1 overflow-x-auto border-b border-slate-200 dark:border-white/[0.08] bg-slate-100/90 px-2 py-1 dark:bg-[#09111e]"
+          className="flex items-center gap-1 overflow-x-auto border-b border-slate-200 dark:border-white/[0.08] bg-slate-100/80 px-2 py-1 dark:bg-[#09111e]"
           style={{ scrollbarWidth: "none" }}
         >
-          <div role="group" aria-label="Workspaces" className="inline-flex shrink-0 items-center gap-0.5 rounded-md bg-slate-200/70 p-0.5 dark:bg-white/[0.05]">
+          <div role="group" aria-label="Workspaces" className="inline-flex shrink-0 items-center gap-0.5 rounded-md bg-slate-200/75 p-0.5 dark:bg-white/[0.05]">
             {STAGES.map((workspace) => {
               const active = stage === workspace.id;
               return (
                 <button
                   key={workspace.id}
                   id={`app-stage-${workspace.id}`}
+                  data-stage={workspace.id}
                   type="button"
                   aria-current={active ? "page" : undefined}
                   onClick={() => setStage(workspace.id)}
@@ -2223,13 +2224,14 @@ export default function App() {
             })}
           </div>
           <div aria-hidden="true" className="mx-1 h-5 w-px shrink-0 bg-slate-300 dark:bg-white/[0.12]" />
-          <div className="flex min-w-0 items-center">
+          <div className="flex min-w-0 items-center gap-0.5">
             {DOC_TABS.filter((tab) => tab.stage === stage).map((tab) => {
               const active = activeDocId === tab.id;
               return (
                 <button
                   key={tab.id}
                   id={`app-doc-${tab.id}`}
+                  data-stage={tab.stage}
                   type="button"
                   aria-current={active ? "page" : undefined}
                   onClick={() => navigateToLegacyTab(tab.id)}
@@ -2492,6 +2494,18 @@ export default function App() {
               onExplodeChange={setExplodeAmount}
               showDims={showDims}
               onToggleDims={() => setShowDims((v) => !v)}
+              onToggleColorMode={() =>
+                setProjectState((prev) => {
+                  const cur = migrateRoomConfig(prev.room);
+                  return {
+                    ...prev,
+                    room: {
+                      ...cur,
+                      roomColorMode: (cur.roomColorMode ?? "category") === "category" ? "finish" : "category",
+                    },
+                  };
+                })
+              }
             />
           )}
 
@@ -2657,7 +2671,7 @@ export default function App() {
       </main>
 
       {/* BOTTOM CAD STATUS BAR */}
-      <footer className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 dark:border-white/[0.08] bg-ink-900 dark:bg-[#08101c] px-3 py-1 text-[11px] font-mono tabular-nums text-ink-300">
+      <footer className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#08101c] px-3 py-1 text-[11px] font-mono tabular-nums text-ink-300">
         <div className="flex min-w-0 items-center gap-2">
           <span className="font-sans font-semibold text-ink-100 truncate max-w-[260px]">{selectionBreadcrumb}</span>
           {activeCab && (
