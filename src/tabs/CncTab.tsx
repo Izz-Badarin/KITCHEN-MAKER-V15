@@ -1190,7 +1190,7 @@ export function CncTab({
   const ptpIdx = activePtpPart ? Math.max(0, ptpCandidates.findIndex((p) => partCanonicalKey(p) === partCanonicalKey(activePtpPart))) : 0;
 
   return (
-    <div className="cad-pane flex flex-1 min-h-0 flex-col overflow-hidden bg-ink-900 dark:bg-[#0b121e] anim-rise">
+    <div className="cad-pane flex flex-1 min-h-0 flex-col lg:overflow-hidden bg-ink-900 dark:bg-[#0b121e] anim-rise">
       {/* TOP BAR: 6-STEP GUIDED WORKFLOW + GLOBAL MODE CONTROLS */}
       <div className="shrink-0 border-b border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#09101a] px-2.5 py-1.5 space-y-1.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1343,10 +1343,13 @@ export function CncTab({
       )}
 
       {/* MAIN 3-COLUMN WORKSPACE: LEFT TREE | CENTER VIEWPORT | RIGHT INSPECTOR */}
-      <div className="flex flex-1 min-h-0 overflow-hidden">
+      <div className="flex flex-1 min-h-0 flex-col lg:flex-row lg:overflow-hidden">
         {leftOpen && (
           <>
-            <div style={{ width: leftWidth }} className="shrink-0 hidden md:flex flex-col min-h-0 border-r border-slate-200 dark:border-white/[0.08]">
+            <div
+              style={{ "--cnc-left-w": `${leftWidth}px` } as React.CSSProperties}
+              className="w-full max-h-[280px] lg:max-h-none lg:w-[var(--cnc-left-w)] shrink-0 flex flex-col min-h-0 border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-white/[0.08]"
+            >
               <CncLeftTreePanel
                 mode={workflowMode}
                 parts={parts}
@@ -1400,7 +1403,7 @@ export function CncTab({
               />
             </div>
             <div
-              className="hidden md:block w-1 shrink-0 cursor-col-resize bg-transparent hover:bg-sky-500/40 transition-colors"
+              className="hidden lg:block w-1 shrink-0 cursor-col-resize bg-transparent hover:bg-sky-500/40 transition-colors"
               onMouseDown={(e) => startResize("left", e.clientX)}
               title="Drag to resize project tree"
             />
@@ -1540,11 +1543,14 @@ export function CncTab({
         {rightOpen && (
           <>
             <div
-              className="hidden md:block w-1 shrink-0 cursor-col-resize bg-transparent hover:bg-sky-500/40 transition-colors"
+              className="hidden lg:block w-1 shrink-0 cursor-col-resize bg-transparent hover:bg-sky-500/40 transition-colors"
               onMouseDown={(e) => startResize("right", e.clientX)}
               title="Drag to resize inspector"
             />
-            <div style={{ width: rightWidth }} className="shrink-0 hidden lg:flex flex-col min-h-0 border-l border-slate-200 dark:border-white/[0.08]">
+            <div
+              style={{ "--cnc-right-w": `${rightWidth}px` } as React.CSSProperties}
+              className="w-full max-h-[420px] lg:max-h-none lg:w-[var(--cnc-right-w)] shrink-0 flex flex-col min-h-0 border-t lg:border-t-0 lg:border-l border-slate-200 dark:border-white/[0.08]"
+            >
               <CncRightInspector
                 step={step}
                 mode={workflowMode}

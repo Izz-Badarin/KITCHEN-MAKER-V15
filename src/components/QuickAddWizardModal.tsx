@@ -562,9 +562,9 @@ export function QuickAddWizardModal({
       aria-modal="true"
       aria-labelledby="wizard-title"
     >
-      <div className={`flex max-h-[92vh] w-full flex-col overflow-hidden rounded-xl border border-slate-200 dark:border-white/[0.1] bg-white dark:bg-[#0a111c] shadow-2xl ${mode === "custom" ? "max-w-5xl" : "max-w-3xl"}`}>
+      <div className={`flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-xl border border-slate-200 dark:border-white/[0.1] bg-white dark:bg-[#0a111c] shadow-2xl ${mode === "custom" ? "max-w-5xl" : "max-w-3xl"}`}>
         {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-white/[0.07] px-5 py-3">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-white/[0.07] px-5 py-3">
           <div className="flex items-center gap-2.5">
             <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-sky-500/15 text-sky-700 dark:text-sky-300">
               {mode === "custom" ? <SlidersHorizontal size={16} /> : <Sparkles size={16} />}
@@ -628,7 +628,7 @@ export function QuickAddWizardModal({
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto p-5">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-5">
           {mode === "custom" ? (
             <div className="grid gap-5 lg:grid-cols-[1fr_320px]">
               {/* Left configuration form */}
@@ -1610,7 +1610,7 @@ export function QuickAddWizardModal({
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between border-t border-slate-200 dark:border-white/[0.07] bg-slate-50 dark:bg-ink-950/70 px-5 py-3">
+        <div className="flex shrink-0 items-center justify-between border-t border-slate-200 dark:border-white/[0.07] bg-slate-50 dark:bg-ink-950/70 px-5 py-3">
           {mode === "custom" ? (
             <>
               <Btn variant="ghost" onClick={onClose}>

@@ -92,7 +92,7 @@ export function RoomPropertiesPanel({
 
   if (collapsed) {
     return (
-      <aside className="flex w-10 shrink-0 flex-col items-center gap-2 border-l border-slate-200 bg-slate-50 py-2 dark:border-white/[0.08] dark:bg-[#0b121e]">
+      <aside className="flex w-full lg:w-10 shrink-0 flex-row lg:flex-col items-center gap-2 border-t lg:border-t-0 lg:border-l border-slate-200 bg-slate-50 px-2 py-1.5 lg:px-0 lg:py-2 dark:border-white/[0.08] dark:bg-[#0b121e]">
         <button
           type="button"
           onClick={onToggleCollapse}
@@ -140,7 +140,7 @@ export function RoomPropertiesPanel({
   const cabIssues = selectedCab ? issues.filter((i) => i.cabinetId === selectedCab.id) : [];
 
   return (
-    <aside className="flex w-[292px] shrink-0 flex-col border-l border-slate-200 bg-white dark:border-white/[0.08] dark:bg-[#0b121e]">
+    <aside className="flex w-full max-h-[340px] lg:max-h-none lg:w-[264px] xl:w-[292px] min-h-0 shrink-0 flex-col border-t lg:border-t-0 lg:border-l border-slate-200 bg-white dark:border-white/[0.08] dark:bg-[#0b121e]">
       <div className="flex items-center justify-between border-b border-slate-200 px-2.5 py-2 dark:border-white/[0.08]">
         <span className="truncate text-[11px] font-bold uppercase tracking-wider text-ink-300">
           {selectedCab
@@ -162,7 +162,7 @@ export function RoomPropertiesPanel({
         </button>
       </div>
 
-      <div className="flex-1 overflow-y-auto">
+      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain">
         {/* ================= NO SELECTION: ROOM OVERVIEW ================= */}
         {selection.kind === "none" && (
           <>

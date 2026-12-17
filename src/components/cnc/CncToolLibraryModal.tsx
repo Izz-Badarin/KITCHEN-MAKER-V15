@@ -101,8 +101,8 @@ export function CncToolLibraryModal({
 
   return createPortal(
     <div className="fixed inset-0 z-[145] flex items-center justify-center bg-slate-900/75 dark:bg-[#05080f]/85 p-3 sm:p-6" role="dialog" aria-modal="true" aria-label="12-Tool ATC Library">
-      <div className="flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-[6px] border border-slate-300 dark:border-white/[0.12] bg-white dark:bg-[#0b121e] shadow-2xl">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-white/[0.08] bg-slate-50 dark:bg-[#09101a] px-4 py-2.5">
+      <div className="flex max-h-[90dvh] w-full max-w-5xl flex-col overflow-hidden rounded-[6px] border border-slate-300 dark:border-white/[0.12] bg-white dark:bg-[#0b121e] shadow-2xl">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-white/[0.08] bg-slate-50 dark:bg-[#09101a] px-4 py-2.5">
           <div className="flex items-center gap-2 min-w-0">
             <Wrench size={16} className="text-sky-600 dark:text-sky-400 shrink-0" />
             <div>
@@ -130,7 +130,7 @@ export function CncToolLibraryModal({
 
         <div className="flex flex-1 min-h-0 flex-col md:flex-row overflow-hidden">
           {/* Tool Rack T1..T12 */}
-          <div className="md:w-80 shrink-0 border-b md:border-b-0 md:border-r border-slate-200 dark:border-white/[0.08] bg-slate-50/70 dark:bg-[#09101a] overflow-y-auto divide-y divide-slate-200/70 dark:divide-white/[0.05]">
+          <div className="max-h-[180px] md:max-h-none md:w-80 min-h-0 shrink-0 border-b md:border-b-0 md:border-r border-slate-200 dark:border-white/[0.08] bg-slate-50/70 dark:bg-[#09101a] overflow-y-auto overscroll-contain divide-y divide-slate-200/70 dark:divide-white/[0.05]">
             {tools.map((tool) => {
               const isSel = activeTool?.toolNumber === tool.toolNumber;
               return (
@@ -172,7 +172,7 @@ export function CncToolLibraryModal({
 
           {/* Selected Tool Detail Editor */}
           {activeTool && (
-            <div className="flex-1 overflow-y-auto p-4 space-y-4">
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <div className="flex items-center gap-2">

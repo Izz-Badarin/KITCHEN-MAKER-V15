@@ -139,9 +139,9 @@ export function CncMachineModal({
 
   return createPortal(
     <div className="fixed inset-0 z-[140] flex items-center justify-center bg-slate-900/75 dark:bg-[#05080f]/85 p-3 sm:p-6" role="dialog" aria-modal="true" aria-label="CNC Machine Manager">
-      <div className="flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-[6px] border border-slate-300 dark:border-white/[0.12] bg-white dark:bg-[#0b121e] shadow-2xl">
+      <div className="flex max-h-[90dvh] w-full max-w-5xl flex-col overflow-hidden rounded-[6px] border border-slate-300 dark:border-white/[0.12] bg-white dark:bg-[#0b121e] shadow-2xl">
         {/* Header */}
-        <div className="flex items-center justify-between gap-2 border-b border-slate-200 dark:border-white/[0.08] bg-slate-50 dark:bg-[#09101a] px-4 py-2.5">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-white/[0.08] bg-slate-50 dark:bg-[#09101a] px-4 py-2.5">
           <div className="flex items-center gap-2 min-w-0">
             <Cpu size={16} className="text-sky-600 dark:text-sky-400 shrink-0" />
             <div>
@@ -159,7 +159,7 @@ export function CncMachineModal({
         </div>
 
         {/* Built-in Ready-to-Run Hardware Presets */}
-        <div className="border-b border-slate-200 dark:border-white/[0.08] bg-sky-50/50 dark:bg-sky-400/[0.04] px-4 py-2.5">
+        <div className="shrink-0 max-h-[170px] overflow-y-auto border-b border-slate-200 dark:border-white/[0.08] bg-sky-50/50 dark:bg-sky-400/[0.04] px-4 py-2.5">
           <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-ink-400">Built-In Workshop Hardware Presets</div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
             {BUILTIN_MACHINE_PRESETS.map((preset) => {
@@ -200,7 +200,7 @@ export function CncMachineModal({
 
         {/* Main Split: Profile List + Editor */}
         <div className="flex flex-1 min-h-0 flex-col md:flex-row overflow-hidden">
-          <aside className="md:w-64 shrink-0 border-b md:border-b-0 md:border-r border-slate-200 dark:border-white/[0.08] bg-slate-50/70 dark:bg-[#09101a] p-2.5 overflow-y-auto space-y-1.5">
+          <aside className="max-h-[160px] md:max-h-none md:w-64 min-h-0 shrink-0 border-b md:border-b-0 md:border-r border-slate-200 dark:border-white/[0.08] bg-slate-50/70 dark:bg-[#09101a] p-2.5 overflow-y-auto overscroll-contain space-y-1.5">
             <div className="flex items-center justify-between px-1 pb-1">
               <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-400">Saved Machines ({profiles.length})</span>
               <Btn size="sm" variant="ghost" onClick={duplicateCurrent} title="Duplicate selected machine"><Copy size={12} /> Copy</Btn>
@@ -246,7 +246,7 @@ export function CncMachineModal({
           </aside>
 
           {selected && (
-            <div className="flex-1 overflow-y-auto p-4 space-y-4">
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 space-y-4">
               {wizardOpen && (
                 <div className="rounded-[6px] border border-sky-500/40 bg-sky-50/70 dark:bg-sky-400/[0.06] p-3.5 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">

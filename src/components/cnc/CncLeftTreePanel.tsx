@@ -140,7 +140,7 @@ export function CncLeftTreePanel({
   const toggleSec = (k: keyof typeof openSections) => setOpenSections((s) => ({ ...s, [k]: !s[k] }));
 
   return (
-    <aside className="flex h-full w-full flex-col overflow-hidden bg-slate-50/80 dark:bg-[#09101a]" aria-label="Manufacturing Project Tree">
+    <aside className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-slate-50/80 dark:bg-[#09101a]" aria-label="Manufacturing Project Tree">
       {/* Tree Search */}
       <div className="shrink-0 border-b border-slate-200 dark:border-white/[0.08] p-2">
         <label className="relative flex items-center">
@@ -156,7 +156,7 @@ export function CncLeftTreePanel({
         </label>
       </div>
 
-      <div className="flex-1 overflow-y-auto divide-y divide-slate-200 dark:divide-white/[0.08]">
+      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain divide-y divide-slate-200 dark:divide-white/[0.08]">
         {/* 1. CABINETS & PARTS */}
         <div>
           <div className="flex items-center justify-between bg-slate-100/80 dark:bg-[#0d1524] px-2.5 py-1.5">

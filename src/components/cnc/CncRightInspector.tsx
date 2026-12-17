@@ -255,7 +255,7 @@ export function CncRightInspector({
   const isSyntecBottomRef = postController === "syntec-atc" || postController === "artcam-atc";
 
   return (
-    <aside className="flex h-full w-full flex-col overflow-hidden bg-slate-50/80 dark:bg-[#09101a]" aria-label="CNC Context Inspector">
+    <aside className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-slate-50/80 dark:bg-[#09101a]" aria-label="CNC Context Inspector">
       {/* Inspector Header & Sub-Tabs */}
       <div className="shrink-0 flex items-center justify-between gap-1.5 border-b border-slate-200 dark:border-white/[0.08] bg-slate-100/80 dark:bg-[#0d1524] px-2.5 py-1.5">
         <div className="flex items-center gap-1 rounded-[4px] border border-slate-300 dark:border-white/[0.1] bg-white dark:bg-black/25 p-0.5 text-[10px]">
@@ -293,7 +293,7 @@ export function CncRightInspector({
       </div>
 
       {/* Scrollable Inspector Body */}
-      <div className="flex-1 overflow-y-auto">
+      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain">
         {effectiveTab === "export" ? (
           <CncExportPanel
             mode={mode}

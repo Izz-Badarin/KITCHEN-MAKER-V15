@@ -61,8 +61,8 @@ export function UserSelectModal({
 
   return (
     <div className="fixed inset-0 z-[200] flex items-center justify-center bg-slate-900/75 dark:bg-ink-950/92 p-4">
-      <div className="anim-rise w-full max-w-[460px] rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-ink-900 shadow-2xl dark:shadow-[0_30px_80px_-20px_rgba(0,0,0,0.9)]">
-        <div className="flex items-center justify-between border-b border-slate-200 dark:border-white/[0.06] px-5 py-4">
+      <div className="anim-rise flex max-h-[90dvh] w-full max-w-[460px] flex-col overflow-hidden rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-ink-900 shadow-2xl dark:shadow-[0_30px_80px_-20px_rgba(0,0,0,0.9)]">
+        <div className="flex shrink-0 items-center justify-between border-b border-slate-200 dark:border-white/[0.06] px-5 py-4">
           <div>
             <h2 className="font-display text-[16px] font-bold text-ink-100">{title ?? "Choose user"}</h2>
             <p className="mt-0.5 text-[11px] text-ink-400">
@@ -76,7 +76,7 @@ export function UserSelectModal({
           )}
         </div>
 
-        <div className="max-h-[340px] space-y-1.5 overflow-y-auto px-4 py-4">
+        <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto overscroll-contain px-4 py-4">
           {users.map((u) => {
             const active = u.id === pickedId;
             const linkedMethod = u.defaultMethodId ? methods.find((m) => m.id === u.defaultMethodId) : undefined;
@@ -194,7 +194,7 @@ export function UserSelectModal({
         </div>
 
         {launchMode && (
-          <div className="flex items-center justify-between gap-3 border-t border-slate-200 dark:border-white/[0.06] px-5 py-4">
+          <div className="flex shrink-0 items-center justify-between gap-3 border-t border-slate-200 dark:border-white/[0.06] px-5 py-4">
             <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-ink-400" title="Open the last user automatically next time">
               <input type="checkbox" className="chk !h-3.5 !w-3.5" checked={skipNext} onChange={(e) => setSkipNext(e.target.checked)} />
               Don't ask next time

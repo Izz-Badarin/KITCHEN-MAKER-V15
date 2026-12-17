@@ -523,14 +523,14 @@ export function EditTab({
 
   return (
     <div
-      className={`flex-1 min-h-0 grid grid-cols-1 overflow-hidden ${
+      className={`flex-1 min-h-0 grid grid-cols-1 lg:overflow-hidden ${
         inspectorCollapsed
           ? "lg:grid-cols-1"
           : "lg:grid-cols-[minmax(0,1fr)_390px] xl:grid-cols-[minmax(0,1fr)_410px]"
       }`}
     >
       {/* CENTER: Synchronized Side-by-Side Split 2D + 3D CAD Viewport */}
-      <div className="flex min-w-0 min-h-[420px] flex-col overflow-hidden bg-ink-900 dark:bg-[#0b121e]">
+      <div className="flex min-w-0 min-h-0 flex-col lg:overflow-hidden bg-ink-900 dark:bg-[#0b121e]">
         <div className="cad-pane-header flex-wrap gap-2">
           <div className="flex min-w-0 flex-wrap items-center gap-2 text-[11.5px] normal-case tracking-normal">
             <span className="font-display text-[13px] font-bold text-ink-100 truncate">{cab.name}</span>
@@ -642,7 +642,7 @@ export function EditTab({
 
         <div
           ref={splitContainerRef}
-          className="relative flex flex-1 min-h-[380px] flex-col lg:flex-row overflow-hidden bg-[#eef2f7] dark:bg-[#070b12]"
+          className="relative flex flex-1 min-h-0 flex-col lg:flex-row lg:overflow-hidden bg-[#eef2f7] dark:bg-[#070b12]"
           onDragOver={(e) => {
             if (!onDropCatalogPreset || !e.dataTransfer.types.includes(CATALOG_DRAG_MIME)) return;
             e.preventDefault();
@@ -681,8 +681,10 @@ export function EditTab({
           {/* LEFT SPLIT: Interactive 2D Elevation & Section */}
           {viewportSplit !== "3d" && (
             <div
-              className="min-w-0 min-h-[240px] flex-1 overflow-hidden border-b lg:border-b-0 border-slate-200 dark:border-white/[0.08]"
-              style={viewportSplit === "split" ? { flexBasis: `${Math.round(splitRatio * 100)}%`, flexGrow: 0, flexShrink: 0 } : undefined}
+              className={`min-w-0 h-[300px] sm:h-[360px] lg:h-auto lg:min-h-0 lg:flex-1 overflow-hidden border-b lg:border-b-0 border-slate-200 dark:border-white/[0.08] ${
+                viewportSplit === "split" ? "lg:[flex-basis:var(--split-w)] lg:grow-0 lg:shrink-0" : ""
+              }`}
+              style={viewportSplit === "split" ? ({ "--split-w": `${Math.round(splitRatio * 100)}%` } as React.CSSProperties) : undefined}
             >
               <CadSplit2DCanvas
                 cabinet={cab}
@@ -718,7 +720,7 @@ export function EditTab({
 
           {/* RIGHT SPLIT: Docked 3D Toolstrip + Synchronized 3D Viewport */}
           {viewportSplit !== "2d" && (
-            <div className="flex min-w-0 flex-1 min-h-[280px] flex-col overflow-hidden bg-[#eef2f7] dark:bg-[#070b12]">
+            <div className="flex min-w-0 h-[320px] sm:h-[380px] lg:h-auto lg:flex-1 lg:min-h-0 flex-col overflow-hidden bg-[#eef2f7] dark:bg-[#070b12]">
               <ViewportDock
                 docked
                 onPreset={(preset) => viewer.current?.setView(preset)}
@@ -781,7 +783,7 @@ export function EditTab({
 
       {/* RIGHT: Polyboard Docked Parametric Properties Inspector */}
       {!inspectorCollapsed && (
-      <div className="flex min-w-0 min-h-0 flex-col overflow-hidden border-t lg:border-t-0 lg:border-l border-slate-200 dark:border-white/[0.08] bg-ink-900 dark:bg-[#0b121e]">
+      <div className="flex min-w-0 min-h-0 flex-col lg:overflow-hidden border-t lg:border-t-0 lg:border-l border-slate-200 dark:border-white/[0.08] bg-ink-900 dark:bg-[#0b121e]">
         <div className="flex items-center justify-between gap-1.5 border-b border-slate-200 dark:border-white/[0.08] bg-slate-100/90 dark:bg-[#09111e] px-2 py-1">
           <div className="flex items-center gap-0.5 flex-1 min-w-0 overflow-x-auto" style={{ scrollbarWidth: "none" }}>
             {([
@@ -839,7 +841,7 @@ export function EditTab({
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-2.5 space-y-2.5">
+        <div className="flex-1 min-h-0 lg:overflow-y-auto overscroll-contain p-2.5 space-y-2.5">
           {activePanelKey ? (
             <PanelInspector
               cabinet={cab}

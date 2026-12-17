@@ -615,7 +615,7 @@ export function CncCut3DCanvas({
   }, [presetTick]);
 
   return (
-    <div className="relative h-full w-full min-h-[300px] overflow-hidden rounded-[4px] border border-slate-200 dark:border-white/[0.08] bg-slate-100 dark:bg-[#060a10]">
+    <div className="relative h-full w-full min-h-0 overflow-hidden rounded-[4px] border border-slate-200 dark:border-white/[0.08] bg-slate-100 dark:bg-[#060a10]">
       <div ref={hostRef} className="h-full w-full" aria-label={`3D CNC cut preview for sheet ${sheet.index + 1}`} />
       {!moves.length && (
         <div className="pointer-events-none absolute inset-x-3 top-1/2 -translate-y-1/2 text-center text-xs text-ink-500" role="status">

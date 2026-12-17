@@ -1204,7 +1204,7 @@ export default function App() {
 
   return (
     <div
-      className="min-h-full lg:h-screen lg:overflow-hidden flex flex-col bg-ink-950"
+      className="h-dvh overflow-hidden flex flex-col bg-ink-950"
       onDragOver={(e) => {
         if (e.dataTransfer.types.includes(CATALOG_DRAG_MIME) || !e.dataTransfer.types.includes("Files")) return;
         e.preventDefault();
@@ -1270,7 +1270,7 @@ export default function App() {
 
       {confirmDialog && (
         <div className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/60 p-4">
-          <div className="w-full max-w-[420px] rounded-md border border-slate-200 dark:border-white/[0.12] bg-white dark:bg-[#0b1322] p-5 shadow-2xl space-y-4">
+          <div className="max-h-[90dvh] w-full max-w-[420px] overflow-y-auto rounded-md border border-slate-200 dark:border-white/[0.12] bg-white dark:bg-[#0b1322] p-5 shadow-2xl space-y-4">
             <div className="flex items-start gap-2.5">
               <AlertTriangle size={18} className={confirmDialog.tone === "danger" ? "text-red-500 shrink-0 mt-0.5" : "text-orange-500 shrink-0 mt-0.5"} />
               <div>
@@ -1299,7 +1299,7 @@ export default function App() {
       {saveAsDialog?.open && (
         <div className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/60 p-4">
           <form
-            className="w-full max-w-[420px] rounded-md border border-slate-200 dark:border-white/[0.12] bg-white dark:bg-[#0b1322] p-5 shadow-2xl space-y-4"
+            className="max-h-[90dvh] w-full max-w-[420px] overflow-y-auto rounded-md border border-slate-200 dark:border-white/[0.12] bg-white dark:bg-[#0b1322] p-5 shadow-2xl space-y-4"
             onSubmit={(e) => {
               e.preventDefault();
               const trimmed = saveAsDialog.value.trim() || "cabinet-project";
@@ -1328,8 +1328,8 @@ export default function App() {
 
       {cloudProjectsOpen && (
         <div className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/60 p-4">
-          <div className="w-full max-w-[480px] rounded-md border border-slate-200 dark:border-white/[0.12] bg-white dark:bg-[#0b1322] p-5 shadow-2xl space-y-3">
-            <div className="flex items-center justify-between">
+          <div className="flex max-h-[90dvh] w-full max-w-[480px] flex-col overflow-hidden rounded-md border border-slate-200 dark:border-white/[0.12] bg-white dark:bg-[#0b1322] p-5 shadow-2xl gap-3">
+            <div className="flex shrink-0 items-center justify-between">
               <h3 className="font-display text-[15px] font-bold text-ink-100 flex items-center gap-2">
                 <Cloud size={16} className="text-sky-600 dark:text-sky-400" />
                 Cloud Projects
@@ -1338,11 +1338,11 @@ export default function App() {
                 <X size={15} />
               </button>
             </div>
-            {cloudBusy && <p className="text-[12px] text-ink-400">Syncing with Cloud…</p>}
+            {cloudBusy && <p className="shrink-0 text-[12px] text-ink-400">Syncing with Cloud…</p>}
             {!cloudBusy && cloudProjects.length === 0 && (
-              <p className="text-[12px] text-ink-400">No cloud projects saved yet for this account.</p>
+              <p className="shrink-0 text-[12px] text-ink-400">No cloud projects saved yet for this account.</p>
             )}
-            <div className="max-h-72 overflow-y-auto divide-y divide-slate-200 dark:divide-white/[0.08] rounded border border-slate-200 dark:border-white/[0.08]">
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain divide-y divide-slate-200 dark:divide-white/[0.08] rounded border border-slate-200 dark:border-white/[0.08]">
               {cloudProjects.map((cp) => (
                 <button
                   key={cp.id}
@@ -2004,7 +2004,7 @@ export default function App() {
       )}
 
       {/* DOCKED POLYBOARD WORKSPACE: Left Tree | Center Viewport (+ Right Properties) */}
-      <main id="app-tab-panel" className="flex flex-1 min-h-0 flex-col lg:flex-row overflow-hidden">
+      <main id="app-tab-panel" className="flex flex-1 min-h-0 flex-col lg:flex-row overflow-y-auto lg:overflow-hidden overscroll-y-contain">
         {showExplorer && (
           <ProjectExplorer
             project={project}
@@ -2046,7 +2046,14 @@ export default function App() {
           />
         )}
 
-        <div className={`flex min-w-0 min-h-0 flex-1 flex-col ${isViewportLockedHeight ? "lg:overflow-hidden" : "overflow-y-auto p-3 lg:p-4"}`}>
+        <div
+          id="app-center-pane"
+          className={`flex min-w-0 shrink-0 lg:shrink lg:min-h-0 flex-1 flex-col ${
+            isViewportLockedHeight
+              ? "lg:overflow-hidden"
+              : "lg:overflow-y-auto lg:overscroll-y-contain p-2.5 sm:p-3 lg:p-4"
+          }`}
+        >
           {stage === "design" && designView === "studio" && (
             cabinets.length === 0 ? (
               <div

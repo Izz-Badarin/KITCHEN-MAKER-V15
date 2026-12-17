@@ -463,7 +463,7 @@ export function RoomPlannerTab({
       : `${cabinets.length} cabinets · ${(room.openings ?? []).length} openings`;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border border-slate-200 bg-white shadow-sm dark:border-white/[0.08] dark:bg-[#0b121e]">
+    <div className="flex min-h-0 flex-1 flex-col lg:overflow-hidden rounded-md border border-slate-200 bg-white shadow-sm dark:border-white/[0.08] dark:bg-[#0b121e]">
       {/* ================= 1. GUIDED WORKFLOW STEP STRIP ================= */}
       <div className="flex shrink-0 items-center justify-between gap-2 overflow-x-auto border-b border-slate-200 bg-slate-50/90 px-3 py-1.5 text-[11px] dark:border-white/[0.08] dark:bg-[#09101a]">
         <div className="flex items-center gap-1 whitespace-nowrap">
@@ -915,7 +915,7 @@ export function RoomPlannerTab({
       )}
 
       {/* ================= 3. MAIN 3-COLUMN WORKSPACE ================= */}
-      <div className="flex min-h-0 flex-1 overflow-hidden">
+      <div className="flex min-h-0 flex-1 flex-col lg:flex-row lg:overflow-hidden">
         <RoomLeftPanel
           collapsed={leftCollapsed}
           onToggleCollapse={() => setLeftCollapsed((v) => !v)}
@@ -946,11 +946,11 @@ export function RoomPlannerTab({
         />
 
         {/* CENTER VIEWPORT */}
-        <div className="flex min-w-0 flex-1 overflow-hidden bg-slate-100 dark:bg-[#070c14]">
+        <div className="flex min-w-0 min-h-0 flex-1 flex-col sm:flex-row lg:overflow-hidden bg-slate-100 dark:bg-[#070c14]">
           {(viewMode === "2d" || viewMode === "split") && (
             <div
-              className={`relative flex min-w-0 flex-1 overflow-hidden ${
-                viewMode === "split" ? "border-r border-slate-200 dark:border-white/[0.1]" : ""
+              className={`relative flex min-w-0 h-[320px] sm:h-[380px] lg:h-auto lg:flex-1 overflow-hidden ${
+                viewMode === "split" ? "border-b sm:border-b-0 sm:border-r border-slate-200 dark:border-white/[0.1]" : ""
               }`}
             >
               <RoomPlan2DCanvas
@@ -976,7 +976,7 @@ export function RoomPlannerTab({
 
           {(viewMode === "3d" || viewMode === "split") && (
             <div
-              className={`relative flex min-w-0 flex-1 overflow-hidden bg-gradient-to-br from-sky-50 via-slate-50 to-amber-50/50 dark:from-[#0a1524] dark:via-[#0f1a2b] dark:to-[#181520] ${
+              className={`relative flex min-w-0 h-[320px] sm:h-[380px] lg:h-auto lg:flex-1 overflow-hidden bg-gradient-to-br from-sky-50 via-slate-50 to-amber-50/50 dark:from-[#0a1524] dark:via-[#0f1a2b] dark:to-[#181520] ${
                 dragOver3D ? "ring-2 ring-inset ring-sky-500" : ""
               }`}
               onDragOver={(e) => {

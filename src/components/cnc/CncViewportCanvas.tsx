@@ -235,10 +235,15 @@ export function CncViewportCanvas({
   const fullSheetRef = useRef<HTMLDivElement>(null);
   const dragState = useRef<{ index: number; pointerId: number; clientX: number; clientY: number; x: number; y: number; moved: boolean } | null>(null);
 
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
+
   useEffect(() => {
     const el = sheetSvgRef.current;
     if (!el) return;
     const onWheel = (event: WheelEvent) => {
+      const allowZoom = window.innerWidth >= 1024 || event.ctrlKey || event.metaKey || zoomRef.current !== 1;
+      if (!allowZoom) return;
       event.preventDefault();
       setZoom((v) => Math.min(4, Math.max(0.4, Number((v * (event.deltaY < 0 ? 1.1 : 1 / 1.1)).toFixed(2)))));
     };
@@ -384,7 +389,7 @@ export function CncViewportCanvas({
   const totalOperations = simulationPaths.length;
 
   return (
-    <div className="flex flex-1 min-w-0 min-h-0 flex-col overflow-hidden bg-slate-100 dark:bg-[#060a10]">
+    <div className="flex flex-1 min-w-0 min-h-[340px] lg:min-h-0 flex-col overflow-hidden bg-slate-100 dark:bg-[#060a10]">
       {/* Viewport Toolbar */}
       <div className="shrink-0 flex flex-wrap items-center justify-between gap-1.5 border-b border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0b121e] px-2.5 py-1.5">
         <div className="flex flex-wrap items-center gap-1.5">
@@ -544,7 +549,7 @@ export function CncViewportCanvas({
       </div>
 
       {/* Interactive Main Canvas Area */}
-      <div className="relative flex-1 min-h-0 overflow-auto blueprint-grid p-2 flex flex-col items-center justify-center">
+      <div className="relative h-[320px] sm:h-[400px] lg:h-auto lg:flex-1 lg:min-h-0 overflow-auto overscroll-contain blueprint-grid p-2 flex flex-col items-center justify-center">
         {placementMessage && mode === "nesting" && viewMode === "2d" && (
           <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-20 rounded-[4px] border border-sky-500/40 bg-white/95 dark:bg-[#09101a]/95 px-2.5 py-1 text-[10.5px] text-sky-700 dark:text-sky-200 shadow-sm">
             {placementMessage}

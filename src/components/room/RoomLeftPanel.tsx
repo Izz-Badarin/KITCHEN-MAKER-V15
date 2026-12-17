@@ -176,7 +176,7 @@ export function RoomLeftPanel({
 
   if (collapsed) {
     return (
-      <aside className="flex w-10 shrink-0 flex-col items-center gap-2 border-r border-slate-200 bg-slate-50 py-2 dark:border-white/[0.08] dark:bg-[#0b121e]">
+      <aside className="flex w-full lg:w-10 shrink-0 flex-row lg:flex-col items-center gap-2 border-b lg:border-b-0 lg:border-r border-slate-200 bg-slate-50 px-2 py-1.5 lg:px-0 lg:py-2 dark:border-white/[0.08] dark:bg-[#0b121e]">
         <button
           type="button"
           onClick={onToggleCollapse}
@@ -221,7 +221,7 @@ export function RoomLeftPanel({
   }
 
   return (
-    <aside className="flex w-[276px] shrink-0 flex-col border-r border-slate-200 bg-white dark:border-white/[0.08] dark:bg-[#0b121e]">
+    <aside className="flex w-full max-h-[300px] lg:max-h-none lg:w-[256px] xl:w-[276px] min-h-0 shrink-0 flex-col border-b lg:border-b-0 lg:border-r border-slate-200 bg-white dark:border-white/[0.08] dark:bg-[#0b121e]">
       {/* Header + Tabs */}
       <div className="flex items-center justify-between border-b border-slate-200 px-2.5 py-2 dark:border-white/[0.08]">
         <span className="text-[11px] font-bold uppercase tracking-wider text-ink-300">
@@ -263,7 +263,7 @@ export function RoomLeftPanel({
       </div>
 
       {/* Tab Body */}
-      <div className="flex-1 overflow-y-auto p-3 space-y-4">
+      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 space-y-4">
         {activeTab === "room" && (
           <>
             <div>

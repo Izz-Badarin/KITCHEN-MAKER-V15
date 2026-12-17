@@ -340,7 +340,7 @@ export function CadSplit2DCanvas({
       : "Cabinet Box";
 
   return (
-    <div className="flex h-full min-h-[380px] flex-col bg-[#f3f6fa] dark:bg-[#08101c] blueprint-grid select-none">
+    <div className="flex h-full min-h-0 flex-col bg-[#f3f6fa] dark:bg-[#08101c] blueprint-grid select-none">
       {/* Top 2D Drafting Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-white/[0.08] bg-white/95 dark:bg-[#0d1526] px-3 py-1.5">
         <div className="flex items-center gap-1.5">
@@ -418,7 +418,7 @@ export function CadSplit2DCanvas({
       </div>
 
       {/* Main Drafting SVG */}
-      <div className="relative flex-1 min-h-[300px] p-2">
+      <div className="relative flex-1 min-h-0 p-2">
         <svg
           ref={svgRef}
           viewBox={`0 0 ${vbW} ${vbH}`}

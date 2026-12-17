@@ -78,10 +78,16 @@ html,
 body,
 #root {
   height: 100%;
+  overflow: hidden;
 }
 
-html {
-  scroll-behavior: smooth;
+@media print {
+  html,
+  body,
+  #root {
+    height: auto !important;
+    overflow: visible !important;
+  }
 }
 
 button,

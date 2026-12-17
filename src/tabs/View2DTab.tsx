@@ -412,7 +412,7 @@ export function View2DTab({
 
 return (
     <div
-      className={`relative flex flex-1 min-h-0 flex-col overflow-hidden bg-ink-900 dark:bg-[#0b121e] ${catalogDragOver ? "ring-2 ring-sky-400/70" : ""}`}
+      className={`relative flex flex-1 min-h-0 flex-col lg:overflow-hidden bg-ink-900 dark:bg-[#0b121e] ${catalogDragOver ? "ring-2 ring-sky-400/70" : ""}`}
       onDragOver={(e) => {
         if (!onDropCatalogPreset || !e.dataTransfer.types.includes(CATALOG_DRAG_MIME)) return;
         e.preventDefault();
@@ -564,12 +564,12 @@ return (
       })()}
 
       <div
-        className={`flex-1 min-h-0 overflow-auto bg-[#eef2f7] dark:bg-[#070b12] p-2 ${mode === "front" ? "cursor-move select-none" : "select-none"}`}
+        className={`h-[400px] sm:h-[480px] lg:h-auto lg:flex-1 lg:min-h-0 overflow-auto overscroll-contain bg-[#eef2f7] dark:bg-[#070b12] p-2 ${mode === "front" ? "cursor-move select-none" : "select-none"}`}
         onPointerDown={mode === "front" ? onPointerDown : undefined}
         onPointerMove={mode === "front" ? onPointerMove : undefined}
         onPointerUp={mode === "front" ? endDrag : undefined}
         onPointerCancel={mode === "front" ? endDrag : undefined}
-        style={{ touchAction: "none" }}
+        style={{ touchAction: mode === "front" ? "none" : "auto" }}
       >
         <div key={`${mode}-${theme}-${tick}`} dangerouslySetInnerHTML={{ __html: mode === "front" ? svg : sideSvg }} />
       </div>

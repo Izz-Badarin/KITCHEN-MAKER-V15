@@ -32075,8 +32075,8 @@ function PanelPackDialog({
   };
   return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "fixed inset-0 z-[100] flex items-center justify-center p-4", role: "dialog", "aria-modal": "true", children: [
     /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "absolute inset-0 bg-slate-900/70 dark:bg-ink-950/88", onClick: onClose }),
-    /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "card anim-rise relative z-10 flex max-h-[88vh] w-full max-w-[1020px] flex-col p-5 shadow-2xl", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "flex items-center justify-between gap-3", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "card anim-rise relative z-10 flex max-h-[90dvh] w-full max-w-[1020px] flex-col overflow-hidden p-5 shadow-2xl", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "flex shrink-0 items-center justify-between gap-3", children: [
         /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { children: [
           /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("h2", { className: "card-h", children: [
             /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Layers, { size: 17, className: "text-sky-600 dark:text-sky-400" }),
@@ -32090,7 +32090,7 @@ function PanelPackDialog({
         ] }),
         /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { onClick: onClose, className: "rounded-lg p-1.5 text-ink-400 hover:bg-slate-100 dark:hover:bg-white/5 hover:text-ink-100", title: "Close", children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(X, { size: 18 }) })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "mt-4 flex-1 overflow-auto rounded-xl border border-slate-200 dark:border-white/[0.07]", children: /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("table", { className: "tbl w-full min-w-[940px]", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "mt-4 min-h-0 flex-1 overflow-auto overscroll-contain rounded-xl border border-slate-200 dark:border-white/[0.07]", children: /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("table", { className: "tbl w-full min-w-[940px]", children: [
         /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("thead", { className: "sticky top-0 z-10 bg-ink-850 dark:bg-ink-900", children: /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("tr", { children: [
           /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("th", { className: "w-8", children: "#" }),
           /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("th", { children: "Name (optional)" }),

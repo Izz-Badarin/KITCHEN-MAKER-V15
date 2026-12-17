@@ -383,7 +383,7 @@ export function NestingTab({
     }
   };
   return (
-    <div className="cad-pane flex flex-1 min-h-0 flex-col overflow-hidden bg-ink-900 dark:bg-[#0b121e]">
+    <div className="cad-pane flex flex-1 min-h-0 flex-col lg:overflow-hidden bg-ink-900 dark:bg-[#0b121e]">
       {/* Header bar */}
       <div className="cad-pane-header shrink-0 flex-wrap gap-2 py-2">
         <div className="flex items-center gap-2 min-w-0">
@@ -609,8 +609,8 @@ export function NestingTab({
       )}
 
       {/* Docked Workspace Split: Left Summary/Offcuts/Panels | Right Sheets Canvas */}
-      <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
-        <aside className="lg:w-[320px] xl:w-[340px] shrink-0 border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-white/[0.08] bg-slate-50/50 dark:bg-[#09101a] overflow-y-auto">
+      <div className="flex-1 min-h-0 flex flex-col lg:flex-row lg:overflow-hidden">
+        <aside className="lg:w-[300px] xl:w-[340px] shrink-0 lg:min-h-0 border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-white/[0.08] bg-slate-50/50 dark:bg-[#09101a] lg:overflow-y-auto overscroll-contain">
           <div className="cad-pane-header">
             <span>Batch Summary &amp; Offcuts</span>
             <span className="font-mono text-[10.5px] tabular-nums text-ink-400">{sheetsTotal} sheets</span>
@@ -833,7 +833,7 @@ export function NestingTab({
           )}
         </aside>
 
-        <div className="flex-1 min-h-0 overflow-y-auto p-3 lg:p-4 blueprint-grid">
+        <div className="flex-1 min-h-0 lg:overflow-y-auto overscroll-contain p-3 lg:p-4 blueprint-grid">
           {groups.map((g) => (
             <GroupView
               key={g.key}

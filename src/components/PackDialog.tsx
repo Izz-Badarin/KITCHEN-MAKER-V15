@@ -77,8 +77,8 @@ export function PackDialog({
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center p-4" role="dialog" aria-modal="true">
       <div className="absolute inset-0 bg-slate-900/70 dark:bg-ink-950/88" onClick={onClose} />
-      <div className="card relative z-10 w-full max-w-[960px] max-h-[88vh] flex flex-col p-5 anim-rise shadow-2xl">
-        <div className="flex items-center justify-between">
+      <div className="card relative z-10 w-full max-w-[960px] max-h-[90dvh] overflow-hidden flex flex-col p-5 anim-rise shadow-2xl">
+        <div className="flex shrink-0 items-center justify-between gap-2">
           <div>
             <h2 className="card-h"><Layers size={17} className="text-sky-600 dark:text-sky-400" /> Add Pack of Cabinets</h2>
             <p className="hint mt-1">Enter Box Height and Toe Kick (0 or blank = no toe kick) — Total Height = Box + Kick.</p>
@@ -88,7 +88,7 @@ export function PackDialog({
           </button>
         </div>
 
-        <div className="mt-4 flex-1 overflow-auto rounded-xl border border-slate-200 dark:border-white/[0.07]">
+        <div className="mt-4 min-h-0 flex-1 overflow-auto overscroll-contain rounded-xl border border-slate-200 dark:border-white/[0.07]">
           <table className="tbl w-full min-w-[840px]">
             <thead className="sticky top-0 bg-ink-850 dark:bg-ink-900 z-10">
               <tr>

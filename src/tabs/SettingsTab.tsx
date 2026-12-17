@@ -313,7 +313,8 @@ export function SettingsTab({
                 onClick={() => {
                   setActiveSection(section.id);
                   setSearch("");
-                  window.scrollTo({ top: 0, behavior: "smooth" });
+                  document.getElementById("app-center-pane")?.scrollTo({ top: 0 });
+                  document.getElementById("app-tab-panel")?.scrollTo({ top: 0 });
                 }}
                 onKeyDown={(event) => {
                   const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;

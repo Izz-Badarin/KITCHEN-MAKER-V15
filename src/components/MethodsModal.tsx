@@ -184,9 +184,9 @@ export function MethodsModal({
 
   return (
     <div className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/60 p-4">
-      <div className="flex max-h-[90vh] w-full max-w-[960px] flex-col overflow-hidden rounded-2xl border border-slate-200 dark:border-white/[0.12] bg-white dark:bg-[#0b1322] shadow-2xl">
+      <div className="flex max-h-[90dvh] w-full max-w-[960px] flex-col overflow-hidden rounded-2xl border border-slate-200 dark:border-white/[0.12] bg-white dark:bg-[#0b1322] shadow-2xl">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-slate-200 dark:border-white/[0.08] px-5 py-3.5">
+        <div className="flex shrink-0 items-center justify-between border-b border-slate-200 dark:border-white/[0.08] px-5 py-3.5">
           <div>
             <h2 className="font-display text-[16px] font-bold text-ink-100 flex items-center gap-2">
               <Layers size={16} className="text-sky-600 dark:text-sky-400" /> Manufacturing Methods & Joint Rules
@@ -205,8 +205,8 @@ export function MethodsModal({
         </div>
 
         {/* Body Split: Left list + Right Editor */}
-        <div className="grid flex-1 overflow-hidden md:grid-cols-[260px_1fr]">
-          <div className="flex flex-col border-b md:border-b-0 md:border-r border-slate-200 dark:border-white/[0.08] bg-slate-50/70 dark:bg-[#08101c] p-3 space-y-2 overflow-y-auto">
+        <div className="grid flex-1 min-h-0 overflow-hidden md:grid-cols-[260px_1fr]">
+          <div className="flex min-h-0 max-h-[200px] md:max-h-none flex-col border-b md:border-b-0 md:border-r border-slate-200 dark:border-white/[0.08] bg-slate-50/70 dark:bg-[#08101c] p-3 space-y-2 overflow-y-auto overscroll-contain">
             <div className="flex items-center justify-between gap-1">
               <span className="text-[10.5px] font-semibold uppercase tracking-wider text-ink-400">Presets ({methods.length})</span>
               <Btn size="sm" onClick={createBlank}><Plus size={11} /> New</Btn>
@@ -277,7 +277,7 @@ export function MethodsModal({
             </div>
           </div>
 
-          <div className="overflow-y-auto p-5 space-y-4">
+          <div className="min-h-0 overflow-y-auto overscroll-contain p-5 space-y-4">
             {notice && (
               <div className="flex items-center justify-between rounded-lg border border-emerald-500/35 bg-emerald-50 dark:bg-emerald-500/10 px-3 py-2 text-[11.5px] text-emerald-900 dark:text-emerald-200">
                 <span>{notice}</span>

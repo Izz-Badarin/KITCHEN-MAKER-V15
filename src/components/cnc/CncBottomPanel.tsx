@@ -207,7 +207,7 @@ export function CncBottomPanel({
 
       {/* Expandable Body */}
       {!collapsed && (
-        <div style={{ height: `${heightPx}px` }} className="overflow-y-auto border-t border-slate-200 dark:border-white/[0.06] p-2.5 text-[10.5px]">
+        <div style={{ height: `${heightPx}px` }} className="max-h-[45dvh] overflow-y-auto overscroll-contain border-t border-slate-200 dark:border-white/[0.06] p-2.5 text-[10.5px]">
           {activeTab === "issues" && (
             <div className="space-y-1.5">
               {/* Honest Simulation Disclaimer */}

@@ -280,7 +280,7 @@ export function DrillTab({
 
       {/* Main 2-Pane Split: Left Drilled Parts Table | Right CAD Blueprint + Cutouts + Toolpath */}
       <div
-        className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[minmax(360px,42%)_minmax(0,1fr)] overflow-hidden outline-none"
+        className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[minmax(320px,42%)_minmax(0,1fr)] lg:overflow-hidden outline-none"
         tabIndex={0}
         onKeyDown={(e) => {
           if (e.key === "ArrowDown") {
@@ -293,7 +293,7 @@ export function DrillTab({
         }}
       >
         {/* Left Pane: Cabinet Filter + Part Search + Parts Table */}
-        <div className="flex min-w-0 min-h-0 flex-col border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0b121e]">
+        <div className="flex min-w-0 min-h-0 max-h-[320px] lg:max-h-none flex-col border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0b121e]">
           <div className="cad-toolbar shrink-0 flex-col items-stretch gap-1.5">
             <div
               className="flex gap-1 overflow-x-auto pb-0.5"
@@ -395,7 +395,7 @@ export function DrillTab({
         </div>
 
         {/* Right Pane: Datum Blueprint + Controls + Cutouts + Toolpath */}
-        <div className="flex-1 min-w-0 min-h-0 overflow-y-auto p-3 lg:p-4 blueprint-grid space-y-3">
+        <div className="flex-1 min-w-0 min-h-0 lg:overflow-y-auto overscroll-contain p-3 lg:p-4 blueprint-grid space-y-3">
           <div className="rounded-[5px] border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0a0f18] p-3">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-white/[0.07] pb-2 mb-2.5">
               <div className="font-mono text-[12px] font-semibold tabular-nums text-ink-100">
@@ -1199,6 +1199,8 @@ function PartDrillPreview({ part, dimMode, grid32 }: { part: Part; dimMode: "cha
 
   const onWheel = (e: React.WheelEvent) => {
     if (!wrapRef.current) return;
+    if (!(e.ctrlKey || e.metaKey || view.scale > 1)) return;
+    e.preventDefault();
     const rect = wrapRef.current.getBoundingClientRect();
     zoomAt(e.deltaY < 0 ? 1.15 : 1 / 1.15, e.clientX - rect.left, e.clientY - rect.top);
   };
@@ -1263,7 +1265,7 @@ function PartDrillPreview({ part, dimMode, grid32 }: { part: Part; dimMode: "cha
 
   const frontMarkerColor = isDark ? "#38bdf8" : "#0284c7";
   return (
-    <div className="relative w-full overflow-hidden rounded-lg border border-slate-200 dark:border-transparent bg-slate-50 dark:bg-[#0a0f18] p-1" style={{ touchAction: "none" }}>
+    <div className="relative w-full overflow-hidden rounded-lg border border-slate-200 dark:border-transparent bg-slate-50 dark:bg-[#0a0f18] p-1" style={{ touchAction: view.scale > 1 ? "none" : "pan-y" }}>
       {/* dimension symbol key — movable anywhere + snap-to-corner button */}
       {legend.length > 0 && (
         <div
@@ -1304,7 +1306,7 @@ function PartDrillPreview({ part, dimMode, grid32 }: { part: Part; dimMode: "cha
       <div
         ref={wrapRef}
         className="w-full cursor-grab active:cursor-grabbing"
-        style={{ touchAction: "none" }}
+        style={{ touchAction: view.scale > 1 ? "none" : "pan-y" }}
         onWheel={onWheel}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}

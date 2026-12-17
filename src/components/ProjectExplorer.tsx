@@ -245,7 +245,7 @@ export function ProjectExplorer({
   }
 
   return (
-    <aside className="flex w-full lg:w-[272px] h-auto lg:h-full shrink-0 flex-col border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-white/[0.08] bg-ink-900 dark:bg-[#0b121e]">
+    <aside className="flex w-full lg:w-[272px] h-auto lg:h-full lg:min-h-0 lg:overflow-hidden shrink-0 flex-col border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-white/[0.08] bg-ink-900 dark:bg-[#0b121e]">
       {/* Dock Header */}
       <div className="cad-pane-header">
         <div className="flex min-w-0 items-center gap-1.5">
@@ -329,7 +329,7 @@ export function ProjectExplorer({
       </div>
 
       {mode === "tree" ? (
-        <div className="flex-1 overflow-y-auto divide-y divide-slate-200/70 dark:divide-white/[0.05] max-h-[260px] lg:max-h-none">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain divide-y divide-slate-200/70 dark:divide-white/[0.05] max-h-[240px] lg:max-h-none">
           <div className="flex items-center justify-between px-2.5 py-1 bg-slate-50/70 dark:bg-[#09111e]/60 text-[10.5px] font-semibold uppercase tracking-wider text-ink-400">
             <span>Cabinets ({cabinets.length})</span>
             <button
@@ -688,7 +688,7 @@ export function ProjectExplorer({
           </div>
 
           {/* Draggable Presets List */}
-          <div className="flex-1 overflow-y-auto divide-y divide-slate-200/70 dark:divide-white/[0.05] max-h-[340px] lg:max-h-none">
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain divide-y divide-slate-200/70 dark:divide-white/[0.05] max-h-[280px] lg:max-h-none">
             <div className="px-2.5 py-1 text-[10px] text-ink-400 bg-slate-50/70 dark:bg-[#09111e]/50">
               Drag onto viewport or click <b className="text-ink-200">+</b> to insert
             </div>

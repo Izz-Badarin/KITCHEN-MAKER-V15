@@ -118,7 +118,7 @@ export function View3DTab({
   }
 
   return (
-    <div className="flex flex-1 min-h-0 flex-col overflow-hidden bg-ink-900 dark:bg-[#0b121e]">
+    <div className="flex flex-1 min-h-0 flex-col lg:overflow-hidden bg-ink-900 dark:bg-[#0b121e]">
       <div className="cad-pane-header flex-wrap gap-2">
         <div className="flex flex-wrap items-center gap-2 text-[11.5px] normal-case tracking-normal">
           <span className="font-display text-[13px] font-bold text-ink-100">3D Full Run</span>
@@ -171,7 +171,7 @@ export function View3DTab({
       />
 
       <div
-        className="relative flex-1 min-h-[380px] bg-[#eef2f7] dark:bg-[#070b12]"
+        className="relative h-[380px] sm:h-[460px] lg:h-auto lg:flex-1 lg:min-h-0 bg-[#eef2f7] dark:bg-[#070b12]"
         onDragOver={(e) => {
           if (!onDropCatalogPreset || !e.dataTransfer.types.includes(CATALOG_DRAG_MIME)) return;
           e.preventDefault();
@@ -207,7 +207,7 @@ export function View3DTab({
           </div>
         )}
         {drawerOpen && (
-          <div className="absolute right-3 top-3 z-20 w-[270px] rounded-[5px] border border-slate-200 dark:border-white/[0.12] bg-white dark:bg-[#0c1523] p-3 shadow-2xl space-y-2.5">
+          <div className="absolute right-3 top-3 z-20 w-[min(270px,calc(100%-24px))] max-h-[calc(100%-24px)] overflow-y-auto overscroll-contain rounded-[5px] border border-slate-200 dark:border-white/[0.12] bg-white dark:bg-[#0c1523] p-3 shadow-2xl space-y-2.5">
             <div className="flex items-center justify-between border-b border-slate-200 dark:border-white/[0.08] pb-1.5">
               <span className="text-[10.5px] font-semibold uppercase tracking-wider text-ink-200">
                 Spacing & Material Opacity

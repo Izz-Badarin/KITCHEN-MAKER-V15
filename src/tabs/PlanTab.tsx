@@ -565,7 +565,7 @@ export function PlanTab({
 
   return (
     <div
-      className={`relative flex flex-1 min-h-0 flex-col overflow-hidden bg-ink-900 dark:bg-[#0b121e] ${catalogDragOver ? "ring-2 ring-sky-400/70" : ""}`}
+      className={`relative flex flex-1 min-h-0 flex-col lg:overflow-hidden bg-ink-900 dark:bg-[#0b121e] ${catalogDragOver ? "ring-2 ring-sky-400/70" : ""}`}
       onDragOver={(e) => {
         if (!onDropCatalogPreset || !e.dataTransfer.types.includes(CATALOG_DRAG_MIME)) return;
         e.preventDefault();
@@ -703,10 +703,10 @@ export function PlanTab({
       </div>
 
       {/* Main floor plan + optional Live 3D Room preview */}
-      <div className={`flex-1 min-h-0 grid overflow-hidden ${show3DPreview ? "lg:grid-cols-[minmax(0,1fr)_390px]" : "grid-cols-1"}`}>
+      <div className={`flex-1 min-h-0 grid lg:overflow-hidden ${show3DPreview ? "lg:grid-cols-[minmax(0,1fr)_390px]" : "grid-cols-1"}`}>
         <div
           ref={wrapRef}
-          className="blueprint-grid min-h-[260px] overflow-auto bg-slate-50 dark:bg-[#09121e]"
+          className="blueprint-grid h-[340px] sm:h-[420px] lg:h-auto lg:min-h-0 overflow-auto overscroll-contain bg-slate-50 dark:bg-[#09121e]"
         >
           <svg width={W} height={H} style={{ display: "block" }} onPointerDown={() => setSelId(null)}>
             {/* Architectural room walls */}
@@ -945,7 +945,7 @@ export function PlanTab({
         </div>
 
         {show3DPreview && (
-          <div className="border-t lg:border-t-0 lg:border-l border-slate-200 dark:border-white/[0.08] overflow-hidden min-h-[260px] bg-slate-100 dark:bg-[#08101c]">
+          <div className="border-t lg:border-t-0 lg:border-l border-slate-200 dark:border-white/[0.08] overflow-hidden h-[300px] sm:h-[380px] lg:h-auto lg:min-h-0 bg-slate-100 dark:bg-[#08101c]">
             <ThreeCanvas
               cabinets={liveCabinetsForPreview}
               settings={settings}
