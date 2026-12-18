@@ -137,19 +137,19 @@ const IsoGcodeEmitter: PostEmitter = {
         case "tool_change":
           if (isSyntecDialect) {
             if (!isFirstTool) {
-              push("G0 Z100.0000");
+              push("G0 Z120.0000");
               push("M5");
               push("G49");
               push(`T${inst.slot}`);
               push(`G43 H${inst.slot}`);
-              push("G0 X0.0000 Y3060.0000");
+              push("G0 X0.0000 Y3050.0000");
               push(`(TOOL NUMBER:${inst.slot}) (${inst.toolName})`);
               push(`M3 S${Math.round(inst.rpm)}`);
             } else {
               push(`T${inst.slot}`);
               push(`(TOOL NUMBER:${inst.slot}) (${inst.toolName})`);
               push(`G43 H${inst.slot}`);
-              push(`G0 X0.0000 Y3060.0000 M3 S${Math.round(inst.rpm)}`);
+              push(`G0 X0.0000 Y3050.0000 M3 S${Math.round(inst.rpm)}`);
               isFirstTool = false;
             }
           } else {
@@ -181,8 +181,8 @@ const IsoGcodeEmitter: PostEmitter = {
           break;
         }
         case "drill_bore": {
-          const zStart = mapCoord(inst.x, inst.y, header.stockThk + 5, header.stockW, header.stockH, header.stockThk, profile.axisMap);
-          const zBottom = mapCoord(inst.x, inst.y, header.stockThk - inst.depthMm, header.stockW, header.stockH, header.stockThk, profile.axisMap);
+          const zStart = mapCoord(inst.x, inst.y, header.stockThk < 25 ? 25 : header.stockThk + 5, header.stockW, header.stockH, header.stockThk, profile.axisMap);
+          const zBottom = mapCoord(inst.x, inst.y, Math.max(0, header.stockThk - inst.depthMm), header.stockW, header.stockH, header.stockThk, profile.axisMap);
           if (opts.supportsCannedDrill && !isSyntecDialect) {
             push(`G81 X${fmt(zBottom.x)} Y${fmt(zBottom.y)} Z${fmt(zBottom.z)} R${fmt(zStart.z)} F${Math.round(inst.feedMmMin)}`);
             push("G80");
@@ -642,7 +642,7 @@ export class PostProcessorRegistry {
                       toolChangeTemplate: "T{slot}\nG43 H{slot}",
                       supportsCannedDrill: false,
                       headerLines: ["G90 G80 G54"],
-                      footerLines: ["G0 Z100.0000", "G0 X0.0000 Y3060.0000", "M5", "M30"],
+                      footerLines: ["G0 Z120.0000", "G0 X0.0000 Y3050.0000", "M5", "M30"],
                       precisionDigits: 4,
                     }
                   : {
@@ -784,15 +784,17 @@ export function buildSheetMachiningIR(
     });
     for (const cut of cuts) {
       const [sx, sy] = cut.pts[0];
-      instructions.push({ op: "rapid", x: sx, y: sy, z: sheet.thickness + 12 });
-      instructions.push({ op: "plunge", z: sheet.thickness - cut.depth, feedMmMin: 900 });
+      const cutZ = Math.max(0, sheet.thickness - cut.depth);
+      const rapidZ = sheet.thickness < 25 ? 25 : sheet.thickness + 6;
+      instructions.push({ op: "rapid", x: sx, y: sy, z: rapidZ });
+      instructions.push({ op: "plunge", z: cutZ, feedMmMin: 900 });
       for (let i = 1; i < cut.pts.length; i++) {
         const [nx, ny] = cut.pts[i];
         const [px, py] = cut.pts[i - 1];
         totalDistance += Math.hypot(nx - px, ny - py);
-        instructions.push({ op: "cut_line", x: nx, y: ny, z: sheet.thickness - cut.depth, feedMmMin: 4200 });
+        instructions.push({ op: "cut_line", x: nx, y: ny, z: cutZ, feedMmMin: 4200 });
       }
-      instructions.push({ op: "rapid", x: cut.pts[cut.pts.length - 1][0], y: cut.pts[cut.pts.length - 1][1], z: sheet.thickness + 12 });
+      instructions.push({ op: "rapid", x: cut.pts[cut.pts.length - 1][0], y: cut.pts[cut.pts.length - 1][1], z: rapidZ });
     }
   }
 

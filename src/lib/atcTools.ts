@@ -71,9 +71,9 @@ export function createSyntecAtcProfile(id: string): MachineToolProfile {
     maxSpindleRpm: 24000,
     toolChangerSlots: 12,
     homeX: 0,
-    homeY: 3000,
-    parkZ: 100,
-    defaultSafeZ: 50,
+    homeY: 3050,
+    parkZ: 120,
+    defaultSafeZ: 25,
     defaultWorkOffset: "G54",
     postDialectId: "syntec-e60-atc",
     controller: "syntec-atc",
@@ -374,8 +374,8 @@ export function createIzzat12ToolPreset(id = IZZAT_MACHINE_PROFILE_ID): MachineT
     toolChangerSlots: 12,
     homeX: 0,
     homeY: 3050,
-    parkZ: 100,
-    defaultSafeZ: 50,
+    parkZ: 120,
+    defaultSafeZ: 25,
     defaultWorkOffset: "G54",
     verificationMap: {
       controllerFormat: "confirmed",
@@ -387,7 +387,7 @@ export function createIzzat12ToolPreset(id = IZZAT_MACHINE_PROFILE_ID): MachineT
       toolChangerSlots: "confirmed",
     },
     machineNotes:
-      "عزات ابو رياش shared Syntec controller · 1220×3050 mm bed · 12-Tool ATC · Bottom-referenced Z0 · T4 (4.000 mm) default for cuts & circular G2 holes.",
+      "عزات ابو رياش shared Syntec controller · 1220×3050 mm bed · 12-Tool ATC · Locked Bottom Z0 (Z0.0000 final cut) · Safe Z25 / Park Z120 / Home X0 Y3050 · T4 (4.000 mm) default.",
     postDialectId: "syntec-e60-atc",
     customConfigured: true,
     controller: "syntec-atc",
@@ -430,7 +430,7 @@ export function createQarnawi20ToolPreset(id = QARNAWI_MACHINE_PROFILE_ID): Mach
     homeX: 0,
     homeY: 3050,
     parkZ: 120,
-    defaultSafeZ: 50,
+    defaultSafeZ: 25,
     defaultWorkOffset: "G54",
     verificationMap: {
       controllerFormat: "confirmed",
@@ -442,7 +442,7 @@ export function createQarnawi20ToolPreset(id = QARNAWI_MACHINE_PROFILE_ID): Mach
       toolChangerSlots: "confirmed",
     },
     machineNotes:
-      "محمد القرناوي shared Syntec controller · 1220×3050 mm bed · 20-Tool ATC · Bottom-referenced Z0 · T2 (4.000 mm) default for cuts & circular G2 holes (F6000/F3000, Park Z120).",
+      "محمد القرناوي shared Syntec controller · 1220×3050 mm bed · 20-Tool ATC · Locked Bottom Z0 (Z0.0000 final cut) · Safe Z25 / Park Z120 / Home X0 Y3050 · T2 (4.000 mm) default.",
     postDialectId: "syntec-e60-atc",
     customConfigured: true,
     controller: "syntec-atc",
@@ -473,13 +473,13 @@ export const BUILTIN_MACHINE_PRESETS: ReadonlyArray<{
   {
     id: IZZAT_MACHINE_PROFILE_ID,
     label: "Syntec ATC · عزات (12-Tool)",
-    subtitle: "1220×3050 mm Bed · 12-Slot ATC · T4 = 4mm Cut & Hole Default",
+    subtitle: "1220×3050 mm Bed · 12-Slot ATC · T4 (4mm) · Safe Z25 · Park Z120 · Bottom Z0",
     factory: () => createIzzat12ToolPreset(IZZAT_MACHINE_PROFILE_ID),
   },
   {
     id: QARNAWI_MACHINE_PROFILE_ID,
     label: "Syntec ATC · محمد (20-Tool)",
-    subtitle: "1220×3050 mm Bed · 20-Slot ATC · T2 = 4mm Cut & Hole Default · Park Z120",
+    subtitle: "1220×3050 mm Bed · 20-Slot ATC · T2 (4mm) · Safe Z25 · Park Z120 · Bottom Z0",
     factory: () => createQarnawi20ToolPreset(QARNAWI_MACHINE_PROFILE_ID),
   },
   {

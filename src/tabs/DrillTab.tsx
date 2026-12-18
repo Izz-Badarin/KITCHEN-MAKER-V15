@@ -679,7 +679,10 @@ export function ToolpathPreview({
   const [stockWidth, setStockWidth] = useState(part.w + Math.max(50, cutTool.diameter * 2));
   const [stockHeight, setStockHeight] = useState(part.h + Math.max(50, cutTool.diameter * 2));
   const [stockThickness, setStockThickness] = useState(part.thickness);
-  const [safeZ, setSafeZ] = useState(10);
+  const [safeZ, setSafeZ] = useState(() => {
+    const base = profile.defaultSafeZ ?? 25;
+    return base > part.thickness ? base : Math.ceil(part.thickness + 2);
+  });
   const [origin, setOrigin] = useState<WorkOrigin>("bottom-left");
   const [progress, setProgress] = useState(0);
   const [playing, setPlaying] = useState(false);

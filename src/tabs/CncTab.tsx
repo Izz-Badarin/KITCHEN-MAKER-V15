@@ -345,10 +345,10 @@ export function CncTab({
   const [optimizeRapids, setOptimizeRapids] = useState<boolean>(() => simCfg.optimizeRapids ?? true);
   const [machineHomeX, setMachineHomeX] = useState<number>(() => simCfg.machineHomeX ?? 0);
   const [machineHomeY, setMachineHomeY] = useState<number>(() => simCfg.machineHomeY ?? 3050);
-  const [machineParkZ, setMachineParkZ] = useState<number>(() => simCfg.machineParkZ ?? 100);
-  const [safeZ, setSafeZ] = useState<number>(() => simCfg.safeZ ?? 50);
+  const [machineParkZ, setMachineParkZ] = useState<number>(() => simCfg.machineParkZ ?? 120);
+  const [safeZ, setSafeZ] = useState<number>(() => simCfg.safeZ ?? 25);
   const [origin, setOrigin] = useState<WorkOrigin>(() => simCfg.origin ?? "bottom-left");
-  const [materialZZero, setMaterialZZero] = useState<CncMaterialZZero>(() => simCfg.materialZZero ?? "bottom");
+  const [materialZZero, setMaterialZZero] = useState<CncMaterialZZero>("bottom");
   const [grooveDepth, setGrooveDepth] = useState<number>(() => simCfg.grooveDepth ?? 8);
   const [tabCount, setTabCount] = useState<number>(() => simCfg.tabCount ?? 4);
   const [tabWidth, setTabWidth] = useState<number>(() => simCfg.tabWidth ?? 8);
@@ -375,6 +375,7 @@ export function CncTab({
   useEffect(() => {
     if (!profile) return;
     setPostController(profile.controller);
+    setMaterialZZero("bottom");
     setSpindleRpm(profile.spindleSpeed);
     setRpmVerified(Boolean(profile.customConfigured));
     setAcknowledged(false);
@@ -384,15 +385,8 @@ export function CncTab({
     if (profile.parkZ !== undefined) setMachineParkZ(profile.parkZ);
     if (profile.defaultWorkOffset) setWorkOffset(profile.defaultWorkOffset);
     const thk = activeSheet?.thickness ?? 18;
-    if (materialZZero === "bottom") {
-      if (profile.defaultSafeZ != null) {
-        setSafeZ(Math.max(profile.defaultSafeZ, thk + 10));
-      } else if ((profile.controller === "syntec-atc" || profile.controller === "artcam-atc") && safeZ <= thk) {
-        setSafeZ(Math.max(50, thk + 10));
-      }
-    } else if (profile.defaultSafeZ != null) {
-      setSafeZ(Math.max(10, profile.defaultSafeZ));
-    }
+    const desiredSafeZ = profile.defaultSafeZ ?? 25;
+    setSafeZ(desiredSafeZ > thk ? desiredSafeZ : Math.ceil(thk + 2));
   }, [profileId]);
 
   useEffect(() => {
@@ -1659,18 +1653,12 @@ export function CncTab({
                   </select>
                 </label>
               )}
-              <button
-                type="button"
-                onClick={() => {
-                  const nextZ = materialZZero === "bottom" ? "top" : "bottom";
-                  setMaterialZZero(nextZ);
-                  if (nextZ === "bottom" && safeZ <= simThk) setSafeZ(Math.max(50, Math.ceil(simThk + 10)));
-                }}
-                className="rounded-[4px] border border-slate-300 dark:border-white/[0.12] bg-slate-50 dark:bg-black/25 px-2 py-0.5 font-mono text-[9.5px] text-ink-200 hover:border-sky-500/50 whitespace-nowrap shrink-0"
-                title="Click to switch Material Z Zero reference"
+              <span
+                className="rounded-[4px] border border-sky-500/35 bg-sky-50 dark:bg-sky-500/10 px-2 py-0.5 font-mono text-[9.5px] text-ink-200 whitespace-nowrap shrink-0"
+                title="Bottom Z0 (table/spoilboard) is locked so the final through-cut always lands at Z0.0000"
               >
-                Z0: <strong className="text-sky-600 dark:text-sky-300">{materialZZero === "bottom" ? "Bottom" : "Top"}</strong>
-              </button>
+                Z0: <strong className="text-sky-700 dark:text-sky-300">Bottom 0.0000 (Locked)</strong>
+              </span>
               <span className="font-mono text-[10px] text-ink-400 tabular-nums whitespace-nowrap shrink-0">
                 Bed {profile?.workAreaX ?? 1220}×{profile?.workAreaY ?? 3050}mm · Conventional
               </span>
@@ -2015,13 +2003,7 @@ export function CncTab({
                 onChangeOrigin={setOrigin}
                 workOffset={workOffset}
                 onChangeWorkOffset={setWorkOffset}
-                materialZZero={materialZZero}
-                onChangeMaterialZZero={(z) => {
-                  setMaterialZZero(z);
-                  if (z === "bottom" && safeZ <= simThk) {
-                    setSafeZ(Math.max(50, Math.ceil(simThk + 10)));
-                  }
-                }}
+                materialZZero="bottom"
                 parkMode={parkMode}
                 onChangeParkMode={setParkMode}
                 machineHomeX={machineHomeX}

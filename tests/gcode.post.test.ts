@@ -651,12 +651,14 @@ const migratedSyntec = migrateSettings({
 assert.equal(migratedSyntec.machineProfiles[0].controller, "syntec-atc", "migration preserves Syntec post selection");
 const migratedCncDefaults = migrateSettings({ ...DEFAULT_SETTINGS, cncSimulation: undefined }).cncSimulation;
 assert.equal(migratedCncDefaults.safeZ, DEFAULT_SETTINGS.cncSimulation.safeZ, "older projects receive safe default CNC tab settings");
-assert.equal(DEFAULT_SETTINGS.cncSimulation.safeZ, 50, "new CNC setups default to the Syntec post's 50 mm safe Z");
+assert.equal(DEFAULT_SETTINGS.cncSimulation.safeZ, 25, "new CNC setups default to the unified 25 mm safe Z");
 const savedCncSettings = migrateSettings({
   ...DEFAULT_SETTINGS,
-  cncSimulation: { ...DEFAULT_SETTINGS.cncSimulation, safeZ: 25, origin: "top-right", playbackSpeed: 2 },
+  machineProfiles: [{ ...profile, id: "custom-non-workshop" }],
+  activeMachineProfileId: "custom-non-workshop",
+  cncSimulation: { ...DEFAULT_SETTINGS.cncSimulation, safeZ: 30, origin: "top-right", playbackSpeed: 2 },
 }).cncSimulation;
-assert.deepEqual([savedCncSettings.safeZ, savedCncSettings.origin, savedCncSettings.playbackSpeed], [25, "top-right", 2], "saved CNC tab settings survive project migration");
+assert.deepEqual([savedCncSettings.safeZ, savedCncSettings.origin, savedCncSettings.playbackSpeed], [30, "top-right", 2], "saved CNC tab settings survive project migration");
 const migratedArtcam = migrateSettings({
   ...DEFAULT_SETTINGS,
   machineProfiles: [{ ...profile, id: "artcam-migration", name: "Legacy machine", controller: "artcam-atc" }],
@@ -780,11 +782,11 @@ const syntec = generateCncProgram(syntecPart, syntecProfile, syntecSetup, option
 assert.deepEqual(syntec.issues, [], "Syntec ATC profile can mill holes with the configured end mill and valid setup");
 assert.ok(syntec.program.startsWith("(Panel)\n(STOCK) (X=150.000, Y=100.000, Z=16.500)"), "Syntec output declares stock and matches the supplied post header");
 assert.ok(syntec.program.includes("G90 G80 G54\nT4\n(TOOL NUMBER:4) (T4 End Mill 4mm)\nG43 H4"), "Syntec tool start matches the supplied T/G43 post sequence");
-assert.ok(syntec.program.includes("G0 Z100.0000\nM5\nG49\nT5\n(TOOL NUMBER:5) (T5 End Mill 5 mm)\nG43 H5\nG0 X0.0000 Y3000.0000\nM3 S15000"), "Syntec tool changes follow the supplied post's retract, stop, offset, tool, home, and spindle sequence");
+assert.ok(syntec.program.includes("G0 Z120.0000\nM5\nG49\nT5\n(TOOL NUMBER:5) (T5 End Mill 5 mm)\nG43 H5\nG0 X0.0000 Y3050.0000\nM3 S15000"), "Syntec tool changes follow the supplied post's retract, stop, offset, tool, home, and spindle sequence");
 assert.ok(syntec.program.includes("Z4.5000") && syntec.program.includes("Z6.5000"), "Syntec output uses positive bottom-referenced depth coordinates");
 assert.ok(!syntec.program.includes("T4 M6") && !syntec.program.includes("T0 M6") && !syntec.program.includes("T2 M6"), "Syntec output never emits unsupported M6 or invented tool changes");
 assert.ok(syntec.program.includes("G3 X") && syntec.program.includes(" I") && syntec.program.includes(" J"), "Syntec post emits circular paths as I/J arcs");
-assert.ok(!syntec.program.includes("G21") && !syntec.program.endsWith("%") && syntec.program.endsWith("G0 Z100.0000\nG0 X0.0000 Y3000.0000\nM5\nM30"), "Syntec output follows the post's unit/header and configured park/home ending");
+assert.ok(!syntec.program.includes("G21") && !syntec.program.endsWith("%") && syntec.program.endsWith("G0 Z120.0000\nG0 X0.0000 Y3050.0000\nM5\nM30"), "Syntec output follows the post's unit/header and configured park/home ending");
 assert.ok(generateCncProgram(syntecPart, syntecProfile, { ...syntecSetup, safeZ: 10 }, options).issues.some((issue) => issue.includes("safe Z must be above")), "Syntec output blocks a clearance below the stock top");
 assert.ok(generateCncProgram(syntecPart, syntecProfile, syntecSetup, { ...options, machineParkZ: 16.5 }).issues.some((issue) => issue.includes("park Z must be a finite value above the stock thickness")), "Syntec output blocks a park height that does not clear the stock");
 assert.ok(generateCncProgram(syntecPart, syntecProfile, syntecSetup, { ...options, machineHomeX: Number.NaN }).issues.some((issue) => issue.includes("home X and Y coordinates must be finite")), "Syntec output rejects invalid machine-home coordinates");
@@ -888,7 +890,7 @@ const syntecMetric = generateCncProgram(
 assert.deepEqual(syntecMetric.issues, [], "metric Syntec G21 option produces valid G-code");
 assert.ok(!syntecMetric.program.includes("G21") && syntecMetric.program.includes("G56"), "Syntec retains the supplied unit convention while applying its work offset");
 assert.ok(!syntecMetric.program.includes("M8") && !syntecMetric.program.includes("M9"), "Syntec output leaves manual vacuum control untouched");
-assert.ok(syntecMetric.program.includes("G0 Z100.0000") && syntecMetric.program.includes("G0 X0.0000 Y3000.0000"), "Syntec retracts to the configured Z park and home XY coordinates");
+assert.ok(syntecMetric.program.includes("G0 Z120.0000") && syntecMetric.program.includes("G0 X0.0000 Y3050.0000"), "Syntec retracts to the configured Z park and home XY coordinates");
 
 const artcamMetric = generateCncProgram(
   syntecPart,

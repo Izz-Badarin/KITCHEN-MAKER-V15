@@ -78,7 +78,8 @@ export function CncMachineModal({
         cncSimulation: {
           ...settings.cncSimulation,
           controller: existing.controller,
-          safeZ: isSyntec ? Math.max(existing.defaultSafeZ ?? 50, settings.cncSimulation.safeZ) : settings.cncSimulation.safeZ,
+          materialZZero: "bottom",
+          safeZ: isSyntec ? (existing.defaultSafeZ ?? 25) : settings.cncSimulation.safeZ,
           machineHomeX: existing.homeX ?? settings.cncSimulation.machineHomeX,
           machineHomeY: existing.homeY ?? settings.cncSimulation.machineHomeY,
           machineParkZ: existing.parkZ ?? settings.cncSimulation.machineParkZ,
@@ -99,7 +100,8 @@ export function CncMachineModal({
       cncSimulation: {
         ...settings.cncSimulation,
         controller: created.controller,
-        safeZ: isSyntec ? Math.max(created.defaultSafeZ ?? 50, settings.cncSimulation.safeZ) : settings.cncSimulation.safeZ,
+        materialZZero: "bottom",
+        safeZ: isSyntec ? (created.defaultSafeZ ?? 25) : settings.cncSimulation.safeZ,
         machineHomeX: created.homeX ?? settings.cncSimulation.machineHomeX,
         machineHomeY: created.homeY ?? settings.cncSimulation.machineHomeY,
         machineParkZ: created.parkZ ?? settings.cncSimulation.machineParkZ,
@@ -310,13 +312,13 @@ export function CncMachineModal({
                         <input type="number" className="inp mt-1 font-mono" value={selected.maxSpindleRpm ?? 24000} onChange={(e) => updateProfile({ maxSpindleRpm: Number(e.target.value) || 24000 })} />
                       </label>
                       <label className="text-[10.5px] text-ink-300">Safe Z Clearance (mm)
-                        <input type="number" className="inp mt-1 font-mono" value={selected.defaultSafeZ ?? 100} onChange={(e) => updateProfile({ defaultSafeZ: Number(e.target.value) || 100 })} />
+                        <input type="number" className="inp mt-1 font-mono" value={selected.defaultSafeZ ?? 25} onChange={(e) => updateProfile({ defaultSafeZ: Number(e.target.value) || 25 })} />
                       </label>
                       <label className="text-[10.5px] text-ink-300">Park Clearance Z (mm)
-                        <input type="number" className="inp mt-1 font-mono" value={selected.parkZ ?? 100} onChange={(e) => updateProfile({ parkZ: Number(e.target.value) || 100 })} />
+                        <input type="number" className="inp mt-1 font-mono" value={selected.parkZ ?? 120} onChange={(e) => updateProfile({ parkZ: Number(e.target.value) || 120 })} />
                       </label>
                       <div className="sm:col-span-3 flex items-center justify-between pt-1">
-                        <span className="text-[10.5px] text-ink-400">Supports Top of Material Z0 (negative cut Z, default) or Bottom/Spoilerboard Z0.</span>
+                        <span className="text-[10.5px] text-ink-400">Bottom / Spoilerboard Z0 locked: final through-cut always ends at Z0.0000 (Safe Z 25 mm, Park Z 120 mm).</span>
                         <Btn size="sm" variant="ok" onClick={() => { setVerification("spindleRpm", "confirmed"); setVerification("safeZHeight", "confirmed"); setWizardStep(3); }}>
                           <CheckCircle2 size={12} /> Confirm Spindle &amp; Z &amp; Next
                         </Btn>
@@ -330,7 +332,7 @@ export function CncMachineModal({
                         <input type="number" className="inp mt-1 font-mono" value={selected.homeX ?? 0} onChange={(e) => updateProfile({ homeX: Number(e.target.value) || 0 })} />
                       </label>
                       <label className="text-[10.5px] text-ink-300">Tool-Change Park Y (mm)
-                        <input type="number" className="inp mt-1 font-mono" value={selected.homeY ?? 3060} onChange={(e) => updateProfile({ homeY: Number(e.target.value) || 3060 })} />
+                        <input type="number" className="inp mt-1 font-mono" value={selected.homeY ?? 3050} onChange={(e) => updateProfile({ homeY: Number(e.target.value) || 3050 })} />
                       </label>
                       <label className="text-[10.5px] text-ink-300">ATC Pocket / Holder Config
                         <input className="inp mt-1" value={selected.axisConfig ?? "3-Axis XYZ · 12-Tool ATC"} onChange={(e) => updateProfile({ axisConfig: e.target.value })} />
@@ -416,10 +418,10 @@ export function CncMachineModal({
                   <input type="number" className="inp mt-1 font-mono" step={10} value={selected.homeX ?? 0} onChange={(e) => updateProfile({ homeX: Number(e.target.value) || 0 })} />
                 </label>
                 <label className="text-[10.5px] text-ink-400">Home / Park Y (mm)
-                  <input type="number" className="inp mt-1 font-mono" step={10} value={selected.homeY ?? 3060} onChange={(e) => updateProfile({ homeY: Number(e.target.value) || 3060 })} />
+                  <input type="number" className="inp mt-1 font-mono" step={10} value={selected.homeY ?? 3050} onChange={(e) => updateProfile({ homeY: Number(e.target.value) || 3050 })} />
                 </label>
                 <label className="text-[10.5px] text-ink-400">Park Clearance Z (mm)
-                  <input type="number" className="inp mt-1 font-mono" step={5} value={selected.parkZ ?? 100} onChange={(e) => updateProfile({ parkZ: Number(e.target.value) || 100 })} />
+                  <input type="number" className="inp mt-1 font-mono" step={5} value={selected.parkZ ?? 120} onChange={(e) => updateProfile({ parkZ: Number(e.target.value) || 120 })} />
                 </label>
 
                 <label className="text-[10.5px] text-ink-400">Max Spindle RPM

@@ -113,7 +113,6 @@ export function CncRightInspector({
   workOffset,
   onChangeWorkOffset,
   materialZZero,
-  onChangeMaterialZZero,
   parkMode,
   onChangeParkMode,
   machineHomeX,
@@ -222,7 +221,6 @@ export function CncRightInspector({
   workOffset: CncWorkOffset;
   onChangeWorkOffset: (w: CncWorkOffset) => void;
   materialZZero: CncMaterialZZero;
-  onChangeMaterialZZero: (z: CncMaterialZZero) => void;
   parkMode: CncParkMode;
   onChangeParkMode: (p: CncParkMode) => void;
   machineHomeX: number;
@@ -818,25 +816,19 @@ export function CncRightInspector({
                   )}
                 </svg>
                 <div className="flex-1 min-w-0 space-y-1">
-                  <div className="text-[9.5px] font-semibold text-ink-200">Material Z Zero</div>
-                  <label className="flex items-center gap-1.5 text-[10px] text-ink-100 cursor-pointer">
+                  <div className="text-[9.5px] font-semibold text-ink-200">Material Z Zero (Locked)</div>
+                  <label className="flex items-center gap-1.5 text-[10px] text-ink-100">
                     <input
                       type="radio"
                       name="cnc-material-z-zero"
-                      checked={materialZZero === "top"}
-                      onChange={() => onChangeMaterialZZero("top")}
+                      checked
+                      readOnly
                     />
-                    <span>Top of Material (Z− cuts)</span>
+                    <span>Bottom of Material (Table Z0.0000)</span>
                   </label>
-                  <label className="flex items-center gap-1.5 text-[10px] text-ink-300 cursor-pointer">
-                    <input
-                      type="radio"
-                      name="cnc-material-z-zero"
-                      checked={materialZZero === "bottom"}
-                      onChange={() => onChangeMaterialZZero("bottom")}
-                    />
-                    <span>Bottom of Material (Table)</span>
-                  </label>
+                  <p className="text-[9px] leading-snug text-ink-400">
+                    Shared workshop datum locked: final through-cut lands at Z0.0000 (no negative Z).
+                  </p>
                   <div className="flex items-center justify-between pt-0.5 font-mono text-[9px] text-ink-400">
                     <span>Top Off: {activeStockThk.toFixed(1)}</span>
                     <span>Bottom Off: 0.0</span>
@@ -915,10 +907,10 @@ export function CncRightInspector({
                           <input type="number" className="inp mt-0.5 !py-1 font-mono text-[10px]" value={machineHomeX} onChange={(e) => onChangeMachineHomeX(Number(e.target.value) || 0)} />
                         </label>
                         <label className="text-[9.5px] text-ink-400">Home Y (mm)
-                          <input type="number" className="inp mt-0.5 !py-1 font-mono text-[10px]" value={machineHomeY} onChange={(e) => onChangeMachineHomeY(Number(e.target.value) || 0)} />
+                          <input type="number" className="inp mt-0.5 !py-1 font-mono text-[10px]" value={machineHomeY} onChange={(e) => onChangeMachineHomeY(Number(e.target.value) || 3050)} />
                         </label>
                         <label className="col-span-2 text-[9.5px] text-ink-400">Park Z (mm)
-                          <input type="number" className="inp mt-0.5 !py-1 font-mono text-[10px]" value={machineParkZ} onChange={(e) => onChangeMachineParkZ(Number(e.target.value) || 100)} />
+                          <input type="number" className="inp mt-0.5 !py-1 font-mono text-[10px]" value={machineParkZ} onChange={(e) => onChangeMachineParkZ(Number(e.target.value) || 120)} />
                         </label>
                       </>
                     )}

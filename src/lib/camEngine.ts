@@ -13,6 +13,7 @@ import type {
 import type { PlacedPart, Sheet } from "./nesting";
 import { offsetPolygon, toolpathGeometrySignature, type Toolpath, type ToolpathSetup, type WorkOrigin } from "./toolpath";
 import type { CncSimMove } from "./gcode";
+import { IZZAT_MACHINE_PROFILE_ID, QARNAWI_MACHINE_PROFILE_ID } from "./atcTools";
 
 export function partCanonicalKey(part: Part): string {
   const role = part.panelKey ? `${part.panelKey}:${part.name}` : part.name;
@@ -778,19 +779,25 @@ export function generatePointToPointProgram(
 
   const workOffset = options.workOffset ?? profile.defaultWorkOffset ?? "G54";
   const isSyntec = profile.controller === "syntec-atc" || profile.controller === "artcam-atc";
-  const isBottomReferenced = isSyntec && options.materialZZero !== "top";
-  const safeZ = Math.max(setup.safeZ, isBottomReferenced ? part.thickness + 10 : 5);
+  const isWorkshopLocked =
+    isSyntec && (profile.id === IZZAT_MACHINE_PROFILE_ID || profile.id === QARNAWI_MACHINE_PROFILE_ID);
+  const isBottomReferenced = isWorkshopLocked || (isSyntec && options.materialZZero !== "top");
+  const safeZ = isBottomReferenced
+    ? (setup.safeZ > part.thickness ? setup.safeZ : part.thickness + 2)
+    : Math.max(setup.safeZ, 5);
   const homeX = options.machineHomeX ?? profile.homeX ?? 0;
-  const homeY = options.machineHomeY ?? profile.homeY ?? (isSyntec ? 3060 : 0);
+  const homeY = options.machineHomeY ?? profile.homeY ?? (isSyntec ? 3050 : 0);
   const parkZ = isBottomReferenced
-    ? Math.max(part.thickness + 10, options.machineParkZ ?? profile.parkZ ?? safeZ)
+    ? Math.max(part.thickness + 2, options.machineParkZ ?? profile.parkZ ?? 120)
     : Math.max(5, options.machineParkZ ?? profile.parkZ ?? safeZ);
+  const safeZTopRel = isBottomReferenced ? safeZ - part.thickness : safeZ;
+  const safeZStr = isSyntec ? safeZ.toFixed(4) : safeZ.toFixed(3);
   const rapidRate = profile.rapidRate > 0 ? profile.rapidRate : 10000;
   const drillUnit = profile.extensionDrillUnit;
 
   const lines: string[] = [];
   const moves: CncSimMove[] = [];
-  let cur: [number, number, number] = [0, 0, safeZ];
+  let cur: [number, number, number] = [0, 0, safeZTopRel];
   let totalSeconds = 0;
 
   const emit = (text: string) => {
@@ -838,7 +845,9 @@ export function generatePointToPointProgram(
   };
   const xyFmt = (val: number) => (isSyntec ? val.toFixed(4) : val.toFixed(3));
   const zOut = (topRelZ: number) =>
-    isSyntec ? (isBottomReferenced ? part.thickness + topRelZ : topRelZ).toFixed(4) : topRelZ.toFixed(3);
+    isSyntec
+      ? (isBottomReferenced ? Math.max(0, part.thickness + topRelZ) : topRelZ).toFixed(4)
+      : topRelZ.toFixed(3);
   const cleanComment = (s: string) => s.replace(/[()]/g, "").trim();
 
   if (isSyntec) {
@@ -857,7 +866,7 @@ export function generatePointToPointProgram(
     }
     emit(`G21`);
     emit(`G90 G80 ${workOffset}`);
-    emit(`G0 Z${zOut(safeZ)}`);
+    emit(`G0 Z${safeZStr}`);
   }
 
   // Group by tool / drill-spindle selector while keeping inside features before outside contour
@@ -931,8 +940,8 @@ export function generatePointToPointProgram(
     // Edge drilling move
     if (op.type === "drill-edge" && path.center) {
       const halfZ = -part.thickness / 2;
-      const retractLine = emit(`G0 Z${zOut(safeZ)}`);
-      pushMove(retractLine, "retract", "hole", op.id, op.toolNumber, op.diameter, 1, 1, [cur[0], cur[1], safeZ], rapidRate);
+      const retractLine = emit(`G0 Z${safeZStr}`);
+      pushMove(retractLine, "retract", "hole", op.id, op.toolNumber, op.diameter, 1, 1, [cur[0], cur[1], safeZTopRel], rapidRate);
       const approachOffset = op.face === "edge-left" ? -15 : op.face === "edge-right" ? 15 : 0;
       const approachYOffset = op.face === "edge-front" ? -15 : op.face === "edge-back" ? 15 : 0;
       const appPt: [number, number] = [path.center[0] + approachOffset, path.center[1] + approachYOffset];
@@ -947,18 +956,18 @@ export function generatePointToPointProgram(
       pushMove(lCut, "plunge", "hole", op.id, op.toolNumber, op.diameter, 1, 1, [boreTargetX, boreTargetY, halfZ], op.plungeRate);
       const lOut = emit(`G0 X${xyFmt(ax)} Y${xyFmt(ay)}`);
       pushMove(lOut, "retract", "hole", op.id, op.toolNumber, op.diameter, 1, 1, [appPt[0], appPt[1], halfZ], rapidRate);
-      const lUp = emit(`G0 Z${zOut(safeZ)}`);
-      pushMove(lUp, "retract", "hole", op.id, op.toolNumber, op.diameter, 1, 1, [appPt[0], appPt[1], safeZ], rapidRate);
+      const lUp = emit(`G0 Z${safeZStr}`);
+      pushMove(lUp, "retract", "hole", op.id, op.toolNumber, op.diameter, 1, 1, [appPt[0], appPt[1], safeZTopRel], rapidRate);
       continue;
     }
 
     // Direct vertical drill
     if (path.center && path.radius === 0) {
       const [mx, my] = toMach(path.center);
-      const lClr = emit(`G0 Z${zOut(safeZ)}`);
-      pushMove(lClr, "retract", "hole", op.id, op.toolNumber, op.diameter, 1, 1, [cur[0], cur[1], safeZ], rapidRate);
+      const lClr = emit(`G0 Z${safeZStr}`);
+      pushMove(lClr, "retract", "hole", op.id, op.toolNumber, op.diameter, 1, 1, [cur[0], cur[1], safeZTopRel], rapidRate);
       const lRap = emit(`G0 X${xyFmt(mx)} Y${xyFmt(my)}`);
-      pushMove(lRap, "rapid", "hole", op.id, op.toolNumber, op.diameter, 1, 1, [path.center[0], path.center[1], safeZ], rapidRate);
+      pushMove(lRap, "rapid", "hole", op.id, op.toolNumber, op.diameter, 1, 1, [path.center[0], path.center[1], safeZTopRel], rapidRate);
       if (options.useCannedDrill !== false && !isSyntec) {
         const peck = depth > stepDown;
         const cmd = peck
@@ -971,8 +980,8 @@ export function generatePointToPointProgram(
         const lPlunge = emit(`G1 Z${zOut(-depth)} F${Math.round(op.plungeRate)}`);
         pushMove(lPlunge, "plunge", "hole", op.id, op.toolNumber, op.diameter, 1, 1, [path.center[0], path.center[1], -depth], op.plungeRate);
       }
-      const lRet = emit(`G0 Z${zOut(safeZ)}`);
-      pushMove(lRet, "retract", "hole", op.id, op.toolNumber, op.diameter, 1, 1, [path.center[0], path.center[1], safeZ], rapidRate);
+      const lRet = emit(`G0 Z${safeZStr}`);
+      pushMove(lRet, "retract", "hole", op.id, op.toolNumber, op.diameter, 1, 1, [path.center[0], path.center[1], safeZTopRel], rapidRate);
       continue;
     }
 
@@ -992,10 +1001,10 @@ export function generatePointToPointProgram(
       const passNumber = pIdx + 1;
       const passDepth = Math.min(depth, (passNumber / passes) * depth);
       const [sx, sy] = toMach(pts[0]);
-      const lClr = emit(`G0 Z${zOut(safeZ)}`);
-      pushMove(lClr, "retract", path.kind, op.id, op.toolNumber, path.toolDiameter, passNumber, passes, [cur[0], cur[1], safeZ], rapidRate);
+      const lClr = emit(`G0 Z${safeZStr}`);
+      pushMove(lClr, "retract", path.kind, op.id, op.toolNumber, path.toolDiameter, passNumber, passes, [cur[0], cur[1], safeZTopRel], rapidRate);
       const lRap = emit(`G0 X${xyFmt(sx)} Y${xyFmt(sy)}`);
-      pushMove(lRap, "rapid", path.kind, op.id, op.toolNumber, path.toolDiameter, passNumber, passes, [pts[0][0], pts[0][1], safeZ], rapidRate);
+      pushMove(lRap, "rapid", path.kind, op.id, op.toolNumber, path.toolDiameter, passNumber, passes, [pts[0][0], pts[0][1], safeZTopRel], rapidRate);
 
       if (op.entryStrategy === "ramp" && pts.length >= 2) {
         const [rx, ry] = toMach(pts[1]);
@@ -1020,8 +1029,8 @@ export function generatePointToPointProgram(
     }
 
     if (op.compensation === "controller-g41" || op.compensation === "controller-g42") emit(`G40`);
-    const lEndRet = emit(`G0 Z${zOut(safeZ)}`);
-    pushMove(lEndRet, "retract", path.kind, op.id, op.toolNumber, path.toolDiameter, passes, passes, [cur[0], cur[1], safeZ], rapidRate);
+    const lEndRet = emit(`G0 Z${safeZStr}`);
+    pushMove(lEndRet, "retract", path.kind, op.id, op.toolNumber, path.toolDiameter, passes, passes, [cur[0], cur[1], safeZTopRel], rapidRate);
   }
 
   if (isSyntec) {

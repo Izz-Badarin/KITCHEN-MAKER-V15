@@ -290,19 +290,40 @@ function applyUserMachineProfile(nextSettings: Settings, user?: User | null, for
     return { ...nextSettings, machineProfiles: existingProfiles };
   }
 
+  const isLinkedWorkshopProfile =
+    activeProfile.id === "syntec-izzat-12" || activeProfile.id === "syntec-qarnawi-20";
+  const resolvedProfile = isLinkedWorkshopProfile
+    ? {
+        ...activeProfile,
+        controller: "syntec-atc" as const,
+        postDialectId: "syntec-e60-atc",
+        homeX: 0,
+        homeY: 3050,
+        parkZ: 120,
+        defaultSafeZ: 25,
+      }
+    : activeProfile;
+
+  const syncedProfiles = isLinkedWorkshopProfile
+    ? existingProfiles.map((p) => (p.id === resolvedProfile.id ? resolvedProfile : p))
+    : existingProfiles;
+
   return {
     ...nextSettings,
-    machineProfiles: existingProfiles,
-    activeMachineProfileId: activeProfile.id,
+    machineProfiles: syncedProfiles,
+    activeMachineProfileId: resolvedProfile.id,
     cncSimulation: {
       ...nextSettings.cncSimulation,
-      controller: activeProfile.controller,
-      workOffset: activeProfile.defaultWorkOffset ?? nextSettings.cncSimulation.workOffset ?? "G54",
-      machineHomeX: activeProfile.homeX ?? nextSettings.cncSimulation.machineHomeX ?? 0,
-      machineHomeY: activeProfile.homeY ?? nextSettings.cncSimulation.machineHomeY ?? 3050,
-      machineParkZ: activeProfile.parkZ ?? nextSettings.cncSimulation.machineParkZ ?? 100,
-      safeZ: Math.max(activeProfile.defaultSafeZ ?? 50, nextSettings.cncSimulation.safeZ ?? 50),
-      materialZZero: forceUserDefault ? "bottom" : (nextSettings.cncSimulation.materialZZero ?? "bottom"),
+      controller: resolvedProfile.controller,
+      workOffset: resolvedProfile.defaultWorkOffset ?? nextSettings.cncSimulation.workOffset ?? "G54",
+      machineHomeX: resolvedProfile.homeX ?? nextSettings.cncSimulation.machineHomeX ?? 0,
+      machineHomeY: resolvedProfile.homeY ?? nextSettings.cncSimulation.machineHomeY ?? 3050,
+      machineParkZ: resolvedProfile.parkZ ?? nextSettings.cncSimulation.machineParkZ ?? 120,
+      safeZ:
+        forceUserDefault || isLinkedWorkshopProfile
+          ? (resolvedProfile.defaultSafeZ ?? 25)
+          : (nextSettings.cncSimulation.safeZ ?? resolvedProfile.defaultSafeZ ?? 25),
+      materialZZero: "bottom",
     },
   };
 }

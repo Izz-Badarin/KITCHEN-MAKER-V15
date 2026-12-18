@@ -224,12 +224,19 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
           profile.workAreaY === 3050
             ? 1220
             : profile.workAreaX;
+        const isLinkedWorkshopProfile =
+          profile.id === IZZAT_MACHINE_PROFILE_ID || profile.id === QARNAWI_MACHINE_PROFILE_ID;
         return {
           ...profile,
           id: profile.id || uid(),
           name: typeof profile.name === "string" && profile.name.trim() ? profile.name.trim() : "Custom CNC Machine",
           customConfigured: true,
-          controller,
+          controller: isLinkedWorkshopProfile ? ("syntec-atc" as const) : controller,
+          postDialectId: isLinkedWorkshopProfile ? "syntec-e60-atc" : profile.postDialectId,
+          homeX: isLinkedWorkshopProfile ? 0 : profile.homeX,
+          homeY: isLinkedWorkshopProfile ? 3050 : profile.homeY,
+          parkZ: isLinkedWorkshopProfile ? 120 : profile.parkZ,
+          defaultSafeZ: isLinkedWorkshopProfile ? 25 : profile.defaultSafeZ,
           workAreaX: normalizedWorkAreaX,
           toolChangerSlots: profile.toolChangerSlots ?? slotCount,
           tools,
@@ -384,15 +391,17 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
   const validOffsets = new Set(["G54", "G55", "G56", "G57", "G58", "G59"]);
   const validHoldDown = new Set(["tabs", "onion-skin", "both"]);
   const validPark = new Set(["safe-z", "g28", "g53-z0"]);
+  const activeIsWorkshopLinked =
+    base.activeMachineProfileId === IZZAT_MACHINE_PROFILE_ID ||
+    base.activeMachineProfileId === QARNAWI_MACHINE_PROFILE_ID;
   base.cncSimulation = {
-    safeZ: positiveCncValue(savedCncSimulation?.safeZ, cncDefaults.safeZ),
+    safeZ: activeIsWorkshopLinked
+      ? 25
+      : positiveCncValue(savedCncSimulation?.safeZ, cncDefaults.safeZ),
     origin: savedCncSimulation?.origin === "bottom-right" || savedCncSimulation?.origin === "top-left" || savedCncSimulation?.origin === "top-right"
       ? savedCncSimulation.origin
       : cncDefaults.origin,
-    materialZZero:
-      savedCncSimulation?.materialZZero === "top" || savedCncSimulation?.materialZZero === "bottom"
-        ? savedCncSimulation.materialZZero
-        : cncDefaults.materialZZero ?? "bottom",
+    materialZZero: "bottom",
     grooveDepth: positiveCncValue(savedCncSimulation?.grooveDepth, cncDefaults.grooveDepth),
     tabCount: typeof savedCncSimulation?.tabCount === "number" && Number.isInteger(savedCncSimulation.tabCount) && savedCncSimulation.tabCount >= 2 ? savedCncSimulation.tabCount : cncDefaults.tabCount,
     tabWidth: positiveCncValue(savedCncSimulation?.tabWidth, cncDefaults.tabWidth),
@@ -400,7 +409,9 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
     playbackSpeed: positiveCncValue(savedCncSimulation?.playbackSpeed, cncDefaults.playbackSpeed),
     showToolEnvelope: typeof savedCncSimulation?.showToolEnvelope === "boolean" ? savedCncSimulation.showToolEnvelope : cncDefaults.showToolEnvelope,
     showTabMarkers: typeof savedCncSimulation?.showTabMarkers === "boolean" ? savedCncSimulation.showTabMarkers : cncDefaults.showTabMarkers,
-    controller: savedCncSimulation?.controller && validControllers.has(savedCncSimulation.controller) ? savedCncSimulation.controller : cncDefaults.controller,
+    controller: activeIsWorkshopLinked
+      ? "syntec-atc"
+      : (savedCncSimulation?.controller && validControllers.has(savedCncSimulation.controller) ? savedCncSimulation.controller : cncDefaults.controller),
     emitMetricG21: typeof savedCncSimulation?.emitMetricG21 === "boolean" ? savedCncSimulation.emitMetricG21 : cncDefaults.emitMetricG21,
     workOffset: savedCncSimulation?.workOffset && validOffsets.has(savedCncSimulation.workOffset) ? savedCncSimulation.workOffset : cncDefaults.workOffset,
     rampEnabled: typeof savedCncSimulation?.rampEnabled === "boolean" ? savedCncSimulation.rampEnabled : cncDefaults.rampEnabled,
@@ -412,9 +423,15 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
     parkMode: savedCncSimulation?.parkMode && validPark.has(savedCncSimulation.parkMode) ? savedCncSimulation.parkMode : cncDefaults.parkMode,
     optimizeRapids: typeof savedCncSimulation?.optimizeRapids === "boolean" ? savedCncSimulation.optimizeRapids : cncDefaults.optimizeRapids,
     viewMode: savedCncSimulation?.viewMode === "3d" ? "3d" : "2d",
-    machineHomeX: typeof savedCncSimulation?.machineHomeX === "number" && Number.isFinite(savedCncSimulation.machineHomeX) ? savedCncSimulation.machineHomeX : 0,
-    machineHomeY: typeof savedCncSimulation?.machineHomeY === "number" && Number.isFinite(savedCncSimulation.machineHomeY) ? savedCncSimulation.machineHomeY : 3050,
-    machineParkZ: positiveCncValue(savedCncSimulation?.machineParkZ, cncDefaults.machineParkZ ?? 100),
+    machineHomeX: activeIsWorkshopLinked
+      ? 0
+      : (typeof savedCncSimulation?.machineHomeX === "number" && Number.isFinite(savedCncSimulation.machineHomeX) ? savedCncSimulation.machineHomeX : 0),
+    machineHomeY: activeIsWorkshopLinked
+      ? 3050
+      : (typeof savedCncSimulation?.machineHomeY === "number" && Number.isFinite(savedCncSimulation.machineHomeY) ? savedCncSimulation.machineHomeY : 3050),
+    machineParkZ: activeIsWorkshopLinked
+      ? 120
+      : positiveCncValue(savedCncSimulation?.machineParkZ, cncDefaults.machineParkZ ?? 120),
   };
   for (const profile of base.machineProfiles) {
     let activeCutTool = profile.tools.find((tool) =>
@@ -772,7 +789,7 @@ export const DEFAULT_SETTINGS: Settings = {
   ],
   activeMachineProfileId: IZZAT_MACHINE_PROFILE_ID,
   cncSimulation: {
-    safeZ: 50,
+    safeZ: 25,
     origin: "bottom-left",
     materialZZero: "bottom",
     grooveDepth: 6,
@@ -796,7 +813,7 @@ export const DEFAULT_SETTINGS: Settings = {
     viewMode: "2d",
     machineHomeX: 0,
     machineHomeY: 3050,
-    machineParkZ: 100,
+    machineParkZ: 120,
   },
   toolpathValidationRecords: [],
   manufacturingMethods: defaultManufacturingMethods(),

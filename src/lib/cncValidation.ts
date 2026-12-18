@@ -140,8 +140,8 @@ export function runCncValidation(input: CncValidationInput): CncValidationReport
 
     if ((controller === "syntec-atc" || controller === "artcam-atc")) {
       const homeX = machineHomeX ?? profile.homeX ?? 0;
-      const homeY = machineHomeY ?? profile.homeY ?? 3060;
-      const parkZ = machineParkZ ?? profile.parkZ ?? 100;
+      const homeY = machineHomeY ?? profile.homeY ?? 3050;
+      const parkZ = machineParkZ ?? profile.parkZ ?? 120;
       if (!Number.isFinite(homeX) || !Number.isFinite(homeY)) {
         issues.push({
           id: "syntec-home-invalid",

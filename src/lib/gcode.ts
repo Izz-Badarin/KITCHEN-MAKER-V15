@@ -12,7 +12,16 @@ import { generateToolpaths, validateToolpathSetup, type Toolpath, type ToolpathS
 import {
   ATC_CLAMP_HOLE_DIAMETER,
   ATC_OPERATION_TOOLING_RULES_ID,
+  IZZAT_MACHINE_PROFILE_ID,
+  QARNAWI_MACHINE_PROFILE_ID,
 } from "./atcTools";
+
+function isWorkshopLockedBottomZProfile(profile: MachineToolProfile): boolean {
+  return (
+    (profile.controller === "syntec-atc" || profile.controller === "artcam-atc") &&
+    (profile.id === IZZAT_MACHINE_PROFILE_ID || profile.id === QARNAWI_MACHINE_PROFILE_ID)
+  );
+}
 
 const CNC_CLAMP_HOLE_EDGE_CLEARANCE = 10;
 
@@ -67,12 +76,13 @@ function validateSyntecMachineCoordinates(
   options: CncProgramOptions,
   stockThickness: number,
   bottomReferenced: boolean,
+  profile?: MachineToolProfile,
 ): string[] {
   if (options.machineHomeX != null && !Number.isFinite(options.machineHomeX) ||
     options.machineHomeY != null && !Number.isFinite(options.machineHomeY)) {
     return ["Syntec home X and Y coordinates must be finite values."];
   }
-  const parkZ = options.machineParkZ ?? 100;
+  const parkZ = options.machineParkZ ?? profile?.parkZ ?? 120;
   if (bottomReferenced) {
     return !Number.isFinite(parkZ) || parkZ <= stockThickness
       ? [`Syntec park Z must be a finite value above the stock thickness (${number(stockThickness)}mm).`]
@@ -300,7 +310,7 @@ export function generateCncProgram(
       issues.push("Onion-skin thickness must be greater than zero and less than the part thickness.");
     }
   }
-  const isBottomRef = options.materialZZero !== "top";
+  const isBottomRef = isWorkshopLockedBottomZProfile(profile) || options.materialZZero !== "top";
   if (profile.controller === "artcam-atc") {
     if (!Number.isInteger(options.toolNumber)) issues.push("Select one tool for the ArtCAM-reference single-tool file.");
     else if (!profile.tools.some((tool) => tool.toolNumber === options.toolNumber && tool.enabled)) {
@@ -313,7 +323,7 @@ export function generateCncProgram(
     issues.push("Syntec safe Z must be above the sheet top surface (stock thickness) because this post uses bottom-referenced Z.");
   }
   if (profile.controller === "syntec-atc") {
-    issues.push(...validateSyntecMachineCoordinates(options, setup.stockThickness, isBottomRef));
+    issues.push(...validateSyntecMachineCoordinates(options, setup.stockThickness, isBottomRef, profile));
   }
   if (usesTabs) {
     for (const path of paths.filter((candidate) => candidate.closed && candidate.kind !== "hole")) {
@@ -652,7 +662,7 @@ export function generateCncSheetProgram(
     issues.push("Choose a supported CNC post-processor in Settings → Workshop.");
   }
   if (!sheet.placed.length) return { program: "", issues: [...new Set(issues)], moves: [] };
-  const isBottomRef = options.materialZZero !== "top";
+  const isBottomRef = isWorkshopLockedBottomZProfile(profile) || options.materialZZero !== "top";
   if (profile.controller === "artcam-atc") {
     if (!Number.isInteger(options.toolNumber)) issues.push("Select one tool for the ArtCAM-reference single-tool file.");
     else if (!profile.tools.some((tool) => tool.toolNumber === options.toolNumber && tool.enabled)) {
@@ -664,7 +674,7 @@ export function generateCncSheetProgram(
     issues.push("Syntec safe Z must be above the sheet top surface (stock thickness) because this post uses bottom-referenced Z.");
   }
   if (profile.controller === "syntec-atc") {
-    issues.push(...validateSyntecMachineCoordinates(options, sheet.thickness, isBottomRef));
+    issues.push(...validateSyntecMachineCoordinates(options, sheet.thickness, isBottomRef, profile));
   }
   if (issues.length) return { program: "", issues: [...new Set(issues)], moves: [] };
 
@@ -971,7 +981,8 @@ function renderProgram(
   }
   const isArtcamReference = profile.controller === "artcam-atc";
   const isSyntec = profile.controller === "syntec-atc";
-  const isBottomReferenced = (isArtcamReference || isSyntec) && options.materialZZero !== "top";
+  const isBottomReferenced =
+    isWorkshopLockedBottomZProfile(profile) || ((isArtcamReference || isSyntec) && options.materialZZero !== "top");
   const workOffset: CncWorkOffset = options.workOffset ?? "G54";
   const parkMode: CncParkMode = options.parkMode ?? "safe-z";
   const vacuumControl = options.vacuumControl === true && !isSyntec;
@@ -981,9 +992,9 @@ function renderProgram(
   const rampLengthMm = Math.max(2, Math.min(80, options.rampLengthMm ?? 20));
   const useArcForAllPosts = true;
   const clearanceTopRel = isBottomReferenced ? setup.safeZ - setup.stockThickness : setup.safeZ;
-  const machineHomeX = options.machineHomeX ?? 0;
-  const machineHomeY = options.machineHomeY ?? 3000;
-  const machineParkZ = options.machineParkZ ?? 100;
+  const machineHomeX = options.machineHomeX ?? profile.homeX ?? 0;
+  const machineHomeY = options.machineHomeY ?? profile.homeY ?? 3050;
+  const machineParkZ = options.machineParkZ ?? profile.parkZ ?? 120;
 
   const firstTool = toolRuns[0] && profile.tools.find((candidate) => candidate.toolNumber === toolRuns[0].toolNumber);
   if (isArtcamReference && (!options.toolNumber || toolRuns.length !== 1 || !firstTool)) {
@@ -1175,7 +1186,7 @@ function renderProgram(
     const cutFeedStr = isSyntec ? String(Math.round(tool.feedRate)) : format(tool.feedRate);
     const zCoord = (topRelDepth: number) =>
       isBottomReferenced
-        ? artcamNumber(setup.stockThickness + topRelDepth)
+        ? artcamNumber(Math.max(0, setup.stockThickness + topRelDepth))
         : isSyntec || isArtcamReference
           ? artcamNumber(topRelDepth)
           : number(topRelDepth);
