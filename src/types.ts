@@ -471,6 +471,25 @@ export interface User {
   defaultMachineProfileId?: string;
 }
 
+export interface NewUserSetupParams {
+  name: string;
+  /** "clean" for factory defaults or an existing User.id to clone workshop settings from */
+  templateUserId?: string;
+  /** Selected CNC MachineToolProfile id/preset */
+  machineProfileId?: string;
+  /** Active ATC cut tool slot number (1..20) on the Syntec controller */
+  activeCutToolNumber?: number;
+  /** Stock sheet dimensions (mm) */
+  sheetW?: number;
+  sheetH?: number;
+  /** Board thicknesses (mm): carcass body, door/MDF, and back panel */
+  bodyThk?: number;
+  mdfThk?: number;
+  backThk?: number;
+  /** Optional linked ManufacturingMethod id */
+  defaultMethodId?: string;
+}
+
 /* ---------- settings ---------- */
 
 /** a user-defined plywood material — same thickness as every other ply, but a distinct name / color */

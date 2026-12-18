@@ -29,6 +29,7 @@ var import_strict = __toESM(require("node:assert/strict"), 1);
 var ATC_TDB_TOOL_LIBRARY_ID = "atc-tools-tdb-v2";
 var CUSTOM_CNC_TOOL_LIBRARY_ID = "custom-cnc-v1";
 var ATC_OPERATION_TOOLING_RULES_ID = "atc-t5-clear-t4-cut-configurable-clamp-v5";
+var ATC_T5_LINEAR_CLEAR_TOOL_NUMBER = 5;
 var ATC_T4_CUT_TOOL_NUMBER = 4;
 var ATC_T5_TOOL_NUMBER = 5;
 var ATC_DEFAULT_STEPOVER_PERCENT = 40;
@@ -487,6 +488,41 @@ function createQarnawi20ToolPreset(id = QARNAWI_MACHINE_PROFILE_ID) {
     ]
   };
 }
+var BUILTIN_MACHINE_PRESETS = [
+  {
+    id: IZZAT_MACHINE_PROFILE_ID,
+    label: "Syntec ATC \xB7 \u0639\u0632\u0627\u062A (12-Tool)",
+    subtitle: "1220\xD73050 mm Bed \xB7 12-Slot ATC \xB7 T4 (4mm) \xB7 Safe Z25 \xB7 Park Z120 \xB7 Bottom Z0",
+    factory: () => createIzzat12ToolPreset(IZZAT_MACHINE_PROFILE_ID)
+  },
+  {
+    id: QARNAWI_MACHINE_PROFILE_ID,
+    label: "Syntec ATC \xB7 \u0645\u062D\u0645\u062F (20-Tool)",
+    subtitle: "1220\xD73050 mm Bed \xB7 20-Slot ATC \xB7 T2 (4mm) \xB7 Safe Z25 \xB7 Park Z120 \xB7 Bottom Z0",
+    factory: () => createQarnawi20ToolPreset(QARNAWI_MACHINE_PROFILE_ID)
+  },
+  {
+    id: SYNTEC_E60_VERIFIED_MACHINE_ID,
+    label: "Syntec E60 ATC - Verified Reference",
+    subtitle: "Grounded in K4.TXT + Syntec-MM-Arcs-ATC (*.TXT) \xB7 X0 Y3060 Park \xB7 Z100 Safe",
+    factory: () => createSyntecE60VerifiedPreset(SYNTEC_E60_VERIFIED_MACHINE_ID)
+  },
+  {
+    id: SYNTEC_E60_ATC_MACHINE_ID,
+    label: "Syntec E60 ATC (12-Tool)",
+    subtitle: "2440\xD71220mm Nesting & Routing \xB7 Syntec E60 \xB7 12-Slot ATC",
+    factory: () => createSyntecE60AtcPreset(SYNTEC_E60_ATC_MACHINE_ID)
+  },
+  {
+    id: ATC_DRILL_UNIT_MACHINE_ID,
+    label: "12-Tool ATC + Extension Drill Unit",
+    subtitle: "Point-to-Point & Nesting \xB7 12-Slot ATC + 9V/6H Multi-Spindle Boring Block",
+    factory: () => createAtcWithDrillUnitPreset(ATC_DRILL_UNIT_MACHINE_ID)
+  }
+];
+
+// src/lib/artcamTdb.ts
+var ARTCAM_TDB_TOOL_LIBRARY_ID = "artcam-2018-tdb-v1";
 
 // src/lib/polyboard.ts
 var DEFAULT_METHOD_ID = "method-standard-flush";
@@ -719,6 +755,129 @@ function defaultManufacturingMethods() {
     }
   ];
 }
+function cleanRule(raw, fb = NO_FITTING) {
+  const validTypes = ["none", "minifix", "dowel", "confirmat", "cabineo"];
+  const validRules = ["auto", "2", "3", "pitch32"];
+  return {
+    type: validTypes.includes(raw?.type) ? raw.type : fb.type,
+    edgeInsetMm: Number.isFinite(raw?.edgeInsetMm) && (raw.edgeInsetMm ?? 0) >= 12 ? Math.min(120, raw.edgeInsetMm) : fb.edgeInsetMm,
+    countRule: validRules.includes(raw?.countRule) ? raw.countRule : fb.countRule,
+    ...Number.isFinite(raw?.pitchMm) && (raw.pitchMm ?? 0) >= 32 ? { pitchMm: Math.round(raw.pitchMm) } : {}
+  };
+}
+function migrateManufacturingMethods(raw) {
+  const builtins = defaultManufacturingMethods();
+  const list = Array.isArray(raw) && raw.length ? raw : builtins;
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  const std = builtins[0];
+  for (const item of list) {
+    if (!item || typeof item !== "object" || typeof item.id !== "string" || !item.id.trim() || seen.has(item.id)) continue;
+    seen.add(item.id);
+    const matchingBuiltin = builtins.find((b) => b.id === item.id) ?? std;
+    const thk = item.edgeThicknessMm === 0.4 || item.edgeThicknessMm === 1 || item.edgeThicknessMm === 2 ? item.edgeThicknessMm : matchingBuiltin.edgeThicknessMm;
+    out.push({
+      id: item.id,
+      name: String(item.name ?? matchingBuiltin.name).trim() || matchingBuiltin.name,
+      description: item.description ? String(item.description) : matchingBuiltin.description,
+      builtin: item.builtin ?? matchingBuiltin.builtin,
+      structure: {
+        topPriority: item.structure?.topPriority === "overpass" ? "overpass" : "underpass",
+        bottomPriority: item.structure?.bottomPriority === "overpass" ? "overpass" : "underpass",
+        backMode: item.structure?.backMode === "grooved" || item.structure?.backMode === "rabbeted" || item.structure?.backMode === "inset" ? item.structure.backMode : "applied",
+        carcassDepthMode: item.structure?.carcassDepthMode === "deduct-back-only" ? "deduct-back-only" : item.structure?.carcassDepthMode === "deduct-front-and-back" ? "deduct-front-and-back" : matchingBuiltin.structure.carcassDepthMode ?? "deduct-front-and-back",
+        backGrooveDepthMm: Number.isFinite(item.structure?.backGrooveDepthMm) ? Math.max(4, Math.min(14, Number(item.structure.backGrooveDepthMm))) : matchingBuiltin.structure.backGrooveDepthMm,
+        backRearClearanceMm: Number.isFinite(item.structure?.backRearClearanceMm) ? Math.max(0, Math.min(40, Number(item.structure.backRearClearanceMm))) : matchingBuiltin.structure.backRearClearanceMm,
+        plinthMode: item.structure?.plinthMode === "integrated-sides" || item.structure?.plinthMode === "legs" ? item.structure.plinthMode : "separate-box",
+        dividerOppositeSideL: item.structure?.dividerOppositeSideL ?? true,
+        dividerCenterY: item.structure?.dividerCenterY ?? true,
+        shortDividerThresholdMm: Number.isFinite(item.structure?.shortDividerThresholdMm) ? Math.max(80, Math.min(1e3, Number(item.structure.shortDividerThresholdMm))) : 330
+      },
+      edgeRules: item.edgeRules === "visibleSidesAndFront" || item.edgeRules === "allSides" ? item.edgeRules : "carcassFrontOnly",
+      edgeThicknessMm: thk,
+      defaultDrawerProfileId: typeof item.defaultDrawerProfileId === "string" && item.defaultDrawerProfileId.trim() ? item.defaultDrawerProfileId.trim() : matchingBuiltin.defaultDrawerProfileId ?? UNIVERSAL_DRAWER_PROFILE_ID,
+      fittings: {
+        topSide: cleanRule(item.fittings?.topSide, matchingBuiltin.fittings.topSide),
+        bottomSide: cleanRule(item.fittings?.bottomSide, matchingBuiltin.fittings.bottomSide),
+        divisionJoin: cleanRule(item.fittings?.divisionJoin, matchingBuiltin.fittings.divisionJoin),
+        fixedShelfJoin: cleanRule(item.fittings?.fixedShelfJoin, matchingBuiltin.fittings.fixedShelfJoin),
+        backJoin: cleanRule(item.fittings?.backJoin, matchingBuiltin.fittings.backJoin)
+      },
+      ...(() => {
+        const rawWs = item.workshopSettings ? { ...item.workshopSettings } : matchingBuiltin.workshopSettings ? { ...matchingBuiltin.workshopSettings } : void 0;
+        if (!rawWs) return {};
+        if (item.id === QARNAWI_METHOD_ID) {
+          const isLegacyWorkshopWs = rawWs.shelfHoleCenter === 39 && rawWs.shelfHolesPerSide === 3 && rawWs.shelfFrontSetback === 5 && rawWs.shelfGapMin == null;
+          return {
+            workshopSettings: isLegacyWorkshopWs ? { ...rawWs, ...QARNAWI_WORKSHOP_SNAPSHOT } : { ...QARNAWI_WORKSHOP_SNAPSHOT, ...rawWs, kickInNesting: true }
+          };
+        }
+        if (item.id === IZZAT_METHOD_ID || item.id === WORKSHOP_METHOD_ID) {
+          return { workshopSettings: { ...rawWs, kickInNesting: true } };
+        }
+        return { workshopSettings: rawWs };
+      })()
+    });
+  }
+  if (!out.some((m) => m.id === DEFAULT_METHOD_ID)) out.unshift(std);
+  const wsPreset = builtins.find((b) => b.id === WORKSHOP_METHOD_ID);
+  if (wsPreset && !out.some((m) => m.id === WORKSHOP_METHOD_ID)) out.splice(1, 0, wsPreset);
+  const izzatPreset = builtins.find((b) => b.id === IZZAT_METHOD_ID);
+  if (izzatPreset && !out.some((m) => m.id === IZZAT_METHOD_ID)) out.splice(Math.min(2, out.length), 0, izzatPreset);
+  const qarnawiPreset = builtins.find((b) => b.id === QARNAWI_METHOD_ID);
+  if (qarnawiPreset && !out.some((m) => m.id === QARNAWI_METHOD_ID)) out.splice(Math.min(3, out.length), 0, qarnawiPreset);
+  return out;
+}
+function applyMethodWorkshopSettings(S, method) {
+  const nextDefaultDrawerProfileId = method.defaultDrawerProfileId && (!S.drawerProfiles?.length || S.drawerProfiles.some((p) => p.id === method.defaultDrawerProfileId)) ? method.defaultDrawerProfileId : S.defaultDrawerProfileId;
+  const ws = method.workshopSettings;
+  if (!ws) {
+    return nextDefaultDrawerProfileId !== S.defaultDrawerProfileId ? { ...S, defaultDrawerProfileId: nextDefaultDrawerProfileId } : S;
+  }
+  let nextPlyMaterials = [...S.plyMaterials ?? []];
+  let nextDefaultPlyId = S.defaultPlyId;
+  if (ws.plyName) {
+    const existing = nextPlyMaterials.find((p) => p.name.toLowerCase() === ws.plyName.toLowerCase());
+    if (existing) {
+      nextDefaultPlyId = existing.id;
+    } else {
+      const created = {
+        id: `ply-ws-${Date.now().toString(36)}`,
+        name: ws.plyName,
+        color: ws.plyColor || "#ffffff",
+        opacity: 1,
+        solid: ws.plySolid ?? true,
+        grainRot: 0
+      };
+      nextPlyMaterials = [created, ...nextPlyMaterials];
+      nextDefaultPlyId = created.id;
+    }
+  }
+  return {
+    ...S,
+    bodyThk: ws.bodyThk ?? S.bodyThk,
+    mdfThk: ws.mdfThk ?? S.mdfThk,
+    backThk: ws.backThk ?? S.backThk,
+    dividerDeduct: ws.dividerDeduct ?? S.dividerDeduct,
+    shelfGapMin: ws.shelfGapMin ?? S.shelfGapMin,
+    shelfGapMax: ws.shelfGapMax ?? S.shelfGapMax,
+    shelfGapTarget: ws.shelfGapTarget ?? S.shelfGapTarget,
+    shelfHoleCenter: ws.shelfHoleCenter ?? S.shelfHoleCenter,
+    shelfHoleSpacing: ws.shelfHoleSpacing ?? S.shelfHoleSpacing,
+    shelfHolesPerSide: ws.shelfHolesPerSide ?? S.shelfHolesPerSide,
+    shelfFrontSetback: ws.shelfFrontSetback ?? S.shelfFrontSetback,
+    shelfIncrease: ws.shelfIncrease ?? S.shelfIncrease,
+    slotWidth: ws.slotWidth ?? S.slotWidth,
+    slotFromFront: ws.slotFromFront ?? S.slotFromFront,
+    kickInNesting: ws.kickInNesting ?? S.kickInNesting,
+    clampHoles: ws.clampHoles ?? S.clampHoles,
+    bandMarkers: ws.bandMarkers ?? S.bandMarkers,
+    mdfSheet: (ws.mdfSheet === "3050x1220" ? "1220x3050" : ws.mdfSheet === "2440x1220" ? "1220x2440" : ws.mdfSheet) ?? S.mdfSheet,
+    plyMaterials: nextPlyMaterials,
+    defaultPlyId: nextDefaultPlyId,
+    defaultDrawerProfileId: nextDefaultDrawerProfileId
+  };
+}
 
 // src/lib/defaults.ts
 var DEFAULT_DXF_LABEL_OPTIONS = {
@@ -740,6 +899,18 @@ var BLUM_PROFILE_ID = "blum-tandem";
 var DOMICILE_PROFILE_ID = "domicile-standard";
 var DEFAULT_DRAWER_PROFILE_ID = UNIVERSAL_PROFILE_ID;
 var DEFAULT_MACHINE_PROFILE_ID = "generic-router-estimate";
+function defaultMachineTools(toolDiameter = 4, maxStepDown = 3, feedRate = 2400, plungeRate = 600) {
+  return Array.from({ length: 12 }, (_, index) => {
+    const toolNumber = index + 1;
+    if (toolNumber === 1) return { toolNumber, name: "End mill", kind: "router", enabled: true, diameter: toolDiameter, maxStepDown, stepOverPercent: 40, spindleSpeed: 0, feedRate, plungeRate };
+    if (toolNumber === 2) return { toolNumber, name: "Drill bit", kind: "drill", enabled: true, diameter: 4.9, maxStepDown: 3, stepOverPercent: 40, spindleSpeed: 0, feedRate: 1200, plungeRate: 400 };
+    return { toolNumber, name: "", kind: "router", enabled: false, diameter: 4, maxStepDown: 3, stepOverPercent: 40, spindleSpeed: 0, feedRate: 2400, plungeRate: 600, passDepth: 3 };
+  });
+}
+var defaultMachineProfiles = () => [
+  createSyntecAtcProfile(DEFAULT_MACHINE_PROFILE_ID)
+];
+var STOCK_PLY_NAME = "Default Polyboard";
 var PLY_WHITE = "#f2f1ed";
 var defaultPlyMaterials = () => [
   { id: DEFAULT_PLY_ID, name: "Plywood White", color: PLY_WHITE, opacity: 1, solid: true },
@@ -756,6 +927,406 @@ var DEFAULT_SLIDE_HOLE_PATTERNS = {
   // kitchen-mode drawers use a dedicated industry pattern (always 50cm slide)
   kitchen: [38, 61, 261.5, 294.5]
 };
+var PREVIOUS_DEFAULT_SLIDE_HOLE_PATTERNS = {
+  "25": [39, 71, 125, 217],
+  "30": [39, 71, 150, 267],
+  "35": [39, 71, 175, 317],
+  "40": [39, 71, 200, 367],
+  "45": [39, 71, 225, 417],
+  "50": [39, 71, 250, 467]
+};
+var LEGACY_SHARED_SLIDE_HOLE_PATTERN = [39, 71, 167, 231];
+function normalizeSlidePatterns(p) {
+  const out = {};
+  for (const k of [...AVAILABLE_DRAWER_DEPTHS.map(String), "kitchen"]) {
+    const arr = p?.[k];
+    out[k] = Array.isArray(arr) && arr.length ? arr.map(Number) : [...DEFAULT_SLIDE_HOLE_PATTERNS[k]];
+  }
+  return out;
+}
+function migrateSettings(raw) {
+  const base = { ...DEFAULT_SETTINGS, ...raw ?? {} };
+  const savedMachineProfiles = Array.isArray(raw?.machineProfiles) ? raw.machineProfiles : defaultMachineProfiles();
+  const defaultAtcProfile = createSyntecAtcProfile("atc-migration-default");
+  base.machineProfiles = savedMachineProfiles.filter((profile) => profile && typeof profile.id === "string").map((profile) => {
+    if (profile.customConfigured === true || profile.toolLibraryId === "custom-cnc-v1") {
+      const fallbackTools = defaultMachineTools();
+      const slotCount = Math.max(
+        12,
+        profile.toolChangerSlots ?? 0,
+        Array.isArray(profile.tools) ? profile.tools.length : 0
+      );
+      const tools2 = Array.from({ length: slotCount }, (_, index) => {
+        const toolNumber = index + 1;
+        const savedTool = Array.isArray(profile.tools) ? profile.tools.find((tool) => tool.toolNumber === toolNumber) : void 0;
+        const fb = fallbackTools[index] ?? {
+          toolNumber,
+          name: "",
+          kind: "router",
+          enabled: false,
+          diameter: 4,
+          maxStepDown: 3,
+          stepOverPercent: 40,
+          spindleSpeed: 0,
+          feedRate: 2400,
+          plungeRate: 600,
+          passDepth: 3
+        };
+        return { ...fb, ...savedTool ?? {}, toolNumber };
+      });
+      const validControllers2 = /* @__PURE__ */ new Set(["grbl", "mach3", "linuxcnc", "syntec-atc", "artcam-atc", "iso-tap"]);
+      const controller = validControllers2.has(profile.controller) ? profile.controller : "syntec-atc";
+      const activeCutTool = tools2.find(
+        (tool) => tool.toolNumber === profile.activeCutToolNumber && tool.enabled && tool.kind === "router"
+      ) ?? tools2.find((tool) => tool.enabled && tool.kind === "router") ?? tools2[0];
+      const normalizedWorkAreaX = (profile.id === IZZAT_MACHINE_PROFILE_ID || profile.id === QARNAWI_MACHINE_PROFILE_ID) && profile.workAreaX === 3050 && profile.workAreaY === 3050 ? 1220 : profile.workAreaX;
+      const isLinkedWorkshopProfile = profile.id === IZZAT_MACHINE_PROFILE_ID || profile.id === QARNAWI_MACHINE_PROFILE_ID;
+      return {
+        ...profile,
+        id: profile.id || uid(),
+        name: typeof profile.name === "string" && profile.name.trim() ? profile.name.trim() : "Custom CNC Machine",
+        customConfigured: true,
+        controller: isLinkedWorkshopProfile ? "syntec-atc" : controller,
+        postDialectId: isLinkedWorkshopProfile ? "syntec-e60-atc" : profile.postDialectId,
+        homeX: isLinkedWorkshopProfile ? 0 : profile.homeX,
+        homeY: isLinkedWorkshopProfile ? 3050 : profile.homeY,
+        parkZ: isLinkedWorkshopProfile ? 120 : profile.parkZ,
+        defaultSafeZ: isLinkedWorkshopProfile ? 25 : profile.defaultSafeZ,
+        workAreaX: normalizedWorkAreaX,
+        toolChangerSlots: profile.toolChangerSlots ?? slotCount,
+        tools: tools2,
+        activeCutToolNumber: activeCutTool?.toolNumber ?? 1,
+        activeDrillToolNumber: tools2.some(
+          (tool) => tool.toolNumber === profile.activeDrillToolNumber && tool.enabled && tool.kind === "drill"
+        ) ? profile.activeDrillToolNumber : 0
+      };
+    }
+    if (profile.toolLibraryId === ARTCAM_TDB_TOOL_LIBRARY_ID) {
+      const defaults = defaultMachineTools();
+      const tools2 = Array.from({ length: 12 }, (_, index) => {
+        const toolNumber = index + 1;
+        const savedTool = Array.isArray(profile.tools) ? profile.tools.find((tool) => tool.toolNumber === toolNumber) : void 0;
+        return { ...defaults[index], ...savedTool ?? {}, toolNumber };
+      });
+      const activeCutTool = tools2.find(
+        (tool) => tool.toolNumber === profile.activeCutToolNumber && tool.enabled && tool.kind === "router"
+      ) ?? tools2.find((tool) => tool.enabled && tool.kind === "router");
+      const hasCabinetToolMap = tools2.some(
+        (tool) => tool.toolNumber === ATC_T4_CUT_TOOL_NUMBER && tool.enabled && tool.toolShape === "end-mill"
+      ) && tools2.some(
+        (tool) => tool.toolNumber === ATC_T5_LINEAR_CLEAR_TOOL_NUMBER && tool.enabled && tool.toolShape === "end-mill"
+      );
+      return {
+        ...profile,
+        id: profile.id || uid(),
+        controller: "syntec-atc",
+        operationToolingId: hasCabinetToolMap ? ATC_OPERATION_TOOLING_RULES_ID : "",
+        tools: tools2,
+        activeCutToolNumber: hasCabinetToolMap ? ATC_T4_CUT_TOOL_NUMBER : activeCutTool?.toolNumber ?? 1,
+        activeDrillToolNumber: tools2.some(
+          (tool) => tool.toolNumber === profile.activeDrillToolNumber && tool.enabled && tool.kind === "drill"
+        ) ? profile.activeDrillToolNumber : 0,
+        sourceTdbWarnings: Array.isArray(profile.sourceTdbWarnings) ? profile.sourceTdbWarnings : []
+      };
+    }
+    const legacySyntecAtcPreset = profile.controller === "syntec-atc" && (profile.toolLibraryId === "atc-tools-tdb-v1" || profile.name === "Syntec ATC \xB7 ATC TOOLS.tdb");
+    const importedAtcToolLibrary = profile.toolLibraryId === ATC_TDB_TOOL_LIBRARY_ID || profile.toolLibraryId === "atc-tools-tdb-v1" || profile.name === "Syntec ATC \xB7 ATC TOOLS.tdb" || profile.name === "Syntec ATC \xB7 ATC CNC.tdb";
+    const migrateToTdbTools = !importedAtcToolLibrary;
+    const initializeReferenceToolData = !profile.tools?.length || profile.tools.some((tool) => !Number.isFinite(tool.stepOverPercent) || !Number.isFinite(tool.spindleSpeed));
+    const initializeAtcTooling = profile.operationToolingId !== ATC_OPERATION_TOOLING_RULES_ID;
+    const savedProfileName = typeof profile.name === "string" && profile.name.trim() ? profile.name.trim() : "Machine profile";
+    const tools = Array.from({ length: 12 }, (_, index) => {
+      const toolNumber = index + 1;
+      const savedTool = Array.isArray(profile.tools) ? profile.tools.find((tool) => tool.toolNumber === toolNumber) : void 0;
+      const sourceTool = ATC_TOOL_LIBRARY.find((tool) => tool.toolNumber === toolNumber);
+      const fallback = defaultAtcProfile.tools[index];
+      return {
+        ...fallback,
+        ...!migrateToTdbTools ? savedTool ?? {} : {},
+        toolNumber,
+        name: sourceTool?.name ?? fallback.name,
+        toolShape: sourceTool?.toolShape ?? fallback.toolShape,
+        kind: !migrateToTdbTools && !(initializeAtcTooling && toolNumber === ATC_T5_TOOL_NUMBER && savedTool?.kind === "drill" && Math.abs((savedTool.diameter ?? 0) - 5) <= 0.1) ? savedTool?.kind === "drill" ? "drill" : fallback.kind : fallback.kind,
+        enabled: legacySyntecAtcPreset ? fallback.enabled : migrateToTdbTools ? fallback.enabled : initializeAtcTooling && [
+          ATC_T4_CUT_TOOL_NUMBER,
+          ATC_T5_LINEAR_CLEAR_TOOL_NUMBER
+        ].includes(toolNumber) ? true : typeof savedTool?.enabled === "boolean" ? savedTool.enabled : fallback.enabled,
+        diameter: sourceTool?.diameter ?? fallback.diameter,
+        sourceDescription: sourceTool?.sourceDescription,
+        sourceStepOverMm: sourceTool?.sourceStepOverMm,
+        sourceSpindleSpeedRpm: sourceTool?.sourceSpindleSpeedRpm,
+        sourceFeedRateMmPerSec: sourceTool?.sourceFeedRateMmPerSec,
+        sourcePlungeRateMmPerSec: sourceTool?.sourcePlungeRateMmPerSec,
+        maxStepDown: legacySyntecAtcPreset || migrateToTdbTools || initializeReferenceToolData ? fallback.maxStepDown : savedTool && Number.isFinite(savedTool.maxStepDown) && savedTool.maxStepDown > 0 ? savedTool.maxStepDown : fallback.maxStepDown,
+        stepOverPercent: legacySyntecAtcPreset || initializeReferenceToolData || !savedTool || !Number.isFinite(savedTool.stepOverPercent) ? fallback.stepOverPercent : savedTool.stepOverPercent,
+        spindleSpeed: legacySyntecAtcPreset || initializeReferenceToolData || !savedTool || !Number.isFinite(savedTool.spindleSpeed) ? fallback.spindleSpeed : savedTool.spindleSpeed,
+        feedRate: legacySyntecAtcPreset || migrateToTdbTools || initializeReferenceToolData ? fallback.feedRate : savedTool && Number.isFinite(savedTool.feedRate) && savedTool.feedRate > 0 ? savedTool.feedRate : fallback.feedRate,
+        plungeRate: legacySyntecAtcPreset || migrateToTdbTools || initializeReferenceToolData ? fallback.plungeRate : savedTool && Number.isFinite(savedTool.plungeRate) && savedTool.plungeRate > 0 ? savedTool.plungeRate : fallback.plungeRate,
+        passDepth: 0
+      };
+    });
+    const activeCutToolNumber = tools.find((tool) => tool.toolNumber === ATC_T4_CUT_TOOL_NUMBER)?.toolNumber ?? tools.find((tool) => tool.enabled && tool.kind === "router")?.toolNumber ?? 1;
+    const requestedDrillTool = tools.find(
+      (tool) => tool.toolNumber === profile.activeDrillToolNumber && tool.enabled && tool.kind === "drill"
+    );
+    const activeDrillToolNumber = requestedDrillTool?.toolNumber ?? tools.find((tool) => tool.enabled && tool.kind === "drill")?.toolNumber ?? 0;
+    return {
+      ...profile,
+      id: profile.id || uid(),
+      name: legacySyntecAtcPreset || savedProfileName === "Syntec ATC \xB7 ATC TOOLS.tdb" ? "Syntec ATC \xB7 ATC CNC.tdb" : migrateToTdbTools && (savedProfileName === "GRBL router" || savedProfileName === "Generic router (estimate only)") ? "Syntec ATC \xB7 ATC CNC.tdb" : savedProfileName,
+      controller: "syntec-atc",
+      toolLibraryId: ATC_TDB_TOOL_LIBRARY_ID,
+      operationToolingId: ATC_OPERATION_TOOLING_RULES_ID,
+      spindleSpeedConfigured: legacySyntecAtcPreset || initializeReferenceToolData ? defaultAtcProfile.spindleSpeedConfigured : !migrateToTdbTools && profile.spindleSpeedConfigured === true,
+      spindleSpeed: legacySyntecAtcPreset || initializeReferenceToolData ? defaultAtcProfile.spindleSpeed : !migrateToTdbTools && profile.spindleSpeedConfigured === true && Number.isFinite(profile.spindleSpeed) && profile.spindleSpeed > 0 ? profile.spindleSpeed : 0,
+      toolDiameter: defaultAtcProfile.toolDiameter,
+      maxStepDown: legacySyntecAtcPreset || migrateToTdbTools ? 0 : Number.isFinite(profile.maxStepDown) ? profile.maxStepDown : 0,
+      feedRate: legacySyntecAtcPreset || migrateToTdbTools ? 0 : Number.isFinite(profile.feedRate) ? profile.feedRate : 0,
+      plungeRate: legacySyntecAtcPreset || migrateToTdbTools ? 0 : Number.isFinite(profile.plungeRate) ? profile.plungeRate : 0,
+      rapidRate: legacySyntecAtcPreset || migrateToTdbTools ? 0 : Number.isFinite(profile.rapidRate) ? profile.rapidRate : 0,
+      tools,
+      activeCutToolNumber,
+      activeDrillToolNumber
+    };
+  }).map((profile) => {
+    const firstTool = profile.tools.find((tool) => tool.toolNumber === profile.activeCutToolNumber);
+    return {
+      ...profile,
+      toolDiameter: firstTool.diameter,
+      maxStepDown: firstTool.maxStepDown,
+      feedRate: firstTool.feedRate,
+      plungeRate: firstTool.plungeRate
+    };
+  });
+  const savedCncSimulation = raw?.cncSimulation;
+  const cncDefaults = DEFAULT_SETTINGS.cncSimulation;
+  const positiveCncValue = (value, fallback) => typeof value === "number" && Number.isFinite(value) && value > 0 ? value : fallback;
+  const validControllers = /* @__PURE__ */ new Set(["grbl", "mach3", "linuxcnc", "syntec-atc", "artcam-atc", "iso-tap"]);
+  const validOffsets = /* @__PURE__ */ new Set(["G54", "G55", "G56", "G57", "G58", "G59"]);
+  const validHoldDown = /* @__PURE__ */ new Set(["none", "tabs", "onion-skin", "both"]);
+  const validPark = /* @__PURE__ */ new Set(["safe-z", "g28", "g53-z0"]);
+  const activeIsWorkshopLinked = base.activeMachineProfileId === IZZAT_MACHINE_PROFILE_ID || base.activeMachineProfileId === QARNAWI_MACHINE_PROFILE_ID;
+  base.cncSimulation = {
+    safeZ: activeIsWorkshopLinked ? 25 : positiveCncValue(savedCncSimulation?.safeZ, cncDefaults.safeZ),
+    origin: savedCncSimulation?.origin === "bottom-right" || savedCncSimulation?.origin === "top-left" || savedCncSimulation?.origin === "top-right" ? savedCncSimulation.origin : cncDefaults.origin,
+    materialZZero: "bottom",
+    grooveDepth: positiveCncValue(savedCncSimulation?.grooveDepth, cncDefaults.grooveDepth),
+    tabCount: typeof savedCncSimulation?.tabCount === "number" && Number.isInteger(savedCncSimulation.tabCount) && savedCncSimulation.tabCount >= 2 ? savedCncSimulation.tabCount : cncDefaults.tabCount,
+    tabWidth: positiveCncValue(savedCncSimulation?.tabWidth, cncDefaults.tabWidth),
+    tabThickness: positiveCncValue(savedCncSimulation?.tabThickness, cncDefaults.tabThickness),
+    playbackSpeed: positiveCncValue(savedCncSimulation?.playbackSpeed, cncDefaults.playbackSpeed),
+    showToolEnvelope: typeof savedCncSimulation?.showToolEnvelope === "boolean" ? savedCncSimulation.showToolEnvelope : cncDefaults.showToolEnvelope,
+    showTabMarkers: !savedCncSimulation?.holdDownMigratedV2 ? false : typeof savedCncSimulation?.showTabMarkers === "boolean" ? savedCncSimulation.showTabMarkers : cncDefaults.showTabMarkers,
+    controller: activeIsWorkshopLinked ? "syntec-atc" : savedCncSimulation?.controller && validControllers.has(savedCncSimulation.controller) ? savedCncSimulation.controller : cncDefaults.controller,
+    emitMetricG21: typeof savedCncSimulation?.emitMetricG21 === "boolean" ? savedCncSimulation.emitMetricG21 : cncDefaults.emitMetricG21,
+    workOffset: savedCncSimulation?.workOffset && validOffsets.has(savedCncSimulation.workOffset) ? savedCncSimulation.workOffset : cncDefaults.workOffset,
+    rampEnabled: typeof savedCncSimulation?.rampEnabled === "boolean" ? savedCncSimulation.rampEnabled : cncDefaults.rampEnabled,
+    rampLengthMm: positiveCncValue(savedCncSimulation?.rampLengthMm, cncDefaults.rampLengthMm ?? 24),
+    holdDownMode: savedCncSimulation?.holdDownMode && validHoldDown.has(savedCncSimulation.holdDownMode) ? !savedCncSimulation.holdDownMigratedV2 && savedCncSimulation.holdDownMode === "tabs" ? "none" : savedCncSimulation.holdDownMode : cncDefaults.holdDownMode,
+    holdDownMigratedV2: true,
+    onionSkinMm: positiveCncValue(savedCncSimulation?.onionSkinMm, cncDefaults.onionSkinMm ?? 0.3),
+    useCannedDrill: typeof savedCncSimulation?.useCannedDrill === "boolean" ? savedCncSimulation.useCannedDrill : cncDefaults.useCannedDrill,
+    vacuumControl: typeof savedCncSimulation?.vacuumControl === "boolean" ? savedCncSimulation.vacuumControl : false,
+    parkMode: savedCncSimulation?.parkMode && validPark.has(savedCncSimulation.parkMode) ? savedCncSimulation.parkMode : cncDefaults.parkMode,
+    optimizeRapids: typeof savedCncSimulation?.optimizeRapids === "boolean" ? savedCncSimulation.optimizeRapids : cncDefaults.optimizeRapids,
+    viewMode: savedCncSimulation?.viewMode === "3d" ? "3d" : "2d",
+    machineHomeX: activeIsWorkshopLinked ? 0 : typeof savedCncSimulation?.machineHomeX === "number" && Number.isFinite(savedCncSimulation.machineHomeX) ? savedCncSimulation.machineHomeX : 0,
+    machineHomeY: activeIsWorkshopLinked ? 3050 : typeof savedCncSimulation?.machineHomeY === "number" && Number.isFinite(savedCncSimulation.machineHomeY) ? savedCncSimulation.machineHomeY : 3050,
+    machineParkZ: activeIsWorkshopLinked ? 120 : positiveCncValue(savedCncSimulation?.machineParkZ, cncDefaults.machineParkZ ?? 120)
+  };
+  for (const profile of base.machineProfiles) {
+    let activeCutTool = profile.tools.find(
+      (tool) => tool.toolNumber === profile.activeCutToolNumber && tool.enabled && tool.kind === "router"
+    );
+    if (!activeCutTool) {
+      activeCutTool = profile.tools.find((tool) => tool.enabled && tool.kind === "router");
+      if (!activeCutTool) {
+        activeCutTool = profile.tools.find((tool) => tool.toolNumber === 1);
+        const defaultRouter = defaultMachineTools(profile.toolDiameter, profile.maxStepDown, profile.feedRate, profile.plungeRate)[0];
+        Object.assign(activeCutTool, defaultRouter);
+      }
+      profile.activeCutToolNumber = activeCutTool.toolNumber;
+    }
+    let activeDrillTool = profile.activeDrillToolNumber === 0 ? void 0 : profile.tools.find(
+      (tool) => tool.toolNumber === profile.activeDrillToolNumber && tool.enabled && tool.kind === "drill"
+    );
+    if (profile.activeDrillToolNumber !== 0 && !activeDrillTool) {
+      activeDrillTool = profile.tools.find((tool) => tool.toolNumber === 2 && tool.toolNumber !== activeCutTool.toolNumber);
+      if (!activeDrillTool) {
+        activeDrillTool = profile.tools.find((tool) => tool.toolNumber !== activeCutTool.toolNumber);
+      }
+      const defaultDrill = defaultMachineTools()[1];
+      Object.assign(activeDrillTool, defaultDrill);
+      profile.activeDrillToolNumber = activeDrillTool.toolNumber;
+    }
+    const firstTool = profile.toolLibraryId === ARTCAM_TDB_TOOL_LIBRARY_ID || profile.customConfigured === true || profile.toolLibraryId === "custom-cnc-v1" ? profile.tools.find((tool) => tool.toolNumber === profile.activeCutToolNumber) ?? profile.tools.find((tool) => tool.enabled && tool.kind === "router") ?? profile.tools[0] : profile.tools.find((tool) => tool.toolNumber === 1);
+    profile.toolDiameter = firstTool.diameter;
+    profile.maxStepDown = firstTool.maxStepDown;
+    profile.feedRate = firstTool.feedRate;
+    profile.plungeRate = firstTool.plungeRate;
+  }
+  if (!base.machineProfiles.length) base.machineProfiles = defaultMachineProfiles();
+  if (!base.machineProfiles.some((profile) => profile.id === base.activeMachineProfileId)) {
+    base.activeMachineProfileId = base.machineProfiles[0].id;
+  }
+  base.toolpathValidationRecords = Array.isArray(raw?.toolpathValidationRecords) ? raw.toolpathValidationRecords.filter(
+    (record) => !!record && typeof record.id === "string" && typeof record.jobName === "string" && typeof record.partKey === "string" && typeof record.geometrySignature === "string" && typeof record.profileId === "string" && Number.isFinite(record.appCutDistanceMm) && Number.isFinite(record.appEstimatedSeconds) && Number.isFinite(record.referenceCutDistanceMm) && Number.isFinite(record.referenceSeconds) && typeof record.recordedAt === "string"
+  ) : [];
+  if (raw?.drawerBottomThk == null) base.drawerBottomThk = base.backThk;
+  if (raw?.kitchenDrawerBoxThk == null) base.kitchenDrawerBoxThk = base.bodyThk;
+  const patArr = raw?.slideHolePattern;
+  const savedPatterns = raw?.slideHolePatterns;
+  if ((!savedPatterns || typeof savedPatterns !== "object" || Array.isArray(savedPatterns)) && Array.isArray(patArr) && patArr.length) {
+    base.slideHolePatterns = Object.fromEntries(AVAILABLE_DRAWER_DEPTHS.map((k) => [String(k), patArr.map(Number)]));
+  }
+  base.slideHolePatterns = normalizeSlidePatterns(base.slideHolePatterns);
+  const lengthKeys = AVAILABLE_DRAWER_DEPTHS.map(String);
+  const legacyPatternRepeatedForEveryLength = !Array.isArray(patArr) && lengthKeys.every(
+    (key) => JSON.stringify(base.slideHolePatterns[key]) === JSON.stringify(LEGACY_SHARED_SLIDE_HOLE_PATTERN)
+  );
+  if (legacyPatternRepeatedForEveryLength) {
+    for (const key of lengthKeys) base.slideHolePatterns[key] = [...DEFAULT_SLIDE_HOLE_PATTERNS[key]];
+  }
+  for (const key of lengthKeys) {
+    if (JSON.stringify(base.slideHolePatterns[key]) === JSON.stringify(PREVIOUS_DEFAULT_SLIDE_HOLE_PATTERNS[key])) {
+      base.slideHolePatterns[key] = [...DEFAULT_SLIDE_HOLE_PATTERNS[key]];
+    }
+  }
+  base.drawerProfiles = normalizeDrawerProfiles(raw?.drawerProfiles ?? [
+    {
+      ...universalProfile(),
+      holePatterns: Object.fromEntries(AVAILABLE_DRAWER_DEPTHS.map((cm) => [String(cm), [...base.slideHolePatterns[String(cm)]]]))
+    },
+    blumProfile(),
+    {
+      ...domicileProfile(),
+      holePatterns: Object.fromEntries(AVAILABLE_DRAWER_DEPTHS.map((cm) => [String(cm), [...base.slideHolePatterns[String(cm)]]]))
+    }
+  ]);
+  if (!base.drawerProfiles.some((p) => p.id === base.defaultDrawerProfileId && !p.archived)) {
+    base.defaultDrawerProfileId = DEFAULT_DRAWER_PROFILE_ID;
+  }
+  const syncBaselineIds = /* @__PURE__ */ new Set([UNIVERSAL_PROFILE_ID, DOMICILE_PROFILE_ID]);
+  base.drawerProfiles = base.drawerProfiles.map((profile) => {
+    if (!syncBaselineIds.has(profile.id)) return profile;
+    const profilePatternsAreSame = lengthKeys.every((key) => {
+      const current = profile.parametersByLength?.[key]?.holePatternX ?? profile.holePatterns[key];
+      const first2 = profile.parametersByLength?.[lengthKeys[0]]?.holePatternX ?? profile.holePatterns[lengthKeys[0]];
+      return JSON.stringify(current) === JSON.stringify(first2);
+    });
+    let holePatterns = profile.holePatterns;
+    let parametersByLength = profile.parametersByLength ?? {};
+    let changed = false;
+    for (const cm of AVAILABLE_DRAWER_DEPTHS) {
+      const key = String(cm);
+      const current = profile.parametersByLength?.[key]?.holePatternX ?? profile.holePatterns[key];
+      const untouchedDefault = JSON.stringify(current) === JSON.stringify(DEFAULT_SLIDE_HOLE_PATTERNS[key]) || JSON.stringify(current) === JSON.stringify(PREVIOUS_DEFAULT_SLIDE_HOLE_PATTERNS[key]);
+      const duplicateLegacyPattern = profilePatternsAreSame && JSON.stringify(base.slideHolePatterns[key]) !== JSON.stringify(current);
+      if (untouchedDefault && JSON.stringify(current) !== JSON.stringify(base.slideHolePatterns[key]) || duplicateLegacyPattern) {
+        if (!changed) holePatterns = { ...profile.holePatterns };
+        if (!changed) parametersByLength = { ...parametersByLength };
+        holePatterns[key] = [...base.slideHolePatterns[key]];
+        parametersByLength[key] = { ...parametersByLength[key] ?? {}, holePatternX: [...base.slideHolePatterns[key]] };
+        changed = true;
+      }
+    }
+    return changed ? { ...profile, holePatterns, parametersByLength } : profile;
+  });
+  base.sheetW = 1220;
+  base.sheetH = 2440;
+  if (base.mdfSheet === "3050x1220") base.mdfSheet = "1220x3050";
+  else if (base.mdfSheet === "2440x1220") base.mdfSheet = "1220x2440";
+  else if (base.mdfSheet !== "1220x3050" && base.mdfSheet !== "1220x2440") base.mdfSheet = "auto";
+  const normDim = (v, fb) => typeof v === "number" && Number.isFinite(v) && v >= 200 ? Math.round(v) : fb;
+  const transposeLegacySheet = (w, h) => {
+    if (w === 2440 && h === 1220 || w === 3050 && h === 1220 || w === 2400 && h === 1200 || w === 2440 && h === 1200) {
+      return { w: h, h: w };
+    }
+    return { w, h };
+  };
+  const savedSheets = raw?.materialSheets;
+  base.materialSheets = {
+    plywood: transposeLegacySheet(
+      normDim(savedSheets?.plywood?.w, 1220),
+      normDim(savedSheets?.plywood?.h, 2440)
+    ),
+    back: transposeLegacySheet(
+      normDim(savedSheets?.back?.w, 1220),
+      normDim(savedSheets?.back?.h, 2440)
+    ),
+    mdf: transposeLegacySheet(
+      normDim(savedSheets?.mdf?.w, 1220),
+      normDim(savedSheets?.mdf?.h, base.mdfSheet === "1220x3050" ? 3050 : 2440)
+    )
+  };
+  base.offcutLibrary = Array.isArray(raw?.offcutLibrary) ? raw.offcutLibrary.filter((o) => o && typeof o.id === "string" && Number.isFinite(o.w) && o.w >= 100 && Number.isFinite(o.h) && o.h >= 100 && Number.isFinite(o.thickness) && o.thickness > 0).map((o) => ({
+    id: o.id,
+    material: o.material,
+    matId: o.matId ?? null,
+    thickness: Number(o.thickness),
+    w: Math.round(o.w),
+    h: Math.round(o.h),
+    ...typeof o.label === "string" && o.label.trim() ? { label: o.label.trim() } : {},
+    ...typeof o.createdAt === "string" ? { createdAt: o.createdAt } : {}
+  })) : [];
+  base.useSavedOffcuts = raw?.useSavedOffcuts === true;
+  const savedLib = Array.isArray((raw ?? {}).plyMaterials) ? (raw ?? {}).plyMaterials : null;
+  const lib = (savedLib && savedLib.length ? savedLib : defaultPlyMaterials()).map((m) => {
+    const rawW = typeof m.sheetW === "number" && Number.isFinite(m.sheetW) && m.sheetW >= 200 ? Math.round(m.sheetW) : void 0;
+    const rawH = typeof m.sheetH === "number" && Number.isFinite(m.sheetH) && m.sheetH >= 200 ? Math.round(m.sheetH) : void 0;
+    const dims = rawW && rawH ? transposeLegacySheet(rawW, rawH) : { w: rawW, h: rawH };
+    return {
+      id: m.id || uid(),
+      name: (m.name || "Plywood").trim(),
+      color: /^#[0-9a-fA-F]{6}$/.test(m.color || "") ? m.color : DEFAULT_PLY_COLOR,
+      opacity: Math.min(1, Math.max(0.05, Number(m.opacity) || 1)),
+      solid: m.solid === true,
+      grainRot: m.grainRot === 90 ? 90 : 0,
+      ...dims.w !== void 0 ? { sheetW: dims.w } : {},
+      ...dims.h !== void 0 ? { sheetH: dims.h } : {}
+    };
+  });
+  for (const m of lib) {
+    if (m.id === DEFAULT_PLY_ID && m.name === STOCK_PLY_NAME && m.color === DEFAULT_PLY_COLOR && !m.solid) {
+      m.name = "Plywood White";
+      m.color = PLY_WHITE;
+      m.solid = true;
+    }
+  }
+  base.plyMaterials = lib;
+  base.defaultPlyId = lib.some((m) => m.id === base.defaultPlyId) ? base.defaultPlyId : lib[0].id;
+  base.bomWastePct = wastePctOf(base);
+  base.manufacturingMethods = migrateManufacturingMethods(raw?.manufacturingMethods);
+  base.activeMethodId = base.manufacturingMethods.some((m) => m.id === raw?.activeMethodId) ? raw.activeMethodId : DEFAULT_METHOD_ID;
+  if (base.activeMethodId === IZZAT_METHOD_ID || base.activeMethodId === QARNAWI_METHOD_ID || base.activeMethodId === WORKSHOP_METHOD_ID) {
+    base.kickInNesting = true;
+  }
+  if (base.activeMethodId === QARNAWI_METHOD_ID) {
+    const isLegacyQarnawi = raw?.shelfHoleCenter === 39 && raw?.shelfHolesPerSide === 3 && raw?.shelfFrontSetback === 5 && raw?.shelfGapMin == null;
+    if (isLegacyQarnawi || raw?.shelfHoleCenter == null) {
+      base.shelfGapMin = QARNAWI_WORKSHOP_SNAPSHOT.shelfGapMin ?? 400;
+      base.shelfGapMax = QARNAWI_WORKSHOP_SNAPSHOT.shelfGapMax ?? 450;
+      base.shelfGapTarget = QARNAWI_WORKSHOP_SNAPSHOT.shelfGapTarget ?? 425;
+      base.shelfFrontSetback = QARNAWI_WORKSHOP_SNAPSHOT.shelfFrontSetback ?? 20;
+      base.shelfHolesPerSide = QARNAWI_WORKSHOP_SNAPSHOT.shelfHolesPerSide ?? 1;
+      base.shelfHoleCenter = QARNAWI_WORKSHOP_SNAPSHOT.shelfHoleCenter ?? 59;
+    }
+  }
+  if (!raw?.colorEdge || raw.colorEdge === "#f5b33c") base.colorEdge = "#0284c7";
+  const rawDxf = raw?.dxfLabelOptions;
+  base.dxfLabelOptions = {
+    enabled: rawDxf?.enabled ?? DEFAULT_DXF_LABEL_OPTIONS.enabled,
+    cabName: rawDxf?.cabName ?? DEFAULT_DXF_LABEL_OPTIONS.cabName,
+    partName: rawDxf?.partName ?? DEFAULT_DXF_LABEL_OPTIONS.partName,
+    dimensions: rawDxf?.dimensions ?? DEFAULT_DXF_LABEL_OPTIONS.dimensions,
+    material: rawDxf?.material ?? DEFAULT_DXF_LABEL_OPTIONS.material,
+    banding: rawDxf?.banding ?? DEFAULT_DXF_LABEL_OPTIONS.banding,
+    grain: rawDxf?.grain ?? DEFAULT_DXF_LABEL_OPTIONS.grain,
+    partIndex: rawDxf?.partIndex ?? DEFAULT_DXF_LABEL_OPTIONS.partIndex,
+    fontScale: Number.isFinite(rawDxf?.fontScale) ? Math.min(2, Math.max(0.6, rawDxf.fontScale)) : 1
+  };
+  return base;
+}
 var DEFAULT_SETTINGS = {
   bodyThk: 16.5,
   mdfThk: 19,
@@ -922,6 +1493,10 @@ var DEFAULT_SETTINGS = {
   useSavedOffcuts: false,
   dxfLabelOptions: { ...DEFAULT_DXF_LABEL_OPTIONS }
 };
+function wastePctOf(S) {
+  const v = Number(S?.bomWastePct);
+  return Number.isFinite(v) ? Math.min(100, Math.max(0, v)) : 10;
+}
 var DRAWER_HOLE_PATTERNS = {
   25: [39, 71, 167, 231],
   30: [39, 71, 167, 231],
@@ -983,6 +1558,126 @@ function domicileProfile() {
 }
 function defaultDrawerProfiles() {
   return [universalProfile(), blumProfile(), domicileProfile()];
+}
+var posInt = (v) => {
+  const n = Math.round(Number(v));
+  return Number.isFinite(n) && n > 0 ? n : 0;
+};
+function migrateDrawerProfile(p, fallbackId) {
+  const lengths = Array.from(new Set((Array.isArray(p?.lengthsCm) ? p.lengthsCm : []).map(posInt).filter((n) => n > 0))).sort((a, b) => a - b);
+  const raw = p?.holePatterns && typeof p.holePatterns === "object" ? p.holePatterns : {};
+  const holePatterns = {};
+  for (const [k, v] of Object.entries(raw)) {
+    const key = posInt(k);
+    const arr = Array.isArray(v) ? v.map(Number).filter((n) => Number.isFinite(n) && n > 0) : [];
+    if (key > 0 && arr.length) holePatterns[String(key)] = arr;
+  }
+  const back = Number(p?.boxBackDeduct);
+  const depthFix = Number(p?.boxDepthFix);
+  const normalizeLengthValues = (values2) => {
+    if (!values2 || typeof values2 !== "object" || Array.isArray(values2)) return {};
+    return Object.fromEntries(
+      Object.entries(values2).map(([key, value]) => [String(posInt(key)), Number(value)]).filter(([key, value]) => key !== "0" && Number.isFinite(value) && value >= 0)
+    );
+  };
+  const rawParameters = p?.parametersByLength && typeof p.parametersByLength === "object" ? p.parametersByLength : {};
+  const parameterKeys = [
+    "drawerThk",
+    "drawerBottomThk",
+    "drawerSideHeightDeduct",
+    "drawerFrontBackHeightDeduct",
+    "drawerSideMinHeight",
+    "drawerFrontBackMinHeight",
+    "drawerBoxMinWidth",
+    "drawerBoxMinDepth",
+    "drawerGrooveMinLength",
+    "drawerBottomWidthExtra",
+    "drawerCornerHoleOffset",
+    "drawerCornerHoleDiameter",
+    "hiddenFrontDeduct",
+    "hiddenFrontInset",
+    "slideHoleDiameter",
+    "grooveWidth",
+    "grooveFromBottom",
+    "grooveShorter",
+    "drawerHoleYStart",
+    "drawerHoleYStep",
+    "kitchenHoleYStart",
+    "kitchenHoleLastOffset",
+    "drawerBoxFrontDeduct",
+    "drawerBoxBackDeduct",
+    "drawerBoxHiddenExtra",
+    "drawerBoxDepthFix",
+    "kitchenDrawerBottomWidthDeduct",
+    "kitchenDrawerBackWidthDeduct",
+    "kitchenDrawerHiddenExtra",
+    "kitchenDrawerBottomDepthDeduct",
+    "kitchenDrawerMinWidth",
+    "kitchenDrawerMinDepth",
+    "kitchenDrawerBottomThicknessRatio",
+    "kitchenDrawerBoxThk",
+    "kitchenDrawerBottomYOffset",
+    "kitchenDrawerBackMaxHeight",
+    "kitchenDrawerBackYOffset",
+    "kitchenDrawerBackInset",
+    "kitchenDrawerBackHeightThreshold",
+    "kitchenDrawerBackHeightShort",
+    "kitchenDrawerBackHeightTall"
+  ];
+  const parametersByLength = Object.fromEntries(Object.entries(rawParameters).flatMap(([rawKey, rawValue]) => {
+    const key = String(posInt(rawKey));
+    if (key === "0" || !rawValue || typeof rawValue !== "object") return [];
+    const values2 = rawValue;
+    const params = {};
+    for (const field of parameterKeys) {
+      const value = Number(values2[field]);
+      if (values2[field] != null && Number.isFinite(value) && value >= 0) params[field] = value;
+    }
+    const pattern = values2.holePatternX;
+    if (Array.isArray(pattern)) {
+      const cleanPattern = pattern.map(Number).filter((value) => Number.isFinite(value) && value > 0);
+      if (cleanPattern.length) params.holePatternX = cleanPattern;
+    }
+    return Object.keys(params).length ? [[key, params]] : [];
+  }));
+  return {
+    id: typeof p?.id === "string" && p.id.trim() ? p.id : fallbackId ?? uid(),
+    brand: String(p?.brand ?? "").trim() || "DOMICILE",
+    model: String(p?.model ?? "").trim() || "Unnamed slide",
+    lengthsCm: lengths.length ? lengths : [...AVAILABLE_DRAWER_DEPTHS],
+    holePatterns,
+    verified: p?.verified === true,
+    source: String(p?.source ?? "").trim() || void 0,
+    boxBackDeduct: p?.boxBackDeduct != null && Number.isFinite(back) && back >= 0 ? back : void 0,
+    boxDepthFix: p?.boxDepthFix != null && Number.isFinite(depthFix) && depthFix >= 0 ? depthFix : void 0,
+    boxBackDeductByLength: normalizeLengthValues(p?.boxBackDeductByLength),
+    boxDepthFixByLength: normalizeLengthValues(p?.boxDepthFixByLength),
+    parametersByLength,
+    notes: String(p?.notes ?? "").trim() || void 0,
+    archived: p?.archived === true
+  };
+}
+function normalizeDrawerProfiles(list) {
+  const seen = /* @__PURE__ */ new Set();
+  const out = [];
+  for (const raw of Array.isArray(list) ? list : []) {
+    const p = migrateDrawerProfile(raw);
+    if (seen.has(p.id)) continue;
+    seen.add(p.id);
+    out.push(p);
+  }
+  const univIdx = out.findIndex((p) => p.id === UNIVERSAL_PROFILE_ID);
+  if (univIdx < 0) out.unshift(universalProfile());
+  else if (univIdx > 0) {
+    const [univ] = out.splice(univIdx, 1);
+    out.unshift(univ);
+  }
+  if (!out.some((p) => p.id === BLUM_PROFILE_ID)) out.splice(1, 0, blumProfile());
+  if (!out.some((p) => p.id === DOMICILE_PROFILE_ID)) {
+    const blumIdx = out.findIndex((p) => p.id === BLUM_PROFILE_ID);
+    out.splice(blumIdx >= 0 ? blumIdx + 1 : 1, 0, domicileProfile());
+  }
+  return out;
 }
 
 // src/lib/users.ts
@@ -1114,6 +1809,195 @@ function ensureActiveUser(version2, legacyDataExists) {
   const user = users.find((u) => u.id === activeId) ?? users[0];
   return { user, users, migratedFromLegacy };
 }
+var SHARED_SYNTEC_STANDARD = {
+  controller: "syntec-atc",
+  postDialectId: "syntec-e60-atc",
+  safeZ: 25,
+  parkZ: 120,
+  homeX: 0,
+  homeY: 3050,
+  materialZZero: "bottom"
+};
+function cloneSettings(s) {
+  return JSON.parse(JSON.stringify(s));
+}
+function ensureWorkshopSyntecProfiles(profilesIn) {
+  const profiles = Array.isArray(profilesIn) ? cloneSettings({ ...DEFAULT_SETTINGS, machineProfiles: profilesIn }).machineProfiles : [];
+  for (const preset of BUILTIN_MACHINE_PRESETS) {
+    if ((preset.id === IZZAT_MACHINE_PROFILE_ID || preset.id === QARNAWI_MACHINE_PROFILE_ID) && !profiles.some((p) => p.id === preset.id)) {
+      profiles.push(preset.factory());
+    }
+  }
+  return profiles;
+}
+function applySharedSyntecToMachineProfile(profileIn, cutToolNumber) {
+  const profile = JSON.parse(JSON.stringify(profileIn));
+  const maxSlot = Math.max(profile.toolChangerSlots || 12, profile.tools?.length || 12);
+  const slotNum = typeof cutToolNumber === "number" && Number.isInteger(cutToolNumber) && cutToolNumber >= 1 && cutToolNumber <= maxSlot ? cutToolNumber : profile.activeCutToolNumber;
+  const tools = Array.isArray(profile.tools) ? [...profile.tools] : [];
+  let chosenTool = tools.find((t) => t.toolNumber === slotNum);
+  if (!chosenTool && slotNum >= 1) {
+    chosenTool = {
+      toolNumber: slotNum,
+      toolId: `SYN-T${slotNum}-CUT`,
+      name: `T${slotNum} - 4 mm End Mill`,
+      kind: "router",
+      toolShape: "slot-drill",
+      enabled: true,
+      diameter: 4,
+      cuttingLength: 22,
+      overallLength: 60,
+      rotationDir: "CW",
+      compatibleMaterials: ["plywood", "mdf", "back"],
+      maxStepDown: 9.5,
+      stepOverPercent: 40,
+      spindleSpeed: 15e3,
+      feedRate: 3600,
+      plungeRate: 2400
+    };
+    tools.push(chosenTool);
+    tools.sort((a, b) => a.toolNumber - b.toolNumber);
+  } else if (chosenTool) {
+    chosenTool = {
+      ...chosenTool,
+      enabled: true,
+      kind: chosenTool.kind === "drill" ? "router" : chosenTool.kind,
+      diameter: chosenTool.diameter > 0 ? chosenTool.diameter : 4,
+      spindleSpeed: chosenTool.spindleSpeed > 0 ? chosenTool.spindleSpeed : 15e3,
+      feedRate: chosenTool.feedRate > 0 ? chosenTool.feedRate : 3600,
+      plungeRate: chosenTool.plungeRate > 0 ? chosenTool.plungeRate : 2400
+    };
+    const idx = tools.findIndex((t) => t.toolNumber === slotNum);
+    if (idx >= 0) tools[idx] = chosenTool;
+  }
+  return {
+    ...profile,
+    customConfigured: true,
+    toolLibraryId: CUSTOM_CNC_TOOL_LIBRARY_ID,
+    controller: SHARED_SYNTEC_STANDARD.controller,
+    postDialectId: SHARED_SYNTEC_STANDARD.postDialectId,
+    homeX: SHARED_SYNTEC_STANDARD.homeX,
+    homeY: SHARED_SYNTEC_STANDARD.homeY,
+    parkZ: SHARED_SYNTEC_STANDARD.parkZ,
+    defaultSafeZ: SHARED_SYNTEC_STANDARD.safeZ,
+    tools,
+    activeCutToolNumber: slotNum,
+    toolDiameter: chosenTool?.diameter ?? profile.toolDiameter,
+    spindleSpeed: chosenTool?.spindleSpeed ?? profile.spindleSpeed,
+    spindleSpeedConfigured: (chosenTool?.spindleSpeed ?? profile.spindleSpeed) > 0,
+    maxStepDown: chosenTool?.maxStepDown ?? profile.maxStepDown,
+    feedRate: chosenTool?.feedRate ?? profile.feedRate,
+    plungeRate: chosenTool?.plungeRate ?? profile.plungeRate
+  };
+}
+function readUserTemplateSettings(templateUserId, version2, users, activeSettings, activeUserId) {
+  let base = null;
+  const tplId = templateUserId && templateUserId !== "clean" ? templateUserId : void 0;
+  if (tplId) {
+    if (activeUserId && tplId === activeUserId && activeSettings) {
+      base = cloneSettings(activeSettings);
+    } else {
+      try {
+        const raw = localStorage.getItem(userStorageKey(tplId, version2));
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === "object" && parsed.settings) {
+            base = migrateSettings(parsed.settings);
+          }
+        }
+      } catch {
+      }
+    }
+    if (!base) {
+      const tplUser = users.find((u) => u.id === tplId);
+      let seeded = cloneSettings(DEFAULT_SETTINGS);
+      if (tplUser?.defaultMethodId) {
+        const m = (seeded.manufacturingMethods ?? []).find((x) => x.id === tplUser.defaultMethodId);
+        if (m) seeded = applyMethodWorkshopSettings({ ...seeded, activeMethodId: m.id }, m);
+      }
+      if (tplUser?.defaultMachineProfileId) {
+        seeded.activeMachineProfileId = tplUser.defaultMachineProfileId;
+      }
+      base = seeded;
+    }
+  } else {
+    base = cloneSettings(DEFAULT_SETTINGS);
+  }
+  const profiles = ensureWorkshopSyntecProfiles(base.machineProfiles);
+  return {
+    ...base,
+    machineProfiles: profiles
+  };
+}
+function buildNewUserSettings(params, version2, users, activeSettings, activeUserId) {
+  const isCleanTemplate = !params.templateUserId || params.templateUserId === "clean";
+  let next = readUserTemplateSettings(params.templateUserId, version2, users, activeSettings, activeUserId);
+  const requestedMethodId = params.defaultMethodId?.trim() || void 0;
+  const resolvedMethodId = requestedMethodId ?? next.activeMethodId;
+  if (resolvedMethodId) {
+    const methodObj = (next.manufacturingMethods ?? []).find((m) => m.id === resolvedMethodId);
+    if (methodObj && (isCleanTemplate || requestedMethodId !== void 0 && requestedMethodId !== next.activeMethodId)) {
+      next = applyMethodWorkshopSettings({ ...next, activeMethodId: methodObj.id }, methodObj);
+    } else if (methodObj) {
+      next = { ...next, activeMethodId: methodObj.id };
+    }
+  }
+  const baseSheetW = next.materialSheets?.plywood?.w ?? next.sheetW;
+  const baseSheetH = next.materialSheets?.plywood?.h ?? next.sheetH;
+  const nextSheetW = typeof params.sheetW === "number" && Number.isFinite(params.sheetW) && params.sheetW >= 200 ? Math.round(params.sheetW * 10) / 10 : baseSheetW;
+  const nextSheetH = typeof params.sheetH === "number" && Number.isFinite(params.sheetH) && params.sheetH >= 200 ? Math.round(params.sheetH * 10) / 10 : baseSheetH;
+  const hasExplicitSheet = typeof params.sheetW === "number" && Number.isFinite(params.sheetW) && params.sheetW >= 200 || typeof params.sheetH === "number" && Number.isFinite(params.sheetH) && params.sheetH >= 200;
+  if (hasExplicitSheet) {
+    next = {
+      ...next,
+      sheetW: nextSheetW,
+      sheetH: nextSheetH,
+      mdfSheet: nextSheetW === 1220 && nextSheetH === 3050 ? "1220x3050" : next.mdfSheet,
+      materialSheets: {
+        plywood: { w: nextSheetW, h: nextSheetH },
+        back: { w: nextSheetW, h: nextSheetH },
+        mdf: isCleanTemplate ? { w: nextSheetW, h: nextSheetH } : next.materialSheets?.mdf ?? { w: nextSheetW, h: nextSheetH }
+      }
+    };
+  }
+  const validThk = (v, fallback) => typeof v === "number" && Number.isFinite(v) && v >= 1 && v <= 80 ? Math.round(v * 10) / 10 : fallback;
+  next = {
+    ...next,
+    bodyThk: validThk(params.bodyThk, next.bodyThk),
+    mdfThk: validThk(params.mdfThk, next.mdfThk),
+    backThk: validThk(params.backThk, next.backThk)
+  };
+  const profiles = ensureWorkshopSyntecProfiles(next.machineProfiles);
+  const preferredProfileId = params.machineProfileId?.trim() || next.activeMachineProfileId || IZZAT_MACHINE_PROFILE_ID;
+  let targetProfile = profiles.find((p) => p.id === preferredProfileId);
+  if (!targetProfile) {
+    const preset = BUILTIN_MACHINE_PRESETS.find((p) => p.id === preferredProfileId);
+    targetProfile = preset ? preset.factory() : createIzzat12ToolPreset(IZZAT_MACHINE_PROFILE_ID);
+    profiles.push(targetProfile);
+  }
+  const resolvedProfile = applySharedSyntecToMachineProfile(targetProfile, params.activeCutToolNumber);
+  const updatedProfiles = profiles.map((p) => p.id === resolvedProfile.id ? resolvedProfile : p);
+  next = {
+    ...next,
+    machineProfiles: updatedProfiles,
+    activeMachineProfileId: resolvedProfile.id,
+    cncSimulation: {
+      ...next.cncSimulation,
+      controller: SHARED_SYNTEC_STANDARD.controller,
+      workOffset: resolvedProfile.defaultWorkOffset ?? next.cncSimulation.workOffset ?? "G54",
+      machineHomeX: SHARED_SYNTEC_STANDARD.homeX,
+      machineHomeY: SHARED_SYNTEC_STANDARD.homeY,
+      machineParkZ: SHARED_SYNTEC_STANDARD.parkZ,
+      safeZ: SHARED_SYNTEC_STANDARD.safeZ,
+      materialZZero: SHARED_SYNTEC_STANDARD.materialZZero
+    }
+  };
+  return {
+    settings: next,
+    resolvedMethodId: next.activeMethodId || resolvedMethodId,
+    resolvedMachineProfileId: resolvedProfile.id
+  };
+}
 
 // src/lib/storage.ts
 var BACKUP_PREFIX = "cnc-backup-v";
@@ -1208,4 +2092,101 @@ import_strict.default.equal(izzat.defaultMethodId, IZZAT_METHOD_ID, "\u0639\u063
 import_strict.default.equal(qarnawi.defaultMethodId, QARNAWI_METHOD_ID, "\u0645\u062D\u0645\u062F \u0627\u0644\u0642\u0631\u0646\u0627\u0648\u064A user is bound to \u0645\u062D\u0645\u062F \u0627\u0644\u0642\u0631\u0646\u0627\u0648\u064A method");
 import_strict.default.equal(izzat.defaultMachineProfileId, IZZAT_MACHINE_PROFILE_ID, "\u0639\u0632\u0627\u062A \u0627\u0628\u0648 \u0631\u064A\u0627\u0634 user is bound to 12-Tool Syntec CNC profile");
 import_strict.default.equal(qarnawi.defaultMachineProfileId, QARNAWI_MACHINE_PROFILE_ID, "\u0645\u062D\u0645\u062F \u0627\u0644\u0642\u0631\u0646\u0627\u0648\u064A user is bound to 20-Tool Syntec CNC profile");
-console.log("PASS users: creation ordering, isolated storage keys, per-user backup scopes, and linked workshop users");
+var cleanBuild = buildNewUserSettings(
+  {
+    name: "Operator 3",
+    templateUserId: "clean",
+    machineProfileId: QARNAWI_MACHINE_PROFILE_ID,
+    activeCutToolNumber: 6,
+    sheetW: 1220,
+    sheetH: 3050,
+    bodyThk: 19,
+    mdfThk: 20,
+    backThk: 8,
+    defaultMethodId: IZZAT_METHOD_ID
+  },
+  100,
+  ensured.users
+);
+import_strict.default.equal(cleanBuild.resolvedMethodId, IZZAT_METHOD_ID);
+import_strict.default.equal(cleanBuild.resolvedMachineProfileId, QARNAWI_MACHINE_PROFILE_ID);
+import_strict.default.equal(cleanBuild.settings.bodyThk, 19, "custom body thickness overrides method default");
+import_strict.default.equal(cleanBuild.settings.mdfThk, 20, "custom MDF/door thickness overrides method default");
+import_strict.default.equal(cleanBuild.settings.backThk, 8, "custom back thickness overrides method default");
+import_strict.default.deepEqual(cleanBuild.settings.materialSheets.plywood, { w: 1220, h: 3050 });
+import_strict.default.deepEqual(cleanBuild.settings.materialSheets.back, { w: 1220, h: 3050 });
+import_strict.default.equal(cleanBuild.settings.cncSimulation.controller, SHARED_SYNTEC_STANDARD.controller);
+import_strict.default.equal(cleanBuild.settings.cncSimulation.safeZ, 25);
+import_strict.default.equal(cleanBuild.settings.cncSimulation.machineParkZ, 120);
+import_strict.default.equal(cleanBuild.settings.cncSimulation.machineHomeX, 0);
+import_strict.default.equal(cleanBuild.settings.cncSimulation.machineHomeY, 3050);
+import_strict.default.equal(cleanBuild.settings.cncSimulation.materialZZero, "bottom");
+var cleanProfile = cleanBuild.settings.machineProfiles.find((p) => p.id === cleanBuild.resolvedMachineProfileId);
+import_strict.default.ok(cleanProfile);
+import_strict.default.equal(cleanProfile.activeCutToolNumber, 6);
+import_strict.default.equal(cleanProfile.postDialectId, "syntec-e60-atc");
+import_strict.default.equal(cleanProfile.defaultSafeZ, 25);
+import_strict.default.equal(cleanProfile.parkZ, 120);
+import_strict.default.equal(cleanProfile.homeX, 0);
+import_strict.default.equal(cleanProfile.homeY, 3050);
+var slot6 = cleanProfile.tools.find((t) => t.toolNumber === 6);
+import_strict.default.equal(slot6?.enabled, true, "chosen cut tool slot is enabled");
+var verifiedPresetBuild = buildNewUserSettings(
+  {
+    name: "Operator Verified",
+    templateUserId: "clean",
+    machineProfileId: SYNTEC_E60_VERIFIED_MACHINE_ID,
+    activeCutToolNumber: 7,
+    sheetW: 1220,
+    sheetH: 3050,
+    bodyThk: 18,
+    mdfThk: 18,
+    backThk: 6
+  },
+  100,
+  ensured.users
+);
+var roundtripped = migrateSettings(JSON.parse(JSON.stringify(verifiedPresetBuild.settings)));
+var roundtrippedProf = roundtripped.machineProfiles.find((p) => p.id === SYNTEC_E60_VERIFIED_MACHINE_ID);
+import_strict.default.equal(roundtrippedProf?.activeCutToolNumber, 7, "migrateSettings preserves chosen cut slot across reloads");
+import_strict.default.deepEqual(roundtripped.materialSheets.plywood, { w: 1220, h: 3050 }, "migrateSettings preserves custom plywood sheet dimensions");
+var sourceSnapshot = {
+  ...DEFAULT_SETTINGS,
+  sheetMargin: 12,
+  bodyThk: 18.5,
+  mdfThk: 19.5,
+  backThk: 5,
+  materialSheets: {
+    plywood: { w: 1220, h: 3050 },
+    back: { w: 1220, h: 2440 },
+    mdf: { w: 1220, h: 3050 }
+  }
+};
+storage.setItem(userStorageKey(izzat.id, 100), JSON.stringify({ settings: sourceSnapshot }));
+var readTemplate = readUserTemplateSettings(izzat.id, 100, ensured.users);
+import_strict.default.equal(readTemplate.sheetMargin, 12);
+import_strict.default.deepEqual(readTemplate.materialSheets.plywood, { w: 1220, h: 3050 });
+var clonedBuild = buildNewUserSettings(
+  {
+    name: "Cloned Operator",
+    templateUserId: izzat.id,
+    machineProfileId: IZZAT_MACHINE_PROFILE_ID,
+    activeCutToolNumber: 2,
+    sheetW: 1220,
+    sheetH: 2440,
+    bodyThk: 16,
+    mdfThk: 18,
+    backThk: 6
+  },
+  100,
+  ensured.users
+);
+import_strict.default.equal(clonedBuild.settings.sheetMargin, 12, "cloned user inherits non-overridden settings from source user");
+import_strict.default.equal(clonedBuild.settings.bodyThk, 16, "cloned user accepts new body thickness override");
+import_strict.default.deepEqual(clonedBuild.settings.materialSheets.plywood, { w: 1220, h: 2440 }, "cloned user accepts new sheet override");
+import_strict.default.equal(
+  JSON.parse(storage.getItem(userStorageKey(izzat.id, 100)) ?? "{}").settings.bodyThk,
+  18.5,
+  "source user's stored settings remain untouched after cloning"
+);
+console.log("PASS users: creation ordering, isolated storage keys, template cloning, and Syntec new-user setup");

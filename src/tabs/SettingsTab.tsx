@@ -1,6 +1,6 @@
 import { Plus, RotateCcw, Save, Settings2, Palette, Trash2, MoveVertical, Sparkles, HardDrive, ShieldCheck, WifiOff, Download, Trash, Upload, Users as UsersIcon, UserRound, Search, X, ChevronDown, CircleCheck, CircleAlert, Wrench, Check, Pencil } from "lucide-react";
 import { useState, useEffect, useRef, type ChangeEvent, type FormEvent } from "react";
-import type { CncController, MachineToolProfile, MachineToolSlot, PlywoodMaterial, Settings, User } from "../types";
+import type { CncController, MachineToolProfile, MachineToolSlot, NewUserSetupParams, PlywoodMaterial, Settings, User } from "../types";
 import { DEFAULT_SETTINGS, AVAILABLE_DRAWER_DEPTHS, SETTINGS_META, plyMaterialsOf, uid, SETTINGS_VERSION, updateSlideHolePattern, validateSettings } from "../lib/defaults";
 import { Btn, Chip, Field, Num } from "../components/ui";
 import { storageInfo, listBackups, loadRaw, saveRaw, safeParse, rotateBackups } from "../lib/storage";
@@ -43,7 +43,7 @@ export function SettingsTab({
   users?: User[];
   activeUserId?: string;
   onSwitchUser?: (id: string) => boolean | void;
-  onCreateUser?: (name: string, defaultMethodId?: string) => boolean | void;
+  onCreateUser?: (params: NewUserSetupParams | string, defaultMethodId?: string) => boolean | void;
   onRenameUser?: (id: string, name: string) => void;
   onDeleteUser?: (id: string) => void;
 }) {
@@ -1017,11 +1017,12 @@ function UsersCard({
   activeUserId: string;
   settings: Settings;
   onSwitchUser: (id: string) => boolean | void;
-  onCreateUser: (name: string, defaultMethodId?: string) => boolean | void;
+  onCreateUser: (params: NewUserSetupParams | string, defaultMethodId?: string) => boolean | void;
   onRenameUser: (id: string, name: string) => void;
   onDeleteUser: (id: string) => void;
 }) {
   const [switcherOpen, setSwitcherOpen] = useState(false);
+  const [switcherCreateMode, setSwitcherCreateMode] = useState(false);
   const importRef = useRef<HTMLInputElement>(null);
   const [renameId, setRenameId] = useState<string | null>(null);
   const [renameName, setRenameName] = useState("");
@@ -1081,7 +1082,7 @@ function UsersCard({
         <span className="flex items-center gap-1.5 font-display text-[12.5px] font-semibold text-ink-100">
           <UsersIcon size={15} className="text-sky-600 dark:text-sky-400" /> Users
         </span>
-        <Btn size="sm" onClick={() => setSwitcherOpen(true)}><UserRound size={12} /> Switch user</Btn>
+        <Btn size="sm" onClick={() => { setSwitcherCreateMode(false); setSwitcherOpen(true); }}><UserRound size={12} /> Switch user</Btn>
       </div>
       <div className="p-4">
       <p className="hint">
@@ -1096,6 +1097,9 @@ function UsersCard({
             : safeParse<{ settings?: Partial<Settings> }>(loadRaw(userStorageKey(u.id, SETTINGS_VERSION)))?.settings;
           const profileCount = savedSettings?.drawerProfiles?.length ?? 0;
           const lengthCount = savedSettings?.drawerProfiles?.reduce((count, profile) => count + (profile.lengthsCm?.length ?? 0), 0) ?? 0;
+          const activeProf = savedSettings?.machineProfiles?.find((p) => p.id === savedSettings.activeMachineProfileId) ?? savedSettings?.machineProfiles?.[0];
+          const plySheetW = savedSettings?.materialSheets?.plywood?.w ?? savedSettings?.sheetW;
+          const plySheetH = savedSettings?.materialSheets?.plywood?.h ?? savedSettings?.sheetH;
           const ini =
             u.name
               .trim()
@@ -1130,7 +1134,9 @@ function UsersCard({
                           Method: {(settings.manufacturingMethods ?? []).find((m) => m.id === u.defaultMethodId)?.name ?? u.defaultMethodId} ·{" "}
                         </span>
                       )}
-                      {savedSettings ? `${savedSettings.bodyThk ?? "?"}mm board · ${profileCount} slide profiles · ${lengthCount} lengths` : "No saved setup yet"}
+                      {savedSettings
+                        ? `${savedSettings.bodyThk ?? "?"}/${savedSettings.mdfThk ?? "?"}/${savedSettings.backThk ?? "?"}mm · ${plySheetW ?? "?"}×${plySheetH ?? "?"}mm${activeProf?.activeCutToolNumber ? ` · T${activeProf.activeCutToolNumber}` : ""} · ${profileCount} slide profiles (${lengthCount})`
+                        : "No saved setup yet"}
                       {!isActive && ` · last used ${new Date(u.lastActive).toLocaleDateString()}`}
                     </div>
                   </>
@@ -1165,17 +1171,23 @@ function UsersCard({
           );
         })}
       </div>
-      <Btn size="sm" className="mt-3" onClick={() => setSwitcherOpen(true)}>
+      <Btn size="sm" className="mt-3" onClick={() => { setSwitcherCreateMode(true); setSwitcherOpen(true); }}>
         <Plus size={13} /> New user
       </Btn>
       <UserSelectModal
         open={switcherOpen}
-        onClose={() => setSwitcherOpen(false)}
+        onClose={() => {
+          setSwitcherOpen(false);
+          setSwitcherCreateMode(false);
+        }}
         users={users}
         activeUserId={activeUserId}
+        activeSettings={settings}
+        settingsVersion={SETTINGS_VERSION}
+        initialCreateMode={switcherCreateMode}
         methods={settings.manufacturingMethods}
         onSelect={(id) => onSwitchUser(id)}
-        onCreate={(name, defaultMethodId) => onCreateUser(name, defaultMethodId)}
+        onCreate={(params) => onCreateUser(params)}
       />
       <div className="mt-4 flex gap-2 flex-wrap">
         <Btn size="sm" title="Download this user's raw saved data as .json" onClick={() => {

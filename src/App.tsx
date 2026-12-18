@@ -62,7 +62,7 @@ import {
   type CloudProjectSummary,
 } from "./lib/firebase";
 import { useRealtimeSync } from "./lib/realtimeSync";
-import type { Cabinet, ColumnSpec, Customer, ManualSheetPlacementMap, PanelItem, ProjectInfo, ProjectStatus, Settings, User } from "./types";
+import type { Cabinet, ColumnSpec, Customer, ManualSheetPlacementMap, NewUserSetupParams, PanelItem, ProjectInfo, ProjectStatus, Settings, User } from "./types";
 import { normalizeBomCurrency, sanitizeBomUnitCosts } from "./lib/bomCosting";
 import {
   DEFAULT_SETTINGS,
@@ -93,7 +93,7 @@ import {
 import { download, readProjectFile } from "./lib/export";
 import { buildShareUrl, clearShareParam, decodeProject, shareParamFromUrl } from "./lib/share";
 import { findLatestPersistedKey, loadRaw, saveRaw, rotateBackups, idbSet, idbGet, storageInfo, safeParse, listBackups } from "./lib/storage";
-import { createUser, deleteUser, ensureActiveUser, listUsers, renameUser, setActiveUserId, userStorageKey } from "./lib/users";
+import { buildNewUserSettings, createUser, deleteUser, ensureActiveUser, listUsers, renameUser, setActiveUserId, userStorageKey } from "./lib/users";
 import { collectProductionIssues, summarizeProductionIssues, type ProductionIssue } from "./lib/preflight";
 import { useDebounced } from "./lib/useDebounced";
 import { toggleUiTheme, useUiTheme } from "./lib/theme";
@@ -925,12 +925,49 @@ export default function App() {
   );
 
   const handleCreateUser = useCallback(
-    (name: string, defaultMethodId?: string) => {
-      const u = createUser(name, SETTINGS_VERSION, defaultMethodId);
+    (input: NewUserSetupParams | string, legacyDefaultMethodId?: string) => {
+      const saveResult = saveActiveUserNow();
+      if (!saveResult.ok && !deletedUserIdsRef.current.has(activeUserId)) {
+        setQuotaWarn(
+          `Cannot create a user because the current user's data could not be saved: ${saveResult.error || "browser storage is unavailable"}`,
+        );
+        return false;
+      }
+      const params: NewUserSetupParams =
+        typeof input === "string"
+          ? { name: input, templateUserId: "clean", defaultMethodId: legacyDefaultMethodId }
+          : input;
+      const {
+        settings: seededSettings,
+        resolvedMethodId,
+        resolvedMachineProfileId,
+      } = buildNewUserSettings(params, SETTINGS_VERSION, users, settings, activeUserId);
+      const u = createUser(params.name, SETTINGS_VERSION, resolvedMethodId, resolvedMachineProfileId);
+      const seededPayload = {
+        settings: seededSettings,
+        cabinets: demoCabinets(seededSettings),
+        project: defaultProject(),
+        customers: [],
+        library: [],
+        grain: {},
+        rotation: {},
+        skipNest: {},
+        sizeOverride: {},
+        cutListOverrides: {},
+        manualSheetPlacements: {},
+      };
+      const writeRes = saveRaw(userStorageKey(u.id, SETTINGS_VERSION), JSON.stringify(seededPayload));
+      if (!writeRes.ok) {
+        deleteUser(u.id, SETTINGS_VERSION);
+        setQuotaWarn(
+          `Cannot create "${params.name.trim() || "user"}": ${writeRes.error || "browser storage is unavailable"}`,
+        );
+        return false;
+      }
       setUsers(listUsers(SETTINGS_VERSION));
       return switchToUser(u.id);
     },
-    [switchToUser],
+    [activeUserId, saveActiveUserNow, settings, switchToUser, users],
   );
 
   const handleRenameUser = useCallback((id: string, name: string) => {
@@ -1561,6 +1598,8 @@ export default function App() {
         }}
         users={users}
         activeUserId={activeUserId}
+        activeSettings={settings}
+        settingsVersion={SETTINGS_VERSION}
         methods={settings.manufacturingMethods}
         launchMode
         closable={gateClosable}
