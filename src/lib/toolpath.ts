@@ -511,7 +511,7 @@ export function validateToolpathSetup(part: Part, profile: MachineToolProfile, s
     if (holeTool.kind === "drill") {
       if (holeTool.diameter > hole.dia) issues.push({ level: "error", message: `T${holeTool.toolNumber} drill Ø${holeTool.diameter}mm is larger than the ${hole.kind} hole Ø${hole.dia}mm.` });
       else if (Math.abs(hole.dia - holeTool.diameter) > 0.1) issues.push({ level: "warning", message: `${hole.kind} hole Ø${hole.dia}mm differs from T${holeTool.toolNumber} drill Ø${holeTool.diameter}mm; check the intended drilling strategy.` });
-    } else if (holeTool.diameter >= hole.dia) {
+    } else if (hole.kind === "hinge-screw" ? holeTool.diameter > hole.dia + 0.05 : holeTool.diameter >= hole.dia) {
       issues.push({ level: "error", message: `T${holeTool.toolNumber} router Ø${holeTool.diameter}mm cannot clear the ${hole.kind} hole Ø${hole.dia}mm.` });
     }
     if (holePaths.some((path) => path.depth != null && path.depth > part.thickness)) {

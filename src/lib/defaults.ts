@@ -1,4 +1,4 @@
-import type { Cabinet, CabinetType, ColumnSpec, DrawerSlideProfile, DrawerSpec, DoorSpec, MachineToolProfile, MachineToolSlot, PanelItem, PlywoodMaterial, RowSpec, Settings, ToolpathValidationRecord } from "../types";
+import type { Cabinet, CabinetType, ColumnSpec, CountertopEdgeProfile, DrawerSlideProfile, DrawerSpec, DoorSpec, DxfLabelOptions, MachineToolProfile, MachineToolSlot, PanelItem, PlywoodMaterial, RowSpec, Settings, ToolpathValidationRecord } from "../types";
 import {
   ATC_OPERATION_TOOLING_RULES_ID,
   ATC_T4_CUT_TOOL_NUMBER,
@@ -26,6 +26,36 @@ import {
   migrateManufacturingMethods,
   resolveCabinetShelfSettings,
 } from "./polyboard";
+
+export const DEFAULT_DXF_LABEL_OPTIONS: DxfLabelOptions = {
+  enabled: true,
+  cabName: true,
+  partName: true,
+  dimensions: true,
+  material: true,
+  banding: true,
+  grain: true,
+  partIndex: true,
+  fontScale: 1,
+};
+
+export interface CountertopFinishPreset {
+  id: string;
+  name: string;
+  materialName: string;
+  color: string;
+  edgeProfile: CountertopEdgeProfile;
+  category: "quartz" | "marble" | "stone" | "wood";
+}
+
+export const COUNTERTOP_FINISH_PRESETS: CountertopFinishPreset[] = [
+  { id: "ct-calacatta", name: "Calacatta Quartz", materialName: "Calacatta Gold Quartz 20mm", color: "#f1efe9", edgeProfile: "eased", category: "quartz" },
+  { id: "ct-carrara", name: "Carrara Marble", materialName: "Carrara Honed Marble 20mm", color: "#e6e8ea", edgeProfile: "beveled", category: "marble" },
+  { id: "ct-concrete", name: "Pietra Concrete", materialName: "Matte Pietra Concrete 30mm", color: "#9da3a8", edgeProfile: "eased", category: "stone" },
+  { id: "ct-obsidian", name: "Nero Marquina", materialName: "Nero Marquina Stone 20mm", color: "#2b2f36", edgeProfile: "waterfall", category: "stone" },
+  { id: "ct-walnut-slab", name: "Butcher Block Oak", materialName: "Solid White Oak Butcher Block 38mm", color: "#b68b5d", edgeProfile: "bullnose", category: "wood" },
+  { id: "ct-sage-terrazzo", name: "Warm Terrazzo", materialName: "Mineral Warm Terrazzo 20mm", color: "#d5cec2", edgeProfile: "eased", category: "stone" },
+];
 
 export const uid = () => Math.random().toString(36).slice(2, 10);
 
@@ -605,6 +635,18 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
     }
   }
   if (!raw?.colorEdge || raw.colorEdge === "#f5b33c") base.colorEdge = "#0284c7";
+  const rawDxf = raw?.dxfLabelOptions;
+  base.dxfLabelOptions = {
+    enabled: rawDxf?.enabled ?? DEFAULT_DXF_LABEL_OPTIONS.enabled,
+    cabName: rawDxf?.cabName ?? DEFAULT_DXF_LABEL_OPTIONS.cabName,
+    partName: rawDxf?.partName ?? DEFAULT_DXF_LABEL_OPTIONS.partName,
+    dimensions: rawDxf?.dimensions ?? DEFAULT_DXF_LABEL_OPTIONS.dimensions,
+    material: rawDxf?.material ?? DEFAULT_DXF_LABEL_OPTIONS.material,
+    banding: rawDxf?.banding ?? DEFAULT_DXF_LABEL_OPTIONS.banding,
+    grain: rawDxf?.grain ?? DEFAULT_DXF_LABEL_OPTIONS.grain,
+    partIndex: rawDxf?.partIndex ?? DEFAULT_DXF_LABEL_OPTIONS.partIndex,
+    fontScale: Number.isFinite(rawDxf?.fontScale) ? Math.min(2, Math.max(0.6, rawDxf!.fontScale!)) : 1,
+  };
   return base;
 }
 
@@ -766,6 +808,7 @@ export const DEFAULT_SETTINGS: Settings = {
   },
   offcutLibrary: [],
   useSavedOffcuts: false,
+  dxfLabelOptions: { ...DEFAULT_DXF_LABEL_OPTIONS },
 };
 
 /**

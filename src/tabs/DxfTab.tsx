@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
-import { FileDown, FolderDown, Layers, PackageOpen } from "lucide-react";
-import type { Cabinet, PanelItem, PartMaterial, Settings } from "../types";
+import { FileDown, FolderDown, Layers, PackageOpen, StickyNote, Tag } from "lucide-react";
+import type { Cabinet, DxfLabelOptions, ManualSheetPlacementMap, PanelItem, PartMaterial, ProjectInfo, Settings } from "../types";
 import { buildDxf, dxfFileDefs, plyGroupMatch } from "../lib/dxf";
+import { DEFAULT_DXF_LABEL_OPTIONS } from "../lib/defaults";
 import { allPartsMerged, type CutListOverrides, type GrainOverrides, type RotationOverrides, type SizeOverrides, type SkipNestOverrides } from "../lib/model";
-import { nestParts } from "../lib/nesting";
-import { downloadRaw } from "../lib/export";
+import { applyManualPlacementsToGroups, nestParts } from "../lib/nesting";
+import { downloadRaw, openPrintWindow, stickersHtml } from "../lib/export";
 import { Btn, Empty, Stat } from "../components/ui";
 import { ProductionPreflight } from "../components/ProductionPreflight";
 import { collectProductionIssues, type ProductionIssue } from "../lib/preflight";
@@ -22,10 +23,12 @@ export function DxfTab({
   grain = {},
   setSettings,
   panels = [],
+  project = null,
   rotation = {},
   skipNest = {},
   sizeOverride = {},
   cutListOverrides = {},
+  manualSheetPlacements = {},
   onNavigateToIssue,
 }: {
   cabinets: Cabinet[];
@@ -33,10 +36,12 @@ export function DxfTab({
   grain?: GrainOverrides;
   setSettings?: (s: Settings) => void;
   panels?: PanelItem[];
+  project?: ProjectInfo | null;
   rotation?: RotationOverrides;
   skipNest?: SkipNestOverrides;
   sizeOverride?: SizeOverrides;
   cutListOverrides?: CutListOverrides;
+  manualSheetPlacements?: ManualSheetPlacementMap;
   onNavigateToIssue?: (issue: ProductionIssue) => void;
 }) {
   const defs = useMemo(() => dxfFileDefs(settings), [settings]);
@@ -46,7 +51,19 @@ export function DxfTab({
     () => allPartsMerged(cabinets, settings, grain, panels, rotation, skipNest, sizeOverride, cutListOverrides),
     [cabinets, settings, grain, panels, rotation, skipNest, sizeOverride, cutListOverrides],
   );
-  const groups = useMemo(() => nestParts(parts, settings), [parts, settings]);
+  const groups = useMemo(
+    () => applyManualPlacementsToGroups(nestParts(parts, settings), manualSheetPlacements, settings),
+    [parts, manualSheetPlacements, settings],
+  );
+  const labelOpts: DxfLabelOptions = useMemo(
+    () => ({ ...DEFAULT_DXF_LABEL_OPTIONS, ...(settings.dxfLabelOptions ?? {}) }),
+    [settings.dxfLabelOptions],
+  );
+  const updateLabelOpts = (patch: Partial<DxfLabelOptions>) => {
+    if (!setSettings) return;
+    setSettings({ ...settings, dxfLabelOptions: { ...labelOpts, ...patch } });
+  };
+  const manualCount = Object.keys(manualSheetPlacements).length;
   const hasOverride = parts.some((p) => p.sizeOverride);
   const [preview, setPreview] = useState<string>("");
   const [allowInvalidExport, setAllowInvalidExport] = useState(false);
@@ -87,6 +104,7 @@ export function DxfTab({
       setPreview("DXF export is blocked by preflight errors. Review the report or explicitly allow export after checking the issues.");
       return;
     }
+    const labelArg: boolean | DxfLabelOptions = labels ? labelOpts : false;
     if (mat === null) {
       let made = 0;
       const skipped: string[] = [];
@@ -96,7 +114,10 @@ export function DxfTab({
           skipped.push(d.title); // a 0-sheet DXF is just a header — it opens EMPTY
           return;
         }
-        downloadRaw(`${d.filename}${labels ? "" : "_nolabel"}.dxf`, buildDxf(cabinets, settings, d.material, labels, grain, d.matId, panels, rotation, skipNest, sizeOverride));
+        downloadRaw(
+          `${d.filename}${labels ? "" : "_nolabel"}.dxf`,
+          buildDxf(cabinets, settings, d.material, labelArg, grain, d.matId, panels, rotation, skipNest, sizeOverride, manualSheetPlacements, cutListOverrides),
+        );
         made++;
       });
       setPreview(
@@ -111,7 +132,10 @@ export function DxfTab({
       return;
     }
     const name = `${def.filename}${labels ? "" : "_nolabel"}.dxf`;
-    downloadRaw(name, buildDxf(cabinets, settings, mat, labels, grain, def.matId, panels, rotation, skipNest, sizeOverride));
+    downloadRaw(
+      name,
+      buildDxf(cabinets, settings, mat, labelArg, grain, def.matId, panels, rotation, skipNest, sizeOverride, manualSheetPlacements, cutListOverrides),
+    );
     setPreview(
       `Exported ${name} — ${st.sheets} sheet(s), ${st.parts} parts, avg util ${(st.util * 100).toFixed(1)}%${labels ? "" : " (no labels)"}.`,
     );
@@ -123,25 +147,35 @@ export function DxfTab({
         <div className="flex items-center gap-2">
           <FolderDown size={15} className="text-sky-600 dark:text-sky-400" />
           <span className="font-display font-semibold text-ink-100">DXF Export — Flat Layout ({defs.length} files by material)</span>
+          {manualCount > 0 && (
+            <span className="rounded-[3px] border border-sky-500/40 bg-sky-500/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sky-700 dark:text-sky-300">
+              {manualCount} manual layout{manualCount === 1 ? "" : "s"} synced
+            </span>
+          )}
         </div>
-        {setSettings && (
-          <label
-            className={`cad-toolbtn cursor-pointer border text-[11px] ${
-              settings.bandMarkers !== false
-                ? "active"
-                : "border-slate-200 dark:border-white/[0.08]"
-            }`}
-            title="Edge-banding arrows: 3 small triangle arrowheads per banded edge on the BANDING layer — uncheck to export DXF without them"
-          >
-            <input
-              type="checkbox"
-              className="chk !h-3.5 !w-3.5"
-              checked={settings.bandMarkers !== false}
-              onChange={(e) => setSettings({ ...settings, bandMarkers: e.target.checked })}
-            />
-            Edge Arrows (BANDING layer)
-          </label>
-        )}
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <Btn size="sm" onClick={() => openPrintWindow(stickersHtml(groups, settings, project))} disabled={groups.length === 0} title="Print sheet-grouped grain direction & offcut remnant stickers">
+            <StickyNote size={13} /> Sticker Sheet
+          </Btn>
+          {setSettings && (
+            <label
+              className={`cad-toolbtn cursor-pointer border text-[11px] ${
+                settings.bandMarkers !== false
+                  ? "active"
+                  : "border-slate-200 dark:border-white/[0.08]"
+              }`}
+              title="Edge-banding arrows: 3 small triangle arrowheads per banded edge on the BANDING layer — uncheck to export DXF without them"
+            >
+              <input
+                type="checkbox"
+                className="chk !h-3.5 !w-3.5"
+                checked={settings.bandMarkers !== false}
+                onChange={(e) => setSettings({ ...settings, bandMarkers: e.target.checked })}
+              />
+              Edge Arrows (BANDING layer)
+            </label>
+          )}
+        </div>
       </div>
 
       <div className="p-2.5 sm:p-4 space-y-4">
@@ -166,14 +200,70 @@ export function DxfTab({
         <div className="rounded-[4px] border border-sky-500/30 dark:border-sky-400/20 bg-sky-50 dark:bg-sky-400/[0.05] px-3.5 py-2.5 text-[12px] text-sky-900 dark:text-sky-200/90 leading-relaxed">
           <span className="font-semibold">DXF Layers:</span> CUT · CLAMP_HOLES · SHELF_HOLES · SLIDE_HOLES · DRAWER_GROOVE · SHEET · LABEL
           {settings.bandMarkers !== false ? " · BANDING (edge arrows ON)" : ""}.
-          Units mm, AutoCAD R12-compatible (LINE / CIRCLE / TEXT). Sheets tiled N columns × 5 rows with 10mm clamping holes in free areas (≥300mm apart). Ø35 hinge cups stay out of the DXF.
+          Units mm, AutoCAD R12-compatible (LINE / CIRCLE / TEXT). Sheets tiled N columns × 5 rows with 10mm clamping holes in free areas (≥300mm apart). Ø35 hinge cups &amp; screw holes stay out of the DXF.
+        </div>
+
+        {/* Custom DXF LABEL Layer Options */}
+        <div className="rounded-[4px] border border-slate-200 dark:border-white/[0.08] bg-slate-50/70 dark:bg-[#09101a] px-3 py-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <div className="flex items-center gap-1.5 text-[12px] font-semibold text-ink-100">
+              <Tag size={13} className="text-sky-600 dark:text-sky-400" />
+              DXF Part Labels (LABEL layer)
+            </div>
+            {setSettings && (
+              <div className="flex items-center gap-3">
+                <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-ink-200">
+                  <input type="checkbox" className="chk !h-3.5 !w-3.5" checked={labelOpts.enabled}
+                    onChange={(e) => updateLabelOpts({ enabled: e.target.checked })} />
+                  Include Labels in “With Labels” DXF
+                </label>
+                <label className="inline-flex items-center gap-1 text-[11px] text-ink-300">
+                  <span>Text Scale</span>
+                  <select className="inp !w-auto !py-0.5 !px-1.5 text-[11px] font-mono" value={String(labelOpts.fontScale ?? 1)}
+                    onChange={(e) => updateLabelOpts({ fontScale: Number(e.target.value) || 1 })}>
+                    <option value="0.7">0.7×</option>
+                    <option value="0.85">0.85×</option>
+                    <option value="1">1.0×</option>
+                    <option value="1.2">1.2×</option>
+                    <option value="1.4">1.4×</option>
+                  </select>
+                </label>
+              </div>
+            )}
+          </div>
+          {setSettings && (
+            <div className="flex flex-wrap items-center gap-2 text-[11px]">
+              {(
+                [
+                  ["partIndex", "Part #"],
+                  ["cabName", "Cabinet"],
+                  ["partName", "Part Name"],
+                  ["dimensions", "W × H Dimensions"],
+                  ["material", "Material & Thk"],
+                  ["banding", "Edge Banding"],
+                  ["grain", "Grain Direction"],
+                ] as const
+              ).map(([field, label]) => (
+                <label key={field} className={`inline-flex cursor-pointer items-center gap-1.5 rounded-[4px] border px-2 py-1 transition-colors ${
+                  labelOpts[field] && labelOpts.enabled
+                    ? "border-sky-500/45 bg-sky-50 text-sky-900 dark:border-sky-400/35 dark:bg-sky-400/12 dark:text-sky-100"
+                    : "border-slate-200 dark:border-white/[0.08] bg-white dark:bg-ink-900/60 text-ink-300 opacity-75"
+                }`}>
+                  <input type="checkbox" className="chk !h-3 !w-3" disabled={!labelOpts.enabled}
+                    checked={Boolean(labelOpts[field])}
+                    onChange={(e) => updateLabelOpts({ [field]: e.target.checked })} />
+                  {label}
+                </label>
+              ))}
+            </div>
+          )}
         </div>
 
         <div className="space-y-2">
           <div className="flex gap-2 flex-wrap">
             {defs.map((d) => (
               <Btn key={d.filename} variant={TONE[d.material]} disabled={exportBlocked} title={exportBlocked ? "Resolve preflight errors or check the reviewed override" : undefined} onClick={() => doExport(d.material, true, d.matId)}>
-                <FileDown size={14} /> {d.title} DXF
+                <FileDown size={14} /> {d.title} DXF {labelOpts.enabled ? "" : "(Labels Off)"}
               </Btn>
             ))}
             <Btn variant="primary" disabled={exportBlocked} title={exportBlocked ? "Resolve preflight errors or check the reviewed override" : undefined} onClick={() => doExport(null, true)}>

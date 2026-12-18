@@ -1091,6 +1091,7 @@ export function migrateRoomConfig(raw?: Partial<RoomConfig> | null): RoomConfig 
       backsplashH: Number.isFinite(ct?.backsplashH) && (ct!.backsplashH ?? 0) >= 0 ? ct!.backsplashH! : def.countertop.backsplashH,
       materialName: ct?.materialName?.trim() || def.countertop.materialName,
       color: ct?.color || def.countertop.color,
+      edgeProfile: ct?.edgeProfile === "beveled" || ct?.edgeProfile === "bullnose" || ct?.edgeProfile === "waterfall" ? ct.edgeProfile : "eased",
       cutouts: Array.isArray(ct?.cutouts) ? ct!.cutouts : [],
     },
     continuousPlinth: raw.continuousPlinth ?? def.continuousPlinth,
@@ -1209,7 +1210,7 @@ export function computeAutoCountertopRuns(
   });
 }
 
-/** Generate cuttable Parts for Room Fillers & Countertop slabs / Backsplashes. */
+/** Generate CNC-cuttable sheet Parts for Room Fillers & Continuous Plinths (countertops/backsplashes are architectural BOM items, never wood cutting parts). */
 export function generateRoomParts(project: ProjectInfo | undefined | null, cabs: Cabinet[], S: Settings): Part[] {
   const room = project?.room;
   if (!room) return [];
@@ -1240,57 +1241,6 @@ export function generateRoomParts(project: ProjectInfo | undefined | null, cabs:
   }
 
   const slabs = computeAutoCountertopRuns(cabs, room);
-  slabs.forEach((slab, idx) => {
-    const cutList = slab.cutouts.map((c) => c.label).join(", ");
-    parts.push({
-      cabId: `room:countertop:${slab.id}`,
-      cabName: "Room Elements",
-      name: `Countertop Slab #${idx + 1}`,
-      w: slab.width,
-      h: slab.depth,
-      qty: 1,
-      material: "mdf",
-      thickness: slab.thickness,
-      band: { top: true, left: true, right: true },
-      holes: [],
-      grooves: [],
-      cutouts: slab.cutouts.map((c) => ({
-        id: c.id,
-        shape: c.shape,
-        x: c.x,
-        y: c.z,
-        width: c.width,
-        height: c.depth,
-        label: c.label,
-      })),
-      shape: "rect",
-      outline: [],
-      grain: false,
-      skipNest: true,
-      note: `${room.countertop.materialName} · ${slab.thickness}mm${cutList ? ` · Cutouts: ${cutList}` : ""}`,
-    });
-    if (slab.backsplashH > 0) {
-      parts.push({
-        cabId: `room:backsplash:${slab.id}`,
-        cabName: "Room Elements",
-        name: `Backsplash Upstand #${idx + 1}`,
-        w: slab.width,
-        h: slab.backsplashH,
-        qty: 1,
-        material: "mdf",
-        thickness: 18,
-        band: { top: true, left: true, right: true },
-        holes: [],
-        grooves: [],
-        shape: "rect",
-        outline: [],
-        grain: false,
-        skipNest: true,
-        note: `${room.countertop.materialName} backsplash · ${slab.backsplashH}mm`,
-      });
-    }
-  });
-
   if (room.continuousPlinth) {
     const kickedHeights = cabs
       .filter((c) => c.hasToeKick && BASE_TYPES.has(c.type))
@@ -1322,4 +1272,45 @@ export function generateRoomParts(project: ProjectInfo | undefined | null, cabs:
   }
 
   return parts;
+}
+
+/** Architectural & commercial BOM/Quote line items for Stone/Quartz countertops & backsplashes (excluded from wood/MDF CNC cut lists). */
+export function countertopBomRows(
+  cabs: Cabinet[],
+  room?: RoomConfig | null,
+): Array<{ category: string; item: string; qty: number; unit: string; note: string }> {
+  if (!room?.countertop?.enabled) return [];
+  const slabs = computeAutoCountertopRuns(cabs, room);
+  if (!slabs.length) return [];
+  const edgeLabel =
+    room.countertop.edgeProfile === "beveled"
+      ? "Beveled edge"
+      : room.countertop.edgeProfile === "bullnose"
+        ? "Bullnose edge"
+        : room.countertop.edgeProfile === "waterfall"
+          ? "Waterfall miter"
+          : "Eased edge";
+  const rows: Array<{ category: string; item: string; qty: number; unit: string; note: string }> = [];
+  slabs.forEach((slab, idx) => {
+    const areaM2 = Math.round(((slab.width * slab.depth) / 1e6) * 100) / 100;
+    const cutList = slab.cutouts.map((c) => c.label).join(", ");
+    rows.push({
+      category: "Countertops",
+      item: `${room.countertop.materialName} — Slab #${idx + 1} (${Math.round(slab.width)}×${Math.round(slab.depth)}×${slab.thickness}mm)`,
+      qty: areaM2,
+      unit: "m²",
+      note: `${edgeLabel} · ${cutList ? `Cutouts: ${cutList} · ` : ""}Stone/countertop fabrication (excluded from CNC wood cut list)`,
+    });
+    if (slab.backsplashH > 0) {
+      const lenM = Math.round((slab.width / 1000) * 100) / 100;
+      rows.push({
+        category: "Countertops",
+        item: `${room.countertop.materialName} Backsplash #${idx + 1} (${Math.round(slab.width)}×${slab.backsplashH}mm)`,
+        qty: lenM,
+        unit: "m",
+        note: `${slab.backsplashH}mm upstand · Stone/countertop fabrication`,
+      });
+    }
+  });
+  return rows;
 }

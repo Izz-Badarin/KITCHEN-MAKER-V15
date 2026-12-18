@@ -1,11 +1,17 @@
-import { useRef, useState } from "react";
-import { Move3d, Paintbrush, Palette, PencilRuler, SlidersHorizontal, X } from "lucide-react";
-import type { Cabinet, PanelItem, RoomConfig, Settings } from "../types";
+import { useEffect, useRef, useState } from "react";
+import { Camera, Download, FileText, Move3d, Paintbrush, Palette, PencilRuler, SlidersHorizontal, X } from "lucide-react";
+import type { Cabinet, Customer, PanelItem, ProjectInfo, RoomConfig, Settings } from "../types";
 import { Btn, Empty, Field, Num } from "../components/ui";
 import { ThreeCanvas } from "../components/ThreeCanvas";
 import { ViewportDock } from "../components/ViewportDock";
 import { CabinetMaterialStudio } from "../components/CabinetMaterialStudio";
 import { CATALOG_DRAG_MIME, findCatalogPreset, type CatalogDragPayload } from "../lib/catalog";
+import {
+  clientPresentationPackHtml,
+  frontElevationSvg,
+  openPrintWindow,
+  svgToPngDataUrl,
+} from "../lib/export";
 import type { CabinetViewer } from "../three/scene";
 
 export function View3DTab({
@@ -29,6 +35,8 @@ export function View3DTab({
   showDims: controlledDims,
   onToggleDims,
   onToggleColorMode,
+  project,
+  customers = [],
 }: {
   cabinets: Cabinet[];
   settings: Settings;
@@ -50,6 +58,8 @@ export function View3DTab({
   showDims?: boolean;
   onToggleDims?: () => void;
   onToggleColorMode?: () => void;
+  project?: ProjectInfo;
+  customers?: Customer[];
 }) {
   const viewer = useRef<CabinetViewer | null>(null);
   const [spacing, setSpacing] = useState(0);
@@ -75,6 +85,72 @@ export function View3DTab({
   const [selectionLocked, setSelectionLocked] = useState(false);
   const [panelMode, setPanelMode] = useState<"none" | "materials" | "spacing">("none");
   const [catalogDragOver, setCatalogDragOver] = useState(false);
+  const [lightboxPng, setLightboxPng] = useState<string | null>(null);
+  const [exportingPack, setExportingPack] = useState(false);
+
+  const captureRenderPng = (): string => {
+    const dataUrl = viewer.current?.captureCleanPng({ scale: 1.5, hideGrid: true }) ?? "";
+    if (dataUrl) {
+      try {
+        localStorage.setItem("cnc-last-3d-png", dataUrl);
+      } catch {}
+    }
+    return dataUrl;
+  };
+
+  const handleCapturePng = () => {
+    const dataUrl = captureRenderPng();
+    if (dataUrl) setLightboxPng(dataUrl);
+  };
+
+  const handleDownloadPng = (dataUrl: string) => {
+    const a = document.createElement("a");
+    a.href = dataUrl;
+    a.download = `${(project?.name?.trim() || "kitchen-render-3d").replace(/[^\w.-]+/g, "_")}.png`;
+    a.click();
+  };
+
+  const handlePresentationPack = async () => {
+    if (exportingPack) return;
+    setExportingPack(true);
+    try {
+      let render3dPng = lightboxPng || captureRenderPng();
+      if (!render3dPng) {
+        try {
+          render3dPng = localStorage.getItem("cnc-last-3d-png") || "";
+        } catch {}
+      }
+      const elevSvg = frontElevationSvg(cabinets, panels);
+      const elevationPng = elevSvg ? await svgToPngDataUrl(elevSvg, 1800) : "";
+      const html = clientPresentationPackHtml(cabinets, settings, {
+        project,
+        customers,
+        panels,
+        render3dPng,
+        elevationPng,
+      });
+      openPrintWindow(html);
+    } finally {
+      setExportingPack(false);
+    }
+  };
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (lightboxPng) {
+        e.preventDefault();
+        e.stopPropagation();
+        setLightboxPng(null);
+      } else if (panelMode !== "none") {
+        e.preventDefault();
+        e.stopPropagation();
+        setPanelMode("none");
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [lightboxPng, panelMode]);
 
   const anyLaid = cabinets.some((c) => c.layout);
   const selectedCab = cabinets.find((c) => c.id === selectedId) ?? null;
@@ -175,6 +251,23 @@ export function View3DTab({
             onClick={() => setPanelMode((m) => (m === "spacing" ? "none" : "spacing"))}
           >
             <SlidersHorizontal size={12} /> Spacing & Opacity
+          </Btn>
+          <Btn
+            size="sm"
+            variant="default"
+            onClick={handleCapturePng}
+            title="Capture high-resolution 3D PNG preview"
+          >
+            <Camera size={12} /> Hi-Res PNG
+          </Btn>
+          <Btn
+            size="sm"
+            variant="primary"
+            disabled={exportingPack}
+            onClick={() => void handlePresentationPack()}
+            title="Export printable Client Presentation Pack (3D PNG + Front Elevation + Finishes + Quote)"
+          >
+            <FileText size={12} /> {exportingPack ? "Preparing..." : "Presentation Pack"}
           </Btn>
         </div>
       </div>
@@ -350,6 +443,42 @@ export function View3DTab({
           className="h-full w-full"
         />
       </div>
+
+      {lightboxPng && (
+        <div
+          data-esc-layer="lightbox"
+          role="dialog"
+          aria-modal="true"
+          aria-label="3D High-Resolution Render Preview"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          onClick={() => setLightboxPng(null)}
+        >
+          <div
+            className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-lg border border-slate-300 dark:border-white/[0.14] bg-white dark:bg-[#0c1523] shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-white/[0.08] px-4 py-2.5">
+              <div className="text-[12.5px] font-bold text-ink-100">
+                High-Resolution 3D Render Preview
+              </div>
+              <div className="flex items-center gap-2">
+                <Btn size="sm" variant="default" onClick={() => handleDownloadPng(lightboxPng)}>
+                  <Download size={12} /> Download PNG
+                </Btn>
+                <Btn size="sm" variant="primary" onClick={() => void handlePresentationPack()}>
+                  <FileText size={12} /> Presentation Pack
+                </Btn>
+                <Btn size="sm" variant="ghost" onClick={() => setLightboxPng(null)} aria-label="Close Preview">
+                  <X size={14} /> Close (Esc)
+                </Btn>
+              </div>
+            </div>
+            <div className="flex-1 overflow-auto bg-[#eef2f7] dark:bg-[#070b12] p-4 flex items-center justify-center">
+              <img src={lightboxPng} alt="3D Render Preview" className="max-h-[78vh] w-auto rounded border border-slate-300 dark:border-white/[0.1] shadow-lg" />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

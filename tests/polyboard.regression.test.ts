@@ -13,6 +13,7 @@ import {
   applyMethodWorkshopSettings,
   applyRoomPreset,
   computeAutoCountertopRuns,
+  countertopBomRows,
   defaultManufacturingMethods,
   extractMethodFromCabinet,
   extractMethodFromProjectJson,
@@ -173,12 +174,15 @@ const baseSettings: Settings = {
   };
   const roomParts = generateRoomParts(project, [sink, hob], baseSettings);
   assert.ok(roomParts.some((p) => p.name === "Left Scribe"), "room filler emits cuttable panel");
-  assert.ok(roomParts.some((p) => p.name.startsWith("Countertop Slab")), "countertop slab enters project parts");
+  assert.ok(!roomParts.some((p) => p.name.startsWith("Countertop Slab")), "countertop slab is excluded from wood/MDF CNC cut parts");
+  assert.ok(!roomParts.some((p) => p.name.startsWith("Countertop Backsplash")), "countertop backsplash is excluded from wood/MDF CNC cut parts");
   assert.ok(roomParts.some((p) => p.name.startsWith("Continuous Plinth Fascia")), "continuous plinth strip emits cuttable strip");
+  const ctBom = countertopBomRows([sink, hob, returnedCab], room);
+  assert.ok(ctBom.some((r) => r.category === "Countertops" && (r.item.includes("Slab") || r.item.includes("Countertop"))), "countertop BOM row is emitted for client quote and BOM");
 
   const legacyCount = allPartsMerged([sink, hob], baseSettings).length;
   const mergedWithRoom = allProjectPartsMerged([sink, hob], baseSettings, project);
-  assert.ok(mergedWithRoom.length > legacyCount, "allProjectPartsMerged includes cabinet parts plus room parts");
+  assert.ok(mergedWithRoom.length > legacyCount, "allProjectPartsMerged includes cabinet parts plus cuttable room parts");
 }
 
 // 6. CAM Toolpath & DXF export check on fitting holes and back-grooves

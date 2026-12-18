@@ -62,7 +62,7 @@ import {
   type CloudProjectSummary,
 } from "./lib/firebase";
 import { useRealtimeSync } from "./lib/realtimeSync";
-import type { Cabinet, ColumnSpec, Customer, PanelItem, ProjectInfo, ProjectStatus, Settings, User } from "./types";
+import type { Cabinet, ColumnSpec, Customer, ManualSheetPlacementMap, PanelItem, ProjectInfo, ProjectStatus, Settings, User } from "./types";
 import { normalizeBomCurrency, sanitizeBomUnitCosts } from "./lib/bomCosting";
 import {
   DEFAULT_SETTINGS,
@@ -103,6 +103,7 @@ import { UserSelectModal, SKIP_USER_GATE_KEY } from "./components/UserSelectModa
 import { ProjectExplorer, type ZoneSelection } from "./components/ProjectExplorer";
 import { QuickAddWizardModal } from "./components/QuickAddWizardModal";
 import { MethodsModal } from "./components/MethodsModal";
+import { StartModeModal } from "./components/StartModeModal";
 import { buildFromCatalogPreset, CATALOG_DRAG_MIME, findCatalogPreset, snapCabinetNextInRun, type CatalogDragPayload } from "./lib/catalog";
 import { layoutCabs } from "./lib/layout2d";
 import { ProjectTab } from "./tabs/ProjectTab";
@@ -205,6 +206,7 @@ interface PersistState {
   skipNest: SkipNestOverrides;
   sizeOverride: SizeOverrides;
   cutListOverrides: CutListOverrides;
+  manualSheetPlacements: ManualSheetPlacementMap;
 }
 
 const defaultProject = (): ProjectInfo => ({
@@ -252,6 +254,10 @@ function parsePersisted(raw: string | null): PersistState | null {
       skipNest: data.skipNest && typeof data.skipNest === "object" ? data.skipNest : {},
       sizeOverride: data.sizeOverride && typeof data.sizeOverride === "object" ? data.sizeOverride : {},
       cutListOverrides: data.cutListOverrides && typeof data.cutListOverrides === "object" ? data.cutListOverrides : {},
+      manualSheetPlacements:
+        data.manualSheetPlacements && typeof data.manualSheetPlacements === "object"
+          ? data.manualSheetPlacements
+          : {},
     };
   } catch {
     return null;
@@ -321,6 +327,7 @@ function freshStateForUser(user?: User | null): PersistState {
     skipNest: {},
     sizeOverride: {},
     cutListOverrides: {},
+    manualSheetPlacements: {},
   };
 }
 
@@ -363,6 +370,7 @@ export default function App() {
   const [skipNest, setSkipNestState] = useState<SkipNestOverrides>(boot.state.skipNest);
   const [sizeOverride, setSizeOverrideState] = useState<SizeOverrides>(boot.state.sizeOverride);
   const [cutListOverrides, setCutListOverridesState] = useState<CutListOverrides>(boot.state.cutListOverrides);
+  const [manualSheetPlacements, setManualSheetPlacementsState] = useState<ManualSheetPlacementMap>(boot.state.manualSheetPlacements ?? {});
 
   const panels = project.panels ?? EMPTY_PANELS;
   const setPanels = useCallback((fn: (p: PanelItem[]) => PanelItem[]) => {
@@ -402,6 +410,9 @@ export default function App() {
     setWizardOpen(true);
   }, []);
   const [methodsModalOpen, setMethodsModalOpen] = useState(false);
+  const [startModeOpen, setStartModeOpen] = useState(false);
+  const [startModeIsNew, setStartModeIsNew] = useState(false);
+  const startPromptedRef = useRef(false);
   const [viewportSplit, setViewportSplit] = useState<"split" | "2d" | "3d">("split");
   const [cadMenuOpen, setCadMenuOpen] = useState<"file" | "edit" | "view" | "output" | null>(null);
   const cadMenuRef = useRef<HTMLDivElement>(null);
@@ -441,30 +452,6 @@ export default function App() {
     return () => clearTimeout(t);
   }, [toast]);
 
-  useEffect(() => {
-    const anyModal = !!confirmDialog || !!saveAsDialog?.open || cloudProjectsOpen;
-    if (!menuOpen && !cadMenuOpen && !anyModal) return;
-    const onDown = (e: MouseEvent) => {
-      if (menuOpen && !menuRef.current?.contains(e.target as Node)) setMenuOpen(false);
-      if (cadMenuOpen && !cadMenuRef.current?.contains(e.target as Node)) setCadMenuOpen(null);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setMenuOpen(false);
-        setCadMenuOpen(null);
-        if (confirmDialog) setConfirmDialog(null);
-        else if (saveAsDialog?.open) setSaveAsDialog(null);
-        else if (cloudProjectsOpen) setCloudProjectsOpen(false);
-      }
-    };
-    window.addEventListener("mousedown", onDown);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("mousedown", onDown);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [menuOpen, cadMenuOpen, confirmDialog, saveAsDialog, cloudProjectsOpen]);
-
   const [gateOpen, setGateOpen] = useState(() => {
     try {
       return localStorage.getItem(SKIP_USER_GATE_KEY) !== "1";
@@ -473,6 +460,100 @@ export default function App() {
     }
   });
   const [gateClosable, setGateClosable] = useState(false);
+
+  // Trigger StartModeModal automatically on initial empty workspace once user gate is cleared
+  useEffect(() => {
+    if (gateOpen || startPromptedRef.current) return;
+    startPromptedRef.current = true;
+    if (cabinets.length === 0 && panels.length === 0) {
+      setStartModeIsNew(false);
+      setStartModeOpen(true);
+    }
+  }, [gateOpen, cabinets.length, panels.length]);
+
+  useEffect(() => {
+    if (!menuOpen && !cadMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (menuOpen && !menuRef.current?.contains(e.target as Node)) setMenuOpen(false);
+      if (cadMenuOpen && !cadMenuRef.current?.contains(e.target as Node)) setCadMenuOpen(null);
+    };
+    window.addEventListener("mousedown", onDown);
+    return () => window.removeEventListener("mousedown", onDown);
+  }, [menuOpen, cadMenuOpen]);
+
+  // Priority-Ordered Global Esc Stack:
+  // (1) Lightboxes / zoom previews (defer via data-esc-layer="lightbox")
+  // (2) Modals / wizards / dialogs
+  // (3) Header menus / popovers
+  // (4) Active canvas modes (handled inside tabs)
+  // (5) Selection clear fallback
+  useEffect(() => {
+    const onCaptureEsc = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (typeof document !== "undefined" && document.querySelector('[data-esc-layer="lightbox"]')) {
+        return;
+      }
+      if (confirmDialog) {
+        e.preventDefault();
+        e.stopPropagation();
+        setConfirmDialog(null);
+      } else if (saveAsDialog?.open) {
+        e.preventDefault();
+        e.stopPropagation();
+        setSaveAsDialog(null);
+      } else if (cloudProjectsOpen) {
+        e.preventDefault();
+        e.stopPropagation();
+        setCloudProjectsOpen(false);
+      } else if (methodsModalOpen) {
+        e.preventDefault();
+        e.stopPropagation();
+        setMethodsModalOpen(false);
+      } else if (wizardOpen) {
+        e.preventDefault();
+        e.stopPropagation();
+        setWizardOpen(false);
+      } else if (startModeOpen) {
+        e.preventDefault();
+        e.stopPropagation();
+        setStartModeOpen(false);
+      } else if (gateOpen && gateClosable) {
+        e.preventDefault();
+        e.stopPropagation();
+        setGateOpen(false);
+        setGateClosable(false);
+      } else if (menuOpen || cadMenuOpen) {
+        e.preventDefault();
+        e.stopPropagation();
+        setMenuOpen(false);
+        setCadMenuOpen(null);
+      }
+    };
+    const onBubbleEsc = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (selectedZone) {
+        setSelectedZone(null);
+      }
+    };
+    window.addEventListener("keydown", onCaptureEsc, true);
+    window.addEventListener("keydown", onBubbleEsc);
+    return () => {
+      window.removeEventListener("keydown", onCaptureEsc, true);
+      window.removeEventListener("keydown", onBubbleEsc);
+    };
+  }, [
+    cadMenuOpen,
+    cloudProjectsOpen,
+    confirmDialog,
+    gateClosable,
+    gateOpen,
+    menuOpen,
+    methodsModalOpen,
+    saveAsDialog?.open,
+    selectedZone,
+    startModeOpen,
+    wizardOpen,
+  ]);
   const [installPrompt, setInstallPrompt] = useState<any>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const lastFileRef = useRef<string | null>(null);
@@ -504,6 +585,7 @@ export default function App() {
       if (data.skipNest && typeof data.skipNest === "object") setSkipNestState(data.skipNest as SkipNestOverrides);
       if (data.sizeOverride && typeof data.sizeOverride === "object") setSizeOverrideState(data.sizeOverride as SizeOverrides);
       setCutListOverridesState(data.cutListOverrides && typeof data.cutListOverrides === "object" ? (data.cutListOverrides as CutListOverrides) : {});
+      setManualSheetPlacementsState(data.manualSheetPlacements && typeof data.manualSheetPlacements === "object" ? (data.manualSheetPlacements as ManualSheetPlacementMap) : {});
       clearShareParam();
       showToast("Shared project loaded from link.", "ok");
     });
@@ -527,6 +609,7 @@ export default function App() {
           skipNest,
           sizeOverride,
           cutListOverrides,
+          manualSheetPlacements,
         });
         const res = saveRaw(userLsKey, payload);
         if (!res.ok) {
@@ -578,13 +661,14 @@ export default function App() {
               skipNest,
               sizeOverride,
               cutListOverrides,
+              manualSheetPlacements,
             }),
           );
         } catch {}
       }
     }, 400);
     return () => clearTimeout(t);
-  }, [settings, cabinets, project, customers, library, grain, rotation, skipNest, sizeOverride, cutListOverrides, userLsKey, activeUserId]);
+  }, [settings, cabinets, project, customers, library, grain, rotation, skipNest, sizeOverride, cutListOverrides, manualSheetPlacements, userLsKey, activeUserId]);
 
   const idbRecoveredRef = useRef<string | null>(null);
   useEffect(() => {
@@ -608,6 +692,7 @@ export default function App() {
           setSkipNestState(parsed.skipNest);
           setSizeOverrideState(parsed.sizeOverride);
           setCutListOverridesState(parsed.cutListOverrides);
+          setManualSheetPlacementsState(parsed.manualSheetPlacements);
           setSelectedId(parsed.cabinets[0]?.id ?? null);
           setQuotaWarn("Recovered your project from offline fallback storage.");
         }
@@ -640,8 +725,9 @@ export default function App() {
     skipNest,
     sizeOverride,
     cutListOverrides,
+    manualSheetPlacements,
   });
-  stateRef.current = { settings, cabinets, project, customers, library, grain, rotation, skipNest, sizeOverride, cutListOverrides };
+  stateRef.current = { settings, cabinets, project, customers, library, grain, rotation, skipNest, sizeOverride, cutListOverrides, manualSheetPlacements };
 
   const activeUserDisplay = users.find((u) => u.id === activeUserId)?.name ?? "User";
   const {
@@ -804,6 +890,7 @@ export default function App() {
       setSkipNestState(st.skipNest);
       setSizeOverrideState(st.sizeOverride);
       setCutListOverridesState(st.cutListOverrides);
+      setManualSheetPlacementsState(st.manualSheetPlacements);
       setSelectedId(st.cabinets[0]?.id ?? null);
       setSelectedZone(null);
       setStage("design");
@@ -1072,6 +1159,7 @@ export default function App() {
             skipNest,
             sizeOverride,
             cutListOverrides,
+            manualSheetPlacements,
           }),
           activeUserId,
         );
@@ -1086,6 +1174,7 @@ export default function App() {
     setSkipNestState({});
     setSizeOverrideState({});
     setCutListOverridesState({});
+    setManualSheetPlacementsState({});
     setSelectedId(null);
     setSelectedZone(null);
     setStage("design");
@@ -1096,7 +1185,9 @@ export default function App() {
     setLastSavedAt(new Date());
     setMenuOpen(false);
     setCadMenuOpen(null);
-  }, [activeUserId, cabinets, customers, cutListOverrides, grain, library, panels.length, project, resetGlobalHistory, rotation, settings, sizeOverride, skipNest]);
+    setStartModeIsNew(true);
+    setStartModeOpen(true);
+  }, [activeUserId, cabinets, customers, cutListOverrides, grain, library, manualSheetPlacements, panels.length, project, resetGlobalHistory, rotation, settings, sizeOverride, skipNest]);
 
   const newProject = () => {
     const hasWork = cabinets.length > 0 || (project.name && project.name !== "Untitled Project") || panels.length > 0;
@@ -1131,6 +1222,7 @@ export default function App() {
           skipNest,
           sizeOverride,
           cutListOverrides,
+          manualSheetPlacements,
         },
         null,
         2,
@@ -1172,6 +1264,7 @@ export default function App() {
       skipNest,
       sizeOverride,
       cutListOverrides,
+      manualSheetPlacements,
     });
     try {
       await navigator.clipboard.writeText(url);
@@ -1208,6 +1301,7 @@ export default function App() {
         skipNest?: SkipNestOverrides;
         sizeOverride?: SizeOverrides;
         cutListOverrides?: CutListOverrides;
+        manualSheetPlacements?: ManualSheetPlacementMap;
         library?: LibraryItem[];
       };
       const loadedCabs = (data.cabinets ?? []).map(migrateCabinet);
@@ -1222,6 +1316,7 @@ export default function App() {
       setSkipNestState((data.skipNest ?? {}) as SkipNestOverrides);
       setSizeOverrideState((data.sizeOverride ?? {}) as SizeOverrides);
       setCutListOverridesState((data.cutListOverrides ?? {}) as CutListOverrides);
+      setManualSheetPlacementsState((data.manualSheetPlacements ?? {}) as ManualSheetPlacementMap);
       setLibraryState([...builtinLibrary(settings), ...((data.library ?? []) as LibraryItem[]).filter((l) => !l.builtin)]);
       setSelectedId(loadedCabs[0]?.id ?? null);
       setSelectedZone(null);
@@ -1266,6 +1361,7 @@ export default function App() {
         skipNest,
         sizeOverride,
         cutListOverrides,
+        manualSheetPlacements,
       });
       if (cloudProjectsOpen) {
         const refreshed = await listCloudProjects(firebaseUser);
@@ -1277,7 +1373,7 @@ export default function App() {
     } finally {
       setCloudBusy(false);
     }
-  }, [cabinets, cloudProjectsOpen, cutListOverrides, firebaseUser, grain, handleCloudSignIn, project, rotation, settings, showToast, sizeOverride, skipNest]);
+  }, [cabinets, cloudProjectsOpen, cutListOverrides, firebaseUser, grain, handleCloudSignIn, manualSheetPlacements, project, rotation, settings, showToast, sizeOverride, skipNest]);
 
   const handleOpenCloudProjects = useCallback(async () => {
     if (!firebaseUser) {
@@ -1314,6 +1410,7 @@ export default function App() {
           setSkipNestState(res.overrides?.skipNest ?? {});
           setSizeOverrideState(res.overrides?.sizeOverride ?? {});
           setCutListOverridesState(res.overrides?.cutListOverrides ?? {});
+          setManualSheetPlacementsState(res.overrides?.manualSheetPlacements ?? {});
           setSelectedId(loadedCabs[0]?.id ?? null);
           setSelectedZone(null);
           setCloudProjectsOpen(false);
@@ -1480,6 +1577,18 @@ export default function App() {
           setSettingsState((prev) => applyMethodWorkshopSettings(prev, method));
           showToast(`Synced workshop thicknesses & boring from "${method.name}".`, "ok");
         }}
+      />
+
+      <StartModeModal
+        open={startModeOpen}
+        isNewProject={startModeIsNew}
+        onClose={() => setStartModeOpen(false)}
+        onChooseRoomPlanner={() => navigateToLegacyTab("room3d")}
+        onChooseCabinetDimensions={() => {
+          navigateToLegacyTab("edit");
+          openWizard("custom");
+        }}
+        onOpenProjectFile={() => fileRef.current?.click()}
       />
 
       {confirmDialog && (
@@ -2244,6 +2353,59 @@ export default function App() {
             })}
           </div>
         </nav>
+
+        {/* BAND 4: Guided 5-Step Production Pipeline Strip */}
+        {(() => {
+          const steps: { num: number; label: string; target: LegacyTabId; active: boolean }[] = [
+            { num: 1, label: "Design & Room", target: "room3d", active: stage === "design" || stage === "layout" },
+            { num: 2, label: "Cut List", target: "cut", active: stage === "nest" && nestView === "cut" },
+            { num: 3, label: "Sheet Nesting", target: "nest", active: stage === "nest" && nestView === "nest" },
+            { num: 4, label: "Nesting DXF", target: "dxf", active: stage === "cam" && camView === "dxf" },
+            { num: 5, label: "CNC Output", target: "cnc", active: stage === "cam" && camView === "cnc" },
+          ];
+          const activeIdx = steps.findIndex((s) => s.active);
+          const nextStep = activeIdx >= 0 && activeIdx < steps.length - 1 ? steps[activeIdx + 1] : null;
+          return (
+            <div
+              aria-label="Production workflow progression"
+              className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-white/[0.08] bg-slate-50/90 dark:bg-[#08101c] px-2.5 py-1 text-[11px]"
+            >
+              <div className="flex flex-wrap items-center gap-1 overflow-x-auto">
+                {steps.map((s, idx) => {
+                  const done = activeIdx > idx;
+                  return (
+                    <div key={s.num} className="inline-flex items-center gap-1 shrink-0">
+                      {idx > 0 && <span className="text-ink-500 text-[10px] px-0.5">→</span>}
+                      <button
+                        type="button"
+                        onClick={() => navigateToLegacyTab(s.target)}
+                        className={`inline-flex items-center gap-1.5 rounded-[4px] border px-2 py-0.5 font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                          s.active
+                            ? "border-sky-500 bg-sky-600 text-white"
+                            : done
+                              ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:border-emerald-500/70"
+                              : "border-slate-200 dark:border-white/[0.08] bg-white dark:bg-white/[0.04] text-ink-300 hover:border-sky-500/40 hover:text-ink-100"
+                        }`}
+                      >
+                        <span className="font-mono text-[10px] tabular-nums">{s.num}.</span>
+                        <span>{s.label}</span>
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+              {nextStep && (
+                <button
+                  type="button"
+                  onClick={() => navigateToLegacyTab(nextStep.target)}
+                  className="inline-flex items-center gap-1 rounded-[4px] border border-sky-500/50 bg-sky-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-sky-700 dark:text-sky-300 hover:bg-sky-500/20 whitespace-nowrap shrink-0"
+                >
+                  Next: {nextStep.num}. {nextStep.label} →
+                </button>
+              )}
+            </div>
+          );
+        })()}
       </header>
 
       {/* NON-BLOCKING BANNERS / TOAST */}
@@ -2508,6 +2670,8 @@ export default function App() {
                   };
                 })
               }
+              project={project}
+              customers={customers}
             />
           )}
 
@@ -2568,6 +2732,7 @@ export default function App() {
               }}
               onDropCatalogPreset={(payload) => addCabinetFromCatalog(payload, { placeInRoom: true })}
               onNavigateToManufacturing={() => navigateToLegacyTab("cut")}
+              customers={customers}
             />
           )}
 
@@ -2604,6 +2769,8 @@ export default function App() {
               sizeOverride={sizeOverride}
               cutListOverrides={cutListOverrides}
               setCutListOverrides={setCutListOverridesState}
+              manualSheetPlacements={manualSheetPlacements}
+              setManualSheetPlacements={setManualSheetPlacementsState}
               onSummaryChange={setNestSummary}
             />
           )}
@@ -2663,6 +2830,7 @@ export default function App() {
               skipNest={skipNest}
               sizeOverride={sizeOverride}
               cutListOverrides={cutListOverrides}
+              manualSheetPlacements={manualSheetPlacements}
               project={project}
               setProject={setProjectState}
             />
@@ -2679,6 +2847,8 @@ export default function App() {
               skipNest={skipNest}
               sizeOverride={sizeOverride}
               cutListOverrides={cutListOverrides}
+              manualSheetPlacements={manualSheetPlacements}
+              project={project}
               onNavigateToIssue={navigateToProductionIssue}
             />
           )}

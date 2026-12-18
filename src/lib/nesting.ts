@@ -1,4 +1,4 @@
-import type { Part, PartMaterial, Settings } from "../types";
+import type { ManualSheetPlacementMap, Part, PartMaterial, Settings } from "../types";
 import { defaultPlyId, plyMaterialById } from "./defaults";
 
 /* ================= types ================= */
@@ -10,6 +10,8 @@ export interface PlacedPart {
   w: number;
   h: number;
   rotated: boolean;
+  /** Deterministic per-group occurrence key shared between Nesting, DXF, and CNC */
+  instanceKey?: string;
 }
 
 export function nestingPartKey(part: Pick<Part, "cabId" | "name" | "w" | "h" | "material" | "matId" | "thickness">): string {
@@ -1429,7 +1431,7 @@ export function nestParts(parts: Part[], S: Settings): NestGroup[] {
     }
     g.clampAxis = direction;
     g = finalizeGroupWithOffcuts(g, offcutSheets, rawItems);
-    out.push(g);
+    out.push(stampGroupInstanceKeys(g));
   });
   out.sort((a, b) => a.key.localeCompare(b.key));
   return out;
@@ -1511,7 +1513,7 @@ export async function runNesting(
     }
     g.clampAxis = direction;
     g = finalizeGroupWithOffcuts(g, offcutSheets, rawItems);
-    groups.push(g);
+    groups.push(stampGroupInstanceKeys(g));
     done++;
     onProgress({ running: true, phase: `Finished ${key} — ${g.sheets.length} sheet(s), ${(g.avgUtil * 100).toFixed(1)}% util (${g.strategy})`, done, total, groups: [...groups] });
     await yield0();
@@ -1680,4 +1682,158 @@ export function partColor(p: Part): string {
   if (p.name.toLowerCase().includes("shelf")) return "#2dd4bf";
   if (p.name.toLowerCase().includes("kick") || p.name.toLowerCase().includes("plinth") || p.name.toLowerCase().includes("filler")) return "#fb923c";
   return "#38bdf8";
+}
+
+/* ---- interactive manual placement, collision validation & snapping ---- */
+
+export function placementInstanceKey(
+  part: Pick<Part, "cabId" | "name" | "w" | "h" | "material" | "matId" | "thickness" | "canonicalId">,
+  groupKey: string,
+  occurrenceIndex: number,
+): string {
+  return `${groupKey}::${part.canonicalId ?? nestingPartKey(part)}::#${occurrenceIndex}`;
+}
+
+export function stampGroupInstanceKeys(group: NestGroup): NestGroup {
+  const counts = new Map<string, number>();
+  return {
+    ...group,
+    sheets: group.sheets.map((sheet) => ({
+      ...sheet,
+      placed: sheet.placed.map((pp) => {
+        if (pp.instanceKey) return pp;
+        const baseId = pp.part.canonicalId ?? nestingPartKey(pp.part);
+        const idx = counts.get(baseId) ?? 0;
+        counts.set(baseId, idx + 1);
+        return { ...pp, instanceKey: placementInstanceKey(pp.part, group.key, idx) };
+      }),
+    })),
+  };
+}
+
+export function applyManualPlacementsToGroups(
+  groups: NestGroup[],
+  manual: ManualSheetPlacementMap | undefined,
+  S: Settings,
+): NestGroup[] {
+  const hasManual = !!manual && Object.keys(manual).length > 0;
+  return groups.map((rawGroup) => {
+    const g = stampGroupInstanceKeys(rawGroup);
+    if (!hasManual) return g;
+    const sheets: Sheet[] = g.sheets.map((s) => ({ ...s, placed: [] as PlacedPart[] }));
+    let touched = false;
+    g.sheets.forEach((srcSheet, srcIdx) => {
+      srcSheet.placed.forEach((pp) => {
+        const key = pp.instanceKey!;
+        const ov = manual![key];
+        if (!ov) {
+          sheets[srcIdx].placed.push(pp);
+          return;
+        }
+        touched = true;
+        const tgtIdx = Math.max(0, Math.min(sheets.length - 1, Math.round(ov.sheetIndex)));
+        const nextRot = Boolean(ov.rotated);
+        const nextW = nextRot !== pp.rotated ? pp.h : pp.w;
+        const nextH = nextRot !== pp.rotated ? pp.w : pp.h;
+        sheets[tgtIdx].placed.push({
+          ...pp,
+          x: Math.round(ov.x * 10) / 10,
+          y: Math.round(ov.y * 10) / 10,
+          w: nextW,
+          h: nextH,
+          rotated: nextRot,
+        });
+      });
+    });
+    if (!touched) return g;
+    sheets.forEach((s) => {
+      const SW = s.sheetW || S.sheetW;
+      const SH = s.sheetH || S.sheetH;
+      const useW = Math.max(1, SW - 2 * S.sheetMargin);
+      const useH = Math.max(1, SH - 2 * S.sheetMargin);
+      s.usedArea = s.placed.reduce((a, p) => a + p.w * p.h, 0);
+      s.util = s.usedArea / (useW * useH);
+    });
+    const avgUtil = sheets.length ? sheets.reduce((a, s) => a + s.util, 0) / sheets.length : 0;
+    return { ...g, sheets, avgUtil };
+  });
+}
+
+export function evaluateSheetPlacements(
+  sheet: Sheet,
+  S: Settings,
+): { collidingIndices: Set<number>; outOfBoundsIndices: Set<number> } {
+  const SW = sheet.sheetW || S.sheetW;
+  const SH = sheet.sheetH || S.sheetH;
+  const useW = SW - 2 * S.sheetMargin;
+  const useH = SH - 2 * S.sheetMargin;
+  const collidingIndices = new Set<number>();
+  const outOfBoundsIndices = new Set<number>();
+  const EPS = 0.05;
+  const clrSep = S.partClearance > 0.25 ? Math.max(0, S.partClearance - 0.15) : -0.05;
+
+  for (let i = 0; i < sheet.placed.length; i++) {
+    const a = sheet.placed[i];
+    if (a.x < -EPS || a.y < -EPS || a.x + a.w > useW + EPS || a.y + a.h > useH + EPS) {
+      outOfBoundsIndices.add(i);
+    }
+    for (let j = i + 1; j < sheet.placed.length; j++) {
+      const b = sheet.placed[j];
+      if (
+        a.x + a.w + clrSep > b.x &&
+        b.x + b.w + clrSep > a.x &&
+        a.y + a.h + clrSep > b.y &&
+        b.y + b.h + clrSep > a.y
+      ) {
+        collidingIndices.add(i);
+        collidingIndices.add(j);
+      }
+    }
+  }
+  return { collidingIndices, outOfBoundsIndices };
+}
+
+export function snapPlacementPosition(
+  sheet: Sheet,
+  movedIdx: number,
+  candX: number,
+  candY: number,
+  w: number,
+  h: number,
+  S: Settings,
+  thresholdMm = 14,
+): { x: number; y: number } {
+  const SW = sheet.sheetW || S.sheetW;
+  const SH = sheet.sheetH || S.sheetH;
+  const useW = Math.max(w, SW - 2 * S.sheetMargin);
+  const useH = Math.max(h, SH - 2 * S.sheetMargin);
+  const clr = S.partClearance || S.bitDiameter * 1.05;
+
+  const xs: number[] = [0, useW - w];
+  const ys: number[] = [0, useH - h];
+  sheet.placed.forEach((other, i) => {
+    if (i === movedIdx) return;
+    xs.push(other.x, other.x + other.w - w, other.x + other.w + clr, other.x - w - clr);
+    ys.push(other.y, other.y + other.h - h, other.y + other.h + clr, other.y - h - clr);
+  });
+
+  let bestX = candX;
+  let bestDx = thresholdMm;
+  for (const cx of xs) {
+    const d = Math.abs(candX - cx);
+    if (d <= bestDx) {
+      bestDx = d;
+      bestX = cx;
+    }
+  }
+  let bestY = candY;
+  let bestDy = thresholdMm;
+  for (const cy of ys) {
+    const d = Math.abs(candY - cy);
+    if (d <= bestDy) {
+      bestDy = d;
+      bestY = cy;
+    }
+  }
+  return { x: Math.round(bestX * 10) / 10, y: Math.round(bestY * 10) / 10 };
 }

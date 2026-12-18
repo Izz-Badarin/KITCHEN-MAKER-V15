@@ -1,7 +1,7 @@
-import type { Cabinet, PanelItem, PartMaterial, Settings } from "../types";
-import { nestParts, placedOutline, rotPoint, type Sheet } from "./nesting";
-import { allParts, type GrainOverrides, type RotationOverrides, type SizeOverrides, type SkipNestOverrides } from "./model";
-import { partMatName, plyMaterialsOf } from "./defaults";
+import { isCuttablePart, type Cabinet, type DxfLabelOptions, type ManualSheetPlacementMap, type PanelItem, type PartMaterial, type Settings } from "../types";
+import { applyManualPlacementsToGroups, grainAxisOnSheet, nestParts, placedOutline, rotPoint, type Sheet } from "./nesting";
+import { allParts, bandStr, type CutListOverrides, type GrainOverrides, type RotationOverrides, type SizeOverrides, type SkipNestOverrides } from "./model";
+import { DEFAULT_DXF_LABEL_OPTIONS, partMatName, plyMaterialsOf } from "./defaults";
 
 const LAYERS: [string, number][] = [
   ["SHEET", 8],
@@ -60,25 +60,36 @@ const text = (l: string, x: number, y: number, h: number, t: string) =>
   `0\nTEXT\n8\n${l}\n10\n${r(x)}\n20\n${r(y)}\n30\n0\n40\n${r(h)}\n1\n${esc(t)}\n`;
 const r = (n: number) => (Math.round(n * 1000) / 1000).toString();
 
-export function buildDxfForSheet(sheet: Sheet, labels: boolean, opts?: { bandMarkers?: boolean }): string {
+function resolveDxfLabelOptions(labels: boolean | DxfLabelOptions): DxfLabelOptions {
+  if (typeof labels === "boolean") {
+    return labels
+      ? { ...DEFAULT_DXF_LABEL_OPTIONS, enabled: true }
+      : { ...DEFAULT_DXF_LABEL_OPTIONS, enabled: false };
+  }
+  return { ...DEFAULT_DXF_LABEL_OPTIONS, ...labels };
+}
+
+export function buildDxfForSheet(
+  sheet: Sheet,
+  labels: boolean | DxfLabelOptions,
+  opts?: { bandMarkers?: boolean; settings?: Settings },
+): string {
+  const lblOpts = resolveDxfLabelOptions(labels);
   let e = "";
   const ox = 0;
-  sheet.placed.forEach((pp) => {
+  sheet.placed.forEach((pp, placedIdx) => {
     const { x, y, part } = pp;
-    // HARD GUARD (rule H): glass doors are purchased hardware — BOM only.
-    // A glass/reference part must never reach a CNC DXF, not as geometry and
-    // not as label text, no matter which export path produced the sheet.
-    if (part.material === "glass" || part.reference) return;
+    // HARD GUARD (rule H): glass doors & reference parts are BOM only.
+    if (!isCuttablePart(part)) return;
     const pts = placedOutline(pp);
     for (let i = 0; i < pts.length; i++) {
       const a = pts[i];
       const b = pts[(i + 1) % pts.length];
       e += line("CUT", ox + x + a[0], y + a[1], ox + x + b[0], y + b[1]);
     }
-    // holes — hinge holes are intentionally excluded from DXF (they are hardware
-    // reference only, drilled manually or with a hinge-boring machine, not the CNC).
+    // holes — hinge cups & fixing screws are intentionally excluded from DXF (hardware press/drilling tab only).
     part.holes.forEach((hl) => {
-      if (hl.kind === "hinge") return;
+      if (hl.kind === "hinge" || hl.kind === "hinge-screw") return;
       const [hx, hy] = pp.rotated ? rotPoint(hl.x, hl.y, part.w) : [hl.x, hl.y];
       e += circle(holeLayer(hl.kind), ox + x + hx, y + hy, hl.dia / 2);
     });
@@ -172,26 +183,36 @@ export function buildDxfForSheet(sheet: Sheet, labels: boolean, opts?: { bandMar
       if (phys.left) arrows("left");
       if (phys.right) arrows("right");
     }
-    if (labels) {
+    if (lblOpts.enabled) {
       // small, multi-row text that always fits INSIDE the placed panel
       const pw = pp.w;
       const ph = pp.h;
+      const partNoStr = lblOpts.partIndex ? `#${part.partNumber ?? placedIdx + 1}` : "";
+      const bandText = bandStr(part.band);
+      const grainAxis = grainAxisOnSheet(part, pp.rotated);
+      const grainText = part.grain ? (grainAxis === "Y" ? "GRAIN Y" : "GRAIN X") : "";
+      const matText = opts?.settings ? `${partMatName(opts.settings, part)} ${part.thickness}mm` : `${part.material} ${part.thickness}mm`;
       const lines = [
-        part.cabName,
-        part.name,
-        `${part.w} x ${part.h}${pp.rotated ? " R90" : ""}`,
-      ].filter(Boolean);
-      const pad = Math.min(6, pw * 0.04, ph * 0.04);
-      const avail = Math.max(4, pw - 2 * pad);
-      const longest = lines.reduce((a, s) => Math.max(a, s.length), 1);
-      // DXF TEXT advance ≈ 0.62 × height per char — cap much smaller than before
-      let size = Math.min(avail / (0.62 * longest), (ph - 2 * pad) / (lines.length * 1.5), 14);
-      size = Math.max(1.6, size);
-      const tx = ox + x + pad;
-      const top = y + ph / 2 + ((lines.length - 1) * size * 1.4) / 2;
-      lines.forEach((ln, i) => {
-        e += text("LABEL", tx, top - i * size * 1.4 - size / 2, size, ln);
-      });
+        lblOpts.cabName ? [partNoStr, part.cabName].filter(Boolean).join(" ") : partNoStr || undefined,
+        lblOpts.partName ? part.name : undefined,
+        lblOpts.dimensions ? `${part.w} x ${part.h}${pp.rotated ? " R90" : ""}` : undefined,
+        lblOpts.material ? matText : undefined,
+        lblOpts.banding && bandText ? `Band: ${bandText}` : undefined,
+        lblOpts.grain && grainText ? grainText : undefined,
+      ].filter((s): s is string => Boolean(s));
+      if (lines.length > 0) {
+        const pad = Math.min(6, pw * 0.04, ph * 0.04);
+        const avail = Math.max(4, pw - 2 * pad);
+        const longest = lines.reduce((a, s) => Math.max(a, s.length), 1);
+        const scale = Math.max(0.5, Math.min(1.6, lblOpts.fontScale ?? 1));
+        let size = Math.min(avail / (0.62 * longest), (ph - 2 * pad) / (lines.length * 1.5), 14 * scale);
+        size = Math.max(1.6, size);
+        const tx = ox + x + pad;
+        const top = y + ph / 2 + ((lines.length - 1) * size * 1.4) / 2;
+        lines.forEach((ln, i) => {
+          e += text("LABEL", tx, top - i * size * 1.4 - size / 2, size, ln);
+        });
+      }
     }
   });
   return e;
@@ -203,7 +224,8 @@ export interface DxfSheetRef {
 }
 
 /** Build a DXF from an explicit list of nested sheets (used for "export selected boards"). */
-export function buildDxfFromSheets(sel: DxfSheetRef[], S: Settings, labels: boolean, extra = ""): string {
+export function buildDxfFromSheets(sel: DxfSheetRef[], S: Settings, labels: boolean | DxfLabelOptions, extra = ""): string {
+  const lblOpts = resolveDxfLabelOptions(labels);
   let out = header();
   out += "0\nSECTION\n2\nENTITIES\n";
   const mx = S.nestFrom.includes("right");
@@ -242,10 +264,7 @@ export function buildDxfFromSheets(sel: DxfSheetRef[], S: Settings, labels: bool
     frame += line("SHEET", SW, 0, SW, SH);
     frame += line("SHEET", SW, SH, 0, SH);
     frame += line("SHEET", 0, SH, 0, 0);
-    if (labels) {
-      // human material name (plywood library name / "Veneer back - <ply name>")
-      // instead of the internal group key — the operator must be able to tell
-      // at a glance which board this sheet is cut from.
+    if (lblOpts.enabled) {
       const title = partMatName(S, { material: sheet.material, matId: sheet.matId }).replace("·", "-");
       frame += text(
         "LABEL",
@@ -259,7 +278,7 @@ export function buildDxfFromSheets(sel: DxfSheetRef[], S: Settings, labels: bool
     // CNC clamping holes in free areas (toggleable via Settings.clampHoles)
     const clamp = S.clampHoles === false ? "" : buildClampHoles(shifted, S);
     out += offsetEntities(frame, xOffset, yOffset);
-    const body = buildDxfForSheet(shifted, labels, { bandMarkers: S.bandMarkers !== false });
+    const body = buildDxfForSheet(shifted, lblOpts, { bandMarkers: S.bandMarkers !== false, settings: S });
     out += offsetEntities(body, xOffset, yOffset);
     out += offsetEntities(clamp, xOffset, yOffset);
   });
@@ -268,27 +287,35 @@ export function buildDxfFromSheets(sel: DxfSheetRef[], S: Settings, labels: bool
   return out;
 }
 
-/** plywood / veneer-back group match: the group's matId equals the requested
- *  one — OR the group is the DEFAULT ("def") group and the requested file is
- *  the PROJECT default plywood (rule J — default-matId parts, e.g. raw panels,
- *  must not be dropped from the default file). The default file is the one
- *  whose matId is the project's defaultPlyId (NOT a fixed library id), so a
- *  project that defaults to a custom plywood never gets an empty
- *  "cabinets_plywood" / "cabinets_back" file. */
 export const plyGroupMatch = (g: { matId: string | null }, matId: string | null | undefined, defId: string) =>
   g.matId === (matId ?? null) || (g.matId === null && matId === defId);
 
-export function buildDxf(cabs: Cabinet[], S: Settings, material: PartMaterial | null, labels: boolean, ov: GrainOverrides = {}, matId?: string | null, panels: PanelItem[] = [], rot: RotationOverrides = {}, skip: SkipNestOverrides = {}, size: SizeOverrides = {}): string {
-  const groups = nestParts(allParts(cabs, S, ov, panels, rot, skip, size), S).filter(
+export function buildDxf(
+  cabs: Cabinet[],
+  S: Settings,
+  material: PartMaterial | null,
+  labels: boolean | DxfLabelOptions,
+  ov: GrainOverrides = {},
+  matId?: string | null,
+  panels: PanelItem[] = [],
+  rot: RotationOverrides = {},
+  skip: SkipNestOverrides = {},
+  size: SizeOverrides = {},
+  manualPlacements?: ManualSheetPlacementMap,
+  cutListOverrides: CutListOverrides = {},
+): string {
+  const nested = applyManualPlacementsToGroups(
+    nestParts(allParts(cabs, S, ov, panels, rot, skip, size, cutListOverrides), S),
+    manualPlacements,
+    S,
+  );
+  const groups = nested.filter(
     (g) =>
       (!material || g.material === material) &&
-      // veneer back follows the cabinet plywood — split per material just like plywood
       ((material !== "plywood" && material !== "back") || plyGroupMatch(g, matId, S.defaultPlyId)),
   );
   const sel: DxfSheetRef[] = [];
   groups.forEach((g) => g.sheets.forEach((sheet) => sel.push({ key: g.key, sheet })));
-  // Glass doors are purchased hardware — they belong in the BOM only, never
-  // in the CNC DXF (no REF text, no cup geometry).
   return buildDxfFromSheets(sel, S, labels, "");
 }
 

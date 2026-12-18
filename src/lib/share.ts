@@ -19,6 +19,8 @@ export interface SharePayload {
   sizeOverride?: unknown;
   /** cut-list number and quantity edits (optional — old links predate it) */
   cutListOverrides?: unknown;
+  /** manual interactive nesting overrides per part instance */
+  manualSheetPlacements?: unknown;
 }
 
 /**

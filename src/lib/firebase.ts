@@ -18,7 +18,7 @@ import {
   type Firestore,
 } from "firebase/firestore";
 import firebaseConfig from "../../firebase-applet-config.json";
-import type { Cabinet, ProjectInfo, ProjectStatus, Settings } from "../types";
+import type { Cabinet, ManualSheetPlacementMap, ProjectInfo, ProjectStatus, Settings } from "../types";
 import type {
   CutListOverrides,
   GrainOverrides,
@@ -193,6 +193,7 @@ export interface CloudProjectOverrides {
   skipNest?: SkipNestOverrides;
   sizeOverride?: SizeOverrides;
   cutListOverrides?: CutListOverrides;
+  manualSheetPlacements?: ManualSheetPlacementMap;
 }
 
 export async function saveProjectToCloud(
@@ -235,6 +236,7 @@ export async function saveProjectToCloud(
         skipNest: overrides.skipNest ?? {},
         sizeOverride: overrides.sizeOverride ?? {},
         cutListOverrides: overrides.cutListOverrides ?? {},
+        manualSheetPlacements: overrides.manualSheetPlacements ?? {},
       });
     }
 
@@ -352,6 +354,7 @@ export async function loadProjectFromCloud(
         skipNest: rawOverrides.skipNest ?? {},
         sizeOverride: rawOverrides.sizeOverride ?? {},
         cutListOverrides: rawOverrides.cutListOverrides ?? {},
+        manualSheetPlacements: rawOverrides.manualSheetPlacements ?? {},
       },
     };
   } catch (error) {

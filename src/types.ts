@@ -895,6 +895,29 @@ export interface Settings {
   offcutLibrary?: OffcutStockItem[];
   /** When enabled, nesting consumes matching saved offcuts first before full sheets */
   useSavedOffcuts?: boolean;
+  /** Custom DXF part label options */
+  dxfLabelOptions?: DxfLabelOptions;
+}
+
+export interface ManualSheetPlacement {
+  sheetIndex: number;
+  x: number;
+  y: number;
+  rotated: boolean;
+}
+
+export type ManualSheetPlacementMap = Record<string, ManualSheetPlacement>;
+
+export interface DxfLabelOptions {
+  enabled: boolean;
+  cabName: boolean;
+  partName: boolean;
+  dimensions: boolean;
+  material: boolean;
+  banding: boolean;
+  grain: boolean;
+  partIndex: boolean;
+  fontScale?: number;
 }
 
 /* ---------- Polyboard construction methods & panel overrides ---------- */
@@ -1028,6 +1051,8 @@ export interface CountertopCutout {
   cabinetId?: string;
 }
 
+export type CountertopEdgeProfile = "eased" | "beveled" | "bullnose" | "waterfall";
+
 export interface CountertopConfig {
   enabled: boolean;
   autoFromBase: boolean;
@@ -1037,6 +1062,7 @@ export interface CountertopConfig {
   backsplashH: number;
   materialName: string;
   color: string;
+  edgeProfile?: CountertopEdgeProfile;
   cutouts?: CountertopCutout[];
 }
 
@@ -1116,7 +1142,7 @@ export type WorkOriginSetting = "bottom-left" | "bottom-right" | "top-left" | "t
 
 export type PartMaterial = "plywood" | "mdf" | "back" | "glass";
 
-export type HoleKind = "shelf" | "slide" | "hinge" | "fitting";
+export type HoleKind = "shelf" | "slide" | "hinge" | "hinge-screw" | "fitting";
 
 export interface Hole {
   x: number;
@@ -1241,8 +1267,15 @@ export const HOLE_COLOR: Record<HoleKind, string> = {
   shelf: "#0284c7",
   slide: "#2dd4bf",
   hinge: "#f87171",
+  "hinge-screw": "#fb7185",
   fitting: "#fb923c",
 };
+
+export const isCuttablePart = (p: Pick<Part, "material" | "reference"> & { name?: string; panelKey?: string }): boolean =>
+  p.material !== "glass" &&
+  !p.reference &&
+  !(p.panelKey && (p.panelKey.startsWith("countertop") || p.panelKey.startsWith("backsplash"))) &&
+  !(p.name && /\b(countertop|backsplash)\b/i.test(p.name));
 
 export const BODY_MAT = "Polyboard 16.5mm";
 export const BACK_MAT = "Veneer 5mm";

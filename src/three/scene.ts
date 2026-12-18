@@ -2108,6 +2108,39 @@ export class CabinetViewer {
     }
   }
 
+  /**
+   * Synchronous high-resolution PNG render capture. Temporarily hides floor grid helpers
+   * when requested, scales renderer pixelRatio for crisp print/client presentations,
+   * renders and reads back immediately, then restores previous viewport state.
+   */
+  captureCleanPng(opts: { scale?: number; hideGrid?: boolean } = {}): string {
+    const prevRatio = this.renderer.getPixelRatio();
+    const prevLightVis = this.gridLight.visible;
+    const prevDarkVis = this.gridDark.visible;
+    try {
+      if (opts.hideGrid) {
+        this.gridLight.visible = false;
+        this.gridDark.visible = false;
+      }
+      const scale = Math.max(1, Math.min(2.5, opts.scale ?? 1.5));
+      const targetRatio = Math.min(4, (this.pixelRatio || 1.5) * scale);
+      if (targetRatio > prevRatio) {
+        this.renderer.setPixelRatio(targetRatio);
+      }
+      this.renderer.render(this.scene, this.camera);
+      return this.renderer.domElement.toDataURL("image/png");
+    } catch {
+      return "";
+    } finally {
+      this.gridLight.visible = prevLightVis;
+      this.gridDark.visible = prevDarkVis;
+      if (this.renderer.getPixelRatio() !== prevRatio) {
+        this.renderer.setPixelRatio(prevRatio);
+      }
+      this.requestRender();
+    }
+  }
+
   dispose() {
     this.disposed = true;
     cancelAnimationFrame(this.raf);
@@ -2329,10 +2362,12 @@ function buildRoom3D(room: RoomConfig, cabs: Cabinet[], S: Settings, root: THREE
 
   if (room.showCountertopIn3D && room.countertop.enabled) {
     const slabs = computeAutoCountertopRuns(cabs, room);
+    const edgeProfile = room.countertop.edgeProfile ?? "eased";
+    const isTimber = /oak|walnut|timber|wood|teak/i.test(room.countertop.materialName ?? "");
     const ctMat = new THREE.MeshStandardMaterial({
       color: room.countertop.color || "#cbd5e1",
-      roughness: 0.38,
-      metalness: 0.08,
+      roughness: isTimber ? 0.56 : 0.28,
+      metalness: isTimber ? 0.04 : 0.1,
     });
     const sinkCutMat = new THREE.MeshBasicMaterial({ color: "#06b6d4", transparent: true, opacity: 0.68 });
     const hobCutMat = new THREE.MeshBasicMaterial({ color: "#f97316", transparent: true, opacity: 0.68 });
@@ -2342,6 +2377,29 @@ function buildRoom3D(room: RoomConfig, cabs: Cabinet[], S: Settings, root: THREE
       top.castShadow = true;
       top.receiveShadow = true;
       grp.add(top);
+
+      if (edgeProfile === "beveled" || edgeProfile === "bullnose") {
+        const lipH = edgeProfile === "bullnose" ? Math.max(8, slab.thickness * 0.45) : 6;
+        const lipD = 6;
+        const lip = new THREE.Mesh(new THREE.BoxGeometry(slab.width, lipH, lipD), ctMat);
+        lip.position.set(slab.x + slab.width / 2, slab.y + slab.thickness - lipH / 2, slab.z + slab.depth + lipD / 2 - 2);
+        lip.castShadow = true;
+        grp.add(lip);
+      } else if (edgeProfile === "waterfall" && slab.y > 0) {
+        const legH = slab.y;
+        const legT = slab.thickness;
+        const leftLeg = new THREE.Mesh(new THREE.BoxGeometry(legT, legH, slab.depth), ctMat);
+        leftLeg.position.set(slab.x + legT / 2, legH / 2, slab.z + slab.depth / 2);
+        leftLeg.castShadow = true;
+        leftLeg.receiveShadow = true;
+        grp.add(leftLeg);
+
+        const rightLeg = new THREE.Mesh(new THREE.BoxGeometry(legT, legH, slab.depth), ctMat);
+        rightLeg.position.set(slab.x + slab.width - legT / 2, legH / 2, slab.z + slab.depth / 2);
+        rightLeg.castShadow = true;
+        rightLeg.receiveShadow = true;
+        grp.add(rightLeg);
+      }
 
       if (slab.backsplashH > 0) {
         const bs = new THREE.Mesh(new THREE.BoxGeometry(slab.width, slab.backsplashH, 18), ctMat);

@@ -276,7 +276,7 @@ export function generateCncProgram(
     if (holeTool?.kind === "drill" && Math.abs(hole.dia - holeTool.diameter) > 0.1) {
       issues.push(`Hole ${index + 1} is Ø${number(hole.dia)}mm but T${holeTool.toolNumber} is Ø${number(holeTool.diameter)}mm; direct drilling will not create the specified diameter.`);
     }
-    if (holeTool?.kind === "router" && holeTool.diameter >= hole.dia) {
+    if (holeTool?.kind === "router" && (hole.kind === "hinge-screw" ? holeTool.diameter > hole.dia + 0.05 : holeTool.diameter >= hole.dia)) {
       issues.push(`Hole ${index + 1} is too small to area-clear with T${holeTool.toolNumber} (Ø${number(holeTool.diameter)}mm).`);
     }
   });

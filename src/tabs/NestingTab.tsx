@@ -1,14 +1,14 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { CircleStop, FileSpreadsheet, Maximize2, Minus, Package, PackageOpen, Play, Plus, Printer, Recycle, Search, TriangleAlert, Trash2, X, ZoomIn, ZoomOut } from "lucide-react";
-import type { Cabinet, OffcutStockItem, PanelItem, PartMaterial, ProjectInfo, Settings } from "../types";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, CircleStop, FileSpreadsheet, Magnet, Maximize2, Minus, Move, Package, PackageOpen, Play, Plus, Printer, Recycle, RotateCcw, RotateCw, Search, StickyNote, TriangleAlert, Trash2, X, ZoomIn, ZoomOut } from "lucide-react";
+import type { Cabinet, ManualSheetPlacementMap, OffcutStockItem, PanelItem, PartMaterial, ProjectInfo, Settings } from "../types";
 import { MATERIAL_LABEL } from "../types";
 import { allProjectPartsMerged, partToggleId, type CutListOverrides, type GrainOverrides, type RotationOverrides, type SizeOverrides, type SkipNestOverrides } from "../lib/model";
 import { partMatName, plyMaterialById, uid } from "../lib/defaults";
-import { NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, runNesting, nestingPartKey, nestingMaterialGroupKey, partColor, placedFeaturePoint, placedOutline, grainAxisOnSheet, type NestGroup, type NestRunProgress, type PlacedPart, type Sheet } from "../lib/nesting";
+import { NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, applyManualPlacementsToGroups, evaluateSheetPlacements, runNesting, nestingPartKey, nestingMaterialGroupKey, partColor, placedFeaturePoint, placedOutline, grainAxisOnSheet, snapPlacementPosition, type NestGroup, type NestRunProgress, type PlacedPart, type Sheet } from "../lib/nesting";
 import NestWorker from "../lib/nesting.worker?worker&inline";
 import { buildDxf, buildDxfFromSheets, dxfFileDefs, plyGroupMatch } from "../lib/dxf";
-import { download, downloadRaw, nestingCsv } from "../lib/export";
+import { download, downloadRaw, nestingCsv, openPrintWindow, stickersHtml } from "../lib/export";
 import { Btn, Chip, Empty, Stat } from "../components/ui";
 import { useUiTheme } from "../lib/theme";
 
@@ -24,6 +24,8 @@ export function NestingTab({
   skipNest = {},
   sizeOverride = {},
   cutListOverrides = {},
+  manualSheetPlacements = {},
+  setManualSheetPlacements,
   onSummaryChange,
 }: {
   cabinets: Cabinet[];
@@ -37,6 +39,8 @@ export function NestingTab({
   skipNest?: SkipNestOverrides;
   sizeOverride?: SizeOverrides;
   cutListOverrides?: CutListOverrides;
+  manualSheetPlacements?: ManualSheetPlacementMap;
+  setManualSheetPlacements?: (fn: (m: ManualSheetPlacementMap) => ManualSheetPlacementMap) => void;
   onSummaryChange?: (summary: { sheets: number; avgUtil: number } | null) => void;
 }) {
   // cut-list manual 90° rotations are part of the input — nesting packs the
@@ -79,6 +83,9 @@ export function NestingTab({
   const [newOffcutW, setNewOffcutW] = useState(900);
   const [newOffcutH, setNewOffcutH] = useState(600);
   const [newOffcutMat, setNewOffcutMat] = useState<PartMaterial>("plywood");
+  const [selectedPlacedKey, setSelectedPlacedKey] = useState<string | null>(null);
+  const [snapEnabled, setSnapEnabled] = useState(true);
+  const [nudgeStep, setNudgeStep] = useState<1 | 10>(10);
   const savedOffcuts = settings.offcutLibrary ?? [];
 
   /* ---- rule N — nest ONE MATERIAL at a time (faster budget, cleaner DXF) ---- */
@@ -132,6 +139,7 @@ export function NestingTab({
   const exportDxf = (labels: boolean) => {
     let n = 0;
     const defs = dxfFileDefs(settings);
+    const labelCfg = labels ? (settings.dxfLabelOptions ?? true) : false;
     // one-material mode → export ONLY that material's file. Plywood AND
     // veneer-back map through the shared rule-J match (the "def" group
     // belongs to the project-default file — same rule as buildDxf).
@@ -145,7 +153,7 @@ export function NestingTab({
             return true;
           });
     defsToExport.forEach((d) => {
-      const dxf = buildDxf(cabinets, settings, d.material, labels, grain, d.matId, panels, rotation, skipNest, sizeOverride);
+      const dxf = buildDxf(cabinets, settings, d.material, labelCfg, grain, d.matId, panels, rotation, skipNest, sizeOverride, manualSheetPlacements, cutListOverrides);
       if (dxf.includes("LINE")) {
         downloadRaw(`${d.filename}${labels ? "" : "_nolabel"}.dxf`, dxf);
         n++;
@@ -224,17 +232,45 @@ export function NestingTab({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [partsSig, matSelEff, settings]);
 
+  const groups = useMemo(
+    () => applyManualPlacementsToGroups(prog.groups, manualSheetPlacements, settings),
+    [prog.groups, manualSheetPlacements, settings],
+  );
+  const manualCount = Object.keys(manualSheetPlacements).length;
+
+  useEffect(() => {
+    if (!selectedPlacedKey) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (document.querySelector('[role="dialog"]')) return;
+      setSelectedPlacedKey(null);
+    };
+    window.addEventListener("keydown", onEsc);
+    return () => window.removeEventListener("keydown", onEsc);
+  }, [selectedPlacedKey]);
+
+  const selectedPlacement = useMemo(() => {
+    if (!selectedPlacedKey) return null;
+    for (const g of groups) {
+      for (const s of g.sheets) {
+        const idx = s.placed.findIndex((p) => p.instanceKey === selectedPlacedKey);
+        if (idx >= 0) return { group: g, sheet: s, placed: s.placed[idx], index: idx };
+      }
+    }
+    return null;
+  }, [groups, selectedPlacedKey]);
+
   useEffect(() => {
     if (!onSummaryChange) return;
     if (cabinets.length === 0 && panels.length === 0) {
       onSummaryChange(null);
       return;
     }
-    if (prog.groups.length === 0) return;
-    const sheets = prog.groups.reduce((a, g) => a + g.sheets.length, 0);
-    const avg = prog.groups.reduce((a, g) => a + g.avgUtil, 0) / prog.groups.length;
+    if (groups.length === 0) return;
+    const sheets = groups.reduce((a, g) => a + g.sheets.length, 0);
+    const avg = groups.reduce((a, g) => a + g.avgUtil, 0) / groups.length;
     onSummaryChange({ sheets, avgUtil: avg });
-  }, [cabinets.length, panels.length, prog.groups, onSummaryChange]);
+  }, [cabinets.length, panels.length, groups, onSummaryChange]);
 
   if (cabinets.length === 0 && panels.length === 0) {
     return (
@@ -244,7 +280,6 @@ export function NestingTab({
     );
   }
 
-  const groups = prog.groups;
   const sheetsTotal = groups.reduce((a, g) => a + g.sheets.length, 0);
   const avgUtil = groups.length ? groups.reduce((a, g) => a + g.avgUtil, 0) / groups.length : 0;
   const unplaced = groups.reduce((a, g) => a + g.unplaced, 0);
@@ -307,9 +342,18 @@ export function NestingTab({
   const setAllSheets = (on: boolean) => setSelSheets(new Set(on ? allSheetKeys : []));
   const exportSelected = (labels: boolean) => {
     if (!selectedRefs.length) return;
-    const dxf = buildDxfFromSheets(selectedRefs, settings, labels);
+    const labelCfg = labels ? (settings.dxfLabelOptions ?? true) : false;
+    const dxf = buildDxfFromSheets(selectedRefs, settings, labelCfg);
     downloadRaw(`nested_selected${labels ? "" : "_nolabel"}.dxf`, dxf);
     setProg((p) => ({ ...p, phase: `Exported ${selectedRefs.length} selected sheet(s) to DXF${labels ? "" : " (no labels)"}.` }));
+  };
+
+  const commitPlacedMove = (instanceKey: string, sheetIndex: number, x: number, y: number, rotated: boolean) => {
+    if (!setManualSheetPlacements) return;
+    setManualSheetPlacements((prev) => ({
+      ...prev,
+      [instanceKey]: { sheetIndex, x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10, rotated },
+    }));
   };
   const openSheetsPdf = (refs: typeof previewRefs, title: string) => {
     const drawings = new Map(
@@ -573,6 +617,9 @@ export function NestingTab({
           <Btn size="sm" onClick={() => openSheetsPdf(previewRefs.filter((ref) => selSheets.has(ref.key)), "Selected nesting sheets")} disabled={selectedRefs.length === 0} title="Open only selected sheets in a separate print-ready page">
             <Printer size={12} /> Sel PDF
           </Btn>
+          <Btn size="sm" onClick={() => openPrintWindow(stickersHtml(groups, settings, project))} disabled={groups.length === 0} title="Print sheet-grouped grain direction & offcut remnant stickers">
+            <StickyNote size={12} /> Sticker Sheet
+          </Btn>
           <Btn size="sm" variant="ok" onClick={exportOffcutInventory} disabled={offcutInventory.length === 0} title="Download stock list of all reusable remnants">
             <FileSpreadsheet size={12} /> Offcuts CSV ({offcutInventory.length})
           </Btn>
@@ -605,6 +652,111 @@ export function NestingTab({
           <span>
             <b>Nest-only size overrides active.</b> Nesting &amp; DXF use overridden dimensions while 3D model and drilling keep real geometry.
           </span>
+        </div>
+      )}
+
+      {/* Interactive Part Position & 4-Corner Coordinate Bar */}
+      {setManualSheetPlacements && (selectedPlacement || manualCount > 0) && (
+        <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-sky-500/30 bg-sky-50/75 dark:bg-[#0d1726] px-3 py-1.5 text-[11px]">
+          {selectedPlacement ? (() => {
+            const { sheet, placed } = selectedPlacement;
+            const ikey = placed.instanceKey!;
+            const margin = settings.sheetMargin;
+            const sw = sheet.sheetW || settings.sheetW;
+            const sh = sheet.sheetH || settings.sheetH;
+            const blX = Math.round((margin + placed.x) * 10) / 10;
+            const blY = Math.round((margin + placed.y) * 10) / 10;
+            const brX = Math.round((blX + placed.w) * 10) / 10;
+            const tlY = Math.round((blY + placed.h) * 10) / 10;
+            const canRotate = !placed.part.grain && !placed.part.noRotate;
+            const evalRes = evaluateSheetPlacements(sheet, settings);
+            const hasIssue = evalRes.collidingIndices.has(selectedPlacement.index) || evalRes.outOfBoundsIndices.has(selectedPlacement.index);
+            const applyBoardCorner = (nextCanonX: number, nextCanonY: number) => {
+              commitPlacedMove(ikey, sheet.index, nextCanonX, nextCanonY, placed.rotated);
+            };
+            const nudge = (dx: number, dy: number) => applyBoardCorner(placed.x + dx, placed.y + dy);
+            return (
+              <>
+                <div className="flex flex-wrap items-center gap-2 min-w-0">
+                  <span className="inline-flex items-center gap-1 font-semibold text-sky-900 dark:text-sky-200 whitespace-nowrap">
+                    <Move size={13} className="text-sky-600 dark:text-sky-400" />
+                    {placed.part.name}
+                  </span>
+                  <span className="font-mono text-[10.5px] text-ink-300 tabular-nums whitespace-nowrap">
+                    Sht #{sheet.index + 1} · {Math.round(placed.w)}×{Math.round(placed.h)}mm{placed.rotated ? " ↻" : ""} · ({sw}×{sh})
+                  </span>
+                  {hasIssue && (
+                    <Chip tone="red">Overlap / Margin Breach</Chip>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <label className="inline-flex items-center gap-1 text-[10.5px] font-mono text-ink-200">
+                    <span>BL X</span>
+                    <input type="number" step={1} className="inp !w-16 !py-0.5 !px-1 text-[10.5px] font-mono tabular-nums" value={blX}
+                      onChange={(e) => applyBoardCorner((Number(e.target.value) || 0) - margin, placed.y)} />
+                  </label>
+                  <label className="inline-flex items-center gap-1 text-[10.5px] font-mono text-ink-200">
+                    <span>BL Y</span>
+                    <input type="number" step={1} className="inp !w-16 !py-0.5 !px-1 text-[10.5px] font-mono tabular-nums" value={blY}
+                      onChange={(e) => applyBoardCorner(placed.x, (Number(e.target.value) || 0) - margin)} />
+                  </label>
+                  <label className="inline-flex items-center gap-1 text-[10.5px] font-mono text-ink-200">
+                    <span>BR X</span>
+                    <input type="number" step={1} className="inp !w-16 !py-0.5 !px-1 text-[10.5px] font-mono tabular-nums" value={brX}
+                      onChange={(e) => applyBoardCorner((Number(e.target.value) || 0) - margin - placed.w, placed.y)} />
+                  </label>
+                  <label className="inline-flex items-center gap-1 text-[10.5px] font-mono text-ink-200">
+                    <span>TL Y</span>
+                    <input type="number" step={1} className="inp !w-16 !py-0.5 !px-1 text-[10.5px] font-mono tabular-nums" value={tlY}
+                      onChange={(e) => applyBoardCorner(placed.x, (Number(e.target.value) || 0) - margin - placed.h)} />
+                  </label>
+                  <span className="hidden xl:inline text-[10px] font-mono text-ink-400 tabular-nums">
+                    TR({brX}, {tlY})
+                  </span>
+                  <span className="h-4 w-px bg-slate-300 dark:bg-white/[0.1]" />
+                  <div className="inline-flex items-center gap-0.5">
+                    <Btn size="sm" onClick={() => setNudgeStep((s) => (s === 1 ? 10 : 1))} title="Toggle nudge increment (1mm / 10mm)">{nudgeStep}mm</Btn>
+                    <Btn size="sm" onClick={() => nudge(-nudgeStep, 0)} aria-label="Nudge left"><ArrowLeft size={11} /></Btn>
+                    <Btn size="sm" onClick={() => nudge(nudgeStep, 0)} aria-label="Nudge right"><ArrowRight size={11} /></Btn>
+                    <Btn size="sm" onClick={() => nudge(0, -nudgeStep)} aria-label="Nudge down"><ArrowDown size={11} /></Btn>
+                    <Btn size="sm" onClick={() => nudge(0, nudgeStep)} aria-label="Nudge up"><ArrowUp size={11} /></Btn>
+                  </div>
+                  <Btn size="sm" disabled={!canRotate} title={canRotate ? "Rotate placed part 90°" : "Grain-locked part cannot rotate"}
+                    onClick={() => commitPlacedMove(ikey, sheet.index, placed.x, placed.y, !placed.rotated)}>
+                    <RotateCw size={11} /> 90°
+                  </Btn>
+                  <Btn size="sm" variant={snapEnabled ? "ok" : "ghost"} onClick={() => setSnapEnabled((s) => !s)} title="Toggle edge & clearance snap-assist while dragging">
+                    <Magnet size={11} /> {snapEnabled ? "Snap ON" : "Snap OFF"}
+                  </Btn>
+                  {manualSheetPlacements[ikey] && (
+                    <Btn size="sm" onClick={() => setManualSheetPlacements((prev) => {
+                      const next = { ...prev };
+                      delete next[ikey];
+                      return next;
+                    })}>
+                      <RotateCcw size={11} /> Reset Part
+                    </Btn>
+                  )}
+                  <Btn size="sm" variant="ghost" onClick={() => setSelectedPlacedKey(null)} aria-label="Deselect part">
+                    <X size={11} />
+                  </Btn>
+                </div>
+              </>
+            );
+          })() : (
+            <div className="flex items-center gap-2 text-ink-200">
+              <span><b>{manualCount}</b> manual part placement{manualCount === 1 ? "" : "s"} active (synced to DXF &amp; CNC). Click any part to adjust corners or drag.</span>
+            </div>
+          )}
+          {manualCount > 0 && (
+            <Btn size="sm" variant="danger" onClick={() => {
+              setManualSheetPlacements(() => ({}));
+              setSelectedPlacedKey(null);
+            }}>
+              <RotateCcw size={11} /> Reset All Manual ({manualCount})
+            </Btn>
+          )}
         </div>
       )}
 
@@ -853,6 +1005,10 @@ export function NestingTab({
               sheetKey={(s) => sheetKey(g, s)}
               targetSheetKey={targetSheetKey}
               targetPartKey={partTarget?.key ?? null}
+              selectedPlacedKey={selectedPlacedKey}
+              onSelectPlacedPart={setSelectedPlacedKey}
+              snapEnabled={snapEnabled}
+              onMovePlacedPart={setManualSheetPlacements ? commitPlacedMove : undefined}
             />
           ))}
         </div>
@@ -869,6 +1025,10 @@ function GroupView({
   sheetKey,
   targetSheetKey,
   targetPartKey,
+  selectedPlacedKey,
+  onSelectPlacedPart,
+  snapEnabled,
+  onMovePlacedPart,
 }: {
   g: NestGroup;
   S: Settings;
@@ -877,6 +1037,10 @@ function GroupView({
   sheetKey: (s: Sheet) => string;
   targetSheetKey: string | null;
   targetPartKey: string | null;
+  selectedPlacedKey: string | null;
+  onSelectPlacedPart: (instanceKey: string | null) => void;
+  snapEnabled: boolean;
+  onMovePlacedPart?: (instanceKey: string, sheetIndex: number, x: number, y: number, rotated: boolean) => void;
 }) {
   return (
     <div className="mb-6 last:mb-0">
@@ -910,6 +1074,10 @@ function GroupView({
               sheetKey={k}
               highlighted={targetSheetKey === k}
               targetPartKey={targetSheetKey === k ? targetPartKey : null}
+              selectedPlacedKey={selectedPlacedKey}
+              onSelectPlacedPart={onSelectPlacedPart}
+              snapEnabled={snapEnabled}
+              onMovePlacedPart={onMovePlacedPart}
             />
           );
         })}
@@ -934,6 +1102,10 @@ const SheetView = memo(function SheetView({
   sheetKey,
   highlighted,
   targetPartKey,
+  selectedPlacedKey,
+  onSelectPlacedPart,
+  snapEnabled,
+  onMovePlacedPart,
 }: {
   sheet: Sheet;
   S: Settings;
@@ -942,11 +1114,28 @@ const SheetView = memo(function SheetView({
   sheetKey?: string;
   highlighted: boolean;
   targetPartKey: string | null;
+  selectedPlacedKey: string | null;
+  onSelectPlacedPart: (instanceKey: string | null) => void;
+  snapEnabled: boolean;
+  onMovePlacedPart?: (instanceKey: string, sheetIndex: number, x: number, y: number, rotated: boolean) => void;
 }) {
   const theme = useUiTheme();
   const isDark = theme === "dark";
   const [zoomOpen, setZoomOpen] = useState(false);
   const [zoom, setZoom] = useState(1);
+  const [dragPreview, setDragPreview] = useState<{ index: number; key: string; x: number; y: number } | null>(null);
+  const dragStateRef = useRef<{
+    index: number;
+    key: string;
+    startClientX: number;
+    startClientY: number;
+    origCanonX: number;
+    origCanonY: number;
+    w: number;
+    h: number;
+    rotated: boolean;
+    moved: boolean;
+  } | null>(null);
   const sheetSvgRef = useRef<SVGSVGElement>(null);
   const zoomedSheetRef = useRef<HTMLDivElement>(null);
   const m = 26;
@@ -962,7 +1151,23 @@ const SheetView = memo(function SheetView({
   const gridY: number[] = [];
   for (let y = 200; y < SH; y += 200) gridY.push(y);
 
-  const placed = sheet.placed.map((p) => mirrorForDisplay(p, useW, useH, S.nestFrom));
+  const liveCanonicalSheet = useMemo(() => {
+    if (!dragPreview) return sheet;
+    return {
+      ...sheet,
+      placed: sheet.placed.map((p, idx) =>
+        idx === dragPreview.index ? { ...p, x: dragPreview.x, y: dragPreview.y } : p,
+      ),
+    };
+  }, [sheet, dragPreview]);
+
+  const { collidingIndices, outOfBoundsIndices } = useMemo(
+    () => evaluateSheetPlacements(liveCanonicalSheet, S),
+    [liveCanonicalSheet, S],
+  );
+  const sheetHasWarning = collidingIndices.size > 0 || outOfBoundsIndices.size > 0;
+
+  const placed = liveCanonicalSheet.placed.map((p) => mirrorForDisplay(p, useW, useH, S.nestFrom));
   const offcuts = sheet.offcuts.map((o) => {
     let { x, y } = o;
     if (S.nestFrom.includes("right")) x = useW - x - o.w;
@@ -981,25 +1186,67 @@ const SheetView = memo(function SheetView({
   useEffect(() => {
     if (!zoomOpen) return;
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setZoomOpen(false);
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        setZoomOpen(false);
+      }
     };
-    window.addEventListener("keydown", closeOnEscape);
-    return () => window.removeEventListener("keydown", closeOnEscape);
+    window.addEventListener("keydown", closeOnEscape, true);
+    return () => window.removeEventListener("keydown", closeOnEscape, true);
   }, [zoomOpen]);
+
+  const dxSign = S.nestFrom.includes("right") ? -1 : 1;
+  const dySign = S.nestFrom.includes("bottom") ? -1 : 1;
+
+  const handleSvgPointerMove = (event: React.PointerEvent<SVGSVGElement>) => {
+    const st = dragStateRef.current;
+    if (!st || !sheetSvgRef.current) return;
+    const rect = sheetSvgRef.current.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const deltaPxX = event.clientX - st.startClientX;
+    const deltaPxY = event.clientY - st.startClientY;
+    if (!st.moved && Math.hypot(deltaPxX, deltaPxY) < 3) return;
+    st.moved = true;
+    const scaleX = vw / rect.width;
+    const scaleY = vh / rect.height;
+    const rawCanonX = st.origCanonX + deltaPxX * scaleX * dxSign;
+    const rawCanonY = st.origCanonY + deltaPxY * scaleY * dySign;
+    const next = snapEnabled
+      ? snapPlacementPosition(sheet, st.index, rawCanonX, rawCanonY, st.w, st.h, S, 14)
+      : { x: Math.round(rawCanonX * 10) / 10, y: Math.round(rawCanonY * 10) / 10 };
+    setDragPreview({ index: st.index, key: st.key, x: next.x, y: next.y });
+  };
+
+  const handleSvgPointerUp = (event: React.PointerEvent<SVGSVGElement>) => {
+    const st = dragStateRef.current;
+    if (!st) return;
+    dragStateRef.current = null;
+    try {
+      (event.currentTarget as Element).releasePointerCapture?.(event.pointerId);
+    } catch {}
+    if (st.moved && dragPreview && onMovePlacedPart) {
+      onMovePlacedPart(st.key, sheet.index, dragPreview.x, dragPreview.y, st.rotated);
+    } else {
+      onSelectPlacedPart(st.key);
+    }
+    setDragPreview(null);
+  };
 
   return (
     <>
       <div
         id={sheetKey ? `nesting-sheet-${encodeURIComponent(sheetKey)}` : undefined}
         className={`nest-sheet-card relative cursor-pointer rounded-[5px] border p-2 transition-colors ${
-          highlighted
-            ? "border-sky-500 dark:border-sky-400 bg-sky-50/70 dark:bg-sky-400/[0.08] ring-2 ring-sky-500/40"
-            : selected
-              ? "border-sky-600 dark:border-sky-400/80 bg-sky-50/50 dark:bg-sky-400/[0.06]"
-              : "border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0a0f18] hover:border-slate-300 dark:hover:border-white/[0.18]"
+          sheetHasWarning
+            ? "border-red-500 bg-red-50/40 dark:bg-red-950/20 ring-2 ring-red-500/40"
+            : highlighted
+              ? "border-sky-500 dark:border-sky-400 bg-sky-50/70 dark:bg-sky-400/[0.08] ring-2 ring-sky-500/40"
+              : selected
+                ? "border-sky-600 dark:border-sky-400/80 bg-sky-50/50 dark:bg-sky-400/[0.06]"
+                : "border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0a0f18] hover:border-slate-300 dark:hover:border-white/[0.18]"
         }`}
         onClick={onToggle}
-        title={selected ? "Selected — click to unmark" : "Click to select this board for DXF export"}
+        title={selected ? "Selected — click to unmark" : "Click empty area to select this board for DXF export; drag parts to reposition"}
       >
         <div
           className={`absolute left-3 top-3 z-10 flex h-5 w-5 items-center justify-center rounded-[3px] border text-[11px] font-bold ${
@@ -1008,6 +1255,11 @@ const SheetView = memo(function SheetView({
         >
           ✓
         </div>
+        {sheetHasWarning && (
+          <div className="absolute left-10 top-3 z-10 rounded-[3px] border border-red-500/50 bg-red-600 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+            Collision / Margin
+          </div>
+        )}
         <button type="button" onClick={(event) => { event.stopPropagation(); setZoomOpen(true); }}
           className="absolute right-3 top-3 z-10 flex h-7 w-7 items-center justify-center rounded-[4px] border border-slate-300 dark:border-white/20 bg-white/90 dark:bg-black/75 text-slate-700 dark:text-ink-200 hover:border-sky-500 dark:hover:border-sky-400 hover:text-sky-700 dark:hover:text-sky-200"
           aria-label={`Magnify sheet ${sheet.index + 1}`} title="Magnify sheet">
@@ -1018,9 +1270,15 @@ const SheetView = memo(function SheetView({
           viewBox={`0 0 ${vw} ${vh}`}
           width={vw}
           height={vh}
-          className="block h-auto w-full"
+          className="block h-auto w-full touch-none"
           fontFamily="JetBrains Mono, monospace"
           data-nesting-sheet-key={sheetKey}
+          onPointerMove={handleSvgPointerMove}
+          onPointerUp={handleSvgPointerUp}
+          onPointerCancel={() => {
+            dragStateRef.current = null;
+            setDragPreview(null);
+          }}
         >
         <rect x="0" y="0" width={vw} height={vh} fill={isDark ? "#0a0f18" : "#ffffff"} />
         {gridX.map((x) => (
@@ -1043,11 +1301,30 @@ const SheetView = memo(function SheetView({
         ))}
         {/* parts */}
         {placed.map((pp, i) => {
+          const canon = liveCanonicalSheet.placed[i];
+          const ikey = pp.instanceKey ?? "";
           const cx = m + S.sheetMargin + pp.x;
           const cy = m + S.sheetMargin + pp.y;
           const pts = pp.part.shape === "poly" ? placedOutline(pp) : null;
           const label = pp.part.name.replace(/ \(row.*\)/, "");
           const isTargetPart = targetPartKey !== null && nestingPartKey(pp.part) === targetPartKey;
+          const isSelectedPart = selectedPlacedKey !== null && ikey !== "" && ikey === selectedPlacedKey;
+          const isErrorPart = collidingIndices.has(i) || outOfBoundsIndices.has(i);
+          const strokeColor = isErrorPart
+            ? "#ef4444"
+            : isSelectedPart
+              ? "#0284c7"
+              : isTargetPart
+                ? "#22d3ee"
+                : partColor(pp.part);
+          const fillColor = isErrorPart
+            ? "rgba(239,68,68,0.24)"
+            : isSelectedPart
+              ? "rgba(2,132,199,0.24)"
+              : isTargetPart
+                ? "rgba(34,211,238,0.28)"
+                : `${partColor(pp.part)}26`;
+          const strokeW = isErrorPart || isSelectedPart || isTargetPart ? "4" : "1.3";
           const grainAxis = grainAxisOnSheet(pp.part, pp.rotated);
           const axisSize = grainAxis === "X" ? pp.w : pp.h;
           const arrowLength = Math.min(axisSize * 0.62, 180);
@@ -1057,11 +1334,39 @@ const SheetView = memo(function SheetView({
           const grainY1 = grainAxis === "Y" ? cy + (pp.h - arrowLength) / 2 : cy + pp.h / 2;
           const grainY2 = grainAxis === "Y" ? cy + (pp.h + arrowLength) / 2 : cy + pp.h / 2;
           return (
-            <g key={i}>
+            <g
+              key={ikey || i}
+              style={{ cursor: onMovePlacedPart ? "grab" : "pointer" }}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (ikey) onSelectPlacedPart(ikey);
+              }}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                if (!ikey) return;
+                onSelectPlacedPart(ikey);
+                if (!onMovePlacedPart) return;
+                dragStateRef.current = {
+                  index: i,
+                  key: ikey,
+                  startClientX: e.clientX,
+                  startClientY: e.clientY,
+                  origCanonX: canon.x,
+                  origCanonY: canon.y,
+                  w: pp.w,
+                  h: pp.h,
+                  rotated: pp.rotated,
+                  moved: false,
+                };
+                try {
+                  sheetSvgRef.current?.setPointerCapture?.(e.pointerId);
+                } catch {}
+              }}
+            >
               {pts ? (
-                <polygon points={pts.map(([px, py]) => `${cx + px},${cy + py}`).join(" ")} fill={isTargetPart ? "rgba(34,211,238,0.28)" : `${partColor(pp.part)}26`} stroke={isTargetPart ? "#22d3ee" : partColor(pp.part)} strokeWidth={isTargetPart ? "4" : "1.3"} />
+                <polygon points={pts.map(([px, py]) => `${cx + px},${cy + py}`).join(" ")} fill={fillColor} stroke={strokeColor} strokeWidth={strokeW} />
               ) : (
-                <rect x={cx} y={cy} width={pp.w} height={pp.h} fill={isTargetPart ? "rgba(34,211,238,0.28)" : `${partColor(pp.part)}26`} stroke={isTargetPart ? "#22d3ee" : partColor(pp.part)} strokeWidth={isTargetPart ? "4" : "1.3"} />
+                <rect x={cx} y={cy} width={pp.w} height={pp.h} fill={fillColor} stroke={strokeColor} strokeWidth={strokeW} />
               )}
               {pp.part.holes.map((h, hi) => {
                 const [hx, hy] = placedFeaturePoint(pp, h.x, h.y);
@@ -1133,7 +1438,7 @@ const SheetView = memo(function SheetView({
           );
         })}
         <text x={m} y={vh - 10} fill={isDark ? "#38bdf8" : "#0284c7"} fontSize="13" fontWeight="700">
-          {sheet.isOffcut ? `OFFCUT #${sheet.index + 1}` : `Sheet ${sheet.index + 1}`} · {SW}×{SH}mm · util {(sheet.util * 100).toFixed(1)}% · {sheet.placed.length} parts
+          {sheet.isOffcut ? `OFFCUT #${sheet.index + 1}` : `Sheet ${sheet.index + 1}`} · {SW}×{SH}mm · util {(liveCanonicalSheet.util * 100).toFixed(1)}% · {liveCanonicalSheet.placed.length} parts
           {sheet.offcuts.length > 0 ? ` · ${sheet.offcuts.length} offcut${sheet.offcuts.length > 1 ? "s" : ""}` : ""}
         </text>
         {sheet.placed.some((pp) => pp.part.grain) && (
@@ -1144,7 +1449,7 @@ const SheetView = memo(function SheetView({
         </svg>
       </div>
       {zoomOpen && createPortal(
-        <div className="fixed inset-0 z-[100] flex flex-col bg-slate-900/75 dark:bg-[#070b12]/95 p-3 sm:p-5" role="dialog" aria-modal="true" aria-label={`Magnified sheet ${sheet.index + 1}`}>
+        <div data-esc-layer="lightbox" className="fixed inset-0 z-[100] flex flex-col bg-slate-900/75 dark:bg-[#070b12]/95 p-3 sm:p-5" role="dialog" aria-modal="true" aria-label={`Magnified sheet ${sheet.index + 1}`}>
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0a0f18] p-2.5 shadow-lg dark:shadow-none">
             <div className="text-sm font-semibold text-ink-100">Sheet {sheet.index + 1} · {SW} × {SH} mm</div>
             <div className="flex items-center gap-2">

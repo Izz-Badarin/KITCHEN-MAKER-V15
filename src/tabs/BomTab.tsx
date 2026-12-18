@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { allPartsMerged, allProjectPartsMerged, bandingByMaterial, columnFaceWidth, columnLayout, doorDims, effectiveHingeCount, glassDoorRefs, kickH, stackOn, stackedHeights, columnHasDrawers, type CutListOverrides, type RotationOverrides, type SizeOverrides, type SkipNestOverrides } from "../lib/model";
-import { fittingHardwareBom } from "../lib/polyboard";
+import { countertopBomRows, fittingHardwareBom } from "../lib/polyboard";
 import { nestParts } from "../lib/nesting";
 import { bomOrderQty, plyMaterialById, wastePctOf } from "../lib/defaults";
 import type { Cabinet, Customer, PanelItem, ProjectInfo, Settings } from "../types";
@@ -121,7 +121,7 @@ export function BomTab({ cabinets, settings, panels = [], grain = {}, rotation =
         const raw = cab.fullDoor as string;
         const fdSuffix = raw.includes("-") ? raw.split("-")[1] : "";
         const fdType = fdSuffix === "double" ? "double" : fdSuffix === "left" || fdSuffix === "right" ? "single" : cab.width > 620 ? "double" : "single";
-        const fdSpec: any = { type: fdType, style: "overlay", swing: fdSuffix === "right" ? "right" : "left", material: raw.startsWith("glass") ? "glass" : "mdf", mdfThk: settings.mdfThk, hingeBrand: "Universal 35mm", hasHandle: false, handlePos: "center", full: true, hingeCount: cab.fullDoorHinges };
+        const fdSpec: any = { type: fdType, style: "overlay", swing: fdSuffix === "right" ? "right" : "left", material: raw.startsWith("glass") ? "glass" : raw.startsWith("poly") || raw.startsWith("ply") ? "poly" : "mdf", mdfThk: settings.mdfThk, hingeBrand: "Universal 35mm", hasHandle: false, handlePos: "center", full: true, hingeCount: cab.fullDoorHinges };
         const dd = doorDims(cab.width, fullSpan, fdSpec, settings);
         hinges += qty * dd.count * effectiveHingeCount(fdSpec, dd.h);
       }
@@ -195,6 +195,9 @@ export function BomTab({ cabinets, settings, panels = [], grain = {}, rotation =
     if (shelfPins>0) rows.push({category:"Hardware",item:"Shelf pins (32mm)",qty:shelfPins,unit:"pcs",note:`${totalShelves} shelves ×4`});
     fittingHardwareBom(cabinets, settings).forEach((fh) => {
       rows.push({ category: "Hardware", item: fh.item, qty: fh.qty, unit: fh.unit, note: fh.spec });
+    });
+    countertopBomRows(cabinets, project?.room).forEach((ctRow) => {
+      rows.push(ctRow);
     });
     return rows;
   }, [cabinets, settings, panels, project, grain, rotation, skipNest, sizeOverride, cutListOverrides]);

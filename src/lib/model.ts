@@ -1,3 +1,4 @@
+import { isCuttablePart } from "../types";
 import type { Banding, Cabinet, CabinetType, ColumnSpec, CoverPanel, CutoutGeometry, DrawerLengthParameters, DrawerSlideProfile, DrawerSpec, DoorSpec, MdfFinish, PanelItem, Part, ProjectInfo, RowSpec, Settings } from "../types";
 import {
   DOOR_GAP_BETWEEN_DOUBLE,
@@ -508,9 +509,10 @@ export function doorMaterial(door: DoorSpec, S: Settings): { mat: Part["material
 }
 
 /** effective hinge count for one door leaf — the user override (1–6) wins,
- *  otherwise auto: 2 hinges, 3 when the leaf is 900mm or taller. Sliding = 0. */
-export function effectiveHingeCount(door: Pick<DoorSpec, "type" | "hingeCount">, leafH: number): number {
-  return door.type === "sliding" ? 0 : Math.max(1, Math.min(6, door.hingeCount ?? doorHingeCount(leafH)));
+ *  otherwise auto: 2 hinges, 3 when the leaf is 900mm or taller. Sliding and Polyboard doors = 0. */
+export function effectiveHingeCount(door: Pick<DoorSpec, "type" | "hingeCount" | "material">, leafH: number): number {
+  if (door.type === "sliding" || door.material === "poly") return 0;
+  return Math.max(1, Math.min(6, door.hingeCount ?? doorHingeCount(leafH)));
 }
 
 /* ---- MDF finish → edge-banding & grain rules ----
@@ -1430,7 +1432,13 @@ function buildColumn(
   // that column would otherwise duplicate it (one door per box).
   const suppressed = sides.suppressAllDoors === true || (!!sides.suppressDoor && col.door && !col.door.full);
   if (col.door && !col.fixed && (!hasDr || allHidden) && !suppressed)
-    genDoor(S, mk, col.door, faceW, col.door.full && sides.fullH ? sides.fullH : rowH, tag, col.id);
+    genDoor(S, mk, col.door, faceW, col.door.full && sides.fullH ? sides.fullH : rowH, tag, col.id, {
+      cab,
+      doorStartY: col.door.full ? 0 : y0,
+      spanH: col.door.full && sides.fullH ? sides.fullH : rowH,
+      col,
+      isFullSpan: !!col.door.full,
+    });
 
   // NOTE: hinge hardware produces NO holes in the plywood side panels — the
   // universal 35mm hinge cup is bored in the DOOR part itself (see genDoor).
@@ -1756,7 +1764,13 @@ function genCabinetFullDoor(S: Settings, mk: MkFn, cab: Cabinet) {
     hOverride: cab.fullDoorHOverride != null && cab.fullDoorHOverride > 0 ? cab.fullDoorHOverride : undefined,
     wOverride: cab.fullDoorWOverride != null && cab.fullDoorWOverride > 0 ? cab.fullDoorWOverride : undefined,
   };
-  genDoor(S, mk, door, cab.width, BH, " CABINET");
+  genDoor(S, mk, door, cab.width, BH, " CABINET", "cab", {
+    cab,
+    doorStartY: 0,
+    spanH: BH,
+    col: null,
+    isFullSpan: true,
+  });
 }
 
 /* ---- doors (no drilling — hinges/handles are hardware only) ----
@@ -1775,6 +1789,179 @@ export function hingeCupYs(dh: number, nHinges: number): number[] {
   const cupIn = dh >= 300 ? 140 : Math.max(20, Math.round(dh * 0.25));
   for (let k = 0; k < nHinges; k++) ys.push(nHinges === 1 ? dh / 2 : cupIn + (k * (dh - 2 * cupIn)) / (nHinges - 1));
   return ys;
+}
+
+export interface DoorObstacleBand {
+  lo: number;
+  hi: number;
+}
+
+export interface SolvedHingePositions {
+  ys: number[];
+  hasConflict: boolean;
+}
+
+export function collectDoorObstacleBands(
+  cab: Cabinet,
+  S: Settings,
+  col: ColumnSpec | null,
+  doorStartY: number,
+  doorSpanH: number,
+  isFullSpan: boolean,
+): DoorObstacleBand[] {
+  const T = S.bodyThk;
+  const cabS = resolveCabinetShelfSettings(cab, S);
+  const bands: DoorObstacleBand[] = [];
+  const pushCenter = (cy: number) => bands.push({ lo: cy - T / 2, hi: cy + T / 2 });
+
+  if (isFullSpan) {
+    let cumY = 0;
+    const heights = stackOn(cab) ? stackedHeights(cab) : [cab.height];
+    heights.forEach((bh, bi) => {
+      const bKick = bi === 0 ? kickH(cab, S) : 0;
+      const bH = Math.max(40, bh - bKick);
+      if (bi > 0) bands.push({ lo: cumY - T, hi: cumY + T });
+      const rowsInBox = stackOn(cab) ? cab.rows.filter((r) => (r.box ?? 0) === bi) : cab.rows;
+      let ry = cumY;
+      rowsInBox.forEach((r, ri) => {
+        if (ri > 0) pushCenter(ry);
+        ry += r.h;
+      });
+      cumY += bH;
+    });
+  }
+
+  const scanCols: Array<{ rowY: number; rowH: number; col: ColumnSpec }> = [];
+  if (isFullSpan) {
+    let ry = 0;
+    cab.rows.forEach((r) => {
+      r.columns.forEach((c) => scanCols.push({ rowY: ry, rowH: r.h, col: c }));
+      ry += r.h;
+    });
+  } else if (col) {
+    scanCols.push({ rowY: doorStartY, rowH: doorSpanH, col });
+  }
+
+  for (const entry of scanCols) {
+    const c = entry.col;
+    const nested = c.rows ?? [];
+    if (nested.length > 0) {
+      const total = nested.reduce((a, r) => a + r.h, 0) || 1;
+      let sy = entry.rowY;
+      nested.forEach((sub, si) => {
+        const subH = (sub.h / total) * entry.rowH;
+        if (si > 0) pushCenter(sy);
+        sy += subH;
+      });
+      continue;
+    }
+    const hasDr = columnHasDrawers(c);
+    const bank = hasDr ? drawerBank(c, entry.rowH, S) : { y: 0, h: 0 };
+    const aboveBank = c.drawerAlign !== "top";
+    const shelfZoneY = entry.rowY + (aboveBank ? bank.y + bank.h : 0);
+    const shelfZoneH = Math.max(0, aboveBank ? entry.rowH - bank.y - bank.h : bank.y);
+    if (hasDr && shelfZoneH > 20 && (c.shelves > 0 || c.splitter)) {
+      pushCenter(shelfZoneY);
+    }
+    if (c.shelves > 0 && shelfZoneH > 20) {
+      const manual = c.shelfMode === "manual" && (c.shelfPositions?.length ?? 0) > 0;
+      const pos = manual
+        ? (c.shelfPositions ?? []).slice(0, c.shelves).map((y) => clamp(y, 4, shelfZoneH - 4))
+        : Array.from({ length: c.shelves }, (_, k) => (shelfZoneH * (k + 1)) / (c.shelves + 1));
+      pos.forEach((py) => pushCenter(shelfZoneY + py));
+    }
+    if (hasDr && c.splitter && (c.splitterShelves ?? 0) > 0 && shelfZoneH > 20) {
+      const n = Math.max(1, Math.round(c.splitterShelves ?? 0));
+      const manual = c.shelfMode === "manual" && (c.shelfPositions?.length ?? 0) > 0;
+      const pos = manual
+        ? (c.shelfPositions ?? []).slice(0, n).map((y) => clamp(y, 4, shelfZoneH - 4))
+        : Array.from({ length: n }, (_, k) => (shelfZoneH * (k + 1)) / (n + 1));
+      pos.forEach((py) => pushCenter(shelfZoneY + py));
+    }
+    if ((c.rail ?? "off") !== "off" && c.railShelf) {
+      railShelfYs(c, cabS, entry.rowH).forEach((ry) => pushCenter(entry.rowY + ry));
+    }
+    const subs = c.sub ?? [];
+    if (subs.length > 0) {
+      const subH = entry.rowH / subs.length;
+      subs.forEach((sub, si) => {
+        if (si < subs.length - 1) pushCenter(entry.rowY + (si + 1) * subH);
+        if (sub.shelves > 0) {
+          for (let k = 0; k < sub.shelves; k++) {
+            pushCenter(entry.rowY + si * subH + (subH * (k + 1)) / (sub.shelves + 1));
+          }
+        }
+      });
+    }
+  }
+  return bands;
+}
+
+export function solveMdfHingePositions(
+  dh: number,
+  baseYs: number[],
+  bands: DoorObstacleBand[],
+  cupDia: number,
+  doorGap: number,
+  doorStartY: number,
+): SolvedHingePositions {
+  if (!baseYs.length || !bands.length) return { ys: baseYs, hasConflict: false };
+  const clearance = Math.max(22, cupDia / 2 + 6);
+  const localBands = bands.map((b) => ({
+    lo: b.lo - doorStartY - doorGap - clearance,
+    hi: b.hi - doorStartY - doorGap + clearance,
+  }));
+  const minEdge = dh >= 120 ? Math.max(45, cupDia / 2 + 12) : Math.max(12, cupDia / 2 + 2);
+  const loBound = Math.min(dh / 2, minEdge);
+  const hiBound = Math.max(dh / 2, dh - minEdge);
+  const minSep = Math.max(60, cupDia + 25);
+
+  const hitsBand = (y: number) => localBands.some((b) => y > b.lo && y < b.hi);
+  const minBandDist = (y: number) =>
+    localBands.reduce((best, b) => {
+      if (y > b.lo && y < b.hi) return Math.min(best, -Math.min(y - b.lo, b.hi - y));
+      const d = y <= b.lo ? b.lo - y : y - b.hi;
+      return Math.min(best, d);
+    }, Infinity);
+
+  const solved: number[] = [];
+  let hasConflict = false;
+  for (let i = 0; i < baseYs.length; i++) {
+    const y0 = baseYs[i];
+    const fitsPrev = (cand: number) => solved.every((p) => Math.abs(p - cand) >= minSep);
+    if (!hitsBand(y0) && fitsPrev(y0)) {
+      solved.push(y0);
+      continue;
+    }
+    let found: number | null = null;
+    const maxShift = Math.max(40, Math.round(dh * 0.45));
+    for (let d = 2; d <= maxShift; d += 2) {
+      for (const cand of [y0 + d, y0 - d]) {
+        if (cand >= loBound && cand <= hiBound && !hitsBand(cand) && fitsPrev(cand)) {
+          found = Math.round(cand * 10) / 10;
+          break;
+        }
+      }
+      if (found !== null) break;
+    }
+    if (found !== null) {
+      solved.push(found);
+    } else {
+      hasConflict = true;
+      let bestY = clamp(y0, loBound, hiBound);
+      let bestScore = -Infinity;
+      for (let cand = loBound; cand <= hiBound; cand += 4) {
+        if (!fitsPrev(cand)) continue;
+        const score = minBandDist(cand);
+        if (score > bestScore) {
+          bestScore = score;
+          bestY = Math.round(cand * 10) / 10;
+        }
+      }
+      solved.push(bestY);
+    }
+  }
+  return { ys: solved.sort((a, b) => a - b), hasConflict };
 }
 
 /**
@@ -1885,7 +2072,15 @@ export function glassDoorRefs(cabs: Cabinet[], S: Settings): Part[] {
   return out;
 }
 
-function genDoor(S: Settings, mk: MkFn, door: DoorSpec, faceW: number, rowH: number, tag: string, colId = "cab") {
+interface DoorGenContext {
+  cab?: Cabinet;
+  doorStartY?: number;
+  spanH?: number;
+  col?: ColumnSpec | null;
+  isFullSpan?: boolean;
+}
+
+function genDoor(S: Settings, mk: MkFn, door: DoorSpec, faceW: number, rowH: number, tag: string, colId = "cab", ctx?: DoorGenContext) {
   if (door.material === "glass") return; // aluminum + glass — purchased, nothing to cut
   const { w: dw, h: dh, count } = doorDims(faceW, rowH, door, S);
   const { mat, thk } = doorMaterial(door, S);
@@ -1895,10 +2090,18 @@ function genDoor(S: Settings, mk: MkFn, door: DoorSpec, faceW: number, rowH: num
   // banding rule: plywood always banded · MDF banded only when oak
   const band: Banding = door.material === "mdf" ? mdfBand(S, finish) : { top: true, bottom: true, left: true, right: true };
   const finishNote = door.material === "mdf" ? (finish === "oak" ? " · MDF oak · banding: LWLW" : " · MDF white · no banding") : " · banding: LWLW";
-  // universal 35mm hinge — cups are bored in the DOOR (never the side panels)
+  // universal 35mm hinge — MDF doors get Ø35mm cup + 2 fixing screws (shelf-collision checked).
+  // Polyboard doors intentionally get 0 hinge holes and 0 hinge notes.
   const nHinges = effectiveHingeCount(door, dh);
-  // hinge Y positions from the door bottom (rule E) — see hingeCupYs()
-  const cupYs = hingeCupYs(dh, nHinges);
+  const baseCupYs = hingeCupYs(dh, nHinges);
+  const bands = ctx?.cab && door.material === "mdf" && nHinges > 0
+    ? collectDoorObstacleBands(ctx.cab, S, ctx.col ?? null, ctx.doorStartY ?? 0, ctx.spanH ?? rowH, !!ctx.isFullSpan)
+    : [];
+  const solved = door.material === "mdf" && nHinges > 0
+    ? solveMdfHingePositions(dh, baseCupYs, bands, S.hingeCupDiameter, S.doorGap, ctx?.doorStartY ?? 0)
+    : { ys: baseCupYs, hasConflict: false };
+  const cupYs = solved.ys;
+  const shiftedByShelf = cupYs.some((y, idx) => Math.abs(y - (baseCupYs[idx] ?? y)) > 0.5);
   // cup X: on the hinged edge of each leaf (L leaf → left edge, R leaf → right edge)
   const cupX = (j: number) => {
     const hingedLeft = count === 1 ? door.swing === "left" : j === 0;
@@ -1912,7 +2115,25 @@ function genDoor(S: Settings, mk: MkFn, door: DoorSpec, faceW: number, rowH: num
       door.type === "sliding"
         ? `Sliding door${tag} #${j + 1}`
         : `Door${tag}${count === 2 ? (j === 0 ? " L" : " R") : ""}`;
-    const holes = cupYs.map((y) => ({ x: cupX(j), y, dia: S.hingeCupDiameter, depth: S.hingeCupDepth, kind: "hinge" as const }));
+    const hingedLeft = count === 1 ? door.swing === "left" : j === 0;
+    const cx = cupX(j);
+    const screwX = clamp(hingedLeft ? cx + 9.5 : cx - 9.5, 4, Math.max(4, dw - 4));
+    const holes: Part["holes"] = door.material === "mdf" && nHinges > 0
+      ? cupYs.flatMap((y) => {
+          const sy1 = clamp(y - 22.5, 6, Math.max(6, dh - 6));
+          const sy2 = clamp(y + 22.5, 6, Math.max(6, dh - 6));
+          return [
+            { x: cx, y, dia: S.hingeCupDiameter, depth: S.hingeCupDepth, kind: "hinge" as const },
+            { x: screwX, y: sy1, dia: 4, depth: 12, kind: "hinge-screw" as const },
+            { x: screwX, y: sy2, dia: 4, depth: 12, kind: "hinge-screw" as const },
+          ];
+        })
+      : [];
+    const hingeNote = door.type === "sliding"
+      ? " · sliding track"
+      : door.material === "poly"
+        ? " · no hinge cups"
+        : ` · ${nHinges}× Universal 35mm hinge Ø${S.hingeCupDiameter} cup + 2 screws${shiftedByShelf ? " (shelf-safe)" : ""}`;
     mk({
       panelKey: `door:${colId}:${j}`,
       name: nm,
@@ -1923,7 +2144,7 @@ function genDoor(S: Settings, mk: MkFn, door: DoorSpec, faceW: number, rowH: num
       band,
       grain,
       holes,
-      note: `${door.style} · ${matNote}${nHinges ? ` · ${nHinges}× Universal 35mm hinge Ø${S.hingeCupDiameter} cup` : " · sliding track"}${finishNote}${fullNote}`,
+      note: `${door.style} · ${matNote}${hingeNote}${finishNote}${fullNote}`,
     });
   }
 }
@@ -2204,6 +2425,7 @@ export function allParts(
   rot: RotationOverrides = {},
   skip: SkipNestOverrides = {},
   size: SizeOverrides = {},
+  cutList: CutListOverrides = {},
 ): Part[] {
   // panels are top-level project parts (oak MDF panel, plyboard panel, etc.) that sit
   // outside any cabinet — they flow through cut list / nesting / DXF / BOM like cabinet parts.
@@ -2213,7 +2435,7 @@ export function allParts(
   // downstream consumer (cut list merge, nesting, DXF, drilling, reports)
   // sees the rotated piece exactly as the user chose it
   const out = applyGrain(applyManualRotation([...panelParts, ...rotated], rot), S, ov);
-  if (Object.keys(skip).length === 0 && Object.keys(size).length === 0) return out;
+  if (Object.keys(skip).length === 0 && Object.keys(size).length === 0 && Object.keys(cutList).length === 0) return out;
   return out.map((p) => {
     // canonicalId is the STABLE pre-override id — captured before the nest-only
     // size override changes w/h, so every cut-list toggle keeps targeting this row
@@ -2223,6 +2445,14 @@ export function allParts(
     const so = size[cid];
     if (so && Number.isFinite(so.w) && so.w > 0 && Number.isFinite(so.h) && so.h > 0) {
       q = { ...q, w: so.w, h: so.h, sizeOverride: { w: so.w, h: so.h } };
+    }
+    const cut = cutList[cid];
+    if (cut) {
+      q = {
+        ...q,
+        ...(cut.number !== undefined ? { partNumber: cut.number } : {}),
+        ...(Number.isFinite(cut.qty) ? { qty: Math.max(1, Math.round(cut.qty!)) } : {}),
+      };
     }
     return q;
   });
@@ -2268,15 +2498,17 @@ export function allProjectPartsMerged(
   S: Settings,
   project?: ProjectInfo | null,
   ov: GrainOverrides = {},
-  panels: PanelItem[] = [],
+  panels: PanelItem[] = project?.panels ?? [],
   rot: RotationOverrides = {},
   skip: SkipNestOverrides = {},
   size: SizeOverrides = {},
   cutList: CutListOverrides = {},
 ): Part[] {
-  const base = allPartsMerged(cabs, S, ov, panels, rot, skip, size, cutList);
+  const base = allPartsMerged(cabs, S, ov, panels, rot, skip, size, cutList).filter(isCuttablePart);
   if (!project?.room) return base;
-  const roomParts = generateRoomParts(project, cabs, S).map(rotatePartOnce);
+  const roomParts = generateRoomParts(project, cabs, S)
+    .filter(isCuttablePart)
+    .map(rotatePartOnce);
   const extra = mergePieces(applyGrain(applyManualRotation(roomParts, rot), S, ov));
   return [...base, ...extra];
 }
@@ -2481,7 +2713,17 @@ export function validateCabinet(c: Cabinet, S: Settings): { level: "err" | "warn
         const { w: dw, h: dh } = doorDims(faceW, r.h, col.door, S);
         if (dw < 130) out.push({ level: "warn", msg: `${label}: door leaf ${Math.round(dw)}mm wide (too narrow)` });
         if (dw > 620) out.push({ level: "warn", msg: `${label}: door leaf ${Math.round(dw)}mm wide (consider double)` });
-        if (dh >= 900 && doorHingeCount(dh) < 3) out.push({ level: "warn", msg: `${label}: tall door needs 3 hinges` });
+        if (col.door.material !== "poly" && dh >= 900 && doorHingeCount(dh) < 3) out.push({ level: "warn", msg: `${label}: tall door needs 3 hinges` });
+        if (col.door.material === "mdf") {
+          const nH = effectiveHingeCount(col.door, dh);
+          const spanH = col.door.full ? BH : r.h;
+          const doorStartY = col.door.full ? 0 : c.rows.slice(0, i).reduce((acc, rr) => acc + rr.h, 0);
+          const bands = collectDoorObstacleBands(c, S, col, doorStartY, spanH, !!col.door.full);
+          const solved = solveMdfHingePositions(dh, hingeCupYs(dh, nH), bands, S.hingeCupDiameter, S.doorGap, doorStartY);
+          if (solved.hasConflict) {
+            out.push({ level: "warn", msg: `${label}: MDF door hinge position conflicts with internal shelf — adjust shelf height or hinge count` });
+          }
+        }
       }
       if (!columnHasDrawers(col) && col.shelves > 0) {
         const gap = shelfGap(r.h, col.shelves, cabS);

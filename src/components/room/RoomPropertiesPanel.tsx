@@ -18,13 +18,14 @@ import {
 } from "lucide-react";
 import type {
   Cabinet,
+  CountertopEdgeProfile,
   DoorMaterial,
   MdfFinish,
   RoomConfig,
   RoomOpeningKind,
   Settings,
 } from "../../types";
-import { plyMaterialById, plyMaterialsOf } from "../../lib/defaults";
+import { COUNTERTOP_FINISH_PRESETS, plyMaterialById, plyMaterialsOf } from "../../lib/defaults";
 import {
   CABINET_FINISH_PRESETS,
   applyCabinetDoorMaterial,
@@ -306,6 +307,79 @@ export function RoomPropertiesPanel({
                   className="tabular-nums"
                 />
               </PropRow>
+              <PropRow label="Edge Profile">
+                <select
+                  value={room.countertop.edgeProfile ?? "eased"}
+                  disabled={!room.countertop.enabled}
+                  onChange={(e) =>
+                    onChangeRoom(
+                      {
+                        ...room,
+                        countertop: {
+                          ...room.countertop,
+                          edgeProfile: e.target.value as CountertopEdgeProfile,
+                        },
+                      },
+                      "Countertop edge profile",
+                    )
+                  }
+                  className="inp w-full text-[11px]"
+                >
+                  <option value="eased">Eased Straight</option>
+                  <option value="beveled">Beveled Chamfer</option>
+                  <option value="bullnose">Bullnose Half-Round</option>
+                  <option value="waterfall">Waterfall Miter Legs</option>
+                </select>
+              </PropRow>
+              <div className="px-2.5 pb-2 space-y-1.5">
+                <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-ink-400">
+                  <span>Countertop Swatch</span>
+                  <span className="truncate max-w-[130px] text-ink-200 normal-case font-medium">
+                    {room.countertop.materialName}
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-1">
+                  {COUNTERTOP_FINISH_PRESETS.map((preset) => {
+                    const active =
+                      room.countertop.color.toLowerCase() === preset.color.toLowerCase() &&
+                      room.countertop.materialName === preset.name;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        disabled={!room.countertop.enabled}
+                        onClick={() =>
+                          onChangeRoom(
+                            {
+                              ...room,
+                              showCountertopIn3D: true,
+                              countertop: {
+                                ...room.countertop,
+                                materialName: preset.materialName,
+                                color: preset.color,
+                                edgeProfile: preset.edgeProfile,
+                              },
+                            },
+                            `Countertop ${preset.name}`,
+                          )
+                        }
+                        title={`${preset.name} (${preset.category})`}
+                        className={`flex items-center gap-1 rounded-[4px] border px-1.5 py-1 text-left text-[10px] transition-colors ${
+                          active
+                            ? "border-sky-500 bg-sky-500/10 text-ink-100 font-semibold"
+                            : "border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-black/20 text-ink-300 hover:border-sky-500/50"
+                        } disabled:opacity-45`}
+                      >
+                        <span
+                          className="h-3 w-3 shrink-0 rounded-sm border border-black/20"
+                          style={{ backgroundColor: preset.color }}
+                        />
+                        <span className="truncate">{preset.name.split(" ")[0]}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
               <PropRow label="Plinth">
                 <label className="flex items-center gap-2 text-[11.5px] text-ink-200 cursor-pointer">
                   <input

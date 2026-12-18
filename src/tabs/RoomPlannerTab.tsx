@@ -4,12 +4,15 @@ import {
   AlertTriangle,
   ArrowRight,
   Box,
+  Camera,
   Check,
   Columns2,
   DoorOpen,
+  Download,
   Eye,
   EyeOff,
   Factory,
+  FileText,
   LayoutGrid,
   Magnet,
   Maximize2,
@@ -22,9 +25,16 @@ import {
   SquareSplitHorizontal,
   Undo2,
   View,
+  X,
 } from "lucide-react";
-import type { Cabinet, ProjectInfo, RoomConfig, Settings } from "../types";
+import type { Cabinet, Customer, ProjectInfo, RoomConfig, Settings } from "../types";
 import { Btn, Num } from "../components/ui";
+import {
+  clientPresentationPackHtml,
+  frontElevationSvg,
+  openPrintWindow,
+  svgToPngDataUrl,
+} from "../lib/export";
 import { ThreeCanvas } from "../components/ThreeCanvas";
 import {
   CATALOG_DRAG_MIME,
@@ -82,6 +92,7 @@ export function RoomPlannerTab({
   onEditCabinet,
   onDropCatalogPreset,
   onNavigateToManufacturing,
+  customers = [],
 }: {
   cabinets: Cabinet[];
   settings: Settings;
@@ -94,6 +105,7 @@ export function RoomPlannerTab({
   onEditCabinet: (id: string) => void;
   onDropCatalogPreset: (payload: CatalogDragPayload) => void;
   onNavigateToManufacturing?: () => void;
+  customers?: Customer[];
 }) {
   const viewer = useRef<CabinetViewer | null>(null);
   const room = useMemo(() => migrateRoomConfig(project.room), [project.room]);
@@ -124,6 +136,60 @@ export function RoomPlannerTab({
   const [confirmAutoArrange, setConfirmAutoArrange] = useState(false);
   const [dragOver3D, setDragOver3D] = useState(false);
   const [fitTrigger, setFitTrigger] = useState(1);
+  const [lightboxPng, setLightboxPng] = useState<string | null>(null);
+  const [exportingPack, setExportingPack] = useState(false);
+
+  const captureRoomRenderPng = useCallback((): string => {
+    const dataUrl = viewer.current?.captureCleanPng({ scale: 1.5, hideGrid: true }) ?? "";
+    if (dataUrl) {
+      try {
+        localStorage.setItem("cnc-last-3d-png", dataUrl);
+      } catch {}
+    }
+    return dataUrl;
+  }, []);
+
+  const handleCapturePng = () => {
+    if (viewMode === "2d") {
+      setViewMode("split");
+      setStatusBanner("Switched to Split view — click Hi-Res PNG again once 3D viewport finishes loading.");
+      return;
+    }
+    const dataUrl = captureRoomRenderPng();
+    if (dataUrl) setLightboxPng(dataUrl);
+  };
+
+  const handleDownloadPng = (dataUrl: string) => {
+    const a = document.createElement("a");
+    a.href = dataUrl;
+    a.download = `${(project.name?.trim() || "kitchen-room-3d").replace(/[^\w.-]+/g, "_")}.png`;
+    a.click();
+  };
+
+  const handlePresentationPack = async () => {
+    if (exportingPack) return;
+    setExportingPack(true);
+    try {
+      let render3dPng = lightboxPng || (viewMode !== "2d" ? captureRoomRenderPng() : "");
+      if (!render3dPng) {
+        try {
+          render3dPng = localStorage.getItem("cnc-last-3d-png") || "";
+        } catch {}
+      }
+      const elevSvg = frontElevationSvg(cabinets, project.panels ?? []);
+      const elevationPng = elevSvg ? await svgToPngDataUrl(elevSvg, 1800) : "";
+      const html = clientPresentationPackHtml(cabinets, settings, {
+        project,
+        customers,
+        panels: project.panels ?? [],
+        render3dPng,
+        elevationPng,
+      });
+      openPrintWindow(html);
+    } finally {
+      setExportingPack(false);
+    }
+  };
 
   // Status feedback
   const [cursorReadout, setCursorReadout] = useState<RoomCursorReadout>({ x: 0, z: 0 });
@@ -344,10 +410,19 @@ export function RoomPlannerTab({
         return;
       }
       if (e.key === "Escape") {
-        if (tool !== "select") {
+        e.preventDefault();
+        e.stopPropagation();
+        if (lightboxPng) {
+          setLightboxPng(null);
+        } else if (confirmAutoArrange) {
+          setConfirmAutoArrange(false);
+        } else if (quickRoomOpen || snapPopoverOpen) {
+          setQuickRoomOpen(false);
+          setSnapPopoverOpen(false);
+        } else if (tool !== "select") {
           setTool("select");
           setMeasureReadout(null);
-        } else {
+        } else if (selection.kind !== "none") {
           handleSelect({ kind: "none" });
         }
         return;
@@ -381,9 +456,9 @@ export function RoomPlannerTab({
         }
       }
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [commitRoom, handleDeleteCabinetDirect, handleRedo, handleSelect, handleUndo, selection, tool]);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [commitRoom, confirmAutoArrange, handleDeleteCabinetDirect, handleRedo, handleSelect, handleUndo, lightboxPng, quickRoomOpen, selection, snapPopoverOpen, tool]);
 
   // 3D Cabinets payload preserving wall elevation Y
   const roomCabinets = useMemo(
@@ -915,6 +990,23 @@ export function RoomPlannerTab({
         <button
           type="button"
           className="cad-toolbtn ml-auto"
+          onClick={handleCapturePng}
+          title="Capture high-resolution 3D PNG preview"
+        >
+          <Camera size={12} /> Hi-Res PNG
+        </button>
+        <button
+          type="button"
+          className="cad-toolbtn"
+          disabled={exportingPack || cabinets.length === 0}
+          onClick={() => void handlePresentationPack()}
+          title="Print Client Presentation Pack (3D PNG + Front Elevation + Finishes + Quote)"
+        >
+          <FileText size={12} /> {exportingPack ? "Preparing..." : "Presentation Pack"}
+        </button>
+        <button
+          type="button"
+          className="cad-toolbtn"
           onClick={() => setConfirmAutoArrange(true)}
           disabled={cabinets.length === 0}
         >
@@ -1113,6 +1205,42 @@ export function RoomPlannerTab({
           </span>
         </div>
       </footer>
+
+      {lightboxPng && (
+        <div
+          data-esc-layer="lightbox"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Room 3D High-Resolution Render Preview"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          onClick={() => setLightboxPng(null)}
+        >
+          <div
+            className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-lg border border-slate-300 dark:border-white/[0.14] bg-white dark:bg-[#0c1523] shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-white/[0.08] px-4 py-2.5">
+              <div className="text-[12.5px] font-bold text-ink-100">
+                Room 3D Architectural Render Preview
+              </div>
+              <div className="flex items-center gap-2">
+                <Btn size="sm" variant="default" onClick={() => handleDownloadPng(lightboxPng)}>
+                  <Download size={12} /> Download PNG
+                </Btn>
+                <Btn size="sm" variant="primary" onClick={() => void handlePresentationPack()}>
+                  <FileText size={12} /> Presentation Pack
+                </Btn>
+                <Btn size="sm" variant="ghost" onClick={() => setLightboxPng(null)} aria-label="Close Preview">
+                  <X size={14} /> Close (Esc)
+                </Btn>
+              </div>
+            </div>
+            <div className="flex-1 overflow-auto bg-[#eef2f7] dark:bg-[#070b12] p-4 flex items-center justify-center">
+              <img src={lightboxPng} alt="Room 3D Render Preview" className="max-h-[78vh] w-auto rounded border border-slate-300 dark:border-white/[0.1] shadow-lg" />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

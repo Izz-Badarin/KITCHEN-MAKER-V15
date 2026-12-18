@@ -142,9 +142,10 @@ export function recognizePartOperations(
     };
   };
 
-  // 1. Holes: Hinge cups, shelf pins, drawer slide bores, fitting bores, through/blind
+  // 1. Holes: Hinge cups, hinge screws, shelf pins, drawer slide bores, fitting bores, through/blind
   part.holes.forEach((hole, index) => {
-    const isHinge = hole.kind === "hinge" || Math.abs(hole.dia - 35) <= 1;
+    const isHingeScrew = hole.kind === "hinge-screw";
+    const isHinge = !isHingeScrew && (hole.kind === "hinge" || Math.abs(hole.dia - 35) <= 1);
     const isShelf = hole.kind === "shelf";
     const isFitting = hole.kind === "fitting";
     const isThrough = hole.depth >= part.thickness - 0.1;
@@ -172,12 +173,14 @@ export function recognizePartOperations(
 
     const kindLabel = isHinge
       ? "Hinge Cup Ø35"
-      : isShelf
-        ? `Shelf Pin Ø${hole.dia}`
-        : isFitting
-          ? `Fitting Ø${hole.dia}`
-          : hole.kind === "slide"
-            ? `Slide Bore Ø${hole.dia}`
+      : isHingeScrew
+        ? `Hinge Screw Ø${hole.dia}`
+        : isShelf
+          ? `Shelf Pin Ø${hole.dia}`
+          : isFitting
+            ? `Fitting Ø${hole.dia}`
+            : hole.kind === "slide"
+              ? `Slide Bore Ø${hole.dia}`
             : `Bore Ø${hole.dia}`;
 
     const opId = `${partKey}::hole-${index}`;

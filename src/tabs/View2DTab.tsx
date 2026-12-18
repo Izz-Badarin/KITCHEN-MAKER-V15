@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, FileImage, Layers2, Paintbrush, RotateCcw, RotateCw, Ruler, X } from "lucide-react";
 import type { Cabinet, PanelItem, Settings } from "../types";
-import { backThkOf, columnHasDrawers, columnLayout, coverPanelDims, drawerBank, kickH, railShelfYs, stackOn, stackedHeights } from "../lib/model";
+import { backThkOf, collectDoorObstacleBands, columnFaceWidth, columnHasDrawers, columnLayout, coverPanelDims, doorDims, drawerBank, effectiveHingeCount, hingeCupYs, kickH, mdfBanded, railShelfYs, solveMdfHingePositions, stackOn, stackedHeights } from "../lib/model";
 import { Btn, Empty } from "../components/ui";
 import { CabinetMaterialStudio } from "../components/CabinetMaterialStudio";
 import { downloadRaw, frontElevationDxf, frontElevationHtml, openPrintWindow } from "../lib/export";
@@ -364,7 +364,11 @@ export function View2DTab({
     const t = e.target as HTMLElement | null;
     if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) return;
     if (e.key === "Escape") {
-      setSel([]);
+      if (materialsOpen) {
+        setMaterialsOpen(false);
+      } else {
+        setSel([]);
+      }
       return;
     }
     if (!sel[0]) return;
@@ -836,6 +840,45 @@ export function buildFrontSvg(cabs: Cabinet[], S: Settings, opts?: SvgOpts, pane
   for (let gy = 70; gy <= H; gy += 50) out += `<line x1="0" y1="${gy}" x2="${W}" y2="${gy}" stroke="${pal.grid}"/>`;
   for (let gx = 0; gx <= W; gx += 50) out += `<line x1="${gx}" y1="0" x2="${gx}" y2="${H}" stroke="${pal.grid}"/>`;
   out += `<line x1="0" y1="${base}" x2="${W}" y2="${base}" stroke="${pal.floor}" stroke-width="2"/>`;
+  out += `<g transform="translate(16,14)">
+    <rect x="0" y="0" width="388" height="22" rx="4" fill="${pal.jointBg}" stroke="${pal.grid}"/>
+    <line x1="10" y1="11" x2="26" y2="11" stroke="#d97706" stroke-width="2.4"/>
+    <text x="31" y="14" fill="${pal.subLabelColor}" font-size="9">Oak/Ply Banded</text>
+    <circle cx="132" cy="11" r="4.5" fill="none" stroke="#0284c7" stroke-width="1.3"/>
+    <circle cx="136" cy="7.5" r="1.4" fill="#e11d48"/>
+    <circle cx="136" cy="14.5" r="1.4" fill="#e11d48"/>
+    <text x="144" y="14" fill="${pal.subLabelColor}" font-size="9">MDF Ø35 + 2 Screws (0 on Polyboard)</text>
+  </g>`;
+
+  const drawBandingIndicator = (bx: number, by: number, bw: number, bh: number, color: string) => {
+    const pad = Math.min(2.2, bw * 0.08, bh * 0.08);
+    if (bw <= 6 || bh <= 6) return "";
+    return `<rect x="${f(bx + pad)}" y="${f(by + pad)}" width="${f(bw - 2 * pad)}" height="${f(bh - 2 * pad)}" fill="none" stroke="${color}" stroke-width="1.7" stroke-dasharray="6 2" opacity="0.9"/>`;
+  };
+
+  const drawMdfHinges = (
+    leafX: number,
+    leafTop: number,
+    leafW: number,
+    leafHpx: number,
+    ddH: number,
+    cupYs: number[],
+    hingedLeft: boolean,
+  ) => {
+    let hs = "";
+    const edgePx = Math.min(leafW * 0.35, Math.max(4, S.hingeCupEdge * sc));
+    const cupX = hingedLeft ? leafX + edgePx : leafX + leafW - edgePx;
+    const cupR = Math.max(3, Math.min(7.5, (S.hingeCupDiameter / 2) * sc));
+    const screwDx = (hingedLeft ? 1 : -1) * Math.max(2.5, Math.min(5.5, 9.5 * sc));
+    const screwDy = Math.max(3.5, Math.min(9.5, 22.5 * sc));
+    cupYs.forEach((cupMm) => {
+      const cy = leafTop + leafHpx - (cupMm / Math.max(1, ddH)) * leafHpx;
+      hs += `<circle cx="${f(cupX)}" cy="${f(cy)}" r="${f(cupR)}" fill="none" stroke="#0284c7" stroke-width="1.3" opacity="0.95"/>`;
+      hs += `<circle cx="${f(cupX + screwDx)}" cy="${f(cy - screwDy)}" r="1.5" fill="#e11d48"/>`;
+      hs += `<circle cx="${f(cupX + screwDx)}" cy="${f(cy + screwDy)}" r="1.5" fill="#e11d48"/>`;
+    });
+    return hs;
+  };
 
   draw.forEach((p, ci) => {
     const cab = p.cab;
@@ -915,9 +958,15 @@ export function buildFrontSvg(cabs: Cabinet[], S: Settings, opts?: SvgOpts, pane
             if (d.hidden) {
               const fill = d.frontMdf ? (customFinish ?? pal.innerMdfFill) : pal.innerFill;
               out += `<rect x="${f(colX + inset)}" y="${f(yy + g)}" width="${f(Math.max(4, colW - 2 * inset))}" height="${f(fh - 2 * g)}" fill="${fill}" stroke="${pal.innerStroke}" stroke-dasharray="5 3" rx="2"/>`;
+              if (d.frontMdf && mdfBanded(S)) {
+                out += drawBandingIndicator(colX + inset, yy + g, Math.max(4, colW - 2 * inset), fh - 2 * g, "#d97706");
+              }
               out += `<text x="${f(colX + colW / 2)}" y="${f(yy + fh / 2 + 4)}" fill="${d.frontMdf && customFinish ? contrastTextForHex(customFinish, pal.innerText) : pal.innerText}" font-size="9" text-anchor="middle">${d.frontMdf ? "INNER + MDF" : "INNER"}</text>`;
             } else if (d.frontMdf) {
               out += `<rect x="${f(colX + g)}" y="${f(yy + g)}" width="${f(colW - 2 * g)}" height="${f(fh - 2 * g)}" fill="${customFinish ?? pal.frontMdfFill}" stroke="${pal.frontMdfStroke}" rx="2"/>`;
+              if (mdfBanded(S)) {
+                out += drawBandingIndicator(colX + g, yy + g, colW - 2 * g, fh - 2 * g, "#d97706");
+              }
             } else {
               out += `<rect x="${f(colX + inset)}" y="${f(yy + g)}" width="${f(Math.max(4, colW - 2 * inset))}" height="${f(fh - 2 * g)}" fill="${pal.boxFill}" stroke="${pal.boxStroke}" stroke-dasharray="4 3" rx="2"/>`;
               out += `<text x="${f(colX + colW / 2)}" y="${f(yy + fh / 2 + 4)}" fill="${pal.boxText}" font-size="8.5" text-anchor="middle">BOX</text>`;
@@ -941,9 +990,33 @@ export function buildFrontSvg(cabs: Cabinet[], S: Settings, opts?: SvgOpts, pane
             const glass = col.door.material === "glass";
             const thisDoorFill = glass ? pal.glassFill : customFinish ? customFinish : col.door.material === "poly" ? plyColor : pal.doorOverlayFill;
             const thisDoorText = glass ? pal.doorText : hasCustomDoorTint ? contrastTextForHex(thisDoorFill, pal.doorText) : pal.doorText;
+            const faceW = lays.length === 1 ? cab.width : columnFaceWidth(cab, lay, S);
+            const dd = doorDims(faceW, row.h, col.door, S);
+            const mdfHingeCount = col.door.material === "mdf" ? effectiveHingeCount(col.door, dd.h) : 0;
+            const cupYs = mdfHingeCount > 0
+              ? solveMdfHingePositions(
+                  dd.h,
+                  hingeCupYs(dd.h, mdfHingeCount),
+                  collectDoorObstacleBands(cab, S, col, y0, row.h, false),
+                  S.hingeCupDiameter,
+                  S.doorGap,
+                  y0,
+                ).ys
+              : [];
+            const isBandedDoor = col.door.material === "poly" || (col.door.material === "mdf" && mdfBanded(S, col.door.finish));
+            const bandColor = col.door.material === "poly" ? "#0f766e" : "#d97706";
             for (let j = 0; j < n; j++) {
               const dw = colW / n;
-              out += `<rect x="${f(colX + j * dw + g)}" y="${f(rowTopY + g)}" width="${f(dw - 2 * g)}" height="${f(rowH - 2 * g)}" fill="${thisDoorFill}" stroke="${glass ? pal.glassStroke : pal.doorStroke}" stroke-width="1.4"/>`;
+              const lx = colX + j * dw + g;
+              const ly = rowTopY + g;
+              const lw = dw - 2 * g;
+              const lh = rowH - 2 * g;
+              out += `<rect x="${f(lx)}" y="${f(ly)}" width="${f(lw)}" height="${f(lh)}" fill="${thisDoorFill}" stroke="${glass ? pal.glassStroke : pal.doorStroke}" stroke-width="1.4"/>`;
+              if (isBandedDoor) out += drawBandingIndicator(lx, ly, lw, lh, bandColor);
+              if (cupYs.length > 0) {
+                const hingedLeft = n === 1 ? col.door.swing === "left" : j === 0;
+                out += drawMdfHinges(lx, ly, lw, lh, dd.h, cupYs, hingedLeft);
+              }
               const hx = n === 2 && j === 0 ? colX + dw - g - 9 : colX + j * dw + g + 9;
               out += `<circle cx="${f(hx)}" cy="${f(rowTopY + rowH - 40)}" r="2.4" fill="${pal.handleFill}"/>`;
             }
@@ -951,13 +1024,38 @@ export function buildFrontSvg(cabs: Cabinet[], S: Settings, opts?: SvgOpts, pane
           }
         } else if (col.fixed) {
           out += `<rect x="${f(colX + g)}" y="${f(rowTopY + g)}" width="${f(colW - 2 * g)}" height="${f(rowH - 2 * g)}" fill="${customFinish ?? pal.fixedFill}" stroke="${pal.fixedStroke}" stroke-dasharray="6 3"/>`;
+          if (mdfBanded(S)) out += drawBandingIndicator(colX + g, rowTopY + g, colW - 2 * g, rowH - 2 * g, "#d97706");
         } else if (col.door && !col.door.full && !suppressed) {
           const n = col.door.type === "double" || col.door.type === "sliding" ? 2 : 1;
           const glass = col.door.material === "glass";
           const thisDoorFill = glass ? pal.glassFill : customFinish ? customFinish : col.door.material === "poly" ? plyColor : pal.doorFill;
+          const faceW = lays.length === 1 ? cab.width : columnFaceWidth(cab, lay, S);
+          const dd = doorDims(faceW, row.h, col.door, S);
+          const mdfHingeCount = col.door.material === "mdf" ? effectiveHingeCount(col.door, dd.h) : 0;
+          const cupYs = mdfHingeCount > 0
+            ? solveMdfHingePositions(
+                dd.h,
+                hingeCupYs(dd.h, mdfHingeCount),
+                collectDoorObstacleBands(cab, S, col, y0, row.h, false),
+                S.hingeCupDiameter,
+                S.doorGap,
+                y0,
+              ).ys
+            : [];
+          const isBandedDoor = col.door.material === "poly" || (col.door.material === "mdf" && mdfBanded(S, col.door.finish));
+          const bandColor = col.door.material === "poly" ? "#0f766e" : "#d97706";
           for (let j = 0; j < n; j++) {
             const dw = colW / n;
-            out += `<rect x="${f(colX + j * dw + g)}" y="${f(rowTopY + g)}" width="${f(dw - 2 * g)}" height="${f(rowH - 2 * g)}" fill="${thisDoorFill}" stroke="${glass ? pal.glassStroke : pal.doorStroke}" stroke-width="${glass ? 2 : 1}"/>`;
+            const lx = colX + j * dw + g;
+            const ly = rowTopY + g;
+            const lw = dw - 2 * g;
+            const lh = rowH - 2 * g;
+            out += `<rect x="${f(lx)}" y="${f(ly)}" width="${f(lw)}" height="${f(lh)}" fill="${thisDoorFill}" stroke="${glass ? pal.glassStroke : pal.doorStroke}" stroke-width="${glass ? 2 : 1}"/>`;
+            if (isBandedDoor) out += drawBandingIndicator(lx, ly, lw, lh, bandColor);
+            if (cupYs.length > 0) {
+              const hingedLeft = n === 1 ? col.door.swing === "left" : j === 0;
+              out += drawMdfHinges(lx, ly, lw, lh, dd.h, cupYs, hingedLeft);
+            }
             const hx = n === 2 && j === 0 ? colX + dw - g - 9 : colX + j * dw + g + 9;
             out += `<circle cx="${f(hx)}" cy="${f(rowTopY + rowH - 40)}" r="2.4" fill="${pal.handleFill}"/>`;
           }
@@ -1053,21 +1151,48 @@ export function buildFrontSvg(cabs: Cabinet[], S: Settings, opts?: SvgOpts, pane
     if (cab.fullDoor && cab.fullDoor !== "off") {
       const fd = cab.fullDoor as string;
       const glass = fd.startsWith("glass");
+      const isPolyFull = fd.startsWith("poly") || fd.startsWith("ply");
       const suffix = fd.includes("-") ? fd.split("-")[1] : "";
       const doorH = fullBodyH * sc;
       const doorTopY = floor - (kick + fullBodyH) * sc;
       const n = suffix === "double" ? 2 : suffix === "left" || suffix === "right" ? 1 : (cab.width > 620 ? 2 : 1);
       const thisFullFill = glass ? pal.glassFill : customFinish ?? pal.doorFill;
       const thisFullText = glass ? pal.doorText : hasCustomDoorTint ? contrastTextForHex(thisFullFill, pal.doorText) : pal.doorText;
-      for (let j=0;j<n;j++) {
+      const fdType = n === 2 ? "double" : "single";
+      const fdSwing = suffix === "right" ? "right" : "left";
+      const fdSpec: any = { type: fdType, style: "overlay", swing: fdSwing, material: glass ? "glass" : isPolyFull ? "poly" : "mdf", mdfThk: S.mdfThk, hingeBrand: "Universal 35mm", hasHandle: true, handlePos: "center", full: true, hingeCount: cab.fullDoorHinges };
+      const dd = doorDims(cab.width, fullBodyH, fdSpec, S);
+      const nH = !glass && !isPolyFull ? effectiveHingeCount(fdSpec, dd.h) : 0;
+      const cupYs = nH > 0
+        ? solveMdfHingePositions(
+            dd.h,
+            hingeCupYs(dd.h, nH),
+            collectDoorObstacleBands(cab, S, null, 0, fullBodyH, true),
+            S.hingeCupDiameter,
+            S.doorGap,
+            0,
+          ).ys
+        : [];
+      const isBandedFull = isPolyFull || (!glass && mdfBanded(S));
+      const fullBandCol = isPolyFull ? "#0f766e" : "#d97706";
+      for (let j = 0; j < n; j++) {
         const dw = cw / n;
-        out += `<rect x="${f(x + j*dw + g)}" y="${f(doorTopY + g)}" width="${f(dw - 2*g)}" height="${f(doorH - 2*g)}" fill="${thisFullFill}" stroke="${glass ? pal.glassStroke : pal.doorStroke}" stroke-width="${glass ? 2 : 1.4}"/>`;
-        [doorTopY + doorH*0.2, doorTopY + doorH*0.8].forEach((cy)=> {
-          const hx = n===2 && j===0 ? x + dw - g - 9 : x + j*dw + g + 9;
+        const lx = x + j * dw + g;
+        const ly = doorTopY + g;
+        const lw = dw - 2 * g;
+        const lh = doorH - 2 * g;
+        out += `<rect x="${f(lx)}" y="${f(ly)}" width="${f(lw)}" height="${f(lh)}" fill="${thisFullFill}" stroke="${glass ? pal.glassStroke : pal.doorStroke}" stroke-width="${glass ? 2 : 1.4}"/>`;
+        if (isBandedFull) out += drawBandingIndicator(lx, ly, lw, lh, fullBandCol);
+        if (cupYs.length > 0) {
+          const hingedLeft = n === 1 ? fdSwing === "left" : j === 0;
+          out += drawMdfHinges(lx, ly, lw, lh, dd.h, cupYs, hingedLeft);
+        }
+        [doorTopY + doorH * 0.2, doorTopY + doorH * 0.8].forEach((cy) => {
+          const hx = n === 2 && j === 0 ? x + dw - g - 9 : x + j * dw + g + 9;
           out += `<circle cx="${f(hx)}" cy="${f(cy)}" r="2.4" fill="${pal.handleFill}"/>`;
         });
       }
-      out += `<text x="${f(x + cw/2)}" y="${f(doorTopY+16)}" fill="${thisFullText}" font-size="9" text-anchor="middle">${glass ? "GLASS / ALU · FULL CABINET" : "FULL-CABINET DOOR"}</text>`;
+      out += `<text x="${f(x + cw / 2)}" y="${f(doorTopY + 16)}" fill="${thisFullText}" font-size="9" text-anchor="middle">${glass ? "GLASS / ALU · FULL CABINET" : "FULL-CABINET DOOR"}</text>`;
     } else {
       cab.rows.forEach((row) => {
         const lays = columnLayout(cab, row, S);
@@ -1083,9 +1208,33 @@ export function buildFrontSvg(cabs: Cabinet[], S: Settings, opts?: SvgOpts, pane
           const doorTopY = floor - (kick + fullBodyH) * sc;
           const thisFullFill = glass ? pal.glassFill : customFinish ? customFinish : col.door.material === "poly" ? plyColor : pal.doorFill;
           const thisFullText = glass ? pal.doorText : hasCustomDoorTint ? contrastTextForHex(thisFullFill, pal.doorText) : pal.doorText;
+          const faceW = lays.length === 1 ? cab.width : columnFaceWidth(cab, lay, S);
+          const dd = doorDims(faceW, fullBodyH, col.door, S);
+          const nH = col.door.material === "mdf" ? effectiveHingeCount(col.door, dd.h) : 0;
+          const cupYs = nH > 0
+            ? solveMdfHingePositions(
+                dd.h,
+                hingeCupYs(dd.h, nH),
+                collectDoorObstacleBands(cab, S, col, 0, fullBodyH, true),
+                S.hingeCupDiameter,
+                S.doorGap,
+                0,
+              ).ys
+            : [];
+          const isBandedFull = col.door.material === "poly" || (col.door.material === "mdf" && mdfBanded(S, col.door.finish));
+          const fullBandCol = col.door.material === "poly" ? "#0f766e" : "#d97706";
           for (let j = 0; j < n; j++) {
             const dw = colW / n;
-            out += `<rect x="${f(colX + j * dw + g)}" y="${f(doorTopY + g)}" width="${f(dw - 2 * g)}" height="${f(doorH - 2 * g)}" fill="${thisFullFill}" stroke="${glass ? pal.glassStroke : pal.doorStroke}" stroke-width="${glass ? 2 : 1.4}"/>`;
+            const lx = colX + j * dw + g;
+            const ly = doorTopY + g;
+            const lw = dw - 2 * g;
+            const lh = doorH - 2 * g;
+            out += `<rect x="${f(lx)}" y="${f(ly)}" width="${f(lw)}" height="${f(lh)}" fill="${thisFullFill}" stroke="${glass ? pal.glassStroke : pal.doorStroke}" stroke-width="${glass ? 2 : 1.4}"/>`;
+            if (isBandedFull) out += drawBandingIndicator(lx, ly, lw, lh, fullBandCol);
+            if (cupYs.length > 0) {
+              const hingedLeft = n === 1 ? col.door.swing === "left" : j === 0;
+              out += drawMdfHinges(lx, ly, lw, lh, dd.h, cupYs, hingedLeft);
+            }
             [doorTopY + doorH * 0.2, doorTopY + doorH * 0.8].forEach((cy) => {
               const hx = n === 2 && j === 0 ? colX + dw - g - 9 : colX + j * dw + g + 9;
               out += `<circle cx="${f(hx)}" cy="${f(cy)}" r="2.4" fill="${pal.handleFill}"/>`;

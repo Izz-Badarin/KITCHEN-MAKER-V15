@@ -28,6 +28,7 @@ import type {
   CncProjectState,
   CncWorkOffset,
   CncWorkflowMode,
+  ManualSheetPlacementMap,
   PanelItem,
   PartMaterial,
   ProjectInfo,
@@ -41,7 +42,7 @@ import {
   type SizeOverrides,
   type SkipNestOverrides,
 } from "../lib/model";
-import { runNesting, type NestRunProgress, type Sheet } from "../lib/nesting";
+import { applyManualPlacementsToGroups, runNesting, type NestRunProgress, type Sheet } from "../lib/nesting";
 import {
   canMoveCncPart,
   cncProgramExtension,
@@ -119,6 +120,7 @@ export function CncTab({
   skipNest = {},
   sizeOverride = {},
   cutListOverrides = {},
+  manualSheetPlacements = {},
   project,
   setProject,
 }: {
@@ -131,6 +133,7 @@ export function CncTab({
   skipNest?: SkipNestOverrides;
   sizeOverride?: SizeOverrides;
   cutListOverrides?: CutListOverrides;
+  manualSheetPlacements?: ManualSheetPlacementMap;
   project?: ProjectInfo;
   setProject?: (project: ProjectInfo) => void;
 }) {
@@ -250,7 +253,11 @@ export function CncTab({
     };
   }, [partsForNesting, settings, runId]);
 
-  const groups = nestProgress.groups;
+  const groups = useMemo(
+    () => applyManualPlacementsToGroups(nestProgress.groups, manualSheetPlacements, settings),
+    [nestProgress.groups, manualSheetPlacements, settings],
+  );
+  const manualOverrideCount = Object.keys(manualSheetPlacements ?? {}).length;
   const totalProjectSheets = useMemo(() => groups.reduce((sum, g) => sum + g.sheets.length, 0), [groups]);
   const activeGroup = groups.find((g) => g.key === groupKey) ?? groups[0] ?? null;
   const activeSheet = activeGroup?.sheets[sheetIndex] ?? activeGroup?.sheets[0] ?? null;
@@ -1339,6 +1346,26 @@ export function CncTab({
       } else if (e.key === "]") {
         e.preventDefault();
         stepLine(1);
+      } else if (e.key === "Escape") {
+        if (toolModalOpen) {
+          e.preventDefault();
+          e.stopPropagation();
+          setToolModalOpen(false);
+        } else if (machineModalOpen) {
+          e.preventDefault();
+          e.stopPropagation();
+          setMachineModalOpen(false);
+        } else if (arrangeSequenceActive) {
+          e.preventDefault();
+          e.stopPropagation();
+          setArrangeSequenceActive(false);
+          setArrangePickedOrder([]);
+        } else if (selection || focusBoard !== null) {
+          e.preventDefault();
+          e.stopPropagation();
+          setSelection(null);
+          setFocusBoard(null);
+        }
       } else if ((e.key === "Delete" || e.key === "Backspace") && selectedOperation?.sourceOrigin === "manual") {
         e.preventDefault();
         handleDeleteCustomOperation(selectedOperation.partKey, selectedOperation.id);
@@ -1346,7 +1373,7 @@ export function CncTab({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [handleUndo, handleRedo, stepLine, selectedOperation]);
+  }, [handleUndo, handleRedo, stepLine, selectedOperation, toolModalOpen, machineModalOpen, arrangeSequenceActive, selection, focusBoard]);
 
   // Drag resize handlers for Left & Right Sidebars
   const startResize = (side: "left" | "right", startX: number) => {
@@ -1529,7 +1556,13 @@ export function CncTab({
         {workflowMode === "nesting" && (
           <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[10.5px]">
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[9.5px] font-semibold uppercase tracking-wider text-ink-400">Material:</span>
+              <span className="text-[9.5px] font-bold uppercase tracking-wider text-ink-300">Material Output:</span>
+              <span
+                className="inline-flex items-center gap-1 rounded-[4px] border border-slate-300 dark:border-white/[0.12] bg-slate-100 dark:bg-white/[0.06] px-2 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-ink-200 whitespace-nowrap shrink-0"
+                title="Total sheets across all cuttable materials"
+              >
+                All Materials · {totalProjectSheets}sh
+              </span>
               {([
                 { mat: "plywood" as const, label: "Plywood", thk: settings.bodyThk },
                 { mat: "mdf" as const, label: "MDF", thk: settings.mdfThk },
@@ -1537,6 +1570,7 @@ export function CncTab({
               ]).map((item) => {
                 const matching = groups.filter((g) => g.material === item.mat);
                 const sheetCount = matching.reduce((sum, g) => sum + g.sheets.length, 0);
+                const partTotal = matching.reduce((sum, g) => sum + g.partCount, 0);
                 const isActive = activeGroup?.material === item.mat;
                 return (
                   <button
@@ -1544,9 +1578,9 @@ export function CncTab({
                     type="button"
                     disabled={!matching.length}
                     onClick={() => handleJumpToMaterial(item.mat)}
-                    className={`inline-flex items-center gap-1.5 rounded-[4px] border px-2 py-0.5 font-medium whitespace-nowrap shrink-0 transition-colors ${
+                    className={`inline-flex items-center gap-1.5 rounded-[4px] border px-2.5 py-0.5 font-semibold whitespace-nowrap shrink-0 transition-colors ${
                       isActive
-                        ? "border-sky-500 bg-sky-600 text-white"
+                        ? "border-sky-600 bg-sky-600 text-white shadow-sm"
                         : matching.length
                           ? "border-slate-300 dark:border-white/[0.12] bg-slate-50 dark:bg-black/25 text-ink-200 hover:border-sky-500/50"
                           : "border-slate-200 dark:border-white/[0.06] text-ink-500 opacity-50 cursor-not-allowed"
@@ -1554,11 +1588,19 @@ export function CncTab({
                   >
                     <span>{item.label}</span>
                     <span className={`font-mono text-[9.5px] tabular-nums ${isActive ? "text-sky-100" : "text-ink-400"}`}>
-                      {item.thk}mm · {sheetCount}sh
+                      {item.thk}mm · {sheetCount}sh ({partTotal}p)
                     </span>
                   </button>
                 );
               })}
+              {manualOverrideCount > 0 && (
+                <span
+                  className="inline-flex items-center gap-1 rounded-[4px] border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 font-mono text-[9.5px] font-semibold tabular-nums text-emerald-700 dark:text-emerald-300 whitespace-nowrap shrink-0"
+                  title="Manual sheet layout positions synced from Sheet Nesting"
+                >
+                  Manual Sync ({manualOverrideCount})
+                </span>
+              )}
 
               {activeGroup && (activeGroup.material === "plywood" || activeGroup.material === "mdf" || activeGroup.material === "back") && (
                 <div className="inline-flex items-center gap-1 rounded-[4px] border border-slate-200 dark:border-white/[0.08] bg-slate-50 dark:bg-black/20 px-1.5 py-0.5">
