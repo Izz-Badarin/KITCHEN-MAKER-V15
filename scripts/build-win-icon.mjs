@@ -60,6 +60,49 @@ function encodePng(width, height, rgba) {
   ]);
 }
 
+function encodeDib32(size, rgba) {
+  const headerSize = 40;
+  const xorSize = size * size * 4;
+  const andRowStride = Math.ceil(size / 32) * 4;
+  const andSize = andRowStride * size;
+  const dib = Buffer.alloc(headerSize + xorSize + andSize, 0);
+
+  dib.writeUInt32LE(headerSize, 0);
+  dib.writeInt32LE(size, 4);
+  dib.writeInt32LE(size * 2, 8);
+  dib.writeUInt16LE(1, 12);
+  dib.writeUInt16LE(32, 14);
+  dib.writeUInt32LE(0, 16);
+  dib.writeUInt32LE(xorSize, 20);
+
+  // Bottom-up BGRA XOR mask
+  let xorOffset = headerSize;
+  for (let y = size - 1; y >= 0; y--) {
+    for (let x = 0; x < size; x++) {
+      const src = (y * size + x) * 4;
+      dib[xorOffset++] = rgba[src + 2]; // B
+      dib[xorOffset++] = rgba[src + 1]; // G
+      dib[xorOffset++] = rgba[src];     // R
+      dib[xorOffset++] = rgba[src + 3]; // A
+    }
+  }
+
+  // Bottom-up 1bpp AND mask (1 = transparent, 0 = opaque)
+  const andBase = headerSize + xorSize;
+  for (let y = size - 1; y >= 0; y--) {
+    const dstRow = (size - 1 - y) * andRowStride;
+    for (let x = 0; x < size; x++) {
+      const alpha = rgba[(y * size + x) * 4 + 3];
+      if (alpha === 0) {
+        const byteIdx = andBase + dstRow + (x >> 3);
+        dib[byteIdx] |= 0x80 >> (x & 7);
+      }
+    }
+  }
+
+  return dib;
+}
+
 function hexToRgba(hex, a = 255) {
   const clean = hex.replace("#", "");
   return [
@@ -70,7 +113,7 @@ function hexToRgba(hex, a = 255) {
   ];
 }
 
-function renderCabinetIcon(size) {
+function renderCabinetIconRgba(size) {
   const buf = Buffer.alloc(size * size * 4, 0);
   const bg = hexToRgba("#070c15");
   const outerRim = hexToRgba("#1e3a5f");
@@ -182,20 +225,20 @@ function renderCabinetIcon(size) {
     }
   }
 
-  return encodePng(size, size, buf);
+  return buf;
 }
 
-function buildIco(pngEntries) {
-  // pngEntries: [{ size, data }]
+function buildIco(icoEntries) {
+  // icoEntries: [{ size, data }]
   const header = Buffer.alloc(6);
   header.writeUInt16LE(0, 0); // reserved
   header.writeUInt16LE(1, 2); // ICO type
-  header.writeUInt16LE(pngEntries.length, 4);
+  header.writeUInt16LE(icoEntries.length, 4);
 
   const dirEntries = [];
-  let offset = 6 + pngEntries.length * 16;
+  let offset = 6 + icoEntries.length * 16;
 
-  for (const entry of pngEntries) {
+  for (const entry of icoEntries) {
     const dir = Buffer.alloc(16);
     dir[0] = entry.size >= 256 ? 0 : entry.size;
     dir[1] = entry.size >= 256 ? 0 : entry.size;
@@ -209,13 +252,18 @@ function buildIco(pngEntries) {
     offset += entry.data.length;
   }
 
-  return Buffer.concat([header, ...dirEntries, ...pngEntries.map((e) => e.data)]);
+  return Buffer.concat([header, ...dirEntries, ...icoEntries.map((e) => e.data)]);
 }
 
 const sizes = [16, 32, 48, 256];
-const frames = sizes.map((size) => ({ size, data: renderCabinetIcon(size) }));
-const png256 = frames.find((f) => f.size === 256).data;
-const ico = buildIco(frames);
+const rgbaFrames = sizes.map((size) => ({ size, rgba: renderCabinetIconRgba(size) }));
+const icoEntries = rgbaFrames.map(({ size, rgba }) => ({
+  size,
+  data: size >= 256 ? encodePng(size, size, rgba) : encodeDib32(size, rgba),
+}));
+const png256Entry = rgbaFrames.find((f) => f.size === 256);
+const png256 = encodePng(256, 256, png256Entry.rgba);
+const ico = buildIco(icoEntries);
 
 const outPng = path.join(BUILD_DIR, "icon.png");
 const outIco = path.join(BUILD_DIR, "icon.ico");
