@@ -31,6 +31,7 @@ import {
   type SnapGuideLine,
 } from "../../lib/roomPlanner";
 import { useUiTheme } from "../../lib/theme";
+import { contrastTextForHex } from "../../lib/cabinetFinishes";
 import {
   getArchitecturalPalette,
   getCabinetCategoryColors,
@@ -1277,9 +1278,7 @@ export function RoomPlan2DCanvas({
               ? "#e0f2fe"
               : "#0c4a6e"
             : useFinishColor
-              ? isDark
-                ? "#f1f5f9"
-                : "#0f172a"
+              ? contrastTextForHex(baseFill, isDark ? "#f1f5f9" : "#0f172a")
               : catColors.text;
 
           // Front face indicator line matching 0=South(+Z), 90=East(+X), 180=North(-Z), 270=West(-X)

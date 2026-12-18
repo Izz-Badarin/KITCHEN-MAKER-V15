@@ -472,6 +472,7 @@ export function MethodsModal({
                   <Num
                     min={4}
                     max={14}
+                    disabled={isBuiltin}
                     value={active.structure.backGrooveDepthMm}
                     onChange={(v) => !isBuiltin && updateMethod({ structure: { ...active.structure, backGrooveDepthMm: Math.max(4, Math.min(14, Math.round(v))) } })}
                   />
@@ -480,6 +481,7 @@ export function MethodsModal({
                   <Num
                     min={0}
                     max={40}
+                    disabled={isBuiltin}
                     value={active.structure.backRearClearanceMm}
                     onChange={(v) => !isBuiltin && updateMethod({ structure: { ...active.structure, backRearClearanceMm: Math.max(0, Math.min(40, Math.round(v))) } })}
                   />
@@ -515,6 +517,7 @@ export function MethodsModal({
                   <Num
                     min={80}
                     max={1000}
+                    disabled={isBuiltin}
                     value={active.structure.shortDividerThresholdMm ?? 330}
                     onChange={(v) =>
                       !isBuiltin &&
@@ -627,6 +630,7 @@ export function MethodsModal({
                               className="!w-[64px] !py-1 !px-1.5 ml-auto"
                               min={18}
                               max={120}
+                              disabled={isBuiltin}
                               value={rule.edgeInsetMm}
                               onChange={(v) => !isBuiltin && updateFitting(key, { edgeInsetMm: Math.max(18, Math.round(v)) })}
                             />
@@ -636,6 +640,7 @@ export function MethodsModal({
                               className="!w-[68px] !py-1 !px-1.5 ml-auto"
                               min={32}
                               max={480}
+                              disabled={isBuiltin}
                               value={rule.pitchMm ?? 128}
                               onChange={(v) => !isBuiltin && updateFitting(key, { pitchMm: Math.max(32, Math.round(v)) })}
                             />

@@ -543,8 +543,8 @@ export function CncTab({
   }, [workflowMode, activePart, configuredProfile, operationsByPart, safeZ, origin, workOffset, materialZZero, useCannedDrill, machineHomeX, machineHomeY, machineParkZ]);
 
   const sheetSetup: ToolpathSetup = {
-    stockWidth: placedSheet?.sheetW ?? 2440,
-    stockHeight: placedSheet?.sheetH ?? 1220,
+    stockWidth: placedSheet?.sheetW ?? 1220,
+    stockHeight: placedSheet?.sheetH ?? 2440,
     stockThickness: placedSheet?.thickness ?? 18,
     safeZ,
     origin,
@@ -745,8 +745,8 @@ export function CncTab({
   }, [simMoves, simTimeline, progress]);
 
   const simThk = workflowMode === "point-to-point" ? (activePart?.thickness ?? 18) : (placedSheet?.thickness ?? 18);
-  const simW = workflowMode === "point-to-point" ? (activePart?.w ?? 600) : (placedSheet?.sheetW ?? 2440);
-  const simH = workflowMode === "point-to-point" ? (activePart?.h ?? 400) : (placedSheet?.sheetH ?? 1220);
+  const simW = workflowMode === "point-to-point" ? (activePart?.w ?? 600) : (placedSheet?.sheetW ?? 1220);
+  const simH = workflowMode === "point-to-point" ? (activePart?.h ?? 400) : (placedSheet?.sheetH ?? 2440);
   const startPt: [number, number] = [origin.includes("right") ? simW : 0, origin.includes("top") ? simH : 0];
   const passCounts = useMemo(
     () => (profile ? visiblePaths.map((p) => toolpathPassCount(p, simThk, grooveDepth, profile)) : []),
@@ -1145,9 +1145,9 @@ export function CncTab({
 
   const handleApplyMaterialSheetPreset = (mat: "plywood" | "mdf" | "back", w: number, h: number) => {
     const curSheets = settings.materialSheets ?? {
-      plywood: { w: 2440, h: 1220 },
-      back: { w: 2440, h: 1220 },
-      mdf: { w: 2440, h: 1220 },
+      plywood: { w: 1220, h: 2440 },
+      back: { w: 1220, h: 2440 },
+      mdf: { w: 1220, h: 2440 },
     };
     const nextPlyMaterials = mat === "plywood" && settings.plyMaterials
       ? settings.plyMaterials.map((pm) =>
@@ -1156,7 +1156,7 @@ export function CncTab({
       : settings.plyMaterials;
     setSettings({
       ...settings,
-      ...(mat === "mdf" ? { mdfSheet: w === 3050 ? "3050x1220" : "2440x1220" } : {}),
+      ...(mat === "mdf" ? { mdfSheet: h === 3050 || w === 3050 ? "1220x3050" : "1220x2440" } : {}),
       ...(nextPlyMaterials ? { plyMaterials: nextPlyMaterials } : {}),
       materialSheets: {
         ...curSheets,
@@ -1565,17 +1565,18 @@ export function CncTab({
                   <span className="text-[9.5px] text-ink-400">Sheet:</span>
                   {(activeGroup.material === "mdf"
                     ? [
-                        { w: 3050, h: 1220, label: "3050×1220" },
-                        { w: 2400, h: 1200, label: "2400×1200" },
+                        { w: 1220, h: 3050, label: "1220×3050" },
+                        { w: 1220, h: 2440, label: "1220×2440" },
+                        { w: 1200, h: 2400, label: "1200×2400" },
                       ]
                     : [
-                        { w: 1200, h: 2440, label: "1200×2440" },
-                        { w: 2440, h: 1220, label: "2440×1220" },
+                        { w: 1220, h: 2440, label: "1220×2440" },
+                        { w: 1200, h: 2400, label: "1200×2400" },
                       ]
                   ).map((preset) => {
                     const activeMat = activeGroup.material as "plywood" | "mdf" | "back";
-                    const curW = activeSheet?.sheetW ?? (activeMat === "mdf" && settings.mdfSheet === "3050x1220" ? 3050 : settings.materialSheets?.[activeMat]?.w ?? 2440);
-                    const curH = activeSheet?.sheetH ?? (settings.materialSheets?.[activeMat]?.h ?? 1220);
+                    const curW = activeSheet?.sheetW ?? (settings.materialSheets?.[activeMat]?.w ?? 1220);
+                    const curH = activeSheet?.sheetH ?? (activeMat === "mdf" && (settings.mdfSheet === "1220x3050" || settings.mdfSheet === "3050x1220") ? 3050 : settings.materialSheets?.[activeMat]?.h ?? 2440);
                     const isPresetActive = Math.abs(curW - preset.w) < 1 && Math.abs(curH - preset.h) < 1;
                     return (
                       <button

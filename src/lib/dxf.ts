@@ -216,7 +216,7 @@ export function buildDxfFromSheets(sel: DxfSheetRef[], S: Settings, labels: bool
   let slot = 0;
 
   sel.forEach(({ sheet }) => {
-    // per-sheet size: plywood/back 2440×1220 · MDF possibly 3050×1220
+    // per-sheet size: plywood/back 1220×2440 · MDF possibly 1220×3050
     const SW = sheet.sheetW || S.sheetW;
     const SH = sheet.sheetH || S.sheetH;
     const UW = SW - 2 * S.sheetMargin;
@@ -236,7 +236,7 @@ export function buildDxfFromSheets(sel: DxfSheetRef[], S: Settings, labels: bool
       })),
     };
 
-    // sheet board outline ONLY (e.g. 2440 × 1220) — no inner helper rectangle
+    // sheet board outline ONLY (e.g. 1220 × 2440 or 1220 × 3050) — no inner helper rectangle
     let frame = "";
     frame += line("SHEET", 0, 0, SW, 0);
     frame += line("SHEET", SW, 0, SW, SH);

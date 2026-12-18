@@ -135,6 +135,12 @@ export function ProjectTab({
   const [showDetails, setShowDetails] = useState(false);
   const [showLibrary, setShowLibrary] = useState(false);
   const [clearArmed, setClearArmed] = useState(false);
+  const [libNotice, setLibNotice] = useState<string | null>(null);
+
+  const notifyLibrarySaved = (label: string) => {
+    setLibNotice(label);
+    setTimeout(() => setLibNotice((cur) => (cur === label ? null : cur)), 2200);
+  };
 
   const effKick = TYPE_META[type].kick ? Math.max(0, Math.round(kickHVal * 10) / 10) : 0;
   const totalH = Math.max(120, Math.round(boxH + effKick));
@@ -227,6 +233,7 @@ export function ProjectTab({
       })),
     ]);
     setSelectedCabIds([]);
+    notifyLibrarySaved(`Saved ${selected.length} cabinet${selected.length === 1 ? "" : "s"} to Library`);
   };
 
   const customer = customers.find((c) => c.id === project.customerId) ?? null;
@@ -543,14 +550,21 @@ export function ProjectTab({
               </Field>
               <div className="flex gap-1.5">
                 <input className="inp flex-1 !py-1.5 text-[12px]" placeholder="New customer name…" value={newCust} onChange={(e) => setNewCust(e.target.value)} />
-                <Btn size="sm" onClick={() => {
-                  const nm = newCust.trim();
-                  if (!nm) return;
-                  const c: Customer = { id: uid(), name: nm, phone: "", email: "", address: "" };
-                  setCustomers((cs) => [...cs, c]);
-                  setProject({ ...project, customerId: c.id });
-                  setNewCust("");
-                }}><UserPlus size={13} /></Btn>
+                <Btn
+                  size="sm"
+                  disabled={!newCust.trim()}
+                  title={newCust.trim() ? "Create customer" : "Enter a customer name first"}
+                  onClick={() => {
+                    const nm = newCust.trim();
+                    if (!nm) return;
+                    const c: Customer = { id: uid(), name: nm, phone: "", email: "", address: "" };
+                    setCustomers((cs) => [...cs, c]);
+                    setProject({ ...project, customerId: c.id });
+                    setNewCust("");
+                  }}
+                >
+                  <UserPlus size={13} />
+                </Btn>
               </div>
               {customer && (
                 <div className="space-y-2 rounded-[4px] border border-slate-200 dark:border-white/[0.06] bg-slate-50 dark:bg-[#09101a] p-2.5">
@@ -605,14 +619,19 @@ export function ProjectTab({
             </div>
             <Chip tone={projectHealth.tone}>{projectHealth.errors} err · {projectHealth.warnings} warn</Chip>
           </div>
-          <div className="mt-2.5 flex flex-wrap gap-1.5">
-            <Btn size="sm" onClick={() => setValidation(projectValidation.length ? projectValidation : null)}>Open validation</Btn>
+          <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+            <Btn size="sm" onClick={() => setValidation(projectValidation)}>Open validation</Btn>
             {selectedCabIds.length > 0 && (
               <>
                 <Btn size="sm" onClick={bulkDuplicateSelected}>Duplicate selected</Btn>
                 <Btn size="sm" onClick={bulkSaveSelected}>Save selected to library</Btn>
                 <Btn size="sm" variant="danger" onClick={bulkDeleteSelected}>Delete selected</Btn>
               </>
+            )}
+            {libNotice && (
+              <span role="status" className="ml-auto rounded-[4px] border border-emerald-500/35 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-800 dark:border-emerald-400/35 dark:bg-emerald-500/12 dark:text-emerald-200">
+                {libNotice}
+              </span>
             )}
           </div>
         </div>
@@ -705,7 +724,14 @@ export function ProjectTab({
                   <Btn size="sm" title="Duplicate" onClick={() => setCabinets((cs) => [...cs, duplicateCabinet(c, nextCopyName(c.name, cs.map((x) => x.name)))])}>
                     <Copy size={13} />
                   </Btn>
-                  <Btn size="sm" title="Save to library" onClick={() => setLibrary((l) => [...l, { id: uid(), name: `${c.name} — ${c.width}×${c.height}×${c.depth}`, cabinet: duplicateCabinet(c, c.name) }])}>
+                  <Btn
+                    size="sm"
+                    title="Save to library"
+                    onClick={() => {
+                      setLibrary((l) => [...l, { id: uid(), name: `${c.name} — ${c.width}×${c.height}×${c.depth}`, cabinet: duplicateCabinet(c, c.name) }]);
+                      notifyLibrarySaved(`Saved "${c.name}" to Library`);
+                    }}
+                  >
                     <Library size={13} />
                   </Btn>
                   <Btn size="sm" variant="danger" onClick={() => setCabinets((cs) => cs.filter((x) => x.id !== c.id))}><Trash2 size={13} /></Btn>

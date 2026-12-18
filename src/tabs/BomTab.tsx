@@ -139,19 +139,29 @@ export function BomTab({ cabinets, settings, panels = [], grain = {}, rotation =
     if (plyMats.length > 0) {
       plyMats.forEach((pm) => {
         const area = materials[pm.id] ?? 0;
-        if (area > 0) rows.push({category:"Materials",item:`${pm.name} (2440×1220)`,qty:sheetCount[`plywood@${pm.id}`] ?? 0,unit:"sheets",note:`${area.toFixed(2)} m² · ${pm.solid ? "solid" : "grain"} · nesting`});
+        if (area > 0) {
+          const plyDims = pm.sheetW && pm.sheetH ? { w: pm.sheetW, h: pm.sheetH } : (settings.materialSheets?.plywood ?? { w: settings.sheetW, h: settings.sheetH });
+          rows.push({category:"Materials",item:`${pm.name} (${plyDims.w}×${plyDims.h})`,qty:sheetCount[`plywood@${pm.id}`] ?? 0,unit:"sheets",note:`${area.toFixed(2)} m² · ${pm.solid ? "solid" : "grain"} · nesting`});
+        }
       });
     } else {
       const a = materials["plywood"] ?? 0;
-      if (a>0) rows.push({category:"Materials",item:"Plywood (2440×1220)",qty:Math.ceil(a/(2.44*1.22)),unit:"sheets",note:`${a.toFixed(2)} m²`});
+      const plyDims = settings.materialSheets?.plywood ?? { w: settings.sheetW, h: settings.sheetH };
+      if (a>0) rows.push({category:"Materials",item:`Plywood (${plyDims.w}×${plyDims.h})`,qty:Math.ceil(a/((plyDims.w/1000)*(plyDims.h/1000))),unit:"sheets",note:`${a.toFixed(2)} m²`});
     }
-    if (materials["mdf"]) rows.push({category:"Materials",item:`MDF (${settings.mdfSheet})`,qty:sheetCount["mdf@def"] ?? Math.ceil(materials["mdf"]/(settings.mdfSheet==="3050x1220"?3.05*1.22:2.44*1.22)),unit:"sheets",note:`${materials["mdf"].toFixed(2)} m² · nesting`});
+    if (materials["mdf"]) {
+      const mdfDims = (settings.mdfSheet === "1220x3050" || settings.mdfSheet === "3050x1220")
+        ? { w: 1220, h: 3050 }
+        : (settings.materialSheets?.mdf ?? { w: settings.sheetW, h: settings.sheetH });
+      rows.push({category:"Materials",item:`MDF (${settings.mdfSheet})`,qty:sheetCount["mdf@def"] ?? Math.ceil(materials["mdf"]/((mdfDims.w/1000)*(mdfDims.h/1000))),unit:"sheets",note:`${materials["mdf"].toFixed(2)} m² · nesting`});
+    }
     // every veneer back material gets its own row, named after the plywood it
     // follows — sheet count from the actual nesting output (back@<plyId>)
     Object.entries(backArea).sort((a, b) => b[1] - a[1]).forEach(([key, area]) => {
       const mid = key.slice("back:".length);
       const pm = plyMaterialById(settings, mid === "def" ? null : mid);
-      rows.push({category:"Materials",item:`Veneer back — ${pm.name} (2440×1220)`,qty:sheetCount[`back@${mid}`] ?? Math.ceil(area/(2.44*1.22)),unit:"sheets",note:`${area.toFixed(2)} m² · follows ${pm.name} · nesting`});
+      const backDims = settings.materialSheets?.back ?? { w: settings.sheetW, h: settings.sheetH };
+      rows.push({category:"Materials",item:`Veneer back — ${pm.name} (${backDims.w}×${backDims.h})`,qty:sheetCount[`back@${mid}`] ?? Math.ceil(area/((backDims.w/1000)*(backDims.h/1000))),unit:"sheets",note:`${area.toFixed(2)} m² · follows ${pm.name} · nesting`});
     });
     bandingByMaterial(cabinets, settings, grain, panels, rotation).forEach((b) => {
       rows.push({category:"Materials",item:`Edge banding — ${b.material}`,qty:Math.round(b.meters*10)/10,unit:"m",note:`${b.mm.toFixed(0)} mm`});

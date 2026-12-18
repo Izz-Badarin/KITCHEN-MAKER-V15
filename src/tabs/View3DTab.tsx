@@ -1,9 +1,10 @@
 import { useRef, useState } from "react";
-import { Move3d, Palette, PencilRuler, SlidersHorizontal, X } from "lucide-react";
+import { Move3d, Paintbrush, Palette, PencilRuler, SlidersHorizontal, X } from "lucide-react";
 import type { Cabinet, PanelItem, RoomConfig, Settings } from "../types";
 import { Btn, Empty, Field, Num } from "../components/ui";
 import { ThreeCanvas } from "../components/ThreeCanvas";
 import { ViewportDock } from "../components/ViewportDock";
+import { CabinetMaterialStudio } from "../components/CabinetMaterialStudio";
 import { CATALOG_DRAG_MIME, findCatalogPreset, type CatalogDragPayload } from "../lib/catalog";
 import type { CabinetViewer } from "../three/scene";
 
@@ -11,8 +12,10 @@ export function View3DTab({
   cabinets,
   settings,
   setSettings,
+  setCabinets,
   panels = [],
   room = null,
+  onChangeRoom,
   selectedId = null,
   onSelectCabinet,
   onEditCabinet,
@@ -30,8 +33,10 @@ export function View3DTab({
   cabinets: Cabinet[];
   settings: Settings;
   setSettings?: (s: Settings) => void;
+  setCabinets?: (fn: (c: Cabinet[]) => Cabinet[]) => void;
   panels?: PanelItem[];
   room?: RoomConfig | null;
+  onChangeRoom?: (next: RoomConfig) => void;
   selectedId?: string | null;
   onSelectCabinet?: (id: string) => void;
   onEditCabinet?: (id: string) => void;
@@ -68,7 +73,7 @@ export function View3DTab({
   const [layers, setLayers] = useState<Record<string, boolean>>({});
   const [followLayout, setFollowLayout] = useState(true);
   const [selectionLocked, setSelectionLocked] = useState(false);
-  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [panelMode, setPanelMode] = useState<"none" | "materials" | "spacing">("none");
   const [catalogDragOver, setCatalogDragOver] = useState(false);
 
   const anyLaid = cabinets.some((c) => c.layout);
@@ -154,7 +159,21 @@ export function View3DTab({
               <Palette size={12} /> {(room.roomColorMode ?? "category") === "category" ? "Colors: Types" : "Colors: Finish"}
             </Btn>
           )}
-          <Btn size="sm" variant={drawerOpen ? "primary" : "default"} onClick={() => setDrawerOpen((v) => !v)}>
+          {setCabinets && (
+            <Btn
+              size="sm"
+              variant={panelMode === "materials" ? "primary" : "default"}
+              onClick={() => setPanelMode((m) => (m === "materials" ? "none" : "materials"))}
+              title="Choose cabinet finishes, door materials, carcass boards & studio palettes"
+            >
+              <Paintbrush size={12} /> Materials &amp; Colors
+            </Btn>
+          )}
+          <Btn
+            size="sm"
+            variant={panelMode === "spacing" ? "primary" : "default"}
+            onClick={() => setPanelMode((m) => (m === "spacing" ? "none" : "spacing"))}
+          >
             <SlidersHorizontal size={12} /> Spacing & Opacity
           </Btn>
         </div>
@@ -218,7 +237,49 @@ export function View3DTab({
             </span>
           </div>
         )}
-        {drawerOpen && (
+        {panelMode === "materials" && setCabinets && (
+          <div className="absolute right-3 top-3 z-20 w-[min(320px,calc(100%-24px))] max-h-[calc(100%-24px)] overflow-y-auto overscroll-contain rounded-[5px] border border-slate-200 dark:border-white/[0.12] bg-white dark:bg-[#0c1523] p-3 shadow-2xl space-y-2.5">
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-white/[0.08] pb-1.5">
+              <span className="text-[10.5px] font-semibold uppercase tracking-wider text-ink-200">
+                Cabinet Material &amp; Color Studio
+              </span>
+              <button
+                type="button"
+                aria-label="Close Material Studio"
+                onClick={() => setPanelMode("none")}
+                className="rounded p-0.5 text-ink-400 hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.06] hover:text-ink-100"
+              >
+                <X size={13} />
+              </button>
+            </div>
+
+            {room && (room.roomColorMode ?? "category") === "category" && (
+              <div className="rounded-[4px] border border-sky-300/60 bg-sky-50/80 px-2 py-1.5 text-[10.5px] text-sky-900 dark:border-sky-400/25 dark:bg-sky-400/10 dark:text-sky-200">
+                Picking a finish automatically switches 3D preview to Material Finishes mode.
+              </div>
+            )}
+
+            <CabinetMaterialStudio
+              cabinets={cabinets}
+              selectedCabinet={selectedCab}
+              onSelectCabinet={onSelectCabinet}
+              settings={settings}
+              onChangeSettings={setSettings}
+              onUpdateCabinet={(id, fn) => setCabinets((prev) => prev.map((c) => (c.id === id ? fn(c) : c)))}
+              onUpdateAllCabinets={(fn) => setCabinets((prev) => prev.map(fn))}
+              room={room}
+              onChangeRoom={onChangeRoom}
+              onRevealFinishMode={() => {
+                if (room && (room.roomColorMode ?? "category") === "category") {
+                  onToggleColorMode?.();
+                }
+              }}
+              compact
+            />
+          </div>
+        )}
+
+        {panelMode === "spacing" && (
           <div className="absolute right-3 top-3 z-20 w-[min(270px,calc(100%-24px))] max-h-[calc(100%-24px)] overflow-y-auto overscroll-contain rounded-[5px] border border-slate-200 dark:border-white/[0.12] bg-white dark:bg-[#0c1523] p-3 shadow-2xl space-y-2.5">
             <div className="flex items-center justify-between border-b border-slate-200 dark:border-white/[0.08] pb-1.5">
               <span className="text-[10.5px] font-semibold uppercase tracking-wider text-ink-200">
@@ -226,7 +287,8 @@ export function View3DTab({
               </span>
               <button
                 type="button"
-                onClick={() => setDrawerOpen(false)}
+                aria-label="Close Spacing and Opacity"
+                onClick={() => setPanelMode("none")}
                 className="rounded p-0.5 text-ink-400 hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.06] hover:text-ink-100"
               >
                 <X size={13} />

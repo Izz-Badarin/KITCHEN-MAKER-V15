@@ -43,7 +43,7 @@ export const WORKSHOP_165_SNAPSHOT: MethodWorkshopSnapshot = {
   kickInNesting: true,
   clampHoles: false,
   bandMarkers: false,
-  mdfSheet: "3050x1220",
+  mdfSheet: "1220x3050",
   plyName: "Polyboard WHITE",
   plyColor: "#ffffff",
   plySolid: true,
@@ -513,7 +513,7 @@ export function extractMethodFromProjectJson(
         kickInNesting: rs.kickInNesting ?? true,
         clampHoles: rs.clampHoles ?? false,
         bandMarkers: rs.bandMarkers ?? false,
-        mdfSheet: rs.mdfSheet ?? "3050x1220",
+        mdfSheet: rs.mdfSheet === "3050x1220" ? "1220x3050" : rs.mdfSheet === "2440x1220" ? "1220x2440" : (rs.mdfSheet ?? "1220x3050"),
         plyName: ply?.name ?? "Polyboard WHITE",
         plyColor: ply?.color ?? "#ffffff",
         plySolid: ply?.solid ?? true,
@@ -585,7 +585,13 @@ export function applyMethodWorkshopSettings(S: Settings, method: ManufacturingMe
     kickInNesting: ws.kickInNesting ?? S.kickInNesting,
     clampHoles: ws.clampHoles ?? S.clampHoles,
     bandMarkers: ws.bandMarkers ?? S.bandMarkers,
-    mdfSheet: (ws.mdfSheet as Settings["mdfSheet"]) ?? S.mdfSheet,
+    mdfSheet: (
+      ws.mdfSheet === "3050x1220"
+        ? "1220x3050"
+        : ws.mdfSheet === "2440x1220"
+          ? "1220x2440"
+          : (ws.mdfSheet as Settings["mdfSheet"])
+    ) ?? S.mdfSheet,
     plyMaterials: nextPlyMaterials,
     defaultPlyId: nextDefaultPlyId,
     defaultDrawerProfileId: nextDefaultDrawerProfileId,

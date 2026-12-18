@@ -101,8 +101,8 @@ export function runCncValidation(input: CncValidationInput): CncValidationReport
       stepTarget: 2,
     });
   } else {
-    const workX = profile.workAreaX ?? 2440;
-    const workY = profile.workAreaY ?? 1220;
+    const workX = profile.workAreaX ?? 1220;
+    const workY = profile.workAreaY ?? 3050;
     const workZ = profile.workAreaZ ?? 160;
     const maxRpm = profile.maxSpindleRpm ?? 24000;
 

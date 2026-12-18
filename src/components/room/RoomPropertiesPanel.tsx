@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
+  Check,
   ChevronLeft,
   ChevronRight,
   Copy,
@@ -8,6 +9,7 @@ import {
   LayoutGrid,
   Magnet,
   PencilRuler,
+  RotateCcw,
   RotateCw,
   Scissors,
   Sliders,
@@ -16,11 +18,21 @@ import {
 } from "lucide-react";
 import type {
   Cabinet,
+  DoorMaterial,
+  MdfFinish,
   RoomConfig,
   RoomOpeningKind,
   Settings,
 } from "../../types";
-import { plyMaterialsOf } from "../../lib/defaults";
+import { plyMaterialById, plyMaterialsOf } from "../../lib/defaults";
+import {
+  CABINET_FINISH_PRESETS,
+  applyCabinetDoorMaterial,
+  applyCabinetFinishColor,
+  contrastTextForHex,
+  primaryCabinetDoorMaterial,
+  primaryCabinetMdfFinish,
+} from "../../lib/cabinetFinishes";
 import {
   clampOpeningToWall,
   createRoomOpening,
@@ -34,7 +46,7 @@ import {
   type ExtendedRoomIssue,
 } from "../../lib/roomPlanner";
 import { Btn, Num, PropRow, PropSection } from "../ui";
-import { CABINET_FINISH_SWATCHES, type RoomSelection } from "./roomTypes";
+import type { RoomSelection } from "./roomTypes";
 
 export function RoomPropertiesPanel({
   collapsed,
@@ -51,6 +63,7 @@ export function RoomPropertiesPanel({
   onDeleteCabinet,
   onEditCabinet,
   onAutoArrange,
+  onRevealFinishMode,
 }: {
   collapsed: boolean;
   onToggleCollapse: () => void;
@@ -66,6 +79,7 @@ export function RoomPropertiesPanel({
   onDeleteCabinet: (id: string) => void;
   onEditCabinet: (id: string) => void;
   onAutoArrange: () => void;
+  onRevealFinishMode?: () => void;
 }) {
   const dims = useMemo(() => getRoomDimensions(room), [room]);
   const isClosed = useMemo(() => detectClosedRoomLoop(room.walls) !== null, [room.walls]);
@@ -768,56 +782,173 @@ export function RoomPropertiesPanel({
             </PropSection>
 
             <PropSection title="Material & Visual Finish">
-              <PropRow label="Plywood">
+              <PropRow label="Carcass">
+                <div className="flex items-center gap-1.5">
+                  <span
+                    className="h-4 w-4 shrink-0 rounded-[3px] border border-slate-400/50"
+                    style={{
+                      backgroundColor: plyMaterialById(settings, selectedCab.matId ?? settings.defaultPlyId).color,
+                    }}
+                  />
+                  <select
+                    value={selectedCab.matId ?? settings.defaultPlyId}
+                    onChange={(e) => {
+                      onUpdateCabinet(selectedCab.id, (c) => ({ ...c, matId: e.target.value }), "Change plywood");
+                      onRevealFinishMode?.();
+                    }}
+                    className="inp text-[11.5px]"
+                  >
+                    {plyMats.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </PropRow>
+              <PropRow label="Door Type">
                 <select
-                  value={selectedCab.matId ?? settings.defaultPlyId}
-                  onChange={(e) =>
-                    onUpdateCabinet(selectedCab.id, (c) => ({ ...c, matId: e.target.value }), "Change plywood")
-                  }
+                  value={primaryCabinetDoorMaterial(selectedCab)}
+                  onChange={(e) => {
+                    const nextMat = e.target.value;
+                    if (nextMat !== "mdf" && nextMat !== "poly" && nextMat !== "glass") return;
+                    onUpdateCabinet(
+                      selectedCab.id,
+                      (c) => applyCabinetDoorMaterial(c, nextMat as DoorMaterial, settings),
+                      `Set doors to ${nextMat}`,
+                    );
+                    onRevealFinishMode?.();
+                  }}
                   className="inp text-[11.5px]"
                 >
-                  {plyMats.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.name}
-                    </option>
-                  ))}
+                  <option value="mdf">MDF Lacquer / Veneer</option>
+                  <option value="poly">Match Plywood Carcass</option>
+                  <option value="glass">Glass + Aluminum Frame</option>
+                  <option value="mixed" disabled>
+                    Mixed (Choose to Unify)
+                  </option>
                 </select>
               </PropRow>
-              <div className="flex flex-wrap gap-1.5 p-2.5">
-                {CABINET_FINISH_SWATCHES.map((sw) => {
-                  const active =
-                    (selectedCab.roomFinishColor ?? selectedCab.plan?.finishColor ?? null) ===
-                    sw.color;
-                  return (
+              {primaryCabinetDoorMaterial(selectedCab) === "mdf" && (
+                <PropRow label="MDF Look">
+                  <select
+                    value={primaryCabinetMdfFinish(selectedCab, settings.mdfFinish ?? "white")}
+                    onChange={(e) => {
+                      onUpdateCabinet(
+                        selectedCab.id,
+                        (c) => applyCabinetDoorMaterial(c, "mdf", settings, e.target.value as MdfFinish),
+                        "Change MDF look",
+                      );
+                      onRevealFinishMode?.();
+                    }}
+                    className="inp text-[11.5px]"
+                  >
+                    <option value="white">Smooth Matte / Color</option>
+                    <option value="oak">Oak Wood Veneer</option>
+                  </select>
+                </PropRow>
+              )}
+              <PropRow label="Color Scope">
+                <div className="grid grid-cols-2 gap-1 rounded-[4px] border border-slate-300/70 bg-ink-950/60 p-0.5 dark:border-white/[0.1] dark:bg-[#09101a]">
+                  {([
+                    ["all", "Whole Box"],
+                    ["fronts", "Fronts Only"],
+                  ] as const).map(([scope, label]) => (
                     <button
-                      key={sw.name}
+                      key={scope}
                       type="button"
-                      title={sw.name}
-                      aria-label={`Set ${sw.name} finish`}
                       onClick={() =>
                         onUpdateCabinet(
                           selectedCab.id,
-                          (c) => ({
-                            ...c,
-                            roomFinishColor: sw.color ?? undefined,
-                            plan: c.plan ? { ...c.plan, finishColor: undefined } : c.plan,
-                          }),
-                          `Set finish ${sw.name}`,
+                          (c) => ({ ...c, roomFinishScope: scope }),
+                          `Finish scope ${label}`,
                         )
                       }
-                      className={`h-6 w-6 rounded-[4px] border-2 ${
-                        active
-                          ? "border-sky-500 ring-2 ring-sky-400/40"
-                          : "border-slate-300 dark:border-white/20"
+                      className={`rounded-[3px] px-1.5 py-0.5 text-[10px] font-semibold transition-colors ${
+                        (selectedCab.roomFinishScope ?? "all") === scope
+                          ? "bg-sky-600 text-white dark:bg-sky-400 dark:text-slate-950"
+                          : "text-ink-400 hover:text-ink-100"
                       }`}
-                      style={{
-                        background:
-                          sw.color ??
-                          "conic-gradient(#cbd5e1 0 25%, #fff 0 50%, #cbd5e1 0 75%, #fff 0)",
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </PropRow>
+              <div className="space-y-2 p-2.5">
+                <div className="flex flex-wrap gap-1.5">
+                  {CABINET_FINISH_PRESETS.slice(0, 12).map((sw) => {
+                    const currentColor = selectedCab.roomFinishColor ?? selectedCab.plan?.finishColor ?? null;
+                    const active = currentColor?.toLowerCase() === sw.color.toLowerCase();
+                    return (
+                      <button
+                        key={sw.id}
+                        type="button"
+                        title={`${sw.name} (${sw.category})`}
+                        aria-label={`Set ${sw.name} finish`}
+                        onClick={() => {
+                          onUpdateCabinet(
+                            selectedCab.id,
+                            (c) => applyCabinetFinishColor(c, sw.color, selectedCab.roomFinishScope ?? "all"),
+                            `Set finish ${sw.name}`,
+                          );
+                          onRevealFinishMode?.();
+                        }}
+                        className={`flex h-6 w-6 items-center justify-center rounded-[4px] border-2 ${
+                          active
+                            ? "border-sky-500 ring-2 ring-sky-400/40"
+                            : "border-slate-300 dark:border-white/20"
+                        }`}
+                        style={{ backgroundColor: sw.color }}
+                      >
+                        {active && (
+                          <Check
+                            size={11}
+                            style={{ color: contrastTextForHex(sw.color, "#0f172a") }}
+                            strokeWidth={2.5}
+                          />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <label className="flex flex-1 cursor-pointer items-center gap-1.5 rounded-[4px] border border-slate-200 bg-slate-50 px-2 py-1 text-[10.5px] dark:border-white/[0.1] dark:bg-white/[0.04]">
+                    <input
+                      type="color"
+                      aria-label="Custom cabinet finish color"
+                      value={selectedCab.roomFinishColor ?? selectedCab.plan?.finishColor ?? settings.colorMdf ?? "#f4f3ef"}
+                      onChange={(e) => {
+                        const hex = e.target.value;
+                        onUpdateCabinet(
+                          selectedCab.id,
+                          (c) => applyCabinetFinishColor(c, hex, selectedCab.roomFinishScope ?? "all"),
+                          `Custom finish ${hex}`,
+                        );
+                        onRevealFinishMode?.();
                       }}
+                      className="h-4 w-5 cursor-pointer border-0 bg-transparent p-0"
                     />
-                  );
-                })}
+                    <span className="font-mono text-[10px] uppercase text-ink-200">
+                      {selectedCab.roomFinishColor ?? selectedCab.plan?.finishColor ?? "Custom"}
+                    </span>
+                  </label>
+                  {(selectedCab.roomFinishColor || selectedCab.plan?.finishColor) && (
+                    <Btn
+                      size="sm"
+                      title="Reset to default carcass/MDF material"
+                      onClick={() =>
+                        onUpdateCabinet(
+                          selectedCab.id,
+                          (c) => applyCabinetFinishColor(c, null),
+                          "Reset cabinet finish",
+                        )
+                      }
+                    >
+                      <RotateCcw size={11} />
+                    </Btn>
+                  )}
+                </div>
               </div>
             </PropSection>
 

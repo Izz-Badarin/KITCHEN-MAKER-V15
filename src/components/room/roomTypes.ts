@@ -22,27 +22,24 @@ export interface RoomCursorReadout {
   hint?: string;
 }
 
+import {
+  CABINET_FINISH_PRESETS,
+  COUNTERTOP_FINISH_PRESETS as SHARED_COUNTERTOP_PRESETS,
+} from "../../lib/cabinetFinishes";
+
 export interface CountertopFinishPreset {
   name: string;
   color: string;
 }
 
-export const COUNTERTOP_FINISH_PRESETS: CountertopFinishPreset[] = [
-  { name: "Compact Quartz 38mm", color: "#cbd5e1" },
-  { name: "Calacatta White", color: "#f1f5f9" },
-  { name: "Natural Concrete", color: "#94a3b8" },
-  { name: "Warm Butcher Oak", color: "#b78a58" },
-  { name: "Charcoal Basalt", color: "#334155" },
-];
+export const COUNTERTOP_FINISH_PRESETS: CountertopFinishPreset[] = SHARED_COUNTERTOP_PRESETS.map((p) => ({
+  name: p.name,
+  color: p.color,
+}));
 
 export const CABINET_FINISH_SWATCHES: { name: string; color: string | null }[] = [
   { name: "Default", color: null },
-  { name: "Alpine White", color: "#f2f1ed" },
-  { name: "Warm Birch", color: "#d8c3a5" },
-  { name: "Natural Oak", color: "#b78a58" },
-  { name: "Sage Mist", color: "#94a89a" },
-  { name: "Slate Blue", color: "#475569" },
-  { name: "Graphite", color: "#27303f" },
+  ...CABINET_FINISH_PRESETS.map((p) => ({ name: p.name, color: p.color })),
 ];
 
 export const ROOM_APPLIANCE_PRESET_IDS = new Set([

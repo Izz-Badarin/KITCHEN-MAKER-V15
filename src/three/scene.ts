@@ -28,6 +28,7 @@ import { computeAutoCountertopRuns, resolveCabinetMethod, resolveCabinetShelfSet
 import { DEFAULT_DRAWER_PROFILE_ID, DEFAULT_MACHINE_PROFILE_ID, DEFAULT_SLIDE_HOLE_PATTERNS, defaultDrawerProfiles, defaultMachineProfiles, plyMaterialById, plyMaterialOf } from "../lib/defaults";
 import { detectClosedRoomLoop, wallUnitAndNormal } from "../lib/roomPlanner";
 import { getArchitecturalPalette, resolveCabinetColorCategory, ROOM_CATEGORY_PALETTE } from "../lib/roomPalette";
+import { findCabinetFinishPreset } from "../lib/cabinetFinishes";
 import { modelBounds } from "./bounds";
 
 /* ================= materials ================= */
@@ -136,13 +137,25 @@ function cabinetDisplaySettings(cabinet: Cabinet, settings: Settings, useCategor
   }
   const color = cabinet.roomFinishColor ?? cabinet.plan?.finishColor;
   if (!color || !/^#[0-9a-f]{6}$/i.test(color)) return settings;
+  const preset = findCabinetFinishPreset(color);
+  const scope = cabinet.roomFinishScope ?? "all";
+  const resolvedMdfFinish = preset?.mdfFinish ?? settings.mdfFinish;
+  if (scope === "fronts") {
+    return {
+      ...settings,
+      mdfFinish: resolvedMdfFinish,
+      colorMdf: color,
+    };
+  }
+  const isSolid = preset ? !preset.woodGrain : true;
   return {
     ...settings,
+    mdfFinish: resolvedMdfFinish,
     colorPlywood: color,
     colorMdf: color,
     colorBack: color,
     colorKick: color,
-    plyMaterials: settings.plyMaterials.map((material) => ({ ...material, color, solid: true })),
+    plyMaterials: settings.plyMaterials.map((material) => ({ ...material, color, solid: isSolid })),
   };
 }
 
@@ -178,9 +191,39 @@ function getWoodTextureVariant(rx: number, ry: number, rotated: boolean): THREE.
   return t;
 }
 
+const makeMdfFrontMaterial = (S: Settings): THREE.MeshStandardMaterial => {
+  const op = clampOp(S.opacityMdf);
+  const preset = findCabinetFinishPreset(S.colorMdf);
+  const roughness = preset?.roughness ?? 0.55;
+  const metalness = preset?.metalness ?? 0.02;
+  const clearcoat = preset?.clearcoat ?? 0;
+  if (preset?.woodGrain) {
+    return new THREE.MeshStandardMaterial({
+      map: getWoodTextureVariant(1, 1, true),
+      color: S.colorMdf,
+      roughness,
+      metalness,
+      transparent: op < 1,
+      opacity: op,
+      depthWrite: op >= 1,
+    });
+  }
+  if (clearcoat > 0.1) {
+    return new THREE.MeshPhysicalMaterial({
+      color: S.colorMdf,
+      roughness,
+      metalness,
+      clearcoat,
+      clearcoatRoughness: 0.18,
+      ...trans(S.opacityMdf),
+    });
+  }
+  return new THREE.MeshStandardMaterial({ color: S.colorMdf, roughness, metalness, ...trans(S.opacityMdf) });
+};
+
 const m = (S: Settings) => {
   const res = {
-    mdf: new THREE.MeshStandardMaterial({ color: S.colorMdf, roughness: 0.55, metalness: 0.02, ...trans(S.opacityMdf) }),
+    mdf: makeMdfFrontMaterial(S),
     back: new THREE.MeshStandardMaterial({ color: S.colorBack, roughness: 0.9, ...trans(S.opacityBack) }),
     metal: new THREE.MeshStandardMaterial({ color: "#c9ccd4", roughness: 0.3, metalness: 0.85 }),
     // the toe kick always follows the project DEFAULT plywood (e.g. the white board)
@@ -448,7 +491,12 @@ function buildCover3D(cab: Cabinet, S: Settings, cv: CoverPanel, grp: THREE.Grou
   // mesh and the panel vanished in 3D / 360°.
   const dims = coverPanelDims(cab, S, cv);
   const finish = cv.finish ?? "white";
-  const ply = mat === "plywood" ? plyMaterialById(S, cv.matId ?? cab.matId) : OAK_MDF_PLY;
+  const mdfColorPreset = findCabinetFinishPreset(S.colorMdf);
+  const customMdfWoodPly: PlywoodMaterial | undefined =
+    mat === "mdf" && (cab.roomFinishColor || cab.plan?.finishColor) && mdfColorPreset?.woodGrain
+      ? { ...OAK_MDF_PLY, color: S.colorMdf }
+      : undefined;
+  const ply = mat === "plywood" ? plyMaterialById(S, cv.matId ?? cab.matId) : customMdfWoodPly ?? OAK_MDF_PLY;
   // grain always follows the cabinet W or H — never D:
   //   L/R covers are H×D panels → grain VERTICAL along the height
   //   T/B covers are W×D panels → grain HORIZONTAL along the width
@@ -456,9 +504,9 @@ function buildCover3D(cab: Cabinet, S: Settings, cv: CoverPanel, grp: THREE.Grou
   const mat3 =
     mat === "plywood"
       ? woodMat(vert ? dims.h : dims.w, vert ? dims.w : dims.h, ply, vert, !vert)
-      : finish === "oak"
+      : finish === "oak" || !!customMdfWoodPly
         ? woodMat(vert ? dims.h : dims.w, vert ? dims.w : dims.h, ply, vert, !vert)
-        : new THREE.MeshStandardMaterial({ color: S.colorMdf, roughness: 0.55, metalness: 0.02 });
+        : mats.mdf;
   let mesh: THREE.Mesh;
   if (cv.side === "L") {
     // vertical panel on the left face: thk(x) × h(y) × w(z, =depth)
@@ -949,12 +997,17 @@ function buildDoor3D(
   // MDF oak doors get the oak grain texture (vertical — along the door height);
   // white MDF stays flat; plywood doors get the plywood grain along H, never D.
   const finish = door.material === "mdf" ? door.finish ?? S.mdfFinish : "white";
+  const mdfColorPreset = findCabinetFinishPreset(S.colorMdf);
+  const customMdfWood =
+    door.material === "mdf" && mdfColorPreset?.woodGrain
+      ? { ...OAK_MDF_PLY, color: S.colorMdf, opacity: clampOp(S.opacityMdf) }
+      : OAK_MDF_PLY;
   const doorMat =
     door.material === "glass"
       ? mats.glass
       : door.material === "mdf"
-        ? finish === "oak"
-          ? woodMat(dw, dh, OAK_MDF_PLY, true)
+        ? finish === "oak" || !!mdfColorPreset?.woodGrain
+          ? woodMat(dw, dh, customMdfWood, true)
           : mats.mdf
         : woodMat(dw, dh, ply, true);
   void T;
@@ -1713,7 +1766,7 @@ export class CabinetViewer {
     cabs.forEach((cab) => {
       const q = Math.max(1, cab.qty || 1);
       const cabS = cabinetDisplaySettings(cab, S, useCategoryColors);
-      if (cabS !== S) mats = m(cabS);
+      mats = m(cabS);
       for (let i = 0; i < q; i++) {
         const bc = buildCabinetGroup(cab, cabS);
         bc.group.scale.setScalar(0.001);

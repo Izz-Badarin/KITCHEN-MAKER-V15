@@ -504,26 +504,34 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
     }
     return changed ? { ...profile, holePatterns, parametersByLength } : profile;
   });
-  // sheet size baseline remains 2440×1220; per-material sheet sizes live in materialSheets
-  base.sheetW = 2440;
-  base.sheetH = 1220;
-  // legacy mdfSheet values collapse to the new auto behaviour unless explicitly forced
-  if (base.mdfSheet !== "3050x1220" && base.mdfSheet !== "2440x1220") base.mdfSheet = "auto";
+  // sheet size baseline is 1220×2440 (1220 on X, 2440 on Y); per-material sheet sizes live in materialSheets
+  base.sheetW = 1220;
+  base.sheetH = 2440;
+  // normalize legacy mdfSheet strings to portrait W×H ("1220x3050" / "1220x2440")
+  if (base.mdfSheet === "3050x1220") base.mdfSheet = "1220x3050";
+  else if (base.mdfSheet === "2440x1220") base.mdfSheet = "1220x2440";
+  else if (base.mdfSheet !== "1220x3050" && base.mdfSheet !== "1220x2440") base.mdfSheet = "auto";
   const normDim = (v: unknown, fb: number) => (typeof v === "number" && Number.isFinite(v) && v >= 200 ? Math.round(v) : fb);
+  const transposeLegacySheet = (w: number, h: number): { w: number; h: number } => {
+    if ((w === 2440 && h === 1220) || (w === 3050 && h === 1220) || (w === 2400 && h === 1200) || (w === 2440 && h === 1200)) {
+      return { w: h, h: w };
+    }
+    return { w, h };
+  };
   const savedSheets = raw?.materialSheets;
   base.materialSheets = {
-    plywood: {
-      w: normDim(savedSheets?.plywood?.w, 2440),
-      h: normDim(savedSheets?.plywood?.h, 1220),
-    },
-    back: {
-      w: normDim(savedSheets?.back?.w, 2440),
-      h: normDim(savedSheets?.back?.h, 1220),
-    },
-    mdf: {
-      w: normDim(savedSheets?.mdf?.w, base.mdfSheet === "3050x1220" ? 3050 : 2440),
-      h: normDim(savedSheets?.mdf?.h, 1220),
-    },
+    plywood: transposeLegacySheet(
+      normDim(savedSheets?.plywood?.w, 1220),
+      normDim(savedSheets?.plywood?.h, 2440),
+    ),
+    back: transposeLegacySheet(
+      normDim(savedSheets?.back?.w, 1220),
+      normDim(savedSheets?.back?.h, 2440),
+    ),
+    mdf: transposeLegacySheet(
+      normDim(savedSheets?.mdf?.w, 1220),
+      normDim(savedSheets?.mdf?.h, base.mdfSheet === "1220x3050" ? 3050 : 2440),
+    ),
   };
   base.offcutLibrary = Array.isArray(raw?.offcutLibrary)
     ? raw.offcutLibrary
@@ -542,16 +550,21 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
   base.useSavedOffcuts = raw?.useSavedOffcuts === true;
   // plywood material library — always a valid non-empty list with a resolvable default
   const savedLib = Array.isArray((raw ?? {}).plyMaterials) ? (raw ?? {}).plyMaterials : null;
-  const lib = (savedLib && savedLib.length ? savedLib : defaultPlyMaterials()).map((m) => ({
-    id: m.id || uid(),
-    name: (m.name || "Plywood").trim(),
-    color: /^#[0-9a-fA-F]{6}$/.test(m.color || "") ? m.color : DEFAULT_PLY_COLOR,
-    opacity: Math.min(1, Math.max(0.05, Number(m.opacity) || 1)),
-    solid: m.solid === true,
-    grainRot: (m.grainRot === 90 ? 90 : 0) as 0 | 90,
-    ...(typeof m.sheetW === "number" && Number.isFinite(m.sheetW) && m.sheetW >= 200 ? { sheetW: Math.round(m.sheetW) } : {}),
-    ...(typeof m.sheetH === "number" && Number.isFinite(m.sheetH) && m.sheetH >= 200 ? { sheetH: Math.round(m.sheetH) } : {}),
-  }));
+  const lib = (savedLib && savedLib.length ? savedLib : defaultPlyMaterials()).map((m) => {
+    const rawW = typeof m.sheetW === "number" && Number.isFinite(m.sheetW) && m.sheetW >= 200 ? Math.round(m.sheetW) : undefined;
+    const rawH = typeof m.sheetH === "number" && Number.isFinite(m.sheetH) && m.sheetH >= 200 ? Math.round(m.sheetH) : undefined;
+    const dims = rawW && rawH ? transposeLegacySheet(rawW, rawH) : { w: rawW, h: rawH };
+    return {
+      id: m.id || uid(),
+      name: (m.name || "Plywood").trim(),
+      color: /^#[0-9a-fA-F]{6}$/.test(m.color || "") ? m.color : DEFAULT_PLY_COLOR,
+      opacity: Math.min(1, Math.max(0.05, Number(m.opacity) || 1)),
+      solid: m.solid === true,
+      grainRot: (m.grainRot === 90 ? 90 : 0) as 0 | 90,
+      ...(dims.w !== undefined ? { sheetW: dims.w } : {}),
+      ...(dims.h !== undefined ? { sheetH: dims.h } : {}),
+    };
+  });
   // upgrade an untouched stock "Default Polyboard" to the new white solid look
   for (const m of lib) {
     if (m.id === DEFAULT_PLY_ID && m.name === STOCK_PLY_NAME && m.color === DEFAULT_PLY_COLOR && !m.solid) {
@@ -622,8 +635,8 @@ export const DEFAULT_SETTINGS: Settings = {
   grooveShorter: 20,
   slotWidth: 18,
   slotFromFront: 80,
-  sheetW: 2440, // locked: plywood / veneer-back sheets are always 2440 × 1220
-  sheetH: 1220,
+  sheetW: 1220, // default: 1220 on X, 2440 on Y
+  sheetH: 2440,
   mdfSheet: "auto",
   bandMarkers: true,
   railSuitsH: 1100,
@@ -747,9 +760,9 @@ export const DEFAULT_SETTINGS: Settings = {
   manufacturingMethods: defaultManufacturingMethods(),
   activeMethodId: DEFAULT_METHOD_ID,
   materialSheets: {
-    plywood: { w: 2440, h: 1220 },
-    back: { w: 2440, h: 1220 },
-    mdf: { w: 2440, h: 1220 },
+    plywood: { w: 1220, h: 2440 },
+    back: { w: 1220, h: 2440 },
+    mdf: { w: 1220, h: 2440 },
   },
   offcutLibrary: [],
   useSavedOffcuts: false,

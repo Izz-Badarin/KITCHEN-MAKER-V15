@@ -86,6 +86,8 @@ interface Item {
   w: number;
   h: number;
   canRotate: boolean;
+  /** true when item (w, h) was pre-transposed 90° so part grain/length runs along sheet Y */
+  baseRotated?: boolean;
 }
 
 interface FreeRect {
@@ -126,8 +128,8 @@ export function placedOutline(pp: PlacedPart): [number, number][] {
 
 /** real sheet size for a material: honors per-plywood override, Settings.materialSheets, and Settings.mdfSheet */
 export function sheetDimsFor(material: PartMaterial, S: Settings, matId?: string | null): { w: number; h: number } {
-  if (material === "mdf" && S.mdfSheet === "3050x1220") return { w: 3050, h: 1220 };
-  if (S.sheetW !== 2440 || S.sheetH !== 1220) {
+  if (material === "mdf" && (S.mdfSheet === "1220x3050" || S.mdfSheet === "3050x1220")) return { w: 1220, h: 3050 };
+  if (S.sheetW !== 1220 || S.sheetH !== 2440) {
     return { w: S.sheetW, h: S.sheetH };
   }
   if (material === "plywood" && matId) {
@@ -145,13 +147,13 @@ export function sheetDimsFor(material: PartMaterial, S: Settings, matId?: string
   return { w: S.sheetW, h: S.sheetH };
 }
 
-/** sheet-size tag suffix for MDF-auto groups that nest on the 3050×1220 board */
+/** sheet-size tag suffix for MDF-auto groups that nest on the 1220×3050 board */
 export const SHEET_3050_TAG = "@3050";
 
 /** resolve the real board size for a nest group key (honors the MDF-auto tag and per-material dims) */
 export function dimsForGroup(key: string, S: Settings): { w: number; h: number } {
   const segs = key.split("@");
-  if (segs[0] === "mdf" && segs[3] === "3050") return { w: 3050, h: 1220 };
+  if (segs[0] === "mdf" && segs[3] === "3050") return { w: 1220, h: 3050 };
   const matId = segs[2] && segs[2] !== "def" ? segs[2] : null;
   return sheetDimsFor(segs[0] as PartMaterial, S, matId);
 }
@@ -466,7 +468,7 @@ function shelfPack(
     for (let guard = 0; guard < 400 && !placed; guard++) {
       for (const o of opts) {
         if (cursorX + o.w <= SW && (shelfH === 0 || o.h <= shelfH)) {
-          sheet.placed.push({ part: it.part, x: cursorX, y: cursorY, w: o.w, h: o.h, rotated: o.rot });
+          sheet.placed.push({ part: it.part, x: cursorX, y: cursorY, w: o.w, h: o.h, rotated: Boolean(it.baseRotated) !== o.rot });
           sheet.usedArea += it.w * it.h;
           cursorX += o.w + clr;
           shelfH = Math.max(shelfH, o.h);
@@ -505,7 +507,7 @@ function shelfPack(
       for (const [by, b] of bands) {
         for (const o of opts) {
           if (o.h <= b.h && b.right + clr + o.w <= SW) {
-            s.placed.push({ part: it.part, x: b.right + clr, y: by, w: o.w, h: o.h, rotated: o.rot });
+            s.placed.push({ part: it.part, x: b.right + clr, y: by, w: o.w, h: o.h, rotated: Boolean(it.baseRotated) !== o.rot });
             s.usedArea += it.w * it.h;
             b.right += clr + o.w;
             unplaced.splice(i, 1);
@@ -683,7 +685,7 @@ function maxRectsPack(
   return { sheets, unplaced, freeFinal };
 
   function place(it: Item, w: number, h: number, rot: boolean, fr: FreeRect, s: Sheet) {
-    s.placed.push({ part: it.part, x: fr.x, y: fr.y, w: w - clr, h: h - clr, rotated: rot });
+    s.placed.push({ part: it.part, x: fr.x, y: fr.y, w: w - clr, h: h - clr, rotated: Boolean(it.baseRotated) !== rot });
     s.usedArea += it.w * it.h;
   }
   function splitFree(freeRects: FreeRect[], w: number, h: number, at: FreeRect) {
@@ -854,14 +856,14 @@ function maxRectsFFD(
       const rot = !fits;
       const w = rot ? ph : pw;
       const h = rot ? pw : ph;
-      open[open.length - 1].sheet.placed.push({ part: it.part, x: 0, y: 0, w: w - clr, h: h - clr, rotated: rot });
+      open[open.length - 1].sheet.placed.push({ part: it.part, x: 0, y: 0, w: w - clr, h: h - clr, rotated: Boolean(it.baseRotated) !== rot });
       open[open.length - 1].sheet.usedArea += it.w * it.h;
       splitFreeRects(open[open.length - 1].free, w, h, { x: 0, y: 0, w: SW, h: SH }, 30);
       continue;
     }
 
     const tgt = open[best.si];
-    tgt.sheet.placed.push({ part: it.part, x: best.rect.x, y: best.rect.y, w: best.w - clr, h: best.h - clr, rotated: best.rot });
+    tgt.sheet.placed.push({ part: it.part, x: best.rect.x, y: best.rect.y, w: best.w - clr, h: best.h - clr, rotated: Boolean(it.baseRotated) !== best.rot });
     tgt.sheet.usedArea += it.w * it.h;
     splitFreeRects(tgt.free, best.w, best.h, best.rect, 30);
   }
@@ -957,7 +959,7 @@ function guillotinePack(
 
     const tgt = open[best.si];
     const fr = tgt.free[best.fi];
-    tgt.sheet.placed.push({ part: it.part, x: fr.x, y: fr.y, w: best.w - clr, h: best.h - clr, rotated: best.rot });
+    tgt.sheet.placed.push({ part: it.part, x: fr.x, y: fr.y, w: best.w - clr, h: best.h - clr, rotated: Boolean(it.baseRotated) !== best.rot });
     tgt.sheet.usedArea += it.w * it.h;
 
     // --- guillotine split into two DISJOINT remainders ---
@@ -1190,20 +1192,27 @@ function groupParts(parts: Part[], S?: Settings): Map<string, Part[]> {
   const pool = parts.filter((p) => p.skipNest !== true);
   // MDF "auto" usable areas (a part that fits NEITHER board stays in the base
   // group so it is reported unplaced with a reason instead of vanishing)
-  const mdfBaseDims = S ? sheetDimsFor("mdf", S) : { w: 2440, h: 1220 };
+  const mdfBaseDims = S ? sheetDimsFor("mdf", S) : { w: 1220, h: 2440 };
   const dims24 = usableSheetSize(mdfBaseDims.w, mdfBaseDims.h, S);
-  const dims30 = usableSheetSize(3050, 1220, S);
+  const dims30 = usableSheetSize(1220, 3050, S);
   const uw24 = dims24.width, uh = dims24.height, uw30 = dims30.width, uh30 = dims30.height;
-  const fits = (w: number, h: number, UW: number, UH: number, locked: boolean) =>
-    (w <= UW + 1e-6 && h <= UH + 1e-6) || (!locked && h <= UW + 1e-6 && w <= UH + 1e-6);
+  const fits = (part: Part, sheetW: number, sheetH: number, UW: number, UH: number, locked: boolean) => {
+    // Grain-bearing parts always store their grain length in `part.w`; on portrait
+    // sheets (sheetH > sheetW, e.g. 1220×2440 / 1220×3050), sheet grain runs along Y.
+    const pw = sheetH > sheetW ? part.h : part.w;
+    const ph = sheetH > sheetW ? part.w : part.h;
+    return (pw <= UW + 1e-6 && ph <= UH + 1e-6) || (!locked && ph <= UW + 1e-6 && pw <= UH + 1e-6);
+  };
   pool.forEach((p) => {
     // Missing plywood ids are legacy references to the project's current default.
     const [, materialId] = nestingMaterialGroupKey(p, S).split("@");
     let key = `${p.material}@${p.thickness}@${materialId}`;
-    // MDF auto: tall parts that only fit the 3050 board get their own 3050 group
+    // MDF auto: tall parts that only fit the 1220×3050 board get their own 3050 group
     if (S && p.material === "mdf" && S.mdfSheet === "auto") {
       const locked = !!p.grain;
-      if (!fits(p.w, p.h, uw24, uh, locked) && fits(p.w, p.h, uw30, uh30, locked)) key += SHEET_3050_TAG;
+      if (!fits(p, mdfBaseDims.w, mdfBaseDims.h, uw24, uh, locked) && fits(p, 1220, 3050, uw30, uh30, locked)) {
+        key += SHEET_3050_TAG;
+      }
     }
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key)!.push(p);
@@ -1225,6 +1234,22 @@ function expand(parts: Part[], S: Settings): Item[] {
     }
   });
   return items;
+}
+
+/**
+ * In model.ts, grain-bearing parts always store their grain length in `part.w`
+ * and width in `part.h`. When the stock sheet is taller than wide (e.g. 1220 × 2440
+ * or 1220 × 3050 — 1220 on X, 3050 on Y), align items' long/grain axis along Y
+ * (`w = part.h, h = part.w, baseRotated = true`).
+ */
+function orientItemsForSheet(items: Item[], dims: { w: number; h: number }): Item[] {
+  if (dims.h <= dims.w) return items;
+  return items.map((it) => ({
+    ...it,
+    w: it.h,
+    h: it.w,
+    baseRotated: !it.baseRotated,
+  }));
 }
 
 /* ---- public sync API (used by DXF / cut list) ---- */
@@ -1267,13 +1292,13 @@ function chooseNestDirection(items: Item[], dims: { w: number; h: number }, S: S
 
 /** Pre-pack matching saved offcut stock items before allocating full stock sheets. */
 function prepackSavedOffcuts(
-  itemsIn: Item[],
+  rawItems: Item[],
   key: string,
   S: Settings,
   direction: Settings["nestDirection"],
 ): { offcutSheets: Sheet[]; remaining: Item[] } {
-  if (!S.useSavedOffcuts || !S.offcutLibrary?.length || !itemsIn.length) {
-    return { offcutSheets: [], remaining: itemsIn };
+  if (!S.useSavedOffcuts || !S.offcutLibrary?.length || !rawItems.length) {
+    return { offcutSheets: [], remaining: rawItems };
   }
   const [matStr, thkStr, midStr] = key.split("@");
   const material = matStr as PartMaterial;
@@ -1289,16 +1314,18 @@ function prepackSavedOffcuts(
       return true;
     })
     .sort((a, b) => b.w * b.h - a.w * a.h);
-  if (!matching.length) return { offcutSheets: [], remaining: itemsIn };
+  if (!matching.length) return { offcutSheets: [], remaining: rawItems };
 
   const clr = S.partClearance || S.bitDiameter * 1.05;
   const allowRot = !S.grainLock;
-  let remaining = [...itemsIn];
+  let remaining = [...rawItems];
   const offcutSheets: Sheet[] = [];
 
   for (const offcut of matching) {
     if (!remaining.length) break;
     const transposed = direction === "Y";
+    const oriented = orientItemsForSheet(remaining, offcut);
+    const frameItems = transposed ? oriented.map((i) => ({ ...i, w: i.h, h: i.w })) : oriented;
     const rawW = transposed ? offcut.h : offcut.w;
     const rawH = transposed ? offcut.w : offcut.h;
     const frameS: Settings = {
@@ -1309,7 +1336,7 @@ function prepackSavedOffcuts(
     };
     const { width: oSW, height: oSH } = usableSheetSize(rawW, rawH, frameS);
     if (oSW <= 20 || oSH <= 20) continue;
-    const res = maxRectsPack(remaining, oSW + clr, oSH + clr, "area_desc", "CP", allowRot, clr, 1, S.minOffcut, 0, 20, {
+    const res = maxRectsPack(frameItems, oSW + clr, oSH + clr, "area_desc", "CP", allowRot, clr, 1, S.minOffcut, 0, 20, {
       sheetFirst: true,
       rotFirst: true,
     });
@@ -1334,7 +1361,13 @@ function prepackSavedOffcuts(
       sheet.offcuts = sheet.offcuts.map((o) => ({ ...o, x: o.y, y: o.x, w: o.h, h: o.w }));
     }
     offcutSheets.push(sheet);
-    remaining = res.unplaced;
+    remaining = res.unplaced.map((u) => ({
+      part: u.part,
+      w: u.part.w,
+      h: u.part.h,
+      canRotate: u.canRotate,
+      baseRotated: false,
+    }));
   }
   return { offcutSheets, remaining };
 }
@@ -1359,9 +1392,11 @@ export function nestParts(parts: Part[], S: Settings): NestGroup[] {
   groupParts(parts, S).forEach((plist, key) => {
     const dims = dimsForGroup(key, S);
     const rawItems = expand(plist, S);
-    const direction = chooseNestDirection(rawItems, dims, S);
-    const itemsInFrame = direction === "Y" ? rawItems.map((i) => ({ ...i, w: i.h, h: i.w })) : rawItems;
-    const { offcutSheets, remaining } = prepackSavedOffcuts(itemsInFrame, key, S, direction);
+    const orientedForStock = orientItemsForSheet(rawItems, dims);
+    const direction = chooseNestDirection(orientedForStock, dims, S);
+    const { offcutSheets, remaining } = prepackSavedOffcuts(rawItems, key, S, direction);
+    const remainingOriented = orientItemsForSheet(remaining, dims);
+    const itemsInFrame = direction === "Y" ? remainingOriented.map((i) => ({ ...i, w: i.h, h: i.w })) : remainingOriented;
     const S2: Settings = { ...S, sheetW: dims.w, sheetH: dims.h };
     if (direction === "Y") {
       S2.sheetW = dims.h;
@@ -1369,7 +1404,7 @@ export function nestParts(parts: Part[], S: Settings): NestGroup[] {
       S2.cncSimulation = { ...S.cncSimulation, origin: transposeOrigin(S.cncSimulation.origin) };
     }
     let g: NestGroup;
-    if (remaining.length === 0 && offcutSheets.length > 0) {
+    if (itemsInFrame.length === 0 && offcutSheets.length > 0) {
       const [mat, thk, mid] = key.split("@");
       g = {
         key,
@@ -1385,7 +1420,7 @@ export function nestParts(parts: Part[], S: Settings): NestGroup[] {
         strategy: "offcut-reuse",
       };
     } else {
-      g = nestGroupSync(remaining, key, S2);
+      g = nestGroupSync(itemsInFrame, key, S2);
       g.sheets.forEach((s) => {
         s.sheetW = dims.w;
         s.sheetH = dims.h;
@@ -1428,9 +1463,11 @@ export async function runNesting(
     await yield0();
     const rawItems = expand(plist, S);
     const dims = dimsForGroup(key, S);
-    const direction = chooseNestDirection(rawItems, dims, S);
-    const itemsInFrame = direction === "Y" ? rawItems.map((i) => ({ ...i, w: i.h, h: i.w })) : rawItems;
-    const { offcutSheets, remaining } = prepackSavedOffcuts(itemsInFrame, key, S, direction);
+    const orientedForStock = orientItemsForSheet(rawItems, dims);
+    const direction = chooseNestDirection(orientedForStock, dims, S);
+    const { offcutSheets, remaining } = prepackSavedOffcuts(rawItems, key, S, direction);
+    const remainingOriented = orientItemsForSheet(remaining, dims);
+    const itemsInFrame = direction === "Y" ? remainingOriented.map((i) => ({ ...i, w: i.h, h: i.w })) : remainingOriented;
     const S2: Settings = { ...S, sheetW: dims.w, sheetH: dims.h };
     if (direction === "Y") {
       S2.sheetW = dims.h;
@@ -1438,7 +1475,7 @@ export async function runNesting(
       S2.cncSimulation = { ...S.cncSimulation, origin: transposeOrigin(S.cncSimulation.origin) };
     }
     let g: NestGroup;
-    if (remaining.length === 0 && offcutSheets.length > 0) {
+    if (itemsInFrame.length === 0 && offcutSheets.length > 0) {
       const [mat, thk, mid] = key.split("@");
       g = {
         key,
@@ -1454,7 +1491,7 @@ export async function runNesting(
         strategy: "offcut-reuse",
       };
     } else {
-      g = await nestGroupBudget(remaining, key, S2, shouldStop, (strategyDone, strategyTotal) => {
+      g = await nestGroupBudget(itemsInFrame, key, S2, shouldStop, (strategyDone, strategyTotal) => {
         if (shouldStop()) return;
         onProgress({
           running: true,

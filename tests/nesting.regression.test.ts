@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { DEFAULT_SETTINGS, defaultPlyId, makeCabinet } from "../src/lib/defaults";
+import { DEFAULT_SETTINGS, defaultPlyId, makeCabinet, migrateSettings } from "../src/lib/defaults";
 import { nestingCsv } from "../src/lib/export";
 import { generateCabinetParts, generatePanelParts } from "../src/lib/model";
 import { grainAxisOnSheet, layoutIsValid, nestingPartKey, nestingMaterialGroupKey, nestParts, nestSheetEdgeMargins, NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, placedFeaturePoint, runNesting, type NestRunProgress } from "../src/lib/nesting";
@@ -393,9 +393,11 @@ void runNesting(lockedParts, { ...settings, maxSheets: 1 }, () => {}, () => fals
         // Per-material sheet dimensions & per-plywood override
         const perMatSettings: Settings = {
           ...settings,
+          sheetW: DEFAULT_SETTINGS.sheetW,
+          sheetH: DEFAULT_SETTINGS.sheetH,
           materialSheets: {
-            plywood: { w: 2440, h: 1220 },
-            back: { w: 2440, h: 1220 },
+            plywood: { w: 1220, h: 2440 },
+            back: { w: 1220, h: 2440 },
             mdf: { w: 1830, h: 1220 },
           },
           plyMaterials: [
@@ -412,6 +414,42 @@ void runNesting(lockedParts, { ...settings, maxSheets: 1 }, () => {}, () => fals
           "MDF group nests using per-material MDF sheet dimensions");
         assert.ok(largePlyGroup && largePlyGroup.unplaced === 0 && largePlyGroup.sheets[0]?.sheetW === 3050 && largePlyGroup.sheets[0]?.sheetH === 1525,
           "custom plywood material uses its per-material sheetW/sheetH override so 2600mm panel fits");
+
+        // Portrait 1220×2440 & 1220×3050 (X = 1220, Y = 2440/3050) + legacy migration
+        assert.deepEqual(
+          [DEFAULT_SETTINGS.sheetW, DEFAULT_SETTINGS.sheetH],
+          [1220, 2440],
+          "default stock sheet places 1220 on X and 2440 on Y",
+        );
+        const migratedPortrait = migrateSettings({
+          sheetW: 2440,
+          sheetH: 1220,
+          mdfSheet: "3050x1220",
+          materialSheets: {
+            plywood: { w: 2440, h: 1220 },
+            back: { w: 2440, h: 1220 },
+            mdf: { w: 3050, h: 1220 },
+          },
+        });
+        assert.equal(migratedPortrait.mdfSheet, "1220x3050", "legacy 3050x1220 MDF mode migrates to 1220x3050");
+        assert.deepEqual(migratedPortrait.materialSheets?.plywood, { w: 1220, h: 2440 }, "legacy 2440×1220 plywood migrates to 1220×2440");
+        assert.deepEqual(migratedPortrait.materialSheets?.mdf, { w: 1220, h: 3050 }, "legacy 3050×1220 MDF migrates to 1220×3050");
+
+        const tallGrainDoor: Part = {
+          ...part("Tall Oak Door", 2500, 597, true),
+          material: "mdf",
+          thickness: 19,
+          grain: true,
+        };
+        const portraitMdfGroup = nestParts([tallGrainDoor], { ...DEFAULT_SETTINGS, mdfSheet: "auto" })[0];
+        assert.equal(portraitMdfGroup?.unplaced, 0, "grain-locked 2500mm tall door nests cleanly on 1220×3050 portrait sheet");
+        assert.equal(portraitMdfGroup?.sheets[0]?.sheetW, 1220, "portrait tall MDF sheet width on X is 1220mm");
+        assert.equal(portraitMdfGroup?.sheets[0]?.sheetH, 3050, "portrait tall MDF sheet height on Y is 3050mm");
+        const tallDoorPlaced = portraitMdfGroup?.sheets[0]?.placed[0];
+        assert.ok(tallDoorPlaced && tallDoorPlaced.rotated && tallDoorPlaced.w === 597 && tallDoorPlaced.h === 2500,
+          "grain-locked tall door runs along the 3050mm Y axis");
+        assert.equal(grainAxisOnSheet(tallDoorPlaced.part, tallDoorPlaced.rotated), "Y",
+          "grainAxisOnSheet reports Y when grain runs along 1220×3050 board height");
 
         // Saved offcut library pre-packing
         const offcutSettings: Settings = {

@@ -348,6 +348,8 @@ export interface Cabinet {
   plan?: { x: number; z: number; rotDeg?: number; wallId?: string; finishColor?: string } | null;
   /** Visual-only room-planner finish; does not affect manufacturing material IDs. */
   roomFinishColor?: string;
+  /** Whether roomFinishColor styles only fronts/doors/covers ("fronts") or the whole cabinet ("all", default). */
+  roomFinishScope?: "all" | "fronts";
   /**
    * Linear slot cut into the side panels (e.g. for a glass panel / track):
    * 18mm wide × full carcass height, `Settings.slotFromFront` mm back from the
@@ -761,12 +763,12 @@ export interface Settings {
   slotWidth: number;
   /** distance of the linear slot center from the FRONT edge of the side panel */
   slotFromFront: number;
-  /** real sheet size (always 2440×1220 for plywood / veneer back — locked) */
+  /** real sheet size (default 1220×2440 — 1220 on X, 2440 on Y) */
   sheetW: number;
   sheetH: number;
-  /** MDF sheet size — "auto" nests MDF groups with tall parts (>2420mm) on 3050×1220
-   *  and everything else on 2440×1220; "3050x1220"/"2440x1220" force one size for all. */
-  mdfSheet: "auto" | "3050x1220" | "2440x1220";
+  /** MDF sheet size — "auto" nests MDF groups with tall parts (>2420mm) on 1220×3050
+   *  and everything else on 1220×2440; "1220x3050"/"1220x2440" (or legacy "3050x1220"/"2440x1220") force one size for all. */
+  mdfSheet: "auto" | "1220x3050" | "1220x2440" | "3050x1220" | "2440x1220";
   /** draw edge-banding marker lines on a BANDING layer in the exported DXF */
   bandMarkers: boolean;
   /* ---- hanging rail (suits / dresses) — center height from the section bottom ---- */

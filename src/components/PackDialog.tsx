@@ -159,7 +159,7 @@ export function PackDialog({
                       })}>
                         <Copy size={11} />
                       </Btn>
-                      <Btn size="sm" variant="danger" onClick={() => setRows((rs) => (rs.length > 1 ? rs.filter((x) => x.id !== r.id) : rs))}>
+                      <Btn size="sm" variant="danger" title="Remove row" disabled={rows.length <= 1} onClick={() => setRows((rs) => (rs.length > 1 ? rs.filter((x) => x.id !== r.id) : rs))}>
                         <Trash2 size={11} />
                       </Btn>
                     </div>

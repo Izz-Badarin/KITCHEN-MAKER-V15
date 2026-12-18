@@ -1,13 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, FileImage, Layers2, RotateCcw, RotateCw, Ruler } from "lucide-react";
+import { AlertTriangle, FileImage, Layers2, Paintbrush, RotateCcw, RotateCw, Ruler, X } from "lucide-react";
 import type { Cabinet, PanelItem, Settings } from "../types";
 import { backThkOf, columnHasDrawers, columnLayout, coverPanelDims, drawerBank, kickH, railShelfYs, stackOn, stackedHeights } from "../lib/model";
 import { Btn, Empty } from "../components/ui";
+import { CabinetMaterialStudio } from "../components/CabinetMaterialStudio";
 import { downloadRaw, frontElevationDxf, frontElevationHtml, openPrintWindow } from "../lib/export";
 import { layoutCabs, panelPositions, type CabPos } from "../lib/layout2d";
 import { CATALOG_DRAG_MIME, findCatalogPreset, type CatalogDragPayload } from "../lib/catalog";
 import { useDebounced } from "../lib/useDebounced";
 import { useUiTheme, type UiTheme } from "../lib/theme";
+import { plyMaterialOf } from "../lib/defaults";
+import { contrastTextForHex, findCabinetFinishPreset, primaryCabinetDoorMaterial } from "../lib/cabinetFinishes";
 
 /* layout math (shared by the renderer, drag hit-testing AND the dimensioned
    elevation export) — pure functions live in lib/layout2d, re-exported here
@@ -70,16 +73,22 @@ function PosInput({ value, onCommit, label }: { value: number; onCommit: (n: num
 export function View2DTab({
   cabinets,
   settings,
+  setSettings,
   setCabinets,
   panels = [],
   setPanels,
+  selectedId = null,
+  onSelectCabinet,
   onDropCatalogPreset,
 }: {
   cabinets: Cabinet[];
   settings: Settings;
+  setSettings?: (s: Settings) => void;
   setCabinets: (fn: (c: Cabinet[]) => Cabinet[]) => void;
   panels?: PanelItem[];
   setPanels?: (fn: (p: PanelItem[]) => PanelItem[]) => void;
+  selectedId?: string | null;
+  onSelectCabinet?: (id: string) => void;
   onDropCatalogPreset?: (payload: CatalogDragPayload) => void;
 }) {
   const [tick, setTick] = useState(0);
@@ -89,6 +98,16 @@ export function View2DTab({
   const [preview, setPreview] = useState<{ id: string; x: number; y: number } | null>(null);
   const [guides, setGuides] = useState<DragGuides | null>(null);
   const [catalogDragOver, setCatalogDragOver] = useState(false);
+  const [materialsOpen, setMaterialsOpen] = useState(false);
+  useEffect(() => {
+    if (selectedId && cabinets.some((c) => c.id === selectedId)) {
+      setSel((prev) => (prev[0] === selectedId ? prev : [selectedId]));
+    }
+  }, [selectedId, cabinets]);
+  const selectedCab = useMemo(
+    () => cabinets.find((c) => c.id === (sel[0] ?? selectedId)) ?? null,
+    [cabinets, sel, selectedId],
+  );
   const previewRef = useRef(preview);
   previewRef.current = preview;
   const drag = useRef<{ id: string; x0: number; y0: number; vx0: number; vy0: number; moved: boolean } | null>(null);
@@ -297,6 +316,7 @@ export function View2DTab({
     const hit = hitCab!;
     // click = select (A first pick amber, B second pick cyan); the same press
     // also arms a drag which only starts after a 3 px move threshold
+    onSelectCabinet?.(hit.cab.id);
     setSel((prev) => {
       if (prev.includes(hit.cab.id)) return prev[0] === hit.cab.id && prev.length === 2 ? [prev[1]] : [];
       return prev.length >= 2 ? [hit.cab.id] : [...prev, hit.cab.id];
@@ -486,6 +506,14 @@ return (
               <Ruler size={13} /> DXF
             </Btn>
           )}
+          <Btn
+            size="sm"
+            variant={materialsOpen ? "primary" : "default"}
+            onClick={() => setMaterialsOpen((v) => !v)}
+            title="Choose cabinet finishes, door materials & carcass boards"
+          >
+            <Paintbrush size={13} /> Materials &amp; Colors
+          </Btn>
           <Btn size="sm" onClick={() => setTick((t) => t + 1)}><RotateCw size={13} /> Refresh</Btn>
         </div>
       </div>
@@ -563,15 +591,48 @@ return (
         );
       })()}
 
-      <div
-        className={`h-[400px] sm:h-[480px] lg:h-auto lg:flex-1 lg:min-h-0 overflow-auto overscroll-contain bg-[#eef2f7] dark:bg-[#070b12] p-2 ${mode === "front" ? "cursor-move select-none" : "select-none"}`}
-        onPointerDown={mode === "front" ? onPointerDown : undefined}
-        onPointerMove={mode === "front" ? onPointerMove : undefined}
-        onPointerUp={mode === "front" ? endDrag : undefined}
-        onPointerCancel={mode === "front" ? endDrag : undefined}
-        style={{ touchAction: mode === "front" ? "none" : "auto" }}
-      >
-        <div key={`${mode}-${theme}-${tick}`} dangerouslySetInnerHTML={{ __html: mode === "front" ? svg : sideSvg }} />
+      <div className="relative flex flex-1 min-h-0 flex-col lg:flex-row lg:overflow-hidden">
+        <div
+          className={`h-[400px] sm:h-[480px] lg:h-auto lg:flex-1 lg:min-h-0 overflow-auto overscroll-contain bg-[#eef2f7] dark:bg-[#070b12] p-2 ${mode === "front" ? "cursor-move select-none" : "select-none"}`}
+          onPointerDown={mode === "front" ? onPointerDown : undefined}
+          onPointerMove={mode === "front" ? onPointerMove : undefined}
+          onPointerUp={mode === "front" ? endDrag : undefined}
+          onPointerCancel={mode === "front" ? endDrag : undefined}
+          style={{ touchAction: mode === "front" ? "none" : "auto" }}
+        >
+          <div key={`${mode}-${theme}-${tick}`} dangerouslySetInnerHTML={{ __html: mode === "front" ? svg : sideSvg }} />
+        </div>
+
+        {materialsOpen && (
+          <aside className="w-full lg:w-[310px] shrink-0 overflow-y-auto overscroll-contain border-t lg:border-t-0 lg:border-l border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0c1523] p-3 space-y-2.5">
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-white/[0.08] pb-1.5">
+              <span className="text-[10.5px] font-semibold uppercase tracking-wider text-ink-200">
+                Cabinet Material &amp; Color Studio
+              </span>
+              <button
+                type="button"
+                aria-label="Close Material Studio"
+                onClick={() => setMaterialsOpen(false)}
+                className="rounded p-0.5 text-ink-400 hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.06] hover:text-ink-100"
+              >
+                <X size={13} />
+              </button>
+            </div>
+            <CabinetMaterialStudio
+              cabinets={cabinets}
+              selectedCabinet={selectedCab}
+              onSelectCabinet={(id) => {
+                setSel([id]);
+                onSelectCabinet?.(id);
+              }}
+              settings={settings}
+              onChangeSettings={setSettings}
+              onUpdateCabinet={(id, fn) => setCabinets((prev) => prev.map((c) => (c.id === id ? fn(c) : c)))}
+              onUpdateAllCabinets={(fn) => setCabinets((prev) => prev.map(fn))}
+              compact
+            />
+          </aside>
+        )}
       </div>
     </div>
   );
@@ -794,9 +855,29 @@ export function buildFrontSvg(cabs: Cabinet[], S: Settings, opts?: SvgOpts, pane
     const selA = opts?.sel?.[0] === cab.id;
     const selB = opts?.sel?.[1] === cab.id;
     const warnOv = !!opts?.warn?.includes(cab.id);
+    const customFinish = cab.roomFinishColor || cab.plan?.finishColor;
+    const finishScope = cab.roomFinishScope ?? "all";
+    const plyColor = plyMaterialOf(S, cab).color;
+    const frontMat = primaryCabinetDoorMaterial(cab);
+    const preset = findCabinetFinishPreset(customFinish);
+    const cabBoxFill =
+      customFinish && finishScope === "all"
+        ? customFinish
+        : cab.matId
+          ? plyColor
+          : pal.carcassFill;
+    const cabDoorFill =
+      customFinish
+        ? customFinish
+        : frontMat === "poly"
+          ? plyColor
+          : preset?.color ?? pal.doorFill;
+    const hasCustomCabTint = !!(customFinish && finishScope === "all") || !!cab.matId;
+    const hasCustomDoorTint = !!customFinish || frontMat === "poly";
+    const cabDoorText = hasCustomDoorTint ? contrastTextForHex(cabDoorFill, pal.doorText) : pal.doorText;
     if (p.y > 0)
       out += `<line x1="${f(x - 12)}" y1="${f(floor)}" x2="${f(x - 12)}" y2="${f(base)}" stroke="${pal.floor}" stroke-width="1" stroke-dasharray="4 3"/>`;
-    out += `<rect x="${f(x)}" y="${f(top)}" width="${f(cw)}" height="${f(ch)}" fill="${pal.carcassFill}" stroke="${warnOv ? pal.warn : selB ? pal.selB : pal.carcassStroke}" stroke-width="${warnOv ? 3 : selA || selB ? 3 : 1.6}"${warnOv ? ' stroke-dasharray="7 4"' : ""}/>`;
+    out += `<rect x="${f(x)}" y="${f(top)}" width="${f(cw)}" height="${f(ch)}" fill="${cabBoxFill}" stroke="${warnOv ? pal.warn : selB ? pal.selB : pal.carcassStroke}" stroke-width="${warnOv ? 3 : selA || selB ? 3 : 1.6}"${warnOv ? ' stroke-dasharray="7 4"' : ""}/>`;
     if (warnOv)
       out += `<text x="${f(x + cw / 2)}" y="${f(top - 5)}" fill="${pal.warn}" font-size="10" text-anchor="middle" font-weight="700">⚠ overlap</text>`;
     if (selA || selB)
@@ -815,7 +896,7 @@ export function buildFrontSvg(cabs: Cabinet[], S: Settings, opts?: SvgOpts, pane
         // suppress a non-full door if another row/box has a full door in the
         // same column index (the full door spans the whole carcass)
         const suppressed = fullDoorCols.has(ci) && col.door && !col.door.full;
-        if (!lay.last) out += `<rect x="${f(colX + colW)}" y="${f(rowTopY)}" width="${f(S.bodyThk * sc)}" height="${f(rowH)}" fill="${pal.colDividerFill}" stroke="${pal.colDividerStroke}" stroke-width="0.8"/>`;
+        if (!lay.last) out += `<rect x="${f(colX + colW)}" y="${f(rowTopY)}" width="${f(S.bodyThk * sc)}" height="${f(rowH)}" fill="${hasCustomCabTint ? cabBoxFill : pal.colDividerFill}" stroke="${pal.colDividerStroke}" stroke-width="0.8"/>`;
 
         // decorative MDF back panel — drawn first so drawers/doors render on top
         if (col.mdfBack) {
@@ -832,11 +913,11 @@ export function buildFrontSvg(cabs: Cabinet[], S: Settings, opts?: SvgOpts, pane
             const yy = floor - (kick + y0 + dy + d.frontHeight) * sc;
             const inset = Math.min((S.hiddenFrontInset || 30) * sc, colW / 3);
             if (d.hidden) {
-              const fill = d.frontMdf ? pal.innerMdfFill : pal.innerFill;
+              const fill = d.frontMdf ? (customFinish ?? pal.innerMdfFill) : pal.innerFill;
               out += `<rect x="${f(colX + inset)}" y="${f(yy + g)}" width="${f(Math.max(4, colW - 2 * inset))}" height="${f(fh - 2 * g)}" fill="${fill}" stroke="${pal.innerStroke}" stroke-dasharray="5 3" rx="2"/>`;
-              out += `<text x="${f(colX + colW / 2)}" y="${f(yy + fh / 2 + 4)}" fill="${pal.innerText}" font-size="9" text-anchor="middle">${d.frontMdf ? "INNER + MDF" : "INNER"}</text>`;
+              out += `<text x="${f(colX + colW / 2)}" y="${f(yy + fh / 2 + 4)}" fill="${d.frontMdf && customFinish ? contrastTextForHex(customFinish, pal.innerText) : pal.innerText}" font-size="9" text-anchor="middle">${d.frontMdf ? "INNER + MDF" : "INNER"}</text>`;
             } else if (d.frontMdf) {
-              out += `<rect x="${f(colX + g)}" y="${f(yy + g)}" width="${f(colW - 2 * g)}" height="${f(fh - 2 * g)}" fill="${pal.frontMdfFill}" stroke="${pal.frontMdfStroke}" rx="2"/>`;
+              out += `<rect x="${f(colX + g)}" y="${f(yy + g)}" width="${f(colW - 2 * g)}" height="${f(fh - 2 * g)}" fill="${customFinish ?? pal.frontMdfFill}" stroke="${pal.frontMdfStroke}" rx="2"/>`;
             } else {
               out += `<rect x="${f(colX + inset)}" y="${f(yy + g)}" width="${f(Math.max(4, colW - 2 * inset))}" height="${f(fh - 2 * g)}" fill="${pal.boxFill}" stroke="${pal.boxStroke}" stroke-dasharray="4 3" rx="2"/>`;
               out += `<text x="${f(colX + colW / 2)}" y="${f(yy + fh / 2 + 4)}" fill="${pal.boxText}" font-size="8.5" text-anchor="middle">BOX</text>`;
@@ -858,22 +939,25 @@ export function buildFrontSvg(cabs: Cabinet[], S: Settings, opts?: SvgOpts, pane
           if (col.door && col.drawers.every((d) => d.hidden) && !col.door.full && !suppressed) {
             const n = col.door.type === "double" || col.door.type === "sliding" ? 2 : 1;
             const glass = col.door.material === "glass";
+            const thisDoorFill = glass ? pal.glassFill : customFinish ? customFinish : col.door.material === "poly" ? plyColor : pal.doorOverlayFill;
+            const thisDoorText = glass ? pal.doorText : hasCustomDoorTint ? contrastTextForHex(thisDoorFill, pal.doorText) : pal.doorText;
             for (let j = 0; j < n; j++) {
               const dw = colW / n;
-              out += `<rect x="${f(colX + j * dw + g)}" y="${f(rowTopY + g)}" width="${f(dw - 2 * g)}" height="${f(rowH - 2 * g)}" fill="${glass ? pal.glassFill : pal.doorOverlayFill}" stroke="${glass ? pal.glassStroke : pal.doorStroke}" stroke-width="1.4"/>`;
+              out += `<rect x="${f(colX + j * dw + g)}" y="${f(rowTopY + g)}" width="${f(dw - 2 * g)}" height="${f(rowH - 2 * g)}" fill="${thisDoorFill}" stroke="${glass ? pal.glassStroke : pal.doorStroke}" stroke-width="1.4"/>`;
               const hx = n === 2 && j === 0 ? colX + dw - g - 9 : colX + j * dw + g + 9;
               out += `<circle cx="${f(hx)}" cy="${f(rowTopY + rowH - 40)}" r="2.4" fill="${pal.handleFill}"/>`;
             }
-            out += `<text x="${f(colX + colW / 2)}" y="${f(rowTopY + 14)}" fill="${pal.doorText}" font-size="8.5" text-anchor="middle">${glass ? "GLASS DOOR" : "MDF DOOR"}</text>`;
+            out += `<text x="${f(colX + colW / 2)}" y="${f(rowTopY + 14)}" fill="${thisDoorText}" font-size="8.5" text-anchor="middle">${glass ? "GLASS DOOR" : col.door.material === "poly" ? "PLY DOOR" : "MDF DOOR"}</text>`;
           }
         } else if (col.fixed) {
-          out += `<rect x="${f(colX + g)}" y="${f(rowTopY + g)}" width="${f(colW - 2 * g)}" height="${f(rowH - 2 * g)}" fill="${pal.fixedFill}" stroke="${pal.fixedStroke}" stroke-dasharray="6 3"/>`;
+          out += `<rect x="${f(colX + g)}" y="${f(rowTopY + g)}" width="${f(colW - 2 * g)}" height="${f(rowH - 2 * g)}" fill="${customFinish ?? pal.fixedFill}" stroke="${pal.fixedStroke}" stroke-dasharray="6 3"/>`;
         } else if (col.door && !col.door.full && !suppressed) {
           const n = col.door.type === "double" || col.door.type === "sliding" ? 2 : 1;
           const glass = col.door.material === "glass";
+          const thisDoorFill = glass ? pal.glassFill : customFinish ? customFinish : col.door.material === "poly" ? plyColor : pal.doorFill;
           for (let j = 0; j < n; j++) {
             const dw = colW / n;
-            out += `<rect x="${f(colX + j * dw + g)}" y="${f(rowTopY + g)}" width="${f(dw - 2 * g)}" height="${f(rowH - 2 * g)}" fill="${glass ? pal.glassFill : pal.doorFill}" stroke="${glass ? pal.glassStroke : pal.doorStroke}" stroke-width="${glass ? 2 : 1}"/>`;
+            out += `<rect x="${f(colX + j * dw + g)}" y="${f(rowTopY + g)}" width="${f(dw - 2 * g)}" height="${f(rowH - 2 * g)}" fill="${thisDoorFill}" stroke="${glass ? pal.glassStroke : pal.doorStroke}" stroke-width="${glass ? 2 : 1}"/>`;
             const hx = n === 2 && j === 0 ? colX + dw - g - 9 : colX + j * dw + g + 9;
             out += `<circle cx="${f(hx)}" cy="${f(rowTopY + rowH - 40)}" r="2.4" fill="${pal.handleFill}"/>`;
           }
@@ -882,12 +966,13 @@ export function buildFrontSvg(cabs: Cabinet[], S: Settings, opts?: SvgOpts, pane
             out += `<line x1="${f(colX + 3)}" y1="${f(sy)}" x2="${f(colX + colW - 3)}" y2="${f(sy)}" stroke="${pal.shelfStroke}" stroke-dasharray="3 4" opacity="0.7"/>`;
           }
         } else {
-          out += `<rect x="${f(colX)}" y="${f(rowTopY)}" width="${f(colW)}" height="${f(rowH)}" fill="${pal.openFill}" stroke="${pal.openStroke}" stroke-dasharray="4 3"/>`;
+          out += `<rect x="${f(colX)}" y="${f(rowTopY)}" width="${f(colW)}" height="${f(rowH)}" fill="${hasCustomCabTint ? cabBoxFill : pal.openFill}" stroke="${pal.openStroke}" stroke-dasharray="4 3"/>`;
           for (let k = 0; k < col.shelves; k++) {
             const sy = floor - (kick + y0 + (row.h * (k + 1)) / (col.shelves + 1)) * sc;
             out += `<line x1="${f(colX + 3)}" y1="${f(sy)}" x2="${f(colX + colW - 3)}" y2="${f(sy)}" stroke="${pal.shelfStroke}" stroke-dasharray="3 4"/>`;
           }
         }
+        void cabDoorText;
 
         // ---- sub-sections: stacked drawers / shelves / fixed panels ----
         const subs = col.sub ?? [];
@@ -972,15 +1057,17 @@ export function buildFrontSvg(cabs: Cabinet[], S: Settings, opts?: SvgOpts, pane
       const doorH = fullBodyH * sc;
       const doorTopY = floor - (kick + fullBodyH) * sc;
       const n = suffix === "double" ? 2 : suffix === "left" || suffix === "right" ? 1 : (cab.width > 620 ? 2 : 1);
+      const thisFullFill = glass ? pal.glassFill : customFinish ?? pal.doorFill;
+      const thisFullText = glass ? pal.doorText : hasCustomDoorTint ? contrastTextForHex(thisFullFill, pal.doorText) : pal.doorText;
       for (let j=0;j<n;j++) {
         const dw = cw / n;
-        out += `<rect x="${f(x + j*dw + g)}" y="${f(doorTopY + g)}" width="${f(dw - 2*g)}" height="${f(doorH - 2*g)}" fill="${glass ? pal.glassFill : pal.doorFill}" stroke="${glass ? pal.glassStroke : pal.doorStroke}" stroke-width="${glass ? 2 : 1.4}"/>`;
+        out += `<rect x="${f(x + j*dw + g)}" y="${f(doorTopY + g)}" width="${f(dw - 2*g)}" height="${f(doorH - 2*g)}" fill="${thisFullFill}" stroke="${glass ? pal.glassStroke : pal.doorStroke}" stroke-width="${glass ? 2 : 1.4}"/>`;
         [doorTopY + doorH*0.2, doorTopY + doorH*0.8].forEach((cy)=> {
           const hx = n===2 && j===0 ? x + dw - g - 9 : x + j*dw + g + 9;
           out += `<circle cx="${f(hx)}" cy="${f(cy)}" r="2.4" fill="${pal.handleFill}"/>`;
         });
       }
-      out += `<text x="${f(x + cw/2)}" y="${f(doorTopY+16)}" fill="${pal.doorText}" font-size="9" text-anchor="middle">${glass ? "GLASS / ALU · FULL CABINET" : "FULL-CABINET DOOR"}</text>`;
+      out += `<text x="${f(x + cw/2)}" y="${f(doorTopY+16)}" fill="${thisFullText}" font-size="9" text-anchor="middle">${glass ? "GLASS / ALU · FULL CABINET" : "FULL-CABINET DOOR"}</text>`;
     } else {
       cab.rows.forEach((row) => {
         const lays = columnLayout(cab, row, S);
@@ -994,15 +1081,17 @@ export function buildFrontSvg(cabs: Cabinet[], S: Settings, opts?: SvgOpts, pane
           const glass = col.door.material === "glass";
           const doorH = fullBodyH * sc;
           const doorTopY = floor - (kick + fullBodyH) * sc;
+          const thisFullFill = glass ? pal.glassFill : customFinish ? customFinish : col.door.material === "poly" ? plyColor : pal.doorFill;
+          const thisFullText = glass ? pal.doorText : hasCustomDoorTint ? contrastTextForHex(thisFullFill, pal.doorText) : pal.doorText;
           for (let j = 0; j < n; j++) {
             const dw = colW / n;
-            out += `<rect x="${f(colX + j * dw + g)}" y="${f(doorTopY + g)}" width="${f(dw - 2 * g)}" height="${f(doorH - 2 * g)}" fill="${glass ? pal.glassFill : pal.doorFill}" stroke="${glass ? pal.glassStroke : pal.doorStroke}" stroke-width="${glass ? 2 : 1.4}"/>`;
+            out += `<rect x="${f(colX + j * dw + g)}" y="${f(doorTopY + g)}" width="${f(dw - 2 * g)}" height="${f(doorH - 2 * g)}" fill="${thisFullFill}" stroke="${glass ? pal.glassStroke : pal.doorStroke}" stroke-width="${glass ? 2 : 1.4}"/>`;
             [doorTopY + doorH * 0.2, doorTopY + doorH * 0.8].forEach((cy) => {
               const hx = n === 2 && j === 0 ? colX + dw - g - 9 : colX + j * dw + g + 9;
               out += `<circle cx="${f(hx)}" cy="${f(cy)}" r="2.4" fill="${pal.handleFill}"/>`;
             });
           }
-          out += `<text x="${f(colX + colW / 2)}" y="${f(doorTopY + 16)}" fill="${pal.doorText}" font-size="9" text-anchor="middle">${glass ? "GLASS / ALU · FULL HEIGHT" : "FULL-HEIGHT DOOR"}</text>`;
+          out += `<text x="${f(colX + colW / 2)}" y="${f(doorTopY + 16)}" fill="${thisFullText}" font-size="9" text-anchor="middle">${glass ? "GLASS / ALU · FULL HEIGHT" : "FULL-HEIGHT DOOR"}</text>`;
         });
       });
     }

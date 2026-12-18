@@ -1861,7 +1861,7 @@ export default function App() {
                   <button
                     type="button"
                     role="menuitem"
-                    onClick={newProject}
+                    onClick={() => { setMenuOpen(false); newProject(); }}
                     className="flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-slate-100 dark:hover:bg-white/[0.06] hover:text-ink-100"
                   >
                     <FilePlus2 size={14} className="text-ink-400" /> New Project
@@ -1869,7 +1869,7 @@ export default function App() {
                   <button
                     type="button"
                     role="menuitem"
-                    onClick={() => saveProject(true)}
+                    onClick={() => { setMenuOpen(false); saveProject(true); }}
                     className="flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-slate-100 dark:hover:bg-white/[0.06] hover:text-ink-100"
                   >
                     <Save size={14} className="text-ink-400" /> Save As…
@@ -1877,7 +1877,7 @@ export default function App() {
                   <button
                     type="button"
                     role="menuitem"
-                    onClick={() => fileRef.current?.click()}
+                    onClick={() => { setMenuOpen(false); fileRef.current?.click(); }}
                     className="flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-slate-100 dark:hover:bg-white/[0.06] hover:text-ink-100"
                   >
                     <FolderOpen size={14} className="text-ink-400" /> Open .json…
@@ -1885,7 +1885,7 @@ export default function App() {
                   <button
                     type="button"
                     role="menuitem"
-                    onClick={shareLink}
+                    onClick={() => { setMenuOpen(false); shareLink(); }}
                     className="flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-slate-100 dark:hover:bg-white/[0.06] hover:text-ink-100"
                   >
                     <Link2 size={14} className="text-ink-400" /> {shareFlash ? "Link Copied!" : "Copy Share Link"}
@@ -2472,8 +2472,10 @@ export default function App() {
               cabinets={cabinets}
               settings={settings}
               setSettings={setSettingsState}
+              setCabinets={setCabinets}
               panels={panels}
               room={project.room ?? null}
+              onChangeRoom={(next) => setProjectState((prev) => ({ ...prev, room: next }))}
               selectedId={selectedId}
               onSelectCabinet={(id) => {
                 setSelectedId(id);
@@ -2513,9 +2515,15 @@ export default function App() {
             <View2DTab
               cabinets={cabinets}
               settings={settings}
+              setSettings={setSettingsState}
               setCabinets={setCabinets}
               panels={panels}
               setPanels={setPanels}
+              selectedId={selectedId}
+              onSelectCabinet={(id) => {
+                setSelectedId(id);
+                setSelectedZone(null);
+              }}
               onDropCatalogPreset={(payload) => addCabinetFromCatalog(payload, { placeInLayout: true })}
             />
           )}
@@ -2524,11 +2532,17 @@ export default function App() {
             <PlanTab
               cabinets={cabinets}
               settings={settings}
+              setSettings={setSettingsState}
               setCabinets={setCabinets}
               panels={panels}
               setPanels={setPanels}
               project={project}
               setProject={setProjectState}
+              selectedId={selectedId}
+              onSelectCabinet={(id) => {
+                setSelectedId(id);
+                setSelectedZone(null);
+              }}
               onDropCatalogPreset={(payload) => addCabinetFromCatalog(payload, { placeInLayout: true })}
             />
           )}
@@ -2537,6 +2551,7 @@ export default function App() {
             <RoomPlannerTab
               cabinets={cabinets}
               settings={settings}
+              setSettings={setSettingsState}
               project={project}
               setProject={setProjectState}
               setCabinets={setCabinets}

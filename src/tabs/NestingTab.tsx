@@ -564,8 +564,8 @@ export function NestingTab({
           <Btn size="sm" disabled={selectedRefs.length === 0} onClick={() => exportSelected(false)}>
             No labels
           </Btn>
-          <Btn size="sm" onClick={() => setAllSheets(true)}>All</Btn>
-          <Btn size="sm" onClick={() => setAllSheets(false)}>Clear</Btn>
+          <Btn size="sm" disabled={allSheetKeys.length === 0 || allSheetKeys.every((k) => selSheets.has(k))} onClick={() => setAllSheets(true)}>All</Btn>
+          <Btn size="sm" disabled={selSheets.size === 0} onClick={() => setAllSheets(false)}>Clear</Btn>
           <span className="h-4 w-px bg-slate-300 dark:bg-white/[0.1]" />
           <Btn size="sm" onClick={() => openSheetsPdf(previewRefs, "Nesting sheets")} disabled={previewRefs.length === 0} title="Open every sheet in a separate print-ready page">
             <Printer size={12} /> All PDF
@@ -756,47 +756,56 @@ export function NestingTab({
                     </tr>
                   </thead>
                   <tbody>
-                    {rankedOffcuts.map(({ group, sheet, offcut }, index) => (
-                      <tr key={`${group.key}#${sheet.index}#${index}`}>
-                        <td className="!text-[11px]">
-                          {groupLabel(group.key)} <span className="text-ink-400">#{sheet.index + 1}</span>
-                        </td>
-                        <td className="!text-right font-mono !text-[11px]">{offcut.w.toFixed(0)}×{offcut.h.toFixed(0)}</td>
-                        <td className="!text-right">
-                          {setSettings && (
-                            <button
-                              type="button"
-                              className="rounded-[3px] border border-emerald-500/35 bg-emerald-50/80 dark:bg-emerald-400/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20"
-                              title="Save this remnant to the Offcut Stock Library"
-                              onClick={() => {
-                                const w = Math.round(offcut.w);
-                                const h = Math.round(offcut.h);
-                                const exists = savedOffcuts.some((x) => x.material === group.material && (x.matId ?? null) === (group.matId ?? null) && x.w === w && x.h === h);
-                                if (exists) return;
-                                setSettings({
-                                  ...settings,
-                                  offcutLibrary: [
-                                    ...savedOffcuts,
-                                    {
-                                      id: uid(),
-                                      material: group.material,
-                                      matId: group.matId,
-                                      thickness: group.thickness,
-                                      w,
-                                      h,
-                                      label: `Sheet #${sheet.index + 1}`,
-                                      createdAt: new Date().toISOString().slice(0, 10),
-                                    },
-                                  ],
-                                });
-                              }}
-                            >
-                              + Stock
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
+                    {rankedOffcuts.map(({ group, sheet, offcut }, index) => {
+                      const wMm = Math.round(offcut.w);
+                      const hMm = Math.round(offcut.h);
+                      const exists = savedOffcuts.some(
+                        (x) => x.material === group.material && (x.matId ?? null) === (group.matId ?? null) && x.w === wMm && x.h === hMm,
+                      );
+                      return (
+                        <tr key={`${group.key}#${sheet.index}#${index}`}>
+                          <td className="!text-[11px]">
+                            {groupLabel(group.key)} <span className="text-ink-400">#{sheet.index + 1}</span>
+                          </td>
+                          <td className="!text-right font-mono !text-[11px]">{offcut.w.toFixed(0)}×{offcut.h.toFixed(0)}</td>
+                          <td className="!text-right">
+                            {setSettings && (
+                              <button
+                                type="button"
+                                disabled={exists}
+                                className={`rounded-[3px] border px-1.5 py-0.5 text-[10px] font-medium ${
+                                  exists
+                                    ? "border-slate-300 dark:border-white/[0.1] bg-slate-100 dark:bg-white/[0.04] text-ink-400 cursor-default"
+                                    : "border-emerald-500/35 bg-emerald-50/80 dark:bg-emerald-400/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20"
+                                }`}
+                                title={exists ? "Already in Offcut Stock Library" : "Save this remnant to the Offcut Stock Library"}
+                                onClick={() => {
+                                  if (exists) return;
+                                  setSettings({
+                                    ...settings,
+                                    offcutLibrary: [
+                                      ...savedOffcuts,
+                                      {
+                                        id: uid(),
+                                        material: group.material,
+                                        matId: group.matId,
+                                        thickness: group.thickness,
+                                        w: wMm,
+                                        h: hMm,
+                                        label: `Sheet #${sheet.index + 1}`,
+                                        createdAt: new Date().toISOString().slice(0, 10),
+                                      },
+                                    ],
+                                  });
+                                }}
+                              >
+                                {exists ? "Saved" : "+ Stock"}
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -941,7 +950,7 @@ const SheetView = memo(function SheetView({
   const sheetSvgRef = useRef<SVGSVGElement>(null);
   const zoomedSheetRef = useRef<HTMLDivElement>(null);
   const m = 26;
-  // per-sheet size (plywood 2440×1220 · MDF possibly 3050×1220)
+  // per-sheet size (plywood 1220×2440 · MDF possibly 1220×3050)
   const SW = sheet.sheetW || S.sheetW;
   const SH = sheet.sheetH || S.sheetH;
   const useW = SW - 2 * S.sheetMargin;

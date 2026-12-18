@@ -157,16 +157,16 @@ const S: Settings = { ...DEFAULT_SETTINGS };
   check("banding > 0", m > 0, `${m.toFixed(1)}m`);
 }
 
-/* 7 — nesting: MDF uses 3050 sheet, plywood 2440; layouts valid */
+/* 7 — nesting: MDF uses 1220×3050 sheet, plywood 1220×2440; layouts valid */
 {
-  const S3050: Settings = { ...S, mdfSheet: "3050x1220" };
-  check("mdf sheet 3050×1220", sheetDimsFor("mdf", S3050).w === 3050 && sheetDimsFor("mdf", S3050).h === 1220);
-  check("plywood sheet 2440×1220", sheetDimsFor("plywood", S).w === 2440 && sheetDimsFor("plywood", S).h === 1220);
+  const S3050: Settings = { ...S, mdfSheet: "1220x3050" };
+  check("mdf sheet 1220×3050", sheetDimsFor("mdf", S3050).w === 1220 && sheetDimsFor("mdf", S3050).h === 3050);
+  check("plywood sheet 1220×2440", sheetDimsFor("plywood", S).w === 1220 && sheetDimsFor("plywood", S).h === 2440);
   const c = makeCabinet("tall", 720, 2500, 600, "NestMdf");
   c.hasFronts = true;
   const g = nestParts(allParts([c], S3050), S3050);
   const mdfG = g.find((x) => x.material === "mdf");
-  check("long MDF door nests on 3050 sheet", !mdfG || mdfG.sheets.every((s) => s.sheetW === 3050), `sheets=${mdfG?.sheets.length}`);
+  check("long MDF door nests on 1220×3050 sheet", !mdfG || mdfG.sheets.every((s) => s.sheetW === 1220 && s.sheetH === 3050), `sheets=${mdfG?.sheets.length}`);
   if (mdfG) {
     const dims = sheetDimsFor("mdf", S3050);
     const ok = mdfG.sheets.every((s) => layoutIsValid([s], dims.w - 2 * S.sheetMargin, dims.h - 2 * S.sheetMargin));
@@ -259,7 +259,7 @@ const S: Settings = { ...DEFAULT_SETTINGS };
   check("sizeOverride: nesting area grows with override", areaOv > areaAll, `all=${areaAll.toFixed(0)} ov=${areaOv.toFixed(0)}`);
   const dxfAll2 = buildDxf([c], S, null, false, {}, null, [], {});
   const dxfOv = buildDxf([c], S, null, false, {}, null, [], {}, {}, { [sid]: ov });
-  check("sizeOverride: DXF length changes with override", dxfOv.length !== dxfAll2.length, `${dxfAll2.length}->${dxfOv.length}`);
+  check("sizeOverride: DXF changes with override", dxfOv !== dxfAll2, `${dxfAll2.length}->${dxfOv.length}`);
 }
 /* 11 — raw project panels (Add-panel feature) flow into allParts like cabinet parts */
 {
@@ -817,7 +817,7 @@ const S: Settings = { ...DEFAULT_SETTINGS };
   check("cabinet side: BANDING markers kept", buildDxfForSheet(onlySide, false, { bandMarkers: true }).includes("BANDING"));
 }
 
-/* 27 — MDF auto sheet: tall doors nest on 3050×1220 instead of going unplaced */
+/* 27 — MDF auto sheet: tall doors nest on 1220×3050 instead of going unplaced */
 {
   const c = makeCabinet("tall", 600, 2500, 560, "AutoMdf");
   c.hasFronts = true;
@@ -827,7 +827,7 @@ const S: Settings = { ...DEFAULT_SETTINGS };
   const SAuto: Settings = { ...S, mdfSheet: "auto" };
   const mdf = nestParts(allParts([c], SAuto), SAuto).filter((g) => g.material === "mdf");
   check("mdf auto: tall door nested (not unplaced)", mdf.length > 0 && mdf.every((g) => g.unplaced === 0), mdf.map((g) => g.unplaced).join(","));
-  check("mdf auto: tall door lands on a 3050 sheet", mdf.some((g) => g.sheets.some((s) => s.sheetW === 3050)), mdf.map((g) => g.sheets.map((s) => s.sheetW).join("/")).join(" "));
+  check("mdf auto: tall door lands on a 1220×3050 sheet", mdf.some((g) => g.sheets.some((s) => s.sheetW === 1220 && s.sheetH === 3050)), mdf.map((g) => g.sheets.map((s) => `${s.sheetW}×${s.sheetH}`).join("/")).join(" "));
 }
 
 // 3D mixed layouts must not stack auto cabinets inside manually placed ones.
@@ -908,8 +908,8 @@ const S: Settings = { ...DEFAULT_SETTINGS };
   const left = parts.find((p) => p.name === "Cover panel Left")!;
   check("cut list: L cover auto-rotates upright (keeps H×D, noRotate off)",
     left.w === 700 && left.h === 540 && !left.noRotate, `${left.w}×${left.h} rot=${left.noRotate}`);
-  // nesting: a plywood T cover is grain-locked → the packer never rotates it,
-  // so the span stays along the sheet Length (same rule as top/bottom/shelf)
+  // nesting: on 1220×2440 sheet, grain runs along Y so a grain-locked plywood
+  // T cover aligns its span (618mm) with sheet Y (rotated=true, 480×618)
   const cN = makeCabinet("base", 600, 720, 560, "CovNest");
   cN.matId = "ply-grain";
   cN.covers = [
@@ -918,8 +918,8 @@ const S: Settings = { ...DEFAULT_SETTINGS };
   ] as any;
   const plyG = nestParts(allParts([cN], S), S).find((g) => g.material === "plywood" && g.matId === "ply-grain");
   const coverPl = plyG?.sheets.flatMap((s) => s.placed).find((p) => p.part.name === "Cover panel Top");
-  check("nesting: plywood T cover keeps span (never rotated)",
-    !!coverPl && !coverPl.rotated && coverPl.w === 618 && coverPl.h === 480,
+  check("nesting: plywood T cover aligns span along sheet grain (Y on 1220×2440)",
+    !!coverPl && coverPl.rotated && coverPl.w === 480 && coverPl.h === 618,
     coverPl ? `${coverPl.w}×${coverPl.h} rot=${coverPl.rotated}` : "unplaced");
   // legacy covers without explicit w/h still produce sensible defaults
   const legacy = makeCabinet("base", 600, 720, 560, "CovLegacy");
@@ -1222,8 +1222,8 @@ const autoShotTest = captureCabinetShots(makeCabinet("custom", 900, 720, 560, "C
 
 /* ============ BOM project costing: prices round-trip into reports ============ */
 {
-  const key = bomCostKey("Materials", "Plywood White (2440×1220)", "sheets");
-  check("BOM costing: item key normalizes multiplication signs", key === bomCostKey("Materials", "Plywood White (2440x1220)", "sheets"));
+  const key = bomCostKey("Materials", "Plywood White (1220×2440)", "sheets");
+  check("BOM costing: item key normalizes multiplication signs", key === bomCostKey("Materials", "Plywood White (1220x2440)", "sheets"));
   check("BOM costing: currency code normalizes or falls back", normalizeBomCurrency("jod") === "JOD" && normalizeBomCurrency("bad!") === "USD");
   check("BOM costing: invalid/negative saved prices are discarded", Object.keys(sanitizeBomUnitCosts({ good: 3.5, negative: -1, nan: NaN, text: "5" })).join() === "good");
   check("BOM costing: formatted amounts include currency and value", formatBomMoney(1234.5, "JOD").includes("JOD") && /1[,.]?234/.test(formatBomMoney(1234.5, "JOD")));

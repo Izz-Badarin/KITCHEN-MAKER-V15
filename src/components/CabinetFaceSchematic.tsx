@@ -771,6 +771,8 @@ export const CabinetFaceSchematic = memo(function CabinetFaceSchematic({
                 <span className="text-ink-400">Shelves</span>
                 <button
                   type="button"
+                  disabled={targetCol.shelves <= 0}
+                  aria-label="Decrease shelves"
                   onClick={() =>
                     onUpdateCabinet((c) => ({
                       ...c,
@@ -788,13 +790,14 @@ export const CabinetFaceSchematic = memo(function CabinetFaceSchematic({
                       ),
                     }))
                   }
-                  className="px-1 text-ink-300 hover:text-ink-100"
+                  className="px-1 text-ink-300 hover:text-ink-100 disabled:opacity-35 disabled:pointer-events-none"
                 >
                   −
                 </button>
                 <span className="font-mono tabular-nums text-amber-700 dark:text-amber-300 w-3 text-center">{targetCol.shelves}</span>
                 <button
                   type="button"
+                  aria-label="Increase shelves"
                   onClick={() =>
                     onUpdateCabinet((c) => ({
                       ...c,

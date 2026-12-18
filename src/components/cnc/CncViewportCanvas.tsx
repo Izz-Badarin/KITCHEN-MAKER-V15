@@ -325,9 +325,7 @@ export function CncViewportCanvas({
 }) {
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const [bedOrientation, setBedOrientation] = useState<CncBedOrientation>(() =>
-    typeof window !== "undefined" && window.innerWidth < 768 ? "vertical" : "horizontal",
-  );
+  const [bedOrientation, setBedOrientation] = useState<CncBedOrientation>("vertical");
   const [ptpTool, setPtpTool] = useState<PtpPlacementTool>("select");
   const [showPods, setShowPods] = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -374,8 +372,8 @@ export function CncViewportCanvas({
   const bedLayout = useMemo(
     () =>
       resolveMachineBedLayout({
-        sheetW: placedSheet?.sheetW ?? 2440,
-        sheetH: placedSheet?.sheetH ?? 1220,
+        sheetW: placedSheet?.sheetW ?? 1220,
+        sheetH: placedSheet?.sheetH ?? 2440,
         workAreaX: profile?.workAreaX,
         workAreaY: profile?.workAreaY,
         homeX: resolvedHomeX,
@@ -2058,12 +2056,33 @@ export function CncViewportCanvas({
       {/* Simulation Transport & Telemetry Bar */}
       <div className="shrink-0 border-t border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0b121e] px-2.5 py-1.5 space-y-1">
         <div className="flex flex-wrap items-center gap-1.5">
-          <Btn size="sm" variant="primary" className="whitespace-nowrap shrink-0" onClick={onTogglePlay}>
-            {playing ? <Pause size={11} /> : <Play size={11} />} {playing ? "Pause" : "Simulate"}
-          </Btn>
-          <Btn size="sm" variant="ghost" className="whitespace-nowrap shrink-0" onClick={onStopSimulation} title="Stop and reset simulation">
-            <Square size={11} /> Reset
-          </Btn>
+          {(() => {
+            const hasSimData = useSimBackplot ? simMoves.length > 0 : simulationPaths.length > 0;
+            return (
+              <>
+                <Btn
+                  size="sm"
+                  variant="primary"
+                  className="whitespace-nowrap shrink-0"
+                  disabled={!hasSimData && !playing}
+                  title={!hasSimData && !playing ? "No toolpaths available to simulate" : undefined}
+                  onClick={onTogglePlay}
+                >
+                  {playing ? <Pause size={11} /> : <Play size={11} />} {playing ? "Pause" : "Simulate"}
+                </Btn>
+                <Btn
+                  size="sm"
+                  variant="ghost"
+                  className="whitespace-nowrap shrink-0"
+                  disabled={(!hasSimData && progress <= 0 && !playing) || (progress <= 0 && !playing)}
+                  title="Stop and reset simulation"
+                  onClick={onStopSimulation}
+                >
+                  <Square size={11} /> Reset
+                </Btn>
+              </>
+            );
+          })()}
           <Btn size="sm" variant="ghost" className="whitespace-nowrap shrink-0" disabled={useSimBackplot ? activeLineNumber == null || activeLineNumber <= (simTimeline.lineStops[0]?.lineNumber ?? 0) : backplot.completedLineCount <= 0} onClick={() => onStepLine(-1)}>
             <SkipBack size={11} /> Step-
           </Btn>

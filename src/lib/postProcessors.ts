@@ -104,8 +104,8 @@ const IsoGcodeEmitter: PostEmitter = {
     const header = ir.instructions.find((i): i is Extract<IRInstruction, { op: "header" }> => i.op === "header") ?? {
       op: "header",
       programName: "SHEET_01",
-      stockW: 2440,
-      stockH: 1220,
+      stockW: 1220,
+      stockH: 2440,
       stockThk: 18,
       side: "front",
     };

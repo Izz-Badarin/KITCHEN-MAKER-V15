@@ -122,14 +122,19 @@ export function collectProductionIssues(
     }
     if (!part.reference && !part.skipNest) {
       const canRotate = !settings.grainLock && !part.grain && !part.noRotate;
-      const fits = (sheetW: number, sheetH: number) =>
-        (part.w <= sheetW && part.h <= sheetH) || (canRotate && part.h <= sheetW && part.w <= sheetH);
-      let sheet = sheetDimsFor(part.material, settings);
-      if (part.material === "mdf" && settings.mdfSheet === "auto" && !fits(sheet.w - 2 * settings.sheetMargin, sheet.h - 2 * settings.sheetMargin)) {
-        const large = { w: 3050, h: 1220 };
-        if (fits(large.w - 2 * settings.sheetMargin, large.h - 2 * settings.sheetMargin)) sheet = large;
+      const fitsOnSheet = (rawW: number, rawH: number) => {
+        const sheetW = rawW - 2 * settings.sheetMargin;
+        const sheetH = rawH - 2 * settings.sheetMargin;
+        const pw = rawH > rawW ? part.h : part.w;
+        const ph = rawH > rawW ? part.w : part.h;
+        return (pw <= sheetW && ph <= sheetH) || (canRotate && ph <= sheetW && pw <= sheetH);
+      };
+      let sheet = sheetDimsFor(part.material, settings, part.matId);
+      if (part.material === "mdf" && settings.mdfSheet === "auto" && !fitsOnSheet(sheet.w, sheet.h)) {
+        const large = { w: 1220, h: 3050 };
+        if (fitsOnSheet(large.w, large.h)) sheet = large;
       }
-      if (!fits(sheet.w - 2 * settings.sheetMargin, sheet.h - 2 * settings.sheetMargin)) {
+      if (!fitsOnSheet(sheet.w, sheet.h)) {
         issues.push({
           level: "warning",
           area,

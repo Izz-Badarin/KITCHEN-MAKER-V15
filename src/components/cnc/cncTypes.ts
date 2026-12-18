@@ -394,8 +394,8 @@ export function resolveMachineBedLayout(params: {
   const workAreaY = params.workAreaY && params.workAreaY > 0 ? params.workAreaY : 3050;
   const bedShort = Math.min(workAreaX, workAreaY);
   const bedLong = Math.max(workAreaX, workAreaY);
-  const sheetW = Math.max(10, params.sheetW || 2440);
-  const sheetH = Math.max(10, params.sheetH || 1220);
+  const sheetW = Math.max(10, params.sheetW || 1220);
+  const sheetH = Math.max(10, params.sheetH || 2440);
 
   const sheetMappedAlongLong =
     sheetW > bedShort + 0.5 && sheetH <= bedShort + 0.5

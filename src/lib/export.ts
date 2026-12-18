@@ -600,7 +600,7 @@ export function clientQuoteHtml(cabs: Cabinet[], S: Settings, opts: ClientQuoteO
     }
   });
   if (materials["mdf"]) {
-    const mdfDims = S.mdfSheet === "3050x1220" ? { w: 3050, h: 1220 } : (S.materialSheets?.mdf ?? { w: S.sheetW, h: S.sheetH });
+    const mdfDims = (S.mdfSheet === "1220x3050" || S.mdfSheet === "3050x1220") ? { w: 1220, h: 3050 } : (S.materialSheets?.mdf ?? { w: S.sheetW, h: S.sheetH });
     const q = sheetCount["mdf@def"] ?? Math.ceil(materials["mdf"] / ((mdfDims.w / 1000) * (mdfDims.h / 1000)));
     const mdfLabel = S.mdfSheet === "auto" ? `${mdfDims.w}×${mdfDims.h} auto` : S.mdfSheet;
     lines.push({ category: "Materials", item: `MDF (${mdfLabel})`, qty: q, unit: "sheets", orderQty: q });
@@ -952,7 +952,7 @@ export function bomReportHtml(
     if (a > 0) bomRows.push({ category: "Materials", item: `Plywood (${plyDims.w}x${plyDims.h})`, qty: Math.ceil(a / ((plyDims.w / 1000) * (plyDims.h / 1000))), unit: "sheets", note: `${a.toFixed(2)} m2` });
   }
   if (materials["mdf"]) {
-    const mdfDims = settings.mdfSheet === "3050x1220" ? { w: 3050, h: 1220 } : (settings.materialSheets?.mdf ?? { w: settings.sheetW, h: settings.sheetH });
+    const mdfDims = (settings.mdfSheet === "1220x3050" || settings.mdfSheet === "3050x1220") ? { w: 1220, h: 3050 } : (settings.materialSheets?.mdf ?? { w: settings.sheetW, h: settings.sheetH });
     bomRows.push({ category: "Materials", item: `MDF (${settings.mdfSheet})`, qty: sheetCount["mdf@def"] ?? Math.ceil(materials["mdf"] / ((mdfDims.w / 1000) * (mdfDims.h / 1000))), unit: "sheets", note: `${materials["mdf"].toFixed(2)} m2 - nesting` });
   }
   // every veneer back material gets its own BOM line, named after the plywood
@@ -1179,7 +1179,7 @@ export function bomReportHtml(
     <h2>Nesting Summary - One-material-at-a-time (N) + Strategies</h2>
     <table><thead><tr><th>Group</th><th>Sheets</th><th>Parts</th><th>Area</th><th>Avg util</th><th>Strategy / Offcuts</th><th>Unplaced</th></tr></thead><tbody>${nestingTable || '<tr><td colspan="7">No nesting</td></tr>'}</tbody></table>
     <h3>Sheet size rules</h3>
-    <div class="card small">Plywood / Veneer back: 2440x1220 locked. MDF: ${escH(settings.mdfSheet)} (auto = tall >2420 on 3050x1220 else 2440x1220). Margin ${settings.sheetMargin}mm - clearance ${settings.partClearance}mm - min offcut ${settings.minOffcut}mm - max sheets ${settings.maxSheets} - grainLock ${settings.grainLock ? "ON" : "OFF"} - nestFrom ${escH(settings.nestFrom)} - direction ${escH(settings.nestDirection)}</div>
+    <div class="card small">Plywood / Veneer back: ${settings.materialSheets?.plywood?.w ?? 1220}x${settings.materialSheets?.plywood?.h ?? 2440}. MDF: ${escH(settings.mdfSheet)} (auto = tall >2420 on 1220x3050 else 1220x2440). Margin ${settings.sheetMargin}mm - clearance ${settings.partClearance}mm - min offcut ${settings.minOffcut}mm - max sheets ${settings.maxSheets} - grainLock ${settings.grainLock ? "ON" : "OFF"} - nestFrom ${escH(settings.nestFrom)} - direction ${escH(settings.nestDirection)}</div>
     <div class="footer"><span>${escH(projName)} - Nesting - ${totalSheets} sheets</span><span>Page 6 / 7</span></div>
   </div>
 

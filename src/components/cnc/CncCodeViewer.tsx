@@ -103,11 +103,36 @@ export function CncCodeViewer({
 
   const isSyntec = controller === "syntec-atc" || controller === "artcam-atc";
 
-  const handleCopy = () => {
+  const handleCopy = async () => {
     if (!program) return;
-    navigator.clipboard?.writeText(program).catch(() => {});
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1600);
+    let ok = false;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(program);
+        ok = true;
+      }
+    } catch {
+      ok = false;
+    }
+    if (!ok && typeof document !== "undefined") {
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = program;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        ok = document.execCommand("copy");
+        document.body.removeChild(ta);
+      } catch {
+        ok = false;
+      }
+    }
+    if (ok) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1600);
+    }
   };
 
   return (

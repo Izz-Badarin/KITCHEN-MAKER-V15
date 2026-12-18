@@ -9,7 +9,6 @@ import {
   PenTool,
   Plus,
   Search,
-  Sparkles,
   Square,
   SquareSplitHorizontal,
   Trash2,
@@ -26,7 +25,6 @@ import {
   type CatalogDragPayload,
   type CatalogPreset,
 } from "../../lib/catalog";
-import { plyMaterialsOf } from "../../lib/defaults";
 import { applyRoomPreset } from "../../lib/polyboard";
 import {
   createLShapeRoom,
@@ -38,10 +36,9 @@ import {
 } from "../../lib/roomPlanner";
 import { ROOM_CATEGORY_PALETTE, resolvePresetColorCategory } from "../../lib/roomPalette";
 import { CatalogThumb } from "../CatalogThumb";
+import { CabinetMaterialStudio } from "../CabinetMaterialStudio";
 import { Btn, Field, Num } from "../ui";
 import {
-  CABINET_FINISH_SWATCHES,
-  COUNTERTOP_FINISH_PRESETS,
   ROOM_APPLIANCE_PRESET_IDS,
   type RoomLeftTab,
   type RoomSelection,
@@ -63,11 +60,14 @@ export function RoomLeftPanel({
   selection,
   onSelect,
   settings,
+  onChangeSettings,
   cabinets,
   selectedCabinet,
+  onSelectCabinet,
   onAddCatalogPreset,
   onUpdateCabinet,
-  onApplyFinishToAll,
+  onUpdateAllCabinets,
+  onRevealFinishMode,
 }: {
   collapsed: boolean;
   onToggleCollapse: () => void;
@@ -80,11 +80,14 @@ export function RoomLeftPanel({
   selection: RoomSelection;
   onSelect: (sel: RoomSelection) => void;
   settings: Settings;
+  onChangeSettings?: (next: Settings) => void;
   cabinets: Cabinet[];
   selectedCabinet: Cabinet | null;
+  onSelectCabinet?: (id: string) => void;
   onAddCatalogPreset: (payload: CatalogDragPayload) => void;
   onUpdateCabinet: (id: string, fn: (c: Cabinet) => Cabinet, historyLabel?: string) => void;
-  onApplyFinishToAll: (color: string | undefined) => void;
+  onUpdateAllCabinets: (fn: (c: Cabinet) => Cabinet, historyLabel?: string) => void;
+  onRevealFinishMode?: () => void;
 }) {
   const dims = useMemo(() => getRoomDimensions(room), [room]);
   const [shape, setShape] = useState<QuickRoomShape>(
@@ -99,7 +102,6 @@ export function RoomLeftPanel({
   const [catQuery, setCatQuery] = useState("");
   const [catFilter, setCatFilter] = useState<CabinetFilter>("all");
 
-  const plyMats = useMemo(() => plyMaterialsOf(settings), [settings]);
   const openings = room.openings ?? [];
   const selectedWall =
     selection.kind === "wall" ? room.walls.find((w) => w.id === selection.id) ?? null : null;
@@ -661,142 +663,19 @@ export function RoomLeftPanel({
         )}
 
         {activeTab === "materials" && (
-          <>
-            <div>
-              <div className="mb-1.5 text-[10.5px] font-bold uppercase tracking-wider text-ink-400">
-                Cabinet Visual Finish
-              </div>
-              <p className="mb-2 text-[11px] text-ink-400">
-                {selectedCabinet
-                  ? `Editing visual finish for ${selectedCabinet.name}.`
-                  : "Select a cabinet to style it, or apply a finish across all room cabinets."}
-              </p>
-              <div className="grid grid-cols-2 gap-1.5">
-                {CABINET_FINISH_SWATCHES.map((sw) => {
-                  const active =
-                    selectedCabinet &&
-                    (selectedCabinet.roomFinishColor ?? selectedCabinet.plan?.finishColor ?? null) ===
-                      sw.color;
-                  return (
-                    <button
-                      key={sw.name}
-                      type="button"
-                      disabled={!selectedCabinet}
-                      onClick={() => {
-                        if (!selectedCabinet) return;
-                        onUpdateCabinet(
-                          selectedCabinet.id,
-                          (c) => ({
-                            ...c,
-                            roomFinishColor: sw.color ?? undefined,
-                            plan: c.plan ? { ...c.plan, finishColor: undefined } : c.plan,
-                          }),
-                          `Set finish ${sw.name}`,
-                        );
-                      }}
-                      className={`flex items-center gap-2 rounded-[5px] border px-2 py-1.5 text-left text-[11px] font-medium transition-colors disabled:opacity-45 ${
-                        active
-                          ? "border-sky-600 bg-sky-50 text-sky-900 dark:border-sky-400 dark:bg-sky-400/15 dark:text-sky-100"
-                          : "border-slate-200 hover:border-slate-300 dark:border-white/[0.1]"
-                      }`}
-                    >
-                      <span
-                        className="h-4 w-4 shrink-0 rounded-[3px] border border-slate-400/50"
-                        style={{
-                          background:
-                            sw.color ??
-                            "conic-gradient(#cbd5e1 0 25%, #fff 0 50%, #cbd5e1 0 75%, #fff 0)",
-                        }}
-                      />
-                      <span className="truncate">{sw.name}</span>
-                    </button>
-                  );
-                })}
-              </div>
-              {cabinets.length > 0 && (
-                <Btn
-                  size="sm"
-                  className="mt-2 w-full"
-                  onClick={() =>
-                    onApplyFinishToAll(
-                      selectedCabinet?.roomFinishColor ??
-                        selectedCabinet?.plan?.finishColor ??
-                        "#f2f1ed",
-                    )
-                  }
-                >
-                  <Sparkles size={12} /> Apply Finish to All ({cabinets.length})
-                </Btn>
-              )}
-            </div>
-
-            {selectedCabinet && (
-              <div className="border-t border-slate-200 pt-3 dark:border-white/[0.08]">
-                <div className="mb-1.5 text-[10.5px] font-bold uppercase tracking-wider text-ink-400">
-                  Cut-List Plywood Material
-                </div>
-                <select
-                  value={selectedCabinet.matId ?? settings.defaultPlyId}
-                  onChange={(e) =>
-                    onUpdateCabinet(
-                      selectedCabinet.id,
-                      (c) => ({ ...c, matId: e.target.value }),
-                      "Change cabinet plywood",
-                    )
-                  }
-                  className="inp text-[11.5px]"
-                >
-                  {plyMats.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-
-            <div className="border-t border-slate-200 pt-3 dark:border-white/[0.08]">
-              <div className="mb-1.5 text-[10.5px] font-bold uppercase tracking-wider text-ink-400">
-                Countertop Surface
-              </div>
-              <div className="space-y-1.5">
-                {COUNTERTOP_FINISH_PRESETS.map((ct) => {
-                  const active = room.countertop.materialName === ct.name;
-                  return (
-                    <button
-                      key={ct.name}
-                      type="button"
-                      onClick={() =>
-                        onChangeRoom(
-                          {
-                            ...room,
-                            countertop: {
-                              ...room.countertop,
-                              enabled: true,
-                              materialName: ct.name,
-                              color: ct.color,
-                            },
-                          },
-                          `Countertop ${ct.name}`,
-                        )
-                      }
-                      className={`flex w-full items-center gap-2 rounded-[5px] border px-2 py-1.5 text-left text-[11.5px] font-medium ${
-                        active
-                          ? "border-sky-600 bg-sky-50 text-sky-900 dark:border-sky-400 dark:bg-sky-400/15 dark:text-sky-100"
-                          : "border-slate-200 hover:border-slate-300 dark:border-white/[0.1]"
-                      }`}
-                    >
-                      <span
-                        className="h-4 w-4 shrink-0 rounded-[3px] border border-slate-400/50"
-                        style={{ backgroundColor: ct.color }}
-                      />
-                      <span className="truncate">{ct.name}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </>
+          <CabinetMaterialStudio
+            cabinets={cabinets}
+            selectedCabinet={selectedCabinet}
+            onSelectCabinet={onSelectCabinet}
+            settings={settings}
+            onChangeSettings={onChangeSettings}
+            onUpdateCabinet={onUpdateCabinet}
+            onUpdateAllCabinets={onUpdateAllCabinets}
+            room={room}
+            onChangeRoom={(next, lbl) => onChangeRoom(next, lbl)}
+            onRevealFinishMode={onRevealFinishMode}
+            compact
+          />
         )}
       </div>
     </aside>

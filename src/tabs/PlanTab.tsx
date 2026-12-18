@@ -5,11 +5,13 @@ import {
   Box,
   Download,
   Magnet,
+  Paintbrush,
   Palette,
   Plus,
   RotateCcw,
   RotateCw,
   Trash2,
+  X,
 } from "lucide-react";
 import type {
   Cabinet,
@@ -25,8 +27,11 @@ import { applyRoomPreset, computeAutoCountertopRuns, migrateRoomConfig } from ".
 import { CATALOG_DRAG_MIME, findCatalogPreset, type CatalogDragPayload } from "../lib/catalog";
 import { useUiTheme } from "../lib/theme";
 import { getArchitecturalPalette, getCabinetCategoryColors, ROOM_LEGEND_ITEMS } from "../lib/roomPalette";
+import { plyMaterialOf } from "../lib/defaults";
+import { contrastTextForHex } from "../lib/cabinetFinishes";
 import { Btn, Chip } from "../components/ui";
 import { ThreeCanvas } from "../components/ThreeCanvas";
+import { CabinetMaterialStudio } from "../components/CabinetMaterialStudio";
 
 /* Room & Plan View — multi-wall architectural floor plan, countertops, fillers, 90° rotation & optional 3D preview. */
 const SCALE = 0.12;
@@ -84,32 +89,45 @@ function cabFootprint(c: Cabinet): { w: number; d: number; rotDeg: number } {
 export function PlanTab({
   cabinets,
   settings,
+  setSettings,
   setCabinets,
   panels = [],
   setPanels,
   project,
   setProject,
+  selectedId = null,
+  onSelectCabinet,
   onDropCatalogPreset,
 }: {
   cabinets: Cabinet[];
   settings: Settings;
+  setSettings?: (s: Settings) => void;
   setCabinets: (fn: (cs: Cabinet[]) => Cabinet[]) => void;
   panels?: PanelItem[];
   setPanels?: (fn: (p: PanelItem[]) => PanelItem[]) => void;
   project?: ProjectInfo | null;
   setProject?: Dispatch<SetStateAction<ProjectInfo>>;
+  selectedId?: string | null;
+  onSelectCabinet?: (id: string) => void;
   onDropCatalogPreset?: (payload: CatalogDragPayload) => void;
 }) {
   const [zoom, setZoom] = useState(1);
   const [show3DPreview, setShow3DPreview] = useState(false);
+  const [materialsOpen, setMaterialsOpen] = useState(false);
   const [drag, setDrag] = useState<{ id: string; dx: number; dz: number; ox: number; oz: number } | null>(null);
   const [dragPanel, setDragPanel] = useState<{ id: string; dx: number; dz: number; ox: number; oz: number } | null>(null);
   const [dragFiller, setDragFiller] = useState<{ id: string; dx: number; dz: number; ox: number; oz: number } | null>(null);
-  const [selId, setSelId] = useState<string | null>(null);
+  const [selId, setSelId] = useState<string | null>(selectedId);
   const [catalogDragOver, setCatalogDragOver] = useState(false);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const isDark = useUiTheme() === "dark";
   const arch = useMemo(() => getArchitecturalPalette(isDark), [isDark]);
+
+  useEffect(() => {
+    if (selectedId && cabinets.some((c) => c.id === selectedId)) {
+      setSelId(selectedId);
+    }
+  }, [selectedId, cabinets]);
 
   const room = useMemo(() => migrateRoomConfig(project?.room), [project?.room]);
   const isCategoryColor = (room.roomColorMode ?? "category") === "category";
@@ -322,6 +340,7 @@ export function PlanTab({
   ) => {
     e.preventDefault();
     setSelId(id);
+    if (kind === "cab") onSelectCabinet?.(id);
     if (kind === "panel") {
       const pos = panelPlan.find((p) => p.pn.id === id);
       if (!pos) return;
@@ -712,6 +731,14 @@ export function PlanTab({
           <Palette size={11} /> {isCategoryColor ? "Colors: Types" : "Colors: Finish"}
         </button>
         <div className="flex-1" />
+        <Btn
+          size="sm"
+          variant={materialsOpen ? "primary" : "default"}
+          onClick={() => setMaterialsOpen((v) => !v)}
+          title="Choose cabinet finishes, door materials, carcass boards & countertop surfaces"
+        >
+          <Paintbrush size={12} /> Materials &amp; Colors
+        </Btn>
         <Btn size="sm" onClick={addFillerStrip}>
           <Plus size={12} /> Add Filler Strip
         </Btn>
@@ -724,8 +751,18 @@ export function PlanTab({
         </Btn>
       </div>
 
-      {/* Main floor plan + optional Live 3D Room preview */}
-      <div className={`flex-1 min-h-0 grid lg:overflow-hidden ${show3DPreview ? "lg:grid-cols-[minmax(0,1fr)_390px]" : "grid-cols-1"}`}>
+      {/* Main floor plan + optional Material Studio + optional Live 3D Room preview */}
+      <div
+        className={`flex-1 min-h-0 grid lg:overflow-hidden ${
+          show3DPreview && materialsOpen
+            ? "lg:grid-cols-[minmax(0,1fr)_310px_360px]"
+            : show3DPreview
+              ? "lg:grid-cols-[minmax(0,1fr)_390px]"
+              : materialsOpen
+                ? "lg:grid-cols-[minmax(0,1fr)_310px]"
+                : "grid-cols-1"
+        }`}
+      >
         <div
           ref={wrapRef}
           className="relative blueprint-grid h-[340px] sm:h-[420px] lg:h-auto lg:min-h-0 overflow-auto overscroll-contain bg-slate-50 dark:bg-[#09121e]"
@@ -849,10 +886,18 @@ export function PlanTab({
               const isWall = p.cab.type === "wall" || p.cab.type === "cornerWall" || p.cab.type === "openWall";
               const catColors = getCabinetCategoryColors(p.cab, isDark);
               const customFinish = p.cab.roomFinishColor || p.cab.plan?.finishColor;
-              const useFinish = !isCategoryColor && !!customFinish;
-              const fill = useFinish ? customFinish! : catColors.fill;
+              const plyFallback = p.cab.matId ? plyMaterialOf(settings, p.cab).color : null;
+              const finishColor = customFinish ?? plyFallback;
+              const useFinish = !isCategoryColor && !!finishColor;
+              const fill = useFinish ? finishColor! : catColors.fill;
               const stroke = selected ? (isDark ? "#38bdf8" : "#0284c7") : catColors.stroke;
-              const textFill = selected ? (isDark ? "#e0f2fe" : "#0c4a6e") : useFinish ? (isDark ? "#f1f5f9" : "#0f172a") : catColors.text;
+              const textFill = selected
+                ? isDark
+                  ? "#e0f2fe"
+                  : "#0c4a6e"
+                : useFinish
+                  ? contrastTextForHex(fill, isDark ? "#f1f5f9" : "#0f172a")
+                  : catColors.text;
               const tick = frontTickCoords(px, py, w, d, p.rotDeg);
               return (
                 <g
@@ -1001,6 +1046,44 @@ export function PlanTab({
           </svg>
         </div>
 
+        {materialsOpen && (
+          <aside className="overflow-y-auto overscroll-contain border-t lg:border-t-0 lg:border-l border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0c1523] p-3 space-y-2.5 lg:min-h-0">
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-white/[0.08] pb-1.5">
+              <span className="text-[10.5px] font-semibold uppercase tracking-wider text-ink-200">
+                Cabinet Material &amp; Color Studio
+              </span>
+              <button
+                type="button"
+                aria-label="Close Material Studio"
+                onClick={() => setMaterialsOpen(false)}
+                className="rounded p-0.5 text-ink-400 hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.06] hover:text-ink-100"
+              >
+                <X size={13} />
+              </button>
+            </div>
+            <CabinetMaterialStudio
+              cabinets={cabinets}
+              selectedCabinet={cabinets.find((c) => c.id === selId) ?? null}
+              onSelectCabinet={(id) => {
+                setSelId(id);
+                onSelectCabinet?.(id);
+              }}
+              settings={settings}
+              onChangeSettings={setSettings}
+              onUpdateCabinet={(id, fn) => setCabinets((prev) => prev.map((c) => (c.id === id ? fn(c) : c)))}
+              onUpdateAllCabinets={(fn) => setCabinets((prev) => prev.map(fn))}
+              room={room}
+              onChangeRoom={(next) => updateRoom(() => next)}
+              onRevealFinishMode={() => {
+                if ((room.roomColorMode ?? "category") === "category") {
+                  updateRoom((prev) => ({ ...prev, roomColorMode: "finish" }));
+                }
+              }}
+              compact
+            />
+          </aside>
+        )}
+
         {show3DPreview && (
           <div className="border-t lg:border-t-0 lg:border-l border-slate-200 dark:border-white/[0.08] overflow-hidden h-[300px] sm:h-[380px] lg:h-auto lg:min-h-0 bg-slate-100 dark:bg-[#08101c]">
             <ThreeCanvas
@@ -1031,7 +1114,10 @@ export function PlanTab({
             >
               <button
                 type="button"
-                onClick={() => setSelId(p.cab.id)}
+                onClick={() => {
+                  setSelId(p.cab.id);
+                  onSelectCabinet?.(p.cab.id);
+                }}
                 className="text-sky-700 dark:text-sky-300 font-semibold hover:underline"
               >
                 {p.cab.name}

@@ -500,31 +500,35 @@ export function SettingsTab({
                     </select>
                   </Field>
                   <Field label="MDF sheet mode">
-                    <select className="inp" value={settings.mdfSheet} onChange={(e) => setSettings({ ...settings, mdfSheet: e.target.value as Settings["mdfSheet"] })}>
-                      <option value="auto">Auto (2440/custom base · 3050 for tall doors)</option>
-                      <option value="3050x1220">3050 × 1220 (long doors fit)</option>
-                      <option value="2440x1220">2440 × 1220 / custom base</option>
+                    <select
+                      className="inp"
+                      value={settings.mdfSheet === "3050x1220" ? "1220x3050" : settings.mdfSheet === "2440x1220" ? "1220x2440" : settings.mdfSheet}
+                      onChange={(e) => setSettings({ ...settings, mdfSheet: e.target.value as Settings["mdfSheet"] })}
+                    >
+                      <option value="auto">Auto (1220×2440 / custom base · 1220×3050 for tall doors)</option>
+                      <option value="1220x3050">1220 × 3050 (long doors fit on Y)</option>
+                      <option value="1220x2440">1220 × 2440 / custom base</option>
                     </select>
                   </Field>
-                  <Field label="Plywood stock sheet (W × H mm)">
+                  <Field label="Plywood stock sheet (X × Y mm)">
                     <div className="flex items-center gap-1.5">
-                      <Num className="!w-24" min={200} step={10} value={settings.materialSheets?.plywood?.w ?? 2440} onChange={(v) => setSettings({ ...settings, materialSheets: { plywood: { w: Math.max(200, Math.round(v)), h: settings.materialSheets?.plywood?.h ?? 1220 }, back: settings.materialSheets?.back ?? { w: 2440, h: 1220 }, mdf: settings.materialSheets?.mdf ?? { w: 2440, h: 1220 } } })} />
+                      <Num className="!w-24" min={200} step={10} value={settings.materialSheets?.plywood?.w ?? 1220} onChange={(v) => setSettings({ ...settings, materialSheets: { plywood: { w: Math.max(200, Math.round(v)), h: settings.materialSheets?.plywood?.h ?? 2440 }, back: settings.materialSheets?.back ?? { w: 1220, h: 2440 }, mdf: settings.materialSheets?.mdf ?? { w: 1220, h: 2440 } } })} />
                       <span className="text-ink-400">×</span>
-                      <Num className="!w-24" min={200} step={10} value={settings.materialSheets?.plywood?.h ?? 1220} onChange={(v) => setSettings({ ...settings, materialSheets: { plywood: { w: settings.materialSheets?.plywood?.w ?? 2440, h: Math.max(200, Math.round(v)) }, back: settings.materialSheets?.back ?? { w: 2440, h: 1220 }, mdf: settings.materialSheets?.mdf ?? { w: 2440, h: 1220 } } })} />
+                      <Num className="!w-24" min={200} step={10} value={settings.materialSheets?.plywood?.h ?? 2440} onChange={(v) => setSettings({ ...settings, materialSheets: { plywood: { w: settings.materialSheets?.plywood?.w ?? 1220, h: Math.max(200, Math.round(v)) }, back: settings.materialSheets?.back ?? { w: 1220, h: 2440 }, mdf: settings.materialSheets?.mdf ?? { w: 1220, h: 2440 } } })} />
                     </div>
                   </Field>
-                  <Field label="Veneer back sheet (W × H mm)">
+                  <Field label="Veneer back sheet (X × Y mm)">
                     <div className="flex items-center gap-1.5">
-                      <Num className="!w-24" min={200} step={10} value={settings.materialSheets?.back?.w ?? 2440} onChange={(v) => setSettings({ ...settings, materialSheets: { plywood: settings.materialSheets?.plywood ?? { w: 2440, h: 1220 }, back: { w: Math.max(200, Math.round(v)), h: settings.materialSheets?.back?.h ?? 1220 }, mdf: settings.materialSheets?.mdf ?? { w: 2440, h: 1220 } } })} />
+                      <Num className="!w-24" min={200} step={10} value={settings.materialSheets?.back?.w ?? 1220} onChange={(v) => setSettings({ ...settings, materialSheets: { plywood: settings.materialSheets?.plywood ?? { w: 1220, h: 2440 }, back: { w: Math.max(200, Math.round(v)), h: settings.materialSheets?.back?.h ?? 2440 }, mdf: settings.materialSheets?.mdf ?? { w: 1220, h: 2440 } } })} />
                       <span className="text-ink-400">×</span>
-                      <Num className="!w-24" min={200} step={10} value={settings.materialSheets?.back?.h ?? 1220} onChange={(v) => setSettings({ ...settings, materialSheets: { plywood: settings.materialSheets?.plywood ?? { w: 2440, h: 1220 }, back: { w: settings.materialSheets?.back?.w ?? 2440, h: Math.max(200, Math.round(v)) }, mdf: settings.materialSheets?.mdf ?? { w: 2440, h: 1220 } } })} />
+                      <Num className="!w-24" min={200} step={10} value={settings.materialSheets?.back?.h ?? 2440} onChange={(v) => setSettings({ ...settings, materialSheets: { plywood: settings.materialSheets?.plywood ?? { w: 1220, h: 2440 }, back: { w: settings.materialSheets?.back?.w ?? 1220, h: Math.max(200, Math.round(v)) }, mdf: settings.materialSheets?.mdf ?? { w: 1220, h: 2440 } } })} />
                     </div>
                   </Field>
-                  <Field label="MDF base sheet (W × H mm)">
+                  <Field label="MDF base sheet (X × Y mm)">
                     <div className="flex items-center gap-1.5">
-                      <Num className="!w-24" min={200} step={10} value={settings.materialSheets?.mdf?.w ?? 2440} onChange={(v) => setSettings({ ...settings, materialSheets: { plywood: settings.materialSheets?.plywood ?? { w: 2440, h: 1220 }, back: settings.materialSheets?.back ?? { w: 2440, h: 1220 }, mdf: { w: Math.max(200, Math.round(v)), h: settings.materialSheets?.mdf?.h ?? 1220 } } })} />
+                      <Num className="!w-24" min={200} step={10} value={settings.materialSheets?.mdf?.w ?? 1220} onChange={(v) => setSettings({ ...settings, materialSheets: { plywood: settings.materialSheets?.plywood ?? { w: 1220, h: 2440 }, back: settings.materialSheets?.back ?? { w: 1220, h: 2440 }, mdf: { w: Math.max(200, Math.round(v)), h: settings.materialSheets?.mdf?.h ?? 2440 } } })} />
                       <span className="text-ink-400">×</span>
-                      <Num className="!w-24" min={200} step={10} value={settings.materialSheets?.mdf?.h ?? 1220} onChange={(v) => setSettings({ ...settings, materialSheets: { plywood: settings.materialSheets?.plywood ?? { w: 2440, h: 1220 }, back: settings.materialSheets?.back ?? { w: 2440, h: 1220 }, mdf: { w: settings.materialSheets?.mdf?.w ?? 2440, h: Math.max(200, Math.round(v)) } } })} />
+                      <Num className="!w-24" min={200} step={10} value={settings.materialSheets?.mdf?.h ?? 2440} onChange={(v) => setSettings({ ...settings, materialSheets: { plywood: settings.materialSheets?.plywood ?? { w: 1220, h: 2440 }, back: settings.materialSheets?.back ?? { w: 1220, h: 2440 }, mdf: { w: settings.materialSheets?.mdf?.w ?? 1220, h: Math.max(200, Math.round(v)) } } })} />
                     </div>
                   </Field>
                   <Field label="Edge arrows (banding) in DXF">
@@ -1375,14 +1379,19 @@ function OfflineStoragePanel({ userId, onSaveCurrent }: { userId?: string; onSav
             a.download = `cnc-backup-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.json`;
             a.click();
             setTimeout(() => URL.revokeObjectURL(url), 2000);
-            setDiagNotice(null);
-          } catch {}
+            setDiagNotice("Exported raw storage backup.");
+          } catch {
+            setDiagNotice("Could not export raw storage backup.");
+          }
         }}><Download size={12} /> Export raw storage</Btn>
-        <Btn size="sm" onClick={() => {
+        <Btn size="sm" disabled={!log} onClick={() => {
           try {
             localStorage.removeItem("cnc-error-log");
             setLog("");
-          } catch {}
+            setDiagNotice("Cleared stored error log.");
+          } catch {
+            setDiagNotice("Could not clear error log.");
+          }
         }}>Clear error log</Btn>
       </div>
       {diagNotice && (

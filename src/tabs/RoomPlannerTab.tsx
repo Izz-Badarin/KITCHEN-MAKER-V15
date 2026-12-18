@@ -73,6 +73,7 @@ function isWallCabinetType(type: Cabinet["type"]): boolean {
 export function RoomPlannerTab({
   cabinets,
   settings,
+  setSettings,
   project,
   setProject,
   setCabinets,
@@ -84,6 +85,7 @@ export function RoomPlannerTab({
 }: {
   cabinets: Cabinet[];
   settings: Settings;
+  setSettings?: (s: Settings) => void;
   project: ProjectInfo;
   setProject: Dispatch<SetStateAction<ProjectInfo>>;
   setCabinets: (fn: (cabinets: Cabinet[]) => Cabinet[]) => void;
@@ -95,6 +97,13 @@ export function RoomPlannerTab({
 }) {
   const viewer = useRef<CabinetViewer | null>(null);
   const room = useMemo(() => migrateRoomConfig(project.room), [project.room]);
+  const revealFinishMode = useCallback(() => {
+    setProject((prev) => {
+      const cur = migrateRoomConfig(prev.room);
+      if ((cur.roomColorMode ?? "category") === "finish") return prev;
+      return { ...prev, room: { ...cur, roomColorMode: "finish" } };
+    });
+  }, [setProject]);
   const dims = useMemo(() => getRoomDimensions(room), [room]);
 
   // Workspace UI state
@@ -946,21 +955,18 @@ export function RoomPlannerTab({
           selection={selection}
           onSelect={handleSelect}
           settings={settings}
+          onChangeSettings={setSettings}
           cabinets={cabinets}
           selectedCabinet={selectedCabinet}
+          onSelectCabinet={(id) => handleSelect({ kind: "cabinet", id })}
           onAddCatalogPreset={(payload) => addCatalogPresetToRoom(payload)}
           onUpdateCabinet={updateSingleCabinet}
-          onApplyFinishToAll={(color) => {
-            pushHistory("Apply finish to all cabinets");
-            setCabinets((prev) =>
-              prev.map((c) => ({
-                ...c,
-                roomFinishColor: color,
-                plan: c.plan ? { ...c.plan, finishColor: undefined } : c.plan,
-              })),
-            );
-            setStatusBanner(`Applied room finish to all ${cabinets.length} cabinets.`);
+          onUpdateAllCabinets={(fn, label) => {
+            pushHistory(label ?? "Update all cabinet finishes");
+            setCabinets((prev) => prev.map(fn));
+            setStatusBanner(label ?? `Updated materials across ${cabinets.length} cabinets.`);
           }}
+          onRevealFinishMode={revealFinishMode}
         />
 
         {/* CENTER VIEWPORT */}
@@ -1064,6 +1070,7 @@ export function RoomPlannerTab({
           onDeleteCabinet={handleDeleteCabinetDirect}
           onEditCabinet={onEditCabinet}
           onAutoArrange={() => setConfirmAutoArrange(true)}
+          onRevealFinishMode={revealFinishMode}
         />
       </div>
 
