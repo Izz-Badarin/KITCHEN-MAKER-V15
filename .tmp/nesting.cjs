@@ -3750,24 +3750,16 @@ function dimsForGroup(key, S) {
   const matId = segs[2] && segs[2] !== "def" ? segs[2] : null;
   return sheetDimsFor(segs[0], S, matId);
 }
-var NEST_ORIGIN_EDGE_CLEARANCE = 25;
+var NEST_BOTTOM_LEFT_TARGET_MARGIN = 10;
+var NEST_ORIGIN_EDGE_CLEARANCE = NEST_BOTTOM_LEFT_TARGET_MARGIN;
 var NEST_OTHER_EDGE_CLEARANCE = 4;
-function nestSheetEdgeMargins(margin, partClearance, origin, clampAxis = "X") {
-  const otherMargin = Math.max(0, margin, NEST_OTHER_EDGE_CLEARANCE);
-  const clampMargin = Math.max(NEST_ORIGIN_EDGE_CLEARANCE, 15 + Math.max(0, partClearance));
-  if (clampAxis === "Y") {
-    return {
-      left: otherMargin,
-      right: otherMargin,
-      bottom: origin.includes("bottom") ? Math.max(otherMargin, clampMargin) : otherMargin,
-      top: origin.includes("top") ? Math.max(otherMargin, clampMargin) : otherMargin
-    };
-  }
+function nestSheetEdgeMargins(margin, _partClearance, _origin = "bottom-left", _clampAxis = "X") {
+  const safeEdge = Math.max(0, margin, NEST_OTHER_EDGE_CLEARANCE);
   return {
-    left: origin.includes("left") ? Math.max(otherMargin, clampMargin) : otherMargin,
-    right: origin.includes("right") ? Math.max(otherMargin, clampMargin) : otherMargin,
-    bottom: otherMargin,
-    top: otherMargin
+    left: safeEdge,
+    right: safeEdge,
+    bottom: safeEdge,
+    top: safeEdge
   };
 }
 function transposeOrigin(origin) {
@@ -4688,6 +4680,7 @@ function prepackSavedOffcuts(rawItems, key, S, direction) {
       sheet.placed = sheet.placed.map((p) => ({ ...p, x: p.y, y: p.x, w: p.h, h: p.w }));
       sheet.offcuts = sheet.offcuts.map((o) => ({ ...o, x: o.y, y: o.x, w: o.h, h: o.w }));
     }
+    optimizeSheetBottomLeftMargin(sheet, S);
     offcutSheets.push(sheet);
     remaining = res.unplaced.map((u) => ({
       part: u.part,
@@ -4752,6 +4745,7 @@ function nestParts(parts, S) {
         s.sheetH = dims.h;
       });
       if (direction === "Y") untransposeGroup(g);
+      optimizeSheetsBottomLeft(g.sheets, S);
     }
     g.clampAxis = direction;
     g = finalizeGroupWithOffcuts(g, offcutSheets, rawItems);
@@ -4759,6 +4753,173 @@ function nestParts(parts, S) {
   });
   out.sort((a, b) => a.key.localeCompare(b.key));
   return out;
+}
+function largestFreeRectInBounds(placed, minX, minY, maxX, maxY, minSide) {
+  const w = maxX - minX;
+  const h = maxY - minY;
+  if (w < minSide || h < minSide) return null;
+  const freeRects = [{ x: minX, y: minY, w, h }];
+  for (const p of placed) {
+    splitFreeRects(freeRects, p.w, p.h, { x: p.x, y: p.y, w: p.w, h: p.h }, minSide);
+    if (!freeRects.length || freeRects.length > 250) return null;
+  }
+  return freeRects.reduce(
+    (best, rect) => rect.w >= minSide && rect.h >= minSide && (!best || rect.w * rect.h > best.w * best.h) ? { ...rect } : best,
+    null
+  );
+}
+function refreshSheetOffcutsInBounds(sheet, dx, dy, minX, minY, maxX, maxY, minSide) {
+  const shiftedClipped = sheet.offcuts.flatMap((o) => {
+    const left = Math.max(minX, o.x + dx);
+    const bottom = Math.max(minY, o.y + dy);
+    const right = Math.min(maxX, o.x + o.w + dx);
+    const top = Math.min(maxY, o.y + o.h + dy);
+    const w = right - left;
+    const h = top - bottom;
+    return w >= minSide && h >= minSide ? [{ x: left, y: bottom, w, h }] : [];
+  });
+  const shiftedArea = shiftedClipped.reduce((m, o) => Math.max(m, o.w * o.h), 0);
+  const recomputed = sheet.placed.length <= 40 ? largestFreeRectInBounds(sheet.placed, minX, minY, maxX, maxY, minSide) : null;
+  const recomputedArea = recomputed ? recomputed.w * recomputed.h : 0;
+  if (recomputed && recomputedArea > shiftedArea) {
+    sheet.offcuts = [recomputed];
+  } else {
+    sheet.offcuts = shiftedClipped;
+  }
+}
+function tryRepackSingleSheetWithEdges(sheet, W, H, leftEdge, rightEdge, bottomEdge, topEdge, S) {
+  if (!sheet.placed.length) return null;
+  const availW = W - leftEdge - rightEdge;
+  const availH = H - bottomEdge - topEdge;
+  if (availW <= 1 || availH <= 1) return null;
+  const allowRot = !S.grainLock;
+  const sheetItems = sheet.placed.map((placed) => {
+    const solidPlywood = placed.part.material === "plywood" && plyMaterialById(S, placed.part.matId ?? null).solid === true;
+    const canRotate = !S.grainLock && !placed.part.grain && (solidPlywood || !placed.part.noRotate);
+    return {
+      part: placed.part,
+      w: placed.w,
+      h: placed.h,
+      canRotate,
+      baseRotated: placed.rotated
+    };
+  });
+  for (const it of sheetItems) {
+    const rotOk = allowRot && it.canRotate && it.h <= availW + 1e-6 && it.w <= availH + 1e-6;
+    const straightOk = it.w <= availW + 1e-6 && it.h <= availH + 1e-6;
+    if (!straightOk && !rotOk) return null;
+  }
+  const clr = S.partClearance || S.bitDiameter * 1.05;
+  const packW = availW + clr;
+  const packH = availH + clr;
+  const dx = leftEdge - S.sheetMargin;
+  const dy = bottomEdge - S.sheetMargin;
+  let best = null;
+  const consider = (res) => {
+    if (res.unplaced.length > 0 || res.sheets.length !== 1) return;
+    attachLargestOffcut(res.sheets, res.freeFinal, availW, availH, S.minOffcut);
+    trimOffcutsToUsableSheet(res.sheets, availW, availH, S.minOffcut);
+    if (!layoutIsValid(res.sheets, availW, availH)) return;
+    const cand = res.sheets[0];
+    if (!cand || cand.placed.length !== sheetItems.length) return;
+    const maxArea = cand.offcuts.reduce((m, o) => Math.max(m, o.w * o.h), 0);
+    if (!best || maxArea > best.maxOffcutArea) {
+      best = {
+        placed: cand.placed.map((p) => ({ ...p, x: p.x + dx, y: p.y + dy })),
+        offcuts: cand.offcuts.map((o) => ({ ...o, x: o.x + dx, y: o.y + dy })),
+        maxOffcutArea: maxArea
+      };
+    }
+  };
+  const smartRotOpts = allowRot ? [false, true] : [false];
+  for (const rf of smartRotOpts) {
+    for (const sort of CORE_MR_SORTS) {
+      for (const heur of SMART_HEUR) {
+        consider(maxRectsPack(sheetItems, packW, packH, sort, heur, allowRot, clr, 1, S.minOffcut, 0, 20, { sheetFirst: true, rotFirst: rf }));
+      }
+    }
+  }
+  for (const sort of MR_SORTS) {
+    for (const sp of GUILLOTINE_SPLITS) {
+      consider(guillotinePack(sheetItems, packW, packH, sort, sp, allowRot, clr, 1, S.minOffcut));
+    }
+  }
+  if (!best) {
+    for (const heur of REMNANT_HEURISTICS) {
+      for (let seed = 1; seed <= 16; seed++) {
+        consider(maxRectsPack(sheetItems, packW, packH, "area_desc", heur, allowRot, clr, 1, S.minOffcut, seed, 10));
+        if (best) break;
+      }
+      if (best) break;
+    }
+  }
+  return best;
+}
+function optimizeSheetBottomLeftMargin(sheet, S) {
+  if (!sheet.placed.length) return;
+  const W = sheet.sheetW || S.sheetW;
+  const H = sheet.sheetH || S.sheetH;
+  const minEdge = Math.max(NEST_OTHER_EDGE_CLEARANCE, S.sheetMargin);
+  const targetEdge = Math.max(NEST_BOTTOM_LEFT_TARGET_MARGIN, minEdge);
+  const minBoundX = minEdge - S.sheetMargin;
+  const minBoundY = minEdge - S.sheetMargin;
+  const maxBoundX = W - minEdge - S.sheetMargin;
+  const maxBoundY = H - minEdge - S.sheetMargin;
+  const targetX = targetEdge - S.sheetMargin;
+  const targetY = targetEdge - S.sheetMargin;
+  const EPS = 1e-4;
+  const shiftInPlace = (dx, dy) => {
+    if (Math.abs(dx) <= 1e-6 && Math.abs(dy) <= 1e-6) return;
+    sheet.placed = sheet.placed.map((p) => ({ ...p, x: p.x + dx, y: p.y + dy }));
+    refreshSheetOffcutsInBounds(sheet, dx, dy, minBoundX, minBoundY, maxBoundX, maxBoundY, S.minOffcut);
+  };
+  let curMinX = Infinity;
+  let curMaxX = -Infinity;
+  let curMinY = Infinity;
+  let curMaxY = -Infinity;
+  for (const p of sheet.placed) {
+    if (p.x < curMinX) curMinX = p.x;
+    if (p.x + p.w > curMaxX) curMaxX = p.x + p.w;
+    if (p.y < curMinY) curMinY = p.y;
+    if (p.y + p.h > curMaxY) curMaxY = p.y + p.h;
+  }
+  const needDx = Math.max(0, targetX - curMinX);
+  const needDy = Math.max(0, targetY - curMinY);
+  const slackX = Math.max(0, maxBoundX - curMaxX);
+  const slackY = Math.max(0, maxBoundY - curMaxY);
+  if (needDx <= slackX + EPS && needDy <= slackY + EPS) {
+    shiftInPlace(Math.min(needDx, slackX), Math.min(needDy, slackY));
+    return;
+  }
+  const repackedBoth = tryRepackSingleSheetWithEdges(sheet, W, H, targetEdge, minEdge, targetEdge, minEdge, S);
+  if (repackedBoth) {
+    sheet.placed = repackedBoth.placed;
+    sheet.offcuts = repackedBoth.offcuts;
+    refreshSheetOffcutsInBounds(sheet, 0, 0, minBoundX, minBoundY, maxBoundX, maxBoundY, S.minOffcut);
+    return;
+  }
+  if (needDx > slackX + EPS && needDy > slackY + EPS) {
+    const repackedX = tryRepackSingleSheetWithEdges(sheet, W, H, targetEdge, minEdge, minEdge, minEdge, S);
+    const repackedY = tryRepackSingleSheetWithEdges(sheet, W, H, minEdge, minEdge, targetEdge, minEdge, S);
+    const chosen = repackedY ?? repackedX;
+    if (chosen) {
+      sheet.placed = chosen.placed;
+      sheet.offcuts = chosen.offcuts;
+      refreshSheetOffcutsInBounds(sheet, 0, 0, minBoundX, minBoundY, maxBoundX, maxBoundY, S.minOffcut);
+      curMinX = Math.min(...sheet.placed.map((p) => p.x));
+      curMaxX = Math.max(...sheet.placed.map((p) => p.x + p.w));
+      curMinY = Math.min(...sheet.placed.map((p) => p.y));
+      curMaxY = Math.max(...sheet.placed.map((p) => p.y + p.h));
+      const remDx = Math.min(Math.max(0, targetX - curMinX), Math.max(0, maxBoundX - curMaxX));
+      const remDy = Math.min(Math.max(0, targetY - curMinY), Math.max(0, maxBoundY - curMaxY));
+      shiftInPlace(remDx, remDy);
+      return;
+    }
+  }
+  shiftInPlace(Math.min(needDx, slackX), Math.min(needDy, slackY));
+}
+function optimizeSheetsBottomLeft(sheets, S) {
+  sheets.forEach((sheet) => optimizeSheetBottomLeftMargin(sheet, S));
 }
 async function runNesting(parts, S, onProgress, shouldStop) {
   const groups = [];
@@ -4816,6 +4977,7 @@ async function runNesting(parts, S, onProgress, shouldStop) {
         s.sheetH = dims.h;
       });
       if (direction === "Y") untransposeGroup(g);
+      optimizeSheetsBottomLeft(g.sheets, S);
     }
     g.clampAxis = direction;
     g = finalizeGroupWithOffcuts(g, offcutSheets, rawItems);
@@ -5130,8 +5292,8 @@ import_strict.default.ok(
 for (const sheet of physicalReferenceSheets) {
   for (let i = 0; i < sheet.placed.length; i++) {
     const placed = sheet.placed[i];
-    import_strict.default.ok(placed.x >= NEST_ORIGIN_EDGE_CLEARANCE, "parts preserve the selected X0-side clamp-hole clearance");
-    import_strict.default.ok(placed.y >= NEST_OTHER_EDGE_CLEARANCE, "the other origin-side edge keeps only the configured margin");
+    import_strict.default.ok(placed.x >= NEST_OTHER_EDGE_CLEARANCE, "parts keep at least 4mm clearance from left edge");
+    import_strict.default.ok(placed.y >= NEST_OTHER_EDGE_CLEARANCE, "parts keep at least 4mm clearance from bottom edge");
     import_strict.default.ok(settings.sheetW - placed.x - placed.w >= NEST_OTHER_EDGE_CLEARANCE, "parts preserve the opposite X edge clearance");
     import_strict.default.ok(settings.sheetH - placed.y - placed.h >= NEST_OTHER_EDGE_CLEARANCE, "parts preserve the opposite Y edge clearance");
     for (let j = i + 1; j < sheet.placed.length; j++) {
@@ -5243,9 +5405,9 @@ import_strict.default.ok(
 for (const sheet of whiteBoardLayout.sheets) {
   for (let i = 0; i < sheet.placed.length; i++) {
     const placed = sheet.placed[i];
-    import_strict.default.ok(placed.x >= NEST_ORIGIN_EDGE_CLEARANCE - settings.sheetMargin - 0.01, "solid-board rotation retains the clamp edge reserve");
-    import_strict.default.ok(placed.x + placed.w <= sheet.sheetW - NEST_OTHER_EDGE_CLEARANCE + 0.01, "solid-board rotation stays within the far sheet edge");
-    import_strict.default.ok(placed.y >= -0.01 && placed.y + placed.h <= sheet.sheetH - NEST_OTHER_EDGE_CLEARANCE + 0.01, "solid-board rotation stays within sheet height");
+    import_strict.default.ok(placed.x >= -0.01, "solid-board rotation stays inside configured left edge margin");
+    import_strict.default.ok(placed.x + placed.w <= sheet.sheetW - settings.sheetMargin - NEST_OTHER_EDGE_CLEARANCE + 0.01, "solid-board rotation stays within the far sheet edge");
+    import_strict.default.ok(placed.y >= -0.01 && placed.y + placed.h <= sheet.sheetH - settings.sheetMargin - NEST_OTHER_EDGE_CLEARANCE + 0.01, "solid-board rotation stays within sheet height");
     for (let j = i + 1; j < sheet.placed.length; j++) {
       const other = sheet.placed[j];
       const gapX = Math.max(other.x - (placed.x + placed.w), placed.x - (other.x + other.w), 0);
@@ -5269,15 +5431,15 @@ for (const origin of ["bottom-left", "bottom-right", "top-left", "top-right"]) {
     const expectedMargins = nestSheetEdgeMargins(settings.sheetMargin, settings.partClearance, origin, nestDirection);
     const left = placed.x + settings.sheetMargin;
     const bottom = placed.y + settings.sheetMargin;
-    import_strict.default.ok(left >= expectedMargins.left, `${origin} ${nestDirection}: selected clamp edge keeps its required X clearance`);
-    import_strict.default.ok(bottom >= expectedMargins.bottom, `${origin} ${nestDirection}: selected clamp edge keeps its required Y clearance`);
+    import_strict.default.ok(left >= expectedMargins.left, `${origin} ${nestDirection}: X keeps minimum safe edge clearance`);
+    import_strict.default.ok(bottom >= expectedMargins.bottom, `${origin} ${nestDirection}: Y keeps minimum safe edge clearance`);
     import_strict.default.ok(
-      Math.abs(left - expectedMargins.left) < 0.01,
-      `${origin} ${nestDirection}: parts start at the origin-side X clearance rather than being centered`
+      Math.abs(left - NEST_BOTTOM_LEFT_TARGET_MARGIN) < 0.01,
+      `${origin} ${nestDirection}: spacious sheet offsets Left (X) cleanly to 10mm`
     );
     import_strict.default.ok(
-      Math.abs(bottom - expectedMargins.bottom) < 0.01,
-      `${origin} ${nestDirection}: parts start at the origin-side Y clearance rather than being centered`
+      Math.abs(bottom - NEST_BOTTOM_LEFT_TARGET_MARGIN) < 0.01,
+      `${origin} ${nestDirection}: spacious sheet offsets Bottom (Y) cleanly to 10mm`
     );
   }
 }
@@ -5304,12 +5466,18 @@ import_strict.default.equal(rotatable.unplaced, 0, "an unlocked part can rotate 
 import_strict.default.equal(rotatable.sheets[0].placed[0].rotated, true, "rotatable placement records its rotation");
 var nearSheetLength = { ...part("near-sheet-length", 100, 2430), qty: 2 };
 var nearSheetLengthGroup = nestParts([nearSheetLength], { ...settings, maxSheets: 1 })[0];
-import_strict.default.equal(nearSheetLengthGroup.unplaced, 0, "long panels fit by reserving clamp clearance on the short sheet axis");
-import_strict.default.equal(nearSheetLengthGroup.clampAxis, "Y", "the nesting group reports its effective clamp-clearance axis");
+import_strict.default.equal(nearSheetLengthGroup.unplaced, 0, "long panels fit on one sheet with 4.1mm edge clearance");
+import_strict.default.equal(nearSheetLengthGroup.sheets.length, 1, "adaptive 10mm margin never adds an extra sheet for near-full panels");
 import_strict.default.equal(nearSheetLengthGroup.sheets[0]?.placed.length, 2, "both long panels fit on one sheet with configured part clearance");
+var nearPhysicalMinY = Math.min(...nearSheetLengthGroup.sheets[0].placed.map((p) => p.y + settings.sheetMargin));
+var nearPhysicalMaxX = Math.max(...nearSheetLengthGroup.sheets[0].placed.map((p) => p.x + settings.sheetMargin + p.w));
 import_strict.default.ok(
-  nearSheetLengthGroup.sheets[0]?.placed.every((placed) => placed.rotated && placed.w === 2430 && placed.h === 100),
-  "transpose fallback restores physical panel orientation for CNC and DXF geometry"
+  Math.abs(nearPhysicalMinY - NEST_BOTTOM_LEFT_TARGET_MARGIN) < 0.01,
+  "unconstrained Y axis achieves full 10mm Bottom clearance even when X length is tight"
+);
+import_strict.default.ok(
+  nearSheetLengthGroup.sheets[0].sheetW - nearPhysicalMaxX >= settings.sheetMargin - 0.01,
+  "tight 2430mm axis still preserves >= 4.1mm right edge clearance"
 );
 import_strict.default.ok(
   layoutIsValid(
@@ -5324,7 +5492,7 @@ import_strict.default.ok(
     settings.sheetW,
     settings.sheetH
   ),
-  "long panels stay inside physical sheet edges after transposed nesting"
+  "long panels stay inside physical sheet edges after nesting"
 );
 import_strict.default.equal(grainAxisOnSheet({ grain: true }, false), "X", "unrotated grain follows the part length along sheet X");
 import_strict.default.equal(grainAxisOnSheet({ grain: true }, true), "Y", "rotated grain follows the part length along sheet Y");
@@ -5344,11 +5512,12 @@ void runNesting(lockedParts, { ...settings, maxSheets: 1 }, () => {
   return runNesting([nearSheetLength], { ...settings, maxSheets: 1 }, () => {
   }, () => false);
 }).then((groups) => {
-  import_strict.default.equal(groups[0]?.unplaced, 0, "live nesting places panels that fit after transposing the clamp-clearance axis");
-  import_strict.default.equal(groups[0]?.clampAxis, "Y", "live nesting reports the effective clamp axis for CNC simulation");
+  import_strict.default.equal(groups[0]?.unplaced, 0, "live nesting places 2430mm panels on 1 sheet without spilling");
+  import_strict.default.equal(groups[0]?.sheets.length, 1, "live nesting keeps 2430mm panels on a single sheet");
+  const asyncNearMinY = Math.min(...groups[0].sheets[0].placed.map((p) => p.y + settings.sheetMargin));
   import_strict.default.ok(
-    groups[0]?.sheets[0]?.placed.every((placed) => placed.rotated && placed.w === 2430 && placed.h === 100),
-    "live nesting preserves physical part rotation when mapping transposed placements back"
+    Math.abs(asyncNearMinY - NEST_BOTTOM_LEFT_TARGET_MARGIN) < 0.01,
+    "live nesting gives 10mm Bottom clearance on the unconstrained axis"
   );
   return runNesting([part("async-origin-margin", 100, 100)], settings, () => {
   }, () => false);
@@ -5356,14 +5525,13 @@ void runNesting(lockedParts, { ...settings, maxSheets: 1 }, () => {
   const asyncSheet = groups[0]?.sheets[0];
   const asyncPlaced = asyncSheet?.placed[0];
   import_strict.default.ok(asyncPlaced && asyncSheet, "the live async optimizer returns a placement");
-  const asyncEdges = nestSheetEdgeMargins(settings.sheetMargin, settings.partClearance, settings.cncSimulation.origin, "X");
   import_strict.default.ok(
-    Math.abs(asyncPlaced.x + settings.sheetMargin - asyncEdges.left) < 0.01,
-    "async nesting starts parts at the origin-side X clearance without centering"
+    Math.abs(asyncPlaced.x + settings.sheetMargin - NEST_ORIGIN_EDGE_CLEARANCE) < 0.01,
+    "async nesting offsets Left to 10mm when the sheet has room"
   );
   import_strict.default.ok(
-    Math.abs(asyncPlaced.y + settings.sheetMargin - asyncEdges.bottom) < 0.01,
-    "async nesting starts parts at the origin-side Y clearance without centering"
+    Math.abs(asyncPlaced.y + settings.sheetMargin - NEST_BOTTOM_LEFT_TARGET_MARGIN) < 0.01,
+    "async nesting offsets Bottom to 10mm when the sheet has room"
   );
   const progress = [];
   return runNesting([part("async-progress", 100, 100)], { ...settings, timeBudget: 5 }, (value) => progress.push(value), () => false).then((progressGroups) => {
@@ -5475,7 +5643,63 @@ void runNesting(lockedParts, { ...settings, maxSheets: 1 }, () => {
       "saved offcut sheet reports exact offcut dimensions"
     );
     import_strict.default.equal(offcutGroup.sheets[1]?.isOffcut ?? false, false, "overflow part moves onto a standard full stock sheet");
-    console.log("PASS nesting: seven-sheet solid-board packing, long-panel edge clearance, background-throttled search, per-material sheet sizes, saved offcut pre-pack, origin clearances, cutter clearance, rotation locks, grain-axis mapping, and live strategy progress");
+    const stdSettings = { ...DEFAULT_SETTINGS, maxSheets: 10 };
+    const fullTightGroup = nestParts([part("Full Tight", 1210, 2430)], stdSettings)[0];
+    import_strict.default.equal(fullTightGroup.unplaced, 0, "full tight 1210x2430 panel fits");
+    import_strict.default.equal(fullTightGroup.sheets.length, 1, "tight panel never triggers a second sheet for 10mm margins");
+    const tightPlaced = fullTightGroup.sheets[0].placed[0];
+    import_strict.default.ok(
+      tightPlaced.x + stdSettings.sheetMargin >= stdSettings.sheetMargin - 0.01 && tightPlaced.y + stdSettings.sheetMargin >= stdSettings.sheetMargin - 0.01,
+      "tight sheet preserves minimum safe bottom/left clearance"
+    );
+    import_strict.default.ok(
+      1220 - (tightPlaced.x + stdSettings.sheetMargin + tightPlaced.w) >= stdSettings.sheetMargin - 0.01 && 2440 - (tightPlaced.y + stdSettings.sheetMargin + tightPlaced.h) >= stdSettings.sheetMargin - 0.01,
+      "tight sheet preserves >= 4.1mm top and right clearance"
+    );
+    const mixedGroup = nestParts([
+      part("Tight First", 1210, 2430),
+      part("Spacious Second", 500, 600)
+    ], stdSettings)[0];
+    import_strict.default.equal(mixedGroup.sheets.length, 2, "tight+spacious batch uses exactly 2 sheets");
+    const sheetWithSmallPart = mixedGroup.sheets.find((s) => s.placed.some((p) => p.part.name === "Spacious Second"));
+    import_strict.default.ok(sheetWithSmallPart, "spacious sheet exists in the 2-sheet batch");
+    import_strict.default.ok(
+      Math.abs(sheetWithSmallPart.placed[0].x + stdSettings.sheetMargin - 10) < 0.01,
+      "spacious sheet receives full 10mm Left offset independently of tight sheet"
+    );
+    import_strict.default.ok(
+      Math.abs(sheetWithSmallPart.placed[0].y + stdSettings.sheetMargin - 10) < 0.01,
+      "spacious sheet receives full 10mm Bottom offset independently of tight sheet"
+    );
+    const singleAxisGroup = nestParts([part("Wide Short", 1210, 500)], stdSettings)[0];
+    import_strict.default.equal(singleAxisGroup.sheets.length, 1, "single-axis tight panel stays on 1 sheet");
+    const saPlaced = singleAxisGroup.sheets[0].placed[0];
+    import_strict.default.ok(
+      Math.abs(saPlaced.y + stdSettings.sheetMargin - 10) < 0.01,
+      "unconstrained Bottom edge gets full 10mm offset"
+    );
+    import_strict.default.ok(
+      1220 - (saPlaced.x + stdSettings.sheetMargin + saPlaced.w) >= stdSettings.sheetMargin - 0.01,
+      "constrained Right edge preserves >= 4.1mm clearance"
+    );
+    const repackGroup = nestParts([
+      part("Block A", 1204, 1200),
+      part("Block B", 1204, 1200)
+    ], stdSettings)[0];
+    import_strict.default.equal(repackGroup.sheets.length, 1, "two 1204x1200 blocks pack onto 1 sheet");
+    const repackMinX = Math.min(...repackGroup.sheets[0].placed.map((p) => p.x + stdSettings.sheetMargin));
+    const repackMinY = Math.min(...repackGroup.sheets[0].placed.map((p) => p.y + stdSettings.sheetMargin));
+    const repackMaxX = Math.max(...repackGroup.sheets[0].placed.map((p) => p.x + stdSettings.sheetMargin + p.w));
+    const repackMaxY = Math.max(...repackGroup.sheets[0].placed.map((p) => p.y + stdSettings.sheetMargin + p.h));
+    import_strict.default.ok(
+      repackMinX >= 10 - 0.01 && repackMinY >= 10 - 0.01,
+      "sheet with sufficient room shifts cleanly to >= 10mm Bottom & Left"
+    );
+    import_strict.default.ok(
+      1220 - repackMaxX >= 4.1 - 0.01 && 2440 - repackMaxY >= 4.1 - 0.01,
+      "shifted sheet strictly keeps >= 4.1mm Top & Right clearance"
+    );
+    console.log("PASS nesting: adaptive 10mm bottom-left margin without extra sheets, seven-sheet solid-board packing, long-panel edge clearance, background-throttled search, per-material sheet sizes, saved offcut pre-pack, origin clearances, cutter clearance, rotation locks, grain-axis mapping, and live strategy progress");
   });
 }).catch((error) => {
   console.error(error);

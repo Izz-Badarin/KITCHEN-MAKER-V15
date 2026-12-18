@@ -644,16 +644,17 @@ export function reNestUnlockedPartsOnSheet(
   lockedPartIndices: Set<number>,
   partClearance: number,
   margin: number,
-  origin: WorkOrigin = "bottom-left",
-  clampAxis: "X" | "Y" = "X",
+  _origin: WorkOrigin = "bottom-left",
+  _clampAxis: "X" | "Y" = "X",
 ): { sheet: Sheet; unplacedIndices: number[] } {
   const locked = sheet.placed.map((p, idx) => ({ p, idx })).filter(({ idx }) => lockedPartIndices.has(idx));
   const unlocked = sheet.placed.map((p, idx) => ({ p, idx })).filter(({ idx }) => !lockedPartIndices.has(idx));
 
-  const minX = (origin.includes("left") && clampAxis === "X") ? Math.max(0, 25 - margin) : 0;
-  const minY = (origin.includes("bottom") && clampAxis === "Y") ? Math.max(0, 25 - margin) : 0;
-  const maxX = Math.max(minX + 10, sheet.sheetW - margin * 2);
-  const maxY = Math.max(minY + 10, sheet.sheetH - margin * 2);
+  const minEdge = Math.max(0, margin, 4);
+  const minX = Math.max(0, minEdge - margin);
+  const minY = Math.max(0, minEdge - margin);
+  const maxX = Math.max(minX + 10, sheet.sheetW - margin - minEdge);
+  const maxY = Math.max(minY + 10, sheet.sheetH - margin - minEdge);
   const clr = Math.max(2, partClearance);
 
   const placedOut: PlacedPart[] = new Array(sheet.placed.length);

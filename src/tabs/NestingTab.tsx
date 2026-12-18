@@ -784,7 +784,7 @@ export function NestingTab({
           </div>
 
           <div className="border-b border-slate-200 dark:border-white/[0.07] px-2.5 py-2 text-[10.5px] leading-relaxed text-ink-400">
-            Origin {settings.cncSimulation.origin}: {NEST_ORIGIN_EDGE_CLEARANCE}mm on X0/Y0 clamp edge; {NEST_OTHER_EDGE_CLEARANCE}mm on other edges. Direction {settings.nestDirection}, from &ldquo;{settings.nestFrom}&rdquo;{settings.grainLock ? ", grain locked" : ""}.
+            Origin {settings.cncSimulation.origin}: {NEST_ORIGIN_EDGE_CLEARANCE}mm Bottom &amp; Left when sheet has room (never adds a sheet); {Math.max(NEST_OTHER_EDGE_CLEARANCE, settings.sheetMargin)}mm min on Top/Right &amp; tight fits. Direction {settings.nestDirection}, from &ldquo;{settings.nestFrom}&rdquo;{settings.grainLock ? ", grain locked" : ""}.
           </div>
 
           {setCutListOverrides && (

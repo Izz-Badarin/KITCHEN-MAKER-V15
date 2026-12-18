@@ -243,12 +243,12 @@ const nestedClampSheet = nestParts([part], DEFAULT_SETTINGS)[0].sheets[0];
 const nestedPart = nestedClampSheet.placed[0];
 const nestedLeft = DEFAULT_SETTINGS.sheetMargin + nestedPart.x;
 const nestedBottom = DEFAULT_SETTINGS.sheetMargin + nestedPart.y;
-assert.ok(nestedLeft >= NEST_ORIGIN_EDGE_CLEARANCE, "Nesting reserves 25mm from X0 for clamp holes");
-assert.ok(nestedBottom >= Math.max(DEFAULT_SETTINGS.sheetMargin, NEST_OTHER_EDGE_CLEARANCE), "Nesting keeps Y0 at its configured minimum when clamping uses only X0");
+assert.ok(nestedLeft >= NEST_ORIGIN_EDGE_CLEARANCE, "Nesting offsets Left to 10mm when the sheet has room");
+assert.ok(nestedBottom >= NEST_ORIGIN_EDGE_CLEARANCE, "Nesting offsets Bottom to 10mm when the sheet has room");
 assert.ok(nestedClampSheet.sheetW - DEFAULT_SETTINGS.sheetMargin - nestedPart.x - nestedPart.w >= NEST_OTHER_EDGE_CLEARANCE, "the opposite X edge keeps at least 4mm clearance");
 assert.ok(nestedClampSheet.sheetH - DEFAULT_SETTINGS.sheetMargin - nestedPart.y - nestedPart.h >= NEST_OTHER_EDGE_CLEARANCE, "the opposite Y edge keeps at least 4mm clearance");
-assert.equal(nestedLeft, NEST_ORIGIN_EDGE_CLEARANCE, "Nesting starts at the X0 clamp clearance instead of centering the part");
-assert.equal(nestedBottom, Math.max(DEFAULT_SETTINGS.sheetMargin, NEST_OTHER_EDGE_CLEARANCE), "Nesting starts at the minimum Y0 clearance instead of centering the part");
+assert.equal(nestedLeft, NEST_ORIGIN_EDGE_CLEARANCE, "Nesting starts at 10mm Left instead of centering the part");
+assert.equal(nestedBottom, NEST_ORIGIN_EDGE_CLEARANCE, "Nesting starts at 10mm Bottom instead of centering the part");
 const clampLocations = cncSheetClampHoleLocations(
   nestedClampSheet,
   DEFAULT_SETTINGS.sheetMargin,
@@ -341,10 +341,10 @@ assert.ok(generateCncSheetProgram(
   { ...options, sheetMargin: 20, screwHoles: localScrewHoles },
 ).issues.some((issue) => issue.includes("requires an enabled T10 drill")), "clamp-hole output blocks unless the selected matching drill is enabled");
 assert.equal(canMoveCncPart(cncSheet, 0, 15, 15, 10, 4), true, "part rearrangement accepts a clear in-bounds placement respecting the origin-side margin");
-assert.equal(canMoveCncPart(cncSheet, 0, 15, 0, 10, 4), true, "rearrangement does not impose a 25mm reserve on the non-clamp Y0 edge");
-assert.equal(canMoveCncPart(cncSheet, 0, 10, 15, 10, 4), false, "rearrangement preserves the 25mm clearance on the selected X0 clamp edge");
+assert.equal(canMoveCncPart(cncSheet, 0, 0, 0, 10, 4), true, "rearrangement accepts placing right up to the configured margin without forcing a 25mm reserve");
+assert.equal(canMoveCncPart(cncSheet, 0, -1, 15, 10, 4), false, "rearrangement rejects positions below the sheet margin");
 assert.equal(canMoveCncPart(cncSheet, 0, 155, 10, 10, 4), false, "part rearrangement rejects overlaps with other boards");
-assert.equal(canMoveCncPart(cncSheet, 0, 210, 10, 10, 4), false, "part rearrangement rejects positions beyond the sheet margin");
+assert.equal(canMoveCncPart(cncSheet, 0, 211, 10, 10, 4), false, "part rearrangement rejects positions beyond the sheet margin");
 const cutoutSheet: Sheet = {
   ...cncSheet,
   placed: [{

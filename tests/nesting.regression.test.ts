@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { DEFAULT_SETTINGS, defaultPlyId, makeCabinet, migrateSettings } from "../src/lib/defaults";
 import { nestingCsv } from "../src/lib/export";
 import { generateCabinetParts, generatePanelParts } from "../src/lib/model";
-import { grainAxisOnSheet, layoutIsValid, nestingPartKey, nestingMaterialGroupKey, nestParts, nestSheetEdgeMargins, NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, placedFeaturePoint, runNesting, type NestRunProgress } from "../src/lib/nesting";
+import { grainAxisOnSheet, layoutIsValid, nestingPartKey, nestingMaterialGroupKey, nestParts, nestSheetEdgeMargins, NEST_BOTTOM_LEFT_TARGET_MARGIN, NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, placedFeaturePoint, runNesting, type NestRunProgress } from "../src/lib/nesting";
 import type { Part, Settings } from "../src/types";
 
 const settings: Settings = {
@@ -135,8 +135,8 @@ assert.ok(
 for (const sheet of physicalReferenceSheets) {
   for (let i = 0; i < sheet.placed.length; i++) {
     const placed = sheet.placed[i];
-    assert.ok(placed.x >= NEST_ORIGIN_EDGE_CLEARANCE, "parts preserve the selected X0-side clamp-hole clearance");
-    assert.ok(placed.y >= NEST_OTHER_EDGE_CLEARANCE, "the other origin-side edge keeps only the configured margin");
+    assert.ok(placed.x >= NEST_OTHER_EDGE_CLEARANCE, "parts keep at least 4mm clearance from left edge");
+    assert.ok(placed.y >= NEST_OTHER_EDGE_CLEARANCE, "parts keep at least 4mm clearance from bottom edge");
     assert.ok(settings.sheetW - placed.x - placed.w >= NEST_OTHER_EDGE_CLEARANCE, "parts preserve the opposite X edge clearance");
     assert.ok(settings.sheetH - placed.y - placed.h >= NEST_OTHER_EDGE_CLEARANCE, "parts preserve the opposite Y edge clearance");
     for (let j = i + 1; j < sheet.placed.length; j++) {
@@ -250,9 +250,9 @@ assert.ok(whiteBoardLayout.sheets.some((sheet) => sheet.placed.some((placed) => 
 for (const sheet of whiteBoardLayout.sheets) {
   for (let i = 0; i < sheet.placed.length; i++) {
     const placed = sheet.placed[i];
-    assert.ok(placed.x >= NEST_ORIGIN_EDGE_CLEARANCE - settings.sheetMargin - 0.01, "solid-board rotation retains the clamp edge reserve");
-    assert.ok(placed.x + placed.w <= sheet.sheetW - NEST_OTHER_EDGE_CLEARANCE + 0.01, "solid-board rotation stays within the far sheet edge");
-    assert.ok(placed.y >= -0.01 && placed.y + placed.h <= sheet.sheetH - NEST_OTHER_EDGE_CLEARANCE + 0.01, "solid-board rotation stays within sheet height");
+    assert.ok(placed.x >= -0.01, "solid-board rotation stays inside configured left edge margin");
+    assert.ok(placed.x + placed.w <= sheet.sheetW - settings.sheetMargin - NEST_OTHER_EDGE_CLEARANCE + 0.01, "solid-board rotation stays within the far sheet edge");
+    assert.ok(placed.y >= -0.01 && placed.y + placed.h <= sheet.sheetH - settings.sheetMargin - NEST_OTHER_EDGE_CLEARANCE + 0.01, "solid-board rotation stays within sheet height");
     for (let j = i + 1; j < sheet.placed.length; j++) {
       const other = sheet.placed[j];
       const gapX = Math.max(other.x - (placed.x + placed.w), placed.x - (other.x + other.w), 0);
@@ -275,12 +275,12 @@ for (const origin of ["bottom-left", "bottom-right", "top-left", "top-right"] as
     const expectedMargins = nestSheetEdgeMargins(settings.sheetMargin, settings.partClearance, origin, nestDirection);
     const left = placed.x + settings.sheetMargin;
     const bottom = placed.y + settings.sheetMargin;
-    assert.ok(left >= expectedMargins.left, `${origin} ${nestDirection}: selected clamp edge keeps its required X clearance`);
-    assert.ok(bottom >= expectedMargins.bottom, `${origin} ${nestDirection}: selected clamp edge keeps its required Y clearance`);
-    assert.ok(Math.abs(left - expectedMargins.left) < 0.01,
-      `${origin} ${nestDirection}: parts start at the origin-side X clearance rather than being centered`);
-    assert.ok(Math.abs(bottom - expectedMargins.bottom) < 0.01,
-      `${origin} ${nestDirection}: parts start at the origin-side Y clearance rather than being centered`);
+    assert.ok(left >= expectedMargins.left, `${origin} ${nestDirection}: X keeps minimum safe edge clearance`);
+    assert.ok(bottom >= expectedMargins.bottom, `${origin} ${nestDirection}: Y keeps minimum safe edge clearance`);
+    assert.ok(Math.abs(left - NEST_BOTTOM_LEFT_TARGET_MARGIN) < 0.01,
+      `${origin} ${nestDirection}: spacious sheet offsets Left (X) cleanly to 10mm`);
+    assert.ok(Math.abs(bottom - NEST_BOTTOM_LEFT_TARGET_MARGIN) < 0.01,
+      `${origin} ${nestDirection}: spacious sheet offsets Bottom (Y) cleanly to 10mm`);
   }
 }
 
@@ -309,13 +309,15 @@ assert.equal(rotatable.sheets[0].placed[0].rotated, true, "rotatable placement r
 
 const nearSheetLength = { ...part("near-sheet-length", 100, 2430), qty: 2 };
 const nearSheetLengthGroup = nestParts([nearSheetLength], { ...settings, maxSheets: 1 })[0];
-assert.equal(nearSheetLengthGroup.unplaced, 0, "long panels fit by reserving clamp clearance on the short sheet axis");
-assert.equal(nearSheetLengthGroup.clampAxis, "Y", "the nesting group reports its effective clamp-clearance axis");
+assert.equal(nearSheetLengthGroup.unplaced, 0, "long panels fit on one sheet with 4.1mm edge clearance");
+assert.equal(nearSheetLengthGroup.sheets.length, 1, "adaptive 10mm margin never adds an extra sheet for near-full panels");
 assert.equal(nearSheetLengthGroup.sheets[0]?.placed.length, 2, "both long panels fit on one sheet with configured part clearance");
-assert.ok(
-  nearSheetLengthGroup.sheets[0]?.placed.every((placed) => placed.rotated && placed.w === 2430 && placed.h === 100),
-  "transpose fallback restores physical panel orientation for CNC and DXF geometry",
-);
+const nearPhysicalMinY = Math.min(...nearSheetLengthGroup.sheets[0].placed.map((p) => p.y + settings.sheetMargin));
+const nearPhysicalMaxX = Math.max(...nearSheetLengthGroup.sheets[0].placed.map((p) => p.x + settings.sheetMargin + p.w));
+assert.ok(Math.abs(nearPhysicalMinY - NEST_BOTTOM_LEFT_TARGET_MARGIN) < 0.01,
+  "unconstrained Y axis achieves full 10mm Bottom clearance even when X length is tight");
+assert.ok(nearSheetLengthGroup.sheets[0].sheetW - nearPhysicalMaxX >= settings.sheetMargin - 0.01,
+  "tight 2430mm axis still preserves >= 4.1mm right edge clearance");
 assert.ok(
   layoutIsValid(
     nearSheetLengthGroup.sheets.map((sheet) => ({
@@ -329,7 +331,7 @@ assert.ok(
     settings.sheetW,
     settings.sheetH,
   ),
-  "long panels stay inside physical sheet edges after transposed nesting",
+  "long panels stay inside physical sheet edges after nesting",
 );
 
 assert.equal(grainAxisOnSheet({ grain: true }, false), "X", "unrotated grain follows the part length along sheet X");
@@ -351,21 +353,21 @@ void runNesting(lockedParts, { ...settings, maxSheets: 1 }, () => {}, () => fals
     return runNesting([nearSheetLength], { ...settings, maxSheets: 1 }, () => {}, () => false);
   })
   .then((groups) => {
-    assert.equal(groups[0]?.unplaced, 0, "live nesting places panels that fit after transposing the clamp-clearance axis");
-    assert.equal(groups[0]?.clampAxis, "Y", "live nesting reports the effective clamp axis for CNC simulation");
-    assert.ok(groups[0]?.sheets[0]?.placed.every((placed) => placed.rotated && placed.w === 2430 && placed.h === 100),
-      "live nesting preserves physical part rotation when mapping transposed placements back");
+    assert.equal(groups[0]?.unplaced, 0, "live nesting places 2430mm panels on 1 sheet without spilling");
+    assert.equal(groups[0]?.sheets.length, 1, "live nesting keeps 2430mm panels on a single sheet");
+    const asyncNearMinY = Math.min(...groups[0].sheets[0].placed.map((p) => p.y + settings.sheetMargin));
+    assert.ok(Math.abs(asyncNearMinY - NEST_BOTTOM_LEFT_TARGET_MARGIN) < 0.01,
+      "live nesting gives 10mm Bottom clearance on the unconstrained axis");
     return runNesting([part("async-origin-margin", 100, 100)], settings, () => {}, () => false);
   })
   .then((groups) => {
     const asyncSheet = groups[0]?.sheets[0];
     const asyncPlaced = asyncSheet?.placed[0];
     assert.ok(asyncPlaced && asyncSheet, "the live async optimizer returns a placement");
-    const asyncEdges = nestSheetEdgeMargins(settings.sheetMargin, settings.partClearance, settings.cncSimulation.origin, "X");
-    assert.ok(Math.abs(asyncPlaced.x + settings.sheetMargin - asyncEdges.left) < 0.01,
-      "async nesting starts parts at the origin-side X clearance without centering");
-    assert.ok(Math.abs(asyncPlaced.y + settings.sheetMargin - asyncEdges.bottom) < 0.01,
-      "async nesting starts parts at the origin-side Y clearance without centering");
+    assert.ok(Math.abs(asyncPlaced.x + settings.sheetMargin - NEST_ORIGIN_EDGE_CLEARANCE) < 0.01,
+      "async nesting offsets Left to 10mm when the sheet has room");
+    assert.ok(Math.abs(asyncPlaced.y + settings.sheetMargin - NEST_BOTTOM_LEFT_TARGET_MARGIN) < 0.01,
+      "async nesting offsets Bottom to 10mm when the sheet has room");
     const progress: NestRunProgress[] = [];
     return runNesting([part("async-progress", 100, 100)], { ...settings, timeBudget: 5 }, (value) => progress.push(value), () => false)
       .then((progressGroups) => {
@@ -471,7 +473,58 @@ void runNesting(lockedParts, { ...settings, maxSheets: 1 }, () => {}, () => fals
           "saved offcut sheet reports exact offcut dimensions");
         assert.equal(offcutGroup.sheets[1]?.isOffcut ?? false, false, "overflow part moves onto a standard full stock sheet");
 
-        console.log("PASS nesting: seven-sheet solid-board packing, long-panel edge clearance, background-throttled search, per-material sheet sizes, saved offcut pre-pack, origin clearances, cutter clearance, rotation locks, grain-axis mapping, and live strategy progress");
+        // Adaptive per-sheet 10mm Bottom & Left margin tests (strict zero extra sheets)
+        const stdSettings: Settings = { ...DEFAULT_SETTINGS, maxSheets: 10 };
+        // 1. Tight sheet (1210 x 2430 on 1220 x 2440) MUST stay on 1 sheet with >= 4.1mm clearances
+        const fullTightGroup = nestParts([part("Full Tight", 1210, 2430)], stdSettings)[0];
+        assert.equal(fullTightGroup.unplaced, 0, "full tight 1210x2430 panel fits");
+        assert.equal(fullTightGroup.sheets.length, 1, "tight panel never triggers a second sheet for 10mm margins");
+        const tightPlaced = fullTightGroup.sheets[0].placed[0];
+        assert.ok(tightPlaced.x + stdSettings.sheetMargin >= stdSettings.sheetMargin - 0.01 &&
+          tightPlaced.y + stdSettings.sheetMargin >= stdSettings.sheetMargin - 0.01,
+          "tight sheet preserves minimum safe bottom/left clearance");
+        assert.ok(1220 - (tightPlaced.x + stdSettings.sheetMargin + tightPlaced.w) >= stdSettings.sheetMargin - 0.01 &&
+          2440 - (tightPlaced.y + stdSettings.sheetMargin + tightPlaced.h) >= stdSettings.sheetMargin - 0.01,
+          "tight sheet preserves >= 4.1mm top and right clearance");
+
+        // 2. Mixed multi-sheet batch: tight Sheet 1 stays valid at >=4.1mm, spacious Sheet 2 gets full 10mm Bottom & Left
+        const mixedGroup = nestParts([
+          part("Tight First", 1210, 2430),
+          part("Spacious Second", 500, 600),
+        ], stdSettings)[0];
+        assert.equal(mixedGroup.sheets.length, 2, "tight+spacious batch uses exactly 2 sheets");
+        const sheetWithSmallPart = mixedGroup.sheets.find((s) => s.placed.some((p) => p.part.name === "Spacious Second"));
+        assert.ok(sheetWithSmallPart, "spacious sheet exists in the 2-sheet batch");
+        assert.ok(Math.abs((sheetWithSmallPart.placed[0].x + stdSettings.sheetMargin) - 10) < 0.01,
+          "spacious sheet receives full 10mm Left offset independently of tight sheet");
+        assert.ok(Math.abs((sheetWithSmallPart.placed[0].y + stdSettings.sheetMargin) - 10) < 0.01,
+          "spacious sheet receives full 10mm Bottom offset independently of tight sheet");
+
+        // 3. Single-axis tight sheet (1210 x 500 on 1220 x 2440): Bottom gets 10mm, Right keeps >= 4.1mm
+        const singleAxisGroup = nestParts([part("Wide Short", 1210, 500)], stdSettings)[0];
+        assert.equal(singleAxisGroup.sheets.length, 1, "single-axis tight panel stays on 1 sheet");
+        const saPlaced = singleAxisGroup.sheets[0].placed[0];
+        assert.ok(Math.abs((saPlaced.y + stdSettings.sheetMargin) - 10) < 0.01,
+          "unconstrained Bottom edge gets full 10mm offset");
+        assert.ok(1220 - (saPlaced.x + stdSettings.sheetMargin + saPlaced.w) >= stdSettings.sheetMargin - 0.01,
+          "constrained Right edge preserves >= 4.1mm clearance");
+
+        // 4. Single-sheet repack unlocks 10mm Bottom & Left on a tight arrangement that fits inside [10..W-4.1]x[10..H-4.1]
+        const repackGroup = nestParts([
+          part("Block A", 1204, 1200),
+          part("Block B", 1204, 1200),
+        ], stdSettings)[0];
+        assert.equal(repackGroup.sheets.length, 1, "two 1204x1200 blocks pack onto 1 sheet");
+        const repackMinX = Math.min(...repackGroup.sheets[0].placed.map((p) => p.x + stdSettings.sheetMargin));
+        const repackMinY = Math.min(...repackGroup.sheets[0].placed.map((p) => p.y + stdSettings.sheetMargin));
+        const repackMaxX = Math.max(...repackGroup.sheets[0].placed.map((p) => p.x + stdSettings.sheetMargin + p.w));
+        const repackMaxY = Math.max(...repackGroup.sheets[0].placed.map((p) => p.y + stdSettings.sheetMargin + p.h));
+        assert.ok(repackMinX >= 10 - 0.01 && repackMinY >= 10 - 0.01,
+          "sheet with sufficient room shifts cleanly to >= 10mm Bottom & Left");
+        assert.ok(1220 - repackMaxX >= 4.1 - 0.01 && 2440 - repackMaxY >= 4.1 - 0.01,
+          "shifted sheet strictly keeps >= 4.1mm Top & Right clearance");
+
+        console.log("PASS nesting: adaptive 10mm bottom-left margin without extra sheets, seven-sheet solid-board packing, long-panel edge clearance, background-throttled search, per-material sheet sizes, saved offcut pre-pack, origin clearances, cutter clearance, rotation locks, grain-axis mapping, and live strategy progress");
       });
   })
   .catch((error: unknown) => {

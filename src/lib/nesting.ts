@@ -160,30 +160,22 @@ export function dimsForGroup(key: string, S: Settings): { w: number; h: number }
   return sheetDimsFor(segs[0] as PartMaterial, S, matId);
 }
 
-export const NEST_ORIGIN_EDGE_CLEARANCE = 25;
+export const NEST_BOTTOM_LEFT_TARGET_MARGIN = 10;
+export const NEST_ORIGIN_EDGE_CLEARANCE = NEST_BOTTOM_LEFT_TARGET_MARGIN;
 export const NEST_OTHER_EDGE_CLEARANCE = 4;
 
 export function nestSheetEdgeMargins(
   margin: number,
-  partClearance: number,
-  origin: Settings["cncSimulation"]["origin"],
-  clampAxis: "X" | "Y" = "X",
+  _partClearance: number,
+  _origin: Settings["cncSimulation"]["origin"] = "bottom-left",
+  _clampAxis: "X" | "Y" = "X",
 ): { left: number; right: number; bottom: number; top: number } {
-  const otherMargin = Math.max(0, margin, NEST_OTHER_EDGE_CLEARANCE);
-  const clampMargin = Math.max(NEST_ORIGIN_EDGE_CLEARANCE, 15 + Math.max(0, partClearance));
-  if (clampAxis === "Y") {
-    return {
-      left: otherMargin,
-      right: otherMargin,
-      bottom: origin.includes("bottom") ? Math.max(otherMargin, clampMargin) : otherMargin,
-      top: origin.includes("top") ? Math.max(otherMargin, clampMargin) : otherMargin,
-    };
-  }
+  const safeEdge = Math.max(0, margin, NEST_OTHER_EDGE_CLEARANCE);
   return {
-    left: origin.includes("left") ? Math.max(otherMargin, clampMargin) : otherMargin,
-    right: origin.includes("right") ? Math.max(otherMargin, clampMargin) : otherMargin,
-    bottom: otherMargin,
-    top: otherMargin,
+    left: safeEdge,
+    right: safeEdge,
+    bottom: safeEdge,
+    top: safeEdge,
   };
 }
 
@@ -1362,6 +1354,7 @@ function prepackSavedOffcuts(
       sheet.placed = sheet.placed.map((p) => ({ ...p, x: p.y, y: p.x, w: p.h, h: p.w }));
       sheet.offcuts = sheet.offcuts.map((o) => ({ ...o, x: o.y, y: o.x, w: o.h, h: o.w }));
     }
+    optimizeSheetBottomLeftMargin(sheet, S);
     offcutSheets.push(sheet);
     remaining = res.unplaced.map((u) => ({
       part: u.part,
@@ -1428,6 +1421,7 @@ export function nestParts(parts: Part[], S: Settings): NestGroup[] {
         s.sheetH = dims.h;
       });
       if (direction === "Y") untransposeGroup(g);
+      optimizeSheetsBottomLeft(g.sheets, S);
     }
     g.clampAxis = direction;
     g = finalizeGroupWithOffcuts(g, offcutSheets, rawItems);
@@ -1435,6 +1429,226 @@ export function nestParts(parts: Part[], S: Settings): NestGroup[] {
   });
   out.sort((a, b) => a.key.localeCompare(b.key));
   return out;
+}
+
+/** Compute largest remnant rectangle completely disjoint from placed parts inside [minX..maxX] × [minY..maxY]. */
+function largestFreeRectInBounds(
+  placed: PlacedPart[],
+  minX: number,
+  minY: number,
+  maxX: number,
+  maxY: number,
+  minSide: number,
+): Offcut | null {
+  const w = maxX - minX;
+  const h = maxY - minY;
+  if (w < minSide || h < minSide) return null;
+  const freeRects: FreeRect[] = [{ x: minX, y: minY, w, h }];
+  for (const p of placed) {
+    splitFreeRects(freeRects, p.w, p.h, { x: p.x, y: p.y, w: p.w, h: p.h }, minSide);
+    if (!freeRects.length || freeRects.length > 250) return null;
+  }
+  return freeRects.reduce<Offcut | null>(
+    (best, rect) => (rect.w >= minSide && rect.h >= minSide && (!best || rect.w * rect.h > best.w * best.h) ? { ...rect } : best),
+    null,
+  );
+}
+
+function refreshSheetOffcutsInBounds(
+  sheet: Sheet,
+  dx: number,
+  dy: number,
+  minX: number,
+  minY: number,
+  maxX: number,
+  maxY: number,
+  minSide: number,
+) {
+  const shiftedClipped = sheet.offcuts.flatMap((o) => {
+    const left = Math.max(minX, o.x + dx);
+    const bottom = Math.max(minY, o.y + dy);
+    const right = Math.min(maxX, o.x + o.w + dx);
+    const top = Math.min(maxY, o.y + o.h + dy);
+    const w = right - left;
+    const h = top - bottom;
+    return w >= minSide && h >= minSide ? [{ x: left, y: bottom, w, h }] : [];
+  });
+  const shiftedArea = shiftedClipped.reduce((m, o) => Math.max(m, o.w * o.h), 0);
+  const recomputed = sheet.placed.length <= 40
+    ? largestFreeRectInBounds(sheet.placed, minX, minY, maxX, maxY, minSide)
+    : null;
+  const recomputedArea = recomputed ? recomputed.w * recomputed.h : 0;
+  if (recomputed && recomputedArea > shiftedArea) {
+    sheet.offcuts = [recomputed];
+  } else {
+    sheet.offcuts = shiftedClipped;
+  }
+}
+
+function tryRepackSingleSheetWithEdges(
+  sheet: Sheet,
+  W: number,
+  H: number,
+  leftEdge: number,
+  rightEdge: number,
+  bottomEdge: number,
+  topEdge: number,
+  S: Settings,
+): { placed: PlacedPart[]; offcuts: Offcut[] } | null {
+  if (!sheet.placed.length) return null;
+  const availW = W - leftEdge - rightEdge;
+  const availH = H - bottomEdge - topEdge;
+  if (availW <= 1 || availH <= 1) return null;
+
+  const allowRot = !S.grainLock;
+  const sheetItems: Item[] = sheet.placed.map((placed) => {
+    const solidPlywood = placed.part.material === "plywood" && plyMaterialById(S, placed.part.matId ?? null).solid === true;
+    const canRotate = !S.grainLock && !placed.part.grain && (solidPlywood || !placed.part.noRotate);
+    return {
+      part: placed.part,
+      w: placed.w,
+      h: placed.h,
+      canRotate,
+      baseRotated: placed.rotated,
+    };
+  });
+
+  for (const it of sheetItems) {
+    const rotOk = allowRot && it.canRotate && it.h <= availW + 1e-6 && it.w <= availH + 1e-6;
+    const straightOk = it.w <= availW + 1e-6 && it.h <= availH + 1e-6;
+    if (!straightOk && !rotOk) return null;
+  }
+
+  const clr = S.partClearance || S.bitDiameter * 1.05;
+  const packW = availW + clr;
+  const packH = availH + clr;
+  const dx = leftEdge - S.sheetMargin;
+  const dy = bottomEdge - S.sheetMargin;
+
+  let best: { placed: PlacedPart[]; offcuts: Offcut[]; maxOffcutArea: number } | null = null;
+  const consider = (res: { sheets: Sheet[]; unplaced: Item[]; freeFinal?: FreeRect[][] }) => {
+    if (res.unplaced.length > 0 || res.sheets.length !== 1) return;
+    attachLargestOffcut(res.sheets, res.freeFinal, availW, availH, S.minOffcut);
+    trimOffcutsToUsableSheet(res.sheets, availW, availH, S.minOffcut);
+    if (!layoutIsValid(res.sheets, availW, availH)) return;
+    const cand = res.sheets[0];
+    if (!cand || cand.placed.length !== sheetItems.length) return;
+    const maxArea = cand.offcuts.reduce((m, o) => Math.max(m, o.w * o.h), 0);
+    if (!best || maxArea > best.maxOffcutArea) {
+      best = {
+        placed: cand.placed.map((p) => ({ ...p, x: p.x + dx, y: p.y + dy })),
+        offcuts: cand.offcuts.map((o) => ({ ...o, x: o.x + dx, y: o.y + dy })),
+        maxOffcutArea: maxArea,
+      };
+    }
+  };
+
+  const smartRotOpts = allowRot ? [false, true] : [false];
+  for (const rf of smartRotOpts) {
+    for (const sort of CORE_MR_SORTS) {
+      for (const heur of SMART_HEUR) {
+        consider(maxRectsPack(sheetItems, packW, packH, sort, heur, allowRot, clr, 1, S.minOffcut, 0, 20, { sheetFirst: true, rotFirst: rf }));
+      }
+    }
+  }
+  for (const sort of MR_SORTS) {
+    for (const sp of GUILLOTINE_SPLITS) {
+      consider(guillotinePack(sheetItems, packW, packH, sort, sp, allowRot, clr, 1, S.minOffcut));
+    }
+  }
+  if (!best) {
+    for (const heur of REMNANT_HEURISTICS) {
+      for (let seed = 1; seed <= 16; seed++) {
+        consider(maxRectsPack(sheetItems, packW, packH, "area_desc", heur, allowRot, clr, 1, S.minOffcut, seed, 10));
+        if (best) break;
+      }
+      if (best) break;
+    }
+  }
+  return best;
+}
+
+/**
+ * Per-sheet adaptive offset: gives each sheet 10mm Bottom (Y) & 10mm Left (X) clearance
+ * whenever space allows without adding a sheet, keeping >= 4.1mm on Top and Right.
+ */
+function optimizeSheetBottomLeftMargin(sheet: Sheet, S: Settings) {
+  if (!sheet.placed.length) return;
+  const W = sheet.sheetW || S.sheetW;
+  const H = sheet.sheetH || S.sheetH;
+  const minEdge = Math.max(NEST_OTHER_EDGE_CLEARANCE, S.sheetMargin);
+  const targetEdge = Math.max(NEST_BOTTOM_LEFT_TARGET_MARGIN, minEdge);
+  const minBoundX = minEdge - S.sheetMargin;
+  const minBoundY = minEdge - S.sheetMargin;
+  const maxBoundX = W - minEdge - S.sheetMargin;
+  const maxBoundY = H - minEdge - S.sheetMargin;
+  const targetX = targetEdge - S.sheetMargin;
+  const targetY = targetEdge - S.sheetMargin;
+  const EPS = 1e-4;
+
+  const shiftInPlace = (dx: number, dy: number) => {
+    if (Math.abs(dx) <= 1e-6 && Math.abs(dy) <= 1e-6) return;
+    sheet.placed = sheet.placed.map((p) => ({ ...p, x: p.x + dx, y: p.y + dy }));
+    refreshSheetOffcutsInBounds(sheet, dx, dy, minBoundX, minBoundY, maxBoundX, maxBoundY, S.minOffcut);
+  };
+
+  let curMinX = Infinity;
+  let curMaxX = -Infinity;
+  let curMinY = Infinity;
+  let curMaxY = -Infinity;
+  for (const p of sheet.placed) {
+    if (p.x < curMinX) curMinX = p.x;
+    if (p.x + p.w > curMaxX) curMaxX = p.x + p.w;
+    if (p.y < curMinY) curMinY = p.y;
+    if (p.y + p.h > curMaxY) curMaxY = p.y + p.h;
+  }
+
+  const needDx = Math.max(0, targetX - curMinX);
+  const needDy = Math.max(0, targetY - curMinY);
+  const slackX = Math.max(0, maxBoundX - curMaxX);
+  const slackY = Math.max(0, maxBoundY - curMaxY);
+
+  // 1. Direct shift covers both 10mm Bottom & 10mm Left
+  if (needDx <= slackX + EPS && needDy <= slackY + EPS) {
+    shiftInPlace(Math.min(needDx, slackX), Math.min(needDy, slackY));
+    return;
+  }
+
+  // 2. Single-sheet repack inside [10 .. W-4.1] × [10 .. H-4.1]
+  const repackedBoth = tryRepackSingleSheetWithEdges(sheet, W, H, targetEdge, minEdge, targetEdge, minEdge, S);
+  if (repackedBoth) {
+    sheet.placed = repackedBoth.placed;
+    sheet.offcuts = repackedBoth.offcuts;
+    refreshSheetOffcutsInBounds(sheet, 0, 0, minBoundX, minBoundY, maxBoundX, maxBoundY, S.minOffcut);
+    return;
+  }
+
+  // 3. Tight sheet fallback: achieve 10mm on whichever axis has room, keeping >=4.1mm everywhere
+  if (needDx > slackX + EPS && needDy > slackY + EPS) {
+    const repackedX = tryRepackSingleSheetWithEdges(sheet, W, H, targetEdge, minEdge, minEdge, minEdge, S);
+    const repackedY = tryRepackSingleSheetWithEdges(sheet, W, H, minEdge, minEdge, targetEdge, minEdge, S);
+    const chosen = repackedY ?? repackedX;
+    if (chosen) {
+      sheet.placed = chosen.placed;
+      sheet.offcuts = chosen.offcuts;
+      refreshSheetOffcutsInBounds(sheet, 0, 0, minBoundX, minBoundY, maxBoundX, maxBoundY, S.minOffcut);
+      curMinX = Math.min(...sheet.placed.map((p) => p.x));
+      curMaxX = Math.max(...sheet.placed.map((p) => p.x + p.w));
+      curMinY = Math.min(...sheet.placed.map((p) => p.y));
+      curMaxY = Math.max(...sheet.placed.map((p) => p.y + p.h));
+      const remDx = Math.min(Math.max(0, targetX - curMinX), Math.max(0, maxBoundX - curMaxX));
+      const remDy = Math.min(Math.max(0, targetY - curMinY), Math.max(0, maxBoundY - curMaxY));
+      shiftInPlace(remDx, remDy);
+      return;
+    }
+  }
+
+  // Apply full 10mm on the unconstrained axis and safe slack toward 10mm on the constrained axis
+  shiftInPlace(Math.min(needDx, slackX), Math.min(needDy, slackY));
+}
+
+function optimizeSheetsBottomLeft(sheets: Sheet[], S: Settings) {
+  sheets.forEach((sheet) => optimizeSheetBottomLeftMargin(sheet, S));
 }
 
 /* ---- async API with live progress/snapshots and stop support ---- */
@@ -1510,6 +1724,7 @@ export async function runNesting(
         s.sheetH = dims.h;
       });
       if (direction === "Y") untransposeGroup(g);
+      optimizeSheetsBottomLeft(g.sheets, S);
     }
     g.clampAxis = direction;
     g = finalizeGroupWithOffcuts(g, offcutSheets, rawItems);
