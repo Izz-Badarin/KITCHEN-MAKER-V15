@@ -1103,7 +1103,7 @@ export interface RoomConfig {
   roomColorMode?: "category" | "finish";
 }
 
-export type CncHoldDownMode = "tabs" | "onion-skin" | "both";
+export type CncHoldDownMode = "none" | "tabs" | "onion-skin" | "both";
 export type CncWorkOffset = "G54" | "G55" | "G56" | "G57" | "G58" | "G59";
 export type CncParkMode = "safe-z" | "g28" | "g53-z0";
 export type CncMaterialZZero = "top" | "bottom";
@@ -1125,6 +1125,7 @@ export interface CncSimulationSettings {
   rampEnabled?: boolean;
   rampLengthMm?: number;
   holdDownMode?: CncHoldDownMode;
+  holdDownMigratedV2?: boolean;
   onionSkinMm?: number;
   useCannedDrill?: boolean;
   vacuumControl?: boolean;

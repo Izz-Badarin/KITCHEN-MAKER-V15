@@ -12,7 +12,7 @@ import type {
 } from "../types";
 import type { PlacedPart, Sheet } from "./nesting";
 import { offsetPolygon, toolpathGeometrySignature, type Toolpath, type ToolpathSetup, type WorkOrigin } from "./toolpath";
-import type { CncSimMove } from "./gcode";
+import { conventionalCutPoints, type CncSimMove } from "./gcode";
 import { IZZAT_MACHINE_PROFILE_ID, QARNAWI_MACHINE_PROFILE_ID } from "./atcTools";
 
 export function partCanonicalKey(part: Part): string {
@@ -986,13 +986,14 @@ export function generatePointToPointProgram(
     }
 
     // Circle or polyline contour / groove / pocket
-    const pts: [number, number][] = path.center && path.radius != null && path.radius > 0
+    const rawPts: [number, number][] = path.center && path.radius != null && path.radius > 0
       ? Array.from({ length: 33 }, (_, i) => {
           const a = (i / 32) * Math.PI * 2;
           return [path.center![0] + Math.cos(a) * path.radius!, path.center![1] + Math.sin(a) * path.radius!] as [number, number];
         })
       : (path.closed && (path.points?.length ?? 0) > 2 ? [...path.points!, path.points![0]] : path.points ?? []);
-    if (!pts.length) continue;
+    if (!rawPts.length) continue;
+    const pts = conventionalCutPoints(path, rawPts, setup.origin);
 
     if (op.compensation === "controller-g41") emit(`G41 D${op.toolNumber}`);
     else if (op.compensation === "controller-g42") emit(`G42 D${op.toolNumber}`);

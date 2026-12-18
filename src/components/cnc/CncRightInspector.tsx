@@ -846,7 +846,8 @@ export function CncRightInspector({
               <div className="grid grid-cols-2 gap-1.5">
                 <label className="text-[9.5px] text-ink-400">Hold-down Mode
                   <select className="inp mt-0.5 !py-1 text-[10px]" value={holdDownMode} onChange={(e) => onChangeHoldDownMode(e.target.value as CncHoldDownMode)}>
-                    <option value="tabs">Holding Tabs</option>
+                    <option value="none">None · Clean Full Cut (No Bridges)</option>
+                    <option value="tabs">Holding Tabs (Bridges)</option>
                     <option value="onion-skin">Onion-Skin</option>
                     <option value="both">Tabs + Onion-Skin</option>
                   </select>

@@ -202,7 +202,7 @@ export function conventionalCutPoints(
   }, 0) / 2;
   if (Math.abs(area) < 1e-8) return points;
 
-  const machineDirection = path.kind === "profile" ? -1 : 1;
+  const machineDirection = path.kind === "profile" ? 1 : -1;
   const originMirrorsDirection = origin.includes("right") !== origin.includes("top");
   const desiredDirection = machineDirection * (originMirrorsDirection ? -1 : 1);
   if (Math.sign(area) === desiredDirection) return points;
@@ -294,7 +294,7 @@ export function generateCncProgram(
     (!Number.isFinite(options.grooveDepth) || options.grooveDepth <= 0 || options.grooveDepth > part.thickness)) {
     issues.push("Groove depth must be greater than zero and no deeper than the part thickness.");
   }
-  const holdDownMode = options.holdDownMode ?? "tabs";
+  const holdDownMode = options.holdDownMode ?? "none";
   const usesTabs = holdDownMode === "tabs" || holdDownMode === "both";
   const usesOnionSkin = holdDownMode === "onion-skin" || holdDownMode === "both";
   if (usesTabs) {
@@ -626,7 +626,7 @@ export function generateCncSheetProgram(
   if (options.requireClampHoles && (options.screwHoles?.length ?? 0) < 3) {
     issues.push(`At least 3 clamp holes must fit along the selected X0 or Y0 edge; adjust the layout or disable clamp holes.`);
   }
-  const holdDownMode = options.holdDownMode ?? "tabs";
+  const holdDownMode = options.holdDownMode ?? "none";
   const usesTabs = holdDownMode === "tabs" || holdDownMode === "both";
   const usesOnionSkin = holdDownMode === "onion-skin" || holdDownMode === "both";
   if (usesTabs) {
@@ -898,7 +898,7 @@ function buildPassSchedule(
     (!isArtcamReference || path.kind === "profile") &&
     path.closed &&
     pointCount > 2;
-  const holdDownMode = options.holdDownMode ?? "tabs";
+  const holdDownMode = options.holdDownMode ?? "none";
   const onionSkin = options.onionSkinMm ?? 0;
 
   if (
@@ -924,7 +924,7 @@ function buildPassSchedule(
     const pass = index + 1;
     return {
       passDepth: Math.min(pass * stepDown, depth),
-      useTabs: holdDownMode !== "onion-skin" && isTabbedCapable && pass === passCount,
+      useTabs: (holdDownMode === "tabs" || holdDownMode === "both") && isTabbedCapable && pass === passCount,
     };
   });
 }
@@ -1200,7 +1200,7 @@ function renderProgram(
       const rawSheetPts = conventionalCutPoints(path, contourPoints(path), setup.origin);
       if (!rawSheetPts.length) continue;
       if (!directionCommentAdded) {
-        emitLine("(Cut direction: conventional; external profiles CW, internal contours CCW)");
+        emitLine("(Cut direction: conventional; external profiles CCW, internal contours CW)");
         directionCommentAdded = true;
       }
       emitLine("");
@@ -1309,7 +1309,7 @@ function renderProgram(
           const oppositeSheet: [number, number] = [centerSheet[0] - path.radius!, centerSheet[1]];
           const opposite = xyAtOrigin(oppositeSheet, setup, stockLeft, stockBottom);
           const originMirrors = setup.origin.includes("right") !== setup.origin.includes("top");
-          const clockwise = path.kind === "profile";
+          const clockwise = path.kind !== "profile";
           const sheetClockwise = originMirrors ? !clockwise : clockwise;
           const motion = clockwise ? "G2" : "G3";
           const i1 = center[0] - start[0];

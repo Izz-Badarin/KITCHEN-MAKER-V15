@@ -1240,7 +1240,7 @@ function migrateSettings(raw) {
   const positiveCncValue = (value, fallback) => typeof value === "number" && Number.isFinite(value) && value > 0 ? value : fallback;
   const validControllers = /* @__PURE__ */ new Set(["grbl", "mach3", "linuxcnc", "syntec-atc", "artcam-atc", "iso-tap"]);
   const validOffsets = /* @__PURE__ */ new Set(["G54", "G55", "G56", "G57", "G58", "G59"]);
-  const validHoldDown = /* @__PURE__ */ new Set(["tabs", "onion-skin", "both"]);
+  const validHoldDown = /* @__PURE__ */ new Set(["none", "tabs", "onion-skin", "both"]);
   const validPark = /* @__PURE__ */ new Set(["safe-z", "g28", "g53-z0"]);
   const activeIsWorkshopLinked = base.activeMachineProfileId === IZZAT_MACHINE_PROFILE_ID || base.activeMachineProfileId === QARNAWI_MACHINE_PROFILE_ID;
   base.cncSimulation = {
@@ -1253,13 +1253,14 @@ function migrateSettings(raw) {
     tabThickness: positiveCncValue(savedCncSimulation?.tabThickness, cncDefaults.tabThickness),
     playbackSpeed: positiveCncValue(savedCncSimulation?.playbackSpeed, cncDefaults.playbackSpeed),
     showToolEnvelope: typeof savedCncSimulation?.showToolEnvelope === "boolean" ? savedCncSimulation.showToolEnvelope : cncDefaults.showToolEnvelope,
-    showTabMarkers: typeof savedCncSimulation?.showTabMarkers === "boolean" ? savedCncSimulation.showTabMarkers : cncDefaults.showTabMarkers,
+    showTabMarkers: !savedCncSimulation?.holdDownMigratedV2 ? false : typeof savedCncSimulation?.showTabMarkers === "boolean" ? savedCncSimulation.showTabMarkers : cncDefaults.showTabMarkers,
     controller: activeIsWorkshopLinked ? "syntec-atc" : savedCncSimulation?.controller && validControllers.has(savedCncSimulation.controller) ? savedCncSimulation.controller : cncDefaults.controller,
     emitMetricG21: typeof savedCncSimulation?.emitMetricG21 === "boolean" ? savedCncSimulation.emitMetricG21 : cncDefaults.emitMetricG21,
     workOffset: savedCncSimulation?.workOffset && validOffsets.has(savedCncSimulation.workOffset) ? savedCncSimulation.workOffset : cncDefaults.workOffset,
     rampEnabled: typeof savedCncSimulation?.rampEnabled === "boolean" ? savedCncSimulation.rampEnabled : cncDefaults.rampEnabled,
     rampLengthMm: positiveCncValue(savedCncSimulation?.rampLengthMm, cncDefaults.rampLengthMm ?? 24),
-    holdDownMode: savedCncSimulation?.holdDownMode && validHoldDown.has(savedCncSimulation.holdDownMode) ? savedCncSimulation.holdDownMode : cncDefaults.holdDownMode,
+    holdDownMode: savedCncSimulation?.holdDownMode && validHoldDown.has(savedCncSimulation.holdDownMode) ? !savedCncSimulation.holdDownMigratedV2 && savedCncSimulation.holdDownMode === "tabs" ? "none" : savedCncSimulation.holdDownMode : cncDefaults.holdDownMode,
+    holdDownMigratedV2: true,
     onionSkinMm: positiveCncValue(savedCncSimulation?.onionSkinMm, cncDefaults.onionSkinMm ?? 0.3),
     useCannedDrill: typeof savedCncSimulation?.useCannedDrill === "boolean" ? savedCncSimulation.useCannedDrill : cncDefaults.useCannedDrill,
     vacuumControl: typeof savedCncSimulation?.vacuumControl === "boolean" ? savedCncSimulation.vacuumControl : false,
@@ -1599,13 +1600,14 @@ var DEFAULT_SETTINGS = {
     tabThickness: 2,
     playbackSpeed: 1,
     showToolEnvelope: true,
-    showTabMarkers: true,
+    showTabMarkers: false,
     controller: "syntec-atc",
     emitMetricG21: true,
     workOffset: "G54",
     rampEnabled: true,
     rampLengthMm: 24,
-    holdDownMode: "tabs",
+    holdDownMode: "none",
+    holdDownMigratedV2: true,
     onionSkinMm: 0.3,
     useCannedDrill: false,
     vacuumControl: false,
@@ -3938,7 +3940,7 @@ function conventionalCutPoints(path, points, origin) {
     return sum + x * nextY - nextX * y;
   }, 0) / 2;
   if (Math.abs(area) < 1e-8) return points;
-  const machineDirection = path.kind === "profile" ? -1 : 1;
+  const machineDirection = path.kind === "profile" ? 1 : -1;
   const originMirrorsDirection = origin.includes("right") !== origin.includes("top");
   const desiredDirection = machineDirection * (originMirrorsDirection ? -1 : 1);
   if (Math.sign(area) === desiredDirection) return points;
@@ -4010,7 +4012,7 @@ function generateCncProgram(part2, profile2, setup2, options2) {
   if (part2.grooves.length > 0 && profile2.operationToolingId !== ATC_OPERATION_TOOLING_RULES_ID && (!Number.isFinite(options2.grooveDepth) || options2.grooveDepth <= 0 || options2.grooveDepth > part2.thickness)) {
     issues.push("Groove depth must be greater than zero and no deeper than the part thickness.");
   }
-  const holdDownMode = options2.holdDownMode ?? "tabs";
+  const holdDownMode = options2.holdDownMode ?? "none";
   const usesTabs = holdDownMode === "tabs" || holdDownMode === "both";
   const usesOnionSkin = holdDownMode === "onion-skin" || holdDownMode === "both";
   if (usesTabs) {
@@ -4255,7 +4257,7 @@ function generateCncSheetProgram(sheet, profile2, setup2, options2, unplacedCoun
   if (options2.requireClampHoles && (options2.screwHoles?.length ?? 0) < 3) {
     issues.push(`At least 3 clamp holes must fit along the selected X0 or Y0 edge; adjust the layout or disable clamp holes.`);
   }
-  const holdDownMode = options2.holdDownMode ?? "tabs";
+  const holdDownMode = options2.holdDownMode ?? "none";
   const usesTabs = holdDownMode === "tabs" || holdDownMode === "both";
   const usesOnionSkin = holdDownMode === "onion-skin" || holdDownMode === "both";
   if (usesTabs) {
@@ -4484,7 +4486,7 @@ function optimizeSheetPathOrder(paths, origin, lastProfileId) {
 }
 function buildPassSchedule(path, depth, stepDown, options2, isArtcamReference, pointCount) {
   const isTabbedCapable = path.kind !== "hole" && (!isArtcamReference || path.kind === "profile") && path.closed && pointCount > 2;
-  const holdDownMode = options2.holdDownMode ?? "tabs";
+  const holdDownMode = options2.holdDownMode ?? "none";
   const onionSkin = options2.onionSkinMm ?? 0;
   if (path.kind === "profile" && isTabbedCapable && (holdDownMode === "onion-skin" || holdDownMode === "both") && Number.isFinite(onionSkin) && onionSkin > 0 && onionSkin < depth) {
     const roughDepth = depth - onionSkin;
@@ -4501,7 +4503,7 @@ function buildPassSchedule(path, depth, stepDown, options2, isArtcamReference, p
     const pass = index + 1;
     return {
       passDepth: Math.min(pass * stepDown, depth),
-      useTabs: holdDownMode !== "onion-skin" && isTabbedCapable && pass === passCount
+      useTabs: (holdDownMode === "tabs" || holdDownMode === "both") && isTabbedCapable && pass === passCount
     };
   });
 }
@@ -4720,7 +4722,7 @@ function renderProgram(part2, profile2, setup2, options2, paths, stockLeft, stoc
       const rawSheetPts = conventionalCutPoints(path, contourPoints(path), setup2.origin);
       if (!rawSheetPts.length) continue;
       if (!directionCommentAdded) {
-        emitLine("(Cut direction: conventional; external profiles CW, internal contours CCW)");
+        emitLine("(Cut direction: conventional; external profiles CCW, internal contours CW)");
         directionCommentAdded = true;
       }
       emitLine("");
@@ -4872,7 +4874,7 @@ function renderProgram(part2, profile2, setup2, options2, paths, stockLeft, stoc
           const oppositeSheet = [centerSheet[0] - path.radius, centerSheet[1]];
           const opposite = xyAtOrigin(oppositeSheet, setup2, stockLeft, stockBottom);
           const originMirrors = setup2.origin.includes("right") !== setup2.origin.includes("top");
-          const clockwise = path.kind === "profile";
+          const clockwise = path.kind !== "profile";
           const sheetClockwise = originMirrors ? !clockwise : clockwise;
           const motion = clockwise ? "G2" : "G3";
           const i1 = center[0] - start[0];
@@ -6999,10 +7001,13 @@ for (const origin of ["bottom-left", "bottom-right", "top-left", "top-right"]) {
   const profilePoints = conventionalCutPoints(profilePath, windingFixture, origin);
   const innerPoints = conventionalCutPoints(innerPath, windingFixture, origin);
   assert.equal(profilePoints[0], windingFixture[0], `${origin} conventional profile direction preserves its selected start point`);
-  assert.equal(Math.sign(windingArea(profilePoints)) * (mirrored ? -1 : 1), -1, `${origin} external profile runs clockwise in machine coordinates`);
-  assert.equal(Math.sign(windingArea(innerPoints)) * (mirrored ? -1 : 1), 1, `${origin} internal contour runs counter-clockwise in machine coordinates`);
+  assert.equal(Math.sign(windingArea(profilePoints)) * (mirrored ? -1 : 1), 1, `${origin} external profile runs counter-clockwise in machine coordinates`);
+  assert.equal(Math.sign(windingArea(innerPoints)) * (mirrored ? -1 : 1), -1, `${origin} internal contour runs clockwise in machine coordinates`);
 }
-var options = { grooveDepth: 6, tabCount: 4, tabWidth: 10, tabThickness: 2 };
+var options = { grooveDepth: 6, holdDownMode: "tabs", tabCount: 4, tabWidth: 10, tabThickness: 2 };
+var bridgeFreeGrbl = generateCncProgram(part, profile, setup, { grooveDepth: 6, tabCount: 4, tabWidth: 10, tabThickness: 2 });
+assert.deepEqual(bridgeFreeGrbl.issues, [], "default bridge-free setup validates cleanly");
+assert.ok(!bridgeFreeGrbl.program.includes("Z-7"), "default holdDownMode='none' leaves no bridges/tabs on the final contour pass");
 var grbl = generateCncProgram(part, profile, setup, options);
 assert.deepEqual(grbl.issues, [], "valid setup produces a machine program");
 assert.deepEqual(
@@ -7603,6 +7608,14 @@ assert.equal(migratedSyntec.machineProfiles[0].controller, "syntec-atc", "migrat
 var migratedCncDefaults = migrateSettings({ ...DEFAULT_SETTINGS, cncSimulation: void 0 }).cncSimulation;
 assert.equal(migratedCncDefaults.safeZ, DEFAULT_SETTINGS.cncSimulation.safeZ, "older projects receive safe default CNC tab settings");
 assert.equal(DEFAULT_SETTINGS.cncSimulation.safeZ, 25, "new CNC setups default to the unified 25 mm safe Z");
+assert.equal(DEFAULT_SETTINGS.cncSimulation.holdDownMode, "none", "new CNC setups default to clean full cut with no bridges");
+assert.equal(DEFAULT_SETTINGS.cncSimulation.showTabMarkers, false, "tab markers are hidden by default when bridges are disabled");
+var migratedLegacyTabs = migrateSettings({
+  ...DEFAULT_SETTINGS,
+  cncSimulation: { ...DEFAULT_SETTINGS.cncSimulation, holdDownMode: "tabs", holdDownMigratedV2: void 0, showTabMarkers: true }
+}).cncSimulation;
+assert.equal(migratedLegacyTabs.holdDownMode, "none", "legacy un-migrated 'tabs' defaults upgrade to 'none' (no bridges)");
+assert.equal(migratedLegacyTabs.showTabMarkers, false, "legacy tab markers default off after migration");
 var savedCncSettings = migrateSettings({
   ...DEFAULT_SETTINGS,
   machineProfiles: [{ ...profile, id: "custom-non-workshop" }],
@@ -7728,14 +7741,14 @@ assert.ok(syntec.program.includes("G90 G80 G54\nT4\n(TOOL NUMBER:4) (T4 End Mill
 assert.ok(syntec.program.includes("G0 Z120.0000\nM5\nG49\nT5\n(TOOL NUMBER:5) (T5 End Mill 5 mm)\nG43 H5\nG0 X0.0000 Y3050.0000\nM3 S15000"), "Syntec tool changes follow the supplied post's retract, stop, offset, tool, home, and spindle sequence");
 assert.ok(syntec.program.includes("Z4.5000") && syntec.program.includes("Z6.5000"), "Syntec output uses positive bottom-referenced depth coordinates");
 assert.ok(!syntec.program.includes("T4 M6") && !syntec.program.includes("T0 M6") && !syntec.program.includes("T2 M6"), "Syntec output never emits unsupported M6 or invented tool changes");
-assert.ok(syntec.program.includes("G3 X") && syntec.program.includes(" I") && syntec.program.includes(" J"), "Syntec post emits circular paths as I/J arcs");
+assert.ok(syntec.program.includes("G2 X") && syntec.program.includes(" I") && syntec.program.includes(" J"), "Syntec post emits internal circular holes as clockwise G2 I/J arcs");
 assert.ok(!syntec.program.includes("G21") && !syntec.program.endsWith("%") && syntec.program.endsWith("G0 Z120.0000\nG0 X0.0000 Y3050.0000\nM5\nM30"), "Syntec output follows the post's unit/header and configured park/home ending");
 assert.ok(generateCncProgram(syntecPart, syntecProfile, { ...syntecSetup, safeZ: 10 }, options).issues.some((issue) => issue.includes("safe Z must be above")), "Syntec output blocks a clearance below the stock top");
 assert.ok(generateCncProgram(syntecPart, syntecProfile, syntecSetup, { ...options, machineParkZ: 16.5 }).issues.some((issue) => issue.includes("park Z must be a finite value above the stock thickness")), "Syntec output blocks a park height that does not clear the stock");
 assert.ok(generateCncProgram(syntecPart, syntecProfile, syntecSetup, { ...options, machineHomeX: Number.NaN }).issues.some((issue) => issue.includes("home X and Y coordinates must be finite")), "Syntec output rejects invalid machine-home coordinates");
 var mirroredSyntec = generateCncProgram(syntecPart, syntecProfile, { ...syntecSetup, origin: "top-left" }, options);
-assert.ok(mirroredSyntec.program.includes("G3 X"), "internal arcs keep the conventional counter-clockwise direction with mirrored work origins");
-assert.ok(mirroredSyntec.program.includes("(Cut direction: conventional; external profiles CW, internal contours CCW)"), "program documents its conventional milling direction");
+assert.ok(mirroredSyntec.program.includes("G2 X"), "internal arcs keep the conventional clockwise direction with mirrored work origins");
+assert.ok(mirroredSyntec.program.includes("(Cut direction: conventional; external profiles CCW, internal contours CW)"), "program documents its conventional milling direction");
 assert.equal(cncProgramExtension("syntec-atc"), ".TXT", "Syntec export uses the requested TXT extension");
 assert.equal(cncProgramFormatLabel("syntec-atc"), "Syntec-MM-Arcs-ATC (*.TXT)", "Syntec format label matches the machine format");
 assert.equal(cncProgramExtension("grbl"), ".nc", "existing posts retain the NC extension");
@@ -7752,7 +7765,7 @@ assert.ok(artcam.program.includes("G90 G80 G54\nT4\nG43 H4"), "ArtCAM-reference 
 assert.ok(artcam.program.includes("(TOOL NUMBER:4)") && !artcam.program.includes("T1 M6"), "ArtCAM-reference file uses one selected tool without an unsupported M6");
 assert.ok(artcam.program.includes("G1 Z4.5000") && artcam.program.includes("G1 Z6.5000"), "depths are converted from top-down depth to bottom-referenced positive Z");
 assert.ok(!artcam.program.includes("Z8.5000"), "ArtCAM-reference slot paths are not interrupted by profile holding tabs");
-assert.ok(artcam.program.includes("G3 X") && artcam.program.includes(" I") && artcam.program.includes(" J"), "ArtCAM-reference output uses four-decimal circular I/J arcs");
+assert.ok(artcam.program.includes("G2 X") && artcam.program.includes(" I") && artcam.program.includes(" J"), "ArtCAM-reference output uses four-decimal clockwise G2 circular I/J arcs for internal holes");
 assert.ok(artcam.program.endsWith("M5\nG0 Z50.0000\nM30") && !artcam.program.endsWith("%"), "ArtCAM-reference ending stops spindle and omits the sample's unverified fixed park");
 assert.deepEqual(generateCncProgram(syntecPart, artcamProfile, artcamSetup, options).program, "", "ArtCAM-reference output is blocked until a tool is selected");
 assert.ok(generateCncProgram(syntecPart, artcamProfile, { ...artcamSetup, safeZ: 10 }, { ...options, toolNumber: 4 }).issues.some((issue) => issue.includes("safe Z must be above")), "ArtCAM-reference output blocks clearance below the stock top");

@@ -1,6 +1,7 @@
 import type { Settings } from "../types";
 import type { Sheet } from "./nesting";
 import { generateToolpaths } from "./toolpath";
+import { conventionalCutPoints } from "./gcode";
 
 export type PostFamily = "iso_gcode" | "biesse_cix" | "scm_xxl" | "homag_mpr" | "parametric_dxf";
 
@@ -745,7 +746,8 @@ export function buildSheetMachiningIR(
           const [lx, ly] = pp.rotated ? [py, pp.part.w - px] : [px, py];
           return mirrorPoint(pp.x + lx, pp.y + ly);
         });
-        cuts.push({ pts: mapped, depth: tp.depth ?? sheet.thickness });
+        const oriented = conventionalCutPoints(tp, mapped, "bottom-left");
+        cuts.push({ pts: oriented, depth: tp.depth ?? sheet.thickness });
       }
     }
   }

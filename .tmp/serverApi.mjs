@@ -1506,7 +1506,7 @@ function migrateSettings(raw) {
   const positiveCncValue = (value, fallback) => typeof value === "number" && Number.isFinite(value) && value > 0 ? value : fallback;
   const validControllers = /* @__PURE__ */ new Set(["grbl", "mach3", "linuxcnc", "syntec-atc", "artcam-atc", "iso-tap"]);
   const validOffsets = /* @__PURE__ */ new Set(["G54", "G55", "G56", "G57", "G58", "G59"]);
-  const validHoldDown = /* @__PURE__ */ new Set(["tabs", "onion-skin", "both"]);
+  const validHoldDown = /* @__PURE__ */ new Set(["none", "tabs", "onion-skin", "both"]);
   const validPark = /* @__PURE__ */ new Set(["safe-z", "g28", "g53-z0"]);
   const activeIsWorkshopLinked = base.activeMachineProfileId === IZZAT_MACHINE_PROFILE_ID || base.activeMachineProfileId === QARNAWI_MACHINE_PROFILE_ID;
   base.cncSimulation = {
@@ -1519,13 +1519,14 @@ function migrateSettings(raw) {
     tabThickness: positiveCncValue(savedCncSimulation?.tabThickness, cncDefaults.tabThickness),
     playbackSpeed: positiveCncValue(savedCncSimulation?.playbackSpeed, cncDefaults.playbackSpeed),
     showToolEnvelope: typeof savedCncSimulation?.showToolEnvelope === "boolean" ? savedCncSimulation.showToolEnvelope : cncDefaults.showToolEnvelope,
-    showTabMarkers: typeof savedCncSimulation?.showTabMarkers === "boolean" ? savedCncSimulation.showTabMarkers : cncDefaults.showTabMarkers,
+    showTabMarkers: !savedCncSimulation?.holdDownMigratedV2 ? false : typeof savedCncSimulation?.showTabMarkers === "boolean" ? savedCncSimulation.showTabMarkers : cncDefaults.showTabMarkers,
     controller: activeIsWorkshopLinked ? "syntec-atc" : savedCncSimulation?.controller && validControllers.has(savedCncSimulation.controller) ? savedCncSimulation.controller : cncDefaults.controller,
     emitMetricG21: typeof savedCncSimulation?.emitMetricG21 === "boolean" ? savedCncSimulation.emitMetricG21 : cncDefaults.emitMetricG21,
     workOffset: savedCncSimulation?.workOffset && validOffsets.has(savedCncSimulation.workOffset) ? savedCncSimulation.workOffset : cncDefaults.workOffset,
     rampEnabled: typeof savedCncSimulation?.rampEnabled === "boolean" ? savedCncSimulation.rampEnabled : cncDefaults.rampEnabled,
     rampLengthMm: positiveCncValue(savedCncSimulation?.rampLengthMm, cncDefaults.rampLengthMm ?? 24),
-    holdDownMode: savedCncSimulation?.holdDownMode && validHoldDown.has(savedCncSimulation.holdDownMode) ? savedCncSimulation.holdDownMode : cncDefaults.holdDownMode,
+    holdDownMode: savedCncSimulation?.holdDownMode && validHoldDown.has(savedCncSimulation.holdDownMode) ? !savedCncSimulation.holdDownMigratedV2 && savedCncSimulation.holdDownMode === "tabs" ? "none" : savedCncSimulation.holdDownMode : cncDefaults.holdDownMode,
+    holdDownMigratedV2: true,
     onionSkinMm: positiveCncValue(savedCncSimulation?.onionSkinMm, cncDefaults.onionSkinMm ?? 0.3),
     useCannedDrill: typeof savedCncSimulation?.useCannedDrill === "boolean" ? savedCncSimulation.useCannedDrill : cncDefaults.useCannedDrill,
     vacuumControl: typeof savedCncSimulation?.vacuumControl === "boolean" ? savedCncSimulation.vacuumControl : false,
@@ -1865,13 +1866,14 @@ var DEFAULT_SETTINGS = {
     tabThickness: 2,
     playbackSpeed: 1,
     showToolEnvelope: true,
-    showTabMarkers: true,
+    showTabMarkers: false,
     controller: "syntec-atc",
     emitMetricG21: true,
     workOffset: "G54",
     rampEnabled: true,
     rampLengthMm: 24,
-    holdDownMode: "tabs",
+    holdDownMode: "none",
+    holdDownMigratedV2: true,
     onionSkinMm: 0.3,
     useCannedDrill: false,
     vacuumControl: false,
@@ -5549,6 +5551,26 @@ function generateToolpaths(part, toolInput, drillToolDiameter) {
   return paths;
 }
 
+// src/lib/gcode.ts
+function conventionalCutPoints(path, points, origin) {
+  if (!path.closed || path.kind === "groove" || points.length < 3) return points;
+  const [firstX, firstY] = points[0];
+  const [lastX, lastY] = points[points.length - 1];
+  const contour = points.length > 3 && Math.hypot(firstX - lastX, firstY - lastY) < 1e-8 ? points.slice(0, -1) : points;
+  const area = contour.reduce((sum, [x, y], index) => {
+    const [nextX, nextY] = contour[(index + 1) % contour.length];
+    return sum + x * nextY - nextX * y;
+  }, 0) / 2;
+  if (Math.abs(area) < 1e-8) return points;
+  const machineDirection = path.kind === "profile" ? 1 : -1;
+  const originMirrorsDirection = origin.includes("right") !== origin.includes("top");
+  const desiredDirection = machineDirection * (originMirrorsDirection ? -1 : 1);
+  if (Math.sign(area) === desiredDirection) return points;
+  const reversed = [contour[0], ...contour.slice(1).reverse()];
+  if (contour.length !== points.length) reversed.push(contour[0]);
+  return reversed;
+}
+
 // src/lib/postProcessors.ts
 function mapCoord(x, y, z, stockW, stockH, stockThk, axis) {
   const mx = axis.origin === "bottom_right" ? stockW - x : x;
@@ -6337,7 +6359,8 @@ function buildSheetMachiningIR(sheet, settings, side = "front", flipAxis = "X") 
           const [lx, ly] = pp.rotated ? [py, pp.part.w - px] : [px, py];
           return mirrorPoint(pp.x + lx, pp.y + ly);
         });
-        cuts.push({ pts: mapped, depth: tp.depth ?? sheet.thickness });
+        const oriented = conventionalCutPoints(tp, mapped, "bottom-left");
+        cuts.push({ pts: oriented, depth: tp.depth ?? sheet.thickness });
       }
     }
   }

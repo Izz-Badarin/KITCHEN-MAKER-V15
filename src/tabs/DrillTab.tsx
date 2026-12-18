@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CornerUpRight, Crosshair, FileSpreadsheet, Download, Move, Plus, Minus, RotateCcw, RotateCw, Trash2, Pencil, Wrench, Play, Pause, ChevronDown, ChevronUp } from "lucide-react";
-import type { Cabinet, CabinetCutout, HoleKind, PanelItem, Part, Settings, ToolpathValidationRecord } from "../types";
+import type { Cabinet, CabinetCutout, CncHoldDownMode, HoleKind, PanelItem, Part, Settings, ToolpathValidationRecord } from "../types";
 import { HOLE_COLOR, MATERIAL_LABEL } from "../types";
 import { allParts, drillOps, generateCabinetParts, glassDoorRefs, type GrainOverrides, type RotationOverrides } from "../lib/model";
 import { download, downloadRaw, drillingCsv } from "../lib/export";
@@ -691,6 +691,7 @@ export function ToolpathPreview({
   const [referenceCutDistance, setReferenceCutDistance] = useState(0);
   const [referenceCycleSeconds, setReferenceCycleSeconds] = useState(0);
   const [grooveDepth, setGrooveDepth] = useState(6);
+  const [holdDownMode, setHoldDownMode] = useState<CncHoldDownMode>("none");
   const [tabCount, setTabCount] = useState(4);
   const [tabWidth, setTabWidth] = useState(12);
   const [tabThickness, setTabThickness] = useState(2);
@@ -698,7 +699,7 @@ export function ToolpathPreview({
   const stock: ToolpathSetup = { stockWidth, stockHeight, stockThickness, safeZ, origin, clamps: [] };
   const paths = generateToolpaths(part, profile);
   const issues = validateToolpathSetup(part, profile, stock, paths);
-  const cncProgram = generateCncProgram(part, profile, stock, { grooveDepth, tabCount, tabWidth, tabThickness });
+  const cncProgram = generateCncProgram(part, profile, stock, { grooveDepth, holdDownMode, tabCount, tabWidth, tabThickness });
   const passCount = Math.max(1, Math.ceil(part.thickness / cutTool.maxStepDown));
   const currentDepth = Math.min(passIndex * cutTool.maxStepDown, part.thickness);
   const toolPosition = pointAlongToolpaths(paths, progress);
@@ -881,7 +882,7 @@ export function ToolpathPreview({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <div className="text-[10px] font-semibold text-sky-900 dark:text-sky-200">Syntec machine program · {cncProgramFormatLabel("syntec-atc")}</div>
-            <p className="mt-0.5 text-[9px] text-ink-400">Exports one selected panel as metric G-code. Grooves use the depth below; closed contours retain holding tabs.</p>
+            <p className="mt-0.5 text-[9px] text-ink-400">Exports one selected panel as metric G-code. Clean full through-cut with no bridges by default.</p>
           </div>
           <Btn size="sm" disabled={!cncProgram.program || !programAcknowledged}
             title={!cncProgram.program ? "Resolve program checks below" : !programAcknowledged ? "Confirm the machine setup and prove-out checklist" : "Download the selected-panel CNC program"}
@@ -894,9 +895,21 @@ export function ToolpathPreview({
         </div>
         <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
           {numField("Groove depth (mm)", grooveDepth, setGrooveDepth)}
-          {numField("Tabs per contour", tabCount, setTabCount)}
-          {numField("Tab width (mm)", tabWidth, setTabWidth)}
-          {numField("Tab thickness (mm)", tabThickness, setTabThickness)}
+          <label className="text-[9.5px] text-ink-400">Hold-down mode
+            <select className="inp mt-1 !py-1 text-[10px]" value={holdDownMode} onChange={(e) => setHoldDownMode(e.target.value as CncHoldDownMode)}>
+              <option value="none">None · Full Cut (No Bridges)</option>
+              <option value="tabs">Holding Tabs (Bridges)</option>
+              <option value="onion-skin">Onion-Skin</option>
+              <option value="both">Tabs + Onion-Skin</option>
+            </select>
+          </label>
+          {(holdDownMode === "tabs" || holdDownMode === "both") && (
+            <>
+              {numField("Tabs per contour", tabCount, setTabCount)}
+              {numField("Tab width (mm)", tabWidth, setTabWidth)}
+              {numField("Tab thickness (mm)", tabThickness, setTabThickness)}
+            </>
+          )}
         </div>
         {cncProgram.issues.length > 0 && (
           <div className="mt-2 space-y-1" role="alert" aria-label="CNC program export checks">
@@ -908,7 +921,7 @@ export function ToolpathPreview({
           I verified the Syntec post, TDB tool numbers, material, work offset and hold-down setup; I will air-run the program and check clearances before cutting.
         </label>
         <p className="mt-2 text-[8.5px] leading-relaxed text-amber-900/75 dark:text-amber-100/65">
-          This is provisional Syntec controller-style G-code, not machine-certified output. Confirm the arc and ATC tool-change syntax against your machine's post manual, then backplot and air-run the downloaded file before cutting. Tabs retain closed cutouts and the outer profile for manual finishing.
+          This is provisional Syntec controller-style G-code, not machine-certified output. Confirm the arc and ATC tool-change syntax against your machine's post manual, then backplot and air-run the downloaded file before cutting.
         </p>
         <details className="mt-2 rounded-md border border-slate-200 dark:border-white/[0.07] bg-white dark:bg-black/20 p-2">
           <summary className="cursor-pointer text-[10px] font-semibold text-ink-300">View generated G-code</summary>

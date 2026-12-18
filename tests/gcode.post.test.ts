@@ -87,10 +87,14 @@ for (const origin of ["bottom-left", "bottom-right", "top-left", "top-right"] as
   const profilePoints = conventionalCutPoints(profilePath, windingFixture, origin);
   const innerPoints = conventionalCutPoints(innerPath, windingFixture, origin);
   assert.equal(profilePoints[0], windingFixture[0], `${origin} conventional profile direction preserves its selected start point`);
-  assert.equal(Math.sign(windingArea(profilePoints)) * (mirrored ? -1 : 1), -1, `${origin} external profile runs clockwise in machine coordinates`);
-  assert.equal(Math.sign(windingArea(innerPoints)) * (mirrored ? -1 : 1), 1, `${origin} internal contour runs counter-clockwise in machine coordinates`);
+  assert.equal(Math.sign(windingArea(profilePoints)) * (mirrored ? -1 : 1), 1, `${origin} external profile runs counter-clockwise in machine coordinates`);
+  assert.equal(Math.sign(windingArea(innerPoints)) * (mirrored ? -1 : 1), -1, `${origin} internal contour runs clockwise in machine coordinates`);
 }
-const options = { grooveDepth: 6, tabCount: 4, tabWidth: 10, tabThickness: 2 };
+const options = { grooveDepth: 6, holdDownMode: "tabs" as const, tabCount: 4, tabWidth: 10, tabThickness: 2 };
+
+const bridgeFreeGrbl = generateCncProgram(part, profile, setup, { grooveDepth: 6, tabCount: 4, tabWidth: 10, tabThickness: 2 });
+assert.deepEqual(bridgeFreeGrbl.issues, [], "default bridge-free setup validates cleanly");
+assert.ok(!bridgeFreeGrbl.program.includes("Z-7"), "default holdDownMode='none' leaves no bridges/tabs on the final contour pass");
 
 const grbl = generateCncProgram(part, profile, setup, options);
 assert.deepEqual(grbl.issues, [], "valid setup produces a machine program");
@@ -652,6 +656,14 @@ assert.equal(migratedSyntec.machineProfiles[0].controller, "syntec-atc", "migrat
 const migratedCncDefaults = migrateSettings({ ...DEFAULT_SETTINGS, cncSimulation: undefined }).cncSimulation;
 assert.equal(migratedCncDefaults.safeZ, DEFAULT_SETTINGS.cncSimulation.safeZ, "older projects receive safe default CNC tab settings");
 assert.equal(DEFAULT_SETTINGS.cncSimulation.safeZ, 25, "new CNC setups default to the unified 25 mm safe Z");
+assert.equal(DEFAULT_SETTINGS.cncSimulation.holdDownMode, "none", "new CNC setups default to clean full cut with no bridges");
+assert.equal(DEFAULT_SETTINGS.cncSimulation.showTabMarkers, false, "tab markers are hidden by default when bridges are disabled");
+const migratedLegacyTabs = migrateSettings({
+  ...DEFAULT_SETTINGS,
+  cncSimulation: { ...DEFAULT_SETTINGS.cncSimulation, holdDownMode: "tabs", holdDownMigratedV2: undefined, showTabMarkers: true },
+}).cncSimulation;
+assert.equal(migratedLegacyTabs.holdDownMode, "none", "legacy un-migrated 'tabs' defaults upgrade to 'none' (no bridges)");
+assert.equal(migratedLegacyTabs.showTabMarkers, false, "legacy tab markers default off after migration");
 const savedCncSettings = migrateSettings({
   ...DEFAULT_SETTINGS,
   machineProfiles: [{ ...profile, id: "custom-non-workshop" }],
@@ -785,14 +797,14 @@ assert.ok(syntec.program.includes("G90 G80 G54\nT4\n(TOOL NUMBER:4) (T4 End Mill
 assert.ok(syntec.program.includes("G0 Z120.0000\nM5\nG49\nT5\n(TOOL NUMBER:5) (T5 End Mill 5 mm)\nG43 H5\nG0 X0.0000 Y3050.0000\nM3 S15000"), "Syntec tool changes follow the supplied post's retract, stop, offset, tool, home, and spindle sequence");
 assert.ok(syntec.program.includes("Z4.5000") && syntec.program.includes("Z6.5000"), "Syntec output uses positive bottom-referenced depth coordinates");
 assert.ok(!syntec.program.includes("T4 M6") && !syntec.program.includes("T0 M6") && !syntec.program.includes("T2 M6"), "Syntec output never emits unsupported M6 or invented tool changes");
-assert.ok(syntec.program.includes("G3 X") && syntec.program.includes(" I") && syntec.program.includes(" J"), "Syntec post emits circular paths as I/J arcs");
+assert.ok(syntec.program.includes("G2 X") && syntec.program.includes(" I") && syntec.program.includes(" J"), "Syntec post emits internal circular holes as clockwise G2 I/J arcs");
 assert.ok(!syntec.program.includes("G21") && !syntec.program.endsWith("%") && syntec.program.endsWith("G0 Z120.0000\nG0 X0.0000 Y3050.0000\nM5\nM30"), "Syntec output follows the post's unit/header and configured park/home ending");
 assert.ok(generateCncProgram(syntecPart, syntecProfile, { ...syntecSetup, safeZ: 10 }, options).issues.some((issue) => issue.includes("safe Z must be above")), "Syntec output blocks a clearance below the stock top");
 assert.ok(generateCncProgram(syntecPart, syntecProfile, syntecSetup, { ...options, machineParkZ: 16.5 }).issues.some((issue) => issue.includes("park Z must be a finite value above the stock thickness")), "Syntec output blocks a park height that does not clear the stock");
 assert.ok(generateCncProgram(syntecPart, syntecProfile, syntecSetup, { ...options, machineHomeX: Number.NaN }).issues.some((issue) => issue.includes("home X and Y coordinates must be finite")), "Syntec output rejects invalid machine-home coordinates");
 const mirroredSyntec = generateCncProgram(syntecPart, syntecProfile, { ...syntecSetup, origin: "top-left" }, options);
-assert.ok(mirroredSyntec.program.includes("G3 X"), "internal arcs keep the conventional counter-clockwise direction with mirrored work origins");
-assert.ok(mirroredSyntec.program.includes("(Cut direction: conventional; external profiles CW, internal contours CCW)"), "program documents its conventional milling direction");
+assert.ok(mirroredSyntec.program.includes("G2 X"), "internal arcs keep the conventional clockwise direction with mirrored work origins");
+assert.ok(mirroredSyntec.program.includes("(Cut direction: conventional; external profiles CCW, internal contours CW)"), "program documents its conventional milling direction");
 assert.equal(cncProgramExtension("syntec-atc"), ".TXT", "Syntec export uses the requested TXT extension");
 assert.equal(cncProgramFormatLabel("syntec-atc"), "Syntec-MM-Arcs-ATC (*.TXT)", "Syntec format label matches the machine format");
 assert.equal(cncProgramExtension("grbl"), ".nc", "existing posts retain the NC extension");
@@ -810,7 +822,7 @@ assert.ok(artcam.program.includes("G90 G80 G54\nT4\nG43 H4"), "ArtCAM-reference 
 assert.ok(artcam.program.includes("(TOOL NUMBER:4)") && !artcam.program.includes("T1 M6"), "ArtCAM-reference file uses one selected tool without an unsupported M6");
 assert.ok(artcam.program.includes("G1 Z4.5000") && artcam.program.includes("G1 Z6.5000"), "depths are converted from top-down depth to bottom-referenced positive Z");
 assert.ok(!artcam.program.includes("Z8.5000"), "ArtCAM-reference slot paths are not interrupted by profile holding tabs");
-assert.ok(artcam.program.includes("G3 X") && artcam.program.includes(" I") && artcam.program.includes(" J"), "ArtCAM-reference output uses four-decimal circular I/J arcs");
+assert.ok(artcam.program.includes("G2 X") && artcam.program.includes(" I") && artcam.program.includes(" J"), "ArtCAM-reference output uses four-decimal clockwise G2 circular I/J arcs for internal holes");
 assert.ok(artcam.program.endsWith("M5\nG0 Z50.0000\nM30") && !artcam.program.endsWith("%"), "ArtCAM-reference ending stops spindle and omits the sample's unverified fixed park");
 assert.deepEqual(generateCncProgram(syntecPart, artcamProfile, artcamSetup, options).program, "", "ArtCAM-reference output is blocked until a tool is selected");
 assert.ok(generateCncProgram(syntecPart, artcamProfile, { ...artcamSetup, safeZ: 10 }, { ...options, toolNumber: 4 }).issues.some((issue) => issue.includes("safe Z must be above")), "ArtCAM-reference output blocks clearance below the stock top");

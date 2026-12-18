@@ -30,6 +30,7 @@ import {
 } from "lucide-react";
 import type {
   CncController,
+  CncHoldDownMode,
   CncLockedPlacement,
   CncMaterialZZero,
   CncOperationSpec,
@@ -192,6 +193,7 @@ export function CncViewportCanvas({
   onToggleToolEnvelope,
   showTabMarkers,
   onToggleTabMarkers,
+  holdDownMode = "none",
   tabCount,
   simMoves,
   threeDMoves,
@@ -285,6 +287,7 @@ export function CncViewportCanvas({
   onToggleToolEnvelope: () => void;
   showTabMarkers: boolean;
   onToggleTabMarkers: () => void;
+  holdDownMode?: CncHoldDownMode;
   tabCount: number;
   simMoves: CncSimMove[];
   threeDMoves: CncSimMove[];
@@ -669,7 +672,8 @@ export function CncViewportCanvas({
   const effective3DSheet = mode === "point-to-point" ? virtualPtpSheet : placedSheet;
   const effective3DMargin = mode === "point-to-point" ? 0 : margin;
 
-  const tabMarkers = showTabMarkers && tabCount > 0
+  const tabsActive = holdDownMode === "tabs" || holdDownMode === "both";
+  const tabMarkers = tabsActive && showTabMarkers && tabCount > 0
     ? visiblePaths
         .filter((path) => path.closed && path.kind !== "hole")
         .flatMap((path) => {
@@ -791,7 +795,7 @@ export function CncViewportCanvas({
               >
                 Kerf
               </button>
-              {mode === "nesting" && (
+              {mode === "nesting" && tabsActive && (
                 <button
                   type="button"
                   onClick={onToggleTabMarkers}

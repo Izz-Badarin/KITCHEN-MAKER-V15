@@ -113,7 +113,7 @@ const DEFAULT_SETTINGS_FALLBACK: Settings = {
   kitchenDrawerBackHeightShort: 68, kitchenDrawerBackHeightTall: 183,
   drawerProfiles: defaultDrawerProfiles(), defaultDrawerProfileId: DEFAULT_DRAWER_PROFILE_ID,
   machineProfiles: defaultMachineProfiles(), activeMachineProfileId: DEFAULT_MACHINE_PROFILE_ID,
-  cncSimulation: { safeZ: 10, origin: "bottom-left", grooveDepth: 6, tabCount: 4, tabWidth: 12, tabThickness: 2, playbackSpeed: 1, showToolEnvelope: true, showTabMarkers: true },
+  cncSimulation: { safeZ: 25, origin: "bottom-left", grooveDepth: 6, tabCount: 4, tabWidth: 12, tabThickness: 2, playbackSpeed: 1, showToolEnvelope: true, showTabMarkers: false, holdDownMode: "none", holdDownMigratedV2: true },
   toolpathValidationRecords: [],
   bomWastePct: 10,
 };

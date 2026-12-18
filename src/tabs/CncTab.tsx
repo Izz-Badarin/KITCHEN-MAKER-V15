@@ -337,7 +337,7 @@ export function CncTab({
   const [workOffset, setWorkOffset] = useState<CncWorkOffset>(() => simCfg.workOffset ?? "G54");
   const [rampEnabled, setRampEnabled] = useState<boolean>(() => simCfg.rampEnabled ?? true);
   const [rampLengthMm, setRampLengthMm] = useState<number>(() => simCfg.rampLengthMm ?? 20);
-  const [holdDownMode, setHoldDownMode] = useState<CncHoldDownMode>(() => simCfg.holdDownMode ?? "tabs");
+  const [holdDownMode, setHoldDownMode] = useState<CncHoldDownMode>(() => simCfg.holdDownMode ?? "none");
   const [onionSkinMm, setOnionSkinMm] = useState<number>(() => simCfg.onionSkinMm ?? 0.5);
   const [useCannedDrill, setUseCannedDrill] = useState<boolean>(() => simCfg.useCannedDrill ?? false);
   const [vacuumControl, setVacuumControl] = useState<boolean>(() => simCfg.vacuumControl ?? false);
@@ -1844,6 +1844,7 @@ export function CncTab({
           onToggleToolEnvelope={() => setShowToolEnvelope((v) => !v)}
           showTabMarkers={showTabMarkers}
           onToggleTabMarkers={() => setShowTabMarkers((v) => !v)}
+          holdDownMode={holdDownMode}
           tabCount={tabCount}
           simMoves={simMoves}
           threeDMoves={threeDMoves}
@@ -2051,6 +2052,7 @@ export function CncTab({
                       rampEnabled,
                       rampLengthMm,
                       holdDownMode,
+                      holdDownMigratedV2: true,
                       onionSkinMm,
                       useCannedDrill,
                       vacuumControl,

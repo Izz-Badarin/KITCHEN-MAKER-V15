@@ -389,7 +389,7 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
     typeof value === "number" && Number.isFinite(value) && value > 0 ? value : fallback;
   const validControllers = new Set(["grbl", "mach3", "linuxcnc", "syntec-atc", "artcam-atc", "iso-tap"]);
   const validOffsets = new Set(["G54", "G55", "G56", "G57", "G58", "G59"]);
-  const validHoldDown = new Set(["tabs", "onion-skin", "both"]);
+  const validHoldDown = new Set(["none", "tabs", "onion-skin", "both"]);
   const validPark = new Set(["safe-z", "g28", "g53-z0"]);
   const activeIsWorkshopLinked =
     base.activeMachineProfileId === IZZAT_MACHINE_PROFILE_ID ||
@@ -408,7 +408,9 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
     tabThickness: positiveCncValue(savedCncSimulation?.tabThickness, cncDefaults.tabThickness),
     playbackSpeed: positiveCncValue(savedCncSimulation?.playbackSpeed, cncDefaults.playbackSpeed),
     showToolEnvelope: typeof savedCncSimulation?.showToolEnvelope === "boolean" ? savedCncSimulation.showToolEnvelope : cncDefaults.showToolEnvelope,
-    showTabMarkers: typeof savedCncSimulation?.showTabMarkers === "boolean" ? savedCncSimulation.showTabMarkers : cncDefaults.showTabMarkers,
+    showTabMarkers: !savedCncSimulation?.holdDownMigratedV2
+      ? false
+      : (typeof savedCncSimulation?.showTabMarkers === "boolean" ? savedCncSimulation.showTabMarkers : cncDefaults.showTabMarkers),
     controller: activeIsWorkshopLinked
       ? "syntec-atc"
       : (savedCncSimulation?.controller && validControllers.has(savedCncSimulation.controller) ? savedCncSimulation.controller : cncDefaults.controller),
@@ -416,7 +418,12 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
     workOffset: savedCncSimulation?.workOffset && validOffsets.has(savedCncSimulation.workOffset) ? savedCncSimulation.workOffset : cncDefaults.workOffset,
     rampEnabled: typeof savedCncSimulation?.rampEnabled === "boolean" ? savedCncSimulation.rampEnabled : cncDefaults.rampEnabled,
     rampLengthMm: positiveCncValue(savedCncSimulation?.rampLengthMm, cncDefaults.rampLengthMm ?? 24),
-    holdDownMode: savedCncSimulation?.holdDownMode && validHoldDown.has(savedCncSimulation.holdDownMode) ? savedCncSimulation.holdDownMode : cncDefaults.holdDownMode,
+    holdDownMode: savedCncSimulation?.holdDownMode && validHoldDown.has(savedCncSimulation.holdDownMode)
+      ? (!savedCncSimulation.holdDownMigratedV2 && savedCncSimulation.holdDownMode === "tabs"
+          ? "none"
+          : savedCncSimulation.holdDownMode)
+      : cncDefaults.holdDownMode,
+    holdDownMigratedV2: true,
     onionSkinMm: positiveCncValue(savedCncSimulation?.onionSkinMm, cncDefaults.onionSkinMm ?? 0.3),
     useCannedDrill: typeof savedCncSimulation?.useCannedDrill === "boolean" ? savedCncSimulation.useCannedDrill : cncDefaults.useCannedDrill,
     vacuumControl: typeof savedCncSimulation?.vacuumControl === "boolean" ? savedCncSimulation.vacuumControl : false,
@@ -798,13 +805,14 @@ export const DEFAULT_SETTINGS: Settings = {
     tabThickness: 2,
     playbackSpeed: 1,
     showToolEnvelope: true,
-    showTabMarkers: true,
+    showTabMarkers: false,
     controller: "syntec-atc",
     emitMetricG21: true,
     workOffset: "G54",
     rampEnabled: true,
     rampLengthMm: 24,
-    holdDownMode: "tabs",
+    holdDownMode: "none",
+    holdDownMigratedV2: true,
     onionSkinMm: 0.3,
     useCannedDrill: false,
     vacuumControl: false,

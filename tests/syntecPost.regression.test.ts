@@ -518,7 +518,8 @@ for (const [mat, thk] of [["plywood", 16.5], ["mdf", 19], ["back", 5]] as const)
   );
   assert.deepEqual(out.issues, [], `${mat} ${thk}mm bottom-Z0 Syntec program builds cleanly`);
   assert.ok(out.program.includes("Z0.0000"), `${mat} ${thk}mm bottom-Z0 cuts down to spoilerboard Z0.0000`);
-  assert.ok(out.program.includes("T2\n") && out.program.includes("G3 ") && out.program.includes("G0 Z120.0000"), `${mat} uses T2, circular G3 arc, and Z120 park`);
+  assert.ok(out.program.includes("T2\n") && out.program.includes("G2 ") && out.program.includes("G0 Z120.0000"), `${mat} uses T2, clockwise G2 internal arc, and Z120 park`);
+  assert.ok(!out.program.includes("Z2.0000"), `${mat} final through-cut runs continuously at Z0.0000 with zero bridges`);
 }
 
 // Climb cutDirection is always forced back to conventional in CAM engine
@@ -619,17 +620,18 @@ for (const [label, userProfile, expectedTool] of [
     usedArea: 403200,
     strategy: "test",
   };
-  // Even if caller passes materialZZero: "top", locked workshop profiles force Bottom Z0 so final cut lands at Z0.0000 and never negative
+  // Default holdDownMode ('none') leaves no holding-tab bridges (no Z2.0000 lift on final Z0.0000 pass)
   const sheetOut = generateCncSheetProgram(
     userSheet,
     userProfile,
     { stockWidth: 2440, stockHeight: 1220, stockThickness: 16.5, safeZ: userProfile.defaultSafeZ ?? 25, origin: "bottom-left", clamps: [] },
-    { grooveDepth: 6, tabCount: 4, tabWidth: 8, tabThickness: 2, sheetMargin: 4.1, materialZZero: "top" },
+    { grooveDepth: 6, holdDownMode: DEFAULT_SETTINGS.cncSimulation.holdDownMode, tabCount: 4, tabWidth: 8, tabThickness: 2, sheetMargin: 4.1, materialZZero: "top" },
   );
   assert.deepEqual(sheetOut.issues, [], `${label} unified sheet program generates without issues`);
   assert.ok(sheetOut.program.includes(`T${expectedTool}\n`), `${label} keeps its ATC slot T${expectedTool}`);
   assert.ok(sheetOut.program.includes("G0 Z25.0000"), `${label} sheet program retracts to Safe Z25.0000`);
   assert.ok(sheetOut.program.includes("Z0.0000"), `${label} sheet final through-cut lands at Z0.0000`);
+  assert.equal(sheetOut.program.includes("Z2.0000"), false, `${label} sheet final pass has zero bridge/tab lifts`);
   assert.ok(sheetOut.program.endsWith("G0 Z120.0000\nG0 X0.0000 Y3050.0000\nM5\nM30"), `${label} sheet ends at Z120 / X0 Y3050`);
   assert.equal(/Z-\d/.test(sheetOut.program), false, `${label} sheet program never outputs negative Z`);
 
@@ -648,6 +650,11 @@ for (const [label, userProfile, expectedTool] of [
   assert.ok(ptpOut.program.includes("Z0.0000"), `${label} PTP clamps final through-cut to Z0.0000 instead of Z-5.0000`);
   assert.ok(ptpOut.program.endsWith("G0 Z120.0000\nG0 X0.0000 Y3050.0000\nM5\nM30"), `${label} PTP ends at Z120 / X0 Y3050`);
   assert.equal(/Z-\d/.test(ptpOut.program), false, `${label} PTP never outputs negative Z even with oversized depth`);
+
+  // Verify outer profile moves CCW in sheet coordinates for conventional milling
+  const profileMoves = sheetOut.moves.filter((m) => m.operationId.endsWith("-part-profile") && m.kind === "cut" && m.passNumber === m.totalPasses);
+  const signedProfileArea = profileMoves.reduce((acc, m) => acc + (m.from[0] * m.to[1] - m.to[0] * m.from[1]), 0) / 2;
+  assert.ok(signedProfileArea > 0, `${label} outer profile final pass travels CCW (true conventional)`);
 }
 
 // Legacy saved settings for workshop users migrate cleanly to unified Z25 / Z120 / X0 Y3050 / Bottom Z0
