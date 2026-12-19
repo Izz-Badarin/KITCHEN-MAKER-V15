@@ -6,7 +6,7 @@ import { MATERIAL_LABEL } from "../types";
 import { allProjectPartsMerged, partToggleId, type CutListOverrides, type GrainOverrides, type RotationOverrides, type SizeOverrides, type SkipNestOverrides } from "../lib/model";
 import { gapForCutBit, partMatName, plyMaterialById, uid } from "../lib/defaults";
 import { emitToast } from "../lib/toast";
-import { NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, applyManualPlacementsToGroups, evaluateSheetPlacements, runNesting, nestingPartKey, nestingMaterialGroupKey, partColor, placedFeaturePoint, placedOutline, grainAxisOnSheet, snapPlacementPosition, type NestGroup, type NestRunProgress, type PlacedPart, type Sheet } from "../lib/nesting";
+import { NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, applyManualPlacementsToGroups, evaluateSheetPlacements, runNesting, nestingPartKey, nestingPartsSig, nestingSettingsSig, nestingMaterialGroupKey, partColor, placedFeaturePoint, placedOutline, grainAxisOnSheet, primeNestCache, snapPlacementPosition, type NestGroup, type NestRunProgress, type PlacedPart, type Sheet } from "../lib/nesting";
 import NestWorker from "../lib/nesting.worker?worker&inline";
 import { buildDxf, buildDxfFromSheets, dxfFileDefs, plyGroupMatch } from "../lib/dxf";
 import { download, downloadRaw, nestingCsv, openPrintWindow, stickersHtml } from "../lib/export";
@@ -57,16 +57,8 @@ export function NestingTab({
   // all land on the sheet (DXF clamp holes are computed from placements), so a
   // drilling or material change with identical part rectangles used to leave a
   // STALE layout on screen and in the selected-sheets DXF export.
-  const partsSig = useMemo(
-    () =>
-      parts
-        .map(
-          (p) =>
-            `${p.name}:${p.w}x${p.h}:${p.qty}:${p.material}:${p.matId ?? ""}:${p.thickness ?? ""}:${p.grain ? 1 : 0}:${p.noRotate ? 1 : 0}:${p.skipNest ? 1 : 0}:${p.band ? Object.values(p.band).filter(Boolean).length : 0}:${p.holes.length}:${p.grooves.length}:${(p.cutouts ?? []).map((c) => `${c.id},${c.shape},${c.x},${c.y},${c.width ?? ""},${c.height ?? ""},${c.diameter ?? ""},${c.label ?? ""}`).join(";")}`,
-        )
-        .join("|"),
-    [parts],
-  );
+  const partsSig = useMemo(() => nestingPartsSig(parts), [parts]);
+  const nestSettingsSig = useMemo(() => nestingSettingsSig(settings), [settings]);
   const [prog, setProg] = useState<NestRunProgress>({ running: false, phase: "Idle", done: 0, total: 0, groups: [] });
   const [labelDesignerOpen, setLabelDesignerOpen] = useState(false);
   const [deferredOpen, setDeferredOpen] = useState(false);
@@ -191,10 +183,22 @@ export function NestingTab({
     try {
       const w = new NestWorker();
       workerRef.current = w;
+      let lastProgPush = 0;
+      let lastDone = -1;
+      let lastGroups: NestGroup[] = [];
       w.onmessage = (e: MessageEvent) => {
         const m = e.data as { type: string; p?: NestRunProgress; message?: string };
-        if (m.type === "progress" && m.p) setProg(m.p);
-        else if (m.type === "done") {
+        if (m.type === "progress" && m.p) {
+          lastGroups = m.p.groups;
+          const now = performance.now();
+          const important = !m.p.running || m.p.done !== lastDone || lastProgPush === 0;
+          if (important || now - lastProgPush >= 110) {
+            lastProgPush = now;
+            lastDone = m.p.done;
+            setProg(m.p);
+          }
+        } else if (m.type === "done") {
+          if (lastGroups.length > 0 && !stopRef.current) primeNestCache(nestedParts, settings, lastGroups);
           w.terminate();
           workerRef.current = null;
           finish(mode, stopRef.current);
@@ -219,12 +223,12 @@ export function NestingTab({
     void run(nestedParts);
   };
 
-  // auto-run when parts (or the selected material) change (debounced)
+  // auto-run when parts, selected material, or nesting-relevant settings change (debounced)
   useEffect(() => {
     if (nestedParts.length === 0) return;
     stopRef.current = true;
     if (timer.current) window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => start("none"), 150);
+    timer.current = window.setTimeout(() => start("none"), 180);
     return () => {
       if (timer.current) window.clearTimeout(timer.current);
       const w = workerRef.current;
@@ -235,7 +239,7 @@ export function NestingTab({
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [partsSig, matSelEff, settings]);
+  }, [partsSig, matSelEff, nestSettingsSig]);
 
   const groups = useMemo(
     () => applyManualPlacementsToGroups(prog.groups, manualSheetPlacements, settings),

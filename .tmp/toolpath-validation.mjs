@@ -1348,7 +1348,9 @@ function migrateSettings(raw) {
     viewMode: savedCncSimulation?.viewMode === "3d" ? "3d" : "2d",
     machineHomeX: activeIsWorkshopLinked ? 0 : typeof savedCncSimulation?.machineHomeX === "number" && Number.isFinite(savedCncSimulation.machineHomeX) ? savedCncSimulation.machineHomeX : 0,
     machineHomeY: activeIsWorkshopLinked ? 3050 : typeof savedCncSimulation?.machineHomeY === "number" && Number.isFinite(savedCncSimulation.machineHomeY) ? savedCncSimulation.machineHomeY : 3050,
-    machineParkZ: activeIsWorkshopLinked ? 120 : positiveCncValue(savedCncSimulation?.machineParkZ, cncDefaults.machineParkZ ?? 120)
+    machineParkZ: activeIsWorkshopLinked ? 120 : positiveCncValue(savedCncSimulation?.machineParkZ, cncDefaults.machineParkZ ?? 120),
+    exactStopG61: savedCncSimulation?.exactStopMigratedV1 ? savedCncSimulation.exactStopG61 === true : false,
+    exactStopMigratedV1: true
   };
   for (const profile2 of base.machineProfiles) {
     let activeCutTool = profile2.tools.find(
@@ -1634,6 +1636,7 @@ var DEFAULT_SETTINGS = {
   hiddenFrontDeduct: 57,
   hiddenFrontInset: 30,
   kickInNesting: true,
+  kickFitExistingSheets: true,
   clampHoles: true,
   plyMaterials: defaultPlyMaterials(),
   defaultPlyId: DEFAULT_PLY_ID,
@@ -1714,7 +1717,8 @@ var DEFAULT_SETTINGS = {
     machineHomeX: 0,
     machineHomeY: 3050,
     machineParkZ: 120,
-    exactStopG61: true
+    exactStopG61: false,
+    exactStopMigratedV1: true
   },
   toolpathValidationRecords: [],
   manufacturingMethods: defaultManufacturingMethods(),
@@ -2631,18 +2635,9 @@ function generateToolpaths(part, toolInput, drillToolDiameter) {
     const pathRadius = (hole.dia - holeTool.diameter) / 2;
     if (pathRadius > 0) {
       const laneSpacing = holeTool.diameter * stepoverPercent(holeTool) / 100;
-      let ring = 1;
+      const radii = [];
       for (let radius2 = pathRadius; radius2 > 0.1; radius2 -= laneSpacing) {
-        paths.push({
-          id: `hole-${index}-ring-${ring++}`,
-          kind: "hole",
-          center: [hole.x, hole.y],
-          radius: radius2,
-          closed: true,
-          toolNumber: holeTool.toolNumber,
-          toolDiameter: holeTool.diameter,
-          depth: holeDepth
-        });
+        radii.push(radius2);
       }
       if (atcTooling || pathRadius > holeTool.diameter / 2) {
         paths.push({
@@ -2656,6 +2651,19 @@ function generateToolpaths(part, toolInput, drillToolDiameter) {
           depth: holeDepth
         });
       }
+      const insideOutRadii = radii.reverse();
+      insideOutRadii.forEach((radius2, idx) => {
+        paths.push({
+          id: `hole-${index}-ring-${idx + 1}`,
+          kind: "hole",
+          center: [hole.x, hole.y],
+          radius: radius2,
+          closed: true,
+          toolNumber: holeTool.toolNumber,
+          toolDiameter: holeTool.diameter,
+          depth: holeDepth
+        });
+      });
     } else {
       paths.push({
         id: `hole-${index}`,
@@ -2987,8 +2995,12 @@ assert.deepEqual(
 assert.equal(opPaths.find((path) => path.id === "cutout-round")?.radius, 8, "round cutout centerline radius is compensated");
 assert.deepEqual(opPaths.find((path) => path.id === "cutout-square")?.points?.[0], [42, 12], "rectangular cutout path offsets inward");
 assert.ok(
-  opPaths.filter((path) => path.id.startsWith("hole-0-ring-")).map((path) => path.radius).every((radius, index) => radius != null && Math.abs(radius - [4, 2.4, 0.8][index]) < 1e-8),
-  "concentric pocket lanes are spaced by 40% of the cutter diameter"
+  opPaths.filter((path) => path.id.startsWith("hole-0-ring-")).map((path) => path.radius).every((radius, index) => radius != null && Math.abs(radius - [0.8, 2.4, 4][index]) < 1e-8),
+  "concentric pocket lanes are spaced by 40% of the cutter diameter inside-out"
+);
+assert.ok(
+  opPaths.findIndex((path) => path.id === "hole-0-center") < opPaths.findIndex((path) => path.id === "hole-0-ring-1"),
+  "router-bored holes clear the center core before stepping outward to concentric rings"
 );
 assert.ok(opPaths.some((path) => path.id === "hole-0-center" && path.radius === 0), "router-bored holes clear the center instead of leaving a plug");
 var groovePaths = opPaths.filter((path) => path.kind === "groove");

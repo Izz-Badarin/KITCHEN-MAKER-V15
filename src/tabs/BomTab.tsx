@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { allPartsMerged, allProjectPartsMerged, bandingByMaterial, columnFaceWidth, columnLayout, doorDims, effectiveHingeCount, glassDoorRefs, kickH, stackOn, stackedHeights, columnHasDrawers, type CutListOverrides, type RotationOverrides, type SizeOverrides, type SkipNestOverrides } from "../lib/model";
 import { countertopBomRows, fittingHardwareBom } from "../lib/polyboard";
-import { nestParts } from "../lib/nesting";
+import { nestParts, nestingPartsSig, nestingSettingsSig } from "../lib/nesting";
 import { bomOrderQty, plyMaterialById, wastePctOf } from "../lib/defaults";
 import type { Cabinet, Customer, PanelItem, ProjectInfo, Settings } from "../types";
 import { Btn, Chip } from "../components/ui";
@@ -58,6 +58,22 @@ export function BomTab({ cabinets, settings, panels = [], grain = {}, rotation =
       if (s) setLastScreenshot(s);
     } catch {}
   }, []);
+
+  const nestPartsForBom = useMemo(
+    () => allProjectPartsMerged(cabinets, settings, project, grain, panels, rotation, skipNest, sizeOverride, cutListOverrides),
+    [cabinets, settings, project, grain, panels, rotation, skipNest, sizeOverride, cutListOverrides],
+  );
+  const nestPartsSig = useMemo(() => nestingPartsSig(nestPartsForBom), [nestPartsForBom]);
+  const nestSettingsSig = useMemo(() => nestingSettingsSig(settings), [settings]);
+  const sheetCount = useMemo(() => {
+    const counts: Record<string, number> = {};
+    nestParts(nestPartsForBom, settings).forEach((g) => {
+      const k = `${g.material}@${g.matId ?? "def"}`;
+      counts[k] = (counts[k] ?? 0) + g.sheets.length;
+    });
+    return counts;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nestPartsSig, nestSettingsSig]);
 
   const bom = useMemo(() => {
     const rows: BomRow[] = [];
@@ -126,15 +142,7 @@ export function BomTab({ cabinets, settings, panels = [], grain = {}, rotation =
         hinges += qty * dd.count * effectiveHingeCount(fdSpec, dd.h);
       }
     });
-    const sheetCount: Record<string, number> = {};
-    // sheet counts reflect the CURRENT cutting batch: skipped parts and
-    // nest-only size overrides are honored exactly like the Nesting tab.
-    // (The material-area lines above still count every part — a part cut
-    // outside the nesting batch still consumes board.)
-    nestParts(allProjectPartsMerged(cabinets, settings, project, grain, panels, rotation, skipNest, sizeOverride, cutListOverrides), settings).forEach((g) => {
-      const k = `${g.material}@${g.matId ?? "def"}`;
-      sheetCount[k] = (sheetCount[k] ?? 0) + g.sheets.length;
-    });
+    // sheet counts come from the signature-keyed cached nestParts memo above
     const plyMats = settings.plyMaterials ?? [];
     if (plyMats.length > 0) {
       plyMats.forEach((pm) => {
@@ -200,7 +208,7 @@ export function BomTab({ cabinets, settings, panels = [], grain = {}, rotation =
       rows.push(ctRow);
     });
     return rows;
-  }, [cabinets, settings, panels, project, grain, rotation, skipNest, sizeOverride, cutListOverrides]);
+  }, [cabinets, settings, panels, project, grain, rotation, cutListOverrides, sheetCount]);
 
   const exportCsv = () => {
     const csvCell = (value: string | number) => `"${String(value).replace(/"/g, '""')}"`;

@@ -4,7 +4,7 @@ import type { Cabinet, DxfLabelOptions, ManualSheetPlacementMap, PanelItem, Part
 import { buildDxf, dxfFileDefs, plyGroupMatch } from "../lib/dxf";
 import { DEFAULT_DXF_LABEL_OPTIONS } from "../lib/defaults";
 import { allPartsMerged, type CutListOverrides, type GrainOverrides, type RotationOverrides, type SizeOverrides, type SkipNestOverrides } from "../lib/model";
-import { applyManualPlacementsToGroups, nestParts } from "../lib/nesting";
+import { applyManualPlacementsToGroups, nestParts, nestingPartsSig, nestingSettingsSig } from "../lib/nesting";
 import { downloadRaw, openPrintWindow, stickersHtml } from "../lib/export";
 import { Btn, Empty, Stat } from "../components/ui";
 import { LabelTemplateModal } from "../components/LabelTemplateDesigner";
@@ -53,9 +53,16 @@ export function DxfTab({
     () => allPartsMerged(cabinets, settings, grain, panels, rotation, skipNest, sizeOverride, cutListOverrides),
     [cabinets, settings, grain, panels, rotation, skipNest, sizeOverride, cutListOverrides],
   );
+  const partsSig = useMemo(() => nestingPartsSig(parts), [parts]);
+  const nestSettingsSig = useMemo(() => nestingSettingsSig(settings), [settings]);
+  const rawGroups = useMemo(
+    () => nestParts(parts, settings),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [partsSig, nestSettingsSig],
+  );
   const groups = useMemo(
-    () => applyManualPlacementsToGroups(nestParts(parts, settings), manualSheetPlacements, settings),
-    [parts, manualSheetPlacements, settings],
+    () => applyManualPlacementsToGroups(rawGroups, manualSheetPlacements, settings),
+    [rawGroups, manualSheetPlacements, settings],
   );
   const labelOpts: DxfLabelOptions = useMemo(
     () => ({ ...DEFAULT_DXF_LABEL_OPTIONS, ...(settings.dxfLabelOptions ?? {}) }),
@@ -71,7 +78,8 @@ export function DxfTab({
   const [allowInvalidExport, setAllowInvalidExport] = useState(false);
   const preflightIssues = useMemo(
     () => collectProductionIssues(cabinets, settings, panels, sizeOverride, grain, rotation, skipNest, cutListOverrides),
-    [cabinets, settings, panels, sizeOverride, grain, rotation, skipNest, cutListOverrides],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [cabinets, nestSettingsSig, settings.activeMachineProfileId, settings.bodyThk, settings.mdfThk, settings.backThk, panels, sizeOverride, grain, rotation, skipNest, cutListOverrides],
   );
   const blockingIssues = preflightIssues.filter((issue) => issue.level === "error");
   const blockingFingerprint = blockingIssues.map((issue) => `${issue.area}:${issue.message}`).join("|");

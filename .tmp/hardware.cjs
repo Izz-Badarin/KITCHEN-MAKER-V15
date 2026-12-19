@@ -1162,8 +1162,7 @@ var STOCK_PLY_NAME = "Default Polyboard";
 var PLY_WHITE = "#f2f1ed";
 var PLY_OAK_DEFAULT = "#c29b6c";
 var defaultPlyMaterials = () => [
-  { id: DEFAULT_PLY_ID, name: "Natural White Oak", color: PLY_OAK_DEFAULT, opacity: 1, solid: false },
-  { id: "ply-white", name: "Plywood White", color: PLY_WHITE, opacity: 1, solid: true }
+  { id: DEFAULT_PLY_ID, name: "Plywood", color: PLY_OAK_DEFAULT, opacity: 1, solid: false }
 ];
 function plyMaterialsOf(S) {
   return Array.isArray(S.plyMaterials) && S.plyMaterials.length ? S.plyMaterials : defaultPlyMaterials();
@@ -1553,13 +1552,15 @@ function migrateSettings(raw) {
   });
   for (const m of lib) {
     if (m.id === DEFAULT_PLY_ID && m.name === STOCK_PLY_NAME && m.color === DEFAULT_PLY_COLOR && !m.solid) {
-      m.name = "Natural White Oak";
+      m.name = "Plywood";
       m.color = PLY_OAK_DEFAULT;
       m.solid = false;
     } else if (m.id === DEFAULT_PLY_ID && m.name === "Plywood White" && m.color.toLowerCase() === PLY_WHITE.toLowerCase() && m.solid) {
-      m.name = "Natural White Oak";
+      m.name = "Plywood";
       m.color = PLY_OAK_DEFAULT;
       m.solid = false;
+    } else if (m.id === DEFAULT_PLY_ID && m.name === "Natural White Oak" && m.color.toLowerCase() === PLY_OAK_DEFAULT.toLowerCase() && !m.solid) {
+      m.name = "Plywood";
     }
   }
   base.plyMaterials = lib;
@@ -1681,6 +1682,7 @@ var DEFAULT_SETTINGS = {
   hiddenFrontDeduct: 57,
   hiddenFrontInset: 30,
   kickInNesting: true,
+  kickFitExistingSheets: true,
   clampHoles: true,
   plyMaterials: defaultPlyMaterials(),
   defaultPlyId: DEFAULT_PLY_ID,
@@ -1760,7 +1762,8 @@ var DEFAULT_SETTINGS = {
     viewMode: "2d",
     machineHomeX: 0,
     machineHomeY: 3050,
-    machineParkZ: 120
+    machineParkZ: 120,
+    exactStopG61: true
   },
   toolpathValidationRecords: [],
   manufacturingMethods: defaultManufacturingMethods(),
@@ -4146,9 +4149,9 @@ function generatePanelParts(panels, S) {
       qty: pack,
       material: mat,
       thickness: thk,
-      // Resolve plywood material id through the library so extra panels with
+      // Resolve plywood & back material id through the library so extra panels with
       // the same material & thickness always merge into the existing sheet pool.
-      matId: mat === "plywood" ? plyMaterialById(S, pn.matId ?? null).id : void 0,
+      matId: mat === "plywood" || mat === "back" ? plyMaterialById(S, pn.matId ?? null).id : void 0,
       band: mat === "plywood" ? { top: true, bottom: true, left: true, right: true } : mat === "mdf" ? mdfBand(S, finish) : {},
       holes: [],
       grooves: [],

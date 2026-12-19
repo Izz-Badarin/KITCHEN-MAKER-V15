@@ -1492,7 +1492,9 @@ function migrateSettings(raw) {
     viewMode: savedCncSimulation?.viewMode === "3d" ? "3d" : "2d",
     machineHomeX: activeIsWorkshopLinked ? 0 : typeof savedCncSimulation?.machineHomeX === "number" && Number.isFinite(savedCncSimulation.machineHomeX) ? savedCncSimulation.machineHomeX : 0,
     machineHomeY: activeIsWorkshopLinked ? 3050 : typeof savedCncSimulation?.machineHomeY === "number" && Number.isFinite(savedCncSimulation.machineHomeY) ? savedCncSimulation.machineHomeY : 3050,
-    machineParkZ: activeIsWorkshopLinked ? 120 : positiveCncValue(savedCncSimulation?.machineParkZ, cncDefaults.machineParkZ ?? 120)
+    machineParkZ: activeIsWorkshopLinked ? 120 : positiveCncValue(savedCncSimulation?.machineParkZ, cncDefaults.machineParkZ ?? 120),
+    exactStopG61: savedCncSimulation?.exactStopMigratedV1 ? savedCncSimulation.exactStopG61 === true : false,
+    exactStopMigratedV1: true
   };
   for (const profile of base.machineProfiles) {
     let activeCutTool = profile.tools.find(
@@ -1778,6 +1780,7 @@ var DEFAULT_SETTINGS = {
   hiddenFrontDeduct: 57,
   hiddenFrontInset: 30,
   kickInNesting: true,
+  kickFitExistingSheets: true,
   clampHoles: true,
   plyMaterials: defaultPlyMaterials(),
   defaultPlyId: DEFAULT_PLY_ID,
@@ -1858,7 +1861,8 @@ var DEFAULT_SETTINGS = {
     machineHomeX: 0,
     machineHomeY: 3050,
     machineParkZ: 120,
-    exactStopG61: true
+    exactStopG61: false,
+    exactStopMigratedV1: true
   },
   toolpathValidationRecords: [],
   manufacturingMethods: defaultManufacturingMethods(),
@@ -2059,6 +2063,9 @@ function normalizeDrawerProfiles(list) {
   }
   return out;
 }
+
+// src/lib/nesting.ts
+var DRAWER_SLIDE_GROOVE_OVERHANG_MM = 2.5;
 
 // src/lib/cutoutChecks.ts
 function cutoutBounds(cutout) {
@@ -2393,18 +2400,9 @@ function generateToolpaths(part, toolInput, drillToolDiameter) {
     const pathRadius = (hole.dia - holeTool.diameter) / 2;
     if (pathRadius > 0) {
       const laneSpacing = holeTool.diameter * stepoverPercent(holeTool) / 100;
-      let ring = 1;
+      const radii = [];
       for (let radius2 = pathRadius; radius2 > 0.1; radius2 -= laneSpacing) {
-        paths.push({
-          id: `hole-${index}-ring-${ring++}`,
-          kind: "hole",
-          center: [hole.x, hole.y],
-          radius: radius2,
-          closed: true,
-          toolNumber: holeTool.toolNumber,
-          toolDiameter: holeTool.diameter,
-          depth: holeDepth
-        });
+        radii.push(radius2);
       }
       if (atcTooling || pathRadius > holeTool.diameter / 2) {
         paths.push({
@@ -2418,6 +2416,19 @@ function generateToolpaths(part, toolInput, drillToolDiameter) {
           depth: holeDepth
         });
       }
+      const insideOutRadii = radii.reverse();
+      insideOutRadii.forEach((radius2, idx) => {
+        paths.push({
+          id: `hole-${index}-ring-${idx + 1}`,
+          kind: "hole",
+          center: [hole.x, hole.y],
+          radius: radius2,
+          closed: true,
+          toolNumber: holeTool.toolNumber,
+          toolDiameter: holeTool.diameter,
+          depth: holeDepth
+        });
+      });
     } else {
       paths.push({
         id: `hole-${index}`,
@@ -2989,7 +3000,7 @@ function drawerSlideGrooveForCnc(part, profile) {
       const horizontal = part.drawerSlideAxis ? part.drawerSlideAxis === "x" : Math.abs(groove.x2 - groove.x1) >= Math.abs(groove.y2 - groove.y1);
       const sideLength = horizontal ? part.w : part.h;
       if (sideLength <= 0) return groove;
-      const grooveLength = slideLength;
+      const grooveLength = slideLength + 2 * DRAWER_SLIDE_GROOVE_OVERHANG_MM;
       const acrossOffset = horizontal ? (Math.min(groove.y1, groove.y2) + Math.max(groove.y1, groove.y2)) / 2 : (Math.min(groove.x1, groove.x2) + Math.max(groove.x1, groove.x2)) / 2;
       const start = (sideLength - grooveLength) / 2;
       const end = start + grooveLength;
@@ -3321,7 +3332,7 @@ function renderProgram(part, profile, setup, options, paths, stockLeft, stockBot
   const useCannedDrill = options.useCannedDrill === true;
   const rampEnabled = options.rampEnabled === true;
   const rampLengthMm = Math.max(2, Math.min(80, options.rampLengthMm ?? 20));
-  const exactStopG61 = options.exactStopG61 !== false;
+  const exactStopG61 = options.exactStopG61 === true;
   const useArcForAllPosts = true;
   const clearanceTopRel = isBottomReferenced ? setup.safeZ - setup.stockThickness : setup.safeZ;
   const machineHomeX = options.machineHomeX ?? profile.homeX ?? 0;
@@ -3483,30 +3494,54 @@ function renderProgram(part, profile, setup, options, paths, stockLeft, stockBot
     const plungeFeedStr = isSyntec ? String(Math.round(tool.plungeRate)) : format(tool.plungeRate);
     const cutFeedStr = isSyntec ? String(Math.round(tool.feedRate)) : format(tool.feedRate);
     const zCoord = (topRelDepth) => isBottomReferenced ? artcamNumber(Math.max(0, setup.stockThickness + topRelDepth)) : isSyntec || isArtcamReference ? artcamNumber(topRelDepth) : number(topRelDepth);
-    for (const path2 of toolPaths) {
-      const depth = pathDepth(part, path2, options);
-      const stepDown = tool.maxStepDown;
-      if (!Number.isFinite(depth) || depth <= 0 || !Number.isFinite(stepDown) || stepDown <= 0) {
-        return { program: "", issues: [`${path2.id}: operation depth and tool step-down must be positive finite values.`], moves: [] };
+    const areaClearanceGroupKey = (candidate) => {
+      const grooveMatch = candidate.id.match(/^((?:part-\d+-)?groove-\d+)-pass-\d+$/);
+      if (grooveMatch) return `${candidate.toolNumber}:groove:${grooveMatch[1]}`;
+      const holeMatch = candidate.id.match(/^((?:part-\d+-)?hole-\d+)-(?:ring-\d+|center)$/);
+      if (holeMatch) return `${candidate.toolNumber}:hole:${holeMatch[1]}`;
+      return null;
+    };
+    const featureGroups = [];
+    for (const candidate of toolPaths) {
+      const gKey = areaClearanceGroupKey(candidate);
+      const prevGroup = featureGroups.at(-1);
+      if (gKey && prevGroup && areaClearanceGroupKey(prevGroup[0]) === gKey) {
+        prevGroup.push(candidate);
+      } else {
+        featureGroups.push([candidate]);
       }
-      const rawSheetPts = conventionalCutPoints(path2, contourPoints(path2), setup.origin);
-      if (!rawSheetPts.length) continue;
+    }
+    for (const group of featureGroups) {
+      const leadPath = group[0];
+      const groupDepth = Math.max(...group.map((p) => pathDepth(part, p, options)));
+      const stepDown = tool.maxStepDown;
+      if (!Number.isFinite(groupDepth) || groupDepth <= 0 || !Number.isFinite(stepDown) || stepDown <= 0) {
+        return { program: "", issues: [`${leadPath.id}: operation depth and tool step-down must be positive finite values.`], moves: [] };
+      }
+      const preparedSubPaths = group.map((subPath) => {
+        const pts = conventionalCutPoints(subPath, contourPoints(subPath), setup.origin);
+        return { subPath, rawSheetPts: pts };
+      }).filter((entry) => entry.rawSheetPts.length > 0);
+      if (!preparedSubPaths.length) continue;
       if (!directionCommentAdded) {
         emitLine("(Cut direction: conventional; external profiles CCW, internal contours CW)");
         directionCommentAdded = true;
       }
-      emitLine("");
-      emitLine(`(${safeComment(path2.kind)}: ${safeComment(path2.id)})`);
-      const ownerNumber = Number(path2.id.match(/^part-(\d+)-/)?.[1]);
-      const pieceNumber = ownerNumber > 0 ? options.pieceNumbersByPartIndex?.[ownerNumber - 1] : null;
-      if (pieceNumber != null && Number.isFinite(pieceNumber)) emitLine(`(PIECE NUMBER: ${pieceNumber})`);
-      const isDirectDrill = path2.kind === "hole" && path2.radius === 0;
-      if (isDirectDrill && useCannedDrill) {
-        const sheetPt = rawSheetPts[0];
+      const isMultiRing = preparedSubPaths.length > 1;
+      const singleEntry = preparedSubPaths[0];
+      const isSingleDirectDrill = !isMultiRing && singleEntry.subPath.kind === "hole" && singleEntry.subPath.radius === 0;
+      if (isSingleDirectDrill && useCannedDrill) {
+        const path2 = singleEntry.subPath;
+        const sheetPt = singleEntry.rawSheetPts[0];
         const mPt = xyAtOrigin(sheetPt, setup, stockLeft, stockBottom);
         const rTopRel = Math.min(clearanceTopRel, 2);
         const rZ = zCoord(rTopRel);
-        const targetZ = zCoord(-depth);
+        const targetZ = zCoord(-groupDepth);
+        emitLine("");
+        emitLine(`(${safeComment(path2.kind)}: ${safeComment(path2.id)})`);
+        const ownerNumber = Number(path2.id.match(/^part-(\d+)-/)?.[1]);
+        const pieceNumber = ownerNumber > 0 ? options.pieceNumbersByPartIndex?.[ownerNumber - 1] : null;
+        if (pieceNumber != null && Number.isFinite(pieceNumber)) emitLine(`(PIECE NUMBER: ${pieceNumber})`);
         const lClear = emitLine(`G0 Z${clearanceZ}`);
         recordMove(lClear, {
           kind: "retract",
@@ -3531,7 +3566,7 @@ function renderProgram(part, profile, setup, options, paths, stockLeft, stockBot
           to: [sheetPt[0], sheetPt[1], clearanceTopRel],
           feedRate: rapidRate
         });
-        const isPeck = depth > stepDown + 1e-5;
+        const isPeck = groupDepth > stepDown + 1e-5;
         const drillLine = isPeck ? `G83 X${format(mPt[0])} Y${format(mPt[1])} Z${targetZ} R${rZ} Q${format(stepDown)} F${plungeFeedStr}` : `G81 X${format(mPt[0])} Y${format(mPt[1])} Z${targetZ} R${rZ} F${plungeFeedStr}`;
         const lDrill = emitLine(drillLine);
         recordMove(lDrill, {
@@ -3542,7 +3577,7 @@ function renderProgram(part, profile, setup, options, paths, stockLeft, stockBot
           toolDiameter: path2.toolDiameter,
           passNumber: 1,
           totalPasses: 1,
-          to: [sheetPt[0], sheetPt[1], -depth],
+          to: [sheetPt[0], sheetPt[1], -groupDepth],
           feedRate: tool.plungeRate
         });
         recordMove(lDrill, {
@@ -3571,380 +3606,474 @@ function renderProgram(part, profile, setup, options, paths, stockLeft, stockBot
         });
         continue;
       }
-      const schedule = buildPassSchedule(path2, depth, stepDown, options, isArtcamReference, rawSheetPts.length);
+      emitLine("");
+      emitLine(`(${safeComment(leadPath.kind)}: ${safeComment(leadPath.id)})`);
+      const leadOwnerNumber = Number(leadPath.id.match(/^part-(\d+)-/)?.[1]);
+      const leadPieceNumber = leadOwnerNumber > 0 ? options.pieceNumbersByPartIndex?.[leadOwnerNumber - 1] : null;
+      if (leadPieceNumber != null && Number.isFinite(leadPieceNumber)) emitLine(`(PIECE NUMBER: ${leadPieceNumber})`);
+      const schedule = isMultiRing ? computeEqualStepDownDepths(groupDepth, stepDown).map((passDepth) => ({ passDepth, useTabs: false })) : buildPassSchedule(singleEntry.subPath, groupDepth, stepDown, options, isArtcamReference, singleEntry.rawSheetPts.length);
       const totalPasses = schedule.length;
-      const originalDistances = cumulativeDistances(rawSheetPts);
-      const contourLength = originalDistances[originalDistances.length - 1];
-      const tabCenters = Array.from({ length: options.tabCount }, (_, index) => (index + 0.5) * contourLength / options.tabCount);
+      const emittedSubComments = /* @__PURE__ */ new Set([leadPath.id]);
+      const entrySheetPt = singleEntry.rawSheetPts[0];
+      const entryMachPt = xyAtOrigin(entrySheetPt, setup, stockLeft, stockBottom);
+      const lEntryClear = emitLine(`G0 Z${clearanceZ}`);
+      recordMove(lEntryClear, {
+        kind: "retract",
+        operationKind: leadPath.kind,
+        operationId: leadPath.id,
+        toolNumber,
+        toolDiameter: leadPath.toolDiameter,
+        passNumber: 1,
+        totalPasses,
+        to: [curPos[0], curPos[1], clearanceTopRel],
+        feedRate: rapidRate
+      });
+      const lEntryRapid = emitLine(`G0 X${format(entryMachPt[0])} Y${format(entryMachPt[1])}`);
+      recordMove(lEntryRapid, {
+        kind: "rapid",
+        operationKind: leadPath.kind,
+        operationId: leadPath.id,
+        toolNumber,
+        toolDiameter: leadPath.toolDiameter,
+        passNumber: 1,
+        totalPasses,
+        to: [entrySheetPt[0], entrySheetPt[1], clearanceTopRel],
+        feedRate: rapidRate
+      });
       let prevPassDepth = 0;
+      let lastToolX = entrySheetPt[0];
+      let lastToolY = entrySheetPt[1];
+      let lastToolDepth = 0;
+      let lastOpKind = leadPath.kind;
+      let lastOpId = leadPath.id;
       for (let passIdx = 0; passIdx < totalPasses; passIdx++) {
         const passNumber = passIdx + 1;
         const { passDepth, useTabs } = schedule[passIdx];
-        const distances = useTabs ? contourBreaks(rawSheetPts, options.tabCount, options.tabWidth) : originalDistances;
-        const sheetPassPts = useTabs ? distances.map((distance) => pointAtDistance(rawSheetPts, distance)) : rawSheetPts;
-        const xy = sheetPassPts.map((point) => xyAtOrigin(point, setup, stockLeft, stockBottom));
-        const lClear = emitLine(`G0 Z${clearanceZ}`);
-        recordMove(lClear, {
-          kind: "retract",
-          operationKind: path2.kind,
-          operationId: path2.id,
-          toolNumber,
-          toolDiameter: path2.toolDiameter,
-          passNumber,
-          totalPasses,
-          to: [curPos[0], curPos[1], clearanceTopRel],
-          feedRate: rapidRate
-        });
-        const lRapid = emitLine(`G0 X${format(xy[0][0])} Y${format(xy[0][1])}`);
-        recordMove(lRapid, {
-          kind: "rapid",
-          operationKind: path2.kind,
-          operationId: path2.id,
-          toolNumber,
-          toolDiameter: path2.toolDiameter,
-          passNumber,
-          totalPasses,
-          to: [sheetPassPts[0][0], sheetPassPts[0][1], clearanceTopRel],
-          feedRate: rapidRate
-        });
         const cutZ = zCoord(-passDepth);
-        const useArc = useArcForAllPosts && path2.center && path2.radius != null && path2.radius > 0 && !useTabs;
-        if (isDirectDrill) {
-          const lPlunge2 = emitLine(`G1 Z${cutZ} F${plungeFeedStr}`);
-          recordMove(lPlunge2, {
-            kind: "plunge",
-            operationKind: path2.kind,
-            operationId: path2.id,
-            toolNumber,
-            toolDiameter: path2.toolDiameter,
-            passNumber,
-            totalPasses,
-            to: [sheetPassPts[0][0], sheetPassPts[0][1], -passDepth],
-            feedRate: tool.plungeRate
-          });
-          const lRetract = emitLine(`G0 Z${clearanceZ}`);
-          recordMove(lRetract, {
-            kind: "retract",
-            operationKind: path2.kind,
-            operationId: path2.id,
-            toolNumber,
-            toolDiameter: path2.toolDiameter,
-            passNumber,
-            totalPasses,
-            to: [sheetPassPts[0][0], sheetPassPts[0][1], clearanceTopRel],
-            feedRate: rapidRate
-          });
-          prevPassDepth = passDepth;
-          continue;
-        }
-        if (useArc) {
-          const centerSheet = path2.center;
-          const center = xyAtOrigin(centerSheet, setup, stockLeft, stockBottom);
-          const start = xy[0];
-          const oppositeSheet = [centerSheet[0] - path2.radius, centerSheet[1]];
-          const opposite = xyAtOrigin(oppositeSheet, setup, stockLeft, stockBottom);
-          const originMirrors = setup.origin.includes("right") !== setup.origin.includes("top");
-          const clockwise = path2.kind !== "profile";
-          const sheetClockwise = originMirrors ? !clockwise : clockwise;
-          const motion = clockwise ? "G2" : "G3";
-          const i1 = center[0] - start[0];
-          const j1 = center[1] - start[1];
-          const i2 = center[0] - opposite[0];
-          const j2 = center[1] - opposite[1];
-          if (rampEnabled) {
-            const entryZTopRel = -prevPassDepth;
-            const midZTopRel = -(prevPassDepth + (passDepth - prevPassDepth) / 2);
-            const lStartPlunge = emitLine(`G1 Z${zCoord(entryZTopRel)} F${plungeFeedStr}`);
-            recordMove(lStartPlunge, {
-              kind: "plunge",
-              operationKind: path2.kind,
-              operationId: path2.id,
-              toolNumber,
-              toolDiameter: path2.toolDiameter,
-              passNumber,
-              totalPasses,
-              to: [sheetPassPts[0][0], sheetPassPts[0][1], entryZTopRel],
-              feedRate: tool.plungeRate
-            });
-            const lHelix1 = emitLine(
-              `${motion} X${format(opposite[0])} Y${format(opposite[1])} Z${zCoord(midZTopRel)} I${format(i1)} J${format(j1)} F${cutFeedStr}`
-            );
-            emitArcSubMoves(
-              lHelix1,
-              centerSheet,
-              sheetPassPts[0],
-              oppositeSheet,
-              entryZTopRel,
-              midZTopRel,
-              sheetClockwise,
-              path2.kind,
-              path2.id,
-              toolNumber,
-              path2.toolDiameter,
-              passNumber,
-              totalPasses,
-              tool.feedRate
-            );
-            const lHelix2 = emitLine(
-              `${motion} X${format(start[0])} Y${format(start[1])} Z${cutZ} I${format(i2)} J${format(j2)}`
-            );
-            emitArcSubMoves(
-              lHelix2,
-              centerSheet,
-              oppositeSheet,
-              sheetPassPts[0],
-              midZTopRel,
-              -passDepth,
-              sheetClockwise,
-              path2.kind,
-              path2.id,
-              toolNumber,
-              path2.toolDiameter,
-              passNumber,
-              totalPasses,
-              tool.feedRate
-            );
-            const lFlat1 = emitLine(
-              `${motion} X${format(opposite[0])} Y${format(opposite[1])} I${format(i1)} J${format(j1)} F${cutFeedStr}`
-            );
-            emitArcSubMoves(
-              lFlat1,
-              centerSheet,
-              sheetPassPts[0],
-              oppositeSheet,
-              -passDepth,
-              -passDepth,
-              sheetClockwise,
-              path2.kind,
-              path2.id,
-              toolNumber,
-              path2.toolDiameter,
-              passNumber,
-              totalPasses,
-              tool.feedRate
-            );
-            const lFlat2 = emitLine(
-              `${motion} X${format(start[0])} Y${format(start[1])} I${format(i2)} J${format(j2)}${isSyntec ? "" : ` F${cutFeedStr}`}`
-            );
-            emitArcSubMoves(
-              lFlat2,
-              centerSheet,
-              oppositeSheet,
-              sheetPassPts[0],
-              -passDepth,
-              -passDepth,
-              sheetClockwise,
-              path2.kind,
-              path2.id,
-              toolNumber,
-              path2.toolDiameter,
-              passNumber,
-              totalPasses,
-              tool.feedRate
-            );
-          } else {
-            const lPlunge2 = emitLine(`G1 Z${cutZ} F${plungeFeedStr}`);
-            recordMove(lPlunge2, {
-              kind: "plunge",
-              operationKind: path2.kind,
-              operationId: path2.id,
-              toolNumber,
-              toolDiameter: path2.toolDiameter,
-              passNumber,
-              totalPasses,
-              to: [sheetPassPts[0][0], sheetPassPts[0][1], -passDepth],
-              feedRate: tool.plungeRate
-            });
-            const lArc1 = emitLine(
-              `${motion} X${format(opposite[0])} Y${format(opposite[1])} I${format(i1)} J${format(j1)} F${cutFeedStr}`
-            );
-            emitArcSubMoves(
-              lArc1,
-              centerSheet,
-              sheetPassPts[0],
-              oppositeSheet,
-              -passDepth,
-              -passDepth,
-              sheetClockwise,
-              path2.kind,
-              path2.id,
-              toolNumber,
-              path2.toolDiameter,
-              passNumber,
-              totalPasses,
-              tool.feedRate
-            );
-            const lArc2 = emitLine(
-              `${motion} X${format(start[0])} Y${format(start[1])} I${format(i2)} J${format(j2)}${isSyntec ? "" : ` F${cutFeedStr}`}`
-            );
-            emitArcSubMoves(
-              lArc2,
-              centerSheet,
-              oppositeSheet,
-              sheetPassPts[0],
-              -passDepth,
-              -passDepth,
-              sheetClockwise,
-              path2.kind,
-              path2.id,
-              toolNumber,
-              path2.toolDiameter,
-              passNumber,
-              totalPasses,
-              tool.feedRate
-            );
+        for (let subIdx = 0; subIdx < preparedSubPaths.length; subIdx++) {
+          const { subPath: path2, rawSheetPts: baseSheetPts } = preparedSubPaths[subIdx];
+          if (!emittedSubComments.has(path2.id)) {
+            emitLine(`(${safeComment(path2.kind)}: ${safeComment(path2.id)})`);
+            emittedSubComments.add(path2.id);
           }
-          prevPassDepth = passDepth;
-          continue;
-        }
-        if (rampEnabled && sheetPassPts.length >= 2) {
-          const entryDepth = prevPassDepth;
-          const lStartPlunge = emitLine(`G1 Z${zCoord(-entryDepth)} F${plungeFeedStr}`);
-          recordMove(lStartPlunge, {
-            kind: "plunge",
-            operationKind: path2.kind,
-            operationId: path2.id,
-            toolNumber,
-            toolDiameter: path2.toolDiameter,
-            passNumber,
-            totalPasses,
-            to: [sheetPassPts[0][0], sheetPassPts[0][1], -entryDepth],
-            feedRate: tool.plungeRate
-          });
-          const { rampPts, rampDistances, rampEndIndex, remainingStartDist } = buildRampPrefix(sheetPassPts, rampLengthMm);
-          const rampSpan = Math.max(1e-6, remainingStartDist);
-          if (!path2.closed) {
-            const midDepth = entryDepth + (passDepth - entryDepth) * 0.5;
-            for (let i = 1; i < rampPts.length; i++) {
-              const frac = rampDistances[i] / rampSpan;
-              const rz = -(entryDepth + (midDepth - entryDepth) * frac);
-              const mp = xyAtOrigin(rampPts[i], setup, stockLeft, stockBottom);
-              const lr = emitLine(`G1 X${format(mp[0])} Y${format(mp[1])} Z${zCoord(rz)} F${cutFeedStr}`);
-              recordMove(lr, {
-                kind: "ramp",
+          const shouldReverseOpenPass = !isMultiRing && !path2.closed && passIdx % 2 === 1;
+          const rawSheetPts = shouldReverseOpenPass ? [...baseSheetPts].reverse() : baseSheetPts;
+          const originalDistances = cumulativeDistances(rawSheetPts);
+          const contourLength = originalDistances[originalDistances.length - 1];
+          const tabCenters = Array.from({ length: options.tabCount }, (_, index) => (index + 0.5) * contourLength / options.tabCount);
+          const distances = useTabs ? contourBreaks(rawSheetPts, options.tabCount, options.tabWidth) : originalDistances;
+          const sheetPassPts = useTabs ? distances.map((distance) => pointAtDistance(rawSheetPts, distance)) : rawSheetPts;
+          const xy = sheetPassPts.map((point) => xyAtOrigin(point, setup, stockLeft, stockBottom));
+          const startSheet = sheetPassPts[0];
+          const startMach = xy[0];
+          const isDirectDrill = path2.kind === "hole" && path2.radius === 0;
+          const useArc = useArcForAllPosts && path2.center && path2.radius != null && path2.radius > 0 && !useTabs;
+          const needXYMove = Math.hypot(startSheet[0] - lastToolX, startSheet[1] - lastToolY) > 1e-4;
+          if (passIdx > 0 || subIdx > 0) {
+            if (needXYMove) {
+              const linkZTopRel = -lastToolDepth;
+              const lLink = emitLine(`G1 X${format(startMach[0])} Y${format(startMach[1])} F${cutFeedStr}`);
+              recordMove(lLink, {
+                kind: "cut",
                 operationKind: path2.kind,
                 operationId: path2.id,
                 toolNumber,
                 toolDiameter: path2.toolDiameter,
                 passNumber,
                 totalPasses,
-                to: [rampPts[i][0], rampPts[i][1], rz],
+                to: [startSheet[0], startSheet[1], linkZTopRel],
                 feedRate: tool.feedRate
               });
+              lastToolX = startSheet[0];
+              lastToolY = startSheet[1];
             }
-            for (let i = rampPts.length - 2; i >= 0; i--) {
-              const frac = 1 - rampDistances[i] / rampSpan;
-              const rz = -(midDepth + (passDepth - midDepth) * frac);
-              const mp = xyAtOrigin(rampPts[i], setup, stockLeft, stockBottom);
-              const lr = emitLine(`G1 X${format(mp[0])} Y${format(mp[1])} Z${zCoord(rz)} F${cutFeedStr}`);
-              recordMove(lr, {
-                kind: "ramp",
-                operationKind: path2.kind,
-                operationId: path2.id,
-                toolNumber,
-                toolDiameter: path2.toolDiameter,
-                passNumber,
-                totalPasses,
-                to: [rampPts[i][0], rampPts[i][1], rz],
-                feedRate: tool.feedRate
-              });
-            }
-            for (let index = 1; index < xy.length; index++) {
-              const point = xy[index];
-              const sPt = sheetPassPts[index];
-              const z = -passDepth;
-              if (isSyntec || isArtcamReference || isBottomReferenced) {
-                const move = `X${artcamNumber(point[0])} Y${artcamNumber(point[1])} Z${zCoord(z)}`;
-                const lc = emitLine(isSyntec && index > 1 ? move : `G1 ${move} F${cutFeedStr}`);
-                recordMove(lc, {
-                  kind: "cut",
+          }
+          if (isDirectDrill) {
+            const lPlunge = emitLine(`G1 Z${cutZ} F${plungeFeedStr}`);
+            recordMove(lPlunge, {
+              kind: "plunge",
+              operationKind: path2.kind,
+              operationId: path2.id,
+              toolNumber,
+              toolDiameter: path2.toolDiameter,
+              passNumber,
+              totalPasses,
+              to: [startSheet[0], startSheet[1], -passDepth],
+              feedRate: tool.plungeRate
+            });
+            lastToolX = startSheet[0];
+            lastToolY = startSheet[1];
+            lastToolDepth = passDepth;
+            lastOpKind = path2.kind;
+            lastOpId = path2.id;
+            continue;
+          }
+          const useRampHere = rampEnabled && (!isMultiRing || passIdx === 0 && subIdx === 0);
+          if (useArc) {
+            const centerSheet = path2.center;
+            const center = xyAtOrigin(centerSheet, setup, stockLeft, stockBottom);
+            const start = xy[0];
+            const oppositeSheet = [centerSheet[0] - path2.radius, centerSheet[1]];
+            const opposite = xyAtOrigin(oppositeSheet, setup, stockLeft, stockBottom);
+            const originMirrors = setup.origin.includes("right") !== setup.origin.includes("top");
+            const clockwise = path2.kind !== "profile";
+            const sheetClockwise = originMirrors ? !clockwise : clockwise;
+            const motion = clockwise ? "G2" : "G3";
+            const i1 = center[0] - start[0];
+            const j1 = center[1] - start[1];
+            const i2 = center[0] - opposite[0];
+            const j2 = center[1] - opposite[1];
+            if (useRampHere) {
+              const entryZTopRel = -prevPassDepth;
+              const midZTopRel = -(prevPassDepth + (passDepth - prevPassDepth) / 2);
+              if (Math.abs(lastToolDepth - prevPassDepth) > 1e-5 || passIdx === 0 && subIdx === 0) {
+                const lStartPlunge = emitLine(`G1 Z${zCoord(entryZTopRel)} F${plungeFeedStr}`);
+                recordMove(lStartPlunge, {
+                  kind: "plunge",
                   operationKind: path2.kind,
                   operationId: path2.id,
                   toolNumber,
                   toolDiameter: path2.toolDiameter,
                   passNumber,
                   totalPasses,
-                  to: [sPt[0], sPt[1], z],
-                  feedRate: tool.feedRate
+                  to: [startSheet[0], startSheet[1], entryZTopRel],
+                  feedRate: tool.plungeRate
                 });
-              } else {
-                const lc = emitLine(`G1 X${number(point[0])} Y${number(point[1])} Z${number(z)} F${number(tool.feedRate)}`);
-                recordMove(lc, {
-                  kind: "cut",
+              }
+              const lHelix1 = emitLine(
+                `${motion} X${format(opposite[0])} Y${format(opposite[1])} Z${zCoord(midZTopRel)} I${format(i1)} J${format(j1)} F${cutFeedStr}`
+              );
+              emitArcSubMoves(
+                lHelix1,
+                centerSheet,
+                startSheet,
+                oppositeSheet,
+                entryZTopRel,
+                midZTopRel,
+                sheetClockwise,
+                path2.kind,
+                path2.id,
+                toolNumber,
+                path2.toolDiameter,
+                passNumber,
+                totalPasses,
+                tool.feedRate
+              );
+              const lHelix2 = emitLine(
+                `${motion} X${format(start[0])} Y${format(start[1])} Z${cutZ} I${format(i2)} J${format(j2)}`
+              );
+              emitArcSubMoves(
+                lHelix2,
+                centerSheet,
+                oppositeSheet,
+                startSheet,
+                midZTopRel,
+                -passDepth,
+                sheetClockwise,
+                path2.kind,
+                path2.id,
+                toolNumber,
+                path2.toolDiameter,
+                passNumber,
+                totalPasses,
+                tool.feedRate
+              );
+              const lFlat1 = emitLine(
+                `${motion} X${format(opposite[0])} Y${format(opposite[1])} I${format(i1)} J${format(j1)} F${cutFeedStr}`
+              );
+              emitArcSubMoves(
+                lFlat1,
+                centerSheet,
+                startSheet,
+                oppositeSheet,
+                -passDepth,
+                -passDepth,
+                sheetClockwise,
+                path2.kind,
+                path2.id,
+                toolNumber,
+                path2.toolDiameter,
+                passNumber,
+                totalPasses,
+                tool.feedRate
+              );
+              const lFlat2 = emitLine(
+                `${motion} X${format(start[0])} Y${format(start[1])} I${format(i2)} J${format(j2)}${isSyntec ? "" : ` F${cutFeedStr}`}`
+              );
+              emitArcSubMoves(
+                lFlat2,
+                centerSheet,
+                oppositeSheet,
+                startSheet,
+                -passDepth,
+                -passDepth,
+                sheetClockwise,
+                path2.kind,
+                path2.id,
+                toolNumber,
+                path2.toolDiameter,
+                passNumber,
+                totalPasses,
+                tool.feedRate
+              );
+            } else {
+              if (Math.abs(lastToolDepth - passDepth) > 1e-5 || passIdx === 0 && subIdx === 0) {
+                const lPlunge = emitLine(`G1 Z${cutZ} F${plungeFeedStr}`);
+                recordMove(lPlunge, {
+                  kind: "plunge",
                   operationKind: path2.kind,
                   operationId: path2.id,
                   toolNumber,
                   toolDiameter: path2.toolDiameter,
                   passNumber,
                   totalPasses,
-                  to: [sPt[0], sPt[1], z],
+                  to: [startSheet[0], startSheet[1], -passDepth],
+                  feedRate: tool.plungeRate
+                });
+              }
+              const lArc1 = emitLine(
+                `${motion} X${format(opposite[0])} Y${format(opposite[1])} I${format(i1)} J${format(j1)} F${cutFeedStr}`
+              );
+              emitArcSubMoves(
+                lArc1,
+                centerSheet,
+                startSheet,
+                oppositeSheet,
+                -passDepth,
+                -passDepth,
+                sheetClockwise,
+                path2.kind,
+                path2.id,
+                toolNumber,
+                path2.toolDiameter,
+                passNumber,
+                totalPasses,
+                tool.feedRate
+              );
+              const lArc2 = emitLine(
+                `${motion} X${format(start[0])} Y${format(start[1])} I${format(i2)} J${format(j2)}${isSyntec ? "" : ` F${cutFeedStr}`}`
+              );
+              emitArcSubMoves(
+                lArc2,
+                centerSheet,
+                oppositeSheet,
+                startSheet,
+                -passDepth,
+                -passDepth,
+                sheetClockwise,
+                path2.kind,
+                path2.id,
+                toolNumber,
+                path2.toolDiameter,
+                passNumber,
+                totalPasses,
+                tool.feedRate
+              );
+            }
+            lastToolX = startSheet[0];
+            lastToolY = startSheet[1];
+            lastToolDepth = passDepth;
+            lastOpKind = path2.kind;
+            lastOpId = path2.id;
+            continue;
+          }
+          if (useRampHere && sheetPassPts.length >= 2) {
+            const entryDepth = prevPassDepth;
+            if (Math.abs(lastToolDepth - entryDepth) > 1e-5 || passIdx === 0 && subIdx === 0) {
+              const lStartPlunge = emitLine(`G1 Z${zCoord(-entryDepth)} F${plungeFeedStr}`);
+              recordMove(lStartPlunge, {
+                kind: "plunge",
+                operationKind: path2.kind,
+                operationId: path2.id,
+                toolNumber,
+                toolDiameter: path2.toolDiameter,
+                passNumber,
+                totalPasses,
+                to: [startSheet[0], startSheet[1], -entryDepth],
+                feedRate: tool.plungeRate
+              });
+            }
+            const { rampPts, rampDistances, rampEndIndex, remainingStartDist } = buildRampPrefix(sheetPassPts, rampLengthMm);
+            const rampSpan = Math.max(1e-6, remainingStartDist);
+            if (!path2.closed) {
+              const midDepth = entryDepth + (passDepth - entryDepth) * 0.5;
+              for (let i = 1; i < rampPts.length; i++) {
+                const frac = rampDistances[i] / rampSpan;
+                const rz = -(entryDepth + (midDepth - entryDepth) * frac);
+                const mp = xyAtOrigin(rampPts[i], setup, stockLeft, stockBottom);
+                const lr = emitLine(`G1 X${format(mp[0])} Y${format(mp[1])} Z${zCoord(rz)} F${cutFeedStr}`);
+                recordMove(lr, {
+                  kind: "ramp",
+                  operationKind: path2.kind,
+                  operationId: path2.id,
+                  toolNumber,
+                  toolDiameter: path2.toolDiameter,
+                  passNumber,
+                  totalPasses,
+                  to: [rampPts[i][0], rampPts[i][1], rz],
                   feedRate: tool.feedRate
                 });
               }
-            }
-          } else {
-            for (let i = 1; i < rampPts.length; i++) {
-              const midpoint = ((rampDistances[i - 1] ?? 0) + (rampDistances[i] ?? 0)) / 2;
-              const inTab = useTabs && tabCenters.some((center) => Math.abs(midpoint - center) <= options.tabWidth / 2 + 1e-8);
-              const targetDepth = inTab ? Math.max(0, passDepth - options.tabThickness) : passDepth;
-              const frac = rampDistances[i] / rampSpan;
-              const rz = -(entryDepth + (targetDepth - entryDepth) * frac);
-              const mp = xyAtOrigin(rampPts[i], setup, stockLeft, stockBottom);
-              const lr = emitLine(`G1 X${format(mp[0])} Y${format(mp[1])} Z${zCoord(rz)} F${cutFeedStr}`);
-              recordMove(lr, {
-                kind: "ramp",
-                operationKind: path2.kind,
-                operationId: path2.id,
-                toolNumber,
-                toolDiameter: path2.toolDiameter,
-                passNumber,
-                totalPasses,
-                to: [rampPts[i][0], rampPts[i][1], rz],
-                feedRate: tool.feedRate
-              });
-            }
-            for (let index = rampEndIndex + 1; index < xy.length; index++) {
-              const point = xy[index];
-              const sPt = sheetPassPts[index];
-              const prevDist = index === rampEndIndex + 1 ? Math.max(distances[index - 1] ?? 0, remainingStartDist) : distances[index - 1] ?? 0;
-              const midpoint = (prevDist + (distances[index] ?? 0)) / 2;
-              const inTab = useTabs && tabCenters.some((center) => Math.abs(midpoint - center) <= options.tabWidth / 2 + 1e-8);
-              const z = inTab ? -Math.max(0, passDepth - options.tabThickness) : -passDepth;
-              if (isSyntec || isArtcamReference || isBottomReferenced) {
-                const move = `X${artcamNumber(point[0])} Y${artcamNumber(point[1])} Z${zCoord(z)}`;
-                const lc = emitLine(isSyntec && index > rampEndIndex + 1 ? move : `G1 ${move} F${cutFeedStr}`);
-                recordMove(lc, {
-                  kind: "cut",
+              for (let i = rampPts.length - 2; i >= 0; i--) {
+                const frac = 1 - rampDistances[i] / rampSpan;
+                const rz = -(midDepth + (passDepth - midDepth) * frac);
+                const mp = xyAtOrigin(rampPts[i], setup, stockLeft, stockBottom);
+                const lr = emitLine(`G1 X${format(mp[0])} Y${format(mp[1])} Z${zCoord(rz)} F${cutFeedStr}`);
+                recordMove(lr, {
+                  kind: "ramp",
                   operationKind: path2.kind,
                   operationId: path2.id,
                   toolNumber,
                   toolDiameter: path2.toolDiameter,
                   passNumber,
                   totalPasses,
-                  to: [sPt[0], sPt[1], z],
-                  feedRate: tool.feedRate
-                });
-              } else {
-                const lc = emitLine(`G1 X${number(point[0])} Y${number(point[1])} Z${number(z)} F${number(tool.feedRate)}`);
-                recordMove(lc, {
-                  kind: "cut",
-                  operationKind: path2.kind,
-                  operationId: path2.id,
-                  toolNumber,
-                  toolDiameter: path2.toolDiameter,
-                  passNumber,
-                  totalPasses,
-                  to: [sPt[0], sPt[1], z],
+                  to: [rampPts[i][0], rampPts[i][1], rz],
                   feedRate: tool.feedRate
                 });
               }
+              for (let index = 1; index < xy.length; index++) {
+                const point = xy[index];
+                const sPt = sheetPassPts[index];
+                const z = -passDepth;
+                if (isSyntec || isArtcamReference || isBottomReferenced) {
+                  const move = `X${artcamNumber(point[0])} Y${artcamNumber(point[1])} Z${zCoord(z)}`;
+                  const lc = emitLine(isSyntec && index > 1 ? move : `G1 ${move} F${cutFeedStr}`);
+                  recordMove(lc, {
+                    kind: "cut",
+                    operationKind: path2.kind,
+                    operationId: path2.id,
+                    toolNumber,
+                    toolDiameter: path2.toolDiameter,
+                    passNumber,
+                    totalPasses,
+                    to: [sPt[0], sPt[1], z],
+                    feedRate: tool.feedRate
+                  });
+                } else {
+                  const lc = emitLine(`G1 X${number(point[0])} Y${number(point[1])} Z${number(z)} F${number(tool.feedRate)}`);
+                  recordMove(lc, {
+                    kind: "cut",
+                    operationKind: path2.kind,
+                    operationId: path2.id,
+                    toolNumber,
+                    toolDiameter: path2.toolDiameter,
+                    passNumber,
+                    totalPasses,
+                    to: [sPt[0], sPt[1], z],
+                    feedRate: tool.feedRate
+                  });
+                }
+              }
+              const endPt2 = sheetPassPts[sheetPassPts.length - 1];
+              lastToolX = endPt2[0];
+              lastToolY = endPt2[1];
+            } else {
+              for (let i = 1; i < rampPts.length; i++) {
+                const midpoint = ((rampDistances[i - 1] ?? 0) + (rampDistances[i] ?? 0)) / 2;
+                const inTab = useTabs && tabCenters.some((center) => Math.abs(midpoint - center) <= options.tabWidth / 2 + 1e-8);
+                const targetDepth = inTab ? Math.max(0, passDepth - options.tabThickness) : passDepth;
+                const frac = rampDistances[i] / rampSpan;
+                const rz = -(entryDepth + (targetDepth - entryDepth) * frac);
+                const mp = xyAtOrigin(rampPts[i], setup, stockLeft, stockBottom);
+                const lr = emitLine(`G1 X${format(mp[0])} Y${format(mp[1])} Z${zCoord(rz)} F${cutFeedStr}`);
+                recordMove(lr, {
+                  kind: "ramp",
+                  operationKind: path2.kind,
+                  operationId: path2.id,
+                  toolNumber,
+                  toolDiameter: path2.toolDiameter,
+                  passNumber,
+                  totalPasses,
+                  to: [rampPts[i][0], rampPts[i][1], rz],
+                  feedRate: tool.feedRate
+                });
+              }
+              for (let index = rampEndIndex + 1; index < xy.length; index++) {
+                const point = xy[index];
+                const sPt = sheetPassPts[index];
+                const prevDist = index === rampEndIndex + 1 ? Math.max(distances[index - 1] ?? 0, remainingStartDist) : distances[index - 1] ?? 0;
+                const midpoint = (prevDist + (distances[index] ?? 0)) / 2;
+                const inTab = useTabs && tabCenters.some((center) => Math.abs(midpoint - center) <= options.tabWidth / 2 + 1e-8);
+                const z = inTab ? -Math.max(0, passDepth - options.tabThickness) : -passDepth;
+                if (isSyntec || isArtcamReference || isBottomReferenced) {
+                  const move = `X${artcamNumber(point[0])} Y${artcamNumber(point[1])} Z${zCoord(z)}`;
+                  const lc = emitLine(isSyntec && index > rampEndIndex + 1 ? move : `G1 ${move} F${cutFeedStr}`);
+                  recordMove(lc, {
+                    kind: "cut",
+                    operationKind: path2.kind,
+                    operationId: path2.id,
+                    toolNumber,
+                    toolDiameter: path2.toolDiameter,
+                    passNumber,
+                    totalPasses,
+                    to: [sPt[0], sPt[1], z],
+                    feedRate: tool.feedRate
+                  });
+                } else {
+                  const lc = emitLine(`G1 X${number(point[0])} Y${number(point[1])} Z${number(z)} F${number(tool.feedRate)}`);
+                  recordMove(lc, {
+                    kind: "cut",
+                    operationKind: path2.kind,
+                    operationId: path2.id,
+                    toolNumber,
+                    toolDiameter: path2.toolDiameter,
+                    passNumber,
+                    totalPasses,
+                    to: [sPt[0], sPt[1], z],
+                    feedRate: tool.feedRate
+                  });
+                }
+              }
+              for (let i = 1; i < rampPts.length; i++) {
+                const midpoint = ((rampDistances[i - 1] ?? 0) + (rampDistances[i] ?? 0)) / 2;
+                const inTab = useTabs && tabCenters.some((center) => Math.abs(midpoint - center) <= options.tabWidth / 2 + 1e-8);
+                const z = inTab ? -Math.max(0, passDepth - options.tabThickness) : -passDepth;
+                const mp = xyAtOrigin(rampPts[i], setup, stockLeft, stockBottom);
+                const lc = emitLine(`G1 X${format(mp[0])} Y${format(mp[1])} Z${zCoord(z)} F${cutFeedStr}`);
+                recordMove(lc, {
+                  kind: "cut",
+                  operationKind: path2.kind,
+                  operationId: path2.id,
+                  toolNumber,
+                  toolDiameter: path2.toolDiameter,
+                  passNumber,
+                  totalPasses,
+                  to: [rampPts[i][0], rampPts[i][1], z],
+                  feedRate: tool.feedRate
+                });
+              }
+              const endPt2 = rampPts[rampPts.length - 1] ?? sheetPassPts[sheetPassPts.length - 1];
+              lastToolX = endPt2[0];
+              lastToolY = endPt2[1];
             }
-            for (let i = 1; i < rampPts.length; i++) {
-              const midpoint = ((rampDistances[i - 1] ?? 0) + (rampDistances[i] ?? 0)) / 2;
-              const inTab = useTabs && tabCenters.some((center) => Math.abs(midpoint - center) <= options.tabWidth / 2 + 1e-8);
-              const z = inTab ? -Math.max(0, passDepth - options.tabThickness) : -passDepth;
-              const mp = xyAtOrigin(rampPts[i], setup, stockLeft, stockBottom);
-              const lc = emitLine(`G1 X${format(mp[0])} Y${format(mp[1])} Z${zCoord(z)} F${cutFeedStr}`);
+            lastToolDepth = passDepth;
+            lastOpKind = path2.kind;
+            lastOpId = path2.id;
+            continue;
+          }
+          if (Math.abs(lastToolDepth - passDepth) > 1e-5 || passIdx === 0 && subIdx === 0) {
+            const lPlunge = emitLine(`G1 Z${cutZ} F${plungeFeedStr}`);
+            recordMove(lPlunge, {
+              kind: "plunge",
+              operationKind: path2.kind,
+              operationId: path2.id,
+              toolNumber,
+              toolDiameter: path2.toolDiameter,
+              passNumber,
+              totalPasses,
+              to: [startSheet[0], startSheet[1], -passDepth],
+              feedRate: tool.plungeRate
+            });
+          }
+          for (let index = 1; index < xy.length; index++) {
+            const point = xy[index];
+            const sPt = sheetPassPts[index];
+            const midpoint = ((distances[index - 1] ?? 0) + (distances[index] ?? 0)) / 2;
+            const inTab = useTabs && tabCenters.some((center) => Math.abs(midpoint - center) <= options.tabWidth / 2 + 1e-8);
+            const z = inTab ? -Math.max(0, passDepth - options.tabThickness) : -passDepth;
+            if (isSyntec || isArtcamReference || isBottomReferenced) {
+              const move = `X${artcamNumber(point[0])} Y${artcamNumber(point[1])} Z${zCoord(z)}`;
+              const lc = emitLine(isSyntec && index > 1 ? move : `G1 ${move} F${cutFeedStr}`);
               recordMove(lc, {
                 kind: "cut",
                 operationKind: path2.kind,
@@ -3953,70 +4082,40 @@ function renderProgram(part, profile, setup, options, paths, stockLeft, stockBot
                 toolDiameter: path2.toolDiameter,
                 passNumber,
                 totalPasses,
-                to: [rampPts[i][0], rampPts[i][1], z],
+                to: [sPt[0], sPt[1], z],
+                feedRate: tool.feedRate
+              });
+            } else {
+              const lc = emitLine(`G1 X${number(point[0])} Y${number(point[1])} Z${number(z)} F${number(tool.feedRate)}`);
+              recordMove(lc, {
+                kind: "cut",
+                operationKind: path2.kind,
+                operationId: path2.id,
+                toolNumber,
+                toolDiameter: path2.toolDiameter,
+                passNumber,
+                totalPasses,
+                to: [sPt[0], sPt[1], z],
                 feedRate: tool.feedRate
               });
             }
           }
-          prevPassDepth = passDepth;
-          continue;
-        }
-        const lPlunge = emitLine(`G1 Z${cutZ} F${plungeFeedStr}`);
-        recordMove(lPlunge, {
-          kind: "plunge",
-          operationKind: path2.kind,
-          operationId: path2.id,
-          toolNumber,
-          toolDiameter: path2.toolDiameter,
-          passNumber,
-          totalPasses,
-          to: [sheetPassPts[0][0], sheetPassPts[0][1], -passDepth],
-          feedRate: tool.plungeRate
-        });
-        for (let index = 1; index < xy.length; index++) {
-          const point = xy[index];
-          const sPt = sheetPassPts[index];
-          const midpoint = ((distances[index - 1] ?? 0) + (distances[index] ?? 0)) / 2;
-          const inTab = useTabs && tabCenters.some((center) => Math.abs(midpoint - center) <= options.tabWidth / 2 + 1e-8);
-          const z = inTab ? -Math.max(0, passDepth - options.tabThickness) : -passDepth;
-          if (isSyntec || isArtcamReference || isBottomReferenced) {
-            const move = `X${artcamNumber(point[0])} Y${artcamNumber(point[1])} Z${zCoord(z)}`;
-            const lc = emitLine(isSyntec && index > 1 ? move : `G1 ${move} F${cutFeedStr}`);
-            recordMove(lc, {
-              kind: "cut",
-              operationKind: path2.kind,
-              operationId: path2.id,
-              toolNumber,
-              toolDiameter: path2.toolDiameter,
-              passNumber,
-              totalPasses,
-              to: [sPt[0], sPt[1], z],
-              feedRate: tool.feedRate
-            });
-          } else {
-            const lc = emitLine(`G1 X${number(point[0])} Y${number(point[1])} Z${number(z)} F${number(tool.feedRate)}`);
-            recordMove(lc, {
-              kind: "cut",
-              operationKind: path2.kind,
-              operationId: path2.id,
-              toolNumber,
-              toolDiameter: path2.toolDiameter,
-              passNumber,
-              totalPasses,
-              to: [sPt[0], sPt[1], z],
-              feedRate: tool.feedRate
-            });
-          }
+          const endPt = sheetPassPts[sheetPassPts.length - 1];
+          lastToolX = endPt[0];
+          lastToolY = endPt[1];
+          lastToolDepth = passDepth;
+          lastOpKind = path2.kind;
+          lastOpId = path2.id;
         }
         prevPassDepth = passDepth;
       }
       const lOpRetract = emitLine(`G0 Z${clearanceZ}`);
       recordMove(lOpRetract, {
         kind: "retract",
-        operationKind: path2.kind,
-        operationId: path2.id,
+        operationKind: lastOpKind,
+        operationId: lastOpId,
         toolNumber,
-        toolDiameter: path2.toolDiameter,
+        toolDiameter: leadPath.toolDiameter,
         passNumber: totalPasses,
         totalPasses,
         to: [curPos[0], curPos[1], clearanceTopRel],
@@ -4412,20 +4511,11 @@ function generateOperationToolpaths(op, part, profile) {
       }];
     }
     const outerRadius = Math.max(0.1, (targetDia - toolDia) / 2);
-    const out = [];
+    const radii = [];
     for (let r = outerRadius; r > 0.05; r -= stepOverMm) {
-      out.push({
-        id: `${op.id}-ring-${out.length + 1}`,
-        kind: "hole",
-        center: c,
-        radius: Number(r.toFixed(3)),
-        closed: true,
-        toolNumber: op.toolNumber,
-        toolDiameter: toolDia,
-        depth: op.depth
-      });
+      radii.push(Number(r.toFixed(3)));
     }
-    out.push({
+    const out = [{
       id: `${op.id}-center`,
       kind: "hole",
       center: c,
@@ -4434,6 +4524,18 @@ function generateOperationToolpaths(op, part, profile) {
       toolNumber: op.toolNumber,
       toolDiameter: toolDia,
       depth: op.depth
+    }];
+    radii.reverse().forEach((r, idx) => {
+      out.push({
+        id: `${op.id}-ring-${idx + 1}`,
+        kind: "hole",
+        center: c,
+        radius: r,
+        closed: true,
+        toolNumber: op.toolNumber,
+        toolDiameter: toolDia,
+        depth: op.depth
+      });
     });
     return out;
   }
@@ -4679,7 +4781,7 @@ function generatePointToPointProgram(part, operations, profile, setup, options =
   const xyFmt = (val) => isSyntec ? val.toFixed(4) : val.toFixed(3);
   const zOut = (topRelZ) => isSyntec ? (isBottomReferenced ? Math.max(0, part.thickness + topRelZ) : topRelZ).toFixed(4) : topRelZ.toFixed(3);
   const cleanComment = (s) => s.replace(/[()]/g, "").trim();
-  const exactStopG61 = options.exactStopG61 !== false;
+  const exactStopG61 = options.exactStopG61 === true;
   if (isSyntec) {
     emit(`(${cleanComment(`${part.cabName} - ${part.name}`)})`);
     emit(`(STOCK) (X=${part.w.toFixed(3)}, Y=${part.h.toFixed(3)}, Z=${part.thickness.toFixed(3)})`);
@@ -4703,17 +4805,28 @@ function generatePointToPointProgram(part, operations, profile, setup, options =
   const orderedPaths = [...paths].sort((a, b) => {
     const opA = pathToOp.get(a.id);
     const opB = pathToOp.get(b.id);
-    const isOuterA = a.kind === "profile" ? 1 : 0;
-    const isOuterB = b.kind === "profile" ? 1 : 0;
+    const isOuterA = opA?.type === "profile" || a.kind === "profile" ? 1 : 0;
+    const isOuterB = opB?.type === "profile" || b.kind === "profile" ? 1 : 0;
     if (isOuterA !== isOuterB) return isOuterA - isOuterB;
     const toolA = opA?.toolNumber ?? a.toolNumber;
     const toolB = opB?.toolNumber ?? b.toolNumber;
     if (toolA !== toolB) return toolA - toolB;
-    const rank = { hole: 0, groove: 1, cutout: 2, profile: 3 };
-    return rank[a.kind] - rank[b.kind];
+    const opRank = (op, path2) => {
+      if (op?.type === "pocket") return 2;
+      if (op?.type === "groove" || op?.type === "rabbet") return 1;
+      if (op?.type === "cutout") return 3;
+      if (op?.type === "profile") return 4;
+      if (op) return 0;
+      return { hole: 0, groove: 1, cutout: 3, profile: 4 }[path2.kind];
+    };
+    const rDiff = opRank(opA, a) - opRank(opB, b);
+    if (rDiff !== 0) return rDiff;
+    if (opA && opB && opA.id !== opB.id) return opA.id.localeCompare(opB.id);
+    return 0;
   });
   let activeSelectorKey = "";
   let toolChanges = 0;
+  const opGroups = [];
   for (const path2 of orderedPaths) {
     const op = pathToOp.get(path2.id);
     if (!op) continue;
@@ -4721,6 +4834,15 @@ function generatePointToPointProgram(part, operations, profile, setup, options =
     const selectorKey = spindle ? spindle.spindleCode : `T${op.toolNumber}`;
     const slotTool = profile.tools.find((t) => t.toolNumber === op.toolNumber);
     const toolDesc = cleanComment(slotTool?.name || `Tool T${op.toolNumber}`);
+    const prev = opGroups.at(-1);
+    if (prev && prev.op.id === op.id && prev.selectorKey === selectorKey) {
+      prev.paths.push(path2);
+    } else {
+      opGroups.push({ op, selectorKey, spindle, toolDesc, paths: [path2] });
+    }
+  }
+  for (const group of opGroups) {
+    const { op, selectorKey, spindle, toolDesc, paths: groupPaths } = group;
     if (selectorKey !== activeSelectorKey) {
       const isFirstSelector = activeSelectorKey === "";
       if (!isFirstSelector) {
@@ -4762,19 +4884,20 @@ function generatePointToPointProgram(part, operations, profile, setup, options =
     const passDepths = computeEqualStepDownDepths(depth, stepDown);
     const passes = passDepths.length;
     const equalStep = passes > 0 ? depth / passes : depth;
-    if (op.type === "drill-edge" && path2.center) {
+    const leadPath = groupPaths[0];
+    if (op.type === "drill-edge" && leadPath.center) {
       const halfZ = -part.thickness / 2;
       const retractLine = emit(`G0 Z${safeZStr}`);
       pushMove(retractLine, "retract", "hole", op.id, op.toolNumber, op.diameter, 1, 1, [cur[0], cur[1], safeZTopRel], rapidRate);
       const approachOffset = op.face === "edge-left" ? -15 : op.face === "edge-right" ? 15 : 0;
       const approachYOffset = op.face === "edge-front" ? -15 : op.face === "edge-back" ? 15 : 0;
-      const appPt = [path2.center[0] + approachOffset, path2.center[1] + approachYOffset];
+      const appPt = [leadPath.center[0] + approachOffset, leadPath.center[1] + approachYOffset];
       const [ax, ay] = toMach(appPt);
       const lApp = emit(`(EDGE BORE ${op.face.toUpperCase()} D${op.diameter} x ${depth.toFixed(1)}mm)`);
       emit(`G0 X${xyFmt(ax)} Y${xyFmt(ay)} Z${zOut(halfZ)}`);
       pushMove(lApp + 1, "rapid", "hole", op.id, op.toolNumber, op.diameter, 1, 1, [appPt[0], appPt[1], halfZ], rapidRate);
-      const boreTargetX = op.face === "edge-left" ? path2.center[0] + depth : op.face === "edge-right" ? path2.center[0] - depth : path2.center[0];
-      const boreTargetY = op.face === "edge-front" ? path2.center[1] + depth : op.face === "edge-back" ? path2.center[1] - depth : path2.center[1];
+      const boreTargetX = op.face === "edge-left" ? leadPath.center[0] + depth : op.face === "edge-right" ? leadPath.center[0] - depth : leadPath.center[0];
+      const boreTargetY = op.face === "edge-front" ? leadPath.center[1] + depth : op.face === "edge-back" ? leadPath.center[1] - depth : leadPath.center[1];
       const [bx, by] = toMach([boreTargetX, boreTargetY]);
       const lCut = emit(`G1 X${xyFmt(bx)} Y${xyFmt(by)} F${Math.round(op.plungeRate)}`);
       pushMove(lCut, "plunge", "hole", op.id, op.toolNumber, op.diameter, 1, 1, [boreTargetX, boreTargetY, halfZ], op.plungeRate);
@@ -4784,63 +4907,91 @@ function generatePointToPointProgram(part, operations, profile, setup, options =
       pushMove(lUp, "retract", "hole", op.id, op.toolNumber, op.diameter, 1, 1, [appPt[0], appPt[1], safeZTopRel], rapidRate);
       continue;
     }
-    if (path2.center && path2.radius === 0) {
-      const [mx, my] = toMach(path2.center);
-      const lClr = emit(`G0 Z${safeZStr}`);
-      pushMove(lClr, "retract", "hole", op.id, op.toolNumber, op.diameter, 1, 1, [cur[0], cur[1], safeZTopRel], rapidRate);
-      const lRap = emit(`G0 X${xyFmt(mx)} Y${xyFmt(my)}`);
-      pushMove(lRap, "rapid", "hole", op.id, op.toolNumber, op.diameter, 1, 1, [path2.center[0], path2.center[1], safeZTopRel], rapidRate);
+    if (groupPaths.length === 1 && leadPath.center && leadPath.radius === 0) {
+      const [mx, my] = toMach(leadPath.center);
+      const lClr2 = emit(`G0 Z${safeZStr}`);
+      pushMove(lClr2, "retract", "hole", op.id, op.toolNumber, op.diameter, 1, 1, [cur[0], cur[1], safeZTopRel], rapidRate);
+      const lRap2 = emit(`G0 X${xyFmt(mx)} Y${xyFmt(my)}`);
+      pushMove(lRap2, "rapid", "hole", op.id, op.toolNumber, op.diameter, 1, 1, [leadPath.center[0], leadPath.center[1], safeZTopRel], rapidRate);
       if (options.useCannedDrill !== false && !isSyntec) {
         const peck = depth > stepDown;
         const cmd = peck ? `G83 X${xyFmt(mx)} Y${xyFmt(my)} Z${zOut(-depth)} R${zOut(2)} Q${equalStep.toFixed(2)} F${Math.round(op.plungeRate)}` : `G81 X${xyFmt(mx)} Y${xyFmt(my)} Z${zOut(-depth)} R${zOut(2)} F${Math.round(op.plungeRate)}`;
         const lDrill = emit(cmd);
-        pushMove(lDrill, "plunge", "hole", op.id, op.toolNumber, op.diameter, 1, 1, [path2.center[0], path2.center[1], -depth], op.plungeRate);
+        pushMove(lDrill, "plunge", "hole", op.id, op.toolNumber, op.diameter, 1, 1, [leadPath.center[0], leadPath.center[1], -depth], op.plungeRate);
         emit(`G80`);
       } else {
         const lPlunge = emit(`G1 Z${zOut(-depth)} F${Math.round(op.plungeRate)}`);
-        pushMove(lPlunge, "plunge", "hole", op.id, op.toolNumber, op.diameter, 1, 1, [path2.center[0], path2.center[1], -depth], op.plungeRate);
+        pushMove(lPlunge, "plunge", "hole", op.id, op.toolNumber, op.diameter, 1, 1, [leadPath.center[0], leadPath.center[1], -depth], op.plungeRate);
       }
       const lRet = emit(`G0 Z${safeZStr}`);
-      pushMove(lRet, "retract", "hole", op.id, op.toolNumber, op.diameter, 1, 1, [path2.center[0], path2.center[1], safeZTopRel], rapidRate);
+      pushMove(lRet, "retract", "hole", op.id, op.toolNumber, op.diameter, 1, 1, [leadPath.center[0], leadPath.center[1], safeZTopRel], rapidRate);
       continue;
     }
-    const rawPts = path2.center && path2.radius != null && path2.radius > 0 ? Array.from({ length: 33 }, (_, i) => {
-      const a = i / 32 * Math.PI * 2;
-      return [path2.center[0] + Math.cos(a) * path2.radius, path2.center[1] + Math.sin(a) * path2.radius];
-    }) : path2.closed && (path2.points?.length ?? 0) > 2 ? [...path2.points, path2.points[0]] : path2.points ?? [];
-    if (!rawPts.length) continue;
-    const pts = conventionalCutPoints(path2, rawPts, setup.origin);
+    const prepared = groupPaths.map((path2) => {
+      if (path2.center && path2.radius === 0) {
+        return { path: path2, pts: [path2.center], isCenterPlunge: true };
+      }
+      const rawPts = path2.center && path2.radius != null && path2.radius > 0 ? Array.from({ length: 33 }, (_, i) => {
+        const a = i / 32 * Math.PI * 2;
+        return [path2.center[0] + Math.cos(a) * path2.radius, path2.center[1] + Math.sin(a) * path2.radius];
+      }) : path2.closed && (path2.points?.length ?? 0) > 2 ? [...path2.points, path2.points[0]] : path2.points ?? [];
+      if (!rawPts.length) return null;
+      return { path: path2, pts: conventionalCutPoints(path2, rawPts, setup.origin), isCenterPlunge: false };
+    }).filter((item) => Boolean(item && item.pts.length));
+    if (!prepared.length) continue;
     if (op.compensation === "controller-g41") emit(`G41 D${op.toolNumber}`);
     else if (op.compensation === "controller-g42") emit(`G42 D${op.toolNumber}`);
+    const [esx, esy] = toMach(prepared[0].pts[0]);
+    const lClr = emit(`G0 Z${safeZStr}`);
+    pushMove(lClr, "retract", leadPath.kind, op.id, op.toolNumber, leadPath.toolDiameter, 1, passes, [cur[0], cur[1], safeZTopRel], rapidRate);
+    const lRap = emit(`G0 X${xyFmt(esx)} Y${xyFmt(esy)}`);
+    pushMove(lRap, "rapid", leadPath.kind, op.id, op.toolNumber, leadPath.toolDiameter, 1, passes, [prepared[0].pts[0][0], prepared[0].pts[0][1], safeZTopRel], rapidRate);
+    let lastPt = prepared[0].pts[0];
+    let lastDepth = 0;
     for (let pIdx = 0; pIdx < passes; pIdx++) {
       const passNumber = pIdx + 1;
       const passDepth = passDepths[pIdx] ?? depth;
-      const [sx, sy] = toMach(pts[0]);
-      const lClr = emit(`G0 Z${safeZStr}`);
-      pushMove(lClr, "retract", path2.kind, op.id, op.toolNumber, path2.toolDiameter, passNumber, passes, [cur[0], cur[1], safeZTopRel], rapidRate);
-      const lRap = emit(`G0 X${xyFmt(sx)} Y${xyFmt(sy)}`);
-      pushMove(lRap, "rapid", path2.kind, op.id, op.toolNumber, path2.toolDiameter, passNumber, passes, [pts[0][0], pts[0][1], safeZTopRel], rapidRate);
-      if (op.entryStrategy === "ramp" && pts.length >= 2) {
-        const [rx, ry] = toMach(pts[1]);
-        const lDown = emit(`G1 X${xyFmt(rx)} Y${xyFmt(ry)} Z${zOut(-passDepth)} F${Math.round(op.feedRate)}`);
-        pushMove(lDown, "ramp", path2.kind, op.id, op.toolNumber, path2.toolDiameter, passNumber, passes, [pts[1][0], pts[1][1], -passDepth], op.feedRate);
-        const lBack = emit(`G1 X${xyFmt(sx)} Y${xyFmt(sy)} F${Math.round(op.feedRate)}`);
-        pushMove(lBack, "cut", path2.kind, op.id, op.toolNumber, path2.toolDiameter, passNumber, passes, [pts[0][0], pts[0][1], -passDepth], op.feedRate);
-      } else {
-        const lPlunge = emit(`G1 Z${zOut(-passDepth)} F${Math.round(op.plungeRate)}`);
-        pushMove(lPlunge, "plunge", path2.kind, op.id, op.toolNumber, path2.toolDiameter, passNumber, passes, [pts[0][0], pts[0][1], -passDepth], op.plungeRate);
-      }
-      for (let i = 1; i < pts.length; i++) {
-        const [mx, my] = toMach(pts[i]);
-        const lCut = emit(
-          isSyntec && i > 1 ? `X${xyFmt(mx)} Y${xyFmt(my)} Z${zOut(-passDepth)}` : `G1 X${xyFmt(mx)} Y${xyFmt(my)} Z${zOut(-passDepth)} F${Math.round(op.feedRate)}`
-        );
-        pushMove(lCut, "cut", path2.kind, op.id, op.toolNumber, path2.toolDiameter, passNumber, passes, [pts[i][0], pts[i][1], -passDepth], op.feedRate);
+      const isSingleOpen = prepared.length === 1 && !prepared[0].path.closed && !prepared[0].isCenterPlunge;
+      for (let sIdx = 0; sIdx < prepared.length; sIdx++) {
+        const { path: path2, pts: basePts, isCenterPlunge } = prepared[sIdx];
+        const pts = isSingleOpen && pIdx % 2 === 1 ? [...basePts].reverse() : basePts;
+        const [sx, sy] = toMach(pts[0]);
+        if ((pIdx > 0 || sIdx > 0) && Math.hypot(pts[0][0] - lastPt[0], pts[0][1] - lastPt[1]) > 1e-4) {
+          const lStep = emit(`G1 X${xyFmt(sx)} Y${xyFmt(sy)} F${Math.round(op.feedRate)}`);
+          pushMove(lStep, "cut", path2.kind, op.id, op.toolNumber, path2.toolDiameter, passNumber, passes, [pts[0][0], pts[0][1], -lastDepth], op.feedRate);
+          lastPt = pts[0];
+        }
+        if (isCenterPlunge) {
+          const lPlunge = emit(`G1 Z${zOut(-passDepth)} F${Math.round(op.plungeRate)}`);
+          pushMove(lPlunge, "plunge", path2.kind, op.id, op.toolNumber, path2.toolDiameter, passNumber, passes, [pts[0][0], pts[0][1], -passDepth], op.plungeRate);
+          lastDepth = passDepth;
+          continue;
+        }
+        if (op.entryStrategy === "ramp" && pts.length >= 2 && pIdx === 0 && sIdx === 0) {
+          const [rx, ry] = toMach(pts[1]);
+          const lDown = emit(`G1 X${xyFmt(rx)} Y${xyFmt(ry)} Z${zOut(-passDepth)} F${Math.round(op.feedRate)}`);
+          pushMove(lDown, "ramp", path2.kind, op.id, op.toolNumber, path2.toolDiameter, passNumber, passes, [pts[1][0], pts[1][1], -passDepth], op.feedRate);
+          const lBack = emit(`G1 X${xyFmt(sx)} Y${xyFmt(sy)} F${Math.round(op.feedRate)}`);
+          pushMove(lBack, "cut", path2.kind, op.id, op.toolNumber, path2.toolDiameter, passNumber, passes, [pts[0][0], pts[0][1], -passDepth], op.feedRate);
+          lastDepth = passDepth;
+        } else if (Math.abs(lastDepth - passDepth) > 1e-5 || pIdx === 0 && sIdx === 0) {
+          const lPlunge = emit(`G1 Z${zOut(-passDepth)} F${Math.round(op.plungeRate)}`);
+          pushMove(lPlunge, "plunge", path2.kind, op.id, op.toolNumber, path2.toolDiameter, passNumber, passes, [pts[0][0], pts[0][1], -passDepth], op.plungeRate);
+          lastDepth = passDepth;
+        }
+        for (let i = 1; i < pts.length; i++) {
+          const [mx, my] = toMach(pts[i]);
+          const lCut = emit(
+            isSyntec && i > 1 ? `X${xyFmt(mx)} Y${xyFmt(my)} Z${zOut(-passDepth)}` : `G1 X${xyFmt(mx)} Y${xyFmt(my)} Z${zOut(-passDepth)} F${Math.round(op.feedRate)}`
+          );
+          pushMove(lCut, "cut", path2.kind, op.id, op.toolNumber, path2.toolDiameter, passNumber, passes, [pts[i][0], pts[i][1], -passDepth], op.feedRate);
+        }
+        lastPt = pts[pts.length - 1];
       }
     }
     if (op.compensation === "controller-g41" || op.compensation === "controller-g42") emit(`G40`);
     const lEndRet = emit(`G0 Z${safeZStr}`);
-    pushMove(lEndRet, "retract", path2.kind, op.id, op.toolNumber, path2.toolDiameter, passes, passes, [cur[0], cur[1], safeZTopRel], rapidRate);
+    pushMove(lEndRet, "retract", leadPath.kind, op.id, op.toolNumber, leadPath.toolDiameter, passes, passes, [cur[0], cur[1], safeZTopRel], rapidRate);
   }
   if (isSyntec) {
     emit(`G0 Z${parkZ.toFixed(4)}`);
@@ -5338,14 +5489,12 @@ var IsoGcodeEmitter = {
     const lines = isSyntecDialect ? [
       `(${header.programName})`,
       `(STOCK) (X=${header.stockW.toFixed(3)}, Y=${header.stockH.toFixed(3)}, Z=${header.stockThk.toFixed(3)})`,
-      "G90 G80 G54",
-      "G61"
+      "G90 G80 G54"
     ] : [
       ...opts.headerLines,
       `(${profile.vendor} ${profile.model} - ${header.programName} - SIDE:${header.side.toUpperCase()})`,
       opts.unitCode,
-      "G90 G17",
-      "G61"
+      "G90 G17"
     ];
     let lineNo = opts.lineStep;
     const push = (cmd) => {
@@ -6013,7 +6162,7 @@ var PostProcessorRegistry = class {
               lineStep: 10,
               toolChangeTemplate: "T{slot}\nG43 H{slot}",
               supportsCannedDrill: false,
-              headerLines: ["G90 G80 G54", "G61"],
+              headerLines: ["G90 G80 G54"],
               footerLines: ["G0 Z120.0000", "G0 X0.0000 Y3050.0000", "M5", "M30"],
               precisionDigits: 4
             } : {
@@ -6740,4 +6889,18 @@ assert.equal(migratedIzzat.machineProfiles[0].defaultSafeZ, 70);
 assert.equal(migratedIzzat.machineProfiles[0].parkZ, 120);
 assert.equal(migratedIzzat.machineProfiles[0].homeY, 3050);
 assert.equal(migratedIzzat.machineProfiles[0].activeCutToolNumber, 4);
+assert.equal(migratedIzzat.cncSimulation.exactStopG61, false, "migrated Syntec settings default G61 off");
+assert.equal(migratedIzzat.cncSimulation.exactStopMigratedV1, true);
+assert.equal(emitted.content.includes("G61"), false, "registry Syntec emitter outputs G90 G80 G54 without G61");
+assert.equal(ptp.program.includes("G61"), false, "PTP Syntec output omits G61 by default");
+var legacyWithG61 = migrateSettings({
+  ...DEFAULT_SETTINGS,
+  cncSimulation: { ...DEFAULT_SETTINGS.cncSimulation, exactStopG61: true, exactStopMigratedV1: void 0 }
+});
+assert.equal(legacyWithG61.cncSimulation.exactStopG61, false, "legacy saved exactStopG61: true migrates off for Syntec E60 G54");
+var explicitG61 = migrateSettings({
+  ...DEFAULT_SETTINGS,
+  cncSimulation: { ...DEFAULT_SETTINGS.cncSimulation, exactStopG61: true, exactStopMigratedV1: true }
+});
+assert.equal(explicitG61.cncSimulation.exactStopG61, true, "explicit opt-in exactStopG61: true is preserved after migration");
 console.log("syntecPost.regression.test.ts: ALL PASSED");

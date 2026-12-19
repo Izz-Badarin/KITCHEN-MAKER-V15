@@ -576,6 +576,10 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
     machineParkZ: activeIsWorkshopLinked
       ? 120
       : positiveCncValue(savedCncSimulation?.machineParkZ, cncDefaults.machineParkZ ?? 120),
+    exactStopG61: savedCncSimulation?.exactStopMigratedV1
+      ? savedCncSimulation.exactStopG61 === true
+      : false,
+    exactStopMigratedV1: true,
   };
   for (const profile of base.machineProfiles) {
     let activeCutTool = profile.tools.find((tool) =>
@@ -978,7 +982,8 @@ export const DEFAULT_SETTINGS: Settings = {
     machineHomeX: 0,
     machineHomeY: 3050,
     machineParkZ: 120,
-    exactStopG61: true,
+    exactStopG61: false,
+    exactStopMigratedV1: true,
   },
   toolpathValidationRecords: [],
   manufacturingMethods: defaultManufacturingMethods(),

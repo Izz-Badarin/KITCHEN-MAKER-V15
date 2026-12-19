@@ -42,7 +42,8 @@ import {
   type SizeOverrides,
   type SkipNestOverrides,
 } from "../lib/model";
-import { applyManualPlacementsToGroups, runNesting, type NestRunProgress, type Sheet } from "../lib/nesting";
+import { applyManualPlacementsToGroups, nestingPartsSig, nestingSettingsSig, primeNestCache, runNesting, type NestGroup, type NestRunProgress, type Sheet } from "../lib/nesting";
+import NestWorker from "../lib/nesting.worker?worker&inline";
 import {
   canMoveCncPart,
   cncProgramExtension,
@@ -223,37 +224,100 @@ export function CncTab({
   const [sheetIndex, setSheetIndex] = useState(0);
   const [runId, setRunId] = useState(0);
 
+  const cncPartsSig = useMemo(() => nestingPartsSig(partsForNesting), [partsForNesting]);
+  const cncNestSettingsSig = useMemo(() => nestingSettingsSig(settings), [settings]);
+  const partsForNestingRef = useRef(partsForNesting);
+  partsForNestingRef.current = partsForNesting;
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+
   useEffect(() => {
     let cancelled = false;
-    if (!partsForNesting.length) {
+    const currentParts = partsForNestingRef.current;
+    const currentSettings = settingsRef.current;
+    if (!currentParts.length) {
       setNestProgress({ running: false, phase: "No parts selected", done: 0, total: 0, groups: [] });
       return;
     }
     setNestError(null);
     setNestProgress((c) => ({ ...c, running: true, phase: "Preparing nested sheets…", done: 0 }));
-    void runNesting(
-      partsForNesting,
-      settings,
-      (p) => {
-        if (!cancelled) setNestProgress((c) => ({ ...p, groups: c.groups }));
-      },
-      () => cancelled,
-    )
-      .then((groups) => {
-        if (!cancelled) {
-          setNestProgress({ running: false, phase: "Nesting complete", done: groups.length, total: groups.length, groups });
+
+    let activeWorker: Worker | null = null;
+    const runFallback = () => {
+      if (cancelled) return;
+      let lastPush = 0;
+      void runNesting(
+        currentParts,
+        currentSettings,
+        (p) => {
+          if (cancelled) return;
+          const now = performance.now();
+          if (!p.running || lastPush === 0 || now - lastPush >= 120) {
+            lastPush = now;
+            setNestProgress((c) => ({ ...p, groups: c.groups }));
+          }
+        },
+        () => cancelled,
+      )
+        .then((groups) => {
+          if (!cancelled) {
+            primeNestCache(currentParts, currentSettings, groups);
+            setNestProgress({ running: false, phase: "Nesting complete", done: groups.length, total: groups.length, groups });
+          }
+        })
+        .catch((error: unknown) => {
+          if (!cancelled) {
+            setNestError(`Nesting error: ${error instanceof Error ? error.message : String(error)}`);
+            setNestProgress({ ...EMPTY_NEST_PROGRESS, phase: "Nesting failed" });
+          }
+        });
+    };
+
+    try {
+      const w = new NestWorker();
+      activeWorker = w;
+      let lastPush = 0;
+      let finalGroups: NestGroup[] = [];
+      w.onmessage = (e: MessageEvent) => {
+        if (cancelled) return;
+        const m = e.data as { type: string; p?: NestRunProgress; message?: string };
+        if (m.type === "progress" && m.p) {
+          if (m.p.groups.length > 0) finalGroups = m.p.groups;
+          const now = performance.now();
+          if (!m.p.running || lastPush === 0 || now - lastPush >= 120) {
+            lastPush = now;
+            setNestProgress((c) => ({ ...m.p!, groups: c.groups }));
+          }
+        } else if (m.type === "done") {
+          w.terminate();
+          if (activeWorker === w) activeWorker = null;
+          primeNestCache(currentParts, currentSettings, finalGroups);
+          setNestProgress({ running: false, phase: "Nesting complete", done: finalGroups.length, total: finalGroups.length, groups: finalGroups });
+        } else if (m.type === "error") {
+          w.terminate();
+          if (activeWorker === w) activeWorker = null;
+          runFallback();
         }
-      })
-      .catch((error: unknown) => {
-        if (!cancelled) {
-          setNestError(`Nesting error: ${error instanceof Error ? error.message : String(error)}`);
-          setNestProgress({ ...EMPTY_NEST_PROGRESS, phase: "Nesting failed" });
-        }
-      });
+      };
+      w.onerror = () => {
+        w.terminate();
+        if (activeWorker === w) activeWorker = null;
+        runFallback();
+      };
+      w.postMessage({ type: "run", parts: currentParts, settings: currentSettings });
+    } catch {
+      runFallback();
+    }
+
     return () => {
       cancelled = true;
+      if (activeWorker) {
+        activeWorker.postMessage({ type: "stop" });
+        activeWorker.terminate();
+        activeWorker = null;
+      }
     };
-  }, [partsForNesting, settings, runId]);
+  }, [cncPartsSig, cncNestSettingsSig, runId]);
 
   const groups = useMemo(
     () => applyManualPlacementsToGroups(nestProgress.groups, manualSheetPlacements, settings),
@@ -342,7 +406,7 @@ export function CncTab({
   const [holdDownMode, setHoldDownMode] = useState<CncHoldDownMode>(() => simCfg.holdDownMode ?? "none");
   const [onionSkinMm, setOnionSkinMm] = useState<number>(() => simCfg.onionSkinMm ?? 0.5);
   const [useCannedDrill, setUseCannedDrill] = useState<boolean>(() => simCfg.useCannedDrill ?? false);
-  const [exactStopG61, setExactStopG61] = useState<boolean>(() => simCfg.exactStopG61 ?? true);
+  const [exactStopG61, setExactStopG61] = useState<boolean>(() => simCfg.exactStopG61 ?? false);
   const [vacuumControl, setVacuumControl] = useState<boolean>(() => simCfg.vacuumControl ?? false);
   const [parkMode, setParkMode] = useState<CncParkMode>(() => simCfg.parkMode ?? "safe-z");
   const [optimizeRapids, setOptimizeRapids] = useState<boolean>(() => simCfg.optimizeRapids ?? true);
@@ -2186,6 +2250,7 @@ export function CncTab({
                       onionSkinMm,
                       useCannedDrill,
                       exactStopG61,
+                      exactStopMigratedV1: true,
                       vacuumControl,
                       parkMode,
                       optimizeRapids,

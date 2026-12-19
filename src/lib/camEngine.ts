@@ -452,22 +452,13 @@ export function generateOperationToolpaths(
         depth: op.depth,
       }];
     }
-    // Pocket clear larger hole with smaller router bit
+    // Pocket clear larger hole with smaller router bit — ArtCAM 2018 inside-out order
     const outerRadius = Math.max(0.1, (targetDia - toolDia) / 2);
-    const out: Toolpath[] = [];
+    const radii: number[] = [];
     for (let r = outerRadius; r > 0.05; r -= stepOverMm) {
-      out.push({
-        id: `${op.id}-ring-${out.length + 1}`,
-        kind: "hole",
-        center: c,
-        radius: Number(r.toFixed(3)),
-        closed: true,
-        toolNumber: op.toolNumber,
-        toolDiameter: toolDia,
-        depth: op.depth,
-      });
+      radii.push(Number(r.toFixed(3)));
     }
-    out.push({
+    const out: Toolpath[] = [{
       id: `${op.id}-center`,
       kind: "hole",
       center: c,
@@ -476,6 +467,18 @@ export function generateOperationToolpaths(
       toolNumber: op.toolNumber,
       toolDiameter: toolDia,
       depth: op.depth,
+    }];
+    radii.reverse().forEach((r, idx) => {
+      out.push({
+        id: `${op.id}-ring-${idx + 1}`,
+        kind: "hole",
+        center: c,
+        radius: r,
+        closed: true,
+        toolNumber: op.toolNumber,
+        toolDiameter: toolDia,
+        depth: op.depth,
+      });
     });
     return out;
   }
@@ -976,7 +979,7 @@ export function generatePointToPointProgram(
       : topRelZ.toFixed(3);
   const cleanComment = (s: string) => s.replace(/[()]/g, "").trim();
 
-  const exactStopG61 = options.exactStopG61 !== false;
+  const exactStopG61 = options.exactStopG61 === true;
   if (isSyntec) {
     emit(`(${cleanComment(`${part.cabName} - ${part.name}`)})`);
     emit(`(STOCK) (X=${part.w.toFixed(3)}, Y=${part.h.toFixed(3)}, Z=${part.thickness.toFixed(3)})`);
@@ -999,22 +1002,37 @@ export function generatePointToPointProgram(
   }
 
   // Group by tool / drill-spindle selector while keeping inside features before outside contour
+  // and keeping every sub-path of the same operation (e.g. pocket lanes + finish perimeter) together.
   const orderedPaths = [...paths].sort((a, b) => {
     const opA = pathToOp.get(a.id);
     const opB = pathToOp.get(b.id);
-    const isOuterA = a.kind === "profile" ? 1 : 0;
-    const isOuterB = b.kind === "profile" ? 1 : 0;
+    const isOuterA = (opA?.type === "profile" || a.kind === "profile") ? 1 : 0;
+    const isOuterB = (opB?.type === "profile" || b.kind === "profile") ? 1 : 0;
     if (isOuterA !== isOuterB) return isOuterA - isOuterB;
     const toolA = opA?.toolNumber ?? a.toolNumber;
     const toolB = opB?.toolNumber ?? b.toolNumber;
     if (toolA !== toolB) return toolA - toolB;
-    const rank = { hole: 0, groove: 1, cutout: 2, profile: 3 };
-    return rank[a.kind] - rank[b.kind];
+    const opRank = (op: CncOperationSpec | undefined, path: Toolpath) => {
+      if (op?.type === "pocket") return 2;
+      if (op?.type === "groove" || op?.type === "rabbet") return 1;
+      if (op?.type === "cutout") return 3;
+      if (op?.type === "profile") return 4;
+      if (op) return 0;
+      return { hole: 0, groove: 1, cutout: 3, profile: 4 }[path.kind];
+    };
+    const rDiff = opRank(opA, a) - opRank(opB, b);
+    if (rDiff !== 0) return rDiff;
+    if (opA && opB && opA.id !== opB.id) return opA.id.localeCompare(opB.id);
+    return 0;
   });
 
   let activeSelectorKey = "";
   let toolChanges = 0;
 
+  // Group consecutive paths sharing the same parent operation & tool selector
+  // so grooves, pockets, large holes, and profiles stay down until finished.
+  type DrillSpindleSpec = NonNullable<typeof drillUnit>["verticalSpindles"][number];
+  const opGroups: { op: CncOperationSpec; selectorKey: string; spindle: DrillSpindleSpec | undefined; toolDesc: string; paths: Toolpath[] }[] = [];
   for (const path of orderedPaths) {
     const op = pathToOp.get(path.id);
     if (!op) continue;
@@ -1024,6 +1042,16 @@ export function generatePointToPointProgram(
     const selectorKey = spindle ? spindle.spindleCode : `T${op.toolNumber}`;
     const slotTool = profile.tools.find((t) => t.toolNumber === op.toolNumber);
     const toolDesc = cleanComment(slotTool?.name || `Tool T${op.toolNumber}`);
+    const prev = opGroups.at(-1);
+    if (prev && prev.op.id === op.id && prev.selectorKey === selectorKey) {
+      prev.paths.push(path);
+    } else {
+      opGroups.push({ op, selectorKey, spindle, toolDesc, paths: [path] });
+    }
+  }
+
+  for (const group of opGroups) {
+    const { op, selectorKey, spindle, toolDesc, paths: groupPaths } = group;
 
     if (selectorKey !== activeSelectorKey) {
       const isFirstSelector = activeSelectorKey === "";
@@ -1067,21 +1095,22 @@ export function generatePointToPointProgram(
     const passDepths = computeEqualStepDownDepths(depth, stepDown);
     const passes = passDepths.length;
     const equalStep = passes > 0 ? depth / passes : depth;
+    const leadPath = groupPaths[0]!;
 
     // Edge drilling move
-    if (op.type === "drill-edge" && path.center) {
+    if (op.type === "drill-edge" && leadPath.center) {
       const halfZ = -part.thickness / 2;
       const retractLine = emit(`G0 Z${safeZStr}`);
       pushMove(retractLine, "retract", "hole", op.id, op.toolNumber, op.diameter, 1, 1, [cur[0], cur[1], safeZTopRel], rapidRate);
       const approachOffset = op.face === "edge-left" ? -15 : op.face === "edge-right" ? 15 : 0;
       const approachYOffset = op.face === "edge-front" ? -15 : op.face === "edge-back" ? 15 : 0;
-      const appPt: [number, number] = [path.center[0] + approachOffset, path.center[1] + approachYOffset];
+      const appPt: [number, number] = [leadPath.center[0] + approachOffset, leadPath.center[1] + approachYOffset];
       const [ax, ay] = toMach(appPt);
       const lApp = emit(`(EDGE BORE ${op.face.toUpperCase()} D${op.diameter} x ${depth.toFixed(1)}mm)`);
       emit(`G0 X${xyFmt(ax)} Y${xyFmt(ay)} Z${zOut(halfZ)}`);
       pushMove(lApp + 1, "rapid", "hole", op.id, op.toolNumber, op.diameter, 1, 1, [appPt[0], appPt[1], halfZ], rapidRate);
-      const boreTargetX = op.face === "edge-left" ? path.center[0] + depth : op.face === "edge-right" ? path.center[0] - depth : path.center[0];
-      const boreTargetY = op.face === "edge-front" ? path.center[1] + depth : op.face === "edge-back" ? path.center[1] - depth : path.center[1];
+      const boreTargetX = op.face === "edge-left" ? leadPath.center[0] + depth : op.face === "edge-right" ? leadPath.center[0] - depth : leadPath.center[0];
+      const boreTargetY = op.face === "edge-front" ? leadPath.center[1] + depth : op.face === "edge-back" ? leadPath.center[1] - depth : leadPath.center[1];
       const [bx, by] = toMach([boreTargetX, boreTargetY]);
       const lCut = emit(`G1 X${xyFmt(bx)} Y${xyFmt(by)} F${Math.round(op.plungeRate)}`);
       pushMove(lCut, "plunge", "hole", op.id, op.toolNumber, op.diameter, 1, 1, [boreTargetX, boreTargetY, halfZ], op.plungeRate);
@@ -1092,77 +1121,114 @@ export function generatePointToPointProgram(
       continue;
     }
 
-    // Direct vertical drill
-    if (path.center && path.radius === 0) {
-      const [mx, my] = toMach(path.center);
+    // Single direct vertical drill
+    if (groupPaths.length === 1 && leadPath.center && leadPath.radius === 0) {
+      const [mx, my] = toMach(leadPath.center);
       const lClr = emit(`G0 Z${safeZStr}`);
       pushMove(lClr, "retract", "hole", op.id, op.toolNumber, op.diameter, 1, 1, [cur[0], cur[1], safeZTopRel], rapidRate);
       const lRap = emit(`G0 X${xyFmt(mx)} Y${xyFmt(my)}`);
-      pushMove(lRap, "rapid", "hole", op.id, op.toolNumber, op.diameter, 1, 1, [path.center[0], path.center[1], safeZTopRel], rapidRate);
+      pushMove(lRap, "rapid", "hole", op.id, op.toolNumber, op.diameter, 1, 1, [leadPath.center[0], leadPath.center[1], safeZTopRel], rapidRate);
       if (options.useCannedDrill !== false && !isSyntec) {
         const peck = depth > stepDown;
         const cmd = peck
           ? `G83 X${xyFmt(mx)} Y${xyFmt(my)} Z${zOut(-depth)} R${zOut(2)} Q${equalStep.toFixed(2)} F${Math.round(op.plungeRate)}`
           : `G81 X${xyFmt(mx)} Y${xyFmt(my)} Z${zOut(-depth)} R${zOut(2)} F${Math.round(op.plungeRate)}`;
         const lDrill = emit(cmd);
-        pushMove(lDrill, "plunge", "hole", op.id, op.toolNumber, op.diameter, 1, 1, [path.center[0], path.center[1], -depth], op.plungeRate);
+        pushMove(lDrill, "plunge", "hole", op.id, op.toolNumber, op.diameter, 1, 1, [leadPath.center[0], leadPath.center[1], -depth], op.plungeRate);
         emit(`G80`);
       } else {
         const lPlunge = emit(`G1 Z${zOut(-depth)} F${Math.round(op.plungeRate)}`);
-        pushMove(lPlunge, "plunge", "hole", op.id, op.toolNumber, op.diameter, 1, 1, [path.center[0], path.center[1], -depth], op.plungeRate);
+        pushMove(lPlunge, "plunge", "hole", op.id, op.toolNumber, op.diameter, 1, 1, [leadPath.center[0], leadPath.center[1], -depth], op.plungeRate);
       }
       const lRet = emit(`G0 Z${safeZStr}`);
-      pushMove(lRet, "retract", "hole", op.id, op.toolNumber, op.diameter, 1, 1, [path.center[0], path.center[1], safeZTopRel], rapidRate);
+      pushMove(lRet, "retract", "hole", op.id, op.toolNumber, op.diameter, 1, 1, [leadPath.center[0], leadPath.center[1], safeZTopRel], rapidRate);
       continue;
     }
 
-    // Circle or polyline contour / groove / pocket
-    const rawPts: [number, number][] = path.center && path.radius != null && path.radius > 0
-      ? Array.from({ length: 33 }, (_, i) => {
-          const a = (i / 32) * Math.PI * 2;
-          return [path.center![0] + Math.cos(a) * path.radius!, path.center![1] + Math.sin(a) * path.radius!] as [number, number];
-        })
-      : (path.closed && (path.points?.length ?? 0) > 2 ? [...path.points!, path.points![0]] : path.points ?? []);
-    if (!rawPts.length) continue;
-    const pts = conventionalCutPoints(path, rawPts, setup.origin);
+    // Build point lists for every ring / lane / contour in the operation
+    const prepared = groupPaths
+      .map((path) => {
+        if (path.center && path.radius === 0) {
+          return { path, pts: [path.center], isCenterPlunge: true };
+        }
+        const rawPts: [number, number][] = path.center && path.radius != null && path.radius > 0
+          ? Array.from({ length: 33 }, (_, i) => {
+              const a = (i / 32) * Math.PI * 2;
+              return [path.center![0] + Math.cos(a) * path.radius!, path.center![1] + Math.sin(a) * path.radius!] as [number, number];
+            })
+          : (path.closed && (path.points?.length ?? 0) > 2 ? [...path.points!, path.points![0]] : path.points ?? []);
+        if (!rawPts.length) return null;
+        return { path, pts: conventionalCutPoints(path, rawPts, setup.origin), isCenterPlunge: false };
+      })
+      .filter((item): item is { path: Toolpath; pts: [number, number][]; isCenterPlunge: boolean } => Boolean(item && item.pts.length));
+    if (!prepared.length) continue;
 
     if (op.compensation === "controller-g41") emit(`G41 D${op.toolNumber}`);
     else if (op.compensation === "controller-g42") emit(`G42 D${op.toolNumber}`);
 
+    // Entry rapid at safe Z happens ONCE per operation.
+    const [esx, esy] = toMach(prepared[0].pts[0]);
+    const lClr = emit(`G0 Z${safeZStr}`);
+    pushMove(lClr, "retract", leadPath.kind, op.id, op.toolNumber, leadPath.toolDiameter, 1, passes, [cur[0], cur[1], safeZTopRel], rapidRate);
+    const lRap = emit(`G0 X${xyFmt(esx)} Y${xyFmt(esy)}`);
+    pushMove(lRap, "rapid", leadPath.kind, op.id, op.toolNumber, leadPath.toolDiameter, 1, passes, [prepared[0].pts[0][0], prepared[0].pts[0][1], safeZTopRel], rapidRate);
+
+    let lastPt: [number, number] = prepared[0].pts[0];
+    let lastDepth = 0;
+
     for (let pIdx = 0; pIdx < passes; pIdx++) {
       const passNumber = pIdx + 1;
       const passDepth = passDepths[pIdx] ?? depth;
-      const [sx, sy] = toMach(pts[0]);
-      const lClr = emit(`G0 Z${safeZStr}`);
-      pushMove(lClr, "retract", path.kind, op.id, op.toolNumber, path.toolDiameter, passNumber, passes, [cur[0], cur[1], safeZTopRel], rapidRate);
-      const lRap = emit(`G0 X${xyFmt(sx)} Y${xyFmt(sy)}`);
-      pushMove(lRap, "rapid", path.kind, op.id, op.toolNumber, path.toolDiameter, passNumber, passes, [pts[0][0], pts[0][1], safeZTopRel], rapidRate);
+      const isSingleOpen = prepared.length === 1 && !prepared[0].path.closed && !prepared[0].isCenterPlunge;
 
-      if (op.entryStrategy === "ramp" && pts.length >= 2) {
-        const [rx, ry] = toMach(pts[1]);
-        const lDown = emit(`G1 X${xyFmt(rx)} Y${xyFmt(ry)} Z${zOut(-passDepth)} F${Math.round(op.feedRate)}`);
-        pushMove(lDown, "ramp", path.kind, op.id, op.toolNumber, path.toolDiameter, passNumber, passes, [pts[1][0], pts[1][1], -passDepth], op.feedRate);
-        const lBack = emit(`G1 X${xyFmt(sx)} Y${xyFmt(sy)} F${Math.round(op.feedRate)}`);
-        pushMove(lBack, "cut", path.kind, op.id, op.toolNumber, path.toolDiameter, passNumber, passes, [pts[0][0], pts[0][1], -passDepth], op.feedRate);
-      } else {
-        const lPlunge = emit(`G1 Z${zOut(-passDepth)} F${Math.round(op.plungeRate)}`);
-        pushMove(lPlunge, "plunge", path.kind, op.id, op.toolNumber, path.toolDiameter, passNumber, passes, [pts[0][0], pts[0][1], -passDepth], op.plungeRate);
-      }
+      for (let sIdx = 0; sIdx < prepared.length; sIdx++) {
+        const { path, pts: basePts, isCenterPlunge } = prepared[sIdx];
+        const pts = isSingleOpen && pIdx % 2 === 1 ? [...basePts].reverse() : basePts;
+        const [sx, sy] = toMach(pts[0]);
 
-      for (let i = 1; i < pts.length; i++) {
-        const [mx, my] = toMach(pts[i]);
-        const lCut = emit(
-          isSyntec && i > 1
-            ? `X${xyFmt(mx)} Y${xyFmt(my)} Z${zOut(-passDepth)}`
-            : `G1 X${xyFmt(mx)} Y${xyFmt(my)} Z${zOut(-passDepth)} F${Math.round(op.feedRate)}`,
-        );
-        pushMove(lCut, "cut", path.kind, op.id, op.toolNumber, path.toolDiameter, passNumber, passes, [pts[i][0], pts[i][1], -passDepth], op.feedRate);
+        // Step over in XY at cut depth (zero positive-Z retract inside feature)
+        if ((pIdx > 0 || sIdx > 0) && Math.hypot(pts[0][0] - lastPt[0], pts[0][1] - lastPt[1]) > 1e-4) {
+          const lStep = emit(`G1 X${xyFmt(sx)} Y${xyFmt(sy)} F${Math.round(op.feedRate)}`);
+          pushMove(lStep, "cut", path.kind, op.id, op.toolNumber, path.toolDiameter, passNumber, passes, [pts[0][0], pts[0][1], -lastDepth], op.feedRate);
+          lastPt = pts[0];
+        }
+
+        if (isCenterPlunge) {
+          const lPlunge = emit(`G1 Z${zOut(-passDepth)} F${Math.round(op.plungeRate)}`);
+          pushMove(lPlunge, "plunge", path.kind, op.id, op.toolNumber, path.toolDiameter, passNumber, passes, [pts[0][0], pts[0][1], -passDepth], op.plungeRate);
+          lastDepth = passDepth;
+          continue;
+        }
+
+        if (op.entryStrategy === "ramp" && pts.length >= 2 && pIdx === 0 && sIdx === 0) {
+          const [rx, ry] = toMach(pts[1]);
+          const lDown = emit(`G1 X${xyFmt(rx)} Y${xyFmt(ry)} Z${zOut(-passDepth)} F${Math.round(op.feedRate)}`);
+          pushMove(lDown, "ramp", path.kind, op.id, op.toolNumber, path.toolDiameter, passNumber, passes, [pts[1][0], pts[1][1], -passDepth], op.feedRate);
+          const lBack = emit(`G1 X${xyFmt(sx)} Y${xyFmt(sy)} F${Math.round(op.feedRate)}`);
+          pushMove(lBack, "cut", path.kind, op.id, op.toolNumber, path.toolDiameter, passNumber, passes, [pts[0][0], pts[0][1], -passDepth], op.feedRate);
+          lastDepth = passDepth;
+        } else if (Math.abs(lastDepth - passDepth) > 1e-5 || (pIdx === 0 && sIdx === 0)) {
+          const lPlunge = emit(`G1 Z${zOut(-passDepth)} F${Math.round(op.plungeRate)}`);
+          pushMove(lPlunge, "plunge", path.kind, op.id, op.toolNumber, path.toolDiameter, passNumber, passes, [pts[0][0], pts[0][1], -passDepth], op.plungeRate);
+          lastDepth = passDepth;
+        }
+
+        for (let i = 1; i < pts.length; i++) {
+          const [mx, my] = toMach(pts[i]);
+          const lCut = emit(
+            isSyntec && i > 1
+              ? `X${xyFmt(mx)} Y${xyFmt(my)} Z${zOut(-passDepth)}`
+              : `G1 X${xyFmt(mx)} Y${xyFmt(my)} Z${zOut(-passDepth)} F${Math.round(op.feedRate)}`,
+          );
+          pushMove(lCut, "cut", path.kind, op.id, op.toolNumber, path.toolDiameter, passNumber, passes, [pts[i][0], pts[i][1], -passDepth], op.feedRate);
+        }
+        lastPt = pts[pts.length - 1];
       }
     }
 
     if (op.compensation === "controller-g41" || op.compensation === "controller-g42") emit(`G40`);
     const lEndRet = emit(`G0 Z${safeZStr}`);
-    pushMove(lEndRet, "retract", path.kind, op.id, op.toolNumber, path.toolDiameter, passes, passes, [cur[0], cur[1], safeZTopRel], rapidRate);
+    pushMove(lEndRet, "retract", leadPath.kind, op.id, op.toolNumber, leadPath.toolDiameter, passes, passes, [cur[0], cur[1], safeZTopRel], rapidRate);
   }
 
   if (isSyntec) {

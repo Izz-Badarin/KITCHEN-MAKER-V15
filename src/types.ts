@@ -1221,8 +1221,9 @@ export interface CncSimulationSettings {
   machineHomeX?: number;
   machineHomeY?: number;
   machineParkZ?: number;
-  /** Emit G61 exact-stop mode so CNC controllers cut sharp 90° corners instead of rounding via G64 blending */
+  /** Emit G61 exact-stop mode (off by default to match Syntec E60 G90 G80 G54 reference format) */
   exactStopG61?: boolean;
+  exactStopMigratedV1?: boolean;
 }
 
 export type WorkOriginSetting = "bottom-left" | "bottom-right" | "top-left" | "top-right";

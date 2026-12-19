@@ -75,8 +75,12 @@ assert.equal(opPaths.find((path) => path.id === "cutout-round")?.radius, 8, "rou
 assert.deepEqual(opPaths.find((path) => path.id === "cutout-square")?.points?.[0], [42, 12], "rectangular cutout path offsets inward");
 assert.ok(
   opPaths.filter((path) => path.id.startsWith("hole-0-ring-")).map((path) => path.radius)
-    .every((radius, index) => radius != null && Math.abs(radius - [4, 2.4, 0.8][index]) < 1e-8),
-  "concentric pocket lanes are spaced by 40% of the cutter diameter",
+    .every((radius, index) => radius != null && Math.abs(radius - [0.8, 2.4, 4][index]) < 1e-8),
+  "concentric pocket lanes are spaced by 40% of the cutter diameter inside-out",
+);
+assert.ok(
+  opPaths.findIndex((path) => path.id === "hole-0-center") < opPaths.findIndex((path) => path.id === "hole-0-ring-1"),
+  "router-bored holes clear the center core before stepping outward to concentric rings",
 );
 assert.ok(opPaths.some((path) => path.id === "hole-0-center" && path.radius === 0), "router-bored holes clear the center instead of leaving a plug");
 const groovePaths = opPaths.filter((path) => path.kind === "groove");

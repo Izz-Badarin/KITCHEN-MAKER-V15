@@ -18,6 +18,151 @@ export function nestingPartKey(part: Pick<Part, "cabId" | "name" | "w" | "h" | "
   return [part.cabId, part.name, part.w, part.h, part.material, part.matId ?? "", part.thickness].join("|");
 }
 
+export function nestingPartsSig(parts: Part[]): string {
+  let s = "";
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i];
+    if (i > 0) s += "|";
+    const bandCount = p.band ? (p.band.top ? 1 : 0) + (p.band.bottom ? 2 : 0) + (p.band.left ? 4 : 0) + (p.band.right ? 8 : 0) : 0;
+    s += `${p.cabId}:${p.name}:${p.w}x${p.h}:${p.qty}:${p.material}:${p.matId ?? ""}:${p.thickness ?? ""}:${p.grain ? 1 : 0}:${p.noRotate ? 1 : 0}:${p.skipNest ? 1 : 0}:${bandCount}:${p.holes.length}:${p.grooves.length}:${p.drawerSlideLengthMm ?? ""}:${p.drawerSlideAxis ?? ""}`;
+    if (p.cutouts?.length) {
+      s += ":";
+      for (const c of p.cutouts) s += `${c.id},${c.shape},${c.x},${c.y},${c.width ?? ""},${c.height ?? ""},${c.diameter ?? ""},${c.label ?? ""};`;
+    }
+  }
+  return s;
+}
+
+/** Overhang added past each end of the nominal drawer slide length during CNC groove machining (mm). */
+export const DRAWER_SLIDE_GROOVE_OVERHANG_MM = 2.5;
+
+/** Axis and per-end overhang (mm) of a drawer slide groove extending past the part edge during CNC machining. */
+export function drawerSlideGrooveGeometry(
+  part: Pick<Part, "w" | "h" | "grooves" | "drawerSlideLengthMm" | "drawerSlideAxis">,
+): { horizontal: boolean; overhang: number } | null {
+  const slideLength = part.drawerSlideLengthMm;
+  if (typeof slideLength !== "number" || !Number.isFinite(slideLength) || slideLength <= 0 || !part.grooves.length) return null;
+  const groove = part.grooves.find((g) => g.kind !== "slot");
+  if (!groove) return null;
+  const horizontal = part.drawerSlideAxis
+    ? part.drawerSlideAxis === "x"
+    : Math.abs(groove.x2 - groove.x1) >= Math.abs(groove.y2 - groove.y1);
+  const sideLength = horizontal ? part.w : part.h;
+  if (sideLength <= 0) return null;
+  const grooveLength = slideLength + 2 * DRAWER_SLIDE_GROOVE_OVERHANG_MM;
+  return { horizontal, overhang: Math.max(0, (grooveLength - sideLength) / 2) };
+}
+
+function padItemsForSlideGroove(items: Item[], clr: number): Item[] {
+  return items.map((it) => {
+    const geom = drawerSlideGrooveGeometry(it.part);
+    if (!geom || geom.overhang <= 0) return it;
+    const extraPad = Math.max(0, Math.ceil((geom.overhang - clr + 0.05) * 10) / 10);
+    if (extraPad <= 0) return it;
+    return geom.horizontal
+      ? { ...it, w: it.w + 2 * extraPad }
+      : { ...it, h: it.h + 2 * extraPad };
+  });
+}
+
+function unpadGroupSlideGrooves(g: NestGroup, S: Settings): NestGroup {
+  let touched = false;
+  for (const s of g.sheets) {
+    let sheetTouched = false;
+    for (const pp of s.placed) {
+      const trueW = pp.rotated ? pp.part.h : pp.part.w;
+      const trueH = pp.rotated ? pp.part.w : pp.part.h;
+      if (pp.w > trueW + 1e-4 || pp.h > trueH + 1e-4) {
+        pp.x += (pp.w - trueW) / 2;
+        pp.y += (pp.h - trueH) / 2;
+        pp.w = trueW;
+        pp.h = trueH;
+        sheetTouched = true;
+      }
+    }
+    if (sheetTouched) {
+      touched = true;
+      const SW = s.sheetW || S.sheetW;
+      const SH = s.sheetH || S.sheetH;
+      const usable = usableSheetSize(SW, SH, S);
+      s.usedArea = s.placed.reduce((a, p) => a + p.w * p.h, 0);
+      s.util = s.usedArea / Math.max(1, usable.width * usable.height);
+    }
+  }
+  if (!touched) return g;
+  const totalArea = g.sheets.reduce((a, s) => a + s.usedArea, 0);
+  const avgUtil = g.sheets.length ? g.sheets.reduce((a, s) => a + s.util, 0) / g.sheets.length : 0;
+  return { ...g, totalArea, avgUtil };
+}
+
+export function nestingSettingsSig(S: Settings): string {
+  const mats = (S.plyMaterials ?? [])
+    .map((m) => `${m.id}:${m.name}:${m.solid ? 1 : 0}:${m.sheetW ?? ""}:${m.sheetH ?? ""}`)
+    .join(",");
+  const ms = S.materialSheets;
+  const offcuts =
+    S.useSavedOffcuts === true
+      ? (S.offcutLibrary ?? []).map((o) => `${o.id}:${o.material}:${o.matId ?? ""}:${o.thickness}:${o.w}x${o.h}`).join(",")
+      : "";
+  return [
+    S.sheetW,
+    S.sheetH,
+    S.sheetMargin,
+    S.partClearance,
+    S.bitDiameter,
+    S.maxSheets,
+    S.timeBudget,
+    S.grainLock ? 1 : 0,
+    S.nestFrom,
+    S.nestDirection,
+    S.minOffcut,
+    S.mdfSheet,
+    ms?.plywood ? `${ms.plywood.w}x${ms.plywood.h}` : "",
+    ms?.back ? `${ms.back.w}x${ms.back.h}` : "",
+    ms?.mdf ? `${ms.mdf.w}x${ms.mdf.h}` : "",
+    S.defaultPlyId,
+    S.kickInNesting !== false ? 1 : 0,
+    S.kickFitExistingSheets !== false ? 1 : 0,
+    S.ignoreNoRotate === true ? 1 : 0,
+    S.useSavedOffcuts === true ? 1 : 0,
+    S.cncSimulation?.origin ?? "bottom-left",
+    mats,
+    offcuts,
+  ].join("|");
+}
+
+function cloneNestGroups(groups: NestGroup[]): NestGroup[] {
+  return groups.map((g) => ({
+    ...g,
+    unplacedParts: g.unplacedParts.slice(),
+    deferredParts: g.deferredParts ? g.deferredParts.slice() : undefined,
+    sheets: g.sheets.map((s) => ({
+      ...s,
+      placed: s.placed.map((p) => ({ ...p })),
+      offcuts: s.offcuts.map((o) => ({ ...o })),
+    })),
+  }));
+}
+
+const NEST_RESULT_CACHE_MAX = 10;
+const NEST_RESULT_CACHE = new Map<string, NestGroup[]>();
+
+function nestCacheKey(parts: Part[], S: Settings): string {
+  return `${nestingSettingsSig(S)}::${nestingPartsSig(parts)}`;
+}
+
+export function primeNestCache(parts: Part[], S: Settings, groups: NestGroup[]): void {
+  if (!parts.length || !groups.length) return;
+  const key = nestCacheKey(parts, S);
+  if (NEST_RESULT_CACHE.has(key)) NEST_RESULT_CACHE.delete(key);
+  NEST_RESULT_CACHE.set(key, cloneNestGroups(groups));
+  while (NEST_RESULT_CACHE.size > NEST_RESULT_CACHE_MAX) {
+    const oldest = NEST_RESULT_CACHE.keys().next().value;
+    if (oldest === undefined) break;
+    NEST_RESULT_CACHE.delete(oldest);
+  }
+}
+
 export function nestingMaterialGroupKey(part: Pick<Part, "material" | "matId">, S?: Settings): string {
   if (part.material === "plywood" || part.material === "back") {
     if (S) {
@@ -2719,10 +2864,20 @@ function pickBetterGroup(g: NestGroup, alt: NestGroup): NestGroup {
 }
 
 export function nestParts(parts: Part[], S: Settings): NestGroup[] {
+  if (parts.length > 0) {
+    const cKey = nestCacheKey(parts, S);
+    const cached = NEST_RESULT_CACHE.get(cKey);
+    if (cached) {
+      NEST_RESULT_CACHE.delete(cKey);
+      NEST_RESULT_CACHE.set(cKey, cached);
+      return cloneNestGroups(cached);
+    }
+  }
   const out: NestGroup[] = [];
   groupParts(parts, S).forEach((plist, key) => {
     const dims = dimsForGroup(key, S);
-    const rawItems = expand(plist, S);
+    const clr = S.partClearance || S.bitDiameter * 1.05;
+    const rawItems = padItemsForSlideGroove(expand(plist, S), clr);
     const orientedForStock = orientItemsForSheet(rawItems, dims);
     const direction = chooseNestDirection(orientedForStock, dims, S);
     const { offcutSheets, remaining } = prepackSavedOffcuts(rawItems, key, S, direction);
@@ -2813,6 +2968,7 @@ export function nestParts(parts: Part[], S: Settings): NestGroup[] {
                 bestMainSheets = mainRaw.group.sheets.length;
                 bestCapped = capped;
               }
+              if (mainRaw.group.sheets.length <= mainMinSheets && capped.deferredCount === 0) break;
             }
             if (bestCapped) {
               const saved = g.sheets.length - bestCapped.group.sheets.length;
@@ -2825,10 +2981,11 @@ export function nestParts(parts: Part[], S: Settings): NestGroup[] {
 
       if (!g.strategy.endsWith("]")) g.strategy = `${g.strategy} [${g.clampAxis}]`;
     }
-    g = finalizeGroupWithOffcuts(g, offcutSheets, rawItems);
+    g = unpadGroupSlideGrooves(finalizeGroupWithOffcuts(g, offcutSheets, rawItems), S);
     out.push(stampGroupInstanceKeys(g));
   });
   out.sort((a, b) => a.key.localeCompare(b.key));
+  primeNestCache(parts, S, out);
   return out;
 }
 
@@ -3078,7 +3235,8 @@ export async function runNesting(
     if (shouldStop()) break;
     onProgress({ running: true, phase: `Optimizing ${key} …`, done, total, groups: [...groups] });
     await yield0();
-    const rawItems = expand(plist, S);
+    const clr = S.partClearance || S.bitDiameter * 1.05;
+    const rawItems = padItemsForSlideGroove(expand(plist, S), clr);
     const dims = dimsForGroup(key, S);
     const orientedForStock = orientItemsForSheet(rawItems, dims);
     const direction = chooseNestDirection(orientedForStock, dims, S);
@@ -3196,6 +3354,7 @@ export async function runNesting(
                 bestMainSheets = mainRaw.group.sheets.length;
                 bestCapped = capped;
               }
+              if (mainRaw.group.sheets.length <= mainMinSheets && capped.deferredCount === 0) break;
             }
             if (bestCapped) {
               const saved = g.sheets.length - bestCapped.group.sheets.length;
@@ -3208,12 +3367,13 @@ export async function runNesting(
 
       if (!g.strategy.endsWith("]")) g.strategy = `${g.strategy} [${g.clampAxis}]`;
     }
-    g = finalizeGroupWithOffcuts(g, offcutSheets, rawItems);
+    g = unpadGroupSlideGrooves(finalizeGroupWithOffcuts(g, offcutSheets, rawItems), S);
     groups.push(stampGroupInstanceKeys(g));
     done++;
     onProgress({ running: true, phase: `Finished ${key} — ${g.sheets.length} sheet(s), ${(g.avgUtil * 100).toFixed(1)}% util (${g.strategy})`, done, total, groups: [...groups] });
     await yield0();
   }
+  if (!shouldStop()) primeNestCache(parts, S, groups);
   onProgress({ running: false, phase: "Done", done, total, groups: [...groups] });
   return groups;
 }

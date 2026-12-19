@@ -690,7 +690,7 @@ export default function App() {
           );
         } catch {}
       }
-    }, 400);
+    }, 1000);
     return () => clearTimeout(t);
   }, [settings, cabinets, project, customers, library, grain, rotation, skipNest, sizeOverride, cutListOverrides, manualSheetPlacements, userLsKey, activeUserId]);
 
@@ -848,6 +848,13 @@ export default function App() {
 
   // Global bounded undo/redo across cabinet & project mutations (RoomPlanner & CncTab keep their own local undo)
   type GlobalSnap = { cabinets: Cabinet[]; project: ProjectInfo };
+  const cloneSnap = (snap: GlobalSnap): GlobalSnap => {
+    try {
+      return structuredClone(snap);
+    } catch {
+      return JSON.parse(JSON.stringify(snap)) as GlobalSnap;
+    }
+  };
   const globalPastRef = useRef<GlobalSnap[]>([]);
   const globalFutureRef = useRef<GlobalSnap[]>([]);
   const settledHistoryRef = useRef<GlobalSnap>({ cabinets: boot.state.cabinets, project: boot.state.project });
@@ -863,19 +870,18 @@ export default function App() {
     skipHistoryRef.current = true;
     globalPastRef.current = [];
     globalFutureRef.current = [];
-    settledHistoryRef.current = JSON.parse(JSON.stringify({ cabinets: nextCabs, project: nextProject })) as GlobalSnap;
+    settledHistoryRef.current = cloneSnap({ cabinets: nextCabs, project: nextProject });
     setHistoryCounts({ past: 0, future: 0 });
   }, []);
 
   useEffect(() => {
     if (skipHistoryRef.current) {
       skipHistoryRef.current = false;
-      settledHistoryRef.current = JSON.parse(JSON.stringify({ cabinets, project })) as GlobalSnap;
+      settledHistoryRef.current = cloneSnap({ cabinets, project });
       return;
     }
     if (historyBurstTimerRef.current === null) {
-      const before = JSON.parse(JSON.stringify(settledHistoryRef.current)) as GlobalSnap;
-      globalPastRef.current = [...globalPastRef.current.slice(-34), before];
+      globalPastRef.current = [...globalPastRef.current.slice(-34), settledHistoryRef.current];
       globalFutureRef.current = [];
       setHistoryCounts({ past: globalPastRef.current.length, future: 0 });
     } else {
@@ -883,7 +889,7 @@ export default function App() {
     }
     historyBurstTimerRef.current = window.setTimeout(() => {
       historyBurstTimerRef.current = null;
-      settledHistoryRef.current = JSON.parse(JSON.stringify({ cabinets, project })) as GlobalSnap;
+      settledHistoryRef.current = cloneSnap({ cabinets, project });
     }, 450);
   }, [cabinets, project]);
 
@@ -894,13 +900,11 @@ export default function App() {
       historyBurstTimerRef.current = null;
     }
     const prevSnap = globalPastRef.current[globalPastRef.current.length - 1];
-    const currentSnap = JSON.parse(
-      JSON.stringify({ cabinets: stateRef.current.cabinets, project: stateRef.current.project }),
-    ) as GlobalSnap;
+    const currentSnap = cloneSnap({ cabinets: stateRef.current.cabinets, project: stateRef.current.project });
     globalPastRef.current = globalPastRef.current.slice(0, -1);
     globalFutureRef.current = [currentSnap, ...globalFutureRef.current.slice(0, 34)];
     skipHistoryRef.current = true;
-    settledHistoryRef.current = JSON.parse(JSON.stringify(prevSnap)) as GlobalSnap;
+    settledHistoryRef.current = cloneSnap(prevSnap);
     setCabinetsState(prevSnap.cabinets.map(migrateCabinet));
     setProjectState(sanitizeProject(prevSnap.project));
     setSelectedId((cur) => (cur && prevSnap.cabinets.some((c) => c.id === cur) ? cur : (prevSnap.cabinets[0]?.id ?? null)));
@@ -915,13 +919,11 @@ export default function App() {
       historyBurstTimerRef.current = null;
     }
     const nextSnap = globalFutureRef.current[0];
-    const currentSnap = JSON.parse(
-      JSON.stringify({ cabinets: stateRef.current.cabinets, project: stateRef.current.project }),
-    ) as GlobalSnap;
+    const currentSnap = cloneSnap({ cabinets: stateRef.current.cabinets, project: stateRef.current.project });
     globalFutureRef.current = globalFutureRef.current.slice(1);
     globalPastRef.current = [...globalPastRef.current.slice(-34), currentSnap];
     skipHistoryRef.current = true;
-    settledHistoryRef.current = JSON.parse(JSON.stringify(nextSnap)) as GlobalSnap;
+    settledHistoryRef.current = cloneSnap(nextSnap);
     setCabinetsState(nextSnap.cabinets.map(migrateCabinet));
     setProjectState(sanitizeProject(nextSnap.project));
     setSelectedId((cur) => (cur && nextSnap.cabinets.some((c) => c.id === cur) ? cur : (nextSnap.cabinets[0]?.id ?? null)));

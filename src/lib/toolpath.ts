@@ -319,19 +319,12 @@ export function generateToolpaths(part: Part, toolInput: number | MachineToolPro
     const pathRadius = (hole.dia - holeTool.diameter) / 2;
     if (pathRadius > 0) {
       const laneSpacing = holeTool.diameter * stepoverPercent(holeTool) / 100;
-      let ring = 1;
+      const radii: number[] = [];
       for (let radius = pathRadius; radius > 0.1; radius -= laneSpacing) {
-        paths.push({
-          id: `hole-${index}-ring-${ring++}`,
-          kind: "hole",
-          center: [hole.x, hole.y],
-          radius,
-          closed: true,
-          toolNumber: holeTool.toolNumber,
-          toolDiameter: holeTool.diameter,
-          depth: holeDepth,
-        });
+        radii.push(radius);
       }
+      // ArtCAM 2018 Offset Area Clearance: clear center core first, then step outward
+      // from the innermost ring to the exact perimeter finish ring.
       if (atcTooling || pathRadius > holeTool.diameter / 2) {
         paths.push({
           id: `hole-${index}-center`,
@@ -344,6 +337,19 @@ export function generateToolpaths(part: Part, toolInput: number | MachineToolPro
           depth: holeDepth,
         });
       }
+      const insideOutRadii = radii.reverse();
+      insideOutRadii.forEach((radius, idx) => {
+        paths.push({
+          id: `hole-${index}-ring-${idx + 1}`,
+          kind: "hole",
+          center: [hole.x, hole.y],
+          radius,
+          closed: true,
+          toolNumber: holeTool.toolNumber,
+          toolDiameter: holeTool.diameter,
+          depth: holeDepth,
+        });
+      });
     } else {
       paths.push({
         id: `hole-${index}`,

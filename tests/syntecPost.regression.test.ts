@@ -672,6 +672,22 @@ assert.equal(migratedIzzat.machineProfiles[0].defaultSafeZ, 70);
 assert.equal(migratedIzzat.machineProfiles[0].parkZ, 120);
 assert.equal(migratedIzzat.machineProfiles[0].homeY, 3050);
 assert.equal(migratedIzzat.machineProfiles[0].activeCutToolNumber, 4);
+assert.equal(migratedIzzat.cncSimulation.exactStopG61, false, "migrated Syntec settings default G61 off");
+assert.equal(migratedIzzat.cncSimulation.exactStopMigratedV1, true);
+assert.equal(emitted.content.includes("G61"), false, "registry Syntec emitter outputs G90 G80 G54 without G61");
+assert.equal(ptp.program.includes("G61"), false, "PTP Syntec output omits G61 by default");
+
+const legacyWithG61 = migrateSettings({
+  ...DEFAULT_SETTINGS,
+  cncSimulation: { ...DEFAULT_SETTINGS.cncSimulation, exactStopG61: true, exactStopMigratedV1: undefined },
+});
+assert.equal(legacyWithG61.cncSimulation.exactStopG61, false, "legacy saved exactStopG61: true migrates off for Syntec E60 G54");
+
+const explicitG61 = migrateSettings({
+  ...DEFAULT_SETTINGS,
+  cncSimulation: { ...DEFAULT_SETTINGS.cncSimulation, exactStopG61: true, exactStopMigratedV1: true },
+});
+assert.equal(explicitG61.cncSimulation.exactStopG61, true, "explicit opt-in exactStopG61: true is preserved after migration");
 
 console.log("syntecPost.regression.test.ts: ALL PASSED");
 
