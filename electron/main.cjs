@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, shell } = require("electron");
+const { app, BrowserWindow, Menu, dialog, shell } = require("electron");
 const fs = require("fs");
 const path = require("path");
 
@@ -155,6 +155,19 @@ function buildAppMenu() {
           click: () => {
             const p = getLogPath();
             if (fs.existsSync(p)) shell.openPath(p).catch(() => {});
+          },
+        },
+        { type: "separator" },
+        {
+          label: `About ${APP_TITLE}`,
+          click: () => {
+            dialog.showMessageBox(mainWindow ?? undefined, {
+              type: "info",
+              title: `About ${APP_TITLE}`,
+              message: `${APP_TITLE} v${app.getVersion()}`,
+              detail: `Saved projects and settings folder:\n${app.getPath("userData")}\n\nTo upgrade, run the newer Setup EXE directly over this install. All saved data is preserved.`,
+              buttons: ["OK"],
+            });
           },
         },
       ],
