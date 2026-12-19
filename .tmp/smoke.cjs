@@ -39491,22 +39491,25 @@ function genStandardDrawer(S2, mk, dr, faceW, tag, i, cabOuterW, sectionW, cab) 
       });
     }
   }
-  const grooveLen = Math.max(drawerSettings.drawerGrooveMinLength, boxD - drawerSettings.grooveShorter);
-  const gInset = (boxD - grooveLen) / 2;
   const cabMethod = cab ? resolveCabinetMethod(cab, S2) : null;
-  const slideOverhangMm = cabMethod?.id === QARNAWI_METHOD_ID ? 25 : 2.5;
+  const isQarnawi = cabMethod?.id === QARNAWI_METHOD_ID;
+  const sideLen = isQarnawi ? slideMm + 25 : boxD;
+  const slideRefLen = isQarnawi ? sideLen : slideMm;
+  const slideOverhangMm = 2.5;
+  const grooveLen = Math.max(drawerSettings.drawerGrooveMinLength, sideLen - drawerSettings.grooveShorter);
+  const gInset = (sideLen - grooveLen) / 2;
   const side = mk({
     name: `${label} side${tag} #${i + 1}`,
-    w: boxD,
+    w: sideLen,
     h: sideH,
-    drawerSlideLengthMm: slideMm,
+    drawerSlideLengthMm: slideRefLen,
     drawerSlideAxis: "x",
     drawerSlideGrooveOverhangMm: slideOverhangMm,
     qty: 2,
     material: "plywood",
     thickness: dt,
     band: { top: true },
-    note: `groove ${drawerSettings.grooveWidth}mm \xD7 ${Math.round(grooveLen)}mm (slider ${Math.round(boxD)}mm \u2212 ${drawerSettings.grooveShorter}) \xB7 overhang +${slideOverhangMm}mm/end @ ${drawerSettings.grooveFromBottom}mm from bottom`
+    note: `groove ${drawerSettings.grooveWidth}mm \xD7 ${Math.round(grooveLen)}mm (slider ${Math.round(sideLen)}mm${isQarnawi ? " \xB7 slide+25" : ""} \u2212 ${drawerSettings.grooveShorter}) \xB7 overhang +${slideOverhangMm}mm/end @ ${drawerSettings.grooveFromBottom}mm from bottom`
   });
   const gy = drawerSettings.grooveFromBottom;
   side.grooves.push({ x1: gInset, y1: gy, x2: gInset + grooveLen, y2: gy + drawerSettings.grooveWidth, width: drawerSettings.grooveWidth });
@@ -39534,7 +39537,7 @@ function genStandardDrawer(S2, mk, dr, faceW, tag, i, cabOuterW, sectionW, cab) 
   mk({
     name: `${label} bottom${tag} #${i + 1}`,
     w: botW,
-    h: boxD,
+    h: sideLen,
     material: "back",
     thickness: drawerSettings.drawerBottomThk,
     matId: cabinetPly.id,
@@ -48314,28 +48317,39 @@ var overrideRoundTrip = (async () => {
     const iParts = allParts([drwCab], S_izzat);
     const qSide = qParts.find((p) => /^Drawer side\b/i.test(p.name));
     const iSide = iParts.find((p) => /^Drawer side\b/i.test(p.name));
+    const qBot = qParts.find((p) => /^Drawer bottom\b/i.test(p.name));
     const qCarcassL = qParts.find((p) => /^Side panel L/i.test(p.name));
     const iCarcassL = iParts.find((p) => /^Side panel L/i.test(p.name));
+    const qSideHoriz = qSide?.drawerSlideAxis === "x";
+    const qSideLen = qSide ? qSideHoriz ? qSide.w : qSide.h : -1;
+    const iSideHoriz = iSide?.drawerSlideAxis === "x";
+    const iSideLen = iSide ? iSideHoriz ? iSide.w : iSide.h : -1;
+    const qBotDepth = qBot ? Math.max(qBot.w, qBot.h) : -1;
+    const qBotShort = qBot ? Math.min(qBot.w, qBot.h) : -1;
     check(
-      "\u0645\u062D\u0645\u062F \u0627\u0644\u0642\u0631\u0646\u0627\u0648\u064A: drawer side gets +25mm per-end groove overhang",
-      qSide?.drawerSlideGrooveOverhangMm === 25,
-      `${qSide?.drawerSlideGrooveOverhangMm}`
+      "\u0645\u062D\u0645\u062F \u0627\u0644\u0642\u0631\u0646\u0627\u0648\u064A: drawer side = slide+25mm (475mm) and groove ref = 475mm with 2.5mm/end overhang",
+      qSideLen === 475 && qSide?.drawerSlideLengthMm === 475 && qSide?.drawerSlideGrooveOverhangMm === 2.5,
+      `len=${qSideLen} ref=${qSide?.drawerSlideLengthMm} oh=${qSide?.drawerSlideGrooveOverhangMm}`
     );
     check(
-      "\u0639\u0632\u0627\u062A \u0627\u0628\u0648 \u0631\u064A\u0627\u0634: drawer side keeps +2.5mm per-end groove overhang",
-      iSide?.drawerSlideGrooveOverhangMm === 2.5,
-      `${iSide?.drawerSlideGrooveOverhangMm}`
+      "\u0645\u062D\u0645\u062F \u0627\u0644\u0642\u0631\u0646\u0627\u0648\u064A: drawer bottom depth matches 475mm drawer side",
+      qBotDepth === 475 || qBotShort === 475,
+      `bot=${qBot?.w}x${qBot?.h}`
+    );
+    check(
+      "\u0639\u0632\u0627\u062A \u0627\u0628\u0648 \u0631\u064A\u0627\u0634: drawer side keeps boxD (443mm), 450mm slide ref, and 2.5mm/end overhang",
+      iSideLen === 443 && iSide?.drawerSlideLengthMm === 450 && iSide?.drawerSlideGrooveOverhangMm === 2.5,
+      `len=${iSideLen} ref=${iSide?.drawerSlideLengthMm} oh=${iSide?.drawerSlideGrooveOverhangMm}`
     );
     if (qSide && iSide) {
       const qGeom = drawerSlideGrooveGeometry(qSide);
       const iGeom = drawerSlideGrooveGeometry(iSide);
       check(
-        "nesting groove geometry: \u0645\u062D\u0645\u062F \u0627\u0644\u0642\u0631\u0646\u0627\u0648\u064A overhang > \u0639\u0632\u0627\u062A \u0627\u0628\u0648 \u0631\u064A\u0627\u0634 by 22.5mm/end",
-        !!qGeom && !!iGeom && Math.abs(qGeom.overhang - iGeom.overhang - 22.5) < 1e-6,
+        "nesting groove geometry: \u0645\u062D\u0645\u062F \u0627\u0644\u0642\u0631\u0646\u0627\u0648\u064A overhang is 2.5mm/end (no extra padding at 4.01mm clearance)",
+        !!qGeom && Math.abs(qGeom.overhang - 2.5) < 1e-6 && !!iGeom && Math.abs(iGeom.overhang - 6) < 1e-6,
         `q=${qGeom?.overhang} i=${iGeom?.overhang}`
       );
-      const qSideHoriz = qSide.drawerSlideAxis === "x";
-      const qNewLen = (qSideHoriz ? qSide.w : qSide.h) + 50;
+      const qNewLen = qSideLen + 50;
       const qOv = allParts([drwCab], S_qarnawi, {}, [], {}, {}, {
         [partToggleId(qSide)]: qSideHoriz ? { w: qNewLen, h: qSide.h } : { w: qSide.w, h: qNewLen }
       }).find((p) => p.canonicalId === canonicalPartId(qSide));
@@ -48343,14 +48357,14 @@ var overrideRoundTrip = (async () => {
       const qgStart = qg ? qSideHoriz ? Math.min(qg.x1, qg.x2) : Math.min(qg.y1, qg.y2) : NaN;
       const qgEnd = qg ? qSideHoriz ? Math.max(qg.x1, qg.x2) : Math.max(qg.y1, qg.y2) : NaN;
       check(
-        "\u0645\u062D\u0645\u062F \u0627\u0644\u0642\u0631\u0646\u0627\u0648\u064A cut-list slide override: extends groove \xB125mm past each end",
-        !!qg && Math.abs(qgStart - -25) < 1e-6 && Math.abs(qgEnd - (qNewLen + 25)) < 1e-6,
+        "\u0645\u062D\u0645\u062F \u0627\u0644\u0642\u0631\u0646\u0627\u0648\u064A cut-list slide override: extends groove \xB12.5mm past each end",
+        !!qg && Math.abs(qgStart - -2.5) < 1e-6 && Math.abs(qgEnd - (qNewLen + 2.5)) < 1e-6,
         `g=[${qgStart},${qgEnd}]`
       );
       const qSlideHoles = qCarcassL?.holes.filter((h) => h.kind === "slide") ?? [];
       const iSlideHoles = iCarcassL?.holes.filter((h) => h.kind === "slide") ?? [];
       check(
-        "slide mounting holes stay untouched by groove overhang",
+        "slide mounting holes stay untouched by drawer side rule",
         !!qCarcassL && !!iCarcassL && qSlideHoles.length > 0 && qSlideHoles.length === iSlideHoles.length,
         `q=${qSlideHoles.length} i=${iSlideHoles.length}`
       );

@@ -1786,24 +1786,28 @@ function genStandardDrawer(
     }
   }
 
-  // box sides (left + right plywood sliders) — 5.7mm groove, always 20mm SHORTER
-  // than the slider so it stops short of both ends (10mm inset each side).
-  const grooveLen = Math.max(drawerSettings.drawerGrooveMinLength, boxD - drawerSettings.grooveShorter);
-  const gInset = (boxD - grooveLen) / 2;
+  // box sides (left + right plywood sliders) — محمد القرناوي uses slideLength + 25mm
+  // with groove ref matching side length (+2.5mm/end overhang → e.g. 475mm side / 480mm groove).
+  // عزات ابو رياش and other methods keep boxD (slideLength − depthFix) and nominal slide ref.
   const cabMethod = cab ? resolveCabinetMethod(cab, S) : null;
-  const slideOverhangMm = cabMethod?.id === QARNAWI_METHOD_ID ? 25 : 2.5;
+  const isQarnawi = cabMethod?.id === QARNAWI_METHOD_ID;
+  const sideLen = isQarnawi ? slideMm + 25 : boxD;
+  const slideRefLen = isQarnawi ? sideLen : slideMm;
+  const slideOverhangMm = 2.5;
+  const grooveLen = Math.max(drawerSettings.drawerGrooveMinLength, sideLen - drawerSettings.grooveShorter);
+  const gInset = (sideLen - grooveLen) / 2;
   const side = mk({
     name: `${label} side${tag} #${i + 1}`,
-    w: boxD,
+    w: sideLen,
     h: sideH,
-    drawerSlideLengthMm: slideMm,
+    drawerSlideLengthMm: slideRefLen,
     drawerSlideAxis: "x",
     drawerSlideGrooveOverhangMm: slideOverhangMm,
     qty: 2,
     material: "plywood",
     thickness: dt,
     band: { top: true },
-    note: `groove ${drawerSettings.grooveWidth}mm × ${Math.round(grooveLen)}mm (slider ${Math.round(boxD)}mm − ${drawerSettings.grooveShorter}) · overhang +${slideOverhangMm}mm/end @ ${drawerSettings.grooveFromBottom}mm from bottom`,
+    note: `groove ${drawerSettings.grooveWidth}mm × ${Math.round(grooveLen)}mm (slider ${Math.round(sideLen)}mm${isQarnawi ? " · slide+25" : ""} − ${drawerSettings.grooveShorter}) · overhang +${slideOverhangMm}mm/end @ ${drawerSettings.grooveFromBottom}mm from bottom`,
   });
   // rectangle pocket: grooveLen × 5.7mm, centred along the slider
   const gy = drawerSettings.grooveFromBottom;
@@ -1838,7 +1842,7 @@ function genStandardDrawer(
   mk({
     name: `${label} bottom${tag} #${i + 1}`,
     w: botW,
-    h: boxD,
+    h: sideLen,
     material: "back",
     thickness: drawerSettings.drawerBottomThk,
     matId: cabinetPly.id,

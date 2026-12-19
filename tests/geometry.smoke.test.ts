@@ -1587,39 +1587,51 @@ const overrideRoundTrip = (async () => {
       !!ovBack && Math.abs(ovNear - origBackNear) < 1e-6 && Math.abs(ovFarOffset - origBackFarOffset) < 1e-6,
       `axis=${backHoriz ? "x" : "y"} near=${ovNear}/${origBackNear} farOffset=${ovFarOffset}/${origBackFarOffset}`);
 
-    // 1c. Per-method overhang: محمد القرناوي = +25mm/end, عزات ابو رياش = +2.5mm/end; slide holes stay unchanged
+    // 1c. Per-method drawer side sizing: محمد القرناوي = slide+25mm (475mm) + 2.5mm/end overhang (480mm groove);
+    // عزات ابو رياش = boxD (443mm) + 450mm ref + 2.5mm/end overhang (455mm groove); slide holes stay unchanged.
     const S_qarnawi: Settings = { ...S, activeMethodId: QARNAWI_METHOD_ID };
     const S_izzat: Settings = { ...S, activeMethodId: IZZAT_METHOD_ID };
     const qParts = allParts([drwCab], S_qarnawi);
     const iParts = allParts([drwCab], S_izzat);
     const qSide = qParts.find((p) => /^Drawer side\b/i.test(p.name));
     const iSide = iParts.find((p) => /^Drawer side\b/i.test(p.name));
+    const qBot = qParts.find((p) => /^Drawer bottom\b/i.test(p.name));
     const qCarcassL = qParts.find((p) => /^Side panel L/i.test(p.name));
     const iCarcassL = iParts.find((p) => /^Side panel L/i.test(p.name));
-    check("محمد القرناوي: drawer side gets +25mm per-end groove overhang",
-      qSide?.drawerSlideGrooveOverhangMm === 25, `${qSide?.drawerSlideGrooveOverhangMm}`);
-    check("عزات ابو رياش: drawer side keeps +2.5mm per-end groove overhang",
-      iSide?.drawerSlideGrooveOverhangMm === 2.5, `${iSide?.drawerSlideGrooveOverhangMm}`);
+    const qSideHoriz = qSide?.drawerSlideAxis === "x";
+    const qSideLen = qSide ? (qSideHoriz ? qSide.w : qSide.h) : -1;
+    const iSideHoriz = iSide?.drawerSlideAxis === "x";
+    const iSideLen = iSide ? (iSideHoriz ? iSide.w : iSide.h) : -1;
+    const qBotDepth = qBot ? Math.max(qBot.w, qBot.h) : -1;
+    const qBotShort = qBot ? Math.min(qBot.w, qBot.h) : -1;
+    check("محمد القرناوي: drawer side = slide+25mm (475mm) and groove ref = 475mm with 2.5mm/end overhang",
+      qSideLen === 475 && qSide?.drawerSlideLengthMm === 475 && qSide?.drawerSlideGrooveOverhangMm === 2.5,
+      `len=${qSideLen} ref=${qSide?.drawerSlideLengthMm} oh=${qSide?.drawerSlideGrooveOverhangMm}`);
+    check("محمد القرناوي: drawer bottom depth matches 475mm drawer side",
+      qBotDepth === 475 || qBotShort === 475,
+      `bot=${qBot?.w}x${qBot?.h}`);
+    check("عزات ابو رياش: drawer side keeps boxD (443mm), 450mm slide ref, and 2.5mm/end overhang",
+      iSideLen === 443 && iSide?.drawerSlideLengthMm === 450 && iSide?.drawerSlideGrooveOverhangMm === 2.5,
+      `len=${iSideLen} ref=${iSide?.drawerSlideLengthMm} oh=${iSide?.drawerSlideGrooveOverhangMm}`);
     if (qSide && iSide) {
       const qGeom = drawerSlideGrooveGeometry(qSide);
       const iGeom = drawerSlideGrooveGeometry(iSide);
-      check("nesting groove geometry: محمد القرناوي overhang > عزات ابو رياش by 22.5mm/end",
-        !!qGeom && !!iGeom && Math.abs((qGeom.overhang - iGeom.overhang) - 22.5) < 1e-6,
+      check("nesting groove geometry: محمد القرناوي overhang is 2.5mm/end (no extra padding at 4.01mm clearance)",
+        !!qGeom && Math.abs(qGeom.overhang - 2.5) < 1e-6 && !!iGeom && Math.abs(iGeom.overhang - 6) < 1e-6,
         `q=${qGeom?.overhang} i=${iGeom?.overhang}`);
-      const qSideHoriz = qSide.drawerSlideAxis === "x";
-      const qNewLen = (qSideHoriz ? qSide.w : qSide.h) + 50;
+      const qNewLen = qSideLen + 50;
       const qOv = allParts([drwCab], S_qarnawi, {}, [], {}, {}, {
         [partToggleId(qSide)]: qSideHoriz ? { w: qNewLen, h: qSide.h } : { w: qSide.w, h: qNewLen },
       }).find((p) => p.canonicalId === canonicalPartId(qSide));
       const qg = qOv?.grooves.find((g) => g.kind !== "slot");
       const qgStart = qg ? (qSideHoriz ? Math.min(qg.x1, qg.x2) : Math.min(qg.y1, qg.y2)) : NaN;
       const qgEnd = qg ? (qSideHoriz ? Math.max(qg.x1, qg.x2) : Math.max(qg.y1, qg.y2)) : NaN;
-      check("محمد القرناوي cut-list slide override: extends groove ±25mm past each end",
-        !!qg && Math.abs(qgStart - (-25)) < 1e-6 && Math.abs(qgEnd - (qNewLen + 25)) < 1e-6,
+      check("محمد القرناوي cut-list slide override: extends groove ±2.5mm past each end",
+        !!qg && Math.abs(qgStart - (-2.5)) < 1e-6 && Math.abs(qgEnd - (qNewLen + 2.5)) < 1e-6,
         `g=[${qgStart},${qgEnd}]`);
       const qSlideHoles = qCarcassL?.holes.filter((h) => h.kind === "slide") ?? [];
       const iSlideHoles = iCarcassL?.holes.filter((h) => h.kind === "slide") ?? [];
-      check("slide mounting holes stay untouched by groove overhang",
+      check("slide mounting holes stay untouched by drawer side rule",
         !!qCarcassL && !!iCarcassL && qSlideHoles.length > 0 && qSlideHoles.length === iSlideHoles.length,
         `q=${qSlideHoles.length} i=${iSlideHoles.length}`);
     }

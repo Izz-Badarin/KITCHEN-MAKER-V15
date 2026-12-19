@@ -8265,22 +8265,25 @@ function genStandardDrawer(S, mk, dr, faceW, tag, i, cabOuterW, sectionW, cab) {
       });
     }
   }
-  const grooveLen = Math.max(drawerSettings.drawerGrooveMinLength, boxD - drawerSettings.grooveShorter);
-  const gInset = (boxD - grooveLen) / 2;
   const cabMethod = cab ? resolveCabinetMethod(cab, S) : null;
-  const slideOverhangMm = cabMethod?.id === QARNAWI_METHOD_ID ? 25 : 2.5;
+  const isQarnawi = cabMethod?.id === QARNAWI_METHOD_ID;
+  const sideLen = isQarnawi ? slideMm + 25 : boxD;
+  const slideRefLen = isQarnawi ? sideLen : slideMm;
+  const slideOverhangMm = 2.5;
+  const grooveLen = Math.max(drawerSettings.drawerGrooveMinLength, sideLen - drawerSettings.grooveShorter);
+  const gInset = (sideLen - grooveLen) / 2;
   const side = mk({
     name: `${label} side${tag} #${i + 1}`,
-    w: boxD,
+    w: sideLen,
     h: sideH,
-    drawerSlideLengthMm: slideMm,
+    drawerSlideLengthMm: slideRefLen,
     drawerSlideAxis: "x",
     drawerSlideGrooveOverhangMm: slideOverhangMm,
     qty: 2,
     material: "plywood",
     thickness: dt,
     band: { top: true },
-    note: `groove ${drawerSettings.grooveWidth}mm \xD7 ${Math.round(grooveLen)}mm (slider ${Math.round(boxD)}mm \u2212 ${drawerSettings.grooveShorter}) \xB7 overhang +${slideOverhangMm}mm/end @ ${drawerSettings.grooveFromBottom}mm from bottom`
+    note: `groove ${drawerSettings.grooveWidth}mm \xD7 ${Math.round(grooveLen)}mm (slider ${Math.round(sideLen)}mm${isQarnawi ? " \xB7 slide+25" : ""} \u2212 ${drawerSettings.grooveShorter}) \xB7 overhang +${slideOverhangMm}mm/end @ ${drawerSettings.grooveFromBottom}mm from bottom`
   });
   const gy = drawerSettings.grooveFromBottom;
   side.grooves.push({ x1: gInset, y1: gy, x2: gInset + grooveLen, y2: gy + drawerSettings.grooveWidth, width: drawerSettings.grooveWidth });
@@ -8308,7 +8311,7 @@ function genStandardDrawer(S, mk, dr, faceW, tag, i, cabOuterW, sectionW, cab) {
   mk({
     name: `${label} bottom${tag} #${i + 1}`,
     w: botW,
-    h: boxD,
+    h: sideLen,
     material: "back",
     thickness: drawerSettings.drawerBottomThk,
     matId: cabinetPly.id,
