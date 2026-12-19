@@ -212,7 +212,7 @@ export function recognizePartOperations(
       diameter: hole.dia,
       depth: Number.isFinite(hole.depth) && hole.depth > 0 ? hole.depth : Math.min(12, part.thickness),
       stepDown,
-      stepOverPercent: tool?.stepOverPercent ?? 40,
+      stepOverPercent: Math.min(tool?.stepOverPercent ?? 30, 30),
       feedRate: feed,
       plungeRate: plunge,
       spindleRpm: rpm,
@@ -260,7 +260,7 @@ export function recognizePartOperations(
       diameter: groove.width,
       depth: isBackGroove ? Math.min(grooveDefaultDepth, part.thickness * 0.6) : isDrawerGroove ? Math.min(part.thickness, 10) : Math.min(part.thickness, grooveDefaultDepth),
       stepDown,
-      stepOverPercent: tool?.stepOverPercent ?? 40,
+      stepOverPercent: Math.min(tool?.stepOverPercent ?? 30, 30),
       feedRate: feed,
       plungeRate: plunge,
       spindleRpm: rpm,
@@ -302,7 +302,7 @@ export function recognizePartOperations(
       diameter: cutout.shape === "circle" ? (cutout.diameter ?? 20) : (cutout.diameter ?? tool?.diameter ?? 4),
       depth: part.thickness,
       stepDown,
-      stepOverPercent: tool?.stepOverPercent ?? 40,
+      stepOverPercent: Math.min(tool?.stepOverPercent ?? 30, 30),
       feedRate: feed,
       plungeRate: plunge,
       spindleRpm: rpm,
@@ -356,7 +356,7 @@ export function recognizePartOperations(
     diameter: cutTool?.diameter || profile.toolDiameter || 4,
     depth: part.thickness,
     stepDown: cutStepDown,
-    stepOverPercent: cutTool?.stepOverPercent ?? 40,
+    stepOverPercent: Math.min(cutTool?.stepOverPercent ?? 30, 30),
     feedRate: cutFeed,
     plungeRate: cutPlunge,
     spindleRpm: cutRpm,
@@ -444,7 +444,8 @@ export function generateOperationToolpaths(
   if (!op.enabled) return [];
   const tool = profile.tools.find((t) => t.toolNumber === op.toolNumber);
   const toolDia = Math.max(0.5, tool?.diameter || op.diameter || 4);
-  const stepOverMm = Math.max(0.4, toolDia * ((op.stepOverPercent || 40) / 100));
+  const stepOverPct = Math.min(Math.max(1, op.stepOverPercent || 30), 30);
+  const stepOverMm = Math.max(0.25, toolDia * (stepOverPct / 100));
 
   if (op.type === "drill-through" || op.type === "drill-blind" || op.type === "drill-hinge" || op.type === "drill-shelf") {
     const c = op.center ?? [part.w / 2, part.h / 2];

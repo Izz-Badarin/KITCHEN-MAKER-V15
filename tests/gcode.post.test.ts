@@ -782,9 +782,9 @@ assert.deepEqual(
     ...syntecPart,
     holes: [{ ...syntecPart.holes[0], dia: 12 }],
   }, syntecProfile).filter((path) => path.id.startsWith("hole-0-ring-")).map((path) => path.radius)
-    .map((radius, index) => Math.abs((radius ?? 0) - [0.8, 2.4, 4][index]) < 1e-8),
-  [true, true, true],
-  "T4 concentric area-clear lanes use 40% of its 4 mm diameter inside-out",
+    .map((radius, index) => Math.abs((radius ?? 0) - [0.4, 1.6, 2.8, 4][index]) < 1e-8),
+  [true, true, true, true],
+  "T4 concentric area-clear lanes use 30% of its 4 mm diameter inside-out",
 );
 assert.ok(syntecPaths.filter((path) => path.kind === "hole").every((path) => path.toolNumber === 4), "part holes use T4 independently of the configurable sheet-clamp drill");
 assert.ok(syntecPaths.some((path) => path.id.startsWith("groove-0-") && path.toolNumber === 4 && path.depth === ATC_DRAWER_SLOT_DEPTH), "T4 cuts drawer slots to the configured 10 mm depth");

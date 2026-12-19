@@ -268,19 +268,39 @@ export function NestingTab({
     }
   }, [savedNestingScope]);
 
-  // Run nesting automatically ONLY once when a project has never been nested yet.
-  // Once saved, NEVER auto-regenerate on tab switches or edits — wait for explicit Re-nest.
+  // Automatically run nesting when entering the tab with no saved layout OR when
+  // cabinets, parts, cut list, or nesting settings changed since the last saved nest.
+  // Tracks the last auto-run signature so it never loops after finishing or stopping.
+  const lastAutoSigRef = useRef<string>("");
+  const currentNestSig = `${savedNestingScope}::${partsSig}::${nestSettingsSig}::${matSelEff}`;
   useEffect(() => {
     if (nestedParts.length === 0) return;
+    if (prog.running) return;
     const existing = getSavedNesting(savedNestingScope);
-    if (existing && existing.groups.length > 0) return;
-    if (initialAutoRanRef.current) return;
+    const matchesSaved = Boolean(
+      existing &&
+        existing.groups.length > 0 &&
+        existing.partsSig === partsSig &&
+        existing.settingsSig === nestSettingsSig &&
+        existing.matKey === matSelEff,
+    );
+    if (matchesSaved) {
+      initialAutoRanRef.current = true;
+      lastAutoSigRef.current = currentNestSig;
+      return;
+    }
+    if (lastAutoSigRef.current === currentNestSig) return;
+    const partsChanged = Boolean(existing && existing.partsSig !== partsSig);
+    if (partsChanged && setManualSheetPlacements && Object.keys(manualSheetPlacements).length > 0) {
+      setManualSheetPlacements(() => ({}));
+    }
     initialAutoRanRef.current = true;
+    lastAutoSigRef.current = currentNestSig;
     stopRef.current = false;
     if (timer.current) window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => start("none"), 180);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [savedNestingScope, nestedParts.length]);
+  }, [currentNestSig, nestedParts.length]);
 
   useEffect(() => {
     return () => {

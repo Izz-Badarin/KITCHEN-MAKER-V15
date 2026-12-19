@@ -10,13 +10,14 @@ import * as THREE from "three";
 import { OBJExporter } from "three/examples/jsm/exporters/OBJExporter.js";
 import { allParts, allPartsMerged, applyManualRotation, backThkOf, bandLengthMm, canonicalPartId, carcassDepth, coverCenterX, coverPanelDims, doorDims, doorMaterial, drillOps, frontThk, fullDoorAutoDims, generateCabinetParts, generatePanelParts, glassDoorRefs, kickH, partToggleId, railShelfYs, resolveSlidePatternX, rotatePartManual, rotatePartOnce, stackOn, stackedHeights, totalBandingM, validateCabinet } from "../src/lib/model";
 import type { Cabinet, PanelItem, Part } from "../src/types";
-import { nestParts, layoutIsValid, sheetDimsFor } from "../src/lib/nesting";
+import { nestParts, layoutIsValid, sheetDimsFor, drawerSlideGrooveGeometry } from "../src/lib/nesting";
 import type { Settings } from "../src/types";
 import { buildCabinetGroup } from "../src/three/scene";
 import { captureCabinetShots } from "../src/lib/cabShots";
 import { reNestUnlockedPartsOnSheet } from "../src/lib/camEngine";
 import { cncSheetDefaultStartNodes } from "../src/lib/gcode";
 import { createIzzat12ToolPreset, createQarnawi20ToolPreset } from "../src/lib/atcTools";
+import { IZZAT_METHOD_ID, QARNAWI_METHOD_ID } from "../src/lib/polyboard";
 
 /* Node has no DOM — scene.ts bakes textures / label sprites on a 2D canvas.
  * A minimal stub keeps those code paths alive in the smoke suite. */
@@ -1490,15 +1491,21 @@ const overrideRoundTrip = (async () => {
   }];
   const hbParts = generateCabinetParts(cab, S);
   const hbWalls = hbParts.filter((p) => p.name.includes("Hidden drawer box side"));
-  const hbDrawerSidesQty = hbParts.filter((p) => /hidden drawer side/i.test(p.name)).reduce((s, p) => s + p.qty, 0);
-  const hbDrawerBacks = hbParts.filter((p) => /hidden drawer box back/i.test(p.name));
-  const hbDrawerFronts = hbParts.filter((p) => /hidden drawer box front/i.test(p.name));
-  const hbDrawerBottoms = hbParts.filter((p) => /hidden drawer bottom/i.test(p.name));
+  const hbDrawerSidesQty = hbParts.filter((p) => /^Drawer side\b/i.test(p.name)).reduce((s, p) => s + p.qty, 0);
+  const hbDrawerBacks = hbParts.filter((p) => /^Drawer box back\b/i.test(p.name));
+  const hbDrawerFronts = hbParts.filter((p) => /^Drawer box front\b/i.test(p.name));
+  const hbDrawerBottoms = hbParts.filter((p) => /^Drawer bottom\b/i.test(p.name));
+  const hbDrawerMdfFronts = hbParts.filter((p) => /drawer front/i.test(p.name) && p.material === "mdf");
   const hbAux = hbParts.filter((p) => /Hidden drawer box aux strip/i.test(p.name));
   check("custom hidden box: 2 vertical inner walls (no top/bottom)", hbWalls.length === 2 && hbWalls.every((w) => w.w === 450 && w.h === 900), `${hbWalls.length}`);
   check("custom hidden box: 4 auxiliary 50mm × length parts in box material", hbAux.length === 4 && hbAux.every((a) => a.w === 50 && a.h === 900 && a.material === "plywood" && a.thickness === S.bodyThk), `${hbAux.length}`);
   check("custom hidden box: zero inner top/bottom parts", !hbParts.some((p) => /Hidden drawer box (top|bottom)/i.test(p.name)));
-  check("custom hidden box: auto-generates 4 drawer boxes (sides/backs/fronts/bottoms)", hbDrawerSidesQty === 8 && hbDrawerBacks.length === 4 && hbDrawerFronts.length === 4 && hbDrawerBottoms.length === 4, `s=${hbDrawerSidesQty} b=${hbDrawerBacks.length} f=${hbDrawerFronts.length} bot=${hbDrawerBottoms.length}`);
+  check("custom hidden box: auto-generates 4 normal drawer boxes (no hidden -50mm, no MDF fronts)",
+    hbDrawerSidesQty === 8 && hbDrawerBacks.length === 4 && hbDrawerFronts.length === 4 && hbDrawerBottoms.length === 4 && hbDrawerMdfFronts.length === 0,
+    `s=${hbDrawerSidesQty} b=${hbDrawerBacks.length} f=${hbDrawerFronts.length} bot=${hbDrawerBottoms.length} mdf=${hbDrawerMdfFronts.length}`);
+  check("custom hidden box: inner drawers skip extra hidden -50mm width deduction",
+    hbDrawerBacks.every((b) => !b.note.includes("hidden")),
+    hbDrawerBacks.map((b) => b.note).join(" | "));
   check("custom hidden box: inner walls drilled with slide holes", hbWalls.every((w) => w.holes.length >= 4), hbWalls.map((w) => w.holes.length).join(","));
 
   for (const [preset, expectedLen, expectedDrw] of [["4", 1000, 4], ["5", 1250, 5]] as const) {
@@ -1518,12 +1525,106 @@ const overrideRoundTrip = (async () => {
     const presetParts = generateCabinetParts(cab, S);
     const pAux = presetParts.filter((p) => /Hidden drawer box aux strip/i.test(p.name));
     const pWalls = presetParts.filter((p) => p.name.includes("Hidden drawer box side"));
-    const pFronts = presetParts.filter((p) => /hidden drawer box front/i.test(p.name));
-    check(`hidden box ${preset}×: walls ${expectedLen}mm + 4 aux 50×${expectedLen}mm + ${expectedDrw} drawers`,
+    const pFronts = presetParts.filter((p) => /^Drawer box front\b/i.test(p.name));
+    const pMdfFronts = presetParts.filter((p) => /drawer front/i.test(p.name) && p.material === "mdf");
+    check(`hidden box ${preset}×: walls ${expectedLen}mm + 4 aux 50×${expectedLen}mm + ${expectedDrw} normal drawers (no MDF fronts)`,
       pWalls.length === 2 && pWalls.every((w) => w.h === expectedLen) &&
       pAux.length === 4 && pAux.every((a) => a.w === 50 && a.h === expectedLen && a.material === "plywood") &&
-      pFronts.length === expectedDrw,
-      `walls=${pWalls.map((w) => w.h).join(",")} aux=${pAux.map((a) => `${a.w}x${a.h}`).join(",")} fronts=${pFronts.length}`);
+      pFronts.length === expectedDrw && pMdfFronts.length === 0,
+      `walls=${pWalls.map((w) => w.h).join(",")} aux=${pAux.map((a) => `${a.w}x${a.h}`).join(",")} fronts=${pFronts.length} mdf=${pMdfFronts.length}`);
+  }
+
+  // 1b. Cut-list size override keeps slide groove at +2.5mm overhang each end and back holes anchored to edges
+  const drwCab = makeCabinet("base", 600, 720, 560, "DrwOverride");
+  drwCab.rows = [{
+    id: "drw-r1",
+    h: 720,
+    columns: [{
+      id: "drw-c1",
+      width: 0,
+      shelves: 0,
+      fixed: false,
+      drawers: [{ id: "d1", frontHeight: 180, hidden: false, slideDepthCm: 45, frontMdf: false, yOffset: 0 }],
+      door: null,
+    }],
+  }];
+  const drwBaseParts = allParts([drwCab], S);
+  const baseSide = drwBaseParts.find((p) => /^Drawer side\b/i.test(p.name));
+  const baseBack = drwBaseParts.find((p) => /^Drawer box back\b/i.test(p.name));
+  if (baseSide && baseBack) {
+    const sideCid = partToggleId(baseSide);
+    const backCid = partToggleId(baseBack);
+    const sideHoriz = baseSide.drawerSlideAxis === "x";
+    const newSlideLen = (sideHoriz ? baseSide.w : baseSide.h) + 50;
+    const nextSideSize = sideHoriz ? { w: newSlideLen, h: baseSide.h } : { w: baseSide.w, h: newSlideLen };
+
+    const backHoriz = Math.max(...baseBack.holes.map((h) => h.x)) - Math.min(...baseBack.holes.map((h) => h.x)) > 10;
+    const origBackLen = backHoriz ? baseBack.w : baseBack.h;
+    const newBackLen = origBackLen + 80;
+    const nextBackSize = backHoriz ? { w: newBackLen, h: baseBack.h } : { w: baseBack.w, h: newBackLen };
+    const origCoords = baseBack.holes.map((h) => (backHoriz ? h.x : h.y));
+    const origBackNear = Math.min(...origCoords);
+    const origBackFarOffset = origBackLen - Math.max(...origCoords);
+
+    const overridden = allParts([drwCab], S, {}, [], {}, {}, {
+      [sideCid]: nextSideSize,
+      [backCid]: nextBackSize,
+    });
+    const ovSide = overridden.find((p) => p.canonicalId === canonicalPartId(baseSide));
+    const ovBack = overridden.find((p) => p.canonicalId === canonicalPartId(baseBack));
+    const ovGroove = ovSide?.grooves.find((g) => g.kind !== "slot");
+    const gStart = ovGroove ? (sideHoriz ? Math.min(ovGroove.x1, ovGroove.x2) : Math.min(ovGroove.y1, ovGroove.y2)) : NaN;
+    const gEnd = ovGroove ? (sideHoriz ? Math.max(ovGroove.x1, ovGroove.x2) : Math.max(ovGroove.y1, ovGroove.y2)) : NaN;
+    check("cut-list slide override: updates drawerSlideLengthMm and extends groove +2.5mm each end",
+      !!ovSide && !!ovGroove && ovSide.drawerSlideLengthMm === newSlideLen &&
+      Math.abs(gStart - (-2.5)) < 1e-6 && Math.abs(gEnd - (newSlideLen + 2.5)) < 1e-6,
+      `axis=${baseSide.drawerSlideAxis} slide=${ovSide?.drawerSlideLengthMm}/${newSlideLen} g=[${gStart},${gEnd}]`);
+
+    const ovCoords = ovBack ? ovBack.holes.map((h) => (backHoriz ? h.x : h.y)) : [];
+    const ovNear = ovCoords.length ? Math.min(...ovCoords) : -1;
+    const ovFarOffset = ovBack && ovCoords.length ? (backHoriz ? ovBack.w : ovBack.h) - Math.max(...ovCoords) : -1;
+    check("cut-list drawer back override: keeps connector holes at fixed offset from each edge",
+      !!ovBack && Math.abs(ovNear - origBackNear) < 1e-6 && Math.abs(ovFarOffset - origBackFarOffset) < 1e-6,
+      `axis=${backHoriz ? "x" : "y"} near=${ovNear}/${origBackNear} farOffset=${ovFarOffset}/${origBackFarOffset}`);
+
+    // 1c. Per-method overhang: محمد القرناوي = +25mm/end, عزات ابو رياش = +2.5mm/end; slide holes stay unchanged
+    const S_qarnawi: Settings = { ...S, activeMethodId: QARNAWI_METHOD_ID };
+    const S_izzat: Settings = { ...S, activeMethodId: IZZAT_METHOD_ID };
+    const qParts = allParts([drwCab], S_qarnawi);
+    const iParts = allParts([drwCab], S_izzat);
+    const qSide = qParts.find((p) => /^Drawer side\b/i.test(p.name));
+    const iSide = iParts.find((p) => /^Drawer side\b/i.test(p.name));
+    const qCarcassL = qParts.find((p) => /^Side panel L/i.test(p.name));
+    const iCarcassL = iParts.find((p) => /^Side panel L/i.test(p.name));
+    check("محمد القرناوي: drawer side gets +25mm per-end groove overhang",
+      qSide?.drawerSlideGrooveOverhangMm === 25, `${qSide?.drawerSlideGrooveOverhangMm}`);
+    check("عزات ابو رياش: drawer side keeps +2.5mm per-end groove overhang",
+      iSide?.drawerSlideGrooveOverhangMm === 2.5, `${iSide?.drawerSlideGrooveOverhangMm}`);
+    if (qSide && iSide) {
+      const qGeom = drawerSlideGrooveGeometry(qSide);
+      const iGeom = drawerSlideGrooveGeometry(iSide);
+      check("nesting groove geometry: محمد القرناوي overhang > عزات ابو رياش by 22.5mm/end",
+        !!qGeom && !!iGeom && Math.abs((qGeom.overhang - iGeom.overhang) - 22.5) < 1e-6,
+        `q=${qGeom?.overhang} i=${iGeom?.overhang}`);
+      const qSideHoriz = qSide.drawerSlideAxis === "x";
+      const qNewLen = (qSideHoriz ? qSide.w : qSide.h) + 50;
+      const qOv = allParts([drwCab], S_qarnawi, {}, [], {}, {}, {
+        [partToggleId(qSide)]: qSideHoriz ? { w: qNewLen, h: qSide.h } : { w: qSide.w, h: qNewLen },
+      }).find((p) => p.canonicalId === canonicalPartId(qSide));
+      const qg = qOv?.grooves.find((g) => g.kind !== "slot");
+      const qgStart = qg ? (qSideHoriz ? Math.min(qg.x1, qg.x2) : Math.min(qg.y1, qg.y2)) : NaN;
+      const qgEnd = qg ? (qSideHoriz ? Math.max(qg.x1, qg.x2) : Math.max(qg.y1, qg.y2)) : NaN;
+      check("محمد القرناوي cut-list slide override: extends groove ±25mm past each end",
+        !!qg && Math.abs(qgStart - (-25)) < 1e-6 && Math.abs(qgEnd - (qNewLen + 25)) < 1e-6,
+        `g=[${qgStart},${qgEnd}]`);
+      const qSlideHoles = qCarcassL?.holes.filter((h) => h.kind === "slide") ?? [];
+      const iSlideHoles = iCarcassL?.holes.filter((h) => h.kind === "slide") ?? [];
+      check("slide mounting holes stay untouched by groove overhang",
+        !!qCarcassL && !!iCarcassL && qSlideHoles.length > 0 && qSlideHoles.length === iSlideHoles.length,
+        `q=${qSlideHoles.length} i=${iSlideHoles.length}`);
+    }
+  } else {
+    check("cut-list drawer override fixture found side and back parts", false);
   }
 
   // 2. Same-name plywood extra panels with different IDs merge into 1 sheet group

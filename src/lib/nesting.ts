@@ -24,9 +24,20 @@ export function nestingPartsSig(parts: Part[]): string {
     const p = parts[i];
     if (i > 0) s += "|";
     const bandCount = p.band ? (p.band.top ? 1 : 0) + (p.band.bottom ? 2 : 0) + (p.band.left ? 4 : 0) + (p.band.right ? 8 : 0) : 0;
-    s += `${p.cabId}:${p.name}:${p.w}x${p.h}:${p.qty}:${p.material}:${p.matId ?? ""}:${p.thickness ?? ""}:${p.grain ? 1 : 0}:${p.noRotate ? 1 : 0}:${p.skipNest ? 1 : 0}:${bandCount}:${p.holes.length}:${p.grooves.length}:${p.drawerSlideLengthMm ?? ""}:${p.drawerSlideAxis ?? ""}`;
+    s += `${p.cabId}:${p.name}:${p.w}x${p.h}:${p.qty}:${p.material}:${p.matId ?? ""}:${p.thickness ?? ""}:${p.grain ? 1 : 0}:${p.noRotate ? 1 : 0}:${p.skipNest ? 1 : 0}:${bandCount}:${p.holes.length}:${p.grooves.length}:${p.drawerSlideLengthMm ?? ""}:${p.drawerSlideAxis ?? ""}:${p.drawerSlideGrooveOverhangMm ?? ""}`;
+    if (p.sizeOverride) {
+      s += `:ov${p.sizeOverride.w}x${p.sizeOverride.h}`;
+    }
+    if (p.holes.length) {
+      s += ":h";
+      for (const h of p.holes) s += `${Math.round(h.x * 100)},${Math.round(h.y * 100)},${Math.round(h.dia * 100)};`;
+    }
+    if (p.grooves.length) {
+      s += ":g";
+      for (const g of p.grooves) s += `${Math.round(g.x1 * 100)},${Math.round(g.y1 * 100)},${Math.round(g.x2 * 100)},${Math.round(g.y2 * 100)},${Math.round(g.width * 100)},${g.kind ?? ""};`;
+    }
     if (p.cutouts?.length) {
-      s += ":";
+      s += ":c";
       for (const c of p.cutouts) s += `${c.id},${c.shape},${c.x},${c.y},${c.width ?? ""},${c.height ?? ""},${c.diameter ?? ""},${c.label ?? ""};`;
     }
   }
@@ -38,7 +49,7 @@ export const DRAWER_SLIDE_GROOVE_OVERHANG_MM = 2.5;
 
 /** Axis and per-end overhang (mm) of a drawer slide groove extending past the part edge during CNC machining. */
 export function drawerSlideGrooveGeometry(
-  part: Pick<Part, "w" | "h" | "grooves" | "drawerSlideLengthMm" | "drawerSlideAxis">,
+  part: Pick<Part, "w" | "h" | "grooves" | "drawerSlideLengthMm" | "drawerSlideAxis" | "drawerSlideGrooveOverhangMm">,
 ): { horizontal: boolean; overhang: number } | null {
   const slideLength = part.drawerSlideLengthMm;
   if (typeof slideLength !== "number" || !Number.isFinite(slideLength) || slideLength <= 0 || !part.grooves.length) return null;
@@ -49,7 +60,13 @@ export function drawerSlideGrooveGeometry(
     : Math.abs(groove.x2 - groove.x1) >= Math.abs(groove.y2 - groove.y1);
   const sideLength = horizontal ? part.w : part.h;
   if (sideLength <= 0) return null;
-  const grooveLength = slideLength + 2 * DRAWER_SLIDE_GROOVE_OVERHANG_MM;
+  const overhangMm =
+    typeof part.drawerSlideGrooveOverhangMm === "number" &&
+    Number.isFinite(part.drawerSlideGrooveOverhangMm) &&
+    part.drawerSlideGrooveOverhangMm >= 0
+      ? part.drawerSlideGrooveOverhangMm
+      : DRAWER_SLIDE_GROOVE_OVERHANG_MM;
+  const grooveLength = slideLength + 2 * overhangMm;
   return { horizontal, overhang: Math.max(0, (grooveLength - sideLength) / 2) };
 }
 

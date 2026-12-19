@@ -8,6 +8,23 @@ const BG_COLOR = "#f1f5f9";
 
 let mainWindow = null;
 
+function getLogPath() {
+  try {
+    return path.join(app.getPath("userData"), "desktop.log");
+  } catch {
+    return path.join(process.cwd(), "desktop.log");
+  }
+}
+
+function logDesktop(level, message) {
+  try {
+    const line = `[${new Date().toISOString()}] [${level}] ${message}\n`;
+    fs.appendFileSync(getLogPath(), line, "utf8");
+  } catch {
+    // ignore logging failures
+  }
+}
+
 function getWindowStatePath() {
   return path.join(app.getPath("userData"), "window-state.json");
 }
@@ -41,6 +58,47 @@ function saveWindowState(win) {
   } catch {
     // ignore state persistence errors
   }
+}
+
+function buildErrorHtml(title, detail) {
+  const esc = (s) =>
+    String(s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  return `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>${esc(APP_TITLE)}</title>
+<style>
+  body { margin:0; font-family:"Segoe UI",Arial,sans-serif; background:#0f172a; color:#f8fafc; display:flex; align-items:center; justify-content:center; height:100vh; }
+  .box { max-width:580px; padding:28px; border-radius:10px; background:#1e293b; border:1px solid #334155; }
+  h1 { margin:0 0 10px; font-size:20px; }
+  p { margin:0 0 12px; font-size:13px; line-height:1.55; color:#cbd5e1; }
+  pre { margin:0 0 16px; padding:10px; border-radius:6px; background:#020617; color:#fca5a5; font-size:11px; overflow:auto; white-space:pre-wrap; }
+  button { border:0; border-radius:6px; padding:8px 16px; background:#0284c7; color:#fff; font-weight:600; cursor:pointer; }
+</style>
+</head>
+<body>
+  <div class="box">
+    <h1>${esc(title)}</h1>
+    <p>CNC Cabinet Designer Pro hit an error while loading the workspace.</p>
+    <pre>${esc(detail)}</pre>
+    <p>Diagnostic log: <code>${esc(getLogPath())}</code></p>
+    <button onclick="location.reload()">Reload</button>
+  </div>
+</body>
+</html>`;
+}
+
+function showLoadFailure(win, title, detail) {
+  if (!win || win.isDestroyed()) return;
+  logDesktop("ERROR", `${title}: ${detail}`);
+  const html = buildErrorHtml(title, detail);
+  win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`).catch(() => {});
+  if (!win.isVisible()) win.show();
 }
 
 function buildAppMenu() {
@@ -92,6 +150,13 @@ function buildAppMenu() {
           accelerator: "F12",
           click: () => mainWindow?.webContents.toggleDevTools(),
         },
+        {
+          label: "Open Diagnostic Log",
+          click: () => {
+            const p = getLogPath();
+            if (fs.existsSync(p)) shell.openPath(p).catch(() => {});
+          },
+        },
       ],
     },
   ];
@@ -123,7 +188,7 @@ function createMainWindow() {
       additionalArguments: [`--cnc-app-version=${app.getVersion()}`],
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: true,
+      sandbox: false,
       spellcheck: false,
     },
   });
@@ -132,12 +197,45 @@ function createMainWindow() {
     mainWindow.maximize();
   }
 
+  let shown = false;
+  const ensureVisible = () => {
+    if (shown || !mainWindow || mainWindow.isDestroyed()) return;
+    shown = true;
+    mainWindow.show();
+  };
+
+  // Show promptly on ready-to-show, or guarantee visibility after 2.5s so the app never hangs hidden
+  const showFallbackTimer = setTimeout(ensureVisible, 2500);
   mainWindow.once("ready-to-show", () => {
-    mainWindow?.show();
+    clearTimeout(showFallbackTimer);
+    ensureVisible();
+  });
+
+  mainWindow.webContents.on("did-fail-load", (_event, errorCode, errorDescription, validatedURL) => {
+    showLoadFailure(
+      mainWindow,
+      "Failed to load workspace",
+      `Code ${errorCode}: ${errorDescription}\nURL: ${validatedURL}`,
+    );
+  });
+
+  mainWindow.webContents.on("render-process-gone", (_event, details) => {
+    showLoadFailure(
+      mainWindow,
+      "Workspace renderer stopped",
+      `Reason: ${details.reason}\nExit code: ${details.exitCode}`,
+    );
+  });
+
+  mainWindow.webContents.on("console-message", (_event, level, message, line, sourceId) => {
+    if (level >= 2) {
+      logDesktop(level >= 3 ? "RENDERER-ERROR" : "RENDERER-WARN", `${message} (${sourceId}:${line})`);
+    }
   });
 
   mainWindow.on("close", () => saveWindowState(mainWindow));
   mainWindow.on("closed", () => {
+    clearTimeout(showFallbackTimer);
     mainWindow = null;
   });
 
@@ -149,11 +247,33 @@ function createMainWindow() {
   });
 
   if (isDev) {
-    mainWindow.loadURL(process.env.ELECTRON_DEV_URL);
+    logDesktop("INFO", `Loading dev URL: ${process.env.ELECTRON_DEV_URL}`);
+    mainWindow.loadURL(process.env.ELECTRON_DEV_URL).catch((err) => {
+      showLoadFailure(mainWindow, "Failed to connect to dev server", String(err));
+    });
   } else {
-    mainWindow.loadFile(path.join(__dirname, "..", "dist", "index.html"));
+    const distIndex = path.join(__dirname, "..", "dist", "index.html");
+    logDesktop("INFO", `Loading offline bundle: ${distIndex} (v${app.getVersion()}, ${process.platform})`);
+    if (!fs.existsSync(distIndex)) {
+      showLoadFailure(
+        mainWindow,
+        "Missing offline build",
+        `Could not find ${distIndex}.\nRun npm run build before packaging or launching the desktop app.`,
+      );
+      return;
+    }
+    mainWindow.loadFile(distIndex).catch((err) => {
+      showLoadFailure(mainWindow, "Failed to open offline bundle", String(err));
+    });
   }
 }
+
+process.on("uncaughtException", (err) => {
+  logDesktop("FATAL", `uncaughtException: ${err && err.stack ? err.stack : String(err)}`);
+});
+process.on("unhandledRejection", (reason) => {
+  logDesktop("FATAL", `unhandledRejection: ${String(reason)}`);
+});
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {

@@ -68,15 +68,15 @@ const opsPanel = fixture({
 const opPaths = generateToolpaths(opsPanel, profile.toolDiameter);
 assert.deepEqual(
   opPaths.map((path) => path.kind),
-  ["profile", "cutout", "cutout", "hole", "hole", "hole", "hole", "groove", "groove", "groove"],
+  ["profile", "cutout", "cutout", "hole", "hole", "hole", "hole", "hole", "groove", "groove", "groove"],
   "area-clear holes and wide grooves receive ArtCAM 2018 inside-out offset area-clearance passes",
 );
 assert.equal(opPaths.find((path) => path.id === "cutout-round")?.radius, 8, "round cutout centerline radius is compensated");
 assert.deepEqual(opPaths.find((path) => path.id === "cutout-square")?.points?.[0], [42, 12], "rectangular cutout path offsets inward");
 assert.ok(
   opPaths.filter((path) => path.id.startsWith("hole-0-ring-")).map((path) => path.radius)
-    .every((radius, index) => radius != null && Math.abs(radius - [0.8, 2.4, 4][index]) < 1e-8),
-  "concentric pocket lanes are spaced by 40% of the cutter diameter inside-out",
+    .every((radius, index) => radius != null && Math.abs(radius - [0.4, 1.6, 2.8, 4][index]) < 1e-8),
+  "concentric pocket lanes are spaced by 30% of the cutter diameter inside-out",
 );
 assert.ok(
   opPaths.findIndex((path) => path.id === "hole-0-center") < opPaths.findIndex((path) => path.id === "hole-0-ring-1"),

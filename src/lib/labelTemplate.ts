@@ -11,6 +11,7 @@ export const LABEL_SIZE_PRESETS: { id: string; label: string; widthMm: number; h
   { id: "compact", label: "65 × 47 mm", widthMm: 65, heightMm: 47 },
   { id: "standard", label: "80 × 50 mm", widthMm: 80, heightMm: 50 },
   { id: "thermal", label: "100 × 60 mm", widthMm: 100, heightMm: 60 },
+  { id: "wide-map", label: "105 × 70 mm", widthMm: 105, heightMm: 70 },
 ];
 
 const escH = (s: string) =>
@@ -302,14 +303,30 @@ export interface LabelPartCardInput {
 }
 
 function getCardMetrics(tpl: LabelTemplateSettings) {
-  // Base scale derived from card height relative to 50mm standard sticker
-  const scale = Math.min(1.45, Math.max(0.72, Math.min(tpl.widthMm / 80, tpl.heightMm / 50))) * tpl.fontScale;
-  const qrSize = Math.round(Math.min(44, Math.max(22, tpl.heightMm * 0.56)) * 0.92);
-  const diagW = Math.round(Math.min(62, Math.max(36, tpl.widthMm * 0.34)));
-  const diagH = Math.round(Math.min(46, Math.max(28, tpl.heightMm * 0.42)));
-  const mapW = Math.round(Math.min(56, Math.max(30, tpl.widthMm * 0.34)));
-  const mapH = Math.round(Math.min(48, Math.max(30, tpl.heightMm * 0.48)));
-  return { scale, qrSize, diagW, diagH, mapW, mapH };
+  const MM_TO_PX = 3.7795;
+  const innerWpx = Math.max(80, (tpl.widthMm - tpl.paddingMm * 2) * MM_TO_PX);
+  const innerHpx = Math.max(60, (tpl.heightMm - tpl.paddingMm * 2) * MM_TO_PX);
+  const sidePct = Math.min(64, Math.max(24, tpl.sideColumnPercent ?? 40));
+  const sideWpx = Math.max(48, (innerWpx * sidePct) / 100);
+  const qrScale = tpl.qrScale ?? 1;
+  const bandScale = tpl.bandingScale ?? 1;
+  const mapScale = tpl.sheetMapScale ?? 1.35;
+
+  // Base scale derived from card dimensions relative to 80×50mm standard sticker
+  const scale = Math.min(1.65, Math.max(0.65, Math.min(tpl.widthMm / 80, tpl.heightMm / 50))) * tpl.fontScale;
+  const qrSize = Math.round(Math.min(innerHpx * 0.72, Math.max(18, Math.min(52, tpl.heightMm * 0.62) * qrScale)));
+
+  const hasBothSide = tpl.fields.sheetMap && tpl.fields.bandingDiagram;
+  const mapBaseH = hasBothSide ? innerHpx * 0.58 : innerHpx * 0.94;
+  const bandBaseH = hasBothSide ? innerHpx * 0.36 : innerHpx * 0.82;
+
+  const mapW = Math.round(Math.min(innerWpx * 0.68, Math.max(28, sideWpx * 0.96 * Math.min(1.4, mapScale))));
+  const mapH = Math.round(Math.min(innerHpx * 0.98, Math.max(28, mapBaseH * Math.min(1.75, mapScale))));
+
+  const diagW = Math.round(Math.min(innerWpx * 0.66, Math.max(28, sideWpx * 0.94 * Math.min(1.35, bandScale))));
+  const diagH = Math.round(Math.min(innerHpx * 0.85, Math.max(24, bandBaseH * Math.min(1.75, bandScale))));
+
+  return { scale, qrSize, diagW, diagH, mapW, mapH, sidePct };
 }
 
 export function renderPartLabelCardHtml(input: LabelPartCardInput, tplIn?: LabelTemplateSettings): string {
@@ -413,26 +430,36 @@ export function renderPartLabelCardHtml(input: LabelPartCardInput, tplIn?: Label
     coordParts.push(`${lblText("cutSize", lang, "/")}: <b dir="ltr">${fmt(input.cutW)}×${fmt(input.cutH)}</b>`);
   }
 
-  return `<div class="lbl-card${isRtl ? " is-rtl" : ""}${tpl.showBorder ? "" : " no-border"}"${dirAttr}>
-  ${customHeaderHtml}
-  <div class="lbl-top">
-    <div class="lbl-head-info">
-      ${headerBits.length ? `<div class="lbl-hd">${headerBits.join(' <span class="sep">·</span> ')}</div>` : ""}
-      ${f.partName ? `<div class="lbl-nm" dir="auto">${escH(p.name)}${input.qtyTag ? ` <span dir="ltr">${escH(input.qtyTag)}</span>` : ""}${f.rotation && rotated ? ` <span class="lbl-rot" dir="ltr">${lblText("rot90", lang)}</span>` : ""}</div>` : ""}
-      ${customNameHtml}
+  const hasSideCol = Boolean(sheetMapSvg || bandingSvg);
+  const sideColHtml = hasSideCol
+    ? `<div class="lbl-side-col">
+        ${sheetMapSvg ? `<div class="lbl-map-wrap">${sheetMapSvg}</div>` : ""}
+        ${bandingSvg ? `<div class="lbl-band-wrap">${bandingSvg}</div>` : ""}
+      </div>`
+    : "";
+
+  return `<div class="lbl-card${isRtl ? " is-rtl" : ""}${tpl.showBorder ? "" : " no-border"}${hasSideCol ? " has-side-col" : ""}"${dirAttr}>
+  <div class="lbl-main-col">
+    ${customHeaderHtml}
+    <div class="lbl-top">
+      <div class="lbl-head-info">
+        ${headerBits.length ? `<div class="lbl-hd">${headerBits.join(' <span class="sep">·</span> ')}</div>` : ""}
+        ${f.partName ? `<div class="lbl-nm" dir="auto">${escH(p.name)}${input.qtyTag ? ` <span dir="ltr">${escH(input.qtyTag)}</span>` : ""}${f.rotation && rotated ? ` <span class="lbl-rot" dir="ltr">${lblText("rot90", lang)}</span>` : ""}</div>` : ""}
+        ${customNameHtml}
+      </div>
+      ${qrSvg}
     </div>
-    ${qrSvg}
-  </div>
-  ${(f.dimensions || f.material) ? `<div class="lbl-dm">${f.dimensions ? `<span class="lbl-num" dir="ltr">${fmt(p.w)} × ${fmt(p.h)} × ${p.thickness}mm</span>` : ""}${f.material ? ` <span class="lbl-mat" dir="auto">(${escH(input.materialLabel)})</span>` : ""}</div>` : ""}
-  ${coordParts.length ? `<div class="lbl-coords">${coordParts.join(' <span class="sep">·</span> ')}</div>` : ""}
-  ${metaItems.length ? `<div class="lbl-meta">${metaItems.join(' <span class="sep">·</span> ')}</div>` : ""}
-  <div class="lbl-bottom">
-    <div class="lbl-band-col">
-      ${f.bandingText ? `<div class="lbl-edges">${edgesHtml || `<span class="lbl-edge off">${lblText("noBanding", lang)}</span>`}</div>` : ""}
-      ${customFooterHtml}
+    ${(f.dimensions || f.material) ? `<div class="lbl-dm">${f.dimensions ? `<span class="lbl-num" dir="ltr">${fmt(p.w)} × ${fmt(p.h)} × ${p.thickness}mm</span>` : ""}${f.material ? ` <span class="lbl-mat" dir="auto">(${escH(input.materialLabel)})</span>` : ""}</div>` : ""}
+    ${coordParts.length ? `<div class="lbl-coords">${coordParts.join(' <span class="sep">·</span> ')}</div>` : ""}
+    ${metaItems.length ? `<div class="lbl-meta">${metaItems.join(' <span class="sep">·</span> ')}</div>` : ""}
+    <div class="lbl-bottom">
+      <div class="lbl-band-col">
+        ${f.bandingText ? `<div class="lbl-edges">${edgesHtml || `<span class="lbl-edge off">${lblText("noBanding", lang)}</span>`}</div>` : ""}
+        ${customFooterHtml}
+      </div>
     </div>
-    ${(bandingSvg || sheetMapSvg) ? `<div class="lbl-diagrams">${bandingSvg}${sheetMapSvg}</div>` : ""}
   </div>
+  ${sideColHtml}
 </div>`;
 }
 
@@ -466,27 +493,29 @@ export function renderOffcutLabelCardHtml(
       })
     : "";
 
-  return `<div class="lbl-card lbl-offcut${isRtl ? " is-rtl" : ""}${tpl.showBorder ? "" : " no-border"}"${dirAttr}>
-  <div class="lbl-top">
-    <div class="lbl-head-info">
-      <div class="lbl-hd lbl-offcut-hd">${lblText("offcutTitle", lang)} · ${lblText("sheet", lang, "/")} #${sheet.index + 1}</div>
-      <div class="lbl-nm" dir="auto">${escH(materialLabel)}</div>
+  return `<div class="lbl-card lbl-offcut${isRtl ? " is-rtl" : ""}${tpl.showBorder ? "" : " no-border"}${mapSvg ? " has-side-col" : ""}"${dirAttr}>
+  <div class="lbl-main-col">
+    <div class="lbl-top">
+      <div class="lbl-head-info">
+        <div class="lbl-hd lbl-offcut-hd">${lblText("offcutTitle", lang)} · ${lblText("sheet", lang, "/")} #${sheet.index + 1}</div>
+        <div class="lbl-nm" dir="auto">${escH(materialLabel)}</div>
+      </div>
+      ${qrSvg}
     </div>
-    ${qrSvg}
+    <div class="lbl-dm"><span class="lbl-num" dir="ltr">${Math.round(offcut.w)} × ${Math.round(offcut.h)} × ${thickness}mm</span> <span class="lbl-mat" dir="ltr">(${areaM2} m²)</span></div>
+    <div class="lbl-coords">${lblText("sheetOffset", lang, "/")}: <b dir="ltr">${ox}, ${oy} mm</b></div>
+    <div class="lbl-meta"><span>${lblText("reusableStock", lang)}</span> <span class="sep">·</span> <span>${lblText("remnant", lang, "/")} #${offcutIdx + 1}</span></div>
+    <div class="lbl-bottom">
+      <div class="lbl-custom-ftr">${lblText("storeUpright", lang)}</div>
+    </div>
   </div>
-  <div class="lbl-dm"><span class="lbl-num" dir="ltr">${Math.round(offcut.w)} × ${Math.round(offcut.h)} × ${thickness}mm</span> <span class="lbl-mat" dir="ltr">(${areaM2} m²)</span></div>
-  <div class="lbl-coords">${lblText("sheetOffset", lang, "/")}: <b dir="ltr">${ox}, ${oy} mm</b></div>
-  <div class="lbl-meta"><span>${lblText("reusableStock", lang)}</span> <span class="sep">·</span> <span>${lblText("remnant", lang, "/")} #${offcutIdx + 1}</span></div>
-  <div class="lbl-bottom">
-    <div class="lbl-custom-ftr">${lblText("storeUpright", lang)}</div>
-    ${mapSvg ? `<div class="lbl-diagrams">${mapSvg}</div>` : ""}
-  </div>
+  ${mapSvg ? `<div class="lbl-side-col"><div class="lbl-map-wrap">${mapSvg}</div></div>` : ""}
 </div>`;
 }
 
 export function buildLabelPrintCss(tplIn?: LabelTemplateSettings): string {
   const tpl = resolveLabelTemplate(tplIn);
-  const { scale } = getCardMetrics(tpl);
+  const { scale, sidePct } = getCardMetrics(tpl);
   const fz = (pt: number) => `${(pt * scale).toFixed(2)}pt`;
   return `
   @page { margin: 5mm; size: auto; }
@@ -496,7 +525,7 @@ export function buildLabelPrintCss(tplIn?: LabelTemplateSettings): string {
   .lbl-section { margin: 3mm 0 1.5mm; font-size: 8pt; font-weight: 700; letter-spacing: .04em; color: #334155; }
   .lbl-grid { display: flex; flex-wrap: wrap; gap: ${tpl.gapMm}mm; align-items: flex-start; }
   .lbl-card {
-    display: inline-flex; flex-direction: column; justify-content: space-between;
+    display: inline-flex; flex-direction: row; align-items: stretch; gap: 1.6mm;
     width: ${tpl.widthMm}mm; height: ${tpl.heightMm}mm;
     padding: ${tpl.paddingMm}mm;
     border: 1.2px solid #0f172a; border-radius: ${tpl.borderRadiusMm}mm;
@@ -505,33 +534,41 @@ export function buildLabelPrintCss(tplIn?: LabelTemplateSettings): string {
   }
   .lbl-card.no-border { border-color: transparent; }
   .lbl-card.lbl-offcut { border-color: #059669; background: #f0fdf4; }
+  .lbl-main-col { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; justify-content: space-between; overflow: hidden; }
+  .lbl-side-col {
+    flex: 0 0 ${sidePct.toFixed(1)}%; width: ${sidePct.toFixed(1)}%; min-width: 0;
+    display: flex; flex-direction: column; align-items: center; justify-content: space-between; gap: 1mm;
+    border-inline-start: 0.7px solid #cbd5e1; padding-inline-start: 1.2mm; overflow: hidden;
+  }
+  .lbl-map-wrap { flex: 1 1 auto; width: 100%; min-height: 0; display: flex; align-items: center; justify-content: center; line-height: 0; }
+  .lbl-band-wrap { flex: 0 0 auto; width: 100%; display: flex; align-items: center; justify-content: center; line-height: 0; }
+  .lbl-map-wrap svg, .lbl-band-wrap svg { max-width: 100%; max-height: 100%; width: auto; height: auto; display: block; }
   .lbl-custom-hdr { font-size: ${fz(6.3)}; font-weight: 700; color: #0f172a; border-bottom: 0.7px solid #cbd5e1; padding-bottom: 0.4mm; margin-bottom: 0.4mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .lbl-custom-name { font-size: ${fz(6.6)}; font-weight: 600; color: #0369a1; margin-top: 0.3mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .lbl-custom-ftr { font-size: ${fz(5.6)}; color: #475569; margin-top: 0.4mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .lbl-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 1.5mm; min-width: 0; }
+  .lbl-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 1.4mm; min-width: 0; }
   .lbl-head-info { flex: 1; min-width: 0; }
-  .lbl-qr { flex: none; border: 0.7px solid #cbd5e1; padding: 0.6mm; background: #fff; line-height: 0; }
+  .lbl-qr { flex: none; border: 0.7px solid #cbd5e1; padding: 0.5mm; background: #fff; line-height: 0; }
   .lbl-hd { font-size: ${fz(6.1)}; color: #475569; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .lbl-offcut-hd { color: #047857; }
-  .lbl-nm { font-size: ${fz(9.2)}; font-weight: 800; color: #0f172a; margin-top: 0.3mm; line-height: 1.12; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lbl-nm { font-size: ${fz(9.0)}; font-weight: 800; color: #0f172a; margin-top: 0.3mm; line-height: 1.12; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .lbl-rot { font-size: ${fz(6.8)}; color: #0284c7; font-weight: 800; }
-  .lbl-dm { font-size: ${fz(8.0)}; font-weight: 700; margin-top: 0.4mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lbl-dm { font-size: ${fz(7.8)}; font-weight: 700; margin-top: 0.35mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .lbl-num { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; font-weight: 800; unicode-bidi: isolate; }
-  .lbl-mat { font-size: ${fz(6.4)}; color: #475569; font-weight: 500; }
-  .lbl-coords { font-size: ${fz(6.0)}; color: #334155; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .lbl-meta { font-size: ${fz(5.8)}; font-weight: 700; color: #1e293b; display: flex; flex-wrap: wrap; align-items: center; gap: 0.8mm; margin-top: 0.3mm; }
+  .lbl-mat { font-size: ${fz(6.2)}; color: #475569; font-weight: 500; }
+  .lbl-coords { font-size: ${fz(5.9)}; color: #334155; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lbl-meta { font-size: ${fz(5.7)}; font-weight: 700; color: #1e293b; display: flex; flex-wrap: wrap; align-items: center; gap: 0.7mm; margin-top: 0.25mm; }
   .lbl-tag.g { color: #92400e; }
   .lbl-tag.h { color: #075985; }
   .lbl-tag.f { color: #1d4ed8; }
   .sep { color: #94a3b8; font-weight: 400; }
-  .lbl-bottom { display: flex; align-items: flex-end; justify-content: space-between; gap: 1.2mm; margin-top: auto; }
+  .lbl-bottom { display: flex; align-items: flex-end; justify-content: space-between; gap: 1mm; margin-top: auto; }
   .lbl-band-col { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; }
-  .lbl-edges { display: flex; flex-wrap: wrap; gap: 0.8mm; align-items: center; }
-  .lbl-edge { font-size: ${fz(5.8)}; font-weight: 800; color: #0f172a; white-space: nowrap; }
+  .lbl-edges { display: flex; flex-wrap: wrap; gap: 0.7mm; align-items: center; }
+  .lbl-edge { font-size: ${fz(5.7)}; font-weight: 800; color: #0f172a; white-space: nowrap; }
   .lbl-edge-h { color: #b91c1c; }
   .lbl-edge-v { color: #0369a1; }
   .lbl-edge.off { color: #64748b; font-weight: 600; }
-  .lbl-diagrams { display: flex; align-items: flex-end; gap: 1mm; flex: none; line-height: 0; }
   .band-svg, .sheet-map-svg { display: block; flex: none; }
   @media print { body { padding: 0; } .lbl-hdr { break-after: avoid; } }
   `;

@@ -89,10 +89,13 @@ export function computeEqualStepDownDepths(totalDepth: number, maxStepDown: numb
 
 const distance = (a: [number, number], b: [number, number]) => Math.hypot(b[0] - a[0], b[1] - a[1]);
 
+const DEFAULT_CLEARANCE_STEPOVER_PERCENT = 30;
+
 function stepoverPercent(tool: MachineToolSlot): number {
-  return Number.isFinite(tool.stepOverPercent) && tool.stepOverPercent > 0
-    ? Math.min(tool.stepOverPercent, 100)
-    : 40;
+  const raw = Number.isFinite(tool.stepOverPercent) && tool.stepOverPercent > 0
+    ? tool.stepOverPercent
+    : DEFAULT_CLEARANCE_STEPOVER_PERCENT;
+  return Math.min(raw, DEFAULT_CLEARANCE_STEPOVER_PERCENT);
 }
 
 function selectedTool(profile: MachineToolProfile, toolNumber: number, kind: MachineToolSlot["kind"]): MachineToolSlot {
@@ -106,7 +109,7 @@ function selectedTool(profile: MachineToolProfile, toolNumber: number, kind: Mac
     enabled: true,
     diameter: profile.toolDiameter,
     maxStepDown: profile.maxStepDown,
-    stepOverPercent: 40,
+    stepOverPercent: DEFAULT_CLEARANCE_STEPOVER_PERCENT,
     spindleSpeed: profile.spindleSpeed,
     feedRate: profile.feedRate,
     plungeRate: profile.plungeRate,
@@ -195,7 +198,7 @@ function pathsForGroove(part: Part, grooveIndex: number, toolRadius: number, ste
   const toolDiameter = toolRadius * 2;
   if (groove.width < toolDiameter - 1e-6) return [];
 
-  const laneSpacing = Math.max(0.25, toolDiameter * Math.min(stepOverPercent, 100) / 100);
+  const laneSpacing = Math.max(0.25, toolDiameter * Math.min(stepOverPercent, DEFAULT_CLEARANCE_STEPOVER_PERCENT) / 100);
   const centerX = (groove.x1 + groove.x2) / 2;
   const centerY = (groove.y1 + groove.y2) / 2;
 

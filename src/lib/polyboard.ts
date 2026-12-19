@@ -1015,7 +1015,7 @@ export function defaultRoomConfig(preset: RoomLayoutPreset = "straight"): RoomCo
       color: "#cbd5e1",
       cutouts: [],
     },
-    continuousPlinth: true,
+    continuousPlinth: false,
     snapToWall: true,
     snapToNeighbor: true,
     snapToGrid: true,

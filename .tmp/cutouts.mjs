@@ -102,60 +102,60 @@ function createDefaultExtensionDrillUnit() {
 function buildFullCabinet12ToolRack() {
   const allMat = ["plywood", "mdf", "back"];
   return [
-    { toolNumber: 1, toolId: "TL-01-COMP6", name: "T1 Compression \xD86mm", kind: "router", toolShape: "compression", holderInfo: "ISO30-ER32 Collet 6mm", enabled: true, diameter: 6, cuttingLength: 24, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 9, stepOverPercent: 45, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 5e3 },
-    { toolNumber: 2, toolId: "TL-02-COMP8", name: "T2 Compression \xD88mm", kind: "router", toolShape: "compression", holderInfo: "ISO30-ER32 Collet 8mm", enabled: true, diameter: 8, cuttingLength: 32, overallLength: 80, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 10, stepOverPercent: 45, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 5e3 },
-    { toolNumber: 3, toolId: "TL-03-EM12", name: "T3 End Mill \xD812.7mm", kind: "router", toolShape: "end-mill", holderInfo: "ISO30-ER32 Collet 12.7mm", enabled: true, diameter: 12.7, cuttingLength: 35, overallLength: 85, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 12, stepOverPercent: 40, spindleSpeed: 16e3, feedRate: 9e3, plungeRate: 5e3 },
-    { toolNumber: 4, toolId: "TL-04-SLOT4", name: "4.000 mm dia. slot drill", kind: "router", toolShape: "slot-drill", holderInfo: "ISO30-ER32 Collet 4mm (Verified K4)", enabled: true, diameter: 4, cuttingLength: 24, overallLength: 60, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8.25, stepOverPercent: 40, spindleSpeed: 15e3, feedRate: 9e3, plungeRate: 5e3 },
-    { toolNumber: 5, toolId: "TL-05-UP5", name: "T5 Upcut Groove \xD85mm", kind: "router", toolShape: "upcut", holderInfo: "ISO30-ER32 Collet 5mm", enabled: true, diameter: 5, cuttingLength: 22, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 6, stepOverPercent: 40, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 5e3 },
-    { toolNumber: 6, toolId: "TL-06-BALL6", name: "T6 Ball Nose \xD86mm", kind: "router", toolShape: "ball-nose", holderInfo: "ISO30-ER32 Collet 6mm", enabled: true, diameter: 6, cuttingLength: 22, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 4, stepOverPercent: 20, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 5e3 },
+    { toolNumber: 1, toolId: "TL-01-COMP6", name: "T1 Compression \xD86mm", kind: "router", toolShape: "compression", holderInfo: "ISO30-ER32 Collet 6mm", enabled: true, diameter: 6, cuttingLength: 24, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 9, stepOverPercent: 30, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 4500 },
+    { toolNumber: 2, toolId: "TL-02-COMP8", name: "T2 Compression \xD88mm", kind: "router", toolShape: "compression", holderInfo: "ISO30-ER32 Collet 8mm", enabled: true, diameter: 8, cuttingLength: 32, overallLength: 80, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 10, stepOverPercent: 30, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 4500 },
+    { toolNumber: 3, toolId: "TL-03-EM12", name: "T3 End Mill \xD812.7mm", kind: "router", toolShape: "end-mill", holderInfo: "ISO30-ER32 Collet 12.7mm", enabled: true, diameter: 12.7, cuttingLength: 35, overallLength: 85, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 12, stepOverPercent: 30, spindleSpeed: 16e3, feedRate: 9e3, plungeRate: 4500 },
+    { toolNumber: 4, toolId: "TL-04-SLOT4", name: "4.000 mm dia. slot drill", kind: "router", toolShape: "slot-drill", holderInfo: "ISO30-ER32 Collet 4mm (Verified K4)", enabled: true, diameter: 4, cuttingLength: 24, overallLength: 60, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8.25, stepOverPercent: 30, spindleSpeed: 15e3, feedRate: 9e3, plungeRate: 4500 },
+    { toolNumber: 5, toolId: "TL-05-UP5", name: "T5 Upcut Groove \xD85mm", kind: "router", toolShape: "upcut", holderInfo: "ISO30-ER32 Collet 5mm", enabled: true, diameter: 5, cuttingLength: 22, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 6, stepOverPercent: 30, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 4500 },
+    { toolNumber: 6, toolId: "TL-06-BALL6", name: "T6 Ball Nose \xD86mm", kind: "router", toolShape: "ball-nose", holderInfo: "ISO30-ER32 Collet 6mm", enabled: true, diameter: 6, cuttingLength: 22, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 4, stepOverPercent: 20, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 4500 },
     { toolNumber: 7, toolId: "TL-07-HINGE35", name: "T7 Hinge Boring \xD835mm", kind: "drill", toolShape: "hinge-boring", holderInfo: "ISO30 Boring Arbor 10mm Shank", enabled: true, diameter: 35, cuttingLength: 20, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 15, stepOverPercent: 100, spindleSpeed: 4500, feedRate: 1800, plungeRate: 1500 },
     { toolNumber: 8, toolId: "TL-08-DRILL5", name: "T8 Brad-Point Drill \xD85mm", kind: "drill", toolShape: "drill", holderInfo: "ISO30-ER32 Collet 5mm", enabled: true, diameter: 5, cuttingLength: 35, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 15, stepOverPercent: 100, spindleSpeed: 6e3, feedRate: 2e3, plungeRate: 2400 },
-    { toolNumber: 9, toolId: "TL-09-GROOVE8", name: "T9 Grooving Cutter \xD88mm", kind: "router", toolShape: "grooving-cutter", holderInfo: "ISO30-ER32 Collet 8mm", enabled: true, diameter: 8, cuttingLength: 25, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8, stepOverPercent: 45, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 5e3 },
+    { toolNumber: 9, toolId: "TL-09-GROOVE8", name: "T9 Grooving Cutter \xD88mm", kind: "router", toolShape: "grooving-cutter", holderInfo: "ISO30-ER32 Collet 8mm", enabled: true, diameter: 8, cuttingLength: 25, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8, stepOverPercent: 30, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 4500 },
     { toolNumber: 10, toolId: "TL-10-DRILL10", name: "T10 Dowel/Clamp Drill \xD810mm", kind: "drill", toolShape: "drill", holderInfo: "ISO30-ER32 Collet 10mm", enabled: true, diameter: 10, cuttingLength: 40, overallLength: 75, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 18, stepOverPercent: 100, spindleSpeed: 5e3, feedRate: 2e3, plungeRate: 2e3 },
-    { toolNumber: 11, toolId: "TL-11-VBIT32", name: "T11 V-Bit 90\xB0 \xD832mm", kind: "router", toolShape: "v-bit", holderInfo: "ISO30-ER32 Collet 12mm", enabled: true, diameter: 32, cuttingLength: 16, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 4, stepOverPercent: 25, spindleSpeed: 16e3, feedRate: 9e3, plungeRate: 5e3 },
-    { toolNumber: 12, toolId: "TL-12-SHAKER19", name: "T12 Pocket Clear \xD819.05mm", kind: "router", toolShape: "end-mill", holderInfo: "ISO30-ER32 Collet 12.7mm", enabled: true, diameter: 19.05, cuttingLength: 30, overallLength: 75, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8, stepOverPercent: 55, spindleSpeed: 16e3, feedRate: 9e3, plungeRate: 5e3 }
+    { toolNumber: 11, toolId: "TL-11-VBIT32", name: "T11 V-Bit 90\xB0 \xD832mm", kind: "router", toolShape: "v-bit", holderInfo: "ISO30-ER32 Collet 12mm", enabled: true, diameter: 32, cuttingLength: 16, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 4, stepOverPercent: 25, spindleSpeed: 16e3, feedRate: 9e3, plungeRate: 4500 },
+    { toolNumber: 12, toolId: "TL-12-SHAKER19", name: "T12 Pocket Clear \xD819.05mm", kind: "router", toolShape: "end-mill", holderInfo: "ISO30-ER32 Collet 12.7mm", enabled: true, diameter: 19.05, cuttingLength: 30, overallLength: 75, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8, stepOverPercent: 30, spindleSpeed: 16e3, feedRate: 9e3, plungeRate: 4500 }
   ];
 }
 function buildFullCabinet20ToolRack() {
   const allMat = ["plywood", "mdf", "back"];
   return [
-    { toolNumber: 1, toolId: "TL-01-COMP6", name: "T1 Compression \xD86mm", kind: "router", toolShape: "compression", holderInfo: "ISO30-ER32 Collet 6mm", enabled: true, diameter: 6, cuttingLength: 24, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 9, stepOverPercent: 45, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 5e3 },
-    { toolNumber: 2, toolId: "TL-02-SLOT4", name: "4.000 mm dia. slot drill", kind: "router", toolShape: "slot-drill", holderInfo: "ISO30-ER32 Collet 4mm (S1-S11/V1-V6)", enabled: true, diameter: 4, cuttingLength: 24, overallLength: 60, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8.25, stepOverPercent: 40, spindleSpeed: 15e3, feedRate: 9e3, plungeRate: 5e3 },
-    { toolNumber: 3, toolId: "TL-03-COMP8", name: "T3 Compression \xD88mm", kind: "router", toolShape: "compression", holderInfo: "ISO30-ER32 Collet 8mm", enabled: true, diameter: 8, cuttingLength: 32, overallLength: 80, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 10, stepOverPercent: 45, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 5e3 },
-    { toolNumber: 4, toolId: "TL-04-EM10", name: "T4 End Mill \xD810mm", kind: "router", toolShape: "end-mill", holderInfo: "ISO30-ER32 Collet 10mm", enabled: true, diameter: 10, cuttingLength: 32, overallLength: 80, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 10, stepOverPercent: 45, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 5e3 },
-    { toolNumber: 5, toolId: "TL-05-UP5", name: "T5 Upcut Groove \xD85mm", kind: "router", toolShape: "upcut", holderInfo: "ISO30-ER32 Collet 5mm", enabled: true, diameter: 5, cuttingLength: 22, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 6, stepOverPercent: 40, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 5e3 },
-    { toolNumber: 6, toolId: "TL-06-BALL6", name: "T6 Ball Nose \xD86mm", kind: "router", toolShape: "ball-nose", holderInfo: "ISO30-ER32 Collet 6mm", enabled: true, diameter: 6, cuttingLength: 22, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 4, stepOverPercent: 20, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 5e3 },
+    { toolNumber: 1, toolId: "TL-01-COMP6", name: "T1 Compression \xD86mm", kind: "router", toolShape: "compression", holderInfo: "ISO30-ER32 Collet 6mm", enabled: true, diameter: 6, cuttingLength: 24, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 9, stepOverPercent: 30, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 4500 },
+    { toolNumber: 2, toolId: "TL-02-SLOT4", name: "4.000 mm dia. slot drill", kind: "router", toolShape: "slot-drill", holderInfo: "ISO30-ER32 Collet 4mm (S1-S11/V1-V6)", enabled: true, diameter: 4, cuttingLength: 24, overallLength: 60, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8.25, stepOverPercent: 30, spindleSpeed: 15e3, feedRate: 9e3, plungeRate: 4500 },
+    { toolNumber: 3, toolId: "TL-03-COMP8", name: "T3 Compression \xD88mm", kind: "router", toolShape: "compression", holderInfo: "ISO30-ER32 Collet 8mm", enabled: true, diameter: 8, cuttingLength: 32, overallLength: 80, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 10, stepOverPercent: 30, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 4500 },
+    { toolNumber: 4, toolId: "TL-04-EM10", name: "T4 End Mill \xD810mm", kind: "router", toolShape: "end-mill", holderInfo: "ISO30-ER32 Collet 10mm", enabled: true, diameter: 10, cuttingLength: 32, overallLength: 80, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 10, stepOverPercent: 30, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 4500 },
+    { toolNumber: 5, toolId: "TL-05-UP5", name: "T5 Upcut Groove \xD85mm", kind: "router", toolShape: "upcut", holderInfo: "ISO30-ER32 Collet 5mm", enabled: true, diameter: 5, cuttingLength: 22, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 6, stepOverPercent: 30, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 4500 },
+    { toolNumber: 6, toolId: "TL-06-BALL6", name: "T6 Ball Nose \xD86mm", kind: "router", toolShape: "ball-nose", holderInfo: "ISO30-ER32 Collet 6mm", enabled: true, diameter: 6, cuttingLength: 22, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 4, stepOverPercent: 20, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 4500 },
     { toolNumber: 7, toolId: "TL-07-HINGE35", name: "T7 Hinge Boring \xD835mm", kind: "drill", toolShape: "hinge-boring", holderInfo: "ISO30 Boring Arbor 10mm Shank", enabled: true, diameter: 35, cuttingLength: 20, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 15, stepOverPercent: 100, spindleSpeed: 4500, feedRate: 1800, plungeRate: 1500 },
     { toolNumber: 8, toolId: "TL-08-DRILL5", name: "T8 Brad-Point Drill \xD85mm", kind: "drill", toolShape: "drill", holderInfo: "ISO30-ER32 Collet 5mm", enabled: true, diameter: 5, cuttingLength: 35, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 15, stepOverPercent: 100, spindleSpeed: 6e3, feedRate: 2e3, plungeRate: 2400 },
-    { toolNumber: 9, toolId: "TL-09-GROOVE8", name: "T9 Grooving Cutter \xD88mm", kind: "router", toolShape: "grooving-cutter", holderInfo: "ISO30-ER32 Collet 8mm", enabled: true, diameter: 8, cuttingLength: 25, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8, stepOverPercent: 45, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 5e3 },
+    { toolNumber: 9, toolId: "TL-09-GROOVE8", name: "T9 Grooving Cutter \xD88mm", kind: "router", toolShape: "grooving-cutter", holderInfo: "ISO30-ER32 Collet 8mm", enabled: true, diameter: 8, cuttingLength: 25, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8, stepOverPercent: 30, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 4500 },
     { toolNumber: 10, toolId: "TL-10-DRILL10", name: "T10 Dowel/Clamp Drill \xD810mm", kind: "drill", toolShape: "drill", holderInfo: "ISO30-ER32 Collet 10mm", enabled: true, diameter: 10, cuttingLength: 40, overallLength: 75, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 18, stepOverPercent: 100, spindleSpeed: 5e3, feedRate: 2e3, plungeRate: 2e3 },
-    { toolNumber: 11, toolId: "TL-11-VBIT32", name: "T11 V-Bit 90\xB0 \xD832mm", kind: "router", toolShape: "v-bit", holderInfo: "ISO30-ER32 Collet 12mm", enabled: true, diameter: 32, cuttingLength: 16, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 4, stepOverPercent: 25, spindleSpeed: 16e3, feedRate: 9e3, plungeRate: 5e3 },
-    { toolNumber: 12, toolId: "TL-12-SHAKER19", name: "T12 Pocket Clear \xD819.05mm", kind: "router", toolShape: "end-mill", holderInfo: "ISO30-ER32 Collet 12.7mm", enabled: true, diameter: 19.05, cuttingLength: 30, overallLength: 75, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8, stepOverPercent: 55, spindleSpeed: 16e3, feedRate: 9e3, plungeRate: 5e3 },
-    { toolNumber: 13, toolId: "TL-13-EM12", name: "T13 End Mill \xD812.7mm", kind: "router", toolShape: "end-mill", holderInfo: "ISO30-ER32 Collet 12.7mm", enabled: true, diameter: 12.7, cuttingLength: 35, overallLength: 85, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 12, stepOverPercent: 40, spindleSpeed: 16e3, feedRate: 9e3, plungeRate: 5e3 },
-    { toolNumber: 14, toolId: "TL-14-DOWN6", name: "T14 Downcut \xD86mm", kind: "router", toolShape: "downcut", holderInfo: "ISO30-ER32 Collet 6mm", enabled: true, diameter: 6, cuttingLength: 24, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8, stepOverPercent: 45, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 5e3 },
-    { toolNumber: 15, toolId: "TL-15-UP3", name: "T15 Fine Slot \xD83mm", kind: "router", toolShape: "upcut", holderInfo: "ISO30-ER32 Collet 3mm", enabled: true, diameter: 3, cuttingLength: 18, overallLength: 55, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 4.5, stepOverPercent: 40, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 5e3 },
-    { toolNumber: 16, toolId: "TL-16-GROOVE57", name: "T16 Back Groove \xD85.7mm", kind: "router", toolShape: "grooving-cutter", holderInfo: "ISO30-ER32 Collet 6mm", enabled: true, diameter: 5.7, cuttingLength: 22, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 7, stepOverPercent: 45, spindleSpeed: 16e3, feedRate: 9e3, plungeRate: 5e3 },
+    { toolNumber: 11, toolId: "TL-11-VBIT32", name: "T11 V-Bit 90\xB0 \xD832mm", kind: "router", toolShape: "v-bit", holderInfo: "ISO30-ER32 Collet 12mm", enabled: true, diameter: 32, cuttingLength: 16, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 4, stepOverPercent: 25, spindleSpeed: 16e3, feedRate: 9e3, plungeRate: 4500 },
+    { toolNumber: 12, toolId: "TL-12-SHAKER19", name: "T12 Pocket Clear \xD819.05mm", kind: "router", toolShape: "end-mill", holderInfo: "ISO30-ER32 Collet 12.7mm", enabled: true, diameter: 19.05, cuttingLength: 30, overallLength: 75, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8, stepOverPercent: 30, spindleSpeed: 16e3, feedRate: 9e3, plungeRate: 4500 },
+    { toolNumber: 13, toolId: "TL-13-EM12", name: "T13 End Mill \xD812.7mm", kind: "router", toolShape: "end-mill", holderInfo: "ISO30-ER32 Collet 12.7mm", enabled: true, diameter: 12.7, cuttingLength: 35, overallLength: 85, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 12, stepOverPercent: 30, spindleSpeed: 16e3, feedRate: 9e3, plungeRate: 4500 },
+    { toolNumber: 14, toolId: "TL-14-DOWN6", name: "T14 Downcut \xD86mm", kind: "router", toolShape: "downcut", holderInfo: "ISO30-ER32 Collet 6mm", enabled: true, diameter: 6, cuttingLength: 24, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8, stepOverPercent: 30, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 4500 },
+    { toolNumber: 15, toolId: "TL-15-UP3", name: "T15 Fine Slot \xD83mm", kind: "router", toolShape: "upcut", holderInfo: "ISO30-ER32 Collet 3mm", enabled: true, diameter: 3, cuttingLength: 18, overallLength: 55, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 4.5, stepOverPercent: 30, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 4500 },
+    { toolNumber: 16, toolId: "TL-16-GROOVE57", name: "T16 Back Groove \xD85.7mm", kind: "router", toolShape: "grooving-cutter", holderInfo: "ISO30-ER32 Collet 6mm", enabled: true, diameter: 5.7, cuttingLength: 22, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 7, stepOverPercent: 30, spindleSpeed: 16e3, feedRate: 9e3, plungeRate: 4500 },
     { toolNumber: 17, toolId: "TL-17-DRILL8", name: "T17 Dowel Drill \xD88mm", kind: "drill", toolShape: "drill", holderInfo: "ISO30-ER32 Collet 8mm", enabled: true, diameter: 8, cuttingLength: 35, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 16, stepOverPercent: 100, spindleSpeed: 5500, feedRate: 2400, plungeRate: 2200 },
-    { toolNumber: 18, toolId: "TL-18-ROUND9", name: "T18 Roundover \xD89.525mm", kind: "router", toolShape: "roundover", holderInfo: "ISO30-ER32 Collet 9.5mm", enabled: true, diameter: 9.525, cuttingLength: 18, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 5, stepOverPercent: 30, spindleSpeed: 15e3, feedRate: 9e3, plungeRate: 5e3 },
-    { toolNumber: 19, toolId: "TL-19-SURF38", name: "T19 Surfacing Mill \xD838mm", kind: "router", toolShape: "hand", holderInfo: "ISO30-ER32 Collet 12mm", enabled: true, diameter: 38, cuttingLength: 14, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 2, stepOverPercent: 50, spindleSpeed: 15e3, feedRate: 9e3, plungeRate: 5e3 },
-    { toolNumber: 20, toolId: "TL-20-COMP10", name: "T20 Compression \xD810mm", kind: "router", toolShape: "compression", holderInfo: "ISO30-ER32 Collet 10mm", enabled: true, diameter: 10, cuttingLength: 35, overallLength: 85, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 11, stepOverPercent: 45, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 5e3 }
+    { toolNumber: 18, toolId: "TL-18-ROUND9", name: "T18 Roundover \xD89.525mm", kind: "router", toolShape: "roundover", holderInfo: "ISO30-ER32 Collet 9.5mm", enabled: true, diameter: 9.525, cuttingLength: 18, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 5, stepOverPercent: 30, spindleSpeed: 15e3, feedRate: 9e3, plungeRate: 4500 },
+    { toolNumber: 19, toolId: "TL-19-SURF38", name: "T19 Surfacing Mill \xD838mm", kind: "router", toolShape: "hand", holderInfo: "ISO30-ER32 Collet 12mm", enabled: true, diameter: 38, cuttingLength: 14, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 2, stepOverPercent: 30, spindleSpeed: 15e3, feedRate: 9e3, plungeRate: 4500 },
+    { toolNumber: 20, toolId: "TL-20-COMP10", name: "T20 Compression \xD810mm", kind: "router", toolShape: "compression", holderInfo: "ISO30-ER32 Collet 10mm", enabled: true, diameter: 10, cuttingLength: 35, overallLength: 85, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 11, stepOverPercent: 30, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 4500 }
   ];
 }
 function createSyntecE60VerifiedPreset(id = SYNTEC_E60_VERIFIED_MACHINE_ID) {
   const allMat = ["plywood", "mdf", "back"];
   const tools = [
-    { toolNumber: 1, toolId: "SYN-T1-COMP6", name: "T1 - 6 mm Compression Cutter", kind: "router", toolShape: "compression", holderInfo: "Configurable ATC Holder #1", enabled: true, diameter: 6, cuttingLength: 24, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 9, stepOverPercent: 45, spindleSpeed: 15e3, feedRate: 4800, plungeRate: 2400 },
-    { toolNumber: 2, toolId: "SYN-T2-COMP8", name: "T2 - 8 mm Compression Cutter", kind: "router", toolShape: "compression", holderInfo: "Configurable ATC Holder #2", enabled: true, diameter: 8, cuttingLength: 32, overallLength: 80, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 10, stepOverPercent: 45, spindleSpeed: 15e3, feedRate: 5400, plungeRate: 2400 },
+    { toolNumber: 1, toolId: "SYN-T1-COMP6", name: "T1 - 6 mm Compression Cutter", kind: "router", toolShape: "compression", holderInfo: "Configurable ATC Holder #1", enabled: true, diameter: 6, cuttingLength: 24, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 9, stepOverPercent: 30, spindleSpeed: 15e3, feedRate: 4800, plungeRate: 4500 },
+    { toolNumber: 2, toolId: "SYN-T2-COMP8", name: "T2 - 8 mm Compression Cutter", kind: "router", toolShape: "compression", holderInfo: "Configurable ATC Holder #2", enabled: true, diameter: 8, cuttingLength: 32, overallLength: 80, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 10, stepOverPercent: 30, spindleSpeed: 15e3, feedRate: 5400, plungeRate: 4500 },
     { toolNumber: 3, toolId: "SYN-T3-DRILL5", name: "T3 - 5 mm Drill Bit", kind: "drill", toolShape: "drill", holderInfo: "Configurable ATC Holder #3", enabled: true, diameter: 5, cuttingLength: 35, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 15, stepOverPercent: 100, spindleSpeed: 6e3, feedRate: 2400, plungeRate: 2400 },
-    { toolNumber: 4, toolId: "SYN-T4-SLOT4", name: "4.000 mm dia. slot drill", kind: "router", toolShape: "slot-drill", holderInfo: "Confirmed K4 Tool T4 (Collet ER32)", enabled: true, diameter: 4, cuttingLength: 22, overallLength: 60, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 9.5, stepOverPercent: 40, spindleSpeed: 15e3, feedRate: 3600, plungeRate: 2400, sourceDescription: "Verified against K4.TXT reference: S15000, F3600 cut, F2400 plunge, Z9.5000 / Z0.0000" },
+    { toolNumber: 4, toolId: "SYN-T4-SLOT4", name: "4.000 mm dia. slot drill", kind: "router", toolShape: "slot-drill", holderInfo: "Confirmed K4 Tool T4 (Collet ER32)", enabled: true, diameter: 4, cuttingLength: 22, overallLength: 60, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 9.5, stepOverPercent: 30, spindleSpeed: 15e3, feedRate: 3600, plungeRate: 4500, sourceDescription: "Verified against K4.TXT reference: S15000, F3600 cut, F4500 plunge, Z9.5000 / Z0.0000" },
     { toolNumber: 5, toolId: "SYN-T5-HINGE35", name: "T5 - 35 mm Hinge Boring Tool", kind: "drill", toolShape: "hinge-boring", holderInfo: "Configurable ATC Holder #5", enabled: true, diameter: 35, cuttingLength: 20, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 15, stepOverPercent: 100, spindleSpeed: 4500, feedRate: 1800, plungeRate: 1500 },
-    { toolNumber: 6, toolId: "SYN-T6-GROOVE6", name: "T6 - 6 mm Groove Cutter", kind: "router", toolShape: "grooving-cutter", holderInfo: "Configurable ATC Holder #6", enabled: true, diameter: 6, cuttingLength: 22, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 6, stepOverPercent: 45, spindleSpeed: 15e3, feedRate: 3600, plungeRate: 2400 },
+    { toolNumber: 6, toolId: "SYN-T6-GROOVE6", name: "T6 - 6 mm Groove Cutter", kind: "router", toolShape: "grooving-cutter", holderInfo: "Configurable ATC Holder #6", enabled: true, diameter: 6, cuttingLength: 22, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 6, stepOverPercent: 30, spindleSpeed: 15e3, feedRate: 3600, plungeRate: 4500 },
     { toolNumber: 7, toolId: "SYN-T7-DRILL8", name: "T7 - 8 mm Drill Bit", kind: "drill", toolShape: "drill", holderInfo: "Configurable ATC Holder #7", enabled: true, diameter: 8, cuttingLength: 35, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 16, stepOverPercent: 100, spindleSpeed: 5500, feedRate: 2400, plungeRate: 2e3 },
     { toolNumber: 8, toolId: "SYN-T8-DRILL10", name: "T8 - 10 mm Clamp/Dowel Drill", kind: "drill", toolShape: "drill", holderInfo: "Configurable ATC Holder #8", enabled: false, diameter: 10, cuttingLength: 38, overallLength: 75, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 18, stepOverPercent: 100, spindleSpeed: 5e3, feedRate: 2e3, plungeRate: 2e3 },
-    { toolNumber: 9, toolId: "SYN-T9-UP5", name: "T9 - 5 mm Groove Cutter", kind: "router", toolShape: "upcut", holderInfo: "Configurable ATC Holder #9", enabled: true, diameter: 5, cuttingLength: 22, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 6, stepOverPercent: 40, spindleSpeed: 15e3, feedRate: 3600, plungeRate: 2400 },
-    { toolNumber: 10, toolId: "SYN-T10-EM12", name: "T10 - 12.7 mm Pocket Mill", kind: "router", toolShape: "end-mill", holderInfo: "Configurable ATC Holder #10", enabled: false, diameter: 12.7, cuttingLength: 32, overallLength: 80, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 10, stepOverPercent: 45, spindleSpeed: 15e3, feedRate: 5400, plungeRate: 2400 },
-    { toolNumber: 11, toolId: "SYN-T11-VBIT", name: "T11 - 90\xB0 V-Bit Engraver", kind: "router", toolShape: "v-bit", holderInfo: "Configurable ATC Holder #11", enabled: false, diameter: 22, cuttingLength: 14, overallLength: 65, rotationDir: "CW", compatibleMaterials: ["mdf", "plywood"], maxStepDown: 4, stepOverPercent: 25, spindleSpeed: 15e3, feedRate: 4200, plungeRate: 1800 },
-    { toolNumber: 12, toolId: "SYN-T12-SPARE", name: "Spare ATC Slot 12", kind: "router", toolShape: "unknown", holderInfo: "Empty", enabled: false, diameter: 0, maxStepDown: 0, stepOverPercent: 40, spindleSpeed: 0, feedRate: 0, plungeRate: 0 }
+    { toolNumber: 9, toolId: "SYN-T9-UP5", name: "T9 - 5 mm Groove Cutter", kind: "router", toolShape: "upcut", holderInfo: "Configurable ATC Holder #9", enabled: true, diameter: 5, cuttingLength: 22, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 6, stepOverPercent: 30, spindleSpeed: 15e3, feedRate: 3600, plungeRate: 4500 },
+    { toolNumber: 10, toolId: "SYN-T10-EM12", name: "T10 - 12.7 mm Pocket Mill", kind: "router", toolShape: "end-mill", holderInfo: "Configurable ATC Holder #10", enabled: false, diameter: 12.7, cuttingLength: 32, overallLength: 80, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 10, stepOverPercent: 30, spindleSpeed: 15e3, feedRate: 5400, plungeRate: 4500 },
+    { toolNumber: 11, toolId: "SYN-T11-VBIT", name: "T11 - 90\xB0 V-Bit Engraver", kind: "router", toolShape: "v-bit", holderInfo: "Configurable ATC Holder #11", enabled: false, diameter: 22, cuttingLength: 14, overallLength: 65, rotationDir: "CW", compatibleMaterials: ["mdf", "plywood"], maxStepDown: 4, stepOverPercent: 25, spindleSpeed: 15e3, feedRate: 4200, plungeRate: 4500 },
+    { toolNumber: 12, toolId: "SYN-T12-SPARE", name: "Spare ATC Slot 12", kind: "router", toolShape: "unknown", holderInfo: "Empty", enabled: false, diameter: 0, maxStepDown: 0, stepOverPercent: 30, spindleSpeed: 0, feedRate: 0, plungeRate: 0 }
   ];
   const t4 = tools.find((t) => t.toolNumber === 4);
   return {
@@ -461,7 +461,7 @@ var init_atcTools = __esm({
     ATC_T5_TOOL_NUMBER = 5;
     ATC_SHELF_DRAWER_HOLE_DEPTH = 12;
     ATC_DRAWER_SLOT_DEPTH = 10;
-    ATC_DEFAULT_STEPOVER_PERCENT = 40;
+    ATC_DEFAULT_STEPOVER_PERCENT = 30;
     ATC_MM_PER_SECOND_TO_MM_PER_MINUTE = 60;
     ATC_TOOL_LIBRARY = [
       { toolNumber: 3, name: "T3 End Mill 12.7 mm", diameter: 12.7, toolShape: "end-mill", sourceStepOverMm: 3.175, sourceSpindleSpeedRpm: 15e3, sourceFeedRateMmPerSec: 100, sourcePlungeRateMmPerSec: 75, sourceDescription: "End mill can be used for Roughing, Area Clearance, Cutouts, Inlays and Profiling" },
@@ -1080,12 +1080,16 @@ function resolveLabelTemplate(raw) {
     customFooter: rawFields?.customFooter ?? DEFAULT_LABEL_FIELDS.customFooter
   };
   return {
-    widthMm: clampNum(raw?.widthMm, 35, 200, DEFAULT_LABEL_TEMPLATE.widthMm),
-    heightMm: clampNum(raw?.heightMm, 25, 160, DEFAULT_LABEL_TEMPLATE.heightMm),
-    gapMm: clampNum(raw?.gapMm, 0, 12, DEFAULT_LABEL_TEMPLATE.gapMm),
-    paddingMm: clampNum(raw?.paddingMm, 0.8, 10, DEFAULT_LABEL_TEMPLATE.paddingMm),
-    borderRadiusMm: clampNum(raw?.borderRadiusMm, 0, 8, DEFAULT_LABEL_TEMPLATE.borderRadiusMm),
-    fontScale: clampNum(raw?.fontScale, 0.65, 1.5, DEFAULT_LABEL_TEMPLATE.fontScale),
+    widthMm: clampNum(raw?.widthMm, 35, 240, DEFAULT_LABEL_TEMPLATE.widthMm),
+    heightMm: clampNum(raw?.heightMm, 25, 200, DEFAULT_LABEL_TEMPLATE.heightMm),
+    gapMm: clampNum(raw?.gapMm, 0, 15, DEFAULT_LABEL_TEMPLATE.gapMm),
+    paddingMm: clampNum(raw?.paddingMm, 0.5, 12, DEFAULT_LABEL_TEMPLATE.paddingMm),
+    borderRadiusMm: clampNum(raw?.borderRadiusMm, 0, 10, DEFAULT_LABEL_TEMPLATE.borderRadiusMm),
+    fontScale: clampNum(raw?.fontScale, 0.5, 2, DEFAULT_LABEL_TEMPLATE.fontScale),
+    qrScale: clampNum(raw?.qrScale, 0.5, 2.5, DEFAULT_LABEL_TEMPLATE.qrScale ?? 1),
+    bandingScale: clampNum(raw?.bandingScale, 0.5, 2.5, DEFAULT_LABEL_TEMPLATE.bandingScale ?? 1),
+    sheetMapScale: clampNum(raw?.sheetMapScale, 0.5, 3, DEFAULT_LABEL_TEMPLATE.sheetMapScale ?? 1.35),
+    sideColumnPercent: clampNum(raw?.sideColumnPercent, 24, 64, DEFAULT_LABEL_TEMPLATE.sideColumnPercent ?? 40),
     showBorder: raw?.showBorder ?? DEFAULT_LABEL_TEMPLATE.showBorder,
     language: lang,
     customHeader: typeof raw?.customHeader === "string" ? raw.customHeader.slice(0, 120) : "",
@@ -1094,12 +1098,12 @@ function resolveLabelTemplate(raw) {
     fields
   };
 }
-function defaultMachineTools(toolDiameter = 4, maxStepDown = 3, feedRate = 2400, plungeRate = 600) {
+function defaultMachineTools(toolDiameter = 4, maxStepDown = 3, feedRate = 2400, plungeRate = 4500) {
   return Array.from({ length: 12 }, (_, index) => {
     const toolNumber = index + 1;
     if (toolNumber === 1) return { toolNumber, name: "End mill", kind: "router", enabled: true, diameter: toolDiameter, maxStepDown, stepOverPercent: 40, spindleSpeed: 0, feedRate, plungeRate };
     if (toolNumber === 2) return { toolNumber, name: "Drill bit", kind: "drill", enabled: true, diameter: 4.9, maxStepDown: 3, stepOverPercent: 40, spindleSpeed: 0, feedRate: 1200, plungeRate: 400 };
-    return { toolNumber, name: "", kind: "router", enabled: false, diameter: 4, maxStepDown: 3, stepOverPercent: 40, spindleSpeed: 0, feedRate: 2400, plungeRate: 600, passDepth: 3 };
+    return { toolNumber, name: "", kind: "router", enabled: false, diameter: 4, maxStepDown: 3, stepOverPercent: 40, spindleSpeed: 0, feedRate: 2400, plungeRate: 4500, passDepth: 3 };
   });
 }
 function plyMaterialsOf(S) {
@@ -1150,7 +1154,7 @@ function migrateSettings(raw) {
           stepOverPercent: 40,
           spindleSpeed: 0,
           feedRate: 2400,
-          plungeRate: 600,
+          plungeRate: 4500,
           passDepth: 3
         };
         return { ...fb, ...savedTool ?? {}, toolNumber };
@@ -1313,7 +1317,9 @@ function migrateSettings(raw) {
     viewMode: savedCncSimulation?.viewMode === "3d" ? "3d" : "2d",
     machineHomeX: activeIsWorkshopLinked ? 0 : typeof savedCncSimulation?.machineHomeX === "number" && Number.isFinite(savedCncSimulation.machineHomeX) ? savedCncSimulation.machineHomeX : 0,
     machineHomeY: activeIsWorkshopLinked ? 3050 : typeof savedCncSimulation?.machineHomeY === "number" && Number.isFinite(savedCncSimulation.machineHomeY) ? savedCncSimulation.machineHomeY : 3050,
-    machineParkZ: activeIsWorkshopLinked ? 120 : positiveCncValue(savedCncSimulation?.machineParkZ, cncDefaults.machineParkZ ?? 120)
+    machineParkZ: activeIsWorkshopLinked ? 120 : positiveCncValue(savedCncSimulation?.machineParkZ, cncDefaults.machineParkZ ?? 120),
+    exactStopG61: savedCncSimulation?.exactStopMigratedV1 ? savedCncSimulation.exactStopG61 === true : false,
+    exactStopMigratedV1: true
   };
   for (const profile of base.machineProfiles) {
     let activeCutTool = profile.tools.find(
@@ -1339,6 +1345,12 @@ function migrateSettings(raw) {
       const defaultDrill = defaultMachineTools()[1];
       Object.assign(activeDrillTool, defaultDrill);
       profile.activeDrillToolNumber = activeDrillTool.toolNumber;
+    }
+    if (!profile.routerPlunge4500MigratedV1) {
+      profile.tools = profile.tools.map(
+        (tool) => tool.kind === "router" && tool.diameter > 0 ? { ...tool, plungeRate: 4500 } : tool
+      );
+      profile.routerPlunge4500MigratedV1 = true;
     }
     const firstTool = profile.toolLibraryId === ARTCAM_TDB_TOOL_LIBRARY_ID || profile.customConfigured === true || profile.toolLibraryId === "custom-cnc-v1" ? profile.tools.find((tool) => tool.toolNumber === profile.activeCutToolNumber) ?? profile.tools.find((tool) => tool.enabled && tool.kind === "router") ?? profile.tools[0] : profile.tools.find((tool) => tool.toolNumber === 1);
     profile.toolDiameter = firstTool.diameter;
@@ -1469,13 +1481,15 @@ function migrateSettings(raw) {
   });
   for (const m of lib) {
     if (m.id === DEFAULT_PLY_ID && m.name === STOCK_PLY_NAME && m.color === DEFAULT_PLY_COLOR && !m.solid) {
-      m.name = "Natural White Oak";
+      m.name = "Plywood";
       m.color = PLY_OAK_DEFAULT;
       m.solid = false;
     } else if (m.id === DEFAULT_PLY_ID && m.name === "Plywood White" && m.color.toLowerCase() === PLY_WHITE.toLowerCase() && m.solid) {
-      m.name = "Natural White Oak";
+      m.name = "Plywood";
       m.color = PLY_OAK_DEFAULT;
       m.solid = false;
+    } else if (m.id === DEFAULT_PLY_ID && m.name === "Natural White Oak" && m.color.toLowerCase() === PLY_OAK_DEFAULT.toLowerCase() && !m.solid) {
+      m.name = "Plywood";
     }
   }
   base.plyMaterials = lib;
@@ -2089,6 +2103,10 @@ var init_defaults = __esm({
       paddingMm: 2.5,
       borderRadiusMm: 2,
       fontScale: 1,
+      qrScale: 1,
+      bandingScale: 1,
+      sheetMapScale: 1.35,
+      sideColumnPercent: 40,
       showBorder: true,
       language: "en",
       customHeader: "",
@@ -2122,13 +2140,15 @@ var init_defaults = __esm({
     PLY_WHITE = "#f2f1ed";
     PLY_OAK_DEFAULT = "#c29b6c";
     defaultPlyMaterials = () => [
-      { id: DEFAULT_PLY_ID, name: "Natural White Oak", color: PLY_OAK_DEFAULT, opacity: 1, solid: false },
-      { id: "ply-white", name: "Plywood White", color: PLY_WHITE, opacity: 1, solid: true }
+      { id: DEFAULT_PLY_ID, name: "Plywood", color: PLY_OAK_DEFAULT, opacity: 1, solid: false }
     ];
     plyMaterialOf = (S, cab) => plyMaterialById(S, cab.matId);
     partMatName = (S, p) => {
       if (p.material === "plywood") return plyMaterialById(S, p.matId ?? null).name;
-      if (p.material === "back") return `Veneer back \xB7 ${plyMaterialById(S, p.matId ?? null).name}`;
+      if (p.material === "back") {
+        const ply = plyMaterialById(S, p.matId ?? null);
+        return ply.id === S.defaultPlyId ? "Back (veneer)" : `Back (veneer) \xB7 ${ply.name}`;
+      }
       if (p.material === "mdf") return "MDF";
       if (p.material === "glass") return "Glass (ref)";
       return p.material;
@@ -2227,6 +2247,7 @@ var init_defaults = __esm({
       hiddenFrontDeduct: 57,
       hiddenFrontInset: 30,
       kickInNesting: true,
+      kickFitExistingSheets: true,
       clampHoles: true,
       plyMaterials: defaultPlyMaterials(),
       defaultPlyId: DEFAULT_PLY_ID,
@@ -2306,7 +2327,9 @@ var init_defaults = __esm({
         viewMode: "2d",
         machineHomeX: 0,
         machineHomeY: 3050,
-        machineParkZ: 120
+        machineParkZ: 120,
+        exactStopG61: false,
+        exactStopMigratedV1: true
       },
       toolpathValidationRecords: [],
       manufacturingMethods: defaultManufacturingMethods(),
@@ -2557,23 +2580,29 @@ var init_defaults = __esm({
 // src/lib/nesting.ts
 var nesting_exports = {};
 __export(nesting_exports, {
+  DRAWER_SLIDE_GROOVE_OVERHANG_MM: () => DRAWER_SLIDE_GROOVE_OVERHANG_MM,
   NEST_BOTTOM_LEFT_TARGET_MARGIN: () => NEST_BOTTOM_LEFT_TARGET_MARGIN,
   NEST_ORIGIN_EDGE_CLEARANCE: () => NEST_ORIGIN_EDGE_CLEARANCE,
   NEST_OTHER_EDGE_CLEARANCE: () => NEST_OTHER_EDGE_CLEARANCE,
   SHEET_3050_TAG: () => SHEET_3050_TAG,
   applyManualPlacementsToGroups: () => applyManualPlacementsToGroups,
   dimsForGroup: () => dimsForGroup,
+  drawerSlideGrooveGeometry: () => drawerSlideGrooveGeometry,
   evaluateSheetPlacements: () => evaluateSheetPlacements,
   grainAxisOnSheet: () => grainAxisOnSheet,
+  isToeKickPart: () => isToeKickPart,
   layoutIsValid: () => layoutIsValid,
   nestParts: () => nestParts,
   nestSheetEdgeMargins: () => nestSheetEdgeMargins,
   nestingMaterialGroupKey: () => nestingMaterialGroupKey,
   nestingPartKey: () => nestingPartKey,
+  nestingPartsSig: () => nestingPartsSig,
+  nestingSettingsSig: () => nestingSettingsSig,
   partColor: () => partColor,
   placedFeaturePoint: () => placedFeaturePoint,
   placedOutline: () => placedOutline,
   placementInstanceKey: () => placementInstanceKey,
+  primeNestCache: () => primeNestCache,
   rotPoint: () => rotPoint,
   runNesting: () => runNesting,
   sheetDimsFor: () => sheetDimsFor,
@@ -2583,15 +2612,142 @@ __export(nesting_exports, {
 function nestingPartKey(part) {
   return [part.cabId, part.name, part.w, part.h, part.material, part.matId ?? "", part.thickness].join("|");
 }
+function nestingPartsSig(parts2) {
+  let s = "";
+  for (let i = 0; i < parts2.length; i++) {
+    const p = parts2[i];
+    if (i > 0) s += "|";
+    const bandCount = p.band ? (p.band.top ? 1 : 0) + (p.band.bottom ? 2 : 0) + (p.band.left ? 4 : 0) + (p.band.right ? 8 : 0) : 0;
+    s += `${p.cabId}:${p.name}:${p.w}x${p.h}:${p.qty}:${p.material}:${p.matId ?? ""}:${p.thickness ?? ""}:${p.grain ? 1 : 0}:${p.noRotate ? 1 : 0}:${p.skipNest ? 1 : 0}:${bandCount}:${p.holes.length}:${p.grooves.length}:${p.drawerSlideLengthMm ?? ""}:${p.drawerSlideAxis ?? ""}:${p.drawerSlideGrooveOverhangMm ?? ""}`;
+    if (p.sizeOverride) {
+      s += `:ov${p.sizeOverride.w}x${p.sizeOverride.h}`;
+    }
+    if (p.holes.length) {
+      s += ":h";
+      for (const h of p.holes) s += `${Math.round(h.x * 100)},${Math.round(h.y * 100)},${Math.round(h.dia * 100)};`;
+    }
+    if (p.grooves.length) {
+      s += ":g";
+      for (const g of p.grooves) s += `${Math.round(g.x1 * 100)},${Math.round(g.y1 * 100)},${Math.round(g.x2 * 100)},${Math.round(g.y2 * 100)},${Math.round(g.width * 100)},${g.kind ?? ""};`;
+    }
+    if (p.cutouts?.length) {
+      s += ":c";
+      for (const c of p.cutouts) s += `${c.id},${c.shape},${c.x},${c.y},${c.width ?? ""},${c.height ?? ""},${c.diameter ?? ""},${c.label ?? ""};`;
+    }
+  }
+  return s;
+}
+function drawerSlideGrooveGeometry(part) {
+  const slideLength = part.drawerSlideLengthMm;
+  if (typeof slideLength !== "number" || !Number.isFinite(slideLength) || slideLength <= 0 || !part.grooves.length) return null;
+  const groove = part.grooves.find((g) => g.kind !== "slot");
+  if (!groove) return null;
+  const horizontal = part.drawerSlideAxis ? part.drawerSlideAxis === "x" : Math.abs(groove.x2 - groove.x1) >= Math.abs(groove.y2 - groove.y1);
+  const sideLength = horizontal ? part.w : part.h;
+  if (sideLength <= 0) return null;
+  const overhangMm = typeof part.drawerSlideGrooveOverhangMm === "number" && Number.isFinite(part.drawerSlideGrooveOverhangMm) && part.drawerSlideGrooveOverhangMm >= 0 ? part.drawerSlideGrooveOverhangMm : DRAWER_SLIDE_GROOVE_OVERHANG_MM;
+  const grooveLength = slideLength + 2 * overhangMm;
+  return { horizontal, overhang: Math.max(0, (grooveLength - sideLength) / 2) };
+}
+function padItemsForSlideGroove(items, clr) {
+  return items.map((it) => {
+    const geom = drawerSlideGrooveGeometry(it.part);
+    if (!geom || geom.overhang <= 0) return it;
+    const extraPad = Math.max(0, Math.ceil((geom.overhang - clr + 0.05) * 10) / 10);
+    if (extraPad <= 0) return it;
+    return geom.horizontal ? { ...it, w: it.w + 2 * extraPad } : { ...it, h: it.h + 2 * extraPad };
+  });
+}
+function unpadGroupSlideGrooves(g, S) {
+  let touched = false;
+  for (const s of g.sheets) {
+    let sheetTouched = false;
+    for (const pp of s.placed) {
+      const trueW = pp.rotated ? pp.part.h : pp.part.w;
+      const trueH = pp.rotated ? pp.part.w : pp.part.h;
+      if (pp.w > trueW + 1e-4 || pp.h > trueH + 1e-4) {
+        pp.x += (pp.w - trueW) / 2;
+        pp.y += (pp.h - trueH) / 2;
+        pp.w = trueW;
+        pp.h = trueH;
+        sheetTouched = true;
+      }
+    }
+    if (sheetTouched) {
+      touched = true;
+      const SW = s.sheetW || S.sheetW;
+      const SH = s.sheetH || S.sheetH;
+      const usable = usableSheetSize(SW, SH, S);
+      s.usedArea = s.placed.reduce((a, p) => a + p.w * p.h, 0);
+      s.util = s.usedArea / Math.max(1, usable.width * usable.height);
+    }
+  }
+  if (!touched) return g;
+  const totalArea = g.sheets.reduce((a, s) => a + s.usedArea, 0);
+  const avgUtil = g.sheets.length ? g.sheets.reduce((a, s) => a + s.util, 0) / g.sheets.length : 0;
+  return { ...g, totalArea, avgUtil };
+}
+function nestingSettingsSig(S) {
+  const mats = (S.plyMaterials ?? []).map((m) => `${m.id}:${m.name}:${m.solid ? 1 : 0}:${m.sheetW ?? ""}:${m.sheetH ?? ""}`).join(",");
+  const ms = S.materialSheets;
+  const offcuts = S.useSavedOffcuts === true ? (S.offcutLibrary ?? []).map((o) => `${o.id}:${o.material}:${o.matId ?? ""}:${o.thickness}:${o.w}x${o.h}`).join(",") : "";
+  return [
+    S.sheetW,
+    S.sheetH,
+    S.sheetMargin,
+    S.partClearance,
+    S.bitDiameter,
+    S.maxSheets,
+    S.timeBudget,
+    S.grainLock ? 1 : 0,
+    S.nestFrom,
+    S.nestDirection,
+    S.minOffcut,
+    S.mdfSheet,
+    ms?.plywood ? `${ms.plywood.w}x${ms.plywood.h}` : "",
+    ms?.back ? `${ms.back.w}x${ms.back.h}` : "",
+    ms?.mdf ? `${ms.mdf.w}x${ms.mdf.h}` : "",
+    S.defaultPlyId,
+    S.kickInNesting !== false ? 1 : 0,
+    S.kickFitExistingSheets !== false ? 1 : 0,
+    S.ignoreNoRotate === true ? 1 : 0,
+    S.useSavedOffcuts === true ? 1 : 0,
+    S.cncSimulation?.origin ?? "bottom-left",
+    mats,
+    offcuts
+  ].join("|");
+}
+function cloneNestGroups(groups) {
+  return groups.map((g) => ({
+    ...g,
+    unplacedParts: g.unplacedParts.slice(),
+    deferredParts: g.deferredParts ? g.deferredParts.slice() : void 0,
+    sheets: g.sheets.map((s) => ({
+      ...s,
+      placed: s.placed.map((p) => ({ ...p })),
+      offcuts: s.offcuts.map((o) => ({ ...o }))
+    }))
+  }));
+}
+function nestCacheKey(parts2, S) {
+  return `${nestingSettingsSig(S)}::${nestingPartsSig(parts2)}`;
+}
+function primeNestCache(parts2, S, groups) {
+  if (!parts2.length || !groups.length) return;
+  const key = nestCacheKey(parts2, S);
+  if (NEST_RESULT_CACHE.has(key)) NEST_RESULT_CACHE.delete(key);
+  NEST_RESULT_CACHE.set(key, cloneNestGroups(groups));
+  while (NEST_RESULT_CACHE.size > NEST_RESULT_CACHE_MAX) {
+    const oldest = NEST_RESULT_CACHE.keys().next().value;
+    if (oldest === void 0) break;
+    NEST_RESULT_CACHE.delete(oldest);
+  }
+}
 function nestingMaterialGroupKey(part, S) {
-  if (part.material === "plywood" || part.material === "back" && part.matId) {
+  if (part.material === "plywood" || part.material === "back") {
     if (S) {
       const list = S.plyMaterials ?? [];
-      const explicitMatch = part.matId ? list.find((m) => m.id === part.matId) : void 0;
-      if (part.matId && !explicitMatch) {
-        return `${part.material}@${part.matId}`;
-      }
-      const resolved = explicitMatch ?? plyMaterialById(S, part.matId ?? null);
+      const resolved = plyMaterialById(S, part.matId ?? null);
       const normName = (resolved.name || "").trim().toLowerCase();
       if (normName) {
         const canonical = list.find((m) => (m.name || "").trim().toLowerCase() === normName);
@@ -2606,6 +2762,11 @@ function nestingMaterialGroupKey(part, S) {
 function grainAxisOnSheet(part, rotated) {
   if (!part.grain) return "none";
   return rotated ? "Y" : "X";
+}
+function isToeKickPart(part) {
+  if (part.cabId.startsWith("room:plinth:")) return true;
+  const n = part.name.trim().toLowerCase();
+  return n.startsWith("toe kick") || n.startsWith("continuous plinth fascia");
 }
 function rotPoint(x, y, w) {
   return [y, w - x];
@@ -2682,6 +2843,16 @@ function applySheetEdgeOffsets(sheets, S) {
     sheet.placed = sheet.placed.map((placed) => ({ ...placed, x: placed.x + dx, y: placed.y + dy }));
     sheet.offcuts = sheet.offcuts.map((offcut) => ({ ...offcut, x: offcut.x + dx, y: offcut.y + dy }));
   });
+}
+function unapplySheetEdgeOffsets(sheets, S) {
+  const edges = sheetEdgeMargins(S);
+  const dx = edges.left - S.sheetMargin;
+  const dy = edges.bottom - S.sheetMargin;
+  return sheets.map((sheet) => ({
+    ...sheet,
+    placed: sheet.placed.map((placed) => ({ ...placed, x: placed.x - dx, y: placed.y - dy })),
+    offcuts: sheet.offcuts.map((offcut) => ({ ...offcut, x: offcut.x - dx, y: offcut.y - dy }))
+  }));
 }
 function scoreOf(unplaced, sheets, sheetArea) {
   const utils = sheets.map((s) => s.usedArea / sheetArea).sort((a, b) => b - a);
@@ -2921,7 +3092,10 @@ function splitFreeRects(freeRects, w, h, at, minSide = 30) {
     for (let j = 0; j < next.length; j++) {
       if (i === j) continue;
       const b = next[j];
-      if (a.x >= b.x && a.y >= b.y && a.x + a.w <= b.x + b.w && a.y + a.h <= b.y + b.h) {
+      const covers = a.x >= b.x - 1e-6 && a.y >= b.y - 1e-6 && a.x + a.w <= b.x + b.w + 1e-6 && a.y + a.h <= b.y + b.h + 1e-6;
+      if (!covers) continue;
+      const equal = Math.abs(a.x - b.x) < 1e-6 && Math.abs(a.y - b.y) < 1e-6 && Math.abs(a.w - b.w) < 1e-6 && Math.abs(a.h - b.h) < 1e-6;
+      if (!equal || j < i) {
         contained = true;
         break;
       }
@@ -2932,7 +3106,7 @@ function splitFreeRects(freeRects, w, h, at, minSide = 30) {
   freeRects.push(...pruned);
 }
 function maxRectsPack(itemsIn, SW, SH, sortKey, heur, allowRot, clr, maxSheets, minOff, shuffleSeed = 0, minFreeSide = 30, optsArg) {
-  const items = shuffleSeed ? seededShuffle(itemsIn, shuffleSeed) : optsArg?.noisySeed ? noisyDescendingOrder(itemsIn, sortKey, optsArg.noisySeed) : [...itemsIn].sort(SORTS[sortKey]);
+  const items = optsArg?.customOrder ? optsArg.customOrder : shuffleSeed ? seededShuffle(itemsIn, shuffleSeed) : optsArg?.noisySeed ? noisyDescendingOrder(itemsIn, sortKey, optsArg.noisySeed) : [...itemsIn].sort(SORTS[sortKey]);
   const unplaced = [];
   const open = [{ sheet: newShell(0), free: [{ x: 0, y: 0, w: SW, h: SH }] }];
   const sheetFirst = optsArg?.sheetFirst === true;
@@ -2984,7 +3158,9 @@ function maxRectsPack(itemsIn, SW, SH, sortKey, heur, allowRot, clr, maxSheets, 
           } else {
             score = Math.max(fr.w - w, fr.h - h);
           }
-          if (!sheetFirst) score += si * 1e-4;
+          if (fr.w - w < 1.5) score -= 0.5;
+          if (fr.h - h < 1.5) score -= 0.5;
+          if (!sheetFirst) score += heur === "BAF" ? si * 1500 : heur === "BL" ? si * 500 : si * 12;
           if (!best || score < best.score) best = { si, rect: fr, w, h, rot, score };
         }
       }
@@ -3053,7 +3229,7 @@ function consolidateSparseSheets(best, itemsIn, SW, SH, packW, packH, clr, allow
   while (improvedRound && best.sheets.length >= 3) {
     improvedRound = false;
     const order = best.sheets.map((s, idx) => ({ idx, area: s.usedArea })).sort((a, b) => a.area - b.area).map((e) => e.idx);
-    for (let k = 2; k <= Math.min(6, best.sheets.length); k++) {
+    for (let k = 2; k <= Math.min(8, best.sheets.length); k++) {
       const targetIndices = order.slice(0, k);
       const subsetSheets = targetIndices.map((idx) => best.sheets[idx]);
       const subsetArea = subsetSheets.reduce((a, s) => a + s.usedArea, 0);
@@ -3116,6 +3292,575 @@ function consolidateSparseSheets(best, itemsIn, SW, SH, packW, packH, clr, allow
     }
   }
   return reduced;
+}
+function tryReduceSheetCount(best, itemsIn, SW, SH, packW, packH, clr, allowRot, minOff, maxTrials = 240, deadlineMs) {
+  if (best.unplaced > 0 || best.sheets.length < 2 || itemsIn.length < 2) return false;
+  const sheetArea = SW * SH;
+  const totalPackArea = itemsIn.reduce((a, it) => a + (it.w + clr) * (it.h + clr), 0);
+  const minByArea = Math.max(1, Math.ceil(totalPackArea / (packW * packH)));
+  if (best.sheets.length <= minByArea) return false;
+  const heurs = ["BSSF", "BAF", "BL", "WSSF", "CP", "BLSF"];
+  let reduced = false;
+  while (best.sheets.length > minByArea) {
+    if (deadlineMs != null && Date.now() >= deadlineMs) break;
+    const target = best.sheets.length - 1;
+    const weights = new Float64Array(itemsIn.length);
+    for (let i = 0; i < itemsIn.length; i++) {
+      const it = itemsIn[i];
+      weights[i] = it.w * it.h + Math.max(it.w, it.h) * 20;
+    }
+    let seed = 17 + target * 31;
+    const rnd = () => {
+      seed = Math.imul(seed, 1664525) + 1013904223 | 0;
+      return (seed >>> 0) / 4294967296;
+    };
+    let found = false;
+    for (let iter = 0; iter < maxTrials; iter++) {
+      if (deadlineMs != null && (iter & 7) === 0 && Date.now() >= deadlineMs) break;
+      const heur = heurs[iter % heurs.length];
+      const rotFirst = (iter & 1) === 0;
+      const sheetFirst = iter % 3 !== 2;
+      const indices = itemsIn.map((_, idx) => ({ idx, key: weights[idx] * (1 + (rnd() - 0.5) * 0.08) }));
+      indices.sort((a, b) => b.key - a.key);
+      const customOrder = indices.map((e) => itemsIn[e.idx]);
+      const res = maxRectsPack(itemsIn, packW, packH, "area_desc", heur, allowRot, clr, target, minOff, 0, 8, {
+        sheetFirst,
+        rotFirst,
+        customOrder
+      });
+      if (res.unplaced.length === 0 && res.sheets.length <= target) {
+        attachLargestOffcut(res.sheets, res.freeFinal, SW, SH, minOff);
+        trimOffcutsToUsableSheet(res.sheets, SW, SH, minOff);
+        if (layoutIsValid(res.sheets, SW, SH)) {
+          best.sheets = res.sheets;
+          best.unplaced = 0;
+          best.unplacedItems = [];
+          best.score = scoreOf(0, res.sheets, sheetArea);
+          if (!best.strategy.includes("+fj")) best.strategy = `${best.strategy}+fj`;
+          reduced = true;
+          found = true;
+          break;
+        }
+      }
+      if (res.unplaced.length > 0) {
+        const unpSet = new Set(res.unplaced);
+        for (let i = 0; i < itemsIn.length; i++) {
+          if (unpSet.has(itemsIn[i])) weights[i] *= 1.28 + rnd() * 0.24;
+        }
+      }
+      if (iter % 60 === 59) {
+        const mode = Math.floor(iter / 60) % 4;
+        for (let i = 0; i < itemsIn.length; i++) {
+          const it = itemsIn[i];
+          const base = mode === 0 ? Math.max(it.w, it.h) * 1e3 + it.w * it.h : mode === 1 ? Math.min(it.w, it.h) * 1e3 + Math.max(it.w, it.h) : mode === 2 ? (it.w + it.h) * 500 : it.w * it.h;
+          weights[i] = base * (0.85 + rnd() * 0.3);
+        }
+      }
+    }
+    if (!found) break;
+  }
+  return reduced;
+}
+function fillOneSheetBestPair(pool, SW, SH, clr, allowRot, minOff, seed, mode, mustAnchorFirst) {
+  let state = seed * 9127 + 53 | 0;
+  const rnd = () => {
+    state = Math.imul(state, 1664525) + 1013904223 | 0;
+    return (state >>> 0) / 4294967296;
+  };
+  const sheet = newShell(0);
+  const free = [{ x: 0, y: 0, w: SW, h: SH }];
+  const avail = [...pool].sort((a, b) => Math.max(b.w, b.h) - Math.max(a.w, a.h) || b.w * b.h - a.w * a.h);
+  let packUsedArea = 0;
+  const commit = (ai, fr, w, h, rot) => {
+    const it = avail[ai];
+    sheet.placed.push({
+      part: it.part,
+      x: fr.x,
+      y: fr.y,
+      w: w - clr,
+      h: h - clr,
+      rotated: Boolean(it.baseRotated) !== rot
+    });
+    sheet.usedArea += it.w * it.h;
+    packUsedArea += w * h;
+    avail.splice(ai, 1);
+    splitFreeRects(free, w, h, fr, 4);
+  };
+  if (mustAnchorFirst && avail.length > 0) {
+    const it = avail[0];
+    const pw = it.w + clr;
+    const ph = it.h + clr;
+    const canRot = allowRot && it.canRotate;
+    const fits0 = pw <= SW + 1e-6 && ph <= SH + 1e-6;
+    const fitsR = canRot && ph <= SW + 1e-6 && pw <= SH + 1e-6;
+    if (fits0 || fitsR) {
+      let useRot = false;
+      if (fits0 && fitsR) {
+        useRot = SH >= SW ? pw > ph : ph > pw;
+      } else if (!fits0 && fitsR) {
+        useRot = true;
+      }
+      commit(0, free[0], useRot ? ph : pw, useRot ? pw : ph, useRot);
+    }
+  }
+  while (avail.length > 0 && free.length > 0) {
+    let best = null;
+    for (let ai = 0; ai < avail.length; ai++) {
+      const it = avail[ai];
+      const pw = it.w + clr;
+      const ph = it.h + clr;
+      const area = pw * ph;
+      const canRot = allowRot && it.canRotate && Math.abs(it.w - it.h) > 0.1;
+      const opts = canRot ? [false, true] : [false];
+      for (let fi = 0; fi < free.length; fi++) {
+        const fr = free[fi];
+        for (const rot of opts) {
+          const w = rot ? ph : pw;
+          const h = rot ? pw : ph;
+          if (w > fr.w + 1e-6 || h > fr.h + 1e-6) continue;
+          const dw = fr.w - w;
+          const dh = fr.h - h;
+          const exact = (dw < 1 ? 1 : 0) + (dh < 1 ? 1 : 0);
+          const tinySliver = (dw > 0.5 && dw < 45 ? 1 : 0) + (dh > 0.5 && dh < 45 ? 1 : 0);
+          let score;
+          if (mode === "TIGHT") {
+            score = exact * 1e6 - tinySliver * 4e5 + area * 0.8 - Math.min(dw, dh) * 1800 - Math.max(dw, dh) * 10;
+          } else if (mode === "EXACT") {
+            score = exact * 5e5 - Math.min(dw, dh) * 3500 - Math.max(dw, dh) * 200 + area * 0.25;
+          } else if (mode === "AREA") {
+            score = area + exact * 15e4 - Math.min(dw, dh) * 800;
+          } else {
+            score = -Math.min(dw, dh) * 5e3 + area * 0.15 + exact * 2e5 - (fr.y + h) * 15;
+          }
+          if (seed > 0) score += (rnd() - 0.5) * 25e3;
+          if (!best || score > best.score) best = { ai, fr, w, h, rot, score };
+        }
+      }
+    }
+    if (!best) break;
+    commit(best.ai, best.fr, best.w, best.h, best.rot);
+  }
+  return { sheet, free: free.filter((f) => f.w >= minOff && f.h >= minOff), packUsedArea, remaining: avail };
+}
+function bestPairSheetPack(itemsIn, SW, SH, allowRot, clr, maxSheets, minOff, mode, trialsPerSheet = 4, seedOffset = 0) {
+  const sheets = [];
+  const freeFinal = [];
+  let remaining = [...itemsIn];
+  while (remaining.length > 0 && sheets.length < maxSheets) {
+    let best = null;
+    for (let t = 0; t < trialsPerSheet; t++) {
+      const m = t === 0 ? mode : BEST_PAIR_MODES[(t + seedOffset) % BEST_PAIR_MODES.length];
+      const cand = fillOneSheetBestPair(
+        remaining,
+        SW,
+        SH,
+        clr,
+        allowRot,
+        minOff,
+        seedOffset * 100 + t,
+        m,
+        t % 2 === 0
+      );
+      if (!best || cand.packUsedArea > best.packUsedArea) best = cand;
+    }
+    if (!best || best.sheet.placed.length === 0) break;
+    best.sheet.index = sheets.length;
+    sheets.push(best.sheet);
+    freeFinal.push(best.free);
+    remaining = best.remaining;
+  }
+  return { sheets, unplaced: remaining, freeFinal };
+}
+function fillSheetWithOptions(pool, packW, packH, clr, allowRot, mode, seed, noise, anchorItem, forcedItems) {
+  let state = seed * 9127 + 53 | 0;
+  const rnd = () => {
+    state = Math.imul(state, 1664525) + 1013904223 | 0;
+    return (state >>> 0) / 4294967296;
+  };
+  const sheet = newShell(0);
+  const free = [{ x: 0, y: 0, w: packW, h: packH }];
+  const forcedSet = forcedItems?.length ? new Set(forcedItems) : null;
+  const avail = forcedSet ? pool.filter((it) => !forcedSet.has(it)) : [...pool];
+  let packUsedArea = 0;
+  const commitFrom = (arr, ai, fr, w, h, rot) => {
+    const it = arr[ai];
+    sheet.placed.push({
+      part: it.part,
+      x: fr.x,
+      y: fr.y,
+      w: w - clr,
+      h: h - clr,
+      rotated: Boolean(it.baseRotated) !== rot
+    });
+    sheet.usedArea += it.w * it.h;
+    packUsedArea += w * h;
+    arr.splice(ai, 1);
+    splitFreeRects(free, w, h, fr, 4);
+  };
+  if (forcedItems?.length) {
+    const fQueue = [...forcedItems].sort((a, b) => b.w * b.h - a.w * a.h);
+    while (fQueue.length > 0) {
+      let best = null;
+      for (let ai = 0; ai < fQueue.length; ai++) {
+        const it = fQueue[ai];
+        const pw = it.w + clr;
+        const ph = it.h + clr;
+        const opts = allowRot && it.canRotate && Math.abs(it.w - it.h) > 0.1 ? [false, true] : [false];
+        for (let fi = 0; fi < free.length; fi++) {
+          const fr = free[fi];
+          for (const rot of opts) {
+            const w = rot ? ph : pw;
+            const h = rot ? pw : ph;
+            if (w > fr.w + 1e-6 || h > fr.h + 1e-6) continue;
+            const dw = fr.w - w;
+            const dh = fr.h - h;
+            const sc = (dw < 1 ? 1e6 : 0) + (dh < 1 ? 1e6 : 0) - Math.min(dw, dh) * 2e3 - fr.x * 10 - fr.y * 10 + (rnd() - 0.5) * 2e3;
+            if (!best || sc > best.score) best = { ai, fr, w, h, rot, score: sc };
+          }
+        }
+      }
+      if (!best) return null;
+      commitFrom(fQueue, best.ai, best.fr, best.w, best.h, best.rot);
+    }
+  } else if (anchorItem) {
+    const ai = avail.indexOf(anchorItem);
+    if (ai >= 0) {
+      const it = avail[ai];
+      const pw = it.w + clr;
+      const ph = it.h + clr;
+      const fits0 = pw <= packW + 1e-6 && ph <= packH + 1e-6;
+      const fitsR = allowRot && it.canRotate && ph <= packW + 1e-6 && pw <= packH + 1e-6;
+      if (fits0 || fitsR) {
+        let rot = false;
+        if (fits0 && fitsR) rot = packH >= packW ? pw > ph : ph > pw;
+        else if (fitsR) rot = true;
+        commitFrom(avail, ai, free[0], rot ? ph : pw, rot ? pw : ph, rot);
+      }
+    }
+  }
+  while (avail.length > 0 && free.length > 0) {
+    let best = null;
+    for (let ai = 0; ai < avail.length; ai++) {
+      const it = avail[ai];
+      const pw = it.w + clr;
+      const ph = it.h + clr;
+      const area = pw * ph;
+      const opts = allowRot && it.canRotate && Math.abs(it.w - it.h) > 0.1 ? [false, true] : [false];
+      for (let fi = 0; fi < free.length; fi++) {
+        const fr = free[fi];
+        for (const rot of opts) {
+          const w = rot ? ph : pw;
+          const h = rot ? pw : ph;
+          if (w > fr.w + 1e-6 || h > fr.h + 1e-6) continue;
+          const dw = fr.w - w;
+          const dh = fr.h - h;
+          const exact = (dw < 1.5 ? 1 : 0) + (dh < 1.5 ? 1 : 0);
+          const sliver = (dw > 0.5 && dw < 45 ? 1 : 0) + (dh > 0.5 && dh < 45 ? 1 : 0);
+          let sc;
+          if (mode === 0) sc = exact * 12e5 - sliver * 4e5 + area * 0.8 - Math.min(dw, dh) * 1800 - Math.max(dw, dh) * 10;
+          else if (mode === 1) sc = exact * 9e5 - Math.min(dw, dh) * 3500 - Math.max(dw, dh) * 150 + area * 0.3;
+          else if (mode === 2) sc = area * 1.2 + exact * 25e4 - sliver * 35e4 - Math.min(dw, dh) * 900;
+          else if (mode === 3) sc = -Math.min(dw, dh) * 5e3 + area * 0.2 + exact * 2e5 - (fr.y + h) * 12;
+          else sc = -dw * 2e3 - dh * 2e3 + area * 0.5 + exact * 6e5;
+          if (noise > 0) sc += (rnd() - 0.5) * noise;
+          if (!best || sc > best.score) best = { ai, fr, w, h, rot, score: sc };
+        }
+      }
+    }
+    if (!best) break;
+    commitFrom(avail, best.ai, best.fr, best.w, best.h, best.rot);
+  }
+  return { sheet, free, packUsedArea, remaining: avail };
+}
+function bestSingleSheetForLns(rem, packW, packH, clr, allowRot, trials, seedBase) {
+  if (!rem.length) return null;
+  const byMaxDim = [...rem].sort((a, b) => Math.max(b.w, b.h) - Math.max(a.w, a.h) || b.w * b.h - a.w * a.h);
+  const byArea = [...rem].sort((a, b) => b.w * b.h - a.w * a.h);
+  let best = null;
+  for (let t = 0; t < trials; t++) {
+    const mode = t % 5;
+    const anchor = t === 0 ? byMaxDim[0] : t === 1 ? byArea[0] : null;
+    const noise = t < 5 ? 0 : 7e4 + t % 3 * 9e4;
+    const cand = fillSheetWithOptions(rem, packW, packH, clr, allowRot, mode, seedBase + t * 13, noise, anchor);
+    if (cand && (!best || cand.packUsedArea > best.packUsedArea)) best = cand;
+    if (best && best.packUsedArea >= packW * packH * 0.996) break;
+  }
+  return best;
+}
+function rebuildFreeRectsForSheet(sheet, packW, packH, clr) {
+  const free = [{ x: 0, y: 0, w: packW, h: packH }];
+  for (const p of sheet.placed) {
+    splitFreeRects(free, p.w + clr, p.h + clr, { x: p.x, y: p.y, w: p.w + clr, h: p.h + clr }, 4);
+  }
+  return free;
+}
+function eliminateLastSheetLNS(best, itemsIn, SW, SH, packW, packH, clr, allowRot, minOff, budgetMs) {
+  if (best.unplaced > 0 || best.sheets.length < 2 || itemsIn.length < 2 || budgetMs <= 0) return false;
+  const sheetArea = SW * SH;
+  const totalPackArea = itemsIn.reduce((a, it) => a + (it.w + clr) * (it.h + clr), 0);
+  const minByArea = Math.max(1, Math.ceil(totalPackArea / (packW * packH)));
+  if (best.sheets.length <= minByArea) return false;
+  const itemPool = /* @__PURE__ */ new Map();
+  itemsIn.forEach((it) => {
+    const arr = itemPool.get(it.part) ?? [];
+    arr.push(it);
+    itemPool.set(it.part, arr);
+  });
+  const taken = /* @__PURE__ */ new Map();
+  let work = best.sheets.map((s) => {
+    const sItems = [];
+    for (const pp of s.placed) {
+      const idx = taken.get(pp.part) ?? 0;
+      const it = itemPool.get(pp.part)?.[idx];
+      if (!it) return { sheet: s, items: [], free: [] };
+      sItems.push(it);
+      taken.set(pp.part, idx + 1);
+    }
+    const clone = { ...s, placed: s.placed.map((p) => ({ ...p })), offcuts: s.offcuts.map((o) => ({ ...o })) };
+    return { sheet: clone, items: sItems, free: rebuildFreeRectsForSheet(clone, packW, packH, clr) };
+  });
+  if (work.some((w) => w.items.length !== w.sheet.placed.length)) return false;
+  const start = Date.now();
+  let state = 4201 + best.sheets.length * 131;
+  const rnd = () => {
+    state = Math.imul(state, 1664525) + 1013904223 | 0;
+    return (state >>> 0) / 4294967296;
+  };
+  let bestSavedSheets = null;
+  let iter = 0;
+  const tryDirectInsertTail = (list, tailIdx) => {
+    const tail = list[tailIdx];
+    for (let pi = tail.items.length - 1; pi >= 0; pi--) {
+      const it = tail.items[pi];
+      const pw = it.w + clr;
+      const ph = it.h + clr;
+      const opts = allowRot && it.canRotate && Math.abs(it.w - it.h) > 0.1 ? [false, true] : [false];
+      let placed = false;
+      for (let si = 0; si < list.length && !placed; si++) {
+        if (si === tailIdx) continue;
+        const sh = list[si];
+        for (const fr of sh.free) {
+          for (const rot of opts) {
+            const w = rot ? ph : pw;
+            const h = rot ? pw : ph;
+            if (w <= fr.w + 1e-6 && h <= fr.h + 1e-6) {
+              sh.sheet.placed.push({
+                part: it.part,
+                x: fr.x,
+                y: fr.y,
+                w: w - clr,
+                h: h - clr,
+                rotated: Boolean(it.baseRotated) !== rot
+              });
+              sh.sheet.usedArea += it.w * it.h;
+              sh.items.push(it);
+              splitFreeRects(sh.free, w, h, fr, 4);
+              tail.sheet.usedArea -= it.w * it.h;
+              tail.items.splice(pi, 1);
+              tail.sheet.placed.splice(pi, 1);
+              placed = true;
+              break;
+            }
+          }
+          if (placed) break;
+        }
+      }
+    }
+  };
+  const commitSheetCountDrop = (list) => {
+    const candidateSheets = list.map((w) => ({
+      ...w.sheet,
+      placed: w.sheet.placed.map((p) => ({ ...p })),
+      offcuts: []
+    }));
+    const freeFinal = list.map((w) => w.free.filter((f) => f.w >= minOff && f.h >= minOff));
+    attachLargestOffcut(candidateSheets, freeFinal, SW, SH, minOff);
+    trimOffcutsToUsableSheet(candidateSheets, SW, SH, minOff);
+    if (!layoutIsValid(candidateSheets, SW, SH)) return false;
+    bestSavedSheets = candidateSheets;
+    return true;
+  };
+  while (Date.now() - start < budgetMs && work.length > minByArea) {
+    iter++;
+    let tailIdx = 0;
+    for (let i = 1; i < work.length; i++) {
+      if (work[i].sheet.usedArea < work[tailIdx].sheet.usedArea) tailIdx = i;
+    }
+    tryDirectInsertTail(work, tailIdx);
+    if (work[tailIdx].items.length === 0) {
+      const nextWork = work.filter((_, idx) => idx !== tailIdx);
+      if (commitSheetCountDrop(nextWork)) {
+        work = nextWork;
+        continue;
+      }
+      break;
+    }
+    const tail = work[tailIdx];
+    const mode = iter % 3;
+    if (mode === 0) {
+      const targetItem = tail.items[Math.floor(rnd() * tail.items.length)];
+      const si = Math.floor(rnd() * work.length);
+      if (si === tailIdx) continue;
+      const targetSheet = work[si];
+      const pool2 = [...targetSheet.items, targetItem];
+      const res = fillSheetWithOptions(pool2, packW, packH, clr, allowRot, iter % 2, 1e3 + iter * 19, 3e4, null, [targetItem]);
+      if (!res) continue;
+      if (res.remaining.length === 0) {
+        const ti = tail.items.indexOf(targetItem);
+        if (ti < 0) continue;
+        work[si] = { sheet: res.sheet, items: pool2, free: res.free };
+        tail.sheet.usedArea -= targetItem.w * targetItem.h;
+        tail.items.splice(ti, 1);
+        tail.sheet.placed.splice(ti, 1);
+        if (tail.items.length === 0) {
+          const nextWork = work.filter((_, idx) => idx !== tailIdx);
+          if (commitSheetCountDrop(nextWork)) work = nextWork;
+        }
+        continue;
+      }
+      const bumpedArea = res.remaining.reduce((a, it) => a + it.w * it.h, 0);
+      if (bumpedArea <= targetItem.w * targetItem.h * 1.15 || res.remaining.every((r3) => r3.w * r3.h < targetItem.w * targetItem.h)) {
+        const tempFree = work.map((w, idx) => idx === si || idx === tailIdx ? [] : w.free.map((f) => ({ ...f })));
+        const additions = [];
+        const remLeft = [];
+        for (const bi of res.remaining) {
+          const pw = bi.w + clr;
+          const ph = bi.h + clr;
+          const opts = allowRot && bi.canRotate && Math.abs(bi.w - bi.h) > 0.1 ? [false, true] : [false];
+          let placed = false;
+          for (let oi = 0; oi < work.length && !placed; oi++) {
+            if (oi === si || oi === tailIdx) continue;
+            for (const fr of tempFree[oi]) {
+              for (const rot of opts) {
+                const w = rot ? ph : pw;
+                const h = rot ? pw : ph;
+                if (w <= fr.w + 1e-6 && h <= fr.h + 1e-6) {
+                  additions.push({ oi, fr: { ...fr }, it: bi, w, h, rot });
+                  splitFreeRects(tempFree[oi], w, h, fr, 4);
+                  placed = true;
+                  break;
+                }
+              }
+              if (placed) break;
+            }
+          }
+          if (!placed) remLeft.push(bi);
+        }
+        if (remLeft.length === 0) {
+          const ti = tail.items.indexOf(targetItem);
+          if (ti < 0) continue;
+          const bumpedSet = new Set(res.remaining);
+          work[si] = { sheet: res.sheet, items: pool2.filter((x) => !bumpedSet.has(x)), free: res.free };
+          for (const ad of additions) {
+            const os = work[ad.oi];
+            os.sheet.placed.push({
+              part: ad.it.part,
+              x: ad.fr.x,
+              y: ad.fr.y,
+              w: ad.w - clr,
+              h: ad.h - clr,
+              rotated: Boolean(ad.it.baseRotated) !== ad.rot
+            });
+            os.sheet.usedArea += ad.it.w * ad.it.h;
+            os.items.push(ad.it);
+            splitFreeRects(os.free, ad.w, ad.h, ad.fr, 4);
+          }
+          tail.sheet.usedArea -= targetItem.w * targetItem.h;
+          tail.items.splice(ti, 1);
+          tail.sheet.placed.splice(ti, 1);
+          if (tail.items.length === 0) {
+            const nextWork = work.filter((_, idx) => idx !== tailIdx);
+            if (commitSheetCountDrop(nextWork)) work = nextWork;
+          }
+        } else if (remLeft.reduce((a, x) => a + x.w * x.h, 0) < targetItem.w * targetItem.h - 10) {
+          const newTailPool = [...tail.items.filter((x) => x !== targetItem), ...remLeft];
+          const tp = bestSingleSheetForLns(newTailPool, packW, packH, clr, allowRot, 2, 2e3 + iter);
+          if (tp && tp.remaining.length === 0) {
+            const bumpedSet = new Set(res.remaining);
+            work[si] = { sheet: res.sheet, items: pool2.filter((x) => !bumpedSet.has(x)), free: res.free };
+            for (const ad of additions) {
+              const os = work[ad.oi];
+              os.sheet.placed.push({
+                part: ad.it.part,
+                x: ad.fr.x,
+                y: ad.fr.y,
+                w: ad.w - clr,
+                h: ad.h - clr,
+                rotated: Boolean(ad.it.baseRotated) !== ad.rot
+              });
+              os.sheet.usedArea += ad.it.w * ad.it.h;
+              os.items.push(ad.it);
+              splitFreeRects(os.free, ad.w, ad.h, ad.fr, 4);
+            }
+            work[tailIdx] = { sheet: tp.sheet, items: newTailPool, free: tp.free };
+          }
+        }
+      }
+      continue;
+    }
+    const others = work.map((_, i) => i).filter((i) => i !== tailIdx);
+    for (let i = others.length - 1; i > 0; i--) {
+      const j = Math.floor(rnd() * (i + 1));
+      [others[i], others[j]] = [others[j], others[i]];
+    }
+    const maxK = Math.min(others.length, Math.max(2, Math.ceil(tail.sheet.usedArea / (packW * packH) * 18) + 1), 6);
+    const k = 1 + Math.floor(rnd() * maxK);
+    const chosen = [tailIdx, ...others.slice(0, k)];
+    const pool = [];
+    let totalPack = 0;
+    for (const si of chosen) {
+      for (const it of work[si].items) {
+        pool.push(it);
+        totalPack += (it.w + clr) * (it.h + clr);
+      }
+    }
+    const fitCount = chosen.length - 1;
+    if (totalPack > fitCount * packW * packH * 0.9999) {
+      if (iter % 17 === 0 && chosen.length === 2) {
+        const b1 = bestSingleSheetForLns(pool, packW, packH, clr, allowRot, 3, 3e3 + iter * 7);
+        if (b1 && b1.remaining.length > 0) {
+          const b2 = bestSingleSheetForLns(b1.remaining, packW, packH, clr, allowRot, 2, 4e3 + iter * 11);
+          if (b2 && b2.remaining.length === 0 && b2.sheet.usedArea < tail.sheet.usedArea + 2e5) {
+            const remSet = new Set(b1.remaining);
+            work[chosen[1]] = { sheet: b1.sheet, items: pool.filter((x) => !remSet.has(x)), free: b1.free };
+            work[chosen[0]] = { sheet: b2.sheet, items: b1.remaining, free: b2.free };
+          }
+        }
+      }
+      continue;
+    }
+    let rem = [...pool];
+    const built = [];
+    for (let s = 0; s < fitCount && rem.length > 0; s++) {
+      const res = bestSingleSheetForLns(rem, packW, packH, clr, allowRot, fitCount <= 3 ? 6 : 4, 5e3 + iter * 31 + s * 7);
+      if (!res || res.sheet.placed.length === 0) break;
+      const remSet = new Set(res.remaining);
+      built.push({ sheet: res.sheet, items: rem.filter((x) => !remSet.has(x)), free: res.free });
+      rem = res.remaining;
+    }
+    if (rem.length === 0) {
+      const dropSet = new Set(chosen);
+      const nextWork = [...work.filter((_, idx) => !dropSet.has(idx)), ...built];
+      if (commitSheetCountDrop(nextWork)) work = nextWork;
+      continue;
+    }
+    const remArea = rem.reduce((a, it) => a + it.w * it.h, 0);
+    if (remArea < tail.sheet.usedArea - 1 || remArea < tail.sheet.usedArea * 1.4 && rnd() < 0.25) {
+      const rp = bestSingleSheetForLns(rem, packW, packH, clr, allowRot, 2, 6e3 + iter * 17);
+      if (rp && rp.remaining.length === 0) {
+        const dropSet = new Set(chosen);
+        work = [...work.filter((_, idx) => !dropSet.has(idx)), ...built, { sheet: rp.sheet, items: rem, free: rp.free }];
+      }
+    }
+  }
+  const saved = bestSavedSheets;
+  if (saved && saved.length < best.sheets.length) {
+    best.sheets = saved;
+    best.score = scoreOf(best.unplaced, best.sheets, sheetArea);
+    if (!best.strategy.includes("+ec")) best.strategy = `${best.strategy}+ec`;
+    return true;
+  }
+  return false;
 }
 function maxRectsFFD(itemsIn, SW, SH, sortKey, allowRot, clr, maxSheets) {
   const items = [...itemsIn].sort(SORTS[sortKey]);
@@ -3410,12 +4155,23 @@ function nestGroupSync(items, key, S) {
     const sc = scoreOf(res.unplaced.length, res.sheets, sheetArea);
     candidates.push({ sheets: res.sheets, unplaced: res.unplaced.length, unplacedItems: res.unplaced, score: sc, strategy });
   };
+  for (let mIdx = 0; mIdx < BEST_PAIR_MODES.length; mIdx++) {
+    const mode = BEST_PAIR_MODES[mIdx];
+    const res = bestPairSheetPack(items, packW, packH, allowRot, clr, S.maxSheets, S.minOffcut, mode, items.length <= 160 ? 6 : 3, mIdx);
+    push({ sheets: res.sheets, unplaced: res.unplaced, freeFinal: res.freeFinal }, `bestpair/${mode}`);
+  }
+  const bpRestarts = items.length <= 180 ? 12 : 4;
+  for (let rs = 1; rs <= bpRestarts; rs++) {
+    const mode = BEST_PAIR_MODES[rs % BEST_PAIR_MODES.length];
+    const res = bestPairSheetPack(items, packW, packH, allowRot, clr, S.maxSheets, S.minOffcut, mode, 3, 10 + rs);
+    push({ sheets: res.sheets, unplaced: res.unplaced, freeFinal: res.freeFinal }, `bestpair/${mode}/${rs}`);
+  }
   const rotOpts = allowRot ? [true, false] : [false];
   const smartRotOpts = allowRot ? [false, true] : [false];
   for (const rf of smartRotOpts) {
     for (const sort of CORE_MR_SORTS) {
       for (const heur of SMART_HEUR) {
-        const res = maxRectsPack(items, packW, packH, sort, heur, allowRot, clr, S.maxSheets, S.minOffcut, 0, 20, {
+        const res = maxRectsPack(items, packW, packH, sort, heur, allowRot, clr, S.maxSheets, S.minOffcut, 0, 10, {
           sheetFirst: true,
           rotFirst: rf
         });
@@ -3491,6 +4247,8 @@ function nestGroupSync(items, key, S) {
     if (better(c.score, best.score)) best = c;
   });
   consolidateSparseSheets(best, items, SW, SH, packW, packH, clr, allowRot, S.minOffcut);
+  tryReduceSheetCount(best, items, SW, SH, packW, packH, clr, allowRot, S.minOffcut, items.length <= 160 ? 220 : 120);
+  eliminateLastSheetLNS(best, items, SW, SH, packW, packH, clr, allowRot, S.minOffcut, items.length <= 160 ? 900 : 600);
   if (refineSheetRemnants(best.sheets, items, SW, SH, packW, packH, clr, allowRot, S.minOffcut)) {
     best.score = scoreOf(best.unplaced, best.sheets, sheetArea);
     best.strategy = `${best.strategy}+remnant`;
@@ -3552,12 +4310,13 @@ function expand(parts2, S) {
   const items = [];
   parts2.forEach((p) => {
     const solidPlywood = p.material === "plywood" && plyMaterialById(S, p.matId ?? null).solid === true;
+    const allowNonGrainRot = S.ignoreNoRotate === true;
     for (let i = 0; i < p.qty; i++) {
       items.push({
         part: p,
         w: p.w,
         h: p.h,
-        canRotate: !p.grain && (solidPlywood || !p.noRotate)
+        canRotate: !p.grain && (solidPlywood || allowNonGrainRot || !p.noRotate)
       });
     }
   });
@@ -3677,42 +4436,356 @@ function prepackSavedOffcuts(rawItems, key, S, direction) {
 function finalizeGroupWithOffcuts(g, offcutSheets, allItems) {
   if (!offcutSheets.length) return g;
   const sheets = [...offcutSheets, ...g.sheets].map((s, idx) => ({ ...s, index: idx }));
-  const totalArea = allItems.reduce((a, i) => a + i.w * i.h, 0);
+  const offcutArea = offcutSheets.reduce((a, s) => a + s.usedArea, 0);
+  const offcutCount = offcutSheets.reduce((a, s) => a + s.placed.length, 0);
+  const hasDeferred = (g.deferredParts?.length ?? 0) > 0;
+  const totalArea = hasDeferred ? g.totalArea + offcutArea : allItems.reduce((a, i) => a + i.w * i.h, 0);
+  const partCount = hasDeferred ? g.partCount + offcutCount : allItems.length;
   const avgUtil = sheets.length ? sheets.reduce((a, s) => a + s.util, 0) / sheets.length : 0;
   return {
     ...g,
     sheets,
-    partCount: allItems.length,
+    partCount,
     totalArea,
     avgUtil,
     strategy: g.sheets.length ? `${offcutSheets.length} offcut + ${g.strategy}` : `${offcutSheets.length} offcut`
   };
 }
+function layoutHasClearance(sheets, SW, SH, clr) {
+  if (!layoutIsValid(sheets, SW, SH)) return false;
+  const EPS = 0.05;
+  const minSep = Math.max(0, clr - EPS);
+  if (minSep <= 0) return true;
+  for (const s of sheets) {
+    const p = s.placed;
+    for (let i = 0; i < p.length; i++) {
+      const a = p[i];
+      for (let j = i + 1; j < p.length; j++) {
+        const b = p[j];
+        const gapX = Math.max(b.x - (a.x + a.w), a.x - (b.x + b.w));
+        const gapY = Math.max(b.y - (a.y + a.h), a.y - (b.y + b.h));
+        if (gapX < minSep && gapY < minSep) return false;
+      }
+    }
+  }
+  return true;
+}
+function buildKickPocketState(rawSheets, packW, packH, clr, minFreeSide) {
+  const sheets = [];
+  const frees = [];
+  for (const src of rawSheets) {
+    const cloned = {
+      ...src,
+      placed: src.placed.map((p) => ({ ...p })),
+      offcuts: []
+    };
+    const free = [{ x: 0, y: 0, w: packW, h: packH }];
+    for (const p of cloned.placed) {
+      splitFreeRects(free, p.w + clr, p.h + clr, { x: p.x, y: p.y, w: p.w + clr, h: p.h + clr }, minFreeSide);
+    }
+    sheets.push(cloned);
+    frees.push(free);
+  }
+  return { sheets, frees };
+}
+function finalizeKickFitCandidate(sheets, freeFinal, packedKicks, deferredKicks, SW, SH, clr, minOffcut, strategy) {
+  attachLargestOffcut(sheets, freeFinal, SW, SH, minOffcut);
+  trimOffcutsToUsableSheet(sheets, SW, SH, minOffcut);
+  if (!layoutHasClearance(sheets, SW, SH, clr)) return null;
+  const maxOffcutArea = sheets.reduce(
+    (m, s) => s.offcuts.reduce((om, o) => Math.max(om, o.w * o.h), m),
+    0
+  );
+  const packedKickArea = packedKicks.reduce((sum, it) => sum + it.w * it.h, 0);
+  return {
+    sheets,
+    freeFinal,
+    packedKicks,
+    deferredKicks,
+    packedKickArea,
+    maxOffcutArea,
+    strategy
+  };
+}
+function pocketFillOrdered(rawSheets, orderedKicks, SW, SH, packW, packH, clr, allowRot, minOffcut, minFreeSide, strategy) {
+  const { sheets, frees } = buildKickPocketState(rawSheets, packW, packH, clr, minFreeSide);
+  const packedKicks = [];
+  const deferredKicks = [];
+  for (const it of orderedKicks) {
+    const pw = it.w + clr;
+    const ph = it.h + clr;
+    const canRot = allowRot && it.canRotate && Math.abs(it.w - it.h) > 0.1;
+    const opts = canRot ? [false, true] : [false];
+    let best = null;
+    for (let si = 0; si < sheets.length; si++) {
+      const free = frees[si];
+      for (let fi = 0; fi < free.length; fi++) {
+        const fr = free[fi];
+        for (const rot of opts) {
+          const w = rot ? ph : pw;
+          const h = rot ? pw : ph;
+          if (w > fr.w + 1e-6 || h > fr.h + 1e-6) continue;
+          const dw = fr.w - w;
+          const dh = fr.h - h;
+          const exact = (dw < 1 ? 1 : 0) + (dh < 1 ? 1 : 0);
+          const tinySliver = (dw > 0.5 && dw < 45 ? 1 : 0) + (dh > 0.5 && dh < 45 ? 1 : 0);
+          const score = exact * 1e6 - tinySliver * 3e5 - Math.min(dw, dh) * 2500 - Math.max(dw, dh) * 40 - si * 200;
+          if (!best || score > best.score) best = { si, fr, w, h, rot, score };
+        }
+      }
+    }
+    if (!best) {
+      deferredKicks.push(it);
+      continue;
+    }
+    const targetSheet = sheets[best.si];
+    targetSheet.placed.push({
+      part: it.part,
+      x: best.fr.x,
+      y: best.fr.y,
+      w: best.w - clr,
+      h: best.h - clr,
+      rotated: Boolean(it.baseRotated) !== best.rot
+    });
+    targetSheet.usedArea += it.w * it.h;
+    splitFreeRects(frees[best.si], best.w, best.h, best.fr, minFreeSide);
+    packedKicks.push(it);
+  }
+  return finalizeKickFitCandidate(sheets, frees, packedKicks, deferredKicks, SW, SH, clr, minOffcut, strategy);
+}
+function pocketFillBestPair(rawSheets, kickItems, SW, SH, packW, packH, clr, allowRot, minOffcut, minFreeSide, mode, strategy) {
+  const { sheets, frees } = buildKickPocketState(rawSheets, packW, packH, clr, minFreeSide);
+  const avail = [...kickItems];
+  const packedKicks = [];
+  while (avail.length > 0) {
+    let best = null;
+    for (let ai = 0; ai < avail.length; ai++) {
+      const it2 = avail[ai];
+      const pw = it2.w + clr;
+      const ph = it2.h + clr;
+      const area = pw * ph;
+      const canRot = allowRot && it2.canRotate && Math.abs(it2.w - it2.h) > 0.1;
+      const opts = canRot ? [false, true] : [false];
+      for (let si = 0; si < sheets.length; si++) {
+        const free = frees[si];
+        for (let fi = 0; fi < free.length; fi++) {
+          const fr = free[fi];
+          for (const rot of opts) {
+            const w = rot ? ph : pw;
+            const h = rot ? pw : ph;
+            if (w > fr.w + 1e-6 || h > fr.h + 1e-6) continue;
+            const dw = fr.w - w;
+            const dh = fr.h - h;
+            const exact = (dw < 1 ? 1 : 0) + (dh < 1 ? 1 : 0);
+            const tinySliver = (dw > 0.5 && dw < 45 ? 1 : 0) + (dh > 0.5 && dh < 45 ? 1 : 0);
+            let score;
+            if (mode === "TIGHT") {
+              score = exact * 1e6 - tinySliver * 4e5 + area * 0.9 - Math.min(dw, dh) * 1800 - Math.max(dw, dh) * 10;
+            } else if (mode === "EXACT") {
+              score = exact * 5e5 - Math.min(dw, dh) * 3500 - Math.max(dw, dh) * 200 + area * 0.25;
+            } else if (mode === "AREA") {
+              score = area + exact * 15e4 - Math.min(dw, dh) * 800;
+            } else {
+              score = -Math.min(dw, dh) * 5e3 + area * 0.15 + exact * 2e5 - (fr.y + h) * 15;
+            }
+            if (!best || score > best.score) best = { ai, si, fr, w, h, rot, score };
+          }
+        }
+      }
+    }
+    if (!best) break;
+    const it = avail[best.ai];
+    const targetSheet = sheets[best.si];
+    targetSheet.placed.push({
+      part: it.part,
+      x: best.fr.x,
+      y: best.fr.y,
+      w: best.w - clr,
+      h: best.h - clr,
+      rotated: Boolean(it.baseRotated) !== best.rot
+    });
+    targetSheet.usedArea += it.w * it.h;
+    splitFreeRects(frees[best.si], best.w, best.h, best.fr, minFreeSide);
+    packedKicks.push(it);
+    avail.splice(best.ai, 1);
+  }
+  return finalizeKickFitCandidate(sheets, frees, packedKicks, avail, SW, SH, clr, minOffcut, strategy);
+}
+function fitBestToeKicksIntoMainSheets(mainGroup, mainItems, kickItems, S2, dir, dims, targetSheetCount, origS) {
+  if (!mainGroup.sheets.length || targetSheetCount <= 0 || !kickItems.length) return null;
+  const started = Date.now();
+  const { width: SW, height: SH } = usableSheetSize(S2.sheetW, S2.sheetH, S2);
+  const clr = S2.partClearance || S2.bitDiameter * 1.05;
+  const packW = SW + clr;
+  const packH = SH + clr;
+  const allowRot = !S2.grainLock;
+  const sheetArea = SW * SH;
+  const minKickSide = Math.min(...kickItems.map((it) => Math.min(it.w, it.h) + clr));
+  const minFreeSide = Math.max(4, Math.min(30, minKickSide - 0.1));
+  const rawMainSheets = unapplySheetEdgeOffsets(mainGroup.sheets, S2);
+  let best = null;
+  const consider = (cand) => {
+    if (!cand || cand.sheets.length > targetSheetCount) return;
+    if (isBetterKickCandidate(cand, best)) best = cand;
+  };
+  const orders = [
+    { name: "area_desc", items: [...kickItems].sort((a, b) => b.w * b.h - a.w * a.h || Math.max(b.w, b.h) - Math.max(a.w, a.h)) },
+    { name: "area_asc", items: [...kickItems].sort((a, b) => a.w * a.h - b.w * b.h || Math.min(a.w, a.h) - Math.min(b.w, b.h)) },
+    { name: "max_side_desc", items: [...kickItems].sort((a, b) => Math.max(b.w, b.h) - Math.max(a.w, a.h) || b.w * b.h - a.w * a.h) },
+    { name: "min_side_desc", items: [...kickItems].sort((a, b) => Math.min(b.w, b.h) - Math.min(a.w, a.h) || b.w * b.h - a.w * a.h) },
+    { name: "perim_desc", items: [...kickItems].sort((a, b) => b.w + b.h - (a.w + a.h) || b.w * b.h - a.w * a.h) }
+  ];
+  for (const order of orders) {
+    consider(pocketFillOrdered(rawMainSheets, order.items, SW, SH, packW, packH, clr, allowRot, S2.minOffcut, minFreeSide, `kick-pocket/${order.name}`));
+  }
+  for (const mode of BEST_PAIR_MODES) {
+    consider(pocketFillBestPair(rawMainSheets, kickItems, SW, SH, packW, packH, clr, allowRot, S2.minOffcut, minFreeSide, mode, `kick-bp/${mode}`));
+  }
+  const shuffles = kickItems.length <= 24 ? 16 : 8;
+  for (let seed = 1; seed <= shuffles; seed++) {
+    if (best && best.deferredKicks.length === 0) break;
+    const shuffled = seededShuffle(kickItems, seed * 31 + 7);
+    consider(pocketFillOrdered(rawMainSheets, shuffled, SW, SH, packW, packH, clr, allowRot, S2.minOffcut, minFreeSide, `kick-rand/${seed}`));
+  }
+  if (best && best.deferredKicks.length > 0 && Date.now() - started < 400) {
+    const mainSet = new Set(mainItems);
+    const mainSorted = [...mainItems].sort(SORTS.area_desc);
+    const jointOrders = [orders[0], orders[2], orders[1]];
+    for (const order of jointOrders) {
+      if (Date.now() - started >= 450) break;
+      const customOrder = [...mainSorted, ...order.items];
+      for (const heur of ["CP", "BSSF"]) {
+        const res = maxRectsPack(customOrder, packW, packH, "area_desc", heur, allowRot, clr, targetSheetCount, S2.minOffcut, 0, minFreeSide, {
+          sheetFirst: true,
+          customOrder
+        });
+        if (res.sheets.length > targetSheetCount) continue;
+        const unplacedSet = new Set(res.unplaced);
+        if (mainItems.some((m) => !mainSet.has(m) || unplacedSet.has(m))) continue;
+        const packedKicks = kickItems.filter((k) => !unplacedSet.has(k));
+        const deferredKicks = kickItems.filter((k) => unplacedSet.has(k));
+        consider(finalizeKickFitCandidate(res.sheets, res.freeFinal, packedKicks, deferredKicks, SW, SH, clr, S2.minOffcut, `kick-joint/${order.name}/${heur}`));
+      }
+    }
+    const curBest = best;
+    if (curBest.deferredKicks.length > 0 && Date.now() - started < 450) {
+      const sortedDeferred = [...curBest.deferredKicks].sort((a, b) => b.w * b.h - a.w * a.h);
+      let trialPacked = [...curBest.packedKicks];
+      let trialDeferred = [...sortedDeferred];
+      for (const candidateKick of sortedDeferred) {
+        if (Date.now() - started >= 550) break;
+        const pool = [...mainItems, ...trialPacked, candidateKick];
+        let fitRes = null;
+        for (const mode of ["TIGHT", "EXACT", "AREA"]) {
+          const r3 = bestPairSheetPack(pool, packW, packH, allowRot, clr, targetSheetCount, S2.minOffcut, mode, 2, 3);
+          if (r3.unplaced.length === 0 && r3.sheets.length <= targetSheetCount) {
+            fitRes = { sheets: r3.sheets, freeFinal: r3.freeFinal, strategy: `kick-joint-bp/${mode}` };
+            break;
+          }
+        }
+        if (fitRes) {
+          const nextPacked = [...trialPacked, candidateKick];
+          const nextDeferred = trialDeferred.filter((k) => k !== candidateKick);
+          const built = finalizeKickFitCandidate(fitRes.sheets, fitRes.freeFinal, nextPacked, nextDeferred, SW, SH, clr, S2.minOffcut, fitRes.strategy);
+          if (built) {
+            trialPacked = nextPacked;
+            trialDeferred = nextDeferred;
+            consider(built);
+          }
+        }
+      }
+    }
+  }
+  if (!best) return null;
+  const win = best;
+  const [mat, thk, mid] = mainGroup.key.split("@");
+  win.sheets.forEach((s, idx) => {
+    s.key = mainGroup.key;
+    s.material = mat;
+    s.matId = mid && mid !== "def" ? mid : null;
+    s.thickness = parseFloat(thk);
+    s.sheetW = dims.w;
+    s.sheetH = dims.h;
+    s.index = idx;
+    s.strategy = `${win.strategy}+kick-cap`;
+    s.util = s.usedArea / sheetArea;
+  });
+  applySheetEdgeOffsets(win.sheets, S2);
+  const deferredParts = toDeferredParts(win.deferredKicks);
+  const group = {
+    key: mainGroup.key,
+    material: mat,
+    matId: mid && mid !== "def" ? mid : null,
+    thickness: parseFloat(thk),
+    sheets: win.sheets,
+    partCount: mainItems.length + win.packedKicks.length,
+    totalArea: mainItems.reduce((a, i) => a + i.w * i.h, 0) + win.packedKickArea,
+    avgUtil: win.sheets.length ? win.sheets.reduce((a, s) => a + s.util, 0) / win.sheets.length : 0,
+    unplaced: 0,
+    unplacedParts: [],
+    deferredParts,
+    kickCapSheetsSaved: 0,
+    strategy: `${mainGroup.strategy}+kick-cap [${dir}]`,
+    clampAxis: dir
+  };
+  if (dir === "Y") untransposeGroup(group);
+  optimizeSheetsBottomLeft(group.sheets, origS);
+  return {
+    group,
+    packedKickArea: win.packedKickArea,
+    packedKickCount: win.packedKicks.length,
+    deferredCount: win.deferredKicks.length
+  };
+}
+function makeFrameSettings(S, dims, dir) {
+  const S2 = { ...S, sheetW: dims.w, sheetH: dims.h };
+  if (dir === "Y") {
+    S2.sheetW = dims.h;
+    S2.sheetH = dims.w;
+    S2.cncSimulation = { ...S.cncSimulation, origin: transposeOrigin(S.cncSimulation.origin) };
+  }
+  return S2;
+}
+function pickBetterGroup(g, alt) {
+  const gBestOff = g.sheets.reduce((m, s) => s.offcuts.reduce((om, o) => Math.max(om, o.w * o.h), m), 0);
+  const aBestOff = alt.sheets.reduce((m, s) => s.offcuts.reduce((om, o) => Math.max(om, o.w * o.h), m), 0);
+  const betterAlt = alt.unplaced < g.unplaced || alt.unplaced === g.unplaced && (alt.sheets.length < g.sheets.length || alt.sheets.length === g.sheets.length && (aBestOff > gBestOff + 1 || Math.abs(aBestOff - gBestOff) <= 1 && alt.avgUtil > g.avgUtil + 1e-4));
+  return betterAlt ? alt : g;
+}
 function nestParts(parts2, S) {
+  if (parts2.length > 0) {
+    const cKey = nestCacheKey(parts2, S);
+    const cached = NEST_RESULT_CACHE.get(cKey);
+    if (cached) {
+      NEST_RESULT_CACHE.delete(cKey);
+      NEST_RESULT_CACHE.set(cKey, cached);
+      return cloneNestGroups(cached);
+    }
+  }
   const out = [];
   groupParts(parts2, S).forEach((plist, key) => {
     const dims = dimsForGroup(key, S);
-    const rawItems = expand(plist, S);
+    const clr = S.partClearance || S.bitDiameter * 1.05;
+    const rawItems = padItemsForSlideGroove(expand(plist, S), clr);
     const orientedForStock = orientItemsForSheet(rawItems, dims);
     const direction = chooseNestDirection(orientedForStock, dims, S);
     const { offcutSheets, remaining } = prepackSavedOffcuts(rawItems, key, S, direction);
     const remainingOriented = orientItemsForSheet(remaining, dims);
-    const runDir = (dir) => {
-      const itemsInFrame = dir === "Y" ? remainingOriented.map((i) => ({ ...i, w: i.h, h: i.w })) : remainingOriented;
-      const S2 = { ...S, sheetW: dims.w, sheetH: dims.h };
-      if (dir === "Y") {
-        S2.sheetW = dims.h;
-        S2.sheetH = dims.w;
-        S2.cncSimulation = { ...S.cncSimulation, origin: transposeOrigin(S.cncSimulation.origin) };
-      }
+    const runRaw = (itemsList, dir) => {
+      const itemsInFrame = dir === "Y" ? itemsList.map((i) => ({ ...i, w: i.h, h: i.w })) : itemsList;
+      const S2 = makeFrameSettings(S, dims, dir);
       const res = nestGroupSync(itemsInFrame, key, S2);
+      res.clampAxis = dir;
+      return { group: res, S2 };
+    };
+    const finalizeDir = (raw) => {
+      const res = raw.group;
       res.sheets.forEach((s) => {
         s.sheetW = dims.w;
         s.sheetH = dims.h;
       });
-      if (dir === "Y") untransposeGroup(res);
+      if (res.clampAxis === "Y") untransposeGroup(res);
       optimizeSheetsBottomLeft(res.sheets, S);
-      res.clampAxis = dir;
       return res;
     };
     let g;
@@ -3733,21 +4806,66 @@ function nestParts(parts2, S) {
         clampAxis: direction
       };
     } else {
-      g = runDir(direction);
-      const { width: uW, height: uH } = usableSheetSize(dims.w, dims.h, S);
-      const remArea = remainingOriented.reduce((a, i) => a + i.w * i.h, 0);
-      const minSheets = Math.max(1, Math.ceil(remArea / Math.max(1, uW * uH)));
       const altDir = direction === "X" ? "Y" : "X";
-      if (g.sheets.length > minSheets && fitsInDirection(remainingOriented, dims, S, altDir) >= fitsInDirection(remainingOriented, dims, S, direction)) {
-        const alt = runDir(altDir);
-        const betterAlt = alt.unplaced < g.unplaced || alt.unplaced === g.unplaced && (alt.sheets.length < g.sheets.length || alt.sheets.length === g.sheets.length && alt.avgUtil > g.avgUtil + 1e-4);
-        if (betterAlt) g = alt;
+      const canRunAlt = fitsInDirection(remainingOriented, dims, S, altDir) > 0;
+      g = finalizeDir(runRaw(remainingOriented, direction));
+      if (canRunAlt) {
+        const alt = finalizeDir(runRaw(remainingOriented, altDir));
+        g = pickBetterGroup(g, alt);
       }
+      const canCapKicks = S.kickInNesting !== false && S.kickFitExistingSheets !== false;
+      if (canCapKicks && g.sheets.length > 1) {
+        const mainOriented = remainingOriented.filter((it) => !isToeKickPart(it.part));
+        const kickOriented = remainingOriented.filter((it) => isToeKickPart(it.part));
+        if (mainOriented.length > 0 && kickOriented.length > 0) {
+          const usableBase = usableSheetSize(dims.w, dims.h, S);
+          const mainRealArea = mainOriented.reduce((sum, it) => sum + it.w * it.h, 0);
+          const mainMinSheets = Math.max(1, Math.ceil(mainRealArea / Math.max(1, usableBase.width * usableBase.height) - 1e-6));
+          if (g.sheets.length > mainMinSheets) {
+            const dirsToTry = [direction];
+            if (fitsInDirection(mainOriented, dims, S, altDir) > 0) dirsToTry.push(altDir);
+            let bestMainSheets = g.sheets.length;
+            let bestCapped = null;
+            for (const dir of dirsToTry) {
+              const mainRaw = runRaw(mainOriented, dir);
+              if (!mainRaw.group.sheets.length || mainRaw.group.unplaced > g.unplaced) continue;
+              if (mainRaw.group.sheets.length >= g.sheets.length) continue;
+              if (mainRaw.group.sheets.length > bestMainSheets) continue;
+              const mainItemsFrame = dir === "Y" ? mainOriented.map((i) => ({ ...i, w: i.h, h: i.w })) : mainOriented;
+              const kickItemsFrame = dir === "Y" ? kickOriented.map((i) => ({ ...i, w: i.h, h: i.w })) : kickOriented;
+              const capped = fitBestToeKicksIntoMainSheets(
+                mainRaw.group,
+                mainItemsFrame,
+                kickItemsFrame,
+                mainRaw.S2,
+                dir,
+                dims,
+                mainRaw.group.sheets.length,
+                S
+              );
+              if (!capped) continue;
+              const betterCap = !bestCapped || mainRaw.group.sheets.length < bestMainSheets || mainRaw.group.sheets.length === bestMainSheets && (capped.packedKickArea > bestCapped.packedKickArea + 0.5 || Math.abs(capped.packedKickArea - bestCapped.packedKickArea) <= 0.5 && capped.packedKickCount > bestCapped.packedKickCount);
+              if (betterCap) {
+                bestMainSheets = mainRaw.group.sheets.length;
+                bestCapped = capped;
+              }
+              if (mainRaw.group.sheets.length <= mainMinSheets && capped.deferredCount === 0) break;
+            }
+            if (bestCapped) {
+              const saved = g.sheets.length - bestCapped.group.sheets.length;
+              bestCapped.group.kickCapSheetsSaved = bestCapped.deferredCount > 0 ? saved : 0;
+              g = bestCapped.group;
+            }
+          }
+        }
+      }
+      if (!g.strategy.endsWith("]")) g.strategy = `${g.strategy} [${g.clampAxis}]`;
     }
-    g = finalizeGroupWithOffcuts(g, offcutSheets, rawItems);
+    g = unpadGroupSlideGrooves(finalizeGroupWithOffcuts(g, offcutSheets, rawItems), S);
     out.push(stampGroupInstanceKeys(g));
   });
   out.sort((a, b) => a.key.localeCompare(b.key));
+  primeNestCache(parts2, S, out);
   return out;
 }
 function largestFreeRectInBounds(placed, minX, minY, maxX, maxY, minSide) {
@@ -3926,39 +5044,46 @@ async function runNesting(parts2, S, onProgress, shouldStop) {
     if (shouldStop()) break;
     onProgress({ running: true, phase: `Optimizing ${key} \u2026`, done, total, groups: [...groups] });
     await yield0();
-    const rawItems = expand(plist, S);
+    const clr = S.partClearance || S.bitDiameter * 1.05;
+    const rawItems = padItemsForSlideGroove(expand(plist, S), clr);
     const dims = dimsForGroup(key, S);
     const orientedForStock = orientItemsForSheet(rawItems, dims);
     const direction = chooseNestDirection(orientedForStock, dims, S);
     const { offcutSheets, remaining } = prepackSavedOffcuts(rawItems, key, S, direction);
     const remainingOriented = orientItemsForSheet(remaining, dims);
-    const runDirAsync = async (dir) => {
-      const itemsInFrame = dir === "Y" ? remainingOriented.map((i) => ({ ...i, w: i.h, h: i.w })) : remainingOriented;
-      const S2 = { ...S, sheetW: dims.w, sheetH: dims.h };
-      if (dir === "Y") {
-        S2.sheetW = dims.h;
-        S2.sheetH = dims.w;
-        S2.cncSimulation = { ...S.cncSimulation, origin: transposeOrigin(S.cncSimulation.origin) };
-      }
-      const res = await nestGroupBudget(itemsInFrame, key, S2, shouldStop, (strategyDone, strategyTotal) => {
-        if (shouldStop()) return;
-        onProgress({
-          running: true,
-          phase: `Optimizing ${key} (${dir}) \u2014 testing layout ${strategyDone}/${strategyTotal}`,
-          done,
-          total,
-          strategyDone,
-          strategyTotal,
-          groups: [...groups]
-        });
-      });
+    const runDirRawAsync = async (itemsList, dir, budgetOverrideMs, phaseLabel) => {
+      const itemsInFrame = dir === "Y" ? itemsList.map((i) => ({ ...i, w: i.h, h: i.w })) : itemsList;
+      const S2 = makeFrameSettings(S, dims, dir);
+      const res = await nestGroupBudget(
+        itemsInFrame,
+        key,
+        S2,
+        shouldStop,
+        (strategyDone, strategyTotal) => {
+          if (shouldStop()) return;
+          onProgress({
+            running: true,
+            phase: `${phaseLabel ?? `Optimizing ${key}`} (${dir}) \u2014 testing layout ${strategyDone}/${strategyTotal}`,
+            done,
+            total,
+            strategyDone,
+            strategyTotal,
+            groups: [...groups]
+          });
+        },
+        budgetOverrideMs
+      );
+      res.clampAxis = dir;
+      return { group: res, S2 };
+    };
+    const finalizeDirAsync = (raw) => {
+      const res = raw.group;
       res.sheets.forEach((s) => {
         s.sheetW = dims.w;
         s.sheetH = dims.h;
       });
-      if (dir === "Y") untransposeGroup(res);
+      if (res.clampAxis === "Y") untransposeGroup(res);
       optimizeSheetsBottomLeft(res.sheets, S);
-      res.clampAxis = dir;
       return res;
     };
     let g;
@@ -3979,29 +5104,77 @@ async function runNesting(parts2, S, onProgress, shouldStop) {
         clampAxis: direction
       };
     } else {
-      g = await runDirAsync(direction);
-      const { width: uW, height: uH } = usableSheetSize(dims.w, dims.h, S);
-      const remArea = remainingOriented.reduce((a, i) => a + i.w * i.h, 0);
-      const minSheets = Math.max(1, Math.ceil(remArea / Math.max(1, uW * uH)));
       const altDir = direction === "X" ? "Y" : "X";
-      if (!shouldStop() && g.sheets.length > minSheets && fitsInDirection(remainingOriented, dims, S, altDir) >= fitsInDirection(remainingOriented, dims, S, direction)) {
-        const alt = await runDirAsync(altDir);
-        const betterAlt = alt.unplaced < g.unplaced || alt.unplaced === g.unplaced && (alt.sheets.length < g.sheets.length || alt.sheets.length === g.sheets.length && alt.avgUtil > g.avgUtil + 1e-4);
-        if (betterAlt) g = alt;
+      const canRunAlt = fitsInDirection(remainingOriented, dims, S, altDir) > 0;
+      const perAxisBudgetMs = canRunAlt ? Math.max(250, Math.floor(Math.max(300, S.timeBudget * 1e3) / 2)) : void 0;
+      g = finalizeDirAsync(await runDirRawAsync(remainingOriented, direction, perAxisBudgetMs));
+      if (!shouldStop() && canRunAlt) {
+        const alt = finalizeDirAsync(await runDirRawAsync(remainingOriented, altDir, perAxisBudgetMs));
+        g = pickBetterGroup(g, alt);
       }
+      const canCapKicks = S.kickInNesting !== false && S.kickFitExistingSheets !== false;
+      if (!shouldStop() && canCapKicks && g.sheets.length > 1) {
+        const mainOriented = remainingOriented.filter((it) => !isToeKickPart(it.part));
+        const kickOriented = remainingOriented.filter((it) => isToeKickPart(it.part));
+        if (mainOriented.length > 0 && kickOriented.length > 0) {
+          const usableBase = usableSheetSize(dims.w, dims.h, S);
+          const mainRealArea = mainOriented.reduce((sum, it) => sum + it.w * it.h, 0);
+          const mainMinSheets = Math.max(1, Math.ceil(mainRealArea / Math.max(1, usableBase.width * usableBase.height) - 1e-6));
+          if (g.sheets.length > mainMinSheets) {
+            const dirsToTry = [direction];
+            if (fitsInDirection(mainOriented, dims, S, altDir) > 0) dirsToTry.push(altDir);
+            const capBudgetMs = Math.max(250, Math.min(1800, Math.floor(S.timeBudget * 1e3 / Math.max(2, dirsToTry.length * 2))));
+            let bestMainSheets = g.sheets.length;
+            let bestCapped = null;
+            for (const dir of dirsToTry) {
+              if (shouldStop()) break;
+              const mainRaw = await runDirRawAsync(mainOriented, dir, capBudgetMs, `Fitting toe kicks into main sheets (${key})`);
+              if (!mainRaw.group.sheets.length || mainRaw.group.unplaced > g.unplaced) continue;
+              if (mainRaw.group.sheets.length >= g.sheets.length) continue;
+              if (mainRaw.group.sheets.length > bestMainSheets) continue;
+              const mainItemsFrame = dir === "Y" ? mainOriented.map((i) => ({ ...i, w: i.h, h: i.w })) : mainOriented;
+              const kickItemsFrame = dir === "Y" ? kickOriented.map((i) => ({ ...i, w: i.h, h: i.w })) : kickOriented;
+              const capped = fitBestToeKicksIntoMainSheets(
+                mainRaw.group,
+                mainItemsFrame,
+                kickItemsFrame,
+                mainRaw.S2,
+                dir,
+                dims,
+                mainRaw.group.sheets.length,
+                S
+              );
+              if (!capped) continue;
+              const betterCap = !bestCapped || mainRaw.group.sheets.length < bestMainSheets || mainRaw.group.sheets.length === bestMainSheets && (capped.packedKickArea > bestCapped.packedKickArea + 0.5 || Math.abs(capped.packedKickArea - bestCapped.packedKickArea) <= 0.5 && capped.packedKickCount > bestCapped.packedKickCount);
+              if (betterCap) {
+                bestMainSheets = mainRaw.group.sheets.length;
+                bestCapped = capped;
+              }
+              if (mainRaw.group.sheets.length <= mainMinSheets && capped.deferredCount === 0) break;
+            }
+            if (bestCapped) {
+              const saved = g.sheets.length - bestCapped.group.sheets.length;
+              bestCapped.group.kickCapSheetsSaved = bestCapped.deferredCount > 0 ? saved : 0;
+              g = bestCapped.group;
+            }
+          }
+        }
+      }
+      if (!g.strategy.endsWith("]")) g.strategy = `${g.strategy} [${g.clampAxis}]`;
     }
-    g = finalizeGroupWithOffcuts(g, offcutSheets, rawItems);
+    g = unpadGroupSlideGrooves(finalizeGroupWithOffcuts(g, offcutSheets, rawItems), S);
     groups.push(stampGroupInstanceKeys(g));
     done++;
     onProgress({ running: true, phase: `Finished ${key} \u2014 ${g.sheets.length} sheet(s), ${(g.avgUtil * 100).toFixed(1)}% util (${g.strategy})`, done, total, groups: [...groups] });
     await yield0();
   }
+  if (!shouldStop()) primeNestCache(parts2, S, groups);
   onProgress({ running: false, phase: "Done", done, total, groups: [...groups] });
   return groups;
 }
-async function nestGroupBudget(itemsIn, key, S, shouldStop, onStrategy) {
+async function nestGroupBudget(itemsIn, key, S, shouldStop, onStrategy, budgetOverrideMs) {
   const started = Date.now();
-  const budgetMs = Math.max(300, S.timeBudget * 1e3);
+  const budgetMs = budgetOverrideMs ?? Math.max(300, S.timeBudget * 1e3);
   const { width: SW, height: SH } = usableSheetSize(S.sheetW, S.sheetH, S);
   const clr = S.partClearance || S.bitDiameter * 1.05;
   const packW = SW + clr;
@@ -4022,11 +5195,26 @@ async function nestGroupBudget(itemsIn, key, S, shouldStop, onStrategy) {
   };
   const rotOpts = allowRot ? [true, false] : [false];
   const smartRotOpts = allowRot ? [true, false] : [false];
+  for (let mIdx = 0; mIdx < BEST_PAIR_MODES.length; mIdx++) {
+    const mode = BEST_PAIR_MODES[mIdx];
+    plan.push(() => {
+      const r3 = bestPairSheetPack(itemsIn, packW, packH, allowRot, clr, S.maxSheets, S.minOffcut, mode, itemsIn.length <= 160 ? 6 : 3, mIdx);
+      return toRunResult(r3, `bestpair/${mode}`);
+    });
+  }
+  const bpRestartsAsync = itemsIn.length <= 180 ? 16 : 6;
+  for (let rs = 1; rs <= bpRestartsAsync; rs++) {
+    const mode = BEST_PAIR_MODES[rs % BEST_PAIR_MODES.length];
+    plan.push(() => {
+      const r3 = bestPairSheetPack(itemsIn, packW, packH, allowRot, clr, S.maxSheets, S.minOffcut, mode, 3, 10 + rs);
+      return toRunResult(r3, `bestpair/${mode}/${rs}`);
+    });
+  }
   for (const rf of smartRotOpts) {
     for (const sort of CORE_MR_SORTS) {
       for (const heur of SMART_HEUR) {
         plan.push(() => {
-          const r3 = maxRectsPack(itemsIn, packW, packH, sort, heur, allowRot, clr, S.maxSheets, S.minOffcut, 0, 20, {
+          const r3 = maxRectsPack(itemsIn, packW, packH, sort, heur, allowRot, clr, S.maxSheets, S.minOffcut, 0, 10, {
             sheetFirst: true,
             rotFirst: rf
           });
@@ -4107,6 +5295,22 @@ async function nestGroupBudget(itemsIn, key, S, shouldStop, onStrategy) {
   }
   if (!best) return noValidNestGroup(itemsIn, key, S);
   consolidateSparseSheets(best, itemsIn, SW, SH, packW, packH, clr, allowRot, S.minOffcut);
+  tryReduceSheetCount(
+    best,
+    itemsIn,
+    SW,
+    SH,
+    packW,
+    packH,
+    clr,
+    allowRot,
+    S.minOffcut,
+    itemsIn.length <= 160 ? 320 : 160,
+    started + Math.max(budgetMs, 1200) + 1200
+  );
+  if (!shouldStop()) {
+    eliminateLastSheetLNS(best, itemsIn, SW, SH, packW, packH, clr, allowRot, S.minOffcut, itemsIn.length <= 180 ? 2200 : 1500);
+  }
   if (refineSheetRemnants(best.sheets, itemsIn, SW, SH, packW, packH, clr, allowRot, S.minOffcut)) {
     best.score = scoreOf(best.unplaced, best.sheets, sheetArea);
     best.strategy = `${best.strategy}+remnant`;
@@ -4263,11 +5467,14 @@ function snapPlacementPosition(sheet, movedIdx, candX, candY, w, h, S, threshold
   }
   return { x: Math.round(bestX * 10) / 10, y: Math.round(bestY * 10) / 10 };
 }
-var SHEET_3050_TAG, NEST_BOTTOM_LEFT_TARGET_MARGIN, NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, better, SORTS, SHELF_SORTS, MR_SORTS, CORE_MR_SORTS, FFD_SORTS, MR_HEUR, SMART_HEUR, REMNANT_HEURISTICS, GUILLOTINE_SPLITS, toUnplaced, yield0;
+var DRAWER_SLIDE_GROOVE_OVERHANG_MM, NEST_RESULT_CACHE_MAX, NEST_RESULT_CACHE, SHEET_3050_TAG, NEST_BOTTOM_LEFT_TARGET_MARGIN, NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, better, SORTS, SHELF_SORTS, MR_SORTS, CORE_MR_SORTS, FFD_SORTS, MR_HEUR, SMART_HEUR, REMNANT_HEURISTICS, GUILLOTINE_SPLITS, BEST_PAIR_MODES, toUnplaced, DEFERRED_KICK_REASON, toDeferredParts, isBetterKickCandidate, yield0;
 var init_nesting = __esm({
   "src/lib/nesting.ts"() {
     "use strict";
     init_defaults();
+    DRAWER_SLIDE_GROOVE_OVERHANG_MM = 2.5;
+    NEST_RESULT_CACHE_MAX = 10;
+    NEST_RESULT_CACHE = /* @__PURE__ */ new Map();
     SHEET_3050_TAG = "@3050";
     NEST_BOTTOM_LEFT_TARGET_MARGIN = 10;
     NEST_ORIGIN_EDGE_CLEARANCE = NEST_BOTTOM_LEFT_TARGET_MARGIN;
@@ -4289,16 +5496,19 @@ var init_nesting = __esm({
       max_side: (a, b) => Math.max(b.w, b.h) - Math.max(a.w, a.h) || b.w * b.h - a.w * a.h,
       min_side: (a, b) => Math.min(b.w, b.h) - Math.min(a.w, a.h) || Math.max(b.w, b.h) - Math.max(a.w, a.h),
       diff_desc: (a, b) => Math.abs(b.w - b.h) - Math.abs(a.w - a.h) || b.w * b.h - a.w * a.h,
-      perimeter: (a, b) => 2 * (b.w + b.h) - 2 * (a.w + a.h) || b.w * b.h - a.w * a.h
+      perimeter: (a, b) => 2 * (b.w + b.h) - 2 * (a.w + a.h) || b.w * b.h - a.w * a.h,
+      strip_w: (a, b) => Math.round(Math.min(b.w, b.h) / 2) - Math.round(Math.min(a.w, a.h) / 2) || Math.max(b.w, b.h) - Math.max(a.w, a.h),
+      strip_h: (a, b) => Math.round(Math.max(b.w, b.h) / 2) - Math.round(Math.max(a.w, a.h) / 2) || Math.min(b.w, b.h) - Math.min(a.w, a.h)
     };
     SHELF_SORTS = ["height_desc", "height_width", "area_desc", "width_desc", "max_side", "perimeter"];
-    MR_SORTS = ["area_desc", "height_desc", "width_desc", "perimeter"];
-    CORE_MR_SORTS = ["area_desc", "height_desc", "width_desc", "perimeter", "max_side", "min_side", "diff_desc"];
-    FFD_SORTS = ["area_desc", "height_desc", "max_side"];
+    MR_SORTS = ["area_desc", "height_desc", "width_desc", "perimeter", "strip_w"];
+    CORE_MR_SORTS = ["area_desc", "height_desc", "width_desc", "perimeter", "max_side", "min_side", "diff_desc", "strip_w", "strip_h"];
+    FFD_SORTS = ["area_desc", "height_desc", "max_side", "strip_w"];
     MR_HEUR = ["CP", "BL", "BAF", "BSSF", "BLSF", "WSSF"];
     SMART_HEUR = ["CP", "BL", "BSSF", "BAF", "WSSF"];
     REMNANT_HEURISTICS = ["BAF", "BSSF", "BLSF"];
     GUILLOTINE_SPLITS = ["SAS", "SLAS"];
+    BEST_PAIR_MODES = ["TIGHT", "EXACT", "AREA", "WIDTH_MATCH"];
     toUnplaced = (items = [], S) => items.map((it) => {
       const maxSide = Math.max(it.w, it.h);
       const usable = usableSheetSize(S.sheetW, S.sheetH, S);
@@ -4314,6 +5524,22 @@ var init_nesting = __esm({
         reason
       };
     });
+    DEFERRED_KICK_REASON = "Deferred to avoid opening an extra sheet";
+    toDeferredParts = (items) => items.map((it) => ({
+      name: it.part.name,
+      cabName: it.part.cabName,
+      w: it.part.w,
+      h: it.part.h,
+      material: it.part.material,
+      thickness: it.part.thickness,
+      reason: DEFERRED_KICK_REASON
+    }));
+    isBetterKickCandidate = (a, b) => {
+      if (!b) return true;
+      if (Math.abs(a.packedKickArea - b.packedKickArea) > 0.5) return a.packedKickArea > b.packedKickArea;
+      if (a.packedKicks.length !== b.packedKicks.length) return a.packedKicks.length > b.packedKicks.length;
+      return a.maxOffcutArea > b.maxOffcutArea;
+    };
     yield0 = () => new Promise((r3) => setTimeout(r3, 0));
   }
 });
@@ -5275,6 +6501,19 @@ function buildColumn(cab, S, mk, lay, faceW, rowH, y0, tag, sides) {
       band: { left: true },
       note: boxNote
     });
+    const auxNote = `hidden drawer box aux strip (50\xD7${Math.round(innerBoxH)}mm \xB7 ${boxCount} drawer${boxCount > 1 ? "s" : ""})`;
+    for (let k = 1; k <= 4; k++) {
+      mk({
+        panelKey: `hidden-box-aux-${k}:${col.id}`,
+        name: `Hidden drawer box aux strip ${k}${tag}`,
+        w: 50,
+        h: innerBoxH,
+        material: "plywood",
+        thickness: T,
+        band: {},
+        note: auxNote
+      });
+    }
   }
   const activeDrawers = hasDr ? col.drawers : hBox.enabled ? hBox.effectiveDrawers : [];
   if (activeDrawers.length > 0) {
@@ -5283,7 +6522,7 @@ function buildColumn(cab, S, mk, lay, faceW, rowH, y0, tag, sides) {
     const effectiveCabWForDrawers = hBox.enabled ? hBox.boxW + S.drawerBoxFrontDeduct : cab.width;
     const effectiveLayWForDrawers = hBox.enabled ? hBox.boxW : lay.w;
     activeDrawers.forEach((dr0, i) => {
-      const dr = cab.isKitchen ? { ...dr0, hidden: false } : hBox.enabled ? { ...dr0, hidden: true } : dr0;
+      const dr = cab.isKitchen ? { ...dr0, hidden: false } : hBox.enabled ? { ...dr0, hidden: false, frontMdf: false } : dr0;
       const drawerSettings = drawerSettingsFor(dr, S, cab.isKitchen, cab);
       const pattern = resolveSlidePatternX(dr, cab.isKitchen, drawerSettings, cab);
       const localHoleY = effectiveDrawerHoleY(dr, activeDrawers, cab.isKitchen, i, S, cab);
@@ -5368,7 +6607,7 @@ function buildColumn(cab, S, mk, lay, faceW, rowH, y0, tag, sides) {
         });
     });
   }
-  const allHidden = hasDr && col.drawers.every((d) => d.hidden);
+  const allHidden = hBox.enabled || hasDr && col.drawers.every((d) => d.hidden);
   const suppressed = sides.suppressAllDoors === true || !!sides.suppressDoor && col.door && !col.door.full;
   if (col.door && !col.fixed && (!hasDr || allHidden) && !suppressed)
     genDoor(S, mk, col.door, faceW, col.door.full && sides.fullH ? sides.fullH : rowH, tag, col.id, {
@@ -5478,9 +6717,9 @@ function resolveHiddenDrawerBox(col, cab, S, rowH) {
   if (mode === "off" || cab.isKitchen) {
     return { enabled: false, mode: "off", count: 0, boxW: 0, boxH: 0, boxD: 0, sideInset: 50, effectiveDrawers: [] };
   }
-  const presetCount = mode === "3" ? 3 : 2;
+  const presetCount = mode === "5" ? 5 : mode === "4" ? 4 : mode === "3" ? 3 : 2;
   const count = mode === "custom" ? Math.max(1, Math.min(12, Math.round(col.hiddenDrawerBoxCount ?? presetCount))) : presetCount;
-  const defaultH = mode === "3" ? 750 : mode === "2" ? 500 : Math.max(180, count * 250);
+  const defaultH = mode === "5" ? 1250 : mode === "4" ? 1e3 : mode === "3" ? 750 : mode === "2" ? 500 : Math.max(180, count * 250);
   const rawH = mode === "custom" ? col.hiddenDrawerBoxHeight ?? defaultH : defaultH;
   const maxAllowedH = rowH && rowH > 120 ? Math.max(120, Math.round(rowH)) : 2400;
   const boxH = Math.max(120, Math.min(maxAllowedH, Math.round(rawH)));
@@ -5490,13 +6729,13 @@ function resolveHiddenDrawerBox(col, cab, S, rowH) {
   const boxW = Math.max(S.drawerBoxMinWidth, Math.round(cab.width - S.dividerDeduct - 100));
   const sideInset = Math.max(0, Math.round((cab.width - S.dividerDeduct - boxW) / 2));
   const slideCm = Math.max(20, Math.round((boxD - 20) / 50) * 5);
-  const effectiveDrawers = col.drawers.length > 0 ? col.drawers.map((d) => ({ ...d, hidden: true })) : Array.from({ length: count }, (_, idx) => {
+  const effectiveDrawers = col.drawers.length > 0 ? col.drawers.map((d) => ({ ...d, hidden: false, frontMdf: false })) : Array.from({ length: count }, (_, idx) => {
     const base = Math.floor(boxH / count);
     const rem = boxH - base * count;
     return {
       id: `hidden-box-${col.id}-${idx}`,
       frontHeight: base + (idx < rem ? 1 : 0),
-      hidden: true,
+      hidden: false,
       frontMdf: false,
       slideDepthCm: slideCm
     };
@@ -5546,17 +6785,20 @@ function genStandardDrawer(S, mk, dr, faceW, tag, i, cabOuterW, sectionW, cab) {
   }
   const grooveLen = Math.max(drawerSettings.drawerGrooveMinLength, boxD - drawerSettings.grooveShorter);
   const gInset = (boxD - grooveLen) / 2;
+  const cabMethod = cab ? resolveCabinetMethod(cab, S) : null;
+  const slideOverhangMm = cabMethod?.id === QARNAWI_METHOD_ID ? 25 : 2.5;
   const side = mk({
     name: `${label} side${tag} #${i + 1}`,
     w: boxD,
     h: sideH,
     drawerSlideLengthMm: slideMm,
     drawerSlideAxis: "x",
+    drawerSlideGrooveOverhangMm: slideOverhangMm,
     qty: 2,
     material: "plywood",
     thickness: dt,
     band: { top: true },
-    note: `groove ${drawerSettings.grooveWidth}mm \xD7 ${Math.round(grooveLen)}mm (slider ${Math.round(boxD)}mm \u2212 ${drawerSettings.grooveShorter}) @ ${drawerSettings.grooveFromBottom}mm from bottom`
+    note: `groove ${drawerSettings.grooveWidth}mm \xD7 ${Math.round(grooveLen)}mm (slider ${Math.round(boxD)}mm \u2212 ${drawerSettings.grooveShorter}) \xB7 overhang +${slideOverhangMm}mm/end @ ${drawerSettings.grooveFromBottom}mm from bottom`
   });
   const gy = drawerSettings.grooveFromBottom;
   side.grooves.push({ x1: gInset, y1: gy, x2: gInset + grooveLen, y2: gy + drawerSettings.grooveWidth, width: drawerSettings.grooveWidth });
@@ -5915,7 +7157,7 @@ function partKey(p) {
   const gs = p.grooves.map((g) => `${r2(g.x1)},${r2(g.y1)},${r2(g.x2)},${r2(g.y2)}`).join(";");
   const ol = p.outline.map(([x, y]) => `${r2(x)},${r2(y)}`).join(";");
   const cs = cutoutSignature(p);
-  return [p.name, p.cabName, r2(p.w), r2(p.h), p.material, p.matId ?? "", p.thickness, p.shape, ol, bandStr(p.band), p.note, hs, gs, cs, p.drawerSlideLengthMm ?? "", p.drawerSlideAxis ?? "", p.drawerSlideFrontEdge ?? ""].join("|");
+  return [p.name, p.cabName, r2(p.w), r2(p.h), p.material, p.matId ?? "", p.thickness, p.shape, ol, bandStr(p.band), p.note, hs, gs, cs, p.drawerSlideLengthMm ?? "", p.drawerSlideAxis ?? "", p.drawerSlideGrooveOverhangMm ?? "", p.drawerSlideFrontEdge ?? ""].join("|");
 }
 var r2 = (n) => Math.round(n * 100) / 100;
 var cutoutSignature = (p) => (p.cutouts ?? []).map((c) => `${c.shape},${r2(c.x)},${r2(c.y)},${r2(c.width ?? 0)},${r2(c.height ?? 0)},${r2(c.diameter ?? 0)},${c.label ?? ""}`).join(";");
@@ -6025,9 +7267,9 @@ function generatePanelParts(panels, S) {
       qty: pack,
       material: mat,
       thickness: thk,
-      // Resolve plywood material id through the library so extra panels with
+      // Resolve plywood & back material id through the library so extra panels with
       // the same material & thickness always merge into the existing sheet pool.
-      matId: mat === "plywood" ? plyMaterialById(S, pn.matId ?? null).id : void 0,
+      matId: mat === "plywood" || mat === "back" ? plyMaterialById(S, pn.matId ?? null).id : void 0,
       band: mat === "plywood" ? { top: true, bottom: true, left: true, right: true } : mat === "mdf" ? mdfBand(S, finish) : {},
       holes: [],
       grooves: [],
@@ -6038,6 +7280,66 @@ function generatePanelParts(panels, S) {
     });
   }
   return out;
+}
+var CUT_LIST_SLIDE_GROOVE_OVERHANG_MM = 2.5;
+function applySizeOverrideToPart(p, so) {
+  const origW = p.w;
+  const origH = p.h;
+  const newW = so.w;
+  const newH = so.h;
+  const dw = newW - origW;
+  const dh = newH - origH;
+  let nextGrooves = p.grooves;
+  let nextSlideLen = p.drawerSlideLengthMm;
+  const isDrawerSide = typeof p.drawerSlideLengthMm === "number" && p.drawerSlideLengthMm > 0 && p.grooves.some((g) => g.kind !== "slot");
+  if (isDrawerSide) {
+    const sampleGroove = p.grooves.find((g) => g.kind !== "slot");
+    const horizontal = p.drawerSlideAxis ? p.drawerSlideAxis === "x" : Math.abs(sampleGroove.x2 - sampleGroove.x1) >= Math.abs(sampleGroove.y2 - sampleGroove.y1);
+    const slideChanged = horizontal ? Math.abs(dw) > 0.01 : Math.abs(dh) > 0.01;
+    if (slideChanged) {
+      const targetLen = horizontal ? newW : newH;
+      const overhangMm = typeof p.drawerSlideGrooveOverhangMm === "number" && Number.isFinite(p.drawerSlideGrooveOverhangMm) && p.drawerSlideGrooveOverhangMm >= 0 ? p.drawerSlideGrooveOverhangMm : CUT_LIST_SLIDE_GROOVE_OVERHANG_MM;
+      nextSlideLen = targetLen;
+      nextGrooves = p.grooves.map((g) => {
+        if (g.kind === "slot") return g;
+        if (horizontal) {
+          const shiftY = Math.abs(dh) > 0.01 && (g.y1 + g.y2) / 2 > origH / 2 ? dh : 0;
+          return {
+            ...g,
+            x1: -overhangMm,
+            x2: targetLen + overhangMm,
+            y1: g.y1 + shiftY,
+            y2: g.y2 + shiftY
+          };
+        }
+        const shiftX = Math.abs(dw) > 0.01 && (g.x1 + g.x2) / 2 > origW / 2 ? dw : 0;
+        return {
+          ...g,
+          x1: g.x1 + shiftX,
+          x2: g.x2 + shiftX,
+          y1: -overhangMm,
+          y2: targetLen + overhangMm
+        };
+      });
+    }
+  }
+  let nextHoles = p.holes;
+  if ((Math.abs(dw) > 0.01 || Math.abs(dh) > 0.01) && p.holes.length > 0) {
+    nextHoles = p.holes.map((h) => {
+      const nx = Math.abs(dw) > 0.01 && h.x > origW / 2 ? Math.max(0, Math.min(newW, h.x + dw)) : h.x;
+      const ny = Math.abs(dh) > 0.01 && h.y > origH / 2 ? Math.max(0, Math.min(newH, h.y + dh)) : h.y;
+      return nx === h.x && ny === h.y ? h : { ...h, x: nx, y: ny };
+    });
+  }
+  return {
+    ...p,
+    w: newW,
+    h: newH,
+    grooves: nextGrooves,
+    holes: nextHoles,
+    ...nextSlideLen !== void 0 ? { drawerSlideLengthMm: nextSlideLen } : {},
+    sizeOverride: { w: newW, h: newH }
+  };
 }
 function allParts(cabs, S, ov = {}, panels = [], rot = {}, skip = {}, size = {}, cutList = {}) {
   const panelParts = generatePanelParts(panels, S).map(rotatePartOnce);
@@ -6050,7 +7352,7 @@ function allParts(cabs, S, ov = {}, panels = [], rot = {}, skip = {}, size = {},
     if (skip[cid]) q = { ...q, skipNest: true };
     const so = size[cid];
     if (so && Number.isFinite(so.w) && so.w > 0 && Number.isFinite(so.h) && so.h > 0) {
-      q = { ...q, w: so.w, h: so.h, sizeOverride: { w: so.w, h: so.h } };
+      q = applySizeOverrideToPart(q, so);
     }
     const cut = cutList[cid];
     if (cut) {
@@ -6065,15 +7367,11 @@ function allParts(cabs, S, ov = {}, panels = [], rot = {}, skip = {}, size = {},
 }
 function allPartsMerged(cabs, S, ov = {}, panels = [], rot = {}, skip = {}, size = {}, cutList = {}) {
   const merged = mergePieces(allParts(cabs, S, ov, panels, rot, skip, size));
-  if (Object.keys(skip).length === 0 && Object.keys(size).length === 0 && Object.keys(cutList).length === 0) return merged;
+  if (Object.keys(skip).length === 0 && Object.keys(cutList).length === 0) return merged;
   return merged.map((p) => {
     let q = p;
     const cid = partToggleId(p);
     if (skip[cid]) q = { ...q, skipNest: true };
-    const so = size[cid];
-    if (so && Number.isFinite(so.w) && so.w > 0 && Number.isFinite(so.h) && so.h > 0) {
-      q = { ...q, w: so.w, h: so.h, sizeOverride: { w: so.w, h: so.h } };
-    }
     const cut = cutList[cid];
     if (cut) {
       q = {
@@ -6767,8 +8065,10 @@ function alignedCutoutFits(input) {
 // src/lib/toolpath.ts
 init_atcTools();
 var distance = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
+var DEFAULT_CLEARANCE_STEPOVER_PERCENT = 30;
 function stepoverPercent(tool) {
-  return Number.isFinite(tool.stepOverPercent) && tool.stepOverPercent > 0 ? Math.min(tool.stepOverPercent, 100) : 40;
+  const raw = Number.isFinite(tool.stepOverPercent) && tool.stepOverPercent > 0 ? tool.stepOverPercent : DEFAULT_CLEARANCE_STEPOVER_PERCENT;
+  return Math.min(raw, DEFAULT_CLEARANCE_STEPOVER_PERCENT);
 }
 function selectedTool(profile, toolNumber, kind) {
   const tool = profile.tools?.find((candidate) => candidate.toolNumber === toolNumber && candidate.enabled && candidate.kind === kind) ?? profile.tools?.find((candidate) => candidate.enabled && candidate.kind === kind);
@@ -6780,7 +8080,7 @@ function selectedTool(profile, toolNumber, kind) {
     enabled: true,
     diameter: profile.toolDiameter,
     maxStepDown: profile.maxStepDown,
-    stepOverPercent: 40,
+    stepOverPercent: DEFAULT_CLEARANCE_STEPOVER_PERCENT,
     spindleSpeed: profile.spindleSpeed,
     feedRate: profile.feedRate,
     plungeRate: profile.plungeRate
@@ -6859,33 +8159,61 @@ function pathsForGroove(part, grooveIndex, toolRadius, stepOverPercent) {
   const groove = part.grooves[grooveIndex];
   const horizontal = Math.abs(groove.x2 - groove.x1) >= Math.abs(groove.y2 - groove.y1);
   const toolDiameter = toolRadius * 2;
-  if (groove.width < toolDiameter) return [];
-  const laneSpacing = toolDiameter * Math.min(stepOverPercent, 100) / 100;
-  const passCount = Math.max(1, Math.ceil((groove.width - toolDiameter) / laneSpacing) + 1);
-  const lineOffsets = Array.from(
-    { length: passCount },
-    (_, index) => passCount === 1 ? 0 : -groove.width / 2 + toolRadius + index * (groove.width - toolDiameter) / (passCount - 1)
-  );
-  if (horizontal) {
-    const left = Math.min(groove.x1, groove.x2) + toolRadius;
-    const right = Math.max(groove.x1, groove.x2) - toolRadius;
-    const centerY = (groove.y1 + groove.y2) / 2;
-    return right > left ? lineOffsets.map((offset, index) => ({
-      id: `groove-${grooveIndex}-pass-${index + 1}`,
-      kind: "groove",
-      points: [[left, centerY + offset], [right, centerY + offset]],
-      closed: false
-    })) : [];
-  }
-  const bottom2 = Math.min(groove.y1, groove.y2) + toolRadius;
-  const top = Math.max(groove.y1, groove.y2) - toolRadius;
+  if (groove.width < toolDiameter - 1e-6) return [];
+  const laneSpacing = Math.max(0.25, toolDiameter * Math.min(stepOverPercent, DEFAULT_CLEARANCE_STEPOVER_PERCENT) / 100);
   const centerX = (groove.x1 + groove.x2) / 2;
-  return top > bottom2 ? lineOffsets.map((offset, index) => ({
+  const centerY = (groove.y1 + groove.y2) / 2;
+  const minX = (horizontal ? Math.min(groove.x1, groove.x2) : centerX - groove.width / 2) + toolRadius;
+  const maxX = (horizontal ? Math.max(groove.x1, groove.x2) : centerX + groove.width / 2) - toolRadius;
+  const minY = (horizontal ? centerY - groove.width / 2 : Math.min(groove.y1, groove.y2)) + toolRadius;
+  const maxY = (horizontal ? centerY + groove.width / 2 : Math.max(groove.y1, groove.y2)) - toolRadius;
+  if (horizontal ? maxX <= minX + 1e-6 : maxY <= minY + 1e-6) return [];
+  const spanX = Math.max(0, maxX - minX);
+  const spanY = Math.max(0, maxY - minY);
+  if (Math.min(spanX, spanY) <= 0.05) {
+    const line2 = horizontal ? [[minX, (minY + maxY) / 2], [maxX, (minY + maxY) / 2]] : [[(minX + maxX) / 2, minY], [(minX + maxX) / 2, maxY]];
+    return [{
+      id: `groove-${grooveIndex}-pass-1`,
+      kind: "groove",
+      points: line2,
+      closed: false
+    }];
+  }
+  const rings = [];
+  let inset = 0;
+  for (let guard = 0; guard < 200; guard++) {
+    const l = minX + inset;
+    const r3 = maxX - inset;
+    const b = minY + inset;
+    const t = maxY - inset;
+    if (r3 - l <= 0.05 || t - b <= 0.05) {
+      if (horizontal && r3 > l + 0.01) {
+        const my = (minY + maxY) / 2;
+        rings.push({ points: [[l, my], [r3, my]], closed: false });
+      } else if (!horizontal && t > b + 0.01) {
+        const mx = (minX + maxX) / 2;
+        rings.push({ points: [[mx, b], [mx, t]], closed: false });
+      }
+      break;
+    }
+    rings.push({
+      points: [
+        [l, b],
+        [r3, b],
+        [r3, t],
+        [l, t]
+      ],
+      closed: true
+    });
+    inset += laneSpacing;
+  }
+  const ordered = rings.reverse();
+  return ordered.map((ring, index) => ({
     id: `groove-${grooveIndex}-pass-${index + 1}`,
     kind: "groove",
-    points: [[centerX + offset, bottom2], [centerX + offset, top]],
-    closed: false
-  })) : [];
+    points: ring.points,
+    closed: ring.closed
+  }));
 }
 function generateToolpaths(part, toolInput, drillToolDiameter) {
   const { cutTool, drillTool } = toolAssignments(toolInput, drillToolDiameter);
@@ -6928,18 +8256,9 @@ function generateToolpaths(part, toolInput, drillToolDiameter) {
     const pathRadius = (hole.dia - holeTool.diameter) / 2;
     if (pathRadius > 0) {
       const laneSpacing = holeTool.diameter * stepoverPercent(holeTool) / 100;
-      let ring = 1;
+      const radii = [];
       for (let radius2 = pathRadius; radius2 > 0.1; radius2 -= laneSpacing) {
-        paths.push({
-          id: `hole-${index}-ring-${ring++}`,
-          kind: "hole",
-          center: [hole.x, hole.y],
-          radius: radius2,
-          closed: true,
-          toolNumber: holeTool.toolNumber,
-          toolDiameter: holeTool.diameter,
-          depth: holeDepth
-        });
+        radii.push(radius2);
       }
       if (atcTooling || pathRadius > holeTool.diameter / 2) {
         paths.push({
@@ -6953,6 +8272,19 @@ function generateToolpaths(part, toolInput, drillToolDiameter) {
           depth: holeDepth
         });
       }
+      const insideOutRadii = radii.reverse();
+      insideOutRadii.forEach((radius2, idx) => {
+        paths.push({
+          id: `hole-${index}-ring-${idx + 1}`,
+          kind: "hole",
+          center: [hole.x, hole.y],
+          radius: radius2,
+          closed: true,
+          toolNumber: holeTool.toolNumber,
+          toolDiameter: holeTool.diameter,
+          depth: holeDepth
+        });
+      });
     } else {
       paths.push({
         id: `hole-${index}`,
@@ -6972,6 +8304,21 @@ function generateToolpaths(part, toolInput, drillToolDiameter) {
     if (isDrawerGroove) {
       const fourMmRouter = typeof toolInput !== "number" ? toolInput.tools.find((t) => t.enabled && t.kind === "router" && Math.abs(t.diameter - 4) <= 0.05) : void 0;
       grooveTool = fourMmRouter ?? (cutTool.diameter <= groove.width + 0.01 ? cutTool : grooveTool);
+    } else if (typeof toolInput !== "number" && groove.width >= 6 - 0.01) {
+      const flat6Router = toolInput.tools.filter((tool) => tool.enabled && tool.kind === "router" && Math.abs(tool.diameter - 6) <= 0.05 && tool.toolShape !== "ball-nose").sort((a, b) => {
+        const rank = (s) => s === "grooving-cutter" || s === "end-mill" || s === "slot-drill" ? 2 : s === "compression" || s === "downcut" || s === "upcut" ? 1 : 0;
+        return rank(b.toolShape) - rank(a.toolShape);
+      })[0];
+      if (flat6Router) {
+        grooveTool = flat6Router;
+      } else if (atcTooling) {
+        grooveTool = groove.kind === "slot" ? t4CutTool ?? cutTool : t5ClearTool && t5ClearTool.diameter <= groove.width + 0.01 && (groove.kind !== "back-groove" || groove.width >= t5ClearTool.diameter) ? t5ClearTool : toolInput.tools.filter((tool) => tool.enabled && tool.kind === "router" && tool.diameter > 0 && tool.diameter <= groove.width + 0.01).sort((a, b) => {
+          const aPref = a.toolShape === "grooving-cutter" ? 1 : 0;
+          const bPref = b.toolShape === "grooving-cutter" ? 1 : 0;
+          if (aPref !== bPref) return bPref - aPref;
+          return b.diameter - a.diameter;
+        })[0] ?? t4CutTool ?? cutTool;
+      }
     } else if (atcTooling) {
       if (groove.kind === "slot") {
         grooveTool = t4CutTool ?? cutTool;
@@ -7462,7 +8809,8 @@ var simulatedPart = {
 var simulationPaths = generateToolpaths(simulatedPart, 10);
 assert.deepEqual(simulationPaths.find((path) => path.kind === "profile")?.points?.[0], [-5, -5], "outside part profile is offset by one tool radius");
 assert.deepEqual(simulationPaths.find((path) => path.kind === "cutout")?.points?.[0], [125, 25], "internal rectangular cutouts offset inward by one tool radius");
-assert.equal(simulationPaths.find((path) => path.kind === "hole")?.radius, 5, "hole path centerline compensates for cutter radius");
+var holeRingRadii = simulationPaths.filter((path) => path.kind === "hole").map((path) => path.radius);
+assert.deepEqual(holeRingRadii, [2, 5], "hole path clears inside-out at 30% step-over and finishes at cutter-compensated radius");
 assert.deepEqual(simulationPaths.find((path) => path.kind === "groove")?.points, [[25, 32.5], [75, 32.5]], "groove centerline compensates for end radius");
 var simulationSetup = {
   stockWidth: 220,

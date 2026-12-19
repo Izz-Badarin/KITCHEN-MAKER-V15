@@ -1,6 +1,7 @@
 appId: com.cncworkbench.cabinetdesigner
 productName: CNC Cabinet Designer Pro
 copyright: Copyright © 2026 CNC Cabinet Designer Pro
+forceCodeSigning: false
 directories:
   output: release
   buildResources: build
@@ -11,6 +12,8 @@ files:
 asar: true
 win:
   icon: build/icon.ico
+  signAndEditExecutable: false
+  verifyUpdateCodeSignature: false
   artifactName: "${productName}-${version}-win-${arch}.${ext}"
   target:
     - target: nsis

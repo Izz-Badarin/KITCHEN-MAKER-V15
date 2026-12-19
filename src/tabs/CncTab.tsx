@@ -261,13 +261,25 @@ export function CncTab({
       (savedSnap.partsSig !== cncPartsSig || savedSnap.settingsSig !== cncNestSettingsSig),
   );
 
+  const lastAutoSigRef = useRef<string>("");
+  const currentCncNestSig = `${savedNestingScope}::${cncPartsSig}::${cncNestSettingsSig}`;
   useEffect(() => {
     const existing = getSavedNesting(savedNestingScope);
     const isExplicitRenest = runId > 0 && runId !== lastCompletedRunIdRef.current;
-    // Skip running if we already have a saved layout and the user did NOT click Re-nest.
-    if (!isExplicitRenest && existing && existing.groups.length > 0) {
+    const isStale = Boolean(
+      existing &&
+        existing.groups.length > 0 &&
+        (existing.partsSig !== cncPartsSig || existing.settingsSig !== cncNestSettingsSig),
+    );
+    const matchesSaved = Boolean(existing && existing.groups.length > 0 && !isStale);
+    if (!isExplicitRenest && matchesSaved) {
+      lastAutoSigRef.current = currentCncNestSig;
       return;
     }
+    if (!isExplicitRenest && lastAutoSigRef.current === currentCncNestSig) {
+      return;
+    }
+    lastAutoSigRef.current = currentCncNestSig;
     const currentParts = partsForNestingRef.current;
     const currentSettings = settingsRef.current;
     const runPartsSig = cncPartsSigRef.current;
@@ -372,7 +384,7 @@ export function CncTab({
         activeWorker = null;
       }
     };
-  }, [savedNestingScope, runId]);
+  }, [savedNestingScope, runId, currentCncNestSig]);
 
   const groups = useMemo(
     () => applyManualPlacementsToGroups(nestProgress.groups, manualSheetPlacements, settings),

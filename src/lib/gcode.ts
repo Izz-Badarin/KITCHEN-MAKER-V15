@@ -531,7 +531,13 @@ function drawerSlideGrooveForCnc(part: Part, profile: MachineToolProfile): Part 
         : Math.abs(groove.x2 - groove.x1) >= Math.abs(groove.y2 - groove.y1);
       const sideLength = horizontal ? part.w : part.h;
       if (sideLength <= 0) return groove;
-      const grooveLength = slideLength + 2 * DRAWER_SLIDE_GROOVE_OVERHANG_MM;
+      const overhangMm =
+        typeof part.drawerSlideGrooveOverhangMm === "number" &&
+        Number.isFinite(part.drawerSlideGrooveOverhangMm) &&
+        part.drawerSlideGrooveOverhangMm >= 0
+          ? part.drawerSlideGrooveOverhangMm
+          : DRAWER_SLIDE_GROOVE_OVERHANG_MM;
+      const grooveLength = slideLength + 2 * overhangMm;
       const acrossOffset = horizontal
         ? (Math.min(groove.y1, groove.y2) + Math.max(groove.y1, groove.y2)) / 2
         : (Math.min(groove.x1, groove.x2) + Math.max(groove.x1, groove.x2)) / 2;

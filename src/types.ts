@@ -997,6 +997,10 @@ export interface LabelTemplateSettings {
   paddingMm: number;
   borderRadiusMm: number;
   fontScale: number;
+  qrScale?: number;
+  bandingScale?: number;
+  sheetMapScale?: number;
+  sideColumnPercent?: number;
   showBorder: boolean;
   language: LabelLanguage;
   customHeader: string;
@@ -1312,6 +1316,8 @@ export interface Part {
   drawerSlideLengthMm?: number;
   /** Part-local axis of the drawer slide groove; rotated with the part geometry. */
   drawerSlideAxis?: "x" | "y";
+  /** Per-end CNC groove overhang (mm) beyond nominal drawer slide length (25mm for محمد القرناوي, 2.5mm for عزات ابو رياش). */
+  drawerSlideGrooveOverhangMm?: number;
   /** Part-local physical edge facing the cabinet front for drawer slide holes. */
   drawerSlideFrontEdge?: "top" | "right" | "bottom" | "left";
   /**

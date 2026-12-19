@@ -81,8 +81,8 @@ export function LabelTemplateDesigner({
     const cardHtml = buildSampleLabelCardHtml(tpl, previewMode, projectName || "Villa Kitchen");
     const css = buildLabelPrintCss(tpl);
     const dir = tpl.language === "ar" ? "rtl" : "ltr";
-    // Compute comfortable zoom factor so 65..120mm stickers preview clearly inside the pane
-    const zoom = Math.min(1.35, Math.max(0.85, 92 / Math.max(tpl.widthMm, tpl.heightMm * 1.4)));
+    // Compute comfortable zoom factor so 65..240mm stickers preview clearly inside the pane
+    const zoom = Math.min(1.45, Math.max(0.45, 98 / Math.max(tpl.widthMm, tpl.heightMm * 1.45)));
     return `<!doctype html><html dir="${dir}"><head><meta charset="utf-8"><style>
       ${css}
       body {
@@ -139,12 +139,12 @@ export function LabelTemplateDesigner({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
             <Field label="Width (mm)">
               <Num
                 value={tpl.widthMm}
                 min={35}
-                max={200}
+                max={240}
                 step={1}
                 onChange={(v) => update({ widthMm: v })}
               />
@@ -153,7 +153,7 @@ export function LabelTemplateDesigner({
               <Num
                 value={tpl.heightMm}
                 min={25}
-                max={160}
+                max={200}
                 step={1}
                 onChange={(v) => update({ heightMm: v })}
               />
@@ -162,7 +162,7 @@ export function LabelTemplateDesigner({
               <Num
                 value={tpl.gapMm}
                 min={0}
-                max={12}
+                max={15}
                 step={0.5}
                 onChange={(v) => update({ gapMm: v })}
               />
@@ -170,32 +170,105 @@ export function LabelTemplateDesigner({
             <Field label="Padding (mm)">
               <Num
                 value={tpl.paddingMm}
-                min={0.8}
-                max={10}
+                min={0.5}
+                max={12}
                 step={0.2}
                 onChange={(v) => update({ paddingMm: v })}
               />
             </Field>
+            <Field label="Radius (mm)">
+              <Num
+                value={tpl.borderRadiusMm}
+                min={0}
+                max={10}
+                step={0.5}
+                onChange={(v) => update({ borderRadiusMm: v })}
+              />
+            </Field>
           </div>
 
-          <div className="flex flex-wrap items-center gap-4 pt-1">
-            <label className="flex items-center gap-2 text-[12px] text-ink-200">
-              <span>Font scale</span>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-5 gap-y-2.5 pt-2">
+            <label className="flex items-center justify-between gap-2 text-[12px] text-ink-200">
+              <span className="shrink-0 w-28">Text scale</span>
               <input
                 type="range"
-                min={0.65}
-                max={1.5}
+                min={0.5}
+                max={2}
                 step={0.05}
                 value={tpl.fontScale}
                 onChange={(e) => update({ fontScale: Number(e.target.value) })}
-                className="w-28 accent-sky-600"
+                className="flex-1 min-w-0 accent-sky-600"
               />
-              <span className="font-mono text-[11px] tabular-nums text-ink-400 w-10">
+              <span className="font-mono text-[11px] tabular-nums text-ink-400 w-11 text-right">
                 {Math.round(tpl.fontScale * 100)}%
               </span>
             </label>
 
-            <label className="flex items-center gap-1.5 text-[12px] text-ink-200 cursor-pointer">
+            <label className="flex items-center justify-between gap-2 text-[12px] text-ink-200">
+              <span className="shrink-0 w-28">QR code size</span>
+              <input
+                type="range"
+                min={0.5}
+                max={2.5}
+                step={0.05}
+                value={tpl.qrScale ?? 1}
+                onChange={(e) => update({ qrScale: Number(e.target.value) })}
+                className="flex-1 min-w-0 accent-sky-600"
+              />
+              <span className="font-mono text-[11px] tabular-nums text-ink-400 w-11 text-right">
+                {Math.round((tpl.qrScale ?? 1) * 100)}%
+              </span>
+            </label>
+
+            <label className="flex items-center justify-between gap-2 text-[12px] text-ink-200">
+              <span className="shrink-0 w-28">Sheet map size</span>
+              <input
+                type="range"
+                min={0.5}
+                max={3}
+                step={0.05}
+                value={tpl.sheetMapScale ?? 1.35}
+                onChange={(e) => update({ sheetMapScale: Number(e.target.value) })}
+                className="flex-1 min-w-0 accent-sky-600"
+              />
+              <span className="font-mono text-[11px] tabular-nums text-ink-400 w-11 text-right">
+                {Math.round((tpl.sheetMapScale ?? 1.35) * 100)}%
+              </span>
+            </label>
+
+            <label className="flex items-center justify-between gap-2 text-[12px] text-ink-200">
+              <span className="shrink-0 w-28">Banding diagram</span>
+              <input
+                type="range"
+                min={0.5}
+                max={2.5}
+                step={0.05}
+                value={tpl.bandingScale ?? 1}
+                onChange={(e) => update({ bandingScale: Number(e.target.value) })}
+                className="flex-1 min-w-0 accent-sky-600"
+              />
+              <span className="font-mono text-[11px] tabular-nums text-ink-400 w-11 text-right">
+                {Math.round((tpl.bandingScale ?? 1) * 100)}%
+              </span>
+            </label>
+
+            <label className="flex items-center justify-between gap-2 text-[12px] text-ink-200">
+              <span className="shrink-0 w-28">Side column</span>
+              <input
+                type="range"
+                min={24}
+                max={64}
+                step={1}
+                value={tpl.sideColumnPercent ?? 40}
+                onChange={(e) => update({ sideColumnPercent: Number(e.target.value) })}
+                className="flex-1 min-w-0 accent-sky-600"
+              />
+              <span className="font-mono text-[11px] tabular-nums text-ink-400 w-11 text-right">
+                {Math.round(tpl.sideColumnPercent ?? 40)}%
+              </span>
+            </label>
+
+            <label className="flex items-center gap-1.5 text-[12px] text-ink-200 cursor-pointer self-center">
               <input
                 type="checkbox"
                 checked={tpl.showBorder}
@@ -364,7 +437,7 @@ export function LabelTemplateDesigner({
             title="Live sticker template preview"
             srcDoc={previewDoc}
             sandbox=""
-            className="w-full h-[270px] border-0 bg-transparent"
+            className="w-full h-[340px] border-0 bg-transparent"
           />
         </div>
 

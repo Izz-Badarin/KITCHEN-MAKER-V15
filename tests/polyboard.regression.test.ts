@@ -173,16 +173,19 @@ const baseSettings: Settings = {
     room,
   };
   const roomParts = generateRoomParts(project, [sink, hob], baseSettings);
-  assert.ok(roomParts.some((p) => p.name === "Left Scribe"), "room filler emits cuttable panel");
+  assert.ok(roomParts.some((p) => p.name === "Left Scribe"), "room filler emits cuttable panel in generateRoomParts");
   assert.ok(!roomParts.some((p) => p.name.startsWith("Countertop Slab")), "countertop slab is excluded from wood/MDF CNC cut parts");
   assert.ok(!roomParts.some((p) => p.name.startsWith("Countertop Backsplash")), "countertop backsplash is excluded from wood/MDF CNC cut parts");
-  assert.ok(roomParts.some((p) => p.name.startsWith("Continuous Plinth Fascia")), "continuous plinth strip emits cuttable strip");
+  assert.ok(!roomParts.some((p) => p.name.startsWith("Continuous Plinth Fascia")), "continuous plinth is OFF by default for new rooms");
+  const roomPartsWithPlinth = generateRoomParts({ ...project, room: { ...room, continuousPlinth: true } }, [sink, hob], baseSettings);
+  assert.ok(roomPartsWithPlinth.some((p) => p.name.startsWith("Continuous Plinth Fascia")), "explicit continuousPlinth: true still computes fascia in low-level generateRoomParts");
   const ctBom = countertopBomRows([sink, hob, returnedCab], room);
   assert.ok(ctBom.some((r) => r.category === "Countertops" && (r.item.includes("Slab") || r.item.includes("Countertop"))), "countertop BOM row is emitted for client quote and BOM");
 
-  const legacyCount = allPartsMerged([sink, hob], baseSettings).length;
-  const mergedWithRoom = allProjectPartsMerged([sink, hob], baseSettings, project);
-  assert.ok(mergedWithRoom.length > legacyCount, "allProjectPartsMerged includes cabinet parts plus cuttable room parts");
+  const legacyCount = allPartsMerged([sink, hob], baseSettings).filter((p) => p.material !== "glass" && !p.reference).length;
+  const mergedWithoutRoom = allProjectPartsMerged([sink, hob], baseSettings, { ...project, room: { ...room, continuousPlinth: true } });
+  assert.equal(mergedWithoutRoom.length, legacyCount, "allProjectPartsMerged excludes all Room Elements from Cut List, Nesting, and BOM");
+  assert.ok(!mergedWithoutRoom.some((p) => p.cabName === "Room Elements" || p.cabId.startsWith("room:") || /Continuous Plinth Fascia/i.test(p.name)), "no Room Elements leak into merged project parts");
 }
 
 // 6. CAM Toolpath & DXF export check on fitting holes and back-grooves
