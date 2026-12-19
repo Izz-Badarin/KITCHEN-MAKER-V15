@@ -251,10 +251,11 @@ export interface ColumnSpec {
   /**
    * Inner open-top/open-bottom hidden-drawer box inside the column:
    * "off" (default), "2" (500mm tall × 470mm deep), "3" (750mm tall × 470mm deep),
+   * "4" (1000mm tall × 470mm deep), "5" (1250mm tall × 470mm deep),
    * or "custom" (any count, height, and depth).
    * Outer box width = cabW - dividerDeduct - 100 (e.g. 800 → 667mm).
    */
-  hiddenDrawerBox?: "off" | "2" | "3" | "custom";
+  hiddenDrawerBox?: "off" | "2" | "3" | "4" | "5" | "custom";
   /** custom number of hidden drawers inside the inner box (≥ 1) */
   hiddenDrawerBoxCount?: number;
   /** custom hidden drawer inner box vertical height (mm) */
@@ -618,6 +619,8 @@ export interface MachineToolProfile {
   sourceTdbWarnings?: string[];
   /** 0 means no dedicated drill is assigned; holes are routed with the active cutter. */
   activeDrillToolNumber: number;
+  /** Tracks one-time migration that standardizes router tool plunge rates to 4500 mm/min. */
+  routerPlunge4500MigratedV1?: boolean;
 }
 
 export type CncController = "grbl" | "mach3" | "linuxcnc" | "syntec-atc" | "artcam-atc" | "iso-tap";

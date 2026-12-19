@@ -1494,10 +1494,37 @@ const overrideRoundTrip = (async () => {
   const hbDrawerBacks = hbParts.filter((p) => /hidden drawer box back/i.test(p.name));
   const hbDrawerFronts = hbParts.filter((p) => /hidden drawer box front/i.test(p.name));
   const hbDrawerBottoms = hbParts.filter((p) => /hidden drawer bottom/i.test(p.name));
+  const hbAux = hbParts.filter((p) => /Hidden drawer box aux strip/i.test(p.name));
   check("custom hidden box: 2 vertical inner walls (no top/bottom)", hbWalls.length === 2 && hbWalls.every((w) => w.w === 450 && w.h === 900), `${hbWalls.length}`);
+  check("custom hidden box: 4 auxiliary 50mm × length parts in box material", hbAux.length === 4 && hbAux.every((a) => a.w === 50 && a.h === 900 && a.material === "plywood" && a.thickness === S.bodyThk), `${hbAux.length}`);
   check("custom hidden box: zero inner top/bottom parts", !hbParts.some((p) => /Hidden drawer box (top|bottom)/i.test(p.name)));
   check("custom hidden box: auto-generates 4 drawer boxes (sides/backs/fronts/bottoms)", hbDrawerSidesQty === 8 && hbDrawerBacks.length === 4 && hbDrawerFronts.length === 4 && hbDrawerBottoms.length === 4, `s=${hbDrawerSidesQty} b=${hbDrawerBacks.length} f=${hbDrawerFronts.length} bot=${hbDrawerBottoms.length}`);
   check("custom hidden box: inner walls drilled with slide holes", hbWalls.every((w) => w.holes.length >= 4), hbWalls.map((w) => w.holes.length).join(","));
+
+  for (const [preset, expectedLen, expectedDrw] of [["4", 1000, 4], ["5", 1250, 5]] as const) {
+    cab.rows = [{
+      id: `r-${preset}`,
+      h: 2200,
+      columns: [{
+        id: `c-${preset}`,
+        width: 0,
+        shelves: 0,
+        fixed: false,
+        drawers: [],
+        door: null,
+        hiddenDrawerBox: preset,
+      }],
+    }];
+    const presetParts = generateCabinetParts(cab, S);
+    const pAux = presetParts.filter((p) => /Hidden drawer box aux strip/i.test(p.name));
+    const pWalls = presetParts.filter((p) => p.name.includes("Hidden drawer box side"));
+    const pFronts = presetParts.filter((p) => /hidden drawer box front/i.test(p.name));
+    check(`hidden box ${preset}×: walls ${expectedLen}mm + 4 aux 50×${expectedLen}mm + ${expectedDrw} drawers`,
+      pWalls.length === 2 && pWalls.every((w) => w.h === expectedLen) &&
+      pAux.length === 4 && pAux.every((a) => a.w === 50 && a.h === expectedLen && a.material === "plywood") &&
+      pFronts.length === expectedDrw,
+      `walls=${pWalls.map((w) => w.h).join(",")} aux=${pAux.map((a) => `${a.w}x${a.h}`).join(",")} fronts=${pFronts.length}`);
+  }
 
   // 2. Same-name plywood extra panels with different IDs merge into 1 sheet group
   const Sdup: Settings = {
@@ -1519,8 +1546,8 @@ const overrideRoundTrip = (async () => {
   check("CNC defaults: safeZ is 70mm", S.cncSimulation.safeZ === 70, `${S.cncSimulation.safeZ}`);
   const rack12Routers = createIzzat12ToolPreset().tools.filter((t) => t.kind === "router");
   const rack20Routers = createQarnawi20ToolPreset().tools.filter((t) => t.kind === "router");
-  check("CNC defaults: all ATC router tools >= 9000 feed & >= 5000 plunge",
-    [...rack12Routers, ...rack20Routers].every((t) => t.feedRate >= 9000 && t.plungeRate >= 5000),
+  check("CNC defaults: all ATC router tools >= 9000 feed & 4500 plunge",
+    [...rack12Routers, ...rack20Routers].every((t) => t.feedRate >= 9000 && t.plungeRate === 4500),
     [...rack12Routers, ...rack20Routers].map((t) => `T${t.toolNumber}:${t.feedRate}/${t.plungeRate}`).join(","));
 
   // 4. CNC re-nest preserves rotation, zero overlaps, strict in-sheet bounds

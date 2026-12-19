@@ -1909,8 +1909,20 @@ function ColumnEditor({
       {!isSplit && (() => {
         const hbMode = col.hiddenDrawerBox ?? "off";
         const hbActive = hbMode !== "off";
-        const hbCount = hbMode === "3" ? 3 : hbMode === "2" ? 2 : Math.max(1, Math.min(12, Math.round(col.hiddenDrawerBoxCount ?? 2)));
-        const hbHeight = hbMode === "3" ? 750 : hbMode === "2" ? 500 : Math.max(120, Math.round(col.hiddenDrawerBoxHeight ?? hbCount * 250));
+        const hbCount =
+          hbMode === "5" ? 5 :
+          hbMode === "4" ? 4 :
+          hbMode === "3" ? 3 :
+          hbMode === "2" ? 2 :
+          Math.max(1, Math.min(12, Math.round(col.hiddenDrawerBoxCount ?? 2)));
+        const hbDesiredH =
+          hbMode === "5" ? 1250 :
+          hbMode === "4" ? 1000 :
+          hbMode === "3" ? 750 :
+          hbMode === "2" ? 500 :
+          Math.max(120, Math.round(col.hiddenDrawerBoxHeight ?? hbCount * 250));
+        const hbHeight = Math.max(120, Math.min(r.h, hbDesiredH));
+        const hbClamped = hbActive && hbDesiredH > r.h;
         const hbDepth = hbMode === "custom" ? Math.max(120, Math.min(cab.depth, Math.round(col.hiddenDrawerBoxDepth ?? 470))) : 470;
         const hbWidth = Math.max(settings.drawerBoxMinWidth, Math.round(cab.width - settings.dividerDeduct - 100));
         return (
@@ -1922,6 +1934,8 @@ function ColumnEditor({
                   { v: "off", l: "Off" },
                   { v: "2", l: "2× (500×470)" },
                   { v: "3", l: "3× (750×470)" },
+                  { v: "4", l: "4× (1000×470)" },
+                  { v: "5", l: "5× (1250×470)" },
                   { v: "custom", l: "Custom" },
                 ]}
                 value={hbMode}
@@ -1933,6 +1947,10 @@ function ColumnEditor({
                     patchCol(r.id, col.id, { hiddenDrawerBox: "2", hiddenDrawerBoxCount: 2, hiddenDrawerBoxHeight: 500, hiddenDrawerBoxDepth: 470 });
                   } else if (next === "3") {
                     patchCol(r.id, col.id, { hiddenDrawerBox: "3", hiddenDrawerBoxCount: 3, hiddenDrawerBoxHeight: 750, hiddenDrawerBoxDepth: 470 });
+                  } else if (next === "4") {
+                    patchCol(r.id, col.id, { hiddenDrawerBox: "4", hiddenDrawerBoxCount: 4, hiddenDrawerBoxHeight: 1000, hiddenDrawerBoxDepth: 470 });
+                  } else if (next === "5") {
+                    patchCol(r.id, col.id, { hiddenDrawerBox: "5", hiddenDrawerBoxCount: 5, hiddenDrawerBoxHeight: 1250, hiddenDrawerBoxDepth: 470 });
                   } else {
                     patchCol(r.id, col.id, {
                       hiddenDrawerBox: "custom",
@@ -1953,10 +1971,11 @@ function ColumnEditor({
                     value={hbCount}
                     onChange={(v) => {
                       const nextCount = Math.max(1, Math.min(12, Math.round(v || 1)));
+                      const nextHeight = Math.max(120, Math.min(r.h, nextCount * 250));
                       patchCol(r.id, col.id, {
                         hiddenDrawerBox: "custom",
                         hiddenDrawerBoxCount: nextCount,
-                        hiddenDrawerBoxHeight: hbHeight,
+                        hiddenDrawerBoxHeight: nextHeight,
                         hiddenDrawerBoxDepth: hbDepth,
                       });
                     }}
@@ -1993,8 +2012,13 @@ function ColumnEditor({
                   />
                 </label>
                 <Chip tone="cyan">
-                  {hbWidth} × {hbHeight} × {hbDepth}mm · {hbCount} drw · no top/bottom
+                  {hbWidth} × {hbHeight} × {hbDepth}mm · {hbCount} drw · + 4× 50×{hbHeight}mm aux
                 </Chip>
+                {hbClamped && (
+                  <Chip tone="amber">
+                    Clamped to row {Math.round(r.h)}mm
+                  </Chip>
+                )}
               </div>
             )}
           </div>

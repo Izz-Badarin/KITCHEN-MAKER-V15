@@ -96,6 +96,15 @@ export function selectToolForOperation(
     if (singleMainToolMode && activeCut && activeCut.diameter > 0 && activeCut.diameter <= featureDiameterOrWidth + 0.05) {
       return { tool: activeCut, drillSpindle: null };
     }
+    if (featureDiameterOrWidth >= 6 - 0.01) {
+      const flat6 = enabled
+        .filter((t) => t.kind === "router" && Math.abs(t.diameter - 6) <= 0.05 && t.toolShape !== "ball-nose")
+        .sort((a, b) => {
+          const rank = (s?: string) => (s === "grooving-cutter" || s === "end-mill" || s === "slot-drill" ? 2 : s === "compression" || s === "downcut" || s === "upcut" ? 1 : 0);
+          return rank(b.toolShape) - rank(a.toolShape);
+        })[0];
+      if (flat6) return { tool: flat6, drillSpindle: null };
+    }
     const groover =
       enabled.find((t) => t.toolShape === "grooving-cutter" && t.diameter <= featureDiameterOrWidth + 0.05) ??
       enabled.find((t) => t.toolNumber === 5 && t.diameter <= featureDiameterOrWidth + 0.05) ??
@@ -232,7 +241,7 @@ export function recognizePartOperations(
     const toolNumber = tool?.toolNumber ?? profile.activeCutToolNumber;
     const stepDown = (tool?.maxStepDown && tool.maxStepDown > 0) ? tool.maxStepDown : Math.max(3, profile.maxStepDown || 5);
     const feed = Math.max(9000, tool?.feedRate && tool.feedRate > 0 ? tool.feedRate : profile.feedRate || 9000);
-    const plunge = Math.max(5000, tool?.plungeRate && tool.plungeRate > 0 ? tool.plungeRate : profile.plungeRate || 5000);
+    const plunge = tool?.plungeRate && tool.plungeRate > 0 ? tool.plungeRate : (profile.plungeRate > 0 ? profile.plungeRate : 4500);
     const rpm = tool?.spindleSpeed && tool.spindleSpeed > 0 ? tool.spindleSpeed : Math.max(1000, profile.spindleSpeed || 15000);
 
     const opId = `${partKey}::groove-${index}`;
@@ -274,7 +283,7 @@ export function recognizePartOperations(
     const toolNumber = tool?.toolNumber ?? profile.activeCutToolNumber;
     const stepDown = (tool?.maxStepDown && tool.maxStepDown > 0) ? tool.maxStepDown : Math.max(3, profile.maxStepDown || 5);
     const feed = Math.max(9000, tool?.feedRate && tool.feedRate > 0 ? tool.feedRate : profile.feedRate || 9000);
-    const plunge = Math.max(5000, tool?.plungeRate && tool.plungeRate > 0 ? tool.plungeRate : profile.plungeRate || 5000);
+    const plunge = tool?.plungeRate && tool.plungeRate > 0 ? tool.plungeRate : (profile.plungeRate > 0 ? profile.plungeRate : 4500);
     const rpm = tool?.spindleSpeed && tool.spindleSpeed > 0 ? tool.spindleSpeed : Math.max(1000, profile.spindleSpeed || 15000);
 
     const opId = `${partKey}::cutout-${cutout.id || index}`;
@@ -329,7 +338,7 @@ export function recognizePartOperations(
   const cutToolNumber = cutTool?.toolNumber ?? profile.activeCutToolNumber;
   const cutStepDown = (cutTool?.maxStepDown && cutTool.maxStepDown > 0) ? cutTool.maxStepDown : Math.max(3, profile.maxStepDown || 6);
   const cutFeed = Math.max(9000, cutTool?.feedRate && cutTool.feedRate > 0 ? cutTool.feedRate : profile.feedRate || 9000);
-  const cutPlunge = Math.max(5000, cutTool?.plungeRate && cutTool.plungeRate > 0 ? cutTool.plungeRate : profile.plungeRate || 5000);
+  const cutPlunge = cutTool?.plungeRate && cutTool.plungeRate > 0 ? cutTool.plungeRate : (profile.plungeRate > 0 ? profile.plungeRate : 4500);
   const cutRpm = cutTool?.spindleSpeed && cutTool.spindleSpeed > 0 ? cutTool.spindleSpeed : Math.max(1000, profile.spindleSpeed || 15000);
 
   ops.push(applyOverride({

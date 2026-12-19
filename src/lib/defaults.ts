@@ -163,12 +163,12 @@ export const BLUM_PROFILE_ID = "blum-tandem";
 export const DOMICILE_PROFILE_ID = "domicile-standard";
 export const DEFAULT_DRAWER_PROFILE_ID = UNIVERSAL_PROFILE_ID;
 export const DEFAULT_MACHINE_PROFILE_ID = "generic-router-estimate";
-export function defaultMachineTools(toolDiameter = 4, maxStepDown = 3, feedRate = 2400, plungeRate = 600): MachineToolSlot[] {
+export function defaultMachineTools(toolDiameter = 4, maxStepDown = 3, feedRate = 2400, plungeRate = 4500): MachineToolSlot[] {
   return Array.from({ length: 12 }, (_, index) => {
     const toolNumber = index + 1;
     if (toolNumber === 1) return { toolNumber, name: "End mill", kind: "router", enabled: true, diameter: toolDiameter, maxStepDown, stepOverPercent: 40, spindleSpeed: 0, feedRate, plungeRate };
     if (toolNumber === 2) return { toolNumber, name: "Drill bit", kind: "drill", enabled: true, diameter: 4.9, maxStepDown: 3, stepOverPercent: 40, spindleSpeed: 0, feedRate: 1200, plungeRate: 400 };
-    return { toolNumber, name: "", kind: "router", enabled: false, diameter: 4, maxStepDown: 3, stepOverPercent: 40, spindleSpeed: 0, feedRate: 2400, plungeRate: 600, passDepth: 3 };
+    return { toolNumber, name: "", kind: "router", enabled: false, diameter: 4, maxStepDown: 3, stepOverPercent: 40, spindleSpeed: 0, feedRate: 2400, plungeRate: 4500, passDepth: 3 };
   });
 }
 export const defaultMachineProfiles = (): MachineToolProfile[] => [
@@ -345,7 +345,7 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
             stepOverPercent: 40,
             spindleSpeed: 0,
             feedRate: 2400,
-            plungeRate: 600,
+            plungeRate: 4500,
             passDepth: 3,
           };
           return { ...fb, ...(savedTool ?? {}), toolNumber };
@@ -606,6 +606,15 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
       const defaultDrill = defaultMachineTools()[1]!;
       Object.assign(activeDrillTool, defaultDrill);
       profile.activeDrillToolNumber = activeDrillTool.toolNumber;
+    }
+
+    if (!profile.routerPlunge4500MigratedV1) {
+      profile.tools = profile.tools.map((tool) =>
+        tool.kind === "router" && tool.diameter > 0
+          ? { ...tool, plungeRate: 4500 }
+          : tool,
+      );
+      profile.routerPlunge4500MigratedV1 = true;
     }
 
     const firstTool = (profile.toolLibraryId === ARTCAM_TDB_TOOL_LIBRARY_ID || profile.customConfigured === true || profile.toolLibraryId === "custom-cnc-v1")

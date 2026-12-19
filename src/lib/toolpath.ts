@@ -371,6 +371,29 @@ export function generateToolpaths(part: Part, toolInput: number | MachineToolPro
         ? toolInput.tools.find((t) => t.enabled && t.kind === "router" && Math.abs(t.diameter - 4) <= 0.05)
         : undefined;
       grooveTool = fourMmRouter ?? (cutTool.diameter <= groove.width + 0.01 ? cutTool : grooveTool);
+    } else if (typeof toolInput !== "number" && groove.width >= 6 - 0.01) {
+      const flat6Router = toolInput.tools
+        .filter((tool) => tool.enabled && tool.kind === "router" && Math.abs(tool.diameter - 6) <= 0.05 && tool.toolShape !== "ball-nose")
+        .sort((a, b) => {
+          const rank = (s?: string) => (s === "grooving-cutter" || s === "end-mill" || s === "slot-drill" ? 2 : s === "compression" || s === "downcut" || s === "upcut" ? 1 : 0);
+          return rank(b.toolShape) - rank(a.toolShape);
+        })[0];
+      if (flat6Router) {
+        grooveTool = flat6Router;
+      } else if (atcTooling) {
+        grooveTool = groove.kind === "slot"
+          ? (t4CutTool ?? cutTool)
+          : t5ClearTool && t5ClearTool.diameter <= groove.width + 0.01 && (groove.kind !== "back-groove" || groove.width >= t5ClearTool.diameter)
+            ? t5ClearTool
+            : (toolInput.tools
+                .filter((tool) => tool.enabled && tool.kind === "router" && tool.diameter > 0 && tool.diameter <= groove.width + 0.01)
+                .sort((a, b) => {
+                  const aPref = a.toolShape === "grooving-cutter" ? 1 : 0;
+                  const bPref = b.toolShape === "grooving-cutter" ? 1 : 0;
+                  if (aPref !== bPref) return bPref - aPref;
+                  return b.diameter - a.diameter;
+                })[0] ?? t4CutTool ?? cutTool);
+      }
     } else if (atcTooling) {
       if (groove.kind === "slot") {
         grooveTool = t4CutTool ?? cutTool;

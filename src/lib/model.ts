@@ -1369,6 +1369,19 @@ function buildColumn(
       band: { left: true },
       note: boxNote,
     });
+    const auxNote = `hidden drawer box aux strip (50×${Math.round(innerBoxH)}mm · ${boxCount} drawer${boxCount > 1 ? "s" : ""})`;
+    for (let k = 1; k <= 4; k++) {
+      mk({
+        panelKey: `hidden-box-aux-${k}:${col.id}`,
+        name: `Hidden drawer box aux strip ${k}${tag}`,
+        w: 50,
+        h: innerBoxH,
+        material: "plywood",
+        thickness: T,
+        band: {},
+        note: auxNote,
+      });
+    }
   }
 
   /* ---- drawers (manual column drawers OR auto-generated hidden drawer box drawers) ---- */
@@ -1643,7 +1656,7 @@ const clamp = (v: number, lo: number, hi: number) => Math.min(Math.max(v, lo), M
 
 export interface ResolvedHiddenDrawerBox {
   enabled: boolean;
-  mode: "off" | "2" | "3" | "custom";
+  mode: "off" | "2" | "3" | "4" | "5" | "custom";
   count: number;
   boxW: number;
   boxH: number;
@@ -1654,8 +1667,9 @@ export interface ResolvedHiddenDrawerBox {
 
 /**
  * Single source of truth for the optional open-top/open-bottom hidden drawer inner box.
- * Supports legacy "2" (500×470) and "3" (750×470) presets plus arbitrary custom count,
- * height, and depth. Outer box width stays strictly `cab.width - dividerDeduct - 100`.
+ * Supports "2" (500×470), "3" (750×470), "4" (1000×470), and "5" (1250×470) presets
+ * (+250mm height per drawer) plus arbitrary custom count, height, and depth.
+ * Outer box width stays strictly `cab.width - dividerDeduct - 100`.
  */
 export function resolveHiddenDrawerBox(
   col: ColumnSpec,
@@ -1667,11 +1681,19 @@ export function resolveHiddenDrawerBox(
   if (mode === "off" || cab.isKitchen) {
     return { enabled: false, mode: "off", count: 0, boxW: 0, boxH: 0, boxD: 0, sideInset: 50, effectiveDrawers: [] };
   }
-  const presetCount = mode === "3" ? 3 : 2;
+  const presetCount =
+    mode === "5" ? 5 :
+    mode === "4" ? 4 :
+    mode === "3" ? 3 : 2;
   const count = mode === "custom"
     ? Math.max(1, Math.min(12, Math.round(col.hiddenDrawerBoxCount ?? presetCount)))
     : presetCount;
-  const defaultH = mode === "3" ? 750 : mode === "2" ? 500 : Math.max(180, count * 250);
+  const defaultH =
+    mode === "5" ? 1250 :
+    mode === "4" ? 1000 :
+    mode === "3" ? 750 :
+    mode === "2" ? 500 :
+    Math.max(180, count * 250);
   const rawH = mode === "custom" ? (col.hiddenDrawerBoxHeight ?? defaultH) : defaultH;
   const maxAllowedH = rowH && rowH > 120 ? Math.max(120, Math.round(rowH)) : 2400;
   const boxH = Math.max(120, Math.min(maxAllowedH, Math.round(rawH)));

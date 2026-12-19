@@ -43,6 +43,7 @@ import {
   type SkipNestOverrides,
 } from "../lib/model";
 import { applyManualPlacementsToGroups, nestingPartsSig, nestingSettingsSig, primeNestCache, runNesting, type NestGroup, type NestRunProgress, type Sheet } from "../lib/nesting";
+import { getSavedNesting, saveNestingSnapshot, type SavedNestingSnapshot } from "../lib/savedNesting";
 import NestWorker from "../lib/nesting.worker?worker&inline";
 import {
   canMoveCncPart,
@@ -124,6 +125,7 @@ export function CncTab({
   sizeOverride = {},
   cutListOverrides = {},
   manualSheetPlacements = {},
+  savedNestingScope = "default",
   project,
   setProject,
 }: {
@@ -137,6 +139,7 @@ export function CncTab({
   sizeOverride?: SizeOverrides;
   cutListOverrides?: CutListOverrides;
   manualSheetPlacements?: ManualSheetPlacementMap;
+  savedNestingScope?: string;
   project?: ProjectInfo;
   setProject?: (project: ProjectInfo) => void;
 }) {
@@ -217,12 +220,20 @@ export function CncTab({
     return candidates.find((p) => partCanonicalKey(p) === ptpPartKey) ?? candidates[0] ?? null;
   }, [partsForNesting, machinableParts, ptpPartKey]);
 
-  // Nesting State
-  const [nestProgress, setNestProgress] = useState<NestRunProgress>(EMPTY_NEST_PROGRESS);
+  // Nesting State (restored instantly from shared saved snapshot — never auto-regenerates on tab switch)
+  const [savedSnap, setSavedSnap] = useState<SavedNestingSnapshot | null>(() => getSavedNesting(savedNestingScope));
+  const [nestProgress, setNestProgress] = useState<NestRunProgress>(() => {
+    const initial = getSavedNesting(savedNestingScope);
+    if (initial && initial.groups.length > 0) {
+      return { running: false, phase: "Saved layout", done: initial.groups.length, total: initial.groups.length, groups: initial.groups };
+    }
+    return EMPTY_NEST_PROGRESS;
+  });
   const [nestError, setNestError] = useState<string | null>(null);
   const [groupKey, setGroupKey] = useState("");
   const [sheetIndex, setSheetIndex] = useState(0);
   const [runId, setRunId] = useState(0);
+  const lastCompletedRunIdRef = useRef(0);
 
   const cncPartsSig = useMemo(() => nestingPartsSig(partsForNesting), [partsForNesting]);
   const cncNestSettingsSig = useMemo(() => nestingSettingsSig(settings), [settings]);
@@ -230,17 +241,59 @@ export function CncTab({
   partsForNestingRef.current = partsForNesting;
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
+  const cncPartsSigRef = useRef(cncPartsSig);
+  cncPartsSigRef.current = cncPartsSig;
+  const cncNestSettingsSigRef = useRef(cncNestSettingsSig);
+  cncNestSettingsSigRef.current = cncNestSettingsSig;
+
+  // Keep local state in sync when workspace/user scope changes.
+  useEffect(() => {
+    const snap = getSavedNesting(savedNestingScope);
+    setSavedSnap(snap);
+    if (snap && snap.groups.length > 0) {
+      setNestProgress({ running: false, phase: "Saved layout", done: snap.groups.length, total: snap.groups.length, groups: snap.groups });
+    }
+  }, [savedNestingScope]);
+
+  const isNestOutOfDate = Boolean(
+    savedSnap &&
+      savedSnap.groups.length > 0 &&
+      (savedSnap.partsSig !== cncPartsSig || savedSnap.settingsSig !== cncNestSettingsSig),
+  );
 
   useEffect(() => {
-    let cancelled = false;
+    const existing = getSavedNesting(savedNestingScope);
+    const isExplicitRenest = runId > 0 && runId !== lastCompletedRunIdRef.current;
+    // Skip running if we already have a saved layout and the user did NOT click Re-nest.
+    if (!isExplicitRenest && existing && existing.groups.length > 0) {
+      return;
+    }
     const currentParts = partsForNestingRef.current;
     const currentSettings = settingsRef.current;
+    const runPartsSig = cncPartsSigRef.current;
+    const runSettingsSig = cncNestSettingsSigRef.current;
     if (!currentParts.length) {
       setNestProgress({ running: false, phase: "No parts selected", done: 0, total: 0, groups: [] });
       return;
     }
+    let cancelled = false;
     setNestError(null);
     setNestProgress((c) => ({ ...c, running: true, phase: "Preparing nested sheets…", done: 0 }));
+
+    const commitSaved = (groups: NestGroup[]) => {
+      if (groups.length > 0) {
+        const snap: SavedNestingSnapshot = {
+          groups,
+          partsSig: runPartsSig,
+          settingsSig: runSettingsSig,
+          matKey: "all",
+          savedAt: Date.now(),
+        };
+        saveNestingSnapshot(savedNestingScope, snap);
+        setSavedSnap(snap);
+      }
+      lastCompletedRunIdRef.current = runId;
+    };
 
     let activeWorker: Worker | null = null;
     const runFallback = () => {
@@ -262,13 +315,14 @@ export function CncTab({
         .then((groups) => {
           if (!cancelled) {
             primeNestCache(currentParts, currentSettings, groups);
-            setNestProgress({ running: false, phase: "Nesting complete", done: groups.length, total: groups.length, groups });
+            commitSaved(groups);
+            setNestProgress({ running: false, phase: "Saved layout", done: groups.length, total: groups.length, groups });
           }
         })
         .catch((error: unknown) => {
           if (!cancelled) {
             setNestError(`Nesting error: ${error instanceof Error ? error.message : String(error)}`);
-            setNestProgress({ ...EMPTY_NEST_PROGRESS, phase: "Nesting failed" });
+            setNestProgress((c) => ({ ...c, running: false, phase: "Nesting failed" }));
           }
         });
     };
@@ -292,7 +346,8 @@ export function CncTab({
           w.terminate();
           if (activeWorker === w) activeWorker = null;
           primeNestCache(currentParts, currentSettings, finalGroups);
-          setNestProgress({ running: false, phase: "Nesting complete", done: finalGroups.length, total: finalGroups.length, groups: finalGroups });
+          commitSaved(finalGroups);
+          setNestProgress({ running: false, phase: "Saved layout", done: finalGroups.length, total: finalGroups.length, groups: finalGroups });
         } else if (m.type === "error") {
           w.terminate();
           if (activeWorker === w) activeWorker = null;
@@ -317,7 +372,7 @@ export function CncTab({
         activeWorker = null;
       }
     };
-  }, [cncPartsSig, cncNestSettingsSig, runId]);
+  }, [savedNestingScope, runId]);
 
   const groups = useMemo(
     () => applyManualPlacementsToGroups(nestProgress.groups, manualSheetPlacements, settings),
@@ -1605,17 +1660,25 @@ export function CncTab({
               <Wand2 size={12} /> Auto-Tools
             </Btn>
             {workflowMode === "nesting" && (
-              <Btn
-                size="sm"
-                className="whitespace-nowrap shrink-0"
-                onClick={() => {
-                  setLayoutBySheet({});
-                  setRunId((r) => r + 1);
-                }}
-                disabled={nestProgress.running}
-              >
-                <RotateCcw size={12} className={nestProgress.running ? "animate-spin" : ""} /> Re-nest
-              </Btn>
+              <>
+                {isNestOutOfDate && (
+                  <span className="inline-flex items-center gap-1 rounded-[4px] border border-amber-400/50 bg-amber-500/10 px-1.5 py-0.5 text-[10.5px] font-medium text-amber-700 dark:text-amber-300 whitespace-nowrap shrink-0" title="Parts or nesting settings changed since this layout was saved">
+                    <AlertTriangle size={11} /> Out of date
+                  </span>
+                )}
+                <Btn
+                  size="sm"
+                  variant={isNestOutOfDate ? "warn" : "default"}
+                  className="whitespace-nowrap shrink-0"
+                  onClick={() => {
+                    setLayoutBySheet({});
+                    setRunId((r) => r + 1);
+                  }}
+                  disabled={nestProgress.running}
+                >
+                  <RotateCcw size={12} className={nestProgress.running ? "animate-spin" : ""} /> Re-nest
+                </Btn>
+              </>
             )}
             <Btn
               size="sm"

@@ -7,6 +7,7 @@ import { allProjectPartsMerged, partToggleId, type CutListOverrides, type GrainO
 import { gapForCutBit, partMatName, plyMaterialById, uid } from "../lib/defaults";
 import { emitToast } from "../lib/toast";
 import { NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, applyManualPlacementsToGroups, evaluateSheetPlacements, runNesting, nestingPartKey, nestingPartsSig, nestingSettingsSig, nestingMaterialGroupKey, partColor, placedFeaturePoint, placedOutline, grainAxisOnSheet, primeNestCache, snapPlacementPosition, type NestGroup, type NestRunProgress, type PlacedPart, type Sheet } from "../lib/nesting";
+import { getSavedNesting, saveNestingSnapshot, type SavedNestingSnapshot } from "../lib/savedNesting";
 import NestWorker from "../lib/nesting.worker?worker&inline";
 import { buildDxf, buildDxfFromSheets, dxfFileDefs, plyGroupMatch } from "../lib/dxf";
 import { download, downloadRaw, nestingCsv, openPrintWindow, stickersHtml } from "../lib/export";
@@ -29,6 +30,7 @@ export function NestingTab({
   cutListOverrides = {},
   manualSheetPlacements = {},
   setManualSheetPlacements,
+  savedNestingScope = "default",
   onSummaryChange,
 }: {
   cabinets: Cabinet[];
@@ -44,6 +46,7 @@ export function NestingTab({
   cutListOverrides?: CutListOverrides;
   manualSheetPlacements?: ManualSheetPlacementMap;
   setManualSheetPlacements?: (fn: (m: ManualSheetPlacementMap) => ManualSheetPlacementMap) => void;
+  savedNestingScope?: string;
   onSummaryChange?: (summary: { sheets: number; avgUtil: number } | null) => void;
 }) {
   // cut-list manual 90° rotations are part of the input — nesting packs the
@@ -59,7 +62,15 @@ export function NestingTab({
   // STALE layout on screen and in the selected-sheets DXF export.
   const partsSig = useMemo(() => nestingPartsSig(parts), [parts]);
   const nestSettingsSig = useMemo(() => nestingSettingsSig(settings), [settings]);
-  const [prog, setProg] = useState<NestRunProgress>({ running: false, phase: "Idle", done: 0, total: 0, groups: [] });
+  const [savedSnap, setSavedSnap] = useState<SavedNestingSnapshot | null>(() => getSavedNesting(savedNestingScope));
+  const [prog, setProg] = useState<NestRunProgress>(() => {
+    const initial = getSavedNesting(savedNestingScope);
+    if (initial && initial.groups.length > 0) {
+      return { running: false, phase: "Saved layout", done: initial.groups.length, total: initial.groups.length, groups: initial.groups };
+    }
+    return { running: false, phase: "Idle", done: 0, total: 0, groups: [] };
+  });
+  const initialAutoRanRef = useRef(false);
   const [labelDesignerOpen, setLabelDesignerOpen] = useState(false);
   const [deferredOpen, setDeferredOpen] = useState(false);
   const stopRef = useRef(false);
@@ -159,16 +170,33 @@ export function NestingTab({
     return n;
   };
 
+  const persistSnapshot = (nextGroups: NestGroup[], runPartsSig: string, runSettingsSig: string, runMatKey: string) => {
+    if (!nextGroups.length) return;
+    const snap: SavedNestingSnapshot = {
+      groups: nextGroups,
+      partsSig: runPartsSig,
+      settingsSig: runSettingsSig,
+      matKey: runMatKey,
+      savedAt: Date.now(),
+    };
+    saveNestingSnapshot(savedNestingScope, snap);
+    setSavedSnap(snap);
+  };
+
   type Mode = "labels" | "nolabel" | "none";
-  const finish = (mode: Mode, stopped: boolean) => {
+  const finish = (mode: Mode, stopped: boolean, lastGroups: NestGroup[] = [], runPartsSig = partsSig, runSettingsSig = nestSettingsSig, runMatKey = matSelEff) => {
+    if (lastGroups.length > 0) {
+      persistSnapshot(lastGroups, runPartsSig, runSettingsSig, runMatKey);
+    }
     if (stopped) {
-      setProg((p) => ({ ...p, running: false, phase: "Stopped — keeping current best" }));
+      setProg((p) => ({ ...p, running: false, phase: lastGroups.length > 0 ? "Stopped — saved current best" : "Stopped — keeping current best" }));
       return;
     }
     if (mode !== "none") {
       const n = exportDxf(mode === "labels");
       setProg((p) => ({ ...p, phase: `${p.phase} · exported ${n} DXF file(s)${mode === "nolabel" ? " (no labels)" : ""}` }));
     }
+    emitToast("Nesting saved", "ok");
   };
 
   const start = (mode: Mode = "none") => {
@@ -177,8 +205,13 @@ export function NestingTab({
       workerRef.current = null;
     }
     stopRef.current = false;
+    const runParts = nestedParts;
+    const runPartsSig = partsSig;
+    const runSettingsSig = nestSettingsSig;
+    const runMatKey = matSelEff;
     setProg({ running: true, phase: "Starting…", done: 0, total: 0, groups: [] });
-    const run = (pp: typeof nestedParts) => runNesting(pp, settings, setProg, () => stopRef.current).then(() => finish(mode, stopRef.current));
+    const run = (pp: typeof nestedParts) =>
+      runNesting(pp, settings, setProg, () => stopRef.current).then((groups) => finish(mode, stopRef.current, groups, runPartsSig, runSettingsSig, runMatKey));
     // preferred path: Web Worker (UI never freezes — the optimizer runs off-thread)
     try {
       const w = new NestWorker();
@@ -198,37 +231,58 @@ export function NestingTab({
             setProg(m.p);
           }
         } else if (m.type === "done") {
-          if (lastGroups.length > 0 && !stopRef.current) primeNestCache(nestedParts, settings, lastGroups);
+          if (lastGroups.length > 0 && !stopRef.current) primeNestCache(runParts, settings, lastGroups);
           w.terminate();
           workerRef.current = null;
-          finish(mode, stopRef.current);
+          finish(mode, stopRef.current, lastGroups, runPartsSig, runSettingsSig, runMatKey);
         } else if (m.type === "error") {
           w.terminate();
           workerRef.current = null;
           // fall back to the in-thread engine
-          void run(nestedParts);
+          void run(runParts);
         }
       };
       w.onerror = () => {
         w.terminate();
         workerRef.current = null;
-        void run(nestedParts);
+        void run(runParts);
       };
-      w.postMessage({ type: "run", parts: nestedParts, settings });
+      w.postMessage({ type: "run", parts: runParts, settings });
       return;
     } catch {
       workerRef.current = null;
     }
     // fallback: in-thread async engine (yields between strategies)
-    void run(nestedParts);
+    void run(runParts);
   };
 
-  // auto-run when parts, selected material, or nesting-relevant settings change (debounced)
+  // Sync saved layout if the active user/workspace scope changes.
+  useEffect(() => {
+    const snap = getSavedNesting(savedNestingScope);
+    setSavedSnap(snap);
+    if (snap && snap.groups.length > 0) {
+      setProg({ running: false, phase: "Saved layout", done: snap.groups.length, total: snap.groups.length, groups: snap.groups });
+      initialAutoRanRef.current = true;
+    } else {
+      initialAutoRanRef.current = false;
+    }
+  }, [savedNestingScope]);
+
+  // Run nesting automatically ONLY once when a project has never been nested yet.
+  // Once saved, NEVER auto-regenerate on tab switches or edits — wait for explicit Re-nest.
   useEffect(() => {
     if (nestedParts.length === 0) return;
-    stopRef.current = true;
+    const existing = getSavedNesting(savedNestingScope);
+    if (existing && existing.groups.length > 0) return;
+    if (initialAutoRanRef.current) return;
+    initialAutoRanRef.current = true;
+    stopRef.current = false;
     if (timer.current) window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => start("none"), 180);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [savedNestingScope, nestedParts.length]);
+
+  useEffect(() => {
     return () => {
       if (timer.current) window.clearTimeout(timer.current);
       const w = workerRef.current;
@@ -238,8 +292,13 @@ export function NestingTab({
         workerRef.current = null;
       }
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [partsSig, matSelEff, nestSettingsSig]);
+  }, []);
+
+  const isOutOfDate = Boolean(
+    savedSnap &&
+      savedSnap.groups.length > 0 &&
+      (savedSnap.partsSig !== partsSig || savedSnap.settingsSig !== nestSettingsSig || savedSnap.matKey !== matSelEff),
+  );
 
   const groups = useMemo(
     () => applyManualPlacementsToGroups(prog.groups, manualSheetPlacements, settings),
@@ -501,13 +560,20 @@ export function NestingTab({
             </Btn>
           ) : (
             <>
+              {isOutOfDate && (
+                <span className="inline-flex items-center gap-1 rounded-[4px] border border-amber-400/50 bg-amber-500/10 px-2 py-1 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                  <TriangleAlert size={12} /> Layout out of date — click Re-nest
+                </span>
+              )}
+              <Btn size="sm" variant={isOutOfDate ? "warn" : "default"} onClick={() => start("none")} title="Run nesting and save the new layout">
+                <RotateCcw size={13} /> Re-nest
+              </Btn>
               <Btn size="sm" variant="primary" onClick={() => start("labels")} title="Optimize sheets and save DXF output">
                 <Play size={13} /> Nest + DXF
               </Btn>
               <Btn size="sm" variant="ok" onClick={() => start("nolabel")} title="Optimize and export DXF without part text — fastest for CNC">
                 <Play size={13} /> Nest (no label) + DXF
               </Btn>
-              <Btn size="sm" onClick={() => start("none")}>Optimize only</Btn>
             </>
           )}
           <Btn size="sm" onClick={() => download("nesting.csv", nestingCsv(cabinets, settings, panels, grain, rotation, skipNest, sizeOverride, cutListOverrides), "text/csv")}>

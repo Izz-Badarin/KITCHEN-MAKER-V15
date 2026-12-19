@@ -61,6 +61,7 @@ import {
   signOutFirebase,
   type CloudProjectSummary,
 } from "./lib/firebase";
+import { clearSavedNesting } from "./lib/savedNesting";
 import { useRealtimeSync } from "./lib/realtimeSync";
 import type { Cabinet, ColumnSpec, Customer, ManualSheetPlacementMap, NewUserSetupParams, PanelItem, ProjectInfo, ProjectStatus, Settings, User } from "./types";
 import { normalizeBomCurrency, sanitizeBomUnitCosts } from "./lib/bomCosting";
@@ -1297,6 +1298,7 @@ export default function App() {
     setSizeOverrideState({});
     setCutListOverridesState({});
     setManualSheetPlacementsState({});
+    clearSavedNesting(userLsKey);
     setSelectedId(null);
     setSelectedZone(null);
     setStage("design");
@@ -1309,7 +1311,7 @@ export default function App() {
     setCadMenuOpen(null);
     setStartModeIsNew(true);
     setStartModeOpen(true);
-  }, [activeUserId, cabinets, customers, cutListOverrides, grain, library, manualSheetPlacements, panels.length, project, resetGlobalHistory, rotation, settings, sizeOverride, skipNest]);
+  }, [activeUserId, cabinets, customers, cutListOverrides, grain, library, manualSheetPlacements, panels.length, project, resetGlobalHistory, rotation, settings, sizeOverride, skipNest, userLsKey]);
 
   const newProject = () => {
     const hasWork = cabinets.length > 0 || (project.name && project.name !== "Untitled Project") || panels.length > 0;
@@ -2896,6 +2898,7 @@ export default function App() {
               setCutListOverrides={setCutListOverridesState}
               manualSheetPlacements={manualSheetPlacements}
               setManualSheetPlacements={setManualSheetPlacementsState}
+              savedNestingScope={userLsKey}
               onSummaryChange={setNestSummary}
             />
           )}
@@ -2957,6 +2960,7 @@ export default function App() {
               sizeOverride={sizeOverride}
               cutListOverrides={cutListOverrides}
               manualSheetPlacements={manualSheetPlacements}
+              savedNestingScope={userLsKey}
               project={project}
               setProject={setProjectState}
             />
