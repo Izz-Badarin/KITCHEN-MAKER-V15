@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, CircleStop, FileSpreadsheet, Magnet, Maximize2, Minus, Move, Package, PackageOpen, Play, Plus, Printer, Recycle, RotateCcw, RotateCw, Search, StickyNote, TriangleAlert, Trash2, X, ZoomIn, ZoomOut } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronDown, ChevronUp, CircleStop, FileSpreadsheet, Magnet, Maximize2, Minus, Move, Package, PackageOpen, Play, Plus, Printer, Recycle, RotateCcw, RotateCw, Search, StickyNote, TriangleAlert, Trash2, X, ZoomIn, ZoomOut } from "lucide-react";
 import type { Cabinet, ManualSheetPlacementMap, OffcutStockItem, PanelItem, PartMaterial, ProjectInfo, Settings } from "../types";
 import { MATERIAL_LABEL } from "../types";
 import { allProjectPartsMerged, partToggleId, type CutListOverrides, type GrainOverrides, type RotationOverrides, type SizeOverrides, type SkipNestOverrides } from "../lib/model";
@@ -69,6 +69,7 @@ export function NestingTab({
   );
   const [prog, setProg] = useState<NestRunProgress>({ running: false, phase: "Idle", done: 0, total: 0, groups: [] });
   const [labelDesignerOpen, setLabelDesignerOpen] = useState(false);
+  const [deferredOpen, setDeferredOpen] = useState(false);
   const stopRef = useRef(false);
   const workerRef = useRef<Worker | null>(null);
   const timer = useRef<number | null>(null);
@@ -287,6 +288,20 @@ export function NestingTab({
   const sheetsTotal = groups.reduce((a, g) => a + g.sheets.length, 0);
   const avgUtil = groups.length ? groups.reduce((a, g) => a + g.avgUtil, 0) / groups.length : 0;
   const unplaced = groups.reduce((a, g) => a + g.unplaced, 0);
+  const deferredEntries = groups.flatMap((g) => (g.deferredParts ?? []).map((u) => ({ ...u, matId: g.matId })));
+  const deferredTotal = deferredEntries.length;
+  const deferredSheetsSaved = groups.reduce((a, g) => a + (g.kickCapSheetsSaved ?? 0), 0);
+  const deferredRows = (() => {
+    const map = new Map<string, { cabName: string; name: string; matLabel: string; thickness: number; w: number; h: number; qty: number }>();
+    for (const u of deferredEntries) {
+      const matLabel = partMatName(settings, { material: u.material, matId: u.matId });
+      const key = `${u.cabName}|${u.name}|${matLabel}|${u.thickness}|${u.w}|${u.h}`;
+      const existing = map.get(key);
+      if (existing) existing.qty += 1;
+      else map.set(key, { cabName: u.cabName, name: u.name, matLabel, thickness: u.thickness, w: u.w, h: u.h, qty: 1 });
+    }
+    return [...map.values()];
+  })();
   const activeGap = settings.partClearance || settings.bitDiameter * 1.05;
   const minSheetsByGroup = groups.reduce((sum, g) => {
     const refSheet = g.sheets.find((s) => !s.isOffcut) ?? g.sheets[0];
@@ -459,6 +474,7 @@ export function NestingTab({
             {minSheetsByGroup > 0 ? ` (min ${minSheetsByGroup.toFixed(2)})` : ""}
             {" "}· {(avgUtil * 100).toFixed(1)}% util · bit Ø{settings.bitDiameter}mm · gap {settings.partClearance}mm · margin {settings.sheetMargin}mm · X+Y auto
             {!settings.grainLock && rotLockedNonGrain > 0 ? ` · ${rotLockedNonGrain} rot-locked` : ""}
+            {deferredTotal > 0 ? ` · ${deferredTotal} toe kick${deferredTotal === 1 ? "" : "s"} deferred` : ""}
           </span>
         </div>
         <div className="flex items-center gap-1.5 flex-wrap">
@@ -603,6 +619,34 @@ export function NestingTab({
                 />
                 Toe Kicks
               </label>
+              <label
+                className={`inline-flex items-center gap-1.5 rounded-[4px] border px-2 py-1 text-[11px] transition-colors ${
+                  settings.kickInNesting === false
+                    ? "cursor-not-allowed opacity-50 border-slate-200 dark:border-white/[0.08] bg-white dark:bg-ink-900/40 text-ink-400"
+                    : settings.kickFitExistingSheets !== false
+                      ? "cursor-pointer border-amber-500/45 bg-amber-50 text-amber-900 dark:border-amber-400/35 dark:bg-amber-400/12 dark:text-amber-100 font-medium"
+                      : "cursor-pointer border-slate-200 dark:border-white/[0.08] bg-white dark:bg-ink-900/60 text-ink-300"
+                }`}
+                title="Keep toe kicks & continuous plinths from opening extra sheets — fits the best subset into main sheets and lists leftovers as deferred"
+              >
+                <input
+                  type="checkbox"
+                  className="chk !h-3.5 !w-3.5"
+                  disabled={settings.kickInNesting === false}
+                  checked={settings.kickFitExistingSheets !== false}
+                  onChange={(e) => {
+                    const next = e.target.checked;
+                    setSettings({ ...settings, kickFitExistingSheets: next });
+                    emitToast(
+                      next
+                        ? "Fit Toe Kicks ON — toe kicks won't open extra sheets (leftovers shown as deferred)."
+                        : "Fit Toe Kicks OFF — all toe kicks will nest even if an extra sheet is needed.",
+                      "ok",
+                    );
+                  }}
+                />
+                Fit Toe Kicks
+              </label>
               <label className={`inline-flex cursor-pointer items-center gap-1.5 rounded-[4px] border px-2 py-1 text-[11px] transition-colors ${
                 settings.clampHoles !== false
                   ? "border-sky-500/45 bg-sky-50 text-sky-900 dark:border-sky-400/35 dark:bg-sky-400/12 dark:text-sky-100 font-medium"
@@ -717,6 +761,62 @@ export function NestingTab({
           <span role="alert" className="ml-auto text-[11px] text-red-700 dark:text-red-300">{printError}</span>
         )}
       </div>
+
+      {deferredTotal > 0 && (
+        <div
+          className="shrink-0 border-b border-amber-500/35 bg-amber-50 dark:bg-amber-400/10 text-amber-900 dark:text-amber-200"
+          role="region"
+          aria-label="Deferred toe kicks"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 text-[11.5px]">
+            <div className="flex items-center gap-2 min-w-0">
+              <TriangleAlert size={14} className="shrink-0 text-amber-600 dark:text-amber-400" />
+              <span>
+                <b>{deferredTotal} toe-kick piece{deferredTotal === 1 ? "" : "s"} deferred</b>
+                {deferredSheetsSaved > 0
+                  ? ` to save ${deferredSheetsSaved} sheet${deferredSheetsSaved === 1 ? "" : "s"}`
+                  : " to stay on main-part sheets"}
+                {" "}— kept intact in Cut List &amp; BOM.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setDeferredOpen((o) => !o)}
+              className="inline-flex items-center gap-1 rounded-[4px] border border-amber-500/40 bg-white/70 dark:bg-amber-400/10 px-2 py-0.5 text-[11px] font-medium text-amber-900 dark:text-amber-100 hover:bg-amber-100 dark:hover:bg-amber-400/20 transition-colors cursor-pointer"
+              aria-expanded={deferredOpen}
+            >
+              {deferredOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+              {deferredOpen ? "Hide list" : "View deferred list"}
+            </button>
+          </div>
+          {deferredOpen && (
+            <div className="max-h-52 overflow-y-auto border-t border-amber-500/25 bg-white/60 dark:bg-[#0d1420]/70 px-3 py-2">
+              <table className="tbl w-full">
+                <thead>
+                  <tr>
+                    <th>Cabinet</th>
+                    <th>Part</th>
+                    <th>Material</th>
+                    <th className="!text-right">Size (mm)</th>
+                    <th className="!text-right">Qty</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {deferredRows.map((row, idx) => (
+                    <tr key={idx}>
+                      <td className="!text-[11px]">{row.cabName}</td>
+                      <td className="!text-[11px] font-medium">{row.name}</td>
+                      <td className="!text-[11px] text-ink-300">{row.matLabel} {row.thickness}mm</td>
+                      <td className="!text-right font-mono tabular-nums !text-[11px]">{Math.round(row.w)}×{Math.round(row.h)}</td>
+                      <td className="!text-right font-mono tabular-nums !text-[11px] font-semibold">{row.qty}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
 
       {parts.some((p) => p.sizeOverride) && (
         <div className="shrink-0 flex items-center gap-2 border-b border-amber-500/35 bg-amber-50 dark:bg-amber-400/10 px-3 py-1.5 text-[11.5px] text-amber-900 dark:text-amber-200">

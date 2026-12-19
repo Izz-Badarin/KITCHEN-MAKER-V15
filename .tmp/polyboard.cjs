@@ -2149,6 +2149,7 @@ var DEFAULT_SETTINGS = {
   hiddenFrontDeduct: 57,
   hiddenFrontInset: 30,
   kickInNesting: true,
+  kickFitExistingSheets: true,
   clampHoles: true,
   plyMaterials: defaultPlyMaterials(),
   defaultPlyId: DEFAULT_PLY_ID,
@@ -5004,6 +5005,11 @@ function grainAxisOnSheet(part, rotated) {
   if (!part.grain) return "none";
   return rotated ? "Y" : "X";
 }
+function isToeKickPart(part) {
+  if (part.cabId.startsWith("room:plinth:")) return true;
+  const n = part.name.trim().toLowerCase();
+  return n.startsWith("toe kick") || n.startsWith("continuous plinth fascia");
+}
 function rotPoint(x, y, w) {
   return [y, w - x];
 }
@@ -5075,6 +5081,16 @@ function applySheetEdgeOffsets(sheets, S) {
     sheet.placed = sheet.placed.map((placed) => ({ ...placed, x: placed.x + dx, y: placed.y + dy }));
     sheet.offcuts = sheet.offcuts.map((offcut) => ({ ...offcut, x: offcut.x + dx, y: offcut.y + dy }));
   });
+}
+function unapplySheetEdgeOffsets(sheets, S) {
+  const edges = sheetEdgeMargins(S);
+  const dx = edges.left - S.sheetMargin;
+  const dy = edges.bottom - S.sheetMargin;
+  return sheets.map((sheet) => ({
+    ...sheet,
+    placed: sheet.placed.map((placed) => ({ ...placed, x: placed.x - dx, y: placed.y - dy })),
+    offcuts: sheet.offcuts.map((offcut) => ({ ...offcut, x: offcut.x - dx, y: offcut.y - dy }))
+  }));
 }
 function scoreOf(unplaced, sheets, sheetArea) {
   const utils = sheets.map((s) => s.usedArea / sheetArea).sort((a, b) => b - a);
@@ -6105,8 +6121,9 @@ function eliminateLastSheetLNS(best, itemsIn, SW, SH, packW, packH, clr, allowRo
       }
     }
   }
-  if (bestSavedSheets && bestSavedSheets.length < best.sheets.length) {
-    best.sheets = bestSavedSheets;
+  const saved = bestSavedSheets;
+  if (saved && saved.length < best.sheets.length) {
+    best.sheets = saved;
     best.score = scoreOf(best.unplaced, best.sheets, sheetArea);
     if (!best.strategy.includes("+ec")) best.strategy = `${best.strategy}+ec`;
     return true;
@@ -6702,16 +6719,337 @@ function prepackSavedOffcuts(rawItems, key, S, direction) {
 function finalizeGroupWithOffcuts(g, offcutSheets, allItems) {
   if (!offcutSheets.length) return g;
   const sheets = [...offcutSheets, ...g.sheets].map((s, idx) => ({ ...s, index: idx }));
-  const totalArea = allItems.reduce((a, i) => a + i.w * i.h, 0);
+  const offcutArea = offcutSheets.reduce((a, s) => a + s.usedArea, 0);
+  const offcutCount = offcutSheets.reduce((a, s) => a + s.placed.length, 0);
+  const hasDeferred = (g.deferredParts?.length ?? 0) > 0;
+  const totalArea = hasDeferred ? g.totalArea + offcutArea : allItems.reduce((a, i) => a + i.w * i.h, 0);
+  const partCount = hasDeferred ? g.partCount + offcutCount : allItems.length;
   const avgUtil = sheets.length ? sheets.reduce((a, s) => a + s.util, 0) / sheets.length : 0;
   return {
     ...g,
     sheets,
-    partCount: allItems.length,
+    partCount,
     totalArea,
     avgUtil,
     strategy: g.sheets.length ? `${offcutSheets.length} offcut + ${g.strategy}` : `${offcutSheets.length} offcut`
   };
+}
+var DEFERRED_KICK_REASON = "Deferred to avoid opening an extra sheet";
+var toDeferredParts = (items) => items.map((it) => ({
+  name: it.part.name,
+  cabName: it.part.cabName,
+  w: it.part.w,
+  h: it.part.h,
+  material: it.part.material,
+  thickness: it.part.thickness,
+  reason: DEFERRED_KICK_REASON
+}));
+function layoutHasClearance(sheets, SW, SH, clr) {
+  if (!layoutIsValid(sheets, SW, SH)) return false;
+  const EPS = 0.05;
+  const minSep = Math.max(0, clr - EPS);
+  if (minSep <= 0) return true;
+  for (const s of sheets) {
+    const p = s.placed;
+    for (let i = 0; i < p.length; i++) {
+      const a = p[i];
+      for (let j = i + 1; j < p.length; j++) {
+        const b = p[j];
+        const gapX = Math.max(b.x - (a.x + a.w), a.x - (b.x + b.w));
+        const gapY = Math.max(b.y - (a.y + a.h), a.y - (b.y + b.h));
+        if (gapX < minSep && gapY < minSep) return false;
+      }
+    }
+  }
+  return true;
+}
+var isBetterKickCandidate = (a, b) => {
+  if (!b) return true;
+  if (Math.abs(a.packedKickArea - b.packedKickArea) > 0.5) return a.packedKickArea > b.packedKickArea;
+  if (a.packedKicks.length !== b.packedKicks.length) return a.packedKicks.length > b.packedKicks.length;
+  return a.maxOffcutArea > b.maxOffcutArea;
+};
+function buildKickPocketState(rawSheets, packW, packH, clr, minFreeSide) {
+  const sheets = [];
+  const frees = [];
+  for (const src of rawSheets) {
+    const cloned = {
+      ...src,
+      placed: src.placed.map((p) => ({ ...p })),
+      offcuts: []
+    };
+    const free = [{ x: 0, y: 0, w: packW, h: packH }];
+    for (const p of cloned.placed) {
+      splitFreeRects(free, p.w + clr, p.h + clr, { x: p.x, y: p.y, w: p.w + clr, h: p.h + clr }, minFreeSide);
+    }
+    sheets.push(cloned);
+    frees.push(free);
+  }
+  return { sheets, frees };
+}
+function finalizeKickFitCandidate(sheets, freeFinal, packedKicks, deferredKicks, SW, SH, clr, minOffcut, strategy) {
+  attachLargestOffcut(sheets, freeFinal, SW, SH, minOffcut);
+  trimOffcutsToUsableSheet(sheets, SW, SH, minOffcut);
+  if (!layoutHasClearance(sheets, SW, SH, clr)) return null;
+  const maxOffcutArea = sheets.reduce(
+    (m, s) => s.offcuts.reduce((om, o) => Math.max(om, o.w * o.h), m),
+    0
+  );
+  const packedKickArea = packedKicks.reduce((sum, it) => sum + it.w * it.h, 0);
+  return {
+    sheets,
+    freeFinal,
+    packedKicks,
+    deferredKicks,
+    packedKickArea,
+    maxOffcutArea,
+    strategy
+  };
+}
+function pocketFillOrdered(rawSheets, orderedKicks, SW, SH, packW, packH, clr, allowRot, minOffcut, minFreeSide, strategy) {
+  const { sheets, frees } = buildKickPocketState(rawSheets, packW, packH, clr, minFreeSide);
+  const packedKicks = [];
+  const deferredKicks = [];
+  for (const it of orderedKicks) {
+    const pw = it.w + clr;
+    const ph = it.h + clr;
+    const canRot = allowRot && it.canRotate && Math.abs(it.w - it.h) > 0.1;
+    const opts = canRot ? [false, true] : [false];
+    let best = null;
+    for (let si = 0; si < sheets.length; si++) {
+      const free = frees[si];
+      for (let fi = 0; fi < free.length; fi++) {
+        const fr = free[fi];
+        for (const rot of opts) {
+          const w = rot ? ph : pw;
+          const h = rot ? pw : ph;
+          if (w > fr.w + 1e-6 || h > fr.h + 1e-6) continue;
+          const dw = fr.w - w;
+          const dh = fr.h - h;
+          const exact = (dw < 1 ? 1 : 0) + (dh < 1 ? 1 : 0);
+          const tinySliver = (dw > 0.5 && dw < 45 ? 1 : 0) + (dh > 0.5 && dh < 45 ? 1 : 0);
+          const score = exact * 1e6 - tinySliver * 3e5 - Math.min(dw, dh) * 2500 - Math.max(dw, dh) * 40 - si * 200;
+          if (!best || score > best.score) best = { si, fr, w, h, rot, score };
+        }
+      }
+    }
+    if (!best) {
+      deferredKicks.push(it);
+      continue;
+    }
+    const targetSheet = sheets[best.si];
+    targetSheet.placed.push({
+      part: it.part,
+      x: best.fr.x,
+      y: best.fr.y,
+      w: best.w - clr,
+      h: best.h - clr,
+      rotated: Boolean(it.baseRotated) !== best.rot
+    });
+    targetSheet.usedArea += it.w * it.h;
+    splitFreeRects(frees[best.si], best.w, best.h, best.fr, minFreeSide);
+    packedKicks.push(it);
+  }
+  return finalizeKickFitCandidate(sheets, frees, packedKicks, deferredKicks, SW, SH, clr, minOffcut, strategy);
+}
+function pocketFillBestPair(rawSheets, kickItems, SW, SH, packW, packH, clr, allowRot, minOffcut, minFreeSide, mode, strategy) {
+  const { sheets, frees } = buildKickPocketState(rawSheets, packW, packH, clr, minFreeSide);
+  const avail = [...kickItems];
+  const packedKicks = [];
+  while (avail.length > 0) {
+    let best = null;
+    for (let ai = 0; ai < avail.length; ai++) {
+      const it2 = avail[ai];
+      const pw = it2.w + clr;
+      const ph = it2.h + clr;
+      const area = pw * ph;
+      const canRot = allowRot && it2.canRotate && Math.abs(it2.w - it2.h) > 0.1;
+      const opts = canRot ? [false, true] : [false];
+      for (let si = 0; si < sheets.length; si++) {
+        const free = frees[si];
+        for (let fi = 0; fi < free.length; fi++) {
+          const fr = free[fi];
+          for (const rot of opts) {
+            const w = rot ? ph : pw;
+            const h = rot ? pw : ph;
+            if (w > fr.w + 1e-6 || h > fr.h + 1e-6) continue;
+            const dw = fr.w - w;
+            const dh = fr.h - h;
+            const exact = (dw < 1 ? 1 : 0) + (dh < 1 ? 1 : 0);
+            const tinySliver = (dw > 0.5 && dw < 45 ? 1 : 0) + (dh > 0.5 && dh < 45 ? 1 : 0);
+            let score;
+            if (mode === "TIGHT") {
+              score = exact * 1e6 - tinySliver * 4e5 + area * 0.9 - Math.min(dw, dh) * 1800 - Math.max(dw, dh) * 10;
+            } else if (mode === "EXACT") {
+              score = exact * 5e5 - Math.min(dw, dh) * 3500 - Math.max(dw, dh) * 200 + area * 0.25;
+            } else if (mode === "AREA") {
+              score = area + exact * 15e4 - Math.min(dw, dh) * 800;
+            } else {
+              score = -Math.min(dw, dh) * 5e3 + area * 0.15 + exact * 2e5 - (fr.y + h) * 15;
+            }
+            if (!best || score > best.score) best = { ai, si, fr, w, h, rot, score };
+          }
+        }
+      }
+    }
+    if (!best) break;
+    const it = avail[best.ai];
+    const targetSheet = sheets[best.si];
+    targetSheet.placed.push({
+      part: it.part,
+      x: best.fr.x,
+      y: best.fr.y,
+      w: best.w - clr,
+      h: best.h - clr,
+      rotated: Boolean(it.baseRotated) !== best.rot
+    });
+    targetSheet.usedArea += it.w * it.h;
+    splitFreeRects(frees[best.si], best.w, best.h, best.fr, minFreeSide);
+    packedKicks.push(it);
+    avail.splice(best.ai, 1);
+  }
+  return finalizeKickFitCandidate(sheets, frees, packedKicks, avail, SW, SH, clr, minOffcut, strategy);
+}
+function fitBestToeKicksIntoMainSheets(mainGroup, mainItems, kickItems, S2, dir, dims, targetSheetCount, origS) {
+  if (!mainGroup.sheets.length || targetSheetCount <= 0 || !kickItems.length) return null;
+  const started = Date.now();
+  const { width: SW, height: SH } = usableSheetSize(S2.sheetW, S2.sheetH, S2);
+  const clr = S2.partClearance || S2.bitDiameter * 1.05;
+  const packW = SW + clr;
+  const packH = SH + clr;
+  const allowRot = !S2.grainLock;
+  const sheetArea = SW * SH;
+  const minKickSide = Math.min(...kickItems.map((it) => Math.min(it.w, it.h) + clr));
+  const minFreeSide = Math.max(4, Math.min(30, minKickSide - 0.1));
+  const rawMainSheets = unapplySheetEdgeOffsets(mainGroup.sheets, S2);
+  let best = null;
+  const consider = (cand) => {
+    if (!cand || cand.sheets.length > targetSheetCount) return;
+    if (isBetterKickCandidate(cand, best)) best = cand;
+  };
+  const orders = [
+    { name: "area_desc", items: [...kickItems].sort((a, b) => b.w * b.h - a.w * a.h || Math.max(b.w, b.h) - Math.max(a.w, a.h)) },
+    { name: "area_asc", items: [...kickItems].sort((a, b) => a.w * a.h - b.w * b.h || Math.min(a.w, a.h) - Math.min(b.w, b.h)) },
+    { name: "max_side_desc", items: [...kickItems].sort((a, b) => Math.max(b.w, b.h) - Math.max(a.w, a.h) || b.w * b.h - a.w * a.h) },
+    { name: "min_side_desc", items: [...kickItems].sort((a, b) => Math.min(b.w, b.h) - Math.min(a.w, a.h) || b.w * b.h - a.w * a.h) },
+    { name: "perim_desc", items: [...kickItems].sort((a, b) => b.w + b.h - (a.w + a.h) || b.w * b.h - a.w * a.h) }
+  ];
+  for (const order of orders) {
+    consider(pocketFillOrdered(rawMainSheets, order.items, SW, SH, packW, packH, clr, allowRot, S2.minOffcut, minFreeSide, `kick-pocket/${order.name}`));
+  }
+  for (const mode of BEST_PAIR_MODES) {
+    consider(pocketFillBestPair(rawMainSheets, kickItems, SW, SH, packW, packH, clr, allowRot, S2.minOffcut, minFreeSide, mode, `kick-bp/${mode}`));
+  }
+  const shuffles = kickItems.length <= 24 ? 16 : 8;
+  for (let seed = 1; seed <= shuffles; seed++) {
+    if (best && best.deferredKicks.length === 0) break;
+    const shuffled = seededShuffle(kickItems, seed * 31 + 7);
+    consider(pocketFillOrdered(rawMainSheets, shuffled, SW, SH, packW, packH, clr, allowRot, S2.minOffcut, minFreeSide, `kick-rand/${seed}`));
+  }
+  if (best && best.deferredKicks.length > 0 && Date.now() - started < 400) {
+    const mainSet = new Set(mainItems);
+    const mainSorted = [...mainItems].sort(SORTS.area_desc);
+    const jointOrders = [orders[0], orders[2], orders[1]];
+    for (const order of jointOrders) {
+      if (Date.now() - started >= 450) break;
+      const customOrder = [...mainSorted, ...order.items];
+      for (const heur of ["CP", "BSSF"]) {
+        const res = maxRectsPack(customOrder, packW, packH, "area_desc", heur, allowRot, clr, targetSheetCount, S2.minOffcut, 0, minFreeSide, {
+          sheetFirst: true,
+          customOrder
+        });
+        if (res.sheets.length > targetSheetCount) continue;
+        const unplacedSet = new Set(res.unplaced);
+        if (mainItems.some((m) => !mainSet.has(m) || unplacedSet.has(m))) continue;
+        const packedKicks = kickItems.filter((k) => !unplacedSet.has(k));
+        const deferredKicks = kickItems.filter((k) => unplacedSet.has(k));
+        consider(finalizeKickFitCandidate(res.sheets, res.freeFinal, packedKicks, deferredKicks, SW, SH, clr, S2.minOffcut, `kick-joint/${order.name}/${heur}`));
+      }
+    }
+    const curBest = best;
+    if (curBest.deferredKicks.length > 0 && Date.now() - started < 450) {
+      const sortedDeferred = [...curBest.deferredKicks].sort((a, b) => b.w * b.h - a.w * a.h);
+      let trialPacked = [...curBest.packedKicks];
+      let trialDeferred = [...sortedDeferred];
+      for (const candidateKick of sortedDeferred) {
+        if (Date.now() - started >= 550) break;
+        const pool = [...mainItems, ...trialPacked, candidateKick];
+        let fitRes = null;
+        for (const mode of ["TIGHT", "EXACT", "AREA"]) {
+          const r3 = bestPairSheetPack(pool, packW, packH, allowRot, clr, targetSheetCount, S2.minOffcut, mode, 2, 3);
+          if (r3.unplaced.length === 0 && r3.sheets.length <= targetSheetCount) {
+            fitRes = { sheets: r3.sheets, freeFinal: r3.freeFinal, strategy: `kick-joint-bp/${mode}` };
+            break;
+          }
+        }
+        if (fitRes) {
+          const nextPacked = [...trialPacked, candidateKick];
+          const nextDeferred = trialDeferred.filter((k) => k !== candidateKick);
+          const built = finalizeKickFitCandidate(fitRes.sheets, fitRes.freeFinal, nextPacked, nextDeferred, SW, SH, clr, S2.minOffcut, fitRes.strategy);
+          if (built) {
+            trialPacked = nextPacked;
+            trialDeferred = nextDeferred;
+            consider(built);
+          }
+        }
+      }
+    }
+  }
+  if (!best) return null;
+  const win = best;
+  const [mat, thk, mid] = mainGroup.key.split("@");
+  win.sheets.forEach((s, idx) => {
+    s.key = mainGroup.key;
+    s.material = mat;
+    s.matId = mid && mid !== "def" ? mid : null;
+    s.thickness = parseFloat(thk);
+    s.sheetW = dims.w;
+    s.sheetH = dims.h;
+    s.index = idx;
+    s.strategy = `${win.strategy}+kick-cap`;
+    s.util = s.usedArea / sheetArea;
+  });
+  applySheetEdgeOffsets(win.sheets, S2);
+  const deferredParts = toDeferredParts(win.deferredKicks);
+  const group = {
+    key: mainGroup.key,
+    material: mat,
+    matId: mid && mid !== "def" ? mid : null,
+    thickness: parseFloat(thk),
+    sheets: win.sheets,
+    partCount: mainItems.length + win.packedKicks.length,
+    totalArea: mainItems.reduce((a, i) => a + i.w * i.h, 0) + win.packedKickArea,
+    avgUtil: win.sheets.length ? win.sheets.reduce((a, s) => a + s.util, 0) / win.sheets.length : 0,
+    unplaced: 0,
+    unplacedParts: [],
+    deferredParts,
+    kickCapSheetsSaved: 0,
+    strategy: `${mainGroup.strategy}+kick-cap [${dir}]`,
+    clampAxis: dir
+  };
+  if (dir === "Y") untransposeGroup(group);
+  optimizeSheetsBottomLeft(group.sheets, origS);
+  return {
+    group,
+    packedKickArea: win.packedKickArea,
+    packedKickCount: win.packedKicks.length,
+    deferredCount: win.deferredKicks.length
+  };
+}
+function makeFrameSettings(S, dims, dir) {
+  const S2 = { ...S, sheetW: dims.w, sheetH: dims.h };
+  if (dir === "Y") {
+    S2.sheetW = dims.h;
+    S2.sheetH = dims.w;
+    S2.cncSimulation = { ...S.cncSimulation, origin: transposeOrigin(S.cncSimulation.origin) };
+  }
+  return S2;
+}
+function pickBetterGroup(g, alt) {
+  const gBestOff = g.sheets.reduce((m, s) => s.offcuts.reduce((om, o) => Math.max(om, o.w * o.h), m), 0);
+  const aBestOff = alt.sheets.reduce((m, s) => s.offcuts.reduce((om, o) => Math.max(om, o.w * o.h), m), 0);
+  const betterAlt = alt.unplaced < g.unplaced || alt.unplaced === g.unplaced && (alt.sheets.length < g.sheets.length || alt.sheets.length === g.sheets.length && (aBestOff > gBestOff + 1 || Math.abs(aBestOff - gBestOff) <= 1 && alt.avgUtil > g.avgUtil + 1e-4));
+  return betterAlt ? alt : g;
 }
 function nestParts(parts, S) {
   const out = [];
@@ -6722,22 +7060,21 @@ function nestParts(parts, S) {
     const direction = chooseNestDirection(orientedForStock, dims, S);
     const { offcutSheets, remaining } = prepackSavedOffcuts(rawItems, key, S, direction);
     const remainingOriented = orientItemsForSheet(remaining, dims);
-    const runDir = (dir) => {
-      const itemsInFrame = dir === "Y" ? remainingOriented.map((i) => ({ ...i, w: i.h, h: i.w })) : remainingOriented;
-      const S2 = { ...S, sheetW: dims.w, sheetH: dims.h };
-      if (dir === "Y") {
-        S2.sheetW = dims.h;
-        S2.sheetH = dims.w;
-        S2.cncSimulation = { ...S.cncSimulation, origin: transposeOrigin(S.cncSimulation.origin) };
-      }
+    const runRaw = (itemsList, dir) => {
+      const itemsInFrame = dir === "Y" ? itemsList.map((i) => ({ ...i, w: i.h, h: i.w })) : itemsList;
+      const S2 = makeFrameSettings(S, dims, dir);
       const res = nestGroupSync(itemsInFrame, key, S2);
+      res.clampAxis = dir;
+      return { group: res, S2 };
+    };
+    const finalizeDir = (raw) => {
+      const res = raw.group;
       res.sheets.forEach((s) => {
         s.sheetW = dims.w;
         s.sheetH = dims.h;
       });
-      if (dir === "Y") untransposeGroup(res);
+      if (res.clampAxis === "Y") untransposeGroup(res);
       optimizeSheetsBottomLeft(res.sheets, S);
-      res.clampAxis = dir;
       return res;
     };
     let g;
@@ -6758,14 +7095,57 @@ function nestParts(parts, S) {
         clampAxis: direction
       };
     } else {
-      g = runDir(direction);
       const altDir = direction === "X" ? "Y" : "X";
-      if (fitsInDirection(remainingOriented, dims, S, altDir) > 0) {
-        const alt = runDir(altDir);
-        const gBestOff = g.sheets.reduce((m, s) => s.offcuts.reduce((om, o) => Math.max(om, o.w * o.h), m), 0);
-        const aBestOff = alt.sheets.reduce((m, s) => s.offcuts.reduce((om, o) => Math.max(om, o.w * o.h), m), 0);
-        const betterAlt = alt.unplaced < g.unplaced || alt.unplaced === g.unplaced && (alt.sheets.length < g.sheets.length || alt.sheets.length === g.sheets.length && (aBestOff > gBestOff + 1 || Math.abs(aBestOff - gBestOff) <= 1 && alt.avgUtil > g.avgUtil + 1e-4));
-        if (betterAlt) g = alt;
+      const canRunAlt = fitsInDirection(remainingOriented, dims, S, altDir) > 0;
+      g = finalizeDir(runRaw(remainingOriented, direction));
+      if (canRunAlt) {
+        const alt = finalizeDir(runRaw(remainingOriented, altDir));
+        g = pickBetterGroup(g, alt);
+      }
+      const canCapKicks = S.kickInNesting !== false && S.kickFitExistingSheets !== false;
+      if (canCapKicks && g.sheets.length > 1) {
+        const mainOriented = remainingOriented.filter((it) => !isToeKickPart(it.part));
+        const kickOriented = remainingOriented.filter((it) => isToeKickPart(it.part));
+        if (mainOriented.length > 0 && kickOriented.length > 0) {
+          const usableBase = usableSheetSize(dims.w, dims.h, S);
+          const mainRealArea = mainOriented.reduce((sum, it) => sum + it.w * it.h, 0);
+          const mainMinSheets = Math.max(1, Math.ceil(mainRealArea / Math.max(1, usableBase.width * usableBase.height) - 1e-6));
+          if (g.sheets.length > mainMinSheets) {
+            const dirsToTry = [direction];
+            if (fitsInDirection(mainOriented, dims, S, altDir) > 0) dirsToTry.push(altDir);
+            let bestMainSheets = g.sheets.length;
+            let bestCapped = null;
+            for (const dir of dirsToTry) {
+              const mainRaw = runRaw(mainOriented, dir);
+              if (!mainRaw.group.sheets.length || mainRaw.group.unplaced > g.unplaced) continue;
+              if (mainRaw.group.sheets.length >= g.sheets.length) continue;
+              if (mainRaw.group.sheets.length > bestMainSheets) continue;
+              const mainItemsFrame = dir === "Y" ? mainOriented.map((i) => ({ ...i, w: i.h, h: i.w })) : mainOriented;
+              const kickItemsFrame = dir === "Y" ? kickOriented.map((i) => ({ ...i, w: i.h, h: i.w })) : kickOriented;
+              const capped = fitBestToeKicksIntoMainSheets(
+                mainRaw.group,
+                mainItemsFrame,
+                kickItemsFrame,
+                mainRaw.S2,
+                dir,
+                dims,
+                mainRaw.group.sheets.length,
+                S
+              );
+              if (!capped) continue;
+              const betterCap = !bestCapped || mainRaw.group.sheets.length < bestMainSheets || mainRaw.group.sheets.length === bestMainSheets && (capped.packedKickArea > bestCapped.packedKickArea + 0.5 || Math.abs(capped.packedKickArea - bestCapped.packedKickArea) <= 0.5 && capped.packedKickCount > bestCapped.packedKickCount);
+              if (betterCap) {
+                bestMainSheets = mainRaw.group.sheets.length;
+                bestCapped = capped;
+              }
+            }
+            if (bestCapped) {
+              const saved = g.sheets.length - bestCapped.group.sheets.length;
+              bestCapped.group.kickCapSheetsSaved = bestCapped.deferredCount > 0 ? saved : 0;
+              g = bestCapped.group;
+            }
+          }
+        }
       }
       if (!g.strategy.endsWith("]")) g.strategy = `${g.strategy} [${g.clampAxis}]`;
     }

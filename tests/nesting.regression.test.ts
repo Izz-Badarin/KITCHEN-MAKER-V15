@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { DEFAULT_SETTINGS, defaultPlyId, makeCabinet, migrateSettings } from "../src/lib/defaults";
 import { nestingCsv } from "../src/lib/export";
 import { generateCabinetParts, generatePanelParts } from "../src/lib/model";
-import { grainAxisOnSheet, layoutIsValid, nestingPartKey, nestingMaterialGroupKey, nestParts, nestSheetEdgeMargins, NEST_BOTTOM_LEFT_TARGET_MARGIN, NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, placedFeaturePoint, runNesting, type NestRunProgress } from "../src/lib/nesting";
+import { grainAxisOnSheet, isToeKickPart, layoutIsValid, nestingPartKey, nestingMaterialGroupKey, nestParts, nestSheetEdgeMargins, NEST_BOTTOM_LEFT_TARGET_MARGIN, NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, placedFeaturePoint, runNesting, type NestRunProgress } from "../src/lib/nesting";
 import type { Part, Settings } from "../src/types";
 
 const settings: Settings = {
@@ -533,7 +533,65 @@ void runNesting(lockedParts, { ...settings, maxSheets: 1 }, () => {}, () => fals
         assert.ok(1220 - repackMaxX >= 4.1 - 0.01 && 2440 - repackMaxY >= 4.1 - 0.01,
           "shifted sheet strictly keeps >= 4.1mm Top & Right clearance");
 
-        console.log("PASS nesting: adaptive 10mm bottom-left margin without extra sheets, seven-sheet solid-board packing, long-panel edge clearance, background-throttled search, per-material sheet sizes, saved offcut pre-pack, origin clearances, cutter clearance, rotation locks, grain-axis mapping, and live strategy progress");
+        // ---- Smart Toe-Kick Sheet Cap regression tests ----
+        assert.equal(isToeKickPart({ cabId: "c1", name: "Toe kick front" }), true, "detects cabinet toe kick front");
+        assert.equal(isToeKickPart({ cabId: "c1", name: "Toe kick side" }), true, "detects cabinet toe kick side");
+        assert.equal(isToeKickPart({ cabId: "room:plinth:run-1", name: "Continuous Plinth Fascia (run-1)" }), true, "detects continuous room plinth");
+        assert.equal(isToeKickPart({ cabId: "room:plinth:x", name: "Custom strip" }), true, "detects room:plinth:* cabId regardless of name");
+        assert.equal(isToeKickPart({ cabId: "c1", name: "Left side" }), false, "does not misclassify main cabinet panel");
+        assert.equal(DEFAULT_SETTINGS.kickFitExistingSheets, true, "Fit Toe Kicks defaults to ON");
+
+        // Main panel leaves a 1210 × 210mm pocket on a 1220 × 2440 sheet (usable ≈ 1211.8 × 2431.8)
+        // Toe kicks: two 590×100 + one 800×100 + one 1150×180 continuous plinth -> overflow when forced
+        const capSettings: Settings = { ...DEFAULT_SETTINGS, sheetW: 1220, sheetH: 2440, sheetMargin: 4.1, partClearance: 6.01, maxSheets: 10, kickInNesting: true };
+        const capMain = part("Main Body Panel", 1210, 2210);
+        const capKickA: Part = { ...part("Toe kick front", 800, 100), cabId: "cab-1", cabName: "B1" };
+        const capKickB: Part = { ...part("Toe kick side", 590, 100), cabId: "cab-1", cabName: "B1" };
+        const capKickC: Part = { ...part("Toe kick side", 590, 100), cabId: "cab-2", cabName: "B2" };
+        const capPlinth: Part = { ...part("Continuous Plinth Fascia (run-1)", 1150, 180), cabId: "room:plinth:run-1", cabName: "Room Elements" };
+        const capPool = [capMain, capKickA, capKickB, capKickC, capPlinth];
+
+        // With Fit Toe Kicks OFF, all pieces must nest (2 sheets)
+        const uncappedGroup = nestParts(capPool, { ...capSettings, kickFitExistingSheets: false })[0];
+        assert.equal(uncappedGroup.sheets.length, 2, "turning Fit Toe Kicks OFF allows opening an extra sheet for toe kicks");
+        assert.equal(uncappedGroup.deferredParts?.length ?? 0, 0, "no parts are deferred when Fit Toe Kicks is OFF");
+        assert.equal(uncappedGroup.unplaced, 0, "all parts nest when Fit Toe Kicks is OFF");
+
+        // With Fit Toe Kicks ON (and omitted/default undefined), cap to 1 sheet, maximize packed toe-kick area, defer leftovers
+        const cappedGroup = nestParts(capPool, { ...capSettings, kickFitExistingSheets: true })[0];
+        assert.equal(cappedGroup.sheets.length, 1, "Fit Toe Kicks ON caps layout to the 1 main-part sheet");
+        assert.equal(cappedGroup.unplaced, 0, "deferred toe kicks are never reported as unplaced errors");
+        assert.equal(cappedGroup.unplacedParts.length, 0, "unplacedParts remains empty when toe kicks are cleanly deferred");
+        assert.ok((cappedGroup.deferredParts?.length ?? 0) > 0, "leftover toe kicks are listed in deferredParts");
+        assert.equal(cappedGroup.kickCapSheetsSaved, 1, "records exactly 1 sheet saved");
+        assert.ok(cappedGroup.sheets[0].placed.some((p) => p.part.name === "Main Body Panel"), "main panel is guaranteed placed");
+        assert.ok(
+          cappedGroup.sheets[0].placed.some((p) => p.part.name === "Continuous Plinth Fascia (run-1)"),
+          "best-area selection chooses the 1150x180 continuous plinth (207,000 mm²) over smaller strips",
+        );
+        // Check default undefined behaves identically to true
+        const defaultCapGroup = nestParts(capPool, { ...capSettings, kickFitExistingSheets: undefined })[0];
+        assert.equal(defaultCapGroup.sheets.length, 1, "undefined kickFitExistingSheets defaults to ON");
+        assert.ok((defaultCapGroup.deferredParts?.length ?? 0) > 0, "default undefined also tracks deferred toe kicks");
+
+        // Verify toe-kick-only group never drops pieces
+        const kickOnlyGroup = nestParts([capKickA, capKickB, capPlinth], { ...capSettings, sheetW: 1200, sheetH: 250, kickFitExistingSheets: true })[0];
+        assert.equal(kickOnlyGroup.deferredParts?.length ?? 0, 0, "toe-kick-only group never defers pieces");
+        assert.ok(kickOnlyGroup.sheets.length >= 2, "toe-kick-only group opens extra sheets as needed");
+
+        // Verify async runNesting path matches sync sheet-cap behavior
+        return runNesting(capPool, { ...capSettings, kickFitExistingSheets: true, timeBudget: 4 }, () => {}, () => false).then((asyncGroups) => {
+          const ag = asyncGroups[0];
+          assert.equal(ag.sheets.length, 1, "async runNesting also caps toe kicks to 1 main-part sheet");
+          assert.equal(ag.unplaced, 0, "async capped group reports zero unplaced errors");
+          assert.ok((ag.deferredParts?.length ?? 0) > 0, "async capped group lists deferred toe kicks");
+          assert.equal(ag.kickCapSheetsSaved, 1, "async capped group records 1 sheet saved");
+          assert.ok(
+            ag.sheets[0].placed.some((p) => p.part.name === "Continuous Plinth Fascia (run-1)"),
+            "async best-area selection packs the largest-area continuous plinth",
+          );
+          console.log("PASS nesting: smart toe-kick sheet cap (sync & async, continuous plinths, best-area subset, deferred list, override OFF, kick-only safety), adaptive 10mm bottom-left margin without extra sheets, seven-sheet solid-board packing, long-panel edge clearance, background-throttled search, per-material sheet sizes, saved offcut pre-pack, origin clearances, cutter clearance, rotation locks, grain-axis mapping, and live strategy progress");
+        });
       });
   })
   .catch((error: unknown) => {

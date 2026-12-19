@@ -270,6 +270,7 @@ export function SettingsTab({
     if (group === "Nesting") Object.assign(additionalDefaults, {
       grainLock: DEFAULT_SETTINGS.grainLock,
       kickInNesting: DEFAULT_SETTINGS.kickInNesting,
+      kickFitExistingSheets: DEFAULT_SETTINGS.kickFitExistingSheets,
       nestFrom: DEFAULT_SETTINGS.nestFrom,
       nestDirection: DEFAULT_SETTINGS.nestDirection,
       mdfSheet: DEFAULT_SETTINGS.mdfSheet,
@@ -610,6 +611,18 @@ export function SettingsTab({
                     <label className="flex items-center gap-2 inp !py-2 cursor-pointer text-[13px] text-ink-200">
                       <input type="checkbox" className="chk" checked={settings.kickInNesting !== false} onChange={(e) => setSettings({ ...settings, kickInNesting: e.target.checked })} />
                       Include toe kick parts
+                    </label>
+                  </Field>
+                  <Field label="Fit toe kicks on existing sheets">
+                    <label className={`flex items-center gap-2 inp !py-2 text-[13px] ${settings.kickInNesting === false ? "opacity-50 cursor-not-allowed text-ink-400" : "cursor-pointer text-ink-200"}`}>
+                      <input
+                        type="checkbox"
+                        className="chk"
+                        disabled={settings.kickInNesting === false}
+                        checked={settings.kickFitExistingSheets !== false}
+                        onChange={(e) => setSettings({ ...settings, kickFitExistingSheets: e.target.checked })}
+                      />
+                      Prevent extra sheets (defer leftovers)
                     </label>
                   </Field>
                   <Field label="Nesting from">

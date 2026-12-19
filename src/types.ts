@@ -850,6 +850,8 @@ export interface Settings {
   hiddenFrontInset: number;
   /** include the toe kick parts in nesting / cut list */
   kickInNesting: boolean;
+  /** cap nesting to main-part sheet count by fitting the best subset of toe kicks & continuous plinths into existing sheets */
+  kickFitExistingSheets?: boolean;
   /** add 10mm CNC vacuum-table clamping holes in free areas of the sheet when exporting DXF */
   clampHoles: boolean;
 
