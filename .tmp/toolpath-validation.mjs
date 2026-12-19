@@ -801,6 +801,180 @@ function migrateManufacturingMethods(raw) {
   if (qarnawiPreset && !out.some((m) => m.id === QARNAWI_METHOD_ID)) out.splice(Math.min(3, out.length), 0, qarnawiPreset);
   return out;
 }
+var STANDARD_SHELF_BASELINE = {
+  shelfGapMin: 300,
+  shelfGapMax: 350,
+  shelfGapTarget: 325,
+  shelfFrontSetback: 5,
+  shelfHoleCenter: 39,
+  shelfHoleSpacing: 32,
+  shelfHolesPerSide: 3,
+  shelfIncrease: 0.5
+};
+function resolveCabinetShelfSettings(cab, S) {
+  const list = S.manufacturingMethods?.length ? S.manufacturingMethods : defaultManufacturingMethods();
+  const method = (cab?.methodId ? list.find((m) => m.id === cab.methodId) : void 0) ?? list.find((m) => m.id === S.activeMethodId);
+  if (!method) return S;
+  const isExplicitCabMethod = Boolean(cab?.methodId && cab.methodId !== S.activeMethodId);
+  const isQarnawi = method.id === QARNAWI_METHOD_ID;
+  const ws = isQarnawi ? { ...QARNAWI_WORKSHOP_SNAPSHOT, ...method.workshopSettings ?? {} } : method.workshopSettings;
+  if (!ws && !isExplicitCabMethod) return S;
+  const effectiveWs = ws ?? (isExplicitCabMethod && S.activeMethodId === QARNAWI_METHOD_ID ? STANDARD_SHELF_BASELINE : void 0);
+  if (!effectiveWs || !isExplicitCabMethod && !isQarnawi) return S;
+  return {
+    ...S,
+    shelfGapMin: effectiveWs.shelfGapMin ?? S.shelfGapMin,
+    shelfGapMax: effectiveWs.shelfGapMax ?? S.shelfGapMax,
+    shelfGapTarget: effectiveWs.shelfGapTarget ?? S.shelfGapTarget,
+    shelfFrontSetback: effectiveWs.shelfFrontSetback ?? S.shelfFrontSetback,
+    shelfHoleCenter: effectiveWs.shelfHoleCenter ?? S.shelfHoleCenter,
+    shelfHoleSpacing: effectiveWs.shelfHoleSpacing ?? S.shelfHoleSpacing,
+    shelfHolesPerSide: effectiveWs.shelfHolesPerSide ?? S.shelfHolesPerSide,
+    shelfIncrease: effectiveWs.shelfIncrease ?? S.shelfIncrease
+  };
+}
+function defaultRoomConfig(preset = "straight") {
+  return applyRoomPreset(preset, {
+    preset,
+    walls: [],
+    openings: [],
+    fillers: [],
+    countertop: {
+      enabled: true,
+      autoFromBase: true,
+      thickness: 38,
+      frontOverhang: 30,
+      sideOverhang: 0,
+      backsplashH: 100,
+      materialName: "Compact Quartz 38mm",
+      color: "#cbd5e1",
+      cutouts: []
+    },
+    continuousPlinth: true,
+    snapToWall: true,
+    snapToNeighbor: true,
+    snapToGrid: true,
+    snapGridMm: 25,
+    cabinetClearanceMm: 0,
+    showWallsIn3D: true,
+    showCountertopIn3D: true,
+    showDimensions: true,
+    roomColorMode: "category"
+  });
+}
+function applyRoomPreset(preset, prev) {
+  const base = prev ?? defaultRoomConfig("straight");
+  let walls;
+  if (preset === "l-shape") {
+    walls = [
+      { id: "wall-back", label: "North Wall", x1: 0, y1: 0, x2: 3600, y2: 0, height: 2400, thickness: 120 },
+      { id: "wall-right", label: "East Wall", x1: 3600, y1: 0, x2: 3600, y2: 2600, height: 2400, thickness: 120 }
+    ];
+  } else if (preset === "u-shape") {
+    walls = [
+      { id: "wall-left", label: "West Wall", x1: 0, y1: 2400, x2: 0, y2: 0, height: 2400, thickness: 120 },
+      { id: "wall-back", label: "North Wall", x1: 0, y1: 0, x2: 3600, y2: 0, height: 2400, thickness: 120 },
+      { id: "wall-right", label: "East Wall", x1: 3600, y1: 0, x2: 3600, y2: 2400, height: 2400, thickness: 120 }
+    ];
+  } else if (preset === "galley") {
+    walls = [
+      { id: "wall-north", label: "North Wall", x1: 0, y1: 0, x2: 3600, y2: 0, height: 2400, thickness: 120 },
+      { id: "wall-south", label: "South Wall", x1: 0, y1: 2200, x2: 3600, y2: 2200, height: 2400, thickness: 120 }
+    ];
+  } else {
+    walls = [
+      { id: "wall-back", label: "Back Wall", x1: 0, y1: 0, x2: 3600, y2: 0, height: 2400, thickness: 120 }
+    ];
+  }
+  const wallIds = new Set(walls.map((w) => w.id));
+  return {
+    ...base,
+    preset,
+    walls,
+    openings: (base.openings ?? []).filter((op) => wallIds.has(op.wallId))
+  };
+}
+function arrangeCabinetsForPreset(cabinets, room) {
+  if (!cabinets.length) return cabinets;
+  const wallList = room.walls;
+  if (!wallList.length) return cabinets;
+  const placeOnNorth = (cabs, startX, wallY) => {
+    let x = startX;
+    return cabs.map((c) => {
+      const next = { ...c, plan: { x, z: wallY, rotDeg: 0 } };
+      x += c.width;
+      return next;
+    });
+  };
+  const placeOnSouth = (cabs, startX, wallY) => {
+    let x = startX;
+    return cabs.map((c) => {
+      const next = { ...c, plan: { x, z: wallY - c.depth, rotDeg: 180 } };
+      x += c.width;
+      return next;
+    });
+  };
+  const placeOnEast = (cabs, wallX, startZ) => {
+    let z = startZ;
+    return cabs.map((c) => {
+      const next = { ...c, plan: { x: wallX - c.depth, z, rotDeg: 90 } };
+      z += c.width;
+      return next;
+    });
+  };
+  const placeOnWest = (cabs, wallX, startZ) => {
+    let z = startZ;
+    return cabs.map((c) => {
+      const next = { ...c, plan: { x: wallX, z, rotDeg: 270 } };
+      z += c.width;
+      return next;
+    });
+  };
+  if (room.preset === "l-shape") {
+    const north = wallList[0];
+    const east = wallList[1] ?? wallList[0];
+    const eastWallX = Math.max(east.x1, east.x2);
+    const northSplit = Math.max(1, Math.ceil(cabinets.length * 0.6));
+    const northCabs = cabinets.slice(0, northSplit);
+    const eastCabs = cabinets.slice(northSplit);
+    const eastStartZ = eastCabs.length ? Math.max(...northCabs.map((c) => c.depth), 0) : 0;
+    return [
+      ...placeOnNorth(northCabs, Math.min(north.x1, north.x2), Math.min(north.y1, north.y2)),
+      ...placeOnEast(eastCabs, eastWallX, eastStartZ)
+    ].map((c, idx) => idx < cabinets.length ? c : cabinets[idx]);
+  }
+  if (room.preset === "u-shape") {
+    const west = wallList.find((w) => w.id === "wall-left") ?? wallList[0];
+    const north = wallList.find((w) => w.id === "wall-back") ?? wallList[1] ?? wallList[0];
+    const east = wallList.find((w) => w.id === "wall-right") ?? wallList[2] ?? wallList[0];
+    const n = cabinets.length;
+    const westCount = n >= 3 ? Math.floor(n / 3) : 0;
+    const eastCount = n >= 2 ? Math.floor((n - westCount) / 2) : 0;
+    const northCount = n - westCount - eastCount;
+    const westCabs = cabinets.slice(0, westCount);
+    const northCabs = cabinets.slice(westCount, westCount + northCount);
+    const eastCabs = cabinets.slice(westCount + northCount);
+    const northStartX = westCabs.length ? Math.max(...westCabs.map((c) => c.depth), 0) : Math.min(north.x1, north.x2);
+    const eastStartZ = northCabs.length ? Math.max(...northCabs.map((c) => c.depth), 0) : 0;
+    const westStartZ = northCabs.length ? Math.max(...northCabs.map((c) => c.depth), 0) : 0;
+    return [
+      ...placeOnWest(westCabs, Math.min(west.x1, west.x2), westStartZ),
+      ...placeOnNorth(northCabs, northStartX, Math.min(north.y1, north.y2)),
+      ...placeOnEast(eastCabs, Math.max(east.x1, east.x2), eastStartZ)
+    ];
+  }
+  if (room.preset === "galley") {
+    const north = wallList.find((w) => w.id === "wall-north") ?? wallList[0];
+    const south = wallList.find((w) => w.id === "wall-south") ?? wallList[1] ?? wallList[0];
+    const half = Math.ceil(cabinets.length / 2);
+    return [
+      ...placeOnNorth(cabinets.slice(0, half), Math.min(north.x1, north.x2), Math.min(north.y1, north.y2)),
+      ...placeOnSouth(cabinets.slice(half), Math.min(south.x1, south.x2), Math.max(south.y1, south.y2))
+    ];
+  }
+  const wall = wallList[0];
+  return placeOnNorth(cabinets, Math.min(wall.x1, wall.x2), Math.min(wall.y1, wall.y2));
+}
 
 // src/lib/defaults.ts
 var DEFAULT_LABEL_FIELDS = {
@@ -920,9 +1094,44 @@ var STOCK_PLY_NAME = "Default Polyboard";
 var PLY_WHITE = "#f2f1ed";
 var PLY_OAK_DEFAULT = "#c29b6c";
 var defaultPlyMaterials = () => [
-  { id: DEFAULT_PLY_ID, name: "Natural White Oak", color: PLY_OAK_DEFAULT, opacity: 1, solid: false },
-  { id: "ply-white", name: "Plywood White", color: PLY_WHITE, opacity: 1, solid: true }
+  { id: DEFAULT_PLY_ID, name: "Plywood", color: PLY_OAK_DEFAULT, opacity: 1, solid: false }
 ];
+function plyMaterialsOf(S) {
+  return Array.isArray(S.plyMaterials) && S.plyMaterials.length ? S.plyMaterials : defaultPlyMaterials();
+}
+function plyMaterialById(S, id) {
+  const lib = plyMaterialsOf(S);
+  if (id) {
+    const hit = lib.find((m) => m.id === id);
+    if (hit) return hit;
+  }
+  const def = lib.find((m) => m.id === S.defaultPlyId);
+  return def ?? lib[0];
+}
+var partMatName = (S, p) => {
+  if (p.material === "plywood") return plyMaterialById(S, p.matId ?? null).name;
+  if (p.material === "back") {
+    const ply = plyMaterialById(S, p.matId ?? null);
+    return ply.id === S.defaultPlyId ? "Back (veneer)" : `Back (veneer) \xB7 ${ply.name}`;
+  }
+  if (p.material === "mdf") return "MDF";
+  if (p.material === "glass") return "Glass (ref)";
+  return p.material;
+};
+function gapForCutBit(bitDiameter) {
+  if (!Number.isFinite(bitDiameter) || bitDiameter <= 0) return 4.01;
+  return Number((bitDiameter + 0.01).toFixed(2));
+}
+function formatCncSheetLabel(S, sheet, sheetIndex) {
+  const matName = partMatName(S, { material: sheet.material, matId: sheet.matId ?? null });
+  const thk = sheet.thickness ? ` ${sheet.thickness}mm` : "";
+  return `${matName}${thk} \u2014 Sheet ${sheetIndex + 1}`;
+}
+function formatCncSheetFilename(S, sheet, controller, ext) {
+  const matName = partMatName(S, { material: sheet.material, matId: sheet.matId ?? null });
+  const base = `${matName}_Sheet_${sheet.index + 1}_${sheet.thickness}mm_${controller}`.replace(/[^\w.-]+/g, "_").replace(/_+/g, "_").replace(/^_|_$/g, "");
+  return `${base}${ext}`;
+}
 var AVAILABLE_DRAWER_DEPTHS = [25, 30, 35, 40, 45, 50];
 var DEFAULT_SLIDE_HOLE_PATTERNS = {
   "25": [39, 71, 167, 231],
@@ -1295,13 +1504,15 @@ function migrateSettings(raw) {
   });
   for (const m of lib) {
     if (m.id === DEFAULT_PLY_ID && m.name === STOCK_PLY_NAME && m.color === DEFAULT_PLY_COLOR && !m.solid) {
-      m.name = "Natural White Oak";
+      m.name = "Plywood";
       m.color = PLY_OAK_DEFAULT;
       m.solid = false;
     } else if (m.id === DEFAULT_PLY_ID && m.name === "Plywood White" && m.color.toLowerCase() === PLY_WHITE.toLowerCase() && m.solid) {
-      m.name = "Natural White Oak";
+      m.name = "Plywood";
       m.color = PLY_OAK_DEFAULT;
       m.solid = false;
+    } else if (m.id === DEFAULT_PLY_ID && m.name === "Natural White Oak" && m.color.toLowerCase() === PLY_OAK_DEFAULT.toLowerCase() && !m.solid) {
+      m.name = "Plywood";
     }
   }
   base.plyMaterials = lib;
@@ -1502,7 +1713,8 @@ var DEFAULT_SETTINGS = {
     viewMode: "2d",
     machineHomeX: 0,
     machineHomeY: 3050,
-    machineParkZ: 120
+    machineParkZ: 120,
+    exactStopG61: true
   },
   toolpathValidationRecords: [],
   manufacturingMethods: defaultManufacturingMethods(),
@@ -1521,6 +1733,7 @@ function wastePctOf(S) {
   const v = Number(S?.bomWastePct);
   return Number.isFinite(v) ? Math.min(100, Math.max(0, v)) : 10;
 }
+var DEFAULT_SLIDE_CM = 50;
 var DRAWER_HOLE_PATTERNS = {
   25: [39, 71, 167, 231],
   30: [39, 71, 167, 231],
@@ -1702,6 +1915,195 @@ function normalizeDrawerProfiles(list) {
     out.splice(blumIdx >= 0 ? blumIdx + 1 : 1, 0, domicileProfile());
   }
   return out;
+}
+var HINGE_BRANDS = ["Blum Clip Top", "Blum Clip Top Blumotion", "Universal 35mm"];
+var mkDoor = (type = "single", p) => ({
+  type,
+  style: "overlay",
+  swing: "left",
+  material: "mdf",
+  mdfThk: DEFAULT_SETTINGS.mdfThk,
+  hingeBrand: HINGE_BRANDS[0],
+  hasHandle: true,
+  handlePos: "top",
+  ...p
+});
+var mkDrawer = (frontHeight = 200, p) => ({
+  id: uid(),
+  frontHeight,
+  hidden: false,
+  slideDepthCm: DEFAULT_SLIDE_CM,
+  frontMdf: false,
+  // MDF fronts are opt-in for every drawer
+  ...p
+});
+var mkColumn = (p) => ({
+  id: uid(),
+  width: 0,
+  shelves: 0,
+  door: null,
+  drawers: [],
+  drawerAlign: "bottom",
+  // drawer bank sits at the section bottom unless changed
+  ...p
+});
+var TYPE_META = {
+  custom: { label: "Custom Cabinet", desc: "Blank cabinet \u2014 configure everything", dims: [600, 720, 560], kick: true, kitchen: false },
+  base: { label: "Base Unit", desc: "Floor unit with toe kick", dims: [600, 720, 560], kick: true, kitchen: true },
+  doorBase: { label: "Door Base", desc: "Floor unit with double doors and shelf", dims: [600, 720, 560], kick: true, kitchen: true },
+  sinkBase: { label: "Sink Base", desc: "Double-door floor unit with clear interior", dims: [900, 720, 560], kick: true, kitchen: true },
+  cooktopBase: { label: "Cooktop Drawer Base", desc: "Shallow top drawer and two deep drawers", dims: [800, 720, 560], kick: true, kitchen: true },
+  wall: { label: "Wall Unit", desc: "No kick, wall hung", dims: [600, 720, 350], kick: false, kitchen: true },
+  openWall: { label: "Open Wall Shelves", desc: "Wall-mounted open shelving", dims: [600, 720, 350], kick: false, kitchen: true },
+  tall: { label: "Tall Unit", desc: "Pantry / oven housing", dims: [600, 2100, 560], kick: true, kitchen: true },
+  fridgeHousing: { label: "Refrigerator Housing", desc: "Full-height appliance opening with top storage", dims: [900, 2100, 650], kick: true, kitchen: true },
+  cornerBase: { label: "Corner Base", desc: "5-sided pentagon footprint", dims: [900, 720, 900], kick: true, kitchen: true },
+  cornerWall: { label: "Corner Wall", desc: "5-sided, wall hung", dims: [700, 720, 700], kick: false, kitchen: true },
+  baseDoorFixed: { label: "Base + Door & Fixed", desc: "Door over fixed panel", dims: [600, 720, 560], kick: true, kitchen: false },
+  L: { label: "L Cabinet", desc: "Side panels notched at top-front corner", dims: [600, 720, 560], kick: true, kitchen: true },
+  C: { label: "C Cabinet", desc: "Side panels with top + mid notches", dims: [600, 720, 560], kick: true, kitchen: true }
+};
+var DEFAULT_CUTS = {
+  lCutW: 27,
+  lCutH: 58,
+  cCutW: 27,
+  cCutTopH: 58,
+  cCutMidH: 75,
+  cCutOffsetFromBottom: 290
+};
+function shelfGap(H, n, S) {
+  return (H - n * S.bodyThk) / (n + 1);
+}
+function recommendedShelves(H, S) {
+  let bestN = -1;
+  let bestScore = Infinity;
+  for (let n = 0; n < 30; n++) {
+    const gap = shelfGap(H, n, S);
+    if (gap >= S.shelfGapMin && gap <= S.shelfGapMax) {
+      const sc = Math.abs(gap - S.shelfGapTarget);
+      if (sc < bestScore) {
+        bestScore = sc;
+        bestN = n;
+      }
+    }
+  }
+  if (bestN >= 0) return bestN;
+  for (let n = 0; n < 30; n++) {
+    const gap = shelfGap(H, n, S);
+    if (gap >= S.shelfGapMin - 25 && gap <= S.shelfGapMax + 25) {
+      const sc = Math.abs(gap - S.shelfGapTarget) * 2;
+      if (sc < bestScore) {
+        bestScore = sc;
+        bestN = n;
+      }
+    }
+  }
+  if (bestN >= 0) return bestN;
+  if (H >= 400) {
+    let fb = 1, fbScore = Infinity;
+    for (let n = 1; n < 30; n++) {
+      const sc = Math.abs(shelfGap(H, n, S) - S.shelfGapTarget);
+      if (sc < fbScore) {
+        fbScore = sc;
+        fb = n;
+      }
+    }
+    return fb;
+  }
+  return 0;
+}
+var row = (h, cols) => ({ id: uid(), h, columns: cols });
+function defaultRows(type, height, width, S = DEFAULT_SETTINGS) {
+  void width;
+  const effS = resolveCabinetShelfSettings({ methodId: S.activeMethodId }, S);
+  const kick = TYPE_META[type].kick ? effS.kickHeight : 0;
+  const BH = height - kick;
+  const shel = (H) => recommendedShelves(H, effS);
+  if (BH < 300) return [row(Math.max(80, BH), [mkColumn()])];
+  switch (type) {
+    case "custom":
+      return [row(BH, [mkColumn({ shelves: Math.max(1, shel(BH)) })])];
+    case "doorBase":
+      return [row(BH, [mkColumn({ shelves: Math.max(1, shel(BH)), door: mkDoor("double") })])];
+    case "sinkBase":
+      return [row(BH, [mkColumn({ door: mkDoor("double") })])];
+    case "cooktopBase": {
+      const top = Math.round(BH * 0.2);
+      const middle = Math.round(BH * 0.34);
+      const drawers = [top, middle, BH - top - middle].map((frontHeight) => mkDrawer(frontHeight, { frontMdf: true }));
+      return [row(BH, [mkColumn({ drawers })])];
+    }
+    case "wall":
+      return [row(BH, [mkColumn({ shelves: Math.max(2, shel(BH)) })])];
+    case "openWall":
+      return [row(BH, [mkColumn({ shelves: Math.max(2, shel(BH)) })])];
+    case "base": {
+      const top = Math.round(BH * 0.22);
+      const middle = Math.round(BH * 0.34);
+      const bottom = BH - top - middle;
+      const drawers = [top, middle, bottom].map((frontHeight) => mkDrawer(frontHeight, { frontMdf: true }));
+      return [row(BH, [mkColumn({ drawers })])];
+    }
+    case "L":
+    case "C":
+      return [row(BH, [mkColumn({ shelves: Math.max(1, shel(BH)) })])];
+    case "tall": {
+      const scale = Math.min(1, BH / 1600);
+      const drawerHeights = [300, 300, 600].map((v) => Math.round(v * scale));
+      const microwaveH = Math.round(1600 * scale) - drawerHeights.reduce((sum, v) => sum + v, 0);
+      const zones = [
+        row(drawerHeights[0], [mkColumn({ drawers: [mkDrawer(drawerHeights[0], { frontMdf: true })] })]),
+        row(drawerHeights[1], [mkColumn({ drawers: [mkDrawer(drawerHeights[1], { frontMdf: true })] })]),
+        row(drawerHeights[2], [mkColumn()]),
+        row(microwaveH, [mkColumn()])
+      ];
+      const storageH = BH - drawerHeights.reduce((sum, v) => sum + v, 0) - microwaveH;
+      if (storageH > 0) zones.push(row(storageH, [mkColumn({ shelves: shel(storageH) })]));
+      return zones;
+    }
+    case "fridgeHousing": {
+      const applianceH = Math.min(1800, BH);
+      const storageH = BH - applianceH;
+      const zones = [row(applianceH, [mkColumn()])];
+      if (storageH > 0) zones.push(row(storageH, [mkColumn({ shelves: shel(storageH) })]));
+      return zones;
+    }
+    case "cornerBase":
+    case "cornerWall":
+      return [row(BH, [mkColumn({ shelves: Math.max(1, shel(BH)) })])];
+    case "baseDoorFixed": {
+      const fixed = Math.min(200, Math.round(BH * 0.24));
+      return [row(fixed, [mkColumn()]), row(BH - fixed, [mkColumn({ shelves: Math.max(1, shel(BH - fixed)) })])];
+    }
+  }
+}
+function makeCabinet(type, w, h, d, name, settings = DEFAULT_SETTINGS, opts) {
+  const meta = TYPE_META[type];
+  const W = Math.max(120, Math.round(w));
+  const H = Math.max(120, Math.round(h));
+  const D = Math.max(100, Math.round(d));
+  const allowKick = meta.kick;
+  const explicitKick = opts?.kickHeight !== void 0 ? Number.isFinite(opts.kickHeight) && opts.kickHeight > 0 ? Math.round(opts.kickHeight * 10) / 10 : 0 : void 0;
+  const hasToeKick = allowKick ? explicitKick !== void 0 ? explicitKick > 0 && opts?.hasToeKick !== false : opts?.hasToeKick === true : false;
+  const effectiveKick = hasToeKick ? explicitKick ?? settings.kickHeight : 0;
+  return {
+    id: uid(),
+    name: name.trim() || meta.label,
+    type,
+    width: W,
+    height: H,
+    depth: D,
+    qty: 1,
+    isKitchen: false,
+    // kitchen mode is OFF until the user turns it on
+    hasToeKick,
+    ...explicitKick !== void 0 ? { kickHeight: hasToeKick ? effectiveKick : 0 } : !allowKick ? { kickHeight: 0 } : {},
+    hasFronts: ["base", "tall", "doorBase", "sinkBase", "cooktopBase"].includes(type),
+    hasBack: true,
+    // When toe kick is OFF, rows fill full cabinet height; otherwise rows fill H - kick.
+    rows: defaultRows(type, H, W, { ...settings, kickHeight: effectiveKick }),
+    ...DEFAULT_CUTS
+  };
 }
 var SETTINGS_META = [
   { key: "bodyThk", label: "Body / box plywood thickness", unit: "mm", group: "Materials" },
@@ -2029,6 +2431,16 @@ function relativeDifferencePercent(actual, reference) {
   if (!Number.isFinite(actual) || !Number.isFinite(reference) || reference <= 0) return null;
   return (actual - reference) / reference * 100;
 }
+function computeEqualStepDownDepths(totalDepth, maxStepDown) {
+  if (!Number.isFinite(totalDepth) || totalDepth <= 0) return [];
+  const safeStep = Number.isFinite(maxStepDown) && maxStepDown > 0 ? maxStepDown : totalDepth;
+  const passCount = Math.max(1, Math.ceil(totalDepth / safeStep - 1e-9));
+  const equalStep = totalDepth / passCount;
+  return Array.from(
+    { length: passCount },
+    (_, index) => index === passCount - 1 ? totalDepth : Number((equalStep * (index + 1)).toFixed(6))
+  );
+}
 var distance = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
 function stepoverPercent(tool) {
   return Number.isFinite(tool.stepOverPercent) && tool.stepOverPercent > 0 ? Math.min(tool.stepOverPercent, 100) : 40;
@@ -2122,33 +2534,61 @@ function pathsForGroove(part, grooveIndex, toolRadius, stepOverPercent) {
   const groove = part.grooves[grooveIndex];
   const horizontal = Math.abs(groove.x2 - groove.x1) >= Math.abs(groove.y2 - groove.y1);
   const toolDiameter = toolRadius * 2;
-  if (groove.width < toolDiameter) return [];
-  const laneSpacing = toolDiameter * Math.min(stepOverPercent, 100) / 100;
-  const passCount = Math.max(1, Math.ceil((groove.width - toolDiameter) / laneSpacing) + 1);
-  const lineOffsets = Array.from(
-    { length: passCount },
-    (_, index) => passCount === 1 ? 0 : -groove.width / 2 + toolRadius + index * (groove.width - toolDiameter) / (passCount - 1)
-  );
-  if (horizontal) {
-    const left = Math.min(groove.x1, groove.x2) + toolRadius;
-    const right = Math.max(groove.x1, groove.x2) - toolRadius;
-    const centerY = (groove.y1 + groove.y2) / 2;
-    return right > left ? lineOffsets.map((offset, index) => ({
-      id: `groove-${grooveIndex}-pass-${index + 1}`,
-      kind: "groove",
-      points: [[left, centerY + offset], [right, centerY + offset]],
-      closed: false
-    })) : [];
-  }
-  const bottom = Math.min(groove.y1, groove.y2) + toolRadius;
-  const top = Math.max(groove.y1, groove.y2) - toolRadius;
+  if (groove.width < toolDiameter - 1e-6) return [];
+  const laneSpacing = Math.max(0.25, toolDiameter * Math.min(stepOverPercent, 100) / 100);
   const centerX = (groove.x1 + groove.x2) / 2;
-  return top > bottom ? lineOffsets.map((offset, index) => ({
+  const centerY = (groove.y1 + groove.y2) / 2;
+  const minX = (horizontal ? Math.min(groove.x1, groove.x2) : centerX - groove.width / 2) + toolRadius;
+  const maxX = (horizontal ? Math.max(groove.x1, groove.x2) : centerX + groove.width / 2) - toolRadius;
+  const minY = (horizontal ? centerY - groove.width / 2 : Math.min(groove.y1, groove.y2)) + toolRadius;
+  const maxY = (horizontal ? centerY + groove.width / 2 : Math.max(groove.y1, groove.y2)) - toolRadius;
+  if (horizontal ? maxX <= minX + 1e-6 : maxY <= minY + 1e-6) return [];
+  const spanX = Math.max(0, maxX - minX);
+  const spanY = Math.max(0, maxY - minY);
+  if (Math.min(spanX, spanY) <= 0.05) {
+    const line = horizontal ? [[minX, (minY + maxY) / 2], [maxX, (minY + maxY) / 2]] : [[(minX + maxX) / 2, minY], [(minX + maxX) / 2, maxY]];
+    return [{
+      id: `groove-${grooveIndex}-pass-1`,
+      kind: "groove",
+      points: line,
+      closed: false
+    }];
+  }
+  const rings = [];
+  let inset = 0;
+  for (let guard = 0; guard < 200; guard++) {
+    const l = minX + inset;
+    const r = maxX - inset;
+    const b = minY + inset;
+    const t = maxY - inset;
+    if (r - l <= 0.05 || t - b <= 0.05) {
+      if (horizontal && r > l + 0.01) {
+        const my = (minY + maxY) / 2;
+        rings.push({ points: [[l, my], [r, my]], closed: false });
+      } else if (!horizontal && t > b + 0.01) {
+        const mx = (minX + maxX) / 2;
+        rings.push({ points: [[mx, b], [mx, t]], closed: false });
+      }
+      break;
+    }
+    rings.push({
+      points: [
+        [l, b],
+        [r, b],
+        [r, t],
+        [l, t]
+      ],
+      closed: true
+    });
+    inset += laneSpacing;
+  }
+  const ordered = rings.reverse();
+  return ordered.map((ring, index) => ({
     id: `groove-${grooveIndex}-pass-${index + 1}`,
     kind: "groove",
-    points: [[centerX + offset, bottom], [centerX + offset, top]],
-    closed: false
-  })) : [];
+    points: ring.points,
+    closed: ring.closed
+  }));
 }
 function generateToolpaths(part, toolInput, drillToolDiameter) {
   const { cutTool, drillTool } = toolAssignments(toolInput, drillToolDiameter);
@@ -2541,8 +2981,8 @@ var opsPanel = fixture({
 var opPaths = generateToolpaths(opsPanel, profile.toolDiameter);
 assert.deepEqual(
   opPaths.map((path) => path.kind),
-  ["profile", "cutout", "cutout", "hole", "hole", "hole", "hole", "groove", "groove", "groove", "groove"],
-  "area-clear holes and wide grooves receive parallel paths at the configured 40% stepover"
+  ["profile", "cutout", "cutout", "hole", "hole", "hole", "hole", "groove", "groove", "groove"],
+  "area-clear holes and wide grooves receive ArtCAM 2018 inside-out offset area-clearance passes"
 );
 assert.equal(opPaths.find((path) => path.id === "cutout-round")?.radius, 8, "round cutout centerline radius is compensated");
 assert.deepEqual(opPaths.find((path) => path.id === "cutout-square")?.points?.[0], [42, 12], "rectangular cutout path offsets inward");
@@ -2552,12 +2992,21 @@ assert.ok(
 );
 assert.ok(opPaths.some((path) => path.id === "hole-0-center" && path.radius === 0), "router-bored holes clear the center instead of leaving a plug");
 var groovePaths = opPaths.filter((path) => path.kind === "groove");
-var grooveStarts = groovePaths.map((path) => path.points?.[0]);
-assert.ok(grooveStarts.every((point) => point?.[0] === 22), "slot lanes start with radius compensation");
-assert.ok(groovePaths.every((path) => path.points?.[1]?.[0] === 78), "slot lanes end with radius compensation");
+assert.ok(groovePaths.length >= 2, "wide grooves generate multi-ring offset area clearance");
+var outerGroove = groovePaths[groovePaths.length - 1];
+assert.equal(outerGroove.closed, true, "final ArtCAM area-clearance pass closes cleanly on the exact pocket boundary");
+assert.deepEqual(
+  outerGroove.points,
+  [[22, 33], [78, 33], [78, 37], [22, 37]],
+  "outer groove finish ring follows the radius-compensated pocket perimeter"
+);
 assert.ok(
-  grooveStarts.slice(1).every((point, index) => point && grooveStarts[index] && point[1] - grooveStarts[index][1] <= 4 * 0.4 + 1e-8),
-  "slot lane spacing never exceeds the configured 40% of cutter diameter"
+  groovePaths[0].closed === true ? Math.min(...groovePaths[0].points.map((p) => p[0])) >= 22 : groovePaths[0].points[0][0] >= 22,
+  "innermost groove clearing pass stays inside the pocket perimeter"
+);
+assert.ok(
+  groovePaths.every((gp) => (gp.points ?? []).every(([x, y]) => x >= 22 - 1e-6 && x <= 78 + 1e-6 && y >= 33 - 1e-6 && y <= 37 + 1e-6)),
+  "all area-clearance groove passes stay strictly within the compensated pocket boundary"
 );
 var assignedPaths = generateToolpaths(opsPanel, profile);
 assert.ok(assignedPaths.filter((path) => path.kind !== "hole").every((path) => path.toolNumber === 1), "router operations use the active T1 cutter");
@@ -2711,4 +3160,33 @@ assert.equal(
   0,
   "default settings with 12-tool \u0639\u0632\u0627\u062A and 20-tool \u0645\u062D\u0645\u062F profiles pass settings validation cleanly"
 );
-console.log("PASS toolpath validation fixtures: rectangle, concave profile, cutouts, holes, grooves, stock/clamp clearance, CAM comparison, migration");
+assert.deepEqual(computeEqualStepDownDepths(16.5, 10), [8.25, 16.5], "16.5mm cut with 10mm max step-down splits into two equal 8.25mm passes");
+assert.deepEqual(computeEqualStepDownDepths(18, 10), [9, 18], "18mm cut with 10mm max step-down splits into two equal 9mm passes");
+assert.equal(gapForCutBit(6), 6.01, "6mm cut bit auto-sets part gap to 6.01mm");
+assert.equal(gapForCutBit(4), 4.01, "4mm cut bit auto-sets part gap to 4.01mm");
+assert.equal(
+  formatCncSheetLabel(DEFAULT_SETTINGS, { material: "back", matId: null, thickness: 5 }, 0),
+  "Back (veneer) 5mm \u2014 Sheet 1",
+  "CNC sheet UI label includes material name beside sheet number"
+);
+assert.equal(
+  formatCncSheetFilename(DEFAULT_SETTINGS, { material: "back", matId: null, thickness: 5, index: 0 }, "syntec-atc", ".TXT"),
+  "Back_veneer_Sheet_1_5mm_syntec-atc.TXT",
+  "CNC export filename includes material name beside sheet number"
+);
+var testCabs = [
+  makeCabinet("base", 600, 720, 560, "C1"),
+  makeCabinet("base", 600, 720, 560, "C2"),
+  makeCabinet("base", 600, 720, 560, "C3"),
+  makeCabinet("base", 600, 720, 560, "C4")
+];
+var lRoom = applyRoomPreset("l-shape");
+var lArranged = arrangeCabinetsForPreset(testCabs, lRoom);
+assert.ok(lArranged.some((c) => c.plan?.rotDeg === 90), "L-shape preset rotates trailing cabinets onto the east wall");
+var uRoom = applyRoomPreset("u-shape");
+var uArranged = arrangeCabinetsForPreset(testCabs, uRoom);
+assert.ok(uArranged.some((c) => c.plan?.rotDeg === 270) && uArranged.some((c) => c.plan?.rotDeg === 90), "U-shape preset distributes cabinets across west, north, and east walls");
+var gRoom = applyRoomPreset("galley");
+var gArranged = arrangeCabinetsForPreset(testCabs, gRoom);
+assert.ok(gArranged.some((c) => c.plan?.rotDeg === 0) && gArranged.some((c) => c.plan?.rotDeg === 180), "Galley preset splits cabinets across north and south walls");
+console.log("PASS toolpath validation fixtures: rectangle, concave profile, cutouts, holes, grooves, stock/clamp clearance, CAM comparison, migration, equal step-down, cut bit gap, sheet naming, room presets");

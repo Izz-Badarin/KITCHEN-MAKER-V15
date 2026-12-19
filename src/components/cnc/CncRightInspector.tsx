@@ -127,6 +127,8 @@ export function CncRightInspector({
   onChangeRampLengthMm,
   useCannedDrill,
   onChangeUseCannedDrill,
+  exactStopG61,
+  onChangeExactStopG61,
   vacuumControl,
   onChangeVacuumControl,
   optimizeRapids,
@@ -156,6 +158,7 @@ export function CncRightInspector({
   onDownloadAllProjectZip,
   batchExportMessage,
   estimatedSeconds,
+  sheetLabel,
 }: {
   step: CncPrimaryStepId;
   mode: CncWorkflowMode;
@@ -235,6 +238,8 @@ export function CncRightInspector({
   onChangeRampLengthMm: (v: number) => void;
   useCannedDrill: boolean;
   onChangeUseCannedDrill: (v: boolean) => void;
+  exactStopG61: boolean;
+  onChangeExactStopG61: (v: boolean) => void;
   vacuumControl: boolean;
   onChangeVacuumControl: (v: boolean) => void;
   optimizeRapids: boolean;
@@ -263,6 +268,7 @@ export function CncRightInspector({
   onDownloadAllProjectZip?: () => void;
   batchExportMessage: string;
   estimatedSeconds: number | null;
+  sheetLabel?: string;
 }) {
   const [tab, setTab] = useState<"setup" | "inspect" | "export">("setup");
   useEffect(() => {
@@ -345,6 +351,7 @@ export function CncRightInspector({
             onUseReadySyntecPreset={() => onSelectPresetMachine("syntec-e60-atc-verified")}
             batchExportMessage={batchExportMessage}
             estimatedSeconds={estimatedSeconds}
+            sheetLabel={sheetLabel}
           />
         ) : effectiveTab === "inspect" ? (
           <div className="p-2.5 space-y-2.5">
@@ -923,6 +930,10 @@ export function CncRightInspector({
                   <label className="flex items-center gap-1.5 text-[10px] text-ink-200">
                     <input type="checkbox" className="chk !h-3 !w-3" checked={useCannedDrill} onChange={(e) => onChangeUseCannedDrill(e.target.checked)} />
                     Canned drill cycles (G81 / G83)
+                  </label>
+                  <label className="flex items-center gap-1.5 text-[10px] text-ink-200">
+                    <input type="checkbox" className="chk !h-3 !w-3" checked={exactStopG61} onChange={(e) => onChangeExactStopG61(e.target.checked)} />
+                    Exact stop G61 (sharp 90° corners)
                   </label>
                   {postController !== "syntec-atc" && (
                     <label className="flex items-center gap-1.5 text-[10px] text-ink-200">

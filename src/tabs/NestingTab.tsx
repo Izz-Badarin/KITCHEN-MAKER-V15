@@ -4,7 +4,8 @@ import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, CircleStop, FileSpreadsheet,
 import type { Cabinet, ManualSheetPlacementMap, OffcutStockItem, PanelItem, PartMaterial, ProjectInfo, Settings } from "../types";
 import { MATERIAL_LABEL } from "../types";
 import { allProjectPartsMerged, partToggleId, type CutListOverrides, type GrainOverrides, type RotationOverrides, type SizeOverrides, type SkipNestOverrides } from "../lib/model";
-import { partMatName, plyMaterialById, uid } from "../lib/defaults";
+import { gapForCutBit, partMatName, plyMaterialById, uid } from "../lib/defaults";
+import { emitToast } from "../lib/toast";
 import { NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, applyManualPlacementsToGroups, evaluateSheetPlacements, runNesting, nestingPartKey, nestingMaterialGroupKey, partColor, placedFeaturePoint, placedOutline, grainAxisOnSheet, snapPlacementPosition, type NestGroup, type NestRunProgress, type PlacedPart, type Sheet } from "../lib/nesting";
 import NestWorker from "../lib/nesting.worker?worker&inline";
 import { buildDxf, buildDxfFromSheets, dxfFileDefs, plyGroupMatch } from "../lib/dxf";
@@ -437,7 +438,7 @@ export function NestingTab({
           <Package size={15} className="text-sky-600 dark:text-sky-400 shrink-0" />
           <span className="font-display text-[13px] font-semibold text-ink-100 truncate">Nesting Optimization — Sheet Layouts</span>
           <span className="hidden md:inline-block text-[11px] font-mono tabular-nums text-ink-400">
-            · {sheetsTotal} sheet{sheetsTotal === 1 ? "" : "s"} · {(avgUtil * 100).toFixed(1)}% util · clearance {settings.partClearance}mm · margin {settings.sheetMargin}mm
+            · {sheetsTotal} sheet{sheetsTotal === 1 ? "" : "s"} · {(avgUtil * 100).toFixed(1)}% util · bit Ø{settings.bitDiameter}mm · gap {settings.partClearance}mm · X+Y auto
           </span>
         </div>
         <div className="flex items-center gap-1.5 flex-wrap">
@@ -548,6 +549,27 @@ export function NestingTab({
 
           {setSettings && (
             <div className="flex flex-wrap items-center gap-1.5">
+              <label className="inline-flex items-center gap-1 rounded-[4px] border border-sky-500/40 bg-sky-50/70 dark:bg-sky-400/10 px-2 py-0.5 text-[11px] text-ink-200" title="Auto-updates part gap to Bit Ø + 0.01mm (e.g. 6mm → 6.01mm)">
+                <span className="font-medium whitespace-nowrap">Cut Bit</span>
+                <select
+                  className="inp !w-auto !py-0.5 !px-1 font-mono text-[10.5px]"
+                  value={[4, 6, 8, 10, 12].includes(settings.bitDiameter) ? settings.bitDiameter : "custom"}
+                  onChange={(e) => {
+                    const d = Number(e.target.value);
+                    if (!Number.isFinite(d) || d <= 0) return;
+                    const gap = gapForCutBit(d);
+                    setSettings({ ...settings, bitDiameter: d, partClearance: gap });
+                    emitToast(`Cut bit set to Ø${d}mm — part gap auto-set to ${gap}mm.`, "ok");
+                  }}
+                >
+                  {[4, 6, 8, 10, 12].map((d) => (
+                    <option key={d} value={d}>Ø{d}mm ({gapForCutBit(d)}mm)</option>
+                  ))}
+                  {![4, 6, 8, 10, 12].includes(settings.bitDiameter) && (
+                    <option value="custom">Ø{settings.bitDiameter}mm ({settings.partClearance}mm)</option>
+                  )}
+                </select>
+              </label>
               <label className={`inline-flex cursor-pointer items-center gap-1.5 rounded-[4px] border px-2 py-1 text-[11px] transition-colors ${
                 settings.kickInNesting !== false
                   ? "border-sky-500/45 bg-sky-50 text-sky-900 dark:border-sky-400/35 dark:bg-sky-400/12 dark:text-sky-100 font-medium"

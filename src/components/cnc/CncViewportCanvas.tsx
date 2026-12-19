@@ -145,6 +145,7 @@ export function CncViewportCanvas({
   placedSheet,
   allSheets,
   activeSheetIndex,
+  activeSheetLabel,
   onSheetIndexChange,
   margin,
   origin,
@@ -242,6 +243,7 @@ export function CncViewportCanvas({
   placedSheet: Sheet | null;
   allSheets: Sheet[];
   activeSheetIndex: number;
+  activeSheetLabel?: string;
   onSheetIndexChange: (idx: number) => void;
   margin: number;
   origin: WorkOrigin;
@@ -835,7 +837,9 @@ export function CncViewportCanvas({
               </Btn>
               <div className="flex items-center gap-0.5 rounded-[4px] border border-slate-200 dark:border-white/[0.08] px-1 py-0.5 shrink-0">
                 <Btn size="sm" variant="ghost" className="!p-0.5" disabled={activeSheetIndex <= 0} onClick={() => onSheetIndexChange(activeSheetIndex - 1)}><ChevronLeft size={12} /></Btn>
-                <span className="px-1 font-mono text-[10px] text-ink-200 tabular-nums whitespace-nowrap">Sheet {activeSheetIndex + 1}/{allSheets.length}</span>
+                <span className="px-1 font-mono text-[10px] text-ink-200 tabular-nums whitespace-nowrap">
+                  {activeSheetLabel ? `${activeSheetLabel} (${activeSheetIndex + 1}/${allSheets.length})` : `Sheet ${activeSheetIndex + 1}/${allSheets.length}`}
+                </span>
                 <Btn size="sm" variant="ghost" className="!p-0.5" disabled={activeSheetIndex >= allSheets.length - 1} onClick={() => onSheetIndexChange(activeSheetIndex + 1)}><ChevronRight size={12} /></Btn>
               </div>
             </>

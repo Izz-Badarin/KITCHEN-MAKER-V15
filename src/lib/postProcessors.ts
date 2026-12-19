@@ -116,12 +116,14 @@ const IsoGcodeEmitter: PostEmitter = {
           `(${header.programName})`,
           `(STOCK) (X=${header.stockW.toFixed(3)}, Y=${header.stockH.toFixed(3)}, Z=${header.stockThk.toFixed(3)})`,
           "G90 G80 G54",
+          "G61",
         ]
       : [
           ...opts.headerLines,
           `(${profile.vendor} ${profile.model} - ${header.programName} - SIDE:${header.side.toUpperCase()})`,
           opts.unitCode,
           "G90 G17",
+          "G61",
         ];
     let lineNo = opts.lineStep;
     const push = (cmd: string) => {
@@ -642,7 +644,7 @@ export class PostProcessorRegistry {
                       lineStep: 10,
                       toolChangeTemplate: "T{slot}\nG43 H{slot}",
                       supportsCannedDrill: false,
-                      headerLines: ["G90 G80 G54"],
+                      headerLines: ["G90 G80 G54", "G61"],
                       footerLines: ["G0 Z120.0000", "G0 X0.0000 Y3050.0000", "M5", "M30"],
                       precisionDigits: 4,
                     }

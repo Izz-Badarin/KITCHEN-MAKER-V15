@@ -61,7 +61,8 @@ import {
   recommendAtcToolForOperation,
 } from "../lib/atcTools";
 import { toSyntecCrlf } from "../lib/syntecPostProcessor";
-import { toolpathGeometrySignature, type Toolpath, type ToolpathSetup, type WorkOrigin } from "../lib/toolpath";
+import { toolpathGeometrySignature, computeEqualStepDownDepths, type Toolpath, type ToolpathSetup, type WorkOrigin } from "../lib/toolpath";
+import { formatCncSheetFilename, formatCncSheetLabel, gapForCutBit } from "../lib/defaults";
 import {
   generatePointToPointProgram,
   partCanonicalKey,
@@ -73,6 +74,7 @@ import { runCncValidation, type CncValidationIssue } from "../lib/cncValidation"
 import { downloadBlob, downloadRaw } from "../lib/export";
 import { createZipArchive } from "../lib/zip";
 import { useUiTheme } from "../lib/theme";
+import { emitToast } from "../lib/toast";
 import { Btn, Empty } from "../components/ui";
 import {
   CNC_PRIMARY_STEPS,
@@ -340,6 +342,7 @@ export function CncTab({
   const [holdDownMode, setHoldDownMode] = useState<CncHoldDownMode>(() => simCfg.holdDownMode ?? "none");
   const [onionSkinMm, setOnionSkinMm] = useState<number>(() => simCfg.onionSkinMm ?? 0.5);
   const [useCannedDrill, setUseCannedDrill] = useState<boolean>(() => simCfg.useCannedDrill ?? false);
+  const [exactStopG61, setExactStopG61] = useState<boolean>(() => simCfg.exactStopG61 ?? true);
   const [vacuumControl, setVacuumControl] = useState<boolean>(() => simCfg.vacuumControl ?? false);
   const [parkMode, setParkMode] = useState<CncParkMode>(() => simCfg.parkMode ?? "safe-z");
   const [optimizeRapids, setOptimizeRapids] = useState<boolean>(() => simCfg.optimizeRapids ?? true);
@@ -539,9 +542,9 @@ export function CncTab({
       ops,
       configuredProfile,
       { safeZ, origin },
-      { workOffset, materialZZero, useCannedDrill, machineHomeX, machineHomeY, machineParkZ },
+      { workOffset, materialZZero, useCannedDrill, exactStopG61, machineHomeX, machineHomeY, machineParkZ },
     );
-  }, [workflowMode, activePart, configuredProfile, operationsByPart, safeZ, origin, workOffset, materialZZero, useCannedDrill, machineHomeX, machineHomeY, machineParkZ]);
+  }, [workflowMode, activePart, configuredProfile, operationsByPart, safeZ, origin, workOffset, materialZZero, useCannedDrill, exactStopG61, machineHomeX, machineHomeY, machineParkZ]);
 
   const sheetSetup: ToolpathSetup = {
     stockWidth: placedSheet?.sheetW ?? 1220,
@@ -572,6 +575,7 @@ export function CncTab({
     holdDownMode,
     onionSkinMm,
     useCannedDrill,
+    exactStopG61,
     vacuumControl,
     parkMode,
     optimizeRapids: postController === "syntec-atc" ? false : optimizeRapids,
@@ -1171,9 +1175,11 @@ export function CncTab({
     if (!profile) return;
     const picked = profile.tools.find((t) => t.toolNumber === toolNumber);
     if (!picked) return;
+    const nextGap = picked.diameter > 0 ? gapForCutBit(picked.diameter) : settings.partClearance;
     setAcknowledged(false);
     setSettings({
       ...settings,
+      ...(picked.diameter > 0 ? { bitDiameter: picked.diameter, partClearance: nextGap } : {}),
       machineProfiles: (settings.machineProfiles ?? []).map((p) => {
         if (p.id !== profile.id) return p;
         return {
@@ -1193,6 +1199,29 @@ export function CncTab({
       }),
     });
     if (picked.spindleSpeed > 0) setSpindleRpm(picked.spindleSpeed);
+    if (picked.diameter > 0) {
+      emitToast(`Cut bit set to T${toolNumber} (Ø${picked.diameter}mm) — part gap auto-set to ${nextGap}mm.`, "ok");
+    }
+  };
+
+  const handleQuickActiveToolPatch = (patch: { maxStepDown?: number; feedRate?: number }) => {
+    if (!profile) return;
+    setAcknowledged(false);
+    setSettings({
+      ...settings,
+      machineProfiles: (settings.machineProfiles ?? []).map((p) => {
+        if (p.id !== profile.id) return p;
+        return {
+          ...p,
+          customConfigured: true,
+          ...(patch.maxStepDown != null ? { maxStepDown: patch.maxStepDown } : {}),
+          ...(patch.feedRate != null ? { feedRate: patch.feedRate } : {}),
+          tools: p.tools.map((t) =>
+            t.toolNumber === p.activeCutToolNumber ? { ...t, ...patch } : t,
+          ),
+        };
+      }),
+    });
   };
 
   const handleAutoSelectToolsForPart = (targetPartKey?: string) => {
@@ -1230,14 +1259,19 @@ export function CncTab({
 
   const isSyntecOutput = postController === "syntec-atc" || postController === "artcam-atc";
 
+  const activeSheetLabel = placedSheet ? formatCncSheetLabel(settings, placedSheet, placedSheet.index) : "Sheet 1";
+
   const handleDownloadCurrent = () => {
     if (!validationReport.canExport || !activeProgram) return;
-    const baseName =
-      workflowMode === "point-to-point" && activePart
-        ? `${activePart.cabName}-${activePart.name}-${postController}`
-        : `${placedSheet?.material ?? "sheet"}-${placedSheet?.thickness ?? 18}mm-sheet-${(placedSheet?.index ?? 0) + 1}-${postController}`;
     const payload = isSyntecOutput ? toSyntecCrlf(activeProgram) : activeProgram;
-    downloadRaw(`${baseName.replace(/[^\w.-]+/g, "_")}${activeProgramExt}`, payload, "text/plain");
+    const fname =
+      workflowMode === "point-to-point" && activePart
+        ? `${`${activePart.cabName}-${activePart.name}-${postController}`.replace(/[^\w.-]+/g, "_")}${activeProgramExt}`
+        : placedSheet
+          ? formatCncSheetFilename(settings, placedSheet, postController, activeProgramExt)
+          : `sheet_1_${postController}${activeProgramExt}`;
+    downloadRaw(fname, payload, "text/plain");
+    emitToast(`Downloaded ${fname}.`, "ok");
   };
 
   const handleDownloadAllSheets = (allProjectGroups = false) => {
@@ -1296,11 +1330,13 @@ export function CncTab({
           grp.unplaced,
         );
         if (res.issues.length) {
-          setBatchExportMessage(`Export blocked on ${grp.material.toUpperCase()} Sheet ${s.index + 1}: ${res.issues[0]}`);
+          const msg = `Export blocked on ${formatCncSheetLabel(settings, s, s.index)}: ${res.issues[0]}`;
+          setBatchExportMessage(msg);
+          emitToast(msg, "err");
           return;
         }
         files.push({
-          name: `${s.material}-${s.thickness}mm-sheet-${s.index + 1}-${postController}${ext}`.replace(/[^\w.-]+/g, "_"),
+          name: formatCncSheetFilename(settings, s, postController, ext),
           content: isSyntecOutput ? toSyntecCrlf(res.program) : res.program,
         });
       }
@@ -1309,14 +1345,17 @@ export function CncTab({
     if (files.length === 1) {
       downloadRaw(files[0].name, files[0].content, "text/plain");
       setBatchExportMessage(`Downloaded ${files[0].name}.`);
+      emitToast(`Downloaded ${files[0].name}.`, "ok");
       return;
     }
     const zipBytes = createZipArchive(files);
     const zipName = allProjectGroups
       ? `all-project-sheets-${postController}.zip`
       : `${activeGroup?.material ?? "sheet"}-${activeGroup?.thickness ?? 18}mm-all-sheets-${postController}.zip`;
-    downloadBlob(zipName.replace(/[^\w.-]+/g, "_"), new Blob([zipBytes as unknown as BlobPart], { type: "application/zip" }));
-    setBatchExportMessage(`Exported ${files.length} ready NC files into ${zipName}.`);
+    const safeZip = zipName.replace(/[^\w.-]+/g, "_");
+    downloadBlob(safeZip, new Blob([zipBytes as unknown as BlobPart], { type: "application/zip" }));
+    setBatchExportMessage(`Exported ${files.length} ready NC files into ${safeZip}.`);
+    emitToast(`Exported ${files.length} NC files to ${safeZip}.`, "ok");
   };
 
   // Keyboard shortcuts
@@ -1642,33 +1681,107 @@ export function CncTab({
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
-              {profile && (
-                <label className="inline-flex items-center gap-1 text-[9.5px] text-ink-400">
-                  <span className="whitespace-nowrap">Main Cut &amp; Hole Tool:</span>
-                  <select
-                    className="inp !w-auto !py-0.5 !px-1.5 font-mono text-[10px]"
-                    value={profile.activeCutToolNumber}
-                    onChange={(e) => handleQuickMainToolChange(Number(e.target.value))}
-                    aria-label="Main Cut & Hole ATC Tool"
-                  >
-                    {profile.tools
-                      .filter((t) => t.kind === "router" && (t.enabled || t.diameter > 0))
-                      .map((t) => (
-                        <option key={t.toolNumber} value={t.toolNumber}>
-                          T{t.toolNumber} · Ø{t.diameter}mm {t.name ? `(${t.name.slice(0, 18)})` : ""}
-                        </option>
-                      ))}
-                  </select>
-                </label>
-              )}
+              {profile && (() => {
+                const activeCutTool = profile.tools.find((t) => t.toolNumber === profile.activeCutToolNumber);
+                const curStepDown = activeCutTool?.maxStepDown ?? profile.maxStepDown ?? 10;
+                const curFeed = activeCutTool?.feedRate ?? profile.feedRate ?? 0;
+                const stockThk = activeSheet?.thickness ?? settings.bodyThk;
+                const passDepths = computeEqualStepDownDepths(stockThk, curStepDown);
+                const passSize = passDepths.length > 0 ? passDepths[0] : stockThk;
+                return (
+                  <>
+                    <label className="inline-flex items-center gap-1 text-[9.5px] text-ink-400">
+                      <span className="whitespace-nowrap">Cut Bit:</span>
+                      <select
+                        className="inp !w-auto !py-0.5 !px-1.5 font-mono text-[10px]"
+                        value={profile.activeCutToolNumber}
+                        onChange={(e) => handleQuickMainToolChange(Number(e.target.value))}
+                        aria-label="Main Cut & Hole ATC Tool"
+                      >
+                        {profile.tools
+                          .filter((t) => t.kind === "router" && (t.enabled || t.diameter > 0))
+                          .map((t) => (
+                            <option key={t.toolNumber} value={t.toolNumber}>
+                              T{t.toolNumber} · Ø{t.diameter}mm {t.name ? `(${t.name.slice(0, 16)})` : ""}
+                            </option>
+                          ))}
+                      </select>
+                    </label>
+                    <label className="inline-flex items-center gap-1 text-[9.5px] text-ink-400" title="Auto-set to Bit Ø + 0.01mm when cut bit changes">
+                      <span className="whitespace-nowrap">Gap:</span>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        className="inp !w-[56px] !py-0.5 !px-1 font-mono text-[10px] text-right"
+                        value={settings.partClearance}
+                        onChange={(e) => {
+                          const v = Math.max(0, Number(e.target.value) || 0);
+                          setSettings({ ...settings, partClearance: v });
+                        }}
+                      />
+                    </label>
+                    <label className="inline-flex items-center gap-1 text-[9.5px] text-ink-400" title={`Equal Z passes: ${stockThk}mm ÷ ${passDepths.length} = ${passSize.toFixed(2)}mm each`}>
+                      <span className="whitespace-nowrap">Step:</span>
+                      <input
+                        type="number"
+                        step="0.5"
+                        min="0.5"
+                        className="inp !w-[50px] !py-0.5 !px-1 font-mono text-[10px] text-right"
+                        value={curStepDown}
+                        onChange={(e) => {
+                          const v = Number(e.target.value);
+                          if (Number.isFinite(v) && v > 0) handleQuickActiveToolPatch({ maxStepDown: v });
+                        }}
+                      />
+                      <span className="font-mono text-[9px] text-sky-700 dark:text-sky-300 whitespace-nowrap">
+                        ({passDepths.length}×{passSize.toFixed(2)})
+                      </span>
+                    </label>
+                    <label className="inline-flex items-center gap-1 text-[9.5px] text-ink-400" title="Groove area-clearance depth">
+                      <span className="whitespace-nowrap">Groove:</span>
+                      <input
+                        type="number"
+                        step="0.5"
+                        min="0.5"
+                        className="inp !w-[46px] !py-0.5 !px-1 font-mono text-[10px] text-right"
+                        value={grooveDepth}
+                        onChange={(e) => setGrooveDepth(Math.max(0.1, Number(e.target.value) || 0.1))}
+                      />
+                    </label>
+                    <label className="inline-flex items-center gap-1 text-[9.5px] text-ink-400" title="Safe rapid retract height">
+                      <span className="whitespace-nowrap">SafeZ:</span>
+                      <input
+                        type="number"
+                        step="1"
+                        min="1"
+                        className="inp !w-[46px] !py-0.5 !px-1 font-mono text-[10px] text-right"
+                        value={safeZ}
+                        onChange={(e) => setSafeZ(Math.max(1, Number(e.target.value) || 1))}
+                      />
+                    </label>
+                    <label className="inline-flex items-center gap-1 text-[9.5px] text-ink-400" title="Cutting feed rate (mm/min)">
+                      <span className="whitespace-nowrap">Feed:</span>
+                      <input
+                        type="number"
+                        step="100"
+                        min="100"
+                        className="inp !w-[58px] !py-0.5 !px-1 font-mono text-[10px] text-right"
+                        value={curFeed}
+                        onChange={(e) => {
+                          const v = Number(e.target.value);
+                          if (Number.isFinite(v) && v > 0) handleQuickActiveToolPatch({ feedRate: v });
+                        }}
+                      />
+                    </label>
+                  </>
+                );
+              })()}
               <span
                 className="rounded-[4px] border border-sky-500/35 bg-sky-50 dark:bg-sky-500/10 px-2 py-0.5 font-mono text-[9.5px] text-ink-200 whitespace-nowrap shrink-0"
                 title="Bottom Z0 (table/spoilboard) is locked so the final through-cut always lands at Z0.0000"
               >
-                Z0: <strong className="text-sky-700 dark:text-sky-300">Bottom 0.0000 (Locked)</strong>
-              </span>
-              <span className="font-mono text-[10px] text-ink-400 tabular-nums whitespace-nowrap shrink-0">
-                Bed {profile?.workAreaX ?? 1220}×{profile?.workAreaY ?? 3050}mm · Conventional
+                Z0: <strong className="text-sky-700 dark:text-sky-300">Bottom 0.0000</strong>
               </span>
             </div>
           </div>
@@ -1743,7 +1856,9 @@ export function CncTab({
                 programName={
                   workflowMode === "point-to-point" && activePart
                     ? `${activePart.cabName}-${activePart.name}`
-                    : `${placedSheet?.material ?? "sheet"}-S${(placedSheet?.index ?? 0) + 1}`
+                    : placedSheet
+                      ? formatCncSheetFilename(settings, placedSheet, postController, "")
+                      : "Sheet_1"
                 }
                 programLineCount={activeProgram ? activeProgram.split("\n").length : 0}
                 programExtension={activeProgramExt}
@@ -1774,6 +1889,7 @@ export function CncTab({
           placedSheet={placedSheet}
           allSheets={activeGroup?.sheets ?? []}
           activeSheetIndex={activeSheetIndex}
+          activeSheetLabel={activeSheetLabel}
           onSheetIndexChange={setSheetIndex}
           margin={margin}
           origin={origin}
@@ -1950,6 +2066,7 @@ export function CncTab({
                 onToggleLockPart={handleToggleLockPart}
                 placedSheet={placedSheet}
                 allSheets={activeGroup?.sheets ?? []}
+                sheetLabel={activeSheetLabel}
                 paths={paths}
                 partOrder={partOrder}
                 startNodesByPart={startNodesByPart}
@@ -2027,6 +2144,11 @@ export function CncTab({
                 onChangeRampLengthMm={setRampLengthMm}
                 useCannedDrill={useCannedDrill}
                 onChangeUseCannedDrill={setUseCannedDrill}
+                exactStopG61={exactStopG61}
+                onChangeExactStopG61={(v) => {
+                  setExactStopG61(v);
+                  emitToast(`Exact stop G61 ${v ? "enabled (sharp 90° corners)" : "disabled"}.`, "ok");
+                }}
                 vacuumControl={vacuumControl}
                 onChangeVacuumControl={setVacuumControl}
                 optimizeRapids={optimizeRapids}
@@ -2063,6 +2185,7 @@ export function CncTab({
                       holdDownMigratedV2: true,
                       onionSkinMm,
                       useCannedDrill,
+                      exactStopG61,
                       vacuumControl,
                       parkMode,
                       optimizeRapids,
@@ -2073,6 +2196,7 @@ export function CncTab({
                     },
                   });
                   setBatchExportMessage("Saved CNC defaults.");
+                  emitToast("Saved CNC defaults.", "ok");
                 }}
                 clampAxis={clampAxis}
                 program={activeProgram}

@@ -1061,6 +1061,97 @@ export function applyRoomPreset(preset: RoomLayoutPreset, prev?: RoomConfig): Ro
   };
 }
 
+/**
+ * Rearrange cabinets along the active room preset's walls so switching
+ * Straight / L-Shape / U-Shape / Galley immediately updates the floor plan.
+ */
+export function arrangeCabinetsForPreset(cabinets: Cabinet[], room: RoomConfig): Cabinet[] {
+  if (!cabinets.length) return cabinets;
+  const wallList = room.walls;
+  if (!wallList.length) return cabinets;
+
+  const placeOnNorth = (cabs: Cabinet[], startX: number, wallY: number): Cabinet[] => {
+    let x = startX;
+    return cabs.map((c) => {
+      const next: Cabinet = { ...c, plan: { x, z: wallY, rotDeg: 0 } };
+      x += c.width;
+      return next;
+    });
+  };
+  const placeOnSouth = (cabs: Cabinet[], startX: number, wallY: number): Cabinet[] => {
+    let x = startX;
+    return cabs.map((c) => {
+      const next: Cabinet = { ...c, plan: { x, z: wallY - c.depth, rotDeg: 180 } };
+      x += c.width;
+      return next;
+    });
+  };
+  const placeOnEast = (cabs: Cabinet[], wallX: number, startZ: number): Cabinet[] => {
+    let z = startZ;
+    return cabs.map((c) => {
+      const next: Cabinet = { ...c, plan: { x: wallX - c.depth, z, rotDeg: 90 } };
+      z += c.width;
+      return next;
+    });
+  };
+  const placeOnWest = (cabs: Cabinet[], wallX: number, startZ: number): Cabinet[] => {
+    let z = startZ;
+    return cabs.map((c) => {
+      const next: Cabinet = { ...c, plan: { x: wallX, z, rotDeg: 270 } };
+      z += c.width;
+      return next;
+    });
+  };
+
+  if (room.preset === "l-shape") {
+    const north = wallList[0];
+    const east = wallList[1] ?? wallList[0];
+    const eastWallX = Math.max(east.x1, east.x2);
+    const northSplit = Math.max(1, Math.ceil(cabinets.length * 0.6));
+    const northCabs = cabinets.slice(0, northSplit);
+    const eastCabs = cabinets.slice(northSplit);
+    const eastStartZ = eastCabs.length ? Math.max(...northCabs.map((c) => c.depth), 0) : 0;
+    return [
+      ...placeOnNorth(northCabs, Math.min(north.x1, north.x2), Math.min(north.y1, north.y2)),
+      ...placeOnEast(eastCabs, eastWallX, eastStartZ),
+    ].map((c, idx) => (idx < cabinets.length ? c : cabinets[idx]!));
+  }
+
+  if (room.preset === "u-shape") {
+    const west = wallList.find((w) => w.id === "wall-left") ?? wallList[0];
+    const north = wallList.find((w) => w.id === "wall-back") ?? wallList[1] ?? wallList[0];
+    const east = wallList.find((w) => w.id === "wall-right") ?? wallList[2] ?? wallList[0];
+    const n = cabinets.length;
+    const westCount = n >= 3 ? Math.floor(n / 3) : 0;
+    const eastCount = n >= 2 ? Math.floor((n - westCount) / 2) : 0;
+    const northCount = n - westCount - eastCount;
+    const westCabs = cabinets.slice(0, westCount);
+    const northCabs = cabinets.slice(westCount, westCount + northCount);
+    const eastCabs = cabinets.slice(westCount + northCount);
+    const northStartX = westCabs.length ? Math.max(...westCabs.map((c) => c.depth), 0) : Math.min(north.x1, north.x2);
+    const eastStartZ = northCabs.length ? Math.max(...northCabs.map((c) => c.depth), 0) : 0;
+    const westStartZ = northCabs.length ? Math.max(...northCabs.map((c) => c.depth), 0) : 0;
+    return [
+      ...placeOnWest(westCabs, Math.min(west.x1, west.x2), westStartZ),
+      ...placeOnNorth(northCabs, northStartX, Math.min(north.y1, north.y2)),
+      ...placeOnEast(eastCabs, Math.max(east.x1, east.x2), eastStartZ),
+    ];
+  }
+
+  if (room.preset === "galley") {
+    const north = wallList.find((w) => w.id === "wall-north") ?? wallList[0];
+    const south = wallList.find((w) => w.id === "wall-south") ?? wallList[1] ?? wallList[0];
+    const half = Math.ceil(cabinets.length / 2);
+    return [
+      ...placeOnNorth(cabinets.slice(0, half), Math.min(north.x1, north.x2), Math.min(north.y1, north.y2)),
+      ...placeOnSouth(cabinets.slice(half), Math.min(south.x1, south.x2), Math.max(south.y1, south.y2)),
+    ];
+  }
+
+  const wall = wallList[0];
+  return placeOnNorth(cabinets, Math.min(wall.x1, wall.x2), Math.min(wall.y1, wall.y2));
+}
+
 export function migrateRoomConfig(raw?: Partial<RoomConfig> | null): RoomConfig {
   const def = defaultRoomConfig(raw?.preset ?? "straight");
   if (!raw || typeof raw !== "object") return def;

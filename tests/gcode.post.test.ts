@@ -105,6 +105,7 @@ assert.deepEqual(
 );
 assert.ok(grbl.program.startsWith("(CNC-PRO GRBL program)"), "GRBL post is selected from the active profile");
 assert.ok(grbl.program.includes("G21\nG90\nG17\nG94\nG54"), "program explicitly sets metric absolute XY-plane feed-per-minute mode and work offset");
+assert.ok(grbl.program.includes("\nG61\n"), "GRBL program enables exact-stop mode (G61) for sharp 90° corners by default");
 assert.ok(grbl.program.includes("M0 (Install T1"), "GRBL uses a manual tool-change pause");
 assert.ok(grbl.program.includes("M0 (Install T2"), "drilling uses the configured drill tool slot");
 assert.ok(grbl.program.includes("S12000 M3"), "program uses the configured spindle speed");
@@ -353,7 +354,7 @@ const cutoutSheet: Sheet = {
   }],
 };
 const cutoutOrder = generateCncSheetToolpaths(cutoutSheet, profile, 10, options.grooveDepth).map((path) => path.kind);
-assert.deepEqual(cutoutOrder, ["hole", "groove", "groove", "groove", "groove", "cutout", "profile"], "internal cutouts follow holes and all slot lanes but remain before the outer part profile");
+assert.deepEqual(cutoutOrder, ["hole", "groove", "groove", "groove", "cutout", "profile"], "internal cutouts follow holes and all area-clearance groove rings but remain before the outer part profile");
 const sheetProgram = generateCncSheetProgram(cncSheet, profile, sheetSetup, { ...options, sheetMargin: 10 });
 assert.deepEqual(sheetProgram.issues, [], "valid setup generates G-code for the complete nested sheet");
 assert.ok(["part-1-part-profile", "part-2-part-profile", "part-3-part-profile"].every((id) => sheetProgram.program.includes(id)), "sheet G-code includes profile toolpaths for every placed board");
@@ -518,19 +519,24 @@ const drawerSideSheet: Sheet = {
   placed: [{ part: drawerSide, x: 0, y: 0, w: drawerSide.w, h: drawerSide.h, rotated: false }],
 };
 const drawerPartGrooves = generateToolpaths(drawerSide, syntecProfile).filter((path) => path.kind === "groove");
-assert.equal(drawerPartGrooves.length, 3, "the 4mm T4 cutter clears the 5.7mm drawer groove in 3 overlapping passes at part level");
+assert.equal(drawerPartGrooves.length, 2, "the 4mm T4 cutter clears the 5.7mm drawer groove with an inside-out ArtCAM area-clearance pocket");
+assert.equal(drawerPartGrooves[drawerPartGrooves.length - 1]?.closed, true, "outer drawer groove pass closes cleanly on the pocket boundary");
 assert.ok(drawerPartGrooves.every((path) => path.toolNumber === 4 && (path.points?.[0][0] ?? 0) > drawerSide.grooves[0].x1),
   "part-level paths use T4 without extending the modeled groove beyond the part");
 const drawerSheetPaths = generateCncSheetToolpaths(drawerSideSheet, syntecProfile, 10, options.grooveDepth);
-const drawerSheetGroove = drawerSheetPaths.find((path) => path.id === "part-1-groove-0-pass-1");
-assert.deepEqual(drawerSheetGroove?.points, [[8.5, 24], [304.5, 24]],
+const drawerSheetGrooves = drawerSheetPaths.filter((path) => path.id.startsWith("part-1-groove-0-pass-"));
+const drawerSheetGroove = drawerSheetGrooves[drawerSheetGrooves.length - 1]!;
+const dXs = drawerSheetGroove.points!.map((p) => p[0]);
+const dYs = drawerSheetGroove.points!.map((p) => p[1]);
+assert.equal(drawerSheetGroove.closed, true, "drawer sheet outer area-clearance pass is a closed rectangular pocket ring");
+assert.deepEqual([Math.min(...dXs), Math.max(...dXs)], [8.5, 304.5],
   "CNC sheet simulation uses the full selected 300mm slide length along its modeled slide axis");
 assert.deepEqual([
-  Math.abs(drawerSheetGroove!.points![1][0] - drawerSheetGroove!.points![0][0]) + drawerSheetGroove!.toolDiameter,
-  (drawerSheetGroove!.points![0][0] + drawerSheetGroove!.points![1][0]) / 2 - 10,
+  Math.max(...dXs) - Math.min(...dXs) + drawerSheetGroove.toolDiameter,
+  (Math.min(...dXs) + Math.max(...dXs)) / 2 - 10,
 ], [300, 146.5], "the cutter envelope matches the selected slide length and remains centered");
-assert.ok(Math.abs(drawerSheetGroove!.points![0][1] - 10 - 14) < 1e-8,
-  "the first pass edge aligns with the modeled across-axis groove edge");
+assert.ok(Math.abs(Math.min(...dYs) - 10 - 14) < 1e-8,
+  "the outer pass edge aligns with the modeled across-axis groove edge");
 assert.deepEqual([drawerSheetGroove?.toolNumber, drawerSheetGroove?.depth], [4, Math.min(drawerSide.thickness, ATC_DRAWER_SLOT_DEPTH)],
   "drawer-side grooves use the enabled 4mm T4 cutter and 10mm target depth (clamped to panel thickness)");
 assert.deepEqual(drawerSide.grooves, [{ x1: 10, y1: 12, x2: 283, y2: 17.7, width: 5.7 }],
@@ -541,10 +547,13 @@ const rotatedDrawerSheet = {
   ...drawerSideSheet,
   placed: [{ part: drawerSide, x: 50, y: 60, w: drawerSide.h, h: drawerSide.w, rotated: true }],
 };
+const rotGrooves = generateCncSheetToolpaths(rotatedDrawerSheet, syntecProfile, 10, options.grooveDepth)
+  .filter((path) => path.id.startsWith("part-1-groove-0-pass-"));
+const rotOuter = rotGrooves[rotGrooves.length - 1]!;
+const rYs = rotOuter.points!.map((p) => p[1]);
 assert.deepEqual(
-  generateCncSheetToolpaths(rotatedDrawerSheet, syntecProfile, 10, options.grooveDepth)
-    .find((path) => path.id === "part-1-groove-0-pass-1")?.points,
-  [[74, 364.5], [74, 68.5]],
+  [Math.min(...rYs), Math.max(...rYs)],
+  [68.5, 364.5],
   "rotated drawer sides keep the full selected slide groove on its original axis",
 );
 const depthFixByLength = Object.fromEntries(AVAILABLE_DRAWER_DEPTHS.map((length, index) => [String(length), 4 + index * 2]));
@@ -592,11 +601,13 @@ for (const slideLengthCm of AVAILABLE_DRAWER_DEPTHS) {
           rotated: nestRotated,
         }],
       };
-      const slidePath = generateCncSheetToolpaths(slideSheet, syntecProfile, 10, options.grooveDepth)
-        .find((path) => path.id === "part-1-groove-0-pass-1");
-      assert.ok(slidePath?.points, `${slideLengthCm}cm slide generates a CNC groove centerline`);
-      const axisStart = Math.min(slidePath.points[0][sheetAxis], slidePath.points[1][sheetAxis]) - 100 - 10;
-      const axisEnd = Math.max(slidePath.points[0][sheetAxis], slidePath.points[1][sheetAxis]) - 100 - 10;
+      const slidePaths = generateCncSheetToolpaths(slideSheet, syntecProfile, 10, options.grooveDepth)
+        .filter((path) => path.id.startsWith("part-1-groove-0-pass-"));
+      const slidePath = slidePaths[slidePaths.length - 1];
+      assert.ok(slidePath?.points, `${slideLengthCm}cm slide generates a CNC groove pocket ring`);
+      const coords = slidePath.points.map((pt) => pt[sheetAxis]);
+      const axisStart = Math.min(...coords) - 100 - 10;
+      const axisEnd = Math.max(...coords) - 100 - 10;
       assert.equal(axisEnd - axisStart + slidePath.toolDiameter, slideLengthCm * 10,
         `${slideLengthCm}cm CNC groove cutter envelope matches the selected slide length`);
       assert.equal((axisStart + axisEnd) / 2, slideSideLength / 2,
@@ -793,7 +804,9 @@ assert.ok(generateCncProgram(part, syntecProfile, setup, options).issues.some((i
 const syntec = generateCncProgram(syntecPart, syntecProfile, syntecSetup, options);
 assert.deepEqual(syntec.issues, [], "Syntec ATC profile can mill holes with the configured end mill and valid setup");
 assert.ok(syntec.program.startsWith("(Panel)\n(STOCK) (X=150.000, Y=100.000, Z=16.500)"), "Syntec output declares stock and matches the supplied post header");
-assert.ok(syntec.program.includes("G90 G80 G54\nT4\n(TOOL NUMBER:4) (T4 End Mill 4mm)\nG43 H4"), "Syntec tool start matches the supplied T/G43 post sequence");
+assert.ok(syntec.program.includes("G90 G80 G54\nG61\nT4\n(TOOL NUMBER:4) (T4 End Mill 4mm)\nG43 H4"), "Syntec tool start emits G61 exact stop and matches the supplied T/G43 post sequence");
+const syntecNoG61 = generateCncProgram(syntecPart, syntecProfile, syntecSetup, { ...options, exactStopG61: false });
+assert.ok(syntecNoG61.program.includes("G90 G80 G54\nT4\n") && !syntecNoG61.program.includes("\nG61\n"), "Syntec output honors exactStopG61: false");
 assert.ok(!syntec.program.includes("T5\n"), "Syntec ATC stays on T4 for holes, drawer slots, drawer grooves, and profile without switching to T5");
 assert.ok(syntec.program.includes("Z4.5000") && syntec.program.includes("Z6.5000"), "Syntec output uses positive bottom-referenced depth coordinates");
 assert.ok(!syntec.program.includes("T4 M6") && !syntec.program.includes("T0 M6") && !syntec.program.includes("T2 M6"), "Syntec output never emits unsupported M6 or invented tool changes");
@@ -818,7 +831,7 @@ const artcamSetup = { ...syntecSetup, safeZ: 50 };
 const artcam = generateCncProgram(syntecPart, artcamProfile, artcamSetup, { ...options, toolNumber: 4 });
 assert.deepEqual(artcam.issues, [], "ArtCAM-reference post generates a selected, configured single-tool file");
 assert.ok(artcam.program.startsWith("(CNC-PRO ArtCAM ATC reference program - single tool)\n(STOCK) (X=150.000, Y=100.000, Z=16.500)"), "ArtCAM-reference header declares stock dimensions");
-assert.ok(artcam.program.includes("G90 G80 G54\nT4\nG43 H4"), "ArtCAM-reference header matches the sample's work-offset and tool-length sequence");
+assert.ok(artcam.program.includes("G90 G80 G54\nG61\nT4\nG43 H4"), "ArtCAM-reference header emits G61 exact stop and matches the sample's work-offset and tool-length sequence");
 assert.ok(artcam.program.includes("(TOOL NUMBER:4)") && !artcam.program.includes("T1 M6"), "ArtCAM-reference file uses one selected tool without an unsupported M6");
 assert.ok(artcam.program.includes("G1 Z4.5000") && artcam.program.includes("G1 Z6.5000"), "depths are converted from top-down depth to bottom-referenced positive Z");
 assert.ok(!artcam.program.includes("Z8.5000"), "ArtCAM-reference slot paths are not interrupted by profile holding tabs");

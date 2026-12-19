@@ -30,6 +30,8 @@ import { assignDrawerProfile } from "../lib/drawerHardware";
 import { appendStackedBox, manualShelfPositions, remainingSectionHeight, removeStackedBox, resizeRowsToTarget, splitColumnIntoRows, splitRowsAcrossBoxes } from "../lib/editCabinet";
 import { defaultManufacturingMethods, resolveCabinetMethod, resolveCabinetShelfSettings } from "../lib/polyboard";
 import { ROUTED_DOOR_PRESETS, generateRoutedDoorToolpaths, type RoutedDoorConfig, type RoutedDoorProfileKind } from "../lib/routedDoors";
+import { applyCabinetFinishColor } from "../lib/cabinetFinishes";
+import { emitToast } from "../lib/toast";
 /* English-only labels */
 const L: Record<string, string> = {
   noCabinets: "No cabinets yet",
@@ -446,6 +448,18 @@ export function EditTab({
         rows: [{ ...c.rows[0], id: uid(), h: BH, columns: [mkColumn({ shelves: recommendedShelves(BH, cabS) })] }],
       };
     });
+    const labels: Record<typeof preset, string> = {
+      drawers2: "2 Drawers",
+      drawers3: "3 Drawers",
+      drawers4: "4 Drawers",
+      doubleDoor: "Double Door",
+      glassDoor: "Glass Door",
+      wardrobeRail: "Wardrobe Rail",
+      shelves: "Shelves",
+      tall: "Tall",
+      split: "Split Box",
+    };
+    emitToast(`Applied "${labels[preset]}" layout to ${cab?.name ?? "cabinet"}.`, "ok");
   };
   const fixRowTotals = () => {
     setRows((rs) => {
@@ -466,6 +480,7 @@ export function EditTab({
       });
       return next;
     });
+    emitToast(`Balanced section heights to match ${BH}mm box height.`, "ok");
   };
   const autoFitShelves = () => {
     const cabS = resolveCabinetShelfSettings(cab, settings);
@@ -476,6 +491,7 @@ export function EditTab({
         shelves: Math.max(0, Math.round(recommendedShelves(Math.max(0, r.h - (col.drawers.length ? drawerBank(col, r.h, settings).h : 0)), cabS))),
       })),
     })));
+    emitToast(`Auto-fitted shelves for ${cab?.name ?? "cabinet"}.`, "ok");
   };
   const lang = "en";
 
@@ -1105,23 +1121,69 @@ export function EditTab({
                         />
                       </PropRow>
                     )}
-                    <PropRow label="Plywood">
+                    <PropRow label="Material">
                       <div className="flex items-center gap-1.5">
                         <select
                           className="inp !py-1 text-[11.5px]"
                           value={cab.matId ?? ""}
-                          onChange={(e) => updateCabinet(cab.id, (c) => ({ ...c, matId: e.target.value || null }))}
+                          onChange={(e) => {
+                            const nextMatId = e.target.value || null;
+                            const matName = plyMaterialById(settings, nextMatId).name;
+                            updateCabinet(cab.id, (c) => ({
+                              ...c,
+                              matId: nextMatId,
+                              ...(c.roomFinishScope === "all" || !c.roomFinishScope
+                                ? {
+                                    roomFinishColor: undefined,
+                                    roomFinishScope: undefined,
+                                    plan: c.plan ? { ...c.plan, finishColor: undefined } : c.plan,
+                                  }
+                                : {}),
+                            }));
+                            emitToast(`Set ${cab.name} material to ${matName}.`, "ok");
+                          }}
                         >
                           <option value="">Default — {plyMaterialById(settings, null).name}</option>
                           {plyMaterialsOf(settings).map((m) => (
                             <option key={m.id} value={m.id}>{m.name}</option>
                           ))}
                         </select>
-                        {cab.matId && (
-                          <span
-                            className="inline-block h-3.5 w-3.5 shrink-0 rounded-[3px] border border-slate-300 dark:border-white/20"
-                            style={{ background: plyMaterialById(settings, cab.matId).color }}
-                          />
+                        <span
+                          className="inline-block h-3.5 w-3.5 shrink-0 rounded-[3px] border border-slate-300 dark:border-white/20"
+                          style={{ background: plyMaterialById(settings, cab.matId).color }}
+                        />
+                      </div>
+                    </PropRow>
+                    <PropRow label="Cabinet color">
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="color"
+                          aria-label="Cabinet finish color"
+                          className="h-6 w-8 cursor-pointer rounded-[3px] border border-slate-300 dark:border-white/20 bg-transparent p-0"
+                          value={
+                            cab.roomFinishColor ||
+                            cab.plan?.finishColor ||
+                            plyMaterialById(settings, cab.matId).color
+                          }
+                          onChange={(e) => {
+                            const hex = e.target.value;
+                            updateCabinet(cab.id, (c) => applyCabinetFinishColor(c, hex, "all"));
+                          }}
+                        />
+                        <span className="font-mono text-[10.5px] text-ink-300 uppercase">
+                          {cab.roomFinishColor || cab.plan?.finishColor || "Material"}
+                        </span>
+                        {(cab.roomFinishColor || cab.plan?.finishColor) && (
+                          <button
+                            type="button"
+                            className="ml-auto rounded-[3px] border border-slate-200 dark:border-white/[0.1] px-1.5 py-0.5 text-[10px] text-ink-300 hover:text-ink-100"
+                            onClick={() => {
+                              updateCabinet(cab.id, (c) => applyCabinetFinishColor(c, null));
+                              emitToast(`Reset ${cab.name} to material color.`, "ok");
+                            }}
+                          >
+                            Reset
+                          </button>
                         )}
                       </div>
                     </PropRow>

@@ -129,6 +129,8 @@ export interface CompileSyntecPostOptions {
   trailingNewline?: boolean;
   /** Keep Syntec PostP modal slot spacing matching K4.TXT cleanly */
   preserveModalSlotSpacing?: boolean;
+  /** Emit G61 exact-stop mode for sharp 90° corners (default false for raw K4 golden replay) */
+  exactStop?: boolean;
 }
 
 export function formatCoord4(n: number): string {
@@ -179,6 +181,7 @@ export function compileSyntecPostProgram(
     `(STOCK) (X=${formatStock3(ir.stock.x)}, Y=${formatStock3(ir.stock.y)}, Z=${formatStock3(ir.stock.z)})`,
   );
   lines.push(`G90 G80 ${wcs}`);
+  if (options.exactStop) lines.push("G61");
 
   let activeTool: number | null = null;
   let lastX: number | undefined;

@@ -94,8 +94,7 @@ const DEFAULT_SETTINGS_FALLBACK: Settings = {
   opacityPlywood: 1, opacityMdf: 1, opacityBack: 1, opacityKick: 1,
   hiddenFrontDeduct: 57, hiddenFrontInset: 50, kickInNesting: true, clampHoles: true,
   plyMaterials: [
-    { id: "ply-default", name: "Natural White Oak", color: "#c29b6c", opacity: 1, solid: false },
-    { id: "ply-white", name: "Plywood White", color: "#f2f1ed", opacity: 1, solid: true },
+    { id: "ply-default", name: "Plywood", color: "#c29b6c", opacity: 1, solid: false },
   ],
   defaultPlyId: "ply-default",
   slideHolePatterns: DEFAULT_SLIDE_HOLE_PATTERNS,
@@ -149,6 +148,15 @@ function cabinetDisplaySettings(cabinet: Cabinet, settings: Settings, useCategor
     };
   }
   const isSolid = preset ? !preset.woodGrain : true;
+  const targetPlyId = cabinet.matId && settings.plyMaterials.some((m) => m.id === cabinet.matId)
+    ? cabinet.matId
+    : settings.defaultPlyId;
+  // Preserve explicit per-panel overrides that point to other materials in the library.
+  const overrideMatIds = new Set(
+    Object.values(cabinet.panelOverrides ?? {})
+      .map((ov) => ov?.matId)
+      .filter((id): id is string => !!id && id !== targetPlyId),
+  );
   return {
     ...settings,
     mdfFinish: resolvedMdfFinish,
@@ -156,7 +164,11 @@ function cabinetDisplaySettings(cabinet: Cabinet, settings: Settings, useCategor
     colorMdf: color,
     colorBack: color,
     colorKick: color,
-    plyMaterials: settings.plyMaterials.map((material) => ({ ...material, color, solid: isSolid })),
+    plyMaterials: settings.plyMaterials.map((material) =>
+      material.id === targetPlyId || (!overrideMatIds.has(material.id) && material.id === settings.defaultPlyId)
+        ? { ...material, color, solid: isSolid }
+        : material,
+    ),
   };
 }
 
@@ -223,17 +235,21 @@ const makeMdfFrontMaterial = (S: Settings): THREE.MeshStandardMaterial => {
 };
 
 const m = (S: Settings) => {
+  const glassOp = clampOp(S.glassOpacity);
   const res = {
     mdf: makeMdfFrontMaterial(S),
     back: new THREE.MeshStandardMaterial({ color: S.colorBack, roughness: 0.9, ...trans(S.opacityBack) }),
-    metal: new THREE.MeshStandardMaterial({ color: "#c9ccd4", roughness: 0.3, metalness: 0.85 }),
-    // the toe kick always follows the project DEFAULT plywood (e.g. the white board)
-    kick: (() => {
-      const dp = plyMaterialById(S, S.defaultPlyId);
-      return new THREE.MeshStandardMaterial({ color: dp.color, roughness: 0.9, ...trans(S.opacityKick) });
-    })(),
+    metal: new THREE.MeshStandardMaterial({ color: S.frameColor || "#c9ccd4", roughness: 0.3, metalness: 0.85 }),
+    kick: new THREE.MeshStandardMaterial({ color: S.colorKick, roughness: 0.9, ...trans(S.opacityKick) }),
     drawerBox: new THREE.MeshStandardMaterial({ color: S.colorPlywood, roughness: 0.78, metalness: 0.03, ...trans(S.opacityPlywood) }),
-    glass: new THREE.MeshStandardMaterial({ color: "#bcd8e8", roughness: 0.08, metalness: 0.1, transparent: true, opacity: 0.32, depthWrite: false }),
+    glass: new THREE.MeshStandardMaterial({
+      color: S.glassColor || "#bcd8e8",
+      roughness: 0.08,
+      metalness: 0.1,
+      transparent: true,
+      opacity: glassOp,
+      depthWrite: glassOp >= 1,
+    }),
     slot: new THREE.MeshStandardMaterial({ color: "#4a4038", roughness: 1 }),
   };
   Object.values(res).forEach((mat) => {
@@ -569,18 +585,31 @@ function buildWing3D(
   const joint = solveCarcassJoints(cab, S, method, BH, frontThk(cab, S), backThkOf(cab, S));
   const panelPly = (key: string) => {
     const ovMat = cab.panelOverrides?.[key]?.matId;
-    return ovMat ? plyMaterialById(S, ovMat) : ply;
+    if (ovMat) return plyMaterialById(S, ovMat);
+    // Keep the default carcass material synchronized with Settings -> Appearance -> Plywood color/opacity.
+    if (ply.id === S.defaultPlyId) {
+      return { ...ply, color: S.colorPlywood, opacity: clampOp(S.opacityPlywood) };
+    }
+    return ply;
+  };
+  const panelMat = (key: string, mw: number, mh: number, vert = false, span = false): THREE.Material => {
+    const ov = cab.panelOverrides?.[key];
+    if (ov?.matId) return woodMat(mw, mh, plyMaterialById(S, ov.matId), vert, span);
+    if (ov?.finish === "oak") {
+      return woodMat(mw, mh, { ...OAK_MDF_PLY, color: S.colorMdf || OAK_MDF_PLY.color, opacity: clampOp(S.opacityMdf) }, vert, span);
+    }
+    if (ov?.finish === "white") return mats.mdf;
+    return woodMat(mw, mh, panelPly(key), vert, span);
   };
   const sideYMid = joint.sideYOffset + joint.sideH / 2;
 
   // carcass — side panels (notched polygon for L / C)
   const mkSide = (xPos: number, key: "side-L" | "side-R") => {
-    const pMat = panelPly(key);
     if (isNotched(cab.type)) {
       const pts = sidePanelOutline(cab, joint.sideH, d);
       const shape = new THREE.Shape(pts.map(([px, py]) => new THREE.Vector2(px, py)));
       const geo = new THREE.ExtrudeGeometry(shape, { depth: T, bevelEnabled: false });
-      const m = new THREE.Mesh(geo, woodMat(d, joint.sideH, pMat));
+      const m = new THREE.Mesh(geo, panelMat(key, d, joint.sideH));
       m.rotation.y = -Math.PI / 2; // shape-x → +z (depth), extrusion → −x
       m.position.set(xPos + T, joint.sideYOffset, 0);
       m.castShadow = true;
@@ -590,7 +619,7 @@ function buildWing3D(
       wg.add(m);
       return m;
     }
-    const s = box(T, joint.sideH, d, woodMat(joint.sideH, d, pMat, true), "carcass", true, key);
+    const s = box(T, joint.sideH, d, panelMat(key, joint.sideH, d, true), "carcass", true, key);
     s.position.set(xPos + T / 2, sideYMid, d / 2);
     wg.add(s);
     return s;
@@ -617,24 +646,29 @@ function buildWing3D(
   }
 
   // bottom & top panels honoring Overpass / Underpass joint priority
-  const bottom = box(joint.bottomW, T, d, woodMat(joint.bottomW, d, panelPly("bottom"), false, true), "carcass", true, "bottom");
+  const bottom = box(joint.bottomW, T, d, panelMat("bottom", joint.bottomW, d, false, true), "carcass", true, "bottom");
   bottom.position.set(w / 2, T / 2, d / 2);
   wg.add(bottom);
-  const top = box(joint.topW, T, d, woodMat(joint.topW, d, panelPly("top"), false, true), "carcass", true, "top");
+  const top = box(joint.topW, T, d, panelMat("top", joint.topW, d, false, true), "carcass", true, "top");
   top.position.set(w / 2, BH - T / 2, d / 2);
   wg.add(top);
 
   if (cab.hasBack !== false) {
     const backT = backThkOf(cab, S);
-    const bMat = panelPly("back");
+    const backOv = cab.panelOverrides?.back;
+    const isDefaultCabPly = !cab.matId || cab.matId === (S.defaultPlyId ?? S.plyMaterials?.[0]?.id);
+    const useBackMat =
+      cab.backMaterial !== "plywood" && !backOv?.matId && !backOv?.finish && isDefaultCabPly;
+    const backMatFor = (bw: number, bh: number) =>
+      useBackMat ? mats.back : panelMat("back", bw, bh, bh > bw, bh <= bw);
     if (joint.backMode === "applied") {
-      const back = box(w - 2, BH - 2, backT, woodMat(w, BH, bMat, BH > w, BH <= w), "back", false, "back");
+      const back = box(w - 2, BH - 2, backT, backMatFor(w, BH), "back", false, "back");
       back.position.set(w / 2, BH / 2, -backT / 2);
       wg.add(back);
     } else {
       const backSpanW = Math.max(20, joint.insideW + (joint.backMode === "inset" ? -1 : joint.grooveDepthMm * 2 - 1));
       const backSpanH = Math.max(20, BH - 2 * T + (joint.backMode === "inset" ? -1 : joint.grooveDepthMm * 2 - 1));
-      const back = box(backSpanW, backSpanH, backT, woodMat(backSpanW, backSpanH, bMat, backSpanH > backSpanW, backSpanH <= backSpanW), "back", false, "back");
+      const back = box(backSpanW, backSpanH, backT, backMatFor(backSpanW, backSpanH), "back", false, "back");
       back.position.set(w / 2, BH / 2, joint.backInsetFromRear + backT / 2);
       wg.add(back);
     }
@@ -735,7 +769,10 @@ function buildColumn3D(
   suppressDoor?: boolean,
 ) {
   const cabS = resolveCabinetShelfSettings(cab, S);
-  const drawerBoxMat = plyBoxMat(ply);
+  const basePly = ply.id === S.defaultPlyId
+    ? { ...ply, color: S.colorPlywood, opacity: clampOp(S.opacityPlywood) }
+    : ply;
+  const drawerBoxMat = ply.id === S.defaultPlyId ? mats.drawerBox : plyBoxMat(basePly);
   // column → row split: render each stacked sub-row (which may split into columns again)
   const nested = col.rows ?? [];
   if (nested.length > 0) {
@@ -745,7 +782,10 @@ function buildColumn3D(
     nested.forEach((sub, si) => {
       const subH = (sub.h / total) * rowH;
       if (si > 0) {
-        const hd = box(clearW, T, d, woodMat(clearW, d, ply, false, true), "carcass");
+        const divKey = `section:${sub.id}`;
+        const divOv = cab.panelOverrides?.[divKey];
+        const divPly = divOv?.matId ? plyMaterialById(S, divOv.matId) : basePly;
+        const hd = box(clearW, T, d, divOv?.finish === "white" ? mats.mdf : woodMat(clearW, d, divPly, false, true), "carcass", true, divKey);
         hd.position.set(faceCx, sy, d / 2);
         wg.add(hd);
       }
@@ -754,11 +794,14 @@ function buildColumn3D(
         const cx = leftX + sl.x + sl.w / 2;
         if (!sl.last) {
           const dh2 = Math.max(20, subH - S.dividerDeduct);
-          const dv = box(T, dh2, d, woodMat(T, dh2, ply), "carcass");
+          const dKey = `divider:${sl.col.id}`;
+          const dOv = cab.panelOverrides?.[dKey];
+          const dPly = dOv?.matId ? plyMaterialById(S, dOv.matId) : basePly;
+          const dv = box(T, dh2, d, dOv?.finish === "white" ? mats.mdf : woodMat(T, dh2, dPly), "carcass", true, dKey);
           dv.position.set(leftX + sl.x + sl.w + T / 2, sy + dh2 / 2, d / 2);
           wg.add(dv);
         }
-        buildColumn3D(cab, S, sl.col, subLays.length === 1 ? faceW : sl.w + T, cx, sl.w, d, sy, subH, wg, doors, drawersAcc, T, gap, ply);
+        buildColumn3D(cab, S, sl.col, subLays.length === 1 ? faceW : sl.w + T, cx, sl.w, d, sy, subH, wg, doors, drawersAcc, T, gap, basePly);
       });
       sy += subH;
     });
@@ -781,12 +824,18 @@ function buildColumn3D(
         ? (col.shelfPositions ?? []).slice(0, shelvesAbove).map((y) => Math.min(Math.max(y, 4), shH - 4))
         : Array.from({ length: shelvesAbove }, (_, k) => shH * (k + 1) / (shelvesAbove + 1));
       const shKey = `shelf:${col.id}`;
-      const shOvMat = cab.panelOverrides?.[shKey]?.matId;
-      const shPly = shOvMat ? plyMaterialById(S, shOvMat) : ply;
+      const shOv = cab.panelOverrides?.[shKey];
+      const shPly = shOv?.matId ? plyMaterialById(S, shOv.matId) : basePly;
+      const shMat =
+        shOv?.finish === "oak"
+          ? woodMat(clearW, d, { ...OAK_MDF_PLY, color: S.colorMdf || OAK_MDF_PLY.color, opacity: clampOp(S.opacityMdf) }, false, true)
+          : shOv?.finish === "white"
+            ? mats.mdf
+            : woodMat(clearW, d, shPly, false, true);
       for (let k = 0; k < shelvesAbove; k++) {
         const sy2 = shY + positions[k];
         const sd = d - cabS.shelfFrontSetback - 6;
-        const sh = box(clearW - 6, T, sd, woodMat(clearW, d, shPly, false, true), "shelf", true, shKey);
+        const sh = box(clearW - 6, T, sd, shMat, "shelf", true, shKey);
         sh.position.set(faceCx, sy2, sd / 2 + 2);
         wg.add(sh);
       }
@@ -977,8 +1026,8 @@ function buildColumn3D(
     const suppressed3D = !!suppressDoor && col.door && !col.door.full;
     const drawDoor = cab.hasFronts !== false && col.door && !col.fixed && (col.drawers.length === 0 || allHidden3D) && !(skipFullDoors && col.door?.full) && !suppressed3D;
     if (drawDoor && col.door) {
-      if (col.door.full && fullH) buildDoor3D(S, faceW, faceCx, d, 0, fullH, col.door, wg, doors, T, gap, ply, col.id);
-      else buildDoor3D(S, faceW, faceCx, d, y0, rowH, col.door, wg, doors, T, gap, ply, col.id);
+      if (col.door.full && fullH) buildDoor3D(S, faceW, faceCx, d, 0, fullH, col.door, wg, doors, T, gap, basePly, col.id, cab.panelOverrides);
+      else buildDoor3D(S, faceW, faceCx, d, y0, rowH, col.door, wg, doors, T, gap, basePly, col.id, cab.panelOverrides);
     }
 
     // fixed panel
@@ -1006,19 +1055,19 @@ function buildDoor3D(
   gap: number,
   ply: PlywoodMaterial,
   colId = "cab",
+  panelOverrides?: Cabinet["panelOverrides"],
 ) {
   const baseX = faceCx - w / 2;
   const { w: dw, h: dh, count } = doorDims(w, rowH, door, S);
   const thk = door.material === "glass" ? S.glassThk : door.material === "mdf" ? door.mdfThk || S.mdfThk : S.bodyThk;
-  // MDF oak doors get the oak grain texture (vertical — along the door height);
-  // white MDF stays flat; plywood doors get the plywood grain along H, never D.
   const finish = door.material === "mdf" ? door.finish ?? S.mdfFinish : "white";
   const mdfColorPreset = findCabinetFinishPreset(S.colorMdf);
+  const mdfColorCustomized = !!S.colorMdf && S.colorMdf.toLowerCase() !== "#d6cfc3";
   const customMdfWood =
-    door.material === "mdf" && mdfColorPreset?.woodGrain
+    door.material === "mdf" && (mdfColorPreset?.woodGrain || mdfColorCustomized)
       ? { ...OAK_MDF_PLY, color: S.colorMdf, opacity: clampOp(S.opacityMdf) }
-      : OAK_MDF_PLY;
-  const doorMat =
+      : { ...OAK_MDF_PLY, opacity: clampOp(S.opacityMdf) };
+  const baseDoorMat =
     door.material === "glass"
       ? mats.glass
       : door.material === "mdf"
@@ -1026,6 +1075,13 @@ function buildDoor3D(
           ? woodMat(dw, dh, customMdfWood, true)
           : mats.mdf
         : woodMat(dw, dh, ply, true);
+  const doorMatForKey = (panelKey: string): THREE.Material => {
+    const ov = panelOverrides?.[panelKey];
+    if (ov?.matId) return woodMat(dw, dh, plyMaterialById(S, ov.matId), true);
+    if (ov?.finish === "oak") return woodMat(dw, dh, customMdfWood, true);
+    if (ov?.finish === "white") return mats.mdf;
+    return baseDoorMat;
+  };
   void T;
 
   /** aluminum frame bars around a glass pane (pane-local coordinates) */
@@ -1047,12 +1103,13 @@ function buildDoor3D(
   if (door.type === "sliding") {
     // two overlapping panels; open = slide apart horizontally
     for (let j = 0; j < 2; j++) {
+      const panelKey = `door:${colId}:${j}`;
       const cx = baseX + (j === 0 ? gap + dw / 2 : w - gap - dw / 2);
       const panel = new THREE.Group();
       panel.position.set(cx, y0 + gap, d + thk / 2 + gap + (j === 1 ? thk + 5 : 0));
-      const p = box(dw, dh, thk, doorMat, "door");
+      const p = box(dw, dh, thk, doorMatForKey(panelKey), "door");
       p.position.set(0, dh / 2, 0);
-      p.userData.panelKey = `door:${colId}:${j}`;
+      p.userData.panelKey = panelKey;
       if (door.material === "glass") addGlassFrame(p);
       panel.add(p);
       const hb = handle(26, "v");
@@ -1065,6 +1122,7 @@ function buildDoor3D(
   }
 
   for (let j = 0; j < count; j++) {
+    const panelKey = `door:${colId}:${j}`;
     const hingeLeft = count === 1 ? door.swing === "left" : j === 0;
     let x1: number;
     if (count === 2) x1 = j === 0 ? gap : w / 2 + gap / 2;
@@ -1072,9 +1130,9 @@ function buildDoor3D(
     const zFront = door.style === "inset" ? d - thk / 2 - 2 : d + thk / 2 + gap;
     const pivot = new THREE.Group();
     pivot.position.set(baseX + (hingeLeft ? x1 : x1 + dw), y0 + (door.style === "inset" ? S.bodyThk + gap : gap), zFront);
-    const dp = box(dw, dh, thk, doorMat, "door");
+    const dp = box(dw, dh, thk, doorMatForKey(panelKey), "door");
     dp.position.set(hingeLeft ? dw / 2 : -dw / 2, dh / 2, 0);
-    dp.userData.panelKey = `door:${colId}:${j}`;
+    dp.userData.panelKey = panelKey;
     if (door.material === "glass") addGlassFrame(dp);
     pivot.add(dp);
     if (door.hasHandle) {
@@ -1127,7 +1185,7 @@ function buildFullDoors3D(
       hOverride: cab.fullDoorHOverride != null && cab.fullDoorHOverride > 0 ? cab.fullDoorHOverride : undefined,
       wOverride: cab.fullDoorWOverride != null && cab.fullDoorWOverride > 0 ? cab.fullDoorWOverride : undefined,
     };
-    buildDoor3D(S, w, w / 2, d, 0, fullH, door, wg, doors, T, gap, ply);
+    buildDoor3D(S, w, w / 2, d, 0, fullH, door, wg, doors, T, gap, ply, "cab", cab.panelOverrides);
     return;
   }
   cab.rows.forEach((r) => {
@@ -1139,7 +1197,7 @@ function buildFullDoors3D(
       if (!(col.drawers.length === 0 || allHidden3D)) return;
       const faceW = lays.length === 1 ? w : columnFaceWidth(cab, lay, S);
       const faceCx = lays.length === 1 ? w / 2 : T + lay.x + lay.w / 2;
-      buildDoor3D(S, faceW, faceCx, d, 0, fullH, col.door, wg, doors, T, gap, ply, col.id);
+      buildDoor3D(S, faceW, faceCx, d, 0, fullH, col.door, wg, doors, T, gap, ply, col.id, cab.panelOverrides);
     });
   });
 }
@@ -1295,16 +1353,20 @@ function buildPanel3D(pn: PanelItem, S: Settings): THREE.Group {
   const H = Math.max(5, h);
   let mat3: THREE.Material;
   if (mat === "plywood") {
-    const ply = plyMaterialById(S, pn.matId ?? null);
+    const rawPly = plyMaterialById(S, pn.matId ?? null);
+    const ply = rawPly.id === S.defaultPlyId
+      ? { ...rawPly, color: S.colorPlywood, opacity: clampOp(S.opacityPlywood) }
+      : rawPly;
     mat3 = ply && ply.solid ? plyBoxMat(ply) : woodMat(W, H, ply, true);
   } else if (mat === "back") {
-    mat3 = new THREE.MeshStandardMaterial({ color: "#5d6b52", roughness: 0.9, metalness: 0.02 });
+    mat3 = new THREE.MeshStandardMaterial({ color: S.colorBack, roughness: 0.9, metalness: 0.02, ...trans(S.opacityBack) });
   } else {
     const finish = pn.finish ?? S.mdfFinish ?? "white";
+    const mdfCustomized = !!S.colorMdf && S.colorMdf.toLowerCase() !== "#d6cfc3";
     mat3 =
       finish === "oak"
-        ? woodMat(W, H, OAK_MDF_PLY, true)
-        : new THREE.MeshStandardMaterial({ color: S.colorMdf, roughness: 0.55, metalness: 0.02 });
+        ? woodMat(W, H, { ...OAK_MDF_PLY, color: mdfCustomized ? S.colorMdf : OAK_MDF_PLY.color, opacity: clampOp(S.opacityMdf) }, true)
+        : new THREE.MeshStandardMaterial({ color: S.colorMdf, roughness: 0.55, metalness: 0.02, ...trans(S.opacityMdf) });
   }
   const m = box(W, H, thk, mat3, "panel");
   // stands on the floor, floating 60mm in front of the cabinet wall plane so

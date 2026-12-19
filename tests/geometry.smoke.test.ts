@@ -729,7 +729,7 @@ const S: Settings = { ...DEFAULT_SETTINGS };
   check("Top keeps w=span (not rotated)", Math.abs(top.w - (900 - 2 * S.bodyThk)) < 0.01 && top.w > top.h, `${top.w}x${top.h}`);
   const shelf = parts.find((p) => p.name.startsWith("Shelf"))!;
   check("Shelf keeps w=span", shelf.w > shelf.h, `${shelf.w}x${shelf.h}`);
-  const S2: Settings = { ...S, plyMaterials: [...(S.plyMaterials ?? []), { id: "ply-oak", name: "Oak", color: "#c9a06a", opacity: 1, solid: false }] };
+  const S2: Settings = { ...S, plyMaterials: [...(S.plyMaterials ?? []), { id: "ply-oak", name: "Oak", color: "#c9a06a", opacity: 1, solid: false }, { id: "ply-white", name: "White", color: "#f2f1ed", opacity: 1, solid: true }] };
   const oak = makeCabinet("custom", 600, 720, 560, "OakBack");
   oak.matId = "ply-oak";
   const backOak = allParts([oak], S2).find((p) => p.name === "Back")!;
@@ -1228,8 +1228,8 @@ const autoShotTest = captureCabinetShots(makeCabinet("custom", 900, 720, 560, "C
 
 /* ============ BOM project costing: prices round-trip into reports ============ */
 {
-  const key = bomCostKey("Materials", "Natural White Oak (1220×2440)", "sheets");
-  check("BOM costing: item key normalizes multiplication signs", key === bomCostKey("Materials", "Natural White Oak (1220x2440)", "sheets"));
+  const key = bomCostKey("Materials", "Plywood (1220×2440)", "sheets");
+  check("BOM costing: item key normalizes multiplication signs", key === bomCostKey("Materials", "Plywood (1220x2440)", "sheets"));
   check("BOM costing: currency code normalizes or falls back", normalizeBomCurrency("jod") === "JOD" && normalizeBomCurrency("bad!") === "USD");
   check("BOM costing: invalid/negative saved prices are discarded", Object.keys(sanitizeBomUnitCosts({ good: 3.5, negative: -1, nan: NaN, text: "5" })).join() === "good");
   check("BOM costing: formatted amounts include currency and value", formatBomMoney(1234.5, "JOD").includes("JOD") && /1[,.]?234/.test(formatBomMoney(1234.5, "JOD")));
@@ -1514,8 +1514,8 @@ const overrideRoundTrip = (async () => {
   const mergedGroups = nestParts(allParts([baseCab], Sdup, {}, [extraPanel]), Sdup).filter((g) => g.material === "plywood" && g.thickness === Sdup.bodyThk);
   check("extra panel: same-name different-ID merges into 1 plywood sheet group", mergedGroups.length === 1 && mergedGroups[0].sheets.flatMap((s) => s.placed).some((p) => p.part.name.includes("Extra Shelf")), `groups=${mergedGroups.length}`);
 
-  // 3. Default eye-friendly Natural White Oak interior & Safe Z 70 + router speeds >= 9000 / 5000
-  check("default finish: Natural White Oak (wood grain)", S.plyMaterials[0]?.name === "Natural White Oak" && S.plyMaterials[0]?.solid === false);
+  // 3. Default 3 main materials: Plywood (wood grain), MDF, Back (veneer) + Safe Z 70 + router speeds >= 9000 / 5000
+  check("default finish: single Plywood starter material (wood grain)", S.plyMaterials.length === 1 && S.plyMaterials[0]?.name === "Plywood" && S.plyMaterials[0]?.solid === false);
   check("CNC defaults: safeZ is 70mm", S.cncSimulation.safeZ === 70, `${S.cncSimulation.safeZ}`);
   const rack12Routers = createIzzat12ToolPreset().tools.filter((t) => t.kind === "router");
   const rack20Routers = createQarnawi20ToolPreset().tools.filter((t) => t.kind === "router");

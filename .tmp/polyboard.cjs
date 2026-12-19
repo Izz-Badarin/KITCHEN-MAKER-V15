@@ -1619,8 +1619,7 @@ var STOCK_PLY_NAME = "Default Polyboard";
 var PLY_WHITE = "#f2f1ed";
 var PLY_OAK_DEFAULT = "#c29b6c";
 var defaultPlyMaterials = () => [
-  { id: DEFAULT_PLY_ID, name: "Natural White Oak", color: PLY_OAK_DEFAULT, opacity: 1, solid: false },
-  { id: "ply-white", name: "Plywood White", color: PLY_WHITE, opacity: 1, solid: true }
+  { id: DEFAULT_PLY_ID, name: "Plywood", color: PLY_OAK_DEFAULT, opacity: 1, solid: false }
 ];
 function plyMaterialsOf(S) {
   return Array.isArray(S.plyMaterials) && S.plyMaterials.length ? S.plyMaterials : defaultPlyMaterials();
@@ -1640,7 +1639,10 @@ function plyMaterialById(S, id) {
 var plyMaterialOf = (S, cab) => plyMaterialById(S, cab.matId);
 var partMatName = (S, p) => {
   if (p.material === "plywood") return plyMaterialById(S, p.matId ?? null).name;
-  if (p.material === "back") return `Veneer back \xB7 ${plyMaterialById(S, p.matId ?? null).name}`;
+  if (p.material === "back") {
+    const ply = plyMaterialById(S, p.matId ?? null);
+    return ply.id === S.defaultPlyId ? "Back (veneer)" : `Back (veneer) \xB7 ${ply.name}`;
+  }
   if (p.material === "mdf") return "MDF";
   if (p.material === "glass") return "Glass (ref)";
   return p.material;
@@ -2017,13 +2019,15 @@ function migrateSettings(raw) {
   });
   for (const m of lib) {
     if (m.id === DEFAULT_PLY_ID && m.name === STOCK_PLY_NAME && m.color === DEFAULT_PLY_COLOR && !m.solid) {
-      m.name = "Natural White Oak";
+      m.name = "Plywood";
       m.color = PLY_OAK_DEFAULT;
       m.solid = false;
     } else if (m.id === DEFAULT_PLY_ID && m.name === "Plywood White" && m.color.toLowerCase() === PLY_WHITE.toLowerCase() && m.solid) {
-      m.name = "Natural White Oak";
+      m.name = "Plywood";
       m.color = PLY_OAK_DEFAULT;
       m.solid = false;
+    } else if (m.id === DEFAULT_PLY_ID && m.name === "Natural White Oak" && m.color.toLowerCase() === PLY_OAK_DEFAULT.toLowerCase() && !m.solid) {
+      m.name = "Plywood";
     }
   }
   base.plyMaterials = lib;
@@ -2224,7 +2228,8 @@ var DEFAULT_SETTINGS = {
     viewMode: "2d",
     machineHomeX: 0,
     machineHomeY: 3050,
-    machineParkZ: 120
+    machineParkZ: 120,
+    exactStopG61: true
   },
   toolpathValidationRecords: [],
   manufacturingMethods: defaultManufacturingMethods(),
@@ -4769,9 +4774,9 @@ function generatePanelParts(panels, S) {
       qty: pack,
       material: mat,
       thickness: thk,
-      // Resolve plywood material id through the library so extra panels with
+      // Resolve plywood & back material id through the library so extra panels with
       // the same material & thickness always merge into the existing sheet pool.
-      matId: mat === "plywood" ? plyMaterialById(S, pn.matId ?? null).id : void 0,
+      matId: mat === "plywood" || mat === "back" ? plyMaterialById(S, pn.matId ?? null).id : void 0,
       band: mat === "plywood" ? { top: true, bottom: true, left: true, right: true } : mat === "mdf" ? mdfBand(S, finish) : {},
       holes: [],
       grooves: [],
@@ -4980,14 +4985,10 @@ function nestingPartKey(part) {
   return [part.cabId, part.name, part.w, part.h, part.material, part.matId ?? "", part.thickness].join("|");
 }
 function nestingMaterialGroupKey(part, S) {
-  if (part.material === "plywood" || part.material === "back" && part.matId) {
+  if (part.material === "plywood" || part.material === "back") {
     if (S) {
       const list = S.plyMaterials ?? [];
-      const explicitMatch = part.matId ? list.find((m) => m.id === part.matId) : void 0;
-      if (part.matId && !explicitMatch) {
-        return `${part.material}@${part.matId}`;
-      }
-      const resolved = explicitMatch ?? plyMaterialById(S, part.matId ?? null);
+      const resolved = plyMaterialById(S, part.matId ?? null);
       const normName = (resolved.name || "").trim().toLowerCase();
       if (normName) {
         const canonical = list.find((m) => (m.name || "").trim().toLowerCase() === normName);
@@ -6168,15 +6169,15 @@ function nestParts(parts, S) {
       };
     } else {
       g = runDir(direction);
-      const { width: uW, height: uH } = usableSheetSize(dims.w, dims.h, S);
-      const remArea = remainingOriented.reduce((a, i) => a + i.w * i.h, 0);
-      const minSheets = Math.max(1, Math.ceil(remArea / Math.max(1, uW * uH)));
       const altDir = direction === "X" ? "Y" : "X";
-      if (g.sheets.length > minSheets && fitsInDirection(remainingOriented, dims, S, altDir) >= fitsInDirection(remainingOriented, dims, S, direction)) {
+      if (fitsInDirection(remainingOriented, dims, S, altDir) > 0) {
         const alt = runDir(altDir);
-        const betterAlt = alt.unplaced < g.unplaced || alt.unplaced === g.unplaced && (alt.sheets.length < g.sheets.length || alt.sheets.length === g.sheets.length && alt.avgUtil > g.avgUtil + 1e-4);
+        const gBestOff = g.sheets.reduce((m, s) => s.offcuts.reduce((om, o) => Math.max(om, o.w * o.h), m), 0);
+        const aBestOff = alt.sheets.reduce((m, s) => s.offcuts.reduce((om, o) => Math.max(om, o.w * o.h), m), 0);
+        const betterAlt = alt.unplaced < g.unplaced || alt.unplaced === g.unplaced && (alt.sheets.length < g.sheets.length || alt.sheets.length === g.sheets.length && (aBestOff > gBestOff + 1 || Math.abs(aBestOff - gBestOff) <= 1 && alt.avgUtil > g.avgUtil + 1e-4));
         if (betterAlt) g = alt;
       }
+      if (!g.strategy.endsWith("]")) g.strategy = `${g.strategy} [${g.clampAxis}]`;
     }
     g = finalizeGroupWithOffcuts(g, offcutSheets, rawItems);
     out.push(stampGroupInstanceKeys(g));
@@ -8229,33 +8230,61 @@ function pathsForGroove(part, grooveIndex, toolRadius, stepOverPercent) {
   const groove = part.grooves[grooveIndex];
   const horizontal = Math.abs(groove.x2 - groove.x1) >= Math.abs(groove.y2 - groove.y1);
   const toolDiameter = toolRadius * 2;
-  if (groove.width < toolDiameter) return [];
-  const laneSpacing = toolDiameter * Math.min(stepOverPercent, 100) / 100;
-  const passCount = Math.max(1, Math.ceil((groove.width - toolDiameter) / laneSpacing) + 1);
-  const lineOffsets = Array.from(
-    { length: passCount },
-    (_, index) => passCount === 1 ? 0 : -groove.width / 2 + toolRadius + index * (groove.width - toolDiameter) / (passCount - 1)
-  );
-  if (horizontal) {
-    const left = Math.min(groove.x1, groove.x2) + toolRadius;
-    const right = Math.max(groove.x1, groove.x2) - toolRadius;
-    const centerY = (groove.y1 + groove.y2) / 2;
-    return right > left ? lineOffsets.map((offset, index) => ({
-      id: `groove-${grooveIndex}-pass-${index + 1}`,
-      kind: "groove",
-      points: [[left, centerY + offset], [right, centerY + offset]],
-      closed: false
-    })) : [];
-  }
-  const bottom = Math.min(groove.y1, groove.y2) + toolRadius;
-  const top = Math.max(groove.y1, groove.y2) - toolRadius;
+  if (groove.width < toolDiameter - 1e-6) return [];
+  const laneSpacing = Math.max(0.25, toolDiameter * Math.min(stepOverPercent, 100) / 100);
   const centerX = (groove.x1 + groove.x2) / 2;
-  return top > bottom ? lineOffsets.map((offset, index) => ({
+  const centerY = (groove.y1 + groove.y2) / 2;
+  const minX = (horizontal ? Math.min(groove.x1, groove.x2) : centerX - groove.width / 2) + toolRadius;
+  const maxX = (horizontal ? Math.max(groove.x1, groove.x2) : centerX + groove.width / 2) - toolRadius;
+  const minY = (horizontal ? centerY - groove.width / 2 : Math.min(groove.y1, groove.y2)) + toolRadius;
+  const maxY = (horizontal ? centerY + groove.width / 2 : Math.max(groove.y1, groove.y2)) - toolRadius;
+  if (horizontal ? maxX <= minX + 1e-6 : maxY <= minY + 1e-6) return [];
+  const spanX = Math.max(0, maxX - minX);
+  const spanY = Math.max(0, maxY - minY);
+  if (Math.min(spanX, spanY) <= 0.05) {
+    const line2 = horizontal ? [[minX, (minY + maxY) / 2], [maxX, (minY + maxY) / 2]] : [[(minX + maxX) / 2, minY], [(minX + maxX) / 2, maxY]];
+    return [{
+      id: `groove-${grooveIndex}-pass-1`,
+      kind: "groove",
+      points: line2,
+      closed: false
+    }];
+  }
+  const rings = [];
+  let inset = 0;
+  for (let guard = 0; guard < 200; guard++) {
+    const l = minX + inset;
+    const r3 = maxX - inset;
+    const b = minY + inset;
+    const t = maxY - inset;
+    if (r3 - l <= 0.05 || t - b <= 0.05) {
+      if (horizontal && r3 > l + 0.01) {
+        const my = (minY + maxY) / 2;
+        rings.push({ points: [[l, my], [r3, my]], closed: false });
+      } else if (!horizontal && t > b + 0.01) {
+        const mx = (minX + maxX) / 2;
+        rings.push({ points: [[mx, b], [mx, t]], closed: false });
+      }
+      break;
+    }
+    rings.push({
+      points: [
+        [l, b],
+        [r3, b],
+        [r3, t],
+        [l, t]
+      ],
+      closed: true
+    });
+    inset += laneSpacing;
+  }
+  const ordered = rings.reverse();
+  return ordered.map((ring, index) => ({
     id: `groove-${grooveIndex}-pass-${index + 1}`,
     kind: "groove",
-    points: [[centerX + offset, bottom], [centerX + offset, top]],
-    closed: false
-  })) : [];
+    points: ring.points,
+    closed: ring.closed
+  }));
 }
 function generateToolpaths(part, toolInput, drillToolDiameter) {
   const { cutTool, drillTool } = toolAssignments(toolInput, drillToolDiameter);

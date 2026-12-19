@@ -797,8 +797,20 @@ function PanelEditor({
         >
           <option value="plywood">Plywood</option>
           <option value="mdf">MDF</option>
-          <option value="back">Veneer back</option>
+          <option value="back">Back (veneer)</option>
         </select>
+        <span
+          className="inline-block h-3.5 w-3.5 shrink-0 rounded-[3px] border border-slate-300 dark:border-white/20"
+          title="Current material color"
+          style={{
+            background:
+              p.material === "back"
+                ? S.colorBack
+                : p.material === "mdf"
+                  ? S.colorMdf
+                  : (plys.find((m) => m.id === p.matId) ?? plys[0])?.color ?? S.colorPlywood,
+          }}
+        />
         {p.material === "plywood" && (
           <select
             className="inp !w-[160px] !py-1 text-[11px]"

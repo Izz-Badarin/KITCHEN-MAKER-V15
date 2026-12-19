@@ -8,7 +8,7 @@ import type {
   Part,
 } from "../types";
 import { nestSheetEdgeMargins, type Sheet, type PlacedPart } from "./nesting";
-import { generateToolpaths, validateToolpathSetup, type Toolpath, type ToolpathSetup } from "./toolpath";
+import { computeEqualStepDownDepths, generateToolpaths, validateToolpathSetup, type Toolpath, type ToolpathSetup } from "./toolpath";
 import {
   ATC_CLAMP_HOLE_DIAMETER,
   ATC_OPERATION_TOOLING_RULES_ID,
@@ -63,6 +63,8 @@ export interface CncProgramOptions {
   machineHomeY?: number;
   machineParkZ?: number;
   pieceNumbersByPartIndex?: Record<number, number | null>;
+  /** Emit G61 exact-stop mode for sharp 90° corners (defaults to true) */
+  exactStopG61?: boolean;
 }
 
 export interface CncProgramResult {
@@ -928,23 +930,17 @@ function buildPassSchedule(
     onionSkin < depth
   ) {
     const roughDepth = depth - onionSkin;
-    const roughPasses = Math.max(1, Math.ceil(roughDepth / stepDown));
-    const schedule: PassStep[] = [];
-    for (let pass = 1; pass <= roughPasses; pass++) {
-      schedule.push({ passDepth: Math.min(pass * stepDown, roughDepth), useTabs: false });
-    }
+    const roughDepths = computeEqualStepDownDepths(roughDepth, stepDown);
+    const schedule: PassStep[] = roughDepths.map((passDepth) => ({ passDepth, useTabs: false }));
     schedule.push({ passDepth: depth, useTabs: holdDownMode === "both" });
     return schedule;
   }
 
-  const passCount = Math.ceil(depth / stepDown);
-  return Array.from({ length: passCount }, (_, index) => {
-    const pass = index + 1;
-    return {
-      passDepth: Math.min(pass * stepDown, depth),
-      useTabs: (holdDownMode === "tabs" || holdDownMode === "both") && isTabbedCapable && pass === passCount,
-    };
-  });
+  const depths = computeEqualStepDownDepths(depth, stepDown);
+  return depths.map((passDepth, index) => ({
+    passDepth,
+    useTabs: (holdDownMode === "tabs" || holdDownMode === "both") && isTabbedCapable && index === depths.length - 1,
+  }));
 }
 
 function buildRampPrefix(
@@ -1008,6 +1004,7 @@ function renderProgram(
   const useCannedDrill = options.useCannedDrill === true;
   const rampEnabled = options.rampEnabled === true;
   const rampLengthMm = Math.max(2, Math.min(80, options.rampLengthMm ?? 20));
+  const exactStopG61 = options.exactStopG61 !== false;
   const useArcForAllPosts = true;
   const clearanceTopRel = isBottomReferenced ? setup.safeZ - setup.stockThickness : setup.safeZ;
   const machineHomeX = options.machineHomeX ?? profile.homeX ?? 0;
@@ -1115,6 +1112,7 @@ function renderProgram(
     emitLine(`(Verify the controller, tool length offset, spindle direction, workholding and clearances before cycle start)`);
     if (emitMetricG21) emitLine("G21");
     emitLine(`G90 G80 ${workOffset}`);
+    if (exactStopG61) emitLine("G61");
     emitLine(`T${firstTool.toolNumber}`);
     emitLine(`G43 H${firstTool.toolNumber}`);
     emitLine(`(TOOL NUMBER:${firstTool.toolNumber}) (${firstTool.diameter.toFixed(3)} mm dia. ${safeComment(firstTool.name)})`);
@@ -1125,6 +1123,7 @@ function renderProgram(
     emitLine(`(${safeComment(part.name)})`);
     emitLine(`(STOCK) (X=${setup.stockWidth.toFixed(3)}, Y=${setup.stockHeight.toFixed(3)}, Z=${setup.stockThickness.toFixed(3)})`);
     emitLine(`G90 G80 ${workOffset}`);
+    if (exactStopG61) emitLine("G61");
   } else {
     emitLine(`(CNC-PRO ${controllerName(profile.controller)} program)`);
     emitLine(`(${safeComment(part.cabName)} - ${safeComment(part.name)})`);
@@ -1135,6 +1134,7 @@ function renderProgram(
     emitLine("G17");
     emitLine("G94");
     emitLine(workOffset);
+    if (exactStopG61) emitLine("G61");
     emitLine(`G0 Z${number(setup.safeZ)}`);
   }
 

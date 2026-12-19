@@ -946,11 +946,9 @@ var BLUM_PROFILE_ID = "blum-tandem";
 var DOMICILE_PROFILE_ID = "domicile-standard";
 var DEFAULT_DRAWER_PROFILE_ID = UNIVERSAL_PROFILE_ID;
 var DEFAULT_MACHINE_PROFILE_ID = "generic-router-estimate";
-var PLY_WHITE = "#f2f1ed";
 var PLY_OAK_DEFAULT = "#c29b6c";
 var defaultPlyMaterials = () => [
-  { id: DEFAULT_PLY_ID, name: "Natural White Oak", color: PLY_OAK_DEFAULT, opacity: 1, solid: false },
-  { id: "ply-white", name: "Plywood White", color: PLY_WHITE, opacity: 1, solid: true }
+  { id: DEFAULT_PLY_ID, name: "Plywood", color: PLY_OAK_DEFAULT, opacity: 1, solid: false }
 ];
 var AVAILABLE_DRAWER_DEPTHS = [25, 30, 35, 40, 45, 50];
 var DEFAULT_SLIDE_HOLE_PATTERNS = {
@@ -1116,7 +1114,8 @@ var DEFAULT_SETTINGS = {
     viewMode: "2d",
     machineHomeX: 0,
     machineHomeY: 3050,
-    machineParkZ: 120
+    machineParkZ: 120,
+    exactStopG61: true
   },
   toolpathValidationRecords: [],
   manufacturingMethods: defaultManufacturingMethods(),

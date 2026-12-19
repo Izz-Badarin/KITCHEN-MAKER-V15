@@ -142,13 +142,18 @@ export function CabinetMaterialStudio({
       onRevealFinishMode?.();
       return;
     }
-    const { nextSettings, matId } = ensurePlywoodMaterialInSettings(
-      settings,
-      theme.carcassName,
-      theme.carcassColor,
-      theme.carcassSolid,
+    const matId = settings.defaultPlyId;
+    const nextPlyMats = (settings.plyMaterials ?? []).map((m) =>
+      m.id === matId ? { ...m, color: theme.carcassColor, solid: theme.carcassSolid } : m,
     );
-    onChangeSettings?.({ ...nextSettings, mdfFinish: theme.mdfFinish, colorMdf: theme.frontColor });
+    const nextSettings: Settings = {
+      ...settings,
+      plyMaterials: nextPlyMats,
+      colorPlywood: theme.carcassColor,
+      mdfFinish: theme.mdfFinish,
+      colorMdf: theme.frontColor,
+    };
+    onChangeSettings?.(nextSettings);
     onUpdateAllCabinets(
       (c) =>
         applyCabinetFinishColor(

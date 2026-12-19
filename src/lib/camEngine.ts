@@ -11,7 +11,7 @@ import type {
   Settings,
 } from "../types";
 import { nestSheetEdgeMargins, type PlacedPart, type Sheet } from "./nesting";
-import { offsetPolygon, toolpathGeometrySignature, type Toolpath, type ToolpathSetup, type WorkOrigin } from "./toolpath";
+import { computeEqualStepDownDepths, offsetPolygon, toolpathGeometrySignature, type Toolpath, type ToolpathSetup, type WorkOrigin } from "./toolpath";
 import { cncProfileStartNodePoints, conventionalCutPoints, type CncSimMove } from "./gcode";
 import { IZZAT_MACHINE_PROFILE_ID, QARNAWI_MACHINE_PROFILE_ID } from "./atcTools";
 
@@ -877,6 +877,7 @@ export function generatePointToPointProgram(
     machineHomeX?: number;
     machineHomeY?: number;
     machineParkZ?: number;
+    exactStopG61?: boolean;
   } = {},
 ): PointToPointProgramOutput {
   const activeOps = operations.filter((o) => o.enabled);
@@ -975,6 +976,7 @@ export function generatePointToPointProgram(
       : topRelZ.toFixed(3);
   const cleanComment = (s: string) => s.replace(/[()]/g, "").trim();
 
+  const exactStopG61 = options.exactStopG61 !== false;
   if (isSyntec) {
     emit(`(${cleanComment(`${part.cabName} - ${part.name}`)})`);
     emit(`(STOCK) (X=${part.w.toFixed(3)}, Y=${part.h.toFixed(3)}, Z=${part.thickness.toFixed(3)})`);
@@ -982,6 +984,7 @@ export function generatePointToPointProgram(
       emit(`(EXTENSION DRILL UNIT ACTIVE: ${cleanComment(drillUnit.unitName)})`);
     }
     emit(`G90 G80 ${workOffset}`);
+    if (exactStopG61) emit("G61");
   } else {
     emit(`(POINT-TO-POINT CNC PROGRAM · ${part.cabName} - ${part.name})`);
     emit(`(MACHINE: ${profile.name} · CONTROLLER: ${profile.controllerModel ?? profile.controller})`);
@@ -991,6 +994,7 @@ export function generatePointToPointProgram(
     }
     emit(`G21`);
     emit(`G90 G80 ${workOffset}`);
+    if (exactStopG61) emit("G61");
     emit(`G0 Z${safeZStr}`);
   }
 
@@ -1060,7 +1064,9 @@ export function generatePointToPointProgram(
 
     const depth = Math.max(0.2, op.depth);
     const stepDown = Math.max(0.5, op.stepDown);
-    const passes = Math.max(1, Math.ceil(depth / stepDown));
+    const passDepths = computeEqualStepDownDepths(depth, stepDown);
+    const passes = passDepths.length;
+    const equalStep = passes > 0 ? depth / passes : depth;
 
     // Edge drilling move
     if (op.type === "drill-edge" && path.center) {
@@ -1096,7 +1102,7 @@ export function generatePointToPointProgram(
       if (options.useCannedDrill !== false && !isSyntec) {
         const peck = depth > stepDown;
         const cmd = peck
-          ? `G83 X${xyFmt(mx)} Y${xyFmt(my)} Z${zOut(-depth)} R${zOut(2)} Q${stepDown.toFixed(2)} F${Math.round(op.plungeRate)}`
+          ? `G83 X${xyFmt(mx)} Y${xyFmt(my)} Z${zOut(-depth)} R${zOut(2)} Q${equalStep.toFixed(2)} F${Math.round(op.plungeRate)}`
           : `G81 X${xyFmt(mx)} Y${xyFmt(my)} Z${zOut(-depth)} R${zOut(2)} F${Math.round(op.plungeRate)}`;
         const lDrill = emit(cmd);
         pushMove(lDrill, "plunge", "hole", op.id, op.toolNumber, op.diameter, 1, 1, [path.center[0], path.center[1], -depth], op.plungeRate);
@@ -1125,7 +1131,7 @@ export function generatePointToPointProgram(
 
     for (let pIdx = 0; pIdx < passes; pIdx++) {
       const passNumber = pIdx + 1;
-      const passDepth = Math.min(depth, (passNumber / passes) * depth);
+      const passDepth = passDepths[pIdx] ?? depth;
       const [sx, sy] = toMach(pts[0]);
       const lClr = emit(`G0 Z${safeZStr}`);
       pushMove(lClr, "retract", path.kind, op.id, op.toolNumber, path.toolDiameter, passNumber, passes, [cur[0], cur[1], safeZTopRel], rapidRate);

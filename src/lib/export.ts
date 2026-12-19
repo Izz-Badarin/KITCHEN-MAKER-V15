@@ -35,6 +35,7 @@ import {
   renderPartLabelCardHtml,
   resolveSheetMatLabel,
 } from "./labelTemplate";
+import { emitToast } from "./toast";
 
 const allParts = (c: Cabinet[], S: Settings, ov: GrainOverrides = {}, panels: PanelItem[] = [], rot: RotationOverrides = {}, skip: SkipNestOverrides = {}, size: SizeOverrides = {}, cutList: CutListOverrides = {}) =>
   allPartsMerged(c, S, ov, panels, rot, skip, size, cutList);
@@ -94,16 +95,19 @@ function triggerDownload(blob: Blob, filename: string) {
 export function download(filename: string, content: string, mime = "text/plain") {
   // BOM for CSV/HTML helps Excel and file:// viewers
   const blob = new Blob(["\ufeff" + content], { type: `${mime};charset=utf-8` });
-  triggerDownload(blob, filename);
+  const ok = triggerDownload(blob, filename);
+  emitToast(ok ? `Downloaded ${filename}.` : `Could not download ${filename}.`, ok ? "ok" : "err");
 }
 
 export function downloadRaw(filename: string, content: string, mime = "application/dxf") {
   const blob = new Blob([content], { type: mime });
-  triggerDownload(blob, filename);
+  const ok = triggerDownload(blob, filename);
+  emitToast(ok ? `Downloaded ${filename}.` : `Could not download ${filename}.`, ok ? "ok" : "err");
 }
 
 export function downloadBlob(filename: string, blob: Blob) {
-  triggerDownload(blob, filename);
+  const ok = triggerDownload(blob, filename);
+  emitToast(ok ? `Downloaded ${filename}.` : `Could not download ${filename}.`, ok ? "ok" : "err");
 }
 
 const csv = (rows: (string | number)[][]) =>

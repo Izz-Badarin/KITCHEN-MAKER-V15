@@ -73,6 +73,20 @@ export function relativeDifferencePercent(actual: number, reference: number): nu
   return ((actual - reference) / reference) * 100;
 }
 
+/**
+ * Divide a total cutting depth into EQUAL Z step-down passes not exceeding maxStepDown.
+ * Example: totalDepth = 16.5mm, maxStepDown = 10mm -> [8.25, 16.5] (NOT [10, 16.5]).
+ */
+export function computeEqualStepDownDepths(totalDepth: number, maxStepDown: number): number[] {
+  if (!Number.isFinite(totalDepth) || totalDepth <= 0) return [];
+  const safeStep = Number.isFinite(maxStepDown) && maxStepDown > 0 ? maxStepDown : totalDepth;
+  const passCount = Math.max(1, Math.ceil(totalDepth / safeStep - 1e-9));
+  const equalStep = totalDepth / passCount;
+  return Array.from({ length: passCount }, (_, index) =>
+    index === passCount - 1 ? totalDepth : Number((equalStep * (index + 1)).toFixed(6)),
+  );
+}
+
 const distance = (a: [number, number], b: [number, number]) => Math.hypot(b[0] - a[0], b[1] - a[1]);
 
 function stepoverPercent(tool: MachineToolSlot): number {
@@ -179,32 +193,75 @@ function pathsForGroove(part: Part, grooveIndex: number, toolRadius: number, ste
   const groove = part.grooves[grooveIndex];
   const horizontal = Math.abs(groove.x2 - groove.x1) >= Math.abs(groove.y2 - groove.y1);
   const toolDiameter = toolRadius * 2;
-  if (groove.width < toolDiameter) return [];
-  const laneSpacing = toolDiameter * Math.min(stepOverPercent, 100) / 100;
-  const passCount = Math.max(1, Math.ceil((groove.width - toolDiameter) / laneSpacing) + 1);
-  const lineOffsets = Array.from({ length: passCount }, (_, index) =>
-    passCount === 1 ? 0 : -groove.width / 2 + toolRadius + (index * (groove.width - toolDiameter)) / (passCount - 1),
-  );
-  if (horizontal) {
-    const left = Math.min(groove.x1, groove.x2) + toolRadius;
-    const right = Math.max(groove.x1, groove.x2) - toolRadius;
-    const centerY = (groove.y1 + groove.y2) / 2;
-    return right > left ? lineOffsets.map((offset, index) => ({
-      id: `groove-${grooveIndex}-pass-${index + 1}`,
-      kind: "groove",
-      points: [[left, centerY + offset], [right, centerY + offset]],
-      closed: false,
-    })) : [];
-  }
-  const bottom = Math.min(groove.y1, groove.y2) + toolRadius;
-  const top = Math.max(groove.y1, groove.y2) - toolRadius;
+  if (groove.width < toolDiameter - 1e-6) return [];
+
+  const laneSpacing = Math.max(0.25, toolDiameter * Math.min(stepOverPercent, 100) / 100);
   const centerX = (groove.x1 + groove.x2) / 2;
-  return top > bottom ? lineOffsets.map((offset, index) => ({
+  const centerY = (groove.y1 + groove.y2) / 2;
+
+  const minX = (horizontal ? Math.min(groove.x1, groove.x2) : centerX - groove.width / 2) + toolRadius;
+  const maxX = (horizontal ? Math.max(groove.x1, groove.x2) : centerX + groove.width / 2) - toolRadius;
+  const minY = (horizontal ? centerY - groove.width / 2 : Math.min(groove.y1, groove.y2)) + toolRadius;
+  const maxY = (horizontal ? centerY + groove.width / 2 : Math.max(groove.y1, groove.y2)) - toolRadius;
+
+  if (horizontal ? maxX <= minX + 1e-6 : maxY <= minY + 1e-6) return [];
+
+  const spanX = Math.max(0, maxX - minX);
+  const spanY = Math.max(0, maxY - minY);
+
+  // Single-width slot (cutter matches groove width): one clean full-width center pass.
+  if (Math.min(spanX, spanY) <= 0.05) {
+    const line: [number, number][] = horizontal
+      ? [[minX, (minY + maxY) / 2], [maxX, (minY + maxY) / 2]]
+      : [[(minX + maxX) / 2, minY], [(minX + maxX) / 2, maxY]];
+    return [{
+      id: `groove-${grooveIndex}-pass-1`,
+      kind: "groove",
+      points: line,
+      closed: false,
+    }];
+  }
+
+  // ArtCAM 2018 Offset Area Clearance: concentric inward rings emitted INSIDE-OUT,
+  // ending with a clean finish pass on the exact groove pocket boundary.
+  const rings: { points: [number, number][]; closed: boolean }[] = [];
+  let inset = 0;
+  for (let guard = 0; guard < 200; guard++) {
+    const l = minX + inset;
+    const r = maxX - inset;
+    const b = minY + inset;
+    const t = maxY - inset;
+    if (r - l <= 0.05 || t - b <= 0.05) {
+      // Final collapsed center spine pass inside the pocket
+      if (horizontal && r > l + 0.01) {
+        const my = (minY + maxY) / 2;
+        rings.push({ points: [[l, my], [r, my]], closed: false });
+      } else if (!horizontal && t > b + 0.01) {
+        const mx = (minX + maxX) / 2;
+        rings.push({ points: [[mx, b], [mx, t]], closed: false });
+      }
+      break;
+    }
+    rings.push({
+      points: [
+        [l, b],
+        [r, b],
+        [r, t],
+        [l, t],
+      ],
+      closed: true,
+    });
+    inset += laneSpacing;
+  }
+
+  // Reverse so cutting proceeds inside-out (core clearing first, exact perimeter finish last).
+  const ordered = rings.reverse();
+  return ordered.map((ring, index) => ({
     id: `groove-${grooveIndex}-pass-${index + 1}`,
     kind: "groove",
-    points: [[centerX + offset, bottom], [centerX + offset, top]],
-    closed: false,
-  })) : [];
+    points: ring.points,
+    closed: ring.closed,
+  }));
 }
 
 export function generateToolpaths(part: Part, toolInput: number | MachineToolProfile, drillToolDiameter?: number): Toolpath[] {

@@ -1,7 +1,8 @@
 import { Plus, RotateCcw, Save, Settings2, Palette, Trash2, MoveVertical, Sparkles, HardDrive, ShieldCheck, WifiOff, Download, Trash, Upload, Users as UsersIcon, UserRound, Search, X, ChevronDown, CircleCheck, CircleAlert, Wrench, Check, Pencil } from "lucide-react";
 import { useState, useEffect, useRef, type ChangeEvent, type FormEvent } from "react";
 import type { CncController, MachineToolProfile, MachineToolSlot, NewUserSetupParams, PlywoodMaterial, Settings, User } from "../types";
-import { DEFAULT_SETTINGS, AVAILABLE_DRAWER_DEPTHS, SETTINGS_META, plyMaterialsOf, uid, SETTINGS_VERSION, updateSlideHolePattern, validateSettings } from "../lib/defaults";
+import { DEFAULT_SETTINGS, DEFAULT_PLY_ID, AVAILABLE_DRAWER_DEPTHS, SETTINGS_META, defaultPlyMaterials, gapForCutBit, plyMaterialsOf, uid, SETTINGS_VERSION, updateSlideHolePattern, validateSettings } from "../lib/defaults";
+import { emitToast } from "../lib/toast";
 import { Btn, Chip, Field, Num } from "../components/ui";
 import { storageInfo, listBackups, loadRaw, saveRaw, safeParse, rotateBackups } from "../lib/storage";
 import { userStorageKey } from "../lib/users";
@@ -100,24 +101,63 @@ export function SettingsTab({
   const num = (k: keyof Settings) => (typeof settings[k] === "number" ? (settings[k] as number) : 0);
   const pct = (k: keyof Settings) => Math.round(((settings[k] as number) ?? 1) * 100);
 
-  /* ---- plywood material library ---- */
-  const patchPly = (id: string, p: Partial<PlywoodMaterial>) =>
-    setSettings({ ...settings, plyMaterials: plyMaterialsOf(settings).map((m) => (m.id === id ? { ...m, ...p } : m)) });
+  /* ---- material library (3 main: Plywood, MDF, Back (veneer) + custom additions) ---- */
+  const patchPly = (id: string, p: Partial<PlywoodMaterial>) => {
+    const nextLib = plyMaterialsOf(settings).map((m) => (m.id === id ? { ...m, ...p } : m));
+    const isDefault = id === settings.defaultPlyId;
+    setSettings({
+      ...settings,
+      plyMaterials: nextLib,
+      ...(isDefault && p.color ? { colorPlywood: p.color } : {}),
+    });
+  };
   const addPly = () => {
     const lib = plyMaterialsOf(settings);
+    const name = `Material ${lib.length + 1}`;
     setSettings({
       ...settings,
       plyMaterials: [
         ...lib,
-        { id: uid(), name: `Plywood ${lib.length + 1}`, color: lib[0]?.color ?? "#b78a58", opacity: 1 },
+        { id: uid(), name, color: lib[0]?.color ?? "#b78a58", opacity: 1, solid: false },
       ],
     });
+    emitToast(`Added "${name}" to Materials.`, "ok");
   };
   const removePly = (id: string) => {
-    const lib = plyMaterialsOf(settings).filter((m) => m.id !== id);
+    const current = plyMaterialsOf(settings);
+    const removed = current.find((m) => m.id === id);
+    const lib = current.filter((m) => m.id !== id);
     if (!lib.length) return;
     const defaultPlyId = settings.defaultPlyId === id ? lib[0].id : settings.defaultPlyId;
-    setSettings({ ...settings, plyMaterials: lib, defaultPlyId });
+    const nextDef = lib.find((m) => m.id === defaultPlyId) ?? lib[0];
+    setSettings({ ...settings, plyMaterials: lib, defaultPlyId, colorPlywood: nextDef.color });
+    if (removed) emitToast(`Removed "${removed.name}".`, "ok");
+  };
+  const resetToThreeMainMaterials = () => {
+    const main = defaultPlyMaterials().map((m) => ({
+      ...m,
+      color: settings.colorPlywood || m.color,
+    }));
+    setSettings({
+      ...settings,
+      plyMaterials: main,
+      defaultPlyId: DEFAULT_PLY_ID,
+      colorPlywood: main[0].color,
+    });
+    emitToast("Reset to 3 main materials: Plywood, MDF, and Back (veneer).", "ok");
+  };
+  const setAppearanceColor = (colorKey: keyof Settings, value: string) => {
+    if (colorKey === "colorPlywood") {
+      setSettings({
+        ...settings,
+        colorPlywood: value,
+        plyMaterials: plyMaterialsOf(settings).map((m) =>
+          m.id === settings.defaultPlyId ? { ...m, color: value } : m,
+        ),
+      });
+      return;
+    }
+    setSettings({ ...settings, [colorKey]: value });
   };
   const patchMachineProfile = (id: string, patch: Partial<MachineToolProfile>) =>
     setSettings({ ...settings, machineProfiles: settings.machineProfiles.map((profile) => profile.id === id ? { ...profile, ...patch } : profile) });
@@ -344,22 +384,93 @@ export function SettingsTab({
           </span>
         </div>
         <div className="p-4">
-        {/* ---- plywood material library ---- */}
+        {/* ---- 3 main materials + custom material library ---- */}
         {!search.trim() && (
-        <div id="settings-plywood" className="scroll-mt-24 rounded-[4px] border border-slate-200 dark:border-white/[0.08] bg-slate-50/60 dark:bg-[#09101a] p-3.5">
-          <div className="text-[10.5px] uppercase tracking-[0.12em] font-semibold text-sky-700 dark:text-sky-300 mb-1">
-            Plywood materials
+        <div id="settings-plywood" className="scroll-mt-24 rounded-[4px] border border-slate-200 dark:border-white/[0.08] bg-slate-50/60 dark:bg-[#09101a] p-3.5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-[10.5px] uppercase tracking-[0.12em] font-semibold text-sky-700 dark:text-sky-300">
+                Materials (3 main + custom)
+              </div>
+              <p className="hint mt-0.5">
+                Start with <b>Plywood</b>, <b>MDF</b>, and <b>Back (veneer)</b>. Add any extra board material below.
+                Color changes update the 3D view immediately.
+              </p>
+            </div>
+            {plyMaterialsOf(settings).length > 1 && (
+              <Btn size="sm" variant="ghost" onClick={resetToThreeMainMaterials} title="Clear all extra materials and keep only Plywood, MDF, and Back (veneer)">
+                <RotateCcw size={12} /> Reset to 3 main
+              </Btn>
+            )}
           </div>
-          <p className="hint">
-            All {num("bodyThk")}mm plywood — same thickness, different name/color. Pick one per cabinet in Edit Cabinet;
-            the <b>Default</b> is used for new cabinets and any drawer boxes / kicks. <b>Solid</b> renders as a flat
-            laminated color (e.g. white melamine) · <b>Grain</b> shows the wood-grain texture.
-          </p>
-          <div className="mt-3 space-y-2">
+
+          {/* Built-in MDF & Back (veneer) quick controls */}
+          <div className="grid gap-2 sm:grid-cols-2">
+            <div className="flex items-center gap-2 rounded-[4px] border border-slate-200 dark:border-white/[0.06] bg-white dark:bg-[#0b121e] px-2.5 py-1.5">
+              <input
+                type="color"
+                className="h-6 w-9 cursor-pointer rounded border-0 bg-transparent p-0"
+                value={settings.colorMdf}
+                title="MDF 3D render color"
+                onChange={(e) => setAppearanceColor("colorMdf", e.target.value)}
+              />
+              <div className="min-w-0 flex-1">
+                <div className="text-[12px] font-semibold text-ink-100">MDF</div>
+                <div className="text-[10px] text-ink-400">Main fronts &amp; doors · {num("mdfThk")}mm</div>
+              </div>
+              <span className="flex overflow-hidden rounded-[4px] border border-slate-300 dark:border-white/10">
+                {(["white", "oak"] as const).map((f) => (
+                  <button
+                    key={f}
+                    type="button"
+                    className={`px-2 py-0.5 text-[10.5px] font-medium capitalize ${(settings.mdfFinish ?? "white") === f ? "bg-sky-600 text-white dark:bg-sky-400 dark:text-slate-950 font-semibold" : "bg-white dark:bg-[#09101a] text-ink-400 hover:text-ink-200"}`}
+                    onClick={() => {
+                      setSettings({ ...settings, mdfFinish: f });
+                      emitToast(`MDF default finish set to ${f}.`, "ok");
+                    }}
+                  >
+                    {f}
+                  </button>
+                ))}
+              </span>
+            </div>
+            <div className="flex items-center gap-2 rounded-[4px] border border-slate-200 dark:border-white/[0.06] bg-white dark:bg-[#0b121e] px-2.5 py-1.5">
+              <input
+                type="color"
+                className="h-6 w-9 cursor-pointer rounded border-0 bg-transparent p-0"
+                value={settings.colorBack}
+                title="Back (veneer) 3D render color"
+                onChange={(e) => setAppearanceColor("colorBack", e.target.value)}
+              />
+              <div className="min-w-0 flex-1">
+                <div className="text-[12px] font-semibold text-ink-100">Back (veneer)</div>
+                <div className="text-[10px] text-ink-400">Main cabinet backs &amp; bottoms · {num("backThk")}mm</div>
+              </div>
+              <Num
+                className="!w-[58px] !py-1 !px-1.5 text-[11px]"
+                value={num("backThk")}
+                min={2}
+                max={25}
+                step={0.5}
+                onChange={(v) => setSettings({ ...settings, backThk: Math.max(2, v) })}
+              />
+              <span className="text-[10.5px] text-ink-400">mm</span>
+            </div>
+          </div>
+
+          <div className="space-y-2">
             {plyMaterialsOf(settings).map((m) => (
               <div key={m.id} className="flex items-center gap-2 flex-wrap rounded-[4px] border border-slate-200 dark:border-white/[0.06] bg-white dark:bg-[#0b121e] px-2 py-1.5">
-                <label className="flex items-center gap-1.5 text-[11.5px] text-ink-300 cursor-pointer" title="New / unspecified cabinets use this plywood">
-                  <input type="radio" className="chk" checked={settings.defaultPlyId === m.id} onChange={() => setSettings({ ...settings, defaultPlyId: m.id })} />
+                <label className="flex items-center gap-1.5 text-[11.5px] text-ink-300 cursor-pointer" title="New / unspecified cabinets use this material">
+                  <input
+                    type="radio"
+                    className="chk"
+                    checked={settings.defaultPlyId === m.id}
+                    onChange={() => {
+                      setSettings({ ...settings, defaultPlyId: m.id, colorPlywood: m.color });
+                      emitToast(`Default material set to "${m.name}".`, "ok");
+                    }}
+                  />
                   Default
                 </label>
                 <input
@@ -425,8 +536,8 @@ export function SettingsTab({
               </div>
             ))}
           </div>
-          <Btn size="sm" onClick={addPly} className="mt-2">
-            <Plus size={13} /> Add plywood material
+          <Btn size="sm" onClick={addPly}>
+            <Plus size={13} /> Add material
           </Btn>
         </div>
         )}
@@ -472,7 +583,19 @@ export function SettingsTab({
                   <span className="min-w-0 text-[12px] leading-snug text-ink-200">
                     {m.label}<span className="ml-1.5 font-mono text-[10px] text-ink-500">{m.unit}</span>
                   </span>
-                  <Num className="!w-[112px] shrink-0 !py-1.5 text-right text-[12px]" value={num(m.key)} onChange={(v) => setSettings({ ...settings, [m.key]: v })} />
+                  <Num
+                    className="!w-[112px] shrink-0 !py-1.5 text-right text-[12px]"
+                    value={num(m.key)}
+                    onChange={(v) => {
+                      if (m.key === "bitDiameter" && v > 0) {
+                        const nextGap = gapForCutBit(v);
+                        setSettings({ ...settings, bitDiameter: v, partClearance: nextGap });
+                        emitToast(`Cut bit Ø${v}mm — part gap auto-set to ${nextGap}mm.`, "ok");
+                      } else {
+                        setSettings({ ...settings, [m.key]: v });
+                      }
+                    }}
+                  />
                 </label>
               ))}
               {!query && g === "Nesting" && (
@@ -644,7 +767,7 @@ export function SettingsTab({
                 <input
                   type="color"
                   value={String(settings[m.color])}
-                  onChange={(e) => setSettings({ ...settings, [m.color]: e.target.value })}
+                  onChange={(e) => setAppearanceColor(m.color, e.target.value)}
                   className="h-8 w-10 cursor-pointer rounded border-0 bg-transparent p-0"
                 />
                 <div className="min-w-0 flex-1">
@@ -652,7 +775,7 @@ export function SettingsTab({
                   <input
                     className="w-full bg-transparent border-0 outline-none font-mono text-[11px] text-ink-400"
                     value={String(settings[m.color])}
-                    onChange={(e) => setSettings({ ...settings, [m.color]: e.target.value })}
+                    onChange={(e) => setAppearanceColor(m.color, e.target.value)}
                   />
                 </div>
                 <span className="font-mono text-[12px] tabular-nums font-semibold text-sky-700 dark:text-sky-300">{pct(m.opacity)}%</span>
@@ -838,7 +961,31 @@ export function SettingsTab({
                   {profile.operationToolingId === ATC_OPERATION_TOOLING_RULES_ID ? (
                     <input className="inp mt-1 !py-1.5 text-[11px]" value={`T${ATC_T4_CUT_TOOL_NUMBER} · Fixed for Syntec cutting`} readOnly />
                   ) : (
-                    <select className="inp mt-1 !py-1.5 text-[11px]" value={profile.activeCutToolNumber} onChange={(event) => patchMachineProfile(profile.id, { activeCutToolNumber: Number(event.target.value) })}>
+                    <select
+                      className="inp mt-1 !py-1.5 text-[11px]"
+                      value={profile.activeCutToolNumber}
+                      onChange={(event) => {
+                        const tn = Number(event.target.value);
+                        const tool = profile.tools.find((t) => t.toolNumber === tn);
+                        const nextGap = tool && tool.diameter > 0 ? gapForCutBit(tool.diameter) : settings.partClearance;
+                        setSettings({
+                          ...settings,
+                          ...(tool && tool.diameter > 0 ? { bitDiameter: tool.diameter, partClearance: nextGap } : {}),
+                          machineProfiles: settings.machineProfiles.map((p) =>
+                            p.id === profile.id
+                              ? {
+                                  ...p,
+                                  activeCutToolNumber: tn,
+                                  ...(tool && tool.diameter > 0 ? { toolDiameter: tool.diameter } : {}),
+                                }
+                              : p,
+                          ),
+                        });
+                        if (tool && tool.diameter > 0) {
+                          emitToast(`Cut bit set to T${tn} (Ø${tool.diameter}mm) — part gap auto-set to ${nextGap}mm.`, "ok");
+                        }
+                      }}
+                    >
                       {profile.tools.filter((tool) => tool.enabled && tool.kind === "router").map((tool) => <option key={tool.toolNumber} value={tool.toolNumber}>T{tool.toolNumber} · {tool.name} · Ø{tool.diameter}mm</option>)}
                     </select>
                   )}

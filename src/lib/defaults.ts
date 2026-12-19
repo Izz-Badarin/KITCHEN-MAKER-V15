@@ -182,10 +182,10 @@ export const PLY_WHITE = "#f2f1ed";
 /** natural warm oak — default eye-friendly realistic interior look */
 export const PLY_OAK_DEFAULT = "#c29b6c";
 
-/** the built-in plywood materials every new project starts with: realistic warm oak + white solid option */
+/** Start every new project cleanly with just the 3 main materials: Plywood, MDF, and Back (veneer).
+ *  MDF and Back (veneer) are built-in material classes; Plywood starts with one main entry here. */
 export const defaultPlyMaterials = (): PlywoodMaterial[] => [
-  { id: DEFAULT_PLY_ID, name: "Natural White Oak", color: PLY_OAK_DEFAULT, opacity: 1, solid: false },
-  { id: "ply-white", name: "Plywood White", color: PLY_WHITE, opacity: 1, solid: true },
+  { id: DEFAULT_PLY_ID, name: "Plywood", color: PLY_OAK_DEFAULT, opacity: 1, solid: false },
 ];
 
 /** always returns a valid (non-empty) plywood material list */
@@ -222,11 +222,55 @@ export const plyMaterialOf = (S: Settings, cab: Pick<Cabinet, "matId">): Plywood
  */
 export const partMatName = (S: Settings, p: { material: string; matId?: string | null }): string => {
   if (p.material === "plywood") return plyMaterialById(S, p.matId ?? null).name;
-  if (p.material === "back") return `Veneer back · ${plyMaterialById(S, p.matId ?? null).name}`;
+  if (p.material === "back") {
+    const ply = plyMaterialById(S, p.matId ?? null);
+    return ply.id === S.defaultPlyId ? "Back (veneer)" : `Back (veneer) · ${ply.name}`;
+  }
   if (p.material === "mdf") return "MDF";
   if (p.material === "glass") return "Glass (ref)";
   return p.material;
 };
+
+/**
+ * Automatic part-to-part nesting clearance for a given cut bit diameter.
+ * Example: 4mm bit -> 4.01mm gap, 6mm bit -> 6.01mm gap.
+ */
+export function gapForCutBit(bitDiameter: number): number {
+  if (!Number.isFinite(bitDiameter) || bitDiameter <= 0) return 4.01;
+  return Number((bitDiameter + 0.01).toFixed(2));
+}
+
+/**
+ * Human sheet label with material name beside the sheet number
+ * (e.g. "Plywood 16.5mm — Sheet 1", "Back (veneer) 5mm — Sheet 1").
+ */
+export function formatCncSheetLabel(
+  S: Settings,
+  sheet: { material: string; matId?: string | null; thickness?: number },
+  sheetIndex: number,
+): string {
+  const matName = partMatName(S, { material: sheet.material, matId: sheet.matId ?? null });
+  const thk = sheet.thickness ? ` ${sheet.thickness}mm` : "";
+  return `${matName}${thk} — Sheet ${sheetIndex + 1}`;
+}
+
+/**
+ * Export-safe NC filename including material name beside sheet number
+ * (e.g. "Back_veneer_Sheet_1_5mm_syntec-atc.TXT").
+ */
+export function formatCncSheetFilename(
+  S: Settings,
+  sheet: { material: string; matId?: string | null; thickness: number; index: number },
+  controller: string,
+  ext: string,
+): string {
+  const matName = partMatName(S, { material: sheet.material, matId: sheet.matId ?? null });
+  const base = `${matName}_Sheet_${sheet.index + 1}_${sheet.thickness}mm_${controller}`
+    .replace(/[^\w.-]+/g, "_")
+    .replace(/_+/g, "_")
+    .replace(/^_|_$/g, "");
+  return `${base}${ext}`;
+}
 
 /**
  * Drawer slide lengths offered by the app (cm). Declared before DEFAULT_SETTINGS
@@ -712,16 +756,18 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
       ...(dims.h !== undefined ? { sheetH: dims.h } : {}),
     };
   });
-  // Upgrade untouched legacy factory-default stock board to the eye-friendly warm oak look
+  // Upgrade untouched legacy factory-default stock board to the clean main "Plywood" name
   for (const m of lib) {
     if (m.id === DEFAULT_PLY_ID && m.name === STOCK_PLY_NAME && m.color === DEFAULT_PLY_COLOR && !m.solid) {
-      m.name = "Natural White Oak";
+      m.name = "Plywood";
       m.color = PLY_OAK_DEFAULT;
       m.solid = false;
     } else if (m.id === DEFAULT_PLY_ID && m.name === "Plywood White" && m.color.toLowerCase() === PLY_WHITE.toLowerCase() && m.solid) {
-      m.name = "Natural White Oak";
+      m.name = "Plywood";
       m.color = PLY_OAK_DEFAULT;
       m.solid = false;
+    } else if (m.id === DEFAULT_PLY_ID && m.name === "Natural White Oak" && m.color.toLowerCase() === PLY_OAK_DEFAULT.toLowerCase() && !m.solid) {
+      m.name = "Plywood";
     }
   }
   base.plyMaterials = lib;
@@ -931,6 +977,7 @@ export const DEFAULT_SETTINGS: Settings = {
     machineHomeX: 0,
     machineHomeY: 3050,
     machineParkZ: 120,
+    exactStopG61: true,
   },
   toolpathValidationRecords: [],
   manufacturingMethods: defaultManufacturingMethods(),

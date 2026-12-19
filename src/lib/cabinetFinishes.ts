@@ -511,14 +511,14 @@ export function applyStudioThemeToProject(
   settings: Settings,
   room: RoomConfig,
 ): { cabinets: Cabinet[]; settings: Settings; room: RoomConfig } {
-  const { nextSettings, matId } = ensurePlywoodMaterialInSettings(
-    settings,
-    theme.carcassName,
-    theme.carcassColor,
-    theme.carcassSolid,
+  const matId = settings.defaultPlyId;
+  const nextPlyMats = (settings.plyMaterials ?? []).map((m) =>
+    m.id === matId ? { ...m, color: theme.carcassColor, solid: theme.carcassSolid } : m,
   );
   const updatedSettings: Settings = {
-    ...nextSettings,
+    ...settings,
+    plyMaterials: nextPlyMats,
+    colorPlywood: theme.carcassColor,
     mdfFinish: theme.mdfFinish,
     colorMdf: theme.frontColor,
   };

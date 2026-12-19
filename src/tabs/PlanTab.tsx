@@ -23,7 +23,7 @@ import type {
   Settings,
 } from "../types";
 import { isCorner } from "../lib/model";
-import { applyRoomPreset, computeAutoCountertopRuns, migrateRoomConfig } from "../lib/polyboard";
+import { applyRoomPreset, arrangeCabinetsForPreset, computeAutoCountertopRuns, migrateRoomConfig } from "../lib/polyboard";
 import { CATALOG_DRAG_MIME, findCatalogPreset, type CatalogDragPayload } from "../lib/catalog";
 import { useUiTheme } from "../lib/theme";
 import { getArchitecturalPalette, getCabinetCategoryColors, ROOM_LEGEND_ITEMS } from "../lib/roomPalette";
@@ -32,6 +32,7 @@ import { contrastTextForHex } from "../lib/cabinetFinishes";
 import { Btn, Chip } from "../components/ui";
 import { ThreeCanvas } from "../components/ThreeCanvas";
 import { CabinetMaterialStudio } from "../components/CabinetMaterialStudio";
+import { emitToast } from "../lib/toast";
 
 /* Room & Plan View — multi-wall architectural floor plan, countertops, fillers, 90° rotation & optional 3D preview. */
 const SCALE = 0.12;
@@ -195,6 +196,7 @@ export function PlanTab({
     if (!pos) return;
     const nextRot = (pos.rotDeg + 90) % 360;
     commit(id, pos.x, pos.z, nextRot);
+    emitToast(`Rotated ${pos.cab.name} to ${nextRot}°.`, "ok");
   };
 
   const commitPanel = (id: string, x: number, z: number) => {
@@ -359,14 +361,16 @@ export function PlanTab({
         const d = live.cur;
         if (d) commitPanel(id, ox + d.dx, oz + d.dz);
         setDragPanel(null);
-        wrapRef.current?.removeEventListener("pointermove", move);
-        wrapRef.current?.removeEventListener("pointerup", up);
-        wrapRef.current?.removeEventListener("pointercancel", up);
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", up);
+        window.removeEventListener("pointercancel", up);
       };
-      wrapRef.current?.setPointerCapture?.(e.pointerId);
-      wrapRef.current?.addEventListener("pointermove", move);
-      wrapRef.current?.addEventListener("pointerup", up);
-      wrapRef.current?.addEventListener("pointercancel", up);
+      try {
+        wrapRef.current?.setPointerCapture?.(e.pointerId);
+      } catch {}
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", up);
+      window.addEventListener("pointercancel", up);
       return;
     }
 
@@ -388,14 +392,16 @@ export function PlanTab({
         const d = live.cur;
         if (d) commitFiller(id, ox + d.dx, oz + d.dz);
         setDragFiller(null);
-        wrapRef.current?.removeEventListener("pointermove", move);
-        wrapRef.current?.removeEventListener("pointerup", up);
-        wrapRef.current?.removeEventListener("pointercancel", up);
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", up);
+        window.removeEventListener("pointercancel", up);
       };
-      wrapRef.current?.setPointerCapture?.(e.pointerId);
-      wrapRef.current?.addEventListener("pointermove", move);
-      wrapRef.current?.addEventListener("pointerup", up);
-      wrapRef.current?.addEventListener("pointercancel", up);
+      try {
+        wrapRef.current?.setPointerCapture?.(e.pointerId);
+      } catch {}
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", up);
+      window.addEventListener("pointercancel", up);
       return;
     }
 
@@ -416,14 +422,16 @@ export function PlanTab({
       const d = live.cur;
       if (d) commit(id, ox + d.dx, oz + d.dz, pos.rotDeg);
       setDrag(null);
-      wrapRef.current?.removeEventListener("pointermove", move);
-      wrapRef.current?.removeEventListener("pointerup", up);
-      wrapRef.current?.removeEventListener("pointercancel", up);
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
     };
-    wrapRef.current?.setPointerCapture?.(e.pointerId);
-    wrapRef.current?.addEventListener("pointermove", move);
-    wrapRef.current?.addEventListener("pointerup", up);
-    wrapRef.current?.addEventListener("pointercancel", up);
+    try {
+      wrapRef.current?.setPointerCapture?.(e.pointerId);
+    } catch {}
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
   };
 
   const active = useMemo(
@@ -515,14 +523,17 @@ export function PlanTab({
       fillers: [...prev.fillers, filler],
     }));
     setSelId(filler.id);
+    emitToast(`Added ${filler.label} (60mm).`, "ok");
   };
 
   const deleteFiller = (id: string) => {
+    const target = room.fillers.find((f) => f.id === id);
     updateRoom((prev) => ({
       ...prev,
       fillers: prev.fillers.filter((f) => f.id !== id),
     }));
     if (selId === id) setSelId(null);
+    emitToast(`Removed ${target?.label ?? "filler strip"}.`, "ok");
   };
 
   const exportSvg = () => {
@@ -581,6 +592,7 @@ export function PlanTab({
     a.href = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
     a.download = "room-plan-view.svg";
     a.click();
+    emitToast("Exported room-plan-view.svg.", "ok");
   };
 
   const frontTickCoords = (px: number, py: number, w: number, d: number, rotDeg: number) => {
@@ -643,8 +655,17 @@ export function PlanTab({
               key={preset}
               size="sm"
               variant={room.preset === preset ? "primary" : "default"}
-              onClick={() => updateRoom((prev) => applyRoomPreset(preset, prev))}
-              title={`Switch room layout walls to ${preset}`}
+              onClick={() => {
+                const nextRoom = applyRoomPreset(preset, room);
+                updateRoom(() => nextRoom);
+                setCabinets((cs) => arrangeCabinetsForPreset(cs, nextRoom));
+                const label = preset === "straight" ? "Straight" : preset === "l-shape" ? "L-Shape" : preset === "u-shape" ? "U-Shape" : "Galley";
+                emitToast(
+                  `Switched to ${label} and arranged ${cabinets.length} cabinet${cabinets.length === 1 ? "" : "s"} along the walls.`,
+                  "ok",
+                );
+              }}
+              title={`Switch room layout and arrange cabinets to ${preset}`}
             >
               {preset === "straight"
                 ? "Straight"
@@ -664,6 +685,7 @@ export function PlanTab({
             onClick={() => {
               setCabinets((cs) => cs.map((c) => ({ ...c, plan: null as null })));
               if (setPanels) setPanels((ps) => ps.map((p) => ({ ...p, plan: null as null })));
+              emitToast("Reset all floor plan positions.", "ok");
             }}
             title="Reset all cabinet and panel floor plan coordinates"
           >
@@ -679,52 +701,72 @@ export function PlanTab({
       <div className="shrink-0 flex flex-wrap items-center gap-1.5 border-b border-slate-200 dark:border-white/[0.08] bg-slate-50/90 dark:bg-[#09111e] px-3 py-1.5 text-[11px]">
         <button
           type="button"
-          onClick={() => updateRoom((p) => ({ ...p, snapToWall: !p.snapToWall }))}
+          onClick={() => {
+            const next = !room.snapToWall;
+            updateRoom((p) => ({ ...p, snapToWall: next }));
+            emitToast(`Snap to wall ${next ? "enabled" : "disabled"}.`, "ok");
+          }}
           className={`cad-toolbtn ${room.snapToWall ? "active" : ""}`}
         >
           <Magnet size={11} /> Snap Wall
         </button>
         <button
           type="button"
-          onClick={() => updateRoom((p) => ({ ...p, snapToNeighbor: !p.snapToNeighbor }))}
+          onClick={() => {
+            const next = !room.snapToNeighbor;
+            updateRoom((p) => ({ ...p, snapToNeighbor: next }));
+            emitToast(`Snap to neighbor ${next ? "enabled" : "disabled"}.`, "ok");
+          }}
           className={`cad-toolbtn ${room.snapToNeighbor ? "active" : ""}`}
         >
           <Magnet size={11} /> Snap Neighbor
         </button>
         <button
           type="button"
-          onClick={() =>
+          onClick={() => {
+            const next = !room.countertop.enabled;
             updateRoom((p) => ({
               ...p,
-              countertop: { ...p.countertop, enabled: !p.countertop.enabled },
-            }))
-          }
+              countertop: { ...p.countertop, enabled: next },
+            }));
+            emitToast(`Countertops ${next ? "shown" : "hidden"}.`, "ok");
+          }}
           className={`cad-toolbtn ${room.countertop.enabled ? "active" : ""}`}
         >
           Countertops ({countertopSlabs.length})
         </button>
         <button
           type="button"
-          onClick={() => updateRoom((p) => ({ ...p, continuousPlinth: !p.continuousPlinth }))}
+          onClick={() => {
+            const next = !room.continuousPlinth;
+            updateRoom((p) => ({ ...p, continuousPlinth: next }));
+            emitToast(`Continuous plinth ${next ? "enabled" : "disabled"}.`, "ok");
+          }}
           className={`cad-toolbtn ${room.continuousPlinth ? "active" : ""}`}
         >
           Continuous Plinth
         </button>
         <button
           type="button"
-          onClick={() => updateRoom((p) => ({ ...p, showWallsIn3D: !p.showWallsIn3D }))}
+          onClick={() => {
+            const next = !room.showWallsIn3D;
+            updateRoom((p) => ({ ...p, showWallsIn3D: next }));
+            emitToast(`3D walls ${next ? "shown" : "hidden"}.`, "ok");
+          }}
           className={`cad-toolbtn ${room.showWallsIn3D ? "active" : ""}`}
         >
           3D Walls
         </button>
         <button
           type="button"
-          onClick={() =>
+          onClick={() => {
+            const nextMode = (room.roomColorMode ?? "category") === "category" ? "finish" : "category";
             updateRoom((p) => ({
               ...p,
-              roomColorMode: (p.roomColorMode ?? "category") === "category" ? "finish" : "category",
-            }))
-          }
+              roomColorMode: nextMode,
+            }));
+            emitToast(`Color mode: ${nextMode === "category" ? "Cabinet Types" : "Material Finishes"}.`, "ok");
+          }}
           className={`cad-toolbtn ${isCategoryColor ? "active" : ""}`}
           title="Switch between cabinet-type color coding and material finishes"
         >
@@ -907,7 +949,7 @@ export function PlanTab({
                     e.stopPropagation();
                     onPointerDown(p.cab.id, e, "cab");
                   }}
-                  style={{ cursor: "grab" }}
+                  style={{ cursor: "grab", touchAction: "none" }}
                 >
                   <rect
                     x={px}
@@ -981,7 +1023,7 @@ export function PlanTab({
                     e.stopPropagation();
                     onPointerDown(f.id, e, "filler");
                   }}
-                  style={{ cursor: "grab" }}
+                  style={{ cursor: "grab", touchAction: "none" }}
                 >
                   <rect
                     x={fx}
@@ -1021,7 +1063,7 @@ export function PlanTab({
                     e.stopPropagation();
                     onPointerDown(p.pn.id, e, "panel");
                   }}
-                  style={{ cursor: "grab" }}
+                  style={{ cursor: "grab", touchAction: "none" }}
                 >
                   <rect
                     x={px}

@@ -93,6 +93,7 @@ function compileSyntecPostProgram(ir2, options = {}) {
     `(STOCK) (X=${formatStock3(ir2.stock.x)}, Y=${formatStock3(ir2.stock.y)}, Z=${formatStock3(ir2.stock.z)})`
   );
   lines.push(`G90 G80 ${wcs}`);
+  if (options.exactStop) lines.push("G61");
   let activeTool = null;
   let lastX;
   let lastY;
@@ -1273,8 +1274,7 @@ var STOCK_PLY_NAME = "Default Polyboard";
 var PLY_WHITE = "#f2f1ed";
 var PLY_OAK_DEFAULT = "#c29b6c";
 var defaultPlyMaterials = () => [
-  { id: DEFAULT_PLY_ID, name: "Natural White Oak", color: PLY_OAK_DEFAULT, opacity: 1, solid: false },
-  { id: "ply-white", name: "Plywood White", color: PLY_WHITE, opacity: 1, solid: true }
+  { id: DEFAULT_PLY_ID, name: "Plywood", color: PLY_OAK_DEFAULT, opacity: 1, solid: false }
 ];
 var AVAILABLE_DRAWER_DEPTHS = [25, 30, 35, 40, 45, 50];
 var DEFAULT_SLIDE_HOLE_PATTERNS = {
@@ -1648,13 +1648,15 @@ function migrateSettings(raw) {
   });
   for (const m of lib) {
     if (m.id === DEFAULT_PLY_ID && m.name === STOCK_PLY_NAME && m.color === DEFAULT_PLY_COLOR && !m.solid) {
-      m.name = "Natural White Oak";
+      m.name = "Plywood";
       m.color = PLY_OAK_DEFAULT;
       m.solid = false;
     } else if (m.id === DEFAULT_PLY_ID && m.name === "Plywood White" && m.color.toLowerCase() === PLY_WHITE.toLowerCase() && m.solid) {
-      m.name = "Natural White Oak";
+      m.name = "Plywood";
       m.color = PLY_OAK_DEFAULT;
       m.solid = false;
+    } else if (m.id === DEFAULT_PLY_ID && m.name === "Natural White Oak" && m.color.toLowerCase() === PLY_OAK_DEFAULT.toLowerCase() && !m.solid) {
+      m.name = "Plywood";
     }
   }
   base.plyMaterials = lib;
@@ -1855,7 +1857,8 @@ var DEFAULT_SETTINGS = {
     viewMode: "2d",
     machineHomeX: 0,
     machineHomeY: 3050,
-    machineParkZ: 120
+    machineParkZ: 120,
+    exactStopG61: true
   },
   toolpathValidationRecords: [],
   manufacturingMethods: defaultManufacturingMethods(),
@@ -2191,6 +2194,16 @@ function toolpathGeometrySignature(part) {
     cutouts: (part.cutouts ?? []).map(({ shape, x, y, width, height, diameter }) => ({ shape, x, y, width, height, diameter }))
   });
 }
+function computeEqualStepDownDepths(totalDepth, maxStepDown) {
+  if (!Number.isFinite(totalDepth) || totalDepth <= 0) return [];
+  const safeStep = Number.isFinite(maxStepDown) && maxStepDown > 0 ? maxStepDown : totalDepth;
+  const passCount = Math.max(1, Math.ceil(totalDepth / safeStep - 1e-9));
+  const equalStep = totalDepth / passCount;
+  return Array.from(
+    { length: passCount },
+    (_, index) => index === passCount - 1 ? totalDepth : Number((equalStep * (index + 1)).toFixed(6))
+  );
+}
 function stepoverPercent(tool) {
   return Number.isFinite(tool.stepOverPercent) && tool.stepOverPercent > 0 ? Math.min(tool.stepOverPercent, 100) : 40;
 }
@@ -2283,33 +2296,61 @@ function pathsForGroove(part, grooveIndex, toolRadius, stepOverPercent) {
   const groove = part.grooves[grooveIndex];
   const horizontal = Math.abs(groove.x2 - groove.x1) >= Math.abs(groove.y2 - groove.y1);
   const toolDiameter = toolRadius * 2;
-  if (groove.width < toolDiameter) return [];
-  const laneSpacing = toolDiameter * Math.min(stepOverPercent, 100) / 100;
-  const passCount = Math.max(1, Math.ceil((groove.width - toolDiameter) / laneSpacing) + 1);
-  const lineOffsets = Array.from(
-    { length: passCount },
-    (_, index) => passCount === 1 ? 0 : -groove.width / 2 + toolRadius + index * (groove.width - toolDiameter) / (passCount - 1)
-  );
-  if (horizontal) {
-    const left = Math.min(groove.x1, groove.x2) + toolRadius;
-    const right = Math.max(groove.x1, groove.x2) - toolRadius;
-    const centerY = (groove.y1 + groove.y2) / 2;
-    return right > left ? lineOffsets.map((offset, index) => ({
-      id: `groove-${grooveIndex}-pass-${index + 1}`,
-      kind: "groove",
-      points: [[left, centerY + offset], [right, centerY + offset]],
-      closed: false
-    })) : [];
-  }
-  const bottom = Math.min(groove.y1, groove.y2) + toolRadius;
-  const top = Math.max(groove.y1, groove.y2) - toolRadius;
+  if (groove.width < toolDiameter - 1e-6) return [];
+  const laneSpacing = Math.max(0.25, toolDiameter * Math.min(stepOverPercent, 100) / 100);
   const centerX = (groove.x1 + groove.x2) / 2;
-  return top > bottom ? lineOffsets.map((offset, index) => ({
+  const centerY = (groove.y1 + groove.y2) / 2;
+  const minX = (horizontal ? Math.min(groove.x1, groove.x2) : centerX - groove.width / 2) + toolRadius;
+  const maxX = (horizontal ? Math.max(groove.x1, groove.x2) : centerX + groove.width / 2) - toolRadius;
+  const minY = (horizontal ? centerY - groove.width / 2 : Math.min(groove.y1, groove.y2)) + toolRadius;
+  const maxY = (horizontal ? centerY + groove.width / 2 : Math.max(groove.y1, groove.y2)) - toolRadius;
+  if (horizontal ? maxX <= minX + 1e-6 : maxY <= minY + 1e-6) return [];
+  const spanX = Math.max(0, maxX - minX);
+  const spanY = Math.max(0, maxY - minY);
+  if (Math.min(spanX, spanY) <= 0.05) {
+    const line = horizontal ? [[minX, (minY + maxY) / 2], [maxX, (minY + maxY) / 2]] : [[(minX + maxX) / 2, minY], [(minX + maxX) / 2, maxY]];
+    return [{
+      id: `groove-${grooveIndex}-pass-1`,
+      kind: "groove",
+      points: line,
+      closed: false
+    }];
+  }
+  const rings = [];
+  let inset = 0;
+  for (let guard = 0; guard < 200; guard++) {
+    const l = minX + inset;
+    const r = maxX - inset;
+    const b = minY + inset;
+    const t = maxY - inset;
+    if (r - l <= 0.05 || t - b <= 0.05) {
+      if (horizontal && r > l + 0.01) {
+        const my = (minY + maxY) / 2;
+        rings.push({ points: [[l, my], [r, my]], closed: false });
+      } else if (!horizontal && t > b + 0.01) {
+        const mx = (minX + maxX) / 2;
+        rings.push({ points: [[mx, b], [mx, t]], closed: false });
+      }
+      break;
+    }
+    rings.push({
+      points: [
+        [l, b],
+        [r, b],
+        [r, t],
+        [l, t]
+      ],
+      closed: true
+    });
+    inset += laneSpacing;
+  }
+  const ordered = rings.reverse();
+  return ordered.map((ring, index) => ({
     id: `groove-${grooveIndex}-pass-${index + 1}`,
     kind: "groove",
-    points: [[centerX + offset, bottom], [centerX + offset, top]],
-    closed: false
-  })) : [];
+    points: ring.points,
+    closed: ring.closed
+  }));
 }
 function generateToolpaths(part, toolInput, drillToolDiameter) {
   const { cutTool, drillTool } = toolAssignments(toolInput, drillToolDiameter);
@@ -3221,22 +3262,16 @@ function buildPassSchedule(path2, depth, stepDown, options, isArtcamReference, p
   const onionSkin = options.onionSkinMm ?? 0;
   if (path2.kind === "profile" && isTabbedCapable && (holdDownMode === "onion-skin" || holdDownMode === "both") && Number.isFinite(onionSkin) && onionSkin > 0 && onionSkin < depth) {
     const roughDepth = depth - onionSkin;
-    const roughPasses = Math.max(1, Math.ceil(roughDepth / stepDown));
-    const schedule = [];
-    for (let pass = 1; pass <= roughPasses; pass++) {
-      schedule.push({ passDepth: Math.min(pass * stepDown, roughDepth), useTabs: false });
-    }
+    const roughDepths = computeEqualStepDownDepths(roughDepth, stepDown);
+    const schedule = roughDepths.map((passDepth) => ({ passDepth, useTabs: false }));
     schedule.push({ passDepth: depth, useTabs: holdDownMode === "both" });
     return schedule;
   }
-  const passCount = Math.ceil(depth / stepDown);
-  return Array.from({ length: passCount }, (_, index) => {
-    const pass = index + 1;
-    return {
-      passDepth: Math.min(pass * stepDown, depth),
-      useTabs: (holdDownMode === "tabs" || holdDownMode === "both") && isTabbedCapable && pass === passCount
-    };
-  });
+  const depths = computeEqualStepDownDepths(depth, stepDown);
+  return depths.map((passDepth, index) => ({
+    passDepth,
+    useTabs: (holdDownMode === "tabs" || holdDownMode === "both") && isTabbedCapable && index === depths.length - 1
+  }));
 }
 function buildRampPrefix(sheetPts, rampLength) {
   const dists = cumulativeDistances(sheetPts);
@@ -3286,6 +3321,7 @@ function renderProgram(part, profile, setup, options, paths, stockLeft, stockBot
   const useCannedDrill = options.useCannedDrill === true;
   const rampEnabled = options.rampEnabled === true;
   const rampLengthMm = Math.max(2, Math.min(80, options.rampLengthMm ?? 20));
+  const exactStopG61 = options.exactStopG61 !== false;
   const useArcForAllPosts = true;
   const clearanceTopRel = isBottomReferenced ? setup.safeZ - setup.stockThickness : setup.safeZ;
   const machineHomeX = options.machineHomeX ?? profile.homeX ?? 0;
@@ -3359,6 +3395,7 @@ function renderProgram(part, profile, setup, options, paths, stockLeft, stockBot
     emitLine(`(Verify the controller, tool length offset, spindle direction, workholding and clearances before cycle start)`);
     if (emitMetricG21) emitLine("G21");
     emitLine(`G90 G80 ${workOffset}`);
+    if (exactStopG61) emitLine("G61");
     emitLine(`T${firstTool.toolNumber}`);
     emitLine(`G43 H${firstTool.toolNumber}`);
     emitLine(`(TOOL NUMBER:${firstTool.toolNumber}) (${firstTool.diameter.toFixed(3)} mm dia. ${safeComment(firstTool.name)})`);
@@ -3369,6 +3406,7 @@ function renderProgram(part, profile, setup, options, paths, stockLeft, stockBot
     emitLine(`(${safeComment(part.name)})`);
     emitLine(`(STOCK) (X=${setup.stockWidth.toFixed(3)}, Y=${setup.stockHeight.toFixed(3)}, Z=${setup.stockThickness.toFixed(3)})`);
     emitLine(`G90 G80 ${workOffset}`);
+    if (exactStopG61) emitLine("G61");
   } else {
     emitLine(`(CNC-PRO ${controllerName(profile.controller)} program)`);
     emitLine(`(${safeComment(part.cabName)} - ${safeComment(part.name)})`);
@@ -3379,6 +3417,7 @@ function renderProgram(part, profile, setup, options, paths, stockLeft, stockBot
     emitLine("G17");
     emitLine("G94");
     emitLine(workOffset);
+    if (exactStopG61) emitLine("G61");
     emitLine(`G0 Z${number(setup.safeZ)}`);
   }
   let directionCommentAdded = false;
@@ -4640,6 +4679,7 @@ function generatePointToPointProgram(part, operations, profile, setup, options =
   const xyFmt = (val) => isSyntec ? val.toFixed(4) : val.toFixed(3);
   const zOut = (topRelZ) => isSyntec ? (isBottomReferenced ? Math.max(0, part.thickness + topRelZ) : topRelZ).toFixed(4) : topRelZ.toFixed(3);
   const cleanComment = (s) => s.replace(/[()]/g, "").trim();
+  const exactStopG61 = options.exactStopG61 !== false;
   if (isSyntec) {
     emit(`(${cleanComment(`${part.cabName} - ${part.name}`)})`);
     emit(`(STOCK) (X=${part.w.toFixed(3)}, Y=${part.h.toFixed(3)}, Z=${part.thickness.toFixed(3)})`);
@@ -4647,6 +4687,7 @@ function generatePointToPointProgram(part, operations, profile, setup, options =
       emit(`(EXTENSION DRILL UNIT ACTIVE: ${cleanComment(drillUnit.unitName)})`);
     }
     emit(`G90 G80 ${workOffset}`);
+    if (exactStopG61) emit("G61");
   } else {
     emit(`(POINT-TO-POINT CNC PROGRAM \xB7 ${part.cabName} - ${part.name})`);
     emit(`(MACHINE: ${profile.name} \xB7 CONTROLLER: ${profile.controllerModel ?? profile.controller})`);
@@ -4656,6 +4697,7 @@ function generatePointToPointProgram(part, operations, profile, setup, options =
     }
     emit(`G21`);
     emit(`G90 G80 ${workOffset}`);
+    if (exactStopG61) emit("G61");
     emit(`G0 Z${safeZStr}`);
   }
   const orderedPaths = [...paths].sort((a, b) => {
@@ -4717,7 +4759,9 @@ function generatePointToPointProgram(part, operations, profile, setup, options =
     }
     const depth = Math.max(0.2, op.depth);
     const stepDown = Math.max(0.5, op.stepDown);
-    const passes = Math.max(1, Math.ceil(depth / stepDown));
+    const passDepths = computeEqualStepDownDepths(depth, stepDown);
+    const passes = passDepths.length;
+    const equalStep = passes > 0 ? depth / passes : depth;
     if (op.type === "drill-edge" && path2.center) {
       const halfZ = -part.thickness / 2;
       const retractLine = emit(`G0 Z${safeZStr}`);
@@ -4748,7 +4792,7 @@ function generatePointToPointProgram(part, operations, profile, setup, options =
       pushMove(lRap, "rapid", "hole", op.id, op.toolNumber, op.diameter, 1, 1, [path2.center[0], path2.center[1], safeZTopRel], rapidRate);
       if (options.useCannedDrill !== false && !isSyntec) {
         const peck = depth > stepDown;
-        const cmd = peck ? `G83 X${xyFmt(mx)} Y${xyFmt(my)} Z${zOut(-depth)} R${zOut(2)} Q${stepDown.toFixed(2)} F${Math.round(op.plungeRate)}` : `G81 X${xyFmt(mx)} Y${xyFmt(my)} Z${zOut(-depth)} R${zOut(2)} F${Math.round(op.plungeRate)}`;
+        const cmd = peck ? `G83 X${xyFmt(mx)} Y${xyFmt(my)} Z${zOut(-depth)} R${zOut(2)} Q${equalStep.toFixed(2)} F${Math.round(op.plungeRate)}` : `G81 X${xyFmt(mx)} Y${xyFmt(my)} Z${zOut(-depth)} R${zOut(2)} F${Math.round(op.plungeRate)}`;
         const lDrill = emit(cmd);
         pushMove(lDrill, "plunge", "hole", op.id, op.toolNumber, op.diameter, 1, 1, [path2.center[0], path2.center[1], -depth], op.plungeRate);
         emit(`G80`);
@@ -4770,7 +4814,7 @@ function generatePointToPointProgram(part, operations, profile, setup, options =
     else if (op.compensation === "controller-g42") emit(`G42 D${op.toolNumber}`);
     for (let pIdx = 0; pIdx < passes; pIdx++) {
       const passNumber = pIdx + 1;
-      const passDepth = Math.min(depth, passNumber / passes * depth);
+      const passDepth = passDepths[pIdx] ?? depth;
       const [sx, sy] = toMach(pts[0]);
       const lClr = emit(`G0 Z${safeZStr}`);
       pushMove(lClr, "retract", path2.kind, op.id, op.toolNumber, path2.toolDiameter, passNumber, passes, [cur[0], cur[1], safeZTopRel], rapidRate);
@@ -5294,12 +5338,14 @@ var IsoGcodeEmitter = {
     const lines = isSyntecDialect ? [
       `(${header.programName})`,
       `(STOCK) (X=${header.stockW.toFixed(3)}, Y=${header.stockH.toFixed(3)}, Z=${header.stockThk.toFixed(3)})`,
-      "G90 G80 G54"
+      "G90 G80 G54",
+      "G61"
     ] : [
       ...opts.headerLines,
       `(${profile.vendor} ${profile.model} - ${header.programName} - SIDE:${header.side.toUpperCase()})`,
       opts.unitCode,
-      "G90 G17"
+      "G90 G17",
+      "G61"
     ];
     let lineNo = opts.lineStep;
     const push = (cmd) => {
@@ -5967,7 +6013,7 @@ var PostProcessorRegistry = class {
               lineStep: 10,
               toolChangeTemplate: "T{slot}\nG43 H{slot}",
               supportsCannedDrill: false,
-              headerLines: ["G90 G80 G54"],
+              headerLines: ["G90 G80 G54", "G61"],
               footerLines: ["G0 Z120.0000", "G0 X0.0000 Y3050.0000", "M5", "M30"],
               precisionDigits: 4
             } : {

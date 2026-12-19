@@ -34565,8 +34565,7 @@ var STOCK_PLY_NAME = "Default Polyboard";
 var PLY_WHITE = "#f2f1ed";
 var PLY_OAK_DEFAULT = "#c29b6c";
 var defaultPlyMaterials = () => [
-  { id: DEFAULT_PLY_ID, name: "Natural White Oak", color: PLY_OAK_DEFAULT, opacity: 1, solid: false },
-  { id: "ply-white", name: "Plywood White", color: PLY_WHITE, opacity: 1, solid: true }
+  { id: DEFAULT_PLY_ID, name: "Plywood", color: PLY_OAK_DEFAULT, opacity: 1, solid: false }
 ];
 function plyMaterialsOf(S2) {
   return Array.isArray(S2.plyMaterials) && S2.plyMaterials.length ? S2.plyMaterials : defaultPlyMaterials();
@@ -34586,7 +34585,10 @@ function plyMaterialById(S2, id) {
 var plyMaterialOf = (S2, cab) => plyMaterialById(S2, cab.matId);
 var partMatName = (S2, p) => {
   if (p.material === "plywood") return plyMaterialById(S2, p.matId ?? null).name;
-  if (p.material === "back") return `Veneer back \xB7 ${plyMaterialById(S2, p.matId ?? null).name}`;
+  if (p.material === "back") {
+    const ply = plyMaterialById(S2, p.matId ?? null);
+    return ply.id === S2.defaultPlyId ? "Back (veneer)" : `Back (veneer) \xB7 ${ply.name}`;
+  }
   if (p.material === "mdf") return "MDF";
   if (p.material === "glass") return "Glass (ref)";
   return p.material;
@@ -34963,13 +34965,15 @@ function migrateSettings(raw) {
   });
   for (const m2 of lib) {
     if (m2.id === DEFAULT_PLY_ID && m2.name === STOCK_PLY_NAME && m2.color === DEFAULT_PLY_COLOR && !m2.solid) {
-      m2.name = "Natural White Oak";
+      m2.name = "Plywood";
       m2.color = PLY_OAK_DEFAULT;
       m2.solid = false;
     } else if (m2.id === DEFAULT_PLY_ID && m2.name === "Plywood White" && m2.color.toLowerCase() === PLY_WHITE.toLowerCase() && m2.solid) {
-      m2.name = "Natural White Oak";
+      m2.name = "Plywood";
       m2.color = PLY_OAK_DEFAULT;
       m2.solid = false;
+    } else if (m2.id === DEFAULT_PLY_ID && m2.name === "Natural White Oak" && m2.color.toLowerCase() === PLY_OAK_DEFAULT.toLowerCase() && !m2.solid) {
+      m2.name = "Plywood";
     }
   }
   base.plyMaterials = lib;
@@ -35170,7 +35174,8 @@ var DEFAULT_SETTINGS = {
     viewMode: "2d",
     machineHomeX: 0,
     machineHomeY: 3050,
-    machineParkZ: 120
+    machineParkZ: 120,
+    exactStopG61: true
   },
   toolpathValidationRecords: [],
   manufacturingMethods: defaultManufacturingMethods(),
@@ -35684,14 +35689,10 @@ function nestingPartKey(part) {
   return [part.cabId, part.name, part.w, part.h, part.material, part.matId ?? "", part.thickness].join("|");
 }
 function nestingMaterialGroupKey(part, S2) {
-  if (part.material === "plywood" || part.material === "back" && part.matId) {
+  if (part.material === "plywood" || part.material === "back") {
     if (S2) {
       const list = S2.plyMaterials ?? [];
-      const explicitMatch = part.matId ? list.find((m2) => m2.id === part.matId) : void 0;
-      if (part.matId && !explicitMatch) {
-        return `${part.material}@${part.matId}`;
-      }
-      const resolved = explicitMatch ?? plyMaterialById(S2, part.matId ?? null);
+      const resolved = plyMaterialById(S2, part.matId ?? null);
       const normName = (resolved.name || "").trim().toLowerCase();
       if (normName) {
         const canonical = list.find((m2) => (m2.name || "").trim().toLowerCase() === normName);
@@ -36872,15 +36873,15 @@ function nestParts(parts, S2) {
       };
     } else {
       g = runDir(direction);
-      const { width: uW, height: uH } = usableSheetSize(dims.w, dims.h, S2);
-      const remArea = remainingOriented.reduce((a, i) => a + i.w * i.h, 0);
-      const minSheets = Math.max(1, Math.ceil(remArea / Math.max(1, uW * uH)));
       const altDir = direction === "X" ? "Y" : "X";
-      if (g.sheets.length > minSheets && fitsInDirection(remainingOriented, dims, S2, altDir) >= fitsInDirection(remainingOriented, dims, S2, direction)) {
+      if (fitsInDirection(remainingOriented, dims, S2, altDir) > 0) {
         const alt = runDir(altDir);
-        const betterAlt = alt.unplaced < g.unplaced || alt.unplaced === g.unplaced && (alt.sheets.length < g.sheets.length || alt.sheets.length === g.sheets.length && alt.avgUtil > g.avgUtil + 1e-4);
+        const gBestOff = g.sheets.reduce((m2, s) => Math.max(m2, s.largestOffcut ? s.largestOffcut.w * s.largestOffcut.h : 0), 0);
+        const aBestOff = alt.sheets.reduce((m2, s) => Math.max(m2, s.largestOffcut ? s.largestOffcut.w * s.largestOffcut.h : 0), 0);
+        const betterAlt = alt.unplaced < g.unplaced || alt.unplaced === g.unplaced && (alt.sheets.length < g.sheets.length || alt.sheets.length === g.sheets.length && (aBestOff > gBestOff + 1 || Math.abs(aBestOff - gBestOff) <= 1 && alt.avgUtil > g.avgUtil + 1e-4));
         if (betterAlt) g = alt;
       }
+      if (!g.strategy.endsWith("]")) g.strategy = `${g.strategy} [${g.clampAxis}]`;
     }
     g = finalizeGroupWithOffcuts(g, offcutSheets, rawItems);
     out.push(stampGroupInstanceKeys(g));
@@ -38914,9 +38915,9 @@ function generatePanelParts(panels, S2) {
       qty: pack,
       material: mat,
       thickness: thk,
-      // Resolve plywood material id through the library so extra panels with
+      // Resolve plywood & back material id through the library so extra panels with
       // the same material & thickness always merge into the existing sheet pool.
-      matId: mat === "plywood" ? plyMaterialById(S2, pn.matId ?? null).id : void 0,
+      matId: mat === "plywood" || mat === "back" ? plyMaterialById(S2, pn.matId ?? null).id : void 0,
       band: mat === "plywood" ? { top: true, bottom: true, left: true, right: true } : mat === "mdf" ? mdfBand(S2, finish) : {},
       holes: [],
       grooves: [],
@@ -43140,8 +43141,7 @@ var DEFAULT_SETTINGS_FALLBACK = {
   kickInNesting: true,
   clampHoles: true,
   plyMaterials: [
-    { id: "ply-default", name: "Natural White Oak", color: "#c29b6c", opacity: 1, solid: false },
-    { id: "ply-white", name: "Plywood White", color: "#f2f1ed", opacity: 1, solid: true }
+    { id: "ply-default", name: "Plywood", color: "#c29b6c", opacity: 1, solid: false }
   ],
   defaultPlyId: "ply-default",
   slideHolePatterns: DEFAULT_SLIDE_HOLE_PATTERNS,
@@ -43217,6 +43217,10 @@ function cabinetDisplaySettings(cabinet, settings, useCategoryColors = false) {
     };
   }
   const isSolid = preset ? !preset.woodGrain : true;
+  const targetPlyId = cabinet.matId && settings.plyMaterials.some((m2) => m2.id === cabinet.matId) ? cabinet.matId : settings.defaultPlyId;
+  const overrideMatIds = new Set(
+    Object.values(cabinet.panelOverrides ?? {}).map((ov) => ov?.matId).filter((id) => !!id && id !== targetPlyId)
+  );
   return {
     ...settings,
     mdfFinish: resolvedMdfFinish,
@@ -43224,7 +43228,9 @@ function cabinetDisplaySettings(cabinet, settings, useCategoryColors = false) {
     colorMdf: color,
     colorBack: color,
     colorKick: color,
-    plyMaterials: settings.plyMaterials.map((material) => ({ ...material, color, solid: isSolid }))
+    plyMaterials: settings.plyMaterials.map(
+      (material) => material.id === targetPlyId || !overrideMatIds.has(material.id) && material.id === settings.defaultPlyId ? { ...material, color, solid: isSolid } : material
+    )
   };
 }
 var clampOp = (v) => Math.min(1, Math.max(0.05, v ?? 1));
@@ -43284,17 +43290,21 @@ var makeMdfFrontMaterial = (S2) => {
   return new MeshStandardMaterial({ color: S2.colorMdf, roughness, metalness, ...trans(S2.opacityMdf) });
 };
 var m = (S2) => {
+  const glassOp = clampOp(S2.glassOpacity);
   const res = {
     mdf: makeMdfFrontMaterial(S2),
     back: new MeshStandardMaterial({ color: S2.colorBack, roughness: 0.9, ...trans(S2.opacityBack) }),
-    metal: new MeshStandardMaterial({ color: "#c9ccd4", roughness: 0.3, metalness: 0.85 }),
-    // the toe kick always follows the project DEFAULT plywood (e.g. the white board)
-    kick: (() => {
-      const dp = plyMaterialById(S2, S2.defaultPlyId);
-      return new MeshStandardMaterial({ color: dp.color, roughness: 0.9, ...trans(S2.opacityKick) });
-    })(),
+    metal: new MeshStandardMaterial({ color: S2.frameColor || "#c9ccd4", roughness: 0.3, metalness: 0.85 }),
+    kick: new MeshStandardMaterial({ color: S2.colorKick, roughness: 0.9, ...trans(S2.opacityKick) }),
     drawerBox: new MeshStandardMaterial({ color: S2.colorPlywood, roughness: 0.78, metalness: 0.03, ...trans(S2.opacityPlywood) }),
-    glass: new MeshStandardMaterial({ color: "#bcd8e8", roughness: 0.08, metalness: 0.1, transparent: true, opacity: 0.32, depthWrite: false }),
+    glass: new MeshStandardMaterial({
+      color: S2.glassColor || "#bcd8e8",
+      roughness: 0.08,
+      metalness: 0.1,
+      transparent: true,
+      opacity: glassOp,
+      depthWrite: glassOp >= 1
+    }),
     slot: new MeshStandardMaterial({ color: "#4a4038", roughness: 1 })
   };
   Object.values(res).forEach((mat) => {
@@ -43507,16 +43517,28 @@ function buildWing3D(cab, S2, w, d, BH, wg, doors, drawersAcc, T, ply, o) {
   const joint = solveCarcassJoints(cab, S2, method, BH, frontThk(cab, S2), backThkOf(cab, S2));
   const panelPly = (key) => {
     const ovMat = cab.panelOverrides?.[key]?.matId;
-    return ovMat ? plyMaterialById(S2, ovMat) : ply;
+    if (ovMat) return plyMaterialById(S2, ovMat);
+    if (ply.id === S2.defaultPlyId) {
+      return { ...ply, color: S2.colorPlywood, opacity: clampOp(S2.opacityPlywood) };
+    }
+    return ply;
+  };
+  const panelMat = (key, mw, mh, vert = false, span = false) => {
+    const ov = cab.panelOverrides?.[key];
+    if (ov?.matId) return woodMat(mw, mh, plyMaterialById(S2, ov.matId), vert, span);
+    if (ov?.finish === "oak") {
+      return woodMat(mw, mh, { ...OAK_MDF_PLY, color: S2.colorMdf || OAK_MDF_PLY.color, opacity: clampOp(S2.opacityMdf) }, vert, span);
+    }
+    if (ov?.finish === "white") return mats.mdf;
+    return woodMat(mw, mh, panelPly(key), vert, span);
   };
   const sideYMid = joint.sideYOffset + joint.sideH / 2;
   const mkSide = (xPos, key) => {
-    const pMat = panelPly(key);
     if (isNotched(cab.type)) {
       const pts = sidePanelOutline(cab, joint.sideH, d);
       const shape = new Shape(pts.map(([px2, py2]) => new Vector2(px2, py2)));
       const geo = new ExtrudeGeometry(shape, { depth: T, bevelEnabled: false });
-      const m2 = new Mesh(geo, woodMat(d, joint.sideH, pMat));
+      const m2 = new Mesh(geo, panelMat(key, d, joint.sideH));
       m2.rotation.y = -Math.PI / 2;
       m2.position.set(xPos + T, joint.sideYOffset, 0);
       m2.castShadow = true;
@@ -43526,7 +43548,7 @@ function buildWing3D(cab, S2, w, d, BH, wg, doors, drawersAcc, T, ply, o) {
       wg.add(m2);
       return m2;
     }
-    const s = box(T, joint.sideH, d, woodMat(joint.sideH, d, pMat, true), "carcass", true, key);
+    const s = box(T, joint.sideH, d, panelMat(key, joint.sideH, d, true), "carcass", true, key);
     s.position.set(xPos + T / 2, sideYMid, d / 2);
     wg.add(s);
     return s;
@@ -43549,23 +43571,26 @@ function buildWing3D(cab, S2, w, d, BH, wg, doors, drawersAcc, T, ply, o) {
       wg.add(st);
     }
   }
-  const bottom = box(joint.bottomW, T, d, woodMat(joint.bottomW, d, panelPly("bottom"), false, true), "carcass", true, "bottom");
+  const bottom = box(joint.bottomW, T, d, panelMat("bottom", joint.bottomW, d, false, true), "carcass", true, "bottom");
   bottom.position.set(w / 2, T / 2, d / 2);
   wg.add(bottom);
-  const top = box(joint.topW, T, d, woodMat(joint.topW, d, panelPly("top"), false, true), "carcass", true, "top");
+  const top = box(joint.topW, T, d, panelMat("top", joint.topW, d, false, true), "carcass", true, "top");
   top.position.set(w / 2, BH - T / 2, d / 2);
   wg.add(top);
   if (cab.hasBack !== false) {
     const backT = backThkOf(cab, S2);
-    const bMat = panelPly("back");
+    const backOv = cab.panelOverrides?.back;
+    const isDefaultCabPly = !cab.matId || cab.matId === (S2.defaultPlyId ?? S2.plyMaterials?.[0]?.id);
+    const useBackMat = cab.backMaterial !== "plywood" && !backOv?.matId && !backOv?.finish && isDefaultCabPly;
+    const backMatFor = (bw, bh) => useBackMat ? mats.back : panelMat("back", bw, bh, bh > bw, bh <= bw);
     if (joint.backMode === "applied") {
-      const back = box(w - 2, BH - 2, backT, woodMat(w, BH, bMat, BH > w, BH <= w), "back", false, "back");
+      const back = box(w - 2, BH - 2, backT, backMatFor(w, BH), "back", false, "back");
       back.position.set(w / 2, BH / 2, -backT / 2);
       wg.add(back);
     } else {
       const backSpanW = Math.max(20, joint.insideW + (joint.backMode === "inset" ? -1 : joint.grooveDepthMm * 2 - 1));
       const backSpanH = Math.max(20, BH - 2 * T + (joint.backMode === "inset" ? -1 : joint.grooveDepthMm * 2 - 1));
-      const back = box(backSpanW, backSpanH, backT, woodMat(backSpanW, backSpanH, bMat, backSpanH > backSpanW, backSpanH <= backSpanW), "back", false, "back");
+      const back = box(backSpanW, backSpanH, backT, backMatFor(backSpanW, backSpanH), "back", false, "back");
       back.position.set(w / 2, BH / 2, joint.backInsetFromRear + backT / 2);
       wg.add(back);
     }
@@ -43640,7 +43665,8 @@ function buildWing3D(cab, S2, w, d, BH, wg, doors, drawersAcc, T, ply, o) {
 }
 function buildColumn3D(cab, S2, col, faceW, faceCx, clearW, d, y0, rowH, wg, doors, drawersAcc, T, gap, ply, fullH, skipFullDoors, suppressDoor) {
   const cabS = resolveCabinetShelfSettings(cab, S2);
-  const drawerBoxMat = plyBoxMat(ply);
+  const basePly = ply.id === S2.defaultPlyId ? { ...ply, color: S2.colorPlywood, opacity: clampOp(S2.opacityPlywood) } : ply;
+  const drawerBoxMat = ply.id === S2.defaultPlyId ? mats.drawerBox : plyBoxMat(basePly);
   const nested = col.rows ?? [];
   if (nested.length > 0) {
     const total = nested.reduce((a, r3) => a + r3.h, 0) || 1;
@@ -43649,7 +43675,10 @@ function buildColumn3D(cab, S2, col, faceW, faceCx, clearW, d, y0, rowH, wg, doo
     nested.forEach((sub, si) => {
       const subH = sub.h / total * rowH;
       if (si > 0) {
-        const hd = box(clearW, T, d, woodMat(clearW, d, ply, false, true), "carcass");
+        const divKey = `section:${sub.id}`;
+        const divOv = cab.panelOverrides?.[divKey];
+        const divPly = divOv?.matId ? plyMaterialById(S2, divOv.matId) : basePly;
+        const hd = box(clearW, T, d, divOv?.finish === "white" ? mats.mdf : woodMat(clearW, d, divPly, false, true), "carcass", true, divKey);
         hd.position.set(faceCx, sy, d / 2);
         wg.add(hd);
       }
@@ -43658,11 +43687,14 @@ function buildColumn3D(cab, S2, col, faceW, faceCx, clearW, d, y0, rowH, wg, doo
         const cx = leftX + sl.x + sl.w / 2;
         if (!sl.last) {
           const dh2 = Math.max(20, subH - S2.dividerDeduct);
-          const dv = box(T, dh2, d, woodMat(T, dh2, ply), "carcass");
+          const dKey = `divider:${sl.col.id}`;
+          const dOv = cab.panelOverrides?.[dKey];
+          const dPly = dOv?.matId ? plyMaterialById(S2, dOv.matId) : basePly;
+          const dv = box(T, dh2, d, dOv?.finish === "white" ? mats.mdf : woodMat(T, dh2, dPly), "carcass", true, dKey);
           dv.position.set(leftX + sl.x + sl.w + T / 2, sy + dh2 / 2, d / 2);
           wg.add(dv);
         }
-        buildColumn3D(cab, S2, sl.col, subLays.length === 1 ? faceW : sl.w + T, cx, sl.w, d, sy, subH, wg, doors, drawersAcc, T, gap, ply);
+        buildColumn3D(cab, S2, sl.col, subLays.length === 1 ? faceW : sl.w + T, cx, sl.w, d, sy, subH, wg, doors, drawersAcc, T, gap, basePly);
       });
       sy += subH;
     });
@@ -43679,12 +43711,13 @@ function buildColumn3D(cab, S2, col, faceW, faceCx, clearW, d, y0, rowH, wg, doo
       const manual = col.shelfMode === "manual" && (col.shelfPositions?.length ?? 0) > 0;
       const positions = manual ? (col.shelfPositions ?? []).slice(0, shelvesAbove).map((y) => Math.min(Math.max(y, 4), shH - 4)) : Array.from({ length: shelvesAbove }, (_, k) => shH * (k + 1) / (shelvesAbove + 1));
       const shKey = `shelf:${col.id}`;
-      const shOvMat = cab.panelOverrides?.[shKey]?.matId;
-      const shPly = shOvMat ? plyMaterialById(S2, shOvMat) : ply;
+      const shOv = cab.panelOverrides?.[shKey];
+      const shPly = shOv?.matId ? plyMaterialById(S2, shOv.matId) : basePly;
+      const shMat = shOv?.finish === "oak" ? woodMat(clearW, d, { ...OAK_MDF_PLY, color: S2.colorMdf || OAK_MDF_PLY.color, opacity: clampOp(S2.opacityMdf) }, false, true) : shOv?.finish === "white" ? mats.mdf : woodMat(clearW, d, shPly, false, true);
       for (let k = 0; k < shelvesAbove; k++) {
         const sy2 = shY + positions[k];
         const sd = d - cabS.shelfFrontSetback - 6;
-        const sh = box(clearW - 6, T, sd, woodMat(clearW, d, shPly, false, true), "shelf", true, shKey);
+        const sh = box(clearW - 6, T, sd, shMat, "shelf", true, shKey);
         sh.position.set(faceCx, sy2, sd / 2 + 2);
         wg.add(sh);
       }
@@ -43853,8 +43886,8 @@ function buildColumn3D(cab, S2, col, faceW, faceCx, clearW, d, y0, rowH, wg, doo
     const suppressed3D = !!suppressDoor && col.door && !col.door.full;
     const drawDoor = cab.hasFronts !== false && col.door && !col.fixed && (col.drawers.length === 0 || allHidden3D) && !(skipFullDoors && col.door?.full) && !suppressed3D;
     if (drawDoor && col.door) {
-      if (col.door.full && fullH) buildDoor3D(S2, faceW, faceCx, d, 0, fullH, col.door, wg, doors, T, gap, ply, col.id);
-      else buildDoor3D(S2, faceW, faceCx, d, y0, rowH, col.door, wg, doors, T, gap, ply, col.id);
+      if (col.door.full && fullH) buildDoor3D(S2, faceW, faceCx, d, 0, fullH, col.door, wg, doors, T, gap, basePly, col.id, cab.panelOverrides);
+      else buildDoor3D(S2, faceW, faceCx, d, y0, rowH, col.door, wg, doors, T, gap, basePly, col.id, cab.panelOverrides);
     }
     if (cab.hasFronts !== false && col.fixed) {
       const fh = rowH - gap;
@@ -43865,14 +43898,22 @@ function buildColumn3D(cab, S2, col, faceW, faceCx, clearW, d, y0, rowH, wg, doo
     void clearW;
   }
 }
-function buildDoor3D(S2, w, faceCx, d, y0, rowH, door, wg, doors, T, gap, ply, colId = "cab") {
+function buildDoor3D(S2, w, faceCx, d, y0, rowH, door, wg, doors, T, gap, ply, colId = "cab", panelOverrides) {
   const baseX = faceCx - w / 2;
   const { w: dw, h: dh, count } = doorDims(w, rowH, door, S2);
   const thk = door.material === "glass" ? S2.glassThk : door.material === "mdf" ? door.mdfThk || S2.mdfThk : S2.bodyThk;
   const finish = door.material === "mdf" ? door.finish ?? S2.mdfFinish : "white";
   const mdfColorPreset = findCabinetFinishPreset(S2.colorMdf);
-  const customMdfWood = door.material === "mdf" && mdfColorPreset?.woodGrain ? { ...OAK_MDF_PLY, color: S2.colorMdf, opacity: clampOp(S2.opacityMdf) } : OAK_MDF_PLY;
-  const doorMat = door.material === "glass" ? mats.glass : door.material === "mdf" ? finish === "oak" || !!mdfColorPreset?.woodGrain ? woodMat(dw, dh, customMdfWood, true) : mats.mdf : woodMat(dw, dh, ply, true);
+  const mdfColorCustomized = !!S2.colorMdf && S2.colorMdf.toLowerCase() !== "#d6cfc3";
+  const customMdfWood = door.material === "mdf" && (mdfColorPreset?.woodGrain || mdfColorCustomized) ? { ...OAK_MDF_PLY, color: S2.colorMdf, opacity: clampOp(S2.opacityMdf) } : { ...OAK_MDF_PLY, opacity: clampOp(S2.opacityMdf) };
+  const baseDoorMat = door.material === "glass" ? mats.glass : door.material === "mdf" ? finish === "oak" || !!mdfColorPreset?.woodGrain ? woodMat(dw, dh, customMdfWood, true) : mats.mdf : woodMat(dw, dh, ply, true);
+  const doorMatForKey = (panelKey) => {
+    const ov = panelOverrides?.[panelKey];
+    if (ov?.matId) return woodMat(dw, dh, plyMaterialById(S2, ov.matId), true);
+    if (ov?.finish === "oak") return woodMat(dw, dh, customMdfWood, true);
+    if (ov?.finish === "white") return mats.mdf;
+    return baseDoorMat;
+  };
   void T;
   const addGlassFrame = (pane) => {
     const fw = 24;
@@ -43894,12 +43935,13 @@ function buildDoor3D(S2, w, faceCx, d, y0, rowH, door, wg, doors, T, gap, ply, c
   };
   if (door.type === "sliding") {
     for (let j = 0; j < 2; j++) {
+      const panelKey = `door:${colId}:${j}`;
       const cx = baseX + (j === 0 ? gap + dw / 2 : w - gap - dw / 2);
       const panel = new Group();
       panel.position.set(cx, y0 + gap, d + thk / 2 + gap + (j === 1 ? thk + 5 : 0));
-      const p = box(dw, dh, thk, doorMat, "door");
+      const p = box(dw, dh, thk, doorMatForKey(panelKey), "door");
       p.position.set(0, dh / 2, 0);
-      p.userData.panelKey = `door:${colId}:${j}`;
+      p.userData.panelKey = panelKey;
       if (door.material === "glass") addGlassFrame(p);
       panel.add(p);
       const hb = handle(26, "v");
@@ -43911,6 +43953,7 @@ function buildDoor3D(S2, w, faceCx, d, y0, rowH, door, wg, doors, T, gap, ply, c
     return;
   }
   for (let j = 0; j < count; j++) {
+    const panelKey = `door:${colId}:${j}`;
     const hingeLeft = count === 1 ? door.swing === "left" : j === 0;
     let x1;
     if (count === 2) x1 = j === 0 ? gap : w / 2 + gap / 2;
@@ -43918,9 +43961,9 @@ function buildDoor3D(S2, w, faceCx, d, y0, rowH, door, wg, doors, T, gap, ply, c
     const zFront = door.style === "inset" ? d - thk / 2 - 2 : d + thk / 2 + gap;
     const pivot = new Group();
     pivot.position.set(baseX + (hingeLeft ? x1 : x1 + dw), y0 + (door.style === "inset" ? S2.bodyThk + gap : gap), zFront);
-    const dp = box(dw, dh, thk, doorMat, "door");
+    const dp = box(dw, dh, thk, doorMatForKey(panelKey), "door");
     dp.position.set(hingeLeft ? dw / 2 : -dw / 2, dh / 2, 0);
-    dp.userData.panelKey = `door:${colId}:${j}`;
+    dp.userData.panelKey = panelKey;
     if (door.material === "glass") addGlassFrame(dp);
     pivot.add(dp);
     if (door.hasHandle) {
@@ -43957,7 +44000,7 @@ function buildFullDoors3D(cab, S2, w, d, fullH, wg, doors, T) {
       hOverride: cab.fullDoorHOverride != null && cab.fullDoorHOverride > 0 ? cab.fullDoorHOverride : void 0,
       wOverride: cab.fullDoorWOverride != null && cab.fullDoorWOverride > 0 ? cab.fullDoorWOverride : void 0
     };
-    buildDoor3D(S2, w, w / 2, d, 0, fullH, door, wg, doors, T, gap, ply);
+    buildDoor3D(S2, w, w / 2, d, 0, fullH, door, wg, doors, T, gap, ply, "cab", cab.panelOverrides);
     return;
   }
   cab.rows.forEach((r3) => {
@@ -43969,7 +44012,7 @@ function buildFullDoors3D(cab, S2, w, d, fullH, wg, doors, T) {
       if (!(col.drawers.length === 0 || allHidden3D)) return;
       const faceW = lays.length === 1 ? w : columnFaceWidth(cab, lay, S2);
       const faceCx = lays.length === 1 ? w / 2 : T + lay.x + lay.w / 2;
-      buildDoor3D(S2, faceW, faceCx, d, 0, fullH, col.door, wg, doors, T, gap, ply, col.id);
+      buildDoor3D(S2, faceW, faceCx, d, 0, fullH, col.door, wg, doors, T, gap, ply, col.id, cab.panelOverrides);
     });
   });
 }
@@ -44111,13 +44154,15 @@ function buildPanel3D(pn, S2) {
   const H = Math.max(5, h);
   let mat3;
   if (mat === "plywood") {
-    const ply = plyMaterialById(S2, pn.matId ?? null);
+    const rawPly = plyMaterialById(S2, pn.matId ?? null);
+    const ply = rawPly.id === S2.defaultPlyId ? { ...rawPly, color: S2.colorPlywood, opacity: clampOp(S2.opacityPlywood) } : rawPly;
     mat3 = ply && ply.solid ? plyBoxMat(ply) : woodMat(W, H, ply, true);
   } else if (mat === "back") {
-    mat3 = new MeshStandardMaterial({ color: "#5d6b52", roughness: 0.9, metalness: 0.02 });
+    mat3 = new MeshStandardMaterial({ color: S2.colorBack, roughness: 0.9, metalness: 0.02, ...trans(S2.opacityBack) });
   } else {
     const finish = pn.finish ?? S2.mdfFinish ?? "white";
-    mat3 = finish === "oak" ? woodMat(W, H, OAK_MDF_PLY, true) : new MeshStandardMaterial({ color: S2.colorMdf, roughness: 0.55, metalness: 0.02 });
+    const mdfCustomized = !!S2.colorMdf && S2.colorMdf.toLowerCase() !== "#d6cfc3";
+    mat3 = finish === "oak" ? woodMat(W, H, { ...OAK_MDF_PLY, color: mdfCustomized ? S2.colorMdf : OAK_MDF_PLY.color, opacity: clampOp(S2.opacityMdf) }, true) : new MeshStandardMaterial({ color: S2.colorMdf, roughness: 0.55, metalness: 0.02, ...trans(S2.opacityMdf) });
   }
   const m2 = box(W, H, thk, mat3, "panel");
   m2.position.set(W / 2, H / 2, thk / 2 + 60);
@@ -45286,33 +45331,61 @@ function pathsForGroove(part, grooveIndex, toolRadius, stepOverPercent) {
   const groove = part.grooves[grooveIndex];
   const horizontal = Math.abs(groove.x2 - groove.x1) >= Math.abs(groove.y2 - groove.y1);
   const toolDiameter = toolRadius * 2;
-  if (groove.width < toolDiameter) return [];
-  const laneSpacing = toolDiameter * Math.min(stepOverPercent, 100) / 100;
-  const passCount = Math.max(1, Math.ceil((groove.width - toolDiameter) / laneSpacing) + 1);
-  const lineOffsets = Array.from(
-    { length: passCount },
-    (_, index) => passCount === 1 ? 0 : -groove.width / 2 + toolRadius + index * (groove.width - toolDiameter) / (passCount - 1)
-  );
-  if (horizontal) {
-    const left = Math.min(groove.x1, groove.x2) + toolRadius;
-    const right = Math.max(groove.x1, groove.x2) - toolRadius;
-    const centerY = (groove.y1 + groove.y2) / 2;
-    return right > left ? lineOffsets.map((offset, index) => ({
-      id: `groove-${grooveIndex}-pass-${index + 1}`,
-      kind: "groove",
-      points: [[left, centerY + offset], [right, centerY + offset]],
-      closed: false
-    })) : [];
-  }
-  const bottom = Math.min(groove.y1, groove.y2) + toolRadius;
-  const top = Math.max(groove.y1, groove.y2) - toolRadius;
+  if (groove.width < toolDiameter - 1e-6) return [];
+  const laneSpacing = Math.max(0.25, toolDiameter * Math.min(stepOverPercent, 100) / 100);
   const centerX = (groove.x1 + groove.x2) / 2;
-  return top > bottom ? lineOffsets.map((offset, index) => ({
+  const centerY = (groove.y1 + groove.y2) / 2;
+  const minX = (horizontal ? Math.min(groove.x1, groove.x2) : centerX - groove.width / 2) + toolRadius;
+  const maxX = (horizontal ? Math.max(groove.x1, groove.x2) : centerX + groove.width / 2) - toolRadius;
+  const minY = (horizontal ? centerY - groove.width / 2 : Math.min(groove.y1, groove.y2)) + toolRadius;
+  const maxY = (horizontal ? centerY + groove.width / 2 : Math.max(groove.y1, groove.y2)) - toolRadius;
+  if (horizontal ? maxX <= minX + 1e-6 : maxY <= minY + 1e-6) return [];
+  const spanX = Math.max(0, maxX - minX);
+  const spanY = Math.max(0, maxY - minY);
+  if (Math.min(spanX, spanY) <= 0.05) {
+    const line2 = horizontal ? [[minX, (minY + maxY) / 2], [maxX, (minY + maxY) / 2]] : [[(minX + maxX) / 2, minY], [(minX + maxX) / 2, maxY]];
+    return [{
+      id: `groove-${grooveIndex}-pass-1`,
+      kind: "groove",
+      points: line2,
+      closed: false
+    }];
+  }
+  const rings = [];
+  let inset = 0;
+  for (let guard = 0; guard < 200; guard++) {
+    const l = minX + inset;
+    const r3 = maxX - inset;
+    const b = minY + inset;
+    const t = maxY - inset;
+    if (r3 - l <= 0.05 || t - b <= 0.05) {
+      if (horizontal && r3 > l + 0.01) {
+        const my = (minY + maxY) / 2;
+        rings.push({ points: [[l, my], [r3, my]], closed: false });
+      } else if (!horizontal && t > b + 0.01) {
+        const mx = (minX + maxX) / 2;
+        rings.push({ points: [[mx, b], [mx, t]], closed: false });
+      }
+      break;
+    }
+    rings.push({
+      points: [
+        [l, b],
+        [r3, b],
+        [r3, t],
+        [l, t]
+      ],
+      closed: true
+    });
+    inset += laneSpacing;
+  }
+  const ordered = rings.reverse();
+  return ordered.map((ring, index) => ({
     id: `groove-${grooveIndex}-pass-${index + 1}`,
     kind: "groove",
-    points: [[centerX + offset, bottom], [centerX + offset, top]],
-    closed: false
-  })) : [];
+    points: ring.points,
+    closed: ring.closed
+  }));
 }
 function generateToolpaths(part, toolInput, drillToolDiameter) {
   const { cutTool, drillTool } = toolAssignments(toolInput, drillToolDiameter);
@@ -46232,7 +46305,7 @@ ${l}
   check("Top keeps w=span (not rotated)", Math.abs(top.w - (900 - 2 * S.bodyThk)) < 0.01 && top.w > top.h, `${top.w}x${top.h}`);
   const shelf = parts.find((p) => p.name.startsWith("Shelf"));
   check("Shelf keeps w=span", shelf.w > shelf.h, `${shelf.w}x${shelf.h}`);
-  const S2 = { ...S, plyMaterials: [...S.plyMaterials ?? [], { id: "ply-oak", name: "Oak", color: "#c9a06a", opacity: 1, solid: false }] };
+  const S2 = { ...S, plyMaterials: [...S.plyMaterials ?? [], { id: "ply-oak", name: "Oak", color: "#c9a06a", opacity: 1, solid: false }, { id: "ply-white", name: "White", color: "#f2f1ed", opacity: 1, solid: true }] };
   const oak = makeCabinet("custom", 600, 720, 560, "OakBack");
   oak.matId = "ply-oak";
   const backOak = allParts([oak], S2).find((p) => p.name === "Back");
@@ -46696,8 +46769,8 @@ var autoShotTest = captureCabinetShots(makeCabinet("custom", 900, 720, 560, "Cus
   check("waste: exploded report has Net/Order columns", explodedReportHtml([c], S).includes("Order (+10%)"));
 }
 {
-  const key = bomCostKey("Materials", "Natural White Oak (1220\xD72440)", "sheets");
-  check("BOM costing: item key normalizes multiplication signs", key === bomCostKey("Materials", "Natural White Oak (1220x2440)", "sheets"));
+  const key = bomCostKey("Materials", "Plywood (1220\xD72440)", "sheets");
+  check("BOM costing: item key normalizes multiplication signs", key === bomCostKey("Materials", "Plywood (1220x2440)", "sheets"));
   check("BOM costing: currency code normalizes or falls back", normalizeBomCurrency("jod") === "JOD" && normalizeBomCurrency("bad!") === "USD");
   check("BOM costing: invalid/negative saved prices are discarded", Object.keys(sanitizeBomUnitCosts({ good: 3.5, negative: -1, nan: NaN, text: "5" })).join() === "good");
   check("BOM costing: formatted amounts include currency and value", formatBomMoney(1234.5, "JOD").includes("JOD") && /1[,.]?234/.test(formatBomMoney(1234.5, "JOD")));
@@ -46934,7 +47007,7 @@ var overrideRoundTrip = (async () => {
   const extraPanel = { id: "ep1", name: "Extra Shelf", material: "plywood", matId: "ply-b", w: 500, h: 350, thk: 0, pack: 1 };
   const mergedGroups = nestParts(allParts([baseCab], Sdup, {}, [extraPanel]), Sdup).filter((g) => g.material === "plywood" && g.thickness === Sdup.bodyThk);
   check("extra panel: same-name different-ID merges into 1 plywood sheet group", mergedGroups.length === 1 && mergedGroups[0].sheets.flatMap((s) => s.placed).some((p) => p.part.name.includes("Extra Shelf")), `groups=${mergedGroups.length}`);
-  check("default finish: Natural White Oak (wood grain)", S.plyMaterials[0]?.name === "Natural White Oak" && S.plyMaterials[0]?.solid === false);
+  check("default finish: single Plywood starter material (wood grain)", S.plyMaterials.length === 1 && S.plyMaterials[0]?.name === "Plywood" && S.plyMaterials[0]?.solid === false);
   check("CNC defaults: safeZ is 70mm", S.cncSimulation.safeZ === 70, `${S.cncSimulation.safeZ}`);
   const rack12Routers = createIzzat12ToolPreset().tools.filter((t) => t.kind === "router");
   const rack20Routers = createQarnawi20ToolPreset().tools.filter((t) => t.kind === "router");

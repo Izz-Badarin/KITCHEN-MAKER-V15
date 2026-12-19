@@ -1144,8 +1144,7 @@ var STOCK_PLY_NAME = "Default Polyboard";
 var PLY_WHITE = "#f2f1ed";
 var PLY_OAK_DEFAULT = "#c29b6c";
 var defaultPlyMaterials = () => [
-  { id: DEFAULT_PLY_ID, name: "Natural White Oak", color: PLY_OAK_DEFAULT, opacity: 1, solid: false },
-  { id: "ply-white", name: "Plywood White", color: PLY_WHITE, opacity: 1, solid: true }
+  { id: DEFAULT_PLY_ID, name: "Plywood", color: PLY_OAK_DEFAULT, opacity: 1, solid: false }
 ];
 function plyMaterialsOf(S) {
   return Array.isArray(S.plyMaterials) && S.plyMaterials.length ? S.plyMaterials : defaultPlyMaterials();
@@ -1535,13 +1534,15 @@ function migrateSettings(raw) {
   });
   for (const m of lib) {
     if (m.id === DEFAULT_PLY_ID && m.name === STOCK_PLY_NAME && m.color === DEFAULT_PLY_COLOR && !m.solid) {
-      m.name = "Natural White Oak";
+      m.name = "Plywood";
       m.color = PLY_OAK_DEFAULT;
       m.solid = false;
     } else if (m.id === DEFAULT_PLY_ID && m.name === "Plywood White" && m.color.toLowerCase() === PLY_WHITE.toLowerCase() && m.solid) {
-      m.name = "Natural White Oak";
+      m.name = "Plywood";
       m.color = PLY_OAK_DEFAULT;
       m.solid = false;
+    } else if (m.id === DEFAULT_PLY_ID && m.name === "Natural White Oak" && m.color.toLowerCase() === PLY_OAK_DEFAULT.toLowerCase() && !m.solid) {
+      m.name = "Plywood";
     }
   }
   base.plyMaterials = lib;
@@ -1742,7 +1743,8 @@ var DEFAULT_SETTINGS = {
     viewMode: "2d",
     machineHomeX: 0,
     machineHomeY: 3050,
-    machineParkZ: 120
+    machineParkZ: 120,
+    exactStopG61: true
   },
   toolpathValidationRecords: [],
   manufacturingMethods: defaultManufacturingMethods(),
@@ -2338,14 +2340,10 @@ function nestingPartKey(part2) {
   return [part2.cabId, part2.name, part2.w, part2.h, part2.material, part2.matId ?? "", part2.thickness].join("|");
 }
 function nestingMaterialGroupKey(part2, S) {
-  if (part2.material === "plywood" || part2.material === "back" && part2.matId) {
+  if (part2.material === "plywood" || part2.material === "back") {
     if (S) {
       const list = S.plyMaterials ?? [];
-      const explicitMatch = part2.matId ? list.find((m) => m.id === part2.matId) : void 0;
-      if (part2.matId && !explicitMatch) {
-        return `${part2.material}@${part2.matId}`;
-      }
-      const resolved = explicitMatch ?? plyMaterialById(S, part2.matId ?? null);
+      const resolved = plyMaterialById(S, part2.matId ?? null);
       const normName = (resolved.name || "").trim().toLowerCase();
       if (normName) {
         const canonical = list.find((m) => (m.name || "").trim().toLowerCase() === normName);
@@ -3510,15 +3508,15 @@ function nestParts(parts, S) {
       };
     } else {
       g = runDir(direction);
-      const { width: uW, height: uH } = usableSheetSize(dims.w, dims.h, S);
-      const remArea = remainingOriented.reduce((a, i) => a + i.w * i.h, 0);
-      const minSheets = Math.max(1, Math.ceil(remArea / Math.max(1, uW * uH)));
       const altDir = direction === "X" ? "Y" : "X";
-      if (g.sheets.length > minSheets && fitsInDirection(remainingOriented, dims, S, altDir) >= fitsInDirection(remainingOriented, dims, S, direction)) {
+      if (fitsInDirection(remainingOriented, dims, S, altDir) > 0) {
         const alt = runDir(altDir);
-        const betterAlt = alt.unplaced < g.unplaced || alt.unplaced === g.unplaced && (alt.sheets.length < g.sheets.length || alt.sheets.length === g.sheets.length && alt.avgUtil > g.avgUtil + 1e-4);
+        const gBestOff = g.sheets.reduce((m, s) => s.offcuts.reduce((om, o) => Math.max(om, o.w * o.h), m), 0);
+        const aBestOff = alt.sheets.reduce((m, s) => s.offcuts.reduce((om, o) => Math.max(om, o.w * o.h), m), 0);
+        const betterAlt = alt.unplaced < g.unplaced || alt.unplaced === g.unplaced && (alt.sheets.length < g.sheets.length || alt.sheets.length === g.sheets.length && (aBestOff > gBestOff + 1 || Math.abs(aBestOff - gBestOff) <= 1 && alt.avgUtil > g.avgUtil + 1e-4));
         if (betterAlt) g = alt;
       }
+      if (!g.strategy.endsWith("]")) g.strategy = `${g.strategy} [${g.clampAxis}]`;
     }
     g = finalizeGroupWithOffcuts(g, offcutSheets, rawItems);
     out.push(stampGroupInstanceKeys(g));
@@ -3835,6 +3833,16 @@ function cutoutGeometryIssues(part2) {
 }
 
 // src/lib/toolpath.ts
+function computeEqualStepDownDepths(totalDepth, maxStepDown) {
+  if (!Number.isFinite(totalDepth) || totalDepth <= 0) return [];
+  const safeStep = Number.isFinite(maxStepDown) && maxStepDown > 0 ? maxStepDown : totalDepth;
+  const passCount = Math.max(1, Math.ceil(totalDepth / safeStep - 1e-9));
+  const equalStep = totalDepth / passCount;
+  return Array.from(
+    { length: passCount },
+    (_, index) => index === passCount - 1 ? totalDepth : Number((equalStep * (index + 1)).toFixed(6))
+  );
+}
 var distance = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
 function stepoverPercent(tool) {
   return Number.isFinite(tool.stepOverPercent) && tool.stepOverPercent > 0 ? Math.min(tool.stepOverPercent, 100) : 40;
@@ -3928,33 +3936,61 @@ function pathsForGroove(part2, grooveIndex, toolRadius, stepOverPercent) {
   const groove = part2.grooves[grooveIndex];
   const horizontal = Math.abs(groove.x2 - groove.x1) >= Math.abs(groove.y2 - groove.y1);
   const toolDiameter = toolRadius * 2;
-  if (groove.width < toolDiameter) return [];
-  const laneSpacing = toolDiameter * Math.min(stepOverPercent, 100) / 100;
-  const passCount = Math.max(1, Math.ceil((groove.width - toolDiameter) / laneSpacing) + 1);
-  const lineOffsets = Array.from(
-    { length: passCount },
-    (_, index) => passCount === 1 ? 0 : -groove.width / 2 + toolRadius + index * (groove.width - toolDiameter) / (passCount - 1)
-  );
-  if (horizontal) {
-    const left = Math.min(groove.x1, groove.x2) + toolRadius;
-    const right = Math.max(groove.x1, groove.x2) - toolRadius;
-    const centerY = (groove.y1 + groove.y2) / 2;
-    return right > left ? lineOffsets.map((offset, index) => ({
-      id: `groove-${grooveIndex}-pass-${index + 1}`,
-      kind: "groove",
-      points: [[left, centerY + offset], [right, centerY + offset]],
-      closed: false
-    })) : [];
-  }
-  const bottom = Math.min(groove.y1, groove.y2) + toolRadius;
-  const top = Math.max(groove.y1, groove.y2) - toolRadius;
+  if (groove.width < toolDiameter - 1e-6) return [];
+  const laneSpacing = Math.max(0.25, toolDiameter * Math.min(stepOverPercent, 100) / 100);
   const centerX = (groove.x1 + groove.x2) / 2;
-  return top > bottom ? lineOffsets.map((offset, index) => ({
+  const centerY = (groove.y1 + groove.y2) / 2;
+  const minX = (horizontal ? Math.min(groove.x1, groove.x2) : centerX - groove.width / 2) + toolRadius;
+  const maxX = (horizontal ? Math.max(groove.x1, groove.x2) : centerX + groove.width / 2) - toolRadius;
+  const minY = (horizontal ? centerY - groove.width / 2 : Math.min(groove.y1, groove.y2)) + toolRadius;
+  const maxY = (horizontal ? centerY + groove.width / 2 : Math.max(groove.y1, groove.y2)) - toolRadius;
+  if (horizontal ? maxX <= minX + 1e-6 : maxY <= minY + 1e-6) return [];
+  const spanX = Math.max(0, maxX - minX);
+  const spanY = Math.max(0, maxY - minY);
+  if (Math.min(spanX, spanY) <= 0.05) {
+    const line = horizontal ? [[minX, (minY + maxY) / 2], [maxX, (minY + maxY) / 2]] : [[(minX + maxX) / 2, minY], [(minX + maxX) / 2, maxY]];
+    return [{
+      id: `groove-${grooveIndex}-pass-1`,
+      kind: "groove",
+      points: line,
+      closed: false
+    }];
+  }
+  const rings = [];
+  let inset = 0;
+  for (let guard = 0; guard < 200; guard++) {
+    const l = minX + inset;
+    const r = maxX - inset;
+    const b = minY + inset;
+    const t = maxY - inset;
+    if (r - l <= 0.05 || t - b <= 0.05) {
+      if (horizontal && r > l + 0.01) {
+        const my = (minY + maxY) / 2;
+        rings.push({ points: [[l, my], [r, my]], closed: false });
+      } else if (!horizontal && t > b + 0.01) {
+        const mx = (minX + maxX) / 2;
+        rings.push({ points: [[mx, b], [mx, t]], closed: false });
+      }
+      break;
+    }
+    rings.push({
+      points: [
+        [l, b],
+        [r, b],
+        [r, t],
+        [l, t]
+      ],
+      closed: true
+    });
+    inset += laneSpacing;
+  }
+  const ordered = rings.reverse();
+  return ordered.map((ring, index) => ({
     id: `groove-${grooveIndex}-pass-${index + 1}`,
     kind: "groove",
-    points: [[centerX + offset, bottom], [centerX + offset, top]],
-    closed: false
-  })) : [];
+    points: ring.points,
+    closed: ring.closed
+  }));
 }
 function generateToolpaths(part2, toolInput, drillToolDiameter) {
   const { cutTool, drillTool } = toolAssignments(toolInput, drillToolDiameter);
@@ -4951,22 +4987,16 @@ function buildPassSchedule(path, depth, stepDown, options2, isArtcamReference, p
   const onionSkin = options2.onionSkinMm ?? 0;
   if (path.kind === "profile" && isTabbedCapable && (holdDownMode === "onion-skin" || holdDownMode === "both") && Number.isFinite(onionSkin) && onionSkin > 0 && onionSkin < depth) {
     const roughDepth = depth - onionSkin;
-    const roughPasses = Math.max(1, Math.ceil(roughDepth / stepDown));
-    const schedule = [];
-    for (let pass = 1; pass <= roughPasses; pass++) {
-      schedule.push({ passDepth: Math.min(pass * stepDown, roughDepth), useTabs: false });
-    }
+    const roughDepths = computeEqualStepDownDepths(roughDepth, stepDown);
+    const schedule = roughDepths.map((passDepth) => ({ passDepth, useTabs: false }));
     schedule.push({ passDepth: depth, useTabs: holdDownMode === "both" });
     return schedule;
   }
-  const passCount = Math.ceil(depth / stepDown);
-  return Array.from({ length: passCount }, (_, index) => {
-    const pass = index + 1;
-    return {
-      passDepth: Math.min(pass * stepDown, depth),
-      useTabs: (holdDownMode === "tabs" || holdDownMode === "both") && isTabbedCapable && pass === passCount
-    };
-  });
+  const depths = computeEqualStepDownDepths(depth, stepDown);
+  return depths.map((passDepth, index) => ({
+    passDepth,
+    useTabs: (holdDownMode === "tabs" || holdDownMode === "both") && isTabbedCapable && index === depths.length - 1
+  }));
 }
 function buildRampPrefix(sheetPts, rampLength) {
   const dists = cumulativeDistances(sheetPts);
@@ -5016,6 +5046,7 @@ function renderProgram(part2, profile2, setup2, options2, paths, stockLeft, stoc
   const useCannedDrill = options2.useCannedDrill === true;
   const rampEnabled = options2.rampEnabled === true;
   const rampLengthMm = Math.max(2, Math.min(80, options2.rampLengthMm ?? 20));
+  const exactStopG61 = options2.exactStopG61 !== false;
   const useArcForAllPosts = true;
   const clearanceTopRel = isBottomReferenced ? setup2.safeZ - setup2.stockThickness : setup2.safeZ;
   const machineHomeX = options2.machineHomeX ?? profile2.homeX ?? 0;
@@ -5089,6 +5120,7 @@ function renderProgram(part2, profile2, setup2, options2, paths, stockLeft, stoc
     emitLine(`(Verify the controller, tool length offset, spindle direction, workholding and clearances before cycle start)`);
     if (emitMetricG21) emitLine("G21");
     emitLine(`G90 G80 ${workOffset}`);
+    if (exactStopG61) emitLine("G61");
     emitLine(`T${firstTool.toolNumber}`);
     emitLine(`G43 H${firstTool.toolNumber}`);
     emitLine(`(TOOL NUMBER:${firstTool.toolNumber}) (${firstTool.diameter.toFixed(3)} mm dia. ${safeComment(firstTool.name)})`);
@@ -5099,6 +5131,7 @@ function renderProgram(part2, profile2, setup2, options2, paths, stockLeft, stoc
     emitLine(`(${safeComment(part2.name)})`);
     emitLine(`(STOCK) (X=${setup2.stockWidth.toFixed(3)}, Y=${setup2.stockHeight.toFixed(3)}, Z=${setup2.stockThickness.toFixed(3)})`);
     emitLine(`G90 G80 ${workOffset}`);
+    if (exactStopG61) emitLine("G61");
   } else {
     emitLine(`(CNC-PRO ${controllerName(profile2.controller)} program)`);
     emitLine(`(${safeComment(part2.cabName)} - ${safeComment(part2.name)})`);
@@ -5109,6 +5142,7 @@ function renderProgram(part2, profile2, setup2, options2, paths, stockLeft, stoc
     emitLine("G17");
     emitLine("G94");
     emitLine(workOffset);
+    if (exactStopG61) emitLine("G61");
     emitLine(`G0 Z${number(setup2.safeZ)}`);
   }
   let directionCommentAdded = false;
@@ -7564,6 +7598,7 @@ assert.deepEqual(
 );
 assert.ok(grbl.program.startsWith("(CNC-PRO GRBL program)"), "GRBL post is selected from the active profile");
 assert.ok(grbl.program.includes("G21\nG90\nG17\nG94\nG54"), "program explicitly sets metric absolute XY-plane feed-per-minute mode and work offset");
+assert.ok(grbl.program.includes("\nG61\n"), "GRBL program enables exact-stop mode (G61) for sharp 90\xB0 corners by default");
 assert.ok(grbl.program.includes("M0 (Install T1"), "GRBL uses a manual tool-change pause");
 assert.ok(grbl.program.includes("M0 (Install T2"), "drilling uses the configured drill tool slot");
 assert.ok(grbl.program.includes("S12000 M3"), "program uses the configured spindle speed");
@@ -7821,7 +7856,7 @@ var cutoutSheet = {
   }]
 };
 var cutoutOrder = generateCncSheetToolpaths(cutoutSheet, profile, 10, options.grooveDepth).map((path) => path.kind);
-assert.deepEqual(cutoutOrder, ["hole", "groove", "groove", "groove", "groove", "cutout", "profile"], "internal cutouts follow holes and all slot lanes but remain before the outer part profile");
+assert.deepEqual(cutoutOrder, ["hole", "groove", "groove", "groove", "cutout", "profile"], "internal cutouts follow holes and all area-clearance groove rings but remain before the outer part profile");
 var sheetProgram = generateCncSheetProgram(cncSheet, profile, sheetSetup, { ...options, sheetMargin: 10 });
 assert.deepEqual(sheetProgram.issues, [], "valid setup generates G-code for the complete nested sheet");
 assert.ok(["part-1-part-profile", "part-2-part-profile", "part-3-part-profile"].every((id) => sheetProgram.program.includes(id)), "sheet G-code includes profile toolpaths for every placed board");
@@ -7984,25 +8019,30 @@ var drawerSideSheet = {
   placed: [{ part: drawerSide, x: 0, y: 0, w: drawerSide.w, h: drawerSide.h, rotated: false }]
 };
 var drawerPartGrooves = generateToolpaths(drawerSide, syntecProfile).filter((path) => path.kind === "groove");
-assert.equal(drawerPartGrooves.length, 3, "the 4mm T4 cutter clears the 5.7mm drawer groove in 3 overlapping passes at part level");
+assert.equal(drawerPartGrooves.length, 2, "the 4mm T4 cutter clears the 5.7mm drawer groove with an inside-out ArtCAM area-clearance pocket");
+assert.equal(drawerPartGrooves[drawerPartGrooves.length - 1]?.closed, true, "outer drawer groove pass closes cleanly on the pocket boundary");
 assert.ok(
   drawerPartGrooves.every((path) => path.toolNumber === 4 && (path.points?.[0][0] ?? 0) > drawerSide.grooves[0].x1),
   "part-level paths use T4 without extending the modeled groove beyond the part"
 );
 var drawerSheetPaths = generateCncSheetToolpaths(drawerSideSheet, syntecProfile, 10, options.grooveDepth);
-var drawerSheetGroove = drawerSheetPaths.find((path) => path.id === "part-1-groove-0-pass-1");
+var drawerSheetGrooves = drawerSheetPaths.filter((path) => path.id.startsWith("part-1-groove-0-pass-"));
+var drawerSheetGroove = drawerSheetGrooves[drawerSheetGrooves.length - 1];
+var dXs = drawerSheetGroove.points.map((p) => p[0]);
+var dYs = drawerSheetGroove.points.map((p) => p[1]);
+assert.equal(drawerSheetGroove.closed, true, "drawer sheet outer area-clearance pass is a closed rectangular pocket ring");
 assert.deepEqual(
-  drawerSheetGroove?.points,
-  [[8.5, 24], [304.5, 24]],
+  [Math.min(...dXs), Math.max(...dXs)],
+  [8.5, 304.5],
   "CNC sheet simulation uses the full selected 300mm slide length along its modeled slide axis"
 );
 assert.deepEqual([
-  Math.abs(drawerSheetGroove.points[1][0] - drawerSheetGroove.points[0][0]) + drawerSheetGroove.toolDiameter,
-  (drawerSheetGroove.points[0][0] + drawerSheetGroove.points[1][0]) / 2 - 10
+  Math.max(...dXs) - Math.min(...dXs) + drawerSheetGroove.toolDiameter,
+  (Math.min(...dXs) + Math.max(...dXs)) / 2 - 10
 ], [300, 146.5], "the cutter envelope matches the selected slide length and remains centered");
 assert.ok(
-  Math.abs(drawerSheetGroove.points[0][1] - 10 - 14) < 1e-8,
-  "the first pass edge aligns with the modeled across-axis groove edge"
+  Math.abs(Math.min(...dYs) - 10 - 14) < 1e-8,
+  "the outer pass edge aligns with the modeled across-axis groove edge"
 );
 assert.deepEqual(
   [drawerSheetGroove?.toolNumber, drawerSheetGroove?.depth],
@@ -8023,9 +8063,12 @@ var rotatedDrawerSheet = {
   ...drawerSideSheet,
   placed: [{ part: drawerSide, x: 50, y: 60, w: drawerSide.h, h: drawerSide.w, rotated: true }]
 };
+var rotGrooves = generateCncSheetToolpaths(rotatedDrawerSheet, syntecProfile, 10, options.grooveDepth).filter((path) => path.id.startsWith("part-1-groove-0-pass-"));
+var rotOuter = rotGrooves[rotGrooves.length - 1];
+var rYs = rotOuter.points.map((p) => p[1]);
 assert.deepEqual(
-  generateCncSheetToolpaths(rotatedDrawerSheet, syntecProfile, 10, options.grooveDepth).find((path) => path.id === "part-1-groove-0-pass-1")?.points,
-  [[74, 364.5], [74, 68.5]],
+  [Math.min(...rYs), Math.max(...rYs)],
+  [68.5, 364.5],
   "rotated drawer sides keep the full selected slide groove on its original axis"
 );
 var depthFixByLength = Object.fromEntries(AVAILABLE_DRAWER_DEPTHS.map((length, index) => [String(length), 4 + index * 2]));
@@ -8085,10 +8128,12 @@ for (const slideLengthCm of AVAILABLE_DRAWER_DEPTHS) {
         rotated: nestRotated
       }]
     };
-    const slidePath = generateCncSheetToolpaths(slideSheet, syntecProfile, 10, options.grooveDepth).find((path) => path.id === "part-1-groove-0-pass-1");
-    assert.ok(slidePath?.points, `${slideLengthCm}cm slide generates a CNC groove centerline`);
-    const axisStart = Math.min(slidePath.points[0][sheetAxis], slidePath.points[1][sheetAxis]) - 100 - 10;
-    const axisEnd = Math.max(slidePath.points[0][sheetAxis], slidePath.points[1][sheetAxis]) - 100 - 10;
+    const slidePaths = generateCncSheetToolpaths(slideSheet, syntecProfile, 10, options.grooveDepth).filter((path) => path.id.startsWith("part-1-groove-0-pass-"));
+    const slidePath = slidePaths[slidePaths.length - 1];
+    assert.ok(slidePath?.points, `${slideLengthCm}cm slide generates a CNC groove pocket ring`);
+    const coords = slidePath.points.map((pt) => pt[sheetAxis]);
+    const axisStart = Math.min(...coords) - 100 - 10;
+    const axisEnd = Math.max(...coords) - 100 - 10;
     assert.equal(
       axisEnd - axisStart + slidePath.toolDiameter,
       slideLengthCm * 10,
@@ -8284,7 +8329,9 @@ assert.ok(generateCncProgram(part, syntecProfile, setup, options).issues.some((i
 var syntec = generateCncProgram(syntecPart, syntecProfile, syntecSetup, options);
 assert.deepEqual(syntec.issues, [], "Syntec ATC profile can mill holes with the configured end mill and valid setup");
 assert.ok(syntec.program.startsWith("(Panel)\n(STOCK) (X=150.000, Y=100.000, Z=16.500)"), "Syntec output declares stock and matches the supplied post header");
-assert.ok(syntec.program.includes("G90 G80 G54\nT4\n(TOOL NUMBER:4) (T4 End Mill 4mm)\nG43 H4"), "Syntec tool start matches the supplied T/G43 post sequence");
+assert.ok(syntec.program.includes("G90 G80 G54\nG61\nT4\n(TOOL NUMBER:4) (T4 End Mill 4mm)\nG43 H4"), "Syntec tool start emits G61 exact stop and matches the supplied T/G43 post sequence");
+var syntecNoG61 = generateCncProgram(syntecPart, syntecProfile, syntecSetup, { ...options, exactStopG61: false });
+assert.ok(syntecNoG61.program.includes("G90 G80 G54\nT4\n") && !syntecNoG61.program.includes("\nG61\n"), "Syntec output honors exactStopG61: false");
 assert.ok(!syntec.program.includes("T5\n"), "Syntec ATC stays on T4 for holes, drawer slots, drawer grooves, and profile without switching to T5");
 assert.ok(syntec.program.includes("Z4.5000") && syntec.program.includes("Z6.5000"), "Syntec output uses positive bottom-referenced depth coordinates");
 assert.ok(!syntec.program.includes("T4 M6") && !syntec.program.includes("T0 M6") && !syntec.program.includes("T2 M6"), "Syntec output never emits unsupported M6 or invented tool changes");
@@ -8308,7 +8355,7 @@ var artcamSetup = { ...syntecSetup, safeZ: 50 };
 var artcam = generateCncProgram(syntecPart, artcamProfile, artcamSetup, { ...options, toolNumber: 4 });
 assert.deepEqual(artcam.issues, [], "ArtCAM-reference post generates a selected, configured single-tool file");
 assert.ok(artcam.program.startsWith("(CNC-PRO ArtCAM ATC reference program - single tool)\n(STOCK) (X=150.000, Y=100.000, Z=16.500)"), "ArtCAM-reference header declares stock dimensions");
-assert.ok(artcam.program.includes("G90 G80 G54\nT4\nG43 H4"), "ArtCAM-reference header matches the sample's work-offset and tool-length sequence");
+assert.ok(artcam.program.includes("G90 G80 G54\nG61\nT4\nG43 H4"), "ArtCAM-reference header emits G61 exact stop and matches the sample's work-offset and tool-length sequence");
 assert.ok(artcam.program.includes("(TOOL NUMBER:4)") && !artcam.program.includes("T1 M6"), "ArtCAM-reference file uses one selected tool without an unsupported M6");
 assert.ok(artcam.program.includes("G1 Z4.5000") && artcam.program.includes("G1 Z6.5000"), "depths are converted from top-down depth to bottom-referenced positive Z");
 assert.ok(!artcam.program.includes("Z8.5000"), "ArtCAM-reference slot paths are not interrupted by profile holding tabs");

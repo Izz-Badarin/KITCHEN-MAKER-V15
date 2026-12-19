@@ -17,6 +17,7 @@ import type { CncOperationSpec, CncOperationType, CncWorkflowMode, Part, Setting
 import type { NestGroup, Sheet } from "../../lib/nesting";
 import type { Toolpath } from "../../lib/toolpath";
 import { partCanonicalKey } from "../../lib/camEngine";
+import { formatCncSheetLabel } from "../../lib/defaults";
 import type { AtcOptimizationPlan } from "../../lib/atcTools";
 import type { CncSelectionTarget } from "./cncTypes";
 import { pathLength } from "./cncTypes";
@@ -58,6 +59,7 @@ export function CncLeftTreePanel({
   onJumpToToolpath,
   onRecalculateNest,
   nestingRunning,
+  settings,
   programName,
   programLineCount,
   programExtension,
@@ -299,7 +301,9 @@ export function CncLeftTreePanel({
                               : "border-slate-200/70 dark:border-white/[0.06] bg-white dark:bg-[#0b121e] text-ink-300 hover:text-ink-100"
                           }`}
                         >
-                          <span className="font-medium">Sheet {s.index + 1}</span>
+                          <span className="font-medium truncate pr-1" title={formatCncSheetLabel(settings, { material: grp.material, matId: grp.matId, thickness: grp.thickness }, s.index)}>
+                            {formatCncSheetLabel(settings, { material: grp.material, matId: grp.matId, thickness: grp.thickness }, s.index)}
+                          </span>
                           <span className="font-mono text-[9.5px] text-ink-400 tabular-nums">
                             {s.placed.length}p · {(s.util * 100).toFixed(0)}%{lockedOnSheet ? ` · 🔒${lockedOnSheet}` : ""}
                           </span>

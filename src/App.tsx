@@ -97,6 +97,7 @@ import { buildNewUserSettings, createUser, deleteUser, ensureActiveUser, listUse
 import { collectProductionIssues, summarizeProductionIssues, type ProductionIssue } from "./lib/preflight";
 import { useDebounced } from "./lib/useDebounced";
 import { toggleUiTheme, useUiTheme } from "./lib/theme";
+import { onToastEvent } from "./lib/toast";
 import { Btn, Empty } from "./components/ui";
 import { OfflineBadge } from "./components/OfflineBadge";
 import { UserSelectModal, SKIP_USER_GATE_KEY } from "./components/UserSelectModal";
@@ -467,6 +468,8 @@ export default function App() {
     setToast({ text, tone });
   }, []);
 
+  useEffect(() => onToastEvent((detail) => showToast(detail.text, detail.tone)), [showToast]);
+
   useEffect(() => {
     if (!toast) return;
     const t = setTimeout(() => setToast(null), 3600);
@@ -769,6 +772,42 @@ export default function App() {
     }, []),
   );
 
+  const revealFinishMode = useCallback(() => {
+    setProjectState((prev) => {
+      const cur = migrateRoomConfig(prev.room);
+      if ((cur.roomColorMode ?? "category") === "finish") return prev;
+      return { ...prev, room: { ...cur, roomColorMode: "finish" } };
+    });
+  }, []);
+
+  const setSettingsFromUi = useCallback(
+    (action: Settings | ((prev: Settings) => Settings)) => {
+      setSettingsState((prev) => {
+        const next = typeof action === "function" ? action(prev) : action;
+        const appearanceChanged =
+          prev.colorPlywood !== next.colorPlywood ||
+          prev.colorMdf !== next.colorMdf ||
+          prev.colorBack !== next.colorBack ||
+          prev.colorKick !== next.colorKick ||
+          prev.opacityPlywood !== next.opacityPlywood ||
+          prev.opacityMdf !== next.opacityMdf ||
+          prev.opacityBack !== next.opacityBack ||
+          prev.opacityKick !== next.opacityKick ||
+          prev.mdfFinish !== next.mdfFinish ||
+          prev.glassColor !== next.glassColor ||
+          prev.glassOpacity !== next.glassOpacity ||
+          prev.frameColor !== next.frameColor ||
+          prev.defaultPlyId !== next.defaultPlyId ||
+          JSON.stringify(prev.plyMaterials ?? []) !== JSON.stringify(next.plyMaterials ?? []);
+        if (appearanceChanged) {
+          queueMicrotask(revealFinishMode);
+        }
+        return next;
+      });
+    },
+    [revealFinishMode],
+  );
+
   const updateCabinet = useCallback(
     (id: string, fn: (c: Cabinet) => Cabinet) => {
       const existing = stateRef.current.cabinets.find((c) => c.id === id);
@@ -779,9 +818,32 @@ export default function App() {
         if (updated.plan !== existing?.plan) {
           emitRoomMove(updated, stateRef.current.project.room);
         }
+        if (existing) {
+          const doorFinishChanged = (a: Cabinet, b: Cabinet) => {
+            const sig = (cab: Cabinet) =>
+              cab.rows
+                .map((r) =>
+                  r.columns
+                    .map((col) => `${col.door?.material ?? ""}:${col.door?.finish ?? ""}`)
+                    .join(","),
+                )
+                .join("|");
+            return sig(a) !== sig(b);
+          };
+          const materialOrColorChanged =
+            existing.matId !== updated.matId ||
+            existing.backMaterial !== updated.backMaterial ||
+            existing.roomFinishColor !== updated.roomFinishColor ||
+            existing.roomFinishScope !== updated.roomFinishScope ||
+            JSON.stringify(existing.panelOverrides ?? {}) !== JSON.stringify(updated.panelOverrides ?? {}) ||
+            doorFinishChanged(existing, updated);
+          if (materialOrColorChanged) {
+            revealFinishMode();
+          }
+        }
       }
     },
-    [emitCabinetParams, emitRoomMove],
+    [emitCabinetParams, emitRoomMove, revealFinishMode],
   );
 
   // Global bounded undo/redo across cabinet & project mutations (RoomPlanner & CncTab keep their own local undo)
@@ -2678,7 +2740,7 @@ export default function App() {
           {stage === "design" && designView === "settings" && (
             <SettingsTab
               settings={settings}
-              setSettings={setSettingsState}
+              setSettings={setSettingsFromUi}
               onSaveSettings={saveActiveUserNow}
               users={users}
               activeUserId={activeUserId}
@@ -2693,7 +2755,7 @@ export default function App() {
             <View3DTab
               cabinets={cabinets}
               settings={settings}
-              setSettings={setSettingsState}
+              setSettings={setSettingsFromUi}
               setCabinets={setCabinets}
               panels={panels}
               room={project.room ?? null}
@@ -2756,7 +2818,7 @@ export default function App() {
             <PlanTab
               cabinets={cabinets}
               settings={settings}
-              setSettings={setSettingsState}
+              setSettings={setSettingsFromUi}
               setCabinets={setCabinets}
               panels={panels}
               setPanels={setPanels}
@@ -2775,7 +2837,7 @@ export default function App() {
             <RoomPlannerTab
               cabinets={cabinets}
               settings={settings}
-              setSettings={setSettingsState}
+              setSettings={setSettingsFromUi}
               project={project}
               setProject={setProjectState}
               setCabinets={setCabinets}

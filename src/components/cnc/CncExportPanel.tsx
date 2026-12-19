@@ -7,6 +7,7 @@ import { SYNTEC_E60_VERIFIED_MACHINE_ID } from "../../lib/atcTools";
 import { cncProgramExtension, cncProgramFormatLabel } from "../../lib/gcode";
 import { buildSheetMachiningIR, postProcessorRegistry } from "../../lib/postProcessors";
 import { toSyntecCrlf } from "../../lib/syntecPostProcessor";
+import { formatCncSheetFilename, formatCncSheetLabel } from "../../lib/defaults";
 import { downloadRaw } from "../../lib/export";
 import { Btn } from "../ui";
 
@@ -36,6 +37,7 @@ export function CncExportPanel({
   onUseReadySyntecPreset,
   batchExportMessage,
   estimatedSeconds,
+  sheetLabel,
 }: {
   mode: CncWorkflowMode;
   profile: MachineToolProfile | undefined;
@@ -62,7 +64,9 @@ export function CncExportPanel({
   onUseReadySyntecPreset?: () => void;
   batchExportMessage: string;
   estimatedSeconds: number | null;
+  sheetLabel?: string;
 }) {
+  const resolvedSheetLabel = sheetLabel ?? (sheet ? formatCncSheetLabel(settings, sheet, sheet.index) : "Sheet 1");
   const [copyMsg, setCopyMsg] = useState("");
   const allDialects = useMemo(() => postProcessorRegistry.listProfiles(), []);
   const [dialectQuery, setDialectQuery] = useState("");
@@ -168,7 +172,7 @@ export function CncExportPanel({
           <input type="checkbox" className="chk mt-0.5 !h-3.5 !w-3.5" checked={acknowledged} onChange={(e) => setAcknowledged(e.target.checked)} />
           <span>
             I verified the <strong>{postController}</strong> post, work offset (<strong>{workOffset}</strong>), active tools, safe Z, and stock hold-down for{" "}
-            {mode === "point-to-point" ? (activePart?.name ?? "this panel") : `Sheet ${(sheet?.index ?? 0) + 1}`}.
+            {mode === "point-to-point" ? (activePart?.name ?? "this panel") : resolvedSheetLabel}.
           </span>
         </label>
         {mode === "nesting" && ((totalProjectSheets ?? allSheets.length) > 1 || allSheets.length > 1) && (
@@ -180,7 +184,7 @@ export function CncExportPanel({
 
         <div className="flex flex-wrap gap-1.5 pt-1">
           <Btn size="sm" variant="primary" disabled={!canSingleExport} onClick={onDownloadCurrent}>
-            <Download size={12} /> {mode === "point-to-point" ? "Export Panel NC" : `Download Sheet ${(sheet?.index ?? 0) + 1} (${programExtension || cncProgramExtension(postController)})`}
+            <Download size={12} /> {mode === "point-to-point" ? "Export Panel NC" : `Download ${resolvedSheetLabel} (${programExtension || cncProgramExtension(postController)})`}
           </Btn>
           {mode === "nesting" && (
             <Btn size="sm" disabled={!canBatchExport} onClick={onDownloadAllSheets}>
@@ -251,7 +255,7 @@ export function CncExportPanel({
               disabled={!validationReport.canExport || !dialectOutput}
               onClick={() => {
                 if (!dialectOutput || !sheet) return;
-                const name = `sheet-${sheet.index + 1}-${flipSide}-${dialectOutput.profile.id}${dialectOutput.profile.fileExtension}`.replace(/[^\w.-]+/g, "_");
+                const name = formatCncSheetFilename(settings, sheet, `${flipSide}-${dialectOutput.profile.id}`, dialectOutput.profile.fileExtension);
                 const payload = dialectOutput.profile.fileExtension === ".TXT" ? toSyntecCrlf(dialectOutput.content) : dialectOutput.content;
                 downloadRaw(name, payload, "text/plain");
               }}

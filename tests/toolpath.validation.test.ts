@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
-import { DEFAULT_SETTINGS, migrateSettings, validateSettings } from "../src/lib/defaults";
+import { DEFAULT_SETTINGS, formatCncSheetFilename, formatCncSheetLabel, gapForCutBit, makeCabinet, migrateSettings, validateSettings } from "../src/lib/defaults";
+import { applyRoomPreset, arrangeCabinetsForPreset } from "../src/lib/polyboard";
 import {
+  computeEqualStepDownDepths,
   estimatePartToolpath,
   generateToolpaths,
   relativeDifferencePercent,
@@ -66,8 +68,8 @@ const opsPanel = fixture({
 const opPaths = generateToolpaths(opsPanel, profile.toolDiameter);
 assert.deepEqual(
   opPaths.map((path) => path.kind),
-  ["profile", "cutout", "cutout", "hole", "hole", "hole", "hole", "groove", "groove", "groove", "groove"],
-  "area-clear holes and wide grooves receive parallel paths at the configured 40% stepover",
+  ["profile", "cutout", "cutout", "hole", "hole", "hole", "hole", "groove", "groove", "groove"],
+  "area-clear holes and wide grooves receive ArtCAM 2018 inside-out offset area-clearance passes",
 );
 assert.equal(opPaths.find((path) => path.id === "cutout-round")?.radius, 8, "round cutout centerline radius is compensated");
 assert.deepEqual(opPaths.find((path) => path.id === "cutout-square")?.points?.[0], [42, 12], "rectangular cutout path offsets inward");
@@ -78,13 +80,23 @@ assert.ok(
 );
 assert.ok(opPaths.some((path) => path.id === "hole-0-center" && path.radius === 0), "router-bored holes clear the center instead of leaving a plug");
 const groovePaths = opPaths.filter((path) => path.kind === "groove");
-const grooveStarts = groovePaths.map((path) => path.points?.[0]);
-assert.ok(grooveStarts.every((point) => point?.[0] === 22), "slot lanes start with radius compensation");
-assert.ok(groovePaths.every((path) => path.points?.[1]?.[0] === 78), "slot lanes end with radius compensation");
+assert.ok(groovePaths.length >= 2, "wide grooves generate multi-ring offset area clearance");
+const outerGroove = groovePaths[groovePaths.length - 1]!;
+assert.equal(outerGroove.closed, true, "final ArtCAM area-clearance pass closes cleanly on the exact pocket boundary");
+assert.deepEqual(
+  outerGroove.points,
+  [[22, 33], [78, 33], [78, 37], [22, 37]],
+  "outer groove finish ring follows the radius-compensated pocket perimeter",
+);
 assert.ok(
-  grooveStarts.slice(1).every((point, index) => point && grooveStarts[index] &&
-    point[1] - grooveStarts[index]![1] <= 4 * 0.4 + 1e-8),
-  "slot lane spacing never exceeds the configured 40% of cutter diameter",
+  groovePaths[0]!.closed === true
+    ? Math.min(...groovePaths[0]!.points!.map((p) => p[0])) >= 22
+    : groovePaths[0]!.points![0][0] >= 22,
+  "innermost groove clearing pass stays inside the pocket perimeter",
+);
+assert.ok(
+  groovePaths.every((gp) => (gp.points ?? []).every(([x, y]) => x >= 22 - 1e-6 && x <= 78 + 1e-6 && y >= 33 - 1e-6 && y <= 37 + 1e-6)),
+  "all area-clearance groove passes stay strictly within the compensated pocket boundary",
 );
 const assignedPaths = generateToolpaths(opsPanel, profile);
 assert.ok(assignedPaths.filter((path) => path.kind !== "hole").every((path) => path.toolNumber === 1), "router operations use the active T1 cutter");
@@ -249,4 +261,34 @@ assert.equal(
   "default settings with 12-tool عزات and 20-tool محمد profiles pass settings validation cleanly",
 );
 
-console.log("PASS toolpath validation fixtures: rectangle, concave profile, cutouts, holes, grooves, stock/clamp clearance, CAM comparison, migration");
+assert.deepEqual(computeEqualStepDownDepths(16.5, 10), [8.25, 16.5], "16.5mm cut with 10mm max step-down splits into two equal 8.25mm passes");
+assert.deepEqual(computeEqualStepDownDepths(18, 10), [9, 18], "18mm cut with 10mm max step-down splits into two equal 9mm passes");
+assert.equal(gapForCutBit(6), 6.01, "6mm cut bit auto-sets part gap to 6.01mm");
+assert.equal(gapForCutBit(4), 4.01, "4mm cut bit auto-sets part gap to 4.01mm");
+assert.equal(
+  formatCncSheetLabel(DEFAULT_SETTINGS, { material: "back", matId: null, thickness: 5 }, 0),
+  "Back (veneer) 5mm — Sheet 1",
+  "CNC sheet UI label includes material name beside sheet number",
+);
+assert.equal(
+  formatCncSheetFilename(DEFAULT_SETTINGS, { material: "back", matId: null, thickness: 5, index: 0 }, "syntec-atc", ".TXT"),
+  "Back_veneer_Sheet_1_5mm_syntec-atc.TXT",
+  "CNC export filename includes material name beside sheet number",
+);
+const testCabs = [
+  makeCabinet("base", 600, 720, 560, "C1"),
+  makeCabinet("base", 600, 720, 560, "C2"),
+  makeCabinet("base", 600, 720, 560, "C3"),
+  makeCabinet("base", 600, 720, 560, "C4"),
+];
+const lRoom = applyRoomPreset("l-shape");
+const lArranged = arrangeCabinetsForPreset(testCabs, lRoom);
+assert.ok(lArranged.some((c) => c.plan?.rotDeg === 90), "L-shape preset rotates trailing cabinets onto the east wall");
+const uRoom = applyRoomPreset("u-shape");
+const uArranged = arrangeCabinetsForPreset(testCabs, uRoom);
+assert.ok(uArranged.some((c) => c.plan?.rotDeg === 270) && uArranged.some((c) => c.plan?.rotDeg === 90), "U-shape preset distributes cabinets across west, north, and east walls");
+const gRoom = applyRoomPreset("galley");
+const gArranged = arrangeCabinetsForPreset(testCabs, gRoom);
+assert.ok(gArranged.some((c) => c.plan?.rotDeg === 0) && gArranged.some((c) => c.plan?.rotDeg === 180), "Galley preset splits cabinets across north and south walls");
+
+console.log("PASS toolpath validation fixtures: rectangle, concave profile, cutouts, holes, grooves, stock/clamp clearance, CAM comparison, migration, equal step-down, cut bit gap, sheet naming, room presets");
