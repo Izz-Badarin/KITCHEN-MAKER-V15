@@ -1635,6 +1635,25 @@ const overrideRoundTrip = (async () => {
         !!qCarcassL && !!iCarcassL && qSlideHoles.length > 0 && qSlideHoles.length === iSlideHoles.length,
         `q=${qSlideHoles.length} i=${iSlideHoles.length}`);
     }
+
+    // 1d. Row section R1/R2 matches shelf dimensions in محمد القرناوي only
+    const rowCab = makeCabinet("tall", 600, 1800, 560, "RowShelfMatch");
+    rowCab.rows = [
+      { id: "rr1", h: 900, columns: [{ id: "rc1", width: 0, shelves: 1, fixed: false, drawers: [], door: null }] },
+      { id: "rr2", h: 900, columns: [{ id: "rc2", width: 0, shelves: 0, fixed: false, drawers: [], door: null }] },
+    ];
+    const qRowParts = generateCabinetParts(rowCab, S_qarnawi);
+    const iRowParts = generateCabinetParts(rowCab, S_izzat);
+    const qRowSec = qRowParts.find((p) => p.name === "Row section R1/R2");
+    const qShelf = qRowParts.find((p) => p.name.startsWith("Shelf"));
+    const iRowSec = iRowParts.find((p) => p.name === "Row section R1/R2");
+    const iTop = iRowParts.find((p) => p.panelKey === "top");
+    check("محمد القرناوي: Row section R1/R2 matches shelf dimensions",
+      !!qRowSec && !!qShelf && qRowSec.w === qShelf.w && qRowSec.h === qShelf.h && qRowSec.grain === true,
+      `row=${qRowSec?.w}x${qRowSec?.h} shelf=${qShelf?.w}x${qShelf?.h}`);
+    check("عزات ابو رياش: Row section R1/R2 stays full carcass depth",
+      !!iRowSec && !!iTop && iRowSec.w === iTop.w && iRowSec.h === iTop.h,
+      `row=${iRowSec?.w}x${iRowSec?.h} top=${iTop?.w}x${iTop?.h}`);
   } else {
     check("cut-list drawer override fixture found side and back parts", false);
   }

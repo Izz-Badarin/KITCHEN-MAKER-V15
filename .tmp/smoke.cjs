@@ -38765,18 +38765,24 @@ function buildBody(cab, S2, mk, T) {
   let y0 = 0;
   cab.rows.forEach((row2, ri) => {
     const lays = columnLayout(cab, row2, S2);
-    if (ri > 0)
+    if (ri > 0) {
+      const isQarnawiRow = method.id === QARNAWI_METHOD_ID;
+      const cabSRow = isQarnawiRow ? resolveCabinetShelfSettings(cab, S2) : null;
+      const rowSecW = cabSRow ? Math.max(20, insideW - cabSRow.shelfIncrease) : insideW;
+      const rowSecD = cabSRow ? Math.max(40, D - cabSRow.shelfFrontSetback) : D;
       mk({
         panelKey: `row:${row2.id}`,
         name: `Row section R${ri}/R${ri + 1}`,
-        w: insideW,
-        h: D,
+        w: rowSecW,
+        h: rowSecD,
         material: "plywood",
         thickness: T,
         band: methodDefaultBand("splitter", method, { top: true }),
-        note: "row divider \xB7 banding: front",
+        note: isQarnawiRow && cabSRow ? `row divider (shelf size: W \u2212 ${cabSRow.shelfIncrease} \xD7 D \u2212 ${cabSRow.shelfFrontSetback}mm) \xB7 banding: front` : "row divider \xB7 banding: front",
+        ...isQarnawiRow ? { grain: true } : {},
         noRotate: true
       });
+    }
     const oppositeL = method.structure.dividerOppositeSideL !== false;
     const divDepth = method.id === QARNAWI_METHOD_ID ? Math.max(40, D - resolveCabinetShelfSettings(cab, S2).shelfFrontSetback) : D;
     lays.forEach((lay, ci) => {
@@ -38951,17 +38957,23 @@ function buildStackedBody(cab, S2, mk, T) {
     rows.forEach(({ r: r3, i }, idx) => {
       const lays = columnLayout(cab, r3, S2);
       const jointBox = joint;
-      if (idx > 0)
+      if (idx > 0) {
+        const isQarnawiRow = method.id === QARNAWI_METHOD_ID;
+        const cabSRow = isQarnawiRow ? resolveCabinetShelfSettings(cab, S2) : null;
+        const rowSecW = cabSRow ? Math.max(20, jointBox.insideW - cabSRow.shelfIncrease) : jointBox.insideW;
+        const rowSecD = cabSRow ? Math.max(40, jointBox.depthMm - cabSRow.shelfFrontSetback) : jointBox.depthMm;
         mk({
           name: `Row section R${i + 1}/R${i + 2}`,
-          w: jointBox.insideW,
-          h: jointBox.depthMm,
+          w: rowSecW,
+          h: rowSecD,
           material: "plywood",
           thickness: T,
           band: methodDefaultBand("splitter", method, { top: true }),
-          note: `box ${bi + 1} row divider \xB7 banding: front`,
+          note: isQarnawiRow && cabSRow ? `box ${bi + 1} row divider (shelf size: W \u2212 ${cabSRow.shelfIncrease} \xD7 D \u2212 ${cabSRow.shelfFrontSetback}mm) \xB7 banding: front` : `box ${bi + 1} row divider \xB7 banding: front`,
+          ...isQarnawiRow ? { grain: true } : {},
           noRotate: true
         });
+      }
       const stackMethod = method;
       const stackOppositeL = stackMethod.structure.dividerOppositeSideL !== false;
       const stackDivDepth = stackMethod.id === QARNAWI_METHOD_ID ? Math.max(40, jointBox.depthMm - resolveCabinetShelfSettings(cab, S2).shelfFrontSetback) : jointBox.depthMm;
@@ -48369,6 +48381,27 @@ var overrideRoundTrip = (async () => {
         `q=${qSlideHoles.length} i=${iSlideHoles.length}`
       );
     }
+    const rowCab = makeCabinet("tall", 600, 1800, 560, "RowShelfMatch");
+    rowCab.rows = [
+      { id: "rr1", h: 900, columns: [{ id: "rc1", width: 0, shelves: 1, fixed: false, drawers: [], door: null }] },
+      { id: "rr2", h: 900, columns: [{ id: "rc2", width: 0, shelves: 0, fixed: false, drawers: [], door: null }] }
+    ];
+    const qRowParts = generateCabinetParts(rowCab, S_qarnawi);
+    const iRowParts = generateCabinetParts(rowCab, S_izzat);
+    const qRowSec = qRowParts.find((p) => p.name === "Row section R1/R2");
+    const qShelf = qRowParts.find((p) => p.name.startsWith("Shelf"));
+    const iRowSec = iRowParts.find((p) => p.name === "Row section R1/R2");
+    const iTop = iRowParts.find((p) => p.panelKey === "top");
+    check(
+      "\u0645\u062D\u0645\u062F \u0627\u0644\u0642\u0631\u0646\u0627\u0648\u064A: Row section R1/R2 matches shelf dimensions",
+      !!qRowSec && !!qShelf && qRowSec.w === qShelf.w && qRowSec.h === qShelf.h && qRowSec.grain === true,
+      `row=${qRowSec?.w}x${qRowSec?.h} shelf=${qShelf?.w}x${qShelf?.h}`
+    );
+    check(
+      "\u0639\u0632\u0627\u062A \u0627\u0628\u0648 \u0631\u064A\u0627\u0634: Row section R1/R2 stays full carcass depth",
+      !!iRowSec && !!iTop && iRowSec.w === iTop.w && iRowSec.h === iTop.h,
+      `row=${iRowSec?.w}x${iRowSec?.h} top=${iTop?.w}x${iTop?.h}`
+    );
   } else {
     check("cut-list drawer override fixture found side and back parts", false);
   }
