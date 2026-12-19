@@ -14,6 +14,9 @@ import { nestParts, layoutIsValid, sheetDimsFor } from "../src/lib/nesting";
 import type { Settings } from "../src/types";
 import { buildCabinetGroup } from "../src/three/scene";
 import { captureCabinetShots } from "../src/lib/cabShots";
+import { reNestUnlockedPartsOnSheet } from "../src/lib/camEngine";
+import { cncSheetDefaultStartNodes } from "../src/lib/gcode";
+import { createIzzat12ToolPreset, createQarnawi20ToolPreset } from "../src/lib/atcTools";
 
 /* Node has no DOM — scene.ts bakes textures / label sprites on a 2D canvas.
  * A minimal stub keeps those code paths alive in the smoke suite. */
@@ -331,11 +334,11 @@ const S: Settings = { ...DEFAULT_SETTINGS };
     parts.filter((p) => p.name.startsWith("Side panel")).flatMap((p) => p.holes);
   const railDia = S.railHoleDiameter ?? 4.02;
   const single = sideHoles(generateCabinetParts(c, S)).filter((h) => h.dia === railDia);
-  check("rail: 1 rail → 2 pilots at rail center", single.length === 2 && single.every((h) => h.y === 1100), `${single.length} @ ${single.map((h) => h.y)}`);
+  check("rail: 1 rail → 2 pilots at rail center", single.length === 2 && single.every((h) => h.y === 1100 - 86.5), `${single.length} @ ${single.map((h) => h.y)}`);
   c.rows[0].columns[0].rail = "double";
   const dbl = sideHoles(generateCabinetParts(c, S)).filter((h) => h.dia === railDia);
   check("rail: double → 4 pilots (2 per rail)", dbl.length === 4, `${dbl.length}`);
-  check("rail: pilots at both rail heights", dbl.some((h) => h.y === 1100) && dbl.some((h) => h.y === S.railDouble2), dbl.map((h) => h.y).join(","));
+  check("rail: pilots at both rail heights", dbl.some((h) => h.y === 1100 - 86.5) && dbl.some((h) => h.y === S.railDouble2 - 86.5), dbl.map((h) => h.y).join(","));
 }
 
 /* 14 — cover thickness auto (P): thk 0 → MDF 19 / plywood 16.5 */
@@ -732,7 +735,9 @@ const S: Settings = { ...DEFAULT_SETTINGS };
   const backOak = allParts([oak], S2).find((p) => p.name === "Back")!;
   check("oak back: grain locked (follows the oak rule)", backOak.grain === true);
   check("oak back: long side along Length", backOak.w >= backOak.h, `${backOak.w}x${backOak.h}`);
-  const backWhite = allParts([makeCabinet("custom", 600, 720, 560, "WBack")], S2).find((p) => p.name === "Back")!;
+  const wCab = makeCabinet("custom", 600, 720, 560, "WBack");
+  wCab.matId = "ply-white";
+  const backWhite = allParts([wCab], S2).find((p) => p.name === "Back")!;
   check("white back: grain free (unchanged)", backWhite.grain === false);
 }
 
@@ -917,7 +922,7 @@ const S: Settings = { ...DEFAULT_SETTINGS };
     { id: "cvL", side: "L", w: 540, h: 700, thk: 18, mat: "plywood" },
     { id: "cvT", side: "T", w: 400, h: 480, thk: 0, mat: "plywood" },
   ] as any;
-  const plyG = nestParts(allParts([cN], S), S).find((g) => g.material === "plywood" && g.matId === "ply-grain");
+  const plyG = nestParts(allParts([cN], S), S).find((g) => g.material === "plywood" && g.matId === DEFAULT_PLY_ID);
   const coverPl = plyG?.sheets.flatMap((s) => s.placed).find((p) => p.part.name === "Cover panel Top");
   check("nesting: plywood T cover aligns span along sheet grain (Y on 1220×2440)",
     !!coverPl && coverPl.rotated && coverPl.w === 480 && coverPl.h === 618,
@@ -1223,8 +1228,8 @@ const autoShotTest = captureCabinetShots(makeCabinet("custom", 900, 720, 560, "C
 
 /* ============ BOM project costing: prices round-trip into reports ============ */
 {
-  const key = bomCostKey("Materials", "Plywood White (1220×2440)", "sheets");
-  check("BOM costing: item key normalizes multiplication signs", key === bomCostKey("Materials", "Plywood White (1220x2440)", "sheets"));
+  const key = bomCostKey("Materials", "Natural White Oak (1220×2440)", "sheets");
+  check("BOM costing: item key normalizes multiplication signs", key === bomCostKey("Materials", "Natural White Oak (1220x2440)", "sheets"));
   check("BOM costing: currency code normalizes or falls back", normalizeBomCurrency("jod") === "JOD" && normalizeBomCurrency("bad!") === "USD");
   check("BOM costing: invalid/negative saved prices are discarded", Object.keys(sanitizeBomUnitCosts({ good: 3.5, negative: -1, nan: NaN, text: "5" })).join() === "good");
   check("BOM costing: formatted amounts include currency and value", formatBomMoney(1234.5, "JOD").includes("JOD") && /1[,.]?234/.test(formatBomMoney(1234.5, "JOD")));
@@ -1462,6 +1467,78 @@ const overrideRoundTrip = (async () => {
   check("load returns sizeOverride entries", !!loaded.sizeOverride && Object.keys(loaded.sizeOverride).length === 1);
   check("load sizeOverride value intact", JSON.stringify(Object.values(loaded.sizeOverride ?? {})[0]) === JSON.stringify({ w: 560, h: 700 }));
 })();
+
+/* ============ Approved plan regression checks ============ */
+{
+  // 1. Custom hidden drawer box (any count, height, depth) auto-generates walls + drawer parts + slide holes
+  const cab = makeCabinet("tall", 800, 2200, 560, "CustomHidden");
+  cab.rows = [{
+    id: "r1",
+    h: 2200,
+    columns: [{
+      id: "c1",
+      width: 0,
+      shelves: 0,
+      fixed: false,
+      drawers: [],
+      door: null,
+      hiddenDrawerBox: "custom",
+      hiddenDrawerBoxCount: 4,
+      hiddenDrawerBoxHeight: 900,
+      hiddenDrawerBoxDepth: 450,
+    }],
+  }];
+  const hbParts = generateCabinetParts(cab, S);
+  const hbWalls = hbParts.filter((p) => p.name.includes("Hidden drawer box side"));
+  const hbDrawerSidesQty = hbParts.filter((p) => /hidden drawer side/i.test(p.name)).reduce((s, p) => s + p.qty, 0);
+  const hbDrawerBacks = hbParts.filter((p) => /hidden drawer box back/i.test(p.name));
+  const hbDrawerFronts = hbParts.filter((p) => /hidden drawer box front/i.test(p.name));
+  const hbDrawerBottoms = hbParts.filter((p) => /hidden drawer bottom/i.test(p.name));
+  check("custom hidden box: 2 vertical inner walls (no top/bottom)", hbWalls.length === 2 && hbWalls.every((w) => w.w === 450 && w.h === 900), `${hbWalls.length}`);
+  check("custom hidden box: zero inner top/bottom parts", !hbParts.some((p) => /Hidden drawer box (top|bottom)/i.test(p.name)));
+  check("custom hidden box: auto-generates 4 drawer boxes (sides/backs/fronts/bottoms)", hbDrawerSidesQty === 8 && hbDrawerBacks.length === 4 && hbDrawerFronts.length === 4 && hbDrawerBottoms.length === 4, `s=${hbDrawerSidesQty} b=${hbDrawerBacks.length} f=${hbDrawerFronts.length} bot=${hbDrawerBottoms.length}`);
+  check("custom hidden box: inner walls drilled with slide holes", hbWalls.every((w) => w.holes.length >= 4), hbWalls.map((w) => w.holes.length).join(","));
+
+  // 2. Same-name plywood extra panels with different IDs merge into 1 sheet group
+  const Sdup: Settings = {
+    ...S,
+    plyMaterials: [
+      { id: "ply-a", name: "Polyboard WHITE", color: "#f2f1ed", opacity: 1, solid: true },
+      { id: "ply-b", name: "  polyboard white ", color: "#f2f1ed", opacity: 1, solid: true },
+    ],
+    defaultPlyId: "ply-a",
+  };
+  const baseCab = makeCabinet("base", 600, 720, 560, "MergeA");
+  baseCab.matId = "ply-a";
+  const extraPanel: PanelItem = { id: "ep1", name: "Extra Shelf", material: "plywood", matId: "ply-b", w: 500, h: 350, thk: 0, pack: 1 };
+  const mergedGroups = nestParts(allParts([baseCab], Sdup, {}, [extraPanel]), Sdup).filter((g) => g.material === "plywood" && g.thickness === Sdup.bodyThk);
+  check("extra panel: same-name different-ID merges into 1 plywood sheet group", mergedGroups.length === 1 && mergedGroups[0].sheets.flatMap((s) => s.placed).some((p) => p.part.name.includes("Extra Shelf")), `groups=${mergedGroups.length}`);
+
+  // 3. Default eye-friendly Natural White Oak interior & Safe Z 70 + router speeds >= 9000 / 5000
+  check("default finish: Natural White Oak (wood grain)", S.plyMaterials[0]?.name === "Natural White Oak" && S.plyMaterials[0]?.solid === false);
+  check("CNC defaults: safeZ is 70mm", S.cncSimulation.safeZ === 70, `${S.cncSimulation.safeZ}`);
+  const rack12Routers = createIzzat12ToolPreset().tools.filter((t) => t.kind === "router");
+  const rack20Routers = createQarnawi20ToolPreset().tools.filter((t) => t.kind === "router");
+  check("CNC defaults: all ATC router tools >= 9000 feed & >= 5000 plunge",
+    [...rack12Routers, ...rack20Routers].every((t) => t.feedRate >= 9000 && t.plungeRate >= 5000),
+    [...rack12Routers, ...rack20Routers].map((t) => `T${t.toolNumber}:${t.feedRate}/${t.plungeRate}`).join(","));
+
+  // 4. CNC re-nest preserves rotation, zero overlaps, strict in-sheet bounds
+  const sampleSheet = nestParts(allParts([baseCab], S), S).find((g) => g.material === "plywood")!.sheets[0];
+  const reNested = reNestUnlockedPartsOnSheet(sampleSheet, new Set([0]), S.partClearance, S.sheetMargin, "bottom-left", "X");
+  check("re-nest: zero unplaced & strictly valid inside sheet", reNested.unplacedIndices.length === 0 && layoutIsValid([reNested.sheet], sampleSheet.sheetW - S.sheetMargin * 2, sampleSheet.sheetH - S.sheetMargin * 2), `unplaced=${reNested.unplacedIndices.length}`);
+
+  // 5. Short-side (1220mm) outer profile start point on portrait AND landscape sheets
+  const dummyPart: Part = {
+    cabId: "t", cabName: "T", name: "P", w: 400, h: 600, qty: 1, material: "plywood", thickness: 16.5,
+    band: {}, holes: [], grooves: [], shape: "rect", outline: [], grain: false, note: "",
+  };
+  const portraitSheet = { index: 0, key: "p", material: "plywood" as const, matId: null, thickness: 16.5, sheetW: 1220, sheetH: 2440, placed: [{ part: dummyPart, x: 50, y: 50, w: 400, h: 600, rotated: false }], offcuts: [], util: 0.1, usedArea: 240000, strategy: "t" };
+  const landscapeSheet = { ...portraitSheet, sheetW: 3050, sheetH: 1220 };
+  const prof = S.machineProfiles[0];
+  check("profile start: portrait 1220×2440 uses bottom short edge (node 1)", cncSheetDefaultStartNodes(portraitSheet, prof, 10, [0])[0] === 1);
+  check("profile start: landscape 3050×1220 uses left short edge (node 7)", cncSheetDefaultStartNodes(landscapeSheet, prof, 10, [0])[0] === 7);
+}
 
 Promise.all([autoShotTest, roundTripPanels, drawerRegression, overrideRoundTrip]).then(() => {
   if (failures) {

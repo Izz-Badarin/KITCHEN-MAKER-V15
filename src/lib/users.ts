@@ -209,7 +209,7 @@ export function ensureActiveUser(
 export const SHARED_SYNTEC_STANDARD = {
   controller: "syntec-atc" as const,
   postDialectId: "syntec-e60-atc",
-  safeZ: 25,
+  safeZ: 70,
   parkZ: 120,
   homeX: 0,
   homeY: 3050,

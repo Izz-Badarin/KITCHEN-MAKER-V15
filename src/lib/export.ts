@@ -26,8 +26,15 @@ import {
 import { countertopBomRows, fittingHardwareBom } from "./polyboard";
 import { grainAxisOnSheet, nestParts, type NestGroup } from "./nesting";
 import { layoutCabs, panelPositions } from "./layout2d";
-import { plyMaterialById, partMatName, SETTINGS_VERSION, wastePctOf, applyWaste, bomOrderQty, type LibraryItem } from "./defaults";
+import { plyMaterialById, partMatName, resolveLabelTemplate, SETTINGS_VERSION, wastePctOf, applyWaste, bomOrderQty, type LibraryItem } from "./defaults";
 import { bomCostKey, formatBomMoney, normalizeBomCurrency } from "./bomCosting";
+import {
+  buildLabelDocumentHtml,
+  buildNestLookupByPart,
+  renderOffcutLabelCardHtml,
+  renderPartLabelCardHtml,
+  resolveSheetMatLabel,
+} from "./labelTemplate";
 
 const allParts = (c: Cabinet[], S: Settings, ov: GrainOverrides = {}, panels: PanelItem[] = [], rot: RotationOverrides = {}, skip: SkipNestOverrides = {}, size: SizeOverrides = {}, cutList: CutListOverrides = {}) =>
   allPartsMerged(c, S, ov, panels, rot, skip, size, cutList);
@@ -352,229 +359,136 @@ export function cutListHtml(cabs: Cabinet[], S: Settings, ov: GrainOverrides = {
   <tbody>${trs}</tbody></table><script>window.onload=()=>window.print()</script></body></html>`;
 }
 
-function renderPartMatrixSvg(seed: string, size = 38): string {
-  const n = 9;
-  let h1 = 2166136261 >>> 0;
-  let h2 = 16777619 >>> 0;
-  for (let i = 0; i < seed.length; i++) {
-    const ch = seed.charCodeAt(i);
-    h1 = Math.imul(h1 ^ ch, 16777619) >>> 0;
-    h2 = Math.imul(h2 + ch * (i + 3), 2246822519) >>> 0;
-  }
-  const cell = size / n;
-  let rects = "";
-  for (let r = 0; r < n; r++) {
-    for (let c = 0; c < n; c++) {
-      // DataMatrix-style L-finder on left & bottom edges + alternating timing on top & right
-      const isFinder = c === 0 || r === n - 1;
-      const isTiming = (r === 0 && c % 2 === 0) || (c === n - 1 && r % 2 === 0);
-      const bitIndex = (r * n + c) % 31;
-      const mix = ((h1 >>> (bitIndex % 16)) ^ (h2 >>> ((bitIndex + 7) % 16)) ^ (r * 7 + c * 13)) & 1;
-      if (isFinder || isTiming || (r > 0 && c > 0 && r < n - 1 && c < n - 1 && mix === 1)) {
-        rects += `<rect x="${eF(c * cell)}" y="${eF(r * cell)}" width="${eF(cell + 0.15)}" height="${eF(cell + 0.15)}" fill="#111827"/>`;
-      }
-    }
-  }
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" shape-rendering="crispEdges">${rects}</svg>`;
-}
+export function labelsHtml(
+  cabs: Cabinet[],
+  S: Settings,
+  ov: GrainOverrides = {},
+  panels: PanelItem[] = [],
+  rot: RotationOverrides = {},
+  size: SizeOverrides = {},
+  cutList: CutListOverrides = {},
+  project?: ProjectInfo | null,
+  groups?: NestGroup[],
+): string {
+  const tpl = resolveLabelTemplate(S.labelTemplate);
+  const parts = allParts(cabs, S, ov, panels, rot, {}, size, cutList);
+  const nestGroups =
+    tpl.fields.sheetMap && parts.length > 0
+      ? (groups && groups.length > 0 ? groups : nestParts(parts, S))
+      : [];
+  const nestLookup = nestGroups.length > 0 ? buildNestLookupByPart(nestGroups) : null;
+  const usedCount = new Map<string, number>();
 
-export function labelsHtml(cabs: Cabinet[], S: Settings, ov: GrainOverrides = {}, panels: PanelItem[] = [], rot: RotationOverrides = {}, size: SizeOverrides = {}, cutList: CutListOverrides = {}): string {
   const cards: string[] = [];
-  allParts(cabs, S, ov, panels, rot, {}, size, cutList).forEach((p, idx) => {
+  parts.forEach((p, idx) => {
     const partNo = p.partNumber ?? idx + 1;
-    const isDivOpp =
-      /vertical divider|sub col divider/i.test(p.name) &&
-      ((!!p.band.left && !p.band.right) || (!!p.band.top && !p.band.bottom));
-    const frontTag = isDivOpp
-      ? "FRONT: LEFT (opp Side L)"
-      : /side panel L/i.test(p.name)
-        ? "FRONT: RIGHT"
-        : /side panel R/i.test(p.name)
-          ? "FRONT: LEFT"
-          : p.band.top
-            ? "FRONT: TOP"
-            : "";
-    const qrSvg = renderPartMatrixSvg(`${partNo}|${p.cabName}|${p.name}|${p.w}x${p.h}x${p.thickness}|${bandStr(p.band)}`, 36);
+    const lookupKey = `${p.cabId}|${p.name}|${Math.round(p.w * 10)}x${Math.round(p.h * 10)}|${p.material}`;
+    const matNameStr = matLabel(S, p);
     for (let i = 0; i < p.qty; i++) {
-      const edges = [
-        p.band.top ? `<span class="e">TOP</span>` : "",
-        p.band.bottom ? `<span class="e">BOT</span>` : "",
-        p.band.left ? `<span class="e">LFT</span>` : "",
-        p.band.right ? `<span class="e">RGT</span>` : "",
-      ].join("");
-      const maxd = Math.max(p.w, p.h);
-      const sc = 50 / maxd;
-      const pw = p.w * sc;
-      const ph = p.h * sc;
-      cards.push(`<div class="card">
-        <div class="toprow">
-          <div>
-            <div class="hd">#${partNo} · ${escH(p.cabName)}</div>
-            <div class="nm">${escH(p.name)}${p.qty > 1 ? ` (${i + 1}/${p.qty})` : ""}</div>
-          </div>
-          <div class="qr">${qrSvg}</div>
-        </div>
-        <div class="dm">${p.w} × ${p.h} × ${p.thickness}mm <span>${escH(matLabel(S, p))}</span></div>
-        <div class="meta">
-          <span class="pill ${p.grain ? "g" : ""}">${p.grain ? "GRAIN LOCKED" : "FREE ROT"}</span>
-          ${p.holes.length > 0 ? `<span class="pill h">${p.holes.length} HOLES</span>` : ""}
-          ${frontTag ? `<span class="pill f">${escH(frontTag)}</span>` : ""}
-        </div>
-        <div class="botrow">
-          <div class="band">${edges || '<span class="e off">NO BANDING</span>'}</div>
-          <svg width="64" height="54" viewBox="0 0 ${eF(pw + 12)} ${eF(ph + 12)}">
-            <rect x="6" y="6" width="${eF(pw)}" height="${eF(ph)}" fill="#f8fafc" stroke="#1e293b" stroke-width="1.2"/>
-            ${p.band.top ? `<line x1="6" y1="6" x2="${eF(pw + 6)}" y2="6" stroke="#dc2626" stroke-width="2.4"/>` : ""}
-            ${p.band.left ? `<line x1="6" y1="6" x2="6" y2="${eF(ph + 6)}" stroke="${isDivOpp ? "#0284c7" : "#dc2626"}" stroke-width="2.6"/>` : ""}
-            ${p.band.right ? `<line x1="${eF(pw + 6)}" y1="6" x2="${eF(pw + 6)}" y2="${eF(ph + 6)}" stroke="#0284c7" stroke-width="2.6"/>` : ""}
-            ${p.band.bottom ? `<line x1="6" y1="${eF(ph + 6)}" x2="${eF(pw + 6)}" y2="${eF(ph + 6)}" stroke="#dc2626" stroke-width="2.4"/>` : ""}
-          </svg>
-        </div>
-      </div>`);
+      const occ = usedCount.get(lookupKey) ?? 0;
+      usedCount.set(lookupKey, occ + 1);
+      const match = nestLookup?.get(lookupKey)?.[occ];
+      const boardX = match ? S.sheetMargin + match.pp.x : undefined;
+      const boardY = match ? S.sheetMargin + match.pp.y : undefined;
+      cards.push(
+        renderPartLabelCardHtml(
+          {
+            part: p,
+            partNo,
+            materialLabel: `${matNameStr} ${p.thickness}mm`,
+            projectName: project?.name,
+            sheetNo: match ? match.sheet.index + 1 : undefined,
+            qtyTag: p.qty > 1 ? `(${i + 1}/${p.qty})` : undefined,
+            rotated: match?.pp.rotated ?? false,
+            boardX,
+            boardY,
+            cutW: match?.pp.w ?? p.w,
+            cutH: match?.pp.h ?? p.h,
+            sheet: match?.sheet,
+            sheetPlacedIndex: match?.placedIndex,
+            marginMm: S.sheetMargin,
+          },
+          tpl,
+        ),
+      );
     }
   });
-  return `<!doctype html><html><head><meta charset="utf-8"><title>Production Part Labels</title>
-  <style>@page{margin:6mm} body{font-family:Arial,Helvetica,sans-serif;color:#0f172a;margin:0}
-  .card{display:inline-flex;flex-direction:column;justify-content:space-between;width:66mm;height:46mm;border:1.4px solid #0f172a;border-radius:2.5mm;margin:1.8mm;padding:2.5mm 3mm;vertical-align:top;overflow:hidden;box-sizing:border-box;page-break-inside:avoid}
-  .toprow{display:flex;justify-content:space-between;align-items:flex-start;gap:2mm}
-  .qr{flex:none;border:1px solid #cbd5e1;padding:1px;background:#fff;line-height:0}
-  .hd{font-size:7.5pt;color:#475569;text-transform:uppercase;letter-spacing:.06em;font-weight:700}
-  .nm{font-size:10pt;font-weight:700;margin:.5mm 0;line-height:1.15}
-  .dm{font-size:9.5pt;font-family:monospace;font-weight:700}.dm span{color:#475569;font-size:7.5pt;font-weight:400}
-  .meta{display:flex;flex-wrap:wrap;gap:1mm;margin:.8mm 0}
-  .pill{font-size:6pt;font-weight:700;padding:.3mm 1.4mm;border-radius:1.2mm;background:#e2e8f0;color:#1e293b}
-  .pill.g{background:#fef3c7;color:#92400e}
-  .pill.h{background:#e0f2fe;color:#075985}
-  .pill.f{background:#dbeafe;color:#1d4ed8}
-  .botrow{display:flex;align-items:flex-end;justify-content:space-between;gap:2mm}
-  .band{display:flex;flex-wrap:wrap;gap:.8mm}.e{display:inline-block;background:#0f172a;color:#fff;font-size:6pt;padding:.35mm 1.5mm;border-radius:1.2mm}
-  .e.off{background:#94a3b8}</style></head><body>
-  ${cards.join("")}<script>window.onload=()=>window.print()</script></body></html>`;
+
+  const body = `<div class="lbl-grid">${cards.join("") || '<p style="font-size:9pt;color:#64748b">No parts to print.</p>'}</div>`;
+  return buildLabelDocumentHtml("Production Part Labels", body, tpl, project);
 }
 
 /** Grain-direction & Offcut Remnant Sticker Sheet grouped by nested board. */
 export function stickersHtml(groups: NestGroup[], S: Settings, project?: ProjectInfo | null): string {
+  const tpl = resolveLabelTemplate(S.labelTemplate);
+  const lang = tpl.language;
   const projName = project?.name?.trim() || "CNC Production Batch";
   const partCards: string[] = [];
   const offcutCards: string[] = [];
-  const fmt = (n: number) => Math.round(n * 10) / 10;
 
   groups.forEach((g) => {
-    const matLabelStr = `${partMatName(S, { material: g.material, matId: g.matId })} ${g.thickness}mm`;
+    const matLabelStr = resolveSheetMatLabel(S, g);
     g.sheets.forEach((s) => {
       const sheetNo = s.index + 1;
       s.placed.forEach((pp, idx) => {
         const p = pp.part;
         const partNo = p.partNumber ?? idx + 1;
-        const grainAxis = grainAxisOnSheet(p, pp.rotated);
-        const grainBadge =
-          grainAxis === "X"
-            ? `<span class="pill grain">→ GRAIN X (LENGTH)</span>`
-            : grainAxis === "Y"
-              ? `<span class="pill grain">↑ GRAIN Y (HEIGHT)</span>`
-              : `<span class="pill">FREE ROT</span>`;
-        const boardX = fmt(S.sheetMargin + pp.x);
-        const boardY = fmt(S.sheetMargin + pp.y);
-        const qrSvg = renderPartMatrixSvg(
-          `S${sheetNo}|#${partNo}|${p.cabName}|${p.name}|${pp.w}x${pp.h}|${boardX},${boardY}`,
-          34,
+        partCards.push(
+          renderPartLabelCardHtml(
+            {
+              part: p,
+              partNo,
+              materialLabel: matLabelStr,
+              projectName: project?.name,
+              sheetNo,
+              rotated: pp.rotated,
+              boardX: S.sheetMargin + pp.x,
+              boardY: S.sheetMargin + pp.y,
+              cutW: pp.w,
+              cutH: pp.h,
+              sheet: s,
+              sheetPlacedIndex: idx,
+              marginMm: S.sheetMargin,
+            },
+            tpl,
+          ),
         );
-        const physBand = pp.rotated
-          ? { top: p.band.left, right: p.band.top, bottom: p.band.right, left: p.band.bottom }
-          : { top: p.band.top, right: p.band.right, bottom: p.band.bottom, left: p.band.left };
-        const edges = [
-          physBand.top ? `<span class="e">TOP</span>` : "",
-          physBand.bottom ? `<span class="e">BOT</span>` : "",
-          physBand.left ? `<span class="e">LFT</span>` : "",
-          physBand.right ? `<span class="e">RGT</span>` : "",
-        ].join("");
-        const maxd = Math.max(pp.w, pp.h, 1);
-        const sc = 44 / maxd;
-        const pw = pp.w * sc;
-        const ph = pp.h * sc;
-        partCards.push(`<div class="card">
-          <div class="toprow">
-            <div>
-              <div class="hd">SHT #${sheetNo} · #${partNo} · ${escH(p.cabName)}</div>
-              <div class="nm">${escH(p.name)}${pp.rotated ? ' <span class="rot">↻90°</span>' : ""}</div>
-            </div>
-            <div class="qr">${qrSvg}</div>
-          </div>
-          <div class="dm">${p.w} × ${p.h} × ${p.thickness}mm <span>(${escH(matLabelStr)})</span></div>
-          <div class="coords">Board XY: <b>${boardX}, ${boardY}</b> mm · Cut W×H: ${fmt(pp.w)}×${fmt(pp.h)}</div>
-          <div class="meta">
-            ${grainBadge}
-            ${p.holes.length > 0 ? `<span class="pill h">${p.holes.length} HOLES</span>` : ""}
-          </div>
-          <div class="botrow">
-            <div class="band">${edges || '<span class="e off">NO BANDING</span>'}</div>
-            <svg width="56" height="48" viewBox="0 0 ${eF(pw + 12)} ${eF(ph + 12)}">
-              <rect x="6" y="6" width="${eF(pw)}" height="${eF(ph)}" fill="#f8fafc" stroke="#1e293b" stroke-width="1.2"/>
-              ${physBand.top ? `<line x1="6" y1="6" x2="${eF(pw + 6)}" y2="6" stroke="#dc2626" stroke-width="2.4"/>` : ""}
-              ${physBand.left ? `<line x1="6" y1="6" x2="6" y2="${eF(ph + 6)}" stroke="#0284c7" stroke-width="2.4"/>` : ""}
-              ${physBand.right ? `<line x1="${eF(pw + 6)}" y1="6" x2="${eF(pw + 6)}" y2="${eF(ph + 6)}" stroke="#0284c7" stroke-width="2.4"/>` : ""}
-              ${physBand.bottom ? `<line x1="6" y1="${eF(ph + 6)}" x2="${eF(pw + 6)}" y2="${eF(ph + 6)}" stroke="#dc2626" stroke-width="2.4"/>` : ""}
-            </svg>
-          </div>
-        </div>`);
       });
 
       s.offcuts.forEach((o, oi) => {
-        const ox = fmt(S.sheetMargin + o.x);
-        const oy = fmt(S.sheetMargin + o.y);
-        const areaM2 = ((o.w * o.h) / 1e6).toFixed(2);
-        const qrSvg = renderPartMatrixSvg(`OFFCUT|S${sheetNo}#${oi + 1}|${g.key}|${Math.round(o.w)}x${Math.round(o.h)}`, 34);
-        offcutCards.push(`<div class="card offcut">
-          <div class="toprow">
-            <div>
-              <div class="hd offcut-hd">OFFCUT REMNANT · SHT #${sheetNo}</div>
-              <div class="nm">${escH(matLabelStr)}</div>
-            </div>
-            <div class="qr">${qrSvg}</div>
-          </div>
-          <div class="dm">${Math.round(o.w)} × ${Math.round(o.h)} × ${g.thickness}mm <span>(${areaM2} m²)</span></div>
-          <div class="coords">Sheet offset: <b>${ox}, ${oy}</b> mm</div>
-          <div class="meta">
-            <span class="pill ok">REUSABLE STOCK</span>
-            <span class="pill">REMNANT #${oi + 1}</span>
-          </div>
-          <div class="botrow">
-            <div class="small">Store upright in ${g.thickness}mm rack · label face out</div>
-          </div>
-        </div>`);
+        offcutCards.push(
+          renderOffcutLabelCardHtml(o, oi, s, matLabelStr, g.thickness, S.sheetMargin, tpl),
+        );
       });
     });
   });
 
-  return `<!doctype html><html><head><meta charset="utf-8"><title>Grain &amp; Offcut Sticker Sheet — ${escH(projName)}</title>
-  <style>@page{margin:6mm;size:A4}
-  body{font-family:Arial,Helvetica,sans-serif;color:#0f172a;margin:0;padding:4mm}
-  .hdr{display:flex;justify-content:space-between;align-items:baseline;border-bottom:1.5px solid #0f172a;padding-bottom:2mm;margin-bottom:3mm;font-size:9pt}
-  .section{margin-top:4mm;margin-bottom:2mm;font-size:8.5pt;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:#334155}
-  .card{display:inline-flex;flex-direction:column;justify-content:space-between;width:65mm;height:47mm;border:1.4px solid #0f172a;border-radius:2.5mm;margin:1.6mm;padding:2.3mm 2.8mm;vertical-align:top;overflow:hidden;box-sizing:border-box;page-break-inside:avoid;background:#fff}
-  .card.offcut{border-color:#059669;background:#ecfdf5}
-  .toprow{display:flex;justify-content:space-between;align-items:flex-start;gap:2mm}
-  .qr{flex:none;border:1px solid #cbd5e1;padding:1px;background:#fff;line-height:0}
-  .hd{font-size:7pt;color:#475569;text-transform:uppercase;letter-spacing:.05em;font-weight:700}
-  .hd.offcut-hd{color:#047857}
-  .nm{font-size:9.5pt;font-weight:700;margin:.4mm 0;line-height:1.15}
-  .rot{font-size:7pt;color:#0369a1;background:#e0f2fe;padding:.2mm 1mm;border-radius:1mm}
-  .dm{font-size:9pt;font-family:monospace;font-weight:700}.dm span{color:#475569;font-size:7pt;font-weight:400}
-  .coords{font-size:7pt;font-family:monospace;color:#334155}
-  .meta{display:flex;flex-wrap:wrap;gap:1mm;margin:.6mm 0}
-  .pill{font-size:6pt;font-weight:700;padding:.3mm 1.4mm;border-radius:1.2mm;background:#e2e8f0;color:#1e293b}
-  .pill.grain{background:#ecfccb;color:#3f6212;border:.5px solid #84cc16}
-  .pill.h{background:#e0f2fe;color:#075985}
-  .pill.ok{background:#d1fae5;color:#065f46}
-  .botrow{display:flex;align-items:flex-end;justify-content:space-between;gap:2mm}
-  .band{display:flex;flex-wrap:wrap;gap:.8mm}.e{display:inline-block;background:#0f172a;color:#fff;font-size:5.8pt;padding:.3mm 1.4mm;border-radius:1.2mm}
-  .e.off{background:#94a3b8}
-  .small{font-size:6.5pt;color:#065f46}</style></head><body>
-  <div class="hdr"><strong>${escH(projName)} — Grain Direction &amp; Offcut Stickers</strong><span>${partCards.length} part stickers · ${offcutCards.length} offcut stickers · ${escH(new Date().toLocaleDateString())}</span></div>
-  <div class="section">Nested Cut Parts (${partCards.length})</div>
-  <div>${partCards.join("") || '<p style="font-size:9pt;color:#64748b">No nested parts yet.</p>'}</div>
-  ${offcutCards.length > 0 ? `<div class="section">Reusable Offcut Remnants (${offcutCards.length})</div><div>${offcutCards.join("")}</div>` : ""}
-  <script>window.onload=()=>window.print()</script></body></html>`;
+  const headerTitle =
+    lang === "ar"
+      ? `${escH(projName)} — ملصقات القطع والفضلات`
+      : lang === "both"
+        ? `${escH(projName)} — Stickers / ملصقات القطع`
+        : `${escH(projName)} — Nested Part &amp; Offcut Stickers`;
+  const partsHeading =
+    lang === "ar"
+      ? `القطع المُرتّبة (${partCards.length})`
+      : lang === "both"
+        ? `Nested Cut Parts / القطع (${partCards.length})`
+        : `Nested Cut Parts (${partCards.length})`;
+  const offcutsHeading =
+    lang === "ar"
+      ? `الفضلات القابلة للاستخدام (${offcutCards.length})`
+      : lang === "both"
+        ? `Reusable Offcut Remnants / الفضلات (${offcutCards.length})`
+        : `Reusable Offcut Remnants (${offcutCards.length})`;
+
+  const body = `
+    <div class="lbl-hdr"><strong>${headerTitle}</strong><span dir="ltr">${partCards.length} parts · ${offcutCards.length} offcuts · ${tpl.widthMm}×${tpl.heightMm}mm · ${escH(new Date().toLocaleDateString())}</span></div>
+    <div class="lbl-section">${partsHeading}</div>
+    <div class="lbl-grid">${partCards.join("") || '<p style="font-size:9pt;color:#64748b">No nested parts yet.</p>'}</div>
+    ${offcutCards.length > 0 ? `<div class="lbl-section">${offcutsHeading}</div><div class="lbl-grid">${offcutCards.join("")}</div>` : ""}
+  `;
+  return buildLabelDocumentHtml(`Stickers — ${projName}`, body, tpl, project);
 }
 
 /** Workshop Shop Drawing sheet: Front Elevation + Carcass/Divider Boring Reference + Full Cut List. */

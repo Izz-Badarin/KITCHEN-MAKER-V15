@@ -20,6 +20,7 @@ import {
   isNotched,
   kickH,
   railShelfYs,
+  resolveHiddenDrawerBox,
   sidePanelOutline,
   stackOn,
   stackedHeights,
@@ -89,12 +90,12 @@ const DEFAULT_SETTINGS_FALLBACK: Settings = {
   glassColor: "#bcd8e8", glassOpacity: 0.32, frameColor: "#c9ccd4",
   sheetMargin: 10, partClearance: 4.1, maxSheets: 50, timeBudget: 5, sheetFullThreshold: 0.9,
   grainLock: false, nestFrom: "bottom left", nestDirection: "Y", minOffcut: 300, railShelfMinGap: 250,
-  colorPlywood: "#b78a58", colorMdf: "#d8d4ca", colorBack: "#a08a6a", colorKick: "#b78a58", colorEdge: "#0284c7",
+  colorPlywood: "#c29b6c", colorMdf: "#d6cfc3", colorBack: "#9a8268", colorKick: "#b28a5d", colorEdge: "#0284c7",
   opacityPlywood: 1, opacityMdf: 1, opacityBack: 1, opacityKick: 1,
   hiddenFrontDeduct: 57, hiddenFrontInset: 50, kickInNesting: true, clampHoles: true,
   plyMaterials: [
-    { id: "ply-default", name: "Plywood White", color: "#f2f1ed", opacity: 1, solid: true },
-    { id: "ply-grain", name: "Plywood (grain)", color: "#b78a58", opacity: 1 },
+    { id: "ply-default", name: "Natural White Oak", color: "#c29b6c", opacity: 1, solid: false },
+    { id: "ply-white", name: "Plywood White", color: "#f2f1ed", opacity: 1, solid: true },
   ],
   defaultPlyId: "ply-default",
   slideHolePatterns: DEFAULT_SLIDE_HOLE_PATTERNS,
@@ -113,7 +114,7 @@ const DEFAULT_SETTINGS_FALLBACK: Settings = {
   kitchenDrawerBackHeightShort: 68, kitchenDrawerBackHeightTall: 183,
   drawerProfiles: defaultDrawerProfiles(), defaultDrawerProfileId: DEFAULT_DRAWER_PROFILE_ID,
   machineProfiles: defaultMachineProfiles(), activeMachineProfileId: DEFAULT_MACHINE_PROFILE_ID,
-  cncSimulation: { safeZ: 25, origin: "bottom-left", grooveDepth: 6, tabCount: 4, tabWidth: 12, tabThickness: 2, playbackSpeed: 1, showToolEnvelope: true, showTabMarkers: false, holdDownMode: "none", holdDownMigratedV2: true },
+  cncSimulation: { safeZ: 70, origin: "bottom-left", grooveDepth: 6, tabCount: 4, tabWidth: 12, tabThickness: 2, playbackSpeed: 1, showToolEnvelope: true, showTabMarkers: false, holdDownMode: "none", holdDownMigratedV2: true },
   toolpathValidationRecords: [],
   bomWastePct: 10,
 };
@@ -888,16 +889,31 @@ function buildColumn3D(
   }
 
   {
-    const bank = drawerBank(col, rowH, S);
+    const hBox = resolveHiddenDrawerBox(col, cab, S, rowH);
+    const activeDrawers = col.drawers.length > 0 ? col.drawers : hBox.effectiveDrawers;
+    if (hBox.enabled) {
+      const boxZ = d - hBox.boxD / 2;
+      const boxCy = y0 + hBox.boxH / 2;
+      const innerHalfW = hBox.boxW / 2 - T / 2;
+      const wallL = box(T, hBox.boxH, hBox.boxD, woodMat(hBox.boxD, hBox.boxH, ply, true), "carcass", false);
+      wallL.position.set(faceCx - innerHalfW, boxCy, boxZ);
+      wg.add(wallL);
+      const wallR = box(T, hBox.boxH, hBox.boxD, woodMat(hBox.boxD, hBox.boxH, ply, true), "carcass", false);
+      wallR.position.set(faceCx + innerHalfW, boxCy, boxZ);
+      wg.add(wallR);
+    }
+    const bank = col.drawers.length > 0 ? drawerBank(col, rowH, S) : { y: 0, h: hBox.boxH };
     let dy = y0 + bank.y;
-    col.drawers.forEach((dr) => {
+    const effectiveFaceW = hBox.enabled ? hBox.boxW : faceW;
+    activeDrawers.forEach((dr0) => {
+      const dr = hBox.enabled ? { ...dr0, hidden: true } : dr0;
       const fh = dr.frontHeight - gap;
       const fcy = dy + fh / 2 + gap / 2;
       const frontZ = d + S.mdfThk / 2 + gap;
       const dg = new THREE.Group();
       dg.position.set(faceCx, fcy, frontZ);
-      const w = faceW;
-      const fw = faceW - 2 * gap;
+      const w = effectiveFaceW;
+      const fw = effectiveFaceW - 2 * gap;
       const drawerSettings = drawerSettingsFor(dr, S, cab.isKitchen, cab);
       // MDF fronts are opt-in for every drawer. A VISIBLE front sits ON the
       // overlay front plane (like a door, flush with the cabinet face); a
@@ -920,7 +936,7 @@ function buildColumn3D(
         dg.add(bk);
         drawersAcc.push({ node: dg, baseZ: frontZ, dist: bd * 0.6, cur: 0 });
       } else {
-        const dims = drawerBoxDims(faceW, dr, drawerSettings, cab);
+        const dims = drawerBoxDims(effectiveFaceW, dr, drawerSettings, cab);
         const sd = Math.min(d - 60, dims.boxD);
         const boxH = dims.sideH;
         const boxW = dims.boxW;
@@ -949,7 +965,7 @@ function buildColumn3D(
         dg.add(hb);
       }
       wg.add(dg);
-      dy += dr.frontHeight;
+      dy += dr0.frontHeight;
     });
 
     // door — also drawn over hidden drawers (their fronts are inlaid inside).
@@ -1466,18 +1482,18 @@ export class CabinetViewer {
     this.renderer.domElement.style.display = "block";
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    const isDark = this.theme === "dark";
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.98;
+    this.renderer.toneMappingExposure = isDark ? 0.96 : 0.9;
     this.renderer.domElement.addEventListener("webglcontextlost", this.handleContextLost);
     this.renderer.domElement.addEventListener("webglcontextrestored", this.handleContextRestored);
     container.appendChild(this.renderer.domElement);
 
     activeViewerTheme = this.theme;
-    const isDark = this.theme === "dark";
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(isDark ? "#080d16" : "#c0ccda");
-    this.scene.fog = new THREE.Fog(isDark ? "#080d16" : "#c0ccda", 26, 70);
+    this.scene.background = new THREE.Color(isDark ? "#0c121c" : "#c8d1dc");
+    this.scene.fog = new THREE.Fog(isDark ? "#0c121c" : "#c8d1dc", 26, 70);
 
     try {
       const pmrem = new THREE.PMREMGenerator(this.renderer);
@@ -1510,25 +1526,25 @@ export class CabinetViewer {
     document.addEventListener("visibilitychange", this.handleVisibilityChange);
 
     this.hemiLight = new THREE.HemisphereLight(
-      isDark ? "#dbe7ff" : "#ffffff",
-      isDark ? "#1a130b" : "#d6cbbd",
-      isDark ? 0.95 : 1.08,
+      isDark ? "#dbe7ff" : "#eef3f8",
+      isDark ? "#23190f" : "#c4b39c",
+      isDark ? 0.88 : 0.95,
     );
     this.scene.add(this.hemiLight);
-    this.dirLight = new THREE.DirectionalLight(isDark ? "#fff1dc" : "#fffaf0", isDark ? 2.0 : 1.75);
+    this.dirLight = new THREE.DirectionalLight(isDark ? "#ffedd5" : "#fff4e4", isDark ? 1.75 : 1.48);
     this.dirLight.castShadow = !this.isSoftwareGl;
     const shadowResolution = quality === "light" ? 1024 : 2048;
     this.dirLight.shadow.mapSize.set(shadowResolution, shadowResolution);
     this.dirLight.shadow.bias = -0.0005;
     this.dirLight.shadow.normalBias = 0.02;
     this.scene.add(this.dirLight, this.dirLight.target);
-    this.fillLight = new THREE.DirectionalLight(isDark ? "#95b4ff" : "#dbeafe", isDark ? 0.55 : 0.48);
+    this.fillLight = new THREE.DirectionalLight(isDark ? "#95b4ff" : "#d0dff0", isDark ? 0.52 : 0.44);
     this.fillLight.position.set(-4, 3, -5);
     this.scene.add(this.fillLight);
 
     this.groundMesh = new THREE.Mesh(
       new THREE.CircleGeometry(45, 64),
-      new THREE.MeshStandardMaterial({ color: isDark ? "#0b121e" : "#d0d9e4", roughness: 0.96, metalness: 0.02 }),
+      new THREE.MeshStandardMaterial({ color: isDark ? "#0e1522" : "#cfd6df", roughness: 0.97, metalness: 0.01 }),
     );
     this.groundMesh.rotation.x = -Math.PI / 2;
     this.groundMesh.receiveShadow = true;
@@ -1537,15 +1553,15 @@ export class CabinetViewer {
     const shadowTex = createContactShadowTexture();
     this.contactShadow = new THREE.Mesh(
       new THREE.PlaneGeometry(1, 1),
-      new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, opacity: isDark ? 0.48 : 0.24, depthWrite: false }),
+      new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, opacity: isDark ? 0.48 : 0.3, depthWrite: false }),
     );
     this.contactShadow.rotation.x = -Math.PI / 2;
     this.contactShadow.position.y = 0.001;
     this.scene.add(this.contactShadow);
 
-    this.gridLight = new THREE.GridHelper(45, 90, "#c5d1e0", "#dde5ef");
+    this.gridLight = new THREE.GridHelper(45, 90, "#aeb9c7", "#c4cdd8");
     (this.gridLight.material as THREE.Material).transparent = true;
-    (this.gridLight.material as THREE.Material).opacity = 0.72;
+    (this.gridLight.material as THREE.Material).opacity = 0.42;
     this.gridLight.position.y = 0.002;
     this.gridLight.visible = !isDark;
     this.scene.add(this.gridLight);
@@ -1585,17 +1601,18 @@ export class CabinetViewer {
     activeViewerTheme = theme;
     const isDark = theme === "dark";
 
-    this.scene.background = new THREE.Color(isDark ? "#080d16" : "#c0ccda");
-    this.scene.fog = new THREE.Fog(isDark ? "#080d16" : "#c0ccda", 26, 70);
-    this.hemiLight.color.set(isDark ? "#dbe7ff" : "#ffffff");
-    this.hemiLight.groundColor.set(isDark ? "#1a130b" : "#d6cbbd");
-    this.hemiLight.intensity = isDark ? 0.95 : 1.08;
-    this.dirLight.color.set(isDark ? "#fff1dc" : "#fffaf0");
-    this.dirLight.intensity = isDark ? 2.0 : 1.75;
-    this.fillLight.color.set(isDark ? "#95b4ff" : "#dbeafe");
-    this.fillLight.intensity = isDark ? 0.55 : 0.48;
-    (this.groundMesh.material as THREE.MeshStandardMaterial).color.set(isDark ? "#0b121e" : "#d0d9e4");
-    (this.contactShadow.material as THREE.MeshBasicMaterial).opacity = isDark ? 0.48 : 0.24;
+    this.renderer.toneMappingExposure = isDark ? 0.96 : 0.9;
+    this.scene.background = new THREE.Color(isDark ? "#0c121c" : "#c8d1dc");
+    this.scene.fog = new THREE.Fog(isDark ? "#0c121c" : "#c8d1dc", 26, 70);
+    this.hemiLight.color.set(isDark ? "#dbe7ff" : "#eef3f8");
+    this.hemiLight.groundColor.set(isDark ? "#23190f" : "#c4b39c");
+    this.hemiLight.intensity = isDark ? 0.88 : 0.95;
+    this.dirLight.color.set(isDark ? "#ffedd5" : "#fff4e4");
+    this.dirLight.intensity = isDark ? 1.75 : 1.48;
+    this.fillLight.color.set(isDark ? "#95b4ff" : "#d0dff0");
+    this.fillLight.intensity = isDark ? 0.52 : 0.44;
+    (this.groundMesh.material as THREE.MeshStandardMaterial).color.set(isDark ? "#0e1522" : "#cfd6df");
+    (this.contactShadow.material as THREE.MeshBasicMaterial).opacity = isDark ? 0.48 : 0.3;
     this.gridLight.visible = !isDark;
     this.gridDark.visible = isDark;
 

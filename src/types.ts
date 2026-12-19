@@ -250,10 +250,17 @@ export interface ColumnSpec {
   drawerOffsetY?: number;
   /**
    * Inner open-top/open-bottom hidden-drawer box inside the column:
-   * "off" (default), "2" (500mm tall × 470mm deep), or "3" (750mm tall × 470mm deep).
+   * "off" (default), "2" (500mm tall × 470mm deep), "3" (750mm tall × 470mm deep),
+   * or "custom" (any count, height, and depth).
    * Outer box width = cabW - dividerDeduct - 100 (e.g. 800 → 667mm).
    */
-  hiddenDrawerBox?: "off" | "2" | "3";
+  hiddenDrawerBox?: "off" | "2" | "3" | "custom";
+  /** custom number of hidden drawers inside the inner box (≥ 1) */
+  hiddenDrawerBoxCount?: number;
+  /** custom hidden drawer inner box vertical height (mm) */
+  hiddenDrawerBoxHeight?: number;
+  /** custom hidden drawer inner box depth (mm) */
+  hiddenDrawerBoxDepth?: number;
   /**
    * Shelf placement mode:
    * "auto" (default) — shelves are evenly distributed in the shelf zone;
@@ -923,6 +930,8 @@ export interface Settings {
   useSavedOffcuts?: boolean;
   /** Custom DXF part label options */
   dxfLabelOptions?: DxfLabelOptions;
+  /** Customizable printable label & nested sheet sticker template */
+  labelTemplate?: LabelTemplateSettings;
 }
 
 export interface ManualSheetPlacement {
@@ -944,6 +953,49 @@ export interface DxfLabelOptions {
   grain: boolean;
   partIndex: boolean;
   fontScale?: number;
+}
+
+export type LabelLanguage = "en" | "ar" | "both";
+
+export interface LabelTemplateFields {
+  sheetNo: boolean;
+  partNo: boolean;
+  projectName: boolean;
+  cabinetName: boolean;
+  partName: boolean;
+  rotation: boolean;
+  qrCode: boolean;
+  dimensions: boolean;
+  cutSize: boolean;
+  material: boolean;
+  boardXY: boolean;
+  grain: boolean;
+  holeCount: boolean;
+  frontTag: boolean;
+  bandingText: boolean;
+  bandingDiagram: boolean;
+  bandingArrows: boolean;
+  sheetMap: boolean;
+  sheetMapMargins: boolean;
+  sheetMapSheetNumber: boolean;
+  customHeader: boolean;
+  customName: boolean;
+  customFooter: boolean;
+}
+
+export interface LabelTemplateSettings {
+  widthMm: number;
+  heightMm: number;
+  gapMm: number;
+  paddingMm: number;
+  borderRadiusMm: number;
+  fontScale: number;
+  showBorder: boolean;
+  language: LabelLanguage;
+  customHeader: string;
+  customName: string;
+  customFooter: string;
+  fields: LabelTemplateFields;
 }
 
 /* ---------- Polyboard construction methods & panel overrides ---------- */

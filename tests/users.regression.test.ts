@@ -84,7 +84,7 @@ assert.equal(cleanBuild.settings.backThk, 8, "custom back thickness overrides me
 assert.deepEqual(cleanBuild.settings.materialSheets.plywood, { w: 1220, h: 3050 });
 assert.deepEqual(cleanBuild.settings.materialSheets.back, { w: 1220, h: 3050 });
 assert.equal(cleanBuild.settings.cncSimulation.controller, SHARED_SYNTEC_STANDARD.controller);
-assert.equal(cleanBuild.settings.cncSimulation.safeZ, 25);
+assert.equal(cleanBuild.settings.cncSimulation.safeZ, 70);
 assert.equal(cleanBuild.settings.cncSimulation.machineParkZ, 120);
 assert.equal(cleanBuild.settings.cncSimulation.machineHomeX, 0);
 assert.equal(cleanBuild.settings.cncSimulation.machineHomeY, 3050);
@@ -94,7 +94,7 @@ const cleanProfile = cleanBuild.settings.machineProfiles.find((p) => p.id === cl
 assert.ok(cleanProfile);
 assert.equal(cleanProfile.activeCutToolNumber, 6);
 assert.equal(cleanProfile.postDialectId, "syntec-e60-atc");
-assert.equal(cleanProfile.defaultSafeZ, 25);
+assert.equal(cleanProfile.defaultSafeZ, 70);
 assert.equal(cleanProfile.parkZ, 120);
 assert.equal(cleanProfile.homeX, 0);
 assert.equal(cleanProfile.homeY, 3050);

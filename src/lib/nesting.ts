@@ -19,10 +19,25 @@ export function nestingPartKey(part: Pick<Part, "cabId" | "name" | "w" | "h" | "
 }
 
 export function nestingMaterialGroupKey(part: Pick<Part, "material" | "matId">, S?: Settings): string {
-  const matId = part.material === "plywood"
-    ? (S ? plyMaterialById(S, part.matId ?? null).id : (part.matId ?? "def"))
-    : (part.matId ?? "def");
-  return `${part.material}@${matId}`;
+  if (part.material === "plywood" || (part.material === "back" && part.matId)) {
+    if (S) {
+      const list = S.plyMaterials ?? [];
+      const explicitMatch = part.matId ? list.find((m) => m.id === part.matId) : undefined;
+      if (part.matId && !explicitMatch) {
+        return `${part.material}@${part.matId}`;
+      }
+      const resolved = explicitMatch ?? plyMaterialById(S, part.matId ?? null);
+      const normName = (resolved.name || "").trim().toLowerCase();
+      if (normName) {
+        const canonical = list.find((m) => (m.name || "").trim().toLowerCase() === normName);
+        return `${part.material}@${canonical ? canonical.id : resolved.id}`;
+      }
+      return `${part.material}@${resolved.id}`;
+    }
+    return `${part.material}@${part.matId ?? "def"}`;
+  }
+  // MDF and untagged back panels merge strictly by material + thickness
+  return `${part.material}@def`;
 }
 
 export function grainAxisOnSheet(part: Pick<Part, "grain">, rotated: boolean): "X" | "Y" | "none" {

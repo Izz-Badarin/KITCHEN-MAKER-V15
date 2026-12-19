@@ -680,7 +680,7 @@ export function ToolpathPreview({
   const [stockHeight, setStockHeight] = useState(part.h + Math.max(50, cutTool.diameter * 2));
   const [stockThickness, setStockThickness] = useState(part.thickness);
   const [safeZ, setSafeZ] = useState(() => {
-    const base = profile.defaultSafeZ ?? 25;
+    const base = profile.defaultSafeZ ?? 70;
     return base > part.thickness ? base : Math.ceil(part.thickness + 2);
   });
   const [origin, setOrigin] = useState<WorkOrigin>("bottom-left");

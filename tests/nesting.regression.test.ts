@@ -237,7 +237,9 @@ const whiteBoardParts = [
   matId: settings.defaultPlyId,
 }));
 const whiteBoardLayout = nestParts(whiteBoardParts, settings)[0];
-const whiteCabinetParts = generateCabinetParts(makeCabinet("base", 600, 720, 560, "White solid board"), settings)
+const whiteCab = makeCabinet("base", 600, 720, 560, "White solid board");
+whiteCab.matId = "ply-white";
+const whiteCabinetParts = generateCabinetParts(whiteCab, settings)
   .filter((generatedPart) => generatedPart.material === "plywood");
 assert.ok(whiteCabinetParts.length > 0 && whiteCabinetParts.every((generatedPart) => !generatedPart.grain),
   "white solid Polyboard parts do not inherit a false wood-grain lock");

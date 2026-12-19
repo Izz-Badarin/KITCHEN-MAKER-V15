@@ -231,8 +231,8 @@ export function recognizePartOperations(
     const tool = preferred4mm ?? pickedTool;
     const toolNumber = tool?.toolNumber ?? profile.activeCutToolNumber;
     const stepDown = (tool?.maxStepDown && tool.maxStepDown > 0) ? tool.maxStepDown : Math.max(3, profile.maxStepDown || 5);
-    const feed = tool?.feedRate && tool.feedRate > 0 ? tool.feedRate : Math.max(600, profile.feedRate || 3000);
-    const plunge = tool?.plungeRate && tool.plungeRate > 0 ? tool.plungeRate : Math.max(300, profile.plungeRate || 1200);
+    const feed = Math.max(9000, tool?.feedRate && tool.feedRate > 0 ? tool.feedRate : profile.feedRate || 9000);
+    const plunge = Math.max(5000, tool?.plungeRate && tool.plungeRate > 0 ? tool.plungeRate : profile.plungeRate || 5000);
     const rpm = tool?.spindleSpeed && tool.spindleSpeed > 0 ? tool.spindleSpeed : Math.max(1000, profile.spindleSpeed || 15000);
 
     const opId = `${partKey}::groove-${index}`;
@@ -273,8 +273,8 @@ export function recognizePartOperations(
     const { tool } = selectToolForOperation(profile, "cutout", cutout.diameter ?? Math.min(cutout.width ?? 20, cutout.height ?? 20), "top");
     const toolNumber = tool?.toolNumber ?? profile.activeCutToolNumber;
     const stepDown = (tool?.maxStepDown && tool.maxStepDown > 0) ? tool.maxStepDown : Math.max(3, profile.maxStepDown || 5);
-    const feed = tool?.feedRate && tool.feedRate > 0 ? tool.feedRate : Math.max(600, profile.feedRate || 3000);
-    const plunge = tool?.plungeRate && tool.plungeRate > 0 ? tool.plungeRate : Math.max(300, profile.plungeRate || 1200);
+    const feed = Math.max(9000, tool?.feedRate && tool.feedRate > 0 ? tool.feedRate : profile.feedRate || 9000);
+    const plunge = Math.max(5000, tool?.plungeRate && tool.plungeRate > 0 ? tool.plungeRate : profile.plungeRate || 5000);
     const rpm = tool?.spindleSpeed && tool.spindleSpeed > 0 ? tool.spindleSpeed : Math.max(1000, profile.spindleSpeed || 15000);
 
     const opId = `${partKey}::cutout-${cutout.id || index}`;
@@ -328,8 +328,8 @@ export function recognizePartOperations(
   const { tool: cutTool } = selectToolForOperation(profile, "profile", part.w, "top");
   const cutToolNumber = cutTool?.toolNumber ?? profile.activeCutToolNumber;
   const cutStepDown = (cutTool?.maxStepDown && cutTool.maxStepDown > 0) ? cutTool.maxStepDown : Math.max(3, profile.maxStepDown || 6);
-  const cutFeed = cutTool?.feedRate && cutTool.feedRate > 0 ? cutTool.feedRate : Math.max(600, profile.feedRate || 4500);
-  const cutPlunge = cutTool?.plungeRate && cutTool.plungeRate > 0 ? cutTool.plungeRate : Math.max(300, profile.plungeRate || 1800);
+  const cutFeed = Math.max(9000, cutTool?.feedRate && cutTool.feedRate > 0 ? cutTool.feedRate : profile.feedRate || 9000);
+  const cutPlunge = Math.max(5000, cutTool?.plungeRate && cutTool.plungeRate > 0 ? cutTool.plungeRate : profile.plungeRate || 5000);
   const cutRpm = cutTool?.spindleSpeed && cutTool.spindleSpeed > 0 ? cutTool.spindleSpeed : Math.max(1000, profile.spindleSpeed || 15000);
 
   ops.push(applyOverride({
@@ -629,19 +629,40 @@ export function generateOperationToolpaths(
           ? -(toolDia / 2)
           : toolDia / 2;
     const compensated = outward === 0 ? pts : (offsetPolygon(pts, outward) ?? pts);
-    // Start outer profile cut at the midpoint of the edge nearest the X-axis (min Y, centered X)
+    // Start outer profile cut at the midpoint of the edge nearest the SHORT side (1220mm) of the part/sheet
     const nodes = cncProfileStartNodePoints(compensated);
-    const minY = Math.min(...nodes.map(([, y]) => y));
-    const centerX = (Math.min(...nodes.map(([x]) => x)) + Math.max(...nodes.map(([x]) => x))) / 2;
-    const bottomMids = nodes
-      .map((point, idx) => ({ point, idx }))
-      .filter(({ idx, point }) => idx % 2 === 1 && point[1] <= minY + 1e-4);
-    const midCandidates = bottomMids.length
-      ? bottomMids
-      : nodes.map((point, idx) => ({ point, idx })).filter(({ idx }) => idx % 2 === 1);
-    const startIdx = midCandidates.sort((a, b) =>
-      Math.abs(a.point[0] - centerX) - Math.abs(b.point[0] - centerX) || a.idx - b.idx,
-    )[0]?.idx ?? 0;
+    const xs = nodes.map(([x]) => x);
+    const ys = nodes.map(([, y]) => y);
+    const spanX = Math.max(...xs) - Math.min(...xs);
+    const spanY = Math.max(...ys) - Math.min(...ys);
+    const shortIsXLeft = spanY < spanX;
+    let midCandidates: { point: [number, number]; idx: number }[];
+    let startIdx: number;
+    if (shortIsXLeft) {
+      const minX = Math.min(...xs);
+      const centerY = (Math.min(...ys) + Math.max(...ys)) / 2;
+      const edgeMids = nodes
+        .map((point, idx) => ({ point, idx }))
+        .filter(({ idx, point }) => idx % 2 === 1 && point[0] <= minX + 1e-4);
+      midCandidates = edgeMids.length
+        ? edgeMids
+        : nodes.map((point, idx) => ({ point, idx })).filter(({ idx }) => idx % 2 === 1);
+      startIdx = midCandidates.sort((a, b) =>
+        Math.abs(a.point[1] - centerY) - Math.abs(b.point[1] - centerY) || a.idx - b.idx,
+      )[0]?.idx ?? 0;
+    } else {
+      const minY = Math.min(...ys);
+      const centerX = (Math.min(...xs) + Math.max(...xs)) / 2;
+      const edgeMids = nodes
+        .map((point, idx) => ({ point, idx }))
+        .filter(({ idx, point }) => idx % 2 === 1 && point[1] <= minY + 1e-4);
+      midCandidates = edgeMids.length
+        ? edgeMids
+        : nodes.map((point, idx) => ({ point, idx })).filter(({ idx }) => idx % 2 === 1);
+      startIdx = midCandidates.sort((a, b) =>
+        Math.abs(a.point[0] - centerX) - Math.abs(b.point[0] - centerX) || a.idx - b.idx,
+      )[0]?.idx ?? 0;
+    }
     const rotatedPts = nodes.length > 0
       ? nodes.map((_, i) => nodes[(i + startIdx) % nodes.length])
       : compensated;
@@ -674,37 +695,24 @@ export function reNestUnlockedPartsOnSheet(
   const locked = sheet.placed.map((p, idx) => ({ p, idx })).filter(({ idx }) => lockedPartIndices.has(idx));
   const unlocked = sheet.placed.map((p, idx) => ({ p, idx })).filter(({ idx }) => !lockedPartIndices.has(idx));
 
-  // Match the exact origin-aware sheet edge frame used by nesting.ts & placedPoint()
-  const clr = Math.max(2, partClearance);
+  // Match the exact usable-sheet coordinate system used by nesting.ts & placedPoint():
+  // placed.x/y live in [minX .. maxX - p.w], where placedPoint adds `margin` back.
+  const clr = Math.max(0, partClearance);
   const edges = nestSheetEdgeMargins(margin, clr, origin, clampAxis);
-  const minX = edges.left - margin;
-  const minY = edges.bottom - margin;
-  const maxX = Math.max(minX + 10, sheet.sheetW - edges.right - margin);
-  const maxY = Math.max(minY + 10, sheet.sheetH - edges.top - margin);
+  const minX = Math.max(0, edges.left - margin);
+  const minY = Math.max(0, edges.bottom - margin);
+  const usableW = Math.max(10, sheet.sheetW - margin * 2);
+  const usableH = Math.max(10, sheet.sheetH - margin * 2);
+  const maxX = Math.max(minX + 10, usableW - Math.max(0, edges.right - margin));
+  const maxY = Math.max(minY + 10, usableH - Math.max(0, edges.top - margin));
 
-  const clampInsideSheet = (p: PlacedPart): PlacedPart => {
-    const x = Math.max(minX, Math.min(p.x, Math.max(minX, maxX - p.w)));
-    const y = Math.max(minY, Math.min(p.y, Math.max(minY, maxY - p.h)));
-    return { ...p, x: Number(x.toFixed(2)), y: Number(y.toFixed(2)) };
-  };
+  const fitsBounds = (cx: number, cy: number, w: number, h: number) =>
+    cx >= minX - 1e-4 &&
+    cy >= minY - 1e-4 &&
+    cx + w <= maxX + 1e-4 &&
+    cy + h <= maxY + 1e-4;
 
-  const placedOut: PlacedPart[] = new Array(sheet.placed.length);
-  for (const { p, idx } of locked) {
-    placedOut[idx] = { ...p };
-  }
-
-  const occupied: { x: number; y: number; w: number; h: number }[] = locked.map(({ p }) => ({
-    x: p.x,
-    y: p.y,
-    w: p.w,
-    h: p.h,
-  }));
-
-  const unplacedIndices: number[] = [];
-  // Sort unlocked largest area first, then longest side
-  unlocked.sort((a, b) => (b.p.w * b.p.h) - (a.p.w * a.p.h) || Math.max(b.p.w, b.p.h) - Math.max(a.p.w, a.p.h));
-
-  const hitsAny = (x: number, y: number, w: number, h: number) =>
+  const hitsAny = (occupied: { x: number; y: number; w: number; h: number }[], x: number, y: number, w: number, h: number) =>
     occupied.some(
       (o) =>
         x < o.x + o.w + clr - 1e-4 &&
@@ -713,61 +721,134 @@ export function reNestUnlockedPartsOnSheet(
         y + h + clr - 1e-4 > o.y,
     );
 
-  const fitsBounds = (cx: number, cy: number, w: number, h: number) =>
-    cx >= minX - 1e-4 &&
-    cy >= minY - 1e-4 &&
-    cx + w <= maxX + 1e-4 &&
-    cy + h <= maxY + 1e-4;
-
-  for (const { p, idx } of unlocked) {
-    const orientations: { w: number; h: number; rotated: boolean }[] = [
-      { w: p.w, h: p.h, rotated: p.rotated },
-    ];
-    if (!p.part.grain && p.w !== p.h) {
-      orientations.push({ w: p.h, h: p.w, rotated: !p.rotated });
+  const tryStrategy = (
+    sorter: (a: { p: PlacedPart; idx: number }, b: { p: PlacedPart; idx: number }) => number,
+    scanOrder: "xy" | "yx",
+    preferRotate: boolean,
+  ) => {
+    const placedOut: (PlacedPart | undefined)[] = new Array(sheet.placed.length);
+    const occupied: { x: number; y: number; w: number; h: number }[] = [];
+    for (const { p, idx } of locked) {
+      placedOut[idx] = { ...p };
+      occupied.push({ x: p.x, y: p.y, w: p.w, h: p.h });
     }
-    const xs = Array.from(new Set([
-      minX,
-      ...occupied.map((o) => o.x + o.w + clr).filter((v) => v >= minX - 1e-4 && v <= maxX + 1e-4),
-    ])).sort((a, b) => a - b);
-    const ys = Array.from(new Set([
-      minY,
-      ...occupied.map((o) => o.y + o.h + clr).filter((v) => v >= minY - 1e-4 && v <= maxY + 1e-4),
-    ])).sort((a, b) => a - b);
+    const sorted = [...unlocked].sort(sorter);
+    const unplaced: number[] = [];
 
-    let chosen: { x: number; y: number; w: number; h: number; rotated: boolean } | null = null;
-    for (const cy of ys) {
-      for (const cx of xs) {
-        for (const o of orientations) {
-          if (!fitsBounds(cx, cy, o.w, o.h)) continue;
-          if (!hitsAny(cx, cy, o.w, o.h)) {
-            chosen = { x: Number(cx.toFixed(2)), y: Number(cy.toFixed(2)), w: o.w, h: o.h, rotated: o.rotated };
-            break;
-          }
-        }
-        if (chosen) break;
+    for (const { p, idx } of sorted) {
+      const baseOrientations: { w: number; h: number; rotated: boolean }[] = [
+        { w: p.w, h: p.h, rotated: p.rotated },
+      ];
+      if (!p.part.grain && Math.abs(p.w - p.h) > 1e-4) {
+        baseOrientations.push({ w: p.h, h: p.w, rotated: !p.rotated });
       }
-      if (chosen) break;
+      const orientations = preferRotate ? [...baseOrientations].reverse() : baseOrientations;
+
+      const xs = Array.from(new Set([
+        minX,
+        ...occupied.map((o) => Number((o.x + o.w + clr).toFixed(2))).filter((v) => v >= minX - 1e-4 && v <= maxX + 1e-4),
+        ...occupied.map((o) => Number((o.x).toFixed(2))).filter((v) => v >= minX - 1e-4 && v <= maxX + 1e-4),
+      ])).sort((a, b) => a - b);
+      const ys = Array.from(new Set([
+        minY,
+        ...occupied.map((o) => Number((o.y + o.h + clr).toFixed(2))).filter((v) => v >= minY - 1e-4 && v <= maxY + 1e-4),
+        ...occupied.map((o) => Number((o.y).toFixed(2))).filter((v) => v >= minY - 1e-4 && v <= maxY + 1e-4),
+      ])).sort((a, b) => a - b);
+
+      let chosen: { x: number; y: number; w: number; h: number; rotated: boolean } | null = null;
+      if (scanOrder === "yx") {
+        for (const cx of xs) {
+          for (const cy of ys) {
+            for (const o of orientations) {
+              if (!fitsBounds(cx, cy, o.w, o.h)) continue;
+              if (!hitsAny(occupied, cx, cy, o.w, o.h)) {
+                chosen = { x: Number(cx.toFixed(2)), y: Number(cy.toFixed(2)), w: o.w, h: o.h, rotated: o.rotated };
+                break;
+              }
+            }
+            if (chosen) break;
+          }
+          if (chosen) break;
+        }
+      } else {
+        for (const cy of ys) {
+          for (const cx of xs) {
+            for (const o of orientations) {
+              if (!fitsBounds(cx, cy, o.w, o.h)) continue;
+              if (!hitsAny(occupied, cx, cy, o.w, o.h)) {
+                chosen = { x: Number(cx.toFixed(2)), y: Number(cy.toFixed(2)), w: o.w, h: o.h, rotated: o.rotated };
+                break;
+              }
+            }
+            if (chosen) break;
+          }
+          if (chosen) break;
+        }
+      }
+
+      if (chosen) {
+        placedOut[idx] = { ...p, ...chosen };
+        occupied.push({ x: chosen.x, y: chosen.y, w: chosen.w, h: chosen.h });
+      } else {
+        unplaced.push(idx);
+      }
     }
 
-    if (chosen) {
-      placedOut[idx] = { ...p, ...chosen };
-      occupied.push({ x: chosen.x, y: chosen.y, w: chosen.w, h: chosen.h });
-    } else {
-      // Clamp prior position strictly inside the sheet if no tighter slot was found
-      const clamped = clampInsideSheet(p);
-      placedOut[idx] = clamped;
-      unplacedIndices.push(idx);
+    // Never dump an unplaced part blindly on top of placed parts:
+    // keep its original placement ONLY if it fits cleanly without overlapping.
+    const stillUnplaced: number[] = [];
+    for (const idx of unplaced) {
+      const orig = sheet.placed[idx];
+      if (fitsBounds(orig.x, orig.y, orig.w, orig.h) && !hitsAny(occupied, orig.x, orig.y, orig.w, orig.h)) {
+        placedOut[idx] = { ...orig };
+        occupied.push({ x: orig.x, y: orig.y, w: orig.w, h: orig.h });
+      } else {
+        stillUnplaced.push(idx);
+      }
     }
+
+    const usedW = occupied.reduce((m, o) => Math.max(m, o.x + o.w), 0);
+    const usedH = occupied.reduce((m, o) => Math.max(m, o.y + o.h), 0);
+    return {
+      placedOut,
+      unplacedIndices: stillUnplaced,
+      score: stillUnplaced.length * 1e9 + usedW * usedH + (usedW + usedH) * 100,
+    };
+  };
+
+  const sorters: ((a: { p: PlacedPart; idx: number }, b: { p: PlacedPart; idx: number }) => number)[] = [
+    (a, b) => (b.p.w * b.p.h) - (a.p.w * a.p.h) || Math.max(b.p.w, b.p.h) - Math.max(a.p.w, a.p.h),
+    (a, b) => Math.max(b.p.w, b.p.h) - Math.max(a.p.w, a.p.h) || (b.p.w * b.p.h) - (a.p.w * a.p.h),
+    (a, b) => b.p.h - a.p.h || b.p.w - a.p.w,
+    (a, b) => b.p.w - a.p.w || b.p.h - a.p.h,
+  ];
+
+  let best = tryStrategy(sorters[0], "xy", false);
+  for (const sorter of sorters) {
+    for (const scan of ["xy", "yx"] as const) {
+      for (const rot of [false, true]) {
+        const cand = tryStrategy(sorter, scan, rot);
+        if (cand.score < best.score) best = cand;
+      }
+    }
+  }
+
+  // Final safety: if every strategy left any part unplaced, preserve the original sheet layout
+  // rather than creating overlapping coordinates on the user's sheet.
+  if (best.unplacedIndices.length > 0) {
+    return {
+      sheet: { ...sheet, placed: sheet.placed.map((p) => ({ ...p })) },
+      unplacedIndices: best.unplacedIndices,
+    };
   }
 
   return {
     sheet: {
       ...sheet,
-      placed: placedOut,
+      placed: best.placedOut.map((p, idx) => p ?? { ...sheet.placed[idx] }),
       strategy: `${sheet.strategy.replace(/\+locked$/, "")}+locked`,
     },
-    unplacedIndices,
+    unplacedIndices: [],
   };
 }
 

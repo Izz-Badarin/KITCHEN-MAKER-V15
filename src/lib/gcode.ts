@@ -412,19 +412,35 @@ export function cncSheetDefaultStartNodes(
   partOrder: number[],
 ): Record<number, number> {
   void partOrder;
+  // Always start on the edge facing the SHORT side of the sheet (1220mm), never the long side (2440/3050mm).
+  const shortSideIsXLeft = sheet.sheetH < sheet.sheetW;
   return Object.fromEntries(sheet.placed.flatMap((placed, index) => {
     const profilePath = generateToolpaths(placed.part, profile)
       .find((path) => path.kind === "profile" && path.closed && path.points?.length);
     if (!profilePath?.points) return [];
     const nodes = cncProfileStartNodePoints(profilePath.points);
     const placedNodes = nodes.map((point) => placedPoint(placed, margin, point));
+    if (shortSideIsXLeft) {
+      const minX = Math.min(...placedNodes.map(([x]) => x));
+      const centerY = (Math.min(...placedNodes.map(([, y]) => y)) + Math.max(...placedNodes.map(([, y]) => y))) / 2;
+      const shortEdgeMidpoints = placedNodes
+        .map((point, node) => ({ point, node }))
+        .filter(({ node, point }) => node % 2 === 1 && point[0] <= minX + 1e-5);
+      const candidates = shortEdgeMidpoints.length
+        ? shortEdgeMidpoints
+        : placedNodes.map((point, node) => ({ point, node })).filter(({ node }) => node % 2 === 1);
+      const nodeIndex = candidates.sort((a, b) =>
+        Math.abs(a.point[1] - centerY) - Math.abs(b.point[1] - centerY) || a.node - b.node,
+      )[0]?.node ?? 0;
+      return [[index, nodeIndex]];
+    }
     const minY = Math.min(...placedNodes.map(([, y]) => y));
     const centerX = (Math.min(...placedNodes.map(([x]) => x)) + Math.max(...placedNodes.map(([x]) => x))) / 2;
-    const bottomEdgeMidpoints = placedNodes
+    const shortEdgeMidpoints = placedNodes
       .map((point, node) => ({ point, node }))
       .filter(({ node, point }) => node % 2 === 1 && point[1] <= minY + 1e-5);
-    const candidates = bottomEdgeMidpoints.length
-      ? bottomEdgeMidpoints
+    const candidates = shortEdgeMidpoints.length
+      ? shortEdgeMidpoints
       : placedNodes.map((point, node) => ({ point, node })).filter(({ node }) => node % 2 === 1);
     const nodeIndex = candidates.sort((a, b) =>
       Math.abs(a.point[0] - centerX) - Math.abs(b.point[0] - centerX) || a.node - b.node,

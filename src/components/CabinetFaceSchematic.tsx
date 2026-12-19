@@ -22,6 +22,7 @@ import {
   railShelfYs,
   stackOn,
   stackedHeights,
+  resolveHiddenDrawerBox,
 } from "../lib/model";
 import { evenDrawerHeights } from "../lib/catalog";
 import { manualShelfPositions } from "../lib/editCabinet";
@@ -560,38 +561,52 @@ export const CabinetFaceSchematic = memo(function CabinetFaceSchematic({
                       );
                     })}
 
-                    {/* Drawers bottom -> top */}
-                    {hasDrawers && bank && (() => {
-                      let dy = bank.y;
-                      return col.drawers.map((d, di) => {
-                        const dh = Math.max(10, d.frontHeight);
-                        const dTop = svgTop + svgHeight - (dy + dh) * scale;
-                        const dH = dh * scale;
-                        dy += dh;
-                        return (
-                          <g key={d.id}>
-                            <rect
-                              x={cx + 2}
-                              y={dTop + 1}
-                              width={Math.max(2, cw - 4)}
-                              height={Math.max(3, dH - 2)}
-                              rx="1"
-                              fill={d.hidden ? "#0ea5e918" : "#f5b33c18"}
-                              stroke={d.hidden ? dimStroke : drawerStroke}
-                              strokeWidth="0.85"
-                              strokeDasharray={d.hidden ? "2.5 1.5" : undefined}
-                            />
-                            {dH >= 10 && cw >= 18 && (
-                              <line
-                                x1={cx + cw * 0.36}
-                                y1={dTop + dH / 2}
-                                x2={cx + cw * 0.64}
-                                y2={dTop + dH / 2}
-                                stroke={accentAmber}
-                                strokeWidth="1.4"
-                                strokeLinecap="round"
-                              />
-                            )}
+                    {/* Drawers bottom -> top (manual or auto-generated hidden drawer inner box) */}
+                    {(() => {
+                      const hBox = resolveHiddenDrawerBox(col, cabinet, settings, row.h);
+                      const drawList = hasDrawers ? col.drawers : hBox.effectiveDrawers;
+                      if (drawList.length === 0) return null;
+                      const insetPx = hBox.enabled ? Math.min(cw * 0.22, hBox.sideInset * scale) : 0;
+                      const innerX = cx + insetPx;
+                      const innerW = Math.max(4, cw - insetPx * 2);
+                      let dy = hasDrawers && bank ? bank.y : 0;
+                      return (
+                        <g>
+                          {hBox.enabled && (
+                            <g>
+                              <line x1={innerX} y1={svgTop + svgHeight - hBox.boxH * scale} x2={innerX} y2={svgTop + svgHeight} stroke={dimStroke} strokeWidth="1.4" strokeDasharray="2.5 1.5" />
+                              <line x1={innerX + innerW} y1={svgTop + svgHeight - hBox.boxH * scale} x2={innerX + innerW} y2={svgTop + svgHeight} stroke={dimStroke} strokeWidth="1.4" strokeDasharray="2.5 1.5" />
+                            </g>
+                          )}
+                          {drawList.map((d, di) => {
+                            const dh = Math.max(10, d.frontHeight);
+                            const dTop = svgTop + svgHeight - (dy + dh) * scale;
+                            const dH = dh * scale;
+                            dy += dh;
+                            return (
+                              <g key={d.id}>
+                                <rect
+                                  x={innerX + 2}
+                                  y={dTop + 1}
+                                  width={Math.max(2, innerW - 4)}
+                                  height={Math.max(3, dH - 2)}
+                                  rx="1"
+                                  fill={d.hidden ? "#0ea5e918" : "#f5b33c18"}
+                                  stroke={d.hidden ? dimStroke : drawerStroke}
+                                  strokeWidth="0.85"
+                                  strokeDasharray={d.hidden ? "2.5 1.5" : undefined}
+                                />
+                                {dH >= 10 && innerW >= 18 && (
+                                  <line
+                                    x1={innerX + innerW * 0.36}
+                                    y1={dTop + dH / 2}
+                                    x2={innerX + innerW * 0.64}
+                                    y2={dTop + dH / 2}
+                                    stroke={accentAmber}
+                                    strokeWidth="1.4"
+                                    strokeLinecap="round"
+                                  />
+                                )}
                             {dH >= 16 && cw >= 38 && (
                               <text
                                 x={cx + cw - 5}
@@ -606,7 +621,9 @@ export const CabinetFaceSchematic = memo(function CabinetFaceSchematic({
                             )}
                           </g>
                         );
-                      });
+                      })}
+                        </g>
+                      );
                     })()}
 
                     {/* Door Swing / Glass / Sliding */}

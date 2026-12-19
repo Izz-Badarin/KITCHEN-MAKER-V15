@@ -276,7 +276,7 @@ export function CncTab({
 
   // Sheet Layout, Cut Order & Start Node Preferences
   const [partOrderBySheet, setPartOrderBySheet] = useState<Record<string, number[]>>({});
-  const [layoutBySheet, setLayoutBySheet] = useState<Record<number, Record<number, { x: number; y: number }>>>({});
+  const [layoutBySheet, setLayoutBySheet] = useState<Record<number, Record<number, { x: number; y: number; w?: number; h?: number; rotated?: boolean }>>>({});
   const [startNodePreferences, setStartNodePreferences] = useState<Record<string, number>>({});
   const [applyStartNodeToSimilar, setApplyStartNodeToSimilar] = useState(false);
   const [arrangeSequenceActive, setArrangeSequenceActive] = useState(false);
@@ -346,7 +346,7 @@ export function CncTab({
   const [machineHomeX, setMachineHomeX] = useState<number>(() => simCfg.machineHomeX ?? 0);
   const [machineHomeY, setMachineHomeY] = useState<number>(() => simCfg.machineHomeY ?? 3050);
   const [machineParkZ, setMachineParkZ] = useState<number>(() => simCfg.machineParkZ ?? 120);
-  const [safeZ, setSafeZ] = useState<number>(() => simCfg.safeZ ?? 25);
+  const [safeZ, setSafeZ] = useState<number>(() => simCfg.safeZ ?? 70);
   const [origin, setOrigin] = useState<WorkOrigin>(() => simCfg.origin ?? "bottom-left");
   const [materialZZero, setMaterialZZero] = useState<CncMaterialZZero>("bottom");
   const [grooveDepth, setGrooveDepth] = useState<number>(() => simCfg.grooveDepth ?? 8);
@@ -385,7 +385,7 @@ export function CncTab({
     if (profile.parkZ !== undefined) setMachineParkZ(profile.parkZ);
     if (profile.defaultWorkOffset) setWorkOffset(profile.defaultWorkOffset);
     const thk = activeSheet?.thickness ?? 18;
-    const desiredSafeZ = profile.defaultSafeZ ?? 25;
+    const desiredSafeZ = profile.defaultSafeZ ?? 70;
     setSafeZ(desiredSafeZ > thk ? desiredSafeZ : Math.ceil(thk + 2));
   }, [profileId]);
 
@@ -1034,15 +1034,15 @@ export function CncTab({
       if (cncState.lockedPlacements?.[partCanonicalKey(p.part)]) lockedSet.add(idx);
     });
     const res = reNestUnlockedPartsOnSheet(placedSheet, lockedSet, settings.partClearance, margin, origin, clampAxis);
-    const nextLayout: Record<number, { x: number; y: number }> = {};
+    const nextLayout: Record<number, { x: number; y: number; w: number; h: number; rotated: boolean }> = {};
     res.sheet.placed.forEach((p, idx) => {
-      nextLayout[idx] = { x: p.x, y: p.y };
+      nextLayout[idx] = { x: p.x, y: p.y, w: p.w, h: p.h, rotated: p.rotated };
     });
     setLayoutBySheet((c) => ({ ...c, [placedSheet.index]: nextLayout }));
     setPlacementMessage(
       res.unplacedIndices.length
-        ? `Re-nested unlocked parts; ${res.unplacedIndices.length} part(s) could not relocate tighter around locked placements.`
-        : `Re-nested unlocked parts around ${lockedSet.size} locked part(s).`,
+        ? `Re-nested unlocked parts; ${res.unplacedIndices.length} part(s) kept at their prior position because the sheet is full.`
+        : `Re-nested all unlocked parts strictly inside the sheet with zero overlaps around ${lockedSet.size} locked part(s).`,
     );
   };
 

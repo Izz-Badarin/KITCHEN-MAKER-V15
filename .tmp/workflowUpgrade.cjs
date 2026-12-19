@@ -92,7 +92,7 @@ function createSyntecAtcProfile(id) {
     homeX: 0,
     homeY: 3050,
     parkZ: 120,
-    defaultSafeZ: 25,
+    defaultSafeZ: 70,
     defaultWorkOffset: "G54",
     postDialectId: "syntec-e60-atc",
     controller: "syntec-atc",
@@ -146,43 +146,43 @@ var QARNAWI_MACHINE_PROFILE_ID = "syntec-qarnawi-20";
 function buildFullCabinet12ToolRack() {
   const allMat = ["plywood", "mdf", "back"];
   return [
-    { toolNumber: 1, toolId: "TL-01-COMP6", name: "T1 Compression \xD86mm", kind: "router", toolShape: "compression", holderInfo: "ISO30-ER32 Collet 6mm", enabled: true, diameter: 6, cuttingLength: 24, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 9, stepOverPercent: 45, spindleSpeed: 18e3, feedRate: 7200, plungeRate: 3e3 },
-    { toolNumber: 2, toolId: "TL-02-COMP8", name: "T2 Compression \xD88mm", kind: "router", toolShape: "compression", holderInfo: "ISO30-ER32 Collet 8mm", enabled: true, diameter: 8, cuttingLength: 32, overallLength: 80, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 10, stepOverPercent: 45, spindleSpeed: 18e3, feedRate: 8500, plungeRate: 3500 },
-    { toolNumber: 3, toolId: "TL-03-EM12", name: "T3 End Mill \xD812.7mm", kind: "router", toolShape: "end-mill", holderInfo: "ISO30-ER32 Collet 12.7mm", enabled: true, diameter: 12.7, cuttingLength: 35, overallLength: 85, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 12, stepOverPercent: 40, spindleSpeed: 16e3, feedRate: 6e3, plungeRate: 3e3 },
-    { toolNumber: 4, toolId: "TL-04-SLOT4", name: "4.000 mm dia. slot drill", kind: "router", toolShape: "slot-drill", holderInfo: "ISO30-ER32 Collet 4mm (Verified K4)", enabled: true, diameter: 4, cuttingLength: 24, overallLength: 60, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8.25, stepOverPercent: 40, spindleSpeed: 15e3, feedRate: 6e3, plungeRate: 3e3 },
-    { toolNumber: 5, toolId: "TL-05-UP5", name: "T5 Upcut Groove \xD85mm", kind: "router", toolShape: "upcut", holderInfo: "ISO30-ER32 Collet 5mm", enabled: true, diameter: 5, cuttingLength: 22, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 6, stepOverPercent: 40, spindleSpeed: 18e3, feedRate: 6e3, plungeRate: 3e3 },
-    { toolNumber: 6, toolId: "TL-06-BALL6", name: "T6 Ball Nose \xD86mm", kind: "router", toolShape: "ball-nose", holderInfo: "ISO30-ER32 Collet 6mm", enabled: true, diameter: 6, cuttingLength: 22, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 4, stepOverPercent: 20, spindleSpeed: 18e3, feedRate: 5e3, plungeRate: 2200 },
+    { toolNumber: 1, toolId: "TL-01-COMP6", name: "T1 Compression \xD86mm", kind: "router", toolShape: "compression", holderInfo: "ISO30-ER32 Collet 6mm", enabled: true, diameter: 6, cuttingLength: 24, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 9, stepOverPercent: 45, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 5e3 },
+    { toolNumber: 2, toolId: "TL-02-COMP8", name: "T2 Compression \xD88mm", kind: "router", toolShape: "compression", holderInfo: "ISO30-ER32 Collet 8mm", enabled: true, diameter: 8, cuttingLength: 32, overallLength: 80, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 10, stepOverPercent: 45, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 5e3 },
+    { toolNumber: 3, toolId: "TL-03-EM12", name: "T3 End Mill \xD812.7mm", kind: "router", toolShape: "end-mill", holderInfo: "ISO30-ER32 Collet 12.7mm", enabled: true, diameter: 12.7, cuttingLength: 35, overallLength: 85, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 12, stepOverPercent: 40, spindleSpeed: 16e3, feedRate: 9e3, plungeRate: 5e3 },
+    { toolNumber: 4, toolId: "TL-04-SLOT4", name: "4.000 mm dia. slot drill", kind: "router", toolShape: "slot-drill", holderInfo: "ISO30-ER32 Collet 4mm (Verified K4)", enabled: true, diameter: 4, cuttingLength: 24, overallLength: 60, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8.25, stepOverPercent: 40, spindleSpeed: 15e3, feedRate: 9e3, plungeRate: 5e3 },
+    { toolNumber: 5, toolId: "TL-05-UP5", name: "T5 Upcut Groove \xD85mm", kind: "router", toolShape: "upcut", holderInfo: "ISO30-ER32 Collet 5mm", enabled: true, diameter: 5, cuttingLength: 22, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 6, stepOverPercent: 40, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 5e3 },
+    { toolNumber: 6, toolId: "TL-06-BALL6", name: "T6 Ball Nose \xD86mm", kind: "router", toolShape: "ball-nose", holderInfo: "ISO30-ER32 Collet 6mm", enabled: true, diameter: 6, cuttingLength: 22, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 4, stepOverPercent: 20, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 5e3 },
     { toolNumber: 7, toolId: "TL-07-HINGE35", name: "T7 Hinge Boring \xD835mm", kind: "drill", toolShape: "hinge-boring", holderInfo: "ISO30 Boring Arbor 10mm Shank", enabled: true, diameter: 35, cuttingLength: 20, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 15, stepOverPercent: 100, spindleSpeed: 4500, feedRate: 1800, plungeRate: 1500 },
     { toolNumber: 8, toolId: "TL-08-DRILL5", name: "T8 Brad-Point Drill \xD85mm", kind: "drill", toolShape: "drill", holderInfo: "ISO30-ER32 Collet 5mm", enabled: true, diameter: 5, cuttingLength: 35, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 15, stepOverPercent: 100, spindleSpeed: 6e3, feedRate: 2e3, plungeRate: 2400 },
-    { toolNumber: 9, toolId: "TL-09-GROOVE8", name: "T9 Grooving Cutter \xD88mm", kind: "router", toolShape: "grooving-cutter", holderInfo: "ISO30-ER32 Collet 8mm", enabled: true, diameter: 8, cuttingLength: 25, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8, stepOverPercent: 45, spindleSpeed: 18e3, feedRate: 6500, plungeRate: 2800 },
+    { toolNumber: 9, toolId: "TL-09-GROOVE8", name: "T9 Grooving Cutter \xD88mm", kind: "router", toolShape: "grooving-cutter", holderInfo: "ISO30-ER32 Collet 8mm", enabled: true, diameter: 8, cuttingLength: 25, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8, stepOverPercent: 45, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 5e3 },
     { toolNumber: 10, toolId: "TL-10-DRILL10", name: "T10 Dowel/Clamp Drill \xD810mm", kind: "drill", toolShape: "drill", holderInfo: "ISO30-ER32 Collet 10mm", enabled: true, diameter: 10, cuttingLength: 40, overallLength: 75, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 18, stepOverPercent: 100, spindleSpeed: 5e3, feedRate: 2e3, plungeRate: 2e3 },
-    { toolNumber: 11, toolId: "TL-11-VBIT32", name: "T11 V-Bit 90\xB0 \xD832mm", kind: "router", toolShape: "v-bit", holderInfo: "ISO30-ER32 Collet 12mm", enabled: true, diameter: 32, cuttingLength: 16, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 4, stepOverPercent: 25, spindleSpeed: 16e3, feedRate: 4800, plungeRate: 2e3 },
-    { toolNumber: 12, toolId: "TL-12-SHAKER19", name: "T12 Pocket Clear \xD819.05mm", kind: "router", toolShape: "end-mill", holderInfo: "ISO30-ER32 Collet 12.7mm", enabled: true, diameter: 19.05, cuttingLength: 30, overallLength: 75, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8, stepOverPercent: 55, spindleSpeed: 16e3, feedRate: 8e3, plungeRate: 3e3 }
+    { toolNumber: 11, toolId: "TL-11-VBIT32", name: "T11 V-Bit 90\xB0 \xD832mm", kind: "router", toolShape: "v-bit", holderInfo: "ISO30-ER32 Collet 12mm", enabled: true, diameter: 32, cuttingLength: 16, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 4, stepOverPercent: 25, spindleSpeed: 16e3, feedRate: 9e3, plungeRate: 5e3 },
+    { toolNumber: 12, toolId: "TL-12-SHAKER19", name: "T12 Pocket Clear \xD819.05mm", kind: "router", toolShape: "end-mill", holderInfo: "ISO30-ER32 Collet 12.7mm", enabled: true, diameter: 19.05, cuttingLength: 30, overallLength: 75, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8, stepOverPercent: 55, spindleSpeed: 16e3, feedRate: 9e3, plungeRate: 5e3 }
   ];
 }
 function buildFullCabinet20ToolRack() {
   const allMat = ["plywood", "mdf", "back"];
   return [
-    { toolNumber: 1, toolId: "TL-01-COMP6", name: "T1 Compression \xD86mm", kind: "router", toolShape: "compression", holderInfo: "ISO30-ER32 Collet 6mm", enabled: true, diameter: 6, cuttingLength: 24, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 9, stepOverPercent: 45, spindleSpeed: 18e3, feedRate: 7200, plungeRate: 3e3 },
-    { toolNumber: 2, toolId: "TL-02-SLOT4", name: "4.000 mm dia. slot drill", kind: "router", toolShape: "slot-drill", holderInfo: "ISO30-ER32 Collet 4mm (S1-S11/V1-V6)", enabled: true, diameter: 4, cuttingLength: 24, overallLength: 60, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8.25, stepOverPercent: 40, spindleSpeed: 15e3, feedRate: 6e3, plungeRate: 3e3 },
-    { toolNumber: 3, toolId: "TL-03-COMP8", name: "T3 Compression \xD88mm", kind: "router", toolShape: "compression", holderInfo: "ISO30-ER32 Collet 8mm", enabled: true, diameter: 8, cuttingLength: 32, overallLength: 80, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 10, stepOverPercent: 45, spindleSpeed: 18e3, feedRate: 8500, plungeRate: 3500 },
-    { toolNumber: 4, toolId: "TL-04-EM10", name: "T4 End Mill \xD810mm", kind: "router", toolShape: "end-mill", holderInfo: "ISO30-ER32 Collet 10mm", enabled: true, diameter: 10, cuttingLength: 32, overallLength: 80, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 10, stepOverPercent: 45, spindleSpeed: 18e3, feedRate: 7800, plungeRate: 3200 },
-    { toolNumber: 5, toolId: "TL-05-UP5", name: "T5 Upcut Groove \xD85mm", kind: "router", toolShape: "upcut", holderInfo: "ISO30-ER32 Collet 5mm", enabled: true, diameter: 5, cuttingLength: 22, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 6, stepOverPercent: 40, spindleSpeed: 18e3, feedRate: 6e3, plungeRate: 3e3 },
-    { toolNumber: 6, toolId: "TL-06-BALL6", name: "T6 Ball Nose \xD86mm", kind: "router", toolShape: "ball-nose", holderInfo: "ISO30-ER32 Collet 6mm", enabled: true, diameter: 6, cuttingLength: 22, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 4, stepOverPercent: 20, spindleSpeed: 18e3, feedRate: 5e3, plungeRate: 2200 },
+    { toolNumber: 1, toolId: "TL-01-COMP6", name: "T1 Compression \xD86mm", kind: "router", toolShape: "compression", holderInfo: "ISO30-ER32 Collet 6mm", enabled: true, diameter: 6, cuttingLength: 24, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 9, stepOverPercent: 45, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 5e3 },
+    { toolNumber: 2, toolId: "TL-02-SLOT4", name: "4.000 mm dia. slot drill", kind: "router", toolShape: "slot-drill", holderInfo: "ISO30-ER32 Collet 4mm (S1-S11/V1-V6)", enabled: true, diameter: 4, cuttingLength: 24, overallLength: 60, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8.25, stepOverPercent: 40, spindleSpeed: 15e3, feedRate: 9e3, plungeRate: 5e3 },
+    { toolNumber: 3, toolId: "TL-03-COMP8", name: "T3 Compression \xD88mm", kind: "router", toolShape: "compression", holderInfo: "ISO30-ER32 Collet 8mm", enabled: true, diameter: 8, cuttingLength: 32, overallLength: 80, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 10, stepOverPercent: 45, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 5e3 },
+    { toolNumber: 4, toolId: "TL-04-EM10", name: "T4 End Mill \xD810mm", kind: "router", toolShape: "end-mill", holderInfo: "ISO30-ER32 Collet 10mm", enabled: true, diameter: 10, cuttingLength: 32, overallLength: 80, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 10, stepOverPercent: 45, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 5e3 },
+    { toolNumber: 5, toolId: "TL-05-UP5", name: "T5 Upcut Groove \xD85mm", kind: "router", toolShape: "upcut", holderInfo: "ISO30-ER32 Collet 5mm", enabled: true, diameter: 5, cuttingLength: 22, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 6, stepOverPercent: 40, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 5e3 },
+    { toolNumber: 6, toolId: "TL-06-BALL6", name: "T6 Ball Nose \xD86mm", kind: "router", toolShape: "ball-nose", holderInfo: "ISO30-ER32 Collet 6mm", enabled: true, diameter: 6, cuttingLength: 22, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 4, stepOverPercent: 20, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 5e3 },
     { toolNumber: 7, toolId: "TL-07-HINGE35", name: "T7 Hinge Boring \xD835mm", kind: "drill", toolShape: "hinge-boring", holderInfo: "ISO30 Boring Arbor 10mm Shank", enabled: true, diameter: 35, cuttingLength: 20, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 15, stepOverPercent: 100, spindleSpeed: 4500, feedRate: 1800, plungeRate: 1500 },
     { toolNumber: 8, toolId: "TL-08-DRILL5", name: "T8 Brad-Point Drill \xD85mm", kind: "drill", toolShape: "drill", holderInfo: "ISO30-ER32 Collet 5mm", enabled: true, diameter: 5, cuttingLength: 35, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 15, stepOverPercent: 100, spindleSpeed: 6e3, feedRate: 2e3, plungeRate: 2400 },
-    { toolNumber: 9, toolId: "TL-09-GROOVE8", name: "T9 Grooving Cutter \xD88mm", kind: "router", toolShape: "grooving-cutter", holderInfo: "ISO30-ER32 Collet 8mm", enabled: true, diameter: 8, cuttingLength: 25, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8, stepOverPercent: 45, spindleSpeed: 18e3, feedRate: 6500, plungeRate: 2800 },
+    { toolNumber: 9, toolId: "TL-09-GROOVE8", name: "T9 Grooving Cutter \xD88mm", kind: "router", toolShape: "grooving-cutter", holderInfo: "ISO30-ER32 Collet 8mm", enabled: true, diameter: 8, cuttingLength: 25, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8, stepOverPercent: 45, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 5e3 },
     { toolNumber: 10, toolId: "TL-10-DRILL10", name: "T10 Dowel/Clamp Drill \xD810mm", kind: "drill", toolShape: "drill", holderInfo: "ISO30-ER32 Collet 10mm", enabled: true, diameter: 10, cuttingLength: 40, overallLength: 75, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 18, stepOverPercent: 100, spindleSpeed: 5e3, feedRate: 2e3, plungeRate: 2e3 },
-    { toolNumber: 11, toolId: "TL-11-VBIT32", name: "T11 V-Bit 90\xB0 \xD832mm", kind: "router", toolShape: "v-bit", holderInfo: "ISO30-ER32 Collet 12mm", enabled: true, diameter: 32, cuttingLength: 16, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 4, stepOverPercent: 25, spindleSpeed: 16e3, feedRate: 4800, plungeRate: 2e3 },
-    { toolNumber: 12, toolId: "TL-12-SHAKER19", name: "T12 Pocket Clear \xD819.05mm", kind: "router", toolShape: "end-mill", holderInfo: "ISO30-ER32 Collet 12.7mm", enabled: true, diameter: 19.05, cuttingLength: 30, overallLength: 75, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8, stepOverPercent: 55, spindleSpeed: 16e3, feedRate: 8e3, plungeRate: 3e3 },
-    { toolNumber: 13, toolId: "TL-13-EM12", name: "T13 End Mill \xD812.7mm", kind: "router", toolShape: "end-mill", holderInfo: "ISO30-ER32 Collet 12.7mm", enabled: true, diameter: 12.7, cuttingLength: 35, overallLength: 85, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 12, stepOverPercent: 40, spindleSpeed: 16e3, feedRate: 6500, plungeRate: 3e3 },
-    { toolNumber: 14, toolId: "TL-14-DOWN6", name: "T14 Downcut \xD86mm", kind: "router", toolShape: "downcut", holderInfo: "ISO30-ER32 Collet 6mm", enabled: true, diameter: 6, cuttingLength: 24, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8, stepOverPercent: 45, spindleSpeed: 18e3, feedRate: 6800, plungeRate: 2800 },
-    { toolNumber: 15, toolId: "TL-15-UP3", name: "T15 Fine Slot \xD83mm", kind: "router", toolShape: "upcut", holderInfo: "ISO30-ER32 Collet 3mm", enabled: true, diameter: 3, cuttingLength: 18, overallLength: 55, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 4.5, stepOverPercent: 40, spindleSpeed: 18e3, feedRate: 4200, plungeRate: 2e3 },
-    { toolNumber: 16, toolId: "TL-16-GROOVE57", name: "T16 Back Groove \xD85.7mm", kind: "router", toolShape: "grooving-cutter", holderInfo: "ISO30-ER32 Collet 6mm", enabled: true, diameter: 5.7, cuttingLength: 22, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 7, stepOverPercent: 45, spindleSpeed: 16e3, feedRate: 5800, plungeRate: 2600 },
+    { toolNumber: 11, toolId: "TL-11-VBIT32", name: "T11 V-Bit 90\xB0 \xD832mm", kind: "router", toolShape: "v-bit", holderInfo: "ISO30-ER32 Collet 12mm", enabled: true, diameter: 32, cuttingLength: 16, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 4, stepOverPercent: 25, spindleSpeed: 16e3, feedRate: 9e3, plungeRate: 5e3 },
+    { toolNumber: 12, toolId: "TL-12-SHAKER19", name: "T12 Pocket Clear \xD819.05mm", kind: "router", toolShape: "end-mill", holderInfo: "ISO30-ER32 Collet 12.7mm", enabled: true, diameter: 19.05, cuttingLength: 30, overallLength: 75, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8, stepOverPercent: 55, spindleSpeed: 16e3, feedRate: 9e3, plungeRate: 5e3 },
+    { toolNumber: 13, toolId: "TL-13-EM12", name: "T13 End Mill \xD812.7mm", kind: "router", toolShape: "end-mill", holderInfo: "ISO30-ER32 Collet 12.7mm", enabled: true, diameter: 12.7, cuttingLength: 35, overallLength: 85, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 12, stepOverPercent: 40, spindleSpeed: 16e3, feedRate: 9e3, plungeRate: 5e3 },
+    { toolNumber: 14, toolId: "TL-14-DOWN6", name: "T14 Downcut \xD86mm", kind: "router", toolShape: "downcut", holderInfo: "ISO30-ER32 Collet 6mm", enabled: true, diameter: 6, cuttingLength: 24, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8, stepOverPercent: 45, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 5e3 },
+    { toolNumber: 15, toolId: "TL-15-UP3", name: "T15 Fine Slot \xD83mm", kind: "router", toolShape: "upcut", holderInfo: "ISO30-ER32 Collet 3mm", enabled: true, diameter: 3, cuttingLength: 18, overallLength: 55, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 4.5, stepOverPercent: 40, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 5e3 },
+    { toolNumber: 16, toolId: "TL-16-GROOVE57", name: "T16 Back Groove \xD85.7mm", kind: "router", toolShape: "grooving-cutter", holderInfo: "ISO30-ER32 Collet 6mm", enabled: true, diameter: 5.7, cuttingLength: 22, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 7, stepOverPercent: 45, spindleSpeed: 16e3, feedRate: 9e3, plungeRate: 5e3 },
     { toolNumber: 17, toolId: "TL-17-DRILL8", name: "T17 Dowel Drill \xD88mm", kind: "drill", toolShape: "drill", holderInfo: "ISO30-ER32 Collet 8mm", enabled: true, diameter: 8, cuttingLength: 35, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 16, stepOverPercent: 100, spindleSpeed: 5500, feedRate: 2400, plungeRate: 2200 },
-    { toolNumber: 18, toolId: "TL-18-ROUND9", name: "T18 Roundover \xD89.525mm", kind: "router", toolShape: "roundover", holderInfo: "ISO30-ER32 Collet 9.5mm", enabled: true, diameter: 9.525, cuttingLength: 18, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 5, stepOverPercent: 30, spindleSpeed: 15e3, feedRate: 5500, plungeRate: 2200 },
-    { toolNumber: 19, toolId: "TL-19-SURF38", name: "T19 Surfacing Mill \xD838mm", kind: "router", toolShape: "hand", holderInfo: "ISO30-ER32 Collet 12mm", enabled: true, diameter: 38, cuttingLength: 14, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 2, stepOverPercent: 50, spindleSpeed: 15e3, feedRate: 7e3, plungeRate: 2e3 },
-    { toolNumber: 20, toolId: "TL-20-COMP10", name: "T20 Compression \xD810mm", kind: "router", toolShape: "compression", holderInfo: "ISO30-ER32 Collet 10mm", enabled: true, diameter: 10, cuttingLength: 35, overallLength: 85, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 11, stepOverPercent: 45, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 3500 }
+    { toolNumber: 18, toolId: "TL-18-ROUND9", name: "T18 Roundover \xD89.525mm", kind: "router", toolShape: "roundover", holderInfo: "ISO30-ER32 Collet 9.5mm", enabled: true, diameter: 9.525, cuttingLength: 18, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 5, stepOverPercent: 30, spindleSpeed: 15e3, feedRate: 9e3, plungeRate: 5e3 },
+    { toolNumber: 19, toolId: "TL-19-SURF38", name: "T19 Surfacing Mill \xD838mm", kind: "router", toolShape: "hand", holderInfo: "ISO30-ER32 Collet 12mm", enabled: true, diameter: 38, cuttingLength: 14, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 2, stepOverPercent: 50, spindleSpeed: 15e3, feedRate: 9e3, plungeRate: 5e3 },
+    { toolNumber: 20, toolId: "TL-20-COMP10", name: "T20 Compression \xD810mm", kind: "router", toolShape: "compression", holderInfo: "ISO30-ER32 Collet 10mm", enabled: true, diameter: 10, cuttingLength: 35, overallLength: 85, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 11, stepOverPercent: 45, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 5e3 }
   ];
 }
 function createSyntecE60VerifiedPreset(id = SYNTEC_E60_VERIFIED_MACHINE_ID) {
@@ -276,7 +276,7 @@ function createSyntecE60AtcPreset(id = SYNTEC_E60_ATC_MACHINE_ID) {
     homeX: 0,
     homeY: 3e3,
     parkZ: 100,
-    defaultSafeZ: 50,
+    defaultSafeZ: 70,
     defaultWorkOffset: "G54",
     verificationMap: {
       controllerFormat: "confirmed",
@@ -334,7 +334,7 @@ function createAtcWithDrillUnitPreset(id = ATC_DRILL_UNIT_MACHINE_ID) {
     homeX: 0,
     homeY: 3e3,
     parkZ: 100,
-    defaultSafeZ: 50,
+    defaultSafeZ: 70,
     defaultWorkOffset: "G54",
     verificationMap: {
       controllerFormat: "confirmed",
@@ -394,7 +394,7 @@ function createIzzat12ToolPreset(id = IZZAT_MACHINE_PROFILE_ID) {
     homeX: 0,
     homeY: 3050,
     parkZ: 120,
-    defaultSafeZ: 25,
+    defaultSafeZ: 70,
     defaultWorkOffset: "G54",
     verificationMap: {
       controllerFormat: "confirmed",
@@ -452,7 +452,7 @@ function createQarnawi20ToolPreset(id = QARNAWI_MACHINE_PROFILE_ID) {
     homeX: 0,
     homeY: 3050,
     parkZ: 120,
-    defaultSafeZ: 25,
+    defaultSafeZ: 70,
     defaultWorkOffset: "G54",
     verificationMap: {
       controllerFormat: "confirmed",
@@ -1181,6 +1181,89 @@ function countertopBomRows(cabs, room) {
 }
 
 // src/lib/defaults.ts
+var DEFAULT_LABEL_FIELDS = {
+  sheetNo: true,
+  partNo: true,
+  projectName: false,
+  cabinetName: true,
+  partName: true,
+  rotation: true,
+  qrCode: true,
+  dimensions: true,
+  cutSize: true,
+  material: true,
+  boardXY: true,
+  grain: true,
+  holeCount: true,
+  frontTag: true,
+  bandingText: true,
+  bandingDiagram: true,
+  bandingArrows: true,
+  sheetMap: true,
+  sheetMapMargins: true,
+  sheetMapSheetNumber: true,
+  customHeader: false,
+  customName: false,
+  customFooter: false
+};
+var DEFAULT_LABEL_TEMPLATE = {
+  widthMm: 80,
+  heightMm: 50,
+  gapMm: 2,
+  paddingMm: 2.5,
+  borderRadiusMm: 2,
+  fontScale: 1,
+  showBorder: true,
+  language: "en",
+  customHeader: "",
+  customName: "",
+  customFooter: "",
+  fields: { ...DEFAULT_LABEL_FIELDS }
+};
+function resolveLabelTemplate(raw) {
+  const clampNum = (v, min, max, fallback) => typeof v === "number" && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : fallback;
+  const lang = raw?.language === "ar" || raw?.language === "both" || raw?.language === "en" ? raw.language : DEFAULT_LABEL_TEMPLATE.language;
+  const rawFields = raw?.fields;
+  const fields = {
+    sheetNo: rawFields?.sheetNo ?? DEFAULT_LABEL_FIELDS.sheetNo,
+    partNo: rawFields?.partNo ?? DEFAULT_LABEL_FIELDS.partNo,
+    projectName: rawFields?.projectName ?? DEFAULT_LABEL_FIELDS.projectName,
+    cabinetName: rawFields?.cabinetName ?? DEFAULT_LABEL_FIELDS.cabinetName,
+    partName: rawFields?.partName ?? DEFAULT_LABEL_FIELDS.partName,
+    rotation: rawFields?.rotation ?? DEFAULT_LABEL_FIELDS.rotation,
+    qrCode: rawFields?.qrCode ?? DEFAULT_LABEL_FIELDS.qrCode,
+    dimensions: rawFields?.dimensions ?? DEFAULT_LABEL_FIELDS.dimensions,
+    cutSize: rawFields?.cutSize ?? DEFAULT_LABEL_FIELDS.cutSize,
+    material: rawFields?.material ?? DEFAULT_LABEL_FIELDS.material,
+    boardXY: rawFields?.boardXY ?? DEFAULT_LABEL_FIELDS.boardXY,
+    grain: rawFields?.grain ?? DEFAULT_LABEL_FIELDS.grain,
+    holeCount: rawFields?.holeCount ?? DEFAULT_LABEL_FIELDS.holeCount,
+    frontTag: rawFields?.frontTag ?? DEFAULT_LABEL_FIELDS.frontTag,
+    bandingText: rawFields?.bandingText ?? DEFAULT_LABEL_FIELDS.bandingText,
+    bandingDiagram: rawFields?.bandingDiagram ?? DEFAULT_LABEL_FIELDS.bandingDiagram,
+    bandingArrows: rawFields?.bandingArrows ?? DEFAULT_LABEL_FIELDS.bandingArrows,
+    sheetMap: rawFields?.sheetMap ?? DEFAULT_LABEL_FIELDS.sheetMap,
+    sheetMapMargins: rawFields?.sheetMapMargins ?? DEFAULT_LABEL_FIELDS.sheetMapMargins,
+    sheetMapSheetNumber: rawFields?.sheetMapSheetNumber ?? DEFAULT_LABEL_FIELDS.sheetMapSheetNumber,
+    customHeader: rawFields?.customHeader ?? DEFAULT_LABEL_FIELDS.customHeader,
+    customName: rawFields?.customName ?? DEFAULT_LABEL_FIELDS.customName,
+    customFooter: rawFields?.customFooter ?? DEFAULT_LABEL_FIELDS.customFooter
+  };
+  return {
+    widthMm: clampNum(raw?.widthMm, 35, 200, DEFAULT_LABEL_TEMPLATE.widthMm),
+    heightMm: clampNum(raw?.heightMm, 25, 160, DEFAULT_LABEL_TEMPLATE.heightMm),
+    gapMm: clampNum(raw?.gapMm, 0, 12, DEFAULT_LABEL_TEMPLATE.gapMm),
+    paddingMm: clampNum(raw?.paddingMm, 0.8, 10, DEFAULT_LABEL_TEMPLATE.paddingMm),
+    borderRadiusMm: clampNum(raw?.borderRadiusMm, 0, 8, DEFAULT_LABEL_TEMPLATE.borderRadiusMm),
+    fontScale: clampNum(raw?.fontScale, 0.65, 1.5, DEFAULT_LABEL_TEMPLATE.fontScale),
+    showBorder: raw?.showBorder ?? DEFAULT_LABEL_TEMPLATE.showBorder,
+    language: lang,
+    customHeader: typeof raw?.customHeader === "string" ? raw.customHeader.slice(0, 120) : "",
+    customName: typeof raw?.customName === "string" ? raw.customName.slice(0, 120) : "",
+    customFooter: typeof raw?.customFooter === "string" ? raw.customFooter.slice(0, 160) : "",
+    fields
+  };
+}
 var DEFAULT_DXF_LABEL_OPTIONS = {
   enabled: true,
   cabName: true,
@@ -1202,16 +1285,16 @@ var COUNTERTOP_FINISH_PRESETS = [
 ];
 var uid = () => Math.random().toString(36).slice(2, 10);
 var DEFAULT_PLY_ID = "ply-default";
-var DEFAULT_PLY_COLOR = "#b78a58";
 var UNIVERSAL_PROFILE_ID = "universal-standard";
 var BLUM_PROFILE_ID = "blum-tandem";
 var DOMICILE_PROFILE_ID = "domicile-standard";
 var DEFAULT_DRAWER_PROFILE_ID = UNIVERSAL_PROFILE_ID;
 var DEFAULT_MACHINE_PROFILE_ID = "generic-router-estimate";
 var PLY_WHITE = "#f2f1ed";
+var PLY_OAK_DEFAULT = "#c29b6c";
 var defaultPlyMaterials = () => [
-  { id: DEFAULT_PLY_ID, name: "Plywood White", color: PLY_WHITE, opacity: 1, solid: true },
-  { id: "ply-grain", name: "Plywood (grain)", color: DEFAULT_PLY_COLOR, opacity: 1 }
+  { id: DEFAULT_PLY_ID, name: "Natural White Oak", color: PLY_OAK_DEFAULT, opacity: 1, solid: false },
+  { id: "ply-white", name: "Plywood White", color: PLY_WHITE, opacity: 1, solid: true }
 ];
 function plyMaterialsOf(S) {
   return Array.isArray(S.plyMaterials) && S.plyMaterials.length ? S.plyMaterials : defaultPlyMaterials();
@@ -1316,11 +1399,11 @@ var DEFAULT_SETTINGS = {
   nestFrom: "bottom left",
   nestDirection: "X",
   minOffcut: 300,
-  colorPlywood: DEFAULT_PLY_COLOR,
-  colorMdf: "#d8d4ca",
-  colorBack: "#a08a6a",
-  colorKick: "#b78a58",
-  // matches plywood by default
+  colorPlywood: PLY_OAK_DEFAULT,
+  colorMdf: "#d6cfc3",
+  colorBack: "#9a8268",
+  colorKick: "#b28a5d",
+  // warm oak toe kick matches interior
   colorEdge: "#0284c7",
   opacityPlywood: 1,
   opacityMdf: 1,
@@ -1383,7 +1466,7 @@ var DEFAULT_SETTINGS = {
   ],
   activeMachineProfileId: IZZAT_MACHINE_PROFILE_ID,
   cncSimulation: {
-    safeZ: 25,
+    safeZ: 70,
     origin: "bottom-left",
     materialZZero: "bottom",
     grooveDepth: 10,
@@ -1420,7 +1503,8 @@ var DEFAULT_SETTINGS = {
   },
   offcutLibrary: [],
   useSavedOffcuts: false,
-  dxfLabelOptions: { ...DEFAULT_DXF_LABEL_OPTIONS }
+  dxfLabelOptions: { ...DEFAULT_DXF_LABEL_OPTIONS },
+  labelTemplate: { ...DEFAULT_LABEL_TEMPLATE, fields: { ...DEFAULT_LABEL_FIELDS } }
 };
 function wastePctOf(S) {
   const v = Number(S?.bomWastePct);
@@ -2747,13 +2831,12 @@ function buildColumn(cab, S, mk, lay, faceW, rowH, y0, tag, sides) {
       }
     }
   }
-  const innerBoxMode = col.hiddenDrawerBox === "2" || col.hiddenDrawerBox === "3" ? col.hiddenDrawerBox : "off";
-  const innerBoxH = innerBoxMode === "2" ? 500 : innerBoxMode === "3" ? 750 : 0;
-  const innerBoxD = 470;
-  const innerBoxW = innerBoxMode !== "off" ? Math.max(S.drawerBoxMinWidth, cab.width - S.dividerDeduct - 100) : 0;
+  const hBox = resolveHiddenDrawerBox(col, cab, S, rowH);
   let innerBoxL = null;
   let innerBoxR = null;
-  if (innerBoxMode !== "off") {
+  if (hBox.enabled) {
+    const { boxW: innerBoxW, boxH: innerBoxH, boxD: innerBoxD, count: boxCount } = hBox;
+    const boxNote = `inner box (${boxCount} hidden drawer${boxCount > 1 ? "s" : ""} \xB7 no top/bottom) \xB7 outer box width ${Math.round(innerBoxW)}mm (W \u2212 ${S.dividerDeduct} \u2212 100) \xB7 ${Math.round(innerBoxH)}\xD7${Math.round(innerBoxD)}mm`;
     innerBoxL = mk({
       panelKey: `hidden-box-L:${col.id}`,
       name: `Hidden drawer box side L${tag}`,
@@ -2762,7 +2845,7 @@ function buildColumn(cab, S, mk, lay, faceW, rowH, y0, tag, sides) {
       material: "plywood",
       thickness: T,
       band: { right: true },
-      note: `inner box (${innerBoxMode} hidden drawers \xB7 no top/bottom) \xB7 outer box width ${Math.round(innerBoxW)}mm (W \u2212 ${S.dividerDeduct} \u2212 100) \xB7 ${innerBoxH}\xD7${innerBoxD}mm`
+      note: boxNote
     });
     innerBoxR = mk({
       panelKey: `hidden-box-R:${col.id}`,
@@ -2772,26 +2855,27 @@ function buildColumn(cab, S, mk, lay, faceW, rowH, y0, tag, sides) {
       material: "plywood",
       thickness: T,
       band: { left: true },
-      note: `inner box (${innerBoxMode} hidden drawers \xB7 no top/bottom) \xB7 outer box width ${Math.round(innerBoxW)}mm (W \u2212 ${S.dividerDeduct} \u2212 100) \xB7 ${innerBoxH}\xD7${innerBoxD}mm`
+      note: boxNote
     });
   }
-  if (hasDr) {
+  const activeDrawers = hasDr ? col.drawers : hBox.enabled ? hBox.effectiveDrawers : [];
+  if (activeDrawers.length > 0) {
     const minDrawerY = Math.max(12, ySideOff + 8);
     const maxDrawerY = ySideOff + sides.L.h - 12;
-    const effectiveCabWForDrawers = innerBoxMode !== "off" ? innerBoxW + S.drawerBoxFrontDeduct : cab.width;
-    const effectiveLayWForDrawers = innerBoxMode !== "off" ? innerBoxW : lay.w;
-    col.drawers.forEach((dr0, i) => {
-      const dr = cab.isKitchen ? { ...dr0, hidden: false } : dr0;
+    const effectiveCabWForDrawers = hBox.enabled ? hBox.boxW + S.drawerBoxFrontDeduct : cab.width;
+    const effectiveLayWForDrawers = hBox.enabled ? hBox.boxW : lay.w;
+    activeDrawers.forEach((dr0, i) => {
+      const dr = cab.isKitchen ? { ...dr0, hidden: false } : hBox.enabled ? { ...dr0, hidden: true } : dr0;
       const drawerSettings = drawerSettingsFor(dr, S, cab.isKitchen, cab);
       const pattern = resolveSlidePatternX(dr, cab.isKitchen, drawerSettings, cab);
-      const localHoleY = effectiveDrawerHoleY(dr, col.drawers, cab.isKitchen, i, S, cab);
+      const localHoleY = effectiveDrawerHoleY(dr, activeDrawers, cab.isKitchen, i, S, cab);
       const y = clamp(y0 + bank.y + localHoleY, minDrawerY, maxDrawerY);
       if (innerBoxL && innerBoxR) {
-        const yBox = clamp(localHoleY, 8, innerBoxH - 8);
+        const yBox = clamp(localHoleY, 8, hBox.boxH - 8);
         pattern.forEach((p) => {
-          const xInner = clamp(innerBoxD - p, 8, innerBoxD - 8);
+          const xInner = clamp(hBox.boxD - p, 8, hBox.boxD - 8);
           innerBoxL.holes.push({ x: xInner, y: yBox, dia: drawerSettings.slideHoleDiameter, depth: 12, kind: "slide" });
-          innerBoxR.holes.push({ x: innerBoxD - xInner, y: yBox, dia: drawerSettings.slideHoleDiameter, depth: 12, kind: "slide" });
+          innerBoxR.holes.push({ x: hBox.boxD - xInner, y: yBox, dia: drawerSettings.slideHoleDiameter, depth: 12, kind: "slide" });
         });
         innerBoxL.drawerSlideFrontEdge = "right";
         innerBoxR.drawerSlideFrontEdge = "left";
@@ -2802,25 +2886,9 @@ function buildColumn(cab, S, mk, lay, faceW, rowH, y0, tag, sides) {
           drillRight(xL, y, drawerSettings.slideHoleDiameter, "slide");
         });
       }
-      if (cab.isKitchen) genKitchenDrawer(drawerSettings, mk, dr, innerBoxMode !== "off" ? innerBoxW : faceW, tag, i, cab);
-      else genStandardDrawer(drawerSettings, mk, dr, innerBoxMode !== "off" ? innerBoxW : faceW, tag, i, effectiveCabWForDrawers, effectiveLayWForDrawers, cab);
+      if (cab.isKitchen) genKitchenDrawer(drawerSettings, mk, dr, hBox.enabled ? hBox.boxW : faceW, tag, i, cab);
+      else genStandardDrawer(drawerSettings, mk, dr, hBox.enabled ? hBox.boxW : faceW, tag, i, effectiveCabWForDrawers, effectiveLayWForDrawers, cab);
     });
-  } else if (innerBoxL && innerBoxR) {
-    const autoCount = innerBoxMode === "3" ? 3 : 2;
-    const dummyDr = { id: "inner-box-auto", frontHeight: Math.round(innerBoxH / autoCount), hidden: true, slideDepthCm: 45 };
-    const drawerSettings = drawerSettingsFor(dummyDr, S, false, cab);
-    const pattern = resolveSlidePatternX(dummyDr, false, drawerSettings, cab);
-    const autoStep = Math.round(innerBoxH / autoCount);
-    for (let di = 0; di < autoCount; di++) {
-      const yBox = clamp(Math.round(S.drawerHoleYStart + di * autoStep), 8, innerBoxH - 8);
-      pattern.forEach((p) => {
-        const xInner = clamp(innerBoxD - p, 8, innerBoxD - 8);
-        innerBoxL.holes.push({ x: xInner, y: yBox, dia: drawerSettings.slideHoleDiameter, depth: 12, kind: "slide" });
-        innerBoxR.holes.push({ x: innerBoxD - xInner, y: yBox, dia: drawerSettings.slideHoleDiameter, depth: 12, kind: "slide" });
-      });
-    }
-    innerBoxL.drawerSlideFrontEdge = "right";
-    innerBoxR.drawerSlideFrontEdge = "left";
   }
   const subs = col.sub ?? [];
   if (subs.length > 0) {
@@ -2922,8 +2990,9 @@ function buildColumn(cab, S, mk, lay, faceW, rowH, y0, tag, sides) {
     const railCenterX = D / 2;
     const minRailY = ySideOff + 8;
     const maxRailY = ySideOff + sides.L.h - 8;
-    const primaryY = col.railHeight != null ? clamp(y0 + col.railHeight, minRailY, maxRailY) : clamp(ySideOff + sides.L.h - 70, minRailY, maxRailY);
-    const railYs = rail === "double" ? [primaryY, clamp(y0 + S.railDouble2, minRailY, maxRailY)] : [primaryY];
+    const RAIL_HOLE_OFFSET_CORRECTION = 86.5;
+    const primaryY = col.railHeight != null ? clamp(y0 + col.railHeight - RAIL_HOLE_OFFSET_CORRECTION, minRailY, maxRailY) : clamp(ySideOff + sides.L.h - 70 - RAIL_HOLE_OFFSET_CORRECTION, minRailY, maxRailY);
+    const railYs = rail === "double" ? [primaryY, clamp(y0 + S.railDouble2 - RAIL_HOLE_OFFSET_CORRECTION, minRailY, maxRailY)] : [primaryY];
     railYs.forEach((yy) => {
       drillLeft(railCenterX, yy, railDia, "shelf");
       drillRight(railCenterX, yy, railDia, "shelf");
@@ -2986,6 +3055,45 @@ function railShelfYs(col, S, rowH) {
   return Array.from({ length: n }, (_, k) => k === 0 ? firstY : firstY + rest * k / n);
 }
 var clamp = (v, lo, hi) => Math.min(Math.max(v, lo), Math.max(lo, hi));
+function resolveHiddenDrawerBox(col, cab, S, rowH) {
+  const mode = col.hiddenDrawerBox ?? "off";
+  if (mode === "off" || cab.isKitchen) {
+    return { enabled: false, mode: "off", count: 0, boxW: 0, boxH: 0, boxD: 0, sideInset: 50, effectiveDrawers: [] };
+  }
+  const presetCount = mode === "3" ? 3 : 2;
+  const count = mode === "custom" ? Math.max(1, Math.min(12, Math.round(col.hiddenDrawerBoxCount ?? presetCount))) : presetCount;
+  const defaultH = mode === "3" ? 750 : mode === "2" ? 500 : Math.max(180, count * 250);
+  const rawH = mode === "custom" ? col.hiddenDrawerBoxHeight ?? defaultH : defaultH;
+  const maxAllowedH = rowH && rowH > 120 ? Math.max(120, Math.round(rowH)) : 2400;
+  const boxH = Math.max(120, Math.min(maxAllowedH, Math.round(rawH)));
+  const maxAllowedD = Math.max(120, Math.round(cab.depth || 470));
+  const rawD = mode === "custom" ? col.hiddenDrawerBoxDepth ?? 470 : 470;
+  const boxD = Math.max(120, Math.min(maxAllowedD, Math.round(rawD)));
+  const boxW = Math.max(S.drawerBoxMinWidth, Math.round(cab.width - S.dividerDeduct - 100));
+  const sideInset = Math.max(0, Math.round((cab.width - S.dividerDeduct - boxW) / 2));
+  const slideCm = Math.max(20, Math.round((boxD - 20) / 50) * 5);
+  const effectiveDrawers = col.drawers.length > 0 ? col.drawers.map((d) => ({ ...d, hidden: true })) : Array.from({ length: count }, (_, idx) => {
+    const base = Math.floor(boxH / count);
+    const rem = boxH - base * count;
+    return {
+      id: `hidden-box-${col.id}-${idx}`,
+      frontHeight: base + (idx < rem ? 1 : 0),
+      hidden: true,
+      frontMdf: false,
+      slideDepthCm: slideCm
+    };
+  });
+  return {
+    enabled: true,
+    mode,
+    count,
+    boxW,
+    boxH,
+    boxD,
+    sideInset,
+    effectiveDrawers
+  };
+}
 function genStandardDrawer(S, mk, dr, faceW, tag, i, cabOuterW, sectionW, cab) {
   const drawerSettings = drawerSettingsFor(dr, S, false, cab);
   const { boxD, sideH, fbH, slideMm, backDeduct } = drawerBoxDims(faceW, dr, drawerSettings, cab);
@@ -3598,8 +3706,24 @@ function nestingPartKey(part) {
   return [part.cabId, part.name, part.w, part.h, part.material, part.matId ?? "", part.thickness].join("|");
 }
 function nestingMaterialGroupKey(part, S) {
-  const matId = part.material === "plywood" ? S ? plyMaterialById(S, part.matId ?? null).id : part.matId ?? "def" : part.matId ?? "def";
-  return `${part.material}@${matId}`;
+  if (part.material === "plywood" || part.material === "back" && part.matId) {
+    if (S) {
+      const list = S.plyMaterials ?? [];
+      const explicitMatch = part.matId ? list.find((m) => m.id === part.matId) : void 0;
+      if (part.matId && !explicitMatch) {
+        return `${part.material}@${part.matId}`;
+      }
+      const resolved = explicitMatch ?? plyMaterialById(S, part.matId ?? null);
+      const normName = (resolved.name || "").trim().toLowerCase();
+      if (normName) {
+        const canonical = list.find((m) => (m.name || "").trim().toLowerCase() === normName);
+        return `${part.material}@${canonical ? canonical.id : resolved.id}`;
+      }
+      return `${part.material}@${resolved.id}`;
+    }
+    return `${part.material}@${part.matId ?? "def"}`;
+  }
+  return `${part.material}@def`;
 }
 function grainAxisOnSheet(part, rotated) {
   if (!part.grain) return "none";
@@ -5447,6 +5571,378 @@ function formatBomMoney(amount, currency) {
   return `${code} ${formatted}`;
 }
 
+// src/lib/labelTemplate.ts
+var LABEL_FONT_STACK = '"Segoe UI", "Tahoma", "Noto Sans Arabic", "Dubai", "Arial", sans-serif';
+var escH = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+var fmt = (n) => Math.round(n * 10) / 10;
+var eF = (n) => Number.isFinite(n) ? n.toFixed(2) : "0.00";
+var DICT = {
+  sheet: { en: "SHT", ar: "\u0644\u0648\u062D" },
+  part: { en: "PART", ar: "\u0642\u0637\u0639\u0629" },
+  cutSize: { en: "Cut", ar: "\u0645\u0642\u0627\u0633 \u0627\u0644\u0642\u0635" },
+  boardXY: { en: "Board XY", ar: "\u0627\u0644\u0645\u0648\u0642\u0639" },
+  holes: { en: "HOLES", ar: "\u062B\u0642\u0648\u0628" },
+  grainX: { en: "GRAIN X", ar: "\u0627\u062A\u062C\u0627\u0647 X" },
+  grainY: { en: "GRAIN Y", ar: "\u0627\u062A\u062C\u0627\u0647 Y" },
+  grainLocked: { en: "GRAIN LOCK", ar: "\u0627\u062A\u062C\u0627\u0647 \u0645\u0642\u0641\u0648\u0644" },
+  freeRot: { en: "FREE ROT", ar: "\u062F\u0648\u0631\u0627\u0646 \u062D\u0631" },
+  rot90: { en: "\u21BB90\xB0", ar: "\u21BB90\xB0" },
+  noBanding: { en: "NO BANDING", ar: "\u0628\u062F\u0648\u0646 \u0634\u0631\u064A\u0637" },
+  top: { en: "TOP", ar: "\u0639\u0644\u0648\u064A" },
+  bot: { en: "BOT", ar: "\u0633\u0641\u0644\u064A" },
+  lft: { en: "LFT", ar: "\u064A\u0633\u0627\u0631" },
+  rgt: { en: "RGT", ar: "\u064A\u0645\u064A\u0646" },
+  frontLeftOpp: { en: "FRONT: LEFT (opp Side L)", ar: "\u0627\u0644\u0623\u0645\u0627\u0645: \u064A\u0633\u0627\u0631 (\u0645\u0642\u0627\u0628\u0644 \u0627\u0644\u062C\u0646\u0628)" },
+  frontRight: { en: "FRONT: RIGHT", ar: "\u0627\u0644\u0623\u0645\u0627\u0645: \u064A\u0645\u064A\u0646" },
+  frontLeft: { en: "FRONT: LEFT", ar: "\u0627\u0644\u0623\u0645\u0627\u0645: \u064A\u0633\u0627\u0631" },
+  frontTop: { en: "FRONT: TOP", ar: "\u0627\u0644\u0623\u0645\u0627\u0645: \u0639\u0644\u0648\u064A" },
+  offcutTitle: { en: "OFFCUT REMNANT", ar: "\u0641\u0636\u0644\u0629 \u0642\u0627\u0628\u0644\u0629 \u0644\u0644\u0627\u0633\u062A\u062E\u062F\u0627\u0645" },
+  reusableStock: { en: "REUSABLE STOCK", ar: "\u0645\u062E\u0632\u0648\u0646 \u0642\u0627\u0628\u0644 \u0644\u0625\u0639\u0627\u062F\u0629 \u0627\u0644\u0627\u0633\u062A\u062E\u062F\u0627\u0645" },
+  remnant: { en: "REMNANT", ar: "\u0641\u0636\u0644\u0629" },
+  sheetOffset: { en: "Offset", ar: "\u0627\u0644\u0625\u0632\u0627\u062D\u0629" },
+  storeUpright: { en: "Store upright \xB7 label face out", ar: "\u062A\u064F\u062D\u0641\u0638 \u0648\u0627\u0642\u0641\u0629 \xB7 \u0627\u0644\u0645\u0644\u0635\u0642 \u0644\u0644\u062E\u0627\u0631\u062C" },
+  sheetMap: { en: "SHEET", ar: "\u062E\u0631\u064A\u0637\u0629 \u0627\u0644\u0644\u0648\u062D" }
+};
+function lblText(key, lang, sep = " / ") {
+  const entry = DICT[key];
+  if (lang === "ar") return entry.ar;
+  if (lang === "both") return `${entry.en}${sep}${entry.ar}`;
+  return entry.en;
+}
+function renderPartMatrixSvg(seed, size = 34) {
+  const n = 9;
+  let h1 = 2166136261 >>> 0;
+  let h2 = 16777619 >>> 0;
+  for (let i = 0; i < seed.length; i++) {
+    const ch = seed.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 16777619) >>> 0;
+    h2 = Math.imul(h2 + ch * (i + 3), 2246822519) >>> 0;
+  }
+  const cell = size / n;
+  let rects = "";
+  for (let r3 = 0; r3 < n; r3++) {
+    for (let c = 0; c < n; c++) {
+      const isFinder = c === 0 || r3 === n - 1;
+      const isTiming = r3 === 0 && c % 2 === 0 || c === n - 1 && r3 % 2 === 0;
+      const bitIndex = (r3 * n + c) % 31;
+      const mix = (h1 >>> bitIndex % 16 ^ h2 >>> (bitIndex + 7) % 16 ^ r3 * 7 + c * 13) & 1;
+      if (isFinder || isTiming || r3 > 0 && c > 0 && r3 < n - 1 && c < n - 1 && mix === 1) {
+        rects += `<rect x="${eF(c * cell)}" y="${eF(r3 * cell)}" width="${eF(cell + 0.15)}" height="${eF(cell + 0.15)}" fill="#0f172a"/>`;
+      }
+    }
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${eF(size)}" height="${eF(size)}" viewBox="0 0 ${eF(size)} ${eF(size)}" shape-rendering="crispEdges">${rects}</svg>`;
+}
+function renderBandingDiagramSvg(w, h, band, boxW, boxH, showArrows, isDivOpp = false) {
+  const pad = showArrows ? 11 : 4;
+  const maxDrawW = Math.max(12, boxW - pad * 2);
+  const maxDrawH = Math.max(12, boxH - pad * 2);
+  const safeW = Math.max(1, w);
+  const safeH = Math.max(1, h);
+  const sc = Math.min(maxDrawW / safeW, maxDrawH / safeH);
+  const pw = safeW * sc;
+  const ph = safeH * sc;
+  const rx = (boxW - pw) / 2;
+  const ry = (boxH - ph) / 2;
+  const cx = rx + pw / 2;
+  const cy = ry + ph / 2;
+  const arrowLen = Math.min(8.5, Math.max(5.5, pad - 2));
+  const head = 3.2;
+  const parts = [
+    `<rect x="${eF(rx)}" y="${eF(ry)}" width="${eF(pw)}" height="${eF(ph)}" fill="#f8fafc" stroke="#0f172a" stroke-width="1.15"/>`
+  ];
+  if (band.top) {
+    parts.push(`<line x1="${eF(rx)}" y1="${eF(ry)}" x2="${eF(rx + pw)}" y2="${eF(ry)}" stroke="#dc2626" stroke-width="2.6" stroke-linecap="square"/>`);
+    if (showArrows) {
+      const tipY = ry - 1.2;
+      const tailY = Math.max(1, tipY - arrowLen);
+      parts.push(
+        `<line x1="${eF(cx)}" y1="${eF(tailY)}" x2="${eF(cx)}" y2="${eF(tipY - 1.6)}" stroke="#dc2626" stroke-width="1.5"/>`,
+        `<polygon points="${eF(cx)},${eF(tipY)} ${eF(cx - head)},${eF(tipY - head - 0.8)} ${eF(cx + head)},${eF(tipY - head - 0.8)}" fill="#dc2626"/>`
+      );
+    }
+  }
+  if (band.bottom) {
+    parts.push(`<line x1="${eF(rx)}" y1="${eF(ry + ph)}" x2="${eF(rx + pw)}" y2="${eF(ry + ph)}" stroke="#dc2626" stroke-width="2.6" stroke-linecap="square"/>`);
+    if (showArrows) {
+      const tipY = ry + ph + 1.2;
+      const tailY = Math.min(boxH - 1, tipY + arrowLen);
+      parts.push(
+        `<line x1="${eF(cx)}" y1="${eF(tailY)}" x2="${eF(cx)}" y2="${eF(tipY + 1.6)}" stroke="#dc2626" stroke-width="1.5"/>`,
+        `<polygon points="${eF(cx)},${eF(tipY)} ${eF(cx - head)},${eF(tipY + head + 0.8)} ${eF(cx + head)},${eF(tipY + head + 0.8)}" fill="#dc2626"/>`
+      );
+    }
+  }
+  if (band.left) {
+    const col = isDivOpp ? "#0284c7" : "#0284c7";
+    parts.push(`<line x1="${eF(rx)}" y1="${eF(ry)}" x2="${eF(rx)}" y2="${eF(ry + ph)}" stroke="${col}" stroke-width="2.6" stroke-linecap="square"/>`);
+    if (showArrows) {
+      const tipX = rx - 1.2;
+      const tailX = Math.max(1, tipX - arrowLen);
+      parts.push(
+        `<line x1="${eF(tailX)}" y1="${eF(cy)}" x2="${eF(tipX - 1.6)}" y2="${eF(cy)}" stroke="${col}" stroke-width="1.5"/>`,
+        `<polygon points="${eF(tipX)},${eF(cy)} ${eF(tipX - head - 0.8)},${eF(cy - head)} ${eF(tipX - head - 0.8)},${eF(cy + head)}" fill="${col}"/>`
+      );
+    }
+  }
+  if (band.right) {
+    parts.push(`<line x1="${eF(rx + pw)}" y1="${eF(ry)}" x2="${eF(rx + pw)}" y2="${eF(ry + ph)}" stroke="#0284c7" stroke-width="2.6" stroke-linecap="square"/>`);
+    if (showArrows) {
+      const tipX = rx + pw + 1.2;
+      const tailX = Math.min(boxW - 1, tipX + arrowLen);
+      parts.push(
+        `<line x1="${eF(tailX)}" y1="${eF(cy)}" x2="${eF(tipX + 1.6)}" y2="${eF(cy)}" stroke="#0284c7" stroke-width="1.5"/>`,
+        `<polygon points="${eF(tipX)},${eF(cy)} ${eF(tipX + head + 0.8)},${eF(cy - head)} ${eF(tipX + head + 0.8)},${eF(cy + head)}" fill="#0284c7"/>`
+      );
+    }
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${eF(boxW)}" height="${eF(boxH)}" viewBox="0 0 ${eF(boxW)} ${eF(boxH)}" class="band-svg">${parts.join("")}</svg>`;
+}
+function renderSheetMiniMapSvg(sheet, highlightIndex, marginMm, maxBoxW, maxBoxH, opts) {
+  const sw = Math.max(100, sheet.sheetW || 1220);
+  const sh = Math.max(100, sheet.sheetH || 2440);
+  const labelSpace = opts.showSheetNumber ? 9 : 0;
+  const availW = Math.max(14, maxBoxW - 2);
+  const availH = Math.max(14, maxBoxH - labelSpace - 2);
+  const sc = Math.min(availW / sw, availH / sh);
+  const drawW = sw * sc;
+  const drawH = sh * sc;
+  const ox = (maxBoxW - drawW) / 2;
+  const oy = labelSpace + (availH - drawH) / 2;
+  const m = Math.max(0, marginMm);
+  const mPx = m * sc;
+  const els = [];
+  if (opts.showSheetNumber) {
+    const shtLabel = opts.lang === "ar" ? `\u0644\u0648\u062D #${sheet.index + 1}` : `#${sheet.index + 1}`;
+    els.push(
+      `<text x="${eF(maxBoxW / 2)}" y="6.8" text-anchor="middle" font-size="6.2" font-weight="800" fill="#0f172a" font-family="${escH(LABEL_FONT_STACK)}">${escH(shtLabel)}</text>`
+    );
+  }
+  els.push(
+    `<rect x="${eF(ox)}" y="${eF(oy)}" width="${eF(drawW)}" height="${eF(drawH)}" fill="#ffffff" stroke="#0f172a" stroke-width="1"/>`
+  );
+  if (opts.showMargins && m > 0 && drawW > mPx * 2 + 2 && drawH > mPx * 2 + 2) {
+    els.push(
+      `<rect x="${eF(ox + mPx)}" y="${eF(oy + mPx)}" width="${eF(drawW - mPx * 2)}" height="${eF(drawH - mPx * 2)}" fill="none" stroke="#64748b" stroke-width="0.65" stroke-dasharray="2.4,1.8"/>`
+    );
+  }
+  sheet.placed.forEach((pp, idx) => {
+    if (idx === highlightIndex) return;
+    const x = ox + (m + pp.x) * sc;
+    const y = oy + drawH - (m + pp.y + pp.h) * sc;
+    const pw = Math.max(0.8, pp.w * sc);
+    const ph = Math.max(0.8, pp.h * sc);
+    els.push(
+      `<rect x="${eF(x)}" y="${eF(y)}" width="${eF(pw)}" height="${eF(ph)}" fill="#f1f5f9" stroke="#94a3b8" stroke-width="0.55"/>`
+    );
+  });
+  if (opts.highlightOffcutIndex != null && sheet.offcuts[opts.highlightOffcutIndex]) {
+    const o = sheet.offcuts[opts.highlightOffcutIndex];
+    const x = ox + (m + o.x) * sc;
+    const y = oy + drawH - (m + o.y + o.h) * sc;
+    const pw = Math.max(1.5, o.w * sc);
+    const ph = Math.max(1.5, o.h * sc);
+    els.push(
+      `<rect x="${eF(x)}" y="${eF(y)}" width="${eF(pw)}" height="${eF(ph)}" fill="#000000" stroke="#000000" stroke-width="0.9"/>`
+    );
+  }
+  if (highlightIndex >= 0 && sheet.placed[highlightIndex]) {
+    const pp = sheet.placed[highlightIndex];
+    const x = ox + (m + pp.x) * sc;
+    const y = oy + drawH - (m + pp.y + pp.h) * sc;
+    const pw = Math.max(1.4, pp.w * sc);
+    const ph = Math.max(1.4, pp.h * sc);
+    els.push(
+      `<rect x="${eF(x)}" y="${eF(y)}" width="${eF(pw)}" height="${eF(ph)}" fill="#000000" stroke="#000000" stroke-width="0.8"/>`
+    );
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${eF(maxBoxW)}" height="${eF(maxBoxH)}" viewBox="0 0 ${eF(maxBoxW)} ${eF(maxBoxH)}" class="sheet-map-svg">${els.join("")}</svg>`;
+}
+function getCardMetrics(tpl) {
+  const scale = Math.min(1.45, Math.max(0.72, Math.min(tpl.widthMm / 80, tpl.heightMm / 50))) * tpl.fontScale;
+  const qrSize = Math.round(Math.min(44, Math.max(22, tpl.heightMm * 0.56)) * 0.92);
+  const diagW = Math.round(Math.min(62, Math.max(36, tpl.widthMm * 0.34)));
+  const diagH = Math.round(Math.min(46, Math.max(28, tpl.heightMm * 0.42)));
+  const mapW = Math.round(Math.min(56, Math.max(30, tpl.widthMm * 0.34)));
+  const mapH = Math.round(Math.min(48, Math.max(30, tpl.heightMm * 0.48)));
+  return { scale, qrSize, diagW, diagH, mapW, mapH };
+}
+function renderPartLabelCardHtml(input, tplIn) {
+  const tpl = resolveLabelTemplate(tplIn);
+  const f = tpl.fields;
+  const lang = tpl.language;
+  const isRtl = lang === "ar";
+  const dirAttr = isRtl ? ' dir="rtl"' : ' dir="ltr"';
+  const { p, rotated, sheet } = { p: input.part, rotated: Boolean(input.rotated), sheet: input.sheet };
+  const { qrSize, diagW, diagH, mapW, mapH } = getCardMetrics(tpl);
+  const physBand = rotated ? { top: p.band.left, right: p.band.top, bottom: p.band.right, left: p.band.bottom } : { top: p.band.top, right: p.band.right, bottom: p.band.bottom, left: p.band.left };
+  const isDivOpp = /vertical divider|sub col divider/i.test(p.name) && (!!p.band.left && !p.band.right || !!p.band.top && !p.band.bottom);
+  const frontTagStr = isDivOpp ? lblText("frontLeftOpp", lang) : /side panel L/i.test(p.name) ? lblText("frontRight", lang) : /side panel R/i.test(p.name) ? lblText("frontLeft", lang) : p.band.top ? lblText("frontTop", lang) : "";
+  const headerBits = [];
+  if (f.sheetNo && input.sheetNo != null) {
+    headerBits.push(`${lblText("sheet", lang, "/")} #${input.sheetNo}`);
+  }
+  if (f.partNo) {
+    headerBits.push(`#${escH(String(input.partNo))}`);
+  }
+  if (f.projectName && input.projectName?.trim()) {
+    headerBits.push(`<span dir="auto">${escH(input.projectName.trim())}</span>`);
+  }
+  if (f.cabinetName && p.cabName) {
+    headerBits.push(`<span dir="auto">${escH(p.cabName)}</span>`);
+  }
+  const grainAxis = sheet ? grainAxisOnSheet(p, rotated) : p.grain ? "X" : "none";
+  const grainText = grainAxis === "X" ? `\u2192 ${lblText("grainX", lang)}` : grainAxis === "Y" ? `\u2191 ${lblText("grainY", lang)}` : p.grain ? lblText("grainLocked", lang) : lblText("freeRot", lang);
+  const edgesHtml = [
+    physBand.top ? `<span class="lbl-edge lbl-edge-h">\u2193 ${lblText("top", lang, "/")}</span>` : "",
+    physBand.bottom ? `<span class="lbl-edge lbl-edge-h">\u2191 ${lblText("bot", lang, "/")}</span>` : "",
+    physBand.left ? `<span class="lbl-edge lbl-edge-v">\u2192 ${lblText("lft", lang, "/")}</span>` : "",
+    physBand.right ? `<span class="lbl-edge lbl-edge-v">\u2190 ${lblText("rgt", lang, "/")}</span>` : ""
+  ].join("");
+  const qrSvg = f.qrCode ? `<div class="lbl-qr">${renderPartMatrixSvg(
+    `S${input.sheetNo ?? 0}|#${input.partNo}|${p.cabName}|${p.name}|${input.cutW ?? p.w}x${input.cutH ?? p.h}|${input.boardX ?? 0},${input.boardY ?? 0}`,
+    qrSize
+  )}</div>` : "";
+  const metaItems = [];
+  if (f.grain) metaItems.push(`<span class="lbl-tag${grainAxis !== "none" || p.grain ? " g" : ""}">${grainText}</span>`);
+  if (f.holeCount && p.holes.length > 0) metaItems.push(`<span class="lbl-tag h"><span dir="ltr">${p.holes.length}</span> ${lblText("holes", lang, "/")}</span>`);
+  if (f.frontTag && frontTagStr) metaItems.push(`<span class="lbl-tag f">${escH(frontTagStr)}</span>`);
+  const hasSheetMap = f.sheetMap && sheet && input.sheetPlacedIndex != null && input.sheetPlacedIndex >= 0;
+  const sheetMapSvg = hasSheetMap ? renderSheetMiniMapSvg(sheet, input.sheetPlacedIndex, input.marginMm ?? 10, mapW, mapH, {
+    showMargins: f.sheetMapMargins,
+    showSheetNumber: f.sheetMapSheetNumber,
+    lang
+  }) : "";
+  const bandingSvg = f.bandingDiagram ? renderBandingDiagramSvg(input.cutW ?? p.w, input.cutH ?? p.h, physBand, diagW, diagH, f.bandingArrows, isDivOpp) : "";
+  const customHeaderHtml = f.customHeader && tpl.customHeader.trim() ? `<div class="lbl-custom-hdr" dir="auto">${escH(tpl.customHeader.trim())}</div>` : "";
+  const customNameHtml = f.customName && tpl.customName.trim() ? `<div class="lbl-custom-name" dir="auto">${escH(tpl.customName.trim())}</div>` : "";
+  const customFooterHtml = f.customFooter && tpl.customFooter.trim() ? `<div class="lbl-custom-ftr" dir="auto">${escH(tpl.customFooter.trim())}</div>` : "";
+  const coordParts = [];
+  if (f.boardXY && input.boardX != null && input.boardY != null) {
+    coordParts.push(`${lblText("boardXY", lang, "/")}: <b dir="ltr">${fmt(input.boardX)}, ${fmt(input.boardY)} mm</b>`);
+  }
+  if (f.cutSize && input.cutW != null && input.cutH != null) {
+    coordParts.push(`${lblText("cutSize", lang, "/")}: <b dir="ltr">${fmt(input.cutW)}\xD7${fmt(input.cutH)}</b>`);
+  }
+  return `<div class="lbl-card${isRtl ? " is-rtl" : ""}${tpl.showBorder ? "" : " no-border"}"${dirAttr}>
+  ${customHeaderHtml}
+  <div class="lbl-top">
+    <div class="lbl-head-info">
+      ${headerBits.length ? `<div class="lbl-hd">${headerBits.join(' <span class="sep">\xB7</span> ')}</div>` : ""}
+      ${f.partName ? `<div class="lbl-nm" dir="auto">${escH(p.name)}${input.qtyTag ? ` <span dir="ltr">${escH(input.qtyTag)}</span>` : ""}${f.rotation && rotated ? ` <span class="lbl-rot" dir="ltr">${lblText("rot90", lang)}</span>` : ""}</div>` : ""}
+      ${customNameHtml}
+    </div>
+    ${qrSvg}
+  </div>
+  ${f.dimensions || f.material ? `<div class="lbl-dm">${f.dimensions ? `<span class="lbl-num" dir="ltr">${fmt(p.w)} \xD7 ${fmt(p.h)} \xD7 ${p.thickness}mm</span>` : ""}${f.material ? ` <span class="lbl-mat" dir="auto">(${escH(input.materialLabel)})</span>` : ""}</div>` : ""}
+  ${coordParts.length ? `<div class="lbl-coords">${coordParts.join(' <span class="sep">\xB7</span> ')}</div>` : ""}
+  ${metaItems.length ? `<div class="lbl-meta">${metaItems.join(' <span class="sep">\xB7</span> ')}</div>` : ""}
+  <div class="lbl-bottom">
+    <div class="lbl-band-col">
+      ${f.bandingText ? `<div class="lbl-edges">${edgesHtml || `<span class="lbl-edge off">${lblText("noBanding", lang)}</span>`}</div>` : ""}
+      ${customFooterHtml}
+    </div>
+    ${bandingSvg || sheetMapSvg ? `<div class="lbl-diagrams">${bandingSvg}${sheetMapSvg}</div>` : ""}
+  </div>
+</div>`;
+}
+function renderOffcutLabelCardHtml(offcut, offcutIdx, sheet, materialLabel, thickness, marginMm, tplIn) {
+  const tpl = resolveLabelTemplate(tplIn);
+  const f = tpl.fields;
+  const lang = tpl.language;
+  const isRtl = lang === "ar";
+  const dirAttr = isRtl ? ' dir="rtl"' : ' dir="ltr"';
+  const { qrSize, mapW, mapH } = getCardMetrics(tpl);
+  const ox = fmt(marginMm + offcut.x);
+  const oy = fmt(marginMm + offcut.y);
+  const areaM2 = (offcut.w * offcut.h / 1e6).toFixed(2);
+  const qrSvg = f.qrCode ? `<div class="lbl-qr">${renderPartMatrixSvg(`OFFCUT|S${sheet.index + 1}#${offcutIdx + 1}|${Math.round(offcut.w)}x${Math.round(offcut.h)}`, qrSize)}</div>` : "";
+  const mapSvg = f.sheetMap ? renderSheetMiniMapSvg(sheet, -1, marginMm, mapW, mapH, {
+    showMargins: f.sheetMapMargins,
+    showSheetNumber: f.sheetMapSheetNumber,
+    lang,
+    highlightOffcutIndex: offcutIdx
+  }) : "";
+  return `<div class="lbl-card lbl-offcut${isRtl ? " is-rtl" : ""}${tpl.showBorder ? "" : " no-border"}"${dirAttr}>
+  <div class="lbl-top">
+    <div class="lbl-head-info">
+      <div class="lbl-hd lbl-offcut-hd">${lblText("offcutTitle", lang)} \xB7 ${lblText("sheet", lang, "/")} #${sheet.index + 1}</div>
+      <div class="lbl-nm" dir="auto">${escH(materialLabel)}</div>
+    </div>
+    ${qrSvg}
+  </div>
+  <div class="lbl-dm"><span class="lbl-num" dir="ltr">${Math.round(offcut.w)} \xD7 ${Math.round(offcut.h)} \xD7 ${thickness}mm</span> <span class="lbl-mat" dir="ltr">(${areaM2} m\xB2)</span></div>
+  <div class="lbl-coords">${lblText("sheetOffset", lang, "/")}: <b dir="ltr">${ox}, ${oy} mm</b></div>
+  <div class="lbl-meta"><span>${lblText("reusableStock", lang)}</span> <span class="sep">\xB7</span> <span>${lblText("remnant", lang, "/")} #${offcutIdx + 1}</span></div>
+  <div class="lbl-bottom">
+    <div class="lbl-custom-ftr">${lblText("storeUpright", lang)}</div>
+    ${mapSvg ? `<div class="lbl-diagrams">${mapSvg}</div>` : ""}
+  </div>
+</div>`;
+}
+function buildLabelPrintCss(tplIn) {
+  const tpl = resolveLabelTemplate(tplIn);
+  const { scale } = getCardMetrics(tpl);
+  const fz = (pt) => `${(pt * scale).toFixed(2)}pt`;
+  return `
+  @page { margin: 5mm; size: auto; }
+  * { box-sizing: border-box; }
+  body { font-family: ${LABEL_FONT_STACK}; color: #0f172a; margin: 0; padding: 3mm; background: #fff; }
+  .lbl-hdr { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 1.5px solid #0f172a; padding-bottom: 1.8mm; margin-bottom: 2.5mm; font-size: 8.5pt; }
+  .lbl-section { margin: 3mm 0 1.5mm; font-size: 8pt; font-weight: 700; letter-spacing: .04em; color: #334155; }
+  .lbl-grid { display: flex; flex-wrap: wrap; gap: ${tpl.gapMm}mm; align-items: flex-start; }
+  .lbl-card {
+    display: inline-flex; flex-direction: column; justify-content: space-between;
+    width: ${tpl.widthMm}mm; height: ${tpl.heightMm}mm;
+    padding: ${tpl.paddingMm}mm;
+    border: 1.2px solid #0f172a; border-radius: ${tpl.borderRadiusMm}mm;
+    background: #fff; color: #0f172a; overflow: hidden; page-break-inside: avoid; break-inside: avoid;
+    font-family: ${LABEL_FONT_STACK}; line-height: 1.18; vertical-align: top;
+  }
+  .lbl-card.no-border { border-color: transparent; }
+  .lbl-card.lbl-offcut { border-color: #059669; background: #f0fdf4; }
+  .lbl-custom-hdr { font-size: ${fz(6.3)}; font-weight: 700; color: #0f172a; border-bottom: 0.7px solid #cbd5e1; padding-bottom: 0.4mm; margin-bottom: 0.4mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lbl-custom-name { font-size: ${fz(6.6)}; font-weight: 600; color: #0369a1; margin-top: 0.3mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lbl-custom-ftr { font-size: ${fz(5.6)}; color: #475569; margin-top: 0.4mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lbl-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 1.5mm; min-width: 0; }
+  .lbl-head-info { flex: 1; min-width: 0; }
+  .lbl-qr { flex: none; border: 0.7px solid #cbd5e1; padding: 0.6mm; background: #fff; line-height: 0; }
+  .lbl-hd { font-size: ${fz(6.1)}; color: #475569; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lbl-offcut-hd { color: #047857; }
+  .lbl-nm { font-size: ${fz(9.2)}; font-weight: 800; color: #0f172a; margin-top: 0.3mm; line-height: 1.12; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lbl-rot { font-size: ${fz(6.8)}; color: #0284c7; font-weight: 800; }
+  .lbl-dm { font-size: ${fz(8)}; font-weight: 700; margin-top: 0.4mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lbl-num { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; font-weight: 800; unicode-bidi: isolate; }
+  .lbl-mat { font-size: ${fz(6.4)}; color: #475569; font-weight: 500; }
+  .lbl-coords { font-size: ${fz(6)}; color: #334155; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lbl-meta { font-size: ${fz(5.8)}; font-weight: 700; color: #1e293b; display: flex; flex-wrap: wrap; align-items: center; gap: 0.8mm; margin-top: 0.3mm; }
+  .lbl-tag.g { color: #92400e; }
+  .lbl-tag.h { color: #075985; }
+  .lbl-tag.f { color: #1d4ed8; }
+  .sep { color: #94a3b8; font-weight: 400; }
+  .lbl-bottom { display: flex; align-items: flex-end; justify-content: space-between; gap: 1.2mm; margin-top: auto; }
+  .lbl-band-col { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; }
+  .lbl-edges { display: flex; flex-wrap: wrap; gap: 0.8mm; align-items: center; }
+  .lbl-edge { font-size: ${fz(5.8)}; font-weight: 800; color: #0f172a; white-space: nowrap; }
+  .lbl-edge-h { color: #b91c1c; }
+  .lbl-edge-v { color: #0369a1; }
+  .lbl-edge.off { color: #64748b; font-weight: 600; }
+  .lbl-diagrams { display: flex; align-items: flex-end; gap: 1mm; flex: none; line-height: 0; }
+  .band-svg, .sheet-map-svg { display: block; flex: none; }
+  @media print { body { padding: 0; } .lbl-hdr { break-after: avoid; } }
+  `;
+}
+function resolveSheetMatLabel(S, g) {
+  return `${partMatName(S, { material: g.material, matId: g.matId })} ${g.thickness}mm`;
+}
+function buildLabelDocumentHtml(title, bodyHtml, tplIn, project) {
+  const tpl = resolveLabelTemplate(tplIn);
+  const css = buildLabelPrintCss(tpl);
+  const dir = tpl.language === "ar" ? "rtl" : "ltr";
+  const projLine = project?.name?.trim() ? ` \xB7 ${escH(project.name.trim())}` : "";
+  return `<!doctype html><html dir="${dir}"><head><meta charset="utf-8"><title>${escH(title)}${projLine}</title><style>${css}</style></head><body>${bodyHtml}<script>window.onload=()=>window.print()</script></body></html>`;
+}
+
 // src/lib/export.ts
 var allParts2 = (c, S, ov = {}, panels = [], rot = {}, skip = {}, size = {}, cutList = {}) => allPartsMerged(c, S, ov, panels, rot, skip, size, cutList);
 function elevationItems(cabs, panels) {
@@ -5473,21 +5969,21 @@ function elevationItems(cabs, panels) {
     }))
   ].sort((a, b) => a.x - b.x);
 }
-var eF = (n) => Math.round(n * 100) / 100;
+var eF2 = (n) => Math.round(n * 100) / 100;
 var eEsc = (s) => s.replace(/[<>&'"]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", "'": "&apos;", '"': "&quot;" })[c]);
 function chainDimSvg(pts, X, y) {
   let s = "";
   pts.forEach((p) => {
-    s += `<line x1="${eF(X(p))}" y1="${eF(y - 14)}" x2="${eF(X(p))}" y2="${eF(y + 10)}" stroke="#111" stroke-width="0.9"/>`;
+    s += `<line x1="${eF2(X(p))}" y1="${eF2(y - 14)}" x2="${eF2(X(p))}" y2="${eF2(y + 10)}" stroke="#111" stroke-width="0.9"/>`;
   });
   for (let i = 0; i + 1 < pts.length; i++) {
     const xa = X(pts[i]), xb = X(pts[i + 1]);
-    s += `<line x1="${eF(xa)}" y1="${eF(y)}" x2="${eF(xb)}" y2="${eF(y)}" stroke="#111" stroke-width="0.9"/>`;
-    s += `<path d="M ${eF(xa)} ${eF(y)} l 6 -3 M ${eF(xa)} ${eF(y)} l 6 3" stroke="#111" stroke-width="0.9" fill="none"/>`;
-    s += `<path d="M ${eF(xb)} ${eF(y)} l -6 -3 M ${eF(xb)} ${eF(y)} l -6 3" stroke="#111" stroke-width="0.9" fill="none"/>`;
+    s += `<line x1="${eF2(xa)}" y1="${eF2(y)}" x2="${eF2(xb)}" y2="${eF2(y)}" stroke="#111" stroke-width="0.9"/>`;
+    s += `<path d="M ${eF2(xa)} ${eF2(y)} l 6 -3 M ${eF2(xa)} ${eF2(y)} l 6 3" stroke="#111" stroke-width="0.9" fill="none"/>`;
+    s += `<path d="M ${eF2(xb)} ${eF2(y)} l -6 -3 M ${eF2(xb)} ${eF2(y)} l -6 3" stroke="#111" stroke-width="0.9" fill="none"/>`;
     const lbl = `${Math.round(pts[i + 1] - pts[i])}`;
-    if (xb - xa > 30) s += `<text x="${eF((xa + xb) / 2)}" y="${eF(y - 5)}" font-size="11" text-anchor="middle" fill="#111">${lbl}</text>`;
-    else s += `<text x="${eF(xb + 4)}" y="${eF(y - 5)}" font-size="10" text-anchor="start" fill="#111">${lbl}</text>`;
+    if (xb - xa > 30) s += `<text x="${eF2((xa + xb) / 2)}" y="${eF2(y - 5)}" font-size="11" text-anchor="middle" fill="#111">${lbl}</text>`;
+    else s += `<text x="${eF2(xb + 4)}" y="${eF2(y - 5)}" font-size="10" text-anchor="start" fill="#111">${lbl}</text>`;
   }
   return s;
 }
@@ -5512,14 +6008,14 @@ function frontElevationSvg(cabs, panels = []) {
   out += `<text x="${W / 2}" y="36" font-size="20" font-weight="700" text-anchor="middle" fill="#111">Front Elevation \u2014 Dimensioned</text>`;
   out += `<text x="${W / 2}" y="56" font-size="12" text-anchor="middle" fill="#555">${(/* @__PURE__ */ new Date()).toLocaleString()} \xB7 all dimensions in mm</text>`;
   const fx1 = X(minX - 80), fx2 = X(maxX + 80);
-  out += `<line x1="${eF(fx1)}" y1="${eF(base)}" x2="${eF(fx2)}" y2="${eF(base)}" stroke="#111" stroke-width="3"/>`;
-  for (let tx = fx1 + 8; tx < fx2 - 6; tx += 22) out += `<line x1="${eF(tx)}" y1="${eF(base)}" x2="${eF(tx - 12)}" y2="${eF(base + 12)}" stroke="#111" stroke-width="1"/>`;
+  out += `<line x1="${eF2(fx1)}" y1="${eF2(base)}" x2="${eF2(fx2)}" y2="${eF2(base)}" stroke="#111" stroke-width="3"/>`;
+  for (let tx = fx1 + 8; tx < fx2 - 6; tx += 22) out += `<line x1="${eF2(tx)}" y1="${eF2(base)}" x2="${eF2(tx - 12)}" y2="${eF2(base + 12)}" stroke="#111" stroke-width="1"/>`;
   items.forEach((it) => {
     const x1 = X(it.x), x2 = X(it.x + it.w), yTop = Y(it.lift + it.h);
     const dash = it.dashed ? ` stroke-dasharray="8 5"` : "";
-    out += `<rect x="${eF(x1)}" y="${eF(yTop)}" width="${eF(x2 - x1)}" height="${eF(base - yTop)}" fill="none" stroke="#111" stroke-width="1.8"${dash}/>`;
-    out += `<text x="${eF((x1 + x2) / 2)}" y="${eF(yTop - 34)}" font-size="14" font-weight="700" text-anchor="middle" fill="#111">${eEsc(it.label)}</text>`;
-    out += `<text x="${eF((x1 + x2) / 2)}" y="${eF(yTop - 16)}" font-size="11" text-anchor="middle" fill="#444">${eEsc(it.sub)}</text>`;
+    out += `<rect x="${eF2(x1)}" y="${eF2(yTop)}" width="${eF2(x2 - x1)}" height="${eF2(base - yTop)}" fill="none" stroke="#111" stroke-width="1.8"${dash}/>`;
+    out += `<text x="${eF2((x1 + x2) / 2)}" y="${eF2(yTop - 34)}" font-size="14" font-weight="700" text-anchor="middle" fill="#111">${eEsc(it.label)}</text>`;
+    out += `<text x="${eF2((x1 + x2) / 2)}" y="${eF2(yTop - 16)}" font-size="11" text-anchor="middle" fill="#444">${eEsc(it.sub)}</text>`;
   });
   const edges = [...new Set(items.flatMap((i) => [i.x, i.x + i.w]).map((e) => Math.round(e)))].sort((a, b) => a - b);
   out += chainDimSvg(edges, X, base + 38);
@@ -5527,152 +6023,67 @@ function frontElevationSvg(cabs, panels = []) {
   items.forEach((it) => {
     const hx = X(it.x) - 22;
     const yA = Y(it.lift), yB = Y(it.lift + it.h);
-    out += `<line x1="${eF(hx + 8)}" y1="${eF(yA)}" x2="${eF(hx)}" y2="${eF(yA)}" stroke="#111" stroke-width="0.9"/>`;
-    out += `<line x1="${eF(hx + 8)}" y1="${eF(yB)}" x2="${eF(hx)}" y2="${eF(yB)}" stroke="#111" stroke-width="0.9"/>`;
-    out += `<line x1="${eF(hx)}" y1="${eF(yA)}" x2="${eF(hx)}" y2="${eF(yB)}" stroke="#111" stroke-width="0.9"/>`;
-    out += `<path d="M ${eF(hx)} ${eF(yA)} l -3 -5 M ${eF(hx)} ${eF(yA)} l 3 -5" stroke="#111" stroke-width="0.9" fill="none"/>`;
-    out += `<path d="M ${eF(hx)} ${eF(yB)} l -3 5 M ${eF(hx)} ${eF(yB)} l 3 5" stroke="#111" stroke-width="0.9" fill="none"/>`;
-    out += `<text x="${eF(hx - 6)}" y="${eF((yA + yB) / 2 + 4)}" font-size="11" text-anchor="end" fill="#111">${Math.round(it.lift + it.h)}</text>`;
+    out += `<line x1="${eF2(hx + 8)}" y1="${eF2(yA)}" x2="${eF2(hx)}" y2="${eF2(yA)}" stroke="#111" stroke-width="0.9"/>`;
+    out += `<line x1="${eF2(hx + 8)}" y1="${eF2(yB)}" x2="${eF2(hx)}" y2="${eF2(yB)}" stroke="#111" stroke-width="0.9"/>`;
+    out += `<line x1="${eF2(hx)}" y1="${eF2(yA)}" x2="${eF2(hx)}" y2="${eF2(yB)}" stroke="#111" stroke-width="0.9"/>`;
+    out += `<path d="M ${eF2(hx)} ${eF2(yA)} l -3 -5 M ${eF2(hx)} ${eF2(yA)} l 3 -5" stroke="#111" stroke-width="0.9" fill="none"/>`;
+    out += `<path d="M ${eF2(hx)} ${eF2(yB)} l -3 5 M ${eF2(hx)} ${eF2(yB)} l 3 5" stroke="#111" stroke-width="0.9" fill="none"/>`;
+    out += `<text x="${eF2(hx - 6)}" y="${eF2((yA + yB) / 2 + 4)}" font-size="11" text-anchor="end" fill="#111">${Math.round(it.lift + it.h)}</text>`;
   });
   out += `</svg>`;
   return out;
 }
-function renderPartMatrixSvg(seed, size = 38) {
-  const n = 9;
-  let h1 = 2166136261 >>> 0;
-  let h2 = 16777619 >>> 0;
-  for (let i = 0; i < seed.length; i++) {
-    const ch = seed.charCodeAt(i);
-    h1 = Math.imul(h1 ^ ch, 16777619) >>> 0;
-    h2 = Math.imul(h2 + ch * (i + 3), 2246822519) >>> 0;
-  }
-  const cell = size / n;
-  let rects = "";
-  for (let r3 = 0; r3 < n; r3++) {
-    for (let c = 0; c < n; c++) {
-      const isFinder = c === 0 || r3 === n - 1;
-      const isTiming = r3 === 0 && c % 2 === 0 || c === n - 1 && r3 % 2 === 0;
-      const bitIndex = (r3 * n + c) % 31;
-      const mix = (h1 >>> bitIndex % 16 ^ h2 >>> (bitIndex + 7) % 16 ^ r3 * 7 + c * 13) & 1;
-      if (isFinder || isTiming || r3 > 0 && c > 0 && r3 < n - 1 && c < n - 1 && mix === 1) {
-        rects += `<rect x="${eF(c * cell)}" y="${eF(r3 * cell)}" width="${eF(cell + 0.15)}" height="${eF(cell + 0.15)}" fill="#111827"/>`;
-      }
-    }
-  }
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" shape-rendering="crispEdges">${rects}</svg>`;
-}
 function stickersHtml(groups, S, project) {
+  const tpl = resolveLabelTemplate(S.labelTemplate);
+  const lang = tpl.language;
   const projName = project?.name?.trim() || "CNC Production Batch";
   const partCards = [];
   const offcutCards = [];
-  const fmt = (n) => Math.round(n * 10) / 10;
   groups.forEach((g) => {
-    const matLabelStr = `${partMatName(S, { material: g.material, matId: g.matId })} ${g.thickness}mm`;
+    const matLabelStr = resolveSheetMatLabel(S, g);
     g.sheets.forEach((s) => {
       const sheetNo = s.index + 1;
       s.placed.forEach((pp, idx) => {
         const p = pp.part;
         const partNo = p.partNumber ?? idx + 1;
-        const grainAxis = grainAxisOnSheet(p, pp.rotated);
-        const grainBadge = grainAxis === "X" ? `<span class="pill grain">\u2192 GRAIN X (LENGTH)</span>` : grainAxis === "Y" ? `<span class="pill grain">\u2191 GRAIN Y (HEIGHT)</span>` : `<span class="pill">FREE ROT</span>`;
-        const boardX = fmt(S.sheetMargin + pp.x);
-        const boardY = fmt(S.sheetMargin + pp.y);
-        const qrSvg = renderPartMatrixSvg(
-          `S${sheetNo}|#${partNo}|${p.cabName}|${p.name}|${pp.w}x${pp.h}|${boardX},${boardY}`,
-          34
+        partCards.push(
+          renderPartLabelCardHtml(
+            {
+              part: p,
+              partNo,
+              materialLabel: matLabelStr,
+              projectName: project?.name,
+              sheetNo,
+              rotated: pp.rotated,
+              boardX: S.sheetMargin + pp.x,
+              boardY: S.sheetMargin + pp.y,
+              cutW: pp.w,
+              cutH: pp.h,
+              sheet: s,
+              sheetPlacedIndex: idx,
+              marginMm: S.sheetMargin
+            },
+            tpl
+          )
         );
-        const physBand = pp.rotated ? { top: p.band.left, right: p.band.top, bottom: p.band.right, left: p.band.bottom } : { top: p.band.top, right: p.band.right, bottom: p.band.bottom, left: p.band.left };
-        const edges = [
-          physBand.top ? `<span class="e">TOP</span>` : "",
-          physBand.bottom ? `<span class="e">BOT</span>` : "",
-          physBand.left ? `<span class="e">LFT</span>` : "",
-          physBand.right ? `<span class="e">RGT</span>` : ""
-        ].join("");
-        const maxd = Math.max(pp.w, pp.h, 1);
-        const sc = 44 / maxd;
-        const pw = pp.w * sc;
-        const ph = pp.h * sc;
-        partCards.push(`<div class="card">
-          <div class="toprow">
-            <div>
-              <div class="hd">SHT #${sheetNo} \xB7 #${partNo} \xB7 ${escH(p.cabName)}</div>
-              <div class="nm">${escH(p.name)}${pp.rotated ? ' <span class="rot">\u21BB90\xB0</span>' : ""}</div>
-            </div>
-            <div class="qr">${qrSvg}</div>
-          </div>
-          <div class="dm">${p.w} \xD7 ${p.h} \xD7 ${p.thickness}mm <span>(${escH(matLabelStr)})</span></div>
-          <div class="coords">Board XY: <b>${boardX}, ${boardY}</b> mm \xB7 Cut W\xD7H: ${fmt(pp.w)}\xD7${fmt(pp.h)}</div>
-          <div class="meta">
-            ${grainBadge}
-            ${p.holes.length > 0 ? `<span class="pill h">${p.holes.length} HOLES</span>` : ""}
-          </div>
-          <div class="botrow">
-            <div class="band">${edges || '<span class="e off">NO BANDING</span>'}</div>
-            <svg width="56" height="48" viewBox="0 0 ${eF(pw + 12)} ${eF(ph + 12)}">
-              <rect x="6" y="6" width="${eF(pw)}" height="${eF(ph)}" fill="#f8fafc" stroke="#1e293b" stroke-width="1.2"/>
-              ${physBand.top ? `<line x1="6" y1="6" x2="${eF(pw + 6)}" y2="6" stroke="#dc2626" stroke-width="2.4"/>` : ""}
-              ${physBand.left ? `<line x1="6" y1="6" x2="6" y2="${eF(ph + 6)}" stroke="#0284c7" stroke-width="2.4"/>` : ""}
-              ${physBand.right ? `<line x1="${eF(pw + 6)}" y1="6" x2="${eF(pw + 6)}" y2="${eF(ph + 6)}" stroke="#0284c7" stroke-width="2.4"/>` : ""}
-              ${physBand.bottom ? `<line x1="6" y1="${eF(ph + 6)}" x2="${eF(pw + 6)}" y2="${eF(ph + 6)}" stroke="#dc2626" stroke-width="2.4"/>` : ""}
-            </svg>
-          </div>
-        </div>`);
       });
       s.offcuts.forEach((o, oi) => {
-        const ox = fmt(S.sheetMargin + o.x);
-        const oy = fmt(S.sheetMargin + o.y);
-        const areaM2 = (o.w * o.h / 1e6).toFixed(2);
-        const qrSvg = renderPartMatrixSvg(`OFFCUT|S${sheetNo}#${oi + 1}|${g.key}|${Math.round(o.w)}x${Math.round(o.h)}`, 34);
-        offcutCards.push(`<div class="card offcut">
-          <div class="toprow">
-            <div>
-              <div class="hd offcut-hd">OFFCUT REMNANT \xB7 SHT #${sheetNo}</div>
-              <div class="nm">${escH(matLabelStr)}</div>
-            </div>
-            <div class="qr">${qrSvg}</div>
-          </div>
-          <div class="dm">${Math.round(o.w)} \xD7 ${Math.round(o.h)} \xD7 ${g.thickness}mm <span>(${areaM2} m\xB2)</span></div>
-          <div class="coords">Sheet offset: <b>${ox}, ${oy}</b> mm</div>
-          <div class="meta">
-            <span class="pill ok">REUSABLE STOCK</span>
-            <span class="pill">REMNANT #${oi + 1}</span>
-          </div>
-          <div class="botrow">
-            <div class="small">Store upright in ${g.thickness}mm rack \xB7 label face out</div>
-          </div>
-        </div>`);
+        offcutCards.push(
+          renderOffcutLabelCardHtml(o, oi, s, matLabelStr, g.thickness, S.sheetMargin, tpl)
+        );
       });
     });
   });
-  return `<!doctype html><html><head><meta charset="utf-8"><title>Grain &amp; Offcut Sticker Sheet \u2014 ${escH(projName)}</title>
-  <style>@page{margin:6mm;size:A4}
-  body{font-family:Arial,Helvetica,sans-serif;color:#0f172a;margin:0;padding:4mm}
-  .hdr{display:flex;justify-content:space-between;align-items:baseline;border-bottom:1.5px solid #0f172a;padding-bottom:2mm;margin-bottom:3mm;font-size:9pt}
-  .section{margin-top:4mm;margin-bottom:2mm;font-size:8.5pt;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:#334155}
-  .card{display:inline-flex;flex-direction:column;justify-content:space-between;width:65mm;height:47mm;border:1.4px solid #0f172a;border-radius:2.5mm;margin:1.6mm;padding:2.3mm 2.8mm;vertical-align:top;overflow:hidden;box-sizing:border-box;page-break-inside:avoid;background:#fff}
-  .card.offcut{border-color:#059669;background:#ecfdf5}
-  .toprow{display:flex;justify-content:space-between;align-items:flex-start;gap:2mm}
-  .qr{flex:none;border:1px solid #cbd5e1;padding:1px;background:#fff;line-height:0}
-  .hd{font-size:7pt;color:#475569;text-transform:uppercase;letter-spacing:.05em;font-weight:700}
-  .hd.offcut-hd{color:#047857}
-  .nm{font-size:9.5pt;font-weight:700;margin:.4mm 0;line-height:1.15}
-  .rot{font-size:7pt;color:#0369a1;background:#e0f2fe;padding:.2mm 1mm;border-radius:1mm}
-  .dm{font-size:9pt;font-family:monospace;font-weight:700}.dm span{color:#475569;font-size:7pt;font-weight:400}
-  .coords{font-size:7pt;font-family:monospace;color:#334155}
-  .meta{display:flex;flex-wrap:wrap;gap:1mm;margin:.6mm 0}
-  .pill{font-size:6pt;font-weight:700;padding:.3mm 1.4mm;border-radius:1.2mm;background:#e2e8f0;color:#1e293b}
-  .pill.grain{background:#ecfccb;color:#3f6212;border:.5px solid #84cc16}
-  .pill.h{background:#e0f2fe;color:#075985}
-  .pill.ok{background:#d1fae5;color:#065f46}
-  .botrow{display:flex;align-items:flex-end;justify-content:space-between;gap:2mm}
-  .band{display:flex;flex-wrap:wrap;gap:.8mm}.e{display:inline-block;background:#0f172a;color:#fff;font-size:5.8pt;padding:.3mm 1.4mm;border-radius:1.2mm}
-  .e.off{background:#94a3b8}
-  .small{font-size:6.5pt;color:#065f46}</style></head><body>
-  <div class="hdr"><strong>${escH(projName)} \u2014 Grain Direction &amp; Offcut Stickers</strong><span>${partCards.length} part stickers \xB7 ${offcutCards.length} offcut stickers \xB7 ${escH((/* @__PURE__ */ new Date()).toLocaleDateString())}</span></div>
-  <div class="section">Nested Cut Parts (${partCards.length})</div>
-  <div>${partCards.join("") || '<p style="font-size:9pt;color:#64748b">No nested parts yet.</p>'}</div>
-  ${offcutCards.length > 0 ? `<div class="section">Reusable Offcut Remnants (${offcutCards.length})</div><div>${offcutCards.join("")}</div>` : ""}
-  <script>window.onload=()=>window.print()</script></body></html>`;
+  const headerTitle = lang === "ar" ? `${escH2(projName)} \u2014 \u0645\u0644\u0635\u0642\u0627\u062A \u0627\u0644\u0642\u0637\u0639 \u0648\u0627\u0644\u0641\u0636\u0644\u0627\u062A` : lang === "both" ? `${escH2(projName)} \u2014 Stickers / \u0645\u0644\u0635\u0642\u0627\u062A \u0627\u0644\u0642\u0637\u0639` : `${escH2(projName)} \u2014 Nested Part &amp; Offcut Stickers`;
+  const partsHeading = lang === "ar" ? `\u0627\u0644\u0642\u0637\u0639 \u0627\u0644\u0645\u064F\u0631\u062A\u0651\u0628\u0629 (${partCards.length})` : lang === "both" ? `Nested Cut Parts / \u0627\u0644\u0642\u0637\u0639 (${partCards.length})` : `Nested Cut Parts (${partCards.length})`;
+  const offcutsHeading = lang === "ar" ? `\u0627\u0644\u0641\u0636\u0644\u0627\u062A \u0627\u0644\u0642\u0627\u0628\u0644\u0629 \u0644\u0644\u0627\u0633\u062A\u062E\u062F\u0627\u0645 (${offcutCards.length})` : lang === "both" ? `Reusable Offcut Remnants / \u0627\u0644\u0641\u0636\u0644\u0627\u062A (${offcutCards.length})` : `Reusable Offcut Remnants (${offcutCards.length})`;
+  const body = `
+    <div class="lbl-hdr"><strong>${headerTitle}</strong><span dir="ltr">${partCards.length} parts \xB7 ${offcutCards.length} offcuts \xB7 ${tpl.widthMm}\xD7${tpl.heightMm}mm \xB7 ${escH2((/* @__PURE__ */ new Date()).toLocaleDateString())}</span></div>
+    <div class="lbl-section">${partsHeading}</div>
+    <div class="lbl-grid">${partCards.join("") || '<p style="font-size:9pt;color:#64748b">No nested parts yet.</p>'}</div>
+    ${offcutCards.length > 0 ? `<div class="lbl-section">${offcutsHeading}</div><div class="lbl-grid">${offcutCards.join("")}</div>` : ""}
+  `;
+  return buildLabelDocumentHtml(`Stickers \u2014 ${projName}`, body, tpl, project);
 }
 function clientPresentationPackHtml(cabs, S, opts = {}) {
   const { project, panels = [], render3dPng, elevationPng } = opts;
@@ -5731,21 +6142,21 @@ function clientPresentationPackHtml(cabs, S, opts = {}) {
   const usedPlyIds = [...new Set(cabs.map((c) => c.matId || S.plyMaterials?.[0]?.id || "").filter(Boolean))];
   const finishCards = usedPlyIds.map((id) => plyMaterialById(S, id)).map(
     (pm) => `<div class="swatch">
-        <div class="chip" style="background:${escH(pm.color)}"></div>
-        <div><b>${escH(pm.name)}</b><div class="muted">Carcass Sheet \xB7 ${pm.solid ? "Solid Matte" : "Natural Grain"}</div></div>
+        <div class="chip" style="background:${escH2(pm.color)}"></div>
+        <div><b>${escH2(pm.name)}</b><div class="muted">Carcass Sheet \xB7 ${pm.solid ? "Solid Matte" : "Natural Grain"}</div></div>
       </div>`
   ).join("");
   const cabRows = cabs.map(
     (c, i) => `<tr>
         <td class="num">${i + 1}</td>
-        <td><b>${escH(c.name)}</b></td>
-        <td>${escH(c.type)}</td>
+        <td><b>${escH2(c.name)}</b></td>
+        <td>${escH2(c.type)}</td>
         <td class="num">${c.width} \xD7 ${c.height} \xD7 ${c.depth} mm</td>
         <td class="num">${c.qty}</td>
         <td>${c.hasFronts !== false ? `${S.mdfThk}mm MDF` : "Open"} \xB7 ${c.hasBack !== false ? `${S.backThk}mm Back` : "No Back"}</td>
       </tr>`
   ).join("");
-  return `<!doctype html><html><head><meta charset="utf-8"><title>Client Presentation \u2014 ${escH(projName)}</title>
+  return `<!doctype html><html><head><meta charset="utf-8"><title>Client Presentation \u2014 ${escH2(projName)}</title>
   <style>@page{margin:12mm;size:A4}
   *{box-sizing:border-box}
   body{margin:0;padding:12mm;font-family:Arial,Helvetica,sans-serif;color:#0f172a;font-size:11px;line-height:1.45;background:#fff}
@@ -5772,17 +6183,17 @@ function clientPresentationPackHtml(cabs, S, opts = {}) {
   <div class="hero">
     <div>
       <div class="muted" style="font-weight:700;text-transform:uppercase;color:#0284c7">Architectural Design &amp; Cabinetry Proposal</div>
-      <h1>${escH(projName)}</h1>
-      <div class="muted">Prepared ${escH((/* @__PURE__ */ new Date()).toLocaleDateString())} \xB7 Valid ${validDays} days \xB7 ${cabs.length} cabinet modules</div>
+      <h1>${escH2(projName)}</h1>
+      <div class="muted">Prepared ${escH2((/* @__PURE__ */ new Date()).toLocaleDateString())} \xB7 Valid ${validDays} days \xB7 ${cabs.length} cabinet modules</div>
     </div>
     <div style="text-align:right">
       <div class="muted" style="font-weight:700;text-transform:uppercase">Estimated Total</div>
-      <div style="font-size:22px;font-weight:800;color:#0369a1;font-family:monospace">${directCost > 0 ? escH(formatBomMoney(grandTotal, bomCurrency)) : "On Request"}</div>
+      <div style="font-size:22px;font-weight:800;color:#0369a1;font-family:monospace">${directCost > 0 ? escH2(formatBomMoney(grandTotal, bomCurrency)) : "On Request"}</div>
     </div>
   </div>
 
   <div class="grid2">
-    <div class="card"><b>Prepared For</b><br/>${customer ? `${escH(customer.name)}<br/>${escH(customer.phone || "")} ${customer.email ? "\xB7 " + escH(customer.email) : ""}<br/>${escH(customer.address || "")}` : "Client Presentation"}</div>
+    <div class="card"><b>Prepared For</b><br/>${customer ? `${escH2(customer.name)}<br/>${escH2(customer.phone || "")} ${customer.email ? "\xB7 " + escH2(customer.email) : ""}<br/>${escH2(customer.address || "")}` : "Client Presentation"}</div>
     <div class="card"><b>Cabinetry Specification</b><br/>Carcass: ${S.bodyThk}mm \xB7 Fronts: ${S.mdfThk}mm MDF \xB7 Back: ${S.backThk}mm<br/>Total Units: ${cabs.reduce((a, c) => a + Math.max(1, c.qty), 0)} pcs \xB7 Raw Panels: ${panels.length}</div>
   </div>
 
@@ -5799,13 +6210,13 @@ function clientPresentationPackHtml(cabs, S, opts = {}) {
   <h2>Finish &amp; Countertop Material Schedule</h2>
   <div class="swatches">
     <div class="swatch">
-      <div class="chip" style="background:${escH(S.colorMdf)}"></div>
+      <div class="chip" style="background:${escH2(S.colorMdf)}"></div>
       <div><b>Fronts (${S.mdfThk}mm)</b><div class="muted">Lacquered / Routed MDF</div></div>
     </div>
     ${finishCards}
     ${ct?.enabled ? `<div class="swatch">
-            <div class="chip" style="background:${escH(ct.color)}"></div>
-            <div><b>${escH(ct.materialName)}</b><div class="muted">${ct.thickness}mm \xB7 Edge: ${escH(ct.edgeProfile ?? "eased")}</div></div>
+            <div class="chip" style="background:${escH2(ct.color)}"></div>
+            <div><b>${escH2(ct.materialName)}</b><div class="muted">${ct.thickness}mm \xB7 Edge: ${escH2(ct.edgeProfile ?? "eased")}</div></div>
           </div>` : ""}
   </div>
 
@@ -5818,11 +6229,11 @@ function clientPresentationPackHtml(cabs, S, opts = {}) {
   ${directCost > 0 ? `<h2>Proposal Investment</h2>
          <table style="width:320px;margin-left:auto">
            <tbody>
-             <tr><td>Materials &amp; Hardware</td><td class="num">${escH(formatBomMoney(directCost, bomCurrency))}</td></tr>
-             <tr><td>Fabrication &amp; Finishing (${markupPct}%)</td><td class="num">${escH(formatBomMoney(marginAmount, bomCurrency))}</td></tr>
-             <tr><td>Delivery</td><td class="num">${escH(formatBomMoney(deliveryFee, bomCurrency))}</td></tr>
-             <tr><td>Installation</td><td class="num">${escH(formatBomMoney(installFee, bomCurrency))}</td></tr>
-             <tr class="grand"><td>Proposal Total</td><td class="num">${escH(formatBomMoney(grandTotal, bomCurrency))}</td></tr>
+             <tr><td>Materials &amp; Hardware</td><td class="num">${escH2(formatBomMoney(directCost, bomCurrency))}</td></tr>
+             <tr><td>Fabrication &amp; Finishing (${markupPct}%)</td><td class="num">${escH2(formatBomMoney(marginAmount, bomCurrency))}</td></tr>
+             <tr><td>Delivery</td><td class="num">${escH2(formatBomMoney(deliveryFee, bomCurrency))}</td></tr>
+             <tr><td>Installation</td><td class="num">${escH2(formatBomMoney(installFee, bomCurrency))}</td></tr>
+             <tr class="grand"><td>Proposal Total</td><td class="num">${escH2(formatBomMoney(grandTotal, bomCurrency))}</td></tr>
            </tbody>
          </table>` : ""}
 
@@ -5832,7 +6243,7 @@ function clientPresentationPackHtml(cabs, S, opts = {}) {
   </div>
   <script>window.onload=()=>window.print()</script></body></html>`;
 }
-function escH(s) {
+function escH2(s) {
   return s.replace(/[<>&'"]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", "'": "&apos;", '"': "&quot;" })[c]);
 }
 
@@ -6560,15 +6971,26 @@ function cncSheetPartOrder(sheet, _clampHoles = [], margin = 0) {
 }
 function cncSheetDefaultStartNodes(sheet, profile, margin, partOrder) {
   void partOrder;
+  const shortSideIsXLeft = sheet.sheetH < sheet.sheetW;
   return Object.fromEntries(sheet.placed.flatMap((placed, index) => {
     const profilePath = generateToolpaths(placed.part, profile).find((path) => path.kind === "profile" && path.closed && path.points?.length);
     if (!profilePath?.points) return [];
     const nodes = cncProfileStartNodePoints(profilePath.points);
     const placedNodes = nodes.map((point) => placedPoint(placed, margin, point));
+    if (shortSideIsXLeft) {
+      const minX = Math.min(...placedNodes.map(([x]) => x));
+      const centerY = (Math.min(...placedNodes.map(([, y]) => y)) + Math.max(...placedNodes.map(([, y]) => y))) / 2;
+      const shortEdgeMidpoints2 = placedNodes.map((point, node) => ({ point, node })).filter(({ node, point }) => node % 2 === 1 && point[0] <= minX + 1e-5);
+      const candidates2 = shortEdgeMidpoints2.length ? shortEdgeMidpoints2 : placedNodes.map((point, node) => ({ point, node })).filter(({ node }) => node % 2 === 1);
+      const nodeIndex2 = candidates2.sort(
+        (a, b) => Math.abs(a.point[1] - centerY) - Math.abs(b.point[1] - centerY) || a.node - b.node
+      )[0]?.node ?? 0;
+      return [[index, nodeIndex2]];
+    }
     const minY = Math.min(...placedNodes.map(([, y]) => y));
     const centerX = (Math.min(...placedNodes.map(([x]) => x)) + Math.max(...placedNodes.map(([x]) => x))) / 2;
-    const bottomEdgeMidpoints = placedNodes.map((point, node) => ({ point, node })).filter(({ node, point }) => node % 2 === 1 && point[1] <= minY + 1e-5);
-    const candidates = bottomEdgeMidpoints.length ? bottomEdgeMidpoints : placedNodes.map((point, node) => ({ point, node })).filter(({ node }) => node % 2 === 1);
+    const shortEdgeMidpoints = placedNodes.map((point, node) => ({ point, node })).filter(({ node, point }) => node % 2 === 1 && point[1] <= minY + 1e-5);
+    const candidates = shortEdgeMidpoints.length ? shortEdgeMidpoints : placedNodes.map((point, node) => ({ point, node })).filter(({ node }) => node % 2 === 1);
     const nodeIndex = candidates.sort(
       (a, b) => Math.abs(a.point[0] - centerX) - Math.abs(b.point[0] - centerX) || a.node - b.node
     )[0]?.node ?? 0;
@@ -7859,8 +8281,8 @@ function recognizePartOperations(part, profile, settings2, cncState) {
     const tool = preferred4mm ?? pickedTool;
     const toolNumber = tool?.toolNumber ?? profile.activeCutToolNumber;
     const stepDown = tool?.maxStepDown && tool.maxStepDown > 0 ? tool.maxStepDown : Math.max(3, profile.maxStepDown || 5);
-    const feed = tool?.feedRate && tool.feedRate > 0 ? tool.feedRate : Math.max(600, profile.feedRate || 3e3);
-    const plunge = tool?.plungeRate && tool.plungeRate > 0 ? tool.plungeRate : Math.max(300, profile.plungeRate || 1200);
+    const feed = Math.max(9e3, tool?.feedRate && tool.feedRate > 0 ? tool.feedRate : profile.feedRate || 9e3);
+    const plunge = Math.max(5e3, tool?.plungeRate && tool.plungeRate > 0 ? tool.plungeRate : profile.plungeRate || 5e3);
     const rpm = tool?.spindleSpeed && tool.spindleSpeed > 0 ? tool.spindleSpeed : Math.max(1e3, profile.spindleSpeed || 15e3);
     const opId = `${partKey2}::groove-${index}`;
     ops.push(applyOverride({
@@ -7898,8 +8320,8 @@ function recognizePartOperations(part, profile, settings2, cncState) {
     const { tool } = selectToolForOperation(profile, "cutout", cutout.diameter ?? Math.min(cutout.width ?? 20, cutout.height ?? 20), "top");
     const toolNumber = tool?.toolNumber ?? profile.activeCutToolNumber;
     const stepDown = tool?.maxStepDown && tool.maxStepDown > 0 ? tool.maxStepDown : Math.max(3, profile.maxStepDown || 5);
-    const feed = tool?.feedRate && tool.feedRate > 0 ? tool.feedRate : Math.max(600, profile.feedRate || 3e3);
-    const plunge = tool?.plungeRate && tool.plungeRate > 0 ? tool.plungeRate : Math.max(300, profile.plungeRate || 1200);
+    const feed = Math.max(9e3, tool?.feedRate && tool.feedRate > 0 ? tool.feedRate : profile.feedRate || 9e3);
+    const plunge = Math.max(5e3, tool?.plungeRate && tool.plungeRate > 0 ? tool.plungeRate : profile.plungeRate || 5e3);
     const rpm = tool?.spindleSpeed && tool.spindleSpeed > 0 ? tool.spindleSpeed : Math.max(1e3, profile.spindleSpeed || 15e3);
     const opId = `${partKey2}::cutout-${cutout.id || index}`;
     ops.push(applyOverride({
@@ -7945,8 +8367,8 @@ function recognizePartOperations(part, profile, settings2, cncState) {
   const { tool: cutTool } = selectToolForOperation(profile, "profile", part.w, "top");
   const cutToolNumber = cutTool?.toolNumber ?? profile.activeCutToolNumber;
   const cutStepDown = cutTool?.maxStepDown && cutTool.maxStepDown > 0 ? cutTool.maxStepDown : Math.max(3, profile.maxStepDown || 6);
-  const cutFeed = cutTool?.feedRate && cutTool.feedRate > 0 ? cutTool.feedRate : Math.max(600, profile.feedRate || 4500);
-  const cutPlunge = cutTool?.plungeRate && cutTool.plungeRate > 0 ? cutTool.plungeRate : Math.max(300, profile.plungeRate || 1800);
+  const cutFeed = Math.max(9e3, cutTool?.feedRate && cutTool.feedRate > 0 ? cutTool.feedRate : profile.feedRate || 9e3);
+  const cutPlunge = Math.max(5e3, cutTool?.plungeRate && cutTool.plungeRate > 0 ? cutTool.plungeRate : profile.plungeRate || 5e3);
   const cutRpm = cutTool?.spindleSpeed && cutTool.spindleSpeed > 0 ? cutTool.spindleSpeed : Math.max(1e3, profile.spindleSpeed || 15e3);
   ops.push(applyOverride({
     id: `${partKey2}::profile`,

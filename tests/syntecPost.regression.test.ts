@@ -559,8 +559,8 @@ const multiPartSheet: Sheet = {
 const trblOrder = cncSheetPartOrder(multiPartSheet, [], 4.1);
 assert.deepEqual(trblOrder, [1, 0], "unnumbered sheet parts default to Top-Right -> Bottom-Left cut order");
 const defaultNodes = cncSheetDefaultStartNodes(multiPartSheet, qarnawiProfile, 4.1, trblOrder);
-assert.equal(defaultNodes[0], 1, "bottom-edge midpoint node is chosen by default");
-assert.equal(defaultNodes[1], 1, "bottom-edge midpoint node is chosen for top-right part");
+assert.equal(defaultNodes[0], 7, "short-side (1220mm) edge midpoint node is chosen by default");
+assert.equal(defaultNodes[1], 7, "short-side (1220mm) edge midpoint node is chosen for top-right part");
 const defaultSyntecOrder = generateCncSheetProgram(
   multiPartSheet,
   qarnawiProfile,
@@ -588,13 +588,13 @@ assert.ok(
   "Syntec output honors custom operator part sequence [0, 1]",
 );
 
-// 9. Unified Post-Processor, Safe Z 25, Park Z 120, Home X0 Y3050 & Locked Bottom Z0 (Z0.0000, never negative) for both users
+// 9. Unified Post-Processor, Safe Z 70, Park Z 120, Home X0 Y3050 & Locked Bottom Z0 (Z0.0000, never negative) for both users
 assert.equal(izzatProfile.controller, "syntec-atc");
 assert.equal(qarnawiProfile.controller, "syntec-atc");
 assert.equal(izzatProfile.postDialectId, "syntec-e60-atc");
 assert.equal(qarnawiProfile.postDialectId, "syntec-e60-atc");
-assert.equal(izzatProfile.defaultSafeZ, 25, "عزات Safe Z is unified at 25 mm");
-assert.equal(qarnawiProfile.defaultSafeZ, 25, "محمد Safe Z is unified at 25 mm");
+assert.equal(izzatProfile.defaultSafeZ, 70, "عزات Safe Z is unified at 70 mm");
+assert.equal(qarnawiProfile.defaultSafeZ, 70, "محمد Safe Z is unified at 70 mm");
 assert.equal(izzatProfile.parkZ, 120, "عزات Park Z is unified at 120 mm");
 assert.equal(qarnawiProfile.parkZ, 120, "محمد Park Z is unified at 120 mm");
 assert.equal(izzatProfile.homeX, 0);
@@ -624,12 +624,12 @@ for (const [label, userProfile, expectedTool] of [
   const sheetOut = generateCncSheetProgram(
     userSheet,
     userProfile,
-    { stockWidth: 2440, stockHeight: 1220, stockThickness: 16.5, safeZ: userProfile.defaultSafeZ ?? 25, origin: "bottom-left", clamps: [] },
+    { stockWidth: 2440, stockHeight: 1220, stockThickness: 16.5, safeZ: userProfile.defaultSafeZ ?? 70, origin: "bottom-left", clamps: [] },
     { grooveDepth: 6, holdDownMode: DEFAULT_SETTINGS.cncSimulation.holdDownMode, tabCount: 4, tabWidth: 8, tabThickness: 2, sheetMargin: 4.1, materialZZero: "top" },
   );
   assert.deepEqual(sheetOut.issues, [], `${label} unified sheet program generates without issues`);
   assert.ok(sheetOut.program.includes(`T${expectedTool}\n`), `${label} keeps its ATC slot T${expectedTool}`);
-  assert.ok(sheetOut.program.includes("G0 Z25.0000"), `${label} sheet program retracts to Safe Z25.0000`);
+  assert.ok(sheetOut.program.includes("G0 Z70.0000"), `${label} sheet program retracts to Safe Z70.0000`);
   assert.ok(sheetOut.program.includes("Z0.0000"), `${label} sheet final through-cut lands at Z0.0000`);
   assert.equal(sheetOut.program.includes("Z2.0000"), false, `${label} sheet final pass has zero bridge/tab lifts`);
   assert.ok(sheetOut.program.endsWith("G0 Z120.0000\nG0 X0.0000 Y3050.0000\nM5\nM30"), `${label} sheet ends at Z120 / X0 Y3050`);
@@ -642,11 +642,11 @@ for (const [label, userProfile, expectedTool] of [
     shelfPart,
     userOps,
     userProfile,
-    { safeZ: userProfile.defaultSafeZ ?? 25, origin: "bottom-left" },
+    { safeZ: userProfile.defaultSafeZ ?? 70, origin: "bottom-left" },
     { workOffset: "G54", materialZZero: "top" },
   );
   assert.deepEqual(ptpOut.issues, [], `${label} unified PTP program generates cleanly`);
-  assert.ok(ptpOut.program.includes("G0 Z25.0000"), `${label} PTP preserves Safe Z25.0000`);
+  assert.ok(ptpOut.program.includes("G0 Z70.0000"), `${label} PTP preserves Safe Z70.0000`);
   assert.ok(ptpOut.program.includes("Z0.0000"), `${label} PTP clamps final through-cut to Z0.0000 instead of Z-5.0000`);
   assert.ok(ptpOut.program.endsWith("G0 Z120.0000\nG0 X0.0000 Y3050.0000\nM5\nM30"), `${label} PTP ends at Z120 / X0 Y3050`);
   assert.equal(/Z-\d/.test(ptpOut.program), false, `${label} PTP never outputs negative Z even with oversized depth`);
@@ -657,18 +657,18 @@ for (const [label, userProfile, expectedTool] of [
   assert.ok(signedProfileArea > 0, `${label} outer profile final pass travels CCW (true conventional)`);
 }
 
-// Legacy saved settings for workshop users migrate cleanly to unified Z25 / Z120 / X0 Y3050 / Bottom Z0
+// Legacy saved settings for workshop users migrate cleanly to unified Z70 / Z120 / X0 Y3050 / Bottom Z0
 const migratedIzzat = migrateSettings({
   ...DEFAULT_SETTINGS,
   activeMachineProfileId: IZZAT_MACHINE_PROFILE_ID,
   machineProfiles: [{ ...izzatProfile, parkZ: 100, defaultSafeZ: 50, homeY: 3060 }],
   cncSimulation: { ...DEFAULT_SETTINGS.cncSimulation, safeZ: 50, machineParkZ: 100, machineHomeY: 3060, materialZZero: "top" },
 });
-assert.equal(migratedIzzat.cncSimulation.safeZ, 25);
+assert.equal(migratedIzzat.cncSimulation.safeZ, 70);
 assert.equal(migratedIzzat.cncSimulation.machineParkZ, 120);
 assert.equal(migratedIzzat.cncSimulation.machineHomeY, 3050);
 assert.equal(migratedIzzat.cncSimulation.materialZZero, "bottom");
-assert.equal(migratedIzzat.machineProfiles[0].defaultSafeZ, 25);
+assert.equal(migratedIzzat.machineProfiles[0].defaultSafeZ, 70);
 assert.equal(migratedIzzat.machineProfiles[0].parkZ, 120);
 assert.equal(migratedIzzat.machineProfiles[0].homeY, 3050);
 assert.equal(migratedIzzat.machineProfiles[0].activeCutToolNumber, 4);

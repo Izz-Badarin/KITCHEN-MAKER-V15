@@ -1342,16 +1342,13 @@ function buildColumn(
     }
   }
 
-  /* ---- hidden drawer inner box (open top & bottom: 2→500mm / 3→750mm × 470mm, width = W - dividerDeduct - 100) ---- */
-  const innerBoxMode = col.hiddenDrawerBox === "2" || col.hiddenDrawerBox === "3" ? col.hiddenDrawerBox : "off";
-  const innerBoxH = innerBoxMode === "2" ? 500 : innerBoxMode === "3" ? 750 : 0;
-  const innerBoxD = 470;
-  const innerBoxW = innerBoxMode !== "off"
-    ? Math.max(S.drawerBoxMinWidth, cab.width - S.dividerDeduct - 100)
-    : 0;
+  /* ---- hidden drawer inner box (open top & bottom: any count, height, depth; width = W - dividerDeduct - 100) ---- */
+  const hBox = resolveHiddenDrawerBox(col, cab, S, rowH);
   let innerBoxL: Part | null = null;
   let innerBoxR: Part | null = null;
-  if (innerBoxMode !== "off") {
+  if (hBox.enabled) {
+    const { boxW: innerBoxW, boxH: innerBoxH, boxD: innerBoxD, count: boxCount } = hBox;
+    const boxNote = `inner box (${boxCount} hidden drawer${boxCount > 1 ? "s" : ""} · no top/bottom) · outer box width ${Math.round(innerBoxW)}mm (W − ${S.dividerDeduct} − 100) · ${Math.round(innerBoxH)}×${Math.round(innerBoxD)}mm`;
     innerBoxL = mk({
       panelKey: `hidden-box-L:${col.id}`,
       name: `Hidden drawer box side L${tag}`,
@@ -1360,7 +1357,7 @@ function buildColumn(
       material: "plywood",
       thickness: T,
       band: { right: true },
-      note: `inner box (${innerBoxMode} hidden drawers · no top/bottom) · outer box width ${Math.round(innerBoxW)}mm (W − ${S.dividerDeduct} − 100) · ${innerBoxH}×${innerBoxD}mm`,
+      note: boxNote,
     });
     innerBoxR = mk({
       panelKey: `hidden-box-R:${col.id}`,
@@ -1370,29 +1367,34 @@ function buildColumn(
       material: "plywood",
       thickness: T,
       band: { left: true },
-      note: `inner box (${innerBoxMode} hidden drawers · no top/bottom) · outer box width ${Math.round(innerBoxW)}mm (W − ${S.dividerDeduct} − 100) · ${innerBoxH}×${innerBoxD}mm`,
+      note: boxNote,
     });
   }
 
-  /* ---- drawers ---- */
-  if (hasDr) {
+  /* ---- drawers (manual column drawers OR auto-generated hidden drawer box drawers) ---- */
+  const activeDrawers: DrawerSpec[] = hasDr
+    ? col.drawers
+    : hBox.enabled
+      ? hBox.effectiveDrawers
+      : [];
+  if (activeDrawers.length > 0) {
     const minDrawerY = Math.max(12, ySideOff + 8);
     const maxDrawerY = ySideOff + sides.L.h - 12;
-    const effectiveCabWForDrawers = innerBoxMode !== "off" ? innerBoxW + S.drawerBoxFrontDeduct : cab.width;
-    const effectiveLayWForDrawers = innerBoxMode !== "off" ? innerBoxW : lay.w;
-    col.drawers.forEach((dr0, i) => {
+    const effectiveCabWForDrawers = hBox.enabled ? hBox.boxW + S.drawerBoxFrontDeduct : cab.width;
+    const effectiveLayWForDrawers = hBox.enabled ? hBox.boxW : lay.w;
+    activeDrawers.forEach((dr0, i) => {
       // kitchen mode has no hidden drawers
-      const dr = cab.isKitchen ? { ...dr0, hidden: false } : dr0;
+      const dr = cab.isKitchen ? { ...dr0, hidden: false } : hBox.enabled ? { ...dr0, hidden: true } : dr0;
       const drawerSettings = drawerSettingsFor(dr, S, cab.isKitchen, cab);
       const pattern = resolveSlidePatternX(dr, cab.isKitchen, drawerSettings, cab);
-      const localHoleY = effectiveDrawerHoleY(dr, col.drawers, cab.isKitchen, i, S, cab);
+      const localHoleY = effectiveDrawerHoleY(dr, activeDrawers, cab.isKitchen, i, S, cab);
       const y = clamp(y0 + bank.y + localHoleY, minDrawerY, maxDrawerY);
       if (innerBoxL && innerBoxR) {
-        const yBox = clamp(localHoleY, 8, innerBoxH - 8);
+        const yBox = clamp(localHoleY, 8, hBox.boxH - 8);
         pattern.forEach((p) => {
-          const xInner = clamp(innerBoxD - p, 8, innerBoxD - 8);
+          const xInner = clamp(hBox.boxD - p, 8, hBox.boxD - 8);
           innerBoxL!.holes.push({ x: xInner, y: yBox, dia: drawerSettings.slideHoleDiameter, depth: 12, kind: "slide" });
-          innerBoxR!.holes.push({ x: innerBoxD - xInner, y: yBox, dia: drawerSettings.slideHoleDiameter, depth: 12, kind: "slide" });
+          innerBoxR!.holes.push({ x: hBox.boxD - xInner, y: yBox, dia: drawerSettings.slideHoleDiameter, depth: 12, kind: "slide" });
         });
         innerBoxL.drawerSlideFrontEdge = "right";
         innerBoxR.drawerSlideFrontEdge = "left";
@@ -1403,26 +1405,9 @@ function buildColumn(
           drillRight(xL, y, drawerSettings.slideHoleDiameter, "slide");
         });
       }
-      if (cab.isKitchen) genKitchenDrawer(drawerSettings, mk, dr, innerBoxMode !== "off" ? innerBoxW : faceW, tag, i, cab);
-      else genStandardDrawer(drawerSettings, mk, dr, innerBoxMode !== "off" ? innerBoxW : faceW, tag, i, effectiveCabWForDrawers, effectiveLayWForDrawers, cab);
+      if (cab.isKitchen) genKitchenDrawer(drawerSettings, mk, dr, hBox.enabled ? hBox.boxW : faceW, tag, i, cab);
+      else genStandardDrawer(drawerSettings, mk, dr, hBox.enabled ? hBox.boxW : faceW, tag, i, effectiveCabWForDrawers, effectiveLayWForDrawers, cab);
     });
-  } else if (innerBoxL && innerBoxR) {
-    // Auto-drill slide rows matching the selected 2 or 3 hidden-drawer inner box even before individual drawers are added
-    const autoCount = innerBoxMode === "3" ? 3 : 2;
-    const dummyDr: DrawerSpec = { id: "inner-box-auto", frontHeight: Math.round(innerBoxH / autoCount), hidden: true, slideDepthCm: 45 };
-    const drawerSettings = drawerSettingsFor(dummyDr, S, false, cab);
-    const pattern = resolveSlidePatternX(dummyDr, false, drawerSettings, cab);
-    const autoStep = Math.round(innerBoxH / autoCount);
-    for (let di = 0; di < autoCount; di++) {
-      const yBox = clamp(Math.round(S.drawerHoleYStart + di * autoStep), 8, innerBoxH - 8);
-      pattern.forEach((p) => {
-        const xInner = clamp(innerBoxD - p, 8, innerBoxD - 8);
-        innerBoxL!.holes.push({ x: xInner, y: yBox, dia: drawerSettings.slideHoleDiameter, depth: 12, kind: "slide" });
-        innerBoxR!.holes.push({ x: innerBoxD - xInner, y: yBox, dia: drawerSettings.slideHoleDiameter, depth: 12, kind: "slide" });
-      });
-    }
-    innerBoxL.drawerSlideFrontEdge = "right";
-    innerBoxR.drawerSlideFrontEdge = "left";
   }
 
   /* ---- sub-sections: everything a column can hold EXCEPT a door ---- */
@@ -1559,11 +1544,12 @@ function buildColumn(
     const railCenterX = D / 2;
     const minRailY = ySideOff + 8;
     const maxRailY = ySideOff + sides.L.h - 8;
+    const RAIL_HOLE_OFFSET_CORRECTION = 86.5;
     const primaryY = col.railHeight != null
-      ? clamp(y0 + col.railHeight, minRailY, maxRailY)
-      : clamp(ySideOff + sides.L.h - 70, minRailY, maxRailY);
+      ? clamp(y0 + col.railHeight - RAIL_HOLE_OFFSET_CORRECTION, minRailY, maxRailY)
+      : clamp(ySideOff + sides.L.h - 70 - RAIL_HOLE_OFFSET_CORRECTION, minRailY, maxRailY);
     const railYs = rail === "double"
-      ? [primaryY, clamp(y0 + S.railDouble2, minRailY, maxRailY)]
+      ? [primaryY, clamp(y0 + S.railDouble2 - RAIL_HOLE_OFFSET_CORRECTION, minRailY, maxRailY)]
       : [primaryY];
     railYs.forEach((yy) => {
       drillLeft(railCenterX, yy, railDia, "shelf");
@@ -1654,6 +1640,73 @@ export function railShelfYs(col: ColumnSpec, S: Settings, rowH: number): number[
 }
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(Math.max(v, lo), Math.max(lo, hi));
+
+export interface ResolvedHiddenDrawerBox {
+  enabled: boolean;
+  mode: "off" | "2" | "3" | "custom";
+  count: number;
+  boxW: number;
+  boxH: number;
+  boxD: number;
+  sideInset: number;
+  effectiveDrawers: DrawerSpec[];
+}
+
+/**
+ * Single source of truth for the optional open-top/open-bottom hidden drawer inner box.
+ * Supports legacy "2" (500×470) and "3" (750×470) presets plus arbitrary custom count,
+ * height, and depth. Outer box width stays strictly `cab.width - dividerDeduct - 100`.
+ */
+export function resolveHiddenDrawerBox(
+  col: ColumnSpec,
+  cab: Pick<Cabinet, "width" | "depth" | "isKitchen">,
+  S: Settings,
+  rowH?: number,
+): ResolvedHiddenDrawerBox {
+  const mode = col.hiddenDrawerBox ?? "off";
+  if (mode === "off" || cab.isKitchen) {
+    return { enabled: false, mode: "off", count: 0, boxW: 0, boxH: 0, boxD: 0, sideInset: 50, effectiveDrawers: [] };
+  }
+  const presetCount = mode === "3" ? 3 : 2;
+  const count = mode === "custom"
+    ? Math.max(1, Math.min(12, Math.round(col.hiddenDrawerBoxCount ?? presetCount)))
+    : presetCount;
+  const defaultH = mode === "3" ? 750 : mode === "2" ? 500 : Math.max(180, count * 250);
+  const rawH = mode === "custom" ? (col.hiddenDrawerBoxHeight ?? defaultH) : defaultH;
+  const maxAllowedH = rowH && rowH > 120 ? Math.max(120, Math.round(rowH)) : 2400;
+  const boxH = Math.max(120, Math.min(maxAllowedH, Math.round(rawH)));
+  const maxAllowedD = Math.max(120, Math.round(cab.depth || 470));
+  const rawD = mode === "custom" ? (col.hiddenDrawerBoxDepth ?? 470) : 470;
+  const boxD = Math.max(120, Math.min(maxAllowedD, Math.round(rawD)));
+  const boxW = Math.max(S.drawerBoxMinWidth, Math.round(cab.width - S.dividerDeduct - 100));
+  const sideInset = Math.max(0, Math.round((cab.width - S.dividerDeduct - boxW) / 2));
+
+  const slideCm = Math.max(20, Math.round((boxD - 20) / 50) * 5);
+  const effectiveDrawers: DrawerSpec[] = col.drawers.length > 0
+    ? col.drawers.map((d) => ({ ...d, hidden: true }))
+    : Array.from({ length: count }, (_, idx) => {
+        const base = Math.floor(boxH / count);
+        const rem = boxH - base * count;
+        return {
+          id: `hidden-box-${col.id}-${idx}`,
+          frontHeight: base + (idx < rem ? 1 : 0),
+          hidden: true,
+          frontMdf: false,
+          slideDepthCm: slideCm,
+        };
+      });
+
+  return {
+    enabled: true,
+    mode,
+    count,
+    boxW,
+    boxH,
+    boxD,
+    sideInset,
+    effectiveDrawers,
+  };
+}
 
 /* ---- standard drawer ---- */
 /* hidden-drawer front rules are configurable (57 new rule / 90 legacy, inlay 50mm) */

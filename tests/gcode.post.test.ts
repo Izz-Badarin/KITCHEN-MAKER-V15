@@ -176,10 +176,10 @@ const midpointStart = generateCncSheetToolpaths(cncSheet, profile, 10, options.g
 assert.deepEqual(midpointStart?.[0], baselineStart?.[1], "the selected profile start can be at an edge midpoint");
 assert.deepEqual(cncSheetPartOrder(cncSheet), [2, 1, 0], "default order cuts farthest from the sheet origin first and ends with the nearest part");
 assert.deepEqual(cncSheetDefaultStartNodes(cncSheet, profile, 10, [2, 1, 0]), {
-  0: 1,
-  1: 1,
-  2: 3,
-}, "default starts use the midpoint of each part's bottom-most edge, including rotated parts");
+  0: 7,
+  1: 7,
+  2: 1,
+}, "default starts use the midpoint of each part's edge nearest the sheet short side, including rotated parts");
 const finalPartProfile = generateCncSheetToolpaths(cncSheet, profile, 10, options.grooveDepth, [2, 1, 0], { 0: 0 })
   .find((path) => path.id === "part-1-part-profile");
 assert.deepEqual(finalPartProfile?.points?.[0], baselineStart?.[0], "the last-cut part honors the user's selected start node");
@@ -655,7 +655,7 @@ const migratedSyntec = migrateSettings({
 assert.equal(migratedSyntec.machineProfiles[0].controller, "syntec-atc", "migration preserves Syntec post selection");
 const migratedCncDefaults = migrateSettings({ ...DEFAULT_SETTINGS, cncSimulation: undefined }).cncSimulation;
 assert.equal(migratedCncDefaults.safeZ, DEFAULT_SETTINGS.cncSimulation.safeZ, "older projects receive safe default CNC tab settings");
-assert.equal(DEFAULT_SETTINGS.cncSimulation.safeZ, 25, "new CNC setups default to the unified 25 mm safe Z");
+assert.equal(DEFAULT_SETTINGS.cncSimulation.safeZ, 70, "new CNC setups default to the unified 70 mm safe Z");
 assert.equal(DEFAULT_SETTINGS.cncSimulation.holdDownMode, "none", "new CNC setups default to clean full cut with no bridges");
 assert.equal(DEFAULT_SETTINGS.cncSimulation.showTabMarkers, false, "tab markers are hidden by default when bridges are disabled");
 const migratedLegacyTabs = migrateSettings({

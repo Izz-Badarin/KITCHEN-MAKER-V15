@@ -7,6 +7,7 @@ import { allPartsMerged, type CutListOverrides, type GrainOverrides, type Rotati
 import { applyManualPlacementsToGroups, nestParts } from "../lib/nesting";
 import { downloadRaw, openPrintWindow, stickersHtml } from "../lib/export";
 import { Btn, Empty, Stat } from "../components/ui";
+import { LabelTemplateModal } from "../components/LabelTemplateDesigner";
 import { ProductionPreflight } from "../components/ProductionPreflight";
 import { collectProductionIssues, type ProductionIssue } from "../lib/preflight";
 
@@ -45,6 +46,7 @@ export function DxfTab({
   onNavigateToIssue?: (issue: ProductionIssue) => void;
 }) {
   const defs = useMemo(() => dxfFileDefs(settings), [settings]);
+  const [labelDesignerOpen, setLabelDesignerOpen] = useState(false);
   // cut-list manual 90° rotations are part of the input — the DXF nests the
   // rotated pieces exactly as the cut list shows them
   const parts = useMemo(
@@ -157,6 +159,11 @@ export function DxfTab({
           <Btn size="sm" onClick={() => openPrintWindow(stickersHtml(groups, settings, project))} disabled={groups.length === 0} title="Print sheet-grouped grain direction & offcut remnant stickers">
             <StickyNote size={13} /> Sticker Sheet
           </Btn>
+          {setSettings && (
+            <Btn size="sm" onClick={() => setLabelDesignerOpen(true)} title="Customize label template, Arabic RTL, banding arrows, and sheet mini-map">
+              <Tag size={13} /> Labels
+            </Btn>
+          )}
           {setSettings && (
             <label
               className={`cad-toolbtn cursor-pointer border text-[11px] ${
@@ -325,6 +332,15 @@ export function DxfTab({
           </table>
         </div>
       </div>
+      {setSettings && (
+        <LabelTemplateModal
+          open={labelDesignerOpen}
+          onClose={() => setLabelDesignerOpen(false)}
+          settings={settings}
+          setSettings={setSettings}
+          projectName={project?.name}
+        />
+      )}
     </div>
   );
 }

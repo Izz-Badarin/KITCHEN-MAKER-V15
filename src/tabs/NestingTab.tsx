@@ -10,7 +10,9 @@ import NestWorker from "../lib/nesting.worker?worker&inline";
 import { buildDxf, buildDxfFromSheets, dxfFileDefs, plyGroupMatch } from "../lib/dxf";
 import { download, downloadRaw, nestingCsv, openPrintWindow, stickersHtml } from "../lib/export";
 import { Btn, Chip, Empty, Stat } from "../components/ui";
+import { LabelTemplateModal } from "../components/LabelTemplateDesigner";
 import { useUiTheme } from "../lib/theme";
+import { Tags } from "lucide-react";
 
 export function NestingTab({
   cabinets,
@@ -65,6 +67,7 @@ export function NestingTab({
     [parts],
   );
   const [prog, setProg] = useState<NestRunProgress>({ running: false, phase: "Idle", done: 0, total: 0, groups: [] });
+  const [labelDesignerOpen, setLabelDesignerOpen] = useState(false);
   const stopRef = useRef(false);
   const workerRef = useRef<Worker | null>(null);
   const timer = useRef<number | null>(null);
@@ -620,6 +623,11 @@ export function NestingTab({
           <Btn size="sm" onClick={() => openPrintWindow(stickersHtml(groups, settings, project))} disabled={groups.length === 0} title="Print sheet-grouped grain direction & offcut remnant stickers">
             <StickyNote size={12} /> Sticker Sheet
           </Btn>
+          {setSettings && (
+            <Btn size="sm" onClick={() => setLabelDesignerOpen(true)} title="Customize label template, Arabic RTL, banding arrows, and sheet mini-map">
+              <Tags size={12} /> Labels
+            </Btn>
+          )}
           <Btn size="sm" variant="ok" onClick={exportOffcutInventory} disabled={offcutInventory.length === 0} title="Download stock list of all reusable remnants">
             <FileSpreadsheet size={12} /> Offcuts CSV ({offcutInventory.length})
           </Btn>
@@ -1013,6 +1021,15 @@ export function NestingTab({
           ))}
         </div>
       </div>
+      {setSettings && (
+        <LabelTemplateModal
+          open={labelDesignerOpen}
+          onClose={() => setLabelDesignerOpen(false)}
+          settings={settings}
+          setSettings={setSettings}
+          projectName={project?.name}
+        />
+      )}
     </div>
   );
 }

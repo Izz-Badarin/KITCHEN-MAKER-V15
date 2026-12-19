@@ -7,6 +7,7 @@ import { partMatName, plyMaterialById } from "../lib/defaults";
 import { cutListCsv, cutListHtml, download, labelsHtml, openPrintWindow, shopDrawingHtml } from "../lib/export";
 import { partColor } from "../lib/nesting";
 import { Btn, Chip, Empty, Num, Stat } from "../components/ui";
+import { LabelTemplateModal } from "../components/LabelTemplateDesigner";
 import { useDebounced } from "../lib/useDebounced";
 import { collectProductionIssues, type ProductionIssue } from "../lib/preflight";
 import { ProductionPreflight } from "../components/ProductionPreflight";
@@ -56,6 +57,7 @@ export function CutListTab({
   cutListOverrides = {},
   setCutListOverrides,
   setRotation,
+  setSettings,
   onNavigateToIssue,
 }: {
   cabinets: Cabinet[];
@@ -72,8 +74,10 @@ export function CutListTab({
   setSizeOverride: (fn: (s: SizeOverrides) => SizeOverrides) => void;
   cutListOverrides?: CutListOverrides;
   setCutListOverrides: (fn: (overrides: CutListOverrides) => CutListOverrides) => void;
+  setSettings?: (s: Settings) => void;
   onNavigateToIssue?: (issue: ProductionIssue) => void;
 }) {
+  const [labelDesignerOpen, setLabelDesignerOpen] = useState(false);
   // heavy recompute — let typing settle first
   const dCabinets = useDebounced(cabinets, 180);
   const dSettings = useDebounced(settings, 180);
@@ -264,9 +268,14 @@ export function CutListTab({
           <Btn size="sm" variant="warn" disabled={exportBlocked} title={exportBlocked ? "Resolve preflight errors or check the reviewed override" : undefined} onClick={() => openPrintWindow(cutListHtml(cabinets, settings, grain, panels, rotation, sizeOverride, cutListOverrides))}>
             <Printer size={13} /> {t(lang, "pdf")}
           </Btn>
-          <Btn size="sm" disabled={exportBlocked} title={exportBlocked ? "Resolve preflight errors or check the reviewed override" : undefined} onClick={() => openPrintWindow(labelsHtml(cabinets, settings, grain, panels, rotation, sizeOverride, cutListOverrides))}>
+          <Btn size="sm" disabled={exportBlocked} title={exportBlocked ? "Resolve preflight errors or check the reviewed override" : undefined} onClick={() => openPrintWindow(labelsHtml(cabinets, settings, grain, panels, rotation, sizeOverride, cutListOverrides, project))}>
             <Tags size={13} /> {t(lang, "labels")}
           </Btn>
+          {setSettings && (
+            <Btn size="sm" onClick={() => setLabelDesignerOpen(true)} title="Customize label template, Arabic RTL, banding arrows, and sheet mini-map">
+              <Tags size={13} /> Customize
+            </Btn>
+          )}
           <Btn
             size="sm"
             variant="ok"
@@ -646,6 +655,15 @@ export function CutListTab({
         </div>
       )}
       </div>
+      {setSettings && (
+        <LabelTemplateModal
+          open={labelDesignerOpen}
+          onClose={() => setLabelDesignerOpen(false)}
+          settings={settings}
+          setSettings={setSettings}
+          projectName={project?.name}
+        />
+      )}
     </div>
   );
 }

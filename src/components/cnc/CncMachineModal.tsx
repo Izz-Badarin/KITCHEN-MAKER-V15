@@ -79,7 +79,7 @@ export function CncMachineModal({
           ...settings.cncSimulation,
           controller: existing.controller,
           materialZZero: "bottom",
-          safeZ: isSyntec ? (existing.defaultSafeZ ?? 25) : settings.cncSimulation.safeZ,
+          safeZ: isSyntec ? (existing.defaultSafeZ ?? 70) : settings.cncSimulation.safeZ,
           machineHomeX: existing.homeX ?? settings.cncSimulation.machineHomeX,
           machineHomeY: existing.homeY ?? settings.cncSimulation.machineHomeY,
           machineParkZ: existing.parkZ ?? settings.cncSimulation.machineParkZ,
@@ -101,7 +101,7 @@ export function CncMachineModal({
         ...settings.cncSimulation,
         controller: created.controller,
         materialZZero: "bottom",
-        safeZ: isSyntec ? (created.defaultSafeZ ?? 25) : settings.cncSimulation.safeZ,
+        safeZ: isSyntec ? (created.defaultSafeZ ?? 70) : settings.cncSimulation.safeZ,
         machineHomeX: created.homeX ?? settings.cncSimulation.machineHomeX,
         machineHomeY: created.homeY ?? settings.cncSimulation.machineHomeY,
         machineParkZ: created.parkZ ?? settings.cncSimulation.machineParkZ,
@@ -312,7 +312,7 @@ export function CncMachineModal({
                         <input type="number" className="inp mt-1 font-mono" value={selected.maxSpindleRpm ?? 24000} onChange={(e) => updateProfile({ maxSpindleRpm: Number(e.target.value) || 24000 })} />
                       </label>
                       <label className="text-[10.5px] text-ink-300">Safe Z Clearance (mm)
-                        <input type="number" className="inp mt-1 font-mono" value={selected.defaultSafeZ ?? 25} onChange={(e) => updateProfile({ defaultSafeZ: Number(e.target.value) || 25 })} />
+                        <input type="number" className="inp mt-1 font-mono" value={selected.defaultSafeZ ?? 70} onChange={(e) => updateProfile({ defaultSafeZ: Number(e.target.value) || 70 })} />
                       </label>
                       <label className="text-[10.5px] text-ink-300">Park Clearance Z (mm)
                         <input type="number" className="inp mt-1 font-mono" value={selected.parkZ ?? 120} onChange={(e) => updateProfile({ parkZ: Number(e.target.value) || 120 })} />

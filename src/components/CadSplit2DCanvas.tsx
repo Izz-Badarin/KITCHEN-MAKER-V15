@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { Columns3, ArrowDownUp, Rows3, Layers, ScanEye, PanelTop } from "lucide-react";
 import type { Cabinet, ColumnSpec, RowSpec, Settings } from "../types";
-import { backThkOf, boxHeight, carcassDepth, columnLayout, doorDims, drawerBank, effectiveCarcassDepth, frontThk, kickH, stackOn } from "../lib/model";
+import { backThkOf, boxHeight, carcassDepth, columnLayout, doorDims, drawerBank, effectiveCarcassDepth, frontThk, kickH, resolveHiddenDrawerBox, stackOn } from "../lib/model";
 import { resolveCabinetMethod, solveCarcassJoints } from "../lib/polyboard";
 import { mkColumn, mkDrawer, slideDepthForCabinet, uid } from "../lib/defaults";
 import { manualShelfPositions, splitColumnIntoRows } from "../lib/editCabinet";
@@ -576,39 +576,55 @@ export function CadSplit2DCanvas({
                           </g>
                         )}
 
-                        {/* Drawers */}
-                        {col.drawers.length > 0 && (() => {
-                          let dy = bank.y;
-                          return col.drawers.map((dr) => {
-                            const fTop = sy(yBottom + dy + dr.frontHeight - 2);
-                            const fH = Math.max(12, dr.frontHeight - 4);
-                            dy += dr.frontHeight;
-                            return (
-                              <g key={dr.id}>
-                                <rect
-                                  x={cellX + 3}
-                                  y={fTop}
-                                  width={Math.max(8, cellW - 6)}
-                                  height={fH}
-                                  fill={palette.drawerFill}
-                                  stroke={palette.drawerStroke}
-                                  strokeWidth={1.6}
-                                  strokeDasharray={dr.hidden ? "5 3" : undefined}
-                                />
-                                {dr.frontMdf && (
-                                  <line
-                                    x1={cellX + cellW / 2 - Math.min(40, cellW * 0.2)}
-                                    y1={fTop + 26}
-                                    x2={cellX + cellW / 2 + Math.min(40, cellW * 0.2)}
-                                    y2={fTop + 26}
-                                    stroke={palette.dimStroke}
-                                    strokeWidth={3}
-                                    strokeLinecap="round"
-                                  />
-                                )}
-                              </g>
-                            );
-                          });
+                        {/* Drawers (manual or auto-generated hidden drawer inner box) */}
+                        {(() => {
+                          const hBox = resolveHiddenDrawerBox(col, cabinet, settings, row.h);
+                          const drawersToDraw = col.drawers.length > 0 ? col.drawers : hBox.effectiveDrawers;
+                          if (drawersToDraw.length === 0) return null;
+                          const insetPx = hBox.enabled ? Math.min(cellW * 0.25, hBox.sideInset) : 0;
+                          const innerX = cellX + insetPx;
+                          const innerW = Math.max(8, cellW - insetPx * 2);
+                          let dy = col.drawers.length > 0 ? bank.y : 0;
+                          return (
+                            <g>
+                              {hBox.enabled && (
+                                <g>
+                                  <line x1={innerX} y1={sy(yBottom + hBox.boxH)} x2={innerX} y2={sy(yBottom)} stroke="#0284c7" strokeWidth={3} strokeDasharray="6 3" />
+                                  <line x1={innerX + innerW} y1={sy(yBottom + hBox.boxH)} x2={innerX + innerW} y2={sy(yBottom)} stroke="#0284c7" strokeWidth={3} strokeDasharray="6 3" />
+                                </g>
+                              )}
+                              {drawersToDraw.map((dr) => {
+                                const fTop = sy(yBottom + dy + dr.frontHeight - 2);
+                                const fH = Math.max(12, dr.frontHeight - 4);
+                                dy += dr.frontHeight;
+                                return (
+                                  <g key={dr.id}>
+                                    <rect
+                                      x={innerX + 3}
+                                      y={fTop}
+                                      width={Math.max(8, innerW - 6)}
+                                      height={fH}
+                                      fill={palette.drawerFill}
+                                      stroke={dr.hidden ? "#0284c7" : palette.drawerStroke}
+                                      strokeWidth={1.6}
+                                      strokeDasharray={dr.hidden ? "5 3" : undefined}
+                                    />
+                                    {dr.frontMdf && (
+                                      <line
+                                        x1={innerX + innerW / 2 - Math.min(40, innerW * 0.2)}
+                                        y1={fTop + 26}
+                                        x2={innerX + innerW / 2 + Math.min(40, innerW * 0.2)}
+                                        y2={fTop + 26}
+                                        stroke={palette.dimStroke}
+                                        strokeWidth={3}
+                                        strokeLinecap="round"
+                                      />
+                                    )}
+                                  </g>
+                                );
+                              })}
+                            </g>
+                          );
                         })()}
 
                         {/* Door Leaf Schematic Overlay (diagonal swing lines + clickable) */}

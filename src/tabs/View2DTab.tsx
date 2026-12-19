@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, FileImage, Layers2, Paintbrush, RotateCcw, RotateCw, Ruler, X } from "lucide-react";
 import type { Cabinet, PanelItem, Settings } from "../types";
-import { backThkOf, collectDoorObstacleBands, columnFaceWidth, columnHasDrawers, columnLayout, coverPanelDims, doorDims, drawerBank, effectiveHingeCount, hingeCupYs, kickH, mdfBanded, railShelfYs, solveMdfHingePositions, stackOn, stackedHeights } from "../lib/model";
+import { backThkOf, collectDoorObstacleBands, columnFaceWidth, columnHasDrawers, columnLayout, coverPanelDims, doorDims, drawerBank, effectiveHingeCount, hingeCupYs, kickH, mdfBanded, railShelfYs, resolveHiddenDrawerBox, solveMdfHingePositions, stackOn, stackedHeights } from "../lib/model";
 import { Btn, Empty } from "../components/ui";
 import { CabinetMaterialStudio } from "../components/CabinetMaterialStudio";
 import { downloadRaw, frontElevationDxf, frontElevationHtml, openPrintWindow } from "../lib/export";
@@ -1069,6 +1069,28 @@ export function buildFrontSvg(cabs: Cabinet[], S: Settings, opts?: SvgOpts, pane
             const sy = floor - (kick + y0 + (row.h * (k + 1)) / (col.shelves + 1)) * sc;
             out += `<line x1="${f(colX + 3)}" y1="${f(sy)}" x2="${f(colX + colW - 3)}" y2="${f(sy)}" stroke="${pal.shelfStroke}" stroke-dasharray="3 4"/>`;
           }
+        }
+        // ---- auto-generated hidden drawer inner box (when column has no manual drawers) ----
+        const hBox2D = !columnHasDrawers(col) ? resolveHiddenDrawerBox(col, cab, S, row.h) : null;
+        if (hBox2D?.enabled && hBox2D.effectiveDrawers.length > 0) {
+          const insetPx = Math.min(colW * 0.25, hBox2D.sideInset * sc);
+          const bx = colX + insetPx;
+          const bw = Math.max(8, colW - insetPx * 2);
+          const bTopY = floor - (kick + y0 + hBox2D.boxH) * sc;
+          const bBotY = floor - (kick + y0) * sc;
+          out += `<line x1="${f(bx)}" y1="${f(bTopY)}" x2="${f(bx)}" y2="${f(bBotY)}" stroke="#0284c7" stroke-width="2" stroke-dasharray="4 2"/>`;
+          out += `<line x1="${f(bx + bw)}" y1="${f(bTopY)}" x2="${f(bx + bw)}" y2="${f(bBotY)}" stroke="#0284c7" stroke-width="2" stroke-dasharray="4 2"/>`;
+          let hdy = 0;
+          hBox2D.effectiveDrawers.forEach((hd, hdi) => {
+            const dTop = floor - (kick + y0 + hdy + hd.frontHeight) * sc;
+            const dH = Math.max(3, hd.frontHeight * sc - 2);
+            out += `<rect x="${f(bx + 2)}" y="${f(dTop + 1)}" width="${f(Math.max(4, bw - 4))}" height="${f(dH)}" fill="${pal.innerFill}" stroke="#0284c7" stroke-dasharray="4 2" rx="1"/>`;
+            if (dH >= 12) {
+              out += `<text x="${f(bx + bw / 2)}" y="${f(dTop + dH / 2 + 3)}" fill="#0284c7" font-size="7.5" text-anchor="middle">H${hdi + 1} · ${Math.round(hd.frontHeight)}</text>`;
+            }
+            hdy += hd.frontHeight;
+          });
+          out += `<text x="${f(bx + bw / 2)}" y="${f(bTopY - 4)}" fill="#0284c7" font-size="7.5" text-anchor="middle">BOX ${Math.round(hBox2D.boxW)}×${Math.round(hBox2D.boxH)}×${Math.round(hBox2D.boxD)}</text>`;
         }
         void cabDoorText;
 

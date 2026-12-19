@@ -7,6 +7,8 @@ import { storageInfo, listBackups, loadRaw, saveRaw, safeParse, rotateBackups } 
 import { userStorageKey } from "../lib/users";
 import { UserSelectModal } from "../components/UserSelectModal";
 import { DrawerHardwareCard } from "../components/DrawerHardwareCard";
+import { LabelTemplateDesigner } from "../components/LabelTemplateDesigner";
+import { Tags } from "lucide-react";
 import { ATC_MM_PER_SECOND_TO_MM_PER_MINUTE, ATC_OPERATION_TOOLING_RULES_ID, ATC_T4_CUT_TOOL_NUMBER, ATC_TDB_GROUP_NOTES, ATC_TDB_TOOL_LIBRARY_ID, createSyntecAtcProfile } from "../lib/atcTools";
 import { ARTCAM_TDB_TOOL_LIBRARY_ID, createArtcamTdbProfile, parseArtcamTdb, type ArtcamTdbGroup } from "../lib/artcamTdb";
 import { cncProgramFormatLabel } from "../lib/gcode";
@@ -68,6 +70,7 @@ export function SettingsTab({
     { id: "slides", label: "Drawer slides", icon: <Wrench size={14} /> },
     { id: "appearance", label: "Appearance", icon: <Palette size={14} /> },
     { id: "workshop", label: "Workshop", icon: <MoveVertical size={14} /> },
+    { id: "labels", label: "Labels", icon: <Tags size={14} /> },
     ...(users ? [{ id: "accounts", label: "Users & storage", icon: <UsersIcon size={14} /> }] : []),
   ];
 
@@ -745,6 +748,22 @@ export function SettingsTab({
 
       {activeSection === "slides" && (
         <div id="settings-panel-slides" role="tabpanel" aria-labelledby="settings-tab-slides" tabIndex={0} className="scroll-mt-24 focus:outline-none"><DrawerHardwareCard settings={settings} setSettings={setSettings} /></div>
+      )}
+
+      {activeSection === "labels" && (
+        <div id="settings-panel-labels" role="tabpanel" aria-labelledby="settings-tab-labels" tabIndex={0} className="scroll-mt-24 focus:outline-none">
+          <div className="cad-pane rounded-[5px] border border-slate-200 dark:border-white/[0.08] overflow-hidden">
+            <div className="cad-pane-header flex-wrap">
+              <span className="flex items-center gap-1.5 font-display text-[12.5px] font-semibold text-ink-100">
+                <Tags size={15} className="text-sky-600 dark:text-sky-400" /> Label &amp; sticker template
+              </span>
+              <span className="text-[11px] text-ink-400">Applies to Nesting, DXF, Cut List, and Shop Floor labels</span>
+            </div>
+            <div className="p-4">
+              <LabelTemplateDesigner settings={settings} setSettings={setSettings} />
+            </div>
+          </div>
+        </div>
       )}
 
       {activeSection === "workshop" && <div id="settings-panel-workshop" role="tabpanel" aria-labelledby="settings-tab-workshop" tabIndex={0} className="space-y-3 focus:outline-none">

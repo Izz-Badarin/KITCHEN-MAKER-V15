@@ -1844,25 +1844,100 @@ function ColumnEditor({
         {hasDr && col.shelves > 0 && <Chip tone="cyan">{aboveBank ? "shelves above · drawers below" : "shelves below · drawers top"} · +splitter</Chip>}
       </div>
 
-      {!isSplit && (
-        <div className="flex items-center gap-2 mt-2 flex-wrap">
-          <span className="text-[10.5px] text-ink-400">Hidden drawer box:</span>
-          <Seg
-            options={[
-              { v: "off", l: "Off" },
-              { v: "2", l: "2 Drawers (500×470)" },
-              { v: "3", l: "3 Drawers (750×470)" },
-            ]}
-            value={col.hiddenDrawerBox ?? "off"}
-            onChange={(v) => patchCol(r.id, col.id, { hiddenDrawerBox: v as ColumnSpec["hiddenDrawerBox"] })}
-          />
-          {(col.hiddenDrawerBox === "2" || col.hiddenDrawerBox === "3") && (
-            <Chip tone="cyan">
-              {Math.max(settings.drawerBoxMinWidth, Math.round(cab.width - settings.dividerDeduct - 100))} × {col.hiddenDrawerBox === "2" ? 500 : 750} × 470mm · no top/bottom
-            </Chip>
-          )}
-        </div>
-      )}
+      {!isSplit && (() => {
+        const hbMode = col.hiddenDrawerBox ?? "off";
+        const hbActive = hbMode !== "off";
+        const hbCount = hbMode === "3" ? 3 : hbMode === "2" ? 2 : Math.max(1, Math.min(12, Math.round(col.hiddenDrawerBoxCount ?? 2)));
+        const hbHeight = hbMode === "3" ? 750 : hbMode === "2" ? 500 : Math.max(120, Math.round(col.hiddenDrawerBoxHeight ?? hbCount * 250));
+        const hbDepth = hbMode === "custom" ? Math.max(120, Math.min(cab.depth, Math.round(col.hiddenDrawerBoxDepth ?? 470))) : 470;
+        const hbWidth = Math.max(settings.drawerBoxMinWidth, Math.round(cab.width - settings.dividerDeduct - 100));
+        return (
+          <div className="mt-2 space-y-1.5">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-[10.5px] text-ink-400">Hidden drawer box:</span>
+              <Seg
+                options={[
+                  { v: "off", l: "Off" },
+                  { v: "2", l: "2× (500×470)" },
+                  { v: "3", l: "3× (750×470)" },
+                  { v: "custom", l: "Custom" },
+                ]}
+                value={hbMode}
+                onChange={(v) => {
+                  const next = v as NonNullable<ColumnSpec["hiddenDrawerBox"]>;
+                  if (next === "off") {
+                    patchCol(r.id, col.id, { hiddenDrawerBox: "off" });
+                  } else if (next === "2") {
+                    patchCol(r.id, col.id, { hiddenDrawerBox: "2", hiddenDrawerBoxCount: 2, hiddenDrawerBoxHeight: 500, hiddenDrawerBoxDepth: 470 });
+                  } else if (next === "3") {
+                    patchCol(r.id, col.id, { hiddenDrawerBox: "3", hiddenDrawerBoxCount: 3, hiddenDrawerBoxHeight: 750, hiddenDrawerBoxDepth: 470 });
+                  } else {
+                    patchCol(r.id, col.id, {
+                      hiddenDrawerBox: "custom",
+                      hiddenDrawerBoxCount: hbCount,
+                      hiddenDrawerBoxHeight: hbHeight,
+                      hiddenDrawerBoxDepth: hbDepth,
+                    });
+                  }
+                }}
+              />
+            </div>
+            {hbActive && (
+              <div className="flex items-center gap-2 flex-wrap pl-1">
+                <label className="flex items-center gap-1 text-[10.5px] text-ink-400">
+                  Drawers
+                  <Num
+                    className="!w-14 !py-0.5 !text-[11px]"
+                    value={hbCount}
+                    onChange={(v) => {
+                      const nextCount = Math.max(1, Math.min(12, Math.round(v || 1)));
+                      patchCol(r.id, col.id, {
+                        hiddenDrawerBox: "custom",
+                        hiddenDrawerBoxCount: nextCount,
+                        hiddenDrawerBoxHeight: hbHeight,
+                        hiddenDrawerBoxDepth: hbDepth,
+                      });
+                    }}
+                  />
+                </label>
+                <label className="flex items-center gap-1 text-[10.5px] text-ink-400">
+                  H (mm)
+                  <Num
+                    className="!w-16 !py-0.5 !text-[11px]"
+                    value={hbHeight}
+                    onChange={(v) =>
+                      patchCol(r.id, col.id, {
+                        hiddenDrawerBox: "custom",
+                        hiddenDrawerBoxCount: hbCount,
+                        hiddenDrawerBoxHeight: Math.max(120, Math.min(r.h, Math.round(v || hbHeight))),
+                        hiddenDrawerBoxDepth: hbDepth,
+                      })
+                    }
+                  />
+                </label>
+                <label className="flex items-center gap-1 text-[10.5px] text-ink-400">
+                  D (mm)
+                  <Num
+                    className="!w-16 !py-0.5 !text-[11px]"
+                    value={hbDepth}
+                    onChange={(v) =>
+                      patchCol(r.id, col.id, {
+                        hiddenDrawerBox: "custom",
+                        hiddenDrawerBoxCount: hbCount,
+                        hiddenDrawerBoxHeight: hbHeight,
+                        hiddenDrawerBoxDepth: Math.max(120, Math.min(cab.depth, Math.round(v || hbDepth))),
+                      })
+                    }
+                  />
+                </label>
+                <Chip tone="cyan">
+                  {hbWidth} × {hbHeight} × {hbDepth}mm · {hbCount} drw · no top/bottom
+                </Chip>
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {hasDr && (
         <div className="mt-2 space-y-2">

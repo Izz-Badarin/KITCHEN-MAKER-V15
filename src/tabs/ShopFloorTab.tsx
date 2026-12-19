@@ -15,6 +15,8 @@ import { partMatName } from "../lib/defaults";
 import { labelsHtml, openPrintWindow } from "../lib/export";
 import { listShopLabelStages, saveShopLabelStage, type ShopLabelStage } from "../lib/firebase";
 import { Btn, Empty } from "../components/ui";
+import { LabelTemplateModal } from "../components/LabelTemplateDesigner";
+import { Tags } from "lucide-react";
 
 const STAGE_ORDER: ShopLabelStage[] = ["pending", "cut", "banded", "drilled", "assembled"];
 
@@ -77,6 +79,7 @@ export function ShopFloorTab({
   skipNest,
   sizeOverride,
   cutListOverrides,
+  setSettings,
   firebaseUser,
 }: {
   cabinets: Cabinet[];
@@ -88,6 +91,7 @@ export function ShopFloorTab({
   skipNest: SkipNestOverrides;
   sizeOverride: SizeOverrides;
   cutListOverrides: CutListOverrides;
+  setSettings?: (s: Settings) => void;
   firebaseUser?: FirebaseUser | null;
 }) {
   const parts = useMemo(
@@ -108,6 +112,7 @@ export function ShopFloorTab({
   const [stageFilter, setStageFilter] = useState<ShopLabelStage | "all">("all");
   const [cabFilter, setCabFilter] = useState<string>("all");
   const [syncNotice, setSyncNotice] = useState<string>("");
+  const [labelDesignerOpen, setLabelDesignerOpen] = useState(false);
 
   useEffect(() => {
     try {
@@ -235,10 +240,19 @@ export function ShopFloorTab({
                 <Cloud size={12} /> {syncNotice || "Cloud sync active"}
               </span>
             )}
+            {setSettings && (
+              <Btn
+                size="sm"
+                onClick={() => setLabelDesignerOpen(true)}
+                title="Customize label template, Arabic RTL, banding arrows, and sheet mini-map"
+              >
+                <Tags size={12} /> Customize
+              </Btn>
+            )}
             <Btn
               size="sm"
               variant="ok"
-              onClick={() => openPrintWindow(labelsHtml(cabinets, settings, grain, panels, rotation, sizeOverride, cutListOverrides))}
+              onClick={() => openPrintWindow(labelsHtml(cabinets, settings, grain, panels, rotation, sizeOverride, cutListOverrides, project))}
               title="Print formatted shop-floor QR & edge-banding label cards"
             >
               <Printer size={12} /> Print Labels
@@ -380,6 +394,15 @@ export function ShopFloorTab({
           );
         })}
       </div>
+      {setSettings && (
+        <LabelTemplateModal
+          open={labelDesignerOpen}
+          onClose={() => setLabelDesignerOpen(false)}
+          settings={settings}
+          setSettings={setSettings}
+          projectName={project?.name}
+        />
+      )}
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import type { Cabinet, CabinetType, ColumnSpec, CountertopEdgeProfile, DrawerSlideProfile, DrawerSpec, DoorSpec, DxfLabelOptions, MachineToolProfile, MachineToolSlot, PanelItem, PlywoodMaterial, RowSpec, Settings, ToolpathValidationRecord } from "../types";
+import type { Cabinet, CabinetType, ColumnSpec, CountertopEdgeProfile, DrawerSlideProfile, DrawerSpec, DoorSpec, DxfLabelOptions, LabelLanguage, LabelTemplateFields, LabelTemplateSettings, MachineToolProfile, MachineToolSlot, PanelItem, PlywoodMaterial, RowSpec, Settings, ToolpathValidationRecord } from "../types";
 import {
   ATC_OPERATION_TOOLING_RULES_ID,
   ATC_T4_CUT_TOOL_NUMBER,
@@ -26,6 +26,96 @@ import {
   migrateManufacturingMethods,
   resolveCabinetShelfSettings,
 } from "./polyboard";
+
+export const DEFAULT_LABEL_FIELDS: LabelTemplateFields = {
+  sheetNo: true,
+  partNo: true,
+  projectName: false,
+  cabinetName: true,
+  partName: true,
+  rotation: true,
+  qrCode: true,
+  dimensions: true,
+  cutSize: true,
+  material: true,
+  boardXY: true,
+  grain: true,
+  holeCount: true,
+  frontTag: true,
+  bandingText: true,
+  bandingDiagram: true,
+  bandingArrows: true,
+  sheetMap: true,
+  sheetMapMargins: true,
+  sheetMapSheetNumber: true,
+  customHeader: false,
+  customName: false,
+  customFooter: false,
+};
+
+export const DEFAULT_LABEL_TEMPLATE: LabelTemplateSettings = {
+  widthMm: 80,
+  heightMm: 50,
+  gapMm: 2,
+  paddingMm: 2.5,
+  borderRadiusMm: 2,
+  fontScale: 1,
+  showBorder: true,
+  language: "en",
+  customHeader: "",
+  customName: "",
+  customFooter: "",
+  fields: { ...DEFAULT_LABEL_FIELDS },
+};
+
+export function resolveLabelTemplate(raw?: Partial<LabelTemplateSettings> | null): LabelTemplateSettings {
+  const clampNum = (v: unknown, min: number, max: number, fallback: number) =>
+    typeof v === "number" && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : fallback;
+  const lang: LabelLanguage =
+    raw?.language === "ar" || raw?.language === "both" || raw?.language === "en"
+      ? raw.language
+      : DEFAULT_LABEL_TEMPLATE.language;
+  const rawFields = raw?.fields;
+  const fields: LabelTemplateFields = {
+    sheetNo: rawFields?.sheetNo ?? DEFAULT_LABEL_FIELDS.sheetNo,
+    partNo: rawFields?.partNo ?? DEFAULT_LABEL_FIELDS.partNo,
+    projectName: rawFields?.projectName ?? DEFAULT_LABEL_FIELDS.projectName,
+    cabinetName: rawFields?.cabinetName ?? DEFAULT_LABEL_FIELDS.cabinetName,
+    partName: rawFields?.partName ?? DEFAULT_LABEL_FIELDS.partName,
+    rotation: rawFields?.rotation ?? DEFAULT_LABEL_FIELDS.rotation,
+    qrCode: rawFields?.qrCode ?? DEFAULT_LABEL_FIELDS.qrCode,
+    dimensions: rawFields?.dimensions ?? DEFAULT_LABEL_FIELDS.dimensions,
+    cutSize: rawFields?.cutSize ?? DEFAULT_LABEL_FIELDS.cutSize,
+    material: rawFields?.material ?? DEFAULT_LABEL_FIELDS.material,
+    boardXY: rawFields?.boardXY ?? DEFAULT_LABEL_FIELDS.boardXY,
+    grain: rawFields?.grain ?? DEFAULT_LABEL_FIELDS.grain,
+    holeCount: rawFields?.holeCount ?? DEFAULT_LABEL_FIELDS.holeCount,
+    frontTag: rawFields?.frontTag ?? DEFAULT_LABEL_FIELDS.frontTag,
+    bandingText: rawFields?.bandingText ?? DEFAULT_LABEL_FIELDS.bandingText,
+    bandingDiagram: rawFields?.bandingDiagram ?? DEFAULT_LABEL_FIELDS.bandingDiagram,
+    bandingArrows: rawFields?.bandingArrows ?? DEFAULT_LABEL_FIELDS.bandingArrows,
+    sheetMap: rawFields?.sheetMap ?? DEFAULT_LABEL_FIELDS.sheetMap,
+    sheetMapMargins: rawFields?.sheetMapMargins ?? DEFAULT_LABEL_FIELDS.sheetMapMargins,
+    sheetMapSheetNumber: rawFields?.sheetMapSheetNumber ?? DEFAULT_LABEL_FIELDS.sheetMapSheetNumber,
+    customHeader: rawFields?.customHeader ?? DEFAULT_LABEL_FIELDS.customHeader,
+    customName: rawFields?.customName ?? DEFAULT_LABEL_FIELDS.customName,
+    customFooter: rawFields?.customFooter ?? DEFAULT_LABEL_FIELDS.customFooter,
+  };
+  return {
+    widthMm: clampNum(raw?.widthMm, 35, 200, DEFAULT_LABEL_TEMPLATE.widthMm),
+    heightMm: clampNum(raw?.heightMm, 25, 160, DEFAULT_LABEL_TEMPLATE.heightMm),
+    gapMm: clampNum(raw?.gapMm, 0, 12, DEFAULT_LABEL_TEMPLATE.gapMm),
+    paddingMm: clampNum(raw?.paddingMm, 0.8, 10, DEFAULT_LABEL_TEMPLATE.paddingMm),
+    borderRadiusMm: clampNum(raw?.borderRadiusMm, 0, 8, DEFAULT_LABEL_TEMPLATE.borderRadiusMm),
+    fontScale: clampNum(raw?.fontScale, 0.65, 1.5, DEFAULT_LABEL_TEMPLATE.fontScale),
+    showBorder: raw?.showBorder ?? DEFAULT_LABEL_TEMPLATE.showBorder,
+    language: lang,
+    customHeader: typeof raw?.customHeader === "string" ? raw.customHeader.slice(0, 120) : "",
+    customName: typeof raw?.customName === "string" ? raw.customName.slice(0, 120) : "",
+    customFooter: typeof raw?.customFooter === "string" ? raw.customFooter.slice(0, 160) : "",
+    fields,
+  };
+}
 
 export const DEFAULT_DXF_LABEL_OPTIONS: DxfLabelOptions = {
   enabled: true,
@@ -89,10 +179,13 @@ export const STOCK_PLY_NAME = "Default Polyboard";
 /** white laminated board — the default look */
 export const PLY_WHITE = "#f2f1ed";
 
-/** the built-in plywood materials every new project starts with: white solid + a real grain ply */
+/** natural warm oak — default eye-friendly realistic interior look */
+export const PLY_OAK_DEFAULT = "#c29b6c";
+
+/** the built-in plywood materials every new project starts with: realistic warm oak + white solid option */
 export const defaultPlyMaterials = (): PlywoodMaterial[] => [
-  { id: DEFAULT_PLY_ID, name: "Plywood White", color: PLY_WHITE, opacity: 1, solid: true },
-  { id: "ply-grain", name: "Plywood (grain)", color: DEFAULT_PLY_COLOR, opacity: 1 },
+  { id: DEFAULT_PLY_ID, name: "Natural White Oak", color: PLY_OAK_DEFAULT, opacity: 1, solid: false },
+  { id: "ply-white", name: "Plywood White", color: PLY_WHITE, opacity: 1, solid: true },
 ];
 
 /** always returns a valid (non-empty) plywood material list */
@@ -236,7 +329,7 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
           homeX: isLinkedWorkshopProfile ? 0 : profile.homeX,
           homeY: isLinkedWorkshopProfile ? 3050 : profile.homeY,
           parkZ: isLinkedWorkshopProfile ? 120 : profile.parkZ,
-          defaultSafeZ: isLinkedWorkshopProfile ? 25 : profile.defaultSafeZ,
+          defaultSafeZ: isLinkedWorkshopProfile ? 70 : profile.defaultSafeZ,
           workAreaX: normalizedWorkAreaX,
           toolChangerSlots: profile.toolChangerSlots ?? slotCount,
           tools,
@@ -396,8 +489,8 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
     base.activeMachineProfileId === QARNAWI_MACHINE_PROFILE_ID;
   base.cncSimulation = {
     safeZ: activeIsWorkshopLinked
-      ? 25
-      : positiveCncValue(savedCncSimulation?.safeZ, cncDefaults.safeZ),
+      ? (savedCncSimulation?.safeZ && savedCncSimulation.safeZ >= 70 ? savedCncSimulation.safeZ : 70)
+      : (savedCncSimulation?.safeZ && savedCncSimulation.safeZ !== 25 ? positiveCncValue(savedCncSimulation.safeZ, cncDefaults.safeZ) : 70),
     origin: savedCncSimulation?.origin === "bottom-right" || savedCncSimulation?.origin === "top-left" || savedCncSimulation?.origin === "top-right"
       ? savedCncSimulation.origin
       : cncDefaults.origin,
@@ -619,12 +712,16 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
       ...(dims.h !== undefined ? { sheetH: dims.h } : {}),
     };
   });
-  // upgrade an untouched stock "Default Polyboard" to the new white solid look
+  // Upgrade untouched legacy factory-default stock board to the eye-friendly warm oak look
   for (const m of lib) {
     if (m.id === DEFAULT_PLY_ID && m.name === STOCK_PLY_NAME && m.color === DEFAULT_PLY_COLOR && !m.solid) {
-      m.name = "Plywood White";
-      m.color = PLY_WHITE;
-      m.solid = true;
+      m.name = "Natural White Oak";
+      m.color = PLY_OAK_DEFAULT;
+      m.solid = false;
+    } else if (m.id === DEFAULT_PLY_ID && m.name === "Plywood White" && m.color.toLowerCase() === PLY_WHITE.toLowerCase() && m.solid) {
+      m.name = "Natural White Oak";
+      m.color = PLY_OAK_DEFAULT;
+      m.solid = false;
     }
   }
   base.plyMaterials = lib;
@@ -681,6 +778,7 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
     partIndex: rawDxf?.partIndex ?? DEFAULT_DXF_LABEL_OPTIONS.partIndex,
     fontScale: Number.isFinite(rawDxf?.fontScale) ? Math.min(2, Math.max(0.6, rawDxf!.fontScale!)) : 1,
   };
+  base.labelTemplate = resolveLabelTemplate(raw?.labelTemplate);
   return base;
 }
 
@@ -739,10 +837,10 @@ export const DEFAULT_SETTINGS: Settings = {
   nestFrom: "bottom left",
   nestDirection: "X",
   minOffcut: 300,
-  colorPlywood: DEFAULT_PLY_COLOR,
-  colorMdf: "#d8d4ca",
-  colorBack: "#a08a6a",
-  colorKick: "#b78a58", // matches plywood by default
+  colorPlywood: PLY_OAK_DEFAULT,
+  colorMdf: "#d6cfc3",
+  colorBack: "#9a8268",
+  colorKick: "#b28a5d", // warm oak toe kick matches interior
   colorEdge: "#0284c7",
   opacityPlywood: 1,
   opacityMdf: 1,
@@ -807,7 +905,7 @@ export const DEFAULT_SETTINGS: Settings = {
   ],
   activeMachineProfileId: IZZAT_MACHINE_PROFILE_ID,
   cncSimulation: {
-    safeZ: 25,
+    safeZ: 70,
     origin: "bottom-left",
     materialZZero: "bottom",
     grooveDepth: 10,
@@ -845,6 +943,7 @@ export const DEFAULT_SETTINGS: Settings = {
   offcutLibrary: [],
   useSavedOffcuts: false,
   dxfLabelOptions: { ...DEFAULT_DXF_LABEL_OPTIONS },
+  labelTemplate: { ...DEFAULT_LABEL_TEMPLATE, fields: { ...DEFAULT_LABEL_FIELDS } },
 };
 
 /**

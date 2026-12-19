@@ -300,7 +300,7 @@ function applyUserMachineProfile(nextSettings: Settings, user?: User | null, for
         homeX: 0,
         homeY: 3050,
         parkZ: 120,
-        defaultSafeZ: 25,
+        defaultSafeZ: 70,
       }
     : activeProfile;
 
@@ -321,8 +321,8 @@ function applyUserMachineProfile(nextSettings: Settings, user?: User | null, for
       machineParkZ: resolvedProfile.parkZ ?? nextSettings.cncSimulation.machineParkZ ?? 120,
       safeZ:
         forceUserDefault || isLinkedWorkshopProfile
-          ? (resolvedProfile.defaultSafeZ ?? 25)
-          : (nextSettings.cncSimulation.safeZ ?? resolvedProfile.defaultSafeZ ?? 25),
+          ? (resolvedProfile.defaultSafeZ ?? 70)
+          : (nextSettings.cncSimulation.safeZ ?? resolvedProfile.defaultSafeZ ?? 70),
       materialZZero: "bottom",
     },
   };
@@ -2812,6 +2812,7 @@ export default function App() {
               setSizeOverride={setSizeOverrideState}
               cutListOverrides={cutListOverrides}
               setCutListOverrides={setCutListOverridesState}
+              setSettings={setSettingsState}
               onNavigateToIssue={navigateToProductionIssue}
             />
           )}
@@ -2862,6 +2863,7 @@ export default function App() {
               skipNest={skipNest}
               sizeOverride={sizeOverride}
               cutListOverrides={cutListOverrides}
+              setSettings={setSettingsState}
               firebaseUser={firebaseUser}
             />
           )}
