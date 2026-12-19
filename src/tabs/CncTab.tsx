@@ -1502,7 +1502,15 @@ export function CncTab({
               <Wand2 size={12} /> Auto-Tools
             </Btn>
             {workflowMode === "nesting" && (
-              <Btn size="sm" className="whitespace-nowrap shrink-0" onClick={() => setRunId((r) => r + 1)} disabled={nestProgress.running}>
+              <Btn
+                size="sm"
+                className="whitespace-nowrap shrink-0"
+                onClick={() => {
+                  setLayoutBySheet({});
+                  setRunId((r) => r + 1);
+                }}
+                disabled={nestProgress.running}
+              >
                 <RotateCcw size={12} className={nestProgress.running ? "animate-spin" : ""} /> Re-nest
               </Btn>
             )}

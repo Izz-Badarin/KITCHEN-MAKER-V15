@@ -249,6 +249,12 @@ export interface ColumnSpec {
   /** used when drawerAlign === "custom": mm from the section bottom to the bank's bottom edge */
   drawerOffsetY?: number;
   /**
+   * Inner open-top/open-bottom hidden-drawer box inside the column:
+   * "off" (default), "2" (500mm tall × 470mm deep), or "3" (750mm tall × 470mm deep).
+   * Outer box width = cabW - dividerDeduct - 100 (e.g. 800 → 667mm).
+   */
+  hiddenDrawerBox?: "off" | "2" | "3";
+  /**
    * Shelf placement mode:
    * "auto" (default) — shelves are evenly distributed in the shelf zone;
    * "manual" — shelves are placed at exact Y positions from the section bottom
@@ -760,6 +766,7 @@ export interface Settings {
   bitDiameter: number;
   holeDiameter: number; // shelf pin holes
   slideHoleDiameter: number; // drawer slide holes
+  railHoleDiameter?: number; // hanging rail bracket pilot holes on Side L/R (default 4.02mm)
   shelfGapMin: number;
   shelfGapMax: number;
   shelfGapTarget: number;
@@ -970,6 +977,10 @@ export interface MethodWorkshopSnapshot {
   shelfHolesPerSide?: number;
   shelfFrontSetback?: number;
   shelfIncrease?: number;
+  holeDiameter?: number;
+  slideHoleDiameter?: number;
+  railHoleDiameter?: number;
+  kickHeight?: number;
   slotWidth?: number;
   slotFromFront?: number;
   kickInNesting?: boolean;
@@ -1162,7 +1173,7 @@ export type WorkOriginSetting = "bottom-left" | "bottom-right" | "top-left" | "t
 
 export type PartMaterial = "plywood" | "mdf" | "back" | "glass";
 
-export type HoleKind = "shelf" | "slide" | "hinge" | "hinge-screw" | "fitting";
+export type HoleKind = "shelf" | "slide" | "hinge" | "hinge-screw" | "fitting" | "through";
 
 export interface Hole {
   x: number;
@@ -1289,6 +1300,7 @@ export const HOLE_COLOR: Record<HoleKind, string> = {
   hinge: "#f87171",
   "hinge-screw": "#fb7185",
   fitting: "#fb923c",
+  through: "#a78bfa",
 };
 
 export const isCuttablePart = (p: Pick<Part, "material" | "reference"> & { name?: string; panelKey?: string }): boolean =>

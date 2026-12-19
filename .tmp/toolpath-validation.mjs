@@ -483,6 +483,10 @@ var WORKSHOP_165_SNAPSHOT = {
   mdfThk: 19,
   backThk: 5,
   dividerDeduct: 33,
+  holeDiameter: 4.9,
+  slideHoleDiameter: 4.9,
+  railHoleDiameter: 4.02,
+  kickHeight: 115,
   shelfHoleCenter: 39,
   shelfHoleSpacing: 32,
   shelfHolesPerSide: 3,
@@ -500,6 +504,10 @@ var WORKSHOP_165_SNAPSHOT = {
 };
 var QARNAWI_WORKSHOP_SNAPSHOT = {
   ...WORKSHOP_165_SNAPSHOT,
+  holeDiameter: 4.9,
+  slideHoleDiameter: 4.9,
+  railHoleDiameter: 4.02,
+  kickHeight: 115,
   shelfGapMin: 400,
   shelfGapMax: 450,
   shelfGapTarget: 425,
@@ -756,11 +764,29 @@ function migrateManufacturingMethods(raw) {
         if (item.id === QARNAWI_METHOD_ID) {
           const isLegacyWorkshopWs = rawWs.shelfHoleCenter === 39 && rawWs.shelfHolesPerSide === 3 && rawWs.shelfFrontSetback === 5 && rawWs.shelfGapMin == null;
           return {
-            workshopSettings: isLegacyWorkshopWs ? { ...rawWs, ...QARNAWI_WORKSHOP_SNAPSHOT } : { ...QARNAWI_WORKSHOP_SNAPSHOT, ...rawWs, kickInNesting: true }
+            workshopSettings: isLegacyWorkshopWs ? { ...rawWs, ...QARNAWI_WORKSHOP_SNAPSHOT } : {
+              ...QARNAWI_WORKSHOP_SNAPSHOT,
+              ...rawWs,
+              holeDiameter: rawWs.holeDiameter ?? 4.9,
+              slideHoleDiameter: rawWs.slideHoleDiameter ?? 4.9,
+              railHoleDiameter: rawWs.railHoleDiameter ?? 4.02,
+              kickHeight: rawWs.kickHeight ?? 115,
+              kickInNesting: true
+            }
           };
         }
         if (item.id === IZZAT_METHOD_ID || item.id === WORKSHOP_METHOD_ID) {
-          return { workshopSettings: { ...rawWs, kickInNesting: true } };
+          return {
+            workshopSettings: {
+              ...WORKSHOP_165_SNAPSHOT,
+              ...rawWs,
+              holeDiameter: rawWs.holeDiameter ?? 4.9,
+              slideHoleDiameter: rawWs.slideHoleDiameter ?? 4.9,
+              railHoleDiameter: rawWs.railHoleDiameter ?? 4.02,
+              kickHeight: rawWs.kickHeight ?? 115,
+              kickInNesting: true
+            }
+          };
         }
         return { workshopSettings: rawWs };
       })()
@@ -1198,6 +1224,16 @@ function migrateSettings(raw) {
   if (base.activeMethodId === IZZAT_METHOD_ID || base.activeMethodId === QARNAWI_METHOD_ID || base.activeMethodId === WORKSHOP_METHOD_ID) {
     base.kickInNesting = true;
   }
+  if (base.activeMethodId === IZZAT_METHOD_ID || base.activeMethodId === QARNAWI_METHOD_ID) {
+    base.holeDiameter = 4.9;
+    base.slideHoleDiameter = 4.9;
+    base.railHoleDiameter = raw?.railHoleDiameter ?? 4.02;
+    if (raw?.kickHeight == null || raw.kickHeight === 100) base.kickHeight = 115;
+  }
+  if (raw?.railHoleDiameter == null) base.railHoleDiameter = 4.02;
+  if (raw?.cncSimulation?.grooveDepth == null || raw.cncSimulation.grooveDepth === 6) {
+    base.cncSimulation.grooveDepth = 10;
+  }
   if (base.activeMethodId === QARNAWI_METHOD_ID) {
     const isLegacyQarnawi = raw?.shelfHoleCenter === 39 && raw?.shelfHolesPerSide === 3 && raw?.shelfFrontSetback === 5 && raw?.shelfGapMin == null;
     if (isLegacyQarnawi || raw?.shelfHoleCenter == null) {
@@ -1235,6 +1271,7 @@ var DEFAULT_SETTINGS = {
   bitDiameter: 4,
   holeDiameter: 4.9,
   slideHoleDiameter: 4.9,
+  railHoleDiameter: 4.02,
   shelfGapMin: 300,
   shelfGapMax: 350,
   shelfGapTarget: 325,
@@ -1243,7 +1280,7 @@ var DEFAULT_SETTINGS = {
   shelfHoleCenter: 39,
   shelfHoleSpacing: 32,
   shelfHolesPerSide: 3,
-  kickHeight: 100,
+  kickHeight: 115,
   kickDepth: 50,
   doorGap: 3,
   dividerDeduct: 33,
@@ -1354,7 +1391,7 @@ var DEFAULT_SETTINGS = {
     safeZ: 25,
     origin: "bottom-left",
     materialZZero: "bottom",
-    grooveDepth: 6,
+    grooveDepth: 10,
     tabCount: 4,
     tabWidth: 12,
     tabThickness: 2,
@@ -1587,6 +1624,7 @@ var SETTINGS_META = [
   { key: "bitDiameter", label: "Router bit diameter", unit: "mm", group: "Drilling" },
   { key: "holeDiameter", label: "Shelf pin hole diameter", unit: "mm", group: "Drilling" },
   { key: "slideHoleDiameter", label: "Drawer slide hole diameter", unit: "mm", group: "Drilling" },
+  { key: "railHoleDiameter", label: "Hanging rail hanger hole diameter", unit: "mm", group: "Drilling" },
   { key: "grooveWidth", label: "Drawer groove width", unit: "mm", group: "Drilling" },
   { key: "grooveFromBottom", label: "Groove distance from bottom", unit: "mm", group: "Drilling" },
   { key: "grooveShorter", label: "Groove shorter than slider by", unit: "mm", group: "Drilling" },
@@ -2102,8 +2140,12 @@ function generateToolpaths(part, toolInput, drillToolDiameter) {
     }
   });
   part.grooves.forEach((groove, index) => {
+    const isDrawerGroove = groove.kind !== "slot" && groove.kind !== "back-groove";
     let grooveTool = cutTool;
-    if (atcTooling) {
+    if (isDrawerGroove) {
+      const fourMmRouter = typeof toolInput !== "number" ? toolInput.tools.find((t) => t.enabled && t.kind === "router" && Math.abs(t.diameter - 4) <= 0.05) : void 0;
+      grooveTool = fourMmRouter ?? (cutTool.diameter <= groove.width + 0.01 ? cutTool : grooveTool);
+    } else if (atcTooling) {
       if (groove.kind === "slot") {
         grooveTool = t4CutTool ?? cutTool;
       } else if (t5ClearTool && t5ClearTool.diameter <= groove.width + 0.01 && (groove.kind !== "back-groove" || groove.width >= t5ClearTool.diameter)) {
@@ -2119,12 +2161,12 @@ function generateToolpaths(part, toolInput, drillToolDiameter) {
       }
     }
     const grooveRadius = grooveTool.diameter / 2;
+    const grooveDepth = isDrawerGroove ? Math.min(part.thickness, ATC_DRAWER_SLOT_DEPTH) : groove.kind === "slot" && atcTooling ? ATC_DRAWER_SLOT_DEPTH : atcTooling ? Math.min(part.thickness, ATC_T5_LINEAR_CLEAR_DEPTH) : void 0;
     paths.push(...pathsForGroove(part, index, grooveRadius, stepoverPercent(grooveTool)).map((path) => ({
       ...path,
       toolNumber: grooveTool.toolNumber,
       toolDiameter: grooveTool.diameter,
-      ...atcTooling && groove.kind === "slot" ? { depth: ATC_DRAWER_SLOT_DEPTH } : {},
-      ...atcTooling && groove.kind !== "slot" ? { depth: Math.min(part.thickness, ATC_T5_LINEAR_CLEAR_DEPTH) } : {}
+      ...grooveDepth != null ? { depth: grooveDepth } : {}
     })));
   });
   return paths;

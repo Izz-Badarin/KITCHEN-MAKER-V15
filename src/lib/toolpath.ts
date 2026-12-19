@@ -301,8 +301,14 @@ export function generateToolpaths(part: Part, toolInput: number | MachineToolPro
     }
   });
   part.grooves.forEach((groove, index) => {
+    const isDrawerGroove = groove.kind !== "slot" && groove.kind !== "back-groove";
     let grooveTool = cutTool;
-    if (atcTooling) {
+    if (isDrawerGroove) {
+      const fourMmRouter = typeof toolInput !== "number"
+        ? toolInput.tools.find((t) => t.enabled && t.kind === "router" && Math.abs(t.diameter - 4) <= 0.05)
+        : undefined;
+      grooveTool = fourMmRouter ?? (cutTool.diameter <= groove.width + 0.01 ? cutTool : grooveTool);
+    } else if (atcTooling) {
       if (groove.kind === "slot") {
         grooveTool = t4CutTool ?? cutTool;
       } else if (t5ClearTool && t5ClearTool.diameter <= groove.width + 0.01 && (groove.kind !== "back-groove" || groove.width >= t5ClearTool.diameter)) {
@@ -320,12 +326,18 @@ export function generateToolpaths(part: Part, toolInput: number | MachineToolPro
       }
     }
     const grooveRadius = grooveTool.diameter / 2;
+    const grooveDepth = isDrawerGroove
+      ? Math.min(part.thickness, ATC_DRAWER_SLOT_DEPTH)
+      : groove.kind === "slot" && atcTooling
+        ? ATC_DRAWER_SLOT_DEPTH
+        : atcTooling
+          ? Math.min(part.thickness, ATC_T5_LINEAR_CLEAR_DEPTH)
+          : undefined;
     paths.push(...pathsForGroove(part, index, grooveRadius, stepoverPercent(grooveTool)).map((path) => ({
       ...path,
       toolNumber: grooveTool.toolNumber,
       toolDiameter: grooveTool.diameter,
-      ...(atcTooling && groove.kind === "slot" ? { depth: ATC_DRAWER_SLOT_DEPTH } : {}),
-      ...(atcTooling && groove.kind !== "slot" ? { depth: Math.min(part.thickness, ATC_T5_LINEAR_CLEAR_DEPTH) } : {}),
+      ...(grooveDepth != null ? { depth: grooveDepth } : {}),
     })));
   });
   return paths;

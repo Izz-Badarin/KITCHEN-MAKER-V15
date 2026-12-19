@@ -536,6 +536,10 @@ var WORKSHOP_165_SNAPSHOT = {
   mdfThk: 19,
   backThk: 5,
   dividerDeduct: 33,
+  holeDiameter: 4.9,
+  slideHoleDiameter: 4.9,
+  railHoleDiameter: 4.02,
+  kickHeight: 115,
   shelfHoleCenter: 39,
   shelfHoleSpacing: 32,
   shelfHolesPerSide: 3,
@@ -553,6 +557,10 @@ var WORKSHOP_165_SNAPSHOT = {
 };
 var QARNAWI_WORKSHOP_SNAPSHOT = {
   ...WORKSHOP_165_SNAPSHOT,
+  holeDiameter: 4.9,
+  slideHoleDiameter: 4.9,
+  railHoleDiameter: 4.02,
+  kickHeight: 115,
   shelfGapMin: 400,
   shelfGapMax: 450,
   shelfGapTarget: 425,
@@ -809,11 +817,29 @@ function migrateManufacturingMethods(raw) {
         if (item.id === QARNAWI_METHOD_ID) {
           const isLegacyWorkshopWs = rawWs.shelfHoleCenter === 39 && rawWs.shelfHolesPerSide === 3 && rawWs.shelfFrontSetback === 5 && rawWs.shelfGapMin == null;
           return {
-            workshopSettings: isLegacyWorkshopWs ? { ...rawWs, ...QARNAWI_WORKSHOP_SNAPSHOT } : { ...QARNAWI_WORKSHOP_SNAPSHOT, ...rawWs, kickInNesting: true }
+            workshopSettings: isLegacyWorkshopWs ? { ...rawWs, ...QARNAWI_WORKSHOP_SNAPSHOT } : {
+              ...QARNAWI_WORKSHOP_SNAPSHOT,
+              ...rawWs,
+              holeDiameter: rawWs.holeDiameter ?? 4.9,
+              slideHoleDiameter: rawWs.slideHoleDiameter ?? 4.9,
+              railHoleDiameter: rawWs.railHoleDiameter ?? 4.02,
+              kickHeight: rawWs.kickHeight ?? 115,
+              kickInNesting: true
+            }
           };
         }
         if (item.id === IZZAT_METHOD_ID || item.id === WORKSHOP_METHOD_ID) {
-          return { workshopSettings: { ...rawWs, kickInNesting: true } };
+          return {
+            workshopSettings: {
+              ...WORKSHOP_165_SNAPSHOT,
+              ...rawWs,
+              holeDiameter: rawWs.holeDiameter ?? 4.9,
+              slideHoleDiameter: rawWs.slideHoleDiameter ?? 4.9,
+              railHoleDiameter: rawWs.railHoleDiameter ?? 4.02,
+              kickHeight: rawWs.kickHeight ?? 115,
+              kickInNesting: true
+            }
+          };
         }
         return { workshopSettings: rawWs };
       })()
@@ -859,6 +885,10 @@ function applyMethodWorkshopSettings(S, method) {
     mdfThk: ws.mdfThk ?? S.mdfThk,
     backThk: ws.backThk ?? S.backThk,
     dividerDeduct: ws.dividerDeduct ?? S.dividerDeduct,
+    holeDiameter: ws.holeDiameter ?? S.holeDiameter,
+    slideHoleDiameter: ws.slideHoleDiameter ?? S.slideHoleDiameter,
+    railHoleDiameter: ws.railHoleDiameter ?? S.railHoleDiameter ?? 4.02,
+    kickHeight: ws.kickHeight ?? S.kickHeight,
     shelfGapMin: ws.shelfGapMin ?? S.shelfGapMin,
     shelfGapMax: ws.shelfGapMax ?? S.shelfGapMax,
     shelfGapTarget: ws.shelfGapTarget ?? S.shelfGapTarget,
@@ -1301,6 +1331,16 @@ function migrateSettings(raw) {
   if (base.activeMethodId === IZZAT_METHOD_ID || base.activeMethodId === QARNAWI_METHOD_ID || base.activeMethodId === WORKSHOP_METHOD_ID) {
     base.kickInNesting = true;
   }
+  if (base.activeMethodId === IZZAT_METHOD_ID || base.activeMethodId === QARNAWI_METHOD_ID) {
+    base.holeDiameter = 4.9;
+    base.slideHoleDiameter = 4.9;
+    base.railHoleDiameter = raw?.railHoleDiameter ?? 4.02;
+    if (raw?.kickHeight == null || raw.kickHeight === 100) base.kickHeight = 115;
+  }
+  if (raw?.railHoleDiameter == null) base.railHoleDiameter = 4.02;
+  if (raw?.cncSimulation?.grooveDepth == null || raw.cncSimulation.grooveDepth === 6) {
+    base.cncSimulation.grooveDepth = 10;
+  }
   if (base.activeMethodId === QARNAWI_METHOD_ID) {
     const isLegacyQarnawi = raw?.shelfHoleCenter === 39 && raw?.shelfHolesPerSide === 3 && raw?.shelfFrontSetback === 5 && raw?.shelfGapMin == null;
     if (isLegacyQarnawi || raw?.shelfHoleCenter == null) {
@@ -1338,6 +1378,7 @@ var DEFAULT_SETTINGS = {
   bitDiameter: 4,
   holeDiameter: 4.9,
   slideHoleDiameter: 4.9,
+  railHoleDiameter: 4.02,
   shelfGapMin: 300,
   shelfGapMax: 350,
   shelfGapTarget: 325,
@@ -1346,7 +1387,7 @@ var DEFAULT_SETTINGS = {
   shelfHoleCenter: 39,
   shelfHoleSpacing: 32,
   shelfHolesPerSide: 3,
-  kickHeight: 100,
+  kickHeight: 115,
   kickDepth: 50,
   doorGap: 3,
   dividerDeduct: 33,
@@ -1457,7 +1498,7 @@ var DEFAULT_SETTINGS = {
     safeZ: 25,
     origin: "bottom-left",
     materialZZero: "bottom",
-    grooveDepth: 6,
+    grooveDepth: 10,
     tabCount: 4,
     tabWidth: 12,
     tabThickness: 2,

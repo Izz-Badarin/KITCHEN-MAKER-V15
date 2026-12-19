@@ -643,6 +643,16 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
   ) {
     base.kickInNesting = true;
   }
+  if (base.activeMethodId === IZZAT_METHOD_ID || base.activeMethodId === QARNAWI_METHOD_ID) {
+    base.holeDiameter = 4.9;
+    base.slideHoleDiameter = 4.9;
+    base.railHoleDiameter = raw?.railHoleDiameter ?? 4.02;
+    if (raw?.kickHeight == null || raw.kickHeight === 100) base.kickHeight = 115;
+  }
+  if (raw?.railHoleDiameter == null) base.railHoleDiameter = 4.02;
+  if (raw?.cncSimulation?.grooveDepth == null || raw.cncSimulation.grooveDepth === 6) {
+    base.cncSimulation.grooveDepth = 10;
+  }
   if (base.activeMethodId === QARNAWI_METHOD_ID) {
     const isLegacyQarnawi =
       raw?.shelfHoleCenter === 39 &&
@@ -684,6 +694,7 @@ export const DEFAULT_SETTINGS: Settings = {
   bitDiameter: 4.0,
   holeDiameter: 4.9,
   slideHoleDiameter: 4.9,
+  railHoleDiameter: 4.02,
   shelfGapMin: 300,
   shelfGapMax: 350,
   shelfGapTarget: 325,
@@ -692,7 +703,7 @@ export const DEFAULT_SETTINGS: Settings = {
   shelfHoleCenter: 39,
   shelfHoleSpacing: 32,
   shelfHolesPerSide: 3,
-  kickHeight: 100,
+  kickHeight: 115,
   kickDepth: 50,
   doorGap: 3,
   dividerDeduct: 33,
@@ -799,7 +810,7 @@ export const DEFAULT_SETTINGS: Settings = {
     safeZ: 25,
     origin: "bottom-left",
     materialZZero: "bottom",
-    grooveDepth: 6,
+    grooveDepth: 10,
     tabCount: 4,
     tabWidth: 12,
     tabThickness: 2,
@@ -1706,6 +1717,7 @@ export const SETTINGS_META: { key: keyof Settings; label: string; unit: string; 
   { key: "bitDiameter", label: "Router bit diameter", unit: "mm", group: "Drilling" },
   { key: "holeDiameter", label: "Shelf pin hole diameter", unit: "mm", group: "Drilling" },
   { key: "slideHoleDiameter", label: "Drawer slide hole diameter", unit: "mm", group: "Drilling" },
+  { key: "railHoleDiameter", label: "Hanging rail hanger hole diameter", unit: "mm", group: "Drilling" },
   { key: "grooveWidth", label: "Drawer groove width", unit: "mm", group: "Drilling" },
   { key: "grooveFromBottom", label: "Groove distance from bottom", unit: "mm", group: "Drilling" },
   { key: "grooveShorter", label: "Groove shorter than slider by", unit: "mm", group: "Drilling" },

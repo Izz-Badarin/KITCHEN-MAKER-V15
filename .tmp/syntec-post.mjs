@@ -821,568 +821,6 @@ function optimizeAtcOperationSequence(operations, profile) {
   };
 }
 
-// src/lib/cutoutChecks.ts
-function cutoutBounds(cutout) {
-  if (cutout.shape === "circle") {
-    const radius = (cutout.diameter ?? 0) / 2;
-    return { left: cutout.x - radius, right: cutout.x + radius, bottom: cutout.y - radius, top: cutout.y + radius };
-  }
-  return {
-    left: cutout.x,
-    right: cutout.x + (cutout.width ?? 0),
-    bottom: cutout.y,
-    top: cutout.y + (cutout.height ?? 0)
-  };
-}
-function overlaps(a, b) {
-  return a.left < b.right - 0.01 && a.right > b.left + 0.01 && a.bottom < b.top - 0.01 && a.top > b.bottom + 0.01;
-}
-function circleIntersectsBounds(circle, bounds) {
-  const nearestX = Math.max(bounds.left, Math.min(circle.x, bounds.right));
-  const nearestY = Math.max(bounds.bottom, Math.min(circle.y, bounds.top));
-  return Math.hypot(circle.x - nearestX, circle.y - nearestY) < circle.radius - 0.01;
-}
-function cutoutIntersectsHole(cutout, hole) {
-  const holeCircle = { x: hole.x, y: hole.y, radius: hole.dia / 2 };
-  if (cutout.shape === "circle") {
-    return Math.hypot(cutout.x - holeCircle.x, cutout.y - holeCircle.y) < (cutout.diameter ?? 0) / 2 + holeCircle.radius - 0.01;
-  }
-  return circleIntersectsBounds(holeCircle, cutoutBounds(cutout));
-}
-function grooveBounds(groove) {
-  return {
-    left: Math.min(groove.x1, groove.x2),
-    right: Math.max(groove.x1, groove.x2),
-    bottom: Math.min(groove.y1, groove.y2),
-    top: Math.max(groove.y1, groove.y2)
-  };
-}
-function pointInPolygon(x, y, polygon) {
-  let inside = false;
-  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
-    const [xi, yi] = polygon[i];
-    const [xj, yj] = polygon[j];
-    if (yi > y !== yj > y && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
-  }
-  return inside;
-}
-function distanceToSegment(px, py, ax, ay, bx, by) {
-  const dx = bx - ax;
-  const dy = by - ay;
-  const lengthSquared = dx * dx + dy * dy;
-  const t = lengthSquared === 0 ? 0 : Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lengthSquared));
-  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
-}
-function cutoutFitsPolygon(cutout, outline) {
-  if (outline.length < 3) return false;
-  if (cutout.shape === "circle") {
-    const radius = (cutout.diameter ?? 0) / 2;
-    return pointInPolygon(cutout.x, cutout.y, outline) && outline.every(([x, y], i) => {
-      const [nx, ny] = outline[(i + 1) % outline.length];
-      return distanceToSegment(cutout.x, cutout.y, x, y, nx, ny) >= radius - 0.01;
-    });
-  }
-  const bounds = cutoutBounds(cutout);
-  const corners = [
-    [bounds.left, bounds.bottom],
-    [bounds.right, bounds.bottom],
-    [bounds.right, bounds.top],
-    [bounds.left, bounds.top]
-  ];
-  if (!corners.every(([x, y]) => pointInPolygon(x, y, outline))) return false;
-  const intersects = (a, b, c, d) => {
-    const cross = (p, q, r) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
-    const abC = cross(a, b, c);
-    const abD = cross(a, b, d);
-    const cdA = cross(c, d, a);
-    const cdB = cross(c, d, b);
-    return abC * abD < -0.01 && cdA * cdB < -0.01;
-  };
-  for (let i = 0; i < outline.length; i++) {
-    const edgeA = outline[i];
-    const edgeB = outline[(i + 1) % outline.length];
-    if (corners.some((corner, j) => intersects(corner, corners[(j + 1) % corners.length], edgeA, edgeB))) return false;
-  }
-  return true;
-}
-function cutoutGeometryIssues(part) {
-  const cutouts = part.cutouts ?? [];
-  const issues = [];
-  for (let i = 0; i < cutouts.length; i++) {
-    const cutout = cutouts[i];
-    const name = cutout.label || cutout.id;
-    if (part.shape === "poly" && !cutoutFitsPolygon(cutout, part.outline)) {
-      issues.push(`Cutout "${name}" does not fit entirely within the shaped panel outline.`);
-    }
-    for (const hole of part.holes) {
-      if (cutoutIntersectsHole(cutout, hole)) {
-        issues.push(`Cutout "${name}" intersects a ${hole.kind} drilling hole (\xD8${hole.dia}mm).`);
-      }
-    }
-    for (const groove of part.grooves) {
-      if (overlaps(cutoutBounds(cutout), grooveBounds(groove))) {
-        issues.push(`Cutout "${name}" intersects a ${groove.kind === "slot" ? "slot" : "groove"}.`);
-      }
-    }
-    for (let j = i + 1; j < cutouts.length; j++) {
-      const other = cutouts[j];
-      let intersects;
-      if (cutout.shape === "circle" && other.shape === "circle") {
-        intersects = Math.hypot(cutout.x - other.x, cutout.y - other.y) < ((cutout.diameter ?? 0) + (other.diameter ?? 0)) / 2 - 0.01;
-      } else if (cutout.shape === "circle") {
-        intersects = circleIntersectsBounds({ x: cutout.x, y: cutout.y, radius: (cutout.diameter ?? 0) / 2 }, cutoutBounds(other));
-      } else if (other.shape === "circle") {
-        intersects = circleIntersectsBounds({ x: other.x, y: other.y, radius: (other.diameter ?? 0) / 2 }, cutoutBounds(cutout));
-      } else {
-        intersects = overlaps(cutoutBounds(cutout), cutoutBounds(other));
-      }
-      if (intersects) issues.push(`Cutouts "${name}" and "${other.label || other.id}" overlap.`);
-    }
-  }
-  return issues;
-}
-
-// src/lib/toolpath.ts
-function toolpathGeometrySignature(part) {
-  return JSON.stringify({
-    w: part.w,
-    h: part.h,
-    thickness: part.thickness,
-    shape: part.shape,
-    outline: part.outline,
-    holes: part.holes.map(({ x, y, dia, depth, kind }) => ({ x, y, dia, depth, kind })),
-    grooves: part.grooves.map(({ x1, y1, x2, y2, width, kind }) => ({ x1, y1, x2, y2, width, kind })),
-    cutouts: (part.cutouts ?? []).map(({ shape, x, y, width, height, diameter }) => ({ shape, x, y, width, height, diameter }))
-  });
-}
-function stepoverPercent(tool) {
-  return Number.isFinite(tool.stepOverPercent) && tool.stepOverPercent > 0 ? Math.min(tool.stepOverPercent, 100) : 40;
-}
-function selectedTool(profile, toolNumber, kind) {
-  const tool = profile.tools?.find((candidate) => candidate.toolNumber === toolNumber && candidate.enabled && candidate.kind === kind) ?? profile.tools?.find((candidate) => candidate.enabled && candidate.kind === kind);
-  if (tool) return tool;
-  return {
-    toolNumber,
-    name: kind === "drill" ? "Drill" : "Router tool",
-    kind,
-    enabled: true,
-    diameter: profile.toolDiameter,
-    maxStepDown: profile.maxStepDown,
-    stepOverPercent: 40,
-    spindleSpeed: profile.spindleSpeed,
-    feedRate: profile.feedRate,
-    plungeRate: profile.plungeRate
-  };
-}
-function toolAssignments(input, drillToolDiameter) {
-  if (typeof input === "number") {
-    const profile = {
-      id: "legacy",
-      name: "Legacy tool",
-      controller: "grbl",
-      spindleSpeed: 0,
-      spindleSpeedConfigured: false,
-      toolDiameter: input,
-      maxStepDown: 3,
-      feedRate: 2400,
-      plungeRate: 600,
-      rapidRate: 6e3,
-      tools: [],
-      activeCutToolNumber: 1,
-      activeDrillToolNumber: 2
-    };
-    return {
-      profile,
-      cutTool: selectedTool(profile, 1, "router"),
-      drillTool: { ...selectedTool(profile, 2, "router"), diameter: drillToolDiameter ?? input }
-    };
-  }
-  const atcCutTool = input.operationToolingId === ATC_OPERATION_TOOLING_RULES_ID ? input.tools.find((tool) => tool.toolNumber === ATC_T4_CUT_TOOL_NUMBER) : void 0;
-  return {
-    profile: input,
-    cutTool: atcCutTool ?? selectedTool(input, input.activeCutToolNumber, "router"),
-    drillTool: input.activeDrillToolNumber === 0 ? selectedTool(input, input.activeCutToolNumber, "router") : selectedTool(input, input.activeDrillToolNumber, "drill")
-  };
-}
-function offsetPolygon(points, offset) {
-  if (points.length < 3 || !points.every(([x, y]) => Number.isFinite(x) && Number.isFinite(y))) return null;
-  const area = points.reduce((sum, [x, y], i) => {
-    const [nx, ny] = points[(i + 1) % points.length];
-    return sum + x * ny - nx * y;
-  }, 0) / 2;
-  if (Math.abs(area) < 0.01) return null;
-  const orientation = area > 0 ? 1 : -1;
-  const edges = points.map((point, index) => {
-    const next = points[(index + 1) % points.length];
-    const dx = next[0] - point[0];
-    const dy = next[1] - point[1];
-    const length = Math.hypot(dx, dy);
-    if (length < 0.01) return null;
-    const nx = orientation * dy / length;
-    const ny = -orientation * dx / length;
-    return { point: [point[0] + nx * offset, point[1] + ny * offset], dx, dy };
-  });
-  if (edges.some((edge) => edge === null)) return null;
-  const output = [];
-  for (let i = 0; i < edges.length; i++) {
-    const previous = edges[(i + edges.length - 1) % edges.length];
-    const current = edges[i];
-    const determinant = previous.dx * current.dy - previous.dy * current.dx;
-    if (Math.abs(determinant) < 1e-8) return null;
-    const qx = current.point[0] - previous.point[0];
-    const qy = current.point[1] - previous.point[1];
-    const t = (qx * current.dy - qy * current.dx) / determinant;
-    output.push([previous.point[0] + t * previous.dx, previous.point[1] + t * previous.dy]);
-  }
-  return output;
-}
-function rectanglePath(x, y, width, height, offset) {
-  if (![x, y, width, height, offset].every(Number.isFinite) || width <= 0 || height <= 0) return null;
-  const w = width + offset * 2;
-  const h = height + offset * 2;
-  if (w <= 0 || h <= 0) return null;
-  return [[x - offset, y - offset], [x + width + offset, y - offset], [x + width + offset, y + height + offset], [x - offset, y + height + offset]];
-}
-function pathsForGroove(part, grooveIndex, toolRadius, stepOverPercent) {
-  const groove = part.grooves[grooveIndex];
-  const horizontal = Math.abs(groove.x2 - groove.x1) >= Math.abs(groove.y2 - groove.y1);
-  const toolDiameter = toolRadius * 2;
-  if (groove.width < toolDiameter) return [];
-  const laneSpacing = toolDiameter * Math.min(stepOverPercent, 100) / 100;
-  const passCount = Math.max(1, Math.ceil((groove.width - toolDiameter) / laneSpacing) + 1);
-  const lineOffsets = Array.from(
-    { length: passCount },
-    (_, index) => passCount === 1 ? 0 : -groove.width / 2 + toolRadius + index * (groove.width - toolDiameter) / (passCount - 1)
-  );
-  if (horizontal) {
-    const left = Math.min(groove.x1, groove.x2) + toolRadius;
-    const right = Math.max(groove.x1, groove.x2) - toolRadius;
-    const centerY = (groove.y1 + groove.y2) / 2;
-    return right > left ? lineOffsets.map((offset, index) => ({
-      id: `groove-${grooveIndex}-pass-${index + 1}`,
-      kind: "groove",
-      points: [[left, centerY + offset], [right, centerY + offset]],
-      closed: false
-    })) : [];
-  }
-  const bottom = Math.min(groove.y1, groove.y2) + toolRadius;
-  const top = Math.max(groove.y1, groove.y2) - toolRadius;
-  const centerX = (groove.x1 + groove.x2) / 2;
-  return top > bottom ? lineOffsets.map((offset, index) => ({
-    id: `groove-${grooveIndex}-pass-${index + 1}`,
-    kind: "groove",
-    points: [[centerX + offset, bottom], [centerX + offset, top]],
-    closed: false
-  })) : [];
-}
-function generateToolpaths(part, toolInput, drillToolDiameter) {
-  const { cutTool, drillTool } = toolAssignments(toolInput, drillToolDiameter);
-  const toolDiameter = cutTool.diameter;
-  if (!Number.isFinite(toolDiameter) || toolDiameter <= 0 || !Number.isFinite(drillTool.diameter) || drillTool.diameter <= 0) return [];
-  const atcTooling = typeof toolInput !== "number" && toolInput.operationToolingId === ATC_OPERATION_TOOLING_RULES_ID;
-  const t5RawTool = atcTooling ? toolInput.tools.find((tool) => tool.toolNumber === ATC_T5_LINEAR_CLEAR_TOOL_NUMBER) : void 0;
-  const t5ClearTool = t5RawTool && t5RawTool.enabled && t5RawTool.kind === "router" ? t5RawTool : void 0;
-  const t4CutTool = atcTooling ? toolInput.tools.find((tool) => tool.toolNumber === ATC_T4_CUT_TOOL_NUMBER) : void 0;
-  const radius = toolDiameter / 2;
-  const boundary = part.shape === "poly" && part.outline.length >= 3 ? offsetPolygon(part.outline, radius) : rectanglePath(0, 0, part.w, part.h, radius);
-  const paths = [];
-  if (boundary) paths.push({ id: "part-profile", kind: "profile", points: boundary, closed: true, toolNumber: cutTool.toolNumber, toolDiameter });
-  for (const cutout of part.cutouts ?? []) {
-    if (cutout.shape === "circle") {
-      const pathRadius = (cutout.diameter ?? 0) / 2 - radius;
-      if (pathRadius > 0) paths.push({ id: `cutout-${cutout.id}`, kind: "cutout", center: [cutout.x, cutout.y], radius: pathRadius, closed: true, toolNumber: cutTool.toolNumber, toolDiameter });
-    } else {
-      const points = rectanglePath(cutout.x, cutout.y, cutout.width ?? 0, cutout.height ?? 0, -radius);
-      if (points) paths.push({ id: `cutout-${cutout.id}`, kind: "cutout", points, closed: true, toolNumber: cutTool.toolNumber, toolDiameter });
-    }
-  }
-  part.holes.forEach((hole, index) => {
-    const assignedHoleTool = atcTooling ? t4CutTool ?? cutTool : drillTool.kind === "drill" && Math.abs(hole.dia - drillTool.diameter) <= 0.1 ? drillTool : drillTool.kind === "router" ? drillTool : cutTool;
-    const holeDepth = atcTooling && (hole.kind === "shelf" || hole.kind === "slide") ? ATC_SHELF_DRAWER_HOLE_DEPTH : hole.depth;
-    if (assignedHoleTool.kind === "drill" && Math.abs(hole.dia - assignedHoleTool.diameter) <= 0.1) {
-      paths.push({
-        id: `hole-${index}`,
-        kind: "hole",
-        center: [hole.x, hole.y],
-        radius: 0,
-        closed: false,
-        toolNumber: assignedHoleTool.toolNumber,
-        toolDiameter: assignedHoleTool.diameter,
-        depth: holeDepth
-      });
-      return;
-    }
-    const holeTool = assignedHoleTool;
-    const pathRadius = (hole.dia - holeTool.diameter) / 2;
-    if (pathRadius > 0) {
-      const laneSpacing = holeTool.diameter * stepoverPercent(holeTool) / 100;
-      let ring = 1;
-      for (let radius2 = pathRadius; radius2 > 0.1; radius2 -= laneSpacing) {
-        paths.push({
-          id: `hole-${index}-ring-${ring++}`,
-          kind: "hole",
-          center: [hole.x, hole.y],
-          radius: radius2,
-          closed: true,
-          toolNumber: holeTool.toolNumber,
-          toolDiameter: holeTool.diameter,
-          depth: holeDepth
-        });
-      }
-      if (atcTooling || pathRadius > holeTool.diameter / 2) {
-        paths.push({
-          id: `hole-${index}-center`,
-          kind: "hole",
-          center: [hole.x, hole.y],
-          radius: 0,
-          closed: false,
-          toolNumber: holeTool.toolNumber,
-          toolDiameter: holeTool.diameter,
-          depth: holeDepth
-        });
-      }
-    } else {
-      paths.push({
-        id: `hole-${index}`,
-        kind: "hole",
-        center: [hole.x, hole.y],
-        radius: 0,
-        closed: false,
-        toolNumber: holeTool.toolNumber,
-        toolDiameter: holeTool.diameter,
-        depth: holeDepth
-      });
-    }
-  });
-  part.grooves.forEach((groove, index) => {
-    let grooveTool = cutTool;
-    if (atcTooling) {
-      if (groove.kind === "slot") {
-        grooveTool = t4CutTool ?? cutTool;
-      } else if (t5ClearTool && t5ClearTool.diameter <= groove.width + 0.01 && (groove.kind !== "back-groove" || groove.width >= t5ClearTool.diameter)) {
-        grooveTool = t5ClearTool;
-      } else {
-        const fittingRouters = toolInput.tools.filter((tool) => tool.enabled && tool.kind === "router" && tool.diameter > 0 && tool.diameter <= groove.width + 0.01).sort((a, b) => {
-          const aPref = a.toolShape === "grooving-cutter" ? 1 : 0;
-          const bPref = b.toolShape === "grooving-cutter" ? 1 : 0;
-          if (aPref !== bPref) return bPref - aPref;
-          return b.diameter - a.diameter;
-        });
-        grooveTool = fittingRouters[0] ?? t4CutTool ?? cutTool;
-      }
-    }
-    const grooveRadius = grooveTool.diameter / 2;
-    paths.push(...pathsForGroove(part, index, grooveRadius, stepoverPercent(grooveTool)).map((path2) => ({
-      ...path2,
-      toolNumber: grooveTool.toolNumber,
-      toolDiameter: grooveTool.diameter,
-      ...atcTooling && groove.kind === "slot" ? { depth: ATC_DRAWER_SLOT_DEPTH } : {},
-      ...atcTooling && groove.kind !== "slot" ? { depth: Math.min(part.thickness, ATC_T5_LINEAR_CLEAR_DEPTH) } : {}
-    })));
-  });
-  return paths;
-}
-function pathBounds(path2, expansion) {
-  if (path2.center && path2.radius != null) {
-    const radius = path2.radius + expansion;
-    return { left: path2.center[0] - radius, right: path2.center[0] + radius, bottom: path2.center[1] - radius, top: path2.center[1] + radius };
-  }
-  const points = path2.points ?? [];
-  if (!points.length) return null;
-  return {
-    left: Math.min(...points.map(([x]) => x)) - expansion,
-    right: Math.max(...points.map(([x]) => x)) + expansion,
-    bottom: Math.min(...points.map(([, y]) => y)) - expansion,
-    top: Math.max(...points.map(([, y]) => y)) + expansion
-  };
-}
-function pointRectDistance(x, y, rect) {
-  return Math.hypot(Math.max(rect.left - x, 0, x - rect.right), Math.max(rect.bottom - y, 0, y - rect.top));
-}
-function segmentsIntersect(a, b, c, d) {
-  const cross = (p, q, r) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
-  const abC = cross(a, b, c);
-  const abD = cross(a, b, d);
-  const cdA = cross(c, d, a);
-  const cdB = cross(c, d, b);
-  return abC * abD < 0 && cdA * cdB < 0;
-}
-function pointSegmentDistance(point, a, b) {
-  const dx = b[0] - a[0];
-  const dy = b[1] - a[1];
-  const lengthSquared = dx * dx + dy * dy;
-  const t = lengthSquared === 0 ? 0 : Math.max(0, Math.min(1, ((point[0] - a[0]) * dx + (point[1] - a[1]) * dy) / lengthSquared));
-  return Math.hypot(point[0] - (a[0] + t * dx), point[1] - (a[1] + t * dy));
-}
-function segmentRectDistance(a, b, rect) {
-  const corners = [[rect.left, rect.bottom], [rect.right, rect.bottom], [rect.right, rect.top], [rect.left, rect.top]];
-  if (a[0] >= rect.left && a[0] <= rect.right && a[1] >= rect.bottom && a[1] <= rect.top || b[0] >= rect.left && b[0] <= rect.right && b[1] >= rect.bottom && b[1] <= rect.top || corners.some((corner, index) => segmentsIntersect(a, b, corner, corners[(index + 1) % corners.length]))) return 0;
-  return Math.min(
-    pointRectDistance(a[0], a[1], rect),
-    pointRectDistance(b[0], b[1], rect),
-    ...corners.map((corner) => pointSegmentDistance(corner, a, b))
-  );
-}
-function pathHitsClamp(path2, clamp, toolRadius) {
-  const rect = { left: clamp.x, right: clamp.x + clamp.width, bottom: clamp.y, top: clamp.y + clamp.height };
-  if (path2.center && path2.radius != null) {
-    const minDistance = pointRectDistance(path2.center[0], path2.center[1], rect);
-    const maxDistance = Math.max(
-      ...[
-        [rect.left, rect.bottom],
-        [rect.right, rect.bottom],
-        [rect.right, rect.top],
-        [rect.left, rect.top]
-      ].map(([x, y]) => Math.hypot(path2.center[0] - x, path2.center[1] - y))
-    );
-    return minDistance <= path2.radius + toolRadius && maxDistance >= Math.max(0, path2.radius - toolRadius);
-  }
-  const points = path2.points ?? [];
-  const segments = points.slice(1).map((point, index) => [points[index], point]);
-  if (path2.closed && points.length > 2) segments.push([points[points.length - 1], points[0]]);
-  return segments.some(([a, b]) => segmentRectDistance(a, b, rect) <= toolRadius);
-}
-function validateToolpathSetup(part, profile, setup, paths = generateToolpaths(part, profile)) {
-  const issues = [];
-  for (const message of cutoutGeometryIssues(part)) issues.push({ level: "error", message });
-  for (let i = 0; i < part.holes.length; i++) {
-    for (let j = i + 1; j < part.holes.length; j++) {
-      const a = part.holes[i];
-      const b = part.holes[j];
-      if (Math.hypot(a.x - b.x, a.y - b.y) < (a.dia + b.dia) / 2 - 0.01) {
-        issues.push({ level: "error", message: `${a.kind} and ${b.kind} drilling holes overlap; their cutter sweeps collide.` });
-      }
-    }
-    const hole = part.holes[i];
-    for (const groove of part.grooves) {
-      const bounds = { left: Math.min(groove.x1, groove.x2), right: Math.max(groove.x1, groove.x2), bottom: Math.min(groove.y1, groove.y2), top: Math.max(groove.y1, groove.y2) };
-      const nearestX = Math.max(bounds.left, Math.min(hole.x, bounds.right));
-      const nearestY = Math.max(bounds.bottom, Math.min(hole.y, bounds.top));
-      if (Math.hypot(hole.x - nearestX, hole.y - nearestY) < hole.dia / 2 - 0.01) {
-        issues.push({ level: "error", message: `${hole.kind} drilling hole intersects a ${groove.kind === "slot" ? "slot" : "groove"} cutter path.` });
-      }
-    }
-  }
-  for (let i = 0; i < part.grooves.length; i++) {
-    const a = part.grooves[i];
-    const aBounds = { left: Math.min(a.x1, a.x2), right: Math.max(a.x1, a.x2), bottom: Math.min(a.y1, a.y2), top: Math.max(a.y1, a.y2) };
-    for (let j = i + 1; j < part.grooves.length; j++) {
-      const b = part.grooves[j];
-      const bBounds = { left: Math.min(b.x1, b.x2), right: Math.max(b.x1, b.x2), bottom: Math.min(b.y1, b.y2), top: Math.max(b.y1, b.y2) };
-      if (aBounds.left < bBounds.right && aBounds.right > bBounds.left && aBounds.bottom < bBounds.top && aBounds.top > bBounds.bottom) {
-        issues.push({ level: "error", message: `${a.kind === "slot" ? "Slot" : "Groove"} and ${b.kind === "slot" ? "slot" : "groove"} cutter sweeps intersect.` });
-      }
-    }
-  }
-  const { cutTool, drillTool } = toolAssignments(profile);
-  const drillToolIsUsed = profile.activeDrillToolNumber !== 0 && paths.some((path2) => path2.toolNumber === profile.activeDrillToolNumber);
-  const positiveValues = [
-    [`T${cutTool.toolNumber} cutter diameter`, cutTool.diameter],
-    [`T${cutTool.toolNumber} maximum step-down`, cutTool.maxStepDown],
-    [`T${cutTool.toolNumber} cut feed`, cutTool.feedRate],
-    [`T${cutTool.toolNumber} plunge feed`, cutTool.plungeRate],
-    ...drillToolIsUsed ? [
-      [`T${drillTool.toolNumber} drill diameter`, drillTool.diameter],
-      [`T${drillTool.toolNumber} drill step-down`, drillTool.maxStepDown],
-      [`T${drillTool.toolNumber} drill feed`, drillTool.feedRate],
-      [`T${drillTool.toolNumber} drill plunge feed`, drillTool.plungeRate]
-    ] : [],
-    ["rapid rate", profile.rapidRate],
-    ["stock width", setup.stockWidth],
-    ["stock height", setup.stockHeight],
-    ["stock thickness", setup.stockThickness],
-    ["safe Z", setup.safeZ]
-  ];
-  for (const [label, value] of positiveValues) {
-    if (!Number.isFinite(value) || value <= 0) issues.push({ level: "error", message: `${label} must be a finite value greater than zero.` });
-  }
-  const toolNumbersUsed = new Set(paths.map((path2) => path2.toolNumber));
-  for (const toolNumber of toolNumbersUsed) {
-    const tool = profile.tools?.find((candidate) => candidate.toolNumber === toolNumber);
-    if (!tool && profile.tools?.length) {
-      issues.push({ level: "error", message: `T${toolNumber} is assigned to a toolpath but is missing from the machine profile.` });
-      continue;
-    }
-    if (!tool) continue;
-    if (!tool.enabled) issues.push({ level: "error", message: `T${toolNumber} is assigned to a toolpath but is disabled in the machine profile.` });
-    const unsupportedImportedShape = Boolean(tool.sourceRecordType) && (tool.toolShape === "unknown" || !["end-mill", "slot-drill", "drill"].includes(tool.toolShape ?? ""));
-    if (unsupportedImportedShape) {
-      issues.push({ level: "error", message: `T${toolNumber} is ${tool.toolShape}; the 2D toolpath simulator only supports round end mills and drills.` });
-    }
-    const processValuesCheckedAbove = toolNumber === cutTool.toolNumber || drillToolIsUsed && toolNumber === drillTool.toolNumber;
-    if (!processValuesCheckedAbove && [tool.diameter, tool.maxStepDown, tool.feedRate, tool.plungeRate].some((value) => !Number.isFinite(value) || value <= 0)) {
-      issues.push({ level: "error", message: `T${toolNumber} must have positive finite diameter, step-down, cutting feed, and plunge feed values.` });
-    }
-    const spindleSpeed = tool.spindleSpeed > 0 ? tool.spindleSpeed : profile.spindleSpeedConfigured ? profile.spindleSpeed : 0;
-    if (!Number.isFinite(spindleSpeed) || spindleSpeed <= 0) {
-      issues.push({ level: "error", message: `T${toolNumber} must have a positive finite spindle RPM from its TDB record or machine profile.` });
-    }
-    if (!Number.isFinite(tool.stepOverPercent) || tool.stepOverPercent <= 0 || tool.stepOverPercent > 100) {
-      issues.push({ level: "error", message: `T${toolNumber} stepover must be greater than zero and at most 100% of cutter diameter.` });
-    }
-  }
-  for (const path2 of paths) {
-    if (path2.depth != null && (!Number.isFinite(path2.depth) || path2.depth <= 0 || path2.depth > part.thickness)) {
-      issues.push({ level: "error", message: `${path2.kind} toolpath depth must be greater than zero and no deeper than the part thickness (${part.thickness}mm).` });
-    }
-  }
-  if (setup.stockThickness + 0.01 < part.thickness) {
-    issues.push({ level: "error", message: `Stock thickness (${setup.stockThickness}mm) is less than the part cutting depth (${part.thickness}mm).` });
-  }
-  if (!paths.some((path2) => path2.kind === "profile")) {
-    issues.push({ level: "error", message: "The part outline cannot be offset into a valid cutter path." });
-  }
-  part.holes.forEach((hole, holeIndex) => {
-    const holePaths2 = paths.filter((path2) => path2.id === `hole-${holeIndex}` || path2.id.startsWith(`hole-${holeIndex}-`));
-    const pathTool = holePaths2.length ? profile.tools?.find((tool) => tool.toolNumber === holePaths2[0].toolNumber) : void 0;
-    const holeTool = pathTool ?? (drillTool.kind === "drill" ? drillTool : cutTool);
-    if (holeTool.kind === "drill") {
-      if (holeTool.diameter > hole.dia) issues.push({ level: "error", message: `T${holeTool.toolNumber} drill \xD8${holeTool.diameter}mm is larger than the ${hole.kind} hole \xD8${hole.dia}mm.` });
-      else if (Math.abs(hole.dia - holeTool.diameter) > 0.1) issues.push({ level: "warning", message: `${hole.kind} hole \xD8${hole.dia}mm differs from T${holeTool.toolNumber} drill \xD8${holeTool.diameter}mm; check the intended drilling strategy.` });
-    } else if (hole.kind === "hinge-screw" ? holeTool.diameter > hole.dia + 0.05 : holeTool.diameter >= hole.dia) {
-      issues.push({ level: "error", message: `T${holeTool.toolNumber} router \xD8${holeTool.diameter}mm cannot clear the ${hole.kind} hole \xD8${hole.dia}mm.` });
-    }
-    if (holePaths2.some((path2) => path2.depth != null && path2.depth > part.thickness)) {
-      issues.push({ level: "error", message: `The ${hole.kind} hole depth exceeds the part thickness.` });
-    }
-  });
-  (part.cutouts ?? []).forEach((cutout) => {
-    const tooSmall = cutout.shape === "circle" ? (cutout.diameter ?? 0) <= cutTool.diameter : Math.min(cutout.width ?? 0, cutout.height ?? 0) <= cutTool.diameter;
-    if (tooSmall) issues.push({ level: "error", message: `Cutout "${cutout.label || cutout.id}" is too small for T${cutTool.toolNumber} (\xD8${cutTool.diameter}mm).` });
-  });
-  part.grooves.forEach((groove, index) => {
-    const groovePath = paths.find((path2) => path2.id.startsWith(`groove-${index}-`));
-    const grooveTool = groovePath ? profile.tools?.find((tool2) => tool2.toolNumber === groovePath.toolNumber) : void 0;
-    const tool = grooveTool ?? cutTool;
-    if (groove.width < tool.diameter) issues.push({ level: "error", message: `${groove.kind === "slot" ? "Slot" : "Groove"} width ${groove.width}mm is smaller than T${tool.toolNumber} (\xD8${tool.diameter}mm).` });
-  });
-  const stockLeft = (part.w - setup.stockWidth) / 2;
-  const stockBottom = (part.h - setup.stockHeight) / 2;
-  for (const path2 of paths) {
-    const swept = pathBounds(path2, path2.toolDiameter / 2);
-    if (swept && (swept.left < stockLeft - 0.01 || swept.right > stockLeft + setup.stockWidth + 0.01 || swept.bottom < stockBottom - 0.01 || swept.top > stockBottom + setup.stockHeight + 0.01)) {
-      issues.push({ level: "error", message: `The ${path2.kind} cutter path does not fit inside the configured stock.` });
-      break;
-    }
-    if (!swept) continue;
-    for (const clamp of setup.clamps) {
-      if (![clamp.x, clamp.y, clamp.width, clamp.height].every(Number.isFinite) || clamp.width <= 0 || clamp.height <= 0) {
-        issues.push({ level: "error", message: "Clamp zones must have finite coordinates and positive width/height." });
-        break;
-      }
-      const clampRight = clamp.x + clamp.width;
-      const clampTop = clamp.y + clamp.height;
-      if (clamp.x < stockLeft || clamp.y < stockBottom || clampRight > stockLeft + setup.stockWidth || clampTop > stockBottom + setup.stockHeight) {
-        issues.push({ level: "warning", message: `Clamp "${clamp.id}" extends outside the configured stock area.` });
-      }
-      if (pathHitsClamp(path2, clamp, path2.toolDiameter / 2)) {
-        issues.push({ level: "error", message: `T${path2.toolNumber} ${path2.kind} cutter sweep may hit clamp "${clamp.id}".` });
-      }
-    }
-  }
-  return issues;
-}
-
 // src/lib/artcamTdb.ts
 var ARTCAM_TDB_TOOL_LIBRARY_ID = "artcam-2018-tdb-v1";
 
@@ -1398,6 +836,10 @@ var WORKSHOP_165_SNAPSHOT = {
   mdfThk: 19,
   backThk: 5,
   dividerDeduct: 33,
+  holeDiameter: 4.9,
+  slideHoleDiameter: 4.9,
+  railHoleDiameter: 4.02,
+  kickHeight: 115,
   shelfHoleCenter: 39,
   shelfHoleSpacing: 32,
   shelfHolesPerSide: 3,
@@ -1415,6 +857,10 @@ var WORKSHOP_165_SNAPSHOT = {
 };
 var QARNAWI_WORKSHOP_SNAPSHOT = {
   ...WORKSHOP_165_SNAPSHOT,
+  holeDiameter: 4.9,
+  slideHoleDiameter: 4.9,
+  railHoleDiameter: 4.02,
+  kickHeight: 115,
   shelfGapMin: 400,
   shelfGapMax: 450,
   shelfGapTarget: 425,
@@ -1671,11 +1117,29 @@ function migrateManufacturingMethods(raw) {
         if (item.id === QARNAWI_METHOD_ID) {
           const isLegacyWorkshopWs = rawWs.shelfHoleCenter === 39 && rawWs.shelfHolesPerSide === 3 && rawWs.shelfFrontSetback === 5 && rawWs.shelfGapMin == null;
           return {
-            workshopSettings: isLegacyWorkshopWs ? { ...rawWs, ...QARNAWI_WORKSHOP_SNAPSHOT } : { ...QARNAWI_WORKSHOP_SNAPSHOT, ...rawWs, kickInNesting: true }
+            workshopSettings: isLegacyWorkshopWs ? { ...rawWs, ...QARNAWI_WORKSHOP_SNAPSHOT } : {
+              ...QARNAWI_WORKSHOP_SNAPSHOT,
+              ...rawWs,
+              holeDiameter: rawWs.holeDiameter ?? 4.9,
+              slideHoleDiameter: rawWs.slideHoleDiameter ?? 4.9,
+              railHoleDiameter: rawWs.railHoleDiameter ?? 4.02,
+              kickHeight: rawWs.kickHeight ?? 115,
+              kickInNesting: true
+            }
           };
         }
         if (item.id === IZZAT_METHOD_ID || item.id === WORKSHOP_METHOD_ID) {
-          return { workshopSettings: { ...rawWs, kickInNesting: true } };
+          return {
+            workshopSettings: {
+              ...WORKSHOP_165_SNAPSHOT,
+              ...rawWs,
+              holeDiameter: rawWs.holeDiameter ?? 4.9,
+              slideHoleDiameter: rawWs.slideHoleDiameter ?? 4.9,
+              railHoleDiameter: rawWs.railHoleDiameter ?? 4.02,
+              kickHeight: rawWs.kickHeight ?? 115,
+              kickInNesting: true
+            }
+          };
         }
         return { workshopSettings: rawWs };
       })()
@@ -2113,6 +1577,16 @@ function migrateSettings(raw) {
   if (base.activeMethodId === IZZAT_METHOD_ID || base.activeMethodId === QARNAWI_METHOD_ID || base.activeMethodId === WORKSHOP_METHOD_ID) {
     base.kickInNesting = true;
   }
+  if (base.activeMethodId === IZZAT_METHOD_ID || base.activeMethodId === QARNAWI_METHOD_ID) {
+    base.holeDiameter = 4.9;
+    base.slideHoleDiameter = 4.9;
+    base.railHoleDiameter = raw?.railHoleDiameter ?? 4.02;
+    if (raw?.kickHeight == null || raw.kickHeight === 100) base.kickHeight = 115;
+  }
+  if (raw?.railHoleDiameter == null) base.railHoleDiameter = 4.02;
+  if (raw?.cncSimulation?.grooveDepth == null || raw.cncSimulation.grooveDepth === 6) {
+    base.cncSimulation.grooveDepth = 10;
+  }
   if (base.activeMethodId === QARNAWI_METHOD_ID) {
     const isLegacyQarnawi = raw?.shelfHoleCenter === 39 && raw?.shelfHolesPerSide === 3 && raw?.shelfFrontSetback === 5 && raw?.shelfGapMin == null;
     if (isLegacyQarnawi || raw?.shelfHoleCenter == null) {
@@ -2150,6 +1624,7 @@ var DEFAULT_SETTINGS = {
   bitDiameter: 4,
   holeDiameter: 4.9,
   slideHoleDiameter: 4.9,
+  railHoleDiameter: 4.02,
   shelfGapMin: 300,
   shelfGapMax: 350,
   shelfGapTarget: 325,
@@ -2158,7 +1633,7 @@ var DEFAULT_SETTINGS = {
   shelfHoleCenter: 39,
   shelfHoleSpacing: 32,
   shelfHolesPerSide: 3,
-  kickHeight: 100,
+  kickHeight: 115,
   kickDepth: 50,
   doorGap: 3,
   dividerDeduct: 33,
@@ -2269,7 +1744,7 @@ var DEFAULT_SETTINGS = {
     safeZ: 25,
     origin: "bottom-left",
     materialZZero: "bottom",
-    grooveDepth: 6,
+    grooveDepth: 10,
     tabCount: 4,
     tabWidth: 12,
     tabThickness: 2,
@@ -2490,6 +1965,572 @@ function normalizeDrawerProfiles(list) {
     out.splice(blumIdx >= 0 ? blumIdx + 1 : 1, 0, domicileProfile());
   }
   return out;
+}
+
+// src/lib/cutoutChecks.ts
+function cutoutBounds(cutout) {
+  if (cutout.shape === "circle") {
+    const radius = (cutout.diameter ?? 0) / 2;
+    return { left: cutout.x - radius, right: cutout.x + radius, bottom: cutout.y - radius, top: cutout.y + radius };
+  }
+  return {
+    left: cutout.x,
+    right: cutout.x + (cutout.width ?? 0),
+    bottom: cutout.y,
+    top: cutout.y + (cutout.height ?? 0)
+  };
+}
+function overlaps(a, b) {
+  return a.left < b.right - 0.01 && a.right > b.left + 0.01 && a.bottom < b.top - 0.01 && a.top > b.bottom + 0.01;
+}
+function circleIntersectsBounds(circle, bounds) {
+  const nearestX = Math.max(bounds.left, Math.min(circle.x, bounds.right));
+  const nearestY = Math.max(bounds.bottom, Math.min(circle.y, bounds.top));
+  return Math.hypot(circle.x - nearestX, circle.y - nearestY) < circle.radius - 0.01;
+}
+function cutoutIntersectsHole(cutout, hole) {
+  const holeCircle = { x: hole.x, y: hole.y, radius: hole.dia / 2 };
+  if (cutout.shape === "circle") {
+    return Math.hypot(cutout.x - holeCircle.x, cutout.y - holeCircle.y) < (cutout.diameter ?? 0) / 2 + holeCircle.radius - 0.01;
+  }
+  return circleIntersectsBounds(holeCircle, cutoutBounds(cutout));
+}
+function grooveBounds(groove) {
+  return {
+    left: Math.min(groove.x1, groove.x2),
+    right: Math.max(groove.x1, groove.x2),
+    bottom: Math.min(groove.y1, groove.y2),
+    top: Math.max(groove.y1, groove.y2)
+  };
+}
+function pointInPolygon(x, y, polygon) {
+  let inside = false;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const [xi, yi] = polygon[i];
+    const [xj, yj] = polygon[j];
+    if (yi > y !== yj > y && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+function distanceToSegment(px, py, ax, ay, bx, by) {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const lengthSquared = dx * dx + dy * dy;
+  const t = lengthSquared === 0 ? 0 : Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lengthSquared));
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+}
+function cutoutFitsPolygon(cutout, outline) {
+  if (outline.length < 3) return false;
+  if (cutout.shape === "circle") {
+    const radius = (cutout.diameter ?? 0) / 2;
+    return pointInPolygon(cutout.x, cutout.y, outline) && outline.every(([x, y], i) => {
+      const [nx, ny] = outline[(i + 1) % outline.length];
+      return distanceToSegment(cutout.x, cutout.y, x, y, nx, ny) >= radius - 0.01;
+    });
+  }
+  const bounds = cutoutBounds(cutout);
+  const corners = [
+    [bounds.left, bounds.bottom],
+    [bounds.right, bounds.bottom],
+    [bounds.right, bounds.top],
+    [bounds.left, bounds.top]
+  ];
+  if (!corners.every(([x, y]) => pointInPolygon(x, y, outline))) return false;
+  const intersects = (a, b, c, d) => {
+    const cross = (p, q, r) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+    const abC = cross(a, b, c);
+    const abD = cross(a, b, d);
+    const cdA = cross(c, d, a);
+    const cdB = cross(c, d, b);
+    return abC * abD < -0.01 && cdA * cdB < -0.01;
+  };
+  for (let i = 0; i < outline.length; i++) {
+    const edgeA = outline[i];
+    const edgeB = outline[(i + 1) % outline.length];
+    if (corners.some((corner, j) => intersects(corner, corners[(j + 1) % corners.length], edgeA, edgeB))) return false;
+  }
+  return true;
+}
+function cutoutGeometryIssues(part) {
+  const cutouts = part.cutouts ?? [];
+  const issues = [];
+  for (let i = 0; i < cutouts.length; i++) {
+    const cutout = cutouts[i];
+    const name = cutout.label || cutout.id;
+    if (part.shape === "poly" && !cutoutFitsPolygon(cutout, part.outline)) {
+      issues.push(`Cutout "${name}" does not fit entirely within the shaped panel outline.`);
+    }
+    for (const hole of part.holes) {
+      if (cutoutIntersectsHole(cutout, hole)) {
+        issues.push(`Cutout "${name}" intersects a ${hole.kind} drilling hole (\xD8${hole.dia}mm).`);
+      }
+    }
+    for (const groove of part.grooves) {
+      if (overlaps(cutoutBounds(cutout), grooveBounds(groove))) {
+        issues.push(`Cutout "${name}" intersects a ${groove.kind === "slot" ? "slot" : "groove"}.`);
+      }
+    }
+    for (let j = i + 1; j < cutouts.length; j++) {
+      const other = cutouts[j];
+      let intersects;
+      if (cutout.shape === "circle" && other.shape === "circle") {
+        intersects = Math.hypot(cutout.x - other.x, cutout.y - other.y) < ((cutout.diameter ?? 0) + (other.diameter ?? 0)) / 2 - 0.01;
+      } else if (cutout.shape === "circle") {
+        intersects = circleIntersectsBounds({ x: cutout.x, y: cutout.y, radius: (cutout.diameter ?? 0) / 2 }, cutoutBounds(other));
+      } else if (other.shape === "circle") {
+        intersects = circleIntersectsBounds({ x: other.x, y: other.y, radius: (other.diameter ?? 0) / 2 }, cutoutBounds(cutout));
+      } else {
+        intersects = overlaps(cutoutBounds(cutout), cutoutBounds(other));
+      }
+      if (intersects) issues.push(`Cutouts "${name}" and "${other.label || other.id}" overlap.`);
+    }
+  }
+  return issues;
+}
+
+// src/lib/toolpath.ts
+function toolpathGeometrySignature(part) {
+  return JSON.stringify({
+    w: part.w,
+    h: part.h,
+    thickness: part.thickness,
+    shape: part.shape,
+    outline: part.outline,
+    holes: part.holes.map(({ x, y, dia, depth, kind }) => ({ x, y, dia, depth, kind })),
+    grooves: part.grooves.map(({ x1, y1, x2, y2, width, kind }) => ({ x1, y1, x2, y2, width, kind })),
+    cutouts: (part.cutouts ?? []).map(({ shape, x, y, width, height, diameter }) => ({ shape, x, y, width, height, diameter }))
+  });
+}
+function stepoverPercent(tool) {
+  return Number.isFinite(tool.stepOverPercent) && tool.stepOverPercent > 0 ? Math.min(tool.stepOverPercent, 100) : 40;
+}
+function selectedTool(profile, toolNumber, kind) {
+  const tool = profile.tools?.find((candidate) => candidate.toolNumber === toolNumber && candidate.enabled && candidate.kind === kind) ?? profile.tools?.find((candidate) => candidate.enabled && candidate.kind === kind);
+  if (tool) return tool;
+  return {
+    toolNumber,
+    name: kind === "drill" ? "Drill" : "Router tool",
+    kind,
+    enabled: true,
+    diameter: profile.toolDiameter,
+    maxStepDown: profile.maxStepDown,
+    stepOverPercent: 40,
+    spindleSpeed: profile.spindleSpeed,
+    feedRate: profile.feedRate,
+    plungeRate: profile.plungeRate
+  };
+}
+function toolAssignments(input, drillToolDiameter) {
+  if (typeof input === "number") {
+    const profile = {
+      id: "legacy",
+      name: "Legacy tool",
+      controller: "grbl",
+      spindleSpeed: 0,
+      spindleSpeedConfigured: false,
+      toolDiameter: input,
+      maxStepDown: 3,
+      feedRate: 2400,
+      plungeRate: 600,
+      rapidRate: 6e3,
+      tools: [],
+      activeCutToolNumber: 1,
+      activeDrillToolNumber: 2
+    };
+    return {
+      profile,
+      cutTool: selectedTool(profile, 1, "router"),
+      drillTool: { ...selectedTool(profile, 2, "router"), diameter: drillToolDiameter ?? input }
+    };
+  }
+  const atcCutTool = input.operationToolingId === ATC_OPERATION_TOOLING_RULES_ID ? input.tools.find((tool) => tool.toolNumber === ATC_T4_CUT_TOOL_NUMBER) : void 0;
+  return {
+    profile: input,
+    cutTool: atcCutTool ?? selectedTool(input, input.activeCutToolNumber, "router"),
+    drillTool: input.activeDrillToolNumber === 0 ? selectedTool(input, input.activeCutToolNumber, "router") : selectedTool(input, input.activeDrillToolNumber, "drill")
+  };
+}
+function offsetPolygon(points, offset) {
+  if (points.length < 3 || !points.every(([x, y]) => Number.isFinite(x) && Number.isFinite(y))) return null;
+  const area = points.reduce((sum, [x, y], i) => {
+    const [nx, ny] = points[(i + 1) % points.length];
+    return sum + x * ny - nx * y;
+  }, 0) / 2;
+  if (Math.abs(area) < 0.01) return null;
+  const orientation = area > 0 ? 1 : -1;
+  const edges = points.map((point, index) => {
+    const next = points[(index + 1) % points.length];
+    const dx = next[0] - point[0];
+    const dy = next[1] - point[1];
+    const length = Math.hypot(dx, dy);
+    if (length < 0.01) return null;
+    const nx = orientation * dy / length;
+    const ny = -orientation * dx / length;
+    return { point: [point[0] + nx * offset, point[1] + ny * offset], dx, dy };
+  });
+  if (edges.some((edge) => edge === null)) return null;
+  const output = [];
+  for (let i = 0; i < edges.length; i++) {
+    const previous = edges[(i + edges.length - 1) % edges.length];
+    const current = edges[i];
+    const determinant = previous.dx * current.dy - previous.dy * current.dx;
+    if (Math.abs(determinant) < 1e-8) return null;
+    const qx = current.point[0] - previous.point[0];
+    const qy = current.point[1] - previous.point[1];
+    const t = (qx * current.dy - qy * current.dx) / determinant;
+    output.push([previous.point[0] + t * previous.dx, previous.point[1] + t * previous.dy]);
+  }
+  return output;
+}
+function rectanglePath(x, y, width, height, offset) {
+  if (![x, y, width, height, offset].every(Number.isFinite) || width <= 0 || height <= 0) return null;
+  const w = width + offset * 2;
+  const h = height + offset * 2;
+  if (w <= 0 || h <= 0) return null;
+  return [[x - offset, y - offset], [x + width + offset, y - offset], [x + width + offset, y + height + offset], [x - offset, y + height + offset]];
+}
+function pathsForGroove(part, grooveIndex, toolRadius, stepOverPercent) {
+  const groove = part.grooves[grooveIndex];
+  const horizontal = Math.abs(groove.x2 - groove.x1) >= Math.abs(groove.y2 - groove.y1);
+  const toolDiameter = toolRadius * 2;
+  if (groove.width < toolDiameter) return [];
+  const laneSpacing = toolDiameter * Math.min(stepOverPercent, 100) / 100;
+  const passCount = Math.max(1, Math.ceil((groove.width - toolDiameter) / laneSpacing) + 1);
+  const lineOffsets = Array.from(
+    { length: passCount },
+    (_, index) => passCount === 1 ? 0 : -groove.width / 2 + toolRadius + index * (groove.width - toolDiameter) / (passCount - 1)
+  );
+  if (horizontal) {
+    const left = Math.min(groove.x1, groove.x2) + toolRadius;
+    const right = Math.max(groove.x1, groove.x2) - toolRadius;
+    const centerY = (groove.y1 + groove.y2) / 2;
+    return right > left ? lineOffsets.map((offset, index) => ({
+      id: `groove-${grooveIndex}-pass-${index + 1}`,
+      kind: "groove",
+      points: [[left, centerY + offset], [right, centerY + offset]],
+      closed: false
+    })) : [];
+  }
+  const bottom = Math.min(groove.y1, groove.y2) + toolRadius;
+  const top = Math.max(groove.y1, groove.y2) - toolRadius;
+  const centerX = (groove.x1 + groove.x2) / 2;
+  return top > bottom ? lineOffsets.map((offset, index) => ({
+    id: `groove-${grooveIndex}-pass-${index + 1}`,
+    kind: "groove",
+    points: [[centerX + offset, bottom], [centerX + offset, top]],
+    closed: false
+  })) : [];
+}
+function generateToolpaths(part, toolInput, drillToolDiameter) {
+  const { cutTool, drillTool } = toolAssignments(toolInput, drillToolDiameter);
+  const toolDiameter = cutTool.diameter;
+  if (!Number.isFinite(toolDiameter) || toolDiameter <= 0 || !Number.isFinite(drillTool.diameter) || drillTool.diameter <= 0) return [];
+  const atcTooling = typeof toolInput !== "number" && toolInput.operationToolingId === ATC_OPERATION_TOOLING_RULES_ID;
+  const t5RawTool = atcTooling ? toolInput.tools.find((tool) => tool.toolNumber === ATC_T5_LINEAR_CLEAR_TOOL_NUMBER) : void 0;
+  const t5ClearTool = t5RawTool && t5RawTool.enabled && t5RawTool.kind === "router" ? t5RawTool : void 0;
+  const t4CutTool = atcTooling ? toolInput.tools.find((tool) => tool.toolNumber === ATC_T4_CUT_TOOL_NUMBER) : void 0;
+  const radius = toolDiameter / 2;
+  const boundary = part.shape === "poly" && part.outline.length >= 3 ? offsetPolygon(part.outline, radius) : rectanglePath(0, 0, part.w, part.h, radius);
+  const paths = [];
+  if (boundary) paths.push({ id: "part-profile", kind: "profile", points: boundary, closed: true, toolNumber: cutTool.toolNumber, toolDiameter });
+  for (const cutout of part.cutouts ?? []) {
+    if (cutout.shape === "circle") {
+      const pathRadius = (cutout.diameter ?? 0) / 2 - radius;
+      if (pathRadius > 0) paths.push({ id: `cutout-${cutout.id}`, kind: "cutout", center: [cutout.x, cutout.y], radius: pathRadius, closed: true, toolNumber: cutTool.toolNumber, toolDiameter });
+    } else {
+      const points = rectanglePath(cutout.x, cutout.y, cutout.width ?? 0, cutout.height ?? 0, -radius);
+      if (points) paths.push({ id: `cutout-${cutout.id}`, kind: "cutout", points, closed: true, toolNumber: cutTool.toolNumber, toolDiameter });
+    }
+  }
+  part.holes.forEach((hole, index) => {
+    const assignedHoleTool = atcTooling ? t4CutTool ?? cutTool : drillTool.kind === "drill" && Math.abs(hole.dia - drillTool.diameter) <= 0.1 ? drillTool : drillTool.kind === "router" ? drillTool : cutTool;
+    const holeDepth = atcTooling && (hole.kind === "shelf" || hole.kind === "slide") ? ATC_SHELF_DRAWER_HOLE_DEPTH : hole.depth;
+    if (assignedHoleTool.kind === "drill" && Math.abs(hole.dia - assignedHoleTool.diameter) <= 0.1) {
+      paths.push({
+        id: `hole-${index}`,
+        kind: "hole",
+        center: [hole.x, hole.y],
+        radius: 0,
+        closed: false,
+        toolNumber: assignedHoleTool.toolNumber,
+        toolDiameter: assignedHoleTool.diameter,
+        depth: holeDepth
+      });
+      return;
+    }
+    const holeTool = assignedHoleTool;
+    const pathRadius = (hole.dia - holeTool.diameter) / 2;
+    if (pathRadius > 0) {
+      const laneSpacing = holeTool.diameter * stepoverPercent(holeTool) / 100;
+      let ring = 1;
+      for (let radius2 = pathRadius; radius2 > 0.1; radius2 -= laneSpacing) {
+        paths.push({
+          id: `hole-${index}-ring-${ring++}`,
+          kind: "hole",
+          center: [hole.x, hole.y],
+          radius: radius2,
+          closed: true,
+          toolNumber: holeTool.toolNumber,
+          toolDiameter: holeTool.diameter,
+          depth: holeDepth
+        });
+      }
+      if (atcTooling || pathRadius > holeTool.diameter / 2) {
+        paths.push({
+          id: `hole-${index}-center`,
+          kind: "hole",
+          center: [hole.x, hole.y],
+          radius: 0,
+          closed: false,
+          toolNumber: holeTool.toolNumber,
+          toolDiameter: holeTool.diameter,
+          depth: holeDepth
+        });
+      }
+    } else {
+      paths.push({
+        id: `hole-${index}`,
+        kind: "hole",
+        center: [hole.x, hole.y],
+        radius: 0,
+        closed: false,
+        toolNumber: holeTool.toolNumber,
+        toolDiameter: holeTool.diameter,
+        depth: holeDepth
+      });
+    }
+  });
+  part.grooves.forEach((groove, index) => {
+    const isDrawerGroove = groove.kind !== "slot" && groove.kind !== "back-groove";
+    let grooveTool = cutTool;
+    if (isDrawerGroove) {
+      const fourMmRouter = typeof toolInput !== "number" ? toolInput.tools.find((t) => t.enabled && t.kind === "router" && Math.abs(t.diameter - 4) <= 0.05) : void 0;
+      grooveTool = fourMmRouter ?? (cutTool.diameter <= groove.width + 0.01 ? cutTool : grooveTool);
+    } else if (atcTooling) {
+      if (groove.kind === "slot") {
+        grooveTool = t4CutTool ?? cutTool;
+      } else if (t5ClearTool && t5ClearTool.diameter <= groove.width + 0.01 && (groove.kind !== "back-groove" || groove.width >= t5ClearTool.diameter)) {
+        grooveTool = t5ClearTool;
+      } else {
+        const fittingRouters = toolInput.tools.filter((tool) => tool.enabled && tool.kind === "router" && tool.diameter > 0 && tool.diameter <= groove.width + 0.01).sort((a, b) => {
+          const aPref = a.toolShape === "grooving-cutter" ? 1 : 0;
+          const bPref = b.toolShape === "grooving-cutter" ? 1 : 0;
+          if (aPref !== bPref) return bPref - aPref;
+          return b.diameter - a.diameter;
+        });
+        grooveTool = fittingRouters[0] ?? t4CutTool ?? cutTool;
+      }
+    }
+    const grooveRadius = grooveTool.diameter / 2;
+    const grooveDepth = isDrawerGroove ? Math.min(part.thickness, ATC_DRAWER_SLOT_DEPTH) : groove.kind === "slot" && atcTooling ? ATC_DRAWER_SLOT_DEPTH : atcTooling ? Math.min(part.thickness, ATC_T5_LINEAR_CLEAR_DEPTH) : void 0;
+    paths.push(...pathsForGroove(part, index, grooveRadius, stepoverPercent(grooveTool)).map((path2) => ({
+      ...path2,
+      toolNumber: grooveTool.toolNumber,
+      toolDiameter: grooveTool.diameter,
+      ...grooveDepth != null ? { depth: grooveDepth } : {}
+    })));
+  });
+  return paths;
+}
+function pathBounds(path2, expansion) {
+  if (path2.center && path2.radius != null) {
+    const radius = path2.radius + expansion;
+    return { left: path2.center[0] - radius, right: path2.center[0] + radius, bottom: path2.center[1] - radius, top: path2.center[1] + radius };
+  }
+  const points = path2.points ?? [];
+  if (!points.length) return null;
+  return {
+    left: Math.min(...points.map(([x]) => x)) - expansion,
+    right: Math.max(...points.map(([x]) => x)) + expansion,
+    bottom: Math.min(...points.map(([, y]) => y)) - expansion,
+    top: Math.max(...points.map(([, y]) => y)) + expansion
+  };
+}
+function pointRectDistance(x, y, rect) {
+  return Math.hypot(Math.max(rect.left - x, 0, x - rect.right), Math.max(rect.bottom - y, 0, y - rect.top));
+}
+function segmentsIntersect(a, b, c, d) {
+  const cross = (p, q, r) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+  const abC = cross(a, b, c);
+  const abD = cross(a, b, d);
+  const cdA = cross(c, d, a);
+  const cdB = cross(c, d, b);
+  return abC * abD < 0 && cdA * cdB < 0;
+}
+function pointSegmentDistance(point, a, b) {
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const lengthSquared = dx * dx + dy * dy;
+  const t = lengthSquared === 0 ? 0 : Math.max(0, Math.min(1, ((point[0] - a[0]) * dx + (point[1] - a[1]) * dy) / lengthSquared));
+  return Math.hypot(point[0] - (a[0] + t * dx), point[1] - (a[1] + t * dy));
+}
+function segmentRectDistance(a, b, rect) {
+  const corners = [[rect.left, rect.bottom], [rect.right, rect.bottom], [rect.right, rect.top], [rect.left, rect.top]];
+  if (a[0] >= rect.left && a[0] <= rect.right && a[1] >= rect.bottom && a[1] <= rect.top || b[0] >= rect.left && b[0] <= rect.right && b[1] >= rect.bottom && b[1] <= rect.top || corners.some((corner, index) => segmentsIntersect(a, b, corner, corners[(index + 1) % corners.length]))) return 0;
+  return Math.min(
+    pointRectDistance(a[0], a[1], rect),
+    pointRectDistance(b[0], b[1], rect),
+    ...corners.map((corner) => pointSegmentDistance(corner, a, b))
+  );
+}
+function pathHitsClamp(path2, clamp, toolRadius) {
+  const rect = { left: clamp.x, right: clamp.x + clamp.width, bottom: clamp.y, top: clamp.y + clamp.height };
+  if (path2.center && path2.radius != null) {
+    const minDistance = pointRectDistance(path2.center[0], path2.center[1], rect);
+    const maxDistance = Math.max(
+      ...[
+        [rect.left, rect.bottom],
+        [rect.right, rect.bottom],
+        [rect.right, rect.top],
+        [rect.left, rect.top]
+      ].map(([x, y]) => Math.hypot(path2.center[0] - x, path2.center[1] - y))
+    );
+    return minDistance <= path2.radius + toolRadius && maxDistance >= Math.max(0, path2.radius - toolRadius);
+  }
+  const points = path2.points ?? [];
+  const segments = points.slice(1).map((point, index) => [points[index], point]);
+  if (path2.closed && points.length > 2) segments.push([points[points.length - 1], points[0]]);
+  return segments.some(([a, b]) => segmentRectDistance(a, b, rect) <= toolRadius);
+}
+function validateToolpathSetup(part, profile, setup, paths = generateToolpaths(part, profile)) {
+  const issues = [];
+  for (const message of cutoutGeometryIssues(part)) issues.push({ level: "error", message });
+  for (let i = 0; i < part.holes.length; i++) {
+    for (let j = i + 1; j < part.holes.length; j++) {
+      const a = part.holes[i];
+      const b = part.holes[j];
+      if (Math.hypot(a.x - b.x, a.y - b.y) < (a.dia + b.dia) / 2 - 0.01) {
+        issues.push({ level: "error", message: `${a.kind} and ${b.kind} drilling holes overlap; their cutter sweeps collide.` });
+      }
+    }
+    const hole = part.holes[i];
+    for (const groove of part.grooves) {
+      const bounds = { left: Math.min(groove.x1, groove.x2), right: Math.max(groove.x1, groove.x2), bottom: Math.min(groove.y1, groove.y2), top: Math.max(groove.y1, groove.y2) };
+      const nearestX = Math.max(bounds.left, Math.min(hole.x, bounds.right));
+      const nearestY = Math.max(bounds.bottom, Math.min(hole.y, bounds.top));
+      if (Math.hypot(hole.x - nearestX, hole.y - nearestY) < hole.dia / 2 - 0.01) {
+        issues.push({ level: "error", message: `${hole.kind} drilling hole intersects a ${groove.kind === "slot" ? "slot" : "groove"} cutter path.` });
+      }
+    }
+  }
+  for (let i = 0; i < part.grooves.length; i++) {
+    const a = part.grooves[i];
+    const aBounds = { left: Math.min(a.x1, a.x2), right: Math.max(a.x1, a.x2), bottom: Math.min(a.y1, a.y2), top: Math.max(a.y1, a.y2) };
+    for (let j = i + 1; j < part.grooves.length; j++) {
+      const b = part.grooves[j];
+      const bBounds = { left: Math.min(b.x1, b.x2), right: Math.max(b.x1, b.x2), bottom: Math.min(b.y1, b.y2), top: Math.max(b.y1, b.y2) };
+      if (aBounds.left < bBounds.right && aBounds.right > bBounds.left && aBounds.bottom < bBounds.top && aBounds.top > bBounds.bottom) {
+        issues.push({ level: "error", message: `${a.kind === "slot" ? "Slot" : "Groove"} and ${b.kind === "slot" ? "slot" : "groove"} cutter sweeps intersect.` });
+      }
+    }
+  }
+  const { cutTool, drillTool } = toolAssignments(profile);
+  const drillToolIsUsed = profile.activeDrillToolNumber !== 0 && paths.some((path2) => path2.toolNumber === profile.activeDrillToolNumber);
+  const positiveValues = [
+    [`T${cutTool.toolNumber} cutter diameter`, cutTool.diameter],
+    [`T${cutTool.toolNumber} maximum step-down`, cutTool.maxStepDown],
+    [`T${cutTool.toolNumber} cut feed`, cutTool.feedRate],
+    [`T${cutTool.toolNumber} plunge feed`, cutTool.plungeRate],
+    ...drillToolIsUsed ? [
+      [`T${drillTool.toolNumber} drill diameter`, drillTool.diameter],
+      [`T${drillTool.toolNumber} drill step-down`, drillTool.maxStepDown],
+      [`T${drillTool.toolNumber} drill feed`, drillTool.feedRate],
+      [`T${drillTool.toolNumber} drill plunge feed`, drillTool.plungeRate]
+    ] : [],
+    ["rapid rate", profile.rapidRate],
+    ["stock width", setup.stockWidth],
+    ["stock height", setup.stockHeight],
+    ["stock thickness", setup.stockThickness],
+    ["safe Z", setup.safeZ]
+  ];
+  for (const [label, value] of positiveValues) {
+    if (!Number.isFinite(value) || value <= 0) issues.push({ level: "error", message: `${label} must be a finite value greater than zero.` });
+  }
+  const toolNumbersUsed = new Set(paths.map((path2) => path2.toolNumber));
+  for (const toolNumber of toolNumbersUsed) {
+    const tool = profile.tools?.find((candidate) => candidate.toolNumber === toolNumber);
+    if (!tool && profile.tools?.length) {
+      issues.push({ level: "error", message: `T${toolNumber} is assigned to a toolpath but is missing from the machine profile.` });
+      continue;
+    }
+    if (!tool) continue;
+    if (!tool.enabled) issues.push({ level: "error", message: `T${toolNumber} is assigned to a toolpath but is disabled in the machine profile.` });
+    const unsupportedImportedShape = Boolean(tool.sourceRecordType) && (tool.toolShape === "unknown" || !["end-mill", "slot-drill", "drill"].includes(tool.toolShape ?? ""));
+    if (unsupportedImportedShape) {
+      issues.push({ level: "error", message: `T${toolNumber} is ${tool.toolShape}; the 2D toolpath simulator only supports round end mills and drills.` });
+    }
+    const processValuesCheckedAbove = toolNumber === cutTool.toolNumber || drillToolIsUsed && toolNumber === drillTool.toolNumber;
+    if (!processValuesCheckedAbove && [tool.diameter, tool.maxStepDown, tool.feedRate, tool.plungeRate].some((value) => !Number.isFinite(value) || value <= 0)) {
+      issues.push({ level: "error", message: `T${toolNumber} must have positive finite diameter, step-down, cutting feed, and plunge feed values.` });
+    }
+    const spindleSpeed = tool.spindleSpeed > 0 ? tool.spindleSpeed : profile.spindleSpeedConfigured ? profile.spindleSpeed : 0;
+    if (!Number.isFinite(spindleSpeed) || spindleSpeed <= 0) {
+      issues.push({ level: "error", message: `T${toolNumber} must have a positive finite spindle RPM from its TDB record or machine profile.` });
+    }
+    if (!Number.isFinite(tool.stepOverPercent) || tool.stepOverPercent <= 0 || tool.stepOverPercent > 100) {
+      issues.push({ level: "error", message: `T${toolNumber} stepover must be greater than zero and at most 100% of cutter diameter.` });
+    }
+  }
+  for (const path2 of paths) {
+    if (path2.depth != null && (!Number.isFinite(path2.depth) || path2.depth <= 0 || path2.depth > part.thickness)) {
+      issues.push({ level: "error", message: `${path2.kind} toolpath depth must be greater than zero and no deeper than the part thickness (${part.thickness}mm).` });
+    }
+  }
+  if (setup.stockThickness + 0.01 < part.thickness) {
+    issues.push({ level: "error", message: `Stock thickness (${setup.stockThickness}mm) is less than the part cutting depth (${part.thickness}mm).` });
+  }
+  if (!paths.some((path2) => path2.kind === "profile")) {
+    issues.push({ level: "error", message: "The part outline cannot be offset into a valid cutter path." });
+  }
+  part.holes.forEach((hole, holeIndex) => {
+    const holePaths2 = paths.filter((path2) => path2.id === `hole-${holeIndex}` || path2.id.startsWith(`hole-${holeIndex}-`));
+    const pathTool = holePaths2.length ? profile.tools?.find((tool) => tool.toolNumber === holePaths2[0].toolNumber) : void 0;
+    const holeTool = pathTool ?? (drillTool.kind === "drill" ? drillTool : cutTool);
+    if (holeTool.kind === "drill") {
+      if (holeTool.diameter > hole.dia) issues.push({ level: "error", message: `T${holeTool.toolNumber} drill \xD8${holeTool.diameter}mm is larger than the ${hole.kind} hole \xD8${hole.dia}mm.` });
+      else if (Math.abs(hole.dia - holeTool.diameter) > 0.1) issues.push({ level: "warning", message: `${hole.kind} hole \xD8${hole.dia}mm differs from T${holeTool.toolNumber} drill \xD8${holeTool.diameter}mm; check the intended drilling strategy.` });
+    } else if (hole.kind === "hinge-screw" ? holeTool.diameter > hole.dia + 0.05 : holeTool.diameter >= hole.dia) {
+      issues.push({ level: "error", message: `T${holeTool.toolNumber} router \xD8${holeTool.diameter}mm cannot clear the ${hole.kind} hole \xD8${hole.dia}mm.` });
+    }
+    if (holePaths2.some((path2) => path2.depth != null && path2.depth > part.thickness)) {
+      issues.push({ level: "error", message: `The ${hole.kind} hole depth exceeds the part thickness.` });
+    }
+  });
+  (part.cutouts ?? []).forEach((cutout) => {
+    const tooSmall = cutout.shape === "circle" ? (cutout.diameter ?? 0) <= cutTool.diameter : Math.min(cutout.width ?? 0, cutout.height ?? 0) <= cutTool.diameter;
+    if (tooSmall) issues.push({ level: "error", message: `Cutout "${cutout.label || cutout.id}" is too small for T${cutTool.toolNumber} (\xD8${cutTool.diameter}mm).` });
+  });
+  part.grooves.forEach((groove, index) => {
+    const groovePath = paths.find((path2) => path2.id.startsWith(`groove-${index}-`));
+    const grooveTool = groovePath ? profile.tools?.find((tool2) => tool2.toolNumber === groovePath.toolNumber) : void 0;
+    const tool = grooveTool ?? cutTool;
+    if (groove.width < tool.diameter) issues.push({ level: "error", message: `${groove.kind === "slot" ? "Slot" : "Groove"} width ${groove.width}mm is smaller than T${tool.toolNumber} (\xD8${tool.diameter}mm).` });
+  });
+  const stockLeft = (part.w - setup.stockWidth) / 2;
+  const stockBottom = (part.h - setup.stockHeight) / 2;
+  for (const path2 of paths) {
+    const swept = pathBounds(path2, path2.toolDiameter / 2);
+    if (swept && (swept.left < stockLeft - 0.01 || swept.right > stockLeft + setup.stockWidth + 0.01 || swept.bottom < stockBottom - 0.01 || swept.top > stockBottom + setup.stockHeight + 0.01)) {
+      issues.push({ level: "error", message: `The ${path2.kind} cutter path does not fit inside the configured stock.` });
+      break;
+    }
+    if (!swept) continue;
+    for (const clamp of setup.clamps) {
+      if (![clamp.x, clamp.y, clamp.width, clamp.height].every(Number.isFinite) || clamp.width <= 0 || clamp.height <= 0) {
+        issues.push({ level: "error", message: "Clamp zones must have finite coordinates and positive width/height." });
+        break;
+      }
+      const clampRight = clamp.x + clamp.width;
+      const clampTop = clamp.y + clamp.height;
+      if (clamp.x < stockLeft || clamp.y < stockBottom || clampRight > stockLeft + setup.stockWidth || clampTop > stockBottom + setup.stockHeight) {
+        issues.push({ level: "warning", message: `Clamp "${clamp.id}" extends outside the configured stock area.` });
+      }
+      if (pathHitsClamp(path2, clamp, path2.toolDiameter / 2)) {
+        issues.push({ level: "error", message: `T${path2.toolNumber} ${path2.kind} cutter sweep may hit clamp "${clamp.id}".` });
+      }
+    }
+  }
+  return issues;
 }
 
 // src/lib/gcode.ts
@@ -2798,7 +2839,7 @@ function generateCncSheetToolpaths(sheet2, profile, margin, grooveDepth, partOrd
 function drawerSlideGrooveForCnc(part, profile) {
   const slideLength = part.drawerSlideLengthMm;
   if (typeof slideLength !== "number" || !Number.isFinite(slideLength) || slideLength <= 0 || !part.grooves.length) return part;
-  const drawerGrooveTool = profile.tools.find((tool) => tool.toolNumber === 3);
+  const drawerGrooveTool = profile.tools.find((tool) => tool.enabled && tool.kind === "router" && Math.abs(tool.diameter - 4) <= 0.05) ?? profile.tools.find((tool) => tool.toolNumber === profile.activeCutToolNumber);
   return {
     ...part,
     grooves: part.grooves.map((groove) => {
@@ -2810,7 +2851,7 @@ function drawerSlideGrooveForCnc(part, profile) {
       const acrossOffset = horizontal ? (Math.min(groove.y1, groove.y2) + Math.max(groove.y1, groove.y2)) / 2 : (Math.min(groove.x1, groove.x2) + Math.max(groove.x1, groove.x2)) / 2;
       const start = (sideLength - grooveLength) / 2;
       const end = start + grooveLength;
-      const width = Math.max(groove.width, drawerGrooveTool?.diameter ?? 6);
+      const width = Math.max(groove.width, drawerGrooveTool?.diameter ?? 4);
       if (horizontal) {
         return {
           ...groove,
@@ -3984,8 +4025,8 @@ function recognizePartOperations(part, profile, settings, cncState) {
     const isHinge = !isHingeScrew && (hole.kind === "hinge" || Math.abs(hole.dia - 35) <= 1);
     const isShelf = hole.kind === "shelf";
     const isFitting = hole.kind === "fitting";
-    const isThrough = hole.depth >= part.thickness - 0.1;
-    const opType = isHinge ? "drill-hinge" : isShelf ? "drill-shelf" : isThrough ? "drill-through" : "drill-blind";
+    const isThrough = hole.kind === "through" || hole.depth >= part.thickness - 0.1;
+    const opType = isHinge ? "drill-hinge" : isThrough ? "drill-through" : isShelf ? "drill-shelf" : "drill-blind";
     const { tool, drillSpindle } = selectToolForOperation(profile, opType, hole.dia, "top");
     const toolNumber = tool?.toolNumber ?? profile.activeDrillToolNumber ?? profile.activeCutToolNumber;
     const dia = drillSpindle ? drillSpindle.diameter : tool?.diameter || hole.dia;
@@ -3993,7 +4034,7 @@ function recognizePartOperations(part, profile, settings, cncState) {
     const feed = tool?.feedRate && tool.feedRate > 0 ? tool.feedRate : Math.max(600, profile.feedRate || 2400);
     const plunge = drillSpindle ? profile.extensionDrillUnit?.plungeRate ?? 2e3 : tool?.plungeRate && tool.plungeRate > 0 ? tool.plungeRate : Math.max(300, profile.plungeRate || 1200);
     const rpm = drillSpindle ? profile.extensionDrillUnit?.rpm ?? 4500 : tool?.spindleSpeed && tool.spindleSpeed > 0 ? tool.spindleSpeed : Math.max(1e3, profile.spindleSpeed || 15e3);
-    const kindLabel = isHinge ? "Hinge Cup \xD835" : isHingeScrew ? `Hinge Screw \xD8${hole.dia}` : isShelf ? `Shelf Pin \xD8${hole.dia}` : isFitting ? `Fitting \xD8${hole.dia}` : hole.kind === "slide" ? `Slide Bore \xD8${hole.dia}` : `Bore \xD8${hole.dia}`;
+    const kindLabel = isHinge ? "Hinge Cup \xD835" : isHingeScrew ? `Hinge Screw \xD8${hole.dia}` : hole.kind === "through" ? `Through Bore \xD8${hole.dia}` : isShelf ? `Shelf Pin \xD8${hole.dia}` : isFitting ? `Fitting \xD8${hole.dia}` : hole.kind === "slide" ? `Slide Bore \xD8${hole.dia}` : `Bore \xD8${hole.dia}`;
     const opId = `${partKey}::hole-${index}`;
     ops.push(applyOverride({
       id: opId,
@@ -4029,7 +4070,10 @@ function recognizePartOperations(part, profile, settings, cncState) {
   part.grooves.forEach((groove, index) => {
     const isBackGroove = groove.kind === "back-groove";
     const isSlot = groove.kind === "slot";
-    const { tool } = selectToolForOperation(profile, "groove", groove.width, "top");
+    const isDrawerGroove = !isBackGroove && !isSlot;
+    const preferred4mm = isDrawerGroove ? profile.tools.find((t) => t.enabled && t.kind === "router" && Math.abs(t.diameter - 4) <= 0.05) : void 0;
+    const { tool: pickedTool } = selectToolForOperation(profile, "groove", groove.width, "top");
+    const tool = preferred4mm ?? pickedTool;
     const toolNumber = tool?.toolNumber ?? profile.activeCutToolNumber;
     const stepDown = tool?.maxStepDown && tool.maxStepDown > 0 ? tool.maxStepDown : Math.max(3, profile.maxStepDown || 5);
     const feed = tool?.feedRate && tool.feedRate > 0 ? tool.feedRate : Math.max(600, profile.feedRate || 3e3);
@@ -4049,7 +4093,7 @@ function recognizePartOperations(part, profile, settings, cncState) {
       face: "top",
       toolNumber,
       diameter: groove.width,
-      depth: isBackGroove ? Math.min(grooveDefaultDepth, part.thickness * 0.6) : grooveDefaultDepth,
+      depth: isBackGroove ? Math.min(grooveDefaultDepth, part.thickness * 0.6) : isDrawerGroove ? Math.min(part.thickness, 10) : Math.min(part.thickness, grooveDefaultDepth),
       stepDown,
       stepOverPercent: tool?.stepOverPercent ?? 40,
       feedRate: feed,
@@ -4386,10 +4430,19 @@ function generateOperationToolpaths(op, part, profile) {
     const pts = op.points && op.points.length >= 3 ? op.points : [[0, 0], [part.w, 0], [part.w, part.h], [0, part.h]];
     const outward = op.compensation === "center" || op.compensation === "controller-g41" || op.compensation === "controller-g42" ? 0 : op.compensation === "computer-right" ? -(toolDia / 2) : toolDia / 2;
     const compensated = outward === 0 ? pts : offsetPolygon(pts, outward) ?? pts;
+    const nodes = cncProfileStartNodePoints(compensated);
+    const minY = Math.min(...nodes.map(([, y]) => y));
+    const centerX = (Math.min(...nodes.map(([x]) => x)) + Math.max(...nodes.map(([x]) => x))) / 2;
+    const bottomMids = nodes.map((point, idx) => ({ point, idx })).filter(({ idx, point }) => idx % 2 === 1 && point[1] <= minY + 1e-4);
+    const midCandidates = bottomMids.length ? bottomMids : nodes.map((point, idx) => ({ point, idx })).filter(({ idx }) => idx % 2 === 1);
+    const startIdx = midCandidates.sort(
+      (a, b) => Math.abs(a.point[0] - centerX) - Math.abs(b.point[0] - centerX) || a.idx - b.idx
+    )[0]?.idx ?? 0;
+    const rotatedPts = nodes.length > 0 ? nodes.map((_, i) => nodes[(i + startIdx) % nodes.length]) : compensated;
     return [{
       id: op.id,
       kind: "profile",
-      points: compensated,
+      points: rotatedPts,
       closed: true,
       toolNumber: op.toolNumber,
       toolDiameter: toolDia,

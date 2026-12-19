@@ -500,7 +500,9 @@ export function generateCncSheetToolpaths(
 function drawerSlideGrooveForCnc(part: Part, profile: MachineToolProfile): Part {
   const slideLength = part.drawerSlideLengthMm;
   if (typeof slideLength !== "number" || !Number.isFinite(slideLength) || slideLength <= 0 || !part.grooves.length) return part;
-  const drawerGrooveTool = profile.tools.find((tool) => tool.toolNumber === 3);
+  const drawerGrooveTool =
+    profile.tools.find((tool) => tool.enabled && tool.kind === "router" && Math.abs(tool.diameter - 4) <= 0.05) ??
+    profile.tools.find((tool) => tool.toolNumber === profile.activeCutToolNumber);
   return {
     ...part,
     grooves: part.grooves.map((groove) => {
@@ -516,7 +518,7 @@ function drawerSlideGrooveForCnc(part: Part, profile: MachineToolProfile): Part 
         : (Math.min(groove.x1, groove.x2) + Math.max(groove.x1, groove.x2)) / 2;
       const start = (sideLength - grooveLength) / 2;
       const end = start + grooveLength;
-      const width = Math.max(groove.width, drawerGrooveTool?.diameter ?? 6);
+      const width = Math.max(groove.width, drawerGrooveTool?.diameter ?? 4);
       if (horizontal) {
         return {
           ...groove,

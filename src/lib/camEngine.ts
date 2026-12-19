@@ -10,9 +10,9 @@ import type {
   Part,
   Settings,
 } from "../types";
-import type { PlacedPart, Sheet } from "./nesting";
+import { nestSheetEdgeMargins, type PlacedPart, type Sheet } from "./nesting";
 import { offsetPolygon, toolpathGeometrySignature, type Toolpath, type ToolpathSetup, type WorkOrigin } from "./toolpath";
-import { conventionalCutPoints, type CncSimMove } from "./gcode";
+import { cncProfileStartNodePoints, conventionalCutPoints, type CncSimMove } from "./gcode";
 import { IZZAT_MACHINE_PROFILE_ID, QARNAWI_MACHINE_PROFILE_ID } from "./atcTools";
 
 export function partCanonicalKey(part: Part): string {
@@ -149,15 +149,15 @@ export function recognizePartOperations(
     const isHinge = !isHingeScrew && (hole.kind === "hinge" || Math.abs(hole.dia - 35) <= 1);
     const isShelf = hole.kind === "shelf";
     const isFitting = hole.kind === "fitting";
-    const isThrough = hole.depth >= part.thickness - 0.1;
+    const isThrough = hole.kind === "through" || hole.depth >= part.thickness - 0.1;
 
     // Detect edge-fitting candidate only when explicitly near edge & machine has horizontal spindles
     const opType: CncOperationType = isHinge
       ? "drill-hinge"
-      : isShelf
-        ? "drill-shelf"
-        : isThrough
-          ? "drill-through"
+      : isThrough
+        ? "drill-through"
+        : isShelf
+          ? "drill-shelf"
           : "drill-blind";
 
     const { tool, drillSpindle } = selectToolForOperation(profile, opType, hole.dia, "top");
@@ -176,13 +176,15 @@ export function recognizePartOperations(
       ? "Hinge Cup Ø35"
       : isHingeScrew
         ? `Hinge Screw Ø${hole.dia}`
-        : isShelf
-          ? `Shelf Pin Ø${hole.dia}`
-          : isFitting
-            ? `Fitting Ø${hole.dia}`
-            : hole.kind === "slide"
-              ? `Slide Bore Ø${hole.dia}`
-            : `Bore Ø${hole.dia}`;
+        : hole.kind === "through"
+          ? `Through Bore Ø${hole.dia}`
+          : isShelf
+            ? `Shelf Pin Ø${hole.dia}`
+            : isFitting
+              ? `Fitting Ø${hole.dia}`
+              : hole.kind === "slide"
+                ? `Slide Bore Ø${hole.dia}`
+                : `Bore Ø${hole.dia}`;
 
     const opId = `${partKey}::hole-${index}`;
     ops.push(applyOverride({
@@ -221,7 +223,12 @@ export function recognizePartOperations(
   part.grooves.forEach((groove, index) => {
     const isBackGroove = groove.kind === "back-groove";
     const isSlot = groove.kind === "slot";
-    const { tool } = selectToolForOperation(profile, "groove", groove.width, "top");
+    const isDrawerGroove = !isBackGroove && !isSlot;
+    const preferred4mm = isDrawerGroove
+      ? profile.tools.find((t) => t.enabled && t.kind === "router" && Math.abs(t.diameter - 4) <= 0.05)
+      : undefined;
+    const { tool: pickedTool } = selectToolForOperation(profile, "groove", groove.width, "top");
+    const tool = preferred4mm ?? pickedTool;
     const toolNumber = tool?.toolNumber ?? profile.activeCutToolNumber;
     const stepDown = (tool?.maxStepDown && tool.maxStepDown > 0) ? tool.maxStepDown : Math.max(3, profile.maxStepDown || 5);
     const feed = tool?.feedRate && tool.feedRate > 0 ? tool.feedRate : Math.max(600, profile.feedRate || 3000);
@@ -242,7 +249,7 @@ export function recognizePartOperations(
       face: "top",
       toolNumber,
       diameter: groove.width,
-      depth: isBackGroove ? Math.min(grooveDefaultDepth, part.thickness * 0.6) : grooveDefaultDepth,
+      depth: isBackGroove ? Math.min(grooveDefaultDepth, part.thickness * 0.6) : isDrawerGroove ? Math.min(part.thickness, 10) : Math.min(part.thickness, grooveDefaultDepth),
       stepDown,
       stepOverPercent: tool?.stepOverPercent ?? 40,
       feedRate: feed,
@@ -622,10 +629,26 @@ export function generateOperationToolpaths(
           ? -(toolDia / 2)
           : toolDia / 2;
     const compensated = outward === 0 ? pts : (offsetPolygon(pts, outward) ?? pts);
+    // Start outer profile cut at the midpoint of the edge nearest the X-axis (min Y, centered X)
+    const nodes = cncProfileStartNodePoints(compensated);
+    const minY = Math.min(...nodes.map(([, y]) => y));
+    const centerX = (Math.min(...nodes.map(([x]) => x)) + Math.max(...nodes.map(([x]) => x))) / 2;
+    const bottomMids = nodes
+      .map((point, idx) => ({ point, idx }))
+      .filter(({ idx, point }) => idx % 2 === 1 && point[1] <= minY + 1e-4);
+    const midCandidates = bottomMids.length
+      ? bottomMids
+      : nodes.map((point, idx) => ({ point, idx })).filter(({ idx }) => idx % 2 === 1);
+    const startIdx = midCandidates.sort((a, b) =>
+      Math.abs(a.point[0] - centerX) - Math.abs(b.point[0] - centerX) || a.idx - b.idx,
+    )[0]?.idx ?? 0;
+    const rotatedPts = nodes.length > 0
+      ? nodes.map((_, i) => nodes[(i + startIdx) % nodes.length])
+      : compensated;
     return [{
       id: op.id,
       kind: "profile",
-      points: compensated,
+      points: rotatedPts,
       closed: true,
       toolNumber: op.toolNumber,
       toolDiameter: toolDia,
@@ -637,25 +660,33 @@ export function generateOperationToolpaths(
 }
 
 /**
- * Re-nest unlocked parts on a sheet around locked parts in place without overlap.
+ * Re-nest unlocked parts strictly inside the material sheet rectangle around locked parts
+ * (never overflowing onto the wider machine bed outside the sheet).
  */
 export function reNestUnlockedPartsOnSheet(
   sheet: Sheet,
   lockedPartIndices: Set<number>,
   partClearance: number,
   margin: number,
-  _origin: WorkOrigin = "bottom-left",
-  _clampAxis: "X" | "Y" = "X",
+  origin: WorkOrigin = "bottom-left",
+  clampAxis: "X" | "Y" = "X",
 ): { sheet: Sheet; unplacedIndices: number[] } {
   const locked = sheet.placed.map((p, idx) => ({ p, idx })).filter(({ idx }) => lockedPartIndices.has(idx));
   const unlocked = sheet.placed.map((p, idx) => ({ p, idx })).filter(({ idx }) => !lockedPartIndices.has(idx));
 
-  const minEdge = Math.max(0, margin, 4);
-  const minX = Math.max(0, minEdge - margin);
-  const minY = Math.max(0, minEdge - margin);
-  const maxX = Math.max(minX + 10, sheet.sheetW - margin - minEdge);
-  const maxY = Math.max(minY + 10, sheet.sheetH - margin - minEdge);
+  // Match the exact origin-aware sheet edge frame used by nesting.ts & placedPoint()
   const clr = Math.max(2, partClearance);
+  const edges = nestSheetEdgeMargins(margin, clr, origin, clampAxis);
+  const minX = edges.left - margin;
+  const minY = edges.bottom - margin;
+  const maxX = Math.max(minX + 10, sheet.sheetW - edges.right - margin);
+  const maxY = Math.max(minY + 10, sheet.sheetH - edges.top - margin);
+
+  const clampInsideSheet = (p: PlacedPart): PlacedPart => {
+    const x = Math.max(minX, Math.min(p.x, Math.max(minX, maxX - p.w)));
+    const y = Math.max(minY, Math.min(p.y, Math.max(minY, maxY - p.h)));
+    return { ...p, x: Number(x.toFixed(2)), y: Number(y.toFixed(2)) };
+  };
 
   const placedOut: PlacedPart[] = new Array(sheet.placed.length);
   for (const { p, idx } of locked) {
@@ -670,8 +701,8 @@ export function reNestUnlockedPartsOnSheet(
   }));
 
   const unplacedIndices: number[] = [];
-  // Sort unlocked largest area first
-  unlocked.sort((a, b) => (b.p.w * b.p.h) - (a.p.w * a.p.h));
+  // Sort unlocked largest area first, then longest side
+  unlocked.sort((a, b) => (b.p.w * b.p.h) - (a.p.w * a.p.h) || Math.max(b.p.w, b.p.h) - Math.max(a.p.w, a.p.h));
 
   const hitsAny = (x: number, y: number, w: number, h: number) =>
     occupied.some(
@@ -682,6 +713,12 @@ export function reNestUnlockedPartsOnSheet(
         y + h + clr - 1e-4 > o.y,
     );
 
+  const fitsBounds = (cx: number, cy: number, w: number, h: number) =>
+    cx >= minX - 1e-4 &&
+    cy >= minY - 1e-4 &&
+    cx + w <= maxX + 1e-4 &&
+    cy + h <= maxY + 1e-4;
+
   for (const { p, idx } of unlocked) {
     const orientations: { w: number; h: number; rotated: boolean }[] = [
       { w: p.w, h: p.h, rotated: p.rotated },
@@ -689,15 +726,20 @@ export function reNestUnlockedPartsOnSheet(
     if (!p.part.grain && p.w !== p.h) {
       orientations.push({ w: p.h, h: p.w, rotated: !p.rotated });
     }
-    // Candidate coordinates from bottom-left & occupied boundaries
-    const xs = Array.from(new Set([minX, ...occupied.map((o) => o.x + o.w + clr)])).sort((a, b) => a - b);
-    const ys = Array.from(new Set([minY, ...occupied.map((o) => o.y + o.h + clr)])).sort((a, b) => a - b);
+    const xs = Array.from(new Set([
+      minX,
+      ...occupied.map((o) => o.x + o.w + clr).filter((v) => v >= minX - 1e-4 && v <= maxX + 1e-4),
+    ])).sort((a, b) => a - b);
+    const ys = Array.from(new Set([
+      minY,
+      ...occupied.map((o) => o.y + o.h + clr).filter((v) => v >= minY - 1e-4 && v <= maxY + 1e-4),
+    ])).sort((a, b) => a - b);
 
     let chosen: { x: number; y: number; w: number; h: number; rotated: boolean } | null = null;
     for (const cy of ys) {
       for (const cx of xs) {
         for (const o of orientations) {
-          if (cx + o.w > maxX + 1e-4 || cy + o.h > maxY + 1e-4) continue;
+          if (!fitsBounds(cx, cy, o.w, o.h)) continue;
           if (!hitsAny(cx, cy, o.w, o.h)) {
             chosen = { x: Number(cx.toFixed(2)), y: Number(cy.toFixed(2)), w: o.w, h: o.h, rotated: o.rotated };
             break;
@@ -712,8 +754,9 @@ export function reNestUnlockedPartsOnSheet(
       placedOut[idx] = { ...p, ...chosen };
       occupied.push({ x: chosen.x, y: chosen.y, w: chosen.w, h: chosen.h });
     } else {
-      // Preserve prior position if couldn't pack tighter without collision, and flag unplaced
-      placedOut[idx] = { ...p };
+      // Clamp prior position strictly inside the sheet if no tighter slot was found
+      const clamped = clampInsideSheet(p);
+      placedOut[idx] = clamped;
       unplacedIndices.push(idx);
     }
   }

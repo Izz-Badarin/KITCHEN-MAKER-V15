@@ -503,6 +503,10 @@ var WORKSHOP_165_SNAPSHOT = {
   mdfThk: 19,
   backThk: 5,
   dividerDeduct: 33,
+  holeDiameter: 4.9,
+  slideHoleDiameter: 4.9,
+  railHoleDiameter: 4.02,
+  kickHeight: 115,
   shelfHoleCenter: 39,
   shelfHoleSpacing: 32,
   shelfHolesPerSide: 3,
@@ -520,6 +524,10 @@ var WORKSHOP_165_SNAPSHOT = {
 };
 var QARNAWI_WORKSHOP_SNAPSHOT = {
   ...WORKSHOP_165_SNAPSHOT,
+  holeDiameter: 4.9,
+  slideHoleDiameter: 4.9,
+  railHoleDiameter: 4.02,
+  kickHeight: 115,
   shelfGapMin: 400,
   shelfGapMax: 450,
   shelfGapTarget: 425,
@@ -1015,6 +1023,7 @@ var DEFAULT_SETTINGS = {
   bitDiameter: 4,
   holeDiameter: 4.9,
   slideHoleDiameter: 4.9,
+  railHoleDiameter: 4.02,
   shelfGapMin: 300,
   shelfGapMax: 350,
   shelfGapTarget: 325,
@@ -1023,7 +1032,7 @@ var DEFAULT_SETTINGS = {
   shelfHoleCenter: 39,
   shelfHoleSpacing: 32,
   shelfHolesPerSide: 3,
-  kickHeight: 100,
+  kickHeight: 115,
   kickDepth: 50,
   doorGap: 3,
   dividerDeduct: 33,
@@ -1134,7 +1143,7 @@ var DEFAULT_SETTINGS = {
     safeZ: 25,
     origin: "bottom-left",
     materialZZero: "bottom",
-    grooveDepth: 6,
+    grooveDepth: 10,
     tabCount: 4,
     tabWidth: 12,
     tabThickness: 2,
@@ -1617,6 +1626,7 @@ var SETTINGS_META = [
   { key: "bitDiameter", label: "Router bit diameter", unit: "mm", group: "Drilling" },
   { key: "holeDiameter", label: "Shelf pin hole diameter", unit: "mm", group: "Drilling" },
   { key: "slideHoleDiameter", label: "Drawer slide hole diameter", unit: "mm", group: "Drilling" },
+  { key: "railHoleDiameter", label: "Hanging rail hanger hole diameter", unit: "mm", group: "Drilling" },
   { key: "grooveWidth", label: "Drawer groove width", unit: "mm", group: "Drilling" },
   { key: "grooveFromBottom", label: "Groove distance from bottom", unit: "mm", group: "Drilling" },
   { key: "grooveShorter", label: "Groove shorter than slider by", unit: "mm", group: "Drilling" },
@@ -2306,18 +2316,19 @@ function buildBody(cab, S, mk, T) {
         noRotate: true
       });
     const oppositeL = method.structure.dividerOppositeSideL !== false;
+    const divDepth = method.id === QARNAWI_METHOD_ID ? Math.max(40, D - resolveCabinetShelfSettings(cab, S).shelfFrontSetback) : D;
     lays.forEach((lay, ci) => {
       if (lay.last) return;
       const dvBand = oppositeL ? { left: true } : { right: true };
       const dv = mk({
         panelKey: `upright:${row2.id}:${lay.col.id}`,
         name: `Vertical divider R${ri + 1}C${ci + 1}`,
-        w: D,
+        w: divDepth,
         h: Math.max(20, row2.h - S.dividerDeduct),
         material: "plywood",
         thickness: T,
         band: methodDefaultBand("divider", method, dvBand),
-        note: `side depth \xD7 row \u2212 ${S.dividerDeduct}mm \xB7 banding: front${oppositeL ? " (opposite Side L)" : ""}`
+        note: `${method.id === QARNAWI_METHOD_ID ? `shelf depth (D \u2212 ${resolveCabinetShelfSettings(cab, S).shelfFrontSetback}mm)` : "side depth"} \xD7 row \u2212 ${S.dividerDeduct}mm \xB7 banding: front${oppositeL ? " (opposite Side L)" : ""}`
       });
       lay.divider = dv;
     });
@@ -2491,17 +2502,18 @@ function buildStackedBody(cab, S, mk, T) {
         });
       const stackMethod = method;
       const stackOppositeL = stackMethod.structure.dividerOppositeSideL !== false;
+      const stackDivDepth = stackMethod.id === QARNAWI_METHOD_ID ? Math.max(40, jointBox.depthMm - resolveCabinetShelfSettings(cab, S).shelfFrontSetback) : jointBox.depthMm;
       lays.forEach((lay, ci) => {
         if (lay.last) return;
         const dvBand = stackOppositeL ? { left: true } : { right: true };
         const dv = mk({
           name: `Vertical divider R${i + 1}C${ci + 1}${bTag}`,
-          w: jointBox.depthMm,
+          w: stackDivDepth,
           h: Math.max(20, r.h - S.dividerDeduct),
           material: "plywood",
           thickness: T,
           band: methodDefaultBand("divider", stackMethod, dvBand),
-          note: `side depth \xD7 row \u2212 ${S.dividerDeduct}mm \xB7 banding: front${stackOppositeL ? " (opposite Side L)" : ""}`
+          note: `${stackMethod.id === QARNAWI_METHOD_ID ? `shelf depth (D \u2212 ${resolveCabinetShelfSettings(cab, S).shelfFrontSetback}mm)` : "side depth"} \xD7 row \u2212 ${S.dividerDeduct}mm \xB7 banding: front${stackOppositeL ? " (opposite Side L)" : ""}`
         });
         lay.divider = dv;
       });
@@ -2570,12 +2582,14 @@ function buildColumn(cab, S, mk, lay, faceW, rowH, y0, tag, sides) {
           noRotate: true
         });
       const subLays = columnLayoutIn(lay.w, sub.columns, S);
+      const subMethod = resolveCabinetMethod(cab, S);
+      const subDivDepth = subMethod.id === QARNAWI_METHOD_ID ? Math.max(40, D - cabS.shelfFrontSetback) : D;
       subLays.forEach((sl, sci) => {
         if (!sl.last)
           mk({
             panelKey: `subcol:${col.id}:${si}:${sci}`,
             name: `Sub col divider${tag}.${si + 1}C${sci + 1}`,
-            w: D,
+            w: subDivDepth,
             h: Math.max(20, subH - S.dividerDeduct),
             material: "plywood",
             thickness: T,
@@ -2707,22 +2721,80 @@ function buildColumn(cab, S, mk, lay, faceW, rowH, y0, tag, sides) {
       }
     }
   }
+  const innerBoxMode = col.hiddenDrawerBox === "2" || col.hiddenDrawerBox === "3" ? col.hiddenDrawerBox : "off";
+  const innerBoxH = innerBoxMode === "2" ? 500 : innerBoxMode === "3" ? 750 : 0;
+  const innerBoxD = 470;
+  const innerBoxW = innerBoxMode !== "off" ? Math.max(S.drawerBoxMinWidth, cab.width - S.dividerDeduct - 100) : 0;
+  let innerBoxL = null;
+  let innerBoxR = null;
+  if (innerBoxMode !== "off") {
+    innerBoxL = mk({
+      panelKey: `hidden-box-L:${col.id}`,
+      name: `Hidden drawer box side L${tag}`,
+      w: innerBoxD,
+      h: innerBoxH,
+      material: "plywood",
+      thickness: T,
+      band: { right: true },
+      note: `inner box (${innerBoxMode} hidden drawers \xB7 no top/bottom) \xB7 outer box width ${Math.round(innerBoxW)}mm (W \u2212 ${S.dividerDeduct} \u2212 100) \xB7 ${innerBoxH}\xD7${innerBoxD}mm`
+    });
+    innerBoxR = mk({
+      panelKey: `hidden-box-R:${col.id}`,
+      name: `Hidden drawer box side R${tag}`,
+      w: innerBoxD,
+      h: innerBoxH,
+      material: "plywood",
+      thickness: T,
+      band: { left: true },
+      note: `inner box (${innerBoxMode} hidden drawers \xB7 no top/bottom) \xB7 outer box width ${Math.round(innerBoxW)}mm (W \u2212 ${S.dividerDeduct} \u2212 100) \xB7 ${innerBoxH}\xD7${innerBoxD}mm`
+    });
+  }
   if (hasDr) {
     const minDrawerY = Math.max(12, ySideOff + 8);
     const maxDrawerY = ySideOff + sides.L.h - 12;
+    const effectiveCabWForDrawers = innerBoxMode !== "off" ? innerBoxW + S.drawerBoxFrontDeduct : cab.width;
+    const effectiveLayWForDrawers = innerBoxMode !== "off" ? innerBoxW : lay.w;
     col.drawers.forEach((dr0, i) => {
       const dr = cab.isKitchen ? { ...dr0, hidden: false } : dr0;
       const drawerSettings = drawerSettingsFor(dr, S, cab.isKitchen, cab);
       const pattern = resolveSlidePatternX(dr, cab.isKitchen, drawerSettings, cab);
-      const y = clamp(y0 + bank.y + effectiveDrawerHoleY(dr, col.drawers, cab.isKitchen, i, S, cab), minDrawerY, maxDrawerY);
-      pattern.forEach((p) => {
-        const xL = D - p;
-        drillLeft(xL, y, drawerSettings.slideHoleDiameter, "slide");
-        drillRight(xL, y, drawerSettings.slideHoleDiameter, "slide");
-      });
-      if (cab.isKitchen) genKitchenDrawer(drawerSettings, mk, dr, faceW, tag, i, cab);
-      else genStandardDrawer(drawerSettings, mk, dr, faceW, tag, i, cab.width, lay.w, cab);
+      const localHoleY = effectiveDrawerHoleY(dr, col.drawers, cab.isKitchen, i, S, cab);
+      const y = clamp(y0 + bank.y + localHoleY, minDrawerY, maxDrawerY);
+      if (innerBoxL && innerBoxR) {
+        const yBox = clamp(localHoleY, 8, innerBoxH - 8);
+        pattern.forEach((p) => {
+          const xInner = clamp(innerBoxD - p, 8, innerBoxD - 8);
+          innerBoxL.holes.push({ x: xInner, y: yBox, dia: drawerSettings.slideHoleDiameter, depth: 12, kind: "slide" });
+          innerBoxR.holes.push({ x: innerBoxD - xInner, y: yBox, dia: drawerSettings.slideHoleDiameter, depth: 12, kind: "slide" });
+        });
+        innerBoxL.drawerSlideFrontEdge = "right";
+        innerBoxR.drawerSlideFrontEdge = "left";
+      } else {
+        pattern.forEach((p) => {
+          const xL = D - p;
+          drillLeft(xL, y, drawerSettings.slideHoleDiameter, "slide");
+          drillRight(xL, y, drawerSettings.slideHoleDiameter, "slide");
+        });
+      }
+      if (cab.isKitchen) genKitchenDrawer(drawerSettings, mk, dr, innerBoxMode !== "off" ? innerBoxW : faceW, tag, i, cab);
+      else genStandardDrawer(drawerSettings, mk, dr, innerBoxMode !== "off" ? innerBoxW : faceW, tag, i, effectiveCabWForDrawers, effectiveLayWForDrawers, cab);
     });
+  } else if (innerBoxL && innerBoxR) {
+    const autoCount = innerBoxMode === "3" ? 3 : 2;
+    const dummyDr = { id: "inner-box-auto", frontHeight: Math.round(innerBoxH / autoCount), hidden: true, slideDepthCm: 45 };
+    const drawerSettings = drawerSettingsFor(dummyDr, S, false, cab);
+    const pattern = resolveSlidePatternX(dummyDr, false, drawerSettings, cab);
+    const autoStep = Math.round(innerBoxH / autoCount);
+    for (let di = 0; di < autoCount; di++) {
+      const yBox = clamp(Math.round(S.drawerHoleYStart + di * autoStep), 8, innerBoxH - 8);
+      pattern.forEach((p) => {
+        const xInner = clamp(innerBoxD - p, 8, innerBoxD - 8);
+        innerBoxL.holes.push({ x: xInner, y: yBox, dia: drawerSettings.slideHoleDiameter, depth: 12, kind: "slide" });
+        innerBoxR.holes.push({ x: innerBoxD - xInner, y: yBox, dia: drawerSettings.slideHoleDiameter, depth: 12, kind: "slide" });
+      });
+    }
+    innerBoxL.drawerSlideFrontEdge = "right";
+    innerBoxR.drawerSlideFrontEdge = "left";
   }
   const subs = col.sub ?? [];
   if (subs.length > 0) {
@@ -2820,15 +2892,15 @@ function buildColumn(cab, S, mk, lay, faceW, rowH, y0, tag, sides) {
   }
   const rail = col.rail ?? "off";
   if (rail !== "off") {
-    const rh0 = col.railHeight ?? (rail === "suits" ? S.railSuitsH : rail === "dresses" ? S.railDressesH : S.railDouble1);
-    const railHeights = rail === "double" ? [rh0, S.railDouble2] : [rh0];
+    const railDia = cabS.railHoleDiameter ?? S.railHoleDiameter ?? 4.02;
     const railCenterX = D / 2;
     const minRailY = ySideOff + 8;
     const maxRailY = ySideOff + sides.L.h - 8;
-    railHeights.forEach((ry) => {
-      const yy = clamp(y0 + ry, minRailY, maxRailY);
-      drillLeft(railCenterX, yy, S.bitDiameter, "shelf");
-      drillRight(railCenterX, yy, S.bitDiameter, "shelf");
+    const primaryY = col.railHeight != null ? clamp(y0 + col.railHeight, minRailY, maxRailY) : clamp(ySideOff + sides.L.h - 70, minRailY, maxRailY);
+    const railYs = rail === "double" ? [primaryY, clamp(y0 + S.railDouble2, minRailY, maxRailY)] : [primaryY];
+    railYs.forEach((yy) => {
+      drillLeft(railCenterX, yy, railDia, "shelf");
+      drillRight(railCenterX, yy, railDia, "shelf");
     });
   }
   if (rail !== "off" && col.railShelf) {
@@ -2945,8 +3017,8 @@ function genStandardDrawer(S, mk, dr, faceW, tag, i, cabOuterW, sectionW, cab) {
     thickness: dt,
     note: `outer width \u2212 ${drawerSettings.drawerBoxFrontDeduct} \u2212 ${backDeduct}${dr.hidden ? ` \u2212 ${drawerSettings.drawerBoxHiddenExtra} (hidden)` : ""}`
   });
-  back.holes.push({ x: drawerSettings.drawerCornerHoleOffset, y: drawerSettings.drawerCornerHoleOffset, dia: drawerSettings.drawerCornerHoleDiameter, depth: dt, kind: "shelf" });
-  back.holes.push({ x: fbW - drawerSettings.drawerCornerHoleOffset, y: drawerSettings.drawerCornerHoleOffset, dia: drawerSettings.drawerCornerHoleDiameter, depth: dt, kind: "shelf" });
+  back.holes.push({ x: drawerSettings.drawerCornerHoleOffset, y: drawerSettings.drawerCornerHoleOffset, dia: drawerSettings.drawerCornerHoleDiameter, depth: dt, kind: "through" });
+  back.holes.push({ x: fbW - drawerSettings.drawerCornerHoleOffset, y: drawerSettings.drawerCornerHoleOffset, dia: drawerSettings.drawerCornerHoleDiameter, depth: dt, kind: "through" });
   mk({
     name: `${label} box front${tag} #${i + 1}`,
     w: fbW,
@@ -3401,9 +3473,9 @@ function generatePanelParts(panels, S) {
       qty: pack,
       material: mat,
       thickness: thk,
-      // Resolve an unspecified panel material to the same concrete project
-      // default id used by cabinet parts, so they share a nesting group.
-      matId: mat === "plywood" ? pn.matId ?? defaultPlyId(S) : void 0,
+      // Resolve plywood material id through the library so extra panels with
+      // the same material & thickness always merge into the existing sheet pool.
+      matId: mat === "plywood" ? plyMaterialById(S, pn.matId ?? null).id : void 0,
       band: mat === "plywood" ? { top: true, bottom: true, left: true, right: true } : mat === "mdf" ? mdfBand(S, finish) : {},
       holes: [],
       grooves: [],

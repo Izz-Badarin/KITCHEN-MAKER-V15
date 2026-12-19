@@ -1844,6 +1844,26 @@ function ColumnEditor({
         {hasDr && col.shelves > 0 && <Chip tone="cyan">{aboveBank ? "shelves above · drawers below" : "shelves below · drawers top"} · +splitter</Chip>}
       </div>
 
+      {!isSplit && (
+        <div className="flex items-center gap-2 mt-2 flex-wrap">
+          <span className="text-[10.5px] text-ink-400">Hidden drawer box:</span>
+          <Seg
+            options={[
+              { v: "off", l: "Off" },
+              { v: "2", l: "2 Drawers (500×470)" },
+              { v: "3", l: "3 Drawers (750×470)" },
+            ]}
+            value={col.hiddenDrawerBox ?? "off"}
+            onChange={(v) => patchCol(r.id, col.id, { hiddenDrawerBox: v as ColumnSpec["hiddenDrawerBox"] })}
+          />
+          {(col.hiddenDrawerBox === "2" || col.hiddenDrawerBox === "3") && (
+            <Chip tone="cyan">
+              {Math.max(settings.drawerBoxMinWidth, Math.round(cab.width - settings.dividerDeduct - 100))} × {col.hiddenDrawerBox === "2" ? 500 : 750} × 470mm · no top/bottom
+            </Chip>
+          )}
+        </div>
+      )}
+
       {hasDr && (
         <div className="mt-2 space-y-2">
           <div className="flex items-center gap-1.5 flex-wrap">

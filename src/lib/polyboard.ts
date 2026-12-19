@@ -33,6 +33,10 @@ export const WORKSHOP_165_SNAPSHOT: MethodWorkshopSnapshot = {
   mdfThk: 19,
   backThk: 5,
   dividerDeduct: 33,
+  holeDiameter: 4.9,
+  slideHoleDiameter: 4.9,
+  railHoleDiameter: 4.02,
+  kickHeight: 115,
   shelfHoleCenter: 39,
   shelfHoleSpacing: 32,
   shelfHolesPerSide: 3,
@@ -51,6 +55,10 @@ export const WORKSHOP_165_SNAPSHOT: MethodWorkshopSnapshot = {
 
 export const QARNAWI_WORKSHOP_SNAPSHOT: MethodWorkshopSnapshot = {
   ...WORKSHOP_165_SNAPSHOT,
+  holeDiameter: 4.9,
+  slideHoleDiameter: 4.9,
+  railHoleDiameter: 4.02,
+  kickHeight: 115,
   shelfGapMin: 400,
   shelfGapMax: 450,
   shelfGapTarget: 425,
@@ -352,11 +360,29 @@ export function migrateManufacturingMethods(raw?: Partial<ManufacturingMethod>[]
           return {
             workshopSettings: isLegacyWorkshopWs
               ? { ...rawWs, ...QARNAWI_WORKSHOP_SNAPSHOT }
-              : { ...QARNAWI_WORKSHOP_SNAPSHOT, ...rawWs, kickInNesting: true },
+              : {
+                  ...QARNAWI_WORKSHOP_SNAPSHOT,
+                  ...rawWs,
+                  holeDiameter: rawWs.holeDiameter ?? 4.9,
+                  slideHoleDiameter: rawWs.slideHoleDiameter ?? 4.9,
+                  railHoleDiameter: rawWs.railHoleDiameter ?? 4.02,
+                  kickHeight: rawWs.kickHeight ?? 115,
+                  kickInNesting: true,
+                },
           };
         }
         if (item.id === IZZAT_METHOD_ID || item.id === WORKSHOP_METHOD_ID) {
-          return { workshopSettings: { ...rawWs, kickInNesting: true } };
+          return {
+            workshopSettings: {
+              ...WORKSHOP_165_SNAPSHOT,
+              ...rawWs,
+              holeDiameter: rawWs.holeDiameter ?? 4.9,
+              slideHoleDiameter: rawWs.slideHoleDiameter ?? 4.9,
+              railHoleDiameter: rawWs.railHoleDiameter ?? 4.02,
+              kickHeight: rawWs.kickHeight ?? 115,
+              kickInNesting: true,
+            },
+          };
         }
         return { workshopSettings: rawWs };
       })(),
@@ -572,6 +598,10 @@ export function applyMethodWorkshopSettings(S: Settings, method: ManufacturingMe
     mdfThk: ws.mdfThk ?? S.mdfThk,
     backThk: ws.backThk ?? S.backThk,
     dividerDeduct: ws.dividerDeduct ?? S.dividerDeduct,
+    holeDiameter: ws.holeDiameter ?? S.holeDiameter,
+    slideHoleDiameter: ws.slideHoleDiameter ?? S.slideHoleDiameter,
+    railHoleDiameter: ws.railHoleDiameter ?? S.railHoleDiameter ?? 4.02,
+    kickHeight: ws.kickHeight ?? S.kickHeight,
     shelfGapMin: ws.shelfGapMin ?? S.shelfGapMin,
     shelfGapMax: ws.shelfGapMax ?? S.shelfGapMax,
     shelfGapTarget: ws.shelfGapTarget ?? S.shelfGapTarget,

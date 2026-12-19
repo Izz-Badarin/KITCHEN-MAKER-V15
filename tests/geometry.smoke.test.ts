@@ -70,7 +70,7 @@ const S: Settings = { ...DEFAULT_SETTINGS };
   c.hasToeKick = true;
   c.stack = [2000, 800];
   c.rows = [
-    { id: "r1", h: 1900, box: 0, columns: [] },
+    { id: "r1", h: 2000 - S.kickHeight, box: 0, columns: [] },
     { id: "r2", h: 800, box: 1, columns: [] },
   ];
   const parts = allParts([c], S);
@@ -202,7 +202,7 @@ const S: Settings = { ...DEFAULT_SETTINGS };
   ];
   const doors = allParts([c], S).filter((p) => p.name.startsWith("Door"));
   check("exactly one full-height door", doors.length === 1, `${doors.length}`);
-  if (doors[0]) check("door spans full height", Math.max(doors[0].w, doors[0].h) > 2690, `${doors[0].w}×${doors[0].h}`);
+  if (doors[0]) check("door spans full height", Math.max(doors[0].w, doors[0].h) > 2800 - S.kickHeight - 10, `${doors[0].w}×${doors[0].h}`);
 }
 
 /* 10 — universal 35mm hinge: Ø35 cups bored ONLY in the DOOR — the plywood
@@ -329,10 +329,11 @@ const S: Settings = { ...DEFAULT_SETTINGS };
   c.rows = [{ id: "r1", h: 2400, columns: [{ id: "c1", width: 0, shelves: 0, fixed: false, drawers: [], door: null, rail: "suits" as const, railHeight: 1100 }] }];
   const sideHoles = (parts: ReturnType<typeof generateCabinetParts>) =>
     parts.filter((p) => p.name.startsWith("Side panel")).flatMap((p) => p.holes);
-  const single = sideHoles(generateCabinetParts(c, S)).filter((h) => h.dia === S.bitDiameter);
+  const railDia = S.railHoleDiameter ?? 4.02;
+  const single = sideHoles(generateCabinetParts(c, S)).filter((h) => h.dia === railDia);
   check("rail: 1 rail → 2 pilots at rail center", single.length === 2 && single.every((h) => h.y === 1100), `${single.length} @ ${single.map((h) => h.y)}`);
   c.rows[0].columns[0].rail = "double";
-  const dbl = sideHoles(generateCabinetParts(c, S)).filter((h) => h.dia === S.bitDiameter);
+  const dbl = sideHoles(generateCabinetParts(c, S)).filter((h) => h.dia === railDia);
   check("rail: double → 4 pilots (2 per rail)", dbl.length === 4, `${dbl.length}`);
   check("rail: pilots at both rail heights", dbl.some((h) => h.y === 1100) && dbl.some((h) => h.y === S.railDouble2), dbl.map((h) => h.y).join(","));
 }

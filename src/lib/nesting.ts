@@ -20,8 +20,8 @@ export function nestingPartKey(part: Pick<Part, "cabId" | "name" | "w" | "h" | "
 
 export function nestingMaterialGroupKey(part: Pick<Part, "material" | "matId">, S?: Settings): string {
   const matId = part.material === "plywood"
-    ? part.matId ?? (S ? defaultPlyId(S) : "def")
-    : part.matId ?? "def";
+    ? (S ? plyMaterialById(S, part.matId ?? null).id : (part.matId ?? "def"))
+    : (part.matId ?? "def");
   return `${part.material}@${matId}`;
 }
 
@@ -733,7 +733,7 @@ function consolidateSparseSheets(
       .map((s, idx) => ({ idx, area: s.usedArea }))
       .sort((a, b) => a.area - b.area)
       .map((e) => e.idx);
-    for (let k = 2; k <= Math.min(4, best.sheets.length); k++) {
+    for (let k = 2; k <= Math.min(6, best.sheets.length); k++) {
       const targetIndices = order.slice(0, k);
       const subsetSheets = targetIndices.map((idx) => best.sheets[idx]);
       const subsetArea = subsetSheets.reduce((a, s) => a + s.usedArea, 0);
@@ -753,6 +753,15 @@ function consolidateSparseSheets(
 
       const rotFlag = allowRot;
       outerLns: for (const minFree of [20, 10]) {
+        // First try fast Skyline & FFD packers that often drop an entire trailing sheet
+        for (const sort of CORE_MR_SORTS) {
+          if (tryCandidate(skylinePack(subsetItems, packW, packH, sort, rotFlag, clr, k - 1, minOff))) {
+            break outerLns;
+          }
+          if (tryCandidate(maxRectsFFD(subsetItems, packW, packH, sort, rotFlag, clr, k - 1))) {
+            break outerLns;
+          }
+        }
         for (const sort of CORE_MR_SORTS) {
           for (const heur of SMART_HEUR) {
             for (const rf of rotFlag ? [false, true] : [false]) {
@@ -762,8 +771,18 @@ function consolidateSparseSheets(
             }
           }
         }
-        for (let seed = 1; seed <= 24; seed++) {
-          if (tryCandidate(maxRectsPack(subsetItems, packW, packH, seed % 2 ? "area_desc" : "max_side", seed % 3 === 0 ? "BSSF" : "CP", rotFlag, clr, k - 1, minOff, 0, minFree, { sheetFirst: true, rotFirst: seed % 2 === 1, noisySeed: seed }))) {
+        for (const sort of CORE_MR_SORTS) {
+          for (const sp of GUILLOTINE_SPLITS) {
+            if (tryCandidate(guillotinePack(subsetItems, packW, packH, sort, sp, rotFlag, clr, k - 1, minOff))) {
+              break outerLns;
+            }
+          }
+        }
+        const noisyLimit = k <= 4 ? 64 : 40;
+        for (let seed = 1; seed <= noisyLimit; seed++) {
+          const sSort = CORE_MR_SORTS[seed % CORE_MR_SORTS.length];
+          const sHeur = seed % 3 === 0 ? "BSSF" : seed % 3 === 1 ? "CP" : "BAF";
+          if (tryCandidate(maxRectsPack(subsetItems, packW, packH, sSort, sHeur, rotFlag, clr, k - 1, minOff, 0, minFree, { sheetFirst: true, rotFirst: seed % 2 === 1, noisySeed: seed }))) {
             break outerLns;
           }
         }
@@ -985,6 +1004,131 @@ function guillotinePack(
   };
 }
 
+/** Skyline Bottom-Left bin-packer — packs rectangular strips densely across mixed cabinet sizes. */
+function skylinePack(
+  itemsIn: Item[],
+  SW: number,
+  SH: number,
+  sort: string,
+  allowRot: boolean,
+  clr: number,
+  maxSheets: number,
+  minOff: number,
+) {
+  type SkyNode = { x: number; y: number; w: number };
+  type SkyBin = { sheet: Sheet; sky: SkyNode[] };
+  const items = [...itemsIn].sort(SORTS[sort] ?? SORTS.area_desc);
+  const open: SkyBin[] = [];
+  const unplaced: Item[] = [];
+
+  const fitsOnSky = (sky: SkyNode[], idx: number, w: number, h: number): number | null => {
+    const x = sky[idx].x;
+    if (x + w > SW + 1e-6) return null;
+    let widthLeft = w;
+    let i = idx;
+    let maxY = sky[idx].y;
+    while (widthLeft > 1e-6) {
+      if (i >= sky.length) return null;
+      if (sky[i].y > maxY) maxY = sky[i].y;
+      if (maxY + h > SH + 1e-6) return null;
+      widthLeft -= sky[i].w;
+      i++;
+    }
+    return maxY;
+  };
+
+  const addSkyLevel = (sky: SkyNode[], idx: number, x: number, y: number, w: number, h: number) => {
+    const newNode: SkyNode = { x, y: y + h, w };
+    sky.splice(idx, 0, newNode);
+    for (let i = idx + 1; i < sky.length; i++) {
+      const prev = sky[i - 1];
+      const cur = sky[i];
+      if (cur.x < prev.x + prev.w - 1e-6) {
+        const shrink = prev.x + prev.w - cur.x;
+        cur.x += shrink;
+        cur.w -= shrink;
+        if (cur.w <= 1e-6) {
+          sky.splice(i, 1);
+          i--;
+        } else {
+          break;
+        }
+      } else {
+        break;
+      }
+    }
+    for (let i = 0; i < sky.length - 1; i++) {
+      if (Math.abs(sky[i].y - sky[i + 1].y) < 1e-6) {
+        sky[i].w += sky[i + 1].w;
+        sky.splice(i + 1, 1);
+        i--;
+      }
+    }
+  };
+
+  for (const it of items) {
+    const pw = it.w + clr;
+    const ph = it.h + clr;
+    const canRot = allowRot && it.canRotate && pw !== ph;
+    let best: { si: number; idx: number; y: number; w: number; h: number; rot: boolean; waste: number } | null = null;
+
+    for (let si = 0; si < open.length; si++) {
+      const sky = open[si].sky;
+      for (let idx = 0; idx < sky.length; idx++) {
+        const tryOrient = (w: number, h: number, rot: boolean) => {
+          const y = fitsOnSky(sky, idx, w, h);
+          if (y === null) return;
+          // Lower top-edge Y first, then narrower horizontal footprint / smaller vertical gap
+          const waste = y * SW + (sky[idx].x) * 0.01;
+          if (!best || y + h < best.y + best.h - 1e-6 || (Math.abs((y + h) - (best.y + best.h)) < 1e-6 && (w * h > best.w * best.h || waste < best.waste))) {
+            best = { si, idx, y, w, h, rot, waste };
+          }
+        };
+        tryOrient(pw, ph, false);
+        if (canRot) tryOrient(ph, pw, true);
+      }
+    }
+
+    if (!best) {
+      const fits0 = pw <= SW + 1e-6 && ph <= SH + 1e-6;
+      const fitsR = canRot && ph <= SW + 1e-6 && pw <= SH + 1e-6;
+      if ((!fits0 && !fitsR) || open.length >= maxSheets) {
+        unplaced.push(it);
+        continue;
+      }
+      const bin: SkyBin = { sheet: newShell(open.length), sky: [{ x: 0, y: 0, w: SW }] };
+      open.push(bin);
+      const useRot = !fits0 && fitsR;
+      const w = useRot ? ph : pw;
+      const h = useRot ? pw : ph;
+      best = { si: open.length - 1, idx: 0, y: 0, w, h, rot: useRot, waste: 0 };
+    }
+
+    const tgt = open[best.si];
+    const x = tgt.sky[best.idx].x;
+    tgt.sheet.placed.push({
+      part: it.part,
+      x,
+      y: best.y,
+      w: best.w - clr,
+      h: best.h - clr,
+      rotated: Boolean(it.baseRotated) !== best.rot,
+    });
+    tgt.sheet.usedArea += it.w * it.h;
+    addSkyLevel(tgt.sky, best.idx, x, best.y, best.w, best.h);
+  }
+
+  return {
+    sheets: open.map((o) => o.sheet),
+    unplaced,
+    freeFinal: open.map((o) => {
+      const maxTop = o.sky.reduce((m, n) => Math.max(m, n.y), 0);
+      const topH = SH - maxTop;
+      return topH >= minOff ? [{ x: 0, y: maxTop, w: SW, h: topH }] : [];
+    }),
+  };
+}
+
 /* ================= shared helpers ================= */
 
 function newShell(index: number) {
@@ -1107,11 +1251,15 @@ function nestGroupSync(items: Item[], key: string, S: Settings): NestGroup {
       }
     }
   }
-  // phase 5: FFD — fill-first MaxRects
+  // phase 5: FFD — fill-first MaxRects + Skyline Bottom-Left
   for (const rot of rotOpts) {
     for (const sort of FFD_SORTS) {
       const res = maxRectsFFD(items, packW, packH, sort, rot, clr, S.maxSheets);
       push({ sheets: res.sheets, unplaced: res.unplaced, freeFinal: res.freeFinal }, `ffd/${sort}${rot ? "+rot" : ""}`);
+    }
+    for (const sort of CORE_MR_SORTS) {
+      const res = skylinePack(items, packW, packH, sort, rot, clr, S.maxSheets, S.minOffcut);
+      push({ sheets: res.sheets, unplaced: res.unplaced, freeFinal: res.freeFinal }, `skyline/${sort}${rot ? "+rot" : ""}`);
     }
   }
   const minimumSheetsByArea = Math.ceil(items.reduce((area, item) => area + item.w * item.h, 0) / sheetArea);
@@ -1198,9 +1346,11 @@ function groupParts(parts: Part[], S?: Settings): Map<string, Part[]> {
     return (pw <= UW + 1e-6 && ph <= UH + 1e-6) || (!locked && ph <= UW + 1e-6 && pw <= UH + 1e-6);
   };
   pool.forEach((p) => {
-    // Missing plywood ids are legacy references to the project's current default.
+    // Resolve plywood material ids through the library and normalize thickness
+    // so extra panels with the same material/thickness always share existing sheets.
     const [, materialId] = nestingMaterialGroupKey(p, S).split("@");
-    let key = `${p.material}@${p.thickness}@${materialId}`;
+    const normThk = Math.round(p.thickness * 10) / 10;
+    let key = `${p.material}@${normThk}@${materialId}`;
     // MDF auto: tall parts that only fit the 1220×3050 board get their own 3050 group
     if (S && p.material === "mdf" && S.mdfSheet === "auto") {
       const locked = !!p.grain;
@@ -1391,15 +1541,26 @@ export function nestParts(parts: Part[], S: Settings): NestGroup[] {
     const direction = chooseNestDirection(orientedForStock, dims, S);
     const { offcutSheets, remaining } = prepackSavedOffcuts(rawItems, key, S, direction);
     const remainingOriented = orientItemsForSheet(remaining, dims);
-    const itemsInFrame = direction === "Y" ? remainingOriented.map((i) => ({ ...i, w: i.h, h: i.w })) : remainingOriented;
-    const S2: Settings = { ...S, sheetW: dims.w, sheetH: dims.h };
-    if (direction === "Y") {
-      S2.sheetW = dims.h;
-      S2.sheetH = dims.w;
-      S2.cncSimulation = { ...S.cncSimulation, origin: transposeOrigin(S.cncSimulation.origin) };
-    }
+    const runDir = (dir: Settings["nestDirection"]): NestGroup => {
+      const itemsInFrame = dir === "Y" ? remainingOriented.map((i) => ({ ...i, w: i.h, h: i.w })) : remainingOriented;
+      const S2: Settings = { ...S, sheetW: dims.w, sheetH: dims.h };
+      if (dir === "Y") {
+        S2.sheetW = dims.h;
+        S2.sheetH = dims.w;
+        S2.cncSimulation = { ...S.cncSimulation, origin: transposeOrigin(S.cncSimulation.origin) };
+      }
+      const res = nestGroupSync(itemsInFrame, key, S2);
+      res.sheets.forEach((s) => {
+        s.sheetW = dims.w;
+        s.sheetH = dims.h;
+      });
+      if (dir === "Y") untransposeGroup(res);
+      optimizeSheetsBottomLeft(res.sheets, S);
+      res.clampAxis = dir;
+      return res;
+    };
     let g: NestGroup;
-    if (itemsInFrame.length === 0 && offcutSheets.length > 0) {
+    if (remainingOriented.length === 0 && offcutSheets.length > 0) {
       const [mat, thk, mid] = key.split("@");
       g = {
         key,
@@ -1413,17 +1574,23 @@ export function nestParts(parts: Part[], S: Settings): NestGroup[] {
         unplaced: 0,
         unplacedParts: [],
         strategy: "offcut-reuse",
+        clampAxis: direction,
       };
     } else {
-      g = nestGroupSync(itemsInFrame, key, S2);
-      g.sheets.forEach((s) => {
-        s.sheetW = dims.w;
-        s.sheetH = dims.h;
-      });
-      if (direction === "Y") untransposeGroup(g);
-      optimizeSheetsBottomLeft(g.sheets, S);
+      g = runDir(direction);
+      const { width: uW, height: uH } = usableSheetSize(dims.w, dims.h, S);
+      const remArea = remainingOriented.reduce((a, i) => a + i.w * i.h, 0);
+      const minSheets = Math.max(1, Math.ceil(remArea / Math.max(1, uW * uH)));
+      const altDir: Settings["nestDirection"] = direction === "X" ? "Y" : "X";
+      if (g.sheets.length > minSheets && fitsInDirection(remainingOriented, dims, S, altDir) >= fitsInDirection(remainingOriented, dims, S, direction)) {
+        const alt = runDir(altDir);
+        const betterAlt =
+          alt.unplaced < g.unplaced ||
+          (alt.unplaced === g.unplaced &&
+            (alt.sheets.length < g.sheets.length || (alt.sheets.length === g.sheets.length && alt.avgUtil > g.avgUtil + 1e-4)));
+        if (betterAlt) g = alt;
+      }
     }
-    g.clampAxis = direction;
     g = finalizeGroupWithOffcuts(g, offcutSheets, rawItems);
     out.push(stampGroupInstanceKeys(g));
   });
@@ -1683,15 +1850,37 @@ export async function runNesting(
     const direction = chooseNestDirection(orientedForStock, dims, S);
     const { offcutSheets, remaining } = prepackSavedOffcuts(rawItems, key, S, direction);
     const remainingOriented = orientItemsForSheet(remaining, dims);
-    const itemsInFrame = direction === "Y" ? remainingOriented.map((i) => ({ ...i, w: i.h, h: i.w })) : remainingOriented;
-    const S2: Settings = { ...S, sheetW: dims.w, sheetH: dims.h };
-    if (direction === "Y") {
-      S2.sheetW = dims.h;
-      S2.sheetH = dims.w;
-      S2.cncSimulation = { ...S.cncSimulation, origin: transposeOrigin(S.cncSimulation.origin) };
-    }
+    const runDirAsync = async (dir: Settings["nestDirection"]): Promise<NestGroup> => {
+      const itemsInFrame = dir === "Y" ? remainingOriented.map((i) => ({ ...i, w: i.h, h: i.w })) : remainingOriented;
+      const S2: Settings = { ...S, sheetW: dims.w, sheetH: dims.h };
+      if (dir === "Y") {
+        S2.sheetW = dims.h;
+        S2.sheetH = dims.w;
+        S2.cncSimulation = { ...S.cncSimulation, origin: transposeOrigin(S.cncSimulation.origin) };
+      }
+      const res = await nestGroupBudget(itemsInFrame, key, S2, shouldStop, (strategyDone, strategyTotal) => {
+        if (shouldStop()) return;
+        onProgress({
+          running: true,
+          phase: `Optimizing ${key} (${dir}) — testing layout ${strategyDone}/${strategyTotal}`,
+          done,
+          total,
+          strategyDone,
+          strategyTotal,
+          groups: [...groups],
+        });
+      });
+      res.sheets.forEach((s) => {
+        s.sheetW = dims.w;
+        s.sheetH = dims.h;
+      });
+      if (dir === "Y") untransposeGroup(res);
+      optimizeSheetsBottomLeft(res.sheets, S);
+      res.clampAxis = dir;
+      return res;
+    };
     let g: NestGroup;
-    if (itemsInFrame.length === 0 && offcutSheets.length > 0) {
+    if (remainingOriented.length === 0 && offcutSheets.length > 0) {
       const [mat, thk, mid] = key.split("@");
       g = {
         key,
@@ -1705,28 +1894,23 @@ export async function runNesting(
         unplaced: 0,
         unplacedParts: [],
         strategy: "offcut-reuse",
+        clampAxis: direction,
       };
     } else {
-      g = await nestGroupBudget(itemsInFrame, key, S2, shouldStop, (strategyDone, strategyTotal) => {
-        if (shouldStop()) return;
-        onProgress({
-          running: true,
-          phase: `Optimizing ${key} — testing layout ${strategyDone}/${strategyTotal}`,
-          done,
-          total,
-          strategyDone,
-          strategyTotal,
-          groups: [...groups],
-        });
-      });
-      g.sheets.forEach((s) => {
-        s.sheetW = dims.w;
-        s.sheetH = dims.h;
-      });
-      if (direction === "Y") untransposeGroup(g);
-      optimizeSheetsBottomLeft(g.sheets, S);
+      g = await runDirAsync(direction);
+      const { width: uW, height: uH } = usableSheetSize(dims.w, dims.h, S);
+      const remArea = remainingOriented.reduce((a, i) => a + i.w * i.h, 0);
+      const minSheets = Math.max(1, Math.ceil(remArea / Math.max(1, uW * uH)));
+      const altDir: Settings["nestDirection"] = direction === "X" ? "Y" : "X";
+      if (!shouldStop() && g.sheets.length > minSheets && fitsInDirection(remainingOriented, dims, S, altDir) >= fitsInDirection(remainingOriented, dims, S, direction)) {
+        const alt = await runDirAsync(altDir);
+        const betterAlt =
+          alt.unplaced < g.unplaced ||
+          (alt.unplaced === g.unplaced &&
+            (alt.sheets.length < g.sheets.length || (alt.sheets.length === g.sheets.length && alt.avgUtil > g.avgUtil + 1e-4)));
+        if (betterAlt) g = alt;
+      }
     }
-    g.clampAxis = direction;
     g = finalizeGroupWithOffcuts(g, offcutSheets, rawItems);
     groups.push(stampGroupInstanceKeys(g));
     done++;
@@ -1804,6 +1988,11 @@ async function nestGroupBudget(
           const r = guillotinePack(itemsIn, packW, packH, sort, sp, rot, clr, S.maxSheets, S.minOffcut);
           return toRunResult(r, `guillotine/${sort}/${sp}${rot ? "+rot" : ""}`);
         });
+    for (const sort of CORE_MR_SORTS)
+      plan.push(() => {
+        const r = skylinePack(itemsIn, packW, packH, sort, rot, clr, S.maxSheets, S.minOffcut);
+        return toRunResult(r, `skyline/${sort}${rot ? "+rot" : ""}`);
+      });
     for (const sort of SHELF_SORTS)
       plan.push(() => {
         const r = shelfPack(itemsIn, packW, packH, sort, rot, clr, S.maxSheets);
