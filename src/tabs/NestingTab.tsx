@@ -287,6 +287,23 @@ export function NestingTab({
   const sheetsTotal = groups.reduce((a, g) => a + g.sheets.length, 0);
   const avgUtil = groups.length ? groups.reduce((a, g) => a + g.avgUtil, 0) / groups.length : 0;
   const unplaced = groups.reduce((a, g) => a + g.unplaced, 0);
+  const activeGap = settings.partClearance || settings.bitDiameter * 1.05;
+  const minSheetsByGroup = groups.reduce((sum, g) => {
+    const refSheet = g.sheets.find((s) => !s.isOffcut) ?? g.sheets[0];
+    const sw = Math.max(1, (refSheet?.sheetW || settings.sheetW) - 2 * settings.sheetMargin);
+    const sh = Math.max(1, (refSheet?.sheetH || settings.sheetH) - 2 * settings.sheetMargin);
+    const packSheetArea = (sw + activeGap) * (sh + activeGap);
+    const groupPackArea = g.sheets.reduce(
+      (a, s) => a + s.placed.reduce((pa, pp) => pa + (pp.w + activeGap) * (pp.h + activeGap), 0),
+      0,
+    );
+    return sum + groupPackArea / packSheetArea;
+  }, 0);
+  const rotLockedNonGrain = nestedParts.reduce((count, p) => {
+    if (p.skipNest || p.grain || !p.noRotate) return count;
+    const isSolid = p.material === "plywood" && plyMaterialById(settings, p.matId ?? null).solid === true;
+    return isSolid || settings.ignoreNoRotate ? count : count + p.qty;
+  }, 0);
   const strategyProgress = prog.strategyTotal
     ? (prog.strategyDone ?? 0) / prog.strategyTotal
     : 0;
@@ -438,7 +455,10 @@ export function NestingTab({
           <Package size={15} className="text-sky-600 dark:text-sky-400 shrink-0" />
           <span className="font-display text-[13px] font-semibold text-ink-100 truncate">Nesting Optimization — Sheet Layouts</span>
           <span className="hidden md:inline-block text-[11px] font-mono tabular-nums text-ink-400">
-            · {sheetsTotal} sheet{sheetsTotal === 1 ? "" : "s"} · {(avgUtil * 100).toFixed(1)}% util · bit Ø{settings.bitDiameter}mm · gap {settings.partClearance}mm · X+Y auto
+            · {sheetsTotal} sheet{sheetsTotal === 1 ? "" : "s"}
+            {minSheetsByGroup > 0 ? ` (min ${minSheetsByGroup.toFixed(2)})` : ""}
+            {" "}· {(avgUtil * 100).toFixed(1)}% util · bit Ø{settings.bitDiameter}mm · gap {settings.partClearance}mm · margin {settings.sheetMargin}mm · X+Y auto
+            {!settings.grainLock && rotLockedNonGrain > 0 ? ` · ${rotLockedNonGrain} rot-locked` : ""}
           </span>
         </div>
         <div className="flex items-center gap-1.5 flex-wrap">
@@ -621,6 +641,28 @@ export function NestingTab({
                   onChange={(e) => setSettings({ ...settings, useSavedOffcuts: e.target.checked })}
                 />
                 Use Offcuts ({savedOffcuts.length})
+              </label>
+              <label className={`inline-flex cursor-pointer items-center gap-1.5 rounded-[4px] border px-2 py-1 text-[11px] transition-colors ${
+                settings.ignoreNoRotate === true
+                  ? "border-amber-500/45 bg-amber-50 text-amber-900 dark:border-amber-400/35 dark:bg-amber-400/12 dark:text-amber-100 font-medium"
+                  : "border-slate-200 dark:border-white/[0.08] bg-white dark:bg-ink-900/60 text-ink-300"
+              }`} title="Allow grain-free shelves, tops, bottoms, and stretchers to rotate 90° for tighter nesting (explicit wood-grain parts remain locked)">
+                <input
+                  type="checkbox"
+                  className="chk !h-3.5 !w-3.5"
+                  checked={settings.ignoreNoRotate === true}
+                  onChange={(e) => {
+                    const next = e.target.checked;
+                    setSettings({ ...settings, ignoreNoRotate: next });
+                    emitToast(
+                      next
+                        ? "Non-grain part rotation unlocked — wood-grain parts stay locked."
+                        : "Default non-grain rotation locks restored.",
+                      "ok",
+                    );
+                  }}
+                />
+                Rotate Non-Grain{rotLockedNonGrain > 0 && !settings.ignoreNoRotate ? ` (${rotLockedNonGrain} locked)` : ""}
               </label>
             </div>
           )}

@@ -928,6 +928,8 @@ export interface Settings {
   offcutLibrary?: OffcutStockItem[];
   /** When enabled, nesting consumes matching saved offcuts first before full sheets */
   useSavedOffcuts?: boolean;
+  /** When enabled, non-grain parts marked noRotate (e.g. shelves, tops, stretchers) may rotate 90° during nesting */
+  ignoreNoRotate?: boolean;
   /** Custom DXF part label options */
   dxfLabelOptions?: DxfLabelOptions;
   /** Customizable printable label & nested sheet sticker template */

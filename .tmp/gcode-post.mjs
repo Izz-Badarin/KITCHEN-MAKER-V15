@@ -2526,12 +2526,14 @@ var SORTS = {
   max_side: (a, b) => Math.max(b.w, b.h) - Math.max(a.w, a.h) || b.w * b.h - a.w * a.h,
   min_side: (a, b) => Math.min(b.w, b.h) - Math.min(a.w, a.h) || Math.max(b.w, b.h) - Math.max(a.w, a.h),
   diff_desc: (a, b) => Math.abs(b.w - b.h) - Math.abs(a.w - a.h) || b.w * b.h - a.w * a.h,
-  perimeter: (a, b) => 2 * (b.w + b.h) - 2 * (a.w + a.h) || b.w * b.h - a.w * a.h
+  perimeter: (a, b) => 2 * (b.w + b.h) - 2 * (a.w + a.h) || b.w * b.h - a.w * a.h,
+  strip_w: (a, b) => Math.round(Math.min(b.w, b.h) / 2) - Math.round(Math.min(a.w, a.h) / 2) || Math.max(b.w, b.h) - Math.max(a.w, a.h),
+  strip_h: (a, b) => Math.round(Math.max(b.w, b.h) / 2) - Math.round(Math.max(a.w, a.h) / 2) || Math.min(b.w, b.h) - Math.min(a.w, a.h)
 };
 var SHELF_SORTS = ["height_desc", "height_width", "area_desc", "width_desc", "max_side", "perimeter"];
-var MR_SORTS = ["area_desc", "height_desc", "width_desc", "perimeter"];
-var CORE_MR_SORTS = ["area_desc", "height_desc", "width_desc", "perimeter", "max_side", "min_side", "diff_desc"];
-var FFD_SORTS = ["area_desc", "height_desc", "max_side"];
+var MR_SORTS = ["area_desc", "height_desc", "width_desc", "perimeter", "strip_w"];
+var CORE_MR_SORTS = ["area_desc", "height_desc", "width_desc", "perimeter", "max_side", "min_side", "diff_desc", "strip_w", "strip_h"];
+var FFD_SORTS = ["area_desc", "height_desc", "max_side", "strip_w"];
 var MR_HEUR = ["CP", "BL", "BAF", "BSSF", "BLSF", "WSSF"];
 var SMART_HEUR = ["CP", "BL", "BSSF", "BAF", "WSSF"];
 var REMNANT_HEURISTICS = ["BAF", "BSSF", "BLSF"];
@@ -2680,7 +2682,10 @@ function splitFreeRects(freeRects, w, h, at, minSide = 30) {
     for (let j = 0; j < next.length; j++) {
       if (i === j) continue;
       const b = next[j];
-      if (a.x >= b.x && a.y >= b.y && a.x + a.w <= b.x + b.w && a.y + a.h <= b.y + b.h) {
+      const covers = a.x >= b.x - 1e-6 && a.y >= b.y - 1e-6 && a.x + a.w <= b.x + b.w + 1e-6 && a.y + a.h <= b.y + b.h + 1e-6;
+      if (!covers) continue;
+      const equal = Math.abs(a.x - b.x) < 1e-6 && Math.abs(a.y - b.y) < 1e-6 && Math.abs(a.w - b.w) < 1e-6 && Math.abs(a.h - b.h) < 1e-6;
+      if (!equal || j < i) {
         contained = true;
         break;
       }
@@ -2691,7 +2696,7 @@ function splitFreeRects(freeRects, w, h, at, minSide = 30) {
   freeRects.push(...pruned);
 }
 function maxRectsPack(itemsIn, SW, SH, sortKey, heur, allowRot, clr, maxSheets, minOff, shuffleSeed = 0, minFreeSide = 30, optsArg) {
-  const items = shuffleSeed ? seededShuffle(itemsIn, shuffleSeed) : optsArg?.noisySeed ? noisyDescendingOrder(itemsIn, sortKey, optsArg.noisySeed) : [...itemsIn].sort(SORTS[sortKey]);
+  const items = optsArg?.customOrder ? optsArg.customOrder : shuffleSeed ? seededShuffle(itemsIn, shuffleSeed) : optsArg?.noisySeed ? noisyDescendingOrder(itemsIn, sortKey, optsArg.noisySeed) : [...itemsIn].sort(SORTS[sortKey]);
   const unplaced = [];
   const open = [{ sheet: newShell(0), free: [{ x: 0, y: 0, w: SW, h: SH }] }];
   const sheetFirst = optsArg?.sheetFirst === true;
@@ -2743,7 +2748,9 @@ function maxRectsPack(itemsIn, SW, SH, sortKey, heur, allowRot, clr, maxSheets, 
           } else {
             score = Math.max(fr.w - w, fr.h - h);
           }
-          if (!sheetFirst) score += si * 1e-4;
+          if (fr.w - w < 1.5) score -= 0.5;
+          if (fr.h - h < 1.5) score -= 0.5;
+          if (!sheetFirst) score += heur === "BAF" ? si * 1500 : heur === "BL" ? si * 500 : si * 12;
           if (!best || score < best.score) best = { si, rect: fr, w, h, rot, score };
         }
       }
@@ -2812,7 +2819,7 @@ function consolidateSparseSheets(best, itemsIn, SW, SH, packW, packH, clr, allow
   while (improvedRound && best.sheets.length >= 3) {
     improvedRound = false;
     const order = best.sheets.map((s, idx) => ({ idx, area: s.usedArea })).sort((a, b) => a.area - b.area).map((e) => e.idx);
-    for (let k = 2; k <= Math.min(6, best.sheets.length); k++) {
+    for (let k = 2; k <= Math.min(8, best.sheets.length); k++) {
       const targetIndices = order.slice(0, k);
       const subsetSheets = targetIndices.map((idx) => best.sheets[idx]);
       const subsetArea = subsetSheets.reduce((a, s) => a + s.usedArea, 0);
@@ -2875,6 +2882,575 @@ function consolidateSparseSheets(best, itemsIn, SW, SH, packW, packH, clr, allow
     }
   }
   return reduced;
+}
+function tryReduceSheetCount(best, itemsIn, SW, SH, packW, packH, clr, allowRot, minOff, maxTrials = 240, deadlineMs) {
+  if (best.unplaced > 0 || best.sheets.length < 2 || itemsIn.length < 2) return false;
+  const sheetArea = SW * SH;
+  const totalPackArea = itemsIn.reduce((a, it) => a + (it.w + clr) * (it.h + clr), 0);
+  const minByArea = Math.max(1, Math.ceil(totalPackArea / (packW * packH)));
+  if (best.sheets.length <= minByArea) return false;
+  const heurs = ["BSSF", "BAF", "BL", "WSSF", "CP", "BLSF"];
+  let reduced = false;
+  while (best.sheets.length > minByArea) {
+    if (deadlineMs != null && Date.now() >= deadlineMs) break;
+    const target = best.sheets.length - 1;
+    const weights = new Float64Array(itemsIn.length);
+    for (let i = 0; i < itemsIn.length; i++) {
+      const it = itemsIn[i];
+      weights[i] = it.w * it.h + Math.max(it.w, it.h) * 20;
+    }
+    let seed = 17 + target * 31;
+    const rnd = () => {
+      seed = Math.imul(seed, 1664525) + 1013904223 | 0;
+      return (seed >>> 0) / 4294967296;
+    };
+    let found = false;
+    for (let iter = 0; iter < maxTrials; iter++) {
+      if (deadlineMs != null && (iter & 7) === 0 && Date.now() >= deadlineMs) break;
+      const heur = heurs[iter % heurs.length];
+      const rotFirst = (iter & 1) === 0;
+      const sheetFirst = iter % 3 !== 2;
+      const indices = itemsIn.map((_, idx) => ({ idx, key: weights[idx] * (1 + (rnd() - 0.5) * 0.08) }));
+      indices.sort((a, b) => b.key - a.key);
+      const customOrder = indices.map((e) => itemsIn[e.idx]);
+      const res = maxRectsPack(itemsIn, packW, packH, "area_desc", heur, allowRot, clr, target, minOff, 0, 8, {
+        sheetFirst,
+        rotFirst,
+        customOrder
+      });
+      if (res.unplaced.length === 0 && res.sheets.length <= target) {
+        attachLargestOffcut(res.sheets, res.freeFinal, SW, SH, minOff);
+        trimOffcutsToUsableSheet(res.sheets, SW, SH, minOff);
+        if (layoutIsValid(res.sheets, SW, SH)) {
+          best.sheets = res.sheets;
+          best.unplaced = 0;
+          best.unplacedItems = [];
+          best.score = scoreOf(0, res.sheets, sheetArea);
+          if (!best.strategy.includes("+fj")) best.strategy = `${best.strategy}+fj`;
+          reduced = true;
+          found = true;
+          break;
+        }
+      }
+      if (res.unplaced.length > 0) {
+        const unpSet = new Set(res.unplaced);
+        for (let i = 0; i < itemsIn.length; i++) {
+          if (unpSet.has(itemsIn[i])) weights[i] *= 1.28 + rnd() * 0.24;
+        }
+      }
+      if (iter % 60 === 59) {
+        const mode = Math.floor(iter / 60) % 4;
+        for (let i = 0; i < itemsIn.length; i++) {
+          const it = itemsIn[i];
+          const base = mode === 0 ? Math.max(it.w, it.h) * 1e3 + it.w * it.h : mode === 1 ? Math.min(it.w, it.h) * 1e3 + Math.max(it.w, it.h) : mode === 2 ? (it.w + it.h) * 500 : it.w * it.h;
+          weights[i] = base * (0.85 + rnd() * 0.3);
+        }
+      }
+    }
+    if (!found) break;
+  }
+  return reduced;
+}
+var BEST_PAIR_MODES = ["TIGHT", "EXACT", "AREA", "WIDTH_MATCH"];
+function fillOneSheetBestPair(pool, SW, SH, clr, allowRot, minOff, seed, mode, mustAnchorFirst) {
+  let state = seed * 9127 + 53 | 0;
+  const rnd = () => {
+    state = Math.imul(state, 1664525) + 1013904223 | 0;
+    return (state >>> 0) / 4294967296;
+  };
+  const sheet = newShell(0);
+  const free = [{ x: 0, y: 0, w: SW, h: SH }];
+  const avail = [...pool].sort((a, b) => Math.max(b.w, b.h) - Math.max(a.w, a.h) || b.w * b.h - a.w * a.h);
+  let packUsedArea = 0;
+  const commit = (ai, fr, w, h, rot) => {
+    const it = avail[ai];
+    sheet.placed.push({
+      part: it.part,
+      x: fr.x,
+      y: fr.y,
+      w: w - clr,
+      h: h - clr,
+      rotated: Boolean(it.baseRotated) !== rot
+    });
+    sheet.usedArea += it.w * it.h;
+    packUsedArea += w * h;
+    avail.splice(ai, 1);
+    splitFreeRects(free, w, h, fr, 4);
+  };
+  if (mustAnchorFirst && avail.length > 0) {
+    const it = avail[0];
+    const pw = it.w + clr;
+    const ph = it.h + clr;
+    const canRot = allowRot && it.canRotate;
+    const fits0 = pw <= SW + 1e-6 && ph <= SH + 1e-6;
+    const fitsR = canRot && ph <= SW + 1e-6 && pw <= SH + 1e-6;
+    if (fits0 || fitsR) {
+      let useRot = false;
+      if (fits0 && fitsR) {
+        useRot = SH >= SW ? pw > ph : ph > pw;
+      } else if (!fits0 && fitsR) {
+        useRot = true;
+      }
+      commit(0, free[0], useRot ? ph : pw, useRot ? pw : ph, useRot);
+    }
+  }
+  while (avail.length > 0 && free.length > 0) {
+    let best = null;
+    for (let ai = 0; ai < avail.length; ai++) {
+      const it = avail[ai];
+      const pw = it.w + clr;
+      const ph = it.h + clr;
+      const area = pw * ph;
+      const canRot = allowRot && it.canRotate && Math.abs(it.w - it.h) > 0.1;
+      const opts = canRot ? [false, true] : [false];
+      for (let fi = 0; fi < free.length; fi++) {
+        const fr = free[fi];
+        for (const rot of opts) {
+          const w = rot ? ph : pw;
+          const h = rot ? pw : ph;
+          if (w > fr.w + 1e-6 || h > fr.h + 1e-6) continue;
+          const dw = fr.w - w;
+          const dh = fr.h - h;
+          const exact = (dw < 1 ? 1 : 0) + (dh < 1 ? 1 : 0);
+          const tinySliver = (dw > 0.5 && dw < 45 ? 1 : 0) + (dh > 0.5 && dh < 45 ? 1 : 0);
+          let score;
+          if (mode === "TIGHT") {
+            score = exact * 1e6 - tinySliver * 4e5 + area * 0.8 - Math.min(dw, dh) * 1800 - Math.max(dw, dh) * 10;
+          } else if (mode === "EXACT") {
+            score = exact * 5e5 - Math.min(dw, dh) * 3500 - Math.max(dw, dh) * 200 + area * 0.25;
+          } else if (mode === "AREA") {
+            score = area + exact * 15e4 - Math.min(dw, dh) * 800;
+          } else {
+            score = -Math.min(dw, dh) * 5e3 + area * 0.15 + exact * 2e5 - (fr.y + h) * 15;
+          }
+          if (seed > 0) score += (rnd() - 0.5) * 25e3;
+          if (!best || score > best.score) best = { ai, fr, w, h, rot, score };
+        }
+      }
+    }
+    if (!best) break;
+    commit(best.ai, best.fr, best.w, best.h, best.rot);
+  }
+  return { sheet, free: free.filter((f) => f.w >= minOff && f.h >= minOff), packUsedArea, remaining: avail };
+}
+function bestPairSheetPack(itemsIn, SW, SH, allowRot, clr, maxSheets, minOff, mode, trialsPerSheet = 4, seedOffset = 0) {
+  const sheets = [];
+  const freeFinal = [];
+  let remaining = [...itemsIn];
+  while (remaining.length > 0 && sheets.length < maxSheets) {
+    let best = null;
+    for (let t = 0; t < trialsPerSheet; t++) {
+      const m = t === 0 ? mode : BEST_PAIR_MODES[(t + seedOffset) % BEST_PAIR_MODES.length];
+      const cand = fillOneSheetBestPair(
+        remaining,
+        SW,
+        SH,
+        clr,
+        allowRot,
+        minOff,
+        seedOffset * 100 + t,
+        m,
+        t % 2 === 0
+      );
+      if (!best || cand.packUsedArea > best.packUsedArea) best = cand;
+    }
+    if (!best || best.sheet.placed.length === 0) break;
+    best.sheet.index = sheets.length;
+    sheets.push(best.sheet);
+    freeFinal.push(best.free);
+    remaining = best.remaining;
+  }
+  return { sheets, unplaced: remaining, freeFinal };
+}
+function fillSheetWithOptions(pool, packW, packH, clr, allowRot, mode, seed, noise, anchorItem, forcedItems) {
+  let state = seed * 9127 + 53 | 0;
+  const rnd = () => {
+    state = Math.imul(state, 1664525) + 1013904223 | 0;
+    return (state >>> 0) / 4294967296;
+  };
+  const sheet = newShell(0);
+  const free = [{ x: 0, y: 0, w: packW, h: packH }];
+  const forcedSet = forcedItems?.length ? new Set(forcedItems) : null;
+  const avail = forcedSet ? pool.filter((it) => !forcedSet.has(it)) : [...pool];
+  let packUsedArea = 0;
+  const commitFrom = (arr, ai, fr, w, h, rot) => {
+    const it = arr[ai];
+    sheet.placed.push({
+      part: it.part,
+      x: fr.x,
+      y: fr.y,
+      w: w - clr,
+      h: h - clr,
+      rotated: Boolean(it.baseRotated) !== rot
+    });
+    sheet.usedArea += it.w * it.h;
+    packUsedArea += w * h;
+    arr.splice(ai, 1);
+    splitFreeRects(free, w, h, fr, 4);
+  };
+  if (forcedItems?.length) {
+    const fQueue = [...forcedItems].sort((a, b) => b.w * b.h - a.w * a.h);
+    while (fQueue.length > 0) {
+      let best = null;
+      for (let ai = 0; ai < fQueue.length; ai++) {
+        const it = fQueue[ai];
+        const pw = it.w + clr;
+        const ph = it.h + clr;
+        const opts = allowRot && it.canRotate && Math.abs(it.w - it.h) > 0.1 ? [false, true] : [false];
+        for (let fi = 0; fi < free.length; fi++) {
+          const fr = free[fi];
+          for (const rot of opts) {
+            const w = rot ? ph : pw;
+            const h = rot ? pw : ph;
+            if (w > fr.w + 1e-6 || h > fr.h + 1e-6) continue;
+            const dw = fr.w - w;
+            const dh = fr.h - h;
+            const sc = (dw < 1 ? 1e6 : 0) + (dh < 1 ? 1e6 : 0) - Math.min(dw, dh) * 2e3 - fr.x * 10 - fr.y * 10 + (rnd() - 0.5) * 2e3;
+            if (!best || sc > best.score) best = { ai, fr, w, h, rot, score: sc };
+          }
+        }
+      }
+      if (!best) return null;
+      commitFrom(fQueue, best.ai, best.fr, best.w, best.h, best.rot);
+    }
+  } else if (anchorItem) {
+    const ai = avail.indexOf(anchorItem);
+    if (ai >= 0) {
+      const it = avail[ai];
+      const pw = it.w + clr;
+      const ph = it.h + clr;
+      const fits0 = pw <= packW + 1e-6 && ph <= packH + 1e-6;
+      const fitsR = allowRot && it.canRotate && ph <= packW + 1e-6 && pw <= packH + 1e-6;
+      if (fits0 || fitsR) {
+        let rot = false;
+        if (fits0 && fitsR) rot = packH >= packW ? pw > ph : ph > pw;
+        else if (fitsR) rot = true;
+        commitFrom(avail, ai, free[0], rot ? ph : pw, rot ? pw : ph, rot);
+      }
+    }
+  }
+  while (avail.length > 0 && free.length > 0) {
+    let best = null;
+    for (let ai = 0; ai < avail.length; ai++) {
+      const it = avail[ai];
+      const pw = it.w + clr;
+      const ph = it.h + clr;
+      const area = pw * ph;
+      const opts = allowRot && it.canRotate && Math.abs(it.w - it.h) > 0.1 ? [false, true] : [false];
+      for (let fi = 0; fi < free.length; fi++) {
+        const fr = free[fi];
+        for (const rot of opts) {
+          const w = rot ? ph : pw;
+          const h = rot ? pw : ph;
+          if (w > fr.w + 1e-6 || h > fr.h + 1e-6) continue;
+          const dw = fr.w - w;
+          const dh = fr.h - h;
+          const exact = (dw < 1.5 ? 1 : 0) + (dh < 1.5 ? 1 : 0);
+          const sliver = (dw > 0.5 && dw < 45 ? 1 : 0) + (dh > 0.5 && dh < 45 ? 1 : 0);
+          let sc;
+          if (mode === 0) sc = exact * 12e5 - sliver * 4e5 + area * 0.8 - Math.min(dw, dh) * 1800 - Math.max(dw, dh) * 10;
+          else if (mode === 1) sc = exact * 9e5 - Math.min(dw, dh) * 3500 - Math.max(dw, dh) * 150 + area * 0.3;
+          else if (mode === 2) sc = area * 1.2 + exact * 25e4 - sliver * 35e4 - Math.min(dw, dh) * 900;
+          else if (mode === 3) sc = -Math.min(dw, dh) * 5e3 + area * 0.2 + exact * 2e5 - (fr.y + h) * 12;
+          else sc = -dw * 2e3 - dh * 2e3 + area * 0.5 + exact * 6e5;
+          if (noise > 0) sc += (rnd() - 0.5) * noise;
+          if (!best || sc > best.score) best = { ai, fr, w, h, rot, score: sc };
+        }
+      }
+    }
+    if (!best) break;
+    commitFrom(avail, best.ai, best.fr, best.w, best.h, best.rot);
+  }
+  return { sheet, free, packUsedArea, remaining: avail };
+}
+function bestSingleSheetForLns(rem, packW, packH, clr, allowRot, trials, seedBase) {
+  if (!rem.length) return null;
+  const byMaxDim = [...rem].sort((a, b) => Math.max(b.w, b.h) - Math.max(a.w, a.h) || b.w * b.h - a.w * a.h);
+  const byArea = [...rem].sort((a, b) => b.w * b.h - a.w * a.h);
+  let best = null;
+  for (let t = 0; t < trials; t++) {
+    const mode = t % 5;
+    const anchor = t === 0 ? byMaxDim[0] : t === 1 ? byArea[0] : null;
+    const noise = t < 5 ? 0 : 7e4 + t % 3 * 9e4;
+    const cand = fillSheetWithOptions(rem, packW, packH, clr, allowRot, mode, seedBase + t * 13, noise, anchor);
+    if (cand && (!best || cand.packUsedArea > best.packUsedArea)) best = cand;
+    if (best && best.packUsedArea >= packW * packH * 0.996) break;
+  }
+  return best;
+}
+function rebuildFreeRectsForSheet(sheet, packW, packH, clr) {
+  const free = [{ x: 0, y: 0, w: packW, h: packH }];
+  for (const p of sheet.placed) {
+    splitFreeRects(free, p.w + clr, p.h + clr, { x: p.x, y: p.y, w: p.w + clr, h: p.h + clr }, 4);
+  }
+  return free;
+}
+function eliminateLastSheetLNS(best, itemsIn, SW, SH, packW, packH, clr, allowRot, minOff, budgetMs) {
+  if (best.unplaced > 0 || best.sheets.length < 2 || itemsIn.length < 2 || budgetMs <= 0) return false;
+  const sheetArea = SW * SH;
+  const totalPackArea = itemsIn.reduce((a, it) => a + (it.w + clr) * (it.h + clr), 0);
+  const minByArea = Math.max(1, Math.ceil(totalPackArea / (packW * packH)));
+  if (best.sheets.length <= minByArea) return false;
+  const itemPool = /* @__PURE__ */ new Map();
+  itemsIn.forEach((it) => {
+    const arr = itemPool.get(it.part) ?? [];
+    arr.push(it);
+    itemPool.set(it.part, arr);
+  });
+  const taken = /* @__PURE__ */ new Map();
+  let work = best.sheets.map((s) => {
+    const sItems = [];
+    for (const pp of s.placed) {
+      const idx = taken.get(pp.part) ?? 0;
+      const it = itemPool.get(pp.part)?.[idx];
+      if (!it) return { sheet: s, items: [], free: [] };
+      sItems.push(it);
+      taken.set(pp.part, idx + 1);
+    }
+    const clone = { ...s, placed: s.placed.map((p) => ({ ...p })), offcuts: s.offcuts.map((o) => ({ ...o })) };
+    return { sheet: clone, items: sItems, free: rebuildFreeRectsForSheet(clone, packW, packH, clr) };
+  });
+  if (work.some((w) => w.items.length !== w.sheet.placed.length)) return false;
+  const start = Date.now();
+  let state = 4201 + best.sheets.length * 131;
+  const rnd = () => {
+    state = Math.imul(state, 1664525) + 1013904223 | 0;
+    return (state >>> 0) / 4294967296;
+  };
+  let bestSavedSheets = null;
+  let iter = 0;
+  const tryDirectInsertTail = (list, tailIdx) => {
+    const tail = list[tailIdx];
+    for (let pi = tail.items.length - 1; pi >= 0; pi--) {
+      const it = tail.items[pi];
+      const pw = it.w + clr;
+      const ph = it.h + clr;
+      const opts = allowRot && it.canRotate && Math.abs(it.w - it.h) > 0.1 ? [false, true] : [false];
+      let placed = false;
+      for (let si = 0; si < list.length && !placed; si++) {
+        if (si === tailIdx) continue;
+        const sh = list[si];
+        for (const fr of sh.free) {
+          for (const rot of opts) {
+            const w = rot ? ph : pw;
+            const h = rot ? pw : ph;
+            if (w <= fr.w + 1e-6 && h <= fr.h + 1e-6) {
+              sh.sheet.placed.push({
+                part: it.part,
+                x: fr.x,
+                y: fr.y,
+                w: w - clr,
+                h: h - clr,
+                rotated: Boolean(it.baseRotated) !== rot
+              });
+              sh.sheet.usedArea += it.w * it.h;
+              sh.items.push(it);
+              splitFreeRects(sh.free, w, h, fr, 4);
+              tail.sheet.usedArea -= it.w * it.h;
+              tail.items.splice(pi, 1);
+              tail.sheet.placed.splice(pi, 1);
+              placed = true;
+              break;
+            }
+          }
+          if (placed) break;
+        }
+      }
+    }
+  };
+  const commitSheetCountDrop = (list) => {
+    const candidateSheets = list.map((w) => ({
+      ...w.sheet,
+      placed: w.sheet.placed.map((p) => ({ ...p })),
+      offcuts: []
+    }));
+    const freeFinal = list.map((w) => w.free.filter((f) => f.w >= minOff && f.h >= minOff));
+    attachLargestOffcut(candidateSheets, freeFinal, SW, SH, minOff);
+    trimOffcutsToUsableSheet(candidateSheets, SW, SH, minOff);
+    if (!layoutIsValid(candidateSheets, SW, SH)) return false;
+    bestSavedSheets = candidateSheets;
+    return true;
+  };
+  while (Date.now() - start < budgetMs && work.length > minByArea) {
+    iter++;
+    let tailIdx = 0;
+    for (let i = 1; i < work.length; i++) {
+      if (work[i].sheet.usedArea < work[tailIdx].sheet.usedArea) tailIdx = i;
+    }
+    tryDirectInsertTail(work, tailIdx);
+    if (work[tailIdx].items.length === 0) {
+      const nextWork = work.filter((_, idx) => idx !== tailIdx);
+      if (commitSheetCountDrop(nextWork)) {
+        work = nextWork;
+        continue;
+      }
+      break;
+    }
+    const tail = work[tailIdx];
+    const mode = iter % 3;
+    if (mode === 0) {
+      const targetItem = tail.items[Math.floor(rnd() * tail.items.length)];
+      const si = Math.floor(rnd() * work.length);
+      if (si === tailIdx) continue;
+      const targetSheet = work[si];
+      const pool2 = [...targetSheet.items, targetItem];
+      const res = fillSheetWithOptions(pool2, packW, packH, clr, allowRot, iter % 2, 1e3 + iter * 19, 3e4, null, [targetItem]);
+      if (!res) continue;
+      if (res.remaining.length === 0) {
+        const ti = tail.items.indexOf(targetItem);
+        if (ti < 0) continue;
+        work[si] = { sheet: res.sheet, items: pool2, free: res.free };
+        tail.sheet.usedArea -= targetItem.w * targetItem.h;
+        tail.items.splice(ti, 1);
+        tail.sheet.placed.splice(ti, 1);
+        if (tail.items.length === 0) {
+          const nextWork = work.filter((_, idx) => idx !== tailIdx);
+          if (commitSheetCountDrop(nextWork)) work = nextWork;
+        }
+        continue;
+      }
+      const bumpedArea = res.remaining.reduce((a, it) => a + it.w * it.h, 0);
+      if (bumpedArea <= targetItem.w * targetItem.h * 1.15 || res.remaining.every((r) => r.w * r.h < targetItem.w * targetItem.h)) {
+        const tempFree = work.map((w, idx) => idx === si || idx === tailIdx ? [] : w.free.map((f) => ({ ...f })));
+        const additions = [];
+        const remLeft = [];
+        for (const bi of res.remaining) {
+          const pw = bi.w + clr;
+          const ph = bi.h + clr;
+          const opts = allowRot && bi.canRotate && Math.abs(bi.w - bi.h) > 0.1 ? [false, true] : [false];
+          let placed = false;
+          for (let oi = 0; oi < work.length && !placed; oi++) {
+            if (oi === si || oi === tailIdx) continue;
+            for (const fr of tempFree[oi]) {
+              for (const rot of opts) {
+                const w = rot ? ph : pw;
+                const h = rot ? pw : ph;
+                if (w <= fr.w + 1e-6 && h <= fr.h + 1e-6) {
+                  additions.push({ oi, fr: { ...fr }, it: bi, w, h, rot });
+                  splitFreeRects(tempFree[oi], w, h, fr, 4);
+                  placed = true;
+                  break;
+                }
+              }
+              if (placed) break;
+            }
+          }
+          if (!placed) remLeft.push(bi);
+        }
+        if (remLeft.length === 0) {
+          const ti = tail.items.indexOf(targetItem);
+          if (ti < 0) continue;
+          const bumpedSet = new Set(res.remaining);
+          work[si] = { sheet: res.sheet, items: pool2.filter((x) => !bumpedSet.has(x)), free: res.free };
+          for (const ad of additions) {
+            const os = work[ad.oi];
+            os.sheet.placed.push({
+              part: ad.it.part,
+              x: ad.fr.x,
+              y: ad.fr.y,
+              w: ad.w - clr,
+              h: ad.h - clr,
+              rotated: Boolean(ad.it.baseRotated) !== ad.rot
+            });
+            os.sheet.usedArea += ad.it.w * ad.it.h;
+            os.items.push(ad.it);
+            splitFreeRects(os.free, ad.w, ad.h, ad.fr, 4);
+          }
+          tail.sheet.usedArea -= targetItem.w * targetItem.h;
+          tail.items.splice(ti, 1);
+          tail.sheet.placed.splice(ti, 1);
+          if (tail.items.length === 0) {
+            const nextWork = work.filter((_, idx) => idx !== tailIdx);
+            if (commitSheetCountDrop(nextWork)) work = nextWork;
+          }
+        } else if (remLeft.reduce((a, x) => a + x.w * x.h, 0) < targetItem.w * targetItem.h - 10) {
+          const newTailPool = [...tail.items.filter((x) => x !== targetItem), ...remLeft];
+          const tp = bestSingleSheetForLns(newTailPool, packW, packH, clr, allowRot, 2, 2e3 + iter);
+          if (tp && tp.remaining.length === 0) {
+            const bumpedSet = new Set(res.remaining);
+            work[si] = { sheet: res.sheet, items: pool2.filter((x) => !bumpedSet.has(x)), free: res.free };
+            for (const ad of additions) {
+              const os = work[ad.oi];
+              os.sheet.placed.push({
+                part: ad.it.part,
+                x: ad.fr.x,
+                y: ad.fr.y,
+                w: ad.w - clr,
+                h: ad.h - clr,
+                rotated: Boolean(ad.it.baseRotated) !== ad.rot
+              });
+              os.sheet.usedArea += ad.it.w * ad.it.h;
+              os.items.push(ad.it);
+              splitFreeRects(os.free, ad.w, ad.h, ad.fr, 4);
+            }
+            work[tailIdx] = { sheet: tp.sheet, items: newTailPool, free: tp.free };
+          }
+        }
+      }
+      continue;
+    }
+    const others = work.map((_, i) => i).filter((i) => i !== tailIdx);
+    for (let i = others.length - 1; i > 0; i--) {
+      const j = Math.floor(rnd() * (i + 1));
+      [others[i], others[j]] = [others[j], others[i]];
+    }
+    const maxK = Math.min(others.length, Math.max(2, Math.ceil(tail.sheet.usedArea / (packW * packH) * 18) + 1), 6);
+    const k = 1 + Math.floor(rnd() * maxK);
+    const chosen = [tailIdx, ...others.slice(0, k)];
+    const pool = [];
+    let totalPack = 0;
+    for (const si of chosen) {
+      for (const it of work[si].items) {
+        pool.push(it);
+        totalPack += (it.w + clr) * (it.h + clr);
+      }
+    }
+    const fitCount = chosen.length - 1;
+    if (totalPack > fitCount * packW * packH * 0.9999) {
+      if (iter % 17 === 0 && chosen.length === 2) {
+        const b1 = bestSingleSheetForLns(pool, packW, packH, clr, allowRot, 3, 3e3 + iter * 7);
+        if (b1 && b1.remaining.length > 0) {
+          const b2 = bestSingleSheetForLns(b1.remaining, packW, packH, clr, allowRot, 2, 4e3 + iter * 11);
+          if (b2 && b2.remaining.length === 0 && b2.sheet.usedArea < tail.sheet.usedArea + 2e5) {
+            const remSet = new Set(b1.remaining);
+            work[chosen[1]] = { sheet: b1.sheet, items: pool.filter((x) => !remSet.has(x)), free: b1.free };
+            work[chosen[0]] = { sheet: b2.sheet, items: b1.remaining, free: b2.free };
+          }
+        }
+      }
+      continue;
+    }
+    let rem = [...pool];
+    const built = [];
+    for (let s = 0; s < fitCount && rem.length > 0; s++) {
+      const res = bestSingleSheetForLns(rem, packW, packH, clr, allowRot, fitCount <= 3 ? 6 : 4, 5e3 + iter * 31 + s * 7);
+      if (!res || res.sheet.placed.length === 0) break;
+      const remSet = new Set(res.remaining);
+      built.push({ sheet: res.sheet, items: rem.filter((x) => !remSet.has(x)), free: res.free });
+      rem = res.remaining;
+    }
+    if (rem.length === 0) {
+      const dropSet = new Set(chosen);
+      const nextWork = [...work.filter((_, idx) => !dropSet.has(idx)), ...built];
+      if (commitSheetCountDrop(nextWork)) work = nextWork;
+      continue;
+    }
+    const remArea = rem.reduce((a, it) => a + it.w * it.h, 0);
+    if (remArea < tail.sheet.usedArea - 1 || remArea < tail.sheet.usedArea * 1.4 && rnd() < 0.25) {
+      const rp = bestSingleSheetForLns(rem, packW, packH, clr, allowRot, 2, 6e3 + iter * 17);
+      if (rp && rp.remaining.length === 0) {
+        const dropSet = new Set(chosen);
+        work = [...work.filter((_, idx) => !dropSet.has(idx)), ...built, { sheet: rp.sheet, items: rem, free: rp.free }];
+      }
+    }
+  }
+  if (bestSavedSheets && bestSavedSheets.length < best.sheets.length) {
+    best.sheets = bestSavedSheets;
+    best.score = scoreOf(best.unplaced, best.sheets, sheetArea);
+    if (!best.strategy.includes("+ec")) best.strategy = `${best.strategy}+ec`;
+    return true;
+  }
+  return false;
 }
 function maxRectsFFD(itemsIn, SW, SH, sortKey, allowRot, clr, maxSheets) {
   const items = [...itemsIn].sort(SORTS[sortKey]);
@@ -3184,12 +3760,23 @@ function nestGroupSync(items, key, S) {
     const sc = scoreOf(res.unplaced.length, res.sheets, sheetArea);
     candidates.push({ sheets: res.sheets, unplaced: res.unplaced.length, unplacedItems: res.unplaced, score: sc, strategy });
   };
+  for (let mIdx = 0; mIdx < BEST_PAIR_MODES.length; mIdx++) {
+    const mode = BEST_PAIR_MODES[mIdx];
+    const res = bestPairSheetPack(items, packW, packH, allowRot, clr, S.maxSheets, S.minOffcut, mode, items.length <= 160 ? 6 : 3, mIdx);
+    push({ sheets: res.sheets, unplaced: res.unplaced, freeFinal: res.freeFinal }, `bestpair/${mode}`);
+  }
+  const bpRestarts = items.length <= 180 ? 12 : 4;
+  for (let rs = 1; rs <= bpRestarts; rs++) {
+    const mode = BEST_PAIR_MODES[rs % BEST_PAIR_MODES.length];
+    const res = bestPairSheetPack(items, packW, packH, allowRot, clr, S.maxSheets, S.minOffcut, mode, 3, 10 + rs);
+    push({ sheets: res.sheets, unplaced: res.unplaced, freeFinal: res.freeFinal }, `bestpair/${mode}/${rs}`);
+  }
   const rotOpts = allowRot ? [true, false] : [false];
   const smartRotOpts = allowRot ? [false, true] : [false];
   for (const rf of smartRotOpts) {
     for (const sort of CORE_MR_SORTS) {
       for (const heur of SMART_HEUR) {
-        const res = maxRectsPack(items, packW, packH, sort, heur, allowRot, clr, S.maxSheets, S.minOffcut, 0, 20, {
+        const res = maxRectsPack(items, packW, packH, sort, heur, allowRot, clr, S.maxSheets, S.minOffcut, 0, 10, {
           sheetFirst: true,
           rotFirst: rf
         });
@@ -3265,6 +3852,8 @@ function nestGroupSync(items, key, S) {
     if (better(c.score, best.score)) best = c;
   });
   consolidateSparseSheets(best, items, SW, SH, packW, packH, clr, allowRot, S.minOffcut);
+  tryReduceSheetCount(best, items, SW, SH, packW, packH, clr, allowRot, S.minOffcut, items.length <= 160 ? 220 : 120);
+  eliminateLastSheetLNS(best, items, SW, SH, packW, packH, clr, allowRot, S.minOffcut, items.length <= 160 ? 900 : 600);
   if (refineSheetRemnants(best.sheets, items, SW, SH, packW, packH, clr, allowRot, S.minOffcut)) {
     best.score = scoreOf(best.unplaced, best.sheets, sheetArea);
     best.strategy = `${best.strategy}+remnant`;
@@ -3326,12 +3915,13 @@ function expand(parts, S) {
   const items = [];
   parts.forEach((p) => {
     const solidPlywood = p.material === "plywood" && plyMaterialById(S, p.matId ?? null).solid === true;
+    const allowNonGrainRot = S.ignoreNoRotate === true;
     for (let i = 0; i < p.qty; i++) {
       items.push({
         part: p,
         w: p.w,
         h: p.h,
-        canRotate: !p.grain && (solidPlywood || !p.noRotate)
+        canRotate: !p.grain && (solidPlywood || allowNonGrainRot || !p.noRotate)
       });
     }
   });
