@@ -263,21 +263,54 @@ export function formatCncSheetLabel(
 }
 
 /**
+ * Shop material code for CNC output filenames:
+ * S = Plywood, V = Veneer/Back, M = MDF.
+ */
+export function cncMaterialCode(material: string): string {
+  const m = (material || "").toLowerCase();
+  if (m === "plywood") return "S";
+  if (m === "back" || m === "veneer") return "V";
+  if (m === "mdf") return "M";
+  return (material || "X").slice(0, 1).toUpperCase();
+}
+
+/**
  * Export-safe NC filename including material name beside sheet number
  * (e.g. "Back_veneer_Sheet_1_5mm_syntec-atc.TXT").
  */
 export function formatCncSheetFilename(
   S: Settings,
-  sheet: { material: string; matId?: string | null; thickness: number; index: number },
-  controller: string,
-  ext: string,
+  sheet: { material: string; matId?: string | null; thickness?: number; index: number; sheetW?: number; sheetH?: number },
+  controller = "syntec-atc",
+  ext = ".TXT",
 ): string {
   const matName = partMatName(S, { material: sheet.material, matId: sheet.matId ?? null });
-  const base = `${matName}_Sheet_${sheet.index + 1}_${sheet.thickness}mm_${controller}`
+  const thk = sheet.thickness ? `_${sheet.thickness}mm` : "";
+  const ctrl = controller ? `_${controller}` : "";
+  const cleanExt = !ext ? "" : ext.startsWith(".") ? ext : `.${ext}`;
+  const base = `${matName}_Sheet_${sheet.index + 1}${thk}${ctrl}`
     .replace(/[^\w.-]+/g, "_")
     .replace(/_+/g, "_")
     .replace(/^_|_$/g, "");
-  return `${base}${ext}`;
+  return `${base}${cleanExt}`;
+}
+
+/**
+ * Guarantee unique flat ZIP filenames without changing clean names when no collision occurs.
+ */
+export function makeUniqueFilename(name: string, used: Set<string>): string {
+  if (!used.has(name.toLowerCase())) {
+    used.add(name.toLowerCase());
+    return name;
+  }
+  const dot = name.lastIndexOf(".");
+  const stem = dot > 0 ? name.slice(0, dot) : name;
+  const ext = dot > 0 ? name.slice(dot) : "";
+  let n = 2;
+  while (used.has(`${stem} - ${n}${ext}`.toLowerCase())) n++;
+  const unique = `${stem} - ${n}${ext}`;
+  used.add(unique.toLowerCase());
+  return unique;
 }
 
 /**
@@ -917,6 +950,7 @@ export const DEFAULT_SETTINGS: Settings = {
   hiddenFrontInset: 30,
   kickInNesting: true,
   kickFitExistingSheets: true,
+  qarnawiSpareKick115Fill: true,
   clampHoles: true,
   plyMaterials: defaultPlyMaterials(),
   defaultPlyId: DEFAULT_PLY_ID,

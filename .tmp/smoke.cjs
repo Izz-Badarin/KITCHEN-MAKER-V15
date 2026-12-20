@@ -35112,6 +35112,7 @@ var DEFAULT_SETTINGS = {
   hiddenFrontInset: 30,
   kickInNesting: true,
   kickFitExistingSheets: true,
+  qarnawiSpareKick115Fill: true,
   clampHoles: true,
   plyMaterials: defaultPlyMaterials(),
   defaultPlyId: DEFAULT_PLY_ID,
@@ -35805,6 +35806,8 @@ function nestingSettingsSig(S2) {
     S2.defaultPlyId,
     S2.kickInNesting !== false ? 1 : 0,
     S2.kickFitExistingSheets !== false ? 1 : 0,
+    S2.qarnawiSpareKick115Fill !== false ? 1 : 0,
+    S2.activeMethodId ?? "",
     S2.ignoreNoRotate === true ? 1 : 0,
     S2.useSavedOffcuts === true ? 1 : 0,
     S2.cncSimulation?.origin ?? "bottom-left",
@@ -35861,9 +35864,10 @@ function grainAxisOnSheet(part, rotated) {
   return rotated ? "Y" : "X";
 }
 function isToeKickPart(part) {
+  if (part.cabId === "spare:qarnawi-kick-115") return false;
   if (part.cabId.startsWith("room:plinth:")) return true;
   const n = part.name.trim().toLowerCase();
-  return n.startsWith("toe kick") || n.startsWith("continuous plinth fascia");
+  return n.startsWith("toe kick") || n.startsWith("toe-kick") || n.startsWith("continuous plinth fascia") || n.startsWith("plinth") || n.startsWith("kickplate") || n.startsWith("kick plate") || n.startsWith("kick ");
 }
 function rotPoint(x, y, w) {
   return [y, w - x];
@@ -35947,12 +35951,26 @@ function unapplySheetEdgeOffsets(sheets, S2) {
     offcuts: sheet.offcuts.map((offcut) => ({ ...offcut, x: offcut.x - dx, y: offcut.y - dy }))
   }));
 }
+function placedSizeScore(unplaced, sheets) {
+  const n = sheets.length;
+  if (n <= 1 && unplaced === 0) return 0;
+  let acc = 0;
+  for (let i = 0; i < n; i++) {
+    const weight = n - i;
+    for (const p of sheets[i].placed) {
+      const area2 = p.w * p.h;
+      acc += weight * area2 * Math.sqrt(area2);
+    }
+  }
+  return acc;
+}
 function scoreOf(unplaced, sheets, sheetArea) {
   const utils = sheets.map((s) => s.usedArea / sheetArea).sort((a, b) => b - a);
   const offcuts = sheets.flatMap((sheet) => sheet.offcuts);
   return [
     unplaced,
     sheets.length,
+    placedSizeScore(unplaced, sheets),
     offcuts.reduce((area2, offcut) => Math.max(area2, offcut.w * offcut.h), 0),
     -offcuts.length,
     offcuts.reduce((area2, offcut) => area2 + offcut.w * offcut.h, 0),
@@ -35997,8 +36015,9 @@ function attachLargestOffcut(sheets, freeFinal, width, height, minSide) {
 var better = (a, b) => {
   if (a[0] !== b[0]) return a[0] < b[0];
   if (a[1] !== b[1]) return a[1] < b[1];
-  for (const index of [2, 3, 4]) if (a[index] !== b[index]) return a[index] > b[index];
-  const ua = a[5], ub = b[5];
+  if (Math.abs(a[2] - b[2]) > 1) return a[2] > b[2];
+  for (const index of [3, 4, 5]) if (a[index] !== b[index]) return a[index] > b[index];
+  const ua = a[6], ub = b[6];
   const n = Math.min(ua.length, ub.length);
   for (let i = 0; i < n; i++) if (ua[i] !== ub[i]) return ua[i] > ub[i];
   return ua.length > ub.length;
@@ -36545,15 +36564,16 @@ function fillOneSheetBestPair(pool, SW, SH, clr, allowRot, minOff, seed, mode, m
           const dh = fr.h - h;
           const exact = (dw < 1 ? 1 : 0) + (dh < 1 ? 1 : 0);
           const tinySliver = (dw > 0.5 && dw < 45 ? 1 : 0) + (dh > 0.5 && dh < 45 ? 1 : 0);
+          const maxSide = Math.max(w, h);
           let score;
           if (mode === "TIGHT") {
-            score = exact * 1e6 - tinySliver * 4e5 + area2 * 0.8 - Math.min(dw, dh) * 1800 - Math.max(dw, dh) * 10;
+            score = exact * 5e5 - tinySliver * 8e4 + area2 * 3 + maxSide * 200 - Math.min(dw, dh) * 600 - Math.max(dw, dh) * 10;
           } else if (mode === "EXACT") {
-            score = exact * 5e5 - Math.min(dw, dh) * 3500 - Math.max(dw, dh) * 200 + area2 * 0.25;
+            score = exact * 5e5 + area2 * 1.5 + maxSide * 150 - Math.min(dw, dh) * 1200 - Math.max(dw, dh) * 100;
           } else if (mode === "AREA") {
-            score = area2 + exact * 15e4 - Math.min(dw, dh) * 800;
+            score = area2 * 4 + maxSide * 400 + exact * 12e4 - Math.min(dw, dh) * 300;
           } else {
-            score = -Math.min(dw, dh) * 5e3 + area2 * 0.15 + exact * 2e5 - (fr.y + h) * 15;
+            score = area2 * 1.5 + maxSide * 150 - Math.min(dw, dh) * 1500 + exact * 2e5 - (fr.y + h) * 15;
           }
           if (seed > 0) score += (rnd() - 0.5) * 25e3;
           if (!best || score > best.score) best = { ai, fr, w, h, rot, score };
@@ -36584,7 +36604,11 @@ function bestPairSheetPack(itemsIn, SW, SH, allowRot, clr, maxSheets, minOff, mo
         m2,
         t % 2 === 0
       );
-      if (!best || cand.packUsedArea > best.packUsedArea) best = cand;
+      const candSizeScore = placedSizeScore(cand.remaining.length, [cand.sheet]);
+      const bestSizeScore = best ? placedSizeScore(best.remaining.length, [best.sheet]) : -1;
+      if (!best || cand.packUsedArea > best.packUsedArea + 1 || Math.abs(cand.packUsedArea - best.packUsedArea) <= 1 && candSizeScore > bestSizeScore + 1) {
+        best = cand;
+      }
     }
     if (!best || best.sheet.placed.length === 0) break;
     best.sheet.index = sheets.length;
@@ -37901,9 +37925,11 @@ function makeFrameSettings(S2, dims, dir) {
   return S22;
 }
 function pickBetterGroup(g, alt) {
+  const gSize = placedSizeScore(g.unplaced, g.sheets);
+  const aSize = placedSizeScore(alt.unplaced, alt.sheets);
   const gBestOff = g.sheets.reduce((m2, s) => s.offcuts.reduce((om, o) => Math.max(om, o.w * o.h), m2), 0);
   const aBestOff = alt.sheets.reduce((m2, s) => s.offcuts.reduce((om, o) => Math.max(om, o.w * o.h), m2), 0);
-  const betterAlt = alt.unplaced < g.unplaced || alt.unplaced === g.unplaced && (alt.sheets.length < g.sheets.length || alt.sheets.length === g.sheets.length && (aBestOff > gBestOff + 1 || Math.abs(aBestOff - gBestOff) <= 1 && alt.avgUtil > g.avgUtil + 1e-4));
+  const betterAlt = alt.unplaced < g.unplaced || alt.unplaced === g.unplaced && (alt.sheets.length < g.sheets.length || alt.sheets.length === g.sheets.length && (aSize > gSize + 1 || Math.abs(aSize - gSize) <= 1 && (aBestOff > gBestOff + 1 || Math.abs(aBestOff - gBestOff) <= 1 && alt.avgUtil > g.avgUtil + 1e-4)));
   return betterAlt ? alt : g;
 }
 function nestParts(parts, S2) {
@@ -37961,66 +37987,217 @@ function nestParts(parts, S2) {
       };
     } else {
       const altDir = direction === "X" ? "Y" : "X";
-      const canRunAlt = fitsInDirection(remainingOriented, dims, S2, altDir) > 0;
-      g = finalizeDir(runRaw(remainingOriented, direction));
-      if (canRunAlt) {
-        const alt = finalizeDir(runRaw(remainingOriented, altDir));
-        g = pickBetterGroup(g, alt);
-      }
       const canCapKicks = S2.kickInNesting !== false && S2.kickFitExistingSheets !== false;
-      if (canCapKicks && g.sheets.length > 1) {
-        const mainOriented = remainingOriented.filter((it) => !isToeKickPart(it.part));
-        const kickOriented = remainingOriented.filter((it) => isToeKickPart(it.part));
-        if (mainOriented.length > 0 && kickOriented.length > 0) {
-          const usableBase = usableSheetSize(dims.w, dims.h, S2);
-          const mainRealArea = mainOriented.reduce((sum, it) => sum + it.w * it.h, 0);
-          const mainMinSheets = Math.max(1, Math.ceil(mainRealArea / Math.max(1, usableBase.width * usableBase.height) - 1e-6));
-          if (g.sheets.length > mainMinSheets) {
-            const dirsToTry = [direction];
-            if (fitsInDirection(mainOriented, dims, S2, altDir) > 0) dirsToTry.push(altDir);
-            let bestMainSheets = g.sheets.length;
-            let bestCapped = null;
-            for (const dir of dirsToTry) {
-              const mainRaw = runRaw(mainOriented, dir);
-              if (!mainRaw.group.sheets.length || mainRaw.group.unplaced > g.unplaced) continue;
-              if (mainRaw.group.sheets.length >= g.sheets.length) continue;
-              if (mainRaw.group.sheets.length > bestMainSheets) continue;
-              const mainItemsFrame = dir === "Y" ? mainOriented.map((i) => ({ ...i, w: i.h, h: i.w })) : mainOriented;
-              const kickItemsFrame = dir === "Y" ? kickOriented.map((i) => ({ ...i, w: i.h, h: i.w })) : kickOriented;
-              const capped = fitBestToeKicksIntoMainSheets(
-                mainRaw.group,
-                mainItemsFrame,
-                kickItemsFrame,
-                mainRaw.S2,
-                dir,
-                dims,
-                mainRaw.group.sheets.length,
-                S2
-              );
-              if (!capped) continue;
-              const betterCap = !bestCapped || mainRaw.group.sheets.length < bestMainSheets || mainRaw.group.sheets.length === bestMainSheets && (capped.packedKickArea > bestCapped.packedKickArea + 0.5 || Math.abs(capped.packedKickArea - bestCapped.packedKickArea) <= 0.5 && capped.packedKickCount > bestCapped.packedKickCount);
-              if (betterCap) {
-                bestMainSheets = mainRaw.group.sheets.length;
-                bestCapped = capped;
-              }
-              if (mainRaw.group.sheets.length <= mainMinSheets && capped.deferredCount === 0) break;
-            }
-            if (bestCapped) {
-              const saved = g.sheets.length - bestCapped.group.sheets.length;
-              bestCapped.group.kickCapSheetsSaved = bestCapped.deferredCount > 0 ? saved : 0;
-              g = bestCapped.group;
-            }
+      const mainOriented = canCapKicks ? remainingOriented.filter((it) => !isToeKickPart(it.part)) : [];
+      const kickOriented = canCapKicks ? remainingOriented.filter((it) => isToeKickPart(it.part)) : [];
+      if (canCapKicks && mainOriented.length > 0 && kickOriented.length > 0) {
+        const dirsToTry = [direction];
+        if (fitsInDirection(mainOriented, dims, S2, altDir) > 0) dirsToTry.push(altDir);
+        let bestMainRaw = null;
+        let bestCapped = null;
+        let bestMainSheets = Infinity;
+        for (const dir of dirsToTry) {
+          const mainRaw = runRaw(mainOriented, dir);
+          if (!mainRaw.group.sheets.length) continue;
+          const mUnplaced = mainRaw.group.unplaced;
+          const bestUnplaced = bestMainRaw ? bestMainRaw.group.unplaced : Infinity;
+          if (mUnplaced > bestUnplaced) continue;
+          if (mUnplaced === bestUnplaced && mainRaw.group.sheets.length > bestMainSheets) continue;
+          if (!bestMainRaw || mUnplaced < bestUnplaced || mainRaw.group.sheets.length < bestMainSheets) {
+            bestMainRaw = { group: mainRaw.group, S2: mainRaw.S2, dir };
+            bestMainSheets = mainRaw.group.sheets.length;
+            bestCapped = null;
           }
+          const mainItemsFrame = dir === "Y" ? mainOriented.map((i) => ({ ...i, w: i.h, h: i.w })) : mainOriented;
+          const kickItemsFrame = dir === "Y" ? kickOriented.map((i) => ({ ...i, w: i.h, h: i.w })) : kickOriented;
+          const capped = fitBestToeKicksIntoMainSheets(
+            mainRaw.group,
+            mainItemsFrame,
+            kickItemsFrame,
+            mainRaw.S2,
+            dir,
+            dims,
+            mainRaw.group.sheets.length,
+            S2
+          );
+          if (!capped) continue;
+          const betterCap = !bestCapped || capped.packedKickArea > bestCapped.packedKickArea + 0.5 || Math.abs(capped.packedKickArea - bestCapped.packedKickArea) <= 0.5 && capped.packedKickCount > bestCapped.packedKickCount;
+          if (betterCap) bestCapped = capped;
+        }
+        if (bestCapped) {
+          if (bestCapped.deferredCount > 0) {
+            const usableBase = usableSheetSize(dims.w, dims.h, S2);
+            const allRealArea = remainingOriented.reduce((sum, it) => sum + it.w * it.h, 0);
+            const minExtra = Math.max(
+              1,
+              Math.ceil(allRealArea / Math.max(1, usableBase.width * usableBase.height) - 1e-6) - bestCapped.group.sheets.length
+            );
+            bestCapped.group.kickCapSheetsSaved = minExtra;
+          } else {
+            bestCapped.group.kickCapSheetsSaved = 0;
+          }
+          g = bestCapped.group;
+        } else if (bestMainRaw) {
+          const fallbackGroup = finalizeDir({ group: bestMainRaw.group, S2: bestMainRaw.S2 });
+          fallbackGroup.deferredParts = toDeferredParts(kickOriented);
+          fallbackGroup.kickCapSheetsSaved = 1;
+          g = fallbackGroup;
+        } else {
+          g = finalizeDir(runRaw(remainingOriented, direction));
+        }
+      } else {
+        const canRunAlt = fitsInDirection(remainingOriented, dims, S2, altDir) > 0;
+        g = finalizeDir(runRaw(remainingOriented, direction));
+        if (canRunAlt) {
+          const alt = finalizeDir(runRaw(remainingOriented, altDir));
+          g = pickBetterGroup(g, alt);
         }
       }
       if (!g.strategy.endsWith("]")) g.strategy = `${g.strategy} [${g.clampAxis}]`;
     }
-    g = unpadGroupSlideGrooves(finalizeGroupWithOffcuts(g, offcutSheets, rawItems), S2);
+    g = fillQarnawiSpareToeKicks(unpadGroupSlideGrooves(finalizeGroupWithOffcuts(g, offcutSheets, rawItems), S2), S2);
     out.push(stampGroupInstanceKeys(g));
   });
   out.sort((a, b) => a.key.localeCompare(b.key));
   primeNestCache(parts, S2, out);
   return out;
+}
+var QARNAWI_SPARE_METHOD_ID = "method-mohammad-qarnawi";
+var SPARE_TOE_KICK_WIDTH_MM = 115;
+var SPARE_TOE_KICK_MIN_LEN_MM = 400;
+function rectsOverlapWithGap(a, b, gap) {
+  return a.x < b.x + b.w + gap - 1e-3 && a.x + a.w + gap > b.x + 1e-3 && a.y < b.y + b.h + gap - 1e-3 && a.y + a.h + gap > b.y + 1e-3;
+}
+function fillQarnawiSpareToeKicks(group, S2) {
+  if (S2.activeMethodId !== QARNAWI_SPARE_METHOD_ID) return group;
+  if (S2.qarnawiSpareKick115Fill === false) return group;
+  if (group.material !== "plywood" || !group.sheets.length) return group;
+  const clr = Math.max(0, S2.partClearance || (S2.bitDiameter ? S2.bitDiameter * 1.05 : 4.01));
+  const origin = S2.cncSimulation?.origin ?? "bottom-left";
+  const clampAxis = group.clampAxis ?? (S2.nestDirection === "Y" ? "Y" : "X");
+  const margins = nestSheetEdgeMargins(S2.sheetMargin ?? 0, clr, origin, clampAxis);
+  const margin = Math.max(0, S2.sheetMargin ?? 0);
+  const stripW = SPARE_TOE_KICK_WIDTH_MM;
+  const minLen = SPARE_TOE_KICK_MIN_LEN_MM;
+  let groupSpareCount = 0;
+  const nextSheets = group.sheets.map((sheet) => {
+    const minX = Math.max(0, margins.left - margin);
+    const minY = Math.max(0, margins.bottom - margin);
+    const maxX = sheet.sheetW - margin - margins.right;
+    const maxY = sheet.sheetH - margin - margins.top;
+    if (maxX - minX < stripW || maxY - minY < stripW) return sheet;
+    const freeRects = [{ x: minX, y: minY, w: maxX - minX, h: maxY - minY }];
+    for (const p of sheet.placed) {
+      const ex = Math.max(minX, p.x - clr);
+      const ey = Math.max(minY, p.y - clr);
+      const er = Math.min(maxX, p.x + p.w + clr);
+      const et = Math.min(maxY, p.y + p.h + clr);
+      if (er > ex && et > ey) {
+        splitFreeRects(freeRects, er - ex, et - ey, { x: ex, y: ey, w: er - ex, h: et - ey }, stripW);
+      }
+      if (!freeRects.length || freeRects.length > 600) break;
+    }
+    const allPlaced = sheet.placed.slice();
+    const added = [];
+    for (let guard = 0; guard < 120 && freeRects.length > 0; guard++) {
+      let best = null;
+      for (const fr2 of freeRects) {
+        if (fr2.w + 1e-3 < stripW || fr2.h + 1e-3 < stripW) continue;
+        if (fr2.w >= minLen && fr2.h >= stripW) {
+          const len = Math.floor(fr2.w);
+          const count = Math.max(1, Math.floor((fr2.h + clr) / (stripW + clr)));
+          const score = count * len;
+          if (!best || score > best.score || score === best.score && len > best.len) {
+            best = { rect: fr2, horizontal: true, len, count, score };
+          }
+        }
+        if (!S2.grainLock && fr2.h >= minLen && fr2.w >= stripW) {
+          const len = Math.floor(fr2.h);
+          const count = Math.max(1, Math.floor((fr2.w + clr) / (stripW + clr)));
+          const score = count * len;
+          if (!best || score > best.score || score === best.score && len > best.len) {
+            best = { rect: fr2, horizontal: false, len, count, score };
+          }
+        }
+      }
+      if (!best) break;
+      const fr = best.rect;
+      const stripLen = best.len;
+      let placedAny = false;
+      for (let i = 0; i < best.count; i++) {
+        const px2 = best.horizontal ? fr.x : fr.x + i * (stripW + clr);
+        const py2 = best.horizontal ? fr.y + i * (stripW + clr) : fr.y;
+        const pw = best.horizontal ? stripLen : stripW;
+        const ph = best.horizontal ? stripW : stripLen;
+        if (px2 + pw > maxX + 1e-3 || py2 + ph > maxY + 1e-3) continue;
+        const candBox = { x: px2, y: py2, w: pw, h: ph };
+        if (allPlaced.some((existing) => rectsOverlapWithGap(candBox, existing, clr))) continue;
+        const sparePart = {
+          cabId: "spare:qarnawi-kick-115",
+          cabName: "Spare 115mm",
+          name: `Toe Kick Spare 115x${stripLen}`,
+          w: stripLen,
+          h: stripW,
+          qty: 1,
+          thickness: sheet.thickness,
+          material: "plywood",
+          matId: sheet.matId ?? void 0,
+          band: { top: false, bottom: false, left: false, right: false },
+          shape: "rect",
+          outline: [],
+          grain: Boolean(S2.grainLock),
+          holes: [],
+          grooves: [],
+          note: "Spare 115mm toe-kick strip filled from sheet remnant"
+        };
+        const pp = {
+          part: sparePart,
+          x: Number(px2.toFixed(2)),
+          y: Number(py2.toFixed(2)),
+          w: pw,
+          h: ph,
+          rotated: !best.horizontal
+        };
+        allPlaced.push(pp);
+        added.push(pp);
+        placedAny = true;
+        const ex = Math.max(minX, pp.x - clr);
+        const ey = Math.max(minY, pp.y - clr);
+        const er = Math.min(maxX, pp.x + pp.w + clr);
+        const et = Math.min(maxY, pp.y + pp.h + clr);
+        splitFreeRects(freeRects, er - ex, et - ey, { x: ex, y: ey, w: er - ex, h: et - ey }, stripW);
+      }
+      if (!placedAny) {
+        const idx = freeRects.indexOf(fr);
+        if (idx >= 0) freeRects.splice(idx, 1);
+      }
+    }
+    if (!added.length) return sheet;
+    groupSpareCount += added.length;
+    const addedArea = added.reduce((sum, p) => sum + p.w * p.h, 0);
+    const nextUsedArea = sheet.usedArea + addedArea;
+    const sheetArea = Math.max(1, sheet.sheetW * sheet.sheetH);
+    const remainingOffcuts = freeRects.filter((r3) => r3.w >= S2.minOffcut && r3.h >= S2.minOffcut).sort((a, b) => b.w * b.h - a.w * a.h).slice(0, 1).map((r3) => ({ x: r3.x, y: r3.y, w: r3.w, h: r3.h }));
+    return {
+      ...sheet,
+      placed: allPlaced,
+      usedArea: nextUsedArea,
+      util: Math.min(1, nextUsedArea / sheetArea),
+      offcuts: remainingOffcuts.length ? remainingOffcuts : sheet.offcuts.filter((o) => !added.some((a) => rectsOverlapWithGap(o, a, clr))),
+      spareKickCount: added.length
+    };
+  });
+  if (!groupSpareCount || nextSheets.length !== group.sheets.length) return group;
+  const totalArea = nextSheets.reduce((s, sh) => s + sh.usedArea, 0);
+  const totalSheetArea = nextSheets.reduce((s, sh) => s + Math.max(1, sh.sheetW * sh.sheetH), 0);
+  return {
+    ...group,
+    sheets: nextSheets,
+    totalArea,
+    avgUtil: totalSheetArea > 0 ? Math.min(1, totalArea / totalSheetArea) : group.avgUtil,
+    partCount: group.partCount + groupSpareCount,
+    spareKickCount: groupSpareCount
+  };
 }
 function largestFreeRectInBounds(placed, minX, minY, maxX, maxY, minSide) {
   const w = maxX - minX;
@@ -41565,133 +41742,133 @@ function overlapBoxes(boxes) {
 function elevPalette(theme) {
   if (theme === "light") {
     return {
-      bg: "#ffffff",
-      grid: "#e2e8f0",
-      floor: "#64748b",
-      hatchBg: "#f1f5f9",
-      hatchStripe: "#cbd5e1",
-      kickStroke: "#94a3b8",
-      carcassFill: "#f8fafc",
-      carcassStroke: "#0284c7",
-      warn: "#c2410c",
+      bg: "#faf8f4",
+      grid: "#e8e1d6",
+      floor: "#6b6154",
+      hatchBg: "#f2ede5",
+      hatchStripe: "#d8cfc1",
+      kickStroke: "#9a8f80",
+      carcassFill: "#fdfbf8",
+      carcassStroke: "#a85b14",
+      warn: "#b45309",
       selB: "#0f766e",
       badgeText: "#ffffff",
-      colDividerFill: "#cbd5e1",
-      colDividerStroke: "#64748b",
-      mdfBackFill: "#d6b48c",
-      mdfBackText: "#5c3d1e",
-      innerFill: "#e2e8f0",
-      innerMdfFill: "#cbd5e1",
-      innerStroke: "#475569",
-      innerText: "#1e293b",
-      frontMdfFill: "#e2e8f0",
-      frontMdfStroke: "#475569",
-      boxFill: "#f1f5f9",
-      boxStroke: "#64748b",
-      boxText: "#334155",
-      splitStroke: "#0284c7",
-      shelfStroke: "#64748b",
-      glassFill: "rgba(56,189,248,0.18)",
-      glassStroke: "#0284c7",
-      doorFill: "#e2e8f0",
-      doorOverlayFill: "rgba(226,232,240,0.68)",
-      doorStroke: "#475569",
-      doorText: "#1e293b",
-      handleFill: "#334155",
-      fixedFill: "#e2e8f0",
-      fixedStroke: "#64748b",
-      openFill: "#f8fafc",
-      openStroke: "#94a3b8",
-      subLine: "#0284c7",
+      colDividerFill: "#d6cdc0",
+      colDividerStroke: "#6d6255",
+      mdfBackFill: "#d9b991",
+      mdfBackText: "#5a3c1d",
+      innerFill: "#efeae2",
+      innerMdfFill: "#e2d9cb",
+      innerStroke: "#5c5246",
+      innerText: "#29241f",
+      frontMdfFill: "#ebe5db",
+      frontMdfStroke: "#5c5246",
+      boxFill: "#f6f2eb",
+      boxStroke: "#74685b",
+      boxText: "#3b352e",
+      splitStroke: "#a85b14",
+      shelfStroke: "#786b5c",
+      glassFill: "rgba(44,122,123,0.16)",
+      glassStroke: "#0f766e",
+      doorFill: "#eee7dc",
+      doorOverlayFill: "rgba(238,231,220,0.68)",
+      doorStroke: "#5c5246",
+      doorText: "#29241f",
+      handleFill: "#3d3730",
+      fixedFill: "#ede7dc",
+      fixedStroke: "#74685b",
+      openFill: "#faf7f2",
+      openStroke: "#a39787",
+      subLine: "#a85b14",
       railColor: "#0f766e",
-      jointBg: "#ffffff",
-      jointText: "#475569",
-      coverOakFill: "#d6b48c",
+      jointBg: "#faf8f4",
+      jointText: "#5c5246",
+      coverOakFill: "#d9b991",
       coverOakStroke: "#7c4a1d",
-      coverWhiteFill: "#e2e8f0",
-      coverWhiteStroke: "#475569",
-      coverPlyFill: "#dfd0ba",
+      coverWhiteFill: "#eee9e1",
+      coverWhiteStroke: "#5c5246",
+      coverPlyFill: "#e2d3bc",
       coverPlyStroke: "#5c4a32",
-      titleColor: "#0284c7",
-      subLabelColor: "#475569",
-      dimMain: "#0284c7",
+      titleColor: "#a85b14",
+      subLabelColor: "#5c5246",
+      dimMain: "#a85b14",
       dimHeight: "#0f766e",
-      guideV: "#0284c7",
+      guideV: "#a85b14",
       guideH: "#0f766e",
-      panelMdfOak: "#d6b48c",
-      panelMdfWhite: "#e2e8f0",
-      panelBack: "#ccfbf1",
-      panelPly: "#f3eadc",
+      panelMdfOak: "#d9b991",
+      panelMdfWhite: "#ebe5db",
+      panelBack: "#d4e6e2",
+      panelPly: "#f2e7d6",
       panelStroke: "#0f766e",
-      panelDimText: "#0f172a",
-      sideTitle: "#0f172a",
-      sideSub: "#475569",
-      backStrip: "#cbd5e1"
+      panelDimText: "#1a1612",
+      sideTitle: "#1a1612",
+      sideSub: "#5c5246",
+      backStrip: "#d8cfc2"
     };
   }
   return {
-    bg: "#080d16",
-    grid: "#101b2d",
-    floor: "#3d5878",
-    hatchBg: "#0d1624",
-    hatchStripe: "#1b2942",
-    kickStroke: "#2c3c55",
-    carcassFill: "#121f30",
-    carcassStroke: "#38bdf8",
-    warn: "#fb923c",
-    selB: "#2dd4bf",
-    badgeText: "#080d16",
-    colDividerFill: "#243449",
-    colDividerStroke: "#4a6a94",
+    bg: "#161411",
+    grid: "#26221d",
+    floor: "#6b6154",
+    hatchBg: "#1c1916",
+    hatchStripe: "#2d2822",
+    kickStroke: "#4a433a",
+    carcassFill: "#201d19",
+    carcassStroke: "#e0a458",
+    warn: "#e89b63",
+    selB: "#4fd1c5",
+    badgeText: "#161411",
+    colDividerFill: "#332e27",
+    colDividerStroke: "#786c5c",
     mdfBackFill: "#6b4a2c",
-    mdfBackText: "#e8cfa8",
-    innerFill: "#16283d",
-    innerMdfFill: "#26405d",
-    innerStroke: "#7ea3cc",
-    innerText: "#9dc0e4",
-    frontMdfFill: "#1d3049",
-    frontMdfStroke: "#5f8fb9",
-    boxFill: "#12202f",
-    boxStroke: "#456b93",
-    boxText: "#7fa0c4",
-    splitStroke: "#38bdf8",
-    shelfStroke: "#3f6c99",
-    glassFill: "rgba(56,189,248,0.22)",
-    glassStroke: "#7dd3fc",
-    doorFill: "#22364e",
-    doorOverlayFill: "rgba(34,54,78,0.55)",
-    doorStroke: "#7ea3cc",
-    doorText: "#9dc0e4",
-    handleFill: "#c9ccd4",
-    fixedFill: "#182838",
-    fixedStroke: "#4a6a94",
-    openFill: "#0e1a2a",
-    openStroke: "#33507a",
-    subLine: "#2dd4bf",
-    railColor: "#38bdf8",
-    jointBg: "#080d16",
-    jointText: "#6d8fae",
+    mdfBackText: "#f0d7b4",
+    innerFill: "#26221c",
+    innerMdfFill: "#363028",
+    innerStroke: "#a89882",
+    innerText: "#e8dfd2",
+    frontMdfFill: "#2d2822",
+    frontMdfStroke: "#9e8e79",
+    boxFill: "#211e1a",
+    boxStroke: "#786c5c",
+    boxText: "#bfb3a2",
+    splitStroke: "#e0a458",
+    shelfStroke: "#8f806d",
+    glassFill: "rgba(79,209,197,0.18)",
+    glassStroke: "#4fd1c5",
+    doorFill: "#322c25",
+    doorOverlayFill: "rgba(50,44,37,0.58)",
+    doorStroke: "#a89882",
+    doorText: "#e8dfd2",
+    handleFill: "#d6cdc0",
+    fixedFill: "#28241e",
+    fixedStroke: "#7a6e5e",
+    openFill: "#1c1915",
+    openStroke: "#595045",
+    subLine: "#4fd1c5",
+    railColor: "#e0a458",
+    jointBg: "#161411",
+    jointText: "#9f9282",
     coverOakFill: "#6b4a2c",
-    coverOakStroke: "#a97b48",
-    coverWhiteFill: "#3a4f6a",
-    coverWhiteStroke: "#6b8bb0",
+    coverOakStroke: "#b88a55",
+    coverWhiteFill: "#4a443c",
+    coverWhiteStroke: "#9a8e7e",
     coverPlyFill: "#5a4a36",
-    coverPlyStroke: "#8a7a5a",
-    titleColor: "#38bdf8",
-    subLabelColor: "#6d7f96",
-    dimMain: "#38bdf8",
-    dimHeight: "#2dd4bf",
-    guideV: "#38bdf8",
-    guideH: "#2dd4bf",
-    panelMdfOak: "#4a3620",
-    panelMdfWhite: "#2c3f58",
-    panelBack: "#1e3a3a",
-    panelPly: "#5a4a36",
-    panelStroke: "#2dd4bf",
-    panelDimText: "#ccfbf1",
-    sideTitle: "#9dc0e4",
-    sideSub: "#5f7a98",
-    backStrip: "#0b131e"
+    coverPlyStroke: "#9d8663",
+    titleColor: "#e0a458",
+    subLabelColor: "#9c9183",
+    dimMain: "#e0a458",
+    dimHeight: "#4fd1c5",
+    guideV: "#e0a458",
+    guideH: "#4fd1c5",
+    panelMdfOak: "#4d3822",
+    panelMdfWhite: "#38322b",
+    panelBack: "#223634",
+    panelPly: "#584835",
+    panelStroke: "#4fd1c5",
+    panelDimText: "#e2f5f2",
+    sideTitle: "#e8dfd2",
+    sideSub: "#9c9183",
+    backStrip: "#191613"
   };
 }
 function buildSideSvg(cabs, S2, panels = [], theme = "dark") {
@@ -44002,219 +44179,219 @@ var ROOM_CATEGORY_PALETTE = {
     id: "base",
     label: "Base Cabinet",
     shortLabel: "Base",
-    swatchHex: "#2563eb",
-    fillDark: "#173258",
-    strokeDark: "#60a5fa",
-    textDark: "#dbeafe",
-    fillLight: "#bfd9fb",
-    strokeLight: "#1d4ed8",
-    textLight: "#172554",
-    carcass3D: "#27476e",
-    front3D: "#3b82f6",
-    accent3D: "#93c5fd"
+    swatchHex: "#9a6b3e",
+    fillDark: "#3e2e1f",
+    strokeDark: "#d4a36a",
+    textDark: "#f6ebd9",
+    fillLight: "#eedec8",
+    strokeLight: "#8a5a2b",
+    textLight: "#3b2612",
+    carcass3D: "#8a6642",
+    front3D: "#c69c6d",
+    accent3D: "#e6cca8"
   },
   sink: {
     id: "sink",
     label: "Sink Base",
     shortLabel: "Sink",
-    swatchHex: "#06b6d4",
-    fillDark: "#11495c",
-    strokeDark: "#22d3ee",
-    textDark: "#cffafe",
-    fillLight: "#a5f3fc",
-    strokeLight: "#0e7490",
-    textLight: "#083344",
-    carcass3D: "#155e75",
-    front3D: "#06b6d4",
-    accent3D: "#67e8f9"
+    swatchHex: "#2c7a7b",
+    fillDark: "#193a3c",
+    strokeDark: "#5ec4c6",
+    textDark: "#d6f5f5",
+    fillLight: "#cdeaea",
+    strokeLight: "#1f6264",
+    textLight: "#113738",
+    carcass3D: "#2b5f61",
+    front3D: "#4f9a9c",
+    accent3D: "#9fd6d7"
   },
   cooktop: {
     id: "cooktop",
     label: "Cooktop / Hob",
     shortLabel: "Hob",
-    swatchHex: "#f97316",
-    fillDark: "#5e2812",
-    strokeDark: "#fb923c",
-    textDark: "#ffedd5",
-    fillLight: "#fed7aa",
-    strokeLight: "#c2410c",
-    textLight: "#431407",
-    carcass3D: "#7c2d12",
-    front3D: "#ea580c",
-    accent3D: "#fdba74"
+    swatchHex: "#b45309",
+    fillDark: "#4a2713",
+    strokeDark: "#e69454",
+    textDark: "#fde7d3",
+    fillLight: "#f6dcc4",
+    strokeLight: "#9a4110",
+    textLight: "#431a06",
+    carcass3D: "#7c3f1d",
+    front3D: "#c26d35",
+    accent3D: "#edb283"
   },
   wall: {
     id: "wall",
     label: "Wall / Upper",
     shortLabel: "Upper",
-    swatchHex: "#14b8a6",
-    fillDark: "#124947",
-    strokeDark: "#2dd4bf",
-    textDark: "#ccfbf1",
-    fillLight: "#99f6e4",
-    strokeLight: "#0f766e",
-    textLight: "#042f2e",
-    carcass3D: "#115e59",
-    front3D: "#14b8a6",
-    accent3D: "#5eead4"
+    swatchHex: "#5f7f6d",
+    fillDark: "#24362d",
+    strokeDark: "#8fb7a1",
+    textDark: "#e2f0e8",
+    fillLight: "#dce8e1",
+    strokeLight: "#456353",
+    textLight: "#1f3228",
+    carcass3D: "#526d5e",
+    front3D: "#89a896",
+    accent3D: "#bfd4c7"
   },
   tall: {
     id: "tall",
     label: "Tall / Pantry",
     shortLabel: "Tall",
-    swatchHex: "#f59e0b",
-    fillDark: "#57370e",
-    strokeDark: "#fbbf24",
-    textDark: "#fef3c7",
-    fillLight: "#fde68a",
-    strokeLight: "#b45309",
-    textLight: "#451a03",
-    carcass3D: "#78350f",
-    front3D: "#d97706",
-    accent3D: "#fcd34d"
+    swatchHex: "#b0843c",
+    fillDark: "#443418",
+    strokeDark: "#e0b66d",
+    textDark: "#f9eed8",
+    fillLight: "#f3e5c7",
+    strokeLight: "#8c6525",
+    textLight: "#3b290d",
+    carcass3D: "#7c5f2c",
+    front3D: "#c49a52",
+    accent3D: "#e8cf9d"
   },
   fridge: {
     id: "fridge",
     label: "Fridge Housing",
     shortLabel: "Fridge",
-    swatchHex: "#6366f1",
-    fillDark: "#282b66",
-    strokeDark: "#818cf8",
-    textDark: "#e0e7ff",
-    fillLight: "#c7d2fe",
-    strokeLight: "#4338ca",
-    textLight: "#1e1b4b",
-    carcass3D: "#312e81",
-    front3D: "#6366f1",
-    accent3D: "#a5b4fc"
+    swatchHex: "#5a687c",
+    fillDark: "#272e39",
+    strokeDark: "#9db0c9",
+    textDark: "#e6edf6",
+    fillLight: "#dce2eb",
+    strokeLight: "#435063",
+    textLight: "#1f2733",
+    carcass3D: "#4a5568",
+    front3D: "#8594a8",
+    accent3D: "#cbd5e1"
   },
   corner: {
     id: "corner",
     label: "Corner Unit",
     shortLabel: "Corner",
-    swatchHex: "#a855f7",
-    fillDark: "#3e2262",
-    strokeDark: "#c084fc",
-    textDark: "#f3e8ff",
-    fillLight: "#e9d5ff",
-    strokeLight: "#7e22ce",
-    textLight: "#3b0764",
-    carcass3D: "#581c87",
-    front3D: "#9333ea",
-    accent3D: "#d8b4fe"
+    swatchHex: "#7c6579",
+    fillDark: "#362b35",
+    strokeDark: "#bda1ba",
+    textDark: "#f2e8f1",
+    fillLight: "#e9dfea",
+    strokeLight: "#604b5e",
+    textLight: "#2e212c",
+    carcass3D: "#5d4b5b",
+    front3D: "#988095",
+    accent3D: "#d2c2d0"
   },
   appliance: {
     id: "appliance",
     label: "Oven / Appliance",
     shortLabel: "Oven",
-    swatchHex: "#f43f5e",
-    fillDark: "#5b1c2d",
-    strokeDark: "#fb7185",
-    textDark: "#ffe4e6",
-    fillLight: "#fecdd3",
-    strokeLight: "#be123c",
-    textLight: "#4c0519",
-    carcass3D: "#881337",
-    front3D: "#e11d48",
-    accent3D: "#fda4af"
+    swatchHex: "#9b4d48",
+    fillDark: "#442321",
+    strokeDark: "#d88a84",
+    textDark: "#f9e3e1",
+    fillLight: "#f3d8d6",
+    strokeLight: "#7c3733",
+    textLight: "#3c1715",
+    carcass3D: "#6b3835",
+    front3D: "#ad6762",
+    accent3D: "#e2b2ae"
   },
   wardrobe: {
     id: "wardrobe",
     label: "Wardrobe / Closet",
     shortLabel: "Wardrobe",
-    swatchHex: "#10b981",
-    fillDark: "#104637",
-    strokeDark: "#34d399",
-    textDark: "#d1fae5",
-    fillLight: "#a7f3d0",
-    strokeLight: "#047857",
-    textLight: "#022c22",
-    carcass3D: "#065f46",
-    front3D: "#10b981",
-    accent3D: "#6ee7b7"
+    swatchHex: "#736353",
+    fillDark: "#322b24",
+    strokeDark: "#bfa992",
+    textDark: "#f1eae2",
+    fillLight: "#e8dfd5",
+    strokeLight: "#594b3e",
+    textLight: "#2d251d",
+    carcass3D: "#665748",
+    front3D: "#a6927d",
+    accent3D: "#d9cbbd"
   },
   media: {
     id: "media",
     label: "Media / Bookcase",
     shortLabel: "Living",
-    swatchHex: "#8b5cf6",
-    fillDark: "#31245b",
-    strokeDark: "#a78bfa",
-    textDark: "#ede9fe",
-    fillLight: "#ddd6fe",
-    strokeLight: "#6d28d9",
-    textLight: "#2e1065",
-    carcass3D: "#4c1d95",
-    front3D: "#7c3aed",
-    accent3D: "#c4b5fd"
+    swatchHex: "#6e7361",
+    fillDark: "#2d3028",
+    strokeDark: "#b2b8a2",
+    textDark: "#eceee6",
+    fillLight: "#e3e5dc",
+    strokeLight: "#505445",
+    textLight: "#25281f",
+    carcass3D: "#575b4b",
+    front3D: "#939883",
+    accent3D: "#cdd1c3"
   }
 };
 function getArchitecturalPalette(isDark) {
   if (isDark) {
     return {
-      floorFill: "rgba(18, 30, 48, 0.72)",
-      floor3D: "#152033",
-      wallStroke: "#4b5e7c",
-      wallSelected: "#38bdf8",
-      wallEdge: "#7c94b5",
-      wall3D: "#33445e",
-      wallCap3D: "#64748b",
-      doorFill: "rgba(217, 119, 6, 0.22)",
-      doorStroke: "#f59e0b",
-      doorSwing: "#fbbf24",
-      door3DLeaf: "#d9822b",
-      door3DFrame: "#475569",
-      windowFill: "rgba(14, 165, 233, 0.16)",
-      windowStroke: "#38bdf8",
-      windowGlass: "#7dd3fc",
-      window3DGlass: "#38bdf8",
-      window3DFrame: "#334155",
-      archwayStroke: "#2dd4bf",
-      archwayFill: "rgba(45, 212, 191, 0.14)",
-      archway3DFrame: "#14b8a6",
-      countertopFill: "rgba(56, 189, 248, 0.14)",
-      countertopStroke: "#38bdf8",
-      sinkCutoutFill: "rgba(6, 182, 212, 0.26)",
-      sinkCutoutStroke: "#22d3ee",
-      hobCutoutFill: "rgba(249, 115, 22, 0.26)",
-      hobCutoutStroke: "#fb923c",
-      fillerFill: "rgba(245, 158, 11, 0.34)",
-      fillerStroke: "#fbbf24",
-      filler3D: "#f59e0b",
-      frontIndicator: "#38bdf8"
+      floorFill: "rgba(34, 30, 26, 0.78)",
+      floor3D: "#24211d",
+      wallStroke: "#6d6357",
+      wallSelected: "#e0a458",
+      wallEdge: "#9d9182",
+      wall3D: "#3c3630",
+      wallCap3D: "#7d7265",
+      doorFill: "rgba(217, 155, 67, 0.22)",
+      doorStroke: "#e0a458",
+      doorSwing: "#e6ba7d",
+      door3DLeaf: "#9c6d42",
+      door3DFrame: "#574d42",
+      windowFill: "rgba(79, 209, 197, 0.16)",
+      windowStroke: "#4fd1c5",
+      windowGlass: "#81e6d9",
+      window3DGlass: "#76b9c2",
+      window3DFrame: "#3b352f",
+      archwayStroke: "#8fb7a1",
+      archwayFill: "rgba(143, 183, 161, 0.14)",
+      archway3DFrame: "#5f7f6d",
+      countertopFill: "rgba(224, 164, 88, 0.12)",
+      countertopStroke: "#e0a458",
+      sinkCutoutFill: "rgba(94, 196, 198, 0.22)",
+      sinkCutoutStroke: "#5ec4c6",
+      hobCutoutFill: "rgba(230, 148, 84, 0.22)",
+      hobCutoutStroke: "#e69454",
+      fillerFill: "rgba(224, 164, 88, 0.3)",
+      fillerStroke: "#e6ba7d",
+      filler3D: "#c49a52",
+      frontIndicator: "#e0a458"
     };
   }
   return {
-    floorFill: "rgba(226, 232, 240, 0.55)",
-    floor3D: "#dce4ee",
-    wallStroke: "#334155",
-    wallSelected: "#0284c7",
-    wallEdge: "#1e293b",
-    wall3D: "#cbd5e1",
-    wallCap3D: "#64748b",
-    doorFill: "rgba(217, 119, 6, 0.18)",
-    doorStroke: "#b45309",
-    doorSwing: "#d97706",
-    door3DLeaf: "#c97a2c",
-    door3DFrame: "#334155",
-    windowFill: "rgba(2, 132, 199, 0.15)",
-    windowStroke: "#0284c7",
-    windowGlass: "#0ea5e9",
-    window3DGlass: "#38bdf8",
-    window3DFrame: "#1e293b",
-    archwayStroke: "#0f766e",
-    archwayFill: "rgba(15, 118, 110, 0.14)",
-    archway3DFrame: "#0f766e",
-    countertopFill: "rgba(2, 132, 199, 0.12)",
-    countertopStroke: "#0284c7",
-    sinkCutoutFill: "rgba(6, 182, 212, 0.22)",
-    sinkCutoutStroke: "#0891b2",
-    hobCutoutFill: "rgba(249, 115, 22, 0.22)",
-    hobCutoutStroke: "#c2410c",
-    fillerFill: "rgba(245, 158, 11, 0.28)",
-    fillerStroke: "#b45309",
-    filler3D: "#d97706",
-    frontIndicator: "#0284c7"
+    floorFill: "rgba(232, 224, 212, 0.62)",
+    floor3D: "#e3dcd1",
+    wallStroke: "#4a4238",
+    wallSelected: "#a85b14",
+    wallEdge: "#2b251f",
+    wall3D: "#d8d0c4",
+    wallCap3D: "#7a6f62",
+    doorFill: "rgba(168, 91, 20, 0.16)",
+    doorStroke: "#92400e",
+    doorSwing: "#b45309",
+    door3DLeaf: "#b8875a",
+    door3DFrame: "#4a4238",
+    windowFill: "rgba(15, 118, 110, 0.14)",
+    windowStroke: "#0f766e",
+    windowGlass: "#2c7a7b",
+    window3DGlass: "#93c5cc",
+    window3DFrame: "#3b352f",
+    archwayStroke: "#456353",
+    archwayFill: "rgba(95, 127, 109, 0.14)",
+    archway3DFrame: "#5f7f6d",
+    countertopFill: "rgba(168, 91, 20, 0.08)",
+    countertopStroke: "#a85b14",
+    sinkCutoutFill: "rgba(44, 122, 123, 0.18)",
+    sinkCutoutStroke: "#1f6264",
+    hobCutoutFill: "rgba(180, 83, 9, 0.18)",
+    hobCutoutStroke: "#9a4110",
+    fillerFill: "rgba(176, 132, 60, 0.25)",
+    fillerStroke: "#8c6525",
+    filler3D: "#b0843c",
+    frontIndicator: "#a85b14"
   };
 }
 function hasRailInCabinet(cab) {
@@ -45535,14 +45712,14 @@ var CabinetViewer = class {
     this.renderer.shadowMap.type = PCFShadowMap;
     const isDark = this.theme === "dark";
     this.renderer.toneMapping = ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = isDark ? 0.96 : 0.9;
+    this.renderer.toneMappingExposure = isDark ? 0.98 : 0.94;
     this.renderer.domElement.addEventListener("webglcontextlost", this.handleContextLost);
     this.renderer.domElement.addEventListener("webglcontextrestored", this.handleContextRestored);
     container.appendChild(this.renderer.domElement);
     activeViewerTheme = this.theme;
     this.scene = new Scene();
-    this.scene.background = new Color(isDark ? "#0c121c" : "#c8d1dc");
-    this.scene.fog = new Fog(isDark ? "#0c121c" : "#c8d1dc", 26, 70);
+    this.scene.background = new Color(isDark ? "#191715" : "#ece7df");
+    this.scene.fog = new Fog(isDark ? "#191715" : "#ece7df", 26, 70);
     try {
       const pmrem = new PMREMGenerator(this.renderer);
       const roomEnv = new RoomEnvironment();
@@ -45570,24 +45747,24 @@ var CabinetViewer = class {
     this.controls.addEventListener("change", this.requestRender);
     document.addEventListener("visibilitychange", this.handleVisibilityChange);
     this.hemiLight = new HemisphereLight(
-      isDark ? "#dbe7ff" : "#eef3f8",
-      isDark ? "#23190f" : "#c4b39c",
-      isDark ? 0.88 : 0.95
+      isDark ? "#f2e8da" : "#f7f3ed",
+      isDark ? "#28211a" : "#c7b8a3",
+      isDark ? 0.86 : 0.96
     );
     this.scene.add(this.hemiLight);
-    this.dirLight = new DirectionalLight(isDark ? "#ffedd5" : "#fff4e4", isDark ? 1.75 : 1.48);
+    this.dirLight = new DirectionalLight(isDark ? "#ffebd2" : "#fff4e2", isDark ? 1.68 : 1.46);
     this.dirLight.castShadow = !this.isSoftwareGl;
     const shadowResolution = quality === "light" ? 1024 : 2048;
     this.dirLight.shadow.mapSize.set(shadowResolution, shadowResolution);
     this.dirLight.shadow.bias = -5e-4;
     this.dirLight.shadow.normalBias = 0.02;
     this.scene.add(this.dirLight, this.dirLight.target);
-    this.fillLight = new DirectionalLight(isDark ? "#95b4ff" : "#d0dff0", isDark ? 0.52 : 0.44);
+    this.fillLight = new DirectionalLight(isDark ? "#d8cbb8" : "#dce5ea", isDark ? 0.48 : 0.44);
     this.fillLight.position.set(-4, 3, -5);
     this.scene.add(this.fillLight);
     this.groundMesh = new Mesh(
       new CircleGeometry(45, 64),
-      new MeshStandardMaterial({ color: isDark ? "#0e1522" : "#cfd6df", roughness: 0.97, metalness: 0.01 })
+      new MeshStandardMaterial({ color: isDark ? "#221f1b" : "#dfd8cc", roughness: 0.96, metalness: 0.01 })
     );
     this.groundMesh.rotation.x = -Math.PI / 2;
     this.groundMesh.receiveShadow = true;
@@ -45595,20 +45772,20 @@ var CabinetViewer = class {
     const shadowTex = createContactShadowTexture();
     this.contactShadow = new Mesh(
       new PlaneGeometry(1, 1),
-      new MeshBasicMaterial({ map: shadowTex, transparent: true, opacity: isDark ? 0.48 : 0.3, depthWrite: false })
+      new MeshBasicMaterial({ map: shadowTex, transparent: true, opacity: isDark ? 0.5 : 0.28, depthWrite: false })
     );
     this.contactShadow.rotation.x = -Math.PI / 2;
     this.contactShadow.position.y = 1e-3;
     this.scene.add(this.contactShadow);
-    this.gridLight = new GridHelper(45, 90, "#aeb9c7", "#c4cdd8");
+    this.gridLight = new GridHelper(45, 90, "#bdb3a3", "#cfc7b9");
     this.gridLight.material.transparent = true;
     this.gridLight.material.opacity = 0.42;
     this.gridLight.position.y = 2e-3;
     this.gridLight.visible = !isDark;
     this.scene.add(this.gridLight);
-    this.gridDark = new GridHelper(45, 90, "#1c2b44", "#111c2e");
+    this.gridDark = new GridHelper(45, 90, "#3a342d", "#292520");
     this.gridDark.material.transparent = true;
-    this.gridDark.material.opacity = 0.5;
+    this.gridDark.material.opacity = 0.55;
     this.gridDark.position.y = 2e-3;
     this.gridDark.visible = isDark;
     this.scene.add(this.gridDark);
@@ -45635,18 +45812,18 @@ var CabinetViewer = class {
     this.theme = theme;
     activeViewerTheme = theme;
     const isDark = theme === "dark";
-    this.renderer.toneMappingExposure = isDark ? 0.96 : 0.9;
-    this.scene.background = new Color(isDark ? "#0c121c" : "#c8d1dc");
-    this.scene.fog = new Fog(isDark ? "#0c121c" : "#c8d1dc", 26, 70);
-    this.hemiLight.color.set(isDark ? "#dbe7ff" : "#eef3f8");
-    this.hemiLight.groundColor.set(isDark ? "#23190f" : "#c4b39c");
-    this.hemiLight.intensity = isDark ? 0.88 : 0.95;
-    this.dirLight.color.set(isDark ? "#ffedd5" : "#fff4e4");
-    this.dirLight.intensity = isDark ? 1.75 : 1.48;
-    this.fillLight.color.set(isDark ? "#95b4ff" : "#d0dff0");
-    this.fillLight.intensity = isDark ? 0.52 : 0.44;
-    this.groundMesh.material.color.set(isDark ? "#0e1522" : "#cfd6df");
-    this.contactShadow.material.opacity = isDark ? 0.48 : 0.3;
+    this.renderer.toneMappingExposure = isDark ? 0.98 : 0.94;
+    this.scene.background = new Color(isDark ? "#191715" : "#ece7df");
+    this.scene.fog = new Fog(isDark ? "#191715" : "#ece7df", 26, 70);
+    this.hemiLight.color.set(isDark ? "#f2e8da" : "#f7f3ed");
+    this.hemiLight.groundColor.set(isDark ? "#28211a" : "#c7b8a3");
+    this.hemiLight.intensity = isDark ? 0.86 : 0.96;
+    this.dirLight.color.set(isDark ? "#ffebd2" : "#fff4e2");
+    this.dirLight.intensity = isDark ? 1.68 : 1.46;
+    this.fillLight.color.set(isDark ? "#d8cbb8" : "#dce5ea");
+    this.fillLight.intensity = isDark ? 0.48 : 0.44;
+    this.groundMesh.material.color.set(isDark ? "#221f1b" : "#dfd8cc");
+    this.contactShadow.material.opacity = isDark ? 0.5 : 0.28;
     this.gridLight.visible = !isDark;
     this.gridDark.visible = isDark;
     this.built.forEach((b, idx) => {

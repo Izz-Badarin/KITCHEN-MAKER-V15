@@ -35,14 +35,14 @@ import type {
   Settings,
 } from "../types";
 import {
-  allPartsMerged,
+  allProjectPartsMerged,
   type CutListOverrides,
   type GrainOverrides,
   type RotationOverrides,
   type SizeOverrides,
   type SkipNestOverrides,
 } from "../lib/model";
-import { applyManualPlacementsToGroups, nestingPartsSig, nestingSettingsSig, primeNestCache, runNesting, type NestGroup, type NestRunProgress, type Sheet } from "../lib/nesting";
+import { applyManualPlacementsToGroups, canonicalNestableParts, nestingPartsSig, nestingSettingsSig, primeNestCache, runNesting, type NestGroup, type NestRunProgress, type Sheet } from "../lib/nesting";
 import { getSavedNesting, saveNestingSnapshot, type SavedNestingSnapshot } from "../lib/savedNesting";
 import NestWorker from "../lib/nesting.worker?worker&inline";
 import {
@@ -64,7 +64,7 @@ import {
 } from "../lib/atcTools";
 import { toSyntecCrlf } from "../lib/syntecPostProcessor";
 import { toolpathGeometrySignature, computeEqualStepDownDepths, type Toolpath, type ToolpathSetup, type WorkOrigin } from "../lib/toolpath";
-import { formatCncSheetFilename, formatCncSheetLabel, gapForCutBit } from "../lib/defaults";
+import { formatCncSheetFilename, formatCncSheetLabel, gapForCutBit, makeUniqueFilename } from "../lib/defaults";
 import {
   generatePointToPointProgram,
   partCanonicalKey,
@@ -146,10 +146,10 @@ export function CncTab({
   const isDark = useUiTheme() === "dark";
 
   const parts = useMemo(
-    () => allPartsMerged(cabinets, settings, grain, panels, rotation, skipNest, sizeOverride, cutListOverrides),
-    [cabinets, settings, grain, panels, rotation, skipNest, sizeOverride, cutListOverrides],
+    () => allProjectPartsMerged(cabinets, settings, project ?? null, grain, panels, rotation, skipNest, sizeOverride, cutListOverrides),
+    [cabinets, settings, project, grain, panels, rotation, skipNest, sizeOverride, cutListOverrides],
   );
-  const machinableParts = useMemo(() => parts.filter((p) => !p.reference), [parts]);
+  const machinableParts = useMemo(() => canonicalNestableParts(parts), [parts]);
 
   // Persistent Project CNC State (backed by project.cncState when available)
   const [localCncState, setLocalCncState] = useState<CncProjectState>(() => project?.cncState ?? createEmptyCncState());
@@ -1410,6 +1410,7 @@ export function CncTab({
     const targetGroups = allProjectGroups ? groups : activeGroup ? [activeGroup] : [];
     if (!targetGroups.length) return;
     const files: { name: string; content: string }[] = [];
+    const usedNames = new Set<string>();
     const ext = cncProgramExtension(postController);
     for (const grp of targetGroups) {
       const grpClampAxis = grp.clampAxis ?? (settings.nestDirection === "Y" ? "Y" : "X");
@@ -1467,7 +1468,7 @@ export function CncTab({
           return;
         }
         files.push({
-          name: formatCncSheetFilename(settings, s, postController, ext),
+          name: makeUniqueFilename(formatCncSheetFilename(settings, s, postController, ext), usedNames),
           content: isSyntecOutput ? toSyntecCrlf(res.program) : res.program,
         });
       }

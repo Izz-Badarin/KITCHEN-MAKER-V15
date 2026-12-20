@@ -625,6 +625,17 @@ export function SettingsTab({
                       Prevent extra sheets (defer leftovers)
                     </label>
                   </Field>
+                  <Field label="Spare 115mm toe kicks (محمد القرناوي)">
+                    <label className="flex items-center gap-2 inp !py-2 cursor-pointer text-[13px] text-ink-200">
+                      <input
+                        type="checkbox"
+                        className="chk"
+                        checked={settings.qarnawiSpareKick115Fill !== false}
+                        onChange={(e) => setSettings({ ...settings, qarnawiSpareKick115Fill: e.target.checked })}
+                      />
+                      Auto-fill leftover plywood (115mm × ≥400mm)
+                    </label>
+                  </Field>
                   <Field label="Nesting from">
                     <select className="inp" value={settings.nestFrom} onChange={(e) => setSettings({ ...settings, nestFrom: e.target.value as Settings["nestFrom"] })}>
                       {["bottom left", "top left", "bottom right", "top right"].map((v) => (

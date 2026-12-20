@@ -7,71 +7,89 @@
   --font-display: "Plus Jakarta Sans", "Outfit", "Segoe UI", ui-sans-serif, system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
   --font-mono: "JetBrains Mono", "Cascadia Code", "SF Mono", Consolas, "Roboto Mono", ui-monospace, monospace;
 
-  /* Clean Light CAD Palette (Default) */
-  --color-sky-600: #0284c7;
-  --color-slate-200: #e2e8f0;
-  --color-slate-300: #cbd5e1;
-  --color-slate-400: #94a3b8;
-  --color-ink-950: #f1f5f9;
-  --color-ink-900: #f8fafc;
+  /* Khazana-Inspired Warm Studio Light Palette (Default) */
+  --color-sky-50: #fdf8f0;
+  --color-sky-100: #f8eedc;
+  --color-sky-200: #efdcb9;
+  --color-sky-300: #e0b97e;
+  --color-sky-400: #d99b43;
+  --color-sky-500: #c47a1f;
+  --color-sky-600: #a85b14;
+  --color-sky-700: #8c4810;
+  --color-sky-800: #6f3912;
+  --color-sky-900: #552c11;
+  --color-slate-50: #faf8f5;
+  --color-slate-100: #f3efe9;
+  --color-slate-200: #e6dfd5;
+  --color-slate-300: #d3c9ba;
+  --color-slate-400: #a19687;
+  --color-ink-950: #f1ede6;
+  --color-ink-900: #f7f4ef;
   --color-ink-850: #ffffff;
-  --color-ink-800: #e2e8f0;
-  --color-ink-700: #cbd5e1;
-  --color-ink-600: #94a3b8;
-  --color-ink-500: #64748b;
-  --color-ink-400: #475569;
-  --color-ink-300: #334155;
-  --color-ink-200: #1e293b;
-  --color-ink-100: #0f172a;
+  --color-ink-800: #eae4da;
+  --color-ink-700: #d8cfc2;
+  --color-ink-600: #a39787;
+  --color-ink-500: #6f6559;
+  --color-ink-400: #564e44;
+  --color-ink-300: #3d3730;
+  --color-ink-200: #29241f;
+  --color-ink-100: #1a1612;
 
-  --color-amber-glow: #0284c7;
-  --color-cad-accent: #0284c7;
+  --color-amber-glow: #a85b14;
+  --color-cad-accent: #a85b14;
   --color-cad-teal: #0f766e;
-  --color-cad-copper: #ea580c;
+  --color-cad-copper: #b45309;
 }
 
 :root {
   color-scheme: light;
-  --ui-border: rgba(15, 23, 42, 0.12);
-  --ui-border-soft: rgba(15, 23, 42, 0.08);
-  --ui-hover: rgba(2, 132, 199, 0.08);
-  --ui-card-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
-  --ui-scroll-thumb: #cbd5e1;
-  --ui-scroll-track: #f1f5f9;
-  --ui-inp-border: #cbd5e1;
-  --ui-inp-hover: #94a3b8;
-  --ui-placeholder: #64748b;
-  --ui-select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23475569' stroke-width='2.5'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  --ui-border: rgba(41, 36, 31, 0.13);
+  --ui-border-soft: rgba(41, 36, 31, 0.08);
+  --ui-hover: rgba(168, 91, 20, 0.08);
+  --ui-card-shadow: 0 1px 2px rgba(41, 36, 31, 0.05);
+  --ui-scroll-thumb: #cfc5b6;
+  --ui-scroll-track: #f1ede6;
+  --ui-inp-border: #cfc5b6;
+  --ui-inp-hover: #9f9382;
+  --ui-placeholder: #73685b;
+  --ui-select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23564e44' stroke-width='2.5'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
 }
 
 .dark {
   color-scheme: dark;
-  --color-ink-950: #070c15;
-  --color-ink-900: #0b121e;
-  --color-ink-850: #10192b;
-  --color-ink-800: #152238;
-  --color-ink-700: #1b2b46;
-  --color-ink-600: #263b5e;
-  --color-ink-500: #5c7696;
-  --color-ink-400: #7c94b3;
-  --color-ink-300: #a5b8d0;
-  --color-ink-200: #d1dce9;
-  --color-ink-100: #edf3fa;
-  --color-amber-glow: #38bdf8;
-  --color-cad-accent: #38bdf8;
-  --color-cad-teal: #2dd4bf;
-  --color-cad-copper: #fb923c;
+  --color-sky-50: #2d2418;
+  --color-sky-100: #f4e6cf;
+  --color-sky-200: #ead1ab;
+  --color-sky-300: #e6ba7d;
+  --color-sky-400: #e0a458;
+  --color-sky-500: #d18d3a;
+  --color-sky-600: #b87424;
+  --color-ink-950: #12110f;
+  --color-ink-900: #171512;
+  --color-ink-850: #1e1b18;
+  --color-ink-800: #26221e;
+  --color-ink-700: #312c26;
+  --color-ink-600: #453e36;
+  --color-ink-500: #80766a;
+  --color-ink-400: #a2988b;
+  --color-ink-300: #c5bcb0;
+  --color-ink-200: #e1dad0;
+  --color-ink-100: #f5f1eb;
+  --color-amber-glow: #e0a458;
+  --color-cad-accent: #e0a458;
+  --color-cad-teal: #4fd1c5;
+  --color-cad-copper: #e89b63;
 
-  --ui-border: rgba(148, 163, 184, 0.22);
-  --ui-border-soft: rgba(148, 163, 184, 0.12);
-  --ui-hover: rgba(56, 189, 248, 0.14);
+  --ui-border: rgba(231, 224, 214, 0.14);
+  --ui-border-soft: rgba(231, 224, 214, 0.09);
+  --ui-hover: rgba(224, 164, 88, 0.13);
   --ui-card-shadow: none;
-  --ui-scroll-thumb: #3a5478;
-  --ui-scroll-track: #070c15;
-  --ui-inp-border: rgba(131, 151, 178, 0.45);
-  --ui-inp-hover: #7c94b3;
-  --ui-placeholder: #8498b3;
-  --ui-select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2.5'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  --ui-scroll-thumb: #4f473d;
+  --ui-scroll-track: #12110f;
+  --ui-inp-border: rgba(181, 173, 162, 0.36);
+  --ui-inp-hover: #a2988b;
+  --ui-placeholder: #8d8376;
+  --ui-select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23c5bcb0' stroke-width='2.5'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
 }
 
 html,
@@ -132,17 +150,17 @@ html[lang="ar"] body {
 
 .dark body {
   background-image:
-    radial-gradient(1100px 460px at 82% -8%, rgba(56, 189, 248, 0.075), transparent 60%),
-    radial-gradient(900px 560px at -10% 108%, rgba(45, 212, 191, 0.055), transparent 55%),
-    radial-gradient(750px 440px at 50% 100%, rgba(251, 146, 60, 0.035), transparent 65%);
+    radial-gradient(1100px 460px at 82% -8%, rgba(224, 164, 88, 0.065), transparent 60%),
+    radial-gradient(900px 560px at -10% 108%, rgba(79, 209, 197, 0.045), transparent 55%),
+    radial-gradient(750px 440px at 50% 100%, rgba(180, 83, 9, 0.035), transparent 65%);
 }
 
 ::selection {
-  background: rgba(2, 132, 199, 0.28);
-  color: #0f172a;
+  background: rgba(168, 91, 20, 0.22);
+  color: #1a1612;
 }
 .dark ::selection {
-  background: rgba(56, 189, 248, 0.34);
+  background: rgba(224, 164, 88, 0.34);
   color: #fff;
 }
 
@@ -170,7 +188,7 @@ html[lang="ar"] body {
 }
 
 .inp {
-  @apply w-full rounded-lg px-3 py-2 text-sm text-ink-100 bg-ink-850 dark:bg-[#0d1626] outline-none transition-colors;
+  @apply w-full rounded-lg px-3 py-2 text-sm text-ink-100 bg-ink-850 dark:bg-[#191714] outline-none transition-colors;
   border: 1px solid var(--ui-inp-border);
   font-variant-numeric: tabular-nums;
 }
@@ -181,12 +199,12 @@ html[lang="ar"] body {
   border-color: var(--ui-inp-hover);
 }
 .inp:focus {
-  border-color: #0284c7;
-  box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.18);
+  border-color: #a85b14;
+  box-shadow: 0 0 0 3px rgba(168, 91, 20, 0.16);
 }
 .dark .inp:focus {
-  border-color: #38bdf8;
-  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.18);
+  border-color: #e0a458;
+  box-shadow: 0 0 0 3px rgba(224, 164, 88, 0.18);
 }
 
 select.inp {
@@ -220,26 +238,26 @@ input[type="radio"].chk {
 }
 
 .cad-pane {
-  @apply bg-ink-900 dark:bg-[#0b121e];
+  @apply bg-ink-900 dark:bg-[#171512];
 }
 
 .cad-pane-header {
-  @apply flex items-center justify-between gap-2 border-b border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-[#101a2c] px-2.5 py-1.5 text-[11.5px] font-semibold text-ink-200;
+  @apply flex items-center justify-between gap-2 border-b border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-[#1e1b18] px-2.5 py-1.5 text-[11.5px] font-semibold text-ink-200;
 }
 
 .cad-toolbar {
-  @apply flex flex-wrap items-center gap-1.5 border-b border-slate-200 dark:border-white/[0.1] bg-slate-50/90 dark:bg-[#0c1424] px-2.5 py-1.5;
+  @apply flex flex-wrap items-center gap-1.5 border-b border-slate-200 dark:border-white/[0.1] bg-slate-50/90 dark:bg-[#1a1714] px-2.5 py-1.5;
 }
 
 .cad-workspace-tab {
-  @apply inline-flex shrink-0 items-center gap-1.5 rounded px-2.5 py-1 text-[11.5px] font-semibold text-ink-300 transition-colors duration-100 hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.07] hover:text-ink-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/70;
+  @apply inline-flex shrink-0 items-center gap-1.5 rounded px-2.5 py-1 text-[11.5px] font-semibold text-ink-300 transition-colors duration-100 hover:bg-stone-900/[0.06] dark:hover:bg-white/[0.07] hover:text-ink-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/70;
 }
 .cad-workspace-tab.active {
-  @apply bg-sky-600 text-white shadow-sm dark:bg-sky-400 dark:text-slate-950;
+  @apply bg-sky-600 text-white shadow-sm dark:bg-sky-400 dark:text-stone-950;
 }
 
 .cad-doctab {
-  @apply relative inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded px-2.5 py-1.5 text-[11.5px] font-medium text-ink-300 transition-colors duration-100 hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.05] hover:text-ink-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-500/70;
+  @apply relative inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded px-2.5 py-1.5 text-[11.5px] font-medium text-ink-300 transition-colors duration-100 hover:bg-stone-900/[0.06] dark:hover:bg-white/[0.05] hover:text-ink-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-500/70;
 }
 .cad-doctab.active {
   @apply bg-sky-50 text-sky-900 font-semibold border border-sky-200 dark:bg-sky-400/18 dark:text-sky-100 dark:border-sky-400/40;
@@ -256,16 +274,16 @@ input[type="radio"].chk {
   @apply border-b border-slate-200 dark:border-white/[0.08];
 }
 .cad-prop-header {
-  @apply flex w-full items-center justify-between gap-2 bg-slate-100/90 dark:bg-[#101a2c] px-2.5 py-1.5 text-left text-[11px] font-semibold tracking-wide text-ink-200 border-b border-slate-200 dark:border-white/[0.08] hover:bg-slate-200/70 dark:hover:bg-[#152238] transition-colors;
+  @apply flex w-full items-center justify-between gap-2 bg-slate-100/90 dark:bg-[#1e1b18] px-2.5 py-1.5 text-left text-[11px] font-semibold tracking-wide text-ink-200 border-b border-slate-200 dark:border-white/[0.08] hover:bg-slate-200/70 dark:hover:bg-[#26221e] transition-colors;
 }
 .cad-prop-row {
   @apply grid grid-cols-[minmax(112px,42%)_minmax(0,1fr)] items-center border-b border-slate-200/80 dark:border-white/[0.06] text-[11.5px] last:border-b-0;
 }
 .cad-prop-key {
-  @apply h-full flex items-center bg-slate-50 dark:bg-[#09111d] px-2.5 py-1.5 text-[11px] font-medium text-ink-300 border-r border-slate-200/80 dark:border-white/[0.06];
+  @apply h-full flex items-center bg-slate-50 dark:bg-[#151310] px-2.5 py-1.5 text-[11px] font-medium text-ink-300 border-r border-slate-200/80 dark:border-white/[0.06];
 }
 .cad-prop-val {
-  @apply min-w-0 px-2 py-1 bg-white dark:bg-[#0c1422];
+  @apply min-w-0 px-2 py-1 bg-white dark:bg-[#1b1815];
 }
 
 .card-h {
@@ -311,19 +329,19 @@ input[type="radio"].chk {
   @apply text-white dark:text-slate-950 bg-sky-600 dark:bg-sky-400 font-semibold border-sky-600 dark:border-sky-400;
 }
 
-/* Blueprint subtle background grid for 2D CAD viewports */
+/* Warm architectural drafting grid for 2D CAD viewports */
 .blueprint-grid {
-  background-color: #f8fafc;
+  background-color: #f6f2eb;
   background-image:
-    linear-gradient(to right, rgba(2, 132, 199, 0.06) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(2, 132, 199, 0.06) 1px, transparent 1px);
+    linear-gradient(to right, rgba(138, 102, 66, 0.08) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(138, 102, 66, 0.08) 1px, transparent 1px);
   background-size: 24px 24px;
 }
 .dark .blueprint-grid {
-  background-color: #070d17;
+  background-color: #161411;
   background-image:
-    linear-gradient(to right, rgba(56, 189, 248, 0.07) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(56, 189, 248, 0.07) 1px, transparent 1px);
+    linear-gradient(to right, rgba(224, 164, 88, 0.07) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(224, 164, 88, 0.07) 1px, transparent 1px);
   background-size: 24px 24px;
 }
 
@@ -351,7 +369,7 @@ input[type="radio"].chk {
 
 /* table */
 .tbl th {
-  @apply text-left text-[11px] font-semibold tracking-[0.03em] text-ink-300 bg-slate-50/90 dark:bg-[#0f1826] px-2.5 py-1.5;
+  @apply text-left text-[11px] font-semibold tracking-[0.03em] text-ink-300 bg-slate-50/90 dark:bg-[#1b1815] px-2.5 py-1.5;
   border-bottom: 1px solid var(--ui-border);
 }
 .tbl td {

@@ -38,6 +38,7 @@ import {
 import { cncSheetDefaultStartNodes, cncSheetPartOrder, generateCncSheetProgram } from "./gcode";
 import { defaultManufacturingMethods } from "./polyboard";
 import { resolveSheetMatLabel } from "./labelTemplate";
+import { formatCncSheetFilename, makeUniqueFilename } from "./defaults";
 
 export interface WorkshopPackInput {
   cabinets: Cabinet[];
@@ -152,8 +153,8 @@ function buildCncEntries(
   const margin = Math.max(0, settings.sheetMargin ?? 10);
   const grooveDepth = sim?.grooveDepth ?? ATC_DRAWER_SLOT_DEPTH;
 
+  const usedCncNames = new Set<string>();
   for (const grp of groups) {
-    const matSlug = safeSlug(resolveSheetMatLabel(settings, grp), "sheet");
     for (const sheet of grp.sheets) {
       if (!sheet.placed.length) continue;
       const order = cncSheetPartOrder(sheet, [], margin);
@@ -204,7 +205,7 @@ function buildCncEntries(
         continue;
       }
       files.push({
-        name: flatZipName(`cnc-${matSlug}-sheet-${sheet.index + 1}.TXT`),
+        name: makeUniqueFilename(formatCncSheetFilename(settings, sheet, profile.controller, ".TXT"), usedCncNames),
         content: toSyntecCrlf(res.program),
       });
     }

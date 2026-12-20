@@ -1135,10 +1135,13 @@ function formatCncSheetLabel(S, sheet, sheetIndex) {
   const thk = sheet.thickness ? ` ${sheet.thickness}mm` : "";
   return `${matName}${thk} \u2014 Sheet ${sheetIndex + 1}`;
 }
-function formatCncSheetFilename(S, sheet, controller, ext) {
+function formatCncSheetFilename(S, sheet, controller = "syntec-atc", ext = ".TXT") {
   const matName = partMatName(S, { material: sheet.material, matId: sheet.matId ?? null });
-  const base = `${matName}_Sheet_${sheet.index + 1}_${sheet.thickness}mm_${controller}`.replace(/[^\w.-]+/g, "_").replace(/_+/g, "_").replace(/^_|_$/g, "");
-  return `${base}${ext}`;
+  const thk = sheet.thickness ? `_${sheet.thickness}mm` : "";
+  const ctrl = controller ? `_${controller}` : "";
+  const cleanExt = !ext ? "" : ext.startsWith(".") ? ext : `.${ext}`;
+  const base = `${matName}_Sheet_${sheet.index + 1}${thk}${ctrl}`.replace(/[^\w.-]+/g, "_").replace(/_+/g, "_").replace(/^_|_$/g, "");
+  return `${base}${cleanExt}`;
 }
 var AVAILABLE_DRAWER_DEPTHS = [25, 30, 35, 40, 45, 50];
 var DEFAULT_SLIDE_HOLE_PATTERNS = {
@@ -1651,6 +1654,7 @@ var DEFAULT_SETTINGS = {
   hiddenFrontInset: 30,
   kickInNesting: true,
   kickFitExistingSheets: true,
+  qarnawiSpareKick115Fill: true,
   clampHoles: true,
   plyMaterials: defaultPlyMaterials(),
   defaultPlyId: DEFAULT_PLY_ID,
@@ -3215,7 +3219,7 @@ assert.equal(
 assert.equal(
   formatCncSheetFilename(DEFAULT_SETTINGS, { material: "back", matId: null, thickness: 5, index: 0 }, "syntec-atc", ".TXT"),
   "Back_veneer_Sheet_1_5mm_syntec-atc.TXT",
-  "CNC export filename includes material name beside sheet number"
+  "CNC export filename uses material_Sheet_N_thickness_controller.TXT format"
 );
 var testCabs = [
   makeCabinet("base", 600, 720, 560, "C1"),

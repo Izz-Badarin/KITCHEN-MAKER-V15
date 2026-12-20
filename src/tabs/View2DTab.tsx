@@ -11,6 +11,7 @@ import { useDebounced } from "../lib/useDebounced";
 import { useUiTheme, type UiTheme } from "../lib/theme";
 import { plyMaterialOf } from "../lib/defaults";
 import { contrastTextForHex, findCabinetFinishPreset, primaryCabinetDoorMaterial } from "../lib/cabinetFinishes";
+import { resolveElevationMove, type Box2D } from "../lib/cabinetCollision";
 
 /* layout math (shared by the renderer, drag hit-testing AND the dimensioned
    elevation export) — pure functions live in lib/layout2d, re-exported here
@@ -95,7 +96,7 @@ export function View2DTab({
   const [mode, setMode] = useState<"front" | "side">("front");
   const [sel, setSel] = useState<string[]>([]); // ordered: [0] = A (mover), [1] = B (target)
   const [sideLine, setSideLine] = useState<"bottom" | "top">("bottom");
-  const [preview, setPreview] = useState<{ id: string; x: number; y: number } | null>(null);
+  const [preview, setPreview] = useState<{ id: string; x: number; y: number; pushed?: Record<string, { x: number; y: number }> } | null>(null);
   const [guides, setGuides] = useState<DragGuides | null>(null);
   const [catalogDragOver, setCatalogDragOver] = useState(false);
   const [materialsOpen, setMaterialsOpen] = useState(false);
@@ -117,12 +118,17 @@ export function View2DTab({
   const pposMemo = useMemo(() => panelPositions(cabinets, panels), [cabinets, panels]);
   const vm = useMemo(() => viewMetrics(pos, pposMemo.length ? { maxX: Math.max(...pposMemo.map(p=>p.x+p.pn.w)), maxH: Math.max(...pposMemo.map(p=>(p.y??0)+p.pn.h)) } : undefined), [pos, pposMemo]);
   const anyLayout = cabinets.some((c) => c.layout);
-  // during a drag the preview position is overlaid straight into the SVG (no
-  // debounce) so the cabinet sticks to the cursor; the state commit happens on release
-  // live overlap detection — includes the dragged preview position so the banner
-  // updates in real time while moving. Touching edges are NOT overlap.
+  // during a drag the preview position (plus any pushed neighbors) is overlaid
+  // straight into the SVG so cabinets never visually merge; commit happens on release
   const curPos = useMemo(
-    () => (preview ? pos.map((p) => (p.cab.id === preview.id ? { ...p, x: preview.x, y: preview.y } : p)) : pos),
+    () =>
+      preview
+        ? pos.map((p) => {
+            if (p.cab.id === preview.id) return { ...p, x: preview.x, y: preview.y };
+            const pushed = preview.pushed?.[p.cab.id];
+            return pushed ? { ...p, x: pushed.x, y: pushed.y } : p;
+          })
+        : pos,
     [pos, preview],
   );
   // overlap detection over cabinets AND raw panels (Phase 8) — the dragged
@@ -159,9 +165,46 @@ export function View2DTab({
   // depth (side) view — read-only true-depth profile of the same arrangement
   const sideSvg = useMemo(() => buildSideSvg(cabinets, dSettings, panels, theme), [cabinets, dSettings, panels, theme, tick]);
 
-  const moveCab = (id: string, x: number, y: number) => {
+  const toElevBoxes = (sourcePos: CabPos[]): Box2D[] =>
+    sourcePos.map((p) => ({
+      id: p.cab.id,
+      x: p.x,
+      y: p.y,
+      w: p.cab.width,
+      h: p.cab.height,
+      z: p.cab.plan && Number.isFinite(p.cab.plan.z) ? p.cab.plan.z : 0,
+    }));
+
+  const moveCab = (id: string, x: number, y: number, precomputedPushed?: Record<string, { x: number; y: number }>) => {
     if (!Number.isFinite(x) || !Number.isFinite(y)) return; // a NaN commit blanks 3D
-    setCabinets((prev) => prev.map((c) => (c.id === id ? { ...c, layout: { x: Math.round(x), y: Math.max(0, Math.round(y)) } } : c)));
+    setCabinets((prev) => {
+      const prevPos = layoutCabs(prev);
+      const mover = prevPos.find((p) => p.cab.id === id);
+      if (!mover) return prev;
+      if (precomputedPushed) {
+        return prev.map((c) => {
+          if (c.id === id) return { ...c, layout: { x: Math.round(x), y: Math.max(0, Math.round(y)) } };
+          const pu = precomputedPushed[c.id];
+          if (pu) return { ...c, layout: { x: Math.round(pu.x), y: Math.max(0, Math.round(pu.y)) } };
+          return c;
+        });
+      }
+      const boxes = toElevBoxes(prevPos);
+      const moverBox = boxes.find((b) => b.id === id)!;
+      const res = resolveElevationMove(
+        moverBox,
+        Math.round(x),
+        Math.max(0, Math.round(y)),
+        boxes.filter((b) => b.id !== id),
+        { minY: 0, allowPush: false },
+      );
+      return prev.map((c) => {
+        if (c.id === id) return { ...c, layout: { x: res.x, y: res.y } };
+        const pu = res.pushed[c.id];
+        if (pu) return { ...c, layout: { x: pu.x, y: pu.y } };
+        return c;
+      });
+    });
   };
   const movePanel = (id: string, x: number, y: number) => {
     if (!setPanels) return;
@@ -340,6 +383,24 @@ export function View2DTab({
     const dxMm = (v.vx - d.vx0) / vm.sc;
     const dyMm = (v.vy - d.vy0) / vm.sc;
     const s = snapDrag(d.id, d.x0 + dxMm, d.y0 + dyMm);
+    const isPanel = panels.some((pp) => pp.id === d.id);
+    if (!isPanel) {
+      const boxes = toElevBoxes(pos);
+      const moverBox = boxes.find((b) => b.id === d.id);
+      if (moverBox) {
+        const resolved = resolveElevationMove(
+          moverBox,
+          s.x,
+          s.y,
+          boxes.filter((b) => b.id !== d.id),
+          { minY: 0, allowPush: false },
+        );
+        const nextGuides: DragGuides = resolved.blocked ? { ...s.g, label: s.g.label ?? "flush stop" } : s.g;
+        setPreview({ id: d.id, x: resolved.x, y: resolved.y, pushed: resolved.pushed });
+        setGuides(nextGuides);
+        return;
+      }
+    }
     setPreview({ id: d.id, x: s.x, y: s.y });
     setGuides(s.g);
   };
@@ -351,7 +412,7 @@ export function View2DTab({
       if (p && p.id === d.id) {
         const isPanel = panels.some((pp) => pp.id === p.id);
         if (isPanel) movePanel(p.id, p.x, p.y);
-        else moveCab(d.id, p.x, p.y);
+        else moveCab(d.id, p.x, p.y, p.pushed);
       }
       setPreview(null);
       setGuides(null);
@@ -643,7 +704,7 @@ return (
 }
 
 export interface SvgOpts {
-  override?: { id: string; x: number; y: number } | null;
+  override?: { id: string; x: number; y: number; pushed?: Record<string, { x: number; y: number }> } | null;
   sel?: string[];
   guides?: { vx?: number; vy?: number; label?: string } | null;
   /** cabinet ids currently overlapping another cabinet — drawn with a warning outline */
@@ -687,133 +748,133 @@ export function overlapPairs(pos: CabPos[]) {
 function elevPalette(theme: UiTheme) {
   if (theme === "light") {
     return {
-      bg: "#ffffff",
-      grid: "#e2e8f0",
-      floor: "#64748b",
-      hatchBg: "#f1f5f9",
-      hatchStripe: "#cbd5e1",
-      kickStroke: "#94a3b8",
-      carcassFill: "#f8fafc",
-      carcassStroke: "#0284c7",
-      warn: "#c2410c",
+      bg: "#faf8f4",
+      grid: "#e8e1d6",
+      floor: "#6b6154",
+      hatchBg: "#f2ede5",
+      hatchStripe: "#d8cfc1",
+      kickStroke: "#9a8f80",
+      carcassFill: "#fdfbf8",
+      carcassStroke: "#a85b14",
+      warn: "#b45309",
       selB: "#0f766e",
       badgeText: "#ffffff",
-      colDividerFill: "#cbd5e1",
-      colDividerStroke: "#64748b",
-      mdfBackFill: "#d6b48c",
-      mdfBackText: "#5c3d1e",
-      innerFill: "#e2e8f0",
-      innerMdfFill: "#cbd5e1",
-      innerStroke: "#475569",
-      innerText: "#1e293b",
-      frontMdfFill: "#e2e8f0",
-      frontMdfStroke: "#475569",
-      boxFill: "#f1f5f9",
-      boxStroke: "#64748b",
-      boxText: "#334155",
-      splitStroke: "#0284c7",
-      shelfStroke: "#64748b",
-      glassFill: "rgba(56,189,248,0.18)",
-      glassStroke: "#0284c7",
-      doorFill: "#e2e8f0",
-      doorOverlayFill: "rgba(226,232,240,0.68)",
-      doorStroke: "#475569",
-      doorText: "#1e293b",
-      handleFill: "#334155",
-      fixedFill: "#e2e8f0",
-      fixedStroke: "#64748b",
-      openFill: "#f8fafc",
-      openStroke: "#94a3b8",
-      subLine: "#0284c7",
+      colDividerFill: "#d6cdc0",
+      colDividerStroke: "#6d6255",
+      mdfBackFill: "#d9b991",
+      mdfBackText: "#5a3c1d",
+      innerFill: "#efeae2",
+      innerMdfFill: "#e2d9cb",
+      innerStroke: "#5c5246",
+      innerText: "#29241f",
+      frontMdfFill: "#ebe5db",
+      frontMdfStroke: "#5c5246",
+      boxFill: "#f6f2eb",
+      boxStroke: "#74685b",
+      boxText: "#3b352e",
+      splitStroke: "#a85b14",
+      shelfStroke: "#786b5c",
+      glassFill: "rgba(44,122,123,0.16)",
+      glassStroke: "#0f766e",
+      doorFill: "#eee7dc",
+      doorOverlayFill: "rgba(238,231,220,0.68)",
+      doorStroke: "#5c5246",
+      doorText: "#29241f",
+      handleFill: "#3d3730",
+      fixedFill: "#ede7dc",
+      fixedStroke: "#74685b",
+      openFill: "#faf7f2",
+      openStroke: "#a39787",
+      subLine: "#a85b14",
       railColor: "#0f766e",
-      jointBg: "#ffffff",
-      jointText: "#475569",
-      coverOakFill: "#d6b48c",
+      jointBg: "#faf8f4",
+      jointText: "#5c5246",
+      coverOakFill: "#d9b991",
       coverOakStroke: "#7c4a1d",
-      coverWhiteFill: "#e2e8f0",
-      coverWhiteStroke: "#475569",
-      coverPlyFill: "#dfd0ba",
+      coverWhiteFill: "#eee9e1",
+      coverWhiteStroke: "#5c5246",
+      coverPlyFill: "#e2d3bc",
       coverPlyStroke: "#5c4a32",
-      titleColor: "#0284c7",
-      subLabelColor: "#475569",
-      dimMain: "#0284c7",
+      titleColor: "#a85b14",
+      subLabelColor: "#5c5246",
+      dimMain: "#a85b14",
       dimHeight: "#0f766e",
-      guideV: "#0284c7",
+      guideV: "#a85b14",
       guideH: "#0f766e",
-      panelMdfOak: "#d6b48c",
-      panelMdfWhite: "#e2e8f0",
-      panelBack: "#ccfbf1",
-      panelPly: "#f3eadc",
+      panelMdfOak: "#d9b991",
+      panelMdfWhite: "#ebe5db",
+      panelBack: "#d4e6e2",
+      panelPly: "#f2e7d6",
       panelStroke: "#0f766e",
-      panelDimText: "#0f172a",
-      sideTitle: "#0f172a",
-      sideSub: "#475569",
-      backStrip: "#cbd5e1",
+      panelDimText: "#1a1612",
+      sideTitle: "#1a1612",
+      sideSub: "#5c5246",
+      backStrip: "#d8cfc2",
     };
   }
   return {
-    bg: "#080d16",
-    grid: "#101b2d",
-    floor: "#3d5878",
-    hatchBg: "#0d1624",
-    hatchStripe: "#1b2942",
-    kickStroke: "#2c3c55",
-    carcassFill: "#121f30",
-    carcassStroke: "#38bdf8",
-    warn: "#fb923c",
-    selB: "#2dd4bf",
-    badgeText: "#080d16",
-    colDividerFill: "#243449",
-    colDividerStroke: "#4a6a94",
+    bg: "#161411",
+    grid: "#26221d",
+    floor: "#6b6154",
+    hatchBg: "#1c1916",
+    hatchStripe: "#2d2822",
+    kickStroke: "#4a433a",
+    carcassFill: "#201d19",
+    carcassStroke: "#e0a458",
+    warn: "#e89b63",
+    selB: "#4fd1c5",
+    badgeText: "#161411",
+    colDividerFill: "#332e27",
+    colDividerStroke: "#786c5c",
     mdfBackFill: "#6b4a2c",
-    mdfBackText: "#e8cfa8",
-    innerFill: "#16283d",
-    innerMdfFill: "#26405d",
-    innerStroke: "#7ea3cc",
-    innerText: "#9dc0e4",
-    frontMdfFill: "#1d3049",
-    frontMdfStroke: "#5f8fb9",
-    boxFill: "#12202f",
-    boxStroke: "#456b93",
-    boxText: "#7fa0c4",
-    splitStroke: "#38bdf8",
-    shelfStroke: "#3f6c99",
-    glassFill: "rgba(56,189,248,0.22)",
-    glassStroke: "#7dd3fc",
-    doorFill: "#22364e",
-    doorOverlayFill: "rgba(34,54,78,0.55)",
-    doorStroke: "#7ea3cc",
-    doorText: "#9dc0e4",
-    handleFill: "#c9ccd4",
-    fixedFill: "#182838",
-    fixedStroke: "#4a6a94",
-    openFill: "#0e1a2a",
-    openStroke: "#33507a",
-    subLine: "#2dd4bf",
-    railColor: "#38bdf8",
-    jointBg: "#080d16",
-    jointText: "#6d8fae",
+    mdfBackText: "#f0d7b4",
+    innerFill: "#26221c",
+    innerMdfFill: "#363028",
+    innerStroke: "#a89882",
+    innerText: "#e8dfd2",
+    frontMdfFill: "#2d2822",
+    frontMdfStroke: "#9e8e79",
+    boxFill: "#211e1a",
+    boxStroke: "#786c5c",
+    boxText: "#bfb3a2",
+    splitStroke: "#e0a458",
+    shelfStroke: "#8f806d",
+    glassFill: "rgba(79,209,197,0.18)",
+    glassStroke: "#4fd1c5",
+    doorFill: "#322c25",
+    doorOverlayFill: "rgba(50,44,37,0.58)",
+    doorStroke: "#a89882",
+    doorText: "#e8dfd2",
+    handleFill: "#d6cdc0",
+    fixedFill: "#28241e",
+    fixedStroke: "#7a6e5e",
+    openFill: "#1c1915",
+    openStroke: "#595045",
+    subLine: "#4fd1c5",
+    railColor: "#e0a458",
+    jointBg: "#161411",
+    jointText: "#9f9282",
     coverOakFill: "#6b4a2c",
-    coverOakStroke: "#a97b48",
-    coverWhiteFill: "#3a4f6a",
-    coverWhiteStroke: "#6b8bb0",
+    coverOakStroke: "#b88a55",
+    coverWhiteFill: "#4a443c",
+    coverWhiteStroke: "#9a8e7e",
     coverPlyFill: "#5a4a36",
-    coverPlyStroke: "#8a7a5a",
-    titleColor: "#38bdf8",
-    subLabelColor: "#6d7f96",
-    dimMain: "#38bdf8",
-    dimHeight: "#2dd4bf",
-    guideV: "#38bdf8",
-    guideH: "#2dd4bf",
-    panelMdfOak: "#4a3620",
-    panelMdfWhite: "#2c3f58",
-    panelBack: "#1e3a3a",
-    panelPly: "#5a4a36",
-    panelStroke: "#2dd4bf",
-    panelDimText: "#ccfbf1",
-    sideTitle: "#9dc0e4",
-    sideSub: "#5f7a98",
-    backStrip: "#0b131e",
+    coverPlyStroke: "#9d8663",
+    titleColor: "#e0a458",
+    subLabelColor: "#9c9183",
+    dimMain: "#e0a458",
+    dimHeight: "#4fd1c5",
+    guideV: "#e0a458",
+    guideH: "#4fd1c5",
+    panelMdfOak: "#4d3822",
+    panelMdfWhite: "#38322b",
+    panelBack: "#223634",
+    panelPly: "#584835",
+    panelStroke: "#4fd1c5",
+    panelDimText: "#e2f5f2",
+    sideTitle: "#e8dfd2",
+    sideSub: "#9c9183",
+    backStrip: "#191613",
   };
 }
 
@@ -830,7 +891,11 @@ export function buildFrontSvg(cabs: Cabinet[], S: Settings, opts?: SvgOpts, pane
   // rescales mid-drag; the override is applied only for drawing
   const { W, H, sc, base, left, minX } = viewMetrics(pos, extra);
   const draw = opts?.override
-    ? pos.map((p) => (p.cab.id === opts.override!.id ? { ...p, x: opts.override!.x, y: opts.override!.y } : p))
+    ? pos.map((p) => {
+        if (p.cab.id === opts.override!.id) return { ...p, x: opts.override!.x, y: opts.override!.y };
+        const pu = opts.override!.pushed?.[p.cab.id];
+        return pu ? { ...p, x: pu.x, y: pu.y } : p;
+      })
     : pos;
   const arranged = cabs.some((c) => c.layout);
 

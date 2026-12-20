@@ -6,7 +6,7 @@ import { MATERIAL_LABEL } from "../types";
 import { allProjectPartsMerged, partToggleId, type CutListOverrides, type GrainOverrides, type RotationOverrides, type SizeOverrides, type SkipNestOverrides } from "../lib/model";
 import { gapForCutBit, partMatName, plyMaterialById, uid } from "../lib/defaults";
 import { emitToast } from "../lib/toast";
-import { NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, applyManualPlacementsToGroups, evaluateSheetPlacements, runNesting, nestingPartKey, nestingPartsSig, nestingSettingsSig, nestingMaterialGroupKey, partColor, placedFeaturePoint, placedOutline, grainAxisOnSheet, primeNestCache, snapPlacementPosition, type NestGroup, type NestRunProgress, type PlacedPart, type Sheet } from "../lib/nesting";
+import { NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, applyManualPlacementsToGroups, canonicalNestableParts, evaluateSheetPlacements, isSpareToeKickPart, runNesting, nestingPartKey, nestingPartsSig, nestingSettingsSig, nestingMaterialGroupKey, partColor, placedFeaturePoint, placedOutline, grainAxisOnSheet, primeNestCache, snapPlacementPosition, type NestGroup, type NestRunProgress, type PlacedPart, type Sheet } from "../lib/nesting";
 import { getSavedNesting, saveNestingSnapshot, type SavedNestingSnapshot } from "../lib/savedNesting";
 import NestWorker from "../lib/nesting.worker?worker&inline";
 import { buildDxf, buildDxfFromSheets, dxfFileDefs, plyGroupMatch } from "../lib/dxf";
@@ -64,7 +64,8 @@ export function NestingTab({
   // all land on the sheet (DXF clamp holes are computed from placements), so a
   // drilling or material change with identical part rectangles used to leave a
   // STALE layout on screen and in the selected-sheets DXF export.
-  const partsSig = useMemo(() => nestingPartsSig(parts), [parts]);
+  const nestableParts = useMemo(() => canonicalNestableParts(parts), [parts]);
+  const partsSig = useMemo(() => nestingPartsSig(nestableParts), [nestableParts]);
   const nestSettingsSig = useMemo(() => nestingSettingsSig(settings), [settings]);
   const [savedSnap, setSavedSnap] = useState<SavedNestingSnapshot | null>(() => getSavedNesting(savedNestingScope));
   const [prog, setProg] = useState<NestRunProgress>(() => {
@@ -209,12 +210,12 @@ export function NestingTab({
       workerRef.current = null;
     }
     stopRef.current = false;
-    const runParts = nestedParts;
+    const runParts = nestableParts;
     const runPartsSig = partsSig;
     const runSettingsSig = nestSettingsSig;
-    const runMatKey = matSelEff;
+    const runMatKey = "all";
     setProg({ running: true, phase: "Starting…", done: 0, total: 0, groups: [] });
-    const run = (pp: typeof nestedParts) =>
+    const run = (pp: typeof nestableParts) =>
       runNesting(pp, settings, setProg, () => stopRef.current).then((groups) => finish(mode, stopRef.current, groups, runPartsSig, runSettingsSig, runMatKey));
     // preferred path: Web Worker (UI never freezes — the optimizer runs off-thread)
     try {
@@ -272,21 +273,20 @@ export function NestingTab({
     }
   }, [savedNestingScope]);
 
-  // Automatically run nesting when entering the tab with no saved layout OR when
-  // cabinets, parts, cut list, or nesting settings changed since the last saved nest.
-  // Tracks the last auto-run signature so it never loops after finishing or stopping.
+  // Automatically run nesting ONLY when entering with no saved layout OR when
+  // cabinets, parts, cut list, or nesting settings actually changed since the last saved nest.
+  // Material dropdown filtering and plain tab switches never trigger a re-run.
   const lastAutoSigRef = useRef<string>("");
-  const currentNestSig = `${savedNestingScope}::${partsSig}::${nestSettingsSig}::${matSelEff}`;
+  const currentNestSig = `${savedNestingScope}::${partsSig}::${nestSettingsSig}`;
   useEffect(() => {
-    if (nestedParts.length === 0) return;
+    if (nestableParts.length === 0) return;
     if (prog.running) return;
     const existing = getSavedNesting(savedNestingScope);
     const matchesSaved = Boolean(
       existing &&
         existing.groups.length > 0 &&
         existing.partsSig === partsSig &&
-        existing.settingsSig === nestSettingsSig &&
-        existing.matKey === matSelEff,
+        existing.settingsSig === nestSettingsSig,
     );
     if (matchesSaved) {
       initialAutoRanRef.current = true;
@@ -304,7 +304,7 @@ export function NestingTab({
     if (timer.current) window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => start("none"), 180);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentNestSig, nestedParts.length]);
+  }, [currentNestSig, nestableParts.length]);
 
   useEffect(() => {
     return () => {
@@ -328,18 +328,10 @@ export function NestingTab({
     () => applyManualPlacementsToGroups(prog.groups, manualSheetPlacements, settings),
     [prog.groups, manualSheetPlacements, settings],
   );
-  const manualCount = Object.keys(manualSheetPlacements).length;
-
-  useEffect(() => {
-    if (!selectedPlacedKey) return;
-    const onEsc = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      if (document.querySelector('[role="dialog"]')) return;
-      setSelectedPlacedKey(null);
-    };
-    window.addEventListener("keydown", onEsc);
-    return () => window.removeEventListener("keydown", onEsc);
-  }, [selectedPlacedKey]);
+  const manualEntries = Object.values(manualSheetPlacements);
+  const manualCount = manualEntries.length;
+  const removedSpareCount = manualEntries.filter((entry) => entry.removed === true).length;
+  const movedManualCount = manualCount - removedSpareCount;
 
   const selectedPlacement = useMemo(() => {
     if (!selectedPlacedKey) return null;
@@ -351,6 +343,73 @@ export function NestingTab({
     }
     return null;
   }, [groups, selectedPlacedKey]);
+
+  const deleteSelectedSpareKick = () => {
+    if (!setManualSheetPlacements || !selectedPlacement) return;
+    const { sheet, placed } = selectedPlacement;
+    if (!isSpareToeKickPart(placed.part) || !placed.instanceKey) return;
+    const key = placed.instanceKey;
+    setManualSheetPlacements((prev) => ({
+      ...prev,
+      [key]: {
+        sheetIndex: sheet.index,
+        x: placed.x,
+        y: placed.y,
+        rotated: placed.rotated,
+        removed: true,
+      },
+    }));
+    setSelectedPlacedKey(null);
+    emitToast(`Removed ${placed.part.name} — leftover remnant restored.`, "ok");
+  };
+
+  const restoreRemovedSpareKicks = () => {
+    if (!setManualSheetPlacements) return;
+    setManualSheetPlacements((prev) => {
+      const next: ManualSheetPlacementMap = {};
+      for (const [k, v] of Object.entries(prev)) {
+        if (!v.removed) next[k] = v;
+      }
+      return next;
+    });
+    emitToast("Restored removed extra 115mm toe kicks.", "ok");
+  };
+
+  useEffect(() => {
+    if (!selectedPlacedKey) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (document.querySelector('[role="dialog"]')) return;
+      if (e.key === "Escape") {
+        setSelectedPlacedKey(null);
+        return;
+      }
+      if (e.key === "Delete" || e.key === "Backspace") {
+        const target = e.target as HTMLElement | null;
+        const tag = target?.tagName?.toLowerCase();
+        if (tag === "input" || tag === "textarea" || tag === "select" || target?.isContentEditable) return;
+        if (selectedPlacement && isSpareToeKickPart(selectedPlacement.placed.part) && setManualSheetPlacements) {
+          e.preventDefault();
+          const { sheet, placed } = selectedPlacement;
+          const key = placed.instanceKey;
+          if (!key) return;
+          setManualSheetPlacements((prev) => ({
+            ...prev,
+            [key]: {
+              sheetIndex: sheet.index,
+              x: placed.x,
+              y: placed.y,
+              rotated: placed.rotated,
+              removed: true,
+            },
+          }));
+          setSelectedPlacedKey(null);
+          emitToast(`Removed ${placed.part.name} — leftover remnant restored.`, "ok");
+        }
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selectedPlacedKey, selectedPlacement, setManualSheetPlacements]);
 
   useEffect(() => {
     if (!onSummaryChange) return;
@@ -746,6 +805,33 @@ export function NestingTab({
                 />
                 Fit Toe Kicks
               </label>
+              {settings.activeMethodId === "method-mohammad-qarnawi" && (
+                <label
+                  className={`inline-flex items-center gap-1.5 rounded-[4px] border px-2 py-1 text-[11px] transition-colors cursor-pointer ${
+                    settings.qarnawiSpareKick115Fill !== false
+                      ? "border-emerald-500/45 bg-emerald-50 text-emerald-900 dark:border-emerald-400/35 dark:bg-emerald-400/12 dark:text-emerald-100 font-medium"
+                      : "border-slate-200 dark:border-white/[0.08] bg-white dark:bg-ink-900/60 text-ink-300"
+                  }`}
+                  title="محمد القرناوي: automatically fill leftover space on existing plywood sheets with 115mm × ≥400mm toe-kick strips without adding extra sheets"
+                >
+                  <input
+                    type="checkbox"
+                    className="chk !h-3.5 !w-3.5"
+                    checked={settings.qarnawiSpareKick115Fill !== false}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setSettings({ ...settings, qarnawiSpareKick115Fill: next });
+                      emitToast(
+                        next
+                          ? "Spare 115mm Kicks ON — leftover plywood space fills automatically with 115mm toe kicks (no extra sheets)."
+                          : "Spare 115mm Kicks OFF — sheets will contain only project cut-list parts.",
+                        "ok",
+                      );
+                    }}
+                  />
+                  Spare 115mm Kicks
+                </label>
+              )}
               <label className={`inline-flex cursor-pointer items-center gap-1.5 rounded-[4px] border px-2 py-1 text-[11px] transition-colors ${
                 settings.clampHoles !== false
                   ? "border-sky-500/45 bg-sky-50 text-sky-900 dark:border-sky-400/35 dark:bg-sky-400/12 dark:text-sky-100 font-medium"
@@ -1009,6 +1095,16 @@ export function NestingTab({
                       <RotateCcw size={11} /> Reset Part
                     </Btn>
                   )}
+                  {isSpareToeKickPart(placed.part) && (
+                    <Btn
+                      size="sm"
+                      variant="danger"
+                      title="Delete this extra 115mm toe-kick strip to keep the larger remnant (synced to DXF & CNC)"
+                      onClick={deleteSelectedSpareKick}
+                    >
+                      <Trash2 size={11} /> Delete Extra Kick
+                    </Btn>
+                  )}
                   <Btn size="sm" variant="ghost" onClick={() => setSelectedPlacedKey(null)} aria-label="Deselect part">
                     <X size={11} />
                   </Btn>
@@ -1017,17 +1113,40 @@ export function NestingTab({
             );
           })() : (
             <div className="flex items-center gap-2 text-ink-200">
-              <span><b>{manualCount}</b> manual part placement{manualCount === 1 ? "" : "s"} active (synced to DXF &amp; CNC). Click any part to adjust corners or drag.</span>
+              <span>
+                {removedSpareCount > 0 && movedManualCount > 0 && (
+                  <><b>{movedManualCount}</b> manual placement{movedManualCount === 1 ? "" : "s"} &amp; <b>{removedSpareCount}</b> removed extra kick{removedSpareCount === 1 ? "" : "s"} active (synced to DXF &amp; CNC).</>
+                )}
+                {removedSpareCount > 0 && movedManualCount === 0 && (
+                  <><b>{removedSpareCount}</b> extra 115mm toe kick{removedSpareCount === 1 ? "" : "s"} removed to keep cleaner remnants (synced to DXF &amp; CNC).</>
+                )}
+                {removedSpareCount === 0 && movedManualCount > 0 && (
+                  <><b>{movedManualCount}</b> manual part placement{movedManualCount === 1 ? "" : "s"} active (synced to DXF &amp; CNC). Click any part to adjust corners or drag.</>
+                )}
+              </span>
             </div>
           )}
-          {manualCount > 0 && (
-            <Btn size="sm" variant="danger" onClick={() => {
-              setManualSheetPlacements(() => ({}));
-              setSelectedPlacedKey(null);
-            }}>
-              <RotateCcw size={11} /> Reset All Manual ({manualCount})
-            </Btn>
-          )}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {removedSpareCount > 0 && (
+              <Btn size="sm" variant="ok" onClick={restoreRemovedSpareKicks} title="Restore deleted extra 115mm toe-kick strips">
+                <RotateCcw size={11} /> Restore Removed Kicks ({removedSpareCount})
+              </Btn>
+            )}
+            {movedManualCount > 0 && (
+              <Btn size="sm" variant="danger" onClick={() => {
+                setManualSheetPlacements((prev) => {
+                  const next: ManualSheetPlacementMap = {};
+                  for (const [k, v] of Object.entries(prev)) {
+                    if (v.removed) next[k] = v;
+                  }
+                  return next;
+                });
+                setSelectedPlacedKey(null);
+              }}>
+                <RotateCcw size={11} /> Reset All Manual ({movedManualCount})
+              </Btn>
+            )}
+          </div>
         </div>
       )}
 
@@ -1339,6 +1458,9 @@ function GroupView({
         <Chip>{g.partCount} parts</Chip>
         <Chip tone="green">{(g.totalArea / 1e6).toFixed(2)} m² net</Chip>
         <Chip tone="cyan">{g.strategy}</Chip>
+        {(g.spareKickCount ?? 0) > 0 && (
+          <Chip tone="green">+{g.spareKickCount} spare 115mm</Chip>
+        )}
         {g.unplaced > 0 && <Chip tone="red">{g.unplaced} unplaced</Chip>}
       </div>
       <div className="grid gap-3.5 xl:grid-cols-2">
@@ -1590,21 +1712,26 @@ const SheetView = memo(function SheetView({
           const isTargetPart = targetPartKey !== null && nestingPartKey(pp.part) === targetPartKey;
           const isSelectedPart = selectedPlacedKey !== null && ikey !== "" && ikey === selectedPlacedKey;
           const isErrorPart = collidingIndices.has(i) || outOfBoundsIndices.has(i);
+          const isSpareKick = isSpareToeKickPart(pp.part);
           const strokeColor = isErrorPart
             ? "#ef4444"
             : isSelectedPart
               ? "#0284c7"
               : isTargetPart
                 ? "#22d3ee"
-                : partColor(pp.part);
+                : isSpareKick
+                  ? "#059669"
+                  : partColor(pp.part);
           const fillColor = isErrorPart
             ? "rgba(239,68,68,0.24)"
             : isSelectedPart
               ? "rgba(2,132,199,0.24)"
               : isTargetPart
                 ? "rgba(34,211,238,0.28)"
-                : `${partColor(pp.part)}26`;
-          const strokeW = isErrorPart || isSelectedPart || isTargetPart ? "4" : "1.3";
+                : isSpareKick
+                  ? isDark ? "rgba(16,185,129,0.20)" : "rgba(16,185,129,0.16)"
+                  : `${partColor(pp.part)}26`;
+          const strokeW = isErrorPart || isSelectedPart || isTargetPart ? "4" : isSpareKick ? "1.8" : "1.3";
           const grainAxis = grainAxisOnSheet(pp.part, pp.rotated);
           const axisSize = grainAxis === "X" ? pp.w : pp.h;
           const arrowLength = Math.min(axisSize * 0.62, 180);
@@ -1644,9 +1771,9 @@ const SheetView = memo(function SheetView({
               }}
             >
               {pts ? (
-                <polygon points={pts.map(([px, py]) => `${cx + px},${cy + py}`).join(" ")} fill={fillColor} stroke={strokeColor} strokeWidth={strokeW} />
+                <polygon points={pts.map(([px, py]) => `${cx + px},${cy + py}`).join(" ")} fill={fillColor} stroke={strokeColor} strokeWidth={strokeW} strokeDasharray={isSpareKick && !isErrorPart && !isSelectedPart ? "8 4" : undefined} />
               ) : (
-                <rect x={cx} y={cy} width={pp.w} height={pp.h} fill={fillColor} stroke={strokeColor} strokeWidth={strokeW} />
+                <rect x={cx} y={cy} width={pp.w} height={pp.h} fill={fillColor} stroke={strokeColor} strokeWidth={strokeW} strokeDasharray={isSpareKick && !isErrorPart && !isSelectedPart ? "8 4" : undefined} />
               )}
               {pp.part.holes.map((h, hi) => {
                 const [hx, hy] = placedFeaturePoint(pp, h.x, h.y);
@@ -1719,6 +1846,7 @@ const SheetView = memo(function SheetView({
         })}
         <text x={m} y={vh - 10} fill={isDark ? "#38bdf8" : "#0284c7"} fontSize="13" fontWeight="700">
           {sheet.isOffcut ? `OFFCUT #${sheet.index + 1}` : `Sheet ${sheet.index + 1}`} · {SW}×{SH}mm · util {(liveCanonicalSheet.util * 100).toFixed(1)}% · {liveCanonicalSheet.placed.length} parts
+          {(sheet.spareKickCount ?? 0) > 0 ? ` · +${sheet.spareKickCount} spare 115mm` : ""}
           {sheet.offcuts.length > 0 ? ` · ${sheet.offcuts.length} offcut${sheet.offcuts.length > 1 ? "s" : ""}` : ""}
         </text>
         {sheet.placed.some((pp) => pp.part.grain) && (

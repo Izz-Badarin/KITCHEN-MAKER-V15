@@ -18,6 +18,14 @@ export function nestingPartKey(part: Pick<Part, "cabId" | "name" | "w" | "h" | "
   return [part.cabId, part.name, part.w, part.h, part.material, part.matId ?? "", part.thickness].join("|");
 }
 
+/**
+ * Canonical filter for nestable/machinable parts used identically by NestingTab,
+ * CncTab, and Workshop Pack so switching tabs never invalidates a valid saved nest.
+ */
+export function canonicalNestableParts(parts: Part[]): Part[] {
+  return parts.filter((p) => !p.reference);
+}
+
 export function nestingPartsSig(parts: Part[]): string {
   let s = "";
   for (let i = 0; i < parts.length; i++) {
@@ -140,6 +148,8 @@ export function nestingSettingsSig(S: Settings): string {
     S.defaultPlyId,
     S.kickInNesting !== false ? 1 : 0,
     S.kickFitExistingSheets !== false ? 1 : 0,
+    S.qarnawiSpareKick115Fill !== false ? 1 : 0,
+    S.activeMethodId ?? "",
     S.ignoreNoRotate === true ? 1 : 0,
     S.useSavedOffcuts === true ? 1 : 0,
     S.cncSimulation?.origin ?? "bottom-left",
@@ -226,6 +236,8 @@ export interface Sheet {
   offcuts: Offcut[];
   util: number;
   usedArea: number;
+  /** Number of bonus 115mm spare toe-kick strips salvaged from leftover plywood space. */
+  spareKickCount?: number;
   strategy: string;
 }
 
@@ -240,9 +252,18 @@ export interface UnplacedPart {
 }
 
 export function isToeKickPart(part: Pick<Part, "cabId" | "name">): boolean {
+  if (part.cabId === "spare:qarnawi-kick-115") return false;
   if (part.cabId.startsWith("room:plinth:")) return true;
   const n = part.name.trim().toLowerCase();
-  return n.startsWith("toe kick") || n.startsWith("continuous plinth fascia");
+  return (
+    n.startsWith("toe kick") ||
+    n.startsWith("toe-kick") ||
+    n.startsWith("continuous plinth fascia") ||
+    n.startsWith("plinth") ||
+    n.startsWith("kickplate") ||
+    n.startsWith("kick plate") ||
+    n.startsWith("kick ")
+  );
 }
 
 export interface NestGroup {
@@ -263,6 +284,8 @@ export interface NestGroup {
   deferredParts?: UnplacedPart[];
   /** Number of extra stock sheets avoided by deferring toe-kick parts. */
   kickCapSheetsSaved?: number;
+  /** Total bonus 115mm spare toe-kick strips salvaged from leftover plywood space (Mohammad Qarnawi). */
+  spareKickCount?: number;
   strategy: string;
 }
 
@@ -409,7 +432,26 @@ function unapplySheetEdgeOffsets(sheets: Sheet[], S: Settings): Sheet[] {
  * total reusable area. This favors a single useful leftover over scattered
  * scraps without sacrificing the overall sheet count.
  */
-type Score = [number, number, number, number, number, number[]];
+type Score = [number, number, number, number, number, number, number[]];
+
+/**
+ * Super-linear front-loaded part-size score: rewards placing bigger panels
+ * (e.g. 800×800 before 780×780) on earlier sheets across all materials.
+ * For single-sheet complete layouts it returns 0 so remnant consolidation wins.
+ */
+function placedSizeScore(unplaced: number, sheets: Sheet[]): number {
+  const n = sheets.length;
+  if (n <= 1 && unplaced === 0) return 0;
+  let acc = 0;
+  for (let i = 0; i < n; i++) {
+    const weight = n - i;
+    for (const p of sheets[i].placed) {
+      const area = p.w * p.h;
+      acc += weight * area * Math.sqrt(area);
+    }
+  }
+  return acc;
+}
 
 /**
  * utilizations straight from usedArea (Sheet.util is only finalized AFTER the
@@ -421,6 +463,7 @@ function scoreOf(unplaced: number, sheets: Sheet[], sheetArea: number): Score {
   return [
     unplaced,
     sheets.length,
+    placedSizeScore(unplaced, sheets),
     offcuts.reduce((area, offcut) => Math.max(area, offcut.w * offcut.h), 0),
     -offcuts.length,
     offcuts.reduce((area, offcut) => area + offcut.w * offcut.h, 0),
@@ -474,12 +517,13 @@ function attachLargestOffcut(sheets: Sheet[], freeFinal: FreeRect[][] | undefine
   trimOffcutsToUsableSheet(sheets, width, height, minSide);
 }
 
-/** a beats b: fewer unplaced → fewer sheets → earlier sheets fuller first */
+/** a beats b: fewer unplaced → fewer sheets → larger parts on earlier sheets → best remnant → fuller sheets */
 const better = (a: Score, b: Score): boolean => {
   if (a[0] !== b[0]) return a[0] < b[0];
   if (a[1] !== b[1]) return a[1] < b[1];
-  for (const index of [2, 3, 4] as const) if (a[index] !== b[index]) return a[index] > b[index];
-  const ua = a[5], ub = b[5];
+  if (Math.abs(a[2] - b[2]) > 1) return a[2] > b[2];
+  for (const index of [3, 4, 5] as const) if (a[index] !== b[index]) return a[index] > b[index];
+  const ua = a[6], ub = b[6];
   const n = Math.min(ua.length, ub.length);
   for (let i = 0; i < n; i++) if (ua[i] !== ub[i]) return ua[i] > ub[i];
   return ua.length > ub.length; // equal so far → the fuller set of sheets wins
@@ -1205,15 +1249,16 @@ function fillOneSheetBestPair(
           const dh = fr.h - h;
           const exact = (dw < 1 ? 1 : 0) + (dh < 1 ? 1 : 0);
           const tinySliver = (dw > 0.5 && dw < 45 ? 1 : 0) + (dh > 0.5 && dh < 45 ? 1 : 0);
+          const maxSide = Math.max(w, h);
           let score: number;
           if (mode === "TIGHT") {
-            score = exact * 1e6 - tinySliver * 4e5 + area * 0.8 - Math.min(dw, dh) * 1800 - Math.max(dw, dh) * 10;
+            score = exact * 5e5 - tinySliver * 8e4 + area * 3.0 + maxSide * 200 - Math.min(dw, dh) * 600 - Math.max(dw, dh) * 10;
           } else if (mode === "EXACT") {
-            score = exact * 5e5 - Math.min(dw, dh) * 3500 - Math.max(dw, dh) * 200 + area * 0.25;
+            score = exact * 5e5 + area * 1.5 + maxSide * 150 - Math.min(dw, dh) * 1200 - Math.max(dw, dh) * 100;
           } else if (mode === "AREA") {
-            score = area + exact * 150000 - Math.min(dw, dh) * 800;
+            score = area * 4.0 + maxSide * 400 + exact * 120000 - Math.min(dw, dh) * 300;
           } else {
-            score = -Math.min(dw, dh) * 5000 + area * 0.15 + exact * 2e5 - (fr.y + h) * 15;
+            score = area * 1.5 + maxSide * 150 - Math.min(dw, dh) * 1500 + exact * 2e5 - (fr.y + h) * 15;
           }
           if (seed > 0) score += (rnd() - 0.5) * 25000;
           if (!best || score > best.score) best = { ai, fr, w, h, rot, score };
@@ -1258,7 +1303,15 @@ function bestPairSheetPack(
         m,
         t % 2 === 0,
       );
-      if (!best || cand.packUsedArea > best.packUsedArea) best = cand;
+      const candSizeScore = placedSizeScore(cand.remaining.length, [cand.sheet]);
+      const bestSizeScore = best ? placedSizeScore(best.remaining.length, [best.sheet]) : -1;
+      if (
+        !best ||
+        cand.packUsedArea > best.packUsedArea + 1 ||
+        (Math.abs(cand.packUsedArea - best.packUsedArea) <= 1 && candSizeScore > bestSizeScore + 1)
+      ) {
+        best = cand;
+      }
     }
     if (!best || best.sheet.placed.length === 0) break;
     best.sheet.index = sheets.length;
@@ -2869,6 +2922,8 @@ function makeFrameSettings(S: Settings, dims: { w: number; h: number }, dir: Set
 }
 
 function pickBetterGroup(g: NestGroup, alt: NestGroup): NestGroup {
+  const gSize = placedSizeScore(g.unplaced, g.sheets);
+  const aSize = placedSizeScore(alt.unplaced, alt.sheets);
   const gBestOff = g.sheets.reduce((m, s) => s.offcuts.reduce((om, o) => Math.max(om, o.w * o.h), m), 0);
   const aBestOff = alt.sheets.reduce((m, s) => s.offcuts.reduce((om, o) => Math.max(om, o.w * o.h), m), 0);
   const betterAlt =
@@ -2876,7 +2931,9 @@ function pickBetterGroup(g: NestGroup, alt: NestGroup): NestGroup {
     (alt.unplaced === g.unplaced &&
       (alt.sheets.length < g.sheets.length ||
         (alt.sheets.length === g.sheets.length &&
-          (aBestOff > gBestOff + 1 || (Math.abs(aBestOff - gBestOff) <= 1 && alt.avgUtil > g.avgUtil + 1e-4)))));
+          (aSize > gSize + 1 ||
+            (Math.abs(aSize - gSize) <= 1 &&
+              (aBestOff > gBestOff + 1 || (Math.abs(aBestOff - gBestOff) <= 1 && alt.avgUtil > g.avgUtil + 1e-4)))))));
   return betterAlt ? alt : g;
 }
 
@@ -2935,75 +2992,276 @@ export function nestParts(parts: Part[], S: Settings): NestGroup[] {
       };
     } else {
       const altDir: Settings["nestDirection"] = direction === "X" ? "Y" : "X";
-      const canRunAlt = fitsInDirection(remainingOriented, dims, S, altDir) > 0;
-      g = finalizeDir(runRaw(remainingOriented, direction));
-      if (canRunAlt) {
-        const alt = finalizeDir(runRaw(remainingOriented, altDir));
-        g = pickBetterGroup(g, alt);
-      }
-
-      // Smart Toe-Kick Sheet Cap: prevent toe kicks & continuous plinths from opening an extra sheet
       const canCapKicks = S.kickInNesting !== false && S.kickFitExistingSheets !== false;
-      if (canCapKicks && g.sheets.length > 1) {
-        const mainOriented = remainingOriented.filter((it) => !isToeKickPart(it.part));
-        const kickOriented = remainingOriented.filter((it) => isToeKickPart(it.part));
-        if (mainOriented.length > 0 && kickOriented.length > 0) {
-          const usableBase = usableSheetSize(dims.w, dims.h, S);
-          const mainRealArea = mainOriented.reduce((sum, it) => sum + it.w * it.h, 0);
-          const mainMinSheets = Math.max(1, Math.ceil(mainRealArea / Math.max(1, usableBase.width * usableBase.height) - 1e-6));
-          if (g.sheets.length > mainMinSheets) {
-            const dirsToTry: Settings["nestDirection"][] = [direction];
-            if (fitsInDirection(mainOriented, dims, S, altDir) > 0) dirsToTry.push(altDir);
-            let bestMainSheets = g.sheets.length;
-            let bestCapped: ReturnType<typeof fitBestToeKicksIntoMainSheets> = null;
-            for (const dir of dirsToTry) {
-              const mainRaw = runRaw(mainOriented, dir);
-              if (!mainRaw.group.sheets.length || mainRaw.group.unplaced > g.unplaced) continue;
-              if (mainRaw.group.sheets.length >= g.sheets.length) continue;
-              if (mainRaw.group.sheets.length > bestMainSheets) continue;
-              const mainItemsFrame = dir === "Y" ? mainOriented.map((i) => ({ ...i, w: i.h, h: i.w })) : mainOriented;
-              const kickItemsFrame = dir === "Y" ? kickOriented.map((i) => ({ ...i, w: i.h, h: i.w })) : kickOriented;
-              const capped = fitBestToeKicksIntoMainSheets(
-                mainRaw.group,
-                mainItemsFrame,
-                kickItemsFrame,
-                mainRaw.S2,
-                dir,
-                dims,
-                mainRaw.group.sheets.length,
-                S,
-              );
-              if (!capped) continue;
-              const betterCap =
-                !bestCapped ||
-                mainRaw.group.sheets.length < bestMainSheets ||
-                (mainRaw.group.sheets.length === bestMainSheets &&
-                  (capped.packedKickArea > bestCapped.packedKickArea + 0.5 ||
-                    (Math.abs(capped.packedKickArea - bestCapped.packedKickArea) <= 0.5 &&
-                      capped.packedKickCount > bestCapped.packedKickCount)));
-              if (betterCap) {
-                bestMainSheets = mainRaw.group.sheets.length;
-                bestCapped = capped;
-              }
-              if (mainRaw.group.sheets.length <= mainMinSheets && capped.deferredCount === 0) break;
-            }
-            if (bestCapped) {
-              const saved = g.sheets.length - bestCapped.group.sheets.length;
-              bestCapped.group.kickCapSheetsSaved = bestCapped.deferredCount > 0 ? saved : 0;
-              g = bestCapped.group;
-            }
+      const mainOriented = canCapKicks ? remainingOriented.filter((it) => !isToeKickPart(it.part)) : [];
+      const kickOriented = canCapKicks ? remainingOriented.filter((it) => isToeKickPart(it.part)) : [];
+
+      if (canCapKicks && mainOriented.length > 0 && kickOriented.length > 0) {
+        // Main-first packing: lock the exact minimum sheet count N from main parts ONLY
+        // so toe kicks can NEVER push the group to N + 1 sheets.
+        const dirsToTry: Settings["nestDirection"][] = [direction];
+        if (fitsInDirection(mainOriented, dims, S, altDir) > 0) dirsToTry.push(altDir);
+
+        let bestMainRaw: { group: NestGroup; S2: Settings; dir: Settings["nestDirection"] } | null = null;
+        let bestCapped: ReturnType<typeof fitBestToeKicksIntoMainSheets> = null;
+        let bestMainSheets = Infinity;
+
+        for (const dir of dirsToTry) {
+          const mainRaw = runRaw(mainOriented, dir);
+          if (!mainRaw.group.sheets.length) continue;
+          const mUnplaced = mainRaw.group.unplaced;
+          const bestUnplaced = bestMainRaw ? bestMainRaw.group.unplaced : Infinity;
+          if (mUnplaced > bestUnplaced) continue;
+          if (mUnplaced === bestUnplaced && mainRaw.group.sheets.length > bestMainSheets) continue;
+
+          if (!bestMainRaw || mUnplaced < bestUnplaced || mainRaw.group.sheets.length < bestMainSheets) {
+            bestMainRaw = { group: mainRaw.group, S2: mainRaw.S2, dir };
+            bestMainSheets = mainRaw.group.sheets.length;
+            bestCapped = null;
           }
+
+          const mainItemsFrame = dir === "Y" ? mainOriented.map((i) => ({ ...i, w: i.h, h: i.w })) : mainOriented;
+          const kickItemsFrame = dir === "Y" ? kickOriented.map((i) => ({ ...i, w: i.h, h: i.w })) : kickOriented;
+          const capped = fitBestToeKicksIntoMainSheets(
+            mainRaw.group,
+            mainItemsFrame,
+            kickItemsFrame,
+            mainRaw.S2,
+            dir,
+            dims,
+            mainRaw.group.sheets.length,
+            S,
+          );
+          if (!capped) continue;
+          const betterCap =
+            !bestCapped ||
+            capped.packedKickArea > bestCapped.packedKickArea + 0.5 ||
+            (Math.abs(capped.packedKickArea - bestCapped.packedKickArea) <= 0.5 &&
+              capped.packedKickCount > bestCapped.packedKickCount);
+          if (betterCap) bestCapped = capped;
+        }
+
+        if (bestCapped) {
+          if (bestCapped.deferredCount > 0) {
+            const usableBase = usableSheetSize(dims.w, dims.h, S);
+            const allRealArea = remainingOriented.reduce((sum, it) => sum + it.w * it.h, 0);
+            const minExtra = Math.max(
+              1,
+              Math.ceil(allRealArea / Math.max(1, usableBase.width * usableBase.height) - 1e-6) - bestCapped.group.sheets.length,
+            );
+            bestCapped.group.kickCapSheetsSaved = minExtra;
+          } else {
+            bestCapped.group.kickCapSheetsSaved = 0;
+          }
+          g = bestCapped.group;
+        } else if (bestMainRaw) {
+          // Strict safety fallback: keep main-part sheet count N and defer toe kicks instead of adding a sheet
+          const fallbackGroup = finalizeDir({ group: bestMainRaw.group, S2: bestMainRaw.S2 });
+          fallbackGroup.deferredParts = toDeferredParts(kickOriented);
+          fallbackGroup.kickCapSheetsSaved = 1;
+          g = fallbackGroup;
+        } else {
+          g = finalizeDir(runRaw(remainingOriented, direction));
+        }
+      } else {
+        const canRunAlt = fitsInDirection(remainingOriented, dims, S, altDir) > 0;
+        g = finalizeDir(runRaw(remainingOriented, direction));
+        if (canRunAlt) {
+          const alt = finalizeDir(runRaw(remainingOriented, altDir));
+          g = pickBetterGroup(g, alt);
         }
       }
 
       if (!g.strategy.endsWith("]")) g.strategy = `${g.strategy} [${g.clampAxis}]`;
     }
-    g = unpadGroupSlideGrooves(finalizeGroupWithOffcuts(g, offcutSheets, rawItems), S);
+    g = fillQarnawiSpareToeKicks(unpadGroupSlideGrooves(finalizeGroupWithOffcuts(g, offcutSheets, rawItems), S), S);
     out.push(stampGroupInstanceKeys(g));
   });
   out.sort((a, b) => a.key.localeCompare(b.key));
   primeNestCache(parts, S, out);
   return out;
+}
+
+export const QARNAWI_SPARE_METHOD_ID = "method-mohammad-qarnawi";
+export const SPARE_TOE_KICK_WIDTH_MM = 115;
+export const SPARE_TOE_KICK_MIN_LEN_MM = 400;
+
+export function isSpareToeKickPart(part: Pick<Part, "cabId">): boolean {
+  return part.cabId === "spare:qarnawi-kick-115";
+}
+
+function rectsOverlapWithGap(
+  a: { x: number; y: number; w: number; h: number },
+  b: { x: number; y: number; w: number; h: number },
+  gap: number,
+): boolean {
+  return (
+    a.x < b.x + b.w + gap - 1e-3 &&
+    a.x + a.w + gap > b.x + 1e-3 &&
+    a.y < b.y + b.h + gap - 1e-3 &&
+    a.y + a.h + gap > b.y + 1e-3
+  );
+}
+
+/**
+ * Mohammad Qarnawi post-nest leftover filler:
+ * Scans every EXISTING plywood sheet's remaining usable space and packs bonus
+ * 115mm x (>=400mm) toe-kick strips strictly without adding extra sheets,
+ * moving real parts, or violating edge/cutter clearances.
+ */
+export function fillQarnawiSpareToeKicks(group: NestGroup, S: Settings): NestGroup {
+  if (S.activeMethodId !== QARNAWI_SPARE_METHOD_ID) return group;
+  if (S.qarnawiSpareKick115Fill === false) return group;
+  if (group.material !== "plywood" || !group.sheets.length) return group;
+
+  const clr = Math.max(0, S.partClearance || (S.bitDiameter ? S.bitDiameter * 1.05 : 4.01));
+  const origin = S.cncSimulation?.origin ?? "bottom-left";
+  const clampAxis = group.clampAxis ?? (S.nestDirection === "Y" ? "Y" : "X");
+  const margins = nestSheetEdgeMargins(S.sheetMargin ?? 0, clr, origin, clampAxis);
+  const margin = Math.max(0, S.sheetMargin ?? 0);
+  const stripW = SPARE_TOE_KICK_WIDTH_MM;
+  const minLen = SPARE_TOE_KICK_MIN_LEN_MM;
+
+  let groupSpareCount = 0;
+
+  const nextSheets = group.sheets.map((sheet) => {
+    const minX = Math.max(0, margins.left - margin);
+    const minY = Math.max(0, margins.bottom - margin);
+    const maxX = sheet.sheetW - margin - margins.right;
+    const maxY = sheet.sheetH - margin - margins.top;
+    if (maxX - minX < stripW || maxY - minY < stripW) return sheet;
+
+    const freeRects: FreeRect[] = [{ x: minX, y: minY, w: maxX - minX, h: maxY - minY }];
+    // Subtract every existing placed part expanded by cutter clearance (clamped to sheet bounds)
+    for (const p of sheet.placed) {
+      const ex = Math.max(minX, p.x - clr);
+      const ey = Math.max(minY, p.y - clr);
+      const er = Math.min(maxX, p.x + p.w + clr);
+      const et = Math.min(maxY, p.y + p.h + clr);
+      if (er > ex && et > ey) {
+        splitFreeRects(freeRects, er - ex, et - ey, { x: ex, y: ey, w: er - ex, h: et - ey }, stripW);
+      }
+      if (!freeRects.length || freeRects.length > 600) break;
+    }
+
+    const allPlaced: PlacedPart[] = sheet.placed.slice();
+    const added: PlacedPart[] = [];
+
+    for (let guard = 0; guard < 120 && freeRects.length > 0; guard++) {
+      // Find the best free rectangle that can hold at least one 115mm x >=400mm strip
+      let best: { rect: FreeRect; horizontal: boolean; len: number; count: number; score: number } | null = null;
+      for (const fr of freeRects) {
+        if (fr.w + 1e-3 < stripW || fr.h + 1e-3 < stripW) continue;
+        // Horizontal: length along X, width 115mm along Y
+        if (fr.w >= minLen && fr.h >= stripW) {
+          const len = Math.floor(fr.w);
+          const count = Math.max(1, Math.floor((fr.h + clr) / (stripW + clr)));
+          const score = count * len;
+          if (!best || score > best.score || (score === best.score && len > best.len)) {
+            best = { rect: fr, horizontal: true, len, count, score };
+          }
+        }
+        // Vertical: width 115mm along X, length along Y (respect grainLock only if board forces grain; spare kicks default allowed when unlocked)
+        if (!S.grainLock && fr.h >= minLen && fr.w >= stripW) {
+          const len = Math.floor(fr.h);
+          const count = Math.max(1, Math.floor((fr.w + clr) / (stripW + clr)));
+          const score = count * len;
+          if (!best || score > best.score || (score === best.score && len > best.len)) {
+            best = { rect: fr, horizontal: false, len, count, score };
+          }
+        }
+      }
+      if (!best) break;
+
+      const fr = best.rect;
+      const stripLen = best.len;
+      let placedAny = false;
+      for (let i = 0; i < best.count; i++) {
+        const px = best.horizontal ? fr.x : fr.x + i * (stripW + clr);
+        const py = best.horizontal ? fr.y + i * (stripW + clr) : fr.y;
+        const pw = best.horizontal ? stripLen : stripW;
+        const ph = best.horizontal ? stripW : stripLen;
+
+        if (px + pw > maxX + 1e-3 || py + ph > maxY + 1e-3) continue;
+        const candBox = { x: px, y: py, w: pw, h: ph };
+        if (allPlaced.some((existing) => rectsOverlapWithGap(candBox, existing, clr))) continue;
+
+        const sparePart: Part = {
+          cabId: "spare:qarnawi-kick-115",
+          cabName: "Spare 115mm",
+          name: `Toe Kick Spare 115x${stripLen}`,
+          w: stripLen,
+          h: stripW,
+          qty: 1,
+          thickness: sheet.thickness,
+          material: "plywood",
+          matId: sheet.matId ?? undefined,
+          band: { top: false, bottom: false, left: false, right: false },
+          shape: "rect",
+          outline: [],
+          grain: Boolean(S.grainLock),
+          holes: [],
+          grooves: [],
+          note: "Spare 115mm toe-kick strip filled from sheet remnant",
+        };
+        const pp: PlacedPart = {
+          part: sparePart,
+          x: Number(px.toFixed(2)),
+          y: Number(py.toFixed(2)),
+          w: pw,
+          h: ph,
+          rotated: !best.horizontal,
+        };
+        allPlaced.push(pp);
+        added.push(pp);
+        placedAny = true;
+
+        // Subtract placed strip expanded by clearance from remaining freeRects
+        const ex = Math.max(minX, pp.x - clr);
+        const ey = Math.max(minY, pp.y - clr);
+        const er = Math.min(maxX, pp.x + pp.w + clr);
+        const et = Math.min(maxY, pp.y + pp.h + clr);
+        splitFreeRects(freeRects, er - ex, et - ey, { x: ex, y: ey, w: er - ex, h: et - ey }, stripW);
+      }
+      if (!placedAny) {
+        // Remove unusable rect so loop terminates cleanly
+        const idx = freeRects.indexOf(fr);
+        if (idx >= 0) freeRects.splice(idx, 1);
+      }
+    }
+
+    if (!added.length) return sheet;
+    groupSpareCount += added.length;
+    const addedArea = added.reduce((sum, p) => sum + p.w * p.h, 0);
+    const nextUsedArea = sheet.usedArea + addedArea;
+    const sheetArea = Math.max(1, sheet.sheetW * sheet.sheetH);
+    const remainingOffcuts = freeRects
+      .filter((r) => r.w >= S.minOffcut && r.h >= S.minOffcut)
+      .sort((a, b) => b.w * b.h - a.w * a.h)
+      .slice(0, 1)
+      .map((r) => ({ x: r.x, y: r.y, w: r.w, h: r.h }));
+
+    return {
+      ...sheet,
+      placed: allPlaced,
+      usedArea: nextUsedArea,
+      util: Math.min(1, nextUsedArea / sheetArea),
+      offcuts: remainingOffcuts.length ? remainingOffcuts : sheet.offcuts.filter((o) => !added.some((a) => rectsOverlapWithGap(o, a, clr))),
+      spareKickCount: added.length,
+    };
+  });
+
+  if (!groupSpareCount || nextSheets.length !== group.sheets.length) return group;
+  const totalArea = nextSheets.reduce((s, sh) => s + sh.usedArea, 0);
+  const totalSheetArea = nextSheets.reduce((s, sh) => s + Math.max(1, sh.sheetW * sh.sheetH), 0);
+  return {
+    ...group,
+    sheets: nextSheets,
+    totalArea,
+    avgUtil: totalSheetArea > 0 ? Math.min(1, totalArea / totalSheetArea) : group.avgUtil,
+    partCount: group.partCount + groupSpareCount,
+    spareKickCount: groupSpareCount,
+  };
 }
 
 /** Compute largest remnant rectangle completely disjoint from placed parts inside [minX..maxX] × [minY..maxY]. */
@@ -3318,73 +3576,101 @@ export async function runNesting(
       };
     } else {
       const altDir: Settings["nestDirection"] = direction === "X" ? "Y" : "X";
-      const canRunAlt = fitsInDirection(remainingOriented, dims, S, altDir) > 0;
-      const perAxisBudgetMs = canRunAlt ? Math.max(250, Math.floor((Math.max(300, S.timeBudget * 1000)) / 2)) : undefined;
-      g = finalizeDirAsync(await runDirRawAsync(remainingOriented, direction, perAxisBudgetMs));
-      if (!shouldStop() && canRunAlt) {
-        const alt = finalizeDirAsync(await runDirRawAsync(remainingOriented, altDir, perAxisBudgetMs));
-        g = pickBetterGroup(g, alt);
-      }
-
-      // Smart Toe-Kick Sheet Cap: prevent toe kicks & continuous plinths from opening an extra sheet
       const canCapKicks = S.kickInNesting !== false && S.kickFitExistingSheets !== false;
-      if (!shouldStop() && canCapKicks && g.sheets.length > 1) {
-        const mainOriented = remainingOriented.filter((it) => !isToeKickPart(it.part));
-        const kickOriented = remainingOriented.filter((it) => isToeKickPart(it.part));
-        if (mainOriented.length > 0 && kickOriented.length > 0) {
-          const usableBase = usableSheetSize(dims.w, dims.h, S);
-          const mainRealArea = mainOriented.reduce((sum, it) => sum + it.w * it.h, 0);
-          const mainMinSheets = Math.max(1, Math.ceil(mainRealArea / Math.max(1, usableBase.width * usableBase.height) - 1e-6));
-          if (g.sheets.length > mainMinSheets) {
-            const dirsToTry: Settings["nestDirection"][] = [direction];
-            if (fitsInDirection(mainOriented, dims, S, altDir) > 0) dirsToTry.push(altDir);
-            const capBudgetMs = Math.max(250, Math.min(1800, Math.floor((S.timeBudget * 1000) / Math.max(2, dirsToTry.length * 2))));
-            let bestMainSheets = g.sheets.length;
-            let bestCapped: ReturnType<typeof fitBestToeKicksIntoMainSheets> = null;
-            for (const dir of dirsToTry) {
-              if (shouldStop()) break;
-              const mainRaw = await runDirRawAsync(mainOriented, dir, capBudgetMs, `Fitting toe kicks into main sheets (${key})`);
-              if (!mainRaw.group.sheets.length || mainRaw.group.unplaced > g.unplaced) continue;
-              if (mainRaw.group.sheets.length >= g.sheets.length) continue;
-              if (mainRaw.group.sheets.length > bestMainSheets) continue;
-              const mainItemsFrame = dir === "Y" ? mainOriented.map((i) => ({ ...i, w: i.h, h: i.w })) : mainOriented;
-              const kickItemsFrame = dir === "Y" ? kickOriented.map((i) => ({ ...i, w: i.h, h: i.w })) : kickOriented;
-              const capped = fitBestToeKicksIntoMainSheets(
-                mainRaw.group,
-                mainItemsFrame,
-                kickItemsFrame,
-                mainRaw.S2,
-                dir,
-                dims,
-                mainRaw.group.sheets.length,
-                S,
-              );
-              if (!capped) continue;
-              const betterCap =
-                !bestCapped ||
-                mainRaw.group.sheets.length < bestMainSheets ||
-                (mainRaw.group.sheets.length === bestMainSheets &&
-                  (capped.packedKickArea > bestCapped.packedKickArea + 0.5 ||
-                    (Math.abs(capped.packedKickArea - bestCapped.packedKickArea) <= 0.5 &&
-                      capped.packedKickCount > bestCapped.packedKickCount)));
-              if (betterCap) {
-                bestMainSheets = mainRaw.group.sheets.length;
-                bestCapped = capped;
-              }
-              if (mainRaw.group.sheets.length <= mainMinSheets && capped.deferredCount === 0) break;
-            }
-            if (bestCapped) {
-              const saved = g.sheets.length - bestCapped.group.sheets.length;
-              bestCapped.group.kickCapSheetsSaved = bestCapped.deferredCount > 0 ? saved : 0;
-              g = bestCapped.group;
-            }
+      const mainOriented = canCapKicks ? remainingOriented.filter((it) => !isToeKickPart(it.part)) : [];
+      const kickOriented = canCapKicks ? remainingOriented.filter((it) => isToeKickPart(it.part)) : [];
+
+      if (canCapKicks && mainOriented.length > 0 && kickOriented.length > 0) {
+        // Main-first packing with FULL budget: lock exact minimum sheet count N from main parts ONLY
+        // so toe kicks can NEVER increase the sheet count to N + 1.
+        const dirsToTry: Settings["nestDirection"][] = [direction];
+        if (fitsInDirection(mainOriented, dims, S, altDir) > 0) dirsToTry.push(altDir);
+        const perAxisBudgetMs = dirsToTry.length > 1 ? Math.max(250, Math.floor((Math.max(300, S.timeBudget * 1000)) / 2)) : undefined;
+
+        let bestMainRaw: { group: NestGroup; S2: Settings; dir: Settings["nestDirection"] } | null = null;
+        let bestCapped: ReturnType<typeof fitBestToeKicksIntoMainSheets> = null;
+        let bestMainSheets = Infinity;
+
+        for (const dir of dirsToTry) {
+          if (shouldStop()) break;
+          const mainRaw = await runDirRawAsync(mainOriented, dir, perAxisBudgetMs, `Optimizing main parts (${key})`);
+          if (!mainRaw.group.sheets.length) continue;
+          const mUnplaced = mainRaw.group.unplaced;
+          const bestUnplaced = bestMainRaw ? bestMainRaw.group.unplaced : Infinity;
+          if (mUnplaced > bestUnplaced) continue;
+          if (mUnplaced === bestUnplaced && mainRaw.group.sheets.length > bestMainSheets) continue;
+
+          if (!bestMainRaw || mUnplaced < bestUnplaced || mainRaw.group.sheets.length < bestMainSheets) {
+            bestMainRaw = { group: mainRaw.group, S2: mainRaw.S2, dir };
+            bestMainSheets = mainRaw.group.sheets.length;
+            bestCapped = null;
           }
+
+          onProgress({
+            running: true,
+            phase: `Fitting toe kicks into ${mainRaw.group.sheets.length} main sheet(s) (${key})`,
+            done,
+            total,
+            groups: [...groups],
+          });
+          await yield0();
+
+          const mainItemsFrame = dir === "Y" ? mainOriented.map((i) => ({ ...i, w: i.h, h: i.w })) : mainOriented;
+          const kickItemsFrame = dir === "Y" ? kickOriented.map((i) => ({ ...i, w: i.h, h: i.w })) : kickOriented;
+          const capped = fitBestToeKicksIntoMainSheets(
+            mainRaw.group,
+            mainItemsFrame,
+            kickItemsFrame,
+            mainRaw.S2,
+            dir,
+            dims,
+            mainRaw.group.sheets.length,
+            S,
+          );
+          if (!capped) continue;
+          const betterCap =
+            !bestCapped ||
+            capped.packedKickArea > bestCapped.packedKickArea + 0.5 ||
+            (Math.abs(capped.packedKickArea - bestCapped.packedKickArea) <= 0.5 &&
+              capped.packedKickCount > bestCapped.packedKickCount);
+          if (betterCap) bestCapped = capped;
+        }
+
+        if (bestCapped) {
+          if (bestCapped.deferredCount > 0) {
+            const usableBase = usableSheetSize(dims.w, dims.h, S);
+            const allRealArea = remainingOriented.reduce((sum, it) => sum + it.w * it.h, 0);
+            const minExtra = Math.max(
+              1,
+              Math.ceil(allRealArea / Math.max(1, usableBase.width * usableBase.height) - 1e-6) - bestCapped.group.sheets.length,
+            );
+            bestCapped.group.kickCapSheetsSaved = minExtra;
+          } else {
+            bestCapped.group.kickCapSheetsSaved = 0;
+          }
+          g = bestCapped.group;
+        } else if (bestMainRaw) {
+          // Strict safety fallback: keep main-part sheet count N and defer toe kicks instead of adding a sheet
+          const fallbackGroup = finalizeDirAsync({ group: bestMainRaw.group, S2: bestMainRaw.S2 });
+          fallbackGroup.deferredParts = toDeferredParts(kickOriented);
+          fallbackGroup.kickCapSheetsSaved = 1;
+          g = fallbackGroup;
+        } else {
+          g = finalizeDirAsync(await runDirRawAsync(remainingOriented, direction));
+        }
+      } else {
+        const canRunAlt = fitsInDirection(remainingOriented, dims, S, altDir) > 0;
+        const perAxisBudgetMs = canRunAlt ? Math.max(250, Math.floor((Math.max(300, S.timeBudget * 1000)) / 2)) : undefined;
+        g = finalizeDirAsync(await runDirRawAsync(remainingOriented, direction, perAxisBudgetMs));
+        if (!shouldStop() && canRunAlt) {
+          const alt = finalizeDirAsync(await runDirRawAsync(remainingOriented, altDir, perAxisBudgetMs));
+          g = pickBetterGroup(g, alt);
         }
       }
 
       if (!g.strategy.endsWith("]")) g.strategy = `${g.strategy} [${g.clampAxis}]`;
     }
-    g = unpadGroupSlideGrooves(finalizeGroupWithOffcuts(g, offcutSheets, rawItems), S);
+    g = fillQarnawiSpareToeKicks(unpadGroupSlideGrooves(finalizeGroupWithOffcuts(g, offcutSheets, rawItems), S), S);
     groups.push(stampGroupInstanceKeys(g));
     done++;
     onProgress({ running: true, phase: `Finished ${key} — ${g.sheets.length} sheet(s), ${(g.avgUtil * 100).toFixed(1)}% util (${g.strategy})`, done, total, groups: [...groups] });
@@ -3632,12 +3918,23 @@ export function applyManualPlacementsToGroups(
     const g = stampGroupInstanceKeys(rawGroup);
     if (!hasManual) return g;
     const sheets: Sheet[] = g.sheets.map((s) => ({ ...s, placed: [] as PlacedPart[] }));
+    const removedOnSheet = new Set<number>();
     let touched = false;
     g.sheets.forEach((srcSheet, srcIdx) => {
       srcSheet.placed.forEach((pp) => {
         const key = pp.instanceKey!;
         const ov = manual![key];
         if (!ov) {
+          sheets[srcIdx].placed.push(pp);
+          return;
+        }
+        // Only bonus spare 115mm toe-kick strips may be removed; real cut-list parts are always kept.
+        if (ov.removed && isSpareToeKickPart(pp.part)) {
+          touched = true;
+          removedOnSheet.add(srcIdx);
+          return;
+        }
+        if (ov.removed && !isSpareToeKickPart(pp.part)) {
           sheets[srcIdx].placed.push(pp);
           return;
         }
@@ -3657,16 +3954,46 @@ export function applyManualPlacementsToGroups(
       });
     });
     if (!touched) return g;
-    sheets.forEach((s) => {
+    const clr = Math.max(0, S.partClearance || (S.bitDiameter ? S.bitDiameter * 1.05 : 4.01));
+    const margin = Math.max(0, S.sheetMargin ?? 0);
+    const origin = S.cncSimulation?.origin ?? "bottom-left";
+    const clampAxis = g.clampAxis ?? (S.nestDirection === "Y" ? "Y" : "X");
+    const margins = nestSheetEdgeMargins(margin, clr, origin, clampAxis);
+
+    let totalArea = 0;
+    let totalParts = 0;
+    let totalSpareKicks = 0;
+
+    sheets.forEach((s, idx) => {
       const SW = s.sheetW || S.sheetW;
       const SH = s.sheetH || S.sheetH;
-      const useW = Math.max(1, SW - 2 * S.sheetMargin);
-      const useH = Math.max(1, SH - 2 * S.sheetMargin);
+      const useW = Math.max(1, SW - 2 * margin);
+      const useH = Math.max(1, SH - 2 * margin);
       s.usedArea = s.placed.reduce((a, p) => a + p.w * p.h, 0);
-      s.util = s.usedArea / (useW * useH);
+      s.util = Math.min(1, s.usedArea / (useW * useH));
+      s.spareKickCount = s.placed.reduce((a, p) => a + (isSpareToeKickPart(p.part) ? 1 : 0), 0);
+      totalArea += s.usedArea;
+      totalParts += s.placed.length;
+      totalSpareKicks += s.spareKickCount;
+      if (removedOnSheet.has(idx)) {
+        const minX = Math.max(0, margins.left - margin);
+        const minY = Math.max(0, margins.bottom - margin);
+        const maxX = SW - margin - margins.right;
+        const maxY = SH - margin - margins.top;
+        const minOff = Math.max(0, S.minOffcut ?? 0);
+        const restored = largestFreeRectInBounds(s.placed, minX, minY, maxX, maxY, minOff);
+        s.offcuts = restored ? [restored] : [];
+      }
     });
     const avgUtil = sheets.length ? sheets.reduce((a, s) => a + s.util, 0) / sheets.length : 0;
-    return { ...g, sheets, avgUtil };
+    return {
+      ...g,
+      sheets,
+      totalArea,
+      partCount: totalParts,
+      spareKickCount: totalSpareKicks,
+      avgUtil,
+    };
   });
 }
 

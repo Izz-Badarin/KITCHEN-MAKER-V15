@@ -1546,7 +1546,7 @@ export class CabinetViewer {
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     const isDark = this.theme === "dark";
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = isDark ? 0.96 : 0.9;
+    this.renderer.toneMappingExposure = isDark ? 0.98 : 0.94;
     this.renderer.domElement.addEventListener("webglcontextlost", this.handleContextLost);
     this.renderer.domElement.addEventListener("webglcontextrestored", this.handleContextRestored);
     container.appendChild(this.renderer.domElement);
@@ -1554,8 +1554,8 @@ export class CabinetViewer {
     activeViewerTheme = this.theme;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(isDark ? "#0c121c" : "#c8d1dc");
-    this.scene.fog = new THREE.Fog(isDark ? "#0c121c" : "#c8d1dc", 26, 70);
+    this.scene.background = new THREE.Color(isDark ? "#191715" : "#ece7df");
+    this.scene.fog = new THREE.Fog(isDark ? "#191715" : "#ece7df", 26, 70);
 
     try {
       const pmrem = new THREE.PMREMGenerator(this.renderer);
@@ -1588,25 +1588,25 @@ export class CabinetViewer {
     document.addEventListener("visibilitychange", this.handleVisibilityChange);
 
     this.hemiLight = new THREE.HemisphereLight(
-      isDark ? "#dbe7ff" : "#eef3f8",
-      isDark ? "#23190f" : "#c4b39c",
-      isDark ? 0.88 : 0.95,
+      isDark ? "#f2e8da" : "#f7f3ed",
+      isDark ? "#28211a" : "#c7b8a3",
+      isDark ? 0.86 : 0.96,
     );
     this.scene.add(this.hemiLight);
-    this.dirLight = new THREE.DirectionalLight(isDark ? "#ffedd5" : "#fff4e4", isDark ? 1.75 : 1.48);
+    this.dirLight = new THREE.DirectionalLight(isDark ? "#ffebd2" : "#fff4e2", isDark ? 1.68 : 1.46);
     this.dirLight.castShadow = !this.isSoftwareGl;
     const shadowResolution = quality === "light" ? 1024 : 2048;
     this.dirLight.shadow.mapSize.set(shadowResolution, shadowResolution);
     this.dirLight.shadow.bias = -0.0005;
     this.dirLight.shadow.normalBias = 0.02;
     this.scene.add(this.dirLight, this.dirLight.target);
-    this.fillLight = new THREE.DirectionalLight(isDark ? "#95b4ff" : "#d0dff0", isDark ? 0.52 : 0.44);
+    this.fillLight = new THREE.DirectionalLight(isDark ? "#d8cbb8" : "#dce5ea", isDark ? 0.48 : 0.44);
     this.fillLight.position.set(-4, 3, -5);
     this.scene.add(this.fillLight);
 
     this.groundMesh = new THREE.Mesh(
       new THREE.CircleGeometry(45, 64),
-      new THREE.MeshStandardMaterial({ color: isDark ? "#0e1522" : "#cfd6df", roughness: 0.97, metalness: 0.01 }),
+      new THREE.MeshStandardMaterial({ color: isDark ? "#221f1b" : "#dfd8cc", roughness: 0.96, metalness: 0.01 }),
     );
     this.groundMesh.rotation.x = -Math.PI / 2;
     this.groundMesh.receiveShadow = true;
@@ -1615,22 +1615,22 @@ export class CabinetViewer {
     const shadowTex = createContactShadowTexture();
     this.contactShadow = new THREE.Mesh(
       new THREE.PlaneGeometry(1, 1),
-      new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, opacity: isDark ? 0.48 : 0.3, depthWrite: false }),
+      new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, opacity: isDark ? 0.5 : 0.28, depthWrite: false }),
     );
     this.contactShadow.rotation.x = -Math.PI / 2;
     this.contactShadow.position.y = 0.001;
     this.scene.add(this.contactShadow);
 
-    this.gridLight = new THREE.GridHelper(45, 90, "#aeb9c7", "#c4cdd8");
+    this.gridLight = new THREE.GridHelper(45, 90, "#bdb3a3", "#cfc7b9");
     (this.gridLight.material as THREE.Material).transparent = true;
     (this.gridLight.material as THREE.Material).opacity = 0.42;
     this.gridLight.position.y = 0.002;
     this.gridLight.visible = !isDark;
     this.scene.add(this.gridLight);
 
-    this.gridDark = new THREE.GridHelper(45, 90, "#1c2b44", "#111c2e");
+    this.gridDark = new THREE.GridHelper(45, 90, "#3a342d", "#292520");
     (this.gridDark.material as THREE.Material).transparent = true;
-    (this.gridDark.material as THREE.Material).opacity = 0.5;
+    (this.gridDark.material as THREE.Material).opacity = 0.55;
     this.gridDark.position.y = 0.002;
     this.gridDark.visible = isDark;
     this.scene.add(this.gridDark);
@@ -1663,18 +1663,18 @@ export class CabinetViewer {
     activeViewerTheme = theme;
     const isDark = theme === "dark";
 
-    this.renderer.toneMappingExposure = isDark ? 0.96 : 0.9;
-    this.scene.background = new THREE.Color(isDark ? "#0c121c" : "#c8d1dc");
-    this.scene.fog = new THREE.Fog(isDark ? "#0c121c" : "#c8d1dc", 26, 70);
-    this.hemiLight.color.set(isDark ? "#dbe7ff" : "#eef3f8");
-    this.hemiLight.groundColor.set(isDark ? "#23190f" : "#c4b39c");
-    this.hemiLight.intensity = isDark ? 0.88 : 0.95;
-    this.dirLight.color.set(isDark ? "#ffedd5" : "#fff4e4");
-    this.dirLight.intensity = isDark ? 1.75 : 1.48;
-    this.fillLight.color.set(isDark ? "#95b4ff" : "#d0dff0");
-    this.fillLight.intensity = isDark ? 0.52 : 0.44;
-    (this.groundMesh.material as THREE.MeshStandardMaterial).color.set(isDark ? "#0e1522" : "#cfd6df");
-    (this.contactShadow.material as THREE.MeshBasicMaterial).opacity = isDark ? 0.48 : 0.3;
+    this.renderer.toneMappingExposure = isDark ? 0.98 : 0.94;
+    this.scene.background = new THREE.Color(isDark ? "#191715" : "#ece7df");
+    this.scene.fog = new THREE.Fog(isDark ? "#191715" : "#ece7df", 26, 70);
+    this.hemiLight.color.set(isDark ? "#f2e8da" : "#f7f3ed");
+    this.hemiLight.groundColor.set(isDark ? "#28211a" : "#c7b8a3");
+    this.hemiLight.intensity = isDark ? 0.86 : 0.96;
+    this.dirLight.color.set(isDark ? "#ffebd2" : "#fff4e2");
+    this.dirLight.intensity = isDark ? 1.68 : 1.46;
+    this.fillLight.color.set(isDark ? "#d8cbb8" : "#dce5ea");
+    this.fillLight.intensity = isDark ? 0.48 : 0.44;
+    (this.groundMesh.material as THREE.MeshStandardMaterial).color.set(isDark ? "#221f1b" : "#dfd8cc");
+    (this.contactShadow.material as THREE.MeshBasicMaterial).opacity = isDark ? 0.5 : 0.28;
     this.gridLight.visible = !isDark;
     this.gridDark.visible = isDark;
 

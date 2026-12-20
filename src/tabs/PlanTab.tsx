@@ -33,6 +33,7 @@ import { Btn, Chip } from "../components/ui";
 import { ThreeCanvas } from "../components/ThreeCanvas";
 import { CabinetMaterialStudio } from "../components/CabinetMaterialStudio";
 import { emitToast } from "../lib/toast";
+import { resolvePlanMove, type PlanBox, type RoomBounds } from "../lib/cabinetCollision";
 
 /* Room & Plan View — multi-wall architectural floor plan, countertops, fillers, 90° rotation & optional 3D preview. */
 const SCALE = 0.12;
@@ -115,7 +116,14 @@ export function PlanTab({
   const [zoom, setZoom] = useState(1);
   const [show3DPreview, setShow3DPreview] = useState(false);
   const [materialsOpen, setMaterialsOpen] = useState(false);
-  const [drag, setDrag] = useState<{ id: string; dx: number; dz: number; ox: number; oz: number } | null>(null);
+  const [drag, setDrag] = useState<{
+    id: string;
+    dx: number;
+    dz: number;
+    ox: number;
+    oz: number;
+    pushed?: Record<string, { x: number; z: number }>;
+  } | null>(null);
   const [dragPanel, setDragPanel] = useState<{ id: string; dx: number; dz: number; ox: number; oz: number } | null>(null);
   const [dragFiller, setDragFiller] = useState<{ id: string; dx: number; dz: number; ox: number; oz: number } | null>(null);
   const [selId, setSelId] = useState<string | null>(selectedId);
@@ -176,19 +184,85 @@ export function PlanTab({
     });
   }, [planPos, panels, settings]);
 
-  const commit = (id: string, x: number, z: number, rotDeg?: number) => {
+  const roomBounds = useMemo<RoomBounds | undefined>(() => {
+    const walls = room.walls.filter((w) => [w.x1, w.y1, w.x2, w.y2].every(Number.isFinite));
+    if (!walls.length) return undefined;
+    const xs = walls.flatMap((w) => [w.x1, w.x2]);
+    const zs = walls.flatMap((w) => [w.y1, w.y2]);
+    const minX = Math.min(...xs);
+    const maxX = Math.max(...xs);
+    const minZ = Math.min(...zs);
+    const maxZ = Math.max(...zs);
+    if (maxX - minX < 400 || maxZ - minZ < 400) return undefined;
+    return { minX, maxX, minZ, maxZ };
+  }, [room.walls]);
+
+  const toPlanBoxes = (items: typeof planPos): PlanBox[] =>
+    items.map((p) => {
+      const yMin = p.cab.layout && Number.isFinite(p.cab.layout.y) ? p.cab.layout.y : 0;
+      return { id: p.cab.id, x: p.x, z: p.z, w: p.w, d: p.d, yMin, yMax: yMin + p.cab.height };
+    });
+
+  const commit = (
+    id: string,
+    x: number,
+    z: number,
+    rotDeg?: number,
+    precomputedPushed?: Record<string, { x: number; z: number }>,
+  ) => {
     if (!Number.isFinite(x) || !Number.isFinite(z)) return;
-    setCabinets((cs) =>
-      cs.map((c) => {
-        if (c.id !== id) return c;
-        const nextRot = rotDeg !== undefined ? ((rotDeg % 360) + 360) % 360 : (c.plan?.rotDeg ?? 0);
-        const { rotDeg: _ignoredRot, ...restPlan } = c.plan ?? {};
-        return {
-          ...c,
-          plan: { ...restPlan, x: Math.round(x), z: Math.round(z), ...(nextRot ? { rotDeg: nextRot } : {}) },
-        };
-      }),
-    );
+    setCabinets((cs) => {
+      let auto = 0;
+      const curPos = cs.map((c) => {
+        const fp = cabFootprint(c);
+        const cx = c.plan ? c.plan.x : c.layout ? c.layout.x : auto;
+        auto += fp.w + 40;
+        const cz = c.plan ? c.plan.z : 0;
+        const yMin = c.layout && Number.isFinite(c.layout.y) ? c.layout.y : 0;
+        return { id: c.id, x: cx, z: cz, w: fp.w, d: fp.d, yMin, yMax: yMin + c.height };
+      });
+      const mover = curPos.find((b) => b.id === id);
+      if (!mover) return cs;
+
+      let resolvedX = Math.round(x);
+      let resolvedZ = Math.round(z);
+      let pushed = precomputedPushed;
+      if (!pushed) {
+        const target = cs.find((c) => c.id === id)!;
+        const nextRot = rotDeg !== undefined ? ((rotDeg % 360) + 360) % 360 : (target.plan?.rotDeg ?? 0);
+        const swapped = Math.round(nextRot / 90) % 2 !== 0;
+        const res = resolvePlanMove(
+          { ...mover, w: swapped ? target.depth : target.width, d: swapped ? target.width : target.depth },
+          resolvedX,
+          resolvedZ,
+          curPos.filter((b) => b.id !== id),
+          { roomBounds, allowPush: false },
+        );
+        resolvedX = res.x;
+        resolvedZ = res.z;
+        pushed = res.pushed;
+      }
+
+      return cs.map((c) => {
+        if (c.id === id) {
+          const nextRot = rotDeg !== undefined ? ((rotDeg % 360) + 360) % 360 : (c.plan?.rotDeg ?? 0);
+          const { rotDeg: _ignoredRot, ...restPlan } = c.plan ?? {};
+          return {
+            ...c,
+            plan: { ...restPlan, x: resolvedX, z: resolvedZ, ...(nextRot ? { rotDeg: nextRot } : {}) },
+          };
+        }
+        const pu = pushed?.[c.id];
+        if (pu) {
+          const { rotDeg: _ignoredRot, ...restPlan } = c.plan ?? {};
+          return {
+            ...c,
+            plan: { ...restPlan, x: Math.round(pu.x), z: Math.round(pu.z), ...(c.plan?.rotDeg ? { rotDeg: c.plan.rotDeg } : {}) },
+          };
+        }
+        return c;
+      });
+    });
   };
 
   const rotateCabinet90 = (id: string) => {
@@ -411,16 +485,27 @@ export function PlanTab({
       sy = e.clientY,
       ox = pos.x,
       oz = pos.z;
-    const live: { cur: { dx: number; dz: number } | null } = { cur: null };
+    const live: { cur: { dx: number; dz: number; pushed?: Record<string, { x: number; z: number }> } | null } = { cur: null };
+    const boxes = toPlanBoxes(planPos);
+    const moverBox = boxes.find((b) => b.id === id);
+    const otherBoxes = boxes.filter((b) => b.id !== id);
     const move = (ev: PointerEvent) => {
-      const dx = snapX(ox + (ev.clientX - sx) / SCALE / zoom, id, pos.w) - ox;
-      const dz = snapZ(oz + (ev.clientY - sy) / SCALE / zoom, id, pos.d) - oz;
+      const snappedX = snapX(ox + (ev.clientX - sx) / SCALE / zoom, id, pos.w);
+      const snappedZ = snapZ(oz + (ev.clientY - sy) / SCALE / zoom, id, pos.d);
+      if (moverBox) {
+        const res = resolvePlanMove(moverBox, snappedX, snappedZ, otherBoxes, { roomBounds, allowPush: false });
+        live.cur = { dx: res.x - ox, dz: res.z - oz, pushed: res.pushed };
+        setDrag({ id, dx: res.x - ox, dz: res.z - oz, ox, oz, pushed: res.pushed });
+        return;
+      }
+      const dx = snappedX - ox;
+      const dz = snappedZ - oz;
       live.cur = { dx, dz };
       setDrag({ id, dx, dz, ox, oz });
     };
     const up = () => {
       const d = live.cur;
-      if (d) commit(id, ox + d.dx, oz + d.dz, pos.rotDeg);
+      if (d) commit(id, ox + d.dx, oz + d.dz, pos.rotDeg, d.pushed);
       setDrag(null);
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
@@ -436,11 +521,11 @@ export function PlanTab({
 
   const active = useMemo(
     () =>
-      planPos.map((p) => ({
-        ...p,
-        x: p.cab.id === drag?.id ? drag.ox + drag.dx : p.x,
-        z: p.cab.id === drag?.id ? drag.oz + drag.dz : p.z,
-      })),
+      planPos.map((p) => {
+        if (p.cab.id === drag?.id) return { ...p, x: drag.ox + drag.dx, z: drag.oz + drag.dz };
+        const pu = drag?.pushed?.[p.cab.id];
+        return pu ? { ...p, x: pu.x, z: pu.z } : p;
+      }),
     [planPos, drag],
   );
 

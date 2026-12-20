@@ -30,6 +30,7 @@ import {
   type Point2D,
   type SnapGuideLine,
 } from "../../lib/roomPlanner";
+import { resolvePlanMove, type PlanBox, type RoomBounds } from "../../lib/cabinetCollision";
 import { useUiTheme } from "../../lib/theme";
 import { contrastTextForHex } from "../../lib/cabinetFinishes";
 import {
@@ -601,7 +602,38 @@ export function RoomPlan2DCanvas({
     const sx = e.clientX;
     const sy = e.clientY;
     let didMove = false;
-    let latest = { x: fp.x, z: fp.z, rotDeg: fp.rotDeg, wallId: cab.plan?.wallId, snappedTo: undefined as string | undefined };
+    let latest: {
+      x: number;
+      z: number;
+      rotDeg: number;
+      wallId: string | undefined;
+      snappedTo: string | undefined;
+      pushed?: Record<string, { x: number; z: number }>;
+    } = { x: fp.x, z: fp.z, rotDeg: fp.rotDeg, wallId: cab.plan?.wallId, snappedTo: undefined };
+
+    const wallXs = room.walls.flatMap((w) => [w.x1, w.x2]).filter(Number.isFinite);
+    const wallZs = room.walls.flatMap((w) => [w.y1, w.y2]).filter(Number.isFinite);
+    const roomBounds: RoomBounds | undefined =
+      wallXs.length && wallZs.length
+        ? {
+            minX: Math.min(...wallXs),
+            maxX: Math.max(...wallXs),
+            minZ: Math.min(...wallZs),
+            maxZ: Math.max(...wallZs),
+          }
+        : undefined;
+
+    const toBox = (c: Cabinet, x: number, z: number, rotDeg: number): PlanBox => {
+      const swapped = Math.round(((rotDeg % 360) + 360) % 360 / 90) % 2 !== 0;
+      const yMin = c.layout && Number.isFinite(c.layout.y) ? c.layout.y : 0;
+      return { id: c.id, x, z, w: swapped ? c.depth : c.width, d: swapped ? c.width : c.depth, yMin, yMax: yMin + c.height };
+    };
+    const otherBoxes: PlanBox[] = cabinets
+      .filter((c) => c.id !== cab.id)
+      .map((c) => {
+        const ofp = cabinetFootprint(c);
+        return toBox(c, ofp.x, ofp.z, ofp.rotDeg);
+      });
 
     const onMove = (ev: PointerEvent) => {
       didMove = true;
@@ -611,20 +643,38 @@ export function RoomPlan2DCanvas({
         currentRotDeg: fp.rotDeg,
         autoRotateToWall: !ev.shiftKey,
       });
-      latest = { x: snapped.x, z: snapped.z, rotDeg: snapped.rotDeg, wallId: snapped.wallId, snappedTo: snapped.snappedTo };
+      const resolved = resolvePlanMove(
+        toBox(cab, fp.x, fp.z, snapped.rotDeg),
+        snapped.x,
+        snapped.z,
+        otherBoxes,
+        { roomBounds, allowPush: false },
+      );
+      latest = {
+        x: resolved.x,
+        z: resolved.z,
+        rotDeg: snapped.rotDeg,
+        wallId: snapped.wallId,
+        snappedTo: snapped.snappedTo,
+        pushed: resolved.pushed,
+      };
       setCabDrag({
         id: cab.id,
-        x: snapped.x,
-        z: snapped.z,
+        x: resolved.x,
+        z: resolved.z,
         rotDeg: snapped.rotDeg,
         wallId: snapped.wallId,
         guides: snapped.guides,
         snappedTo: snapped.snappedTo,
       });
       onCursorMove({
-        x: snapped.x,
-        z: snapped.z,
-        hint: snapped.snappedTo ? `Snapped to ${snapped.snappedTo}` : "Hold Shift to lock rotation while moving",
+        x: resolved.x,
+        z: resolved.z,
+        hint: resolved.blocked
+          ? "Stopped flush against neighbor / wall"
+          : snapped.snappedTo
+            ? `Snapped to ${snapped.snappedTo}`
+            : "Hold Shift to lock rotation while moving",
       });
     };
 
@@ -632,21 +682,30 @@ export function RoomPlan2DCanvas({
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       if (didMove && (latest.x !== fp.x || latest.z !== fp.z || latest.rotDeg !== fp.rotDeg)) {
-        const nextCabs = cabinets.map((c) =>
-          c.id === cab.id
-            ? {
-                ...c,
-                plan: {
-                  ...c.plan,
-                  x: latest.x,
-                  z: latest.z,
-                  ...(latest.rotDeg ? { rotDeg: latest.rotDeg } : { rotDeg: undefined }),
-                  ...(latest.wallId ? { wallId: latest.wallId } : {}),
-                },
-                layout: { x: latest.x, y: c.layout?.y ?? 0 },
-              }
-            : c,
-        );
+        const nextCabs = cabinets.map((c) => {
+          if (c.id === cab.id) {
+            return {
+              ...c,
+              plan: {
+                ...c.plan,
+                x: latest.x,
+                z: latest.z,
+                ...(latest.rotDeg ? { rotDeg: latest.rotDeg } : { rotDeg: undefined }),
+                ...(latest.wallId ? { wallId: latest.wallId } : {}),
+              },
+              layout: { x: latest.x, y: c.layout?.y ?? 0 },
+            };
+          }
+          const pu = latest.pushed?.[c.id];
+          if (pu) {
+            return {
+              ...c,
+              plan: { ...c.plan, x: pu.x, z: pu.z },
+              layout: { x: pu.x, y: c.layout?.y ?? 0 },
+            };
+          }
+          return c;
+        });
         onCommitCabinets(nextCabs, `Move ${cab.name}`);
       }
       setCabDrag(null);

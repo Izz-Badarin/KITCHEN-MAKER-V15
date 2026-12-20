@@ -855,6 +855,8 @@ export interface Settings {
   kickInNesting: boolean;
   /** cap nesting to main-part sheet count by fitting the best subset of toe kicks & continuous plinths into existing sheets */
   kickFitExistingSheets?: boolean;
+  /** Mohammad Qarnawi: auto-fill leftover space on existing plywood sheets with bonus 115mm x >=400mm toe-kick strips without adding extra sheets */
+  qarnawiSpareKick115Fill?: boolean;
   /** add 10mm CNC vacuum-table clamping holes in free areas of the sheet when exporting DXF */
   clampHoles: boolean;
 
@@ -946,6 +948,8 @@ export interface ManualSheetPlacement {
   x: number;
   y: number;
   rotated: boolean;
+  /** True only for deleted bonus spare 115mm toe-kick strips (ignored on real cut-list parts). */
+  removed?: boolean;
 }
 
 export type ManualSheetPlacementMap = Record<string, ManualSheetPlacement>;
