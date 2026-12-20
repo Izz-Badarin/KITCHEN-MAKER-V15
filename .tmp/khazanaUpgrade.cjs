@@ -13427,6 +13427,164 @@ function renderProgram(part, profile, setup, options, paths, stockLeft, stockBot
   };
 }
 
+// src/lib/workshopOps.ts
+function escHtml(raw) {
+  return String(raw).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+function operatorJobSheetHtml(opts) {
+  const isAr = opts.lang === "ar";
+  const dir = isAr ? "rtl" : "ltr";
+  const projName = opts.projectName.trim() || "Untitled Project";
+  const clientName = opts.clientName?.trim() || "\u2014";
+  const dateStr = (opts.exportedAtIso ?? (/* @__PURE__ */ new Date()).toISOString()).slice(0, 16).replace("T", " ");
+  const totalSheets = opts.groups.reduce((s, g) => s + g.sheets.length, 0);
+  const stageMap = opts.stageMap ?? {};
+  const auditText = opts.auditSummary ? opts.auditSummary.blockerCount > 0 ? `${opts.auditSummary.blockerCount} blocker(s), ${opts.auditSummary.warningCount} warning(s)` : opts.auditSummary.warningCount > 0 ? `Ready (${opts.auditSummary.warningCount} warning(s))` : "Audit Passed" : "Not Run";
+  const bandByKey = /* @__PURE__ */ new Map();
+  for (const p of opts.parts) {
+    const lenMm = bandLengthMm(p) * Math.max(1, p.qty || 1);
+    if (lenMm <= 0) continue;
+    const key = p.material === "mdf" ? `MDF ${p.thickness}mm` : `${p.material} ${p.thickness}mm`;
+    bandByKey.set(key, (bandByKey.get(key) ?? 0) + lenMm);
+  }
+  const bandRowsHtml = bandByKey.size === 0 ? `<tr><td colspan="3" style="color:#64748b">${isAr ? "\u0644\u0627 \u064A\u0648\u062C\u062F \u0634\u0631\u064A\u0637 \u062D\u0627\u0641\u0629" : "No edge-banding required"}</td></tr>` : Array.from(bandByKey.entries()).map(([k, mm]) => {
+    const meters = mm / 1e3;
+    const withWaste = meters * 1.1;
+    return `<tr><td>${escHtml(k)}</td><td class="num">${meters.toFixed(1)} m</td><td class="num">${withWaste.toFixed(1)} m</td></tr>`;
+  }).join("");
+  const sheetRows = [];
+  for (const grp of opts.groups) {
+    const matLabel2 = resolveSheetMatLabel(opts.settings, grp);
+    for (const sh of grp.sheets) {
+      const areaSheet = Math.max(1, sh.w * sh.h);
+      const used = sh.placed.reduce((acc, pl) => acc + pl.w * pl.h, 0);
+      const util = (used / areaSheet * 100).toFixed(1);
+      sheetRows.push(
+        `<tr><td class="num">#${sh.index + 1}</td><td>${escHtml(matLabel2)}</td><td class="num">${grp.thickness} mm</td><td class="num">${Math.round(sh.w)}\xD7${Math.round(sh.h)}</td><td class="num">${sh.placed.length}</td><td class="num">${util}%</td></tr>`
+      );
+    }
+  }
+  const sheetRowsHtml = sheetRows.length > 0 ? sheetRows.join("") : `<tr><td colspan="6" style="color:#64748b">${isAr ? "\u0644\u0627 \u062A\u0648\u062C\u062F \u0623\u0644\u0648\u0627\u062D \u0645\u0639\u0634\u0642\u0629" : "No nested sheets available"}</td></tr>`;
+  const partRowsHtml = opts.parts.map((p, idx) => {
+    const key = canonicalPartId(p);
+    const st = stageMap[key] ?? "pending";
+    const edges = [p.band?.top ? "T" : "", p.band?.bottom ? "B" : "", p.band?.left ? "L" : "", p.band?.right ? "R" : ""].filter(Boolean).join(" ") || "\u2014";
+    const qrSeed = `${projName.slice(0, 12)}|${p.cabName}|P${idx + 1}|${Math.round(p.w)}x${Math.round(p.h)}`;
+    const qrSvg = renderPartMatrixSvg(qrSeed, 34);
+    const holeCount = p.holes?.length ?? 0;
+    return `<tr>
+        <td class="qr-cell">${qrSvg}</td>
+        <td class="num">P${idx + 1}</td>
+        <td><strong>${escHtml(p.cabName)}</strong><br/><span class="muted">${escHtml(p.name)}</span></td>
+        <td class="num">${Math.round(p.w)} \xD7 ${Math.round(p.h)} \xD7 ${p.thickness}</td>
+        <td class="num">${Math.max(1, p.qty || 1)}</td>
+        <td>${escHtml(edges)}</td>
+        <td class="num">${holeCount}</td>
+        <td class="stage">${escHtml(st.toUpperCase())}</td>
+        <td class="checks">\u2610 Cut &nbsp; \u2610 Band &nbsp; \u2610 Drill &nbsp; \u2610 QC</td>
+      </tr>`;
+  }).join("");
+  return `<!DOCTYPE html>
+<html lang="${isAr ? "ar" : "en"}" dir="${dir}">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>${escHtml(projName)} \u2014 Operator Job Sheet</title>
+<style>
+  @page { size: A4; margin: 10mm; }
+  * { box-sizing: border-box; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #0f172a; background: #f8fafc; margin: 0; padding: 16px; font-size: 11px; line-height: 1.35; }
+  .sheet { max-width: 960px; margin: 0 auto; background: #fff; border: 1px solid #cbd5e1; padding: 20px; }
+  .top { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0f172a; padding-bottom: 10px; margin-bottom: 12px; gap: 12px; }
+  h1 { margin: 0; font-size: 18px; letter-spacing: -0.02em; }
+  h2 { margin: 14px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: #334155; border-bottom: 1px solid #e2e8f0; padding-bottom: 4px; }
+  .meta { display: flex; flex-wrap: wrap; gap: 14px; font-size: 11px; color: #334155; margin-top: 4px; }
+  .meta strong { color: #0f172a; }
+  .btn-print { background: #0f172a; color: #fff; border: 0; border-radius: 6px; padding: 7px 14px; font-size: 11px; font-weight: 600; cursor: pointer; }
+  table { width: 100%; border-collapse: collapse; margin-top: 6px; }
+  th, td { border: 1px solid #cbd5e1; padding: 4px 6px; text-align: ${isAr ? "right" : "left"}; vertical-align: middle; }
+  th { background: #f1f5f9; font-size: 10px; text-transform: uppercase; letter-spacing: 0.04em; color: #334155; }
+  .num { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .qr-cell { width: 42px; text-align: center; padding: 3px; }
+  .qr-cell svg { display: block; margin: 0 auto; }
+  .muted { color: #64748b; font-size: 10px; }
+  .stage { font-family: ui-monospace, monospace; font-size: 9px; font-weight: 700; color: #334155; white-space: nowrap; }
+  .checks { font-size: 10px; white-space: nowrap; color: #334155; }
+  .grid-2 { display: grid; grid-template-columns: 1.5fr 1fr; gap: 12px; }
+  .signoff { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; margin-top: 18px; padding-top: 12px; border-top: 1px solid #94a3b8; }
+  .sign-box { border-bottom: 1px solid #475569; padding-bottom: 18px; font-size: 10px; color: #475569; }
+  @media print {
+    body { background: #fff; padding: 0; }
+    .sheet { border: 0; padding: 0; max-width: none; }
+    .no-print { display: none !important; }
+    tr { page-break-inside: avoid; }
+  }
+</style>
+</head>
+<body>
+  <div class="sheet">
+    <div class="top">
+      <div>
+        <h1>${isAr ? "\u0628\u0637\u0627\u0642\u0629 \u062A\u0634\u063A\u064A\u0644 \u0627\u0644\u0645\u0635\u0646\u0639" : "OPERATOR JOB SHEET"}</h1>
+        <div class="meta">
+          <span><strong>${isAr ? "\u0627\u0644\u0645\u0634\u0631\u0648\u0639" : "Project"}:</strong> ${escHtml(projName)}</span>
+          <span><strong>${isAr ? "\u0627\u0644\u0639\u0645\u064A\u0644" : "Client"}:</strong> ${escHtml(clientName)}</span>
+          <span><strong>${isAr ? "\u0627\u0644\u062A\u0627\u0631\u064A\u062E" : "Date"}:</strong> ${escHtml(dateStr)}</span>
+          <span><strong>${isAr ? "\u0627\u0644\u0623\u0644\u0648\u0627\u062D" : "Sheets"}:</strong> ${totalSheets}</span>
+          <span><strong>${isAr ? "\u0627\u0644\u0642\u0637\u0639" : "Parts"}:</strong> ${opts.parts.length}</span>
+          <span><strong>${isAr ? "\u0627\u0644\u0641\u062D\u0635" : "Audit"}:</strong> ${escHtml(auditText)}</span>
+        </div>
+      </div>
+      <button class="btn-print no-print" onclick="window.print()">${isAr ? "\u0637\u0628\u0627\u0639\u0629 / PDF" : "Print / Save PDF"}</button>
+    </div>
+
+    <div class="grid-2">
+      <div>
+        <h2>${isAr ? "\u062C\u062F\u0648\u0644 \u0627\u0644\u0623\u0644\u0648\u0627\u062D \u0627\u0644\u0645\u0639\u0634\u0642\u0629" : "Nested Sheet Schedule"}</h2>
+        <table>
+          <thead><tr><th>#</th><th>${isAr ? "\u0627\u0644\u062E\u0627\u0645\u0629" : "Material"}</th><th>${isAr ? "\u0627\u0644\u0633\u0645\u0627\u0643\u0629" : "Thk"}</th><th>${isAr ? "\u0627\u0644\u0645\u0642\u0627\u0633" : "Size (mm)"}</th><th>${isAr ? "\u0642\u0637\u0639" : "Parts"}</th><th>${isAr ? "\u0627\u0644\u0643\u0641\u0627\u0621\u0629" : "Yield"}</th></tr></thead>
+          <tbody>${sheetRowsHtml}</tbody>
+        </table>
+      </div>
+      <div>
+        <h2>${isAr ? "\u0625\u062C\u0645\u0627\u0644\u064A \u0634\u0631\u064A\u0637 \u0627\u0644\u062D\u0627\u0641\u0629" : "Edge-Banding Pick Totals"}</h2>
+        <table>
+          <thead><tr><th>${isAr ? "\u0627\u0644\u0645\u062C\u0645\u0648\u0639\u0629" : "Group"}</th><th>${isAr ? "\u0635\u0627\u0641\u064A" : "Net"}</th><th>${isAr ? "+10% \u0647\u0627\u0644\u0643" : "+10% Waste"}</th></tr></thead>
+          <tbody>${bandRowsHtml}</tbody>
+        </table>
+      </div>
+    </div>
+
+    <h2>${isAr ? "\u0642\u0627\u0626\u0645\u0629 \u0627\u0644\u0642\u0635 \u0648\u0627\u0644\u062A\u0634\u063A\u064A\u0644 \u0645\u0639 \u0631\u0645\u0632 QR" : "Cut & Machining Schedule (Scan QR to Mark Done)"}</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>QR</th>
+          <th>ID</th>
+          <th>${isAr ? "\u0627\u0644\u062E\u0632\u0627\u0646\u0629 / \u0627\u0644\u0642\u0637\u0639\u0629" : "Cabinet / Part"}</th>
+          <th>${isAr ? "\u0627\u0644\u0645\u0642\u0627\u0633 (\u0645\u0645)" : "Size (mm)"}</th>
+          <th>Qty</th>
+          <th>${isAr ? "\u062D\u0648\u0627\u0641" : "Bands"}</th>
+          <th>${isAr ? "\u062B\u0642\u0648\u0628" : "Holes"}</th>
+          <th>${isAr ? "\u0627\u0644\u062D\u0627\u0644\u0629" : "Stage"}</th>
+          <th>${isAr ? "\u062A\u0623\u0643\u064A\u062F \u0627\u0644\u0645\u0634\u063A\u0644" : "Operator Checks"}</th>
+        </tr>
+      </thead>
+      <tbody>${partRowsHtml}</tbody>
+    </table>
+
+    <div class="signoff">
+      <div class="sign-box">${isAr ? "\u0627\u0644\u0642\u0635 \u0628\u0648\u0627\u0633\u0637\u0629:" : "Cut by:"}</div>
+      <div class="sign-box">${isAr ? "\u0627\u0644\u062D\u0648\u0627\u0641 \u0628\u0648\u0627\u0633\u0637\u0629:" : "Banded by:"}</div>
+      <div class="sign-box">${isAr ? "\u0627\u0644\u062A\u062E\u0631\u064A\u0645 \u0628\u0648\u0627\u0633\u0637\u0629:" : "Drilled by:"}</div>
+      <div class="sign-box">${isAr ? "\u0645\u0631\u0627\u0642\u0628\u0629 \u0627\u0644\u062C\u0648\u062F\u0629:" : "QC by:"}</div>
+      <div class="sign-box">${isAr ? "\u0627\u0644\u062A\u0627\u0631\u064A\u062E:" : "Date:"}</div>
+    </div>
+  </div>
+</body>
+</html>`;
+}
+
 // src/lib/workshopPack.ts
 function safeSlug(raw, fallback = "project") {
   const cleaned = (raw || "").trim().replace(/[\/\\:*?"<>|]+/g, "-").replace(/\.{2,}/g, "-").replace(/\s+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
@@ -13586,7 +13744,8 @@ function previewWorkshopPackManifest(input) {
     { name: "05-part-labels.html", kind: "labels" },
     { name: "06-bom-report.html", kind: "bom" },
     { name: "07-client-quote.html", kind: "quote" },
-    { name: "08-project-backup.json", kind: "backup" }
+    { name: "08-project-backup.json", kind: "backup" },
+    { name: "09-operator-job-sheet.html", kind: "jobSheet" }
   ];
   let dxfCount = 0;
   for (const grp of groups) {
@@ -13697,6 +13856,26 @@ function createWorkshopPackZip(input) {
         cutList,
         input.manualSheetPlacements
       )
+    },
+    {
+      name: "09-operator-job-sheet.html",
+      content: operatorJobSheetHtml({
+        projectName: input.project?.name || "Untitled Project",
+        clientName: input.customers?.find((c) => c.id === input.project?.customerId)?.name,
+        parts: allProjectPartsMerged(
+          input.cabinets,
+          input.settings,
+          input.project ?? null,
+          grain,
+          panels,
+          rotation,
+          skip,
+          size,
+          cutList
+        ),
+        groups,
+        settings: input.settings
+      })
     },
     ...dxfEntries,
     ...cnc.files

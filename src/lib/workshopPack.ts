@@ -35,10 +35,12 @@ import {
   BUILTIN_MACHINE_PRESETS,
   createSyntecE60VerifiedPreset,
 } from "./atcTools";
-import { cncSheetDefaultStartNodes, cncSheetPartOrder, generateCncSheetProgram } from "./gcode";
+import { cncSheetDefaultStartNodes, cncSheetPartOrder, generateCncSheetProgram, type CncSimMove } from "./gcode";
+import type { AnalyzeToolpathSafetyInput } from "./toolpathSafety";
 import { defaultManufacturingMethods } from "./polyboard";
 import { resolveSheetMatLabel } from "./labelTemplate";
 import { formatCncSheetFilename, makeUniqueFilename } from "./defaults";
+import { operatorJobSheetHtml } from "./workshopOps";
 
 export interface WorkshopPackInput {
   cabinets: Cabinet[];
@@ -99,7 +101,7 @@ function toSyntecCrlf(text: string): string {
   return text.replace(/\r?\n/g, "\r\n");
 }
 
-function resolveNestGroups(input: WorkshopPackInput): {
+export function resolveNestGroups(input: WorkshopPackInput): {
   groups: NestGroup[];
   panels: PanelItem[];
   partCount: number;
@@ -213,6 +215,108 @@ function buildCncEntries(
   return { files, warningCount, sampleWarning };
 }
 
+function estimateMovesSeconds(moves: CncSimMove[]): number {
+  let seconds = 0;
+  for (const m of moves) {
+    if (!Number.isFinite(m.distanceMm) || m.distanceMm <= 0) continue;
+    if (m.kind === "dwell") {
+      seconds += 0.25;
+      continue;
+    }
+    const feed = m.kind === "rapid" || m.kind === "retract"
+      ? Math.max(m.feedRate || 0, 12000)
+      : Math.max(m.feedRate || 0, 500);
+    seconds += (m.distanceMm / feed) * 60;
+  }
+  return seconds;
+}
+
+/** Build live toolpath safety inputs across nested sheets for the unified pre-export audit. */
+export function collectToolpathSafetyInputsForGroups(
+  groups: NestGroup[],
+  settings: Settings,
+): AnalyzeToolpathSafetyInput[] {
+  const out: AnalyzeToolpathSafetyInput[] = [];
+  const profile = resolveCncProfile(settings);
+  const sim = settings.cncSimulation;
+  const safeZ = sim?.safeZ ?? 70;
+  const origin = sim?.origin ?? "bottom-left";
+  const margin = Math.max(0, settings.sheetMargin ?? 10);
+  const grooveDepth = sim?.grooveDepth ?? ATC_DRAWER_SLOT_DEPTH;
+  const cutTool = profile.tools.find((t) => t.toolNumber === profile.activeCutToolNumber);
+
+  for (const grp of groups) {
+    for (const sheet of grp.sheets) {
+      if (!sheet.placed.length) continue;
+      const order = cncSheetPartOrder(sheet, [], margin);
+      const startNodes = cncSheetDefaultStartNodes(sheet, profile, margin, order);
+      const res = generateCncSheetProgram(
+        sheet,
+        profile,
+        {
+          stockWidth: sheet.sheetW,
+          stockHeight: sheet.sheetH,
+          stockThickness: sheet.thickness,
+          safeZ,
+          origin,
+          clamps: [],
+        },
+        {
+          grooveDepth,
+          tabCount: sim?.tabCount ?? 0,
+          tabWidth: sim?.tabWidth ?? 8,
+          tabThickness: sim?.tabThickness ?? 2,
+          sheetMargin: margin,
+          partOrder: order,
+          startNodesByPart: startNodes,
+          screwHoles: [],
+          requireClampHoles: false,
+          screwHolePartClearance: Math.max(5, settings.partClearance),
+          emitMetricG21: sim?.emitMetricG21 ?? true,
+          workOffset: sim?.workOffset ?? "G54",
+          materialZZero: sim?.materialZZero ?? "bottom",
+          rampEnabled: sim?.rampEnabled ?? false,
+          rampLengthMm: sim?.rampLengthMm ?? 30,
+          holdDownMode: sim?.holdDownMode ?? "none",
+          onionSkinMm: sim?.onionSkinMm ?? 0.5,
+          useCannedDrill: sim?.useCannedDrill ?? false,
+          exactStopG61: sim?.exactStopG61 ?? false,
+          vacuumControl: sim?.vacuumControl ?? false,
+          parkMode: sim?.parkMode ?? "safe-z",
+          optimizeRapids: false,
+          machineHomeX: sim?.machineHomeX ?? 0,
+          machineHomeY: sim?.machineHomeY ?? 0,
+          machineParkZ: sim?.machineParkZ ?? 120,
+        },
+        grp.unplaced,
+      );
+      if (res.moves && res.moves.length > 0) {
+        out.push({
+          moves: res.moves,
+          sheetW: sheet.sheetW,
+          sheetH: sheet.sheetH,
+          thickness: sheet.thickness,
+          margin,
+          safeZ,
+          toolDiameter: cutTool?.diameter ?? 6,
+          screwHoles: [],
+        });
+      }
+    }
+  }
+  return out;
+}
+
+/** Estimate total machining cycle seconds across all nested sheets for client quoting. */
+export function estimateGroupsCncSeconds(groups: NestGroup[], settings: Settings): number {
+  const inputs = collectToolpathSafetyInputsForGroups(groups, settings);
+  let total = 0;
+  for (const inp of inputs) {
+    total += estimateMovesSeconds(inp.moves);
+  }
+  return total;
+}
+
 function buildJobSummaryText(
   input: WorkshopPackInput,
   groups: NestGroup[],
@@ -276,6 +380,7 @@ export function previewWorkshopPackManifest(input: WorkshopPackInput): WorkshopP
     { name: "06-bom-report.html", kind: "bom" },
     { name: "07-client-quote.html", kind: "quote" },
     { name: "08-project-backup.json", kind: "backup" },
+    { name: "09-operator-job-sheet.html", kind: "jobSheet" },
   ];
   let dxfCount = 0;
   for (const grp of groups) {
@@ -392,6 +497,26 @@ export function createWorkshopPackZip(input: WorkshopPackInput): WorkshopPackRes
         cutList,
         input.manualSheetPlacements,
       ),
+    },
+    {
+      name: "09-operator-job-sheet.html",
+      content: operatorJobSheetHtml({
+        projectName: input.project?.name || "Untitled Project",
+        clientName: input.customers?.find((c) => c.id === input.project?.customerId)?.name,
+        parts: allProjectPartsMerged(
+          input.cabinets,
+          input.settings,
+          input.project ?? null,
+          grain,
+          panels,
+          rotation,
+          skip,
+          size,
+          cutList,
+        ),
+        groups,
+        settings: input.settings,
+      }),
     },
     ...dxfEntries,
     ...cnc.files,

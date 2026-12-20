@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { FileDown, FolderDown, Layers, PackageOpen, StickyNote, Tag } from "lucide-react";
+import { FileDown, FolderDown, Layers, PackageOpen, ShieldAlert, ShieldCheck, StickyNote, Tag } from "lucide-react";
 import type { Cabinet, DxfLabelOptions, ManualSheetPlacementMap, PanelItem, PartMaterial, ProjectInfo, Settings } from "../types";
 import { buildDxf, dxfFileDefs, plyGroupMatch } from "../lib/dxf";
 import { DEFAULT_DXF_LABEL_OPTIONS } from "../lib/defaults";
@@ -10,6 +10,11 @@ import { Btn, Empty, Stat } from "../components/ui";
 import { LabelTemplateModal } from "../components/LabelTemplateDesigner";
 import { ProductionPreflight } from "../components/ProductionPreflight";
 import { collectProductionIssues, type ProductionIssue } from "../lib/preflight";
+import { WorkshopAuditModal } from "../components/WorkshopAuditModal";
+import { buildUnifiedWorkshopAudit } from "../lib/workshopAudit";
+import { collectToolpathSafetyInputsForGroups } from "../lib/workshopPack";
+import { suggestSavedRemnantsForParts } from "../lib/workshopOps";
+import { emitToast } from "../lib/toast";
 
 const TONE: Record<PartMaterial, "ok" | "warn" | "default"> = {
   plywood: "ok",
@@ -76,15 +81,36 @@ export function DxfTab({
   const hasOverride = parts.some((p) => p.sizeOverride);
   const [preview, setPreview] = useState<string>("");
   const [allowInvalidExport, setAllowInvalidExport] = useState(false);
+  const [auditOpen, setAuditOpen] = useState(false);
+  const [pendingExport, setPendingExport] = useState<null | { mat: PartMaterial | null; labels: boolean; matId?: string | null }>(null);
   const preflightIssues = useMemo(
     () => collectProductionIssues(cabinets, settings, panels, sizeOverride, grain, rotation, skipNest, cutListOverrides),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [cabinets, nestSettingsSig, settings.activeMachineProfileId, settings.bodyThk, settings.mdfThk, settings.backThk, panels, sizeOverride, grain, rotation, skipNest, cutListOverrides],
   );
+  const auditReport = useMemo(() => {
+    let toolpathSafetyInputs = undefined;
+    try {
+      toolpathSafetyInputs = collectToolpathSafetyInputsForGroups(groups, settings);
+    } catch {
+      toolpathSafetyInputs = undefined;
+    }
+    return buildUnifiedWorkshopAudit({
+      cabinets,
+      settings,
+      panels,
+      sizeOverride,
+      grain,
+      rotation,
+      skipNest,
+      cutListOverrides,
+      toolpathSafetyInputs,
+    });
+  }, [groups, cabinets, settings, panels, sizeOverride, grain, rotation, skipNest, cutListOverrides]);
   const blockingIssues = preflightIssues.filter((issue) => issue.level === "error");
   const blockingFingerprint = blockingIssues.map((issue) => `${issue.area}:${issue.message}`).join("|");
-  const exportBlocked = blockingIssues.length > 0 && !allowInvalidExport;
-  useEffect(() => setAllowInvalidExport(false), [blockingFingerprint]);
+  const exportBlocked = (blockingIssues.length > 0 || auditReport.blocking > 0) && !allowInvalidExport;
+  useEffect(() => setAllowInvalidExport(false), [blockingFingerprint, auditReport.blocking]);
 
   if (cabinets.length === 0 && panels.length === 0) {
     return (
@@ -109,9 +135,11 @@ export function DxfTab({
     return { sheets, parts, util, thks };
   };
 
-  const doExport = (mat: PartMaterial | null, labels: boolean, matId?: string | null) => {
-    if (exportBlocked) {
-      setPreview("DXF export is blocked by preflight errors. Review the report or explicitly allow export after checking the issues.");
+  const doExport = (mat: PartMaterial | null, labels: boolean, matId?: string | null, bypassAudit = false) => {
+    if (exportBlocked && !bypassAudit) {
+      setPendingExport({ mat, labels, matId });
+      setAuditOpen(true);
+      setPreview("DXF export paused by pre-export audit. Review the report or choose Export Anyway.");
       return;
     }
     const labelArg: boolean | DxfLabelOptions = labels ? labelOpts : false;
@@ -164,6 +192,17 @@ export function DxfTab({
           )}
         </div>
         <div className="flex items-center gap-1.5 flex-wrap">
+          <Btn
+            size="sm"
+            variant={auditReport.blocking > 0 ? "danger" : auditReport.warnings > 0 ? "warn" : "default"}
+            onClick={() => {
+              setPendingExport(null);
+              setAuditOpen(true);
+            }}
+            title="Run unified pre-export geometry, material, and CNC toolpath safety audit"
+          >
+            {auditReport.blocking > 0 ? <ShieldAlert size={13} /> : <ShieldCheck size={13} />} {auditReport.label}
+          </Btn>
           <Btn size="sm" onClick={() => openPrintWindow(stickersHtml(groups, settings, project))} disabled={groups.length === 0} title="Print sheet-grouped grain direction & offcut remnant stickers">
             <StickyNote size={13} /> Sticker Sheet
           </Btn>
@@ -194,6 +233,34 @@ export function DxfTab({
       </div>
 
       <div className="p-2.5 sm:p-4 space-y-4">
+        {(() => {
+          const rem = suggestSavedRemnantsForParts(parts, settings.offcutLibrary, settings);
+          if (!rem.suggestions.length || settings.useSavedOffcuts === true) return null;
+          return (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-[4px] border border-emerald-500/35 bg-emerald-50 dark:border-emerald-400/30 dark:bg-emerald-500/10 px-3 py-2 text-[11.5px] text-emerald-950 dark:text-emerald-100">
+              <div className="flex flex-wrap items-center gap-2">
+                <Layers size={13} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <span>
+                  <strong>{rem.suggestions.length}</strong> saved remnant{rem.suggestions.length === 1 ? "" : "s"} match{" "}
+                  <strong className="font-mono tabular-nums">{rem.totalMatchedParts}</strong> part{rem.totalMatchedParts === 1 ? "" : "s"} (~
+                  <strong className="font-mono tabular-nums">{rem.totalAreaSavedSqM.toFixed(2)} m²</strong> saved)
+                </span>
+              </div>
+              {setSettings && (
+                <Btn
+                  size="sm"
+                  variant="ok"
+                  onClick={() => {
+                    setSettings({ ...settings, useSavedOffcuts: true });
+                    emitToast(`Applied ${rem.suggestions.length} saved remnant${rem.suggestions.length === 1 ? "" : "s"} before full stock sheets.`, "ok");
+                  }}
+                >
+                  Apply Remnants
+                </Btn>
+              )}
+            </div>
+          );
+        })()}
         {hasOverride && (
           <div className="flex items-start gap-2 rounded-[4px] border border-amber-500/35 dark:border-amber-400/40 bg-amber-50 dark:bg-amber-400/10 px-3 py-2 text-[12px] text-amber-900 dark:text-amber-200">
             <Layers size={15} className="mt-0.5 shrink-0 text-amber-600 dark:text-amber-400" />
@@ -277,21 +344,21 @@ export function DxfTab({
         <div className="space-y-2">
           <div className="flex gap-2 flex-wrap">
             {defs.map((d) => (
-              <Btn key={d.filename} variant={TONE[d.material]} disabled={exportBlocked} title={exportBlocked ? "Resolve preflight errors or check the reviewed override" : undefined} onClick={() => doExport(d.material, true, d.matId)}>
+              <Btn key={d.filename} variant={exportBlocked ? "warn" : TONE[d.material]} title={exportBlocked ? "Blocking audit issues — click to review in Audit modal" : undefined} onClick={() => doExport(d.material, true, d.matId)}>
                 <FileDown size={14} /> {d.title} DXF {labelOpts.enabled ? "" : "(Labels Off)"}
               </Btn>
             ))}
-            <Btn variant="primary" disabled={exportBlocked} title={exportBlocked ? "Resolve preflight errors or check the reviewed override" : undefined} onClick={() => doExport(null, true)}>
+            <Btn variant={exportBlocked ? "warn" : "primary"} title={exportBlocked ? "Blocking audit issues — click to review in Audit modal" : undefined} onClick={() => doExport(null, true)}>
               <Layers size={14} /> All {defs.length} files
             </Btn>
           </div>
           <div className="flex gap-1.5 flex-wrap">
             {defs.map((d) => (
-              <Btn key={d.filename + "nl"} size="sm" variant={TONE[d.material]} disabled={exportBlocked} title={exportBlocked ? "Resolve preflight errors or check the reviewed override" : undefined} onClick={() => doExport(d.material, false, d.matId)}>
+              <Btn key={d.filename + "nl"} size="sm" variant={exportBlocked ? "warn" : TONE[d.material]} title={exportBlocked ? "Blocking audit issues — click to review in Audit modal" : undefined} onClick={() => doExport(d.material, false, d.matId)}>
                 {d.title} (no labels)
               </Btn>
             ))}
-            <Btn size="sm" disabled={exportBlocked} title={exportBlocked ? "Resolve preflight errors or check the reviewed override" : undefined} onClick={() => doExport(null, false)}>
+            <Btn size="sm" variant={exportBlocked ? "warn" : "default"} title={exportBlocked ? "Blocking audit issues — click to review in Audit modal" : undefined} onClick={() => doExport(null, false)}>
               All {defs.length} (no labels)
             </Btn>
           </div>
@@ -349,6 +416,33 @@ export function DxfTab({
           projectName={project?.name}
         />
       )}
+      <WorkshopAuditModal
+        open={auditOpen}
+        onClose={() => {
+          setAuditOpen(false);
+          setPendingExport(null);
+        }}
+        report={auditReport}
+        onNavigate={(issue) => {
+          setAuditOpen(false);
+          setPendingExport(null);
+          if (issue.targetTab && issue.targetTab !== "cnc") {
+            onNavigateToIssue?.({ ...issue, targetTab: issue.targetTab });
+          }
+        }}
+        onProceedExport={
+          pendingExport
+            ? () => {
+                const req = pendingExport;
+                setAllowInvalidExport(true);
+                setAuditOpen(false);
+                setPendingExport(null);
+                doExport(req.mat, req.labels, req.matId, true);
+              }
+            : undefined
+        }
+        exportLabel="Export DXF Anyway"
+      />
     </div>
   );
 }

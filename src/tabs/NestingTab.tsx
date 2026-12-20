@@ -17,6 +17,7 @@ import { LabelTemplateModal } from "../components/LabelTemplateDesigner";
 import { useUiTheme } from "../lib/theme";
 import { FileArchive, Tags } from "lucide-react";
 import { useI18n } from "../lib/i18n";
+import { operatorJobSheetHtml, suggestSavedRemnantsForParts } from "../lib/workshopOps";
 
 export function NestingTab({
   cabinets,
@@ -1015,11 +1016,59 @@ export function NestingTab({
               <Tags size={12} /> Labels
             </Btn>
           )}
+          <Btn
+            size="sm"
+            onClick={() =>
+              openPrintWindow(
+                operatorJobSheetHtml({
+                  projectName: project?.name || "Untitled Project",
+                  parts,
+                  groups,
+                  settings,
+                }),
+              )
+            }
+            disabled={groups.length === 0 && parts.length === 0}
+            title="Open printable Operator Job Sheet PDF with QR codes, sheet schedule, and sign-off footer"
+          >
+            <Printer size={12} /> Job Sheet PDF
+          </Btn>
           <Btn size="sm" variant="ok" onClick={exportOffcutInventory} disabled={offcutInventory.length === 0} title="Download stock list of all reusable remnants">
             <FileSpreadsheet size={12} /> Offcuts CSV ({offcutInventory.length})
           </Btn>
         </div>
       </div>
+
+      {/* Remnant Auto-Suggest Banner */}
+      {(() => {
+        const rem = suggestSavedRemnantsForParts(parts, settings.offcutLibrary, settings);
+        if (!rem.suggestions.length || settings.useSavedOffcuts === true || !setSettings) return null;
+        return (
+          <div
+            id="nest-remnant-suggest"
+            className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-emerald-500/30 bg-emerald-50 dark:bg-emerald-500/10 px-3 py-1.5 text-[11.5px] text-emerald-950 dark:text-emerald-100"
+          >
+            <span>
+              <strong>{rem.suggestions.length}</strong> saved remnant{rem.suggestions.length === 1 ? "" : "s"} match{" "}
+              <strong className="font-mono tabular-nums">{rem.totalMatchedParts}</strong> part{rem.totalMatchedParts === 1 ? "" : "s"} (~
+              <strong className="font-mono tabular-nums">{rem.totalAreaSavedSqM.toFixed(2)} m²</strong> saved) ·{" "}
+              <span className="font-mono text-[10.5px] text-emerald-800 dark:text-emerald-200">
+                {rem.suggestions.slice(0, 3).map((s) => s.label).join(", ")}
+              </span>
+            </span>
+            <Btn
+              size="sm"
+              variant="ok"
+              onClick={() => {
+                setSettings({ ...settings, useSavedOffcuts: true });
+                emitToast(`Applied ${rem.suggestions.length} saved remnant${rem.suggestions.length === 1 ? "" : "s"} to nesting.`, "ok");
+              }}
+            >
+              Apply Remnants
+            </Btn>
+          </div>
+        );
+      })()}
 
       {/* Live solver progress strip */}
       <div className="shrink-0 flex items-center gap-3 border-b border-slate-200 dark:border-white/[0.07] bg-slate-50/70 dark:bg-[#09101a] px-3 py-1">

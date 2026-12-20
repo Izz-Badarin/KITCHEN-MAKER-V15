@@ -9,6 +9,8 @@ import { nestParts } from "../../src/lib/nesting.ts";
 import { buildSheetMachiningIR, postProcessorRegistry } from "../../src/lib/postProcessors.ts";
 import { generateRoutedDoorToolpaths, ROUTED_DOOR_PRESETS, type RoutedDoorConfig } from "../../src/lib/routedDoors.ts";
 
+const SERVER_BUILD_SIGNATURE = `${process.env.npm_package_version || "11.0.0"}-${Date.now().toString(36)}`;
+
 export function createApiV1Router(): Router {
   const router = Router();
 
@@ -16,6 +18,8 @@ export function createApiV1Router(): Router {
     res.json({
       ok: true,
       service: "cnc-cabinet-designer-api",
+      version: "11.0.0",
+      buildSignature: SERVER_BUILD_SIGNATURE,
       dialectsCount: postProcessorRegistry.listProfiles().length,
     });
   });

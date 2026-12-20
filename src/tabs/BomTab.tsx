@@ -8,11 +8,20 @@ import { Btn, Chip } from "../components/ui";
 import { bomReportHtml, clientQuoteHtml, download, openPrintWindow, shopDrawingHtml } from "../lib/export";
 import { explodedReportHtml } from "../lib/explodedReport";
 import { captureAllCabinetShots, type CabShots } from "../lib/cabShots";
-import { Compass, FileText, FileSpreadsheet, Printer, Camera, Layers, PackageOpen, Loader2, Tag } from "lucide-react";
+import { Compass, FileText, FileSpreadsheet, Printer, Camera, Layers, PackageOpen, Loader2, Tag, Clock, Save, Trash2, RotateCcw } from "lucide-react";
 import { bomCostKey, formatBomMoney, normalizeBomCurrency } from "../lib/bomCosting";
 import { emitToast } from "../lib/toast";
 import { computeEdgeBandRollPlan, EDGE_BAND_ROLL_PRESETS, edgeBandLabelsHtml, normalizeBandMatKey, resolveBandRollLengthM } from "../lib/workshopSpeed";
-import { clientQuoteExtendedHtml, computeQuotePricing, type QuoteLanguage } from "../lib/workshopOps";
+import {
+  clientQuoteExtendedHtml,
+  computeQuotePricing,
+  createQuoteRevision,
+  estimateCncHoursFromSeconds,
+  type QuoteLanguage,
+  type QuoteRevision,
+  type QuoteRevisionStatus,
+} from "../lib/workshopOps";
+import { estimateGroupsCncSeconds } from "../lib/workshopPack";
 
 interface Props {
   cabinets: Cabinet[];
@@ -58,7 +67,31 @@ export function BomTab({ cabinets, settings, setSettings, panels = [], grain = {
   const [quoteLang, setQuoteLang] = useState<QuoteLanguage>(() => settings.labelTemplate?.language ?? "en");
   const [showInternalOnPdf, setShowInternalOnPdf] = useState(false);
   const [quoteNotes, setQuoteNotes] = useState("");
+  const [quoteRevLabel, setQuoteRevLabel] = useState("");
   const quoteStorageKey = `cnc-quote-prefs:${project?.name || "default"}`;
+  const quoteRevsKey = `cnc-quote-revs:${project?.name || "default"}`;
+  const [quoteRevisions, setQuoteRevisions] = useState<QuoteRevision[]>(() => {
+    try {
+      const raw = localStorage.getItem(quoteRevsKey);
+      return raw ? (JSON.parse(raw) as QuoteRevision[]) : [];
+    } catch {
+      return [];
+    }
+  });
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(quoteRevsKey);
+      setQuoteRevisions(raw ? (JSON.parse(raw) as QuoteRevision[]) : []);
+    } catch {
+      setQuoteRevisions([]);
+    }
+  }, [quoteRevsKey]);
+  const persistRevisions = (next: QuoteRevision[]) => {
+    setQuoteRevisions(next);
+    try {
+      localStorage.setItem(quoteRevsKey, JSON.stringify(next));
+    } catch {}
+  };
   useEffect(() => {
     try {
       const raw = localStorage.getItem(quoteStorageKey);
@@ -135,15 +168,27 @@ export function BomTab({ cabinets, settings, setSettings, panels = [], grain = {
   );
   const nestPartsSig = useMemo(() => nestingPartsSig(nestPartsForBom), [nestPartsForBom]);
   const nestSettingsSig = useMemo(() => nestingSettingsSig(settings), [settings]);
+  const bomNestGroups = useMemo(
+    () => nestParts(nestPartsForBom, settings),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [nestPartsSig, nestSettingsSig],
+  );
   const sheetCount = useMemo(() => {
     const counts: Record<string, number> = {};
-    nestParts(nestPartsForBom, settings).forEach((g) => {
+    bomNestGroups.forEach((g) => {
       const k = `${g.material}@${g.matId ?? "def"}`;
       counts[k] = (counts[k] ?? 0) + g.sheets.length;
     });
     return counts;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nestPartsSig, nestSettingsSig]);
+  }, [bomNestGroups]);
+  const estimatedCncHours = useMemo(() => {
+    if (!bomNestGroups.length) return 0;
+    try {
+      return estimateCncHoursFromSeconds(estimateGroupsCncSeconds(bomNestGroups, settings));
+    } catch {
+      return 0;
+    }
+  }, [bomNestGroups, settings]);
 
   const bandingRows = useMemo(
     () => bandingByMaterial(cabinets, settings, grain, panels, rotation),
@@ -416,6 +461,89 @@ export function BomTab({ cabinets, settings, setSettings, panels = [], grain = {
     else download(`Client-Quote-${(project?.name || "project").replace(/[^\w\-]+/g, "_")}.html`, html, "text/html");
     emitToast(showInternalOnPdf ? "Generated detailed quote (internal breakdown shown)." : "Generated client-safe quote PDF (margins hidden).", "ok");
   };
+  const saveQuoteVersion = () => {
+    const rev = createQuoteRevision({
+      existingCount: quoteRevisions.length,
+      label: quoteRevLabel,
+      currency,
+      pricing: quotePricing,
+      snapshot: {
+        markupPct: quoteMarkupPct,
+        laborHours: quoteLaborHours,
+        laborRate: quoteLaborRate,
+        cncHours: quoteCncHours,
+        cncRate: quoteCncRate,
+        deliveryFee: quoteDelivery,
+        installFee: quoteInstall,
+        discountPct: quoteDiscountPct,
+        vatPct: quoteVatPct,
+        validDays: quoteValidDays,
+        language: quoteLang,
+        showInternal: showInternalOnPdf,
+        notes: quoteNotes,
+      },
+    });
+    persistRevisions([rev, ...quoteRevisions]);
+    setQuoteRevLabel("");
+    emitToast(`Saved quote version "${rev.label}".`, "ok");
+  };
+  const loadQuoteVersion = (rev: QuoteRevision) => {
+    const s = rev.snapshot;
+    setQuoteMarkupPct(s.markupPct);
+    setQuoteLaborHours(s.laborHours);
+    setQuoteLaborRate(s.laborRate);
+    setQuoteCncHours(s.cncHours);
+    setQuoteCncRate(s.cncRate);
+    setQuoteDelivery(s.deliveryFee);
+    setQuoteInstall(s.installFee);
+    setQuoteDiscountPct(s.discountPct);
+    setQuoteVatPct(s.vatPct);
+    setQuoteValidDays(s.validDays);
+    setQuoteLang(s.language);
+    setShowInternalOnPdf(s.showInternal);
+    setQuoteNotes(s.notes);
+    emitToast(`Loaded "${rev.label}" into quote editor.`, "ok");
+  };
+  const printQuoteVersion = (rev: QuoteRevision) => {
+    const customerName = customers?.find((c) => c.id === project?.customerId)?.name ?? "";
+    const snap = rev.snapshot;
+    const revPricing = computeQuotePricing({
+      materialCost: bomCostTotal,
+      markupPct: snap.markupPct,
+      laborHours: snap.laborHours,
+      laborRate: snap.laborRate,
+      cncHours: snap.cncHours,
+      cncRate: snap.cncRate,
+      deliveryFee: snap.deliveryFee,
+      installFee: snap.installFee,
+      discountPct: snap.discountPct,
+      vatPct: snap.vatPct,
+    });
+    const html = clientQuoteExtendedHtml({
+      projectName: `${project?.name || "Cabinet Project"} (${rev.label})`,
+      customerName,
+      currency: rev.currency,
+      language: snap.language,
+      showInternalBreakdown: snap.showInternal,
+      validDays: snap.validDays,
+      notes: snap.notes,
+      cabinets,
+      pricing: revPricing,
+      vatPct: snap.vatPct,
+      discountPct: snap.discountPct,
+    });
+    openPrintWindow(html);
+    emitToast(`Opened print view for "${rev.label}".`, "ok");
+  };
+  const updateRevisionStatus = (id: string, status: QuoteRevisionStatus) => {
+    const next = quoteRevisions.map((r) => (r.id === id ? { ...r, status } : r));
+    persistRevisions(next);
+    emitToast(`Updated quote status to ${status}.`, "ok");
+  };
+  const deleteQuoteVersion = (id: string) => {
+    persistRevisions(quoteRevisions.filter((r) => r.id !== id));
+    emitToast("Deleted saved quote version.", "ok");
+  };
   const exportLegacyClientQuote = () => {
     const html = clientQuoteHtml(cabinets, settings, {
       project,
@@ -456,7 +584,32 @@ export function BomTab({ cabinets, settings, setSettings, panels = [], grain = {
 
   return (
     <div className="space-y-4 anim-rise">
-      <div className="cad-pane rounded-[5px] border border-slate-200 dark:border-white/[0.08] overflow-hidden">
+      <nav
+        aria-label="BOM section quick jump"
+        className="sticky top-0 z-10 flex flex-wrap items-center gap-3 rounded-[4px] border border-slate-200 dark:border-white/[0.08] bg-white/95 dark:bg-[#091220]/95 px-3 py-1.5 text-[11px] font-medium backdrop-blur"
+      >
+        <span className="text-ink-400 uppercase tracking-wider text-[10px] font-semibold">Jump:</span>
+        <button type="button" onClick={() => document.getElementById("bom-table")?.scrollIntoView({ behavior: "smooth", block: "start" })} className="text-sky-700 dark:text-sky-300 hover:underline">
+          BOM Table
+        </button>
+        {edgeBandRollPlan.length > 0 && (
+          <>
+            <span className="text-ink-500">·</span>
+            <button type="button" onClick={() => document.getElementById("bom-rolls")?.scrollIntoView({ behavior: "smooth", block: "start" })} className="text-sky-700 dark:text-sky-300 hover:underline">
+              Edge-Banding Rolls
+            </button>
+          </>
+        )}
+        <span className="text-ink-500">·</span>
+        <button type="button" onClick={() => document.getElementById("bom-quote")?.scrollIntoView({ behavior: "smooth", block: "start" })} className="text-sky-700 dark:text-sky-300 hover:underline">
+          Client Quote
+        </button>
+        <span className="text-ink-500">·</span>
+        <button type="button" onClick={() => document.getElementById("bom-revisions")?.scrollIntoView({ behavior: "smooth", block: "start" })} className="text-sky-700 dark:text-sky-300 hover:underline">
+          Quote Versions ({quoteRevisions.length})
+        </button>
+      </nav>
+      <div id="bom-table" className="cad-pane rounded-[5px] border border-slate-200 dark:border-white/[0.08] overflow-hidden scroll-mt-12">
         <div className="cad-pane-header flex-wrap gap-2">
           <div className="flex items-center gap-2">
             <FileText size={15} className="text-sky-600 dark:text-sky-400" />
@@ -533,7 +686,7 @@ export function BomTab({ cabinets, settings, setSettings, panels = [], grain = {
       </div>
 
       {edgeBandRollPlan.length > 0 && (
-        <div className="cad-pane rounded-[5px] border border-slate-200 dark:border-white/[0.08] overflow-hidden">
+        <div id="bom-rolls" className="cad-pane rounded-[5px] border border-slate-200 dark:border-white/[0.08] overflow-hidden scroll-mt-12">
           <div className="cad-pane-header flex-wrap gap-2">
             <div className="flex items-center gap-2">
               <Tag size={15} className="text-amber-600 dark:text-amber-400" />
@@ -634,7 +787,7 @@ export function BomTab({ cabinets, settings, setSettings, panels = [], grain = {
         </div>
       )}
 
-      <div className="cad-pane rounded-[5px] border border-slate-200 dark:border-white/[0.08] overflow-hidden">
+      <div id="bom-quote" className="cad-pane rounded-[5px] border border-slate-200 dark:border-white/[0.08] overflow-hidden scroll-mt-12">
         <div className="cad-pane-header flex-wrap gap-2">
           <div>
             <span className="font-display font-semibold text-ink-100">Client Quote &amp; Commercial Pricing</span>
@@ -683,8 +836,23 @@ export function BomTab({ cabinets, settings, setSettings, panels = [], grain = {
               <input type="number" min={0} step={5} className="inp mt-1 w-full !rounded-[4px] font-mono tabular-nums" value={quoteLaborRate} onChange={(e) => setQuoteLaborRate(Math.max(0, Number(e.target.value) || 0))} />
             </label>
             <label className="text-[11px] font-medium text-ink-300">
-              CNC time (hrs)
-              <input type="number" min={0} step={0.5} className="inp mt-1 w-full !rounded-[4px] font-mono tabular-nums" value={quoteCncHours} onChange={(e) => setQuoteCncHours(Math.max(0, Number(e.target.value) || 0))} />
+              <span className="flex items-center justify-between gap-1">
+                <span>CNC time (hrs)</span>
+                {estimatedCncHours > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuoteCncHours(estimatedCncHours);
+                      emitToast(`Auto-filled CNC run time: ${estimatedCncHours.toFixed(1)} hrs.`, "ok");
+                    }}
+                    className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-sky-700 hover:underline dark:text-sky-300 whitespace-nowrap shrink-0"
+                    title="Fill from estimated nested toolpath machining time"
+                  >
+                    <Clock size={10} /> Use {estimatedCncHours.toFixed(1)}h
+                  </button>
+                )}
+              </span>
+              <input type="number" min={0} step={0.1} className="inp mt-1 w-full !rounded-[4px] font-mono tabular-nums" value={quoteCncHours} onChange={(e) => setQuoteCncHours(Math.max(0, Number(e.target.value) || 0))} />
             </label>
             <label className="text-[11px] font-medium text-ink-300">
               CNC rate ({currency}/h)
@@ -728,6 +896,63 @@ export function BomTab({ cabinets, settings, setSettings, panels = [], grain = {
             <strong className="font-mono text-base font-bold text-sky-700 dark:text-sky-300 tabular-nums">
               Client Total: {formatBomMoney(quoteGrandTotal, currency)}
             </strong>
+          </div>
+
+          {/* Saved Quote Versions & Client Approval Status */}
+          <div id="bom-revisions" className="border-t border-slate-200 dark:border-white/[0.08] pt-3 space-y-2 scroll-mt-12">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-400">
+                Saved Quote Versions ({quoteRevisions.length})
+              </span>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  className="inp !w-36 !py-1 !px-2 !rounded-[4px] text-[11px]"
+                  placeholder={`Label (e.g. Rev ${quoteRevisions.length + 1})`}
+                  value={quoteRevLabel}
+                  onChange={(e) => setQuoteRevLabel(e.target.value)}
+                />
+                <Btn size="sm" variant="primary" onClick={saveQuoteVersion}>
+                  <Save size={12} /> Save Version
+                </Btn>
+              </div>
+            </div>
+            {quoteRevisions.length > 0 && (
+              <div className="rounded-[4px] border border-slate-200 dark:border-white/[0.08] divide-y divide-slate-200/80 dark:divide-white/[0.06]">
+                {quoteRevisions.map((rev) => (
+                  <div key={rev.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 text-[11.5px]">
+                    <div className="min-w-0 flex items-center gap-2">
+                      <span className="font-semibold text-ink-100 truncate">{rev.label}</span>
+                      <span className="text-[10.5px] text-ink-400 font-mono tabular-nums">
+                        {new Date(rev.createdAtIso).toLocaleDateString()} · {formatBomMoney(rev.grandTotal, rev.currency)} · {rev.marginPct.toFixed(1)}%
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <select
+                        aria-label={`Status for ${rev.label}`}
+                        className="inp !w-auto !py-0.5 !px-1.5 !rounded-[4px] text-[10.5px] font-medium"
+                        value={rev.status}
+                        onChange={(e) => updateRevisionStatus(rev.id, e.target.value as QuoteRevisionStatus)}
+                      >
+                        <option value="draft">Draft</option>
+                        <option value="sent">Sent</option>
+                        <option value="approved">Approved</option>
+                        <option value="declined">Declined</option>
+                      </select>
+                      <Btn size="sm" variant="ghost" onClick={() => loadQuoteVersion(rev)} title="Load snapshot into editor">
+                        <RotateCcw size={11} /> Load
+                      </Btn>
+                      <Btn size="sm" variant="ghost" onClick={() => printQuoteVersion(rev)} title="Print this saved quote revision">
+                        <Printer size={11} />
+                      </Btn>
+                      <Btn size="sm" variant="ghost" onClick={() => deleteQuoteVersion(rev.id)} title="Delete saved revision">
+                        <Trash2 size={11} />
+                      </Btn>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       </div>

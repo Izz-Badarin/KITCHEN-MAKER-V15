@@ -8603,12 +8603,15 @@ function generateRoutedDoorToolpaths(widthMm, heightMm, thicknessMm, cfg) {
 }
 
 // server/routes/apiV1.ts
+var SERVER_BUILD_SIGNATURE = `${process.env.npm_package_version || "11.0.0"}-${Date.now().toString(36)}`;
 function createApiV1Router() {
   const router = Router();
   router.get("/health", (_req, res) => {
     res.json({
       ok: true,
       service: "cnc-cabinet-designer-api",
+      version: "11.0.0",
+      buildSignature: SERVER_BUILD_SIGNATURE,
       dialectsCount: postProcessorRegistry.listProfiles().length
     });
   });

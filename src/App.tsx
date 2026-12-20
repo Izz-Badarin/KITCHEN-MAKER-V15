@@ -35,9 +35,11 @@ import {
   Plus,
   QrCode,
   Redo2,
+  RefreshCw,
   Ruler,
   Save,
   Settings2,
+  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   SquareMousePointer,
@@ -106,6 +108,7 @@ import { UserSelectModal, SKIP_USER_GATE_KEY } from "./components/UserSelectModa
 import { ProjectExplorer, type ZoneSelection } from "./components/ProjectExplorer";
 import { QuickAddWizardModal } from "./components/QuickAddWizardModal";
 import { WorkshopPackModal } from "./components/WorkshopPackModal";
+import { WhatsNewModal, WHATS_NEW_SEEN_KEY, type WhatsNewTargetId } from "./components/WhatsNewModal";
 import { useI18n, type I18nKey } from "./lib/i18n";
 import { MethodsModal } from "./components/MethodsModal";
 import { StartModeModal } from "./components/StartModeModal";
@@ -439,6 +442,9 @@ export default function App() {
   const { lang, setLang, t } = useI18n();
   const [methodsModalOpen, setMethodsModalOpen] = useState(false);
   const [workshopPackOpen, setWorkshopPackOpen] = useState(false);
+  const [whatsNewOpen, setWhatsNewOpen] = useState(false);
+  const [updateAvailable, setUpdateAvailable] = useState(false);
+  const initialBuildSigRef = useRef<string | null>(null);
   const [startModeOpen, setStartModeOpen] = useState(false);
   const [startModeIsNew, setStartModeIsNew] = useState(false);
   const startPromptedRef = useRef(false);
@@ -469,6 +475,38 @@ export default function App() {
       }
     });
     return () => unsub();
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || window.location.protocol === "file:") return;
+    let active = true;
+    const check = async () => {
+      if (document.visibilityState === "hidden") return;
+      try {
+        const res = await fetch("/api/v1/health", { cache: "no-store" });
+        if (!res.ok) return;
+        const data = (await res.json()) as { buildSignature?: string };
+        if (!active || !data.buildSignature) return;
+        if (!initialBuildSigRef.current) {
+          initialBuildSigRef.current = data.buildSignature;
+        } else if (data.buildSignature !== initialBuildSigRef.current) {
+          setUpdateAvailable(true);
+        }
+      } catch {
+        // offline or restricted mode — stay silent
+      }
+    };
+    void check();
+    const timer = window.setInterval(() => void check(), 90_000);
+    const onVis = () => {
+      if (document.visibilityState === "visible") void check();
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVis);
+    };
   }, []);
 
   const showToast = useCallback((text: string, tone: "ok" | "warn" | "err" = "ok") => {
@@ -1889,6 +1927,62 @@ export default function App() {
         </div>
       )}
 
+      <WhatsNewModal
+        open={whatsNewOpen}
+        onClose={() => {
+          setWhatsNewOpen(false);
+          try {
+            localStorage.setItem(WHATS_NEW_SEEN_KEY, "1");
+          } catch {
+            // ignore storage errors
+          }
+        }}
+        onJumpTo={(target: WhatsNewTargetId) => {
+          const scrollTo = (id: string) => {
+            window.setTimeout(() => {
+              document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+            }, 120);
+          };
+          if (target === "room-autofill") {
+            navigateToLegacyTab("room3d");
+            scrollTo("room-autofill-bar");
+            showToast("Opened Room Planner — Auto-Fill Wall & L/U Kitchen bar.", "ok");
+          } else if (target === "cnc-3d") {
+            navigateToLegacyTab("cnc");
+            showToast("Opened CNC Sim — 3D cut preview & toolpath safety.", "ok");
+          } else if (target === "nest-remnants") {
+            navigateToLegacyTab("nest");
+            scrollTo("nest-remnant-suggest");
+            showToast("Opened Sheet Nesting — Remnant Auto-Suggest.", "ok");
+          } else if (target === "bom-quote") {
+            navigateToLegacyTab("bom");
+            scrollTo("bom-quote");
+            showToast("Opened Client Quote — click Use X.Xh to auto-fill CNC run time.", "ok");
+          } else if (target === "bom-revisions") {
+            navigateToLegacyTab("bom");
+            scrollTo("bom-revisions");
+            showToast("Opened Saved Quote Versions.", "ok");
+          } else if (target === "shop-sheets") {
+            navigateToLegacyTab("shop");
+            scrollTo("shop-sheets");
+            showToast("Opened Shop Floor — Sheet-level cut tracking.", "ok");
+          } else if (target === "shop-jobsheet") {
+            navigateToLegacyTab("shop");
+            scrollTo("shop-toolbar");
+            showToast("Opened Shop Floor — click Job Sheet PDF to print QR packet.", "ok");
+          } else if (target === "shop-sync") {
+            navigateToLegacyTab("shop");
+            scrollTo("shop-toolbar");
+            showToast("Opened Shop Floor — live Firestore sync status in header.", "ok");
+          } else if (target === "dxf-audit") {
+            navigateToLegacyTab("dxf");
+            showToast("Opened DXF & Preflight — click Audit to run full safety check.", "ok");
+          } else if (target === "workshop-pack") {
+            setWorkshopPackOpen(true);
+          }
+        }}
+      />
+
       {dragOver && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-ink-950/90 dark:bg-ink-950/85 pointer-events-none">
           <div className="rounded-md border-2 border-dashed border-sky-500 bg-sky-500/10 px-10 py-12 text-center">
@@ -1901,6 +1995,18 @@ export default function App() {
 
       {/* POLYBOARD DESKTOP CAD HEADER: Menu Bar + Icon Command Toolbar + Document Tabs */}
       <header className="sticky top-0 lg:static z-40 shrink-0 bg-white dark:bg-[#08101c] select-none">
+        {updateAvailable && (
+          <div className="flex items-center justify-between gap-2 border-b border-sky-300/60 dark:border-sky-400/30 bg-sky-50 dark:bg-sky-500/15 px-3 py-1 text-[11.5px] text-sky-900 dark:text-sky-100">
+            <span>A newer version of CNC Cabinet Designer is live on the server.</span>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="inline-flex shrink-0 items-center gap-1 rounded-[4px] border border-sky-400/60 bg-white dark:bg-sky-400/20 px-2 py-0.5 text-[11px] font-semibold text-sky-800 dark:text-sky-100 hover:bg-sky-100 dark:hover:bg-sky-400/30"
+            >
+              <RefreshCw size={11} /> Refresh to Latest
+            </button>
+          </div>
+        )}
         {/* BAND 1: Classic CAD Desktop Menu Bar */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#091220] px-2.5 py-1">
           <div className="flex min-w-0 items-center gap-2">
@@ -2088,12 +2194,32 @@ export default function App() {
 
             <button
               type="button"
+              onClick={() => navigateToLegacyTab("dxf")}
+              title="Run pre-export workshop safety audit"
+              className="cad-toolbtn !px-2 !py-1 border border-slate-200 dark:border-white/[0.1] text-ink-200"
+            >
+              <ShieldCheck size={13} className={projectPreflight.blocking > 0 ? "text-red-500" : projectPreflight.warningCount > 0 ? "text-amber-500" : "text-emerald-600 dark:text-emerald-400"} />
+              <span className="hidden md:inline">Audit</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setWhatsNewOpen(true)}
+              title="What's New & Quick Jump"
+              className="cad-toolbtn !px-2 !py-1 border border-slate-200 dark:border-white/[0.1] text-sky-700 dark:text-sky-300"
+            >
+              <Sparkles size={13} />
+              <span className="hidden sm:inline">What&apos;s New</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setWorkshopPackOpen(true)}
               title={t("pack.subtitle")}
               className="cad-toolbtn !px-2 !py-1 border border-slate-200 dark:border-white/[0.1] text-sky-700 dark:text-sky-300"
             >
               <FileArchive size={13} />
-              <span className="hidden lg:inline">{t("action.workshopPack")}</span>
+              <span className="hidden sm:inline">{t("action.workshopPack")}</span>
             </button>
 
             <button
@@ -3006,6 +3132,7 @@ export default function App() {
               skipNest={skipNest}
               sizeOverride={sizeOverride}
               cutListOverrides={cutListOverrides}
+              manualSheetPlacements={manualSheetPlacements}
               setSettings={setSettingsState}
               firebaseUser={firebaseUser}
             />

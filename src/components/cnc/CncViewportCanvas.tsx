@@ -251,6 +251,7 @@ export function CncViewportCanvas({
   postController = "syntec-atc",
   workOffset = "G54",
   materialZZero = "bottom",
+  safeZ = 70,
   validationReport,
   compareK4Default = false,
   estimatedCutSeconds,
@@ -350,6 +351,7 @@ export function CncViewportCanvas({
   postController?: CncController;
   workOffset?: CncWorkOffset;
   materialZZero?: CncMaterialZZero;
+  safeZ?: number;
   validationReport?: CncValidationReport;
   compareK4Default?: boolean;
   estimatedCutSeconds: number | null;
@@ -1374,7 +1376,7 @@ export function CncViewportCanvas({
               homeX={resolvedHomeX}
               homeY={resolvedHomeY}
               bedOrientation={bedOrientation}
-              safeZ={70}
+              safeZ={safeZ}
               exactStopG61={/\bG61\b/.test(program)}
               onChangeProgress={onChangeProgress}
             />

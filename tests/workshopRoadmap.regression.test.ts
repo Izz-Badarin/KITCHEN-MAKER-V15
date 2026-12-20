@@ -5,19 +5,29 @@ import { analyzeToolpathSafety } from "../src/lib/toolpathSafety";
 import { buildUnifiedWorkshopAudit } from "../src/lib/workshopAudit";
 import {
   applyBulkStage,
+  autoFillMultiWallKitchen,
   autoFillWallCabinets,
   buildRoomLayoutPreset,
   clientQuoteExtendedHtml,
   computeCabinetShopRollups,
   computeQuotePricing,
+  computeSheetShopRollups,
   computeWallFreeSpans,
+  createQuoteRevision,
+  estimateCncHoursFromSeconds,
+  markSheetPendingCut,
   matchScannedPartEntry,
+  operatorJobSheetHtml,
   shiftChecklistHtml,
+  suggestSavedRemnantsForParts,
   type ShopPartEntry,
 } from "../src/lib/workshopOps";
+import { previewWorkshopPackManifest } from "../src/lib/workshopPack";
+import { canonicalPartId } from "../src/lib/model";
+import type { NestGroup } from "../src/lib/nesting";
 import type { CncSimMove } from "../src/lib/gcode";
 import { defaultRoomConfig } from "../src/lib/polyboard";
-import { createRectangularRoom } from "../src/lib/roomPlanner";
+import { createLShapeRoom, createRectangularRoom, createUShapeRoom } from "../src/lib/roomPlanner";
 import type { Part } from "../src/types";
 
 const S = {
@@ -225,4 +235,193 @@ assert.ok(filled.length >= 3, "Should fill free spans on both sides of door");
 const presetBuilt = buildRoomLayoutPreset("wardrobe-wall", S);
 assert.ok(presetBuilt.cabinets.length >= 3);
 
-console.log("PASS workshopRoadmap: 3D color sync, 3D CNC safety warnings, unified audit, shop floor scan/progress, quote pricing/RTL privacy, and room presets/auto-fill");
+// 7. Wave 1 Fix 1: Live safeZ threshold changes low-Z rapid findings
+const lowZRapidMove: CncSimMove[] = [
+  { lineNumber: 1, kind: "rapid", operationKind: "profile", operationId: "op1", toolNumber: 1, toolDiameter: 6, passNumber: 1, totalPasses: 1, from: [100, 100, 3], to: [400, 400, 3], feedRate: 12000, distanceMm: 424 },
+];
+assert.equal(
+  analyzeToolpathSafety({ moves: lowZRapidMove, sheetW: 1220, sheetH: 2440, thickness: 18, margin: 10, safeZ: 20 }).lowZRappids,
+  0,
+  "Z=3mm clears 10% of safeZ=20 (2mm)",
+);
+assert.equal(
+  analyzeToolpathSafety({ moves: lowZRapidMove, sheetW: 1220, sheetH: 2440, thickness: 18, margin: 10, safeZ: 70 }).lowZRappids,
+  1,
+  "Z=3mm warns when safeZ=70 (floor 5mm)",
+);
+
+// 8. Wave 1 Fix 3: All 4 rectangular walls rotate inward & sit inside room bounds
+const rectRoom = createRectangularRoom(defaultRoomConfig(), { width: 3600, depth: 2400, height: 2600 });
+const expectedRots = [0, 270, 180, 90]; // Front(north), Right(east), Back(south), Left(west)
+for (let i = 0; i < 4; i++) {
+  const wall = rectRoom.walls[i];
+  const cabs = autoFillWallCabinets({ room: rectRoom, wall, settings: S, kind: i === 1 ? "wall" : i === 2 ? "tall" : "base", unitWidthMm: 600 });
+  assert.ok(cabs.length >= 1, `Wall ${i} should generate cabinets`);
+  assert.equal(cabs[0].plan?.rotDeg, expectedRots[i], `Wall ${i} (${wall.label}) should face inward with rotDeg=${expectedRots[i]}`);
+  const swapped = Math.round(expectedRots[i] / 90) % 2 !== 0;
+  const fpW = swapped ? cabs[0].depth : cabs[0].width;
+  const fpD = swapped ? cabs[0].width : cabs[0].depth;
+  const px = cabs[0].plan!.x;
+  const pz = cabs[0].plan!.z;
+  assert.ok(px >= -1 && px + fpW <= 3601, `Wall ${i} cabinet X [${px}..${px + fpW}] must stay inside room`);
+  assert.ok(pz >= -1 && pz + fpD <= 2401, `Wall ${i} cabinet Z [${pz}..${pz + fpD}] must stay inside room`);
+}
+
+// 9. Wave 1 Upgrade 2: Sheet-level rollups & pending-only Mark Sheet Cut
+const pA = dummyPart(1, "Side L", defaultCab.id, defaultCab.name);
+const pB = dummyPart(2, "Side R", defaultCab.id, defaultCab.name);
+const pC = dummyPart(3, "Top", defaultCab.id, defaultCab.name);
+const kA = canonicalPartId(pA);
+const kB = canonicalPartId(pB);
+const kC = canonicalPartId(pC);
+const shopEntries: ShopPartEntry[] = [
+  { key: kA, part: pA, index: 1, stage: "pending", edges: "T" },
+  { key: kB, part: pB, index: 2, stage: "banded", edges: "T" },
+  { key: kC, part: pC, index: 3, stage: "assembled", edges: "T" },
+];
+const fakeGroups: NestGroup[] = [
+  {
+    key: "plywood-16.5-def",
+    material: "plywood",
+    thickness: 16.5,
+    matId: null,
+    sheetW: 1220,
+    sheetH: 2440,
+    partCount: 3,
+    avgUtil: 0.4,
+    unplaced: 0,
+    sheets: [
+      {
+        index: 0,
+        material: "plywood",
+        thickness: 16.5,
+        sheetW: 1220,
+        sheetH: 2440,
+        utilization: 0.4,
+        placed: [
+          { part: pA, x: 10, y: 10, w: 600, h: 400, rotated: false },
+          { part: pB, x: 620, y: 10, w: 600, h: 400, rotated: false },
+          { part: pC, x: 10, y: 420, w: 600, h: 400, rotated: false },
+        ],
+      },
+    ],
+  },
+];
+const sheetRollups = computeSheetShopRollups(fakeGroups, shopEntries);
+assert.equal(sheetRollups.length, 1);
+assert.equal(sheetRollups[0].totalParts, 3);
+assert.equal(sheetRollups[0].cutOrBeyond, 2);
+assert.equal(sheetRollups[0].pendingCount, 1);
+assert.equal(sheetRollups[0].pctCut, 67);
+const marked = markSheetPendingCut({ [kA]: "pending", [kB]: "banded", [kC]: "assembled" }, sheetRollups[0].partKeys);
+assert.equal(marked.changedCount, 1, "Only pending part should be promoted to cut");
+assert.equal(marked.next[kA], "cut");
+assert.equal(marked.next[kB], "banded", "Must never downgrade banded part");
+assert.equal(marked.next[kC], "assembled", "Must never downgrade assembled part");
+
+// 10. Wave 2 Upgrades: CNC time hours & quote revisions
+assert.equal(estimateCncHoursFromSeconds(0), 0);
+assert.equal(estimateCncHoursFromSeconds(120), 0.1);
+assert.equal(estimateCncHoursFromSeconds(5400), 1.5);
+const rev1 = createQuoteRevision({
+  existingCount: 0,
+  label: "Client Option A",
+  status: "sent",
+  currency: "USD",
+  pricing,
+  snapshot: {
+    markupPct: 30,
+    laborHours: 10,
+    laborRate: 40,
+    cncHours: 1.5,
+    cncRate: 60,
+    deliveryFee: 100,
+    installFee: 200,
+    discountPct: 10,
+    vatPct: 15,
+    validDays: 14,
+    language: "en",
+    showInternal: false,
+    notes: "50% deposit",
+  },
+});
+assert.equal(rev1.label, "Client Option A");
+assert.equal(rev1.status, "sent");
+assert.equal(rev1.grandTotal, Number(pricing.grandTotal.toFixed(2)));
+assert.equal(rev1.snapshot.cncHours, 1.5);
+
+// 11. Wave 3: Multi-wall L/U kitchen corner-first auto-fill (zero corner overlaps)
+const lRoom = createLShapeRoom(defaultRoomConfig(), { width: 3600, depth: 3000, height: 2600 });
+const lFill = autoFillMultiWallKitchen({ room: lRoom, settings: S, layout: "l-kitchen", includeWallCabinets: true });
+assert.equal(lFill.cornerCount, 1, "L-kitchen should place 1 explicit corner base unit");
+assert.ok(lFill.cabinets.length >= 6, "L-kitchen should populate both walls");
+const lCorner = lFill.cabinets.find((c) => c.name === "Corner Base R");
+assert.ok(lCorner && lCorner.width === 900 && lCorner.depth === 900, "L-kitchen corner base must be 900×900");
+// Verify north base units do not overlap corner X [2700..3600]
+for (const c of lFill.cabinets.filter((x) => x.name.startsWith("L-North"))) {
+  assert.ok((c.plan?.x ?? 0) + c.width <= 2701, `${c.name} must stop before L corner`);
+}
+// Verify east base units do not overlap corner Z [0..900]
+for (const c of lFill.cabinets.filter((x) => x.name.startsWith("L-East"))) {
+  assert.ok((c.plan?.z ?? 0) >= 899, `${c.name} must start after L corner`);
+}
+
+const uRoom = createUShapeRoom(defaultRoomConfig(), { width: 3600, depth: 3000, height: 2600 });
+const uFill = autoFillMultiWallKitchen({ room: uRoom, settings: S, layout: "u-kitchen", includeWallCabinets: false });
+assert.equal(uFill.cornerCount, 2, "U-kitchen should place 2 explicit corner base units");
+for (const c of uFill.cabinets.filter((x) => x.name.startsWith("U-North"))) {
+  assert.ok((c.plan?.x ?? 0) >= 899 && (c.plan?.x ?? 0) + c.width <= 2701, `${c.name} must sit cleanly between U corners`);
+}
+
+// 12. Wave 3: Remnant Auto-Suggest matcher
+const remRes = suggestSavedRemnantsForParts(
+  [pA, pB, pC],
+  [
+    { id: "rem-1", material: "plywood", matId: S.defaultPlyId ?? null, thickness: 16.5, w: 1200, h: 900, qty: 1, label: "Ply Remnant A" },
+    { id: "rem-2", material: "mdf", matId: null, thickness: 18, w: 1200, h: 900, qty: 1, label: "MDF Wrong Mat" },
+  ],
+  S,
+);
+assert.equal(remRes.suggestions.length, 1, "Only matching material & thickness remnant should be suggested");
+assert.equal(remRes.suggestions[0].remnantId, "rem-1");
+assert.ok(remRes.totalMatchedParts >= 2, "Remnant should match multiple 600×400 parts");
+assert.ok(remRes.totalAreaSavedSqM > 0);
+
+// 13. Wave 3: Operator Job Sheet PDF (EN & AR RTL + inline QR SVG + HTML escaping)
+const jobHtmlEn = operatorJobSheetHtml({
+  projectName: "Kitchen <A&B>",
+  clientName: "Sam",
+  lang: "en",
+  parts: [pA, pB],
+  groups: fakeGroups,
+  settings: S,
+  stageMap: { [kA]: "cut" },
+  auditSummary: { blockerCount: 0, warningCount: 1 },
+});
+assert.ok(jobHtmlEn.includes('dir="ltr"'));
+assert.ok(jobHtmlEn.includes("Kitchen &lt;A&amp;B&gt;"), "Must escape HTML in project name");
+assert.ok(jobHtmlEn.includes("<svg"), "Must include inline SVG QR code");
+assert.ok(jobHtmlEn.includes("Cut by:") && jobHtmlEn.includes("QC by:"));
+
+const jobHtmlAr = operatorJobSheetHtml({
+  projectName: "مطبخ",
+  lang: "ar",
+  parts: [pA],
+  groups: fakeGroups,
+  settings: S,
+});
+assert.ok(jobHtmlAr.includes('dir="rtl"'));
+assert.ok(jobHtmlAr.includes("بطاقة تشغيل المصنع"));
+
+// 14. Wave 3: Workshop Pack manifest includes 09-operator-job-sheet.html
+const packManifest = previewWorkshopPackManifest({
+  cabinets: [defaultCab],
+  settings: S,
+  includeCnc: false,
+});
+assert.ok(
+  packManifest.entries.some((e) => e.name === "09-operator-job-sheet.html"),
+  "Workshop Pack manifest must include 09-operator-job-sheet.html",
+);
+
+console.log("PASS workshopRoadmap: 3D color sync, 3D CNC safety warnings, live safeZ, unified audit, 4-wall inward rotation, shop sheet tracking, CNC hours, quote revisions, L/U corner auto-fill, remnants, operator job sheet");

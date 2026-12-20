@@ -58,6 +58,7 @@ import {
 } from "../lib/roomPlanner";
 import { emitToast } from "../lib/toast";
 import {
+  autoFillMultiWallKitchen,
   autoFillWallCabinets,
   buildRoomLayoutPreset,
   ROOM_LAYOUT_PRESETS,
@@ -139,6 +140,10 @@ export function RoomPlannerTab({
   const [drawersOpen, setDrawersOpen] = useState(false);
   const [snapPopoverOpen, setSnapPopoverOpen] = useState(false);
   const [quickRoomOpen, setQuickRoomOpen] = useState(false);
+  const [autoFillKind, setAutoFillKind] = useState<"base" | "wall" | "tall">("base");
+  const [autoFillWallId, setAutoFillWallId] = useState<string>("");
+  const [autoFillWidthMm, setAutoFillWidthMm] = useState<number>(600);
+  const [autoFillCornerMm, setAutoFillCornerMm] = useState<number>(50);
   const [confirmAutoArrange, setConfirmAutoArrange] = useState(false);
   const [dragOver3D, setDragOver3D] = useState(false);
   const [fitTrigger, setFitTrigger] = useState(1);
@@ -759,34 +764,123 @@ export function RoomPlannerTab({
           )}
         </div>
 
-        {selection.kind === "wall" && (
+        <div
+          id="room-autofill-bar"
+          className="inline-flex flex-wrap items-center gap-1 rounded-[4px] border border-slate-200 dark:border-white/[0.1] bg-slate-50/70 dark:bg-white/[0.03] px-1.5 py-0.5"
+        >
+          <select
+            aria-label="Target wall for auto-fill"
+            title="Target wall"
+            className="inp !w-auto !max-w-[110px] !py-0.5 !px-1.5 !rounded-[3px] text-[10.5px]"
+            value={
+              (selection.kind === "wall" ? selection.id : autoFillWallId) &&
+              room.walls.some((w) => w.id === (selection.kind === "wall" ? selection.id : autoFillWallId))
+                ? selection.kind === "wall"
+                  ? selection.id
+                  : autoFillWallId
+                : room.walls[0]?.id ?? ""
+            }
+            onChange={(e) => {
+              setAutoFillWallId(e.target.value);
+              handleSelect({ kind: "wall", id: e.target.value });
+            }}
+          >
+            {room.walls.map((w) => (
+              <option key={w.id} value={w.id}>
+                {w.label}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Auto-fill cabinet type"
+            className="inp !w-auto !py-0.5 !px-1.5 !rounded-[3px] text-[10.5px]"
+            value={autoFillKind}
+            onChange={(e) => setAutoFillKind(e.target.value as "base" | "wall" | "tall")}
+          >
+            <option value="base">Base</option>
+            <option value="wall">Wall</option>
+            <option value="tall">Tall</option>
+          </select>
+          <select
+            aria-label="Auto-fill unit width"
+            className="inp !w-auto !py-0.5 !px-1.5 !rounded-[3px] font-mono text-[10.5px]"
+            value={autoFillWidthMm}
+            onChange={(e) => setAutoFillWidthMm(Number(e.target.value) || 600)}
+          >
+            <option value={450}>450mm</option>
+            <option value={600}>600mm</option>
+            <option value={800}>800mm</option>
+            <option value={900}>900mm</option>
+          </select>
+          <input
+            type="number"
+            min={0}
+            max={600}
+            step={10}
+            aria-label="Corner reserve in mm"
+            title="Corner reserve clearance (mm)"
+            className="inp !w-[52px] !py-0.5 !px-1.5 !rounded-[3px] font-mono text-[10.5px] text-right tabular-nums"
+            value={autoFillCornerMm}
+            onChange={(e) => setAutoFillCornerMm(Math.max(0, Math.min(600, Number(e.target.value) || 0)))}
+          />
           <button
             type="button"
             className="cad-toolbtn"
-            title="Auto-fill selected wall with snapped base cabinets while avoiding doors and windows"
+            disabled={room.walls.length === 0}
+            title="Auto-fill target wall with snapped cabinets while avoiding doors, windows, and corner reserves"
             onClick={() => {
-              const targetWall = room.walls.find((w) => w.id === selection.id);
+              const targetId = selection.kind === "wall" ? selection.id : autoFillWallId || room.walls[0]?.id;
+              const targetWall = room.walls.find((w) => w.id === targetId) ?? room.walls[0];
               if (!targetWall) return;
               const generated = autoFillWallCabinets({
                 room,
                 wall: targetWall,
                 settings,
-                kind: "base",
-                unitWidthMm: 600,
+                kind: autoFillKind,
+                unitWidthMm: autoFillWidthMm,
+                cornerReserveMm: autoFillCornerMm,
                 startIndex: cabinets.length + 1,
               });
               if (!generated.length) {
                 emitToast("No free wall span left around openings to auto-fill.", "warn");
                 return;
               }
-              pushHistory("Auto-fill wall cabinets");
+              pushHistory(`Auto-fill ${autoFillKind} wall cabinets`);
               setCabinets((prev) => [...prev, ...generated]);
-              emitToast(`Auto-filled ${generated.length} cabinets along selected wall.`, "ok");
+              emitToast(`Auto-filled ${generated.length} ${autoFillKind} cabinet${generated.length === 1 ? "" : "s"} (${autoFillWidthMm}mm) along ${targetWall.label}.`, "ok");
             }}
           >
             <LayoutGrid size={12} /> Auto-Fill Wall
           </button>
-        )}
+          <button
+            type="button"
+            className="cad-toolbtn"
+            disabled={room.walls.length < 2}
+            title="Fill adjacent walls with corner base cabinets first and snapped runs facing inward (L or U kitchen)"
+            onClick={() => {
+              const layout = room.preset === "u-shape" ? "u-kitchen" : "l-kitchen";
+              const res = autoFillMultiWallKitchen({
+                room,
+                settings,
+                layout,
+                includeWallCabinets: true,
+                unitWidthMm: autoFillWidthMm,
+              });
+              if (!res.cabinets.length) {
+                emitToast("Could not auto-fill multi-wall kitchen on this room shape.", "warn");
+                return;
+              }
+              pushHistory(`Fill ${layout === "u-kitchen" ? "U" : "L"} Kitchen`);
+              setCabinets(() => res.cabinets);
+              emitToast(
+                `Filled ${layout === "u-kitchen" ? "U" : "L"} Kitchen: ${res.cornerCount} corner unit${res.cornerCount === 1 ? "" : "s"} + ${res.cabinets.length - res.cornerCount} run cabinets.`,
+                "ok",
+              );
+            }}
+          >
+            <LayoutGrid size={12} /> Fill {room.preset === "u-shape" ? "U" : "L"} Kitchen
+          </button>
+        </div>
 
         {/* Undo / Redo */}
         <button

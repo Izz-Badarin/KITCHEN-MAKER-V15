@@ -126,6 +126,12 @@ export function CncCut3DCanvas({
     [moves, sheet.sheetW, sheet.sheetH, sheet.thickness, margin, safeZ, activeToolDiameter, screwHoles],
   );
 
+  useEffect(() => {
+    if (safety.errorCount > 0 || safety.warningCount > 0) {
+      setWarningsOpen(true);
+    }
+  }, [safety.errorCount, safety.warningCount]);
+
   const jumpToFinding = (finding: ToolpathSafetyFinding) => {
     setSelectedWarningId(finding.id);
     if (!onChangeProgress || !moves.length) return;

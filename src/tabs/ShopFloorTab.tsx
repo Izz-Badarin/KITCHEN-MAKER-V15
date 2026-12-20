@@ -1,29 +1,40 @@
 import { useEffect, useMemo, useState } from "react";
-import { CheckCircle2, Cloud, QrCode, Printer, Search, Wrench } from "lucide-react";
+import { CheckCircle2, Cloud, Layers, QrCode, Printer, Search, Wrench } from "lucide-react";
 import type { User as FirebaseUser } from "firebase/auth";
-import type { Cabinet, PanelItem, ProjectInfo, Settings } from "../types";
+import { isCuttablePart, type Cabinet, type ManualSheetPlacementMap, type PanelItem, type ProjectInfo, type Settings } from "../types";
 import {
   allPartsMerged,
   canonicalPartId,
+  partToggleId,
   type CutListOverrides,
   type GrainOverrides,
   type RotationOverrides,
   type SizeOverrides,
   type SkipNestOverrides,
 } from "../lib/model";
+import { applyManualPlacementsToGroups, nestParts, nestingPartsSig, nestingSettingsSig } from "../lib/nesting";
 import { partMatName } from "../lib/defaults";
 import { labelsHtml, openPrintWindow } from "../lib/export";
-import { listShopLabelStages, saveShopLabelStage, type ShopLabelStage } from "../lib/firebase";
+import {
+  saveShopLabelStage,
+  saveShopLabelStagesBatch,
+  subscribeShopLabelStages,
+  type ShopLabelStage,
+} from "../lib/firebase";
 import { Btn, Empty } from "../components/ui";
 import { LabelTemplateModal } from "../components/LabelTemplateDesigner";
 import { emitToast } from "../lib/toast";
 import {
   applyBulkStage,
   computeCabinetShopRollups,
+  computeSheetShopRollups,
+  markSheetPendingCut,
   matchScannedPartEntry,
   nextShopStage,
+  operatorJobSheetHtml,
   shiftChecklistHtml,
 } from "../lib/workshopOps";
+import { useI18n } from "../lib/i18n";
 import { Tags, Undo2, ClipboardList, ScanLine } from "lucide-react";
 
 const STAGE_ORDER: ShopLabelStage[] = ["pending", "cut", "banded", "drilled", "assembled"];
@@ -87,6 +98,7 @@ export function ShopFloorTab({
   skipNest,
   sizeOverride,
   cutListOverrides,
+  manualSheetPlacements,
   setSettings,
   firebaseUser,
 }: {
@@ -99,6 +111,7 @@ export function ShopFloorTab({
   skipNest: SkipNestOverrides;
   sizeOverride: SizeOverrides;
   cutListOverrides: CutListOverrides;
+  manualSheetPlacements?: ManualSheetPlacementMap;
   setSettings?: (s: Settings) => void;
   firebaseUser?: FirebaseUser | null;
 }) {
@@ -121,7 +134,10 @@ export function ShopFloorTab({
   const [undoSnapshot, setUndoSnapshot] = useState<Record<string, ShopLabelStage> | null>(null);
   const [stageFilter, setStageFilter] = useState<ShopLabelStage | "all">("all");
   const [cabFilter, setCabFilter] = useState<string>("all");
-  const [syncNotice, setSyncNotice] = useState<string>("");
+  const { lang } = useI18n();
+  const [syncNotice, setSyncNotice] = useState<"local" | "syncing" | "live" | "saved-local">(
+    firebaseUser ? "syncing" : "local",
+  );
   const [labelDesignerOpen, setLabelDesignerOpen] = useState(false);
 
   useEffect(() => {
@@ -133,25 +149,45 @@ export function ShopFloorTab({
     }
   }, [storageKey]);
 
-  useEffect(() => {
-    if (!firebaseUser) return;
-    let cancelled = false;
-    void listShopLabelStages(firebaseUser, project.name || "Untitled Project")
-      .then((remote) => {
-        if (!cancelled && Object.keys(remote).length > 0) {
-          setStageMap((prev) => ({ ...prev, ...remote }));
-        }
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [firebaseUser, project.name]);
-
   const persistStageMap = (updated: Record<string, ShopLabelStage>) => {
     try {
       localStorage.setItem(storageKey, JSON.stringify(updated));
     } catch {}
+  };
+
+  useEffect(() => {
+    if (!firebaseUser) {
+      setSyncNotice("local");
+      return;
+    }
+    setSyncNotice("syncing");
+    const unsubscribe = subscribeShopLabelStages(
+      firebaseUser,
+      project.name || "Untitled Project",
+      (remote) => {
+        setSyncNotice("live");
+        if (Object.keys(remote).length > 0) {
+          setStageMap((prev) => {
+            const merged = { ...prev, ...remote };
+            persistStageMap(merged);
+            return merged;
+          });
+        }
+      },
+      () => {
+        setSyncNotice("saved-local");
+      },
+    );
+    return () => unsubscribe();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [firebaseUser, project.name]);
+
+  const syncBatchToCloud = (updates: Record<string, ShopLabelStage>) => {
+    if (!firebaseUser || Object.keys(updates).length === 0) return;
+    setSyncNotice("syncing");
+    void saveShopLabelStagesBatch(firebaseUser, project.name || "Untitled Project", updates)
+      .then(() => setSyncNotice("live"))
+      .catch(() => setSyncNotice("saved-local"));
   };
 
   const setPartStage = (partKey: string, nextStage: ShopLabelStage) => {
@@ -162,10 +198,10 @@ export function ShopFloorTab({
       return updated;
     });
     if (firebaseUser) {
-      setSyncNotice("Syncing to cloud…");
+      setSyncNotice("syncing");
       void saveShopLabelStage(firebaseUser, project.name || "Untitled Project", partKey, nextStage)
-        .then(() => setSyncNotice("Synced to cloud"))
-        .catch(() => setSyncNotice("Saved locally"));
+        .then(() => setSyncNotice("live"))
+        .catch(() => setSyncNotice("saved-local"));
     }
   };
 
@@ -184,13 +220,28 @@ export function ShopFloorTab({
     setUndoSnapshot(prev);
     setStageMap(next);
     persistStageMap(next);
+    const diff: Record<string, ShopLabelStage> = {};
+    for (const k of keys) {
+      if ((prev[k] ?? "pending") !== targetStage) diff[k] = targetStage;
+    }
+    syncBatchToCloud(diff);
     emitToast(`Marked ${changedCount} part${changedCount === 1 ? "" : "s"} as ${STAGE_LABEL[targetStage]}.`, "ok");
   };
 
   const handleUndo = () => {
     if (!undoSnapshot) return;
+    const prevSnapshot = stageMap;
     setStageMap(undoSnapshot);
     persistStageMap(undoSnapshot);
+    const diff: Record<string, ShopLabelStage> = {};
+    const allKeys = new Set([...Object.keys(prevSnapshot), ...Object.keys(undoSnapshot)]);
+    allKeys.forEach((k) => {
+      const oldVal = undoSnapshot[k] ?? "pending";
+      if ((prevSnapshot[k] ?? "pending") !== oldVal) {
+        diff[k] = oldVal;
+      }
+    });
+    syncBatchToCloud(diff);
     setUndoSnapshot(null);
     emitToast("Undid last shop-floor status change.", "ok");
   };
@@ -252,6 +303,41 @@ export function ShopFloorTab({
     [enriched, cabinets],
   );
 
+  const nestPartsForShop = useMemo(
+    () => parts.filter((p) => isCuttablePart(p) && !skipNest[partToggleId(p)]),
+    [parts, skipNest],
+  );
+  const nestPartsSig = useMemo(() => nestingPartsSig(nestPartsForShop), [nestPartsForShop]);
+  const nestSettingsSig = useMemo(() => nestingSettingsSig(settings), [settings]);
+  const nestedGroups = useMemo(() => {
+    if (!nestPartsForShop.length) return [];
+    const raw = nestParts(nestPartsForShop, settings);
+    return manualSheetPlacements ? applyManualPlacementsToGroups(raw, manualSheetPlacements, settings) : raw;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nestPartsSig, nestSettingsSig, manualSheetPlacements]);
+
+  const sheetRollups = useMemo(
+    () => computeSheetShopRollups(nestedGroups, enriched),
+    [nestedGroups, enriched],
+  );
+
+  const handleMarkSheetCut = (label: string, partKeys: string[]) => {
+    const { next, prev, changedCount } = markSheetPendingCut(stageMap, partKeys);
+    if (!changedCount) {
+      emitToast(`${label}: no queued parts left to mark cut.`, "ok");
+      return;
+    }
+    setUndoSnapshot(prev);
+    setStageMap(next);
+    persistStageMap(next);
+    const diff: Record<string, ShopLabelStage> = {};
+    for (const k of partKeys) {
+      if ((prev[k] ?? "pending") !== next[k]) diff[k] = next[k]!;
+    }
+    syncBatchToCloud(diff);
+    emitToast(`Marked ${changedCount} queued part${changedCount === 1 ? "" : "s"} cut on ${label}.`, "ok");
+  };
+
   if (!parts.length) {
     return (
       <div className="cad-pane flex flex-1 min-h-0 items-center justify-center p-6">
@@ -267,7 +353,7 @@ export function ShopFloorTab({
   return (
     <div className="space-y-4 pb-8 anim-rise">
       {/* Header & Stage Progress Strip */}
-      <div className="card p-4">
+      <div id="shop-toolbar" className="card p-4 scroll-mt-12">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="font-display text-[16px] font-bold text-ink-100 flex items-center gap-2">
@@ -278,12 +364,26 @@ export function ShopFloorTab({
               Tap any panel card to advance station status ({STAGE_ORDER.map((s) => STAGE_LABEL[s]).join(" → ")}).
             </p>
           </div>
-          <div className="flex items-center gap-2">
-            {firebaseUser && (
-              <span className="inline-flex items-center gap-1 rounded-[4px] border border-emerald-400/40 bg-emerald-500/10 px-2 py-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
-                <Cloud size={12} /> {syncNotice || "Cloud sync active"}
-              </span>
-            )}
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className={`inline-flex items-center gap-1 text-[11px] font-medium whitespace-nowrap ${
+                syncNotice === "live"
+                  ? "text-emerald-700 dark:text-emerald-300"
+                  : syncNotice === "syncing"
+                    ? "text-sky-700 dark:text-sky-300"
+                    : "text-ink-400"
+              }`}
+              title={firebaseUser ? "Live cross-device Firestore sync" : "Sign in to enable live cross-device shop floor sync"}
+            >
+              <Cloud size={12} />
+              {syncNotice === "live"
+                ? "Live Sync"
+                : syncNotice === "syncing"
+                  ? "Syncing…"
+                  : syncNotice === "saved-local"
+                    ? "Saved Locally"
+                    : "Local Only"}
+            </span>
             {setSettings && (
               <Btn
                 size="sm"
@@ -299,6 +399,25 @@ export function ShopFloorTab({
               title="Print compact shift checklist table for visible parts"
             >
               <ClipboardList size={12} /> Shift Checklist
+            </Btn>
+            <Btn
+              size="sm"
+              variant="primary"
+              onClick={() =>
+                openPrintWindow(
+                  operatorJobSheetHtml({
+                    projectName: project.name || "Untitled Project",
+                    lang: lang === "ar" ? "ar" : "en",
+                    parts,
+                    groups: nestedGroups,
+                    settings,
+                    stageMap,
+                  }),
+                )
+              }
+              title="Print Operator Job Sheet PDF with nested sheet list, edge-banding totals, inline QR codes, and QC sign-off"
+            >
+              <Printer size={12} /> Job Sheet PDF
             </Btn>
             <Btn
               size="sm"
@@ -392,6 +511,53 @@ export function ShopFloorTab({
             </Btn>
           )}
         </div>
+
+        {sheetRollups.length > 0 && (
+          <div id="shop-sheets" className="pt-2 border-t border-slate-200 dark:border-white/[0.06] space-y-1.5 scroll-mt-12">
+            <div className="flex items-center justify-between gap-2 text-[10.5px] font-semibold uppercase tracking-wider text-ink-400">
+              <span className="inline-flex items-center gap-1.5">
+                <Layers size={12} /> Nested Sheets ({sheetRollups.length})
+              </span>
+              <span className="font-mono font-normal normal-case tracking-normal">
+                One-click promotes queued parts only (never downgrades)
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+              {sheetRollups.map((sr) => (
+                <div
+                  key={sr.sheetKey}
+                  className="rounded-[4px] border border-slate-200 dark:border-white/[0.08] bg-slate-50/60 dark:bg-white/[0.02] px-2.5 py-2 flex flex-col gap-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2 text-[11.5px]">
+                    <span className="font-semibold text-ink-100 truncate">{sr.label}</span>
+                    <span className="font-mono text-[10.5px] text-ink-400 tabular-nums shrink-0">
+                      {sr.cutOrBeyond}/{sr.totalParts} · {sr.pctCut}%
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-white/[0.08]">
+                    <div
+                      className="h-full bg-sky-500 transition-all"
+                      style={{ width: `${sr.pctCut}%` }}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] text-ink-400 tabular-nums">
+                      {sr.pendingCount === 0 ? "All cut or beyond" : `${sr.pendingCount} queued`}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={sr.pendingCount === 0}
+                      onClick={() => handleMarkSheetCut(sr.label, sr.partKeys)}
+                      className="rounded-[3px] border border-sky-400/50 bg-sky-50 px-2 py-0.5 text-[10.5px] font-semibold text-sky-800 hover:bg-sky-100 disabled:opacity-40 disabled:cursor-not-allowed dark:border-sky-400/35 dark:bg-sky-400/15 dark:text-sky-200 dark:hover:bg-sky-400/25 whitespace-nowrap shrink-0"
+                    >
+                      Mark Sheet Cut
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {cabinetRollups.length > 0 && (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 pt-2 border-t border-slate-200 dark:border-white/[0.06]">

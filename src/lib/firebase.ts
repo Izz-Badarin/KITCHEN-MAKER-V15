@@ -9,11 +9,13 @@ import {
   getDocs,
   getFirestore,
   limit,
+  onSnapshot,
   orderBy,
   query,
   serverTimestamp,
   setDoc,
   updateDoc,
+  where,
   writeBatch,
   type Firestore,
 } from "firebase/firestore";
@@ -408,6 +410,81 @@ export async function saveShopLabelStage(
   }
 }
 
+export async function saveShopLabelStagesBatch(
+  user: FirebaseUser,
+  projectIdRaw: string,
+  updates: Record<string, ShopLabelStage>,
+): Promise<void> {
+  if (!db) return;
+  const entries = Object.entries(updates).filter(([partKey, stage]) =>
+    Boolean(partKey) && (stage === "pending" || stage === "cut" || stage === "banded" || stage === "drilled" || stage === "assembled"),
+  );
+  if (entries.length === 0) return;
+  const projectId = sanitizeId(projectIdRaw);
+  const path = `users/${user.uid}/projects/${projectId}/shopLabels`;
+  const CHUNK_SIZE = 400;
+  try {
+    for (let i = 0; i < entries.length; i += CHUNK_SIZE) {
+      const slice = entries.slice(i, i + CHUNK_SIZE);
+      const batch = writeBatch(db);
+      for (const [partKey, stage] of slice) {
+        const labelId = sanitizeId(partKey);
+        const ref = doc(db, "users", user.uid, "projects", projectId, "shopLabels", labelId);
+        batch.set(
+          ref,
+          {
+            ownerUid: user.uid,
+            projectId,
+            partKey: partKey.slice(0, 160),
+            stage,
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true },
+        );
+      }
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export function subscribeShopLabelStages(
+  user: FirebaseUser,
+  projectIdRaw: string,
+  onUpdate: (stages: Record<string, ShopLabelStage>) => void,
+  onError?: (err: unknown) => void,
+): () => void {
+  if (!db) return () => {};
+  const projectId = sanitizeId(projectIdRaw);
+  const path = `users/${user.uid}/projects/${projectId}/shopLabels`;
+  const q = query(
+    collection(db, "users", user.uid, "projects", projectId, "shopLabels"),
+    where("ownerUid", "==", user.uid),
+    limit(200),
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const out: Record<string, ShopLabelStage> = {};
+      snap.docs.forEach((d) => {
+        const data = d.data();
+        if (typeof data.partKey === "string" && typeof data.stage === "string") {
+          out[data.partKey] = data.stage as ShopLabelStage;
+        }
+      });
+      onUpdate(out);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        if (onError) onError(wrapped);
+      }
+    },
+  );
+}
+
 export async function listShopLabelStages(
   user: FirebaseUser,
   projectIdRaw: string,
@@ -416,7 +493,13 @@ export async function listShopLabelStages(
   const projectId = sanitizeId(projectIdRaw);
   const path = `users/${user.uid}/projects/${projectId}/shopLabels`;
   try {
-    const snap = await getDocs(query(collection(db, "users", user.uid, "projects", projectId, "shopLabels"), limit(200)));
+    const snap = await getDocs(
+      query(
+        collection(db, "users", user.uid, "projects", projectId, "shopLabels"),
+        where("ownerUid", "==", user.uid),
+        limit(200),
+      ),
+    );
     const out: Record<string, ShopLabelStage> = {};
     snap.docs.forEach((d) => {
       const data = d.data();

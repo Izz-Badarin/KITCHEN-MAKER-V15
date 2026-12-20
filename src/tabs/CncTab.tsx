@@ -99,6 +99,9 @@ import { CncViewportCanvas } from "../components/cnc/CncViewportCanvas";
 import { CncMachineModal } from "../components/cnc/CncMachineModal";
 import { CncToolLibraryModal } from "../components/cnc/CncToolLibraryModal";
 import { CncBottomPanel } from "../components/cnc/CncBottomPanel";
+import { WorkshopAuditModal } from "../components/WorkshopAuditModal";
+import { buildUnifiedWorkshopAudit } from "../lib/workshopAudit";
+import { ShieldAlert, ShieldCheck } from "lucide-react";
 
 const EMPTY_NEST_PROGRESS: NestRunProgress = { running: false, phase: "Waiting to nest", done: 0, total: 0, groups: [] };
 const EMPTY_PART_LAYOUT: Record<number, { x: number; y: number }> = {};
@@ -511,6 +514,8 @@ export function CncTab({
   const [batchAcknowledged, setBatchAcknowledged] = useState(false);
   const [batchExportMessage, setBatchExportMessage] = useState("");
   const [hasSimulated, setHasSimulated] = useState(false);
+  const [auditOpen, setAuditOpen] = useState(false);
+  const [pendingAuditAction, setPendingAuditAction] = useState<(() => void) | null>(null);
 
   // Sync SafeZ, Home/Park & RPM when machine profile changes
   const profileId = profile?.id ?? "";
@@ -1471,7 +1476,77 @@ export function CncTab({
 
   const activeSheetLabel = placedSheet ? formatCncSheetLabel(settings, placedSheet, placedSheet.index) : "Sheet 1";
 
-  const handleDownloadCurrent = () => {
+  const auditReport = useMemo(() => {
+    const toolpathSafetyInputs =
+      placedSheet && threeDMoves.length > 0
+        ? [
+            {
+              moves: threeDMoves,
+              sheetW: placedSheet.sheetW,
+              sheetH: placedSheet.sheetH,
+              thickness: placedSheet.thickness,
+              margin,
+              safeZ,
+              toolDiameter: activeTool?.diameter ?? 6,
+              screwHoles,
+            },
+          ]
+        : [];
+    return buildUnifiedWorkshopAudit({
+      cabinets,
+      settings: {
+        ...settings,
+        cncSimulation: {
+          ...(settings.cncSimulation ?? {}),
+          safeZ,
+          origin,
+          materialZZero,
+          grooveDepth,
+          tabCount,
+          tabWidth,
+          tabThickness,
+          playbackSpeed,
+          showToolEnvelope,
+          showTabMarkers,
+          exactStopG61,
+        },
+      },
+      panels,
+      sizeOverride,
+      grain,
+      rotation,
+      skipNest,
+      cutListOverrides,
+      toolpathSafetyInputs,
+    });
+  }, [
+    placedSheet,
+    threeDMoves,
+    margin,
+    safeZ,
+    activeTool?.diameter,
+    screwHoles,
+    cabinets,
+    settings,
+    origin,
+    materialZZero,
+    grooveDepth,
+    tabCount,
+    tabWidth,
+    tabThickness,
+    playbackSpeed,
+    showToolEnvelope,
+    showTabMarkers,
+    exactStopG61,
+    panels,
+    sizeOverride,
+    grain,
+    rotation,
+    skipNest,
+    cutListOverrides,
+  ]);
+
+  const executeDownloadCurrent = () => {
     if (!validationReport.canExport || !activeProgram) return;
     const payload = isSyntecOutput ? toSyntecCrlf(activeProgram) : activeProgram;
     const fname =
@@ -1484,7 +1559,17 @@ export function CncTab({
     emitToast(`Downloaded ${fname}.`, "ok");
   };
 
-  const handleDownloadAllSheets = (allProjectGroups = false) => {
+  const handleDownloadCurrent = () => {
+    if (!validationReport.canExport || !activeProgram) return;
+    if (auditReport.blocking > 0) {
+      setPendingAuditAction(() => executeDownloadCurrent);
+      setAuditOpen(true);
+      return;
+    }
+    executeDownloadCurrent();
+  };
+
+  const executeDownloadAllSheets = (allProjectGroups = false) => {
     if (!validationReport.canExport || !configuredProfile) return;
     const targetGroups = allProjectGroups ? groups : activeGroup ? [activeGroup] : [];
     if (!targetGroups.length) return;
@@ -1567,6 +1652,16 @@ export function CncTab({
     downloadBlob(safeZip, new Blob([zipBytes as unknown as BlobPart], { type: "application/zip" }));
     setBatchExportMessage(`Exported ${files.length} ready NC files into ${safeZip}.`);
     emitToast(`Exported ${files.length} NC files to ${safeZip}.`, "ok");
+  };
+
+  const handleDownloadAllSheets = (allProjectGroups = false) => {
+    if (!validationReport.canExport || !configuredProfile) return;
+    if (auditReport.blocking > 0) {
+      setPendingAuditAction(() => () => executeDownloadAllSheets(allProjectGroups));
+      setAuditOpen(true);
+      return;
+    }
+    executeDownloadAllSheets(allProjectGroups);
   };
 
   // Keyboard shortcuts
@@ -1807,6 +1902,18 @@ export function CncTab({
               title="Run & inspect safety diagnostics"
             >
               <CheckCircle2 size={12} /> {validationReport.errors.length > 0 ? `Check (${validationReport.errors.length}E)` : "Valid"}
+            </Btn>
+            <Btn
+              size="sm"
+              variant={auditReport.blocking > 0 ? "danger" : auditReport.warnings > 0 ? "warn" : "default"}
+              className="whitespace-nowrap shrink-0"
+              onClick={() => {
+                setPendingAuditAction(null);
+                setAuditOpen(true);
+              }}
+              title="Open unified pre-export workshop safety audit"
+            >
+              {auditReport.blocking > 0 ? <ShieldAlert size={12} /> : <ShieldCheck size={12} />} {auditReport.label}
             </Btn>
             <Btn
               size="sm"
@@ -2158,6 +2265,7 @@ export function CncTab({
           onSheetIndexChange={setSheetIndex}
           margin={margin}
           origin={origin}
+          safeZ={safeZ}
           focusBoard={focusBoard}
           onFocusBoard={setFocusBoard}
           partOrder={partOrder}
@@ -2646,6 +2754,34 @@ export function CncTab({
         profile={profile}
         settings={settings}
         onUpdateSettings={setSettings}
+      />
+      <WorkshopAuditModal
+        open={auditOpen}
+        onClose={() => {
+          setAuditOpen(false);
+          setPendingAuditAction(null);
+        }}
+        report={auditReport}
+        onNavigate={(issue) => {
+          setAuditOpen(false);
+          setPendingAuditAction(null);
+          if (issue.targetTab === "cnc") {
+            setBottomCollapsed(false);
+          } else {
+            emitToast(`Inspect in ${issue.targetTab?.toUpperCase() || "design"} tab: ${issue.area}`, "warn");
+          }
+        }}
+        onProceedExport={
+          pendingAuditAction
+            ? () => {
+                const run = pendingAuditAction;
+                setAuditOpen(false);
+                setPendingAuditAction(null);
+                run();
+              }
+            : undefined
+        }
+        exportLabel="Export NC Anyway"
       />
     </div>
   );

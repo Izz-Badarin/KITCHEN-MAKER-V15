@@ -16,7 +16,12 @@ import type {
   SkipNestOverrides,
 } from "../lib/model";
 import { downloadBlob } from "../lib/export";
-import { createWorkshopPackZip, previewWorkshopPackManifest } from "../lib/workshopPack";
+import {
+  collectToolpathSafetyInputsForGroups,
+  createWorkshopPackZip,
+  previewWorkshopPackManifest,
+  resolveNestGroups,
+} from "../lib/workshopPack";
 import { buildUnifiedWorkshopAudit, type UnifiedAuditIssue } from "../lib/workshopAudit";
 import { WorkshopAuditModal } from "./WorkshopAuditModal";
 import { useI18n } from "../lib/i18n";
@@ -64,23 +69,6 @@ export function WorkshopPackModal({
 
   const hasContent = cabinets.length > 0 || (project?.panels?.length ?? 0) > 0;
 
-  const auditReport = useMemo(
-    () =>
-      open && hasContent
-        ? buildUnifiedWorkshopAudit({
-            cabinets,
-            settings,
-            panels: project?.panels ?? [],
-            sizeOverride,
-            grain,
-            rotation,
-            skipNest,
-            cutListOverrides,
-          })
-        : null,
-    [open, hasContent, cabinets, settings, project?.panels, sizeOverride, grain, rotation, skipNest, cutListOverrides],
-  );
-
   const packInput = useMemo(
     () => ({
       cabinets,
@@ -98,6 +86,28 @@ export function WorkshopPackModal({
     }),
     [cabinets, settings, project, customers, library, grain, rotation, skipNest, sizeOverride, cutListOverrides, manualSheetPlacements, includeCnc],
   );
+
+  const auditReport = useMemo(() => {
+    if (!open || !hasContent) return null;
+    let toolpathSafetyInputs = undefined;
+    try {
+      const { groups } = resolveNestGroups(packInput);
+      toolpathSafetyInputs = collectToolpathSafetyInputsForGroups(groups, settings);
+    } catch {
+      toolpathSafetyInputs = undefined;
+    }
+    return buildUnifiedWorkshopAudit({
+      cabinets,
+      settings,
+      panels: project?.panels ?? [],
+      sizeOverride,
+      grain,
+      rotation,
+      skipNest,
+      cutListOverrides,
+      toolpathSafetyInputs,
+    });
+  }, [open, hasContent, packInput, cabinets, settings, project?.panels, sizeOverride, grain, rotation, skipNest, cutListOverrides]);
 
   const manifest = useMemo(() => {
     if (!open || !hasContent) return null;
