@@ -22,7 +22,11 @@ export type WhatsNewTargetId =
   | "shop-jobsheet"
   | "shop-sync"
   | "dxf-audit"
-  | "workshop-pack";
+  | "workshop-pack"
+  | "cost-optimizer"
+  | "cnc-presets"
+  | "batch-nesting"
+  | "quote-approval";
 
 interface WhatsNewItem {
   id: WhatsNewTargetId;
@@ -113,9 +117,41 @@ const WHATS_NEW_ITEMS: WhatsNewItem[] = [
       "Single archive with cut lists, drilling CSV, DXFs, CNC NC files, labels, BOM, client quote, backup, and operator job sheet.",
     icon: <Package size={15} className="text-sky-600 dark:text-sky-400" />,
   },
+  {
+    id: "cost-optimizer",
+    title: "Machine Cost & Waste Optimizer + Quick Remnant Capture",
+    location: "Production → Sheet Nesting",
+    description:
+      "Compare packing strategies and sheet sizes for lowest total job cost, and save usable leftover rectangles straight from any sheet.",
+    icon: <Layers size={15} className="text-emerald-600 dark:text-emerald-400" />,
+  },
+  {
+    id: "cnc-presets",
+    title: "Custom CNC Speed & Feed Presets",
+    location: "CNC → CNC Sim",
+    description:
+      "Reusable RPM, feed, plunge (4500 default), and step-down profiles per material with automatic 3D safety warning launch.",
+    icon: <Cpu size={15} className="text-sky-600 dark:text-sky-400" />,
+  },
+  {
+    id: "batch-nesting",
+    title: "Multi-Project Batch Nesting Across Jobs",
+    location: "Production → Sheet Nesting",
+    description:
+      "Combine cut lists from multiple saved projects by shared material and thickness while keeping per-project labels and cost tracking.",
+    icon: <Layers size={15} className="text-sky-600 dark:text-sky-400" />,
+  },
+  {
+    id: "quote-approval",
+    title: "Client Quote Approval Link & Roll/Elevation PDFs",
+    location: "Production → BOM & Costing · Room Planner",
+    description:
+      "Share read-only approval links for client sign-off, print edge-banding roll purchase lists, and export scaled wall elevation PDFs.",
+    icon: <Printer size={15} className="text-emerald-600 dark:text-emerald-400" />,
+  },
 ];
 
-export const WHATS_NEW_SEEN_KEY = "cnc-whats-new-seen:v11-wave2";
+export const WHATS_NEW_SEEN_KEY = "cnc-whats-new-seen:v11-wave3";
 
 export function WhatsNewModal({
   open,

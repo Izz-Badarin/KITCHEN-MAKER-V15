@@ -27,3 +27,18 @@ if (dryRun) {
 pkg.version = next;
 fs.writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`, "utf8");
 console.log(`Version bumped: ${current} -> ${next}`);
+
+const swPath = path.resolve(__dirname, "..", "public", "sw.js");
+if (fs.existsSync(swPath)) {
+  const swRaw = fs.readFileSync(swPath, "utf8");
+  const swMatch = swRaw.match(/const CACHE = "cnc-cabinet-designer-v(\d+)";/);
+  if (swMatch) {
+    const nextCacheNum = Number(swMatch[1]) + 1;
+    const swNext = swRaw.replace(
+      /const CACHE = "cnc-cabinet-designer-v\d+";/,
+      `const CACHE = "cnc-cabinet-designer-v${nextCacheNum}";`,
+    );
+    fs.writeFileSync(swPath, swNext, "utf8");
+    console.log(`Service worker cache bumped: v${swMatch[1]} -> v${nextCacheNum}`);
+  }
+}

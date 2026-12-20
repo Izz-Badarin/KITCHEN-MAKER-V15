@@ -108,6 +108,8 @@ import { UserSelectModal, SKIP_USER_GATE_KEY } from "./components/UserSelectModa
 import { ProjectExplorer, type ZoneSelection } from "./components/ProjectExplorer";
 import { QuickAddWizardModal } from "./components/QuickAddWizardModal";
 import { WorkshopPackModal } from "./components/WorkshopPackModal";
+import { WorkshopAuditModal } from "./components/WorkshopAuditModal";
+import { buildUnifiedWorkshopAudit } from "./lib/workshopAudit";
 import { WhatsNewModal, WHATS_NEW_SEEN_KEY, type WhatsNewTargetId } from "./components/WhatsNewModal";
 import { useI18n, type I18nKey } from "./lib/i18n";
 import { MethodsModal } from "./components/MethodsModal";
@@ -442,8 +444,17 @@ export default function App() {
   const { lang, setLang, t } = useI18n();
   const [methodsModalOpen, setMethodsModalOpen] = useState(false);
   const [workshopPackOpen, setWorkshopPackOpen] = useState(false);
+  const [globalAuditOpen, setGlobalAuditOpen] = useState(false);
   const [whatsNewOpen, setWhatsNewOpen] = useState(false);
+  const [whatsNewUnread, setWhatsNewUnread] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(WHATS_NEW_SEEN_KEY) !== "1";
+    } catch {
+      return false;
+    }
+  });
   const [updateAvailable, setUpdateAvailable] = useState(false);
+  const waitingSwRegRef = useRef<ServiceWorkerRegistration | null>(null);
   const initialBuildSigRef = useRef<string | null>(null);
   const [startModeOpen, setStartModeOpen] = useState(false);
   const [startModeIsNew, setStartModeIsNew] = useState(false);
@@ -502,10 +513,17 @@ export default function App() {
       if (document.visibilityState === "visible") void check();
     };
     document.addEventListener("visibilitychange", onVis);
+    const onSwUpdate = (ev: Event) => {
+      const reg = (ev as CustomEvent<{ reg?: ServiceWorkerRegistration }>).detail?.reg;
+      if (reg) waitingSwRegRef.current = reg;
+      setUpdateAvailable(true);
+    };
+    window.addEventListener("cnc:sw-update", onSwUpdate);
     return () => {
       active = false;
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", onVis);
+      window.removeEventListener("cnc:sw-update", onSwUpdate);
     };
   }, []);
 
@@ -1125,6 +1143,23 @@ export default function App() {
   const projectPreflight = useMemo(
     () => summarizeProductionIssues(collectProductionIssues(settledCabinets, settledSettings, settledPanels, settledSizeOverride, grain, rotation, skipNest, cutListOverrides)),
     [settledCabinets, settledSettings, settledPanels, settledSizeOverride, grain, rotation, skipNest, cutListOverrides],
+  );
+
+  const globalAuditReport = useMemo(
+    () =>
+      globalAuditOpen
+        ? buildUnifiedWorkshopAudit({
+            cabinets,
+            settings,
+            panels,
+            sizeOverride,
+            grain,
+            rotation,
+            skipNest,
+            cutListOverrides,
+          })
+        : null,
+    [globalAuditOpen, cabinets, settings, panels, sizeOverride, grain, rotation, skipNest, cutListOverrides],
   );
 
   const requestProductionAction = useCallback(
@@ -1931,6 +1966,7 @@ export default function App() {
         open={whatsNewOpen}
         onClose={() => {
           setWhatsNewOpen(false);
+          setWhatsNewUnread(false);
           try {
             localStorage.setItem(WHATS_NEW_SEEN_KEY, "1");
           } catch {
@@ -1975,13 +2011,42 @@ export default function App() {
             scrollTo("shop-toolbar");
             showToast("Opened Shop Floor — live Firestore sync status in header.", "ok");
           } else if (target === "dxf-audit") {
-            navigateToLegacyTab("dxf");
-            showToast("Opened DXF & Preflight — click Audit to run full safety check.", "ok");
+            setGlobalAuditOpen(true);
           } else if (target === "workshop-pack") {
             setWorkshopPackOpen(true);
+          } else if (target === "cost-optimizer") {
+            navigateToLegacyTab("nest");
+            scrollTo("nest-cost-optimizer");
+            showToast("Opened Sheet Nesting — Machine Cost & Waste Optimizer.", "ok");
+          } else if (target === "cnc-presets") {
+            navigateToLegacyTab("cnc");
+            showToast("Opened CNC Sim — Speed & Feed Presets.", "ok");
+          } else if (target === "batch-nesting") {
+            navigateToLegacyTab("nest");
+            scrollTo("nest-batch-panel");
+            showToast("Opened Sheet Nesting — Multi-Project Batch Nesting.", "ok");
+          } else if (target === "quote-approval") {
+            navigateToLegacyTab("bom");
+            scrollTo("bom-quote");
+            showToast("Opened BOM & Costing — Client Quote Approval Link & Roll PDF.", "ok");
           }
         }}
       />
+
+      {globalAuditReport && (
+        <WorkshopAuditModal
+          open={globalAuditOpen}
+          onClose={() => setGlobalAuditOpen(false)}
+          report={globalAuditReport}
+          onNavigate={(issue) => {
+            setGlobalAuditOpen(false);
+            if (issue.cabinetId && cabinets.some((c) => c.id === issue.cabinetId)) {
+              setSelectedId(issue.cabinetId);
+            }
+            if (issue.targetTab) navigateToLegacyTab(issue.targetTab);
+          }}
+        />
+      )}
 
       {dragOver && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-ink-950/90 dark:bg-ink-950/85 pointer-events-none">
@@ -2000,7 +2065,15 @@ export default function App() {
             <span>A newer version of CNC Cabinet Designer is live on the server.</span>
             <button
               type="button"
-              onClick={() => window.location.reload()}
+              onClick={() => {
+                const waiting = waitingSwRegRef.current?.waiting;
+                if (waiting) {
+                  waiting.postMessage({ type: "SKIP_WAITING" });
+                  window.setTimeout(() => window.location.reload(), 250);
+                } else {
+                  window.location.reload();
+                }
+              }}
               className="inline-flex shrink-0 items-center gap-1 rounded-[4px] border border-sky-400/60 bg-white dark:bg-sky-400/20 px-2 py-0.5 text-[11px] font-semibold text-sky-800 dark:text-sky-100 hover:bg-sky-100 dark:hover:bg-sky-400/30"
             >
               <RefreshCw size={11} /> Refresh to Latest
@@ -2194,8 +2267,8 @@ export default function App() {
 
             <button
               type="button"
-              onClick={() => navigateToLegacyTab("dxf")}
-              title="Run pre-export workshop safety audit"
+              onClick={() => setGlobalAuditOpen(true)}
+              title="Open unified pre-export workshop safety audit"
               className="cad-toolbtn !px-2 !py-1 border border-slate-200 dark:border-white/[0.1] text-ink-200"
             >
               <ShieldCheck size={13} className={projectPreflight.blocking > 0 ? "text-red-500" : projectPreflight.warningCount > 0 ? "text-amber-500" : "text-emerald-600 dark:text-emerald-400"} />
@@ -2204,12 +2277,29 @@ export default function App() {
 
             <button
               type="button"
-              onClick={() => setWhatsNewOpen(true)}
-              title="What's New & Quick Jump"
-              className="cad-toolbtn !px-2 !py-1 border border-slate-200 dark:border-white/[0.1] text-sky-700 dark:text-sky-300"
+              onClick={() => {
+                setWhatsNewOpen(true);
+                setWhatsNewUnread(false);
+                try {
+                  localStorage.setItem(WHATS_NEW_SEEN_KEY, "1");
+                } catch {
+                  // ignore
+                }
+              }}
+              title={whatsNewUnread ? "New workshop updates available — click to review" : "What's New & Quick Jump"}
+              className={`cad-toolbtn !px-2 !py-1 border text-sky-700 dark:text-sky-300 ${
+                whatsNewUnread
+                  ? "border-sky-500/60 bg-sky-50 dark:bg-sky-500/15"
+                  : "border-slate-200 dark:border-white/[0.1]"
+              }`}
             >
               <Sparkles size={13} />
               <span className="hidden sm:inline">What&apos;s New</span>
+              {whatsNewUnread && (
+                <span className="ml-0.5 font-mono text-[9.5px] font-bold uppercase tracking-wide text-sky-700 dark:text-sky-200">
+                  NEW
+                </span>
+              )}
             </button>
 
             <button

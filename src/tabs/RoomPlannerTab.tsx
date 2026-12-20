@@ -35,6 +35,7 @@ import {
   openPrintWindow,
   svgToPngDataUrl,
 } from "../lib/export";
+import { wallElevationPdfHtml } from "../lib/workshopPdfs";
 import { ThreeCanvas } from "../components/ThreeCanvas";
 import {
   CATALOG_DRAG_MIME,
@@ -1156,6 +1157,18 @@ export function RoomPlannerTab({
           title="Print Client Presentation Pack (3D PNG + Front Elevation + Finishes + Quote)"
         >
           <FileText size={12} /> {exportingPack ? "Preparing..." : "Presentation Pack"}
+        </button>
+        <button
+          type="button"
+          className="cad-toolbtn"
+          disabled={room.walls.length === 0}
+          onClick={() => {
+            openPrintWindow(wallElevationPdfHtml(room, cabinets, settings, project));
+            emitToast("Opened scaled Wall Elevation PDF sheets.", "ok");
+          }}
+          title="Print scaled wall elevation PDF sheets with cabinet & gap dimensions"
+        >
+          <FileText size={12} /> Wall Elevations PDF
         </button>
         <button
           type="button"

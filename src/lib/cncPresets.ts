@@ -1,0 +1,135 @@
+export interface CncSpeedFeedPreset {
+  id: string;
+  name: string;
+  material: string;
+  operation: "cutout" | "groove" | "pocket" | "drill";
+  spindleRpm: number;
+  feedRate: number;
+  plungeRate: number;
+  stepDownMm: number;
+  notes?: string;
+  builtIn?: boolean;
+}
+
+export const CNC_PRESETS_STORAGE_KEY = "cnc-speed-feed-presets:v1";
+
+export const DEFAULT_ROUTER_PLUNGE_MM_MIN = 4500;
+
+export const BUILT_IN_CNC_PRESETS: CncSpeedFeedPreset[] = [
+  {
+    id: "builtin-melamine-18-cut",
+    name: "18mm Melamine — Nesting Cutout",
+    material: "Melamine 18mm",
+    operation: "cutout",
+    spindleRpm: 18000,
+    feedRate: 14000,
+    plungeRate: DEFAULT_ROUTER_PLUNGE_MM_MIN,
+    stepDownMm: 9.5,
+    notes: "Balanced edge finish with compression bit; 2-pass through-cut.",
+    builtIn: true,
+  },
+  {
+    id: "builtin-birch-18-cut",
+    name: "18mm Birch Plywood — Profile Cut",
+    material: "Plywood 18mm",
+    operation: "cutout",
+    spindleRpm: 18000,
+    feedRate: 12000,
+    plungeRate: DEFAULT_ROUTER_PLUNGE_MM_MIN,
+    stepDownMm: 6.5,
+    notes: "Reduces tear-out on cross-grain plies.",
+    builtIn: true,
+  },
+  {
+    id: "builtin-mdf-groove-6",
+    name: "MDF / Plywood — 6mm Groove Slot",
+    material: "MDF / Plywood",
+    operation: "groove",
+    spindleRpm: 16000,
+    feedRate: 9500,
+    plungeRate: DEFAULT_ROUTER_PLUNGE_MM_MIN,
+    stepDownMm: 5.0,
+    notes: "Uses 6mm flat endmill for back-panel and drawer grooves.",
+    builtIn: true,
+  },
+  {
+    id: "builtin-back-6-cut",
+    name: "6mm Back Panel — Fast Single Pass",
+    material: "Back 6mm",
+    operation: "cutout",
+    spindleRpm: 18000,
+    feedRate: 15000,
+    plungeRate: DEFAULT_ROUTER_PLUNGE_MM_MIN,
+    stepDownMm: 6.5,
+    notes: "Full-depth pass for thin HDF/plywood backs.",
+    builtIn: true,
+  },
+  {
+    id: "builtin-acrylic-cut",
+    name: "Acrylic / Gloss — Clean Edge",
+    material: "Acrylic / High-Gloss",
+    operation: "cutout",
+    spindleRpm: 14000,
+    feedRate: 6000,
+    plungeRate: 2500,
+    stepDownMm: 3.0,
+    notes: "Lower RPM prevents melting; single-flute O-flute recommended.",
+    builtIn: true,
+  },
+];
+
+export interface PresetValidationIssue {
+  field: "spindleRpm" | "feedRate" | "plungeRate" | "stepDownMm";
+  message: string;
+}
+
+export function validateCncSpeedFeedPreset(
+  preset: Pick<CncSpeedFeedPreset, "spindleRpm" | "feedRate" | "plungeRate" | "stepDownMm">,
+  limits?: { maxRpm?: number; maxFeed?: number },
+): PresetValidationIssue[] {
+  const issues: PresetValidationIssue[] = [];
+  const maxRpm = limits?.maxRpm ?? 24000;
+  const maxFeed = limits?.maxFeed ?? 30000;
+  if (!Number.isFinite(preset.spindleRpm) || preset.spindleRpm < 3000 || preset.spindleRpm > maxRpm) {
+    issues.push({ field: "spindleRpm", message: `Spindle RPM must be between 3000 and ${maxRpm}.` });
+  }
+  if (!Number.isFinite(preset.feedRate) || preset.feedRate < 500 || preset.feedRate > maxFeed) {
+    issues.push({ field: "feedRate", message: `Feed rate must be between 500 and ${maxFeed} mm/min.` });
+  }
+  if (!Number.isFinite(preset.plungeRate) || preset.plungeRate < 200 || preset.plungeRate > 12000) {
+    issues.push({ field: "plungeRate", message: "Plunge rate must be between 200 and 12000 mm/min." });
+  }
+  if (!Number.isFinite(preset.stepDownMm) || preset.stepDownMm < 0.5 || preset.stepDownMm > 25) {
+    issues.push({ field: "stepDownMm", message: "Step-down must be between 0.5 and 25 mm." });
+  }
+  return issues;
+}
+
+export function loadCncSpeedFeedPresets(): CncSpeedFeedPreset[] {
+  try {
+    const raw = localStorage.getItem(CNC_PRESETS_STORAGE_KEY);
+    if (!raw) return [...BUILT_IN_CNC_PRESETS];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [...BUILT_IN_CNC_PRESETS];
+    const custom = parsed.filter(
+      (x): x is CncSpeedFeedPreset =>
+        Boolean(x) &&
+        typeof x === "object" &&
+        typeof (x as CncSpeedFeedPreset).id === "string" &&
+        typeof (x as CncSpeedFeedPreset).name === "string" &&
+        !(x as CncSpeedFeedPreset).builtIn,
+    );
+    return [...BUILT_IN_CNC_PRESETS, ...custom];
+  } catch {
+    return [...BUILT_IN_CNC_PRESETS];
+  }
+}
+
+export function saveCustomCncSpeedFeedPresets(all: CncSpeedFeedPreset[]): void {
+  const customOnly = all.filter((p) => !p.builtIn);
+  try {
+    localStorage.setItem(CNC_PRESETS_STORAGE_KEY, JSON.stringify(customOnly));
+  } catch {
+    // ignore quota errors
+  }
+}

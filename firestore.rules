@@ -219,5 +219,90 @@ service cloud.firestore {
         }
       }
     }
+
+    function isValidQuoteToken(token) {
+      return token is string && token.size() >= 20 && token.size() <= 128 && token.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidQuoteApproval(data, token) {
+      return data.keys().hasAll([
+          'token', 'ownerUid', 'projectName', 'revisionLabel', 'currency',
+          'grandTotal', 'summaryItems', 'status', 'expiresAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'token', 'ownerUid', 'projectName', 'revisionLabel', 'clientName', 'currency',
+          'subtotal', 'taxAmount', 'grandTotal', 'summaryItems', 'notes', 'status',
+          'clientResponseName', 'clientResponseNote', 'expiresAt', 'respondedAt',
+          'createdAt', 'updatedAt'
+        ])
+        && data.token is string && data.token == token && isValidQuoteToken(data.token)
+        && data.ownerUid is string && isValidId(data.ownerUid)
+        && data.projectName is string && data.projectName.size() >= 1 && data.projectName.size() <= 120
+        && data.revisionLabel is string && data.revisionLabel.size() >= 1 && data.revisionLabel.size() <= 40
+        && (!('clientName' in data) || (data.clientName is string && data.clientName.size() <= 120))
+        && data.currency is string && data.currency.size() >= 1 && data.currency.size() <= 16
+        && (!('subtotal' in data) || (data.subtotal is number && data.subtotal >= 0 && data.subtotal <= 100000000))
+        && (!('taxAmount' in data) || (data.taxAmount is number && data.taxAmount >= 0 && data.taxAmount <= 100000000))
+        && data.grandTotal is number && data.grandTotal >= 0 && data.grandTotal <= 100000000
+        && data.summaryItems is list && data.summaryItems.size() <= 100
+        && (data.summaryItems.size() == 0 || data.summaryItems[0] is map)
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000))
+        && data.status in ['pending', 'approved', 'changes_requested', 'revoked']
+        && (!('clientResponseName' in data) || (data.clientResponseName is string && data.clientResponseName.size() <= 120))
+        && (!('clientResponseNote' in data) || (data.clientResponseNote is string && data.clientResponseNote.size() <= 1000))
+        && data.expiresAt is timestamp
+        && (!('respondedAt' in data) || data.respondedAt is timestamp)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /quoteApprovals/{token} {
+      // Exact single-document token lookup only; never allow listing/enumerating quotes
+      allow get: if isValidQuoteToken(token);
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidQuoteToken(token)
+        && isValidQuoteApproval(incoming(), token)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().expiresAt > request.time;
+      allow update: if isValidQuoteToken(token)
+        && isValidQuoteApproval(incoming(), token)
+        && incoming().token == existing().token
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Owner revokes a pending link
+          (
+            isVerifiedUser()
+            && existing().ownerUid == request.auth.uid
+            && existing().status == 'pending'
+            && incoming().status == 'revoked'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+          ||
+          // Action 2: Client responds once before expiration (immutable pricing/items)
+          (
+            existing().status == 'pending'
+            && existing().expiresAt > request.time
+            && incoming().status in ['approved', 'changes_requested']
+            && incoming().grandTotal == existing().grandTotal
+            && incoming().projectName == existing().projectName
+            && incoming().revisionLabel == existing().revisionLabel
+            && incoming().currency == existing().currency
+            && incoming().expiresAt == existing().expiresAt
+            && incoming().respondedAt == request.time
+            && ('clientResponseName' in incoming())
+            && incoming().clientResponseName.size() >= 1
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'clientResponseName', 'clientResponseNote', 'respondedAt', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isVerifiedUser() && isValidQuoteToken(token) && existing().ownerUid == request.auth.uid;
+    }
   }
 }

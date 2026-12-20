@@ -383,14 +383,63 @@ export async function deleteCloudProject(user: FirebaseUser, projectIdRaw: strin
 
 export type ShopLabelStage = "pending" | "cut" | "banded" | "drilled" | "assembled";
 
+export interface ShopParentProjectCtx {
+  name?: string;
+  status?: ProjectStatus;
+  cabinetCount?: number;
+  settings?: Settings;
+}
+
+const ensuredParentProjects = new Set<string>();
+
+/**
+ * Ensures /users/{uid} and /users/{uid}/projects/{projectId} exist before writing
+ * shopLabels subcollection documents (required by Firestore security rules).
+ * Memoized per user+projectId for the session to avoid extra read units.
+ */
+export async function ensureCloudProjectExists(
+  user: FirebaseUser,
+  projectIdRaw: string,
+  ctx?: ShopParentProjectCtx,
+): Promise<string> {
+  if (!db) throw new Error("Cloud sync is unavailable offline.");
+  const projectId = sanitizeId(projectIdRaw);
+  const memoKey = `${user.uid}::${projectId}`;
+  if (ensuredParentProjects.has(memoKey)) return projectId;
+  const projectPath = `users/${user.uid}/projects/${projectId}`;
+  try {
+    await ensureUserProfileDoc(user);
+    const projectRef = doc(db, "users", user.uid, "projects", projectId);
+    const snap = await getDoc(projectRef);
+    if (!snap.exists()) {
+      await setDoc(projectRef, {
+        ownerUid: user.uid,
+        name: (ctx?.name || projectIdRaw || "Untitled Project").slice(0, 120),
+        status: normalizeCloudStatus(ctx?.status ?? "production"),
+        cabinetCount: Math.max(0, Math.min(500, Math.round(Number(ctx?.cabinetCount ?? 0)))),
+        settings: cleanFirestoreValue(ctx?.settings ?? {}),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    ensuredParentProjects.add(memoKey);
+    return projectId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, projectPath);
+  }
+}
+
 export async function saveShopLabelStage(
   user: FirebaseUser,
   projectIdRaw: string,
   partKey: string,
   stage: ShopLabelStage,
+  parentCtx?: ShopParentProjectCtx,
 ): Promise<void> {
   if (!db) return;
-  const projectId = sanitizeId(projectIdRaw);
+  const projectId = parentCtx
+    ? await ensureCloudProjectExists(user, projectIdRaw, parentCtx)
+    : sanitizeId(projectIdRaw);
   const labelId = sanitizeId(partKey);
   const path = `users/${user.uid}/projects/${projectId}/shopLabels/${labelId}`;
   try {
@@ -414,13 +463,16 @@ export async function saveShopLabelStagesBatch(
   user: FirebaseUser,
   projectIdRaw: string,
   updates: Record<string, ShopLabelStage>,
+  parentCtx?: ShopParentProjectCtx,
 ): Promise<void> {
   if (!db) return;
   const entries = Object.entries(updates).filter(([partKey, stage]) =>
     Boolean(partKey) && (stage === "pending" || stage === "cut" || stage === "banded" || stage === "drilled" || stage === "assembled"),
   );
   if (entries.length === 0) return;
-  const projectId = sanitizeId(projectIdRaw);
+  const projectId = parentCtx
+    ? await ensureCloudProjectExists(user, projectIdRaw, parentCtx)
+    : sanitizeId(projectIdRaw);
   const path = `users/${user.uid}/projects/${projectId}/shopLabels`;
   const CHUNK_SIZE = 400;
   try {
@@ -510,5 +562,169 @@ export async function listShopLabelStages(
     return out;
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export interface QuoteApprovalSummaryItem {
+  label: string;
+  size?: string;
+  qty: number;
+}
+
+export type QuoteApprovalStatus = "pending" | "approved" | "changes_requested" | "revoked";
+
+export interface QuoteApprovalDoc {
+  token: string;
+  ownerUid: string;
+  projectName: string;
+  revisionLabel: string;
+  clientName?: string;
+  currency: string;
+  subtotal?: number;
+  taxAmount?: number;
+  grandTotal: number;
+  summaryItems: QuoteApprovalSummaryItem[];
+  notes?: string;
+  status: QuoteApprovalStatus;
+  clientResponseName?: string;
+  clientResponseNote?: string;
+  expiresAtMs: number;
+}
+
+function generateQuoteToken(): string {
+  const bytes = new Uint8Array(24);
+  if (typeof crypto !== "undefined" && crypto.getRandomValues) {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export async function createQuoteApprovalLink(
+  user: FirebaseUser,
+  input: {
+    projectName: string;
+    revisionLabel: string;
+    clientName?: string;
+    currency: string;
+    subtotal?: number;
+    taxAmount?: number;
+    grandTotal: number;
+    summaryItems: QuoteApprovalSummaryItem[];
+    notes?: string;
+    validDays?: number;
+  },
+): Promise<{ token: string; url: string; expiresAtMs: number }> {
+  if (!db) throw new Error("Cloud quote links require an online connection.");
+  const token = generateQuoteToken();
+  const path = `quoteApprovals/${token}`;
+  const validDays = Math.max(1, Math.min(90, input.validDays ?? 14));
+  const expiresAtDate = new Date(Date.now() + validDays * 86_400_000);
+  const { Timestamp } = await import("firebase/firestore");
+  const payload: Record<string, unknown> = {
+    token,
+    ownerUid: user.uid,
+    projectName: (input.projectName || "Untitled Project").slice(0, 120),
+    revisionLabel: (input.revisionLabel || "Rev 1").slice(0, 40),
+    currency: (input.currency || "USD").slice(0, 16),
+    grandTotal: Math.max(0, Math.min(100_000_000, Number(input.grandTotal) || 0)),
+    summaryItems: input.summaryItems.slice(0, 100).map((it) => ({
+      label: String(it.label || "Item").slice(0, 120),
+      size: it.size ? String(it.size).slice(0, 60) : "",
+      qty: Math.max(1, Math.min(999, Math.round(Number(it.qty) || 1))),
+    })),
+    status: "pending",
+    expiresAt: Timestamp.fromDate(expiresAtDate),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (input.clientName?.trim()) payload.clientName = input.clientName.trim().slice(0, 120);
+  if (input.subtotal !== undefined && Number.isFinite(input.subtotal)) {
+    payload.subtotal = Math.max(0, Math.min(100_000_000, Number(input.subtotal)));
+  }
+  if (input.taxAmount !== undefined && Number.isFinite(input.taxAmount)) {
+    payload.taxAmount = Math.max(0, Math.min(100_000_000, Number(input.taxAmount)));
+  }
+  if (input.notes?.trim()) payload.notes = input.notes.trim().slice(0, 1000);
+
+  try {
+    await setDoc(doc(db, "quoteApprovals", token), payload);
+    const origin = typeof window !== "undefined" ? `${window.location.origin}${window.location.pathname}` : "";
+    return {
+      token,
+      url: `${origin}?quote=${encodeURIComponent(token)}`,
+      expiresAtMs: expiresAtDate.getTime(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function getQuoteApprovalByToken(tokenRaw: string): Promise<QuoteApprovalDoc | null> {
+  if (!db) return null;
+  const token = tokenRaw.trim();
+  if (!/^[a-zA-Z0-9_-]{20,128}$/.test(token)) return null;
+  const path = `quoteApprovals/${token}`;
+  try {
+    const snap = await getDoc(doc(db, "quoteApprovals", token));
+    if (!snap.exists()) return null;
+    const d = snap.data();
+    const exp = d.expiresAt as { toMillis?: () => number } | undefined;
+    return {
+      token: String(d.token || token),
+      ownerUid: String(d.ownerUid || ""),
+      projectName: String(d.projectName || "Quote"),
+      revisionLabel: String(d.revisionLabel || "Rev 1"),
+      clientName: typeof d.clientName === "string" ? d.clientName : undefined,
+      currency: String(d.currency || "USD"),
+      subtotal: typeof d.subtotal === "number" ? d.subtotal : undefined,
+      taxAmount: typeof d.taxAmount === "number" ? d.taxAmount : undefined,
+      grandTotal: Number(d.grandTotal || 0),
+      summaryItems: Array.isArray(d.summaryItems) ? (d.summaryItems as QuoteApprovalSummaryItem[]) : [],
+      notes: typeof d.notes === "string" ? d.notes : undefined,
+      status: (d.status as QuoteApprovalStatus) || "pending",
+      clientResponseName: typeof d.clientResponseName === "string" ? d.clientResponseName : undefined,
+      clientResponseNote: typeof d.clientResponseNote === "string" ? d.clientResponseNote : undefined,
+      expiresAtMs: exp && typeof exp.toMillis === "function" ? exp.toMillis() : 0,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function respondToQuoteApproval(
+  tokenRaw: string,
+  decision: "approved" | "changes_requested",
+  clientResponseName: string,
+  clientResponseNote?: string,
+): Promise<void> {
+  if (!db) throw new Error("Online connection required to submit approval.");
+  const token = tokenRaw.trim();
+  const path = `quoteApprovals/${token}`;
+  try {
+    await updateDoc(doc(db, "quoteApprovals", token), {
+      status: decision,
+      clientResponseName: clientResponseName.trim().slice(0, 120),
+      clientResponseNote: (clientResponseNote ?? "").trim().slice(0, 1000),
+      respondedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function revokeQuoteApproval(tokenRaw: string): Promise<void> {
+  if (!db) throw new Error("Online connection required.");
+  const token = tokenRaw.trim();
+  const path = `quoteApprovals/${token}`;
+  try {
+    await updateDoc(doc(db, "quoteApprovals", token), {
+      status: "revoked",
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }

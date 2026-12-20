@@ -183,6 +183,89 @@
         }
       },
       "required": ["ownerUid", "projectId", "partKey", "stage", "updatedAt"]
+    },
+    "QuoteApproval": {
+      "title": "QuoteApproval",
+      "description": "Immutable client-facing quote approval snapshot keyed by an unguessable share token. Contains zero internal costs, margins, or private owner PII.",
+      "type": "object",
+      "properties": {
+        "token": {
+          "type": "string",
+          "minLength": 20,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "projectName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "revisionLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "clientName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "currency": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16
+        },
+        "subtotal": {
+          "type": "number"
+        },
+        "taxAmount": {
+          "type": "number"
+        },
+        "grandTotal": {
+          "type": "number"
+        },
+        "summaryItems": {
+          "type": "array"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "changes_requested", "revoked"]
+        },
+        "clientResponseName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "clientResponseNote": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "respondedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["token", "ownerUid", "projectName", "revisionLabel", "currency", "grandTotal", "summaryItems", "status", "expiresAt", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -201,6 +284,10 @@
     "/users/{userId}/projects/{projectId}/shopLabels/{labelId}": {
       "schema": { "$ref": "#/entities/ShopLabelStatus" },
       "description": "Shop-floor tablet fabrication progress per panel"
+    },
+    "/quoteApprovals/{token}": {
+      "schema": { "$ref": "#/entities/QuoteApproval" },
+      "description": "Token-gated immutable client quote approval snapshots (single-doc get only; no public list)"
     }
   }
 }

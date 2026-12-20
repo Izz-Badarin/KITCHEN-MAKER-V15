@@ -6,6 +6,9 @@ import { bomOrderQty, plyMaterialById, wastePctOf } from "../lib/defaults";
 import type { Cabinet, Customer, PanelItem, ProjectInfo, Settings } from "../types";
 import { Btn, Chip } from "../components/ui";
 import { bomReportHtml, clientQuoteHtml, download, openPrintWindow, shopDrawingHtml } from "../lib/export";
+import { edgeBandingPurchaseListHtml } from "../lib/workshopPdfs";
+import { auth, createQuoteApprovalLink, revokeQuoteApproval } from "../lib/firebase";
+import { Link2, Copy } from "lucide-react";
 import { explodedReportHtml } from "../lib/explodedReport";
 import { captureAllCabinetShots, type CabShots } from "../lib/cabShots";
 import { Compass, FileText, FileSpreadsheet, Printer, Camera, Layers, PackageOpen, Loader2, Tag, Clock, Save, Trash2, RotateCcw } from "lucide-react";
@@ -67,6 +70,8 @@ export function BomTab({ cabinets, settings, setSettings, panels = [], grain = {
   const [quoteLang, setQuoteLang] = useState<QuoteLanguage>(() => settings.labelTemplate?.language ?? "en");
   const [showInternalOnPdf, setShowInternalOnPdf] = useState(false);
   const [quoteNotes, setQuoteNotes] = useState("");
+  const [approvalLink, setApprovalLink] = useState<{ token: string; url: string; expiresAtMs: number; revoked?: boolean } | null>(null);
+  const [approvalBusy, setApprovalBusy] = useState(false);
   const [quoteRevLabel, setQuoteRevLabel] = useState("");
   const quoteStorageKey = `cnc-quote-prefs:${project?.name || "default"}`;
   const quoteRevsKey = `cnc-quote-revs:${project?.name || "default"}`;
@@ -728,6 +733,26 @@ export function BomTab({ cabinets, settings, setSettings, panels = [], grain = {
               >
                 <Printer size={13} /> Print Banding Labels
               </Btn>
+              <Btn
+                size="sm"
+                variant="primary"
+                onClick={() => {
+                  openPrintWindow(
+                    edgeBandingPurchaseListHtml(
+                      edgeBandRollPlan,
+                      project ?? { name: "Untitled Project", type: "", customerId: null, status: "draft", notes: "" },
+                      wastePct,
+                      {
+                        currency: project?.bomCurrency || "USD",
+                      },
+                    ),
+                  );
+                  emitToast("Opened Edge-Banding Roll Purchase List PDF.", "ok");
+                }}
+                title="Print supplier edge-banding roll purchase order list PDF"
+              >
+                <Printer size={13} /> Purchase List PDF
+              </Btn>
             </div>
           </div>
           <div className="overflow-x-auto overflow-y-hidden">
@@ -819,8 +844,92 @@ export function BomTab({ cabinets, settings, setSettings, panels = [], grain = {
             <Btn size="sm" variant="ghost" onClick={exportLegacyClientQuote} title="Print full itemized visual quote">
               Full Itemized
             </Btn>
+            <Btn
+              size="sm"
+              variant="primary"
+              disabled={approvalBusy || cabinets.length === 0}
+              title="Create a secure read-only approval link for the client (no internal costs or margins exposed)"
+              onClick={() => {
+                const user = auth?.currentUser;
+                if (!user) {
+                  emitToast("Sign in with Google in the top bar first to publish a shareable client approval link.", "warn");
+                  return;
+                }
+                setApprovalBusy(true);
+                const customerName = customers?.find((c) => c.id === project?.customerId)?.name ?? undefined;
+                const summaryItems = cabinets.map((c) => ({
+                  label: c.name || c.type,
+                  size: `${c.width}×${c.height}×${c.depth} mm`,
+                  qty: c.qty ?? 1,
+                }));
+                void createQuoteApprovalLink(user, {
+                  projectName: project?.name || "Untitled Project",
+                  revisionLabel: quoteRevLabel.trim() || "Rev 1",
+                  clientName: customerName,
+                  currency,
+                  subtotal: quotePricing.taxableSubtotal,
+                  taxAmount: quotePricing.vatAmount,
+                  grandTotal: quotePricing.grandTotal,
+                  summaryItems,
+                  notes: quoteNotes || undefined,
+                  validDays: 14,
+                })
+                  .then((res) => {
+                    setApprovalLink({ ...res, revoked: false });
+                    if (navigator.clipboard?.writeText) {
+                      void navigator.clipboard.writeText(res.url).catch(() => {});
+                    }
+                    emitToast("Client approval link created & copied to clipboard (internal margins excluded).", "ok");
+                  })
+                  .catch(() => {
+                    emitToast("Could not publish approval link — check Cloud sign-in & connection.", "err");
+                  })
+                  .finally(() => setApprovalBusy(false));
+              }}
+            >
+              <Link2 size={13} /> {approvalBusy ? "Publishing…" : "Share Approval Link"}
+            </Btn>
           </div>
         </div>
+        {approvalLink && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-sky-200 dark:border-sky-500/30 bg-sky-50/70 dark:bg-sky-500/10 px-4 py-2 text-[11px]">
+            <div className="min-w-0 flex-1 truncate font-mono text-sky-900 dark:text-sky-100">
+              {approvalLink.revoked ? (
+                <span className="text-red-600 dark:text-red-300 font-semibold">REVOKED · </span>
+              ) : (
+                <span className="text-emerald-700 dark:text-emerald-300 font-semibold">ACTIVE · </span>
+              )}
+              <span>{approvalLink.url}</span>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <Btn
+                size="sm"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(approvalLink.url).catch(() => {});
+                  emitToast("Copied client approval link.", "ok");
+                }}
+              >
+                <Copy size={11} /> Copy
+              </Btn>
+              {!approvalLink.revoked && (
+                <Btn
+                  size="sm"
+                  variant="warn"
+                  onClick={() => {
+                    void revokeQuoteApproval(approvalLink.token)
+                      .then(() => {
+                        setApprovalLink({ ...approvalLink, revoked: true });
+                        emitToast("Revoked client approval link.", "ok");
+                      })
+                      .catch(() => emitToast("Could not revoke link.", "err"));
+                  }}
+                >
+                  Revoke
+                </Btn>
+              )}
+            </div>
+          </div>
+        )}
         <div className="p-4 space-y-3">
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-5">
             <label className="text-[11px] font-medium text-ink-300">

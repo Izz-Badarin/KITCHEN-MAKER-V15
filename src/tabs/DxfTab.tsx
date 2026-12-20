@@ -235,29 +235,47 @@ export function DxfTab({
       <div className="p-2.5 sm:p-4 space-y-4">
         {(() => {
           const rem = suggestSavedRemnantsForParts(parts, settings.offcutLibrary, settings);
-          if (!rem.suggestions.length || settings.useSavedOffcuts === true) return null;
+          const libCount = settings.offcutLibrary?.length ?? 0;
+          const alreadyActive = settings.useSavedOffcuts === true;
+          if (rem.suggestions.length > 0 && !alreadyActive) {
+            return (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-[4px] border border-emerald-500/35 bg-emerald-50 dark:border-emerald-400/30 dark:bg-emerald-500/10 px-3 py-2 text-[11.5px] text-emerald-950 dark:text-emerald-100">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Layers size={13} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <span>
+                    <strong>{rem.suggestions.length}</strong> saved remnant{rem.suggestions.length === 1 ? "" : "s"} match{" "}
+                    <strong className="font-mono tabular-nums">{rem.totalMatchedParts}</strong> part{rem.totalMatchedParts === 1 ? "" : "s"} ·{" "}
+                    <strong className="font-mono tabular-nums">{rem.totalAreaSavedSqM.toFixed(2)} m²</strong> saved
+                  </span>
+                </div>
+                {setSettings && (
+                  <Btn
+                    size="sm"
+                    variant="ok"
+                    onClick={() => {
+                      setSettings({ ...settings, useSavedOffcuts: true });
+                      emitToast(`Applied ${rem.suggestions.length} saved remnant${rem.suggestions.length === 1 ? "" : "s"} before full stock sheets.`, "ok");
+                    }}
+                  >
+                    Apply Remnants
+                  </Btn>
+                )}
+              </div>
+            );
+          }
           return (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-[4px] border border-emerald-500/35 bg-emerald-50 dark:border-emerald-400/30 dark:bg-emerald-500/10 px-3 py-2 text-[11.5px] text-emerald-950 dark:text-emerald-100">
-              <div className="flex flex-wrap items-center gap-2">
-                <Layers size={13} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-[4px] border border-slate-200 dark:border-white/[0.08] bg-slate-50/70 dark:bg-[#0d1626] px-3 py-1.5 text-[11px] text-ink-300">
+              <div className="flex items-center gap-2 tabular-nums">
+                <Layers size={12} className="text-ink-400 shrink-0" />
                 <span>
-                  <strong>{rem.suggestions.length}</strong> saved remnant{rem.suggestions.length === 1 ? "" : "s"} match{" "}
-                  <strong className="font-mono tabular-nums">{rem.totalMatchedParts}</strong> part{rem.totalMatchedParts === 1 ? "" : "s"} (~
-                  <strong className="font-mono tabular-nums">{rem.totalAreaSavedSqM.toFixed(2)} m²</strong> saved)
+                  <strong className="text-ink-100">Remnants:</strong>{" "}
+                  {libCount === 0
+                    ? "0 saved · add stock or click any green offcut on Nesting sheets to reuse leftovers before full boards"
+                    : alreadyActive
+                      ? `${libCount} saved · remnant-first packing active for DXF output`
+                      : `${libCount} saved · no current part fits existing remnant stock`}
                 </span>
               </div>
-              {setSettings && (
-                <Btn
-                  size="sm"
-                  variant="ok"
-                  onClick={() => {
-                    setSettings({ ...settings, useSavedOffcuts: true });
-                    emitToast(`Applied ${rem.suggestions.length} saved remnant${rem.suggestions.length === 1 ? "" : "s"} before full stock sheets.`, "ok");
-                  }}
-                >
-                  Apply Remnants
-                </Btn>
-              )}
             </div>
           );
         })()}

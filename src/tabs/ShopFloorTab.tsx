@@ -182,12 +182,25 @@ export function ShopFloorTab({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [firebaseUser, project.name]);
 
+  const parentProjectCtx = useMemo(
+    () => ({
+      name: project.name || "Untitled Project",
+      status: project.status,
+      cabinetCount: cabinets.length,
+      settings,
+    }),
+    [project.name, project.status, cabinets.length, settings],
+  );
+
   const syncBatchToCloud = (updates: Record<string, ShopLabelStage>) => {
     if (!firebaseUser || Object.keys(updates).length === 0) return;
     setSyncNotice("syncing");
-    void saveShopLabelStagesBatch(firebaseUser, project.name || "Untitled Project", updates)
+    void saveShopLabelStagesBatch(firebaseUser, project.name || "Untitled Project", updates, parentProjectCtx)
       .then(() => setSyncNotice("live"))
-      .catch(() => setSyncNotice("saved-local"));
+      .catch(() => {
+        setSyncNotice("saved-local");
+        emitToast("Cloud sync failed — changes saved locally on this device.", "warn");
+      });
   };
 
   const setPartStage = (partKey: string, nextStage: ShopLabelStage) => {
@@ -199,9 +212,12 @@ export function ShopFloorTab({
     });
     if (firebaseUser) {
       setSyncNotice("syncing");
-      void saveShopLabelStage(firebaseUser, project.name || "Untitled Project", partKey, nextStage)
+      void saveShopLabelStage(firebaseUser, project.name || "Untitled Project", partKey, nextStage, parentProjectCtx)
         .then(() => setSyncNotice("live"))
-        .catch(() => setSyncNotice("saved-local"));
+        .catch(() => {
+          setSyncNotice("saved-local");
+          emitToast("Cloud sync failed — part status saved locally.", "warn");
+        });
     }
   };
 

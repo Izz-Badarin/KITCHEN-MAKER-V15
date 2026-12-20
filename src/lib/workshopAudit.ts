@@ -25,7 +25,7 @@ export interface UnifiedAuditReport {
 export const MIN_ROUTER_SAFE_Z_MM = 25;
 export const RECOMMENDED_SAFE_Z_MM = 70;
 export const MIN_ROUTER_FEED_MM_MIN = 9000;
-export const MIN_ROUTER_PLUNGE_MM_MIN = 5000;
+export const MIN_ROUTER_PLUNGE_MM_MIN = 4500;
 
 function categorizeProductionIssue(issue: ProductionIssue): AuditCategory {
   const area = issue.area.toLowerCase();

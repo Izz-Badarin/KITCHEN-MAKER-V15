@@ -18,6 +18,8 @@ import { useUiTheme } from "../lib/theme";
 import { FileArchive, Tags } from "lucide-react";
 import { useI18n } from "../lib/i18n";
 import { operatorJobSheetHtml, suggestSavedRemnantsForParts } from "../lib/workshopOps";
+import { CostOptimizerPanel } from "../components/CostOptimizerPanel";
+import { BatchNestingPanel } from "../components/BatchNestingPanel";
 
 export function NestingTab({
   cabinets,
@@ -1039,36 +1041,85 @@ export function NestingTab({
         </div>
       </div>
 
-      {/* Remnant Auto-Suggest Banner */}
+      {/* Remnant Auto-Suggest & Status Strip (always visible) */}
       {(() => {
         const rem = suggestSavedRemnantsForParts(parts, settings.offcutLibrary, settings);
-        if (!rem.suggestions.length || settings.useSavedOffcuts === true || !setSettings) return null;
+        const libCount = savedOffcuts.length;
+        const alreadyActive = settings.useSavedOffcuts === true;
+        const hasMatches = rem.suggestions.length > 0 && !alreadyActive;
+        const scrollToLib = () => {
+          document.getElementById("nest-remnant-library")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        };
+        if (hasMatches) {
+          return (
+            <div
+              id="nest-remnant-suggest"
+              className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-emerald-500/30 bg-emerald-50 dark:bg-emerald-500/10 px-3 py-1.5 text-[11.5px] text-emerald-950 dark:text-emerald-100"
+            >
+              <span>
+                <strong>{rem.suggestions.length}</strong> saved remnant{rem.suggestions.length === 1 ? "" : "s"} match{" "}
+                <strong className="font-mono tabular-nums">{rem.totalMatchedParts}</strong> part{rem.totalMatchedParts === 1 ? "" : "s"} ·{" "}
+                <strong className="font-mono tabular-nums">{rem.totalAreaSavedSqM.toFixed(2)} m²</strong> saved ·{" "}
+                <span className="font-mono text-[10.5px] text-emerald-800 dark:text-emerald-200">
+                  {rem.suggestions.slice(0, 3).map((s) => s.label).join(", ")}
+                </span>
+              </span>
+              <div className="flex items-center gap-1.5">
+                <Btn size="sm" variant="ghost" onClick={scrollToLib}>Library ({libCount})</Btn>
+                {setSettings && (
+                  <Btn
+                    size="sm"
+                    variant="ok"
+                    onClick={() => {
+                      setSettings({ ...settings, useSavedOffcuts: true });
+                      emitToast(`Applied ${rem.suggestions.length} saved remnant${rem.suggestions.length === 1 ? "" : "s"} to nesting.`, "ok");
+                    }}
+                  >
+                    Apply Remnants
+                  </Btn>
+                )}
+              </div>
+            </div>
+          );
+        }
         return (
           <div
             id="nest-remnant-suggest"
-            className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-emerald-500/30 bg-emerald-50 dark:bg-emerald-500/10 px-3 py-1.5 text-[11.5px] text-emerald-950 dark:text-emerald-100"
+            className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-white/[0.07] bg-slate-50/80 dark:bg-[#0b1424] px-3 py-1 text-[11px] text-ink-300"
           >
-            <span>
-              <strong>{rem.suggestions.length}</strong> saved remnant{rem.suggestions.length === 1 ? "" : "s"} match{" "}
-              <strong className="font-mono tabular-nums">{rem.totalMatchedParts}</strong> part{rem.totalMatchedParts === 1 ? "" : "s"} (~
-              <strong className="font-mono tabular-nums">{rem.totalAreaSavedSqM.toFixed(2)} m²</strong> saved) ·{" "}
-              <span className="font-mono text-[10.5px] text-emerald-800 dark:text-emerald-200">
-                {rem.suggestions.slice(0, 3).map((s) => s.label).join(", ")}
-              </span>
+            <span className="tabular-nums">
+              <strong className="text-ink-100">Remnants:</strong>{" "}
+              {libCount === 0
+                ? `0 saved · click any green dashed offcut on a sheet to save it (min ${remMinW}×${remMinH}mm)`
+                : alreadyActive
+                  ? `${libCount} saved · remnant-first packing active`
+                  : `${libCount} saved · no match for current parts (min ${remMinW}×${remMinH}mm)`}
             </span>
-            <Btn
-              size="sm"
-              variant="ok"
-              onClick={() => {
-                setSettings({ ...settings, useSavedOffcuts: true });
-                emitToast(`Applied ${rem.suggestions.length} saved remnant${rem.suggestions.length === 1 ? "" : "s"} to nesting.`, "ok");
-              }}
-            >
-              Apply Remnants
-            </Btn>
+            <div className="flex items-center gap-1.5">
+              <Btn size="sm" variant="ghost" onClick={scrollToLib}>
+                {libCount === 0 ? "+ Add Remnant" : `Manage Library (${libCount})`}
+              </Btn>
+            </div>
           </div>
         );
       })()}
+
+      <CostOptimizerPanel
+        parts={parts}
+        settings={settings}
+        currency={project?.bomCurrency || "$"}
+        onApply={(patch, label) => {
+          if (!setSettings) return;
+          setSettings({ ...settings, ...patch });
+          emitToast(`Applied "${label}" optimizer strategy — nesting updated.`, "ok");
+        }}
+      />
+
+      <BatchNestingPanel
+        activeProject={project}
+        activeParts={parts}
+        settings={settings}
+      />
 
       {/* Live solver progress strip */}
       <div className="shrink-0 flex items-center gap-3 border-b border-slate-200 dark:border-white/[0.07] bg-slate-50/70 dark:bg-[#09101a] px-3 py-1">
@@ -1395,7 +1446,7 @@ export function NestingTab({
           )}
 
           {setSettings && (
-            <section className="border-b border-slate-200 dark:border-white/[0.07]" aria-label="Saved offcut stock library">
+            <section id="nest-remnant-library" className="border-b border-slate-200 dark:border-white/[0.07]" aria-label="Saved offcut stock library">
               <div className="cad-prop-header">
                 <span className="flex items-center gap-1"><Recycle size={11} className="text-emerald-600 dark:text-emerald-400" /> Offcut Stock Library ({savedOffcuts.length})</span>
                 <div className="flex items-center gap-1.5">
@@ -1731,6 +1782,44 @@ export function NestingTab({
               onMovePlacedPart={setManualSheetPlacements ? commitPlacedMove : undefined}
               onSwapPlacedParts={setManualSheetPlacements ? handleSwapPlacedParts : undefined}
               swapArmedKey={swapArmedKey}
+              onQuickSaveOffcut={
+                setSettings
+                  ? (sheetIndex, offcut) => {
+                      const wMm = Math.round(offcut.w);
+                      const hMm = Math.round(offcut.h);
+                      const exists = savedOffcuts.some(
+                        (x) =>
+                          x.material === g.material &&
+                          (x.matId ?? null) === (g.matId ?? null) &&
+                          x.thickness === g.thickness &&
+                          x.w === wMm &&
+                          x.h === hMm,
+                      );
+                      if (exists) {
+                        emitToast(`${wMm}×${hMm}mm remnant is already in your stock library.`, "ok");
+                        return;
+                      }
+                      setSettings({
+                        ...settings,
+                        offcutLibrary: [
+                          ...savedOffcuts,
+                          {
+                            id: uid(),
+                            material: g.material,
+                            matId: g.matId,
+                            thickness: g.thickness,
+                            w: wMm,
+                            h: hMm,
+                            qty: 1,
+                            label: `Sheet #${sheetIndex + 1}`,
+                            createdAt: new Date().toISOString().slice(0, 10),
+                          },
+                        ],
+                      });
+                      emitToast(`Saved ${wMm}×${hMm}mm remnant straight from Sheet #${sheetIndex + 1}.`, "ok");
+                    }
+                  : undefined
+              }
             />
           ))}
         </div>
@@ -1762,6 +1851,7 @@ function GroupView({
   onMovePlacedPart,
   onSwapPlacedParts,
   swapArmedKey,
+  onQuickSaveOffcut,
 }: {
   g: NestGroup;
   S: Settings;
@@ -1776,6 +1866,7 @@ function GroupView({
   onMovePlacedPart?: (instanceKey: string, sheetIndex: number, x: number, y: number, rotated: boolean) => void;
   onSwapPlacedParts?: (sourceKey: string, targetKey: string) => void;
   swapArmedKey: string | null;
+  onQuickSaveOffcut?: (sheetIndex: number, offcut: { x: number; y: number; w: number; h: number }) => void;
 }) {
   return (
     <div className="mb-6 last:mb-0">
@@ -1818,6 +1909,7 @@ function GroupView({
               onMovePlacedPart={onMovePlacedPart}
               onSwapPlacedParts={onSwapPlacedParts}
               swapArmedKey={swapArmedKey}
+              onQuickSaveOffcut={onQuickSaveOffcut}
             />
           );
         })}
@@ -1848,6 +1940,7 @@ const SheetView = memo(function SheetView({
   onMovePlacedPart,
   onSwapPlacedParts,
   swapArmedKey,
+  onQuickSaveOffcut,
 }: {
   sheet: Sheet;
   S: Settings;
@@ -1862,6 +1955,7 @@ const SheetView = memo(function SheetView({
   onMovePlacedPart?: (instanceKey: string, sheetIndex: number, x: number, y: number, rotated: boolean) => void;
   onSwapPlacedParts?: (sourceKey: string, targetKey: string) => void;
   swapArmedKey: string | null;
+  onQuickSaveOffcut?: (sheetIndex: number, offcut: { x: number; y: number; w: number; h: number }) => void;
 }) {
   const theme = useUiTheme();
   const isDark = theme === "dark";
@@ -2054,10 +2148,55 @@ const SheetView = memo(function SheetView({
         ))}
         {/* sheet board outline only */}
         <rect x={m} y={m} width={SW} height={SH} fill="none" stroke={isDark ? "#3d5878" : "#475569"} strokeWidth="1.6" />
-        {/* offcuts */}
-        {offcuts.map((o, i) => (
-          <rect key={i} x={m + S.sheetMargin + o.x} y={m + S.sheetMargin + o.y} width={o.w} height={o.h} fill={isDark ? "rgba(52,211,153,0.06)" : "rgba(16,185,129,0.08)"} stroke={isDark ? "#34d399" : "#059669"} strokeDasharray="7 5" strokeWidth="1.2" />
-        ))}
+        {/* offcuts — click any dashed remnant to quick-save into Offcut Stock Library */}
+        {offcuts.map((o, i) => {
+          const rx = m + S.sheetMargin + o.x;
+          const ry = m + S.sheetMargin + o.y;
+          const showLbl = o.w >= 180 && o.h >= 90;
+          return (
+            <g
+              key={i}
+              className={onQuickSaveOffcut ? "cursor-pointer group" : undefined}
+              onClick={
+                onQuickSaveOffcut
+                  ? (ev) => {
+                      ev.stopPropagation();
+                      onQuickSaveOffcut(sheet.index, sheet.offcuts[i]);
+                    }
+                  : undefined
+              }
+            >
+              <title>
+                {`Remnant ${Math.round(o.w)}×${Math.round(o.h)} mm${onQuickSaveOffcut ? " — click to save to Offcut Library" : ""}`}
+              </title>
+              <rect
+                x={rx}
+                y={ry}
+                width={o.w}
+                height={o.h}
+                fill={isDark ? "rgba(52,211,153,0.06)" : "rgba(16,185,129,0.08)"}
+                stroke={isDark ? "#34d399" : "#059669"}
+                strokeDasharray="7 5"
+                strokeWidth="1.2"
+              />
+              {showLbl && (
+                <text
+                  x={rx + o.w / 2}
+                  y={ry + o.h / 2}
+                  fill={isDark ? "#6ee7b7" : "#047857"}
+                  fontSize="16"
+                  fontFamily="monospace"
+                  textAnchor="middle"
+                  dominantBaseline="middle"
+                  opacity="0.82"
+                  pointerEvents="none"
+                >
+                  {`${Math.round(o.w)}×${Math.round(o.h)}${onQuickSaveOffcut ? " + save" : ""}`}
+                </text>
+              )}
+            </g>
+          );
+        })}
         {/* parts */}
         {placed.map((pp, i) => {
           const canon = liveCanonicalSheet.placed[i];

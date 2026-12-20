@@ -7513,7 +7513,7 @@ function collectProductionIssues(cabinets, settings, panels = [], sizeOverride =
 var MIN_ROUTER_SAFE_Z_MM = 25;
 var RECOMMENDED_SAFE_Z_MM = 70;
 var MIN_ROUTER_FEED_MM_MIN = 9e3;
-var MIN_ROUTER_PLUNGE_MM_MIN = 5e3;
+var MIN_ROUTER_PLUNGE_MM_MIN = 4500;
 function categorizeProductionIssue(issue) {
   const area = issue.area.toLowerCase();
   if (area.includes("nesting") || issue.targetTab === "settings") return "machining";

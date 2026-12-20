@@ -98,6 +98,8 @@ import { CncRightInspector } from "../components/cnc/CncRightInspector";
 import { CncViewportCanvas } from "../components/cnc/CncViewportCanvas";
 import { CncMachineModal } from "../components/cnc/CncMachineModal";
 import { CncToolLibraryModal } from "../components/cnc/CncToolLibraryModal";
+import { CncSpeedPresetModal } from "../components/CncSpeedPresetModal";
+import { Gauge } from "lucide-react";
 import { CncBottomPanel } from "../components/cnc/CncBottomPanel";
 import { WorkshopAuditModal } from "../components/WorkshopAuditModal";
 import { buildUnifiedWorkshopAudit } from "../lib/workshopAudit";
@@ -190,12 +192,18 @@ export function CncTab({
   // Step & Workspace Layout State (Board-First Collapsible Layout)
   const [step, setStep] = useState<CncPrimaryStepId>("simulate");
   const [viewMode, setViewMode] = useState<"2d" | "3d" | "gcode">(() => settings.cncSimulation.viewMode ?? "2d");
+  const userChoseViewModeRef = useRef(false);
+  const handleChangeViewMode = useCallback((next: "2d" | "3d" | "gcode") => {
+    userChoseViewModeRef.current = true;
+    setViewMode(next);
+  }, []);
   const [leftOpen, setLeftOpen] = useState(false);
   const [rightOpen, setRightOpen] = useState(false);
   const [leftWidth, setLeftWidth] = useState(272);
   const [rightWidth, setRightWidth] = useState(332);
   const [machineModalOpen, setMachineModalOpen] = useState(false);
   const [toolModalOpen, setToolModalOpen] = useState(false);
+  const [presetsModalOpen, setPresetsModalOpen] = useState(false);
   const [bottomCollapsed, setBottomCollapsed] = useState(true);
   const [showSimParams, setShowSimParams] = useState(false);
   const [bottomHeight, setBottomHeight] = useState(160);
@@ -1546,6 +1554,19 @@ export function CncTab({
     cutListOverrides,
   ]);
 
+  const hasMachiningSafetyIssue = useMemo(
+    () => auditReport.issues.some((i) => i.category === "machining"),
+    [auditReport.issues],
+  );
+  const autoOpened3dForSafetyRef = useRef(false);
+  useEffect(() => {
+    if (hasMachiningSafetyIssue && !userChoseViewModeRef.current && !autoOpened3dForSafetyRef.current) {
+      autoOpened3dForSafetyRef.current = true;
+      setViewMode("3d");
+      setBottomCollapsed(false);
+    }
+  }, [hasMachiningSafetyIssue]);
+
   const executeDownloadCurrent = () => {
     if (!validationReport.canExport || !activeProgram) return;
     const payload = isSyntecOutput ? toSyntecCrlf(activeProgram) : activeProgram;
@@ -1858,6 +1879,9 @@ export function CncTab({
             </Btn>
             <Btn size="sm" className="whitespace-nowrap shrink-0" onClick={() => setToolModalOpen(true)}>
               <Wrench size={12} /> Tools ({profile?.tools.filter((t) => t.enabled).length ?? 0})
+            </Btn>
+            <Btn size="sm" className="whitespace-nowrap shrink-0" onClick={() => setPresetsModalOpen(true)} title="Manage and apply CNC speed & feed presets">
+              <Gauge size={12} /> Presets
             </Btn>
             <Btn size="sm" variant="default" className="hidden xl:inline-flex whitespace-nowrap shrink-0" onClick={() => handleAutoSelectToolsForPart()} title="Auto-select recommended ATC cutters & drills">
               <Wand2 size={12} /> Auto-Tools
@@ -2253,7 +2277,7 @@ export function CncTab({
         <CncViewportCanvas
           mode={workflowMode}
           viewMode={viewMode}
-          onChangeViewMode={setViewMode}
+          onChangeViewMode={handleChangeViewMode}
           isDark={isDark}
           profile={profile}
           machineHomeX={machineHomeX}
@@ -2754,6 +2778,32 @@ export function CncTab({
         profile={profile}
         settings={settings}
         onUpdateSettings={setSettings}
+      />
+      <CncSpeedPresetModal
+        open={presetsModalOpen}
+        onClose={() => setPresetsModalOpen(false)}
+        activeRpm={profile?.spindleSpeed ?? 18000}
+        activeFeed={profile?.feedRate ?? 12000}
+        activePlunge={profile?.plungeRate ?? 4500}
+        activeStepDown={profile?.maxStepDown ?? 9}
+        onApply={(preset) => {
+          if (!profile || !setSettings) return;
+          const nextProfiles = (settings.machineProfiles ?? []).map((m) =>
+            m.id === profile.id
+              ? {
+                  ...m,
+                  customConfigured: true,
+                  spindleSpeed: preset.spindleRpm,
+                  spindleSpeedConfigured: true,
+                  feedRate: preset.feedRate,
+                  plungeRate: preset.plungeRate,
+                  maxStepDown: preset.stepDownMm,
+                }
+              : m,
+          );
+          setSettings({ ...settings, machineProfiles: nextProfiles });
+          emitToast(`Applied preset "${preset.name}" (${preset.spindleRpm} RPM · F${preset.feedRate} · Plunge F${preset.plungeRate}).`, "ok");
+        }}
       />
       <WorkshopAuditModal
         open={auditOpen}

@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import "./index.css";
 import App from "./App";
 import { I18nProvider } from "./lib/i18n";
+import { ClientQuoteApprovalView } from "./components/ClientQuoteApprovalView";
 
 // --- Offline reliability: service worker, error logging, online/offline ---
 
@@ -19,16 +20,19 @@ if ("serviceWorker" in navigator && location.protocol !== "file:") {
         window.location.reload();
       });
       navigator.serviceWorker
-        .register("./sw.js")
+        .register("./sw.js", { updateViaCache: "none" })
         .then((reg) => {
           reg.update().catch(() => {});
+          if (reg.waiting && navigator.serviceWorker.controller) {
+            window.dispatchEvent(new CustomEvent("cnc:sw-update", { detail: { reg } }));
+          }
           reg.addEventListener("updatefound", () => {
             const nw = reg.installing;
             if (!nw) return;
             nw.addEventListener("statechange", () => {
               if (nw.state === "installed" && navigator.serviceWorker.controller) {
-                console.log("[CNC-PRO] New offline version ready — updating");
-                nw.postMessage({ type: "SKIP_WAITING" });
+                console.log("[CNC-PRO] New offline version ready — prompting refresh");
+                window.dispatchEvent(new CustomEvent("cnc:sw-update", { detail: { reg } }));
               }
             });
           });
@@ -213,11 +217,16 @@ class Boundary extends Component<{ children: ReactNode }, { error: unknown }> {
   }
 }
 
+const quoteTokenParam =
+  typeof window !== "undefined"
+    ? new URLSearchParams(window.location.search).get("quote")?.trim() || null
+    : null;
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <Boundary>
       <I18nProvider>
-        <App />
+        {quoteTokenParam ? <ClientQuoteApprovalView token={quoteTokenParam} /> : <App />}
       </I18nProvider>
     </Boundary>
   </StrictMode>
