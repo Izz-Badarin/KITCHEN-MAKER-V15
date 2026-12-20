@@ -30,6 +30,7 @@ import { DEFAULT_DRAWER_PROFILE_ID, DEFAULT_MACHINE_PROFILE_ID, DEFAULT_SLIDE_HO
 import { detectClosedRoomLoop, wallUnitAndNormal } from "../lib/roomPlanner";
 import { getArchitecturalPalette, resolveCabinetColorCategory, ROOM_CATEGORY_PALETTE } from "../lib/roomPalette";
 import { findCabinetFinishPreset } from "../lib/cabinetFinishes";
+import { normalizeHexColor, resolvePanelAppearance } from "../lib/colorResolve";
 import { modelBounds } from "./bounds";
 
 /* ================= materials ================= */
@@ -136,15 +137,16 @@ function cabinetDisplaySettings(cabinet: Cabinet, settings: Settings, useCategor
     };
   }
   const color = cabinet.roomFinishColor ?? cabinet.plan?.finishColor;
-  if (!color || !/^#[0-9a-f]{6}$/i.test(color)) return settings;
-  const preset = findCabinetFinishPreset(color);
+  if (!color || !/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(color.trim())) return settings;
+  const normColor = normalizeHexColor(color);
+  const preset = findCabinetFinishPreset(normColor);
   const scope = cabinet.roomFinishScope ?? "all";
   const resolvedMdfFinish = preset?.mdfFinish ?? settings.mdfFinish;
   if (scope === "fronts") {
     return {
       ...settings,
       mdfFinish: resolvedMdfFinish,
-      colorMdf: color,
+      colorMdf: normColor,
     };
   }
   const isSolid = preset ? !preset.woodGrain : true;
@@ -160,13 +162,13 @@ function cabinetDisplaySettings(cabinet: Cabinet, settings: Settings, useCategor
   return {
     ...settings,
     mdfFinish: resolvedMdfFinish,
-    colorPlywood: color,
-    colorMdf: color,
-    colorBack: color,
-    colorKick: color,
+    colorPlywood: normColor,
+    colorMdf: normColor,
+    colorBack: normColor,
+    colorKick: normColor,
     plyMaterials: settings.plyMaterials.map((material) =>
       material.id === targetPlyId || (!overrideMatIds.has(material.id) && material.id === settings.defaultPlyId)
-        ? { ...material, color, solid: isSolid }
+        ? { ...material, color: normColor, solid: isSolid }
         : material,
     ),
   };
@@ -276,7 +278,7 @@ function woodMat(w: number, h: number, ply?: PlywoodMaterial, vert = false, span
   const rx = Math.round(Math.max(0.5, w / 900) * 4) / 4;
   const ry = Math.round(Math.max(0.5, h / 900) * 4) / 4;
   const rotated = vert || (!span && ply?.grainRot === 90);
-  const colorHex = ply?.color ?? "";
+  const colorHex = ply?.color ? normalizeHexColor(ply.color) : "";
   const isSolid = !!ply?.solid;
   const cacheKey = `${isSolid ? "S" : "G"}|${colorHex}|${op.toFixed(2)}|${isSolid ? "0|0|0" : `${rx.toFixed(2)}|${ry.toFixed(2)}|${rotated ? 1 : 0}`}`;
   const cached = woodMatCache.get(cacheKey);
@@ -583,22 +585,22 @@ function buildWing3D(
 
   const method = resolveCabinetMethod(cab, S);
   const joint = solveCarcassJoints(cab, S, method, BH, frontThk(cab, S), backThkOf(cab, S));
-  const panelPly = (key: string) => {
-    const ovMat = cab.panelOverrides?.[key]?.matId;
-    if (ovMat) return plyMaterialById(S, ovMat);
-    // Keep the default carcass material synchronized with Settings -> Appearance -> Plywood color/opacity.
-    if (ply.id === S.defaultPlyId) {
-      return { ...ply, color: S.colorPlywood, opacity: clampOp(S.opacityPlywood) };
-    }
-    return ply;
+  const panelPly = (key: string): PlywoodMaterial => {
+    const resolved = resolvePanelAppearance(cab, S, key, "carcass");
+    return {
+      ...ply,
+      color: resolved.color,
+      opacity: resolved.opacity,
+      solid: resolved.solid,
+      grainRot: resolved.grainRot,
+    };
   };
   const panelMat = (key: string, mw: number, mh: number, vert = false, span = false): THREE.Material => {
     const ov = cab.panelOverrides?.[key];
-    if (ov?.matId) return woodMat(mw, mh, plyMaterialById(S, ov.matId), vert, span);
-    if (ov?.finish === "oak") {
-      return woodMat(mw, mh, { ...OAK_MDF_PLY, color: S.colorMdf || OAK_MDF_PLY.color, opacity: clampOp(S.opacityMdf) }, vert, span);
+    if (!ov?.matId && ov?.finish === "white") return mats.mdf;
+    if (!ov?.matId && ov?.finish === "oak") {
+      return woodMat(mw, mh, { ...OAK_MDF_PLY, color: "#a9805a", opacity: clampOp(S.opacityMdf) }, vert, span);
     }
-    if (ov?.finish === "white") return mats.mdf;
     return woodMat(mw, mh, panelPly(key), vert, span);
   };
   const sideYMid = joint.sideYOffset + joint.sideH / 2;
@@ -769,10 +771,15 @@ function buildColumn3D(
   suppressDoor?: boolean,
 ) {
   const cabS = resolveCabinetShelfSettings(cab, S);
-  const basePly = ply.id === S.defaultPlyId
-    ? { ...ply, color: S.colorPlywood, opacity: clampOp(S.opacityPlywood) }
-    : ply;
-  const drawerBoxMat = ply.id === S.defaultPlyId ? mats.drawerBox : plyBoxMat(basePly);
+  const resolvedCarcass = resolvePanelAppearance(cab, S, undefined, "drawer");
+  const basePly: PlywoodMaterial = {
+    ...ply,
+    color: resolvedCarcass.color,
+    opacity: resolvedCarcass.opacity,
+    solid: resolvedCarcass.solid,
+    grainRot: resolvedCarcass.grainRot,
+  };
+  const drawerBoxMat = ply.id === S.defaultPlyId && resolvedCarcass.source === "settings-global" ? mats.drawerBox : plyBoxMat(basePly);
   // column → row split: render each stacked sub-row (which may split into columns again)
   const nested = col.rows ?? [];
   if (nested.length > 0) {

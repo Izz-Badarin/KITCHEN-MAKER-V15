@@ -44474,6 +44474,131 @@ var ROOM_LEGEND_ITEMS = [
   { id: "window", label: "Window", color: "#38bdf8" }
 ];
 
+// src/lib/colorResolve.ts
+function normalizeHexColor(value, fallback = "#c29b6c") {
+  const raw = String(value ?? "").trim();
+  if (/^#[0-9a-f]{6}$/i.test(raw)) return raw.toLowerCase();
+  if (/^#[0-9a-f]{3}$/i.test(raw)) {
+    const r3 = raw[1];
+    const g = raw[2];
+    const b = raw[3];
+    return `#${r3}${r3}${g}${g}${b}${b}`.toLowerCase();
+  }
+  return fallback.toLowerCase();
+}
+function clampOpacity(value) {
+  return Math.min(1, Math.max(0.05, Number.isFinite(value) ? value : 1));
+}
+function resolvePanelAppearance(cab, settings, panelKey, role = "carcass") {
+  const lib = plyMaterialsOf(settings);
+  const ov = panelKey ? cab.panelOverrides?.[panelKey] : void 0;
+  const cabFinishRaw = cab.roomFinishColor ?? cab.plan?.finishColor;
+  const hasCabFinish = typeof cabFinishRaw === "string" && /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(cabFinishRaw.trim());
+  const cabFinishHex = hasCabFinish ? normalizeHexColor(cabFinishRaw) : null;
+  const cabFinishScope = cab.roomFinishScope ?? "all";
+  const cabPreset = cabFinishHex ? findCabinetFinishPreset(cabFinishHex) : void 0;
+  const basePly = cab.matId && lib.some((m2) => m2.id === cab.matId) ? plyMaterialById(settings, cab.matId) : plyMaterialById(settings, settings.defaultPlyId);
+  if (ov?.matId) {
+    const ovPly = plyMaterialById(settings, ov.matId);
+    return {
+      color: normalizeHexColor(ovPly.color, settings.colorPlywood),
+      opacity: clampOpacity(ovPly.opacity),
+      solid: !!ovPly.solid,
+      grainRot: ovPly.grainRot === 90 ? 90 : 0,
+      source: "panel-override"
+    };
+  }
+  if (ov?.finish === "white") {
+    return {
+      color: normalizeHexColor(settings.colorMdf, "#f2f1ed"),
+      opacity: clampOpacity(settings.opacityMdf),
+      solid: true,
+      grainRot: 0,
+      source: "panel-override",
+      finish: "white"
+    };
+  }
+  if (ov?.finish === "oak") {
+    return {
+      color: normalizeHexColor("#a9805a"),
+      opacity: clampOpacity(settings.opacityMdf),
+      solid: false,
+      grainRot: 0,
+      source: "panel-override",
+      finish: "oak"
+    };
+  }
+  if (cabFinishHex) {
+    const appliesToRole = cabFinishScope === "all" || cabFinishScope === "fronts" && role === "front";
+    if (appliesToRole) {
+      const solid = cabPreset ? !cabPreset.woodGrain : role === "front";
+      return {
+        color: cabFinishHex,
+        opacity: clampOpacity(role === "front" ? settings.opacityMdf : role === "back" ? settings.opacityBack : role === "kick" ? settings.opacityKick : settings.opacityPlywood),
+        solid,
+        grainRot: basePly.grainRot === 90 ? 90 : 0,
+        source: "cabinet-finish",
+        finish: cabPreset?.mdfFinish
+      };
+    }
+  }
+  if (role === "front") {
+    const mdfHex = normalizeHexColor(settings.colorMdf, "#d6cfc3");
+    const mdfPreset = findCabinetFinishPreset(mdfHex);
+    return {
+      color: mdfHex,
+      opacity: clampOpacity(settings.opacityMdf),
+      solid: mdfPreset ? !mdfPreset.woodGrain : true,
+      grainRot: 0,
+      source: "settings-global",
+      finish: settings.mdfFinish
+    };
+  }
+  if (role === "back") {
+    return {
+      color: normalizeHexColor(settings.colorBack, "#9a8268"),
+      opacity: clampOpacity(settings.opacityBack),
+      solid: true,
+      grainRot: 0,
+      source: "settings-global"
+    };
+  }
+  if (role === "kick") {
+    return {
+      color: normalizeHexColor(settings.colorKick, "#b28a5d"),
+      opacity: clampOpacity(settings.opacityKick),
+      solid: true,
+      grainRot: 0,
+      source: "settings-global"
+    };
+  }
+  if (cab.matId && cab.matId !== settings.defaultPlyId && lib.some((m2) => m2.id === cab.matId)) {
+    return {
+      color: normalizeHexColor(basePly.color, settings.colorPlywood),
+      opacity: clampOpacity(basePly.opacity),
+      solid: !!basePly.solid,
+      grainRot: basePly.grainRot === 90 ? 90 : 0,
+      source: "cabinet-material"
+    };
+  }
+  if (settings.colorPlywood) {
+    return {
+      color: normalizeHexColor(settings.colorPlywood, basePly.color),
+      opacity: clampOpacity(settings.opacityPlywood),
+      solid: !!basePly.solid,
+      grainRot: basePly.grainRot === 90 ? 90 : 0,
+      source: "settings-global"
+    };
+  }
+  return {
+    color: normalizeHexColor(basePly.color, "#c29b6c"),
+    opacity: clampOpacity(basePly.opacity),
+    solid: !!basePly.solid,
+    grainRot: basePly.grainRot === 90 ? 90 : 0,
+    source: "library"
+  };
+}
+
 // src/three/scene.ts
 var woodTex = null;
 function getWoodTexture() {
@@ -44643,15 +44768,16 @@ function cabinetDisplaySettings(cabinet, settings, useCategoryColors = false) {
     };
   }
   const color = cabinet.roomFinishColor ?? cabinet.plan?.finishColor;
-  if (!color || !/^#[0-9a-f]{6}$/i.test(color)) return settings;
-  const preset = findCabinetFinishPreset(color);
+  if (!color || !/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(color.trim())) return settings;
+  const normColor = normalizeHexColor(color);
+  const preset = findCabinetFinishPreset(normColor);
   const scope = cabinet.roomFinishScope ?? "all";
   const resolvedMdfFinish = preset?.mdfFinish ?? settings.mdfFinish;
   if (scope === "fronts") {
     return {
       ...settings,
       mdfFinish: resolvedMdfFinish,
-      colorMdf: color
+      colorMdf: normColor
     };
   }
   const isSolid = preset ? !preset.woodGrain : true;
@@ -44662,12 +44788,12 @@ function cabinetDisplaySettings(cabinet, settings, useCategoryColors = false) {
   return {
     ...settings,
     mdfFinish: resolvedMdfFinish,
-    colorPlywood: color,
-    colorMdf: color,
-    colorBack: color,
-    colorKick: color,
+    colorPlywood: normColor,
+    colorMdf: normColor,
+    colorBack: normColor,
+    colorKick: normColor,
     plyMaterials: settings.plyMaterials.map(
-      (material) => material.id === targetPlyId || !overrideMatIds.has(material.id) && material.id === settings.defaultPlyId ? { ...material, color, solid: isSolid } : material
+      (material) => material.id === targetPlyId || !overrideMatIds.has(material.id) && material.id === settings.defaultPlyId ? { ...material, color: normColor, solid: isSolid } : material
     )
   };
 }
@@ -44758,7 +44884,7 @@ function woodMat(w, h, ply, vert = false, span = false) {
   const rx = Math.round(Math.max(0.5, w / 900) * 4) / 4;
   const ry = Math.round(Math.max(0.5, h / 900) * 4) / 4;
   const rotated = vert || !span && ply?.grainRot === 90;
-  const colorHex = ply?.color ?? "";
+  const colorHex = ply?.color ? normalizeHexColor(ply.color) : "";
   const isSolid = !!ply?.solid;
   const cacheKey = `${isSolid ? "S" : "G"}|${colorHex}|${op.toFixed(2)}|${isSolid ? "0|0|0" : `${rx.toFixed(2)}|${ry.toFixed(2)}|${rotated ? 1 : 0}`}`;
   const cached = woodMatCache.get(cacheKey);
@@ -44954,20 +45080,21 @@ function buildWing3D(cab, S2, w, d, BH, wg, doors, drawersAcc, T, ply, o) {
   const method = resolveCabinetMethod(cab, S2);
   const joint = solveCarcassJoints(cab, S2, method, BH, frontThk(cab, S2), backThkOf(cab, S2));
   const panelPly = (key) => {
-    const ovMat = cab.panelOverrides?.[key]?.matId;
-    if (ovMat) return plyMaterialById(S2, ovMat);
-    if (ply.id === S2.defaultPlyId) {
-      return { ...ply, color: S2.colorPlywood, opacity: clampOp(S2.opacityPlywood) };
-    }
-    return ply;
+    const resolved = resolvePanelAppearance(cab, S2, key, "carcass");
+    return {
+      ...ply,
+      color: resolved.color,
+      opacity: resolved.opacity,
+      solid: resolved.solid,
+      grainRot: resolved.grainRot
+    };
   };
   const panelMat = (key, mw, mh, vert = false, span = false) => {
     const ov = cab.panelOverrides?.[key];
-    if (ov?.matId) return woodMat(mw, mh, plyMaterialById(S2, ov.matId), vert, span);
-    if (ov?.finish === "oak") {
-      return woodMat(mw, mh, { ...OAK_MDF_PLY, color: S2.colorMdf || OAK_MDF_PLY.color, opacity: clampOp(S2.opacityMdf) }, vert, span);
+    if (!ov?.matId && ov?.finish === "white") return mats.mdf;
+    if (!ov?.matId && ov?.finish === "oak") {
+      return woodMat(mw, mh, { ...OAK_MDF_PLY, color: "#a9805a", opacity: clampOp(S2.opacityMdf) }, vert, span);
     }
-    if (ov?.finish === "white") return mats.mdf;
     return woodMat(mw, mh, panelPly(key), vert, span);
   };
   const sideYMid = joint.sideYOffset + joint.sideH / 2;
@@ -45103,8 +45230,15 @@ function buildWing3D(cab, S2, w, d, BH, wg, doors, drawersAcc, T, ply, o) {
 }
 function buildColumn3D(cab, S2, col, faceW, faceCx, clearW, d, y0, rowH, wg, doors, drawersAcc, T, gap, ply, fullH, skipFullDoors, suppressDoor) {
   const cabS = resolveCabinetShelfSettings(cab, S2);
-  const basePly = ply.id === S2.defaultPlyId ? { ...ply, color: S2.colorPlywood, opacity: clampOp(S2.opacityPlywood) } : ply;
-  const drawerBoxMat = ply.id === S2.defaultPlyId ? mats.drawerBox : plyBoxMat(basePly);
+  const resolvedCarcass = resolvePanelAppearance(cab, S2, void 0, "drawer");
+  const basePly = {
+    ...ply,
+    color: resolvedCarcass.color,
+    opacity: resolvedCarcass.opacity,
+    solid: resolvedCarcass.solid,
+    grainRot: resolvedCarcass.grainRot
+  };
+  const drawerBoxMat = ply.id === S2.defaultPlyId && resolvedCarcass.source === "settings-global" ? mats.drawerBox : plyBoxMat(basePly);
   const nested = col.rows ?? [];
   if (nested.length > 0) {
     const total = nested.reduce((a, r3) => a + r3.h, 0) || 1;

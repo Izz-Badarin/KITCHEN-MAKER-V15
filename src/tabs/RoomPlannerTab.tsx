@@ -56,6 +56,12 @@ import {
   getRoomDimensions,
   snapCabinetInRoom,
 } from "../lib/roomPlanner";
+import { emitToast } from "../lib/toast";
+import {
+  autoFillWallCabinets,
+  buildRoomLayoutPreset,
+  ROOM_LAYOUT_PRESETS,
+} from "../lib/workshopOps";
 import type { CabinetViewer } from "../three/scene";
 import { RoomPlan2DCanvas } from "../components/room/RoomPlan2DCanvas";
 import { RoomLeftPanel } from "../components/room/RoomLeftPanel";
@@ -714,6 +720,30 @@ export function RoomPlannerTab({
                 <span>U-Shape Room</span>
                 <span className="font-mono text-[10px] text-ink-400">4400×3600</span>
               </button>
+              <div className="border-t border-slate-200 dark:border-white/[0.08] pt-1.5 mt-1.5 space-y-1">
+                <div className="text-[10.5px] font-bold uppercase tracking-wider text-ink-400">
+                  Smart Furnished Presets
+                </div>
+                {ROOM_LAYOUT_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    className="flex w-full flex-col rounded-[4px] px-2 py-1.5 text-left text-[11px] text-ink-200 hover:bg-slate-100 dark:hover:bg-white/[0.06]"
+                    onClick={() => {
+                      const built = buildRoomLayoutPreset(preset.id, settings);
+                      pushHistory(`Apply ${preset.name}`);
+                      commitRoom(built.room);
+                      setCabinets(() => built.cabinets);
+                      handleSelect({ kind: "none" });
+                      setQuickRoomOpen(false);
+                      emitToast(`Loaded ${preset.name} (${built.cabinets.length} units).`, "ok");
+                    }}
+                  >
+                    <span className="font-medium text-ink-100">{preset.name}</span>
+                    <span className="text-[10px] text-ink-400">{preset.description}</span>
+                  </button>
+                ))}
+              </div>
               <button
                 type="button"
                 className="flex w-full items-center gap-1.5 rounded-[4px] border-t border-slate-200 pt-2 mt-1 px-2 py-1 text-left text-[11.5px] font-semibold text-sky-700 hover:bg-sky-50 dark:border-white/[0.08] dark:text-sky-300 dark:hover:bg-sky-400/10"
@@ -728,6 +758,35 @@ export function RoomPlannerTab({
             </div>
           )}
         </div>
+
+        {selection.kind === "wall" && (
+          <button
+            type="button"
+            className="cad-toolbtn"
+            title="Auto-fill selected wall with snapped base cabinets while avoiding doors and windows"
+            onClick={() => {
+              const targetWall = room.walls.find((w) => w.id === selection.id);
+              if (!targetWall) return;
+              const generated = autoFillWallCabinets({
+                room,
+                wall: targetWall,
+                settings,
+                kind: "base",
+                unitWidthMm: 600,
+                startIndex: cabinets.length + 1,
+              });
+              if (!generated.length) {
+                emitToast("No free wall span left around openings to auto-fill.", "warn");
+                return;
+              }
+              pushHistory("Auto-fill wall cabinets");
+              setCabinets((prev) => [...prev, ...generated]);
+              emitToast(`Auto-filled ${generated.length} cabinets along selected wall.`, "ok");
+            }}
+          >
+            <LayoutGrid size={12} /> Auto-Fill Wall
+          </button>
+        )}
 
         {/* Undo / Redo */}
         <button

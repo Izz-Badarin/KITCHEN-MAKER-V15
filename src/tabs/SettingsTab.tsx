@@ -109,6 +109,7 @@ export function SettingsTab({
       ...settings,
       plyMaterials: nextLib,
       ...(isDefault && p.color ? { colorPlywood: p.color } : {}),
+      ...(isDefault && typeof p.opacity === "number" ? { opacityPlywood: p.opacity } : {}),
     });
   };
   const addPly = () => {

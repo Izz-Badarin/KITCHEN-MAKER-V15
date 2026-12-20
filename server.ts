@@ -8,9 +8,20 @@ import { attachWebSocketSyncHub } from "./server/ws/syncHub.ts";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+function readCliFlag(flag: string): string | undefined {
+  const args = process.argv.slice(2);
+  const idx = args.indexOf(flag);
+  if (idx !== -1 && idx + 1 < args.length) return args[idx + 1];
+  const prefix = `${flag}=`;
+  const match = args.find((arg) => arg.startsWith(prefix));
+  return match ? match.slice(prefix.length) : undefined;
+}
+
 async function startServer() {
   const app = express();
-  const PORT = Number(process.env.PORT) || 3000;
+  const parsedPort = Number(readCliFlag("--port") ?? process.env.PORT ?? 3000);
+  const PORT = Number.isFinite(parsedPort) && parsedPort > 0 ? parsedPort : 3000;
+  const HOST = readCliFlag("--host") ?? process.env.HOST ?? "0.0.0.0";
 
   app.set("trust proxy", 1);
   app.use((_req, res, next) => {
@@ -34,14 +45,16 @@ async function startServer() {
   });
 
   const httpServer = http.createServer(app);
-  attachWebSocketSyncHub(httpServer);
+  const wss = attachWebSocketSyncHub(httpServer);
 
+  let viteClose: (() => Promise<void>) | null = null;
   if (process.env.NODE_ENV !== "production") {
     const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
-      server: { middlewareMode: true, hmr: false },
+      server: { middlewareMode: true, hmr: false, allowedHosts: true },
       appType: "spa",
     });
+    viteClose = () => vite.close();
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, "dist");
@@ -54,9 +67,46 @@ async function startServer() {
     });
   }
 
-  httpServer.listen(PORT, "0.0.0.0", () => {
-    console.log(`[CNC-PRO] Full-stack CAD/CAM server listening on http://0.0.0.0:${PORT}`);
+  let shuttingDown = false;
+  const shutdown = (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`[CNC-PRO] Received ${signal}, shutting down cleanly...`);
+    wss.close();
+    const finish = () => process.exit(0);
+    const forceTimer = setTimeout(finish, 4000);
+    forceTimer.unref();
+    httpServer.close(() => {
+      if (viteClose) {
+        void viteClose().finally(finish);
+      } else {
+        finish();
+      }
+    });
+  };
+  process.once("SIGTERM", () => shutdown("SIGTERM"));
+  process.once("SIGINT", () => shutdown("SIGINT"));
+
+  httpServer.on("error", (err) => {
+    console.error("[CNC-PRO] HTTP server error:", err);
+    process.exit(1);
+  });
+
+  httpServer.listen(PORT, HOST, () => {
+    console.log(`[CNC-PRO] Full-stack CAD/CAM server listening on http://${HOST}:${PORT}`);
   });
 }
 
-void startServer();
+process.on("unhandledRejection", (reason) => {
+  console.error("[CNC-PRO] Unhandled promise rejection:", reason);
+});
+
+process.on("uncaughtException", (err) => {
+  console.error("[CNC-PRO] Uncaught exception:", err);
+  process.exit(1);
+});
+
+startServer().catch((err) => {
+  console.error("[CNC-PRO] Failed to start server:", err);
+  process.exit(1);
+});

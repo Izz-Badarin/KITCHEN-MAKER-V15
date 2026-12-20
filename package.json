@@ -20,7 +20,7 @@
     "dist:win": "npm run build && npm run desktop:icon && electron-builder --win",
     "version:bump": "node scripts/bump-version.mjs",
     "dist:win:bump": "npm run version:bump && npm run dist:win",
-    "test": "npm run test:geometry && npm run test:panels && npm run test:hardware && npm run test:nesting && npm run test:cutouts && npm run test:toolpath && npm run test:gcode && npm run test:syntec && npm run test:cncWorkflow && npm run test:tdb && npm run test:users && npm run test:preflight && npm run test:edit && npm run test:roomPlanner && npm run test:polyboard && npm run test:serverApi && npm run test:finishes && npm run test:workflowUpgrade && npm run test:khazana && npm run test:studioUpgrade && npm run test:workshopSpeed && npm run test:buttonAudit",
+    "test": "npm run test:geometry && npm run test:panels && npm run test:hardware && npm run test:nesting && npm run test:cutouts && npm run test:toolpath && npm run test:gcode && npm run test:syntec && npm run test:cncWorkflow && npm run test:tdb && npm run test:users && npm run test:preflight && npm run test:edit && npm run test:roomPlanner && npm run test:polyboard && npm run test:serverApi && npm run test:finishes && npm run test:workflowUpgrade && npm run test:khazana && npm run test:studioUpgrade && npm run test:workshopSpeed && npm run test:workshopRoadmap && npm run test:buttonAudit",
     "test:geometry": "esbuild tests/geometry.smoke.test.ts --bundle --platform=node --format=cjs --outfile=.tmp/smoke.cjs --log-level=warning && node .tmp/smoke.cjs",
     "test:panels": "esbuild tests/panelPack.regression.test.ts --bundle --platform=node --format=cjs --outfile=.tmp/panels.cjs --log-level=warning && node .tmp/panels.cjs",
     "test:hardware": "esbuild tests/drawerHardware.regression.test.ts --bundle --platform=node --format=cjs --outfile=.tmp/hardware.cjs --log-level=warning && node .tmp/hardware.cjs",
@@ -42,6 +42,7 @@
     "test:khazana": "esbuild tests/khazanaUpgrade.regression.test.ts --bundle --platform=node --format=cjs --outfile=.tmp/khazanaUpgrade.cjs --log-level=warning && node .tmp/khazanaUpgrade.cjs",
     "test:studioUpgrade": "esbuild tests/studioUpgrade.regression.test.ts --bundle --platform=node --format=cjs --outfile=.tmp/studioUpgrade.cjs --log-level=warning && node .tmp/studioUpgrade.cjs",
     "test:workshopSpeed": "esbuild tests/workshopSpeed.regression.test.ts --bundle --platform=node --format=cjs --outfile=.tmp/workshopSpeed.cjs --log-level=warning && node .tmp/workshopSpeed.cjs",
+    "test:workshopRoadmap": "esbuild tests/workshopRoadmap.regression.test.ts --bundle --platform=node --format=cjs --outfile=.tmp/workshopRoadmap.cjs --log-level=warning && node .tmp/workshopRoadmap.cjs",
     "test:buttonAudit": "esbuild tests/buttonAudit.test.ts --bundle --platform=node --format=cjs --outfile=.tmp/buttonAudit.cjs --log-level=warning && node .tmp/buttonAudit.cjs"
   },
   "dependencies": {

@@ -1703,6 +1703,14 @@ export default function App() {
         cutListOverrides={cutListOverrides}
         manualSheetPlacements={manualSheetPlacements}
         onDone={(msg) => showToast(msg, "ok")}
+        onNavigateToIssue={(issue) => {
+          setWorkshopPackOpen(false);
+          if (issue.targetTab === "cnc") {
+            setStage("cam");
+          } else if (issue.targetTab) {
+            navigateToProductionIssue({ ...issue, targetTab: issue.targetTab });
+          }
+        }}
       />
 
       <MethodsModal

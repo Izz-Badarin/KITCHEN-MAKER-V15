@@ -12,6 +12,7 @@ import { Compass, FileText, FileSpreadsheet, Printer, Camera, Layers, PackageOpe
 import { bomCostKey, formatBomMoney, normalizeBomCurrency } from "../lib/bomCosting";
 import { emitToast } from "../lib/toast";
 import { computeEdgeBandRollPlan, EDGE_BAND_ROLL_PRESETS, edgeBandLabelsHtml, normalizeBandMatKey, resolveBandRollLengthM } from "../lib/workshopSpeed";
+import { clientQuoteExtendedHtml, computeQuotePricing, type QuoteLanguage } from "../lib/workshopOps";
 
 interface Props {
   cabinets: Cabinet[];
@@ -45,10 +46,76 @@ export function BomTab({ cabinets, settings, setSettings, panels = [], grain = {
   const [capturing, setCapturing] = useState<{ done: number; total: number } | null>(null);
   const [currencyDraft, setCurrencyDraft] = useState(project?.bomCurrency ?? "USD");
   const [quoteMarkupPct, setQuoteMarkupPct] = useState(30);
+  const [quoteLaborHours, setQuoteLaborHours] = useState(0);
+  const [quoteLaborRate, setQuoteLaborRate] = useState(35);
+  const [quoteCncHours, setQuoteCncHours] = useState(0);
+  const [quoteCncRate, setQuoteCncRate] = useState(60);
+  const [quoteDiscountPct, setQuoteDiscountPct] = useState(0);
+  const [quoteVatPct, setQuoteVatPct] = useState(0);
   const [quoteDelivery, setQuoteDelivery] = useState(0);
   const [quoteInstall, setQuoteInstall] = useState(0);
   const [quoteValidDays, setQuoteValidDays] = useState(14);
+  const [quoteLang, setQuoteLang] = useState<QuoteLanguage>(() => settings.labelTemplate?.language ?? "en");
+  const [showInternalOnPdf, setShowInternalOnPdf] = useState(false);
   const [quoteNotes, setQuoteNotes] = useState("");
+  const quoteStorageKey = `cnc-quote-prefs:${project?.name || "default"}`;
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(quoteStorageKey);
+      if (!raw) return;
+      const saved = JSON.parse(raw) as Record<string, unknown>;
+      if (typeof saved.markupPct === "number") setQuoteMarkupPct(saved.markupPct);
+      if (typeof saved.laborHours === "number") setQuoteLaborHours(saved.laborHours);
+      if (typeof saved.laborRate === "number") setQuoteLaborRate(saved.laborRate);
+      if (typeof saved.cncHours === "number") setQuoteCncHours(saved.cncHours);
+      if (typeof saved.cncRate === "number") setQuoteCncRate(saved.cncRate);
+      if (typeof saved.discountPct === "number") setQuoteDiscountPct(saved.discountPct);
+      if (typeof saved.vatPct === "number") setQuoteVatPct(saved.vatPct);
+      if (typeof saved.delivery === "number") setQuoteDelivery(saved.delivery);
+      if (typeof saved.install === "number") setQuoteInstall(saved.install);
+      if (typeof saved.validDays === "number") setQuoteValidDays(saved.validDays);
+      if (saved.lang === "en" || saved.lang === "ar" || saved.lang === "both") setQuoteLang(saved.lang);
+      if (typeof saved.showInternal === "boolean") setShowInternalOnPdf(saved.showInternal);
+      if (typeof saved.notes === "string") setQuoteNotes(saved.notes);
+    } catch {}
+  }, [quoteStorageKey]);
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        quoteStorageKey,
+        JSON.stringify({
+          markupPct: quoteMarkupPct,
+          laborHours: quoteLaborHours,
+          laborRate: quoteLaborRate,
+          cncHours: quoteCncHours,
+          cncRate: quoteCncRate,
+          discountPct: quoteDiscountPct,
+          vatPct: quoteVatPct,
+          delivery: quoteDelivery,
+          install: quoteInstall,
+          validDays: quoteValidDays,
+          lang: quoteLang,
+          showInternal: showInternalOnPdf,
+          notes: quoteNotes,
+        }),
+      );
+    } catch {}
+  }, [
+    quoteStorageKey,
+    quoteMarkupPct,
+    quoteLaborHours,
+    quoteLaborRate,
+    quoteCncHours,
+    quoteCncRate,
+    quoteDiscountPct,
+    quoteVatPct,
+    quoteDelivery,
+    quoteInstall,
+    quoteValidDays,
+    quoteLang,
+    showInternalOnPdf,
+    quoteNotes,
+  ]);
   const wastePct = wastePctOf(settings);
   const currency = normalizeBomCurrency(project?.bomCurrency);
 
@@ -312,9 +379,44 @@ export function BomTab({ cabinets, settings, setSettings, panels = [], grain = {
     const unitCost = project?.bomUnitCosts?.[bomCostKey(row.category, row.item, row.unit)];
     return sum + (Number.isFinite(unitCost) ? bomOrderQty(row.qty, row.unit, row.item, wastePct) * unitCost! : 0);
   }, 0);
-  const quoteMarginAmount = bomCostTotal * (Math.max(0, quoteMarkupPct) / 100);
-  const quoteGrandTotal = bomCostTotal + quoteMarginAmount + Math.max(0, quoteDelivery) + Math.max(0, quoteInstall);
+  const quotePricing = useMemo(
+    () =>
+      computeQuotePricing({
+        materialCost: bomCostTotal,
+        markupPct: quoteMarkupPct,
+        laborHours: quoteLaborHours,
+        laborRate: quoteLaborRate,
+        cncHours: quoteCncHours,
+        cncRate: quoteCncRate,
+        deliveryFee: quoteDelivery,
+        installFee: quoteInstall,
+        discountPct: quoteDiscountPct,
+        vatPct: quoteVatPct,
+      }),
+    [bomCostTotal, quoteMarkupPct, quoteLaborHours, quoteLaborRate, quoteCncHours, quoteCncRate, quoteDelivery, quoteInstall, quoteDiscountPct, quoteVatPct],
+  );
+  const quoteGrandTotal = quotePricing.grandTotal;
   const exportClientQuote = (print = false) => {
+    const customerName =
+      customers?.find((c) => c.id === project?.customerId)?.name ?? "";
+    const html = clientQuoteExtendedHtml({
+      projectName: project?.name || "Cabinet Project",
+      customerName,
+      currency,
+      language: quoteLang,
+      showInternalBreakdown: showInternalOnPdf,
+      validDays: quoteValidDays,
+      notes: quoteNotes,
+      cabinets,
+      pricing: quotePricing,
+      vatPct: quoteVatPct,
+      discountPct: quoteDiscountPct,
+    });
+    if (print) openPrintWindow(html);
+    else download(`Client-Quote-${(project?.name || "project").replace(/[^\w\-]+/g, "_")}.html`, html, "text/html");
+    emitToast(showInternalOnPdf ? "Generated detailed quote (internal breakdown shown)." : "Generated client-safe quote PDF (margins hidden).", "ok");
+  };
+  const exportLegacyClientQuote = () => {
     const html = clientQuoteHtml(cabinets, settings, {
       project,
       customers,
@@ -330,8 +432,7 @@ export function BomTab({ cabinets, settings, setSettings, panels = [], grain = {
       validDays: quoteValidDays,
       quoteNotes,
     });
-    if (print) openPrintWindow(html);
-    else download(`Client-Quote-${(project?.name || "project").replace(/[^\w\-]+/g, "_")}.html`, html, "text/html");
+    openPrintWindow(html);
   };
   const pricedBomLines = bom.filter((row) => Number.isFinite(project?.bomUnitCosts?.[bomCostKey(row.category, row.item, row.unit)])).length;
   const setUnitCost = (key: string, rawValue: string) => {
@@ -537,43 +638,92 @@ export function BomTab({ cabinets, settings, setSettings, panels = [], grain = {
         <div className="cad-pane-header flex-wrap gap-2">
           <div>
             <span className="font-display font-semibold text-ink-100">Client Quote &amp; Commercial Pricing</span>
-            <span className="ml-2 text-[11px] font-normal text-ink-400">Builds a client proposal from priced BOM + workshop margin + delivery &amp; installation.</span>
+            <span className="ml-2 text-[11px] font-normal text-ink-400">Materials + labor + CNC machining + discount &amp; VAT. Margins stay private on PDF by default.</span>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
+            <div className="inline-flex rounded-[4px] border border-slate-300 dark:border-white/[0.12] overflow-hidden text-[11px]">
+              {(["en", "ar", "both"] as const).map((lang) => (
+                <button
+                  key={lang}
+                  type="button"
+                  onClick={() => setQuoteLang(lang)}
+                  className={`px-2 py-1 font-medium transition-colors ${
+                    quoteLang === lang
+                      ? "bg-sky-600 text-white dark:bg-sky-400 dark:text-slate-950"
+                      : "text-ink-300 hover:bg-slate-100 dark:hover:bg-white/[0.06]"
+                  }`}
+                >
+                  {lang === "en" ? "EN" : lang === "ar" ? "AR RTL" : "Both"}
+                </button>
+              ))}
+            </div>
             <Btn size="sm" variant="ok" onClick={() => exportClientQuote(true)}>
               <Printer size={13} /> Print Client Quote PDF
             </Btn>
             <Btn size="sm" onClick={() => exportClientQuote(false)}>
-              <FileText size={13} /> Save Quote HTML
+              <FileText size={13} /> Save HTML
+            </Btn>
+            <Btn size="sm" variant="ghost" onClick={exportLegacyClientQuote} title="Print full itemized visual quote">
+              Full Itemized
             </Btn>
           </div>
         </div>
         <div className="p-4 space-y-3">
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-5">
             <label className="text-[11px] font-medium text-ink-300">
-              Workshop markup (%)
-              <input type="number" min={0} step={1} className="inp mt-1 w-full !rounded-[4px] font-mono" value={quoteMarkupPct} onChange={(e) => setQuoteMarkupPct(Math.max(0, Number(e.target.value) || 0))} />
+              Markup (%)
+              <input type="number" min={0} step={1} className="inp mt-1 w-full !rounded-[4px] font-mono tabular-nums" value={quoteMarkupPct} onChange={(e) => setQuoteMarkupPct(Math.max(0, Number(e.target.value) || 0))} />
             </label>
             <label className="text-[11px] font-medium text-ink-300">
-              Delivery fee ({currency})
-              <input type="number" min={0} step={1} className="inp mt-1 w-full !rounded-[4px] font-mono" value={quoteDelivery} onChange={(e) => setQuoteDelivery(Math.max(0, Number(e.target.value) || 0))} />
+              Labor (hrs)
+              <input type="number" min={0} step={0.5} className="inp mt-1 w-full !rounded-[4px] font-mono tabular-nums" value={quoteLaborHours} onChange={(e) => setQuoteLaborHours(Math.max(0, Number(e.target.value) || 0))} />
             </label>
             <label className="text-[11px] font-medium text-ink-300">
-              Installation fee ({currency})
-              <input type="number" min={0} step={1} className="inp mt-1 w-full !rounded-[4px] font-mono" value={quoteInstall} onChange={(e) => setQuoteInstall(Math.max(0, Number(e.target.value) || 0))} />
+              Labor rate ({currency}/h)
+              <input type="number" min={0} step={5} className="inp mt-1 w-full !rounded-[4px] font-mono tabular-nums" value={quoteLaborRate} onChange={(e) => setQuoteLaborRate(Math.max(0, Number(e.target.value) || 0))} />
+            </label>
+            <label className="text-[11px] font-medium text-ink-300">
+              CNC time (hrs)
+              <input type="number" min={0} step={0.5} className="inp mt-1 w-full !rounded-[4px] font-mono tabular-nums" value={quoteCncHours} onChange={(e) => setQuoteCncHours(Math.max(0, Number(e.target.value) || 0))} />
+            </label>
+            <label className="text-[11px] font-medium text-ink-300">
+              CNC rate ({currency}/h)
+              <input type="number" min={0} step={5} className="inp mt-1 w-full !rounded-[4px] font-mono tabular-nums" value={quoteCncRate} onChange={(e) => setQuoteCncRate(Math.max(0, Number(e.target.value) || 0))} />
+            </label>
+            <label className="text-[11px] font-medium text-ink-300">
+              Delivery ({currency})
+              <input type="number" min={0} step={1} className="inp mt-1 w-full !rounded-[4px] font-mono tabular-nums" value={quoteDelivery} onChange={(e) => setQuoteDelivery(Math.max(0, Number(e.target.value) || 0))} />
+            </label>
+            <label className="text-[11px] font-medium text-ink-300">
+              Installation ({currency})
+              <input type="number" min={0} step={1} className="inp mt-1 w-full !rounded-[4px] font-mono tabular-nums" value={quoteInstall} onChange={(e) => setQuoteInstall(Math.max(0, Number(e.target.value) || 0))} />
+            </label>
+            <label className="text-[11px] font-medium text-ink-300">
+              Discount (%)
+              <input type="number" min={0} max={100} step={1} className="inp mt-1 w-full !rounded-[4px] font-mono tabular-nums" value={quoteDiscountPct} onChange={(e) => setQuoteDiscountPct(Math.max(0, Math.min(100, Number(e.target.value) || 0)))} />
+            </label>
+            <label className="text-[11px] font-medium text-ink-300">
+              VAT / Tax (%)
+              <input type="number" min={0} max={100} step={1} className="inp mt-1 w-full !rounded-[4px] font-mono tabular-nums" value={quoteVatPct} onChange={(e) => setQuoteVatPct(Math.max(0, Math.min(100, Number(e.target.value) || 0)))} />
             </label>
             <label className="text-[11px] font-medium text-ink-300">
               Validity (days)
-              <input type="number" min={1} step={1} className="inp mt-1 w-full !rounded-[4px] font-mono" value={quoteValidDays} onChange={(e) => setQuoteValidDays(Math.max(1, Math.round(Number(e.target.value) || 14)))} />
+              <input type="number" min={1} step={1} className="inp mt-1 w-full !rounded-[4px] font-mono tabular-nums" value={quoteValidDays} onChange={(e) => setQuoteValidDays(Math.max(1, Math.round(Number(e.target.value) || 14)))} />
             </label>
           </div>
+          <label className="inline-flex items-center gap-2 text-[11.5px] text-ink-200 cursor-pointer">
+            <input type="checkbox" className="chk" checked={showInternalOnPdf} onChange={(e) => setShowInternalOnPdf(e.target.checked)} />
+            <span>Show internal cost &amp; profit margin breakdown on exported PDF (off by default for client privacy)</span>
+          </label>
           <label className="block text-[11px] font-medium text-ink-300">
             Terms &amp; quote notes (optional)
             <textarea rows={2} className="inp mt-1 w-full !rounded-[4px] text-[12px]" placeholder="e.g., 50% deposit on sign-off, 14 business day lead time, warranty 2 years…" value={quoteNotes} onChange={(e) => setQuoteNotes(e.target.value)} />
           </label>
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-[4px] border border-sky-500/30 dark:border-sky-400/20 bg-sky-50 dark:bg-sky-400/[0.06] px-3 py-2 text-[12px]">
             <span className="text-ink-300 tabular-nums">
-              Base <strong className="font-mono">{formatBomMoney(bomCostTotal, currency)}</strong> · Margin <strong className="font-mono">{formatBomMoney(quoteMarginAmount, currency)}</strong> ({quoteMarkupPct}%) · Delivery/Install <strong className="font-mono">{formatBomMoney(quoteDelivery + quoteInstall, currency)}</strong>
+              Cost <strong className="font-mono">{formatBomMoney(quotePricing.internalCostTotal, currency)}</strong> · Profit <strong className="font-mono text-emerald-700 dark:text-emerald-300">{formatBomMoney(quotePricing.grossProfit, currency)}</strong> ({quotePricing.marginPct.toFixed(1)}%)
+              {quotePricing.discountAmount > 0 && <> · Disc <strong className="font-mono">-{formatBomMoney(quotePricing.discountAmount, currency)}</strong></>}
+              {quotePricing.vatAmount > 0 && <> · VAT <strong className="font-mono">{formatBomMoney(quotePricing.vatAmount, currency)}</strong></>}
             </span>
             <strong className="font-mono text-base font-bold text-sky-700 dark:text-sky-300 tabular-nums">
               Client Total: {formatBomMoney(quoteGrandTotal, currency)}

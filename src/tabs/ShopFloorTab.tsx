@@ -16,7 +16,15 @@ import { labelsHtml, openPrintWindow } from "../lib/export";
 import { listShopLabelStages, saveShopLabelStage, type ShopLabelStage } from "../lib/firebase";
 import { Btn, Empty } from "../components/ui";
 import { LabelTemplateModal } from "../components/LabelTemplateDesigner";
-import { Tags } from "lucide-react";
+import { emitToast } from "../lib/toast";
+import {
+  applyBulkStage,
+  computeCabinetShopRollups,
+  matchScannedPartEntry,
+  nextShopStage,
+  shiftChecklistHtml,
+} from "../lib/workshopOps";
+import { Tags, Undo2, ClipboardList, ScanLine } from "lucide-react";
 
 const STAGE_ORDER: ShopLabelStage[] = ["pending", "cut", "banded", "drilled", "assembled"];
 
@@ -109,6 +117,8 @@ export function ShopFloorTab({
     }
   });
   const [query, setQuery] = useState("");
+  const [scanValue, setScanValue] = useState("");
+  const [undoSnapshot, setUndoSnapshot] = useState<Record<string, ShopLabelStage> | null>(null);
   const [stageFilter, setStageFilter] = useState<ShopLabelStage | "all">("all");
   const [cabFilter, setCabFilter] = useState<string>("all");
   const [syncNotice, setSyncNotice] = useState<string>("");
@@ -138,12 +148,17 @@ export function ShopFloorTab({
     };
   }, [firebaseUser, project.name]);
 
+  const persistStageMap = (updated: Record<string, ShopLabelStage>) => {
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(updated));
+    } catch {}
+  };
+
   const setPartStage = (partKey: string, nextStage: ShopLabelStage) => {
     setStageMap((prev) => {
+      setUndoSnapshot(prev);
       const updated = { ...prev, [partKey]: nextStage };
-      try {
-        localStorage.setItem(storageKey, JSON.stringify(updated));
-      } catch {}
+      persistStageMap(updated);
       return updated;
     });
     if (firebaseUser) {
@@ -155,9 +170,41 @@ export function ShopFloorTab({
   };
 
   const cyclePartStage = (partKey: string, current: ShopLabelStage) => {
-    const idx = STAGE_ORDER.indexOf(current);
-    const next = STAGE_ORDER[(idx + 1) % STAGE_ORDER.length];
-    setPartStage(partKey, next);
+    setPartStage(partKey, nextShopStage(current));
+  };
+
+  const handleBulkStage = (targetStage: ShopLabelStage) => {
+    const keys = filtered.map((r) => r.key);
+    if (!keys.length) return;
+    const { next, prev, changedCount } = applyBulkStage(stageMap, keys, targetStage);
+    if (!changedCount) {
+      emitToast(`All ${keys.length} visible parts are already ${STAGE_LABEL[targetStage]}.`, "ok");
+      return;
+    }
+    setUndoSnapshot(prev);
+    setStageMap(next);
+    persistStageMap(next);
+    emitToast(`Marked ${changedCount} part${changedCount === 1 ? "" : "s"} as ${STAGE_LABEL[targetStage]}.`, "ok");
+  };
+
+  const handleUndo = () => {
+    if (!undoSnapshot) return;
+    setStageMap(undoSnapshot);
+    persistStageMap(undoSnapshot);
+    setUndoSnapshot(null);
+    emitToast("Undid last shop-floor status change.", "ok");
+  };
+
+  const handleScanSubmit = () => {
+    const match = matchScannedPartEntry(enriched, scanValue);
+    if (!match) {
+      emitToast(`No part matched scan "${scanValue.trim()}".`, "warn");
+      return;
+    }
+    const next = nextShopStage(match.stage);
+    setPartStage(match.key, next);
+    emitToast(`${match.part.cabName} · ${match.part.name} → ${STAGE_LABEL[next]}`, "ok");
+    setScanValue("");
   };
 
   const enriched = useMemo(
@@ -200,13 +247,10 @@ export function ShopFloorTab({
     return map;
   }, [enriched]);
 
-  const cabinetProgress = useMemo(() => {
-    return cabinets.map((c) => {
-      const items = enriched.filter((r) => r.part.cabId === c.id || r.part.cabName === c.name);
-      const done = items.filter((r) => r.stage === "assembled").length;
-      return { cab: c, total: items.length, done };
-    });
-  }, [cabinets, enriched]);
+  const cabinetRollups = useMemo(
+    () => computeCabinetShopRollups(enriched, cabinets),
+    [enriched, cabinets],
+  );
 
   if (!parts.length) {
     return (
@@ -249,6 +293,13 @@ export function ShopFloorTab({
                 <Tags size={12} /> Customize
               </Btn>
             )}
+            <Btn
+              size="sm"
+              onClick={() => openPrintWindow(shiftChecklistHtml(project.name || "Untitled Project", filtered))}
+              title="Print compact shift checklist table for visible parts"
+            >
+              <ClipboardList size={12} /> Shift Checklist
+            </Btn>
             <Btn
               size="sm"
               variant="ok"
@@ -313,25 +364,67 @@ export function ShopFloorTab({
           </select>
         </div>
 
-        {cabinetProgress.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-slate-200 dark:border-white/[0.06]">
-            <span className="text-[11px] font-semibold text-ink-400 flex items-center gap-1">
-              <Wrench size={12} /> Assembly Checklist:
-            </span>
-            {cabinetProgress.map(({ cab, total, done }) => (
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="relative flex-1 min-w-[200px]">
+            <ScanLine size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-sky-600 dark:text-sky-400" />
+            <input
+              className="inp !pl-8 !py-1.5 text-[12px] font-mono"
+              placeholder="Scan QR / type #part and press Enter to advance…"
+              value={scanValue}
+              onChange={(e) => setScanValue(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  handleScanSubmit();
+                }
+              }}
+            />
+          </label>
+          <Btn size="sm" variant="primary" disabled={!scanValue.trim()} onClick={handleScanSubmit}>
+            Scan Advance
+          </Btn>
+          <Btn size="sm" onClick={() => handleBulkStage("cut")}>Mark Visible Cut</Btn>
+          <Btn size="sm" onClick={() => handleBulkStage("banded")}>Mark Banded</Btn>
+          <Btn size="sm" variant="ok" onClick={() => handleBulkStage("assembled")}>Mark Assembled</Btn>
+          {undoSnapshot && (
+            <Btn size="sm" variant="ghost" onClick={handleUndo}>
+              <Undo2 size={12} /> Undo
+            </Btn>
+          )}
+        </div>
+
+        {cabinetRollups.length > 0 && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 pt-2 border-t border-slate-200 dark:border-white/[0.06]">
+            {cabinetRollups.map((rollup) => (
               <button
-                key={cab.id}
+                key={rollup.id}
                 type="button"
-                onClick={() => setCabFilter((cur) => (cur === cab.name ? "all" : cab.name))}
-                className={`inline-flex items-center gap-1.5 rounded-[4px] border px-2 py-1 text-[11px] font-medium transition-colors ${
-                  cabFilter === cab.name
-                    ? "border-sky-500 bg-sky-50 text-sky-800 dark:border-sky-400 dark:bg-sky-400/15 dark:text-sky-200"
-                    : "border-slate-200 dark:border-white/[0.08] text-ink-200"
+                onClick={() => setCabFilter((cur) => (cur === rollup.label ? "all" : rollup.label))}
+                className={`rounded-[4px] border px-2.5 py-2 text-left transition-colors ${
+                  cabFilter === rollup.label
+                    ? "border-sky-500 bg-sky-50 dark:border-sky-400 dark:bg-sky-400/10"
+                    : "border-slate-200 dark:border-white/[0.08] bg-slate-50/50 dark:bg-white/[0.02]"
                 }`}
               >
-                {done === total && total > 0 && <CheckCircle2 size={12} className="text-emerald-500" />}
-                <span>{cab.name}</span>
-                <span className="font-mono text-[10px] text-ink-400">{done}/{total}</span>
+                <div className="flex items-center justify-between gap-2 text-[11.5px]">
+                  <span className="font-semibold text-ink-100 truncate flex items-center gap-1">
+                    {rollup.pctComplete === 100 && rollup.total > 0 && <CheckCircle2 size={12} className="text-emerald-500 shrink-0" />}
+                    {rollup.label}
+                  </span>
+                  <span className="font-mono text-[10.5px] text-ink-400 tabular-nums shrink-0">
+                    {rollup.assembled}/{rollup.total} · {rollup.pctComplete}%
+                  </span>
+                </div>
+                <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-white/[0.08]">
+                  <div
+                    className="h-full bg-emerald-500 transition-all"
+                    style={{ width: `${rollup.pctComplete}%` }}
+                  />
+                </div>
+                <div className="mt-1 text-[10px] text-ink-400 tabular-nums">
+                  <Wrench size={10} className="inline mr-1" />
+                  Cut {rollup.cutOrBeyond}/{rollup.total} · Banded {rollup.bandedOrBeyond}/{rollup.total}
+                </div>
               </button>
             ))}
           </div>

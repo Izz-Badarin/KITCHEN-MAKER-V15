@@ -1374,6 +1374,9 @@ export function CncViewportCanvas({
               homeX={resolvedHomeX}
               homeY={resolvedHomeY}
               bedOrientation={bedOrientation}
+              safeZ={70}
+              exactStopG61={/\bG61\b/.test(program)}
+              onChangeProgress={onChangeProgress}
             />
           ) : (
             <div className="flex min-h-[300px] w-full flex-1 items-center justify-center rounded-[5px] border border-stone-200 dark:border-white/[0.08] bg-white/80 dark:bg-[#1a1714]/80 text-xs text-ink-400">

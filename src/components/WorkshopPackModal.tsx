@@ -17,6 +17,8 @@ import type {
 } from "../lib/model";
 import { downloadBlob } from "../lib/export";
 import { createWorkshopPackZip, previewWorkshopPackManifest } from "../lib/workshopPack";
+import { buildUnifiedWorkshopAudit, type UnifiedAuditIssue } from "../lib/workshopAudit";
+import { WorkshopAuditModal } from "./WorkshopAuditModal";
 import { useI18n } from "../lib/i18n";
 
 export interface WorkshopPackModalProps {
@@ -34,6 +36,7 @@ export interface WorkshopPackModalProps {
   cutListOverrides?: CutListOverrides;
   manualSheetPlacements?: ManualSheetPlacementMap;
   onDone?: (msg: string) => void;
+  onNavigateToIssue?: (issue: UnifiedAuditIssue) => void;
 }
 
 export function WorkshopPackModal({
@@ -51,13 +54,32 @@ export function WorkshopPackModal({
   cutListOverrides,
   manualSheetPlacements,
   onDone,
+  onNavigateToIssue,
 }: WorkshopPackModalProps) {
   const { t, isRtl } = useI18n();
   const [includeCnc, setIncludeCnc] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [auditOpen, setAuditOpen] = useState(false);
 
   const hasContent = cabinets.length > 0 || (project?.panels?.length ?? 0) > 0;
+
+  const auditReport = useMemo(
+    () =>
+      open && hasContent
+        ? buildUnifiedWorkshopAudit({
+            cabinets,
+            settings,
+            panels: project?.panels ?? [],
+            sizeOverride,
+            grain,
+            rotation,
+            skipNest,
+            cutListOverrides,
+          })
+        : null,
+    [open, hasContent, cabinets, settings, project?.panels, sizeOverride, grain, rotation, skipNest, cutListOverrides],
+  );
 
   const packInput = useMemo(
     () => ({
@@ -162,13 +184,30 @@ export function WorkshopPackModal({
             </div>
           ) : (
             <>
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-300 tabular-nums">
-                <span className="font-semibold text-ink-100">{manifest?.fileCount ?? 0}</span>
-                <span>{t("pack.ready")}</span>
-                <span aria-hidden="true">·</span>
-                <span>{manifest?.sheetCount ?? 0} sheets</span>
-                <span aria-hidden="true">·</span>
-                <span>{manifest?.partCount ?? 0} parts</span>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-300 tabular-nums">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <span className="font-semibold text-ink-100">{manifest?.fileCount ?? 0}</span>
+                  <span>{t("pack.ready")}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{manifest?.sheetCount ?? 0} sheets</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{manifest?.partCount ?? 0} parts</span>
+                </div>
+                {auditReport && (
+                  <button
+                    type="button"
+                    onClick={() => setAuditOpen(true)}
+                    className={`rounded-[4px] border px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                      auditReport.blocking > 0
+                        ? "border-red-400/60 bg-red-50 text-red-700 dark:border-red-400/40 dark:bg-red-400/15 dark:text-red-200"
+                        : auditReport.warnings > 0
+                          ? "border-amber-400/60 bg-amber-50 text-amber-800 dark:border-amber-400/40 dark:bg-amber-400/15 dark:text-amber-200"
+                          : "border-emerald-400/60 bg-emerald-50 text-emerald-800 dark:border-emerald-400/40 dark:bg-emerald-400/15 dark:text-emerald-200"
+                    }`}
+                  >
+                    {auditReport.label}
+                  </button>
+                )}
               </div>
 
               <div className="max-h-64 overflow-y-auto rounded-md border border-slate-200 dark:border-white/[0.08] divide-y divide-slate-200/80 dark:divide-white/[0.06]">
@@ -229,15 +268,37 @@ export function WorkshopPackModal({
           </button>
           <button
             type="button"
-            onClick={handleDownload}
+            onClick={() => {
+              if (auditReport && auditReport.blocking > 0) {
+                setAuditOpen(true);
+                return;
+              }
+              handleDownload();
+            }}
             disabled={!hasContent || busy}
             className="inline-flex items-center gap-1.5 rounded-md bg-sky-600 dark:bg-sky-400 px-3.5 py-1.5 text-xs font-semibold text-white dark:text-slate-950 hover:bg-sky-700 dark:hover:bg-sky-300 disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
           >
             <Download className="h-3.5 w-3.5" />
-            <span>{busy ? t("pack.building") : t("action.downloadZip")}</span>
+            <span>
+              {busy
+                ? t("pack.building")
+                : auditReport && auditReport.blocking > 0
+                  ? `Review ${auditReport.blocking} Blocking`
+                  : t("action.downloadZip")}
+            </span>
           </button>
         </div>
       </div>
+      {auditReport && (
+        <WorkshopAuditModal
+          open={auditOpen}
+          onClose={() => setAuditOpen(false)}
+          report={auditReport}
+          onNavigate={onNavigateToIssue}
+          onProceedExport={handleDownload}
+          exportLabel="Export Pack Anyway"
+        />
+      )}
     </div>
   );
 }

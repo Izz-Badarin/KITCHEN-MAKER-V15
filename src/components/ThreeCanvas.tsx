@@ -3,6 +3,7 @@ import type { Cabinet, PanelItem, RoomConfig, Settings } from "../types";
 import { CabinetViewer } from "../three/scene";
 import { useDebounced } from "../lib/useDebounced";
 import { useUiTheme } from "../lib/theme";
+import { appearanceSignature } from "../lib/colorResolve";
 import * as THREE from "three";
 
 export interface ThreeZoneSelection {
@@ -194,6 +195,8 @@ export function ThreeCanvas({
   const dPanels = useDebounced(panels, 60);
   const dRoom = useDebounced(room ?? null, 60);
 
+  const appSig = appearanceSignature(dSettings, dCabinets, dRoom?.roomColorMode);
+
   useEffect(() => {
     const v = viewerRef.current;
     if (!v) return;
@@ -209,7 +212,7 @@ export function ThreeCanvas({
     v.setSelectedRoomItem(selectedWallId ?? null, selectedOpeningId ?? null);
     v.setExploded(explodedRef.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dCabinets, dSettings, dSpacing, dFollow, dPanels, dRoom]);
+  }, [dCabinets, dSettings, dSpacing, dFollow, dPanels, dRoom, appSig]);
 
   useEffect(() => {
     viewerRef.current?.setSelectedPanel(selectedCabinetId, selectedPanelKey ?? null);

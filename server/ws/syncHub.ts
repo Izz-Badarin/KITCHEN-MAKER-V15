@@ -58,18 +58,28 @@ export function attachWebSocketSyncHub(httpServer: HttpServer) {
     broadcastRoom(projectId, { type: "presence:update", projectId, users: list });
   };
 
+  wss.on("error", (err) => {
+    console.error("[CNC-PRO] WebSocket server error:", err);
+  });
+
   httpServer.on("upgrade", (req, socket, head) => {
+    socket.on("error", () => {});
     const urlPath = req.url?.split("?")[0] ?? "";
     if (urlPath !== "/ws") {
       // Do not hijack other upgrade paths (such as Vite dev channels)
       return;
     }
-    wss.handleUpgrade(req, socket, head, (ws) => {
-      wss.emit("connection", ws, req);
-    });
+    try {
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        wss.emit("connection", ws, req);
+      });
+    } catch {
+      socket.destroy();
+    }
   });
 
   wss.on("connection", (ws) => {
+    ws.on("error", () => {});
     const session: ClientSession = {
       ws,
       clientId: crypto.randomUUID().slice(0, 12),

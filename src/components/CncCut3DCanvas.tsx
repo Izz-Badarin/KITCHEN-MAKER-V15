@@ -4,6 +4,7 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import type { CncSimMove } from "../lib/gcode";
 import { placedOutline, type Sheet } from "../lib/nesting";
+import { analyzeToolpathSafety, type ToolpathSafetyFinding } from "../lib/toolpathSafety";
 import { resolveMachineBedLayout, type CncBedOrientation } from "./cnc/cncTypes";
 import { Btn } from "./ui";
 
@@ -22,6 +23,9 @@ export interface CncCut3DCanvasProps {
   homeX?: number;
   homeY?: number;
   bedOrientation?: CncBedOrientation;
+  safeZ?: number;
+  exactStopG61?: boolean;
+  onChangeProgress?: (pct: number) => void;
 }
 
 type CamPreset = "fit-bed" | "fit-sheet" | "iso" | "top" | "front" | "side";
@@ -96,11 +100,45 @@ export function CncCut3DCanvas({
   homeX = 0,
   homeY = 3050,
   bedOrientation = "horizontal",
+  safeZ = 70,
+  exactStopG61 = false,
+  onChangeProgress,
 }: CncCut3DCanvasProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const [presetTick, setPresetTick] = useState<{ preset: CamPreset; tick: number }>({ preset: "fit-bed", tick: 0 });
   const [contextError, setContextError] = useState<string | null>(null);
   const [contextLost, setContextLost] = useState(false);
+  const [warningsOpen, setWarningsOpen] = useState(false);
+  const [selectedWarningId, setSelectedWarningId] = useState<string | null>(null);
+
+  const safety = useMemo(
+    () =>
+      analyzeToolpathSafety({
+        moves,
+        sheetW: sheet.sheetW,
+        sheetH: sheet.sheetH,
+        thickness: sheet.thickness,
+        margin,
+        safeZ,
+        toolDiameter: activeToolDiameter,
+        screwHoles,
+      }),
+    [moves, sheet.sheetW, sheet.sheetH, sheet.thickness, margin, safeZ, activeToolDiameter, screwHoles],
+  );
+
+  const jumpToFinding = (finding: ToolpathSafetyFinding) => {
+    setSelectedWarningId(finding.id);
+    if (!onChangeProgress || !moves.length) return;
+    const weights = moves.map((m) => Math.max(0.25, m.distanceMm));
+    const totalW = weights.reduce((a, b) => a + b, 0) || 1;
+    let acc = 0;
+    for (let i = 0; i < Math.min(finding.moveIndex, moves.length); i++) {
+      acc += weights[i];
+    }
+    const moveW = weights[finding.moveIndex] ?? 0;
+    const pct = Math.max(0, Math.min(100, ((acc + moveW * 0.5) / totalW) * 100));
+    onChangeProgress(Number(pct.toFixed(2)));
+  };
 
   const bedLayout = useMemo(
     () =>
@@ -403,6 +441,64 @@ export function CncCut3DCanvas({
       });
       clampInstances.instanceMatrix.needsUpdate = true;
       rootGroup.add(clampInstances);
+    }
+
+    // 5b. Dashed usable sheet margin boundary
+    if (margin > 0.5 && sheet.sheetW > margin * 2 && sheet.sheetH > margin * 2) {
+      const mPts: THREE.Vector3[] = [
+        new THREE.Vector3(...sheetToWorld(margin, margin, 0.55)),
+        new THREE.Vector3(...sheetToWorld(sheet.sheetW - margin, margin, 0.55)),
+        new THREE.Vector3(...sheetToWorld(sheet.sheetW - margin, sheet.sheetH - margin, 0.55)),
+        new THREE.Vector3(...sheetToWorld(margin, sheet.sheetH - margin, 0.55)),
+        new THREE.Vector3(...sheetToWorld(margin, margin, 0.55)),
+      ];
+      const mGeo = new THREE.BufferGeometry().setFromPoints(mPts);
+      const mMat = new THREE.LineDashedMaterial({
+        color: safety.marginViolations > 0 ? 0xf59e0b : 0x64748b,
+        dashSize: 0.035,
+        gapSize: 0.02,
+        transparent: true,
+        opacity: safety.marginViolations > 0 ? 0.9 : 0.42,
+      });
+      const marginLine = new THREE.Line(mGeo, mMat);
+      marginLine.computeLineDistances();
+      rootGroup.add(marginLine);
+    }
+
+    // 5c. Toolpath safety beacons (red spikes for errors, amber halos for warnings)
+    if (safety.findings.length > 0) {
+      const spikeGeo = new THREE.CylinderGeometry(0.005, 0.011, 0.075, 10);
+      const haloGeo = new THREE.RingGeometry(0.016, 0.026, 20);
+      for (const f of safety.findings.slice(0, 40)) {
+        const isErr = f.severity === "error";
+        const isSel = f.id === selectedWarningId;
+        const [wx, wy, wz] = sheetToWorld(f.x, f.y, Math.max(0.9, f.z));
+        const halo = new THREE.Mesh(
+          haloGeo,
+          new THREE.MeshBasicMaterial({
+            color: isSel ? 0x38bdf8 : isErr ? 0xef4444 : 0xf59e0b,
+            side: THREE.DoubleSide,
+            transparent: true,
+            opacity: isSel ? 0.95 : 0.78,
+          }),
+        );
+        halo.rotation.x = -Math.PI / 2;
+        halo.position.set(wx, wy + 0.002, wz);
+        rootGroup.add(halo);
+        if (isErr || isSel) {
+          const spike = new THREE.Mesh(
+            spikeGeo,
+            new THREE.MeshStandardMaterial({
+              color: isSel ? 0x0ea5e9 : 0xef4444,
+              emissive: isSel ? 0x0284c7 : 0x7f1d1d,
+              emissiveIntensity: 0.45,
+              roughness: 0.35,
+            }),
+          );
+          spike.position.set(wx, wy + 0.038, wz);
+          rootGroup.add(spike);
+        }
+      }
     }
 
     // 6. Toolpath 3D trace buffers (rapid vs cut)
@@ -756,6 +852,8 @@ export function CncCut3DCanvas({
     activeToolDiameter,
     theme,
     bedLayout,
+    safety,
+    selectedWarningId,
   ]);
 
   useEffect(() => {
@@ -787,6 +885,73 @@ export function CncCut3DCanvas({
         </div>
       )}
 
+      {/* Toolpath Safety & Depth Readout */}
+      <div className="absolute left-2.5 top-2.5 z-10 flex max-w-[320px] flex-col gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5 rounded-[4px] border border-slate-300 dark:border-white/[0.12] bg-white/95 dark:bg-[#09101a]/95 px-2 py-1 text-[10px] shadow-sm">
+          <button
+            type="button"
+            onClick={() => setWarningsOpen((v) => !v)}
+            className={`font-semibold whitespace-nowrap ${
+              safety.errorCount > 0
+                ? "text-red-600 dark:text-red-300"
+                : safety.warningCount > 0
+                  ? "text-amber-700 dark:text-amber-300"
+                  : "text-emerald-700 dark:text-emerald-300"
+            }`}
+          >
+            {safety.errorCount > 0
+              ? `${safety.errorCount} Collision${safety.errorCount === 1 ? "" : "s"}`
+              : safety.warningCount > 0
+                ? `${safety.warningCount} Warning${safety.warningCount === 1 ? "" : "s"}`
+                : "Path Clear"}
+            {safety.errorCount > 0 && safety.warningCount > 0 ? ` · ${safety.warningCount} Warn` : ""}
+          </button>
+          <span className="text-ink-500">·</span>
+          <span className="font-mono tabular-nums text-ink-300">
+            Cut {safety.maxCutDepthMm.toFixed(1)}/{sheet.thickness}mm
+            {safety.throughCut ? " (through)" : ` (${safety.remainingStockMm.toFixed(1)}mm left)`}
+          </span>
+          {exactStopG61 && (
+            <>
+              <span className="text-ink-500">·</span>
+              <span className="font-mono text-sky-700 dark:text-sky-300">G61</span>
+            </>
+          )}
+        </div>
+
+        {warningsOpen && (
+          <div className="max-h-48 overflow-y-auto rounded-[4px] border border-slate-300 dark:border-white/[0.12] bg-white/95 dark:bg-[#09101a]/95 p-2 shadow-sm text-[10.5px]">
+            {safety.findings.length === 0 ? (
+              <p className="text-emerald-700 dark:text-emerald-300">
+                All toolpath moves clear clamps, sheet margins, and safe Z ({safeZ}mm).
+              </p>
+            ) : (
+              <ul className="space-y-1">
+                {safety.findings.map((f) => (
+                  <li key={f.id}>
+                    <button
+                      type="button"
+                      onClick={() => jumpToFinding(f)}
+                      className={`w-full rounded-[3px] px-1.5 py-1 text-left transition-colors hover:bg-slate-100 dark:hover:bg-white/[0.06] ${
+                        selectedWarningId === f.id ? "bg-sky-50 dark:bg-sky-400/10 ring-1 ring-sky-500/40" : ""
+                      }`}
+                    >
+                      <span className={`font-semibold uppercase text-[9.5px] ${f.severity === "error" ? "text-red-600 dark:text-red-300" : "text-amber-700 dark:text-amber-300"}`}>
+                        {f.kind}
+                      </span>
+                      <span className="ml-1.5 font-mono text-[9.5px] text-ink-400">
+                        X{f.x.toFixed(0)} Y{f.y.toFixed(0)} Z{f.z.toFixed(1)}
+                      </span>
+                      <div className="text-ink-200 leading-snug">{f.message}</div>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+      </div>
+
       {/* Camera Framing Presets */}
       <div className="absolute right-2.5 top-2.5 z-10 flex flex-wrap items-center gap-1 rounded-[4px] border border-slate-300 dark:border-white/[0.12] bg-white/95 dark:bg-[#09101a]/95 p-1 shadow-sm">
         {(
@@ -815,7 +980,7 @@ export function CncCut3DCanvas({
       <div className="pointer-events-none absolute left-2.5 bottom-2.5 z-10 flex flex-wrap items-center gap-2 rounded-[4px] border border-slate-300/80 dark:border-white/[0.1] bg-white/90 dark:bg-[#09101a]/90 px-2 py-1 font-mono text-[9.5px] text-ink-300">
         <span><i className="mr-1 inline-block h-2 w-2 rounded-[1px] bg-[#fb923c]" />Profile</span>
         <span><i className="mr-1 inline-block h-2 w-2 rounded-[1px] bg-[#38bdf8]" />Ramp</span>
-        <span><i className="mr-1 inline-block h-2 w-2 rounded-[1px] bg-[#ef4444]" />Drill/Groove</span>
+        <span><i className="mr-1 inline-block h-2 w-2 rounded-[1px] bg-[#ef4444]" />Drill/Alert</span>
         <span><i className="mr-1 inline-block h-2 w-2 rounded-[1px] bg-[#22c55e]" />Rapid</span>
         <span className="text-ink-400">· Bed {bedLayout.bedShort}×{bedLayout.bedLong}mm · Drag orbit · Scroll zoom</span>
       </div>
