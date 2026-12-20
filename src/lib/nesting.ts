@@ -375,8 +375,13 @@ export function nestSheetEdgeMargins(
   _partClearance: number,
   _origin: Settings["cncSimulation"]["origin"] = "bottom-left",
   _clampAxis: "X" | "Y" = "X",
+  bitDiameter?: number,
 ): { left: number; right: number; bottom: number; top: number } {
-  const safeEdge = Math.max(0, margin, NEST_OTHER_EDGE_CLEARANCE);
+  const bitSafe =
+    typeof bitDiameter === "number" && Number.isFinite(bitDiameter) && bitDiameter > 0
+      ? Number((bitDiameter + 0.1).toFixed(2))
+      : 0;
+  const safeEdge = Math.max(0, margin, NEST_OTHER_EDGE_CLEARANCE, bitSafe);
   return {
     left: safeEdge,
     right: safeEdge,
@@ -395,7 +400,7 @@ function transposeOrigin(origin: Settings["cncSimulation"]["origin"]): Settings[
 function sheetEdgeMargins(S?: Settings) {
   const origin = S?.cncSimulation?.origin ?? "bottom-left";
   const margin = Math.max(0, S?.sheetMargin ?? 10);
-  return nestSheetEdgeMargins(margin, S?.partClearance ?? 0, origin);
+  return nestSheetEdgeMargins(margin, S?.partClearance ?? 0, origin, "X", S?.bitDiameter);
 }
 
 function usableSheetSize(width: number, height: number, S?: Settings) {
@@ -3117,7 +3122,7 @@ export function fillQarnawiSpareToeKicks(group: NestGroup, S: Settings): NestGro
   const clr = Math.max(0, S.partClearance || (S.bitDiameter ? S.bitDiameter * 1.05 : 4.01));
   const origin = S.cncSimulation?.origin ?? "bottom-left";
   const clampAxis = group.clampAxis ?? (S.nestDirection === "Y" ? "Y" : "X");
-  const margins = nestSheetEdgeMargins(S.sheetMargin ?? 0, clr, origin, clampAxis);
+  const margins = nestSheetEdgeMargins(S.sheetMargin ?? 0, clr, origin, clampAxis, S.bitDiameter);
   const margin = Math.max(0, S.sheetMargin ?? 0);
   const stripW = SPARE_TOE_KICK_WIDTH_MM;
   const minLen = SPARE_TOE_KICK_MIN_LEN_MM;
@@ -3409,7 +3414,11 @@ function optimizeSheetBottomLeftMargin(sheet: Sheet, S: Settings) {
   if (!sheet.placed.length) return;
   const W = sheet.sheetW || S.sheetW;
   const H = sheet.sheetH || S.sheetH;
-  const minEdge = Math.max(NEST_OTHER_EDGE_CLEARANCE, S.sheetMargin);
+  const bitSafe =
+    typeof S.bitDiameter === "number" && Number.isFinite(S.bitDiameter) && S.bitDiameter > 0
+      ? Number((S.bitDiameter + 0.1).toFixed(2))
+      : 0;
+  const minEdge = Math.max(NEST_OTHER_EDGE_CLEARANCE, S.sheetMargin, bitSafe);
   const targetEdge = Math.max(NEST_BOTTOM_LEFT_TARGET_MARGIN, minEdge);
   const minBoundX = minEdge - S.sheetMargin;
   const minBoundY = minEdge - S.sheetMargin;

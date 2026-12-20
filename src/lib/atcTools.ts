@@ -1,6 +1,9 @@
 import type {
+  CncJobToolOverrides,
   CncOperationSpec,
   CncOperationType,
+  CutBitMode,
+  DustHosePistonConfig,
   ExtensionDrillUnitConfig,
   MachineToolProfile,
   MachineToolSlot,
@@ -21,6 +24,14 @@ export const ATC_SHELF_DRAWER_HOLE_DEPTH = 12;
 export const ATC_DRAWER_SLOT_DEPTH = 10;
 export const ATC_DEFAULT_STEPOVER_PERCENT = 30;
 export const ATC_MM_PER_SECOND_TO_MM_PER_MINUTE = 60;
+export const MIN_CNC_FEED_RATE = 9000;
+export const MIN_CNC_PLUNGE_RATE = 5000;
+
+/** Minimum sheet-edge margin (mm) so the full outer cutter sweep of any bit stays inside raw stock with zero overhang and maximum sheet yield. */
+export function safeMarginForCutBit(bitDiameter: number): number {
+  if (!Number.isFinite(bitDiameter) || bitDiameter <= 0) return 4.1;
+  return Number((bitDiameter + 0.1).toFixed(2));
+}
 
 /** Tool setup values read from the supplied ATC TOOLS.tdb records (rates are mm/sec). */
 export const ATC_TOOL_LIBRARY: ReadonlyArray<Pick<MachineToolSlot,
@@ -92,13 +103,62 @@ export function createSyntecAtcProfile(id: string): MachineToolProfile {
   };
 }
 
+export function createDefaultDustHoseConfig(): DustHosePistonConfig {
+  return {
+    mode: "auto-plc",
+    spindleOpenMCode: "",
+    spindleCloseMCode: "",
+    drillOpenMCode: "",
+    drillCloseMCode: "",
+    dwellSeconds: 0,
+  };
+}
+
+/** Observed drill-bank M-codes in Merged.txt (#14: 排钻偏移1.txt). Reference only — NOT auto-emitted. */
+export const MERGED_NC_OBSERVED_DRILL_MCODES = {
+  sourceFile: "Merged.txt (#14: 排钻偏移1.txt)",
+  toolCode: "T21",
+  observedSequence: ["T21", "M63", "G43H21", "M33", "(drill)", "M35", "T1", "G43H1", "S24000M3"],
+  note: "Observed on a drill-bank offset test file; verify exact PLC piston behavior on Syntec E60 Diagnostics before entering custom M-codes.",
+} as const;
+
+export function isValidMCodeToken(raw: string): boolean {
+  const trimmed = raw.trim().toUpperCase();
+  if (!trimmed) return false;
+  return /^M\d{1,4}$/.test(trimmed);
+}
+
+export function createFlat6mmT6Slot(): MachineToolSlot {
+  return {
+    toolNumber: 6,
+    toolId: "TL-06-FLAT6",
+    name: "T6 Flat Router Ø6mm",
+    kind: "router",
+    toolShape: "grooving-cutter",
+    holderInfo: "ISO30-ER32 Collet 6mm",
+    enabled: true,
+    diameter: 6,
+    cuttingLength: 24,
+    overallLength: 70,
+    rotationDir: "CW",
+    compatibleMaterials: ["plywood", "mdf", "back"],
+    maxStepDown: 9,
+    stepOverPercent: 30,
+    spindleSpeed: 15000,
+    feedRate: 9000,
+    plungeRate: 5000,
+  };
+}
+
 export function createDefaultExtensionDrillUnit(): ExtensionDrillUnitConfig {
   return {
     enabled: true,
     unitName: "Extension Drill Set Unit (9V + 6H Boring Block)",
+    drillToolCode: "T21",
     rpm: 4500,
-    plungeRate: 2500,
+    plungeRate: 5000,
     safeRetractMm: 45,
+    dustHose: createDefaultDustHoseConfig(),
     verticalSpindles: [
       { id: "v1", label: "V1 Ø5mm System-32 X0", orientation: "vertical", diameter: 5, offsetX: 0, offsetY: 0, maxDepth: 45, spindleCode: "T101", enabled: true },
       { id: "v2", label: "V2 Ø5mm System-32 X32", orientation: "vertical", diameter: 5, offsetX: 32, offsetY: 0, maxDepth: 45, spindleCode: "T102", enabled: true },
@@ -130,44 +190,44 @@ export const QARNAWI_MACHINE_PROFILE_ID = "syntec-qarnawi-20";
 function buildFullCabinet12ToolRack(): MachineToolSlot[] {
   const allMat: PartMaterial[] = ["plywood", "mdf", "back"];
   return [
-    { toolNumber: 1, toolId: "TL-01-COMP6", name: "T1 Compression Ø6mm", kind: "router", toolShape: "compression", holderInfo: "ISO30-ER32 Collet 6mm", enabled: true, diameter: 6, cuttingLength: 24, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 9, stepOverPercent: 30, spindleSpeed: 18000, feedRate: 9000, plungeRate: 4500 },
-    { toolNumber: 2, toolId: "TL-02-COMP8", name: "T2 Compression Ø8mm", kind: "router", toolShape: "compression", holderInfo: "ISO30-ER32 Collet 8mm", enabled: true, diameter: 8, cuttingLength: 32, overallLength: 80, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 10, stepOverPercent: 30, spindleSpeed: 18000, feedRate: 9000, plungeRate: 4500 },
-    { toolNumber: 3, toolId: "TL-03-EM12", name: "T3 End Mill Ø12.7mm", kind: "router", toolShape: "end-mill", holderInfo: "ISO30-ER32 Collet 12.7mm", enabled: true, diameter: 12.7, cuttingLength: 35, overallLength: 85, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 12, stepOverPercent: 30, spindleSpeed: 16000, feedRate: 9000, plungeRate: 4500 },
-    { toolNumber: 4, toolId: "TL-04-SLOT4", name: "4.000 mm dia. slot drill", kind: "router", toolShape: "slot-drill", holderInfo: "ISO30-ER32 Collet 4mm (Verified K4)", enabled: true, diameter: 4, cuttingLength: 24, overallLength: 60, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8.25, stepOverPercent: 30, spindleSpeed: 15000, feedRate: 9000, plungeRate: 4500 },
-    { toolNumber: 5, toolId: "TL-05-UP5", name: "T5 Upcut Groove Ø5mm", kind: "router", toolShape: "upcut", holderInfo: "ISO30-ER32 Collet 5mm", enabled: true, diameter: 5, cuttingLength: 22, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 6, stepOverPercent: 30, spindleSpeed: 18000, feedRate: 9000, plungeRate: 4500 },
-    { toolNumber: 6, toolId: "TL-06-BALL6", name: "T6 Ball Nose Ø6mm", kind: "router", toolShape: "ball-nose", holderInfo: "ISO30-ER32 Collet 6mm", enabled: true, diameter: 6, cuttingLength: 22, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 4, stepOverPercent: 20, spindleSpeed: 18000, feedRate: 9000, plungeRate: 4500 },
-    { toolNumber: 7, toolId: "TL-07-HINGE35", name: "T7 Hinge Boring Ø35mm", kind: "drill", toolShape: "hinge-boring", holderInfo: "ISO30 Boring Arbor 10mm Shank", enabled: true, diameter: 35, cuttingLength: 20, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 15, stepOverPercent: 100, spindleSpeed: 4500, feedRate: 1800, plungeRate: 1500 },
-    { toolNumber: 8, toolId: "TL-08-DRILL5", name: "T8 Brad-Point Drill Ø5mm", kind: "drill", toolShape: "drill", holderInfo: "ISO30-ER32 Collet 5mm", enabled: true, diameter: 5, cuttingLength: 35, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 15, stepOverPercent: 100, spindleSpeed: 6000, feedRate: 2000, plungeRate: 2400 },
-    { toolNumber: 9, toolId: "TL-09-GROOVE8", name: "T9 Grooving Cutter Ø8mm", kind: "router", toolShape: "grooving-cutter", holderInfo: "ISO30-ER32 Collet 8mm", enabled: true, diameter: 8, cuttingLength: 25, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8, stepOverPercent: 30, spindleSpeed: 18000, feedRate: 9000, plungeRate: 4500 },
-    { toolNumber: 10, toolId: "TL-10-DRILL10", name: "T10 Dowel/Clamp Drill Ø10mm", kind: "drill", toolShape: "drill", holderInfo: "ISO30-ER32 Collet 10mm", enabled: true, diameter: 10, cuttingLength: 40, overallLength: 75, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 18, stepOverPercent: 100, spindleSpeed: 5000, feedRate: 2000, plungeRate: 2000 },
-    { toolNumber: 11, toolId: "TL-11-VBIT32", name: "T11 V-Bit 90° Ø32mm", kind: "router", toolShape: "v-bit", holderInfo: "ISO30-ER32 Collet 12mm", enabled: true, diameter: 32, cuttingLength: 16, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 4, stepOverPercent: 25, spindleSpeed: 16000, feedRate: 9000, plungeRate: 4500 },
-    { toolNumber: 12, toolId: "TL-12-SHAKER19", name: "T12 Pocket Clear Ø19.05mm", kind: "router", toolShape: "end-mill", holderInfo: "ISO30-ER32 Collet 12.7mm", enabled: true, diameter: 19.05, cuttingLength: 30, overallLength: 75, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8, stepOverPercent: 30, spindleSpeed: 16000, feedRate: 9000, plungeRate: 4500 },
+    { toolNumber: 1, toolId: "TL-01-COMP6", name: "T1 Compression Ø6mm", kind: "router", toolShape: "compression", holderInfo: "ISO30-ER32 Collet 6mm", enabled: true, diameter: 6, cuttingLength: 24, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 9, stepOverPercent: 30, spindleSpeed: 18000, feedRate: 9000, plungeRate: 5000 },
+    { toolNumber: 2, toolId: "TL-02-COMP8", name: "T2 Compression Ø8mm", kind: "router", toolShape: "compression", holderInfo: "ISO30-ER32 Collet 8mm", enabled: true, diameter: 8, cuttingLength: 32, overallLength: 80, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 10, stepOverPercent: 30, spindleSpeed: 18000, feedRate: 9000, plungeRate: 5000 },
+    { toolNumber: 3, toolId: "TL-03-EM12", name: "T3 End Mill Ø12.7mm", kind: "router", toolShape: "end-mill", holderInfo: "ISO30-ER32 Collet 12.7mm", enabled: true, diameter: 12.7, cuttingLength: 35, overallLength: 85, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 12, stepOverPercent: 30, spindleSpeed: 16000, feedRate: 9000, plungeRate: 5000 },
+    { toolNumber: 4, toolId: "TL-04-SLOT4", name: "4.000 mm dia. slot drill", kind: "router", toolShape: "slot-drill", holderInfo: "ISO30-ER32 Collet 4mm (Verified K4)", enabled: true, diameter: 4, cuttingLength: 24, overallLength: 60, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8.25, stepOverPercent: 30, spindleSpeed: 15000, feedRate: 9000, plungeRate: 5000 },
+    { toolNumber: 5, toolId: "TL-05-UP5", name: "T5 Upcut Groove Ø5mm", kind: "router", toolShape: "upcut", holderInfo: "ISO30-ER32 Collet 5mm", enabled: true, diameter: 5, cuttingLength: 22, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 6, stepOverPercent: 30, spindleSpeed: 18000, feedRate: 9000, plungeRate: 5000 },
+    createFlat6mmT6Slot(),
+    { toolNumber: 7, toolId: "TL-07-HINGE35", name: "T7 Hinge Boring Ø35mm", kind: "drill", toolShape: "hinge-boring", holderInfo: "ISO30 Boring Arbor 10mm Shank", enabled: true, diameter: 35, cuttingLength: 20, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 15, stepOverPercent: 100, spindleSpeed: 4500, feedRate: 9000, plungeRate: 5000 },
+    { toolNumber: 8, toolId: "TL-08-DRILL5", name: "T8 Brad-Point Drill Ø5mm", kind: "drill", toolShape: "drill", holderInfo: "ISO30-ER32 Collet 5mm", enabled: true, diameter: 5, cuttingLength: 35, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 15, stepOverPercent: 100, spindleSpeed: 6000, feedRate: 9000, plungeRate: 5000 },
+    { toolNumber: 9, toolId: "TL-09-GROOVE8", name: "T9 Grooving Cutter Ø8mm", kind: "router", toolShape: "grooving-cutter", holderInfo: "ISO30-ER32 Collet 8mm", enabled: true, diameter: 8, cuttingLength: 25, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8, stepOverPercent: 30, spindleSpeed: 18000, feedRate: 9000, plungeRate: 5000 },
+    { toolNumber: 10, toolId: "TL-10-DRILL10", name: "T10 Dowel/Clamp Drill Ø10mm", kind: "drill", toolShape: "drill", holderInfo: "ISO30-ER32 Collet 10mm", enabled: true, diameter: 10, cuttingLength: 40, overallLength: 75, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 18, stepOverPercent: 100, spindleSpeed: 5000, feedRate: 9000, plungeRate: 5000 },
+    { toolNumber: 11, toolId: "TL-11-VBIT32", name: "T11 V-Bit 90° Ø32mm", kind: "router", toolShape: "v-bit", holderInfo: "ISO30-ER32 Collet 12mm", enabled: true, diameter: 32, cuttingLength: 16, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 4, stepOverPercent: 25, spindleSpeed: 16000, feedRate: 9000, plungeRate: 5000 },
+    { toolNumber: 12, toolId: "TL-12-SHAKER19", name: "T12 Pocket Clear Ø19.05mm", kind: "router", toolShape: "end-mill", holderInfo: "ISO30-ER32 Collet 12.7mm", enabled: true, diameter: 19.05, cuttingLength: 30, overallLength: 75, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8, stepOverPercent: 30, spindleSpeed: 16000, feedRate: 9000, plungeRate: 5000 },
   ];
 }
 
 function buildFullCabinet20ToolRack(): MachineToolSlot[] {
   const allMat: PartMaterial[] = ["plywood", "mdf", "back"];
   return [
-    { toolNumber: 1, toolId: "TL-01-COMP6", name: "T1 Compression Ø6mm", kind: "router", toolShape: "compression", holderInfo: "ISO30-ER32 Collet 6mm", enabled: true, diameter: 6, cuttingLength: 24, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 9, stepOverPercent: 30, spindleSpeed: 18000, feedRate: 9000, plungeRate: 4500 },
-    { toolNumber: 2, toolId: "TL-02-SLOT4", name: "4.000 mm dia. slot drill", kind: "router", toolShape: "slot-drill", holderInfo: "ISO30-ER32 Collet 4mm (S1-S11/V1-V6)", enabled: true, diameter: 4, cuttingLength: 24, overallLength: 60, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8.25, stepOverPercent: 30, spindleSpeed: 15000, feedRate: 9000, plungeRate: 4500 },
-    { toolNumber: 3, toolId: "TL-03-COMP8", name: "T3 Compression Ø8mm", kind: "router", toolShape: "compression", holderInfo: "ISO30-ER32 Collet 8mm", enabled: true, diameter: 8, cuttingLength: 32, overallLength: 80, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 10, stepOverPercent: 30, spindleSpeed: 18000, feedRate: 9000, plungeRate: 4500 },
-    { toolNumber: 4, toolId: "TL-04-EM10", name: "T4 End Mill Ø10mm", kind: "router", toolShape: "end-mill", holderInfo: "ISO30-ER32 Collet 10mm", enabled: true, diameter: 10, cuttingLength: 32, overallLength: 80, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 10, stepOverPercent: 30, spindleSpeed: 18000, feedRate: 9000, plungeRate: 4500 },
-    { toolNumber: 5, toolId: "TL-05-UP5", name: "T5 Upcut Groove Ø5mm", kind: "router", toolShape: "upcut", holderInfo: "ISO30-ER32 Collet 5mm", enabled: true, diameter: 5, cuttingLength: 22, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 6, stepOverPercent: 30, spindleSpeed: 18000, feedRate: 9000, plungeRate: 4500 },
-    { toolNumber: 6, toolId: "TL-06-BALL6", name: "T6 Ball Nose Ø6mm", kind: "router", toolShape: "ball-nose", holderInfo: "ISO30-ER32 Collet 6mm", enabled: true, diameter: 6, cuttingLength: 22, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 4, stepOverPercent: 20, spindleSpeed: 18000, feedRate: 9000, plungeRate: 4500 },
-    { toolNumber: 7, toolId: "TL-07-HINGE35", name: "T7 Hinge Boring Ø35mm", kind: "drill", toolShape: "hinge-boring", holderInfo: "ISO30 Boring Arbor 10mm Shank", enabled: true, diameter: 35, cuttingLength: 20, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 15, stepOverPercent: 100, spindleSpeed: 4500, feedRate: 1800, plungeRate: 1500 },
-    { toolNumber: 8, toolId: "TL-08-DRILL5", name: "T8 Brad-Point Drill Ø5mm", kind: "drill", toolShape: "drill", holderInfo: "ISO30-ER32 Collet 5mm", enabled: true, diameter: 5, cuttingLength: 35, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 15, stepOverPercent: 100, spindleSpeed: 6000, feedRate: 2000, plungeRate: 2400 },
-    { toolNumber: 9, toolId: "TL-09-GROOVE8", name: "T9 Grooving Cutter Ø8mm", kind: "router", toolShape: "grooving-cutter", holderInfo: "ISO30-ER32 Collet 8mm", enabled: true, diameter: 8, cuttingLength: 25, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8, stepOverPercent: 30, spindleSpeed: 18000, feedRate: 9000, plungeRate: 4500 },
-    { toolNumber: 10, toolId: "TL-10-DRILL10", name: "T10 Dowel/Clamp Drill Ø10mm", kind: "drill", toolShape: "drill", holderInfo: "ISO30-ER32 Collet 10mm", enabled: true, diameter: 10, cuttingLength: 40, overallLength: 75, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 18, stepOverPercent: 100, spindleSpeed: 5000, feedRate: 2000, plungeRate: 2000 },
-    { toolNumber: 11, toolId: "TL-11-VBIT32", name: "T11 V-Bit 90° Ø32mm", kind: "router", toolShape: "v-bit", holderInfo: "ISO30-ER32 Collet 12mm", enabled: true, diameter: 32, cuttingLength: 16, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 4, stepOverPercent: 25, spindleSpeed: 16000, feedRate: 9000, plungeRate: 4500 },
-    { toolNumber: 12, toolId: "TL-12-SHAKER19", name: "T12 Pocket Clear Ø19.05mm", kind: "router", toolShape: "end-mill", holderInfo: "ISO30-ER32 Collet 12.7mm", enabled: true, diameter: 19.05, cuttingLength: 30, overallLength: 75, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8, stepOverPercent: 30, spindleSpeed: 16000, feedRate: 9000, plungeRate: 4500 },
-    { toolNumber: 13, toolId: "TL-13-EM12", name: "T13 End Mill Ø12.7mm", kind: "router", toolShape: "end-mill", holderInfo: "ISO30-ER32 Collet 12.7mm", enabled: true, diameter: 12.7, cuttingLength: 35, overallLength: 85, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 12, stepOverPercent: 30, spindleSpeed: 16000, feedRate: 9000, plungeRate: 4500 },
-    { toolNumber: 14, toolId: "TL-14-DOWN6", name: "T14 Downcut Ø6mm", kind: "router", toolShape: "downcut", holderInfo: "ISO30-ER32 Collet 6mm", enabled: true, diameter: 6, cuttingLength: 24, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8, stepOverPercent: 30, spindleSpeed: 18000, feedRate: 9000, plungeRate: 4500 },
-    { toolNumber: 15, toolId: "TL-15-UP3", name: "T15 Fine Slot Ø3mm", kind: "router", toolShape: "upcut", holderInfo: "ISO30-ER32 Collet 3mm", enabled: true, diameter: 3, cuttingLength: 18, overallLength: 55, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 4.5, stepOverPercent: 30, spindleSpeed: 18000, feedRate: 9000, plungeRate: 4500 },
-    { toolNumber: 16, toolId: "TL-16-GROOVE57", name: "T16 Back Groove Ø5.7mm", kind: "router", toolShape: "grooving-cutter", holderInfo: "ISO30-ER32 Collet 6mm", enabled: true, diameter: 5.7, cuttingLength: 22, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 7, stepOverPercent: 30, spindleSpeed: 16000, feedRate: 9000, plungeRate: 4500 },
-    { toolNumber: 17, toolId: "TL-17-DRILL8", name: "T17 Dowel Drill Ø8mm", kind: "drill", toolShape: "drill", holderInfo: "ISO30-ER32 Collet 8mm", enabled: true, diameter: 8, cuttingLength: 35, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 16, stepOverPercent: 100, spindleSpeed: 5500, feedRate: 2400, plungeRate: 2200 },
-    { toolNumber: 18, toolId: "TL-18-ROUND9", name: "T18 Roundover Ø9.525mm", kind: "router", toolShape: "roundover", holderInfo: "ISO30-ER32 Collet 9.5mm", enabled: true, diameter: 9.525, cuttingLength: 18, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 5, stepOverPercent: 30, spindleSpeed: 15000, feedRate: 9000, plungeRate: 4500 },
-    { toolNumber: 19, toolId: "TL-19-SURF38", name: "T19 Surfacing Mill Ø38mm", kind: "router", toolShape: "hand", holderInfo: "ISO30-ER32 Collet 12mm", enabled: true, diameter: 38, cuttingLength: 14, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 2, stepOverPercent: 30, spindleSpeed: 15000, feedRate: 9000, plungeRate: 4500 },
-    { toolNumber: 20, toolId: "TL-20-COMP10", name: "T20 Compression Ø10mm", kind: "router", toolShape: "compression", holderInfo: "ISO30-ER32 Collet 10mm", enabled: true, diameter: 10, cuttingLength: 35, overallLength: 85, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 11, stepOverPercent: 30, spindleSpeed: 18000, feedRate: 9000, plungeRate: 4500 },
+    { toolNumber: 1, toolId: "TL-01-COMP6", name: "T1 Compression Ø6mm", kind: "router", toolShape: "compression", holderInfo: "ISO30-ER32 Collet 6mm", enabled: true, diameter: 6, cuttingLength: 24, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 9, stepOverPercent: 30, spindleSpeed: 18000, feedRate: 9000, plungeRate: 5000 },
+    { toolNumber: 2, toolId: "TL-02-SLOT4", name: "4.000 mm dia. slot drill", kind: "router", toolShape: "slot-drill", holderInfo: "ISO30-ER32 Collet 4mm (S1-S11/V1-V6)", enabled: true, diameter: 4, cuttingLength: 24, overallLength: 60, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8.25, stepOverPercent: 30, spindleSpeed: 15000, feedRate: 9000, plungeRate: 5000 },
+    { toolNumber: 3, toolId: "TL-03-COMP8", name: "T3 Compression Ø8mm", kind: "router", toolShape: "compression", holderInfo: "ISO30-ER32 Collet 8mm", enabled: true, diameter: 8, cuttingLength: 32, overallLength: 80, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 10, stepOverPercent: 30, spindleSpeed: 18000, feedRate: 9000, plungeRate: 5000 },
+    { toolNumber: 4, toolId: "TL-04-EM10", name: "T4 End Mill Ø10mm", kind: "router", toolShape: "end-mill", holderInfo: "ISO30-ER32 Collet 10mm", enabled: true, diameter: 10, cuttingLength: 32, overallLength: 80, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 10, stepOverPercent: 30, spindleSpeed: 18000, feedRate: 9000, plungeRate: 5000 },
+    { toolNumber: 5, toolId: "TL-05-UP5", name: "T5 Upcut Groove Ø5mm", kind: "router", toolShape: "upcut", holderInfo: "ISO30-ER32 Collet 5mm", enabled: true, diameter: 5, cuttingLength: 22, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 6, stepOverPercent: 30, spindleSpeed: 18000, feedRate: 9000, plungeRate: 5000 },
+    createFlat6mmT6Slot(),
+    { toolNumber: 7, toolId: "TL-07-HINGE35", name: "T7 Hinge Boring Ø35mm", kind: "drill", toolShape: "hinge-boring", holderInfo: "ISO30 Boring Arbor 10mm Shank", enabled: true, diameter: 35, cuttingLength: 20, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 15, stepOverPercent: 100, spindleSpeed: 4500, feedRate: 9000, plungeRate: 5000 },
+    { toolNumber: 8, toolId: "TL-08-DRILL5", name: "T8 Brad-Point Drill Ø5mm", kind: "drill", toolShape: "drill", holderInfo: "ISO30-ER32 Collet 5mm", enabled: true, diameter: 5, cuttingLength: 35, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 15, stepOverPercent: 100, spindleSpeed: 6000, feedRate: 9000, plungeRate: 5000 },
+    { toolNumber: 9, toolId: "TL-09-GROOVE8", name: "T9 Grooving Cutter Ø8mm", kind: "router", toolShape: "grooving-cutter", holderInfo: "ISO30-ER32 Collet 8mm", enabled: true, diameter: 8, cuttingLength: 25, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8, stepOverPercent: 30, spindleSpeed: 18000, feedRate: 9000, plungeRate: 5000 },
+    { toolNumber: 10, toolId: "TL-10-DRILL10", name: "T10 Dowel/Clamp Drill Ø10mm", kind: "drill", toolShape: "drill", holderInfo: "ISO30-ER32 Collet 10mm", enabled: true, diameter: 10, cuttingLength: 40, overallLength: 75, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 18, stepOverPercent: 100, spindleSpeed: 5000, feedRate: 9000, plungeRate: 5000 },
+    { toolNumber: 11, toolId: "TL-11-VBIT32", name: "T11 V-Bit 90° Ø32mm", kind: "router", toolShape: "v-bit", holderInfo: "ISO30-ER32 Collet 12mm", enabled: true, diameter: 32, cuttingLength: 16, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 4, stepOverPercent: 25, spindleSpeed: 16000, feedRate: 9000, plungeRate: 5000 },
+    { toolNumber: 12, toolId: "TL-12-SHAKER19", name: "T12 Pocket Clear Ø19.05mm", kind: "router", toolShape: "end-mill", holderInfo: "ISO30-ER32 Collet 12.7mm", enabled: true, diameter: 19.05, cuttingLength: 30, overallLength: 75, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8, stepOverPercent: 30, spindleSpeed: 16000, feedRate: 9000, plungeRate: 5000 },
+    { toolNumber: 13, toolId: "TL-13-EM12", name: "T13 End Mill Ø12.7mm", kind: "router", toolShape: "end-mill", holderInfo: "ISO30-ER32 Collet 12.7mm", enabled: true, diameter: 12.7, cuttingLength: 35, overallLength: 85, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 12, stepOverPercent: 30, spindleSpeed: 16000, feedRate: 9000, plungeRate: 5000 },
+    { toolNumber: 14, toolId: "TL-14-DOWN6", name: "T14 Downcut Ø6mm", kind: "router", toolShape: "downcut", holderInfo: "ISO30-ER32 Collet 6mm", enabled: true, diameter: 6, cuttingLength: 24, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8, stepOverPercent: 30, spindleSpeed: 18000, feedRate: 9000, plungeRate: 5000 },
+    { toolNumber: 15, toolId: "TL-15-UP3", name: "T15 Fine Slot Ø3mm", kind: "router", toolShape: "upcut", holderInfo: "ISO30-ER32 Collet 3mm", enabled: true, diameter: 3, cuttingLength: 18, overallLength: 55, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 4.5, stepOverPercent: 30, spindleSpeed: 18000, feedRate: 9000, plungeRate: 5000 },
+    { toolNumber: 16, toolId: "TL-16-GROOVE57", name: "T16 Back Groove Ø5.7mm", kind: "router", toolShape: "grooving-cutter", holderInfo: "ISO30-ER32 Collet 6mm", enabled: true, diameter: 5.7, cuttingLength: 22, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 7, stepOverPercent: 30, spindleSpeed: 16000, feedRate: 9000, plungeRate: 5000 },
+    { toolNumber: 17, toolId: "TL-17-DRILL8", name: "T17 Dowel Drill Ø8mm", kind: "drill", toolShape: "drill", holderInfo: "ISO30-ER32 Collet 8mm", enabled: true, diameter: 8, cuttingLength: 35, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 16, stepOverPercent: 100, spindleSpeed: 5500, feedRate: 9000, plungeRate: 5000 },
+    { toolNumber: 18, toolId: "TL-18-ROUND9", name: "T18 Roundover Ø9.525mm", kind: "router", toolShape: "roundover", holderInfo: "ISO30-ER32 Collet 9.5mm", enabled: true, diameter: 9.525, cuttingLength: 18, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 5, stepOverPercent: 30, spindleSpeed: 15000, feedRate: 9000, plungeRate: 5000 },
+    { toolNumber: 19, toolId: "TL-19-SURF38", name: "T19 Surfacing Mill Ø38mm", kind: "router", toolShape: "hand", holderInfo: "ISO30-ER32 Collet 12mm", enabled: true, diameter: 38, cuttingLength: 14, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 2, stepOverPercent: 30, spindleSpeed: 15000, feedRate: 9000, plungeRate: 5000 },
+    { toolNumber: 20, toolId: "TL-20-COMP10", name: "T20 Compression Ø10mm", kind: "router", toolShape: "compression", holderInfo: "ISO30-ER32 Collet 10mm", enabled: true, diameter: 10, cuttingLength: 35, overallLength: 85, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 11, stepOverPercent: 30, spindleSpeed: 18000, feedRate: 9000, plungeRate: 5000 },
   ];
 }
 
@@ -181,17 +241,17 @@ function buildFullCabinet20ToolRack(): MachineToolSlot[] {
 export function createSyntecE60VerifiedPreset(id = SYNTEC_E60_VERIFIED_MACHINE_ID): MachineToolProfile {
   const allMat: PartMaterial[] = ["plywood", "mdf", "back"];
   const tools: MachineToolSlot[] = [
-    { toolNumber: 1, toolId: "SYN-T1-COMP6", name: "T1 - 6 mm Compression Cutter", kind: "router", toolShape: "compression", holderInfo: "Configurable ATC Holder #1", enabled: true, diameter: 6, cuttingLength: 24, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 9, stepOverPercent: 30, spindleSpeed: 15000, feedRate: 4800, plungeRate: 4500 },
-    { toolNumber: 2, toolId: "SYN-T2-COMP8", name: "T2 - 8 mm Compression Cutter", kind: "router", toolShape: "compression", holderInfo: "Configurable ATC Holder #2", enabled: true, diameter: 8, cuttingLength: 32, overallLength: 80, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 10, stepOverPercent: 30, spindleSpeed: 15000, feedRate: 5400, plungeRate: 4500 },
-    { toolNumber: 3, toolId: "SYN-T3-DRILL5", name: "T3 - 5 mm Drill Bit", kind: "drill", toolShape: "drill", holderInfo: "Configurable ATC Holder #3", enabled: true, diameter: 5, cuttingLength: 35, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 15, stepOverPercent: 100, spindleSpeed: 6000, feedRate: 2400, plungeRate: 2400 },
-    { toolNumber: 4, toolId: "SYN-T4-SLOT4", name: "4.000 mm dia. slot drill", kind: "router", toolShape: "slot-drill", holderInfo: "Confirmed K4 Tool T4 (Collet ER32)", enabled: true, diameter: 4, cuttingLength: 22, overallLength: 60, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 9.5, stepOverPercent: 30, spindleSpeed: 15000, feedRate: 3600, plungeRate: 4500, sourceDescription: "Verified against K4.TXT reference: S15000, F3600 cut, F4500 plunge, Z9.5000 / Z0.0000" },
-    { toolNumber: 5, toolId: "SYN-T5-HINGE35", name: "T5 - 35 mm Hinge Boring Tool", kind: "drill", toolShape: "hinge-boring", holderInfo: "Configurable ATC Holder #5", enabled: true, diameter: 35, cuttingLength: 20, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 15, stepOverPercent: 100, spindleSpeed: 4500, feedRate: 1800, plungeRate: 1500 },
-    { toolNumber: 6, toolId: "SYN-T6-GROOVE6", name: "T6 - 6 mm Groove Cutter", kind: "router", toolShape: "grooving-cutter", holderInfo: "Configurable ATC Holder #6", enabled: true, diameter: 6, cuttingLength: 22, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 6, stepOverPercent: 30, spindleSpeed: 15000, feedRate: 3600, plungeRate: 4500 },
-    { toolNumber: 7, toolId: "SYN-T7-DRILL8", name: "T7 - 8 mm Drill Bit", kind: "drill", toolShape: "drill", holderInfo: "Configurable ATC Holder #7", enabled: true, diameter: 8, cuttingLength: 35, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 16, stepOverPercent: 100, spindleSpeed: 5500, feedRate: 2400, plungeRate: 2000 },
-    { toolNumber: 8, toolId: "SYN-T8-DRILL10", name: "T8 - 10 mm Clamp/Dowel Drill", kind: "drill", toolShape: "drill", holderInfo: "Configurable ATC Holder #8", enabled: false, diameter: 10, cuttingLength: 38, overallLength: 75, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 18, stepOverPercent: 100, spindleSpeed: 5000, feedRate: 2000, plungeRate: 2000 },
-    { toolNumber: 9, toolId: "SYN-T9-UP5", name: "T9 - 5 mm Groove Cutter", kind: "router", toolShape: "upcut", holderInfo: "Configurable ATC Holder #9", enabled: true, diameter: 5, cuttingLength: 22, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 6, stepOverPercent: 30, spindleSpeed: 15000, feedRate: 3600, plungeRate: 4500 },
-    { toolNumber: 10, toolId: "SYN-T10-EM12", name: "T10 - 12.7 mm Pocket Mill", kind: "router", toolShape: "end-mill", holderInfo: "Configurable ATC Holder #10", enabled: false, diameter: 12.7, cuttingLength: 32, overallLength: 80, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 10, stepOverPercent: 30, spindleSpeed: 15000, feedRate: 5400, plungeRate: 4500 },
-    { toolNumber: 11, toolId: "SYN-T11-VBIT", name: "T11 - 90° V-Bit Engraver", kind: "router", toolShape: "v-bit", holderInfo: "Configurable ATC Holder #11", enabled: false, diameter: 22, cuttingLength: 14, overallLength: 65, rotationDir: "CW", compatibleMaterials: ["mdf", "plywood"], maxStepDown: 4, stepOverPercent: 25, spindleSpeed: 15000, feedRate: 4200, plungeRate: 4500 },
+    { toolNumber: 1, toolId: "SYN-T1-COMP6", name: "T1 - 6 mm Compression Cutter", kind: "router", toolShape: "compression", holderInfo: "Configurable ATC Holder #1", enabled: true, diameter: 6, cuttingLength: 24, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 9, stepOverPercent: 30, spindleSpeed: 15000, feedRate: 9000, plungeRate: 5000 },
+    { toolNumber: 2, toolId: "SYN-T2-COMP8", name: "T2 - 8 mm Compression Cutter", kind: "router", toolShape: "compression", holderInfo: "Configurable ATC Holder #2", enabled: true, diameter: 8, cuttingLength: 32, overallLength: 80, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 10, stepOverPercent: 30, spindleSpeed: 15000, feedRate: 9000, plungeRate: 5000 },
+    { toolNumber: 3, toolId: "SYN-T3-DRILL5", name: "T3 - 5 mm Drill Bit", kind: "drill", toolShape: "drill", holderInfo: "Configurable ATC Holder #3", enabled: true, diameter: 5, cuttingLength: 35, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 15, stepOverPercent: 100, spindleSpeed: 6000, feedRate: 9000, plungeRate: 5000 },
+    { toolNumber: 4, toolId: "SYN-T4-SLOT4", name: "4.000 mm dia. slot drill", kind: "router", toolShape: "slot-drill", holderInfo: "Confirmed K4 Tool T4 (Collet ER32)", enabled: true, diameter: 4, cuttingLength: 22, overallLength: 60, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 9.5, stepOverPercent: 30, spindleSpeed: 15000, feedRate: 9000, plungeRate: 5000, sourceDescription: "Verified against K4.TXT reference: S15000, F3600 cut, F4500 plunge, Z9.5000 / Z0.0000" },
+    { toolNumber: 5, toolId: "SYN-T5-HINGE35", name: "T5 - 35 mm Hinge Boring Tool", kind: "drill", toolShape: "hinge-boring", holderInfo: "Configurable ATC Holder #5", enabled: true, diameter: 35, cuttingLength: 20, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 15, stepOverPercent: 100, spindleSpeed: 4500, feedRate: 9000, plungeRate: 5000 },
+    { toolNumber: 6, toolId: "SYN-T6-GROOVE6", name: "T6 - 6 mm Groove Cutter", kind: "router", toolShape: "grooving-cutter", holderInfo: "Configurable ATC Holder #6", enabled: true, diameter: 6, cuttingLength: 22, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 6, stepOverPercent: 30, spindleSpeed: 15000, feedRate: 9000, plungeRate: 5000 },
+    { toolNumber: 7, toolId: "SYN-T7-DRILL8", name: "T7 - 8 mm Drill Bit", kind: "drill", toolShape: "drill", holderInfo: "Configurable ATC Holder #7", enabled: true, diameter: 8, cuttingLength: 35, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 16, stepOverPercent: 100, spindleSpeed: 5500, feedRate: 9000, plungeRate: 5000 },
+    { toolNumber: 8, toolId: "SYN-T8-DRILL10", name: "T8 - 10 mm Clamp/Dowel Drill", kind: "drill", toolShape: "drill", holderInfo: "Configurable ATC Holder #8", enabled: false, diameter: 10, cuttingLength: 38, overallLength: 75, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 18, stepOverPercent: 100, spindleSpeed: 5000, feedRate: 9000, plungeRate: 5000 },
+    { toolNumber: 9, toolId: "SYN-T9-UP5", name: "T9 - 5 mm Groove Cutter", kind: "router", toolShape: "upcut", holderInfo: "Configurable ATC Holder #9", enabled: true, diameter: 5, cuttingLength: 22, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 6, stepOverPercent: 30, spindleSpeed: 15000, feedRate: 9000, plungeRate: 5000 },
+    { toolNumber: 10, toolId: "SYN-T10-EM12", name: "T10 - 12.7 mm Pocket Mill", kind: "router", toolShape: "end-mill", holderInfo: "Configurable ATC Holder #10", enabled: false, diameter: 12.7, cuttingLength: 32, overallLength: 80, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 10, stepOverPercent: 30, spindleSpeed: 15000, feedRate: 9000, plungeRate: 5000 },
+    { toolNumber: 11, toolId: "SYN-T11-VBIT", name: "T11 - 90° V-Bit Engraver", kind: "router", toolShape: "v-bit", holderInfo: "Configurable ATC Holder #11", enabled: false, diameter: 22, cuttingLength: 14, overallLength: 65, rotationDir: "CW", compatibleMaterials: ["mdf", "plywood"], maxStepDown: 4, stepOverPercent: 25, spindleSpeed: 15000, feedRate: 9000, plungeRate: 5000 },
     { toolNumber: 12, toolId: "SYN-T12-SPARE", name: "Spare ATC Slot 12", kind: "router", toolShape: "unknown", holderInfo: "Empty", enabled: false, diameter: 0, maxStepDown: 0, stepOverPercent: 30, spindleSpeed: 0, feedRate: 0, plungeRate: 0 },
   ];
   const t4 = tools.find((t) => t.toolNumber === 4)!;
@@ -455,6 +515,13 @@ export function createQarnawi20ToolPreset(id = QARNAWI_MACHINE_PROFILE_ID): Mach
     plungeRate: primaryCut.plungeRate,
     rapidRate: 15000,
     tools,
+    extensionDrillUnit: {
+      ...createDefaultExtensionDrillUnit(),
+      enabled: false,
+      unitName: "9-Spindle Drill Unit (Auto-PLC)",
+      drillToolCode: "T21",
+      dustHose: createDefaultDustHoseConfig(),
+    },
     activeCutToolNumber: 2,
     activeDrillToolNumber: 0,
     supportedOperations: [
@@ -675,6 +742,232 @@ export function optimizeAtcOperationSequence(
   };
 }
 
+/** Shapes suitable for flat routing / slotting / hole boring via router spindle. */
+export function isFlatRouterSlot(t: MachineToolSlot): boolean {
+  return (
+    t.enabled &&
+    t.kind === "router" &&
+    t.diameter > 0 &&
+    t.toolShape !== "ball-nose" &&
+    t.toolShape !== "v-bit" &&
+    t.toolShape !== "roundover" &&
+    t.toolShape !== "hand"
+  );
+}
+
+/** Dynamically locate the enabled 4mm flat router slot (e.g. T2 on Qarnawi 20-tool, T4 on Izzat 12-tool). Never hardcode T4. */
+export function findEnabled4mmFlatRouter(profile: MachineToolProfile | undefined): MachineToolSlot | undefined {
+  if (!profile) return undefined;
+  const candidates = profile.tools.filter((t) => isFlatRouterSlot(t) && Math.abs(t.diameter - 4) <= 0.1);
+  if (!candidates.length) return undefined;
+  const active = candidates.find((t) => t.toolNumber === profile.activeCutToolNumber);
+  if (active) return active;
+  return candidates.find((t) => t.toolShape === "slot-drill") ?? candidates[0];
+}
+
+/** Dynamically locate an enabled 6mm flat router/grooving slot (preferring T6 when suitable). */
+export function findEnabled6mmFlatRouter(profile: MachineToolProfile | undefined): MachineToolSlot | undefined {
+  if (!profile) return undefined;
+  const candidates = profile.tools.filter((t) => isFlatRouterSlot(t) && Math.abs(t.diameter - 6) <= 0.1);
+  if (!candidates.length) return undefined;
+  return (
+    candidates.find((t) => t.toolNumber === 6) ??
+    candidates.find((t) => t.toolShape === "grooving-cutter") ??
+    candidates.find((t) => t.toolShape === "compression" || t.toolShape === "slot-drill") ??
+    candidates[0]
+  );
+}
+
+/** Find any enabled router or drill slot by tool number. */
+export function findEnabledToolByNumber(
+  profile: MachineToolProfile | undefined,
+  toolNumber: number | undefined,
+  allowDrill = false,
+): MachineToolSlot | undefined {
+  if (!profile || !toolNumber || toolNumber <= 0) return undefined;
+  return profile.tools.find(
+    (t) =>
+      t.toolNumber === toolNumber &&
+      t.enabled &&
+      t.diameter > 0 &&
+      (allowDrill ? t.kind === "router" || t.kind === "drill" : t.kind === "router" && t.toolShape !== "ball-nose"),
+  );
+}
+
+/** Infer intended cut bit diameter (4mm or 6mm) from nesting partClearance gap (±0.05mm). */
+export function resolveCutBitFromGap(partClearance: number | undefined): 4 | 6 | null {
+  if (typeof partClearance !== "number" || !Number.isFinite(partClearance)) return null;
+  if (Math.abs(partClearance - 4.01) <= 0.05) return 4;
+  if (Math.abs(partClearance - 6.01) <= 0.05) return 6;
+  if (partClearance >= 4 && partClearance < 5.5) return 4;
+  if (partClearance >= 6 && partClearance < 7.5) return 6;
+  return null;
+}
+
+export interface ResolvedJobTooling {
+  mode: CutBitMode;
+  gapMm: number;
+  inferredDiameterMm: 4 | 6 | null;
+  holeTool: MachineToolSlot | undefined;
+  drawerGrooveTool: MachineToolSlot | undefined;
+  linearGrooveTool: MachineToolSlot | undefined;
+  cutTool: MachineToolSlot | undefined;
+  /** True when nesting gap is smaller than the resolved outer cut tool diameter. */
+  gapTooSmall: boolean;
+  /** Estimated ATC changes between Phase 1 (holes/drawer grooves) and Phase 2 (linear grooves/cutouts/profiles). */
+  estimatedAtcChanges: number;
+  warnings: string[];
+}
+
+/**
+ * Resolves the exact ATC tool slots for each operation family while keeping
+ * safe defaults: holes & drawer grooves -> 4mm flat router (T2 on Qarnawi, T4 on Izzat),
+ * outer cuts & linear grooves -> inferred from gap (4.01 -> 4mm, 6.01 -> T6 6mm) or explicit override.
+ */
+export function resolveJobTooling(
+  profile: MachineToolProfile | undefined,
+  partClearance: number,
+  mode: CutBitMode = "auto-from-gap",
+  overrides?: CncJobToolOverrides,
+): ResolvedJobTooling {
+  const warnings: string[] = [];
+  const t4 = findEnabled4mmFlatRouter(profile);
+  const t6 = findEnabled6mmFlatRouter(profile);
+  const activeCut = profile?.tools.find((t) => t.toolNumber === profile.activeCutToolNumber && isFlatRouterSlot(t));
+  const inferredDiameterMm = resolveCutBitFromGap(partClearance);
+
+  // Determine default outer cut tool from mode + gap
+  let defaultCutTool: MachineToolSlot | undefined = activeCut ?? t4 ?? t6;
+  if (mode === "force-4mm") {
+    defaultCutTool = t4 ?? activeCut;
+    if (!t4) warnings.push("No enabled 4mm flat router slot found in active machine magazine.");
+  } else if (mode === "force-6mm") {
+    defaultCutTool = t6 ?? activeCut;
+    if (!t6) warnings.push("No enabled 6mm flat router slot (e.g. T6) found in active machine magazine.");
+  } else if (mode === "auto-from-gap") {
+    if (inferredDiameterMm === 4) {
+      defaultCutTool = t4 ?? activeCut;
+    } else if (inferredDiameterMm === 6) {
+      defaultCutTool = t6 ?? activeCut;
+      if (!t6) warnings.push("Gap is 6.01mm, but no enabled 6mm flat router (T6) was found; falling back to active cutter.");
+    }
+  }
+
+  const cutTool =
+    findEnabledToolByNumber(profile, overrides?.cutToolNumber, false) ??
+    defaultCutTool;
+
+  const holeTool =
+    findEnabledToolByNumber(profile, overrides?.holeToolNumber, true) ??
+    t4 ??
+    cutTool;
+
+  const drawerGrooveTool =
+    findEnabledToolByNumber(profile, overrides?.drawerGrooveToolNumber, false) ??
+    t4 ??
+    cutTool;
+
+  // Linear/back grooves default to cutTool (e.g. T6 when cutting with 6mm, 4mm when cutting with 4mm) unless overridden
+  const linearGrooveTool =
+    findEnabledToolByNumber(profile, overrides?.linearGrooveToolNumber, false) ??
+    cutTool ??
+    t6 ??
+    t4;
+
+  const gapTooSmall = Boolean(cutTool && Number.isFinite(partClearance) && partClearance + 1e-4 < cutTool.diameter);
+  if (gapTooSmall && cutTool) {
+    warnings.push(
+      `Nesting gap (${partClearance.toFixed(2)} mm) is smaller than ${cutTool.name} (Ø${cutTool.diameter} mm). Set gap to ${(cutTool.diameter + 0.01).toFixed(2)} mm or switch cut bit.`,
+    );
+  }
+
+  const used = new Set(
+    [holeTool?.toolNumber, drawerGrooveTool?.toolNumber, linearGrooveTool?.toolNumber, cutTool?.toolNumber]
+      .filter((n): n is number => typeof n === "number" && n > 0),
+  );
+  return {
+    mode,
+    gapMm: partClearance,
+    inferredDiameterMm,
+    holeTool,
+    drawerGrooveTool,
+    linearGrooveTool,
+    cutTool,
+    gapTooSmall,
+    estimatedAtcChanges: Math.max(0, used.size - 1),
+    warnings,
+  };
+}
+
+/** Returns a shallow clone of profile with activeCutToolNumber set to resolved.cutTool (keeps original immutable). */
+export function applyJobToolingToProfile(
+  profile: MachineToolProfile | undefined,
+  resolved: ResolvedJobTooling,
+): MachineToolProfile | undefined {
+  if (!profile || !resolved.cutTool) return profile;
+  if (profile.activeCutToolNumber === resolved.cutTool.toolNumber) return profile;
+  const ct = resolved.cutTool;
+  return {
+    ...profile,
+    activeCutToolNumber: ct.toolNumber,
+    toolDiameter: ct.diameter,
+    maxStepDown: ct.maxStepDown,
+    spindleSpeed: ct.spindleSpeed || profile.spindleSpeed,
+    feedRate: Math.max(MIN_CNC_FEED_RATE, ct.feedRate || profile.feedRate || 0),
+    plungeRate: Math.max(MIN_CNC_PLUNGE_RATE, ct.plungeRate || profile.plungeRate || 0),
+  };
+}
+
+export interface AtcPhaseSummaryItem {
+  toolNumber: number;
+  toolName: string;
+  diameterMm: number;
+  kinds: string[];
+  stages: string[];
+  count: number;
+}
+
+function stageLabelFromPath(p: { stage?: string; kind: string }): string {
+  const key = p.stage ?? p.kind;
+  if (key === "hole") return "Holes";
+  if (key === "groove") return "Grooves";
+  if (key === "linear") return "Linear";
+  if (key === "cutout" || key === "profile") return "Cut Parts";
+  return "Ops";
+}
+
+/** Summarizes contiguous tool-number phases in a generated sheet/part toolpath array. */
+export function buildAtcPhaseSummary(
+  paths: ReadonlyArray<{ toolNumber?: number; toolDiameter: number; kind: string; stage?: string }>,
+  profile: MachineToolProfile | undefined,
+): { phases: AtcPhaseSummaryItem[]; toolChanges: number } {
+  const phases: AtcPhaseSummaryItem[] = [];
+  for (const p of paths) {
+    const tn = p.toolNumber ?? profile?.activeCutToolNumber ?? 1;
+    const stageLabel = stageLabelFromPath(p);
+    const prev = phases.at(-1);
+    if (prev && prev.toolNumber === tn) {
+      prev.count += 1;
+      if (!prev.kinds.includes(p.kind)) prev.kinds.push(p.kind);
+      if (!prev.stages.includes(stageLabel)) prev.stages.push(stageLabel);
+      continue;
+    }
+    const slot = profile?.tools.find((t) => t.toolNumber === tn);
+    phases.push({
+      toolNumber: tn,
+      toolName: slot?.name || `T${tn}`,
+      diameterMm: slot?.diameter || p.toolDiameter,
+      kinds: [p.kind],
+      stages: [stageLabel],
+      count: 1,
+    });
+  }
+  return {
+    phases,
+    toolChanges: Math.max(0, phases.length - 1),
+  };
+}
+
 export function exportToolLibraryJson(tools: MachineToolSlot[], machineName = "CNC Tool Library"): string {
   return JSON.stringify({
     schema: "cnc-tool-library-v1",
@@ -717,8 +1010,8 @@ export function importToolLibraryJson(jsonText: string): { tools: MachineToolSlo
         maxStepDown: Number.isFinite(r.maxStepDown) && Number(r.maxStepDown) > 0 ? Number(r.maxStepDown) : 5,
         stepOverPercent: Number.isFinite(r.stepOverPercent) && Number(r.stepOverPercent) > 0 ? Number(r.stepOverPercent) : 30,
         spindleSpeed: Number.isFinite(r.spindleSpeed) && Number(r.spindleSpeed) >= 0 ? Number(r.spindleSpeed) : 15000,
-        feedRate: Number.isFinite(r.feedRate) && Number(r.feedRate) > 0 ? Number(r.feedRate) : 4500,
-        plungeRate: Number.isFinite(r.plungeRate) && Number(r.plungeRate) > 0 ? Number(r.plungeRate) : (r.kind === "drill" ? 1800 : 4500),
+        feedRate: Math.max(MIN_CNC_FEED_RATE, Number.isFinite(r.feedRate) && Number(r.feedRate) > 0 ? Number(r.feedRate) : MIN_CNC_FEED_RATE),
+        plungeRate: Math.max(MIN_CNC_PLUNGE_RATE, Number.isFinite(r.plungeRate) && Number(r.plungeRate) > 0 ? Number(r.plungeRate) : MIN_CNC_PLUNGE_RATE),
       });
     });
     const maxSlot = Math.max(12, ...Array.from(byNum.keys()));

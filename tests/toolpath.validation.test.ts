@@ -14,6 +14,9 @@ import type { Part, ToolpathValidationRecord } from "../src/types";
 
 const profile = {
   ...DEFAULT_SETTINGS.machineProfiles[0],
+  customConfigured: false,
+  controller: "grbl" as const,
+  toolLibraryId: undefined,
   operationToolingId: undefined,
   activeCutToolNumber: 1,
   activeDrillToolNumber: 2,
@@ -176,7 +179,7 @@ assert.ok(
 );
 assert.ok(
   validateToolpathSetup(plainPanel, profile, { ...setup, stockWidth: 103 }, plainPaths)
-    .some((issue) => issue.level === "error" && issue.message.includes("does not fit inside")),
+    .some((issue) => issue.level === "error" && issue.message.includes("overhangs the configured stock") && issue.message.includes("Right")),
   "tool radius is included in stock-edge clearance",
 );
 const importedRoundoverProfile = {

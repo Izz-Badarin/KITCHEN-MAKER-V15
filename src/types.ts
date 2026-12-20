@@ -564,12 +564,28 @@ export interface ExtensionDrillSpindle {
   enabled: boolean;
 }
 
+export type DustHoseSwitchMode = "auto-plc" | "custom-mcodes";
+
+export interface DustHosePistonConfig {
+  /** "auto-plc" emits NO dust-hose M-codes (machine PLC switches piston automatically on drill/spindle change). */
+  mode: DustHoseSwitchMode;
+  spindleOpenMCode: string;
+  spindleCloseMCode: string;
+  drillOpenMCode: string;
+  drillCloseMCode: string;
+  /** Optional G04 dwell in seconds after piston switch (0 = omit G04). */
+  dwellSeconds: number;
+}
+
 export interface ExtensionDrillUnitConfig {
   enabled: boolean;
   unitName: string;
+  /** Optional Syntec tool code for the drill bank (e.g. "T21" observed in 排钻偏移1.txt). */
+  drillToolCode?: string;
   rpm: number;
   plungeRate: number;
   safeRetractMm: number;
+  dustHose?: DustHosePistonConfig;
   verticalSpindles: ExtensionDrillSpindle[];
   horizontalSpindles: ExtensionDrillSpindle[];
 }
@@ -628,6 +644,8 @@ export interface MachineToolProfile {
   activeDrillToolNumber: number;
   /** Tracks one-time migration that standardizes router tool plunge rates to 4500 mm/min. */
   routerPlunge4500MigratedV1?: boolean;
+  /** Tracks one-time migration enforcing >= 9000 mm/min feed and >= 5000 mm/min plunge across all active bits. */
+  minFeed9000Plunge5000MigratedV1?: boolean;
 }
 
 export type CncController = "grbl" | "mach3" | "linuxcnc" | "syntec-atc" | "artcam-atc" | "iso-tap";
@@ -783,7 +801,7 @@ export interface Settings {
   bitDiameter: number;
   holeDiameter: number; // shelf pin holes
   slideHoleDiameter: number; // drawer slide holes
-  railHoleDiameter?: number; // hanging rail bracket pilot holes on Side L/R (default 4.02mm)
+  railHoleDiameter?: number; // hanging rail bracket pilot holes on Side L/R (default 4mm)
   shelfGapMin: number;
   shelfGapMax: number;
   shelfGapTarget: number;
@@ -1219,6 +1237,18 @@ export type CncHoldDownMode = "none" | "tabs" | "onion-skin" | "both";
 export type CncWorkOffset = "G54" | "G55" | "G56" | "G57" | "G58" | "G59";
 export type CncParkMode = "safe-z" | "g28" | "g53-z0";
 export type CncMaterialZZero = "top" | "bottom";
+export type CutBitMode = "auto-from-gap" | "force-4mm" | "force-6mm" | "manual";
+
+export interface CncJobToolOverrides {
+  /** Optional explicit ATC tool slot for shelf/slide/hinge/clamp/through holes (default: enabled 4mm flat router). */
+  holeToolNumber?: number;
+  /** Optional explicit ATC tool slot for drawer-bottom grooves (default: enabled 4mm flat router). */
+  drawerGrooveToolNumber?: number;
+  /** Optional explicit ATC tool slot for linear/back grooves (default: active cut tool / 6mm T6 when ≥6mm). */
+  linearGrooveToolNumber?: number;
+  /** Optional explicit ATC tool slot for outer profiles & cutouts (default: resolved from CutBitMode). */
+  cutToolNumber?: number;
+}
 
 export interface CncSimulationSettings {
   safeZ: number;
@@ -1250,6 +1280,12 @@ export interface CncSimulationSettings {
   /** Emit G61 exact-stop mode (off by default to match Syntec E60 G90 G80 G54 reference format) */
   exactStopG61?: boolean;
   exactStopMigratedV1?: boolean;
+  /** Automatic 4mm / 6mm (T6) / custom bit selection mode for outer cuts & linear grooves */
+  cutBitMode?: CutBitMode;
+  holeToolNumber?: number;
+  drawerGrooveToolNumber?: number;
+  linearGrooveToolNumber?: number;
+  cutToolNumber?: number;
 }
 
 export type WorkOriginSetting = "bottom-left" | "bottom-right" | "top-left" | "top-right";

@@ -5,17 +5,26 @@ import {
   buildK4GoldenIntermediateProgram,
   compileSyntecPostProgram,
   K4_GOLDEN_REFERENCE,
+  MERGED_NC_FINDINGS,
   SYNTEC_CAPABILITY_MATRIX,
   toSyntecCrlf,
 } from "../src/lib/syntecPostProcessor";
 import {
+  applyJobToolingToProfile,
+  buildAtcPhaseSummary,
   createIzzat12ToolPreset,
   createQarnawi20ToolPreset,
   createSyntecE60VerifiedPreset,
+  findEnabled4mmFlatRouter,
+  findEnabled6mmFlatRouter,
   IZZAT_MACHINE_PROFILE_ID,
+  MIN_CNC_FEED_RATE,
+  MIN_CNC_PLUNGE_RATE,
   optimizeAtcOperationSequence,
   QARNAWI_MACHINE_PROFILE_ID,
   recommendAtcToolForOperation,
+  resolveJobTooling,
+  safeMarginForCutBit,
   SYNTEC_E60_VERIFIED_MACHINE_ID,
 } from "../src/lib/atcTools";
 import {
@@ -31,6 +40,7 @@ import {
   cncSheetPartOrder,
   generateCncProgram,
   generateCncSheetProgram,
+  generateCncSheetToolpaths,
 } from "../src/lib/gcode";
 import { generateToolpaths } from "../src/lib/toolpath";
 import { buildSheetMachiningIR, postProcessorRegistry } from "../src/lib/postProcessors";
@@ -689,5 +699,586 @@ const explicitG61 = migrateSettings({
 });
 assert.equal(explicitG61.cncSimulation.exactStopG61, true, "explicit opt-in exactStopG61: true is preserved after migration");
 
+// --- ATC T6 (6mm) / 4mm Automatic Tooling, Two-Phase Ordering, Per-Op Overrides & Dust-Hose Tests ---
+const izzatFresh = createIzzat12ToolPreset();
+const qarnawiFresh = createQarnawi20ToolPreset();
+
+// 1. T6 is a flat 6mm router/grooving cutter on both 12-tool and 20-tool racks
+const izzatT6 = izzatFresh.tools.find((t) => t.toolNumber === 6)!;
+const qarnawiT6 = qarnawiFresh.tools.find((t) => t.toolNumber === 6)!;
+assert.equal(izzatT6.toolId, "TL-06-FLAT6");
+assert.equal(izzatT6.toolShape, "grooving-cutter");
+assert.equal(izzatT6.diameter, 6);
+assert.equal(qarnawiT6.toolId, "TL-06-FLAT6");
+assert.equal(qarnawiT6.toolShape, "grooving-cutter");
+assert.equal(qarnawiT6.diameter, 6);
+
+// 2. Migration upgrades unmodified TL-06-BALL6 without touching custom-edited T6
+const legacyBallMigrated = migrateSettings({
+  ...DEFAULT_SETTINGS,
+  machineProfiles: [
+    {
+      ...izzatFresh,
+      tools: izzatFresh.tools.map((t) =>
+        t.toolNumber === 6
+          ? { ...t, toolId: "TL-06-BALL6", name: "T6 Ball Nose Ø6mm", toolShape: "ball-nose" as const }
+          : t,
+      ),
+    },
+    {
+      ...qarnawiFresh,
+      id: "custom-t6-test",
+      name: "Custom T6",
+      tools: qarnawiFresh.tools.map((t) =>
+        t.toolNumber === 6
+          ? { ...t, toolId: "MY-CUSTOM-BALL", name: "Custom Carving Ball", toolShape: "ball-nose" as const }
+          : t,
+      ),
+    },
+  ],
+});
+assert.equal(legacyBallMigrated.machineProfiles[0].tools.find((t) => t.toolNumber === 6)?.toolId, "TL-06-FLAT6");
+assert.equal(legacyBallMigrated.machineProfiles[1].tools.find((t) => t.toolNumber === 6)?.toolId, "MY-CUSTOM-BALL");
+
+// 3. Dynamic 4mm flat router resolution: T2 on Qarnawi (never T4 Ø10mm!), T4 on Izzat
+assert.equal(findEnabled4mmFlatRouter(qarnawiFresh)?.toolNumber, 2);
+assert.equal(findEnabled4mmFlatRouter(izzatFresh)?.toolNumber, 4);
+assert.equal(findEnabled6mmFlatRouter(qarnawiFresh)?.toolNumber, 6);
+assert.equal(findEnabled6mmFlatRouter(izzatFresh)?.toolNumber, 6);
+
+// 4. Qarnawi 9-spindle drill unit attached in auto-plc mode, disabled by default
+assert.equal(qarnawiFresh.extensionDrillUnit?.enabled, false);
+assert.equal(qarnawiFresh.extensionDrillUnit?.dustHose?.mode, "auto-plc");
+assert.equal(qarnawiFresh.activeDrillToolNumber, 0);
+assert.equal(MERGED_NC_FINDINGS.zeroM06Confirmed, true);
+assert.equal(MERGED_NC_FINDINGS.drillBankObservation.toolCode, "T21");
+
+// 5. Gap-driven auto resolution + single-tool (4.01) vs two-phase (6.01 -> max 1 ATC change)
+const mixedPart: Part = {
+  cabId: "cab-mix",
+  cabName: "Mixed Cabinet",
+  name: "Side Panel",
+  w: 560,
+  h: 720,
+  qty: 1,
+  material: "plywood",
+  thickness: 18,
+  shape: "rect",
+  outline: [],
+  holes: [{ x: 37, y: 100, dia: 5, depth: 12, kind: "shelf" }],
+  grooves: [
+    { x1: 40, y1: 40, x2: 400, y2: 40, width: 4, kind: "drawer" },
+    { x1: 18, y1: 10, x2: 18, y2: 700, width: 6, kind: "back-groove" },
+  ],
+  cutouts: [{ id: "c1", shape: "rect", x: 150, y: 200, width: 80, height: 80 }],
+};
+const mixedSheet: Sheet = {
+  index: 0,
+  sheetW: 1220,
+  sheetH: 2440,
+  thickness: 18,
+  material: "plywood",
+  placed: [
+    { part: mixedPart, x: 50, y: 50, w: mixedPart.w, h: mixedPart.h, rotated: false },
+    { part: { ...mixedPart, name: "Side Panel 2" }, x: 630, y: 50, w: mixedPart.w, h: mixedPart.h, rotated: false },
+  ],
+};
+
+// 4.01mm gap on Qarnawi -> T2 single tool (0 ATC changes)
+const res4 = resolveJobTooling(qarnawiFresh, 4.01, "auto-from-gap");
+assert.equal(res4.cutTool?.toolNumber, 2);
+assert.equal(res4.holeTool?.toolNumber, 2);
+assert.equal(res4.drawerGrooveTool?.toolNumber, 2);
+assert.equal(res4.gapTooSmall, false);
+const qarnawi4Profile = applyJobToolingToProfile(qarnawiFresh, res4)!;
+const sheetPaths4 = generateCncSheetToolpaths(mixedSheet, qarnawi4Profile, 10, 8);
+assert.equal(buildAtcPhaseSummary(sheetPaths4, qarnawi4Profile).toolChanges, 0, "4.01mm single-tool job has 0 ATC changes");
+
+// 6.01mm gap on Qarnawi -> Phase 1 T2 (holes + drawer grooves) -> EXACTLY 1 ATC change -> Phase 2 T6 (back groove + cutouts + profiles)
+const res6 = resolveJobTooling(qarnawiFresh, 6.01, "auto-from-gap");
+assert.equal(res6.holeTool?.toolNumber, 2, "holes default to T2 (4mm) on Qarnawi");
+assert.equal(res6.drawerGrooveTool?.toolNumber, 2, "drawer grooves default to T2 (4mm) on Qarnawi");
+assert.equal(res6.linearGrooveTool?.toolNumber, 6, "back/linear grooves default to T6 (6mm) when gap is 6.01mm");
+assert.equal(res6.cutTool?.toolNumber, 6, "outer cuts default to T6 (6mm) when gap is 6.01mm");
+assert.equal(res6.gapTooSmall, false);
+const qarnawi6Profile = applyJobToolingToProfile(qarnawiFresh, res6)!;
+const sheetPaths6 = generateCncSheetToolpaths(mixedSheet, qarnawi6Profile, 10, 8);
+const phase6 = buildAtcPhaseSummary(sheetPaths6, qarnawi6Profile);
+assert.equal(phase6.toolChanges, 1, "6.01mm job groups all T2 ops then 1 ATC change to T6");
+assert.deepEqual(phase6.phases.map((p) => p.toolNumber), [2, 6], "Phase 1 is T2 (4mm) and Phase 2 is T6 (6mm)");
+
+// Gap smaller than chosen bit flags gapTooSmall warning
+const gapWarn = resolveJobTooling(qarnawiFresh, 4.01, "force-6mm");
+assert.equal(gapWarn.gapTooSmall, true);
+
+// Generated Syntec NC for 6.01mm job has NO M06 and exactly 1 tool change from T2 to T6
+const nc6 = generateCncSheetProgram(
+  mixedSheet,
+  qarnawi6Profile,
+  { stockWidth: 1220, stockHeight: 2440, stockThickness: 18, safeZ: 70, origin: "bottom-left", clamps: [] },
+  {
+    grooveDepth: 8,
+    tabCount: 4,
+    tabWidth: 10,
+    tabThickness: 2,
+    sheetMargin: 10,
+    workOffset: "G54",
+    materialZZero: "bottom",
+    holdDownMode: "none",
+    machineHomeX: 0,
+    machineHomeY: 3050,
+    machineParkZ: 120,
+  },
+);
+assert.deepEqual(nc6.issues, [], "6.01mm two-phase sheet NC generates cleanly");
+assert.equal(/\bM0?6\b/.test(nc6.program), false, "Syntec NC never emits M06");
+assert.ok(nc6.program.indexOf("T2\n") < nc6.program.indexOf("T6\n"), "T2 runs before T6 in NC output");
+
+// 6. Explicit per-op override (e.g. cut with T1 Ø6mm, holes with T8 Ø5mm drill, drawer groove with T2, linear groove with T16)
+const customOverrides = { holeToolNumber: 8, drawerGrooveToolNumber: 2, linearGrooveToolNumber: 16, cutToolNumber: 1 };
+const resCustom = resolveJobTooling(qarnawiFresh, 6.01, "manual", customOverrides);
+assert.equal(resCustom.holeTool?.toolNumber, 8);
+assert.equal(resCustom.drawerGrooveTool?.toolNumber, 2);
+assert.equal(resCustom.linearGrooveTool?.toolNumber, 16);
+assert.equal(resCustom.cutTool?.toolNumber, 1);
+
+// 7. Dust-hose piston M-code switching: auto-plc emits ZERO dust M-codes; custom-mcodes emits on switch only
+const qarnawiAutoDrill = {
+  ...qarnawiFresh,
+  extensionDrillUnit: {
+    ...qarnawiFresh.extensionDrillUnit!,
+    enabled: true,
+    dustHose: {
+      mode: "auto-plc" as const,
+      spindleOpenMCode: "M35",
+      spindleCloseMCode: "M63",
+      drillOpenMCode: "M33",
+      drillCloseMCode: "M35",
+      dwellSeconds: 1,
+    },
+  },
+};
+const autoOps = recognizePartOperations(mixedPart, qarnawiAutoDrill, DEFAULT_SETTINGS);
+const autoPtp = generatePointToPointProgram(
+  mixedPart,
+  autoOps,
+  qarnawiAutoDrill,
+  { safeZ: 70, origin: "bottom-left" },
+  { workOffset: "G54", materialZZero: "bottom" },
+);
+assert.equal(autoPtp.program.includes("M63"), false, "auto-plc emits zero dust M-codes even if inputs hold text");
+assert.equal(autoPtp.program.includes("M33"), false, "auto-plc emits zero dust M-codes");
+assert.equal(autoPtp.program.includes("G04"), false, "auto-plc emits zero G04 dwell");
+
+const qarnawiCustomDust = {
+  ...qarnawiAutoDrill,
+  extensionDrillUnit: {
+    ...qarnawiAutoDrill.extensionDrillUnit,
+    dustHose: { ...qarnawiAutoDrill.extensionDrillUnit.dustHose, mode: "custom-mcodes" as const },
+  },
+};
+const customOps = recognizePartOperations(mixedPart, qarnawiCustomDust, DEFAULT_SETTINGS);
+const customPtp = generatePointToPointProgram(
+  mixedPart,
+  customOps,
+  qarnawiCustomDust,
+  { safeZ: 70, origin: "bottom-left" },
+  { workOffset: "G54", materialZZero: "bottom" },
+);
+assert.ok(customPtp.program.includes("M33"), "custom-mcodes emits drillOpenMCode");
+assert.ok(customPtp.program.includes("M35"), "custom-mcodes emits drillCloseMCode/spindleOpenMCode");
+assert.ok(customPtp.program.includes("G04 P1"), "custom-mcodes emits configured G04 dwell");
+assert.equal(/\bM0?6\b/.test(customPtp.program), false, "custom dust PTP still never emits M06");
+
+// 8. Strict machining stage ordering: Holes -> Drawer Grooves -> Linear/Back Grooves -> Cutouts -> Profiles
+const stageOrderOf = (paths: Array<{ stage?: string; kind: string }>) =>
+  paths.map((p) => p.stage ?? p.kind);
+const stageRank = (s: string) =>
+  s === "hole" ? 0 : s === "groove" ? 1 : s === "linear" ? 2 : s === "cutout" ? 3 : s === "profile" ? 4 : 1;
+
+// 8a. 4.01mm single-tool sheet preserves strict stage order across all ops
+const stages4 = stageOrderOf(sheetPaths4);
+for (let i = 1; i < stages4.length; i++) {
+  assert.ok(
+    stageRank(stages4[i]) >= stageRank(stages4[i - 1]),
+    `4.01mm sheet violated stage order: ${stages4[i - 1]} before ${stages4[i]} (${stages4.join(",")})`,
+  );
+}
+const phase4Summary = buildAtcPhaseSummary(sheetPaths4, qarnawi4Profile);
+assert.deepEqual(
+  phase4Summary.phases[0]?.stages,
+  ["Holes", "Grooves", "Linear", "Cut Parts"],
+  "4.01mm single-tool phase summary lists exact machining stages in order",
+);
+
+// 8b. 6.01mm two-phase sheet keeps T2 (Holes -> Grooves) then T6 (Linear -> Cut Parts)
+const phase6Summary = buildAtcPhaseSummary(sheetPaths6, qarnawi6Profile);
+assert.deepEqual(
+  phase6Summary.phases.map((p) => ({ tn: p.toolNumber, stages: p.stages })),
+  [
+    { tn: 2, stages: ["Holes", "Grooves"] },
+    { tn: 6, stages: ["Linear", "Cut Parts"] },
+  ],
+  "6.01mm two-phase summary reports exact stage order per ATC phase",
+);
+
+// 8c. Zero T8 / T1 leakage when cutting with T6 on Qarnawi (including Ø4.9mm shelf/slide holes)
+const hole49Part: Part = {
+  ...mixedPart,
+  holes: [
+    { x: 37, y: 100, dia: 4.9, depth: 12, kind: "shelf" },
+    { x: 37, y: 200, dia: 4.9, depth: 12, kind: "shelf" },
+  ],
+};
+const t6Ops = recognizePartOperations(hole49Part, qarnawi6Profile, DEFAULT_SETTINGS, undefined, {
+  cutToolNumber: 6,
+});
+const t6ToolNumbers = [...new Set(t6Ops.map((o) => o.toolNumber))].sort((a, b) => a - b);
+assert.deepEqual(
+  t6ToolNumbers,
+  [2, 6],
+  `Qarnawi T6 job must only use T2 and T6 (no T1/T8 leakage), got: ${t6ToolNumbers.join(",")}`,
+);
+
+// 8d. PTP program follows strict stage order: hole -> drawer groove -> linear/back groove -> cutout -> profile
+const ptpOrderedOut = generatePointToPointProgram(
+  hole49Part,
+  t6Ops,
+  qarnawi6Profile,
+  { safeZ: 70, origin: "bottom-left" },
+  { workOffset: "G54", materialZZero: "bottom" },
+);
+assert.deepEqual(ptpOrderedOut.issues, [], "PTP T6 job generates cleanly");
+const ptpRanks = ptpOrderedOut.paths.map((p) =>
+  p.stage === "hole" || p.kind === "hole" ? 0
+    : p.stage === "groove" ? 1
+    : p.stage === "linear" ? 2
+    : p.stage === "cutout" || p.kind === "cutout" ? 3
+    : p.stage === "profile" || p.kind === "profile" ? 4
+    : 1,
+);
+for (let i = 1; i < ptpRanks.length; i++) {
+  assert.ok(
+    ptpRanks[i] >= ptpRanks[i - 1],
+    `PTP program violated stage order at index ${i}: ${ptpOrderedOut.paths.map((p) => `${p.id}:${p.stage ?? p.kind}`).join(", ")}`,
+  );
+}
+
+// 9. Zero false POST_CHECK bounds errors on valid T6 sheet with small sheetMargin; real overhang reports exact edge + mm
+const tightMarginValidSheet: Sheet = {
+  index: 0,
+  sheetW: 1220,
+  sheetH: 2440,
+  thickness: 18,
+  material: "plywood",
+  placed: [
+    { part: { ...mixedPart, holes: [], grooves: [], cutouts: [] }, x: 10, y: 10, w: mixedPart.w, h: mixedPart.h, rotated: false },
+  ],
+};
+const tightMarginOk = generateCncSheetProgram(
+  tightMarginValidSheet,
+  qarnawi6Profile,
+  { stockWidth: 1220, stockHeight: 2440, stockThickness: 18, safeZ: 70, origin: "bottom-left", clamps: [] },
+  {
+    grooveDepth: 8,
+    tabCount: 4,
+    tabWidth: 10,
+    tabThickness: 2,
+    sheetMargin: 4,
+    workOffset: "G54",
+    materialZZero: "bottom",
+    holdDownMode: "none",
+    machineHomeX: 0,
+    machineHomeY: 3050,
+    machineParkZ: 120,
+  },
+);
+assert.deepEqual(tightMarginOk.issues, [], "Valid T6 sheet with sheetMargin=4 produces zero false stock-fit errors");
+
+const overhangSheet: Sheet = {
+  index: 0,
+  sheetW: 1220,
+  sheetH: 2440,
+  thickness: 18,
+  material: "plywood",
+  placed: [
+    { part: { ...mixedPart, holes: [], grooves: [], cutouts: [] }, x: 0, y: 0, w: mixedPart.w, h: mixedPart.h, rotated: false },
+  ],
+};
+const overhangOut = generateCncSheetProgram(
+  overhangSheet,
+  qarnawi6Profile,
+  { stockWidth: 1220, stockHeight: 2440, stockThickness: 18, safeZ: 70, origin: "bottom-left", clamps: [] },
+  {
+    grooveDepth: 8,
+    tabCount: 4,
+    tabWidth: 10,
+    tabThickness: 2,
+    sheetMargin: 4,
+    workOffset: "G54",
+    materialZZero: "bottom",
+    holdDownMode: "none",
+    machineHomeX: 0,
+    machineHomeY: 3050,
+    machineParkZ: 120,
+  },
+);
+assert.ok(
+  overhangOut.issues.some((m) => m.includes("overhangs the configured stock") && m.includes("Left") && m.includes("Bottom")),
+  `Real sheet-edge overhang reports exact edges and mm, got: ${overhangOut.issues.join(" | ")}`,
+);
+
+// 10. Validation: drill bits skip AGGRESSIVE_STEPDOWN, router step-down warnings group cleanly, and SYNTEC_MULTITOOL_UNVERIFIED shows runtime order
+const drillWarningCheck = runCncValidation({
+  mode: "point-to-point",
+  profile: qarnawi6Profile,
+  controller: "syntec-atc",
+  parts: [hole49Part],
+  selectedPartKeys: new Set([partCanonicalKey(hole49Part)]),
+  operationsByPart: new Map([[partCanonicalKey(hole49Part), [
+    {
+      id: "d1",
+      type: "drill-shelf",
+      label: "Shelf Drill 1",
+      enabled: true,
+      toolNumber: 8,
+      diameter: 4.9,
+      depth: 15,
+      stepDown: 15,
+      feedRate: 2000,
+      plungeRate: 2400,
+      spindleRpm: 6000,
+      geometry: { kind: "holes", holes: [{ x: 37, y: 100, dia: 4.9, depth: 15, kind: "shelf" }] },
+    },
+    {
+      id: "d2",
+      type: "drill-shelf",
+      label: "Shelf Drill 2",
+      enabled: true,
+      toolNumber: 8,
+      diameter: 4.9,
+      depth: 15,
+      stepDown: 15,
+      feedRate: 2000,
+      plungeRate: 2400,
+      spindleRpm: 6000,
+      geometry: { kind: "holes", holes: [{ x: 37, y: 200, dia: 4.9, depth: 15, kind: "shelf" }] },
+    },
+    {
+      id: "r1",
+      type: "drill-shelf",
+      label: "Router Hole 1",
+      enabled: true,
+      toolNumber: 2,
+      diameter: 4.9,
+      depth: 15,
+      stepDown: 15,
+      feedRate: 9000,
+      plungeRate: 4500,
+      spindleRpm: 15000,
+      geometry: { kind: "holes", holes: [{ x: 37, y: 300, dia: 4.9, depth: 15, kind: "shelf" }] },
+    },
+    {
+      id: "r2",
+      type: "drill-shelf",
+      label: "Router Hole 2",
+      enabled: true,
+      toolNumber: 2,
+      diameter: 4.9,
+      depth: 15,
+      stepDown: 15,
+      feedRate: 9000,
+      plungeRate: 4500,
+      spindleRpm: 15000,
+      geometry: { kind: "holes", holes: [{ x: 37, y: 400, dia: 4.9, depth: 15, kind: "shelf" }] },
+    },
+  ] as CncOperationSpec[]]]),
+  activeSheet: null,
+  unplacedCount: 0,
+  safeZ: 70,
+  materialZZero: "bottom",
+  machineHomeX: 0,
+  machineHomeY: 3050,
+  machineParkZ: 120,
+  hasGeneratedToolpaths: true,
+  hasSimulated: true,
+  plannedToolOrder: [2, 6],
+});
+const stepdownWarns = drillWarningCheck.warnings.filter((w) => w.code === "AGGRESSIVE_STEPDOWN");
+assert.equal(stepdownWarns.length, 1, `Expected 0 drill stepdown warnings + 1 grouped router warning, got ${stepdownWarns.length}`);
+assert.ok(
+  stepdownWarns[0].title.includes("T2") && stepdownWarns[0].title.includes("2 operations"),
+  `Router AGGRESSIVE_STEPDOWN warning groups duplicate occurrences, got: ${stepdownWarns[0].title}`,
+);
+const multiToolWarn = drillWarningCheck.warnings.find((w) => w.code === "SYNTEC_MULTITOOL_UNVERIFIED");
+assert.ok(multiToolWarn?.title.includes("T2 → T6"), `SYNTEC_MULTITOOL_UNVERIFIED must show runtime tool order T2 → T6, got: ${multiToolWarn?.title}`);
+
+// 11. Universal safe margin for ALL cut bits + minimum 9000 feed / 5000 plunge for ANY bit
+assert.equal(safeMarginForCutBit(4), 4.1, "4mm bit needs >= 4.1mm safe margin");
+assert.equal(safeMarginForCutBit(6), 6.1, "6mm bit needs >= 6.1mm safe margin");
+assert.equal(safeMarginForCutBit(8), 8.1, "8mm bit needs >= 8.1mm safe margin");
+assert.equal(safeMarginForCutBit(10), 10.1, "10mm bit needs >= 10.1mm safe margin");
+assert.equal(safeMarginForCutBit(12.7), 12.8, "12.7mm bit needs >= 12.8mm safe margin");
+assert.equal(safeMarginForCutBit(19.05), 19.15, "19.05mm bit needs >= 19.15mm safe margin");
+assert.equal(DEFAULT_SETTINGS.sheetMargin, 4.1, "default sheetMargin clears 4mm bit with 0.1mm cushion");
+
+for (const tn of [2, 6, 3, 4, 13]) {
+  const slot = qarnawiFresh.tools.find((t) => t.toolNumber === tn)!;
+  const safeMargin = safeMarginForCutBit(slot.diameter);
+  const bitSheet: Sheet = {
+    index: 0,
+    sheetW: 1220,
+    sheetH: 2440,
+    thickness: 18,
+    material: "plywood",
+    placed: [
+      {
+        part: { ...mixedPart, holes: [], grooves: [], cutouts: [] },
+        x: 0,
+        y: 0,
+        w: mixedPart.w,
+        h: mixedPart.h,
+        rotated: false,
+      },
+    ],
+  };
+  const bitOut = generateCncSheetProgram(
+    bitSheet,
+    { ...qarnawiFresh, activeCutToolNumber: tn },
+    { stockWidth: 1220, stockHeight: 2440, stockThickness: 18, safeZ: 70, origin: "bottom-left", clamps: [] },
+    {
+      grooveDepth: 8,
+      tabCount: 4,
+      tabWidth: 10,
+      tabThickness: 2,
+      sheetMargin: safeMargin,
+      workOffset: "G54",
+      materialZZero: "bottom",
+      holdDownMode: "none",
+      machineHomeX: 0,
+      machineHomeY: 3050,
+      machineParkZ: 120,
+    },
+  );
+  assert.deepEqual(bitOut.issues, [], `T${tn} (Ø${slot.diameter}mm) with safeMargin=${safeMargin}mm produces zero overhang errors`);
+}
+
+// Verify ALL built-in presets meet >= 9000 feed and >= 5000 plunge for every enabled bit
+for (const preset of [createIzzat12ToolPreset(), createQarnawi20ToolPreset(), createSyntecE60VerifiedPreset()]) {
+  for (const t of preset.tools.filter((x) => x.enabled && x.diameter > 0)) {
+    assert.ok(t.feedRate >= MIN_CNC_FEED_RATE, `${preset.name} T${t.toolNumber} feed ${t.feedRate} < ${MIN_CNC_FEED_RATE}`);
+    assert.ok(t.plungeRate >= MIN_CNC_PLUNGE_RATE, `${preset.name} T${t.toolNumber} plunge ${t.plungeRate} < ${MIN_CNC_PLUNGE_RATE}`);
+  }
+}
+
+// Verify migrateSettings upgrades legacy slow tool rates on non-TDB profiles to >= 9000 / >= 5000
+const slowSavedSettings = {
+  ...DEFAULT_SETTINGS,
+  machineProfiles: [
+    {
+      ...createQarnawi20ToolPreset(),
+      minFeed9000Plunge5000MigratedV1: false,
+      tools: createQarnawi20ToolPreset().tools.map((t) =>
+        t.enabled && t.diameter > 0 ? { ...t, feedRate: 3000, plungeRate: 1500 } : t,
+      ),
+    },
+  ],
+  activeMachineProfileId: QARNAWI_MACHINE_PROFILE_ID,
+};
+const upgradedSlow = migrateSettings(slowSavedSettings).machineProfiles[0];
+assert.ok(
+  upgradedSlow.tools
+    .filter((t) => t.enabled && t.diameter > 0)
+    .every((t) => t.feedRate >= MIN_CNC_FEED_RATE && t.plungeRate >= MIN_CNC_PLUNGE_RATE),
+  "migrateSettings upgrades all enabled bits on saved profiles to >= 9000 feed / >= 5000 plunge",
+);
+
+// Verify recognizePartOperations clamps feed >= 9000 and plunge >= 5000 even for a slow input profile
+const slowRuntimeProfile = {
+  ...qarnawiFresh,
+  feedRate: 2000,
+  plungeRate: 1200,
+  tools: qarnawiFresh.tools.map((t) => (t.enabled && t.diameter > 0 ? { ...t, feedRate: 2000, plungeRate: 1200 } : t)),
+};
+const clampedOps = recognizePartOperations(mixedPart, slowRuntimeProfile, DEFAULT_SETTINGS);
+assert.ok(
+  clampedOps.every((op) => op.feedRate >= MIN_CNC_FEED_RATE && op.plungeRate >= MIN_CNC_PLUNGE_RATE),
+  "recognizePartOperations enforces >= 9000 feed and >= 5000 plunge for every operation type",
+);
+
+// 12. Hanging rail hanger hole diameter = 4mm, and ALL holes + drawer grooves route on 4mm flat router even when outer cut is T6 (6mm)
+assert.equal(DEFAULT_SETTINGS.railHoleDiameter, 4, "DEFAULT_SETTINGS.railHoleDiameter must be 4mm");
+assert.equal(migrateSettings({ ...DEFAULT_SETTINGS, railHoleDiameter: 4.02 }).railHoleDiameter, 4, "migrateSettings upgrades legacy 4.02mm rail hole diameter to 4mm");
+assert.equal(migrateSettings({ ...DEFAULT_SETTINGS, railHoleDiameter: 5 }).railHoleDiameter, 5, "migrateSettings preserves explicit non-legacy rail hole diameter");
+
+const allHolesAndDrawerGroovePart: Part = {
+  ...mixedPart,
+  name: "Side + Drawer All Holes",
+  holes: [
+    { x: 40, y: 40, dia: 4, depth: 12, kind: "shelf" }, // hanging rail hanger hole (Ø4mm)
+    { x: 40, y: 90, dia: 4.9, depth: 12, kind: "shelf" }, // shelf pin
+    { x: 40, y: 140, dia: 4.9, depth: 12, kind: "slide" }, // drawer slide hole
+    { x: 40, y: 190, dia: 6, depth: 18, kind: "through" }, // corner connector through-hole
+    { x: 40, y: 240, dia: 35, depth: 12, kind: "hinge" }, // hinge cup
+    { x: 40, y: 290, dia: 4, depth: 12, kind: "hinge-screw" }, // hinge screw
+  ],
+  grooves: [
+    { x1: 20, y1: 12, x2: 200, y2: 17.7, width: 5.7, kind: "drawer" },
+    { x1: 20, y1: 350, x2: 200, y2: 358, width: 8, kind: "back-groove" },
+  ],
+  cutouts: [],
+};
+
+const qarnawiCut6 = { ...qarnawiFresh, activeCutToolNumber: 6 };
+const opsCut6 = recognizePartOperations(allHolesAndDrawerGroovePart, qarnawiCut6, DEFAULT_SETTINGS);
+for (const op of opsCut6.filter((o) => o.type.startsWith("drill-"))) {
+  assert.equal(op.toolNumber, 2, `${op.label} must use T2 (4mm) even when outer cut is T6 (6mm), got T${op.toolNumber}`);
+}
+const drawerGrvOp = opsCut6.find((o) => o.type === "groove" && o.label.includes("Drawer Groove"));
+assert.equal(drawerGrvOp?.toolNumber, 2, "Drawer groove must use T2 (4mm) even when outer cut is T6 (6mm)");
+
+const allHolesSheet: Sheet = {
+  index: 0,
+  sheetW: 1220,
+  sheetH: 2440,
+  thickness: 18,
+  material: "plywood",
+  placed: [{ part: allHolesAndDrawerGroovePart, x: 10, y: 10, w: allHolesAndDrawerGroovePart.w, h: allHolesAndDrawerGroovePart.h, rotated: false }],
+};
+const allHolesNc = generateCncSheetProgram(
+  allHolesSheet,
+  qarnawiCut6,
+  { stockWidth: 1220, stockHeight: 2440, stockThickness: 18, safeZ: 70, origin: "bottom-left", clamps: [] },
+  {
+    grooveDepth: 8,
+    tabCount: 4,
+    tabWidth: 10,
+    tabThickness: 2,
+    sheetMargin: 6.1,
+    workOffset: "G54",
+    materialZZero: "bottom",
+    holdDownMode: "none",
+    machineHomeX: 0,
+    machineHomeY: 3050,
+    machineParkZ: 120,
+  },
+);
+assert.deepEqual(allHolesNc.issues, [], "Ø4mm rail hole + all holes + drawer groove + T6 profile produce zero errors");
+const allHolesPaths = generateCncSheetToolpaths(allHolesSheet, qarnawiCut6, 6.1, 8);
+assert.ok(allHolesPaths.filter((p) => p.kind === "hole").every((p) => p.toolNumber === 2), "Every hole toolpath uses T2 (4mm)");
+assert.ok(allHolesPaths.filter((p) => p.stage === "groove").every((p) => p.toolNumber === 2), "Every drawer groove toolpath uses T2 (4mm)");
+
+// Verify Syntec E60 12-tool ATC (even with activeDrillToolNumber=8) defaults all holes & drawer grooves to T4 (4mm)
+const syntec12 = { ...createIzzat12ToolPreset(), activeDrillToolNumber: 8 };
+const syntec12Paths = generateCncSheetToolpaths(
+  allHolesSheet,
+  syntec12,
+  6.1,
+  8,
+);
+assert.ok(syntec12Paths.filter((p) => p.kind === "hole").every((p) => p.toolNumber === 4), "Syntec E60 12-tool defaults ALL holes to T4 (4mm)");
+assert.ok(syntec12Paths.filter((p) => p.stage === "groove").every((p) => p.toolNumber === 4), "Syntec E60 12-tool defaults drawer grooves to T4 (4mm)");
+
 console.log("syntecPost.regression.test.ts: ALL PASSED");
+
 

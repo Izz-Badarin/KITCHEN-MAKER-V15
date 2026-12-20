@@ -1,6 +1,7 @@
 import type {
   CncController,
   CncHoldDownMode,
+  CncJobToolOverrides,
   CncMaterialZZero,
   CncParkMode,
   CncWorkOffset,
@@ -15,6 +16,8 @@ import {
   ATC_OPERATION_TOOLING_RULES_ID,
   IZZAT_MACHINE_PROFILE_ID,
   QARNAWI_MACHINE_PROFILE_ID,
+  findEnabled4mmFlatRouter,
+  findEnabledToolByNumber,
 } from "./atcTools";
 
 function isWorkshopLockedBottomZProfile(profile: MachineToolProfile): boolean {
@@ -102,6 +105,8 @@ export interface CncSheetOptions extends CncProgramOptions {
   screwHoles?: { x: number; y: number; diameter: number; depth: number; toolNumber: number }[];
   requireClampHoles?: boolean;
   screwHolePartClearance?: number;
+  /** Optional per-operation ATC tool overrides (holes / drawer grooves / linear grooves / cuts). */
+  toolOverrides?: CncJobToolOverrides;
 }
 
 function controllerName(controller: CncController): string {
@@ -289,7 +294,7 @@ export function generateCncProgram(
     if (holeTool?.kind === "drill" && Math.abs(hole.dia - holeTool.diameter) > 0.1) {
       issues.push(`Hole ${index + 1} is Ø${number(hole.dia)}mm but T${holeTool.toolNumber} is Ø${number(holeTool.diameter)}mm; direct drilling will not create the specified diameter.`);
     }
-    if (holeTool?.kind === "router" && (hole.kind === "hinge-screw" ? holeTool.diameter > hole.dia + 0.05 : holeTool.diameter >= hole.dia)) {
+    if (holeTool?.kind === "router" && holeTool.diameter > hole.dia + 0.05) {
       issues.push(`Hole ${index + 1} is too small to area-clear with T${holeTool.toolNumber} (Ø${number(holeTool.diameter)}mm).`);
     }
   });
@@ -460,6 +465,7 @@ export function generateCncSheetToolpaths(
   partOrder?: number[],
   startNodesByPart: Record<number, number> = {},
   screwHoles: CncSheetOptions["screwHoles"] = [],
+  toolOverrides?: CncJobToolOverrides,
 ): Toolpath[] {
   const indexes = Array.from({ length: sheet.placed.length }, (_, index) => index);
   const requestedOrder = partOrder ?? cncSheetPartOrder(sheet);
@@ -467,11 +473,10 @@ export function generateCncSheetToolpaths(
   const orderedIndexes = [...orderIndexes, ...indexes.filter((index) => !orderIndexes.includes(index))];
   const defaultStartNodes = cncSheetDefaultStartNodes(sheet, profile, margin, orderedIndexes);
   const partRanks = new Map(orderedIndexes.map((index, rank) => [index, rank]));
-  const operationPriority: Record<Toolpath["kind"], number> = { hole: 0, groove: 1, cutout: 2, profile: 3 };
-  const partPaths = orderedIndexes.flatMap((index) => {
+  const rawPartPaths = orderedIndexes.flatMap((index) => {
     const placed = sheet.placed[index];
-    const cncPart = drawerSlideGrooveForCnc(placed.part, profile);
-    return generateToolpaths(cncPart, profile)
+    const cncPart = drawerSlideGrooveForCnc(placed.part, profile, toolOverrides);
+    return generateToolpaths(cncPart, profile, undefined, toolOverrides)
       .map((path, operationIndex) => ({ path, operationIndex }))
       .map(({ path, operationIndex }) => {
         const requestedNode = startNodesByPart[index] ?? defaultStartNodes[index] ?? 0;
@@ -497,15 +502,47 @@ export function generateCncSheetToolpaths(
           partIndex: index,
         };
       });
-    
-  }).sort((a, b) =>
-    operationPriority[a.path.kind] - operationPriority[b.path.kind] ||
+  });
+
+  // Two-phase ATC grouping: keep all ops for the same tool strictly contiguous,
+  // running Phase 1 (holes/drawer-groove/4mm router) first and profile-only tools last
+  // so the sheet produces at most 1 ATC change for 4mm+T6 jobs and parts stay held down.
+  const toolHasInternalOp = new Map<number, boolean>();
+  for (const item of rawPartPaths) {
+    if (item.path.kind !== "profile") toolHasInternalOp.set(item.path.toolNumber, true);
+  }
+  const firstHoleTool = rawPartPaths.find((item) => item.path.kind === "hole")?.path.toolNumber;
+  const preferredPhase1Tool =
+    toolOverrides?.holeToolNumber ??
+    firstHoleTool ??
+    (profile.activeDrillToolNumber > 0
+      ? profile.activeDrillToolNumber
+      : (findEnabled4mmFlatRouter(profile)?.toolNumber ?? profile.activeCutToolNumber));
+  const toolPhaseRank = (toolNumber: number) => {
+    if (toolNumber === preferredPhase1Tool && toolHasInternalOp.get(toolNumber)) return 0;
+    if (toolHasInternalOp.get(toolNumber)) return 1;
+    return 2;
+  };
+  const stagePriority = (path: Toolpath): number => {
+    if (path.stage === "hole" || path.kind === "hole") return 0;
+    if (path.stage === "groove") return 1;
+    if (path.stage === "linear") return 2;
+    if (path.stage === "cutout" || path.kind === "cutout") return 3;
+    if (path.stage === "profile" || path.kind === "profile") return 4;
+    return 1;
+  };
+  const partPaths = rawPartPaths.sort((a, b) =>
+    toolPhaseRank(a.path.toolNumber) - toolPhaseRank(b.path.toolNumber) ||
+    a.path.toolNumber - b.path.toolNumber ||
+    stagePriority(a.path) - stagePriority(b.path) ||
     (partRanks.get(a.partIndex) ?? 0) - (partRanks.get(b.partIndex) ?? 0) ||
     a.operationIndex - b.operationIndex,
   ).map(({ path }) => path);
+
   const screwHolePaths: Toolpath[] = (screwHoles ?? []).map((hole, index) => ({
     id: `sheet-screw-hole-${index + 1}`,
     kind: "hole",
+    stage: "hole",
     center: [hole.x, hole.y],
     radius: 0,
     closed: false,
@@ -516,11 +553,12 @@ export function generateCncSheetToolpaths(
   return [...screwHolePaths, ...partPaths];
 }
 
-function drawerSlideGrooveForCnc(part: Part, profile: MachineToolProfile): Part {
+function drawerSlideGrooveForCnc(part: Part, profile: MachineToolProfile, toolOverrides?: CncJobToolOverrides): Part {
   const slideLength = part.drawerSlideLengthMm;
   if (typeof slideLength !== "number" || !Number.isFinite(slideLength) || slideLength <= 0 || !part.grooves.length) return part;
   const drawerGrooveTool =
-    profile.tools.find((tool) => tool.enabled && tool.kind === "router" && Math.abs(tool.diameter - 4) <= 0.05) ??
+    findEnabledToolByNumber(profile, toolOverrides?.drawerGrooveToolNumber, false) ??
+    findEnabled4mmFlatRouter(profile) ??
     profile.tools.find((tool) => tool.toolNumber === profile.activeCutToolNumber);
   return {
     ...part,
@@ -706,7 +744,7 @@ export function generateCncSheetProgram(
   if (issues.length) return { program: "", issues: [...new Set(issues)], moves: [] };
 
   const paths = generateCncSheetToolpaths(
-    sheet, profile, options.sheetMargin, options.grooveDepth, options.partOrder, options.startNodesByPart, options.screwHoles,
+    sheet, profile, options.sheetMargin, options.grooveDepth, options.partOrder, options.startNodesByPart, options.screwHoles, options.toolOverrides,
   );
   for (const path of paths) {
     if (path.kind !== "groove" || !path.points?.length) continue;
@@ -790,8 +828,13 @@ export function generateCncSheetProgram(
     cutouts: [],
   };
   for (const [index, placed] of sheet.placed.entries()) {
-    const partPaths = generateToolpaths(placed.part, profile);
-    const allowance = Math.max(options.sheetMargin, (activeCutTool?.diameter ?? 0) / 2) + 1;
+    const partPaths = generateToolpaths(placed.part, profile, undefined, options.toolOverrides);
+    const maxProfileToolDia = Math.max(
+      activeCutTool?.diameter ?? 0,
+      ...partPaths.map((p) => (p.kind === "profile" ? p.toolDiameter : 0)),
+    );
+    // Profile path is offset outward by radius, and validateToolpathSetup expands by radius again (= full diameter).
+    const allowance = Math.max(options.sheetMargin, maxProfileToolDia) + 1;
     const localSetup: ToolpathSetup = {
       ...setup,
       stockWidth: placed.part.w + allowance * 2,

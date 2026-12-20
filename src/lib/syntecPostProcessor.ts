@@ -70,9 +70,54 @@ export const SYNTEC_CAPABILITY_MATRIX: SyntecCapabilityItem[] = [
     label: "Auxiliary M-codes (vacuum pump, dust hood, pop-up pins)",
     status: "unverified",
     source: "Requires controller macro sheet",
-    detail: "K4.TXT contains only M3, M5, M30; no M6, vacuum, or dust-hood M-codes are emitted automatically unless explicitly configured.",
+    detail: "K4.TXT contains only M3, M5, M30; 排钻偏移1.txt in Merged.txt shows T21 with M63/M33/M35 (likely drill-bank/piston — verify on Syntec E60 Diagnostics). No dust M-codes are emitted automatically in Auto-PLC mode.",
   },
 ];
+
+export interface MergedNcReferenceSummary {
+  title: string;
+  fileCount: number;
+  mCodeCounts: Record<string, number>;
+  zeroM06Confirmed: boolean;
+  toolChangeExamples: Array<{
+    source: string;
+    sequence: string;
+    status: SyntecVerificationStatus;
+  }>;
+  drillBankObservation: {
+    source: string;
+    toolCode: string;
+    sequence: string;
+    note: string;
+    status: SyntecVerificationStatus;
+  };
+}
+
+export const MERGED_NC_FINDINGS: MergedNcReferenceSummary = {
+  title: "Merged.txt (22 NC Files) + MDF2075 Reference Analysis",
+  fileCount: 22,
+  mCodeCounts: { M05: 26, M30: 19, M3: 14, M03: 7, M63: 1, M33: 1, M35: 1, M5: 1 },
+  zeroM06Confirmed: true,
+  toolChangeExamples: [
+    {
+      source: "Merged.txt · 001_F_18.txt / 001_Z_18.txt",
+      sequence: "T# → G43H# → M03S18000 → (cut) → G00 Z28 → M05 → next T# (no M06, no G49)",
+      status: "confirmed",
+    },
+    {
+      source: "MDF2075 SHEET 1 & 2A (T3 → T12 → T2)",
+      sequence: "G0 Z120 → M5 → G49 → T# → G43 H# → G0 X0 Y3050 → (TOOL NUMBER:#) → M3 S15000 (no M06)",
+      status: "confirmed",
+    },
+  ],
+  drillBankObservation: {
+    source: "Merged.txt · #14 排钻偏移1.txt",
+    toolCode: "T21",
+    sequence: "G54 → T21 → M63 → G43H21 → M33 → (drill) → M35 → T1 → G43H1 → S24000M3",
+    note: "Unverified on your exact wiring: confirm M63/M33/M35 on Syntec E60 Diagnostics / PLC Monitor before switching Dust-Hose Piston from Auto-PLC to Custom M-Codes.",
+    status: "unverified",
+  },
+};
 
 export type SyntecMotionCommand =
   | {

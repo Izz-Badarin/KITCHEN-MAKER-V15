@@ -1,16 +1,20 @@
 import { useState } from "react";
 import { createPortal } from "react-dom";
 import { Cpu, Copy, Plus, Trash2, X, Drill, CheckCircle2, HelpCircle, AlertTriangle } from "lucide-react";
-import type { CncController, CncOperationType, CncWorkOffset, MachineCategory, MachineToolProfile, Settings, SyntecVerificationLevel } from "../../types";
+import type { CncController, CncOperationType, CncWorkOffset, DustHoseSwitchMode, MachineCategory, MachineToolProfile, Settings, SyntecVerificationLevel } from "../../types";
 import {
   ATC_DRILL_UNIT_MACHINE_ID,
   BUILTIN_MACHINE_PRESETS,
   IZZAT_MACHINE_PROFILE_ID,
+  MERGED_NC_OBSERVED_DRILL_MCODES,
   QARNAWI_MACHINE_PROFILE_ID,
   SYNTEC_E60_ATC_MACHINE_ID,
   SYNTEC_E60_VERIFIED_MACHINE_ID,
+  createDefaultDustHoseConfig,
   createDefaultExtensionDrillUnit,
+  isValidMCodeToken,
 } from "../../lib/atcTools";
+import { MERGED_NC_FINDINGS } from "../../lib/syntecPostProcessor";
 import { Btn } from "../ui";
 
 const ALL_OP_TYPES: { id: CncOperationType; label: string }[] = [
@@ -553,8 +557,126 @@ export function CncMachineModal({
                         </div>
                       </div>
                     </div>
+
+                    {/* Dust-Hose Vacuum Piston Switching */}
+                    {(() => {
+                      const dust = drillUnit.dustHose ?? createDefaultDustHoseConfig();
+                      const updateDust = (patch: Partial<typeof dust>) =>
+                        updateProfile({
+                          extensionDrillUnit: {
+                            ...drillUnit,
+                            dustHose: { ...dust, ...patch },
+                          },
+                        });
+                      const mInputClass = (val: string) =>
+                        `inp mt-1 font-mono text-[11px] uppercase ${
+                          val.trim() && !isValidMCodeToken(val) ? "!border-rose-500" : ""
+                        }`;
+                      return (
+                        <div className="rounded-[4px] border border-slate-200 dark:border-white/[0.08] bg-white/80 dark:bg-[#171512] p-2.5 space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <div className="text-[11px] font-semibold text-ink-100">Dust-Hose Vacuum Piston Switching</div>
+                              <div className="text-[10px] text-ink-400">
+                                Controls dust extraction gate between main spindle and {drillUnit.drillToolCode || "T21"} drill unit
+                              </div>
+                            </div>
+                            <select
+                              className="inp !w-auto !py-0.5 text-[10.5px]"
+                              value={dust.mode}
+                              onChange={(e) => updateDust({ mode: e.target.value as DustHoseSwitchMode })}
+                            >
+                              <option value="auto-plc">Auto-PLC (no dust M-codes emitted)</option>
+                              <option value="custom-mcodes">Custom OEM M-Codes</option>
+                            </select>
+                          </div>
+
+                          {dust.mode === "custom-mcodes" && (
+                            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                              <label className="text-[10px] text-ink-400">Spindle Open
+                                <input
+                                  className={mInputClass(dust.spindleOpenMCode)}
+                                  placeholder="e.g. M35"
+                                  value={dust.spindleOpenMCode}
+                                  onChange={(e) => updateDust({ spindleOpenMCode: e.target.value })}
+                                />
+                              </label>
+                              <label className="text-[10px] text-ink-400">Spindle Close
+                                <input
+                                  className={mInputClass(dust.spindleCloseMCode)}
+                                  placeholder="e.g. M63"
+                                  value={dust.spindleCloseMCode}
+                                  onChange={(e) => updateDust({ spindleCloseMCode: e.target.value })}
+                                />
+                              </label>
+                              <label className="text-[10px] text-ink-400">Drill Open
+                                <input
+                                  className={mInputClass(dust.drillOpenMCode)}
+                                  placeholder="e.g. M33"
+                                  value={dust.drillOpenMCode}
+                                  onChange={(e) => updateDust({ drillOpenMCode: e.target.value })}
+                                />
+                              </label>
+                              <label className="text-[10px] text-ink-400">Drill Close
+                                <input
+                                  className={mInputClass(dust.drillCloseMCode)}
+                                  placeholder="e.g. M35"
+                                  value={dust.drillCloseMCode}
+                                  onChange={(e) => updateDust({ drillCloseMCode: e.target.value })}
+                                />
+                              </label>
+                              <label className="text-[10px] text-ink-400">Dwell G04 (s)
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={10}
+                                  step={0.5}
+                                  className="inp mt-1 font-mono text-[11px]"
+                                  value={dust.dwellSeconds}
+                                  onChange={(e) => updateDust({ dwellSeconds: Math.max(0, Number(e.target.value) || 0) })}
+                                />
+                              </label>
+                            </div>
+                          )}
+
+                          <div className="flex items-start gap-1.5 rounded-[4px] border border-amber-500/35 bg-amber-50/70 dark:bg-amber-400/[0.06] px-2 py-1.5 text-[10px] text-amber-900 dark:text-amber-200">
+                            <AlertTriangle size={12} className="mt-0.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                            <span>
+                              <strong>Reference ({MERGED_NC_OBSERVED_DRILL_MCODES.sourceFile}):</strong>{" "}
+                              <code className="font-mono">{MERGED_NC_OBSERVED_DRILL_MCODES.observedSequence.join(" → ")}</code>.{" "}
+                              {MERGED_NC_OBSERVED_DRILL_MCODES.note}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </>
                 )}
+              </div>
+
+              {/* Compact Machine Reference Analysis Card */}
+              <div className="rounded-[5px] border border-slate-200 dark:border-white/[0.08] bg-slate-50/60 dark:bg-black/20 p-3 space-y-1.5 text-[10.5px]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-ink-100">{MERGED_NC_FINDINGS.title}</span>
+                  <span className="inline-flex items-center gap-1 rounded-[4px] border border-emerald-500/40 bg-emerald-50 dark:bg-emerald-400/10 px-1.5 py-0.5 text-[9.5px] font-semibold text-emerald-700 dark:text-emerald-300">
+                    <CheckCircle2 size={10} /> Zero M06 confirmed
+                  </span>
+                </div>
+                <div className="text-ink-400 font-mono text-[9.5px]">
+                  M-codes across {MERGED_NC_FINDINGS.fileCount} files:{" "}
+                  {Object.entries(MERGED_NC_FINDINGS.mCodeCounts).map(([k, v]) => `${k}:${v}`).join(" · ")}
+                </div>
+                {MERGED_NC_FINDINGS.toolChangeExamples.map((ex) => (
+                  <div key={ex.source} className="text-[10px] text-ink-300">
+                    <span className="font-semibold text-ink-200">{ex.source}:</span>{" "}
+                    <code className="font-mono text-[9.5px]">{ex.sequence}</code>
+                  </div>
+                ))}
+                <div className="text-[10px] text-amber-800 dark:text-amber-300">
+                  <span className="font-semibold">{MERGED_NC_FINDINGS.drillBankObservation.source}:</span>{" "}
+                  <code className="font-mono text-[9.5px]">{MERGED_NC_FINDINGS.drillBankObservation.sequence}</code>{" "}
+                  ({MERGED_NC_FINDINGS.drillBankObservation.status})
+                </div>
               </div>
             </div>
           )}

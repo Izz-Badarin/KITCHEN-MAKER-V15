@@ -333,7 +333,7 @@ const S: Settings = { ...DEFAULT_SETTINGS };
   c.rows = [{ id: "r1", h: 2400, columns: [{ id: "c1", width: 0, shelves: 0, fixed: false, drawers: [], door: null, rail: "suits" as const, railHeight: 1100 }] }];
   const sideHoles = (parts: ReturnType<typeof generateCabinetParts>) =>
     parts.filter((p) => p.name.startsWith("Side panel")).flatMap((p) => p.holes);
-  const railDia = S.railHoleDiameter ?? 4.02;
+  const railDia = S.railHoleDiameter ?? 4;
   const single = sideHoles(generateCabinetParts(c, S)).filter((h) => h.dia === railDia);
   check("rail: 1 rail → 2 pilots at rail center", single.length === 2 && single.every((h) => h.y === 1100 - 86.5), `${single.length} @ ${single.map((h) => h.y)}`);
   c.rows[0].columns[0].rail = "double";
@@ -1676,11 +1676,11 @@ const overrideRoundTrip = (async () => {
   // 3. Default 3 main materials: Plywood (wood grain), MDF, Back (veneer) + Safe Z 70 + router speeds >= 9000 / 5000
   check("default finish: single Plywood starter material (wood grain)", S.plyMaterials.length === 1 && S.plyMaterials[0]?.name === "Plywood" && S.plyMaterials[0]?.solid === false);
   check("CNC defaults: safeZ is 70mm", S.cncSimulation.safeZ === 70, `${S.cncSimulation.safeZ}`);
-  const rack12Routers = createIzzat12ToolPreset().tools.filter((t) => t.kind === "router");
-  const rack20Routers = createQarnawi20ToolPreset().tools.filter((t) => t.kind === "router");
-  check("CNC defaults: all ATC router tools >= 9000 feed & 4500 plunge",
-    [...rack12Routers, ...rack20Routers].every((t) => t.feedRate >= 9000 && t.plungeRate === 4500),
-    [...rack12Routers, ...rack20Routers].map((t) => `T${t.toolNumber}:${t.feedRate}/${t.plungeRate}`).join(","));
+  const rack12All = createIzzat12ToolPreset().tools.filter((t) => t.enabled && t.diameter > 0);
+  const rack20All = createQarnawi20ToolPreset().tools.filter((t) => t.enabled && t.diameter > 0);
+  check("CNC defaults: all ATC tools >= 9000 feed & >= 5000 plunge",
+    [...rack12All, ...rack20All].every((t) => t.feedRate >= 9000 && t.plungeRate >= 5000),
+    [...rack12All, ...rack20All].map((t) => `T${t.toolNumber}:${t.feedRate}/${t.plungeRate}`).join(","));
 
   // 4. CNC re-nest preserves rotation, zero overlaps, strict in-sheet bounds
   const sampleSheet = nestParts(allParts([baseCab], S), S).find((g) => g.material === "plywood")!.sheets[0];

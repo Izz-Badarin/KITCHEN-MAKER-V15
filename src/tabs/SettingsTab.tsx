@@ -10,7 +10,7 @@ import { UserSelectModal } from "../components/UserSelectModal";
 import { DrawerHardwareCard } from "../components/DrawerHardwareCard";
 import { LabelTemplateDesigner } from "../components/LabelTemplateDesigner";
 import { Tags } from "lucide-react";
-import { ATC_MM_PER_SECOND_TO_MM_PER_MINUTE, ATC_OPERATION_TOOLING_RULES_ID, ATC_T4_CUT_TOOL_NUMBER, ATC_TDB_GROUP_NOTES, ATC_TDB_TOOL_LIBRARY_ID, createSyntecAtcProfile } from "../lib/atcTools";
+import { ATC_MM_PER_SECOND_TO_MM_PER_MINUTE, ATC_OPERATION_TOOLING_RULES_ID, ATC_T4_CUT_TOOL_NUMBER, ATC_TDB_GROUP_NOTES, ATC_TDB_TOOL_LIBRARY_ID, MIN_CNC_FEED_RATE, MIN_CNC_PLUNGE_RATE, createSyntecAtcProfile } from "../lib/atcTools";
 import { ARTCAM_TDB_TOOL_LIBRARY_ID, createArtcamTdbProfile, parseArtcamTdb, type ArtcamTdbGroup } from "../lib/artcamTdb";
 import { cncProgramFormatLabel } from "../lib/gcode";
 
@@ -1079,10 +1079,16 @@ export function SettingsTab({
                           <td key={key}>
                             {(() => {
                               const isLinearRate = key === "feedRate" || key === "plungeRate";
-                              const displayValue = isLinearRate ? value / ATC_MM_PER_SECOND_TO_MM_PER_MINUTE : value;
+                              const displayValue = isLinearRate ? Number((value / ATC_MM_PER_SECOND_TO_MM_PER_MINUTE).toFixed(2)) : value;
+                              const minMmPerMin = key === "feedRate" ? MIN_CNC_FEED_RATE : key === "plungeRate" ? MIN_CNC_PLUNGE_RATE : 0;
+                              const minDisplay = key === "stepOverPercent"
+                                ? 1
+                                : isLinearRate
+                                  ? Number((minMmPerMin / ATC_MM_PER_SECOND_TO_MM_PER_MINUTE).toFixed(2))
+                                  : 0.1;
                               return (
                             <input className="inp w-24 !py-1 text-[10px]" type="number"
-                              min={key === "stepOverPercent" ? 1 : 0.1}
+                              min={minDisplay}
                               max={key === "stepOverPercent" ? 100 : undefined}
                               step={key === "stepOverPercent" ? 1 : key === "spindleSpeed" ? 100 : 0.1}
                               aria-label={`T${tool.toolNumber} ${key}`} value={displayValue}
@@ -1091,6 +1097,13 @@ export function SettingsTab({
                                 patchMachineTool(profile.id, tool.toolNumber, {
                                   [key]: isLinearRate ? nextValue * ATC_MM_PER_SECOND_TO_MM_PER_MINUTE : nextValue,
                                 });
+                              }}
+                              onBlur={(event) => {
+                                if (!isLinearRate) return;
+                                const rawMmPerMin = (event.target.value === "" ? 0 : Number(event.target.value)) * ATC_MM_PER_SECOND_TO_MM_PER_MINUTE;
+                                if (rawMmPerMin < minMmPerMin) {
+                                  patchMachineTool(profile.id, tool.toolNumber, { [key]: minMmPerMin });
+                                }
                               }} />
                               );
                             })()}

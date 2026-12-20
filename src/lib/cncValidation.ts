@@ -48,6 +48,8 @@ export interface CncValidationInput {
   machineParkZ?: number;
   spindleRpmOverride?: number;
   sheetGcodeIssues?: string[];
+  /** Actual runtime ATC tool sequence (e.g. [2, 6]) so Syntec notice matches execution order. */
+  plannedToolOrder?: number[];
   hasGeneratedToolpaths: boolean;
   hasSimulated: boolean;
 }
@@ -70,6 +72,7 @@ export function runCncValidation(input: CncValidationInput): CncValidationReport
     machineParkZ,
     spindleRpmOverride,
     sheetGcodeIssues = [],
+    plannedToolOrder,
     hasGeneratedToolpaths,
     hasSimulated,
   } = input;
@@ -230,6 +233,16 @@ export function runCncValidation(input: CncValidationInput): CncValidationReport
     }
 
     const enabledToolNumbers = new Set<number>();
+    const aggressiveStepdownGroups = new Map<string, {
+      toolNumber: number;
+      opType: string;
+      stepDown: number;
+      diameter: number;
+      count: number;
+      sampleOp: CncOperationSpec;
+      samplePartKey: string;
+      samplePartName: string;
+    }>();
 
     // 3. Per-part & per-operation tool, depth, reach, drill-unit & geometry checks
     for (const part of activeParts) {
@@ -434,26 +447,53 @@ export function runCncValidation(input: CncValidationInput): CncValidationReport
           });
         }
 
-        if (op.type !== "drill-edge" && op.stepDown > op.diameter * 2.5 && op.diameter > 0) {
-          issues.push({
-            id: `aggressive-stepdown-${op.id}`,
-            code: "AGGRESSIVE_STEPDOWN",
-            severity: "warning",
-            title: `Aggressive step-down ratio`,
-            message: `${op.label} step-down (${op.stepDown}mm) exceeds 2.5× cutter diameter (Ø${op.diameter}mm). Consider smaller passes.`,
-            affectedPartKey: pKey,
-            affectedPartName: part.name,
-            affectedOperationId: op.id,
-            stepTarget: 3,
-          });
+        const assignedTool = profile.tools.find((t) => t.toolNumber === op.toolNumber);
+        const isDrillTool = Boolean(op.drillSpindleId) || assignedTool?.kind === "drill";
+        if (!isDrillTool && op.type !== "drill-edge" && op.stepDown > op.diameter * 2.5 && op.diameter > 0) {
+          const gKey = `${op.toolNumber}:${op.type}:${op.stepDown}:${op.diameter}`;
+          const existing = aggressiveStepdownGroups.get(gKey);
+          if (existing) {
+            existing.count += 1;
+          } else {
+            aggressiveStepdownGroups.set(gKey, {
+              toolNumber: op.toolNumber,
+              opType: op.type,
+              stepDown: op.stepDown,
+              diameter: op.diameter,
+              count: 1,
+              sampleOp: op,
+              samplePartKey: pKey,
+              samplePartName: part.name,
+            });
+          }
         }
       }
     }
 
+    for (const grp of aggressiveStepdownGroups.values()) {
+      issues.push({
+        id: `aggressive-stepdown-T${grp.toolNumber}-${grp.opType}`,
+        code: "AGGRESSIVE_STEPDOWN",
+        severity: "warning",
+        title: grp.count > 1
+          ? `Aggressive step-down ratio (${grp.count} operations on T${grp.toolNumber})`
+          : `Aggressive step-down ratio`,
+        message: `${grp.sampleOp.label}${grp.count > 1 ? ` and ${grp.count - 1} similar` : ""} step-down (${grp.stepDown}mm) exceeds 2.5× cutter diameter (Ø${grp.diameter}mm). Consider smaller passes.`,
+        affectedPartKey: grp.samplePartKey,
+        affectedPartName: grp.samplePartName,
+        affectedOperationId: grp.sampleOp.id,
+        stepTarget: 3,
+      });
+    }
+
     // 3b. Syntec E60 truth-labeling checks (multi-tool ATC & unverified physical parameters)
     if (controller === "syntec-atc" || controller === "artcam-atc") {
-      if (enabledToolNumbers.size > 1) {
-        const list = Array.from(enabledToolNumbers).sort((a, b) => a - b).map((n) => `T${n}`).join(" → ");
+      const runtimeTools =
+        plannedToolOrder && plannedToolOrder.length > 0
+          ? [...new Set(plannedToolOrder)]
+          : Array.from(enabledToolNumbers).sort((a, b) => a - b);
+      if (runtimeTools.length > 1) {
+        const list = runtimeTools.map((n) => `T${n}`).join(" → ");
         issues.push({
           id: "syntec-multitool-unverified",
           code: "SYNTEC_MULTITOOL_UNVERIFIED",

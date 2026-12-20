@@ -21,6 +21,7 @@ import type {
   Cabinet,
   CncController,
   CncHoldDownMode,
+  CncJobToolOverrides,
   CncMaterialZZero,
   CncOperationSpec,
   CncOperationType,
@@ -29,6 +30,7 @@ import type {
   CncProjectState,
   CncWorkOffset,
   CncWorkflowMode,
+  CutBitMode,
   ManualSheetPlacementMap,
   PanelItem,
   PartMaterial,
@@ -60,8 +62,14 @@ import {
   ATC_CLAMP_HOLE_DEFAULT_DEPTH,
   ATC_CLAMP_HOLE_DIAMETER,
   BUILTIN_MACHINE_PRESETS,
+  MIN_CNC_FEED_RATE,
+  MIN_CNC_PLUNGE_RATE,
+  applyJobToolingToProfile,
+  buildAtcPhaseSummary,
   optimizeAtcOperationSequence,
   recommendAtcToolForOperation,
+  resolveJobTooling,
+  safeMarginForCutBit,
 } from "../lib/atcTools";
 import { toSyntecCrlf } from "../lib/syntecPostProcessor";
 import { toolpathGeometrySignature, computeEqualStepDownDepths, type Toolpath, type ToolpathSetup, type WorkOrigin } from "../lib/toolpath";
@@ -550,15 +558,105 @@ export function CncTab({
     }
   }, [clampDrillTools, screwHoleToolNumber]);
 
+  // Per-operation bit selection state (persisted directly in settings.cncSimulation)
+  const cutBitMode: CutBitMode = settings.cncSimulation.cutBitMode ?? "auto-from-gap";
+  const jobToolOverrides: CncJobToolOverrides = useMemo(
+    () => ({
+      holeToolNumber: settings.cncSimulation.holeToolNumber,
+      drawerGrooveToolNumber: settings.cncSimulation.drawerGrooveToolNumber,
+      linearGrooveToolNumber: settings.cncSimulation.linearGrooveToolNumber,
+      cutToolNumber: settings.cncSimulation.cutToolNumber,
+    }),
+    [
+      settings.cncSimulation.holeToolNumber,
+      settings.cncSimulation.drawerGrooveToolNumber,
+      settings.cncSimulation.linearGrooveToolNumber,
+      settings.cncSimulation.cutToolNumber,
+    ],
+  );
+  const patchCncToolSim = useCallback(
+    (patch: Partial<Settings["cncSimulation"]>) => {
+      setAcknowledged(false);
+      setSettings({
+        ...settings,
+        cncSimulation: {
+          ...settings.cncSimulation,
+          ...patch,
+        },
+      });
+    },
+    [settings, setSettings],
+  );
+
+  const resolvedTooling = useMemo(
+    () => resolveJobTooling(profile, settings.partClearance, cutBitMode, jobToolOverrides),
+    [profile, settings.partClearance, cutBitMode, jobToolOverrides],
+  );
+  const effectiveBaseProfile = useMemo(() => {
+    const applied = applyJobToolingToProfile(profile, resolvedTooling);
+    if (!applied) return applied;
+    return {
+      ...applied,
+      feedRate: Math.max(MIN_CNC_FEED_RATE, applied.feedRate || 0),
+      plungeRate: Math.max(MIN_CNC_PLUNGE_RATE, applied.plungeRate || 0),
+      ...(applied.extensionDrillUnit
+        ? {
+            extensionDrillUnit: {
+              ...applied.extensionDrillUnit,
+              plungeRate: Math.max(MIN_CNC_PLUNGE_RATE, applied.extensionDrillUnit.plungeRate || 0),
+            },
+          }
+        : {}),
+      tools: applied.tools.map((t) =>
+        t.enabled && t.diameter > 0
+          ? {
+              ...t,
+              feedRate: Math.max(MIN_CNC_FEED_RATE, t.feedRate || 0),
+              plungeRate: Math.max(MIN_CNC_PLUNGE_RATE, t.plungeRate || 0),
+            }
+          : t,
+      ),
+    };
+  }, [profile, resolvedTooling]);
+
+  // Automatically heal undersized saved sheet margins for ANY active outer cut bit (e.g. T6 Ø6mm -> ≥7mm, Ø8mm -> ≥9mm, Ø12.7mm -> ≥14mm)
+  const activeCutDia = resolvedTooling.cutTool?.diameter ?? 0;
+  const requiredSafeMargin = activeCutDia > 0 ? safeMarginForCutBit(activeCutDia) : 0;
+  const autoMarginHealRef = useRef<string>("");
+  useEffect(() => {
+    if (workflowMode !== "nesting" || activeCutDia <= 0 || settings.sheetMargin >= requiredSafeMargin) return;
+    const key = `${profile?.id ?? ""}:${activeCutDia}:${settings.sheetMargin}`;
+    if (autoMarginHealRef.current === key) return;
+    autoMarginHealRef.current = key;
+    const nextGap = settings.partClearance + 1e-4 < activeCutDia ? gapForCutBit(activeCutDia) : settings.partClearance;
+    setSettings({
+      ...settings,
+      bitDiameter: activeCutDia,
+      partClearance: nextGap,
+      sheetMargin: requiredSafeMargin,
+    });
+    setRunId((r) => r + 1);
+    emitToast(`Sheet margin auto-set to ${requiredSafeMargin}mm for Ø${activeCutDia}mm bit — re-nesting.`, "ok");
+  }, [workflowMode, profile?.id, activeCutDia, requiredSafeMargin, settings, setSettings]);
+
+  const effectiveJobToolOverrides: CncJobToolOverrides = useMemo(
+    () => ({
+      ...jobToolOverrides,
+      holeToolNumber: jobToolOverrides.holeToolNumber ?? resolvedTooling.holeTool?.toolNumber,
+      drawerGrooveToolNumber: jobToolOverrides.drawerGrooveToolNumber ?? resolvedTooling.drawerGrooveTool?.toolNumber,
+    }),
+    [jobToolOverrides, resolvedTooling.holeTool?.toolNumber, resolvedTooling.drawerGrooveTool?.toolNumber],
+  );
+
   // Canonical Operations Recognition Across All Parts
   const operationsByPart = useMemo(() => {
     const map = new Map<string, CncOperationSpec[]>();
-    if (!profile) return map;
+    if (!effectiveBaseProfile) return map;
     for (const part of machinableParts) {
-      map.set(partCanonicalKey(part), recognizePartOperations(part, profile, settings, cncState));
+      map.set(partCanonicalKey(part), recognizePartOperations(part, effectiveBaseProfile, settings, cncState, effectiveJobToolOverrides));
     }
     return map;
-  }, [machinableParts, profile, settings, cncState]);
+  }, [machinableParts, effectiveBaseProfile, settings, cncState, effectiveJobToolOverrides]);
 
   // Active Sheet Derived Data
   const margin = settings.sheetMargin;
@@ -729,12 +827,12 @@ export function CncTab({
   // Build Toolpaths & NC Program for Active Mode
   const configuredProfile = useMemo(
     () =>
-      profile
+      effectiveBaseProfile
         ? {
-            ...profile,
+            ...effectiveBaseProfile,
             controller: postController,
             spindleSpeed: spindleRpm,
-            tools: profile.tools.map((t) => ({
+            tools: effectiveBaseProfile.tools.map((t) => ({
               ...t,
               spindleSpeed:
                 t.kind === "router" || t.spindleSpeed <= 0
@@ -745,15 +843,24 @@ export function CncTab({
             })),
           }
         : undefined,
-    [profile, postController, spindleRpm],
+    [effectiveBaseProfile, postController, spindleRpm],
   );
 
   const nestingPaths = useMemo(
     () =>
-      placedSheet && profile
-        ? generateCncSheetToolpaths(placedSheet, profile, margin, grooveDepth, partOrder, startNodesByPart, screwHoles)
+      placedSheet && effectiveBaseProfile
+        ? generateCncSheetToolpaths(
+            placedSheet,
+            effectiveBaseProfile,
+            margin,
+            grooveDepth,
+            partOrder,
+            startNodesByPart,
+            screwHoles,
+            effectiveJobToolOverrides,
+          )
         : [],
-    [placedSheet, profile, margin, grooveDepth, partOrder, startNodesByPart, screwHoles],
+    [placedSheet, effectiveBaseProfile, margin, grooveDepth, partOrder, startNodesByPart, screwHoles, effectiveJobToolOverrides],
   );
 
   const ptpProgramOut = useMemo(() => {
@@ -789,7 +896,7 @@ export function CncTab({
     screwHoles,
     requireClampHoles: screwHolesEnabled,
     screwHolePartClearance: Math.max(5, settings.partClearance),
-    toolNumber: postController === "artcam-atc" ? (profile?.activeCutToolNumber || 4) : undefined,
+    toolNumber: postController === "artcam-atc" ? (effectiveBaseProfile?.activeCutToolNumber || 4) : undefined,
     emitMetricG21: true,
     workOffset,
     materialZZero,
@@ -805,6 +912,7 @@ export function CncTab({
     machineHomeX,
     machineHomeY,
     machineParkZ,
+    toolOverrides: effectiveJobToolOverrides,
   };
 
   const generatedSheetCnc = useMemo(() => {
@@ -854,6 +962,16 @@ export function CncTab({
     return [...new Set(list)];
   }, [workflowMode, ptpProgramOut?.issues, generatedSheetCnc.issues, screwToolIssues, nestProgress.running, rpmVerified]);
 
+  const phaseSummary = useMemo(
+    () => buildAtcPhaseSummary(paths, effectiveBaseProfile),
+    [paths, effectiveBaseProfile],
+  );
+
+  const hasSheetEdgeOverhang = useMemo(
+    () => workflowMode === "nesting" && generatedSheetCnc.issues.some((msg) => msg.includes("overhangs the configured stock")),
+    [workflowMode, generatedSheetCnc.issues],
+  );
+
   const validationReport = useMemo(
     () =>
       runCncValidation({
@@ -874,8 +992,9 @@ export function CncTab({
         sheetGcodeIssues: rawSheetIssues,
         hasGeneratedToolpaths: paths.length > 0,
         hasSimulated,
+        plannedToolOrder: phaseSummary.phases.map((ph) => ph.toolNumber),
       }),
-    [workflowMode, configuredProfile, postController, machinableParts, selectedPartKeys, operationsByPart, placedSheet, activeGroup?.unplaced, safeZ, materialZZero, machineHomeX, machineHomeY, machineParkZ, spindleRpm, rawSheetIssues, paths.length, hasSimulated],
+    [workflowMode, configuredProfile, postController, machinableParts, selectedPartKeys, operationsByPart, placedSheet, activeGroup?.unplaced, safeZ, materialZZero, machineHomeX, machineHomeY, machineParkZ, spindleRpm, rawSheetIssues, paths.length, hasSimulated, phaseSummary],
   );
 
   const activeOperationsForAtc = useMemo(() => {
@@ -1176,8 +1295,8 @@ export function CncTab({
       depth: type === "drill-through" ? part.thickness : type === "drill-edge" ? 24 : type === "engrave" ? 1 : 12,
       stepDown: tool?.maxStepDown || 5,
       stepOverPercent: tool?.stepOverPercent || 40,
-      feedRate: tool?.feedRate || 2400,
-      plungeRate: tool?.plungeRate || 1200,
+      feedRate: Math.max(MIN_CNC_FEED_RATE, tool?.feedRate || 0),
+      plungeRate: Math.max(MIN_CNC_PLUNGE_RATE, tool?.plungeRate || 0),
       spindleRpm: tool?.spindleSpeed || 15000,
       entryStrategy: type === "pocket" ? "ramp" : "plunge",
       exitStrategy: "retract",
@@ -1399,10 +1518,19 @@ export function CncTab({
     const picked = profile.tools.find((t) => t.toolNumber === toolNumber);
     if (!picked) return;
     const nextGap = picked.diameter > 0 ? gapForCutBit(picked.diameter) : settings.partClearance;
+    const nextMargin = picked.diameter > 0 ? Math.max(settings.sheetMargin, safeMarginForCutBit(picked.diameter)) : settings.sheetMargin;
+    const nextFeed = Math.max(MIN_CNC_FEED_RATE, picked.feedRate || 0);
+    const nextPlunge = Math.max(MIN_CNC_PLUNGE_RATE, picked.plungeRate || 0);
+    const needsRenest = nextMargin !== settings.sheetMargin || nextGap !== settings.partClearance;
     setAcknowledged(false);
     setSettings({
       ...settings,
-      ...(picked.diameter > 0 ? { bitDiameter: picked.diameter, partClearance: nextGap } : {}),
+      ...(picked.diameter > 0 ? { bitDiameter: picked.diameter, partClearance: nextGap, sheetMargin: nextMargin } : {}),
+      cncSimulation: {
+        ...settings.cncSimulation,
+        cutBitMode: "manual",
+        cutToolNumber: toolNumber,
+      },
       machineProfiles: (settings.machineProfiles ?? []).map((p) => {
         if (p.id !== profile.id) return p;
         return {
@@ -1412,23 +1540,29 @@ export function CncTab({
           activeDrillToolNumber: 0,
           ...(picked.diameter > 0 ? { toolDiameter: picked.diameter } : {}),
           ...(picked.maxStepDown > 0 ? { maxStepDown: picked.maxStepDown } : {}),
-          ...(picked.feedRate > 0 ? { feedRate: picked.feedRate } : {}),
-          ...(picked.plungeRate > 0 ? { plungeRate: picked.plungeRate } : {}),
+          feedRate: nextFeed,
+          plungeRate: nextPlunge,
           ...(picked.spindleSpeed > 0 ? { spindleSpeed: picked.spindleSpeed } : {}),
           tools: p.tools.map((t) =>
-            t.toolNumber === toolNumber ? { ...t, enabled: true, kind: "router" } : t,
+            t.toolNumber === toolNumber ? { ...t, enabled: true, kind: "router", feedRate: nextFeed, plungeRate: nextPlunge } : t,
           ),
         };
       }),
     });
+    if (needsRenest) setRunId((r) => r + 1);
     if (picked.spindleSpeed > 0) setSpindleRpm(picked.spindleSpeed);
     if (picked.diameter > 0) {
-      emitToast(`Cut bit set to T${toolNumber} (Ø${picked.diameter}mm) — part gap auto-set to ${nextGap}mm.`, "ok");
+      emitToast(`Cut bit set to T${toolNumber} (Ø${picked.diameter}mm) — gap ${nextGap}mm, margin ${nextMargin}mm.`, "ok");
     }
   };
 
-  const handleQuickActiveToolPatch = (patch: { maxStepDown?: number; feedRate?: number }) => {
+  const handleQuickActiveToolPatch = (patch: { maxStepDown?: number; feedRate?: number; plungeRate?: number }) => {
     if (!profile) return;
+    const clampedPatch = {
+      ...patch,
+      ...(patch.feedRate != null ? { feedRate: Math.max(MIN_CNC_FEED_RATE, patch.feedRate) } : {}),
+      ...(patch.plungeRate != null ? { plungeRate: Math.max(MIN_CNC_PLUNGE_RATE, patch.plungeRate) } : {}),
+    };
     setAcknowledged(false);
     setSettings({
       ...settings,
@@ -1437,10 +1571,11 @@ export function CncTab({
         return {
           ...p,
           customConfigured: true,
-          ...(patch.maxStepDown != null ? { maxStepDown: patch.maxStepDown } : {}),
-          ...(patch.feedRate != null ? { feedRate: patch.feedRate } : {}),
+          ...(clampedPatch.maxStepDown != null ? { maxStepDown: clampedPatch.maxStepDown } : {}),
+          ...(clampedPatch.feedRate != null ? { feedRate: clampedPatch.feedRate } : {}),
+          ...(clampedPatch.plungeRate != null ? { plungeRate: clampedPatch.plungeRate } : {}),
           tools: p.tools.map((t) =>
-            t.toolNumber === p.activeCutToolNumber ? { ...t, ...patch } : t,
+            t.toolNumber === p.activeCutToolNumber ? { ...t, ...clampedPatch } : t,
           ),
         };
       }),
@@ -2071,113 +2206,331 @@ export function CncTab({
               )}
             </div>
 
-            {/* Row 2: Inline Cutting Parameters Strip */}
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                {profile && (() => {
-                  const activeCutTool = profile.tools.find((t) => t.toolNumber === profile.activeCutToolNumber);
-                  const curStepDown = activeCutTool?.maxStepDown ?? profile.maxStepDown ?? 10;
-                  const curFeed = activeCutTool?.feedRate ?? profile.feedRate ?? 0;
-                  const stockThk = activeSheet?.thickness ?? settings.bodyThk;
-                  const passDepths = computeEqualStepDownDepths(stockThk, curStepDown);
-                  const passSize = passDepths.length > 0 ? passDepths[0] : stockThk;
-                  return (
-                    <>
-                      <label className="inline-flex items-center gap-1.5 text-[10px] text-ink-400">
-                        <span className="whitespace-nowrap">Cut bit</span>
-                        <select
-                          className="inp !w-auto !py-0.5 !px-2 !pr-6 font-mono text-[10px]"
-                          value={profile.activeCutToolNumber}
-                          onChange={(e) => handleQuickMainToolChange(Number(e.target.value))}
-                          aria-label="Main Cut & Hole ATC Tool"
-                        >
-                          {profile.tools
-                            .filter((t) => t.kind === "router" && (t.enabled || t.diameter > 0))
-                            .map((t) => (
+            {/* Row 2: Inline Cutting Parameters Strip + Auto 4mm/T6 & Per-Op Bit Selection */}
+            <div className="flex flex-col gap-1 pt-0.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                  {profile && (() => {
+                    const activeCutTool = resolvedTooling.cutTool ?? profile.tools.find((t) => t.toolNumber === profile.activeCutToolNumber);
+                    const curStepDown = activeCutTool?.maxStepDown ?? profile.maxStepDown ?? 10;
+                    const curFeed = activeCutTool?.feedRate ?? profile.feedRate ?? 0;
+                    const stockThk = activeSheet?.thickness ?? settings.bodyThk;
+                    const passDepths = computeEqualStepDownDepths(stockThk, curStepDown);
+                    const passSize = passDepths.length > 0 ? passDepths[0] : stockThk;
+                    const routerSlots = profile.tools.filter((t) => t.kind === "router" && t.enabled && t.diameter > 0 && t.toolShape !== "ball-nose");
+                    const holeSlots = profile.tools.filter((t) => (t.kind === "router" || t.kind === "drill") && t.enabled && t.diameter > 0 && t.toolShape !== "ball-nose");
+                    return (
+                      <>
+                        {/* Cut-Bit Mode Toggle */}
+                        <div className="inline-flex items-center rounded-[4px] border border-stone-200 dark:border-white/[0.08] bg-stone-50 dark:bg-black/25 p-0.5 text-[10px]" role="group" aria-label="Cut bit mode">
+                          {([
+                            { id: "auto-from-gap", label: "Auto (Gap)" },
+                            { id: "force-4mm", label: "4mm" },
+                            { id: "force-6mm", label: "T6 (6mm)" },
+                            { id: "manual", label: "Custom" },
+                          ] as const).map((m) => (
+                            <button
+                              key={m.id}
+                              type="button"
+                              onClick={() => {
+                                if (m.id === "force-4mm" || m.id === "force-6mm" || m.id === "auto-from-gap") {
+                                  const nextResolved = resolveJobTooling(profile, settings.partClearance, m.id, {
+                                    ...jobToolOverrides,
+                                    cutToolNumber: undefined,
+                                  });
+                                  const nextDia = nextResolved.cutTool?.diameter ?? settings.bitDiameter;
+                                  const nextMargin = nextDia > 0 ? Math.max(settings.sheetMargin, safeMarginForCutBit(nextDia)) : settings.sheetMargin;
+                                  const nextGap = nextDia > 0 && settings.partClearance + 1e-4 < nextDia ? gapForCutBit(nextDia) : settings.partClearance;
+                                  const needsRenest = nextMargin !== settings.sheetMargin || nextGap !== settings.partClearance;
+                                  setAcknowledged(false);
+                                  setSettings({
+                                    ...settings,
+                                    bitDiameter: nextDia,
+                                    partClearance: nextGap,
+                                    sheetMargin: nextMargin,
+                                    cncSimulation: {
+                                      ...settings.cncSimulation,
+                                      cutBitMode: m.id,
+                                      cutToolNumber: undefined,
+                                    },
+                                  });
+                                  if (needsRenest) setRunId((r) => r + 1);
+                                } else {
+                                  patchCncToolSim({ cutBitMode: "manual" });
+                                }
+                              }}
+                              className={`px-1.5 py-0.5 rounded-[3px] whitespace-nowrap transition-colors ${
+                                cutBitMode === m.id
+                                  ? "bg-sky-600 text-white font-semibold"
+                                  : "text-ink-400 hover:text-ink-100"
+                              }`}
+                            >
+                              {m.label}
+                            </button>
+                          ))}
+                        </div>
+
+                        <label className="inline-flex items-center gap-1 text-[10px] text-ink-400">
+                          <span className="whitespace-nowrap">Outer cut</span>
+                          <select
+                            className="inp !w-auto !py-0.5 !px-1.5 !pr-5 font-mono text-[10px]"
+                            value={resolvedTooling.cutTool?.toolNumber ?? profile.activeCutToolNumber}
+                            onChange={(e) => handleQuickMainToolChange(Number(e.target.value))}
+                            aria-label="Outer Cut ATC Tool"
+                          >
+                            {routerSlots.map((t) => (
                               <option key={t.toolNumber} value={t.toolNumber}>
-                                T{t.toolNumber} · Ø{t.diameter}mm {t.name ? `(${t.name.slice(0, 16)})` : ""}
+                                T{t.toolNumber} · Ø{t.diameter}mm
                               </option>
                             ))}
-                        </select>
-                      </label>
-                      <span className="hidden sm:inline h-3.5 w-px bg-stone-200 dark:bg-white/[0.08]" aria-hidden />
-                      <label className="inline-flex items-center gap-1 text-[10px] text-ink-400" title="Auto-set to Bit Ø + 0.01mm when cut bit changes">
-                        <span className="whitespace-nowrap">Gap</span>
-                        <input
-                          type="number"
-                          step="0.01"
-                          min="0"
-                          className="inp !w-[54px] !py-0.5 !px-1.5 font-mono text-[10px] tabular-nums text-right"
-                          value={settings.partClearance}
-                          onChange={(e) => {
-                            const v = Math.max(0, Number(e.target.value) || 0);
-                            setSettings({ ...settings, partClearance: v });
-                          }}
-                        />
-                      </label>
-                      <label className="inline-flex items-center gap-1 text-[10px] text-ink-400" title={`Equal Z passes: ${stockThk}mm ÷ ${passDepths.length} = ${passSize.toFixed(2)}mm each`}>
-                        <span className="whitespace-nowrap">Step</span>
-                        <input
-                          type="number"
-                          step="0.5"
-                          min="0.5"
-                          className="inp !w-[48px] !py-0.5 !px-1.5 font-mono text-[10px] tabular-nums text-right"
-                          value={curStepDown}
-                          onChange={(e) => {
-                            const v = Number(e.target.value);
-                            if (Number.isFinite(v) && v > 0) handleQuickActiveToolPatch({ maxStepDown: v });
-                          }}
-                        />
-                        <span className="font-mono text-[9.5px] tabular-nums text-sky-700 dark:text-sky-300 whitespace-nowrap">
-                          {passDepths.length}×{passSize.toFixed(2)}
-                        </span>
-                      </label>
-                      <label className="inline-flex items-center gap-1 text-[10px] text-ink-400" title="Groove area-clearance depth">
-                        <span className="whitespace-nowrap">Groove</span>
-                        <input
-                          type="number"
-                          step="0.5"
-                          min="0.5"
-                          className="inp !w-[44px] !py-0.5 !px-1.5 font-mono text-[10px] tabular-nums text-right"
-                          value={grooveDepth}
-                          onChange={(e) => setGrooveDepth(Math.max(0.1, Number(e.target.value) || 0.1))}
-                        />
-                      </label>
-                      <label className="inline-flex items-center gap-1 text-[10px] text-ink-400" title="Safe rapid retract height">
-                        <span className="whitespace-nowrap">SafeZ</span>
-                        <input
-                          type="number"
-                          step="1"
-                          min="1"
-                          className="inp !w-[44px] !py-0.5 !px-1.5 font-mono text-[10px] tabular-nums text-right"
-                          value={safeZ}
-                          onChange={(e) => setSafeZ(Math.max(1, Number(e.target.value) || 1))}
-                        />
-                      </label>
-                      <label className="inline-flex items-center gap-1 text-[10px] text-ink-400" title="Cutting feed rate (mm/min)">
-                        <span className="whitespace-nowrap">Feed</span>
-                        <input
-                          type="number"
-                          step="100"
-                          min="100"
-                          className="inp !w-[58px] !py-0.5 !px-1.5 font-mono text-[10px] tabular-nums text-right"
-                          value={curFeed}
-                          onChange={(e) => {
-                            const v = Number(e.target.value);
-                            if (Number.isFinite(v) && v > 0) handleQuickActiveToolPatch({ feedRate: v });
-                          }}
-                        />
-                      </label>
-                    </>
-                  );
-                })()}
+                          </select>
+                        </label>
+                        <label className="inline-flex items-center gap-1 text-[10px] text-ink-400" title="Default: enabled 4mm flat router (T2 on محمد, T4 on عزات)">
+                          <span className="whitespace-nowrap">Holes</span>
+                          <select
+                            className="inp !w-auto !py-0.5 !px-1.5 !pr-5 font-mono text-[10px]"
+                            value={settings.cncSimulation.holeToolNumber ?? ""}
+                            onChange={(e) => {
+                              const v = e.target.value ? Number(e.target.value) : undefined;
+                              patchCncToolSim({ holeToolNumber: v });
+                            }}
+                            aria-label="Holes ATC Tool"
+                          >
+                            <option value="">
+                              Default (T{resolvedTooling.holeTool?.toolNumber ?? "?"} · Ø{resolvedTooling.holeTool?.diameter ?? 4}mm)
+                            </option>
+                            {holeSlots.map((t) => (
+                              <option key={t.toolNumber} value={t.toolNumber}>
+                                T{t.toolNumber} · Ø{t.diameter}mm ({t.kind})
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="inline-flex items-center gap-1 text-[10px] text-ink-400" title="Default: enabled 4mm flat router">
+                          <span className="whitespace-nowrap">Drawer Grv</span>
+                          <select
+                            className="inp !w-auto !py-0.5 !px-1.5 !pr-5 font-mono text-[10px]"
+                            value={settings.cncSimulation.drawerGrooveToolNumber ?? ""}
+                            onChange={(e) => {
+                              const v = e.target.value ? Number(e.target.value) : undefined;
+                              patchCncToolSim({ drawerGrooveToolNumber: v });
+                            }}
+                            aria-label="Drawer Groove ATC Tool"
+                          >
+                            <option value="">
+                              Default (T{resolvedTooling.drawerGrooveTool?.toolNumber ?? "?"} · Ø{resolvedTooling.drawerGrooveTool?.diameter ?? 4}mm)
+                            </option>
+                            {routerSlots.map((t) => (
+                              <option key={t.toolNumber} value={t.toolNumber}>
+                                T{t.toolNumber} · Ø{t.diameter}mm
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="inline-flex items-center gap-1 text-[10px] text-ink-400" title="Default: follows Outer Cut bit (T6 when 6.01mm gap, 4mm when 4.01mm gap)">
+                          <span className="whitespace-nowrap">Linear Grv</span>
+                          <select
+                            className="inp !w-auto !py-0.5 !px-1.5 !pr-5 font-mono text-[10px]"
+                            value={settings.cncSimulation.linearGrooveToolNumber ?? ""}
+                            onChange={(e) => {
+                              const v = e.target.value ? Number(e.target.value) : undefined;
+                              patchCncToolSim({ linearGrooveToolNumber: v });
+                            }}
+                            aria-label="Linear & Back Groove ATC Tool"
+                          >
+                            <option value="">
+                              Auto (T{resolvedTooling.linearGrooveTool?.toolNumber ?? "?"} · Ø{resolvedTooling.linearGrooveTool?.diameter ?? 4}mm)
+                            </option>
+                            {routerSlots.map((t) => (
+                              <option key={t.toolNumber} value={t.toolNumber}>
+                                T{t.toolNumber} · Ø{t.diameter}mm
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+
+                        <span className="hidden sm:inline h-3.5 w-px bg-stone-200 dark:bg-white/[0.08]" aria-hidden />
+                        <label className="inline-flex items-center gap-1 text-[10px] text-ink-400" title="Auto-set to Bit Ø + 0.01mm when cut bit changes">
+                          <span className="whitespace-nowrap">Gap</span>
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            className="inp !w-[54px] !py-0.5 !px-1.5 font-mono text-[10px] tabular-nums text-right"
+                            value={settings.partClearance}
+                            onChange={(e) => {
+                              const v = Math.max(0, Number(e.target.value) || 0);
+                              setSettings({ ...settings, partClearance: v });
+                            }}
+                          />
+                        </label>
+                        <label className="inline-flex items-center gap-1 text-[10px] text-ink-400" title={`Equal Z passes: ${stockThk}mm ÷ ${passDepths.length} = ${passSize.toFixed(2)}mm each`}>
+                          <span className="whitespace-nowrap">Step</span>
+                          <input
+                            type="number"
+                            step="0.5"
+                            min="0.5"
+                            className="inp !w-[48px] !py-0.5 !px-1.5 font-mono text-[10px] tabular-nums text-right"
+                            value={curStepDown}
+                            onChange={(e) => {
+                              const v = Number(e.target.value);
+                              if (Number.isFinite(v) && v > 0) handleQuickActiveToolPatch({ maxStepDown: v });
+                            }}
+                          />
+                          <span className="font-mono text-[9.5px] tabular-nums text-sky-700 dark:text-sky-300 whitespace-nowrap">
+                            {passDepths.length}×{passSize.toFixed(2)}
+                          </span>
+                        </label>
+                        <label className="inline-flex items-center gap-1 text-[10px] text-ink-400" title="Groove area-clearance depth">
+                          <span className="whitespace-nowrap">Groove</span>
+                          <input
+                            type="number"
+                            step="0.5"
+                            min="0.5"
+                            className="inp !w-[44px] !py-0.5 !px-1.5 font-mono text-[10px] tabular-nums text-right"
+                            value={grooveDepth}
+                            onChange={(e) => setGrooveDepth(Math.max(0.1, Number(e.target.value) || 0.1))}
+                          />
+                        </label>
+                        <label className="inline-flex items-center gap-1 text-[10px] text-ink-400" title="Safe rapid retract height">
+                          <span className="whitespace-nowrap">SafeZ</span>
+                          <input
+                            type="number"
+                            step="1"
+                            min="1"
+                            className="inp !w-[44px] !py-0.5 !px-1.5 font-mono text-[10px] tabular-nums text-right"
+                            value={safeZ}
+                            onChange={(e) => setSafeZ(Math.max(1, Number(e.target.value) || 1))}
+                          />
+                        </label>
+                        <label className="inline-flex items-center gap-1 text-[10px] text-ink-400" title={`Cutting feed rate (mm/min, minimum ${MIN_CNC_FEED_RATE})`}>
+                          <span className="whitespace-nowrap">Feed</span>
+                          <input
+                            type="number"
+                            step="100"
+                            min={MIN_CNC_FEED_RATE}
+                            className="inp !w-[58px] !py-0.5 !px-1.5 font-mono text-[10px] tabular-nums text-right"
+                            value={Math.max(MIN_CNC_FEED_RATE, curFeed)}
+                            onChange={(e) => {
+                              const v = Number(e.target.value);
+                              if (Number.isFinite(v) && v >= MIN_CNC_FEED_RATE) handleQuickActiveToolPatch({ feedRate: v });
+                            }}
+                            onBlur={(e) => {
+                              const v = Number(e.target.value);
+                              if (!Number.isFinite(v) || v < MIN_CNC_FEED_RATE) handleQuickActiveToolPatch({ feedRate: MIN_CNC_FEED_RATE });
+                            }}
+                          />
+                        </label>
+                        <label className="inline-flex items-center gap-1 text-[10px] text-ink-400" title={`Plunge rate (mm/min, minimum ${MIN_CNC_PLUNGE_RATE})`}>
+                          <span className="whitespace-nowrap">Plunge</span>
+                          <input
+                            type="number"
+                            step="100"
+                            min={MIN_CNC_PLUNGE_RATE}
+                            className="inp !w-[54px] !py-0.5 !px-1.5 font-mono text-[10px] tabular-nums text-right"
+                            value={Math.max(MIN_CNC_PLUNGE_RATE, activeCutTool?.plungeRate ?? profile.plungeRate ?? MIN_CNC_PLUNGE_RATE)}
+                            onChange={(e) => {
+                              const v = Number(e.target.value);
+                              if (Number.isFinite(v) && v >= MIN_CNC_PLUNGE_RATE) handleQuickActiveToolPatch({ plungeRate: v });
+                            }}
+                            onBlur={(e) => {
+                              const v = Number(e.target.value);
+                              if (!Number.isFinite(v) || v < MIN_CNC_PLUNGE_RATE) handleQuickActiveToolPatch({ plungeRate: MIN_CNC_PLUNGE_RATE });
+                            }}
+                          />
+                        </label>
+
+                        {/* Live ATC Sequence Strip */}
+                        {phaseSummary.phases.length > 0 && (
+                          <span
+                            className="inline-flex items-center gap-1 rounded-[4px] border border-emerald-500/35 bg-emerald-50/70 dark:bg-emerald-400/[0.08] px-2 py-0.5 font-mono text-[9.5px] text-emerald-800 dark:text-emerald-200 whitespace-nowrap"
+                            title="Strict machining order: 1. Holes → 2. Drawer Grooves → 3. Linear / Back Grooves → 4. Cut Parts"
+                          >
+                            {phaseSummary.phases.map((ph, idx) => (
+                              <span key={`${ph.toolNumber}-${idx}`} className="inline-flex items-center gap-1">
+                                {idx > 0 && <span className="text-ink-400">→</span>}
+                                {ph.stages.length > 0 && (
+                                  <span className="font-sans text-[9.5px] opacity-85">{ph.stages.join(" → ")}</span>
+                                )}
+                                <strong className="font-semibold">(T{ph.toolNumber}</strong>
+                                <span className="opacity-75">Ø{ph.diameterMm})</span>
+                              </span>
+                            ))}
+                            <span className="ml-1 opacity-75">
+                              ({phaseSummary.toolChanges} {phaseSummary.toolChanges === 1 ? "change" : "changes"})
+                            </span>
+                          </span>
+                        )}
+                      </>
+                    );
+                  })()}
+                </div>
+                <span
+                  className="font-mono text-[10px] tabular-nums text-ink-400 whitespace-nowrap shrink-0"
+                  title="Bottom Z0 (table/spoilboard) is locked so the final through-cut always lands at Z0.0000"
+                >
+                  Z0 Datum <strong className="font-semibold text-sky-700 dark:text-sky-300">Bottom 0.0000</strong>
+                </span>
               </div>
-              <span
-                className="font-mono text-[10px] tabular-nums text-ink-400 whitespace-nowrap shrink-0"
-                title="Bottom Z0 (table/spoilboard) is locked so the final through-cut always lands at Z0.0000"
-              >
-                Z0 Datum <strong className="font-semibold text-sky-700 dark:text-sky-300">Bottom 0.0000</strong>
-              </span>
+
+              {/* Inline Gap < Bit Warning with 1-click fixes */}
+              {resolvedTooling.gapTooSmall && resolvedTooling.cutTool && (
+                <div className="flex flex-wrap items-center gap-2 rounded-[4px] border border-amber-500/50 bg-amber-50 dark:bg-amber-400/10 px-2.5 py-1 text-[10.5px] text-amber-900 dark:text-amber-200">
+                  <AlertTriangle size={12} className="shrink-0 text-amber-600 dark:text-amber-400" />
+                  <span>
+                    Part gap ({settings.partClearance.toFixed(2)} mm) is smaller than {resolvedTooling.cutTool.name} (Ø{resolvedTooling.cutTool.diameter} mm).
+                  </span>
+                  <button
+                    type="button"
+                    className="rounded-[3px] border border-amber-600/40 bg-white/80 dark:bg-black/30 px-1.5 py-0.5 font-semibold hover:bg-white"
+                    onClick={() => {
+                      const fixed = gapForCutBit(resolvedTooling.cutTool!.diameter);
+                      setSettings({ ...settings, bitDiameter: resolvedTooling.cutTool!.diameter, partClearance: fixed });
+                      emitToast(`Part gap updated to ${fixed}mm.`, "ok");
+                    }}
+                  >
+                    Set gap to {gapForCutBit(resolvedTooling.cutTool.diameter)}mm
+                  </button>
+                  <button
+                    type="button"
+                    className="rounded-[3px] border border-amber-600/40 bg-white/80 dark:bg-black/30 px-1.5 py-0.5 font-semibold hover:bg-white"
+                    onClick={() => patchCncToolSim({ cutBitMode: "force-4mm", cutToolNumber: undefined })}
+                  >
+                    Switch to 4mm
+                  </button>
+                </div>
+              )}
+
+              {/* Inline Sheet-Edge Overhang Quick-Fix Banner */}
+              {hasSheetEdgeOverhang && resolvedTooling.cutTool && (() => {
+                const safeMargin = Math.max(settings.sheetMargin, safeMarginForCutBit(resolvedTooling.cutTool!.diameter));
+                return (
+                  <div className="flex flex-wrap items-center gap-2 rounded-[4px] border border-red-500/45 bg-red-50 dark:bg-red-500/10 px-2.5 py-1 text-[10.5px] text-red-900 dark:text-red-200">
+                    <AlertTriangle size={12} className="shrink-0 text-red-600 dark:text-red-400" />
+                    <span>
+                      A profile cut overhangs the raw sheet edge with {resolvedTooling.cutTool!.name} (Ø{resolvedTooling.cutTool!.diameter} mm).
+                    </span>
+                    <button
+                      type="button"
+                      className="rounded-[3px] border border-red-600/40 bg-white/80 dark:bg-black/30 px-1.5 py-0.5 font-semibold hover:bg-white"
+                      onClick={() => {
+                        setSettings({ ...settings, sheetMargin: safeMargin });
+                        setRunId((r) => r + 1);
+                        emitToast(`Re-nesting with ${safeMargin}mm safe sheet margin.`, "ok");
+                      }}
+                    >
+                      Re-nest with safe margin ({safeMargin}mm)
+                    </button>
+                    <button
+                      type="button"
+                      className="rounded-[3px] border border-red-600/40 bg-white/80 dark:bg-black/30 px-1.5 py-0.5 font-semibold hover:bg-white"
+                      onClick={() => patchCncToolSim({ cutBitMode: "force-4mm", cutToolNumber: undefined })}
+                    >
+                      Switch to 4mm
+                    </button>
+                  </div>
+                );
+              })()}
             </div>
           </div>
         )}
@@ -2783,11 +3136,13 @@ export function CncTab({
         open={presetsModalOpen}
         onClose={() => setPresetsModalOpen(false)}
         activeRpm={profile?.spindleSpeed ?? 18000}
-        activeFeed={profile?.feedRate ?? 12000}
-        activePlunge={profile?.plungeRate ?? 4500}
+        activeFeed={Math.max(MIN_CNC_FEED_RATE, profile?.feedRate ?? 12000)}
+        activePlunge={Math.max(MIN_CNC_PLUNGE_RATE, profile?.plungeRate ?? MIN_CNC_PLUNGE_RATE)}
         activeStepDown={profile?.maxStepDown ?? 9}
         onApply={(preset) => {
           if (!profile || !setSettings) return;
+          const nextFeed = Math.max(MIN_CNC_FEED_RATE, preset.feedRate);
+          const nextPlunge = Math.max(MIN_CNC_PLUNGE_RATE, preset.plungeRate);
           const nextProfiles = (settings.machineProfiles ?? []).map((m) =>
             m.id === profile.id
               ? {
@@ -2795,14 +3150,14 @@ export function CncTab({
                   customConfigured: true,
                   spindleSpeed: preset.spindleRpm,
                   spindleSpeedConfigured: true,
-                  feedRate: preset.feedRate,
-                  plungeRate: preset.plungeRate,
+                  feedRate: nextFeed,
+                  plungeRate: nextPlunge,
                   maxStepDown: preset.stepDownMm,
                 }
               : m,
           );
           setSettings({ ...settings, machineProfiles: nextProfiles });
-          emitToast(`Applied preset "${preset.name}" (${preset.spindleRpm} RPM · F${preset.feedRate} · Plunge F${preset.plungeRate}).`, "ok");
+          emitToast(`Applied preset "${preset.name}" (${preset.spindleRpm} RPM · F${nextFeed} · Plunge F${nextPlunge}).`, "ok");
         }}
       />
       <WorkshopAuditModal

@@ -5,6 +5,7 @@ import type { Cabinet, ManualSheetPlacementMap, OffcutStockItem, PanelItem, Part
 import { MATERIAL_LABEL } from "../types";
 import { allProjectPartsMerged, partToggleId, type CutListOverrides, type GrainOverrides, type RotationOverrides, type SizeOverrides, type SkipNestOverrides } from "../lib/model";
 import { gapForCutBit, partMatName, plyMaterialById, uid } from "../lib/defaults";
+import { resolveJobTooling } from "../lib/atcTools";
 import { emitToast } from "../lib/toast";
 import { buildSwapPlacementUpdate, consumeSavedRemnant, DEFAULT_REMNANT_MIN_H, DEFAULT_REMNANT_MIN_W, filterSavedRemnants, findSwapCandidate, mergeDetectedRemnants, remnantLabelsHtml, remnantQtyOf } from "../lib/workshopSpeed";
 import { NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, applyManualPlacementsToGroups, canonicalNestableParts, evaluateSheetPlacements, isSpareToeKickPart, runNesting, nestingPartKey, nestingPartsSig, nestingSettingsSig, nestingMaterialGroupKey, partColor, placedFeaturePoint, placedOutline, grainAxisOnSheet, primeNestCache, snapPlacementPosition, type NestGroup, type NestRunProgress, type PlacedPart, type Sheet } from "../lib/nesting";
@@ -838,9 +839,26 @@ export function NestingTab({
             )}
           </div>
 
-          {setSettings && (
+          {setSettings && (() => {
+            const activeMachine =
+              settings.machineProfiles?.find((m) => m.id === settings.activeMachineProfileId) ??
+              settings.machineProfiles?.[0];
+            const resolvedNestTool = resolveJobTooling(
+              activeMachine,
+              settings.partClearance,
+              settings.cncSimulation?.cutBitMode ?? "auto-from-gap",
+              {
+                holeToolNumber: settings.cncSimulation?.holeToolNumber,
+                drawerGrooveToolNumber: settings.cncSimulation?.drawerGrooveToolNumber,
+                linearGrooveToolNumber: settings.cncSimulation?.linearGrooveToolNumber,
+                cutToolNumber: settings.cncSimulation?.cutToolNumber,
+              },
+            );
+            const resolvedDia = resolvedNestTool.cutTool?.diameter ?? settings.bitDiameter;
+            const gapTooSmall = settings.partClearance + 1e-4 < resolvedDia;
+            return (
             <div className="flex flex-wrap items-center gap-1.5">
-              <label className="inline-flex items-center gap-1 rounded-[4px] border border-sky-500/40 bg-sky-50/70 dark:bg-sky-400/10 px-2 py-0.5 text-[11px] text-ink-200" title="Auto-updates part gap to Bit Ø + 0.01mm (e.g. 6mm → 6.01mm)">
+              <label className="inline-flex items-center gap-1 rounded-[4px] border border-sky-500/40 bg-sky-50/70 dark:bg-sky-400/10 px-2 py-0.5 text-[11px] text-ink-200" title="Auto-updates part gap to Bit Ø + 0.01mm (e.g. 6mm → 6.01mm) and syncs CNC Auto-from-Gap tool selection">
                 <span className="font-medium whitespace-nowrap">Cut Bit</span>
                 <select
                   className="inp !w-auto !py-0.5 !px-1 font-mono text-[10.5px]"
@@ -849,7 +867,16 @@ export function NestingTab({
                     const d = Number(e.target.value);
                     if (!Number.isFinite(d) || d <= 0) return;
                     const gap = gapForCutBit(d);
-                    setSettings({ ...settings, bitDiameter: d, partClearance: gap });
+                    setSettings({
+                      ...settings,
+                      bitDiameter: d,
+                      partClearance: gap,
+                      cncSimulation: {
+                        ...settings.cncSimulation,
+                        cutBitMode: "auto-from-gap",
+                        cutToolNumber: undefined,
+                      },
+                    });
                     emitToast(`Cut bit set to Ø${d}mm — part gap auto-set to ${gap}mm.`, "ok");
                   }}
                 >
@@ -860,7 +887,32 @@ export function NestingTab({
                     <option value="custom">Ø{settings.bitDiameter}mm ({settings.partClearance}mm)</option>
                   )}
                 </select>
+                {resolvedNestTool.cutTool && (
+                  <span
+                    className="font-mono text-[10px] font-semibold text-sky-700 dark:text-sky-300 whitespace-nowrap"
+                    title={`Resolved ATC outer cut tool: ${resolvedNestTool.cutTool.name} (holes/drawer grooves: T${resolvedNestTool.holeTool?.toolNumber ?? "?"})`}
+                  >
+                    → T{resolvedNestTool.cutTool.toolNumber}
+                  </span>
+                )}
               </label>
+              {gapTooSmall && (
+                <div className="inline-flex items-center gap-1.5 rounded-[4px] border border-amber-500/50 bg-amber-50 dark:bg-amber-400/10 px-2 py-0.5 text-[10.5px] text-amber-900 dark:text-amber-200">
+                  <TriangleAlert size={12} className="shrink-0 text-amber-600 dark:text-amber-400" />
+                  <span>Gap {settings.partClearance.toFixed(2)}mm &lt; Ø{resolvedDia}mm</span>
+                  <button
+                    type="button"
+                    className="underline font-semibold hover:text-amber-700 dark:hover:text-amber-100 whitespace-nowrap"
+                    onClick={() => {
+                      const fixed = gapForCutBit(resolvedDia);
+                      setSettings({ ...settings, bitDiameter: resolvedDia, partClearance: fixed });
+                      emitToast(`Part gap updated to ${fixed}mm for Ø${resolvedDia}mm cutter.`, "ok");
+                    }}
+                  >
+                    Set {gapForCutBit(resolvedDia)}mm
+                  </button>
+                </div>
+              )}
               <label className={`inline-flex cursor-pointer items-center gap-1.5 rounded-[4px] border px-2 py-1 text-[11px] transition-colors ${
                 settings.kickInNesting !== false
                   ? "border-sky-500/45 bg-sky-50 text-sky-900 dark:border-sky-400/35 dark:bg-sky-400/12 dark:text-sky-100 font-medium"
@@ -991,7 +1043,8 @@ export function NestingTab({
                 Rotate Non-Grain{rotLockedNonGrain > 0 && !settings.ignoreNoRotate ? ` (${rotLockedNonGrain} locked)` : ""}
               </label>
             </div>
-          )}
+            );
+          })()}
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">

@@ -13,7 +13,7 @@ export interface CncSpeedFeedPreset {
 
 export const CNC_PRESETS_STORAGE_KEY = "cnc-speed-feed-presets:v1";
 
-export const DEFAULT_ROUTER_PLUNGE_MM_MIN = 4500;
+export const DEFAULT_ROUTER_PLUNGE_MM_MIN = 5000;
 
 export const BUILT_IN_CNC_PRESETS: CncSpeedFeedPreset[] = [
   {
@@ -70,8 +70,8 @@ export const BUILT_IN_CNC_PRESETS: CncSpeedFeedPreset[] = [
     material: "Acrylic / High-Gloss",
     operation: "cutout",
     spindleRpm: 14000,
-    feedRate: 6000,
-    plungeRate: 2500,
+    feedRate: 9000,
+    plungeRate: DEFAULT_ROUTER_PLUNGE_MM_MIN,
     stepDownMm: 3.0,
     notes: "Lower RPM prevents melting; single-flute O-flute recommended.",
     builtIn: true,
@@ -93,11 +93,11 @@ export function validateCncSpeedFeedPreset(
   if (!Number.isFinite(preset.spindleRpm) || preset.spindleRpm < 3000 || preset.spindleRpm > maxRpm) {
     issues.push({ field: "spindleRpm", message: `Spindle RPM must be between 3000 and ${maxRpm}.` });
   }
-  if (!Number.isFinite(preset.feedRate) || preset.feedRate < 500 || preset.feedRate > maxFeed) {
-    issues.push({ field: "feedRate", message: `Feed rate must be between 500 and ${maxFeed} mm/min.` });
+  if (!Number.isFinite(preset.feedRate) || preset.feedRate < 9000 || preset.feedRate > maxFeed) {
+    issues.push({ field: "feedRate", message: `Feed rate must be between 9000 and ${maxFeed} mm/min.` });
   }
-  if (!Number.isFinite(preset.plungeRate) || preset.plungeRate < 200 || preset.plungeRate > 12000) {
-    issues.push({ field: "plungeRate", message: "Plunge rate must be between 200 and 12000 mm/min." });
+  if (!Number.isFinite(preset.plungeRate) || preset.plungeRate < 5000 || preset.plungeRate > 12000) {
+    issues.push({ field: "plungeRate", message: "Plunge rate must be between 5000 and 12000 mm/min." });
   }
   if (!Number.isFinite(preset.stepDownMm) || preset.stepDownMm < 0.5 || preset.stepDownMm > 25) {
     issues.push({ field: "stepDownMm", message: "Step-down must be between 0.5 and 25 mm." });

@@ -1,4 +1,4 @@
-import type { MachineToolProfile, MachineToolSlot, Part } from "../types";
+import type { CncJobToolOverrides, MachineToolProfile, MachineToolSlot, Part } from "../types";
 import { cutoutGeometryIssues } from "./cutoutChecks";
 import {
   ATC_OPERATION_TOOLING_RULES_ID,
@@ -6,14 +6,20 @@ import {
   ATC_SHELF_DRAWER_HOLE_DEPTH,
   ATC_T5_LINEAR_CLEAR_DEPTH,
   ATC_T5_LINEAR_CLEAR_TOOL_NUMBER,
-  ATC_T4_CUT_TOOL_NUMBER,
+  CUSTOM_CNC_TOOL_LIBRARY_ID,
+  findEnabled4mmFlatRouter,
+  findEnabled6mmFlatRouter,
+  findEnabledToolByNumber,
 } from "./atcTools";
 
 export type ToolpathKind = "profile" | "cutout" | "hole" | "groove";
+export type ToolpathStage = "hole" | "groove" | "linear" | "cutout" | "profile";
 
 export interface Toolpath {
   id: string;
   kind: ToolpathKind;
+  /** Fine-grained machining order stage: hole -> groove (drawer) -> linear (slot/back-groove) -> cutout -> profile. */
+  stage?: ToolpathStage;
   points?: [number, number][];
   center?: [number, number];
   radius?: number;
@@ -116,7 +122,11 @@ function selectedTool(profile: MachineToolProfile, toolNumber: number, kind: Mac
   };
 }
 
-function toolAssignments(input: number | MachineToolProfile, drillToolDiameter?: number) {
+function toolAssignments(
+  input: number | MachineToolProfile,
+  drillToolDiameter?: number,
+  toolOverrides?: CncJobToolOverrides,
+) {
   if (typeof input === "number") {
     const profile = {
       id: "legacy",
@@ -139,15 +149,18 @@ function toolAssignments(input: number | MachineToolProfile, drillToolDiameter?:
       drillTool: { ...selectedTool(profile, 2, "router"), diameter: drillToolDiameter ?? input },
     };
   }
-  const atcCutTool = input.operationToolingId === ATC_OPERATION_TOOLING_RULES_ID
-    ? input.tools.find((tool) => tool.toolNumber === ATC_T4_CUT_TOOL_NUMBER)
-    : undefined;
+  const activeCut = selectedTool(input, input.activeCutToolNumber, "router");
+  const overrideCut = findEnabledToolByNumber(input, toolOverrides?.cutToolNumber, false);
+  const fourMmFlat = findEnabled4mmFlatRouter(input);
+  const cutTool = overrideCut ?? activeCut;
+  const drillTool =
+    input.activeDrillToolNumber === 0
+      ? (fourMmFlat ?? cutTool)
+      : selectedTool(input, input.activeDrillToolNumber, "drill");
   return {
     profile: input,
-    cutTool: atcCutTool ?? selectedTool(input, input.activeCutToolNumber, "router"),
-    drillTool: input.activeDrillToolNumber === 0
-      ? selectedTool(input, input.activeCutToolNumber, "router")
-      : selectedTool(input, input.activeDrillToolNumber, "drill"),
+    cutTool,
+    drillTool,
   };
 }
 
@@ -267,41 +280,61 @@ function pathsForGroove(part: Part, grooveIndex: number, toolRadius: number, ste
   }));
 }
 
-export function generateToolpaths(part: Part, toolInput: number | MachineToolProfile, drillToolDiameter?: number): Toolpath[] {
-  const { cutTool, drillTool } = toolAssignments(toolInput, drillToolDiameter);
+export function generateToolpaths(
+  part: Part,
+  toolInput: number | MachineToolProfile,
+  drillToolDiameter?: number,
+  toolOverrides?: CncJobToolOverrides,
+): Toolpath[] {
+  const { cutTool, drillTool } = toolAssignments(toolInput, drillToolDiameter, toolOverrides);
   const toolDiameter = cutTool.diameter;
   if (!Number.isFinite(toolDiameter) || toolDiameter <= 0 || !Number.isFinite(drillTool.diameter) || drillTool.diameter <= 0) return [];
-  const atcTooling = typeof toolInput !== "number" && toolInput.operationToolingId === ATC_OPERATION_TOOLING_RULES_ID;
-  const t5RawTool = atcTooling
-    ? toolInput.tools.find((tool) => tool.toolNumber === ATC_T5_LINEAR_CLEAR_TOOL_NUMBER)
+  const profileObj = typeof toolInput === "number" ? undefined : toolInput;
+  const atcTooling = Boolean(profileObj && profileObj.operationToolingId === ATC_OPERATION_TOOLING_RULES_ID);
+  const t5RawTool = atcTooling && profileObj
+    ? profileObj.tools.find((tool) => tool.toolNumber === ATC_T5_LINEAR_CLEAR_TOOL_NUMBER)
     : undefined;
   const t5ClearTool = t5RawTool && t5RawTool.enabled && t5RawTool.kind === "router" ? t5RawTool : undefined;
-  const t4CutTool = atcTooling
-    ? toolInput.tools.find((tool) => tool.toolNumber === ATC_T4_CUT_TOOL_NUMBER)
-    : undefined;
+  const default4mmRouter = findEnabled4mmFlatRouter(profileObj);
+  const default6mmRouter = findEnabled6mmFlatRouter(profileObj);
+  const holeOverrideTool = findEnabledToolByNumber(profileObj, toolOverrides?.holeToolNumber, true);
+  const drawerGrooveOverrideTool = findEnabledToolByNumber(profileObj, toolOverrides?.drawerGrooveToolNumber, false);
+  const linearGrooveOverrideTool = findEnabledToolByNumber(profileObj, toolOverrides?.linearGrooveToolNumber, false);
   const radius = toolDiameter / 2;
   const boundary = part.shape === "poly" && part.outline.length >= 3
     ? offsetPolygon(part.outline, radius)
     : rectanglePath(0, 0, part.w, part.h, radius);
   const paths: Toolpath[] = [];
-  if (boundary) paths.push({ id: "part-profile", kind: "profile", points: boundary, closed: true, toolNumber: cutTool.toolNumber, toolDiameter });
+  if (boundary) paths.push({ id: "part-profile", kind: "profile", stage: "profile", points: boundary, closed: true, toolNumber: cutTool.toolNumber, toolDiameter });
 
   for (const cutout of part.cutouts ?? []) {
     if (cutout.shape === "circle") {
       const pathRadius = (cutout.diameter ?? 0) / 2 - radius;
-      if (pathRadius > 0) paths.push({ id: `cutout-${cutout.id}`, kind: "cutout", center: [cutout.x, cutout.y], radius: pathRadius, closed: true, toolNumber: cutTool.toolNumber, toolDiameter });
+      if (pathRadius > 0) paths.push({ id: `cutout-${cutout.id}`, kind: "cutout", stage: "cutout", center: [cutout.x, cutout.y], radius: pathRadius, closed: true, toolNumber: cutTool.toolNumber, toolDiameter });
     } else {
       const points = rectanglePath(cutout.x, cutout.y, cutout.width ?? 0, cutout.height ?? 0, -radius);
-      if (points) paths.push({ id: `cutout-${cutout.id}`, kind: "cutout", points, closed: true, toolNumber: cutTool.toolNumber, toolDiameter });
+      if (points) paths.push({ id: `cutout-${cutout.id}`, kind: "cutout", stage: "cutout", points, closed: true, toolNumber: cutTool.toolNumber, toolDiameter });
     }
   }
 
+  const prefer4mmForAllHoles = Boolean(
+    default4mmRouter &&
+    profileObj &&
+    (atcTooling ||
+      profileObj.activeDrillToolNumber === 0 ||
+      profileObj.controller === "syntec-atc" ||
+      profileObj.toolLibraryId === CUSTOM_CNC_TOOL_LIBRARY_ID),
+  );
   part.holes.forEach((hole, index) => {
-    const assignedHoleTool = atcTooling
-      ? t4CutTool ?? cutTool
-      : drillTool.kind === "drill" && Math.abs(hole.dia - drillTool.diameter) <= 0.1
-        ? drillTool
-        : drillTool.kind === "router" ? drillTool : cutTool;
+    const assignedHoleTool =
+      holeOverrideTool ??
+      (prefer4mmForAllHoles
+        ? default4mmRouter!
+        : atcTooling
+          ? default4mmRouter ?? cutTool
+          : drillTool.kind === "drill" && Math.abs(hole.dia - drillTool.diameter) <= 0.1
+            ? drillTool
+            : drillTool.kind === "router" ? drillTool : (default4mmRouter ?? cutTool));
     const holeDepth = atcTooling && (hole.kind === "shelf" || hole.kind === "slide")
       ? ATC_SHELF_DRAWER_HOLE_DEPTH
       : hole.depth;
@@ -309,6 +342,7 @@ export function generateToolpaths(part: Part, toolInput: number | MachineToolPro
       paths.push({
         id: `hole-${index}`,
         kind: "hole",
+        stage: "hole",
         center: [hole.x, hole.y],
         radius: 0,
         closed: false,
@@ -332,6 +366,7 @@ export function generateToolpaths(part: Part, toolInput: number | MachineToolPro
         paths.push({
           id: `hole-${index}-center`,
           kind: "hole",
+          stage: "hole",
           center: [hole.x, hole.y],
           radius: 0,
           closed: false,
@@ -345,6 +380,7 @@ export function generateToolpaths(part: Part, toolInput: number | MachineToolPro
         paths.push({
           id: `hole-${index}-ring-${idx + 1}`,
           kind: "hole",
+          stage: "hole",
           center: [hole.x, hole.y],
           radius,
           closed: true,
@@ -357,6 +393,7 @@ export function generateToolpaths(part: Part, toolInput: number | MachineToolPro
       paths.push({
         id: `hole-${index}`,
         kind: "hole",
+        stage: "hole",
         center: [hole.x, hole.y],
         radius: 0,
         closed: false,
@@ -370,40 +407,40 @@ export function generateToolpaths(part: Part, toolInput: number | MachineToolPro
     const isDrawerGroove = groove.kind !== "slot" && groove.kind !== "back-groove";
     let grooveTool = cutTool;
     if (isDrawerGroove) {
-      const fourMmRouter = typeof toolInput !== "number"
-        ? toolInput.tools.find((t) => t.enabled && t.kind === "router" && Math.abs(t.diameter - 4) <= 0.05)
-        : undefined;
-      grooveTool = fourMmRouter ?? (cutTool.diameter <= groove.width + 0.01 ? cutTool : grooveTool);
-    } else if (typeof toolInput !== "number" && groove.width >= 6 - 0.01) {
-      const flat6Router = toolInput.tools
-        .filter((tool) => tool.enabled && tool.kind === "router" && Math.abs(tool.diameter - 6) <= 0.05 && tool.toolShape !== "ball-nose")
-        .sort((a, b) => {
-          const rank = (s?: string) => (s === "grooving-cutter" || s === "end-mill" || s === "slot-drill" ? 2 : s === "compression" || s === "downcut" || s === "upcut" ? 1 : 0);
-          return rank(b.toolShape) - rank(a.toolShape);
-        })[0];
-      if (flat6Router) {
-        grooveTool = flat6Router;
+      grooveTool =
+        drawerGrooveOverrideTool ??
+        default4mmRouter ??
+        (cutTool.diameter <= groove.width + 0.01 ? cutTool : grooveTool);
+    } else if (linearGrooveOverrideTool && linearGrooveOverrideTool.diameter <= groove.width + 0.01) {
+      grooveTool = linearGrooveOverrideTool;
+    } else if (profileObj && groove.width >= 6 - 0.01 && (Math.abs(cutTool.diameter - 6) <= 0.1 || cutTool.diameter > 6)) {
+      const preferred6mm =
+        Math.abs(cutTool.diameter - 6) <= 0.1 && cutTool.toolShape !== "ball-nose"
+          ? cutTool
+          : default6mmRouter;
+      if (preferred6mm) {
+        grooveTool = preferred6mm;
       } else if (atcTooling) {
         grooveTool = groove.kind === "slot"
-          ? (t4CutTool ?? cutTool)
+          ? (default4mmRouter ?? cutTool)
           : t5ClearTool && t5ClearTool.diameter <= groove.width + 0.01 && (groove.kind !== "back-groove" || groove.width >= t5ClearTool.diameter)
             ? t5ClearTool
-            : (toolInput.tools
+            : (profileObj.tools
                 .filter((tool) => tool.enabled && tool.kind === "router" && tool.diameter > 0 && tool.diameter <= groove.width + 0.01)
                 .sort((a, b) => {
                   const aPref = a.toolShape === "grooving-cutter" ? 1 : 0;
                   const bPref = b.toolShape === "grooving-cutter" ? 1 : 0;
                   if (aPref !== bPref) return bPref - aPref;
                   return b.diameter - a.diameter;
-                })[0] ?? t4CutTool ?? cutTool);
+                })[0] ?? default4mmRouter ?? cutTool);
       }
-    } else if (atcTooling) {
+    } else if (atcTooling && profileObj) {
       if (groove.kind === "slot") {
-        grooveTool = t4CutTool ?? cutTool;
+        grooveTool = default4mmRouter ?? cutTool;
       } else if (t5ClearTool && t5ClearTool.diameter <= groove.width + 0.01 && (groove.kind !== "back-groove" || groove.width >= t5ClearTool.diameter)) {
         grooveTool = t5ClearTool;
       } else {
-        const fittingRouters = toolInput.tools
+        const fittingRouters = profileObj.tools
           .filter((tool) => tool.enabled && tool.kind === "router" && tool.diameter > 0 && tool.diameter <= groove.width + 0.01)
           .sort((a, b) => {
             const aPref = a.toolShape === "grooving-cutter" ? 1 : 0;
@@ -411,7 +448,7 @@ export function generateToolpaths(part: Part, toolInput: number | MachineToolPro
             if (aPref !== bPref) return bPref - aPref;
             return b.diameter - a.diameter;
           });
-        grooveTool = fittingRouters[0] ?? t4CutTool ?? cutTool;
+        grooveTool = fittingRouters[0] ?? default4mmRouter ?? cutTool;
       }
     }
     const grooveRadius = grooveTool.diameter / 2;
@@ -424,6 +461,7 @@ export function generateToolpaths(part: Part, toolInput: number | MachineToolPro
           : undefined;
     paths.push(...pathsForGroove(part, index, grooveRadius, stepoverPercent(grooveTool)).map((path) => ({
       ...path,
+      stage: isDrawerGroove ? ("groove" as const) : ("linear" as const),
       toolNumber: grooveTool.toolNumber,
       toolDiameter: grooveTool.diameter,
       ...(grooveDepth != null ? { depth: grooveDepth } : {}),
@@ -612,7 +650,7 @@ export function validateToolpathSetup(part: Part, profile: MachineToolProfile, s
     if (holeTool.kind === "drill") {
       if (holeTool.diameter > hole.dia) issues.push({ level: "error", message: `T${holeTool.toolNumber} drill Ø${holeTool.diameter}mm is larger than the ${hole.kind} hole Ø${hole.dia}mm.` });
       else if (Math.abs(hole.dia - holeTool.diameter) > 0.1) issues.push({ level: "warning", message: `${hole.kind} hole Ø${hole.dia}mm differs from T${holeTool.toolNumber} drill Ø${holeTool.diameter}mm; check the intended drilling strategy.` });
-    } else if (hole.kind === "hinge-screw" ? holeTool.diameter > hole.dia + 0.05 : holeTool.diameter >= hole.dia) {
+    } else if (holeTool.diameter > hole.dia + 0.05) {
       issues.push({ level: "error", message: `T${holeTool.toolNumber} router Ø${holeTool.diameter}mm cannot clear the ${hole.kind} hole Ø${hole.dia}mm.` });
     }
     if (holePaths.some((path) => path.depth != null && path.depth > part.thickness)) {
@@ -636,9 +674,19 @@ export function validateToolpathSetup(part: Part, profile: MachineToolProfile, s
   const stockBottom = (part.h - setup.stockHeight) / 2;
   for (const path of paths) {
     const swept = pathBounds(path, path.toolDiameter / 2);
-    if (swept && (swept.left < stockLeft - 0.01 || swept.right > stockLeft + setup.stockWidth + 0.01 || swept.bottom < stockBottom - 0.01 || swept.top > stockBottom + setup.stockHeight + 0.01)) {
-      issues.push({ level: "error", message: `The ${path.kind} cutter path does not fit inside the configured stock.` });
-      break;
+    if (swept) {
+      const over: string[] = [];
+      if (swept.left < stockLeft - 0.01) over.push(`Left by ${(stockLeft - swept.left).toFixed(1)}mm`);
+      if (swept.right > stockLeft + setup.stockWidth + 0.01) over.push(`Right by ${(swept.right - (stockLeft + setup.stockWidth)).toFixed(1)}mm`);
+      if (swept.bottom < stockBottom - 0.01) over.push(`Bottom by ${(stockBottom - swept.bottom).toFixed(1)}mm`);
+      if (swept.top > stockBottom + setup.stockHeight + 0.01) over.push(`Top by ${(swept.top - (stockBottom + setup.stockHeight)).toFixed(1)}mm`);
+      if (over.length) {
+        issues.push({
+          level: "error",
+          message: `The ${path.kind} cutter path (T${path.toolNumber} Ø${path.toolDiameter}mm) overhangs the configured stock: ${over.join(", ")}. Increase sheet margin (≥${Number((path.toolDiameter + 0.1).toFixed(2))}mm) and re-nest, or switch to a smaller bit.`,
+        });
+        break;
+      }
     }
     if (!swept) continue;
     for (const clamp of setup.clamps) {

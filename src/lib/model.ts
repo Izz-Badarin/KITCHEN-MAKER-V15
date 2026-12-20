@@ -1574,7 +1574,7 @@ function buildColumn(
    * Drilling tab and exported to the DXF SHELF_HOLES layer. A "double" rail
    * (suits + dresses) gets one pair per rail. */
   if (rail !== "off") {
-    const railDia = cabS.railHoleDiameter ?? S.railHoleDiameter ?? 4.02;
+    const railDia = cabS.railHoleDiameter ?? S.railHoleDiameter ?? 4;
     const railCenterX = D / 2;
     const minRailY = ySideOff + 8;
     const maxRailY = ySideOff + sides.L.h - 8;

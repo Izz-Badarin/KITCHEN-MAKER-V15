@@ -7,14 +7,21 @@ import {
   ATC_TDB_TOOL_LIBRARY_ID,
   ATC_TOOL_LIBRARY,
   IZZAT_MACHINE_PROFILE_ID,
+  MIN_CNC_FEED_RATE,
+  MIN_CNC_PLUNGE_RATE,
   QARNAWI_MACHINE_PROFILE_ID,
   createAtcWithDrillUnitPreset,
+  createDefaultDustHoseConfig,
+  createDefaultExtensionDrillUnit,
+  createFlat6mmT6Slot,
   createIzzat12ToolPreset,
   createQarnawi20ToolPreset,
   createSyntecAtcProfile,
   createSyntecE60AtcPreset,
   createSyntecE60VerifiedPreset,
+  safeMarginForCutBit,
 } from "./atcTools";
+export { MIN_CNC_FEED_RATE, MIN_CNC_PLUNGE_RATE, safeMarginForCutBit };
 import { ARTCAM_TDB_TOOL_LIBRARY_ID } from "./artcamTdb";
 import {
   DEFAULT_METHOD_ID,
@@ -171,12 +178,12 @@ export const BLUM_PROFILE_ID = "blum-tandem";
 export const DOMICILE_PROFILE_ID = "domicile-standard";
 export const DEFAULT_DRAWER_PROFILE_ID = UNIVERSAL_PROFILE_ID;
 export const DEFAULT_MACHINE_PROFILE_ID = "generic-router-estimate";
-export function defaultMachineTools(toolDiameter = 4, maxStepDown = 3, feedRate = 2400, plungeRate = 4500): MachineToolSlot[] {
+export function defaultMachineTools(toolDiameter = 4, maxStepDown = 3, feedRate = MIN_CNC_FEED_RATE, plungeRate = MIN_CNC_PLUNGE_RATE): MachineToolSlot[] {
   return Array.from({ length: 12 }, (_, index) => {
     const toolNumber = index + 1;
-    if (toolNumber === 1) return { toolNumber, name: "End mill", kind: "router", enabled: true, diameter: toolDiameter, maxStepDown, stepOverPercent: 40, spindleSpeed: 0, feedRate, plungeRate };
-    if (toolNumber === 2) return { toolNumber, name: "Drill bit", kind: "drill", enabled: true, diameter: 4.9, maxStepDown: 3, stepOverPercent: 40, spindleSpeed: 0, feedRate: 1200, plungeRate: 400 };
-    return { toolNumber, name: "", kind: "router", enabled: false, diameter: 4, maxStepDown: 3, stepOverPercent: 40, spindleSpeed: 0, feedRate: 2400, plungeRate: 4500, passDepth: 3 };
+    if (toolNumber === 1) return { toolNumber, name: "End mill", kind: "router", enabled: true, diameter: toolDiameter, maxStepDown, stepOverPercent: 40, spindleSpeed: 0, feedRate: Math.max(MIN_CNC_FEED_RATE, feedRate), plungeRate: Math.max(MIN_CNC_PLUNGE_RATE, plungeRate) };
+    if (toolNumber === 2) return { toolNumber, name: "Drill bit", kind: "drill", enabled: true, diameter: 4.9, maxStepDown: 3, stepOverPercent: 40, spindleSpeed: 0, feedRate: MIN_CNC_FEED_RATE, plungeRate: MIN_CNC_PLUNGE_RATE };
+    return { toolNumber, name: "", kind: "router", enabled: false, diameter: 4, maxStepDown: 3, stepOverPercent: 40, spindleSpeed: 0, feedRate: MIN_CNC_FEED_RATE, plungeRate: MIN_CNC_PLUNGE_RATE, passDepth: 3 };
   });
 }
 export const defaultMachineProfiles = (): MachineToolProfile[] => [
@@ -389,7 +396,16 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
             plungeRate: 4500,
             passDepth: 3,
           };
-          return { ...fb, ...(savedTool ?? {}), toolNumber };
+          const merged = { ...fb, ...(savedTool ?? {}), toolNumber };
+          // Safe migration: upgrade unmodified legacy T6 Ball Nose preset to flat 6mm router/grooving cutter
+          if (
+            merged.toolNumber === 6 &&
+            (merged.toolId === "TL-06-BALL6" ||
+              (merged.toolShape === "ball-nose" && merged.name === "T6 Ball Nose Ø6mm"))
+          ) {
+            return createFlat6mmT6Slot();
+          }
+          return merged;
         });
         const validControllers = new Set(["grbl", "mach3", "linuxcnc", "syntec-atc", "artcam-atc", "iso-tap"]);
         const controller = validControllers.has(profile.controller) ? profile.controller : ("syntec-atc" as const);
@@ -417,6 +433,20 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
           defaultSafeZ: isLinkedWorkshopProfile ? 70 : profile.defaultSafeZ,
           workAreaX: normalizedWorkAreaX,
           toolChangerSlots: profile.toolChangerSlots ?? slotCount,
+          extensionDrillUnit: profile.extensionDrillUnit
+            ? {
+                ...profile.extensionDrillUnit,
+                dustHose: profile.extensionDrillUnit.dustHose ?? createDefaultDustHoseConfig(),
+              }
+            : profile.id === QARNAWI_MACHINE_PROFILE_ID
+              ? {
+                  ...createDefaultExtensionDrillUnit(),
+                  enabled: false,
+                  unitName: "9-Spindle Drill Unit (Auto-PLC)",
+                  drillToolCode: "T21",
+                  dustHose: createDefaultDustHoseConfig(),
+                }
+              : undefined,
           tools,
           activeCutToolNumber: activeCutTool?.toolNumber ?? 1,
           activeDrillToolNumber: tools.some((tool) =>
@@ -621,6 +651,29 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
       ? savedCncSimulation.exactStopG61 === true
       : false,
     exactStopMigratedV1: true,
+    cutBitMode:
+      savedCncSimulation?.cutBitMode === "force-4mm" ||
+      savedCncSimulation?.cutBitMode === "force-6mm" ||
+      savedCncSimulation?.cutBitMode === "manual" ||
+      savedCncSimulation?.cutBitMode === "auto-from-gap"
+        ? savedCncSimulation.cutBitMode
+        : "auto-from-gap",
+    holeToolNumber:
+      typeof savedCncSimulation?.holeToolNumber === "number" && savedCncSimulation.holeToolNumber > 0
+        ? savedCncSimulation.holeToolNumber
+        : undefined,
+    drawerGrooveToolNumber:
+      typeof savedCncSimulation?.drawerGrooveToolNumber === "number" && savedCncSimulation.drawerGrooveToolNumber > 0
+        ? savedCncSimulation.drawerGrooveToolNumber
+        : undefined,
+    linearGrooveToolNumber:
+      typeof savedCncSimulation?.linearGrooveToolNumber === "number" && savedCncSimulation.linearGrooveToolNumber > 0
+        ? savedCncSimulation.linearGrooveToolNumber
+        : undefined,
+    cutToolNumber:
+      typeof savedCncSimulation?.cutToolNumber === "number" && savedCncSimulation.cutToolNumber > 0
+        ? savedCncSimulation.cutToolNumber
+        : undefined,
   };
   for (const profile of base.machineProfiles) {
     let activeCutTool = profile.tools.find((tool) =>
@@ -656,6 +709,25 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
           : tool,
       );
       profile.routerPlunge4500MigratedV1 = true;
+    }
+
+    if (profile.toolLibraryId !== ATC_TDB_TOOL_LIBRARY_ID && !profile.minFeed9000Plunge5000MigratedV1) {
+      profile.tools = profile.tools.map((tool) =>
+        tool.enabled && tool.diameter > 0
+          ? {
+              ...tool,
+              feedRate: Math.max(MIN_CNC_FEED_RATE, tool.feedRate || 0),
+              plungeRate: Math.max(MIN_CNC_PLUNGE_RATE, tool.plungeRate || 0),
+            }
+          : tool,
+      );
+      if (profile.extensionDrillUnit) {
+        profile.extensionDrillUnit = {
+          ...profile.extensionDrillUnit,
+          plungeRate: Math.max(MIN_CNC_PLUNGE_RATE, profile.extensionDrillUnit.plungeRate || 0),
+        };
+      }
+      profile.minFeed9000Plunge5000MigratedV1 = true;
     }
 
     const firstTool = (profile.toolLibraryId === ARTCAM_TDB_TOOL_LIBRARY_ID || profile.customConfigured === true || profile.toolLibraryId === "custom-cnc-v1")
@@ -843,10 +915,10 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
   if (base.activeMethodId === IZZAT_METHOD_ID || base.activeMethodId === QARNAWI_METHOD_ID) {
     base.holeDiameter = 4.9;
     base.slideHoleDiameter = 4.9;
-    base.railHoleDiameter = raw?.railHoleDiameter ?? 4.02;
+    base.railHoleDiameter = raw?.railHoleDiameter == null || Math.abs(raw.railHoleDiameter - 4.02) < 0.005 ? 4 : raw.railHoleDiameter;
     if (raw?.kickHeight == null || raw.kickHeight === 100) base.kickHeight = 115;
   }
-  if (raw?.railHoleDiameter == null) base.railHoleDiameter = 4.02;
+  if (raw?.railHoleDiameter == null || Math.abs(raw.railHoleDiameter - 4.02) < 0.005) base.railHoleDiameter = 4;
   if (raw?.cncSimulation?.grooveDepth == null || raw.cncSimulation.grooveDepth === 6) {
     base.cncSimulation.grooveDepth = 10;
   }
@@ -892,7 +964,7 @@ export const DEFAULT_SETTINGS: Settings = {
   bitDiameter: 4.0,
   holeDiameter: 4.9,
   slideHoleDiameter: 4.9,
-  railHoleDiameter: 4.02,
+  railHoleDiameter: 4,
   shelfGapMin: 300,
   shelfGapMax: 350,
   shelfGapTarget: 325,
@@ -1035,6 +1107,7 @@ export const DEFAULT_SETTINGS: Settings = {
     machineParkZ: 120,
     exactStopG61: false,
     exactStopMigratedV1: true,
+    cutBitMode: "auto-from-gap",
   },
   toolpathValidationRecords: [],
   manufacturingMethods: defaultManufacturingMethods(),
