@@ -12,6 +12,7 @@ import {
   PanelRightOpen,
   Redo2,
   RotateCcw,
+  SlidersHorizontal,
   Undo2,
   Wand2,
   Wrench,
@@ -42,7 +43,7 @@ import {
   type SizeOverrides,
   type SkipNestOverrides,
 } from "../lib/model";
-import { applyManualPlacementsToGroups, canonicalNestableParts, nestingPartsSig, nestingSettingsSig, primeNestCache, runNesting, type NestGroup, type NestRunProgress, type Sheet } from "../lib/nesting";
+import { applyManualPlacementsToGroups, canonicalNestableParts, isSpareToeKickPart, nestingPartsSig, nestingSettingsSig, primeNestCache, runNesting, type NestGroup, type NestRunProgress, type Sheet } from "../lib/nesting";
 import { getSavedNesting, saveNestingSnapshot, type SavedNestingSnapshot } from "../lib/savedNesting";
 import NestWorker from "../lib/nesting.worker?worker&inline";
 import {
@@ -125,6 +126,7 @@ export function CncTab({
   sizeOverride = {},
   cutListOverrides = {},
   manualSheetPlacements = {},
+  setManualSheetPlacements,
   savedNestingScope = "default",
   project,
   setProject,
@@ -139,6 +141,7 @@ export function CncTab({
   sizeOverride?: SizeOverrides;
   cutListOverrides?: CutListOverrides;
   manualSheetPlacements?: ManualSheetPlacementMap;
+  setManualSheetPlacements?: (fn: (m: ManualSheetPlacementMap) => ManualSheetPlacementMap) => void;
   savedNestingScope?: string;
   project?: ProjectInfo;
   setProject?: (project: ProjectInfo) => void;
@@ -191,6 +194,7 @@ export function CncTab({
   const [machineModalOpen, setMachineModalOpen] = useState(false);
   const [toolModalOpen, setToolModalOpen] = useState(false);
   const [bottomCollapsed, setBottomCollapsed] = useState(true);
+  const [showSimParams, setShowSimParams] = useState(false);
   const [bottomHeight, setBottomHeight] = useState(160);
   const [compareK4Requested, setCompareK4Requested] = useState(false);
 
@@ -391,6 +395,10 @@ export function CncTab({
     [nestProgress.groups, manualSheetPlacements, settings],
   );
   const manualOverrideCount = Object.keys(manualSheetPlacements ?? {}).length;
+  const removedSpareCount = useMemo(
+    () => Object.values(manualSheetPlacements ?? {}).filter((entry) => entry.removed === true).length,
+    [manualSheetPlacements],
+  );
   const totalProjectSheets = useMemo(() => groups.reduce((sum, g) => sum + g.sheets.length, 0), [groups]);
   const activeGroup = groups.find((g) => g.key === groupKey) ?? groups[0] ?? null;
   const activeSheet = activeGroup?.sheets[sheetIndex] ?? activeGroup?.sheets[0] ?? null;
@@ -581,6 +589,77 @@ export function CncTab({
   const partOrder = placedSheet
     ? partOrderBySheet[sheetOrderKey] ?? defaultPartOrder
     : [];
+
+  const handleDeleteSpareKick = useCallback(
+    (partIndex: number) => {
+      if (!setManualSheetPlacements || !placedSheet) return;
+      const placed = placedSheet.placed[partIndex];
+      if (!placed || !isSpareToeKickPart(placed.part) || !placed.instanceKey) return;
+      const key = placed.instanceKey;
+      const removedPartKey = partCanonicalKey(placed.part);
+      setManualSheetPlacements((prev) => ({
+        ...prev,
+        [key]: {
+          sheetIndex: placedSheet.index,
+          x: placed.x,
+          y: placed.y,
+          rotated: placed.rotated,
+          removed: true,
+        },
+      }));
+      setFocusBoard(null);
+      setSelection((cur) => {
+        if (!cur) return cur;
+        if (cur.kind === "part" && cur.partKey === removedPartKey) return null;
+        return cur;
+      });
+      setLayoutBySheet((cur) => {
+        if (!(placedSheet.index in cur)) return cur;
+        const next = { ...cur };
+        delete next[placedSheet.index];
+        return next;
+      });
+      if (sheetOrderKey) {
+        setPartOrderBySheet((cur) => {
+          if (!(sheetOrderKey in cur)) return cur;
+          const next = { ...cur };
+          delete next[sheetOrderKey];
+          return next;
+        });
+      }
+      setPlacementMessage("");
+      emitToast(`Removed ${placed.part.name} — leftover remnant restored.`, "ok");
+    },
+    [setManualSheetPlacements, placedSheet, sheetOrderKey],
+  );
+
+  const handleRestoreSpareKicks = useCallback(() => {
+    if (!setManualSheetPlacements) return;
+    setManualSheetPlacements((prev) => {
+      const next: ManualSheetPlacementMap = {};
+      for (const [k, v] of Object.entries(prev)) {
+        if (!v.removed) next[k] = v;
+      }
+      return next;
+    });
+    if (placedSheet) {
+      setLayoutBySheet((cur) => {
+        if (!(placedSheet.index in cur)) return cur;
+        const next = { ...cur };
+        delete next[placedSheet.index];
+        return next;
+      });
+    }
+    if (sheetOrderKey) {
+      setPartOrderBySheet((cur) => {
+        if (!(sheetOrderKey in cur)) return cur;
+        const next = { ...cur };
+        delete next[sheetOrderKey];
+        return next;
+      });
+    }
+    emitToast("Restored removed extra 115mm toe kicks.", "ok");
+  }, [setManualSheetPlacements, placedSheet, sheetOrderKey]);
   const cutSequenceByPart = useMemo(() => new Map(partOrder.map((idx, order) => [idx, order + 1])), [partOrder]);
 
   const defaultStartNodes = useMemo(
@@ -1531,14 +1610,25 @@ export function CncTab({
           setSelection(null);
           setFocusBoard(null);
         }
-      } else if ((e.key === "Delete" || e.key === "Backspace") && selectedOperation?.sourceOrigin === "manual") {
-        e.preventDefault();
-        handleDeleteCustomOperation(selectedOperation.partKey, selectedOperation.id);
+      } else if (e.key === "Delete" || e.key === "Backspace") {
+        if (selectedOperation?.sourceOrigin === "manual") {
+          e.preventDefault();
+          handleDeleteCustomOperation(selectedOperation.partKey, selectedOperation.id);
+        } else if (
+          setManualSheetPlacements &&
+          workflowMode === "nesting" &&
+          focusBoard !== null &&
+          placedSheet?.placed[focusBoard] &&
+          isSpareToeKickPart(placedSheet.placed[focusBoard].part)
+        ) {
+          e.preventDefault();
+          handleDeleteSpareKick(focusBoard);
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [handleUndo, handleRedo, stepLine, selectedOperation, toolModalOpen, machineModalOpen, arrangeSequenceActive, selection, focusBoard]);
+  }, [handleUndo, handleRedo, stepLine, selectedOperation, toolModalOpen, machineModalOpen, arrangeSequenceActive, selection, focusBoard, setManualSheetPlacements, workflowMode, placedSheet, handleDeleteSpareKick]);
 
   // Drag resize handlers for Left & Right Sidebars
   const startResize = (side: "left" | "right", startX: number) => {
@@ -1599,34 +1689,39 @@ export function CncTab({
     validationReport.warnings.some((w) => mapValidationStepToPrimary(w.stepTarget) === s);
   const ptpCandidates = partsForNesting.length ? partsForNesting : machinableParts;
   const ptpIdx = activePtpPart ? Math.max(0, ptpCandidates.findIndex((p) => partCanonicalKey(p) === partCanonicalKey(activePtpPart))) : 0;
+  const immersiveSimActive = workflowMode === "nesting" && step === "simulate" && !showSimParams && !leftOpen && !rightOpen;
 
   return (
-    <div className="cad-pane flex flex-1 min-h-0 flex-col lg:overflow-hidden bg-ink-900 dark:bg-[#0b121e] anim-rise">
-      {/* SLIM TOP HEADER: MODE + 3-STEP WORKFLOW + GLOBAL ACTIONS */}
-      <div className="shrink-0 border-b border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#09101a] px-2.5 py-1.5 space-y-1">
+    <div className="cad-pane flex flex-1 min-h-0 flex-col lg:overflow-hidden bg-[#f5f1ea] dark:bg-[#171512] anim-rise">
+      {/* Studio Command Header (hidden in centered full-height Sequence & Simulation view) */}
+      {!immersiveSimActive && (
+      <div className="shrink-0 border-b border-stone-200/90 dark:border-white/[0.08] bg-white dark:bg-[#1a1714] px-3 py-2 space-y-1.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           {/* Left: Workflow Mode + Undo/Redo */}
           <div className="flex items-center gap-1.5 shrink-0">
-            <div className="inline-flex rounded-[4px] border border-slate-300 dark:border-white/[0.12] bg-slate-100 dark:bg-black/30 p-0.5 text-[10.5px]">
+            <div className="inline-flex rounded-[5px] border border-stone-200 dark:border-white/[0.1] bg-stone-100/90 dark:bg-black/25 p-0.5 text-[10.5px]">
               {(["nesting", "point-to-point"] as const).map((wm) => (
                 <button
                   key={wm}
                   type="button"
                   onClick={() => updateCncState((p) => ({ ...p, workflowMode: wm }))}
-                  className={`rounded-[3px] px-2 py-0.5 font-semibold whitespace-nowrap shrink-0 transition-colors ${
-                    workflowMode === wm ? "bg-sky-600 text-white" : "text-ink-300 hover:text-ink-100"
+                  className={`rounded-[3px] px-2.5 py-0.5 font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                    workflowMode === wm
+                      ? "bg-sky-600 text-white shadow-xs dark:bg-sky-400 dark:text-stone-950"
+                      : "text-ink-300 hover:text-ink-100"
                   }`}
                 >
                   {wm === "nesting" ? "Nesting" : "PTP"}
                 </button>
               ))}
             </div>
+            <div className="h-4 w-px bg-stone-200 dark:bg-white/[0.08]" aria-hidden />
             <Btn size="sm" variant="ghost" onClick={handleUndo} disabled={!undoStack.length} title="Undo (Ctrl+Z)"><Undo2 size={12} /></Btn>
             <Btn size="sm" variant="ghost" onClick={handleRedo} disabled={!redoStack.length} title="Redo (Ctrl+Y)"><Redo2 size={12} /></Btn>
           </div>
 
-          {/* Center: Simplified 3-Step Workflow Bar */}
-          <nav className="flex items-center gap-1 min-w-0 overflow-x-auto" aria-label="CNC 3-Step Workflow">
+          {/* Center: Clean 3-Step Workflow Bar */}
+          <nav className="inline-flex items-center rounded-[5px] border border-stone-200 dark:border-white/[0.09] bg-stone-50/90 dark:bg-black/20 p-0.5 gap-0.5 min-w-0 overflow-x-auto" aria-label="CNC 3-Step Workflow">
             {CNC_PRIMARY_STEPS.map((s) => {
               const active = step === s.id;
               const hasErr = stepErrors(s.id);
@@ -1640,12 +1735,12 @@ export function CncTab({
                   type="button"
                   onClick={() => selectPrimaryStep(s.id)}
                   title={s.description}
-                  className={`inline-flex items-center gap-1.5 rounded-[4px] border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                  className={`inline-flex items-center gap-1.5 rounded-[3px] px-3 py-1 text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
                     active
-                      ? "border-sky-500 bg-sky-500/[0.12] dark:border-sky-400/70 dark:bg-sky-400/[0.15] text-ink-100"
+                      ? "bg-white dark:bg-[#2a251f] text-sky-700 dark:text-sky-300 shadow-xs ring-1 ring-sky-500/35 dark:ring-sky-400/35"
                       : hasErr
-                        ? "border-red-500/40 bg-red-50/50 dark:bg-red-500/[0.06] text-ink-200 hover:border-red-500/70"
-                        : "border-slate-200 dark:border-white/[0.08] bg-slate-50/70 dark:bg-black/20 text-ink-300 hover:text-ink-100"
+                        ? "text-red-700 dark:text-red-300 hover:bg-red-500/10"
+                        : "text-ink-400 hover:text-ink-100 hover:bg-stone-200/50 dark:hover:bg-white/[0.05]"
                   }`}
                 >
                   <span>{s.shortLabel}</span>
@@ -1691,6 +1786,17 @@ export function CncTab({
                 >
                   <RotateCcw size={12} className={nestProgress.running ? "animate-spin" : ""} /> Re-nest
                 </Btn>
+                {setManualSheetPlacements && removedSpareCount > 0 && (
+                  <Btn
+                    size="sm"
+                    variant="default"
+                    className="whitespace-nowrap shrink-0"
+                    onClick={handleRestoreSpareKicks}
+                    title="Restore previously removed extra 115mm toe kicks"
+                  >
+                    <RotateCcw size={12} /> Restore Kicks ({removedSpareCount})
+                  </Btn>
+                )}
               </>
             )}
             <Btn
@@ -1725,6 +1831,17 @@ export function CncTab({
             >
               <Download size={12} /> Export {activeProgramExt}
             </Btn>
+            {workflowMode === "nesting" && step === "simulate" && (
+              <Btn
+                size="sm"
+                variant={showSimParams ? "primary" : "ghost"}
+                className="whitespace-nowrap shrink-0"
+                onClick={() => setShowSimParams((v) => !v)}
+                title="Show or hide material tabs and cutting parameters to maximize board view"
+              >
+                <SlidersHorizontal size={12} /> {showSimParams ? "Hide Bar" : "Sheet & Params"}
+              </Btn>
+            )}
             <Btn size="sm" variant={leftOpen ? "primary" : "ghost"} className="whitespace-nowrap shrink-0" onClick={() => setLeftOpen((v) => !v)} title="Toggle Parts Tree Drawer">
               {leftOpen ? <PanelLeftClose size={13} /> : <PanelLeftOpen size={13} />}
             </Btn>
@@ -1733,200 +1850,208 @@ export function CncTab({
             </Btn>
           </div>
         </div>
-        {/* Material Jump & Sheet Preset Bar */}
-        {workflowMode === "nesting" && (
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[10.5px]">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[9.5px] font-bold uppercase tracking-wider text-ink-300">Material Output:</span>
-              <span
-                className="inline-flex items-center gap-1 rounded-[4px] border border-slate-300 dark:border-white/[0.12] bg-slate-100 dark:bg-white/[0.06] px-2 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-ink-200 whitespace-nowrap shrink-0"
-                title="Total sheets across all cuttable materials"
-              >
-                All Materials · {totalProjectSheets}sh
-              </span>
-              {([
-                { mat: "plywood" as const, label: "Plywood", thk: settings.bodyThk },
-                { mat: "mdf" as const, label: "MDF", thk: settings.mdfThk },
-                { mat: "back" as const, label: "Veneer", thk: settings.backThk },
-              ]).map((item) => {
-                const matching = groups.filter((g) => g.material === item.mat);
-                const sheetCount = matching.reduce((sum, g) => sum + g.sheets.length, 0);
-                const partTotal = matching.reduce((sum, g) => sum + g.partCount, 0);
-                const isActive = activeGroup?.material === item.mat;
-                return (
-                  <button
-                    key={item.mat}
-                    type="button"
-                    disabled={!matching.length}
-                    onClick={() => handleJumpToMaterial(item.mat)}
-                    className={`inline-flex items-center gap-1.5 rounded-[4px] border px-2.5 py-0.5 font-semibold whitespace-nowrap shrink-0 transition-colors ${
-                      isActive
-                        ? "border-sky-600 bg-sky-600 text-white shadow-sm"
-                        : matching.length
-                          ? "border-slate-300 dark:border-white/[0.12] bg-slate-50 dark:bg-black/25 text-ink-200 hover:border-sky-500/50"
-                          : "border-slate-200 dark:border-white/[0.06] text-ink-500 opacity-50 cursor-not-allowed"
-                    }`}
-                  >
-                    <span>{item.label}</span>
-                    <span className={`font-mono text-[9.5px] tabular-nums ${isActive ? "text-sky-100" : "text-ink-400"}`}>
-                      {item.thk}mm · {sheetCount}sh ({partTotal}p)
-                    </span>
-                  </button>
-                );
-              })}
-              {manualOverrideCount > 0 && (
-                <span
-                  className="inline-flex items-center gap-1 rounded-[4px] border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 font-mono text-[9.5px] font-semibold tabular-nums text-emerald-700 dark:text-emerald-300 whitespace-nowrap shrink-0"
-                  title="Manual sheet layout positions synced from Sheet Nesting"
-                >
-                  Manual Sync ({manualOverrideCount})
-                </span>
-              )}
-
-              {activeGroup && (activeGroup.material === "plywood" || activeGroup.material === "mdf" || activeGroup.material === "back") && (
-                <div className="inline-flex items-center gap-1 rounded-[4px] border border-slate-200 dark:border-white/[0.08] bg-slate-50 dark:bg-black/20 px-1.5 py-0.5">
-                  <span className="text-[9.5px] text-ink-400">Sheet:</span>
-                  {(activeGroup.material === "mdf"
-                    ? [
-                        { w: 1220, h: 3050, label: "1220×3050" },
-                        { w: 1220, h: 2440, label: "1220×2440" },
-                        { w: 1200, h: 2400, label: "1200×2400" },
-                      ]
-                    : [
-                        { w: 1220, h: 2440, label: "1220×2440" },
-                        { w: 1200, h: 2400, label: "1200×2400" },
-                      ]
-                  ).map((preset) => {
-                    const activeMat = activeGroup.material as "plywood" | "mdf" | "back";
-                    const curW = activeSheet?.sheetW ?? (settings.materialSheets?.[activeMat]?.w ?? 1220);
-                    const curH = activeSheet?.sheetH ?? (activeMat === "mdf" && (settings.mdfSheet === "1220x3050" || settings.mdfSheet === "3050x1220") ? 3050 : settings.materialSheets?.[activeMat]?.h ?? 2440);
-                    const isPresetActive = Math.abs(curW - preset.w) < 1 && Math.abs(curH - preset.h) < 1;
+        {/* Material Selector & Cutting Parameters Ribbon (auto-collapsed in 2. Sim to maximize board size) */}
+        {workflowMode === "nesting" && (step !== "simulate" || showSimParams) && (
+          <div className="border-t border-stone-200/70 dark:border-white/[0.06] pt-1.5 space-y-1.5 text-[10.5px]">
+            {/* Row 1: Material Output Tabs + Sheet Stock Presets */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                <div className="inline-flex items-center rounded-[5px] border border-stone-200 dark:border-white/[0.09] bg-stone-50 dark:bg-black/20 p-0.5 gap-0.5">
+                  {([
+                    { mat: "plywood" as const, label: "Plywood", thk: settings.bodyThk },
+                    { mat: "mdf" as const, label: "MDF", thk: settings.mdfThk },
+                    { mat: "back" as const, label: "Veneer", thk: settings.backThk },
+                  ]).map((item) => {
+                    const matching = groups.filter((g) => g.material === item.mat);
+                    const sheetCount = matching.reduce((sum, g) => sum + g.sheets.length, 0);
+                    const partTotal = matching.reduce((sum, g) => sum + g.partCount, 0);
+                    const isActive = activeGroup?.material === item.mat;
                     return (
                       <button
-                        key={preset.label}
+                        key={item.mat}
                         type="button"
-                        onClick={() => handleApplyMaterialSheetPreset(activeMat, preset.w, preset.h)}
-                        className={`rounded-[3px] px-1.5 py-0.5 font-mono text-[9.5px] tabular-nums whitespace-nowrap shrink-0 transition-colors ${
-                          isPresetActive
-                            ? "bg-sky-500/20 text-sky-700 dark:text-sky-200 font-semibold border border-sky-500/40"
-                            : "text-ink-300 hover:text-ink-100"
+                        disabled={!matching.length}
+                        onClick={() => handleJumpToMaterial(item.mat)}
+                        className={`inline-flex items-center gap-1.5 rounded-[3px] px-2.5 py-0.5 font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                          isActive
+                            ? "bg-sky-600 text-white dark:bg-sky-400 dark:text-stone-950 shadow-xs"
+                            : matching.length
+                              ? "text-ink-200 hover:bg-stone-200/60 dark:hover:bg-white/[0.06]"
+                              : "text-ink-500 opacity-45 cursor-not-allowed"
                         }`}
                       >
-                        {preset.label}
+                        <span>{item.label}</span>
+                        <span className={`font-mono text-[9.5px] tabular-nums ${isActive ? "text-sky-50/90 dark:text-stone-900/75" : "text-ink-400"}`}>
+                          {item.thk}mm · {sheetCount}sh ({partTotal}p)
+                        </span>
                       </button>
                     );
                   })}
                 </div>
+                <span
+                  className="font-mono text-[10px] tabular-nums text-ink-400 whitespace-nowrap shrink-0"
+                  title="Total sheets across all cuttable materials"
+                >
+                  Total {totalProjectSheets} sheets
+                  {manualOverrideCount > 0 && (
+                    <span className="text-emerald-700 dark:text-emerald-300 font-medium" title="Manual sheet layout positions synced from Sheet Nesting">
+                      {" "}· {manualOverrideCount} manual sync
+                    </span>
+                  )}
+                </span>
+              </div>
+
+              {activeGroup && (activeGroup.material === "plywood" || activeGroup.material === "mdf" || activeGroup.material === "back") && (
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <span className="text-[10px] text-ink-400 whitespace-nowrap">Stock</span>
+                  <div className="inline-flex items-center rounded-[5px] border border-stone-200 dark:border-white/[0.09] bg-stone-50 dark:bg-black/20 p-0.5 gap-0.5">
+                    {(activeGroup.material === "mdf"
+                      ? [
+                          { w: 1220, h: 3050, label: "1220×3050" },
+                          { w: 1220, h: 2440, label: "1220×2440" },
+                          { w: 1200, h: 2400, label: "1200×2400" },
+                        ]
+                      : [
+                          { w: 1220, h: 2440, label: "1220×2440" },
+                          { w: 1200, h: 2400, label: "1200×2400" },
+                        ]
+                    ).map((preset) => {
+                      const activeMat = activeGroup.material as "plywood" | "mdf" | "back";
+                      const curW = activeSheet?.sheetW ?? (settings.materialSheets?.[activeMat]?.w ?? 1220);
+                      const curH = activeSheet?.sheetH ?? (activeMat === "mdf" && (settings.mdfSheet === "1220x3050" || settings.mdfSheet === "3050x1220") ? 3050 : settings.materialSheets?.[activeMat]?.h ?? 2440);
+                      const isPresetActive = Math.abs(curW - preset.w) < 1 && Math.abs(curH - preset.h) < 1;
+                      return (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          onClick={() => handleApplyMaterialSheetPreset(activeMat, preset.w, preset.h)}
+                          className={`rounded-[3px] px-2 py-0.5 font-mono text-[9.5px] tabular-nums whitespace-nowrap shrink-0 transition-colors ${
+                            isPresetActive
+                              ? "bg-white dark:bg-[#2a251f] text-sky-700 dark:text-sky-300 font-semibold shadow-xs ring-1 ring-sky-500/30"
+                              : "text-ink-400 hover:text-ink-100"
+                          }`}
+                        >
+                          {preset.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               )}
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5">
-              {profile && (() => {
-                const activeCutTool = profile.tools.find((t) => t.toolNumber === profile.activeCutToolNumber);
-                const curStepDown = activeCutTool?.maxStepDown ?? profile.maxStepDown ?? 10;
-                const curFeed = activeCutTool?.feedRate ?? profile.feedRate ?? 0;
-                const stockThk = activeSheet?.thickness ?? settings.bodyThk;
-                const passDepths = computeEqualStepDownDepths(stockThk, curStepDown);
-                const passSize = passDepths.length > 0 ? passDepths[0] : stockThk;
-                return (
-                  <>
-                    <label className="inline-flex items-center gap-1 text-[9.5px] text-ink-400">
-                      <span className="whitespace-nowrap">Cut Bit:</span>
-                      <select
-                        className="inp !w-auto !py-0.5 !px-1.5 font-mono text-[10px]"
-                        value={profile.activeCutToolNumber}
-                        onChange={(e) => handleQuickMainToolChange(Number(e.target.value))}
-                        aria-label="Main Cut & Hole ATC Tool"
-                      >
-                        {profile.tools
-                          .filter((t) => t.kind === "router" && (t.enabled || t.diameter > 0))
-                          .map((t) => (
-                            <option key={t.toolNumber} value={t.toolNumber}>
-                              T{t.toolNumber} · Ø{t.diameter}mm {t.name ? `(${t.name.slice(0, 16)})` : ""}
-                            </option>
-                          ))}
-                      </select>
-                    </label>
-                    <label className="inline-flex items-center gap-1 text-[9.5px] text-ink-400" title="Auto-set to Bit Ø + 0.01mm when cut bit changes">
-                      <span className="whitespace-nowrap">Gap:</span>
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        className="inp !w-[56px] !py-0.5 !px-1 font-mono text-[10px] text-right"
-                        value={settings.partClearance}
-                        onChange={(e) => {
-                          const v = Math.max(0, Number(e.target.value) || 0);
-                          setSettings({ ...settings, partClearance: v });
-                        }}
-                      />
-                    </label>
-                    <label className="inline-flex items-center gap-1 text-[9.5px] text-ink-400" title={`Equal Z passes: ${stockThk}mm ÷ ${passDepths.length} = ${passSize.toFixed(2)}mm each`}>
-                      <span className="whitespace-nowrap">Step:</span>
-                      <input
-                        type="number"
-                        step="0.5"
-                        min="0.5"
-                        className="inp !w-[50px] !py-0.5 !px-1 font-mono text-[10px] text-right"
-                        value={curStepDown}
-                        onChange={(e) => {
-                          const v = Number(e.target.value);
-                          if (Number.isFinite(v) && v > 0) handleQuickActiveToolPatch({ maxStepDown: v });
-                        }}
-                      />
-                      <span className="font-mono text-[9px] text-sky-700 dark:text-sky-300 whitespace-nowrap">
-                        ({passDepths.length}×{passSize.toFixed(2)})
-                      </span>
-                    </label>
-                    <label className="inline-flex items-center gap-1 text-[9.5px] text-ink-400" title="Groove area-clearance depth">
-                      <span className="whitespace-nowrap">Groove:</span>
-                      <input
-                        type="number"
-                        step="0.5"
-                        min="0.5"
-                        className="inp !w-[46px] !py-0.5 !px-1 font-mono text-[10px] text-right"
-                        value={grooveDepth}
-                        onChange={(e) => setGrooveDepth(Math.max(0.1, Number(e.target.value) || 0.1))}
-                      />
-                    </label>
-                    <label className="inline-flex items-center gap-1 text-[9.5px] text-ink-400" title="Safe rapid retract height">
-                      <span className="whitespace-nowrap">SafeZ:</span>
-                      <input
-                        type="number"
-                        step="1"
-                        min="1"
-                        className="inp !w-[46px] !py-0.5 !px-1 font-mono text-[10px] text-right"
-                        value={safeZ}
-                        onChange={(e) => setSafeZ(Math.max(1, Number(e.target.value) || 1))}
-                      />
-                    </label>
-                    <label className="inline-flex items-center gap-1 text-[9.5px] text-ink-400" title="Cutting feed rate (mm/min)">
-                      <span className="whitespace-nowrap">Feed:</span>
-                      <input
-                        type="number"
-                        step="100"
-                        min="100"
-                        className="inp !w-[58px] !py-0.5 !px-1 font-mono text-[10px] text-right"
-                        value={curFeed}
-                        onChange={(e) => {
-                          const v = Number(e.target.value);
-                          if (Number.isFinite(v) && v > 0) handleQuickActiveToolPatch({ feedRate: v });
-                        }}
-                      />
-                    </label>
-                  </>
-                );
-              })()}
+            {/* Row 2: Inline Cutting Parameters Strip */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                {profile && (() => {
+                  const activeCutTool = profile.tools.find((t) => t.toolNumber === profile.activeCutToolNumber);
+                  const curStepDown = activeCutTool?.maxStepDown ?? profile.maxStepDown ?? 10;
+                  const curFeed = activeCutTool?.feedRate ?? profile.feedRate ?? 0;
+                  const stockThk = activeSheet?.thickness ?? settings.bodyThk;
+                  const passDepths = computeEqualStepDownDepths(stockThk, curStepDown);
+                  const passSize = passDepths.length > 0 ? passDepths[0] : stockThk;
+                  return (
+                    <>
+                      <label className="inline-flex items-center gap-1.5 text-[10px] text-ink-400">
+                        <span className="whitespace-nowrap">Cut bit</span>
+                        <select
+                          className="inp !w-auto !py-0.5 !px-2 !pr-6 font-mono text-[10px]"
+                          value={profile.activeCutToolNumber}
+                          onChange={(e) => handleQuickMainToolChange(Number(e.target.value))}
+                          aria-label="Main Cut & Hole ATC Tool"
+                        >
+                          {profile.tools
+                            .filter((t) => t.kind === "router" && (t.enabled || t.diameter > 0))
+                            .map((t) => (
+                              <option key={t.toolNumber} value={t.toolNumber}>
+                                T{t.toolNumber} · Ø{t.diameter}mm {t.name ? `(${t.name.slice(0, 16)})` : ""}
+                              </option>
+                            ))}
+                        </select>
+                      </label>
+                      <span className="hidden sm:inline h-3.5 w-px bg-stone-200 dark:bg-white/[0.08]" aria-hidden />
+                      <label className="inline-flex items-center gap-1 text-[10px] text-ink-400" title="Auto-set to Bit Ø + 0.01mm when cut bit changes">
+                        <span className="whitespace-nowrap">Gap</span>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          className="inp !w-[54px] !py-0.5 !px-1.5 font-mono text-[10px] tabular-nums text-right"
+                          value={settings.partClearance}
+                          onChange={(e) => {
+                            const v = Math.max(0, Number(e.target.value) || 0);
+                            setSettings({ ...settings, partClearance: v });
+                          }}
+                        />
+                      </label>
+                      <label className="inline-flex items-center gap-1 text-[10px] text-ink-400" title={`Equal Z passes: ${stockThk}mm ÷ ${passDepths.length} = ${passSize.toFixed(2)}mm each`}>
+                        <span className="whitespace-nowrap">Step</span>
+                        <input
+                          type="number"
+                          step="0.5"
+                          min="0.5"
+                          className="inp !w-[48px] !py-0.5 !px-1.5 font-mono text-[10px] tabular-nums text-right"
+                          value={curStepDown}
+                          onChange={(e) => {
+                            const v = Number(e.target.value);
+                            if (Number.isFinite(v) && v > 0) handleQuickActiveToolPatch({ maxStepDown: v });
+                          }}
+                        />
+                        <span className="font-mono text-[9.5px] tabular-nums text-sky-700 dark:text-sky-300 whitespace-nowrap">
+                          {passDepths.length}×{passSize.toFixed(2)}
+                        </span>
+                      </label>
+                      <label className="inline-flex items-center gap-1 text-[10px] text-ink-400" title="Groove area-clearance depth">
+                        <span className="whitespace-nowrap">Groove</span>
+                        <input
+                          type="number"
+                          step="0.5"
+                          min="0.5"
+                          className="inp !w-[44px] !py-0.5 !px-1.5 font-mono text-[10px] tabular-nums text-right"
+                          value={grooveDepth}
+                          onChange={(e) => setGrooveDepth(Math.max(0.1, Number(e.target.value) || 0.1))}
+                        />
+                      </label>
+                      <label className="inline-flex items-center gap-1 text-[10px] text-ink-400" title="Safe rapid retract height">
+                        <span className="whitespace-nowrap">SafeZ</span>
+                        <input
+                          type="number"
+                          step="1"
+                          min="1"
+                          className="inp !w-[44px] !py-0.5 !px-1.5 font-mono text-[10px] tabular-nums text-right"
+                          value={safeZ}
+                          onChange={(e) => setSafeZ(Math.max(1, Number(e.target.value) || 1))}
+                        />
+                      </label>
+                      <label className="inline-flex items-center gap-1 text-[10px] text-ink-400" title="Cutting feed rate (mm/min)">
+                        <span className="whitespace-nowrap">Feed</span>
+                        <input
+                          type="number"
+                          step="100"
+                          min="100"
+                          className="inp !w-[58px] !py-0.5 !px-1.5 font-mono text-[10px] tabular-nums text-right"
+                          value={curFeed}
+                          onChange={(e) => {
+                            const v = Number(e.target.value);
+                            if (Number.isFinite(v) && v > 0) handleQuickActiveToolPatch({ feedRate: v });
+                          }}
+                        />
+                      </label>
+                    </>
+                  );
+                })()}
+              </div>
               <span
-                className="rounded-[4px] border border-sky-500/35 bg-sky-50 dark:bg-sky-500/10 px-2 py-0.5 font-mono text-[9.5px] text-ink-200 whitespace-nowrap shrink-0"
+                className="font-mono text-[10px] tabular-nums text-ink-400 whitespace-nowrap shrink-0"
                 title="Bottom Z0 (table/spoilboard) is locked so the final through-cut always lands at Z0.0000"
               >
-                Z0: <strong className="text-sky-700 dark:text-sky-300">Bottom 0.0000</strong>
+                Z0 Datum <strong className="font-semibold text-sky-700 dark:text-sky-300">Bottom 0.0000</strong>
               </span>
             </div>
           </div>
         )}
       </div>
+      )}
 
       {/* Nesting Status / Error Banner */}
       {(nestError || nestProgress.running) && workflowMode === "nesting" && (
@@ -1937,11 +2062,11 @@ export function CncTab({
 
       {/* MAIN 3-COLUMN WORKSPACE: LEFT TREE | CENTER VIEWPORT | RIGHT INSPECTOR */}
       <div className="flex flex-1 min-h-0 flex-col lg:flex-row lg:overflow-hidden">
-        {!leftOpen && (
+        {!leftOpen && !immersiveSimActive && (
           <button
             type="button"
             onClick={() => setLeftOpen(true)}
-            className="hidden lg:flex w-6 shrink-0 flex-col items-center justify-center gap-2 border-r border-slate-200 dark:border-white/[0.08] bg-slate-100/80 dark:bg-[#09101a] text-[9.5px] font-semibold uppercase tracking-wider text-ink-400 hover:bg-sky-500/10 hover:text-sky-600 dark:hover:text-sky-300 transition-colors"
+            className="hidden lg:flex w-7 shrink-0 flex-col items-center justify-center gap-2 border-r border-stone-200/90 dark:border-white/[0.08] bg-[#f8f5ef] dark:bg-[#1a1714] text-[10px] font-medium tracking-wide text-ink-400 hover:bg-sky-500/[0.08] hover:text-sky-700 dark:hover:text-sky-300 transition-colors"
             title="Expand Parts & Sheets Tree"
             aria-label="Expand Parts & Sheets Tree"
           >
@@ -2076,6 +2201,7 @@ export function CncTab({
           lockedPlacements={cncState.lockedPlacements ?? {}}
           onToggleLockPart={handleToggleLockPart}
           onReNestUnlocked={handleReNestUnlocked}
+          onDeleteSpareKick={setManualSheetPlacements ? handleDeleteSpareKick : undefined}
           screwHoles={screwHoles}
           activePart={activePtpPart}
           activePartKey={activePtpPart ? partCanonicalKey(activePtpPart) : null}
@@ -2157,13 +2283,127 @@ export function CncTab({
           totalCutLength={totalCutLength}
           totalPasses={totalPasses}
           placementMessage={placementMessage}
+          immersiveSimLayout={immersiveSimActive}
+          leftRailTop={
+            <div className="space-y-1">
+              <div className="text-[9.5px] font-semibold text-ink-400 px-0.5">Steps</div>
+              <div className="flex flex-wrap lg:flex-col gap-1">
+                {CNC_PRIMARY_STEPS.map((s) => {
+                  const active = step === s.id;
+                  const hasErr = stepErrors(s.id);
+                  return (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => selectPrimaryStep(s.id)}
+                      className={`inline-flex items-center justify-between gap-1 rounded-[4px] px-2 py-1 text-[10.5px] font-semibold whitespace-nowrap transition-colors ${
+                        active
+                          ? "bg-sky-600/12 text-sky-700 dark:bg-sky-400/15 dark:text-sky-300 ring-1 ring-sky-500/35"
+                          : hasErr
+                            ? "border border-red-500/40 text-red-700 dark:text-red-300"
+                            : "border border-stone-200 dark:border-white/[0.08] text-ink-300 hover:bg-stone-100 dark:hover:bg-white/[0.05]"
+                      }`}
+                    >
+                      <span>{s.shortLabel}</span>
+                      {hasErr && <AlertCircle size={11} className="text-red-500 shrink-0" />}
+                    </button>
+                  );
+                })}
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowSimParams(true)}
+                className="w-full rounded-[4px] border border-stone-200 dark:border-white/[0.09] px-2 py-1 text-[10px] font-medium text-ink-300 hover:bg-stone-100 dark:hover:bg-white/[0.05] hover:text-ink-100 transition-colors"
+                title="Show top header, sheet size presets & cutting parameters"
+              >
+                Show Top Bar
+              </button>
+            </div>
+          }
+          rightRailExtra={
+            <div className="space-y-1.5">
+              <div className="space-y-1">
+                <div className="text-[9.5px] font-semibold text-ink-400 px-0.5">Materials</div>
+                <div className="flex flex-wrap lg:flex-col gap-1">
+                  {([
+                    { mat: "plywood" as const, label: "Plywood" },
+                    { mat: "mdf" as const, label: "MDF" },
+                    { mat: "back" as const, label: "Veneer" },
+                  ]).map((item) => {
+                    const matching = groups.filter((g) => g.material === item.mat);
+                    const sheetCount = matching.reduce((sum, g) => sum + g.sheets.length, 0);
+                    const isActive = activeGroup?.material === item.mat;
+                    return (
+                      <button
+                        key={item.mat}
+                        type="button"
+                        disabled={!matching.length}
+                        onClick={() => handleJumpToMaterial(item.mat)}
+                        className={`inline-flex items-center justify-between gap-1 rounded-[4px] px-2 py-0.5 text-[10px] font-semibold transition-colors ${
+                          isActive
+                            ? "bg-sky-600 text-white dark:bg-sky-400 dark:text-stone-950"
+                            : matching.length
+                              ? "border border-stone-200 dark:border-white/[0.08] text-ink-200 hover:bg-stone-100 dark:hover:bg-white/[0.05]"
+                              : "border border-stone-200/50 dark:border-white/[0.04] text-ink-500 opacity-45 cursor-not-allowed"
+                        }`}
+                      >
+                        <span>{item.label}</span>
+                        <span className="font-mono text-[9px] tabular-nums opacity-80">{sheetCount}sh</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-1 pt-0.5">
+                <Btn size="sm" variant="ghost" className="justify-center !py-0.5 !px-1 text-[9.5px]" onClick={() => setLeftOpen(true)}>
+                  Parts
+                </Btn>
+                <Btn size="sm" variant="ghost" className="justify-center !py-0.5 !px-1 text-[9.5px]" onClick={() => setRightOpen(true)}>
+                  Inspector
+                </Btn>
+                <Btn size="sm" variant="ghost" className="justify-center !py-0.5 !px-1 text-[9.5px]" onClick={() => setMachineModalOpen(true)}>
+                  Machine
+                </Btn>
+                <Btn size="sm" variant="ghost" className="justify-center !py-0.5 !px-1 text-[9.5px]" onClick={() => setToolModalOpen(true)}>
+                  Tools
+                </Btn>
+              </div>
+              {setManualSheetPlacements && removedSpareCount > 0 && (
+                <Btn
+                  size="sm"
+                  variant="default"
+                  className="w-full justify-center !py-0.5 text-[9.5px]"
+                  onClick={handleRestoreSpareKicks}
+                  title="Restore previously removed extra 115mm toe kicks"
+                >
+                  <RotateCcw size={10} /> Restore Kicks ({removedSpareCount})
+                </Btn>
+              )}
+              <Btn
+                size="sm"
+                variant="ok"
+                className="w-full justify-center !py-1 text-[10px]"
+                disabled={!validationReport.canExport || !activeProgram}
+                onClick={() => {
+                  if (!acknowledged || !rpmVerified) {
+                    selectPrimaryStep("export");
+                    setBatchExportMessage("Confirm safety sign-off in 3. Export to download your NC file.");
+                    return;
+                  }
+                  handleDownloadCurrent();
+                }}
+              >
+                <Download size={11} /> Export {activeProgramExt}
+              </Btn>
+            </div>
+          }
         />
 
-        {!rightOpen && (
+        {!rightOpen && !immersiveSimActive && (
           <button
             type="button"
             onClick={() => setRightOpen(true)}
-            className="hidden lg:flex w-6 shrink-0 flex-col items-center justify-center gap-2 border-l border-slate-200 dark:border-white/[0.08] bg-slate-100/80 dark:bg-[#09101a] text-[9.5px] font-semibold uppercase tracking-wider text-ink-400 hover:bg-sky-500/10 hover:text-sky-600 dark:hover:text-sky-300 transition-colors"
+            className="hidden lg:flex w-7 shrink-0 flex-col items-center justify-center gap-2 border-l border-stone-200/90 dark:border-white/[0.08] bg-[#f8f5ef] dark:bg-[#1a1714] text-[10px] font-medium tracking-wide text-ink-400 hover:bg-sky-500/[0.08] hover:text-sky-700 dark:hover:text-sky-300 transition-colors"
             title="Expand Setup, Inspector & Export Drawer"
             aria-label="Expand Setup, Inspector & Export Drawer"
           >
@@ -2360,6 +2600,7 @@ export function CncTab({
       </div>
 
       {/* RESIZABLE & COLLAPSIBLE BOTTOM DIAGNOSTICS / STATS / NC PANEL */}
+      {!immersiveSimActive && (
       <CncBottomPanel
         report={validationReport}
         collapsed={bottomCollapsed}
@@ -2386,6 +2627,7 @@ export function CncTab({
           setViewMode("gcode");
         }}
       />
+      )}
 
       {/* MACHINE MANAGER & TOOL LIBRARY MODALS */}
       <CncMachineModal

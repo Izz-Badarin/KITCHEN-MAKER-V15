@@ -142,7 +142,7 @@ export function CncLeftTreePanel({
   const toggleSec = (k: keyof typeof openSections) => setOpenSections((s) => ({ ...s, [k]: !s[k] }));
 
   return (
-    <aside className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-slate-50/80 dark:bg-[#09101a]" aria-label="Manufacturing Project Tree">
+    <aside className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-slate-50/80 dark:bg-[#1a1714]" aria-label="Manufacturing Project Tree">
       {/* Tree Search */}
       <div className="shrink-0 border-b border-slate-200 dark:border-white/[0.08] p-2">
         <label className="relative flex items-center">
@@ -161,7 +161,7 @@ export function CncLeftTreePanel({
       <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain divide-y divide-slate-200 dark:divide-white/[0.08]">
         {/* 1. CABINETS & PARTS */}
         <div>
-          <div className="flex items-center justify-between bg-slate-100/80 dark:bg-[#0d1524] px-2.5 py-1.5">
+          <div className="flex items-center justify-between bg-slate-100/80 dark:bg-[#1e1b18] px-2.5 py-1.5">
             <button type="button" onClick={() => toggleSec("parts")} className="flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-ink-200">
               {openSections.parts ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
               <Box size={12} className="text-sky-600 dark:text-sky-400" />
@@ -191,7 +191,7 @@ export function CncLeftTreePanel({
                 const cabSelectedCount = cab.parts.filter(({ key }) => selectedPartKeys.size === 0 || selectedPartKeys.has(key)).length;
                 const allCabSel = cabSelectedCount === cab.parts.length;
                 return (
-                  <div key={cab.cabId} className="rounded-[4px] border border-slate-200/80 dark:border-white/[0.06] bg-white dark:bg-[#0b121e]">
+                  <div key={cab.cabId} className="rounded-[4px] border border-slate-200/80 dark:border-white/[0.06] bg-white dark:bg-[#171512]">
                     <div className="flex items-center justify-between gap-1 px-1.5 py-1 bg-slate-50/70 dark:bg-white/[0.02]">
                       <button
                         type="button"
@@ -266,7 +266,7 @@ export function CncLeftTreePanel({
         {/* 2. SHEETS (NESTING MODE) */}
         {mode === "nesting" && (
           <div>
-            <button type="button" onClick={() => toggleSec("sheets")} className="flex w-full items-center justify-between bg-slate-100/80 dark:bg-[#0d1524] px-2.5 py-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-ink-200">
+            <button type="button" onClick={() => toggleSec("sheets")} className="flex w-full items-center justify-between bg-slate-100/80 dark:bg-[#1e1b18] px-2.5 py-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-ink-200">
               <span className="flex items-center gap-1.5">
                 {openSections.sheets ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
                 <Layers size={12} className="text-sky-600 dark:text-sky-400" />
@@ -298,7 +298,7 @@ export function CncLeftTreePanel({
                           className={`flex w-full items-center justify-between rounded-[4px] border px-2 py-1 text-left text-[10.5px] ${
                             isCur
                               ? "border-sky-500/60 bg-sky-500/[0.1] dark:border-sky-400/50 dark:bg-sky-400/[0.12] text-ink-100"
-                              : "border-slate-200/70 dark:border-white/[0.06] bg-white dark:bg-[#0b121e] text-ink-300 hover:text-ink-100"
+                              : "border-slate-200/70 dark:border-white/[0.06] bg-white dark:bg-[#171512] text-ink-300 hover:text-ink-100"
                           }`}
                         >
                           <span className="font-medium truncate pr-1" title={formatCncSheetLabel(settings, { material: grp.material, matId: grp.matId, thickness: grp.thickness }, s.index)}>
@@ -320,7 +320,7 @@ export function CncLeftTreePanel({
 
         {/* 3. MACHINING OPERATIONS */}
         <div>
-          <div className="flex items-center justify-between bg-slate-100/80 dark:bg-[#0d1524] px-2.5 py-1.5">
+          <div className="flex items-center justify-between bg-slate-100/80 dark:bg-[#1e1b18] px-2.5 py-1.5">
             <button type="button" onClick={() => toggleSec("ops")} className="flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-ink-200">
               {openSections.ops ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
               <Wrench size={12} className="text-sky-600 dark:text-sky-400" />
@@ -352,7 +352,7 @@ export function CncLeftTreePanel({
                       className={`flex items-center gap-1.5 rounded-[4px] border px-2 py-1 text-[10.5px] cursor-pointer ${
                         isSel
                           ? "border-sky-500/60 bg-sky-500/[0.12] dark:border-sky-400/50 dark:bg-sky-400/[0.12]"
-                          : "border-slate-200/70 dark:border-white/[0.05] bg-white dark:bg-[#0b121e] hover:bg-slate-100 dark:hover:bg-white/[0.03]"
+                          : "border-slate-200/70 dark:border-white/[0.05] bg-white dark:bg-[#171512] hover:bg-slate-100 dark:hover:bg-white/[0.03]"
                       }`}
                     >
                       <input
@@ -386,7 +386,7 @@ export function CncLeftTreePanel({
 
         {/* 4. TOOLPATHS */}
         <div>
-          <button type="button" onClick={() => toggleSec("paths")} className="flex w-full items-center justify-between bg-slate-100/80 dark:bg-[#0d1524] px-2.5 py-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-ink-200">
+          <button type="button" onClick={() => toggleSec("paths")} className="flex w-full items-center justify-between bg-slate-100/80 dark:bg-[#1e1b18] px-2.5 py-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-ink-200">
             <span className="flex items-center gap-1.5">
               {openSections.paths ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
               <Scissors size={12} className="text-sky-600 dark:text-sky-400" />
@@ -401,7 +401,7 @@ export function CncLeftTreePanel({
                   key={tp.id}
                   type="button"
                   onClick={() => onJumpToToolpath(tp.id)}
-                  className="flex w-full items-center justify-between gap-1.5 rounded-[3px] border border-slate-200/70 dark:border-white/[0.05] bg-white dark:bg-[#0b121e] px-2 py-1 text-left text-[10px] hover:bg-sky-500/10"
+                  className="flex w-full items-center justify-between gap-1.5 rounded-[3px] border border-slate-200/70 dark:border-white/[0.05] bg-white dark:bg-[#171512] px-2 py-1 text-left text-[10px] hover:bg-sky-500/10"
                 >
                   <span className="font-mono text-[9px] text-ink-400 tabular-nums">{String(idx + 1).padStart(2, "0")}</span>
                   <span className="min-w-0 flex-1 truncate font-medium text-ink-200">{tp.kind.toUpperCase()} · {tp.id}</span>
@@ -415,7 +415,7 @@ export function CncLeftTreePanel({
 
         {/* 5. CNC PROGRAMS & ATC SEQUENCE */}
         <div>
-          <button type="button" onClick={() => toggleSec("programs")} className="flex w-full items-center justify-between bg-slate-100/80 dark:bg-[#0d1524] px-2.5 py-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-ink-200">
+          <button type="button" onClick={() => toggleSec("programs")} className="flex w-full items-center justify-between bg-slate-100/80 dark:bg-[#1e1b18] px-2.5 py-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-ink-200">
             <span className="flex items-center gap-1.5">
               {openSections.programs ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
               <FileCode2 size={12} className="text-sky-600 dark:text-sky-400" />
@@ -425,7 +425,7 @@ export function CncLeftTreePanel({
           </button>
           {openSections.programs && (
             <div className="p-2 space-y-1.5">
-              <div className="rounded-[4px] border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0b121e] px-2 py-1.5 text-[10px]">
+              <div className="rounded-[4px] border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#171512] px-2 py-1.5 text-[10px]">
                 <div className="flex items-center justify-between gap-1">
                   <span className="truncate font-mono font-semibold text-ink-100">{programName || "Syntec_Program"}{programExtension ?? ".TXT"}</span>
                   <span className="font-mono text-[9.5px] text-sky-700 dark:text-sky-300 shrink-0">{programLineCount ?? 0}L</span>

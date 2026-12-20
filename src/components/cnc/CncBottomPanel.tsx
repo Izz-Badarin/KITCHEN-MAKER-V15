@@ -111,7 +111,7 @@ export function CncBottomPanel({
 
   return (
     <section
-      className="shrink-0 border-t border-slate-300 dark:border-white/[0.1] bg-white dark:bg-[#09101a]"
+      className="shrink-0 border-t border-stone-200/90 dark:border-white/[0.09] bg-white dark:bg-[#171512]"
       aria-label="CNC Diagnostics, Statistics & NC Console"
     >
       {/* Drag Resize Handle */}
@@ -124,12 +124,12 @@ export function CncBottomPanel({
       )}
 
       {/* Header Tab Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1 bg-slate-50/90 dark:bg-[#0d1524]">
-        <div className="flex flex-wrap items-center gap-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1 bg-[#f7f3ec] dark:bg-[#1a1714]">
+        <div className="flex flex-wrap items-center gap-1">
           <button
             type="button"
             onClick={onToggleCollapsed}
-            className="flex items-center gap-1 text-[10.5px] font-semibold uppercase tracking-wider text-ink-200 hover:text-ink-100 mr-1 whitespace-nowrap shrink-0"
+            className="flex items-center gap-1 text-[10.5px] font-semibold text-ink-200 hover:text-ink-100 mr-1.5 whitespace-nowrap shrink-0"
             aria-expanded={!collapsed}
           >
             {collapsed ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
@@ -139,14 +139,14 @@ export function CncBottomPanel({
           <button
             type="button"
             onClick={() => { setActiveTab("issues"); if (collapsed) onToggleCollapsed(); }}
-            className={`inline-flex items-center gap-1 rounded-[3px] px-2 py-0.5 text-[10px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+            className={`inline-flex items-center gap-1 rounded-[4px] px-2.5 py-0.5 text-[10.5px] font-medium whitespace-nowrap shrink-0 transition-colors ${
               activeTab === "issues" && !collapsed
-                ? "bg-sky-600 text-white"
-                : "text-ink-300 hover:bg-slate-200/70 dark:hover:bg-white/[0.06]"
+                ? "bg-white dark:bg-[#2a251f] text-sky-700 dark:text-sky-300 shadow-xs ring-1 ring-stone-200/90 dark:ring-white/[0.1]"
+                : "text-ink-400 hover:text-ink-100 hover:bg-stone-200/60 dark:hover:bg-white/[0.05]"
             }`}
           >
             <span>Diagnostics</span>
-            <span className="font-mono text-[9.5px] tabular-nums">
+            <span className="font-mono text-[9.5px] tabular-nums opacity-80">
               {report.errors.length > 0 ? `${report.errors.length}E` : "0E"}·{report.warnings.length}W
             </span>
           </button>
@@ -154,10 +154,10 @@ export function CncBottomPanel({
           <button
             type="button"
             onClick={() => { setActiveTab("stats"); if (collapsed) onToggleCollapsed(); }}
-            className={`inline-flex items-center gap-1 rounded-[3px] px-2 py-0.5 text-[10px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+            className={`inline-flex items-center gap-1 rounded-[4px] px-2.5 py-0.5 text-[10.5px] font-medium whitespace-nowrap shrink-0 transition-colors ${
               activeTab === "stats" && !collapsed
-                ? "bg-sky-600 text-white"
-                : "text-ink-300 hover:bg-slate-200/70 dark:hover:bg-white/[0.06]"
+                ? "bg-white dark:bg-[#2a251f] text-sky-700 dark:text-sky-300 shadow-xs ring-1 ring-stone-200/90 dark:ring-white/[0.1]"
+                : "text-ink-400 hover:text-ink-100 hover:bg-stone-200/60 dark:hover:bg-white/[0.05]"
             }`}
           >
             <Timer size={11} />
@@ -167,10 +167,10 @@ export function CncBottomPanel({
           <button
             type="button"
             onClick={() => { setActiveTab("nc"); if (collapsed) onToggleCollapsed(); }}
-            className={`inline-flex items-center gap-1 rounded-[3px] px-2 py-0.5 text-[10px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+            className={`inline-flex items-center gap-1 rounded-[4px] px-2.5 py-0.5 text-[10.5px] font-medium whitespace-nowrap shrink-0 transition-colors ${
               activeTab === "nc" && !collapsed
-                ? "bg-sky-600 text-white"
-                : "text-ink-300 hover:bg-slate-200/70 dark:hover:bg-white/[0.06]"
+                ? "bg-white dark:bg-[#2a251f] text-sky-700 dark:text-sky-300 shadow-xs ring-1 ring-stone-200/90 dark:ring-white/[0.1]"
+                : "text-ink-400 hover:text-ink-100 hover:bg-stone-200/60 dark:hover:bg-white/[0.05]"
             }`}
           >
             <FileCode2 size={11} />
@@ -180,10 +180,10 @@ export function CncBottomPanel({
           <button
             type="button"
             onClick={() => { setActiveTab("export"); if (collapsed) onToggleCollapsed(); }}
-            className={`inline-flex items-center gap-1 rounded-[3px] px-2 py-0.5 text-[10px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+            className={`inline-flex items-center gap-1 rounded-[4px] px-2.5 py-0.5 text-[10.5px] font-medium whitespace-nowrap shrink-0 transition-colors ${
               activeTab === "export" && !collapsed
-                ? "bg-sky-600 text-white"
-                : "text-ink-300 hover:bg-slate-200/70 dark:hover:bg-white/[0.06]"
+                ? "bg-white dark:bg-[#2a251f] text-sky-700 dark:text-sky-300 shadow-xs ring-1 ring-stone-200/90 dark:ring-white/[0.1]"
+                : "text-ink-400 hover:text-ink-100 hover:bg-stone-200/60 dark:hover:bg-white/[0.05]"
             }`}
           >
             <Download size={11} />
@@ -191,13 +191,14 @@ export function CncBottomPanel({
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 font-mono text-[10px] tabular-nums whitespace-nowrap shrink-0">
+        <div className="flex flex-wrap items-center gap-2 font-mono text-[10px] tabular-nums whitespace-nowrap shrink-0">
           <span className="hidden md:inline text-ink-400">
             Cycle <b className="text-ink-100">{fmtSec(estimatedSeconds)}</b>
           </span>
           <span className="hidden lg:inline text-ink-400">
             · ATC <b className="text-sky-700 dark:text-sky-300">{atcPlan.steps.map((s) => `T${s.toolNumber}`).join("→") || "—"}</b>
           </span>
+          <span className="hidden md:inline text-ink-500">·</span>
           <span
             className={`inline-flex items-center gap-1 font-semibold ${
               report.errors.length === 0
@@ -213,7 +214,7 @@ export function CncBottomPanel({
 
       {/* Expandable Body */}
       {!collapsed && (
-        <div style={{ height: `${heightPx}px` }} className="max-h-[45dvh] overflow-y-auto overscroll-contain border-t border-slate-200 dark:border-white/[0.06] p-2.5 text-[10.5px]">
+        <div style={{ height: `${heightPx}px` }} className="max-h-[45dvh] overflow-y-auto overscroll-contain border-t border-stone-200/80 dark:border-white/[0.06] p-2.5 text-[10.5px]">
           {activeTab === "issues" && (
             <div className="space-y-1.5">
               {/* Honest Simulation Disclaimer */}
@@ -273,20 +274,20 @@ export function CncBottomPanel({
           {activeTab === "stats" && (
             <div className="space-y-2.5">
               <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 font-mono tabular-nums">
-                <div className="rounded-[4px] border border-slate-200 dark:border-white/[0.08] bg-slate-50 dark:bg-black/25 px-2.5 py-1.5">
-                  <div className="text-[9px] text-ink-400">Est. Machining Time</div>
+                <div className="rounded-[5px] border border-stone-200/90 dark:border-white/[0.08] bg-stone-50/80 dark:bg-[#1e1b18] px-2.5 py-1.5">
+                  <div className="text-[9.5px] font-sans text-ink-400">Est. Machining Time</div>
                   <div className="text-sm font-bold text-ink-100">{fmtSec(estimatedSeconds)}</div>
                 </div>
-                <div className="rounded-[4px] border border-slate-200 dark:border-white/[0.08] bg-slate-50 dark:bg-black/25 px-2.5 py-1.5">
-                  <div className="text-[9px] text-ink-400">Cut Path Length</div>
+                <div className="rounded-[5px] border border-stone-200/90 dark:border-white/[0.08] bg-stone-50/80 dark:bg-[#1e1b18] px-2.5 py-1.5">
+                  <div className="text-[9.5px] font-sans text-ink-400">Cut Path Length</div>
                   <div className="text-sm font-bold text-sky-700 dark:text-sky-300">{(totalCutLengthMm / 1000).toFixed(2)} m</div>
                 </div>
-                <div className="rounded-[4px] border border-slate-200 dark:border-white/[0.08] bg-slate-50 dark:bg-black/25 px-2.5 py-1.5">
-                  <div className="text-[9px] text-ink-400">Rapid Distance</div>
+                <div className="rounded-[5px] border border-stone-200/90 dark:border-white/[0.08] bg-stone-50/80 dark:bg-[#1e1b18] px-2.5 py-1.5">
+                  <div className="text-[9.5px] font-sans text-ink-400">Rapid Distance</div>
                   <div className="text-sm font-bold text-amber-700 dark:text-amber-300">{(totalRapidLengthMm / 1000).toFixed(2)} m</div>
                 </div>
-                <div className="rounded-[4px] border border-slate-200 dark:border-white/[0.08] bg-slate-50 dark:bg-black/25 px-2.5 py-1.5">
-                  <div className="text-[9px] text-ink-400">Planned Tool Changes</div>
+                <div className="rounded-[5px] border border-stone-200/90 dark:border-white/[0.08] bg-stone-50/80 dark:bg-[#1e1b18] px-2.5 py-1.5">
+                  <div className="text-[9.5px] font-sans text-ink-400">Planned Tool Changes</div>
                   <div className="text-sm font-bold text-ink-100">
                     {atcPlan.toolChangeCount}
                     {atcPlan.savedToolChanges > 0 && (
@@ -296,31 +297,31 @@ export function CncBottomPanel({
                     )}
                   </div>
                 </div>
-                <div className="rounded-[4px] border border-slate-200 dark:border-white/[0.08] bg-slate-50 dark:bg-black/25 px-2.5 py-1.5">
-                  <div className="text-[9px] text-ink-400">NC Output Size</div>
+                <div className="rounded-[5px] border border-stone-200/90 dark:border-white/[0.08] bg-stone-50/80 dark:bg-[#1e1b18] px-2.5 py-1.5">
+                  <div className="text-[9.5px] font-sans text-ink-400">NC Output Size</div>
                   <div className="text-sm font-bold text-ink-100">{ncLines.length} lines</div>
                 </div>
               </div>
 
-              <div className="rounded-[4px] border border-slate-200 dark:border-white/[0.08] p-2">
-                <div className="mb-1.5 flex items-center justify-between">
+              <div className="rounded-[5px] border border-stone-200/90 dark:border-white/[0.08] p-2">
+                <div className="mb-1.5 flex items-center justify-between gap-2 flex-wrap">
                   <span className="flex items-center gap-1.5 font-semibold text-ink-100">
                     <Wrench size={12} className="text-sky-600 dark:text-sky-400" />
                     Planned ATC Tool-Change Sequence ({mode === "nesting" ? "Sheet Machining" : "Single Panel"})
                   </span>
                   {atcPlan.steps.length > 1 && isSyntec && (
-                    <span className="rounded-[3px] border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[9px] text-amber-700 dark:text-amber-300">
+                    <span className="font-mono text-[9.5px] text-amber-700 dark:text-amber-300">
                       Multi-tool TOOLCHANGE configured · verify on machine
                     </span>
                   )}
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {atcPlan.steps.map((s, idx) => (
-                    <div key={`${s.toolNumber}-${idx}`} className="rounded-[4px] border border-slate-200 dark:border-white/[0.08] bg-slate-50 dark:bg-[#0d1626] px-2 py-1 text-[10px]">
+                    <div key={`${s.toolNumber}-${idx}`} className="rounded-[4px] border border-stone-200/90 dark:border-white/[0.08] bg-stone-50/80 dark:bg-[#1e1b18] px-2.5 py-1 text-[10px]">
                       <div className="font-mono font-semibold text-sky-700 dark:text-sky-300">
                         {idx + 1}. T{s.toolNumber} · {s.toolName}
                       </div>
-                      <div className="text-[9px] text-ink-400">
+                      <div className="text-[9.5px] text-ink-400">
                         {s.operations.length} op{s.operations.length === 1 ? "" : "s"} · {s.spindleRpm} RPM · {s.stage} · {s.holderInfo}
                       </div>
                     </div>
@@ -342,7 +343,7 @@ export function CncBottomPanel({
                   <Columns2 size={11} /> Open Full NC + K4.TXT Compare
                 </Btn>
               </div>
-              <pre className="rounded-[4px] border border-slate-300 dark:border-white/[0.1] bg-[#070d16] p-2 font-mono text-[10px] leading-relaxed text-emerald-100 overflow-x-auto">
+              <pre className="rounded-[5px] border border-stone-300 dark:border-white/[0.1] bg-[#141210] p-2.5 font-mono text-[10px] leading-relaxed text-emerald-100 overflow-x-auto">
                 {ncWindow.length ? (
                   ncWindow.map(({ lineNo, text }) => (
                     <span
@@ -351,24 +352,24 @@ export function CncBottomPanel({
                         activeLineNumber === lineNo ? "bg-amber-400/25 text-amber-100 font-semibold" : ""
                       }`}
                     >
-                      <span className="mr-3 inline-block w-8 select-none text-right text-slate-500 tabular-nums">{lineNo}</span>
+                      <span className="mr-3 inline-block w-8 select-none text-right text-stone-500 tabular-nums">{lineNo}</span>
                       {text}
                     </span>
                   ))
                 ) : (
-                  <span className="text-slate-400">No valid NC program generated yet.</span>
+                  <span className="text-stone-400">No valid NC program generated yet.</span>
                 )}
               </pre>
             </div>
           )}
 
           {activeTab === "export" && (
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-[4px] border border-slate-200 dark:border-white/[0.08] bg-slate-50 dark:bg-[#0d1626] p-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-[5px] border border-stone-200/90 dark:border-white/[0.08] bg-stone-50/80 dark:bg-[#1e1b18] p-3">
               <div className="space-y-1">
                 <div className="flex items-center gap-2 font-semibold text-ink-100">
                   <Layers size={14} className="text-sky-600 dark:text-sky-400" />
                   <span>{isSyntec ? "Syntec E60 Post-Processor Export Ready" : "NC Program Export Status"}</span>
-                  <span className="rounded-[3px] border border-slate-300 dark:border-white/[0.12] px-1.5 py-0.5 font-mono text-[9.5px]">
+                  <span className="font-mono text-[9.5px] text-ink-400 font-normal">
                     {programExtension} {isSyntec ? "· CRLF" : ""}
                   </span>
                 </div>

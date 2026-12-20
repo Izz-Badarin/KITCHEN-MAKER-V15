@@ -6,6 +6,7 @@ import {
   useState,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as PointerEventType,
+  type ReactNode,
 } from "react";
 import {
   ChevronLeft,
@@ -26,6 +27,7 @@ import {
   SkipBack,
   SkipForward,
   Square,
+  Trash2,
   Unlock,
 } from "lucide-react";
 import type {
@@ -43,7 +45,7 @@ import type {
   MachineToolProfile,
   Part,
 } from "../../types";
-import { placedOutline, rotPoint, type PlacedPart, type Sheet } from "../../lib/nesting";
+import { isSpareToeKickPart, placedOutline, rotPoint, type PlacedPart, type Sheet } from "../../lib/nesting";
 import { cncProfileStartNodePoints, cncRestoreProfileStartNodePoints, type CncSimMove } from "../../lib/gcode";
 import type { Toolpath, WorkOrigin } from "../../lib/toolpath";
 import type { CncValidationReport } from "../../lib/cncValidation";
@@ -103,10 +105,10 @@ type HoveredCadEntity =
 
 const SVG_W = 1400;
 const SVG_H = 900;
-const PAD_L = 72;
-const PAD_R = 44;
-const PAD_T = 42;
-const PAD_B = 56;
+const PAD_L = 48;
+const PAD_R = 24;
+const PAD_T = 22;
+const PAD_B = 26;
 const DRAW_W = SVG_W - PAD_L - PAD_R;
 const DRAW_H = SVG_H - PAD_T - PAD_B;
 const PIVOT_X = SVG_W / 2;
@@ -131,6 +133,37 @@ function formatBandSummary(part: Part): string {
 function partLocalToSheet(placed: PlacedPart, margin: number, lx: number, ly: number): [number, number] {
   const [rx, ry] = placed.rotated ? rotPoint(lx, ly, placed.part.w) : [lx, ly];
   return [placed.x + margin + rx, placed.y + margin + ry];
+}
+
+function getSheetStockPalette(material: Sheet["material"], isDark: boolean) {
+  if (material === "mdf") {
+    return {
+      bgStart: isDark ? "#28221c" : "#f0e7da",
+      bgEnd: isDark ? "#221d18" : "#e7dccb",
+      stroke: isDark ? "#b8a997" : "#6f5f4d",
+      grain: isDark ? "#a89886" : "#8d7963",
+      grainOpacity: isDark ? 0.04 : 0.06,
+      label: "MDF",
+    };
+  }
+  if (material === "back") {
+    return {
+      bgStart: isDark ? "#2d2318" : "#f2e5cd",
+      bgEnd: isDark ? "#251d14" : "#e9d8ba",
+      stroke: isDark ? "#c8a87f" : "#7c5c38",
+      grain: isDark ? "#c4a073" : "#9c7244",
+      grainOpacity: isDark ? 0.07 : 0.09,
+      label: "Veneer",
+    };
+  }
+  return {
+    bgStart: isDark ? "#2b241c" : "#f6efe1",
+    bgEnd: isDark ? "#241e18" : "#ede3cf",
+    stroke: isDark ? "#c7b296" : "#6b5a45",
+    grain: isDark ? "#bfa482" : "#9b8160",
+    grainOpacity: isDark ? 0.055 : 0.075,
+    label: "Plywood",
+  };
 }
 
 export function CncViewportCanvas({
@@ -166,6 +199,7 @@ export function CncViewportCanvas({
   lockedPlacements,
   onToggleLockPart,
   onReNestUnlocked,
+  onDeleteSpareKick,
   screwHoles,
   // Point-to-Point data
   activePart,
@@ -232,6 +266,9 @@ export function CncViewportCanvas({
   totalCutLength,
   totalPasses,
   placementMessage,
+  immersiveSimLayout = false,
+  leftRailTop,
+  rightRailExtra,
 }: {
   mode: CncWorkflowMode;
   viewMode: "2d" | "3d" | "gcode";
@@ -264,6 +301,7 @@ export function CncViewportCanvas({
   lockedPlacements: Record<string, CncLockedPlacement>;
   onToggleLockPart: (partKey: string) => void;
   onReNestUnlocked: () => void;
+  onDeleteSpareKick?: (placedIndex: number) => void;
   screwHoles: { x: number; y: number; diameter: number; depth: number; toolNumber: number }[];
   activePart: Part | null;
   activePartKey: string | null;
@@ -327,10 +365,14 @@ export function CncViewportCanvas({
   totalCutLength: number;
   totalPasses: number;
   placementMessage: string;
+  immersiveSimLayout?: boolean;
+  leftRailTop?: ReactNode;
+  rightRailExtra?: ReactNode;
 }) {
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [bedOrientation, setBedOrientation] = useState<CncBedOrientation>("vertical");
+  const [canvasScope, setCanvasScope] = useState<"sheet" | "bed">("sheet");
   const [ptpTool, setPtpTool] = useState<PtpPlacementTool>("select");
   const [showPods, setShowPods] = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -447,24 +489,39 @@ export function CncViewportCanvas({
   }, []);
 
   const handleFitBed = useCallback(() => {
+    setCanvasScope("bed");
     setZoom(1);
     setPan({ x: 0, y: 0 });
   }, []);
 
   const handleFitSheet = useCallback(() => {
+    setCanvasScope("sheet");
     if (mode === "point-to-point") {
       setZoom(1);
       setPan({ x: 0, y: 0 });
       return;
     }
     fitSvgBox(
-      sheetRectSvg.x - 16,
-      sheetRectSvg.y - 16,
-      sheetRectSvg.x + sheetRectSvg.w + 16,
-      sheetRectSvg.y + sheetRectSvg.h + 16,
-      0.88,
+      sheetRectSvg.x - 10,
+      sheetRectSvg.y - 20,
+      sheetRectSvg.x + sheetRectSvg.w + 10,
+      sheetRectSvg.y + sheetRectSvg.h + 14,
+      0.95,
     );
   }, [mode, fitSvgBox, sheetRectSvg.x, sheetRectSvg.y, sheetRectSvg.w, sheetRectSvg.h]);
+
+  // Auto-fit the active sheet tightly whenever in Sheet View so the vertical board fills the viewport big & centered
+  useEffect(() => {
+    if (viewMode !== "2d" || mode !== "nesting" || !placedSheet) return;
+    if (canvasScope !== "sheet") return;
+    fitSvgBox(
+      sheetRectSvg.x - 10,
+      sheetRectSvg.y - 20,
+      sheetRectSvg.x + sheetRectSvg.w + 10,
+      sheetRectSvg.y + sheetRectSvg.h + 14,
+      0.95,
+    );
+  }, [viewMode, mode, canvasScope, immersiveSimLayout, placedSheet?.index, placedSheet?.sheetW, placedSheet?.sheetH, bedOrientation, isFullscreen, fitSvgBox, sheetRectSvg.x, sheetRectSvg.y, sheetRectSvg.w, sheetRectSvg.h]);
 
   const handleZoomByStep = useCallback((factor: number) => {
     const prevZoom = zoomRef.current;
@@ -726,60 +783,317 @@ export function CncViewportCanvas({
     return bedToSvg(u, v);
   };
 
+  const sheetPalette = placedSheet ? getSheetStockPalette(placedSheet.material, isDark) : getSheetStockPalette("plywood", isDark);
+  const spareKickCount = placedSheet ? placedSheet.placed.filter((p) => isSpareToeKickPart(p.part)).length : 0;
+  const visibleOffcuts = placedSheet ? placedSheet.offcuts.filter((o) => o.w >= 150 && o.h >= 150) : [];
+  const rulerMinorStepMm = rulerStepMm / 5;
+  const xMinorTicks: number[] = [];
+  if (rulerMinorStepMm >= 10) {
+    for (let m = 0; m <= axisXMaxMm + 0.5; m += rulerMinorStepMm) {
+      if (Math.abs(m % rulerStepMm) > 0.5) xMinorTicks.push(Math.round(m));
+    }
+  }
+  const yMinorTicks: number[] = [];
+  if (rulerMinorStepMm >= 10) {
+    for (let m = 0; m <= axisYMaxMm + 0.5; m += rulerMinorStepMm) {
+      if (Math.abs(m % rulerStepMm) > 0.5) yMinorTicks.push(Math.round(m));
+    }
+  }
+
+  const hasSimData = useSimBackplot ? simMoves.length > 0 : simulationPaths.length > 0;
+  const useSideRails = immersiveSimLayout && !isFullscreen;
+
   return (
     <div
       className={
         isFullscreen
-          ? "fixed inset-0 z-[135] flex flex-col overflow-hidden bg-slate-100 dark:bg-[#060a10]"
-          : "flex flex-1 min-w-0 min-h-[340px] lg:min-h-0 flex-col overflow-hidden bg-slate-100 dark:bg-[#060a10]"
+          ? "fixed inset-0 z-[135] flex flex-col overflow-hidden bg-[#eae4da] dark:bg-[#12110f]"
+          : useSideRails
+            ? "flex flex-1 min-w-0 min-h-0 flex-col lg:flex-row overflow-hidden bg-[#eae4da] dark:bg-[#12110f]"
+            : "flex flex-1 min-w-0 min-h-[340px] lg:min-h-0 flex-col overflow-hidden bg-[#eae4da] dark:bg-[#12110f]"
       }
       role={isFullscreen ? "dialog" : undefined}
       aria-modal={isFullscreen ? true : undefined}
       aria-label={isFullscreen ? "Fullscreen CNC Precision Viewport" : undefined}
     >
-      {/* Viewport Toolbar */}
-      <div className="shrink-0 flex flex-wrap items-center justify-between gap-1.5 border-b border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0b121e] px-2.5 py-1">
+      {/* IMMERSIVE LEFT RAIL (Replaces Top Header & Toolbar during Sequence & Simulation) */}
+      {useSideRails && (
+        <aside
+          className="w-full lg:w-[152px] shrink-0 border-b lg:border-b-0 lg:border-r border-stone-200/90 dark:border-white/[0.08] bg-white dark:bg-[#1a1714] p-2 overflow-y-auto overscroll-contain flex flex-col gap-2"
+          aria-label="Sequence and View Controls"
+        >
+          {leftRailTop}
+
+          <div className="space-y-1 border-t border-stone-200/70 dark:border-white/[0.06] pt-2">
+            <div className="text-[9.5px] font-semibold text-ink-400 px-0.5">View</div>
+            <div className="grid grid-cols-2 lg:grid-cols-1 gap-1 text-[10.5px]">
+              <button
+                type="button"
+                onClick={() => {
+                  onChangeViewMode("2d");
+                  setCanvasScope("sheet");
+                }}
+                className={`rounded-[4px] px-2 py-1 text-left font-semibold whitespace-nowrap transition-colors ${
+                  viewMode === "2d" && canvasScope === "sheet"
+                    ? "bg-sky-600 text-white dark:bg-sky-400 dark:text-stone-950"
+                    : "border border-stone-200 dark:border-white/[0.08] text-ink-200 hover:bg-stone-100 dark:hover:bg-white/[0.05]"
+                }`}
+              >
+                Sheet View
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onChangeViewMode("2d");
+                  setCanvasScope("bed");
+                  setZoom(1);
+                  setPan({ x: 0, y: 0 });
+                }}
+                className={`rounded-[4px] px-2 py-1 text-left font-semibold whitespace-nowrap transition-colors ${
+                  viewMode === "2d" && canvasScope === "bed"
+                    ? "bg-sky-600 text-white dark:bg-sky-400 dark:text-stone-950"
+                    : "border border-stone-200 dark:border-white/[0.08] text-ink-200 hover:bg-stone-100 dark:hover:bg-white/[0.05]"
+                }`}
+              >
+                Full Bed
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeViewMode("3d")}
+                className={`rounded-[4px] px-2 py-1 text-left font-semibold whitespace-nowrap transition-colors ${
+                  viewMode === "3d"
+                    ? "bg-sky-600 text-white dark:bg-sky-400 dark:text-stone-950"
+                    : "border border-stone-200 dark:border-white/[0.08] text-ink-200 hover:bg-stone-100 dark:hover:bg-white/[0.05]"
+                }`}
+              >
+                3D Preview
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeViewMode("gcode")}
+                className={`rounded-[4px] px-2 py-1 text-left font-semibold whitespace-nowrap transition-colors ${
+                  viewMode === "gcode"
+                    ? "bg-sky-600 text-white dark:bg-sky-400 dark:text-stone-950"
+                    : "border border-stone-200 dark:border-white/[0.08] text-ink-200 hover:bg-stone-100 dark:hover:bg-white/[0.05]"
+                }`}
+              >
+                NC Code
+              </button>
+            </div>
+          </div>
+
+          {viewMode !== "gcode" && (
+            <div className="space-y-1 border-t border-stone-200/70 dark:border-white/[0.06] pt-2">
+              <div className="text-[9.5px] font-semibold text-ink-400 px-0.5">Layers</div>
+              <div className="flex flex-wrap lg:flex-col gap-1">
+                {(["profile", "cutout", "hole", "groove"] as const).map((kind) => {
+                  const count = paths.filter((p) => p.kind === kind).length;
+                  if (!count && mode === "nesting") return null;
+                  return (
+                    <button
+                      key={kind}
+                      type="button"
+                      onClick={() => onToggleKind(kind)}
+                      className={`inline-flex items-center justify-between gap-1 rounded-[4px] border px-2 py-0.5 text-[10px] font-medium transition-colors ${
+                        visibleKinds[kind]
+                          ? "border-stone-300/90 dark:border-white/[0.14] bg-stone-50 dark:bg-[#26221e] text-ink-100"
+                          : "border-transparent text-ink-400 opacity-55 hover:opacity-85"
+                      }`}
+                    >
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="inline-block h-1.5 w-1.5 rounded-full shrink-0" style={{ backgroundColor: PATH_COLORS[kind] }} />
+                        <span className="capitalize">{kind}</span>
+                      </span>
+                      <span className="font-mono text-[9.5px] tabular-nums text-ink-400">{count}</span>
+                    </button>
+                  );
+                })}
+                <div className="flex gap-1 pt-0.5">
+                  <button
+                    type="button"
+                    onClick={onToggleToolEnvelope}
+                    className={`flex-1 rounded-[4px] border px-1.5 py-0.5 text-[10px] font-medium transition-colors ${
+                      showToolEnvelope
+                        ? "border-teal-500/45 bg-teal-500/12 text-teal-700 dark:text-teal-300"
+                        : "border-stone-200 dark:border-white/[0.08] text-ink-400"
+                    }`}
+                  >
+                    Kerf
+                  </button>
+                  {mode === "nesting" && tabsActive && (
+                    <button
+                      type="button"
+                      onClick={onToggleTabMarkers}
+                      className={`flex-1 rounded-[4px] border px-1.5 py-0.5 text-[10px] font-medium transition-colors ${
+                        showTabMarkers
+                          ? "border-sky-500/45 bg-sky-500/12 text-sky-700 dark:text-sky-300"
+                          : "border-stone-200 dark:border-white/[0.08] text-ink-400"
+                      }`}
+                    >
+                      Tabs
+                    </button>
+                  )}
+                </div>
+                <select
+                  className="inp !w-full !py-0.5 !px-2 !pr-6 text-[10px] font-mono"
+                  value={toolFilter}
+                  onChange={(e) => onChangeToolFilter(e.target.value === "all" ? "all" : Number(e.target.value))}
+                  aria-label="Filter toolpaths by ATC tool"
+                >
+                  <option value="all">All Tools</option>
+                  {toolNumbers.map((tn) => <option key={tn} value={tn}>T{tn}</option>)}
+                </select>
+              </div>
+            </div>
+          )}
+
+          {mode === "nesting" && placedSheet && (
+            <div className="space-y-1 border-t border-stone-200/70 dark:border-white/[0.06] pt-2">
+              <div className="text-[9.5px] font-semibold text-ink-400 px-0.5">Board</div>
+              {onToggleArrangeSequence && (
+                <Btn
+                  size="sm"
+                  variant={arrangeSequenceActive ? "ok" : "default"}
+                  className="w-full justify-center !py-1 text-[10px]"
+                  onClick={onToggleArrangeSequence}
+                  title="Click parts directly on the sheet to set custom cut sequence (1, 2, 3…)"
+                >
+                  <ListOrdered size={11} /> {arrangeSequenceActive ? `Done (${arrangePickedOrder.length}/${placedSheet.placed.length})` : "Arrange Order"}
+                </Btn>
+              )}
+              {arrangeSequenceActive && onResetPartOrder && (
+                <Btn size="sm" variant="ghost" className="w-full justify-center !py-0.5 text-[10px]" onClick={onResetPartOrder}>
+                  Reset TR→BL
+                </Btn>
+              )}
+              <Btn size="sm" variant="default" className="w-full justify-center !py-1 text-[10px]" onClick={onReNestUnlocked}>
+                <RefreshCw size={11} /> Re-nest
+              </Btn>
+              {viewMode === "2d" && (
+                <>
+                  <div className="grid grid-cols-2 gap-1">
+                    <Btn size="sm" variant="ghost" className="justify-center !py-0.5 !px-1 text-[10px]" onClick={handleRotateOrientation} title="Rotate board 90°">
+                      <RotateCw size={11} /> 90°
+                    </Btn>
+                    <Btn size="sm" variant="ghost" className="justify-center !py-0.5 !px-1 text-[10px]" onClick={handleFitSheet} title="Fit active sheet">
+                      <Scan size={11} /> Fit
+                    </Btn>
+                  </div>
+                  <div className="flex items-center justify-between rounded-[4px] border border-stone-200 dark:border-white/[0.09] bg-stone-50 dark:bg-black/20 px-1 py-0.5">
+                    <Btn size="sm" variant="ghost" className="!p-0.5" disabled={zoom <= MIN_ZOOM} onClick={() => handleZoomByStep(1 / 1.25)} title="Zoom out"><Minus size={11} /></Btn>
+                    <span className="font-mono text-[9.5px] text-ink-200 tabular-nums">{Math.round(zoom * 100)}%</span>
+                    <Btn size="sm" variant="ghost" className="!p-0.5" disabled={zoom >= MAX_ZOOM} onClick={() => handleZoomByStep(1.25)} title="Zoom in"><Plus size={11} /></Btn>
+                  </div>
+                </>
+              )}
+              {viewMode !== "gcode" && (
+                <Btn size="sm" variant="default" className="w-full justify-center !py-1 text-[10px]" onClick={() => setIsFullscreen(true)}>
+                  <Expand size={11} /> Fullscreen
+                </Btn>
+              )}
+            </div>
+          )}
+        </aside>
+      )}
+
+      {/* Standard Top Viewport Toolbar (Setup / Export / PTP / Fullscreen) */}
+      {!useSideRails && (
+      <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-stone-200/90 dark:border-white/[0.08] bg-white dark:bg-[#1a1714] px-3 py-1.5">
         <div className="flex flex-wrap items-center gap-1.5">
-          {/* View Mode Tabs */}
-          <div className="inline-flex rounded-[4px] border border-slate-300 dark:border-white/[0.12] bg-slate-50 dark:bg-black/25 p-0.5 text-[10.5px]">
-            {(["2d", "3d", "gcode"] as const).map((vm) => (
+          {/* View Mode Segmented Switcher (Dedicated Sheet View + Full Bed + 3D + NC Code) */}
+          <div className="inline-flex rounded-[5px] border border-stone-200 dark:border-white/[0.1] bg-stone-100/90 dark:bg-black/25 p-0.5 text-[10.5px]">
+            {mode === "nesting" ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onChangeViewMode("2d");
+                    setCanvasScope("sheet");
+                  }}
+                  className={`rounded-[3px] px-2.5 py-0.5 font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                    viewMode === "2d" && canvasScope === "sheet"
+                      ? "bg-sky-600 text-white shadow-xs dark:bg-sky-400 dark:text-stone-950"
+                      : "text-ink-300 hover:text-ink-100"
+                  }`}
+                  title="Zoom tightly to the active board sheet for big, clear sequencing & simulation"
+                >
+                  Sheet View
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onChangeViewMode("2d");
+                    setCanvasScope("bed");
+                    setZoom(1);
+                    setPan({ x: 0, y: 0 });
+                  }}
+                  className={`rounded-[3px] px-2.5 py-0.5 font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                    viewMode === "2d" && canvasScope === "bed"
+                      ? "bg-sky-600 text-white shadow-xs dark:bg-sky-400 dark:text-stone-950"
+                      : "text-ink-300 hover:text-ink-100"
+                  }`}
+                  title="Show the full CNC working bed including unused zone and park target"
+                >
+                  Full Bed
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onChangeViewMode("2d")}
+                className={`rounded-[3px] px-2.5 py-0.5 font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                  viewMode === "2d"
+                    ? "bg-sky-600 text-white shadow-xs dark:bg-sky-400 dark:text-stone-950"
+                    : "text-ink-300 hover:text-ink-100"
+                }`}
+              >
+                2D Panel
+              </button>
+            )}
+            {(["3d", "gcode"] as const).map((vm) => (
               <button
                 key={vm}
                 type="button"
                 onClick={() => onChangeViewMode(vm)}
-                className={`rounded-[3px] px-2 py-0.5 font-semibold whitespace-nowrap shrink-0 transition-colors ${
-                  viewMode === vm ? "bg-sky-600 text-white" : "text-ink-300 hover:text-ink-100"
+                className={`rounded-[3px] px-2.5 py-0.5 font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                  viewMode === vm
+                    ? "bg-sky-600 text-white shadow-xs dark:bg-sky-400 dark:text-stone-950"
+                    : "text-ink-300 hover:text-ink-100"
                 }`}
               >
-                {vm === "2d" ? "2D Bed" : vm === "3d" ? "3D Preview" : "NC Code"}
+                {vm === "3d" ? "3D Preview" : "NC Code"}
               </button>
             ))}
           </div>
 
           {viewMode !== "gcode" && (
             <>
-              {(["profile", "cutout", "hole", "groove"] as const).map((kind) => {
-                const count = paths.filter((p) => p.kind === kind).length;
-                if (!count && mode === "nesting") return null;
-                return (
-                  <button
-                    key={kind}
-                    type="button"
-                    onClick={() => onToggleKind(kind)}
-                    className={`rounded-[3px] border px-1.5 py-0.5 text-[10px] font-medium whitespace-nowrap shrink-0 transition-colors ${
-                      visibleKinds[kind]
-                        ? "border-sky-500/40 bg-sky-500/10 text-ink-100"
-                        : "border-slate-200 dark:border-white/[0.08] text-ink-400 opacity-60"
-                    }`}
-                  >
-                    <span className="mr-1 inline-block h-1.5 w-1.5 rounded-[1px]" style={{ backgroundColor: PATH_COLORS[kind] }} />
-                    {kind} ({count})
-                  </button>
-                );
-              })}
+              <div className="hidden sm:block h-4 w-px bg-stone-200 dark:bg-white/[0.08]" aria-hidden />
+              <div className="flex flex-wrap items-center gap-1">
+                {(["profile", "cutout", "hole", "groove"] as const).map((kind) => {
+                  const count = paths.filter((p) => p.kind === kind).length;
+                  if (!count && mode === "nesting") return null;
+                  return (
+                    <button
+                      key={kind}
+                      type="button"
+                      onClick={() => onToggleKind(kind)}
+                      className={`inline-flex items-center gap-1 rounded-[4px] border px-2 py-0.5 text-[10px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+                        visibleKinds[kind]
+                          ? "border-stone-300/90 dark:border-white/[0.14] bg-stone-50 dark:bg-[#26221e] text-ink-100"
+                          : "border-transparent text-ink-400 opacity-55 hover:opacity-85"
+                      }`}
+                    >
+                      <span className="inline-block h-1.5 w-1.5 rounded-full shrink-0" style={{ backgroundColor: PATH_COLORS[kind] }} />
+                      <span className="capitalize">{kind}</span>
+                      <span className="font-mono text-[9.5px] tabular-nums text-ink-400">{count}</span>
+                    </button>
+                  );
+                })}
+              </div>
 
               <select
-                className="inp !w-auto !py-0.5 !px-1.5 text-[10px]"
+                className="inp !w-auto !py-0.5 !px-2 !pr-6 text-[10px] font-mono"
                 value={toolFilter}
                 onChange={(e) => onChangeToolFilter(e.target.value === "all" ? "all" : Number(e.target.value))}
                 aria-label="Filter toolpaths by ATC tool"
@@ -791,8 +1105,10 @@ export function CncViewportCanvas({
               <button
                 type="button"
                 onClick={onToggleToolEnvelope}
-                className={`rounded-[3px] border px-1.5 py-0.5 text-[10px] whitespace-nowrap shrink-0 ${
-                  showToolEnvelope ? "border-teal-500/40 bg-teal-500/10 text-teal-700 dark:text-teal-300" : "border-slate-200 dark:border-white/[0.08] text-ink-400"
+                className={`rounded-[4px] border px-2 py-0.5 text-[10px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+                  showToolEnvelope
+                    ? "border-teal-500/45 bg-teal-500/12 text-teal-700 dark:text-teal-300"
+                    : "border-stone-200 dark:border-white/[0.08] text-ink-400 hover:text-ink-100"
                 }`}
               >
                 Kerf
@@ -801,8 +1117,10 @@ export function CncViewportCanvas({
                 <button
                   type="button"
                   onClick={onToggleTabMarkers}
-                  className={`rounded-[3px] border px-1.5 py-0.5 text-[10px] whitespace-nowrap shrink-0 ${
-                    showTabMarkers ? "border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300" : "border-slate-200 dark:border-white/[0.08] text-ink-400"
+                  className={`rounded-[4px] border px-2 py-0.5 text-[10px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+                    showTabMarkers
+                      ? "border-sky-500/45 bg-sky-500/12 text-sky-700 dark:text-sky-300"
+                      : "border-stone-200 dark:border-white/[0.08] text-ink-400 hover:text-ink-100"
                   }`}
                 >
                   Tabs
@@ -835,10 +1153,10 @@ export function CncViewportCanvas({
               <Btn size="sm" variant="default" className="!py-0.5 !px-2 text-[10px] whitespace-nowrap shrink-0" onClick={onReNestUnlocked} title="Keep locked parts fixed and re-pack remaining parts">
                 <RefreshCw size={11} /> Re-nest
               </Btn>
-              <div className="flex items-center gap-0.5 rounded-[4px] border border-slate-200 dark:border-white/[0.08] px-1 py-0.5 shrink-0">
+              <div className="flex items-center gap-0.5 rounded-[5px] border border-stone-200 dark:border-white/[0.1] bg-stone-50 dark:bg-black/20 px-1 py-0.5 shrink-0">
                 <Btn size="sm" variant="ghost" className="!p-0.5" disabled={activeSheetIndex <= 0} onClick={() => onSheetIndexChange(activeSheetIndex - 1)}><ChevronLeft size={12} /></Btn>
-                <span className="px-1 font-mono text-[10px] text-ink-200 tabular-nums whitespace-nowrap">
-                  {activeSheetLabel ? `${activeSheetLabel} (${activeSheetIndex + 1}/${allSheets.length})` : `Sheet ${activeSheetIndex + 1}/${allSheets.length}`}
+                <span className="px-1.5 font-mono text-[10px] font-medium text-ink-100 tabular-nums whitespace-nowrap">
+                  {activeSheetLabel ? `${activeSheetLabel} · ${activeSheetIndex + 1}/${allSheets.length}` : `Sheet ${activeSheetIndex + 1}/${allSheets.length}`}
                 </span>
                 <Btn size="sm" variant="ghost" className="!p-0.5" disabled={activeSheetIndex >= allSheets.length - 1} onClick={() => onSheetIndexChange(activeSheetIndex + 1)}><ChevronRight size={12} /></Btn>
               </div>
@@ -847,13 +1165,13 @@ export function CncViewportCanvas({
 
           {mode === "point-to-point" && activePart && (
             <>
-              <div className="flex items-center gap-0.5 rounded-[4px] border border-slate-200 dark:border-white/[0.08] px-1 py-0.5">
+              <div className="flex items-center gap-0.5 rounded-[5px] border border-stone-200 dark:border-white/[0.1] bg-stone-50 dark:bg-black/20 px-1 py-0.5">
                 <Btn size="sm" variant="ghost" className="!p-0.5" disabled={ptpIndex <= 0} onClick={() => onStepActivePart(-1)}><ChevronLeft size={12} /></Btn>
-                <span className="px-1 font-mono text-[10px] text-ink-200 tabular-nums">Panel {ptpIndex + 1}/{ptpTotal}</span>
+                <span className="px-1.5 font-mono text-[10px] text-ink-100 tabular-nums">Panel {ptpIndex + 1}/{ptpTotal}</span>
                 <Btn size="sm" variant="ghost" className="!p-0.5" disabled={ptpIndex >= ptpTotal - 1} onClick={() => onStepActivePart(1)}><ChevronRight size={12} /></Btn>
               </div>
               <select
-                className="inp !w-auto !py-0.5 !px-1.5 text-[10px]"
+                className="inp !w-auto !py-0.5 !px-2 !pr-6 text-[10px]"
                 value={ptpFace}
                 onChange={(e) => onChangePtpFace(e.target.value as CncPanelFace)}
                 aria-label="Active machining panel face"
@@ -864,7 +1182,7 @@ export function CncViewportCanvas({
                 <option value="edge-left">Edge Left</option>
                 <option value="edge-right">Edge Right</option>
               </select>
-              <div className="inline-flex rounded-[4px] border border-slate-200 dark:border-white/[0.1] overflow-hidden text-[10px]">
+              <div className="inline-flex rounded-[5px] border border-stone-200 dark:border-white/[0.1] bg-stone-50 dark:bg-black/20 overflow-hidden text-[10px]">
                 {([
                   { id: "select", label: "Select" },
                   { id: "drill-blind", label: "+ Bore" },
@@ -875,7 +1193,7 @@ export function CncViewportCanvas({
                     key={t.id}
                     type="button"
                     onClick={() => setPtpTool(t.id)}
-                    className={`px-1.5 py-0.5 font-medium whitespace-nowrap ${ptpTool === t.id ? "bg-sky-600 text-white" : "text-ink-300 hover:bg-slate-100 dark:hover:bg-white/[0.05]"}`}
+                    className={`px-2 py-0.5 font-medium whitespace-nowrap transition-colors ${ptpTool === t.id ? "bg-sky-600 text-white dark:bg-sky-400 dark:text-stone-950" : "text-ink-300 hover:bg-stone-200/60 dark:hover:bg-white/[0.06]"}`}
                   >
                     {t.label}
                   </button>
@@ -884,7 +1202,7 @@ export function CncViewportCanvas({
               <button
                 type="button"
                 onClick={() => setShowPods((v) => !v)}
-                className={`rounded-[3px] border px-1.5 py-0.5 text-[10px] whitespace-nowrap shrink-0 ${showPods ? "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300" : "border-slate-200 dark:border-white/[0.08] text-ink-400"}`}
+                className={`rounded-[4px] border px-2 py-0.5 text-[10px] font-medium whitespace-nowrap shrink-0 transition-colors ${showPods ? "border-amber-500/45 bg-amber-500/12 text-amber-700 dark:text-amber-300" : "border-stone-200 dark:border-white/[0.08] text-ink-400"}`}
               >
                 Pods
               </button>
@@ -892,7 +1210,7 @@ export function CncViewportCanvas({
           )}
 
           {viewMode === "2d" && (
-            <div className="flex items-center gap-0.5">
+            <div className="flex items-center gap-0.5 rounded-[5px] border border-stone-200 dark:border-white/[0.09] bg-stone-50/90 dark:bg-black/20 px-1 py-0.5">
               {mode === "nesting" && (
                 <>
                   <Btn
@@ -911,7 +1229,7 @@ export function CncViewportCanvas({
                     onClick={handleFitBed}
                     title={`Fit full machine working bed (${bedLayout.bedShort}×${bedLayout.bedLong}mm)`}
                   >
-                    <Maximize2 size={11} /> Fit Bed
+                    <Maximize2 size={11} /> Bed
                   </Btn>
                   <Btn
                     size="sm"
@@ -920,13 +1238,14 @@ export function CncViewportCanvas({
                     onClick={handleFitSheet}
                     title={`Fit active sheet (${bedLayout.sheetW}×${bedLayout.sheetH}mm)`}
                   >
-                    <Scan size={11} /> Fit Sheet
+                    <Scan size={11} /> Sheet
                   </Btn>
+                  <div className="mx-0.5 h-3.5 w-px bg-stone-200 dark:bg-white/[0.08]" aria-hidden />
                 </>
               )}
-              <Btn size="sm" variant="ghost" className="!p-1" disabled={zoom <= MIN_ZOOM} onClick={() => handleZoomByStep(1 / 1.25)} title="Zoom out"><Minus size={12} /></Btn>
-              <span className="min-w-[38px] text-center font-mono text-[10px] text-ink-300 tabular-nums">{Math.round(zoom * 100)}%</span>
-              <Btn size="sm" variant="ghost" className="!p-1" disabled={zoom >= MAX_ZOOM} onClick={() => handleZoomByStep(1.25)} title="Zoom in"><Plus size={12} /></Btn>
+              <Btn size="sm" variant="ghost" className="!p-0.5" disabled={zoom <= MIN_ZOOM} onClick={() => handleZoomByStep(1 / 1.25)} title="Zoom out"><Minus size={12} /></Btn>
+              <span className="min-w-[38px] text-center font-mono text-[10px] text-ink-200 tabular-nums">{Math.round(zoom * 100)}%</span>
+              <Btn size="sm" variant="ghost" className="!p-0.5" disabled={zoom >= MAX_ZOOM} onClick={() => handleZoomByStep(1.25)} title="Zoom in"><Plus size={12} /></Btn>
             </div>
           )}
 
@@ -934,75 +1253,91 @@ export function CncViewportCanvas({
             <Btn
               size="sm"
               variant={isFullscreen ? "primary" : "default"}
-              className="!py-0.5 !px-1.5 text-[10px] whitespace-nowrap shrink-0"
+              className="!py-0.5 !px-2 text-[10px] whitespace-nowrap shrink-0"
               onClick={() => setIsFullscreen((f) => !f)}
               title={isFullscreen ? "Exit fullscreen (Esc)" : "Expand viewport to full screen"}
             >
-              {isFullscreen ? <><Minimize2 size={11} /> Exit Full</> : <><Expand size={11} /> Full</>}
+              {isFullscreen ? <><Minimize2 size={11} /> Exit</> : <><Expand size={11} /> Full</>}
             </Btn>
           )}
         </div>
       </div>
+      )}
 
-      {/* Interactive Main Canvas Area (~85% viewport height/width) */}
-      <div className="relative h-[380px] sm:h-[480px] lg:h-auto lg:flex-1 lg:min-h-0 overflow-hidden blueprint-grid flex flex-col items-center justify-center select-none">
+      {/* Interactive Main Canvas Area (100% height when side rails active!) */}
+      <div className="relative h-[420px] sm:h-[520px] lg:h-auto lg:flex-1 lg:min-w-0 lg:min-h-0 overflow-hidden flex flex-col items-center justify-center select-none">
         {placementMessage && mode === "nesting" && viewMode === "2d" && (
-          <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-20 rounded-[4px] border border-sky-500/40 bg-white/95 dark:bg-[#09101a]/95 px-2.5 py-1 text-[10.5px] text-sky-700 dark:text-sky-200 shadow-sm">
+          <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-20 rounded-[5px] border border-sky-500/40 bg-white/95 dark:bg-[#1a1714]/95 px-3 py-1 text-[10.5px] font-medium text-sky-700 dark:text-sky-200 shadow-sm">
             {placementMessage}
           </div>
         )}
         {arrangeSequenceActive && mode === "nesting" && viewMode === "2d" && placedSheet && (
-          <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-20 rounded-[4px] border border-teal-500/50 bg-white/95 dark:bg-[#09101a]/95 px-2.5 py-1 text-[10.5px] text-teal-800 dark:text-teal-200 shadow-sm">
+          <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-20 rounded-[5px] border border-teal-500/50 bg-white/95 dark:bg-[#1a1714]/95 px-3 py-1 text-[10.5px] font-medium text-teal-800 dark:text-teal-200 shadow-sm">
             Arrange Sequence active — click parts in cut order (next: #{arrangePickedOrder.length + 1}; click #{arrangePickedOrder.length || 1} again to undo)
           </div>
         )}
 
-        {/* Non-blocking Floating Hover Inspector Readout (2D Bed) */}
+        {/* Crisp Floating CAD Hover Inspector Card */}
         {mode === "nesting" && viewMode === "2d" && placedSheet && hoveredEntity && (
           <div
-            className="pointer-events-none absolute top-2.5 left-2.5 z-20 max-w-[320px] rounded-[4px] border border-slate-300/90 dark:border-white/[0.14] bg-white/95 dark:bg-[#09101a]/95 px-2.5 py-1.5 shadow-sm text-[10.5px] font-mono tabular-nums"
+            className="pointer-events-none absolute top-3 left-3 z-20 w-[268px] rounded-[6px] border border-stone-300/90 dark:border-white/[0.13] bg-white/95 dark:bg-[#1a1714]/95 shadow-md backdrop-blur-xs overflow-hidden text-[10.5px]"
             role="status"
           >
             {hoveredEntity.kind === "part" ? (
-              <div className="space-y-0.5">
-                <div className="flex items-center justify-between gap-2 font-sans font-semibold text-ink-100">
-                  <span className="truncate">#{String(hoveredEntity.cutSequence).padStart(2, "0")} {hoveredEntity.part.name}</span>
-                  <span className="text-[9.5px] font-mono text-amber-600 dark:text-amber-400">
-                    {hoveredEntity.locked ? "LOCKED" : hoveredEntity.rotated ? "ROT 90°" : "0°"}
+              <>
+                <div className="flex items-center justify-between gap-2 border-b border-stone-200/80 dark:border-white/[0.08] bg-stone-50/90 dark:bg-[#221e19] px-2.5 py-1.5">
+                  <span className="font-semibold text-ink-100 truncate">
+                    <span className="font-mono text-sky-700 dark:text-sky-300 mr-1.5">#{String(hoveredEntity.cutSequence).padStart(2, "0")}</span>
+                    {hoveredEntity.part.name}
+                  </span>
+                  <span className={`font-mono text-[9.5px] font-semibold shrink-0 ${
+                    isSpareToeKickPart(hoveredEntity.part)
+                      ? "text-emerald-700 dark:text-emerald-300"
+                      : hoveredEntity.locked
+                        ? "text-amber-600 dark:text-amber-400"
+                        : "text-ink-400"
+                  }`}>
+                    {isSpareToeKickPart(hoveredEntity.part) ? "EXTRA" : hoveredEntity.locked ? "LOCKED" : hoveredEntity.rotated ? "ROT 90°" : "0°"}
                   </span>
                 </div>
-                <div className="text-[10px] text-ink-300">
-                  {hoveredEntity.part.cabName} · {hoveredEntity.w.toFixed(1)}×{hoveredEntity.h.toFixed(1)}×{hoveredEntity.part.thickness}mm
+                <div className="grid grid-cols-[68px_minmax(0,1fr)] gap-x-2 gap-y-1 px-2.5 py-2 text-[10px] font-mono tabular-nums">
+                  <span className="font-sans text-ink-400">Size</span>
+                  <span className="text-ink-100">{hoveredEntity.w.toFixed(1)} × {hoveredEntity.h.toFixed(1)} × {hoveredEntity.part.thickness} mm</span>
+                  <span className="font-sans text-ink-400">Origin</span>
+                  <span className="text-ink-200">X {hoveredEntity.x.toFixed(1)} · Y {hoveredEntity.y.toFixed(1)}</span>
+                  <span className="font-sans text-ink-400">Cabinet</span>
+                  <span className="font-sans text-ink-200 truncate">{hoveredEntity.part.cabName}</span>
+                  <span className="font-sans text-ink-400">Banding</span>
+                  <span className="text-teal-700 dark:text-teal-300">{formatBandSummary(hoveredEntity.part)}</span>
+                  <span className="font-sans text-ink-400">Features</span>
+                  <span className="text-ink-200">{hoveredEntity.part.holes.length} bores · {hoveredEntity.part.grooves.length} grooves</span>
                 </div>
-                <div className="text-[9.5px] text-ink-400">
-                  Pos X{hoveredEntity.x.toFixed(1)} Y{hoveredEntity.y.toFixed(1)} · Band {formatBandSummary(hoveredEntity.part)} · {hoveredEntity.part.holes.length}h / {hoveredEntity.part.grooves.length}g
-                </div>
-              </div>
+              </>
             ) : hoveredEntity.kind === "hole" ? (
-              <div className="space-y-0.5">
-                <div className="font-sans font-semibold text-ink-100">
-                  Bore ({hoveredEntity.hole.kind}) · {hoveredEntity.partName}
+              <div className="px-2.5 py-2 space-y-1">
+                <div className="font-semibold text-ink-100">
+                  Bore ({hoveredEntity.hole.kind}) · <span className="font-normal text-ink-300">{hoveredEntity.partName}</span>
                 </div>
-                <div className="text-[10px] text-rose-600 dark:text-rose-400">
-                  Ø{hoveredEntity.hole.dia}mm × Depth {hoveredEntity.hole.depth}mm @ X{hoveredEntity.sheetX.toFixed(1)} Y{hoveredEntity.sheetY.toFixed(1)}
+                <div className="font-mono text-[10px] tabular-nums text-rose-600 dark:text-rose-400">
+                  Ø{hoveredEntity.hole.dia} mm × D{hoveredEntity.hole.depth} mm · X{hoveredEntity.sheetX.toFixed(1)} Y{hoveredEntity.sheetY.toFixed(1)}
                 </div>
               </div>
             ) : hoveredEntity.kind === "groove" ? (
-              <div className="space-y-0.5">
-                <div className="font-sans font-semibold text-ink-100">
-                  Groove ({hoveredEntity.groove.kind ?? "drawer"}) · {hoveredEntity.partName}
+              <div className="px-2.5 py-2 space-y-1">
+                <div className="font-semibold text-ink-100">
+                  Groove ({hoveredEntity.groove.kind ?? "drawer"}) · <span className="font-normal text-ink-300">{hoveredEntity.partName}</span>
                 </div>
-                <div className="text-[10px] text-rose-600 dark:text-rose-400">
-                  Width {hoveredEntity.groove.width}mm · Len {hoveredEntity.lengthMm.toFixed(1)}mm
+                <div className="font-mono text-[10px] tabular-nums text-rose-600 dark:text-rose-400">
+                  W {hoveredEntity.groove.width} mm · Len {hoveredEntity.lengthMm.toFixed(1)} mm
                 </div>
               </div>
             ) : (
-              <div className="space-y-0.5">
-                <div className="font-sans font-semibold text-ink-100">
-                  {hoveredEntity.path.kind.toUpperCase()} Toolpath · T{hoveredEntity.path.toolNumber} Ø{hoveredEntity.path.toolDiameter}mm
+              <div className="px-2.5 py-2 space-y-1">
+                <div className="font-semibold text-ink-100 capitalize">
+                  {hoveredEntity.path.kind} toolpath · <span className="font-mono text-sky-700 dark:text-sky-300">T{hoveredEntity.path.toolNumber} Ø{hoveredEntity.path.toolDiameter}</span>
                 </div>
-                <div className="text-[10px] text-sky-700 dark:text-sky-300">
-                  Depth {hoveredEntity.depthMm.toFixed(1)}mm{hoveredEntity.partName ? ` · ${hoveredEntity.partName}` : ""}
+                <div className="font-mono text-[10px] tabular-nums text-ink-300">
+                  Depth {hoveredEntity.depthMm.toFixed(1)} mm{hoveredEntity.partName ? ` · ${hoveredEntity.partName}` : ""}
                 </div>
               </div>
             )}
@@ -1041,7 +1376,7 @@ export function CncViewportCanvas({
               bedOrientation={bedOrientation}
             />
           ) : (
-            <div className="flex min-h-[300px] w-full flex-1 items-center justify-center rounded-[4px] border border-slate-200 dark:border-white/[0.08] bg-white/70 dark:bg-[#09101a]/70 text-xs text-ink-400">
+            <div className="flex min-h-[300px] w-full flex-1 items-center justify-center rounded-[5px] border border-stone-200 dark:border-white/[0.08] bg-white/80 dark:bg-[#1a1714]/80 text-xs text-ink-400">
               Select a panel or sheet to preview 3D cut simulation.
             </div>
           )
@@ -1055,7 +1390,7 @@ export function CncViewportCanvas({
             onPointerMove={updateCanvasPan}
             onPointerUp={endCanvasPan}
             onPointerCancel={endCanvasPan}
-            className={`block h-full w-full bg-slate-100 dark:bg-[#060a10] ${
+            className={`block h-full w-full bg-[#e9e3d8] dark:bg-[#12110f] ${
               ptpTool !== "select" ? "cursor-crosshair" : isPanning ? "cursor-grabbing" : "cursor-grab"
             }`}
             onClick={(e) => {
@@ -1078,19 +1413,19 @@ export function CncViewportCanvas({
             <g transform={`translate(${650 + pan.x} ${450 + pan.y}) scale(${zoom}) translate(-650 -450)`}>
               {/* Vacuum Pods / Clamps */}
               {showPods && [0.22, 0.78].map((rx) => [0.25, 0.75].map((ry) => (
-                <g key={`pod-${rx}-${ry}`} opacity={0.42} pointerEvents="none">
+                <g key={`pod-${rx}-${ry}`} opacity={0.48} pointerEvents="none">
                   <rect
                     x={px(ptpW * rx) - 24}
                     y={py(ptpH * ry) - 24}
                     width={48}
                     height={48}
                     rx={6}
-                    fill={isDark ? "#1e293b" : "#cbd5e1"}
-                    stroke="#f59e0b"
+                    fill={isDark ? "#26221e" : "#d9d1c3"}
+                    stroke="#c47a1f"
                     strokeWidth="1.5"
                     strokeDasharray="4 3"
                   />
-                  <circle cx={px(ptpW * rx)} cy={py(ptpH * ry)} r={7} fill="#f59e0b" fillOpacity={0.35} />
+                  <circle cx={px(ptpW * rx)} cy={py(ptpH * ry)} r={7} fill="#c47a1f" fillOpacity={0.35} />
                 </g>
               )))}
 
@@ -1098,8 +1433,8 @@ export function CncViewportCanvas({
               {activePart.shape === "poly" && activePart.outline.length > 2 ? (
                 <polygon
                   points={activePart.outline.map(([ox, oy]) => `${px(ox)},${py(oy)}`).join(" ")}
-                  fill={isDark ? "#17212e" : "#ffffff"}
-                  stroke={isDark ? "#e2e8f0" : "#0f172a"}
+                  fill={isDark ? "#241f1a" : "#fffcf6"}
+                  stroke={isDark ? "#e1dad0" : "#29241f"}
                   strokeWidth="2"
                 />
               ) : (
@@ -1108,8 +1443,8 @@ export function CncViewportCanvas({
                   y={py(ptpH)}
                   width={ptpW * ptpScale}
                   height={ptpH * ptpScale}
-                  fill={isDark ? "#17212e" : "#ffffff"}
-                  stroke={isDark ? "#e2e8f0" : "#0f172a"}
+                  fill={isDark ? "#241f1a" : "#fffcf6"}
+                  stroke={isDark ? "#e1dad0" : "#29241f"}
                   strokeWidth="2"
                 />
               )}
@@ -1239,7 +1574,7 @@ export function CncViewportCanvas({
             onPointerUp={endCanvasPan}
             onPointerCancel={endCanvasPan}
             onPointerLeave={() => setHoveredEntity(null)}
-            className={`block h-full w-full bg-slate-100 dark:bg-[#060a10] ${
+            className={`block h-full w-full bg-[#e9e3d8] dark:bg-[#12110f] ${
               arrangeSequenceActive ? "cursor-crosshair" : isPanning ? "cursor-grabbing" : "cursor-grab"
             }`}
             role="img"
@@ -1249,33 +1584,63 @@ export function CncViewportCanvas({
               <marker id="start-arrow" markerWidth="6" markerHeight="6" refX="4.5" refY="3" orient="auto">
                 <path d="M0,0 L6,3 L0,6 Z" fill={PATH_COLORS.profile} />
               </marker>
+              <linearGradient id="cnc-sheet-fill" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stopColor={sheetPalette.bgStart} />
+                <stop offset="100%" stopColor={sheetPalette.bgEnd} />
+              </linearGradient>
+              <pattern id="cnc-wood-grain" width="16" height="80" patternUnits="userSpaceOnUse">
+                <line x1="3" y1="0" x2="3" y2="80" stroke={sheetPalette.grain} strokeWidth="0.7" strokeOpacity={sheetPalette.grainOpacity} />
+                <line x1="9" y1="0" x2="9" y2="80" stroke={sheetPalette.grain} strokeWidth="1.1" strokeOpacity={sheetPalette.grainOpacity * 0.7} />
+                <line x1="14" y1="0" x2="14" y2="80" stroke={sheetPalette.grain} strokeWidth="0.6" strokeOpacity={sheetPalette.grainOpacity * 0.85} />
+              </pattern>
               <pattern id="unused-bed-hatch" width="12" height="12" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
                 <line
                   x1="0"
                   y1="0"
                   x2="0"
                   y2="12"
-                  stroke={isDark ? "#334155" : "#94a3b8"}
-                  strokeWidth="1.2"
-                  strokeOpacity={isDark ? 0.35 : 0.4}
+                  stroke={isDark ? "#4b4339" : "#b5a894"}
+                  strokeWidth="1"
+                  strokeOpacity={isDark ? 0.3 : 0.38}
                 />
               </pattern>
+              <pattern id="remnant-hatch" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(-45)">
+                <line
+                  x1="0"
+                  y1="0"
+                  x2="0"
+                  y2="10"
+                  stroke="#10b981"
+                  strokeWidth="0.9"
+                  strokeOpacity={isDark ? 0.22 : 0.2}
+                />
+              </pattern>
+              <filter id="cnc-sheet-shadow" x="-6%" y="-6%" width="114%" height="114%">
+                <feDropShadow
+                  dx="0"
+                  dy="4"
+                  stdDeviation="6"
+                  floodColor={isDark ? "#000000" : "#29241f"}
+                  floodOpacity={isDark ? 0.55 : 0.16}
+                />
+              </filter>
             </defs>
 
             <g transform={zoomTransform}>
-              {/* 1. Machine Working Bed (Full 1220 × 3050 mm Envelope) */}
+              {/* 1. Machine Working Bed Envelope */}
               <rect
                 x={machineRectSvg.x}
                 y={machineRectSvg.y}
                 width={machineRectSvg.w}
                 height={machineRectSvg.h}
-                fill={isDark ? "#0d1521" : "#dde5ef"}
-                stroke={isDark ? "#475569" : "#64748b"}
-                strokeWidth={1.6 * uiScale}
+                rx={2 * uiScale}
+                fill={isDark ? "#191714" : "#dfd8cb"}
+                stroke={isDark ? "#5a5146" : "#8c8070"}
+                strokeWidth={1.3 * uiScale}
                 strokeDasharray={`${6 * uiScale} ${4 * uiScale}`}
                 pointerEvents="none"
               />
-              {/* Unused Bed Hatch Pattern across machine bed (active sheet draws cleanly over its region) */}
+              {/* Unused Bed Hatch Pattern */}
               <rect
                 x={machineRectSvg.x}
                 y={machineRectSvg.y}
@@ -1298,9 +1663,9 @@ export function CncViewportCanvas({
                       y1={y1}
                       x2={x2}
                       y2={y2}
-                      stroke={isDark ? "#334155" : "#94a3b8"}
-                      strokeWidth={(isMajor ? 0.9 : 0.45) * uiScale}
-                      strokeOpacity={isMajor ? (isDark ? 0.45 : 0.5) : isDark ? 0.2 : 0.26}
+                      stroke={isDark ? "#453d34" : "#b0a390"}
+                      strokeWidth={(isMajor ? 0.85 : 0.4) * uiScale}
+                      strokeOpacity={isMajor ? (isDark ? 0.48 : 0.52) : isDark ? 0.2 : 0.26}
                     />
                   );
                 })}
@@ -1315,53 +1680,87 @@ export function CncViewportCanvas({
                       y1={y1}
                       x2={x2}
                       y2={y2}
-                      stroke={isDark ? "#334155" : "#94a3b8"}
-                      strokeWidth={(isMajor ? 0.9 : 0.45) * uiScale}
-                      strokeOpacity={isMajor ? (isDark ? 0.45 : 0.5) : isDark ? 0.2 : 0.26}
+                      stroke={isDark ? "#453d34" : "#b0a390"}
+                      strokeWidth={(isMajor ? 0.85 : 0.4) * uiScale}
+                      strokeOpacity={isMajor ? (isDark ? 0.48 : 0.52) : isDark ? 0.2 : 0.26}
                     />
                   );
                 })}
               </g>
 
-              {/* Bed Header Caption */}
+              {/* Bed & Sheet Summary Header Caption */}
               <text
-                x={machineRectSvg.x + 6 * uiScale}
-                y={machineRectSvg.y - 8 * uiScale}
-                fill={isDark ? "#94a3b8" : "#475569"}
+                x={machineRectSvg.x + 2 * uiScale}
+                y={machineRectSvg.y - 10 * uiScale}
+                fill={isDark ? "#c5bcb0" : "#3d3730"}
                 fontSize={10 * uiScale}
                 fontFamily="monospace"
                 fontWeight="600"
                 pointerEvents="none"
               >
-                BED {bedLayout.bedShort}×{bedLayout.bedLong}mm · SHEET {placedSheet.index + 1}: {bedLayout.sheetW}×{bedLayout.sheetH}×{placedSheet.thickness}mm ({(placedSheet.util * 100).toFixed(1)}% util)
+                {sheetPalette.label.toUpperCase()} SHEET {placedSheet.index + 1} · {bedLayout.sheetW}×{bedLayout.sheetH}×{placedSheet.thickness}mm · {(placedSheet.util * 100).toFixed(1)}% util · {placedSheet.placed.length} parts{spareKickCount > 0 ? ` (${spareKickCount} extra)` : ""}
+              </text>
+              <text
+                x={machineRectSvg.x + machineRectSvg.w - 2 * uiScale}
+                y={machineRectSvg.y - 10 * uiScale}
+                fill={isDark ? "#80766a" : "#6f6559"}
+                fontSize={9 * uiScale}
+                fontFamily="monospace"
+                textAnchor="end"
+                pointerEvents="none"
+              >
+                Bed {bedLayout.bedShort}×{bedLayout.bedLong}mm
               </text>
 
-              {/* Unused Bed Strip Label when sheet < bed */}
-              {bedLayout.totalLong - bedLayout.sheetSpanLong >= 120 && (
+              {/* Unused Bed Strip Label when sheet < bed (only in Full Bed view) */}
+              {canvasScope === "bed" && bedLayout.totalLong - bedLayout.sheetSpanLong >= 120 && (
                 <text
                   x={bedToSvg((bedLayout.sheetSpanLong + bedLayout.totalLong) / 2, bedLayout.totalShort / 2)[0]}
                   y={bedToSvg((bedLayout.sheetSpanLong + bedLayout.totalLong) / 2, bedLayout.totalShort / 2)[1]}
-                  fill={isDark ? "#64748b" : "#475569"}
-                  fontSize={10 * uiScale}
+                  fill={isDark ? "#73695e" : "#6f6559"}
+                  fontSize={9.5 * uiScale}
                   fontFamily="monospace"
+                  letterSpacing="0.06em"
                   textAnchor="middle"
                   pointerEvents="none"
                 >
-                  UNUSED BED ({Math.round(bedLayout.totalLong - bedLayout.sheetSpanLong)}mm)
+                  UNUSED BED · {Math.round(bedLayout.totalLong - bedLayout.sheetSpanLong)}mm
                 </text>
               )}
 
-              {/* 2. Active Material Sheet Stock (True 1:1 Position inside Machine Bed) */}
+              {/* 2. Active Material Sheet Stock (Bold Border + Realistic Board Surface) */}
               <rect
                 x={sheetRectSvg.x}
                 y={sheetRectSvg.y}
                 width={sheetRectSvg.w}
                 height={sheetRectSvg.h}
-                fill={isDark ? "#152132" : "#f8fafc"}
-                stroke={isDark ? "#94a3b8" : "#334155"}
-                strokeWidth={1.8 * uiScale}
+                fill="url(#cnc-sheet-fill)"
+                filter="url(#cnc-sheet-shadow)"
                 pointerEvents="none"
               />
+              {/* Crisp subtle outer halo so the board boundary stands out unmistakably */}
+              <rect
+                x={sheetRectSvg.x - 1.5 * uiScale}
+                y={sheetRectSvg.y - 1.5 * uiScale}
+                width={sheetRectSvg.w + 3 * uiScale}
+                height={sheetRectSvg.h + 3 * uiScale}
+                fill="none"
+                stroke={isDark ? "#e0a458" : "#a85b14"}
+                strokeOpacity={0.28}
+                strokeWidth={3.6 * uiScale}
+                pointerEvents="none"
+              />
+              <rect
+                x={sheetRectSvg.x}
+                y={sheetRectSvg.y}
+                width={sheetRectSvg.w}
+                height={sheetRectSvg.h}
+                fill="url(#cnc-wood-grain)"
+                stroke={isDark ? "#f0dfc4" : "#29241f"}
+                strokeWidth={3 * uiScale}
+                pointerEvents="none"
+              />
+
               {/* Nesting Sheet Margin Safe Zone */}
               {margin > 0 && (() => {
                 const [maX, maY] = sxy(margin, margin);
@@ -1373,7 +1772,7 @@ export function CncViewportCanvas({
                     width={Math.abs(mbX - maX)}
                     height={Math.abs(mbY - maY)}
                     fill="none"
-                    stroke={isDark ? "#38bdf8" : "#0284c7"}
+                    stroke={isDark ? "#e0a458" : "#a85b14"}
                     strokeOpacity={0.28}
                     strokeWidth={0.9 * uiScale}
                     strokeDasharray={`${4 * uiScale} ${3 * uiScale}`}
@@ -1382,22 +1781,76 @@ export function CncViewportCanvas({
                 );
               })()}
 
-              {/* 3. Millimeter Drafting Rulers (Bottom & Left Bed Edges) */}
-              <g pointerEvents="none" fontFamily="monospace" fontSize={8.5 * uiScale} fill={isDark ? "#64748b" : "#475569"}>
+              {/* Usable Offcut / Remnant Regions */}
+              {visibleOffcuts.map((o, oi) => {
+                const [oaX, oaY] = sxy(o.x + margin, o.y + margin);
+                const [obX, obY] = sxy(o.x + margin + o.w, o.y + margin + o.h);
+                const rx = Math.min(oaX, obX);
+                const ry = Math.min(oaY, obY);
+                const rw = Math.abs(obX - oaX);
+                const rh = Math.abs(obY - oaY);
+                const showOffcutLabel = rw * zoom >= 56 && rh * zoom >= 28;
+                return (
+                  <g key={`offcut-${oi}`} pointerEvents="none">
+                    <rect
+                      x={rx}
+                      y={ry}
+                      width={rw}
+                      height={rh}
+                      fill="url(#remnant-hatch)"
+                      stroke="#10b981"
+                      strokeOpacity={0.45}
+                      strokeWidth={0.9 * uiScale}
+                      strokeDasharray={`${4 * uiScale} ${3 * uiScale}`}
+                    />
+                    {showOffcutLabel && (
+                      <text
+                        x={rx + rw / 2}
+                        y={ry + rh / 2 + 3 * uiScale}
+                        fill={isDark ? "#6ee7b7" : "#047857"}
+                        fontSize={8 * uiScale}
+                        fontFamily="monospace"
+                        fontWeight="600"
+                        textAnchor="middle"
+                        opacity={0.78}
+                      >
+                        {Math.round(o.w)}×{Math.round(o.h)}
+                      </text>
+                    )}
+                  </g>
+                );
+              })}
+
+              {/* 3. Precision Graduated Millimeter Rulers (Bottom & Left Bed Edges) */}
+              <g pointerEvents="none" fontFamily="monospace" fontSize={8.5 * uiScale} fill={isDark ? "#80766a" : "#564e44"}>
                 <line
                   x1={bedLeft}
                   y1={bedBottom + 4 * uiScale}
                   x2={bedLeft + bedPixelW}
                   y2={bedBottom + 4 * uiScale}
-                  stroke={isDark ? "#334155" : "#94a3b8"}
+                  stroke={isDark ? "#453d34" : "#9c8f7d"}
                   strokeWidth={1 * uiScale}
                 />
+                {xMinorTicks.map((mm) => {
+                  const tx = bedLeft + mm * baseScale;
+                  return (
+                    <line
+                      key={`xmt-${mm}`}
+                      x1={tx}
+                      y1={bedBottom + 4 * uiScale}
+                      x2={tx}
+                      y2={bedBottom + 7 * uiScale}
+                      stroke={isDark ? "#3b342c" : "#b5a894"}
+                      strokeWidth={0.75 * uiScale}
+                    />
+                  );
+                })}
                 {xTicks.map((mm) => {
                   const tx = bedLeft + mm * baseScale;
                   return (
                     <g key={`xt-${mm}`}>
-                      <line x1={tx} y1={bedBottom + 4 * uiScale} x2={tx} y2={bedBottom + 9 * uiScale} stroke={isDark ? "#475569" : "#64748b"} strokeWidth={1 * uiScale} />
-                      <text x={tx} y={bedBottom + 19 * uiScale} textAnchor="middle">
+                      <line x1={tx} y1={bedBottom + 4 * uiScale} x2={tx} y2={bedBottom + 10 * uiScale} stroke={isDark ? "#6f6559" : "#6f6559"} strokeWidth={1 * uiScale} />
+                      <text x={tx} y={bedBottom + 20 * uiScale} textAnchor="middle">
                         {mm}
                       </text>
                     </g>
@@ -1408,15 +1861,29 @@ export function CncViewportCanvas({
                   y1={bedTop}
                   x2={bedLeft - 4 * uiScale}
                   y2={bedBottom}
-                  stroke={isDark ? "#334155" : "#94a3b8"}
+                  stroke={isDark ? "#453d34" : "#9c8f7d"}
                   strokeWidth={1 * uiScale}
                 />
+                {yMinorTicks.map((mm) => {
+                  const ty = bedBottom - mm * baseScale;
+                  return (
+                    <line
+                      key={`ymt-${mm}`}
+                      x1={bedLeft - 7 * uiScale}
+                      y1={ty}
+                      x2={bedLeft - 4 * uiScale}
+                      y2={ty}
+                      stroke={isDark ? "#3b342c" : "#b5a894"}
+                      strokeWidth={0.75 * uiScale}
+                    />
+                  );
+                })}
                 {yTicks.map((mm) => {
                   const ty = bedBottom - mm * baseScale;
                   return (
                     <g key={`yt-${mm}`}>
-                      <line x1={bedLeft - 9 * uiScale} y1={ty} x2={bedLeft - 4 * uiScale} y2={ty} stroke={isDark ? "#475569" : "#64748b"} strokeWidth={1 * uiScale} />
-                      <text x={bedLeft - 12 * uiScale} y={ty + 3 * uiScale} textAnchor="end">
+                      <line x1={bedLeft - 10 * uiScale} y1={ty} x2={bedLeft - 4 * uiScale} y2={ty} stroke={isDark ? "#6f6559" : "#6f6559"} strokeWidth={1 * uiScale} />
+                      <text x={bedLeft - 13 * uiScale} y={ty + 3 * uiScale} textAnchor="end">
                         {mm}
                       </text>
                     </g>
@@ -1424,7 +1891,7 @@ export function CncViewportCanvas({
                 })}
               </g>
 
-              {/* 4. Nested Parts with Progressive CAD Details (Edge Banding, Dimensions, Holes, Grooves, Cut Order) */}
+              {/* 4. Nested Parts with Studio CAD Details */}
               {placedSheet.placed.map((placed, index) => {
                 const outline = placedOutline(placed).map(([x, y]) => [x + placed.x + margin, y + placed.y + margin] as [number, number]);
                 const svgOutline = outline.map(([x, y]) => sxy(x, y));
@@ -1432,22 +1899,31 @@ export function CncViewportCanvas({
                 const isFocused = focusBoard === null || focusBoard === index;
                 const pKey = partCanonicalKey(placed.part);
                 const isLocked = Boolean(lockedPlacements[pKey]);
+                const isSpareKick = isSpareToeKickPart(placed.part);
                 const cutSequence = cutSequenceByPart.get(index) ?? index + 1;
                 const isPickedInSequence = arrangeSequenceActive && arrangePickedOrder.includes(index);
 
                 const [centerX, centerY] = sxy(placed.x + margin + placed.w / 2, placed.y + margin + placed.h / 2);
                 const xs = svgOutline.map(([x]) => x);
                 const ys = svgOutline.map(([, y]) => y);
-                const boardSvgW = Math.max(...xs) - Math.min(...xs);
-                const boardSvgH = Math.max(...ys) - Math.min(...ys);
+                const minX = Math.min(...xs);
+                const minY = Math.min(...ys);
+                const boardSvgW = Math.max(...xs) - minX;
+                const boardSvgH = Math.max(...ys) - minY;
                 const boardScreenW = boardSvgW * zoom;
                 const boardScreenH = boardSvgH * zoom;
 
-                const showName = boardScreenW >= 54 && boardScreenH >= 24;
-                const showDims = boardScreenW >= 82 && boardScreenH >= 42;
+                const isNarrowVertical = boardScreenH > boardScreenW * 1.45 && boardScreenW < 78 && boardScreenH >= 68;
+                const labelSpan = isNarrowVertical ? boardScreenH : boardScreenW;
+                const labelThick = isNarrowVertical ? boardScreenW : boardScreenH;
+                const showName = labelSpan >= 50 && labelThick >= 20;
+                const showDims = labelSpan >= 76 && labelThick >= 34;
+                const showCab = labelSpan >= 104 && labelThick >= 58 && !isSpareKick && !isNarrowVertical;
                 const showFeatureDetails = boardScreenW >= 120 || focusBoard === index || zoom >= 2.2;
-                const badgeW = Math.max(20, String(cutSequence).length * 7 + (isLocked ? 14 : 8)) * uiScale;
-                const badgeH = 15 * uiScale;
+                const badgeText = isLocked ? `L#${String(cutSequence).padStart(2, "0")}` : `#${String(cutSequence).padStart(2, "0")}`;
+                const badgeW = Math.max(22, badgeText.length * 5.8 + 8) * uiScale;
+                const badgeH = 14 * uiScale;
+                const useCornerBadge = boardScreenW >= 88 && boardScreenH >= 52;
 
                 // Edge banding segments mapped accurately through part rotation
                 const bandEdges: { key: string; a: [number, number]; b: [number, number] }[] = [];
@@ -1479,6 +1955,23 @@ export function CncViewportCanvas({
                     b: sxy(...partLocalToSheet(placed, margin, placed.part.w - 2, placed.part.h - 4)),
                   });
                 }
+
+                const partFill = isPickedInSequence
+                  ? isDark ? "#134e4a" : "#ccfbf1"
+                  : isSpareKick
+                    ? isDark ? "#0d2e24" : "#ecfdf5"
+                    : focusBoard === index
+                      ? isDark ? "#332b21" : "#f7ebd5"
+                      : isDark ? "#201c17" : "#fffdf8";
+                const partStroke = isPickedInSequence
+                  ? "#14b8a6"
+                  : isSpareKick
+                    ? "#10b981"
+                    : isLocked
+                      ? "#d97706"
+                      : focusBoard === index
+                        ? isDark ? "#e0a458" : "#a85b14"
+                        : isDark ? "#9f9382" : "#3d3730";
 
                 return (
                   <g
@@ -1519,18 +2012,12 @@ export function CncViewportCanvas({
                   >
                     <polygon
                       points={polygon}
-                      fill={
-                        isPickedInSequence
-                          ? isDark ? "#0f3b3a" : "#ccfbf1"
-                          : focusBoard === index
-                            ? isDark ? "#2a394e" : "#cbd5e1"
-                            : isDark ? "#1a2738" : "#ffffff"
-                      }
-                      fillOpacity={isPickedInSequence ? 0.6 : focusBoard === index ? 0.62 : isDark ? 0.42 : 0.92}
-                      stroke={isPickedInSequence ? "#14b8a6" : isLocked ? "#f59e0b" : focusBoard === index ? "#38bdf8" : isDark ? "#cbd5e1" : "#0f172a"}
-                      strokeWidth={(isPickedInSequence || isLocked || focusBoard === index ? 2.2 : 1.35) * uiScale}
-                      strokeDasharray={isLocked ? `${5 * uiScale} ${3 * uiScale}` : undefined}
-                      opacity={isFocused ? 1 : 0.35}
+                      fill={partFill}
+                      fillOpacity={isPickedInSequence ? 0.8 : isSpareKick ? 0.9 : focusBoard === index ? 0.95 : isDark ? 0.86 : 0.97}
+                      stroke={partStroke}
+                      strokeWidth={(isPickedInSequence || isLocked || focusBoard === index ? 2.9 : 1.85) * uiScale}
+                      strokeDasharray={isSpareKick || isLocked ? `${6 * uiScale} ${3.5 * uiScale}` : undefined}
+                      opacity={isFocused ? 1 : 0.34}
                     />
                     <title>{`#${cutSequence} · ${placed.part.name} · ${placed.w}×${placed.h}mm (Double-click to zoom)`}</title>
 
@@ -1542,65 +2029,146 @@ export function CncViewportCanvas({
                         y1={be.a[1]}
                         x2={be.b[0]}
                         y2={be.b[1]}
-                        stroke="#14b8a6"
-                        strokeWidth={2 * uiScale}
-                        strokeDasharray={`${3 * uiScale} ${2 * uiScale}`}
-                        opacity={isFocused ? 0.85 : 0.25}
+                        stroke="#0d9488"
+                        strokeWidth={2.2 * uiScale}
+                        strokeDasharray={`${3.5 * uiScale} ${2 * uiScale}`}
+                        opacity={isFocused ? 0.88 : 0.25}
                         pointerEvents="none"
                       />
                     ))}
 
-                    {/* Cut Sequence Badge */}
-                    <g pointerEvents="none" opacity={isFocused ? 1 : 0.35}>
-                      <rect
-                        x={centerX - badgeW / 2}
-                        y={centerY - badgeH - (showName ? 2 * uiScale : -badgeH / 2)}
-                        width={badgeW}
-                        height={badgeH}
-                        rx={3 * uiScale}
-                        fill={isPickedInSequence ? "#0d9488" : isDark ? "#0f172a" : "#fef3c7"}
-                        stroke={isPickedInSequence ? "#5eead4" : isLocked ? "#f59e0b" : isDark ? "#fbbf24" : "#b45309"}
-                        strokeWidth={0.9 * uiScale}
-                      />
-                      <text
-                        x={centerX}
-                        y={centerY - (showName ? 5 * uiScale : -3 * uiScale)}
-                        fill={isPickedInSequence ? "#ffffff" : isDark ? "#fcd34d" : "#92400e"}
-                        fontSize={8.5 * uiScale}
-                        fontWeight="700"
-                        fontFamily="monospace"
-                        textAnchor="middle"
-                      >
-                        {isLocked ? "L#" : "#"}{String(cutSequence).padStart(2, "0")}
-                      </text>
-                    </g>
+                    {/* Cut Sequence Badge (Top-Left Corner on spacious parts, centered pill otherwise) */}
+                    {useCornerBadge ? (
+                      <g pointerEvents="none" opacity={isFocused ? 1 : 0.35}>
+                        <rect
+                          x={minX + 5 * uiScale}
+                          y={minY + 5 * uiScale}
+                          width={badgeW}
+                          height={badgeH}
+                          rx={2.5 * uiScale}
+                          fill={isPickedInSequence ? "#0d9488" : isSpareKick ? "#059669" : isDark ? "#12110f" : "#f6efe1"}
+                          stroke={isPickedInSequence ? "#5eead4" : isSpareKick ? "#34d399" : isLocked ? "#f59e0b" : isDark ? "#e0a458" : "#a85b14"}
+                          strokeWidth={0.85 * uiScale}
+                        />
+                        <text
+                          x={minX + 5 * uiScale + badgeW / 2}
+                          y={minY + 5 * uiScale + 10 * uiScale}
+                          fill={isPickedInSequence || isSpareKick ? "#ffffff" : isDark ? "#f4d3a1" : "#8c4810"}
+                          fontSize={8 * uiScale}
+                          fontWeight="700"
+                          fontFamily="monospace"
+                          textAnchor="middle"
+                        >
+                          {badgeText}
+                        </text>
+                        {isSpareKick && (
+                          <text
+                            x={minX + 10 * uiScale + badgeW}
+                            y={minY + 15 * uiScale}
+                            fill={isDark ? "#6ee7b7" : "#047857"}
+                            fontSize={7.5 * uiScale}
+                            fontWeight="700"
+                            fontFamily="monospace"
+                          >
+                            EXTRA
+                          </text>
+                        )}
+                      </g>
+                    ) : !isNarrowVertical ? (
+                      <g pointerEvents="none" opacity={isFocused ? 1 : 0.35}>
+                        <rect
+                          x={centerX - badgeW / 2}
+                          y={centerY - badgeH - (showName ? 1 * uiScale : -badgeH / 2)}
+                          width={badgeW}
+                          height={badgeH}
+                          rx={2.5 * uiScale}
+                          fill={isPickedInSequence ? "#0d9488" : isSpareKick ? "#059669" : isDark ? "#12110f" : "#f6efe1"}
+                          stroke={isPickedInSequence ? "#5eead4" : isSpareKick ? "#34d399" : isLocked ? "#f59e0b" : isDark ? "#e0a458" : "#a85b14"}
+                          strokeWidth={0.85 * uiScale}
+                        />
+                        <text
+                          x={centerX}
+                          y={centerY - (showName ? 4.5 * uiScale : -3 * uiScale)}
+                          fill={isPickedInSequence || isSpareKick ? "#ffffff" : isDark ? "#f4d3a1" : "#8c4810"}
+                          fontSize={8 * uiScale}
+                          fontWeight="700"
+                          fontFamily="monospace"
+                          textAnchor="middle"
+                        >
+                          {badgeText}
+                        </text>
+                      </g>
+                    ) : null}
 
-                    {/* Progressive Part Name & Dimensions */}
-                    {showName && (
-                      <text
-                        x={centerX}
-                        y={centerY + 9 * uiScale}
-                        fill={isFocused ? (isDark ? "#f8fafc" : "#0f172a") : "#64748b"}
-                        fontSize={9 * uiScale}
-                        fontWeight="600"
-                        textAnchor="middle"
-                        pointerEvents="none"
-                      >
-                        {placed.part.name.slice(0, Math.max(5, Math.floor(boardScreenW / 6.5)))}
-                      </text>
-                    )}
-                    {showDims && (
-                      <text
-                        x={centerX}
-                        y={centerY + 20 * uiScale}
-                        fill={isFocused ? (isDark ? "#94a3b8" : "#475569") : "#64748b"}
-                        fontSize={8 * uiScale}
-                        fontFamily="monospace"
-                        textAnchor="middle"
-                        pointerEvents="none"
-                      >
-                        {Math.round(placed.w)}×{Math.round(placed.h)}
-                      </text>
+                    {/* Progressive Part Name, Dimensions & Cabinet Tag */}
+                    {isNarrowVertical ? (
+                      <g transform={`translate(${centerX} ${centerY}) rotate(-90)`} pointerEvents="none" opacity={isFocused ? 1 : 0.35}>
+                        {showName && (
+                          <text
+                            x={0}
+                            y={showDims ? -1.5 * uiScale : 3 * uiScale}
+                            fill={isSpareKick ? (isDark ? "#a7f3d0" : "#065f46") : isDark ? "#f5f1eb" : "#1a1612"}
+                            fontSize={8.5 * uiScale}
+                            fontWeight="600"
+                            textAnchor="middle"
+                          >
+                            {`${badgeText} ${placed.part.name}`.slice(0, Math.max(8, Math.floor(labelSpan / 6)))}
+                          </text>
+                        )}
+                        {showDims && (
+                          <text
+                            x={0}
+                            y={9 * uiScale}
+                            fill={isSpareKick ? (isDark ? "#6ee7b7" : "#047857") : isDark ? "#a2988b" : "#564e44"}
+                            fontSize={7.5 * uiScale}
+                            fontFamily="monospace"
+                            textAnchor="middle"
+                          >
+                            {Math.round(placed.w)}×{Math.round(placed.h)}
+                          </text>
+                        )}
+                      </g>
+                    ) : (
+                      <>
+                        {showName && (
+                          <text
+                            x={centerX}
+                            y={centerY + (useCornerBadge ? -1 * uiScale : 10 * uiScale)}
+                            fill={isFocused ? (isSpareKick ? (isDark ? "#a7f3d0" : "#065f46") : isDark ? "#f5f1eb" : "#1a1612") : "#6f6559"}
+                            fontSize={9 * uiScale}
+                            fontWeight="600"
+                            textAnchor="middle"
+                            pointerEvents="none"
+                          >
+                            {placed.part.name.slice(0, Math.max(5, Math.floor(boardScreenW / 6.2)))}
+                          </text>
+                        )}
+                        {showDims && (
+                          <text
+                            x={centerX}
+                            y={centerY + (useCornerBadge ? 10.5 * uiScale : 20.5 * uiScale)}
+                            fill={isFocused ? (isSpareKick ? (isDark ? "#6ee7b7" : "#047857") : isDark ? "#b5aba0" : "#564e44") : "#6f6559"}
+                            fontSize={8 * uiScale}
+                            fontFamily="monospace"
+                            textAnchor="middle"
+                            pointerEvents="none"
+                          >
+                            {Math.round(placed.w)}×{Math.round(placed.h)}
+                          </text>
+                        )}
+                        {showCab && (
+                          <text
+                            x={centerX}
+                            y={centerY + 21 * uiScale}
+                            fill={isDark ? "#80766a" : "#73685b"}
+                            fontSize={7.5 * uiScale}
+                            textAnchor="middle"
+                            pointerEvents="none"
+                          >
+                            {placed.part.cabName.slice(0, Math.max(6, Math.floor(boardScreenW / 7)))}
+                          </text>
+                        )}
+                      </>
                     )}
 
                     {/* Progressive Grooves & Holes Metadata Details */}
@@ -1853,7 +2421,7 @@ export function CncViewportCanvas({
                     width={5.2 * uiScale}
                     height={5.2 * uiScale}
                     rx={1 * uiScale}
-                    fill={isDark ? "#060a10" : "#ffffff"}
+                    fill={isDark ? "#12110f" : "#ffffff"}
                     stroke="#0284c7"
                     strokeWidth={1.4 * uiScale}
                     pointerEvents="none"
@@ -2018,79 +2586,216 @@ export function CncViewportCanvas({
           <div className="text-xs text-ink-400">Select parts or sheets to inspect toolpaths.</div>
         )}
 
-        {/* Quick floating lock & start-node controls when a board is focused in Nesting Mode */}
-        {mode === "nesting" && viewMode === "2d" && placedSheet && focusBoard != null && placedSheet.placed[focusBoard] && (
-          <div className="absolute bottom-3 left-3 z-20 flex flex-wrap items-center gap-1.5 rounded-[4px] border border-slate-300 dark:border-white/[0.15] bg-white/95 dark:bg-[#09101a]/95 px-2.5 py-1 shadow-md text-[10.5px]">
-            <span className="font-semibold text-ink-100">{placedSheet.placed[focusBoard].part.name}</span>
-            <Btn
-              size="sm"
-              variant={lockedPlacements[partCanonicalKey(placedSheet.placed[focusBoard].part)] ? "warn" : "default"}
-              className="!py-0.5 !px-1.5 text-[10px]"
-              onClick={() => onToggleLockPart(partCanonicalKey(placedSheet.placed[focusBoard].part))}
-            >
-              {lockedPlacements[partCanonicalKey(placedSheet.placed[focusBoard].part)]
-                ? <><Lock size={10} /> Locked</>
-                : <><Unlock size={10} /> Lock Part</>}
-            </Btn>
-            {onResetPartStartNode && defaultStartNodes && startNodesByPart[focusBoard] !== defaultStartNodes[focusBoard] && (
+        {/* Quick floating lock, delete-spare & start-node controls when a board is focused in Nesting Mode */}
+        {mode === "nesting" && viewMode === "2d" && placedSheet && focusBoard != null && placedSheet.placed[focusBoard] && (() => {
+          const focusedPlaced = placedSheet.placed[focusBoard];
+          const focusedIsSpareKick = isSpareToeKickPart(focusedPlaced.part);
+          return (
+            <div className="absolute bottom-3 left-3 z-20 flex flex-wrap items-center gap-1.5 rounded-[5px] border border-stone-300 dark:border-white/[0.15] bg-white/95 dark:bg-[#1a1714]/95 px-2.5 py-1.5 shadow-md text-[10.5px]">
+              <span className="font-semibold text-ink-100">{focusedPlaced.part.name}</span>
+              {focusedIsSpareKick && (
+                <span className="rounded-[3px] border border-emerald-500/40 bg-emerald-500/12 px-1 py-0.5 text-[9px] font-bold uppercase tracking-wide text-emerald-700 dark:text-emerald-300">
+                  Extra
+                </span>
+              )}
+              {focusedIsSpareKick && onDeleteSpareKick && (
+                <Btn
+                  size="sm"
+                  variant="danger"
+                  className="!py-0.5 !px-1.5 text-[10px]"
+                  onClick={() => onDeleteSpareKick(focusBoard)}
+                  title="Remove this extra 115mm toe kick and restore the leftover remnant (Delete)"
+                >
+                  <Trash2 size={10} /> Delete Extra Kick
+                </Btn>
+              )}
               <Btn
                 size="sm"
-                variant="default"
+                variant={lockedPlacements[partCanonicalKey(focusedPlaced.part)] ? "warn" : "default"}
                 className="!py-0.5 !px-1.5 text-[10px]"
-                onClick={() => onResetPartStartNode(focusBoard)}
-                title="Snap start cut point to the midpoint of the part's bottom-most edge"
+                onClick={() => onToggleLockPart(partCanonicalKey(focusedPlaced.part))}
               >
-                Bottom Midpoint
+                {lockedPlacements[partCanonicalKey(focusedPlaced.part)]
+                  ? <><Lock size={10} /> Locked</>
+                  : <><Unlock size={10} /> Lock Part</>}
               </Btn>
-            )}
-            <Btn size="sm" variant="ghost" className="!py-0.5 !px-1 text-[10px]" onClick={() => onFocusBoard(null)}>Clear Focus</Btn>
+              {onResetPartStartNode && defaultStartNodes && startNodesByPart[focusBoard] !== defaultStartNodes[focusBoard] && (
+                <Btn
+                  size="sm"
+                  variant="default"
+                  className="!py-0.5 !px-1.5 text-[10px]"
+                  onClick={() => onResetPartStartNode(focusBoard)}
+                  title="Snap start cut point to the midpoint of the part's bottom-most edge"
+                >
+                  Bottom Midpoint
+                </Btn>
+              )}
+              <Btn size="sm" variant="ghost" className="!py-0.5 !px-1 text-[10px]" onClick={() => onFocusBoard(null)}>Clear Focus</Btn>
+            </div>
+          );
+        })()}
+
+        {/* Unobtrusive Inline Sheet Legend (bottom-left when no part is focused) */}
+        {mode === "nesting" && viewMode === "2d" && placedSheet && focusBoard == null && (
+          <div className="pointer-events-none absolute bottom-2.5 left-3 z-10 hidden md:flex items-center gap-2.5 rounded-[4px] border border-stone-300/70 dark:border-white/[0.08] bg-white/88 dark:bg-[#1a1714]/88 px-2.5 py-1 text-[9.5px] text-ink-300 backdrop-blur-xs">
+            <span className="inline-flex items-center gap-1"><span className="h-0.5 w-3 inline-block rounded-full" style={{ backgroundColor: PATH_COLORS.profile }} /> Profile</span>
+            <span className="inline-flex items-center gap-1"><span className="h-1.5 w-1.5 inline-block rounded-full" style={{ backgroundColor: PATH_COLORS.hole }} /> Bore</span>
+            <span className="inline-flex items-center gap-1"><span className="h-0.5 w-3 inline-block rounded-full" style={{ backgroundColor: PATH_COLORS.groove }} /> Groove</span>
+            <span className="inline-flex items-center gap-1"><span className="h-0.5 w-3 inline-block border-t border-dashed border-teal-600" /> Band</span>
+            <span className="inline-flex items-center gap-1"><span className="h-2 w-2.5 inline-block border border-dashed border-emerald-500 bg-emerald-500/15" /> {spareKickCount > 0 ? "Extra / Remnant" : "Remnant"}</span>
           </div>
         )}
 
         {/* 2D Bed Navigation Tip (bottom-right subtle hint) */}
         {mode === "nesting" && viewMode === "2d" && placedSheet && (
-          <div className="pointer-events-none absolute bottom-2 right-2.5 z-10 hidden sm:flex items-center gap-2 rounded-[3px] border border-slate-300/70 dark:border-white/[0.08] bg-white/85 dark:bg-[#09101a]/85 px-2 py-0.5 font-mono text-[9.5px] text-ink-400">
-            <span>Wheel zoom · Drag empty bed pan · Dbl-click part focus</span>
+          <div className="pointer-events-none absolute bottom-2.5 right-3 z-10 hidden sm:flex items-center gap-2 rounded-[4px] border border-stone-300/60 dark:border-white/[0.08] bg-white/85 dark:bg-[#1a1714]/85 px-2.5 py-1 font-mono text-[9.5px] text-ink-400">
+            <span>Wheel zoom · Drag pan · Dbl-click part focus</span>
           </div>
         )}
 
         {mode === "point-to-point" && ptpTool !== "select" && (
-          <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 rounded-[4px] border border-sky-500/40 bg-white/95 dark:bg-[#09101a]/95 px-2.5 py-1 text-[10.5px] text-sky-700 dark:text-sky-200 shadow-sm">
+          <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 rounded-[5px] border border-sky-500/40 bg-white/95 dark:bg-[#1a1714]/95 px-3 py-1 text-[10.5px] font-medium text-sky-700 dark:text-sky-200 shadow-sm">
             <Crosshair size={12} /> Click anywhere on the panel to place a {ptpTool === "drill-edge" ? "horizontal edge bore" : ptpTool === "pocket" ? "rectangular pocket" : "vertical bore"}
           </div>
         )}
       </div>
 
-      {/* Simulation Transport & Telemetry Bar */}
-      <div className="shrink-0 border-t border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0b121e] px-2.5 py-1.5 space-y-1">
+      {/* IMMERSIVE RIGHT RAIL (Sheet Pager + Simulation Controls + Live Readouts + Quick Actions) */}
+      {useSideRails && (
+        <aside
+          className="w-full lg:w-[168px] shrink-0 border-t lg:border-t-0 lg:border-l border-stone-200/90 dark:border-white/[0.08] bg-white dark:bg-[#1a1714] p-2 overflow-y-auto overscroll-contain flex flex-col gap-2"
+          aria-label="Sheet Switcher and Simulation Controls"
+        >
+          {mode === "nesting" && placedSheet && (
+            <div className="space-y-1">
+              <div className="text-[9.5px] font-semibold text-ink-400 px-0.5">Sheet</div>
+              <div className="flex items-center justify-between rounded-[4px] border border-stone-200 dark:border-white/[0.1] bg-stone-50 dark:bg-black/20 px-1 py-0.5">
+                <Btn size="sm" variant="ghost" className="!p-0.5" disabled={activeSheetIndex <= 0} onClick={() => onSheetIndexChange(activeSheetIndex - 1)} title="Previous sheet"><ChevronLeft size={13} /></Btn>
+                <span className="font-mono text-[10.5px] font-semibold text-ink-100 tabular-nums">
+                  {activeSheetIndex + 1} / {allSheets.length}
+                </span>
+                <Btn size="sm" variant="ghost" className="!p-0.5" disabled={activeSheetIndex >= allSheets.length - 1} onClick={() => onSheetIndexChange(activeSheetIndex + 1)} title="Next sheet"><ChevronRight size={13} /></Btn>
+              </div>
+              <div className="font-mono text-[9.5px] tabular-nums text-ink-400 px-0.5 leading-snug">
+                <div className="text-ink-200 font-medium truncate">{activeSheetLabel || sheetPalette.label}</div>
+                <div>{bedLayout.sheetW}×{bedLayout.sheetH}×{placedSheet.thickness}mm</div>
+                <div>{(placedSheet.util * 100).toFixed(1)}% · {placedSheet.placed.length}p{spareKickCount > 0 ? ` (+${spareKickCount})` : ""}</div>
+              </div>
+            </div>
+          )}
+
+          <div className="space-y-1.5 border-t border-stone-200/70 dark:border-white/[0.06] pt-2">
+            <div className="text-[9.5px] font-semibold text-ink-400 px-0.5">Simulation</div>
+            <Btn
+              size="sm"
+              variant="primary"
+              className="w-full justify-center !py-1.5 text-[10.5px] font-semibold"
+              disabled={!hasSimData && !playing}
+              onClick={onTogglePlay}
+            >
+              {playing ? <Pause size={12} /> : <Play size={12} />} {playing ? "Pause" : "Simulate"}
+            </Btn>
+            <Btn
+              size="sm"
+              variant="ghost"
+              className="w-full justify-center !py-0.5 text-[10px]"
+              disabled={(!hasSimData && progress <= 0 && !playing) || (progress <= 0 && !playing)}
+              onClick={onStopSimulation}
+            >
+              <Square size={10} /> Reset
+            </Btn>
+            <div className="grid grid-cols-2 gap-1">
+              <Btn size="sm" variant="default" className="justify-center !py-0.5 !px-1 text-[10px]" disabled={useSimBackplot ? activeLineNumber == null || activeLineNumber <= (simTimeline.lineStops[0]?.lineNumber ?? 0) : backplot.completedLineCount <= 0} onClick={() => onStepLine(-1)}>
+                <SkipBack size={10} /> Step-
+              </Btn>
+              <Btn size="sm" variant="default" className="justify-center !py-0.5 !px-1 text-[10px]" disabled={useSimBackplot ? progress >= 100 : backplot.completedLineCount >= backplot.lineProgress.length} onClick={() => onStepLine(1)}>
+                <SkipForward size={10} /> Step+
+              </Btn>
+              <Btn size="sm" variant="ghost" className="justify-center !py-0.5 !px-1 text-[9.5px]" disabled={activeOperationIdx <= 0} onClick={() => onJumpOperation(Math.max(0, activeOperationIdx - 1))}>
+                Prev Op
+              </Btn>
+              <Btn size="sm" variant="ghost" className="justify-center !py-0.5 !px-1 text-[9.5px]" disabled={activeOperationIdx >= totalOperations - 1} onClick={() => onJumpOperation(Math.min(totalOperations - 1, activeOperationIdx + 1))}>
+                Next Op
+              </Btn>
+            </div>
+            <label className="block space-y-0.5 font-mono text-[9.5px] text-ink-300 tabular-nums">
+              <div className="flex items-center justify-between">
+                <span className="font-sans text-ink-400">Progress</span>
+                <span>{Math.round(progress)}%</span>
+              </div>
+              <input
+                className="w-full accent-sky-600 dark:accent-sky-400"
+                type="range"
+                min="0"
+                max="100"
+                step="0.1"
+                value={progress}
+                onChange={(e) => onChangeProgress(Number(e.target.value))}
+                aria-label="Simulation progress scrubber"
+              />
+            </label>
+            <select className="inp !w-full !py-0.5 !px-2 !pr-6 text-[10px] font-mono" value={playbackSpeed} onChange={(e) => onChangePlaybackSpeed(Number(e.target.value))} aria-label="Simulation speed">
+              <option value="0.25">0.25× Speed</option><option value="0.5">0.5× Speed</option><option value="1">1× Speed</option><option value="2">2× Speed</option><option value="4">4× Speed</option><option value="8">8× Speed</option>
+            </select>
+          </div>
+
+          <div className="space-y-1 border-t border-stone-200/70 dark:border-white/[0.06] pt-2 font-mono text-[9.5px] tabular-nums text-ink-400">
+            <div className="flex justify-between gap-1">
+              <span className="font-sans">Op</span>
+              <b className="text-ink-100 truncate">{activeOperation ? `${activeOperationIdx + 1}/${totalOperations}` : "Idle"}</b>
+            </div>
+            <div className="flex justify-between gap-1">
+              <span className="font-sans">Tool</span>
+              <b className="text-sky-700 dark:text-sky-300">{activeOperation ? `T${activeOperation.toolNumber} Ø${activeOperation.toolDiameter}` : `T${toolNumbers.join(",") || "—"}`}</b>
+            </div>
+            <div className="flex justify-between gap-1">
+              <span className="font-sans">Cycle</span>
+              <b className="text-ink-100">{estimatedCutSeconds == null ? "—" : `${Math.floor(estimatedCutSeconds / 60)}m${Math.round(estimatedCutSeconds % 60)}s`}</b>
+            </div>
+            <div className="flex justify-between gap-1">
+              <span className="font-sans">Length</span>
+              <b className="text-ink-200">{(totalCutLength / 1000).toFixed(1)}m</b>
+            </div>
+            {toolPosition && (
+              <div className="pt-0.5 text-[9px] text-ink-300 truncate">
+                X{toolPosition[0].toFixed(0)} Y{toolPosition[1].toFixed(0)}{activeToolZ != null ? ` Z${activeToolZ.toFixed(1)}` : ""}
+              </div>
+            )}
+          </div>
+
+          {rightRailExtra && (
+            <div className="mt-auto space-y-1.5 border-t border-stone-200/70 dark:border-white/[0.06] pt-2">
+              {rightRailExtra}
+            </div>
+          )}
+        </aside>
+      )}
+
+      {/* Standard Bottom Simulation Transport & Telemetry Bar */}
+      {!useSideRails && (
+      <div className="shrink-0 border-t border-stone-200/90 dark:border-white/[0.08] bg-white dark:bg-[#1a1714] px-3 py-1.5 space-y-1">
         <div className="flex flex-wrap items-center gap-1.5">
-          {(() => {
-            const hasSimData = useSimBackplot ? simMoves.length > 0 : simulationPaths.length > 0;
-            return (
-              <>
-                <Btn
-                  size="sm"
-                  variant="primary"
-                  className="whitespace-nowrap shrink-0"
-                  disabled={!hasSimData && !playing}
-                  title={!hasSimData && !playing ? "No toolpaths available to simulate" : undefined}
-                  onClick={onTogglePlay}
-                >
-                  {playing ? <Pause size={11} /> : <Play size={11} />} {playing ? "Pause" : "Simulate"}
-                </Btn>
-                <Btn
-                  size="sm"
-                  variant="ghost"
-                  className="whitespace-nowrap shrink-0"
-                  disabled={(!hasSimData && progress <= 0 && !playing) || (progress <= 0 && !playing)}
-                  title="Stop and reset simulation"
-                  onClick={onStopSimulation}
-                >
-                  <Square size={11} /> Reset
-                </Btn>
-              </>
-            );
-          })()}
+          <Btn
+            size="sm"
+            variant="primary"
+            className="whitespace-nowrap shrink-0"
+            disabled={!hasSimData && !playing}
+            title={!hasSimData && !playing ? "No toolpaths available to simulate" : undefined}
+            onClick={onTogglePlay}
+          >
+            {playing ? <Pause size={11} /> : <Play size={11} />} {playing ? "Pause" : "Simulate"}
+          </Btn>
+          <Btn
+            size="sm"
+            variant="ghost"
+            className="whitespace-nowrap shrink-0"
+            disabled={(!hasSimData && progress <= 0 && !playing) || (progress <= 0 && !playing)}
+            title="Stop and reset simulation"
+            onClick={onStopSimulation}
+          >
+            <Square size={11} /> Reset
+          </Btn>
+          <div className="hidden sm:block h-4 w-px bg-stone-200 dark:bg-white/[0.08]" aria-hidden />
           <Btn size="sm" variant="ghost" className="whitespace-nowrap shrink-0" disabled={useSimBackplot ? activeLineNumber == null || activeLineNumber <= (simTimeline.lineStops[0]?.lineNumber ?? 0) : backplot.completedLineCount <= 0} onClick={() => onStepLine(-1)}>
             <SkipBack size={11} /> Step-
           </Btn>
@@ -2103,7 +2808,7 @@ export function CncViewportCanvas({
           <Btn size="sm" variant="ghost" className="whitespace-nowrap shrink-0" disabled={activeOperationIdx >= totalOperations - 1} onClick={() => onJumpOperation(Math.min(totalOperations - 1, activeOperationIdx + 1))}>
             Next Op
           </Btn>
-          <select className="inp !w-auto !py-0.5 !px-1.5 text-[10px]" value={playbackSpeed} onChange={(e) => onChangePlaybackSpeed(Number(e.target.value))} aria-label="Simulation speed">
+          <select className="inp !w-auto !py-0.5 !px-2 !pr-6 text-[10px] font-mono" value={playbackSpeed} onChange={(e) => onChangePlaybackSpeed(Number(e.target.value))} aria-label="Simulation speed">
             <option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option>
           </select>
           <label className="flex min-w-[120px] flex-1 items-center gap-2 font-mono text-[10px] text-ink-300 tabular-nums">
@@ -2117,26 +2822,30 @@ export function CncViewportCanvas({
               onChange={(e) => onChangeProgress(Number(e.target.value))}
               aria-label="Simulation progress scrubber"
             />
-            {Math.round(progress)}%
+            <span className="w-[32px] text-right">{Math.round(progress)}%</span>
           </label>
         </div>
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 font-mono text-[9.5px] tabular-nums">
-          <div className="rounded-[3px] border border-slate-200 dark:border-white/[0.06] bg-slate-50 dark:bg-black/20 px-2 py-0.5 text-ink-400 truncate">
-            Op: <b className="text-ink-100">{activeOperation ? `${activeOperationIdx + 1}/${totalOperations} ${activeOperation.kind}` : "Idle"}</b>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 border-t border-stone-200/70 dark:border-white/[0.06] pt-1 font-mono text-[10px] tabular-nums text-ink-400">
+          <span>
+            Op <b className="text-ink-100">{activeOperation ? `${activeOperationIdx + 1}/${totalOperations} ${activeOperation.kind}` : "Idle"}</b>
             {activePassCount > 0 && <span className="ml-1">p{activePassNumber}/{activePassCount}</span>}
-          </div>
-          <div className="rounded-[3px] border border-slate-200 dark:border-white/[0.06] bg-slate-50 dark:bg-black/20 px-2 py-0.5 text-ink-400 truncate">
-            Tool: <b className="text-sky-700 dark:text-sky-300">{activeOperation ? `T${activeOperation.toolNumber} Ø${activeOperation.toolDiameter}` : `T${toolNumbers.join(",") || "—"}`}</b>
+          </span>
+          <span className="text-stone-300 dark:text-white/[0.15]">·</span>
+          <span>
+            Tool <b className="text-sky-700 dark:text-sky-300">{activeOperation ? `T${activeOperation.toolNumber} Ø${activeOperation.toolDiameter}` : `T${toolNumbers.join(",") || "—"}`}</b>
             {activeSimState?.activeMove.feedRate ? <span className="ml-1">F{Math.round(activeSimState.activeMove.feedRate)}</span> : null}
-          </div>
-          <div className="rounded-[3px] border border-slate-200 dark:border-white/[0.06] bg-slate-50 dark:bg-black/20 px-2 py-0.5 text-ink-400 truncate">
+          </span>
+          <span className="text-stone-300 dark:text-white/[0.15]">·</span>
+          <span>
             {toolPosition ? `X${toolPosition[0].toFixed(1)} Y${toolPosition[1].toFixed(1)}${activeToolZ != null ? ` Z${activeToolZ.toFixed(1)}` : ""}` : "Pos —"}
-          </div>
-          <div className="rounded-[3px] border border-slate-200 dark:border-white/[0.06] bg-slate-50 dark:bg-black/20 px-2 py-0.5 text-ink-400 truncate">
-            Cycle: <b className="text-ink-100">{estimatedCutSeconds == null ? estimateUnavailableReason : `${Math.floor(estimatedCutSeconds / 60)}m${Math.round(estimatedCutSeconds % 60)}s`}</b> · {(totalCutLength / 1000).toFixed(1)}m ({totalPasses}p)
-          </div>
+          </span>
+          <span className="text-stone-300 dark:text-white/[0.15]">·</span>
+          <span>
+            Cycle <b className="text-ink-100">{estimatedCutSeconds == null ? estimateUnavailableReason : `${Math.floor(estimatedCutSeconds / 60)}m${Math.round(estimatedCutSeconds % 60)}s`}</b> · {(totalCutLength / 1000).toFixed(1)}m ({totalPasses}p)
+          </span>
         </div>
       </div>
+      )}
     </div>
   );
 }

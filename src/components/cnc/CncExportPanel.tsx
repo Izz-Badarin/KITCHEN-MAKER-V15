@@ -109,7 +109,7 @@ export function CncExportPanel({
   return (
     <div className="space-y-3 p-3">
       {/* Machine & Dialect Card */}
-      <div className="rounded-[5px] border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0d1626] p-2.5 space-y-2">
+      <div className="rounded-[5px] border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#1e1b18] p-2.5 space-y-2">
         <div className="flex items-center justify-between gap-2">
           <span className="text-[11px] font-semibold text-ink-100">Active Target Post-Processor</span>
           <span className="rounded-[3px] border border-sky-500/30 bg-sky-50 dark:bg-sky-400/10 px-1.5 py-0.5 font-mono text-[9.5px] text-sky-700 dark:text-sky-300">
@@ -167,7 +167,7 @@ export function CncExportPanel({
       )}
 
       {/* Safety Acknowledgements */}
-      <div className="rounded-[5px] border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0d1626] p-2.5 space-y-2">
+      <div className="rounded-[5px] border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#1e1b18] p-2.5 space-y-2">
         <label className="flex items-start gap-2 text-[10.5px] leading-snug text-ink-200 cursor-pointer">
           <input type="checkbox" className="chk mt-0.5 !h-3.5 !w-3.5" checked={acknowledged} onChange={(e) => setAcknowledged(e.target.checked)} />
           <span>
@@ -211,7 +211,7 @@ export function CncExportPanel({
 
       {/* Multi-Vendor Industrial Post-Processors (180+ Dialects: Biesse CIX, SCM XXL, Homag MPR, Fanuc, etc.) */}
       {mode === "nesting" && sheet && (
-        <div className="rounded-[5px] border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0d1626] p-2.5 space-y-2">
+        <div className="rounded-[5px] border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#1e1b18] p-2.5 space-y-2">
           <div className="flex items-center justify-between gap-2">
             <span className="flex items-center gap-1.5 text-[11px] font-semibold text-ink-100">
               <FileCode2 size={13} className="text-sky-600 dark:text-sky-400" />

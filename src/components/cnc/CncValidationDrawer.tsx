@@ -29,8 +29,8 @@ export function CncValidationDrawer({
   ];
 
   return (
-    <div className="shrink-0 max-h-60 border-t border-slate-300 dark:border-white/[0.12] bg-white dark:bg-[#09101a] flex flex-col overflow-hidden" role="region" aria-label="CNC Validation Report">
-      <div className="flex items-center justify-between gap-2 border-b border-slate-200 dark:border-white/[0.08] bg-slate-100/80 dark:bg-[#0d1524] px-3 py-1.5">
+    <div className="shrink-0 max-h-60 border-t border-slate-300 dark:border-white/[0.12] bg-white dark:bg-[#1a1714] flex flex-col overflow-hidden" role="region" aria-label="CNC Validation Report">
+      <div className="flex items-center justify-between gap-2 border-b border-slate-200 dark:border-white/[0.08] bg-slate-100/80 dark:bg-[#1e1b18] px-3 py-1.5">
         <div className="flex items-center gap-2 text-xs font-semibold text-ink-100">
           {report.canExport ? (
             <CheckCircle2 size={14} className="text-teal-600 dark:text-teal-400" />

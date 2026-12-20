@@ -143,9 +143,9 @@ export function CncMachineModal({
 
   return createPortal(
     <div className="fixed inset-0 z-[140] flex items-center justify-center bg-slate-900/75 dark:bg-[#05080f]/85 p-3 sm:p-6" role="dialog" aria-modal="true" aria-label="CNC Machine Manager">
-      <div className="flex max-h-[90dvh] w-full max-w-5xl flex-col overflow-hidden rounded-[6px] border border-slate-300 dark:border-white/[0.12] bg-white dark:bg-[#0b121e] shadow-2xl">
+      <div className="flex max-h-[90dvh] w-full max-w-5xl flex-col overflow-hidden rounded-[6px] border border-slate-300 dark:border-white/[0.12] bg-white dark:bg-[#171512] shadow-2xl">
         {/* Header */}
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-white/[0.08] bg-slate-50 dark:bg-[#09101a] px-4 py-2.5">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-white/[0.08] bg-slate-50 dark:bg-[#1a1714] px-4 py-2.5">
           <div className="flex items-center gap-2 min-w-0">
             <Cpu size={16} className="text-sky-600 dark:text-sky-400 shrink-0" />
             <div>
@@ -175,7 +175,7 @@ export function CncMachineModal({
                   className={`flex items-center justify-between gap-2 rounded-[5px] border px-3 py-2 ${
                     isActive
                       ? "border-sky-500 bg-sky-500/[0.08] dark:border-sky-400/60 dark:bg-sky-400/[0.1]"
-                      : "border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0d1626]"
+                      : "border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#1e1b18]"
                   }`}
                 >
                   <div className="min-w-0">
@@ -210,7 +210,7 @@ export function CncMachineModal({
 
         {/* Main Split: Profile List + Editor */}
         <div className="flex flex-1 min-h-0 flex-col md:flex-row overflow-hidden">
-          <aside className="max-h-[160px] md:max-h-none md:w-64 min-h-0 shrink-0 border-b md:border-b-0 md:border-r border-slate-200 dark:border-white/[0.08] bg-slate-50/70 dark:bg-[#09101a] p-2.5 overflow-y-auto overscroll-contain space-y-1.5">
+          <aside className="max-h-[160px] md:max-h-none md:w-64 min-h-0 shrink-0 border-b md:border-b-0 md:border-r border-slate-200 dark:border-white/[0.08] bg-slate-50/70 dark:bg-[#1a1714] p-2.5 overflow-y-auto overscroll-contain space-y-1.5">
             <div className="flex items-center justify-between px-1 pb-1">
               <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-400">Saved Machines ({profiles.length})</span>
               <Btn size="sm" variant="ghost" onClick={duplicateCurrent} title="Duplicate selected machine"><Copy size={12} /> Copy</Btn>
@@ -228,7 +228,7 @@ export function CncMachineModal({
                   className={`rounded-[4px] border p-2 cursor-pointer transition-colors ${
                     isSel
                       ? "border-sky-500 bg-sky-500/[0.09] dark:border-sky-400/50 dark:bg-sky-400/[0.1]"
-                      : "border-slate-200 dark:border-white/[0.06] bg-white dark:bg-[#0d1626] hover:border-slate-300 dark:hover:border-white/[0.15]"
+                      : "border-slate-200 dark:border-white/[0.06] bg-white dark:bg-[#1e1b18] hover:border-slate-300 dark:hover:border-white/[0.15]"
                   }`}
                 >
                   <div className="flex items-center justify-between gap-1">
@@ -502,7 +502,7 @@ export function CncMachineModal({
                       </label>
                     </div>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                      <div className="rounded-[4px] border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0b121e] p-2">
+                      <div className="rounded-[4px] border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#171512] p-2">
                         <div className="mb-1 text-[10px] font-semibold uppercase text-ink-400">Vertical Spindles ({drillUnit.verticalSpindles.filter((s) => s.enabled).length}/{drillUnit.verticalSpindles.length})</div>
                         <div className="max-h-40 overflow-y-auto divide-y divide-slate-200/70 dark:divide-white/[0.05]">
                           {drillUnit.verticalSpindles.map((sp) => (
@@ -527,7 +527,7 @@ export function CncMachineModal({
                           ))}
                         </div>
                       </div>
-                      <div className="rounded-[4px] border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0b121e] p-2">
+                      <div className="rounded-[4px] border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#171512] p-2">
                         <div className="mb-1 text-[10px] font-semibold uppercase text-ink-400">Horizontal Edge Spindles ({drillUnit.horizontalSpindles.filter((s) => s.enabled).length}/{drillUnit.horizontalSpindles.length})</div>
                         <div className="max-h-40 overflow-y-auto divide-y divide-slate-200/70 dark:divide-white/[0.05]">
                           {drillUnit.horizontalSpindles.map((sp) => (
@@ -561,7 +561,7 @@ export function CncMachineModal({
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between border-t border-slate-200 dark:border-white/[0.08] bg-slate-50 dark:bg-[#09101a] px-4 py-2">
+        <div className="flex items-center justify-between border-t border-slate-200 dark:border-white/[0.08] bg-slate-50 dark:bg-[#1a1714] px-4 py-2">
           <span className="text-[11px] text-ink-400">
             Active machine: <strong className="text-ink-100">{profiles.find((p) => p.id === activeId)?.name ?? "None"}</strong>
           </span>

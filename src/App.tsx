@@ -3027,6 +3027,7 @@ export default function App() {
               sizeOverride={sizeOverride}
               cutListOverrides={cutListOverrides}
               manualSheetPlacements={manualSheetPlacements}
+              setManualSheetPlacements={setManualSheetPlacementsState}
               savedNestingScope={userLsKey}
               project={project}
               setProject={setProjectState}

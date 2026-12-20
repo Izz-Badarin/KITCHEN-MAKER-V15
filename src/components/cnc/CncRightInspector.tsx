@@ -285,9 +285,9 @@ export function CncRightInspector({
   const activeStockThk = mode === "point-to-point" ? (activePart?.thickness ?? settings.bodyThk) : (placedSheet?.thickness ?? settings.bodyThk);
 
   return (
-    <aside className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-slate-50/80 dark:bg-[#09101a]" aria-label="CNC Context Inspector">
+    <aside className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-slate-50/80 dark:bg-[#1a1714]" aria-label="CNC Context Inspector">
       {/* Inspector Header & Sub-Tabs */}
-      <div className="shrink-0 flex items-center justify-between gap-1.5 border-b border-slate-200 dark:border-white/[0.08] bg-slate-100/80 dark:bg-[#0d1524] px-2.5 py-1.5">
+      <div className="shrink-0 flex items-center justify-between gap-1.5 border-b border-slate-200 dark:border-white/[0.08] bg-slate-100/80 dark:bg-[#1e1b18] px-2.5 py-1.5">
         <div className="flex items-center gap-0.5 rounded-[4px] border border-slate-300 dark:border-white/[0.1] bg-white dark:bg-black/25 p-0.5 text-[10px]">
           <button
             type="button"
@@ -356,7 +356,7 @@ export function CncRightInspector({
         ) : effectiveTab === "inspect" ? (
           <div className="p-2.5 space-y-2.5">
             {mode === "nesting" && placedSheet && (
-              <div className="rounded-[5px] border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0d1626] p-2.5 space-y-2">
+              <div className="rounded-[5px] border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#1e1b18] p-2.5 space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] font-semibold text-ink-100">Sheet Nesting &amp; Cut Order</span>
                   <Btn size="sm" variant="primary" className="!py-0.5 !px-2 text-[9.5px] whitespace-nowrap shrink-0" onClick={onReNestUnlocked}>
@@ -423,7 +423,7 @@ export function CncRightInspector({
 
             {/* Selected Operation Inspector */}
             {selectedOperation && (
-              <div className="rounded-[5px] border border-sky-500/35 dark:border-sky-400/30 bg-white dark:bg-[#0d1626] p-2.5 space-y-2">
+              <div className="rounded-[5px] border border-sky-500/35 dark:border-sky-400/30 bg-white dark:bg-[#1e1b18] p-2.5 space-y-2">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="text-[11px] font-semibold text-ink-100 truncate">{selectedOperation.label}</div>
@@ -626,7 +626,7 @@ export function CncRightInspector({
 
             {/* Selected Part Inspector */}
             {activePart && activePartKey && (
-              <div className="rounded-[5px] border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0d1626] p-2.5 space-y-2">
+              <div className="rounded-[5px] border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#1e1b18] p-2.5 space-y-2">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="text-[11px] font-semibold text-ink-100 truncate">#{activePart.partNumber ?? "—"} · {activePart.name}</div>
@@ -680,7 +680,7 @@ export function CncRightInspector({
           /* SETUP & MACHINE CONFIGURATION TAB */
           <div className="p-2.5 space-y-2.5">
             {/* Machine Switcher Card */}
-            <div className="rounded-[5px] border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0d1626] p-2.5 space-y-2">
+            <div className="rounded-[5px] border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#1e1b18] p-2.5 space-y-2">
               <div className="flex items-center justify-between gap-1.5">
                 <div className="flex items-center gap-1.5 min-w-0">
                   <Cpu size={13} className="text-sky-600 dark:text-sky-400 shrink-0" />
@@ -732,7 +732,7 @@ export function CncRightInspector({
             </div>
 
             {/* Quick Safety Summary */}
-            <div className="rounded-[5px] border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0d1626] p-2.5 space-y-2">
+            <div className="rounded-[5px] border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#1e1b18] p-2.5 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[10.5px] font-semibold text-ink-200">Spindle &amp; Clearance Sign-off</span>
                 <span className="font-mono text-[9px] text-sky-700 dark:text-sky-300">
@@ -758,7 +758,7 @@ export function CncRightInspector({
             </div>
 
             {/* ArtCAM-Style Material Setup Card */}
-            <div className="rounded-[5px] border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0d1626] p-2.5 space-y-2">
+            <div className="rounded-[5px] border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#1e1b18] p-2.5 space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-semibold text-ink-100">Material Setup</span>
                 <span className="font-mono text-[9.5px] text-sky-700 dark:text-sky-300">
@@ -845,7 +845,7 @@ export function CncRightInspector({
             </div>
 
             {/* Milling & Post Settings */}
-            <div className="rounded-[5px] border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0d1626] p-2.5 space-y-2">
+            <div className="rounded-[5px] border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#1e1b18] p-2.5 space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-semibold text-ink-100">Work Setup &amp; Hold-Down</span>
                 <Btn size="sm" variant="ghost" className="!py-0.5 !px-1.5 text-[9.5px]" onClick={onSaveTabSettings}>Save Defaults</Btn>
