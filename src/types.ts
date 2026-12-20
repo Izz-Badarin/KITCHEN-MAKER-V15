@@ -540,7 +540,14 @@ export interface OffcutStockItem {
   w: number;
   h: number;
   label?: string;
+  /** How many identical remnants of this size are in stock (defaults to 1). */
+  qty?: number;
+  /** Shop rack / shelf bin location (e.g. "Rack A2"). */
+  location?: string;
+  /** Optional operator note. */
+  note?: string;
   createdAt?: string;
+  usedAt?: string;
 }
 
 export type MachineCategory = "nesting" | "point-to-point" | "3-axis-router" | "drilling";
@@ -941,6 +948,14 @@ export interface Settings {
   dxfLabelOptions?: DxfLabelOptions;
   /** Customizable printable label & nested sheet sticker template */
   labelTemplate?: LabelTemplateSettings;
+  /** Default edge-banding roll length in meters (e.g. 50, 100, 150, 200). */
+  edgeBandRollLengthM?: number;
+  /** Optional per-material edge-banding roll length overrides (keyed by lowercase material name). */
+  edgeBandRollLengths?: Record<string, number>;
+  /** Minimum remnant width (mm) when batch-saving detected remnants. */
+  remnantMinWidth?: number;
+  /** Minimum remnant height (mm) when batch-saving detected remnants. */
+  remnantMinHeight?: number;
 }
 
 export interface ManualSheetPlacement {

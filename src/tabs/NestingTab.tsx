@@ -1,11 +1,12 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronDown, ChevronUp, CircleStop, FileSpreadsheet, Magnet, Maximize2, Minus, Move, Package, PackageOpen, Play, Plus, Printer, Recycle, RotateCcw, RotateCw, Search, StickyNote, TriangleAlert, Trash2, X, ZoomIn, ZoomOut } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, Check, ChevronDown, ChevronUp, CircleStop, FileSpreadsheet, Magnet, Maximize2, Minus, Move, Package, PackageOpen, Play, Plus, Printer, Recycle, RotateCcw, RotateCw, Search, StickyNote, TriangleAlert, Trash2, Undo2, X, ZoomIn, ZoomOut } from "lucide-react";
 import type { Cabinet, ManualSheetPlacementMap, OffcutStockItem, PanelItem, PartMaterial, ProjectInfo, Settings } from "../types";
 import { MATERIAL_LABEL } from "../types";
 import { allProjectPartsMerged, partToggleId, type CutListOverrides, type GrainOverrides, type RotationOverrides, type SizeOverrides, type SkipNestOverrides } from "../lib/model";
 import { gapForCutBit, partMatName, plyMaterialById, uid } from "../lib/defaults";
 import { emitToast } from "../lib/toast";
+import { buildSwapPlacementUpdate, consumeSavedRemnant, DEFAULT_REMNANT_MIN_H, DEFAULT_REMNANT_MIN_W, filterSavedRemnants, findSwapCandidate, mergeDetectedRemnants, remnantLabelsHtml, remnantQtyOf } from "../lib/workshopSpeed";
 import { NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, applyManualPlacementsToGroups, canonicalNestableParts, evaluateSheetPlacements, isSpareToeKickPart, runNesting, nestingPartKey, nestingPartsSig, nestingSettingsSig, nestingMaterialGroupKey, partColor, placedFeaturePoint, placedOutline, grainAxisOnSheet, primeNestCache, snapPlacementPosition, type NestGroup, type NestRunProgress, type PlacedPart, type Sheet } from "../lib/nesting";
 import { getSavedNesting, saveNestingSnapshot, type SavedNestingSnapshot } from "../lib/savedNesting";
 import NestWorker from "../lib/nesting.worker?worker&inline";
@@ -97,9 +98,20 @@ export function NestingTab({
   const [newOffcutH, setNewOffcutH] = useState(600);
   const [newOffcutMat, setNewOffcutMat] = useState<PartMaterial>("plywood");
   const [selectedPlacedKey, setSelectedPlacedKey] = useState<string | null>(null);
+  const [swapArmedKey, setSwapArmedKey] = useState<string | null>(null);
+  const [manualUndoStack, setManualUndoStack] = useState<ManualSheetPlacementMap[]>([]);
   const [snapEnabled, setSnapEnabled] = useState(true);
   const [nudgeStep, setNudgeStep] = useState<1 | 10>(10);
+  const [remnantMatFilter, setRemnantMatFilter] = useState<"all" | PartMaterial>("all");
+  const [remnantQuery, setRemnantQuery] = useState("");
+  const [lastConsumedRemnant, setLastConsumedRemnant] = useState<OffcutStockItem | null>(null);
   const savedOffcuts = settings.offcutLibrary ?? [];
+  const remMinW = settings.remnantMinWidth ?? DEFAULT_REMNANT_MIN_W;
+  const remMinH = settings.remnantMinHeight ?? DEFAULT_REMNANT_MIN_H;
+  const filteredSavedOffcuts = useMemo(
+    () => filterSavedRemnants(savedOffcuts, { material: remnantMatFilter, query: remnantQuery }),
+    [savedOffcuts, remnantMatFilter, remnantQuery],
+  );
 
   /* ---- rule N — nest ONE MATERIAL at a time (faster budget, cleaner DXF) ---- */
   const groupKeyOf = (p: (typeof parts)[number]) => nestingMaterialGroupKey(p, settings);
@@ -530,13 +542,95 @@ export function NestingTab({
     setProg((p) => ({ ...p, phase: `Exported ${selectedRefs.length} selected sheet(s) to DXF${labels ? "" : " (no labels)"}.` }));
   };
 
+  const pushUndoSnapshot = () => {
+    setManualUndoStack((stack) => [...stack.slice(-19), { ...manualSheetPlacements }]);
+  };
+
+  const undoManualPlacement = () => {
+    if (!setManualSheetPlacements || manualUndoStack.length === 0) return;
+    const prev = manualUndoStack[manualUndoStack.length - 1];
+    setManualUndoStack((stack) => stack.slice(0, -1));
+    setManualSheetPlacements(() => prev);
+    emitToast("Undid last nesting change.", "ok");
+  };
+
   const commitPlacedMove = (instanceKey: string, sheetIndex: number, x: number, y: number, rotated: boolean) => {
     if (!setManualSheetPlacements) return;
+    pushUndoSnapshot();
     setManualSheetPlacements((prev) => ({
       ...prev,
       [instanceKey]: { sheetIndex, x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10, rotated },
     }));
   };
+
+  const handleSwapPlacedParts = (sourceKey: string, targetKey: string) => {
+    if (!setManualSheetPlacements) return;
+    const res = buildSwapPlacementUpdate(groups, sourceKey, targetKey, settings);
+    if (!res.ok) {
+      emitToast(res.reason, "warn");
+      return;
+    }
+    pushUndoSnapshot();
+    setManualSheetPlacements((prev) => ({ ...prev, ...res.patch }));
+    setSwapArmedKey(null);
+    setSelectedPlacedKey(sourceKey);
+    emitToast(res.hasWarning && res.warningDetail ? `${res.message} ${res.warningDetail}` : res.message, res.hasWarning ? "warn" : "ok");
+  };
+
+  // Fast operator keyboard shortcuts when a nested part is selected
+  useEffect(() => {
+    if (!setManualSheetPlacements) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === "input" || tag === "textarea" || tag === "select" || target?.isContentEditable) return;
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !e.shiftKey) {
+        if (manualUndoStack.length > 0) {
+          e.preventDefault();
+          undoManualPlacement();
+        }
+        return;
+      }
+
+      if (e.key === "Escape") {
+        if (swapArmedKey) {
+          setSwapArmedKey(null);
+          emitToast("Swap mode cancelled.", "ok");
+          return;
+        }
+        if (selectedPlacedKey) setSelectedPlacedKey(null);
+        return;
+      }
+
+      if (!selectedPlacement || !selectedPlacement.placed.instanceKey) return;
+      const { sheet, placed } = selectedPlacement;
+      const ikey = placed.instanceKey!;
+
+      if (e.key.toLowerCase() === "r" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        const canRotate = !placed.part.grain && !placed.part.noRotate;
+        if (!canRotate) {
+          emitToast("Grain-locked part cannot be rotated.", "warn");
+          return;
+        }
+        commitPlacedMove(ikey, sheet.index, placed.x, placed.y, !placed.rotated);
+        emitToast(`Rotated ${placed.part.name} 90°.`, "ok");
+        return;
+      }
+
+      if (e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "ArrowUp" || e.key === "ArrowDown") {
+        e.preventDefault();
+        const step = e.shiftKey ? 10 : 1;
+        const dx = e.key === "ArrowLeft" ? -step : e.key === "ArrowRight" ? step : 0;
+        const dy = e.key === "ArrowUp" ? -step : e.key === "ArrowDown" ? step : 0;
+        commitPlacedMove(ikey, sheet.index, placed.x + dx, placed.y + dy, placed.rotated);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedPlacement, selectedPlacedKey, swapArmedKey, manualUndoStack, manualSheetPlacements, setManualSheetPlacements]);
   const openSheetsPdf = (refs: typeof previewRefs, title: string) => {
     const drawings = new Map(
       Array.from(document.querySelectorAll<SVGSVGElement>(".nest-sheet-card svg[data-nesting-sheet-key]"))
@@ -1079,19 +1173,45 @@ export function NestingTab({
                     <Btn size="sm" onClick={() => nudge(0, -nudgeStep)} aria-label="Nudge down"><ArrowDown size={11} /></Btn>
                     <Btn size="sm" onClick={() => nudge(0, nudgeStep)} aria-label="Nudge up"><ArrowUp size={11} /></Btn>
                   </div>
-                  <Btn size="sm" disabled={!canRotate} title={canRotate ? "Rotate placed part 90°" : "Grain-locked part cannot rotate"}
-                    onClick={() => commitPlacedMove(ikey, sheet.index, placed.x, placed.y, !placed.rotated)}>
+                  <Btn size="sm" disabled={!canRotate} title={canRotate ? "Rotate placed part 90° (shortcut: R)" : "Grain-locked part cannot rotate"}
+                    onClick={() => {
+                      commitPlacedMove(ikey, sheet.index, placed.x, placed.y, !placed.rotated);
+                      emitToast(`Rotated ${placed.part.name} 90°.`, "ok");
+                    }}>
                     <RotateCw size={11} /> 90°
                   </Btn>
+                  <Btn
+                    size="sm"
+                    variant={swapArmedKey === ikey ? "warn" : "ghost"}
+                    title={swapArmedKey === ikey ? "Click another part on any sheet of the same material to swap (Esc to cancel)" : "Arm cross-sheet swap, or drag this part directly onto another part"}
+                    onClick={() => {
+                      if (swapArmedKey === ikey) {
+                        setSwapArmedKey(null);
+                      } else {
+                        setSwapArmedKey(ikey);
+                        emitToast(`Click any compatible part to swap with ${placed.part.name} (Esc to cancel).`, "ok");
+                      }
+                    }}
+                  >
+                    <ArrowLeftRight size={11} /> {swapArmedKey === ikey ? "Cancel Swap" : "Swap"}
+                  </Btn>
+                  {manualUndoStack.length > 0 && (
+                    <Btn size="sm" variant="ghost" title="Undo last nesting move, swap, or rotation (Ctrl+Z)" onClick={undoManualPlacement}>
+                      <Undo2 size={11} /> Undo
+                    </Btn>
+                  )}
                   <Btn size="sm" variant={snapEnabled ? "ok" : "ghost"} onClick={() => setSnapEnabled((s) => !s)} title="Toggle edge & clearance snap-assist while dragging">
                     <Magnet size={11} /> {snapEnabled ? "Snap ON" : "Snap OFF"}
                   </Btn>
                   {manualSheetPlacements[ikey] && (
-                    <Btn size="sm" onClick={() => setManualSheetPlacements((prev) => {
-                      const next = { ...prev };
-                      delete next[ikey];
-                      return next;
-                    })}>
+                    <Btn size="sm" onClick={() => {
+                      pushUndoSnapshot();
+                      setManualSheetPlacements((prev) => {
+                        const next = { ...prev };
+                        delete next[ikey];
+                        return next;
+                      });
+                    }}>
                       <RotateCcw size={11} /> Reset Part
                     </Btn>
                   )}
@@ -1121,7 +1241,7 @@ export function NestingTab({
                   <><b>{removedSpareCount}</b> extra 115mm toe kick{removedSpareCount === 1 ? "" : "s"} removed to keep cleaner remnants (synced to DXF &amp; CNC).</>
                 )}
                 {removedSpareCount === 0 && movedManualCount > 0 && (
-                  <><b>{movedManualCount}</b> manual part placement{movedManualCount === 1 ? "" : "s"} active (synced to DXF &amp; CNC). Click any part to adjust corners or drag.</>
+                  <><b>{movedManualCount}</b> manual placement{movedManualCount === 1 ? "" : "s"} active · Drag a part onto another to swap · <b>R</b> rotate · <b>Arrows</b> nudge · <b>Ctrl+Z</b> undo.</>
                 )}
               </span>
             </div>
@@ -1229,7 +1349,19 @@ export function NestingTab({
             <section className="border-b border-slate-200 dark:border-white/[0.07]" aria-label="Saved offcut stock library">
               <div className="cad-prop-header">
                 <span className="flex items-center gap-1"><Recycle size={11} className="text-emerald-600 dark:text-emerald-400" /> Offcut Stock Library ({savedOffcuts.length})</span>
-                <span className="font-mono text-[10px] tabular-nums text-ink-400">{settings.useSavedOffcuts ? "ON" : "OFF"}</span>
+                <div className="flex items-center gap-1.5">
+                  <span className="font-mono text-[10px] tabular-nums text-ink-400">{settings.useSavedOffcuts ? "ON" : "OFF"}</span>
+                  {savedOffcuts.length > 0 && (
+                    <button
+                      type="button"
+                      className="text-[10px] font-medium text-sky-700 dark:text-sky-300 hover:underline"
+                      title="Print rack labels for filtered remnants"
+                      onClick={() => openPrintWindow(remnantLabelsHtml(filteredSavedOffcuts, settings, project))}
+                    >
+                      Labels
+                    </button>
+                  )}
+                </div>
               </div>
               <div className="p-2 space-y-1.5 bg-white dark:bg-[#0b121e]">
                 <div className="flex items-center gap-1">
@@ -1238,9 +1370,9 @@ export function NestingTab({
                     <option value="back">Back {settings.backThk}mm</option>
                     <option value="mdf">MDF {settings.mdfThk}mm</option>
                   </select>
-                  <input type="number" min={100} step={10} className="inp !w-16 !py-1 !px-1.5 text-[10.5px] font-mono" value={newOffcutW} onChange={(e) => setNewOffcutW(Math.max(100, Number(e.target.value) || 100))} aria-label="Offcut width mm" />
+                  <input type="number" min={100} step={10} className="inp !w-16 !py-1 !px-1.5 text-[10.5px] font-mono tabular-nums" value={newOffcutW} onChange={(e) => setNewOffcutW(Math.max(100, Number(e.target.value) || 100))} aria-label="Offcut width mm" />
                   <span className="text-[10px] text-ink-400">×</span>
-                  <input type="number" min={100} step={10} className="inp !w-16 !py-1 !px-1.5 text-[10.5px] font-mono" value={newOffcutH} onChange={(e) => setNewOffcutH(Math.max(100, Number(e.target.value) || 100))} aria-label="Offcut height mm" />
+                  <input type="number" min={100} step={10} className="inp !w-16 !py-1 !px-1.5 text-[10.5px] font-mono tabular-nums" value={newOffcutH} onChange={(e) => setNewOffcutH(Math.max(100, Number(e.target.value) || 100))} aria-label="Offcut height mm" />
                   <Btn size="sm" onClick={() => {
                     const thk = newOffcutMat === "back" ? settings.backThk : newOffcutMat === "mdf" ? settings.mdfThk : settings.bodyThk;
                     const item: OffcutStockItem = {
@@ -1250,28 +1382,126 @@ export function NestingTab({
                       thickness: thk,
                       w: Math.round(newOffcutW),
                       h: Math.round(newOffcutH),
+                      qty: 1,
                       createdAt: new Date().toISOString().slice(0, 10),
                     };
                     setSettings({ ...settings, offcutLibrary: [...savedOffcuts, item] });
+                    emitToast(`Saved ${item.w}×${item.h}mm remnant to stock library.`, "ok");
                   }} title="Add remnant stock sheet">
                     <Plus size={11} /> Add
                   </Btn>
                 </div>
-                {savedOffcuts.length > 0 ? (
-                  <div className="max-h-36 overflow-auto divide-y divide-slate-200/70 dark:divide-white/[0.05] rounded-[4px] border border-slate-200 dark:border-white/[0.07]">
-                    {savedOffcuts.map((o) => (
-                      <div key={o.id} className="flex items-center justify-between gap-1.5 px-2 py-1 text-[10.5px]">
-                        <span className="truncate text-ink-200 font-mono tabular-nums">
-                          {partMatName(settings, { material: o.material, matId: o.matId })} · {o.thickness}mm · <b>{o.w}×{o.h}</b>
-                        </span>
-                        <button type="button" className="text-ink-400 hover:text-red-500 p-0.5" aria-label="Remove saved offcut" onClick={() => setSettings({ ...settings, offcutLibrary: savedOffcuts.filter((x) => x.id !== o.id) })}>
-                          <Trash2 size={11} />
+
+                {savedOffcuts.length > 0 && (
+                  <div className="flex items-center gap-1">
+                    <div className="flex items-center gap-0.5 rounded-[4px] bg-slate-100 dark:bg-white/[0.04] p-0.5 text-[10px]">
+                      {(["all", "plywood", "mdf", "back"] as const).map((m) => (
+                        <button
+                          key={m}
+                          type="button"
+                          onClick={() => setRemnantMatFilter(m)}
+                          className={`rounded-[3px] px-1.5 py-0.5 font-medium transition-colors ${remnantMatFilter === m ? "bg-white dark:bg-[#1a263a] text-ink-100 shadow-xs" : "text-ink-400 hover:text-ink-200"}`}
+                        >
+                          {m === "all" ? "All" : m === "plywood" ? "Ply" : m === "mdf" ? "MDF" : "Back"}
                         </button>
-                      </div>
-                    ))}
+                      ))}
+                    </div>
+                    <input
+                      type="text"
+                      className="inp flex-1 !py-0.5 !px-1.5 text-[10.5px]"
+                      placeholder="Filter rack / size…"
+                      value={remnantQuery}
+                      onChange={(e) => setRemnantQuery(e.target.value)}
+                      aria-label="Filter saved remnants"
+                    />
+                  </div>
+                )}
+
+                {lastConsumedRemnant && (
+                  <div className="flex items-center justify-between gap-2 rounded-[4px] border border-emerald-500/35 bg-emerald-50/80 dark:bg-emerald-500/10 px-2 py-1 text-[10px] text-emerald-900 dark:text-emerald-200">
+                    <span>Marked <b>{lastConsumedRemnant.w}×{lastConsumedRemnant.h}</b> used.</span>
+                    <button
+                      type="button"
+                      className="font-semibold underline"
+                      onClick={() => {
+                        const existing = savedOffcuts.find((x) => x.id === lastConsumedRemnant.id);
+                        const restored = existing
+                          ? savedOffcuts.map((x) => (x.id === lastConsumedRemnant.id ? lastConsumedRemnant : x))
+                          : [...savedOffcuts, lastConsumedRemnant];
+                        setSettings({ ...settings, offcutLibrary: restored });
+                        setLastConsumedRemnant(null);
+                        emitToast("Remnant restored to stock library.", "ok");
+                      }}
+                    >
+                      Undo
+                    </button>
+                  </div>
+                )}
+
+                {filteredSavedOffcuts.length > 0 ? (
+                  <div className="max-h-48 overflow-auto divide-y divide-slate-200/70 dark:divide-white/[0.05] rounded-[4px] border border-slate-200 dark:border-white/[0.07]">
+                    {filteredSavedOffcuts.map((o) => {
+                      const q = remnantQtyOf(o);
+                      return (
+                        <div key={o.id} className="px-2 py-1.5 space-y-1 text-[10.5px]">
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="truncate text-ink-200 font-mono tabular-nums">
+                              {partMatName(settings, { material: o.material, matId: o.matId })} · {o.thickness}mm · <b>{o.w}×{o.h}</b>
+                            </span>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                className="inline-flex items-center gap-0.5 rounded-[3px] border border-emerald-500/40 bg-emerald-50/70 dark:bg-emerald-400/10 px-1.5 py-0.5 text-[9.5px] font-medium text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20"
+                                title="Mark one piece consumed after cutting"
+                                onClick={() => {
+                                  const res = consumeSavedRemnant(savedOffcuts, o.id);
+                                  setSettings({ ...settings, offcutLibrary: res.next });
+                                  if (res.prevItem) setLastConsumedRemnant(res.prevItem);
+                                  emitToast(res.removed ? `Marked ${o.w}×${o.h} remnant used & removed.` : `Decremented ${o.w}×${o.h} qty (${q - 1} left).`, "ok");
+                                }}
+                              >
+                                <Check size={10} /> Used
+                              </button>
+                              <button type="button" className="text-ink-400 hover:text-red-500 p-0.5" aria-label="Remove saved offcut" onClick={() => setSettings({ ...settings, offcutLibrary: savedOffcuts.filter((x) => x.id !== o.id) })}>
+                                <Trash2 size={11} />
+                              </button>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <label className="inline-flex items-center gap-1 text-[9.5px] text-ink-400">
+                              Qty
+                              <input
+                                type="number"
+                                min={1}
+                                step={1}
+                                className="inp !w-12 !py-0 !px-1 text-[10px] font-mono tabular-nums"
+                                value={q}
+                                onChange={(e) => {
+                                  const nextQty = Math.max(1, Math.round(Number(e.target.value) || 1));
+                                  setSettings({ ...settings, offcutLibrary: savedOffcuts.map((x) => (x.id === o.id ? { ...x, qty: nextQty } : x)) });
+                                }}
+                                aria-label="Remnant quantity"
+                              />
+                            </label>
+                            <input
+                              type="text"
+                              className="inp flex-1 !py-0 !px-1.5 text-[10px]"
+                              placeholder="Rack / shelf (e.g. A2)"
+                              value={o.location ?? ""}
+                              onChange={(e) => {
+                                setSettings({ ...settings, offcutLibrary: savedOffcuts.map((x) => (x.id === o.id ? { ...x, location: e.target.value } : x)) });
+                              }}
+                              aria-label="Remnant rack location"
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 ) : (
-                  <p className="text-[10px] text-ink-400">Save detected remnants below or add leftover boards to reuse them first.</p>
+                  <p className="text-[10px] text-ink-400">
+                    {savedOffcuts.length === 0 ? "Save detected remnants below or add leftover boards to reuse them first." : "No remnants match the current filter."}
+                  </p>
                 )}
               </div>
             </section>
@@ -1283,6 +1513,55 @@ export function NestingTab({
                 <span>Detected Remnants ({offcutInventory.length})</span>
                 <span className="font-mono text-[10px] tabular-nums text-teal-700 dark:text-teal-300">{(reusableOffcutArea / 1e6).toFixed(2)} m²</span>
               </div>
+              {setSettings && (
+                <div className="flex flex-wrap items-center justify-between gap-1.5 px-2.5 py-1.5 border-b border-slate-200/70 dark:border-white/[0.05] bg-white dark:bg-[#0b121e] text-[10px]">
+                  <span className="inline-flex items-center gap-1 text-ink-400">
+                    Min
+                    <input
+                      type="number"
+                      min={100}
+                      step={50}
+                      className="inp !w-12 !py-0 !px-1 text-[10px] font-mono tabular-nums"
+                      value={remMinW}
+                      onChange={(e) => setSettings({ ...settings, remnantMinWidth: Math.max(100, Number(e.target.value) || 250) })}
+                      aria-label="Minimum remnant width"
+                    />
+                    ×
+                    <input
+                      type="number"
+                      min={100}
+                      step={50}
+                      className="inp !w-12 !py-0 !px-1 text-[10px] font-mono tabular-nums"
+                      value={remMinH}
+                      onChange={(e) => setSettings({ ...settings, remnantMinHeight: Math.max(100, Number(e.target.value) || 250) })}
+                      aria-label="Minimum remnant height"
+                    />
+                  </span>
+                  <button
+                    type="button"
+                    className="rounded-[3px] border border-emerald-500/40 bg-emerald-50/80 dark:bg-emerald-400/10 px-2 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20"
+                    onClick={() => {
+                      const candidates = rankedOffcuts.map(({ group, sheet, offcut }) => ({
+                        material: group.material,
+                        matId: group.matId,
+                        thickness: group.thickness,
+                        w: offcut.w,
+                        h: offcut.h,
+                        label: `Sheet #${sheet.index + 1}`,
+                      }));
+                      const res = mergeDetectedRemnants(savedOffcuts, candidates, remMinW, remMinH);
+                      if (res.addedCount > 0) {
+                        setSettings({ ...settings, offcutLibrary: res.next });
+                        emitToast(`Saved ${res.addedCount} remnant${res.addedCount === 1 ? "" : "s"} (${res.skippedSmall} small, ${res.skippedDup} already saved).`, "ok");
+                      } else {
+                        emitToast(`No new remnants ≥ ${remMinW}×${remMinH}mm (${res.skippedSmall} too small, ${res.skippedDup} saved).`, "warn");
+                      }
+                    }}
+                  >
+                    Save All
+                  </button>
+                </div>
+              )}
               {largestOffcut && (
                 <div className="px-2.5 py-1.5 text-[10.5px] text-ink-300 border-b border-slate-200/70 dark:border-white/[0.05] bg-white dark:bg-[#0b121e]">
                   Largest remnant: <span className="font-mono font-semibold tabular-nums text-teal-700 dark:text-teal-300">{Math.round(largestOffcut.w)}×{Math.round(largestOffcut.h)} mm</span>
@@ -1334,11 +1613,13 @@ export function NestingTab({
                                         thickness: group.thickness,
                                         w: wMm,
                                         h: hMm,
+                                        qty: 1,
                                         label: `Sheet #${sheet.index + 1}`,
                                         createdAt: new Date().toISOString().slice(0, 10),
                                       },
                                     ],
                                   });
+                                  emitToast(`Saved ${wMm}×${hMm}mm remnant.`, "ok");
                                 }}
                               >
                                 {exists ? "Saved" : "+ Stock"}
@@ -1399,6 +1680,8 @@ export function NestingTab({
               onSelectPlacedPart={setSelectedPlacedKey}
               snapEnabled={snapEnabled}
               onMovePlacedPart={setManualSheetPlacements ? commitPlacedMove : undefined}
+              onSwapPlacedParts={setManualSheetPlacements ? handleSwapPlacedParts : undefined}
+              swapArmedKey={swapArmedKey}
             />
           ))}
         </div>
@@ -1428,6 +1711,8 @@ function GroupView({
   onSelectPlacedPart,
   snapEnabled,
   onMovePlacedPart,
+  onSwapPlacedParts,
+  swapArmedKey,
 }: {
   g: NestGroup;
   S: Settings;
@@ -1440,6 +1725,8 @@ function GroupView({
   onSelectPlacedPart: (instanceKey: string | null) => void;
   snapEnabled: boolean;
   onMovePlacedPart?: (instanceKey: string, sheetIndex: number, x: number, y: number, rotated: boolean) => void;
+  onSwapPlacedParts?: (sourceKey: string, targetKey: string) => void;
+  swapArmedKey: string | null;
 }) {
   return (
     <div className="mb-6 last:mb-0">
@@ -1480,6 +1767,8 @@ function GroupView({
               onSelectPlacedPart={onSelectPlacedPart}
               snapEnabled={snapEnabled}
               onMovePlacedPart={onMovePlacedPart}
+              onSwapPlacedParts={onSwapPlacedParts}
+              swapArmedKey={swapArmedKey}
             />
           );
         })}
@@ -1508,6 +1797,8 @@ const SheetView = memo(function SheetView({
   onSelectPlacedPart,
   snapEnabled,
   onMovePlacedPart,
+  onSwapPlacedParts,
+  swapArmedKey,
 }: {
   sheet: Sheet;
   S: Settings;
@@ -1520,12 +1811,14 @@ const SheetView = memo(function SheetView({
   onSelectPlacedPart: (instanceKey: string | null) => void;
   snapEnabled: boolean;
   onMovePlacedPart?: (instanceKey: string, sheetIndex: number, x: number, y: number, rotated: boolean) => void;
+  onSwapPlacedParts?: (sourceKey: string, targetKey: string) => void;
+  swapArmedKey: string | null;
 }) {
   const theme = useUiTheme();
   const isDark = theme === "dark";
   const [zoomOpen, setZoomOpen] = useState(false);
   const [zoom, setZoom] = useState(1);
-  const [dragPreview, setDragPreview] = useState<{ index: number; key: string; x: number; y: number } | null>(null);
+  const [dragPreview, setDragPreview] = useState<{ index: number; key: string; x: number; y: number; swapTargetIndex: number | null } | null>(null);
   const dragStateRef = useRef<{
     index: number;
     key: string;
@@ -1616,7 +1909,10 @@ const SheetView = memo(function SheetView({
     const next = snapEnabled
       ? snapPlacementPosition(sheet, st.index, rawCanonX, rawCanonY, st.w, st.h, S, 14)
       : { x: Math.round(rawCanonX * 10) / 10, y: Math.round(rawCanonY * 10) / 10 };
-    setDragPreview({ index: st.index, key: st.key, x: next.x, y: next.y });
+    const swapTargetIndex = onSwapPlacedParts
+      ? findSwapCandidate(sheet, st.index, rawCanonX, rawCanonY, st.w, st.h)
+      : null;
+    setDragPreview({ index: st.index, key: st.key, x: next.x, y: next.y, swapTargetIndex });
   };
 
   const handleSvgPointerUp = (event: React.PointerEvent<SVGSVGElement>) => {
@@ -1626,8 +1922,20 @@ const SheetView = memo(function SheetView({
     try {
       (event.currentTarget as Element).releasePointerCapture?.(event.pointerId);
     } catch {}
-    if (st.moved && dragPreview && onMovePlacedPart) {
-      onMovePlacedPart(st.key, sheet.index, dragPreview.x, dragPreview.y, st.rotated);
+    if (st.moved && dragPreview) {
+      if (dragPreview.swapTargetIndex !== null && onSwapPlacedParts) {
+        const targetKey = sheet.placed[dragPreview.swapTargetIndex]?.instanceKey;
+        if (targetKey && targetKey !== st.key) {
+          onSwapPlacedParts(st.key, targetKey);
+          setDragPreview(null);
+          return;
+        }
+      }
+      if (onMovePlacedPart) {
+        onMovePlacedPart(st.key, sheet.index, dragPreview.x, dragPreview.y, st.rotated);
+      }
+    } else if (swapArmedKey && swapArmedKey !== st.key && onSwapPlacedParts) {
+      onSwapPlacedParts(swapArmedKey, st.key);
     } else {
       onSelectPlacedPart(st.key);
     }
@@ -1711,27 +2019,32 @@ const SheetView = memo(function SheetView({
           const label = pp.part.name.replace(/ \(row.*\)/, "");
           const isTargetPart = targetPartKey !== null && nestingPartKey(pp.part) === targetPartKey;
           const isSelectedPart = selectedPlacedKey !== null && ikey !== "" && ikey === selectedPlacedKey;
-          const isErrorPart = collidingIndices.has(i) || outOfBoundsIndices.has(i);
+          const isSwapTarget = dragPreview?.swapTargetIndex === i;
+          const isErrorPart = !isSwapTarget && (collidingIndices.has(i) || outOfBoundsIndices.has(i));
           const isSpareKick = isSpareToeKickPart(pp.part);
-          const strokeColor = isErrorPart
-            ? "#ef4444"
-            : isSelectedPart
-              ? "#0284c7"
-              : isTargetPart
-                ? "#22d3ee"
-                : isSpareKick
-                  ? "#059669"
-                  : partColor(pp.part);
-          const fillColor = isErrorPart
-            ? "rgba(239,68,68,0.24)"
-            : isSelectedPart
-              ? "rgba(2,132,199,0.24)"
-              : isTargetPart
-                ? "rgba(34,211,238,0.28)"
-                : isSpareKick
-                  ? isDark ? "rgba(16,185,129,0.20)" : "rgba(16,185,129,0.16)"
-                  : `${partColor(pp.part)}26`;
-          const strokeW = isErrorPart || isSelectedPart || isTargetPart ? "4" : isSpareKick ? "1.8" : "1.3";
+          const strokeColor = isSwapTarget
+            ? "#0284c7"
+            : isErrorPart
+              ? "#ef4444"
+              : isSelectedPart
+                ? "#0284c7"
+                : isTargetPart
+                  ? "#22d3ee"
+                  : isSpareKick
+                    ? "#059669"
+                    : partColor(pp.part);
+          const fillColor = isSwapTarget
+            ? "rgba(2,132,199,0.28)"
+            : isErrorPart
+              ? "rgba(239,68,68,0.24)"
+              : isSelectedPart
+                ? "rgba(2,132,199,0.24)"
+                : isTargetPart
+                  ? "rgba(34,211,238,0.28)"
+                  : isSpareKick
+                    ? isDark ? "rgba(16,185,129,0.20)" : "rgba(16,185,129,0.16)"
+                    : `${partColor(pp.part)}26`;
+          const strokeW = isSwapTarget || isErrorPart || isSelectedPart || isTargetPart ? "4" : isSpareKick ? "1.8" : "1.3";
           const grainAxis = grainAxisOnSheet(pp.part, pp.rotated);
           const axisSize = grainAxis === "X" ? pp.w : pp.h;
           const arrowLength = Math.min(axisSize * 0.62, 180);
@@ -1746,11 +2059,17 @@ const SheetView = memo(function SheetView({
               style={{ cursor: onMovePlacedPart ? "grab" : "pointer" }}
               onClick={(e) => {
                 e.stopPropagation();
-                if (ikey) onSelectPlacedPart(ikey);
+                if (!ikey) return;
+                if (swapArmedKey && swapArmedKey !== ikey && onSwapPlacedParts) {
+                  onSwapPlacedParts(swapArmedKey, ikey);
+                  return;
+                }
+                onSelectPlacedPart(ikey);
               }}
               onPointerDown={(e) => {
                 e.stopPropagation();
                 if (!ikey) return;
+                if (swapArmedKey && swapArmedKey !== ikey && onSwapPlacedParts) return;
                 onSelectPlacedPart(ikey);
                 if (!onMovePlacedPart) return;
                 dragStateRef.current = {
@@ -1841,6 +2160,11 @@ const SheetView = memo(function SheetView({
               <text x={cx + pp.w / 2} y={cy + pp.h / 2 + Math.min(20, Math.max(12, pp.w / 18))} fill={isDark ? "#7d8ea6" : "#475569"} fontSize={Math.min(20, Math.max(10, pp.w / 20))} textAnchor="middle" style={{ userSelect: "none" }}>
                 {pp.part.w}×{pp.part.h}{pp.rotated ? " ↻" : ""} · {pp.part.cabName}
               </text>
+              {isSwapTarget && (
+                <text x={cx + pp.w / 2} y={cy + Math.max(24, pp.h / 2 - 26)} fill={isDark ? "#38bdf8" : "#0369a1"} fontSize={Math.min(26, Math.max(13, pp.w / 12))} fontWeight="700" textAnchor="middle" style={{ userSelect: "none" }}>
+                  SWAP
+                </text>
+              )}
             </g>
           );
         })}

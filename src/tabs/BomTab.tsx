@@ -8,12 +8,15 @@ import { Btn, Chip } from "../components/ui";
 import { bomReportHtml, clientQuoteHtml, download, openPrintWindow, shopDrawingHtml } from "../lib/export";
 import { explodedReportHtml } from "../lib/explodedReport";
 import { captureAllCabinetShots, type CabShots } from "../lib/cabShots";
-import { Compass, FileText, FileSpreadsheet, Printer, Camera, Layers, PackageOpen, Loader2 } from "lucide-react";
+import { Compass, FileText, FileSpreadsheet, Printer, Camera, Layers, PackageOpen, Loader2, Tag } from "lucide-react";
 import { bomCostKey, formatBomMoney, normalizeBomCurrency } from "../lib/bomCosting";
+import { emitToast } from "../lib/toast";
+import { computeEdgeBandRollPlan, EDGE_BAND_ROLL_PRESETS, edgeBandLabelsHtml, normalizeBandMatKey, resolveBandRollLengthM } from "../lib/workshopSpeed";
 
 interface Props {
   cabinets: Cabinet[];
   settings: Settings;
+  setSettings?: (s: Settings) => void;
   panels?: PanelItem[];
   /** grain overrides — affect nesting, hence the sheet counts */
   grain?: Record<string, boolean>;
@@ -35,7 +38,7 @@ interface BomRow {
   note?: string;
 }
 
-export function BomTab({ cabinets, settings, panels = [], grain = {}, rotation = {}, skipNest = {}, sizeOverride = {}, cutListOverrides = {}, project = null, setProject, customers = null }: Props) {
+export function BomTab({ cabinets, settings, setSettings, panels = [], grain = {}, rotation = {}, skipNest = {}, sizeOverride = {}, cutListOverrides = {}, project = null, setProject, customers = null }: Props) {
   const [lastScreenshot, setLastScreenshot] = useState<string | null>(null);
   /** automatic ISO/front/left/exploded photos per cabinet — captured headlessly on demand */
   const [autoPhotos, setAutoPhotos] = useState(true);
@@ -74,6 +77,27 @@ export function BomTab({ cabinets, settings, panels = [], grain = {}, rotation =
     return counts;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [nestPartsSig, nestSettingsSig]);
+
+  const bandingRows = useMemo(
+    () => bandingByMaterial(cabinets, settings, grain, panels, rotation),
+    [cabinets, settings, grain, panels, rotation],
+  );
+  const edgeBandRollPlan = useMemo(
+    () => computeEdgeBandRollPlan(bandingRows, settings, wastePct),
+    [bandingRows, settings, wastePct],
+  );
+  const totalBandRolls = edgeBandRollPlan.reduce((sum, row) => sum + row.rollsNeeded, 0);
+  const defaultRollM = resolveBandRollLengthM(settings);
+
+  const exportBandRollsCsv = () => {
+    const csvCell = (value: string | number) => `"${String(value).replace(/"/g, '""')}"`;
+    const header = ["Material", "Net (m)", `Order (+${wastePct}%) (m)`, "Roll Length (m)", "Rolls Needed", "Total Roll (m)", "Leftover (m)"].map(csvCell).join(",");
+    const lines = edgeBandRollPlan.map((row) =>
+      [row.material, row.netMeters, row.orderMeters, row.rollLengthM, row.rollsNeeded, row.totalPurchasedM, row.leftoverM].map(csvCell).join(","),
+    );
+    download("edge_banding_rolls.csv", [header, ...lines].join("\r\n"), "text/csv");
+    emitToast("Exported edge-banding roll plan CSV.", "ok");
+  };
 
   const bom = useMemo(() => {
     const rows: BomRow[] = [];
@@ -171,8 +195,14 @@ export function BomTab({ cabinets, settings, panels = [], grain = {}, rotation =
       const backDims = settings.materialSheets?.back ?? { w: settings.sheetW, h: settings.sheetH };
       rows.push({category:"Materials",item:`Veneer back — ${pm.name} (${backDims.w}×${backDims.h})`,qty:sheetCount[`back@${mid}`] ?? Math.ceil(area/((backDims.w/1000)*(backDims.h/1000))),unit:"sheets",note:`${area.toFixed(2)} m² · follows ${pm.name} · nesting`});
     });
-    bandingByMaterial(cabinets, settings, grain, panels, rotation).forEach((b) => {
-      rows.push({category:"Materials",item:`Edge banding — ${b.material}`,qty:Math.round(b.meters*10)/10,unit:"m",note:`${b.mm.toFixed(0)} mm`});
+    edgeBandRollPlan.forEach((b) => {
+      rows.push({
+        category: "Materials",
+        item: `Edge banding — ${b.material}`,
+        qty: b.netMeters,
+        unit: "m",
+        note: `${b.mm.toFixed(0)} mm · ${b.rollsNeeded} roll${b.rollsNeeded === 1 ? "" : "s"} @ ${b.rollLengthM}m (${b.leftoverM.toFixed(1)}m left)`,
+      });
     });
     // Glass doors are PURCHASED hardware (aluminium + glass) — they are listed
     // in the BOM ONLY. They never become a cut part, so the cut list, nesting
@@ -208,7 +238,7 @@ export function BomTab({ cabinets, settings, panels = [], grain = {}, rotation =
       rows.push(ctRow);
     });
     return rows;
-  }, [cabinets, settings, panels, project, grain, rotation, cutListOverrides, sheetCount]);
+  }, [cabinets, settings, panels, project, grain, rotation, cutListOverrides, sheetCount, edgeBandRollPlan]);
 
   const exportCsv = () => {
     const csvCell = (value: string | number) => `"${String(value).replace(/"/g, '""')}"`;
@@ -400,6 +430,108 @@ export function BomTab({ cabinets, settings, panels = [], grain = {}, rotation =
           </div>
         </div>
       </div>
+
+      {edgeBandRollPlan.length > 0 && (
+        <div className="cad-pane rounded-[5px] border border-slate-200 dark:border-white/[0.08] overflow-hidden">
+          <div className="cad-pane-header flex-wrap gap-2">
+            <div className="flex items-center gap-2">
+              <Tag size={15} className="text-amber-600 dark:text-amber-400" />
+              <span className="font-display font-semibold text-ink-100">Edge-Banding Roll Planner</span>
+              <span className="text-[11px] font-mono tabular-nums text-ink-400">
+                {totalBandRolls} roll{totalBandRolls === 1 ? "" : "s"} total · +{wastePct}% waste
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {setSettings && (
+                <div className="flex items-center gap-0.5 rounded-[4px] bg-slate-100 dark:bg-white/[0.04] p-0.5 text-[10.5px]">
+                  <span className="px-1.5 text-ink-400">Roll:</span>
+                  {EDGE_BAND_ROLL_PRESETS.map((len) => (
+                    <button
+                      key={len}
+                      type="button"
+                      onClick={() => {
+                        setSettings({ ...settings, edgeBandRollLengthM: len });
+                        emitToast(`Default edge-banding roll set to ${len}m.`, "ok");
+                      }}
+                      className={`rounded-[3px] px-2 py-0.5 font-mono tabular-nums font-medium transition-colors ${defaultRollM === len ? "bg-white dark:bg-[#1a263a] text-ink-100 shadow-xs" : "text-ink-400 hover:text-ink-200"}`}
+                    >
+                      {len}m
+                    </button>
+                  ))}
+                </div>
+              )}
+              <Btn size="sm" onClick={exportBandRollsCsv} title="Download edge-banding roll quantities CSV">
+                <FileSpreadsheet size={13} /> Rolls CSV
+              </Btn>
+              <Btn
+                size="sm"
+                variant="ok"
+                onClick={() => {
+                  openPrintWindow(edgeBandLabelsHtml(edgeBandRollPlan, settings, project, wastePct));
+                  emitToast("Opened printable edge-banding roll labels.", "ok");
+                }}
+                title="Print workshop edge-banding roll pick labels"
+              >
+                <Printer size={13} /> Print Banding Labels
+              </Btn>
+            </div>
+          </div>
+          <div className="overflow-x-auto overflow-y-hidden">
+            <table className="tbl w-full">
+              <caption className="sr-only">Edge-banding roll requirements and estimated leftover meters per material</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Material</th>
+                  <th scope="col" className="!text-right">Net (m)</th>
+                  <th scope="col" className="!text-right">Order (+{wastePct}%)</th>
+                  <th scope="col" className="!text-right">Roll length (m)</th>
+                  <th scope="col" className="!text-right">Rolls to buy</th>
+                  <th scope="col" className="!text-right">Leftover (m)</th>
+                </tr>
+              </thead>
+              <tbody className="bg-white dark:bg-[#0b121e]">
+                {edgeBandRollPlan.map((row) => {
+                  const key = normalizeBandMatKey(row.material);
+                  return (
+                    <tr key={row.material}>
+                      <td className="font-medium text-ink-100">{row.material}</td>
+                      <td className="!text-right font-mono tabular-nums text-ink-300">{row.netMeters.toFixed(1)}</td>
+                      <td className="!text-right font-mono tabular-nums font-semibold text-teal-700 dark:text-teal-300">{row.orderMeters.toFixed(1)}</td>
+                      <td className="!text-right">
+                        {setSettings ? (
+                          <input
+                            type="number"
+                            min={10}
+                            step={10}
+                            className="inp w-20 !px-2 !py-0.5 !rounded-[4px] text-right font-mono tabular-nums"
+                            value={row.rollLengthM}
+                            aria-label={`Roll length in meters for ${row.material}`}
+                            onChange={(e) => {
+                              const nextLen = Math.max(1, Number(e.target.value) || defaultRollM);
+                              setSettings({
+                                ...settings,
+                                edgeBandRollLengths: { ...(settings.edgeBandRollLengths ?? {}), [key]: nextLen },
+                              });
+                            }}
+                          />
+                        ) : (
+                          <span className="font-mono tabular-nums text-ink-300">{row.rollLengthM}</span>
+                        )}
+                      </td>
+                      <td className="!text-right font-mono tabular-nums font-bold text-ink-100">
+                        {row.rollsNeeded} {row.rollsNeeded === 1 ? "roll" : "rolls"}
+                      </td>
+                      <td className="!text-right font-mono tabular-nums text-ink-400">
+                        {row.leftoverM.toFixed(1)} m
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       <div className="cad-pane rounded-[5px] border border-slate-200 dark:border-white/[0.08] overflow-hidden">
         <div className="cad-pane-header flex-wrap gap-2">

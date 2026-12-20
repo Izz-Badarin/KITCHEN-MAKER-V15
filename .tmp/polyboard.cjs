@@ -7444,6 +7444,9 @@ function nestParts(parts, S) {
 var QARNAWI_SPARE_METHOD_ID = "method-mohammad-qarnawi";
 var SPARE_TOE_KICK_WIDTH_MM = 115;
 var SPARE_TOE_KICK_MIN_LEN_MM = 400;
+function isSpareToeKickPart(part) {
+  return part.cabId === "spare:qarnawi-kick-115";
+}
 function rectsOverlapWithGap(a, b, gap) {
   return a.x < b.x + b.w + gap - 1e-3 && a.x + a.w + gap > b.x + 1e-3 && a.y < b.y + b.h + gap - 1e-3 && a.y + a.h + gap > b.y + 1e-3;
 }
@@ -7770,12 +7773,22 @@ function applyManualPlacementsToGroups(groups, manual, S) {
     const g = stampGroupInstanceKeys(rawGroup);
     if (!hasManual) return g;
     const sheets = g.sheets.map((s) => ({ ...s, placed: [] }));
+    const removedOnSheet = /* @__PURE__ */ new Set();
     let touched = false;
     g.sheets.forEach((srcSheet, srcIdx) => {
       srcSheet.placed.forEach((pp) => {
         const key = pp.instanceKey;
         const ov = manual[key];
         if (!ov) {
+          sheets[srcIdx].placed.push(pp);
+          return;
+        }
+        if (ov.removed && isSpareToeKickPart(pp.part)) {
+          touched = true;
+          removedOnSheet.add(srcIdx);
+          return;
+        }
+        if (ov.removed && !isSpareToeKickPart(pp.part)) {
           sheets[srcIdx].placed.push(pp);
           return;
         }
@@ -7795,16 +7808,44 @@ function applyManualPlacementsToGroups(groups, manual, S) {
       });
     });
     if (!touched) return g;
-    sheets.forEach((s) => {
+    const clr = Math.max(0, S.partClearance || (S.bitDiameter ? S.bitDiameter * 1.05 : 4.01));
+    const margin = Math.max(0, S.sheetMargin ?? 0);
+    const origin = S.cncSimulation?.origin ?? "bottom-left";
+    const clampAxis = g.clampAxis ?? (S.nestDirection === "Y" ? "Y" : "X");
+    const margins = nestSheetEdgeMargins(margin, clr, origin, clampAxis);
+    let totalArea = 0;
+    let totalParts = 0;
+    let totalSpareKicks = 0;
+    sheets.forEach((s, idx) => {
       const SW = s.sheetW || S.sheetW;
       const SH = s.sheetH || S.sheetH;
-      const useW = Math.max(1, SW - 2 * S.sheetMargin);
-      const useH = Math.max(1, SH - 2 * S.sheetMargin);
+      const useW = Math.max(1, SW - 2 * margin);
+      const useH = Math.max(1, SH - 2 * margin);
       s.usedArea = s.placed.reduce((a, p) => a + p.w * p.h, 0);
-      s.util = s.usedArea / (useW * useH);
+      s.util = Math.min(1, s.usedArea / (useW * useH));
+      s.spareKickCount = s.placed.reduce((a, p) => a + (isSpareToeKickPart(p.part) ? 1 : 0), 0);
+      totalArea += s.usedArea;
+      totalParts += s.placed.length;
+      totalSpareKicks += s.spareKickCount;
+      if (removedOnSheet.has(idx)) {
+        const minX = Math.max(0, margins.left - margin);
+        const minY = Math.max(0, margins.bottom - margin);
+        const maxX = SW - margin - margins.right;
+        const maxY = SH - margin - margins.top;
+        const minOff = Math.max(0, S.minOffcut ?? 0);
+        const restored = largestFreeRectInBounds(s.placed, minX, minY, maxX, maxY, minOff);
+        s.offcuts = restored ? [restored] : [];
+      }
     });
     const avgUtil = sheets.length ? sheets.reduce((a, s) => a + s.util, 0) / sheets.length : 0;
-    return { ...g, sheets, avgUtil };
+    return {
+      ...g,
+      sheets,
+      totalArea,
+      partCount: totalParts,
+      spareKickCount: totalSpareKicks,
+      avgUtil
+    };
   });
 }
 

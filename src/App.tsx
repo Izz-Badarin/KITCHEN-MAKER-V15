@@ -2974,6 +2974,7 @@ export default function App() {
             <BomTab
               cabinets={cabinets}
               settings={settings}
+              setSettings={setSettingsState}
               panels={panels}
               grain={grain}
               rotation={rotation}
