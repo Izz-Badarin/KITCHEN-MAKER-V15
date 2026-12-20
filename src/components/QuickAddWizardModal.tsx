@@ -48,8 +48,12 @@ import {
   CATALOG_PRESETS,
   type CatalogCategory,
   evenDrawerHeights,
+  getCatalogCategoryLabel,
+  getPresetDisplayName,
+  getPresetDisplaySubtitle,
   proportionedKitchenDrawerHeights,
 } from "../lib/catalog";
+import { useI18n } from "../lib/i18n";
 import { CatalogThumb } from "./CatalogThumb";
 import { CabinetFaceSchematic } from "./CabinetFaceSchematic";
 import { Btn, Field, Num } from "./ui";
@@ -123,6 +127,7 @@ export function QuickAddWizardModal({
   onCreateCabinet: (cab: Cabinet) => void;
   initialMode?: WizardMode;
 }) {
+  const { lang } = useI18n();
   const [mode, setMode] = useState<WizardMode>(initialMode);
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [category, setCategory] = useState<CatalogCategory | "all">("base");
@@ -1379,7 +1384,7 @@ export function QuickAddWizardModal({
                             : "border-slate-200 dark:border-white/[0.08] bg-slate-50 dark:bg-ink-900/70 text-ink-200 hover:text-ink-100"
                         }`}
                       >
-                        {cat.label}
+                        {getCatalogCategoryLabel(cat.id, lang)}
                       </button>
                     ))}
                   </div>
@@ -1392,7 +1397,7 @@ export function QuickAddWizardModal({
                           key={p.id}
                           type="button"
                           onClick={() => selectPreset(p.id)}
-                          className={`flex items-center gap-3 rounded-xl border p-3 text-left transition-all ${
+                          className={`flex items-center gap-3 rounded-xl border p-3 text-start transition-all ${
                             active
                               ? "border-amber-500/60 bg-amber-50 dark:bg-amber-400/10"
                               : "border-slate-200 dark:border-white/[0.07] bg-slate-50/80 dark:bg-ink-950/60 hover:border-slate-300 dark:hover:border-white/20"
@@ -1400,8 +1405,8 @@ export function QuickAddWizardModal({
                         >
                           <CatalogThumb kind={p.preview} className="h-12 w-10" />
                           <div className="min-w-0 flex-1">
-                            <div className="truncate text-[12.5px] font-semibold text-ink-100">{p.name}</div>
-                            <div className="truncate text-[11px] text-ink-400">{p.subtitle}</div>
+                            <div className="truncate text-[12.5px] font-semibold text-ink-100">{getPresetDisplayName(p, lang)}</div>
+                            <div className="truncate text-[11px] text-ink-400">{getPresetDisplaySubtitle(p, lang)}</div>
                             <div className="mt-1 font-mono text-[10.5px] tabular-nums text-sky-700 dark:text-cyan-300">
                               {p.defaultDims[0]}×{p.defaultDims[1]}×{p.defaultDims[2]}
                             </div>
@@ -1418,8 +1423,8 @@ export function QuickAddWizardModal({
                   <div className="flex items-center gap-3 rounded-xl border border-slate-200 dark:border-white/[0.08] bg-slate-50 dark:bg-ink-950/60 p-3">
                     <CatalogThumb kind={preset.preview} className="h-12 w-10" />
                     <div>
-                      <div className="text-[13px] font-semibold text-ink-100">{preset.name}</div>
-                      <div className="text-[11.5px] text-ink-400">{preset.subtitle}</div>
+                      <div className="text-[13px] font-semibold text-ink-100">{getPresetDisplayName(preset, lang)}</div>
+                      <div className="text-[11.5px] text-ink-400">{getPresetDisplaySubtitle(preset, lang)}</div>
                     </div>
                   </div>
 

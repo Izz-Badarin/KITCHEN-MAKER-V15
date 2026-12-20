@@ -12,6 +12,7 @@ import {
   Crosshair,
   DoorClosed,
   DoorOpen,
+  FileArchive,
   FilePlus2,
   FolderDown,
   FolderKanban,
@@ -104,6 +105,8 @@ import { OfflineBadge } from "./components/OfflineBadge";
 import { UserSelectModal, SKIP_USER_GATE_KEY } from "./components/UserSelectModal";
 import { ProjectExplorer, type ZoneSelection } from "./components/ProjectExplorer";
 import { QuickAddWizardModal } from "./components/QuickAddWizardModal";
+import { WorkshopPackModal } from "./components/WorkshopPackModal";
+import { useI18n, type I18nKey } from "./lib/i18n";
 import { MethodsModal } from "./components/MethodsModal";
 import { StartModeModal } from "./components/StartModeModal";
 import { buildFromCatalogPreset, CATALOG_DRAG_MIME, findCatalogPreset, snapCabinetNextInRun, type CatalogDragPayload } from "./lib/catalog";
@@ -175,24 +178,25 @@ type DocTabDef = {
   stage: StageId;
   sub: string;
   label: string;
+  i18nKey: I18nKey;
   icon: React.ReactNode;
 };
 
 const DOC_TABS: DocTabDef[] = [
-  { id: "edit", stage: "design", sub: "studio", label: "Cabinet Studio", icon: <PencilRuler size={12} /> },
-  { id: "view3d", stage: "layout", sub: "view3d", label: "3D Run", icon: <Move3d size={12} /> },
-  { id: "view2d", stage: "layout", sub: "view2d", label: "2D Elevation", icon: <Layers2 size={12} /> },
-  { id: "plan", stage: "layout", sub: "plan", label: "Floor Plan", icon: <LayoutGrid size={12} /> },
-  { id: "room3d", stage: "layout", sub: "room3d", label: "Room Planner", icon: <Box size={12} /> },
-  { id: "cut", stage: "nest", sub: "cut", label: "Cut List", icon: <LayoutList size={12} /> },
-  { id: "nest", stage: "nest", sub: "nest", label: "Sheet Nesting", icon: <Package size={12} /> },
-  { id: "bom", stage: "nest", sub: "bom", label: "BOM & Costing", icon: <FolderKanban size={12} /> },
-  { id: "shop", stage: "nest", sub: "shop", label: "Shop Floor", icon: <QrCode size={12} /> },
-  { id: "drill", stage: "cam", sub: "drill", label: "Drilling Map", icon: <Crosshair size={12} /> },
-  { id: "cnc", stage: "cam", sub: "cnc", label: "CNC Sim", icon: <Cpu size={12} /> },
-  { id: "dxf", stage: "cam", sub: "dxf", label: "DXF & Preflight", icon: <FolderDown size={12} /> },
-  { id: "project", stage: "design", sub: "project", label: "Project & Library", icon: <FolderKanban size={12} /> },
-  { id: "settings", stage: "design", sub: "settings", label: "Shop Settings", icon: <Settings2 size={12} /> },
+  { id: "edit", stage: "design", sub: "studio", label: "Cabinet Studio", i18nKey: "tab.edit", icon: <PencilRuler size={12} /> },
+  { id: "view3d", stage: "layout", sub: "view3d", label: "3D Run", i18nKey: "tab.view3d", icon: <Move3d size={12} /> },
+  { id: "view2d", stage: "layout", sub: "view2d", label: "2D Elevation", i18nKey: "tab.view2d", icon: <Layers2 size={12} /> },
+  { id: "plan", stage: "layout", sub: "plan", label: "Floor Plan", i18nKey: "tab.plan", icon: <LayoutGrid size={12} /> },
+  { id: "room3d", stage: "layout", sub: "room3d", label: "Room Planner", i18nKey: "tab.room", icon: <Box size={12} /> },
+  { id: "cut", stage: "nest", sub: "cut", label: "Cut List", i18nKey: "tab.cutlist", icon: <LayoutList size={12} /> },
+  { id: "nest", stage: "nest", sub: "nest", label: "Sheet Nesting", i18nKey: "tab.nesting", icon: <Package size={12} /> },
+  { id: "bom", stage: "nest", sub: "bom", label: "BOM & Costing", i18nKey: "tab.bom", icon: <FolderKanban size={12} /> },
+  { id: "shop", stage: "nest", sub: "shop", label: "Shop Floor", i18nKey: "tab.shop", icon: <QrCode size={12} /> },
+  { id: "drill", stage: "cam", sub: "drill", label: "Drilling Map", i18nKey: "tab.drill", icon: <Crosshair size={12} /> },
+  { id: "cnc", stage: "cam", sub: "cnc", label: "CNC Sim", i18nKey: "tab.cnc", icon: <Cpu size={12} /> },
+  { id: "dxf", stage: "cam", sub: "dxf", label: "DXF & Preflight", i18nKey: "tab.dxf", icon: <FolderDown size={12} /> },
+  { id: "project", stage: "design", sub: "project", label: "Project & Library", i18nKey: "tab.project", icon: <FolderKanban size={12} /> },
+  { id: "settings", stage: "design", sub: "settings", label: "Shop Settings", i18nKey: "tab.settings", icon: <Settings2 size={12} /> },
 ];
 
 const LS_KEY = `cnc-cabinet-designer-pro-v${SETTINGS_VERSION}`;
@@ -432,7 +436,9 @@ export default function App() {
     setWizardMode(mode);
     setWizardOpen(true);
   }, []);
+  const { lang, setLang, t } = useI18n();
   const [methodsModalOpen, setMethodsModalOpen] = useState(false);
+  const [workshopPackOpen, setWorkshopPackOpen] = useState(false);
   const [startModeOpen, setStartModeOpen] = useState(false);
   const [startModeIsNew, setStartModeIsNew] = useState(false);
   const startPromptedRef = useRef(false);
@@ -1682,6 +1688,23 @@ export default function App() {
         initialMode={wizardMode}
       />
 
+      <WorkshopPackModal
+        open={workshopPackOpen}
+        onClose={() => setWorkshopPackOpen(false)}
+        cabinets={cabinets}
+        settings={settings}
+        project={project}
+        customers={customers}
+        library={library}
+        grain={grain}
+        rotation={rotation}
+        skipNest={skipNest}
+        sizeOverride={sizeOverride}
+        cutListOverrides={cutListOverrides}
+        manualSheetPlacements={manualSheetPlacements}
+        onDone={(msg) => showToast(msg, "ok")}
+      />
+
       <MethodsModal
         open={methodsModalOpen}
         onClose={() => setMethodsModalOpen(false)}
@@ -2023,6 +2046,47 @@ export default function App() {
                 </span>
               </button>
             )}
+
+            <div
+              className="inline-flex items-center rounded-[4px] border border-slate-200 dark:border-white/[0.1] bg-slate-100 dark:bg-white/[0.04] p-0.5 text-[10.5px] font-semibold shrink-0"
+              role="group"
+              aria-label="Interface language"
+            >
+              <button
+                type="button"
+                onClick={() => setLang("en")}
+                title={t("lang.switchToEn")}
+                className={`rounded-[3px] px-1.5 py-0.5 whitespace-nowrap shrink-0 transition-colors ${
+                  lang === "en"
+                    ? "bg-white dark:bg-sky-400 text-slate-900 dark:text-slate-950 shadow-xs"
+                    : "text-ink-400 hover:text-ink-100"
+                }`}
+              >
+                EN
+              </button>
+              <button
+                type="button"
+                onClick={() => setLang("ar")}
+                title={t("lang.switchToAr")}
+                className={`rounded-[3px] px-1.5 py-0.5 whitespace-nowrap shrink-0 transition-colors ${
+                  lang === "ar"
+                    ? "bg-white dark:bg-sky-400 text-slate-900 dark:text-slate-950 shadow-xs"
+                    : "text-ink-400 hover:text-ink-100"
+                }`}
+              >
+                عربي
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setWorkshopPackOpen(true)}
+              title={t("pack.subtitle")}
+              className="cad-toolbtn !px-2 !py-1 border border-slate-200 dark:border-white/[0.1] text-sky-700 dark:text-sky-300"
+            >
+              <FileArchive size={13} />
+              <span className="hidden lg:inline">{t("action.workshopPack")}</span>
+            </button>
 
             <button
               type="button"
@@ -2473,7 +2537,7 @@ export default function App() {
                   className={`cad-doctab ${active ? "active" : ""}`}
                 >
                   {tab.icon}
-                  <span>{tab.label}</span>
+                  <span>{t(tab.i18nKey)}</span>
                 </button>
               );
             })}
@@ -2733,6 +2797,7 @@ export default function App() {
               setPanels={setPanels}
               onOpenWizard={() => openWizard("preset")}
               onOpenCustomBuilder={() => openWizard("custom")}
+              onOpenWorkshopPack={() => setWorkshopPackOpen(true)}
               onEdit={(id) => {
                 setSelectedId(id);
                 setSelectedZone(null);
@@ -2880,6 +2945,7 @@ export default function App() {
               setCutListOverrides={setCutListOverridesState}
               setSettings={setSettingsState}
               onNavigateToIssue={navigateToProductionIssue}
+              onOpenWorkshopPack={() => setWorkshopPackOpen(true)}
             />
           )}
 
@@ -2900,6 +2966,7 @@ export default function App() {
               setManualSheetPlacements={setManualSheetPlacementsState}
               savedNestingScope={userLsKey}
               onSummaryChange={setNestSummary}
+              onOpenWorkshopPack={() => setWorkshopPackOpen(true)}
             />
           )}
 

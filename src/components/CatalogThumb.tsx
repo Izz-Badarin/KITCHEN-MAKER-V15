@@ -4,10 +4,34 @@ import { useUiTheme } from "../lib/theme";
 export function CatalogThumb({ kind, className = "h-12 w-10" }: { kind: CatalogPreviewKind; className?: string }) {
   const isDark = useUiTheme() === "dark";
   const glass = kind === "wall-glass";
-  const isTall = kind.startsWith("tall-") || kind.startsWith("wardrobe-") || kind === "bookcase-tower";
-  const hasKick = !kind.startsWith("wall-") && kind !== "media-console";
+  const isTall =
+    kind.startsWith("tall-") ||
+    kind.startsWith("wardrobe-") ||
+    kind === "bookcase-tower" ||
+    kind === "laundry-tower" ||
+    kind === "shoe-tall" ||
+    kind === "coat-tree";
+  const hasKick =
+    !kind.startsWith("wall-") &&
+    kind !== "media-console" &&
+    kind !== "vanity-single" &&
+    kind !== "vanity-double" &&
+    kind !== "mirror-cab" &&
+    kind !== "nightstand" &&
+    kind !== "dressing-table" &&
+    kind !== "desk-pedestal" &&
+    kind !== "office-desk";
   const bodyBottom = hasKick ? 41 : 45;
-  const bodyTop = kind === "media-console" ? 16 : 3;
+  const bodyTop =
+    kind === "media-console"
+      ? 16
+      : kind === "vanity-single" || kind === "vanity-double" || kind === "entry-bench"
+        ? 14
+        : kind === "nightstand"
+          ? 18
+          : kind === "dressing-table" || kind === "office-desk"
+            ? 12
+            : 3;
   const bodyH = bodyBottom - bodyTop;
 
   const frameFill = isDark ? "#0d1520" : "#ffffff";
@@ -242,6 +266,195 @@ export function CatalogThumb({ kind, className = "h-12 w-10" }: { kind: CatalogP
           {[9.5, 20, 30.5].map((x) => (
             <line key={x} x1={x - 2.5} y1={bodyTop + bodyH * 0.45} x2={x + 2.5} y2={bodyTop + bodyH * 0.45} stroke={accentAmber} strokeWidth="1.2" strokeLinecap="round" />
           ))}
+        </>
+      )}
+
+      {kind === "wardrobe-corner" && (
+        <>
+          <polygon points="6,4 34,4 36,41 4,41" fill={innerBg} stroke={frameStroke} strokeWidth="0.9" />
+          <line x1="20" y1="4" x2="20" y2="41" stroke={divStroke} strokeWidth="1" />
+          <line x1="7" y1="12" x2="19" y2="12" stroke={accentAmber} strokeWidth="1.3" />
+          {[14, 22, 30].map((y) => (
+            <line key={y} x1="21" y1={y} x2="34" y2={y} stroke={dashStroke} strokeWidth="0.9" strokeDasharray="2 1.5" />
+          ))}
+        </>
+      )}
+
+      {kind === "wardrobe-sliding-2" && (
+        <>
+          <rect x="5" y="4" width="16" height={bodyH - 2} fill={innerBg} stroke={frameStroke} strokeWidth="0.9" />
+          <rect x="19" y="4" width="16" height={bodyH - 2} fill={frameFill} stroke={accentAmber} strokeWidth="0.9" />
+          <line x1="17" y1="18" x2="17" y2="26" stroke={shelfStroke} strokeWidth="1.1" strokeLinecap="round" />
+          <line x1="23" y1="18" x2="23" y2="26" stroke={accentAmber} strokeWidth="1.1" strokeLinecap="round" />
+        </>
+      )}
+
+      {kind === "wardrobe-sliding-3" && (
+        <>
+          <rect x="4.5" y="4" width="11" height={bodyH - 2} fill={innerBg} stroke={frameStroke} strokeWidth="0.8" />
+          <rect x="14.5" y="4" width="11" height={bodyH - 2} fill={frameFill} stroke={accentAmber} strokeWidth="0.9" />
+          <rect x="24.5" y="4" width="11" height={bodyH - 2} fill={innerBg} stroke={frameStroke} strokeWidth="0.8" />
+          <line x1="20" y1="17" x2="20" y2="26" stroke={accentAmber} strokeWidth="1.1" strokeLinecap="round" />
+        </>
+      )}
+
+      {kind === "vanity-single" && (
+        <>
+          <path d="M12,14 Q20,10 28,14" fill={accentAmberBg} stroke={accentSky} strokeWidth="1.2" />
+          <line x1="4" y1="29" x2="36" y2="29" stroke={divStroke} strokeWidth="1" />
+          <line x1="15" y1="21" x2="25" y2="21" stroke={accentAmber} strokeWidth="1.3" strokeLinecap="round" />
+          <line x1="15" y1="36" x2="25" y2="36" stroke={accentAmber} strokeWidth="1.3" strokeLinecap="round" />
+        </>
+      )}
+
+      {kind === "vanity-double" && (
+        <>
+          <path d="M7,14 Q12,10 17,14" fill={accentAmberBg} stroke={accentSky} strokeWidth="1.1" />
+          <path d="M23,14 Q28,10 33,14" fill={accentAmberBg} stroke={accentSky} strokeWidth="1.1" />
+          <line x1="20" y1={bodyTop} x2="20" y2={bodyBottom} stroke={divStroke} strokeWidth="1" />
+          <line x1="4" y1="29" x2="36" y2="29" stroke={divStroke} strokeWidth="1" />
+          {[12, 28].map((x) => (
+            <g key={x}>
+              <line x1={x - 3.5} y1="21" x2={x + 3.5} y2="21" stroke={accentAmber} strokeWidth="1.2" strokeLinecap="round" />
+              <line x1={x - 3.5} y1="36" x2={x + 3.5} y2="36" stroke={accentAmber} strokeWidth="1.2" strokeLinecap="round" />
+            </g>
+          ))}
+        </>
+      )}
+
+      {kind === "mirror-cab" && (
+        <>
+          <rect x="6" y="5" width="13" height={bodyH - 4} fill={fridgeBg} stroke={accentSky} strokeWidth="0.9" />
+          <rect x="21" y="5" width="13" height={bodyH - 4} fill={fridgeBg} stroke={accentSky} strokeWidth="0.9" />
+          <line x1="8" y1="14" x2="14" y2="7" stroke={accentSky} strokeWidth="0.9" opacity="0.7" />
+          <line x1="23" y1="14" x2="29" y2="7" stroke={accentSky} strokeWidth="0.9" opacity="0.7" />
+        </>
+      )}
+
+      {kind === "laundry-tower" && (
+        <>
+          <line x1="4" y1="12" x2="36" y2="12" stroke={divStroke} strokeWidth="1" />
+          <line x1="20" y1="3" x2="20" y2="12" stroke={divStroke} strokeWidth="1" />
+          <line x1="4" y1="26.5" x2="36" y2="26.5" stroke={divStroke} strokeWidth="1" />
+          <circle cx="20" cy="19.5" r="4.5" fill={ovenBg} stroke={accentSky} strokeWidth="1" />
+          <circle cx="20" cy="33.5" r="4.5" fill={ovenBg} stroke={accentAmber} strokeWidth="1" />
+        </>
+      )}
+
+      {kind === "shoe-tall" && (
+        <>
+          {[9, 14, 19, 24, 29, 34].map((y) => (
+            <line key={y} x1="6" y1={y} x2="34" y2={y + 1.4} stroke={shelfStroke} strokeWidth="0.9" />
+          ))}
+          <line x1="20" y1={bodyTop} x2="20" y2={bodyBottom} stroke={dashStroke} strokeWidth="0.7" strokeDasharray="2 1.5" />
+        </>
+      )}
+
+      {kind === "entry-bench" && (
+        <>
+          <rect x="3" y="13" width="34" height="3" rx="0.8" fill={accentAmberBg} stroke={accentAmber} strokeWidth="0.8" />
+          <line x1="20" y1="16" x2="20" y2="41" stroke={divStroke} strokeWidth="1" />
+          <line x1="5" y1="28" x2="35" y2="28" stroke={shelfStroke} strokeWidth="1" />
+        </>
+      )}
+
+      {kind === "coat-tree" && (
+        <>
+          <line x1="4" y1="11" x2="36" y2="11" stroke={divStroke} strokeWidth="1" />
+          <line x1="20" y1="3" x2="20" y2="11" stroke={divStroke} strokeWidth="1" />
+          <line x1="7" y1="16" x2="33" y2="16" stroke={accentAmber} strokeWidth="1.4" />
+          <line x1="4" y1="31" x2="36" y2="31" stroke={divStroke} strokeWidth="1" />
+          <line x1="20" y1="31" x2="20" y2="41" stroke={divStroke} strokeWidth="1" />
+          <line x1="9" y1="36" x2="15" y2="36" stroke={accentAmber} strokeWidth="1.2" strokeLinecap="round" />
+          <line x1="25" y1="36" x2="31" y2="36" stroke={accentAmber} strokeWidth="1.2" strokeLinecap="round" />
+        </>
+      )}
+
+      {kind === "nightstand" && (
+        <>
+          <line x1="4" y1="31.5" x2="36" y2="31.5" stroke={divStroke} strokeWidth="1" />
+          <line x1="16" y1="24.5" x2="24" y2="24.5" stroke={accentAmber} strokeWidth="1.3" strokeLinecap="round" />
+          <line x1="16" y1="38" x2="24" y2="38" stroke={accentAmber} strokeWidth="1.3" strokeLinecap="round" />
+        </>
+      )}
+
+      {kind === "dresser-4" && (
+        <>
+          <line x1="4" y1="12.5" x2="36" y2="12.5" stroke={divStroke} strokeWidth="1" />
+          <line x1="4" y1="22" x2="36" y2="22" stroke={divStroke} strokeWidth="1" />
+          <line x1="4" y1="31.5" x2="36" y2="31.5" stroke={divStroke} strokeWidth="1" />
+          {[7.8, 17.2, 26.8, 36.2].map((y) => (
+            <line key={y} x1="15" y1={y} x2="25" y2={y} stroke={accentAmber} strokeWidth="1.2" strokeLinecap="round" />
+          ))}
+        </>
+      )}
+
+      {(kind === "dressing-table" || kind === "office-desk") && (
+        <>
+          <rect x="4" y="12" width="32" height="5" fill={innerBg} stroke={divStroke} strokeWidth="0.9" />
+          <rect
+            x={kind === "dressing-table" ? 4 : 23}
+            y="17"
+            width="13"
+            height="28"
+            fill={accentAmberBg}
+            stroke={frameStroke}
+            strokeWidth="0.9"
+          />
+          <rect
+            x={kind === "dressing-table" ? 17 : 4}
+            y="17"
+            width="19"
+            height="28"
+            fill="none"
+            stroke={dashStroke}
+            strokeWidth="0.7"
+            strokeDasharray="2 1.5"
+          />
+          {[24, 32, 39].map((y) => (
+            <line
+              key={y}
+              x1={kind === "dressing-table" ? 7.5 : 26.5}
+              y1={y}
+              x2={kind === "dressing-table" ? 13.5 : 32.5}
+              y2={y}
+              stroke={accentAmber}
+              strokeWidth="1.1"
+              strokeLinecap="round"
+            />
+          ))}
+        </>
+      )}
+
+      {kind === "dishwasher" && (
+        <>
+          <rect x="6" y="6" width="28" height="33" rx="0.8" fill={fridgeBg} stroke={accentSky} strokeWidth="0.9" strokeDasharray="2 1.5" />
+          <line x1="10" y1="12" x2="30" y2="12" stroke={divStroke} strokeWidth="1" />
+          <circle cx="20" cy="25" r="5" fill="none" stroke={accentSky} strokeWidth="1" />
+        </>
+      )}
+
+      {kind === "desk-pedestal" && (
+        <>
+          <line x1="4" y1="14" x2="36" y2="14" stroke={divStroke} strokeWidth="1" />
+          <line x1="4" y1="28" x2="36" y2="28" stroke={divStroke} strokeWidth="1" />
+          {[8.5, 21, 36].map((y) => (
+            <line key={y} x1="15" y1={y} x2="25" y2={y} stroke={accentAmber} strokeWidth="1.3" strokeLinecap="round" />
+          ))}
+        </>
+      )}
+
+      {kind === "office-credenza" && (
+        <>
+          <line x1="14" y1={bodyTop} x2="14" y2={bodyBottom} stroke={divStroke} strokeWidth="1" />
+          <line x1="26" y1={bodyTop} x2="26" y2={bodyBottom} stroke={divStroke} strokeWidth="1" />
+          <line x1="14" y1="16" x2="26" y2="16" stroke={divStroke} strokeWidth="0.9" />
+          <line x1="14" y1="28" x2="26" y2="28" stroke={divStroke} strokeWidth="0.9" />
+          {[10, 22, 34].map((y) => (
+            <line key={y} x1="17.5" y1={y} x2="22.5" y2={y} stroke={accentAmber} strokeWidth="1.1" strokeLinecap="round" />
+          ))}
+          <line x1="11.5" y1="18" x2="11.5" y2="24" stroke={shelfStroke} strokeWidth="1.1" strokeLinecap="round" />
+          <line x1="28.5" y1="18" x2="28.5" y2="24" stroke={shelfStroke} strokeWidth="1.1" strokeLinecap="round" />
         </>
       )}
 

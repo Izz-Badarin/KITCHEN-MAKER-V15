@@ -1,0 +1,416 @@
+import {
+  isCuttablePart,
+  type Cabinet,
+  type Customer,
+  type ManualSheetPlacementMap,
+  type PanelItem,
+  type ProjectInfo,
+  type Settings,
+} from "../types";
+import type { LibraryItem } from "./defaults";
+import {
+  allProjectPartsMerged,
+  partToggleId,
+  type CutListOverrides,
+  type GrainOverrides,
+  type RotationOverrides,
+  type SizeOverrides,
+  type SkipNestOverrides,
+} from "./model";
+import { applyManualPlacementsToGroups, nestParts, type NestGroup } from "./nesting";
+import {
+  bomReportHtml,
+  clientQuoteHtml,
+  cutListCsv,
+  cutListHtml,
+  drillingCsv,
+  nestingCsv,
+  projectJson,
+  stickersHtml,
+} from "./export";
+import { buildDxfForSheet } from "./dxf";
+import { createZipArchive, type ZipEntry } from "./zip";
+import {
+  ATC_DRAWER_SLOT_DEPTH,
+  BUILTIN_MACHINE_PRESETS,
+  createSyntecE60VerifiedPreset,
+} from "./atcTools";
+import { cncSheetDefaultStartNodes, cncSheetPartOrder, generateCncSheetProgram } from "./gcode";
+import { defaultManufacturingMethods } from "./polyboard";
+import { resolveSheetMatLabel } from "./labelTemplate";
+
+export interface WorkshopPackInput {
+  cabinets: Cabinet[];
+  settings: Settings;
+  project?: ProjectInfo | null;
+  customers?: Customer[] | null;
+  library?: LibraryItem[];
+  grain?: GrainOverrides;
+  rotation?: RotationOverrides;
+  skipNest?: SkipNestOverrides;
+  sizeOverride?: SizeOverrides;
+  cutListOverrides?: CutListOverrides;
+  manualSheetPlacements?: ManualSheetPlacementMap;
+  includeCnc?: boolean;
+  appVersion?: string;
+}
+
+export interface WorkshopPackManifest {
+  fileCount: number;
+  sheetCount: number;
+  partCount: number;
+  dxfCount: number;
+  cncCount: number;
+  cncWarningCount: number;
+  cncSampleWarning?: string;
+  entries: { name: string; kind: string }[];
+}
+
+export interface WorkshopPackResult {
+  filename: string;
+  archive: Uint8Array;
+  manifest: WorkshopPackManifest;
+}
+
+function safeSlug(raw: string, fallback = "project"): string {
+  const cleaned = (raw || "")
+    .trim()
+    .replace(/[\/\\:*?"<>|]+/g, "-")
+    .replace(/\.{2,}/g, "-")
+    .replace(/\s+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "");
+  return (cleaned || fallback).slice(0, 48);
+}
+
+/** Guarantee flat ZIP entry name with no `/`, `\`, or `..` (required by src/lib/zip.ts). */
+function flatZipName(name: string): string {
+  const cleaned = name
+    .replace(/[\/\\]+/g, "-")
+    .replace(/\.{2,}/g, ".")
+    .replace(/[^A-Za-z0-9._-]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "");
+  return cleaned || "file.txt";
+}
+
+function toSyntecCrlf(text: string): string {
+  return text.replace(/\r?\n/g, "\r\n");
+}
+
+function resolveNestGroups(input: WorkshopPackInput): {
+  groups: NestGroup[];
+  panels: PanelItem[];
+  partCount: number;
+} {
+  const panels = input.project?.panels ?? [];
+  const merged = allProjectPartsMerged(
+    input.cabinets,
+    input.settings,
+    input.project ?? null,
+    input.grain ?? {},
+    panels,
+    input.rotation ?? {},
+    input.skipNest ?? {},
+    input.sizeOverride ?? {},
+    input.cutListOverrides ?? {},
+  );
+  const nestable = merged.filter((p) => isCuttablePart(p) && !input.skipNest?.[partToggleId(p)]);
+  const rawGroups = nestable.length ? nestParts(nestable, input.settings) : [];
+  const groups = input.manualSheetPlacements
+    ? applyManualPlacementsToGroups(rawGroups, input.manualSheetPlacements, input.settings)
+    : rawGroups;
+  const partCount = merged.reduce((sum, p) => sum + (p.qty || 0), 0);
+  return { groups, panels, partCount };
+}
+
+function resolveCncProfile(settings: Settings) {
+  const activeId = settings.activeMachineProfileId;
+  const profileFromSettings = settings.machineProfiles?.find((p) => p.id === activeId);
+  const matched =
+    profileFromSettings ??
+    BUILTIN_MACHINE_PRESETS.find((p) => p.id === activeId)?.factory() ??
+    createSyntecE60VerifiedPreset();
+  return {
+    ...matched,
+    controller: "syntec-atc" as const,
+  };
+}
+
+function buildCncEntries(
+  groups: NestGroup[],
+  settings: Settings,
+): { files: ZipEntry[]; warningCount: number; sampleWarning?: string } {
+  const files: ZipEntry[] = [];
+  let warningCount = 0;
+  let sampleWarning: string | undefined;
+
+  const profile = resolveCncProfile(settings);
+  const sim = settings.cncSimulation;
+  const safeZ = sim?.safeZ ?? 40;
+  const origin = sim?.origin ?? "bottom-left";
+  const margin = Math.max(0, settings.sheetMargin ?? 10);
+  const grooveDepth = sim?.grooveDepth ?? ATC_DRAWER_SLOT_DEPTH;
+
+  for (const grp of groups) {
+    const matSlug = safeSlug(resolveSheetMatLabel(settings, grp), "sheet");
+    for (const sheet of grp.sheets) {
+      if (!sheet.placed.length) continue;
+      const order = cncSheetPartOrder(sheet, [], margin);
+      const startNodes = cncSheetDefaultStartNodes(sheet, profile, margin, order);
+      const res = generateCncSheetProgram(
+        sheet,
+        profile,
+        {
+          stockWidth: sheet.sheetW,
+          stockHeight: sheet.sheetH,
+          stockThickness: sheet.thickness,
+          safeZ,
+          origin,
+          clamps: [],
+        },
+        {
+          grooveDepth,
+          tabCount: sim?.tabCount ?? 0,
+          tabWidth: sim?.tabWidth ?? 8,
+          tabThickness: sim?.tabThickness ?? 2,
+          sheetMargin: margin,
+          partOrder: order,
+          startNodesByPart: startNodes,
+          screwHoles: [],
+          requireClampHoles: false,
+          screwHolePartClearance: Math.max(5, settings.partClearance),
+          emitMetricG21: sim?.emitMetricG21 ?? true,
+          workOffset: sim?.workOffset ?? "G54",
+          materialZZero: sim?.materialZZero ?? "bottom",
+          rampEnabled: sim?.rampEnabled ?? false,
+          rampLengthMm: sim?.rampLengthMm ?? 30,
+          holdDownMode: sim?.holdDownMode ?? "none",
+          onionSkinMm: sim?.onionSkinMm ?? 0.5,
+          useCannedDrill: sim?.useCannedDrill ?? false,
+          exactStopG61: sim?.exactStopG61 ?? false,
+          vacuumControl: sim?.vacuumControl ?? false,
+          parkMode: sim?.parkMode ?? "safe-z",
+          optimizeRapids: false,
+          machineHomeX: sim?.machineHomeX ?? 0,
+          machineHomeY: sim?.machineHomeY ?? 0,
+          machineParkZ: sim?.machineParkZ ?? 120,
+        },
+        grp.unplaced,
+      );
+      if (res.issues.length) {
+        warningCount += res.issues.length;
+        if (!sampleWarning) sampleWarning = res.issues[0];
+        continue;
+      }
+      files.push({
+        name: flatZipName(`cnc-${matSlug}-sheet-${sheet.index + 1}.TXT`),
+        content: toSyntecCrlf(res.program),
+      });
+    }
+  }
+  return { files, warningCount, sampleWarning };
+}
+
+function buildJobSummaryText(
+  input: WorkshopPackInput,
+  groups: NestGroup[],
+  partCount: number,
+  dxfCount: number,
+  cncCount: number,
+  cncWarningCount: number,
+): string {
+  const projName = input.project?.name?.trim() || "Untitled Project";
+  const customer = input.customers?.find((c) => c.id === input.project?.customerId);
+  const methods = input.settings.manufacturingMethods?.length
+    ? input.settings.manufacturingMethods
+    : defaultManufacturingMethods();
+  const method = methods.find((m) => m.id === input.settings.activeMethodId) ?? methods[0];
+  const totalSheets = groups.reduce((s, g) => s + g.sheets.length, 0);
+  const totalCabinets = input.cabinets.reduce((s, c) => s + Math.max(1, c.qty || 1), 0);
+  const panelsCount = (input.project?.panels ?? []).reduce((s, p) => s + Math.max(1, p.pack || 1), 0);
+
+  const lines = [
+    "========================================",
+    "CNC CABINET DESIGNER PRO - WORKSHOP PACK",
+    "========================================",
+    `Project       : ${projName}`,
+    `Client        : ${customer?.name || "-"}`,
+    `Method        : ${method?.name || "Default"}`,
+    `Exported      : ${new Date().toISOString()}`,
+    `App Version   : v${input.appVersion || "11.0.0"}`,
+    "",
+    "SUMMARY",
+    `Cabinets (qty): ${totalCabinets}`,
+    `Loose Panels  : ${panelsCount}`,
+    `Total Parts   : ${partCount}`,
+    `Nested Sheets : ${totalSheets}`,
+    `DXF Layouts   : ${dxfCount}`,
+    `Syntec CNC    : ${cncCount}${cncWarningCount ? ` (${cncWarningCount} skipped due to validation warning)` : ""}`,
+    "",
+    "SHEETS BY MATERIAL",
+  ];
+
+  if (!groups.length) {
+    lines.push("- No cuttable sheets generated.");
+  } else {
+    for (const g of groups) {
+      const label = resolveSheetMatLabel(input.settings, g);
+      lines.push(`- ${label} (${g.thickness}mm): ${g.sheets.length} sheet(s), ${g.unplaced} unplaced`);
+    }
+  }
+  return lines.join("\r\n") + "\r\n";
+}
+
+export function previewWorkshopPackManifest(input: WorkshopPackInput): WorkshopPackManifest {
+  const { groups, partCount } = resolveNestGroups(input);
+  const sheetCount = groups.reduce((s, g) => s + g.sheets.length, 0);
+  const entries: { name: string; kind: string }[] = [
+    { name: "00-job-summary.txt", kind: "summary" },
+    { name: "01-cut-list.csv", kind: "cutCsv" },
+    { name: "02-cut-list.html", kind: "cutHtml" },
+    { name: "03-drilling-list.csv", kind: "drillCsv" },
+    { name: "04-nesting-layout.csv", kind: "nestCsv" },
+    { name: "05-part-labels.html", kind: "labels" },
+    { name: "06-bom-report.html", kind: "bom" },
+    { name: "07-client-quote.html", kind: "quote" },
+    { name: "08-project-backup.json", kind: "backup" },
+  ];
+  let dxfCount = 0;
+  for (const grp of groups) {
+    const matSlug = safeSlug(resolveSheetMatLabel(input.settings, grp), "sheet");
+    for (const sheet of grp.sheets) {
+      if (!sheet.placed.length) continue;
+      dxfCount += 1;
+      entries.push({
+        name: flatZipName(`dxf-${matSlug}-sheet-${sheet.index + 1}.dxf`),
+        kind: "dxf",
+      });
+    }
+  }
+  let cncCount = 0;
+  let cncWarningCount = 0;
+  let cncSampleWarning: string | undefined;
+  if (input.includeCnc) {
+    const cnc = buildCncEntries(groups, input.settings);
+    cncCount = cnc.files.length;
+    cncWarningCount = cnc.warningCount;
+    cncSampleWarning = cnc.sampleWarning;
+    for (const f of cnc.files) entries.push({ name: f.name, kind: "cnc" });
+  }
+  return {
+    fileCount: entries.length,
+    sheetCount,
+    partCount,
+    dxfCount,
+    cncCount,
+    cncWarningCount,
+    cncSampleWarning,
+    entries,
+  };
+}
+
+export function createWorkshopPackZip(input: WorkshopPackInput): WorkshopPackResult {
+  const { groups, panels, partCount } = resolveNestGroups(input);
+  const grain = input.grain ?? {};
+  const rotation = input.rotation ?? {};
+  const skip = input.skipNest ?? {};
+  const size = input.sizeOverride ?? {};
+  const cutList = input.cutListOverrides ?? {};
+
+  const dxfEntries: ZipEntry[] = [];
+  for (const grp of groups) {
+    const matSlug = safeSlug(resolveSheetMatLabel(input.settings, grp), "sheet");
+    for (const sheet of grp.sheets) {
+      if (!sheet.placed.length) continue;
+      dxfEntries.push({
+        name: flatZipName(`dxf-${matSlug}-sheet-${sheet.index + 1}.dxf`),
+        content: buildDxfForSheet(sheet, true, { bandMarkers: true, settings: input.settings }),
+      });
+    }
+  }
+
+  const cnc = input.includeCnc
+    ? buildCncEntries(groups, input.settings)
+    : { files: [] as ZipEntry[], warningCount: 0, sampleWarning: undefined };
+
+  const entries: ZipEntry[] = [
+    {
+      name: "00-job-summary.txt",
+      content: buildJobSummaryText(input, groups, partCount, dxfEntries.length, cnc.files.length, cnc.warningCount),
+    },
+    {
+      name: "01-cut-list.csv",
+      content: cutListCsv(input.cabinets, input.settings, grain, panels, rotation, size, cutList),
+    },
+    {
+      name: "02-cut-list.html",
+      content: cutListHtml(input.cabinets, input.settings, grain, panels, rotation, size, cutList),
+    },
+    {
+      name: "03-drilling-list.csv",
+      content: drillingCsv(input.cabinets, input.settings, grain, panels, rotation),
+    },
+    {
+      name: "04-nesting-layout.csv",
+      content: nestingCsv(input.cabinets, input.settings, panels, grain, rotation, skip, size, cutList),
+    },
+    {
+      name: "05-part-labels.html",
+      content: stickersHtml(groups, input.settings, input.project ?? null),
+    },
+    {
+      name: "06-bom-report.html",
+      content: bomReportHtml(input.cabinets, input.settings, panels, grain, input.project ?? null, input.customers ?? null, {}, rotation, skip, size),
+    },
+    {
+      name: "07-client-quote.html",
+      content: clientQuoteHtml(input.cabinets, input.settings, {
+        project: input.project ?? null,
+        customers: input.customers ?? null,
+        panels,
+        grain,
+        rot: rotation,
+        skip,
+        size,
+        cutList,
+      }),
+    },
+    {
+      name: "08-project-backup.json",
+      content: projectJson(
+        input.cabinets,
+        input.settings,
+        input.project ?? undefined,
+        input.customers ?? undefined,
+        input.library,
+        grain,
+        rotation,
+        skip,
+        size,
+        cutList,
+        input.manualSheetPlacements,
+      ),
+    },
+    ...dxfEntries,
+    ...cnc.files,
+  ];
+
+  const archive = createZipArchive(entries);
+  const dateStamp = new Date().toISOString().slice(0, 10);
+  const slug = safeSlug(input.project?.name || "workshop-pack", "workshop-pack");
+  return {
+    filename: `${slug}-workshop-pack-${dateStamp}.zip`,
+    archive,
+    manifest: {
+      fileCount: entries.length,
+      sheetCount: groups.reduce((s, g) => s + g.sheets.length, 0),
+      partCount,
+      dxfCount: dxfEntries.length,
+      cncCount: cnc.files.length,
+      cncWarningCount: cnc.warningCount,
+      cncSampleWarning: cnc.sampleWarning,
+      entries: entries.map((e) => ({ name: e.name, kind: "file" })),
+    },
+  };
+}

@@ -7715,7 +7715,9 @@ var CATALOG_PRESETS = [
     id: "base-2-drawers",
     category: "base",
     name: "2-Drawer Pot Bank",
+    nameAr: "\u0648\u062D\u062F\u0629 \u062F\u0631\u062C\u064A\u0646 \u0639\u0645\u064A\u0642\u064A\u0646 \u0644\u0644\u0642\u062F\u0648\u0631",
     subtitle: "2 deep pot & pan drawers",
+    subtitleAr: "\u062F\u0631\u062C\u0627\u0646 \u0639\u0645\u064A\u0642\u0627\u0646 \u0644\u0644\u0642\u062F\u0648\u0631 \u0648\u0627\u0644\u0645\u0642\u0627\u0644\u064A",
     type: "base",
     defaultDims: [800, 720, 560],
     quickWidths: [600, 800, 900, 1e3],
@@ -7734,7 +7736,9 @@ var CATALOG_PRESETS = [
     id: "base-3-drawers",
     category: "base",
     name: "3-Drawer Kitchen Bank",
+    nameAr: "\u0648\u062D\u062F\u0629 3 \u0623\u062F\u0631\u0627\u062C \u0645\u0637\u0628\u062E",
     subtitle: "Top cutlery + 2 deep drawers",
+    subtitleAr: "\u062F\u0631\u062C \u0645\u0644\u0627\u0639\u0642 \u0639\u0644\u0648\u064A + \u062F\u0631\u062C\u0627\u0646 \u0639\u0645\u064A\u0642\u0627\u0646",
     type: "base",
     defaultDims: [600, 720, 560],
     quickWidths: [450, 600, 800, 900],
@@ -7753,7 +7757,9 @@ var CATALOG_PRESETS = [
     id: "base-4-drawers",
     category: "base",
     name: "4-Drawer Bank",
+    nameAr: "\u0648\u062D\u062F\u0629 4 \u0623\u062F\u0631\u0627\u062C \u0645\u0637\u0628\u062E",
     subtitle: "2 cutlery + 2 utility drawers",
+    subtitleAr: "\u062F\u0631\u062C\u0627\u0646 \u0645\u0644\u0627\u0639\u0642 + \u062F\u0631\u062C\u0627\u0646 \u062A\u062E\u0632\u064A\u0646",
     type: "base",
     defaultDims: [600, 720, 560],
     quickWidths: [450, 600, 800],
@@ -7772,7 +7778,9 @@ var CATALOG_PRESETS = [
     id: "base-drawer-door",
     category: "base",
     name: "1 Drawer + Door Base",
+    nameAr: "\u062F\u0631\u062C \u0639\u0644\u0648\u064A + \u0628\u0627\u0628 \u0633\u0641\u0644\u064A",
     subtitle: "Top drawer over shelved cupboard",
+    subtitleAr: "\u062F\u0631\u062C \u0639\u0644\u0648\u064A \u0641\u0648\u0642 \u062E\u0632\u0627\u0646\u0629 \u0628\u0631\u0641",
     type: "doorBase",
     defaultDims: [600, 720, 560],
     quickWidths: [450, 600, 800, 900],
@@ -7799,7 +7807,9 @@ var CATALOG_PRESETS = [
     id: "base-double-door",
     category: "base",
     name: "Kitchen Door Base",
+    nameAr: "\u062E\u0632\u0627\u0646\u0629 \u0623\u0631\u0636\u064A\u0629 \u0628\u0623\u0628\u0648\u0627\u0628",
     subtitle: "Doors with adjustable shelf",
+    subtitleAr: "\u0623\u0628\u0648\u0627\u0628 \u0645\u0639 \u0631\u0641 \u0642\u0627\u0628\u0644 \u0644\u0644\u062A\u0639\u062F\u064A\u0644",
     type: "doorBase",
     defaultDims: [800, 720, 560],
     quickWidths: [400, 450, 600, 800, 900],
@@ -7823,7 +7833,9 @@ var CATALOG_PRESETS = [
     id: "base-sink",
     category: "base",
     name: "Sink Base Unit",
+    nameAr: "\u0648\u062D\u062F\u0629 \u0645\u062C\u0644\u0649 (\u062D\u0648\u0636)",
     subtitle: "Clear plumbing space + double doors",
+    subtitleAr: "\u0645\u0633\u0627\u062D\u0629 \u0633\u0628\u0627\u0643\u0629 \u0645\u0641\u062A\u0648\u062D\u0629 + \u0628\u0627\u0628\u064A\u0646",
     type: "sinkBase",
     defaultDims: [900, 720, 560],
     quickWidths: [800, 900, 1e3],
@@ -7842,7 +7854,9 @@ var CATALOG_PRESETS = [
     id: "base-cooktop",
     category: "base",
     name: "Cooktop Drawer Base",
+    nameAr: "\u0648\u062D\u062F\u0629 \u0623\u062F\u0631\u0627\u062C \u0623\u0633\u0641\u0644 \u0627\u0644\u0645\u0648\u0642\u062F",
     subtitle: "Shallow utensil + 2 deep pan drawers",
+    subtitleAr: "\u062F\u0631\u062C \u0623\u062F\u0648\u0627\u062A + \u062F\u0631\u062C\u0627\u0646 \u0639\u0645\u064A\u0642\u0627\u0646 \u0644\u0644\u0642\u062F\u0648\u0631",
     type: "cooktopBase",
     defaultDims: [800, 720, 560],
     quickWidths: [600, 800, 900],
@@ -7861,7 +7875,9 @@ var CATALOG_PRESETS = [
     id: "base-corner",
     category: "base",
     name: "Corner Base 900",
+    nameAr: "\u062E\u0632\u0627\u0646\u0629 \u0632\u0627\u0648\u064A\u0629 \u0633\u0641\u0644\u064A\u0629 900",
     subtitle: "5-sided corner unit with shelves",
+    subtitleAr: "\u0648\u062D\u062F\u0629 \u0632\u0627\u0648\u064A\u0629 \u062E\u0645\u0627\u0633\u064A\u0629 \u0645\u0639 \u0623\u0631\u0641\u0641",
     type: "cornerBase",
     defaultDims: [900, 720, 900],
     quickWidths: [850, 900, 950],
@@ -7883,7 +7899,9 @@ var CATALOG_PRESETS = [
     id: "wall-single",
     category: "wall",
     name: "Wall Single Door",
+    nameAr: "\u0639\u0644\u0648\u064A\u0629 \u0628\u0627\u0628 \u0645\u0641\u0631\u062F",
     subtitle: "Upper cupboard \xB7 2 shelves",
+    subtitleAr: "\u062E\u0632\u0627\u0646\u0629 \u0639\u0644\u0648\u064A\u0629 \xB7 \u0631\u0641\u064A\u0646",
     type: "wall",
     defaultDims: [450, 720, 350],
     quickWidths: [400, 450, 500, 600],
@@ -7904,7 +7922,9 @@ var CATALOG_PRESETS = [
     id: "wall-double",
     category: "wall",
     name: "Wall Double Door",
+    nameAr: "\u0639\u0644\u0648\u064A\u0629 \u0628\u0627\u0628\u064A\u0646",
     subtitle: "Upper double cupboard \xB7 2 shelves",
+    subtitleAr: "\u062E\u0632\u0627\u0646\u0629 \u0639\u0644\u0648\u064A\u0629 \u0628\u0628\u0627\u0628\u064A\u0646 \xB7 \u0631\u0641\u064A\u0646",
     type: "wall",
     defaultDims: [800, 720, 350],
     quickWidths: [600, 800, 900, 1e3],
@@ -7925,7 +7945,9 @@ var CATALOG_PRESETS = [
     id: "wall-glass",
     category: "wall",
     name: "Glass Display Wall",
+    nameAr: "\u0639\u0644\u0648\u064A\u0629 \u0639\u0631\u0636 \u0632\u062C\u0627\u062C",
     subtitle: "Aluminum-framed glass double doors",
+    subtitleAr: "\u0623\u0628\u0648\u0627\u0628 \u0632\u062C\u0627\u062C \u0628\u0625\u0637\u0627\u0631 \u0623\u0644\u0645\u0646\u064A\u0648\u0645",
     type: "wall",
     defaultDims: [800, 720, 350],
     quickWidths: [600, 800, 900],
@@ -7947,7 +7969,9 @@ var CATALOG_PRESETS = [
     id: "wall-open",
     category: "wall",
     name: "Open Wall Shelves",
+    nameAr: "\u0623\u0631\u0641\u0641 \u0639\u0644\u0648\u064A\u0629 \u0645\u0641\u062A\u0648\u062D\u0629",
     subtitle: "Open display shelves \xB7 no doors",
+    subtitleAr: "\u0623\u0631\u0641\u0641 \u0639\u0631\u0636 \u0645\u0641\u062A\u0648\u062D\u0629 \u0628\u062F\u0648\u0646 \u0623\u0628\u0648\u0627\u0628",
     type: "openWall",
     defaultDims: [600, 720, 350],
     quickWidths: [400, 600, 800, 900],
@@ -7966,7 +7990,9 @@ var CATALOG_PRESETS = [
     id: "wall-top-lift",
     category: "wall",
     name: "Top / Over-Fridge Box",
+    nameAr: "\u062E\u0632\u0627\u0646\u0629 \u0641\u0648\u0642 \u0627\u0644\u062B\u0644\u0627\u062C\u0629",
     subtitle: "Compact upper bridging unit",
+    subtitleAr: "\u0648\u062D\u062F\u0629 \u062C\u0633\u0631\u064A\u0629 \u0639\u0644\u0648\u064A\u0629 \u0645\u062F\u0645\u062C\u0629",
     type: "wall",
     defaultDims: [800, 400, 350],
     quickWidths: [600, 800, 900, 1e3],
@@ -7987,7 +8013,9 @@ var CATALOG_PRESETS = [
     id: "wall-corner",
     category: "wall",
     name: "Corner Wall 700",
+    nameAr: "\u062E\u0632\u0627\u0646\u0629 \u0632\u0627\u0648\u064A\u0629 \u0639\u0644\u0648\u064A\u0629 700",
     subtitle: "5-sided upper corner cupboard",
+    subtitleAr: "\u0648\u062D\u062F\u0629 \u0632\u0627\u0648\u064A\u0629 \u0639\u0644\u0648\u064A\u0629 \u062E\u0645\u0627\u0633\u064A\u0629",
     type: "cornerWall",
     defaultDims: [700, 720, 700],
     quickWidths: [650, 700, 750],
@@ -8009,7 +8037,9 @@ var CATALOG_PRESETS = [
     id: "tall-pantry-drawers",
     category: "tall",
     name: "Tall Pantry + Inner Drawers",
+    nameAr: "\u0628\u0631\u062C \u0645\u0624\u0648\u0646\u0629 \u0628\u0623\u062F\u0631\u0627\u062C \u0645\u062E\u0641\u064A\u0629",
     subtitle: "Lower inner drawers + shelved pantry",
+    subtitleAr: "\u0623\u062F\u0631\u0627\u062C \u062F\u0627\u062E\u0644\u064A\u0629 \u0633\u0641\u0644\u064A\u0629 + \u0623\u0631\u0641\u0641 \u0639\u0644\u0648\u064A\u0629",
     type: "tall",
     defaultDims: [600, 2100, 560],
     quickWidths: [450, 600, 800],
@@ -8048,7 +8078,9 @@ var CATALOG_PRESETS = [
     id: "tall-oven-microwave",
     category: "tall",
     name: "Oven & Microwave Tower",
+    nameAr: "\u0628\u0631\u062C \u0641\u0631\u0646 \u0648\u0645\u0627\u064A\u0643\u0631\u0648\u064A\u0641",
     subtitle: "2 drawers + oven + microwave + top",
+    subtitleAr: "\u062F\u0631\u062C\u0627\u0646 + \u0641\u0631\u0646 + \u0645\u0627\u064A\u0643\u0631\u0648\u064A\u0641 + \u062A\u062E\u0632\u064A\u0646 \u0639\u0644\u0648\u064A",
     type: "tall",
     defaultDims: [600, 2100, 560],
     quickWidths: [600, 650],
@@ -8080,7 +8112,9 @@ var CATALOG_PRESETS = [
     id: "tall-utility",
     category: "tall",
     name: "Tall Broom / Utility",
+    nameAr: "\u062E\u0632\u0627\u0646\u0629 \u0623\u062F\u0648\u0627\u062A \u062A\u0646\u0638\u064A\u0641 \u0637\u0648\u064A\u0644\u0629",
     subtitle: "Double-bay broom & shelf closet",
+    subtitleAr: "\u062E\u0632\u0627\u0646\u0629 \u0645\u0642\u0633\u0651\u0645\u0629 \u0644\u0644\u0645\u0643\u0646\u0633\u0629 \u0648\u0627\u0644\u0623\u0631\u0641\u0641",
     type: "tall",
     defaultDims: [800, 2100, 560],
     quickWidths: [600, 800, 900],
@@ -8110,7 +8144,9 @@ var CATALOG_PRESETS = [
     id: "tall-fridge",
     category: "tall",
     name: "Fridge Housing + Top",
+    nameAr: "\u0628\u064A\u062A \u062B\u0644\u0627\u062C\u0629 \u0645\u0639 \u062A\u062E\u0632\u064A\u0646 \u0639\u0644\u0648\u064A",
     subtitle: "Appliance opening + top storage door",
+    subtitleAr: "\u0641\u062A\u062D\u0629 \u062B\u0644\u0627\u062C\u0629 + \u0628\u0627\u0628 \u062A\u062E\u0632\u064A\u0646 \u0639\u0644\u0648\u064A",
     type: "fridgeHousing",
     defaultDims: [900, 2100, 650],
     quickWidths: [800, 900, 1e3],
@@ -8137,7 +8173,9 @@ var CATALOG_PRESETS = [
     id: "wardrobe-rail",
     category: "wardrobe",
     name: "Wardrobe Rail + Shelf",
+    nameAr: "\u062F\u0648\u0644\u0627\u0628 \u062A\u0639\u0644\u064A\u0642 + \u0631\u0641 \u0639\u0644\u0648\u064A",
     subtitle: "Suits hanging rail + auto top shelf",
+    subtitleAr: "\u0639\u0644\u0627\u0642\u0629 \u0645\u0644\u0627\u0628\u0633 + \u0631\u0641 \u0639\u0644\u0648\u064A \u062A\u0644\u0642\u0627\u0626\u064A",
     type: "tall",
     defaultDims: [800, 2100, 600],
     quickWidths: [600, 800, 900, 1e3],
@@ -8166,7 +8204,9 @@ var CATALOG_PRESETS = [
     id: "wardrobe-double-rail",
     category: "wardrobe",
     name: "Double-Hang Wardrobe",
+    nameAr: "\u062F\u0648\u0644\u0627\u0628 \u062A\u0639\u0644\u064A\u0642 \u0645\u0632\u062F\u0648\u062C",
     subtitle: "2 stacked short-hang rails",
+    subtitleAr: "\u0639\u0644\u0627\u0642\u062A\u0627\u0646 \u0641\u0648\u0642 \u0628\u0639\u0636 \u0644\u0644\u062A\u0639\u0644\u064A\u0642 \u0627\u0644\u0642\u0635\u064A\u0631",
     type: "tall",
     defaultDims: [900, 2100, 600],
     quickWidths: [800, 900, 1e3],
@@ -8195,7 +8235,9 @@ var CATALOG_PRESETS = [
     id: "wardrobe-inner-drawers",
     category: "wardrobe",
     name: "Wardrobe + Inner Drawers",
+    nameAr: "\u062F\u0648\u0644\u0627\u0628 \u0628\u0623\u062F\u0631\u0627\u062C \u062F\u0627\u062E\u0644\u064A\u0629",
     subtitle: "3 inner drawers + splitter + shelves",
+    subtitleAr: "3 \u0623\u062F\u0631\u0627\u062C \u062F\u0627\u062E\u0644\u064A\u0629 + \u0641\u0627\u0635\u0644 + \u0623\u0631\u0641\u0641",
     type: "tall",
     defaultDims: [800, 2100, 600],
     quickWidths: [600, 800, 900],
@@ -8228,7 +8270,9 @@ var CATALOG_PRESETS = [
     id: "wardrobe-split-bay",
     category: "wardrobe",
     name: "2-Bay Wardrobe System",
+    nameAr: "\u062F\u0648\u0644\u0627\u0628 \u0628\u0641\u062A\u062D\u062A\u064A\u0646 \u0645\u062A\u0643\u0627\u0645\u0644",
     subtitle: "Left hanging bay + right shelves & drawers",
+    subtitleAr: "\u062A\u0639\u0644\u064A\u0642 \u064A\u0633\u0627\u0631 + \u0623\u0631\u0641\u0641 \u0648\u0623\u062F\u0631\u0627\u062C \u064A\u0645\u064A\u0646",
     type: "tall",
     defaultDims: [1e3, 2100, 600],
     quickWidths: [900, 1e3, 1200],
@@ -8272,7 +8316,9 @@ var CATALOG_PRESETS = [
     id: "wardrobe-split-shelf-alcove",
     category: "wardrobe",
     name: "Split Shelf + 200mm Alcove",
+    nameAr: "\u0623\u0631\u0641\u0641 \u0645\u0642\u0633\u0645\u0629 + \u062E\u0627\u0646\u0629 \u062C\u0627\u0646\u0628\u064A\u0629 200",
     subtitle: "4-shelf bay + full-height 200mm side compartment",
+    subtitleAr: "4 \u0623\u0631\u0641\u0641 + \u0641\u062A\u062D\u0629 \u062C\u0627\u0646\u0628\u064A\u0629 \u0628\u0627\u0631\u062A\u0641\u0627\u0639 \u0643\u0627\u0645\u0644",
     type: "custom",
     defaultDims: [750, 1800, 580],
     quickWidths: [750, 800, 900],
@@ -8297,7 +8343,9 @@ var CATALOG_PRESETS = [
     id: "wardrobe-hidden-drawers-tower",
     category: "wardrobe",
     name: "Dressing Inner-Drawer Tower",
+    nameAr: "\u0628\u0631\u062C \u0645\u0644\u0627\u0628\u0633 \u0628\u0623\u062F\u0631\u0627\u062C \u062F\u0627\u062E\u0644\u064A\u0629",
     subtitle: "Upper MDF doors + 3 inner drawers + open shoe bay",
+    subtitleAr: "\u0623\u0628\u0648\u0627\u0628 \u0639\u0644\u0648\u064A\u0629 + 3 \u0623\u062F\u0631\u0627\u062C \u062F\u0627\u062E\u0644\u064A\u0629 + \u0631\u0641 \u0623\u062D\u0630\u064A\u0629",
     type: "custom",
     defaultDims: [690, 1810, 440],
     quickWidths: [600, 690, 800],
@@ -8333,7 +8381,9 @@ var CATALOG_PRESETS = [
     id: "tall-bookcase-display",
     category: "tall",
     name: "Tall Display Bookcase",
+    nameAr: "\u0645\u0643\u062A\u0628\u0629 \u0639\u0631\u0636 \u0637\u0648\u064A\u0644\u0629",
     subtitle: "Full-height 5-shelf open display tower",
+    subtitleAr: "\u0648\u062D\u062F\u0629 \u0639\u0631\u0636 \u0645\u0641\u062A\u0648\u062D\u0629 \u0628\u0640 5 \u0623\u0631\u0641\u0641",
     type: "custom",
     defaultDims: [680, 2180, 300],
     quickWidths: [600, 680, 800],
@@ -8353,7 +8403,9 @@ var CATALOG_PRESETS = [
     id: "media-floating-console",
     category: "media",
     name: "Floating TV / Media Console",
+    nameAr: "\u0648\u062D\u062F\u0629 \u062A\u0644\u0641\u0627\u0632 \u0645\u0639\u0644\u0651\u0642\u0629",
     subtitle: "Wall-hung 3-bay drawer media unit",
+    subtitleAr: "\u0648\u062D\u062F\u0629 \u0645\u064A\u062F\u064A\u0627 \u0645\u0639\u0644\u0651\u0642\u0629 \u0628\u0640 3 \u0623\u062F\u0631\u0627\u062C",
     type: "custom",
     defaultDims: [1600, 360, 440],
     quickWidths: [1400, 1600, 1800, 2e3],
@@ -8371,6 +8423,604 @@ var CATALOG_PRESETS = [
           mkColumn({ drawers: drawerList([bh], slideCm, { hidden: false, frontMdf: true }) }),
           mkColumn({ drawers: drawerList([bh], slideCm, { hidden: false, frontMdf: true }) }),
           mkColumn({ drawers: drawerList([bh], slideCm, { hidden: false, frontMdf: true }) })
+        )
+      ]
+    )
+  },
+  /* ================= APPLIANCE HOUSINGS (KHAZANA) ================= */
+  {
+    id: "appliance-fridge-surround",
+    category: "appliance",
+    name: "Built-in Fridge Surround",
+    nameAr: "\u0625\u0637\u0627\u0631 \u062B\u0644\u0627\u062C\u0629 \u0645\u062F\u0645\u062C\u0629",
+    subtitle: "Side gables + top bridging cupboard",
+    subtitleAr: "\u062C\u0648\u0627\u0646\u0628 \u062B\u0644\u0627\u062C\u0629 + \u062E\u0632\u0627\u0646\u0629 \u0639\u0644\u0648\u064A\u0629 \u062C\u0633\u0631\u064A\u0629",
+    type: "fridgeHousing",
+    defaultDims: [960, 2200, 650],
+    quickWidths: [860, 960, 1020],
+    defaultKitchen: true,
+    defaultToeKick: true,
+    preview: "tall-fridge",
+    build: (opts, settings) => makePresetCabinet(
+      "fridgeHousing",
+      opts,
+      { w: 960, h: 2200, d: 650, name: "Fridge Surround", isKitchen: true, hasToeKick: true, hasFronts: true },
+      settings,
+      (bh, _w, _slideCm, finish) => {
+        const appH = Math.min(1820, Math.round(bh * 0.83));
+        const topH = Math.max(180, bh - appH);
+        return [
+          rowOf(appH, mkColumn()),
+          rowOf(topH, mkColumn({ shelves: 0, door: doorSpec("double", "mdf", finish, settings) }))
+        ];
+      }
+    )
+  },
+  {
+    id: "appliance-double-oven",
+    category: "appliance",
+    name: "Double Oven + Micro Tower",
+    nameAr: "\u0628\u0631\u062C \u0641\u0631\u0646 \u0645\u0632\u062F\u0648\u062C \u0648\u0645\u0627\u064A\u0643\u0631\u0648\u064A\u0641",
+    subtitle: "Lower drawer + double oven + microwave bay",
+    subtitleAr: "\u062F\u0631\u062C \u0633\u0641\u0644\u064A + \u0641\u0631\u0646\u064A\u0646 + \u062E\u0627\u0646\u0629 \u0645\u0627\u064A\u0643\u0631\u0648\u064A\u0641",
+    type: "tall",
+    defaultDims: [600, 2200, 580],
+    quickWidths: [600, 650],
+    defaultKitchen: true,
+    defaultToeKick: true,
+    preview: "tall-oven",
+    build: (opts, settings) => makePresetCabinet(
+      "tall",
+      opts,
+      { w: 600, h: 2200, d: 580, name: "Double Oven Tower", isKitchen: true, hasToeKick: true, hasFronts: true },
+      settings,
+      (bh, width, slideCm, finish) => {
+        const drawerH = Math.round(bh * 0.16);
+        const ovenH = Math.round(bh * 0.28);
+        const microH = Math.round(bh * 0.2);
+        const topH = Math.max(200, bh - drawerH - ovenH - microH);
+        const doorType = width >= 550 ? "double" : "single";
+        return [
+          rowOf(drawerH, mkColumn({ drawers: drawerList([drawerH], slideCm) })),
+          rowOf(ovenH, mkColumn()),
+          rowOf(microH, mkColumn()),
+          rowOf(topH, mkColumn({ shelves: 1, door: doorSpec(doorType, "mdf", finish, settings) }))
+        ];
+      }
+    )
+  },
+  {
+    id: "appliance-dishwasher",
+    category: "appliance",
+    name: "Dishwasher Enclosure",
+    nameAr: "\u0628\u064A\u062A \u063A\u0633\u0627\u0644\u0629 \u0635\u062D\u0648\u0646",
+    subtitle: "Open appliance bay + side gables",
+    subtitleAr: "\u0641\u062A\u062D\u0629 \u063A\u0633\u0627\u0644\u0629 \u0635\u062D\u0648\u0646 \u0645\u0639 \u062C\u0648\u0627\u0646\u0628",
+    type: "base",
+    defaultDims: [600, 720, 560],
+    quickWidths: [450, 600],
+    defaultKitchen: true,
+    defaultToeKick: true,
+    preview: "dishwasher",
+    build: (opts, settings) => makePresetCabinet(
+      "base",
+      opts,
+      { w: 600, h: 720, d: 560, name: "Dishwasher Bay", isKitchen: true, hasToeKick: true, hasFronts: false },
+      settings,
+      (bh) => [rowOf(bh, mkColumn({ shelves: 0 }))]
+    )
+  },
+  {
+    id: "appliance-pullout-pantry",
+    category: "appliance",
+    name: "Pull-Out Pantry Tower",
+    nameAr: "\u0628\u0631\u062C \u0633\u062D\u0628 \u0644\u0644\u0645\u0624\u0648\u0646\u0629",
+    subtitle: "Tall slim storage with 4 inner trays",
+    subtitleAr: "\u0648\u062D\u062F\u0629 \u062A\u062E\u0632\u064A\u0646 \u0631\u0641\u064A\u0639\u0629 \u0628\u0640 4 \u0633\u0644\u0627\u0644/\u0623\u062F\u0631\u0627\u062C",
+    type: "tall",
+    defaultDims: [400, 2100, 560],
+    quickWidths: [300, 400, 450],
+    defaultKitchen: true,
+    defaultToeKick: true,
+    preview: "tall-pantry",
+    build: (opts, settings) => makePresetCabinet(
+      "tall",
+      opts,
+      { w: 400, h: 2100, d: 560, name: "Pull-Out Pantry", isKitchen: true, hasToeKick: true, hasFronts: true },
+      settings,
+      (bh, _w, slideCm, finish) => [
+        rowOf(
+          bh,
+          mkColumn({
+            shelves: 2,
+            door: doorSpec("single", "mdf", finish, settings),
+            drawers: drawerList(evenDrawerHeights(Math.min(720, Math.round(bh * 0.42)), 4), slideCm, { hidden: true, frontMdf: true })
+          })
+        )
+      ]
+    )
+  },
+  /* ================= CORNER & SLIDING WARDROBES (KHAZANA) ================= */
+  {
+    id: "wardrobe-corner",
+    category: "wardrobe",
+    name: "L-Corner Wardrobe",
+    nameAr: "\u062F\u0648\u0644\u0627\u0628 \u0632\u0627\u0648\u064A\u0629 L",
+    subtitle: "Full-height corner hanging + shelves",
+    subtitleAr: "\u062E\u0632\u0627\u0646\u0629 \u0632\u0627\u0648\u064A\u0629 \u0643\u0627\u0645\u0644\u0629 \u0645\u0639 \u062A\u0639\u0644\u064A\u0642 \u0648\u0623\u0631\u0641\u0641",
+    type: "cornerBase",
+    defaultDims: [1e3, 2200, 1e3],
+    quickWidths: [900, 1e3, 1100],
+    defaultKitchen: false,
+    defaultToeKick: true,
+    preview: "wardrobe-corner",
+    build: (opts, settings) => makePresetCabinet(
+      "cornerBase",
+      opts,
+      { w: 1e3, h: 2200, d: 1e3, name: "Corner Wardrobe", isKitchen: false, hasToeKick: true, hasFronts: true },
+      settings,
+      (bh, _w, _slideCm, finish) => [
+        rowOf(
+          bh,
+          mkColumn({
+            rail: "suits",
+            railShelf: true,
+            railShelfMode: "auto",
+            shelves: 2,
+            door: doorSpec("single", "mdf", finish, settings)
+          })
+        )
+      ]
+    )
+  },
+  {
+    id: "wardrobe-sliding-2",
+    category: "wardrobe",
+    name: "2-Door Sliding Wardrobe",
+    nameAr: "\u062F\u0648\u0644\u0627\u0628 \u0633\u062D\u0627\u0628 \u0628\u0627\u0628\u064A\u0646",
+    subtitle: "2 wide bays \xB7 hanging + shelves + drawers",
+    subtitleAr: "\u0641\u062A\u062D\u062A\u064A\u0646 \u0648\u0627\u0633\u0639\u062A\u064A\u0646 \xB7 \u062A\u0639\u0644\u064A\u0642 + \u0623\u0631\u0641\u0641 + \u0623\u062F\u0631\u0627\u062C",
+    type: "tall",
+    defaultDims: [1600, 2200, 620],
+    quickWidths: [1400, 1600, 1800],
+    defaultKitchen: false,
+    defaultToeKick: true,
+    preview: "wardrobe-sliding-2",
+    build: (opts, settings) => makePresetCabinet(
+      "tall",
+      opts,
+      { w: 1600, h: 2200, d: 620, name: "Sliding Wardrobe 2D", isKitchen: false, hasToeKick: true, hasFronts: true },
+      settings,
+      (bh, _w, slideCm, finish, cabS) => {
+        const bankH = Math.min(540, Math.round(bh * 0.28));
+        return [
+          rowOf(
+            bh,
+            mkColumn({
+              rail: "suits",
+              railShelf: true,
+              railShelfMode: "auto",
+              door: doorSpec("single", "mdf", finish, settings, "left")
+            }),
+            mkColumn({
+              shelves: Math.max(3, recommendedShelves(bh - bankH, cabS)),
+              splitter: true,
+              door: doorSpec("single", "mdf", finish, settings, "right"),
+              drawers: drawerList(evenDrawerHeights(bankH, 3), slideCm, { hidden: true, frontMdf: true })
+            })
+          )
+        ];
+      }
+    )
+  },
+  {
+    id: "wardrobe-sliding-3",
+    category: "wardrobe",
+    name: "3-Door Sliding Wardrobe",
+    nameAr: "\u062F\u0648\u0644\u0627\u0628 \u0633\u062D\u0627\u0628 3 \u0623\u0628\u0648\u0627\u0628",
+    subtitle: "3-bay master closet with rails & drawers",
+    subtitleAr: "\u062E\u0632\u0627\u0646\u0629 \u0631\u0626\u064A\u0633\u064A\u0629 3 \u0641\u062A\u062D\u0627\u062A \u0645\u0639 \u062A\u0639\u0644\u064A\u0642 \u0648\u0623\u062F\u0631\u0627\u062C",
+    type: "tall",
+    defaultDims: [2400, 2200, 620],
+    quickWidths: [2100, 2400, 2700],
+    defaultKitchen: false,
+    defaultToeKick: true,
+    preview: "wardrobe-sliding-3",
+    build: (opts, settings) => makePresetCabinet(
+      "tall",
+      opts,
+      { w: 2400, h: 2200, d: 620, name: "Sliding Wardrobe 3D", isKitchen: false, hasToeKick: true, hasFronts: true },
+      settings,
+      (bh, _w, slideCm, finish, cabS) => {
+        const bankH = Math.min(540, Math.round(bh * 0.28));
+        return [
+          rowOf(
+            bh,
+            mkColumn({
+              rail: "double",
+              railShelf: true,
+              railShelfMode: "auto",
+              door: doorSpec("single", "mdf", finish, settings, "left")
+            }),
+            mkColumn({
+              shelves: Math.max(3, recommendedShelves(bh - bankH, cabS)),
+              splitter: true,
+              door: doorSpec("single", "mdf", finish, settings, "left"),
+              drawers: drawerList(evenDrawerHeights(bankH, 3), slideCm, { hidden: true, frontMdf: true })
+            }),
+            mkColumn({
+              rail: "suits",
+              railShelf: true,
+              railShelfMode: "auto",
+              door: doorSpec("single", "mdf", finish, settings, "right")
+            })
+          )
+        ];
+      }
+    )
+  },
+  /* ================= BATHROOM & LAUNDRY (KHAZANA) ================= */
+  {
+    id: "bathroom-vanity-single",
+    category: "bathroom",
+    name: "Single Sink Vanity",
+    nameAr: "\u0645\u063A\u0633\u0644\u0629 \u062D\u0645\u0627\u0645 \u0645\u0641\u0631\u062F\u0629",
+    subtitle: "Wall-hung 2-drawer vanity cabinet",
+    subtitleAr: "\u062E\u0632\u0627\u0646\u0629 \u0645\u063A\u0633\u0644\u0629 \u0645\u0639\u0644\u0651\u0642\u0629 \u0628\u062F\u0631\u062C\u064A\u0646",
+    type: "custom",
+    defaultDims: [800, 600, 480],
+    quickWidths: [600, 750, 800, 900],
+    defaultKitchen: false,
+    defaultToeKick: false,
+    preview: "vanity-single",
+    build: (opts, settings) => makePresetCabinet(
+      "custom",
+      opts,
+      { w: 800, h: 600, d: 480, name: "Single Vanity", isKitchen: false, hasToeKick: false, hasFronts: true },
+      settings,
+      (bh, _w, slideCm) => [
+        rowOf(bh, mkColumn({ drawers: drawerList(evenDrawerHeights(bh, 2), slideCm) }))
+      ]
+    )
+  },
+  {
+    id: "bathroom-vanity-double",
+    category: "bathroom",
+    name: "Double Sink Vanity",
+    nameAr: "\u0645\u063A\u0633\u0644\u0629 \u062D\u0645\u0627\u0645 \u0645\u0632\u062F\u0648\u062C\u0629",
+    subtitle: "2-bay wide vanity \xB7 4 soft-close drawers",
+    subtitleAr: "\u0645\u063A\u0633\u0644\u0629 \u0639\u0631\u064A\u0636\u0629 \u0628\u0641\u062A\u062D\u062A\u064A\u0646 \u06484 \u0623\u062F\u0631\u0627\u062C",
+    type: "custom",
+    defaultDims: [1400, 600, 480],
+    quickWidths: [1200, 1400, 1600],
+    defaultKitchen: false,
+    defaultToeKick: false,
+    preview: "vanity-double",
+    build: (opts, settings) => makePresetCabinet(
+      "custom",
+      opts,
+      { w: 1400, h: 600, d: 480, name: "Double Vanity", isKitchen: false, hasToeKick: false, hasFronts: true },
+      settings,
+      (bh, _w, slideCm) => [
+        rowOf(
+          bh,
+          mkColumn({ drawers: drawerList(evenDrawerHeights(bh, 2), slideCm) }),
+          mkColumn({ drawers: drawerList(evenDrawerHeights(bh, 2), slideCm) })
+        )
+      ]
+    )
+  },
+  {
+    id: "bathroom-mirror-cabinet",
+    category: "bathroom",
+    name: "Mirror Medicine Cabinet",
+    nameAr: "\u062E\u0632\u0627\u0646\u0629 \u0645\u0631\u0622\u0629 \u062D\u0645\u0627\u0645",
+    subtitle: "Shallow wall unit \xB7 2 adjustable shelves",
+    subtitleAr: "\u062E\u0632\u0627\u0646\u0629 \u062D\u0645\u0627\u0645 \u0639\u0644\u0648\u064A\u0629 \u0646\u062D\u064A\u0641\u0629 \xB7 \u0631\u0641\u064A\u0646",
+    type: "wall",
+    defaultDims: [800, 700, 160],
+    quickWidths: [600, 800, 1e3, 1200],
+    defaultKitchen: false,
+    defaultToeKick: false,
+    preview: "mirror-cab",
+    build: (opts, settings) => makePresetCabinet(
+      "wall",
+      opts,
+      { w: 800, h: 700, d: 160, name: "Mirror Cabinet", isKitchen: false, hasToeKick: false, hasFronts: true },
+      settings,
+      (bh, width, _slideCm, finish) => [
+        rowOf(bh, mkColumn({ shelves: 2, door: doorSpec(width >= 550 ? "double" : "single", "mdf", finish, settings) }))
+      ]
+    )
+  },
+  {
+    id: "bathroom-laundry-tower",
+    category: "bathroom",
+    name: "Washer / Dryer Tower",
+    nameAr: "\u0628\u0631\u062C \u063A\u0633\u0627\u0644\u0629 \u0648\u0646\u0634\u0627\u0641\u0629",
+    subtitle: "Open appliance stack + upper linen doors",
+    subtitleAr: "\u0641\u062A\u062D\u0629 \u063A\u0633\u0627\u0644\u0629 \u0648\u0646\u0634\u0627\u0641\u0629 + \u062A\u062E\u0632\u064A\u0646 \u0639\u0644\u0648\u064A",
+    type: "tall",
+    defaultDims: [650, 2100, 650],
+    quickWidths: [650, 700],
+    defaultKitchen: false,
+    defaultToeKick: true,
+    preview: "laundry-tower",
+    build: (opts, settings) => makePresetCabinet(
+      "tall",
+      opts,
+      { w: 650, h: 2100, d: 650, name: "Laundry Tower", isKitchen: false, hasToeKick: true, hasFronts: true },
+      settings,
+      (bh, _w, _slideCm, finish) => {
+        const topH = Math.max(260, Math.round(bh * 0.2));
+        const midH = Math.round((bh - topH) * 0.5);
+        const botH = bh - topH - midH;
+        return [
+          rowOf(botH, mkColumn()),
+          rowOf(midH, mkColumn()),
+          rowOf(topH, mkColumn({ shelves: 1, door: doorSpec("double", "mdf", finish, settings) }))
+        ];
+      }
+    )
+  },
+  /* ================= SHOE & ENTRYWAY (KHAZANA) ================= */
+  {
+    id: "shoe-tall-cabinet",
+    category: "shoe",
+    name: "Tall Shoe Cabinet",
+    nameAr: "\u062E\u0632\u0627\u0646\u0629 \u0623\u062D\u0630\u064A\u0629 \u0637\u0648\u064A\u0644\u0629",
+    subtitle: "7 sloped/flat shoe shelves + double doors",
+    subtitleAr: "7 \u0623\u0631\u0641\u0641 \u0623\u062D\u0630\u064A\u0629 \u0645\u0639 \u0628\u0627\u0628\u064A\u0646",
+    type: "tall",
+    defaultDims: [800, 1950, 360],
+    quickWidths: [600, 800, 1e3],
+    defaultKitchen: false,
+    defaultToeKick: true,
+    preview: "shoe-tall",
+    build: (opts, settings) => makePresetCabinet(
+      "tall",
+      opts,
+      { w: 800, h: 1950, d: 360, name: "Tall Shoe Cabinet", isKitchen: false, hasToeKick: true, hasFronts: true },
+      settings,
+      (bh, width, _slideCm, finish) => [
+        rowOf(bh, mkColumn({ shelves: 7, door: doorSpec(width >= 550 ? "double" : "single", "mdf", finish, settings) }))
+      ]
+    )
+  },
+  {
+    id: "shoe-entry-bench",
+    category: "shoe",
+    name: "Entryway Shoe Bench",
+    nameAr: "\u0645\u0642\u0639\u062F \u0645\u062F\u062E\u0644 \u0644\u0644\u0623\u062D\u0630\u064A\u0629",
+    subtitle: "Low seating height \xB7 2 open cubby bays",
+    subtitleAr: "\u0645\u0642\u0639\u062F \u0645\u0646\u062E\u0641\u0636 \u0645\u0639 \u0641\u062A\u062D\u062A\u064A\u0646 \u0644\u0644\u0623\u062D\u0630\u064A\u0629",
+    type: "custom",
+    defaultDims: [1e3, 460, 380],
+    quickWidths: [800, 1e3, 1200],
+    defaultKitchen: false,
+    defaultToeKick: true,
+    preview: "entry-bench",
+    build: (opts, settings) => makePresetCabinet(
+      "custom",
+      opts,
+      { w: 1e3, h: 460, d: 380, name: "Entry Bench", isKitchen: false, hasToeKick: true, hasFronts: false },
+      settings,
+      (bh) => [
+        rowOf(bh, mkColumn({ shelves: 1 }), mkColumn({ shelves: 1 }))
+      ]
+    )
+  },
+  {
+    id: "shoe-hall-tree",
+    category: "shoe",
+    name: "Hall Tree / Coat Closet",
+    nameAr: "\u0648\u062D\u062F\u0629 \u0645\u062F\u062E\u0644 \u0648\u062A\u0639\u0644\u064A\u0642 \u0645\u0639\u0627\u0637\u0641",
+    subtitle: "Lower shoe drawers + coat rail + top shelf",
+    subtitleAr: "\u0623\u062F\u0631\u0627\u062C \u0633\u0641\u0644\u064A\u0629 + \u062A\u0639\u0644\u064A\u0642 \u0645\u0639\u0627\u0637\u0641 + \u0631\u0641 \u0639\u0644\u0648\u064A",
+    type: "tall",
+    defaultDims: [900, 2100, 420],
+    quickWidths: [800, 900, 1200],
+    defaultKitchen: false,
+    defaultToeKick: true,
+    preview: "coat-tree",
+    build: (opts, settings) => makePresetCabinet(
+      "tall",
+      opts,
+      { w: 900, h: 2100, d: 420, name: "Hall Tree", isKitchen: false, hasToeKick: true, hasFronts: true },
+      settings,
+      (bh, _w, slideCm, finish) => {
+        const benchH = Math.round(bh * 0.24);
+        const midH = Math.round(bh * 0.58);
+        const topH = Math.max(200, bh - benchH - midH);
+        return [
+          rowOf(benchH, mkColumn({ drawers: drawerList([benchH], slideCm) }), mkColumn({ drawers: drawerList([benchH], slideCm) })),
+          rowOf(midH, mkColumn({ rail: "suits", railShelf: false })),
+          rowOf(topH, mkColumn({ shelves: 0, door: doorSpec("double", "mdf", finish, settings) }))
+        ];
+      }
+    )
+  },
+  /* ================= BEDROOM & DRESSING (KHAZANA) ================= */
+  {
+    id: "bedroom-nightstand",
+    category: "bedroom",
+    name: "Nightstand 2-Drawer",
+    nameAr: "\u0643\u0648\u0645\u0648\u062F\u064A\u0646\u0627 \u0628\u062F\u0631\u062C\u064A\u0646",
+    subtitle: "Compact bedside drawer table",
+    subtitleAr: "\u0637\u0627\u0648\u0644\u0629 \u0633\u0631\u064A\u0631 \u062C\u0627\u0646\u0628\u064A\u0629 \u0645\u062F\u0645\u062C\u0629 \u0628\u062F\u0631\u062C\u064A\u0646",
+    type: "custom",
+    defaultDims: [500, 480, 420],
+    quickWidths: [450, 500, 600],
+    defaultKitchen: false,
+    defaultToeKick: false,
+    preview: "nightstand",
+    build: (opts, settings) => makePresetCabinet(
+      "custom",
+      opts,
+      { w: 500, h: 480, d: 420, name: "Nightstand", isKitchen: false, hasToeKick: false, hasFronts: true },
+      settings,
+      (bh, _w, slideCm) => [
+        rowOf(bh, mkColumn({ drawers: drawerList(evenDrawerHeights(bh, 2), slideCm) }))
+      ]
+    )
+  },
+  {
+    id: "bedroom-dresser-4",
+    category: "bedroom",
+    name: "Chest of Drawers (4D)",
+    nameAr: "\u0634\u064A\u0641\u0648\u0646\u064A\u0631\u0629 4 \u0623\u062F\u0631\u0627\u062C",
+    subtitle: "Wide bedroom dresser \xB7 4 deep drawers",
+    subtitleAr: "\u0648\u062D\u062F\u0629 \u0623\u062F\u0631\u0627\u062C \u063A\u0631\u0641\u0629 \u0646\u0648\u0645 \xB7 4 \u0623\u062F\u0631\u0627\u062C \u0639\u0645\u064A\u0642\u0629",
+    type: "custom",
+    defaultDims: [900, 880, 480],
+    quickWidths: [800, 900, 1e3, 1200],
+    defaultKitchen: false,
+    defaultToeKick: true,
+    preview: "dresser-4",
+    build: (opts, settings) => makePresetCabinet(
+      "custom",
+      opts,
+      { w: 900, h: 880, d: 480, name: "Dresser 4D", isKitchen: false, hasToeKick: true, hasFronts: true },
+      settings,
+      (bh, _w, slideCm) => [
+        rowOf(bh, mkColumn({ drawers: drawerList(evenDrawerHeights(bh, 4), slideCm) }))
+      ]
+    )
+  },
+  {
+    id: "bedroom-dressing-table",
+    category: "bedroom",
+    name: "Dressing Table / Vanity Desk",
+    nameAr: "\u062A\u0633\u0631\u064A\u062D\u0629 \u063A\u0631\u0641\u0629 \u0646\u0648\u0645",
+    subtitle: "2 side drawer pedestals + open kneehole",
+    subtitleAr: "\u062F\u0631\u062C\u0627\u0646 \u062C\u0627\u0646\u0628\u064A\u0627\u0646 \u0645\u0639 \u0641\u0631\u0627\u063A \u062C\u0644\u0648\u0633 \u0648\u0633\u0637\u064A",
+    type: "custom",
+    defaultDims: [1100, 760, 480],
+    quickWidths: [1e3, 1100, 1200, 1400],
+    defaultKitchen: false,
+    defaultToeKick: false,
+    preview: "dressing-table",
+    build: (opts, settings) => makePresetCabinet(
+      "custom",
+      opts,
+      { w: 1100, h: 760, d: 480, name: "Dressing Table", isKitchen: false, hasToeKick: false, hasFronts: true },
+      settings,
+      (bh, _w, slideCm) => {
+        const topH = Math.min(180, Math.round(bh * 0.24));
+        const botH = bh - topH;
+        return [
+          rowOf(
+            botH,
+            mkColumn({ width: 320, drawers: drawerList(evenDrawerHeights(botH, 2), slideCm) }),
+            mkColumn({ width: 0 })
+          ),
+          rowOf(
+            topH,
+            mkColumn({ drawers: drawerList([topH], slideCm) }),
+            mkColumn({ drawers: drawerList([topH], slideCm) })
+          )
+        ];
+      }
+    )
+  },
+  /* ================= BOOKCASES & OFFICE (KHAZANA) ================= */
+  {
+    id: "office-bookcase-wide",
+    category: "office",
+    name: "Wide 4-Shelf Bookcase",
+    nameAr: "\u0645\u0643\u062A\u0628\u0629 \u0639\u0631\u064A\u0636\u0629 4 \u0623\u0631\u0641\u0641",
+    subtitle: "Double-bay open library shelving",
+    subtitleAr: "\u0645\u0643\u062A\u0628\u0629 \u0645\u0641\u062A\u0648\u062D\u0629 \u0628\u0641\u062A\u062D\u062A\u064A\u0646 \u06484 \u0623\u0631\u0641\u0641",
+    type: "custom",
+    defaultDims: [1200, 1800, 320],
+    quickWidths: [1e3, 1200, 1400],
+    defaultKitchen: false,
+    defaultToeKick: true,
+    preview: "bookcase-tower",
+    build: (opts, settings) => makePresetCabinet(
+      "custom",
+      opts,
+      { w: 1200, h: 1800, d: 320, name: "Wide Bookcase", isKitchen: false, hasToeKick: true, hasFronts: false },
+      settings,
+      (bh) => [
+        rowOf(bh, mkColumn({ shelves: 4 }), mkColumn({ shelves: 4 }))
+      ]
+    )
+  },
+  {
+    id: "office-desk-pedestal",
+    category: "office",
+    name: "Office Desk Pedestal",
+    nameAr: "\u0648\u062D\u062F\u0629 \u0623\u062F\u0631\u0627\u062C \u0645\u0643\u062A\u0628",
+    subtitle: "3 compact filing & stationery drawers",
+    subtitleAr: "3 \u0623\u062F\u0631\u0627\u062C \u0645\u062F\u0645\u062C\u0629 \u0644\u0644\u0645\u0644\u0641\u0627\u062A \u0648\u0627\u0644\u0642\u0631\u0637\u0627\u0633\u064A\u0629",
+    type: "custom",
+    defaultDims: [450, 700, 520],
+    quickWidths: [400, 450, 500],
+    defaultKitchen: false,
+    defaultToeKick: false,
+    preview: "desk-pedestal",
+    build: (opts, settings) => makePresetCabinet(
+      "custom",
+      opts,
+      { w: 450, h: 700, d: 520, name: "Desk Pedestal", isKitchen: false, hasToeKick: false, hasFronts: true },
+      settings,
+      (bh, _w, slideCm) => [
+        rowOf(bh, mkColumn({ drawers: drawerList(proportionedKitchenDrawerHeights(bh, 3), slideCm) }))
+      ]
+    )
+  },
+  {
+    id: "office-desk-unit",
+    category: "office",
+    name: "Home Office Desk Unit",
+    nameAr: "\u0645\u0643\u062A\u0628 \u0645\u0646\u0632\u0644\u064A \u0645\u062A\u0643\u0627\u0645\u0644",
+    subtitle: "Side drawer bay + wide legroom span",
+    subtitleAr: "\u0648\u062D\u062F\u0629 \u0623\u062F\u0631\u0627\u062C \u062C\u0627\u0646\u0628\u064A\u0629 \u0645\u0639 \u0645\u0633\u0627\u062D\u0629 \u0639\u0645\u0644 \u0648\u0627\u0633\u0639\u0629",
+    type: "custom",
+    defaultDims: [1400, 750, 600],
+    quickWidths: [1200, 1400, 1600],
+    defaultKitchen: false,
+    defaultToeKick: false,
+    preview: "office-desk",
+    build: (opts, settings) => makePresetCabinet(
+      "custom",
+      opts,
+      { w: 1400, h: 750, d: 600, name: "Office Desk", isKitchen: false, hasToeKick: false, hasFronts: true },
+      settings,
+      (bh, _w, slideCm) => [
+        rowOf(
+          bh,
+          mkColumn({ width: 0 }),
+          mkColumn({ width: 420, drawers: drawerList(proportionedKitchenDrawerHeights(bh, 3), slideCm) })
+        )
+      ]
+    )
+  },
+  {
+    id: "office-credenza",
+    category: "office",
+    name: "Low Office Credenza",
+    nameAr: "\u062E\u0632\u0627\u0646\u0629 \u0645\u0643\u062A\u0628 \u0645\u0646\u062E\u0641\u0636\u0629",
+    subtitle: "Center drawers flanked by shelved doors",
+    subtitleAr: "\u0623\u062F\u0631\u0627\u062C \u0648\u0633\u0637\u064A\u0629 \u0645\u0639 \u0623\u0628\u0648\u0627\u0628 \u062C\u0627\u0646\u0628\u064A\u0629 \u0648\u0623\u0631\u0641\u0641",
+    type: "custom",
+    defaultDims: [1500, 720, 440],
+    quickWidths: [1200, 1500, 1800],
+    defaultKitchen: false,
+    defaultToeKick: true,
+    preview: "office-credenza",
+    build: (opts, settings) => makePresetCabinet(
+      "custom",
+      opts,
+      { w: 1500, h: 720, d: 440, name: "Office Credenza", isKitchen: false, hasToeKick: true, hasFronts: true },
+      settings,
+      (bh, _w, slideCm, finish) => [
+        rowOf(
+          bh,
+          mkColumn({ shelves: 1, door: doorSpec("single", "mdf", finish, settings, "left") }),
+          mkColumn({ drawers: drawerList(evenDrawerHeights(bh, 3), slideCm) }),
+          mkColumn({ shelves: 1, door: doorSpec("single", "mdf", finish, settings, "right") })
         )
       ]
     )

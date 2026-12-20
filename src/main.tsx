@@ -2,6 +2,7 @@ import { Component, StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import "./index.css";
 import App from "./App";
+import { I18nProvider } from "./lib/i18n";
 
 // --- Offline reliability: service worker, error logging, online/offline ---
 
@@ -215,7 +216,9 @@ class Boundary extends Component<{ children: ReactNode }, { error: unknown }> {
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <Boundary>
-      <App />
+      <I18nProvider>
+        <App />
+      </I18nProvider>
     </Boundary>
   </StrictMode>
 );

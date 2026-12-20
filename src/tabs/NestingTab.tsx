@@ -14,7 +14,8 @@ import { download, downloadRaw, nestingCsv, openPrintWindow, stickersHtml } from
 import { Btn, Chip, Empty, Stat } from "../components/ui";
 import { LabelTemplateModal } from "../components/LabelTemplateDesigner";
 import { useUiTheme } from "../lib/theme";
-import { Tags } from "lucide-react";
+import { FileArchive, Tags } from "lucide-react";
+import { useI18n } from "../lib/i18n";
 
 export function NestingTab({
   cabinets,
@@ -32,6 +33,7 @@ export function NestingTab({
   setManualSheetPlacements,
   savedNestingScope = "default",
   onSummaryChange,
+  onOpenWorkshopPack,
 }: {
   cabinets: Cabinet[];
   settings: Settings;
@@ -48,7 +50,9 @@ export function NestingTab({
   setManualSheetPlacements?: (fn: (m: ManualSheetPlacementMap) => ManualSheetPlacementMap) => void;
   savedNestingScope?: string;
   onSummaryChange?: (summary: { sheets: number; avgUtil: number } | null) => void;
+  onOpenWorkshopPack?: () => void;
 }) {
+  const { t: ti } = useI18n();
   // cut-list manual 90° rotations are part of the input — nesting packs the
   // rotated pieces exactly as the cut list shows them
   const parts = useMemo(
@@ -599,6 +603,11 @@ export function NestingTab({
           <Btn size="sm" onClick={() => download("nesting.csv", nestingCsv(cabinets, settings, panels, grain, rotation, skipNest, sizeOverride, cutListOverrides), "text/csv")}>
             <FileSpreadsheet size={13} /> Nesting CSV
           </Btn>
+          {onOpenWorkshopPack && (
+            <Btn size="sm" variant="primary" onClick={onOpenWorkshopPack} title={ti("pack.subtitle")}>
+              <FileArchive size={13} /> {ti("action.workshopPack")}
+            </Btn>
+          )}
         </div>
       </div>
 

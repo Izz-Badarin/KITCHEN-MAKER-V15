@@ -2989,18 +2989,24 @@ function buildBody(cab2, S, mk, T) {
   let y0 = 0;
   cab2.rows.forEach((row2, ri) => {
     const lays = columnLayout(cab2, row2, S);
-    if (ri > 0)
+    if (ri > 0) {
+      const isQarnawiRow = method.id === QARNAWI_METHOD_ID;
+      const cabSRow = isQarnawiRow ? resolveCabinetShelfSettings(cab2, S) : null;
+      const rowSecW = cabSRow ? Math.max(20, insideW - cabSRow.shelfIncrease) : insideW;
+      const rowSecD = cabSRow ? Math.max(40, D - cabSRow.shelfFrontSetback) : D;
       mk({
         panelKey: `row:${row2.id}`,
         name: `Row section R${ri}/R${ri + 1}`,
-        w: insideW,
-        h: D,
+        w: rowSecW,
+        h: rowSecD,
         material: "plywood",
         thickness: T,
         band: methodDefaultBand("splitter", method, { top: true }),
-        note: "row divider \xB7 banding: front",
+        note: isQarnawiRow && cabSRow ? `row divider (shelf size: W \u2212 ${cabSRow.shelfIncrease} \xD7 D \u2212 ${cabSRow.shelfFrontSetback}mm) \xB7 banding: front` : "row divider \xB7 banding: front",
+        ...isQarnawiRow ? { grain: true } : {},
         noRotate: true
       });
+    }
     const oppositeL = method.structure.dividerOppositeSideL !== false;
     const divDepth = method.id === QARNAWI_METHOD_ID ? Math.max(40, D - resolveCabinetShelfSettings(cab2, S).shelfFrontSetback) : D;
     lays.forEach((lay, ci) => {
@@ -3175,17 +3181,23 @@ function buildStackedBody(cab2, S, mk, T) {
     rows.forEach(({ r, i }, idx) => {
       const lays = columnLayout(cab2, r, S);
       const jointBox = joint;
-      if (idx > 0)
+      if (idx > 0) {
+        const isQarnawiRow = method.id === QARNAWI_METHOD_ID;
+        const cabSRow = isQarnawiRow ? resolveCabinetShelfSettings(cab2, S) : null;
+        const rowSecW = cabSRow ? Math.max(20, jointBox.insideW - cabSRow.shelfIncrease) : jointBox.insideW;
+        const rowSecD = cabSRow ? Math.max(40, jointBox.depthMm - cabSRow.shelfFrontSetback) : jointBox.depthMm;
         mk({
           name: `Row section R${i + 1}/R${i + 2}`,
-          w: jointBox.insideW,
-          h: jointBox.depthMm,
+          w: rowSecW,
+          h: rowSecD,
           material: "plywood",
           thickness: T,
           band: methodDefaultBand("splitter", method, { top: true }),
-          note: `box ${bi + 1} row divider \xB7 banding: front`,
+          note: isQarnawiRow && cabSRow ? `box ${bi + 1} row divider (shelf size: W \u2212 ${cabSRow.shelfIncrease} \xD7 D \u2212 ${cabSRow.shelfFrontSetback}mm) \xB7 banding: front` : `box ${bi + 1} row divider \xB7 banding: front`,
+          ...isQarnawiRow ? { grain: true } : {},
           noRotate: true
         });
+      }
       const stackMethod = method;
       const stackOppositeL = stackMethod.structure.dividerOppositeSideL !== false;
       const stackDivDepth = stackMethod.id === QARNAWI_METHOD_ID ? Math.max(40, jointBox.depthMm - resolveCabinetShelfSettings(cab2, S).shelfFrontSetback) : jointBox.depthMm;

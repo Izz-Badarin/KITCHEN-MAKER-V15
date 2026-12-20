@@ -28,7 +28,12 @@ import {
   type CatalogCategory,
   type CatalogDragPayload,
   type CatalogPreset,
+  getCatalogCategoryLabel,
+  getPresetDisplayName,
+  getPresetDisplaySubtitle,
+  matchesCatalogSearch,
 } from "../lib/catalog";
+import { useI18n } from "../lib/i18n";
 import { CatalogThumb } from "./CatalogThumb";
 
 export interface ZoneSelection {
@@ -126,6 +131,7 @@ export function ProjectExplorer({
   onOpenWizard: () => void;
   onOpenCustomBuilder?: () => void;
 }) {
+  const { lang, t } = useI18n();
   const [mode, setMode] = useState<"tree" | "catalog">("tree");
   const [search, setSearch] = useState("");
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -162,11 +168,9 @@ export function ProjectExplorer({
   }, [cabinets, search]);
 
   const filteredPresets = useMemo(() => {
-    const q = search.trim().toLowerCase();
     return CATALOG_PRESETS.filter((p) => {
       if (category !== "all" && p.category !== category) return false;
-      if (!q) return true;
-      return `${p.name} ${p.subtitle} ${p.category}`.toLowerCase().includes(q);
+      return matchesCatalogSearch(p, search);
     });
   }, [category, search]);
 
@@ -321,8 +325,8 @@ export function ProjectExplorer({
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder={mode === "tree" ? "Filter cabinets & zones..." : "Filter catalog presets..."}
-            className="inp !py-1 !pl-7 !text-[11.5px] !rounded-[4px]"
+            placeholder={mode === "tree" ? "Filter cabinets & zones..." : t("action.search")}
+            className="inp !py-1 !ps-7 !text-[11.5px] !rounded-[4px]"
           />
         </div>
       </div>
@@ -680,7 +684,7 @@ export function ProjectExplorer({
                 onClick={() => setCategory(c.id)}
                 className={`cad-toolbtn ${category === c.id ? "active" : ""}`}
               >
-                {c.label}
+                {getCatalogCategoryLabel(c.id, lang)}
               </button>
             ))}
           </div>
@@ -708,8 +712,8 @@ export function ProjectExplorer({
                   <GripVertical size={11} className="text-ink-500 group-hover:text-ink-300 shrink-0" />
                   <CatalogThumb kind={preset.preview} className="h-9 w-7" />
                   <div className="min-w-0 flex-1">
-                    <div className="truncate text-[11.5px] font-semibold text-ink-100">{preset.name}</div>
-                    <div className="truncate text-[10px] text-ink-400">{preset.subtitle}</div>
+                    <div className="truncate text-[11.5px] font-semibold text-ink-100">{getPresetDisplayName(preset, lang)}</div>
+                    <div className="truncate text-[10px] text-ink-400">{getPresetDisplaySubtitle(preset, lang)}</div>
                     <div className="font-mono text-[10px] tabular-nums text-sky-700 dark:text-cyan-300">
                       {wShown} × {hShown} × {dShown}
                     </div>
@@ -717,7 +721,7 @@ export function ProjectExplorer({
                   <button
                     type="button"
                     onClick={() => onAddFromCatalog(payload)}
-                    title={`Insert ${preset.name} (${wShown}×${hShown}×${dShown} mm)`}
+                    title={`Insert ${getPresetDisplayName(preset, lang)} (${wShown}×${hShown}×${dShown} mm)`}
                     className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[4px] border border-sky-500/40 bg-sky-500/12 text-sky-800 dark:text-sky-200 transition-colors hover:bg-sky-600 dark:hover:bg-sky-400 hover:text-white dark:hover:text-slate-950"
                   >
                     <Plus size={12} />

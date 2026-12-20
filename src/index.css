@@ -125,6 +125,11 @@ body {
   letter-spacing: 0.005em;
 }
 
+html[lang="ar"] body {
+  font-family: "IBM Plex Sans Arabic", "Tajawal", "Noto Sans Arabic", "Segoe UI", Tahoma, ui-sans-serif, system-ui, sans-serif;
+  letter-spacing: 0;
+}
+
 .dark body {
   background-image:
     radial-gradient(1100px 460px at 82% -8%, rgba(56, 189, 248, 0.075), transparent 60%),
@@ -190,6 +195,11 @@ select.inp {
   background-repeat: no-repeat;
   background-position: right 10px center;
   padding-right: 30px;
+}
+html[dir="rtl"] select.inp {
+  background-position: left 10px center;
+  padding-right: 0.75rem;
+  padding-left: 30px;
 }
 
 input[type="checkbox"].chk,

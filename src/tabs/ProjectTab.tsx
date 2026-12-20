@@ -5,6 +5,7 @@ import {
   Briefcase,
   ChevronDown,
   Copy,
+  FileArchive,
   Hash,
   Layers,
   Library,
@@ -23,6 +24,7 @@ import type { Cabinet, CabinetType, Customer, PanelItem, ProjectInfo, ProjectSta
 import { DEFAULT_DIMS, DEFAULT_PLY_ID, duplicateCabinet, makeCabinet, nextCopyName, plyMaterialsOf, PROJECT_TYPES, sameConfig, TYPE_META, uid, type LibraryItem } from "../lib/defaults";
 import { generateCabinetParts, validateCabinet } from "../lib/model";
 import { Btn, Chip, Empty, Field, Num, Stat } from "../components/ui";
+import { useI18n } from "../lib/i18n";
 import { PackDialog } from "../components/PackDialog";
 import { PanelPackDialog } from "../components/PanelPackDialog";
 import { ThreeCanvas } from "../components/ThreeCanvas";
@@ -101,6 +103,7 @@ export function ProjectTab({
   setPanels,
   onOpenWizard,
   onOpenCustomBuilder,
+  onOpenWorkshopPack,
 }: {
   cabinets: Cabinet[];
   settings: Settings;
@@ -117,7 +120,9 @@ export function ProjectTab({
   setPanels?: (fn: (p: PanelItem[]) => PanelItem[]) => void;
   onOpenWizard?: () => void;
   onOpenCustomBuilder?: () => void;
+  onOpenWorkshopPack?: () => void;
 }) {
+  const { t: ti } = useI18n();
   const [name, setName] = useState("");
   const [type, setType] = useState<CabinetType>("custom");
   // system defaults — 600 × 720 box + optional toe kick × 560.
@@ -273,6 +278,11 @@ export function ProjectTab({
               <Box size={15} className="text-sky-600 dark:text-sky-400" /> Add Cabinet
             </span>
             <div className="flex items-center gap-1.5">
+              {onOpenWorkshopPack && (
+                <Btn size="sm" variant="default" onClick={onOpenWorkshopPack} title={ti("pack.subtitle")}>
+                  <FileArchive size={12} /> {ti("action.workshopPack")}
+                </Btn>
+              )}
               {onOpenCustomBuilder && (
                 <Btn size="sm" variant="default" onClick={onOpenCustomBuilder} title="Build any custom cabinet from scratch (dimensions, rows, columns, doors, drawers, method)">
                   <SlidersHorizontal size={12} /> Custom

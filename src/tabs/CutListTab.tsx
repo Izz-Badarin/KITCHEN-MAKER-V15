@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, ChevronDown, Compass, Download, FileSpreadsheet, FileText, LayoutList, Printer, Search, Tags, Lock, RotateCw, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronDown, Compass, Download, FileArchive, FileSpreadsheet, FileText, LayoutList, Printer, Search, Tags, Lock, RotateCw, X } from "lucide-react";
 import type { Cabinet, PanelItem, ProjectInfo, Settings } from "../types";
 import { MATERIAL_LABEL } from "../types";
 import { allProjectPartsMerged, bandLengthMm, bandStr, partToggleId, type CutListOverrides, type GrainOverrides, type RotationOverrides, type SizeOverrides, type SkipNestOverrides } from "../lib/model";
@@ -11,6 +11,7 @@ import { LabelTemplateModal } from "../components/LabelTemplateDesigner";
 import { useDebounced } from "../lib/useDebounced";
 import { collectProductionIssues, type ProductionIssue } from "../lib/preflight";
 import { ProductionPreflight } from "../components/ProductionPreflight";
+import { useI18n } from "../lib/i18n";
 
 /* English-only labels */
 const L: Record<string, string> = {
@@ -59,6 +60,7 @@ export function CutListTab({
   setRotation,
   setSettings,
   onNavigateToIssue,
+  onOpenWorkshopPack,
 }: {
   cabinets: Cabinet[];
   settings: Settings;
@@ -76,7 +78,9 @@ export function CutListTab({
   setCutListOverrides: (fn: (overrides: CutListOverrides) => CutListOverrides) => void;
   setSettings?: (s: Settings) => void;
   onNavigateToIssue?: (issue: ProductionIssue) => void;
+  onOpenWorkshopPack?: () => void;
 }) {
+  const { t: ti } = useI18n();
   const [labelDesignerOpen, setLabelDesignerOpen] = useState(false);
   // heavy recompute — let typing settle first
   const dCabinets = useDebounced(cabinets, 180);
@@ -274,6 +278,11 @@ export function CutListTab({
           {setSettings && (
             <Btn size="sm" onClick={() => setLabelDesignerOpen(true)} title="Customize label template, Arabic RTL, banding arrows, and sheet mini-map">
               <Tags size={13} /> Customize
+            </Btn>
+          )}
+          {onOpenWorkshopPack && (
+            <Btn size="sm" variant="primary" onClick={onOpenWorkshopPack} title={ti("pack.subtitle")}>
+              <FileArchive size={13} /> {ti("action.workshopPack")}
             </Btn>
           )}
           <Btn

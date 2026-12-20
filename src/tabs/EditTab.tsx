@@ -32,6 +32,8 @@ import { defaultManufacturingMethods, resolveCabinetMethod, resolveCabinetShelfS
 import { ROUTED_DOOR_PRESETS, generateRoutedDoorToolpaths, type RoutedDoorConfig, type RoutedDoorProfileKind } from "../lib/routedDoors";
 import { applyCabinetFinishColor } from "../lib/cabinetFinishes";
 import { emitToast } from "../lib/toast";
+import { CabinetSwapper } from "../components/CabinetSwapper";
+import { useI18n } from "../lib/i18n";
 /* English-only labels */
 const L: Record<string, string> = {
   noCabinets: "No cabinets yet",
@@ -286,7 +288,9 @@ export function EditTab({
   const [inspectorMode, setInspectorMode] = useState<"simple" | "pro">("simple");
   const [showAdvancedBox, setShowAdvancedBox] = useState(false);
   const [catalogDragOver, setCatalogDragOver] = useState(false);
+  const { t: ti } = useI18n();
   const [templateOpen, setTemplateOpen] = useState(false);
+  const [swapOpen, setSwapOpen] = useState(false);
   const [templateName, setTemplateName] = useState("");
   const [history, setHistory] = useState<{ past: Cabinet[]; future: Cabinet[] }>({ past: [], future: [] });
   const lastHistoryPushRef = useRef<{ cabId: string; ts: number }>({ cabId: "", ts: 0 });
@@ -905,11 +909,33 @@ export function EditTab({
                     />
                   )}
 
+                  {swapOpen && (
+                    <CabinetSwapper
+                      cabinet={cab}
+                      settings={settings}
+                      onClose={() => setSwapOpen(false)}
+                      onSwap={(next) => {
+                        runCabinetUpdate(() => next);
+                        setSwapOpen(false);
+                        emitToast(ti("swap.done"), "ok");
+                      }}
+                    />
+                  )}
+
                   <PropSection
                     title="Unit & Method"
                     icon={<Wrench size={11} className="text-sky-600 dark:text-sky-400" />}
                     right={
                       <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setSwapOpen((v) => !v)}
+                          className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-sky-700 hover:text-sky-800 dark:text-sky-300 dark:hover:text-sky-200 whitespace-nowrap shrink-0"
+                          title={ti("swap.subtitle")}
+                        >
+                          <RefreshCw size={10} />
+                          <span>{ti("action.swapConfig")}</span>
+                        </button>
                         {onSaveCabinetAsMethod && (
                           <button
                             type="button"
