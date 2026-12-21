@@ -24,7 +24,8 @@ import type { Toolpath } from "../../lib/toolpath";
 import type { CncValidationReport } from "../../lib/cncValidation";
 import { partCanonicalKey } from "../../lib/camEngine";
 import { formatCncSheetLabel } from "../../lib/defaults";
-import type { AtcOptimizationPlan } from "../../lib/atcTools";
+import { resolveJobTooling, type AtcOptimizationPlan } from "../../lib/atcTools";
+import type { MachineToolProfile } from "../../types";
 import {
   WORKSHOP_GROUPS,
   getCabinetTypeGroup,
@@ -120,6 +121,8 @@ export function CncLeftTreePanel({
   onOpenExportTab,
   cutSheetState,
   onToggleSheetCut,
+  projectName,
+  profile,
 }: {
   mode: CncWorkflowMode;
   cabinets?: Cabinet[];
@@ -154,6 +157,8 @@ export function CncLeftTreePanel({
   onOpenExportTab?: () => void;
   cutSheetState?: CutSheetState | null;
   onToggleSheetCut?: (sheetKey: string) => void;
+  projectName?: string;
+  profile?: MachineToolProfile;
 }) {
   const [search, setSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState<WorkshopTypeGroup | "all">("all");
@@ -319,9 +324,17 @@ export function CncLeftTreePanel({
       {/* Panel Header */}
       <div className="shrink-0 flex items-center justify-between gap-2 border-b border-slate-200 dark:border-white/[0.08] bg-slate-100/90 dark:bg-[#201c18] px-3 py-2">
         <div className="min-w-0">
-          <div className="text-[12px] font-semibold text-ink-100 truncate">CNC Project Tree</div>
-          <div className="text-[10.5px] text-ink-400 truncate">
-            {selectedCount} parts · {sheetStats.total > 0 ? `${sheetStats.total} sheets` : `${allJobOps.length} ops`}
+          <div className="text-[12px] font-semibold text-ink-100 truncate" title={projectName || "CNC Project Tree"}>
+            {projectName?.trim() || "CNC Project Tree"}
+          </div>
+          <div className="font-mono text-[10px] text-ink-400 tabular-nums truncate">
+            {selectedCount}p · {sheetStats.total > 0 ? `${sheetStats.total} sh` : `${allJobOps.length} ops`}
+            {groups.length > 0 && (() => {
+              const allS = groups.flatMap((g) => g.sheets);
+              const c6 = allS.filter((s) => resolveSheetCutParams(s, settings).bitMm === 6).length;
+              const c4 = allS.filter((s) => resolveSheetCutParams(s, settings).bitMm === 4).length;
+              return c6 > 0 || c4 > 0 ? ` · ${c6}×Ø6 / ${c4}×Ø4` : "";
+            })()}
           </div>
         </div>
         <button
@@ -621,33 +634,100 @@ export function CncLeftTreePanel({
                                 onSelectSheet(grp.key, s.index);
                                 onSelectTarget({ kind: "sheet", sheetIndex: s.index });
                               }}
-                              className="flex min-w-0 flex-1 items-center justify-between text-left"
+                              className="flex min-w-0 flex-1 items-center gap-2 text-left"
                             >
-                              <span
-                                className="text-[11.5px] font-semibold truncate pr-1"
-                                title={formatCncSheetLabel(settings, { material: grp.material, matId: grp.matId, thickness: grp.thickness }, s.index)}
-                              >
-                                {formatCncSheetLabel(settings, { material: grp.material, matId: grp.matId, thickness: grp.thickness }, s.index)}
-                              </span>
-                              <span className="inline-flex items-center gap-1 font-mono text-[10px] text-ink-400 tabular-nums shrink-0">
-                                {(() => {
-                                  const cp = resolveSheetCutParams(s, settings);
-                                  if (!cp.isAutoBit) return null;
-                                  return (
-                                    <span
-                                      className={`rounded-[3px] border px-1 py-px text-[9px] font-bold ${
-                                        cp.bitMm === 6
-                                          ? "border-teal-600/45 bg-teal-50/90 text-teal-800 dark:border-teal-400/45 dark:bg-teal-950/75 dark:text-teal-200"
-                                          : "border-amber-600/45 bg-amber-50/90 text-amber-800 dark:border-amber-400/45 dark:bg-amber-950/75 dark:text-amber-200"
-                                      }`}
-                                      title={`${formatSheetBitReason(s.bitDecisionReason)} · Gap ${cp.gapMm.toFixed(2)}mm · Margin ${cp.marginMm.toFixed(2)}mm`}
-                                    >
-                                      Ø{cp.bitMm}
-                                    </span>
-                                  );
-                                })()}
-                                <span>{s.placed.length}p · {utilPct}%{lockedOnSheet ? ` · 🔒${lockedOnSheet}` : ""}</span>
-                              </span>
+                              {/* Inline real SVG mini-thumbnail of nested parts */}
+                              {(() => {
+                                const sw = Math.max(1, s.sheetW || settings.sheetW || 1220);
+                                const sh = Math.max(1, s.sheetH || settings.sheetH || 2440);
+                                const bm = settings.sheetMargin ?? 0;
+                                return (
+                                  <svg
+                                    viewBox={`0 0 ${sw} ${sh}`}
+                                    className="h-9 w-6 shrink-0 rounded-[2px] border border-slate-300 dark:border-white/[0.15] bg-slate-50 dark:bg-[#0d1117]"
+                                    aria-hidden="true"
+                                  >
+                                    {s.placed.slice(0, 40).map((pp, pi) => (
+                                      <rect
+                                        key={pi}
+                                        x={bm + pp.x}
+                                        y={sh - (bm + pp.y + pp.h)}
+                                        width={Math.max(4, pp.w)}
+                                        height={Math.max(4, pp.h)}
+                                        className={isCur ? "fill-sky-500/45 stroke-sky-700 dark:stroke-sky-300" : "fill-slate-400/40 stroke-slate-600/70 dark:fill-slate-500/40 dark:stroke-slate-300/60"}
+                                        strokeWidth={Math.max(10, sw * 0.015)}
+                                      />
+                                    ))}
+                                  </svg>
+                                );
+                              })()}
+                              <div className="min-w-0 flex-1 space-y-0.5">
+                                <div className="flex items-center gap-1 min-w-0">
+                                  <span
+                                    className="text-[11px] font-semibold truncate"
+                                    title={formatCncSheetLabel(settings, { material: grp.material, matId: grp.matId, thickness: grp.thickness }, s.index)}
+                                  >
+                                    {formatCncSheetLabel(settings, { material: grp.material, matId: grp.matId, thickness: grp.thickness }, s.index)}
+                                  </span>
+                                  {(() => {
+                                    const cp = resolveSheetCutParams(s, settings);
+                                    const st = resolveJobTooling(
+                                      profile,
+                                      cp.gapMm,
+                                      settings.cncSimulation?.cutBitMode ?? "auto-from-gap",
+                                      {
+                                        holeToolNumber: settings.cncSimulation?.holeToolNumber,
+                                        drawerGrooveToolNumber: settings.cncSimulation?.drawerGrooveToolNumber,
+                                        linearGrooveToolNumber: settings.cncSimulation?.linearGrooveToolNumber,
+                                        cutToolNumber: settings.cncSimulation?.cutToolNumber,
+                                      },
+                                      { stockThicknessMm: s.thickness, material: s.material },
+                                    );
+                                    if (st.missingRequiredTool || st.incompatibleTools.length > 0) {
+                                      return (
+                                        <span
+                                          className="shrink-0 inline-flex items-center gap-0.5 rounded-[3px] border border-red-500/60 bg-red-50 dark:bg-red-500/15 px-1 py-px font-mono text-[8.5px] font-bold text-red-700 dark:text-red-300"
+                                          title={st.missingToolReason || st.incompatibleTools[0]}
+                                        >
+                                          <AlertTriangle size={8} /> NO BIT
+                                        </span>
+                                      );
+                                    }
+                                    return null;
+                                  })()}
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1 font-mono text-[9.5px] text-ink-400 tabular-nums">
+                                  {(() => {
+                                    const cp = resolveSheetCutParams(s, settings);
+                                    const st = resolveJobTooling(
+                                      profile,
+                                      cp.gapMm,
+                                      settings.cncSimulation?.cutBitMode ?? "auto-from-gap",
+                                      {
+                                        holeToolNumber: settings.cncSimulation?.holeToolNumber,
+                                        drawerGrooveToolNumber: settings.cncSimulation?.drawerGrooveToolNumber,
+                                        linearGrooveToolNumber: settings.cncSimulation?.linearGrooveToolNumber,
+                                        cutToolNumber: settings.cncSimulation?.cutToolNumber,
+                                      },
+                                    );
+                                    return (
+                                      <span
+                                        className={`rounded-[3px] border px-1 py-px text-[8.5px] font-bold ${
+                                          st.missingRequiredTool
+                                            ? "border-red-500/50 bg-red-50 text-red-700 dark:bg-red-950/60 dark:text-red-200"
+                                            : cp.bitMm === 6
+                                              ? "border-teal-600/45 bg-teal-50/90 text-teal-800 dark:border-teal-400/45 dark:bg-teal-950/75 dark:text-teal-200"
+                                              : "border-amber-600/45 bg-amber-50/90 text-amber-800 dark:border-amber-400/45 dark:bg-amber-950/75 dark:text-amber-200"
+                                        }`}
+                                        title={`${formatSheetBitReason(s.bitDecisionReason)} · Gap ${cp.gapMm.toFixed(2)}mm · Margin ${cp.marginMm.toFixed(2)}mm`}
+                                      >
+                                        Ø{cp.bitMm}{st.cutTool ? ` · T${st.cutTool.toolNumber}` : ""}
+                                      </span>
+                                    );
+                                  })()}
+                                  <span>{s.placed.length}p · {utilPct}%{lockedOnSheet ? ` · 🔒${lockedOnSheet}` : ""}</span>
+                                </div>
+                              </div>
                             </button>
                             {onToggleSheetCut && (
                               <button

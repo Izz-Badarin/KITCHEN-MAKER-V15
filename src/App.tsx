@@ -3384,7 +3384,7 @@ export default function App() {
           {nestSummary && (
             <>
               <span className="text-ink-500 hidden md:inline">·</span>
-              <span className="hidden md:inline text-sky-700 dark:text-sky-300">{nestSummary.sheets} sheets · {nestSummary.avgUtil}% util</span>
+              <span className="hidden md:inline text-sky-700 dark:text-sky-300 font-mono tabular-nums">{nestSummary.sheets} sheets · {(nestSummary.avgUtil <= 1 ? nestSummary.avgUtil * 100 : nestSummary.avgUtil).toFixed(1)}% util</span>
             </>
           )}
         </div>

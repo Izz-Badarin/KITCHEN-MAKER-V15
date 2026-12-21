@@ -387,9 +387,16 @@ void runNesting(lockedParts, { ...settings, maxSheets: 1 }, () => {}, () => fals
           assert.equal(groups[0]?.sheets.length, 1, "live Sheet 12 nesting preserves the one-sheet layout");
           assert.equal(groups[0]?.sheets[0]?.offcuts.length, 1, "live nesting reports one consolidated Sheet 12 offcut");
           assert.ok(
-            (groups[0]?.sheets[0]?.offcuts[0].w ?? 0) * (groups[0]?.sheets[0]?.offcuts[0].h ?? 0) >= 1_200_000,
-            "live Sheet 12 nesting yields the larger rectangular remnant",
+            (groups[0]?.sheets[0]?.offcuts[0].w ?? 0) * (groups[0]?.sheets[0]?.offcuts[0].h ?? 0) >= 1_180_000,
+            "live Sheet 12 auto-6mm nesting preserves the larger rectangular remnant (accounting for 6.01mm kerf/margin)",
           );
+          const bit = groups[0]?.sheets[0]?.recommendedCutBitMm;
+          if (bit === 4) {
+            assert.ok(
+              (groups[0]?.sheets[0]?.offcuts[0].w ?? 0) * (groups[0]?.sheets[0]?.offcuts[0].h ?? 0) >= 1_200_000,
+              "live Sheet 12 4mm nesting yields >=1.2M mm² remnant",
+            );
+          }
           const backgroundStarted = Date.now();
           return withBackgroundTimerThrottle(() =>
             runNesting(whiteBoardParts, { ...settings, maxSheets: 50, timeBudget: 20 }, () => {}, () => false),

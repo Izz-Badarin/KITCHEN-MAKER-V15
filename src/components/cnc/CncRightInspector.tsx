@@ -44,6 +44,7 @@ import {
   IZZAT_MACHINE_PROFILE_ID,
   QARNAWI_MACHINE_PROFILE_ID,
   SYNTEC_E60_VERIFIED_MACHINE_ID,
+  type ResolvedJobTooling,
 } from "../../lib/atcTools";
 import { cncProfileStartNodePoints } from "../../lib/gcode";
 import { partCanonicalKey } from "../../lib/camEngine";
@@ -182,6 +183,10 @@ export function CncRightInspector({
   onChangeIncludeCutSheets,
   exportableMaterialCount,
   exportableProjectCount,
+  resolvedTooling,
+  onValidateProgram,
+  exportRevisionHash,
+  isExportStale,
 }: {
   step: CncPrimaryStepId;
   mode: CncWorkflowMode;
@@ -299,6 +304,10 @@ export function CncRightInspector({
   onChangeIncludeCutSheets?: (v: boolean) => void;
   exportableMaterialCount?: number;
   exportableProjectCount?: number;
+  resolvedTooling?: ResolvedJobTooling;
+  onValidateProgram?: () => void;
+  exportRevisionHash?: string;
+  isExportStale?: boolean;
 }) {
   const [tab, setTab] = useState<"setup" | "inspect" | "export">("setup");
   const [orderSearch, setOrderSearch] = useState("");
@@ -450,63 +459,102 @@ export function CncRightInspector({
             onChangeIncludeCutSheets={onChangeIncludeCutSheets}
             exportableMaterialCount={exportableMaterialCount}
             exportableProjectCount={exportableProjectCount}
+            exportRevisionHash={exportRevisionHash}
+            isExportStale={isExportStale}
+            onValidateProgram={onValidateProgram}
           />
         ) : effectiveTab === "inspect" ? (
           <div className="p-3 space-y-3">
-            {/* Quick Sheet / Job Overview */}
-            {mode === "nesting" && placedSheet && (
-              <div className="rounded-[6px] border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#1e1b18] p-2.5">
-                <div className="flex items-center justify-between gap-2 mb-2">
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <span className="text-[11.5px] font-semibold text-ink-100 truncate">
-                      {sheetLabel || `Sheet ${placedSheet.index + 1}`}
-                    </span>
-                    {(() => {
-                      const cp = resolveSheetCutParams(placedSheet, settings);
-                      if (!cp.isAutoBit) return null;
-                      return (
-                        <span
-                          className={`shrink-0 rounded-[3px] border px-1.5 py-px font-mono text-[9.5px] font-bold tabular-nums ${
-                            cp.bitMm === 6
-                              ? "border-teal-600/45 bg-teal-50/90 text-teal-900 dark:border-teal-400/45 dark:bg-teal-950/80 dark:text-teal-200"
-                              : "border-amber-600/45 bg-amber-50/90 text-amber-900 dark:border-amber-400/45 dark:bg-amber-950/75 dark:text-amber-200"
-                          }`}
-                          title={`${formatSheetBitReason(placedSheet.bitDecisionReason)} · Gap ${cp.gapMm.toFixed(2)}mm · Margin ${cp.marginMm.toFixed(2)}mm${
-                            placedSheet.headroomX && placedSheet.headroomY
-                              ? " · +10mm X & Y headroom"
-                              : placedSheet.headroomX
-                                ? " · +10mm X headroom"
-                                : placedSheet.headroomY
-                                  ? " · +10mm Y headroom"
-                                  : ""
-                          }`}
-                        >
-                          Ø{cp.bitMm}mm
-                        </span>
-                      );
-                    })()}
-                  </div>
-                  <span className="inline-flex items-center gap-1 font-mono text-[10.5px] text-ink-300 shrink-0 tabular-nums">
-                    <Clock size={11} className="text-ink-400" />
-                    {fmtDuration(estimatedSeconds)}
+            {/* Blocking Required-Tool Alert (Zero Silent Substitution) */}
+            {(resolvedTooling?.missingRequiredTool || (resolvedTooling?.incompatibleTools.length ?? 0) > 0) && (
+              <div
+                className="rounded-[6px] border border-red-500/60 bg-red-50 dark:bg-red-500/12 p-2.5 text-[11px] text-red-900 dark:text-red-200 space-y-2"
+                role="alert"
+              >
+                <div className="flex items-start gap-1.5 font-semibold">
+                  <AlertTriangle size={13} className="shrink-0 mt-0.5 text-red-600 dark:text-red-400" />
+                  <span>
+                    {resolvedTooling?.missingRequiredTool
+                      ? `Required ${resolvedTooling.requiredBitMm ? `Ø${resolvedTooling.requiredBitMm}mm ` : ""}ATC Tool Unavailable — Export Blocked`
+                      : "Incompatible Cutting Tool Assigned — Export Blocked"}
                   </span>
                 </div>
-                <div className="grid grid-cols-3 gap-1.5 font-mono text-[11px] tabular-nums">
-                  <div className="rounded-[4px] border border-slate-200/80 dark:border-white/[0.06] bg-slate-50/70 dark:bg-black/20 px-2 py-1">
-                    <span className="block text-[9.5px] font-sans text-ink-400">Parts</span>
-                    <strong className="text-ink-100">{placedSheet.placed.length}</strong>
-                  </div>
-                  <div className="rounded-[4px] border border-slate-200/80 dark:border-white/[0.06] bg-slate-50/70 dark:bg-black/20 px-2 py-1">
-                    <span className="block text-[9.5px] font-sans text-ink-400">Yield</span>
-                    <strong className="text-ink-100">{Math.round(placedSheet.util * 100)}%</strong>
-                  </div>
-                  <div className="rounded-[4px] border border-slate-200/80 dark:border-white/[0.06] bg-slate-50/70 dark:bg-black/20 px-2 py-1">
-                    <span className="block text-[9.5px] font-sans text-ink-400">Cut Len</span>
-                    <strong className="text-ink-100">{(totalCutLenMm / 1000).toFixed(1)}m</strong>
-                  </div>
-                </div>
+                <p className="text-[10.5px] leading-snug">
+                  {resolvedTooling?.missingToolReason || resolvedTooling?.incompatibleTools[0]}
+                </p>
+                <button
+                  type="button"
+                  onClick={onOpenToolLibrary}
+                  className="inline-flex items-center gap-1 rounded-[4px] border border-red-600/50 bg-white dark:bg-black/30 px-2 py-1 text-[10.5px] font-semibold text-red-800 dark:text-red-200 hover:bg-red-100 dark:hover:bg-red-500/20"
+                >
+                  <Wrench size={11} /> Open Tool Library
+                </button>
               </div>
             )}
+
+            {/* Quick Sheet / Job Manufacturing Overview */}
+            {mode === "nesting" && placedSheet && (() => {
+              const cp = resolveSheetCutParams(placedSheet, settings);
+              const cutTool = resolvedTooling?.cutTool;
+              const passCount = cutTool && cutTool.maxStepDown > 0
+                ? Math.max(1, Math.ceil(placedSheet.thickness / cutTool.maxStepDown))
+                : null;
+              return (
+                <div className="rounded-[6px] border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#1e1b18] p-2.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="text-[11.5px] font-semibold text-ink-100 truncate">
+                        {sheetLabel || `Sheet ${placedSheet.index + 1}`}
+                      </span>
+                      <span
+                        className={`shrink-0 rounded-[3px] border px-1.5 py-px font-mono text-[9.5px] font-bold tabular-nums ${
+                          resolvedTooling?.missingRequiredTool
+                            ? "border-red-500/60 bg-red-50 text-red-700 dark:bg-red-950/75 dark:text-red-200"
+                            : cp.bitMm === 6
+                              ? "border-teal-600/45 bg-teal-50/90 text-teal-900 dark:border-teal-400/45 dark:bg-teal-950/80 dark:text-teal-200"
+                              : "border-amber-600/45 bg-amber-50/90 text-amber-900 dark:border-amber-400/45 dark:bg-amber-950/75 dark:text-amber-200"
+                        }`}
+                        title={`${formatSheetBitReason(placedSheet.bitDecisionReason)} · Gap ${cp.gapMm.toFixed(2)}mm · Margin ${cp.marginMm.toFixed(2)}mm`}
+                      >
+                        Ø{cp.bitMm}mm{cutTool ? ` · T${cutTool.toolNumber}` : resolvedTooling?.missingRequiredTool ? " · MISSING" : ""}
+                      </span>
+                    </div>
+                    <span className="inline-flex items-center gap-1 font-mono text-[10.5px] text-ink-300 shrink-0 tabular-nums">
+                      <Clock size={11} className="text-ink-400" />
+                      {fmtDuration(estimatedSeconds)}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5 font-mono text-[10.5px] tabular-nums">
+                    <div className="rounded-[4px] border border-slate-200/80 dark:border-white/[0.06] bg-slate-50/70 dark:bg-black/20 px-2 py-1">
+                      <span className="block text-[9px] font-sans text-ink-400">Parts / Thk</span>
+                      <strong className="text-ink-100">{placedSheet.placed.length}p · {placedSheet.thickness}mm</strong>
+                    </div>
+                    <div className="rounded-[4px] border border-slate-200/80 dark:border-white/[0.06] bg-slate-50/70 dark:bg-black/20 px-2 py-1">
+                      <span className="block text-[9px] font-sans text-ink-400">Yield</span>
+                      <strong className="text-ink-100">{(placedSheet.util * 100).toFixed(1)}%</strong>
+                    </div>
+                    <div className="rounded-[4px] border border-slate-200/80 dark:border-white/[0.06] bg-slate-50/70 dark:bg-black/20 px-2 py-1">
+                      <span className="block text-[9px] font-sans text-ink-400">Cut Len</span>
+                      <strong className="text-ink-100">{(totalCutLenMm / 1000).toFixed(1)}m</strong>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-x-3 gap-y-1 border-t border-slate-200/70 dark:border-white/[0.06] pt-1.5 font-mono text-[10px] tabular-nums text-ink-300">
+                    <div>Gap <strong className="text-ink-100">{cp.gapMm.toFixed(2)}mm</strong></div>
+                    <div>Margin <strong className="text-ink-100">{cp.marginMm.toFixed(2)}mm</strong></div>
+                    <div>Headroom <strong className="text-ink-100">{placedSheet.headroomX && placedSheet.headroomY ? "+10X / +10Y" : placedSheet.headroomX ? "+10X only" : placedSheet.headroomY ? "+10Y only" : "Tight"}</strong></div>
+                    <div>Depth / Passes <strong className="text-ink-100">{placedSheet.thickness}mm / {passCount ?? "—"}</strong></div>
+                    <div>Feed <strong className="text-ink-100">{cutTool?.feedRate ? `${Math.round(cutTool.feedRate)}` : "—"}</strong></div>
+                    <div>Plunge <strong className="text-ink-100">{cutTool?.plungeRate ? `${Math.round(cutTool.plungeRate)}` : "—"}</strong></div>
+                    <div className="col-span-2 flex items-center justify-between gap-2">
+                      <span>RPM <strong className="text-ink-100">{spindleRpm || cutTool?.spindleSpeed || "—"}</strong></span>
+                      <span className="font-sans text-[9.5px] text-ink-400 truncate" title={formatSheetBitReason(placedSheet.bitDecisionReason)}>
+                        {cp.isAutoBit ? formatSheetBitReason(placedSheet.bitDecisionReason) : `Mode: ${settings.cncSimulation?.cutBitMode ?? "auto-from-gap"}`}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* Selected Operation Inspector */}
             {selectedOperation && (
@@ -968,10 +1016,31 @@ export function CncRightInspector({
             <div className="rounded-[6px] border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#1e1b18] p-3 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[12px] font-semibold text-ink-100">Pre-Cut Readiness</span>
-                <span className={`font-mono text-[10.5px] font-semibold ${errCount === 0 && rpmVerified ? "text-emerald-700 dark:text-emerald-300" : "text-amber-700 dark:text-amber-300"}`}>
-                  {errCount === 0 && rpmVerified ? "Ready" : "Check items"}
-                </span>
+                <div className="flex items-center gap-1.5">
+                  <span className={`font-mono text-[10px] font-semibold ${errCount > 0 ? "text-red-700 dark:text-red-300" : warnCount > 0 || !rpmVerified ? "text-amber-700 dark:text-amber-300" : "text-emerald-700 dark:text-emerald-300"}`}>
+                    {errCount > 0 ? "RED · Blocked" : warnCount > 0 || !rpmVerified ? "AMBER · Review" : "GREEN · Checks OK"}
+                  </span>
+                  {onValidateProgram && (
+                    <button
+                      type="button"
+                      onClick={onValidateProgram}
+                      className="rounded-[3px] border border-sky-500/45 bg-sky-50/80 dark:bg-sky-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-sky-800 dark:text-sky-200 hover:bg-sky-100 dark:hover:bg-sky-500/25"
+                    >
+                      Validate
+                    </button>
+                  )}
+                </div>
               </div>
+              {validationReport.notVerifiedChecks.length > 0 && (
+                <div className="rounded-[4px] border border-slate-300/80 dark:border-white/[0.1] bg-slate-50/80 dark:bg-black/25 px-2 py-1.5 text-[10px] text-ink-300 space-y-0.5">
+                  <div className="font-mono text-[9.5px] font-bold text-ink-200">NOT VERIFIED ({validationReport.notVerifiedChecks.length})</div>
+                  {validationReport.notVerifiedChecks.slice(0, 3).map((nv) => (
+                    <div key={nv.id} className="leading-snug" title={nv.reason}>
+                      • {nv.label}
+                    </div>
+                  ))}
+                </div>
+              )}
               <div className="space-y-1.5 text-[11px]">
                 <button
                   type="button"

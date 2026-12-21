@@ -43,6 +43,9 @@ export function CncExportPanel({
   onChangeIncludeCutSheets,
   exportableMaterialCount,
   exportableProjectCount,
+  exportRevisionHash,
+  isExportStale = false,
+  onValidateProgram,
 }: {
   mode: CncWorkflowMode;
   profile: MachineToolProfile | undefined;
@@ -75,6 +78,9 @@ export function CncExportPanel({
   onChangeIncludeCutSheets?: (v: boolean) => void;
   exportableMaterialCount?: number;
   exportableProjectCount?: number;
+  exportRevisionHash?: string;
+  isExportStale?: boolean;
+  onValidateProgram?: () => void;
 }) {
   const resolvedSheetLabel = sheetLabel ?? (sheet ? formatCncSheetLabel(settings, sheet, sheet.index) : "Sheet 1");
   const [copyMsg, setCopyMsg] = useState("");
@@ -149,8 +155,20 @@ export function CncExportPanel({
           <span>Format: {cncProgramFormatLabel(postController)}</span>
           {estimatedSeconds != null && <span>· Cycle: {Math.floor(estimatedSeconds / 60)}m {Math.round(estimatedSeconds % 60)}s</span>}
           <span>· Lines: {program ? program.split(/\r?\n/).length : 0}</span>
+          {exportRevisionHash && <span>· Rev: {exportRevisionHash}</span>}
         </div>
       </div>
+
+      {isExportStale && (
+        <div className="rounded-[5px] border border-amber-500/45 bg-amber-50 dark:bg-amber-500/[0.1] px-2.5 py-2 text-[10.5px] text-amber-900 dark:text-amber-200 flex items-center justify-between gap-2" role="status">
+          <span>Inputs changed since last validation/export — review checks before downloading.</span>
+          {onValidateProgram && (
+            <Btn size="sm" variant="default" className="!py-0.5 !px-2 text-[10px] shrink-0" onClick={onValidateProgram}>
+              Re-validate
+            </Btn>
+          )}
+        </div>
+      )}
 
       {/* Validation Status */}
       {!validationReport.canExport ? (
@@ -170,9 +188,19 @@ export function CncExportPanel({
           )}
         </div>
       ) : (
-        <div className="rounded-[5px] border border-teal-500/35 bg-teal-50 dark:bg-teal-400/[0.08] px-2.5 py-2 text-[11px] text-teal-900 dark:text-teal-200 flex items-center gap-2">
-          <ShieldCheck size={14} className="shrink-0" />
-          <span>All safety &amp; tooling checks passed. Confirm operator sign-off below to download NC files.</span>
+        <div className="rounded-[5px] border border-teal-500/35 bg-teal-50 dark:bg-teal-400/[0.08] px-2.5 py-2 text-[11px] text-teal-900 dark:text-teal-200 space-y-1">
+          <div className="flex items-center gap-2 font-medium">
+            <ShieldCheck size={14} className="shrink-0" />
+            <span>
+              Configured checks passed{validationReport.warnings.length > 0 ? ` (${validationReport.warnings.length} warning${validationReport.warnings.length === 1 ? "" : "s"})` : ""}.
+            </span>
+          </div>
+          <div className="pl-[22px] text-[10px] text-teal-800/90 dark:text-teal-200/85">
+            {validationReport.notVerifiedChecks.length > 0
+              ? `Review ${validationReport.notVerifiedChecks.length} NOT VERIFIED item(s) and confirm operator sign-off below. `
+              : "Confirm operator sign-off below before downloading. "}
+            {mode === "nesting" && allSheets.length > 1 && "Batch ZIPs include export-manifest.json and _BIT4/_BIT6 filenames."}
+          </div>
         </div>
       )}
 

@@ -7,6 +7,7 @@ import type {
   Part,
 } from "../types";
 import type { Sheet } from "./nesting";
+import type { ResolvedJobTooling } from "./atcTools";
 import { partCanonicalKey } from "./camEngine";
 
 export type ValidationSeverity = "error" | "warning" | "info";
@@ -23,11 +24,19 @@ export interface CncValidationIssue {
   stepTarget: 1 | 2 | 3 | 4 | 5 | 6;
 }
 
+export interface CncNotVerifiedCheck {
+  id: string;
+  label: string;
+  reason: string;
+}
+
 export interface CncValidationReport {
   issues: CncValidationIssue[];
   errors: CncValidationIssue[];
   warnings: CncValidationIssue[];
   infos: CncValidationIssue[];
+  /** Checks that cannot be proven digitally and MUST be shown as NOT VERIFIED (never fake green). */
+  notVerifiedChecks: CncNotVerifiedCheck[];
   canExport: boolean;
   verifiedAtIso: string;
 }
@@ -52,6 +61,14 @@ export interface CncValidationInput {
   plannedToolOrder?: number[];
   hasGeneratedToolpaths: boolean;
   hasSimulated: boolean;
+  /** Optional strict per-sheet resolved tooling for zero-substitution blocking checks. */
+  resolvedTooling?: ResolvedJobTooling;
+  /** Optional emitted G-code text to scan for unsupported controller commands. */
+  programText?: string;
+  /** Optional flag indicating legacy project metadata missing per-sheet manufacturing records. */
+  isLegacySheetMeta?: boolean;
+  /** Optional flag indicating physical clamps/fixtures were modeled. */
+  clampFixturesConfigured?: boolean;
 }
 
 export function runCncValidation(input: CncValidationInput): CncValidationReport {
@@ -75,7 +92,12 @@ export function runCncValidation(input: CncValidationInput): CncValidationReport
     plannedToolOrder,
     hasGeneratedToolpaths,
     hasSimulated,
+    resolvedTooling,
+    programText,
+    isLegacySheetMeta,
+    clampFixturesConfigured,
   } = input;
+  const notVerifiedChecks: CncNotVerifiedCheck[] = [];
 
   const isBottomZ = (controller === "syntec-atc" || controller === "artcam-atc") && materialZZero !== "top";
 
@@ -533,6 +555,104 @@ export function runCncValidation(input: CncValidationInput): CncValidationReport
     });
   });
 
+  // 4b. Strict zero-substitution required tool & compatibility checks
+  if (resolvedTooling?.missingRequiredTool) {
+    issues.push({
+      id: "required-tool-missing",
+      code: "REQUIRED_TOOL_MISSING",
+      severity: "error",
+      title: resolvedTooling.requiredBitMm
+        ? `Required Ø${resolvedTooling.requiredBitMm}mm ATC tool unavailable`
+        : "Required custom ATC tool unavailable",
+      message:
+        resolvedTooling.missingToolReason ??
+        `The required cutter is missing or disabled in ${profile?.name ?? "the active machine profile"}. Export is blocked — no substitute bit was selected.`,
+      stepTarget: 2,
+    });
+  }
+  if (resolvedTooling?.incompatibleTools?.length) {
+    resolvedTooling.incompatibleTools.forEach((msg, idx) => {
+      issues.push({
+        id: `required-tool-incompatible-${idx}`,
+        code: "REQUIRED_TOOL_INCOMPATIBLE",
+        severity: "error",
+        title: "Incompatible cutting tool assigned",
+        message: msg,
+        stepTarget: 2,
+      });
+    });
+  }
+  if (isLegacySheetMeta) {
+    issues.push({
+      id: "legacy-sheet-meta",
+      code: "LEGACY_SHEET_META",
+      severity: "warning",
+      title: "Legacy sheet metadata — review recommended",
+      message:
+        "This sheet was saved before per-sheet bit/margin manufacturing records existed. Re-run nesting or confirm bit, gap, and margin before cutting.",
+      stepTarget: 3,
+    });
+  }
+
+  // 4c. Scan emitted G-code for unsupported controller commands
+  if (programText && programText.trim().length > 0) {
+    const lines = programText.split(/\r?\n/);
+    const unsupported: string[] = [];
+    for (const raw of lines) {
+      const line = raw.replace(/\(.*?\)|;.*$/g, "").trim().toUpperCase();
+      if (!line || line === "%" || /^N\d+$/.test(line)) continue;
+      if (controller === "grbl") {
+        // GRBL does not natively support ATC tool changes (M6), canned cycles (G81-G89), or tool length comp (G43)
+        if (/\b(M0?6|G43|G8[1-9])\b/.test(line)) {
+          unsupported.push(line.slice(0, 48));
+        }
+      }
+      if (/\b(G999|M999)\b/.test(line)) {
+        unsupported.push(line.slice(0, 48));
+      }
+      if (unsupported.length >= 3) break;
+    }
+    if (unsupported.length > 0) {
+      issues.push({
+        id: "unsupported-gcode-commands",
+        code: "UNSUPPORTED_GCODE_CMD",
+        severity: controller === "grbl" ? "error" : "warning",
+        title: `Unsupported ${controller.toUpperCase()} command${unsupported.length === 1 ? "" : "s"} detected`,
+        message: `Generated program contains command(s) not verified for ${controller}: ${unsupported.join(" | ")}.`,
+        stepTarget: 6,
+      });
+    }
+  }
+
+  // 4d. Honest NOT VERIFIED disclosures (never show fake green checkmarks)
+  if (!clampFixturesConfigured) {
+    notVerifiedChecks.push({
+      id: "nv-physical-clamps",
+      label: "Physical clamp & pod collisions",
+      reason: "No physical clamp/fixture geometry modeled — verify hold-down positions on the machine bed.",
+    });
+  }
+  const activeCut = resolvedTooling?.cutTool;
+  if (activeCut && (!activeCut.cuttingLength || activeCut.cuttingLength <= 0)) {
+    notVerifiedChecks.push({
+      id: "nv-tool-flute-length",
+      label: `T${activeCut.toolNumber} cutting flute length`,
+      reason: "Flute length is unset in the Tool Library — confirm bit clears full stock thickness.",
+    });
+  }
+  notVerifiedChecks.push({
+    id: "nv-controller-runtime",
+    label: "Live controller motion & collet runout",
+    reason: "Digital preview parses geometry/G-code only; run a controlled dry-run on the physical router before production.",
+  });
+  if (profile && (!profile.workAreaX || !profile.workAreaY || !profile.workAreaZ)) {
+    notVerifiedChecks.push({
+      id: "nv-travel-limits",
+      label: "Physical machine travel envelope",
+      reason: "One or more machine axis travel limits are unset in Machine Settings.",
+    });
+  }
+
   // 5. Helpful status/info notes
   if (!hasGeneratedToolpaths && activeParts.length > 0) {
     issues.push({
@@ -563,7 +683,110 @@ export function runCncValidation(input: CncValidationInput): CncValidationReport
     errors,
     warnings,
     infos,
+    notVerifiedChecks,
     canExport: errors.length === 0 && activeParts.length > 0,
     verifiedAtIso: new Date().toISOString(),
   };
 }
+
+export interface SheetManufacturingRecord {
+  sheetIndex: number;
+  sheetNumber: number;
+  material: string;
+  thicknessMm: number;
+  sheetW: number;
+  sheetH: number;
+  partCount: number;
+  utilizationPct: number;
+  recommendedCutBitMm: number | null;
+  actualToolNumber: number | null;
+  actualToolDiameterMm: number | null;
+  effectiveGapMm: number | null;
+  effectiveMarginMm: number | null;
+  headroomX: boolean;
+  headroomY: boolean;
+  bitDecisionReason: string;
+  missingRequiredTool: boolean;
+  incompatibleTools: string[];
+  validationStatus: "green" | "amber" | "red";
+  errorCount: number;
+  warningCount: number;
+  notVerifiedCount: number;
+  controller: CncController;
+  machineProfileId: string | null;
+  machineProfileName: string | null;
+  revisionHash: string;
+  generatedAtIso: string;
+}
+
+/**
+ * Deterministic lightweight revision fingerprint (FNV-1a 32-bit hex) so the UI
+ * can detect when sheet layout, tooling, machining parameters, machine profile,
+ * or post-processor changed after the last validation or export.
+ */
+export function computeCncRevisionHash(payload: unknown): string {
+  const str = JSON.stringify(payload);
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < str.length; i++) {
+    hash ^= str.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, "0");
+}
+
+export function buildSheetManufacturingRecord(params: {
+  sheet: Sheet;
+  controller: CncController;
+  profile: MachineToolProfile | undefined;
+  resolvedTooling: ResolvedJobTooling;
+  effectiveGapMm: number | null;
+  effectiveMarginMm: number | null;
+  validationReport: CncValidationReport;
+  revisionHash: string;
+}): SheetManufacturingRecord {
+  const {
+    sheet,
+    controller,
+    profile,
+    resolvedTooling,
+    effectiveGapMm,
+    effectiveMarginMm,
+    validationReport,
+    revisionHash,
+  } = params;
+  const errorCount = validationReport.errors.length;
+  const warningCount = validationReport.warnings.length;
+  const validationStatus: "green" | "amber" | "red" =
+    errorCount > 0 ? "red" : warningCount > 0 ? "amber" : "green";
+  const utilPct = Number(((sheet.util <= 1 ? sheet.util * 100 : sheet.util) || 0).toFixed(1));
+  return {
+    sheetIndex: sheet.index,
+    sheetNumber: sheet.index + 1,
+    material: sheet.material,
+    thicknessMm: sheet.thickness,
+    sheetW: sheet.sheetW,
+    sheetH: sheet.sheetH,
+    partCount: sheet.placed.length,
+    utilizationPct: utilPct,
+    recommendedCutBitMm: sheet.recommendedCutBitMm ?? resolvedTooling.requiredBitMm ?? null,
+    actualToolNumber: resolvedTooling.cutTool?.toolNumber ?? null,
+    actualToolDiameterMm: resolvedTooling.cutTool?.diameter ?? null,
+    effectiveGapMm,
+    effectiveMarginMm,
+    headroomX: Boolean(sheet.headroomX),
+    headroomY: Boolean(sheet.headroomY),
+    bitDecisionReason: sheet.bitDecisionReason ?? "",
+    missingRequiredTool: resolvedTooling.missingRequiredTool,
+    incompatibleTools: [...resolvedTooling.incompatibleTools],
+    validationStatus,
+    errorCount,
+    warningCount,
+    notVerifiedCount: validationReport.notVerifiedChecks.length,
+    controller,
+    machineProfileId: profile?.id ?? null,
+    machineProfileName: profile?.name ?? null,
+    revisionHash,
+    generatedAtIso: new Date().toISOString(),
+  };
+}
+

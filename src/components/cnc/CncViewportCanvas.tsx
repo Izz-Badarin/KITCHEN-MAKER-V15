@@ -270,6 +270,11 @@ export function CncViewportCanvas({
   immersiveSimLayout = false,
   leftRailTop,
   rightRailExtra,
+  isFullscreen: controlledFullscreen,
+  onToggleFullscreen,
+  onValidateProgram,
+  validationBadgeStatus,
+  previewTruthLabel,
 }: {
   mode: CncWorkflowMode;
   viewMode: "2d" | "3d" | "gcode";
@@ -370,6 +375,11 @@ export function CncViewportCanvas({
   immersiveSimLayout?: boolean;
   leftRailTop?: ReactNode;
   rightRailExtra?: ReactNode;
+  isFullscreen?: boolean;
+  onToggleFullscreen?: () => void;
+  onValidateProgram?: () => void;
+  validationBadgeStatus?: "green" | "amber" | "red";
+  previewTruthLabel?: string;
 }) {
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -377,7 +387,18 @@ export function CncViewportCanvas({
   const [canvasScope, setCanvasScope] = useState<"sheet" | "bed">("sheet");
   const [ptpTool, setPtpTool] = useState<PtpPlacementTool>("select");
   const [showPods, setShowPods] = useState(true);
-  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [showDirectionArrows, setShowDirectionArrows] = useState(true);
+  const [showRapids, setShowRapids] = useState(true);
+  const [showEntryExit, setShowEntryExit] = useState(true);
+  const [internalFullscreen, setInternalFullscreen] = useState(false);
+  const isFullscreen = controlledFullscreen ?? internalFullscreen;
+  const setIsFullscreen = (next: boolean | ((prev: boolean) => boolean)) => {
+    if (onToggleFullscreen) {
+      onToggleFullscreen();
+      return;
+    }
+    setInternalFullscreen(next);
+  };
   const [hoveredEntity, setHoveredEntity] = useState<HoveredCadEntity>(null);
   const [isPanning, setIsPanning] = useState(false);
 
@@ -405,15 +426,15 @@ export function CncViewportCanvas({
   zoomRef.current = zoom;
   panRef.current = pan;
 
-  // Escape exits fullscreen workspace smoothly
+  // Escape exits fullscreen workspace smoothly (only when uncontrolled; parent handles controlled fullscreen)
   useEffect(() => {
-    if (!isFullscreen) return;
+    if (controlledFullscreen !== undefined || !internalFullscreen) return;
     const onEsc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setIsFullscreen(false);
+      if (e.key === "Escape") setInternalFullscreen(false);
     };
     window.addEventListener("keydown", onEsc);
     return () => window.removeEventListener("keydown", onEsc);
-  }, [isFullscreen]);
+  }, [controlledFullscreen, internalFullscreen]);
 
   // Machine bed 1:1 coordinate layout (shared with 3D canvas)
   const resolvedHomeX = machineHomeX ?? profile?.homeX ?? 0;
@@ -803,20 +824,22 @@ export function CncViewportCanvas({
   }
 
   const hasSimData = useSimBackplot ? simMoves.length > 0 : simulationPaths.length > 0;
-  const useSideRails = immersiveSimLayout && !isFullscreen;
+  // Never replace rich Left & Right panels with narrow side rails when fullscreen is managed by parent CncTab
+  const useSideRails = immersiveSimLayout && !isFullscreen && controlledFullscreen === undefined;
+  const selfFullscreenOverlay = isFullscreen && controlledFullscreen === undefined;
 
   return (
     <div
       className={
-        isFullscreen
+        selfFullscreenOverlay
           ? "fixed inset-0 z-[135] flex flex-col overflow-hidden bg-[#eae4da] dark:bg-[#12110f]"
           : useSideRails
             ? "flex flex-1 min-w-0 min-h-0 flex-col lg:flex-row overflow-hidden bg-[#eae4da] dark:bg-[#12110f]"
             : "flex flex-1 min-w-0 min-h-[340px] lg:min-h-0 flex-col overflow-hidden bg-[#eae4da] dark:bg-[#12110f]"
       }
-      role={isFullscreen ? "dialog" : undefined}
-      aria-modal={isFullscreen ? true : undefined}
-      aria-label={isFullscreen ? "Fullscreen CNC Precision Viewport" : undefined}
+      role={selfFullscreenOverlay ? "dialog" : undefined}
+      aria-modal={selfFullscreenOverlay ? true : undefined}
+      aria-label={selfFullscreenOverlay ? "Fullscreen CNC Precision Viewport" : undefined}
     >
       {/* IMMERSIVE LEFT RAIL (Replaces Top Header & Toolbar during Sequence & Simulation) */}
       {useSideRails && (
@@ -1128,6 +1151,46 @@ export function CncViewportCanvas({
                   Tabs
                 </button>
               )}
+              {mode === "nesting" && viewMode === "2d" && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setShowDirectionArrows((v) => !v)}
+                    className={`rounded-[4px] border px-2 py-0.5 text-[10px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+                      showDirectionArrows
+                        ? "border-amber-500/45 bg-amber-500/12 text-amber-800 dark:text-amber-300"
+                        : "border-stone-200 dark:border-white/[0.08] text-ink-400 hover:text-ink-100"
+                    }`}
+                    title="Show or hide cut direction arrows along toolpaths"
+                  >
+                    Arrows
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowRapids((v) => !v)}
+                    className={`rounded-[4px] border px-2 py-0.5 text-[10px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+                      showRapids
+                        ? "border-sky-500/45 bg-sky-500/12 text-sky-800 dark:text-sky-300"
+                        : "border-stone-200 dark:border-white/[0.08] text-ink-400 hover:text-ink-100"
+                    }`}
+                    title="Show or hide dashed G0 rapid travel lines from actual simulation moves"
+                  >
+                    Rapids
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowEntryExit((v) => !v)}
+                    className={`rounded-[4px] border px-2 py-0.5 text-[10px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+                      showEntryExit
+                        ? "border-emerald-500/45 bg-emerald-500/12 text-emerald-800 dark:text-emerald-300"
+                        : "border-stone-200 dark:border-white/[0.08] text-ink-400 hover:text-ink-100"
+                    }`}
+                    title="Show entry/exit plunge points and ATC tool-change locations"
+                  >
+                    Entry/Exit
+                  </button>
+                </>
+              )}
             </>
           )}
         </div>
@@ -1251,15 +1314,40 @@ export function CncViewportCanvas({
             </div>
           )}
 
+          {previewTruthLabel && (
+            <span
+              className="hidden xl:inline-flex items-center rounded-[4px] border border-stone-300/80 dark:border-white/[0.12] bg-stone-50/90 dark:bg-black/25 px-1.5 py-0.5 font-mono text-[9.5px] font-medium text-ink-300 whitespace-nowrap shrink-0"
+              title="Distinguishes internal CAM toolpath preview from parsed post-processed G-code verification"
+            >
+              {previewTruthLabel}
+            </span>
+          )}
+          {onValidateProgram && (
+            <Btn
+              size="sm"
+              variant={
+                validationBadgeStatus === "red"
+                  ? "danger"
+                  : validationBadgeStatus === "amber"
+                    ? "warn"
+                    : "ok"
+              }
+              className="!py-0.5 !px-2 text-[10px] font-semibold whitespace-nowrap shrink-0"
+              onClick={onValidateProgram}
+              title="Run full CNC Pre-Flight validation checks"
+            >
+              Validate CNC
+            </Btn>
+          )}
           {viewMode !== "gcode" && (
             <Btn
               size="sm"
               variant={isFullscreen ? "primary" : "default"}
               className="!py-0.5 !px-2 text-[10px] whitespace-nowrap shrink-0"
               onClick={() => setIsFullscreen((f) => !f)}
-              title={isFullscreen ? "Exit fullscreen (Esc)" : "Expand viewport to full screen"}
+              title={isFullscreen ? "Exit fullscreen (Esc)" : "Expand 3-panel CNC workspace to full screen"}
             >
-              {isFullscreen ? <><Minimize2 size={11} /> Exit</> : <><Expand size={11} /> Full</>}
+              {isFullscreen ? <><Minimize2 size={11} /> Exit Full</> : <><Expand size={11} /> Full</>}
             </Btn>
           )}
         </div>
@@ -2366,30 +2454,44 @@ export function CncViewportCanvas({
                   );
                   const showNodes = focusBoard === ownerIndex;
                   const showStart = focusBoard === null || focusBoard === ownerIndex;
+                  const endPt = points[selectedNode];
+                  const [ex0, ey0] = sxy(endPt[0], endPt[1]);
                   return (
                     <g key={`start-${path.id}`}>
-                      {showStart && (
-                        <>
-                          <line
-                            x1={sx0}
-                            y1={sy0}
-                            x2={sx1}
-                            y2={sy1}
-                            stroke={PATH_COLORS.profile}
-                            strokeWidth={1.8 * uiScale}
-                            markerEnd="url(#start-arrow)"
-                            pointerEvents="none"
-                          />
-                          <circle
-                            cx={sx0}
-                            cy={sy0}
-                            r={4.2 * uiScale}
-                            fill={PATH_COLORS.profile}
-                            stroke={isDark ? "#fff7ed" : "#0f172a"}
-                            strokeWidth={1.2 * uiScale}
-                            pointerEvents="none"
-                          />
-                        </>
+                      {showStart && showDirectionArrows && (
+                        <line
+                          x1={sx0}
+                          y1={sy0}
+                          x2={sx1}
+                          y2={sy1}
+                          stroke={PATH_COLORS.profile}
+                          strokeWidth={1.8 * uiScale}
+                          markerEnd="url(#start-arrow)"
+                          pointerEvents="none"
+                        />
+                      )}
+                      {showStart && showEntryExit && (
+                        <circle
+                          cx={sx0}
+                          cy={sy0}
+                          r={4.2 * uiScale}
+                          fill={PATH_COLORS.profile}
+                          stroke={isDark ? "#fff7ed" : "#0f172a"}
+                          strokeWidth={1.2 * uiScale}
+                          pointerEvents="none"
+                        />
+                      )}
+                      {showStart && showEntryExit && !path.closed && (
+                        <rect
+                          x={ex0 - 3 * uiScale}
+                          y={ey0 - 3 * uiScale}
+                          width={6 * uiScale}
+                          height={6 * uiScale}
+                          fill="#ef4444"
+                          stroke="#ffffff"
+                          strokeWidth={0.9 * uiScale}
+                          pointerEvents="none"
+                        />
                       )}
                       {showNodes && points.map((pt, nodeIdx) => {
                         const [nx, ny] = sxy(pt[0], pt[1]);
@@ -2433,6 +2535,57 @@ export function CncViewportCanvas({
                   />
                 );
               })}
+
+              {/* 6b. Full Static G0 Rapid Travel Preview & ATC Tool-Change Markers (strictly from real simMoves) */}
+              {(showRapids || showEntryExit) && simMoves.length > 0 && (
+                <g pointerEvents="none">
+                  {showRapids &&
+                    simMoves.map((m, idx) => {
+                      if (m.kind !== "rapid") return null;
+                      if (Math.hypot(m.to[0] - m.from[0], m.to[1] - m.from[1]) < 1) return null;
+                      const prevOp = idx > 0 ? simMoves[idx - 1].operationId : "";
+                      const fromIsHome = m.operationId === "program-start" ? false : prevOp === "program-start";
+                      const toIsHome = m.operationId === "program-start" || m.operationId === "program-end-home";
+                      const [fx, fy] = simPtToSvg(m.from, fromIsHome);
+                      const [tx, ty] = simPtToSvg(m.to, toIsHome);
+                      return (
+                        <line
+                          key={`full-rap-${idx}`}
+                          x1={fx}
+                          y1={fy}
+                          x2={tx}
+                          y2={ty}
+                          stroke={RAPID_COLOR}
+                          strokeWidth={0.9 * uiScale}
+                          strokeDasharray={`${4 * uiScale} ${4 * uiScale}`}
+                          opacity={0.38}
+                        />
+                      );
+                    })}
+                  {showEntryExit &&
+                    simMoves.map((m, idx) => {
+                      if (idx === 0) return null;
+                      const prev = simMoves[idx - 1];
+                      if (prev.toolNumber === m.toolNumber || !m.toolNumber) return null;
+                      const [tx, ty] = simPtToSvg(m.from, prev.operationId === "program-start");
+                      return (
+                        <g key={`atc-chg-${idx}`}>
+                          <circle cx={tx} cy={ty} r={6.5 * uiScale} fill="none" stroke="#a855f7" strokeWidth={1.3 * uiScale} opacity={0.9} />
+                          <text
+                            x={tx + 8 * uiScale}
+                            y={ty - 4 * uiScale}
+                            fill={isDark ? "#d8b4fe" : "#7e22ce"}
+                            fontSize={7.5 * uiScale}
+                            fontFamily="monospace"
+                            fontWeight="700"
+                          >
+                            T{m.toolNumber}
+                          </text>
+                        </g>
+                      );
+                    })}
+                </g>
+              )}
 
               {/* 7. Live Simulation Backplot (with accurate Machine Park X/Y mapping) */}
               <g data-simulation-overlay pointerEvents="none">
@@ -2831,9 +2984,24 @@ export function CncViewportCanvas({
           </label>
         </div>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 border-t border-stone-200/70 dark:border-white/[0.06] pt-1 font-mono text-[10px] tabular-nums text-ink-400">
+          {activeSimState && (
+            <>
+              <span
+                className={`rounded-[3px] px-1.5 py-0.25 text-[9px] font-bold uppercase tracking-wide ${
+                  activeSimState.activeMove.kind === "rapid" || activeSimState.activeMove.kind === "retract"
+                    ? "bg-sky-500/15 text-sky-700 dark:text-sky-300"
+                    : "bg-amber-500/15 text-amber-800 dark:text-amber-300"
+                }`}
+              >
+                {activeSimState.activeMove.kind === "rapid" || activeSimState.activeMove.kind === "retract" ? "RAPID G0" : "CUT G1"}
+              </span>
+              <span className="text-stone-300 dark:text-white/[0.15]">·</span>
+            </>
+          )}
           <span>
             Op <b className="text-ink-100">{activeOperation ? `${activeOperationIdx + 1}/${totalOperations} ${activeOperation.kind}` : "Idle"}</b>
             {activePassCount > 0 && <span className="ml-1">p{activePassNumber}/{activePassCount}</span>}
+            {activeSimState && <span className="ml-1 text-ink-400">({Math.round(activeSimState.frac * 100)}%)</span>}
           </span>
           <span className="text-stone-300 dark:text-white/[0.15]">·</span>
           <span>
@@ -2846,7 +3014,7 @@ export function CncViewportCanvas({
           </span>
           <span className="text-stone-300 dark:text-white/[0.15]">·</span>
           <span>
-            Cycle <b className="text-ink-100">{estimatedCutSeconds == null ? estimateUnavailableReason : `${Math.floor(estimatedCutSeconds / 60)}m${Math.round(estimatedCutSeconds % 60)}s`}</b> · {(totalCutLength / 1000).toFixed(1)}m ({totalPasses}p)
+            Cycle <b className="text-ink-100">{estimatedCutSeconds == null ? estimateUnavailableReason : `${Math.floor(estimatedCutSeconds / 60)}m${Math.round(estimatedCutSeconds % 60)}s`}</b> · {(totalCutLength / 1000).toFixed(1)}m ({totalPasses}p) · {Math.round(progress)}%
           </span>
         </div>
       </div>

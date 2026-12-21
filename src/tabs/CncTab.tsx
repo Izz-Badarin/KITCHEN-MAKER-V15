@@ -111,7 +111,13 @@ import {
   reNestUnlockedPartsOnSheet,
   selectToolForOperation,
 } from "../lib/camEngine";
-import { runCncValidation, type CncValidationIssue } from "../lib/cncValidation";
+import {
+  buildSheetManufacturingRecord,
+  computeCncRevisionHash,
+  runCncValidation,
+  type CncValidationIssue,
+  type SheetManufacturingRecord,
+} from "../lib/cncValidation";
 import { downloadBlob, downloadRaw } from "../lib/export";
 import { createZipArchive } from "../lib/zip";
 import { useUiTheme } from "../lib/theme";
@@ -268,6 +274,8 @@ export function CncTab({
   }, []);
   const [layoutPrefs, setLayoutPrefs] = useState<CncLayoutPrefs>(() => loadCncLayoutPrefs());
   const [fullBoard, setFullBoard] = useState(false);
+  const [cncFullscreen, setCncFullscreen] = useState(false);
+  const [lastValidatedRevHash, setLastValidatedRevHash] = useState<string>("");
   const preFullBoardPrefsRef = useRef<CncLayoutPrefs | null>(null);
 
   const leftOpen = layoutPrefs.leftTree;
@@ -865,8 +873,12 @@ export function CncTab({
     [activeSheet, settings],
   );
   const resolvedTooling = useMemo(
-    () => resolveJobTooling(profile, activeSheetCutParams.gapMm, cutBitMode, jobToolOverrides),
-    [profile, activeSheetCutParams.gapMm, cutBitMode, jobToolOverrides],
+    () =>
+      resolveJobTooling(profile, activeSheetCutParams.gapMm, cutBitMode, jobToolOverrides, {
+        stockThicknessMm: activeSheet?.thickness,
+        material: activeSheet?.material,
+      }),
+    [profile, activeSheetCutParams.gapMm, cutBitMode, jobToolOverrides, activeSheet?.thickness, activeSheet?.material],
   );
   const effectiveBaseProfile = useMemo(() => {
     const applied = applyJobToolingToProfile(profile, resolvedTooling);
@@ -1240,6 +1252,11 @@ export function CncTab({
     [workflowMode, generatedSheetCnc.issues],
   );
 
+  const validationProgramText = workflowMode === "point-to-point" ? (ptpProgramOut?.program ?? "") : generatedSheetCnc.program;
+  const isLegacySheetMeta = Boolean(
+    activeSheet && activeSheet.recommendedCutBitMm == null && cutBitMode === "auto-from-gap",
+  );
+
   const validationReport = useMemo(
     () =>
       runCncValidation({
@@ -1261,9 +1278,64 @@ export function CncTab({
         hasGeneratedToolpaths: paths.length > 0,
         hasSimulated,
         plannedToolOrder: phaseSummary.phases.map((ph) => ph.toolNumber),
+        resolvedTooling,
+        programText: validationProgramText,
+        isLegacySheetMeta,
       }),
-    [workflowMode, configuredProfile, postController, machinableParts, selectedPartKeys, operationsByPart, placedSheet, activeGroup?.unplaced, safeZ, materialZZero, machineHomeX, machineHomeY, machineParkZ, spindleRpm, rawSheetIssues, paths.length, hasSimulated, phaseSummary],
+    [workflowMode, configuredProfile, postController, machinableParts, selectedPartKeys, operationsByPart, placedSheet, activeGroup?.unplaced, safeZ, materialZZero, machineHomeX, machineHomeY, machineParkZ, spindleRpm, rawSheetIssues, paths.length, hasSimulated, phaseSummary, resolvedTooling, validationProgramText, isLegacySheetMeta],
   );
+
+  const exportRevisionHash = useMemo(
+    () =>
+      computeCncRevisionHash({
+        mode: workflowMode,
+        sheetIdx: placedSheet?.index ?? -1,
+        mat: placedSheet?.material ?? "",
+        thk: placedSheet?.thickness ?? 0,
+        placed: placedSheet?.placed.map((p) => [p.x, p.y, p.w, p.h, p.rotated ? 1 : 0]) ?? [],
+        ctrl: postController,
+        profileId: profile?.id ?? "",
+        cutTool: resolvedTooling.cutTool?.toolNumber ?? null,
+        reqBit: resolvedTooling.requiredBitMm ?? null,
+        gap: activeSheetCutParams.gapMm,
+        margin,
+        safeZ,
+        rpm: spindleRpm,
+        origin,
+        workOffset,
+        grooveDepth,
+        holdDownMode,
+      }),
+    [workflowMode, placedSheet, postController, profile?.id, resolvedTooling.cutTool?.toolNumber, resolvedTooling.requiredBitMm, activeSheetCutParams.gapMm, margin, safeZ, spindleRpm, origin, workOffset, grooveDepth, holdDownMode],
+  );
+  const isExportStale = Boolean(lastValidatedRevHash && lastValidatedRevHash !== exportRevisionHash);
+  const validationBadgeStatus: "green" | "amber" | "red" =
+    validationReport.errors.length > 0
+      ? "red"
+      : validationReport.warnings.length > 0 || !rpmVerified
+        ? "amber"
+        : "green";
+
+  const handleValidateProgram = useCallback(() => {
+    setBottomCollapsed(false);
+    setLastValidatedRevHash(exportRevisionHash);
+    if (validationReport.errors.length > 0) {
+      emitToast(
+        `RED · ${validationReport.errors.length} blocking error(s), ${validationReport.warnings.length} warning(s), ${validationReport.notVerifiedChecks.length} NOT VERIFIED.`,
+        "err",
+      );
+    } else if (validationReport.warnings.length > 0 || !rpmVerified) {
+      emitToast(
+        `AMBER · ${validationReport.warnings.length} warning(s)${!rpmVerified ? " · RPM unverified" : ""} · ${validationReport.notVerifiedChecks.length} NOT VERIFIED.`,
+        "warn",
+      );
+    } else {
+      emitToast(
+        `GREEN · Configured checks passed · Review ${validationReport.notVerifiedChecks.length} NOT VERIFIED item(s) before cutting.`,
+        "ok",
+      );
+    }
+  }, [exportRevisionHash, validationReport, rpmVerified, setBottomCollapsed]);
 
   const activeOperationsForAtc = useMemo(() => {
     if (workflowMode === "point-to-point") return activePartOps;
@@ -1979,6 +2051,7 @@ export function CncTab({
         : placedSheet
           ? formatCncSheetFilename(settings, placedSheet, postController, activeProgramExt)
           : `sheet_1_${postController}${activeProgramExt}`;
+    setLastValidatedRevHash(exportRevisionHash);
     downloadRaw(fname, payload, "text/plain");
     emitToast(`Downloaded ${fname}.`, "ok");
   };
@@ -2016,6 +2089,7 @@ export function CncTab({
     const targetGroups = allProjectGroups ? groups : activeGroup ? [activeGroup] : [];
     if (!targetGroups.length) return;
     const files: { name: string; content: string }[] = [];
+    const manifestRecords: SheetManufacturingRecord[] = [];
     const usedNames = new Set<string>();
     const ext = cncProgramExtension(postController);
     for (const grp of targetGroups) {
@@ -2037,7 +2111,17 @@ export function CncTab({
           }),
         };
         const sCutParams = resolveSheetCutParams(s, settings);
-        const sTooling = resolveJobTooling(profile, sCutParams.gapMm, cutBitMode, jobToolOverrides);
+        const sTooling = resolveJobTooling(profile, sCutParams.gapMm, cutBitMode, jobToolOverrides, {
+          stockThicknessMm: s.thickness,
+          material: s.material,
+        });
+        if (sTooling.missingRequiredTool || sTooling.incompatibleTools.length > 0) {
+          const reason = sTooling.missingToolReason || sTooling.incompatibleTools[0];
+          const msg = `Batch export blocked on ${formatCncSheetLabel(settings, s, s.index)}: ${reason}`;
+          setBatchExportMessage(msg);
+          emitToast(msg, "err");
+          return;
+        }
         const sBaseProfile = applyJobToolingToProfile(profile, sTooling);
         const sProfile = sBaseProfile
           ? {
@@ -2113,27 +2197,69 @@ export function CncTab({
           emitToast(msg, "err");
           return;
         }
+        const bitTag = sTooling.cutTool?.diameter
+          ? `BIT${Number(sTooling.cutTool.diameter.toFixed(1))}`
+          : `BIT${sCutParams.bitMm}`;
+        const rawBaseName = formatCncSheetFilename(settings, s, `${postController}_${bitTag}`, ext);
         files.push({
-          name: makeUniqueFilename(formatCncSheetFilename(settings, s, postController, ext), usedNames),
+          name: makeUniqueFilename(rawBaseName, usedNames),
           content: isSyntecOutput ? toSyntecCrlf(res.program) : res.program,
         });
+        manifestRecords.push(
+          buildSheetManufacturingRecord({
+            sheet: cand,
+            controller: postController,
+            profile: sProfile,
+            resolvedTooling: sTooling,
+            effectiveGapMm: sCutParams.gapMm,
+            effectiveMarginMm: sCutParams.marginMm ?? margin,
+            validationReport,
+            revisionHash: computeCncRevisionHash({
+              sheetIdx: cand.index,
+              mat: cand.material,
+              thk: cand.thickness,
+              placed: cand.placed.map((p) => [p.x, p.y, p.w, p.h, p.rotated ? 1 : 0]),
+              tool: sTooling.cutTool?.toolNumber ?? null,
+              gap: sCutParams.gapMm,
+              ctrl: postController,
+            }),
+          }),
+        );
       }
     }
     if (!files.length) return;
+    setLastValidatedRevHash(exportRevisionHash);
     if (files.length === 1) {
       downloadRaw(files[0].name, files[0].content, "text/plain");
       setBatchExportMessage(`Downloaded ${files[0].name}.`);
       emitToast(`Downloaded ${files[0].name}.`, "ok");
       return;
     }
+    files.push({
+      name: "export-manifest.json",
+      content: JSON.stringify(
+        {
+          projectName: project?.name ?? "Cabinet Project",
+          exportedAtIso: new Date().toISOString(),
+          controller: postController,
+          machineProfile: profile?.name ?? null,
+          sheetCount: manifestRecords.length,
+          disclaimer:
+            "Digital checks passed for configured parameters only. Verify physical clamps, tool reach, spindle RPM, and dry-run before production cutting.",
+          sheets: manifestRecords,
+        },
+        null,
+        2,
+      ),
+    });
     const zipBytes = createZipArchive(files);
     const zipName = allProjectGroups
       ? `all-project-sheets-${postController}.zip`
       : `${activeGroup?.material ?? "sheet"}-${activeGroup?.thickness ?? 18}mm-all-sheets-${postController}.zip`;
     const safeZip = zipName.replace(/[^\w.-]+/g, "_");
     downloadBlob(safeZip, new Blob([zipBytes as unknown as BlobPart], { type: "application/zip" }));
-    setBatchExportMessage(`Exported ${files.length} ready NC files into ${safeZip}.`);
-    emitToast(`Exported ${files.length} NC files to ${safeZip}.`, "ok");
+    setBatchExportMessage(`Exported ${manifestRecords.length} ready NC files + export-manifest.json into ${safeZip}.`);
+    emitToast(`Exported ${manifestRecords.length} NC files + manifest to ${safeZip}.`, "ok");
   };
 
   const handleDownloadAllSheets = (allProjectGroups = false) => {
@@ -2174,6 +2300,10 @@ export function CncTab({
           e.preventDefault();
           e.stopPropagation();
           setMachineModalOpen(false);
+        } else if (cncFullscreen) {
+          e.preventDefault();
+          e.stopPropagation();
+          setCncFullscreen(false);
         } else if (arrangeSequenceActive) {
           e.preventDefault();
           e.stopPropagation();
@@ -2203,7 +2333,7 @@ export function CncTab({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [handleUndo, handleRedo, stepLine, selectedOperation, toolModalOpen, machineModalOpen, arrangeSequenceActive, selection, focusBoard, setManualSheetPlacements, workflowMode, placedSheet, handleDeleteSpareKick]);
+  }, [handleUndo, handleRedo, stepLine, selectedOperation, toolModalOpen, machineModalOpen, cncFullscreen, arrangeSequenceActive, selection, focusBoard, setManualSheetPlacements, workflowMode, placedSheet, handleDeleteSpareKick]);
 
   // Drag resize handlers for Left & Right Sidebars (persisted in layoutPrefs)
   const startResize = (side: "left" | "right", startX: number) => {
@@ -2276,9 +2406,18 @@ export function CncTab({
     (cutState.frozenSheets.length > 0 || cutState.stagedCutKeys.length > 0 || liveCutDiff.warnings.length > 0);
 
   return (
-    <div className="cad-pane relative flex flex-1 min-h-0 flex-col lg:overflow-hidden bg-[#f5f1ea] dark:bg-[#171512] anim-rise">
+    <div
+      className={
+        cncFullscreen
+          ? "cad-pane fixed inset-0 z-[135] flex flex-col overflow-hidden bg-[#f5f1ea] dark:bg-[#171512]"
+          : "cad-pane relative flex flex-1 min-h-0 flex-col lg:overflow-hidden bg-[#f5f1ea] dark:bg-[#171512] anim-rise"
+      }
+      role={cncFullscreen ? "dialog" : undefined}
+      aria-modal={cncFullscreen ? true : undefined}
+      aria-label={cncFullscreen ? "Fullscreen CNC Output Workspace" : undefined}
+    >
       {/* Floating exit button when Full Board focus mode is active */}
-      {fullBoard && (
+      {fullBoard && !cncFullscreen && (
         <div className="fixed right-4 top-16 z-40 flex items-center gap-1.5 rounded-md border border-slate-300/90 dark:border-white/[0.18] bg-white/95 dark:bg-[#1a1714]/95 px-2.5 py-1 shadow-lg backdrop-blur-sm">
           <button
             type="button"
@@ -3050,9 +3189,9 @@ export function CncTab({
         </div>
       )}
 
-      {/* MAIN 3-COLUMN WORKSPACE: LEFT TREE | CENTER VIEWPORT | RIGHT INSPECTOR */}
+      {/* MAIN 3-COLUMN WORKSPACE: LEFT TREE | CENTER VIEWPORT | RIGHT INSPECTOR (Unified across Standard, Simulate & Fullscreen) */}
       <div className="flex flex-1 min-h-0 flex-col lg:flex-row lg:overflow-hidden">
-        {!leftOpen && !immersiveSimActive && (
+        {!leftOpen && (
           <button
             type="button"
             onClick={() => setLeftOpen(true)}
@@ -3131,6 +3270,8 @@ export function CncTab({
                 }}
                 cutSheetState={cutState}
                 onToggleSheetCut={handleToggleSheetCut}
+                projectName={project?.name}
+                profile={profile}
               />
             </div>
             <div
@@ -3283,7 +3424,12 @@ export function CncTab({
           totalCutLength={totalCutLength}
           totalPasses={totalPasses}
           placementMessage={placementMessage}
-          immersiveSimLayout={immersiveSimActive}
+          immersiveSimLayout={false}
+          isFullscreen={cncFullscreen}
+          onToggleFullscreen={() => setCncFullscreen((v) => !v)}
+          onValidateProgram={handleValidateProgram}
+          validationBadgeStatus={validationBadgeStatus}
+          previewTruthLabel={useSimBackplot ? "G-Code Verified" : "CAM Preview"}
           leftRailTop={
             <div className="space-y-1">
               <div className="text-[9.5px] font-semibold text-ink-400 px-0.5">Steps</div>
@@ -3399,7 +3545,7 @@ export function CncTab({
           }
         />
 
-        {!rightOpen && !immersiveSimActive && (
+        {!rightOpen && (
           <button
             type="button"
             onClick={() => setRightOpen(true)}
@@ -3600,6 +3746,10 @@ export function CncTab({
                 onChangeIncludeCutSheets={setIncludeCutSheets}
                 exportableMaterialCount={exportableMaterialCount}
                 exportableProjectCount={exportableProjectCount}
+                resolvedTooling={resolvedTooling}
+                onValidateProgram={handleValidateProgram}
+                exportRevisionHash={exportRevisionHash}
+                isExportStale={isExportStale}
               />
             </div>
           </>

@@ -4221,9 +4221,35 @@ export async function runNesting(
             candFinal.sheets.forEach((s) =>
               stampSheetBitMeta(s, baseMargin, 6, SMART_BIT_6_GAP, tryMargin, "group-6mm"),
             );
-            chosenPack = { group: candFinal, rawItems: candPack.rawItems, offcutSheets: [] };
+            // Compare against expanding the full-budget 4mm baseline in place so
+            // a shorter Stage 1 6mm repack never sacrifices a larger remnant.
+            const maxOffcutArea = (grp: NestGroup) =>
+              grp.sheets.reduce(
+                (best, sh) =>
+                  Math.max(
+                    best,
+                    sh.offcuts.reduce((sb, o) => Math.max(sb, o.w * o.h), 0),
+                  ),
+                0,
+              );
+            const expandedBase: NestGroup = {
+              ...baseGroupFinal,
+              sheets: baseGroupFinal.sheets.map((s) => ({
+                ...s,
+                placed: s.placed.map((p) => ({ ...p })),
+                offcuts: s.offcuts.map((o) => ({ ...o })),
+              })),
+            };
+            expandedBase.sheets.forEach((s) => tryUpgradeSingleSheetTo6mm(s, S));
+            const allBaseUpgraded = expandedBase.sheets.every((s) => s.recommendedCutBitMm === 6);
+            if (allBaseUpgraded && maxOffcutArea(expandedBase) > maxOffcutArea(candFinal)) {
+              chosenPack = { group: expandedBase, rawItems: basePack.rawItems, offcutSheets: [] };
+              chosenMargin6 = expandedBase.sheets[0]?.effectiveMarginMm ?? tryMargin;
+            } else {
+              chosenPack = { group: candFinal, rawItems: candPack.rawItems, offcutSheets: [] };
+              chosenMargin6 = tryMargin;
+            }
             usedGroup6mm = true;
-            chosenMargin6 = tryMargin;
             break;
           }
         }

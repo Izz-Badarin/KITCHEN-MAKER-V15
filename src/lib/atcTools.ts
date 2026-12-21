@@ -921,16 +921,29 @@ export interface ResolvedJobTooling {
   mode: CutBitMode;
   gapMm: number;
   inferredDiameterMm: 4 | 6 | null;
+  /** Diameter explicitly required by mode/gap/override (null when unrestricted). */
+  requiredBitMm: number | null;
   holeTool: MachineToolSlot | undefined;
   hingeTool: MachineToolSlot | undefined;
   drawerGrooveTool: MachineToolSlot | undefined;
   linearGrooveTool: MachineToolSlot | undefined;
   cutTool: MachineToolSlot | undefined;
+  /** True when the required 4mm, 6mm, or explicit custom ATC tool is missing or disabled (NEVER silently substituted). */
+  missingRequiredTool: boolean;
+  /** Human-readable blocking reason naming the required diameter and active machine profile. */
+  missingToolReason?: string;
+  /** Real compatibility issues beyond nominal diameter (cutting length, material, tool kind). */
+  incompatibleTools: string[];
   /** True when nesting gap is smaller than the resolved outer cut tool diameter. */
   gapTooSmall: boolean;
   /** Estimated ATC changes between 4mm, T15 (35mm hinge), and 6mm phases. */
   estimatedAtcChanges: number;
   warnings: string[];
+}
+
+export interface ResolveJobToolingOptions {
+  stockThicknessMm?: number;
+  material?: "plywood" | "mdf" | "back" | string;
 }
 
 /**
@@ -939,40 +952,123 @@ export interface ResolvedJobTooling {
  * - Holes > 6mm–12mm (incl. Ø8mm MDF hinge bores), linear slots, grooves > 6mm & cutouts -> 6mm flat router (T6)
  * - Ø35mm hinge cups -> T15 hinge boring drill (fallback T7/T5 on 12-tool racks)
  * - Outer cuts -> inferred from gap (4.01 -> 4mm, 6.01 -> T6 6mm) or explicit override.
+ *
+ * STRICT POLICY: If a required 4mm, 6mm, or custom tool is missing or disabled, this function NEVER
+ * silently substitutes another cutter. It returns cutTool = undefined with missingRequiredTool = true.
  */
 export function resolveJobTooling(
   profile: MachineToolProfile | undefined,
   partClearance: number,
   mode: CutBitMode = "auto-from-gap",
   overrides?: CncJobToolOverrides,
+  opts?: ResolveJobToolingOptions,
 ): ResolvedJobTooling {
   const warnings: string[] = [];
+  const incompatibleTools: string[] = [];
+  const profileLabel = profile?.name ? `"${profile.name}"` : "the active machine profile";
   const t4 = findEnabled4mmFlatRouter(profile);
   const t6 = findEnabled6mmFlatRouter(profile);
   const t35 = findEnabled35mmHingeBoringTool(profile);
-  const activeCut = profile?.tools.find((t) => t.toolNumber === profile.activeCutToolNumber && isFlatRouterSlot(t));
+  const activeCut = profile?.tools.find(
+    (t) => t.enabled && t.toolNumber === profile.activeCutToolNumber && isFlatRouterSlot(t),
+  );
   const inferredDiameterMm = resolveCutBitFromGap(partClearance);
 
-  // Determine default outer cut tool from mode + gap
-  let defaultCutTool: MachineToolSlot | undefined = activeCut ?? t4 ?? t6;
-  if (mode === "force-4mm") {
-    defaultCutTool = t4 ?? activeCut;
-    if (!t4) warnings.push("No enabled 4mm flat router slot found in active machine magazine.");
+  let requiredBitMm: number | null = null;
+  let missingRequiredTool = false;
+  let missingToolReason: string | undefined;
+  let cutTool: MachineToolSlot | undefined;
+
+  if (overrides?.cutToolNumber != null) {
+    const rawSlot = profile?.tools.find((t) => t.toolNumber === overrides.cutToolNumber);
+    const enabledSlot = findEnabledToolByNumber(profile, overrides.cutToolNumber, false);
+    if (!enabledSlot) {
+      missingRequiredTool = true;
+      requiredBitMm = rawSlot?.diameter ?? null;
+      missingToolReason = rawSlot
+        ? `Custom tool T${rawSlot.toolNumber} (${rawSlot.name}) is disabled or not a flat router in ${profileLabel}. Enable it in the Tool Library or pick another tool.`
+        : `Custom tool T${overrides.cutToolNumber} was not found in ${profileLabel}. Open the Tool Library to configure it.`;
+      warnings.push(missingToolReason);
+      cutTool = undefined;
+    } else {
+      requiredBitMm = enabledSlot.diameter;
+      cutTool = enabledSlot;
+    }
+  } else if (mode === "force-4mm") {
+    requiredBitMm = 4;
+    if (!t4) {
+      missingRequiredTool = true;
+      missingToolReason = `Required Ø4mm flat router is missing or disabled in ${profileLabel}. No cutter was substituted.`;
+      warnings.push(missingToolReason);
+      cutTool = undefined;
+    } else {
+      cutTool = t4;
+    }
   } else if (mode === "force-6mm") {
-    defaultCutTool = t6 ?? activeCut;
-    if (!t6) warnings.push("No enabled 6mm flat router slot (e.g. T6) found in active machine magazine.");
+    requiredBitMm = 6;
+    if (!t6) {
+      missingRequiredTool = true;
+      missingToolReason = `Required Ø6mm flat router (e.g. T6) is missing or disabled in ${profileLabel}. No cutter was substituted.`;
+      warnings.push(missingToolReason);
+      cutTool = undefined;
+    } else {
+      cutTool = t6;
+    }
   } else if (mode === "auto-from-gap") {
     if (inferredDiameterMm === 4) {
-      defaultCutTool = t4 ?? activeCut;
+      requiredBitMm = 4;
+      if (!t4) {
+        missingRequiredTool = true;
+        missingToolReason = `Sheet requires Ø4mm flat router (gap ${partClearance.toFixed(2)} mm), but none is enabled in ${profileLabel}. No cutter was substituted.`;
+        warnings.push(missingToolReason);
+        cutTool = undefined;
+      } else {
+        cutTool = t4;
+      }
     } else if (inferredDiameterMm === 6) {
-      defaultCutTool = t6 ?? activeCut;
-      if (!t6) warnings.push("Gap is 6.01mm, but no enabled 6mm flat router (T6) was found; falling back to active cutter.");
+      requiredBitMm = 6;
+      if (!t6) {
+        missingRequiredTool = true;
+        missingToolReason = `Sheet requires Ø6mm flat router (gap ${partClearance.toFixed(2)} mm), but no enabled Ø6mm router (e.g. T6) exists in ${profileLabel}. No cutter was substituted.`;
+        warnings.push(missingToolReason);
+        cutTool = undefined;
+      } else {
+        cutTool = t6;
+      }
+    } else {
+      cutTool = activeCut ?? t4 ?? t6;
+      requiredBitMm = cutTool?.diameter ?? null;
     }
+  } else {
+    // Manual mode without explicit cutToolNumber override
+    cutTool = activeCut ?? t4 ?? t6;
+    requiredBitMm = cutTool?.diameter ?? null;
   }
 
-  const cutTool =
-    findEnabledToolByNumber(profile, overrides?.cutToolNumber, false) ??
-    defaultCutTool;
+  // Real physical tool compatibility checks beyond nominal diameter
+  if (cutTool) {
+    if (
+      typeof opts?.stockThicknessMm === "number" &&
+      opts.stockThicknessMm > 0 &&
+      typeof cutTool.cuttingLength === "number" &&
+      cutTool.cuttingLength > 0 &&
+      cutTool.cuttingLength + 1e-3 < opts.stockThicknessMm
+    ) {
+      incompatibleTools.push(
+        `T${cutTool.toolNumber} (${cutTool.name}) flute length ${cutTool.cuttingLength} mm is shorter than ${opts.stockThicknessMm} mm stock thickness.`,
+      );
+    }
+    if (
+      opts?.material &&
+      Array.isArray(cutTool.compatibleMaterials) &&
+      cutTool.compatibleMaterials.length > 0 &&
+      !cutTool.compatibleMaterials.includes(opts.material as never)
+    ) {
+      incompatibleTools.push(
+        `T${cutTool.toolNumber} (${cutTool.name}) is not marked compatible with ${opts.material}.`,
+      );
+    }
+  }
 
   const holeTool =
     findEnabledToolByNumber(profile, overrides?.holeToolNumber, true) ??
@@ -1006,14 +1102,18 @@ export function resolveJobTooling(
     mode,
     gapMm: partClearance,
     inferredDiameterMm,
+    requiredBitMm,
     holeTool,
     hingeTool: t35,
     drawerGrooveTool,
     linearGrooveTool,
     cutTool,
+    missingRequiredTool,
+    missingToolReason,
+    incompatibleTools,
     gapTooSmall,
     estimatedAtcChanges: Math.max(0, used.size - 1),
-    warnings,
+    warnings: [...warnings, ...incompatibleTools],
   };
 }
 

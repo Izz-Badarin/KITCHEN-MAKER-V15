@@ -992,29 +992,95 @@ function resolveCutBitFromGap(partClearance) {
   if (partClearance >= 6 && partClearance < 7.5) return 6;
   return null;
 }
-function resolveJobTooling(profile, partClearance, mode = "auto-from-gap", overrides) {
+function resolveJobTooling(profile, partClearance, mode = "auto-from-gap", overrides, opts) {
   const warnings = [];
+  const incompatibleTools = [];
+  const profileLabel = profile?.name ? `"${profile.name}"` : "the active machine profile";
   const t4 = findEnabled4mmFlatRouter(profile);
   const t6 = findEnabled6mmFlatRouter(profile);
   const t35 = findEnabled35mmHingeBoringTool(profile);
-  const activeCut = profile?.tools.find((t) => t.toolNumber === profile.activeCutToolNumber && isFlatRouterSlot(t));
+  const activeCut = profile?.tools.find(
+    (t) => t.enabled && t.toolNumber === profile.activeCutToolNumber && isFlatRouterSlot(t)
+  );
   const inferredDiameterMm = resolveCutBitFromGap(partClearance);
-  let defaultCutTool = activeCut ?? t4 ?? t6;
-  if (mode === "force-4mm") {
-    defaultCutTool = t4 ?? activeCut;
-    if (!t4) warnings.push("No enabled 4mm flat router slot found in active machine magazine.");
+  let requiredBitMm = null;
+  let missingRequiredTool = false;
+  let missingToolReason;
+  let cutTool;
+  if (overrides?.cutToolNumber != null) {
+    const rawSlot = profile?.tools.find((t) => t.toolNumber === overrides.cutToolNumber);
+    const enabledSlot = findEnabledToolByNumber(profile, overrides.cutToolNumber, false);
+    if (!enabledSlot) {
+      missingRequiredTool = true;
+      requiredBitMm = rawSlot?.diameter ?? null;
+      missingToolReason = rawSlot ? `Custom tool T${rawSlot.toolNumber} (${rawSlot.name}) is disabled or not a flat router in ${profileLabel}. Enable it in the Tool Library or pick another tool.` : `Custom tool T${overrides.cutToolNumber} was not found in ${profileLabel}. Open the Tool Library to configure it.`;
+      warnings.push(missingToolReason);
+      cutTool = void 0;
+    } else {
+      requiredBitMm = enabledSlot.diameter;
+      cutTool = enabledSlot;
+    }
+  } else if (mode === "force-4mm") {
+    requiredBitMm = 4;
+    if (!t4) {
+      missingRequiredTool = true;
+      missingToolReason = `Required \xD84mm flat router is missing or disabled in ${profileLabel}. No cutter was substituted.`;
+      warnings.push(missingToolReason);
+      cutTool = void 0;
+    } else {
+      cutTool = t4;
+    }
   } else if (mode === "force-6mm") {
-    defaultCutTool = t6 ?? activeCut;
-    if (!t6) warnings.push("No enabled 6mm flat router slot (e.g. T6) found in active machine magazine.");
+    requiredBitMm = 6;
+    if (!t6) {
+      missingRequiredTool = true;
+      missingToolReason = `Required \xD86mm flat router (e.g. T6) is missing or disabled in ${profileLabel}. No cutter was substituted.`;
+      warnings.push(missingToolReason);
+      cutTool = void 0;
+    } else {
+      cutTool = t6;
+    }
   } else if (mode === "auto-from-gap") {
     if (inferredDiameterMm === 4) {
-      defaultCutTool = t4 ?? activeCut;
+      requiredBitMm = 4;
+      if (!t4) {
+        missingRequiredTool = true;
+        missingToolReason = `Sheet requires \xD84mm flat router (gap ${partClearance.toFixed(2)} mm), but none is enabled in ${profileLabel}. No cutter was substituted.`;
+        warnings.push(missingToolReason);
+        cutTool = void 0;
+      } else {
+        cutTool = t4;
+      }
     } else if (inferredDiameterMm === 6) {
-      defaultCutTool = t6 ?? activeCut;
-      if (!t6) warnings.push("Gap is 6.01mm, but no enabled 6mm flat router (T6) was found; falling back to active cutter.");
+      requiredBitMm = 6;
+      if (!t6) {
+        missingRequiredTool = true;
+        missingToolReason = `Sheet requires \xD86mm flat router (gap ${partClearance.toFixed(2)} mm), but no enabled \xD86mm router (e.g. T6) exists in ${profileLabel}. No cutter was substituted.`;
+        warnings.push(missingToolReason);
+        cutTool = void 0;
+      } else {
+        cutTool = t6;
+      }
+    } else {
+      cutTool = activeCut ?? t4 ?? t6;
+      requiredBitMm = cutTool?.diameter ?? null;
+    }
+  } else {
+    cutTool = activeCut ?? t4 ?? t6;
+    requiredBitMm = cutTool?.diameter ?? null;
+  }
+  if (cutTool) {
+    if (typeof opts?.stockThicknessMm === "number" && opts.stockThicknessMm > 0 && typeof cutTool.cuttingLength === "number" && cutTool.cuttingLength > 0 && cutTool.cuttingLength + 1e-3 < opts.stockThicknessMm) {
+      incompatibleTools.push(
+        `T${cutTool.toolNumber} (${cutTool.name}) flute length ${cutTool.cuttingLength} mm is shorter than ${opts.stockThicknessMm} mm stock thickness.`
+      );
+    }
+    if (opts?.material && Array.isArray(cutTool.compatibleMaterials) && cutTool.compatibleMaterials.length > 0 && !cutTool.compatibleMaterials.includes(opts.material)) {
+      incompatibleTools.push(
+        `T${cutTool.toolNumber} (${cutTool.name}) is not marked compatible with ${opts.material}.`
+      );
     }
   }
-  const cutTool = findEnabledToolByNumber(profile, overrides?.cutToolNumber, false) ?? defaultCutTool;
   const holeTool = findEnabledToolByNumber(profile, overrides?.holeToolNumber, true) ?? t4 ?? cutTool;
   const drawerGrooveTool = findEnabledToolByNumber(profile, overrides?.drawerGrooveToolNumber, false) ?? t4 ?? cutTool;
   const linearGrooveTool = findEnabledToolByNumber(profile, overrides?.linearGrooveToolNumber, false) ?? t6 ?? cutTool ?? t4;
@@ -1031,14 +1097,18 @@ function resolveJobTooling(profile, partClearance, mode = "auto-from-gap", overr
     mode,
     gapMm: partClearance,
     inferredDiameterMm,
+    requiredBitMm,
     holeTool,
     hingeTool: t35,
     drawerGrooveTool,
     linearGrooveTool,
     cutTool,
+    missingRequiredTool,
+    missingToolReason,
+    incompatibleTools,
     gapTooSmall,
     estimatedAtcChanges: Math.max(0, used.size - 1),
-    warnings
+    warnings: [...warnings, ...incompatibleTools]
   };
 }
 function applyJobToolingToProfile(profile, resolved) {
@@ -5548,8 +5618,13 @@ function runCncValidation(input) {
     sheetGcodeIssues = [],
     plannedToolOrder,
     hasGeneratedToolpaths,
-    hasSimulated
+    hasSimulated,
+    resolvedTooling,
+    programText,
+    isLegacySheetMeta,
+    clampFixturesConfigured
   } = input;
+  const notVerifiedChecks = [];
   const isBottomZ = (controller === "syntec-atc" || controller === "artcam-atc") && materialZZero !== "top";
   const activeParts = parts.filter((p) => !p.reference && (selectedPartKeys.size === 0 || selectedPartKeys.has(partCanonicalKey(p))));
   if (!activeParts.length) {
@@ -5961,6 +6036,92 @@ function runCncValidation(input) {
       stepTarget: 5
     });
   });
+  if (resolvedTooling?.missingRequiredTool) {
+    issues.push({
+      id: "required-tool-missing",
+      code: "REQUIRED_TOOL_MISSING",
+      severity: "error",
+      title: resolvedTooling.requiredBitMm ? `Required \xD8${resolvedTooling.requiredBitMm}mm ATC tool unavailable` : "Required custom ATC tool unavailable",
+      message: resolvedTooling.missingToolReason ?? `The required cutter is missing or disabled in ${profile?.name ?? "the active machine profile"}. Export is blocked \u2014 no substitute bit was selected.`,
+      stepTarget: 2
+    });
+  }
+  if (resolvedTooling?.incompatibleTools?.length) {
+    resolvedTooling.incompatibleTools.forEach((msg, idx) => {
+      issues.push({
+        id: `required-tool-incompatible-${idx}`,
+        code: "REQUIRED_TOOL_INCOMPATIBLE",
+        severity: "error",
+        title: "Incompatible cutting tool assigned",
+        message: msg,
+        stepTarget: 2
+      });
+    });
+  }
+  if (isLegacySheetMeta) {
+    issues.push({
+      id: "legacy-sheet-meta",
+      code: "LEGACY_SHEET_META",
+      severity: "warning",
+      title: "Legacy sheet metadata \u2014 review recommended",
+      message: "This sheet was saved before per-sheet bit/margin manufacturing records existed. Re-run nesting or confirm bit, gap, and margin before cutting.",
+      stepTarget: 3
+    });
+  }
+  if (programText && programText.trim().length > 0) {
+    const lines = programText.split(/\r?\n/);
+    const unsupported = [];
+    for (const raw of lines) {
+      const line = raw.replace(/\(.*?\)|;.*$/g, "").trim().toUpperCase();
+      if (!line || line === "%" || /^N\d+$/.test(line)) continue;
+      if (controller === "grbl") {
+        if (/\b(M0?6|G43|G8[1-9])\b/.test(line)) {
+          unsupported.push(line.slice(0, 48));
+        }
+      }
+      if (/\b(G999|M999)\b/.test(line)) {
+        unsupported.push(line.slice(0, 48));
+      }
+      if (unsupported.length >= 3) break;
+    }
+    if (unsupported.length > 0) {
+      issues.push({
+        id: "unsupported-gcode-commands",
+        code: "UNSUPPORTED_GCODE_CMD",
+        severity: controller === "grbl" ? "error" : "warning",
+        title: `Unsupported ${controller.toUpperCase()} command${unsupported.length === 1 ? "" : "s"} detected`,
+        message: `Generated program contains command(s) not verified for ${controller}: ${unsupported.join(" | ")}.`,
+        stepTarget: 6
+      });
+    }
+  }
+  if (!clampFixturesConfigured) {
+    notVerifiedChecks.push({
+      id: "nv-physical-clamps",
+      label: "Physical clamp & pod collisions",
+      reason: "No physical clamp/fixture geometry modeled \u2014 verify hold-down positions on the machine bed."
+    });
+  }
+  const activeCut = resolvedTooling?.cutTool;
+  if (activeCut && (!activeCut.cuttingLength || activeCut.cuttingLength <= 0)) {
+    notVerifiedChecks.push({
+      id: "nv-tool-flute-length",
+      label: `T${activeCut.toolNumber} cutting flute length`,
+      reason: "Flute length is unset in the Tool Library \u2014 confirm bit clears full stock thickness."
+    });
+  }
+  notVerifiedChecks.push({
+    id: "nv-controller-runtime",
+    label: "Live controller motion & collet runout",
+    reason: "Digital preview parses geometry/G-code only; run a controlled dry-run on the physical router before production."
+  });
+  if (profile && (!profile.workAreaX || !profile.workAreaY || !profile.workAreaZ)) {
+    notVerifiedChecks.push({
+      id: "nv-travel-limits",
+      label: "Physical machine travel envelope",
+      reason: "One or more machine axis travel limits are unset in Machine Settings."
+    });
+  }
   if (!hasGeneratedToolpaths && activeParts.length > 0) {
     issues.push({
       id: "info-generate-pending",
@@ -5988,6 +6149,7 @@ function runCncValidation(input) {
     errors,
     warnings,
     infos,
+    notVerifiedChecks,
     canExport: errors.length === 0 && activeParts.length > 0,
     verifiedAtIso: (/* @__PURE__ */ new Date()).toISOString()
   };
