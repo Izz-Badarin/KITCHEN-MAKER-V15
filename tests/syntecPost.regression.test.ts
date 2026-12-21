@@ -477,12 +477,12 @@ assert.equal(qarnawiProfile.tools.length, 20, "محمد profile has 20 ATC slots
 assert.equal(qarnawiProfile.activeCutToolNumber, 2, "محمد defaults to T2 4mm main cutter");
 assert.equal(qarnawiProfile.activeDrillToolNumber, 0, "محمد routes holes with active cutter by default");
 assert.ok(
-  qarnawiProfile.tools.every((t) =>
+  qarnawiProfile.tools.filter((t) => t.enabled).every((t) =>
     t.compatibleMaterials?.includes("plywood") &&
     t.compatibleMaterials?.includes("mdf") &&
     t.compatibleMaterials?.includes("back"),
   ),
-  "any tool in محمد's 20-tool rack can be used on Plywood, MDF, and Veneer",
+  "any enabled tool in محمد's 20-tool rack can be used on Plywood, MDF, and Veneer",
 );
 
 // T2=4mm circular-mills 4.9mm shelf hole with single G3 arc sweep and no extra center plunge
@@ -784,15 +784,38 @@ const mixedSheet: Sheet = {
   ],
 };
 
-// 4.01mm gap on Qarnawi -> T2 single tool (0 ATC changes)
+// 4.01mm gap on Qarnawi -> T2 single tool (0 ATC changes) for <=6mm features, and T6 for >6mm linear/grooves/cutouts
 const res4 = resolveJobTooling(qarnawiFresh, 4.01, "auto-from-gap");
 assert.equal(res4.cutTool?.toolNumber, 2);
 assert.equal(res4.holeTool?.toolNumber, 2);
 assert.equal(res4.drawerGrooveTool?.toolNumber, 2);
+assert.equal(res4.linearGrooveTool?.toolNumber, 6, "linear slots default to T6 (6mm) per Rule 5");
 assert.equal(res4.gapTooSmall, false);
 const qarnawi4Profile = applyJobToolingToProfile(qarnawiFresh, res4)!;
+const sheet4Only: Sheet = {
+  ...mixedSheet,
+  placed: [
+    {
+      ...mixedSheet.placed[0],
+      part: {
+        ...mixedPart,
+        grooves: [
+          { x1: 20, y1: 12, x2: 200, y2: 17.7, width: 5.7, kind: "drawer" },
+          { x1: 20, y1: 220, x2: 200, y2: 225, width: 5, kind: "back-groove" },
+        ],
+        cutouts: [],
+      },
+    },
+  ],
+};
+const sheetPaths4Only = generateCncSheetToolpaths(sheet4Only, qarnawi4Profile, 10, 8);
+assert.equal(buildAtcPhaseSummary(sheetPaths4Only, qarnawi4Profile).toolChanges, 0, "4.01mm <=6mm-only job has 0 ATC changes");
 const sheetPaths4 = generateCncSheetToolpaths(mixedSheet, qarnawi4Profile, 10, 8);
-assert.equal(buildAtcPhaseSummary(sheetPaths4, qarnawi4Profile).toolChanges, 0, "4.01mm single-tool job has 0 ATC changes");
+assert.deepEqual(
+  buildAtcPhaseSummary(sheetPaths4, qarnawi4Profile).phases.map((p) => p.toolNumber),
+  [6, 2],
+  "4.01mm job with >6mm groove/cutout runs T6 internal ops first, then T2 holes/drawer grooves/outer cuts",
+);
 
 // 6.01mm gap on Qarnawi -> Phase 1 T2 (holes + drawer grooves) -> EXACTLY 1 ATC change -> Phase 2 T6 (back groove + cutouts + profiles)
 const res6 = resolveJobTooling(qarnawiFresh, 6.01, "auto-from-gap");
@@ -896,28 +919,28 @@ const stageOrderOf = (paths: Array<{ stage?: string; kind: string }>) =>
 const stageRank = (s: string) =>
   s === "hole" ? 0 : s === "groove" ? 1 : s === "linear" ? 2 : s === "cutout" ? 3 : s === "profile" ? 4 : 1;
 
-// 8a. 4.01mm single-tool sheet preserves strict stage order across all ops
-const stages4 = stageOrderOf(sheetPaths4);
+// 8a. 4.01mm single-tool <=6mm sheet preserves strict stage order across all ops
+const stages4 = stageOrderOf(sheetPaths4Only);
 for (let i = 1; i < stages4.length; i++) {
   assert.ok(
     stageRank(stages4[i]) >= stageRank(stages4[i - 1]),
     `4.01mm sheet violated stage order: ${stages4[i - 1]} before ${stages4[i]} (${stages4.join(",")})`,
   );
 }
-const phase4Summary = buildAtcPhaseSummary(sheetPaths4, qarnawi4Profile);
+const phase4Summary = buildAtcPhaseSummary(sheetPaths4Only, qarnawi4Profile);
 assert.deepEqual(
   phase4Summary.phases[0]?.stages,
   ["Holes", "Grooves", "Linear", "Cut Parts"],
   "4.01mm single-tool phase summary lists exact machining stages in order",
 );
 
-// 8b. 6.01mm two-phase sheet keeps T2 (Holes -> Grooves) then T6 (Linear -> Cut Parts)
+// 8b. 6.01mm two-phase sheet keeps T2 (Holes -> Grooves -> 6mm back-groove Linear) then T6 (Cut Parts: >6mm cutout + outer profiles)
 const phase6Summary = buildAtcPhaseSummary(sheetPaths6, qarnawi6Profile);
 assert.deepEqual(
   phase6Summary.phases.map((p) => ({ tn: p.toolNumber, stages: p.stages })),
   [
-    { tn: 2, stages: ["Holes", "Grooves"] },
-    { tn: 6, stages: ["Linear", "Cut Parts"] },
+    { tn: 2, stages: ["Holes", "Grooves", "Linear"] },
+    { tn: 6, stages: ["Cut Parts"] },
   ],
   "6.01mm two-phase summary reports exact stage order per ATC phase",
 );
@@ -1206,47 +1229,105 @@ assert.ok(
   "recognizePartOperations enforces >= 9000 feed and >= 5000 plunge for every operation type",
 );
 
-// 12. Hanging rail hanger hole diameter = 4mm, and ALL holes + drawer grooves route on 4mm flat router even when outer cut is T6 (6mm)
+// 12. Unified 4mm / 6mm / T15 (35mm) tooling rules, MDF 8mm hinge bores, phase order, and stuck-override auto-reset
 assert.equal(DEFAULT_SETTINGS.railHoleDiameter, 4, "DEFAULT_SETTINGS.railHoleDiameter must be 4mm");
 assert.equal(migrateSettings({ ...DEFAULT_SETTINGS, railHoleDiameter: 4.02 }).railHoleDiameter, 4, "migrateSettings upgrades legacy 4.02mm rail hole diameter to 4mm");
 assert.equal(migrateSettings({ ...DEFAULT_SETTINGS, railHoleDiameter: 5 }).railHoleDiameter, 5, "migrateSettings preserves explicit non-legacy rail hole diameter");
 
-const allHolesAndDrawerGroovePart: Part = {
+// Verify Qarnawi 20-tool rack puts Ø35mm hinge boring bit in T15
+const t15Slot = qarnawiFresh.tools.find((t) => t.toolNumber === 15);
+assert.equal(t15Slot?.kind, "drill", "T15 must be a drill slot");
+assert.equal(t15Slot?.diameter, 35, "T15 must be Ø35mm hinge boring bit");
+assert.equal(t15Slot?.enabled, true, "T15 must be enabled");
+assert.equal(qarnawiFresh.tools.find((t) => t.toolNumber === 7)?.enabled, false, "T7 is spare once Ø35mm moves to T15");
+
+// Verify stuck saved manual overrides auto-reset once on migration, while subsequent intentional overrides persist
+const stuckSaved = {
+  ...DEFAULT_SETTINGS,
+  cncSimulation: {
+    ...DEFAULT_SETTINGS.cncSimulation,
+    tooling4635MigratedV1: false,
+    cutBitMode: "manual" as const,
+    holeToolNumber: 6,
+    drawerGrooveToolNumber: 6,
+    linearGrooveToolNumber: 2,
+    cutToolNumber: 6,
+  },
+  machineProfiles: [
+    {
+      ...createQarnawi20ToolPreset(),
+      hingeT15MigratedV1: false,
+      tools: createQarnawi20ToolPreset().tools.map((t) =>
+        t.toolNumber === 7
+          ? { ...t, enabled: true, kind: "drill" as const, toolShape: "hinge-boring" as const, diameter: 35 }
+          : t.toolNumber === 15
+            ? { ...t, enabled: true, kind: "router" as const, toolShape: "upcut" as const, diameter: 3 }
+            : t,
+      ),
+    },
+  ],
+};
+const healed = migrateSettings(stuckSaved);
+assert.equal(healed.cncSimulation.holeToolNumber, undefined, "stuck holeToolNumber=6 auto-resets to Auto");
+assert.equal(healed.cncSimulation.drawerGrooveToolNumber, undefined, "stuck drawerGrooveToolNumber=6 auto-resets to Auto");
+assert.equal(healed.cncSimulation.linearGrooveToolNumber, undefined, "stuck linearGrooveToolNumber=2 auto-resets to Auto");
+assert.equal(healed.cncSimulation.cutToolNumber, undefined, "stuck cutToolNumber auto-resets to Auto");
+assert.equal(healed.cncSimulation.cutBitMode, "auto-from-gap", "stuck manual cutBitMode resets to auto-from-gap");
+assert.equal(healed.machineProfiles[0].tools.find((t) => t.toolNumber === 15)?.diameter, 35, "saved 20-tool profile migrates Ø35mm hinge bit to T15");
+assert.equal(healed.machineProfiles[0].tools.find((t) => t.toolNumber === 7)?.enabled, false, "duplicate T7 Ø35mm slot disabled on 20-tool migration");
+
+const intentionalOverride = migrateSettings({
+  ...healed,
+  cncSimulation: { ...healed.cncSimulation, holeToolNumber: 8 },
+});
+assert.equal(intentionalOverride.cncSimulation.holeToolNumber, 8, "subsequent intentional manual override persists after migration");
+
+// Full mixed part verifying ALL 7 user rules on Qarnawi T6 (6mm cut)
+const allRulesPart: Part = {
   ...mixedPart,
-  name: "Side + Drawer All Holes",
+  name: "Mixed All Rules Panel",
   holes: [
-    { x: 40, y: 40, dia: 4, depth: 12, kind: "shelf" }, // hanging rail hanger hole (Ø4mm)
-    { x: 40, y: 90, dia: 4.9, depth: 12, kind: "shelf" }, // shelf pin
-    { x: 40, y: 140, dia: 4.9, depth: 12, kind: "slide" }, // drawer slide hole
-    { x: 40, y: 190, dia: 6, depth: 18, kind: "through" }, // corner connector through-hole
-    { x: 40, y: 240, dia: 35, depth: 12, kind: "hinge" }, // hinge cup
-    { x: 40, y: 290, dia: 4, depth: 12, kind: "hinge-screw" }, // hinge screw
+    { x: 40, y: 40, dia: 4.02, depth: 12, kind: "shelf" }, // <= 6mm -> T2 (4mm)
+    { x: 40, y: 80, dia: 4.9, depth: 12, kind: "shelf" }, // <= 6mm -> T2 (4mm)
+    { x: 40, y: 120, dia: 4.9, depth: 12, kind: "slide" }, // <= 6mm -> T2 (4mm)
+    { x: 40, y: 160, dia: 6, depth: 18, kind: "through" }, // <= 6mm -> T2 (4mm)
+    { x: 40, y: 210, dia: 8, depth: 12, kind: "hinge-screw" }, // >6 & <=12 (MDF hinge bore) -> T6 (6mm)
+    { x: 40, y: 260, dia: 10, depth: 12, kind: "fitting" }, // >6 & <=12 -> T6 (6mm)
+    { x: 40, y: 340, dia: 35, depth: 12, kind: "hinge" }, // Ø35mm hinge cup -> T15 (drill)
   ],
   grooves: [
-    { x1: 20, y1: 12, x2: 200, y2: 17.7, width: 5.7, kind: "drawer" },
-    { x1: 20, y1: 350, x2: 200, y2: 358, width: 8, kind: "back-groove" },
+    { x1: 20, y1: 12, x2: 200, y2: 17.7, width: 5.7, kind: "drawer" }, // <= 6mm -> T2 (4mm)
+    { x1: 20, y1: 290, x2: 200, y2: 295, width: 5, kind: "back-groove" }, // <= 6mm -> T2 (4mm)
+    { x1: 20, y1: 390, x2: 200, y2: 398, width: 8, kind: "back-groove" }, // > 6mm -> T6 (6mm)
+    { x1: 240, y1: 10, x2: 240, y2: 400, width: 18.5, kind: "slot" }, // linear -> T6 (6mm)
   ],
-  cutouts: [],
+  cutouts: [{ id: "c1", shape: "rect", x: 100, y: 150, width: 40, height: 30 }], // >6mm cutout -> T6 (6mm)
 };
 
 const qarnawiCut6 = { ...qarnawiFresh, activeCutToolNumber: 6 };
-const opsCut6 = recognizePartOperations(allHolesAndDrawerGroovePart, qarnawiCut6, DEFAULT_SETTINGS);
-for (const op of opsCut6.filter((o) => o.type.startsWith("drill-"))) {
-  assert.equal(op.toolNumber, 2, `${op.label} must use T2 (4mm) even when outer cut is T6 (6mm), got T${op.toolNumber}`);
-}
-const drawerGrvOp = opsCut6.find((o) => o.type === "groove" && o.label.includes("Drawer Groove"));
-assert.equal(drawerGrvOp?.toolNumber, 2, "Drawer groove must use T2 (4mm) even when outer cut is T6 (6mm)");
+const opsCut6 = recognizePartOperations(allRulesPart, qarnawiCut6, DEFAULT_SETTINGS);
+assert.equal(opsCut6.find((o) => o.label.includes("Ø4.02"))?.toolNumber, 2, "Ø4.02 hole -> T2 (4mm)");
+assert.equal(opsCut6.find((o) => o.label.includes("Shelf Pin Ø4.9"))?.toolNumber, 2, "Ø4.9 shelf hole -> T2 (4mm)");
+assert.equal(opsCut6.find((o) => o.label.includes("Through Bore Ø6"))?.toolNumber, 2, "Ø6 hole -> T2 (4mm)");
+assert.equal(opsCut6.find((o) => o.label.includes("Hinge Screw Ø8"))?.toolNumber, 6, "Ø8 MDF hinge bore -> T6 (6mm)");
+assert.equal(opsCut6.find((o) => o.label.includes("Fitting Ø10"))?.toolNumber, 6, "Ø10 hole -> T6 (6mm)");
+assert.equal(opsCut6.find((o) => o.type === "drill-hinge")?.toolNumber, 15, "Ø35 hinge cup -> T15 (35mm drill)");
+assert.equal(opsCut6.find((o) => o.label.includes("Drawer Groove"))?.toolNumber, 2, "5.7mm drawer groove -> T2 (4mm)");
+assert.equal(opsCut6.find((o) => o.label.includes("Back Groove (5mm)"))?.toolNumber, 2, "5mm back groove -> T2 (4mm)");
+assert.equal(opsCut6.find((o) => o.label.includes("Back Groove (8mm)"))?.toolNumber, 6, "8mm back groove -> T6 (6mm)");
+assert.equal(opsCut6.find((o) => o.label.includes("Linear Slot (18.5mm)"))?.toolNumber, 6, "18.5mm linear slot -> T6 (6mm)");
+assert.equal(opsCut6.find((o) => o.type === "cutout")?.toolNumber, 6, ">6mm cutout -> T6 (6mm)");
 
-const allHolesSheet: Sheet = {
+const allRulesSheet: Sheet = {
   index: 0,
   sheetW: 1220,
   sheetH: 2440,
   thickness: 18,
   material: "plywood",
-  placed: [{ part: allHolesAndDrawerGroovePart, x: 10, y: 10, w: allHolesAndDrawerGroovePart.w, h: allHolesAndDrawerGroovePart.h, rotated: false }],
+  placed: [{ part: allRulesPart, x: 10, y: 10, w: allRulesPart.w, h: allRulesPart.h, rotated: false }],
 };
-const allHolesNc = generateCncSheetProgram(
-  allHolesSheet,
+const allRulesNc = generateCncSheetProgram(
+  allRulesSheet,
   qarnawiCut6,
   { stockWidth: 1220, stockHeight: 2440, stockThickness: 18, safeZ: 70, origin: "bottom-left", clamps: [] },
   {
@@ -1263,21 +1344,33 @@ const allHolesNc = generateCncSheetProgram(
     machineParkZ: 120,
   },
 );
-assert.deepEqual(allHolesNc.issues, [], "Ø4mm rail hole + all holes + drawer groove + T6 profile produce zero errors");
-const allHolesPaths = generateCncSheetToolpaths(allHolesSheet, qarnawiCut6, 6.1, 8);
-assert.ok(allHolesPaths.filter((p) => p.kind === "hole").every((p) => p.toolNumber === 2), "Every hole toolpath uses T2 (4mm)");
-assert.ok(allHolesPaths.filter((p) => p.stage === "groove").every((p) => p.toolNumber === 2), "Every drawer groove toolpath uses T2 (4mm)");
+assert.deepEqual(allRulesNc.issues, [], "All 7 tooling rules on mixed sheet produce zero safety/post errors");
 
-// Verify Syntec E60 12-tool ATC (even with activeDrillToolNumber=8) defaults all holes & drawer grooves to T4 (4mm)
-const syntec12 = { ...createIzzat12ToolPreset(), activeDrillToolNumber: 8 };
-const syntec12Paths = generateCncSheetToolpaths(
-  allHolesSheet,
-  syntec12,
-  6.1,
-  8,
+const allRulesPaths = generateCncSheetToolpaths(allRulesSheet, qarnawiCut6, 6.1, 8);
+const phaseSummary = buildAtcPhaseSummary(allRulesPaths, qarnawiCut6);
+assert.deepEqual(
+  phaseSummary.phases.map((p) => p.toolNumber),
+  [2, 15, 6],
+  `Expected optimal T2 -> T15 -> T6 phase order (2 ATC changes), got: ${phaseSummary.phases.map((p) => `T${p.toolNumber}`).join(" -> ")}`,
 );
-assert.ok(syntec12Paths.filter((p) => p.kind === "hole").every((p) => p.toolNumber === 4), "Syntec E60 12-tool defaults ALL holes to T4 (4mm)");
-assert.ok(syntec12Paths.filter((p) => p.stage === "groove").every((p) => p.toolNumber === 4), "Syntec E60 12-tool defaults drawer grooves to T4 (4mm)");
+assert.ok(
+  allRulesPaths.filter((p) => p.id.startsWith("part-0-hole-6")).every((p) => p.toolNumber === 15 && p.radius === 0),
+  "Ø35mm hinge cup uses direct center-plunge drill cycle on T15",
+);
+assert.ok(
+  allRulesPaths.filter((p) => p.kind === "profile").every((p) => p.toolNumber === 6),
+  "Outer profile cuts run last with T6",
+);
+
+// Verify 12-tool ATC fallback picks T4 (<=6mm), T6 (>6mm & linear), and T7 (Ø35mm hinge boring)
+const syntec12 = { ...createIzzat12ToolPreset(), activeDrillToolNumber: 8, activeCutToolNumber: 6 };
+const syntec12Paths = generateCncSheetToolpaths(allRulesSheet, syntec12, 6.1, 8);
+const phase12 = buildAtcPhaseSummary(syntec12Paths, syntec12);
+assert.deepEqual(
+  phase12.phases.map((p) => p.toolNumber),
+  [4, 7, 6],
+  `12-tool fallback should sequence T4 -> T7 -> T6, got: ${phase12.phases.map((p) => `T${p.toolNumber}`).join(" -> ")}`,
+);
 
 console.log("syntecPost.regression.test.ts: ALL PASSED");
 

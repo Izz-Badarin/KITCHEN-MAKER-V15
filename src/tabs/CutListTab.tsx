@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, ChevronDown, Compass, Download, FileArchive, FileSpreadsheet, FileText, LayoutList, Printer, Search, Tags, Lock, RotateCw, X } from "lucide-react";
-import type { Cabinet, PanelItem, ProjectInfo, Settings } from "../types";
+import { ArrowDown, ArrowUp, ChevronDown, Compass, Download, FileArchive, FileSpreadsheet, FileText, LayoutList, Plus, Printer, Search, Tags, Trash2, Lock, RotateCw, X } from "lucide-react";
+import type { Cabinet, MdfFinish, PanelItem, PartMaterial, ProjectInfo, Settings } from "../types";
 import { MATERIAL_LABEL } from "../types";
 import { allProjectPartsMerged, bandLengthMm, bandStr, partToggleId, type CutListOverrides, type GrainOverrides, type RotationOverrides, type SizeOverrides, type SkipNestOverrides } from "../lib/model";
-import { partMatName, plyMaterialById } from "../lib/defaults";
+import { partMatName, plyMaterialById, plyMaterialsOf, uid } from "../lib/defaults";
 import { cutListCsv, cutListHtml, download, labelsHtml, openPrintWindow, shopDrawingHtml } from "../lib/export";
 import { partColor } from "../lib/nesting";
 import { Btn, Chip, Empty, Num, Stat } from "../components/ui";
@@ -49,6 +49,7 @@ export function CutListTab({
   grain,
   setGrain,
   panels = [],
+  setPanels,
   project = null,
   rotation = {},
   skipNest = {},
@@ -67,6 +68,7 @@ export function CutListTab({
   grain: GrainOverrides;
   setGrain: (fn: (g: GrainOverrides) => GrainOverrides) => void;
   panels?: PanelItem[];
+  setPanels?: (fn: (panels: PanelItem[]) => PanelItem[]) => void;
   project?: ProjectInfo | null;
   rotation?: RotationOverrides;
   setRotation?: (fn: (r: RotationOverrides) => RotationOverrides) => void;
@@ -82,6 +84,176 @@ export function CutListTab({
 }) {
   const { t: ti } = useI18n();
   const [labelDesignerOpen, setLabelDesignerOpen] = useState(false);
+  const [addPartOpen, setAddPartOpen] = useState(false);
+  const [newPartName, setNewPartName] = useState("");
+  const [newPartLength, setNewPartLength] = useState("600");
+  const [newPartWidth, setNewPartWidth] = useState("200");
+  const [newPartMat, setNewPartMat] = useState<PartMaterial>("plywood");
+  const [newPartMatId, setNewPartMatId] = useState<string>("");
+  const [newPartFinish, setNewPartFinish] = useState<MdfFinish>("white");
+  const [newPartThk, setNewPartThk] = useState(String(settings.bodyThk));
+  const [newPartQty, setNewPartQty] = useState("1");
+  const [newPartNumber, setNewPartNumber] = useState("");
+  const [newPartGrain, setNewPartGrain] = useState(false);
+  const [addPartError, setAddPartError] = useState<string | null>(null);
+  const plyOptions = useMemo(() => plyMaterialsOf(settings), [settings]);
+  const openAddPartModal = () => {
+    setNewPartName("");
+    setNewPartLength("600");
+    setNewPartWidth("200");
+    setNewPartMat("plywood");
+    setNewPartMatId("");
+    setNewPartFinish("white");
+    setNewPartThk(String(settings.bodyThk));
+    setNewPartQty("1");
+    setNewPartNumber("");
+    setNewPartGrain(false);
+    setAddPartError(null);
+    setAddPartOpen(true);
+  };
+  const changeNewPartMat = (mat: PartMaterial) => {
+    setNewPartMat(mat);
+    setNewPartThk(String(mat === "mdf" ? settings.mdfThk : mat === "back" ? settings.backThk : settings.bodyThk));
+    if (mat !== "mdf") setNewPartFinish("white");
+  };
+  const submitNewPart = () => {
+    if (!setPanels) return;
+    const name = newPartName.trim();
+    const w = Number(newPartLength);
+    const h = Number(newPartWidth);
+    const thk = Number(newPartThk);
+    const qty = Number(newPartQty);
+    const numRaw = newPartNumber.trim();
+    const numVal = numRaw ? Number(numRaw) : null;
+    if (!name) return setAddPartError("Enter a part name.");
+    if (!Number.isFinite(w) || w <= 0 || !Number.isFinite(h) || h <= 0) return setAddPartError("Length and width must be greater than 0 mm.");
+    if (!Number.isFinite(thk) || thk <= 0) return setAddPartError("Thickness must be greater than 0 mm.");
+    if (!Number.isInteger(qty) || qty < 1) return setAddPartError("Quantity must be a whole number ≥ 1.");
+    if (numVal !== null && (!Number.isInteger(numVal) || numVal < 1)) return setAddPartError("Part number must be a positive whole number.");
+    const item: PanelItem = {
+      id: uid(),
+      name,
+      w: Math.round(w * 10) / 10,
+      h: Math.round(h * 10) / 10,
+      thk: Math.round(thk * 10) / 10,
+      material: newPartMat,
+      ...(newPartMat === "mdf" ? { finish: newPartFinish } : {}),
+      ...(newPartMat === "plywood" ? { matId: newPartMatId || null } : {}),
+      grain: newPartMat === "mdf" ? newPartFinish === "oak" && newPartGrain : newPartGrain,
+      number: numVal,
+      pack: qty,
+    };
+    setPanels((prev) => [...prev, item]);
+    setAddPartOpen(false);
+    setAddPartError(null);
+  };
+  const removeCustomPanel = (panelId: string) => {
+    if (!setPanels) return;
+    setPanels((prev) => prev.filter((x) => x.id !== panelId));
+  };
+  const renderAddPartModal = () =>
+    addPartOpen && setPanels ? (
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 dark:bg-black/75 p-4" role="dialog" aria-modal="true" aria-label="Add custom cut-list part">
+        <div className="w-full max-w-md rounded-lg border border-slate-200 dark:border-white/[0.1] bg-white dark:bg-[#0b121e] shadow-2xl overflow-hidden">
+          <div className="flex items-center justify-between border-b border-slate-200 dark:border-white/[0.08] px-4 py-3">
+            <div className="flex items-center gap-2 font-display font-semibold text-sm text-ink-100">
+              <Plus size={15} className="text-sky-600 dark:text-sky-400" />
+              Add Custom Part
+            </div>
+            <button type="button" onClick={() => setAddPartOpen(false)} className="rounded p-1 text-ink-400 hover:text-ink-100" aria-label="Close">
+              <X size={15} />
+            </button>
+          </div>
+          <div className="space-y-3 p-4 text-[12px]">
+            <label className="block space-y-1">
+              <span className="text-[11px] font-medium text-ink-400">Part Name</span>
+              <input className="inp w-full" placeholder="e.g. Filler strip" value={newPartName} onChange={(e) => { setNewPartName(e.target.value); setAddPartError(null); }} autoFocus />
+            </label>
+            <div className="grid grid-cols-2 gap-2.5">
+              <label className="block space-y-1">
+                <span className="text-[11px] font-medium text-ink-400">Length (mm)</span>
+                <input type="number" min={1} step="0.5" className="inp w-full font-mono" value={newPartLength} onChange={(e) => { setNewPartLength(e.target.value); setAddPartError(null); }} />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-[11px] font-medium text-ink-400">Width (mm)</span>
+                <input type="number" min={1} step="0.5" className="inp w-full font-mono" value={newPartWidth} onChange={(e) => { setNewPartWidth(e.target.value); setAddPartError(null); }} />
+              </label>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <label className="block space-y-1">
+                <span className="text-[11px] font-medium text-ink-400">Material</span>
+                <select className="inp w-full" value={newPartMat} onChange={(e) => changeNewPartMat(e.target.value as PartMaterial)}>
+                  <option value="plywood">Plywood</option>
+                  <option value="mdf">MDF</option>
+                  <option value="back">Back veneer</option>
+                </select>
+              </label>
+              <label className="block space-y-1">
+                <span className="text-[11px] font-medium text-ink-400">Thickness (mm)</span>
+                <input type="number" min={1} step="0.5" className="inp w-full font-mono" value={newPartThk} onChange={(e) => { setNewPartThk(e.target.value); setAddPartError(null); }} />
+              </label>
+            </div>
+            {newPartMat === "plywood" && (
+              <label className="block space-y-1">
+                <span className="text-[11px] font-medium text-ink-400">Plywood Finish</span>
+                <select className="inp w-full" value={newPartMatId} onChange={(e) => setNewPartMatId(e.target.value)}>
+                  <option value="">Project default</option>
+                  {plyOptions.map((m) => (
+                    <option key={m.id} value={m.id}>{m.name}</option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {newPartMat === "mdf" && (
+              <div className="space-y-1">
+                <span className="text-[11px] font-medium text-ink-400">MDF Finish</span>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {(["white", "oak"] as const).map((f) => (
+                    <button
+                      key={f}
+                      type="button"
+                      onClick={() => setNewPartFinish(f)}
+                      className={`rounded border px-2 py-1 text-[11px] font-medium ${
+                        newPartFinish === f
+                          ? "border-sky-500 bg-sky-500/15 text-sky-800 dark:text-sky-200"
+                          : "border-slate-200 dark:border-white/[0.1] bg-white dark:bg-ink-900 text-ink-300"
+                      }`}
+                    >
+                      {f === "white" ? "White (no band)" : "Oak (banded)"}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            <div className="grid grid-cols-2 gap-2.5">
+              <label className="block space-y-1">
+                <span className="text-[11px] font-medium text-ink-400">Quantity</span>
+                <input type="number" min={1} step={1} className="inp w-full font-mono" value={newPartQty} onChange={(e) => { setNewPartQty(e.target.value); setAddPartError(null); }} />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-[11px] font-medium text-ink-400">Part # (optional)</span>
+                <input type="number" min={1} step={1} className="inp w-full font-mono" placeholder="Auto" value={newPartNumber} onChange={(e) => { setNewPartNumber(e.target.value); setAddPartError(null); }} />
+              </label>
+            </div>
+            <label className="inline-flex items-center gap-2 cursor-pointer text-[11.5px] text-ink-300">
+              <input type="checkbox" className="chk !h-3.5 !w-3.5" checked={newPartGrain} onChange={(e) => setNewPartGrain(e.target.checked)} />
+              Lock grain direction (no rotation during nesting)
+            </label>
+            {addPartError && (
+              <div className="rounded border border-rose-500/40 bg-rose-50 dark:bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-700 dark:text-rose-200">
+                {addPartError}
+              </div>
+            )}
+          </div>
+          <div className="flex items-center justify-end gap-2 border-t border-slate-200 dark:border-white/[0.08] px-4 py-2.5">
+            <Btn size="sm" onClick={() => setAddPartOpen(false)}>Cancel</Btn>
+            <Btn size="sm" variant="primary" onClick={submitNewPart}>
+              <Plus size={13} /> Add to Cut List
+            </Btn>
+          </div>
+        </div>
+      </div>
+    ) : null;
   // heavy recompute — let typing settle first
   const dCabinets = useDebounced(cabinets, 180);
   const dSettings = useDebounced(settings, 180);
@@ -233,8 +405,14 @@ export function CutListTab({
 
   if (cabinets.length === 0 && panels.length === 0) {
     return (
-      <div className="cad-pane rounded-[5px] border border-slate-200 dark:border-white/[0.08] p-6 anim-rise">
+      <div className="cad-pane rounded-[5px] border border-slate-200 dark:border-white/[0.08] p-6 anim-rise space-y-3 text-center">
         <Empty title={t(lang, "noParts")} sub={t(lang, "addCabinetsFirst")} icon={<LayoutList size={26} />} />
+        {setPanels && (
+          <Btn size="sm" variant="primary" onClick={openAddPartModal}>
+            <Plus size={13} /> Add Part
+          </Btn>
+        )}
+        {renderAddPartModal()}
       </div>
     );
   }
@@ -263,6 +441,11 @@ export function CutListTab({
           <Chip tone="cobalt">{totalArea.toFixed(2)} m²</Chip>
         </div>
         <div className="flex gap-1.5 flex-wrap">
+          {setPanels && (
+            <Btn size="sm" variant="primary" onClick={openAddPartModal} title="Add a custom rectangular part with size and material directly to the cut list, nesting, DXF, CNC, and BOM">
+              <Plus size={13} /> Add Part
+            </Btn>
+          )}
           <Btn size="sm" disabled={exportBlocked} title={exportBlocked ? "Resolve preflight errors or check the reviewed override" : undefined} onClick={() => download("cut-list.csv", cutListCsv(cabinets, settings, grain, panels, rotation, sizeOverride, cutListOverrides), "text/csv")}>
             <FileSpreadsheet size={13} /> {t(lang, "csv")}
           </Btn>
@@ -561,6 +744,22 @@ export function CutListTab({
                                 ⟳ 90°
                               </span>
                             )}
+                            {p.cabId.startsWith("panel:") && (
+                              <span className="inline-flex items-center gap-1 rounded border border-sky-500/40 bg-sky-50 dark:bg-sky-500/10 px-1 text-[10px] text-sky-700 dark:text-sky-300">
+                                Custom
+                                {setPanels && (
+                                  <button
+                                    type="button"
+                                    onClick={() => removeCustomPanel(p.cabId.slice("panel:".length))}
+                                    className="text-rose-600 dark:text-rose-300 hover:text-rose-800"
+                                    title={`Remove custom part ${p.name}`}
+                                    aria-label={`Remove custom part ${p.name}`}
+                                  >
+                                    <Trash2 size={10} />
+                                  </button>
+                                )}
+                              </span>
+                            )}
                             {p.sizeOverride && (
                               <button
                                 className="rounded border border-orange-500/50 dark:border-orange-400/50 bg-orange-50 dark:bg-orange-400/10 px-1 text-[10px] text-orange-800 dark:text-orange-300 hover:bg-orange-100 dark:hover:bg-orange-400/20"
@@ -673,6 +872,7 @@ export function CutListTab({
           projectName={project?.name}
         />
       )}
+      {renderAddPartModal()}
     </div>
   );
 }

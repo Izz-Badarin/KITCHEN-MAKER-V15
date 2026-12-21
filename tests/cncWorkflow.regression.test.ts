@@ -48,9 +48,9 @@ assert.ok(sidePanel, "Side panel with shelf-pin holes must exist");
 const sideOps = recognizePartOperations(sidePanel, syntecE60, baseSettings);
 const shelfOps = sideOps.filter((o) => o.type === "drill-shelf");
 assert.ok(shelfOps.length > 0, "Shelf-pin drilling operations must be extracted");
-assert.equal(shelfOps[0].toolNumber, 8, "Syntec E60 assigns T8 Ø5mm brad-point drill for shelf pins");
+assert.equal(shelfOps[0].toolNumber, 4, "Syntec E60 assigns T4 Ø4mm flat router for holes <= 6mm");
 const shelfTp = generateOperationToolpaths(shelfOps[0], sidePanel, syntecE60);
-assert.equal(shelfTp.length, 1, "Exact 5mm drill emits single center-plunge hole toolpath");
+assert.ok(shelfTp.length >= 1, "4mm router emits toolpath for Ø4.9mm shelf hole");
 
 // Scenario 2: Door Ø35mm hinge cup drilling
 const doorPanel = machinable.find((p) => /door/i.test(p.name) && p.holes.some((h) => Math.abs(h.dia - 35) <= 1));

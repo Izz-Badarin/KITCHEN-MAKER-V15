@@ -511,17 +511,24 @@ export function generateCncSheetToolpaths(
   for (const item of rawPartPaths) {
     if (item.path.kind !== "profile") toolHasInternalOp.set(item.path.toolNumber, true);
   }
+  const fourMmToolNum = findEnabled4mmFlatRouter(profile)?.toolNumber;
+  const activeCutNum = profile.activeCutToolNumber;
   const firstHoleTool = rawPartPaths.find((item) => item.path.kind === "hole")?.path.toolNumber;
   const preferredPhase1Tool =
     toolOverrides?.holeToolNumber ??
-    firstHoleTool ??
-    (profile.activeDrillToolNumber > 0
-      ? profile.activeDrillToolNumber
-      : (findEnabled4mmFlatRouter(profile)?.toolNumber ?? profile.activeCutToolNumber));
+    (fourMmToolNum != null && fourMmToolNum !== activeCutNum && toolHasInternalOp.get(fourMmToolNum)
+      ? fourMmToolNum
+      : firstHoleTool ??
+        (profile.activeDrillToolNumber > 0
+          ? profile.activeDrillToolNumber
+          : (fourMmToolNum ?? activeCutNum)));
   const toolPhaseRank = (toolNumber: number) => {
-    if (toolNumber === preferredPhase1Tool && toolHasInternalOp.get(toolNumber)) return 0;
-    if (toolHasInternalOp.get(toolNumber)) return 1;
-    return 2;
+    const slot = profile.tools.find((t) => t.toolNumber === toolNumber);
+    if (toolNumber === preferredPhase1Tool && toolHasInternalOp.get(toolNumber) && toolNumber !== activeCutNum) return 0;
+    if (slot?.kind === "drill" && toolHasInternalOp.get(toolNumber)) return 1;
+    if (toolHasInternalOp.get(toolNumber) && toolNumber !== activeCutNum) return 2;
+    if (toolHasInternalOp.get(toolNumber)) return 3;
+    return 4;
   };
   const stagePriority = (path: Toolpath): number => {
     if (path.stage === "hole" || path.kind === "hole") return 0;

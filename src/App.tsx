@@ -3158,6 +3158,7 @@ export default function App() {
               grain={grain}
               setGrain={setGrainState}
               panels={panels}
+              setPanels={setPanels}
               project={project}
               rotation={rotation}
               setRotation={setRotationState}

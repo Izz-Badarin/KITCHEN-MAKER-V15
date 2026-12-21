@@ -639,24 +639,15 @@ export function CncTab({
     emitToast(`Sheet margin auto-set to ${requiredSafeMargin}mm for Ø${activeCutDia}mm bit — re-nesting.`, "ok");
   }, [workflowMode, profile?.id, activeCutDia, requiredSafeMargin, settings, setSettings]);
 
-  const effectiveJobToolOverrides: CncJobToolOverrides = useMemo(
-    () => ({
-      ...jobToolOverrides,
-      holeToolNumber: jobToolOverrides.holeToolNumber ?? resolvedTooling.holeTool?.toolNumber,
-      drawerGrooveToolNumber: jobToolOverrides.drawerGrooveToolNumber ?? resolvedTooling.drawerGrooveTool?.toolNumber,
-    }),
-    [jobToolOverrides, resolvedTooling.holeTool?.toolNumber, resolvedTooling.drawerGrooveTool?.toolNumber],
-  );
-
-  // Canonical Operations Recognition Across All Parts
+  // Canonical Operations Recognition Across All Parts (uses raw jobToolOverrides so Auto 4/6/T15 rules run per feature size)
   const operationsByPart = useMemo(() => {
     const map = new Map<string, CncOperationSpec[]>();
     if (!effectiveBaseProfile) return map;
     for (const part of machinableParts) {
-      map.set(partCanonicalKey(part), recognizePartOperations(part, effectiveBaseProfile, settings, cncState, effectiveJobToolOverrides));
+      map.set(partCanonicalKey(part), recognizePartOperations(part, effectiveBaseProfile, settings, cncState, jobToolOverrides));
     }
     return map;
-  }, [machinableParts, effectiveBaseProfile, settings, cncState, effectiveJobToolOverrides]);
+  }, [machinableParts, effectiveBaseProfile, settings, cncState, jobToolOverrides]);
 
   // Active Sheet Derived Data
   const margin = settings.sheetMargin;
@@ -857,10 +848,10 @@ export function CncTab({
             partOrder,
             startNodesByPart,
             screwHoles,
-            effectiveJobToolOverrides,
+            jobToolOverrides,
           )
         : [],
-    [placedSheet, effectiveBaseProfile, margin, grooveDepth, partOrder, startNodesByPart, screwHoles, effectiveJobToolOverrides],
+    [placedSheet, effectiveBaseProfile, margin, grooveDepth, partOrder, startNodesByPart, screwHoles, jobToolOverrides],
   );
 
   const ptpProgramOut = useMemo(() => {
@@ -912,7 +903,7 @@ export function CncTab({
     machineHomeX,
     machineHomeY,
     machineParkZ,
-    toolOverrides: effectiveJobToolOverrides,
+    toolOverrides: jobToolOverrides,
   };
 
   const generatedSheetCnc = useMemo(() => {
@@ -2285,7 +2276,7 @@ export function CncTab({
                             ))}
                           </select>
                         </label>
-                        <label className="inline-flex items-center gap-1 text-[10px] text-ink-400" title="Default: enabled 4mm flat router (T2 on محمد, T4 on عزات)">
+                        <label className="inline-flex items-center gap-1 text-[10px] text-ink-400" title={`Auto rules: ≤6mm → 4mm (T${resolvedTooling.holeTool?.toolNumber ?? 2}), >6–12mm incl. Ø8mm MDF bores → 6mm (T${resolvedTooling.linearGrooveTool?.toolNumber ?? 6}), Ø35mm hinge cup → T${resolvedTooling.hingeTool?.toolNumber ?? 15}`}>
                           <span className="whitespace-nowrap">Holes</span>
                           <select
                             className="inp !w-auto !py-0.5 !px-1.5 !pr-5 font-mono text-[10px]"
@@ -2297,7 +2288,7 @@ export function CncTab({
                             aria-label="Holes ATC Tool"
                           >
                             <option value="">
-                              Default (T{resolvedTooling.holeTool?.toolNumber ?? "?"} · Ø{resolvedTooling.holeTool?.diameter ?? 4}mm)
+                              Auto (4/6/T{resolvedTooling.hingeTool?.toolNumber ?? 15})
                             </option>
                             {holeSlots.map((t) => (
                               <option key={t.toolNumber} value={t.toolNumber}>
@@ -2306,8 +2297,8 @@ export function CncTab({
                             ))}
                           </select>
                         </label>
-                        <label className="inline-flex items-center gap-1 text-[10px] text-ink-400" title="Default: enabled 4mm flat router">
-                          <span className="whitespace-nowrap">Drawer Grv</span>
+                        <label className="inline-flex items-center gap-1 text-[10px] text-ink-400" title="Auto rules: grooves ≤6mm → 4mm, grooves >6mm → 6mm">
+                          <span className="whitespace-nowrap">Groove</span>
                           <select
                             className="inp !w-auto !py-0.5 !px-1.5 !pr-5 font-mono text-[10px]"
                             value={settings.cncSimulation.drawerGrooveToolNumber ?? ""}
@@ -2318,7 +2309,7 @@ export function CncTab({
                             aria-label="Drawer Groove ATC Tool"
                           >
                             <option value="">
-                              Default (T{resolvedTooling.drawerGrooveTool?.toolNumber ?? "?"} · Ø{resolvedTooling.drawerGrooveTool?.diameter ?? 4}mm)
+                              Auto (4mm≤6 · 6mm&gt;6)
                             </option>
                             {routerSlots.map((t) => (
                               <option key={t.toolNumber} value={t.toolNumber}>
@@ -2327,8 +2318,8 @@ export function CncTab({
                             ))}
                           </select>
                         </label>
-                        <label className="inline-flex items-center gap-1 text-[10px] text-ink-400" title="Default: follows Outer Cut bit (T6 when 6.01mm gap, 4mm when 4.01mm gap)">
-                          <span className="whitespace-nowrap">Linear Grv</span>
+                        <label className="inline-flex items-center gap-1 text-[10px] text-ink-400" title="Auto rules: linear side slots & >6mm back grooves → 6mm (T6); back grooves ≤6mm → 4mm">
+                          <span className="whitespace-nowrap">Linear</span>
                           <select
                             className="inp !w-auto !py-0.5 !px-1.5 !pr-5 font-mono text-[10px]"
                             value={settings.cncSimulation.linearGrooveToolNumber ?? ""}
@@ -2339,7 +2330,7 @@ export function CncTab({
                             aria-label="Linear & Back Groove ATC Tool"
                           >
                             <option value="">
-                              Auto (T{resolvedTooling.linearGrooveTool?.toolNumber ?? "?"} · Ø{resolvedTooling.linearGrooveTool?.diameter ?? 4}mm)
+                              Auto (T{resolvedTooling.linearGrooveTool?.toolNumber ?? 6} · Ø{resolvedTooling.linearGrooveTool?.diameter ?? 6}mm)
                             </option>
                             {routerSlots.map((t) => (
                               <option key={t.toolNumber} value={t.toolNumber}>
@@ -2348,6 +2339,27 @@ export function CncTab({
                             ))}
                           </select>
                         </label>
+                        {(settings.cncSimulation.holeToolNumber != null ||
+                          settings.cncSimulation.drawerGrooveToolNumber != null ||
+                          settings.cncSimulation.linearGrooveToolNumber != null ||
+                          settings.cncSimulation.cutToolNumber != null) && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              patchCncToolSim({
+                                holeToolNumber: undefined,
+                                drawerGrooveToolNumber: undefined,
+                                linearGrooveToolNumber: undefined,
+                                cutToolNumber: undefined,
+                                cutBitMode: "auto-from-gap",
+                              })
+                            }
+                            className="px-1.5 py-0.5 rounded-[3px] text-[10px] font-medium bg-amber-500/15 text-amber-300 border border-amber-500/30 hover:bg-amber-500/25 whitespace-nowrap"
+                            title="Clear manual overrides and restore automatic 4mm / 6mm / T15 (35mm) rules"
+                          >
+                            Reset Auto
+                          </button>
+                        )}
 
                         <span className="hidden sm:inline h-3.5 w-px bg-stone-200 dark:bg-white/[0.08]" aria-hidden />
                         <label className="inline-flex items-center gap-1 text-[10px] text-ink-400" title="Auto-set to Bit Ø + 0.01mm when cut bit changes">

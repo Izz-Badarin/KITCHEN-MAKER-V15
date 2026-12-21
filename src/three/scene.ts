@@ -15,10 +15,13 @@ import {
   drawerBoxDims,
   drawerSettingsFor,
   effectiveCarcassDepth,
+  effectiveHasBack,
   frontThk,
   isCorner,
+  isNarrowEmptyCabinet,
   isNotched,
   kickH,
+  kitchenHiddenDeductMm,
   railShelfYs,
   resolveHiddenDrawerBox,
   sidePanelOutline,
@@ -655,7 +658,7 @@ function buildWing3D(
   top.position.set(w / 2, BH - T / 2, d / 2);
   wg.add(top);
 
-  if (cab.hasBack !== false) {
+  if (effectiveHasBack(cab)) {
     const backT = backThkOf(cab, S);
     const backOv = cab.panelOverrides?.back;
     const isDefaultCabPly = !cab.matId || cab.matId === (S.defaultPlyId ?? S.plyMaterials?.[0]?.id);
@@ -693,7 +696,7 @@ function buildWing3D(
         }
       }
     } else {
-      const rearZ = joint.backMode === "applied" && cab.hasBack !== false ? -backThkOf(cab, S) : 0;
+      const rearZ = joint.backMode === "applied" && effectiveHasBack(cab) ? -backThkOf(cab, S) : 0;
       const sideDepth = Math.max(20, cab.depth - 75 - T);
       const frontW = Math.max(20, w - 10);
       const front = box(frontW, kick - 2, T, mats.kick, "kick", false, "kick-front");
@@ -817,7 +820,7 @@ function buildColumn3D(
 
   // shelves for this column (drawers sit per their bank placement; shelves go in the
   // zone left over — above the bank for bottom/custom, below it for top-aligned)
-  {
+  if (!isNarrowEmptyCabinet(cab)) {
     const dz = col.drawers.reduce((a, dd) => a + dd.frontHeight, 0);
     const bank = drawerBank(col, rowH, S);
     const aboveBank = col.drawerAlign !== "top";
@@ -906,7 +909,7 @@ function buildColumn3D(
   }
 
   // sub-sections — stacked drawers / shelves / fixed panels with dividers between
-  {
+  if (!isNarrowEmptyCabinet(cab)) {
     const subs = col.sub ?? [];
     if (subs.length > 0) {
       const subH = rowH / subs.length;
@@ -944,7 +947,7 @@ function buildColumn3D(
     }
   }
 
-  {
+  if (!isNarrowEmptyCabinet(cab)) {
     const hBox = resolveHiddenDrawerBox(col, cab, S, rowH);
     const activeDrawers = col.drawers.length > 0 ? col.drawers : hBox.effectiveDrawers;
     if (hBox.enabled) {
@@ -983,12 +986,16 @@ function buildColumn3D(
       }
       if (cab.isKitchen) {
         const slideCm = Math.round(dr.slideDepthCm ?? 50);
+        const hiddenDeduct = kitchenHiddenDeductMm(dr, drawerSettings);
+        const hiddenInsetZ = dr.hidden ? (drawerSettings.hiddenFrontInset || 30) : 0;
         const bd = Math.min(Math.max(drawerSettings.kitchenDrawerMinDepth, slideCm * 10 - drawerSettings.kitchenDrawerBottomDepthDeduct), d - drawerSettings.kitchenDrawerMinDepth);
-        const bot = box(w - drawerSettings.kitchenDrawerBottomWidthDeduct, drawerSettings.kitchenDrawerBoxThk * drawerSettings.kitchenDrawerBottomThicknessRatio, bd, drawerBoxMat, "drawer", false);
-        bot.position.set(0, -fh / 2 + drawerSettings.kitchenDrawerBottomYOffset, -S.mdfThk / 2 - gap - bd / 2);
+        const botW = Math.max(drawerSettings.kitchenDrawerMinWidth, w - drawerSettings.kitchenDrawerBottomWidthDeduct - hiddenDeduct);
+        const backW = Math.max(drawerSettings.kitchenDrawerMinWidth, w - drawerSettings.kitchenDrawerBackWidthDeduct - hiddenDeduct);
+        const bot = box(botW, drawerSettings.kitchenDrawerBoxThk * drawerSettings.kitchenDrawerBottomThicknessRatio, bd, drawerBoxMat, "drawer", false);
+        bot.position.set(0, -fh / 2 + drawerSettings.kitchenDrawerBottomYOffset, -S.mdfThk / 2 - gap - hiddenInsetZ - bd / 2);
         dg.add(bot);
-        const bk = box(w - drawerSettings.kitchenDrawerBackWidthDeduct, Math.min(drawerSettings.kitchenDrawerBackMaxHeight, fh * 0.5), drawerSettings.kitchenDrawerBoxThk * drawerSettings.kitchenDrawerBottomThicknessRatio, drawerBoxMat, "drawer", false);
-        bk.position.set(0, -fh / 2 + drawerSettings.kitchenDrawerBackYOffset, -S.mdfThk / 2 - gap - bd + drawerSettings.kitchenDrawerBackInset);
+        const bk = box(backW, Math.min(drawerSettings.kitchenDrawerBackMaxHeight, fh * 0.5), drawerSettings.kitchenDrawerBoxThk * drawerSettings.kitchenDrawerBottomThicknessRatio, drawerBoxMat, "drawer", false);
+        bk.position.set(0, -fh / 2 + drawerSettings.kitchenDrawerBackYOffset, -S.mdfThk / 2 - gap - hiddenInsetZ - bd + drawerSettings.kitchenDrawerBackInset);
         dg.add(bk);
         drawersAcc.push({ node: dg, baseZ: frontZ, dist: bd * 0.6, cur: 0 });
       } else {

@@ -10,6 +10,9 @@ import {
   findEnabled4mmFlatRouter,
   findEnabled6mmFlatRouter,
   findEnabledToolByNumber,
+  resolveAutoCutoutTool,
+  resolveAutoGrooveTool,
+  resolveAutoHoleTool,
 } from "./atcTools";
 
 export type ToolpathKind = "profile" | "cutout" | "hole" | "groove";
@@ -307,29 +310,37 @@ export function generateToolpaths(
   const paths: Toolpath[] = [];
   if (boundary) paths.push({ id: "part-profile", kind: "profile", stage: "profile", points: boundary, closed: true, toolNumber: cutTool.toolNumber, toolDiameter });
 
-  for (const cutout of part.cutouts ?? []) {
-    if (cutout.shape === "circle") {
-      const pathRadius = (cutout.diameter ?? 0) / 2 - radius;
-      if (pathRadius > 0) paths.push({ id: `cutout-${cutout.id}`, kind: "cutout", stage: "cutout", center: [cutout.x, cutout.y], radius: pathRadius, closed: true, toolNumber: cutTool.toolNumber, toolDiameter });
-    } else {
-      const points = rectanglePath(cutout.x, cutout.y, cutout.width ?? 0, cutout.height ?? 0, -radius);
-      if (points) paths.push({ id: `cutout-${cutout.id}`, kind: "cutout", stage: "cutout", points, closed: true, toolNumber: cutTool.toolNumber, toolDiameter });
-    }
-  }
-
-  const prefer4mmForAllHoles = Boolean(
-    default4mmRouter &&
+  const useAuto4635Rules = Boolean(
     profileObj &&
     (atcTooling ||
       profileObj.activeDrillToolNumber === 0 ||
       profileObj.controller === "syntec-atc" ||
       profileObj.toolLibraryId === CUSTOM_CNC_TOOL_LIBRARY_ID),
   );
+
+  for (const cutout of part.cutouts ?? []) {
+    const minSpan = cutout.shape === "circle"
+      ? (cutout.diameter ?? 0)
+      : Math.min(cutout.width ?? 0, cutout.height ?? 0);
+    const cutoutTool =
+      (!toolOverrides?.cutToolNumber && useAuto4635Rules
+        ? resolveAutoCutoutTool(profileObj, minSpan, cutTool)
+        : cutTool) ?? cutTool;
+    const cutoutRadius = cutoutTool.diameter / 2;
+    if (cutout.shape === "circle") {
+      const pathRadius = (cutout.diameter ?? 0) / 2 - cutoutRadius;
+      if (pathRadius > 0) paths.push({ id: `cutout-${cutout.id}`, kind: "cutout", stage: "cutout", center: [cutout.x, cutout.y], radius: pathRadius, closed: true, toolNumber: cutoutTool.toolNumber, toolDiameter: cutoutTool.diameter });
+    } else {
+      const points = rectanglePath(cutout.x, cutout.y, cutout.width ?? 0, cutout.height ?? 0, -cutoutRadius);
+      if (points) paths.push({ id: `cutout-${cutout.id}`, kind: "cutout", stage: "cutout", points, closed: true, toolNumber: cutoutTool.toolNumber, toolDiameter: cutoutTool.diameter });
+    }
+  }
+
   part.holes.forEach((hole, index) => {
     const assignedHoleTool =
       holeOverrideTool ??
-      (prefer4mmForAllHoles
-        ? default4mmRouter!
+      (useAuto4635Rules
+        ? resolveAutoHoleTool(profileObj, hole.dia, hole.kind, default4mmRouter ?? cutTool) ?? cutTool
         : atcTooling
           ? default4mmRouter ?? cutTool
           : drillTool.kind === "drill" && Math.abs(hole.dia - drillTool.diameter) <= 0.1
@@ -354,7 +365,7 @@ export function generateToolpaths(
     }
     const holeTool = assignedHoleTool;
     const pathRadius = (hole.dia - holeTool.diameter) / 2;
-    if (pathRadius > 0) {
+    if (pathRadius > 0.1) {
       const laneSpacing = holeTool.diameter * stepoverPercent(holeTool) / 100;
       const radii: number[] = [];
       for (let radius = pathRadius; radius > 0.1; radius -= laneSpacing) {
@@ -362,7 +373,7 @@ export function generateToolpaths(
       }
       // ArtCAM 2018 Offset Area Clearance: clear center core first, then step outward
       // from the innermost ring to the exact perimeter finish ring.
-      if (atcTooling || pathRadius > holeTool.diameter / 2) {
+      if (atcTooling || radii.length === 0 || pathRadius > holeTool.diameter / 2) {
         paths.push({
           id: `hole-${index}-center`,
           kind: "hole",
@@ -409,10 +420,13 @@ export function generateToolpaths(
     if (isDrawerGroove) {
       grooveTool =
         drawerGrooveOverrideTool ??
-        default4mmRouter ??
-        (cutTool.diameter <= groove.width + 0.01 ? cutTool : grooveTool);
+        (useAuto4635Rules
+          ? resolveAutoGrooveTool(profileObj, groove.width, groove.kind, cutTool) ?? cutTool
+          : default4mmRouter ?? (cutTool.diameter <= groove.width + 0.01 ? cutTool : grooveTool));
     } else if (linearGrooveOverrideTool && linearGrooveOverrideTool.diameter <= groove.width + 0.01) {
       grooveTool = linearGrooveOverrideTool;
+    } else if (useAuto4635Rules) {
+      grooveTool = resolveAutoGrooveTool(profileObj, groove.width, groove.kind, cutTool) ?? default6mmRouter ?? default4mmRouter ?? cutTool;
     } else if (profileObj && groove.width >= 6 - 0.01 && (Math.abs(cutTool.diameter - 6) <= 0.1 || cutTool.diameter > 6)) {
       const preferred6mm =
         Math.abs(cutTool.diameter - 6) <= 0.1 && cutTool.toolShape !== "ball-nose"
@@ -667,7 +681,7 @@ export function validateToolpathSetup(part: Part, profile: MachineToolProfile, s
     const groovePath = paths.find((path) => path.id.startsWith(`groove-${index}-`));
     const grooveTool = groovePath ? profile.tools?.find((tool) => tool.toolNumber === groovePath.toolNumber) : undefined;
     const tool = grooveTool ?? cutTool;
-    if (groove.width < tool.diameter) issues.push({ level: "error", message: `${groove.kind === "slot" ? "Slot" : "Groove"} width ${groove.width}mm is smaller than T${tool.toolNumber} (Ø${tool.diameter}mm).` });
+    if (groove.width + 0.01 < tool.diameter) issues.push({ level: "error", message: `${groove.kind === "slot" ? "Slot" : "Groove"} width ${groove.width}mm is smaller than T${tool.toolNumber} (Ø${tool.diameter}mm).` });
   });
 
   const stockLeft = (part.w - setup.stockWidth) / 2;

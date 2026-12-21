@@ -882,7 +882,59 @@ export function QuickAddWizardModal({
                     </label>
                   </div>
 
-                  {customCab.hasBack !== false && (
+                  {(() => {
+                    const resolved = resolveCabinetMethod(customCab, settings);
+                    const isBottom =
+                      resolved.structure.topPriority === "overpass" &&
+                      resolved.structure.bottomPriority === "overpass";
+                    const isTop =
+                      resolved.structure.topPriority === "underpass" &&
+                      resolved.structure.bottomPriority === "underpass";
+                    return (
+                      <div className="flex flex-wrap items-center gap-2 text-[11.5px]">
+                        <span className="text-ink-400">Box type:</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateCustom((prev) => ({
+                              ...prev,
+                              structureOverride: { ...(prev.structureOverride ?? {}), topPriority: "overpass", bottomPriority: "overpass" },
+                            }))
+                          }
+                          className={`rounded border px-2.5 py-0.5 text-[11px] font-medium ${
+                            isBottom
+                              ? "border-sky-500 bg-sky-500/15 text-sky-800 dark:text-sky-200"
+                              : "border-slate-200 dark:border-white/[0.08] bg-white dark:bg-ink-900 text-ink-300"
+                          }`}
+                        >
+                          Bottom Kitchen (H−33 · Y−16.5)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateCustom((prev) => ({
+                              ...prev,
+                              structureOverride: { ...(prev.structureOverride ?? {}), topPriority: "underpass", bottomPriority: "underpass" },
+                            }))
+                          }
+                          className={`rounded border px-2.5 py-0.5 text-[11px] font-medium ${
+                            isTop
+                              ? "border-sky-500 bg-sky-500/15 text-sky-800 dark:text-sky-200"
+                              : "border-slate-200 dark:border-white/[0.08] bg-white dark:bg-ink-900 text-ink-300"
+                          }`}
+                        >
+                          Top Kitchen (W−33 · Y−0)
+                        </button>
+                        {customCab.width < 200 && (
+                          <span className="rounded border border-amber-500/40 bg-amber-50 dark:bg-amber-400/10 px-2 py-0.5 text-[10.5px] font-medium text-amber-800 dark:text-amber-200">
+                            &lt; 200mm: empty cabinet, no back
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })()}
+
+                  {customCab.hasBack !== false && customCab.width >= 200 && (
                     <div className="flex items-center gap-2 text-[11.5px]">
                       <span className="text-ink-400">Back sheet:</span>
                       {(["veneer", "plywood"] as const).map((bm) => (

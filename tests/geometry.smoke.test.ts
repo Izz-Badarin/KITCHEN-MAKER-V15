@@ -8,7 +8,7 @@ import { explodedReportHtml } from "../src/lib/explodedReport";
 import { bomCostKey, formatBomMoney, normalizeBomCurrency, sanitizeBomUnitCosts } from "../src/lib/bomCosting";
 import * as THREE from "three";
 import { OBJExporter } from "three/examples/jsm/exporters/OBJExporter.js";
-import { allParts, allPartsMerged, applyManualRotation, backThkOf, bandLengthMm, canonicalPartId, carcassDepth, coverCenterX, coverPanelDims, doorDims, doorMaterial, drillOps, frontThk, fullDoorAutoDims, generateCabinetParts, generatePanelParts, glassDoorRefs, kickH, partToggleId, railShelfYs, resolveSlidePatternX, rotatePartManual, rotatePartOnce, stackOn, stackedHeights, totalBandingM, validateCabinet } from "../src/lib/model";
+import { allParts, allPartsMerged, allProjectPartsMerged, applyManualRotation, backThkOf, bandLengthMm, canonicalPartId, carcassDepth, coverCenterX, coverPanelDims, doorDims, doorMaterial, drillOps, frontThk, fullDoorAutoDims, generateCabinetParts, generatePanelParts, glassDoorRefs, kickH, partToggleId, railShelfYs, resolveSlidePatternX, rotatePartManual, rotatePartOnce, stackOn, stackedHeights, totalBandingM, validateCabinet } from "../src/lib/model";
 import type { Cabinet, PanelItem, Part } from "../src/types";
 import { nestParts, layoutIsValid, sheetDimsFor, drawerSlideGrooveGeometry } from "../src/lib/nesting";
 import type { Settings } from "../src/types";
@@ -1697,6 +1697,107 @@ const overrideRoundTrip = (async () => {
   const prof = S.machineProfiles[0];
   check("profile start: portrait 1220×2440 uses bottom short edge (node 1)", cncSheetDefaultStartNodes(portraitSheet, prof, 10, [0])[0] === 1);
   check("profile start: landscape 3050×1220 uses left short edge (node 7)", cncSheetDefaultStartNodes(landscapeSheet, prof, 10, [0])[0] === 7);
+
+  // 6. محمد القرناوي Bottom Kitchen (overpass: H-33, Y-16.5) vs Top Kitchen (underpass: W-33, Y-0)
+  const qS = { ...S, activeMethodId: QARNAWI_METHOD_ID, bodyThk: 16.5 };
+  const mkQKitchen = (override?: Cabinet["structureOverride"], width = 600): Cabinet => {
+    const c = makeCabinet("base", width, 720, 560, "Q Kitchen", qS, { hasToeKick: false });
+    c.width = width;
+    c.height = 720;
+    c.depth = 560;
+    c.kick = false;
+    c.isKitchen = true;
+    c.hasBack = true;
+    c.methodId = QARNAWI_METHOD_ID;
+    c.structureOverride = override ?? null;
+    c.rows = [
+      {
+        id: "rq",
+        h: 720,
+        columns: [
+          {
+            id: "cq",
+            width: 0,
+            shelves: 0,
+            shelfMode: "auto",
+            rail: "off",
+            door: null,
+            drawers: [
+              { id: "d1", frontHeight: 140, hidden: false, slideDepthCm: 50 },
+              { id: "d2", frontHeight: 280, hidden: false, slideDepthCm: 50 },
+              { id: "d3", frontHeight: 300, hidden: false, slideDepthCm: 50 },
+            ],
+            fixed: false,
+            sub: [],
+          },
+        ],
+      },
+    ];
+    return c;
+  };
+  const qBotParts = generateCabinetParts(mkQKitchen({ topPriority: "overpass", bottomPriority: "overpass" }), qS);
+  const qBotSide = qBotParts.find((p) => p.name === "Side panel L")!;
+  const qBotTop = qBotParts.find((p) => p.name === "Top")!;
+  const qBotYs = [...new Set(qBotSide.holes.filter((h) => h.kind === "slide").map((h) => Number(h.y.toFixed(1))))].sort((a, b) => a - b);
+  check("Bottom Kitchen: Top = W (600) & Side H = H-33 (687)", qBotTop.w === 600 && qBotSide.h === 687, `top=${qBotTop.w} sideH=${qBotSide.h}`);
+  check("Bottom Kitchen: kitchen slide-hole Y = [58.5, 198.5, 458.5] (single -16.5mm)", JSON.stringify(qBotYs) === JSON.stringify([58.5, 198.5, 458.5]), JSON.stringify(qBotYs));
+
+  const qTopParts = generateCabinetParts(mkQKitchen({ topPriority: "underpass", bottomPriority: "underpass" }), qS);
+  const qTopSide = qTopParts.find((p) => p.name === "Side panel L")!;
+  const qTopTop = qTopParts.find((p) => p.name === "Top")!;
+  const qTopYs = [...new Set(qTopSide.holes.filter((h) => h.kind === "slide").map((h) => Number(h.y.toFixed(1))))].sort((a, b) => a - b);
+  check("Top Kitchen: Top = W-33 (567) & Side H = H (720)", qTopTop.w === 567 && qTopSide.h === 720, `top=${qTopTop.w} sideH=${qTopSide.h}`);
+  check("Top Kitchen: kitchen slide-hole Y = [75, 215, 475] (0mm offset)", JSON.stringify(qTopYs) === JSON.stringify([75, 215, 475]), JSON.stringify(qTopYs));
+
+  // 7. Narrow cabinet (< 200mm): auto-empty and backless; >= 200mm restores normal parts
+  const mkNarrowTest = (width: number): Cabinet => {
+    const c = makeCabinet("base", width, 720, 560, "Narrow Test", qS, { hasToeKick: false });
+    c.width = width;
+    c.height = 720;
+    c.depth = 560;
+    c.kick = false;
+    c.hasBack = true;
+    c.methodId = QARNAWI_METHOD_ID;
+    c.rows = [
+      {
+        id: "rn",
+        h: 720,
+        columns: [
+          { id: "cn", width: 0, shelves: 2, shelfMode: "auto", rail: "suits", door: null, drawers: [], fixed: false, sub: [] },
+        ],
+      },
+    ];
+    return c;
+  };
+  const parts199 = generateCabinetParts(mkNarrowTest(199), qS);
+  const side199 = parts199.find((p) => p.name === "Side panel L")!;
+  check("Narrow 199mm: no back, no shelves, no rail holes", !parts199.some((p) => /back|shelf/i.test(p.name)) && side199.holes.length === 0, parts199.map((p) => p.name).join(","));
+  const parts200 = generateCabinetParts(mkNarrowTest(200), qS);
+  check("Width 200mm: restores back and shelves", parts200.some((p) => p.name === "Back") && parts200.some((p) => p.name.startsWith("Shelf")), parts200.map((p) => p.name).join(","));
+
+  // 8. Kitchen hidden drawers: Normal (0) vs HALF HIDDEN (-25mm) vs FULL HIDDEN (-50mm)
+  const qHiddenCab = mkQKitchen({ topPriority: "overpass", bottomPriority: "overpass" }, 600);
+  qHiddenCab.rows[0].columns[0].drawers = [
+    { id: "hn", frontHeight: 180, hidden: false, slideDepthCm: 50 },
+    { id: "hh", frontHeight: 180, hidden: true, hiddenDeductMode: "half", slideDepthCm: 50 },
+    { id: "hf", frontHeight: 180, hidden: true, hiddenDeductMode: "full", slideDepthCm: 50 },
+  ];
+  const qHiddenParts = generateCabinetParts(qHiddenCab, qS);
+  const nBot = qHiddenParts.find((p) => p.name.includes("Kitchen drawer bottom") && p.name.includes("#1"))!;
+  const nBack = qHiddenParts.find((p) => p.name.includes("Kitchen drawer back") && p.name.includes("#1"))!;
+  const hBot = qHiddenParts.find((p) => p.name.includes("Half hidden kitchen drawer bottom") && p.name.includes("#2"))!;
+  const hBack = qHiddenParts.find((p) => p.name.includes("Half hidden kitchen drawer back") && p.name.includes("#2"))!;
+  const fBot = qHiddenParts.find((p) => p.name.includes("Full hidden kitchen drawer bottom") && p.name.includes("#3"))!;
+  const fBack = qHiddenParts.find((p) => p.name.includes("Full hidden kitchen drawer back") && p.name.includes("#3"))!;
+  check("Kitchen Normal drawer (faceW=600): bottom=492 back=480", !!nBot && !!nBack && nBot.w === 492 && nBack.w === 480, `${nBot?.w}/${nBack?.w}`);
+  check("Kitchen HALF HIDDEN (-25mm): bottom=467 back=455", !!hBot && !!hBack && hBot.w === 467 && hBack.w === 455, `${hBot?.w}/${hBack?.w}`);
+  check("Kitchen FULL HIDDEN (-50mm): bottom=442 back=430", !!fBot && !!fBack && fBot.w === 442 && fBack.w === 430, `${fBot?.w}/${fBack?.w}`);
+
+  // 9. Cut List custom part (PanelItem) flows through allProjectPartsMerged
+  const customPanel: PanelItem = { id: "cut-custom-1", name: "Filler Strip", w: 720, h: 90, thk: 19, material: "mdf", finish: "oak", grain: true, pack: 2 };
+  const mergedWithCustom = allProjectPartsMerged([], qS, null, {}, [customPanel]);
+  const foundCustom = mergedWithCustom.find((p) => p.cabId === "panel:cut-custom-1");
+  check("Cut List custom part flows with exact size, material, qty & grain", !!foundCustom && Math.min(foundCustom.w, foundCustom.h) === 90 && Math.max(foundCustom.w, foundCustom.h) === 720 && foundCustom.thickness === 19 && foundCustom.material === "mdf" && foundCustom.qty === 2 && foundCustom.grain === true, JSON.stringify(foundCustom));
 }
 
 Promise.all([autoShotTest, roundTripPanels, drawerRegression, overrideRoundTrip]).then(() => {

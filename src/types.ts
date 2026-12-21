@@ -24,6 +24,8 @@ export interface DrawerSpec {
   id: string;
   frontHeight: number;
   hidden: boolean;
+  /** Hidden drawer deduction mode: "full" (−50mm, default) or "half" (−25mm). */
+  hiddenDeductMode?: "full" | "half";
   slideDepthCm: number;
   /** Kitchen drawer hole rule: true/false overrides the automatic last-drawer selection. */
   isLastDrawer?: boolean;
@@ -646,6 +648,7 @@ export interface MachineToolProfile {
   routerPlunge4500MigratedV1?: boolean;
   /** Tracks one-time migration enforcing >= 9000 mm/min feed and >= 5000 mm/min plunge across all active bits. */
   minFeed9000Plunge5000MigratedV1?: boolean;
+  hingeT15MigratedV1?: boolean;
 }
 
 export type CncController = "grbl" | "mach3" | "linuxcnc" | "syntec-atc" | "artcam-atc" | "iso-tap";
@@ -1240,13 +1243,13 @@ export type CncMaterialZZero = "top" | "bottom";
 export type CutBitMode = "auto-from-gap" | "force-4mm" | "force-6mm" | "manual";
 
 export interface CncJobToolOverrides {
-  /** Optional explicit ATC tool slot for shelf/slide/hinge/clamp/through holes (default: enabled 4mm flat router). */
+  /** Optional explicit ATC tool slot overriding automatic hole rules (≤6mm → 4mm, >6–12mm → 6mm, Ø35mm hinge cup → T15/35mm). */
   holeToolNumber?: number;
-  /** Optional explicit ATC tool slot for drawer-bottom grooves (default: enabled 4mm flat router). */
+  /** Optional explicit ATC tool slot overriding automatic drawer-groove rules (≤6mm → 4mm, >6mm → 6mm). */
   drawerGrooveToolNumber?: number;
-  /** Optional explicit ATC tool slot for linear/back grooves (default: active cut tool / 6mm T6 when ≥6mm). */
+  /** Optional explicit ATC tool slot overriding automatic linear/back-groove rules (slot → 6mm, back ≤6mm → 4mm, >6mm → 6mm). */
   linearGrooveToolNumber?: number;
-  /** Optional explicit ATC tool slot for outer profiles & cutouts (default: resolved from CutBitMode). */
+  /** Optional explicit ATC tool slot for outer profiles & cutouts (default: resolved from CutBitMode / 6mm for >6mm cutouts). */
   cutToolNumber?: number;
 }
 
@@ -1280,8 +1283,9 @@ export interface CncSimulationSettings {
   /** Emit G61 exact-stop mode (off by default to match Syntec E60 G90 G80 G54 reference format) */
   exactStopG61?: boolean;
   exactStopMigratedV1?: boolean;
-  /** Automatic 4mm / 6mm (T6) / custom bit selection mode for outer cuts & linear grooves */
+  /** Automatic 4mm / 6mm (T6) / T15 (35mm) bit selection mode for outer cuts & linear grooves */
   cutBitMode?: CutBitMode;
+  tooling4635MigratedV1?: boolean;
   holeToolNumber?: number;
   drawerGrooveToolNumber?: number;
   linearGrooveToolNumber?: number;

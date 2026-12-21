@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, FileImage, Layers2, Paintbrush, RotateCcw, RotateCw, Ruler, X } from "lucide-react";
 import type { Cabinet, PanelItem, Settings } from "../types";
-import { backThkOf, collectDoorObstacleBands, columnFaceWidth, columnHasDrawers, columnLayout, coverPanelDims, doorDims, drawerBank, effectiveHingeCount, hingeCupYs, kickH, mdfBanded, railShelfYs, resolveHiddenDrawerBox, solveMdfHingePositions, stackOn, stackedHeights } from "../lib/model";
+import { backThkOf, collectDoorObstacleBands, columnFaceWidth, columnHasDrawers, columnLayout, coverPanelDims, doorDims, drawerBank, effectiveHasBack, effectiveHingeCount, hingeCupYs, kickH, mdfBanded, railShelfYs, resolveHiddenDrawerBox, solveMdfHingePositions, stackOn, stackedHeights } from "../lib/model";
 import { Btn, Empty } from "../components/ui";
 import { CabinetMaterialStudio } from "../components/CabinetMaterialStudio";
 import { downloadRaw, frontElevationDxf, frontElevationHtml, openPrintWindow } from "../lib/export";
@@ -1458,7 +1458,7 @@ export function buildSideSvg(cabs: Cabinet[], S: Settings, panels: PanelItem[] =
     out += `<rect x="${f(x)}" y="${f(top)}" width="${f(dw)}" height="${f(Hc * sc)}" fill="${pal.carcassFill}" stroke="${pal.carcassStroke}" stroke-width="1.6"/>`;
     // back at the rear — thin veneer sheet, or full plywood thickness when this
     // cabinet's back material is switched to plywood (matches the cut part)
-    if (cab.hasBack !== false) {
+    if (effectiveHasBack(cab)) {
       const backT = backThkOf(cab, S);
       out += `<rect x="${f(x)}" y="${f(top)}" width="${f(backT * sc)}" height="${f((Hc - kick) * sc)}" fill="${pal.backStrip}" stroke="${pal.floor}" stroke-width="0.7"/>`;
     }

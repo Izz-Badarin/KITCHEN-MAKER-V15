@@ -38,6 +38,9 @@ var ATC_SHELF_DRAWER_HOLE_DEPTH = 12;
 var ATC_DRAWER_SLOT_DEPTH = 10;
 var ATC_DEFAULT_STEPOVER_PERCENT = 30;
 var ATC_MM_PER_SECOND_TO_MM_PER_MINUTE = 60;
+var ATC_HINGE_CUP_PREFERRED_TOOL_NUMBER = 15;
+var MIN_CNC_FEED_RATE = 9e3;
+var MIN_CNC_PLUNGE_RATE = 5e3;
 var ATC_TOOL_LIBRARY = [
   { toolNumber: 3, name: "T3 End Mill 12.7 mm", diameter: 12.7, toolShape: "end-mill", sourceStepOverMm: 3.175, sourceSpindleSpeedRpm: 15e3, sourceFeedRateMmPerSec: 100, sourcePlungeRateMmPerSec: 75, sourceDescription: "End mill can be used for Roughing, Area Clearance, Cutouts, Inlays and Profiling" },
   { toolNumber: 4, name: "T4 End Mill 4mm", diameter: 4, toolShape: "end-mill", sourceStepOverMm: 1.6, sourceSpindleSpeedRpm: 15e3, sourceFeedRateMmPerSec: 100, sourcePlungeRateMmPerSec: 75, sourceDescription: "End mill can be used for Roughing, Area Clearance, Cutouts, Inlays and Profiling" },
@@ -110,13 +113,67 @@ function createSyntecAtcProfile(id) {
     activeDrillToolNumber: 0
   };
 }
+function createDefaultDustHoseConfig() {
+  return {
+    mode: "auto-plc",
+    spindleOpenMCode: "",
+    spindleCloseMCode: "",
+    drillOpenMCode: "",
+    drillCloseMCode: "",
+    dwellSeconds: 0
+  };
+}
+function createFlat6mmT6Slot() {
+  return {
+    toolNumber: 6,
+    toolId: "TL-06-FLAT6",
+    name: "T6 Flat Router \xD86mm",
+    kind: "router",
+    toolShape: "grooving-cutter",
+    holderInfo: "ISO30-ER32 Collet 6mm",
+    enabled: true,
+    diameter: 6,
+    cuttingLength: 24,
+    overallLength: 70,
+    rotationDir: "CW",
+    compatibleMaterials: ["plywood", "mdf", "back"],
+    maxStepDown: 9,
+    stepOverPercent: 30,
+    spindleSpeed: 15e3,
+    feedRate: 9e3,
+    plungeRate: 5e3
+  };
+}
+function createHinge35mmT15Slot() {
+  return {
+    toolNumber: 15,
+    toolId: "TL-15-HINGE35",
+    name: "T15 Hinge Boring \xD835mm",
+    kind: "drill",
+    toolShape: "hinge-boring",
+    holderInfo: "ISO30 Boring Arbor 10mm Shank",
+    enabled: true,
+    diameter: 35,
+    cuttingLength: 20,
+    overallLength: 70,
+    rotationDir: "CW",
+    compatibleMaterials: ["plywood", "mdf", "back"],
+    maxStepDown: 15,
+    stepOverPercent: 100,
+    spindleSpeed: 4500,
+    feedRate: 9e3,
+    plungeRate: 5e3
+  };
+}
 function createDefaultExtensionDrillUnit() {
   return {
     enabled: true,
     unitName: "Extension Drill Set Unit (9V + 6H Boring Block)",
+    drillToolCode: "T21",
     rpm: 4500,
-    plungeRate: 2500,
+    plungeRate: 5e3,
     safeRetractMm: 45,
+    dustHose: createDefaultDustHoseConfig(),
     verticalSpindles: [
       { id: "v1", label: "V1 \xD85mm System-32 X0", orientation: "vertical", diameter: 5, offsetX: 0, offsetY: 0, maxDepth: 45, spindleCode: "T101", enabled: true },
       { id: "v2", label: "V2 \xD85mm System-32 X32", orientation: "vertical", diameter: 5, offsetX: 32, offsetY: 0, maxDepth: 45, spindleCode: "T102", enabled: true },
@@ -146,59 +203,59 @@ var QARNAWI_MACHINE_PROFILE_ID = "syntec-qarnawi-20";
 function buildFullCabinet12ToolRack() {
   const allMat = ["plywood", "mdf", "back"];
   return [
-    { toolNumber: 1, toolId: "TL-01-COMP6", name: "T1 Compression \xD86mm", kind: "router", toolShape: "compression", holderInfo: "ISO30-ER32 Collet 6mm", enabled: true, diameter: 6, cuttingLength: 24, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 9, stepOverPercent: 30, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 4500 },
-    { toolNumber: 2, toolId: "TL-02-COMP8", name: "T2 Compression \xD88mm", kind: "router", toolShape: "compression", holderInfo: "ISO30-ER32 Collet 8mm", enabled: true, diameter: 8, cuttingLength: 32, overallLength: 80, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 10, stepOverPercent: 30, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 4500 },
-    { toolNumber: 3, toolId: "TL-03-EM12", name: "T3 End Mill \xD812.7mm", kind: "router", toolShape: "end-mill", holderInfo: "ISO30-ER32 Collet 12.7mm", enabled: true, diameter: 12.7, cuttingLength: 35, overallLength: 85, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 12, stepOverPercent: 30, spindleSpeed: 16e3, feedRate: 9e3, plungeRate: 4500 },
-    { toolNumber: 4, toolId: "TL-04-SLOT4", name: "4.000 mm dia. slot drill", kind: "router", toolShape: "slot-drill", holderInfo: "ISO30-ER32 Collet 4mm (Verified K4)", enabled: true, diameter: 4, cuttingLength: 24, overallLength: 60, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8.25, stepOverPercent: 30, spindleSpeed: 15e3, feedRate: 9e3, plungeRate: 4500 },
-    { toolNumber: 5, toolId: "TL-05-UP5", name: "T5 Upcut Groove \xD85mm", kind: "router", toolShape: "upcut", holderInfo: "ISO30-ER32 Collet 5mm", enabled: true, diameter: 5, cuttingLength: 22, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 6, stepOverPercent: 30, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 4500 },
-    { toolNumber: 6, toolId: "TL-06-BALL6", name: "T6 Ball Nose \xD86mm", kind: "router", toolShape: "ball-nose", holderInfo: "ISO30-ER32 Collet 6mm", enabled: true, diameter: 6, cuttingLength: 22, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 4, stepOverPercent: 20, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 4500 },
-    { toolNumber: 7, toolId: "TL-07-HINGE35", name: "T7 Hinge Boring \xD835mm", kind: "drill", toolShape: "hinge-boring", holderInfo: "ISO30 Boring Arbor 10mm Shank", enabled: true, diameter: 35, cuttingLength: 20, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 15, stepOverPercent: 100, spindleSpeed: 4500, feedRate: 1800, plungeRate: 1500 },
-    { toolNumber: 8, toolId: "TL-08-DRILL5", name: "T8 Brad-Point Drill \xD85mm", kind: "drill", toolShape: "drill", holderInfo: "ISO30-ER32 Collet 5mm", enabled: true, diameter: 5, cuttingLength: 35, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 15, stepOverPercent: 100, spindleSpeed: 6e3, feedRate: 2e3, plungeRate: 2400 },
-    { toolNumber: 9, toolId: "TL-09-GROOVE8", name: "T9 Grooving Cutter \xD88mm", kind: "router", toolShape: "grooving-cutter", holderInfo: "ISO30-ER32 Collet 8mm", enabled: true, diameter: 8, cuttingLength: 25, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8, stepOverPercent: 30, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 4500 },
-    { toolNumber: 10, toolId: "TL-10-DRILL10", name: "T10 Dowel/Clamp Drill \xD810mm", kind: "drill", toolShape: "drill", holderInfo: "ISO30-ER32 Collet 10mm", enabled: true, diameter: 10, cuttingLength: 40, overallLength: 75, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 18, stepOverPercent: 100, spindleSpeed: 5e3, feedRate: 2e3, plungeRate: 2e3 },
-    { toolNumber: 11, toolId: "TL-11-VBIT32", name: "T11 V-Bit 90\xB0 \xD832mm", kind: "router", toolShape: "v-bit", holderInfo: "ISO30-ER32 Collet 12mm", enabled: true, diameter: 32, cuttingLength: 16, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 4, stepOverPercent: 25, spindleSpeed: 16e3, feedRate: 9e3, plungeRate: 4500 },
-    { toolNumber: 12, toolId: "TL-12-SHAKER19", name: "T12 Pocket Clear \xD819.05mm", kind: "router", toolShape: "end-mill", holderInfo: "ISO30-ER32 Collet 12.7mm", enabled: true, diameter: 19.05, cuttingLength: 30, overallLength: 75, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8, stepOverPercent: 30, spindleSpeed: 16e3, feedRate: 9e3, plungeRate: 4500 }
+    { toolNumber: 1, toolId: "TL-01-COMP6", name: "T1 Compression \xD86mm", kind: "router", toolShape: "compression", holderInfo: "ISO30-ER32 Collet 6mm", enabled: true, diameter: 6, cuttingLength: 24, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 9, stepOverPercent: 30, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 5e3 },
+    { toolNumber: 2, toolId: "TL-02-COMP8", name: "T2 Compression \xD88mm", kind: "router", toolShape: "compression", holderInfo: "ISO30-ER32 Collet 8mm", enabled: true, diameter: 8, cuttingLength: 32, overallLength: 80, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 10, stepOverPercent: 30, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 5e3 },
+    { toolNumber: 3, toolId: "TL-03-EM12", name: "T3 End Mill \xD812.7mm", kind: "router", toolShape: "end-mill", holderInfo: "ISO30-ER32 Collet 12.7mm", enabled: true, diameter: 12.7, cuttingLength: 35, overallLength: 85, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 12, stepOverPercent: 30, spindleSpeed: 16e3, feedRate: 9e3, plungeRate: 5e3 },
+    { toolNumber: 4, toolId: "TL-04-SLOT4", name: "4.000 mm dia. slot drill", kind: "router", toolShape: "slot-drill", holderInfo: "ISO30-ER32 Collet 4mm (Verified K4)", enabled: true, diameter: 4, cuttingLength: 24, overallLength: 60, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8.25, stepOverPercent: 30, spindleSpeed: 15e3, feedRate: 9e3, plungeRate: 5e3 },
+    { toolNumber: 5, toolId: "TL-05-UP5", name: "T5 Upcut Groove \xD85mm", kind: "router", toolShape: "upcut", holderInfo: "ISO30-ER32 Collet 5mm", enabled: true, diameter: 5, cuttingLength: 22, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 6, stepOverPercent: 30, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 5e3 },
+    createFlat6mmT6Slot(),
+    { toolNumber: 7, toolId: "TL-07-HINGE35", name: "T7 Hinge Boring \xD835mm", kind: "drill", toolShape: "hinge-boring", holderInfo: "ISO30 Boring Arbor 10mm Shank", enabled: true, diameter: 35, cuttingLength: 20, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 15, stepOverPercent: 100, spindleSpeed: 4500, feedRate: 9e3, plungeRate: 5e3 },
+    { toolNumber: 8, toolId: "TL-08-DRILL5", name: "T8 Brad-Point Drill \xD85mm", kind: "drill", toolShape: "drill", holderInfo: "ISO30-ER32 Collet 5mm", enabled: true, diameter: 5, cuttingLength: 35, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 15, stepOverPercent: 100, spindleSpeed: 6e3, feedRate: 9e3, plungeRate: 5e3 },
+    { toolNumber: 9, toolId: "TL-09-GROOVE8", name: "T9 Grooving Cutter \xD88mm", kind: "router", toolShape: "grooving-cutter", holderInfo: "ISO30-ER32 Collet 8mm", enabled: true, diameter: 8, cuttingLength: 25, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8, stepOverPercent: 30, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 5e3 },
+    { toolNumber: 10, toolId: "TL-10-DRILL10", name: "T10 Dowel/Clamp Drill \xD810mm", kind: "drill", toolShape: "drill", holderInfo: "ISO30-ER32 Collet 10mm", enabled: true, diameter: 10, cuttingLength: 40, overallLength: 75, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 18, stepOverPercent: 100, spindleSpeed: 5e3, feedRate: 9e3, plungeRate: 5e3 },
+    { toolNumber: 11, toolId: "TL-11-VBIT32", name: "T11 V-Bit 90\xB0 \xD832mm", kind: "router", toolShape: "v-bit", holderInfo: "ISO30-ER32 Collet 12mm", enabled: true, diameter: 32, cuttingLength: 16, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 4, stepOverPercent: 25, spindleSpeed: 16e3, feedRate: 9e3, plungeRate: 5e3 },
+    { toolNumber: 12, toolId: "TL-12-SHAKER19", name: "T12 Pocket Clear \xD819.05mm", kind: "router", toolShape: "end-mill", holderInfo: "ISO30-ER32 Collet 12.7mm", enabled: true, diameter: 19.05, cuttingLength: 30, overallLength: 75, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8, stepOverPercent: 30, spindleSpeed: 16e3, feedRate: 9e3, plungeRate: 5e3 }
   ];
 }
 function buildFullCabinet20ToolRack() {
   const allMat = ["plywood", "mdf", "back"];
   return [
-    { toolNumber: 1, toolId: "TL-01-COMP6", name: "T1 Compression \xD86mm", kind: "router", toolShape: "compression", holderInfo: "ISO30-ER32 Collet 6mm", enabled: true, diameter: 6, cuttingLength: 24, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 9, stepOverPercent: 30, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 4500 },
-    { toolNumber: 2, toolId: "TL-02-SLOT4", name: "4.000 mm dia. slot drill", kind: "router", toolShape: "slot-drill", holderInfo: "ISO30-ER32 Collet 4mm (S1-S11/V1-V6)", enabled: true, diameter: 4, cuttingLength: 24, overallLength: 60, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8.25, stepOverPercent: 30, spindleSpeed: 15e3, feedRate: 9e3, plungeRate: 4500 },
-    { toolNumber: 3, toolId: "TL-03-COMP8", name: "T3 Compression \xD88mm", kind: "router", toolShape: "compression", holderInfo: "ISO30-ER32 Collet 8mm", enabled: true, diameter: 8, cuttingLength: 32, overallLength: 80, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 10, stepOverPercent: 30, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 4500 },
-    { toolNumber: 4, toolId: "TL-04-EM10", name: "T4 End Mill \xD810mm", kind: "router", toolShape: "end-mill", holderInfo: "ISO30-ER32 Collet 10mm", enabled: true, diameter: 10, cuttingLength: 32, overallLength: 80, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 10, stepOverPercent: 30, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 4500 },
-    { toolNumber: 5, toolId: "TL-05-UP5", name: "T5 Upcut Groove \xD85mm", kind: "router", toolShape: "upcut", holderInfo: "ISO30-ER32 Collet 5mm", enabled: true, diameter: 5, cuttingLength: 22, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 6, stepOverPercent: 30, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 4500 },
-    { toolNumber: 6, toolId: "TL-06-BALL6", name: "T6 Ball Nose \xD86mm", kind: "router", toolShape: "ball-nose", holderInfo: "ISO30-ER32 Collet 6mm", enabled: true, diameter: 6, cuttingLength: 22, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 4, stepOverPercent: 20, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 4500 },
-    { toolNumber: 7, toolId: "TL-07-HINGE35", name: "T7 Hinge Boring \xD835mm", kind: "drill", toolShape: "hinge-boring", holderInfo: "ISO30 Boring Arbor 10mm Shank", enabled: true, diameter: 35, cuttingLength: 20, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 15, stepOverPercent: 100, spindleSpeed: 4500, feedRate: 1800, plungeRate: 1500 },
-    { toolNumber: 8, toolId: "TL-08-DRILL5", name: "T8 Brad-Point Drill \xD85mm", kind: "drill", toolShape: "drill", holderInfo: "ISO30-ER32 Collet 5mm", enabled: true, diameter: 5, cuttingLength: 35, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 15, stepOverPercent: 100, spindleSpeed: 6e3, feedRate: 2e3, plungeRate: 2400 },
-    { toolNumber: 9, toolId: "TL-09-GROOVE8", name: "T9 Grooving Cutter \xD88mm", kind: "router", toolShape: "grooving-cutter", holderInfo: "ISO30-ER32 Collet 8mm", enabled: true, diameter: 8, cuttingLength: 25, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8, stepOverPercent: 30, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 4500 },
-    { toolNumber: 10, toolId: "TL-10-DRILL10", name: "T10 Dowel/Clamp Drill \xD810mm", kind: "drill", toolShape: "drill", holderInfo: "ISO30-ER32 Collet 10mm", enabled: true, diameter: 10, cuttingLength: 40, overallLength: 75, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 18, stepOverPercent: 100, spindleSpeed: 5e3, feedRate: 2e3, plungeRate: 2e3 },
-    { toolNumber: 11, toolId: "TL-11-VBIT32", name: "T11 V-Bit 90\xB0 \xD832mm", kind: "router", toolShape: "v-bit", holderInfo: "ISO30-ER32 Collet 12mm", enabled: true, diameter: 32, cuttingLength: 16, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 4, stepOverPercent: 25, spindleSpeed: 16e3, feedRate: 9e3, plungeRate: 4500 },
-    { toolNumber: 12, toolId: "TL-12-SHAKER19", name: "T12 Pocket Clear \xD819.05mm", kind: "router", toolShape: "end-mill", holderInfo: "ISO30-ER32 Collet 12.7mm", enabled: true, diameter: 19.05, cuttingLength: 30, overallLength: 75, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8, stepOverPercent: 30, spindleSpeed: 16e3, feedRate: 9e3, plungeRate: 4500 },
-    { toolNumber: 13, toolId: "TL-13-EM12", name: "T13 End Mill \xD812.7mm", kind: "router", toolShape: "end-mill", holderInfo: "ISO30-ER32 Collet 12.7mm", enabled: true, diameter: 12.7, cuttingLength: 35, overallLength: 85, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 12, stepOverPercent: 30, spindleSpeed: 16e3, feedRate: 9e3, plungeRate: 4500 },
-    { toolNumber: 14, toolId: "TL-14-DOWN6", name: "T14 Downcut \xD86mm", kind: "router", toolShape: "downcut", holderInfo: "ISO30-ER32 Collet 6mm", enabled: true, diameter: 6, cuttingLength: 24, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8, stepOverPercent: 30, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 4500 },
-    { toolNumber: 15, toolId: "TL-15-UP3", name: "T15 Fine Slot \xD83mm", kind: "router", toolShape: "upcut", holderInfo: "ISO30-ER32 Collet 3mm", enabled: true, diameter: 3, cuttingLength: 18, overallLength: 55, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 4.5, stepOverPercent: 30, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 4500 },
-    { toolNumber: 16, toolId: "TL-16-GROOVE57", name: "T16 Back Groove \xD85.7mm", kind: "router", toolShape: "grooving-cutter", holderInfo: "ISO30-ER32 Collet 6mm", enabled: true, diameter: 5.7, cuttingLength: 22, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 7, stepOverPercent: 30, spindleSpeed: 16e3, feedRate: 9e3, plungeRate: 4500 },
-    { toolNumber: 17, toolId: "TL-17-DRILL8", name: "T17 Dowel Drill \xD88mm", kind: "drill", toolShape: "drill", holderInfo: "ISO30-ER32 Collet 8mm", enabled: true, diameter: 8, cuttingLength: 35, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 16, stepOverPercent: 100, spindleSpeed: 5500, feedRate: 2400, plungeRate: 2200 },
-    { toolNumber: 18, toolId: "TL-18-ROUND9", name: "T18 Roundover \xD89.525mm", kind: "router", toolShape: "roundover", holderInfo: "ISO30-ER32 Collet 9.5mm", enabled: true, diameter: 9.525, cuttingLength: 18, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 5, stepOverPercent: 30, spindleSpeed: 15e3, feedRate: 9e3, plungeRate: 4500 },
-    { toolNumber: 19, toolId: "TL-19-SURF38", name: "T19 Surfacing Mill \xD838mm", kind: "router", toolShape: "hand", holderInfo: "ISO30-ER32 Collet 12mm", enabled: true, diameter: 38, cuttingLength: 14, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 2, stepOverPercent: 30, spindleSpeed: 15e3, feedRate: 9e3, plungeRate: 4500 },
-    { toolNumber: 20, toolId: "TL-20-COMP10", name: "T20 Compression \xD810mm", kind: "router", toolShape: "compression", holderInfo: "ISO30-ER32 Collet 10mm", enabled: true, diameter: 10, cuttingLength: 35, overallLength: 85, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 11, stepOverPercent: 30, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 4500 }
+    { toolNumber: 1, toolId: "TL-01-COMP6", name: "T1 Compression \xD86mm", kind: "router", toolShape: "compression", holderInfo: "ISO30-ER32 Collet 6mm", enabled: true, diameter: 6, cuttingLength: 24, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 9, stepOverPercent: 30, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 5e3 },
+    { toolNumber: 2, toolId: "TL-02-SLOT4", name: "4.000 mm dia. slot drill", kind: "router", toolShape: "slot-drill", holderInfo: "ISO30-ER32 Collet 4mm (S1-S11/V1-V6)", enabled: true, diameter: 4, cuttingLength: 24, overallLength: 60, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8.25, stepOverPercent: 30, spindleSpeed: 15e3, feedRate: 9e3, plungeRate: 5e3 },
+    { toolNumber: 3, toolId: "TL-03-COMP8", name: "T3 Compression \xD88mm", kind: "router", toolShape: "compression", holderInfo: "ISO30-ER32 Collet 8mm", enabled: true, diameter: 8, cuttingLength: 32, overallLength: 80, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 10, stepOverPercent: 30, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 5e3 },
+    { toolNumber: 4, toolId: "TL-04-EM10", name: "T4 End Mill \xD810mm", kind: "router", toolShape: "end-mill", holderInfo: "ISO30-ER32 Collet 10mm", enabled: true, diameter: 10, cuttingLength: 32, overallLength: 80, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 10, stepOverPercent: 30, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 5e3 },
+    { toolNumber: 5, toolId: "TL-05-UP5", name: "T5 Upcut Groove \xD85mm", kind: "router", toolShape: "upcut", holderInfo: "ISO30-ER32 Collet 5mm", enabled: true, diameter: 5, cuttingLength: 22, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 6, stepOverPercent: 30, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 5e3 },
+    createFlat6mmT6Slot(),
+    { toolNumber: 7, toolId: "TL-07-SPARE", name: "Spare ATC Slot 7", kind: "router", toolShape: "unknown", holderInfo: "Empty (Hinge \xD835mm moved to T15)", enabled: false, diameter: 0, maxStepDown: 0, stepOverPercent: 30, spindleSpeed: 0, feedRate: 0, plungeRate: 0 },
+    { toolNumber: 8, toolId: "TL-08-DRILL5", name: "T8 Brad-Point Drill \xD85mm", kind: "drill", toolShape: "drill", holderInfo: "ISO30-ER32 Collet 5mm", enabled: true, diameter: 5, cuttingLength: 35, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 15, stepOverPercent: 100, spindleSpeed: 6e3, feedRate: 9e3, plungeRate: 5e3 },
+    { toolNumber: 9, toolId: "TL-09-GROOVE8", name: "T9 Grooving Cutter \xD88mm", kind: "router", toolShape: "grooving-cutter", holderInfo: "ISO30-ER32 Collet 8mm", enabled: true, diameter: 8, cuttingLength: 25, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8, stepOverPercent: 30, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 5e3 },
+    { toolNumber: 10, toolId: "TL-10-DRILL10", name: "T10 Dowel/Clamp Drill \xD810mm", kind: "drill", toolShape: "drill", holderInfo: "ISO30-ER32 Collet 10mm", enabled: true, diameter: 10, cuttingLength: 40, overallLength: 75, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 18, stepOverPercent: 100, spindleSpeed: 5e3, feedRate: 9e3, plungeRate: 5e3 },
+    { toolNumber: 11, toolId: "TL-11-VBIT32", name: "T11 V-Bit 90\xB0 \xD832mm", kind: "router", toolShape: "v-bit", holderInfo: "ISO30-ER32 Collet 12mm", enabled: true, diameter: 32, cuttingLength: 16, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 4, stepOverPercent: 25, spindleSpeed: 16e3, feedRate: 9e3, plungeRate: 5e3 },
+    { toolNumber: 12, toolId: "TL-12-SHAKER19", name: "T12 Pocket Clear \xD819.05mm", kind: "router", toolShape: "end-mill", holderInfo: "ISO30-ER32 Collet 12.7mm", enabled: true, diameter: 19.05, cuttingLength: 30, overallLength: 75, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8, stepOverPercent: 30, spindleSpeed: 16e3, feedRate: 9e3, plungeRate: 5e3 },
+    { toolNumber: 13, toolId: "TL-13-EM12", name: "T13 End Mill \xD812.7mm", kind: "router", toolShape: "end-mill", holderInfo: "ISO30-ER32 Collet 12.7mm", enabled: true, diameter: 12.7, cuttingLength: 35, overallLength: 85, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 12, stepOverPercent: 30, spindleSpeed: 16e3, feedRate: 9e3, plungeRate: 5e3 },
+    { toolNumber: 14, toolId: "TL-14-DOWN6", name: "T14 Downcut \xD86mm", kind: "router", toolShape: "downcut", holderInfo: "ISO30-ER32 Collet 6mm", enabled: true, diameter: 6, cuttingLength: 24, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8, stepOverPercent: 30, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 5e3 },
+    createHinge35mmT15Slot(),
+    { toolNumber: 16, toolId: "TL-16-GROOVE57", name: "T16 Back Groove \xD85.7mm", kind: "router", toolShape: "grooving-cutter", holderInfo: "ISO30-ER32 Collet 6mm", enabled: true, diameter: 5.7, cuttingLength: 22, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 7, stepOverPercent: 30, spindleSpeed: 16e3, feedRate: 9e3, plungeRate: 5e3 },
+    { toolNumber: 17, toolId: "TL-17-DRILL8", name: "T17 Dowel Drill \xD88mm", kind: "drill", toolShape: "drill", holderInfo: "ISO30-ER32 Collet 8mm", enabled: true, diameter: 8, cuttingLength: 35, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 16, stepOverPercent: 100, spindleSpeed: 5500, feedRate: 9e3, plungeRate: 5e3 },
+    { toolNumber: 18, toolId: "TL-18-ROUND9", name: "T18 Roundover \xD89.525mm", kind: "router", toolShape: "roundover", holderInfo: "ISO30-ER32 Collet 9.5mm", enabled: true, diameter: 9.525, cuttingLength: 18, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 5, stepOverPercent: 30, spindleSpeed: 15e3, feedRate: 9e3, plungeRate: 5e3 },
+    { toolNumber: 19, toolId: "TL-19-SURF38", name: "T19 Surfacing Mill \xD838mm", kind: "router", toolShape: "hand", holderInfo: "ISO30-ER32 Collet 12mm", enabled: true, diameter: 38, cuttingLength: 14, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 2, stepOverPercent: 30, spindleSpeed: 15e3, feedRate: 9e3, plungeRate: 5e3 },
+    { toolNumber: 20, toolId: "TL-20-COMP10", name: "T20 Compression \xD810mm", kind: "router", toolShape: "compression", holderInfo: "ISO30-ER32 Collet 10mm", enabled: true, diameter: 10, cuttingLength: 35, overallLength: 85, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 11, stepOverPercent: 30, spindleSpeed: 18e3, feedRate: 9e3, plungeRate: 5e3 }
   ];
 }
 function createSyntecE60VerifiedPreset(id = SYNTEC_E60_VERIFIED_MACHINE_ID) {
   const allMat = ["plywood", "mdf", "back"];
   const tools = [
-    { toolNumber: 1, toolId: "SYN-T1-COMP6", name: "T1 - 6 mm Compression Cutter", kind: "router", toolShape: "compression", holderInfo: "Configurable ATC Holder #1", enabled: true, diameter: 6, cuttingLength: 24, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 9, stepOverPercent: 30, spindleSpeed: 15e3, feedRate: 4800, plungeRate: 4500 },
-    { toolNumber: 2, toolId: "SYN-T2-COMP8", name: "T2 - 8 mm Compression Cutter", kind: "router", toolShape: "compression", holderInfo: "Configurable ATC Holder #2", enabled: true, diameter: 8, cuttingLength: 32, overallLength: 80, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 10, stepOverPercent: 30, spindleSpeed: 15e3, feedRate: 5400, plungeRate: 4500 },
-    { toolNumber: 3, toolId: "SYN-T3-DRILL5", name: "T3 - 5 mm Drill Bit", kind: "drill", toolShape: "drill", holderInfo: "Configurable ATC Holder #3", enabled: true, diameter: 5, cuttingLength: 35, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 15, stepOverPercent: 100, spindleSpeed: 6e3, feedRate: 2400, plungeRate: 2400 },
-    { toolNumber: 4, toolId: "SYN-T4-SLOT4", name: "4.000 mm dia. slot drill", kind: "router", toolShape: "slot-drill", holderInfo: "Confirmed K4 Tool T4 (Collet ER32)", enabled: true, diameter: 4, cuttingLength: 22, overallLength: 60, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 9.5, stepOverPercent: 30, spindleSpeed: 15e3, feedRate: 3600, plungeRate: 4500, sourceDescription: "Verified against K4.TXT reference: S15000, F3600 cut, F4500 plunge, Z9.5000 / Z0.0000" },
-    { toolNumber: 5, toolId: "SYN-T5-HINGE35", name: "T5 - 35 mm Hinge Boring Tool", kind: "drill", toolShape: "hinge-boring", holderInfo: "Configurable ATC Holder #5", enabled: true, diameter: 35, cuttingLength: 20, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 15, stepOverPercent: 100, spindleSpeed: 4500, feedRate: 1800, plungeRate: 1500 },
-    { toolNumber: 6, toolId: "SYN-T6-GROOVE6", name: "T6 - 6 mm Groove Cutter", kind: "router", toolShape: "grooving-cutter", holderInfo: "Configurable ATC Holder #6", enabled: true, diameter: 6, cuttingLength: 22, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 6, stepOverPercent: 30, spindleSpeed: 15e3, feedRate: 3600, plungeRate: 4500 },
-    { toolNumber: 7, toolId: "SYN-T7-DRILL8", name: "T7 - 8 mm Drill Bit", kind: "drill", toolShape: "drill", holderInfo: "Configurable ATC Holder #7", enabled: true, diameter: 8, cuttingLength: 35, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 16, stepOverPercent: 100, spindleSpeed: 5500, feedRate: 2400, plungeRate: 2e3 },
-    { toolNumber: 8, toolId: "SYN-T8-DRILL10", name: "T8 - 10 mm Clamp/Dowel Drill", kind: "drill", toolShape: "drill", holderInfo: "Configurable ATC Holder #8", enabled: false, diameter: 10, cuttingLength: 38, overallLength: 75, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 18, stepOverPercent: 100, spindleSpeed: 5e3, feedRate: 2e3, plungeRate: 2e3 },
-    { toolNumber: 9, toolId: "SYN-T9-UP5", name: "T9 - 5 mm Groove Cutter", kind: "router", toolShape: "upcut", holderInfo: "Configurable ATC Holder #9", enabled: true, diameter: 5, cuttingLength: 22, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 6, stepOverPercent: 30, spindleSpeed: 15e3, feedRate: 3600, plungeRate: 4500 },
-    { toolNumber: 10, toolId: "SYN-T10-EM12", name: "T10 - 12.7 mm Pocket Mill", kind: "router", toolShape: "end-mill", holderInfo: "Configurable ATC Holder #10", enabled: false, diameter: 12.7, cuttingLength: 32, overallLength: 80, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 10, stepOverPercent: 30, spindleSpeed: 15e3, feedRate: 5400, plungeRate: 4500 },
-    { toolNumber: 11, toolId: "SYN-T11-VBIT", name: "T11 - 90\xB0 V-Bit Engraver", kind: "router", toolShape: "v-bit", holderInfo: "Configurable ATC Holder #11", enabled: false, diameter: 22, cuttingLength: 14, overallLength: 65, rotationDir: "CW", compatibleMaterials: ["mdf", "plywood"], maxStepDown: 4, stepOverPercent: 25, spindleSpeed: 15e3, feedRate: 4200, plungeRate: 4500 },
+    { toolNumber: 1, toolId: "SYN-T1-COMP6", name: "T1 - 6 mm Compression Cutter", kind: "router", toolShape: "compression", holderInfo: "Configurable ATC Holder #1", enabled: true, diameter: 6, cuttingLength: 24, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 9, stepOverPercent: 30, spindleSpeed: 15e3, feedRate: 9e3, plungeRate: 5e3 },
+    { toolNumber: 2, toolId: "SYN-T2-COMP8", name: "T2 - 8 mm Compression Cutter", kind: "router", toolShape: "compression", holderInfo: "Configurable ATC Holder #2", enabled: true, diameter: 8, cuttingLength: 32, overallLength: 80, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 10, stepOverPercent: 30, spindleSpeed: 15e3, feedRate: 9e3, plungeRate: 5e3 },
+    { toolNumber: 3, toolId: "SYN-T3-DRILL5", name: "T3 - 5 mm Drill Bit", kind: "drill", toolShape: "drill", holderInfo: "Configurable ATC Holder #3", enabled: true, diameter: 5, cuttingLength: 35, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 15, stepOverPercent: 100, spindleSpeed: 6e3, feedRate: 9e3, plungeRate: 5e3 },
+    { toolNumber: 4, toolId: "SYN-T4-SLOT4", name: "4.000 mm dia. slot drill", kind: "router", toolShape: "slot-drill", holderInfo: "Confirmed K4 Tool T4 (Collet ER32)", enabled: true, diameter: 4, cuttingLength: 22, overallLength: 60, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 9.5, stepOverPercent: 30, spindleSpeed: 15e3, feedRate: 9e3, plungeRate: 5e3, sourceDescription: "Verified against K4.TXT reference: S15000, F3600 cut, F4500 plunge, Z9.5000 / Z0.0000" },
+    { toolNumber: 5, toolId: "SYN-T5-HINGE35", name: "T5 - 35 mm Hinge Boring Tool", kind: "drill", toolShape: "hinge-boring", holderInfo: "Configurable ATC Holder #5", enabled: true, diameter: 35, cuttingLength: 20, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 15, stepOverPercent: 100, spindleSpeed: 4500, feedRate: 9e3, plungeRate: 5e3 },
+    { toolNumber: 6, toolId: "SYN-T6-GROOVE6", name: "T6 - 6 mm Groove Cutter", kind: "router", toolShape: "grooving-cutter", holderInfo: "Configurable ATC Holder #6", enabled: true, diameter: 6, cuttingLength: 22, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 6, stepOverPercent: 30, spindleSpeed: 15e3, feedRate: 9e3, plungeRate: 5e3 },
+    { toolNumber: 7, toolId: "SYN-T7-DRILL8", name: "T7 - 8 mm Drill Bit", kind: "drill", toolShape: "drill", holderInfo: "Configurable ATC Holder #7", enabled: true, diameter: 8, cuttingLength: 35, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 16, stepOverPercent: 100, spindleSpeed: 5500, feedRate: 9e3, plungeRate: 5e3 },
+    { toolNumber: 8, toolId: "SYN-T8-DRILL10", name: "T8 - 10 mm Clamp/Dowel Drill", kind: "drill", toolShape: "drill", holderInfo: "Configurable ATC Holder #8", enabled: false, diameter: 10, cuttingLength: 38, overallLength: 75, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 18, stepOverPercent: 100, spindleSpeed: 5e3, feedRate: 9e3, plungeRate: 5e3 },
+    { toolNumber: 9, toolId: "SYN-T9-UP5", name: "T9 - 5 mm Groove Cutter", kind: "router", toolShape: "upcut", holderInfo: "Configurable ATC Holder #9", enabled: true, diameter: 5, cuttingLength: 22, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 6, stepOverPercent: 30, spindleSpeed: 15e3, feedRate: 9e3, plungeRate: 5e3 },
+    { toolNumber: 10, toolId: "SYN-T10-EM12", name: "T10 - 12.7 mm Pocket Mill", kind: "router", toolShape: "end-mill", holderInfo: "Configurable ATC Holder #10", enabled: false, diameter: 12.7, cuttingLength: 32, overallLength: 80, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 10, stepOverPercent: 30, spindleSpeed: 15e3, feedRate: 9e3, plungeRate: 5e3 },
+    { toolNumber: 11, toolId: "SYN-T11-VBIT", name: "T11 - 90\xB0 V-Bit Engraver", kind: "router", toolShape: "v-bit", holderInfo: "Configurable ATC Holder #11", enabled: false, diameter: 22, cuttingLength: 14, overallLength: 65, rotationDir: "CW", compatibleMaterials: ["mdf", "plywood"], maxStepDown: 4, stepOverPercent: 25, spindleSpeed: 15e3, feedRate: 9e3, plungeRate: 5e3 },
     { toolNumber: 12, toolId: "SYN-T12-SPARE", name: "Spare ATC Slot 12", kind: "router", toolShape: "unknown", holderInfo: "Empty", enabled: false, diameter: 0, maxStepDown: 0, stepOverPercent: 30, spindleSpeed: 0, feedRate: 0, plungeRate: 0 }
   ];
   const t4 = tools.find((t) => t.toolNumber === 4);
@@ -476,6 +533,13 @@ function createQarnawi20ToolPreset(id = QARNAWI_MACHINE_PROFILE_ID) {
     plungeRate: primaryCut.plungeRate,
     rapidRate: 15e3,
     tools,
+    extensionDrillUnit: {
+      ...createDefaultExtensionDrillUnit(),
+      enabled: false,
+      unitName: "9-Spindle Drill Unit (Auto-PLC)",
+      drillToolCode: "T21",
+      dustHose: createDefaultDustHoseConfig()
+    },
     activeCutToolNumber: 2,
     activeDrillToolNumber: 0,
     supportedOperations: [
@@ -492,6 +556,70 @@ function createQarnawi20ToolPreset(id = QARNAWI_MACHINE_PROFILE_ID) {
     ]
   };
 }
+function isFlatRouterSlot(t) {
+  return t.enabled && t.kind === "router" && t.diameter > 0 && t.toolShape !== "ball-nose" && t.toolShape !== "v-bit" && t.toolShape !== "roundover" && t.toolShape !== "hand";
+}
+function findEnabled4mmFlatRouter(profile) {
+  if (!profile) return void 0;
+  const candidates = profile.tools.filter((t) => isFlatRouterSlot(t) && Math.abs(t.diameter - 4) <= 0.1);
+  if (!candidates.length) return void 0;
+  const active = candidates.find((t) => t.toolNumber === profile.activeCutToolNumber);
+  if (active) return active;
+  return candidates.find((t) => t.toolShape === "slot-drill") ?? candidates[0];
+}
+function findEnabled6mmFlatRouter(profile) {
+  if (!profile) return void 0;
+  const candidates = profile.tools.filter((t) => isFlatRouterSlot(t) && Math.abs(t.diameter - 6) <= 0.1);
+  if (!candidates.length) return void 0;
+  return candidates.find((t) => t.toolNumber === 6) ?? candidates.find((t) => t.toolShape === "grooving-cutter") ?? candidates.find((t) => t.toolShape === "compression" || t.toolShape === "slot-drill") ?? candidates[0];
+}
+function findEnabled35mmHingeBoringTool(profile) {
+  if (!profile) return void 0;
+  const enabled35 = profile.tools.filter(
+    (t) => t.enabled && t.kind === "drill" && (t.toolShape === "hinge-boring" || Math.abs(t.diameter - 35) <= 1)
+  );
+  if (!enabled35.length) return void 0;
+  return enabled35.find((t) => t.toolNumber === ATC_HINGE_CUP_PREFERRED_TOOL_NUMBER) ?? enabled35.find((t) => t.toolShape === "hinge-boring") ?? enabled35[0];
+}
+function resolveAutoHoleTool(profile, holeDia, holeKind, fallbackCutTool) {
+  if (!profile) return fallbackCutTool;
+  const t4 = findEnabled4mmFlatRouter(profile);
+  const t6 = findEnabled6mmFlatRouter(profile);
+  const t35 = findEnabled35mmHingeBoringTool(profile);
+  if (holeKind === "hinge" || Math.abs(holeDia - 35) <= 1) {
+    return t35 ?? t4 ?? fallbackCutTool;
+  }
+  if (holeDia <= 6.05) {
+    return t4 ?? fallbackCutTool;
+  }
+  return t6 ?? t4 ?? fallbackCutTool;
+}
+function resolveAutoGrooveTool(profile, grooveWidth, grooveKind, fallbackCutTool) {
+  if (!profile) return fallbackCutTool;
+  const t4 = findEnabled4mmFlatRouter(profile);
+  const t6 = findEnabled6mmFlatRouter(profile);
+  if (grooveKind === "slot") {
+    return (t6 && t6.diameter <= grooveWidth + 0.01 ? t6 : void 0) ?? (fallbackCutTool && fallbackCutTool.diameter <= grooveWidth + 0.01 ? fallbackCutTool : void 0) ?? t4 ?? fallbackCutTool;
+  }
+  if (grooveWidth <= 6.05) {
+    return t4 ?? (fallbackCutTool && fallbackCutTool.diameter <= grooveWidth + 0.01 ? fallbackCutTool : void 0) ?? fallbackCutTool;
+  }
+  return (t6 && t6.diameter <= grooveWidth + 0.01 ? t6 : void 0) ?? (fallbackCutTool && fallbackCutTool.diameter <= grooveWidth + 0.01 ? fallbackCutTool : void 0) ?? t4 ?? fallbackCutTool;
+}
+function resolveAutoCutoutTool(profile, minSpanMm, fallbackCutTool) {
+  if (!profile) return fallbackCutTool;
+  const t4 = findEnabled4mmFlatRouter(profile);
+  const t6 = findEnabled6mmFlatRouter(profile);
+  if (minSpanMm > 6.05 && t6) return t6;
+  if (t4 && minSpanMm > t4.diameter + 0.01) return t4;
+  return fallbackCutTool ?? t6 ?? t4;
+}
+function findEnabledToolByNumber(profile, toolNumber, allowDrill = false) {
+  if (!profile || !toolNumber || toolNumber <= 0) return void 0;
+  return profile.tools.find(
+    (t) => t.toolNumber === toolNumber && t.enabled && t.diameter > 0 && (allowDrill ? t.kind === "router" || t.kind === "drill" : t.kind === "router" && t.toolShape !== "ball-nose")
+  );
+}
 
 // src/lib/polyboard.ts
 var DEFAULT_METHOD_ID = "method-standard-flush";
@@ -507,7 +635,7 @@ var WORKSHOP_165_SNAPSHOT = {
   dividerDeduct: 33,
   holeDiameter: 4.9,
   slideHoleDiameter: 4.9,
-  railHoleDiameter: 4.02,
+  railHoleDiameter: 4,
   kickHeight: 115,
   shelfHoleCenter: 39,
   shelfHoleSpacing: 32,
@@ -528,7 +656,7 @@ var QARNAWI_WORKSHOP_SNAPSHOT = {
   ...WORKSHOP_165_SNAPSHOT,
   holeDiameter: 4.9,
   slideHoleDiameter: 4.9,
-  railHoleDiameter: 4.02,
+  railHoleDiameter: 4,
   kickHeight: 115,
   shelfGapMin: 400,
   shelfGapMax: 450,
@@ -1358,7 +1486,7 @@ var DEFAULT_SETTINGS = {
   bitDiameter: 4,
   holeDiameter: 4.9,
   slideHoleDiameter: 4.9,
-  railHoleDiameter: 4.02,
+  railHoleDiameter: 4,
   shelfGapMin: 300,
   shelfGapMax: 350,
   shelfGapTarget: 325,
@@ -1504,7 +1632,9 @@ var DEFAULT_SETTINGS = {
     machineHomeY: 3050,
     machineParkZ: 120,
     exactStopG61: false,
-    exactStopMigratedV1: true
+    exactStopMigratedV1: true,
+    cutBitMode: "auto-from-gap",
+    tooling4635MigratedV1: true
   },
   toolpathValidationRecords: [],
   manufacturingMethods: defaultManufacturingMethods(),
@@ -1942,10 +2072,17 @@ var kickH = (c, S) => {
   }
   return Math.max(0, S.kickHeight);
 };
-var backThkOf = (c, S) => c.hasBack !== false && c.backMaterial === "plywood" ? S.bodyThk : S.backThk;
+var NARROW_EMPTY_CABINET_WIDTH_MM = 200;
+var isNarrowEmptyCabinet = (c) => Number.isFinite(c.width) && c.width < NARROW_EMPTY_CABINET_WIDTH_MM;
+var effectiveHasBack = (c) => c.hasBack !== false && !isNarrowEmptyCabinet(c);
+function kitchenHiddenDeductMm(dr, drawerSettings) {
+  if (!dr.hidden) return 0;
+  return dr.hiddenDeductMode === "half" ? 25 : drawerSettings.kitchenDrawerHiddenExtra ?? 50;
+}
+var backThkOf = (c, S) => effectiveHasBack(c) && c.backMaterial === "plywood" ? S.bodyThk : S.backThk;
 var carcassDepth = (c, S) => {
   const deductFront = resolveCabinetMethod(c, S).structure.carcassDepthMode !== "deduct-back-only";
-  return Math.max(40, c.depth - (deductFront && c.hasFronts !== false ? frontThk(c, S) : 0) - (c.hasBack !== false ? backThkOf(c, S) : 0));
+  return Math.max(40, c.depth - (deductFront && c.hasFronts !== false ? frontThk(c, S) : 0) - (effectiveHasBack(c) ? backThkOf(c, S) : 0));
 };
 function effectiveCarcassDepth(c, S) {
   const method = resolveCabinetMethod(c, S);
@@ -2369,7 +2506,7 @@ function buildBody(cab, S, mk, T) {
     note: joint.bottomOver ? "overpassing \xB7 banding: front" : "banding: front",
     noRotate: true
   });
-  if (cab.hasBack !== false && !notch && (joint.backMode === "grooved" || joint.backMode === "rabbeted")) {
+  if (effectiveHasBack(cab) && !notch && (joint.backMode === "grooved" || joint.backMode === "rabbeted")) {
     const gx1 = joint.backInsetFromRear;
     const gx2 = gx1 + joint.grooveWidthMm;
     if (gx2 < D - 12) {
@@ -2405,7 +2542,7 @@ function buildBody(cab, S, mk, T) {
       note: "plinth side ((D - 75) - T)"
     });
   }
-  if (cab.hasBack !== false) {
+  if (effectiveHasBack(cab)) {
     const plyBack = cab.backMaterial === "plywood";
     const backT = plyBack ? T : S.backThk;
     const modeNote = joint.backMode === "grooved" ? ` \xB7 grooved (+${joint.grooveDepthMm}mm dado)` : joint.backMode === "rabbeted" ? ` \xB7 rabbeted (+${joint.grooveDepthMm}mm)` : joint.backMode === "inset" ? " \xB7 inset" : "";
@@ -2561,7 +2698,7 @@ function buildStackedBody(cab, S, mk, T) {
       note: `box ${bi + 1} \xB7 ${joint.bottomOver ? "overpassing \xB7 " : ""}banding: front`,
       noRotate: true
     });
-    if (cab.hasBack !== false && (joint.backMode === "grooved" || joint.backMode === "rabbeted")) {
+    if (effectiveHasBack(cab) && (joint.backMode === "grooved" || joint.backMode === "rabbeted")) {
       const gx1 = joint.backInsetFromRear;
       const gx2 = gx1 + joint.grooveWidthMm;
       if (gx2 < D - 12) {
@@ -2597,7 +2734,7 @@ function buildStackedBody(cab, S, mk, T) {
         note: "plinth side ((D - 75) - T)"
       });
     }
-    if (cab.hasBack !== false) {
+    if (effectiveHasBack(cab)) {
       const plyBack = cab.backMaterial === "plywood";
       const backT = plyBack ? T : S.backThk;
       const modeNote = joint.backMode === "grooved" ? ` \xB7 grooved (+${joint.grooveDepthMm}mm dado)` : joint.backMode === "rabbeted" ? ` \xB7 rabbeted (+${joint.grooveDepthMm}mm)` : joint.backMode === "inset" ? " \xB7 inset" : "";
@@ -2693,7 +2830,8 @@ function buildColumn(cab, S, mk, lay, faceW, rowH, y0, tag, sides) {
   const topOver = sides.topOver === true;
   const centerDivY = sides.centerDividerY !== false;
   const shortDivThreshold = sides.shortDividerThresholdMm ?? 330;
-  const hasDr = columnHasDrawers(col);
+  const narrowEmpty = isNarrowEmptyCabinet(cab);
+  const hasDr = !narrowEmpty && columnHasDrawers(col);
   const rowY = sides.rowY ?? 0;
   const divBaseH = sides.dividerRowH ?? rowH;
   const divBaseY = sides.dividerRowY ?? rowY;
@@ -2778,7 +2916,7 @@ function buildColumn(cab, S, mk, lay, faceW, rowH, y0, tag, sides) {
   const aboveBank = col.drawerAlign !== "top";
   const shelfZoneY = y0 + (aboveBank ? bank.y + bank.h : 0);
   const shelfZoneH = Math.max(0, aboveBank ? rowH - bank.y - bank.h : bank.y);
-  if (col.shelves > 0 && shelfZoneH > 20) {
+  if (!narrowEmpty && col.shelves > 0 && shelfZoneH > 20) {
     const manual = col.shelfMode === "manual" && (col.shelfPositions?.length ?? 0) > 0;
     const positions = manual ? (col.shelfPositions ?? []).slice(0, col.shelves).map((y) => clamp(y, 4, shelfZoneH - 4)) : Array.from({ length: col.shelves }, (_, k) => shelfZoneH * (k + 1) / (col.shelves + 1));
     const gap = manual ? 0 : shelfGap(shelfZoneH, col.shelves, cabS);
@@ -2856,7 +2994,7 @@ function buildColumn(cab, S, mk, lay, faceW, rowH, y0, tag, sides) {
       }
     }
   }
-  const hBox = resolveHiddenDrawerBox(col, cab, S, rowH);
+  const hBox = narrowEmpty ? { enabled: false, boxW: 0, boxH: 0, boxD: 0, count: 0, effectiveDrawers: [] } : resolveHiddenDrawerBox(col, cab, S, rowH);
   let innerBoxL = null;
   let innerBoxR = null;
   if (hBox.enabled) {
@@ -2903,7 +3041,7 @@ function buildColumn(cab, S, mk, lay, faceW, rowH, y0, tag, sides) {
     const effectiveCabWForDrawers = hBox.enabled ? hBox.boxW + S.drawerBoxFrontDeduct : cab.width;
     const effectiveLayWForDrawers = hBox.enabled ? hBox.boxW : lay.w;
     activeDrawers.forEach((dr0, i) => {
-      const dr = cab.isKitchen ? { ...dr0, hidden: false } : hBox.enabled ? { ...dr0, hidden: false, frontMdf: false } : dr0;
+      const dr = hBox.enabled ? { ...dr0, hidden: false, frontMdf: false } : dr0;
       const drawerSettings = drawerSettingsFor(dr, S, cab.isKitchen, cab);
       const pattern = resolveSlidePatternX(dr, cab.isKitchen, drawerSettings, cab);
       const localHoleY = effectiveDrawerHoleY(dr, activeDrawers, cab.isKitchen, i, S, cab);
@@ -2928,7 +3066,7 @@ function buildColumn(cab, S, mk, lay, faceW, rowH, y0, tag, sides) {
       else genStandardDrawer(drawerSettings, mk, dr, hBox.enabled ? hBox.boxW : faceW, tag, i, effectiveCabWForDrawers, effectiveLayWForDrawers, cab);
     });
   }
-  const subs = col.sub ?? [];
+  const subs = narrowEmpty ? [] : col.sub ?? [];
   if (subs.length > 0) {
     const subH = rowH / subs.length;
     const minSubDrawerY = Math.max(12, ySideOff + 8);
@@ -2938,7 +3076,7 @@ function buildColumn(cab, S, mk, lay, faceW, rowH, y0, tag, sides) {
       if (sub.drawers.length > 0) {
         const subBank = drawerBank(sub, subH, S);
         sub.drawers.forEach((dr, di) => {
-          const d2 = cab.isKitchen ? { ...dr, hidden: false } : dr;
+          const d2 = dr;
           const drawerSettings = drawerSettingsFor(d2, S, cab.isKitchen, cab);
           const pattern = resolveSlidePatternX(d2, cab.isKitchen, drawerSettings, cab);
           const ySub = clamp(y0 + si * subH + subBank.y + effectiveDrawerHoleY(d2, sub.drawers, cab.isKitchen, di, S, cab), minSubDrawerY, maxSubDrawerY);
@@ -3022,9 +3160,9 @@ function buildColumn(cab, S, mk, lay, faceW, rowH, y0, tag, sides) {
       note: `niche back \xB7 ${thk}mm \xB7 mounted in front of the back panel (no banding)`
     });
   }
-  const rail = col.rail ?? "off";
+  const rail = narrowEmpty ? "off" : col.rail ?? "off";
   if (rail !== "off") {
-    const railDia = cabS.railHoleDiameter ?? S.railHoleDiameter ?? 4.02;
+    const railDia = cabS.railHoleDiameter ?? S.railHoleDiameter ?? 4;
     const railCenterX = D / 2;
     const minRailY = ySideOff + 8;
     const maxRailY = ySideOff + sides.L.h - 8;
@@ -3220,7 +3358,9 @@ function genStandardDrawer(S, mk, dr, faceW, tag, i, cabOuterW, sectionW, cab) {
 }
 function genKitchenDrawer(S, mk, dr, faceW, tag, i, cab) {
   const drawerSettings = drawerSettingsFor(dr, S, true, cab);
-  const label = dr.hidden ? "Hidden kitchen drawer" : "Kitchen drawer";
+  const hiddenDeduct = kitchenHiddenDeductMm(dr, drawerSettings);
+  const hiddenModeLabel = dr.hidden ? dr.hiddenDeductMode === "half" ? `HALF HIDDEN \u2212${hiddenDeduct}mm` : `FULL HIDDEN \u2212${hiddenDeduct}mm` : "";
+  const label = dr.hidden ? dr.hiddenDeductMode === "half" ? "Half hidden kitchen drawer" : "Full hidden kitchen drawer" : "Kitchen drawer";
   const slideCm = Math.round(dr.slideDepthCm ?? KITCHEN_SLIDE_CM);
   if (dr.frontMdf)
     mk({
@@ -3231,23 +3371,24 @@ function genKitchenDrawer(S, mk, dr, faceW, tag, i, cab) {
       thickness: S.mdfThk,
       band: mdfBand(S),
       grain: false,
-      note: `${dr.hidden ? `inlaid ${drawerSettings.hiddenFrontInset}mm inside` : "overlay front"} \xB7 kitchen \xB7 ${mdfBanded(S) ? "MDF oak \xB7 banding: LWLW" : "MDF white \xB7 no banding"}`
+      note: `${dr.hidden ? `inlaid ${drawerSettings.hiddenFrontInset}mm inside \xB7 ${hiddenModeLabel}` : "overlay front"} \xB7 kitchen \xB7 ${mdfBanded(S) ? "MDF oak \xB7 banding: LWLW" : "MDF white \xB7 no banding"}`
     });
   mk({
     name: `${label} bottom${tag} #${i + 1}`,
-    w: Math.max(drawerSettings.kitchenDrawerMinWidth, faceW - drawerSettings.kitchenDrawerBottomWidthDeduct - (dr.hidden ? drawerSettings.kitchenDrawerHiddenExtra : 0)),
+    w: Math.max(drawerSettings.kitchenDrawerMinWidth, faceW - drawerSettings.kitchenDrawerBottomWidthDeduct - hiddenDeduct),
     h: Math.max(drawerSettings.kitchenDrawerMinDepth, slideCm * 10 - drawerSettings.kitchenDrawerBottomDepthDeduct),
     material: "plywood",
     thickness: drawerSettings.kitchenDrawerBoxThk,
     grain: false,
-    note: `${slideCm * 10}mm slide (by chosen depth)`
+    note: `${slideCm * 10}mm slide (by chosen depth)${hiddenModeLabel ? ` \xB7 ${hiddenModeLabel}` : ""}`
   });
   mk({
     name: `${label} back${tag} #${i + 1}`,
-    w: Math.max(drawerSettings.kitchenDrawerMinWidth, faceW - drawerSettings.kitchenDrawerBackWidthDeduct - (dr.hidden ? drawerSettings.kitchenDrawerHiddenExtra : 0)),
+    w: Math.max(drawerSettings.kitchenDrawerMinWidth, faceW - drawerSettings.kitchenDrawerBackWidthDeduct - hiddenDeduct),
     h: dr.frontHeight <= drawerSettings.kitchenDrawerBackHeightThreshold ? drawerSettings.kitchenDrawerBackHeightShort : drawerSettings.kitchenDrawerBackHeightTall,
     material: "plywood",
-    thickness: drawerSettings.kitchenDrawerBoxThk
+    thickness: drawerSettings.kitchenDrawerBoxThk,
+    ...hiddenModeLabel ? { note: hiddenModeLabel } : {}
   });
 }
 function genCabinetFullDoor(S, mk, cab) {
@@ -3456,11 +3597,11 @@ function genDoor(S, mk, door, faceW, rowH, tag, colId = "cab", ctx) {
       const sy2 = clamp(y + 22.5, 6, Math.max(6, dh - 6));
       return [
         { x: cx, y, dia: S.hingeCupDiameter, depth: S.hingeCupDepth, kind: "hinge" },
-        { x: screwX, y: sy1, dia: 4, depth: 12, kind: "hinge-screw" },
-        { x: screwX, y: sy2, dia: 4, depth: 12, kind: "hinge-screw" }
+        { x: screwX, y: sy1, dia: 8, depth: 12, kind: "hinge-screw" },
+        { x: screwX, y: sy2, dia: 8, depth: 12, kind: "hinge-screw" }
       ];
     }) : [];
-    const hingeNote = door.type === "sliding" ? " \xB7 sliding track" : door.material === "poly" ? " \xB7 no hinge cups" : ` \xB7 ${nHinges}\xD7 Universal 35mm hinge \xD8${S.hingeCupDiameter} cup + 2 screws${shiftedByShelf ? " (shelf-safe)" : ""}`;
+    const hingeNote = door.type === "sliding" ? " \xB7 sliding track" : door.material === "poly" ? " \xB7 no hinge cups" : ` \xB7 ${nHinges}\xD7 Universal 35mm hinge \xD8${S.hingeCupDiameter} cup + 2\xD7 \xD88mm bores${shiftedByShelf ? " (shelf-safe)" : ""}`;
     mk({
       panelKey: `door:${colId}:${j}`,
       name: nm,
@@ -4002,8 +4143,9 @@ function dimsForGroup(key, S) {
 }
 var NEST_BOTTOM_LEFT_TARGET_MARGIN = 10;
 var NEST_OTHER_EDGE_CLEARANCE = 4;
-function nestSheetEdgeMargins(margin, _partClearance, _origin = "bottom-left", _clampAxis = "X") {
-  const safeEdge = Math.max(0, margin, NEST_OTHER_EDGE_CLEARANCE);
+function nestSheetEdgeMargins(margin, _partClearance, _origin = "bottom-left", _clampAxis = "X", bitDiameter) {
+  const bitSafe = typeof bitDiameter === "number" && Number.isFinite(bitDiameter) && bitDiameter > 0 ? Number((bitDiameter + 0.1).toFixed(2)) : 0;
+  const safeEdge = Math.max(0, margin, NEST_OTHER_EDGE_CLEARANCE, bitSafe);
   return {
     left: safeEdge,
     right: safeEdge,
@@ -4020,7 +4162,7 @@ function transposeOrigin(origin) {
 function sheetEdgeMargins(S) {
   const origin = S?.cncSimulation?.origin ?? "bottom-left";
   const margin = Math.max(0, S?.sheetMargin ?? 10);
-  return nestSheetEdgeMargins(margin, S?.partClearance ?? 0, origin);
+  return nestSheetEdgeMargins(margin, S?.partClearance ?? 0, origin, "X", S?.bitDiameter);
 }
 function usableSheetSize(width, height, S) {
   const edges = sheetEdgeMargins(S);
@@ -6172,7 +6314,7 @@ function fillQarnawiSpareToeKicks(group, S) {
   const clr = Math.max(0, S.partClearance || (S.bitDiameter ? S.bitDiameter * 1.05 : 4.01));
   const origin = S.cncSimulation?.origin ?? "bottom-left";
   const clampAxis = group.clampAxis ?? (S.nestDirection === "Y" ? "Y" : "X");
-  const margins = nestSheetEdgeMargins(S.sheetMargin ?? 0, clr, origin, clampAxis);
+  const margins = nestSheetEdgeMargins(S.sheetMargin ?? 0, clr, origin, clampAxis, S.bitDiameter);
   const margin = Math.max(0, S.sheetMargin ?? 0);
   const stripW = SPARE_TOE_KICK_WIDTH_MM;
   const minLen = SPARE_TOE_KICK_MIN_LEN_MM;
@@ -6401,7 +6543,8 @@ function optimizeSheetBottomLeftMargin(sheet, S) {
   if (!sheet.placed.length) return;
   const W = sheet.sheetW || S.sheetW;
   const H = sheet.sheetH || S.sheetH;
-  const minEdge = Math.max(NEST_OTHER_EDGE_CLEARANCE, S.sheetMargin);
+  const bitSafe = typeof S.bitDiameter === "number" && Number.isFinite(S.bitDiameter) && S.bitDiameter > 0 ? Number((S.bitDiameter + 0.1).toFixed(2)) : 0;
+  const minEdge = Math.max(NEST_OTHER_EDGE_CLEARANCE, S.sheetMargin, bitSafe);
   const targetEdge = Math.max(NEST_BOTTOM_LEFT_TARGET_MARGIN, minEdge);
   const minBoundX = minEdge - S.sheetMargin;
   const minBoundY = minEdge - S.sheetMargin;
@@ -7864,7 +8007,7 @@ function selectedTool(profile, toolNumber, kind) {
     plungeRate: profile.plungeRate
   };
 }
-function toolAssignments(input, drillToolDiameter) {
+function toolAssignments(input, drillToolDiameter, toolOverrides) {
   if (typeof input === "number") {
     const profile = {
       id: "legacy",
@@ -7887,11 +8030,15 @@ function toolAssignments(input, drillToolDiameter) {
       drillTool: { ...selectedTool(profile, 2, "router"), diameter: drillToolDiameter ?? input }
     };
   }
-  const atcCutTool = input.operationToolingId === ATC_OPERATION_TOOLING_RULES_ID ? input.tools.find((tool) => tool.toolNumber === ATC_T4_CUT_TOOL_NUMBER) : void 0;
+  const activeCut = selectedTool(input, input.activeCutToolNumber, "router");
+  const overrideCut = findEnabledToolByNumber(input, toolOverrides?.cutToolNumber, false);
+  const fourMmFlat = findEnabled4mmFlatRouter(input);
+  const cutTool = overrideCut ?? activeCut;
+  const drillTool = input.activeDrillToolNumber === 0 ? fourMmFlat ?? cutTool : selectedTool(input, input.activeDrillToolNumber, "drill");
   return {
     profile: input,
-    cutTool: atcCutTool ?? selectedTool(input, input.activeCutToolNumber, "router"),
-    drillTool: input.activeDrillToolNumber === 0 ? selectedTool(input, input.activeCutToolNumber, "router") : selectedTool(input, input.activeDrillToolNumber, "drill")
+    cutTool,
+    drillTool
   };
 }
 function offsetPolygon(points, offset) {
@@ -7993,34 +8140,46 @@ function pathsForGroove(part, grooveIndex, toolRadius, stepOverPercent) {
     closed: ring.closed
   }));
 }
-function generateToolpaths(part, toolInput, drillToolDiameter) {
-  const { cutTool, drillTool } = toolAssignments(toolInput, drillToolDiameter);
+function generateToolpaths(part, toolInput, drillToolDiameter, toolOverrides) {
+  const { cutTool, drillTool } = toolAssignments(toolInput, drillToolDiameter, toolOverrides);
   const toolDiameter = cutTool.diameter;
   if (!Number.isFinite(toolDiameter) || toolDiameter <= 0 || !Number.isFinite(drillTool.diameter) || drillTool.diameter <= 0) return [];
-  const atcTooling = typeof toolInput !== "number" && toolInput.operationToolingId === ATC_OPERATION_TOOLING_RULES_ID;
-  const t5RawTool = atcTooling ? toolInput.tools.find((tool) => tool.toolNumber === ATC_T5_LINEAR_CLEAR_TOOL_NUMBER) : void 0;
+  const profileObj = typeof toolInput === "number" ? void 0 : toolInput;
+  const atcTooling = Boolean(profileObj && profileObj.operationToolingId === ATC_OPERATION_TOOLING_RULES_ID);
+  const t5RawTool = atcTooling && profileObj ? profileObj.tools.find((tool) => tool.toolNumber === ATC_T5_LINEAR_CLEAR_TOOL_NUMBER) : void 0;
   const t5ClearTool = t5RawTool && t5RawTool.enabled && t5RawTool.kind === "router" ? t5RawTool : void 0;
-  const t4CutTool = atcTooling ? toolInput.tools.find((tool) => tool.toolNumber === ATC_T4_CUT_TOOL_NUMBER) : void 0;
+  const default4mmRouter = findEnabled4mmFlatRouter(profileObj);
+  const default6mmRouter = findEnabled6mmFlatRouter(profileObj);
+  const holeOverrideTool = findEnabledToolByNumber(profileObj, toolOverrides?.holeToolNumber, true);
+  const drawerGrooveOverrideTool = findEnabledToolByNumber(profileObj, toolOverrides?.drawerGrooveToolNumber, false);
+  const linearGrooveOverrideTool = findEnabledToolByNumber(profileObj, toolOverrides?.linearGrooveToolNumber, false);
   const radius = toolDiameter / 2;
   const boundary = part.shape === "poly" && part.outline.length >= 3 ? offsetPolygon(part.outline, radius) : rectanglePath(0, 0, part.w, part.h, radius);
   const paths = [];
-  if (boundary) paths.push({ id: "part-profile", kind: "profile", points: boundary, closed: true, toolNumber: cutTool.toolNumber, toolDiameter });
+  if (boundary) paths.push({ id: "part-profile", kind: "profile", stage: "profile", points: boundary, closed: true, toolNumber: cutTool.toolNumber, toolDiameter });
+  const useAuto4635Rules = Boolean(
+    profileObj && (atcTooling || profileObj.activeDrillToolNumber === 0 || profileObj.controller === "syntec-atc" || profileObj.toolLibraryId === CUSTOM_CNC_TOOL_LIBRARY_ID)
+  );
   for (const cutout of part.cutouts ?? []) {
+    const minSpan = cutout.shape === "circle" ? cutout.diameter ?? 0 : Math.min(cutout.width ?? 0, cutout.height ?? 0);
+    const cutoutTool = (!toolOverrides?.cutToolNumber && useAuto4635Rules ? resolveAutoCutoutTool(profileObj, minSpan, cutTool) : cutTool) ?? cutTool;
+    const cutoutRadius = cutoutTool.diameter / 2;
     if (cutout.shape === "circle") {
-      const pathRadius = (cutout.diameter ?? 0) / 2 - radius;
-      if (pathRadius > 0) paths.push({ id: `cutout-${cutout.id}`, kind: "cutout", center: [cutout.x, cutout.y], radius: pathRadius, closed: true, toolNumber: cutTool.toolNumber, toolDiameter });
+      const pathRadius = (cutout.diameter ?? 0) / 2 - cutoutRadius;
+      if (pathRadius > 0) paths.push({ id: `cutout-${cutout.id}`, kind: "cutout", stage: "cutout", center: [cutout.x, cutout.y], radius: pathRadius, closed: true, toolNumber: cutoutTool.toolNumber, toolDiameter: cutoutTool.diameter });
     } else {
-      const points = rectanglePath(cutout.x, cutout.y, cutout.width ?? 0, cutout.height ?? 0, -radius);
-      if (points) paths.push({ id: `cutout-${cutout.id}`, kind: "cutout", points, closed: true, toolNumber: cutTool.toolNumber, toolDiameter });
+      const points = rectanglePath(cutout.x, cutout.y, cutout.width ?? 0, cutout.height ?? 0, -cutoutRadius);
+      if (points) paths.push({ id: `cutout-${cutout.id}`, kind: "cutout", stage: "cutout", points, closed: true, toolNumber: cutoutTool.toolNumber, toolDiameter: cutoutTool.diameter });
     }
   }
   part.holes.forEach((hole, index) => {
-    const assignedHoleTool = atcTooling ? t4CutTool ?? cutTool : drillTool.kind === "drill" && Math.abs(hole.dia - drillTool.diameter) <= 0.1 ? drillTool : drillTool.kind === "router" ? drillTool : cutTool;
+    const assignedHoleTool = holeOverrideTool ?? (useAuto4635Rules ? resolveAutoHoleTool(profileObj, hole.dia, hole.kind, default4mmRouter ?? cutTool) ?? cutTool : atcTooling ? default4mmRouter ?? cutTool : drillTool.kind === "drill" && Math.abs(hole.dia - drillTool.diameter) <= 0.1 ? drillTool : drillTool.kind === "router" ? drillTool : default4mmRouter ?? cutTool);
     const holeDepth = atcTooling && (hole.kind === "shelf" || hole.kind === "slide") ? ATC_SHELF_DRAWER_HOLE_DEPTH : hole.depth;
     if (assignedHoleTool.kind === "drill" && Math.abs(hole.dia - assignedHoleTool.diameter) <= 0.1) {
       paths.push({
         id: `hole-${index}`,
         kind: "hole",
+        stage: "hole",
         center: [hole.x, hole.y],
         radius: 0,
         closed: false,
@@ -8032,16 +8191,17 @@ function generateToolpaths(part, toolInput, drillToolDiameter) {
     }
     const holeTool = assignedHoleTool;
     const pathRadius = (hole.dia - holeTool.diameter) / 2;
-    if (pathRadius > 0) {
+    if (pathRadius > 0.1) {
       const laneSpacing = holeTool.diameter * stepoverPercent(holeTool) / 100;
       const radii = [];
       for (let radius2 = pathRadius; radius2 > 0.1; radius2 -= laneSpacing) {
         radii.push(radius2);
       }
-      if (atcTooling || pathRadius > holeTool.diameter / 2) {
+      if (atcTooling || radii.length === 0 || pathRadius > holeTool.diameter / 2) {
         paths.push({
           id: `hole-${index}-center`,
           kind: "hole",
+          stage: "hole",
           center: [hole.x, hole.y],
           radius: 0,
           closed: false,
@@ -8055,6 +8215,7 @@ function generateToolpaths(part, toolInput, drillToolDiameter) {
         paths.push({
           id: `hole-${index}-ring-${idx + 1}`,
           kind: "hole",
+          stage: "hole",
           center: [hole.x, hole.y],
           radius: radius2,
           closed: true,
@@ -8067,6 +8228,7 @@ function generateToolpaths(part, toolInput, drillToolDiameter) {
       paths.push({
         id: `hole-${index}`,
         kind: "hole",
+        stage: "hole",
         center: [hole.x, hole.y],
         radius: 0,
         closed: false,
@@ -8080,42 +8242,43 @@ function generateToolpaths(part, toolInput, drillToolDiameter) {
     const isDrawerGroove = groove.kind !== "slot" && groove.kind !== "back-groove";
     let grooveTool = cutTool;
     if (isDrawerGroove) {
-      const fourMmRouter = typeof toolInput !== "number" ? toolInput.tools.find((t) => t.enabled && t.kind === "router" && Math.abs(t.diameter - 4) <= 0.05) : void 0;
-      grooveTool = fourMmRouter ?? (cutTool.diameter <= groove.width + 0.01 ? cutTool : grooveTool);
-    } else if (typeof toolInput !== "number" && groove.width >= 6 - 0.01) {
-      const flat6Router = toolInput.tools.filter((tool) => tool.enabled && tool.kind === "router" && Math.abs(tool.diameter - 6) <= 0.05 && tool.toolShape !== "ball-nose").sort((a, b) => {
-        const rank = (s) => s === "grooving-cutter" || s === "end-mill" || s === "slot-drill" ? 2 : s === "compression" || s === "downcut" || s === "upcut" ? 1 : 0;
-        return rank(b.toolShape) - rank(a.toolShape);
-      })[0];
-      if (flat6Router) {
-        grooveTool = flat6Router;
+      grooveTool = drawerGrooveOverrideTool ?? (useAuto4635Rules ? resolveAutoGrooveTool(profileObj, groove.width, groove.kind, cutTool) ?? cutTool : default4mmRouter ?? (cutTool.diameter <= groove.width + 0.01 ? cutTool : grooveTool));
+    } else if (linearGrooveOverrideTool && linearGrooveOverrideTool.diameter <= groove.width + 0.01) {
+      grooveTool = linearGrooveOverrideTool;
+    } else if (useAuto4635Rules) {
+      grooveTool = resolveAutoGrooveTool(profileObj, groove.width, groove.kind, cutTool) ?? default6mmRouter ?? default4mmRouter ?? cutTool;
+    } else if (profileObj && groove.width >= 6 - 0.01 && (Math.abs(cutTool.diameter - 6) <= 0.1 || cutTool.diameter > 6)) {
+      const preferred6mm = Math.abs(cutTool.diameter - 6) <= 0.1 && cutTool.toolShape !== "ball-nose" ? cutTool : default6mmRouter;
+      if (preferred6mm) {
+        grooveTool = preferred6mm;
       } else if (atcTooling) {
-        grooveTool = groove.kind === "slot" ? t4CutTool ?? cutTool : t5ClearTool && t5ClearTool.diameter <= groove.width + 0.01 && (groove.kind !== "back-groove" || groove.width >= t5ClearTool.diameter) ? t5ClearTool : toolInput.tools.filter((tool) => tool.enabled && tool.kind === "router" && tool.diameter > 0 && tool.diameter <= groove.width + 0.01).sort((a, b) => {
+        grooveTool = groove.kind === "slot" ? default4mmRouter ?? cutTool : t5ClearTool && t5ClearTool.diameter <= groove.width + 0.01 && (groove.kind !== "back-groove" || groove.width >= t5ClearTool.diameter) ? t5ClearTool : profileObj.tools.filter((tool) => tool.enabled && tool.kind === "router" && tool.diameter > 0 && tool.diameter <= groove.width + 0.01).sort((a, b) => {
           const aPref = a.toolShape === "grooving-cutter" ? 1 : 0;
           const bPref = b.toolShape === "grooving-cutter" ? 1 : 0;
           if (aPref !== bPref) return bPref - aPref;
           return b.diameter - a.diameter;
-        })[0] ?? t4CutTool ?? cutTool;
+        })[0] ?? default4mmRouter ?? cutTool;
       }
-    } else if (atcTooling) {
+    } else if (atcTooling && profileObj) {
       if (groove.kind === "slot") {
-        grooveTool = t4CutTool ?? cutTool;
+        grooveTool = default4mmRouter ?? cutTool;
       } else if (t5ClearTool && t5ClearTool.diameter <= groove.width + 0.01 && (groove.kind !== "back-groove" || groove.width >= t5ClearTool.diameter)) {
         grooveTool = t5ClearTool;
       } else {
-        const fittingRouters = toolInput.tools.filter((tool) => tool.enabled && tool.kind === "router" && tool.diameter > 0 && tool.diameter <= groove.width + 0.01).sort((a, b) => {
+        const fittingRouters = profileObj.tools.filter((tool) => tool.enabled && tool.kind === "router" && tool.diameter > 0 && tool.diameter <= groove.width + 0.01).sort((a, b) => {
           const aPref = a.toolShape === "grooving-cutter" ? 1 : 0;
           const bPref = b.toolShape === "grooving-cutter" ? 1 : 0;
           if (aPref !== bPref) return bPref - aPref;
           return b.diameter - a.diameter;
         });
-        grooveTool = fittingRouters[0] ?? t4CutTool ?? cutTool;
+        grooveTool = fittingRouters[0] ?? default4mmRouter ?? cutTool;
       }
     }
     const grooveRadius = grooveTool.diameter / 2;
     const grooveDepth = isDrawerGroove ? Math.min(part.thickness, ATC_DRAWER_SLOT_DEPTH) : groove.kind === "slot" && atcTooling ? ATC_DRAWER_SLOT_DEPTH : atcTooling ? Math.min(part.thickness, ATC_T5_LINEAR_CLEAR_DEPTH) : void 0;
     paths.push(...pathsForGroove(part, index, grooveRadius, stepoverPercent(grooveTool)).map((path) => ({
       ...path,
+      stage: isDrawerGroove ? "groove" : "linear",
       toolNumber: grooveTool.toolNumber,
       toolDiameter: grooveTool.diameter,
       ...grooveDepth != null ? { depth: grooveDepth } : {}
@@ -8280,7 +8443,7 @@ function validateToolpathSetup(part, profile, setup, paths = generateToolpaths(p
     if (holeTool.kind === "drill") {
       if (holeTool.diameter > hole.dia) issues.push({ level: "error", message: `T${holeTool.toolNumber} drill \xD8${holeTool.diameter}mm is larger than the ${hole.kind} hole \xD8${hole.dia}mm.` });
       else if (Math.abs(hole.dia - holeTool.diameter) > 0.1) issues.push({ level: "warning", message: `${hole.kind} hole \xD8${hole.dia}mm differs from T${holeTool.toolNumber} drill \xD8${holeTool.diameter}mm; check the intended drilling strategy.` });
-    } else if (hole.kind === "hinge-screw" ? holeTool.diameter > hole.dia + 0.05 : holeTool.diameter >= hole.dia) {
+    } else if (holeTool.diameter > hole.dia + 0.05) {
       issues.push({ level: "error", message: `T${holeTool.toolNumber} router \xD8${holeTool.diameter}mm cannot clear the ${hole.kind} hole \xD8${hole.dia}mm.` });
     }
     if (holePaths.some((path) => path.depth != null && path.depth > part.thickness)) {
@@ -8295,15 +8458,25 @@ function validateToolpathSetup(part, profile, setup, paths = generateToolpaths(p
     const groovePath = paths.find((path) => path.id.startsWith(`groove-${index}-`));
     const grooveTool = groovePath ? profile.tools?.find((tool2) => tool2.toolNumber === groovePath.toolNumber) : void 0;
     const tool = grooveTool ?? cutTool;
-    if (groove.width < tool.diameter) issues.push({ level: "error", message: `${groove.kind === "slot" ? "Slot" : "Groove"} width ${groove.width}mm is smaller than T${tool.toolNumber} (\xD8${tool.diameter}mm).` });
+    if (groove.width + 0.01 < tool.diameter) issues.push({ level: "error", message: `${groove.kind === "slot" ? "Slot" : "Groove"} width ${groove.width}mm is smaller than T${tool.toolNumber} (\xD8${tool.diameter}mm).` });
   });
   const stockLeft = (part.w - setup.stockWidth) / 2;
   const stockBottom = (part.h - setup.stockHeight) / 2;
   for (const path of paths) {
     const swept = pathBounds(path, path.toolDiameter / 2);
-    if (swept && (swept.left < stockLeft - 0.01 || swept.right > stockLeft + setup.stockWidth + 0.01 || swept.bottom < stockBottom - 0.01 || swept.top > stockBottom + setup.stockHeight + 0.01)) {
-      issues.push({ level: "error", message: `The ${path.kind} cutter path does not fit inside the configured stock.` });
-      break;
+    if (swept) {
+      const over = [];
+      if (swept.left < stockLeft - 0.01) over.push(`Left by ${(stockLeft - swept.left).toFixed(1)}mm`);
+      if (swept.right > stockLeft + setup.stockWidth + 0.01) over.push(`Right by ${(swept.right - (stockLeft + setup.stockWidth)).toFixed(1)}mm`);
+      if (swept.bottom < stockBottom - 0.01) over.push(`Bottom by ${(stockBottom - swept.bottom).toFixed(1)}mm`);
+      if (swept.top > stockBottom + setup.stockHeight + 0.01) over.push(`Top by ${(swept.top - (stockBottom + setup.stockHeight)).toFixed(1)}mm`);
+      if (over.length) {
+        issues.push({
+          level: "error",
+          message: `The ${path.kind} cutter path (T${path.toolNumber} \xD8${path.toolDiameter}mm) overhangs the configured stock: ${over.join(", ")}. Increase sheet margin (\u2265${Number((path.toolDiameter + 0.1).toFixed(2))}mm) and re-nest, or switch to a smaller bit.`
+        });
+        break;
+      }
     }
     if (!swept) continue;
     for (const clamp2 of setup.clamps) {
@@ -8508,18 +8681,17 @@ function cncSheetDefaultStartNodes(sheet, profile, margin, partOrder) {
     return [[index, nodeIndex]];
   }));
 }
-function generateCncSheetToolpaths(sheet, profile, margin, grooveDepth, partOrder, startNodesByPart = {}, screwHoles = []) {
+function generateCncSheetToolpaths(sheet, profile, margin, grooveDepth, partOrder, startNodesByPart = {}, screwHoles = [], toolOverrides) {
   const indexes = Array.from({ length: sheet.placed.length }, (_, index) => index);
   const requestedOrder = partOrder ?? cncSheetPartOrder(sheet);
   const orderIndexes = [...new Set(requestedOrder.filter((index) => Number.isInteger(index) && index >= 0 && index < indexes.length))];
   const orderedIndexes = [...orderIndexes, ...indexes.filter((index) => !orderIndexes.includes(index))];
   const defaultStartNodes = cncSheetDefaultStartNodes(sheet, profile, margin, orderedIndexes);
   const partRanks = new Map(orderedIndexes.map((index, rank) => [index, rank]));
-  const operationPriority = { hole: 0, groove: 1, cutout: 2, profile: 3 };
-  const partPaths = orderedIndexes.flatMap((index) => {
+  const rawPartPaths = orderedIndexes.flatMap((index) => {
     const placed = sheet.placed[index];
-    const cncPart = drawerSlideGrooveForCnc(placed.part, profile);
-    return generateToolpaths(cncPart, profile).map((path, operationIndex) => ({ path, operationIndex })).map(({ path, operationIndex }) => {
+    const cncPart = drawerSlideGrooveForCnc(placed.part, profile, toolOverrides);
+    return generateToolpaths(cncPart, profile, void 0, toolOverrides).map((path, operationIndex) => ({ path, operationIndex })).map(({ path, operationIndex }) => {
       const requestedNode = startNodesByPart[index] ?? defaultStartNodes[index] ?? 0;
       const profilePoints = path.kind === "profile" && path.closed && path.points?.length ? cncProfileStartNodePoints(path.points) : path.points;
       const pointCount = profilePoints?.length ?? 0;
@@ -8537,12 +8709,38 @@ function generateCncSheetToolpaths(sheet, profile, margin, grooveDepth, partOrde
         partIndex: index
       };
     });
-  }).sort(
-    (a, b) => operationPriority[a.path.kind] - operationPriority[b.path.kind] || (partRanks.get(a.partIndex) ?? 0) - (partRanks.get(b.partIndex) ?? 0) || a.operationIndex - b.operationIndex
+  });
+  const toolHasInternalOp = /* @__PURE__ */ new Map();
+  for (const item of rawPartPaths) {
+    if (item.path.kind !== "profile") toolHasInternalOp.set(item.path.toolNumber, true);
+  }
+  const fourMmToolNum = findEnabled4mmFlatRouter(profile)?.toolNumber;
+  const activeCutNum = profile.activeCutToolNumber;
+  const firstHoleTool = rawPartPaths.find((item) => item.path.kind === "hole")?.path.toolNumber;
+  const preferredPhase1Tool = toolOverrides?.holeToolNumber ?? (fourMmToolNum != null && fourMmToolNum !== activeCutNum && toolHasInternalOp.get(fourMmToolNum) ? fourMmToolNum : firstHoleTool ?? (profile.activeDrillToolNumber > 0 ? profile.activeDrillToolNumber : fourMmToolNum ?? activeCutNum));
+  const toolPhaseRank = (toolNumber) => {
+    const slot = profile.tools.find((t) => t.toolNumber === toolNumber);
+    if (toolNumber === preferredPhase1Tool && toolHasInternalOp.get(toolNumber) && toolNumber !== activeCutNum) return 0;
+    if (slot?.kind === "drill" && toolHasInternalOp.get(toolNumber)) return 1;
+    if (toolHasInternalOp.get(toolNumber) && toolNumber !== activeCutNum) return 2;
+    if (toolHasInternalOp.get(toolNumber)) return 3;
+    return 4;
+  };
+  const stagePriority = (path) => {
+    if (path.stage === "hole" || path.kind === "hole") return 0;
+    if (path.stage === "groove") return 1;
+    if (path.stage === "linear") return 2;
+    if (path.stage === "cutout" || path.kind === "cutout") return 3;
+    if (path.stage === "profile" || path.kind === "profile") return 4;
+    return 1;
+  };
+  const partPaths = rawPartPaths.sort(
+    (a, b) => toolPhaseRank(a.path.toolNumber) - toolPhaseRank(b.path.toolNumber) || a.path.toolNumber - b.path.toolNumber || stagePriority(a.path) - stagePriority(b.path) || (partRanks.get(a.partIndex) ?? 0) - (partRanks.get(b.partIndex) ?? 0) || a.operationIndex - b.operationIndex
   ).map(({ path }) => path);
   const screwHolePaths = (screwHoles ?? []).map((hole, index) => ({
     id: `sheet-screw-hole-${index + 1}`,
     kind: "hole",
+    stage: "hole",
     center: [hole.x, hole.y],
     radius: 0,
     closed: false,
@@ -8552,10 +8750,10 @@ function generateCncSheetToolpaths(sheet, profile, margin, grooveDepth, partOrde
   }));
   return [...screwHolePaths, ...partPaths];
 }
-function drawerSlideGrooveForCnc(part, profile) {
+function drawerSlideGrooveForCnc(part, profile, toolOverrides) {
   const slideLength = part.drawerSlideLengthMm;
   if (typeof slideLength !== "number" || !Number.isFinite(slideLength) || slideLength <= 0 || !part.grooves.length) return part;
-  const drawerGrooveTool = profile.tools.find((tool) => tool.enabled && tool.kind === "router" && Math.abs(tool.diameter - 4) <= 0.05) ?? profile.tools.find((tool) => tool.toolNumber === profile.activeCutToolNumber);
+  const drawerGrooveTool = findEnabledToolByNumber(profile, toolOverrides?.drawerGrooveToolNumber, false) ?? findEnabled4mmFlatRouter(profile) ?? profile.tools.find((tool) => tool.toolNumber === profile.activeCutToolNumber);
   return {
     ...part,
     grooves: part.grooves.map((groove) => {
@@ -8653,7 +8851,8 @@ function generateCncSheetProgram(sheet, profile, setup, options, unplacedCount =
     options.grooveDepth,
     options.partOrder,
     options.startNodesByPart,
-    options.screwHoles
+    options.screwHoles,
+    options.toolOverrides
   );
   for (const path of paths) {
     if (path.kind !== "groove" || !path.points?.length) continue;
@@ -8733,8 +8932,12 @@ function generateCncSheetProgram(sheet, profile, setup, options, unplacedCount =
     cutouts: []
   };
   for (const [index, placed] of sheet.placed.entries()) {
-    const partPaths = generateToolpaths(placed.part, profile);
-    const allowance = Math.max(options.sheetMargin, (activeCutTool?.diameter ?? 0) / 2) + 1;
+    const partPaths = generateToolpaths(placed.part, profile, void 0, options.toolOverrides);
+    const maxProfileToolDia = Math.max(
+      activeCutTool?.diameter ?? 0,
+      ...partPaths.map((p) => p.kind === "profile" ? p.toolDiameter : 0)
+    );
+    const allowance = Math.max(options.sheetMargin, maxProfileToolDia) + 1;
     const localSetup = {
       ...setup,
       stockWidth: placed.part.w + allowance * 2,
@@ -9776,16 +9979,20 @@ function selectToolForOperation(profile, opType, featureDiameterOrWidth, face = 
   const enabled = profile.tools.filter((t) => t.enabled);
   const activeCut = enabled.find((t) => t.toolNumber === profile.activeCutToolNumber && t.kind === "router") ?? enabled.find((t) => t.kind === "router") ?? profile.tools.find((t) => t.toolNumber === profile.activeCutToolNumber) ?? profile.tools[0] ?? null;
   const singleMainToolMode = profile.activeDrillToolNumber === 0 && !drillUnit?.enabled;
+  const useAuto4635 = !drillUnit?.enabled && (singleMainToolMode || profile.controller === "syntec-atc" || profile.toolLibraryId === CUSTOM_CNC_TOOL_LIBRARY_ID);
   if (opType === "drill-hinge") {
-    if (singleMainToolMode && activeCut && activeCut.diameter > 0 && activeCut.diameter < featureDiameterOrWidth) {
+    const hingeTool = findEnabled35mmHingeBoringTool(profile);
+    if (hingeTool) return { tool: hingeTool, drillSpindle: null };
+    const fourMm = findEnabled4mmFlatRouter(profile);
+    if (fourMm) return { tool: fourMm, drillSpindle: null };
+    if (activeCut && activeCut.diameter > 0 && activeCut.diameter < featureDiameterOrWidth) {
       return { tool: activeCut, drillSpindle: null };
     }
-    const hingeTool = enabled.find((t) => t.toolShape === "hinge-boring" && Math.abs(t.diameter - featureDiameterOrWidth) <= 1) ?? enabled.find((t) => t.kind === "drill" && Math.abs(t.diameter - 35) <= 1);
-    if (hingeTool) return { tool: hingeTool, drillSpindle: null };
   }
   if (opType === "drill-shelf" || opType === "drill-blind" || opType === "drill-through") {
-    if (singleMainToolMode && activeCut && activeCut.diameter > 0 && activeCut.diameter < featureDiameterOrWidth) {
-      return { tool: activeCut, drillSpindle: null };
+    if (useAuto4635) {
+      const picked = resolveAutoHoleTool(profile, featureDiameterOrWidth, void 0, activeCut ?? void 0);
+      if (picked) return { tool: picked, drillSpindle: null };
     }
     const exactDrill = enabled.find((t) => t.kind === "drill" && Math.abs(t.diameter - featureDiameterOrWidth) <= 0.35);
     if (exactDrill) return { tool: exactDrill, drillSpindle: null };
@@ -9812,7 +10019,7 @@ function selectToolForOperation(profile, opType, featureDiameterOrWidth, face = 
   }
   return { tool: activeCut, drillSpindle: null };
 }
-function recognizePartOperations(part, profile, settings2, cncState) {
+function recognizePartOperations(part, profile, settings2, cncState, toolOverrides) {
   const partKey2 = partCanonicalKey(part);
   const sig = toolpathGeometrySignature(part);
   const savedSig = cncState?.partGeometrySignatures?.[partKey2];
@@ -9837,12 +10044,15 @@ function recognizePartOperations(part, profile, settings2, cncState) {
     const isFitting = hole.kind === "fitting";
     const isThrough = hole.kind === "through" || hole.depth >= part.thickness - 0.1;
     const opType = isHinge ? "drill-hinge" : isThrough ? "drill-through" : isShelf ? "drill-shelf" : "drill-blind";
-    const { tool, drillSpindle } = selectToolForOperation(profile, opType, hole.dia, "top");
+    const overrideHoleTool = findEnabledToolByNumber(profile, toolOverrides?.holeToolNumber, true);
+    const { tool: pickedTool, drillSpindle: pickedSpindle } = selectToolForOperation(profile, opType, hole.dia, "top");
+    const tool = overrideHoleTool ?? pickedTool;
+    const drillSpindle = overrideHoleTool ? null : pickedSpindle;
     const toolNumber = tool?.toolNumber ?? profile.activeDrillToolNumber ?? profile.activeCutToolNumber;
     const dia = drillSpindle ? drillSpindle.diameter : tool?.diameter || hole.dia;
     const stepDown = tool?.maxStepDown && tool.maxStepDown > 0 ? tool.maxStepDown : Math.max(3, profile.maxStepDown || 5);
-    const feed = tool?.feedRate && tool.feedRate > 0 ? tool.feedRate : Math.max(600, profile.feedRate || 2400);
-    const plunge = drillSpindle ? profile.extensionDrillUnit?.plungeRate ?? 2e3 : tool?.plungeRate && tool.plungeRate > 0 ? tool.plungeRate : Math.max(300, profile.plungeRate || 1200);
+    const feed = Math.max(MIN_CNC_FEED_RATE, tool?.feedRate && tool.feedRate > 0 ? tool.feedRate : profile.feedRate || MIN_CNC_FEED_RATE);
+    const plunge = drillSpindle ? Math.max(MIN_CNC_PLUNGE_RATE, profile.extensionDrillUnit?.plungeRate ?? MIN_CNC_PLUNGE_RATE) : Math.max(MIN_CNC_PLUNGE_RATE, tool?.plungeRate && tool.plungeRate > 0 ? tool.plungeRate : profile.plungeRate || MIN_CNC_PLUNGE_RATE);
     const rpm = drillSpindle ? profile.extensionDrillUnit?.rpm ?? 4500 : tool?.spindleSpeed && tool.spindleSpeed > 0 ? tool.spindleSpeed : Math.max(1e3, profile.spindleSpeed || 15e3);
     const kindLabel = isHinge ? "Hinge Cup \xD835" : isHingeScrew ? `Hinge Screw \xD8${hole.dia}` : hole.kind === "through" ? `Through Bore \xD8${hole.dia}` : isShelf ? `Shelf Pin \xD8${hole.dia}` : isFitting ? `Fitting \xD8${hole.dia}` : hole.kind === "slide" ? `Slide Bore \xD8${hole.dia}` : `Bore \xD8${hole.dia}`;
     const opId = `${partKey2}::hole-${index}`;
@@ -9881,13 +10091,16 @@ function recognizePartOperations(part, profile, settings2, cncState) {
     const isBackGroove = groove.kind === "back-groove";
     const isSlot = groove.kind === "slot";
     const isDrawerGroove = !isBackGroove && !isSlot;
-    const preferred4mm = isDrawerGroove ? profile.tools.find((t) => t.enabled && t.kind === "router" && Math.abs(t.diameter - 4) <= 0.05) : void 0;
+    const overrideDrawerGroove = isDrawerGroove ? findEnabledToolByNumber(profile, toolOverrides?.drawerGrooveToolNumber, false) : void 0;
+    const overrideLinearGroove = !isDrawerGroove ? findEnabledToolByNumber(profile, toolOverrides?.linearGrooveToolNumber, false) : void 0;
+    const autoGroove = !overrideDrawerGroove && !overrideLinearGroove ? resolveAutoGrooveTool(profile, groove.width, groove.kind, findEnabledToolByNumber(profile, profile.activeCutToolNumber, false)) : void 0;
+    const preferred4mm = isDrawerGroove && groove.width <= 6.05 ? findEnabled4mmFlatRouter(profile) : void 0;
     const { tool: pickedTool } = selectToolForOperation(profile, "groove", groove.width, "top");
-    const tool = preferred4mm ?? pickedTool;
+    const tool = overrideDrawerGroove ?? overrideLinearGroove ?? autoGroove ?? preferred4mm ?? pickedTool;
     const toolNumber = tool?.toolNumber ?? profile.activeCutToolNumber;
     const stepDown = tool?.maxStepDown && tool.maxStepDown > 0 ? tool.maxStepDown : Math.max(3, profile.maxStepDown || 5);
-    const feed = Math.max(9e3, tool?.feedRate && tool.feedRate > 0 ? tool.feedRate : profile.feedRate || 9e3);
-    const plunge = tool?.plungeRate && tool.plungeRate > 0 ? tool.plungeRate : profile.plungeRate > 0 ? profile.plungeRate : 4500;
+    const feed = Math.max(MIN_CNC_FEED_RATE, tool?.feedRate && tool.feedRate > 0 ? tool.feedRate : profile.feedRate || MIN_CNC_FEED_RATE);
+    const plunge = Math.max(MIN_CNC_PLUNGE_RATE, tool?.plungeRate && tool.plungeRate > 0 ? tool.plungeRate : profile.plungeRate || MIN_CNC_PLUNGE_RATE);
     const rpm = tool?.spindleSpeed && tool.spindleSpeed > 0 ? tool.spindleSpeed : Math.max(1e3, profile.spindleSpeed || 15e3);
     const opId = `${partKey2}::groove-${index}`;
     ops.push(applyOverride({
@@ -9922,11 +10135,15 @@ function recognizePartOperations(part, profile, settings2, cncState) {
     }));
   });
   (part.cutouts ?? []).forEach((cutout, index) => {
-    const { tool } = selectToolForOperation(profile, "cutout", cutout.diameter ?? Math.min(cutout.width ?? 20, cutout.height ?? 20), "top");
+    const minCutoutSpan = cutout.diameter ?? Math.min(cutout.width ?? 20, cutout.height ?? 20);
+    const overrideCutTool = findEnabledToolByNumber(profile, toolOverrides?.cutToolNumber, false);
+    const autoCutoutTool = !overrideCutTool ? resolveAutoCutoutTool(profile, minCutoutSpan, findEnabledToolByNumber(profile, profile.activeCutToolNumber, false)) : void 0;
+    const { tool: pickedCutoutTool } = selectToolForOperation(profile, "cutout", minCutoutSpan, "top");
+    const tool = overrideCutTool ?? autoCutoutTool ?? pickedCutoutTool;
     const toolNumber = tool?.toolNumber ?? profile.activeCutToolNumber;
     const stepDown = tool?.maxStepDown && tool.maxStepDown > 0 ? tool.maxStepDown : Math.max(3, profile.maxStepDown || 5);
-    const feed = Math.max(9e3, tool?.feedRate && tool.feedRate > 0 ? tool.feedRate : profile.feedRate || 9e3);
-    const plunge = tool?.plungeRate && tool.plungeRate > 0 ? tool.plungeRate : profile.plungeRate > 0 ? profile.plungeRate : 4500;
+    const feed = Math.max(MIN_CNC_FEED_RATE, tool?.feedRate && tool.feedRate > 0 ? tool.feedRate : profile.feedRate || MIN_CNC_FEED_RATE);
+    const plunge = Math.max(MIN_CNC_PLUNGE_RATE, tool?.plungeRate && tool.plungeRate > 0 ? tool.plungeRate : profile.plungeRate || MIN_CNC_PLUNGE_RATE);
     const rpm = tool?.spindleSpeed && tool.spindleSpeed > 0 ? tool.spindleSpeed : Math.max(1e3, profile.spindleSpeed || 15e3);
     const opId = `${partKey2}::cutout-${cutout.id || index}`;
     ops.push(applyOverride({
@@ -9969,11 +10186,13 @@ function recognizePartOperations(part, profile, settings2, cncState) {
     }));
   });
   const outline = part.shape === "poly" && part.outline.length > 2 ? part.outline : [[0, 0], [part.w, 0], [part.w, part.h], [0, part.h]];
-  const { tool: cutTool } = selectToolForOperation(profile, "profile", part.w, "top");
+  const overrideProfileCutTool = findEnabledToolByNumber(profile, toolOverrides?.cutToolNumber, false);
+  const { tool: pickedProfileTool } = selectToolForOperation(profile, "profile", part.w, "top");
+  const cutTool = overrideProfileCutTool ?? pickedProfileTool;
   const cutToolNumber = cutTool?.toolNumber ?? profile.activeCutToolNumber;
   const cutStepDown = cutTool?.maxStepDown && cutTool.maxStepDown > 0 ? cutTool.maxStepDown : Math.max(3, profile.maxStepDown || 6);
-  const cutFeed = Math.max(9e3, cutTool?.feedRate && cutTool.feedRate > 0 ? cutTool.feedRate : profile.feedRate || 9e3);
-  const cutPlunge = cutTool?.plungeRate && cutTool.plungeRate > 0 ? cutTool.plungeRate : profile.plungeRate > 0 ? profile.plungeRate : 4500;
+  const cutFeed = Math.max(MIN_CNC_FEED_RATE, cutTool?.feedRate && cutTool.feedRate > 0 ? cutTool.feedRate : profile.feedRate || MIN_CNC_FEED_RATE);
+  const cutPlunge = Math.max(MIN_CNC_PLUNGE_RATE, cutTool?.plungeRate && cutTool.plungeRate > 0 ? cutTool.plungeRate : profile.plungeRate || MIN_CNC_PLUNGE_RATE);
   const cutRpm = cutTool?.spindleSpeed && cutTool.spindleSpeed > 0 ? cutTool.spindleSpeed : Math.max(1e3, profile.spindleSpeed || 15e3);
   ops.push(applyOverride({
     id: `${partKey2}::profile`,
@@ -10072,8 +10291,8 @@ var mkRow = (h, columns) => ({ id: `row-${++rSeq}`, h, columns });
   const cups = door.holes.filter((h) => h.kind === "hinge");
   const screws = door.holes.filter((h) => h.kind === "hinge-screw");
   import_strict.default.equal(cups.length, 3, "MDF door has 3 hinge cup holes");
-  import_strict.default.equal(screws.length, 6, "Each MDF hinge cup adds 2 \xD84mm screw pilot holes");
-  import_strict.default.ok(screws.every((s) => s.dia === 4 && s.depth === 12), "screw holes are \xD84mm \xD7 12mm deep");
+  import_strict.default.equal(screws.length, 6, "Each MDF hinge cup adds 2 \xD88mm companion bores");
+  import_strict.default.ok(screws.every((s) => s.dia === 8 && s.depth === 12), "MDF hinge-cup companion bores are \xD88mm \xD7 12mm deep");
   const spanH = cab.height;
   const obstacles = collectDoorObstacleBands(cab, settings, cab.rows[0].columns[0], 0, spanH, true);
   import_strict.default.ok(obstacles.length > 0, "obstacle bands detect fixed row divider shelf");
@@ -10086,7 +10305,7 @@ var mkRow = (h, columns) => ({ id: `row-${++rSeq}`, h, columns });
     }
   }
   const camOps = recognizePartOperations(door, settings.machineProfiles[0], settings);
-  import_strict.default.ok(camOps.some((op) => op.type === "drill-blind" && Math.abs(op.diameter - 4) < 0.2), "CAM engine recognizes 4mm hinge screw bores");
+  import_strict.default.ok(camOps.some((op) => op.type === "drill-blind" && Math.abs(op.diameter - 8) < 0.2), "CAM engine recognizes 8mm MDF hinge companion bores");
 }
 {
   const polyCab = makeCabinet("base", 600, 720, 560, "PolyDoorCab");

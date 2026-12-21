@@ -14,6 +14,7 @@ import {
   createDefaultDustHoseConfig,
   createDefaultExtensionDrillUnit,
   createFlat6mmT6Slot,
+  createHinge35mmT15Slot,
   createIzzat12ToolPreset,
   createQarnawi20ToolPreset,
   createSyntecAtcProfile,
@@ -652,26 +653,37 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
       : false,
     exactStopMigratedV1: true,
     cutBitMode:
-      savedCncSimulation?.cutBitMode === "force-4mm" ||
-      savedCncSimulation?.cutBitMode === "force-6mm" ||
-      savedCncSimulation?.cutBitMode === "manual" ||
-      savedCncSimulation?.cutBitMode === "auto-from-gap"
-        ? savedCncSimulation.cutBitMode
-        : "auto-from-gap",
+      !savedCncSimulation?.tooling4635MigratedV1 && savedCncSimulation?.cutBitMode === "manual"
+        ? "auto-from-gap"
+        : savedCncSimulation?.cutBitMode === "force-4mm" ||
+            savedCncSimulation?.cutBitMode === "force-6mm" ||
+            savedCncSimulation?.cutBitMode === "manual" ||
+            savedCncSimulation?.cutBitMode === "auto-from-gap"
+          ? savedCncSimulation.cutBitMode
+          : "auto-from-gap",
+    tooling4635MigratedV1: true,
     holeToolNumber:
-      typeof savedCncSimulation?.holeToolNumber === "number" && savedCncSimulation.holeToolNumber > 0
+      savedCncSimulation?.tooling4635MigratedV1 &&
+      typeof savedCncSimulation?.holeToolNumber === "number" &&
+      savedCncSimulation.holeToolNumber > 0
         ? savedCncSimulation.holeToolNumber
         : undefined,
     drawerGrooveToolNumber:
-      typeof savedCncSimulation?.drawerGrooveToolNumber === "number" && savedCncSimulation.drawerGrooveToolNumber > 0
+      savedCncSimulation?.tooling4635MigratedV1 &&
+      typeof savedCncSimulation?.drawerGrooveToolNumber === "number" &&
+      savedCncSimulation.drawerGrooveToolNumber > 0
         ? savedCncSimulation.drawerGrooveToolNumber
         : undefined,
     linearGrooveToolNumber:
-      typeof savedCncSimulation?.linearGrooveToolNumber === "number" && savedCncSimulation.linearGrooveToolNumber > 0
+      savedCncSimulation?.tooling4635MigratedV1 &&
+      typeof savedCncSimulation?.linearGrooveToolNumber === "number" &&
+      savedCncSimulation.linearGrooveToolNumber > 0
         ? savedCncSimulation.linearGrooveToolNumber
         : undefined,
     cutToolNumber:
-      typeof savedCncSimulation?.cutToolNumber === "number" && savedCncSimulation.cutToolNumber > 0
+      savedCncSimulation?.tooling4635MigratedV1 &&
+      typeof savedCncSimulation?.cutToolNumber === "number" &&
+      savedCncSimulation.cutToolNumber > 0
         ? savedCncSimulation.cutToolNumber
         : undefined,
   };
@@ -728,6 +740,39 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
         };
       }
       profile.minFeed9000Plunge5000MigratedV1 = true;
+    }
+
+    if (
+      profile.toolLibraryId !== ATC_TDB_TOOL_LIBRARY_ID &&
+      profile.tools.length >= 15 &&
+      !profile.hingeT15MigratedV1
+    ) {
+      profile.tools = profile.tools.map((tool) => {
+        if (tool.toolNumber === 15) return createHinge35mmT15Slot();
+        if (
+          tool.toolNumber === 7 &&
+          tool.kind === "drill" &&
+          (tool.toolShape === "hinge-boring" || Math.abs(tool.diameter - 35) <= 1)
+        ) {
+          return {
+            toolNumber: 7,
+            toolId: "TL-07-SPARE",
+            name: "Spare ATC Slot 7",
+            kind: "router",
+            toolShape: "unknown",
+            holderInfo: "Empty (Hinge Ø35mm moved to T15)",
+            enabled: false,
+            diameter: 0,
+            maxStepDown: 0,
+            stepOverPercent: 30,
+            spindleSpeed: 0,
+            feedRate: 0,
+            plungeRate: 0,
+          };
+        }
+        return tool;
+      });
+      profile.hingeT15MigratedV1 = true;
     }
 
     const firstTool = (profile.toolLibraryId === ARTCAM_TDB_TOOL_LIBRARY_ID || profile.customConfigured === true || profile.toolLibraryId === "custom-cnc-v1")
@@ -1108,6 +1153,7 @@ export const DEFAULT_SETTINGS: Settings = {
     exactStopG61: false,
     exactStopMigratedV1: true,
     cutBitMode: "auto-from-gap",
+    tooling4635MigratedV1: true,
   },
   toolpathValidationRecords: [],
   manufacturingMethods: defaultManufacturingMethods(),

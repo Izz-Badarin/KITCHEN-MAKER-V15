@@ -94,8 +94,8 @@ const mkRow = (h: number, columns: ColumnSpec[]): RowSpec => ({ id: `row-${++rSe
   const cups = door!.holes.filter((h) => h.kind === "hinge");
   const screws = door!.holes.filter((h) => h.kind === "hinge-screw");
   assert.equal(cups.length, 3, "MDF door has 3 hinge cup holes");
-  assert.equal(screws.length, 6, "Each MDF hinge cup adds 2 Ø4mm screw pilot holes");
-  assert.ok(screws.every((s) => s.dia === 4 && s.depth === 12), "screw holes are Ø4mm × 12mm deep");
+  assert.equal(screws.length, 6, "Each MDF hinge cup adds 2 Ø8mm companion bores");
+  assert.ok(screws.every((s) => s.dia === 8 && s.depth === 12), "MDF hinge-cup companion bores are Ø8mm × 12mm deep");
 
   // Verify shelf collision solver moved the middle hinge away from the fixed shelf obstacle band
   const spanH = cab.height;
@@ -110,9 +110,9 @@ const mkRow = (h: number, columns: ColumnSpec[]): RowSpec => ({ id: `row-${++rSe
     }
   }
 
-  // Verify CAM engine recognizes hinge-screw holes as blind drills
+  // Verify CAM engine recognizes MDF hinge-cup 8mm companion bores as blind bores
   const camOps = recognizePartOperations(door!, settings.machineProfiles[0], settings);
-  assert.ok(camOps.some((op) => op.type === "drill-blind" && Math.abs(op.diameter - 4) < 0.2), "CAM engine recognizes 4mm hinge screw bores");
+  assert.ok(camOps.some((op) => op.type === "drill-blind" && Math.abs(op.diameter - 8) < 0.2), "CAM engine recognizes 8mm MDF hinge companion bores");
 }
 
 // 3. Polyboard doors have ZERO hinges, ZERO screw holes, ZERO DXF hinge entities, ZERO BOM hinge rows

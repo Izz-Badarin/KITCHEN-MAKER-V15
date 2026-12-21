@@ -15,13 +15,18 @@ import { nestSheetEdgeMargins, type PlacedPart, type Sheet } from "./nesting";
 import { computeEqualStepDownDepths, offsetPolygon, toolpathGeometrySignature, type Toolpath, type ToolpathSetup, type WorkOrigin } from "./toolpath";
 import { cncProfileStartNodePoints, conventionalCutPoints, type CncSimMove } from "./gcode";
 import {
+  CUSTOM_CNC_TOOL_LIBRARY_ID,
   IZZAT_MACHINE_PROFILE_ID,
   MIN_CNC_FEED_RATE,
   MIN_CNC_PLUNGE_RATE,
   QARNAWI_MACHINE_PROFILE_ID,
+  findEnabled35mmHingeBoringTool,
   findEnabled4mmFlatRouter,
   findEnabledToolByNumber,
   isValidMCodeToken,
+  resolveAutoCutoutTool,
+  resolveAutoGrooveTool,
+  resolveAutoHoleTool,
 } from "./atcTools";
 
 export function partCanonicalKey(part: Part): string {
@@ -79,32 +84,24 @@ export function selectToolForOperation(
     null;
   const singleMainToolMode = profile.activeDrillToolNumber === 0 && !drillUnit?.enabled;
 
+  const useAuto4635 =
+    !drillUnit?.enabled &&
+    (singleMainToolMode || profile.controller === "syntec-atc" || profile.toolLibraryId === CUSTOM_CNC_TOOL_LIBRARY_ID);
+
   if (opType === "drill-hinge") {
-    if (singleMainToolMode) {
-      const fourMm = findEnabled4mmFlatRouter(profile);
-      if (fourMm && fourMm.diameter <= featureDiameterOrWidth + 0.05) {
-        return { tool: fourMm, drillSpindle: null };
-      }
-      if (activeCut && activeCut.diameter > 0 && activeCut.diameter < featureDiameterOrWidth) {
-        return { tool: activeCut, drillSpindle: null };
-      }
-    }
-    const hingeTool =
-      enabled.find((t) => t.toolShape === "hinge-boring" && Math.abs(t.diameter - featureDiameterOrWidth) <= 1) ??
-      enabled.find((t) => t.kind === "drill" && Math.abs(t.diameter - 35) <= 1);
+    const hingeTool = findEnabled35mmHingeBoringTool(profile);
     if (hingeTool) return { tool: hingeTool, drillSpindle: null };
+    const fourMm = findEnabled4mmFlatRouter(profile);
+    if (fourMm) return { tool: fourMm, drillSpindle: null };
+    if (activeCut && activeCut.diameter > 0 && activeCut.diameter < featureDiameterOrWidth) {
+      return { tool: activeCut, drillSpindle: null };
+    }
   }
 
   if (opType === "drill-shelf" || opType === "drill-blind" || opType === "drill-through") {
-    if (singleMainToolMode) {
-      // Default ALL holes to the enabled 4mm flat router (T2 on Qarnawi / T4 on Izzat), even when outer cut is 6mm
-      const fourMm = findEnabled4mmFlatRouter(profile);
-      if (fourMm && fourMm.diameter <= featureDiameterOrWidth + 0.05) {
-        return { tool: fourMm, drillSpindle: null };
-      }
-      if (activeCut && activeCut.diameter > 0 && activeCut.diameter <= featureDiameterOrWidth + 0.05) {
-        return { tool: activeCut, drillSpindle: null };
-      }
+    if (useAuto4635) {
+      const picked = resolveAutoHoleTool(profile, featureDiameterOrWidth, undefined, activeCut ?? undefined);
+      if (picked) return { tool: picked, drillSpindle: null };
     }
     const exactDrill = enabled.find((t) => t.kind === "drill" && Math.abs(t.diameter - featureDiameterOrWidth) <= 0.35);
     if (exactDrill) return { tool: exactDrill, drillSpindle: null };
@@ -265,9 +262,13 @@ export function recognizePartOperations(
     const overrideLinearGroove = !isDrawerGroove
       ? findEnabledToolByNumber(profile, toolOverrides?.linearGrooveToolNumber, false)
       : undefined;
-    const preferred4mm = isDrawerGroove ? findEnabled4mmFlatRouter(profile) : undefined;
+    const autoGroove =
+      !overrideDrawerGroove && !overrideLinearGroove
+        ? resolveAutoGrooveTool(profile, groove.width, groove.kind, findEnabledToolByNumber(profile, profile.activeCutToolNumber, false))
+        : undefined;
+    const preferred4mm = isDrawerGroove && groove.width <= 6.05 ? findEnabled4mmFlatRouter(profile) : undefined;
     const { tool: pickedTool } = selectToolForOperation(profile, "groove", groove.width, "top");
-    const tool = overrideDrawerGroove ?? overrideLinearGroove ?? preferred4mm ?? pickedTool;
+    const tool = overrideDrawerGroove ?? overrideLinearGroove ?? autoGroove ?? preferred4mm ?? pickedTool;
     const toolNumber = tool?.toolNumber ?? profile.activeCutToolNumber;
     const stepDown = (tool?.maxStepDown && tool.maxStepDown > 0) ? tool.maxStepDown : Math.max(3, profile.maxStepDown || 5);
     const feed = Math.max(MIN_CNC_FEED_RATE, tool?.feedRate && tool.feedRate > 0 ? tool.feedRate : profile.feedRate || MIN_CNC_FEED_RATE);
@@ -309,9 +310,13 @@ export function recognizePartOperations(
 
   // 3. Internal Cutouts
   (part.cutouts ?? []).forEach((cutout, index) => {
+    const minCutoutSpan = cutout.diameter ?? Math.min(cutout.width ?? 20, cutout.height ?? 20);
     const overrideCutTool = findEnabledToolByNumber(profile, toolOverrides?.cutToolNumber, false);
-    const { tool: pickedCutoutTool } = selectToolForOperation(profile, "cutout", cutout.diameter ?? Math.min(cutout.width ?? 20, cutout.height ?? 20), "top");
-    const tool = overrideCutTool ?? pickedCutoutTool;
+    const autoCutoutTool = !overrideCutTool
+      ? resolveAutoCutoutTool(profile, minCutoutSpan, findEnabledToolByNumber(profile, profile.activeCutToolNumber, false))
+      : undefined;
+    const { tool: pickedCutoutTool } = selectToolForOperation(profile, "cutout", minCutoutSpan, "top");
+    const tool = overrideCutTool ?? autoCutoutTool ?? pickedCutoutTool;
     const toolNumber = tool?.toolNumber ?? profile.activeCutToolNumber;
     const stepDown = (tool?.maxStepDown && tool.maxStepDown > 0) ? tool.maxStepDown : Math.max(3, profile.maxStepDown || 5);
     const feed = Math.max(MIN_CNC_FEED_RATE, tool?.feedRate && tool.feedRate > 0 ? tool.feedRate : profile.feedRate || MIN_CNC_FEED_RATE);

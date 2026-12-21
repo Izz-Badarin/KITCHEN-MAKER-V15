@@ -62,15 +62,37 @@ export const boxHeight = (c: Cabinet, S: Settings) => c.height - kickH(c, S);
  * Carcass (interior) depth. The overall cabinet depth includes the front
  * (MDF door / drawer front) and the back panel, so both are deducted.
  */
+/** Cabinets narrower than this width are automatically empty and backless. */
+export const NARROW_EMPTY_CABINET_WIDTH_MM = 200;
+
+/** True when a cabinet width is below 200mm (no shelves, rails, drawers, or back panel). */
+export const isNarrowEmptyCabinet = (c: Pick<Cabinet, "width">): boolean =>
+  Number.isFinite(c.width) && c.width < NARROW_EMPTY_CABINET_WIDTH_MM;
+
+/** Effective back-panel flag honoring the < 200mm backless filler rule. */
+export const effectiveHasBack = (c: Pick<Cabinet, "width" | "hasBack">): boolean =>
+  c.hasBack !== false && !isNarrowEmptyCabinet(c);
+
+/** Kitchen hidden drawer width deduction: 0 (normal), 25 (HALF HIDDEN), or full (50mm default). */
+export function kitchenHiddenDeductMm(
+  dr: Pick<DrawerSpec, "hidden" | "hiddenDeductMode">,
+  drawerSettings: { kitchenDrawerHiddenExtra?: number },
+): number {
+  if (!dr.hidden) return 0;
+  return dr.hiddenDeductMode === "half"
+    ? 25
+    : (drawerSettings.kitchenDrawerHiddenExtra ?? 50);
+}
+
 /** thickness of the BACK panel for this cabinet — the thin veneer back sheet
  *  (Settings.backThk) by default, or the full carcass plywood thickness
  *  (Settings.bodyThk) when the user switches THIS cabinet's back to plywood. */
 export const backThkOf = (c: Cabinet, S: Settings): number =>
-  c.hasBack !== false && c.backMaterial === "plywood" ? S.bodyThk : S.backThk;
+  effectiveHasBack(c) && c.backMaterial === "plywood" ? S.bodyThk : S.backThk;
 
 export const carcassDepth = (c: Cabinet, S: Settings) => {
   const deductFront = resolveCabinetMethod(c, S).structure.carcassDepthMode !== "deduct-back-only";
-  return Math.max(40, c.depth - (deductFront && c.hasFronts !== false ? frontThk(c, S) : 0) - (c.hasBack !== false ? backThkOf(c, S) : 0));
+  return Math.max(40, c.depth - (deductFront && c.hasFronts !== false ? frontThk(c, S) : 0) - (effectiveHasBack(c) ? backThkOf(c, S) : 0));
 };
 
 /** Effective carcass side/top/bottom depth honoring the resolved Polyboard back mounting mode. */
@@ -741,7 +763,7 @@ function buildBody(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
   });
 
   // Back groove / rabbet channel on sides, top, bottom when grooved or rabbeted back is active
-  if (cab.hasBack !== false && !notch && (joint.backMode === "grooved" || joint.backMode === "rabbeted")) {
+  if (effectiveHasBack(cab) && !notch && (joint.backMode === "grooved" || joint.backMode === "rabbeted")) {
     const gx1 = joint.backInsetFromRear;
     const gx2 = gx1 + joint.grooveWidthMm;
     if (gx2 < D - 12) {
@@ -782,7 +804,7 @@ function buildBody(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
   }
 
   // ---- back panel ----
-  if (cab.hasBack !== false) {
+  if (effectiveHasBack(cab)) {
     const plyBack = cab.backMaterial === "plywood";
     const backT = plyBack ? T : S.backThk;
     const modeNote =
@@ -978,7 +1000,7 @@ function buildStackedBody(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
     });
 
     // Back groove / rabbet channel on sides, top, bottom when grooved or rabbeted back is active
-    if (cab.hasBack !== false && (joint.backMode === "grooved" || joint.backMode === "rabbeted")) {
+    if (effectiveHasBack(cab) && (joint.backMode === "grooved" || joint.backMode === "rabbeted")) {
       const gx1 = joint.backInsetFromRear;
       const gx2 = gx1 + joint.grooveWidthMm;
       if (gx2 < D - 12) {
@@ -1017,7 +1039,7 @@ function buildStackedBody(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
       });
     }
 
-    if (cab.hasBack !== false) {
+    if (effectiveHasBack(cab)) {
       // per-box back — honors joint.backW / joint.backH (applied, grooved, rabbeted, inset)
       const plyBack = cab.backMaterial === "plywood";
       const backT = plyBack ? T : S.backThk;
@@ -1144,7 +1166,8 @@ function buildColumn(
   const topOver = sides.topOver === true;
   const centerDivY = sides.centerDividerY !== false;
   const shortDivThreshold = sides.shortDividerThresholdMm ?? 330;
-  const hasDr = columnHasDrawers(col);
+  const narrowEmpty = isNarrowEmptyCabinet(cab);
+  const hasDr = !narrowEmpty && columnHasDrawers(col);
   const rowY = sides.rowY ?? 0;
   const divBaseH = sides.dividerRowH ?? rowH;
   const divBaseY = sides.dividerRowY ?? rowY;
@@ -1251,7 +1274,7 @@ function buildColumn(
   const shelfZoneH = Math.max(0, aboveBank ? rowH - bank.y - bank.h : bank.y);
 
   /* ---- shelves ---- */
-  if (col.shelves > 0 && shelfZoneH > 20) {
+  if (!narrowEmpty && col.shelves > 0 && shelfZoneH > 20) {
     const manual = col.shelfMode === "manual" && (col.shelfPositions?.length ?? 0) > 0;
     const positions: number[] = manual
       ? (col.shelfPositions ?? []).slice(0, col.shelves).map((y) => clamp(y, 4, shelfZoneH - 4))
@@ -1358,7 +1381,9 @@ function buildColumn(
   }
 
   /* ---- hidden drawer inner box (open top & bottom: any count, height, depth; width = W - dividerDeduct - 100) ---- */
-  const hBox = resolveHiddenDrawerBox(col, cab, S, rowH);
+  const hBox = narrowEmpty
+    ? { enabled: false, boxW: 0, boxH: 0, boxD: 0, count: 0, effectiveDrawers: [] as DrawerSpec[] }
+    : resolveHiddenDrawerBox(col, cab, S, rowH);
   let innerBoxL: Part | null = null;
   let innerBoxR: Part | null = null;
   if (hBox.enabled) {
@@ -1411,14 +1436,12 @@ function buildColumn(
     const effectiveCabWForDrawers = hBox.enabled ? hBox.boxW + S.drawerBoxFrontDeduct : cab.width;
     const effectiveLayWForDrawers = hBox.enabled ? hBox.boxW : lay.w;
     activeDrawers.forEach((dr0, i) => {
-      // Kitchen mode has no hidden drawers.
+      // Kitchen mode supports hidden drawers (FULL HIDDEN −50mm / HALF HIDDEN −25mm).
       // Drawers mounted INSIDE a Hidden Drawer Box are treated as normal non-hidden drawers
-      // (no double -50mm deduction and no MDF fronts generated by default).
-      const dr = cab.isKitchen
-        ? { ...dr0, hidden: false }
-        : hBox.enabled
-          ? { ...dr0, hidden: false, frontMdf: false }
-          : dr0;
+      // (no double deduction and no MDF fronts generated by default).
+      const dr = hBox.enabled
+        ? { ...dr0, hidden: false, frontMdf: false }
+        : dr0;
       const drawerSettings = drawerSettingsFor(dr, S, cab.isKitchen, cab);
       const pattern = resolveSlidePatternX(dr, cab.isKitchen, drawerSettings, cab);
       const localHoleY = effectiveDrawerHoleY(dr, activeDrawers, cab.isKitchen, i, S, cab);
@@ -1445,7 +1468,7 @@ function buildColumn(
   }
 
   /* ---- sub-sections: everything a column can hold EXCEPT a door ---- */
-  const subs = col.sub ?? [];
+  const subs = narrowEmpty ? [] : (col.sub ?? []);
   if (subs.length > 0) {
     const subH = rowH / subs.length;
     const minSubDrawerY = Math.max(12, ySideOff + 8);
@@ -1457,7 +1480,7 @@ function buildColumn(
         // (the drawer boxes were cut, but no slide-mounting holes were drilled)
         const subBank = drawerBank(sub, subH, S);
         sub.drawers.forEach((dr, di) => {
-          const d2 = cab.isKitchen ? { ...dr, hidden: false } : dr;
+          const d2 = dr;
           const drawerSettings = drawerSettingsFor(d2, S, cab.isKitchen, cab);
           const pattern = resolveSlidePatternX(d2, cab.isKitchen, drawerSettings, cab);
           const ySub = clamp(y0 + si * subH + subBank.y + effectiveDrawerHoleY(d2, sub.drawers, cab.isKitchen, di, S, cab), minSubDrawerY, maxSubDrawerY);
@@ -1565,7 +1588,7 @@ function buildColumn(
   }
 
   /* ---- hanging rail ---- */
-  const rail = col.rail ?? "off";
+  const rail = narrowEmpty ? "off" : (col.rail ?? "off");
 
   /* ---- rail bracket pilot holes (rule A) ----
    * One Ø4 (bitDiameter) pilot per rail end — 2 per rail — at the rail CENTER
@@ -1878,7 +1901,17 @@ function genKitchenDrawer(
   cab?: Cabinet,
 ) {
   const drawerSettings = drawerSettingsFor(dr, S, true, cab);
-  const label = dr.hidden ? "Hidden kitchen drawer" : "Kitchen drawer";
+  const hiddenDeduct = kitchenHiddenDeductMm(dr, drawerSettings);
+  const hiddenModeLabel = dr.hidden
+    ? dr.hiddenDeductMode === "half"
+      ? `HALF HIDDEN −${hiddenDeduct}mm`
+      : `FULL HIDDEN −${hiddenDeduct}mm`
+    : "";
+  const label = dr.hidden
+    ? dr.hiddenDeductMode === "half"
+      ? "Half hidden kitchen drawer"
+      : "Full hidden kitchen drawer"
+    : "Kitchen drawer";
   const slideCm = Math.round(dr.slideDepthCm ?? KITCHEN_SLIDE_CM);
   // MDF front only when the user explicitly enables it
   if (dr.frontMdf)
@@ -1890,23 +1923,24 @@ function genKitchenDrawer(
       thickness: S.mdfThk,
       band: mdfBand(S),
       grain: false,
-      note: `${dr.hidden ? `inlaid ${drawerSettings.hiddenFrontInset}mm inside` : "overlay front"} · kitchen · ${mdfBanded(S) ? "MDF oak · banding: LWLW" : "MDF white · no banding"}`,
+      note: `${dr.hidden ? `inlaid ${drawerSettings.hiddenFrontInset}mm inside · ${hiddenModeLabel}` : "overlay front"} · kitchen · ${mdfBanded(S) ? "MDF oak · banding: LWLW" : "MDF white · no banding"}`,
     });
   mk({
     name: `${label} bottom${tag} #${i + 1}`,
-    w: Math.max(drawerSettings.kitchenDrawerMinWidth, faceW - drawerSettings.kitchenDrawerBottomWidthDeduct - (dr.hidden ? drawerSettings.kitchenDrawerHiddenExtra : 0)),
+    w: Math.max(drawerSettings.kitchenDrawerMinWidth, faceW - drawerSettings.kitchenDrawerBottomWidthDeduct - hiddenDeduct),
     h: Math.max(drawerSettings.kitchenDrawerMinDepth, slideCm * 10 - drawerSettings.kitchenDrawerBottomDepthDeduct),
     material: "plywood",
     thickness: drawerSettings.kitchenDrawerBoxThk,
     grain: false,
-    note: `${slideCm * 10}mm slide (by chosen depth)`,
+    note: `${slideCm * 10}mm slide (by chosen depth)${hiddenModeLabel ? ` · ${hiddenModeLabel}` : ""}`,
   });
   mk({
     name: `${label} back${tag} #${i + 1}`,
-    w: Math.max(drawerSettings.kitchenDrawerMinWidth, faceW - drawerSettings.kitchenDrawerBackWidthDeduct - (dr.hidden ? drawerSettings.kitchenDrawerHiddenExtra : 0)),
+    w: Math.max(drawerSettings.kitchenDrawerMinWidth, faceW - drawerSettings.kitchenDrawerBackWidthDeduct - hiddenDeduct),
     h: dr.frontHeight <= drawerSettings.kitchenDrawerBackHeightThreshold ? drawerSettings.kitchenDrawerBackHeightShort : drawerSettings.kitchenDrawerBackHeightTall,
     material: "plywood",
     thickness: drawerSettings.kitchenDrawerBoxThk,
+    ...(hiddenModeLabel ? { note: hiddenModeLabel } : {}),
   });
 }
 
@@ -2300,8 +2334,8 @@ function genDoor(S: Settings, mk: MkFn, door: DoorSpec, faceW: number, rowH: num
           const sy2 = clamp(y + 22.5, 6, Math.max(6, dh - 6));
           return [
             { x: cx, y, dia: S.hingeCupDiameter, depth: S.hingeCupDepth, kind: "hinge" as const },
-            { x: screwX, y: sy1, dia: 4, depth: 12, kind: "hinge-screw" as const },
-            { x: screwX, y: sy2, dia: 4, depth: 12, kind: "hinge-screw" as const },
+            { x: screwX, y: sy1, dia: 8, depth: 12, kind: "hinge-screw" as const },
+            { x: screwX, y: sy2, dia: 8, depth: 12, kind: "hinge-screw" as const },
           ];
         })
       : [];
@@ -2309,7 +2343,7 @@ function genDoor(S: Settings, mk: MkFn, door: DoorSpec, faceW: number, rowH: num
       ? " · sliding track"
       : door.material === "poly"
         ? " · no hinge cups"
-        : ` · ${nHinges}× Universal 35mm hinge Ø${S.hingeCupDiameter} cup + 2 screws${shiftedByShelf ? " (shelf-safe)" : ""}`;
+        : ` · ${nHinges}× Universal 35mm hinge Ø${S.hingeCupDiameter} cup + 2× Ø8mm bores${shiftedByShelf ? " (shelf-safe)" : ""}`;
     mk({
       panelKey: `door:${colId}:${j}`,
       name: nm,
@@ -2914,6 +2948,7 @@ export function validateCabinet(c: Cabinet, S: Settings): { level: "err" | "warn
       const col = lay.col;
       const label = lays.length > 1 ? `Row ${i + 1} col ${ci + 1}` : `Row ${i + 1}`;
       const faceW = lays.length === 1 ? c.width : columnFaceWidth(c, lay, S);
+      if (isNarrowEmptyCabinet(c)) return;
       if (columnHasDrawers(col)) {
         const fh = col.drawers.reduce((a, d) => a + d.frontHeight, 0);
         if (Math.abs(fh - r.h) > 20) out.push({ level: "warn", msg: `${label}: drawer fronts Σ${Math.round(fh)}mm vs row ${Math.round(r.h)}mm` });

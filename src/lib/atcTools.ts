@@ -24,6 +24,7 @@ export const ATC_SHELF_DRAWER_HOLE_DEPTH = 12;
 export const ATC_DRAWER_SLOT_DEPTH = 10;
 export const ATC_DEFAULT_STEPOVER_PERCENT = 30;
 export const ATC_MM_PER_SECOND_TO_MM_PER_MINUTE = 60;
+export const ATC_HINGE_CUP_PREFERRED_TOOL_NUMBER = 15;
 export const MIN_CNC_FEED_RATE = 9000;
 export const MIN_CNC_PLUNGE_RATE = 5000;
 
@@ -150,6 +151,28 @@ export function createFlat6mmT6Slot(): MachineToolSlot {
   };
 }
 
+export function createHinge35mmT15Slot(): MachineToolSlot {
+  return {
+    toolNumber: 15,
+    toolId: "TL-15-HINGE35",
+    name: "T15 Hinge Boring Ø35mm",
+    kind: "drill",
+    toolShape: "hinge-boring",
+    holderInfo: "ISO30 Boring Arbor 10mm Shank",
+    enabled: true,
+    diameter: 35,
+    cuttingLength: 20,
+    overallLength: 70,
+    rotationDir: "CW",
+    compatibleMaterials: ["plywood", "mdf", "back"],
+    maxStepDown: 15,
+    stepOverPercent: 100,
+    spindleSpeed: 4500,
+    feedRate: 9000,
+    plungeRate: 5000,
+  };
+}
+
 export function createDefaultExtensionDrillUnit(): ExtensionDrillUnitConfig {
   return {
     enabled: true,
@@ -214,7 +237,7 @@ function buildFullCabinet20ToolRack(): MachineToolSlot[] {
     { toolNumber: 4, toolId: "TL-04-EM10", name: "T4 End Mill Ø10mm", kind: "router", toolShape: "end-mill", holderInfo: "ISO30-ER32 Collet 10mm", enabled: true, diameter: 10, cuttingLength: 32, overallLength: 80, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 10, stepOverPercent: 30, spindleSpeed: 18000, feedRate: 9000, plungeRate: 5000 },
     { toolNumber: 5, toolId: "TL-05-UP5", name: "T5 Upcut Groove Ø5mm", kind: "router", toolShape: "upcut", holderInfo: "ISO30-ER32 Collet 5mm", enabled: true, diameter: 5, cuttingLength: 22, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 6, stepOverPercent: 30, spindleSpeed: 18000, feedRate: 9000, plungeRate: 5000 },
     createFlat6mmT6Slot(),
-    { toolNumber: 7, toolId: "TL-07-HINGE35", name: "T7 Hinge Boring Ø35mm", kind: "drill", toolShape: "hinge-boring", holderInfo: "ISO30 Boring Arbor 10mm Shank", enabled: true, diameter: 35, cuttingLength: 20, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 15, stepOverPercent: 100, spindleSpeed: 4500, feedRate: 9000, plungeRate: 5000 },
+    { toolNumber: 7, toolId: "TL-07-SPARE", name: "Spare ATC Slot 7", kind: "router", toolShape: "unknown", holderInfo: "Empty (Hinge Ø35mm moved to T15)", enabled: false, diameter: 0, maxStepDown: 0, stepOverPercent: 30, spindleSpeed: 0, feedRate: 0, plungeRate: 0 },
     { toolNumber: 8, toolId: "TL-08-DRILL5", name: "T8 Brad-Point Drill Ø5mm", kind: "drill", toolShape: "drill", holderInfo: "ISO30-ER32 Collet 5mm", enabled: true, diameter: 5, cuttingLength: 35, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 15, stepOverPercent: 100, spindleSpeed: 6000, feedRate: 9000, plungeRate: 5000 },
     { toolNumber: 9, toolId: "TL-09-GROOVE8", name: "T9 Grooving Cutter Ø8mm", kind: "router", toolShape: "grooving-cutter", holderInfo: "ISO30-ER32 Collet 8mm", enabled: true, diameter: 8, cuttingLength: 25, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8, stepOverPercent: 30, spindleSpeed: 18000, feedRate: 9000, plungeRate: 5000 },
     { toolNumber: 10, toolId: "TL-10-DRILL10", name: "T10 Dowel/Clamp Drill Ø10mm", kind: "drill", toolShape: "drill", holderInfo: "ISO30-ER32 Collet 10mm", enabled: true, diameter: 10, cuttingLength: 40, overallLength: 75, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 18, stepOverPercent: 100, spindleSpeed: 5000, feedRate: 9000, plungeRate: 5000 },
@@ -222,7 +245,7 @@ function buildFullCabinet20ToolRack(): MachineToolSlot[] {
     { toolNumber: 12, toolId: "TL-12-SHAKER19", name: "T12 Pocket Clear Ø19.05mm", kind: "router", toolShape: "end-mill", holderInfo: "ISO30-ER32 Collet 12.7mm", enabled: true, diameter: 19.05, cuttingLength: 30, overallLength: 75, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8, stepOverPercent: 30, spindleSpeed: 16000, feedRate: 9000, plungeRate: 5000 },
     { toolNumber: 13, toolId: "TL-13-EM12", name: "T13 End Mill Ø12.7mm", kind: "router", toolShape: "end-mill", holderInfo: "ISO30-ER32 Collet 12.7mm", enabled: true, diameter: 12.7, cuttingLength: 35, overallLength: 85, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 12, stepOverPercent: 30, spindleSpeed: 16000, feedRate: 9000, plungeRate: 5000 },
     { toolNumber: 14, toolId: "TL-14-DOWN6", name: "T14 Downcut Ø6mm", kind: "router", toolShape: "downcut", holderInfo: "ISO30-ER32 Collet 6mm", enabled: true, diameter: 6, cuttingLength: 24, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8, stepOverPercent: 30, spindleSpeed: 18000, feedRate: 9000, plungeRate: 5000 },
-    { toolNumber: 15, toolId: "TL-15-UP3", name: "T15 Fine Slot Ø3mm", kind: "router", toolShape: "upcut", holderInfo: "ISO30-ER32 Collet 3mm", enabled: true, diameter: 3, cuttingLength: 18, overallLength: 55, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 4.5, stepOverPercent: 30, spindleSpeed: 18000, feedRate: 9000, plungeRate: 5000 },
+    createHinge35mmT15Slot(),
     { toolNumber: 16, toolId: "TL-16-GROOVE57", name: "T16 Back Groove Ø5.7mm", kind: "router", toolShape: "grooving-cutter", holderInfo: "ISO30-ER32 Collet 6mm", enabled: true, diameter: 5.7, cuttingLength: 22, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 7, stepOverPercent: 30, spindleSpeed: 16000, feedRate: 9000, plungeRate: 5000 },
     { toolNumber: 17, toolId: "TL-17-DRILL8", name: "T17 Dowel Drill Ø8mm", kind: "drill", toolShape: "drill", holderInfo: "ISO30-ER32 Collet 8mm", enabled: true, diameter: 8, cuttingLength: 35, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 16, stepOverPercent: 100, spindleSpeed: 5500, feedRate: 9000, plungeRate: 5000 },
     { toolNumber: 18, toolId: "TL-18-ROUND9", name: "T18 Roundover Ø9.525mm", kind: "router", toolShape: "roundover", holderInfo: "ISO30-ER32 Collet 9.5mm", enabled: true, diameter: 9.525, cuttingLength: 18, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 5, stepOverPercent: 30, spindleSpeed: 15000, feedRate: 9000, plungeRate: 5000 },
@@ -616,7 +639,7 @@ export function recommendAtcToolForOperation(
   const enabled = profile.tools.filter((t) => t.enabled);
   if (opType === "drill-hinge") {
     return (
-      enabled.find((t) => t.toolShape === "hinge-boring" || Math.abs(t.diameter - 35) <= 0.5) ??
+      findEnabled35mmHingeBoringTool(profile) ??
       enabled.find((t) => t.kind === "router" && t.diameter <= 10)
     );
   }
@@ -778,6 +801,95 @@ export function findEnabled6mmFlatRouter(profile: MachineToolProfile | undefined
   );
 }
 
+/** Dynamically locate the enabled Ø35mm hinge-cup boring bit (prefers T15, falls back to T7/T5 or any Ø35mm hinge-boring drill). */
+export function findEnabled35mmHingeBoringTool(profile: MachineToolProfile | undefined): MachineToolSlot | undefined {
+  if (!profile) return undefined;
+  const enabled35 = profile.tools.filter(
+    (t) => t.enabled && t.kind === "drill" && (t.toolShape === "hinge-boring" || Math.abs(t.diameter - 35) <= 1),
+  );
+  if (!enabled35.length) return undefined;
+  return (
+    enabled35.find((t) => t.toolNumber === ATC_HINGE_CUP_PREFERRED_TOOL_NUMBER) ??
+    enabled35.find((t) => t.toolShape === "hinge-boring") ??
+    enabled35[0]
+  );
+}
+
+/**
+ * Unified automatic hole bit resolver:
+ * - Hinge cup (Ø35mm) -> T15 (or enabled Ø35mm hinge-boring drill)
+ * - Holes <= 6mm (incl. 4, 4.02, 4.9, 5, 6mm) -> enabled 4mm flat router
+ * - Holes > 6mm (incl. Ø8mm MDF hinge companion bores, Ø10mm dowels) -> enabled 6mm flat router
+ */
+export function resolveAutoHoleTool(
+  profile: MachineToolProfile | undefined,
+  holeDia: number,
+  holeKind?: string,
+  fallbackCutTool?: MachineToolSlot,
+): MachineToolSlot | undefined {
+  if (!profile) return fallbackCutTool;
+  const t4 = findEnabled4mmFlatRouter(profile);
+  const t6 = findEnabled6mmFlatRouter(profile);
+  const t35 = findEnabled35mmHingeBoringTool(profile);
+  if (holeKind === "hinge" || Math.abs(holeDia - 35) <= 1) {
+    return t35 ?? t4 ?? fallbackCutTool;
+  }
+  if (holeDia <= 6.05) {
+    return t4 ?? fallbackCutTool;
+  }
+  return t6 ?? t4 ?? fallbackCutTool;
+}
+
+/**
+ * Unified automatic groove / linear slot bit resolver:
+ * - Linear side slots (kind === "slot", any width incl. 18-18.5mm) -> enabled 6mm flat router
+ * - Grooves <= 6mm (drawer 5.7mm, back-groove <= 6mm) -> enabled 4mm flat router
+ * - Grooves > 6mm -> enabled 6mm flat router
+ */
+export function resolveAutoGrooveTool(
+  profile: MachineToolProfile | undefined,
+  grooveWidth: number,
+  grooveKind?: string,
+  fallbackCutTool?: MachineToolSlot,
+): MachineToolSlot | undefined {
+  if (!profile) return fallbackCutTool;
+  const t4 = findEnabled4mmFlatRouter(profile);
+  const t6 = findEnabled6mmFlatRouter(profile);
+  if (grooveKind === "slot") {
+    return (t6 && t6.diameter <= grooveWidth + 0.01 ? t6 : undefined) ??
+      (fallbackCutTool && fallbackCutTool.diameter <= grooveWidth + 0.01 ? fallbackCutTool : undefined) ??
+      t4 ??
+      fallbackCutTool;
+  }
+  if (grooveWidth <= 6.05) {
+    return t4 ??
+      (fallbackCutTool && fallbackCutTool.diameter <= grooveWidth + 0.01 ? fallbackCutTool : undefined) ??
+      fallbackCutTool;
+  }
+  return (t6 && t6.diameter <= grooveWidth + 0.01 ? t6 : undefined) ??
+    (fallbackCutTool && fallbackCutTool.diameter <= grooveWidth + 0.01 ? fallbackCutTool : undefined) ??
+    t4 ??
+    fallbackCutTool;
+}
+
+/**
+ * Unified automatic internal cutout bit resolver:
+ * - Cutouts > 6mm -> enabled 6mm flat router (per 4/6/35 policy)
+ * - Smaller cutouts -> enabled 4mm flat router if it fits
+ */
+export function resolveAutoCutoutTool(
+  profile: MachineToolProfile | undefined,
+  minSpanMm: number,
+  fallbackCutTool?: MachineToolSlot,
+): MachineToolSlot | undefined {
+  if (!profile) return fallbackCutTool;
+  const t4 = findEnabled4mmFlatRouter(profile);
+  const t6 = findEnabled6mmFlatRouter(profile);
+  if (minSpanMm > 6.05 && t6) return t6;
+  if (t4 && minSpanMm > t4.diameter + 0.01) return t4;
+  return fallbackCutTool ?? t6 ?? t4;
+}
+
 /** Find any enabled router or drill slot by tool number. */
 export function findEnabledToolByNumber(
   profile: MachineToolProfile | undefined,
@@ -809,20 +921,23 @@ export interface ResolvedJobTooling {
   gapMm: number;
   inferredDiameterMm: 4 | 6 | null;
   holeTool: MachineToolSlot | undefined;
+  hingeTool: MachineToolSlot | undefined;
   drawerGrooveTool: MachineToolSlot | undefined;
   linearGrooveTool: MachineToolSlot | undefined;
   cutTool: MachineToolSlot | undefined;
   /** True when nesting gap is smaller than the resolved outer cut tool diameter. */
   gapTooSmall: boolean;
-  /** Estimated ATC changes between Phase 1 (holes/drawer grooves) and Phase 2 (linear grooves/cutouts/profiles). */
+  /** Estimated ATC changes between 4mm, T15 (35mm hinge), and 6mm phases. */
   estimatedAtcChanges: number;
   warnings: string[];
 }
 
 /**
- * Resolves the exact ATC tool slots for each operation family while keeping
- * safe defaults: holes & drawer grooves -> 4mm flat router (T2 on Qarnawi, T4 on Izzat),
- * outer cuts & linear grooves -> inferred from gap (4.01 -> 4mm, 6.01 -> T6 6mm) or explicit override.
+ * Resolves the exact ATC tool slots for each operation family using the 4 / 6 / T15 (35mm) rules:
+ * - Holes <= 6mm & grooves <= 6mm -> 4mm flat router (T2 on Qarnawi, T4 on Izzat)
+ * - Holes > 6mm–12mm (incl. Ø8mm MDF hinge bores), linear slots, grooves > 6mm & cutouts -> 6mm flat router (T6)
+ * - Ø35mm hinge cups -> T15 hinge boring drill (fallback T7/T5 on 12-tool racks)
+ * - Outer cuts -> inferred from gap (4.01 -> 4mm, 6.01 -> T6 6mm) or explicit override.
  */
 export function resolveJobTooling(
   profile: MachineToolProfile | undefined,
@@ -833,6 +948,7 @@ export function resolveJobTooling(
   const warnings: string[] = [];
   const t4 = findEnabled4mmFlatRouter(profile);
   const t6 = findEnabled6mmFlatRouter(profile);
+  const t35 = findEnabled35mmHingeBoringTool(profile);
   const activeCut = profile?.tools.find((t) => t.toolNumber === profile.activeCutToolNumber && isFlatRouterSlot(t));
   const inferredDiameterMm = resolveCutBitFromGap(partClearance);
 
@@ -867,11 +983,11 @@ export function resolveJobTooling(
     t4 ??
     cutTool;
 
-  // Linear/back grooves default to cutTool (e.g. T6 when cutting with 6mm, 4mm when cutting with 4mm) unless overridden
+  // Linear side slots default to T6 (6mm) per 4/6/35 policy unless explicitly overridden
   const linearGrooveTool =
     findEnabledToolByNumber(profile, overrides?.linearGrooveToolNumber, false) ??
-    cutTool ??
     t6 ??
+    cutTool ??
     t4;
 
   const gapTooSmall = Boolean(cutTool && Number.isFinite(partClearance) && partClearance + 1e-4 < cutTool.diameter);
@@ -890,6 +1006,7 @@ export function resolveJobTooling(
     gapMm: partClearance,
     inferredDiameterMm,
     holeTool,
+    hingeTool: t35,
     drawerGrooveTool,
     linearGrooveTool,
     cutTool,

@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { Columns3, ArrowDownUp, Rows3, Layers, ScanEye, PanelTop } from "lucide-react";
 import type { Cabinet, ColumnSpec, RowSpec, Settings } from "../types";
-import { backThkOf, boxHeight, carcassDepth, columnLayout, doorDims, drawerBank, effectiveCarcassDepth, frontThk, kickH, resolveHiddenDrawerBox, stackOn } from "../lib/model";
+import { backThkOf, boxHeight, carcassDepth, columnLayout, doorDims, drawerBank, effectiveCarcassDepth, effectiveHasBack, frontThk, isNarrowEmptyCabinet, kickH, resolveHiddenDrawerBox, stackOn } from "../lib/model";
 import { resolveCabinetMethod, solveCarcassJoints } from "../lib/polyboard";
 import { mkColumn, mkDrawer, slideDepthForCabinet, uid } from "../lib/defaults";
 import { manualShelfPositions, splitColumnIntoRows } from "../lib/editCabinet";
@@ -484,7 +484,7 @@ export function CadSplit2DCanvas({
               )}
 
               {/* Back Panel fill hint inside carcass */}
-              {cabinet.hasBack !== false && (
+              {effectiveHasBack(cabinet) && (
                 <rect
                   x={padL + T}
                   y={sy(H - T)}
@@ -512,9 +512,10 @@ export function CadSplit2DCanvas({
                     const cellH = row.h;
                     const isZoneActive = selectedRowId === row.id && (!selectedColId || selectedColId === col.id) && !selectedPanelKey;
 
-                    const bank = drawerBank(col, row.h, settings);
-                    const shelvesYs = col.shelves > 0 ? shelfYsInZone(col, row.h) : [];
-                    const railY = col.rail && col.rail !== "off" ? resolveRailHeight(col, settings) : null;
+                    const narrowEmpty = isNarrowEmptyCabinet(cabinet);
+                    const bank = narrowEmpty ? { y: 0, h: 0 } : drawerBank(col, row.h, settings);
+                    const shelvesYs = !narrowEmpty && col.shelves > 0 ? shelfYsInZone(col, row.h) : [];
+                    const railY = !narrowEmpty && col.rail && col.rail !== "off" ? resolveRailHeight(col, settings) : null;
                     const doorInfo = col.door ? doorDims(cellW, col.door.full ? BH : row.h, col.door, settings) : null;
 
                     return (
@@ -865,7 +866,7 @@ export function CadSplit2DCanvas({
             /* SIDE CROSS-SECTION VIEW (Rear Z=0 -> Front Z=D) */
             <g>
               {(() => {
-                const backThk = cabinet.hasBack === false ? 0 : cabinet.backMaterial === "plywood" ? T : settings.backThk;
+                const backThk = !effectiveHasBack(cabinet) ? 0 : cabinet.backMaterial === "plywood" ? T : settings.backThk;
                 const backInset = joints.backInsetFromRear;
                 const doorThk = cabinet.hasFronts !== false ? settings.mdfThk : 0;
                 const xRear = padL;
@@ -924,7 +925,7 @@ export function CadSplit2DCanvas({
                     />
 
                     {/* Back Panel & Dado Groove Zone */}
-                    {cabinet.hasBack !== false && backThk > 0 && (
+                    {effectiveHasBack(cabinet) && backThk > 0 && (
                       <rect
                         x={xRear + backInset}
                         y={sy(H - (method.structure.backMode === "grooved" ? T - method.structure.backGrooveDepthMm : 0))}

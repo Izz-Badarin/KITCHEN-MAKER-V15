@@ -24,7 +24,7 @@ import {
 } from "lucide-react";
 import type { Cabinet, ColumnSpec, CoverPanel, DrawerSpec, DoorSpec, RowSpec, Settings } from "../types";
 import { AVAILABLE_DRAWER_DEPTHS, duplicateCabinet, HINGE_BRANDS, mkColumn, mkDoor, mkDrawer, nextCopyName, plyMaterialById, plyMaterialsOf, recommendedShelves, resolveDrawerProfile, selectableDrawerProfiles, shelfGap, slideDepthForCabinet, TYPE_META, uid, type LibraryItem } from "../lib/defaults";
-import { boxHeight, carcassDepth, columnFaceWidth, columnHasDrawers, columnLayout, coverPanelDims, coverSpanWidth, doorDims, drawerBank, drawerSettingsFor, effectiveHingeCount, generateCabinetParts, isCorner, isNotched, kickH, railShelfYs, stackOn, stackedHeights, validateCabinet } from "../lib/model";
+import { boxHeight, carcassDepth, columnFaceWidth, columnHasDrawers, columnLayout, coverPanelDims, coverSpanWidth, doorDims, drawerBank, drawerSettingsFor, effectiveHingeCount, generateCabinetParts, isCorner, isNarrowEmptyCabinet, isNotched, kickH, kitchenHiddenDeductMm, railShelfYs, stackOn, stackedHeights, validateCabinet } from "../lib/model";
 import { MATERIAL_LABEL } from "../types";
 import { assignDrawerProfile } from "../lib/drawerHardware";
 import { appendStackedBox, manualShelfPositions, remainingSectionHeight, removeStackedBox, resizeRowsToTarget, splitColumnIntoRows, splitRowsAcrossBoxes } from "../lib/editCabinet";
@@ -1086,6 +1086,65 @@ export function EditTab({
                   </PropSection>
 
                   <PropSection title="Construction & Material">
+                    <PropRow label="Box Type">
+                      {(() => {
+                        const resolvedMethod = resolveCabinetMethod(cab, settings);
+                        const isBottomKitchen =
+                          resolvedMethod.structure.topPriority === "overpass" &&
+                          resolvedMethod.structure.bottomPriority === "overpass";
+                        const isTopKitchen =
+                          resolvedMethod.structure.topPriority === "underpass" &&
+                          resolvedMethod.structure.bottomPriority === "underpass";
+                        const setBoxType = (mode: "bottom" | "top") => {
+                          const priority = mode === "bottom" ? "overpass" : "underpass";
+                          updateCabinet(cab.id, (c) => ({
+                            ...c,
+                            structureOverride: {
+                              ...(c.structureOverride ?? {}),
+                              topPriority: priority,
+                              bottomPriority: priority,
+                            },
+                          }));
+                        };
+                        return (
+                          <div className="space-y-1">
+                            <div className="grid grid-cols-2 gap-1">
+                              <button
+                                type="button"
+                                onClick={() => setBoxType("bottom")}
+                                title="Bottom Kitchen: Top & Bottom full width (W), Sides H − 33mm. Side-panel hole Y includes −16.5mm bottom-panel offset automatically."
+                                className={`rounded-[4px] border px-1.5 py-1 text-[10.5px] font-medium transition-colors ${
+                                  isBottomKitchen
+                                    ? "border-sky-500/60 bg-sky-50 text-sky-800 dark:border-sky-400/50 dark:bg-sky-400/15 dark:text-sky-200"
+                                    : "border-slate-300 dark:border-white/[0.1] bg-white dark:bg-[#0b121e] text-ink-400 hover:text-ink-200"
+                                }`}
+                              >
+                                Bottom Kitchen
+                                <span className="block font-mono text-[9px] opacity-75">H−33 · Y−16.5</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setBoxType("top")}
+                                title="Top Kitchen: Sides full height (H), Top & Bottom W − 33mm. Side-panel hole Y uses 0mm offset."
+                                className={`rounded-[4px] border px-1.5 py-1 text-[10.5px] font-medium transition-colors ${
+                                  isTopKitchen
+                                    ? "border-sky-500/60 bg-sky-50 text-sky-800 dark:border-sky-400/50 dark:bg-sky-400/15 dark:text-sky-200"
+                                    : "border-slate-300 dark:border-white/[0.1] bg-white dark:bg-[#0b121e] text-ink-400 hover:text-ink-200"
+                                }`}
+                              >
+                                Top Kitchen
+                                <span className="block font-mono text-[9px] opacity-75">W−33 · Y−0</span>
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })()}
+                    </PropRow>
+                    {isNarrowEmptyCabinet(cab) && (
+                      <div className="rounded-[4px] border border-amber-500/40 bg-amber-50 dark:bg-amber-400/10 px-2 py-1 text-[10.5px] font-medium text-amber-800 dark:text-amber-200">
+                        &lt; 200mm: empty cabinet, no back panel
+                      </div>
+                    )}
                     <PropRow label={t(lang, "kitchenMode")}>
                       <button
                         type="button"
@@ -1828,7 +1887,7 @@ function ColumnEditor({
   const advanced = proMode || showCncCols;
   void ri;
   // sub-sections are only relevant when the column holds a hidden (inner) drawer
-  const hasHidden = !cab.isKitchen && col.drawers.some((d) => d.hidden);
+  const hasHidden = col.drawers.some((d) => d.hidden);
   // when a column is split into sub-rows, the sub-rows own the content
   const isSplit = (col.rows ?? []).length > 0;
   // drawers sit at the bank position (bottom / top / custom); shelves fill the zone left over
@@ -2120,11 +2179,41 @@ function ColumnEditor({
               <span className="font-mono text-ink-500 w-4">{di + 1}</span>
               <Num className="!w-[72px] !py-1 !px-2" value={d.frontHeight} onChange={(v) => patchDrawer(r.id, col.id, d.id, { frontHeight: v })} />
               <span className="text-[10px] text-ink-500">mm</span>
-              {!cab.isKitchen && (
-                <label className="flex items-center gap-1 cursor-pointer rounded-md border border-slate-200 dark:border-white/[0.07] px-1.5 py-0.5" title="Hidden — inner drawer behind a door">
-                  <input type="checkbox" className="chk !h-3 !w-3" checked={d.hidden} onChange={(e) => patchDrawer(r.id, col.id, d.id, { hidden: e.target.checked })} />
-                  {t(lang, "hidden")}
-                </label>
+              <label className="flex items-center gap-1 cursor-pointer rounded-md border border-slate-200 dark:border-white/[0.07] px-1.5 py-0.5" title="Hidden — inner drawer behind a door">
+                <input
+                  type="checkbox"
+                  className="chk !h-3 !w-3"
+                  checked={d.hidden}
+                  onChange={(e) =>
+                    patchDrawer(r.id, col.id, d.id, {
+                      hidden: e.target.checked,
+                      ...(e.target.checked && cab.isKitchen && !d.hiddenDeductMode ? { hiddenDeductMode: "full" } : {}),
+                    })
+                  }
+                />
+                {t(lang, "hidden")}
+              </label>
+              {cab.isKitchen && d.hidden && (
+                <div className="inline-flex rounded-md border border-sky-500/35 overflow-hidden" title={`Kitchen bottom & back width −${kitchenHiddenDeductMm(d, effectiveDrawerSettings)}mm`}>
+                  {(["full", "half"] as const).map((hm) => {
+                    const active = (d.hiddenDeductMode ?? "full") === hm;
+                    const mm = hm === "half" ? 25 : (effectiveDrawerSettings.kitchenDrawerHiddenExtra ?? 50);
+                    return (
+                      <button
+                        key={hm}
+                        type="button"
+                        onClick={() => patchDrawer(r.id, col.id, d.id, { hiddenDeductMode: hm })}
+                        className={`px-1.5 py-0.5 text-[10px] font-semibold transition-colors ${
+                          active
+                            ? "bg-sky-600 text-white dark:bg-sky-500"
+                            : "bg-white dark:bg-ink-900 text-ink-400 hover:text-ink-200"
+                        }`}
+                      >
+                        {hm === "full" ? `FULL HIDDEN −${mm}` : `HALF HIDDEN −${mm}`}
+                      </button>
+                    );
+                  })}
+                </div>
               )}
               {advanced && cab.isKitchen && (
                 <label
@@ -2824,11 +2913,48 @@ function ColumnEditor({
                       <div key={d.id} className="flex items-center gap-1.5 text-[11px] text-ink-300">
                         <span className="font-mono text-ink-500 w-4">{di + 1}</span>
                         <Num className="!w-[70px] !py-1 !px-2" value={d.frontHeight} onChange={(v) => setSub({ drawers: sub.drawers.map((x) => (x.id === d.id ? { ...x, frontHeight: v } : x)) })} />
-                        {!cab.isKitchen && (
-                          <label className="flex items-center gap-1 cursor-pointer rounded-md border border-slate-200 dark:border-white/[0.07] px-1.5 py-0.5">
-                            <input type="checkbox" className="chk !h-3 !w-3" checked={d.hidden} onChange={(e) => setSub({ drawers: sub.drawers.map((x) => (x.id === d.id ? { ...x, hidden: e.target.checked } : x)) })} />
-                            {t(lang, "hidden")}
-                          </label>
+                        <label className="flex items-center gap-1 cursor-pointer rounded-md border border-slate-200 dark:border-white/[0.07] px-1.5 py-0.5">
+                          <input
+                            type="checkbox"
+                            className="chk !h-3 !w-3"
+                            checked={d.hidden}
+                            onChange={(e) =>
+                              setSub({
+                                drawers: sub.drawers.map((x) =>
+                                  x.id === d.id
+                                    ? {
+                                        ...x,
+                                        hidden: e.target.checked,
+                                        ...(e.target.checked && cab.isKitchen && !x.hiddenDeductMode ? { hiddenDeductMode: "full" as const } : {}),
+                                      }
+                                    : x,
+                                ),
+                              })
+                            }
+                          />
+                          {t(lang, "hidden")}
+                        </label>
+                        {cab.isKitchen && d.hidden && (
+                          <div className="inline-flex rounded-md border border-sky-500/35 overflow-hidden">
+                            {(["full", "half"] as const).map((hm) => {
+                              const active = (d.hiddenDeductMode ?? "full") === hm;
+                              const mm = hm === "half" ? 25 : (settings.kitchenDrawerHiddenExtra ?? 50);
+                              return (
+                                <button
+                                  key={hm}
+                                  type="button"
+                                  onClick={() => setSub({ drawers: sub.drawers.map((x) => (x.id === d.id ? { ...x, hiddenDeductMode: hm } : x)) })}
+                                  className={`px-1.5 py-0.5 text-[9.5px] font-semibold transition-colors ${
+                                    active
+                                      ? "bg-sky-600 text-white dark:bg-sky-500"
+                                      : "bg-white dark:bg-ink-900 text-ink-400 hover:text-ink-200"
+                                  }`}
+                                >
+                                  {hm === "full" ? `FULL HIDDEN −${mm}` : `HALF HIDDEN −${mm}`}
+                                </button>
+                              );
+                            })}
+                          </div>
                         )}
                         {cab.isKitchen && (
                           <label
