@@ -24,7 +24,7 @@ import {
 } from "lucide-react";
 import type { Cabinet, ColumnSpec, CoverPanel, DrawerSpec, DoorSpec, RowSpec, Settings } from "../types";
 import { AVAILABLE_DRAWER_DEPTHS, duplicateCabinet, HINGE_BRANDS, mkColumn, mkDoor, mkDrawer, nextCopyName, plyMaterialById, plyMaterialsOf, recommendedShelves, resolveDrawerProfile, selectableDrawerProfiles, shelfGap, slideDepthForCabinet, TYPE_META, uid, type LibraryItem } from "../lib/defaults";
-import { boxHeight, carcassDepth, columnFaceWidth, columnHasDrawers, columnLayout, coverPanelDims, coverSpanWidth, doorDims, drawerBank, drawerSettingsFor, effectiveHingeCount, generateCabinetParts, isCorner, isNarrowEmptyCabinet, isNotched, kickH, kitchenHiddenDeductMm, railShelfYs, stackOn, stackedHeights, validateCabinet } from "../lib/model";
+import { boxHeight, carcassDepth, columnFaceWidth, columnHasDrawers, columnLayout, coverPanelDims, coverSpanWidth, DEFAULT_SINK_RAIL_DEPTH_MM, DEFAULT_STRETCHER_RAIL_DEPTH_MM, doorDims, drawerBank, drawerSettingsFor, effectiveHingeCount, generateCabinetParts, isCorner, isNarrowEmptyCabinet, isNotched, kickH, kitchenHiddenDeductMm, railShelfYs, resolvedBottomRailDepth, resolvedTopRailDepth, stackOn, stackedHeights, validateCabinet } from "../lib/model";
 import { MATERIAL_LABEL } from "../types";
 import { assignDrawerProfile } from "../lib/drawerHardware";
 import { appendStackedBox, manualShelfPositions, remainingSectionHeight, removeStackedBox, resizeRowsToTarget, splitColumnIntoRows, splitRowsAcrossBoxes } from "../lib/editCabinet";
@@ -390,12 +390,12 @@ export function EditTab({
         return {
           ...c,
           isKitchen: true,
-          hasFronts: true,
+          hasFronts: false,
           rows: [
             {
               id: uid(),
               h: BH,
-              columns: [{ ...baseColumn, id: uid(), drawers: hs.map((fh) => mkDrawer(fh, { slideDepthCm: autoSlide, frontMdf: true })), shelves: 0 }],
+              columns: [{ ...baseColumn, id: uid(), drawers: hs.map((fh) => mkDrawer(fh, { slideDepthCm: autoSlide, frontMdf: false })), shelves: 0 }],
             },
           ],
         };
@@ -995,7 +995,7 @@ export function EditTab({
                     }
                   >
                     <PropRow label={t(lang, "width") + " (mm)"}>
-                      <Num className="!py-1 !text-[11.5px]" min={120} value={cab.width} onChange={(v) => runCabinetUpdate((c) => ({ ...c, width: Math.max(120, Math.round(v)) }))} />
+                      <Num className="!py-1 !text-[11.5px]" min={40} value={cab.width} onChange={(v) => runCabinetUpdate((c) => ({ ...c, width: Math.max(40, Math.round(v)) }))} />
                     </PropRow>
                     <PropRow label="Box height (mm)">
                       <Num
@@ -1060,8 +1060,8 @@ export function EditTab({
                       />
                     </PropRow>
                     <PropRow label={t(lang, "depth") + " (mm)"}>
-                      <Num className="!py-1 !text-[11.5px]" min={50} value={cab.depth} onChange={(v) => runCabinetUpdate((c) => {
-                        const depth = Math.max(50, Math.round(v));
+                      <Num className="!py-1 !text-[11.5px]" min={40} value={cab.depth} onChange={(v) => runCabinetUpdate((c) => {
+                        const depth = Math.max(40, Math.round(v));
                         const updated = { ...c, depth };
                         if (!c.isKitchen) return updated;
                         const nextAutoSlide = slideDepthForCabinet(carcassDepth(updated, settings), true);
@@ -1089,60 +1089,164 @@ export function EditTab({
                     <PropRow label="Box Type">
                       {(() => {
                         const resolvedMethod = resolveCabinetMethod(cab, settings);
+                        const isSink = cab.boxType === "sink";
                         const isBottomKitchen =
+                          !isSink &&
                           resolvedMethod.structure.topPriority === "overpass" &&
                           resolvedMethod.structure.bottomPriority === "overpass";
                         const isTopKitchen =
+                          !isSink &&
                           resolvedMethod.structure.topPriority === "underpass" &&
                           resolvedMethod.structure.bottomPriority === "underpass";
-                        const setBoxType = (mode: "bottom" | "top") => {
-                          const priority = mode === "bottom" ? "overpass" : "underpass";
+                        const setBoxType = (mode: "bottom" | "top" | "sink") => {
                           updateCabinet(cab.id, (c) => ({
                             ...c,
+                            boxType: mode,
+                            topRailDepth: mode === "sink" ? (c.topRailDepth ?? DEFAULT_SINK_RAIL_DEPTH_MM) : c.topRailDepth,
                             structureOverride: {
                               ...(c.structureOverride ?? {}),
-                              topPriority: priority,
-                              bottomPriority: priority,
+                              topPriority: mode === "bottom" ? "overpass" : "underpass",
+                              bottomPriority: mode === "top" ? "underpass" : "overpass",
                             },
                           }));
                         };
                         return (
-                          <div className="space-y-1">
-                            <div className="grid grid-cols-2 gap-1">
+                          <div className="space-y-1.5">
+                            <div className="grid grid-cols-3 gap-1">
                               <button
                                 type="button"
                                 onClick={() => setBoxType("bottom")}
                                 title="Bottom Kitchen: Top & Bottom full width (W), Sides H − 33mm. Side-panel hole Y includes −16.5mm bottom-panel offset automatically."
-                                className={`rounded-[4px] border px-1.5 py-1 text-[10.5px] font-medium transition-colors ${
+                                className={`rounded-[4px] border px-1 py-1 text-[10px] font-medium transition-colors ${
                                   isBottomKitchen
                                     ? "border-sky-500/60 bg-sky-50 text-sky-800 dark:border-sky-400/50 dark:bg-sky-400/15 dark:text-sky-200"
                                     : "border-slate-300 dark:border-white/[0.1] bg-white dark:bg-[#0b121e] text-ink-400 hover:text-ink-200"
                                 }`}
                               >
-                                Bottom Kitchen
-                                <span className="block font-mono text-[9px] opacity-75">H−33 · Y−16.5</span>
+                                Bottom
+                                <span className="block font-mono text-[8.5px] opacity-75">H−33 · Y−16.5</span>
                               </button>
                               <button
                                 type="button"
                                 onClick={() => setBoxType("top")}
                                 title="Top Kitchen: Sides full height (H), Top & Bottom W − 33mm. Side-panel hole Y uses 0mm offset."
-                                className={`rounded-[4px] border px-1.5 py-1 text-[10.5px] font-medium transition-colors ${
+                                className={`rounded-[4px] border px-1 py-1 text-[10px] font-medium transition-colors ${
                                   isTopKitchen
                                     ? "border-sky-500/60 bg-sky-50 text-sky-800 dark:border-sky-400/50 dark:bg-sky-400/15 dark:text-sky-200"
                                     : "border-slate-300 dark:border-white/[0.1] bg-white dark:bg-[#0b121e] text-ink-400 hover:text-ink-200"
                                 }`}
                               >
-                                Top Kitchen
-                                <span className="block font-mono text-[9px] opacity-75">W−33 · Y−0</span>
+                                Top
+                                <span className="block font-mono text-[8.5px] opacity-75">W−33 · Y−0</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setBoxType("sink")}
+                                title="Kitchen Sink: Bottom full width (W), Sides H − 16.5mm, Top = 3 parts of (W − 33) × 80mm (front flat, front vertical apron, rear flat)."
+                                className={`rounded-[4px] border px-1 py-1 text-[10px] font-medium transition-colors ${
+                                  isSink
+                                    ? "border-amber-500/60 bg-amber-50 text-amber-800 dark:border-amber-400/50 dark:bg-amber-400/15 dark:text-amber-200"
+                                    : "border-slate-300 dark:border-white/[0.1] bg-white dark:bg-[#0b121e] text-ink-400 hover:text-ink-200"
+                                }`}
+                              >
+                                Sink
+                                <span className="block font-mono text-[8.5px] opacity-75">3×80 Top</span>
                               </button>
                             </div>
                           </div>
                         );
                       })()}
                     </PropRow>
+                    <PropRow label="Top Panel">
+                      {cab.boxType === "sink" ? (
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[10px] font-mono text-amber-700 dark:text-amber-300 shrink-0">3× Sink rails</span>
+                          <Num
+                            className="!py-0.5 !text-[11px]"
+                            min={40}
+                            value={resolvedTopRailDepth(cab)}
+                            onChange={(v) => updateCabinet(cab.id, (c) => ({ ...c, topRailDepth: Math.max(40, Math.round(v)) }))}
+                          />
+                          <span className="text-[10px] text-ink-400">mm</span>
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => updateCabinet(cab.id, (c) => ({ ...c, topPanelMode: "full" }))}
+                            className={`rounded-[4px] border px-2 py-0.5 text-[10.5px] font-medium ${
+                              cab.topPanelMode !== "rails"
+                                ? "border-sky-500/60 bg-sky-50 text-sky-800 dark:border-sky-400/50 dark:bg-sky-400/15 dark:text-sky-200"
+                                : "border-slate-300 dark:border-white/[0.1] bg-white dark:bg-[#0b121e] text-ink-400"
+                            }`}
+                          >
+                            Full
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => updateCabinet(cab.id, (c) => ({ ...c, topPanelMode: "rails", topRailDepth: c.topRailDepth ?? DEFAULT_STRETCHER_RAIL_DEPTH_MM }))}
+                            className={`rounded-[4px] border px-2 py-0.5 text-[10.5px] font-medium ${
+                              cab.topPanelMode === "rails"
+                                ? "border-sky-500/60 bg-sky-50 text-sky-800 dark:border-sky-400/50 dark:bg-sky-400/15 dark:text-sky-200"
+                                : "border-slate-300 dark:border-white/[0.1] bg-white dark:bg-[#0b121e] text-ink-400"
+                            }`}
+                          >
+                            2 Rails
+                          </button>
+                          {cab.topPanelMode === "rails" && (
+                            <div className="flex items-center gap-1 ml-1">
+                              <Num
+                                className="!w-[58px] !py-0.5 !text-[11px]"
+                                min={40}
+                                value={resolvedTopRailDepth(cab)}
+                                onChange={(v) => updateCabinet(cab.id, (c) => ({ ...c, topRailDepth: Math.max(40, Math.round(v)) }))}
+                              />
+                              <span className="text-[10px] text-ink-400">mm</span>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </PropRow>
+                    <PropRow label="Bottom Panel">
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => updateCabinet(cab.id, (c) => ({ ...c, bottomPanelMode: "full" }))}
+                          className={`rounded-[4px] border px-2 py-0.5 text-[10.5px] font-medium ${
+                            cab.bottomPanelMode !== "rails"
+                              ? "border-sky-500/60 bg-sky-50 text-sky-800 dark:border-sky-400/50 dark:bg-sky-400/15 dark:text-sky-200"
+                              : "border-slate-300 dark:border-white/[0.1] bg-white dark:bg-[#0b121e] text-ink-400"
+                          }`}
+                        >
+                          Full
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => updateCabinet(cab.id, (c) => ({ ...c, bottomPanelMode: "rails", bottomRailDepth: c.bottomRailDepth ?? DEFAULT_STRETCHER_RAIL_DEPTH_MM }))}
+                          className={`rounded-[4px] border px-2 py-0.5 text-[10.5px] font-medium ${
+                            cab.bottomPanelMode === "rails"
+                              ? "border-sky-500/60 bg-sky-50 text-sky-800 dark:border-sky-400/50 dark:bg-sky-400/15 dark:text-sky-200"
+                              : "border-slate-300 dark:border-white/[0.1] bg-white dark:bg-[#0b121e] text-ink-400"
+                          }`}
+                        >
+                          2 Rails
+                        </button>
+                        {cab.bottomPanelMode === "rails" && (
+                          <div className="flex items-center gap-1 ml-1">
+                            <Num
+                              className="!w-[58px] !py-0.5 !text-[11px]"
+                              min={40}
+                              value={resolvedBottomRailDepth(cab)}
+                              onChange={(v) => updateCabinet(cab.id, (c) => ({ ...c, bottomRailDepth: Math.max(40, Math.round(v)) }))}
+                            />
+                            <span className="text-[10px] text-ink-400">mm</span>
+                          </div>
+                        )}
+                      </div>
+                    </PropRow>
                     {isNarrowEmptyCabinet(cab) && (
                       <div className="rounded-[4px] border border-amber-500/40 bg-amber-50 dark:bg-amber-400/10 px-2 py-1 text-[10.5px] font-medium text-amber-800 dark:text-amber-200">
-                        &lt; 200mm: empty cabinet, no back panel
+                        &lt; 200mm W or D: empty cabinet, no back panel
                       </div>
                     )}
                     <PropRow label={t(lang, "kitchenMode")}>
@@ -2122,7 +2226,7 @@ function ColumnEditor({
                   patchCol(r.id, col.id, {
                     drawers: splitDrawers(cnt, r.h, col.drawers, autoSlideCm).map((d) => ({
                       ...d,
-                      frontMdf: d.frontMdf ?? true,
+                      frontMdf: d.frontMdf ?? false,
                     })),
                   })
                 }

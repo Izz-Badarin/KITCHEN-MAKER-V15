@@ -62,16 +62,33 @@ export const boxHeight = (c: Cabinet, S: Settings) => c.height - kickH(c, S);
  * Carcass (interior) depth. The overall cabinet depth includes the front
  * (MDF door / drawer front) and the back panel, so both are deducted.
  */
-/** Cabinets narrower than this width are automatically empty and backless. */
+/** Cabinets narrower or shallower than this dimension are automatically empty and backless. */
 export const NARROW_EMPTY_CABINET_WIDTH_MM = 200;
+export const DEFAULT_STRETCHER_RAIL_DEPTH_MM = 100;
+export const DEFAULT_SINK_RAIL_DEPTH_MM = 80;
 
-/** True when a cabinet width is below 200mm (no shelves, rails, drawers, or back panel). */
-export const isNarrowEmptyCabinet = (c: Pick<Cabinet, "width">): boolean =>
-  Number.isFinite(c.width) && c.width < NARROW_EMPTY_CABINET_WIDTH_MM;
+/** True when a cabinet width OR depth is below 200mm (no shelves, rails, drawers, or back panel). */
+export const isNarrowEmptyCabinet = (c: Pick<Cabinet, "width" | "depth">): boolean =>
+  (Number.isFinite(c.width) && c.width < NARROW_EMPTY_CABINET_WIDTH_MM) ||
+  (Number.isFinite(c.depth) && c.depth < NARROW_EMPTY_CABINET_WIDTH_MM);
 
-/** Effective back-panel flag honoring the < 200mm backless filler rule. */
-export const effectiveHasBack = (c: Pick<Cabinet, "width" | "hasBack">): boolean =>
+/** Effective back-panel flag honoring the < 200mm width OR depth backless rule. */
+export const effectiveHasBack = (c: Pick<Cabinet, "width" | "depth" | "hasBack">): boolean =>
   c.hasBack !== false && !isNarrowEmptyCabinet(c);
+
+/** Resolved top rail depth (mm): 80mm default for Kitchen Sink, 100mm default for 2-rail stretchers. */
+export const resolvedTopRailDepth = (c: Pick<Cabinet, "boxType" | "topRailDepth">): number =>
+  typeof c.topRailDepth === "number" && Number.isFinite(c.topRailDepth) && c.topRailDepth > 0
+    ? c.topRailDepth
+    : c.boxType === "sink"
+      ? DEFAULT_SINK_RAIL_DEPTH_MM
+      : DEFAULT_STRETCHER_RAIL_DEPTH_MM;
+
+/** Resolved bottom rail depth (mm): 100mm default for 2-rail stretchers. */
+export const resolvedBottomRailDepth = (c: Pick<Cabinet, "bottomRailDepth">): number =>
+  typeof c.bottomRailDepth === "number" && Number.isFinite(c.bottomRailDepth) && c.bottomRailDepth > 0
+    ? c.bottomRailDepth
+    : DEFAULT_STRETCHER_RAIL_DEPTH_MM;
 
 /** Kitchen hidden drawer width deduction: 0 (normal), 25 (HALF HIDDEN), or full (50mm default). */
 export function kitchenHiddenDeductMm(
@@ -739,28 +756,72 @@ function buildBody(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
   }
 
   // ---- carcass ----
-  const topPart = mk({
-    panelKey: "top",
-    name: "Top",
-    w: joint.topW,
-    h: D,
-    material: "plywood",
-    thickness: T,
-    band: methodDefaultBand("top", method, { top: true }),
-    note: joint.topOver ? "overpassing · banding: front" : "banding: front",
-    noRotate: true,
-  });
-  const bottomPart = mk({
-    panelKey: "bottom",
-    name: "Bottom",
-    w: joint.bottomW,
-    h: D,
-    material: "plywood",
-    thickness: T,
-    band: methodDefaultBand("bottom", method, { top: true }),
-    note: joint.bottomOver ? "overpassing · banding: front" : "banding: front",
-    noRotate: true,
-  });
+  const isSinkBox = cab.boxType === "sink";
+  const topRailsMode = isSinkBox || cab.topPanelMode === "rails";
+  const bottomRailsMode = cab.bottomPanelMode === "rails";
+  const topRailD = Math.min(D, Math.max(40, resolvedTopRailDepth(cab)));
+  const bottomRailD = Math.min(D, Math.max(40, resolvedBottomRailDepth(cab)));
+  const topPart = isSinkBox
+    ? mk({
+        panelKey: "top",
+        name: "Top sink rail",
+        w: joint.topW,
+        h: topRailD,
+        qty: 3,
+        material: "plywood",
+        thickness: T,
+        band: methodDefaultBand("top", method, { top: true }),
+        note: `kitchen sink · 3× (W−33 × ${Math.round(topRailD)}mm): front flat + front vertical apron + rear flat`,
+        noRotate: true,
+      })
+    : topRailsMode
+      ? mk({
+          panelKey: "top",
+          name: "Top rail",
+          w: joint.topW,
+          h: topRailD,
+          qty: 2,
+          material: "plywood",
+          thickness: T,
+          band: methodDefaultBand("top", method, { top: true }),
+          note: `2× stretcher rails (${Math.round(topRailD)}mm deep, front & rear) · banding: front`,
+          noRotate: true,
+        })
+      : mk({
+          panelKey: "top",
+          name: "Top",
+          w: joint.topW,
+          h: D,
+          material: "plywood",
+          thickness: T,
+          band: methodDefaultBand("top", method, { top: true }),
+          note: joint.topOver ? "overpassing · banding: front" : "banding: front",
+          noRotate: true,
+        });
+  const bottomPart = bottomRailsMode
+    ? mk({
+        panelKey: "bottom",
+        name: "Bottom rail",
+        w: joint.bottomW,
+        h: bottomRailD,
+        qty: 2,
+        material: "plywood",
+        thickness: T,
+        band: methodDefaultBand("bottom", method, { top: true }),
+        note: `2× stretcher rails (${Math.round(bottomRailD)}mm deep, front & rear) · banding: front`,
+        noRotate: true,
+      })
+    : mk({
+        panelKey: "bottom",
+        name: "Bottom",
+        w: joint.bottomW,
+        h: D,
+        material: "plywood",
+        thickness: T,
+        band: methodDefaultBand("bottom", method, { top: true }),
+        note: joint.bottomOver ? "overpassing · banding: front" : "banding: front",
+        noRotate: true,
+      });
 
   // Back groove / rabbet channel on sides, top, bottom when grooved or rabbeted back is active
   if (effectiveHasBack(cab) && !notch && (joint.backMode === "grooved" || joint.backMode === "rabbeted")) {
@@ -769,8 +830,12 @@ function buildBody(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
     if (gx2 < D - 12) {
       sideL.grooves.push({ x1: gx1, y1: 0, x2: gx2, y2: sideL.h, width: joint.grooveWidthMm, kind: "back-groove" });
       sideR.grooves.push({ x1: D - gx2, y1: 0, x2: D - gx1, y2: sideR.h, width: joint.grooveWidthMm, kind: "back-groove" });
-      topPart.grooves.push({ x1: 0, y1: gx1, x2: topPart.w, y2: gx2, width: joint.grooveWidthMm, kind: "back-groove" });
-      bottomPart.grooves.push({ x1: 0, y1: gx1, x2: bottomPart.w, y2: gx2, width: joint.grooveWidthMm, kind: "back-groove" });
+      if (!topRailsMode || gx2 < topRailD - 6) {
+        topPart.grooves.push({ x1: 0, y1: gx1, x2: topPart.w, y2: gx2, width: joint.grooveWidthMm, kind: "back-groove" });
+      }
+      if (!bottomRailsMode || gx2 < bottomRailD - 6) {
+        bottomPart.grooves.push({ x1: 0, y1: gx1, x2: bottomPart.w, y2: gx2, width: joint.grooveWidthMm, kind: "back-groove" });
+      }
       const bgLabel = ` · back ${joint.backMode} ${Math.round(joint.grooveWidthMm * 10) / 10}mm @ ${Math.round(gx1)}mm from rear`;
       sideL.note += bgLabel;
       sideR.note += bgLabel;

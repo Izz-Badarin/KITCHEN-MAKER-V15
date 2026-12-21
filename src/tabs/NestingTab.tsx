@@ -8,7 +8,7 @@ import { gapForCutBit, partMatName, plyMaterialById, uid } from "../lib/defaults
 import { resolveJobTooling } from "../lib/atcTools";
 import { emitToast } from "../lib/toast";
 import { buildSwapPlacementUpdate, consumeSavedRemnant, DEFAULT_REMNANT_MIN_H, DEFAULT_REMNANT_MIN_W, filterSavedRemnants, findSwapCandidate, mergeDetectedRemnants, remnantLabelsHtml, remnantQtyOf } from "../lib/workshopSpeed";
-import { NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, applyManualPlacementsToGroups, canonicalNestableParts, evaluateSheetPlacements, isSpareToeKickPart, runNesting, nestingPartKey, nestingPartsSig, nestingSettingsSig, nestingMaterialGroupKey, partColor, placedFeaturePoint, placedOutline, grainAxisOnSheet, primeNestCache, snapPlacementPosition, type NestGroup, type NestRunProgress, type PlacedPart, type Sheet } from "../lib/nesting";
+import { NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, NEST_SHIFT_HEADROOM_MM, applyManualPlacementsToGroups, canonicalNestableParts, computeSafeWholeSheetShift, computeSheetShiftSlack, evaluateSheetPlacements, isSpareToeKickPart, runNesting, nestingPartKey, nestingPartsSig, nestingSettingsSig, nestingMaterialGroupKey, partColor, placedFeaturePoint, placedOutline, grainAxisOnSheet, primeNestCache, snapPlacementPosition, type NestGroup, type NestRunProgress, type PlacedPart, type Sheet } from "../lib/nesting";
 import { getSavedNesting, saveNestingSnapshot, type SavedNestingSnapshot } from "../lib/savedNesting";
 import NestWorker from "../lib/nesting.worker?worker&inline";
 import { buildDxf, buildDxfFromSheets, dxfFileDefs, plyGroupMatch } from "../lib/dxf";
@@ -581,6 +581,43 @@ export function NestingTab({
     emitToast(res.hasWarning && res.warningDetail ? `${res.message} ${res.warningDetail}` : res.message, res.hasWarning ? "warn" : "ok");
   };
 
+  const handleShiftSheet = (sheet: Sheet) => {
+    if (!setManualSheetPlacements) return;
+    const { dx, dy, slack } = computeSafeWholeSheetShift(
+      sheet,
+      settings,
+      NEST_SHIFT_HEADROOM_MM,
+      NEST_SHIFT_HEADROOM_MM,
+    );
+    if (dx <= 0 && dy <= 0) {
+      emitToast(`Sheet #${sheet.index + 1} is already at the ${slack.minEdge}mm safe edge — 0mm shift room left.`, "warn");
+      return;
+    }
+    const patch: ManualSheetPlacementMap = {};
+    let movedCount = 0;
+    for (const p of sheet.placed) {
+      if (!p.instanceKey) continue;
+      patch[p.instanceKey] = {
+        sheetIndex: sheet.index,
+        x: Math.floor((p.x + dx) * 100) / 100,
+        y: Math.floor((p.y + dy) * 100) / 100,
+        rotated: p.rotated,
+      };
+      movedCount += 1;
+    }
+    if (movedCount === 0) {
+      emitToast(`No movable parts found on Sheet #${sheet.index + 1}.`, "warn");
+      return;
+    }
+    pushUndoSnapshot();
+    setManualSheetPlacements((prev) => ({ ...prev, ...patch }));
+    const partial = dx + 1e-4 < NEST_SHIFT_HEADROOM_MM || dy + 1e-4 < NEST_SHIFT_HEADROOM_MM;
+    emitToast(
+      `Shifted Sheet #${sheet.index + 1} by +${dx}mm X / +${dy}mm Y (${movedCount} parts, ${slack.minEdge}mm min edge).${partial ? " Clamped to safe sheet limit." : ""}`,
+      partial ? "warn" : "ok",
+    );
+  };
+
   // Fast operator keyboard shortcuts when a nested part is selected
   useEffect(() => {
     if (!setManualSheetPlacements) return;
@@ -856,9 +893,10 @@ export function NestingTab({
             );
             const resolvedDia = resolvedNestTool.cutTool?.diameter ?? settings.bitDiameter;
             const gapTooSmall = settings.partClearance + 1e-4 < resolvedDia;
+            const marginTooSmall = settings.sheetMargin + 1e-4 < resolvedDia;
             return (
             <div className="flex flex-wrap items-center gap-1.5">
-              <label className="inline-flex items-center gap-1 rounded-[4px] border border-sky-500/40 bg-sky-50/70 dark:bg-sky-400/10 px-2 py-0.5 text-[11px] text-ink-200" title="Auto-updates part gap to Bit Ø + 0.01mm (e.g. 6mm → 6.01mm) and syncs CNC Auto-from-Gap tool selection">
+              <label className="inline-flex items-center gap-1 rounded-[4px] border border-sky-500/40 bg-sky-50/70 dark:bg-sky-400/10 px-2 py-0.5 text-[11px] text-ink-200" title="Auto-updates sheet margin & part gap to Bit Ø + 0.01mm (e.g. 4mm → 4.01mm, 6mm → 6.01mm) and syncs CNC Auto-from-Gap tool selection">
                 <span className="font-medium whitespace-nowrap">Cut Bit</span>
                 <select
                   className="inp !w-auto !py-0.5 !px-1 font-mono text-[10.5px]"
@@ -870,6 +908,7 @@ export function NestingTab({
                     setSettings({
                       ...settings,
                       bitDiameter: d,
+                      sheetMargin: gap,
                       partClearance: gap,
                       cncSimulation: {
                         ...settings.cncSimulation,
@@ -877,7 +916,7 @@ export function NestingTab({
                         cutToolNumber: undefined,
                       },
                     });
-                    emitToast(`Cut bit set to Ø${d}mm — part gap auto-set to ${gap}mm.`, "ok");
+                    emitToast(`Cut bit set to Ø${d}mm — sheet margin & part gap auto-set to ${gap}mm.`, "ok");
                   }}
                 >
                   {[4, 6, 8, 10, 12].map((d) => (
@@ -896,17 +935,23 @@ export function NestingTab({
                   </span>
                 )}
               </label>
-              {gapTooSmall && (
+              {(gapTooSmall || marginTooSmall) && (
                 <div className="inline-flex items-center gap-1.5 rounded-[4px] border border-amber-500/50 bg-amber-50 dark:bg-amber-400/10 px-2 py-0.5 text-[10.5px] text-amber-900 dark:text-amber-200">
                   <TriangleAlert size={12} className="shrink-0 text-amber-600 dark:text-amber-400" />
-                  <span>Gap {settings.partClearance.toFixed(2)}mm &lt; Ø{resolvedDia}mm</span>
+                  <span>
+                    {gapTooSmall && marginTooSmall
+                      ? `Margin ${settings.sheetMargin.toFixed(2)} / Gap ${settings.partClearance.toFixed(2)}mm`
+                      : marginTooSmall
+                        ? `Margin ${settings.sheetMargin.toFixed(2)}mm`
+                        : `Gap ${settings.partClearance.toFixed(2)}mm`} &lt; Ø{resolvedDia}mm
+                  </span>
                   <button
                     type="button"
                     className="underline font-semibold hover:text-amber-700 dark:hover:text-amber-100 whitespace-nowrap"
                     onClick={() => {
                       const fixed = gapForCutBit(resolvedDia);
-                      setSettings({ ...settings, bitDiameter: resolvedDia, partClearance: fixed });
-                      emitToast(`Part gap updated to ${fixed}mm for Ø${resolvedDia}mm cutter.`, "ok");
+                      setSettings({ ...settings, bitDiameter: resolvedDia, sheetMargin: fixed, partClearance: fixed });
+                      emitToast(`Sheet margin & part gap updated to ${fixed}mm for Ø${resolvedDia}mm cutter.`, "ok");
                     }}
                   >
                     Set {gapForCutBit(resolvedDia)}mm
@@ -1447,7 +1492,7 @@ export function NestingTab({
           </div>
 
           <div className="border-b border-slate-200 dark:border-white/[0.07] px-2.5 py-2 text-[10.5px] leading-relaxed text-ink-400">
-            Origin {settings.cncSimulation.origin}: {NEST_ORIGIN_EDGE_CLEARANCE}mm Bottom &amp; Left when sheet has room (never adds a sheet); {Math.max(NEST_OTHER_EDGE_CLEARANCE, settings.sheetMargin)}mm min on Top/Right &amp; tight fits. Direction {settings.nestDirection}, from &ldquo;{settings.nestFrom}&rdquo;{settings.grainLock ? ", grain locked" : ""}.
+            Origin {settings.cncSimulation.origin}: {NEST_ORIGIN_EDGE_CLEARANCE}mm Bottom &amp; Left when room permits; {Math.max(NEST_OTHER_EDGE_CLEARANCE, settings.sheetMargin, gapForCutBit(settings.bitDiameter))}mm min edge &amp; gap (Bit Ø + 0.01mm). Reserves +{NEST_SHIFT_HEADROOM_MM}mm shift headroom (X+Y → X → Y → tight, never adds a sheet). Direction {settings.nestDirection}, from &ldquo;{settings.nestFrom}&rdquo;{settings.grainLock ? ", grain locked" : ""}.
           </div>
 
           {setCutListOverrides && (
@@ -1834,6 +1879,7 @@ export function NestingTab({
               snapEnabled={snapEnabled}
               onMovePlacedPart={setManualSheetPlacements ? commitPlacedMove : undefined}
               onSwapPlacedParts={setManualSheetPlacements ? handleSwapPlacedParts : undefined}
+              onShiftSheet={setManualSheetPlacements ? handleShiftSheet : undefined}
               swapArmedKey={swapArmedKey}
               onQuickSaveOffcut={
                 setSettings
@@ -1903,6 +1949,7 @@ function GroupView({
   snapEnabled,
   onMovePlacedPart,
   onSwapPlacedParts,
+  onShiftSheet,
   swapArmedKey,
   onQuickSaveOffcut,
 }: {
@@ -1918,6 +1965,7 @@ function GroupView({
   snapEnabled: boolean;
   onMovePlacedPart?: (instanceKey: string, sheetIndex: number, x: number, y: number, rotated: boolean) => void;
   onSwapPlacedParts?: (sourceKey: string, targetKey: string) => void;
+  onShiftSheet?: (sheet: Sheet) => void;
   swapArmedKey: string | null;
   onQuickSaveOffcut?: (sheetIndex: number, offcut: { x: number; y: number; w: number; h: number }) => void;
 }) {
@@ -1961,6 +2009,7 @@ function GroupView({
               snapEnabled={snapEnabled}
               onMovePlacedPart={onMovePlacedPart}
               onSwapPlacedParts={onSwapPlacedParts}
+              onShiftSheet={onShiftSheet}
               swapArmedKey={swapArmedKey}
               onQuickSaveOffcut={onQuickSaveOffcut}
             />
@@ -1992,6 +2041,7 @@ const SheetView = memo(function SheetView({
   snapEnabled,
   onMovePlacedPart,
   onSwapPlacedParts,
+  onShiftSheet,
   swapArmedKey,
   onQuickSaveOffcut,
 }: {
@@ -2007,6 +2057,7 @@ const SheetView = memo(function SheetView({
   snapEnabled: boolean;
   onMovePlacedPart?: (instanceKey: string, sheetIndex: number, x: number, y: number, rotated: boolean) => void;
   onSwapPlacedParts?: (sourceKey: string, targetKey: string) => void;
+  onShiftSheet?: (sheet: Sheet) => void;
   swapArmedKey: string | null;
   onQuickSaveOffcut?: (sheetIndex: number, offcut: { x: number; y: number; w: number; h: number }) => void;
 }) {
@@ -2057,6 +2108,11 @@ const SheetView = memo(function SheetView({
     [liveCanonicalSheet, S],
   );
   const sheetHasWarning = collidingIndices.size > 0 || outOfBoundsIndices.size > 0;
+  const shiftSlack = useMemo(
+    () => computeSheetShiftSlack(liveCanonicalSheet, S),
+    [liveCanonicalSheet, S],
+  );
+  const canShiftAny = shiftSlack.slackRight >= 0.1 || shiftSlack.slackTop >= 0.1;
 
   const placed = liveCanonicalSheet.placed.map((p) => mirrorForDisplay(p, useW, useH, S.nestFrom));
   const offcuts = sheet.offcuts.map((o) => {
@@ -2166,11 +2222,36 @@ const SheetView = memo(function SheetView({
             Collision / Margin
           </div>
         )}
-        <button type="button" onClick={(event) => { event.stopPropagation(); setZoomOpen(true); }}
-          className="absolute right-3 top-3 z-10 flex h-7 w-7 items-center justify-center rounded-[4px] border border-slate-300 dark:border-white/20 bg-white/90 dark:bg-black/75 text-slate-700 dark:text-ink-200 hover:border-sky-500 dark:hover:border-sky-400 hover:text-sky-700 dark:hover:text-sky-200"
-          aria-label={`Magnify sheet ${sheet.index + 1}`} title="Magnify sheet">
-          <Maximize2 size={14} />
-        </button>
+        <div className="absolute right-3 top-3 z-10 flex items-center gap-1.5">
+          <span
+            className={`rounded-[3px] border px-1.5 py-0.5 font-mono text-[9.5px] font-medium tabular-nums backdrop-blur-sm ${
+              shiftSlack.canShiftBoth10
+                ? "border-emerald-500/45 bg-emerald-50/90 text-emerald-800 dark:bg-emerald-950/75 dark:text-emerald-200"
+                : "border-amber-500/45 bg-amber-50/90 text-amber-800 dark:bg-amber-950/75 dark:text-amber-200"
+            }`}
+            title={`Remaining safe shift room before hitting ${shiftSlack.minEdge}mm cut-bit edge margin`}
+          >
+            X {shiftSlack.slackRight.toFixed(1)} · Y {shiftSlack.slackTop.toFixed(1)}mm
+          </span>
+          {onShiftSheet && (
+            <button
+              type="button"
+              disabled={!canShiftAny}
+              onClick={(event) => { event.stopPropagation(); onShiftSheet(sheet); }}
+              className="flex h-7 items-center gap-1 rounded-[4px] border border-slate-300 dark:border-white/20 bg-white/90 dark:bg-black/75 px-1.5 text-[10px] font-medium text-slate-700 dark:text-ink-200 hover:border-sky-500 dark:hover:border-sky-400 hover:text-sky-700 dark:hover:text-sky-200 disabled:opacity-40 disabled:cursor-not-allowed"
+              aria-label={`Shift sheet ${sheet.index + 1} by +10mm X and +10mm Y`}
+              title={`Safely shift all parts on Sheet #${sheet.index + 1} by up to +${NEST_SHIFT_HEADROOM_MM}mm in X & Y (clamped to ${shiftSlack.minEdge}mm min edge)`}
+            >
+              <Move size={11} />
+              <span>Shift +10X/+10Y</span>
+            </button>
+          )}
+          <button type="button" onClick={(event) => { event.stopPropagation(); setZoomOpen(true); }}
+            className="flex h-7 w-7 items-center justify-center rounded-[4px] border border-slate-300 dark:border-white/20 bg-white/90 dark:bg-black/75 text-slate-700 dark:text-ink-200 hover:border-sky-500 dark:hover:border-sky-400 hover:text-sky-700 dark:hover:text-sky-200"
+            aria-label={`Magnify sheet ${sheet.index + 1}`} title="Magnify sheet">
+            <Maximize2 size={14} />
+          </button>
+        </div>
         <svg
           ref={sheetSvgRef}
           viewBox={`0 0 ${vw} ${vh}`}

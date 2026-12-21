@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, FileImage, Layers2, Paintbrush, RotateCcw, RotateCw, Ruler, X } from "lucide-react";
 import type { Cabinet, PanelItem, Settings } from "../types";
-import { backThkOf, collectDoorObstacleBands, columnFaceWidth, columnHasDrawers, columnLayout, coverPanelDims, doorDims, drawerBank, effectiveHasBack, effectiveHingeCount, hingeCupYs, kickH, mdfBanded, railShelfYs, resolveHiddenDrawerBox, solveMdfHingePositions, stackOn, stackedHeights } from "../lib/model";
+import { backThkOf, collectDoorObstacleBands, columnFaceWidth, columnHasDrawers, columnLayout, coverPanelDims, doorDims, drawerBank, effectiveHasBack, effectiveHingeCount, hingeCupYs, isNarrowEmptyCabinet, kickH, mdfBanded, railShelfYs, resolveHiddenDrawerBox, resolvedBottomRailDepth, resolvedTopRailDepth, solveMdfHingePositions, stackOn, stackedHeights } from "../lib/model";
 import { Btn, Empty } from "../components/ui";
 import { CabinetMaterialStudio } from "../components/CabinetMaterialStudio";
 import { downloadRaw, frontElevationDxf, frontElevationHtml, openPrintWindow } from "../lib/export";
@@ -1012,7 +1012,8 @@ export function buildFrontSvg(cabs: Cabinet[], S: Settings, opts?: SvgOpts, pane
           out += `<text x="${f(colX + colW / 2)}" y="${f(rowTopY + 12)}" fill="${pal.mdfBackText}" font-size="7.5" text-anchor="middle" opacity="0.9">MDF BACK</text>`;
         }
 
-        if (columnHasDrawers(col)) {
+          const isNarrowCab = isNarrowEmptyCabinet(cab);
+          if (columnHasDrawers(col) && !isNarrowCab) {
           // drawers sit where the bank dictates (bottom / top / custom); shelves go in the zone left over
           const bank = drawerBank(col, row.h, S);
           let dy = bank.y;
@@ -1026,15 +1027,21 @@ export function buildFrontSvg(cabs: Cabinet[], S: Settings, opts?: SvgOpts, pane
               if (d.frontMdf && mdfBanded(S)) {
                 out += drawBandingIndicator(colX + inset, yy + g, Math.max(4, colW - 2 * inset), fh - 2 * g, "#d97706");
               }
-              out += `<text x="${f(colX + colW / 2)}" y="${f(yy + fh / 2 + 4)}" fill="${d.frontMdf && customFinish ? contrastTextForHex(customFinish, pal.innerText) : pal.innerText}" font-size="9" text-anchor="middle">${d.frontMdf ? "INNER + MDF" : "INNER"}</text>`;
+              out += `<text x="${f(colX + colW / 2)}" y="${f(yy + fh / 2 + 4)}" fill="${d.frontMdf && customFinish ? contrastTextForHex(customFinish, pal.innerText) : pal.innerText}" font-size="9" font-weight="700" text-anchor="middle">${d.frontMdf ? "INNER+MDF" : "INNER"} · ${Math.round(d.frontHeight)}</text>`;
             } else if (d.frontMdf) {
               out += `<rect x="${f(colX + g)}" y="${f(yy + g)}" width="${f(colW - 2 * g)}" height="${f(fh - 2 * g)}" fill="${customFinish ?? pal.frontMdfFill}" stroke="${pal.frontMdfStroke}" rx="2"/>`;
               if (mdfBanded(S)) {
                 out += drawBandingIndicator(colX + g, yy + g, colW - 2 * g, fh - 2 * g, "#d97706");
               }
+              if (fh >= 16 && colW >= 34) {
+                const lbl = `${Math.round(d.frontHeight)}mm`;
+                const bw = Math.max(30, lbl.length * 5.6 + 8);
+                out += `<rect x="${f(colX + colW / 2 - bw / 2)}" y="${f(yy + fh / 2 - 7)}" width="${f(bw)}" height="14" rx="3" fill="${pal.jointBg}" opacity="0.88" stroke="${pal.frontMdfStroke}" stroke-width="0.6"/>`;
+                out += `<text x="${f(colX + colW / 2)}" y="${f(yy + fh / 2 + 3.5)}" fill="${pal.innerText}" font-size="8.5" font-weight="700" text-anchor="middle">${lbl}</text>`;
+              }
             } else {
               out += `<rect x="${f(colX + inset)}" y="${f(yy + g)}" width="${f(Math.max(4, colW - 2 * inset))}" height="${f(fh - 2 * g)}" fill="${pal.boxFill}" stroke="${pal.boxStroke}" stroke-dasharray="4 3" rx="2"/>`;
-              out += `<text x="${f(colX + colW / 2)}" y="${f(yy + fh / 2 + 4)}" fill="${pal.boxText}" font-size="8.5" text-anchor="middle">BOX</text>`;
+              out += `<text x="${f(colX + colW / 2)}" y="${f(yy + fh / 2 + 4)}" fill="${pal.boxText}" font-size="8.5" font-weight="700" text-anchor="middle">BOX · ${Math.round(d.frontHeight)}</text>`;
             }
             dy += d.frontHeight;
           });
@@ -1130,13 +1137,42 @@ export function buildFrontSvg(cabs: Cabinet[], S: Settings, opts?: SvgOpts, pane
           }
         } else {
           out += `<rect x="${f(colX)}" y="${f(rowTopY)}" width="${f(colW)}" height="${f(rowH)}" fill="${hasCustomCabTint ? cabBoxFill : pal.openFill}" stroke="${pal.openStroke}" stroke-dasharray="4 3"/>`;
-          for (let k = 0; k < col.shelves; k++) {
-            const sy = floor - (kick + y0 + (row.h * (k + 1)) / (col.shelves + 1)) * sc;
-            out += `<line x1="${f(colX + 3)}" y1="${f(sy)}" x2="${f(colX + colW - 3)}" y2="${f(sy)}" stroke="${pal.shelfStroke}" stroke-dasharray="3 4"/>`;
+          if (!isNarrowCab && col.shelves > 0) {
+            const shYs: number[] = [];
+            for (let k = 0; k < col.shelves; k++) {
+              const mm = (row.h * (k + 1)) / (col.shelves + 1);
+              shYs.push(mm);
+              const sy = floor - (kick + y0 + mm) * sc;
+              out += `<line x1="${f(colX + 3)}" y1="${f(sy)}" x2="${f(colX + colW - 3)}" y2="${f(sy)}" stroke="${pal.shelfStroke}" stroke-width="1.3" stroke-dasharray="4 3"/>`;
+            }
+            // Shelf-to-shelf vertical gap callouts
+            if (colW >= 34) {
+              let prevMm = S.bodyThk;
+              const bounds = [...shYs.map((s) => s - S.bodyThk / 2), row.h - S.bodyThk];
+              bounds.forEach((bMm, bi) => {
+                const gapMm = Math.round(bMm - prevMm);
+                const gTop = floor - (kick + y0 + bMm) * sc;
+                const gBot = floor - (kick + y0 + prevMm) * sc;
+                if (gBot - gTop >= 18 && gapMm >= 30) {
+                  const gx = colX + colW - Math.min(18, colW * 0.25);
+                  out += `<line x1="${f(gx)}" y1="${f(gTop + 1)}" x2="${f(gx)}" y2="${f(gBot - 1)}" stroke="${pal.dimMain}" stroke-width="0.9" opacity="0.8"/>`;
+                  out += `<rect x="${f(gx - 13)}" y="${f((gTop + gBot) / 2 - 6)}" width="26" height="12" rx="3" fill="${pal.jointBg}" stroke="${pal.dimMain}" stroke-width="0.6"/>`;
+                  out += `<text x="${f(gx)}" y="${f((gTop + gBot) / 2 + 3)}" fill="${pal.dimMain}" font-size="7.5" font-weight="700" text-anchor="middle">${gapMm}</text>`;
+                }
+                prevMm = (shYs[bi] ?? row.h) + S.bodyThk / 2;
+              });
+            }
           }
         }
+        // ---- column clear width badge (for multi-column or open zones) ----
+        if (colW >= 34 && rowH >= 28 && !col.door && !columnHasDrawers(col)) {
+          const wLbl = `${Math.round(lay.w)}`;
+          const bw = Math.max(24, wLbl.length * 5.6 + 8);
+          out += `<rect x="${f(colX + colW / 2 - bw / 2)}" y="${f(rowTopY + 5)}" width="${f(bw)}" height="12" rx="3" fill="${pal.jointBg}" opacity="0.9" stroke="${pal.dimHeight}" stroke-width="0.6"/>`;
+          out += `<text x="${f(colX + colW / 2)}" y="${f(rowTopY + 13.5)}" fill="${pal.dimHeight}" font-size="8" font-weight="700" text-anchor="middle">${wLbl}</text>`;
+        }
         // ---- auto-generated hidden drawer inner box (when column has no manual drawers) ----
-        const hBox2D = !columnHasDrawers(col) ? resolveHiddenDrawerBox(col, cab, S, row.h) : null;
+        const hBox2D = !isNarrowCab && !columnHasDrawers(col) ? resolveHiddenDrawerBox(col, cab, S, row.h) : null;
         if (hBox2D?.enabled && hBox2D.effectiveDrawers.length > 0) {
           const insetPx = Math.min(colW * 0.25, hBox2D.sideInset * sc);
           const bx = colX + insetPx;
@@ -1355,11 +1391,35 @@ export function buildFrontSvg(cabs: Cabinet[], S: Settings, opts?: SvgOpts, pane
       }
     });
 
+    const isSinkTag = cab.boxType === "sink";
+    const railTag = isSinkTag
+      ? ` · SINK 3×${Math.round(resolvedTopRailDepth(cab))}`
+      : cab.topPanelMode === "rails" || cab.bottomPanelMode === "rails"
+        ? ` · ${cab.topPanelMode === "rails" ? `T2×${Math.round(resolvedTopRailDepth(cab))}` : ""}${cab.topPanelMode === "rails" && cab.bottomPanelMode === "rails" ? "/" : ""}${cab.bottomPanelMode === "rails" ? `B2×${Math.round(resolvedBottomRailDepth(cab))}` : ""}`
+        : "";
+    const noBackTag = !effectiveHasBack(cab) ? " · NO BACK" : "";
     out += `<text x="${f(x + cw / 2)}" y="${f(top - 26)}" fill="${pal.titleColor}" font-size="13" font-weight="700" text-anchor="middle">${esc(cab.name)}${cab.qty > 1 ? ` ×${cab.qty}` : ""}</text>`;
-    out += `<text x="${f(x + cw / 2)}" y="${f(top - 10)}" fill="${pal.subLabelColor}" font-size="10" text-anchor="middle">${cab.width}×${cab.height}×${cab.depth}${cab.isKitchen ? " · K" : ""}${cab.type === "L" || cab.type === "C" ? ` · ${cab.type}-notch` : ""}</text>`;
-    out += dim(x, floor + 34, x + cw, floor + 34, `${cab.width}`, pal.dimMain);
-    if (!arranged && ci === pos.length - 1) out += dim(x + 26, floor, x + 26, top, `${cab.height}`, pal.dimHeight, "v");
+    out += `<text x="${f(x + cw / 2)}" y="${f(top - 10)}" fill="${pal.subLabelColor}" font-size="9.5" text-anchor="middle">${cab.width}×${cab.height}×${cab.depth}${cab.isKitchen ? " · K" : ""}${railTag}${noBackTag}${cab.type === "L" || cab.type === "C" ? ` · ${cab.type}-notch` : ""}</text>`;
+    out += dim(x, floor + 30, x + cw, floor + 30, `${cab.width}`, pal.dimMain);
+    if (!arranged && ci === pos.length - 1) out += dim(x + cw + 24, floor, x + cw + 24, top, `${cab.height}`, pal.dimHeight, "v");
+    if (arranged) out += dim(x + cw + 18, floor, x + cw + 18, top, `${cab.height}`, pal.dimHeight, "v");
   });
+
+  // ---- Inter-cabinet horizontal GAP dimensions (between adjacent non-overlapping cabinets) ----
+  const sortedByX = [...draw].sort((a, b) => a.x - b.x);
+  for (let i = 0; i < sortedByX.length - 1; i++) {
+    const a = sortedByX[i]!;
+    const b = sortedByX[i + 1]!;
+    const gapMm = Math.round(b.x - (a.x + a.cab.width));
+    if (gapMm >= 2) {
+      const gx1 = left + (a.x + a.cab.width - minX) * sc;
+      const gx2 = left + (b.x - minX) * sc;
+      const gy = base + 56;
+      out += dim(gx1, gy, gx2, gy, `gap ${gapMm}`, pal.warn);
+      out += `<line x1="${f(gx1)}" y1="${f(base)}" x2="${f(gx1)}" y2="${f(gy)}" stroke="${pal.warn}" stroke-width="0.8" stroke-dasharray="3 3" opacity="0.6"/>`;
+      out += `<line x1="${f(gx2)}" y1="${f(base)}" x2="${f(gx2)}" y2="${f(gy)}" stroke="${pal.warn}" stroke-width="0.8" stroke-dasharray="3 3" opacity="0.6"/>`;
+    }
+  }
   const gu = opts?.guides;
   if (gu) {
     if (gu.vx !== undefined)
@@ -1389,16 +1449,32 @@ export function buildFrontSvg(cabs: Cabinet[], S: Settings, opts?: SvgOpts, pane
   out += "</svg>";
   return out;
 
-function dim(x1: number, y1: number, x2: number, y2: number, label: string, color: string, o: "h" | "v" = "h") {
+  function dim(x1: number, y1: number, x2: number, y2: number, label: string, color: string, o: "h" | "v" = "h") {
     const mx = (x1 + x2) / 2;
     const my = (y1 + y2) / 2;
-    let s = `<line x1="${f(x1)}" y1="${f(y1)}" x2="${f(x2)}" y2="${f(y2)}" stroke="${color}"/>`;
+    const len = o === "h" ? Math.abs(x2 - x1) : Math.abs(y2 - y1);
+    const aw = Math.min(5.5, Math.max(2.5, len / 6));
+    const pw = Math.max(28, label.length * 6.4 + 10);
+    const ph = 16;
+    let s = `<line x1="${f(x1)}" y1="${f(y1)}" x2="${f(x2)}" y2="${f(y2)}" stroke="${color}" stroke-width="1.3"/>`;
     if (o === "h") {
-      s += `<line x1="${f(x1)}" y1="${f(y1 - 6)}" x2="${f(x1)}" y2="${f(y1 + 6)}" stroke="${color}"/><line x1="${f(x2)}" y1="${f(y2 - 6)}" x2="${f(x2)}" y2="${f(y2 + 6)}" stroke="${color}"/>`;
-      s += `<text x="${f(mx)}" y="${f(my - 6)}" fill="${color}" font-size="12" text-anchor="middle">${label}</text>`;
+      const lx = Math.min(x1, x2), rx = Math.max(x1, x2);
+      s += `<line x1="${f(lx)}" y1="${f(y1 - 6)}" x2="${f(lx)}" y2="${f(y1 + 6)}" stroke="${color}" stroke-width="1.2"/>`;
+      s += `<line x1="${f(rx)}" y1="${f(y2 - 6)}" x2="${f(rx)}" y2="${f(y2 + 6)}" stroke="${color}" stroke-width="1.2"/>`;
+      s += `<polygon points="${f(lx)},${f(y1)} ${f(lx + aw)},${f(y1 - aw * 0.55)} ${f(lx + aw)},${f(y1 + aw * 0.55)}" fill="${color}"/>`;
+      s += `<polygon points="${f(rx)},${f(y2)} ${f(rx - aw)},${f(y2 - aw * 0.55)} ${f(rx - aw)},${f(y2 + aw * 0.55)}" fill="${color}"/>`;
+      s += `<rect x="${f(mx - pw / 2)}" y="${f(my - ph / 2)}" width="${f(pw)}" height="${ph}" rx="4" fill="${pal.jointBg}" stroke="${color}" stroke-width="1"/>`;
+      s += `<text x="${f(mx)}" y="${f(my + 3.8)}" fill="${color}" font-size="10.5" font-weight="700" text-anchor="middle">${label}</text>`;
     } else {
-      s += `<line x1="${f(x1 - 6)}" y1="${f(y1)}" x2="${f(x1 + 6)}" y2="${f(y1)}" stroke="${color}"/><line x1="${f(x2 - 6)}" y1="${f(y2)}" x2="${f(x2 + 6)}" y2="${f(y2)}" stroke="${color}"/>`;
-      s += `<text x="${f(mx + 8)}" y="${f(my)}" fill="${color}" font-size="12" transform="rotate(90 ${f(mx + 8)} ${f(my)})">${label}</text>`;
+      const ty = Math.min(y1, y2), by = Math.max(y1, y2);
+      s += `<line x1="${f(x1 - 6)}" y1="${f(ty)}" x2="${f(x1 + 6)}" y2="${f(ty)}" stroke="${color}" stroke-width="1.2"/>`;
+      s += `<line x1="${f(x2 - 6)}" y1="${f(by)}" x2="${f(x2 + 6)}" y2="${f(by)}" stroke="${color}" stroke-width="1.2"/>`;
+      s += `<polygon points="${f(x1)},${f(ty)} ${f(x1 - aw * 0.55)},${f(ty + aw)} ${f(x1 + aw * 0.55)},${f(ty + aw)}" fill="${color}"/>`;
+      s += `<polygon points="${f(x2)},${f(by)} ${f(x2 - aw * 0.55)},${f(by - aw)} ${f(x2 + aw * 0.55)},${f(by - aw)}" fill="${color}"/>`;
+      s += `<g transform="rotate(-90 ${f(mx)} ${f(my)})">`;
+      s += `<rect x="${f(mx - pw / 2)}" y="${f(my - ph / 2)}" width="${f(pw)}" height="${ph}" rx="4" fill="${pal.jointBg}" stroke="${color}" stroke-width="1"/>`;
+      s += `<text x="${f(mx)}" y="${f(my + 3.8)}" fill="${color}" font-size="10.5" font-weight="700" text-anchor="middle">${label}</text>`;
+      s += `</g>`;
     }
     return s;
   }
@@ -1462,6 +1538,31 @@ export function buildSideSvg(cabs: Cabinet[], S: Settings, panels: PanelItem[] =
       const backT = backThkOf(cab, S);
       out += `<rect x="${f(x)}" y="${f(top)}" width="${f(backT * sc)}" height="${f((Hc - kick) * sc)}" fill="${pal.backStrip}" stroke="${pal.floor}" stroke-width="0.7"/>`;
     }
+    // structural top/bottom cross-section (Full / 2-Rail Stretchers / 3-Part Kitchen Sink)
+    {
+      const Tpx = Math.max(1.5, S.bodyThk * sc);
+      const bodyTop = top;
+      const bodyBot = floor - kick * sc;
+      const isSinkSide = cab.boxType === "sink";
+      const topR = Math.min(bodyD, resolvedTopRailDepth(cab)) * sc;
+      const botR = Math.min(bodyD, resolvedBottomRailDepth(cab)) * sc;
+      if (isSinkSide) {
+        out += `<rect x="${f(x)}" y="${f(bodyTop)}" width="${f(topR)}" height="${f(Tpx)}" fill="${pal.colDividerFill}" stroke="${pal.carcassStroke}" stroke-width="1"/>`;
+        out += `<rect x="${f(x + bodyW - topR)}" y="${f(bodyTop)}" width="${f(topR)}" height="${f(Tpx)}" fill="${pal.colDividerFill}" stroke="${pal.carcassStroke}" stroke-width="1"/>`;
+        out += `<rect x="${f(x + bodyW - Tpx)}" y="${f(bodyTop + Tpx)}" width="${f(Tpx)}" height="${f(topR)}" fill="${pal.colDividerFill}" stroke="${pal.carcassStroke}" stroke-width="1"/>`;
+      } else if (cab.topPanelMode === "rails") {
+        out += `<rect x="${f(x)}" y="${f(bodyTop)}" width="${f(topR)}" height="${f(Tpx)}" fill="${pal.colDividerFill}" stroke="${pal.carcassStroke}" stroke-width="1"/>`;
+        out += `<rect x="${f(x + bodyW - topR)}" y="${f(bodyTop)}" width="${f(topR)}" height="${f(Tpx)}" fill="${pal.colDividerFill}" stroke="${pal.carcassStroke}" stroke-width="1"/>`;
+      } else {
+        out += `<rect x="${f(x)}" y="${f(bodyTop)}" width="${f(bodyW)}" height="${f(Tpx)}" fill="${pal.colDividerFill}" stroke="${pal.carcassStroke}" stroke-width="0.9"/>`;
+      }
+      if (cab.bottomPanelMode === "rails") {
+        out += `<rect x="${f(x)}" y="${f(bodyBot - Tpx)}" width="${f(botR)}" height="${f(Tpx)}" fill="${pal.colDividerFill}" stroke="${pal.carcassStroke}" stroke-width="1"/>`;
+        out += `<rect x="${f(x + bodyW - botR)}" y="${f(bodyBot - Tpx)}" width="${f(botR)}" height="${f(Tpx)}" fill="${pal.colDividerFill}" stroke="${pal.carcassStroke}" stroke-width="1"/>`;
+      } else {
+        out += `<rect x="${f(x)}" y="${f(bodyBot - Tpx)}" width="${f(bodyW)}" height="${f(Tpx)}" fill="${pal.colDividerFill}" stroke="${pal.carcassStroke}" stroke-width="0.9"/>`;
+      }
+    }
     // overlay front plane (door / drawer faces)
     if (frontThk > 0) {
       out += `<rect x="${f(x + bodyW)}" y="${f(top)}" width="${f(frontThk * sc)}" height="${f((Hc - kick) * sc)}" fill="${pal.doorFill}" stroke="${pal.doorStroke}" stroke-width="1"/>`;
@@ -1516,10 +1617,15 @@ export function buildSideSvg(cabs: Cabinet[], S: Settings, panels: PanelItem[] =
     });
 
     // labels + dims
+    const sideRailNote = cab.boxType === "sink"
+      ? ` · SINK 3×${Math.round(resolvedTopRailDepth(cab))}`
+      : cab.topPanelMode === "rails"
+        ? ` · T2×${Math.round(resolvedTopRailDepth(cab))}`
+        : "";
     out += `<text x="${f(x + dw / 2)}" y="${f(top - 26)}" fill="${pal.titleColor}" font-size="13" font-weight="700" text-anchor="middle">${esc(cab.name)}${cab.qty > 1 ? ` ×${cab.qty}` : ""}</text>`;
-    out += `<text x="${f(x + dw / 2)}" y="${f(top - 10)}" fill="${pal.subLabelColor}" font-size="10" text-anchor="middle">D ${Math.round(D)} × H ${Math.round(Hc)} · W ${Math.round(cab.width)}</text>`;
-    out += dim(x, floor + 34, x + dw, floor + 34, `${Math.round(D)}`, pal.dimMain);
-    if (ci === pos.length - 1) out += dim(x + 26, floor, x + 26, top, `${Math.round(Hc)}`, pal.dimHeight, "v");
+    out += `<text x="${f(x + dw / 2)}" y="${f(top - 10)}" fill="${pal.subLabelColor}" font-size="9.5" text-anchor="middle">D ${Math.round(D)} × H ${Math.round(Hc)} · W ${Math.round(cab.width)}${sideRailNote}${!effectiveHasBack(cab) ? " · NO BACK" : ""}</text>`;
+    out += dim(x, floor + 30, x + dw, floor + 30, `${Math.round(D)}`, pal.dimMain);
+    if (ci === pos.length - 1) out += dim(x + dw + 24, floor, x + dw + 24, top, `${Math.round(Hc)}`, pal.dimHeight, "v");
   });
 
   // raw panels — edge-on slabs (thk × h), dashed cyan
@@ -1540,13 +1646,29 @@ export function buildSideSvg(cabs: Cabinet[], S: Settings, panels: PanelItem[] =
   function dim(x1: number, y1: number, x2: number, y2: number, label: string, color: string, o: "h" | "v" = "h") {
     const mx = (x1 + x2) / 2;
     const my = (y1 + y2) / 2;
-    let s = `<line x1="${f(x1)}" y1="${f(y1)}" x2="${f(x2)}" y2="${f(y2)}" stroke="${color}"/>`;
+    const len = o === "h" ? Math.abs(x2 - x1) : Math.abs(y2 - y1);
+    const aw = Math.min(5.5, Math.max(2.5, len / 6));
+    const pw = Math.max(28, label.length * 6.4 + 10);
+    const ph = 16;
+    let s = `<line x1="${f(x1)}" y1="${f(y1)}" x2="${f(x2)}" y2="${f(y2)}" stroke="${color}" stroke-width="1.3"/>`;
     if (o === "h") {
-      s += `<line x1="${f(x1)}" y1="${f(y1 - 6)}" x2="${f(x1)}" y2="${f(y1 + 6)}" stroke="${color}"/><line x1="${f(x2)}" y1="${f(y2 - 6)}" x2="${f(x2)}" y2="${f(y2 + 6)}" stroke="${color}"/>`;
-      s += `<text x="${f(mx)}" y="${f(my - 6)}" fill="${color}" font-size="12" text-anchor="middle">${label}</text>`;
+      const lx = Math.min(x1, x2), rx = Math.max(x1, x2);
+      s += `<line x1="${f(lx)}" y1="${f(y1 - 6)}" x2="${f(lx)}" y2="${f(y1 + 6)}" stroke="${color}" stroke-width="1.2"/>`;
+      s += `<line x1="${f(rx)}" y1="${f(y2 - 6)}" x2="${f(rx)}" y2="${f(y2 + 6)}" stroke="${color}" stroke-width="1.2"/>`;
+      s += `<polygon points="${f(lx)},${f(y1)} ${f(lx + aw)},${f(y1 - aw * 0.55)} ${f(lx + aw)},${f(y1 + aw * 0.55)}" fill="${color}"/>`;
+      s += `<polygon points="${f(rx)},${f(y2)} ${f(rx - aw)},${f(y2 - aw * 0.55)} ${f(rx - aw)},${f(y2 + aw * 0.55)}" fill="${color}"/>`;
+      s += `<rect x="${f(mx - pw / 2)}" y="${f(my - ph / 2)}" width="${f(pw)}" height="${ph}" rx="4" fill="${pal.jointBg}" stroke="${color}" stroke-width="1"/>`;
+      s += `<text x="${f(mx)}" y="${f(my + 3.8)}" fill="${color}" font-size="10.5" font-weight="700" text-anchor="middle">${label}</text>`;
     } else {
-      s += `<line x1="${f(x1 - 6)}" y1="${f(y1)}" x2="${f(x1 + 6)}" y2="${f(y1)}" stroke="${color}"/><line x1="${f(x2 - 6)}" y1="${f(y2)}" x2="${f(x2 + 6)}" y2="${f(y2)}" stroke="${color}"/>`;
-      s += `<text x="${f(mx + 8)}" y="${f(my)}" fill="${color}" font-size="12" transform="rotate(90 ${f(mx + 8)} ${f(my)})">${label}</text>`;
+      const ty = Math.min(y1, y2), by = Math.max(y1, y2);
+      s += `<line x1="${f(x1 - 6)}" y1="${f(ty)}" x2="${f(x1 + 6)}" y2="${f(ty)}" stroke="${color}" stroke-width="1.2"/>`;
+      s += `<line x1="${f(x2 - 6)}" y1="${f(by)}" x2="${f(x2 + 6)}" y2="${f(by)}" stroke="${color}" stroke-width="1.2"/>`;
+      s += `<polygon points="${f(x1)},${f(ty)} ${f(x1 - aw * 0.55)},${f(ty + aw)} ${f(x1 + aw * 0.55)},${f(ty + aw)}" fill="${color}"/>`;
+      s += `<polygon points="${f(x2)},${f(by)} ${f(x2 - aw * 0.55)},${f(by - aw)} ${f(x2 + aw * 0.55)},${f(by - aw)}" fill="${color}"/>`;
+      s += `<g transform="rotate(-90 ${f(mx)} ${f(my)})">`;
+      s += `<rect x="${f(mx - pw / 2)}" y="${f(my - ph / 2)}" width="${f(pw)}" height="${ph}" rx="4" fill="${pal.jointBg}" stroke="${color}" stroke-width="1"/>`;
+      s += `<text x="${f(mx)}" y="${f(my + 3.8)}" fill="${color}" font-size="10.5" font-weight="700" text-anchor="middle">${label}</text>`;
+      s += `</g>`;
     }
     return s;
   }

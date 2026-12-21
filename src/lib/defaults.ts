@@ -1045,8 +1045,8 @@ export const DEFAULT_SETTINGS: Settings = {
   glassColor: "#bcd8e8",
   glassOpacity: 0.32,
   frameColor: "#c9ccd4",
-  sheetMargin: 4.1,
-  partClearance: 4.1,
+  sheetMargin: 4.01,
+  partClearance: 4.01,
   maxSheets: 50,
   timeBudget: 8,
   sheetFullThreshold: 0.9,
@@ -1685,7 +1685,7 @@ export function defaultRows(type: CabinetType, height: number, width: number, S:
     case "cooktopBase": {
       const top = Math.round(BH * 0.2);
       const middle = Math.round(BH * 0.34);
-      const drawers = [top, middle, BH - top - middle].map((frontHeight) => mkDrawer(frontHeight, { frontMdf: true }));
+      const drawers = [top, middle, BH - top - middle].map((frontHeight) => mkDrawer(frontHeight, { frontMdf: false }));
       return [row(BH, [mkColumn({ drawers })])];
     }
     case "wall":
@@ -1696,7 +1696,7 @@ export function defaultRows(type: CabinetType, height: number, width: number, S:
       const top = Math.round(BH * 0.22);
       const middle = Math.round(BH * 0.34);
       const bottom = BH - top - middle;
-      const drawers = [top, middle, bottom].map((frontHeight) => mkDrawer(frontHeight, { frontMdf: true }));
+      const drawers = [top, middle, bottom].map((frontHeight) => mkDrawer(frontHeight, { frontMdf: false }));
       return [row(BH, [mkColumn({ drawers })])];
     }
     case "L":
@@ -1707,8 +1707,8 @@ export function defaultRows(type: CabinetType, height: number, width: number, S:
       const drawerHeights = [300, 300, 600].map((v) => Math.round(v * scale));
       const microwaveH = Math.round(1600 * scale) - drawerHeights.reduce((sum, v) => sum + v, 0);
       const zones = [
-        row(drawerHeights[0], [mkColumn({ drawers: [mkDrawer(drawerHeights[0], { frontMdf: true })] })]),
-        row(drawerHeights[1], [mkColumn({ drawers: [mkDrawer(drawerHeights[1], { frontMdf: true })] })]),
+        row(drawerHeights[0], [mkColumn({ drawers: [mkDrawer(drawerHeights[0], { frontMdf: false })] })]),
+        row(drawerHeights[1], [mkColumn({ drawers: [mkDrawer(drawerHeights[1], { frontMdf: false })] })]),
         row(drawerHeights[2], [mkColumn()]),
         row(microwaveH, [mkColumn()]),
       ];
@@ -1746,9 +1746,9 @@ export function makeCabinet(
   opts?: { kickHeight?: number; hasToeKick?: boolean },
 ): Cabinet {
   const meta = TYPE_META[type];
-  const W = Math.max(120, Math.round(w));
-  const H = Math.max(120, Math.round(h));
-  const D = Math.max(100, Math.round(d));
+  const W = Math.max(40, Math.round(w));
+  const H = Math.max(40, Math.round(h));
+  const D = Math.max(40, Math.round(d));
   const allowKick = meta.kick;
   const explicitKick = opts?.kickHeight !== undefined
     ? (Number.isFinite(opts.kickHeight) && opts.kickHeight > 0 ? Math.round(opts.kickHeight * 10) / 10 : 0)
@@ -1768,7 +1768,7 @@ export function makeCabinet(
     isKitchen: false, // kitchen mode is OFF until the user turns it on
     hasToeKick,
     ...(explicitKick !== undefined ? { kickHeight: hasToeKick ? effectiveKick : 0 } : !allowKick ? { kickHeight: 0 } : {}),
-    hasFronts: ["base", "tall", "doorBase", "sinkBase", "cooktopBase"].includes(type),
+    hasFronts: false, // MDF fronts default OFF on new cabinets
     hasBack: true,
     // When toe kick is OFF, rows fill full cabinet height; otherwise rows fill H - kick.
     rows: defaultRows(type, H, W, { ...settings, kickHeight: effectiveKick }),
@@ -1781,6 +1781,7 @@ export function makeCabinet(
 const stripDraw = (d: DrawerSpec) => ({
   frontHeight: d.frontHeight,
   hidden: d.hidden,
+  ...(d.hiddenDeductMode ? { hiddenDeductMode: d.hiddenDeductMode } : {}),
   slideDepthCm: d.slideDepthCm,
   ...(d.profileId ? { profileId: d.profileId } : {}),
   ...(d.isLastDrawer !== undefined ? { isLastDrawer: d.isLastDrawer } : {}),
@@ -1847,6 +1848,11 @@ const stripIds = (c: Cabinet) => ({
   slotFromFront: c.slotFromFront ?? null,
   methodId: c.methodId ?? null,
   structureOverride: c.structureOverride ?? null,
+  boxType: c.boxType ?? null,
+  topPanelMode: c.topPanelMode ?? null,
+  topRailDepth: c.topRailDepth ?? null,
+  bottomPanelMode: c.bottomPanelMode ?? null,
+  bottomRailDepth: c.bottomRailDepth ?? null,
   panelOverrides: c.panelOverrides ?? null,
   cutouts: (c.cutouts ?? []).map(({ id: _id, ...cutout }) => cutout),
   covers: (c.covers ?? []).map((cv) => ({

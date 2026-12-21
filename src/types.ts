@@ -406,6 +406,16 @@ export interface Cabinet {
   methodId?: string | null;
   /** Polyboard: per-cabinet structural priority / back / plinth overrides */
   structureOverride?: Partial<ManufacturingMethod["structure"]>;
+  /** Cabinet construction shortcut: Bottom Kitchen (H−33), Top Kitchen (W−33), or Kitchen Sink (Bot W, Sides H−16.5, Top 3× W−33×80). */
+  boxType?: "bottom" | "top" | "sink";
+  /** Top panel mode: full sheet (default) or 2 front/rear stretcher rails. */
+  topPanelMode?: "full" | "rails";
+  /** Editable stretcher rail depth (mm) for Top rails (default 100mm, or 80mm for Kitchen Sink). */
+  topRailDepth?: number;
+  /** Bottom panel mode: full sheet (default) or 2 front/rear stretcher rails. */
+  bottomPanelMode?: "full" | "rails";
+  /** Editable stretcher rail depth (mm) for Bottom rails (default 100mm). */
+  bottomRailDepth?: number;
   /** Polyboard: per-panel overrides (edge banding, priority, insets, material, grain) keyed by panelKey */
   panelOverrides?: Record<string, PanelOverride>;
 }

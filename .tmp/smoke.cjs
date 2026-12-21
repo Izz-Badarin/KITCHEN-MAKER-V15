@@ -33331,6 +33331,10 @@ var ATC_MM_PER_SECOND_TO_MM_PER_MINUTE = 60;
 var ATC_HINGE_CUP_PREFERRED_TOOL_NUMBER = 15;
 var MIN_CNC_FEED_RATE = 9e3;
 var MIN_CNC_PLUNGE_RATE = 5e3;
+function safeMarginForCutBit(bitDiameter) {
+  if (!Number.isFinite(bitDiameter) || bitDiameter <= 0) return 4.01;
+  return Number((bitDiameter + 0.01).toFixed(2));
+}
 var ATC_TOOL_LIBRARY = [
   { toolNumber: 3, name: "T3 End Mill 12.7 mm", diameter: 12.7, toolShape: "end-mill", sourceStepOverMm: 3.175, sourceSpindleSpeedRpm: 15e3, sourceFeedRateMmPerSec: 100, sourcePlungeRateMmPerSec: 75, sourceDescription: "End mill can be used for Roughing, Area Clearance, Cutouts, Inlays and Profiling" },
   { toolNumber: 4, name: "T4 End Mill 4mm", diameter: 4, toolShape: "end-mill", sourceStepOverMm: 1.6, sourceSpindleSpeedRpm: 15e3, sourceFeedRateMmPerSec: 100, sourcePlungeRateMmPerSec: 75, sourceDescription: "End mill can be used for Roughing, Area Clearance, Cutouts, Inlays and Profiling" },
@@ -35277,8 +35281,8 @@ var DEFAULT_SETTINGS = {
   glassColor: "#bcd8e8",
   glassOpacity: 0.32,
   frameColor: "#c9ccd4",
-  sheetMargin: 4.1,
-  partClearance: 4.1,
+  sheetMargin: 4.01,
+  partClearance: 4.01,
   maxSheets: 50,
   timeBudget: 8,
   sheetFullThreshold: 0.9,
@@ -35781,7 +35785,7 @@ function defaultRows(type, height, width, S2 = DEFAULT_SETTINGS) {
     case "cooktopBase": {
       const top = Math.round(BH * 0.2);
       const middle = Math.round(BH * 0.34);
-      const drawers = [top, middle, BH - top - middle].map((frontHeight) => mkDrawer(frontHeight, { frontMdf: true }));
+      const drawers = [top, middle, BH - top - middle].map((frontHeight) => mkDrawer(frontHeight, { frontMdf: false }));
       return [row(BH, [mkColumn({ drawers })])];
     }
     case "wall":
@@ -35792,7 +35796,7 @@ function defaultRows(type, height, width, S2 = DEFAULT_SETTINGS) {
       const top = Math.round(BH * 0.22);
       const middle = Math.round(BH * 0.34);
       const bottom = BH - top - middle;
-      const drawers = [top, middle, bottom].map((frontHeight) => mkDrawer(frontHeight, { frontMdf: true }));
+      const drawers = [top, middle, bottom].map((frontHeight) => mkDrawer(frontHeight, { frontMdf: false }));
       return [row(BH, [mkColumn({ drawers })])];
     }
     case "L":
@@ -35803,8 +35807,8 @@ function defaultRows(type, height, width, S2 = DEFAULT_SETTINGS) {
       const drawerHeights = [300, 300, 600].map((v) => Math.round(v * scale));
       const microwaveH = Math.round(1600 * scale) - drawerHeights.reduce((sum, v) => sum + v, 0);
       const zones = [
-        row(drawerHeights[0], [mkColumn({ drawers: [mkDrawer(drawerHeights[0], { frontMdf: true })] })]),
-        row(drawerHeights[1], [mkColumn({ drawers: [mkDrawer(drawerHeights[1], { frontMdf: true })] })]),
+        row(drawerHeights[0], [mkColumn({ drawers: [mkDrawer(drawerHeights[0], { frontMdf: false })] })]),
+        row(drawerHeights[1], [mkColumn({ drawers: [mkDrawer(drawerHeights[1], { frontMdf: false })] })]),
         row(drawerHeights[2], [mkColumn()]),
         row(microwaveH, [mkColumn()])
       ];
@@ -35830,9 +35834,9 @@ function defaultRows(type, height, width, S2 = DEFAULT_SETTINGS) {
 }
 function makeCabinet(type, w, h, d, name, settings = DEFAULT_SETTINGS, opts) {
   const meta = TYPE_META[type];
-  const W = Math.max(120, Math.round(w));
-  const H = Math.max(120, Math.round(h));
-  const D = Math.max(100, Math.round(d));
+  const W = Math.max(40, Math.round(w));
+  const H = Math.max(40, Math.round(h));
+  const D = Math.max(40, Math.round(d));
   const allowKick = meta.kick;
   const explicitKick = opts?.kickHeight !== void 0 ? Number.isFinite(opts.kickHeight) && opts.kickHeight > 0 ? Math.round(opts.kickHeight * 10) / 10 : 0 : void 0;
   const hasToeKick = allowKick ? explicitKick !== void 0 ? explicitKick > 0 && opts?.hasToeKick !== false : opts?.hasToeKick === true : false;
@@ -35849,7 +35853,8 @@ function makeCabinet(type, w, h, d, name, settings = DEFAULT_SETTINGS, opts) {
     // kitchen mode is OFF until the user turns it on
     hasToeKick,
     ...explicitKick !== void 0 ? { kickHeight: hasToeKick ? effectiveKick : 0 } : !allowKick ? { kickHeight: 0 } : {},
-    hasFronts: ["base", "tall", "doorBase", "sinkBase", "cooktopBase"].includes(type),
+    hasFronts: false,
+    // MDF fronts default OFF on new cabinets
     hasBack: true,
     // When toe kick is OFF, rows fill full cabinet height; otherwise rows fill H - kick.
     rows: defaultRows(type, H, W, { ...settings, kickHeight: effectiveKick }),
@@ -36097,9 +36102,10 @@ function dimsForGroup(key, S2) {
   return sheetDimsFor(segs[0], S2, matId);
 }
 var NEST_BOTTOM_LEFT_TARGET_MARGIN = 10;
-var NEST_OTHER_EDGE_CLEARANCE = 4;
+var NEST_OTHER_EDGE_CLEARANCE = 4.01;
+var NEST_SHIFT_HEADROOM_MM = 10;
 function nestSheetEdgeMargins(margin, _partClearance, _origin2 = "bottom-left", _clampAxis = "X", bitDiameter) {
-  const bitSafe = typeof bitDiameter === "number" && Number.isFinite(bitDiameter) && bitDiameter > 0 ? Number((bitDiameter + 0.1).toFixed(2)) : 0;
+  const bitSafe = typeof bitDiameter === "number" && Number.isFinite(bitDiameter) && bitDiameter > 0 ? Number((bitDiameter + 0.01).toFixed(2)) : 0;
   const safeEdge = Math.max(0, margin, NEST_OTHER_EDGE_CLEARANCE, bitSafe);
   return {
     left: safeEdge,
@@ -38494,19 +38500,79 @@ function tryRepackSingleSheetWithEdges(sheet, W, H, leftEdge, rightEdge, bottomE
   }
   return best;
 }
+function computeSheetShiftSlack(sheet, S2) {
+  const W = sheet.sheetW || S2.sheetW;
+  const H = sheet.sheetH || S2.sheetH;
+  const bitSafe = typeof S2.bitDiameter === "number" && Number.isFinite(S2.bitDiameter) && S2.bitDiameter > 0 ? Number((S2.bitDiameter + 0.01).toFixed(2)) : 0;
+  const minEdge = Math.max(NEST_OTHER_EDGE_CLEARANCE, S2.sheetMargin ?? 0, bitSafe);
+  if (!sheet.placed.length) {
+    return {
+      minEdge,
+      minLeft: W,
+      minBottom: H,
+      slackRight: Math.max(0, W - 2 * minEdge),
+      slackTop: Math.max(0, H - 2 * minEdge),
+      canShiftX10: W - 2 * minEdge >= NEST_SHIFT_HEADROOM_MM,
+      canShiftY10: H - 2 * minEdge >= NEST_SHIFT_HEADROOM_MM,
+      canShiftBoth10: W - 2 * minEdge >= NEST_SHIFT_HEADROOM_MM && H - 2 * minEdge >= NEST_SHIFT_HEADROOM_MM
+    };
+  }
+  const margin = S2.sheetMargin ?? 0;
+  let minLeft = Infinity;
+  let minBottom = Infinity;
+  let maxRight = -Infinity;
+  let maxTop = -Infinity;
+  for (const p of sheet.placed) {
+    const l = margin + p.x;
+    const b = margin + p.y;
+    const r3 = l + p.w;
+    const t = b + p.h;
+    if (l < minLeft) minLeft = l;
+    if (b < minBottom) minBottom = b;
+    if (r3 > maxRight) maxRight = r3;
+    if (t > maxTop) maxTop = t;
+  }
+  const slackRight = Math.max(0, Math.floor((W - minEdge - maxRight) * 100) / 100);
+  const slackTop = Math.max(0, Math.floor((H - minEdge - maxTop) * 100) / 100);
+  const canShiftX10 = slackRight + 1e-4 >= NEST_SHIFT_HEADROOM_MM;
+  const canShiftY10 = slackTop + 1e-4 >= NEST_SHIFT_HEADROOM_MM;
+  return {
+    minEdge,
+    minLeft: Math.round(minLeft * 100) / 100,
+    minBottom: Math.round(minBottom * 100) / 100,
+    slackRight,
+    slackTop,
+    canShiftX10,
+    canShiftY10,
+    canShiftBoth10: canShiftX10 && canShiftY10
+  };
+}
+function computeSafeWholeSheetShift(sheet, S2, reqDx = NEST_SHIFT_HEADROOM_MM, reqDy = NEST_SHIFT_HEADROOM_MM) {
+  const slack = computeSheetShiftSlack(sheet, S2);
+  const dx = reqDx > 0 ? Math.max(0, Math.min(reqDx, slack.slackRight)) : 0;
+  const dy = reqDy > 0 ? Math.max(0, Math.min(reqDy, slack.slackTop)) : 0;
+  return {
+    dx: Math.floor(dx * 100) / 100,
+    dy: Math.floor(dy * 100) / 100,
+    slack
+  };
+}
 function optimizeSheetBottomLeftMargin(sheet, S2) {
   if (!sheet.placed.length) return;
   const W = sheet.sheetW || S2.sheetW;
   const H = sheet.sheetH || S2.sheetH;
-  const bitSafe = typeof S2.bitDiameter === "number" && Number.isFinite(S2.bitDiameter) && S2.bitDiameter > 0 ? Number((S2.bitDiameter + 0.1).toFixed(2)) : 0;
+  const bitSafe = typeof S2.bitDiameter === "number" && Number.isFinite(S2.bitDiameter) && S2.bitDiameter > 0 ? Number((S2.bitDiameter + 0.01).toFixed(2)) : 0;
   const minEdge = Math.max(NEST_OTHER_EDGE_CLEARANCE, S2.sheetMargin, bitSafe);
   const targetEdge = Math.max(NEST_BOTTOM_LEFT_TARGET_MARGIN, minEdge);
+  const shiftFarEdge = Number((minEdge + NEST_SHIFT_HEADROOM_MM).toFixed(2));
   const minBoundX = minEdge - S2.sheetMargin;
   const minBoundY = minEdge - S2.sheetMargin;
   const maxBoundX = W - minEdge - S2.sheetMargin;
   const maxBoundY = H - minEdge - S2.sheetMargin;
   const targetX = targetEdge - S2.sheetMargin;
   const targetY = targetEdge - S2.sheetMargin;
+  const maxShiftBoundX = W - shiftFarEdge - S2.sheetMargin;
+  const maxShiftBoundY = H - shiftFarEdge - S2.sheetMargin;
   const EPS = 1e-4;
   const shiftInPlace = (dx, dy) => {
     if (Math.abs(dx) <= 1e-6 && Math.abs(dy) <= 1e-6) return;
@@ -38527,14 +38593,39 @@ function optimizeSheetBottomLeftMargin(sheet, S2) {
   const needDy = Math.max(0, targetY - curMinY);
   const slackX = Math.max(0, maxBoundX - curMaxX);
   const slackY = Math.max(0, maxBoundY - curMaxY);
+  if (needDx <= slackX + EPS && needDy <= slackY + EPS && curMaxX + Math.min(needDx, slackX) <= maxShiftBoundX + EPS && curMaxY + Math.min(needDy, slackY) <= maxShiftBoundY + EPS) {
+    shiftInPlace(Math.min(needDx, slackX), Math.min(needDy, slackY));
+    return;
+  }
+  const repackedHeadroomBoth = tryRepackSingleSheetWithEdges(sheet, W, H, targetEdge, shiftFarEdge, targetEdge, shiftFarEdge, S2);
+  if (repackedHeadroomBoth) {
+    sheet.placed = repackedHeadroomBoth.placed;
+    sheet.offcuts = repackedHeadroomBoth.offcuts;
+    refreshSheetOffcutsInBounds(sheet, 0, 0, minBoundX, minBoundY, maxBoundX, maxBoundY, S2.minOffcut);
+    return;
+  }
+  const repackedHeadroomX = tryRepackSingleSheetWithEdges(sheet, W, H, targetEdge, shiftFarEdge, targetEdge, minEdge, S2) ?? tryRepackSingleSheetWithEdges(sheet, W, H, targetEdge, shiftFarEdge, minEdge, minEdge, S2);
+  if (repackedHeadroomX) {
+    sheet.placed = repackedHeadroomX.placed;
+    sheet.offcuts = repackedHeadroomX.offcuts;
+    refreshSheetOffcutsInBounds(sheet, 0, 0, minBoundX, minBoundY, maxBoundX, maxBoundY, S2.minOffcut);
+    return;
+  }
+  const repackedHeadroomY = tryRepackSingleSheetWithEdges(sheet, W, H, targetEdge, minEdge, targetEdge, shiftFarEdge, S2) ?? tryRepackSingleSheetWithEdges(sheet, W, H, minEdge, minEdge, targetEdge, shiftFarEdge, S2);
+  if (repackedHeadroomY) {
+    sheet.placed = repackedHeadroomY.placed;
+    sheet.offcuts = repackedHeadroomY.offcuts;
+    refreshSheetOffcutsInBounds(sheet, 0, 0, minBoundX, minBoundY, maxBoundX, maxBoundY, S2.minOffcut);
+    return;
+  }
   if (needDx <= slackX + EPS && needDy <= slackY + EPS) {
     shiftInPlace(Math.min(needDx, slackX), Math.min(needDy, slackY));
     return;
   }
-  const repackedBoth = tryRepackSingleSheetWithEdges(sheet, W, H, targetEdge, minEdge, targetEdge, minEdge, S2);
-  if (repackedBoth) {
-    sheet.placed = repackedBoth.placed;
-    sheet.offcuts = repackedBoth.offcuts;
+  const repackedTightBoth = tryRepackSingleSheetWithEdges(sheet, W, H, targetEdge, minEdge, targetEdge, minEdge, S2);
+  if (repackedTightBoth) {
+    sheet.placed = repackedTightBoth.placed;
+    sheet.offcuts = repackedTightBoth.offcuts;
     refreshSheetOffcutsInBounds(sheet, 0, 0, minBoundX, minBoundY, maxBoundX, maxBoundY, S2.minOffcut);
     return;
   }
@@ -38678,8 +38769,12 @@ var kickH = (c, S2) => {
 };
 var boxHeight = (c, S2) => c.height - kickH(c, S2);
 var NARROW_EMPTY_CABINET_WIDTH_MM = 200;
-var isNarrowEmptyCabinet = (c) => Number.isFinite(c.width) && c.width < NARROW_EMPTY_CABINET_WIDTH_MM;
+var DEFAULT_STRETCHER_RAIL_DEPTH_MM = 100;
+var DEFAULT_SINK_RAIL_DEPTH_MM = 80;
+var isNarrowEmptyCabinet = (c) => Number.isFinite(c.width) && c.width < NARROW_EMPTY_CABINET_WIDTH_MM || Number.isFinite(c.depth) && c.depth < NARROW_EMPTY_CABINET_WIDTH_MM;
 var effectiveHasBack = (c) => c.hasBack !== false && !isNarrowEmptyCabinet(c);
+var resolvedTopRailDepth = (c) => typeof c.topRailDepth === "number" && Number.isFinite(c.topRailDepth) && c.topRailDepth > 0 ? c.topRailDepth : c.boxType === "sink" ? DEFAULT_SINK_RAIL_DEPTH_MM : DEFAULT_STRETCHER_RAIL_DEPTH_MM;
+var resolvedBottomRailDepth = (c) => typeof c.bottomRailDepth === "number" && Number.isFinite(c.bottomRailDepth) && c.bottomRailDepth > 0 ? c.bottomRailDepth : DEFAULT_STRETCHER_RAIL_DEPTH_MM;
 function kitchenHiddenDeductMm(dr, drawerSettings) {
   if (!dr.hidden) return 0;
   return dr.hiddenDeductMode === "half" ? 25 : drawerSettings.kitchenDrawerHiddenExtra ?? 50;
@@ -39103,7 +39198,34 @@ function buildBody(cab, S2, mk, T) {
       });
     }
   }
-  const topPart = mk({
+  const isSinkBox = cab.boxType === "sink";
+  const topRailsMode = isSinkBox || cab.topPanelMode === "rails";
+  const bottomRailsMode = cab.bottomPanelMode === "rails";
+  const topRailD = Math.min(D, Math.max(40, resolvedTopRailDepth(cab)));
+  const bottomRailD = Math.min(D, Math.max(40, resolvedBottomRailDepth(cab)));
+  const topPart = isSinkBox ? mk({
+    panelKey: "top",
+    name: "Top sink rail",
+    w: joint.topW,
+    h: topRailD,
+    qty: 3,
+    material: "plywood",
+    thickness: T,
+    band: methodDefaultBand("top", method, { top: true }),
+    note: `kitchen sink \xB7 3\xD7 (W\u221233 \xD7 ${Math.round(topRailD)}mm): front flat + front vertical apron + rear flat`,
+    noRotate: true
+  }) : topRailsMode ? mk({
+    panelKey: "top",
+    name: "Top rail",
+    w: joint.topW,
+    h: topRailD,
+    qty: 2,
+    material: "plywood",
+    thickness: T,
+    band: methodDefaultBand("top", method, { top: true }),
+    note: `2\xD7 stretcher rails (${Math.round(topRailD)}mm deep, front & rear) \xB7 banding: front`,
+    noRotate: true
+  }) : mk({
     panelKey: "top",
     name: "Top",
     w: joint.topW,
@@ -39114,7 +39236,18 @@ function buildBody(cab, S2, mk, T) {
     note: joint.topOver ? "overpassing \xB7 banding: front" : "banding: front",
     noRotate: true
   });
-  const bottomPart = mk({
+  const bottomPart = bottomRailsMode ? mk({
+    panelKey: "bottom",
+    name: "Bottom rail",
+    w: joint.bottomW,
+    h: bottomRailD,
+    qty: 2,
+    material: "plywood",
+    thickness: T,
+    band: methodDefaultBand("bottom", method, { top: true }),
+    note: `2\xD7 stretcher rails (${Math.round(bottomRailD)}mm deep, front & rear) \xB7 banding: front`,
+    noRotate: true
+  }) : mk({
     panelKey: "bottom",
     name: "Bottom",
     w: joint.bottomW,
@@ -39131,8 +39264,12 @@ function buildBody(cab, S2, mk, T) {
     if (gx2 < D - 12) {
       sideL.grooves.push({ x1: gx1, y1: 0, x2: gx2, y2: sideL.h, width: joint.grooveWidthMm, kind: "back-groove" });
       sideR.grooves.push({ x1: D - gx2, y1: 0, x2: D - gx1, y2: sideR.h, width: joint.grooveWidthMm, kind: "back-groove" });
-      topPart.grooves.push({ x1: 0, y1: gx1, x2: topPart.w, y2: gx2, width: joint.grooveWidthMm, kind: "back-groove" });
-      bottomPart.grooves.push({ x1: 0, y1: gx1, x2: bottomPart.w, y2: gx2, width: joint.grooveWidthMm, kind: "back-groove" });
+      if (!topRailsMode || gx2 < topRailD - 6) {
+        topPart.grooves.push({ x1: 0, y1: gx1, x2: topPart.w, y2: gx2, width: joint.grooveWidthMm, kind: "back-groove" });
+      }
+      if (!bottomRailsMode || gx2 < bottomRailD - 6) {
+        bottomPart.grooves.push({ x1: 0, y1: gx1, x2: bottomPart.w, y2: gx2, width: joint.grooveWidthMm, kind: "back-groove" });
+      }
       const bgLabel = ` \xB7 back ${joint.backMode} ${Math.round(joint.grooveWidthMm * 10) / 10}mm @ ${Math.round(gx1)}mm from rear`;
       sideL.note += bgLabel;
       sideR.note += bgLabel;
@@ -41314,6 +41451,33 @@ function findCabinetFinishPreset(color) {
   const norm = color.trim().toLowerCase();
   return CABINET_FINISH_PRESETS.find((p) => p.color.toLowerCase() === norm) ?? null;
 }
+function contrastTextForHex(hex, fallback = "#0f172a") {
+  const m2 = /^#([0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m2) return fallback;
+  const n = parseInt(m2[1], 16);
+  const r3 = (n >> 16 & 255) / 255;
+  const g = (n >> 8 & 255) / 255;
+  const b = (n & 255) / 255;
+  const lin = (c) => c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  const lum = 0.2126 * lin(r3) + 0.7152 * lin(g) + 0.0722 * lin(b);
+  return lum > 0.36 ? "#0f172a" : "#f8fafc";
+}
+function primaryCabinetDoorMaterial(cab) {
+  const mats2 = /* @__PURE__ */ new Set();
+  for (const r3 of cab.rows ?? []) {
+    for (const c of r3.columns ?? []) {
+      if (c.door) mats2.add(c.door.material);
+    }
+  }
+  if (mats2.size === 0) {
+    if (cab.fullDoor && cab.fullDoor !== "off") {
+      return cab.fullDoor.startsWith("glass") ? "glass" : "mdf";
+    }
+    return "mdf";
+  }
+  if (mats2.size === 1) return [...mats2][0];
+  return "mixed";
+}
 
 // src/components/CabinetMaterialStudio.tsx
 var import_jsx_runtime2 = __toESM(require_jsx_runtime(), 1);
@@ -41972,6 +42136,21 @@ var import_react4 = __toESM(require_react(), 1);
 
 // src/tabs/View2DTab.tsx
 var import_jsx_runtime3 = __toESM(require_jsx_runtime(), 1);
+function viewMetrics(pos, extra) {
+  const padL = 110, padB = 110, padT = 70, W = 1400, H = 720;
+  const fx = (v) => typeof v === "number" && Number.isFinite(v) ? v : 0;
+  const minXRaw = Math.min(...pos.map((p) => p.x), 0);
+  const maxXRaw = Math.max(...pos.map((p) => p.x + p.cab.width), fx(extra?.maxX), 1);
+  const maxHRaw = Math.max(...pos.map((p) => p.cab.height), fx(extra?.maxH), 1);
+  const minX = Number.isFinite(minXRaw) ? minXRaw : 0;
+  const maxX = Number.isFinite(maxXRaw) ? maxXRaw : 1e3;
+  const maxH = Number.isFinite(maxHRaw) ? maxHRaw : 1e3;
+  const totalW = Math.max(1, maxX - minX);
+  const sc = Math.min((W - padL - 60) / Math.max(totalW, 1), (H - padT - padB) / maxH);
+  const base = H - padB;
+  const left = padL + (W - padL - 60 - totalW * sc) / 2;
+  return { W, H, sc, base, left, minX };
+}
 function overlapBoxes(boxes) {
   const out = [];
   for (let i = 0; i < boxes.length; i++)
@@ -42119,6 +42298,533 @@ function elevPalette(theme) {
     backStrip: "#191613"
   };
 }
+function buildFrontSvg(cabs, S2, opts, panels = [], theme = "dark") {
+  const pal = elevPalette(theme);
+  const pos = layoutCabs(cabs);
+  const ppos = panelPositions(cabs, panels);
+  const extra = ppos.length ? { maxX: Math.max(...ppos.map((p) => p.x + p.pn.w)), maxH: Math.max(...ppos.map((p) => (p.y ?? 0) + p.pn.h)) } : void 0;
+  const { W, H, sc, base, left, minX } = viewMetrics(pos, extra);
+  const draw = opts?.override ? pos.map((p) => {
+    if (p.cab.id === opts.override.id) return { ...p, x: opts.override.x, y: opts.override.y };
+    const pu = opts.override.pushed?.[p.cab.id];
+    return pu ? { ...p, x: pu.x, y: pu.y } : p;
+  }) : pos;
+  const arranged = cabs.some((c) => c.layout);
+  let out = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="JetBrains Mono, monospace">`;
+  out += `<defs><pattern id="kickhatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="${pal.hatchBg}"/><rect width="2" height="6" fill="${pal.hatchStripe}"/></pattern></defs>`;
+  out += `<rect width="${W}" height="${H}" fill="${pal.bg}"/>`;
+  for (let gy = 70; gy <= H; gy += 50) out += `<line x1="0" y1="${gy}" x2="${W}" y2="${gy}" stroke="${pal.grid}"/>`;
+  for (let gx = 0; gx <= W; gx += 50) out += `<line x1="${gx}" y1="0" x2="${gx}" y2="${H}" stroke="${pal.grid}"/>`;
+  out += `<line x1="0" y1="${base}" x2="${W}" y2="${base}" stroke="${pal.floor}" stroke-width="2"/>`;
+  out += `<g transform="translate(16,14)">
+    <rect x="0" y="0" width="388" height="22" rx="4" fill="${pal.jointBg}" stroke="${pal.grid}"/>
+    <line x1="10" y1="11" x2="26" y2="11" stroke="#d97706" stroke-width="2.4"/>
+    <text x="31" y="14" fill="${pal.subLabelColor}" font-size="9">Oak/Ply Banded</text>
+    <circle cx="132" cy="11" r="4.5" fill="none" stroke="#0284c7" stroke-width="1.3"/>
+    <circle cx="136" cy="7.5" r="1.4" fill="#e11d48"/>
+    <circle cx="136" cy="14.5" r="1.4" fill="#e11d48"/>
+    <text x="144" y="14" fill="${pal.subLabelColor}" font-size="9">MDF \xD835 + 2 Screws (0 on Polyboard)</text>
+  </g>`;
+  const drawBandingIndicator = (bx, by, bw, bh, color) => {
+    const pad = Math.min(2.2, bw * 0.08, bh * 0.08);
+    if (bw <= 6 || bh <= 6) return "";
+    return `<rect x="${f(bx + pad)}" y="${f(by + pad)}" width="${f(bw - 2 * pad)}" height="${f(bh - 2 * pad)}" fill="none" stroke="${color}" stroke-width="1.7" stroke-dasharray="6 2" opacity="0.9"/>`;
+  };
+  const drawMdfHinges = (leafX, leafTop, leafW, leafHpx, ddH, cupYs, hingedLeft) => {
+    let hs = "";
+    const edgePx = Math.min(leafW * 0.35, Math.max(4, S2.hingeCupEdge * sc));
+    const cupX = hingedLeft ? leafX + edgePx : leafX + leafW - edgePx;
+    const cupR = Math.max(3, Math.min(7.5, S2.hingeCupDiameter / 2 * sc));
+    const screwDx = (hingedLeft ? 1 : -1) * Math.max(2.5, Math.min(5.5, 9.5 * sc));
+    const screwDy = Math.max(3.5, Math.min(9.5, 22.5 * sc));
+    cupYs.forEach((cupMm) => {
+      const cy = leafTop + leafHpx - cupMm / Math.max(1, ddH) * leafHpx;
+      hs += `<circle cx="${f(cupX)}" cy="${f(cy)}" r="${f(cupR)}" fill="none" stroke="#0284c7" stroke-width="1.3" opacity="0.95"/>`;
+      hs += `<circle cx="${f(cupX + screwDx)}" cy="${f(cy - screwDy)}" r="1.5" fill="#e11d48"/>`;
+      hs += `<circle cx="${f(cupX + screwDx)}" cy="${f(cy + screwDy)}" r="1.5" fill="#e11d48"/>`;
+    });
+    return hs;
+  };
+  draw.forEach((p, ci) => {
+    const cab = p.cab;
+    const kick = kickH(cab, S2);
+    const x = left + (p.x - minX) * sc;
+    const floor = base - p.y * sc;
+    const cw = cab.width * sc;
+    const ch = cab.height * sc;
+    const top = floor - ch;
+    const g = S2.doorGap * sc;
+    const fullDoorCols = /* @__PURE__ */ new Set();
+    cab.rows.forEach((r3) => r3.columns.forEach((c, ci2) => {
+      if (c.door && c.door.full) fullDoorCols.add(ci2);
+    }));
+    const selA = opts?.sel?.[0] === cab.id;
+    const selB = opts?.sel?.[1] === cab.id;
+    const warnOv = !!opts?.warn?.includes(cab.id);
+    const customFinish = cab.roomFinishColor || cab.plan?.finishColor;
+    const finishScope = cab.roomFinishScope ?? "all";
+    const plyColor = plyMaterialOf(S2, cab).color;
+    const frontMat = primaryCabinetDoorMaterial(cab);
+    const preset = findCabinetFinishPreset(customFinish);
+    const cabBoxFill = customFinish && finishScope === "all" ? customFinish : cab.matId ? plyColor : pal.carcassFill;
+    const cabDoorFill = customFinish ? customFinish : frontMat === "poly" ? plyColor : preset?.color ?? pal.doorFill;
+    const hasCustomCabTint = !!(customFinish && finishScope === "all") || !!cab.matId;
+    const hasCustomDoorTint = !!customFinish || frontMat === "poly";
+    const cabDoorText = hasCustomDoorTint ? contrastTextForHex(cabDoorFill, pal.doorText) : pal.doorText;
+    if (p.y > 0)
+      out += `<line x1="${f(x - 12)}" y1="${f(floor)}" x2="${f(x - 12)}" y2="${f(base)}" stroke="${pal.floor}" stroke-width="1" stroke-dasharray="4 3"/>`;
+    out += `<rect x="${f(x)}" y="${f(top)}" width="${f(cw)}" height="${f(ch)}" fill="${cabBoxFill}" stroke="${warnOv ? pal.warn : selB ? pal.selB : pal.carcassStroke}" stroke-width="${warnOv ? 3 : selA || selB ? 3 : 1.6}"${warnOv ? ' stroke-dasharray="7 4"' : ""}/>`;
+    if (warnOv)
+      out += `<text x="${f(x + cw / 2)}" y="${f(top - 5)}" fill="${pal.warn}" font-size="10" text-anchor="middle" font-weight="700">\u26A0 overlap</text>`;
+    if (selA || selB)
+      out += `<rect x="${f(x + 4)}" y="${f(top + 4)}" width="18" height="18" rx="4" fill="${selA ? pal.carcassStroke : pal.selB}"/><text x="${f(x + 13)}" y="${f(top + 18)}" fill="${pal.badgeText}" font-size="12" font-weight="700" text-anchor="middle">${selA ? "A" : "B"}</text>`;
+    if (kick > 0) out += `<rect x="${f(x)}" y="${f(floor - kick * sc)}" width="${f(cw)}" height="${f(kick * sc)}" fill="url(#kickhatch)" stroke="${pal.kickStroke}"/>`;
+    let y0 = 0;
+    cab.rows.forEach((row2) => {
+      const rowTopY = floor - (kick + y0 + row2.h) * sc;
+      const rowH = row2.h * sc;
+      const lays = columnLayout(cab, row2, S2);
+      lays.forEach((lay, ci2) => {
+        const colX = x + (S2.bodyThk + lay.x) * sc;
+        const colW = lay.w * sc;
+        const col = lay.col;
+        const suppressed = fullDoorCols.has(ci2) && col.door && !col.door.full;
+        if (!lay.last) out += `<rect x="${f(colX + colW)}" y="${f(rowTopY)}" width="${f(S2.bodyThk * sc)}" height="${f(rowH)}" fill="${hasCustomCabTint ? cabBoxFill : pal.colDividerFill}" stroke="${pal.colDividerStroke}" stroke-width="0.8"/>`;
+        if (col.mdfBack) {
+          out += `<rect x="${f(colX)}" y="${f(rowTopY)}" width="${f(colW)}" height="${f(rowH)}" fill="${pal.mdfBackFill}" opacity="0.9"/>`;
+          out += `<text x="${f(colX + colW / 2)}" y="${f(rowTopY + 12)}" fill="${pal.mdfBackText}" font-size="7.5" text-anchor="middle" opacity="0.9">MDF BACK</text>`;
+        }
+        const isNarrowCab = isNarrowEmptyCabinet(cab);
+        if (columnHasDrawers(col) && !isNarrowCab) {
+          const bank = drawerBank(col, row2.h, S2);
+          let dy = bank.y;
+          col.drawers.forEach((d) => {
+            const fh = d.frontHeight * sc;
+            const yy = floor - (kick + y0 + dy + d.frontHeight) * sc;
+            const inset = Math.min((S2.hiddenFrontInset || 30) * sc, colW / 3);
+            if (d.hidden) {
+              const fill = d.frontMdf ? customFinish ?? pal.innerMdfFill : pal.innerFill;
+              out += `<rect x="${f(colX + inset)}" y="${f(yy + g)}" width="${f(Math.max(4, colW - 2 * inset))}" height="${f(fh - 2 * g)}" fill="${fill}" stroke="${pal.innerStroke}" stroke-dasharray="5 3" rx="2"/>`;
+              if (d.frontMdf && mdfBanded(S2)) {
+                out += drawBandingIndicator(colX + inset, yy + g, Math.max(4, colW - 2 * inset), fh - 2 * g, "#d97706");
+              }
+              out += `<text x="${f(colX + colW / 2)}" y="${f(yy + fh / 2 + 4)}" fill="${d.frontMdf && customFinish ? contrastTextForHex(customFinish, pal.innerText) : pal.innerText}" font-size="9" font-weight="700" text-anchor="middle">${d.frontMdf ? "INNER+MDF" : "INNER"} \xB7 ${Math.round(d.frontHeight)}</text>`;
+            } else if (d.frontMdf) {
+              out += `<rect x="${f(colX + g)}" y="${f(yy + g)}" width="${f(colW - 2 * g)}" height="${f(fh - 2 * g)}" fill="${customFinish ?? pal.frontMdfFill}" stroke="${pal.frontMdfStroke}" rx="2"/>`;
+              if (mdfBanded(S2)) {
+                out += drawBandingIndicator(colX + g, yy + g, colW - 2 * g, fh - 2 * g, "#d97706");
+              }
+              if (fh >= 16 && colW >= 34) {
+                const lbl = `${Math.round(d.frontHeight)}mm`;
+                const bw = Math.max(30, lbl.length * 5.6 + 8);
+                out += `<rect x="${f(colX + colW / 2 - bw / 2)}" y="${f(yy + fh / 2 - 7)}" width="${f(bw)}" height="14" rx="3" fill="${pal.jointBg}" opacity="0.88" stroke="${pal.frontMdfStroke}" stroke-width="0.6"/>`;
+                out += `<text x="${f(colX + colW / 2)}" y="${f(yy + fh / 2 + 3.5)}" fill="${pal.innerText}" font-size="8.5" font-weight="700" text-anchor="middle">${lbl}</text>`;
+              }
+            } else {
+              out += `<rect x="${f(colX + inset)}" y="${f(yy + g)}" width="${f(Math.max(4, colW - 2 * inset))}" height="${f(fh - 2 * g)}" fill="${pal.boxFill}" stroke="${pal.boxStroke}" stroke-dasharray="4 3" rx="2"/>`;
+              out += `<text x="${f(colX + colW / 2)}" y="${f(yy + fh / 2 + 4)}" fill="${pal.boxText}" font-size="8.5" font-weight="700" text-anchor="middle">BOX \xB7 ${Math.round(d.frontHeight)}</text>`;
+            }
+            dy += d.frontHeight;
+          });
+          const aboveBank = col.drawerAlign !== "top";
+          const shelfH = aboveBank ? row2.h - bank.y - bank.h : bank.y;
+          const above = col.shelves > 0 ? col.shelves : col.splitter ? col.splitterShelves ?? 0 : 0;
+          if (shelfH > 20 && (col.shelves > 0 || col.splitter)) {
+            const splitY = floor - (kick + y0 + (aboveBank ? bank.y + bank.h : bank.y)) * sc;
+            out += `<line x1="${f(colX)}" y1="${f(splitY)}" x2="${f(colX + colW)}" y2="${f(splitY)}" stroke="${pal.splitStroke}" stroke-width="2"/>`;
+            for (let k = 0; k < above; k++) {
+              const sy = floor - (kick + y0 + (aboveBank ? bank.y + bank.h : 0) + shelfH * (k + 1) / (above + 1)) * sc;
+              out += `<line x1="${f(colX + 3)}" y1="${f(sy)}" x2="${f(colX + colW - 3)}" y2="${f(sy)}" stroke="${pal.shelfStroke}" stroke-dasharray="3 4"/>`;
+            }
+          }
+          if (col.door && col.drawers.every((d) => d.hidden) && !col.door.full && !suppressed) {
+            const n = col.door.type === "double" || col.door.type === "sliding" ? 2 : 1;
+            const glass = col.door.material === "glass";
+            const thisDoorFill = glass ? pal.glassFill : customFinish ? customFinish : col.door.material === "poly" ? plyColor : pal.doorOverlayFill;
+            const thisDoorText = glass ? pal.doorText : hasCustomDoorTint ? contrastTextForHex(thisDoorFill, pal.doorText) : pal.doorText;
+            const faceW = lays.length === 1 ? cab.width : columnFaceWidth(cab, lay, S2);
+            const dd = doorDims(faceW, row2.h, col.door, S2);
+            const mdfHingeCount = col.door.material === "mdf" ? effectiveHingeCount(col.door, dd.h) : 0;
+            const cupYs = mdfHingeCount > 0 ? solveMdfHingePositions(
+              dd.h,
+              hingeCupYs(dd.h, mdfHingeCount),
+              collectDoorObstacleBands(cab, S2, col, y0, row2.h, false),
+              S2.hingeCupDiameter,
+              S2.doorGap,
+              y0
+            ).ys : [];
+            const isBandedDoor = col.door.material === "poly" || col.door.material === "mdf" && mdfBanded(S2, col.door.finish);
+            const bandColor = col.door.material === "poly" ? "#0f766e" : "#d97706";
+            for (let j = 0; j < n; j++) {
+              const dw = colW / n;
+              const lx = colX + j * dw + g;
+              const ly = rowTopY + g;
+              const lw = dw - 2 * g;
+              const lh = rowH - 2 * g;
+              out += `<rect x="${f(lx)}" y="${f(ly)}" width="${f(lw)}" height="${f(lh)}" fill="${thisDoorFill}" stroke="${glass ? pal.glassStroke : pal.doorStroke}" stroke-width="1.4"/>`;
+              if (isBandedDoor) out += drawBandingIndicator(lx, ly, lw, lh, bandColor);
+              if (cupYs.length > 0) {
+                const hingedLeft = n === 1 ? col.door.swing === "left" : j === 0;
+                out += drawMdfHinges(lx, ly, lw, lh, dd.h, cupYs, hingedLeft);
+              }
+              const hx = n === 2 && j === 0 ? colX + dw - g - 9 : colX + j * dw + g + 9;
+              out += `<circle cx="${f(hx)}" cy="${f(rowTopY + rowH - 40)}" r="2.4" fill="${pal.handleFill}"/>`;
+            }
+            out += `<text x="${f(colX + colW / 2)}" y="${f(rowTopY + 14)}" fill="${thisDoorText}" font-size="8.5" text-anchor="middle">${glass ? "GLASS DOOR" : col.door.material === "poly" ? "PLY DOOR" : "MDF DOOR"}</text>`;
+          }
+        } else if (col.fixed) {
+          out += `<rect x="${f(colX + g)}" y="${f(rowTopY + g)}" width="${f(colW - 2 * g)}" height="${f(rowH - 2 * g)}" fill="${customFinish ?? pal.fixedFill}" stroke="${pal.fixedStroke}" stroke-dasharray="6 3"/>`;
+          if (mdfBanded(S2)) out += drawBandingIndicator(colX + g, rowTopY + g, colW - 2 * g, rowH - 2 * g, "#d97706");
+        } else if (col.door && !col.door.full && !suppressed) {
+          const n = col.door.type === "double" || col.door.type === "sliding" ? 2 : 1;
+          const glass = col.door.material === "glass";
+          const thisDoorFill = glass ? pal.glassFill : customFinish ? customFinish : col.door.material === "poly" ? plyColor : pal.doorFill;
+          const faceW = lays.length === 1 ? cab.width : columnFaceWidth(cab, lay, S2);
+          const dd = doorDims(faceW, row2.h, col.door, S2);
+          const mdfHingeCount = col.door.material === "mdf" ? effectiveHingeCount(col.door, dd.h) : 0;
+          const cupYs = mdfHingeCount > 0 ? solveMdfHingePositions(
+            dd.h,
+            hingeCupYs(dd.h, mdfHingeCount),
+            collectDoorObstacleBands(cab, S2, col, y0, row2.h, false),
+            S2.hingeCupDiameter,
+            S2.doorGap,
+            y0
+          ).ys : [];
+          const isBandedDoor = col.door.material === "poly" || col.door.material === "mdf" && mdfBanded(S2, col.door.finish);
+          const bandColor = col.door.material === "poly" ? "#0f766e" : "#d97706";
+          for (let j = 0; j < n; j++) {
+            const dw = colW / n;
+            const lx = colX + j * dw + g;
+            const ly = rowTopY + g;
+            const lw = dw - 2 * g;
+            const lh = rowH - 2 * g;
+            out += `<rect x="${f(lx)}" y="${f(ly)}" width="${f(lw)}" height="${f(lh)}" fill="${thisDoorFill}" stroke="${glass ? pal.glassStroke : pal.doorStroke}" stroke-width="${glass ? 2 : 1}"/>`;
+            if (isBandedDoor) out += drawBandingIndicator(lx, ly, lw, lh, bandColor);
+            if (cupYs.length > 0) {
+              const hingedLeft = n === 1 ? col.door.swing === "left" : j === 0;
+              out += drawMdfHinges(lx, ly, lw, lh, dd.h, cupYs, hingedLeft);
+            }
+            const hx = n === 2 && j === 0 ? colX + dw - g - 9 : colX + j * dw + g + 9;
+            out += `<circle cx="${f(hx)}" cy="${f(rowTopY + rowH - 40)}" r="2.4" fill="${pal.handleFill}"/>`;
+          }
+          for (let k = 0; k < col.shelves; k++) {
+            const sy = floor - (kick + y0 + row2.h * (k + 1) / (col.shelves + 1)) * sc;
+            out += `<line x1="${f(colX + 3)}" y1="${f(sy)}" x2="${f(colX + colW - 3)}" y2="${f(sy)}" stroke="${pal.shelfStroke}" stroke-dasharray="3 4" opacity="0.7"/>`;
+          }
+        } else {
+          out += `<rect x="${f(colX)}" y="${f(rowTopY)}" width="${f(colW)}" height="${f(rowH)}" fill="${hasCustomCabTint ? cabBoxFill : pal.openFill}" stroke="${pal.openStroke}" stroke-dasharray="4 3"/>`;
+          if (!isNarrowCab && col.shelves > 0) {
+            const shYs = [];
+            for (let k = 0; k < col.shelves; k++) {
+              const mm = row2.h * (k + 1) / (col.shelves + 1);
+              shYs.push(mm);
+              const sy = floor - (kick + y0 + mm) * sc;
+              out += `<line x1="${f(colX + 3)}" y1="${f(sy)}" x2="${f(colX + colW - 3)}" y2="${f(sy)}" stroke="${pal.shelfStroke}" stroke-width="1.3" stroke-dasharray="4 3"/>`;
+            }
+            if (colW >= 34) {
+              let prevMm = S2.bodyThk;
+              const bounds = [...shYs.map((s) => s - S2.bodyThk / 2), row2.h - S2.bodyThk];
+              bounds.forEach((bMm, bi) => {
+                const gapMm = Math.round(bMm - prevMm);
+                const gTop = floor - (kick + y0 + bMm) * sc;
+                const gBot = floor - (kick + y0 + prevMm) * sc;
+                if (gBot - gTop >= 18 && gapMm >= 30) {
+                  const gx = colX + colW - Math.min(18, colW * 0.25);
+                  out += `<line x1="${f(gx)}" y1="${f(gTop + 1)}" x2="${f(gx)}" y2="${f(gBot - 1)}" stroke="${pal.dimMain}" stroke-width="0.9" opacity="0.8"/>`;
+                  out += `<rect x="${f(gx - 13)}" y="${f((gTop + gBot) / 2 - 6)}" width="26" height="12" rx="3" fill="${pal.jointBg}" stroke="${pal.dimMain}" stroke-width="0.6"/>`;
+                  out += `<text x="${f(gx)}" y="${f((gTop + gBot) / 2 + 3)}" fill="${pal.dimMain}" font-size="7.5" font-weight="700" text-anchor="middle">${gapMm}</text>`;
+                }
+                prevMm = (shYs[bi] ?? row2.h) + S2.bodyThk / 2;
+              });
+            }
+          }
+        }
+        if (colW >= 34 && rowH >= 28 && !col.door && !columnHasDrawers(col)) {
+          const wLbl = `${Math.round(lay.w)}`;
+          const bw = Math.max(24, wLbl.length * 5.6 + 8);
+          out += `<rect x="${f(colX + colW / 2 - bw / 2)}" y="${f(rowTopY + 5)}" width="${f(bw)}" height="12" rx="3" fill="${pal.jointBg}" opacity="0.9" stroke="${pal.dimHeight}" stroke-width="0.6"/>`;
+          out += `<text x="${f(colX + colW / 2)}" y="${f(rowTopY + 13.5)}" fill="${pal.dimHeight}" font-size="8" font-weight="700" text-anchor="middle">${wLbl}</text>`;
+        }
+        const hBox2D = !isNarrowCab && !columnHasDrawers(col) ? resolveHiddenDrawerBox(col, cab, S2, row2.h) : null;
+        if (hBox2D?.enabled && hBox2D.effectiveDrawers.length > 0) {
+          const insetPx = Math.min(colW * 0.25, hBox2D.sideInset * sc);
+          const bx = colX + insetPx;
+          const bw = Math.max(8, colW - insetPx * 2);
+          const bTopY = floor - (kick + y0 + hBox2D.boxH) * sc;
+          const bBotY = floor - (kick + y0) * sc;
+          out += `<line x1="${f(bx)}" y1="${f(bTopY)}" x2="${f(bx)}" y2="${f(bBotY)}" stroke="#0284c7" stroke-width="2" stroke-dasharray="4 2"/>`;
+          out += `<line x1="${f(bx + bw)}" y1="${f(bTopY)}" x2="${f(bx + bw)}" y2="${f(bBotY)}" stroke="#0284c7" stroke-width="2" stroke-dasharray="4 2"/>`;
+          let hdy = 0;
+          hBox2D.effectiveDrawers.forEach((hd, hdi) => {
+            const dTop = floor - (kick + y0 + hdy + hd.frontHeight) * sc;
+            const dH = Math.max(3, hd.frontHeight * sc - 2);
+            out += `<rect x="${f(bx + 2)}" y="${f(dTop + 1)}" width="${f(Math.max(4, bw - 4))}" height="${f(dH)}" fill="${pal.innerFill}" stroke="#0284c7" stroke-dasharray="4 2" rx="1"/>`;
+            if (dH >= 12) {
+              out += `<text x="${f(bx + bw / 2)}" y="${f(dTop + dH / 2 + 3)}" fill="#0284c7" font-size="7.5" text-anchor="middle">H${hdi + 1} \xB7 ${Math.round(hd.frontHeight)}</text>`;
+            }
+            hdy += hd.frontHeight;
+          });
+          out += `<text x="${f(bx + bw / 2)}" y="${f(bTopY - 4)}" fill="#0284c7" font-size="7.5" text-anchor="middle">BOX ${Math.round(hBox2D.boxW)}\xD7${Math.round(hBox2D.boxH)}\xD7${Math.round(hBox2D.boxD)}</text>`;
+        }
+        void cabDoorText;
+        const subs = col.sub ?? [];
+        if (subs.length > 0) {
+          const subMm = row2.h / subs.length;
+          subs.forEach((sub, si) => {
+            const yBase = y0 + si * subMm;
+            const yTop = floor - (kick + yBase + subMm) * sc;
+            const hPx = subMm * sc;
+            if (si > 0) {
+              const dY = floor - (kick + yBase) * sc;
+              out += `<line x1="${f(colX)}" y1="${f(dY)}" x2="${f(colX + colW)}" y2="${f(dY)}" stroke="${pal.subLine}" stroke-width="1.6"/>`;
+            }
+            if (sub.drawers.length > 0) {
+              let sdy = 0;
+              sub.drawers.forEach((sd) => {
+                const dh = sd.frontHeight * sc;
+                const dyTop = floor - (kick + yBase + sdy + sd.frontHeight) * sc;
+                out += `<rect x="${f(colX + 6)}" y="${f(dyTop + 1)}" width="${f(colW - 12)}" height="${f(Math.max(2, dh - 2))}" fill="${pal.frontMdfFill}" stroke="${pal.frontMdfStroke}" stroke-dasharray="4 2" rx="2"/>`;
+                sdy += sd.frontHeight;
+              });
+            } else if (sub.fixed) {
+              out += `<rect x="${f(colX + 4)}" y="${f(yTop + 2)}" width="${f(colW - 8)}" height="${f(Math.max(2, hPx - 4))}" fill="${pal.fixedFill}" stroke="${pal.fixedStroke}" stroke-dasharray="6 3"/>`;
+            } else if (sub.shelves > 0) {
+              for (let k = 0; k < sub.shelves; k++) {
+                const sy = floor - (kick + yBase + subMm * (k + 1) / (sub.shelves + 1)) * sc;
+                out += `<line x1="${f(colX + 5)}" y1="${f(sy)}" x2="${f(colX + colW - 5)}" y2="${f(sy)}" stroke="${pal.shelfStroke}" stroke-dasharray="3 4"/>`;
+              }
+            }
+          });
+        }
+        const rail = col.rail ?? "off";
+        if (rail !== "off") {
+          const railY = (railH) => floor - (kick + y0 + railH) * sc;
+          const drawRail = (h, label) => {
+            const ry = railY(h);
+            out += `<line x1="${f(colX + 6)}" y1="${f(ry)}" x2="${f(colX + colW - 6)}" y2="${f(ry)}" stroke="${pal.railColor}" stroke-width="2.5"/>`;
+            out += `<circle cx="${f(colX + 6)}" cy="${f(ry)}" r="3" fill="${pal.railColor}"/>`;
+            out += `<circle cx="${f(colX + colW - 6)}" cy="${f(ry)}" r="3" fill="${pal.railColor}"/>`;
+            out += `<text x="${f(colX + colW / 2)}" y="${f(ry - 4)}" fill="${pal.railColor}" font-size="7.5" text-anchor="middle">${label}</text>`;
+          };
+          const rh = col.railHeight ?? (rail === "suits" ? S2.railSuitsH : rail === "dresses" ? S2.railDressesH : S2.railDouble1);
+          if (rail === "suits") drawRail(rh, "SUITS");
+          else if (rail === "dresses") drawRail(rh, "DRESSES");
+          else if (rail === "double") {
+            drawRail(rh, "SUITS");
+            drawRail(S2.railDouble2, "DRESSES");
+          }
+          if (col.railShelf) {
+            railShelfYs(col, S2, row2.h).forEach((shelfY) => {
+              const sy = floor - (kick + y0 + shelfY) * sc;
+              out += `<line x1="${f(colX + 3)}" y1="${f(sy)}" x2="${f(colX + colW - 3)}" y2="${f(sy)}" stroke="${pal.shelfStroke}" stroke-dasharray="3 4"/>`;
+            });
+          }
+        }
+      });
+      y0 += row2.h;
+    });
+    if (stackOn(cab)) {
+      const kick0 = kick;
+      let cum = 0;
+      stackedHeights(cab).forEach((bh, bi) => {
+        cum += bi === 0 ? bh - kick0 : bh;
+        if (bi < stackedHeights(cab).length - 1) {
+          const jy = floor - (kick0 + cum) * sc;
+          out += `<line x1="${f(x)}" y1="${f(jy)}" x2="${f(x + cw)}" y2="${f(jy)}" stroke="${pal.jointBg}" stroke-width="3"/>`;
+          out += `<line x1="${f(x)}" y1="${f(jy)}" x2="${f(x + cw)}" y2="${f(jy)}" stroke="${pal.floor}" stroke-width="1" stroke-dasharray="8 4"/>`;
+          out += `<text x="${f(x + cw - 6)}" y="${f(jy - 5)}" fill="${pal.jointText}" font-size="9" text-anchor="end">box ${bi + 1} / box ${bi + 2} joint</text>`;
+        }
+      });
+    }
+    const fullBodyH = stackOn(cab) ? stackedHeights(cab).reduce((a, h) => a + h, 0) - kick : cab.height - kick;
+    if (cab.fullDoor && cab.fullDoor !== "off") {
+      const fd = cab.fullDoor;
+      const glass = fd.startsWith("glass");
+      const isPolyFull = fd.startsWith("poly") || fd.startsWith("ply");
+      const suffix = fd.includes("-") ? fd.split("-")[1] : "";
+      const doorH = fullBodyH * sc;
+      const doorTopY = floor - (kick + fullBodyH) * sc;
+      const n = suffix === "double" ? 2 : suffix === "left" || suffix === "right" ? 1 : cab.width > 620 ? 2 : 1;
+      const thisFullFill = glass ? pal.glassFill : customFinish ?? pal.doorFill;
+      const thisFullText = glass ? pal.doorText : hasCustomDoorTint ? contrastTextForHex(thisFullFill, pal.doorText) : pal.doorText;
+      const fdType = n === 2 ? "double" : "single";
+      const fdSwing = suffix === "right" ? "right" : "left";
+      const fdSpec = { type: fdType, style: "overlay", swing: fdSwing, material: glass ? "glass" : isPolyFull ? "poly" : "mdf", mdfThk: S2.mdfThk, hingeBrand: "Universal 35mm", hasHandle: true, handlePos: "center", full: true, hingeCount: cab.fullDoorHinges };
+      const dd = doorDims(cab.width, fullBodyH, fdSpec, S2);
+      const nH = !glass && !isPolyFull ? effectiveHingeCount(fdSpec, dd.h) : 0;
+      const cupYs = nH > 0 ? solveMdfHingePositions(
+        dd.h,
+        hingeCupYs(dd.h, nH),
+        collectDoorObstacleBands(cab, S2, null, 0, fullBodyH, true),
+        S2.hingeCupDiameter,
+        S2.doorGap,
+        0
+      ).ys : [];
+      const isBandedFull = isPolyFull || !glass && mdfBanded(S2);
+      const fullBandCol = isPolyFull ? "#0f766e" : "#d97706";
+      for (let j = 0; j < n; j++) {
+        const dw = cw / n;
+        const lx = x + j * dw + g;
+        const ly = doorTopY + g;
+        const lw = dw - 2 * g;
+        const lh = doorH - 2 * g;
+        out += `<rect x="${f(lx)}" y="${f(ly)}" width="${f(lw)}" height="${f(lh)}" fill="${thisFullFill}" stroke="${glass ? pal.glassStroke : pal.doorStroke}" stroke-width="${glass ? 2 : 1.4}"/>`;
+        if (isBandedFull) out += drawBandingIndicator(lx, ly, lw, lh, fullBandCol);
+        if (cupYs.length > 0) {
+          const hingedLeft = n === 1 ? fdSwing === "left" : j === 0;
+          out += drawMdfHinges(lx, ly, lw, lh, dd.h, cupYs, hingedLeft);
+        }
+        [doorTopY + doorH * 0.2, doorTopY + doorH * 0.8].forEach((cy) => {
+          const hx = n === 2 && j === 0 ? x + dw - g - 9 : x + j * dw + g + 9;
+          out += `<circle cx="${f(hx)}" cy="${f(cy)}" r="2.4" fill="${pal.handleFill}"/>`;
+        });
+      }
+      out += `<text x="${f(x + cw / 2)}" y="${f(doorTopY + 16)}" fill="${thisFullText}" font-size="9" text-anchor="middle">${glass ? "GLASS / ALU \xB7 FULL CABINET" : "FULL-CABINET DOOR"}</text>`;
+    } else {
+      cab.rows.forEach((row2) => {
+        const lays = columnLayout(cab, row2, S2);
+        lays.forEach((lay) => {
+          const col = lay.col;
+          if (!col.door?.full || col.fixed) return;
+          if (columnHasDrawers(col) && !col.drawers.every((d) => d.hidden)) return;
+          const colX = x + (S2.bodyThk + lay.x) * sc;
+          const colW = lay.w * sc;
+          const n = col.door.type === "double" || col.door.type === "sliding" ? 2 : 1;
+          const glass = col.door.material === "glass";
+          const doorH = fullBodyH * sc;
+          const doorTopY = floor - (kick + fullBodyH) * sc;
+          const thisFullFill = glass ? pal.glassFill : customFinish ? customFinish : col.door.material === "poly" ? plyColor : pal.doorFill;
+          const thisFullText = glass ? pal.doorText : hasCustomDoorTint ? contrastTextForHex(thisFullFill, pal.doorText) : pal.doorText;
+          const faceW = lays.length === 1 ? cab.width : columnFaceWidth(cab, lay, S2);
+          const dd = doorDims(faceW, fullBodyH, col.door, S2);
+          const nH = col.door.material === "mdf" ? effectiveHingeCount(col.door, dd.h) : 0;
+          const cupYs = nH > 0 ? solveMdfHingePositions(
+            dd.h,
+            hingeCupYs(dd.h, nH),
+            collectDoorObstacleBands(cab, S2, col, 0, fullBodyH, true),
+            S2.hingeCupDiameter,
+            S2.doorGap,
+            0
+          ).ys : [];
+          const isBandedFull = col.door.material === "poly" || col.door.material === "mdf" && mdfBanded(S2, col.door.finish);
+          const fullBandCol = col.door.material === "poly" ? "#0f766e" : "#d97706";
+          for (let j = 0; j < n; j++) {
+            const dw = colW / n;
+            const lx = colX + j * dw + g;
+            const ly = doorTopY + g;
+            const lw = dw - 2 * g;
+            const lh = doorH - 2 * g;
+            out += `<rect x="${f(lx)}" y="${f(ly)}" width="${f(lw)}" height="${f(lh)}" fill="${thisFullFill}" stroke="${glass ? pal.glassStroke : pal.doorStroke}" stroke-width="${glass ? 2 : 1.4}"/>`;
+            if (isBandedFull) out += drawBandingIndicator(lx, ly, lw, lh, fullBandCol);
+            if (cupYs.length > 0) {
+              const hingedLeft = n === 1 ? col.door.swing === "left" : j === 0;
+              out += drawMdfHinges(lx, ly, lw, lh, dd.h, cupYs, hingedLeft);
+            }
+            [doorTopY + doorH * 0.2, doorTopY + doorH * 0.8].forEach((cy) => {
+              const hx = n === 2 && j === 0 ? colX + dw - g - 9 : colX + j * dw + g + 9;
+              out += `<circle cx="${f(hx)}" cy="${f(cy)}" r="2.4" fill="${pal.handleFill}"/>`;
+            });
+          }
+          out += `<text x="${f(colX + colW / 2)}" y="${f(doorTopY + 16)}" fill="${thisFullText}" font-size="9" text-anchor="middle">${glass ? "GLASS / ALU \xB7 FULL HEIGHT" : "FULL-HEIGHT DOOR"}</text>`;
+        });
+      });
+    }
+    (cab.covers ?? []).forEach((cv) => {
+      if (cv.side !== "L" && cv.side !== "R") return;
+      const label = cv.side === "L" ? "L" : "R";
+      const cvThk = cv.thk > 0 ? cv.thk : cv.mat === "plywood" ? S2.bodyThk : S2.mdfThk;
+      const pthk = Math.max(2, cvThk * sc);
+      const finish = cv.finish ?? "white";
+      const mdf = cv.mat !== "plywood";
+      const fill = mdf ? finish === "oak" ? pal.coverOakFill : pal.coverWhiteFill : pal.coverPlyFill;
+      const stroke = mdf ? finish === "oak" ? pal.coverOakStroke : pal.coverWhiteStroke : pal.coverPlyStroke;
+      if (cv.side === "L") {
+        out += `<rect x="${f(x - pthk)}" y="${f(top)}" width="${f(pthk)}" height="${f(ch)}" fill="${fill}" stroke="${stroke}" stroke-width="1"/>`;
+        out += `<text x="${f(x - pthk / 2)}" y="${f(top + 12)}" fill="${stroke}" font-size="7" text-anchor="middle" transform="rotate(-90,${f(x - pthk / 2)},${f(top + 12)})">COVER ${label} ${Math.round(cv.w)}\xD7${Math.round(cv.h)}</text>`;
+      } else {
+        out += `<rect x="${f(x + cw)}" y="${f(top)}" width="${f(pthk)}" height="${f(ch)}" fill="${fill}" stroke="${stroke}" stroke-width="1"/>`;
+        out += `<text x="${f(x + cw + pthk / 2)}" y="${f(top + 12)}" fill="${stroke}" font-size="7" text-anchor="middle" transform="rotate(-90,${f(x + cw + pthk / 2)},${f(top + 12)})">COVER ${label} ${Math.round(cv.w)}\xD7${Math.round(cv.h)}</text>`;
+      }
+    });
+    const isSinkTag = cab.boxType === "sink";
+    const railTag = isSinkTag ? ` \xB7 SINK 3\xD7${Math.round(resolvedTopRailDepth(cab))}` : cab.topPanelMode === "rails" || cab.bottomPanelMode === "rails" ? ` \xB7 ${cab.topPanelMode === "rails" ? `T2\xD7${Math.round(resolvedTopRailDepth(cab))}` : ""}${cab.topPanelMode === "rails" && cab.bottomPanelMode === "rails" ? "/" : ""}${cab.bottomPanelMode === "rails" ? `B2\xD7${Math.round(resolvedBottomRailDepth(cab))}` : ""}` : "";
+    const noBackTag = !effectiveHasBack(cab) ? " \xB7 NO BACK" : "";
+    out += `<text x="${f(x + cw / 2)}" y="${f(top - 26)}" fill="${pal.titleColor}" font-size="13" font-weight="700" text-anchor="middle">${esc2(cab.name)}${cab.qty > 1 ? ` \xD7${cab.qty}` : ""}</text>`;
+    out += `<text x="${f(x + cw / 2)}" y="${f(top - 10)}" fill="${pal.subLabelColor}" font-size="9.5" text-anchor="middle">${cab.width}\xD7${cab.height}\xD7${cab.depth}${cab.isKitchen ? " \xB7 K" : ""}${railTag}${noBackTag}${cab.type === "L" || cab.type === "C" ? ` \xB7 ${cab.type}-notch` : ""}</text>`;
+    out += dim(x, floor + 30, x + cw, floor + 30, `${cab.width}`, pal.dimMain);
+    if (!arranged && ci === pos.length - 1) out += dim(x + cw + 24, floor, x + cw + 24, top, `${cab.height}`, pal.dimHeight, "v");
+    if (arranged) out += dim(x + cw + 18, floor, x + cw + 18, top, `${cab.height}`, pal.dimHeight, "v");
+  });
+  const sortedByX = [...draw].sort((a, b) => a.x - b.x);
+  for (let i = 0; i < sortedByX.length - 1; i++) {
+    const a = sortedByX[i];
+    const b = sortedByX[i + 1];
+    const gapMm = Math.round(b.x - (a.x + a.cab.width));
+    if (gapMm >= 2) {
+      const gx1 = left + (a.x + a.cab.width - minX) * sc;
+      const gx2 = left + (b.x - minX) * sc;
+      const gy = base + 56;
+      out += dim(gx1, gy, gx2, gy, `gap ${gapMm}`, pal.warn);
+      out += `<line x1="${f(gx1)}" y1="${f(base)}" x2="${f(gx1)}" y2="${f(gy)}" stroke="${pal.warn}" stroke-width="0.8" stroke-dasharray="3 3" opacity="0.6"/>`;
+      out += `<line x1="${f(gx2)}" y1="${f(base)}" x2="${f(gx2)}" y2="${f(gy)}" stroke="${pal.warn}" stroke-width="0.8" stroke-dasharray="3 3" opacity="0.6"/>`;
+    }
+  }
+  const gu = opts?.guides;
+  if (gu) {
+    if (gu.vx !== void 0)
+      out += `<line x1="${f(left + (gu.vx - minX) * sc)}" y1="40" x2="${f(left + (gu.vx - minX) * sc)}" y2="${f(base)}" stroke="${pal.guideV}" stroke-width="1.2" stroke-dasharray="6 4" opacity="0.85"/>`;
+    if (gu.vy !== void 0) {
+      const gy = base - gu.vy * sc;
+      out += `<line x1="30" y1="${f(gy)}" x2="${f(W - 30)}" y2="${f(gy)}" stroke="${pal.guideH}" stroke-width="1.2" stroke-dasharray="6 4" opacity="0.85"/>`;
+      if (gu.label) out += `<text x="${f(W - 34)}" y="${f(gy - 6)}" fill="${pal.guideH}" font-size="11" text-anchor="end">${gu.label}</text>`;
+    }
+  }
+  ppos.forEach(({ pn, x, y }) => {
+    const pw = pn.w * sc;
+    const ph = pn.h * sc;
+    const px2 = left + (x - minX) * sc;
+    const py2 = base - (y + pn.h) * sc;
+    const thk = pn.thk > 0 ? pn.thk : pn.material === "plywood" ? S2.bodyThk : pn.material === "back" ? S2.backThk : S2.mdfThk;
+    const fill = pn.material === "mdf" ? pn.finish === "oak" ? pal.panelMdfOak : pal.panelMdfWhite : pn.material === "back" ? pal.panelBack : pal.panelPly;
+    const warnPn = !!opts?.warn?.includes(pn.id);
+    out += `<rect x="${f(px2)}" y="${f(py2)}" width="${f(pw)}" height="${f(ph)}" rx="2" fill="${fill}" stroke="${warnPn ? pal.warn : pal.panelStroke}" stroke-width="${warnPn ? 2.5 : 1.5}" stroke-dasharray="7 4"/>`;
+    if (warnPn)
+      out += `<text x="${f(px2 + pw / 2)}" y="${f(py2 - 22)}" fill="${pal.warn}" font-size="10" text-anchor="middle" font-weight="700">\u26A0 overlap</text>`;
+    out += `<text x="${f(px2 + pw / 2)}" y="${f(py2 - 8)}" fill="${warnPn ? pal.warn : pal.panelStroke}" font-size="11" font-weight="700" text-anchor="middle">${esc2(pn.name)}</text>`;
+    out += `<text x="${f(px2 + pw / 2)}" y="${f(py2 + ph / 2 + 4)}" fill="${pal.panelDimText}" font-size="10" text-anchor="middle">${Math.round(pn.w)}\xD7${Math.round(pn.h)}\xD7${thk}</text>`;
+  });
+  out += "</svg>";
+  return out;
+  function dim(x1, y1, x2, y2, label, color, o = "h") {
+    const mx = (x1 + x2) / 2;
+    const my = (y1 + y2) / 2;
+    const len = o === "h" ? Math.abs(x2 - x1) : Math.abs(y2 - y1);
+    const aw = Math.min(5.5, Math.max(2.5, len / 6));
+    const pw = Math.max(28, label.length * 6.4 + 10);
+    const ph = 16;
+    let s = `<line x1="${f(x1)}" y1="${f(y1)}" x2="${f(x2)}" y2="${f(y2)}" stroke="${color}" stroke-width="1.3"/>`;
+    if (o === "h") {
+      const lx = Math.min(x1, x2), rx = Math.max(x1, x2);
+      s += `<line x1="${f(lx)}" y1="${f(y1 - 6)}" x2="${f(lx)}" y2="${f(y1 + 6)}" stroke="${color}" stroke-width="1.2"/>`;
+      s += `<line x1="${f(rx)}" y1="${f(y2 - 6)}" x2="${f(rx)}" y2="${f(y2 + 6)}" stroke="${color}" stroke-width="1.2"/>`;
+      s += `<polygon points="${f(lx)},${f(y1)} ${f(lx + aw)},${f(y1 - aw * 0.55)} ${f(lx + aw)},${f(y1 + aw * 0.55)}" fill="${color}"/>`;
+      s += `<polygon points="${f(rx)},${f(y2)} ${f(rx - aw)},${f(y2 - aw * 0.55)} ${f(rx - aw)},${f(y2 + aw * 0.55)}" fill="${color}"/>`;
+      s += `<rect x="${f(mx - pw / 2)}" y="${f(my - ph / 2)}" width="${f(pw)}" height="${ph}" rx="4" fill="${pal.jointBg}" stroke="${color}" stroke-width="1"/>`;
+      s += `<text x="${f(mx)}" y="${f(my + 3.8)}" fill="${color}" font-size="10.5" font-weight="700" text-anchor="middle">${label}</text>`;
+    } else {
+      const ty = Math.min(y1, y2), by = Math.max(y1, y2);
+      s += `<line x1="${f(x1 - 6)}" y1="${f(ty)}" x2="${f(x1 + 6)}" y2="${f(ty)}" stroke="${color}" stroke-width="1.2"/>`;
+      s += `<line x1="${f(x2 - 6)}" y1="${f(by)}" x2="${f(x2 + 6)}" y2="${f(by)}" stroke="${color}" stroke-width="1.2"/>`;
+      s += `<polygon points="${f(x1)},${f(ty)} ${f(x1 - aw * 0.55)},${f(ty + aw)} ${f(x1 + aw * 0.55)},${f(ty + aw)}" fill="${color}"/>`;
+      s += `<polygon points="${f(x2)},${f(by)} ${f(x2 - aw * 0.55)},${f(by - aw)} ${f(x2 + aw * 0.55)},${f(by - aw)}" fill="${color}"/>`;
+      s += `<g transform="rotate(-90 ${f(mx)} ${f(my)})">`;
+      s += `<rect x="${f(mx - pw / 2)}" y="${f(my - ph / 2)}" width="${f(pw)}" height="${ph}" rx="4" fill="${pal.jointBg}" stroke="${color}" stroke-width="1"/>`;
+      s += `<text x="${f(mx)}" y="${f(my + 3.8)}" fill="${color}" font-size="10.5" font-weight="700" text-anchor="middle">${label}</text>`;
+      s += `</g>`;
+    }
+    return s;
+  }
+}
 function buildSideSvg(cabs, S2, panels = [], theme = "dark") {
   const pal = elevPalette(theme);
   const pos = layoutCabs(cabs).filter((p) => Number.isFinite(p.cab.depth) && p.cab.depth > 0);
@@ -42159,6 +42865,30 @@ function buildSideSvg(cabs, S2, panels = [], theme = "dark") {
     if (effectiveHasBack(cab)) {
       const backT = backThkOf(cab, S2);
       out += `<rect x="${f(x)}" y="${f(top)}" width="${f(backT * sc)}" height="${f((Hc - kick) * sc)}" fill="${pal.backStrip}" stroke="${pal.floor}" stroke-width="0.7"/>`;
+    }
+    {
+      const Tpx = Math.max(1.5, S2.bodyThk * sc);
+      const bodyTop = top;
+      const bodyBot = floor - kick * sc;
+      const isSinkSide = cab.boxType === "sink";
+      const topR = Math.min(bodyD, resolvedTopRailDepth(cab)) * sc;
+      const botR = Math.min(bodyD, resolvedBottomRailDepth(cab)) * sc;
+      if (isSinkSide) {
+        out += `<rect x="${f(x)}" y="${f(bodyTop)}" width="${f(topR)}" height="${f(Tpx)}" fill="${pal.colDividerFill}" stroke="${pal.carcassStroke}" stroke-width="1"/>`;
+        out += `<rect x="${f(x + bodyW - topR)}" y="${f(bodyTop)}" width="${f(topR)}" height="${f(Tpx)}" fill="${pal.colDividerFill}" stroke="${pal.carcassStroke}" stroke-width="1"/>`;
+        out += `<rect x="${f(x + bodyW - Tpx)}" y="${f(bodyTop + Tpx)}" width="${f(Tpx)}" height="${f(topR)}" fill="${pal.colDividerFill}" stroke="${pal.carcassStroke}" stroke-width="1"/>`;
+      } else if (cab.topPanelMode === "rails") {
+        out += `<rect x="${f(x)}" y="${f(bodyTop)}" width="${f(topR)}" height="${f(Tpx)}" fill="${pal.colDividerFill}" stroke="${pal.carcassStroke}" stroke-width="1"/>`;
+        out += `<rect x="${f(x + bodyW - topR)}" y="${f(bodyTop)}" width="${f(topR)}" height="${f(Tpx)}" fill="${pal.colDividerFill}" stroke="${pal.carcassStroke}" stroke-width="1"/>`;
+      } else {
+        out += `<rect x="${f(x)}" y="${f(bodyTop)}" width="${f(bodyW)}" height="${f(Tpx)}" fill="${pal.colDividerFill}" stroke="${pal.carcassStroke}" stroke-width="0.9"/>`;
+      }
+      if (cab.bottomPanelMode === "rails") {
+        out += `<rect x="${f(x)}" y="${f(bodyBot - Tpx)}" width="${f(botR)}" height="${f(Tpx)}" fill="${pal.colDividerFill}" stroke="${pal.carcassStroke}" stroke-width="1"/>`;
+        out += `<rect x="${f(x + bodyW - botR)}" y="${f(bodyBot - Tpx)}" width="${f(botR)}" height="${f(Tpx)}" fill="${pal.colDividerFill}" stroke="${pal.carcassStroke}" stroke-width="1"/>`;
+      } else {
+        out += `<rect x="${f(x)}" y="${f(bodyBot - Tpx)}" width="${f(bodyW)}" height="${f(Tpx)}" fill="${pal.colDividerFill}" stroke="${pal.carcassStroke}" stroke-width="0.9"/>`;
+      }
     }
     if (frontThk2 > 0) {
       out += `<rect x="${f(x + bodyW)}" y="${f(top)}" width="${f(frontThk2 * sc)}" height="${f((Hc - kick) * sc)}" fill="${pal.doorFill}" stroke="${pal.doorStroke}" stroke-width="1"/>`;
@@ -42205,10 +42935,11 @@ function buildSideSvg(cabs, S2, panels = [], theme = "dark") {
         out += `<line x1="${f(bx)}" y1="${f(by + cvThk * sc)}" x2="${f(bx + bw)}" y2="${f(by + cvThk * sc)}" stroke="${pal.floor}" stroke-width="1" stroke-dasharray="4 3"/>`;
       }
     });
+    const sideRailNote = cab.boxType === "sink" ? ` \xB7 SINK 3\xD7${Math.round(resolvedTopRailDepth(cab))}` : cab.topPanelMode === "rails" ? ` \xB7 T2\xD7${Math.round(resolvedTopRailDepth(cab))}` : "";
     out += `<text x="${f(x + dw / 2)}" y="${f(top - 26)}" fill="${pal.titleColor}" font-size="13" font-weight="700" text-anchor="middle">${esc2(cab.name)}${cab.qty > 1 ? ` \xD7${cab.qty}` : ""}</text>`;
-    out += `<text x="${f(x + dw / 2)}" y="${f(top - 10)}" fill="${pal.subLabelColor}" font-size="10" text-anchor="middle">D ${Math.round(D)} \xD7 H ${Math.round(Hc)} \xB7 W ${Math.round(cab.width)}</text>`;
-    out += dim(x, floor + 34, x + dw, floor + 34, `${Math.round(D)}`, pal.dimMain);
-    if (ci === pos.length - 1) out += dim(x + 26, floor, x + 26, top, `${Math.round(Hc)}`, pal.dimHeight, "v");
+    out += `<text x="${f(x + dw / 2)}" y="${f(top - 10)}" fill="${pal.subLabelColor}" font-size="9.5" text-anchor="middle">D ${Math.round(D)} \xD7 H ${Math.round(Hc)} \xB7 W ${Math.round(cab.width)}${sideRailNote}${!effectiveHasBack(cab) ? " \xB7 NO BACK" : ""}</text>`;
+    out += dim(x, floor + 30, x + dw, floor + 30, `${Math.round(D)}`, pal.dimMain);
+    if (ci === pos.length - 1) out += dim(x + dw + 24, floor, x + dw + 24, top, `${Math.round(Hc)}`, pal.dimHeight, "v");
   });
   ppos.forEach(({ pn, x, y }) => {
     const t = thkOf(pn);
@@ -42225,13 +42956,29 @@ function buildSideSvg(cabs, S2, panels = [], theme = "dark") {
   function dim(x1, y1, x2, y2, label, color, o = "h") {
     const mx = (x1 + x2) / 2;
     const my = (y1 + y2) / 2;
-    let s = `<line x1="${f(x1)}" y1="${f(y1)}" x2="${f(x2)}" y2="${f(y2)}" stroke="${color}"/>`;
+    const len = o === "h" ? Math.abs(x2 - x1) : Math.abs(y2 - y1);
+    const aw = Math.min(5.5, Math.max(2.5, len / 6));
+    const pw = Math.max(28, label.length * 6.4 + 10);
+    const ph = 16;
+    let s = `<line x1="${f(x1)}" y1="${f(y1)}" x2="${f(x2)}" y2="${f(y2)}" stroke="${color}" stroke-width="1.3"/>`;
     if (o === "h") {
-      s += `<line x1="${f(x1)}" y1="${f(y1 - 6)}" x2="${f(x1)}" y2="${f(y1 + 6)}" stroke="${color}"/><line x1="${f(x2)}" y1="${f(y2 - 6)}" x2="${f(x2)}" y2="${f(y2 + 6)}" stroke="${color}"/>`;
-      s += `<text x="${f(mx)}" y="${f(my - 6)}" fill="${color}" font-size="12" text-anchor="middle">${label}</text>`;
+      const lx = Math.min(x1, x2), rx = Math.max(x1, x2);
+      s += `<line x1="${f(lx)}" y1="${f(y1 - 6)}" x2="${f(lx)}" y2="${f(y1 + 6)}" stroke="${color}" stroke-width="1.2"/>`;
+      s += `<line x1="${f(rx)}" y1="${f(y2 - 6)}" x2="${f(rx)}" y2="${f(y2 + 6)}" stroke="${color}" stroke-width="1.2"/>`;
+      s += `<polygon points="${f(lx)},${f(y1)} ${f(lx + aw)},${f(y1 - aw * 0.55)} ${f(lx + aw)},${f(y1 + aw * 0.55)}" fill="${color}"/>`;
+      s += `<polygon points="${f(rx)},${f(y2)} ${f(rx - aw)},${f(y2 - aw * 0.55)} ${f(rx - aw)},${f(y2 + aw * 0.55)}" fill="${color}"/>`;
+      s += `<rect x="${f(mx - pw / 2)}" y="${f(my - ph / 2)}" width="${f(pw)}" height="${ph}" rx="4" fill="${pal.jointBg}" stroke="${color}" stroke-width="1"/>`;
+      s += `<text x="${f(mx)}" y="${f(my + 3.8)}" fill="${color}" font-size="10.5" font-weight="700" text-anchor="middle">${label}</text>`;
     } else {
-      s += `<line x1="${f(x1 - 6)}" y1="${f(y1)}" x2="${f(x1 + 6)}" y2="${f(y1)}" stroke="${color}"/><line x1="${f(x2 - 6)}" y1="${f(y2)}" x2="${f(x2 + 6)}" y2="${f(y2)}" stroke="${color}"/>`;
-      s += `<text x="${f(mx + 8)}" y="${f(my)}" fill="${color}" font-size="12" transform="rotate(90 ${f(mx + 8)} ${f(my)})">${label}</text>`;
+      const ty = Math.min(y1, y2), by = Math.max(y1, y2);
+      s += `<line x1="${f(x1 - 6)}" y1="${f(ty)}" x2="${f(x1 + 6)}" y2="${f(ty)}" stroke="${color}" stroke-width="1.2"/>`;
+      s += `<line x1="${f(x2 - 6)}" y1="${f(by)}" x2="${f(x2 + 6)}" y2="${f(by)}" stroke="${color}" stroke-width="1.2"/>`;
+      s += `<polygon points="${f(x1)},${f(ty)} ${f(x1 - aw * 0.55)},${f(ty + aw)} ${f(x1 + aw * 0.55)},${f(ty + aw)}" fill="${color}"/>`;
+      s += `<polygon points="${f(x2)},${f(by)} ${f(x2 - aw * 0.55)},${f(by - aw)} ${f(x2 + aw * 0.55)},${f(by - aw)}" fill="${color}"/>`;
+      s += `<g transform="rotate(-90 ${f(mx)} ${f(my)})">`;
+      s += `<rect x="${f(mx - pw / 2)}" y="${f(my - ph / 2)}" width="${f(pw)}" height="${ph}" rx="4" fill="${pal.jointBg}" stroke="${color}" stroke-width="1"/>`;
+      s += `<text x="${f(mx)}" y="${f(my + 3.8)}" fill="${color}" font-size="10.5" font-weight="700" text-anchor="middle">${label}</text>`;
+      s += `</g>`;
     }
     return s;
   }
@@ -44888,7 +45635,7 @@ var DEFAULT_SETTINGS_FALLBACK = {
   glassOpacity: 0.32,
   frameColor: "#c9ccd4",
   sheetMargin: 10,
-  partClearance: 4.1,
+  partClearance: 4.01,
   maxSheets: 50,
   timeBudget: 5,
   sheetFullThreshold: 0.9,
@@ -45343,12 +46090,43 @@ function buildWing3D(cab, S2, w, d, BH, wg, doors, drawersAcc, T, ply, o) {
       wg.add(st);
     }
   }
-  const bottom = box(joint.bottomW, T, d, panelMat("bottom", joint.bottomW, d, false, true), "carcass", true, "bottom");
-  bottom.position.set(w / 2, T / 2, d / 2);
-  wg.add(bottom);
-  const top = box(joint.topW, T, d, panelMat("top", joint.topW, d, false, true), "carcass", true, "top");
-  top.position.set(w / 2, BH - T / 2, d / 2);
-  wg.add(top);
+  if (cab.bottomPanelMode === "rails") {
+    const botRailD = Math.min(d, resolvedBottomRailDepth(cab));
+    const rearBotRail = box(joint.bottomW, T, botRailD, panelMat("bottom", joint.bottomW, botRailD, false, true), "carcass", true, "bottom");
+    rearBotRail.position.set(w / 2, T / 2, botRailD / 2);
+    wg.add(rearBotRail);
+    const frontBotRail = box(joint.bottomW, T, botRailD, panelMat("bottom", joint.bottomW, botRailD, false, true), "carcass", true, "bottom");
+    frontBotRail.position.set(w / 2, T / 2, d - botRailD / 2);
+    wg.add(frontBotRail);
+  } else {
+    const bottom = box(joint.bottomW, T, d, panelMat("bottom", joint.bottomW, d, false, true), "carcass", true, "bottom");
+    bottom.position.set(w / 2, T / 2, d / 2);
+    wg.add(bottom);
+  }
+  if (cab.boxType === "sink") {
+    const sinkRailD = Math.min(d, resolvedTopRailDepth(cab));
+    const frontFlat = box(joint.topW, T, sinkRailD, panelMat("top", joint.topW, sinkRailD, false, true), "carcass", true, "top");
+    frontFlat.position.set(w / 2, BH - T / 2, d - sinkRailD / 2);
+    wg.add(frontFlat);
+    const frontApron = box(joint.topW, sinkRailD, T, panelMat("top", joint.topW, sinkRailD, false, true), "carcass", true, "top");
+    frontApron.position.set(w / 2, BH - T - sinkRailD / 2, d - T / 2);
+    wg.add(frontApron);
+    const rearFlat = box(joint.topW, T, sinkRailD, panelMat("top", joint.topW, sinkRailD, false, true), "carcass", true, "top");
+    rearFlat.position.set(w / 2, BH - T / 2, sinkRailD / 2);
+    wg.add(rearFlat);
+  } else if (cab.topPanelMode === "rails") {
+    const topRailD = Math.min(d, resolvedTopRailDepth(cab));
+    const rearTopRail = box(joint.topW, T, topRailD, panelMat("top", joint.topW, topRailD, false, true), "carcass", true, "top");
+    rearTopRail.position.set(w / 2, BH - T / 2, topRailD / 2);
+    wg.add(rearTopRail);
+    const frontTopRail = box(joint.topW, T, topRailD, panelMat("top", joint.topW, topRailD, false, true), "carcass", true, "top");
+    frontTopRail.position.set(w / 2, BH - T / 2, d - topRailD / 2);
+    wg.add(frontTopRail);
+  } else {
+    const top = box(joint.topW, T, d, panelMat("top", joint.topW, d, false, true), "carcass", true, "top");
+    top.position.set(w / 2, BH - T / 2, d / 2);
+    wg.add(top);
+  }
   if (effectiveHasBack(cab)) {
     const backT = backThkOf(cab, S2);
     const backOv = cab.panelOverrides?.back;
@@ -47606,20 +48384,20 @@ var S = { ...DEFAULT_SETTINGS };
 {
   const base = makeCabinet("base", 600, 720, 560, "DefaultBase");
   const baseDrawers = base.rows[0].columns[0].drawers;
-  check("base default has three visible drawers", baseDrawers.length === 3 && baseDrawers.every((drawer) => drawer.frontMdf) && base.hasFronts);
+  check("base default has three drawers (Front MDF OFF by default)", baseDrawers.length === 3 && baseDrawers.every((drawer) => !drawer.frontMdf) && !base.hasFronts);
   check("base drawer fronts fill the cabinet section", baseDrawers.reduce((sum, drawer) => sum + drawer.frontHeight, 0) === base.rows[0].h);
   const tall = makeCabinet("tall", 600, 2100, 560, "DefaultOvenTower");
   check("oven tower has standard drawer and appliance zones", JSON.stringify(tall.rows.map((section) => section.h)) === "[300,300,600,400,500]");
-  check("oven tower has two 300mm drawer fronts", tall.rows.slice(0, 2).every((section) => section.columns[0].drawers[0]?.frontHeight === 300 && section.columns[0].drawers[0]?.frontMdf));
+  check("oven tower has two 300mm drawers (Front MDF OFF by default)", tall.rows.slice(0, 2).every((section) => section.columns[0].drawers[0]?.frontHeight === 300 && !section.columns[0].drawers[0]?.frontMdf));
   check("oven and microwave zones are open", [tall.rows[2], tall.rows[3]].every((section) => section.columns[0].drawers.length === 0 && section.columns[0].shelves === 0));
   check("oven tower top storage has a shelf", (tall.rows[4]?.columns[0].shelves ?? 0) > 0);
   const doorBase = makeCabinet("doorBase", 600, 720, 560, "DefaultDoorBase");
-  check("door base has double doors and a shelf", doorBase.rows[0].columns[0].door?.type === "double" && doorBase.rows[0].columns[0].shelves > 0 && doorBase.hasFronts);
+  check("door base has double doors and a shelf (hasFronts OFF by default)", doorBase.rows[0].columns[0].door?.type === "double" && doorBase.rows[0].columns[0].shelves > 0 && !doorBase.hasFronts);
   const sinkBase = makeCabinet("sinkBase", 900, 720, 560, "DefaultSinkBase");
   check("sink base has double doors and clear interior", sinkBase.rows[0].columns[0].door?.type === "double" && sinkBase.rows[0].columns[0].shelves === 0);
   const cooktopBase = makeCabinet("cooktopBase", 800, 720, 560, "DefaultCooktopBase");
   const cooktopDrawers = cooktopBase.rows[0].columns[0].drawers;
-  check("cooktop base has shallow top and two deep drawers", cooktopDrawers.length === 3 && cooktopDrawers[0].frontHeight < cooktopDrawers[1].frontHeight && cooktopDrawers.every((drawer) => drawer.frontMdf));
+  check("cooktop base has shallow top and two deep drawers (Front MDF OFF by default)", cooktopDrawers.length === 3 && cooktopDrawers[0].frontHeight < cooktopDrawers[1].frontHeight && cooktopDrawers.every((drawer) => !drawer.frontMdf));
   const openWall = makeCabinet("openWall", 600, 720, 350, "DefaultOpenWall");
   check("open wall cabinet has open shelves", openWall.rows[0].columns[0].shelves >= 2 && !openWall.hasFronts);
   const fridge = makeCabinet("fridgeHousing", 900, 2100, 650, "DefaultFridgeHousing");
@@ -49127,6 +49905,107 @@ var overrideRoundTrip = (async () => {
   const mergedWithCustom = allProjectPartsMerged([], qS, null, {}, [customPanel]);
   const foundCustom = mergedWithCustom.find((p) => p.cabId === "panel:cut-custom-1");
   check("Cut List custom part flows with exact size, material, qty & grain", !!foundCustom && Math.min(foundCustom.w, foundCustom.h) === 90 && Math.max(foundCustom.w, foundCustom.h) === 720 && foundCustom.thickness === 19 && foundCustom.material === "mdf" && foundCustom.qty === 2 && foundCustom.grain === true, JSON.stringify(foundCustom));
+  const narrow80 = makeCabinet("base", 80, 720, 560, "Spice 80", qS);
+  check("Width 80mm preserved in makeCabinet", narrow80.width === 80, `got ${narrow80.width}`);
+  check("makeCabinet defaults hasFronts=false", narrow80.hasFronts === false, `got ${narrow80.hasFronts}`);
+  const freshDrawer = mkDrawer(180);
+  check("mkDrawer defaults frontMdf=false", freshDrawer.frontMdf === false, `got ${freshDrawer.frontMdf}`);
+  const mkDepthTest = (d) => {
+    const c = makeCabinet("wall", 600, 720, d, `Depth ${d}`, qS);
+    c.hasBack = true;
+    c.rows = [{ id: "rd", h: 720, columns: [{ id: "cd", width: 0, shelves: 2, shelfMode: "auto", rail: "suits", door: null, drawers: [], fixed: false, sub: [] }] }];
+    return c;
+  };
+  const partsD199 = generateCabinetParts(mkDepthTest(199), qS);
+  const sideD199 = partsD199.find((p) => p.name === "Side panel L");
+  check("Depth 199mm: no back, no shelves, no rail holes", !partsD199.some((p) => /back|shelf/i.test(p.name)) && sideD199.holes.length === 0, partsD199.map((p) => p.name).join(","));
+  const partsD200 = generateCabinetParts(mkDepthTest(200), qS);
+  check("Depth 200mm: restores back and shelves", partsD200.some((p) => p.name === "Back") && partsD200.some((p) => p.name.startsWith("Shelf")), partsD200.map((p) => p.name).join(","));
+  const railCab = mkQKitchen({ topPriority: "overpass", bottomPriority: "overpass" }, 800);
+  railCab.height = 720;
+  railCab.kickHeight = 0;
+  railCab.hasToeKick = false;
+  railCab.depth = 530;
+  railCab.hasBack = false;
+  railCab.hasFronts = false;
+  railCab.topPanelMode = "rails";
+  railCab.topRailDepth = 100;
+  railCab.bottomPanelMode = "rails";
+  railCab.bottomRailDepth = 120;
+  const railParts = generateCabinetParts(railCab, qS);
+  const topRails = railParts.find((p) => p.name === "Top rail");
+  const botRails = railParts.find((p) => p.name === "Bottom rail");
+  check("2-Rail Top emits qty=2, 800\xD7100", !!topRails && topRails.qty === 2 && topRails.w === 800 && topRails.h === 100, JSON.stringify(topRails));
+  check("2-Rail Bottom emits qty=2, 800\xD7120", !!botRails && botRails.qty === 2 && botRails.w === 800 && botRails.h === 120, JSON.stringify(botRails));
+  const sinkCab = mkQKitchen({ topPriority: "underpass", bottomPriority: "overpass" }, 800);
+  sinkCab.boxType = "sink";
+  sinkCab.height = 720;
+  sinkCab.kickHeight = 0;
+  sinkCab.hasToeKick = false;
+  sinkCab.depth = 530;
+  sinkCab.hasBack = false;
+  sinkCab.hasFronts = false;
+  const sinkParts = generateCabinetParts(sinkCab, qS);
+  const sinkBot = sinkParts.find((p) => p.name === "Bottom");
+  const sinkSideL = sinkParts.find((p) => p.name === "Side panel L");
+  const sinkTopRails = sinkParts.find((p) => p.name === "Top sink rail");
+  check("Kitchen Sink Bottom = 800\xD7530", !!sinkBot && sinkBot.w === 800 && sinkBot.h === 530, JSON.stringify(sinkBot));
+  check("Kitchen Sink Side = 703.5\xD7530", !!sinkSideL && sinkSideL.h === 703.5 && sinkSideL.w === 530, JSON.stringify(sinkSideL));
+  check("Kitchen Sink Top = 3\xD7 767\xD780", !!sinkTopRails && sinkTopRails.qty === 3 && sinkTopRails.w === 767 && sinkTopRails.h === 80, JSON.stringify(sinkTopRails));
+  const cabA = makeCabinet("base", 600, 720, 560, "A", qS);
+  cabA.layout = { x: 0, y: 0 };
+  const cabB = makeCabinet("base", 600, 720, 560, "B", qS);
+  cabB.layout = { x: 650, y: 0 };
+  const frontWithGap = buildFrontSvg([cabA, cabB], qS);
+  check("2D Front SVG draws inter-cabinet gap dimension (gap 50)", frontWithGap.includes("gap 50"), "missing gap 50 label");
+  const sideWithSink = buildSideSvg([sinkCab], qS);
+  check("2D Side SVG shows SINK 3\xD780 annotation", sideWithSink.includes("SINK 3\xD780"), "missing SINK 3\xD780");
+}
+{
+  check("safeMarginForCutBit(4) === 4.01", safeMarginForCutBit(4) === 4.01, String(safeMarginForCutBit(4)));
+  check("safeMarginForCutBit(6) === 6.01", safeMarginForCutBit(6) === 6.01, String(safeMarginForCutBit(6)));
+  check("DEFAULT_SETTINGS.sheetMargin === 4.01", DEFAULT_SETTINGS.sheetMargin === 4.01, String(DEFAULT_SETTINGS.sheetMargin));
+  check("DEFAULT_SETTINGS.partClearance === 4.01", DEFAULT_SETTINGS.partClearance === 4.01, String(DEFAULT_SETTINGS.partClearance));
+  const roomyS = {
+    ...DEFAULT_SETTINGS,
+    sheetW: 1220,
+    sheetH: 2440,
+    bitDiameter: 4,
+    sheetMargin: 4.01,
+    partClearance: 4.01,
+    grainLock: false
+  };
+  const roomyParts = [
+    { id: "rm-1", cabId: "cab-rm", cabName: "T", name: "Side", material: "plywood", thickness: 18, w: 560, h: 720, qty: 2, band: [0, 0, 0, 0], holes: [], grooves: [] }
+  ];
+  const roomyNest = nestParts(roomyParts, roomyS)[0];
+  check("Roomy nest stays on 1 sheet", roomyNest.sheets.length === 1, `got ${roomyNest.sheets.length}`);
+  const roomySlack = computeSheetShiftSlack(roomyNest.sheets[0], roomyS);
+  check("Roomy nest reserves +10mm X & Y shift headroom", roomySlack.canShiftBoth10, JSON.stringify(roomySlack));
+  const roomyShift = computeSafeWholeSheetShift(roomyNest.sheets[0], roomyS, NEST_SHIFT_HEADROOM_MM, NEST_SHIFT_HEADROOM_MM);
+  check("Roomy safe shift returns full dx=10, dy=10", roomyShift.dx === 10 && roomyShift.dy === 10, JSON.stringify(roomyShift));
+  const allInsideAfterShift = roomyNest.sheets[0].placed.every((p) => {
+    const l = roomyS.sheetMargin + p.x + roomyShift.dx;
+    const b = roomyS.sheetMargin + p.y + roomyShift.dy;
+    return l >= roomySlack.minEdge - 1e-4 && b >= roomySlack.minEdge - 1e-4 && l + p.w <= 1220 - roomySlack.minEdge + 1e-4 && b + p.h <= 2440 - roomySlack.minEdge + 1e-4;
+  });
+  check("Roomy sheet parts stay inside 4.01mm safe bounds after +10X/+10Y shift", allInsideAfterShift, "part exceeded safe edge");
+  const tightS = {
+    ...DEFAULT_SETTINGS,
+    sheetW: 1220,
+    sheetH: 2440,
+    bitDiameter: 6,
+    sheetMargin: 6.01,
+    partClearance: 6.01,
+    grainLock: false
+  };
+  const tightParts = [
+    { id: "tg-1", cabId: "cab-tg", cabName: "T", name: "Full panel", material: "plywood", thickness: 18, w: 1207.9, h: 2427.9, qty: 1, band: [0, 0, 0, 0], holes: [], grooves: [], grain: false }
+  ];
+  const tightNest = nestParts(tightParts, tightS)[0];
+  check("Tight 6mm sheet never adds a new sheet", tightNest.sheets.length === 1 && tightNest.unplaced === 0, JSON.stringify({ sheets: tightNest.sheets.length, unplaced: tightNest.unplaced }));
+  const tightShift = computeSafeWholeSheetShift(tightNest.sheets[0], tightS, NEST_SHIFT_HEADROOM_MM, NEST_SHIFT_HEADROOM_MM);
+  check("Tight 6mm sheet clamps shift to available slack (< 1mm)", tightShift.dx < 1 && tightShift.dy < 1, JSON.stringify(tightShift));
 }
 Promise.all([autoShotTest, roundTripPanels, drawerRegression, overrideRoundTrip]).then(() => {
   if (failures) {

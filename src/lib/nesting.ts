@@ -368,7 +368,8 @@ export function dimsForGroup(key: string, S: Settings): { w: number; h: number }
 
 export const NEST_BOTTOM_LEFT_TARGET_MARGIN = 10;
 export const NEST_ORIGIN_EDGE_CLEARANCE = NEST_BOTTOM_LEFT_TARGET_MARGIN;
-export const NEST_OTHER_EDGE_CLEARANCE = 4;
+export const NEST_OTHER_EDGE_CLEARANCE = 4.01;
+export const NEST_SHIFT_HEADROOM_MM = 10;
 
 export function nestSheetEdgeMargins(
   margin: number,
@@ -379,7 +380,7 @@ export function nestSheetEdgeMargins(
 ): { left: number; right: number; bottom: number; top: number } {
   const bitSafe =
     typeof bitDiameter === "number" && Number.isFinite(bitDiameter) && bitDiameter > 0
-      ? Number((bitDiameter + 0.1).toFixed(2))
+      ? Number((bitDiameter + 0.01).toFixed(2))
       : 0;
   const safeEdge = Math.max(0, margin, NEST_OTHER_EDGE_CLEARANCE, bitSafe);
   return {
@@ -3406,9 +3407,92 @@ function tryRepackSingleSheetWithEdges(
   return best;
 }
 
+export interface SheetShiftSlack {
+  minEdge: number;
+  minLeft: number;
+  minBottom: number;
+  slackRight: number;
+  slackTop: number;
+  canShiftX10: boolean;
+  canShiftY10: boolean;
+  canShiftBoth10: boolean;
+}
+
+/** Measures real physical clearance and remaining +10mm X/Y shift headroom on a nested sheet. */
+export function computeSheetShiftSlack(sheet: Sheet, S: Settings): SheetShiftSlack {
+  const W = sheet.sheetW || S.sheetW;
+  const H = sheet.sheetH || S.sheetH;
+  const bitSafe =
+    typeof S.bitDiameter === "number" && Number.isFinite(S.bitDiameter) && S.bitDiameter > 0
+      ? Number((S.bitDiameter + 0.01).toFixed(2))
+      : 0;
+  const minEdge = Math.max(NEST_OTHER_EDGE_CLEARANCE, S.sheetMargin ?? 0, bitSafe);
+  if (!sheet.placed.length) {
+    return {
+      minEdge,
+      minLeft: W,
+      minBottom: H,
+      slackRight: Math.max(0, W - 2 * minEdge),
+      slackTop: Math.max(0, H - 2 * minEdge),
+      canShiftX10: W - 2 * minEdge >= NEST_SHIFT_HEADROOM_MM,
+      canShiftY10: H - 2 * minEdge >= NEST_SHIFT_HEADROOM_MM,
+      canShiftBoth10: W - 2 * minEdge >= NEST_SHIFT_HEADROOM_MM && H - 2 * minEdge >= NEST_SHIFT_HEADROOM_MM,
+    };
+  }
+  const margin = S.sheetMargin ?? 0;
+  let minLeft = Infinity;
+  let minBottom = Infinity;
+  let maxRight = -Infinity;
+  let maxTop = -Infinity;
+  for (const p of sheet.placed) {
+    const l = margin + p.x;
+    const b = margin + p.y;
+    const r = l + p.w;
+    const t = b + p.h;
+    if (l < minLeft) minLeft = l;
+    if (b < minBottom) minBottom = b;
+    if (r > maxRight) maxRight = r;
+    if (t > maxTop) maxTop = t;
+  }
+  const slackRight = Math.max(0, Math.floor((W - minEdge - maxRight) * 100) / 100);
+  const slackTop = Math.max(0, Math.floor((H - minEdge - maxTop) * 100) / 100);
+  const canShiftX10 = slackRight + 1e-4 >= NEST_SHIFT_HEADROOM_MM;
+  const canShiftY10 = slackTop + 1e-4 >= NEST_SHIFT_HEADROOM_MM;
+  return {
+    minEdge,
+    minLeft: Math.round(minLeft * 100) / 100,
+    minBottom: Math.round(minBottom * 100) / 100,
+    slackRight,
+    slackTop,
+    canShiftX10,
+    canShiftY10,
+    canShiftBoth10: canShiftX10 && canShiftY10,
+  };
+}
+
+/** Computes a clamped +dx / +dy whole-sheet shift guaranteed never to exceed safe cut-bit margins. */
+export function computeSafeWholeSheetShift(
+  sheet: Sheet,
+  S: Settings,
+  reqDx = NEST_SHIFT_HEADROOM_MM,
+  reqDy = NEST_SHIFT_HEADROOM_MM,
+): { dx: number; dy: number; slack: SheetShiftSlack } {
+  const slack = computeSheetShiftSlack(sheet, S);
+  const dx = reqDx > 0 ? Math.max(0, Math.min(reqDx, slack.slackRight)) : 0;
+  const dy = reqDy > 0 ? Math.max(0, Math.min(reqDy, slack.slackTop)) : 0;
+  return {
+    dx: Math.floor(dx * 100) / 100,
+    dy: Math.floor(dy * 100) / 100,
+    slack,
+  };
+}
+
 /**
- * Per-sheet adaptive offset: gives each sheet 10mm Bottom (Y) & 10mm Left (X) clearance
- * whenever space allows without adding a sheet, keeping >= 4.1mm on Top and Right.
+ * Per-sheet adaptive offset & +10mm shift-headroom cascade (never adds a new sheet):
+ * 1. Both X & Y: 10mm Bottom/Left AND >= minEdge + 10mm Top/Right (full +10mm shift room in both X and Y).
+ * 2. X only: 10mm Left AND >= minEdge + 10mm Right, tight minEdge on Y.
+ * 3. Y only: 10mm Bottom AND >= minEdge + 10mm Top, tight minEdge on X.
+ * 4. Tight fit: >= 10mm Bottom/Left if possible, otherwise exact minEdge (bit Ø + 0.01mm) on all edges.
  */
 function optimizeSheetBottomLeftMargin(sheet: Sheet, S: Settings) {
   if (!sheet.placed.length) return;
@@ -3416,16 +3500,19 @@ function optimizeSheetBottomLeftMargin(sheet: Sheet, S: Settings) {
   const H = sheet.sheetH || S.sheetH;
   const bitSafe =
     typeof S.bitDiameter === "number" && Number.isFinite(S.bitDiameter) && S.bitDiameter > 0
-      ? Number((S.bitDiameter + 0.1).toFixed(2))
+      ? Number((S.bitDiameter + 0.01).toFixed(2))
       : 0;
   const minEdge = Math.max(NEST_OTHER_EDGE_CLEARANCE, S.sheetMargin, bitSafe);
   const targetEdge = Math.max(NEST_BOTTOM_LEFT_TARGET_MARGIN, minEdge);
+  const shiftFarEdge = Number((minEdge + NEST_SHIFT_HEADROOM_MM).toFixed(2));
   const minBoundX = minEdge - S.sheetMargin;
   const minBoundY = minEdge - S.sheetMargin;
   const maxBoundX = W - minEdge - S.sheetMargin;
   const maxBoundY = H - minEdge - S.sheetMargin;
   const targetX = targetEdge - S.sheetMargin;
   const targetY = targetEdge - S.sheetMargin;
+  const maxShiftBoundX = W - shiftFarEdge - S.sheetMargin;
+  const maxShiftBoundY = H - shiftFarEdge - S.sheetMargin;
   const EPS = 1e-4;
 
   const shiftInPlace = (dx: number, dy: number) => {
@@ -3450,22 +3537,62 @@ function optimizeSheetBottomLeftMargin(sheet: Sheet, S: Settings) {
   const slackX = Math.max(0, maxBoundX - curMaxX);
   const slackY = Math.max(0, maxBoundY - curMaxY);
 
-  // 1. Direct shift covers both 10mm Bottom & 10mm Left
+  // 1a. Direct shift achieves 10mm Bottom/Left AND leaves >= minEdge + 10mm on Top & Right
+  if (
+    needDx <= slackX + EPS &&
+    needDy <= slackY + EPS &&
+    curMaxX + Math.min(needDx, slackX) <= maxShiftBoundX + EPS &&
+    curMaxY + Math.min(needDy, slackY) <= maxShiftBoundY + EPS
+  ) {
+    shiftInPlace(Math.min(needDx, slackX), Math.min(needDy, slackY));
+    return;
+  }
+
+  // 1b. Single-sheet repack reserving BOTH +10mm shift headroom on X and Y
+  const repackedHeadroomBoth = tryRepackSingleSheetWithEdges(sheet, W, H, targetEdge, shiftFarEdge, targetEdge, shiftFarEdge, S);
+  if (repackedHeadroomBoth) {
+    sheet.placed = repackedHeadroomBoth.placed;
+    sheet.offcuts = repackedHeadroomBoth.offcuts;
+    refreshSheetOffcutsInBounds(sheet, 0, 0, minBoundX, minBoundY, maxBoundX, maxBoundY, S.minOffcut);
+    return;
+  }
+
+  // 2. Try X-axis +10mm shift headroom (prefer keeping 10mm Bottom origin if it fits, else tight minEdge on Y)
+  const repackedHeadroomX =
+    tryRepackSingleSheetWithEdges(sheet, W, H, targetEdge, shiftFarEdge, targetEdge, minEdge, S) ??
+    tryRepackSingleSheetWithEdges(sheet, W, H, targetEdge, shiftFarEdge, minEdge, minEdge, S);
+  if (repackedHeadroomX) {
+    sheet.placed = repackedHeadroomX.placed;
+    sheet.offcuts = repackedHeadroomX.offcuts;
+    refreshSheetOffcutsInBounds(sheet, 0, 0, minBoundX, minBoundY, maxBoundX, maxBoundY, S.minOffcut);
+    return;
+  }
+
+  // 3. Try Y-axis +10mm shift headroom (prefer keeping 10mm Left origin if it fits, else tight minEdge on X)
+  const repackedHeadroomY =
+    tryRepackSingleSheetWithEdges(sheet, W, H, targetEdge, minEdge, targetEdge, shiftFarEdge, S) ??
+    tryRepackSingleSheetWithEdges(sheet, W, H, minEdge, minEdge, targetEdge, shiftFarEdge, S);
+  if (repackedHeadroomY) {
+    sheet.placed = repackedHeadroomY.placed;
+    sheet.offcuts = repackedHeadroomY.offcuts;
+    refreshSheetOffcutsInBounds(sheet, 0, 0, minBoundX, minBoundY, maxBoundX, maxBoundY, S.minOffcut);
+    return;
+  }
+
+  // 4. Tight sheet fallback: never add a sheet; achieve 10mm Bottom/Left if slack allows, else exact minEdge (4.01 / 6.01mm)
   if (needDx <= slackX + EPS && needDy <= slackY + EPS) {
     shiftInPlace(Math.min(needDx, slackX), Math.min(needDy, slackY));
     return;
   }
 
-  // 2. Single-sheet repack inside [10 .. W-4.1] × [10 .. H-4.1]
-  const repackedBoth = tryRepackSingleSheetWithEdges(sheet, W, H, targetEdge, minEdge, targetEdge, minEdge, S);
-  if (repackedBoth) {
-    sheet.placed = repackedBoth.placed;
-    sheet.offcuts = repackedBoth.offcuts;
+  const repackedTightBoth = tryRepackSingleSheetWithEdges(sheet, W, H, targetEdge, minEdge, targetEdge, minEdge, S);
+  if (repackedTightBoth) {
+    sheet.placed = repackedTightBoth.placed;
+    sheet.offcuts = repackedTightBoth.offcuts;
     refreshSheetOffcutsInBounds(sheet, 0, 0, minBoundX, minBoundY, maxBoundX, maxBoundY, S.minOffcut);
     return;
   }
 
-  // 3. Tight sheet fallback: achieve 10mm on whichever axis has room, keeping >=4.1mm everywhere
   if (needDx > slackX + EPS && needDy > slackY + EPS) {
     const repackedX = tryRepackSingleSheetWithEdges(sheet, W, H, targetEdge, minEdge, minEdge, minEdge, S);
     const repackedY = tryRepackSingleSheetWithEdges(sheet, W, H, minEdge, minEdge, targetEdge, minEdge, S);
@@ -3485,7 +3612,6 @@ function optimizeSheetBottomLeftMargin(sheet: Sheet, S: Settings) {
     }
   }
 
-  // Apply full 10mm on the unconstrained axis and safe slack toward 10mm on the constrained axis
   shiftInPlace(Math.min(needDx, slackX), Math.min(needDy, slackY));
 }
 

@@ -591,8 +591,8 @@ export function SettingsTab({
                     onChange={(v) => {
                       if (m.key === "bitDiameter" && v > 0) {
                         const nextGap = gapForCutBit(v);
-                        setSettings({ ...settings, bitDiameter: v, partClearance: nextGap });
-                        emitToast(`Cut bit Ø${v}mm — part gap auto-set to ${nextGap}mm.`, "ok");
+                        setSettings({ ...settings, bitDiameter: v, partClearance: nextGap, sheetMargin: nextGap });
+                        emitToast(`Cut bit Ø${v}mm — margin & part gap auto-set to ${nextGap}mm.`, "ok");
                       } else {
                         setSettings({ ...settings, [m.key]: v });
                       }
@@ -995,7 +995,7 @@ export function SettingsTab({
                         const nextGap = tool && tool.diameter > 0 ? gapForCutBit(tool.diameter) : settings.partClearance;
                         setSettings({
                           ...settings,
-                          ...(tool && tool.diameter > 0 ? { bitDiameter: tool.diameter, partClearance: nextGap } : {}),
+                          ...(tool && tool.diameter > 0 ? { bitDiameter: tool.diameter, partClearance: nextGap, sheetMargin: nextGap } : {}),
                           machineProfiles: settings.machineProfiles.map((p) =>
                             p.id === profile.id
                               ? {
@@ -1007,7 +1007,7 @@ export function SettingsTab({
                           ),
                         });
                         if (tool && tool.diameter > 0) {
-                          emitToast(`Cut bit set to T${tn} (Ø${tool.diameter}mm) — part gap auto-set to ${nextGap}mm.`, "ok");
+                          emitToast(`Cut bit set to T${tn} (Ø${tool.diameter}mm) — margin & part gap auto-set to ${nextGap}mm.`, "ok");
                         }
                       }}
                     >

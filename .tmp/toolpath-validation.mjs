@@ -1819,8 +1819,8 @@ var DEFAULT_SETTINGS = {
   glassColor: "#bcd8e8",
   glassOpacity: 0.32,
   frameColor: "#c9ccd4",
-  sheetMargin: 4.1,
-  partClearance: 4.1,
+  sheetMargin: 4.01,
+  partClearance: 4.01,
   maxSheets: 50,
   timeBudget: 8,
   sheetFullThreshold: 0.9,
@@ -2242,7 +2242,7 @@ function defaultRows(type, height, width, S = DEFAULT_SETTINGS) {
     case "cooktopBase": {
       const top = Math.round(BH * 0.2);
       const middle = Math.round(BH * 0.34);
-      const drawers = [top, middle, BH - top - middle].map((frontHeight) => mkDrawer(frontHeight, { frontMdf: true }));
+      const drawers = [top, middle, BH - top - middle].map((frontHeight) => mkDrawer(frontHeight, { frontMdf: false }));
       return [row(BH, [mkColumn({ drawers })])];
     }
     case "wall":
@@ -2253,7 +2253,7 @@ function defaultRows(type, height, width, S = DEFAULT_SETTINGS) {
       const top = Math.round(BH * 0.22);
       const middle = Math.round(BH * 0.34);
       const bottom = BH - top - middle;
-      const drawers = [top, middle, bottom].map((frontHeight) => mkDrawer(frontHeight, { frontMdf: true }));
+      const drawers = [top, middle, bottom].map((frontHeight) => mkDrawer(frontHeight, { frontMdf: false }));
       return [row(BH, [mkColumn({ drawers })])];
     }
     case "L":
@@ -2264,8 +2264,8 @@ function defaultRows(type, height, width, S = DEFAULT_SETTINGS) {
       const drawerHeights = [300, 300, 600].map((v) => Math.round(v * scale));
       const microwaveH = Math.round(1600 * scale) - drawerHeights.reduce((sum, v) => sum + v, 0);
       const zones = [
-        row(drawerHeights[0], [mkColumn({ drawers: [mkDrawer(drawerHeights[0], { frontMdf: true })] })]),
-        row(drawerHeights[1], [mkColumn({ drawers: [mkDrawer(drawerHeights[1], { frontMdf: true })] })]),
+        row(drawerHeights[0], [mkColumn({ drawers: [mkDrawer(drawerHeights[0], { frontMdf: false })] })]),
+        row(drawerHeights[1], [mkColumn({ drawers: [mkDrawer(drawerHeights[1], { frontMdf: false })] })]),
         row(drawerHeights[2], [mkColumn()]),
         row(microwaveH, [mkColumn()])
       ];
@@ -2291,9 +2291,9 @@ function defaultRows(type, height, width, S = DEFAULT_SETTINGS) {
 }
 function makeCabinet(type, w, h, d, name, settings = DEFAULT_SETTINGS, opts) {
   const meta = TYPE_META[type];
-  const W = Math.max(120, Math.round(w));
-  const H = Math.max(120, Math.round(h));
-  const D = Math.max(100, Math.round(d));
+  const W = Math.max(40, Math.round(w));
+  const H = Math.max(40, Math.round(h));
+  const D = Math.max(40, Math.round(d));
   const allowKick = meta.kick;
   const explicitKick = opts?.kickHeight !== void 0 ? Number.isFinite(opts.kickHeight) && opts.kickHeight > 0 ? Math.round(opts.kickHeight * 10) / 10 : 0 : void 0;
   const hasToeKick = allowKick ? explicitKick !== void 0 ? explicitKick > 0 && opts?.hasToeKick !== false : opts?.hasToeKick === true : false;
@@ -2310,7 +2310,8 @@ function makeCabinet(type, w, h, d, name, settings = DEFAULT_SETTINGS, opts) {
     // kitchen mode is OFF until the user turns it on
     hasToeKick,
     ...explicitKick !== void 0 ? { kickHeight: hasToeKick ? effectiveKick : 0 } : !allowKick ? { kickHeight: 0 } : {},
-    hasFronts: ["base", "tall", "doorBase", "sinkBase", "cooktopBase"].includes(type),
+    hasFronts: false,
+    // MDF fronts default OFF on new cabinets
     hasBack: true,
     // When toe kick is OFF, rows fill full cabinet height; otherwise rows fill H - kick.
     rows: defaultRows(type, H, W, { ...settings, kickHeight: effectiveKick }),
@@ -3147,7 +3148,7 @@ function validateToolpathSetup(part, profile2, setup2, paths = generateToolpaths
       if (over.length) {
         issues.push({
           level: "error",
-          message: `The ${path.kind} cutter path (T${path.toolNumber} \xD8${path.toolDiameter}mm) overhangs the configured stock: ${over.join(", ")}. Increase sheet margin (\u2265${Number((path.toolDiameter + 0.1).toFixed(2))}mm) and re-nest, or switch to a smaller bit.`
+          message: `The ${path.kind} cutter path (T${path.toolNumber} \xD8${path.toolDiameter}mm) overhangs the configured stock: ${over.join(", ")}. Increase sheet margin (\u2265${Number((path.toolDiameter + 0.01).toFixed(2))}mm) and re-nest, or switch to a smaller bit.`
         });
         break;
       }

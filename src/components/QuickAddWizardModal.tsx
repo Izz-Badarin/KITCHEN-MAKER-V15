@@ -35,9 +35,14 @@ import {
   backThkOf,
   boxHeight,
   carcassDepth,
+  DEFAULT_SINK_RAIL_DEPTH_MM,
+  DEFAULT_STRETCHER_RAIL_DEPTH_MM,
   frontThk,
+  isNarrowEmptyCabinet,
   isNotched,
   kickH,
+  resolvedBottomRailDepth,
+  resolvedTopRailDepth,
   validateCabinet,
 } from "../lib/model";
 import { assignDrawerProfile } from "../lib/drawerHardware";
@@ -104,7 +109,7 @@ function buildInitialCustomCabinet(existingCabinets: Cabinet[], settings: Settin
   const base = makeCabinet("custom", 600, 720 + kick, 560, name, settings, { kickHeight: kick, hasToeKick: kick > 0 });
   return {
     ...base,
-    hasFronts: true,
+    hasFronts: false,
     hasBack: true,
     backMaterial: "veneer",
     matId: defaultPlyId(settings),
@@ -232,7 +237,7 @@ export function QuickAddWizardModal({
       mkDoor(type, { material, finish, mdfThk: settings.mdfThk });
 
     let col: ColumnSpec = mkColumn({ shelves: Math.max(0, shelves) });
-    let hasFronts = true;
+    let hasFronts = false;
 
     if (frontChoice === "open") {
       col = mkColumn({ shelves: Math.max(0, shelves) });
@@ -241,7 +246,7 @@ export function QuickAddWizardModal({
       const cnt = frontChoice === "drawers-2" ? 2 : frontChoice === "drawers-3" ? 3 : 4;
       const hs = base.isKitchen ? proportionedKitchenDrawerHeights(BH, cnt) : evenDrawerHeights(BH, cnt);
       col = mkColumn({
-        drawers: hs.map((fh) => mkDrawer(fh, { slideDepthCm: slideCm, frontMdf: true })),
+        drawers: hs.map((fh) => mkDrawer(fh, { slideDepthCm: slideCm, frontMdf: false })),
       });
     } else if (frontChoice === "mdf-double" || frontChoice === "mdf-single" || frontChoice === "glass-double") {
       const door =
@@ -259,7 +264,7 @@ export function QuickAddWizardModal({
         splitterShelves: Math.max(1, shelves),
         door: mkDoorSpec(width >= 550 ? "double" : "single", "mdf"),
         drawers: evenDrawerHeights(bankH, 3).map((fh) =>
-          mkDrawer(fh, { slideDepthCm: slideCm, hidden: true, frontMdf: true }),
+          mkDrawer(fh, { slideDepthCm: slideCm, hidden: true, frontMdf: false }),
         ),
       });
     } else if (frontChoice === "rail") {
@@ -486,7 +491,7 @@ export function QuickAddWizardModal({
           drawers: hs.map((fh) =>
             mkDrawer(fh, {
               slideDepthCm: slideCm,
-              frontMdf: true,
+              frontMdf: false,
               hidden: false,
               ...(defaultProfId ? assignDrawerProfile(defaultProfId, settings) : {}),
             }),
@@ -507,7 +512,7 @@ export function QuickAddWizardModal({
           drawers: hs.map((fh) =>
             mkDrawer(fh, {
               slideDepthCm: slideCm,
-              frontMdf: true,
+              frontMdf: false,
               hidden: true,
               ...(defaultProfId ? assignDrawerProfile(defaultProfId, settings) : {}),
             }),
@@ -696,9 +701,9 @@ export function QuickAddWizardModal({
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                     <Field label="Width (mm)">
                       <Num
-                        min={120}
+                        min={40}
                         value={customCab.width}
-                        onChange={(v) => updateCustom((prev) => ({ ...prev, width: Math.max(120, Math.round(v)) }))}
+                        onChange={(v) => updateCustom((prev) => ({ ...prev, width: Math.max(40, Math.round(v)) }))}
                       />
                     </Field>
                     <Field label="Box Height (mm)">
@@ -720,9 +725,9 @@ export function QuickAddWizardModal({
                     </Field>
                     <Field label="Depth (mm)">
                       <Num
-                        min={100}
+                        min={40}
                         value={customCab.depth}
-                        onChange={(v) => updateCustom((prev) => ({ ...prev, depth: Math.max(100, Math.round(v)) }))}
+                        onChange={(v) => updateCustom((prev) => ({ ...prev, depth: Math.max(40, Math.round(v)) }))}
                       />
                     </Field>
                   </div>
@@ -884,57 +889,149 @@ export function QuickAddWizardModal({
 
                   {(() => {
                     const resolved = resolveCabinetMethod(customCab, settings);
+                    const isSink = customCab.boxType === "sink";
                     const isBottom =
+                      !isSink &&
                       resolved.structure.topPriority === "overpass" &&
                       resolved.structure.bottomPriority === "overpass";
                     const isTop =
+                      !isSink &&
                       resolved.structure.topPriority === "underpass" &&
                       resolved.structure.bottomPriority === "underpass";
                     return (
-                      <div className="flex flex-wrap items-center gap-2 text-[11.5px]">
-                        <span className="text-ink-400">Box type:</span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateCustom((prev) => ({
-                              ...prev,
-                              structureOverride: { ...(prev.structureOverride ?? {}), topPriority: "overpass", bottomPriority: "overpass" },
-                            }))
-                          }
-                          className={`rounded border px-2.5 py-0.5 text-[11px] font-medium ${
-                            isBottom
-                              ? "border-sky-500 bg-sky-500/15 text-sky-800 dark:text-sky-200"
-                              : "border-slate-200 dark:border-white/[0.08] bg-white dark:bg-ink-900 text-ink-300"
-                          }`}
-                        >
-                          Bottom Kitchen (H−33 · Y−16.5)
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateCustom((prev) => ({
-                              ...prev,
-                              structureOverride: { ...(prev.structureOverride ?? {}), topPriority: "underpass", bottomPriority: "underpass" },
-                            }))
-                          }
-                          className={`rounded border px-2.5 py-0.5 text-[11px] font-medium ${
-                            isTop
-                              ? "border-sky-500 bg-sky-500/15 text-sky-800 dark:text-sky-200"
-                              : "border-slate-200 dark:border-white/[0.08] bg-white dark:bg-ink-900 text-ink-300"
-                          }`}
-                        >
-                          Top Kitchen (W−33 · Y−0)
-                        </button>
-                        {customCab.width < 200 && (
-                          <span className="rounded border border-amber-500/40 bg-amber-50 dark:bg-amber-400/10 px-2 py-0.5 text-[10.5px] font-medium text-amber-800 dark:text-amber-200">
-                            &lt; 200mm: empty cabinet, no back
-                          </span>
-                        )}
+                      <div className="space-y-2 text-[11.5px]">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-ink-400">Box type:</span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateCustom((prev) => ({
+                                ...prev,
+                                boxType: "bottom",
+                                structureOverride: { ...(prev.structureOverride ?? {}), topPriority: "overpass", bottomPriority: "overpass" },
+                              }))
+                            }
+                            className={`rounded border px-2.5 py-0.5 text-[11px] font-medium ${
+                              isBottom
+                                ? "border-sky-500 bg-sky-500/15 text-sky-800 dark:text-sky-200"
+                                : "border-slate-200 dark:border-white/[0.08] bg-white dark:bg-ink-900 text-ink-300"
+                            }`}
+                          >
+                            Bottom Kitchen (H−33 · Y−16.5)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateCustom((prev) => ({
+                                ...prev,
+                                boxType: "top",
+                                structureOverride: { ...(prev.structureOverride ?? {}), topPriority: "underpass", bottomPriority: "underpass" },
+                              }))
+                            }
+                            className={`rounded border px-2.5 py-0.5 text-[11px] font-medium ${
+                              isTop
+                                ? "border-sky-500 bg-sky-500/15 text-sky-800 dark:text-sky-200"
+                                : "border-slate-200 dark:border-white/[0.08] bg-white dark:bg-ink-900 text-ink-300"
+                            }`}
+                          >
+                            Top Kitchen (W−33 · Y−0)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateCustom((prev) => ({
+                                ...prev,
+                                boxType: "sink",
+                                topRailDepth: prev.topRailDepth ?? DEFAULT_SINK_RAIL_DEPTH_MM,
+                                structureOverride: { ...(prev.structureOverride ?? {}), topPriority: "underpass", bottomPriority: "overpass" },
+                              }))
+                            }
+                            className={`rounded border px-2.5 py-0.5 text-[11px] font-medium ${
+                              isSink
+                                ? "border-amber-500 bg-amber-500/15 text-amber-800 dark:text-amber-200"
+                                : "border-slate-200 dark:border-white/[0.08] bg-white dark:bg-ink-900 text-ink-300"
+                            }`}
+                          >
+                            Kitchen Sink (3×80 Top)
+                          </button>
+                          {isNarrowEmptyCabinet(customCab) && (
+                            <span className="rounded border border-amber-500/40 bg-amber-50 dark:bg-amber-400/10 px-2 py-0.5 text-[10.5px] font-medium text-amber-800 dark:text-amber-200">
+                              &lt; 200mm W or D: empty cabinet, no back
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-3 text-[11px]">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-ink-400">Top:</span>
+                            {isSink ? (
+                              <>
+                                <span className="font-mono text-amber-700 dark:text-amber-300">3×</span>
+                                <Num
+                                  className="!w-[56px] !py-0.5 !text-[11px]"
+                                  min={40}
+                                  value={resolvedTopRailDepth(customCab)}
+                                  onChange={(v) => updateCustom((prev) => ({ ...prev, topRailDepth: Math.max(40, Math.round(v)) }))}
+                                />
+                                <span className="text-ink-400">mm</span>
+                              </>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => updateCustom((prev) => ({ ...prev, topPanelMode: "full" }))}
+                                  className={`rounded border px-2 py-0.5 ${customCab.topPanelMode !== "rails" ? "border-sky-500 bg-sky-500/15 text-sky-800 dark:text-sky-200" : "border-slate-200 dark:border-white/[0.08] bg-white dark:bg-ink-900 text-ink-300"}`}
+                                >
+                                  Full
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => updateCustom((prev) => ({ ...prev, topPanelMode: "rails", topRailDepth: prev.topRailDepth ?? DEFAULT_STRETCHER_RAIL_DEPTH_MM }))}
+                                  className={`rounded border px-2 py-0.5 ${customCab.topPanelMode === "rails" ? "border-sky-500 bg-sky-500/15 text-sky-800 dark:text-sky-200" : "border-slate-200 dark:border-white/[0.08] bg-white dark:bg-ink-900 text-ink-300"}`}
+                                >
+                                  2 Rails
+                                </button>
+                                {customCab.topPanelMode === "rails" && (
+                                  <Num
+                                    className="!w-[56px] !py-0.5 !text-[11px]"
+                                    min={40}
+                                    value={resolvedTopRailDepth(customCab)}
+                                    onChange={(v) => updateCustom((prev) => ({ ...prev, topRailDepth: Math.max(40, Math.round(v)) }))}
+                                  />
+                                )}
+                              </>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-ink-400">Bottom:</span>
+                            <button
+                              type="button"
+                              onClick={() => updateCustom((prev) => ({ ...prev, bottomPanelMode: "full" }))}
+                              className={`rounded border px-2 py-0.5 ${customCab.bottomPanelMode !== "rails" ? "border-sky-500 bg-sky-500/15 text-sky-800 dark:text-sky-200" : "border-slate-200 dark:border-white/[0.08] bg-white dark:bg-ink-900 text-ink-300"}`}
+                            >
+                              Full
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => updateCustom((prev) => ({ ...prev, bottomPanelMode: "rails", bottomRailDepth: prev.bottomRailDepth ?? DEFAULT_STRETCHER_RAIL_DEPTH_MM }))}
+                              className={`rounded border px-2 py-0.5 ${customCab.bottomPanelMode === "rails" ? "border-sky-500 bg-sky-500/15 text-sky-800 dark:text-sky-200" : "border-slate-200 dark:border-white/[0.08] bg-white dark:bg-ink-900 text-ink-300"}`}
+                            >
+                              2 Rails
+                            </button>
+                            {customCab.bottomPanelMode === "rails" && (
+                              <Num
+                                className="!w-[56px] !py-0.5 !text-[11px]"
+                                min={40}
+                                value={resolvedBottomRailDepth(customCab)}
+                                onChange={(v) => updateCustom((prev) => ({ ...prev, bottomRailDepth: Math.max(40, Math.round(v)) }))}
+                              />
+                            )}
+                          </div>
+                        </div>
                       </div>
                     );
                   })()}
 
-                  {customCab.hasBack !== false && customCab.width >= 200 && (
+                  {customCab.hasBack !== false && !isNarrowEmptyCabinet(customCab) && (
                     <div className="flex items-center gap-2 text-[11.5px]">
                       <span className="text-ink-400">Back sheet:</span>
                       {(["veneer", "plywood"] as const).map((bm) => (
@@ -1222,7 +1319,7 @@ export function QuickAddWizardModal({
                                           ...activeCol.drawers,
                                           mkDrawer(180, {
                                             slideDepthCm: slideCm,
-                                            frontMdf: true,
+                                            frontMdf: false,
                                             hidden: colKind === "hidden-drawers",
                                             ...(defaultProfId ? assignDrawerProfile(defaultProfId, settings) : {}),
                                           }),
@@ -1496,7 +1593,7 @@ export function QuickAddWizardModal({
 
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                     <Field label="Width (mm)">
-                      <Num min={120} value={width} onChange={(v) => setWidth(Math.max(120, Math.round(v)))} />
+                      <Num min={40} value={width} onChange={(v) => setWidth(Math.max(40, Math.round(v)))} />
                     </Field>
                     <Field label="Box Height (mm)">
                       <Num min={80} value={boxH} onChange={(v) => setBoxH(Math.max(80, Math.round(v)))} />
@@ -1512,7 +1609,7 @@ export function QuickAddWizardModal({
                       />
                     </Field>
                     <Field label="Depth (mm)">
-                      <Num min={100} value={depth} onChange={(v) => setDepth(Math.max(100, Math.round(v)))} />
+                      <Num min={40} value={depth} onChange={(v) => setDepth(Math.max(40, Math.round(v)))} />
                     </Field>
                   </div>
 

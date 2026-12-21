@@ -1,8 +1,8 @@
 import { modelBounds } from "../src/three/bounds";
 import { layout3DCabs } from "../src/lib/layout3d";
-import { DEFAULT_PLY_ID, DEFAULT_SETTINGS, applyWaste, bomOrderQty, bomWasteItem, doorHingeCount, duplicateCabinet, makeCabinet, migrateSettings, plyMaterialById, wastePctOf } from "../src/lib/defaults";
+import { DEFAULT_PLY_ID, DEFAULT_SETTINGS, applyWaste, bomOrderQty, bomWasteItem, doorHingeCount, duplicateCabinet, makeCabinet, migrateSettings, mkDrawer, plyMaterialById, wastePctOf } from "../src/lib/defaults";
 import { buildDxf, buildDxfForSheet } from "../src/lib/dxf";
-import { buildSideSvg, layoutCabs, overlapBoxes, panelPositions } from "../src/tabs/View2DTab";
+import { buildFrontSvg, buildSideSvg, layoutCabs, overlapBoxes, panelPositions } from "../src/tabs/View2DTab";
 import { bomReportHtml, cutListCsv, frontElevationHtml, frontElevationDxf, frontElevationSvg, projectJson, readProjectFile } from "../src/lib/export";
 import { explodedReportHtml } from "../src/lib/explodedReport";
 import { bomCostKey, formatBomMoney, normalizeBomCurrency, sanitizeBomUnitCosts } from "../src/lib/bomCosting";
@@ -10,13 +10,13 @@ import * as THREE from "three";
 import { OBJExporter } from "three/examples/jsm/exporters/OBJExporter.js";
 import { allParts, allPartsMerged, allProjectPartsMerged, applyManualRotation, backThkOf, bandLengthMm, canonicalPartId, carcassDepth, coverCenterX, coverPanelDims, doorDims, doorMaterial, drillOps, frontThk, fullDoorAutoDims, generateCabinetParts, generatePanelParts, glassDoorRefs, kickH, partToggleId, railShelfYs, resolveSlidePatternX, rotatePartManual, rotatePartOnce, stackOn, stackedHeights, totalBandingM, validateCabinet } from "../src/lib/model";
 import type { Cabinet, PanelItem, Part } from "../src/types";
-import { nestParts, layoutIsValid, sheetDimsFor, drawerSlideGrooveGeometry } from "../src/lib/nesting";
+import { nestParts, layoutIsValid, sheetDimsFor, drawerSlideGrooveGeometry, computeSafeWholeSheetShift, computeSheetShiftSlack, NEST_SHIFT_HEADROOM_MM } from "../src/lib/nesting";
 import type { Settings } from "../src/types";
 import { buildCabinetGroup } from "../src/three/scene";
 import { captureCabinetShots } from "../src/lib/cabShots";
 import { reNestUnlockedPartsOnSheet } from "../src/lib/camEngine";
 import { cncSheetDefaultStartNodes } from "../src/lib/gcode";
-import { createIzzat12ToolPreset, createQarnawi20ToolPreset } from "../src/lib/atcTools";
+import { createIzzat12ToolPreset, createQarnawi20ToolPreset, safeMarginForCutBit } from "../src/lib/atcTools";
 import { IZZAT_METHOD_ID, QARNAWI_METHOD_ID } from "../src/lib/polyboard";
 
 /* Node has no DOM — scene.ts bakes textures / label sprites on a 2D canvas.
@@ -119,20 +119,20 @@ const S: Settings = { ...DEFAULT_SETTINGS };
 {
   const base = makeCabinet("base", 600, 720, 560, "DefaultBase");
   const baseDrawers = base.rows[0].columns[0].drawers;
-  check("base default has three visible drawers", baseDrawers.length === 3 && baseDrawers.every((drawer) => drawer.frontMdf) && base.hasFronts);
+  check("base default has three drawers (Front MDF OFF by default)", baseDrawers.length === 3 && baseDrawers.every((drawer) => !drawer.frontMdf) && !base.hasFronts);
   check("base drawer fronts fill the cabinet section", baseDrawers.reduce((sum, drawer) => sum + drawer.frontHeight, 0) === base.rows[0].h);
   const tall = makeCabinet("tall", 600, 2100, 560, "DefaultOvenTower");
   check("oven tower has standard drawer and appliance zones", JSON.stringify(tall.rows.map((section) => section.h)) === "[300,300,600,400,500]");
-  check("oven tower has two 300mm drawer fronts", tall.rows.slice(0, 2).every((section) => section.columns[0].drawers[0]?.frontHeight === 300 && section.columns[0].drawers[0]?.frontMdf));
+  check("oven tower has two 300mm drawers (Front MDF OFF by default)", tall.rows.slice(0, 2).every((section) => section.columns[0].drawers[0]?.frontHeight === 300 && !section.columns[0].drawers[0]?.frontMdf));
   check("oven and microwave zones are open", [tall.rows[2], tall.rows[3]].every((section) => section.columns[0].drawers.length === 0 && section.columns[0].shelves === 0));
   check("oven tower top storage has a shelf", (tall.rows[4]?.columns[0].shelves ?? 0) > 0);
   const doorBase = makeCabinet("doorBase", 600, 720, 560, "DefaultDoorBase");
-  check("door base has double doors and a shelf", doorBase.rows[0].columns[0].door?.type === "double" && doorBase.rows[0].columns[0].shelves > 0 && doorBase.hasFronts);
+  check("door base has double doors and a shelf (hasFronts OFF by default)", doorBase.rows[0].columns[0].door?.type === "double" && doorBase.rows[0].columns[0].shelves > 0 && !doorBase.hasFronts);
   const sinkBase = makeCabinet("sinkBase", 900, 720, 560, "DefaultSinkBase");
   check("sink base has double doors and clear interior", sinkBase.rows[0].columns[0].door?.type === "double" && sinkBase.rows[0].columns[0].shelves === 0);
   const cooktopBase = makeCabinet("cooktopBase", 800, 720, 560, "DefaultCooktopBase");
   const cooktopDrawers = cooktopBase.rows[0].columns[0].drawers;
-  check("cooktop base has shallow top and two deep drawers", cooktopDrawers.length === 3 && cooktopDrawers[0].frontHeight < cooktopDrawers[1].frontHeight && cooktopDrawers.every((drawer) => drawer.frontMdf));
+  check("cooktop base has shallow top and two deep drawers (Front MDF OFF by default)", cooktopDrawers.length === 3 && cooktopDrawers[0].frontHeight < cooktopDrawers[1].frontHeight && cooktopDrawers.every((drawer) => !drawer.frontMdf));
   const openWall = makeCabinet("openWall", 600, 720, 350, "DefaultOpenWall");
   check("open wall cabinet has open shelves", openWall.rows[0].columns[0].shelves >= 2 && !openWall.hasFronts);
   const fridge = makeCabinet("fridgeHousing", 900, 2100, 650, "DefaultFridgeHousing");
@@ -1798,6 +1798,128 @@ const overrideRoundTrip = (async () => {
   const mergedWithCustom = allProjectPartsMerged([], qS, null, {}, [customPanel]);
   const foundCustom = mergedWithCustom.find((p) => p.cabId === "panel:cut-custom-1");
   check("Cut List custom part flows with exact size, material, qty & grain", !!foundCustom && Math.min(foundCustom.w, foundCustom.h) === 90 && Math.max(foundCustom.w, foundCustom.h) === 720 && foundCustom.thickness === 19 && foundCustom.material === "mdf" && foundCustom.qty === 2 && foundCustom.grain === true, JSON.stringify(foundCustom));
+
+  // 10. Width < 100mm (e.g. 80mm) stays 80mm and is not clamped to 100/120
+  const narrow80 = makeCabinet("base", 80, 720, 560, "Spice 80", qS);
+  check("Width 80mm preserved in makeCabinet", narrow80.width === 80, `got ${narrow80.width}`);
+
+  // 11. Front MDF default is OFF on both new cabinet and new drawer
+  check("makeCabinet defaults hasFronts=false", narrow80.hasFronts === false, `got ${narrow80.hasFronts}`);
+  const freshDrawer = mkDrawer(180);
+  check("mkDrawer defaults frontMdf=false", freshDrawer.frontMdf === false, `got ${freshDrawer.frontMdf}`);
+
+  // 12. Depth < 200mm (199mm) suppresses back, shelves, and rail holes; 200mm restores them
+  const mkDepthTest = (d: number): Cabinet => {
+    const c = makeCabinet("wall", 600, 720, d, `Depth ${d}`, qS);
+    c.hasBack = true;
+    c.rows = [{ id: "rd", h: 720, columns: [{ id: "cd", width: 0, shelves: 2, shelfMode: "auto", rail: "suits", door: null, drawers: [], fixed: false, sub: [] }] }];
+    return c;
+  };
+  const partsD199 = generateCabinetParts(mkDepthTest(199), qS);
+  const sideD199 = partsD199.find((p) => p.name === "Side panel L")!;
+  check("Depth 199mm: no back, no shelves, no rail holes", !partsD199.some((p) => /back|shelf/i.test(p.name)) && sideD199.holes.length === 0, partsD199.map((p) => p.name).join(","));
+  const partsD200 = generateCabinetParts(mkDepthTest(200), qS);
+  check("Depth 200mm: restores back and shelves", partsD200.some((p) => p.name === "Back") && partsD200.some((p) => p.name.startsWith("Shelf")), partsD200.map((p) => p.name).join(","));
+
+  // 13. Independent Top & Bottom 2-Rail Stretchers (e.g. 800×100×2 top, 800×120×2 bottom)
+  const railCab = mkQKitchen({ topPriority: "overpass", bottomPriority: "overpass" }, 800);
+  railCab.height = 720;
+  railCab.kickHeight = 0;
+  railCab.hasToeKick = false;
+  railCab.depth = 530;
+  railCab.hasBack = false;
+  railCab.hasFronts = false;
+  railCab.topPanelMode = "rails";
+  railCab.topRailDepth = 100;
+  railCab.bottomPanelMode = "rails";
+  railCab.bottomRailDepth = 120;
+  const railParts = generateCabinetParts(railCab, qS);
+  const topRails = railParts.find((p) => p.name === "Top rail");
+  const botRails = railParts.find((p) => p.name === "Bottom rail");
+  check("2-Rail Top emits qty=2, 800×100", !!topRails && topRails.qty === 2 && topRails.w === 800 && topRails.h === 100, JSON.stringify(topRails));
+  check("2-Rail Bottom emits qty=2, 800×120", !!botRails && botRails.qty === 2 && botRails.w === 800 && botRails.h === 120, JSON.stringify(botRails));
+
+  // 14. Kitchen Sink cabinet: Bottom = W (800×530), Sides = H−16.5 (703.5×530), Top = 3× (W−33)×80 (767×80)
+  const sinkCab = mkQKitchen({ topPriority: "underpass", bottomPriority: "overpass" }, 800);
+  sinkCab.boxType = "sink";
+  sinkCab.height = 720;
+  sinkCab.kickHeight = 0;
+  sinkCab.hasToeKick = false;
+  sinkCab.depth = 530;
+  sinkCab.hasBack = false;
+  sinkCab.hasFronts = false;
+  const sinkParts = generateCabinetParts(sinkCab, qS);
+  const sinkBot = sinkParts.find((p) => p.name === "Bottom");
+  const sinkSideL = sinkParts.find((p) => p.name === "Side panel L");
+  const sinkTopRails = sinkParts.find((p) => p.name === "Top sink rail");
+  check("Kitchen Sink Bottom = 800×530", !!sinkBot && sinkBot.w === 800 && sinkBot.h === 530, JSON.stringify(sinkBot));
+  check("Kitchen Sink Side = 703.5×530", !!sinkSideL && sinkSideL.h === 703.5 && sinkSideL.w === 530, JSON.stringify(sinkSideL));
+  check("Kitchen Sink Top = 3× 767×80", !!sinkTopRails && sinkTopRails.qty === 3 && sinkTopRails.w === 767 && sinkTopRails.h === 80, JSON.stringify(sinkTopRails));
+
+  // 15. 2D Front & Side SVGs include inter-cabinet gap badge and sink rail annotation
+  const cabA = makeCabinet("base", 600, 720, 560, "A", qS);
+  cabA.layout = { x: 0, y: 0 };
+  const cabB = makeCabinet("base", 600, 720, 560, "B", qS);
+  cabB.layout = { x: 650, y: 0 };
+  const frontWithGap = buildFrontSvg([cabA, cabB], qS);
+  check("2D Front SVG draws inter-cabinet gap dimension (gap 50)", frontWithGap.includes("gap 50"), "missing gap 50 label");
+  const sideWithSink = buildSideSvg([sinkCab], qS);
+  check("2D Side SVG shows SINK 3×80 annotation", sideWithSink.includes("SINK 3×80"), "missing SINK 3×80");
+}
+
+// 16. 4.01/6.01mm cut-bit margins & +10mm X/Y shift headroom (never adds a new sheet)
+{
+  check("safeMarginForCutBit(4) === 4.01", safeMarginForCutBit(4) === 4.01, String(safeMarginForCutBit(4)));
+  check("safeMarginForCutBit(6) === 6.01", safeMarginForCutBit(6) === 6.01, String(safeMarginForCutBit(6)));
+  check("DEFAULT_SETTINGS.sheetMargin === 4.01", DEFAULT_SETTINGS.sheetMargin === 4.01, String(DEFAULT_SETTINGS.sheetMargin));
+  check("DEFAULT_SETTINGS.partClearance === 4.01", DEFAULT_SETTINGS.partClearance === 4.01, String(DEFAULT_SETTINGS.partClearance));
+
+  const roomyS: Settings = {
+    ...DEFAULT_SETTINGS,
+    sheetW: 1220,
+    sheetH: 2440,
+    bitDiameter: 4,
+    sheetMargin: 4.01,
+    partClearance: 4.01,
+    grainLock: false,
+  };
+  const roomyParts: Part[] = [
+    { id: "rm-1", cabId: "cab-rm", cabName: "T", name: "Side", material: "plywood", thickness: 18, w: 560, h: 720, qty: 2, band: [0, 0, 0, 0], holes: [], grooves: [] },
+  ];
+  const roomyNest = nestParts(roomyParts, roomyS)[0];
+  check("Roomy nest stays on 1 sheet", roomyNest.sheets.length === 1, `got ${roomyNest.sheets.length}`);
+  const roomySlack = computeSheetShiftSlack(roomyNest.sheets[0], roomyS);
+  check("Roomy nest reserves +10mm X & Y shift headroom", roomySlack.canShiftBoth10, JSON.stringify(roomySlack));
+  const roomyShift = computeSafeWholeSheetShift(roomyNest.sheets[0], roomyS, NEST_SHIFT_HEADROOM_MM, NEST_SHIFT_HEADROOM_MM);
+  check("Roomy safe shift returns full dx=10, dy=10", roomyShift.dx === 10 && roomyShift.dy === 10, JSON.stringify(roomyShift));
+  const allInsideAfterShift = roomyNest.sheets[0].placed.every((p) => {
+    const l = roomyS.sheetMargin + p.x + roomyShift.dx;
+    const b = roomyS.sheetMargin + p.y + roomyShift.dy;
+    return (
+      l >= roomySlack.minEdge - 1e-4 &&
+      b >= roomySlack.minEdge - 1e-4 &&
+      l + p.w <= 1220 - roomySlack.minEdge + 1e-4 &&
+      b + p.h <= 2440 - roomySlack.minEdge + 1e-4
+    );
+  });
+  check("Roomy sheet parts stay inside 4.01mm safe bounds after +10X/+10Y shift", allInsideAfterShift, "part exceeded safe edge");
+
+  const tightS: Settings = {
+    ...DEFAULT_SETTINGS,
+    sheetW: 1220,
+    sheetH: 2440,
+    bitDiameter: 6,
+    sheetMargin: 6.01,
+    partClearance: 6.01,
+    grainLock: false,
+  };
+  const tightParts: Part[] = [
+    { id: "tg-1", cabId: "cab-tg", cabName: "T", name: "Full panel", material: "plywood", thickness: 18, w: 1207.9, h: 2427.9, qty: 1, band: [0, 0, 0, 0], holes: [], grooves: [], grain: false },
+  ];
+  const tightNest = nestParts(tightParts, tightS)[0];
+  check("Tight 6mm sheet never adds a new sheet", tightNest.sheets.length === 1 && tightNest.unplaced === 0, JSON.stringify({ sheets: tightNest.sheets.length, unplaced: tightNest.unplaced }));
+  const tightShift = computeSafeWholeSheetShift(tightNest.sheets[0], tightS, NEST_SHIFT_HEADROOM_MM, NEST_SHIFT_HEADROOM_MM);
+  check("Tight 6mm sheet clamps shift to available slack (< 1mm)", tightShift.dx < 1 && tightShift.dy < 1, JSON.stringify(tightShift));
 }
 
 Promise.all([autoShotTest, roundTripPanels, drawerRegression, overrideRoundTrip]).then(() => {

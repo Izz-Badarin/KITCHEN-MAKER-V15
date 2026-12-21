@@ -24,6 +24,8 @@ import {
   kitchenHiddenDeductMm,
   railShelfYs,
   resolveHiddenDrawerBox,
+  resolvedBottomRailDepth,
+  resolvedTopRailDepth,
   sidePanelOutline,
   stackOn,
   stackedHeights,
@@ -92,7 +94,7 @@ const DEFAULT_SETTINGS_FALLBACK: Settings = {
   railSuitsH: 1100, railDressesH: 1750, railDouble1: 1000, railDouble2: 2000, railShelfGap: 60,
   hingeCupDiameter: 35, hingeCupDepth: 12.5, hingeCupEdge: 21.5, mdfFinish: "white",
   glassColor: "#bcd8e8", glassOpacity: 0.32, frameColor: "#c9ccd4",
-  sheetMargin: 10, partClearance: 4.1, maxSheets: 50, timeBudget: 5, sheetFullThreshold: 0.9,
+  sheetMargin: 10, partClearance: 4.01, maxSheets: 50, timeBudget: 5, sheetFullThreshold: 0.9,
   grainLock: false, nestFrom: "bottom left", nestDirection: "Y", minOffcut: 300, railShelfMinGap: 250,
   colorPlywood: "#c29b6c", colorMdf: "#d6cfc3", colorBack: "#9a8268", colorKick: "#b28a5d", colorEdge: "#0284c7",
   opacityPlywood: 1, opacityMdf: 1, opacityBack: 1, opacityKick: 1,
@@ -650,13 +652,44 @@ function buildWing3D(
     }
   }
 
-  // bottom & top panels honoring Overpass / Underpass joint priority
-  const bottom = box(joint.bottomW, T, d, panelMat("bottom", joint.bottomW, d, false, true), "carcass", true, "bottom");
-  bottom.position.set(w / 2, T / 2, d / 2);
-  wg.add(bottom);
-  const top = box(joint.topW, T, d, panelMat("top", joint.topW, d, false, true), "carcass", true, "top");
-  top.position.set(w / 2, BH - T / 2, d / 2);
-  wg.add(top);
+  // bottom & top panels honoring Overpass / Underpass, 2-rail stretchers, and 3-rail Kitchen Sink top
+  if (cab.bottomPanelMode === "rails") {
+    const botRailD = Math.min(d, resolvedBottomRailDepth(cab));
+    const rearBotRail = box(joint.bottomW, T, botRailD, panelMat("bottom", joint.bottomW, botRailD, false, true), "carcass", true, "bottom");
+    rearBotRail.position.set(w / 2, T / 2, botRailD / 2);
+    wg.add(rearBotRail);
+    const frontBotRail = box(joint.bottomW, T, botRailD, panelMat("bottom", joint.bottomW, botRailD, false, true), "carcass", true, "bottom");
+    frontBotRail.position.set(w / 2, T / 2, d - botRailD / 2);
+    wg.add(frontBotRail);
+  } else {
+    const bottom = box(joint.bottomW, T, d, panelMat("bottom", joint.bottomW, d, false, true), "carcass", true, "bottom");
+    bottom.position.set(w / 2, T / 2, d / 2);
+    wg.add(bottom);
+  }
+  if (cab.boxType === "sink") {
+    const sinkRailD = Math.min(d, resolvedTopRailDepth(cab));
+    const frontFlat = box(joint.topW, T, sinkRailD, panelMat("top", joint.topW, sinkRailD, false, true), "carcass", true, "top");
+    frontFlat.position.set(w / 2, BH - T / 2, d - sinkRailD / 2);
+    wg.add(frontFlat);
+    const frontApron = box(joint.topW, sinkRailD, T, panelMat("top", joint.topW, sinkRailD, false, true), "carcass", true, "top");
+    frontApron.position.set(w / 2, BH - T - sinkRailD / 2, d - T / 2);
+    wg.add(frontApron);
+    const rearFlat = box(joint.topW, T, sinkRailD, panelMat("top", joint.topW, sinkRailD, false, true), "carcass", true, "top");
+    rearFlat.position.set(w / 2, BH - T / 2, sinkRailD / 2);
+    wg.add(rearFlat);
+  } else if (cab.topPanelMode === "rails") {
+    const topRailD = Math.min(d, resolvedTopRailDepth(cab));
+    const rearTopRail = box(joint.topW, T, topRailD, panelMat("top", joint.topW, topRailD, false, true), "carcass", true, "top");
+    rearTopRail.position.set(w / 2, BH - T / 2, topRailD / 2);
+    wg.add(rearTopRail);
+    const frontTopRail = box(joint.topW, T, topRailD, panelMat("top", joint.topW, topRailD, false, true), "carcass", true, "top");
+    frontTopRail.position.set(w / 2, BH - T / 2, d - topRailD / 2);
+    wg.add(frontTopRail);
+  } else {
+    const top = box(joint.topW, T, d, panelMat("top", joint.topW, d, false, true), "carcass", true, "top");
+    top.position.set(w / 2, BH - T / 2, d / 2);
+    wg.add(top);
+  }
 
   if (effectiveHasBack(cab)) {
     const backT = backThkOf(cab, S);

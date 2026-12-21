@@ -30,8 +30,8 @@ export const MIN_CNC_PLUNGE_RATE = 5000;
 
 /** Minimum sheet-edge margin (mm) so the full outer cutter sweep of any bit stays inside raw stock with zero overhang and maximum sheet yield. */
 export function safeMarginForCutBit(bitDiameter: number): number {
-  if (!Number.isFinite(bitDiameter) || bitDiameter <= 0) return 4.1;
-  return Number((bitDiameter + 0.1).toFixed(2));
+  if (!Number.isFinite(bitDiameter) || bitDiameter <= 0) return 4.01;
+  return Number((bitDiameter + 0.01).toFixed(2));
 }
 
 /** Tool setup values read from the supplied ATC TOOLS.tdb records (rates are mm/sec). */

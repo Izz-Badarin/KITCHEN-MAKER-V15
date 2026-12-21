@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { Columns3, ArrowDownUp, Rows3, Layers, ScanEye, PanelTop } from "lucide-react";
 import type { Cabinet, ColumnSpec, RowSpec, Settings } from "../types";
-import { backThkOf, boxHeight, carcassDepth, columnLayout, doorDims, drawerBank, effectiveCarcassDepth, effectiveHasBack, frontThk, isNarrowEmptyCabinet, kickH, resolveHiddenDrawerBox, stackOn } from "../lib/model";
+import { backThkOf, boxHeight, carcassDepth, columnLayout, doorDims, drawerBank, effectiveCarcassDepth, effectiveHasBack, frontThk, isNarrowEmptyCabinet, kickH, resolveHiddenDrawerBox, resolvedBottomRailDepth, resolvedTopRailDepth, stackOn } from "../lib/model";
 import { resolveCabinetMethod, solveCarcassJoints } from "../lib/polyboard";
 import { mkColumn, mkDrawer, slideDepthForCabinet, uid } from "../lib/defaults";
 import { manualShelfPositions, splitColumnIntoRows } from "../lib/editCabinet";
@@ -69,11 +69,17 @@ export function CadSplit2DCanvas({
   const fThk = frontThk(cabinet, settings);
   const bThk = backThkOf(cabinet, settings);
   const joints = useMemo(() => solveCarcassJoints(cabinet, settings, method, BH, fThk, bThk), [cabinet, settings, method, BH, fThk, bThk]);
-  const W = Math.max(120, cabinet.width);
-  const H = Math.max(120, cabinet.height);
-  const D = Math.max(80, cabinet.depth);
+  const W = Math.max(40, cabinet.width);
+  const H = Math.max(40, cabinet.height);
+  const D = Math.max(40, cabinet.depth);
   const carcD = Math.round(effectiveCarcassDepth(cabinet, settings));
   const rawCarcD = Math.round(carcassDepth(cabinet, settings));
+  const isSinkBox = cabinet.boxType === "sink";
+  const topRailsMode = !isSinkBox && cabinet.topPanelMode === "rails";
+  const botRailsMode = cabinet.bottomPanelMode === "rails";
+  const topRailD = Math.min(carcD, resolvedTopRailDepth(cabinet));
+  const botRailD = Math.min(carcD, resolvedBottomRailDepth(cabinet));
+  const narrowEmpty = isNarrowEmptyCabinet(cabinet);
 
   // Clean Light CAD drafting schematic palette
   const palette = useMemo(
@@ -88,14 +94,86 @@ export function CadSplit2DCanvas({
       zoneActiveStroke: isDark ? "#38bdf8" : "#0284c7",
       panelSelFill: isDark ? "rgba(251, 146, 60, 0.34)" : "rgba(234, 88, 12, 0.22)",
       panelSelStroke: isDark ? "#fb923c" : "#c2410c",
-      dimStroke: isDark ? "#94a3b8" : "#64748b",
-      dimText: isDark ? "#e2e8f0" : "#0f172a",
+      dimStroke: isDark ? "#7dd3fc" : "#0369a1",
+      dimText: isDark ? "#f1f5f9" : "#0f172a",
+      pillBg: isDark ? "#0d1729" : "#ffffff",
+      pillBorder: isDark ? "#334155" : "#94a3b8",
+      gapStroke: isDark ? "#fbbf24" : "#b45309",
+      gapText: isDark ? "#fde68a" : "#92400e",
       accentText: isDark ? "#7dd3fc" : "#0369a1",
       mutedFill: isDark ? "#132036" : "#e2e8f0",
       backFill: isDark ? "#243652" : "#cbd5e1",
     }),
     [isDark],
   );
+
+  // Crisp CAD pill-backed dimension helper (always readable over panels/grids)
+  const renderDimPill = (cx: number, cy: number, text: string, color: string, fontSize = 18, rotateDeg = 0) => {
+    const estW = Math.max(36, text.length * fontSize * 0.64 + 14);
+    const estH = fontSize + 10;
+    return (
+      <g
+        transform={rotateDeg ? `rotate(${rotateDeg} ${cx} ${cy})` : undefined}
+        style={{ pointerEvents: "none" }}
+      >
+        <rect
+          x={cx - estW / 2}
+          y={cy - estH / 2}
+          width={estW}
+          height={estH}
+          rx={5}
+          fill={palette.pillBg}
+          stroke={color}
+          strokeWidth={1.3}
+        />
+        <text
+          x={cx}
+          y={cy + fontSize * 0.34}
+          textAnchor="middle"
+          fontSize={fontSize}
+          fontFamily="monospace"
+          fontWeight={700}
+          fill={color}
+        >
+          {text}
+        </text>
+      </g>
+    );
+  };
+
+  const renderDimH = (x1: number, x2: number, y: number, text: string, color: string, fontSize = 18, tickExt = 10) => {
+    if (x2 - x1 < 4) return null;
+    const mx = (x1 + x2) / 2;
+    const aw = Math.min(8, (x2 - x1) / 4);
+    return (
+      <g style={{ pointerEvents: "none" }}>
+        <line x1={x1} y1={y - tickExt} x2={x1} y2={y + tickExt} stroke={color} strokeWidth={1.5} opacity={0.85} />
+        <line x1={x2} y1={y - tickExt} x2={x2} y2={y + tickExt} stroke={color} strokeWidth={1.5} opacity={0.85} />
+        <line x1={x1} y1={y} x2={x2} y2={y} stroke={color} strokeWidth={1.6} />
+        <polygon points={`${x1},${y} ${x1 + aw},${y - aw * 0.5} ${x1 + aw},${y + aw * 0.5}`} fill={color} />
+        <polygon points={`${x2},${y} ${x2 - aw},${y - aw * 0.5} ${x2 - aw},${y + aw * 0.5}`} fill={color} />
+        {renderDimPill(mx, y, text, color, fontSize)}
+      </g>
+    );
+  };
+
+  const renderDimV = (x: number, y1: number, y2: number, text: string, color: string, fontSize = 17, tickExt = 10) => {
+    const top = Math.min(y1, y2);
+    const bot = Math.max(y1, y2);
+    if (bot - top < 8) return null;
+    const my = (top + bot) / 2;
+    const aw = Math.min(8, (bot - top) / 4);
+    return (
+      <g style={{ pointerEvents: "none" }}>
+        <line x1={x - tickExt} y1={top} x2={x + tickExt} y2={top} stroke={color} strokeWidth={1.5} opacity={0.85} />
+        <line x1={x - tickExt} y1={bot} x2={x + tickExt} y2={bot} stroke={color} strokeWidth={1.5} opacity={0.85} />
+        <line x1={x} y1={top} x2={x} y2={bot} stroke={color} strokeWidth={1.6} />
+        <polygon points={`${x},${top} ${x - aw * 0.5},${top + aw} ${x + aw * 0.5},${top + aw}`} fill={color} />
+        <polygon points={`${x},${bot} ${x - aw * 0.5},${bot - aw} ${x + aw * 0.5},${bot - aw}`} fill={color} />
+        {renderDimPill(x, my, text, color, fontSize, -90)}
+      </g>
+    );
+  };
 
   // Build effective rows with live drag preview (if dragging a horizontal row seam)
   const effectiveRows: RowSpec[] = useMemo(() => {
@@ -117,14 +195,14 @@ export function CadSplit2DCanvas({
     });
   };
 
-  // Padding around drawing inside viewBox (in mm)
-  const padL = 78;
-  const padR = 54;
-  const padT = 44;
-  const padB = 56;
+  // Padding around drawing inside viewBox (in mm) — room for crisp multi-tier dims
+  const padL = 96;
+  const padR = 88;
+  const padT = 76;
+  const padB = 64;
   const geomW = viewMode === "front" ? W : D;
-  const vbW = geomW + padL + padR;
-  const vbH = H + padT + padB;
+  const vbW = Math.max(360, geomW + padL + padR);
+  const vbH = Math.max(300, H + padT + padB);
 
   const clientDeltaToMm = (dxPx: number, dyPx: number) => {
     const svg = svgRef.current;
@@ -540,7 +618,7 @@ export function CadSplit2DCanvas({
                           strokeDasharray={isZoneActive ? "8 4" : undefined}
                         />
 
-                        {/* Shelves (clickable panelKey: shelf:${col.id}:${si}) */}
+                        {/* Shelves (clickable panelKey: shelf:${col.id}:${si}) + vertical gap callouts */}
                         {shelvesYs.map((shY, si) => {
                           const pKey = `shelf:${col.id}:${si}`;
                           const sel = isPanelSel(pKey);
@@ -561,6 +639,37 @@ export function CadSplit2DCanvas({
                             />
                           );
                         })}
+                        {shelvesYs.length > 0 && cellW >= 80 && (() => {
+                          const sorted = [...shelvesYs].sort((a, b) => a - b);
+                          const innerTopBound = ri === effectiveRows.length - 1 ? row.h - T : row.h - T / 2;
+                          const innerBotBound = ri === 0 ? T : T / 2;
+                          const segs: { y0: number; y1: number }[] = [];
+                          let prevTop = innerBotBound;
+                          sorted.forEach((shY) => {
+                            const shBot = shY - T / 2;
+                            if (shBot - prevTop >= 30) segs.push({ y0: prevTop, y1: shBot });
+                            prevTop = shY + T / 2;
+                          });
+                          if (innerTopBound - prevTop >= 30) segs.push({ y0: prevTop, y1: innerTopBound });
+                          const gx = cellX + cellW - Math.min(26, cellW * 0.2);
+                          return (
+                            <g style={{ pointerEvents: "none" }}>
+                              {segs.map((sg, sgi) => (
+                                <g key={`sgap-${col.id}-${sgi}`}>
+                                  {renderDimV(
+                                    gx,
+                                    sy(yBottom + sg.y1),
+                                    sy(yBottom + sg.y0),
+                                    `${Math.round(sg.y1 - sg.y0)}`,
+                                    palette.gapStroke,
+                                    13,
+                                    5,
+                                  )}
+                                </g>
+                              ))}
+                            </g>
+                          );
+                        })()}
 
                         {/* Hanging Rail */}
                         {railY !== null && (
@@ -580,7 +689,7 @@ export function CadSplit2DCanvas({
                         {/* Drawers (manual or auto-generated hidden drawer inner box) */}
                         {(() => {
                           const hBox = resolveHiddenDrawerBox(col, cabinet, settings, row.h);
-                          const drawersToDraw = col.drawers.length > 0 ? col.drawers : hBox.effectiveDrawers;
+                          const drawersToDraw = narrowEmpty ? [] : col.drawers.length > 0 ? col.drawers : hBox.effectiveDrawers;
                           if (drawersToDraw.length === 0) return null;
                           const insetPx = hBox.enabled ? Math.min(cellW * 0.25, hBox.sideInset) : 0;
                           const innerX = cellX + insetPx;
@@ -620,6 +729,13 @@ export function CadSplit2DCanvas({
                                         strokeWidth={3}
                                         strokeLinecap="round"
                                       />
+                                    )}
+                                    {fH >= 38 && innerW >= 70 && renderDimPill(
+                                      innerX + innerW / 2,
+                                      fTop + fH / 2,
+                                      dr.hidden ? `H ${Math.round(dr.frontHeight)}` : `${Math.round(dr.frontHeight)}mm`,
+                                      dr.hidden ? "#0284c7" : palette.dimText,
+                                      Math.min(15, Math.max(11, fH * 0.22)),
                                     )}
                                   </g>
                                 );
@@ -673,19 +789,18 @@ export function CadSplit2DCanvas({
                           </g>
                         )}
 
-                        {/* Internal Clear Dimension Label inside Cell */}
-                        <text
-                          x={cellX + cellW / 2}
-                          y={cellTopY + cellH / 2 + 6}
-                          textAnchor="middle"
-                          fontSize={Math.min(20, Math.max(12, Math.min(cellW, cellH) * 0.14))}
-                          fontFamily="monospace"
-                          fontWeight={600}
-                          fill={isZoneActive ? palette.zoneActiveStroke : palette.dimText}
-                          style={{ pointerEvents: "none" }}
-                        >
-                          {Math.round(cellW)}×{Math.round(row.h)}
-                        </text>
+                        {/* Internal Clear Dimension Label inside Cell (hidden when drawers show their own pills) */}
+                        {(() => {
+                          const hasDrawers = !narrowEmpty && col.drawers.length > 0;
+                          if (hasDrawers || cellW < 44 || cellH < 30) return null;
+                          return renderDimPill(
+                            cellX + cellW / 2,
+                            cellTopY + cellH / 2,
+                            `${Math.round(cellW)}×${Math.round(row.h)}`,
+                            isZoneActive ? palette.zoneActiveStroke : palette.dimText,
+                            Math.min(18, Math.max(11, Math.min(cellW, cellH) * 0.13)),
+                          );
+                        })()}
                       </g>
                     );
                   })}
@@ -827,39 +942,97 @@ export function CadSplit2DCanvas({
                 }}
               />
 
-              {/* Overall Technical Dimension Lines */}
-              {/* Top Width Dimension */}
-              <g stroke={palette.dimStroke} strokeWidth={1.3}>
-                <line x1={padL} y1={padT - 18} x2={padL + W} y2={padT - 18} />
-                <line x1={padL} y1={padT - 26} x2={padL} y2={padT - 6} />
-                <line x1={padL + W} y1={padT - 26} x2={padL + W} y2={padT - 6} />
-              </g>
-              <text x={padL + W / 2} y={padT - 24} textAnchor="middle" fontSize={20} fontFamily="monospace" fontWeight={700} fill={palette.dimText}>
-                {Math.round(W)} mm
-              </text>
+              {/* Kitchen Sink Front Vertical Apron Hint */}
+              {isSinkBox && (
+                <rect
+                  x={padL + topX0}
+                  y={sy(H - T)}
+                  width={Math.max(10, topW)}
+                  height={Math.min(BH - 2 * T, topRailD)}
+                  fill={isPanelSel("top") ? palette.panelSelFill : (isDark ? "rgba(56, 189, 248, 0.12)" : "rgba(2, 132, 199, 0.10)")}
+                  stroke={palette.accentText}
+                  strokeWidth={1.4}
+                  strokeDasharray="6 4"
+                  style={{ pointerEvents: "none" }}
+                />
+              )}
 
-              {/* Left Height Dimension */}
-              <g stroke={palette.dimStroke} strokeWidth={1.3}>
-                <line x1={padL - 22} y1={padT} x2={padL - 22} y2={padT + H} />
-                <line x1={padL - 30} y1={padT} x2={padL - 8} y2={padT} />
-                <line x1={padL - 30} y1={padT + H} x2={padL - 8} y2={padT + H} />
-              </g>
-              <text
-                x={padL - 32}
-                y={padT + H / 2}
-                textAnchor="middle"
-                fontSize={20}
-                fontFamily="monospace"
-                fontWeight={700}
-                fill={palette.dimText}
-                transform={`rotate(-90 ${padL - 32} ${padT + H / 2})`}
-              >
-                {Math.round(H)} mm
-              </text>
+              {/* Overall & Multi-Tier Technical Dimension Lines */}
+              {/* Top Overall Width */}
+              {renderDimH(padL, padL + W, padT - 44, `${Math.round(W)} mm`, palette.dimText, 19, 10)}
 
-              {/* Joint Priority Annotation */}
-              <text x={padL + W / 2} y={padT + H + 30} textAnchor="middle" fontSize={16} fontFamily="monospace" fill={palette.accentText}>
-                Top: {method.structure.topPriority.toUpperCase()} · Bottom: {method.structure.bottomPriority.toUpperCase()} · Back: {method.structure.backMode.toUpperCase()}
+              {/* Column Clear Widths + Divider Thickness Chain */}
+              {(() => {
+                const topRow = rowGeoms[rowGeoms.length - 1];
+                if (!topRow) return null;
+                return (
+                  <g style={{ pointerEvents: "none" }}>
+                    {topRow.lays.map((lay, li) => (
+                      <g key={li}>
+                        {renderDimH(
+                          padL + T + lay.x,
+                          padL + T + lay.x + lay.w,
+                          padT - 16,
+                          `${Math.round(lay.w)}`,
+                          palette.accentText,
+                          14,
+                          6,
+                        )}
+                        {!lay.last && lay.w >= 40 && (
+                          <text
+                            x={padL + T + lay.x + lay.w + T / 2}
+                            y={padT - 26}
+                            textAnchor="middle"
+                            fontSize={10}
+                            fontFamily="monospace"
+                            fontWeight={700}
+                            fill={palette.gapText}
+                          >
+                            {T}
+                          </text>
+                        )}
+                      </g>
+                    ))}
+                  </g>
+                );
+              })()}
+
+              {/* Left Overall Height Dimension */}
+              {renderDimV(padL - 42, padT, padT + H, `${Math.round(H)} mm`, palette.dimText, 19, 10)}
+
+              {/* Right Row Heights & Kick Chain Dimension */}
+              <g style={{ pointerEvents: "none" }}>
+                {rowGeoms.map(({ row, yBottom, yTop }) => (
+                  <g key={`rdim-${row.id}`}>
+                    {renderDimV(
+                      padL + W + 34,
+                      sy(yTop),
+                      sy(yBottom),
+                      `${Math.round(row.h)}`,
+                      palette.accentText,
+                      15,
+                      8,
+                    )}
+                  </g>
+                ))}
+                {kh > 0 &&
+                  renderDimV(
+                    padL + W + 34,
+                    sy(kh),
+                    sy(0),
+                    `K${Math.round(kh)}`,
+                    palette.gapText,
+                    13,
+                    6,
+                  )}
+              </g>
+
+              {/* Box Type / Joint / Rail Mode Footer */}
+              <text x={padL + W / 2} y={padT + H + 34} textAnchor="middle" fontSize={15} fontFamily="monospace" fontWeight={600} fill={palette.accentText}>
+                {isSinkBox
+                  ? `Kitchen Sink · Bot ${Math.round(joints.bottomW)} · Top 3× ${Math.round(joints.topW)}×${Math.round(topRailD)}`
+                  : `Top: ${topRailsMode ? `2×${Math.round(topRailD)}` : method.structure.topPriority.toUpperCase()} · Bot: ${botRailsMode ? `2×${Math.round(botRailD)}` : method.structure.bottomPriority.toUpperCase()}`}
+                {` · Back: ${effectiveHasBack(cabinet) ? method.structure.backMode.toUpperCase() : "NONE"}`}
               </text>
             </g>
           ) : (
@@ -875,37 +1048,86 @@ export function CadSplit2DCanvas({
 
                 return (
                   <g>
-                    {/* Top Panel Section */}
-                    <rect
-                      x={xRear + (method.structure.backMode === "applied" ? backThk : 0)}
-                      y={sy(H)}
-                      width={Math.max(20, carcD - (method.structure.backMode === "applied" ? backThk : 0))}
-                      height={T}
-                      fill={isPanelSel("top") ? palette.panelSelFill : palette.panelFill}
-                      stroke={isPanelSel("top") ? palette.panelSelStroke : palette.panelStroke}
-                      strokeWidth={isPanelSel("top") ? 3.5 : 1.8}
-                      style={{ cursor: "pointer" }}
-                      onClick={(e) => {
+                    {/* Top Panel Section (Full / 2-Rail Stretchers / 3-Part Kitchen Sink) */}
+                    {(() => {
+                      const backOff = method.structure.backMode === "applied" && effectiveHasBack(cabinet) ? backThk : 0;
+                      const selTop = isPanelSel("top");
+                      const onTopClick = (e: React.MouseEvent) => {
                         e.stopPropagation();
                         onSelectPanel?.("top");
-                      }}
-                    />
+                      };
+                      const fill = selTop ? palette.panelSelFill : palette.panelFill;
+                      const stroke = selTop ? palette.panelSelStroke : palette.panelStroke;
+                      if (isSinkBox) {
+                        const rd = Math.min(carcD, topRailD);
+                        return (
+                          <g style={{ cursor: "pointer" }} onClick={onTopClick}>
+                            {/* Rear flat rail */}
+                            <rect x={xRear + backOff} y={sy(H)} width={Math.max(10, rd)} height={T} fill={fill} stroke={stroke} strokeWidth={selTop ? 3.5 : 1.8} />
+                            {/* Front flat rail */}
+                            <rect x={xRear + Math.max(0, carcD - rd)} y={sy(H)} width={Math.max(10, rd)} height={T} fill={fill} stroke={stroke} strokeWidth={selTop ? 3.5 : 1.8} />
+                            {/* Front vertical apron */}
+                            <rect x={xRear + Math.max(0, carcD - T)} y={sy(H - T)} width={T} height={Math.max(10, rd)} fill={fill} stroke={stroke} strokeWidth={selTop ? 3.5 : 1.8} />
+                          </g>
+                        );
+                      }
+                      if (topRailsMode) {
+                        const rd = Math.min(carcD, topRailD);
+                        return (
+                          <g style={{ cursor: "pointer" }} onClick={onTopClick}>
+                            <rect x={xRear + backOff} y={sy(H)} width={Math.max(10, rd)} height={T} fill={fill} stroke={stroke} strokeWidth={selTop ? 3.5 : 1.8} />
+                            <rect x={xRear + Math.max(0, carcD - rd)} y={sy(H)} width={Math.max(10, rd)} height={T} fill={fill} stroke={stroke} strokeWidth={selTop ? 3.5 : 1.8} />
+                          </g>
+                        );
+                      }
+                      return (
+                        <rect
+                          x={xRear + backOff}
+                          y={sy(H)}
+                          width={Math.max(20, carcD - backOff)}
+                          height={T}
+                          fill={fill}
+                          stroke={stroke}
+                          strokeWidth={selTop ? 3.5 : 1.8}
+                          style={{ cursor: "pointer" }}
+                          onClick={onTopClick}
+                        />
+                      );
+                    })()}
 
-                    {/* Bottom Panel Section */}
-                    <rect
-                      x={xRear + (method.structure.backMode === "applied" ? backThk : 0)}
-                      y={sy(kh + T)}
-                      width={Math.max(20, carcD - (method.structure.backMode === "applied" ? backThk : 0))}
-                      height={T}
-                      fill={isPanelSel("bottom") ? palette.panelSelFill : palette.panelFill}
-                      stroke={isPanelSel("bottom") ? palette.panelSelStroke : palette.panelStroke}
-                      strokeWidth={isPanelSel("bottom") ? 3.5 : 1.8}
-                      style={{ cursor: "pointer" }}
-                      onClick={(e) => {
+                    {/* Bottom Panel Section (Full / 2-Rail Stretchers) */}
+                    {(() => {
+                      const backOff = method.structure.backMode === "applied" && effectiveHasBack(cabinet) ? backThk : 0;
+                      const selBot = isPanelSel("bottom");
+                      const onBotClick = (e: React.MouseEvent) => {
                         e.stopPropagation();
                         onSelectPanel?.("bottom");
-                      }}
-                    />
+                      };
+                      const fill = selBot ? palette.panelSelFill : palette.panelFill;
+                      const stroke = selBot ? palette.panelSelStroke : palette.panelStroke;
+                      if (botRailsMode) {
+                        const rd = Math.min(carcD, botRailD);
+                        return (
+                          <g style={{ cursor: "pointer" }} onClick={onBotClick}>
+                            <rect x={xRear + backOff} y={sy(kh + T)} width={Math.max(10, rd)} height={T} fill={fill} stroke={stroke} strokeWidth={selBot ? 3.5 : 1.8} />
+                            <rect x={xRear + Math.max(0, carcD - rd)} y={sy(kh + T)} width={Math.max(10, rd)} height={T} fill={fill} stroke={stroke} strokeWidth={selBot ? 3.5 : 1.8} />
+                          </g>
+                        );
+                      }
+                      return (
+                        <rect
+                          x={xRear + backOff}
+                          y={sy(kh + T)}
+                          width={Math.max(20, carcD - backOff)}
+                          height={T}
+                          fill={fill}
+                          stroke={stroke}
+                          strokeWidth={selBot ? 3.5 : 1.8}
+                          style={{ cursor: "pointer" }}
+                          onClick={onBotClick}
+                        />
+                      );
+                    })()}
 
                     {/* Side Panel Ghost Profile */}
                     <rect
@@ -971,7 +1193,7 @@ export function CadSplit2DCanvas({
                     })()}
 
                     {/* Internal Shelves & Row Dividers in Cross-Section */}
-                    {rowGeoms.map(({ row, ri, yBottom }) => (
+                    {!narrowEmpty && rowGeoms.map(({ row, ri, yBottom }) => (
                       <g key={row.id}>
                         {ri < rowGeoms.length - 1 && (
                           <rect
@@ -1013,22 +1235,19 @@ export function CadSplit2DCanvas({
                       />
                     )}
 
-                    {/* Depth Dimension Arrows */}
-                    <g stroke={palette.dimStroke} strokeWidth={1.3}>
-                      <line x1={xRear} y1={padT - 18} x2={xFrontDoor} y2={padT - 18} />
-                      <line x1={xRear} y1={padT - 26} x2={xRear} y2={padT - 6} />
-                      <line x1={xFrontDoor} y1={padT - 26} x2={xFrontDoor} y2={padT - 6} />
-                    </g>
-                    <text x={(xRear + xFrontDoor) / 2} y={padT - 24} textAnchor="middle" fontSize={19} fontFamily="monospace" fontWeight={700} fill={palette.dimText}>
-                      D {Math.round(D)} · Carcass {carcD} mm
-                    </text>
+                    {/* Pill-backed Depth & Height Dimensions */}
+                    {renderDimH(xRear, xFrontDoor, padT - 44, `D ${Math.round(D)} mm`, palette.dimText, 18, 10)}
+                    {renderDimH(xRear, xCarcFront, padT - 16, `Carcass ${carcD}`, palette.accentText, 14, 6)}
+                    {renderDimV(padL - 42, padT, padT + H, `${Math.round(H)} mm`, palette.dimText, 18, 10)}
+                    {renderDimV(xFrontDoor + 34, sy(H), sy(kh), `Box ${Math.round(BH)}`, palette.accentText, 14, 7)}
+                    {kh > 0 && renderDimV(xFrontDoor + 34, sy(kh), sy(0), `K${Math.round(kh)}`, palette.gapText, 13, 6)}
 
                     {/* Rear / Front labels */}
-                    <text x={xRear + 4} y={padT + H + 28} fontSize={15} fontFamily="monospace" fill={palette.dimStroke}>
-                      REAR WALL (Back: {method.structure.backMode})
+                    <text x={xRear + 4} y={padT + H + 30} fontSize={14} fontFamily="monospace" fontWeight={600} fill={palette.dimStroke}>
+                      {`REAR (Back: ${effectiveHasBack(cabinet) ? method.structure.backMode : "NONE"})`}
                     </text>
-                    <text x={xCarcFront} y={padT + H + 28} textAnchor="end" fontSize={15} fontFamily="monospace" fill={palette.accentText}>
-                      FRONT →
+                    <text x={xCarcFront} y={padT + H + 30} textAnchor="end" fontSize={14} fontFamily="monospace" fontWeight={600} fill={palette.accentText}>
+                      {isSinkBox ? `SINK 3×${Math.round(topRailD)} · FRONT →` : topRailsMode ? `TOP 2×${Math.round(topRailD)} · FRONT →` : "FRONT →"}
                     </text>
                   </g>
                 );

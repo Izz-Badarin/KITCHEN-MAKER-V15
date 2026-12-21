@@ -697,7 +697,7 @@ export function validateToolpathSetup(part: Part, profile: MachineToolProfile, s
       if (over.length) {
         issues.push({
           level: "error",
-          message: `The ${path.kind} cutter path (T${path.toolNumber} Ø${path.toolDiameter}mm) overhangs the configured stock: ${over.join(", ")}. Increase sheet margin (≥${Number((path.toolDiameter + 0.1).toFixed(2))}mm) and re-nest, or switch to a smaller bit.`,
+          message: `The ${path.kind} cutter path (T${path.toolNumber} Ø${path.toolDiameter}mm) overhangs the configured stock: ${over.join(", ")}. Increase sheet margin (≥${Number((path.toolDiameter + 0.01).toFixed(2))}mm) and re-nest, or switch to a smaller bit.`,
         });
         break;
       }

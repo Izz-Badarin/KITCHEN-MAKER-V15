@@ -285,8 +285,8 @@ var ATC_HINGE_CUP_PREFERRED_TOOL_NUMBER = 15;
 var MIN_CNC_FEED_RATE = 9e3;
 var MIN_CNC_PLUNGE_RATE = 5e3;
 function safeMarginForCutBit(bitDiameter) {
-  if (!Number.isFinite(bitDiameter) || bitDiameter <= 0) return 4.1;
-  return Number((bitDiameter + 0.1).toFixed(2));
+  if (!Number.isFinite(bitDiameter) || bitDiameter <= 0) return 4.01;
+  return Number((bitDiameter + 0.01).toFixed(2));
 }
 var ATC_TOOL_LIBRARY = [
   { toolNumber: 3, name: "T3 End Mill 12.7 mm", diameter: 12.7, toolShape: "end-mill", sourceStepOverMm: 3.175, sourceSpindleSpeedRpm: 15e3, sourceFeedRateMmPerSec: 100, sourcePlungeRateMmPerSec: 75, sourceDescription: "End mill can be used for Roughing, Area Clearance, Cutouts, Inlays and Profiling" },
@@ -2100,8 +2100,8 @@ var DEFAULT_SETTINGS = {
   glassColor: "#bcd8e8",
   glassOpacity: 0.32,
   frameColor: "#c9ccd4",
-  sheetMargin: 4.1,
-  partClearance: 4.1,
+  sheetMargin: 4.01,
+  partClearance: 4.01,
   maxSheets: 50,
   timeBudget: 8,
   sheetFullThreshold: 0.9,
@@ -3043,7 +3043,7 @@ function validateToolpathSetup(part, profile, setup, paths = generateToolpaths(p
       if (over.length) {
         issues.push({
           level: "error",
-          message: `The ${path2.kind} cutter path (T${path2.toolNumber} \xD8${path2.toolDiameter}mm) overhangs the configured stock: ${over.join(", ")}. Increase sheet margin (\u2265${Number((path2.toolDiameter + 0.1).toFixed(2))}mm) and re-nest, or switch to a smaller bit.`
+          message: `The ${path2.kind} cutter path (T${path2.toolNumber} \xD8${path2.toolDiameter}mm) overhangs the configured stock: ${over.join(", ")}. Increase sheet margin (\u2265${Number((path2.toolDiameter + 0.01).toFixed(2))}mm) and re-nest, or switch to a smaller bit.`
         });
         break;
       }
@@ -7810,13 +7810,14 @@ assert.ok(
 );
 var multiToolWarn = drillWarningCheck.warnings.find((w) => w.code === "SYNTEC_MULTITOOL_UNVERIFIED");
 assert.ok(multiToolWarn?.title.includes("T2 \u2192 T6"), `SYNTEC_MULTITOOL_UNVERIFIED must show runtime tool order T2 \u2192 T6, got: ${multiToolWarn?.title}`);
-assert.equal(safeMarginForCutBit(4), 4.1, "4mm bit needs >= 4.1mm safe margin");
-assert.equal(safeMarginForCutBit(6), 6.1, "6mm bit needs >= 6.1mm safe margin");
-assert.equal(safeMarginForCutBit(8), 8.1, "8mm bit needs >= 8.1mm safe margin");
-assert.equal(safeMarginForCutBit(10), 10.1, "10mm bit needs >= 10.1mm safe margin");
-assert.equal(safeMarginForCutBit(12.7), 12.8, "12.7mm bit needs >= 12.8mm safe margin");
-assert.equal(safeMarginForCutBit(19.05), 19.15, "19.05mm bit needs >= 19.15mm safe margin");
-assert.equal(DEFAULT_SETTINGS.sheetMargin, 4.1, "default sheetMargin clears 4mm bit with 0.1mm cushion");
+assert.equal(safeMarginForCutBit(4), 4.01, "4mm bit needs >= 4.01mm safe margin");
+assert.equal(safeMarginForCutBit(6), 6.01, "6mm bit needs >= 6.01mm safe margin");
+assert.equal(safeMarginForCutBit(8), 8.01, "8mm bit needs >= 8.01mm safe margin");
+assert.equal(safeMarginForCutBit(10), 10.01, "10mm bit needs >= 10.01mm safe margin");
+assert.equal(safeMarginForCutBit(12.7), 12.71, "12.7mm bit needs >= 12.71mm safe margin");
+assert.equal(safeMarginForCutBit(19.05), 19.06, "19.05mm bit needs >= 19.06mm safe margin");
+assert.equal(DEFAULT_SETTINGS.sheetMargin, 4.01, "default sheetMargin clears 4mm bit with 0.01mm cushion");
+assert.equal(DEFAULT_SETTINGS.partClearance, 4.01, "default partClearance clears 4mm bit with 0.01mm cushion");
 for (const tn of [2, 6, 3, 4, 13]) {
   const slot = qarnawiFresh.tools.find((t) => t.toolNumber === tn);
   const safeMargin = safeMarginForCutBit(slot.diameter);

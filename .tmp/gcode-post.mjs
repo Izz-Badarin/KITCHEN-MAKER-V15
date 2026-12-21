@@ -1846,8 +1846,8 @@ var DEFAULT_SETTINGS = {
   glassColor: "#bcd8e8",
   glassOpacity: 0.32,
   frameColor: "#c9ccd4",
-  sheetMargin: 4.1,
-  partClearance: 4.1,
+  sheetMargin: 4.01,
+  partClearance: 4.01,
   maxSheets: 50,
   timeBudget: 8,
   sheetFullThreshold: 0.9,
@@ -2281,7 +2281,7 @@ function defaultRows(type, height, width, S = DEFAULT_SETTINGS) {
     case "cooktopBase": {
       const top = Math.round(BH * 0.2);
       const middle = Math.round(BH * 0.34);
-      const drawers = [top, middle, BH - top - middle].map((frontHeight) => mkDrawer(frontHeight, { frontMdf: true }));
+      const drawers = [top, middle, BH - top - middle].map((frontHeight) => mkDrawer(frontHeight, { frontMdf: false }));
       return [row(BH, [mkColumn({ drawers })])];
     }
     case "wall":
@@ -2292,7 +2292,7 @@ function defaultRows(type, height, width, S = DEFAULT_SETTINGS) {
       const top = Math.round(BH * 0.22);
       const middle = Math.round(BH * 0.34);
       const bottom = BH - top - middle;
-      const drawers = [top, middle, bottom].map((frontHeight) => mkDrawer(frontHeight, { frontMdf: true }));
+      const drawers = [top, middle, bottom].map((frontHeight) => mkDrawer(frontHeight, { frontMdf: false }));
       return [row(BH, [mkColumn({ drawers })])];
     }
     case "L":
@@ -2303,8 +2303,8 @@ function defaultRows(type, height, width, S = DEFAULT_SETTINGS) {
       const drawerHeights = [300, 300, 600].map((v) => Math.round(v * scale));
       const microwaveH = Math.round(1600 * scale) - drawerHeights.reduce((sum, v) => sum + v, 0);
       const zones = [
-        row(drawerHeights[0], [mkColumn({ drawers: [mkDrawer(drawerHeights[0], { frontMdf: true })] })]),
-        row(drawerHeights[1], [mkColumn({ drawers: [mkDrawer(drawerHeights[1], { frontMdf: true })] })]),
+        row(drawerHeights[0], [mkColumn({ drawers: [mkDrawer(drawerHeights[0], { frontMdf: false })] })]),
+        row(drawerHeights[1], [mkColumn({ drawers: [mkDrawer(drawerHeights[1], { frontMdf: false })] })]),
         row(drawerHeights[2], [mkColumn()]),
         row(microwaveH, [mkColumn()])
       ];
@@ -2330,9 +2330,9 @@ function defaultRows(type, height, width, S = DEFAULT_SETTINGS) {
 }
 function makeCabinet(type, w, h, d, name, settings = DEFAULT_SETTINGS, opts) {
   const meta = TYPE_META[type];
-  const W = Math.max(120, Math.round(w));
-  const H = Math.max(120, Math.round(h));
-  const D = Math.max(100, Math.round(d));
+  const W = Math.max(40, Math.round(w));
+  const H = Math.max(40, Math.round(h));
+  const D = Math.max(40, Math.round(d));
   const allowKick = meta.kick;
   const explicitKick = opts?.kickHeight !== void 0 ? Number.isFinite(opts.kickHeight) && opts.kickHeight > 0 ? Math.round(opts.kickHeight * 10) / 10 : 0 : void 0;
   const hasToeKick = allowKick ? explicitKick !== void 0 ? explicitKick > 0 && opts?.hasToeKick !== false : opts?.hasToeKick === true : false;
@@ -2349,7 +2349,8 @@ function makeCabinet(type, w, h, d, name, settings = DEFAULT_SETTINGS, opts) {
     // kitchen mode is OFF until the user turns it on
     hasToeKick,
     ...explicitKick !== void 0 ? { kickHeight: hasToeKick ? effectiveKick : 0 } : !allowKick ? { kickHeight: 0 } : {},
-    hasFronts: ["base", "tall", "doorBase", "sinkBase", "cooktopBase"].includes(type),
+    hasFronts: false,
+    // MDF fronts default OFF on new cabinets
     hasBack: true,
     // When toe kick is OFF, rows fill full cabinet height; otherwise rows fill H - kick.
     rows: defaultRows(type, H, W, { ...settings, kickHeight: effectiveKick }),
@@ -2732,9 +2733,10 @@ function dimsForGroup(key, S) {
 }
 var NEST_BOTTOM_LEFT_TARGET_MARGIN = 10;
 var NEST_ORIGIN_EDGE_CLEARANCE = NEST_BOTTOM_LEFT_TARGET_MARGIN;
-var NEST_OTHER_EDGE_CLEARANCE = 4;
+var NEST_OTHER_EDGE_CLEARANCE = 4.01;
+var NEST_SHIFT_HEADROOM_MM = 10;
 function nestSheetEdgeMargins(margin, _partClearance, _origin = "bottom-left", _clampAxis = "X", bitDiameter) {
-  const bitSafe = typeof bitDiameter === "number" && Number.isFinite(bitDiameter) && bitDiameter > 0 ? Number((bitDiameter + 0.1).toFixed(2)) : 0;
+  const bitSafe = typeof bitDiameter === "number" && Number.isFinite(bitDiameter) && bitDiameter > 0 ? Number((bitDiameter + 0.01).toFixed(2)) : 0;
   const safeEdge = Math.max(0, margin, NEST_OTHER_EDGE_CLEARANCE, bitSafe);
   return {
     left: safeEdge,
@@ -5130,15 +5132,18 @@ function optimizeSheetBottomLeftMargin(sheet, S) {
   if (!sheet.placed.length) return;
   const W = sheet.sheetW || S.sheetW;
   const H = sheet.sheetH || S.sheetH;
-  const bitSafe = typeof S.bitDiameter === "number" && Number.isFinite(S.bitDiameter) && S.bitDiameter > 0 ? Number((S.bitDiameter + 0.1).toFixed(2)) : 0;
+  const bitSafe = typeof S.bitDiameter === "number" && Number.isFinite(S.bitDiameter) && S.bitDiameter > 0 ? Number((S.bitDiameter + 0.01).toFixed(2)) : 0;
   const minEdge = Math.max(NEST_OTHER_EDGE_CLEARANCE, S.sheetMargin, bitSafe);
   const targetEdge = Math.max(NEST_BOTTOM_LEFT_TARGET_MARGIN, minEdge);
+  const shiftFarEdge = Number((minEdge + NEST_SHIFT_HEADROOM_MM).toFixed(2));
   const minBoundX = minEdge - S.sheetMargin;
   const minBoundY = minEdge - S.sheetMargin;
   const maxBoundX = W - minEdge - S.sheetMargin;
   const maxBoundY = H - minEdge - S.sheetMargin;
   const targetX = targetEdge - S.sheetMargin;
   const targetY = targetEdge - S.sheetMargin;
+  const maxShiftBoundX = W - shiftFarEdge - S.sheetMargin;
+  const maxShiftBoundY = H - shiftFarEdge - S.sheetMargin;
   const EPS = 1e-4;
   const shiftInPlace = (dx, dy) => {
     if (Math.abs(dx) <= 1e-6 && Math.abs(dy) <= 1e-6) return;
@@ -5159,14 +5164,39 @@ function optimizeSheetBottomLeftMargin(sheet, S) {
   const needDy = Math.max(0, targetY - curMinY);
   const slackX = Math.max(0, maxBoundX - curMaxX);
   const slackY = Math.max(0, maxBoundY - curMaxY);
+  if (needDx <= slackX + EPS && needDy <= slackY + EPS && curMaxX + Math.min(needDx, slackX) <= maxShiftBoundX + EPS && curMaxY + Math.min(needDy, slackY) <= maxShiftBoundY + EPS) {
+    shiftInPlace(Math.min(needDx, slackX), Math.min(needDy, slackY));
+    return;
+  }
+  const repackedHeadroomBoth = tryRepackSingleSheetWithEdges(sheet, W, H, targetEdge, shiftFarEdge, targetEdge, shiftFarEdge, S);
+  if (repackedHeadroomBoth) {
+    sheet.placed = repackedHeadroomBoth.placed;
+    sheet.offcuts = repackedHeadroomBoth.offcuts;
+    refreshSheetOffcutsInBounds(sheet, 0, 0, minBoundX, minBoundY, maxBoundX, maxBoundY, S.minOffcut);
+    return;
+  }
+  const repackedHeadroomX = tryRepackSingleSheetWithEdges(sheet, W, H, targetEdge, shiftFarEdge, targetEdge, minEdge, S) ?? tryRepackSingleSheetWithEdges(sheet, W, H, targetEdge, shiftFarEdge, minEdge, minEdge, S);
+  if (repackedHeadroomX) {
+    sheet.placed = repackedHeadroomX.placed;
+    sheet.offcuts = repackedHeadroomX.offcuts;
+    refreshSheetOffcutsInBounds(sheet, 0, 0, minBoundX, minBoundY, maxBoundX, maxBoundY, S.minOffcut);
+    return;
+  }
+  const repackedHeadroomY = tryRepackSingleSheetWithEdges(sheet, W, H, targetEdge, minEdge, targetEdge, shiftFarEdge, S) ?? tryRepackSingleSheetWithEdges(sheet, W, H, minEdge, minEdge, targetEdge, shiftFarEdge, S);
+  if (repackedHeadroomY) {
+    sheet.placed = repackedHeadroomY.placed;
+    sheet.offcuts = repackedHeadroomY.offcuts;
+    refreshSheetOffcutsInBounds(sheet, 0, 0, minBoundX, minBoundY, maxBoundX, maxBoundY, S.minOffcut);
+    return;
+  }
   if (needDx <= slackX + EPS && needDy <= slackY + EPS) {
     shiftInPlace(Math.min(needDx, slackX), Math.min(needDy, slackY));
     return;
   }
-  const repackedBoth = tryRepackSingleSheetWithEdges(sheet, W, H, targetEdge, minEdge, targetEdge, minEdge, S);
-  if (repackedBoth) {
-    sheet.placed = repackedBoth.placed;
-    sheet.offcuts = repackedBoth.offcuts;
+  const repackedTightBoth = tryRepackSingleSheetWithEdges(sheet, W, H, targetEdge, minEdge, targetEdge, minEdge, S);
+  if (repackedTightBoth) {
+    sheet.placed = repackedTightBoth.placed;
+    sheet.offcuts = repackedTightBoth.offcuts;
     refreshSheetOffcutsInBounds(sheet, 0, 0, minBoundX, minBoundY, maxBoundX, maxBoundY, S.minOffcut);
     return;
   }
@@ -5839,7 +5869,7 @@ function validateToolpathSetup(part2, profile2, setup2, paths = generateToolpath
       if (over.length) {
         issues.push({
           level: "error",
-          message: `The ${path.kind} cutter path (T${path.toolNumber} \xD8${path.toolDiameter}mm) overhangs the configured stock: ${over.join(", ")}. Increase sheet margin (\u2265${Number((path.toolDiameter + 0.1).toFixed(2))}mm) and re-nest, or switch to a smaller bit.`
+          message: `The ${path.kind} cutter path (T${path.toolNumber} \xD8${path.toolDiameter}mm) overhangs the configured stock: ${over.join(", ")}. Increase sheet margin (\u2265${Number((path.toolDiameter + 0.01).toFixed(2))}mm) and re-nest, or switch to a smaller bit.`
         });
         break;
       }
@@ -7496,8 +7526,12 @@ var kickH = (c, S) => {
   return Math.max(0, S.kickHeight);
 };
 var NARROW_EMPTY_CABINET_WIDTH_MM = 200;
-var isNarrowEmptyCabinet = (c) => Number.isFinite(c.width) && c.width < NARROW_EMPTY_CABINET_WIDTH_MM;
+var DEFAULT_STRETCHER_RAIL_DEPTH_MM = 100;
+var DEFAULT_SINK_RAIL_DEPTH_MM = 80;
+var isNarrowEmptyCabinet = (c) => Number.isFinite(c.width) && c.width < NARROW_EMPTY_CABINET_WIDTH_MM || Number.isFinite(c.depth) && c.depth < NARROW_EMPTY_CABINET_WIDTH_MM;
 var effectiveHasBack = (c) => c.hasBack !== false && !isNarrowEmptyCabinet(c);
+var resolvedTopRailDepth = (c) => typeof c.topRailDepth === "number" && Number.isFinite(c.topRailDepth) && c.topRailDepth > 0 ? c.topRailDepth : c.boxType === "sink" ? DEFAULT_SINK_RAIL_DEPTH_MM : DEFAULT_STRETCHER_RAIL_DEPTH_MM;
+var resolvedBottomRailDepth = (c) => typeof c.bottomRailDepth === "number" && Number.isFinite(c.bottomRailDepth) && c.bottomRailDepth > 0 ? c.bottomRailDepth : DEFAULT_STRETCHER_RAIL_DEPTH_MM;
 function kitchenHiddenDeductMm(dr, drawerSettings) {
   if (!dr.hidden) return 0;
   return dr.hiddenDeductMode === "half" ? 25 : drawerSettings.kitchenDrawerHiddenExtra ?? 50;
@@ -7896,7 +7930,34 @@ function buildBody(cab, S, mk, T) {
       });
     }
   }
-  const topPart = mk({
+  const isSinkBox = cab.boxType === "sink";
+  const topRailsMode = isSinkBox || cab.topPanelMode === "rails";
+  const bottomRailsMode = cab.bottomPanelMode === "rails";
+  const topRailD = Math.min(D, Math.max(40, resolvedTopRailDepth(cab)));
+  const bottomRailD = Math.min(D, Math.max(40, resolvedBottomRailDepth(cab)));
+  const topPart = isSinkBox ? mk({
+    panelKey: "top",
+    name: "Top sink rail",
+    w: joint.topW,
+    h: topRailD,
+    qty: 3,
+    material: "plywood",
+    thickness: T,
+    band: methodDefaultBand("top", method, { top: true }),
+    note: `kitchen sink \xB7 3\xD7 (W\u221233 \xD7 ${Math.round(topRailD)}mm): front flat + front vertical apron + rear flat`,
+    noRotate: true
+  }) : topRailsMode ? mk({
+    panelKey: "top",
+    name: "Top rail",
+    w: joint.topW,
+    h: topRailD,
+    qty: 2,
+    material: "plywood",
+    thickness: T,
+    band: methodDefaultBand("top", method, { top: true }),
+    note: `2\xD7 stretcher rails (${Math.round(topRailD)}mm deep, front & rear) \xB7 banding: front`,
+    noRotate: true
+  }) : mk({
     panelKey: "top",
     name: "Top",
     w: joint.topW,
@@ -7907,7 +7968,18 @@ function buildBody(cab, S, mk, T) {
     note: joint.topOver ? "overpassing \xB7 banding: front" : "banding: front",
     noRotate: true
   });
-  const bottomPart = mk({
+  const bottomPart = bottomRailsMode ? mk({
+    panelKey: "bottom",
+    name: "Bottom rail",
+    w: joint.bottomW,
+    h: bottomRailD,
+    qty: 2,
+    material: "plywood",
+    thickness: T,
+    band: methodDefaultBand("bottom", method, { top: true }),
+    note: `2\xD7 stretcher rails (${Math.round(bottomRailD)}mm deep, front & rear) \xB7 banding: front`,
+    noRotate: true
+  }) : mk({
     panelKey: "bottom",
     name: "Bottom",
     w: joint.bottomW,
@@ -7924,8 +7996,12 @@ function buildBody(cab, S, mk, T) {
     if (gx2 < D - 12) {
       sideL.grooves.push({ x1: gx1, y1: 0, x2: gx2, y2: sideL.h, width: joint.grooveWidthMm, kind: "back-groove" });
       sideR.grooves.push({ x1: D - gx2, y1: 0, x2: D - gx1, y2: sideR.h, width: joint.grooveWidthMm, kind: "back-groove" });
-      topPart.grooves.push({ x1: 0, y1: gx1, x2: topPart.w, y2: gx2, width: joint.grooveWidthMm, kind: "back-groove" });
-      bottomPart.grooves.push({ x1: 0, y1: gx1, x2: bottomPart.w, y2: gx2, width: joint.grooveWidthMm, kind: "back-groove" });
+      if (!topRailsMode || gx2 < topRailD - 6) {
+        topPart.grooves.push({ x1: 0, y1: gx1, x2: topPart.w, y2: gx2, width: joint.grooveWidthMm, kind: "back-groove" });
+      }
+      if (!bottomRailsMode || gx2 < bottomRailD - 6) {
+        bottomPart.grooves.push({ x1: 0, y1: gx1, x2: bottomPart.w, y2: gx2, width: joint.grooveWidthMm, kind: "back-groove" });
+      }
       const bgLabel = ` \xB7 back ${joint.backMode} ${Math.round(joint.grooveWidthMm * 10) / 10}mm @ ${Math.round(gx1)}mm from rear`;
       sideL.note += bgLabel;
       sideR.note += bgLabel;
