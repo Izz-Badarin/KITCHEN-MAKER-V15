@@ -12,6 +12,7 @@ import { useDebounced } from "../lib/useDebounced";
 import { collectProductionIssues, type ProductionIssue } from "../lib/preflight";
 import { ProductionPreflight } from "../components/ProductionPreflight";
 import { useI18n } from "../lib/i18n";
+import { emitToast } from "../lib/toast";
 
 /* English-only labels */
 const L: Record<string, string> = {
@@ -149,7 +150,9 @@ export function CutListTab({
   };
   const removeCustomPanel = (panelId: string) => {
     if (!setPanels) return;
+    const target = panels.find((x) => x.id === panelId);
     setPanels((prev) => prev.filter((x) => x.id !== panelId));
+    emitToast(`Removed panel ${target?.name || ""}`.trim(), "warn", { actionLabel: "Undo", undoGlobal: true });
   };
   const renderAddPartModal = () =>
     addPartOpen && setPanels ? (

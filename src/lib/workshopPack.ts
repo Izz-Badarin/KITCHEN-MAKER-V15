@@ -18,6 +18,8 @@ import {
   type SkipNestOverrides,
 } from "./model";
 import { applyManualPlacementsToGroups, nestParts, type NestGroup } from "./nesting";
+import { filterGroupsForExport, filterManualPlacementsForFrozenSheets, isSheetKeyCut, normalizeCutSheetState, sheetKeyOf } from "./cutSheets";
+import { getSavedNesting } from "./savedNesting";
 import {
   bomReportHtml,
   clientQuoteHtml,
@@ -55,12 +57,16 @@ export interface WorkshopPackInput {
   cutListOverrides?: CutListOverrides;
   manualSheetPlacements?: ManualSheetPlacementMap;
   includeCnc?: boolean;
+  includeCutSheets?: boolean;
+  savedNestingScope?: string;
   appVersion?: string;
 }
 
 export interface WorkshopPackManifest {
   fileCount: number;
   sheetCount: number;
+  cutSheetCount: number;
+  uncutSheetCount: number;
   partCount: number;
   dxfCount: number;
   cncCount: number;
@@ -105,6 +111,8 @@ export function resolveNestGroups(input: WorkshopPackInput): {
   groups: NestGroup[];
   panels: PanelItem[];
   partCount: number;
+  cutSheetCount: number;
+  uncutSheetCount: number;
 } {
   const panels = input.project?.panels ?? [];
   const merged = allProjectPartsMerged(
@@ -118,13 +126,29 @@ export function resolveNestGroups(input: WorkshopPackInput): {
     input.sizeOverride ?? {},
     input.cutListOverrides ?? {},
   );
+  const cutState = normalizeCutSheetState(input.project?.cutSheets);
+  const hasCutSheets = cutState.frozenSheets.length > 0 || cutState.stagedCutKeys.length > 0;
+  const savedSnap = hasCutSheets && input.savedNestingScope ? getSavedNesting(input.savedNestingScope) : null;
   const nestable = merged.filter((p) => isCuttablePart(p) && !input.skipNest?.[partToggleId(p)]);
-  const rawGroups = nestable.length ? nestParts(nestable, input.settings) : [];
-  const groups = input.manualSheetPlacements
-    ? applyManualPlacementsToGroups(rawGroups, input.manualSheetPlacements, input.settings)
+  const rawGroups =
+    savedSnap && savedSnap.groups.length > 0
+      ? savedSnap.groups
+      : nestable.length
+        ? nestParts(nestable, input.settings)
+        : [];
+  const safeManual = filterManualPlacementsForFrozenSheets(input.manualSheetPlacements, cutState.frozenSheets);
+  const allGroups = input.manualSheetPlacements
+    ? applyManualPlacementsToGroups(rawGroups, safeManual, input.settings)
     : rawGroups;
+  const cutSheetCount = allGroups.reduce(
+    (sum, g) => sum + g.sheets.filter((s) => isSheetKeyCut(cutState, sheetKeyOf(g.key, s.index))).length,
+    0,
+  );
+  const totalSheets = allGroups.reduce((sum, g) => sum + g.sheets.length, 0);
+  const uncutSheetCount = Math.max(0, totalSheets - cutSheetCount);
+  const groups = filterGroupsForExport(allGroups, cutState, Boolean(input.includeCutSheets));
   const partCount = merged.reduce((sum, p) => sum + (p.qty || 0), 0);
-  return { groups, panels, partCount };
+  return { groups, panels, partCount, cutSheetCount, uncutSheetCount };
 }
 
 function resolveCncProfile(settings: Settings) {
@@ -368,7 +392,7 @@ function buildJobSummaryText(
 }
 
 export function previewWorkshopPackManifest(input: WorkshopPackInput): WorkshopPackManifest {
-  const { groups, partCount } = resolveNestGroups(input);
+  const { groups, partCount, cutSheetCount, uncutSheetCount } = resolveNestGroups(input);
   const sheetCount = groups.reduce((s, g) => s + g.sheets.length, 0);
   const entries: { name: string; kind: string }[] = [
     { name: "00-job-summary.txt", kind: "summary" },
@@ -407,6 +431,8 @@ export function previewWorkshopPackManifest(input: WorkshopPackInput): WorkshopP
   return {
     fileCount: entries.length,
     sheetCount,
+    cutSheetCount,
+    uncutSheetCount,
     partCount,
     dxfCount,
     cncCount,
@@ -417,7 +443,7 @@ export function previewWorkshopPackManifest(input: WorkshopPackInput): WorkshopP
 }
 
 export function createWorkshopPackZip(input: WorkshopPackInput): WorkshopPackResult {
-  const { groups, panels, partCount } = resolveNestGroups(input);
+  const { groups, panels, partCount, cutSheetCount, uncutSheetCount } = resolveNestGroups(input);
   const grain = input.grain ?? {};
   const rotation = input.rotation ?? {};
   const skip = input.skipNest ?? {};
@@ -531,6 +557,8 @@ export function createWorkshopPackZip(input: WorkshopPackInput): WorkshopPackRes
     manifest: {
       fileCount: entries.length,
       sheetCount: groups.reduce((s, g) => s + g.sheets.length, 0),
+      cutSheetCount,
+      uncutSheetCount,
       partCount,
       dxfCount: dxfEntries.length,
       cncCount: cnc.files.length,

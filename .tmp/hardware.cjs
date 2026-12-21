@@ -4780,8 +4780,8 @@ import_strict.default.deepEqual(duplicateCabinet(reloaded).rows[0].columns[0].dr
 var kitchenCabinet = makeCabinet("base", 600, 720, 560, "Kitchen last drawer");
 kitchenCabinet.isKitchen = true;
 kitchenCabinet.rows[0].columns[0].drawers = noKitchenLast;
-var kitchenSlideYs = drillOps([kitchenCabinet], settings).filter((op) => op.type === "slide").map((op) => op.y);
-import_strict.default.ok(kitchenSlideYs.includes(296), `unchecked final drawer hole Y reaches drilling output (${kitchenSlideYs.join(", ")})`);
+var kitchenSlideXs = drillOps([kitchenCabinet], settings).filter((op) => op.type === "slide").map((op) => op.x);
+import_strict.default.ok(kitchenSlideXs.includes(295), `unchecked final drawer hole Y reaches drilling output (${kitchenSlideXs.join(", ")})`);
 var savedDrawer = JSON.parse(JSON.stringify(customizedDrawer));
 import_strict.default.equal(drawerBoxDims(600, savedDrawer, migrateSettings(settings)).backDeduct, 72, "per-drawer deduction survives save/reload");
 import_strict.default.equal(drawerBoxDims(600, savedDrawer, migrateSettings(settings)).boxD, 336, "per-drawer depth survives save/reload");

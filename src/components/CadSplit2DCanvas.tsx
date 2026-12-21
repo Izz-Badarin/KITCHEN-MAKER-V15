@@ -6,6 +6,14 @@ import { resolveCabinetMethod, solveCarcassJoints } from "../lib/polyboard";
 import { mkColumn, mkDrawer, slideDepthForCabinet, uid } from "../lib/defaults";
 import { manualShelfPositions, splitColumnIntoRows } from "../lib/editCabinet";
 import { useUiTheme } from "../lib/theme";
+import {
+  computeSectionClearGaps,
+  computeZoomedViewBox,
+  DEFAULT_SVG_ZOOM,
+  getMeetMapping,
+  zoomSvgAtClientPoint,
+  type SvgZoomState,
+} from "../lib/svgZoom";
 
 function shelfYsInZone(col: ColumnSpec, rowH: number): number[] {
   if (col.shelves <= 0 || col.drawers.length > 0) return [];
@@ -60,33 +68,20 @@ export function CadSplit2DCanvas({
   const isDark = useUiTheme() === "dark";
   const [viewMode, setViewMode] = useState<"front" | "section">("front");
   const [drag, setDrag] = useState<DragState | null>(null);
-  const [viewXform, setViewXform] = useState({ zoom: 1, panX: 0, panY: 0 });
+  const [viewXform, setViewXform] = useState<SvgZoomState>(DEFAULT_SVG_ZOOM);
   const [spacePan, setSpacePan] = useState(false);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
-  const panRef = useRef<{ x0: number; y0: number; panX0: number; panY0: number; moved: boolean } | null>(null);
+  const panRef = useRef<{ x0: number; y0: number; panX0: number; panY0: number; unitsPerPx: number; moved: boolean } | null>(null);
+  const baseVbRef = useRef<{ w: number; h: number }>({ w: 800, h: 800 });
 
   const zoomAt = (factor: number, clientX?: number, clientY?: number) => {
-    const el = viewportRef.current;
-    setViewXform((prev) => {
-      const nextZoom = Math.min(5, Math.max(0.5, Math.round(prev.zoom * factor * 1000) / 1000));
-      if (nextZoom === prev.zoom) return prev;
-      const ratio = nextZoom / prev.zoom;
-      let px = el ? el.clientWidth / 2 : 0;
-      let py = el ? el.clientHeight / 2 : 0;
-      if (el && clientX !== undefined && clientY !== undefined) {
-        const r = el.getBoundingClientRect();
-        px = clientX - r.left;
-        py = clientY - r.top;
-      }
-      return {
-        zoom: nextZoom,
-        panX: px - (px - prev.panX) * ratio,
-        panY: py - (py - prev.panY) * ratio,
-      };
-    });
+    const svg = svgRef.current;
+    const rect = svg ? svg.getBoundingClientRect() : viewportRef.current?.getBoundingClientRect() ?? null;
+    const { w: baseW, h: baseH } = baseVbRef.current;
+    setViewXform((prev) => zoomSvgAtClientPoint(prev, factor, baseW, baseH, rect, clientX, clientY));
   };
-  const resetZoom = () => setViewXform({ zoom: 1, panX: 0, panY: 0 });
+  const resetZoom = () => setViewXform(DEFAULT_SVG_ZOOM);
 
   useEffect(() => {
     const el = viewportRef.current;
@@ -260,14 +255,14 @@ export function CadSplit2DCanvas({
   const geomW = viewMode === "front" ? W : D;
   const vbW = Math.max(360, geomW + padL + padR);
   const vbH = Math.max(300, H + padT + padB);
+  baseVbRef.current = { w: vbW, h: vbH };
+  const activeVb = computeZoomedViewBox(vbW, vbH, viewXform);
 
   const clientDeltaToMm = (dxPx: number, dyPx: number) => {
     const svg = svgRef.current;
     if (!svg) return { dxMm: 0, dyMm: 0 };
-    const rect = svg.getBoundingClientRect();
-    const scaleX = vbW / Math.max(1, rect.width);
-    const scaleY = vbH / Math.max(1, rect.height);
-    return { dxMm: dxPx * scaleX, dyMm: dyPx * scaleY };
+    const { unitsPerPx } = getMeetMapping(svg.getBoundingClientRect(), activeVb);
+    return { dxMm: dxPx * unitsPerPx, dyMm: dyPx * unitsPerPx };
   };
 
   const snapMm = (val: number, shift: boolean) => {
@@ -597,7 +592,10 @@ export function CadSplit2DCanvas({
           const onBackground = target === e.currentTarget || target === svgRef.current;
           if (e.button === 1 || (e.button === 0 && (spacePan || onBackground))) {
             if (e.button === 1) e.preventDefault();
-            panRef.current = { x0: e.clientX, y0: e.clientY, panX0: viewXform.panX, panY0: viewXform.panY, moved: false };
+            const svg = svgRef.current;
+            const rect = svg ? svg.getBoundingClientRect() : e.currentTarget.getBoundingClientRect();
+            const { unitsPerPx } = getMeetMapping(rect, activeVb);
+            panRef.current = { x0: e.clientX, y0: e.clientY, panX0: viewXform.panX, panY0: viewXform.panY, unitsPerPx, moved: false };
             try { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); } catch {}
           }
         }}
@@ -607,7 +605,13 @@ export function CadSplit2DCanvas({
           const dx = e.clientX - p.x0;
           const dy = e.clientY - p.y0;
           if (!p.moved && Math.hypot(dx, dy) >= 3) p.moved = true;
-          if (p.moved) setViewXform((prev) => ({ ...prev, panX: p.panX0 + dx, panY: p.panY0 + dy }));
+          if (p.moved) {
+            setViewXform((prev) => ({
+              ...prev,
+              panX: p.panX0 - dx * p.unitsPerPx,
+              panY: p.panY0 - dy * p.unitsPerPx,
+            }));
+          }
         }}
         onPointerUp={() => {
           panRef.current = null;
@@ -617,18 +621,10 @@ export function CadSplit2DCanvas({
         }}
         onAuxClick={(e) => { if (e.button === 1) e.preventDefault(); }}
       >
-        <div
-          className="h-full w-full"
-          style={{
-            transform: `translate(${viewXform.panX}px, ${viewXform.panY}px) scale(${viewXform.zoom})`,
-            transformOrigin: "0 0",
-            willChange: "transform",
-          }}
-        >
         <svg
           ref={svgRef}
-          viewBox={`0 0 ${vbW} ${vbH}`}
-          className="h-full w-full"
+          viewBox={`${activeVb.x} ${activeVb.y} ${activeVb.w} ${activeVb.h}`}
+          className="h-full w-full block"
           preserveAspectRatio="xMidYMid meet"
           onClick={() => {
             onSelectPanel?.(null);
@@ -766,28 +762,22 @@ export function CadSplit2DCanvas({
                             />
                           );
                         })}
-                        {shelvesYs.length > 0 && cellW >= 80 && (() => {
-                          const sorted = [...shelvesYs].sort((a, b) => a - b);
-                          const innerTopBound = ri === effectiveRows.length - 1 ? row.h - T : row.h - T / 2;
-                          const innerBotBound = ri === 0 ? T : T / 2;
-                          const segs: { y0: number; y1: number }[] = [];
-                          let prevTop = innerBotBound;
-                          sorted.forEach((shY) => {
-                            const shBot = shY - T / 2;
-                            if (shBot - prevTop >= 30) segs.push({ y0: prevTop, y1: shBot });
-                            prevTop = shY + T / 2;
-                          });
-                          if (innerTopBound - prevTop >= 30) segs.push({ y0: prevTop, y1: innerTopBound });
+                        {!narrowEmpty && cellW >= 64 && (() => {
+                          const botDeduct = ri === 0 ? T : T / 2;
+                          const topDeduct = ri === effectiveRows.length - 1 ? T : T / 2;
+                          const { segments } = computeSectionClearGaps(row.h, botDeduct, topDeduct, shelvesYs.length, T);
+                          const visibleSegs = segments.filter((sg) => sg.gapMm >= 25);
+                          if (visibleSegs.length === 0) return null;
                           const gx = cellX + cellW - Math.min(26, cellW * 0.2);
                           return (
                             <g style={{ pointerEvents: "none" }}>
-                              {segs.map((sg, sgi) => (
+                              {visibleSegs.map((sg, sgi) => (
                                 <g key={`sgap-${col.id}-${sgi}`}>
                                   {renderDimV(
                                     gx,
-                                    sy(yBottom + sg.y1),
-                                    sy(yBottom + sg.y0),
-                                    `${Math.round(sg.y1 - sg.y0)}`,
+                                    sy(yBottom + sg.toMm),
+                                    sy(yBottom + sg.fromMm),
+                                    `${sg.gapMm}`,
                                     palette.gapStroke,
                                     13,
                                     5,
@@ -1366,6 +1356,16 @@ export function CadSplit2DCanvas({
                     {renderDimH(xRear, xFrontDoor, padT - 44, `D ${Math.round(D)} mm`, palette.dimText, 18, 10)}
                     {renderDimH(xRear, xCarcFront, padT - 16, `Carcass ${carcD}`, palette.accentText, 14, 6)}
                     {renderDimV(padL - 42, padT, padT + H, `${Math.round(H)} mm`, palette.dimText, 18, 10)}
+                    {BH > T * 2 + 20 &&
+                      renderDimV(
+                        xRear + backInset + backThk + 34,
+                        sy(H - T),
+                        sy(kh + T),
+                        `Clear ${Math.round(BH - 2 * T)}`,
+                        palette.gapText,
+                        13,
+                        6,
+                      )}
                     {renderDimV(xFrontDoor + 34, sy(H), sy(kh), `Box ${Math.round(BH)}`, palette.accentText, 14, 7)}
                     {kh > 0 && renderDimV(xFrontDoor + 34, sy(kh), sy(0), `K${Math.round(kh)}`, palette.gapText, 13, 6)}
 
@@ -1382,10 +1382,9 @@ export function CadSplit2DCanvas({
             </g>
           )}
         </svg>
-        </div>
         {viewXform.zoom !== 1 && (
-          <div className="pointer-events-none absolute bottom-2 right-2 rounded bg-black/60 px-2 py-0.5 font-mono text-[10px] text-white">
-            {Math.round(viewXform.zoom * 100)}% · Scroll to zoom · Drag background to pan
+          <div className="pointer-events-none absolute bottom-2 right-2 rounded bg-black/60 px-2 py-0.5 font-mono text-[10px] text-white tabular-nums">
+            {Math.round(viewXform.zoom * 100)}% · Vector Zoom · Drag background to pan
           </div>
         )}
 

@@ -40,6 +40,7 @@ export interface WorkshopPackModalProps {
   sizeOverride?: SizeOverrides;
   cutListOverrides?: CutListOverrides;
   manualSheetPlacements?: ManualSheetPlacementMap;
+  savedNestingScope?: string;
   onDone?: (msg: string) => void;
   onNavigateToIssue?: (issue: UnifiedAuditIssue) => void;
 }
@@ -58,11 +59,13 @@ export function WorkshopPackModal({
   sizeOverride,
   cutListOverrides,
   manualSheetPlacements,
+  savedNestingScope,
   onDone,
   onNavigateToIssue,
 }: WorkshopPackModalProps) {
   const { t, isRtl } = useI18n();
   const [includeCnc, setIncludeCnc] = useState(false);
+  const [includeCutSheets, setIncludeCutSheets] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [auditOpen, setAuditOpen] = useState(false);
@@ -83,8 +86,10 @@ export function WorkshopPackModal({
       cutListOverrides,
       manualSheetPlacements,
       includeCnc,
+      includeCutSheets,
+      savedNestingScope,
     }),
-    [cabinets, settings, project, customers, library, grain, rotation, skipNest, sizeOverride, cutListOverrides, manualSheetPlacements, includeCnc],
+    [cabinets, settings, project, customers, library, grain, rotation, skipNest, sizeOverride, cutListOverrides, manualSheetPlacements, includeCnc, includeCutSheets, savedNestingScope],
   );
 
   const auditReport = useMemo(() => {
@@ -246,6 +251,23 @@ export function WorkshopPackModal({
                 />
                 <span className="text-xs text-ink-200 leading-snug">{t("pack.includeCnc")}</span>
               </label>
+
+              {manifest && manifest.cutSheetCount > 0 && (
+                <label className="flex items-start gap-2.5 rounded-md border border-amber-400/45 bg-amber-50/70 dark:bg-amber-500/10 px-3 py-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    className="chk mt-0.5"
+                    checked={includeCutSheets}
+                    onChange={(e) => setIncludeCutSheets(e.target.checked)}
+                  />
+                  <span className="text-xs text-amber-900 dark:text-amber-100 leading-snug">
+                    Include <strong>{manifest.cutSheetCount}</strong> sheet{manifest.cutSheetCount === 1 ? "" : "s"} marked Cut in DXF &amp; CNC files
+                    <span className="block text-[11px] opacity-80">
+                      Default OFF exports {manifest.uncutSheetCount} uncut sheet{manifest.uncutSheetCount === 1 ? "" : "s"} only.
+                    </span>
+                  </span>
+                </label>
+              )}
 
               {includeCnc && manifest && manifest.cncWarningCount > 0 && (
                 <div className="flex items-start gap-2 rounded-md border border-amber-300/80 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200">

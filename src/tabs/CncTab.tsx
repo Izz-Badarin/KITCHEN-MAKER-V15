@@ -4,8 +4,14 @@ import {
   AlertTriangle,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Cpu,
   Download,
+  Maximize2,
+  Minimize2,
+  PanelBottomClose,
+  PanelBottomOpen,
   PanelLeftClose,
   PanelLeftOpen,
   PanelRightClose,
@@ -17,6 +23,12 @@ import {
   Wand2,
   Wrench,
 } from "lucide-react";
+import {
+  loadCncLayoutPrefs,
+  saveCncLayoutPrefs,
+  shouldIgnoreCncLayoutShortcut,
+  type CncLayoutPrefs,
+} from "../lib/cncLayoutPrefs";
 import type {
   Cabinet,
   CncController,
@@ -47,7 +59,22 @@ import {
 } from "../lib/model";
 import { applyManualPlacementsToGroups, canonicalNestableParts, isSpareToeKickPart, nestingPartsSig, nestingSettingsSig, primeNestCache, runNesting, type NestGroup, type NestRunProgress, type Sheet } from "../lib/nesting";
 import { getSavedNesting, saveNestingSnapshot, type SavedNestingSnapshot } from "../lib/savedNesting";
-import { buildRenestPlan, computeCutSheetDiff, hasPendingCutStageChanges, isSheetKeyCut, isSheetKeyFrozen, mergeFrozenWithUncutGroups, normalizeCutSheetState, sheetKeyOf, toggleStagedCutSheet } from "../lib/cutSheets";
+import {
+  buildCabinetCutStatusSummaries,
+  buildCabinetMeasurementSignature,
+  buildRenestPlan,
+  computeCutSheetDiff,
+  filterManualPlacementsForFrozenSheets,
+  hasPendingCutStageChanges,
+  isSheetKeyCut,
+  isSheetKeyFrozen,
+  mergeFrozenWithUncutGroups,
+  normalizeCutSheetState,
+  sheetKeyOf,
+  toggleStagedCutSheet,
+} from "../lib/cutSheets";
+import { CutStatusSummaryPanel } from "../components/CutStatusSummaryPanel";
+import { PreCncMeasurementModal } from "../components/PreCncMeasurementModal";
 import NestWorker from "../lib/nesting.worker?worker&inline";
 import {
   canMoveCncPart,
@@ -195,6 +222,9 @@ export function CncTab({
 
   // Cut-sheet tracking synced with NestingTab via project.cutSheets (NO auto re-nest!)
   const [includeCutSheets, setIncludeCutSheets] = useState(false);
+  const [confirmedMeasurementSig, setConfirmedMeasurementSig] = useState<string | null>(null);
+  const [measureCheckOpen, setMeasureCheckOpen] = useState(false);
+  const [pendingMeasureAction, setPendingMeasureAction] = useState<{ label: string; run: () => void } | null>(null);
   const [localCutState, setLocalCutState] = useState(() => normalizeCutSheetState(project?.cutSheets));
   useEffect(() => {
     if (project?.cutSheets) {
@@ -234,15 +264,144 @@ export function CncTab({
     userChoseViewModeRef.current = true;
     setViewMode(next);
   }, []);
-  const [leftOpen, setLeftOpen] = useState(false);
-  const [rightOpen, setRightOpen] = useState(false);
+  const [layoutPrefs, setLayoutPrefs] = useState<CncLayoutPrefs>(() => loadCncLayoutPrefs());
+  const [fullBoard, setFullBoard] = useState(false);
+  const preFullBoardPrefsRef = useRef<CncLayoutPrefs | null>(null);
+
+  const leftOpen = layoutPrefs.leftTree;
+  const rightOpen = layoutPrefs.rightInspector;
+  const bottomCollapsed = !layoutPrefs.bottomPanel;
+  const showSimParams = layoutPrefs.topRibbon;
+  const cutBannerExpanded = layoutPrefs.cutBannerExpanded;
+
+  const updateLayoutPref = useCallback((patch: Partial<CncLayoutPrefs>) => {
+    setFullBoard(false);
+    setLayoutPrefs((prev) => {
+      const next = { ...prev, ...patch };
+      saveCncLayoutPrefs(next);
+      return next;
+    });
+  }, []);
+
+  const setLeftOpen = useCallback(
+    (updater: boolean | ((v: boolean) => boolean)) => {
+      setFullBoard(false);
+      setLayoutPrefs((prev) => {
+        const nextVal = typeof updater === "function" ? updater(prev.leftTree) : updater;
+        const next = { ...prev, leftTree: nextVal };
+        saveCncLayoutPrefs(next);
+        return next;
+      });
+    },
+    [],
+  );
+
+  const setRightOpen = useCallback(
+    (updater: boolean | ((v: boolean) => boolean)) => {
+      setFullBoard(false);
+      setLayoutPrefs((prev) => {
+        const nextVal = typeof updater === "function" ? updater(prev.rightInspector) : updater;
+        const next = { ...prev, rightInspector: nextVal };
+        saveCncLayoutPrefs(next);
+        return next;
+      });
+    },
+    [],
+  );
+
+  const setBottomCollapsed = useCallback(
+    (updater: boolean | ((v: boolean) => boolean)) => {
+      setFullBoard(false);
+      setLayoutPrefs((prev) => {
+        const prevCollapsed = !prev.bottomPanel;
+        const nextCollapsed = typeof updater === "function" ? updater(prevCollapsed) : updater;
+        const next = { ...prev, bottomPanel: !nextCollapsed };
+        saveCncLayoutPrefs(next);
+        return next;
+      });
+    },
+    [],
+  );
+
+  const setShowSimParams = useCallback(
+    (updater: boolean | ((v: boolean) => boolean)) => {
+      setFullBoard(false);
+      setLayoutPrefs((prev) => {
+        const nextVal = typeof updater === "function" ? updater(prev.topRibbon) : updater;
+        const next = { ...prev, topRibbon: nextVal };
+        saveCncLayoutPrefs(next);
+        return next;
+      });
+    },
+    [],
+  );
+
+  const toggleFullBoard = useCallback(() => {
+    setFullBoard((active) => {
+      if (!active) {
+        preFullBoardPrefsRef.current = layoutPrefs;
+        const hidden: CncLayoutPrefs = {
+          topRibbon: false,
+          leftTree: false,
+          rightInspector: false,
+          bottomPanel: false,
+          cutBannerExpanded: false,
+        };
+        setLayoutPrefs(hidden);
+        return true;
+      }
+      const restore = preFullBoardPrefsRef.current ?? loadCncLayoutPrefs();
+      preFullBoardPrefsRef.current = null;
+      setLayoutPrefs(restore);
+      saveCncLayoutPrefs(restore);
+      return false;
+    });
+  }, [layoutPrefs]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (shouldIgnoreCncLayoutShortcut(e.target)) return;
+      if (machineModalOpen || toolModalOpen || presetsModalOpen || auditOpen || measureCheckOpen) return;
+      const key = e.key.toLowerCase();
+      if (key === "t") {
+        e.preventDefault();
+        setShowSimParams((v) => !v);
+      } else if (e.key === "[") {
+        e.preventDefault();
+        setLeftOpen((v) => !v);
+      } else if (e.key === "]") {
+        e.preventDefault();
+        setRightOpen((v) => !v);
+      } else if (key === "b") {
+        e.preventDefault();
+        setBottomCollapsed((v) => !v);
+      } else if (key === "c") {
+        e.preventDefault();
+        updateLayoutPref({ cutBannerExpanded: !layoutPrefs.cutBannerExpanded });
+      } else if (key === "f") {
+        e.preventDefault();
+        toggleFullBoard();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    layoutPrefs.cutBannerExpanded,
+    toggleFullBoard,
+    setLeftOpen,
+    setRightOpen,
+    setBottomCollapsed,
+    setShowSimParams,
+    updateLayoutPref,
+  ]);
+
   const [leftWidth, setLeftWidth] = useState(272);
   const [rightWidth, setRightWidth] = useState(332);
   const [machineModalOpen, setMachineModalOpen] = useState(false);
   const [toolModalOpen, setToolModalOpen] = useState(false);
   const [presetsModalOpen, setPresetsModalOpen] = useState(false);
-  const [bottomCollapsed, setBottomCollapsed] = useState(true);
-  const [showSimParams, setShowSimParams] = useState(false);
   const [bottomHeight, setBottomHeight] = useState(160);
   const [compareK4Requested, setCompareK4Requested] = useState(false);
 
@@ -265,6 +424,18 @@ export function CncTab({
   const liveCutDiff = useMemo(
     () => computeCutSheetDiff(partsForNesting, cutState.frozenSheets),
     [partsForNesting, cutState.frozenSheets],
+  );
+  const cutStatusSummaries = useMemo(
+    () => buildCabinetCutStatusSummaries(cabinets, panels, partsForNesting, cutState.frozenSheets),
+    [cabinets, panels, partsForNesting, cutState.frozenSheets],
+  );
+  const measurementSig = useMemo(
+    () => buildCabinetMeasurementSignature(cabinets, panels, settings, cutState),
+    [cabinets, panels, settings, cutState],
+  );
+  const safeManualPlacements = useMemo(
+    () => filterManualPlacementsForFrozenSheets(manualSheetPlacements, cutState.frozenSheets),
+    [manualSheetPlacements, cutState.frozenSheets],
   );
 
   // Selection Target & Active Part for Point-to-Point
@@ -352,7 +523,7 @@ export function CncTab({
       return;
     }
     const useCutPlan = isExplicitRenest && (activeCut.stagedCutKeys.length > 0 || activeCut.frozenSheets.length > 0);
-    const currentDisplayGroups = applyManualPlacementsToGroups(nestProgress.groups, manualSheetPlacements, currentSettings);
+    const currentDisplayGroups = applyManualPlacementsToGroups(nestProgress.groups, safeManualPlacements, currentSettings);
     const cutPlan = useCutPlan
       ? buildRenestPlan({
           currentParts: allCurrentParts,
@@ -487,8 +658,8 @@ export function CncTab({
   }, [savedNestingScope, runId, currentCncNestSig]);
 
   const groups = useMemo(
-    () => applyManualPlacementsToGroups(nestProgress.groups, manualSheetPlacements, settings),
-    [nestProgress.groups, manualSheetPlacements, settings],
+    () => applyManualPlacementsToGroups(nestProgress.groups, safeManualPlacements, settings),
+    [nestProgress.groups, safeManualPlacements, settings],
   );
   const manualOverrideCount = Object.keys(manualSheetPlacements ?? {}).length;
   const removedSpareCount = useMemo(
@@ -1805,14 +1976,32 @@ export function CncTab({
     emitToast(`Downloaded ${fname}.`, "ok");
   };
 
-  const handleDownloadCurrent = () => {
-    if (!validationReport.canExport || !activeProgram) return;
-    if (auditReport.blocking > 0) {
-      setPendingAuditAction(() => executeDownloadCurrent);
-      setAuditOpen(true);
+  const runWithMeasurementCheck = (label: string, action: () => void) => {
+    const proceed = () => {
+      if (auditReport.blocking > 0) {
+        setPendingAuditAction(() => action);
+        setAuditOpen(true);
+        return;
+      }
+      action();
+    };
+    if (confirmedMeasurementSig === measurementSig) {
+      proceed();
       return;
     }
-    executeDownloadCurrent();
+    setPendingMeasureAction({ label, run: proceed });
+    setMeasureCheckOpen(true);
+  };
+
+  const handleDownloadCurrent = () => {
+    if (!validationReport.canExport || !activeProgram) return;
+    const label =
+      workflowMode === "point-to-point" && activePart
+        ? `${activePart.cabName} · ${activePart.name}`
+        : placedSheet
+          ? formatCncSheetLabel(settings, placedSheet, placedSheet.index)
+          : "Current NC sheet";
+    runWithMeasurementCheck(label, executeDownloadCurrent);
   };
 
   const executeDownloadAllSheets = (allProjectGroups = false) => {
@@ -1905,12 +2094,10 @@ export function CncTab({
 
   const handleDownloadAllSheets = (allProjectGroups = false) => {
     if (!validationReport.canExport || !configuredProfile) return;
-    if (auditReport.blocking > 0) {
-      setPendingAuditAction(() => () => executeDownloadAllSheets(allProjectGroups));
-      setAuditOpen(true);
-      return;
-    }
-    executeDownloadAllSheets(allProjectGroups);
+    const targetLabel = allProjectGroups
+      ? `All project NC files (${exportableProjectCount} ${includeCutSheets ? "sheets" : "uncut sheets"})`
+      : `${activeGroup?.material ?? "Material"} NC ZIP (${exportableMaterialCount} ${includeCutSheets ? "sheets" : "uncut sheets"})`;
+    runWithMeasurementCheck(targetLabel, () => executeDownloadAllSheets(allProjectGroups));
   };
 
   // Keyboard shortcuts
@@ -2033,11 +2220,27 @@ export function CncTab({
     validationReport.warnings.some((w) => mapValidationStepToPrimary(w.stepTarget) === s);
   const ptpCandidates = partsForNesting.length ? partsForNesting : machinableParts;
   const ptpIdx = activePtpPart ? Math.max(0, ptpCandidates.findIndex((p) => partCanonicalKey(p) === partCanonicalKey(activePtpPart))) : 0;
-  const immersiveSimActive = workflowMode === "nesting" && step === "simulate" && !showSimParams && !leftOpen && !rightOpen;
+  const immersiveSimActive = fullBoard;
+  const hasCutInfo =
+    workflowMode === "nesting" &&
+    (cutState.frozenSheets.length > 0 || cutState.stagedCutKeys.length > 0 || liveCutDiff.warnings.length > 0);
 
   return (
-    <div className="cad-pane flex flex-1 min-h-0 flex-col lg:overflow-hidden bg-[#f5f1ea] dark:bg-[#171512] anim-rise">
-      {/* Studio Command Header (hidden in centered full-height Sequence & Simulation view) */}
+    <div className="cad-pane relative flex flex-1 min-h-0 flex-col lg:overflow-hidden bg-[#f5f1ea] dark:bg-[#171512] anim-rise">
+      {/* Floating exit button when Full Board focus mode is active */}
+      {fullBoard && (
+        <div className="fixed right-4 top-16 z-40 flex items-center gap-1.5 rounded-md border border-slate-300/90 dark:border-white/[0.18] bg-white/95 dark:bg-[#1a1714]/95 px-2.5 py-1 shadow-lg backdrop-blur-sm">
+          <button
+            type="button"
+            onClick={toggleFullBoard}
+            className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-ink-100 hover:text-sky-700 dark:hover:text-sky-300 whitespace-nowrap"
+            title="Restore CNC toolbars and panels (F)"
+          >
+            <Minimize2 size={12} /> Show Bars (F)
+          </button>
+        </div>
+      )}
+      {/* Studio Command Header */}
       {!immersiveSimActive && (
       <div className="shrink-0 border-b border-stone-200/90 dark:border-white/[0.08] bg-white dark:bg-[#1a1714] px-3 py-2 space-y-1.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2212,27 +2415,84 @@ export function CncTab({
             >
               <Download size={12} /> Export {activeProgramExt}
             </Btn>
-            {workflowMode === "nesting" && step === "simulate" && (
-              <Btn
-                size="sm"
-                variant={showSimParams ? "primary" : "ghost"}
-                className="whitespace-nowrap shrink-0"
-                onClick={() => setShowSimParams((v) => !v)}
-                title="Show or hide material tabs and cutting parameters to maximize board view"
+            <div className="inline-flex items-center gap-0.5 rounded-[5px] border border-stone-200 dark:border-white/[0.1] bg-stone-100/80 dark:bg-black/25 p-0.5">
+              {workflowMode === "nesting" && (
+                <button
+                  type="button"
+                  onClick={() => setShowSimParams((v) => !v)}
+                  className={`inline-flex items-center gap-1 rounded-[3px] px-1.5 py-0.5 text-[10.5px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+                    showSimParams
+                      ? "bg-white dark:bg-[#23201b] text-sky-700 dark:text-sky-300 shadow-xs"
+                      : "text-ink-300 hover:text-ink-100"
+                  }`}
+                  title="Show or hide top material & cutting parameters bar (T)"
+                >
+                  <SlidersHorizontal size={11} /> Top
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setLeftOpen((v) => !v)}
+                className={`inline-flex items-center gap-1 rounded-[3px] px-1.5 py-0.5 text-[10.5px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+                  leftOpen
+                    ? "bg-white dark:bg-[#23201b] text-sky-700 dark:text-sky-300 shadow-xs"
+                    : "text-ink-300 hover:text-ink-100"
+                }`}
+                title="Show or hide left Parts & Sheets drawer ([)"
               >
-                <SlidersHorizontal size={12} /> {showSimParams ? "Hide Bar" : "Sheet & Params"}
-              </Btn>
-            )}
-            <Btn size="sm" variant={leftOpen ? "primary" : "ghost"} className="whitespace-nowrap shrink-0" onClick={() => setLeftOpen((v) => !v)} title="Toggle Parts Tree Drawer">
-              {leftOpen ? <PanelLeftClose size={13} /> : <PanelLeftOpen size={13} />}
-            </Btn>
-            <Btn size="sm" variant={rightOpen ? "primary" : "ghost"} className="whitespace-nowrap shrink-0" onClick={() => setRightOpen((v) => !v)} title="Toggle Inspector Drawer">
-              {rightOpen ? <PanelRightClose size={13} /> : <PanelRightOpen size={13} />}
-            </Btn>
+                {leftOpen ? <PanelLeftClose size={11} /> : <PanelLeftOpen size={11} />} Left
+              </button>
+              <button
+                type="button"
+                onClick={() => setRightOpen((v) => !v)}
+                className={`inline-flex items-center gap-1 rounded-[3px] px-1.5 py-0.5 text-[10.5px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+                  rightOpen
+                    ? "bg-white dark:bg-[#23201b] text-sky-700 dark:text-sky-300 shadow-xs"
+                    : "text-ink-300 hover:text-ink-100"
+                }`}
+                title="Show or hide right Inspector drawer (])"
+              >
+                {rightOpen ? <PanelRightClose size={11} /> : <PanelRightOpen size={11} />} Right
+              </button>
+              <button
+                type="button"
+                onClick={() => setBottomCollapsed((v) => !v)}
+                className={`inline-flex items-center gap-1 rounded-[3px] px-1.5 py-0.5 text-[10.5px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+                  !bottomCollapsed
+                    ? "bg-white dark:bg-[#23201b] text-sky-700 dark:text-sky-300 shadow-xs"
+                    : "text-ink-300 hover:text-ink-100"
+                }`}
+                title="Show or hide bottom diagnostics & NC console (B)"
+              >
+                {bottomCollapsed ? <PanelBottomOpen size={11} /> : <PanelBottomClose size={11} />} Bottom
+              </button>
+              {hasCutInfo && (
+                <button
+                  type="button"
+                  onClick={() => updateLayoutPref({ cutBannerExpanded: !cutBannerExpanded })}
+                  className={`inline-flex items-center gap-1 rounded-[3px] px-1.5 py-0.5 text-[10.5px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+                    cutBannerExpanded
+                      ? "bg-white dark:bg-[#23201b] text-amber-800 dark:text-amber-300 shadow-xs"
+                      : "text-ink-300 hover:text-ink-100"
+                  }`}
+                  title="Expand or collapse cut-sheet banner & per-cabinet summary (C)"
+                >
+                  {cutBannerExpanded ? <ChevronUp size={11} /> : <ChevronDown size={11} />} Cut
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={toggleFullBoard}
+                className="inline-flex items-center gap-1 rounded-[3px] px-1.5 py-0.5 text-[10.5px] font-medium text-ink-300 hover:text-ink-100 whitespace-nowrap shrink-0 transition-colors"
+                title="Full Board focus mode — hides all bars (F)"
+              >
+                <Maximize2 size={11} /> Full
+              </button>
+            </div>
           </div>
         </div>
-        {/* Material Selector & Cutting Parameters Ribbon (auto-collapsed in 2. Sim to maximize board size) */}
-        {workflowMode === "nesting" && (step !== "simulate" || showSimParams) && (
+        {/* Material Selector & Cutting Parameters Ribbon (toggleable with Top / T) */}
+        {workflowMode === "nesting" && showSimParams && (
           <div className="border-t border-stone-200/70 dark:border-white/[0.06] pt-1.5 space-y-1.5 text-[10.5px]">
             {/* Row 1: Material Output Tabs + Sheet Stock Presets */}
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2680,31 +2940,63 @@ export function CncTab({
         </div>
       )}
 
-      {/* Pending Cut-Sheet Changes & Impact Warnings Banner (NO auto-renest!) */}
-      {workflowMode === "nesting" && (pendingCutChanges || liveCutDiff.warnings.length > 0) && (
-        <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/40 bg-amber-50 dark:bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-950 dark:text-amber-100">
-          <span className="flex flex-wrap items-center gap-2 min-w-0">
-            <AlertTriangle size={13} className="shrink-0 text-amber-600 dark:text-amber-400" />
-            <span>
-              {pendingCutChanges
-                ? `${cutState.stagedCutKeys.length} sheet(s) marked Cut — finish picking cut boards, then click Re-nest Uncut Parts.`
-                : ""}
-              {liveCutDiff.warnings.length > 0
-                ? ` ${liveCutDiff.warnings.length} cut part warning(s): ${liveCutDiff.warnings.slice(0, 2).map((w) => `${w.cabName} ${w.partName} (${w.oldSize}${w.newSize ? `→${w.newSize}` : ""}) on ${w.sheetLabel}`).join(" · ")}`
-                : ""}
-            </span>
-          </span>
-          <Btn
-            size="sm"
-            variant="warn"
-            disabled={nestProgress.running}
-            onClick={() => {
-              setLayoutBySheet({});
-              setRunId((r) => r + 1);
-            }}
-          >
-            <RotateCcw size={11} /> Re-nest Uncut Parts
-          </Btn>
+      {/* Collapsible Cut-Sheet Banner & Per-Cabinet Status Summary */}
+      {!fullBoard && hasCutInfo && (
+        <div className="shrink-0 border-b border-amber-500/35 bg-amber-50/75 dark:bg-amber-500/[0.08]">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1 text-[11px] text-amber-950 dark:text-amber-100">
+            <button
+              type="button"
+              onClick={() => updateLayoutPref({ cutBannerExpanded: !cutBannerExpanded })}
+              className="flex flex-wrap items-center gap-2 min-w-0 text-left hover:underline"
+              title="Show or hide full cut-sheet details (C)"
+            >
+              {cutBannerExpanded ? <ChevronUp size={12} className="shrink-0" /> : <ChevronDown size={12} className="shrink-0" />}
+              <AlertTriangle size={12} className="shrink-0 text-amber-600 dark:text-amber-400" />
+              <span className="font-medium truncate">
+                {cutState.frozenSheets.length} frozen · {cutState.stagedCutKeys.length} staged
+                {liveCutDiff.warnings.length > 0 ? ` · ${liveCutDiff.warnings.length} cut warning(s)` : ""}
+              </span>
+              <span className="text-[10.5px] text-ink-400 hidden sm:inline">
+                {cutBannerExpanded ? "Hide details" : "Show details"}
+              </span>
+            </button>
+            {(pendingCutChanges || liveCutDiff.warnings.length > 0) && (
+              <Btn
+                size="sm"
+                variant="warn"
+                disabled={nestProgress.running}
+                onClick={() => {
+                  setLayoutBySheet({});
+                  setRunId((r) => r + 1);
+                }}
+              >
+                <RotateCcw size={11} /> Re-nest Uncut Parts
+              </Btn>
+            )}
+          </div>
+          {cutBannerExpanded && (
+            <div className="border-t border-amber-500/25 bg-slate-50/80 dark:bg-[#09101a] px-3 py-2 space-y-2">
+              {(pendingCutChanges || liveCutDiff.warnings.length > 0) && (
+                <div className="text-[11px] text-amber-950 dark:text-amber-100">
+                  {pendingCutChanges
+                    ? `${cutState.stagedCutKeys.length} sheet(s) marked Cut — finish picking cut boards, then click Re-nest Uncut Parts.`
+                    : ""}
+                  {liveCutDiff.warnings.length > 0
+                    ? ` ${liveCutDiff.warnings.length} cut part warning(s): ${liveCutDiff.warnings
+                        .slice(0, 3)
+                        .map((w) => `${w.cabName} ${w.partName} (${w.oldSize}${w.newSize ? `→${w.newSize}` : ""}) on ${w.sheetLabel}`)
+                        .join(" · ")}`
+                    : ""}
+                </div>
+              )}
+              <CutStatusSummaryPanel
+                summaries={cutStatusSummaries}
+                frozenSheetCount={cutState.frozenSheets.length}
+                stagedCutCount={cutState.stagedCutKeys.length}
+                defaultOpen={liveCutDiff.warnings.length > 0}
+              />
+            </div>
+          )}
         </div>
       )}
 
@@ -3358,6 +3650,29 @@ export function CncTab({
             : undefined
         }
         exportLabel="Export NC Anyway"
+      />
+      <PreCncMeasurementModal
+        open={measureCheckOpen}
+        onClose={() => {
+          setMeasureCheckOpen(false);
+          setPendingMeasureAction(null);
+        }}
+        onConfirm={() => {
+          setConfirmedMeasurementSig(measurementSig);
+          const next = pendingMeasureAction?.run;
+          setMeasureCheckOpen(false);
+          setPendingMeasureAction(null);
+          next?.();
+        }}
+        exportTargetLabel={pendingMeasureAction?.label ?? "CNC output"}
+        cabinets={cabinets}
+        panels={panels}
+        summaries={cutStatusSummaries}
+        settings={settings}
+        includeCutSheets={includeCutSheets}
+        exportableSheetCount={exportableProjectCount}
+        cutSheetCount={cutSheetCount}
+        hasPendingCutChanges={pendingCutChanges}
       />
     </div>
   );

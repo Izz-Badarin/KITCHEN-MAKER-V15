@@ -9,14 +9,21 @@ import {
 import { BUILT_IN_CNC_PRESETS, DEFAULT_ROUTER_PLUNGE_MM_MIN } from "../src/lib/cncPresets";
 import { DEFAULT_SETTINGS, migrateSettings } from "../src/lib/defaults";
 import {
+  buildCabinetCutStatusSummaries,
+  buildCabinetMeasurementSignature,
   buildRenestPlan,
   computeCutSheetDiff,
   emptyCutSheetState,
+  filterGroupsForExport,
+  filterManualPlacementsForFrozenSheets,
   freezeSheetSnapshot,
+  isFrozenPlacedPartKey,
+  isSheetFrozen,
   mergeFrozenWithUncutGroups,
   sheetKeyOf,
   toggleStagedCutSheet,
 } from "../src/lib/cutSheets";
+import { makeCabinet } from "../src/lib/defaults";
 import type { NestGroup, Sheet } from "../src/lib/nesting";
 import type { Part } from "../src/types";
 
@@ -226,4 +233,49 @@ assert.equal(merged[0].sheets.length, 2, "frozen sheet 0 + uncut sheet 1");
 assert.equal(merged[0].sheets[0].placed.length, 2, "frozen sheet 0 keeps exact 2 cut parts");
 assert.equal(merged[0].sheets[1].placed.length, 2, "uncut sheet 1 contains Shelf + new Top Panel");
 
-console.log("PASS cutSheetsAndFeeds: 6mm feed 12000, all plunge 9000, auto-migration, staging w/o auto-renest, cut-sheet diff warnings & merge");
+// 3. Frozen sheet locks & manual placement filtering
+assert.equal(isSheetFrozen(plan.nextCutState, groupKey, 0), true, "sheet 0 must report frozen");
+assert.equal(isSheetFrozen(plan.nextCutState, groupKey, 1), false, "sheet 1 must report unlocked");
+assert.equal(isFrozenPlacedPartKey(plan.nextCutState.frozenSheets, `${groupKey}#0#0`), true, "frozen part key detected");
+assert.equal(isFrozenPlacedPartKey(plan.nextCutState.frozenSheets, `${groupKey}#u#0`), false, "uncut part key unlocked");
+const filteredManual = filterManualPlacementsForFrozenSheets(
+  {
+    [`${groupKey}#0#0`]: { sheetIndex: 0, x: 50, y: 50, rotated: false },
+    [`${groupKey}#u#0`]: { sheetIndex: 1, x: 80, y: 80, rotated: false },
+  },
+  plan.nextCutState.frozenSheets,
+);
+assert.equal(filteredManual[`${groupKey}#0#0`], undefined, "manual override on frozen part must be stripped");
+assert.ok(filteredManual[`${groupKey}#u#0`], "manual override on uncut part must be preserved");
+
+// 4. Per-cabinet Cut / Uncut / Replaced / Deleted summary panel data
+const cab1 = makeCabinet("base", 600, 720, 560, "Base-01", DEFAULT_SETTINGS);
+cab1.id = "cab1";
+const cab2 = makeCabinet("wall", 800, 720, 350, "Wall-01", DEFAULT_SETTINGS);
+cab2.id = "cab2";
+const summaries = buildCabinetCutStatusSummaries([cab1, cab2], [], [modifiedSideA, shelf, newCabDoor], [frozenSnap]);
+const s1 = summaries.find((s) => s.cabId === "cab1")!;
+const s2 = summaries.find((s) => s.cabId === "cab2")!;
+assert.equal(s1.dimsLabel, "600 × 720 × 560 mm", "summary dimsLabel must use real Cabinet width/height/depth");
+assert.equal(s1.replacedCount, 1, "Base-01 must show 1 replaced part");
+assert.equal(s1.deletedCount, 1, "Base-01 must show 1 deleted-after-cut part");
+assert.equal(s1.uncutCount, 1, "Base-01 must show 1 uncut part (Shelf)");
+assert.equal(s2.uncutCount, 1, "Wall-01 must show 1 uncut new part");
+
+// 5. Export filtering: uncut-only by default, all sheets when opted in
+const uncutOnly = filterGroupsForExport(merged, plan.nextCutState, false);
+assert.equal(uncutOnly.length, 1);
+assert.equal(uncutOnly[0].sheets.length, 1, "uncut-only export skips frozen sheet 0");
+assert.equal(uncutOnly[0].sheets[0].index, 1, "uncut-only export keeps sheet 1");
+const withCut = filterGroupsForExport(merged, plan.nextCutState, true);
+assert.equal(withCut[0].sheets.length, 2, "includeCutSheets=true exports both frozen and uncut sheets");
+
+// 6. Pre-CNC measurement signature invalidates on any cabinet dimension or cut-sheet change
+const sigBase = buildCabinetMeasurementSignature([cab1, cab2], [], DEFAULT_SETTINGS, plan.nextCutState);
+const sigResized = buildCabinetMeasurementSignature([{ ...cab1, width: 650 }, cab2], [], DEFAULT_SETTINGS, plan.nextCutState);
+const sigUnmarked = buildCabinetMeasurementSignature([cab1, cab2], [], DEFAULT_SETTINGS, emptyCutSheetState());
+assert.ok(!sigBase.includes("NaN"), "measurement signature must never contain NaN");
+assert.notEqual(sigBase, sigResized, "resizing cabinet must invalidate Pre-CNC measurement confirmation");
+assert.notEqual(sigBase, sigUnmarked, "changing cut-sheet state must invalidate Pre-CNC measurement confirmation");
+
+console.log("PASS cutSheetsAndFeeds: 6mm feed 12000, all plunge 9000, auto-migration, staging w/o auto-renest, frozen locks, per-cabinet summaries, export filtering, measurement sig");

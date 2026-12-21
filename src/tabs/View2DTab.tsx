@@ -12,6 +12,17 @@ import { useUiTheme, type UiTheme } from "../lib/theme";
 import { plyMaterialOf } from "../lib/defaults";
 import { contrastTextForHex, findCabinetFinishPreset, primaryCabinetDoorMaterial } from "../lib/cabinetFinishes";
 import { resolveElevationMove, type Box2D } from "../lib/cabinetCollision";
+import {
+  clientToSvgPoint,
+  computeSectionClearGaps,
+  computeZoomedViewBox,
+  DEFAULT_SVG_ZOOM,
+  extractSvgBaseViewBox,
+  getMeetMapping,
+  rewriteSvgViewBox,
+  zoomSvgAtClientPoint,
+  type SvgZoomState,
+} from "../lib/svgZoom";
 
 /* layout math (shared by the renderer, drag hit-testing AND the dimensioned
    elevation export) — pure functions live in lib/layout2d, re-exported here
@@ -100,10 +111,11 @@ export function View2DTab({
   const [guides, setGuides] = useState<DragGuides | null>(null);
   const [catalogDragOver, setCatalogDragOver] = useState(false);
   const [materialsOpen, setMaterialsOpen] = useState(false);
-  const [viewXform, setViewXform] = useState({ zoom: 1, panX: 0, panY: 0 });
+  const [viewXform, setViewXform] = useState<SvgZoomState>(DEFAULT_SVG_ZOOM);
   const [spacePan, setSpacePan] = useState(false);
   const viewportRef = useRef<HTMLDivElement | null>(null);
-  const panRef = useRef<{ x0: number; y0: number; panX0: number; panY0: number; moved: boolean; clearOnClick: boolean } | null>(null);
+  const panRef = useRef<{ x0: number; y0: number; panX0: number; panY0: number; unitsPerPx: number; moved: boolean; clearOnClick: boolean } | null>(null);
+  const baseVbRef = useRef<{ w: number; h: number }>({ w: 1000, h: 600 });
   useEffect(() => {
     if (selectedId && cabinets.some((c) => c.id === selectedId)) {
       setSel((prev) => (prev[0] === selectedId ? prev : [selectedId]));
@@ -118,26 +130,12 @@ export function View2DTab({
   const drag = useRef<{ id: string; x0: number; y0: number; vx0: number; vy0: number; moved: boolean } | null>(null);
 
   const zoomAt = (factor: number, clientX?: number, clientY?: number) => {
-    const el = viewportRef.current;
-    setViewXform((prev) => {
-      const nextZoom = Math.min(5, Math.max(0.5, Math.round(prev.zoom * factor * 1000) / 1000));
-      if (nextZoom === prev.zoom) return prev;
-      const ratio = nextZoom / prev.zoom;
-      let px = el ? el.clientWidth / 2 : 0;
-      let py = el ? el.clientHeight / 2 : 0;
-      if (el && clientX !== undefined && clientY !== undefined) {
-        const r = el.getBoundingClientRect();
-        px = clientX - r.left;
-        py = clientY - r.top;
-      }
-      return {
-        zoom: nextZoom,
-        panX: px - (px - prev.panX) * ratio,
-        panY: py - (py - prev.panY) * ratio,
-      };
-    });
+    const svgEl = viewportRef.current?.querySelector("svg") ?? null;
+    const rect = svgEl ? svgEl.getBoundingClientRect() : viewportRef.current?.getBoundingClientRect() ?? null;
+    const { w: baseW, h: baseH } = baseVbRef.current;
+    setViewXform((prev) => zoomSvgAtClientPoint(prev, factor, baseW, baseH, rect, clientX, clientY));
   };
-  const resetZoom = () => setViewXform({ zoom: 1, panX: 0, panY: 0 });
+  const resetZoom = () => setViewXform(DEFAULT_SVG_ZOOM);
 
   useEffect(() => {
     const el = viewportRef.current;
@@ -221,6 +219,14 @@ export function View2DTab({
   );
   // depth (side) view — read-only true-depth profile of the same arrangement
   const sideSvg = useMemo(() => buildSideSvg(cabinets, dSettings, panels, theme), [cabinets, dSettings, panels, theme, tick]);
+  const rawActiveSvg = mode === "front" ? svg : sideSvg;
+  const activeBaseVb = useMemo(() => extractSvgBaseViewBox(rawActiveSvg), [rawActiveSvg]);
+  baseVbRef.current = activeBaseVb;
+  const activeVb = useMemo(
+    () => computeZoomedViewBox(activeBaseVb.w, activeBaseVb.h, viewXform),
+    [activeBaseVb.w, activeBaseVb.h, viewXform],
+  );
+  const displaySvg = useMemo(() => rewriteSvgViewBox(rawActiveSvg, activeVb), [rawActiveSvg, activeVb]);
 
   const toElevBoxes = (sourcePos: CabPos[]): Box2D[] =>
     sourcePos.map((p) => ({
@@ -288,15 +294,12 @@ export function View2DTab({
       </div>
     );
 
-  /* ---- pointer helpers: client px → viewBox coords, hit boxes, snapping ---- */
+  /* ---- pointer helpers: client px → active zoomed viewBox coords ---- */
   const toView = (e: React.PointerEvent) => {
     const svgEl = (e.currentTarget as HTMLElement).querySelector("svg");
     if (!svgEl) return null;
-    const r = svgEl.getBoundingClientRect();
-    return {
-      vx: ((e.clientX - r.left) / r.width) * vm.W,
-      vy: ((e.clientY - r.top) / r.height) * vm.H,
-    };
+    const pt = clientToSvgPoint(e.clientX, e.clientY, svgEl.getBoundingClientRect(), activeVb);
+    return { vx: pt.x, vy: pt.y };
   };
   const cabAt = (vx: number, vy: number) =>
     pos.find((p) => {
@@ -397,12 +400,19 @@ export function View2DTab({
     return { x, y, g };
   };
 
+  const beginPan = (e: React.PointerEvent, clearOnClick: boolean) => {
+    const svgEl = (e.currentTarget as HTMLElement).querySelector("svg");
+    const rect = svgEl ? svgEl.getBoundingClientRect() : (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const { unitsPerPx } = getMeetMapping(rect, activeVb);
+    panRef.current = { x0: e.clientX, y0: e.clientY, panX0: viewXform.panX, panY0: viewXform.panY, unitsPerPx, moved: false, clearOnClick };
+    try { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); } catch {}
+  };
+
   const onPointerDown = (e: React.PointerEvent) => {
     // Middle mouse or Space+left always pans
     if (e.button === 1 || (e.button === 0 && (spacePan || mode === "side"))) {
       e.preventDefault();
-      panRef.current = { x0: e.clientX, y0: e.clientY, panX0: viewXform.panX, panY0: viewXform.panY, moved: false, clearOnClick: false };
-      try { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); } catch {}
+      beginPan(e, false);
       return;
     }
     if (e.button !== 0) return;
@@ -412,8 +422,7 @@ export function View2DTab({
     const hitPan = !hitCab ? panelAt(v.vx, v.vy) : null;
     if (!hitCab && !hitPan) {
       // Allow panning by dragging empty canvas; clear selection only on plain click
-      panRef.current = { x0: e.clientX, y0: e.clientY, panX0: viewXform.panX, panY0: viewXform.panY, moved: false, clearOnClick: true };
-      try { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); } catch {}
+      beginPan(e, true);
       return;
     }
     if (hitPan) {
@@ -444,7 +453,11 @@ export function View2DTab({
       const dy = e.clientY - pState.y0;
       if (!pState.moved && Math.hypot(dx, dy) >= 3) pState.moved = true;
       if (pState.moved) {
-        setViewXform((prev) => ({ ...prev, panX: pState.panX0 + dx, panY: pState.panY0 + dy }));
+        setViewXform((prev) => ({
+          ...prev,
+          panX: pState.panX0 - dx * pState.unitsPerPx,
+          panY: pState.panY0 - dy * pState.unitsPerPx,
+        }));
       }
       return;
     }
@@ -767,17 +780,12 @@ return (
           style={{ touchAction: "none" }}
         >
           <div
-            style={{
-              transform: `translate(${viewXform.panX}px, ${viewXform.panY}px) scale(${viewXform.zoom})`,
-              transformOrigin: "0 0",
-              willChange: "transform",
-            }}
-          >
-            <div key={`${mode}-${theme}-${tick}`} dangerouslySetInnerHTML={{ __html: mode === "front" ? svg : sideSvg }} />
-          </div>
+            className="h-full w-full"
+            dangerouslySetInnerHTML={{ __html: displaySvg }}
+          />
           {viewXform.zoom !== 1 && (
-            <div className="pointer-events-none absolute bottom-2 right-2 rounded bg-black/60 px-2 py-0.5 font-mono text-[10px] text-white">
-              {Math.round(viewXform.zoom * 100)}% · Scroll to zoom · Drag background to pan
+            <div className="pointer-events-none absolute bottom-2 right-2 rounded bg-black/60 px-2 py-0.5 font-mono text-[10px] text-white tabular-nums">
+              {Math.round(viewXform.zoom * 100)}% · Vector Zoom · Drag background to pan
             </div>
           )}
         </div>
@@ -1107,7 +1115,7 @@ export function buildFrontSvg(cabs: Cabinet[], S: Settings, opts?: SvgOpts, pane
     if (kick > 0) out += `<rect x="${f(x)}" y="${f(floor - kick * sc)}" width="${f(cw)}" height="${f(kick * sc)}" fill="url(#kickhatch)" stroke="${pal.kickStroke}"/>`;
 
     let y0 = 0;
-    cab.rows.forEach((row) => {
+    cab.rows.forEach((row, ri) => {
       const rowTopY = floor - (kick + y0 + row.h) * sc;
       const rowH = row.h * sc;
       const lays = columnLayout(cab, row, S);
@@ -1249,33 +1257,54 @@ export function buildFrontSvg(cabs: Cabinet[], S: Settings, opts?: SvgOpts, pane
             const sy = floor - (kick + y0 + (row.h * (k + 1)) / (col.shelves + 1)) * sc;
             out += `<line x1="${f(colX + 3)}" y1="${f(sy)}" x2="${f(colX + colW - 3)}" y2="${f(sy)}" stroke="${pal.shelfStroke}" stroke-dasharray="3 4" opacity="0.7"/>`;
           }
+          // Inner clear vertical gap callouts (after top/bottom panels + shelf gaps)
+          if (!isNarrowCab && colW >= 32) {
+            const botDeduct = ri === 0 ? S.bodyThk : S.bodyThk / 2;
+            const topDeduct = ri === cab.rows.length - 1 ? S.bodyThk : S.bodyThk / 2;
+            const { segments } = computeSectionClearGaps(row.h, botDeduct, topDeduct, col.shelves, S.bodyThk);
+            const gx = colX + colW - Math.min(18, colW * 0.24);
+            segments.forEach((sg) => {
+              const gTop = floor - (kick + y0 + sg.toMm) * sc;
+              const gBot = floor - (kick + y0 + sg.fromMm) * sc;
+              if (gBot - gTop >= 18 && sg.gapMm >= 25) {
+                out += `<line x1="${f(gx)}" y1="${f(gTop + 1)}" x2="${f(gx)}" y2="${f(gBot - 1)}" stroke="${pal.dimMain}" stroke-width="0.85" stroke-dasharray="2 2" opacity="0.85"/>`;
+                out += `<line x1="${f(gx - 3)}" y1="${f(gTop + 1)}" x2="${f(gx + 3)}" y2="${f(gTop + 1)}" stroke="${pal.dimMain}" stroke-width="0.85" opacity="0.85"/>`;
+                out += `<line x1="${f(gx - 3)}" y1="${f(gBot - 1)}" x2="${f(gx + 3)}" y2="${f(gBot - 1)}" stroke="${pal.dimMain}" stroke-width="0.85" opacity="0.85"/>`;
+                const gLbl = `${sg.gapMm}`;
+                const gw = Math.max(22, gLbl.length * 4.8 + 7);
+                out += `<rect x="${f(gx - gw / 2)}" y="${f((gTop + gBot) / 2 - 5.5)}" width="${f(gw)}" height="11" rx="2" fill="${pal.jointBg}" opacity="0.92" stroke="${pal.dimMain}" stroke-width="0.55"/>`;
+                out += `<text x="${f(gx)}" y="${f((gTop + gBot) / 2 + 2.8)}" fill="${pal.dimMain}" font-size="7" font-weight="700" text-anchor="middle">${gLbl}</text>`;
+              }
+            });
+          }
         } else {
           out += `<rect x="${f(colX)}" y="${f(rowTopY)}" width="${f(colW)}" height="${f(rowH)}" fill="${hasCustomCabTint ? cabBoxFill : pal.openFill}" stroke="${pal.openStroke}" stroke-dasharray="4 3"/>`;
           if (!isNarrowCab && col.shelves > 0) {
-            const shYs: number[] = [];
             for (let k = 0; k < col.shelves; k++) {
               const mm = (row.h * (k + 1)) / (col.shelves + 1);
-              shYs.push(mm);
               const sy = floor - (kick + y0 + mm) * sc;
               out += `<line x1="${f(colX + 3)}" y1="${f(sy)}" x2="${f(colX + colW - 3)}" y2="${f(sy)}" stroke="${pal.shelfStroke}" stroke-width="1.3" stroke-dasharray="4 3"/>`;
             }
-            // Shelf-to-shelf vertical gap callouts
-            if (colW >= 34) {
-              let prevMm = S.bodyThk;
-              const bounds = [...shYs.map((s) => s - S.bodyThk / 2), row.h - S.bodyThk];
-              bounds.forEach((bMm, bi) => {
-                const gapMm = Math.round(bMm - prevMm);
-                const gTop = floor - (kick + y0 + bMm) * sc;
-                const gBot = floor - (kick + y0 + prevMm) * sc;
-                if (gBot - gTop >= 18 && gapMm >= 30) {
-                  const gx = colX + colW - Math.min(18, colW * 0.25);
-                  out += `<line x1="${f(gx)}" y1="${f(gTop + 1)}" x2="${f(gx)}" y2="${f(gBot - 1)}" stroke="${pal.dimMain}" stroke-width="0.9" opacity="0.8"/>`;
-                  out += `<rect x="${f(gx - 13)}" y="${f((gTop + gBot) / 2 - 6)}" width="26" height="12" rx="3" fill="${pal.jointBg}" stroke="${pal.dimMain}" stroke-width="0.6"/>`;
-                  out += `<text x="${f(gx)}" y="${f((gTop + gBot) / 2 + 3)}" fill="${pal.dimMain}" font-size="7.5" font-weight="700" text-anchor="middle">${gapMm}</text>`;
-                }
-                prevMm = (shYs[bi] ?? row.h) + S.bodyThk / 2;
-              });
-            }
+          }
+          // Clear inner vertical gap callouts after top/bottom panels (+ shelf-to-shelf openings)
+          if (!isNarrowCab && colW >= 32) {
+            const botDeduct = ri === 0 ? S.bodyThk : S.bodyThk / 2;
+            const topDeduct = ri === cab.rows.length - 1 ? S.bodyThk : S.bodyThk / 2;
+            const { segments } = computeSectionClearGaps(row.h, botDeduct, topDeduct, col.shelves, S.bodyThk);
+            const gx = colX + colW - Math.min(18, colW * 0.25);
+            segments.forEach((sg) => {
+              const gTop = floor - (kick + y0 + sg.toMm) * sc;
+              const gBot = floor - (kick + y0 + sg.fromMm) * sc;
+              if (gBot - gTop >= 18 && sg.gapMm >= 25) {
+                out += `<line x1="${f(gx)}" y1="${f(gTop + 1)}" x2="${f(gx)}" y2="${f(gBot - 1)}" stroke="${pal.dimMain}" stroke-width="0.9" opacity="0.85"/>`;
+                out += `<line x1="${f(gx - 3)}" y1="${f(gTop + 1)}" x2="${f(gx + 3)}" y2="${f(gTop + 1)}" stroke="${pal.dimMain}" stroke-width="0.9" opacity="0.85"/>`;
+                out += `<line x1="${f(gx - 3)}" y1="${f(gBot - 1)}" x2="${f(gx + 3)}" y2="${f(gBot - 1)}" stroke="${pal.dimMain}" stroke-width="0.9" opacity="0.85"/>`;
+                const gLbl = `${sg.gapMm}`;
+                const gw = Math.max(24, gLbl.length * 4.9 + 8);
+                out += `<rect x="${f(gx - gw / 2)}" y="${f((gTop + gBot) / 2 - 6)}" width="${f(gw)}" height="12" rx="2.5" fill="${pal.jointBg}" stroke="${pal.dimMain}" stroke-width="0.6"/>`;
+                out += `<text x="${f(gx)}" y="${f((gTop + gBot) / 2 + 3)}" fill="${pal.dimMain}" font-size="7.5" font-weight="700" text-anchor="middle">${gLbl}</text>`;
+              }
+            });
           }
         }
         // ---- column clear width badge (for multi-column or open zones) ----

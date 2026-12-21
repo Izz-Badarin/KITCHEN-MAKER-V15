@@ -101,7 +101,7 @@ import { buildNewUserSettings, createUser, deleteUser, ensureActiveUser, listUse
 import { collectProductionIssues, summarizeProductionIssues, type ProductionIssue } from "./lib/preflight";
 import { useDebounced } from "./lib/useDebounced";
 import { toggleUiTheme, useUiTheme } from "./lib/theme";
-import { onToastEvent } from "./lib/toast";
+import { onToastEvent, type ToastOptions } from "./lib/toast";
 import { Btn, Empty } from "./components/ui";
 import { OfflineBadge } from "./components/OfflineBadge";
 import { UserSelectModal, SKIP_USER_GATE_KEY } from "./components/UserSelectModal";
@@ -432,7 +432,7 @@ export default function App() {
   const [isDirty, setIsDirty] = useState(false);
   const [lastSavedAt, setLastSavedAt] = useState<Date | null>(new Date());
   const [quotaWarn, setQuotaWarn] = useState<string | null>(null);
-  const [toast, setToast] = useState<{ tone: "ok" | "warn" | "err"; text: string } | null>(null);
+  const [toast, setToast] = useState<(ToastOptions & { tone: "ok" | "warn" | "err"; text: string }) | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [wizardMode, setWizardMode] = useState<"preset" | "custom">("preset");
@@ -518,15 +518,27 @@ export default function App() {
     };
   }, []);
 
-  const showToast = useCallback((text: string, tone: "ok" | "warn" | "err" = "ok") => {
-    setToast({ text, tone });
+  const showToast = useCallback((text: string, tone: "ok" | "warn" | "err" = "ok", options?: ToastOptions) => {
+    setToast({ text, tone, ...options });
   }, []);
 
-  useEffect(() => onToastEvent((detail) => showToast(detail.text, detail.tone)), [showToast]);
+  useEffect(
+    () =>
+      onToastEvent((detail) =>
+        showToast(detail.text, detail.tone, {
+          actionLabel: detail.actionLabel,
+          undoGlobal: detail.undoGlobal,
+          onAction: detail.onAction,
+          durationMs: detail.durationMs,
+        }),
+      ),
+    [showToast],
+  );
 
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(null), 3600);
+    const ms = toast.durationMs ?? (toast.actionLabel || toast.undoGlobal || toast.onAction ? 6000 : 3600);
+    const t = setTimeout(() => setToast(null), ms);
     return () => clearTimeout(t);
   }, [toast]);
 
@@ -1257,10 +1269,11 @@ export default function App() {
             }
             return next;
           });
+          showToast(`Deleted ${target.name}`, "warn", { actionLabel: "Undo", undoGlobal: true });
         },
       });
     },
-    [cabinets, selectedId],
+    [cabinets, selectedId, showToast],
   );
 
   const addCabinetFromCatalog = useCallback(
@@ -1323,13 +1336,60 @@ export default function App() {
   );
 
   const handleWizardCreate = useCallback(
-    (cab: Cabinet) => {
+    (cab: Cabinet, opts?: { keepOpen?: boolean }) => {
       setCabinetsState((cs) => [...cs, cab]);
       setSelectedId(cab.id);
       setSelectedZone(null);
-      setStage("design");
-      setDesignView("studio");
-      showToast(`Created ${cab.name} (${cab.width}×${cab.height}×${cab.depth} mm)`, "ok");
+      if (!opts?.keepOpen) {
+        setStage("design");
+        setDesignView("studio");
+      }
+      showToast(`Created ${cab.name} (${cab.width}×${cab.height}×${cab.depth} mm)`, "ok", {
+        actionLabel: "Undo",
+        undoGlobal: true,
+      });
+    },
+    [showToast],
+  );
+
+  const handleWizardCreateBatch = useCallback(
+    (cabs: Cabinet[]) => {
+      if (cabs.length === 0) return;
+      setCabinetsState((cs) => [...cs, ...cabs]);
+      setSelectedId(cabs[cabs.length - 1].id);
+      setSelectedZone(null);
+      showToast(`Created ${cabs.length} cabinets (${cabs.map((c) => `${c.width}mm`).join(", ")})`, "ok", {
+        actionLabel: "Undo",
+        undoGlobal: true,
+      });
+    },
+    [showToast],
+  );
+
+  const handleSaveCustomTemplate = useCallback(
+    (name: string, cab: Cabinet) => {
+      const cleanName = name.trim() || cab.name.trim() || "Custom Template";
+      const cloned = JSON.parse(JSON.stringify(cab)) as Cabinet;
+      const item: LibraryItem = {
+        id: `tpl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        name: cleanName,
+        cabinet: { ...cloned, name: cleanName },
+      };
+      setLibraryState((prev) => [...prev, item]);
+      showToast(`Saved template "${cleanName}"`, "ok");
+    },
+    [showToast],
+  );
+
+  const handleDeleteCustomTemplate = useCallback(
+    (id: string) => {
+      setLibraryState((prev) => {
+        const target = prev.find((l) => l.id === id);
+        if (target && !target.builtin) {
+          showToast(`Removed template "${target.name}"`, "warn");
+        }
+        return prev.filter((l) => l.id !== id || l.builtin);
+      });
     },
     [showToast],
   );
@@ -1749,6 +1809,10 @@ export default function App() {
         existingCabinets={cabinets}
         settings={settings}
         onCreateCabinet={handleWizardCreate}
+        onCreateBatch={handleWizardCreateBatch}
+        customTemplates={library.filter((l) => !l.builtin)}
+        onSaveTemplate={handleSaveCustomTemplate}
+        onDeleteTemplate={handleDeleteCustomTemplate}
         initialMode={wizardMode}
       />
 
@@ -1766,6 +1830,7 @@ export default function App() {
         sizeOverride={sizeOverride}
         cutListOverrides={cutListOverrides}
         manualSheetPlacements={manualSheetPlacements}
+        savedNestingScope={userLsKey}
         onDone={(msg) => showToast(msg, "ok")}
         onNavigateToIssue={(issue) => {
           setWorkshopPackOpen(false);
@@ -2692,10 +2757,25 @@ export default function App() {
             >
               {toast.tone === "err" ? <AlertTriangle size={13} /> : <CheckCircle2 size={13} />}
               <span>{toast.text}</span>
+              {(toast.actionLabel || toast.undoGlobal) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const action = toast.onAction;
+                    const doUndo = toast.undoGlobal;
+                    setToast(null);
+                    if (action) action();
+                    else if (doUndo) performGlobalUndo();
+                  }}
+                  className="ml-auto shrink-0 whitespace-nowrap rounded border border-current/25 bg-white/70 dark:bg-white/10 px-2 py-0.5 text-[11px] font-semibold hover:bg-white dark:hover:bg-white/20 transition-colors"
+                >
+                  {toast.actionLabel || "Undo"}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setToast(null)}
-                className="ml-auto rounded p-0.5 text-current/70 hover:text-current"
+                className={`${toast.actionLabel || toast.undoGlobal ? "" : "ml-auto "}rounded p-0.5 text-current/70 hover:text-current`}
               >
                 <X size={12} />
               </button>
@@ -3119,6 +3199,7 @@ export default function App() {
               sizeOverride={sizeOverride}
               cutListOverrides={cutListOverrides}
               manualSheetPlacements={manualSheetPlacements}
+              savedNestingScope={userLsKey}
               project={project}
               onNavigateToIssue={navigateToProductionIssue}
             />

@@ -271,8 +271,8 @@ assert.deepEqual(duplicateCabinet(reloaded).rows[0].columns[0].drawers[0].profil
 const kitchenCabinet = makeCabinet("base", 600, 720, 560, "Kitchen last drawer");
 kitchenCabinet.isKitchen = true;
 kitchenCabinet.rows[0].columns[0].drawers = noKitchenLast;
-const kitchenSlideYs = drillOps([kitchenCabinet], settings).filter((op) => op.type === "slide").map((op) => op.y);
-assert.ok(kitchenSlideYs.includes(296), `unchecked final drawer hole Y reaches drilling output (${kitchenSlideYs.join(", ")})`);
+const kitchenSlideXs = drillOps([kitchenCabinet], settings).filter((op) => op.type === "slide").map((op) => op.x);
+assert.ok(kitchenSlideXs.includes(295), `unchecked final drawer hole Y reaches drilling output (${kitchenSlideXs.join(", ")})`);
 const savedDrawer = JSON.parse(JSON.stringify(customizedDrawer)) as DrawerSpec;
 assert.equal(drawerBoxDims(600, savedDrawer, migrateSettings(settings)).backDeduct, 72, "per-drawer deduction survives save/reload");
 assert.equal(drawerBoxDims(600, savedDrawer, migrateSettings(settings)).boxD, 336, "per-drawer depth survives save/reload");

@@ -1,8 +1,11 @@
 import type {
+  Cabinet,
   CutPartImpactWarning,
   CutSheetState,
   FrozenCutPartEntry,
   FrozenCutSheet,
+  ManualSheetPlacementMap,
+  PanelItem,
   Part,
   Settings,
 } from "../types";
@@ -550,4 +553,328 @@ export function countPartsChangedSinceRenest(
   if (!currentParts.length) return false;
   if (!savedPartsSig) return false;
   return savedPartsSig !== currentPartsSig;
+}
+
+/** True if a specific placed-part instanceKey belongs to any frozen cut sheet. */
+export function isFrozenPlacedPartKey(
+  frozenSheets: FrozenCutSheet[] | undefined | null,
+  instanceKey: string | undefined | null,
+): boolean {
+  if (!frozenSheets?.length || !instanceKey) return false;
+  for (const sheet of frozenSheets) {
+    if (sheet.parts.some((p) => p.instanceKey === instanceKey)) return true;
+  }
+  return false;
+}
+
+/** True if a sheet (by group key and index) is currently frozen as cut. */
+export function isSheetFrozen(
+  cutState: CutSheetState | undefined | null,
+  groupKey: string,
+  sheetIndex: number,
+): boolean {
+  if (!cutState?.frozenSheets?.length) return false;
+  const sk = sheetKeyOf(groupKey, sheetIndex);
+  return cutState.frozenSheets.some((f) => f.sheetKey === sk);
+}
+
+/**
+ * Remove manual placement overrides that target parts on frozen cut sheets
+ * so drag/swap/nudge history can never mutate an already-cut board.
+ */
+export function filterManualPlacementsForFrozenSheets(
+  placements: ManualSheetPlacementMap | undefined | null,
+  frozenSheets: FrozenCutSheet[] | undefined | null,
+): ManualSheetPlacementMap {
+  if (!placements) return {};
+  if (!frozenSheets?.length) return placements;
+  const frozenKeys = new Set<string>();
+  for (const sheet of frozenSheets) {
+    for (const p of sheet.parts) {
+      if (p.instanceKey) frozenKeys.add(p.instanceKey);
+    }
+  }
+  if (!frozenKeys.size) return placements;
+  let changed = false;
+  const next: ManualSheetPlacementMap = {};
+  for (const [key, val] of Object.entries(placements)) {
+    if (frozenKeys.has(key)) {
+      changed = true;
+      continue;
+    }
+    next[key] = val;
+  }
+  return changed ? next : placements;
+}
+
+export type PartCutStatus = "cut" | "modified-replacement" | "deleted-after-cut" | "uncut";
+
+export interface PartCutStatusItem {
+  key: string;
+  partName: string;
+  status: PartCutStatus;
+  qty: number;
+  material: Part["material"];
+  thickness: number;
+  w: number;
+  h: number;
+  sheetLabel?: string;
+  oldSize?: string;
+  newSize?: string;
+}
+
+export interface CabinetCutStatusSummary {
+  cabId: string;
+  cabName: string;
+  kindLabel: string;
+  isLoosePanel: boolean;
+  dimsLabel: string;
+  cutCount: number;
+  uncutCount: number;
+  replacedCount: number;
+  deletedCount: number;
+  parts: PartCutStatusItem[];
+}
+
+/**
+ * Build a deterministic per-cabinet (and loose panel) Cut / Uncut / Replaced / Deleted
+ * summary matching the exact 4-pass logic of computeCutSheetDiff.
+ */
+export function buildCabinetCutStatusSummaries(
+  cabinets: Cabinet[],
+  panels: PanelItem[],
+  currentParts: Part[],
+  frozenSheets: FrozenCutSheet[] | undefined | null,
+): CabinetCutStatusSummary[] {
+  const nestable = canonicalNestableParts(currentParts).filter((p) => !p.skipNest && p.qty > 0);
+  const frozen = frozenSheets ?? [];
+
+  const occs: Array<{
+    part: Part;
+    cabId: string;
+    cabName: string;
+    partName: string;
+    signature: string;
+    matched: boolean;
+    status: PartCutStatus;
+    sheetLabel?: string;
+    oldSize?: string;
+    newSize?: string;
+  }> = [];
+
+  for (const p of nestable) {
+    const unit: Part = { ...p, qty: 1 };
+    const sig = partMachiningSignature(unit);
+    for (let i = 0; i < p.qty; i++) {
+      occs.push({
+        part: unit,
+        cabId: p.cabId,
+        cabName: p.cabName,
+        partName: p.name,
+        signature: sig,
+        matched: false,
+        status: "uncut",
+      });
+    }
+  }
+
+  const frozenEntries: Array<{ sheet: FrozenCutSheet; entry: FrozenCutPartEntry; matched: boolean }> = [];
+  for (const sheet of frozen) {
+    for (const entry of sheet.parts) {
+      frozenEntries.push({ sheet, entry, matched: false });
+    }
+  }
+
+  // Pass 1: exact cut matches
+  for (const fe of frozenEntries) {
+    const idx = occs.findIndex(
+      (o) =>
+        !o.matched &&
+        o.cabId === fe.entry.cabId &&
+        o.partName === fe.entry.partName &&
+        o.signature === fe.entry.signature,
+    );
+    if (idx >= 0) {
+      occs[idx].matched = true;
+      occs[idx].status = "cut";
+      occs[idx].sheetLabel = fe.sheet.label;
+      fe.matched = true;
+    }
+  }
+
+  // Pass 2: modified cut matches -> queued as replacement on uncut sheets
+  for (const fe of frozenEntries) {
+    if (fe.matched) continue;
+    const idx = occs.findIndex(
+      (o) => !o.matched && o.cabId === fe.entry.cabId && o.partName === fe.entry.partName,
+    );
+    if (idx >= 0) {
+      const target = occs[idx];
+      fe.matched = true;
+      target.matched = true;
+      target.status = "modified-replacement";
+      target.sheetLabel = fe.sheet.label;
+      target.oldSize = fmtSize(fe.entry.w, fe.entry.h);
+      target.newSize = fmtSize(target.part.w, target.part.h);
+    }
+  }
+
+  const cabMap = new Map<string, Cabinet>();
+  for (const c of cabinets) cabMap.set(c.id, c);
+
+  const byCab = new Map<
+    string,
+    {
+      cabId: string;
+      cabName: string;
+      kindLabel: string;
+      isLoosePanel: boolean;
+      dimsLabel: string;
+      cutCount: number;
+      uncutCount: number;
+      replacedCount: number;
+      deletedCount: number;
+      grouped: Map<string, PartCutStatusItem>;
+    }
+  >();
+
+  const ensureCab = (cabId: string, fallbackName: string) => {
+    const existing = byCab.get(cabId);
+    if (existing) return existing;
+    const cab = cabMap.get(cabId);
+    const isLoosePanel = cabId.startsWith("panel:");
+    const panel = isLoosePanel ? panels.find((pl) => `panel:${pl.id}` === cabId) : undefined;
+    const created = {
+      cabId,
+      cabName: cab?.name || panel?.name || fallbackName || cabId,
+      kindLabel: cab ? cab.type : isLoosePanel ? "Loose Panel" : "Removed Cabinet",
+      isLoosePanel,
+      dimsLabel: cab
+        ? `${Math.round(cab.width)} × ${Math.round(cab.height)} × ${Math.round(cab.depth)} mm${(cab.qty ?? 1) > 1 ? ` ×${cab.qty}` : ""}`
+        : panel
+          ? `${Math.round(panel.w)} × ${Math.round(panel.h)} × ${Math.round(panel.thk)} mm${(panel.pack ?? 1) > 1 ? ` ×${panel.pack}` : ""}`
+          : "Removed from project",
+      cutCount: 0,
+      uncutCount: 0,
+      replacedCount: 0,
+      deletedCount: 0,
+      grouped: new Map<string, PartCutStatusItem>(),
+    };
+    byCab.set(cabId, created);
+    return created;
+  };
+
+  for (const c of cabinets) ensureCab(c.id, c.name);
+
+  for (const o of occs) {
+    const bucket = ensureCab(o.cabId, o.cabName);
+    if (o.status === "cut") bucket.cutCount++;
+    else if (o.status === "modified-replacement") bucket.replacedCount++;
+    else bucket.uncutCount++;
+
+    const pKey = `${o.status}|${o.partName}|${o.signature}|${o.sheetLabel ?? ""}|${o.oldSize ?? ""}|${o.newSize ?? ""}`;
+    const existing = bucket.grouped.get(pKey);
+    if (existing) {
+      existing.qty += 1;
+    } else {
+      bucket.grouped.set(pKey, {
+        key: pKey,
+        partName: o.partName,
+        status: o.status,
+        qty: 1,
+        material: o.part.material,
+        thickness: o.part.thickness,
+        w: o.part.w,
+        h: o.part.h,
+        sheetLabel: o.sheetLabel,
+        oldSize: o.oldSize,
+        newSize: o.newSize,
+      });
+    }
+  }
+
+  // Pass 3: deleted parts that remain on frozen cut sheets
+  for (const fe of frozenEntries) {
+    if (fe.matched) continue;
+    const bucket = ensureCab(fe.entry.cabId, fe.entry.cabName);
+    bucket.deletedCount++;
+    const pKey = `deleted-after-cut|${fe.entry.partName}|${fe.entry.signature}|${fe.sheet.label}`;
+    const existing = bucket.grouped.get(pKey);
+    if (existing) {
+      existing.qty += 1;
+    } else {
+      bucket.grouped.set(pKey, {
+        key: pKey,
+        partName: fe.entry.partName,
+        status: "deleted-after-cut",
+        qty: 1,
+        material: fe.entry.material,
+        thickness: fe.entry.thickness,
+        w: fe.entry.w,
+        h: fe.entry.h,
+        sheetLabel: fe.sheet.label,
+        oldSize: fmtSize(fe.entry.w, fe.entry.h),
+      });
+    }
+  }
+
+  return Array.from(byCab.values()).map((b) => ({
+    cabId: b.cabId,
+    cabName: b.cabName,
+    kindLabel: b.kindLabel,
+    isLoosePanel: b.isLoosePanel,
+    dimsLabel: b.dimsLabel,
+    cutCount: b.cutCount,
+    uncutCount: b.uncutCount,
+    replacedCount: b.replacedCount,
+    deletedCount: b.deletedCount,
+    parts: Array.from(b.grouped.values()),
+  }));
+}
+
+/**
+ * Deterministic signature covering all cabinet/panel dimensions, material thicknesses,
+ * and cut-sheet state. Pre-CNC measurement confirmation invalidates automatically
+ * whenever this signature changes.
+ */
+export function buildCabinetMeasurementSignature(
+  cabinets: Cabinet[],
+  panels: PanelItem[],
+  settings: Pick<Settings, "bodyThk" | "mdfThk" | "backThk">,
+  cutState?: CutSheetState | null,
+): string {
+  const cabSig = cabinets
+    .map((c) => `${c.id}:${c.name}:${c.type}:${Math.round(c.width * 10)}x${Math.round(c.height * 10)}x${Math.round(c.depth * 10)}q${c.qty ?? 1}`)
+    .sort()
+    .join("|");
+  const panelSig = panels
+    .map((p) => `${p.id}:${p.name}:${Math.round(p.w * 10)}x${Math.round(p.h * 10)}x${Math.round(p.thk * 10)}q${p.pack ?? 1}:${p.material}`)
+    .sort()
+    .join("|");
+  const cur = normalizeCutSheetState(cutState);
+  const cutSig = `f${cur.frozenSheets.length}:${cur.frozenSheets.map((s) => s.sheetKey).sort().join(",")}|s${cur.stagedCutKeys.slice().sort().join(",")}`;
+  return `t:${settings.bodyThk}/${settings.mdfThk}/${settings.backThk}||c:${cabSig}||p:${panelSig}||${cutSig}`;
+}
+
+/**
+ * Filter nest groups to uncut sheets only unless includeCutSheets is true.
+ * Preserves original sheet indices and group metadata cleanly.
+ */
+export function filterGroupsForExport(
+  groups: NestGroup[],
+  cutState: CutSheetState | undefined | null,
+  includeCutSheets: boolean,
+): NestGroup[] {
+  if (includeCutSheets) return groups;
+  const cur = normalizeCutSheetState(cutState);
+  if (!cur.frozenSheets.length && !cur.stagedCutKeys.length) return groups;
+  return groups
+    .map((g) => {
+      const sheets = g.sheets.filter((s) => !isSheetKeyCut(cur, sheetKeyOf(g.key, s.index)));
+      const partCount = sheets.reduce((sum, s) => sum + s.placed.length, 0);
+      const totalArea = sheets.reduce((sum, s) => sum + s.usedArea, 0);
+      const avgUtil = sheets.length ? sheets.reduce((sum, s) => sum + s.util, 0) / sheets.length : 0;
+      return { ...g, sheets, partCount, totalArea, avgUtil };
+    })
+    .filter((g) => g.sheets.length > 0);
 }

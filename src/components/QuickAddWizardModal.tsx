@@ -1,11 +1,15 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  Bookmark,
+  BookmarkPlus,
   Check,
   CheckCircle2,
   Columns3,
+  Copy,
+  Layers,
   Plus,
   Rows3,
   SlidersHorizontal,
@@ -14,6 +18,15 @@ import {
   X,
 } from "lucide-react";
 import type { Cabinet, CabinetType, ColumnSpec, DoorSpec, RowSpec, Settings } from "../types";
+import type { LibraryItem } from "../lib/defaults";
+import {
+  buildBatchCabinetsFromTemplate,
+  getCustomCabinetSanityWarnings,
+  nextAvailableCabinetName,
+  parseBatchWidths,
+  QUICK_BATCH_WIDTHS,
+  summarizeCabinetParts,
+} from "../lib/customBuilder";
 import {
   AVAILABLE_DRAWER_DEPTHS,
   DEFAULT_CUTS,
@@ -123,13 +136,21 @@ export function QuickAddWizardModal({
   existingCabinets,
   settings,
   onCreateCabinet,
+  onCreateBatch,
+  customTemplates = [],
+  onSaveTemplate,
+  onDeleteTemplate,
   initialMode = "preset",
 }: {
   open: boolean;
   onClose: () => void;
   existingCabinets: Cabinet[];
   settings: Settings;
-  onCreateCabinet: (cab: Cabinet) => void;
+  onCreateCabinet: (cab: Cabinet, opts?: { keepOpen?: boolean }) => void;
+  onCreateBatch?: (cabs: Cabinet[]) => void;
+  customTemplates?: LibraryItem[];
+  onSaveTemplate?: (name: string, cab: Cabinet) => void;
+  onDeleteTemplate?: (id: string) => void;
   initialMode?: WizardMode;
 }) {
   const { lang } = useI18n();
@@ -158,6 +179,14 @@ export function QuickAddWizardModal({
   const [customCab, setCustomCab] = useState<Cabinet>(() => buildInitialCustomCabinet(existingCabinets, settings));
   const [selectedRowId, setSelectedRowId] = useState<string>("");
   const [selectedColId, setSelectedColId] = useState<string>("");
+  const [sessionCreatedNames, setSessionCreatedNames] = useState<string[]>([]);
+  const [sessionCount, setSessionCount] = useState<number>(0);
+  const [lastCreatedLabel, setLastCreatedLabel] = useState<string | null>(null);
+  const [templatesOpen, setTemplatesOpen] = useState<boolean>(false);
+  const [tplName, setTplName] = useState<string>("");
+  const [batchOpen, setBatchOpen] = useState<boolean>(false);
+  const [batchRaw, setBatchRaw] = useState<string>("400, 600, 800");
+  const nameInputRef = useRef<HTMLInputElement | null>(null);
 
   const methods = useMemo(
     () => (settings.manufacturingMethods?.length ? settings.manufacturingMethods : defaultManufacturingMethods()),
@@ -178,6 +207,12 @@ export function QuickAddWizardModal({
     setFrontChoice("preset");
     setPresetMethodId(settings.activeMethodId ?? methods[0]?.id ?? "");
     setPresetMatId(defaultPlyId(settings));
+    setSessionCreatedNames([]);
+    setSessionCount(0);
+    setLastCreatedLabel(null);
+    setTemplatesOpen(false);
+    setBatchOpen(false);
+    setTplName("");
     const freshCustom = buildInitialCustomCabinet(existingCabinets, settings);
     setCustomCab(freshCustom);
     setSelectedRowId(freshCustom.rows[0]?.id ?? "");
@@ -302,7 +337,35 @@ export function QuickAddWizardModal({
     };
   }, [customCab, settings]);
 
+  const allTakenNames = useMemo(
+    () => [...existingCabinets.map((c) => c.name), ...sessionCreatedNames],
+    [existingCabinets, sessionCreatedNames],
+  );
   const customValidation = useMemo(() => validateCabinet(customCab, settings), [customCab, settings]);
+  const customPartSummary = useMemo(() => summarizeCabinetParts(customCab, settings), [customCab, settings]);
+  const sanityNotes = useMemo(
+    () => getCustomCabinetSanityWarnings(customCab, settings, allTakenNames),
+    [customCab, settings, allTakenNames],
+  );
+  const parsedBatch = useMemo(() => parseBatchWidths(batchRaw), [batchRaw]);
+
+  const handleCreateCustomRef = useRef<(after: "copy" | "new") => void>(() => {});
+  useEffect(() => {
+    if (!open || mode !== "custom") return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+        e.preventDefault();
+        handleCreateCustomRef.current(e.shiftKey ? "new" : "copy");
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, mode, onClose]);
 
   if (!open) return null;
 
@@ -532,16 +595,91 @@ export function QuickAddWizardModal({
     });
   };
 
-  const handleFinish = () => {
-    const source = mode === "custom" ? customCab : draftCabinet;
-    const taken = existingCabinets.map((c) => c.name);
-    const trimmed = source.name.trim() || "Custom-01";
-    const finalName = taken.includes(trimmed) ? nextCopyName(trimmed, taken) : trimmed;
-    onCreateCabinet({
-      ...source,
+  const handleCreateCustom = (after: "copy" | "new") => {
+    const finalName = nextAvailableCabinetName(customCab.name, allTakenNames);
+    const created: Cabinet = {
+      ...(JSON.parse(JSON.stringify(customCab)) as Cabinet),
       id: uid(),
       name: finalName,
-      qty: Math.max(1, Math.round(source.qty || 1)),
+      qty: Math.max(1, Math.round(customCab.qty || 1)),
+    };
+    onCreateCabinet(created, { keepOpen: true });
+
+    const nextTaken = [...allTakenNames, finalName];
+    setSessionCreatedNames((prev) => [...prev, finalName]);
+    setSessionCount((c) => c + 1);
+    setLastCreatedLabel(`${finalName} (${created.width}×${created.height}×${created.depth})`);
+
+    if (after === "copy") {
+      const bumpedName = nextAvailableCabinetName(finalName, nextTaken);
+      setCustomCab((prev) => ({ ...prev, name: bumpedName }));
+    } else {
+      const fresh = buildInitialCustomCabinet(
+        [...existingCabinets, ...nextTaken.map((n) => ({ name: n } as Cabinet))],
+        settings,
+      );
+      setCustomCab(fresh);
+      setSelectedRowId(fresh.rows[0]?.id ?? "");
+      setSelectedColId(fresh.rows[0]?.columns[0]?.id ?? "");
+      window.setTimeout(() => nameInputRef.current?.focus(), 0);
+    }
+  };
+  handleCreateCustomRef.current = handleCreateCustom;
+
+  const handleCreateBatch = () => {
+    if (parsedBatch.widths.length === 0) return;
+    const batch = buildBatchCabinetsFromTemplate(customCab, parsedBatch.widths, allTakenNames);
+    if (onCreateBatch) {
+      onCreateBatch(batch);
+    } else {
+      for (const cab of batch) onCreateCabinet(cab, { keepOpen: true });
+    }
+    const createdNames = batch.map((c) => c.name);
+    const nextTaken = [...allTakenNames, ...createdNames];
+    setSessionCreatedNames((prev) => [...prev, ...createdNames]);
+    setSessionCount((c) => c + batch.length);
+    setLastCreatedLabel(`${batch.length} units (${parsedBatch.widths.join(", ")}mm)`);
+    const bumpedName = nextAvailableCabinetName(customCab.name, nextTaken);
+    setCustomCab((prev) => ({ ...prev, name: bumpedName }));
+    setBatchOpen(false);
+  };
+
+  const handleLoadTemplate = (item: LibraryItem) => {
+    const cloned = JSON.parse(JSON.stringify(item.cabinet)) as Cabinet;
+    const nextName = nextAvailableCabinetName(item.name || cloned.name, allTakenNames);
+    const loaded: Cabinet = { ...cloned, id: uid(), name: nextName };
+    setCustomCab(loaded);
+    setSelectedRowId(loaded.rows[0]?.id ?? "");
+    setSelectedColId(loaded.rows[0]?.columns[0]?.id ?? "");
+    setTemplatesOpen(false);
+  };
+
+  const handleSaveCurrentTemplate = () => {
+    if (!onSaveTemplate) return;
+    const label = tplName.trim() || customCab.name.trim() || "Custom Template";
+    onSaveTemplate(label, customCab);
+    setTplName("");
+  };
+
+  const toggleQuickWidth = (w: number) => {
+    const current = parseBatchWidths(batchRaw).widths;
+    const next = current.includes(w) ? current.filter((x) => x !== w) : [...current, w].sort((a, b) => a - b);
+    setBatchRaw(next.join(", "));
+  };
+
+  const handleFinish = () => {
+    if (mode === "custom") {
+      handleCreateCustom("copy");
+      return;
+    }
+    const taken = existingCabinets.map((c) => c.name);
+    const trimmed = draftCabinet.name.trim() || "Custom-01";
+    const finalName = taken.includes(trimmed) ? nextCopyName(trimmed, taken) : trimmed;
+    onCreateCabinet({
+      ...draftCabinet,
+      id: uid(),
+      name: finalName,
+      qty: Math.max(1, Math.round(draftCabinet.qty || 1)),
     });
     onClose();
   };
@@ -643,6 +781,139 @@ export function QuickAddWizardModal({
             <div className="grid gap-5 lg:grid-cols-[1fr_320px]">
               {/* Left configuration form */}
               <div className="space-y-4">
+                {/* Compact Templates & Batch Widths toolbar */}
+                <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 dark:border-white/[0.07] pb-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTemplatesOpen((v) => !v);
+                      setBatchOpen(false);
+                    }}
+                    className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11.5px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+                      templatesOpen
+                        ? "border-sky-400/60 bg-sky-500/10 text-sky-700 dark:text-sky-300"
+                        : "border-slate-200 dark:border-white/[0.1] text-ink-300 hover:bg-slate-100 dark:hover:bg-white/[0.05]"
+                    }`}
+                  >
+                    <Bookmark size={12} /> Templates{customTemplates.length > 0 ? ` (${customTemplates.length})` : ""}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBatchOpen((v) => !v);
+                      setTemplatesOpen(false);
+                    }}
+                    className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11.5px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+                      batchOpen
+                        ? "border-amber-400/60 bg-amber-500/10 text-amber-800 dark:text-amber-300"
+                        : "border-slate-200 dark:border-white/[0.1] text-ink-300 hover:bg-slate-100 dark:hover:bg-white/[0.05]"
+                    }`}
+                  >
+                    <Layers size={12} /> Batch Widths
+                  </button>
+                  <span className="ml-auto text-[11px] text-ink-400 tabular-nums whitespace-nowrap">
+                    Ctrl+Enter copy · Ctrl+Shift+Enter new
+                  </span>
+                </div>
+
+                {templatesOpen && (
+                  <div className="rounded-lg border border-slate-200 dark:border-white/[0.08] bg-slate-50 dark:bg-[#08101b] p-3 space-y-2.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        className="inp flex-1 min-w-[160px]"
+                        value={tplName}
+                        onChange={(e) => setTplName(e.target.value)}
+                        placeholder={`Template name (default: ${customCab.name || "Custom Template"})`}
+                      />
+                      {onSaveTemplate && (
+                        <Btn size="sm" variant="ok" onClick={handleSaveCurrentTemplate}>
+                          <BookmarkPlus size={12} /> Save template
+                        </Btn>
+                      )}
+                    </div>
+                    {customTemplates.length === 0 ? (
+                      <p className="text-[11px] text-ink-400">
+                        No saved custom templates yet. Save your current cabinet setup to reuse it across projects.
+                      </p>
+                    ) : (
+                      <div className="divide-y divide-slate-200 dark:divide-white/[0.06] max-h-40 overflow-y-auto">
+                        {customTemplates.map((tpl) => (
+                          <div key={tpl.id} className="flex items-center justify-between gap-2 py-1.5 text-[11.5px]">
+                            <button
+                              type="button"
+                              onClick={() => handleLoadTemplate(tpl)}
+                              className="flex-1 text-left hover:text-sky-700 dark:hover:text-sky-300 truncate"
+                              title="Load this template into the builder"
+                            >
+                              <span className="font-medium text-ink-100">{tpl.name}</span>
+                              <span className="ml-2 font-mono tabular-nums text-[11px] text-ink-400">
+                                {tpl.cabinet.width}×{tpl.cabinet.height}×{tpl.cabinet.depth} mm
+                              </span>
+                            </button>
+                            {onDeleteTemplate && (
+                              <button
+                                type="button"
+                                onClick={() => onDeleteTemplate(tpl.id)}
+                                className="rounded p-1 text-ink-400 hover:bg-red-500/10 hover:text-red-600 dark:hover:text-red-300"
+                                aria-label={`Delete template ${tpl.name}`}
+                              >
+                                <Trash2 size={12} />
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {batchOpen && (
+                  <div className="rounded-lg border border-amber-300/60 dark:border-amber-400/30 bg-amber-50/70 dark:bg-amber-500/[0.07] p-3 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
+                      <span className="font-semibold text-ink-100">Generate multiple widths from current setup</span>
+                      <span className="font-mono tabular-nums text-[11px] text-ink-400">
+                        {parsedBatch.widths.length} cabinet{parsedBatch.widths.length === 1 ? "" : "s"} · ~{parsedBatch.widths.length * customPartSummary.total} parts
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {QUICK_BATCH_WIDTHS.map((w) => {
+                        const active = parsedBatch.widths.includes(w);
+                        return (
+                          <button
+                            key={w}
+                            type="button"
+                            onClick={() => toggleQuickWidth(w)}
+                            className={`rounded border px-2 py-0.5 font-mono tabular-nums text-[11px] transition-colors ${
+                              active
+                                ? "border-amber-500 bg-amber-500/20 text-amber-900 dark:text-amber-200 font-semibold"
+                                : "border-slate-300 dark:border-white/[0.12] bg-white dark:bg-[#0b1320] text-ink-300 hover:text-ink-100"
+                            }`}
+                          >
+                            {w}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        className="inp flex-1 min-w-[180px] font-mono tabular-nums"
+                        value={batchRaw}
+                        onChange={(e) => setBatchRaw(e.target.value)}
+                        placeholder="e.g. 400, 600, 800"
+                        aria-label="Batch cabinet widths in millimeters"
+                      />
+                      <Btn size="sm" variant="ok" disabled={parsedBatch.widths.length === 0} onClick={handleCreateBatch}>
+                        <Plus size={12} /> Create {parsedBatch.widths.length} Cabinet{parsedBatch.widths.length === 1 ? "" : "s"}
+                      </Btn>
+                    </div>
+                    {parsedBatch.invalidTokens.length > 0 && (
+                      <p className="text-[11px] text-amber-800 dark:text-amber-300">
+                        Skipped invalid widths (40–3600mm): {parsedBatch.invalidTokens.join(", ")}
+                      </p>
+                    )}
+                  </div>
+                )}
+
                 {/* 1. Identity, Role & Overall Dimensions */}
                 <section className="rounded-lg border border-slate-200 dark:border-white/[0.08] bg-slate-50/70 dark:bg-[#08101b] p-3.5 space-y-3">
                   <div className="flex items-center justify-between">
@@ -650,7 +921,10 @@ export function QuickAddWizardModal({
                     <button
                       type="button"
                       onClick={() => {
-                        const fresh = buildInitialCustomCabinet(existingCabinets, settings);
+                        const fresh = buildInitialCustomCabinet(
+                          [...existingCabinets, ...sessionCreatedNames.map((n) => ({ name: n } as Cabinet))],
+                          settings,
+                        );
                         setCustomCab(fresh);
                         setSelectedRowId(fresh.rows[0]?.id ?? "");
                         setSelectedColId(fresh.rows[0]?.columns[0]?.id ?? "");
@@ -664,6 +938,7 @@ export function QuickAddWizardModal({
                   <div className="grid gap-2.5 sm:grid-cols-[1.2fr_1fr_80px]">
                     <Field label="Cabinet name">
                       <input
+                        ref={nameInputRef}
                         className="inp"
                         value={customCab.name}
                         onChange={(e) => updateCustom((prev) => ({ ...prev, name: e.target.value }))}
@@ -1489,32 +1764,72 @@ export function QuickAddWizardModal({
                   </div>
                 </div>
 
-                {/* Live Validation Summary */}
-                <div
-                  className={`rounded-lg border p-2.5 text-[11px] ${
-                    customValidation.some((v) => v.level === "err")
-                      ? "border-red-300 dark:border-red-400/35 bg-red-50 dark:bg-red-500/10 text-red-900 dark:text-red-200"
-                      : customValidation.length > 0
-                        ? "border-amber-300 dark:border-amber-400/35 bg-amber-50 dark:bg-amber-500/10 text-amber-900 dark:text-amber-200"
-                        : "border-emerald-300 dark:border-emerald-400/35 bg-emerald-50 dark:bg-emerald-500/10 text-emerald-900 dark:text-emerald-200"
-                  }`}
-                >
-                  {customValidation.length === 0 ? (
-                    <div className="flex items-center gap-1.5 font-medium">
-                      <CheckCircle2 size={13} className="shrink-0" />
-                      <span>Geometry & drill bounds valid — ready to build.</span>
-                    </div>
-                  ) : (
-                    <div className="space-y-1">
-                      {customValidation.slice(0, 3).map((v, idx) => (
-                        <div key={idx} className="flex items-start gap-1.5">
-                          <AlertTriangle size={12} className="shrink-0 mt-0.5" />
-                          <span>{v.msg}</span>
-                        </div>
-                      ))}
-                    </div>
+                {/* Live Cut-Part Count (unboxed typographic summary) */}
+                <div className="border-t border-slate-200 dark:border-white/[0.07] pt-2 text-[11px] font-mono tabular-nums text-ink-300">
+                  <span className="font-semibold text-ink-100">{customPartSummary.total} parts</span>
+                  <span aria-hidden="true"> · </span>
+                  <span>{customPartSummary.plywood} Plywood</span>
+                  {customPartSummary.mdf > 0 && (
+                    <>
+                      <span aria-hidden="true"> · </span>
+                      <span>{customPartSummary.mdf} MDF</span>
+                    </>
+                  )}
+                  {customPartSummary.back > 0 && (
+                    <>
+                      <span aria-hidden="true"> · </span>
+                      <span>{customPartSummary.back} Back</span>
+                    </>
+                  )}
+                  {customPartSummary.glass > 0 && (
+                    <>
+                      <span aria-hidden="true"> · </span>
+                      <span>{customPartSummary.glass} Glass</span>
+                    </>
                   )}
                 </div>
+
+                {/* Live Validation & Sanity Summary */}
+                {(() => {
+                  const hasErr =
+                    customValidation.some((v) => v.level === "err") || sanityNotes.some((n) => n.level === "err");
+                  const hasWarn =
+                    customValidation.some((v) => v.level !== "err") || sanityNotes.some((n) => n.level === "warn");
+                  const combined = [
+                    ...customValidation.map((v) => ({ level: v.level === "err" ? "err" : "warn", text: v.msg })),
+                    ...sanityNotes.map((n) => ({ level: n.level, text: n.message })),
+                  ];
+                  return (
+                    <div
+                      className={`rounded-lg border p-2.5 text-[11px] ${
+                        hasErr
+                          ? "border-red-300 dark:border-red-400/35 bg-red-50 dark:bg-red-500/10 text-red-900 dark:text-red-200"
+                          : hasWarn
+                            ? "border-amber-300 dark:border-amber-400/35 bg-amber-50 dark:bg-amber-500/10 text-amber-900 dark:text-amber-200"
+                            : "border-emerald-300 dark:border-emerald-400/35 bg-emerald-50 dark:bg-emerald-500/10 text-emerald-900 dark:text-emerald-200"
+                      }`}
+                    >
+                      {combined.length === 0 ? (
+                        <div className="flex items-center gap-1.5 font-medium">
+                          <CheckCircle2 size={13} className="shrink-0" />
+                          <span>Dimensions, geometry & drill bounds look good.</span>
+                        </div>
+                      ) : (
+                        <div className="space-y-1">
+                          {combined.slice(0, 4).map((v, idx) => (
+                            <div key={idx} className="flex items-start gap-1.5">
+                              <AlertTriangle size={12} className="shrink-0 mt-0.5" />
+                              <span>{v.text}</span>
+                            </div>
+                          ))}
+                          {combined.length > 4 && (
+                            <div className="text-[10.5px] opacity-80">+{combined.length - 4} more note(s)</div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
             </div>
           ) : (
@@ -1767,12 +2082,24 @@ export function QuickAddWizardModal({
         <div className="flex shrink-0 items-center justify-between border-t border-slate-200 dark:border-white/[0.07] bg-slate-50 dark:bg-ink-950/70 px-5 py-3">
           {mode === "custom" ? (
             <>
-              <Btn variant="ghost" onClick={onClose}>
-                Cancel
-              </Btn>
-              <Btn variant="ok" onClick={handleFinish}>
-                <Check size={14} /> Create Custom Cabinet
-              </Btn>
+              <div className="flex flex-wrap items-center gap-3 min-w-0">
+                <Btn variant="ghost" onClick={onClose} className="whitespace-nowrap shrink-0">
+                  Close
+                </Btn>
+                {sessionCount > 0 && (
+                  <span className="text-[11.5px] font-mono tabular-nums text-emerald-700 dark:text-emerald-300 truncate">
+                    {sessionCount} created this session{lastCreatedLabel ? ` · Last: ${lastCreatedLabel}` : ""}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <Btn variant="default" onClick={() => handleCreateCustom("new")} className="whitespace-nowrap shrink-0" title="Create cabinet and reset to a blank form (Ctrl+Shift+Enter)">
+                  <Plus size={14} /> Create &amp; New
+                </Btn>
+                <Btn variant="ok" onClick={() => handleCreateCustom("copy")} className="whitespace-nowrap shrink-0" title="Create cabinet and keep settings for the next copy (Ctrl+Enter)">
+                  <Copy size={14} /> Create &amp; Copy
+                </Btn>
+              </div>
             </>
           ) : (
             <>

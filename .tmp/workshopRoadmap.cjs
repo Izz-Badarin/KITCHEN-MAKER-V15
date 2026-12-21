@@ -8772,6 +8772,101 @@ function operatorJobSheetHtml(opts) {
 </html>`;
 }
 
+// src/lib/cutSheets.ts
+function sheetKeyOf(groupKey, sheetIndex) {
+  return `${groupKey}#${sheetIndex}`;
+}
+function emptyCutSheetState() {
+  return {
+    frozenSheets: [],
+    stagedCutKeys: [],
+    impactWarnings: [],
+    replacementKeys: []
+  };
+}
+function normalizeCutSheetState(state) {
+  if (!state) return emptyCutSheetState();
+  const frozenSheets = Array.isArray(state.frozenSheets) ? state.frozenSheets : [];
+  const stagedCutKeys = Array.isArray(state.stagedCutKeys) ? Array.from(new Set(state.stagedCutKeys)) : frozenSheets.map((s) => s.sheetKey);
+  return {
+    frozenSheets,
+    stagedCutKeys,
+    impactWarnings: Array.isArray(state.impactWarnings) ? state.impactWarnings : [],
+    replacementKeys: Array.isArray(state.replacementKeys) ? state.replacementKeys : [],
+    lastRenestAt: state.lastRenestAt
+  };
+}
+function isSheetKeyCut(state, sheetKey) {
+  if (!state) return false;
+  if (Array.isArray(state.stagedCutKeys)) {
+    return state.stagedCutKeys.includes(sheetKey);
+  }
+  return state.frozenSheets.some((f) => f.sheetKey === sheetKey);
+}
+function filterManualPlacementsForFrozenSheets(placements, frozenSheets) {
+  if (!placements) return {};
+  if (!frozenSheets?.length) return placements;
+  const frozenKeys = /* @__PURE__ */ new Set();
+  for (const sheet of frozenSheets) {
+    for (const p of sheet.parts) {
+      if (p.instanceKey) frozenKeys.add(p.instanceKey);
+    }
+  }
+  if (!frozenKeys.size) return placements;
+  let changed = false;
+  const next = {};
+  for (const [key, val] of Object.entries(placements)) {
+    if (frozenKeys.has(key)) {
+      changed = true;
+      continue;
+    }
+    next[key] = val;
+  }
+  return changed ? next : placements;
+}
+function filterGroupsForExport(groups, cutState, includeCutSheets) {
+  if (includeCutSheets) return groups;
+  const cur = normalizeCutSheetState(cutState);
+  if (!cur.frozenSheets.length && !cur.stagedCutKeys.length) return groups;
+  return groups.map((g) => {
+    const sheets = g.sheets.filter((s) => !isSheetKeyCut(cur, sheetKeyOf(g.key, s.index)));
+    const partCount = sheets.reduce((sum, s) => sum + s.placed.length, 0);
+    const totalArea = sheets.reduce((sum, s) => sum + s.usedArea, 0);
+    const avgUtil = sheets.length ? sheets.reduce((sum, s) => sum + s.util, 0) / sheets.length : 0;
+    return { ...g, sheets, partCount, totalArea, avgUtil };
+  }).filter((g) => g.sheets.length > 0);
+}
+
+// src/lib/savedNesting.ts
+var STORAGE_PREFIX = "ccd_saved_nesting_v1::";
+var memoryCache = /* @__PURE__ */ new Map();
+function storageKey(scope) {
+  return `${STORAGE_PREFIX}${scope || "default"}`;
+}
+function getSavedNesting(scope = "default") {
+  const key = scope || "default";
+  const inMem = memoryCache.get(key);
+  if (inMem) return inMem;
+  if (typeof window === "undefined" || !window.localStorage) return null;
+  try {
+    const raw = window.localStorage.getItem(storageKey(key));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || !Array.isArray(parsed.groups) || parsed.groups.length === 0) return null;
+    const snap = {
+      groups: parsed.groups,
+      partsSig: typeof parsed.partsSig === "string" ? parsed.partsSig : "",
+      settingsSig: typeof parsed.settingsSig === "string" ? parsed.settingsSig : "",
+      matKey: typeof parsed.matKey === "string" ? parsed.matKey : "all",
+      savedAt: typeof parsed.savedAt === "number" ? parsed.savedAt : Date.now()
+    };
+    memoryCache.set(key, snap);
+    return snap;
+  } catch {
+    return null;
+  }
+}
+
 // src/lib/zip.ts
 var encoder = new TextEncoder();
 
@@ -10775,11 +10870,22 @@ function resolveNestGroups(input) {
     input.sizeOverride ?? {},
     input.cutListOverrides ?? {}
   );
+  const cutState = normalizeCutSheetState(input.project?.cutSheets);
+  const hasCutSheets = cutState.frozenSheets.length > 0 || cutState.stagedCutKeys.length > 0;
+  const savedSnap = hasCutSheets && input.savedNestingScope ? getSavedNesting(input.savedNestingScope) : null;
   const nestable = merged.filter((p) => isCuttablePart(p) && !input.skipNest?.[partToggleId(p)]);
-  const rawGroups = nestable.length ? nestParts(nestable, input.settings) : [];
-  const groups = input.manualSheetPlacements ? applyManualPlacementsToGroups(rawGroups, input.manualSheetPlacements, input.settings) : rawGroups;
+  const rawGroups = savedSnap && savedSnap.groups.length > 0 ? savedSnap.groups : nestable.length ? nestParts(nestable, input.settings) : [];
+  const safeManual = filterManualPlacementsForFrozenSheets(input.manualSheetPlacements, cutState.frozenSheets);
+  const allGroups = input.manualSheetPlacements ? applyManualPlacementsToGroups(rawGroups, safeManual, input.settings) : rawGroups;
+  const cutSheetCount = allGroups.reduce(
+    (sum, g) => sum + g.sheets.filter((s) => isSheetKeyCut(cutState, sheetKeyOf(g.key, s.index))).length,
+    0
+  );
+  const totalSheets = allGroups.reduce((sum, g) => sum + g.sheets.length, 0);
+  const uncutSheetCount = Math.max(0, totalSheets - cutSheetCount);
+  const groups = filterGroupsForExport(allGroups, cutState, Boolean(input.includeCutSheets));
   const partCount = merged.reduce((sum, p) => sum + (p.qty || 0), 0);
-  return { groups, panels, partCount };
+  return { groups, panels, partCount, cutSheetCount, uncutSheetCount };
 }
 function resolveCncProfile(settings) {
   const activeId = settings.activeMachineProfileId;
@@ -10860,7 +10966,7 @@ function buildCncEntries(groups, settings) {
   return { files, warningCount, sampleWarning };
 }
 function previewWorkshopPackManifest(input) {
-  const { groups, partCount } = resolveNestGroups(input);
+  const { groups, partCount, cutSheetCount, uncutSheetCount } = resolveNestGroups(input);
   const sheetCount = groups.reduce((s, g) => s + g.sheets.length, 0);
   const entries2 = [
     { name: "00-job-summary.txt", kind: "summary" },
@@ -10899,6 +11005,8 @@ function previewWorkshopPackManifest(input) {
   return {
     fileCount: entries2.length,
     sheetCount,
+    cutSheetCount,
+    uncutSheetCount,
     partCount,
     dxfCount,
     cncCount,

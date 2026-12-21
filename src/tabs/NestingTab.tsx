@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowDown, ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, Check, ChevronDown, ChevronUp, CircleStop, FileSpreadsheet, Magnet, Maximize2, Minus, Move, Package, PackageOpen, Play, Plus, Printer, Recycle, RotateCcw, RotateCw, Search, StickyNote, TriangleAlert, Trash2, Undo2, X, ZoomIn, ZoomOut } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, Check, ChevronDown, ChevronUp, CircleStop, FileSpreadsheet, Lock, Magnet, Maximize2, Minus, Move, Package, PackageOpen, Play, Plus, Printer, Recycle, RotateCcw, RotateCw, Search, StickyNote, TriangleAlert, Trash2, Undo2, X, ZoomIn, ZoomOut } from "lucide-react";
 import type { Cabinet, ManualSheetPlacementMap, OffcutStockItem, PanelItem, PartMaterial, ProjectInfo, Settings } from "../types";
 import { MATERIAL_LABEL } from "../types";
 import { allProjectPartsMerged, partToggleId, type CutListOverrides, type GrainOverrides, type RotationOverrides, type SizeOverrides, type SkipNestOverrides } from "../lib/model";
@@ -10,12 +10,13 @@ import { emitToast } from "../lib/toast";
 import { buildSwapPlacementUpdate, consumeSavedRemnant, DEFAULT_REMNANT_MIN_H, DEFAULT_REMNANT_MIN_W, filterSavedRemnants, findSwapCandidate, mergeDetectedRemnants, remnantLabelsHtml, remnantQtyOf } from "../lib/workshopSpeed";
 import { NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, NEST_SHIFT_HEADROOM_MM, applyManualPlacementsToGroups, canonicalNestableParts, computeSafeWholeSheetShift, computeSheetShiftSlack, evaluateSheetPlacements, isSpareToeKickPart, runNesting, nestingPartKey, nestingPartsSig, nestingSettingsSig, nestingMaterialGroupKey, partColor, placedFeaturePoint, placedOutline, grainAxisOnSheet, primeNestCache, snapPlacementPosition, type NestGroup, type NestRunProgress, type PlacedPart, type Sheet } from "../lib/nesting";
 import { getSavedNesting, saveNestingSnapshot, type SavedNestingSnapshot } from "../lib/savedNesting";
-import { buildRenestPlan, computeCutSheetDiff, emptyCutSheetState, hasPendingCutStageChanges, isReplacementPart, isSheetKeyCut, isSheetKeyFrozen, mergeFrozenWithUncutGroups, normalizeCutSheetState, sheetKeyOf, toggleStagedCutSheet } from "../lib/cutSheets";
+import { buildCabinetCutStatusSummaries, buildRenestPlan, computeCutSheetDiff, emptyCutSheetState, filterGroupsForExport, filterManualPlacementsForFrozenSheets, hasPendingCutStageChanges, isFrozenPlacedPartKey, isReplacementPart, isSheetFrozen, isSheetKeyCut, isSheetKeyFrozen, mergeFrozenWithUncutGroups, normalizeCutSheetState, sheetKeyOf, toggleStagedCutSheet } from "../lib/cutSheets";
 import NestWorker from "../lib/nesting.worker?worker&inline";
 import { buildDxf, buildDxfFromSheets, dxfFileDefs, plyGroupMatch } from "../lib/dxf";
 import { download, downloadRaw, nestingCsv, openPrintWindow, stickersHtml } from "../lib/export";
 import { Btn, Chip, Empty, Stat } from "../components/ui";
 import { LabelTemplateModal } from "../components/LabelTemplateDesigner";
+import { CutStatusSummaryPanel } from "../components/CutStatusSummaryPanel";
 import { useUiTheme } from "../lib/theme";
 import { FileArchive, Tags } from "lucide-react";
 import { useI18n } from "../lib/i18n";
@@ -112,6 +113,14 @@ export function NestingTab({
     () => computeCutSheetDiff(nestableParts, cutState.frozenSheets),
     [nestableParts, cutState.frozenSheets],
   );
+  const cutStatusSummaries = useMemo(
+    () => buildCabinetCutStatusSummaries(cabinets, panels, nestableParts, cutState.frozenSheets),
+    [cabinets, panels, nestableParts, cutState.frozenSheets],
+  );
+  const safeManualPlacements = useMemo(
+    () => filterManualPlacementsForFrozenSheets(manualSheetPlacements, cutState.frozenSheets),
+    [manualSheetPlacements, cutState.frozenSheets],
+  );
   const handleToggleCutSheet = (sk: string) => {
     // Strictly stage/unstage ONLY — never triggers auto re-nest!
     updateCutSheets(toggleStagedCutSheet(cutState, sk));
@@ -206,17 +215,20 @@ export function NestingTab({
     let n = 0;
     const labelCfg = labels ? (settings.dxfLabelOptions ?? true) : false;
     const hasCutSheets = cutState.frozenSheets.length > 0 || cutState.stagedCutKeys.length > 0;
-    if (hasCutSheets && !includeCutInExport) {
-      const targetGroups = matSelEff === "all" ? sourceGroups : sourceGroups.filter((g) => g.key === matSelEff);
-      for (const g of targetGroups) {
-        const uncutRefs = g.sheets
-          .filter((s) => !isSheetKeyCut(cutState, sheetKeyOf(g.key, s.index)))
-          .map((sheet) => ({ key: g.key, sheet }));
-        if (!uncutRefs.length) continue;
-        const dxf = buildDxfFromSheets(uncutRefs, settings, labelCfg);
+    if (hasCutSheets) {
+      const filteredGroups = filterGroupsForExport(
+        matSelEff === "all" ? sourceGroups : sourceGroups.filter((g) => g.key === matSelEff),
+        cutState,
+        includeCutInExport,
+      );
+      for (const g of filteredGroups) {
+        const refs = g.sheets.map((sheet) => ({ key: g.key, sheet }));
+        if (!refs.length) continue;
+        const dxf = buildDxfFromSheets(refs, settings, labelCfg);
         if (dxf.includes("LINE")) {
           const safeMat = g.key.replace(/[^\w.-]+/g, "_");
-          downloadRaw(`${safeMat}_uncut${labels ? "" : "_nolabel"}.dxf`, dxf);
+          const suffix = includeCutInExport ? "_all" : "_uncut";
+          downloadRaw(`${safeMat}${suffix}${labels ? "" : "_nolabel"}.dxf`, dxf);
           n++;
         }
       }
@@ -306,7 +318,7 @@ export function NestingTab({
       workerRef.current = null;
     }
     stopRef.current = false;
-    const currentDisplayGroups = applyManualPlacementsToGroups(prog.groups, manualSheetPlacements, settings);
+    const currentDisplayGroups = applyManualPlacementsToGroups(prog.groups, safeManualPlacements, settings);
     const hasCutWorkflow = commitCutSheets && (cutState.stagedCutKeys.length > 0 || cutState.frozenSheets.length > 0);
     const plan = hasCutWorkflow
       ? buildRenestPlan({
@@ -466,8 +478,8 @@ export function NestingTab({
   );
 
   const groups = useMemo(
-    () => applyManualPlacementsToGroups(prog.groups, manualSheetPlacements, settings),
-    [prog.groups, manualSheetPlacements, settings],
+    () => applyManualPlacementsToGroups(prog.groups, safeManualPlacements, settings),
+    [prog.groups, safeManualPlacements, settings],
   );
   const manualEntries = Object.values(manualSheetPlacements);
   const manualCount = manualEntries.length;
@@ -487,7 +499,11 @@ export function NestingTab({
 
   const deleteSelectedSpareKick = () => {
     if (!setManualSheetPlacements || !selectedPlacement) return;
-    const { sheet, placed } = selectedPlacement;
+    const { group, sheet, placed } = selectedPlacement;
+    if (isSheetFrozen(cutState, group.key, sheet.index) || isFrozenPlacedPartKey(cutState.frozenSheets, placed.instanceKey)) {
+      emitToast("This board is marked Cut (Frozen) — unmark and click Re-nest Uncut Parts to unlock.", "warn");
+      return;
+    }
     if (!isSpareToeKickPart(placed.part) || !placed.instanceKey) return;
     const key = placed.instanceKey;
     setManualSheetPlacements((prev) => ({
@@ -692,6 +708,10 @@ export function NestingTab({
 
   const commitPlacedMove = (instanceKey: string, sheetIndex: number, x: number, y: number, rotated: boolean) => {
     if (!setManualSheetPlacements) return;
+    if (isFrozenPlacedPartKey(cutState.frozenSheets, instanceKey)) {
+      emitToast("This board is marked Cut (Frozen) — unmark and click Re-nest Uncut Parts to unlock.", "warn");
+      return;
+    }
     pushUndoSnapshot();
     setManualSheetPlacements((prev) => ({
       ...prev,
@@ -701,6 +721,11 @@ export function NestingTab({
 
   const handleSwapPlacedParts = (sourceKey: string, targetKey: string) => {
     if (!setManualSheetPlacements) return;
+    if (isFrozenPlacedPartKey(cutState.frozenSheets, sourceKey) || isFrozenPlacedPartKey(cutState.frozenSheets, targetKey)) {
+      emitToast("Cannot swap parts on a frozen Cut sheet — unmark and click Re-nest Uncut Parts to unlock.", "warn");
+      setSwapArmedKey(null);
+      return;
+    }
     const res = buildSwapPlacementUpdate(groups, sourceKey, targetKey, settings);
     if (!res.ok) {
       emitToast(res.reason, "warn");
@@ -715,6 +740,10 @@ export function NestingTab({
 
   const handleShiftSheet = (sheet: Sheet) => {
     if (!setManualSheetPlacements) return;
+    if (sheet.placed.some((p) => isFrozenPlacedPartKey(cutState.frozenSheets, p.instanceKey)) || (sheet.key && isSheetFrozen(cutState, sheet.key, sheet.index))) {
+      emitToast("This board is marked Cut (Frozen) — unmark and click Re-nest Uncut Parts to unlock.", "warn");
+      return;
+    }
     const { dx, dy, slack } = computeSafeWholeSheetShift(
       sheet,
       settings,
@@ -777,11 +806,16 @@ export function NestingTab({
       }
 
       if (!selectedPlacement || !selectedPlacement.placed.instanceKey) return;
-      const { sheet, placed } = selectedPlacement;
+      const { group, sheet, placed } = selectedPlacement;
       const ikey = placed.instanceKey!;
+      const lockedCut = isSheetFrozen(cutState, group.key, sheet.index) || isFrozenPlacedPartKey(cutState.frozenSheets, ikey);
 
       if (e.key.toLowerCase() === "r" && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
+        if (lockedCut) {
+          emitToast("This board is marked Cut (Frozen) — unmark and click Re-nest Uncut Parts to unlock.", "warn");
+          return;
+        }
         const canRotate = !placed.part.grain && !placed.part.noRotate;
         if (!canRotate) {
           emitToast("Grain-locked part cannot be rotated.", "warn");
@@ -794,6 +828,10 @@ export function NestingTab({
 
       if (e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "ArrowUp" || e.key === "ArrowDown") {
         e.preventDefault();
+        if (lockedCut) {
+          emitToast("This board is marked Cut (Frozen) — unmark and click Re-nest Uncut Parts to unlock.", "warn");
+          return;
+        }
         const step = e.shiftKey ? 10 : 1;
         const dx = e.key === "ArrowLeft" ? -step : e.key === "ArrowRight" ? step : 0;
         const dy = e.key === "ArrowUp" ? -step : e.key === "ArrowDown" ? step : 0;
@@ -803,7 +841,7 @@ export function NestingTab({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedPlacement, selectedPlacedKey, swapArmedKey, manualUndoStack, manualSheetPlacements, setManualSheetPlacements]);
+  }, [selectedPlacement, selectedPlacedKey, swapArmedKey, manualUndoStack, manualSheetPlacements, setManualSheetPlacements, cutState]);
   const openSheetsPdf = (refs: typeof previewRefs, title: string) => {
     const drawings = new Map(
       Array.from(document.querySelectorAll<SVGSVGElement>(".nest-sheet-card svg[data-nesting-sheet-key]"))
@@ -1436,6 +1474,17 @@ export function NestingTab({
         </div>
       )}
 
+      {(cutState.frozenSheets.length > 0 || cutState.stagedCutKeys.length > 0 || liveCutDiff.warnings.length > 0) && (
+        <div className="shrink-0 border-b border-slate-200 dark:border-white/[0.08] bg-slate-50/60 dark:bg-[#09101a] px-3 py-2">
+          <CutStatusSummaryPanel
+            summaries={cutStatusSummaries}
+            frozenSheetCount={cutState.frozenSheets.length}
+            stagedCutCount={cutState.stagedCutKeys.length}
+            defaultOpen={liveCutDiff.warnings.length > 0}
+          />
+        </div>
+      )}
+
       {/* Live solver progress strip */}
       <div className="shrink-0 flex items-center gap-3 border-b border-slate-200 dark:border-white/[0.07] bg-slate-50/70 dark:bg-[#09101a] px-3 py-1">
         <div className="h-1.5 w-36 sm:w-48 overflow-hidden rounded-[2px] bg-slate-200 dark:bg-ink-700 shrink-0">
@@ -1630,7 +1679,7 @@ export function NestingTab({
                       <RotateCcw size={11} /> Reset Part
                     </Btn>
                   )}
-                  {isSpareToeKickPart(placed.part) && (
+                  {isSpareToeKickPart(placed.part) && !isSheetFrozen(cutState, selectedPlacement.group.key, sheet.index) && (
                     <Btn
                       size="sm"
                       variant="danger"
@@ -1639,6 +1688,11 @@ export function NestingTab({
                     >
                       <Trash2 size={11} /> Delete Extra Kick
                     </Btn>
+                  )}
+                  {(isSheetFrozen(cutState, selectedPlacement.group.key, sheet.index) || isFrozenPlacedPartKey(cutState.frozenSheets, ikey)) && (
+                    <span className="inline-flex items-center gap-1 rounded-[4px] border border-emerald-500/40 bg-emerald-500/12 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-700 dark:text-emerald-300">
+                      <Lock size={11} /> Frozen Cut Sheet (Locked)
+                    </span>
                   )}
                   <Btn size="sm" variant="ghost" onClick={() => setSelectedPlacedKey(null)} aria-label="Deselect part">
                     <X size={11} />
@@ -2484,7 +2538,7 @@ const SheetView = memo(function SheetView({
           >
             X {shiftSlack.slackRight.toFixed(1)} · Y {shiftSlack.slackTop.toFixed(1)}mm
           </span>
-          {onShiftSheet && (
+          {onShiftSheet && !isFrozen && (
             <button
               type="button"
               disabled={!canShiftAny}
@@ -2496,6 +2550,15 @@ const SheetView = memo(function SheetView({
               <Move size={11} />
               <span>Shift +10X/+10Y</span>
             </button>
+          )}
+          {isFrozen && (
+            <span
+              className="flex h-7 items-center gap-1 rounded-[4px] border border-emerald-500/45 bg-emerald-50/95 dark:bg-emerald-950/75 px-2 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300"
+              title="Frozen cut board — drag, swap, nudge, shift, and delete are locked"
+            >
+              <Lock size={11} />
+              <span>Locked</span>
+            </span>
           )}
           {onToggleCut && (
             <button
@@ -2658,11 +2721,11 @@ const SheetView = memo(function SheetView({
           return (
             <g
               key={ikey || i}
-              style={{ cursor: onMovePlacedPart ? "grab" : "pointer" }}
+              style={{ cursor: onMovePlacedPart && !isFrozen ? "grab" : "pointer" }}
               onClick={(e) => {
                 e.stopPropagation();
                 if (!ikey) return;
-                if (swapArmedKey && swapArmedKey !== ikey && onSwapPlacedParts) {
+                if (swapArmedKey && swapArmedKey !== ikey && onSwapPlacedParts && !isFrozen) {
                   onSwapPlacedParts(swapArmedKey, ikey);
                   return;
                 }
@@ -2671,9 +2734,9 @@ const SheetView = memo(function SheetView({
               onPointerDown={(e) => {
                 e.stopPropagation();
                 if (!ikey) return;
-                if (swapArmedKey && swapArmedKey !== ikey && onSwapPlacedParts) return;
+                if (swapArmedKey && swapArmedKey !== ikey && onSwapPlacedParts && !isFrozen) return;
                 onSelectPlacedPart(ikey);
-                if (!onMovePlacedPart) return;
+                if (!onMovePlacedPart || isFrozen) return;
                 dragStateRef.current = {
                   index: i,
                   key: ikey,

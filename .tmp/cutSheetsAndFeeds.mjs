@@ -927,6 +927,38 @@ function migrateManufacturingMethods(raw) {
   if (qarnawiPreset && !out.some((m) => m.id === QARNAWI_METHOD_ID)) out.splice(Math.min(3, out.length), 0, qarnawiPreset);
   return out;
 }
+var STANDARD_SHELF_BASELINE = {
+  shelfGapMin: 300,
+  shelfGapMax: 350,
+  shelfGapTarget: 325,
+  shelfFrontSetback: 5,
+  shelfHoleCenter: 39,
+  shelfHoleSpacing: 32,
+  shelfHolesPerSide: 3,
+  shelfIncrease: 0.5
+};
+function resolveCabinetShelfSettings(cab, S) {
+  const list = S.manufacturingMethods?.length ? S.manufacturingMethods : defaultManufacturingMethods();
+  const method = (cab?.methodId ? list.find((m) => m.id === cab.methodId) : void 0) ?? list.find((m) => m.id === S.activeMethodId);
+  if (!method) return S;
+  const isExplicitCabMethod = Boolean(cab?.methodId && cab.methodId !== S.activeMethodId);
+  const isQarnawi = method.id === QARNAWI_METHOD_ID;
+  const ws = isQarnawi ? { ...QARNAWI_WORKSHOP_SNAPSHOT, ...method.workshopSettings ?? {} } : method.workshopSettings;
+  if (!ws && !isExplicitCabMethod) return S;
+  const effectiveWs = ws ?? (isExplicitCabMethod && S.activeMethodId === QARNAWI_METHOD_ID ? STANDARD_SHELF_BASELINE : void 0);
+  if (!effectiveWs || !isExplicitCabMethod && !isQarnawi) return S;
+  return {
+    ...S,
+    shelfGapMin: effectiveWs.shelfGapMin ?? S.shelfGapMin,
+    shelfGapMax: effectiveWs.shelfGapMax ?? S.shelfGapMax,
+    shelfGapTarget: effectiveWs.shelfGapTarget ?? S.shelfGapTarget,
+    shelfFrontSetback: effectiveWs.shelfFrontSetback ?? S.shelfFrontSetback,
+    shelfHoleCenter: effectiveWs.shelfHoleCenter ?? S.shelfHoleCenter,
+    shelfHoleSpacing: effectiveWs.shelfHoleSpacing ?? S.shelfHoleSpacing,
+    shelfHolesPerSide: effectiveWs.shelfHolesPerSide ?? S.shelfHolesPerSide,
+    shelfIncrease: effectiveWs.shelfIncrease ?? S.shelfIncrease
+  };
+}
 
 // src/lib/defaults.ts
 var DEFAULT_LABEL_FIELDS = {
@@ -1745,6 +1777,7 @@ function wastePctOf(S) {
   const v = Number(S?.bomWastePct);
   return Number.isFinite(v) ? Math.min(100, Math.max(0, v)) : 10;
 }
+var DEFAULT_SLIDE_CM = 50;
 var DRAWER_HOLE_PATTERNS = {
   25: [39, 71, 167, 231],
   30: [39, 71, 167, 231],
@@ -1927,6 +1960,196 @@ function normalizeDrawerProfiles(list) {
   }
   return out;
 }
+var HINGE_BRANDS = ["Blum Clip Top", "Blum Clip Top Blumotion", "Universal 35mm"];
+var mkDoor = (type = "single", p) => ({
+  type,
+  style: "overlay",
+  swing: "left",
+  material: "mdf",
+  mdfThk: DEFAULT_SETTINGS.mdfThk,
+  hingeBrand: HINGE_BRANDS[0],
+  hasHandle: true,
+  handlePos: "top",
+  ...p
+});
+var mkDrawer = (frontHeight = 200, p) => ({
+  id: uid(),
+  frontHeight,
+  hidden: false,
+  slideDepthCm: DEFAULT_SLIDE_CM,
+  frontMdf: false,
+  // MDF fronts are opt-in for every drawer
+  ...p
+});
+var mkColumn = (p) => ({
+  id: uid(),
+  width: 0,
+  shelves: 0,
+  door: null,
+  drawers: [],
+  drawerAlign: "bottom",
+  // drawer bank sits at the section bottom unless changed
+  ...p
+});
+var TYPE_META = {
+  custom: { label: "Custom Cabinet", desc: "Blank cabinet \u2014 configure everything", dims: [600, 720, 560], kick: true, kitchen: false },
+  base: { label: "Base Unit", desc: "Floor unit with toe kick", dims: [600, 720, 560], kick: true, kitchen: true },
+  doorBase: { label: "Door Base", desc: "Floor unit with double doors and shelf", dims: [600, 720, 560], kick: true, kitchen: true },
+  sinkBase: { label: "Sink Base", desc: "Double-door floor unit with clear interior", dims: [900, 720, 560], kick: true, kitchen: true },
+  cooktopBase: { label: "Cooktop Drawer Base", desc: "Shallow top drawer and two deep drawers", dims: [800, 720, 560], kick: true, kitchen: true },
+  wall: { label: "Wall Unit", desc: "No kick, wall hung", dims: [600, 720, 350], kick: false, kitchen: true },
+  openWall: { label: "Open Wall Shelves", desc: "Wall-mounted open shelving", dims: [600, 720, 350], kick: false, kitchen: true },
+  tall: { label: "Tall Unit", desc: "Pantry / oven housing", dims: [600, 2100, 560], kick: true, kitchen: true },
+  fridgeHousing: { label: "Refrigerator Housing", desc: "Full-height appliance opening with top storage", dims: [900, 2100, 650], kick: true, kitchen: true },
+  cornerBase: { label: "Corner Base", desc: "5-sided pentagon footprint", dims: [900, 720, 900], kick: true, kitchen: true },
+  cornerWall: { label: "Corner Wall", desc: "5-sided, wall hung", dims: [700, 720, 700], kick: false, kitchen: true },
+  baseDoorFixed: { label: "Base + Door & Fixed", desc: "Door over fixed panel", dims: [600, 720, 560], kick: true, kitchen: false },
+  L: { label: "L Cabinet", desc: "Side panels notched at top-front corner", dims: [600, 720, 560], kick: true, kitchen: true },
+  C: { label: "C Cabinet", desc: "Side panels with top + mid notches", dims: [600, 720, 560], kick: true, kitchen: true }
+};
+var DEFAULT_CUTS = {
+  lCutW: 27,
+  lCutH: 58,
+  cCutW: 27,
+  cCutTopH: 58,
+  cCutMidH: 75,
+  cCutOffsetFromBottom: 290
+};
+function shelfGap(H, n, S) {
+  return (H - n * S.bodyThk) / (n + 1);
+}
+function recommendedShelves(H, S) {
+  let bestN = -1;
+  let bestScore = Infinity;
+  for (let n = 0; n < 30; n++) {
+    const gap = shelfGap(H, n, S);
+    if (gap >= S.shelfGapMin && gap <= S.shelfGapMax) {
+      const sc = Math.abs(gap - S.shelfGapTarget);
+      if (sc < bestScore) {
+        bestScore = sc;
+        bestN = n;
+      }
+    }
+  }
+  if (bestN >= 0) return bestN;
+  for (let n = 0; n < 30; n++) {
+    const gap = shelfGap(H, n, S);
+    if (gap >= S.shelfGapMin - 25 && gap <= S.shelfGapMax + 25) {
+      const sc = Math.abs(gap - S.shelfGapTarget) * 2;
+      if (sc < bestScore) {
+        bestScore = sc;
+        bestN = n;
+      }
+    }
+  }
+  if (bestN >= 0) return bestN;
+  if (H >= 400) {
+    let fb = 1, fbScore = Infinity;
+    for (let n = 1; n < 30; n++) {
+      const sc = Math.abs(shelfGap(H, n, S) - S.shelfGapTarget);
+      if (sc < fbScore) {
+        fbScore = sc;
+        fb = n;
+      }
+    }
+    return fb;
+  }
+  return 0;
+}
+var row = (h, cols) => ({ id: uid(), h, columns: cols });
+function defaultRows(type, height, width, S = DEFAULT_SETTINGS) {
+  void width;
+  const effS = resolveCabinetShelfSettings({ methodId: S.activeMethodId }, S);
+  const kick = TYPE_META[type].kick ? effS.kickHeight : 0;
+  const BH = height - kick;
+  const shel = (H) => recommendedShelves(H, effS);
+  if (BH < 300) return [row(Math.max(80, BH), [mkColumn()])];
+  switch (type) {
+    case "custom":
+      return [row(BH, [mkColumn({ shelves: Math.max(1, shel(BH)) })])];
+    case "doorBase":
+      return [row(BH, [mkColumn({ shelves: Math.max(1, shel(BH)), door: mkDoor("double") })])];
+    case "sinkBase":
+      return [row(BH, [mkColumn({ door: mkDoor("double") })])];
+    case "cooktopBase": {
+      const top = Math.round(BH * 0.2);
+      const middle = Math.round(BH * 0.34);
+      const drawers = [top, middle, BH - top - middle].map((frontHeight) => mkDrawer(frontHeight, { frontMdf: false }));
+      return [row(BH, [mkColumn({ drawers })])];
+    }
+    case "wall":
+      return [row(BH, [mkColumn({ shelves: Math.max(2, shel(BH)) })])];
+    case "openWall":
+      return [row(BH, [mkColumn({ shelves: Math.max(2, shel(BH)) })])];
+    case "base": {
+      const top = Math.round(BH * 0.22);
+      const middle = Math.round(BH * 0.34);
+      const bottom = BH - top - middle;
+      const drawers = [top, middle, bottom].map((frontHeight) => mkDrawer(frontHeight, { frontMdf: false }));
+      return [row(BH, [mkColumn({ drawers })])];
+    }
+    case "L":
+    case "C":
+      return [row(BH, [mkColumn({ shelves: Math.max(1, shel(BH)) })])];
+    case "tall": {
+      const scale = Math.min(1, BH / 1600);
+      const drawerHeights = [300, 300, 600].map((v) => Math.round(v * scale));
+      const microwaveH = Math.round(1600 * scale) - drawerHeights.reduce((sum, v) => sum + v, 0);
+      const zones = [
+        row(drawerHeights[0], [mkColumn({ drawers: [mkDrawer(drawerHeights[0], { frontMdf: false })] })]),
+        row(drawerHeights[1], [mkColumn({ drawers: [mkDrawer(drawerHeights[1], { frontMdf: false })] })]),
+        row(drawerHeights[2], [mkColumn()]),
+        row(microwaveH, [mkColumn()])
+      ];
+      const storageH = BH - drawerHeights.reduce((sum, v) => sum + v, 0) - microwaveH;
+      if (storageH > 0) zones.push(row(storageH, [mkColumn({ shelves: shel(storageH) })]));
+      return zones;
+    }
+    case "fridgeHousing": {
+      const applianceH = Math.min(1800, BH);
+      const storageH = BH - applianceH;
+      const zones = [row(applianceH, [mkColumn()])];
+      if (storageH > 0) zones.push(row(storageH, [mkColumn({ shelves: shel(storageH) })]));
+      return zones;
+    }
+    case "cornerBase":
+    case "cornerWall":
+      return [row(BH, [mkColumn({ shelves: Math.max(1, shel(BH)) })])];
+    case "baseDoorFixed": {
+      const fixed = Math.min(200, Math.round(BH * 0.24));
+      return [row(fixed, [mkColumn()]), row(BH - fixed, [mkColumn({ shelves: Math.max(1, shel(BH - fixed)) })])];
+    }
+  }
+}
+function makeCabinet(type, w, h, d, name, settings = DEFAULT_SETTINGS, opts) {
+  const meta = TYPE_META[type];
+  const W = Math.max(40, Math.round(w));
+  const H = Math.max(40, Math.round(h));
+  const D = Math.max(40, Math.round(d));
+  const allowKick = meta.kick;
+  const explicitKick = opts?.kickHeight !== void 0 ? Number.isFinite(opts.kickHeight) && opts.kickHeight > 0 ? Math.round(opts.kickHeight * 10) / 10 : 0 : void 0;
+  const hasToeKick = allowKick ? explicitKick !== void 0 ? explicitKick > 0 && opts?.hasToeKick !== false : opts?.hasToeKick === true : false;
+  const effectiveKick = hasToeKick ? explicitKick ?? settings.kickHeight : 0;
+  return {
+    id: uid(),
+    name: name.trim() || meta.label,
+    type,
+    width: W,
+    height: H,
+    depth: D,
+    qty: 1,
+    isKitchen: false,
+    // kitchen mode is OFF until the user turns it on
+    hasToeKick,
+    ...explicitKick !== void 0 ? { kickHeight: hasToeKick ? effectiveKick : 0 } : !allowKick ? { kickHeight: 0 } : {},
+    hasFronts: false,
+    // MDF fronts default OFF on new cabinets
+    hasBack: true,
+    // When toe kick is OFF, rows fill full cabinet height; otherwise rows fill H - kick.
+    rows: defaultRows(type, H, W, { ...settings, kickHeight: effectiveKick }),
+    ...DEFAULT_CUTS
+  };
+}
 
 // src/lib/nesting.ts
 function canonicalNestableParts(parts) {
@@ -2011,6 +2234,13 @@ function partMachiningSignature(part) {
 }
 function replacementPartKey(part) {
   return `${part.cabId}||${part.name}||${partMachiningSignature(part)}`;
+}
+function isSheetKeyCut(state, sheetKey) {
+  if (!state) return false;
+  if (Array.isArray(state.stagedCutKeys)) {
+    return state.stagedCutKeys.includes(sheetKey);
+  }
+  return state.frozenSheets.some((f) => f.sheetKey === sheetKey);
 }
 function toggleStagedCutSheet(state, sheetKey) {
   const cur = normalizeCutSheetState(state);
@@ -2308,6 +2538,195 @@ function mergeFrozenWithUncutGroups(frozenSheets, uncutGroups2, settings) {
   }
   return out;
 }
+function isFrozenPlacedPartKey(frozenSheets, instanceKey) {
+  if (!frozenSheets?.length || !instanceKey) return false;
+  for (const sheet of frozenSheets) {
+    if (sheet.parts.some((p) => p.instanceKey === instanceKey)) return true;
+  }
+  return false;
+}
+function isSheetFrozen(cutState, groupKey2, sheetIndex) {
+  if (!cutState?.frozenSheets?.length) return false;
+  const sk = sheetKeyOf(groupKey2, sheetIndex);
+  return cutState.frozenSheets.some((f) => f.sheetKey === sk);
+}
+function filterManualPlacementsForFrozenSheets(placements, frozenSheets) {
+  if (!placements) return {};
+  if (!frozenSheets?.length) return placements;
+  const frozenKeys = /* @__PURE__ */ new Set();
+  for (const sheet of frozenSheets) {
+    for (const p of sheet.parts) {
+      if (p.instanceKey) frozenKeys.add(p.instanceKey);
+    }
+  }
+  if (!frozenKeys.size) return placements;
+  let changed = false;
+  const next = {};
+  for (const [key, val] of Object.entries(placements)) {
+    if (frozenKeys.has(key)) {
+      changed = true;
+      continue;
+    }
+    next[key] = val;
+  }
+  return changed ? next : placements;
+}
+function buildCabinetCutStatusSummaries(cabinets, panels, currentParts, frozenSheets) {
+  const nestable = canonicalNestableParts(currentParts).filter((p) => !p.skipNest && p.qty > 0);
+  const frozen = frozenSheets ?? [];
+  const occs = [];
+  for (const p of nestable) {
+    const unit = { ...p, qty: 1 };
+    const sig = partMachiningSignature(unit);
+    for (let i = 0; i < p.qty; i++) {
+      occs.push({
+        part: unit,
+        cabId: p.cabId,
+        cabName: p.cabName,
+        partName: p.name,
+        signature: sig,
+        matched: false,
+        status: "uncut"
+      });
+    }
+  }
+  const frozenEntries = [];
+  for (const sheet of frozen) {
+    for (const entry of sheet.parts) {
+      frozenEntries.push({ sheet, entry, matched: false });
+    }
+  }
+  for (const fe of frozenEntries) {
+    const idx = occs.findIndex(
+      (o) => !o.matched && o.cabId === fe.entry.cabId && o.partName === fe.entry.partName && o.signature === fe.entry.signature
+    );
+    if (idx >= 0) {
+      occs[idx].matched = true;
+      occs[idx].status = "cut";
+      occs[idx].sheetLabel = fe.sheet.label;
+      fe.matched = true;
+    }
+  }
+  for (const fe of frozenEntries) {
+    if (fe.matched) continue;
+    const idx = occs.findIndex(
+      (o) => !o.matched && o.cabId === fe.entry.cabId && o.partName === fe.entry.partName
+    );
+    if (idx >= 0) {
+      const target = occs[idx];
+      fe.matched = true;
+      target.matched = true;
+      target.status = "modified-replacement";
+      target.sheetLabel = fe.sheet.label;
+      target.oldSize = fmtSize(fe.entry.w, fe.entry.h);
+      target.newSize = fmtSize(target.part.w, target.part.h);
+    }
+  }
+  const cabMap = /* @__PURE__ */ new Map();
+  for (const c of cabinets) cabMap.set(c.id, c);
+  const byCab = /* @__PURE__ */ new Map();
+  const ensureCab = (cabId, fallbackName) => {
+    const existing = byCab.get(cabId);
+    if (existing) return existing;
+    const cab = cabMap.get(cabId);
+    const isLoosePanel = cabId.startsWith("panel:");
+    const panel = isLoosePanel ? panels.find((pl) => `panel:${pl.id}` === cabId) : void 0;
+    const created = {
+      cabId,
+      cabName: cab?.name || panel?.name || fallbackName || cabId,
+      kindLabel: cab ? cab.type : isLoosePanel ? "Loose Panel" : "Removed Cabinet",
+      isLoosePanel,
+      dimsLabel: cab ? `${Math.round(cab.width)} \xD7 ${Math.round(cab.height)} \xD7 ${Math.round(cab.depth)} mm${(cab.qty ?? 1) > 1 ? ` \xD7${cab.qty}` : ""}` : panel ? `${Math.round(panel.w)} \xD7 ${Math.round(panel.h)} \xD7 ${Math.round(panel.thk)} mm${(panel.pack ?? 1) > 1 ? ` \xD7${panel.pack}` : ""}` : "Removed from project",
+      cutCount: 0,
+      uncutCount: 0,
+      replacedCount: 0,
+      deletedCount: 0,
+      grouped: /* @__PURE__ */ new Map()
+    };
+    byCab.set(cabId, created);
+    return created;
+  };
+  for (const c of cabinets) ensureCab(c.id, c.name);
+  for (const o of occs) {
+    const bucket = ensureCab(o.cabId, o.cabName);
+    if (o.status === "cut") bucket.cutCount++;
+    else if (o.status === "modified-replacement") bucket.replacedCount++;
+    else bucket.uncutCount++;
+    const pKey = `${o.status}|${o.partName}|${o.signature}|${o.sheetLabel ?? ""}|${o.oldSize ?? ""}|${o.newSize ?? ""}`;
+    const existing = bucket.grouped.get(pKey);
+    if (existing) {
+      existing.qty += 1;
+    } else {
+      bucket.grouped.set(pKey, {
+        key: pKey,
+        partName: o.partName,
+        status: o.status,
+        qty: 1,
+        material: o.part.material,
+        thickness: o.part.thickness,
+        w: o.part.w,
+        h: o.part.h,
+        sheetLabel: o.sheetLabel,
+        oldSize: o.oldSize,
+        newSize: o.newSize
+      });
+    }
+  }
+  for (const fe of frozenEntries) {
+    if (fe.matched) continue;
+    const bucket = ensureCab(fe.entry.cabId, fe.entry.cabName);
+    bucket.deletedCount++;
+    const pKey = `deleted-after-cut|${fe.entry.partName}|${fe.entry.signature}|${fe.sheet.label}`;
+    const existing = bucket.grouped.get(pKey);
+    if (existing) {
+      existing.qty += 1;
+    } else {
+      bucket.grouped.set(pKey, {
+        key: pKey,
+        partName: fe.entry.partName,
+        status: "deleted-after-cut",
+        qty: 1,
+        material: fe.entry.material,
+        thickness: fe.entry.thickness,
+        w: fe.entry.w,
+        h: fe.entry.h,
+        sheetLabel: fe.sheet.label,
+        oldSize: fmtSize(fe.entry.w, fe.entry.h)
+      });
+    }
+  }
+  return Array.from(byCab.values()).map((b) => ({
+    cabId: b.cabId,
+    cabName: b.cabName,
+    kindLabel: b.kindLabel,
+    isLoosePanel: b.isLoosePanel,
+    dimsLabel: b.dimsLabel,
+    cutCount: b.cutCount,
+    uncutCount: b.uncutCount,
+    replacedCount: b.replacedCount,
+    deletedCount: b.deletedCount,
+    parts: Array.from(b.grouped.values())
+  }));
+}
+function buildCabinetMeasurementSignature(cabinets, panels, settings, cutState) {
+  const cabSig = cabinets.map((c) => `${c.id}:${c.name}:${c.type}:${Math.round(c.width * 10)}x${Math.round(c.height * 10)}x${Math.round(c.depth * 10)}q${c.qty ?? 1}`).sort().join("|");
+  const panelSig = panels.map((p) => `${p.id}:${p.name}:${Math.round(p.w * 10)}x${Math.round(p.h * 10)}x${Math.round(p.thk * 10)}q${p.pack ?? 1}:${p.material}`).sort().join("|");
+  const cur = normalizeCutSheetState(cutState);
+  const cutSig = `f${cur.frozenSheets.length}:${cur.frozenSheets.map((s) => s.sheetKey).sort().join(",")}|s${cur.stagedCutKeys.slice().sort().join(",")}`;
+  return `t:${settings.bodyThk}/${settings.mdfThk}/${settings.backThk}||c:${cabSig}||p:${panelSig}||${cutSig}`;
+}
+function filterGroupsForExport(groups, cutState, includeCutSheets) {
+  if (includeCutSheets) return groups;
+  const cur = normalizeCutSheetState(cutState);
+  if (!cur.frozenSheets.length && !cur.stagedCutKeys.length) return groups;
+  return groups.map((g) => {
+    const sheets = g.sheets.filter((s) => !isSheetKeyCut(cur, sheetKeyOf(g.key, s.index)));
+    const partCount = sheets.reduce((sum, s) => sum + s.placed.length, 0);
+    const totalArea = sheets.reduce((sum, s) => sum + s.usedArea, 0);
+    const avgUtil = sheets.length ? sheets.reduce((sum, s) => sum + s.util, 0) / sheets.length : 0;
+    return { ...g, sheets, partCount, totalArea, avgUtil };
+  }).filter((g) => g.sheets.length > 0);
+}
 
 // tests/cutSheetsAndFeeds.regression.test.ts
 assert.equal(DEFAULT_6MM_FEED_RATE, 12e3);
@@ -2485,4 +2904,41 @@ assert.equal(merged.length, 1);
 assert.equal(merged[0].sheets.length, 2, "frozen sheet 0 + uncut sheet 1");
 assert.equal(merged[0].sheets[0].placed.length, 2, "frozen sheet 0 keeps exact 2 cut parts");
 assert.equal(merged[0].sheets[1].placed.length, 2, "uncut sheet 1 contains Shelf + new Top Panel");
-console.log("PASS cutSheetsAndFeeds: 6mm feed 12000, all plunge 9000, auto-migration, staging w/o auto-renest, cut-sheet diff warnings & merge");
+assert.equal(isSheetFrozen(plan.nextCutState, groupKey, 0), true, "sheet 0 must report frozen");
+assert.equal(isSheetFrozen(plan.nextCutState, groupKey, 1), false, "sheet 1 must report unlocked");
+assert.equal(isFrozenPlacedPartKey(plan.nextCutState.frozenSheets, `${groupKey}#0#0`), true, "frozen part key detected");
+assert.equal(isFrozenPlacedPartKey(plan.nextCutState.frozenSheets, `${groupKey}#u#0`), false, "uncut part key unlocked");
+var filteredManual = filterManualPlacementsForFrozenSheets(
+  {
+    [`${groupKey}#0#0`]: { sheetIndex: 0, x: 50, y: 50, rotated: false },
+    [`${groupKey}#u#0`]: { sheetIndex: 1, x: 80, y: 80, rotated: false }
+  },
+  plan.nextCutState.frozenSheets
+);
+assert.equal(filteredManual[`${groupKey}#0#0`], void 0, "manual override on frozen part must be stripped");
+assert.ok(filteredManual[`${groupKey}#u#0`], "manual override on uncut part must be preserved");
+var cab1 = makeCabinet("base", 600, 720, 560, "Base-01", DEFAULT_SETTINGS);
+cab1.id = "cab1";
+var cab2 = makeCabinet("wall", 800, 720, 350, "Wall-01", DEFAULT_SETTINGS);
+cab2.id = "cab2";
+var summaries = buildCabinetCutStatusSummaries([cab1, cab2], [], [modifiedSideA, shelf, newCabDoor], [frozenSnap]);
+var s1 = summaries.find((s) => s.cabId === "cab1");
+var s2 = summaries.find((s) => s.cabId === "cab2");
+assert.equal(s1.dimsLabel, "600 \xD7 720 \xD7 560 mm", "summary dimsLabel must use real Cabinet width/height/depth");
+assert.equal(s1.replacedCount, 1, "Base-01 must show 1 replaced part");
+assert.equal(s1.deletedCount, 1, "Base-01 must show 1 deleted-after-cut part");
+assert.equal(s1.uncutCount, 1, "Base-01 must show 1 uncut part (Shelf)");
+assert.equal(s2.uncutCount, 1, "Wall-01 must show 1 uncut new part");
+var uncutOnly = filterGroupsForExport(merged, plan.nextCutState, false);
+assert.equal(uncutOnly.length, 1);
+assert.equal(uncutOnly[0].sheets.length, 1, "uncut-only export skips frozen sheet 0");
+assert.equal(uncutOnly[0].sheets[0].index, 1, "uncut-only export keeps sheet 1");
+var withCut = filterGroupsForExport(merged, plan.nextCutState, true);
+assert.equal(withCut[0].sheets.length, 2, "includeCutSheets=true exports both frozen and uncut sheets");
+var sigBase = buildCabinetMeasurementSignature([cab1, cab2], [], DEFAULT_SETTINGS, plan.nextCutState);
+var sigResized = buildCabinetMeasurementSignature([{ ...cab1, width: 650 }, cab2], [], DEFAULT_SETTINGS, plan.nextCutState);
+var sigUnmarked = buildCabinetMeasurementSignature([cab1, cab2], [], DEFAULT_SETTINGS, emptyCutSheetState());
+assert.ok(!sigBase.includes("NaN"), "measurement signature must never contain NaN");
+assert.notEqual(sigBase, sigResized, "resizing cabinet must invalidate Pre-CNC measurement confirmation");
+assert.notEqual(sigBase, sigUnmarked, "changing cut-sheet state must invalidate Pre-CNC measurement confirmation");
+console.log("PASS cutSheetsAndFeeds: 6mm feed 12000, all plunge 9000, auto-migration, staging w/o auto-renest, frozen locks, per-cabinet summaries, export filtering, measurement sig");
