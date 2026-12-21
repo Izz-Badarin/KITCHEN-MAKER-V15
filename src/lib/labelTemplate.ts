@@ -300,6 +300,10 @@ export interface LabelPartCardInput {
   sheet?: Pick<Sheet, "sheetW" | "sheetH" | "index" | "placed" | "offcuts">;
   sheetPlacedIndex?: number;
   marginMm?: number;
+  /** Optional plain workshop cabinet type label (e.g. "SINK", "TOP", "BOTTOM"). */
+  cabinetTypeLabel?: string;
+  /** Optional per-sheet cut bit badge (e.g. "BIT Ø6mm" or "BIT Ø4mm"). */
+  cutBitLabel?: string;
 }
 
 function getCardMetrics(tpl: LabelTemplateSettings) {
@@ -369,6 +373,14 @@ export function renderPartLabelCardHtml(input: LabelPartCardInput, tplIn?: Label
   if (f.cabinetName && p.cabName) {
     headerBits.push(`<span dir="auto">${escH(p.cabName)}</span>`);
   }
+  const typeBannerText = (input.cabinetTypeLabel || "").trim();
+  const typeBannerHtml = f.cabinetName && typeBannerText
+    ? `<span class="lbl-type-pill" dir="ltr">${escH(typeBannerText.toUpperCase())}</span>`
+    : "";
+  const bitBannerText = (input.cutBitLabel || "").trim();
+  const bitBannerHtml = bitBannerText
+    ? `<span class="lbl-bit-pill${/6/.test(bitBannerText) ? " is-6mm" : ""}" dir="ltr">${escH(bitBannerText)}</span>`
+    : "";
 
   const grainAxis = sheet ? grainAxisOnSheet(p, rotated) : (p.grain ? "X" : "none");
   const grainText =
@@ -443,7 +455,7 @@ export function renderPartLabelCardHtml(input: LabelPartCardInput, tplIn?: Label
     ${customHeaderHtml}
     <div class="lbl-top">
       <div class="lbl-head-info">
-        ${headerBits.length ? `<div class="lbl-hd">${headerBits.join(' <span class="sep">·</span> ')}</div>` : ""}
+        ${headerBits.length || typeBannerHtml || bitBannerHtml ? `<div class="lbl-hd-row">${typeBannerHtml}${bitBannerHtml}${headerBits.length ? `<div class="lbl-hd">${headerBits.join(' <span class="sep">·</span> ')}</div>` : ""}</div>` : ""}
         ${f.partName ? `<div class="lbl-nm" dir="auto">${escH(p.name)}${input.qtyTag ? ` <span dir="ltr">${escH(input.qtyTag)}</span>` : ""}${f.rotation && rotated ? ` <span class="lbl-rot" dir="ltr">${lblText("rot90", lang)}</span>` : ""}</div>` : ""}
         ${customNameHtml}
       </div>
@@ -549,7 +561,11 @@ export function buildLabelPrintCss(tplIn?: LabelTemplateSettings): string {
   .lbl-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 1.4mm; min-width: 0; }
   .lbl-head-info { flex: 1; min-width: 0; }
   .lbl-qr { flex: none; border: 0.7px solid #cbd5e1; padding: 0.5mm; background: #fff; line-height: 0; }
-  .lbl-hd { font-size: ${fz(6.1)}; color: #475569; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lbl-hd-row { display: flex; align-items: center; gap: 1.2mm; min-width: 0; margin-bottom: 0.35mm; }
+  .lbl-type-pill { flex: none; display: inline-block; padding: 0.35mm 1.25mm; border: 0.9px solid #0f172a; border-radius: 0.8mm; background: #0f172a; color: #ffffff; font-size: ${fz(6.8)}; font-weight: 800; letter-spacing: 0.05em; line-height: 1.05; }
+  .lbl-bit-pill { flex: none; display: inline-block; padding: 0.35mm 1.1mm; border: 0.9px solid #b45309; border-radius: 0.8mm; background: #fffbeb; color: #78350f; font-size: ${fz(6.4)}; font-weight: 800; letter-spacing: 0.03em; line-height: 1.05; }
+  .lbl-bit-pill.is-6mm { border-color: #0f766e; background: #f0fdfa; color: #115e59; }
+  .lbl-hd { flex: 1; min-width: 0; font-size: ${fz(6.1)}; color: #475569; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .lbl-offcut-hd { color: #047857; }
   .lbl-nm { font-size: ${fz(9.0)}; font-weight: 800; color: #0f172a; margin-top: 0.3mm; line-height: 1.12; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .lbl-rot { font-size: ${fz(6.8)}; color: #0284c7; font-weight: 800; }
@@ -658,6 +674,7 @@ export function buildSampleLabelCardHtml(
       sheet,
       sheetPlacedIndex: placedIndex,
       marginMm: 10,
+      cabinetTypeLabel: "BOTTOM",
     },
     tpl,
   );

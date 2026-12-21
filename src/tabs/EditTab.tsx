@@ -33,6 +33,8 @@ import { ROUTED_DOOR_PRESETS, generateRoutedDoorToolpaths, type RoutedDoorConfig
 import { applyCabinetFinishColor } from "../lib/cabinetFinishes";
 import { emitToast } from "../lib/toast";
 import { CabinetSwapper } from "../components/CabinetSwapper";
+import { InfoTip } from "../components/InfoTip";
+import { formatFriendlyIssue, getCabinetTypeInfo, getCabinetTypeTip, WORKSHOP_TIPS } from "../lib/workshopTypes";
 import { useI18n } from "../lib/i18n";
 /* English-only labels */
 const L: Record<string, string> = {
@@ -566,8 +568,19 @@ export function EditTab({
       {/* CENTER: Synchronized Side-by-Side Split 2D + 3D CAD Viewport */}
       <div className="flex min-w-0 min-h-0 flex-col lg:overflow-hidden bg-ink-900 dark:bg-[#0b121e]">
         <div className="cad-pane-header flex-wrap gap-2">
-          <div className="flex min-w-0 flex-wrap items-center gap-2 text-[11.5px] normal-case tracking-normal">
-            <span className="font-display text-[13px] font-bold text-ink-100 truncate">{cab.name}</span>
+          <div className="flex min-w-0 flex-wrap items-center gap-2 text-[12px] normal-case tracking-normal">
+            <span className="font-display text-[14px] font-bold text-ink-100 truncate">{cab.name}</span>
+            {(() => {
+              const tInfo = getCabinetTypeInfo(cab.type);
+              return (
+                <span
+                  title={getCabinetTypeTip(cab.type)}
+                  className={`cab-type-chip-lg ${tInfo.badgeClass}`}
+                >
+                  {tInfo.label}
+                </span>
+              );
+            })()}
             <span className="text-ink-500">·</span>
             <span className="font-mono tabular-nums text-ink-300">
               {cab.width} × {cab.height} × {cab.depth} mm
@@ -581,8 +594,9 @@ export function EditTab({
               className={`font-semibold ${
                 errCount > 0 ? "text-red-700 dark:text-red-300" : warnCount > 0 ? "text-orange-700 dark:text-orange-300" : "text-emerald-700 dark:text-emerald-300"
               }`}
+              title={errCount > 0 ? "Open the Parts tab in the right inspector to see how to fix these." : warnCount > 0 ? "Open the Parts tab for helpful workshop suggestions." : "No geometry or hardware issues found."}
             >
-              {errCount > 0 ? `${errCount} error${errCount === 1 ? "" : "s"}` : warnCount > 0 ? `${warnCount} warning${warnCount === 1 ? "" : "s"}` : "Ready"}
+              {errCount > 0 ? `${errCount} fix${errCount === 1 ? "" : "es"} needed` : warnCount > 0 ? `${warnCount} tip${warnCount === 1 ? "" : "s"}` : "Ready to build"}
             </span>
           </div>
 
@@ -959,18 +973,28 @@ export function EditTab({
                     }
                   >
                     <PropRow label="Active cabinet">
-                      <select className="inp !py-1 text-[11.5px]" value={cab.id} onChange={(e) => setSelectedId(e.target.value)}>
+                      <select className="inp !py-1.5 text-[12.5px]" value={cab.id} onChange={(e) => setSelectedId(e.target.value)}>
                         {cabinets.map((c) => (
-                          <option key={c.id} value={c.id}>{c.name} — {c.width}×{c.height}×{c.depth}</option>
+                          <option key={c.id} value={c.id}>
+                            {c.name} [{getCabinetTypeInfo(c.type).label}] — {c.width}×{c.height}×{c.depth}
+                          </option>
                         ))}
                       </select>
                     </PropRow>
+                    <PropRow label="Cabinet type">
+                      <div className="flex items-center justify-between gap-2 py-0.5">
+                        <span className={`cab-type-chip ${getCabinetTypeInfo(cab.type).badgeClass}`}>
+                          {getCabinetTypeInfo(cab.type).label}
+                        </span>
+                        <InfoTip text={getCabinetTypeTip(cab.type)} />
+                      </div>
+                    </PropRow>
                     <PropRow label="Cabinet name">
-                      <input className="inp !py-1 text-[11.5px]" value={cab.name} onChange={(e) => runCabinetUpdate((c) => ({ ...c, name: e.target.value }))} />
+                      <input className="inp !py-1.5 text-[12.5px]" value={cab.name} onChange={(e) => runCabinetUpdate((c) => ({ ...c, name: e.target.value }))} />
                     </PropRow>
                     <PropRow label="Method">
                       <select
-                        className="inp !py-1 text-[11.5px]"
+                        className="inp !py-1.5 text-[12.5px]"
                         value={cab.methodId ?? ""}
                         onChange={(e) =>
                           runCabinetUpdate((c) => ({ ...c, methodId: e.target.value || undefined }))
@@ -989,8 +1013,8 @@ export function EditTab({
                   <PropSection
                     title="Dimensions"
                     right={
-                      <span className="font-mono text-[10px] tabular-nums text-ink-400">
-                        {TYPE_META[cab.type].label}
+                      <span className={`cab-type-chip ${getCabinetTypeInfo(cab.type).badgeClass}`}>
+                        {getCabinetTypeInfo(cab.type).label}
                       </span>
                     }
                   >
@@ -1031,33 +1055,36 @@ export function EditTab({
                       />
                     </PropRow>
                     <PropRow label="Toe kick (mm)">
-                      <Num
-                        className="!py-1 !text-[11.5px]"
-                        min={0}
-                        allowEmptyZero
-                        placeholder="0"
-                        disabled={!TYPE_META[cab.type].kick}
-                        value={kickH(cab, settings)}
-                        onChange={(v) =>
-                          runCabinetUpdate((c) => {
-                            const effKick = TYPE_META[c.type].kick ? Math.max(0, Math.round(v * 10) / 10) : 0;
-                            const curBH = boxHeight(c, settings);
-                            const oldKick = kickH(c, settings);
-                            const nextH = curBH + effKick;
-                            const nextStack =
-                              stackOn(c) && c.stack
-                                ? c.stack.map((bh, bi) => (bi === 0 ? Math.max(40, bh + (effKick - oldKick)) : bh))
-                                : c.stack;
-                            return {
-                              ...c,
-                              kickHeight: effKick,
-                              hasToeKick: effKick > 0,
-                              height: nextH,
-                              stack: nextStack,
-                            };
-                          })
-                        }
-                      />
+                      <div className="flex items-center gap-1.5">
+                        <Num
+                          className="!py-1 !text-[12px] flex-1"
+                          min={0}
+                          allowEmptyZero
+                          placeholder="0"
+                          disabled={!TYPE_META[cab.type].kick}
+                          value={kickH(cab, settings)}
+                          onChange={(v) =>
+                            runCabinetUpdate((c) => {
+                              const effKick = TYPE_META[c.type].kick ? Math.max(0, Math.round(v * 10) / 10) : 0;
+                              const curBH = boxHeight(c, settings);
+                              const oldKick = kickH(c, settings);
+                              const nextH = curBH + effKick;
+                              const nextStack =
+                                stackOn(c) && c.stack
+                                  ? c.stack.map((bh, bi) => (bi === 0 ? Math.max(40, bh + (effKick - oldKick)) : bh))
+                                  : c.stack;
+                              return {
+                                ...c,
+                                kickHeight: effKick,
+                                hasToeKick: effKick > 0,
+                                height: nextH,
+                                stack: nextStack,
+                              };
+                            })
+                          }
+                        />
+                        <InfoTip text={WORKSHOP_TIPS.toeKick} />
+                      </div>
                     </PropRow>
                     <PropRow label={t(lang, "depth") + " (mm)"}>
                       <Num className="!py-1 !text-[11.5px]" min={40} value={cab.depth} onChange={(v) => runCabinetUpdate((c) => {
@@ -1878,22 +1905,22 @@ export function EditTab({
           {inspectorTab === "parts" && (
             <div className="space-y-3">
               {issues.length > 0 ? (
-                <div className="rounded-[4px] border border-orange-500/35 dark:border-orange-400/30 bg-orange-50/70 dark:bg-orange-500/[0.06] p-2.5">
-                  <div className="flex items-center gap-2 text-[12px] font-semibold text-orange-800 dark:text-orange-200">
-                    <AlertTriangle size={13} /> Cabinet Checks ({issues.length})
+                <div className="rounded-md border border-orange-500/35 dark:border-orange-400/30 bg-orange-50/75 dark:bg-orange-500/[0.08] p-3">
+                  <div className="flex items-center gap-2 text-[12.5px] font-semibold text-orange-900 dark:text-orange-200">
+                    <AlertTriangle size={14} /> Helpful Checks for {cab.name} ({getCabinetTypeInfo(cab.type).label})
                   </div>
-                  <ul className="mt-1.5 space-y-1">
+                  <ul className="mt-2 space-y-2">
                     {issues.map((v, i) => (
-                      <li key={i} className="text-xs flex gap-2 items-start">
-                        <Chip tone={v.level === "err" ? "red" : "amber"}>{v.level === "err" ? "ERR" : "WARN"}</Chip>
-                        <span className="text-ink-200 pt-0.5">{v.msg}</span>
+                      <li key={i} className="text-[12px] leading-snug flex gap-2 items-start">
+                        <Chip tone={v.level === "err" ? "red" : "amber"}>{v.level === "err" ? "Fix" : "Tip"}</Chip>
+                        <span className="text-ink-200 pt-0.5">{formatFriendlyIssue(v.msg)}</span>
                       </li>
                     ))}
                   </ul>
                 </div>
               ) : (
-                <div className="flex items-center gap-2 rounded-[4px] border border-emerald-500/35 dark:border-emerald-400/25 bg-emerald-50/70 dark:bg-emerald-500/[0.06] px-2.5 py-2 text-xs text-emerald-800 dark:text-emerald-200">
-                  <CheckCircle2 size={13} /> No geometry or hardware conflicts detected in {cab.name}.
+                <div className="flex items-center gap-2 rounded-md border border-emerald-500/35 dark:border-emerald-400/25 bg-emerald-50/70 dark:bg-emerald-500/[0.08] px-3 py-2.5 text-[12.5px] text-emerald-900 dark:text-emerald-200">
+                  <CheckCircle2 size={14} /> All good — no geometry or hardware issues found in {cab.name} ({getCabinetTypeInfo(cab.type).label}).
                 </div>
               )}
 

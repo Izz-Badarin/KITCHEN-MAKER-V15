@@ -10,6 +10,7 @@ import { CATALOG_DRAG_MIME, findCatalogPreset, type CatalogDragPayload } from ".
 import { useDebounced } from "../lib/useDebounced";
 import { useUiTheme, type UiTheme } from "../lib/theme";
 import { plyMaterialOf } from "../lib/defaults";
+import { getCabinetTypeInfo, getCabinetTypeLabel, getCabinetTypePrintLabel } from "../lib/workshopTypes";
 import { contrastTextForHex, findCabinetFinishPreset, primaryCabinetDoorMaterial } from "../lib/cabinetFinishes";
 import { resolveElevationMove, type Box2D } from "../lib/cabinetCollision";
 import {
@@ -713,6 +714,7 @@ return (
           {pos.map((p) => (
             <span key={p.cab.id} className="font-mono text-[10.5px] px-1.5 py-0.5 rounded-[3px] bg-white dark:bg-[#0b121e] border border-slate-200 dark:border-white/[0.08] inline-flex items-center gap-1">
               <span className="text-sky-700 dark:text-sky-300 font-semibold">{p.cab.name}</span>
+              <span className="text-[10px] font-semibold text-ink-400">{getCabinetTypeLabel(p.cab.type)}</span>
               <PosInput label="X" value={p.x} onCommit={(n) => moveCab(p.cab.id, n, p.y)} />
               <PosInput label="Y" value={p.y} onCommit={(n) => moveCab(p.cab.id, p.x, n)} />
               <span
@@ -744,8 +746,16 @@ return (
         if (!a) return null;
         return (
           <div className="shrink-0 flex flex-wrap gap-1.5 items-center border-b border-sky-500/30 bg-sky-50/70 dark:bg-sky-400/[0.06] px-3 py-1.5">
-            <span className="text-[11px] font-bold text-sky-800 dark:text-sky-300">A: {a.cab.name}</span>
-            {b && <span className="text-[11px] font-bold text-teal-700 dark:text-teal-300">B: {b.cab.name}</span>}
+            <span className="inline-flex items-center gap-1.5 text-[11.5px] font-bold text-sky-900 dark:text-sky-200">
+              <span>A: {a.cab.name}</span>
+              <span className={`cab-type-chip ${getCabinetTypeInfo(a.cab.type).badgeClass}`}>{getCabinetTypeLabel(a.cab.type)}</span>
+            </span>
+            {b && (
+              <span className="inline-flex items-center gap-1.5 text-[11.5px] font-bold text-teal-800 dark:text-teal-200">
+                <span>B: {b.cab.name}</span>
+                <span className={`cab-type-chip ${getCabinetTypeInfo(b.cab.type).badgeClass}`}>{getCabinetTypeLabel(b.cab.type)}</span>
+              </span>
+            )}
             {b && <Btn size="sm" onClick={() => setSel([sel[1], sel[0]])}>Swap A⇄B</Btn>}
             <Btn size="sm" onClick={stickFloor}>Floor</Btn>
             <Btn size="sm" onClick={() => alignLR("l")}>Align ⟨</Btn>
@@ -1541,7 +1551,8 @@ export function buildFrontSvg(cabs: Cabinet[], S: Settings, opts?: SvgOpts, pane
         ? ` · ${cab.topPanelMode === "rails" ? `T2×${Math.round(resolvedTopRailDepth(cab))}` : ""}${cab.topPanelMode === "rails" && cab.bottomPanelMode === "rails" ? "/" : ""}${cab.bottomPanelMode === "rails" ? `B2×${Math.round(resolvedBottomRailDepth(cab))}` : ""}`
         : "";
     const noBackTag = !effectiveHasBack(cab) ? " · NO BACK" : "";
-    out += `<text x="${f(x + cw / 2)}" y="${f(top - 26)}" fill="${pal.titleColor}" font-size="13" font-weight="700" text-anchor="middle">${esc(cab.name)}${cab.qty > 1 ? ` ×${cab.qty}` : ""}</text>`;
+    const typeTag = getCabinetTypePrintLabel(cab.type);
+    out += `<text x="${f(x + cw / 2)}" y="${f(top - 26)}" fill="${pal.titleColor}" font-size="13" font-weight="700" text-anchor="middle">${esc(cab.name)}${cab.qty > 1 ? ` ×${cab.qty}` : ""} · ${esc(typeTag)}</text>`;
     out += `<text x="${f(x + cw / 2)}" y="${f(top - 10)}" fill="${pal.subLabelColor}" font-size="9.5" text-anchor="middle">${cab.width}×${cab.height}×${cab.depth}${cab.isKitchen ? " · K" : ""}${railTag}${noBackTag}${cab.type === "L" || cab.type === "C" ? ` · ${cab.type}-notch` : ""}</text>`;
     out += dim(x, floor + 30, x + cw, floor + 30, `${cab.width}`, pal.dimMain);
     if (!arranged && ci === pos.length - 1) out += dim(x + cw + 24, floor, x + cw + 24, top, `${cab.height}`, pal.dimHeight, "v");
@@ -1765,7 +1776,8 @@ export function buildSideSvg(cabs: Cabinet[], S: Settings, panels: PanelItem[] =
       : cab.topPanelMode === "rails"
         ? ` · T2×${Math.round(resolvedTopRailDepth(cab))}`
         : "";
-    out += `<text x="${f(x + dw / 2)}" y="${f(top - 26)}" fill="${pal.titleColor}" font-size="13" font-weight="700" text-anchor="middle">${esc(cab.name)}${cab.qty > 1 ? ` ×${cab.qty}` : ""}</text>`;
+    const sideTypeTag = getCabinetTypePrintLabel(cab.type);
+    out += `<text x="${f(x + dw / 2)}" y="${f(top - 26)}" fill="${pal.titleColor}" font-size="13" font-weight="700" text-anchor="middle">${esc(cab.name)}${cab.qty > 1 ? ` ×${cab.qty}` : ""} · ${esc(sideTypeTag)}</text>`;
     out += `<text x="${f(x + dw / 2)}" y="${f(top - 10)}" fill="${pal.subLabelColor}" font-size="9.5" text-anchor="middle">D ${Math.round(D)} × H ${Math.round(Hc)} · W ${Math.round(cab.width)}${sideRailNote}${!effectiveHasBack(cab) ? " · NO BACK" : ""}</text>`;
     out += dim(x, floor + 30, x + dw, floor + 30, `${Math.round(D)}`, pal.dimMain);
     if (ci === pos.length - 1) out += dim(x + dw + 24, floor, x + dw + 24, top, `${Math.round(Hc)}`, pal.dimHeight, "v");

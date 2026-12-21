@@ -8,7 +8,7 @@ import { gapForCutBit, partMatName, plyMaterialById, uid } from "../lib/defaults
 import { resolveJobTooling } from "../lib/atcTools";
 import { emitToast } from "../lib/toast";
 import { buildSwapPlacementUpdate, consumeSavedRemnant, DEFAULT_REMNANT_MIN_H, DEFAULT_REMNANT_MIN_W, filterSavedRemnants, findSwapCandidate, mergeDetectedRemnants, remnantLabelsHtml, remnantQtyOf } from "../lib/workshopSpeed";
-import { NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, NEST_SHIFT_HEADROOM_MM, applyManualPlacementsToGroups, canonicalNestableParts, computeSafeWholeSheetShift, computeSheetShiftSlack, evaluateSheetPlacements, isSpareToeKickPart, runNesting, nestingPartKey, nestingPartsSig, nestingSettingsSig, nestingMaterialGroupKey, partColor, placedFeaturePoint, placedOutline, grainAxisOnSheet, primeNestCache, snapPlacementPosition, type NestGroup, type NestRunProgress, type PlacedPart, type Sheet } from "../lib/nesting";
+import { NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, NEST_SHIFT_HEADROOM_MM, applyManualPlacementsToGroups, canonicalNestableParts, computeSafeWholeSheetShift, computeSheetShiftSlack, evaluateSheetPlacements, formatSheetBitReason, isSpareToeKickPart, resolveSheetCutParams, runNesting, nestingPartKey, nestingPartsSig, nestingSettingsSig, nestingMaterialGroupKey, partColor, placedFeaturePoint, placedOutline, grainAxisOnSheet, primeNestCache, snapPlacementPosition, type NestGroup, type NestRunProgress, type PlacedPart, type Sheet } from "../lib/nesting";
 import { getSavedNesting, saveNestingSnapshot, type SavedNestingSnapshot } from "../lib/savedNesting";
 import { buildCabinetCutStatusSummaries, buildRenestPlan, computeCutSheetDiff, emptyCutSheetState, filterGroupsForExport, filterManualPlacementsForFrozenSheets, hasPendingCutStageChanges, isFrozenPlacedPartKey, isReplacementPart, isSheetFrozen, isSheetKeyCut, isSheetKeyFrozen, mergeFrozenWithUncutGroups, normalizeCutSheetState, sheetKeyOf, toggleStagedCutSheet } from "../lib/cutSheets";
 import NestWorker from "../lib/nesting.worker?worker&inline";
@@ -21,6 +21,7 @@ import { useUiTheme } from "../lib/theme";
 import { FileArchive, Tags } from "lucide-react";
 import { useI18n } from "../lib/i18n";
 import { operatorJobSheetHtml, suggestSavedRemnantsForParts } from "../lib/workshopOps";
+import { getCabinetTypeLabel } from "../lib/workshopTypes";
 
 export function NestingTab({
   cabinets,
@@ -65,6 +66,10 @@ export function NestingTab({
   const parts = useMemo(
     () => allProjectPartsMerged(cabinets, settings, project, grain, panels, rotation, skipNest, sizeOverride, cutListOverrides),
     [cabinets, settings, project, grain, panels, rotation, skipNest, sizeOverride, cutListOverrides],
+  );
+  const cabTypeById = useMemo(
+    () => new Map<string, string>(cabinets.map((c) => [c.id, getCabinetTypeLabel(c.type)])),
+    [cabinets],
   );
   // nesting must re-run when ANY manufacturing input changes — not just
   // name/size/qty. Holes, grooves, material ids, grain, skip flags and banding
@@ -589,6 +594,21 @@ export function NestingTab({
   }
 
   const sheetsTotal = groups.reduce((a, g) => a + g.sheets.length, 0);
+  const autoBitCounts = groups.reduce(
+    (acc, g) => {
+      g.sheets.forEach((s) => {
+        if (s.recommendedCutBitMm === 6) {
+          acc.hasAny = true;
+          acc.count6 += 1;
+        } else if (s.recommendedCutBitMm === 4) {
+          acc.hasAny = true;
+          acc.count4 += 1;
+        }
+      });
+      return acc;
+    },
+    { hasAny: false, count6: 0, count4: 0 },
+  );
   const avgUtil = groups.length ? groups.reduce((a, g) => a + g.avgUtil, 0) / groups.length : 0;
   const unplaced = groups.reduce((a, g) => a + g.unplaced, 0);
   const deferredEntries = groups.flatMap((g) => (g.deferredParts ?? []).map((u) => ({ ...u, matId: g.matId })));
@@ -927,6 +947,14 @@ export function NestingTab({
             {!settings.grainLock && rotLockedNonGrain > 0 ? ` · ${rotLockedNonGrain} rot-locked` : ""}
             {deferredTotal > 0 ? ` · ${deferredTotal} toe kick${deferredTotal === 1 ? "" : "s"} deferred` : ""}
           </span>
+          {autoBitCounts.hasAny && (
+            <span
+              className="hidden sm:inline-flex items-center gap-1 rounded-[4px] border border-teal-500/40 bg-teal-50/90 dark:bg-teal-500/15 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-teal-900 dark:text-teal-200 tabular-nums shrink-0"
+              title="Auto bit optimizer tests 6mm (6.01mm gap) first, then inspects every 4mm sheet individually to upgrade to 6mm when all parts still fit."
+            >
+              Auto bit: {autoBitCounts.count6}× Ø6mm · {autoBitCounts.count4}× Ø4mm
+            </span>
+          )}
         </div>
         <div className="flex items-center gap-1.5 flex-wrap">
           {prog.running ? (
@@ -1301,7 +1329,7 @@ export function NestingTab({
           <Btn size="sm" onClick={() => openSheetsPdf(previewRefs.filter((ref) => selSheets.has(ref.key)), "Selected nesting sheets")} disabled={selectedRefs.length === 0} title="Open only selected sheets in a separate print-ready page">
             <Printer size={12} /> Sel PDF
           </Btn>
-          <Btn size="sm" onClick={() => openPrintWindow(stickersHtml(groups, settings, project))} disabled={groups.length === 0} title="Print sheet-grouped grain direction & offcut remnant stickers">
+          <Btn size="sm" onClick={() => openPrintWindow(stickersHtml(groups, settings, project, cabinets))} disabled={groups.length === 0} title="Print sheet-grouped grain direction & offcut remnant stickers">
             <StickyNote size={12} /> Sticker Sheet
           </Btn>
           {setSettings && (
@@ -2140,6 +2168,7 @@ export function NestingTab({
               key={g.key}
               g={g}
               S={settings}
+              cabTypeById={cabTypeById}
               selected={selSheets}
               onToggle={toggleSheet}
               sheetKey={(s) => sheetKey(g, s)}
@@ -2213,6 +2242,7 @@ export function NestingTab({
 function GroupView({
   g,
   S,
+  cabTypeById,
   selected,
   onToggle,
   sheetKey,
@@ -2232,6 +2262,7 @@ function GroupView({
 }: {
   g: NestGroup;
   S: Settings;
+  cabTypeById: Map<string, string>;
   selected: Set<string>;
   onToggle: (k: string) => void;
   sheetKey: (s: Sheet) => string;
@@ -2266,6 +2297,16 @@ function GroupView({
         <Chip>{g.partCount} parts</Chip>
         <Chip tone="green">{(g.totalArea / 1e6).toFixed(2)} m² net</Chip>
         <Chip tone="cyan">{g.strategy}</Chip>
+        {(() => {
+          const c6 = g.sheets.filter((s) => s.recommendedCutBitMm === 6).length;
+          const c4 = g.sheets.filter((s) => s.recommendedCutBitMm === 4).length;
+          if (c6 === 0 && c4 === 0) return null;
+          return (
+            <Chip tone={c6 > 0 ? "green" : "amber"}>
+              {c6 > 0 && c4 > 0 ? `${c6}× Ø6mm · ${c4}× Ø4mm` : c6 > 0 ? `${c6}× Ø6mm` : `${c4}× Ø4mm`}
+            </Chip>
+          );
+        })()}
         {(g.spareKickCount ?? 0) > 0 && (
           <Chip tone="green">+{g.spareKickCount} spare 115mm</Chip>
         )}
@@ -2279,6 +2320,7 @@ function GroupView({
               key={s.index}
               sheet={s}
               S={S}
+              cabTypeById={cabTypeById}
               selected={selected.has(k)}
               onToggle={() => onToggle(k)}
               sheetKey={k}
@@ -2315,6 +2357,7 @@ function mirrorForDisplay(pp: PlacedPart, useW: number, useH: number, from: Sett
 const SheetView = memo(function SheetView({
   sheet,
   S,
+  cabTypeById,
   selected,
   onToggle,
   sheetKey,
@@ -2335,6 +2378,7 @@ const SheetView = memo(function SheetView({
 }: {
   sheet: Sheet;
   S: Settings;
+  cabTypeById: Map<string, string>;
   selected: boolean;
   onToggle: () => void;
   sheetKey?: string;
@@ -2400,6 +2444,7 @@ const SheetView = memo(function SheetView({
     [liveCanonicalSheet, S],
   );
   const sheetHasWarning = collidingIndices.size > 0 || outOfBoundsIndices.size > 0;
+  const cutParams = useMemo(() => resolveSheetCutParams(sheet, S), [sheet, S]);
   const shiftSlack = useMemo(
     () => computeSheetShiftSlack(liveCanonicalSheet, S),
     [liveCanonicalSheet, S],
@@ -2528,6 +2573,27 @@ const SheetView = memo(function SheetView({
           </div>
         )}
         <div className="absolute right-3 top-3 z-10 flex items-center gap-1.5">
+          {cutParams.isAutoBit && (
+            <span
+              className={`rounded-[3px] border px-1.5 py-0.5 font-mono text-[9.5px] font-bold tabular-nums backdrop-blur-sm ${
+                cutParams.bitMm === 6
+                  ? "border-teal-600/50 bg-teal-50/95 text-teal-900 dark:border-teal-400/50 dark:bg-teal-950/85 dark:text-teal-200"
+                  : "border-amber-600/45 bg-amber-50/95 text-amber-900 dark:border-amber-400/45 dark:bg-amber-950/80 dark:text-amber-200"
+              }`}
+              title={`${formatSheetBitReason(sheet.bitDecisionReason)} · Gap ${cutParams.gapMm.toFixed(2)}mm · Margin ${cutParams.marginMm.toFixed(2)}mm${
+                sheet.headroomX && sheet.headroomY
+                  ? " · +10mm X & Y headroom"
+                  : sheet.headroomX
+                    ? " · +10mm X headroom"
+                    : sheet.headroomY
+                      ? " · +10mm Y headroom"
+                      : ""
+              }`}
+            >
+              Ø{cutParams.bitMm}mm · {cutParams.gapMm.toFixed(2)}
+              {sheet.headroomX && sheet.headroomY ? " · +10XY" : sheet.headroomX ? " · +10X" : sheet.headroomY ? " · +10Y" : ""}
+            </span>
+          )}
           <span
             className={`rounded-[3px] border px-1.5 py-0.5 font-mono text-[9.5px] font-medium tabular-nums backdrop-blur-sm ${
               shiftSlack.canShiftBoth10
@@ -2823,7 +2889,7 @@ const SheetView = memo(function SheetView({
                 {label}
               </text>
               <text x={cx + pp.w / 2} y={cy + pp.h / 2 + Math.min(20, Math.max(12, pp.w / 18))} fill={isDark ? "#7d8ea6" : "#475569"} fontSize={Math.min(20, Math.max(10, pp.w / 20))} textAnchor="middle" style={{ userSelect: "none" }}>
-                {pp.part.w}×{pp.part.h}{pp.rotated ? " ↻" : ""} · {pp.part.cabName}
+                {pp.part.w}×{pp.part.h}{pp.rotated ? " ↻" : ""} · {pp.part.cabName}{(() => { const t = cabTypeById.get(pp.part.cabId); return t ? ` (${t})` : ""; })()}
               </text>
               {isSwapTarget && (
                 <text x={cx + pp.w / 2} y={cy + Math.max(24, pp.h / 2 - 26)} fill={isDark ? "#38bdf8" : "#0369a1"} fontSize={Math.min(26, Math.max(13, pp.w / 12))} fontWeight="700" textAnchor="middle" style={{ userSelect: "none" }}>

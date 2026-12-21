@@ -24,6 +24,8 @@ import {
   Wrench,
 } from "lucide-react";
 import {
+  DEFAULT_CNC_LEFT_WIDTH,
+  DEFAULT_CNC_RIGHT_WIDTH,
   loadCncLayoutPrefs,
   saveCncLayoutPrefs,
   shouldIgnoreCncLayoutShortcut,
@@ -57,7 +59,7 @@ import {
   type SizeOverrides,
   type SkipNestOverrides,
 } from "../lib/model";
-import { applyManualPlacementsToGroups, canonicalNestableParts, isSpareToeKickPart, nestingPartsSig, nestingSettingsSig, primeNestCache, runNesting, type NestGroup, type NestRunProgress, type Sheet } from "../lib/nesting";
+import { applyManualPlacementsToGroups, canonicalNestableParts, isSpareToeKickPart, nestingPartsSig, nestingSettingsSig, primeNestCache, resolveSheetCutParams, runNesting, type NestGroup, type NestRunProgress, type Sheet } from "../lib/nesting";
 import { getSavedNesting, saveNestingSnapshot, type SavedNestingSnapshot } from "../lib/savedNesting";
 import {
   buildCabinetCutStatusSummaries,
@@ -397,8 +399,8 @@ export function CncTab({
     updateLayoutPref,
   ]);
 
-  const [leftWidth, setLeftWidth] = useState(272);
-  const [rightWidth, setRightWidth] = useState(332);
+  const [leftWidth, setLeftWidth] = useState(() => layoutPrefs.leftWidth ?? DEFAULT_CNC_LEFT_WIDTH);
+  const [rightWidth, setRightWidth] = useState(() => layoutPrefs.rightWidth ?? DEFAULT_CNC_RIGHT_WIDTH);
   const [machineModalOpen, setMachineModalOpen] = useState(false);
   const [toolModalOpen, setToolModalOpen] = useState(false);
   const [presetsModalOpen, setPresetsModalOpen] = useState(false);
@@ -858,9 +860,13 @@ export function CncTab({
     [settings, setSettings],
   );
 
+  const activeSheetCutParams = useMemo(
+    () => resolveSheetCutParams(activeSheet, settings),
+    [activeSheet, settings],
+  );
   const resolvedTooling = useMemo(
-    () => resolveJobTooling(profile, settings.partClearance, cutBitMode, jobToolOverrides),
-    [profile, settings.partClearance, cutBitMode, jobToolOverrides],
+    () => resolveJobTooling(profile, activeSheetCutParams.gapMm, cutBitMode, jobToolOverrides),
+    [profile, activeSheetCutParams.gapMm, cutBitMode, jobToolOverrides],
   );
   const effectiveBaseProfile = useMemo(() => {
     const applied = applyJobToolingToProfile(profile, resolvedTooling);
@@ -895,6 +901,7 @@ export function CncTab({
   const autoMarginHealRef = useRef<string>("");
   useEffect(() => {
     if (workflowMode !== "nesting" || activeCutDia <= 0 || settings.sheetMargin >= requiredSafeMargin) return;
+    if (activeSheetCutParams.isAutoBit && cutBitMode === "auto-from-gap") return;
     const key = `${profile?.id ?? ""}:${activeCutDia}:${settings.sheetMargin}`;
     if (autoMarginHealRef.current === key) return;
     autoMarginHealRef.current = key;
@@ -907,7 +914,7 @@ export function CncTab({
     });
     setRunId((r) => r + 1);
     emitToast(`Sheet margin auto-set to ${requiredSafeMargin}mm for Ø${activeCutDia}mm bit — re-nesting.`, "ok");
-  }, [workflowMode, profile?.id, activeCutDia, requiredSafeMargin, settings, setSettings]);
+  }, [workflowMode, profile?.id, activeCutDia, requiredSafeMargin, settings, setSettings, activeSheetCutParams.isAutoBit, cutBitMode]);
 
   // Canonical Operations Recognition Across All Parts (uses raw jobToolOverrides so Auto 4/6/T15 rules run per feature size)
   const operationsByPart = useMemo(() => {
@@ -941,7 +948,7 @@ export function CncTab({
   const screwHoles = useMemo(
     () =>
       placedSheet && screwHolesEnabled && screwHoleToolNumber > 0
-        ? cncSheetClampHoleLocations(placedSheet, margin, ATC_CLAMP_HOLE_DIAMETER, Math.max(5, settings.partClearance), origin, clampAxis).map(([x, y]) => ({
+        ? cncSheetClampHoleLocations(placedSheet, margin, ATC_CLAMP_HOLE_DIAMETER, Math.max(5, activeSheetCutParams.gapMm), origin, clampAxis).map(([x, y]) => ({
             x,
             y,
             diameter: ATC_CLAMP_HOLE_DIAMETER,
@@ -949,7 +956,7 @@ export function CncTab({
             toolNumber: screwHoleToolNumber,
           }))
         : [],
-    [placedSheet, screwHolesEnabled, screwHoleToolNumber, margin, settings.partClearance, origin, clampAxis, screwHoleDepth],
+    [placedSheet, screwHolesEnabled, screwHoleToolNumber, margin, activeSheetCutParams.gapMm, origin, clampAxis, screwHoleDepth],
   );
 
   const sheetOrderKey = placedSheet ? `${groupKey}::${placedSheet.index}` : "";
@@ -1156,7 +1163,7 @@ export function CncTab({
     startNodesByPart,
     screwHoles,
     requireClampHoles: screwHolesEnabled,
-    screwHolePartClearance: Math.max(5, settings.partClearance),
+    screwHolePartClearance: Math.max(5, activeSheetCutParams.gapMm),
     toolNumber: postController === "artcam-atc" ? (effectiveBaseProfile?.activeCutToolNumber || 4) : undefined,
     emitMetricG21: true,
     workOffset,
@@ -1640,7 +1647,7 @@ export function CncTab({
     placedSheet.placed.forEach((p, idx) => {
       if (cncState.lockedPlacements?.[partCanonicalKey(p.part)]) lockedSet.add(idx);
     });
-    const res = reNestUnlockedPartsOnSheet(placedSheet, lockedSet, settings.partClearance, margin, origin, clampAxis);
+    const res = reNestUnlockedPartsOnSheet(placedSheet, lockedSet, activeSheetCutParams.gapMm, margin, origin, clampAxis);
     const nextLayout: Record<number, { x: number; y: number; w: number; h: number; rotated: boolean }> = {};
     res.sheet.placed.forEach((p, idx) => {
       nextLayout[idx] = { x: p.x, y: p.y, w: p.w, h: p.h, rotated: p.rotated };
@@ -2029,9 +2036,44 @@ export function CncTab({
             return lay[idx] ? { ...p, ...lay[idx] } : p;
           }),
         };
+        const sCutParams = resolveSheetCutParams(s, settings);
+        const sTooling = resolveJobTooling(profile, sCutParams.gapMm, cutBitMode, jobToolOverrides);
+        const sBaseProfile = applyJobToolingToProfile(profile, sTooling);
+        const sProfile = sBaseProfile
+          ? {
+              ...sBaseProfile,
+              controller: postController,
+              spindleSpeed: spindleRpm,
+              feedRate: Math.max(MIN_CNC_FEED_RATE, sBaseProfile.feedRate || 0),
+              plungeRate: Math.max(MIN_CNC_PLUNGE_RATE, sBaseProfile.plungeRate || 0),
+              ...(sBaseProfile.extensionDrillUnit
+                ? {
+                    extensionDrillUnit: {
+                      ...sBaseProfile.extensionDrillUnit,
+                      plungeRate: Math.max(MIN_CNC_PLUNGE_RATE, sBaseProfile.extensionDrillUnit.plungeRate || 0),
+                    },
+                  }
+                : {}),
+              tools: sBaseProfile.tools.map((t) => ({
+                ...t,
+                spindleSpeed:
+                  t.kind === "router" || t.spindleSpeed <= 0
+                    ? spindleRpm > 0
+                      ? spindleRpm
+                      : t.spindleSpeed
+                    : t.spindleSpeed,
+                ...(t.enabled && t.diameter > 0
+                  ? {
+                      feedRate: Math.max(MIN_CNC_FEED_RATE, t.feedRate || 0),
+                      plungeRate: Math.max(MIN_CNC_PLUNGE_RATE, t.plungeRate || 0),
+                    }
+                  : {}),
+              })),
+            }
+          : configuredProfile;
         const candScrewHoles =
           screwHolesEnabled && screwHoleToolNumber > 0
-            ? cncSheetClampHoleLocations(cand, margin, ATC_CLAMP_HOLE_DIAMETER, Math.max(5, settings.partClearance), origin, grpClampAxis).map(([x, y]) => ({
+            ? cncSheetClampHoleLocations(cand, margin, ATC_CLAMP_HOLE_DIAMETER, Math.max(5, sCutParams.gapMm), origin, grpClampAxis).map(([x, y]) => ({
                 x,
                 y,
                 diameter: ATC_CLAMP_HOLE_DIAMETER,
@@ -2041,7 +2083,7 @@ export function CncTab({
             : [];
         const candDefaultOrder = cncSheetPartOrder(cand, candScrewHoles.map((h) => [h.x, h.y]), margin);
         const candPartOrder = partOrderBySheet[`${grp.key}::${s.index}`] ?? candDefaultOrder;
-        const candDefaultStarts = profile ? cncSheetDefaultStartNodes(cand, profile, margin, candPartOrder) : {};
+        const candDefaultStarts = sProfile ? cncSheetDefaultStartNodes(cand, sProfile, margin, candPartOrder) : {};
         const candStartNodes = Object.fromEntries(
           cand.placed.map((placed, idx) => [
             idx,
@@ -2053,13 +2095,15 @@ export function CncTab({
         );
         const res = generateCncSheetProgram(
           cand,
-          configuredProfile,
+          sProfile,
           { ...sheetSetup, stockWidth: cand.sheetW, stockHeight: cand.sheetH, stockThickness: cand.thickness },
           {
             ...sheetOptions,
             partOrder: candPartOrder,
             startNodesByPart: candStartNodes,
             screwHoles: candScrewHoles,
+            screwHolePartClearance: Math.max(5, sCutParams.gapMm),
+            toolNumber: postController === "artcam-atc" ? (sProfile.activeCutToolNumber || 4) : undefined,
           },
           grp.unplaced,
         );
@@ -2161,15 +2205,23 @@ export function CncTab({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [handleUndo, handleRedo, stepLine, selectedOperation, toolModalOpen, machineModalOpen, arrangeSequenceActive, selection, focusBoard, setManualSheetPlacements, workflowMode, placedSheet, handleDeleteSpareKick]);
 
-  // Drag resize handlers for Left & Right Sidebars
+  // Drag resize handlers for Left & Right Sidebars (persisted in layoutPrefs)
   const startResize = (side: "left" | "right", startX: number) => {
     const initial = side === "left" ? leftWidth : rightWidth;
+    let latest = initial;
     const onMove = (ev: MouseEvent) => {
       const delta = ev.clientX - startX;
-      if (side === "left") setLeftWidth(Math.max(220, Math.min(440, initial + delta)));
-      else setRightWidth(Math.max(260, Math.min(480, initial - delta)));
+      if (side === "left") {
+        latest = Math.max(240, Math.min(520, initial + delta));
+        setLeftWidth(latest);
+      } else {
+        latest = Math.max(290, Math.min(560, initial - delta));
+        setRightWidth(latest);
+      }
     };
     const onUp = () => {
+      if (side === "left") updateLayoutPref({ leftWidth: latest });
+      else updateLayoutPref({ rightWidth: latest });
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
     };
@@ -2182,8 +2234,6 @@ export function CncTab({
     if (nextStep === "setup" || nextStep === "export") {
       setRightOpen(true);
     } else {
-      setLeftOpen(false);
-      setRightOpen(false);
       setViewMode((cur) => (cur === "gcode" ? "2d" : cur));
     }
   }, []);
@@ -2874,7 +2924,7 @@ export function CncTab({
                 <div className="flex flex-wrap items-center gap-2 rounded-[4px] border border-amber-500/50 bg-amber-50 dark:bg-amber-400/10 px-2.5 py-1 text-[10.5px] text-amber-900 dark:text-amber-200">
                   <AlertTriangle size={12} className="shrink-0 text-amber-600 dark:text-amber-400" />
                   <span>
-                    Part gap ({settings.partClearance.toFixed(2)} mm) is smaller than {resolvedTooling.cutTool.name} (Ø{resolvedTooling.cutTool.diameter} mm).
+                    Part gap ({activeSheetCutParams.gapMm.toFixed(2)} mm) is smaller than {resolvedTooling.cutTool.name} (Ø{resolvedTooling.cutTool.diameter} mm).
                   </span>
                   <button
                     type="button"
@@ -3022,6 +3072,7 @@ export function CncTab({
             >
               <CncLeftTreePanel
                 mode={workflowMode}
+                cabinets={cabinets}
                 parts={parts}
                 selectedPartKeys={selectedPartKeys}
                 onTogglePartSelected={handleTogglePartSelected}
@@ -3067,7 +3118,13 @@ export function CncTab({
                 }
                 programLineCount={activeProgram ? activeProgram.split("\n").length : 0}
                 programExtension={activeProgramExt}
+                estimatedSeconds={estimatedCutSeconds}
+                validationReport={validationReport}
                 atcPlan={atcPlan}
+                onOpenExportTab={() => {
+                  setStep("export");
+                  setRightOpen(true);
+                }}
                 onOpenNcView={() => {
                   setCompareK4Requested(true);
                   setViewMode("gcode");
@@ -3133,7 +3190,7 @@ export function CncTab({
           }}
           onSetPartPlacement={(pIdx, x, y) => {
             if (!placedSheet) return false;
-            if (!canMoveCncPart(placedSheet, pIdx, x, y, margin, settings.partClearance, origin, clampAxis)) {
+            if (!canMoveCncPart(placedSheet, pIdx, x, y, margin, activeSheetCutParams.gapMm, origin, clampAxis)) {
               setPlacementMessage("Out of sheet bounds or collides with another part.");
               return false;
             }
@@ -3371,6 +3428,7 @@ export function CncTab({
                 basicMode={basicMode}
                 onToggleBasicMode={() => updateCncState((p) => ({ ...p, basicMode: !(p.basicMode ?? true) }))}
                 selection={selection}
+                cabinets={cabinets}
                 profile={profile}
                 settings={settings}
                 onSelectPresetMachine={handleSelectPresetMachine}
@@ -3387,6 +3445,7 @@ export function CncTab({
                 onRegenerateOutdatedForPart={handleRegenerateOutdatedForPart}
                 isPartLocked={Boolean(activePartKey && cncState.lockedPlacements?.[activePartKey])}
                 onToggleLockPart={handleToggleLockPart}
+                lockedPlacements={cncState.lockedPlacements ?? {}}
                 placedSheet={placedSheet}
                 allSheets={activeGroup?.sheets ?? []}
                 sheetLabel={activeSheetLabel}

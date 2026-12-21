@@ -13,6 +13,8 @@ import { collectProductionIssues, type ProductionIssue } from "../lib/preflight"
 import { ProductionPreflight } from "../components/ProductionPreflight";
 import { useI18n } from "../lib/i18n";
 import { emitToast } from "../lib/toast";
+import { getCabinetTypeInfo, getCabinetTypeLabel, getCabinetTypePrintLabel, WORKSHOP_TIPS } from "../lib/workshopTypes";
+import { InfoTip } from "../components/InfoTip";
 
 /* English-only labels */
 const L: Record<string, string> = {
@@ -63,6 +65,9 @@ export function CutListTab({
   setSettings,
   onNavigateToIssue,
   onOpenWorkshopPack,
+  checkedIds,
+  onlyChecked: externalOnlyChecked,
+  onToggleOnlyChecked,
 }: {
   cabinets: Cabinet[];
   settings: Settings;
@@ -82,8 +87,15 @@ export function CutListTab({
   setSettings?: (s: Settings) => void;
   onNavigateToIssue?: (issue: ProductionIssue) => void;
   onOpenWorkshopPack?: () => void;
+  checkedIds?: Set<string>;
+  onlyChecked?: boolean;
+  onToggleOnlyChecked?: (next: boolean) => void;
 }) {
   const { t: ti } = useI18n();
+  const [localOnlyChecked, setLocalOnlyChecked] = useState(false);
+  const onlyChecked = externalOnlyChecked ?? localOnlyChecked;
+  const setOnlyChecked = (v: boolean) => (onToggleOnlyChecked ? onToggleOnlyChecked(v) : setLocalOnlyChecked(v));
+  const cabById = useMemo(() => new Map(cabinets.map((c) => [c.id, c])), [cabinets]);
   const [labelDesignerOpen, setLabelDesignerOpen] = useState(false);
   const [addPartOpen, setAddPartOpen] = useState(false);
   const [newPartName, setNewPartName] = useState("");
@@ -328,13 +340,15 @@ export function CutListTab({
   const filtered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return parts.filter((p) => {
+      if (onlyChecked && checkedIds && checkedIds.size > 0 && !checkedIds.has(p.cabId)) return false;
       if (filterCab !== "all" && p.cabName !== filterCab) return false;
       if (filterMat !== "all" && p.material + "@" + p.thickness + "@" + (p.matId ?? "def") !== filterMat) return false;
       if (!q) return true;
       const numStr = String(p.partNumber ?? autoPartNumber.get(partToggleId(p)) ?? "");
-      return `${numStr} ${p.cabName} ${p.name} ${p.note}`.toLowerCase().includes(q);
+      const cabTypeStr = cabById.has(p.cabId) ? getCabinetTypeLabel(cabById.get(p.cabId)!.type) : "";
+      return `${numStr} ${p.cabName} ${cabTypeStr} ${p.name} ${p.note}`.toLowerCase().includes(q);
     });
-  }, [parts, filterCab, filterMat, searchQuery, autoPartNumber]);
+  }, [parts, filterCab, filterMat, searchQuery, autoPartNumber, onlyChecked, checkedIds, cabById]);
   const cabOptions = [...new Set(parts.map((p) => p.cabName))].sort();
   const matOptions = (() => {
     const seen = new Map<string, string>();
@@ -517,6 +531,20 @@ export function CutListTab({
             <option value="all">All cabinets</option>
             {cabOptions.map((n) => <option key={n} value={n}>{n}</option>)}
           </select>
+          {checkedIds && checkedIds.size > 0 && (
+            <button
+              type="button"
+              onClick={() => setOnlyChecked(!onlyChecked)}
+              className={`rounded-[5px] border px-2.5 py-1 text-[11.5px] font-semibold transition-colors ${
+                onlyChecked
+                  ? "border-sky-600 bg-sky-600 text-white dark:border-sky-400 dark:bg-sky-400 dark:text-slate-950"
+                  : "border-slate-300 dark:border-white/[0.15] bg-white dark:bg-white/[0.04] text-ink-200 hover:border-sky-500/50"
+              }`}
+              title="Toggle showing only parts belonging to cabinets checked in the Explorer"
+            >
+              {onlyChecked ? `Checked only (${checkedIds.size})` : `Show checked (${checkedIds.size})`}
+            </button>
+          )}
           <select
             className="inp !w-auto !py-1 !px-2 text-[11.5px]"
             value={filterMat}
@@ -676,33 +704,42 @@ export function CutListTab({
               </div>
               {!isCollapsed && (
               <div className="overflow-x-auto overflow-y-hidden">
-                <table className="tbl w-full min-w-[860px]">
+                <table className="tbl w-full min-w-[940px]">
                 <caption className="sr-only">{matLabel} {thk} mm material cut list</caption>
                 <thead className="bg-slate-100/90 dark:bg-ink-900/80">
                   <tr>
                     <th scope="col" className="!text-center" title="Included in nesting — uncheck to exclude this part from sheet nesting + DXF (it stays in the cut list & BOM)">In nesting</th>
                     <th scope="col" className="cursor-pointer select-none hover:text-sky-700 dark:hover:text-sky-300" onClick={() => toggleSort("number")} title="Sort by part number"># {sortIndicator("number")}</th>
                     <th scope="col" className="cursor-pointer select-none hover:text-sky-700 dark:hover:text-sky-300" onClick={() => toggleSort("cab")} title="Sort by cabinet">{t(lang, "cabinets")} {sortIndicator("cab")}</th>
+                    <th scope="col" title="Plain workshop cabinet type (Top, Bottom, Sink, Tall, etc.)">Type</th>
                     <th scope="col" className="cursor-pointer select-none hover:text-sky-700 dark:hover:text-sky-300" onClick={() => toggleSort("part")} title="Sort by part name">{t(lang, "part")} {sortIndicator("part")}</th>
                     <th scope="col" className="!text-center" title="Rotate this piece 90° — length ↔ width, holes, grooves and banding all follow; nesting, DXF, drilling and BOM update to match">
                       <RotateCw size={13} className="inline text-cyan-700 dark:text-cyan-300" />
                     </th>
                     <th scope="col" className="!text-center" title={`${t(lang, "grainHint")} (group — toggles every row below)`}>
-                      <input
-                        type="checkbox"
-                        className="chk"
-                        aria-label={`Lock grain direction for all ${matLabel} ${thk} mm parts`}
-                        checked={groupLocked}
-                        ref={(el) => {
-                          if (el) el.indeterminate = groupSome && !groupLocked;
-                        }}
-                        onChange={(e) => setGroupGrain(e.target.checked)}
-                      />
+                      <span className="inline-flex items-center justify-center gap-0.5">
+                        <input
+                          type="checkbox"
+                          className="chk"
+                          aria-label={`Lock grain direction for all ${matLabel} ${thk} mm parts`}
+                          checked={groupLocked}
+                          ref={(el) => {
+                            if (el) el.indeterminate = groupSome && !groupLocked;
+                          }}
+                          onChange={(e) => setGroupGrain(e.target.checked)}
+                        />
+                        <InfoTip text={WORKSHOP_TIPS.grainLock} />
+                      </span>
                     </th>
                     <th scope="col" className="!text-right cursor-pointer select-none hover:text-sky-700 dark:hover:text-sky-300" onClick={() => toggleSort("length")} title="Nest-only Length (mm) — click to sort">{t(lang, "length")} {sortIndicator("length")}</th>
                     <th scope="col" className="!text-right cursor-pointer select-none hover:text-sky-700 dark:hover:text-sky-300" onClick={() => toggleSort("width")} title="Nest-only Width (mm) — click to sort">{t(lang, "width")} {sortIndicator("width")}</th>
                     <th scope="col" className="!text-right cursor-pointer select-none hover:text-sky-700 dark:hover:text-sky-300" onClick={() => toggleSort("qty")} title="Sort by quantity">{t(lang, "qty")} {sortIndicator("qty")}</th>
-                    <th scope="col">{t(lang, "banding")}</th>
+                    <th scope="col">
+                      <span className="inline-flex items-center gap-1">
+                        {t(lang, "banding")}
+                        <InfoTip text={WORKSHOP_TIPS.edgeBanding} />
+                      </span>
+                    </th>
                     <th scope="col" className="!text-right cursor-pointer select-none hover:text-sky-700 dark:hover:text-sky-300" onClick={() => toggleSort("bend")} title="Total banded-edge length (click to sort)">{t(lang, "bend")} {sortIndicator("bend")}</th>
                     <th scope="col" className="!text-right cursor-pointer select-none hover:text-sky-700 dark:hover:text-sky-300" onClick={() => toggleSort("holes")} title="Sort by hole count">{t(lang, "holes")} {sortIndicator("holes")}</th>
                     <th scope="col">{t(lang, "shape")}</th>
@@ -737,7 +774,22 @@ export function CutListTab({
                             onBlur={(e) => finishCutListEdit(id, "number", e.target.value)}
                           />
                         </td>
-                        <td className="text-ink-300">{p.cabName}</td>
+                        <td className="text-ink-200 font-medium">{p.cabName}</td>
+                        <td>
+                          {(() => {
+                            const cab = cabById.get(p.cabId);
+                            if (!cab) return <span className="text-[11px] text-ink-400">Panel</span>;
+                            const ti = getCabinetTypeInfo(cab.type);
+                            return (
+                              <span
+                                className={`cab-type-chip ${ti.badgeClass}`}
+                                title={getCabinetTypePrintLabel(cab.type)}
+                              >
+                                {ti.label}
+                              </span>
+                            );
+                          })()}
+                        </td>
                         <td>
                           <span className="inline-flex items-center gap-2">
                             <span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: partColor(p) }} />

@@ -6,6 +6,7 @@ import { ThreeCanvas } from "../components/ThreeCanvas";
 import { ViewportDock } from "../components/ViewportDock";
 import { CabinetMaterialStudio } from "../components/CabinetMaterialStudio";
 import { CATALOG_DRAG_MIME, findCatalogPreset, type CatalogDragPayload } from "../lib/catalog";
+import { getCabinetTypeInfo, getCabinetTypeTip } from "../lib/workshopTypes";
 import {
   clientPresentationPackHtml,
   frontElevationSvg,
@@ -215,6 +216,12 @@ export function View3DTab({
             <>
               <span className="text-ink-500">·</span>
               <span className="font-semibold text-sky-700 dark:text-sky-300">{selectedCab.name}</span>
+              <span
+                title={getCabinetTypeTip(selectedCab.type)}
+                className={`cab-type-chip ${getCabinetTypeInfo(selectedCab.type).badgeClass}`}
+              >
+                {getCabinetTypeInfo(selectedCab.type).label}
+              </span>
             </>
           )}
         </div>

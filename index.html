@@ -24,14 +24,18 @@
     <meta name="apple-mobile-web-app-title" content="Cabinets" />
     <meta name="application-name" content="CNC Cabinet Designer Pro" />
     <meta name="apple-touch-fullscreen" content="yes" />
-    <!-- Apply saved theme before first paint (defaults to Light Theme) -->
+    <!-- Apply saved theme and density before first paint (defaults to Light Theme + Comfortable) -->
     <script>
       (function () {
         try {
           if (localStorage.getItem("cnc-ui-theme") === "dark") {
             document.documentElement.classList.add("dark");
           }
-        } catch {}
+          var density = localStorage.getItem("cnc-ui-density");
+          document.documentElement.dataset.density = density === "compact" ? "compact" : "comfortable";
+        } catch {
+          document.documentElement.dataset.density = "comfortable";
+        }
       })();
     </script>
     <script>

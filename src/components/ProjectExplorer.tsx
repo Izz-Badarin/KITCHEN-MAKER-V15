@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import {
+  CheckSquare,
   ChevronDown,
   ChevronRight,
   Copy,
@@ -7,6 +8,7 @@ import {
   GripVertical,
   Layers,
   LayoutGrid,
+  LayoutList,
   ListTree,
   PanelLeftClose,
   PanelLeftOpen,
@@ -16,11 +18,25 @@ import {
   Settings2,
   SlidersHorizontal,
   Sparkles,
+  Square,
   Trash2,
+  X,
 } from "lucide-react";
-import type { Cabinet, ColumnSpec, PanelItem, ProjectInfo, Settings } from "../types";
+import type { Cabinet, CabinetType, ColumnSpec, PanelItem, ProjectInfo, Settings } from "../types";
 import { TYPE_META } from "../lib/defaults";
 import { stackOn, stackedHeights, validateCabinet } from "../lib/model";
+import {
+  BULK_CONVERT_OPTIONS,
+  WORKSHOP_GROUPS,
+  WORKSHOP_TIPS,
+  type WorkshopTypeGroup,
+  countByWorkshopGroup,
+  getCabinetTypeGroup,
+  getCabinetTypeInfo,
+  getCabinetTypeTip,
+  summarizeCabinetTypes,
+} from "../lib/workshopTypes";
+import { InfoTip } from "./InfoTip";
 import {
   CATALOG_CATEGORIES,
   CATALOG_DRAG_MIME,
@@ -104,6 +120,13 @@ export function ProjectExplorer({
   onSelectZone,
   onDuplicateCabinet,
   onDeleteCabinet,
+  checkedIds: externalCheckedIds,
+  onToggleCheck,
+  onSetCheckedIds,
+  onBulkDuplicate,
+  onBulkDelete,
+  onBulkChangeType,
+  onOpenCutListChecked,
   onOpenProjectManager,
   onOpenSettings,
   onOpenRoom,
@@ -124,6 +147,13 @@ export function ProjectExplorer({
   onSelectZone: (zone: ZoneSelection) => void;
   onDuplicateCabinet: (id: string) => void;
   onDeleteCabinet: (id: string) => void;
+  checkedIds?: Set<string>;
+  onToggleCheck?: (id: string) => void;
+  onSetCheckedIds?: (ids: Set<string>) => void;
+  onBulkDuplicate?: (ids: string[]) => void;
+  onBulkDelete?: (ids: string[]) => void;
+  onBulkChangeType?: (ids: string[], nextType: CabinetType) => void;
+  onOpenCutListChecked?: () => void;
   onOpenProjectManager: () => void;
   onOpenSettings: () => void;
   onOpenRoom?: () => void;
@@ -137,6 +167,26 @@ export function ProjectExplorer({
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [panelsExpanded, setPanelsExpanded] = useState<Record<string, boolean>>({});
   const [category, setCategory] = useState<CatalogCategory | "all">("all");
+  const [typeFilter, setTypeFilter] = useState<WorkshopTypeGroup | "all">("all");
+  const [groupByType, setGroupByType] = useState<boolean>(true);
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
+  const [localChecked, setLocalChecked] = useState<Set<string>>(() => new Set());
+  const checkedIds = externalCheckedIds ?? localChecked;
+  const toggleCheck = (id: string) => {
+    if (onToggleCheck) return onToggleCheck(id);
+    setLocalChecked((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+  const setChecked = (next: Set<string>) => {
+    setConfirmBulkDelete(false);
+    if (onSetCheckedIds) return onSetCheckedIds(next);
+    setLocalChecked(next);
+  };
 
   // Inline Quick-Size Bar overrides (null/blank = use each preset's natural dimension)
   const [quickW, setQuickW] = useState<number | null>(null);
@@ -159,13 +209,39 @@ export function ProjectExplorer({
     return map;
   }, [cabinets, settings, externalHealth]);
 
+  const groupCounts = useMemo(() => countByWorkshopGroup(cabinets), [cabinets]);
+
   const filteredCabs = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return cabinets;
-    return cabinets.filter((c) =>
-      `${c.name} ${TYPE_META[c.type].label} ${c.width}x${c.height}x${c.depth}`.toLowerCase().includes(q),
-    );
-  }, [cabinets, search]);
+    return cabinets.filter((c) => {
+      if (typeFilter !== "all" && getCabinetTypeGroup(c.type) !== typeFilter) return false;
+      if (!q) return true;
+      const wsInfo = getCabinetTypeInfo(c.type);
+      return `${c.name} ${wsInfo.label} ${TYPE_META[c.type].label} ${c.width}x${c.height}x${c.depth}`.toLowerCase().includes(q);
+    });
+  }, [cabinets, search, typeFilter]);
+
+  const checkedCabs = useMemo(
+    () => cabinets.filter((c) => checkedIds.has(c.id)),
+    [cabinets, checkedIds],
+  );
+  const checkedSummary = useMemo(() => summarizeCabinetTypes(checkedCabs), [checkedCabs]);
+  const allVisibleChecked = filteredCabs.length > 0 && filteredCabs.every((c) => checkedIds.has(c.id));
+
+  const groupedCabs = useMemo(() => {
+    if (!groupByType) return null;
+    const map = new Map<WorkshopTypeGroup, Cabinet[]>();
+    for (const cab of filteredCabs) {
+      const g = getCabinetTypeGroup(cab.type);
+      const list = map.get(g) ?? [];
+      list.push(cab);
+      map.set(g, list);
+    }
+    return WORKSHOP_GROUPS.filter((g) => (map.get(g.id)?.length ?? 0) > 0).map((g) => ({
+      ...g,
+      items: map.get(g.id) ?? [],
+    }));
+  }, [filteredCabs, groupByType]);
 
   const filteredPresets = useMemo(() => {
     return CATALOG_PRESETS.filter((p) => {
@@ -248,7 +324,7 @@ export function ProjectExplorer({
   }
 
   return (
-    <aside className="flex w-full lg:w-[272px] h-auto lg:h-full lg:min-h-0 lg:overflow-hidden shrink-0 flex-col border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-white/[0.08] bg-ink-900 dark:bg-[#0b121e]">
+    <aside className="explorer-aside flex h-auto lg:h-full lg:min-h-0 lg:overflow-hidden shrink-0 flex-col border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-white/[0.08] bg-ink-900 dark:bg-[#0b121e]">
       {/* Dock Header */}
       <div className="cad-pane-header">
         <div className="flex min-w-0 items-center gap-1.5">
@@ -332,30 +408,222 @@ export function ProjectExplorer({
       </div>
 
       {mode === "tree" ? (
-        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain divide-y divide-slate-200/70 dark:divide-white/[0.05] max-h-[240px] lg:max-h-none">
-          <div className="flex items-center justify-between px-2.5 py-1 bg-slate-50/70 dark:bg-[#09111e]/60 text-[10.5px] font-semibold uppercase tracking-wider text-ink-400">
-            <span>Cabinets ({cabinets.length})</span>
+        <div className="flex flex-1 flex-col min-h-0">
+          {/* Live Type Summary & Filter Bar */}
+          {cabinets.length > 0 && (
+            <div className="border-b border-slate-200 dark:border-white/[0.08] bg-slate-50/80 dark:bg-[#0d1522] px-2.5 py-2 space-y-1.5">
+              <div className="flex items-center justify-between gap-1.5">
+                <span className="flex items-center gap-1 text-[11px] font-semibold text-ink-300">
+                  <span>Filter by type</span>
+                  <InfoTip text={WORKSHOP_TIPS.checkSelect} />
+                </span>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setGroupByType((v) => !v)}
+                    title={WORKSHOP_TIPS.groupByType}
+                    className={`inline-flex items-center gap-1 rounded-[4px] border px-1.5 py-0.5 text-[11px] font-medium transition-colors ${
+                      groupByType
+                        ? "border-sky-500/60 bg-sky-50 text-sky-900 dark:border-sky-400/40 dark:bg-sky-400/15 dark:text-sky-100"
+                        : "border-slate-300/80 dark:border-white/[0.1] bg-white dark:bg-white/[0.03] text-ink-300 hover:text-ink-100"
+                    }`}
+                  >
+                    <Layers size={11} />
+                    <span>Group</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (allVisibleChecked) {
+                        const next = new Set(checkedIds);
+                        filteredCabs.forEach((c) => next.delete(c.id));
+                        setChecked(next);
+                      } else {
+                        const next = new Set(checkedIds);
+                        filteredCabs.forEach((c) => next.add(c.id));
+                        setChecked(next);
+                      }
+                    }}
+                    title={allVisibleChecked ? "Uncheck visible cabinets" : "Check all visible cabinets"}
+                    className="inline-flex items-center gap-1 rounded-[4px] border border-slate-300/80 dark:border-white/[0.1] bg-white dark:bg-white/[0.03] px-1.5 py-0.5 text-[11px] font-medium text-ink-300 hover:text-ink-100"
+                  >
+                    {allVisibleChecked ? <CheckSquare size={11} className="text-sky-600 dark:text-sky-300" /> : <Square size={11} />}
+                    <span>All</span>
+                  </button>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setTypeFilter("all")}
+                  className={`rounded-[4px] border px-2 py-0.5 text-[11px] font-semibold tabular-nums transition-colors ${
+                    typeFilter === "all"
+                      ? "border-sky-600 bg-sky-600 text-white dark:border-sky-400 dark:bg-sky-400 dark:text-slate-950"
+                      : "border-slate-300/80 dark:border-white/[0.1] bg-white dark:bg-white/[0.04] text-ink-300 hover:text-ink-100"
+                  }`}
+                >
+                  All · {cabinets.length}
+                </button>
+                {WORKSHOP_GROUPS.filter((g) => groupCounts[g.id] > 0).map((g) => (
+                  <button
+                    key={g.id}
+                    type="button"
+                    title={g.tip}
+                    onClick={() => setTypeFilter(typeFilter === g.id ? "all" : g.id)}
+                    className={`rounded-[4px] border px-2 py-0.5 text-[11px] font-medium tabular-nums transition-colors ${
+                      typeFilter === g.id
+                        ? "border-sky-600 bg-sky-600 text-white dark:border-sky-400 dark:bg-sky-400 dark:text-slate-950 font-semibold"
+                        : "border-slate-300/80 dark:border-white/[0.1] bg-white dark:bg-white/[0.04] text-ink-300 hover:text-ink-100"
+                    }`}
+                  >
+                    {g.shortLabel} · {groupCounts[g.id]}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Bulk Action Bar when one or more cabinets are checked */}
+          {checkedCabs.length > 0 && (
+            <div className="border-b border-sky-300/80 dark:border-sky-400/35 bg-sky-50 dark:bg-sky-400/12 px-2.5 py-2 space-y-2">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-[12px] font-semibold text-sky-950 dark:text-sky-100 tabular-nums">
+                    {checkedCabs.length} checked
+                  </div>
+                  <div className="text-[11px] text-sky-900/85 dark:text-sky-200/90 leading-snug">
+                    {checkedSummary}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setChecked(new Set())}
+                  className="rounded p-1 text-sky-800 hover:bg-sky-200/60 dark:text-sky-200 dark:hover:bg-white/10"
+                  title="Clear checked selection"
+                >
+                  <X size={13} />
+                </button>
+              </div>
+
+              {confirmBulkDelete ? (
+                <div className="flex items-center justify-between gap-2 rounded border border-red-300 bg-red-50 px-2 py-1.5 text-[11.5px] text-red-900 dark:border-red-400/35 dark:bg-red-500/15 dark:text-red-100">
+                  <span>Delete {checkedCabs.length} unit{checkedCabs.length === 1 ? "" : "s"}?</span>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setConfirmBulkDelete(false)}
+                      className="rounded px-2 py-0.5 text-[11px] font-medium hover:bg-black/5 dark:hover:bg-white/10"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const ids = checkedCabs.map((c) => c.id);
+                        if (onBulkDelete) onBulkDelete(ids);
+                        else ids.forEach((id) => onDeleteCabinet(id));
+                        setChecked(new Set());
+                      }}
+                      className="rounded bg-red-600 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-red-700"
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const ids = checkedCabs.map((c) => c.id);
+                      if (onBulkDuplicate) onBulkDuplicate(ids);
+                      else ids.forEach((id) => onDuplicateCabinet(id));
+                    }}
+                    className="inline-flex items-center gap-1 rounded-[4px] border border-slate-300 dark:border-white/[0.15] bg-white dark:bg-[#1e1b18] px-2 py-1 text-[11px] font-medium text-ink-100 hover:bg-slate-50"
+                  >
+                    <Copy size={11} />
+                    <span>Duplicate</span>
+                  </button>
+                  {onBulkChangeType && (
+                    <select
+                      aria-label="Change type for checked cabinets"
+                      defaultValue=""
+                      onChange={(e) => {
+                        const val = e.target.value as CabinetType | "";
+                        if (!val) return;
+                        onBulkChangeType(checkedCabs.map((c) => c.id), val);
+                        e.target.value = "";
+                      }}
+                      className="rounded-[4px] border border-slate-300 dark:border-white/[0.15] bg-white dark:bg-[#1e1b18] px-1.5 py-1 text-[11px] font-medium text-ink-100 outline-none"
+                    >
+                      <option value="">Change type...</option>
+                      {BULK_CONVERT_OPTIONS.map((opt) => (
+                        <option key={opt.type} value={opt.type}>
+                          Set as {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  {onOpenCutListChecked && (
+                    <button
+                      type="button"
+                      onClick={onOpenCutListChecked}
+                      className="inline-flex items-center gap-1 rounded-[4px] border border-sky-500/50 bg-sky-600 text-white dark:bg-sky-400 dark:text-slate-950 px-2 py-1 text-[11px] font-semibold hover:brightness-105"
+                      title="Open Cut List filtered to these checked cabinets"
+                    >
+                      <LayoutList size={11} />
+                      <span>Cut List</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setConfirmBulkDelete(true)}
+                    className="inline-flex items-center gap-1 rounded-[4px] border border-red-300/90 dark:border-red-400/35 bg-white dark:bg-red-500/10 px-2 py-1 text-[11px] font-medium text-red-700 dark:text-red-300 hover:bg-red-50"
+                  >
+                    <Trash2 size={11} />
+                    <span>Delete</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain divide-y divide-slate-200/70 dark:divide-white/[0.05] max-h-[300px] lg:max-h-none">
+          <div className="flex items-center justify-between px-3 py-1.5 bg-slate-50/70 dark:bg-[#09111e]/60 text-[11.5px] font-semibold text-ink-300">
+            <span>Cabinets ({filteredCabs.length}{filteredCabs.length !== cabinets.length ? ` of ${cabinets.length}` : ""})</span>
             <button
               type="button"
               onClick={() => setMode("catalog")}
-              className="text-[10.5px] font-semibold normal-case tracking-normal text-sky-700 hover:text-sky-800 dark:text-sky-300 dark:hover:text-sky-200"
+              className="text-[11.5px] font-semibold text-sky-700 hover:text-sky-800 dark:text-sky-300 dark:hover:text-sky-200"
             >
               + From Catalog
             </button>
           </div>
 
           {filteredCabs.length === 0 && (
-            <div className="p-4 text-center space-y-2">
-              <p className="text-[11.5px] text-ink-400">
-                {cabinets.length === 0 ? "No cabinets yet" : "No matching cabinets"}
+            <div className="p-5 text-center space-y-2.5">
+              <p className="text-[12.5px] text-ink-400">
+                {cabinets.length === 0 ? "No cabinets yet — add your first Top, Bottom, Sink, or Tall unit." : "No matching cabinets for this filter."}
               </p>
               <div className="flex flex-wrap items-center justify-center gap-1.5">
+                {typeFilter !== "all" && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTypeFilter("all");
+                      setSearch("");
+                    }}
+                    className="cad-toolbtn border-slate-300 dark:border-white/[0.15]"
+                  >
+                    Show all types
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setMode("catalog")}
                   className="cad-toolbtn text-sky-700 dark:text-sky-300 border-slate-200 dark:border-white/[0.1]"
                 >
-                  <LayoutGrid size={11} /> Catalog
+                  <LayoutGrid size={12} /> Catalog
                 </button>
                 {onOpenCustomBuilder && (
                   <button
@@ -363,207 +631,273 @@ export function ProjectExplorer({
                     onClick={onOpenCustomBuilder}
                     className="cad-toolbtn text-amber-700 dark:text-amber-300 border-slate-200 dark:border-white/[0.1]"
                   >
-                    <SlidersHorizontal size={11} /> Custom
+                    <SlidersHorizontal size={12} /> Custom
                   </button>
                 )}
                 <button
                   type="button"
                   onClick={onOpenWizard}
-                  className="inline-flex items-center gap-1 rounded-[4px] bg-sky-600 dark:bg-sky-400 px-2 py-1 text-[11px] font-semibold text-white dark:text-slate-950"
+                  className="inline-flex items-center gap-1 rounded-[4px] bg-sky-600 dark:bg-sky-400 px-2.5 py-1 text-[11.5px] font-semibold text-white dark:text-slate-950"
                 >
-                  <Sparkles size={11} /> Wizard
+                  <Sparkles size={12} /> Wizard
                 </button>
               </div>
             </div>
           )}
 
-          {filteredCabs.map((cab) => {
-            const isSelected = cab.id === selectedId;
-            const isOpen = expanded[cab.id] ?? isSelected;
-            const health = computedHealth.get(cab.id);
-            const stacked = stackOn(cab);
-            const boxHeights = stacked ? stackedHeights(cab) : [];
+          {(() => {
+            const renderCabRow = (cab: Cabinet) => {
+              const isSelected = cab.id === selectedId;
+              const isChecked = checkedIds.has(cab.id);
+              const isOpen = expanded[cab.id] ?? isSelected;
+              const health = computedHealth.get(cab.id);
+              const stacked = stackOn(cab);
+              const boxHeights = stacked ? stackedHeights(cab) : [];
+              const typeInfo = getCabinetTypeInfo(cab.type);
 
-            return (
-              <div
-                key={cab.id}
-                className={isSelected ? "bg-sky-500/12 dark:bg-sky-400/[0.08]" : "hover:bg-slate-50 dark:hover:bg-white/[0.02]"}
-              >
-                <div className="group flex items-center gap-1 px-2 py-1.5">
-                  <button
-                    type="button"
-                    aria-label={isOpen ? `Collapse ${cab.name}` : `Expand ${cab.name}`}
-                    onClick={() => setExpanded((prev) => ({ ...prev, [cab.id]: !isOpen }))}
-                    className="rounded-[3px] p-0.5 text-ink-400 hover:bg-slate-200/70 dark:hover:bg-white/[0.06] hover:text-ink-100"
-                  >
-                    {isOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-                  </button>
+              return (
+                <div
+                  key={cab.id}
+                  className={
+                    isSelected
+                      ? "bg-sky-500/12 dark:bg-sky-400/[0.1]"
+                      : isChecked
+                        ? "bg-sky-50/70 dark:bg-sky-400/[0.05]"
+                        : "hover:bg-slate-50 dark:hover:bg-white/[0.025]"
+                  }
+                >
+                  <div className="group flex items-start gap-2 px-2.5 py-2.5">
+                    <input
+                      type="checkbox"
+                      checked={isChecked}
+                      onChange={() => toggleCheck(cab.id)}
+                      aria-label={`Check ${cab.name} (${typeInfo.label})`}
+                      title={`Check ${cab.name} — ${typeInfo.label}`}
+                      className="chk mt-1 shrink-0"
+                    />
 
-                  <button
-                    type="button"
-                    onClick={() => onSelectCabinet(cab.id)}
-                    className="flex min-w-0 flex-1 flex-col text-left"
-                  >
-                    <div className="flex items-center gap-1.5">
-                      <span className={`truncate text-[12px] font-medium ${isSelected ? "text-sky-900 dark:text-sky-100 font-semibold" : "text-ink-100"}`}>
-                        {cab.name}
-                      </span>
-                      {cab.qty > 1 && (
-                        <span className="font-mono text-[10px] tabular-nums text-sky-700 dark:text-sky-300">×{cab.qty}</span>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-1.5 font-mono text-[10px] tabular-nums text-ink-400">
-                      <span>{cab.width}×{cab.height}×{cab.depth}</span>
-                      {health && health.err > 0 && (
-                        <span className="text-red-700 dark:text-red-300">· {health.err} err</span>
-                      )}
-                      {health && health.err === 0 && health.warn > 0 && (
-                        <span className="text-orange-700 dark:text-orange-300">· {health.warn} warn</span>
-                      )}
-                    </div>
-                  </button>
-
-                  <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
                     <button
                       type="button"
-                      title="Duplicate cabinet"
-                      onClick={() => onDuplicateCabinet(cab.id)}
-                      className="rounded-[3px] p-1 text-ink-400 hover:bg-slate-200/80 dark:hover:bg-white/[0.08] hover:text-ink-100"
+                      aria-label={isOpen ? `Collapse ${cab.name}` : `Expand ${cab.name}`}
+                      onClick={() => setExpanded((prev) => ({ ...prev, [cab.id]: !isOpen }))}
+                      className="mt-0.5 rounded-[4px] p-1 text-ink-400 hover:bg-slate-200/70 dark:hover:bg-white/[0.06] hover:text-ink-100 shrink-0"
                     >
-                      <Copy size={11} />
+                      {isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
                     </button>
+
                     <button
                       type="button"
-                      title="Delete cabinet"
-                      onClick={() => onDeleteCabinet(cab.id)}
-                      className="rounded-[3px] p-1 text-ink-400 hover:bg-red-500/15 hover:text-red-700 dark:hover:text-red-300"
+                      onClick={() => onSelectCabinet(cab.id)}
+                      className="flex min-w-0 flex-1 flex-col gap-1 text-left"
                     >
-                      <Trash2 size={11} />
-                    </button>
-                  </div>
-                </div>
-
-                {isOpen && (
-                  <div className="border-t border-slate-300/70 dark:border-white/[0.05] bg-ink-850/75 dark:bg-[#09111e]/50 px-2 py-1 pl-5 space-y-0.5">
-                    {stacked && (
-                      <div className="px-1.5 py-0.5 text-[10px] font-mono tabular-nums text-ink-400">
-                        {boxHeights.length} boxes ({boxHeights.join(" + ")})
-                      </div>
-                    )}
-                    {cab.rows.map((row, ri) => (
-                      <div key={row.id} className="space-y-0.5">
-                        <button
-                          type="button"
-                          onClick={() => onSelectZone({ cabinetId: cab.id, boxIdx: row.box ?? 0, rowId: row.id, panelKey: null })}
-                          className={`flex w-full items-center justify-between rounded-[3px] px-1.5 py-0.5 text-left text-[11px] transition-colors ${
-                            selectedZone?.cabinetId === cab.id && selectedZone?.rowId === row.id && !selectedZone?.colId && !selectedZone?.panelKey
-                              ? "bg-sky-500/15 text-sky-800 dark:text-sky-200 font-semibold"
-                              : "text-ink-300 hover:bg-slate-100 dark:hover:bg-white/[0.04] hover:text-ink-100"
-                          }`}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className={`truncate text-[13px] ${isSelected ? "text-sky-950 dark:text-sky-100 font-semibold" : "font-medium text-ink-100"}`}>
+                          {cab.name}
+                        </span>
+                        <span
+                          title={getCabinetTypeTip(cab.type)}
+                          className={`cab-type-chip ${typeInfo.badgeClass}`}
                         >
-                          <span className="font-mono tabular-nums">
-                            {stacked ? `B${(row.box ?? 0) + 1}·` : ""}Row {ri + 1}
-                          </span>
-                          <span className="font-mono text-[10px] tabular-nums text-ink-400">{Math.round(row.h)} mm</span>
-                        </button>
-                        {row.columns.map((col, ci) => {
-                          const activeCol =
-                            selectedZone?.cabinetId === cab.id &&
-                            selectedZone?.rowId === row.id &&
-                            selectedZone?.colId === col.id &&
-                            !selectedZone?.panelKey;
-                          return (
-                            <button
-                              key={col.id}
-                              type="button"
-                              onClick={() =>
-                                onSelectZone({ cabinetId: cab.id, boxIdx: row.box ?? 0, rowId: row.id, colId: col.id, panelKey: null })
-                              }
-                              className={`flex w-full items-center justify-between rounded-[3px] pl-3.5 pr-1.5 py-0.5 text-left text-[10.5px] transition-colors ${
-                                activeCol
-                                  ? "bg-sky-500/15 text-sky-800 dark:text-sky-200 font-semibold"
-                                  : "text-ink-400 hover:bg-slate-100 dark:hover:bg-white/[0.04] hover:text-ink-200"
-                              }`}
-                            >
-                              <span className="truncate">
-                                C{ci + 1} · {summarizeColumn(col)}
-                              </span>
-                            </button>
-                          );
-                        })}
+                          {typeInfo.label}
+                        </span>
+                        {cab.qty > 1 && (
+                          <span className="font-mono text-[11px] tabular-nums text-sky-700 dark:text-sky-300 font-semibold">×{cab.qty}</span>
+                        )}
                       </div>
-                    ))}
+                      <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11.5px] tabular-nums text-ink-400">
+                        <span>{cab.width}×{cab.height}×{cab.depth} mm</span>
+                        {health && health.err > 0 && (
+                          <span className="font-sans font-semibold text-red-700 dark:text-red-300">· {health.err} issue{health.err === 1 ? "" : "s"}</span>
+                        )}
+                        {health && health.err === 0 && health.warn > 0 && (
+                          <span className="font-sans font-semibold text-orange-700 dark:text-orange-300">· {health.warn} tip{health.warn === 1 ? "" : "s"}</span>
+                        )}
+                      </div>
+                    </button>
 
-                    {/* Expandable Panels Tree */}
-                    {(() => {
-                      const cabPanels = collectCabinetPanelKeys(cab);
-                      const pOpen = panelsExpanded[cab.id] ?? (selectedZone?.cabinetId === cab.id && !!selectedZone?.panelKey);
-                      return (
-                        <div className="mt-1 pt-1 border-t border-slate-200/70 dark:border-white/[0.05]">
+                    <div className="flex items-center gap-0.5 shrink-0 opacity-75 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+                      <button
+                        type="button"
+                        title={`Duplicate ${cab.name} (${typeInfo.label})`}
+                        onClick={() => onDuplicateCabinet(cab.id)}
+                        className="rounded-[4px] p-1.5 text-ink-400 hover:bg-slate-200/80 dark:hover:bg-white/[0.08] hover:text-ink-100"
+                      >
+                        <Copy size={12.5} />
+                      </button>
+                      <button
+                        type="button"
+                        title={`Delete ${cab.name} (${typeInfo.label})`}
+                        onClick={() => onDeleteCabinet(cab.id)}
+                        className="rounded-[4px] p-1.5 text-ink-400 hover:bg-red-500/15 hover:text-red-700 dark:hover:text-red-300"
+                      >
+                        <Trash2 size={12.5} />
+                      </button>
+                    </div>
+                  </div>
+
+                  {isOpen && (
+                    <div className="border-t border-slate-300/70 dark:border-white/[0.05] bg-ink-850/75 dark:bg-[#09111e]/50 px-2.5 py-2 pl-9 space-y-1">
+                      <div className="px-1.5 pb-1 text-[11px] text-ink-400">
+                        Type: <span className="font-semibold text-ink-200">{typeInfo.label}</span> · {typeInfo.tip}
+                      </div>
+                      {stacked && (
+                        <div className="px-1.5 py-0.5 text-[11px] font-mono tabular-nums text-ink-400">
+                          {boxHeights.length} boxes ({boxHeights.join(" + ")})
+                        </div>
+                      )}
+                      {cab.rows.map((row, ri) => (
+                        <div key={row.id} className="space-y-0.5">
                           <button
                             type="button"
-                            onClick={() => setPanelsExpanded((prev) => ({ ...prev, [cab.id]: !pOpen }))}
-                            className="flex w-full items-center justify-between rounded-[3px] px-1.5 py-0.5 text-[10.5px] font-medium text-ink-400 hover:text-ink-200"
+                            onClick={() => onSelectZone({ cabinetId: cab.id, boxIdx: row.box ?? 0, rowId: row.id, panelKey: null })}
+                            className={`flex w-full items-center justify-between rounded-[4px] px-2 py-1 text-left text-[12px] transition-colors ${
+                              selectedZone?.cabinetId === cab.id && selectedZone?.rowId === row.id && !selectedZone?.colId && !selectedZone?.panelKey
+                                ? "bg-sky-500/15 text-sky-800 dark:text-sky-200 font-semibold"
+                                : "text-ink-300 hover:bg-slate-100 dark:hover:bg-white/[0.04] hover:text-ink-100"
+                            }`}
                           >
-                            <span className="flex items-center gap-1">
-                              {pOpen ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
-                              Panels ({cabPanels.length})
+                            <span className="font-mono tabular-nums">
+                              {stacked ? `B${(row.box ?? 0) + 1}·` : ""}Row {ri + 1}
                             </span>
+                            <span className="font-mono text-[11px] tabular-nums text-ink-400">{Math.round(row.h)} mm</span>
                           </button>
-                          {pOpen && (
-                            <div className="mt-0.5 space-y-0.5 pl-3">
-                              {cabPanels.map((pe) => {
-                                const isActivePanel =
-                                  selectedZone?.cabinetId === cab.id && selectedZone?.panelKey === pe.panelKey;
-                                const hasOverride = !!cab.panelOverrides?.[pe.panelKey];
-                                return (
-                                  <button
-                                    key={pe.panelKey}
-                                    type="button"
-                                    onClick={() =>
-                                      onSelectZone({
-                                        cabinetId: cab.id,
-                                        boxIdx: pe.zone?.boxIdx,
-                                        rowId: pe.zone?.rowId,
-                                        colId: pe.zone?.colId,
-                                        panelKey: pe.panelKey,
-                                      })
-                                    }
-                                    className={`flex w-full items-center justify-between rounded-[3px] px-1.5 py-0.5 text-left text-[10.5px] transition-colors ${
-                                      isActivePanel
-                                        ? "bg-orange-500/15 text-orange-800 dark:text-orange-200 font-semibold"
-                                        : "text-ink-400 hover:bg-slate-100 dark:hover:bg-white/[0.04] hover:text-ink-200"
-                                    }`}
-                                  >
-                                    <span className="truncate">{pe.label}</span>
-                                    {hasOverride && (
-                                      <span className="font-mono text-[9px] text-orange-600 dark:text-orange-300">mod</span>
-                                    )}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          )}
+                          {row.columns.map((col, ci) => {
+                            const activeCol =
+                              selectedZone?.cabinetId === cab.id &&
+                              selectedZone?.rowId === row.id &&
+                              selectedZone?.colId === col.id &&
+                              !selectedZone?.panelKey;
+                            return (
+                              <button
+                                key={col.id}
+                                type="button"
+                                onClick={() =>
+                                  onSelectZone({ cabinetId: cab.id, boxIdx: row.box ?? 0, rowId: row.id, colId: col.id, panelKey: null })
+                                }
+                                className={`flex w-full items-center justify-between rounded-[4px] pl-4 pr-2 py-1 text-left text-[11.5px] transition-colors ${
+                                  activeCol
+                                    ? "bg-sky-500/15 text-sky-800 dark:text-sky-200 font-semibold"
+                                    : "text-ink-400 hover:bg-slate-100 dark:hover:bg-white/[0.04] hover:text-ink-200"
+                                }`}
+                              >
+                                <span className="truncate">
+                                  C{ci + 1} · {summarizeColumn(col)}
+                                </span>
+                              </button>
+                            );
+                          })}
                         </div>
-                      );
-                    })()}
+                      ))}
+
+                      {/* Expandable Panels Tree */}
+                      {(() => {
+                        const cabPanels = collectCabinetPanelKeys(cab);
+                        const pOpen = panelsExpanded[cab.id] ?? (selectedZone?.cabinetId === cab.id && !!selectedZone?.panelKey);
+                        return (
+                          <div className="mt-1.5 pt-1.5 border-t border-slate-200/70 dark:border-white/[0.05]">
+                            <button
+                              type="button"
+                              onClick={() => setPanelsExpanded((prev) => ({ ...prev, [cab.id]: !pOpen }))}
+                              className="flex w-full items-center justify-between rounded-[4px] px-2 py-1 text-[11.5px] font-medium text-ink-400 hover:text-ink-200"
+                            >
+                              <span className="flex items-center gap-1.5">
+                                {pOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                                Panels ({cabPanels.length})
+                              </span>
+                            </button>
+                            {pOpen && (
+                              <div className="mt-0.5 space-y-0.5 pl-3">
+                                {cabPanels.map((pe) => {
+                                  const isActivePanel =
+                                    selectedZone?.cabinetId === cab.id && selectedZone?.panelKey === pe.panelKey;
+                                  const hasOverride = !!cab.panelOverrides?.[pe.panelKey];
+                                  return (
+                                    <button
+                                      key={pe.panelKey}
+                                      type="button"
+                                      onClick={() =>
+                                        onSelectZone({
+                                          cabinetId: cab.id,
+                                          boxIdx: pe.zone?.boxIdx,
+                                          rowId: pe.zone?.rowId,
+                                          colId: pe.zone?.colId,
+                                          panelKey: pe.panelKey,
+                                        })
+                                      }
+                                      className={`flex w-full items-center justify-between rounded-[4px] px-2 py-1 text-left text-[11.5px] transition-colors ${
+                                        isActivePanel
+                                          ? "bg-orange-500/15 text-orange-800 dark:text-orange-200 font-semibold"
+                                          : "text-ink-400 hover:bg-slate-100 dark:hover:bg-white/[0.04] hover:text-ink-200"
+                                      }`}
+                                    >
+                                      <span className="truncate">{pe.label}</span>
+                                      {hasOverride && (
+                                        <span className="font-mono text-[10px] text-orange-600 dark:text-orange-300">edited</span>
+                                      )}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
+                    </div>
+                  )}
+                </div>
+              );
+            };
+
+            if (groupedCabs && groupedCabs.length > 0) {
+              return groupedCabs.map((group) => {
+                const isCollapsed = collapsedGroups[group.id] ?? false;
+                const allGroupChecked = group.items.every((c) => checkedIds.has(c.id));
+                return (
+                  <div key={group.id}>
+                    <div className="flex items-center justify-between gap-2 bg-slate-100/85 dark:bg-[#141c2b] px-2.5 py-1.5 border-b border-slate-200/70 dark:border-white/[0.06]">
+                      <button
+                        type="button"
+                        onClick={() => setCollapsedGroups((prev) => ({ ...prev, [group.id]: !isCollapsed }))}
+                        className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-[11.5px] font-semibold text-ink-200"
+                      >
+                        {isCollapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
+                        <span className="truncate">{group.label}</span>
+                        <span className="font-mono text-[11px] font-normal tabular-nums text-ink-400">({group.items.length})</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = new Set(checkedIds);
+                          if (allGroupChecked) group.items.forEach((c) => next.delete(c.id));
+                          else group.items.forEach((c) => next.add(c.id));
+                          setChecked(next);
+                        }}
+                        className="text-[11px] font-medium text-sky-700 hover:text-sky-800 dark:text-sky-300 dark:hover:text-sky-200 shrink-0"
+                        title={allGroupChecked ? `Uncheck all ${group.label}` : `Check all ${group.label}`}
+                      >
+                        {allGroupChecked ? "Uncheck" : "Check all"}
+                      </button>
+                    </div>
+                    {!isCollapsed && <div className="divide-y divide-slate-200/70 dark:divide-white/[0.05]">{group.items.map(renderCabRow)}</div>}
                   </div>
-                )}
-              </div>
-            );
-          })}
+                );
+              });
+            }
+
+            return filteredCabs.map(renderCabRow);
+          })()}
 
           {onOpenRoom && project.room && (
             <button
               type="button"
               onClick={onOpenRoom}
-              className="flex w-full items-center justify-between px-2.5 py-2 text-left text-[11.5px] text-ink-200 hover:bg-slate-50 dark:hover:bg-white/[0.03]"
+              className="flex w-full items-center justify-between px-3 py-2.5 text-left text-[12px] text-ink-200 hover:bg-slate-50 dark:hover:bg-white/[0.03]"
             >
               <span className="flex items-center gap-1.5">
-                <LayoutGrid size={12} className="text-sky-600 dark:text-sky-400" />
+                <LayoutGrid size={13} className="text-sky-600 dark:text-sky-400" />
                 Room ({project.room.preset})
               </span>
-              <span className="font-mono text-[10.5px] tabular-nums text-ink-400">
+              <span className="font-mono text-[11px] tabular-nums text-ink-400">
                 {project.room.fillers.length}F
               </span>
             </button>
@@ -573,15 +907,16 @@ export function ProjectExplorer({
             <button
               type="button"
               onClick={onOpenProjectManager}
-              className="flex w-full items-center justify-between px-2.5 py-2 text-left text-[11.5px] text-ink-200 hover:bg-slate-50 dark:hover:bg-white/[0.03]"
+              className="flex w-full items-center justify-between px-3 py-2.5 text-left text-[12px] text-ink-200 hover:bg-slate-50 dark:hover:bg-white/[0.03]"
             >
               <span className="flex items-center gap-1.5">
-                <Layers size={12} className="text-sky-700 dark:text-cyan-300" />
+                <Layers size={13} className="text-sky-700 dark:text-cyan-300" />
                 Raw Panels
               </span>
-              <span className="font-mono text-[11px] tabular-nums text-ink-400">{panels.length}</span>
+              <span className="font-mono text-[11.5px] tabular-nums text-ink-400">{panels.length}</span>
             </button>
           )}
+          </div>
         </div>
       ) : (
         <div className="flex flex-1 flex-col min-h-0">

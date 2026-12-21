@@ -7,6 +7,7 @@ import {
   Cloud,
   CloudOff,
   Columns2,
+  Compass,
   Copy,
   Cpu,
   Crosshair,
@@ -36,6 +37,7 @@ import {
   QrCode,
   Redo2,
   RefreshCw,
+  Rows3,
   Ruler,
   Save,
   Settings2,
@@ -66,7 +68,7 @@ import {
 } from "./lib/firebase";
 import { clearSavedNesting } from "./lib/savedNesting";
 import { useRealtimeSync } from "./lib/realtimeSync";
-import type { Cabinet, ColumnSpec, Customer, ManualSheetPlacementMap, NewUserSetupParams, PanelItem, ProjectInfo, ProjectStatus, Settings, User } from "./types";
+import type { Cabinet, CabinetType, ColumnSpec, Customer, ManualSheetPlacementMap, NewUserSetupParams, PanelItem, ProjectInfo, ProjectStatus, Settings, User } from "./types";
 import { normalizeBomCurrency, sanitizeBomUnitCosts } from "./lib/bomCosting";
 import {
   DEFAULT_SETTINGS,
@@ -113,6 +115,9 @@ import { buildUnifiedWorkshopAudit } from "./lib/workshopAudit";
 import { useI18n, type I18nKey } from "./lib/i18n";
 import { MethodsModal } from "./components/MethodsModal";
 import { StartModeModal } from "./components/StartModeModal";
+import { GuidedModeBar } from "./components/GuidedModeBar";
+import { toggleUiDensity, useGuidedMode, useUiDensity } from "./lib/density";
+import { getCabinetTypeLabel, WORKSHOP_TIPS } from "./lib/workshopTypes";
 import { buildFromCatalogPreset, CATALOG_DRAG_MIME, findCatalogPreset, snapCabinetNextInRun, type CatalogDragPayload } from "./lib/catalog";
 import { layoutCabs } from "./lib/layout2d";
 import { ProjectTab } from "./tabs/ProjectTab";
@@ -418,6 +423,10 @@ export default function App() {
   const [selectedZone, setSelectedZone] = useState<ZoneSelection | null>(null);
   const [explorerCollapsed, setExplorerCollapsed] = useState(false);
   const [inspectorCollapsed, setInspectorCollapsed] = useState(false);
+  const [checkedCabinetIds, setCheckedCabinetIds] = useState<Set<string>>(() => new Set());
+  const [cutListOnlyChecked, setCutListOnlyChecked] = useState(false);
+  const uiDensity = useUiDensity();
+  const [guidedMode, setGuidedMode] = useGuidedMode();
 
   const [doorsOpen, setDoorsOpen] = useState(false);
   const [drawersOpen, setDrawersOpen] = useState(false);
@@ -1269,12 +1278,107 @@ export default function App() {
             }
             return next;
           });
+          setCheckedCabinetIds((prev) => {
+            if (!prev.has(id)) return prev;
+            const next = new Set(prev);
+            next.delete(id);
+            return next;
+          });
           showToast(`Deleted ${target.name}`, "warn", { actionLabel: "Undo", undoGlobal: true });
         },
       });
     },
     [cabinets, selectedId, showToast],
   );
+
+  const handleToggleCheckCabinet = useCallback((id: string) => {
+    setCheckedCabinetIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+
+  const handleBulkDuplicate = useCallback(
+    (ids: string[]) => {
+      const idSet = new Set(ids);
+      const sources = cabinets.filter((c) => idSet.has(c.id));
+      if (sources.length === 0) return;
+      const existingNames = cabinets.map((c) => c.name);
+      const copies: Cabinet[] = [];
+      for (const src of sources) {
+        const name = nextCopyName(src.name, existingNames);
+        existingNames.push(name);
+        copies.push(duplicateCabinet(src, name));
+      }
+      setCabinetsState((curr) => [...curr, ...copies]);
+      setSelectedId(copies[copies.length - 1].id);
+      setCheckedCabinetIds(new Set(copies.map((c) => c.id)));
+      showToast(`Duplicated ${copies.length} unit${copies.length === 1 ? "" : "s"}`, "ok");
+    },
+    [cabinets, showToast],
+  );
+
+  const handleBulkDelete = useCallback(
+    (ids: string[]) => {
+      const idSet = new Set(ids);
+      if (idSet.size === 0) return;
+      const count = cabinets.filter((c) => idSet.has(c.id)).length;
+      if (count === 0) return;
+      setCabinetsState((curr) => {
+        const next = curr.filter((c) => !idSet.has(c.id));
+        if (selectedId && idSet.has(selectedId)) {
+          setSelectedId(next[0]?.id ?? null);
+          setSelectedZone(null);
+        }
+        return next;
+      });
+      setCheckedCabinetIds(new Set());
+      setCutListOnlyChecked(false);
+      showToast(`Deleted ${count} unit${count === 1 ? "" : "s"}`, "warn", { actionLabel: "Undo", undoGlobal: true });
+    },
+    [cabinets, selectedId, showToast],
+  );
+
+  const handleBulkChangeType = useCallback(
+    (ids: string[], nextType: CabinetType) => {
+      const idSet = new Set(ids);
+      const meta = TYPE_META[nextType];
+      if (!meta || idSet.size === 0) return;
+      setCabinetsState((curr) =>
+        curr.map((c) => {
+          if (!idSet.has(c.id)) return c;
+          const isWall = nextType === "wall" || nextType === "openWall" || nextType === "cornerWall";
+          return {
+            ...c,
+            type: nextType,
+            hasToeKick: isWall ? false : c.hasToeKick,
+          };
+        }),
+      );
+      showToast(
+        `Changed ${idSet.size} unit${idSet.size === 1 ? "" : "s"} to ${getCabinetTypeLabel(nextType)}`,
+        "ok",
+        { actionLabel: "Undo", undoGlobal: true },
+      );
+    },
+    [showToast],
+  );
+
+  useEffect(() => {
+    setCheckedCabinetIds((prev) => {
+      if (prev.size === 0) return prev;
+      const live = new Set(cabinets.map((c) => c.id));
+      let changed = false;
+      const next = new Set<string>();
+      prev.forEach((id) => {
+        if (live.has(id)) next.add(id);
+        else changed = true;
+      });
+      return changed ? next : prev;
+    });
+  }, [cabinets]);
 
   const addCabinetFromCatalog = useCallback(
     (payload: CatalogDragPayload, opts?: { openStudio?: boolean; placeInLayout?: boolean; placeInRoom?: boolean }) => {
@@ -2674,6 +2778,28 @@ export default function App() {
                 )}
               </>
             )}
+
+            <div className="mx-0.5 h-4 w-px bg-slate-200 dark:bg-white/[0.1]" />
+            <button
+              type="button"
+              onClick={() => toggleUiDensity()}
+              className={`cad-toolbtn !px-2 ${uiDensity === "compact" ? "active" : ""}`}
+              title={WORKSHOP_TIPS.density}
+              aria-pressed={uiDensity === "compact"}
+            >
+              <Rows3 size={13} />
+              <span className="hidden lg:inline">{uiDensity === "comfortable" ? "Comfortable" : "Compact"}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setGuidedMode(!guidedMode)}
+              className={`cad-toolbtn !px-2 ${guidedMode ? "active" : ""}`}
+              title={WORKSHOP_TIPS.guidedMode}
+              aria-pressed={guidedMode}
+            >
+              <Compass size={13} />
+              <span className="hidden lg:inline">Guide</span>
+            </button>
           </div>
         </nav>
 
@@ -2784,6 +2910,29 @@ export default function App() {
         </div>
       )}
 
+      {guidedMode && (
+        <GuidedModeBar
+          cabinetCount={cabinets.length}
+          checkedCount={checkedCabinetIds.size}
+          activeTab={
+            stage === "design"
+              ? designView === "studio"
+                ? "edit"
+                : designView
+              : stage === "layout"
+                ? layoutView
+                : stage === "nest"
+                  ? nestView
+                  : camView
+          }
+          onGoDesign={() => navigateToLegacyTab("edit")}
+          onGoLayout={() => navigateToLegacyTab("view2d")}
+          onGoCutList={() => navigateToLegacyTab("cut")}
+          onGoNesting={() => navigateToLegacyTab("nest")}
+          onDismiss={() => setGuidedMode(false)}
+        />
+      )}
+
       {/* DOCKED POLYBOARD WORKSPACE: Left Tree | Center Viewport (+ Right Properties) */}
       <main id="app-tab-panel" className="flex flex-1 min-h-0 flex-col lg:flex-row overflow-y-auto lg:overflow-hidden overscroll-y-contain">
         {showExplorer && (
@@ -2812,6 +2961,16 @@ export default function App() {
             }}
             onDuplicateCabinet={handleDuplicateCabinet}
             onDeleteCabinet={handleDeleteCabinet}
+            checkedIds={checkedCabinetIds}
+            onToggleCheck={handleToggleCheckCabinet}
+            onSetCheckedIds={setCheckedCabinetIds}
+            onBulkDuplicate={handleBulkDuplicate}
+            onBulkDelete={handleBulkDelete}
+            onBulkChangeType={handleBulkChangeType}
+            onOpenCutListChecked={() => {
+              setCutListOnlyChecked(true);
+              navigateToLegacyTab("cut");
+            }}
             onOpenProjectManager={() => navigateToLegacyTab("project")}
             onOpenSettings={() => navigateToLegacyTab("settings")}
             onOpenRoom={() => navigateToLegacyTab("room3d")}
@@ -3094,6 +3253,9 @@ export default function App() {
               cutListOverrides={cutListOverrides}
               setCutListOverrides={setCutListOverridesState}
               setSettings={setSettingsState}
+              checkedIds={checkedCabinetIds}
+              onlyChecked={cutListOnlyChecked}
+              onToggleOnlyChecked={setCutListOnlyChecked}
               onNavigateToIssue={navigateToProductionIssue}
               onOpenWorkshopPack={() => setWorkshopPackOpen(true)}
             />

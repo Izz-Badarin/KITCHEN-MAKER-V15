@@ -489,7 +489,7 @@ export function createWorkshopPackZip(input: WorkshopPackInput): WorkshopPackRes
     },
     {
       name: "05-part-labels.html",
-      content: stickersHtml(groups, input.settings, input.project ?? null),
+      content: stickersHtml(groups, input.settings, input.project ?? null, input.cabinets),
     },
     {
       name: "06-bom-report.html",

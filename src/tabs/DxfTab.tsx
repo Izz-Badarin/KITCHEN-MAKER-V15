@@ -263,7 +263,7 @@ export function DxfTab({
           >
             {auditReport.blocking > 0 ? <ShieldAlert size={13} /> : <ShieldCheck size={13} />} {auditReport.label}
           </Btn>
-          <Btn size="sm" onClick={() => openPrintWindow(stickersHtml(groups, settings, project))} disabled={groups.length === 0} title="Print sheet-grouped grain direction & offcut remnant stickers">
+          <Btn size="sm" onClick={() => openPrintWindow(stickersHtml(groups, settings, project, cabinets))} disabled={groups.length === 0} title="Print sheet-grouped grain direction & offcut remnant stickers">
             <StickyNote size={13} /> Sticker Sheet
           </Btn>
           {setSettings && (

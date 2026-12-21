@@ -1,5 +1,5 @@
 import { isCuttablePart, type Cabinet, type DxfLabelOptions, type ManualSheetPlacementMap, type PanelItem, type PartMaterial, type Settings } from "../types";
-import { applyManualPlacementsToGroups, grainAxisOnSheet, nestParts, placedOutline, rotPoint, type Sheet } from "./nesting";
+import { applyManualPlacementsToGroups, grainAxisOnSheet, nestParts, placedOutline, resolveSheetCutParams, rotPoint, type Sheet } from "./nesting";
 import { allParts, bandStr, type CutListOverrides, type GrainOverrides, type RotationOverrides, type SizeOverrides, type SkipNestOverrides } from "./model";
 import { DEFAULT_DXF_LABEL_OPTIONS, partMatName, plyMaterialsOf } from "./defaults";
 
@@ -266,12 +266,13 @@ export function buildDxfFromSheets(sel: DxfSheetRef[], S: Settings, labels: bool
     frame += line("SHEET", 0, SH, 0, 0);
     if (lblOpts.enabled) {
       const title = partMatName(S, { material: sheet.material, matId: sheet.matId }).replace("·", "-");
+      const cutParams = resolveSheetCutParams(sheet, S);
       frame += text(
         "LABEL",
         0,
         SH + 40,
         46,
-        `Sheet ${sheet.index + 1} - ${title} ${sheet.thickness}mm - ${SW}x${SH} - util ${(sheet.util * 100).toFixed(1)}% - ${sheet.placed.length} parts`,
+        `Sheet ${sheet.index + 1} - ${title} ${sheet.thickness}mm - ${SW}x${SH} - BIT ${cutParams.bitMm}mm (GAP ${cutParams.gapMm.toFixed(2)} MARGIN ${cutParams.marginMm.toFixed(2)}) - util ${(sheet.util * 100).toFixed(1)}% - ${sheet.placed.length} parts`,
       );
     }
 

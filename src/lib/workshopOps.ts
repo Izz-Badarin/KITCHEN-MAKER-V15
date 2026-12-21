@@ -10,7 +10,7 @@ import {
 import { makeCabinet, mkColumn, mkDoor, uid } from "./defaults";
 import { defaultRoomConfig } from "./polyboard";
 import { createLShapeRoom, createRectangularRoom, createUShapeRoom, wallLength, wallUnitAndNormal } from "./roomPlanner";
-import type { NestGroup } from "./nesting";
+import { resolveSheetCutParams, type NestGroup } from "./nesting";
 import { bandLengthMm, canonicalPartId } from "./model";
 import { renderPartMatrixSvg, resolveSheetMatLabel } from "./labelTemplate";
 
@@ -992,15 +992,16 @@ export function operatorJobSheetHtml(opts: OperatorJobSheetOptions): string {
       const areaSheet = Math.max(1, sh.sheetW * sh.sheetH);
       const used = sh.placed.reduce((acc, pl) => acc + pl.w * pl.h, 0);
       const util = ((used / areaSheet) * 100).toFixed(1);
+      const cutParams = resolveSheetCutParams(sh, opts.settings);
       sheetRows.push(
-        `<tr><td class="num">#${sh.index + 1}</td><td>${escHtml(matLabel)}</td><td class="num">${grp.thickness} mm</td><td class="num">${Math.round(sh.sheetW)}×${Math.round(sh.sheetH)}</td><td class="num">${sh.placed.length}</td><td class="num">${util}%</td></tr>`,
+        `<tr><td class="num">#${sh.index + 1}</td><td>${escHtml(matLabel)}</td><td class="num">${grp.thickness} mm</td><td class="num">${Math.round(sh.sheetW)}×${Math.round(sh.sheetH)}</td><td class="num">${sh.placed.length}</td><td class="num">${util}%</td><td class="num"><strong>Ø${cutParams.bitMm}mm</strong> (${cutParams.gapMm.toFixed(2)} / m${cutParams.marginMm.toFixed(2)})</td></tr>`,
       );
     }
   }
   const sheetRowsHtml =
     sheetRows.length > 0
       ? sheetRows.join("")
-      : `<tr><td colspan="6" style="color:#64748b">${isAr ? "لا توجد ألواح معشقة" : "No nested sheets available"}</td></tr>`;
+      : `<tr><td colspan="7" style="color:#64748b">${isAr ? "لا توجد ألواح معشقة" : "No nested sheets available"}</td></tr>`;
 
   // Part rows with inline SVG QR matrix
   const partRowsHtml = opts.parts
@@ -1086,7 +1087,7 @@ export function operatorJobSheetHtml(opts: OperatorJobSheetOptions): string {
       <div>
         <h2>${isAr ? "جدول الألواح المعشقة" : "Nested Sheet Schedule"}</h2>
         <table>
-          <thead><tr><th>#</th><th>${isAr ? "الخامة" : "Material"}</th><th>${isAr ? "السماكة" : "Thk"}</th><th>${isAr ? "المقاس" : "Size (mm)"}</th><th>${isAr ? "قطع" : "Parts"}</th><th>${isAr ? "الكفاءة" : "Yield"}</th></tr></thead>
+          <thead><tr><th>#</th><th>${isAr ? "الخامة" : "Material"}</th><th>${isAr ? "السماكة" : "Thk"}</th><th>${isAr ? "المقاس" : "Size (mm)"}</th><th>${isAr ? "قطع" : "Parts"}</th><th>${isAr ? "الكفاءة" : "Yield"}</th><th>${isAr ? "الريشة / الهامش" : "Bit / Margin"}</th></tr></thead>
           <tbody>${sheetRowsHtml}</tbody>
         </table>
       </div>

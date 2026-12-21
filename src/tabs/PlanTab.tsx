@@ -28,6 +28,7 @@ import { CATALOG_DRAG_MIME, findCatalogPreset, type CatalogDragPayload } from ".
 import { useUiTheme } from "../lib/theme";
 import { getArchitecturalPalette, getCabinetCategoryColors, ROOM_LEGEND_ITEMS } from "../lib/roomPalette";
 import { plyMaterialOf } from "../lib/defaults";
+import { getCabinetTypeLabel } from "../lib/workshopTypes";
 import { contrastTextForHex } from "../lib/cabinetFinishes";
 import { Btn, Chip } from "../components/ui";
 import { ThreeCanvas } from "../components/ThreeCanvas";
@@ -651,7 +652,7 @@ export function PlanTab({
         const d = p.d * SCALE;
         const rect = `M${px},${py} L${px + w},${py} L${px + w},${py + d} L${px},${py + d} Z`;
         const shape = isCorner(p.cab.type) ? rect + ` M${px},${py} L${px + w},${py + d}` : rect;
-        return `<path d="${shape}" fill="none" stroke="#0f172a" stroke-width="1.2"/><text x="${px + 6}" y="${py + 16}" font-size="9">${esc(p.cab.name)}</text><text x="${px + 6}" y="${py + 28}" font-size="8">${Math.round(p.w)} x ${Math.round(p.d)} (${p.rotDeg}°)</text>`;
+        return `<path d="${shape}" fill="none" stroke="#0f172a" stroke-width="1.2"/><text x="${px + 6}" y="${py + 16}" font-size="9">${esc(p.cab.name)} · ${esc(getCabinetTypeLabel(p.cab.type))}</text><text x="${px + 6}" y="${py + 28}" font-size="8">${Math.round(p.w)} x ${Math.round(p.d)} (${p.rotDeg}°)</text>`;
       })
       .join("");
     const fillersSvg = activeFillers
@@ -1079,7 +1080,10 @@ export function PlanTab({
                   >
                     {p.cab.name}
                   </text>
-                  <text x={px + 5} y={py + 26} fill={textFill} fillOpacity={0.82} fontSize={9}>
+                  <text x={px + 5} y={py + 25} fill={textFill} fillOpacity={0.92} fontSize={8.8} fontWeight={600}>
+                    {getCabinetTypeLabel(p.cab.type)}
+                  </text>
+                  <text x={px + 5} y={py + 36} fill={textFill} fillOpacity={0.8} fontSize={8.5}>
                     {Math.round(p.w)}×{Math.round(p.d)} {p.rotDeg ? `· ${p.rotDeg}°` : ""}
                   </text>
                   <line

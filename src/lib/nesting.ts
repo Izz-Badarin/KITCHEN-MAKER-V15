@@ -220,6 +220,12 @@ export interface Offcut {
   h: number;
 }
 
+export type SheetBitDecisionReason =
+  | "group-6mm"
+  | "sheet-expand-6mm"
+  | "sheet-repack-6mm"
+  | "kept-4mm";
+
 export interface Sheet {
   index: number;
   key: string;
@@ -239,6 +245,70 @@ export interface Sheet {
   /** Number of bonus 115mm spare toe-kick strips salvaged from leftover plywood space. */
   spareKickCount?: number;
   strategy: string;
+  /** Auto-selected outer profile bit diameter for THIS sheet (4 or 6 mm). */
+  recommendedCutBitMm?: 4 | 6;
+  /** Actual verified part-to-part clearance gap on THIS sheet (mm, e.g. 4.01 or 6.01). */
+  effectiveGapMm?: number;
+  /** Actual guaranteed outer edge margin on THIS sheet (mm, e.g. 6.01, 4.01, or 10). */
+  effectiveMarginMm?: number;
+  /** Whether +10mm shift headroom is preserved on X and/or Y. */
+  headroomX?: boolean;
+  headroomY?: boolean;
+  /** Reason explaining why this sheet received 6mm or 4mm. */
+  bitDecisionReason?: SheetBitDecisionReason;
+}
+
+export interface ResolvedSheetCutParams {
+  bitMm: number;
+  gapMm: number;
+  marginMm: number;
+  headroomX: boolean;
+  headroomY: boolean;
+  reason?: SheetBitDecisionReason;
+  isAutoBit: boolean;
+}
+
+/** Single source of truth for a sheet's effective cut bit, gap, and outer margin. */
+export function resolveSheetCutParams(sheet: Sheet | null | undefined, S: Settings): ResolvedSheetCutParams {
+  const mode = S.cncSimulation?.cutBitMode ?? "auto-from-gap";
+  const baseMargin = Math.max(0, Number(S.sheetMargin ?? 4.01));
+  const baseGap = Math.max(0, Number(S.partClearance || (S.bitDiameter ? S.bitDiameter + 0.01 : 4.01)));
+  const baseBit = Number(S.bitDiameter || 4);
+  if (mode === "auto-from-gap" && sheet && (sheet.recommendedCutBitMm === 4 || sheet.recommendedCutBitMm === 6)) {
+    return {
+      bitMm: sheet.recommendedCutBitMm,
+      gapMm: sheet.effectiveGapMm ?? (sheet.recommendedCutBitMm === 6 ? 6.01 : 4.01),
+      marginMm: sheet.effectiveMarginMm ?? baseMargin,
+      headroomX: Boolean(sheet.headroomX),
+      headroomY: Boolean(sheet.headroomY),
+      reason: sheet.bitDecisionReason,
+      isAutoBit: true,
+    };
+  }
+  return {
+    bitMm: baseBit,
+    gapMm: baseGap,
+    marginMm: baseMargin,
+    headroomX: false,
+    headroomY: false,
+    reason: sheet?.bitDecisionReason,
+    isAutoBit: false,
+  };
+}
+
+export function formatSheetBitReason(reason: SheetBitDecisionReason | undefined): string {
+  switch (reason) {
+    case "group-6mm":
+      return "Whole group fit at 6mm with no extra sheets";
+    case "sheet-expand-6mm":
+      return "Expanded gaps in place from 4.01mm to 6.01mm";
+    case "sheet-repack-6mm":
+      return "Repacked this sheet at 6.01mm (all parts fit)";
+    case "kept-4mm":
+      return "Kept 4mm (tight sheet — 6.01mm would not fit)";
+    default:
+      return "Standard cut bit setting";
+  }
 }
 
 export interface UnplacedPart {
@@ -3422,11 +3492,12 @@ export interface SheetShiftSlack {
 export function computeSheetShiftSlack(sheet: Sheet, S: Settings): SheetShiftSlack {
   const W = sheet.sheetW || S.sheetW;
   const H = sheet.sheetH || S.sheetH;
+  const cutParams = resolveSheetCutParams(sheet, S);
   const bitSafe =
-    typeof S.bitDiameter === "number" && Number.isFinite(S.bitDiameter) && S.bitDiameter > 0
-      ? Number((S.bitDiameter + 0.01).toFixed(2))
+    typeof cutParams.bitMm === "number" && Number.isFinite(cutParams.bitMm) && cutParams.bitMm > 0
+      ? Number((cutParams.bitMm + 0.01).toFixed(2))
       : 0;
-  const minEdge = Math.max(NEST_OTHER_EDGE_CLEARANCE, S.sheetMargin ?? 0, bitSafe);
+  const minEdge = Math.max(NEST_OTHER_EDGE_CLEARANCE, cutParams.marginMm, bitSafe);
   if (!sheet.placed.length) {
     return {
       minEdge,
@@ -3619,6 +3690,296 @@ function optimizeSheetsBottomLeft(sheets: Sheet[], S: Settings) {
   sheets.forEach((sheet) => optimizeSheetBottomLeftMargin(sheet, S));
 }
 
+/* ---- smart automatic 6mm vs 4mm cut-bit optimization ---- */
+
+const SMART_BIT_4_GAP = 4.01;
+const SMART_BIT_6_GAP = 6.01;
+
+function hasEnabled6mmRouterInSettings(S: Settings): boolean {
+  const profiles = S.machineProfiles;
+  if (!profiles?.length) return true;
+  const active = profiles.find((p) => p.id === S.activeMachineProfileId) ?? profiles[0];
+  if (!active?.tools?.length) return true;
+  return active.tools.some(
+    (t) => t.enabled && t.kind === "router" && t.toolShape !== "ball-nose" && Math.abs(t.diameter - 6) <= 0.15,
+  );
+}
+
+function shouldAutoOptimize6mm(S: Settings): boolean {
+  const mode = S.cncSimulation?.cutBitMode ?? "auto-from-gap";
+  if (mode !== "auto-from-gap") return false;
+  const curGap = Number(S.partClearance || 4.01);
+  // Respect explicit large custom gaps (e.g. 8mm / 10mm) and only auto-optimize 4mm<->6mm range
+  if (curGap > 5.5 && Math.abs(curGap - SMART_BIT_6_GAP) > 0.15) return false;
+  return hasEnabled6mmRouterInSettings(S);
+}
+
+function measurePlacedHeadroom(
+  placed: PlacedPart[],
+  W: number,
+  H: number,
+  baseMargin: number,
+  minEdge: number,
+): { headroomX: boolean; headroomY: boolean } {
+  if (!placed.length) return { headroomX: true, headroomY: true };
+  let minLeft = Infinity;
+  let minBottom = Infinity;
+  let maxRight = -Infinity;
+  let maxTop = -Infinity;
+  for (const p of placed) {
+    const l = baseMargin + p.x;
+    const b = baseMargin + p.y;
+    const r = l + p.w;
+    const t = b + p.h;
+    if (l < minLeft) minLeft = l;
+    if (b < minBottom) minBottom = b;
+    if (r > maxRight) maxRight = r;
+    if (t > maxTop) maxTop = t;
+  }
+  const slackRight = Math.max(0, W - minEdge - maxRight);
+  const slackTop = Math.max(0, H - minEdge - maxTop);
+  const EPS = 0.05;
+  return {
+    headroomX: minLeft >= minEdge - EPS && slackRight + EPS >= NEST_SHIFT_HEADROOM_MM,
+    headroomY: minBottom >= minEdge - EPS && slackTop + EPS >= NEST_SHIFT_HEADROOM_MM,
+  };
+}
+
+function stampSheetBitMeta(
+  sheet: Sheet,
+  baseMargin: number,
+  bitMm: 4 | 6,
+  gapMm: number,
+  marginMm: number,
+  reason: SheetBitDecisionReason,
+): void {
+  const W = sheet.sheetW || 1220;
+  const H = sheet.sheetH || 2440;
+  const { headroomX, headroomY } = measurePlacedHeadroom(sheet.placed, W, H, baseMargin, marginMm);
+  sheet.recommendedCutBitMm = bitMm;
+  sheet.effectiveGapMm = Number(gapMm.toFixed(2));
+  sheet.effectiveMarginMm = Number(marginMm.toFixed(2));
+  sheet.headroomX = headroomX;
+  sheet.headroomY = headroomY;
+  sheet.bitDecisionReason = reason;
+}
+
+/**
+ * Deterministic in-place gap expansion: preserves the existing layout order and nudges
+ * parts apart only as far as needed to satisfy `targetGap` within the requested outer margins.
+ * Returns null if any part overlaps or overflows the sheet bounds.
+ */
+function tryExpandSheetInPlace(
+  sheet: Sheet,
+  W: number,
+  H: number,
+  baseMargin: number,
+  targetGap: number,
+  leftEdge: number,
+  rightEdge: number,
+  bottomEdge: number,
+  topEdge: number,
+): PlacedPart[] | null {
+  const n = sheet.placed.length;
+  if (n === 0) return [];
+  const EPS = 1e-3;
+  const maxX = W - rightEdge;
+  const maxY = H - topEdge;
+
+  // Real board coordinates
+  const rx = sheet.placed.map((p) => Math.max(leftEdge, baseMargin + p.x));
+  const ry = sheet.placed.map((p) => Math.max(bottomEdge, baseMargin + p.y));
+  const rw = sheet.placed.map((p) => p.w);
+  const rh = sheet.placed.map((p) => p.h);
+
+  // Record original separation axis between each pair so we preserve rows/columns cleanly
+  const origDx = sheet.placed.map((p) => baseMargin + p.x);
+  const origDy = sheet.placed.map((p) => baseMargin + p.y);
+
+  for (let sweep = 0; sweep < 32; sweep++) {
+    let moved = false;
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 1; j < n; j++) {
+        // Compute current positive gap on X and Y (negative means overlapping on that axis)
+        const sepX = rx[i] <= rx[j] ? rx[j] - (rx[i] + rw[i]) : rx[i] - (rx[j] + rw[j]);
+        const sepY = ry[i] <= ry[j] ? ry[j] - (ry[i] + rh[i]) : ry[i] - (ry[j] + rh[j]);
+        if (sepX >= targetGap - EPS || sepY >= targetGap - EPS) continue;
+
+        // Decide whether to push apart horizontally or vertically based on original layout
+        const oSepX = origDx[i] <= origDx[j] ? origDx[j] - (origDx[i] + rw[i]) : origDx[i] - (origDx[j] + rw[j]);
+        const oSepY = origDy[i] <= origDy[j] ? origDy[j] - (origDy[i] + rh[i]) : origDy[i] - (origDy[j] + rh[j]);
+        const pushX = oSepX >= oSepY;
+
+        if (pushX) {
+          const push = targetGap - sepX + 0.002;
+          if (origDx[i] <= origDx[j]) rx[j] += push;
+          else rx[i] += push;
+        } else {
+          const push = targetGap - sepY + 0.002;
+          if (origDy[i] <= origDy[j]) ry[j] += push;
+          else ry[i] += push;
+        }
+        moved = true;
+      }
+    }
+    if (!moved) break;
+  }
+
+  // Bounds & strict collision verification
+  for (let i = 0; i < n; i++) {
+    if (rx[i] < leftEdge - EPS || ry[i] < bottomEdge - EPS) return null;
+    if (rx[i] + rw[i] > maxX + EPS || ry[i] + rh[i] > maxY + EPS) return null;
+  }
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 1; j < n; j++) {
+      const sepX = rx[i] <= rx[j] ? rx[j] - (rx[i] + rw[i]) : rx[i] - (rx[j] + rw[j]);
+      const sepY = ry[i] <= ry[j] ? ry[j] - (ry[i] + rh[i]) : ry[i] - (ry[j] + rh[j]);
+      if (sepX < targetGap - 0.02 && sepY < targetGap - 0.02) return null;
+    }
+  }
+
+  return sheet.placed.map((p, i) => ({
+    ...p,
+    x: Number((rx[i] - baseMargin).toFixed(2)),
+    y: Number((ry[i] - baseMargin).toFixed(2)),
+  }));
+}
+
+interface EdgeCandidate {
+  left: number;
+  right: number;
+  bottom: number;
+  top: number;
+  marginMm: number;
+}
+
+function buildMarginHeadroomCandidates(prevMargin: number, newMargin: number): EdgeCandidate[] {
+  const margins =
+    Math.abs(newMargin - prevMargin) > 0.05 ? [newMargin, prevMargin] : [newMargin];
+  const out: EdgeCandidate[] = [];
+  for (const m of margins) {
+    const t = Math.max(NEST_BOTTOM_LEFT_TARGET_MARGIN, m);
+    const far = Number((m + NEST_SHIFT_HEADROOM_MM).toFixed(2));
+    // Priority: +10mm X & Y headroom -> X only -> Y only -> tight
+    out.push({ left: t, right: far, bottom: t, top: far, marginMm: m });
+    out.push({ left: t, right: far, bottom: t, top: m, marginMm: m });
+    out.push({ left: m, right: far, bottom: m, top: m, marginMm: m });
+    out.push({ left: t, right: m, bottom: t, top: far, marginMm: m });
+    out.push({ left: m, right: m, bottom: m, top: far, marginMm: m });
+    out.push({ left: t, right: m, bottom: t, top: m, marginMm: m });
+    out.push({ left: m, right: m, bottom: m, top: m, marginMm: m });
+  }
+  return out;
+}
+
+/**
+ * Stage 2 per-sheet optimizer: tries upgrading a single 4mm sheet to 6.01mm gap.
+ * Pass A: Expand gaps in place (preserving arrangement) across margin/headroom priority ladder.
+ * Pass B: If expansion overflows, repack ONLY this sheet's parts at 6.01mm across the same ladder.
+ * Always keeps all parts on this sheet with zero collisions; never adds a sheet.
+ */
+function tryUpgradeSingleSheetTo6mm(sheet: Sheet, S: Settings): void {
+  const baseMargin = Math.max(0, Number(S.sheetMargin ?? NEST_OTHER_EDGE_CLEARANCE));
+  const prevMargin = Math.max(NEST_OTHER_EDGE_CLEARANCE, baseMargin);
+  const newMargin = Math.max(SMART_BIT_6_GAP, prevMargin);
+
+  if (!sheet.placed.length) {
+    stampSheetBitMeta(sheet, baseMargin, 4, SMART_BIT_4_GAP, prevMargin, "kept-4mm");
+    return;
+  }
+
+  const W = sheet.sheetW || S.sheetW;
+  const H = sheet.sheetH || S.sheetH;
+  const candidates = buildMarginHeadroomCandidates(prevMargin, newMargin);
+
+  // Pass A: expand existing layout in place first
+  for (const cand of candidates) {
+    const expanded = tryExpandSheetInPlace(
+      sheet,
+      W,
+      H,
+      baseMargin,
+      SMART_BIT_6_GAP,
+      cand.left,
+      cand.right,
+      cand.bottom,
+      cand.top,
+    );
+    if (expanded) {
+      sheet.placed = expanded;
+      refreshSheetOffcutsInBounds(
+        sheet,
+        0,
+        0,
+        cand.marginMm - baseMargin,
+        cand.marginMm - baseMargin,
+        W - cand.marginMm - baseMargin,
+        H - cand.marginMm - baseMargin,
+        S.minOffcut,
+      );
+      stampSheetBitMeta(sheet, baseMargin, 6, SMART_BIT_6_GAP, cand.marginMm, "sheet-expand-6mm");
+      return;
+    }
+  }
+
+  // Pass B: repack ONLY this sheet's parts at 6.01mm gap
+  for (const cand of candidates) {
+    const S6: Settings = {
+      ...S,
+      bitDiameter: 6,
+      partClearance: SMART_BIT_6_GAP,
+      sheetMargin: cand.marginMm,
+    };
+    const repacked = tryRepackSingleSheetWithEdges(
+      sheet,
+      W,
+      H,
+      cand.left,
+      cand.right,
+      cand.bottom,
+      cand.top,
+      S6,
+    );
+    if (repacked && repacked.placed.length === sheet.placed.length) {
+      const marginShift = cand.marginMm - baseMargin;
+      sheet.placed = repacked.placed.map((p) => ({
+        ...p,
+        x: Number((p.x + marginShift).toFixed(2)),
+        y: Number((p.y + marginShift).toFixed(2)),
+      }));
+      sheet.offcuts = repacked.offcuts.map((o) => ({
+        ...o,
+        x: Number((o.x + marginShift).toFixed(2)),
+        y: Number((o.y + marginShift).toFixed(2)),
+      }));
+      refreshSheetOffcutsInBounds(
+        sheet,
+        0,
+        0,
+        cand.marginMm - baseMargin,
+        cand.marginMm - baseMargin,
+        W - cand.marginMm - baseMargin,
+        H - cand.marginMm - baseMargin,
+        S.minOffcut,
+      );
+      stampSheetBitMeta(sheet, baseMargin, 6, SMART_BIT_6_GAP, cand.marginMm, "sheet-repack-6mm");
+      return;
+    }
+  }
+
+  // Fallback: stay on 4mm safely
+  stampSheetBitMeta(sheet, baseMargin, 4, SMART_BIT_4_GAP, prevMargin, "kept-4mm");
+}
+
+function shiftGroupCoordinates(g: NestGroup, fromMargin: number, toMargin: number): void {
+  const delta = fromMargin - toMargin;
+  if (Math.abs(delta) <= 1e-6) return;
+  for (const s of g.sheets) {
+    s.placed = s.placed.map((p) => ({ ...p, x: Number((p.x + delta).toFixed(2)), y: Number((p.y + delta).toFixed(2)) }));
+    s.offcuts = s.offcuts.map((o) => ({ ...o, x: Number((o.x + delta).toFixed(2)), y: Number((o.y + delta).toFixed(2)) }));
+  }
+}
+
 /* ---- async API with live progress/snapshots and stop support ---- */
 
 export interface NestRunProgress {
@@ -3641,16 +4002,22 @@ export async function runNesting(
   const entries = [...groupParts(parts, S).entries()];
   const total = entries.length;
   let done = 0;
-  for (const [key, plist] of entries) {
-    if (shouldStop()) break;
-    onProgress({ running: true, phase: `Optimizing ${key} …`, done, total, groups: [...groups] });
-    await yield0();
-    const clr = S.partClearance || S.bitDiameter * 1.05;
-    const rawItems = padItemsForSlideGroove(expand(plist, S), clr);
-    const dims = dimsForGroup(key, S);
+  const auto6mmEnabled = shouldAutoOptimize6mm(S);
+  const baseMargin = Math.max(0, Number(S.sheetMargin ?? NEST_OTHER_EDGE_CLEARANCE));
+
+  const packSingleGroup = async (
+    key: string,
+    plist: Part[],
+    runS: Settings,
+    labelPrefix: string,
+    budgetCapMs?: number,
+  ): Promise<{ group: NestGroup; rawItems: Item[]; offcutSheets: Sheet[] }> => {
+    const clr = runS.partClearance || runS.bitDiameter * 1.05;
+    const rawItems = padItemsForSlideGroove(expand(plist, runS), clr);
+    const dims = dimsForGroup(key, runS);
     const orientedForStock = orientItemsForSheet(rawItems, dims);
-    const direction = chooseNestDirection(orientedForStock, dims, S);
-    const { offcutSheets, remaining } = prepackSavedOffcuts(rawItems, key, S, direction);
+    const direction = chooseNestDirection(orientedForStock, dims, runS);
+    const { offcutSheets, remaining } = prepackSavedOffcuts(rawItems, key, runS, direction);
     const remainingOriented = orientItemsForSheet(remaining, dims);
     const runDirRawAsync = async (
       itemsList: Item[],
@@ -3659,7 +4026,10 @@ export async function runNesting(
       phaseLabel?: string,
     ): Promise<{ group: NestGroup; S2: Settings }> => {
       const itemsInFrame = dir === "Y" ? itemsList.map((i) => ({ ...i, w: i.h, h: i.w })) : itemsList;
-      const S2 = makeFrameSettings(S, dims, dir);
+      const S2 = makeFrameSettings(runS, dims, dir);
+      const effectiveBudget = budgetCapMs != null
+        ? Math.min(budgetCapMs, budgetOverrideMs ?? Math.max(300, runS.timeBudget * 1000))
+        : budgetOverrideMs;
       const res = await nestGroupBudget(
         itemsInFrame,
         key,
@@ -3669,7 +4039,7 @@ export async function runNesting(
           if (shouldStop()) return;
           onProgress({
             running: true,
-            phase: `${phaseLabel ?? `Optimizing ${key}`} (${dir}) — testing layout ${strategyDone}/${strategyTotal}`,
+            phase: `${phaseLabel ?? `${labelPrefix} ${key}`} (${dir}) — testing layout ${strategyDone}/${strategyTotal}`,
             done,
             total,
             strategyDone,
@@ -3677,7 +4047,7 @@ export async function runNesting(
             groups: [...groups],
           });
         },
-        budgetOverrideMs,
+        effectiveBudget,
       );
       res.clampAxis = dir;
       return { group: res, S2 };
@@ -3689,7 +4059,7 @@ export async function runNesting(
         s.sheetH = dims.h;
       });
       if (res.clampAxis === "Y") untransposeGroup(res);
-      optimizeSheetsBottomLeft(res.sheets, S);
+      optimizeSheetsBottomLeft(res.sheets, runS);
       return res;
     };
     let g: NestGroup;
@@ -3711,16 +4081,15 @@ export async function runNesting(
       };
     } else {
       const altDir: Settings["nestDirection"] = direction === "X" ? "Y" : "X";
-      const canCapKicks = S.kickInNesting !== false && S.kickFitExistingSheets !== false;
+      const canCapKicks = runS.kickInNesting !== false && runS.kickFitExistingSheets !== false;
       const mainOriented = canCapKicks ? remainingOriented.filter((it) => !isToeKickPart(it.part)) : [];
       const kickOriented = canCapKicks ? remainingOriented.filter((it) => isToeKickPart(it.part)) : [];
 
       if (canCapKicks && mainOriented.length > 0 && kickOriented.length > 0) {
-        // Main-first packing with FULL budget: lock exact minimum sheet count N from main parts ONLY
-        // so toe kicks can NEVER increase the sheet count to N + 1.
         const dirsToTry: Settings["nestDirection"][] = [direction];
-        if (fitsInDirection(mainOriented, dims, S, altDir) > 0) dirsToTry.push(altDir);
-        const perAxisBudgetMs = dirsToTry.length > 1 ? Math.max(250, Math.floor((Math.max(300, S.timeBudget * 1000)) / 2)) : undefined;
+        if (fitsInDirection(mainOriented, dims, runS, altDir) > 0) dirsToTry.push(altDir);
+        const rawBudget = budgetCapMs ?? Math.max(300, runS.timeBudget * 1000);
+        const perAxisBudgetMs = dirsToTry.length > 1 ? Math.max(250, Math.floor(rawBudget / 2)) : undefined;
 
         let bestMainRaw: { group: NestGroup; S2: Settings; dir: Settings["nestDirection"] } | null = null;
         let bestCapped: ReturnType<typeof fitBestToeKicksIntoMainSheets> = null;
@@ -3728,7 +4097,7 @@ export async function runNesting(
 
         for (const dir of dirsToTry) {
           if (shouldStop()) break;
-          const mainRaw = await runDirRawAsync(mainOriented, dir, perAxisBudgetMs, `Optimizing main parts (${key})`);
+          const mainRaw = await runDirRawAsync(mainOriented, dir, perAxisBudgetMs, `${labelPrefix} main parts (${key})`);
           if (!mainRaw.group.sheets.length) continue;
           const mUnplaced = mainRaw.group.unplaced;
           const bestUnplaced = bestMainRaw ? bestMainRaw.group.unplaced : Infinity;
@@ -3760,7 +4129,7 @@ export async function runNesting(
             dir,
             dims,
             mainRaw.group.sheets.length,
-            S,
+            runS,
           );
           if (!capped) continue;
           const betterCap =
@@ -3773,7 +4142,7 @@ export async function runNesting(
 
         if (bestCapped) {
           if (bestCapped.deferredCount > 0) {
-            const usableBase = usableSheetSize(dims.w, dims.h, S);
+            const usableBase = usableSheetSize(dims.w, dims.h, runS);
             const allRealArea = remainingOriented.reduce((sum, it) => sum + it.w * it.h, 0);
             const minExtra = Math.max(
               1,
@@ -3785,7 +4154,6 @@ export async function runNesting(
           }
           g = bestCapped.group;
         } else if (bestMainRaw) {
-          // Strict safety fallback: keep main-part sheet count N and defer toe kicks instead of adding a sheet
           const fallbackGroup = finalizeDirAsync({ group: bestMainRaw.group, S2: bestMainRaw.S2 });
           fallbackGroup.deferredParts = toDeferredParts(kickOriented);
           fallbackGroup.kickCapSheetsSaved = 1;
@@ -3794,8 +4162,9 @@ export async function runNesting(
           g = finalizeDirAsync(await runDirRawAsync(remainingOriented, direction));
         }
       } else {
-        const canRunAlt = fitsInDirection(remainingOriented, dims, S, altDir) > 0;
-        const perAxisBudgetMs = canRunAlt ? Math.max(250, Math.floor((Math.max(300, S.timeBudget * 1000)) / 2)) : undefined;
+        const canRunAlt = fitsInDirection(remainingOriented, dims, runS, altDir) > 0;
+        const rawBudget = budgetCapMs ?? Math.max(300, runS.timeBudget * 1000);
+        const perAxisBudgetMs = canRunAlt ? Math.max(250, Math.floor(rawBudget / 2)) : undefined;
         g = finalizeDirAsync(await runDirRawAsync(remainingOriented, direction, perAxisBudgetMs));
         if (!shouldStop() && canRunAlt) {
           const alt = finalizeDirAsync(await runDirRawAsync(remainingOriented, altDir, perAxisBudgetMs));
@@ -3805,7 +4174,89 @@ export async function runNesting(
 
       if (!g.strategy.endsWith("]")) g.strategy = `${g.strategy} [${g.clampAxis}]`;
     }
-    g = fillQarnawiSpareToeKicks(unpadGroupSlideGrooves(finalizeGroupWithOffcuts(g, offcutSheets, rawItems), S), S);
+    return { group: g, rawItems, offcutSheets };
+  };
+
+  for (const [key, plist] of entries) {
+    if (shouldStop()) break;
+    onProgress({ running: true, phase: `Optimizing ${key} …`, done, total, groups: [...groups] });
+    await yield0();
+
+    let chosenPack: { group: NestGroup; rawItems: Item[]; offcutSheets: Sheet[] };
+
+    if (auto6mmEnabled) {
+      const prevMargin = Math.max(NEST_OTHER_EDGE_CLEARANCE, baseMargin);
+      const newMargin = Math.max(SMART_BIT_6_GAP, prevMargin);
+
+      // Baseline 4.01mm nest
+      const S4: Settings = { ...S, bitDiameter: 4, partClearance: SMART_BIT_4_GAP };
+      const basePack = await packSingleGroup(key, plist, S4, "Optimizing (4mm)");
+      const baseGroupFinal = unpadGroupSlideGrooves(
+        finalizeGroupWithOffcuts(basePack.group, basePack.offcutSheets, basePack.rawItems),
+        S4,
+      );
+      let usedGroup6mm = false;
+      let chosenMargin6 = newMargin;
+
+      if (!shouldStop() && baseGroupFinal.sheets.length > 0) {
+        onProgress({ running: true, phase: `Checking faster 6mm fit for ${key} …`, done, total, groups: [...groups] });
+        await yield0();
+
+        const testBudgetMs = Math.min(1800, Math.max(450, S.timeBudget * 600));
+        // Try 6.01mm gap with >=6.01mm margin first; if it adds a sheet, retry with previous margin
+        const marginTries = Math.abs(newMargin - prevMargin) > 0.05 ? [newMargin, prevMargin] : [newMargin];
+        for (const tryMargin of marginTries) {
+          if (shouldStop()) break;
+          const S6: Settings = { ...S, bitDiameter: 6, partClearance: SMART_BIT_6_GAP, sheetMargin: tryMargin };
+          const candPack = await packSingleGroup(key, plist, S6, "Checking 6mm fit", testBudgetMs);
+          const candFinal = unpadGroupSlideGrooves(
+            finalizeGroupWithOffcuts(candPack.group, candPack.offcutSheets, candPack.rawItems),
+            S6,
+          );
+          if (
+            candFinal.sheets.length === baseGroupFinal.sheets.length &&
+            candFinal.unplaced <= baseGroupFinal.unplaced
+          ) {
+            shiftGroupCoordinates(candFinal, tryMargin, baseMargin);
+            candFinal.sheets.forEach((s) =>
+              stampSheetBitMeta(s, baseMargin, 6, SMART_BIT_6_GAP, tryMargin, "group-6mm"),
+            );
+            chosenPack = { group: candFinal, rawItems: candPack.rawItems, offcutSheets: [] };
+            usedGroup6mm = true;
+            chosenMargin6 = tryMargin;
+            break;
+          }
+        }
+      }
+
+      if (!usedGroup6mm) {
+        // Stage 2: Keep 4mm baseline, then try upgrading EVERY individual sheet to 6.01mm
+        onProgress({ running: true, phase: `Checking each sheet for 6mm upgrade (${key}) …`, done, total, groups: [...groups] });
+        await yield0();
+        for (const s of baseGroupFinal.sheets) {
+          tryUpgradeSingleSheetTo6mm(s, S);
+        }
+        chosenPack = { group: baseGroupFinal, rawItems: basePack.rawItems, offcutSheets: [] };
+      } else {
+        // Ensure strategy label reflects automatic 6mm upgrade clearly
+        const grp = chosenPack!.group;
+        if (!grp.strategy.includes("6mm")) {
+          grp.strategy =
+            chosenMargin6 >= SMART_BIT_6_GAP - 0.01
+              ? `${grp.strategy} · 6mm`
+              : `${grp.strategy} · 6mm (prev margin)`;
+        }
+      }
+    } else {
+      const stdPack = await packSingleGroup(key, plist, S, "Optimizing");
+      const stdFinal = unpadGroupSlideGrooves(
+        finalizeGroupWithOffcuts(stdPack.group, stdPack.offcutSheets, stdPack.rawItems),
+        S,
+      );
+      chosenPack = { group: stdFinal, rawItems: stdPack.rawItems, offcutSheets: [] };
+    }
+
+    const g = fillQarnawiSpareToeKicks(chosenPack!.group, S);
     groups.push(stampGroupInstanceKeys(g));
     done++;
     onProgress({ running: true, phase: `Finished ${key} — ${g.sheets.length} sheet(s), ${(g.avgUtil * 100).toFixed(1)}% util (${g.strategy})`, done, total, groups: [...groups] });
@@ -4138,16 +4589,19 @@ export function evaluateSheetPlacements(
 ): { collidingIndices: Set<number>; outOfBoundsIndices: Set<number> } {
   const SW = sheet.sheetW || S.sheetW;
   const SH = sheet.sheetH || S.sheetH;
-  const useW = SW - 2 * S.sheetMargin;
-  const useH = SH - 2 * S.sheetMargin;
+  const cutParams = resolveSheetCutParams(sheet, S);
+  const baseMargin = S.sheetMargin ?? 0;
+  const effMargin = cutParams.marginMm;
   const collidingIndices = new Set<number>();
   const outOfBoundsIndices = new Set<number>();
   const EPS = 0.05;
-  const clrSep = S.partClearance > 0.25 ? Math.max(0, S.partClearance - 0.15) : -0.05;
+  const clrSep = cutParams.gapMm > 0.25 ? Math.max(0, cutParams.gapMm - 0.15) : -0.05;
 
   for (let i = 0; i < sheet.placed.length; i++) {
     const a = sheet.placed[i];
-    if (a.x < -EPS || a.y < -EPS || a.x + a.w > useW + EPS || a.y + a.h > useH + EPS) {
+    const bl = baseMargin + a.x;
+    const bb = baseMargin + a.y;
+    if (bl < effMargin - EPS || bb < effMargin - EPS || bl + a.w > SW - effMargin + EPS || bb + a.h > SH - effMargin + EPS) {
       outOfBoundsIndices.add(i);
     }
     for (let j = i + 1; j < sheet.placed.length; j++) {

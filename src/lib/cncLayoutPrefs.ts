@@ -9,16 +9,23 @@ export interface CncLayoutPrefs {
   rightInspector: boolean;
   bottomPanel: boolean;
   cutBannerExpanded: boolean;
+  leftWidth?: number;
+  rightWidth?: number;
 }
 
 export const CNC_LAYOUT_STORAGE_KEY = "cnc_output_layout_v1";
 
+export const DEFAULT_CNC_LEFT_WIDTH = 316;
+export const DEFAULT_CNC_RIGHT_WIDTH = 376;
+
 export const DEFAULT_CNC_LAYOUT_PREFS: CncLayoutPrefs = {
   topRibbon: true,
-  leftTree: false,
-  rightInspector: false,
+  leftTree: true,
+  rightInspector: true,
   bottomPanel: false,
   cutBannerExpanded: false,
+  leftWidth: DEFAULT_CNC_LEFT_WIDTH,
+  rightWidth: DEFAULT_CNC_RIGHT_WIDTH,
 };
 
 export function loadCncLayoutPrefs(): CncLayoutPrefs {
@@ -34,6 +41,12 @@ export function loadCncLayoutPrefs(): CncLayoutPrefs {
       bottomPanel: typeof parsed.bottomPanel === "boolean" ? parsed.bottomPanel : DEFAULT_CNC_LAYOUT_PREFS.bottomPanel,
       cutBannerExpanded:
         typeof parsed.cutBannerExpanded === "boolean" ? parsed.cutBannerExpanded : DEFAULT_CNC_LAYOUT_PREFS.cutBannerExpanded,
+      leftWidth: typeof parsed.leftWidth === "number" && parsed.leftWidth >= 240 && parsed.leftWidth <= 520
+        ? parsed.leftWidth
+        : DEFAULT_CNC_LEFT_WIDTH,
+      rightWidth: typeof parsed.rightWidth === "number" && parsed.rightWidth >= 290 && parsed.rightWidth <= 560
+        ? parsed.rightWidth
+        : DEFAULT_CNC_RIGHT_WIDTH,
     };
   } catch {
     return DEFAULT_CNC_LAYOUT_PREFS;

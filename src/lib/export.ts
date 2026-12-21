@@ -24,7 +24,7 @@ import {
   glassDoorRefs as modelGlassDoorRefs,
 } from "./model";
 import { countertopBomRows, fittingHardwareBom } from "./polyboard";
-import { grainAxisOnSheet, nestParts, type NestGroup } from "./nesting";
+import { grainAxisOnSheet, nestParts, resolveSheetCutParams, type NestGroup } from "./nesting";
 import { layoutCabs, panelPositions } from "./layout2d";
 import { plyMaterialById, partMatName, resolveLabelTemplate, SETTINGS_VERSION, wastePctOf, applyWaste, bomOrderQty, type LibraryItem } from "./defaults";
 import { bomCostKey, formatBomMoney, normalizeBomCurrency } from "./bomCosting";
@@ -35,6 +35,7 @@ import {
   renderPartLabelCardHtml,
   resolveSheetMatLabel,
 } from "./labelTemplate";
+import { getCabinetTypePrintLabel } from "./workshopTypes";
 import { emitToast } from "./toast";
 
 const allParts = (c: Cabinet[], S: Settings, ov: GrainOverrides = {}, panels: PanelItem[] = [], rot: RotationOverrides = {}, skip: SkipNestOverrides = {}, size: SizeOverrides = {}, cutList: CutListOverrides = {}) =>
@@ -333,11 +334,12 @@ export function drillingCsv(cabs: Cabinet[], S: Settings, ov: GrainOverrides = {
 
 /* ---------------- nesting csv ---------------- */
 export function nestingCsv(cabs: Cabinet[], S: Settings, panels: PanelItem[] = [], ov: GrainOverrides = {}, rot: RotationOverrides = {}, skip: SkipNestOverrides = {}, size: SizeOverrides = {}, cutList: CutListOverrides = {}): string {
-  const rows: (string | number)[][] = [["Sheet group", "Sheet #", "Cut-list #", "Cabinet", "Part", "X mm", "Y mm", "W mm", "H mm", "Rotated", "Grain axis on sheet"]];
+  const cabTypeMap = new Map<string, string>(cabs.map((c) => [c.id, getCabinetTypePrintLabel(c.type)]));
+  const rows: (string | number)[][] = [["Sheet group", "Sheet #", "Cut-list #", "Cabinet", "Type", "Part", "X mm", "Y mm", "W mm", "H mm", "Rotated", "Grain axis on sheet"]];
   nestParts(allParts(cabs, S, ov, panels, rot, skip, size, cutList), S).forEach((g) =>
     g.sheets.forEach((s) =>
       s.placed.forEach((pp) =>
-        rows.push([g.key, s.index + 1, pp.part.partNumber ?? "", pp.part.cabName, pp.part.name, pp.x, pp.y, pp.w, pp.h, pp.rotated ? "yes" : "no", grainAxisOnSheet(pp.part, pp.rotated)]),
+        rows.push([g.key, s.index + 1, pp.part.partNumber ?? "", pp.part.cabName, cabTypeMap.get(pp.part.cabId) ?? "PANEL", pp.part.name, pp.x, pp.y, pp.w, pp.h, pp.rotated ? "yes" : "no", grainAxisOnSheet(pp.part, pp.rotated)]),
       ),
     ),
   );
@@ -347,19 +349,24 @@ export function nestingCsv(cabs: Cabinet[], S: Settings, panels: PanelItem[] = [
 /* ---------------- HTML / print ---------------- */
 export function cutListHtml(cabs: Cabinet[], S: Settings, ov: GrainOverrides = {}, panels: PanelItem[] = [], rot: RotationOverrides = {}, size: SizeOverrides = {}, cutList: CutListOverrides = {}): string {
   const parts = allParts(cabs, S, ov, panels, rot, {}, size, cutList);
+  const cabTypeMap = new Map<string, string>(cabs.map((c) => [c.id, getCabinetTypePrintLabel(c.type)]));
   const trs = parts
     .map(
-      (p, i) => `<tr><td>${p.partNumber ?? i + 1}</td><td>${escH(p.cabName)}</td><td>${escH(p.name)}</td><td>${escH(matLabel(S, p))}</td>
-      <td>${p.thickness}</td><td>${p.w}</td><td>${p.h}</td><td>${p.qty}</td><td>${escH(bandStr(p.band))}</td><td>${((bandLengthMm(p) * p.qty) / 1000).toFixed(2)}</td><td>${p.holes.length * p.qty}</td></tr>`,
+      (p, i) => {
+        const typeLabel = cabTypeMap.get(p.cabId) ?? "PANEL";
+        return `<tr><td>${p.partNumber ?? i + 1}</td><td>${escH(p.cabName)}</td><td><span class="type-pill">${escH(typeLabel)}</span></td><td>${escH(p.name)}</td><td>${escH(matLabel(S, p))}</td>
+      <td>${p.thickness}</td><td>${p.w}</td><td>${p.h}</td><td>${p.qty}</td><td>${escH(bandStr(p.band))}</td><td>${((bandLengthMm(p) * p.qty) / 1000).toFixed(2)}</td><td>${p.holes.length * p.qty}</td></tr>`;
+      },
     )
     .join("");
   return `<!doctype html><html><head><meta charset="utf-8"><title>Cut list</title>
   <style>body{font-family:Arial,Helvetica,sans-serif;color:#111;padding:28px;font-size:12px}
   h1{font-size:20px} table{border-collapse:collapse;width:100%;margin-top:12px}
-  th,td{border:1px solid #999;padding:4px 8px;text-align:left} th{background:#eee}</style></head>
+  th,td{border:1px solid #999;padding:4px 8px;text-align:left} th{background:#eee}
+  .type-pill{display:inline-block;background:#0f172a;color:#fff;font-size:10px;font-weight:800;letter-spacing:.04em;padding:2px 6px;border-radius:3px;white-space:nowrap}</style></head>
   <body><h1>CNC Cabinet Generator — Cut List</h1>
   <p>Generated ${new Date().toLocaleString()} · ${cabs.length} cabinets · ${parts.reduce((a, p) => a + p.qty, 0)} parts</p>
-  <table><thead><tr><th>#</th><th>Cabinet</th><th>Part</th><th>Material</th><th>Thk</th><th>Length</th><th>Width</th><th>Qty</th><th>Banding</th><th>Bend (m)</th><th>Holes</th></tr></thead>
+  <table><thead><tr><th>#</th><th>Cabinet</th><th>Type</th><th>Part</th><th>Material</th><th>Thk</th><th>Length</th><th>Width</th><th>Qty</th><th>Banding</th><th>Bend (m)</th><th>Holes</th></tr></thead>
   <tbody>${trs}</tbody></table><script>window.onload=()=>window.print()</script></body></html>`;
 }
 
@@ -381,6 +388,7 @@ export function labelsHtml(
       ? (groups && groups.length > 0 ? groups : nestParts(parts, S))
       : [];
   const nestLookup = nestGroups.length > 0 ? buildNestLookupByPart(nestGroups) : null;
+  const cabTypeMap = new Map<string, string>(cabs.map((c) => [c.id, getCabinetTypePrintLabel(c.type)]));
   const usedCount = new Map<string, number>();
 
   const cards: string[] = [];
@@ -411,6 +419,8 @@ export function labelsHtml(
             sheet: match?.sheet,
             sheetPlacedIndex: match?.placedIndex,
             marginMm: S.sheetMargin,
+            cabinetTypeLabel: cabTypeMap.get(p.cabId),
+            cutBitLabel: match ? `BIT Ø${resolveSheetCutParams(match.sheet, S).bitMm}mm` : undefined,
           },
           tpl,
         ),
@@ -423,10 +433,11 @@ export function labelsHtml(
 }
 
 /** Grain-direction & Offcut Remnant Sticker Sheet grouped by nested board. */
-export function stickersHtml(groups: NestGroup[], S: Settings, project?: ProjectInfo | null): string {
+export function stickersHtml(groups: NestGroup[], S: Settings, project?: ProjectInfo | null, cabs?: Cabinet[]): string {
   const tpl = resolveLabelTemplate(S.labelTemplate);
   const lang = tpl.language;
   const projName = project?.name?.trim() || "CNC Production Batch";
+  const cabTypeMap = cabs ? new Map<string, string>(cabs.map((c) => [c.id, getCabinetTypePrintLabel(c.type)])) : null;
   const partCards: string[] = [];
   const offcutCards: string[] = [];
 
@@ -453,6 +464,8 @@ export function stickersHtml(groups: NestGroup[], S: Settings, project?: Project
               sheet: s,
               sheetPlacedIndex: idx,
               marginMm: S.sheetMargin,
+              cabinetTypeLabel: cabTypeMap?.get(p.cabId),
+              cutBitLabel: `BIT Ø${resolveSheetCutParams(s, S).bitMm}mm`,
             },
             tpl,
           ),
