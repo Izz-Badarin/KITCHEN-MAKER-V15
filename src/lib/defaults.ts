@@ -7,6 +7,7 @@ import {
   ATC_TDB_TOOL_LIBRARY_ID,
   ATC_TOOL_LIBRARY,
   IZZAT_MACHINE_PROFILE_ID,
+  DEFAULT_6MM_FEED_RATE,
   MIN_CNC_FEED_RATE,
   MIN_CNC_PLUNGE_RATE,
   QARNAWI_MACHINE_PROFILE_ID,
@@ -393,8 +394,8 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
             maxStepDown: 3,
             stepOverPercent: 40,
             spindleSpeed: 0,
-            feedRate: 2400,
-            plungeRate: 4500,
+            feedRate: MIN_CNC_FEED_RATE,
+            plungeRate: MIN_CNC_PLUNGE_RATE,
             passDepth: 3,
           };
           const merged = { ...fb, ...(savedTool ?? {}), toolNumber };
@@ -715,11 +716,6 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
     }
 
     if (!profile.routerPlunge4500MigratedV1) {
-      profile.tools = profile.tools.map((tool) =>
-        tool.kind === "router" && tool.diameter > 0
-          ? { ...tool, plungeRate: 4500 }
-          : tool,
-      );
       profile.routerPlunge4500MigratedV1 = true;
     }
 
@@ -740,6 +736,25 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
         };
       }
       profile.minFeed9000Plunge5000MigratedV1 = true;
+    }
+
+    if (!profile.feed6mm12000PlungeAll9000MigratedV1) {
+      profile.tools = profile.tools.map((tool) => {
+        if (tool.diameter <= 0) return tool;
+        const is6mm = Math.abs(tool.diameter - 6) <= 0.1;
+        return {
+          ...tool,
+          feedRate: is6mm ? DEFAULT_6MM_FEED_RATE : (tool.feedRate > 0 ? tool.feedRate : MIN_CNC_FEED_RATE),
+          plungeRate: MIN_CNC_PLUNGE_RATE,
+        };
+      });
+      if (profile.extensionDrillUnit) {
+        profile.extensionDrillUnit = {
+          ...profile.extensionDrillUnit,
+          plungeRate: MIN_CNC_PLUNGE_RATE,
+        };
+      }
+      profile.feed6mm12000PlungeAll9000MigratedV1 = true;
     }
 
     if (

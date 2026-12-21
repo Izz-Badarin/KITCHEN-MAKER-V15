@@ -159,6 +159,11 @@ export function CncRightInspector({
   batchExportMessage,
   estimatedSeconds,
   sheetLabel,
+  cutSheetCount,
+  includeCutSheets,
+  onChangeIncludeCutSheets,
+  exportableMaterialCount,
+  exportableProjectCount,
 }: {
   step: CncPrimaryStepId;
   mode: CncWorkflowMode;
@@ -269,6 +274,11 @@ export function CncRightInspector({
   batchExportMessage: string;
   estimatedSeconds: number | null;
   sheetLabel?: string;
+  cutSheetCount?: number;
+  includeCutSheets?: boolean;
+  onChangeIncludeCutSheets?: (v: boolean) => void;
+  exportableMaterialCount?: number;
+  exportableProjectCount?: number;
 }) {
   const [tab, setTab] = useState<"setup" | "inspect" | "export">("setup");
   useEffect(() => {
@@ -352,6 +362,11 @@ export function CncRightInspector({
             batchExportMessage={batchExportMessage}
             estimatedSeconds={estimatedSeconds}
             sheetLabel={sheetLabel}
+            cutSheetCount={cutSheetCount}
+            includeCutSheets={includeCutSheets}
+            onChangeIncludeCutSheets={onChangeIncludeCutSheets}
+            exportableMaterialCount={exportableMaterialCount}
+            exportableProjectCount={exportableProjectCount}
           />
         ) : effectiveTab === "inspect" ? (
           <div className="p-2.5 space-y-2.5">

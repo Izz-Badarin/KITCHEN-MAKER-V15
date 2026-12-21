@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, FileImage, Layers2, Paintbrush, RotateCcw, RotateCw, Ruler, X } from "lucide-react";
+import { AlertTriangle, FileImage, Layers2, Maximize2, Paintbrush, RotateCcw, RotateCw, Ruler, X, ZoomIn, ZoomOut } from "lucide-react";
 import type { Cabinet, PanelItem, Settings } from "../types";
 import { backThkOf, collectDoorObstacleBands, columnFaceWidth, columnHasDrawers, columnLayout, coverPanelDims, doorDims, drawerBank, effectiveHasBack, effectiveHingeCount, hingeCupYs, isNarrowEmptyCabinet, kickH, mdfBanded, railShelfYs, resolveHiddenDrawerBox, resolvedBottomRailDepth, resolvedTopRailDepth, solveMdfHingePositions, stackOn, stackedHeights } from "../lib/model";
 import { Btn, Empty } from "../components/ui";
@@ -100,6 +100,10 @@ export function View2DTab({
   const [guides, setGuides] = useState<DragGuides | null>(null);
   const [catalogDragOver, setCatalogDragOver] = useState(false);
   const [materialsOpen, setMaterialsOpen] = useState(false);
+  const [viewXform, setViewXform] = useState({ zoom: 1, panX: 0, panY: 0 });
+  const [spacePan, setSpacePan] = useState(false);
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+  const panRef = useRef<{ x0: number; y0: number; panX0: number; panY0: number; moved: boolean; clearOnClick: boolean } | null>(null);
   useEffect(() => {
     if (selectedId && cabinets.some((c) => c.id === selectedId)) {
       setSel((prev) => (prev[0] === selectedId ? prev : [selectedId]));
@@ -112,6 +116,59 @@ export function View2DTab({
   const previewRef = useRef(preview);
   previewRef.current = preview;
   const drag = useRef<{ id: string; x0: number; y0: number; vx0: number; vy0: number; moved: boolean } | null>(null);
+
+  const zoomAt = (factor: number, clientX?: number, clientY?: number) => {
+    const el = viewportRef.current;
+    setViewXform((prev) => {
+      const nextZoom = Math.min(5, Math.max(0.5, Math.round(prev.zoom * factor * 1000) / 1000));
+      if (nextZoom === prev.zoom) return prev;
+      const ratio = nextZoom / prev.zoom;
+      let px = el ? el.clientWidth / 2 : 0;
+      let py = el ? el.clientHeight / 2 : 0;
+      if (el && clientX !== undefined && clientY !== undefined) {
+        const r = el.getBoundingClientRect();
+        px = clientX - r.left;
+        py = clientY - r.top;
+      }
+      return {
+        zoom: nextZoom,
+        panX: px - (px - prev.panX) * ratio,
+        panY: py - (py - prev.panY) * ratio,
+      };
+    });
+  };
+  const resetZoom = () => setViewXform({ zoom: 1, panX: 0, panY: 0 });
+
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      zoomAt(e.deltaY < 0 ? 1.15 : 1 / 1.15, e.clientX, e.clientY);
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [cabinets.length, panels.length, mode]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) return;
+      if (e.code === "Space" && !e.repeat) setSpacePan(true);
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === "Space") setSpacePan(false);
+    };
+    const onBlur = () => setSpacePan(false);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, []);
   const dSettings = useDebounced(settings, 160);
   const theme = useUiTheme();
   const pos = useMemo(() => layoutCabs(cabinets), [cabinets]);
@@ -341,13 +398,22 @@ export function View2DTab({
   };
 
   const onPointerDown = (e: React.PointerEvent) => {
+    // Middle mouse or Space+left always pans
+    if (e.button === 1 || (e.button === 0 && (spacePan || mode === "side"))) {
+      e.preventDefault();
+      panRef.current = { x0: e.clientX, y0: e.clientY, panX0: viewXform.panX, panY0: viewXform.panY, moved: false, clearOnClick: false };
+      try { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); } catch {}
+      return;
+    }
     if (e.button !== 0) return;
     const v = toView(e);
     if (!v) return;
     const hitCab = cabAt(v.vx, v.vy);
     const hitPan = !hitCab ? panelAt(v.vx, v.vy) : null;
     if (!hitCab && !hitPan) {
-      setSel([]);
+      // Allow panning by dragging empty canvas; clear selection only on plain click
+      panRef.current = { x0: e.clientX, y0: e.clientY, panX0: viewXform.panX, panY0: viewXform.panY, moved: false, clearOnClick: true };
+      try { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); } catch {}
       return;
     }
     if (hitPan) {
@@ -372,6 +438,16 @@ export function View2DTab({
     }
   };
   const onPointerMove = (e: React.PointerEvent) => {
+    const pState = panRef.current;
+    if (pState) {
+      const dx = e.clientX - pState.x0;
+      const dy = e.clientY - pState.y0;
+      if (!pState.moved && Math.hypot(dx, dy) >= 3) pState.moved = true;
+      if (pState.moved) {
+        setViewXform((prev) => ({ ...prev, panX: pState.panX0 + dx, panY: pState.panY0 + dy }));
+      }
+      return;
+    }
     const d = drag.current;
     if (!d) return;
     const v = toView(e);
@@ -405,6 +481,14 @@ export function View2DTab({
     setGuides(s.g);
   };
   const endDrag = () => {
+    const pState = panRef.current;
+    if (pState) {
+      panRef.current = null;
+      if (!pState.moved && pState.clearOnClick) {
+        setSel([]);
+      }
+      return;
+    }
     const d = drag.current;
     drag.current = null;
     if (d?.moved) {
@@ -547,6 +631,19 @@ return (
             <Btn size="sm" variant={mode === "front" ? "primary" : "default"} className="!rounded-none !border-0" onClick={() => setMode("front")} title="Front elevation (width × height)">Front</Btn>
             <Btn size="sm" variant={mode === "side" ? "primary" : "default"} className="!rounded-none !border-0" onClick={() => setMode("side")} title="Depth view (depth × height) — side profile">Depth</Btn>
           </div>
+          <div className="inline-flex items-center overflow-hidden rounded-[4px] border border-slate-200 dark:border-white/10 bg-white dark:bg-ink-900">
+            <Btn size="sm" className="!rounded-none !border-0 !px-1.5" onClick={() => zoomAt(1 / 1.25)} title="Zoom out (scroll wheel)"><ZoomOut size={13} /></Btn>
+            <button
+              type="button"
+              onClick={resetZoom}
+              title="Reset zoom to Fit (100%)"
+              className="px-2 py-1 font-mono text-[11px] font-semibold text-ink-200 hover:bg-ink-800/70 min-w-[46px] text-center"
+            >
+              {Math.round(viewXform.zoom * 100)}%
+            </button>
+            <Btn size="sm" className="!rounded-none !border-0 !px-1.5" onClick={() => zoomAt(1.25)} title="Zoom in (scroll wheel)"><ZoomIn size={13} /></Btn>
+            <Btn size="sm" className="!rounded-none !border-0 !border-l !border-slate-200 dark:!border-white/10 !px-1.5" onClick={resetZoom} title="Fit drawing to view"><Maximize2 size={12} /> Fit</Btn>
+          </div>
           {anyLayout && <Btn size="sm" variant="danger" onClick={resetAuto}><RotateCcw size={13} /> Reset auto</Btn>}
           {anyLayout && <Btn size="sm" onClick={floorAll}>Floor all</Btn>}
           <Btn size="sm" onClick={() => downloadRaw(mode === "front" ? "front-elevation.svg" : "depth-view.svg", mode === "front" ? svg : sideSvg, "image/svg+xml")}><FileImage size={13} /> SVG</Btn>
@@ -658,14 +755,31 @@ return (
 
       <div className="relative flex flex-1 min-h-0 flex-col lg:flex-row lg:overflow-hidden">
         <div
-          className={`h-[400px] sm:h-[480px] lg:h-auto lg:flex-1 lg:min-h-0 overflow-auto overscroll-contain bg-[#eef2f7] dark:bg-[#070b12] p-2 ${mode === "front" ? "cursor-move select-none" : "select-none"}`}
-          onPointerDown={mode === "front" ? onPointerDown : undefined}
-          onPointerMove={mode === "front" ? onPointerMove : undefined}
-          onPointerUp={mode === "front" ? endDrag : undefined}
-          onPointerCancel={mode === "front" ? endDrag : undefined}
-          style={{ touchAction: mode === "front" ? "none" : "auto" }}
+          ref={viewportRef}
+          className={`relative h-[400px] sm:h-[480px] lg:h-auto lg:flex-1 lg:min-h-0 overflow-hidden bg-[#eef2f7] dark:bg-[#070b12] p-2 select-none ${
+            spacePan || mode === "side" ? "cursor-grab active:cursor-grabbing" : "cursor-move"
+          }`}
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={endDrag}
+          onPointerCancel={endDrag}
+          onAuxClick={(e) => { if (e.button === 1) e.preventDefault(); }}
+          style={{ touchAction: "none" }}
         >
-          <div key={`${mode}-${theme}-${tick}`} dangerouslySetInnerHTML={{ __html: mode === "front" ? svg : sideSvg }} />
+          <div
+            style={{
+              transform: `translate(${viewXform.panX}px, ${viewXform.panY}px) scale(${viewXform.zoom})`,
+              transformOrigin: "0 0",
+              willChange: "transform",
+            }}
+          >
+            <div key={`${mode}-${theme}-${tick}`} dangerouslySetInnerHTML={{ __html: mode === "front" ? svg : sideSvg }} />
+          </div>
+          {viewXform.zoom !== 1 && (
+            <div className="pointer-events-none absolute bottom-2 right-2 rounded bg-black/60 px-2 py-0.5 font-mono text-[10px] text-white">
+              {Math.round(viewXform.zoom * 100)}% · Scroll to zoom · Drag background to pan
+            </div>
+          )}
         </div>
 
         {materialsOpen && (

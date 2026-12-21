@@ -38,6 +38,11 @@ export function CncExportPanel({
   batchExportMessage,
   estimatedSeconds,
   sheetLabel,
+  cutSheetCount = 0,
+  includeCutSheets = false,
+  onChangeIncludeCutSheets,
+  exportableMaterialCount,
+  exportableProjectCount,
 }: {
   mode: CncWorkflowMode;
   profile: MachineToolProfile | undefined;
@@ -65,6 +70,11 @@ export function CncExportPanel({
   batchExportMessage: string;
   estimatedSeconds: number | null;
   sheetLabel?: string;
+  cutSheetCount?: number;
+  includeCutSheets?: boolean;
+  onChangeIncludeCutSheets?: (v: boolean) => void;
+  exportableMaterialCount?: number;
+  exportableProjectCount?: number;
 }) {
   const resolvedSheetLabel = sheetLabel ?? (sheet ? formatCncSheetLabel(settings, sheet, sheet.index) : "Sheet 1");
   const [copyMsg, setCopyMsg] = useState("");
@@ -182,23 +192,39 @@ export function CncExportPanel({
           </label>
         )}
 
+        {mode === "nesting" && cutSheetCount > 0 && onChangeIncludeCutSheets && (
+          <label className="flex items-center gap-2 text-[10.5px] text-ink-200 cursor-pointer rounded-[4px] border border-emerald-500/30 bg-emerald-50/50 dark:bg-emerald-500/10 px-2 py-1">
+            <input
+              type="checkbox"
+              className="chk !h-3.5 !w-3.5"
+              checked={includeCutSheets}
+              onChange={(e) => onChangeIncludeCutSheets(e.target.checked)}
+            />
+            <span>Include {cutSheetCount} sheet{cutSheetCount === 1 ? "" : "s"} marked Cut in batch ZIP exports</span>
+          </label>
+        )}
+
         <div className="flex flex-wrap gap-1.5 pt-1">
           <Btn size="sm" variant="primary" disabled={!canSingleExport} onClick={onDownloadCurrent}>
             <Download size={12} /> {mode === "point-to-point" ? "Export Panel NC" : `Download ${resolvedSheetLabel} (${programExtension || cncProgramExtension(postController)})`}
           </Btn>
           {mode === "nesting" && (
-            <Btn size="sm" disabled={!canBatchExport} onClick={onDownloadAllSheets}>
-              <FileArchive size={12} /> Material ZIP ({allSheets.length})
+            <Btn
+              size="sm"
+              disabled={!canBatchExport || (exportableMaterialCount ?? allSheets.length) === 0}
+              onClick={onDownloadAllSheets}
+            >
+              <FileArchive size={12} /> Material ZIP ({exportableMaterialCount ?? allSheets.length}{cutSheetCount > 0 && !includeCutSheets ? " uncut" : ""})
             </Btn>
           )}
           {mode === "nesting" && onDownloadAllProjectZip && (totalProjectSheets ?? allSheets.length) > allSheets.length && (
             <Btn
               size="sm"
               variant="ok"
-              disabled={!validationReport.canExport || !rpmVerified || !batchAcknowledged}
+              disabled={!validationReport.canExport || !rpmVerified || !batchAcknowledged || (exportableProjectCount ?? totalProjectSheets ?? 0) === 0}
               onClick={onDownloadAllProjectZip}
             >
-              <FileArchive size={12} /> All Project Sheets ZIP ({totalProjectSheets})
+              <FileArchive size={12} /> All Project Sheets ZIP ({exportableProjectCount ?? totalProjectSheets}{cutSheetCount > 0 && !includeCutSheets ? " uncut" : ""})
             </Btn>
           )}
           <Btn size="sm" variant="default" disabled={!validationReport.canExport || !program} onClick={() => void handleCopy()}>

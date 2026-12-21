@@ -441,23 +441,23 @@ assert.deepEqual(
     tool.sourcePlungeRateMmPerSec,
   ]),
   [
-    [3, 3.175, 15000, 100, 75],
-    [4, 1.6, 15000, 100, 75],
-    [5, 2, 15000, 100, 75],
-    [6, 0.72, 15000, 100, 75],
-    [9, 0.667, 15000, 150, 70],
-    [10, 6.668, 15000, 200, 100],
-    [11, 7.5, 15000, 100, 50],
-    [12, 13.3, 15000, 100, 50],
+    [3, 3.175, 15000, 150, 150],
+    [4, 1.6, 15000, 150, 150],
+    [5, 2, 15000, 150, 150],
+    [6, 0.72, 15000, 200, 150],
+    [9, 0.667, 15000, 150, 150],
+    [10, 6.668, 15000, 200, 150],
+    [11, 7.5, 15000, 150, 150],
+    [12, 13.3, 15000, 150, 150],
   ],
-  "all twelve tool slots load stepover, spindle, feed and plunge values from the TDB",
+  "all twelve tool slots load stepover, spindle, feed and plunge values (6mm feed 12000, all plunge 9000)",
 );
 assert.ok(ATC_TOOL_LIBRARY.every((tool) => tool.sourceDescription || tool.toolNumber === 12), "TDB descriptions are retained where present");
 assert.equal(ATC_TDB_GROUP_NOTES, "No notes", "the ATC group's note field is imported");
 
 const unconfiguredAtcProfile = createSyntecAtcProfile("syntec-default");
 assert.equal(unconfiguredAtcProfile.tools[3].maxStepDown, 0, "the TDB does not provide a maximum step-down");
-assert.equal(unconfiguredAtcProfile.tools[3].feedRate, 6000, "TDB feed in mm/sec is converted to internal mm/min");
+assert.equal(unconfiguredAtcProfile.tools[3].feedRate, 9000, "TDB feed in mm/sec is converted to internal mm/min");
 const syntecProfile = {
   ...unconfiguredAtcProfile,
   tools: unconfiguredAtcProfile.tools.map((tool) => tool.enabled ? { ...tool, maxStepDown: 3 } : tool),
@@ -485,12 +485,12 @@ const numberedProfileSequence = numberedSyntecProgram.program.split("\n").flatMa
 assert.deepEqual(numberedProfileSequence, [1, 10, 20], "Syntec preserves printed piece-number order even when rapid optimization is requested");
 assert.deepEqual(
   [syntecProfile.tools[3].maxStepDown, syntecProfile.tools[3].stepOverPercent, syntecProfile.tools[3].feedRate, syntecProfile.tools[3].plungeRate],
-  [3, 40, 6000, 4500],
-  "T4 retains its TDB stepover and 100/75 mm/sec process values; step-down is set separately",
+  [3, 40, 9000, 9000],
+  "T4 retains its TDB stepover and updated 9000/9000 mm/min process values; step-down is set separately",
 );
 assert.deepEqual(
   [syntecProfile.tools[4].maxStepDown, syntecProfile.tools[4].stepOverPercent, syntecProfile.tools[4].feedRate, syntecProfile.tools[4].plungeRate],
-  [3, 40, 6000, 4500],
+  [3, 40, 9000, 9000],
   "T5 process values are retained without assigning it a Ø10mm clamp-hole size",
 );
 assert.deepEqual([syntecProfile.spindleSpeed, syntecProfile.spindleSpeedConfigured], [15000, true], "the reference spindle speed is loaded into the Syntec preset");
@@ -642,7 +642,7 @@ const sourceRateProfile = {
 const sourceRateProgram = generateCncProgram(sourceRatePart, sourceRateProfile, { ...sourceRateSetup, safeZ: 50 }, options);
 assert.deepEqual(sourceRateProgram.issues, [], "TDB rates and an explicit step-down/rapid setup allow a checked program");
 assert.ok(sourceRateProgram.program.includes("M3 S15000"), "tool start uses the selected T4 spindle RPM from the TDB");
-assert.ok(sourceRateProgram.program.includes("F6000") && sourceRateProgram.program.includes("F4500"), "Syntec G-code emits mm/min-converted feed and plunge values for G94");
+assert.ok(sourceRateProgram.program.includes("F9000"), "Syntec G-code emits updated mm/min feed and plunge values for G94");
 syntecProfile.spindleSpeed = 12000;
 syntecProfile.spindleSpeedConfigured = true;
 syntecProfile.rapidRate = 6000;
@@ -690,7 +690,7 @@ const migratedArtcam = migrateSettings({
 assert.equal(migratedArtcam.machineProfiles[0].controller, "syntec-atc", "legacy post profiles migrate to the only supported Syntec output");
 assert.equal(migratedArtcam.machineProfiles[0].tools[2].name, "T3 End Mill 12.7 mm", "migrated profiles use the supplied ATC TDB slot names");
 assert.equal(migratedArtcam.machineProfiles[0].tools[3].kind, "router", "migrated profiles do not fabricate a non-TDB drill slot");
-assert.equal(migratedArtcam.machineProfiles[0].tools[3].feedRate, 6000, "legacy tool feed loads from its TDB record");
+assert.equal(migratedArtcam.machineProfiles[0].tools[3].feedRate, 9000, "legacy tool feed migrates to updated rate");
 assert.equal(migratedSyntec.machineProfiles[0].toolLibraryId, "atc-tools-tdb-v2", "migration marks the Syntec profile as sourced from the corrected TDB library");
 assert.equal(migratedSyntec.machineProfiles[0].activeDrillToolNumber, 0, "migration does not assign the T5 5mm end mill as an Ø10 clamp drill");
 assert.equal(migratedSyntec.machineProfiles[0].operationToolingId, ATC_OPERATION_TOOLING_RULES_ID, "migration records the current operation-tooling map");
@@ -755,8 +755,8 @@ const repairedAtcProfile = migrateSettings({
 assert.equal(repairedAtcProfile.tools[8].sourceStepOverMm, 0.667, "migration restores T9's source stepover from the supplied TDB");
 assert.equal(repairedAtcProfile.tools[0].feedRate, 0, "unassigned tool slots remain empty rather than acquiring guessed TDB values");
 assert.equal(repairedAtcProfile.tools[3].maxStepDown, 0, "migration does not retain an unsupported step-down value");
-assert.equal(repairedAtcProfile.tools[3].feedRate, 6000, "migration applies the exact T4 feed from the source TDB");
-assert.equal(repairedAtcProfile.tools[3].plungeRate, 4500, "migration applies the exact T4 plunge from the source TDB");
+assert.equal(repairedAtcProfile.tools[3].feedRate, 9000, "migration applies the updated T4 feed rate");
+assert.equal(repairedAtcProfile.tools[3].plungeRate, 9000, "migration applies the updated T4 plunge rate");
 assert.equal(repairedAtcProfile.tools[3].stepOverPercent, 40, "migration initializes T4 stepover from its source value");
 assert.equal(repairedAtcProfile.spindleSpeed, 15000, "migration applies the reference spindle speed to older tool profiles");
 assert.equal(repairedAtcProfile.tools[6].feedRate, 0, "unassigned T7 is not populated from another cutter's values");

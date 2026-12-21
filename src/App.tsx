@@ -110,7 +110,6 @@ import { QuickAddWizardModal } from "./components/QuickAddWizardModal";
 import { WorkshopPackModal } from "./components/WorkshopPackModal";
 import { WorkshopAuditModal } from "./components/WorkshopAuditModal";
 import { buildUnifiedWorkshopAudit } from "./lib/workshopAudit";
-import { WhatsNewModal, WHATS_NEW_SEEN_KEY, type WhatsNewTargetId } from "./components/WhatsNewModal";
 import { useI18n, type I18nKey } from "./lib/i18n";
 import { MethodsModal } from "./components/MethodsModal";
 import { StartModeModal } from "./components/StartModeModal";
@@ -445,14 +444,6 @@ export default function App() {
   const [methodsModalOpen, setMethodsModalOpen] = useState(false);
   const [workshopPackOpen, setWorkshopPackOpen] = useState(false);
   const [globalAuditOpen, setGlobalAuditOpen] = useState(false);
-  const [whatsNewOpen, setWhatsNewOpen] = useState(false);
-  const [whatsNewUnread, setWhatsNewUnread] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem(WHATS_NEW_SEEN_KEY) !== "1";
-    } catch {
-      return false;
-    }
-  });
   const [updateAvailable, setUpdateAvailable] = useState(false);
   const waitingSwRegRef = useRef<ServiceWorkerRegistration | null>(null);
   const initialBuildSigRef = useRef<string | null>(null);
@@ -1962,77 +1953,6 @@ export default function App() {
         </div>
       )}
 
-      <WhatsNewModal
-        open={whatsNewOpen}
-        onClose={() => {
-          setWhatsNewOpen(false);
-          setWhatsNewUnread(false);
-          try {
-            localStorage.setItem(WHATS_NEW_SEEN_KEY, "1");
-          } catch {
-            // ignore storage errors
-          }
-        }}
-        onJumpTo={(target: WhatsNewTargetId) => {
-          const scrollTo = (id: string) => {
-            window.setTimeout(() => {
-              document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
-            }, 120);
-          };
-          if (target === "room-autofill") {
-            navigateToLegacyTab("room3d");
-            scrollTo("room-autofill-bar");
-            showToast("Opened Room Planner — Auto-Fill Wall & L/U Kitchen bar.", "ok");
-          } else if (target === "cnc-3d") {
-            navigateToLegacyTab("cnc");
-            showToast("Opened CNC Sim — 3D cut preview & toolpath safety.", "ok");
-          } else if (target === "nest-remnants") {
-            navigateToLegacyTab("nest");
-            scrollTo("nest-remnant-suggest");
-            showToast("Opened Sheet Nesting — Remnant Auto-Suggest.", "ok");
-          } else if (target === "bom-quote") {
-            navigateToLegacyTab("bom");
-            scrollTo("bom-quote");
-            showToast("Opened Client Quote — click Use X.Xh to auto-fill CNC run time.", "ok");
-          } else if (target === "bom-revisions") {
-            navigateToLegacyTab("bom");
-            scrollTo("bom-revisions");
-            showToast("Opened Saved Quote Versions.", "ok");
-          } else if (target === "shop-sheets") {
-            navigateToLegacyTab("shop");
-            scrollTo("shop-sheets");
-            showToast("Opened Shop Floor — Sheet-level cut tracking.", "ok");
-          } else if (target === "shop-jobsheet") {
-            navigateToLegacyTab("shop");
-            scrollTo("shop-toolbar");
-            showToast("Opened Shop Floor — click Job Sheet PDF to print QR packet.", "ok");
-          } else if (target === "shop-sync") {
-            navigateToLegacyTab("shop");
-            scrollTo("shop-toolbar");
-            showToast("Opened Shop Floor — live Firestore sync status in header.", "ok");
-          } else if (target === "dxf-audit") {
-            setGlobalAuditOpen(true);
-          } else if (target === "workshop-pack") {
-            setWorkshopPackOpen(true);
-          } else if (target === "cost-optimizer") {
-            navigateToLegacyTab("nest");
-            scrollTo("nest-cost-optimizer");
-            showToast("Opened Sheet Nesting — Machine Cost & Waste Optimizer.", "ok");
-          } else if (target === "cnc-presets") {
-            navigateToLegacyTab("cnc");
-            showToast("Opened CNC Sim — Speed & Feed Presets.", "ok");
-          } else if (target === "batch-nesting") {
-            navigateToLegacyTab("nest");
-            scrollTo("nest-batch-panel");
-            showToast("Opened Sheet Nesting — Multi-Project Batch Nesting.", "ok");
-          } else if (target === "quote-approval") {
-            navigateToLegacyTab("bom");
-            scrollTo("bom-quote");
-            showToast("Opened BOM & Costing — Client Quote Approval Link & Roll PDF.", "ok");
-          }
-        }}
-      />
-
       {globalAuditReport && (
         <WorkshopAuditModal
           open={globalAuditOpen}
@@ -2277,33 +2197,6 @@ export default function App() {
 
             <button
               type="button"
-              onClick={() => {
-                setWhatsNewOpen(true);
-                setWhatsNewUnread(false);
-                try {
-                  localStorage.setItem(WHATS_NEW_SEEN_KEY, "1");
-                } catch {
-                  // ignore
-                }
-              }}
-              title={whatsNewUnread ? "New workshop updates available — click to review" : "What's New & Quick Jump"}
-              className={`cad-toolbtn !px-2 !py-1 border text-sky-700 dark:text-sky-300 ${
-                whatsNewUnread
-                  ? "border-sky-500/60 bg-sky-50 dark:bg-sky-500/15"
-                  : "border-slate-200 dark:border-white/[0.1]"
-              }`}
-            >
-              <Sparkles size={13} />
-              <span className="hidden sm:inline">What&apos;s New</span>
-              {whatsNewUnread && (
-                <span className="ml-0.5 font-mono text-[9.5px] font-bold uppercase tracking-wide text-sky-700 dark:text-sky-200">
-                  NEW
-                </span>
-              )}
-            </button>
-
-            <button
-              type="button"
               onClick={() => setWorkshopPackOpen(true)}
               title={t("pack.subtitle")}
               className="cad-toolbtn !px-2 !py-1 border border-slate-200 dark:border-white/[0.1] text-sky-700 dark:text-sky-300"
@@ -2331,17 +2224,6 @@ export default function App() {
                 <span>{wsPresence.length || 1} live</span>
               </span>
             )}
-
-            <Btn
-              size="sm"
-              variant="default"
-              disabled={cloudBusy}
-              onClick={() => void (firebaseUser ? handleOpenCloudProjects() : handleCloudSignIn())}
-              title={firebaseUser ? "Manage Cloud Projects" : "Sign in with Google for Cloud Sync"}
-            >
-              {firebaseUser ? <Cloud size={12} className="text-sky-600 dark:text-sky-400" /> : <CloudOff size={12} className="text-ink-400" />}
-              <span className="hidden md:inline">{firebaseUser ? "Cloud" : "Sign in"}</span>
-            </Btn>
 
             <Btn
               size="sm"
@@ -2527,8 +2409,55 @@ export default function App() {
         </div>
 
         {/* BAND 2: Polyboard Quick-Action Icon Command Toolbar */}
-        <div className="cad-toolbar justify-between overflow-x-auto" style={{ scrollbarWidth: "none" }}>
-          <div className="flex items-center gap-1">
+        {/* BAND 2: Compact Workspace, Contextual Sub-tabs & Studio Tools */}
+        <nav
+          aria-label="Workbench navigation"
+          className="cad-toolbar justify-between flex-nowrap overflow-x-auto gap-1.5"
+          style={{ scrollbarWidth: "none" }}
+        >
+          <div className="flex shrink-0 items-center gap-1">
+            <div role="group" aria-label="Workspaces" className="inline-flex shrink-0 items-center gap-0.5 rounded-md bg-slate-200/75 p-0.5 dark:bg-white/[0.05]">
+              {STAGES.map((workspace) => {
+                const active = stage === workspace.id;
+                return (
+                  <button
+                    key={workspace.id}
+                    id={`app-stage-${workspace.id}`}
+                    data-stage={workspace.id}
+                    type="button"
+                    aria-current={active ? "page" : undefined}
+                    onClick={() => setStage(workspace.id)}
+                    className={`cad-workspace-tab !py-0.5 ${active ? "active" : ""}`}
+                  >
+                    {workspace.icon}
+                    <span>{workspace.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <div aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-slate-300 dark:bg-white/[0.12]" />
+            <div className="flex shrink-0 items-center gap-0.5">
+              {DOC_TABS.filter((tab) => tab.stage === stage).map((tab) => {
+                const active = activeDocId === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    id={`app-doc-${tab.id}`}
+                    data-stage={tab.stage}
+                    type="button"
+                    aria-current={active ? "page" : undefined}
+                    onClick={() => navigateToLegacyTab(tab.id)}
+                    className={`cad-doctab !py-0.5 ${active ? "active" : ""}`}
+                  >
+                    {tab.icon}
+                    <span>{t(tab.i18nKey)}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1">
             {showExplorer && (
               <button
                 type="button"
@@ -2537,7 +2466,7 @@ export default function App() {
                 className={`cad-toolbtn hidden lg:inline-flex ${!explorerCollapsed ? "active" : ""}`}
               >
                 {explorerCollapsed ? <PanelLeftOpen size={13} /> : <PanelLeftClose size={13} />}
-                <span>Tree</span>
+                <span className="hidden 2xl:inline">Tree</span>
               </button>
             )}
 
@@ -2548,7 +2477,7 @@ export default function App() {
                 onClick={performGlobalUndo}
                 title="Undo last project change (Ctrl+Z)"
                 aria-label="Undo last project change"
-                className="cad-toolbtn disabled:opacity-35 disabled:pointer-events-none"
+                className="cad-toolbtn !px-1.5 disabled:opacity-35 disabled:pointer-events-none"
               >
                 <Undo2 size={13} />
               </button>
@@ -2558,7 +2487,7 @@ export default function App() {
                 onClick={performGlobalRedo}
                 title="Redo project change (Ctrl+Y / Ctrl+Shift+Z)"
                 aria-label="Redo project change"
-                className="cad-toolbtn disabled:opacity-35 disabled:pointer-events-none"
+                className="cad-toolbtn !px-1.5 disabled:opacity-35 disabled:pointer-events-none"
               >
                 <Redo2 size={13} />
               </button>
@@ -2571,7 +2500,7 @@ export default function App() {
               title="Design a custom cabinet from scratch (dimensions, rows, columns, doors, drawers, method)"
             >
               <SlidersHorizontal size={13} />
-              <span>Custom</span>
+              <span className="hidden xl:inline">Custom</span>
             </button>
 
             <button
@@ -2591,184 +2520,99 @@ export default function App() {
               title="Configure Manufacturing Methods & Joint Priority"
             >
               <Layers size={13} />
-              <span>Methods</span>
+              <span className="hidden xl:inline">Methods</span>
             </button>
 
-            <div className="mx-1 h-4 w-px bg-slate-200 dark:bg-white/[0.1]" />
-
-            <div className="inline-flex items-center rounded-[4px] border border-slate-300 dark:border-white/[0.12] bg-ink-900 dark:bg-[#08101c] p-0.5 text-[11px]">
-              {([
-                { id: "split", label: "2D+3D", icon: <Columns2 size={11} /> },
-                { id: "2d", label: "2D", icon: null },
-                { id: "3d", label: "3D", icon: null },
-              ] as const).map((m) => (
+            {stage === "design" && (
+              <>
+                <div className="mx-0.5 h-4 w-px bg-slate-200 dark:bg-white/[0.1]" />
+                <div className="inline-flex items-center rounded-[4px] border border-slate-300 dark:border-white/[0.12] bg-ink-900 dark:bg-[#08101c] p-0.5 text-[11px]">
+                  {([
+                    { id: "split", label: "2D+3D", icon: <Columns2 size={11} /> },
+                    { id: "2d", label: "2D", icon: null },
+                    { id: "3d", label: "3D", icon: null },
+                  ] as const).map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => {
+                        setStage("design");
+                        setDesignView("studio");
+                        setViewportSplit(m.id);
+                      }}
+                      className={`inline-flex items-center gap-1 rounded-[3px] px-1.5 py-0.5 font-medium transition-colors ${
+                        stage === "design" && designView === "studio" && viewportSplit === m.id
+                          ? "bg-sky-600 text-white dark:bg-sky-400 dark:text-slate-950 font-semibold"
+                          : "text-ink-300 hover:text-ink-100"
+                      }`}
+                    >
+                      {m.icon}
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
                 <button
-                  key={m.id}
                   type="button"
-                  onClick={() => {
-                    setStage("design");
-                    setDesignView("studio");
-                    setViewportSplit(m.id);
-                  }}
-                  className={`inline-flex items-center gap-1 rounded-[3px] px-2 py-0.5 font-medium transition-colors ${
-                    stage === "design" && designView === "studio" && viewportSplit === m.id
-                      ? "bg-sky-600 text-white dark:bg-sky-400 dark:text-slate-950 font-semibold"
-                      : "text-ink-300 hover:text-ink-100"
-                  }`}
+                  onClick={() => setDoorsOpen((v) => !v)}
+                  className={`cad-toolbtn !px-1.5 ${doorsOpen ? "active" : ""}`}
+                  title="Toggle 3D Doors Open/Closed"
                 >
-                  {m.icon}
-                  {m.label}
+                  {doorsOpen ? <DoorOpen size={13} /> : <DoorClosed size={13} />}
+                  <span className="hidden 2xl:inline">Doors</span>
                 </button>
-              ))}
-            </div>
-
-            <div className="mx-1 h-4 w-px bg-slate-200 dark:bg-white/[0.1]" />
-
-            <button
-              type="button"
-              onClick={() => setDoorsOpen((v) => !v)}
-              className={`cad-toolbtn ${doorsOpen ? "active" : ""}`}
-              title="Toggle 3D Doors Open/Closed"
-            >
-              {doorsOpen ? <DoorOpen size={13} /> : <DoorClosed size={13} />}
-              <span>Doors</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setDrawersOpen((v) => !v)}
-              className={`cad-toolbtn ${drawersOpen ? "active" : ""}`}
-              title="Toggle 3D Drawers Open/Closed"
-            >
-              <SquareMousePointer size={13} />
-              <span>Drawers</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setExplodeAmount((v) => (v > 0.05 ? 0 : 0.75))}
-              className={`cad-toolbtn ${explodeAmount > 0.05 ? "active" : ""}`}
-              title="Toggle 3D Exploded Assembly"
-            >
-              <UnfoldVertical size={13} />
-              <span>Explode</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowDims((v) => !v)}
-              className={`cad-toolbtn ${showDims ? "active" : ""}`}
-              title="Toggle 3D Dimension Lines"
-            >
-              <Ruler size={13} />
-              <span>Dims</span>
-            </button>
-          </div>
-
-          <div className="flex items-center gap-1">
-            {activeCab && (
-              <button
-                type="button"
-                onClick={() => handleDuplicateCabinet(activeCab.id)}
-                className="cad-toolbtn hidden xl:inline-flex"
-                title={`Duplicate ${activeCab.name}`}
-              >
-                <Copy size={12} />
-                <span>Duplicate</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => setDrawersOpen((v) => !v)}
+                  className={`cad-toolbtn !px-1.5 ${drawersOpen ? "active" : ""}`}
+                  title="Toggle 3D Drawers Open/Closed"
+                >
+                  <SquareMousePointer size={13} />
+                  <span className="hidden 2xl:inline">Drawers</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setExplodeAmount((v) => (v > 0.05 ? 0 : 0.75))}
+                  className={`cad-toolbtn !px-1.5 ${explodeAmount > 0.05 ? "active" : ""}`}
+                  title="Toggle 3D Exploded Assembly"
+                >
+                  <UnfoldVertical size={13} />
+                  <span className="hidden 2xl:inline">Explode</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowDims((v) => !v)}
+                  className={`cad-toolbtn !px-1.5 ${showDims ? "active" : ""}`}
+                  title="Toggle 3D Dimension Lines"
+                >
+                  <Ruler size={13} />
+                  <span className="hidden 2xl:inline">Dims</span>
+                </button>
+                {activeCab && (
+                  <button
+                    type="button"
+                    onClick={() => handleDuplicateCabinet(activeCab.id)}
+                    className="cad-toolbtn !px-1.5 hidden xl:inline-flex"
+                    title={`Duplicate ${activeCab.name}`}
+                  >
+                    <Copy size={12} />
+                  </button>
+                )}
+                {designView === "studio" && (
+                  <button
+                    type="button"
+                    onClick={() => setInspectorCollapsed((v) => !v)}
+                    title={inspectorCollapsed ? "Show Properties Inspector" : "Hide Properties Inspector"}
+                    className={`cad-toolbtn !px-1.5 hidden xl:inline-flex ${!inspectorCollapsed ? "active" : ""}`}
+                  >
+                    {inspectorCollapsed ? <PanelRightOpen size={13} /> : <PanelRightClose size={13} />}
+                  </button>
+                )}
+              </>
             )}
-            <button
-              type="button"
-              onClick={() => navigateToLegacyTab("plan")}
-              className={`cad-toolbtn ${activeDocId === "plan" ? "active" : ""}`}
-            >
-              <LayoutGrid size={12} />
-              <span>Room Mode</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => navigateToLegacyTab("cut")}
-              className={`cad-toolbtn ${activeDocId === "cut" ? "active" : ""}`}
-            >
-              <LayoutList size={12} />
-              <span>Cut List</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => navigateToLegacyTab("nest")}
-              className={`cad-toolbtn ${activeDocId === "nest" ? "active" : ""}`}
-            >
-              <Package size={12} />
-              <span>Nesting</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => navigateToLegacyTab("dxf")}
-              className={`cad-toolbtn ${activeDocId === "dxf" ? "active" : ""}`}
-            >
-              <FolderDown size={12} />
-              <span>DXF</span>
-            </button>
-
-            {stage === "design" && designView === "studio" && (
-              <button
-                type="button"
-                onClick={() => setInspectorCollapsed((v) => !v)}
-                title={inspectorCollapsed ? "Show Properties Inspector" : "Hide Properties Inspector"}
-                className={`cad-toolbtn hidden xl:inline-flex ${!inspectorCollapsed ? "active" : ""}`}
-              >
-                {inspectorCollapsed ? <PanelRightOpen size={13} /> : <PanelRightClose size={13} />}
-                <span>Properties</span>
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* BAND 3: Grouped workspaces and contextual views */}
-        <nav
-          aria-label="Workbench navigation"
-          className="flex items-center gap-1 overflow-x-auto border-b border-slate-200 dark:border-white/[0.08] bg-slate-100/80 px-2 py-1 dark:bg-[#09111e]"
-          style={{ scrollbarWidth: "none" }}
-        >
-          <div role="group" aria-label="Workspaces" className="inline-flex shrink-0 items-center gap-0.5 rounded-md bg-slate-200/75 p-0.5 dark:bg-white/[0.05]">
-            {STAGES.map((workspace) => {
-              const active = stage === workspace.id;
-              return (
-                <button
-                  key={workspace.id}
-                  id={`app-stage-${workspace.id}`}
-                  data-stage={workspace.id}
-                  type="button"
-                  aria-current={active ? "page" : undefined}
-                  onClick={() => setStage(workspace.id)}
-                  className={`cad-workspace-tab ${active ? "active" : ""}`}
-                >
-                  {workspace.icon}
-                  <span>{workspace.label}</span>
-                </button>
-              );
-            })}
-          </div>
-          <div aria-hidden="true" className="mx-1 h-5 w-px shrink-0 bg-slate-300 dark:bg-white/[0.12]" />
-          <div className="flex min-w-0 items-center gap-0.5">
-            {DOC_TABS.filter((tab) => tab.stage === stage).map((tab) => {
-              const active = activeDocId === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  id={`app-doc-${tab.id}`}
-                  data-stage={tab.stage}
-                  type="button"
-                  aria-current={active ? "page" : undefined}
-                  onClick={() => navigateToLegacyTab(tab.id)}
-                  className={`cad-doctab ${active ? "active" : ""}`}
-                >
-                  {tab.icon}
-                  <span>{t(tab.i18nKey)}</span>
-                </button>
-              );
-            })}
           </div>
         </nav>
 
-        {/* BAND 4: Guided 5-Step Production Pipeline Strip */}
+        {/* BAND 3: Prominent 5-Step Production Pipeline Strip */}
         {(() => {
           const steps: { num: number; label: string; target: LegacyTabId; active: boolean }[] = [
             { num: 1, label: "Design & Room", target: "room3d", active: stage === "design" || stage === "layout" },
@@ -2782,26 +2626,27 @@ export default function App() {
           return (
             <div
               aria-label="Production workflow progression"
-              className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-white/[0.08] bg-slate-50/90 dark:bg-[#08101c] px-2.5 py-1 text-[11px]"
+              className="flex flex-nowrap items-center justify-between gap-2 overflow-x-auto border-b border-slate-300/80 dark:border-white/[0.1] bg-slate-100/95 dark:bg-[#08101c] px-2.5 py-1 text-[11.5px]"
+              style={{ scrollbarWidth: "none" }}
             >
-              <div className="flex flex-wrap items-center gap-1 overflow-x-auto">
+              <div className="flex flex-nowrap items-center gap-1 shrink-0">
                 {steps.map((s, idx) => {
                   const done = activeIdx > idx;
                   return (
                     <div key={s.num} className="inline-flex items-center gap-1 shrink-0">
-                      {idx > 0 && <span className="text-ink-500 text-[10px] px-0.5">→</span>}
+                      {idx > 0 && <span className="text-ink-400 text-[11px] px-0.5">→</span>}
                       <button
                         type="button"
                         onClick={() => navigateToLegacyTab(s.target)}
-                        className={`inline-flex items-center gap-1.5 rounded-[4px] border px-2 py-0.5 font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                        className={`inline-flex items-center gap-1.5 rounded-[5px] border px-2.5 py-1 font-semibold whitespace-nowrap shrink-0 transition-colors ${
                           s.active
-                            ? "border-sky-500 bg-sky-600 text-white"
+                            ? "border-sky-500 bg-sky-600 text-white shadow-xs"
                             : done
-                              ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:border-emerald-500/70"
-                              : "border-slate-200 dark:border-white/[0.08] bg-white dark:bg-white/[0.04] text-ink-300 hover:border-sky-500/40 hover:text-ink-100"
+                              ? "border-emerald-500/45 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 hover:border-emerald-500/70"
+                              : "border-slate-300/80 dark:border-white/[0.1] bg-white dark:bg-white/[0.04] text-ink-200 hover:border-sky-500/50 hover:text-ink-100"
                         }`}
                       >
-                        <span className="font-mono text-[10px] tabular-nums">{s.num}.</span>
+                        <span className="font-mono text-[10.5px] tabular-nums">{s.num}.</span>
                         <span>{s.label}</span>
                       </button>
                     </div>
@@ -2812,7 +2657,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => navigateToLegacyTab(nextStep.target)}
-                  className="inline-flex items-center gap-1 rounded-[4px] border border-sky-500/50 bg-sky-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-sky-700 dark:text-sky-300 hover:bg-sky-500/20 whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1 rounded-[5px] border border-sky-500/60 bg-sky-500/12 px-3 py-1 text-[11.5px] font-semibold text-sky-700 dark:text-sky-300 hover:bg-sky-500/20 whitespace-nowrap shrink-0"
                 >
                   Next: {nextStep.num}. {nextStep.label} →
                 </button>
@@ -3182,6 +3027,7 @@ export default function App() {
               setSettings={setSettingsState}
               panels={panels}
               project={project}
+              setProject={setProjectState}
               rotation={rotation}
               skipNest={skipNest}
               sizeOverride={sizeOverride}

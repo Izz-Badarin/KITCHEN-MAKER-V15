@@ -47,6 +47,7 @@ import {
 } from "../lib/model";
 import { applyManualPlacementsToGroups, canonicalNestableParts, isSpareToeKickPart, nestingPartsSig, nestingSettingsSig, primeNestCache, runNesting, type NestGroup, type NestRunProgress, type Sheet } from "../lib/nesting";
 import { getSavedNesting, saveNestingSnapshot, type SavedNestingSnapshot } from "../lib/savedNesting";
+import { buildRenestPlan, computeCutSheetDiff, hasPendingCutStageChanges, isSheetKeyCut, isSheetKeyFrozen, mergeFrozenWithUncutGroups, normalizeCutSheetState, sheetKeyOf, toggleStagedCutSheet } from "../lib/cutSheets";
 import NestWorker from "../lib/nesting.worker?worker&inline";
 import {
   canMoveCncPart,
@@ -192,6 +193,34 @@ export function CncTab({
     }
   }, [project?.cncState]);
 
+  // Cut-sheet tracking synced with NestingTab via project.cutSheets (NO auto re-nest!)
+  const [includeCutSheets, setIncludeCutSheets] = useState(false);
+  const [localCutState, setLocalCutState] = useState(() => normalizeCutSheetState(project?.cutSheets));
+  useEffect(() => {
+    if (project?.cutSheets) {
+      setLocalCutState(normalizeCutSheetState(project.cutSheets));
+    }
+  }, [project?.cutSheets]);
+  const cutState = project ? normalizeCutSheetState(project.cutSheets) : localCutState;
+  const cutStateRef = useRef(cutState);
+  cutStateRef.current = cutState;
+  const updateCutSheets = useCallback(
+    (next: ReturnType<typeof normalizeCutSheetState>) => {
+      setLocalCutState(next);
+      if (projectRef.current && setProject) {
+        setProject({ ...projectRef.current, cutSheets: next });
+      }
+    },
+    [setProject],
+  );
+  const handleToggleSheetCut = useCallback(
+    (sk: string) => {
+      updateCutSheets(toggleStagedCutSheet(cutStateRef.current, sk));
+    },
+    [updateCutSheets],
+  );
+  const pendingCutChanges = useMemo(() => hasPendingCutStageChanges(cutState), [cutState]);
+
   // Active Machine Profile
   const profile =
     settings.machineProfiles?.find((item) => item.id === settings.activeMachineProfileId) ??
@@ -232,6 +261,11 @@ export function CncTab({
     const filtered = machinableParts.filter((p) => selectedPartKeys.has(partCanonicalKey(p)));
     return filtered.length ? filtered : [];
   }, [machinableParts, selectedPartKeys]);
+
+  const liveCutDiff = useMemo(
+    () => computeCutSheetDiff(partsForNesting, cutState.frozenSheets),
+    [partsForNesting, cutState.frozenSheets],
+  );
 
   // Selection Target & Active Part for Point-to-Point
   const [selection, setSelection] = useState<CncSelectionTarget>(null);
@@ -299,26 +333,68 @@ export function CncTab({
       lastAutoSigRef.current = currentCncNestSig;
       return;
     }
+    // Never auto-renest when cut sheets are frozen or staged
+    const activeCut = cutStateRef.current;
+    if (!isExplicitRenest && (activeCut.frozenSheets.length > 0 || activeCut.stagedCutKeys.length > 0)) {
+      lastAutoSigRef.current = currentCncNestSig;
+      return;
+    }
     if (!isExplicitRenest && lastAutoSigRef.current === currentCncNestSig) {
       return;
     }
     lastAutoSigRef.current = currentCncNestSig;
-    const currentParts = partsForNestingRef.current;
+    const allCurrentParts = partsForNestingRef.current;
     const currentSettings = settingsRef.current;
     const runPartsSig = cncPartsSigRef.current;
     const runSettingsSig = cncNestSettingsSigRef.current;
-    if (!currentParts.length) {
+    if (!allCurrentParts.length) {
       setNestProgress({ running: false, phase: "No parts selected", done: 0, total: 0, groups: [] });
+      return;
+    }
+    const useCutPlan = isExplicitRenest && (activeCut.stagedCutKeys.length > 0 || activeCut.frozenSheets.length > 0);
+    const currentDisplayGroups = applyManualPlacementsToGroups(nestProgress.groups, manualSheetPlacements, currentSettings);
+    const cutPlan = useCutPlan
+      ? buildRenestPlan({
+          currentParts: allCurrentParts,
+          currentGroups: currentDisplayGroups,
+          cutState: activeCut,
+          labelForSheet: (g, s) => formatCncSheetLabel(currentSettings, { material: g.material, matId: g.matId, thickness: g.thickness }, s.index),
+        })
+      : null;
+    if (cutPlan) {
+      updateCutSheets(cutPlan.nextCutState);
+      if (cutPlan.warnings.length > 0) {
+        emitToast(`${cutPlan.warnings.length} cut part warning${cutPlan.warnings.length === 1 ? "" : "s"} — replacements queued on uncut sheets.`, "warn");
+      }
+    }
+    const currentParts = cutPlan ? cutPlan.partsToNest : allCurrentParts;
+    const frozenToMerge = cutPlan ? cutPlan.nextFrozenSheets : [];
+    if (cutPlan && currentParts.length === 0) {
+      const mergedOnly = mergeFrozenWithUncutGroups(frozenToMerge, [], currentSettings);
+      const snap: SavedNestingSnapshot = {
+        groups: mergedOnly,
+        partsSig: runPartsSig,
+        settingsSig: runSettingsSig,
+        matKey: "all",
+        savedAt: Date.now(),
+      };
+      saveNestingSnapshot(savedNestingScope, snap);
+      setSavedSnap(snap);
+      lastCompletedRunIdRef.current = runId;
+      setNestProgress({ running: false, phase: "Saved layout (all parts cut)", done: mergedOnly.length, total: mergedOnly.length, groups: mergedOnly });
       return;
     }
     let cancelled = false;
     setNestError(null);
-    setNestProgress((c) => ({ ...c, running: true, phase: "Preparing nested sheets…", done: 0 }));
+    setNestProgress((c) => ({ ...c, running: true, phase: frozenToMerge.length > 0 ? "Re-nesting uncut parts…" : "Preparing nested sheets…", done: 0 }));
 
-    const commitSaved = (groups: NestGroup[]) => {
-      if (groups.length > 0) {
+    const commitSaved = (rawGroups: NestGroup[]) => {
+      const merged = frozenToMerge.length > 0
+        ? mergeFrozenWithUncutGroups(frozenToMerge, rawGroups, currentSettings)
+        : rawGroups;
+      if (merged.length > 0) {
         const snap: SavedNestingSnapshot = {
-          groups,
+          groups: merged,
           partsSig: runPartsSig,
           settingsSig: runSettingsSig,
           matKey: "all",
@@ -328,6 +404,7 @@ export function CncTab({
         setSavedSnap(snap);
       }
       lastCompletedRunIdRef.current = runId;
+      return merged;
     };
 
     let activeWorker: Worker | null = null;
@@ -347,11 +424,11 @@ export function CncTab({
         },
         () => cancelled,
       )
-        .then((groups) => {
+        .then((rawGroups) => {
           if (!cancelled) {
-            primeNestCache(currentParts, currentSettings, groups);
-            commitSaved(groups);
-            setNestProgress({ running: false, phase: "Saved layout", done: groups.length, total: groups.length, groups });
+            if (!frozenToMerge.length) primeNestCache(currentParts, currentSettings, rawGroups);
+            const merged = commitSaved(rawGroups);
+            setNestProgress({ running: false, phase: "Saved layout", done: merged.length, total: merged.length, groups: merged });
           }
         })
         .catch((error: unknown) => {
@@ -380,9 +457,9 @@ export function CncTab({
         } else if (m.type === "done") {
           w.terminate();
           if (activeWorker === w) activeWorker = null;
-          primeNestCache(currentParts, currentSettings, finalGroups);
-          commitSaved(finalGroups);
-          setNestProgress({ running: false, phase: "Saved layout", done: finalGroups.length, total: finalGroups.length, groups: finalGroups });
+          if (!frozenToMerge.length) primeNestCache(currentParts, currentSettings, finalGroups);
+          const merged = commitSaved(finalGroups);
+          setNestProgress({ running: false, phase: "Saved layout", done: merged.length, total: merged.length, groups: merged });
         } else if (m.type === "error") {
           w.terminate();
           if (activeWorker === w) activeWorker = null;
@@ -422,6 +499,28 @@ export function CncTab({
   const activeGroup = groups.find((g) => g.key === groupKey) ?? groups[0] ?? null;
   const activeSheet = activeGroup?.sheets[sheetIndex] ?? activeGroup?.sheets[0] ?? null;
   const activeSheetIndex = activeGroup?.sheets[sheetIndex] ? sheetIndex : 0;
+  const activeSheetKey = activeGroup && activeSheet ? sheetKeyOf(activeGroup.key, activeSheet.index) : null;
+  const activeSheetIsCut = activeSheetKey ? isSheetKeyCut(cutState, activeSheetKey) : false;
+  const activeSheetIsFrozen = activeSheetKey ? isSheetKeyFrozen(cutState, activeSheetKey) : false;
+  const cutSheetCount = useMemo(
+    () => groups.reduce((sum, g) => sum + g.sheets.filter((s) => isSheetKeyCut(cutState, sheetKeyOf(g.key, s.index))).length, 0),
+    [groups, cutState],
+  );
+  const exportableMaterialCount = useMemo(
+    () =>
+      activeGroup
+        ? activeGroup.sheets.filter((s) => includeCutSheets || !isSheetKeyCut(cutState, sheetKeyOf(activeGroup.key, s.index))).length
+        : 0,
+    [activeGroup, includeCutSheets, cutState],
+  );
+  const exportableProjectCount = useMemo(
+    () =>
+      groups.reduce(
+        (sum, g) => sum + g.sheets.filter((s) => includeCutSheets || !isSheetKeyCut(cutState, sheetKeyOf(g.key, s.index))).length,
+        0,
+      ),
+    [groups, includeCutSheets, cutState],
+  );
 
   useEffect(() => {
     if (groups.some((g) => g.key === groupKey)) return;
@@ -1726,6 +1825,9 @@ export function CncTab({
     for (const grp of targetGroups) {
       const grpClampAxis = grp.clampAxis ?? (settings.nestDirection === "Y" ? "Y" : "X");
       for (const s of grp.sheets) {
+        if (!includeCutSheets && isSheetKeyCut(cutState, sheetKeyOf(grp.key, s.index))) {
+          continue;
+        }
         const lay = grp.key === groupKey ? (layoutBySheet[s.index] ?? {}) : {};
         const cand: Sheet = {
           ...s,
@@ -2019,9 +2121,30 @@ export function CncTab({
                     <AlertTriangle size={11} /> Out of date
                   </span>
                 )}
+                {activeSheetKey && (
+                  <Btn
+                    size="sm"
+                    variant={activeSheetIsCut ? "ok" : "default"}
+                    className={`whitespace-nowrap shrink-0 ${
+                      activeSheetIsCut
+                        ? activeSheetIsFrozen
+                          ? "!bg-emerald-600 !text-white !border-emerald-600 hover:!bg-emerald-700"
+                          : "!bg-amber-600 !text-white !border-amber-600 hover:!bg-amber-700"
+                        : ""
+                    }`}
+                    onClick={() => handleToggleSheetCut(activeSheetKey)}
+                    title={
+                      activeSheetIsCut
+                        ? "Unmark active sheet as cut (click Re-nest Uncut Parts to apply)"
+                        : "Mark active sheet as cut (pick all cut boards, then click Re-nest Uncut Parts)"
+                    }
+                  >
+                    <Check size={12} /> {activeSheetIsCut ? (activeSheetIsFrozen ? "Cut ✓ (Frozen)" : "Cut ✓") : "Mark Cut"}
+                  </Btn>
+                )}
                 <Btn
                   size="sm"
-                  variant={isNestOutOfDate ? "warn" : "default"}
+                  variant={isNestOutOfDate || pendingCutChanges ? "warn" : "default"}
                   className="whitespace-nowrap shrink-0"
                   onClick={() => {
                     setLayoutBySheet({});
@@ -2029,7 +2152,8 @@ export function CncTab({
                   }}
                   disabled={nestProgress.running}
                 >
-                  <RotateCcw size={12} className={nestProgress.running ? "animate-spin" : ""} /> Re-nest
+                  <RotateCcw size={12} className={nestProgress.running ? "animate-spin" : ""} />{" "}
+                  {cutState.stagedCutKeys.length > 0 || cutState.frozenSheets.length > 0 ? "Re-nest Uncut" : "Re-nest"}
                 </Btn>
                 {setManualSheetPlacements && removedSpareCount > 0 && (
                   <Btn
@@ -2556,6 +2680,34 @@ export function CncTab({
         </div>
       )}
 
+      {/* Pending Cut-Sheet Changes & Impact Warnings Banner (NO auto-renest!) */}
+      {workflowMode === "nesting" && (pendingCutChanges || liveCutDiff.warnings.length > 0) && (
+        <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/40 bg-amber-50 dark:bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-950 dark:text-amber-100">
+          <span className="flex flex-wrap items-center gap-2 min-w-0">
+            <AlertTriangle size={13} className="shrink-0 text-amber-600 dark:text-amber-400" />
+            <span>
+              {pendingCutChanges
+                ? `${cutState.stagedCutKeys.length} sheet(s) marked Cut — finish picking cut boards, then click Re-nest Uncut Parts.`
+                : ""}
+              {liveCutDiff.warnings.length > 0
+                ? ` ${liveCutDiff.warnings.length} cut part warning(s): ${liveCutDiff.warnings.slice(0, 2).map((w) => `${w.cabName} ${w.partName} (${w.oldSize}${w.newSize ? `→${w.newSize}` : ""}) on ${w.sheetLabel}`).join(" · ")}`
+                : ""}
+            </span>
+          </span>
+          <Btn
+            size="sm"
+            variant="warn"
+            disabled={nestProgress.running}
+            onClick={() => {
+              setLayoutBySheet({});
+              setRunId((r) => r + 1);
+            }}
+          >
+            <RotateCcw size={11} /> Re-nest Uncut Parts
+          </Btn>
+        </div>
+      )}
+
       {/* MAIN 3-COLUMN WORKSPACE: LEFT TREE | CENTER VIEWPORT | RIGHT INSPECTOR */}
       <div className="flex flex-1 min-h-0 flex-col lg:flex-row lg:overflow-hidden">
         {!leftOpen && !immersiveSimActive && (
@@ -2628,6 +2780,8 @@ export function CncTab({
                   setCompareK4Requested(true);
                   setViewMode("gcode");
                 }}
+                cutSheetState={cutState}
+                onToggleSheetCut={handleToggleSheetCut}
               />
             </div>
             <div
@@ -3090,6 +3244,11 @@ export function CncTab({
                 onDownloadAllProjectZip={() => handleDownloadAllSheets(true)}
                 batchExportMessage={batchExportMessage}
                 estimatedSeconds={estimatedCutSeconds}
+                cutSheetCount={cutSheetCount}
+                includeCutSheets={includeCutSheets}
+                onChangeIncludeCutSheets={setIncludeCutSheets}
+                exportableMaterialCount={exportableMaterialCount}
+                exportableProjectCount={exportableProjectCount}
               />
             </div>
           </>

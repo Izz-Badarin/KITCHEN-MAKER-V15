@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import {
+  Check,
   ChevronDown,
   ChevronRight,
   FileCode2,
@@ -13,8 +14,9 @@ import {
   AlertTriangle,
   Box,
 } from "lucide-react";
-import type { CncOperationSpec, CncOperationType, CncWorkflowMode, Part, Settings } from "../../types";
+import type { CncOperationSpec, CncOperationType, CncWorkflowMode, CutSheetState, Part, Settings } from "../../types";
 import type { NestGroup, Sheet } from "../../lib/nesting";
+import { isSheetKeyCut, isSheetKeyFrozen, sheetKeyOf } from "../../lib/cutSheets";
 import type { Toolpath } from "../../lib/toolpath";
 import { partCanonicalKey } from "../../lib/camEngine";
 import { formatCncSheetLabel } from "../../lib/defaults";
@@ -65,6 +67,8 @@ export function CncLeftTreePanel({
   programExtension,
   atcPlan,
   onOpenNcView,
+  cutSheetState,
+  onToggleSheetCut,
 }: {
   mode: CncWorkflowMode;
   parts: Part[];
@@ -93,6 +97,8 @@ export function CncLeftTreePanel({
   programExtension?: string;
   atcPlan?: AtcOptimizationPlan;
   onOpenNcView?: () => void;
+  cutSheetState?: CutSheetState | null;
+  onToggleSheetCut?: (sheetKey: string) => void;
 }) {
   const [search, setSearch] = useState("");
   const [openSections, setOpenSections] = useState({
@@ -287,27 +293,58 @@ export function CncLeftTreePanel({
                     {grp.sheets.map((s: Sheet) => {
                       const isCur = activeGroup?.key === grp.key && activeSheetIndex === s.index;
                       const lockedOnSheet = s.placed.filter((p) => lockedPlacements[partCanonicalKey(p.part)]).length;
+                      const sk = sheetKeyOf(grp.key, s.index);
+                      const isCut = isSheetKeyCut(cutSheetState, sk);
+                      const isFrozen = isSheetKeyFrozen(cutSheetState, sk);
                       return (
-                        <button
+                        <div
                           key={`${grp.key}:${s.index}`}
-                          type="button"
-                          onClick={() => {
-                            onSelectSheet(grp.key, s.index);
-                            onSelectTarget({ kind: "sheet", sheetIndex: s.index });
-                          }}
-                          className={`flex w-full items-center justify-between rounded-[4px] border px-2 py-1 text-left text-[10.5px] ${
+                          className={`flex w-full items-center gap-1 rounded-[4px] border px-1.5 py-1 text-[10.5px] ${
                             isCur
                               ? "border-sky-500/60 bg-sky-500/[0.1] dark:border-sky-400/50 dark:bg-sky-400/[0.12] text-ink-100"
-                              : "border-slate-200/70 dark:border-white/[0.06] bg-white dark:bg-[#171512] text-ink-300 hover:text-ink-100"
+                              : isCut
+                                ? isFrozen
+                                  ? "border-emerald-500/45 bg-emerald-50/50 dark:bg-emerald-500/10 text-ink-100"
+                                  : "border-dashed border-amber-500/50 bg-amber-50/50 dark:bg-amber-500/10 text-ink-100"
+                                : "border-slate-200/70 dark:border-white/[0.06] bg-white dark:bg-[#171512] text-ink-300 hover:text-ink-100"
                           }`}
                         >
-                          <span className="font-medium truncate pr-1" title={formatCncSheetLabel(settings, { material: grp.material, matId: grp.matId, thickness: grp.thickness }, s.index)}>
-                            {formatCncSheetLabel(settings, { material: grp.material, matId: grp.matId, thickness: grp.thickness }, s.index)}
-                          </span>
-                          <span className="font-mono text-[9.5px] text-ink-400 tabular-nums">
-                            {s.placed.length}p · {(s.util * 100).toFixed(0)}%{lockedOnSheet ? ` · 🔒${lockedOnSheet}` : ""}
-                          </span>
-                        </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onSelectSheet(grp.key, s.index);
+                              onSelectTarget({ kind: "sheet", sheetIndex: s.index });
+                            }}
+                            className="flex min-w-0 flex-1 items-center justify-between text-left"
+                          >
+                            <span className="font-medium truncate pr-1" title={formatCncSheetLabel(settings, { material: grp.material, matId: grp.matId, thickness: grp.thickness }, s.index)}>
+                              {formatCncSheetLabel(settings, { material: grp.material, matId: grp.matId, thickness: grp.thickness }, s.index)}
+                            </span>
+                            <span className="font-mono text-[9px] text-ink-400 tabular-nums shrink-0">
+                              {s.placed.length}p · {(s.util * 100).toFixed(0)}%{lockedOnSheet ? ` · 🔒${lockedOnSheet}` : ""}
+                            </span>
+                          </button>
+                          {onToggleSheetCut && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onToggleSheetCut(sk);
+                              }}
+                              title={isCut ? "Unmark sheet as cut (no auto re-nest)" : "Mark sheet as cut (no auto re-nest)"}
+                              className={`shrink-0 inline-flex items-center gap-0.5 rounded-[3px] border px-1 py-0.5 text-[9px] font-semibold transition-colors ${
+                                isCut
+                                  ? isFrozen
+                                    ? "border-emerald-600 bg-emerald-600 text-white"
+                                    : "border-amber-600 bg-amber-600 text-white"
+                                  : "border-slate-300 dark:border-white/[0.12] text-ink-300 hover:border-emerald-600 hover:text-emerald-700 dark:hover:text-emerald-300"
+                              }`}
+                            >
+                              <Check size={9} />
+                              <span>{isCut ? "Cut" : "Mark"}</span>
+                            </button>
+                          )}
+                        </div>
                       );
                     })}
                   </div>

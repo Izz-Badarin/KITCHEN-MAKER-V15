@@ -454,6 +454,71 @@ export interface PanelItem {
   plan?: { x: number; z: number } | null;
 }
 
+export interface FrozenCutPartEntry {
+  /** Deterministic key matching a specific part occurrence on the frozen sheet */
+  instanceKey: string;
+  cabId: string;
+  cabName: string;
+  partName: string;
+  material: PartMaterial;
+  matId: string | null;
+  thickness: number;
+  w: number;
+  h: number;
+  /** Geometry + machining signature so edits to dimensions/holes/grooves are detected */
+  signature: string;
+  /** Original placement coordinates inside the sheet (mm) */
+  x: number;
+  y: number;
+  placedW: number;
+  placedH: number;
+  rotated: boolean;
+  partSnapshot: Part;
+}
+
+export interface FrozenCutSheet {
+  /** Stable sheet key e.g. `${groupKey}#${sheetIndex}` */
+  sheetKey: string;
+  groupKey: string;
+  sheetIndex: number;
+  label: string;
+  material: PartMaterial;
+  matId: string | null;
+  thickness: number;
+  sheetW: number;
+  sheetH: number;
+  util: number;
+  cutAt: number;
+  parts: FrozenCutPartEntry[];
+}
+
+export interface CutPartImpactWarning {
+  id: string;
+  kind: "modified" | "deleted";
+  cabId: string;
+  cabName: string;
+  partName: string;
+  sheetKey: string;
+  sheetLabel: string;
+  oldSize: string;
+  newSize?: string;
+  /** True when the revised part is queued onto uncut sheets */
+  replacementQueued: boolean;
+}
+
+export interface CutSheetState {
+  /** Frozen snapshots of sheets confirmed cut during a Re-nest Uncut Parts run */
+  frozenSheets: FrozenCutSheet[];
+  /** Currently toggled cut sheet keys awaiting the user's explicit Re-nest Uncut Parts click */
+  stagedCutKeys: string[];
+  /** Impact warnings computed from comparing current parts vs frozenSheets */
+  impactWarnings?: CutPartImpactWarning[];
+  /** Part occurrence signatures queued as replacements after a cut part was modified */
+  replacementKeys?: string[];
+  /** Last time Re-nest Uncut Parts ran */
+  lastRenestAt?: number;
+}
+
 export interface ProjectInfo {
   name: string;
   type: string;
@@ -469,6 +534,8 @@ export interface ProjectInfo {
   room?: RoomConfig;
   /** Persisted CNC manufacturing setup, operation overrides, locked nest positions & workflow mode */
   cncState?: CncProjectState;
+  /** Persisted frozen cut sheets, staged cut toggles, and cut-part change warnings */
+  cutSheets?: CutSheetState;
 }
 
 export interface Customer {
@@ -658,6 +725,8 @@ export interface MachineToolProfile {
   routerPlunge4500MigratedV1?: boolean;
   /** Tracks one-time migration enforcing >= 9000 mm/min feed and >= 5000 mm/min plunge across all active bits. */
   minFeed9000Plunge5000MigratedV1?: boolean;
+  /** Tracks one-time migration setting all 6mm bits to 12000 feed and all active bits to 9000 plunge. */
+  feed6mm12000PlungeAll9000MigratedV1?: boolean;
   hingeT15MigratedV1?: boolean;
 }
 

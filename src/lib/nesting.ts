@@ -404,7 +404,7 @@ function sheetEdgeMargins(S?: Settings) {
   return nestSheetEdgeMargins(margin, S?.partClearance ?? 0, origin, "X", S?.bitDiameter);
 }
 
-function usableSheetSize(width: number, height: number, S?: Settings) {
+export function usableSheetSize(width: number, height: number, S?: Settings) {
   const edges = sheetEdgeMargins(S);
   return { width: width - edges.left - edges.right, height: height - edges.bottom - edges.top };
 }

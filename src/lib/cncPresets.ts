@@ -13,7 +13,7 @@ export interface CncSpeedFeedPreset {
 
 export const CNC_PRESETS_STORAGE_KEY = "cnc-speed-feed-presets:v1";
 
-export const DEFAULT_ROUTER_PLUNGE_MM_MIN = 5000;
+export const DEFAULT_ROUTER_PLUNGE_MM_MIN = 9000;
 
 export const BUILT_IN_CNC_PRESETS: CncSpeedFeedPreset[] = [
   {
@@ -46,7 +46,7 @@ export const BUILT_IN_CNC_PRESETS: CncSpeedFeedPreset[] = [
     material: "MDF / Plywood",
     operation: "groove",
     spindleRpm: 16000,
-    feedRate: 9500,
+    feedRate: 12000,
     plungeRate: DEFAULT_ROUTER_PLUNGE_MM_MIN,
     stepDownMm: 5.0,
     notes: "Uses 6mm flat endmill for back-panel and drawer grooves.",
@@ -96,8 +96,8 @@ export function validateCncSpeedFeedPreset(
   if (!Number.isFinite(preset.feedRate) || preset.feedRate < 9000 || preset.feedRate > maxFeed) {
     issues.push({ field: "feedRate", message: `Feed rate must be between 9000 and ${maxFeed} mm/min.` });
   }
-  if (!Number.isFinite(preset.plungeRate) || preset.plungeRate < 5000 || preset.plungeRate > 12000) {
-    issues.push({ field: "plungeRate", message: "Plunge rate must be between 5000 and 12000 mm/min." });
+  if (!Number.isFinite(preset.plungeRate) || preset.plungeRate < 9000 || preset.plungeRate > 12000) {
+    issues.push({ field: "plungeRate", message: "Plunge rate must be between 9000 and 12000 mm/min." });
   }
   if (!Number.isFinite(preset.stepDownMm) || preset.stepDownMm < 0.5 || preset.stepDownMm > 25) {
     issues.push({ field: "stepDownMm", message: "Step-down must be between 0.5 and 25 mm." });

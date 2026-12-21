@@ -10,6 +10,7 @@ import { emitToast } from "../lib/toast";
 import { buildSwapPlacementUpdate, consumeSavedRemnant, DEFAULT_REMNANT_MIN_H, DEFAULT_REMNANT_MIN_W, filterSavedRemnants, findSwapCandidate, mergeDetectedRemnants, remnantLabelsHtml, remnantQtyOf } from "../lib/workshopSpeed";
 import { NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, NEST_SHIFT_HEADROOM_MM, applyManualPlacementsToGroups, canonicalNestableParts, computeSafeWholeSheetShift, computeSheetShiftSlack, evaluateSheetPlacements, isSpareToeKickPart, runNesting, nestingPartKey, nestingPartsSig, nestingSettingsSig, nestingMaterialGroupKey, partColor, placedFeaturePoint, placedOutline, grainAxisOnSheet, primeNestCache, snapPlacementPosition, type NestGroup, type NestRunProgress, type PlacedPart, type Sheet } from "../lib/nesting";
 import { getSavedNesting, saveNestingSnapshot, type SavedNestingSnapshot } from "../lib/savedNesting";
+import { buildRenestPlan, computeCutSheetDiff, emptyCutSheetState, hasPendingCutStageChanges, isReplacementPart, isSheetKeyCut, isSheetKeyFrozen, mergeFrozenWithUncutGroups, normalizeCutSheetState, sheetKeyOf, toggleStagedCutSheet } from "../lib/cutSheets";
 import NestWorker from "../lib/nesting.worker?worker&inline";
 import { buildDxf, buildDxfFromSheets, dxfFileDefs, plyGroupMatch } from "../lib/dxf";
 import { download, downloadRaw, nestingCsv, openPrintWindow, stickersHtml } from "../lib/export";
@@ -19,8 +20,6 @@ import { useUiTheme } from "../lib/theme";
 import { FileArchive, Tags } from "lucide-react";
 import { useI18n } from "../lib/i18n";
 import { operatorJobSheetHtml, suggestSavedRemnantsForParts } from "../lib/workshopOps";
-import { CostOptimizerPanel } from "../components/CostOptimizerPanel";
-import { BatchNestingPanel } from "../components/BatchNestingPanel";
 
 export function NestingTab({
   cabinets,
@@ -29,6 +28,7 @@ export function NestingTab({
   setSettings,
   panels = [],
   project = null,
+  setProject,
   setCutListOverrides,
   rotation = {},
   skipNest = {},
@@ -46,6 +46,7 @@ export function NestingTab({
   setSettings?: (s: Settings) => void;
   panels?: PanelItem[];
   project?: ProjectInfo | null;
+  setProject?: (p: ProjectInfo) => void;
   setCutListOverrides?: (fn: (overrides: CutListOverrides) => CutListOverrides) => void;
   rotation?: RotationOverrides;
   skipNest?: SkipNestOverrides;
@@ -89,6 +90,42 @@ export function NestingTab({
   /** per-sheet (per-board) DXF selection — declared BEFORE the early return so
    *  React hook order never changes between empty and populated projects */
   const [selSheets, setSelSheets] = useState<Set<string>>(new Set());
+  const [includeCutInExport, setIncludeCutInExport] = useState(false);
+  const [confirmResetCut, setConfirmResetCut] = useState(false);
+  const [localCutState, setLocalCutState] = useState(() => normalizeCutSheetState(project?.cutSheets));
+  useEffect(() => {
+    if (project?.cutSheets) {
+      setLocalCutState(normalizeCutSheetState(project.cutSheets));
+    }
+  }, [project?.cutSheets]);
+  const cutState = project ? normalizeCutSheetState(project.cutSheets) : localCutState;
+  const projectRef = useRef(project);
+  projectRef.current = project;
+  const updateCutSheets = (next: ReturnType<typeof normalizeCutSheetState>) => {
+    setLocalCutState(next);
+    if (projectRef.current && setProject) {
+      setProject({ ...projectRef.current, cutSheets: next });
+    }
+  };
+  const pendingCutChanges = useMemo(() => hasPendingCutStageChanges(cutState), [cutState]);
+  const liveCutDiff = useMemo(
+    () => computeCutSheetDiff(nestableParts, cutState.frozenSheets),
+    [nestableParts, cutState.frozenSheets],
+  );
+  const handleToggleCutSheet = (sk: string) => {
+    // Strictly stage/unstage ONLY — never triggers auto re-nest!
+    updateCutSheets(toggleStagedCutSheet(cutState, sk));
+    setConfirmResetCut(false);
+  };
+  const handleResetCutMarks = () => {
+    if (!confirmResetCut) {
+      setConfirmResetCut(true);
+      return;
+    }
+    setConfirmResetCut(false);
+    updateCutSheets(emptyCutSheetState());
+    emitToast("Cut sheet marks cleared — click Re-nest to repack all sheets.", "ok");
+  };
   const [printError, setPrintError] = useState<string | null>(null);
   const [partSearch, setPartSearch] = useState("");
   const [partTarget, setPartTarget] = useState<{
@@ -165,10 +202,27 @@ export function NestingTab({
     return MATERIAL_LABEL[mat as keyof typeof MATERIAL_LABEL];
   };
 
-  const exportDxf = (labels: boolean) => {
+  const exportDxf = (labels: boolean, sourceGroups: NestGroup[] = prog.groups) => {
     let n = 0;
-    const defs = dxfFileDefs(settings);
     const labelCfg = labels ? (settings.dxfLabelOptions ?? true) : false;
+    const hasCutSheets = cutState.frozenSheets.length > 0 || cutState.stagedCutKeys.length > 0;
+    if (hasCutSheets && !includeCutInExport) {
+      const targetGroups = matSelEff === "all" ? sourceGroups : sourceGroups.filter((g) => g.key === matSelEff);
+      for (const g of targetGroups) {
+        const uncutRefs = g.sheets
+          .filter((s) => !isSheetKeyCut(cutState, sheetKeyOf(g.key, s.index)))
+          .map((sheet) => ({ key: g.key, sheet }));
+        if (!uncutRefs.length) continue;
+        const dxf = buildDxfFromSheets(uncutRefs, settings, labelCfg);
+        if (dxf.includes("LINE")) {
+          const safeMat = g.key.replace(/[^\w.-]+/g, "_");
+          downloadRaw(`${safeMat}_uncut${labels ? "" : "_nolabel"}.dxf`, dxf);
+          n++;
+        }
+      }
+      return n;
+    }
+    const defs = dxfFileDefs(settings);
     // one-material mode → export ONLY that material's file. Plywood AND
     // veneer-back map through the shared rule-J match (the "def" group
     // belongs to the project-default file — same rule as buildDxf).
@@ -205,34 +259,99 @@ export function NestingTab({
   };
 
   type Mode = "labels" | "nolabel" | "none";
-  const finish = (mode: Mode, stopped: boolean, lastGroups: NestGroup[] = [], runPartsSig = partsSig, runSettingsSig = nestSettingsSig, runMatKey = matSelEff) => {
-    if (lastGroups.length > 0) {
-      persistSnapshot(lastGroups, runPartsSig, runSettingsSig, runMatKey);
+  const finish = (
+    mode: Mode,
+    stopped: boolean,
+    lastGroups: NestGroup[] = [],
+    runPartsSig = partsSig,
+    runSettingsSig = nestSettingsSig,
+    runMatKey = matSelEff,
+    frozenToMerge: typeof cutState.frozenSheets = [],
+  ) => {
+    const mergedGroups = frozenToMerge.length > 0
+      ? mergeFrozenWithUncutGroups(frozenToMerge, lastGroups, settings)
+      : lastGroups;
+    if (mergedGroups.length > 0) {
+      persistSnapshot(mergedGroups, runPartsSig, runSettingsSig, runMatKey);
     }
     if (stopped) {
-      setProg((p) => ({ ...p, running: false, phase: lastGroups.length > 0 ? "Stopped — saved current best" : "Stopped — keeping current best" }));
+      setProg((p) => ({
+        ...p,
+        running: false,
+        groups: mergedGroups.length > 0 ? mergedGroups : p.groups,
+        phase: mergedGroups.length > 0 ? "Stopped — saved current best" : "Stopped — keeping current best",
+      }));
       return;
     }
+    if (frozenToMerge.length > 0) {
+      setProg((p) => ({
+        ...p,
+        running: false,
+        groups: mergedGroups,
+        done: mergedGroups.length,
+        total: mergedGroups.length,
+        phase: `Saved layout (${frozenToMerge.length} cut sheet${frozenToMerge.length === 1 ? "" : "s"} frozen)`,
+      }));
+    }
     if (mode !== "none") {
-      const n = exportDxf(mode === "labels");
+      const n = exportDxf(mode === "labels", mergedGroups);
       setProg((p) => ({ ...p, phase: `${p.phase} · exported ${n} DXF file(s)${mode === "nolabel" ? " (no labels)" : ""}` }));
     }
-    emitToast("Nesting saved", "ok");
+    emitToast(frozenToMerge.length > 0 ? "Re-nested uncut parts (cut sheets kept frozen)" : "Nesting saved", "ok");
   };
 
-  const start = (mode: Mode = "none") => {
+  const start = (mode: Mode = "none", commitCutSheets = true) => {
     if (workerRef.current) {
       workerRef.current.terminate();
       workerRef.current = null;
     }
     stopRef.current = false;
-    const runParts = nestableParts;
+    const currentDisplayGroups = applyManualPlacementsToGroups(prog.groups, manualSheetPlacements, settings);
+    const hasCutWorkflow = commitCutSheets && (cutState.stagedCutKeys.length > 0 || cutState.frozenSheets.length > 0);
+    const plan = hasCutWorkflow
+      ? buildRenestPlan({
+          currentParts: nestableParts,
+          currentGroups: currentDisplayGroups,
+          cutState,
+          labelForSheet: (g, s) => `${groupLabel(g.key)} ${g.thickness}mm · Sheet ${s.index + 1}`,
+        })
+      : null;
+
+    if (plan) {
+      updateCutSheets(plan.nextCutState);
+      if (plan.warnings.length > 0) {
+        emitToast(`${plan.warnings.length} cut part warning${plan.warnings.length === 1 ? "" : "s"} — replacements queued on uncut sheets.`, "warn");
+      }
+    }
+
+    const runParts = plan ? plan.partsToNest : nestableParts;
+    const frozenToMerge = plan ? plan.nextFrozenSheets : [];
     const runPartsSig = partsSig;
     const runSettingsSig = nestSettingsSig;
     const runMatKey = "all";
-    setProg({ running: true, phase: "Starting…", done: 0, total: 0, groups: [] });
+
+    if (plan && runParts.length === 0) {
+      const mergedOnly = mergeFrozenWithUncutGroups(frozenToMerge, [], settings);
+      persistSnapshot(mergedOnly, runPartsSig, runSettingsSig, runMatKey);
+      setProg({
+        running: false,
+        phase: `All parts on ${frozenToMerge.length} frozen cut sheet${frozenToMerge.length === 1 ? "" : "s"}`,
+        done: mergedOnly.length,
+        total: mergedOnly.length,
+        groups: mergedOnly,
+      });
+      if (mode !== "none") {
+        exportDxf(mode === "labels", mergedOnly);
+      }
+      emitToast("All current parts are already cut on frozen sheets.", "ok");
+      return;
+    }
+
+    setProg({ running: true, phase: frozenToMerge.length > 0 ? "Re-nesting uncut parts…" : "Starting…", done: 0, total: 0, groups: frozenToMerge.length > 0 ? mergeFrozenWithUncutGroups(frozenToMerge, [], settings) : [] });
     const run = (pp: typeof nestableParts) =>
-      runNesting(pp, settings, setProg, () => stopRef.current).then((groups) => finish(mode, stopRef.current, groups, runPartsSig, runSettingsSig, runMatKey));
+      runNesting(pp, settings, (p) => {
+        setProg(frozenToMerge.length > 0 ? { ...p, groups: mergeFrozenWithUncutGroups(frozenToMerge, p.groups, settings) } : p);
+      }, () => stopRef.current).then((groups) => finish(mode, stopRef.current, groups, runPartsSig, runSettingsSig, runMatKey, frozenToMerge));
     // preferred path: Web Worker (UI never freezes — the optimizer runs off-thread)
     try {
       const w = new NestWorker();
@@ -249,13 +368,13 @@ export function NestingTab({
           if (important || now - lastProgPush >= 110) {
             lastProgPush = now;
             lastDone = m.p.done;
-            setProg(m.p);
+            setProg(frozenToMerge.length > 0 ? { ...m.p, groups: mergeFrozenWithUncutGroups(frozenToMerge, m.p.groups, settings) } : m.p);
           }
         } else if (m.type === "done") {
-          if (lastGroups.length > 0 && !stopRef.current) primeNestCache(runParts, settings, lastGroups);
+          if (lastGroups.length > 0 && !stopRef.current && frozenToMerge.length === 0) primeNestCache(runParts, settings, lastGroups);
           w.terminate();
           workerRef.current = null;
-          finish(mode, stopRef.current, lastGroups, runPartsSig, runSettingsSig, runMatKey);
+          finish(mode, stopRef.current, lastGroups, runPartsSig, runSettingsSig, runMatKey, frozenToMerge);
         } else if (m.type === "error") {
           w.terminate();
           workerRef.current = null;
@@ -309,6 +428,12 @@ export function NestingTab({
       lastAutoSigRef.current = currentNestSig;
       return;
     }
+    // NEVER auto-renest when cut sheets are frozen or staged — wait for explicit "Re-nest Uncut Parts"!
+    if (cutState.frozenSheets.length > 0 || cutState.stagedCutKeys.length > 0) {
+      initialAutoRanRef.current = true;
+      lastAutoSigRef.current = currentNestSig;
+      return;
+    }
     if (lastAutoSigRef.current === currentNestSig) return;
     const partsChanged = Boolean(existing && existing.partsSig !== partsSig);
     if (partsChanged && setManualSheetPlacements && Object.keys(manualSheetPlacements).length > 0) {
@@ -318,9 +443,9 @@ export function NestingTab({
     lastAutoSigRef.current = currentNestSig;
     stopRef.current = false;
     if (timer.current) window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => start("none"), 180);
+    timer.current = window.setTimeout(() => start("none", false), 180);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentNestSig, nestableParts.length]);
+  }, [currentNestSig, nestableParts.length, cutState.frozenSheets.length, cutState.stagedCutKeys.length]);
 
   useEffect(() => {
     return () => {
@@ -540,10 +665,17 @@ export function NestingTab({
   const setAllSheets = (on: boolean) => setSelSheets(new Set(on ? allSheetKeys : []));
   const exportSelected = (labels: boolean) => {
     if (!selectedRefs.length) return;
+    const refsToExport = includeCutInExport
+      ? selectedRefs
+      : selectedRefs.filter((ref) => !isSheetKeyCut(cutState, sheetKeyOf(ref.key, ref.sheet.index)));
+    if (!refsToExport.length) {
+      emitToast("All selected sheets are marked Cut — check 'Include cut sheets' to export them.", "warn");
+      return;
+    }
     const labelCfg = labels ? (settings.dxfLabelOptions ?? true) : false;
-    const dxf = buildDxfFromSheets(selectedRefs, settings, labelCfg);
+    const dxf = buildDxfFromSheets(refsToExport, settings, labelCfg);
     downloadRaw(`nested_selected${labels ? "" : "_nolabel"}.dxf`, dxf);
-    setProg((p) => ({ ...p, phase: `Exported ${selectedRefs.length} selected sheet(s) to DXF${labels ? "" : " (no labels)"}.` }));
+    setProg((p) => ({ ...p, phase: `Exported ${refsToExport.length} selected sheet(s) to DXF${labels ? "" : " (no labels)"}.` }));
   };
 
   const pushUndoSnapshot = () => {
@@ -778,18 +910,23 @@ export function NestingTab({
             </Btn>
           ) : (
             <>
-              {isOutOfDate && (
+              {(isOutOfDate || pendingCutChanges) && (
                 <span className="inline-flex items-center gap-1 rounded-[4px] border border-amber-400/50 bg-amber-500/10 px-2 py-1 text-[11px] font-medium text-amber-700 dark:text-amber-300">
-                  <TriangleAlert size={12} /> Layout out of date — click Re-nest
+                  <TriangleAlert size={12} /> {pendingCutChanges ? "Cut changes pending" : "Layout out of date"}
                 </span>
               )}
-              <Btn size="sm" variant={isOutOfDate ? "warn" : "default"} onClick={() => start("none")} title="Run nesting and save the new layout">
-                <RotateCcw size={13} /> Re-nest
+              <Btn
+                size="sm"
+                variant={isOutOfDate || pendingCutChanges ? "warn" : "default"}
+                onClick={() => start("none", true)}
+                title={cutState.stagedCutKeys.length > 0 || cutState.frozenSheets.length > 0 ? "Freeze marked cut sheets and re-nest only uncut & revised parts" : "Run nesting and save the new layout"}
+              >
+                <RotateCcw size={13} /> {cutState.stagedCutKeys.length > 0 || cutState.frozenSheets.length > 0 ? "Re-nest Uncut Parts" : "Re-nest"}
               </Btn>
-              <Btn size="sm" variant="primary" onClick={() => start("labels")} title="Optimize sheets and save DXF output">
+              <Btn size="sm" variant="primary" onClick={() => start("labels", true)} title="Optimize sheets and save DXF output">
                 <Play size={13} /> Nest + DXF
               </Btn>
-              <Btn size="sm" variant="ok" onClick={() => start("nolabel")} title="Optimize and export DXF without part text — fastest for CNC">
+              <Btn size="sm" variant="ok" onClick={() => start("nolabel", true)} title="Optimize and export DXF without part text — fastest for CNC">
                 <Play size={13} /> Nest (no label) + DXF
               </Btn>
             </>
@@ -1099,6 +1236,24 @@ export function NestingTab({
           <Btn size="sm" disabled={selectedRefs.length === 0} onClick={() => exportSelected(false)}>
             No labels
           </Btn>
+          {(cutState.frozenSheets.length > 0 || cutState.stagedCutKeys.length > 0) && (
+            <label
+              className={`inline-flex cursor-pointer items-center gap-1 rounded-[4px] border px-2 py-1 text-[11px] transition-colors ${
+                includeCutInExport
+                  ? "border-teal-500/50 bg-teal-50 text-teal-900 dark:bg-teal-400/15 dark:text-teal-100 font-medium"
+                  : "border-slate-200 dark:border-white/[0.08] bg-white dark:bg-ink-900/60 text-ink-300"
+              }`}
+              title="By default DXF exports skip sheets marked Cut"
+            >
+              <input
+                type="checkbox"
+                className="chk !h-3.5 !w-3.5"
+                checked={includeCutInExport}
+                onChange={(e) => setIncludeCutInExport(e.target.checked)}
+              />
+              Include cut sheets
+            </label>
+          )}
           <Btn size="sm" disabled={allSheetKeys.length === 0 || allSheetKeys.every((k) => selSheets.has(k))} onClick={() => setAllSheets(true)}>All</Btn>
           <Btn size="sm" disabled={selSheets.size === 0} onClick={() => setAllSheets(false)}>Clear</Btn>
           <span className="h-4 w-px bg-slate-300 dark:bg-white/[0.1]" />
@@ -1202,22 +1357,84 @@ export function NestingTab({
         );
       })()}
 
-      <CostOptimizerPanel
-        parts={parts}
-        settings={settings}
-        currency={project?.bomCurrency || "$"}
-        onApply={(patch, label) => {
-          if (!setSettings) return;
-          setSettings({ ...settings, ...patch });
-          emitToast(`Applied "${label}" optimizer strategy — nesting updated.`, "ok");
-        }}
-      />
+      {/* Pending Cut-Sheet Changes Banner & Impact Warnings (NO auto-renest!) */}
+      {(pendingCutChanges || cutState.frozenSheets.length > 0 || cutState.stagedCutKeys.length > 0) && (
+        <div
+          className={`shrink-0 border-b px-3 py-2 text-[11.5px] flex flex-wrap items-center justify-between gap-2 ${
+            pendingCutChanges || (cutState.frozenSheets.length > 0 && isOutOfDate)
+              ? "border-amber-500/45 bg-amber-50 text-amber-950 dark:border-amber-400/35 dark:bg-amber-500/10 dark:text-amber-100"
+              : "border-teal-500/35 bg-teal-50 text-teal-950 dark:border-teal-400/30 dark:bg-teal-500/10 dark:text-teal-100"
+          }`}
+          role="region"
+          aria-label="Cut sheets status"
+        >
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <Check size={14} className="shrink-0 text-teal-700 dark:text-teal-300" />
+            <span>
+              <strong>{cutState.stagedCutKeys.length}</strong> sheet{cutState.stagedCutKeys.length === 1 ? "" : "s"} marked cut
+              {pendingCutChanges ? " (pending re-nest — pick all cut boards first, then click Re-nest Uncut Parts)" : ""}
+              {cutState.frozenSheets.length > 0 && !pendingCutChanges
+                ? ` · ${liveCutDiff.matchedCutCount} part${liveCutDiff.matchedCutCount === 1 ? "" : "s"} frozen · ${liveCutDiff.uncutCount} uncut`
+                : ""}
+              {liveCutDiff.replacementKeys.length > 0
+                ? ` · ${liveCutDiff.replacementKeys.length} replacement${liveCutDiff.replacementKeys.length === 1 ? "" : "s"} queued`
+                : ""}
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <Btn
+              size="sm"
+              variant={pendingCutChanges || isOutOfDate ? "warn" : "primary"}
+              disabled={prog.running}
+              onClick={() => start("none", true)}
+            >
+              <RotateCcw size={12} /> Re-nest Uncut Parts
+            </Btn>
+            <Btn
+              size="sm"
+              variant={confirmResetCut ? "danger" : "default"}
+              onClick={handleResetCutMarks}
+              title="Clear all cut marks and unfreeze all sheets"
+            >
+              {confirmResetCut ? "Confirm Reset?" : "Reset Cut Marks"}
+            </Btn>
+            {confirmResetCut && (
+              <Btn size="sm" variant="ghost" onClick={() => setConfirmResetCut(false)}>Cancel</Btn>
+            )}
+          </div>
+        </div>
+      )}
 
-      <BatchNestingPanel
-        activeProject={project}
-        activeParts={parts}
-        settings={settings}
-      />
+      {liveCutDiff.warnings.length > 0 && (
+        <div
+          className="shrink-0 border-b border-red-500/40 bg-red-50 dark:bg-red-500/[0.09] px-3 py-2 text-[11px] text-red-900 dark:text-red-100 space-y-1"
+          role="alert"
+        >
+          <div className="flex items-center gap-1.5 font-semibold">
+            <TriangleAlert size={13} className="text-red-600 dark:text-red-300 shrink-0" />
+            <span>
+              {liveCutDiff.warnings.length} part{liveCutDiff.warnings.length === 1 ? "" : "s"} changed after being cut on a frozen sheet:
+            </span>
+          </div>
+          <div className="max-h-28 overflow-y-auto flex flex-wrap gap-1.5">
+            {liveCutDiff.warnings.map((w) => (
+              <span
+                key={w.id}
+                className="inline-flex items-center gap-1 rounded-[3px] border border-red-500/30 bg-white/80 dark:bg-black/30 px-2 py-0.5 text-[10.5px]"
+              >
+                <strong>{w.cabName}</strong> · {w.partName}{" "}
+                <span className="font-mono text-[10px]">
+                  ({w.oldSize}{w.newSize ? ` → ${w.newSize}` : ""})
+                </span>{" "}
+                cut on <strong>{w.sheetLabel}</strong> —{" "}
+                <span className={w.replacementQueued ? "text-amber-700 dark:text-amber-300 font-semibold" : "text-red-700 dark:text-red-300 font-semibold"}>
+                  {w.replacementQueued ? "replacement queued in uncut sheets" : "deleted after cutting"}
+                </span>
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Live solver progress strip */}
       <div className="shrink-0 flex items-center gap-3 border-b border-slate-200 dark:border-white/[0.07] bg-slate-50/70 dark:bg-[#09101a] px-3 py-1">
@@ -1881,6 +2098,9 @@ export function NestingTab({
               onSwapPlacedParts={setManualSheetPlacements ? handleSwapPlacedParts : undefined}
               onShiftSheet={setManualSheetPlacements ? handleShiftSheet : undefined}
               swapArmedKey={swapArmedKey}
+              cutState={cutState}
+              onToggleCutSheet={handleToggleCutSheet}
+              replacementKeys={cutState.replacementKeys}
               onQuickSaveOffcut={
                 setSettings
                   ? (sheetIndex, offcut) => {
@@ -1952,6 +2172,9 @@ function GroupView({
   onShiftSheet,
   swapArmedKey,
   onQuickSaveOffcut,
+  cutState,
+  onToggleCutSheet,
+  replacementKeys,
 }: {
   g: NestGroup;
   S: Settings;
@@ -1968,6 +2191,9 @@ function GroupView({
   onShiftSheet?: (sheet: Sheet) => void;
   swapArmedKey: string | null;
   onQuickSaveOffcut?: (sheetIndex: number, offcut: { x: number; y: number; w: number; h: number }) => void;
+  cutState?: ReturnType<typeof normalizeCutSheetState>;
+  onToggleCutSheet?: (sheetKey: string) => void;
+  replacementKeys?: string[];
 }) {
   return (
     <div className="mb-6 last:mb-0">
@@ -2012,6 +2238,10 @@ function GroupView({
               onShiftSheet={onShiftSheet}
               swapArmedKey={swapArmedKey}
               onQuickSaveOffcut={onQuickSaveOffcut}
+              isCut={isSheetKeyCut(cutState, k)}
+              isFrozen={isSheetKeyFrozen(cutState, k)}
+              onToggleCut={onToggleCutSheet ? () => onToggleCutSheet(k) : undefined}
+              replacementKeys={replacementKeys}
             />
           );
         })}
@@ -2044,6 +2274,10 @@ const SheetView = memo(function SheetView({
   onShiftSheet,
   swapArmedKey,
   onQuickSaveOffcut,
+  isCut = false,
+  isFrozen = false,
+  onToggleCut,
+  replacementKeys,
 }: {
   sheet: Sheet;
   S: Settings;
@@ -2060,6 +2294,10 @@ const SheetView = memo(function SheetView({
   onShiftSheet?: (sheet: Sheet) => void;
   swapArmedKey: string | null;
   onQuickSaveOffcut?: (sheetIndex: number, offcut: { x: number; y: number; w: number; h: number }) => void;
+  isCut?: boolean;
+  isFrozen?: boolean;
+  onToggleCut?: () => void;
+  replacementKeys?: string[];
 }) {
   const theme = useUiTheme();
   const isDark = theme === "dark";
@@ -2201,14 +2439,18 @@ const SheetView = memo(function SheetView({
         className={`nest-sheet-card relative cursor-pointer rounded-[5px] border p-2 transition-colors ${
           sheetHasWarning
             ? "border-red-500 bg-red-50/40 dark:bg-red-950/20 ring-2 ring-red-500/40"
-            : highlighted
-              ? "border-sky-500 dark:border-sky-400 bg-sky-50/70 dark:bg-sky-400/[0.08] ring-2 ring-sky-500/40"
-              : selected
-                ? "border-sky-600 dark:border-sky-400/80 bg-sky-50/50 dark:bg-sky-400/[0.06]"
-                : "border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0a0f18] hover:border-slate-300 dark:hover:border-white/[0.18]"
+            : isFrozen && isCut
+              ? "border-emerald-600/80 dark:border-emerald-400/70 bg-emerald-50/35 dark:bg-emerald-950/15 ring-1 ring-emerald-500/35"
+              : isCut
+                ? "border-dashed border-amber-500/80 bg-amber-50/35 dark:bg-amber-950/15"
+                : highlighted
+                  ? "border-sky-500 dark:border-sky-400 bg-sky-50/70 dark:bg-sky-400/[0.08] ring-2 ring-sky-500/40"
+                  : selected
+                    ? "border-sky-600 dark:border-sky-400/80 bg-sky-50/50 dark:bg-sky-400/[0.06]"
+                    : "border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0a0f18] hover:border-slate-300 dark:hover:border-white/[0.18]"
         }`}
         onClick={onToggle}
-        title={selected ? "Selected — click to unmark" : "Click empty area to select this board for DXF export; drag parts to reposition"}
+        title={selected ? "Selected for DXF — click to unmark" : "Click empty area to select this board for DXF export; drag parts to reposition"}
       >
         <div
           className={`absolute left-3 top-3 z-10 flex h-5 w-5 items-center justify-center rounded-[3px] border text-[11px] font-bold ${
@@ -2217,8 +2459,17 @@ const SheetView = memo(function SheetView({
         >
           ✓
         </div>
+        {isCut && (
+          <div
+            className={`absolute left-10 top-3 z-10 rounded-[3px] px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-white ${
+              isFrozen ? "bg-emerald-600" : "bg-amber-600"
+            }`}
+          >
+            {isFrozen ? "CUT ✓ (Frozen)" : "CUT (Pending Re-nest)"}
+          </div>
+        )}
         {sheetHasWarning && (
-          <div className="absolute left-10 top-3 z-10 rounded-[3px] border border-red-500/50 bg-red-600 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+          <div className={`absolute ${isCut ? "left-40" : "left-10"} top-3 z-10 rounded-[3px] border border-red-500/50 bg-red-600 px-1.5 py-0.5 text-[10px] font-semibold text-white`}>
             Collision / Margin
           </div>
         )}
@@ -2244,6 +2495,30 @@ const SheetView = memo(function SheetView({
             >
               <Move size={11} />
               <span>Shift +10X/+10Y</span>
+            </button>
+          )}
+          {onToggleCut && (
+            <button
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation();
+                onToggleCut();
+              }}
+              className={`flex h-7 items-center gap-1 rounded-[4px] border px-2 text-[10px] font-semibold transition-colors ${
+                isCut
+                  ? isFrozen
+                    ? "border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-700"
+                    : "border-amber-600 bg-amber-600 text-white hover:bg-amber-700"
+                  : "border-slate-300 dark:border-white/20 bg-white/95 dark:bg-black/75 text-slate-700 dark:text-ink-200 hover:border-emerald-600 hover:text-emerald-700 dark:hover:text-emerald-300"
+              }`}
+              title={
+                isCut
+                  ? "Unmark this sheet as cut (click Re-nest Uncut Parts to apply)"
+                  : "Mark this sheet as cut (pick all cut boards, then click Re-nest Uncut Parts)"
+              }
+            >
+              <Check size={11} />
+              <span>{isCut ? "Cut ✓" : "Mark Cut"}</span>
             </button>
           )}
           <button type="button" onClick={(event) => { event.stopPropagation(); setZoomOpen(true); }}
@@ -2344,6 +2619,7 @@ const SheetView = memo(function SheetView({
           const isSwapTarget = dragPreview?.swapTargetIndex === i;
           const isErrorPart = !isSwapTarget && (collidingIndices.has(i) || outOfBoundsIndices.has(i));
           const isSpareKick = isSpareToeKickPart(pp.part);
+          const isRepl = !isCut && isReplacementPart(pp.part, replacementKeys);
           const strokeColor = isSwapTarget
             ? "#0284c7"
             : isErrorPart
@@ -2352,9 +2628,11 @@ const SheetView = memo(function SheetView({
                 ? "#0284c7"
                 : isTargetPart
                   ? "#22d3ee"
-                  : isSpareKick
-                    ? "#059669"
-                    : partColor(pp.part);
+                  : isRepl
+                    ? "#d97706"
+                    : isSpareKick
+                      ? "#059669"
+                      : partColor(pp.part);
           const fillColor = isSwapTarget
             ? "rgba(2,132,199,0.28)"
             : isErrorPart
@@ -2363,10 +2641,12 @@ const SheetView = memo(function SheetView({
                 ? "rgba(2,132,199,0.24)"
                 : isTargetPart
                   ? "rgba(34,211,238,0.28)"
-                  : isSpareKick
-                    ? isDark ? "rgba(16,185,129,0.20)" : "rgba(16,185,129,0.16)"
-                    : `${partColor(pp.part)}26`;
-          const strokeW = isSwapTarget || isErrorPart || isSelectedPart || isTargetPart ? "4" : isSpareKick ? "1.8" : "1.3";
+                  : isRepl
+                    ? isDark ? "rgba(245,158,11,0.25)" : "rgba(245,158,11,0.22)"
+                    : isSpareKick
+                      ? isDark ? "rgba(16,185,129,0.20)" : "rgba(16,185,129,0.16)"
+                      : `${partColor(pp.part)}26`;
+          const strokeW = isSwapTarget || isErrorPart || isSelectedPart || isTargetPart ? "4" : isRepl ? "3" : isSpareKick ? "1.8" : "1.3";
           const grainAxis = grainAxisOnSheet(pp.part, pp.rotated);
           const axisSize = grainAxis === "X" ? pp.w : pp.h;
           const arrowLength = Math.min(axisSize * 0.62, 180);

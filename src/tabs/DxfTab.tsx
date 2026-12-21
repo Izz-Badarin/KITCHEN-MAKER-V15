@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { FileDown, FolderDown, Layers, PackageOpen, ShieldAlert, ShieldCheck, StickyNote, Tag } from "lucide-react";
 import type { Cabinet, DxfLabelOptions, ManualSheetPlacementMap, PanelItem, PartMaterial, ProjectInfo, Settings } from "../types";
-import { buildDxf, dxfFileDefs, plyGroupMatch } from "../lib/dxf";
+import { buildDxf, buildDxfFromSheets, dxfFileDefs, plyGroupMatch } from "../lib/dxf";
+import { isSheetKeyCut, normalizeCutSheetState, sheetKeyOf } from "../lib/cutSheets";
 import { DEFAULT_DXF_LABEL_OPTIONS } from "../lib/defaults";
 import { allPartsMerged, type CutListOverrides, type GrainOverrides, type RotationOverrides, type SizeOverrides, type SkipNestOverrides } from "../lib/model";
 import { applyManualPlacementsToGroups, nestParts, nestingPartsSig, nestingSettingsSig } from "../lib/nesting";
@@ -81,6 +82,9 @@ export function DxfTab({
   const hasOverride = parts.some((p) => p.sizeOverride);
   const [preview, setPreview] = useState<string>("");
   const [allowInvalidExport, setAllowInvalidExport] = useState(false);
+  const [includeCutInExport, setIncludeCutInExport] = useState(false);
+  const cutState = useMemo(() => normalizeCutSheetState(project?.cutSheets), [project?.cutSheets]);
+  const hasCutSheets = cutState.frozenSheets.length > 0 || cutState.stagedCutKeys.length > 0;
   const [auditOpen, setAuditOpen] = useState(false);
   const [pendingExport, setPendingExport] = useState<null | { mat: PartMaterial | null; labels: boolean; matId?: string | null }>(null);
   const preflightIssues = useMemo(
@@ -143,10 +147,33 @@ export function DxfTab({
       return;
     }
     const labelArg: boolean | DxfLabelOptions = labels ? labelOpts : false;
+    const filterCut = hasCutSheets && !includeCutInExport;
     if (mat === null) {
       let made = 0;
       const skipped: string[] = [];
       defs.forEach((d) => {
+        if (filterCut) {
+          const matching = groups.filter((g) => {
+            if (g.material !== d.material) return false;
+            if (d.material === "plywood" || d.material === "back") return plyGroupMatch(g, d.matId, settings.defaultPlyId);
+            return true;
+          });
+          const uncutRefs = matching.flatMap((g) =>
+            g.sheets
+              .filter((s) => !isSheetKeyCut(cutState, sheetKeyOf(g.key, s.index)))
+              .map((sheet) => ({ key: g.key, sheet })),
+          );
+          if (!uncutRefs.length) {
+            skipped.push(`${d.title} (all cut)`);
+            return;
+          }
+          downloadRaw(
+            `${d.filename}_uncut${labels ? "" : "_nolabel"}.dxf`,
+            buildDxfFromSheets(uncutRefs, settings, labelArg),
+          );
+          made++;
+          return;
+        }
         const st = matStats(d.material, d.matId);
         if (st.sheets === 0) {
           skipped.push(d.title); // a 0-sheet DXF is just a header — it opens EMPTY
@@ -159,11 +186,31 @@ export function DxfTab({
         made++;
       });
       setPreview(
-        `Exported ${made} DXF file(s)${labels ? "" : " without labels"}${skipped.length ? ` · skipped ${skipped.length} empty file(s): ${skipped.join(", ")}` : ""}.`,
+        `Exported ${made} DXF file(s)${filterCut ? " (uncut sheets only)" : ""}${labels ? "" : " without labels"}${skipped.length ? ` · skipped ${skipped.length} empty file(s): ${skipped.join(", ")}` : ""}.`,
       );
       return;
     }
     const def = defs.find((d) => d.material === mat && d.matId === (matId ?? null))!;
+    if (filterCut) {
+      const matching = groups.filter((g) => {
+        if (g.material !== mat) return false;
+        if (mat === "plywood" || mat === "back") return plyGroupMatch(g, def.matId, settings.defaultPlyId);
+        return true;
+      });
+      const uncutRefs = matching.flatMap((g) =>
+        g.sheets
+          .filter((s) => !isSheetKeyCut(cutState, sheetKeyOf(g.key, s.index)))
+          .map((sheet) => ({ key: g.key, sheet })),
+      );
+      if (!uncutRefs.length) {
+        setPreview(`All sheets in ${def.title} are marked Cut — check 'Include cut sheets' to export them.`);
+        return;
+      }
+      const name = `${def.filename}_uncut${labels ? "" : "_nolabel"}.dxf`;
+      downloadRaw(name, buildDxfFromSheets(uncutRefs, settings, labelArg));
+      setPreview(`Exported ${name} — ${uncutRefs.length} uncut sheet(s)${labels ? "" : " (no labels)"}.`);
+      return;
+    }
     const st = matStats(mat, def.matId);
     if (st.sheets === 0) {
       setPreview(`Nothing to cut from ${def.title} — the file was skipped (a 0-sheet DXF opens empty).`);
@@ -210,6 +257,22 @@ export function DxfTab({
             <Btn size="sm" onClick={() => setLabelDesignerOpen(true)} title="Customize label template, Arabic RTL, banding arrows, and sheet mini-map">
               <Tag size={13} /> Labels
             </Btn>
+          )}
+          {hasCutSheets && (
+            <label
+              className={`cad-toolbtn cursor-pointer border text-[11px] ${
+                includeCutInExport ? "active" : "border-emerald-500/40 bg-emerald-50/70 dark:bg-emerald-500/10"
+              }`}
+              title="By default DXF exports skip sheets marked Cut"
+            >
+              <input
+                type="checkbox"
+                className="chk !h-3.5 !w-3.5"
+                checked={includeCutInExport}
+                onChange={(e) => setIncludeCutInExport(e.target.checked)}
+              />
+              Include cut sheets ({cutState.stagedCutKeys.length})
+            </label>
           )}
           {setSettings && (
             <label

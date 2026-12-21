@@ -1,5 +1,5 @@
-import { useMemo, useRef, useState } from "react";
-import { Columns3, ArrowDownUp, Rows3, Layers, ScanEye, PanelTop } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Columns3, ArrowDownUp, Rows3, Layers, ScanEye, PanelTop, ZoomIn, ZoomOut, Maximize2 } from "lucide-react";
 import type { Cabinet, ColumnSpec, RowSpec, Settings } from "../types";
 import { backThkOf, boxHeight, carcassDepth, columnLayout, doorDims, drawerBank, effectiveCarcassDepth, effectiveHasBack, frontThk, isNarrowEmptyCabinet, kickH, resolveHiddenDrawerBox, resolvedBottomRailDepth, resolvedTopRailDepth, stackOn } from "../lib/model";
 import { resolveCabinetMethod, solveCarcassJoints } from "../lib/polyboard";
@@ -60,7 +60,64 @@ export function CadSplit2DCanvas({
   const isDark = useUiTheme() === "dark";
   const [viewMode, setViewMode] = useState<"front" | "section">("front");
   const [drag, setDrag] = useState<DragState | null>(null);
+  const [viewXform, setViewXform] = useState({ zoom: 1, panX: 0, panY: 0 });
+  const [spacePan, setSpacePan] = useState(false);
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+  const panRef = useRef<{ x0: number; y0: number; panX0: number; panY0: number; moved: boolean } | null>(null);
+
+  const zoomAt = (factor: number, clientX?: number, clientY?: number) => {
+    const el = viewportRef.current;
+    setViewXform((prev) => {
+      const nextZoom = Math.min(5, Math.max(0.5, Math.round(prev.zoom * factor * 1000) / 1000));
+      if (nextZoom === prev.zoom) return prev;
+      const ratio = nextZoom / prev.zoom;
+      let px = el ? el.clientWidth / 2 : 0;
+      let py = el ? el.clientHeight / 2 : 0;
+      if (el && clientX !== undefined && clientY !== undefined) {
+        const r = el.getBoundingClientRect();
+        px = clientX - r.left;
+        py = clientY - r.top;
+      }
+      return {
+        zoom: nextZoom,
+        panX: px - (px - prev.panX) * ratio,
+        panY: py - (py - prev.panY) * ratio,
+      };
+    });
+  };
+  const resetZoom = () => setViewXform({ zoom: 1, panX: 0, panY: 0 });
+
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      zoomAt(e.deltaY < 0 ? 1.15 : 1 / 1.15, e.clientX, e.clientY);
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [viewMode]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) return;
+      if (e.code === "Space" && !e.repeat) setSpacePan(true);
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === "Space") setSpacePan(false);
+    };
+    const onBlur = () => setSpacePan(false);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, []);
 
   const method = useMemo(() => resolveCabinetMethod(cabinet, settings), [cabinet, settings]);
   const kh = kickH(cabinet, settings);
@@ -450,6 +507,40 @@ export function CadSplit2DCanvas({
           <span className="hidden sm:inline-flex items-center gap-1 rounded border border-slate-300 dark:border-white/[0.08] bg-ink-850 dark:bg-ink-900/70 px-2 py-0.5 text-[10.5px] font-medium text-sky-700 dark:text-sky-300">
             <Layers size={11} /> {method.name}
           </span>
+          <div className="inline-flex items-center overflow-hidden rounded-md border border-slate-300 dark:border-white/[0.1] bg-ink-900 text-[10.5px]">
+            <button
+              type="button"
+              onClick={() => zoomAt(1 / 1.25)}
+              title="Zoom out"
+              className="px-1.5 py-0.5 text-ink-200 hover:bg-ink-800"
+            >
+              <ZoomOut size={12} />
+            </button>
+            <button
+              type="button"
+              onClick={resetZoom}
+              title="Reset zoom to Fit (100%)"
+              className="min-w-[40px] px-1.5 py-0.5 font-mono font-semibold text-ink-100 hover:bg-ink-800"
+            >
+              {Math.round(viewXform.zoom * 100)}%
+            </button>
+            <button
+              type="button"
+              onClick={() => zoomAt(1.25)}
+              title="Zoom in"
+              className="px-1.5 py-0.5 text-ink-200 hover:bg-ink-800"
+            >
+              <ZoomIn size={12} />
+            </button>
+            <button
+              type="button"
+              onClick={resetZoom}
+              title="Fit view"
+              className="inline-flex items-center gap-0.5 border-l border-slate-300 dark:border-white/[0.1] px-1.5 py-0.5 text-ink-200 hover:bg-ink-800"
+            >
+              <Maximize2 size={11} /> Fit
+            </button>
+          </div>
         </div>
 
         <div className="flex items-center gap-1.5 flex-wrap">
@@ -497,7 +588,43 @@ export function CadSplit2DCanvas({
       </div>
 
       {/* Main Drafting SVG */}
-      <div className="relative flex-1 min-h-0 p-2">
+      <div
+        ref={viewportRef}
+        className={`relative flex-1 min-h-0 overflow-hidden p-2 ${spacePan ? "cursor-grab active:cursor-grabbing" : ""}`}
+        style={{ touchAction: "none" }}
+        onPointerDown={(e) => {
+          const target = e.target as Element | null;
+          const onBackground = target === e.currentTarget || target === svgRef.current;
+          if (e.button === 1 || (e.button === 0 && (spacePan || onBackground))) {
+            if (e.button === 1) e.preventDefault();
+            panRef.current = { x0: e.clientX, y0: e.clientY, panX0: viewXform.panX, panY0: viewXform.panY, moved: false };
+            try { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); } catch {}
+          }
+        }}
+        onPointerMove={(e) => {
+          const p = panRef.current;
+          if (!p) return;
+          const dx = e.clientX - p.x0;
+          const dy = e.clientY - p.y0;
+          if (!p.moved && Math.hypot(dx, dy) >= 3) p.moved = true;
+          if (p.moved) setViewXform((prev) => ({ ...prev, panX: p.panX0 + dx, panY: p.panY0 + dy }));
+        }}
+        onPointerUp={() => {
+          panRef.current = null;
+        }}
+        onPointerCancel={() => {
+          panRef.current = null;
+        }}
+        onAuxClick={(e) => { if (e.button === 1) e.preventDefault(); }}
+      >
+        <div
+          className="h-full w-full"
+          style={{
+            transform: `translate(${viewXform.panX}px, ${viewXform.panY}px) scale(${viewXform.zoom})`,
+            transformOrigin: "0 0",
+            willChange: "transform",
+          }}
+        >
         <svg
           ref={svgRef}
           viewBox={`0 0 ${vbW} ${vbH}`}
@@ -1255,6 +1382,12 @@ export function CadSplit2DCanvas({
             </g>
           )}
         </svg>
+        </div>
+        {viewXform.zoom !== 1 && (
+          <div className="pointer-events-none absolute bottom-2 right-2 rounded bg-black/60 px-2 py-0.5 font-mono text-[10px] text-white">
+            {Math.round(viewXform.zoom * 100)}% · Scroll to zoom · Drag background to pan
+          </div>
+        )}
 
         {/* Live Dragging Readout Chip */}
         {drag && (
