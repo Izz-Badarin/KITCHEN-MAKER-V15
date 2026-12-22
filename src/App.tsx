@@ -89,6 +89,7 @@ import { BUILTIN_MACHINE_PRESETS, SYNTEC_E60_VERIFIED_MACHINE_ID } from "./lib/a
 import { DEFAULT_MACHINE_PROFILE_ID } from "./lib/defaults";
 import {
   allParts,
+  isCorner,
   validateCabinet,
   type CutListOverrides,
   type GrainOverrides,
@@ -96,6 +97,7 @@ import {
   type SizeOverrides,
   type SkipNestOverrides,
 } from "./lib/model";
+import { defaultCornerSpec } from "./lib/cornerGeometry";
 import { download, readProjectFile } from "./lib/export";
 import { buildShareUrl, clearShareParam, decodeProject, shareParamFromUrl } from "./lib/share";
 import { findLatestPersistedKey, loadRaw, saveRaw, rotateBackups, idbSet, idbGet, storageInfo, safeParse, listBackups } from "./lib/storage";
@@ -109,6 +111,7 @@ import { OfflineBadge } from "./components/OfflineBadge";
 import { UserSelectModal, SKIP_USER_GATE_KEY } from "./components/UserSelectModal";
 import { ProjectExplorer, type ZoneSelection } from "./components/ProjectExplorer";
 import { QuickAddWizardModal } from "./components/QuickAddWizardModal";
+import { CornerShapeEditorModal } from "./components/CornerShapeEditorModal";
 import { WorkshopPackModal } from "./components/WorkshopPackModal";
 import { WorkshopAuditModal } from "./components/WorkshopAuditModal";
 import { buildUnifiedWorkshopAudit } from "./lib/workshopAudit";
@@ -449,6 +452,7 @@ export default function App() {
     setWizardMode(mode);
     setWizardOpen(true);
   }, []);
+  const [cornerStudioState, setCornerStudioState] = useState<{ cab: Cabinet; isNew: boolean } | null>(null);
   const { lang, setLang, t } = useI18n();
   const [methodsModalOpen, setMethodsModalOpen] = useState(false);
   const [workshopPackOpen, setWorkshopPackOpen] = useState(false);
@@ -1813,6 +1817,27 @@ export default function App() {
   const showExplorer = stage === "design" || (stage === "layout" && layoutView !== "room3d");
   const activeCab = cabinets.find((c) => c.id === selectedId) ?? cabinets[0] ?? null;
 
+  const openCornerBuilder = useCallback(() => {
+    if (activeCab && isCorner(activeCab.type)) {
+      setCornerStudioState({ cab: activeCab, isNew: false });
+      return;
+    }
+    const cornerCount = cabinets.filter((c) => isCorner(c.type)).length + 1;
+    const draft = makeCabinet("cornerBase", 810, 720, 810, `Corner ${cornerCount}`, settings);
+    draft.cornerSpec = {
+      ...defaultCornerSpec("diagonal", draft),
+      backLeftMm: 810,
+      backRightMm: 810,
+      backLeftStraightMm: 210,
+      backRightStraightMm: 210,
+      returnDepthMm: 360,
+      returnDepthLeftMm: 360,
+      returnDepthRightMm: 360,
+      backChamferMm: 600,
+    };
+    setCornerStudioState({ cab: draft, isNew: true });
+  }, [activeCab, cabinets, settings]);
+
   const activeDocId: LegacyTabId =
     stage === "design"
       ? designView === "studio"
@@ -1919,6 +1944,64 @@ export default function App() {
         onDeleteTemplate={handleDeleteCustomTemplate}
         initialMode={wizardMode}
       />
+
+      {cornerStudioState && (
+        <CornerShapeEditorModal
+          cab={cornerStudioState.cab}
+          sheetW={settings.sheetW}
+          sheetH={settings.sheetH}
+          onClose={() => setCornerStudioState(null)}
+          onApply={(nextSpec, nextW, nextD, opts) => {
+            const { cab, isNew } = cornerStudioState;
+            const roundedW = Math.max(200, Math.round(nextW));
+            const roundedD = Math.max(200, Math.round(nextD));
+            const stripDoors = (rows: Cabinet["rows"]): Cabinet["rows"] =>
+              opts?.openFront
+                ? rows.map((r) => ({ ...r, columns: r.columns.map((col) => ({ ...col, door: null })) }))
+                : rows;
+            if (isNew) {
+              const created: Cabinet = {
+                ...cab,
+                width: roundedW,
+                depth: roundedD,
+                hasFronts: opts?.openFront ? false : cab.hasFronts,
+                rows: stripDoors(cab.rows),
+                cornerSpec: nextSpec,
+              };
+              setCabinetsState((cs) => [...cs, created]);
+              setSelectedId(created.id);
+              setSelectedZone(null);
+              setStage("design");
+              setDesignView("studio");
+              showToast(
+                `Created ${created.name} (${roundedW}×${created.height}×${roundedD} mm${opts?.openFront ? " · Open front" : ""})`,
+                "ok",
+                {
+                  actionLabel: "Undo",
+                  undoGlobal: true,
+                },
+              );
+            } else {
+              updateCabinet(cab.id, (c) => ({
+                ...c,
+                width: roundedW,
+                depth: roundedD,
+                hasFronts: opts?.openFront ? false : c.hasFronts,
+                rows: stripDoors(c.rows),
+                cornerSpec: nextSpec,
+              }));
+              setSelectedId(cab.id);
+              setStage("design");
+              setDesignView("studio");
+              showToast(
+                `Updated ${cab.name} corner shape (${roundedW}×${roundedD} mm${opts?.openFront ? " · Open front" : ""})`,
+                "ok",
+              );
+            }
+            setCornerStudioState(null);
+          }}
+        />
+      )}
 
       <WorkshopPackModal
         open={workshopPackOpen}
@@ -2215,6 +2298,7 @@ export default function App() {
                 {cadMenuOpen === "edit" && (
                   <div className="absolute left-0 mt-1 w-52 rounded-md border border-slate-300 dark:border-white/[0.12] bg-ink-850 dark:bg-[#0a111c] p-1 shadow-xl z-50">
                     <button type="button" onClick={() => { setCadMenuOpen(null); openWizard("custom"); }} className="flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-slate-100 dark:hover:bg-white/[0.06]"><SlidersHorizontal size={13} /> Custom Cabinet Builder…</button>
+                    <button type="button" onClick={() => { setCadMenuOpen(null); openCornerBuilder(); }} className="flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left text-[12px] text-teal-700 dark:text-teal-300 hover:bg-slate-100 dark:hover:bg-white/[0.06]"><PencilRuler size={13} /> Corner Cabinet Studio…</button>
                     <button type="button" onClick={() => { setCadMenuOpen(null); openWizard("preset"); }} className="flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-slate-100 dark:hover:bg-white/[0.06]"><Sparkles size={13} /> Guided Cabinet Wizard…</button>
                     {activeCab && (
                       <>
@@ -2983,6 +3067,7 @@ export default function App() {
             }
             onOpenWizard={() => openWizard("preset")}
             onOpenCustomBuilder={() => openWizard("custom")}
+            onOpenCornerBuilder={openCornerBuilder}
           />
         )}
 
@@ -3025,6 +3110,9 @@ export default function App() {
                 <div className="flex flex-wrap items-center justify-center gap-2">
                   <Btn variant="primary" onClick={() => openWizard("custom")}>
                     <SlidersHorizontal size={14} /> Custom Cabinet
+                  </Btn>
+                  <Btn variant="default" onClick={openCornerBuilder} title="Open Corner Cabinet Studio (4/5-Side Calc, Chamfer & Free-Draw)">
+                    <PencilRuler size={14} /> Corner Cabinet
                   </Btn>
                   <Btn variant="ok" onClick={() => openWizard("preset")}>
                     <Sparkles size={14} /> Guided Kitchen Builder
@@ -3105,6 +3193,7 @@ export default function App() {
               setPanels={setPanels}
               onOpenWizard={() => openWizard("preset")}
               onOpenCustomBuilder={() => openWizard("custom")}
+              onOpenCornerBuilder={openCornerBuilder}
               onOpenWorkshopPack={() => setWorkshopPackOpen(true)}
               onEdit={(id) => {
                 setSelectedId(id);

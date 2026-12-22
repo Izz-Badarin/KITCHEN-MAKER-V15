@@ -33,6 +33,13 @@ import {
   resolveCabinetShelfSettings,
   solveCarcassJoints,
 } from "./polyboard";
+import {
+  buildLazySusanTrayPath,
+  normalizeOutline,
+  offsetPolygonEdgesInward,
+  polygonBounds,
+  resolveCornerGeometry,
+} from "./cornerGeometry";
 export { doorHingeCount } from "./defaults";
 
 /** per-part override map: canonicalPartId -> true means "exclude from nesting + DXF" (persisted per user) */
@@ -2428,21 +2435,366 @@ function genDoor(S: Settings, mk: MkFn, door: DoorSpec, faceW: number, rowH: num
 function buildCorner(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
   const kick = kickH(cab, S);
   const BH = cab.height - kick;
-  const W = cab.width;
-  const D = cab.depth;
-  const K = Math.min(220, Math.round(Math.min(W, D) * 0.32));
-  const Ld = Math.round(Math.hypot(W - K, D - K));
+  const resolved = resolveCornerGeometry(cab);
 
-  mk({ name: "Back panel R (wall)", w: W, h: BH, material: "plywood", thickness: T, band: { top: true } });
-  mk({ name: "Back panel L (wall)", w: D, h: BH, material: "plywood", thickness: T, band: { top: true } });
-  const bot = mk({ name: "Bottom (pentagon)", w: W, h: D, material: "plywood", thickness: T, grain: false, note: "5-sided" });
-  bot.shape = "poly";
-  bot.outline = pentagonOutline(W, D, K);
-  if (cab.type === "cornerWall") {
-    const top = mk({ name: "Top (pentagon)", w: W, h: D, material: "plywood", thickness: T, grain: false, note: "5-sided" });
-    top.shape = "poly";
-    top.outline = pentagonOutline(W, D, K);
+  // Preserve exact legacy 5-sided pentagon formula for existing saved projects without cornerSpec
+  if (resolved.isLegacy) {
+    const W = cab.width;
+    const D = cab.depth;
+    const K = Math.min(220, Math.round(Math.min(W, D) * 0.32));
+    const Ld = Math.round(Math.hypot(W - K, D - K));
+
+    mk({ name: "Back panel R (wall)", w: W, h: BH, material: "plywood", thickness: T, band: { top: true } });
+    mk({ name: "Back panel L (wall)", w: D, h: BH, material: "plywood", thickness: T, band: { top: true } });
+    const bot = mk({
+      name: "Bottom (pentagon)",
+      w: Math.max(40, W - T),
+      h: Math.max(40, D - T),
+      material: "plywood",
+      thickness: T,
+      grain: false,
+      note: `5-sided · inset −${T}mm from walls`,
+    });
+    bot.shape = "poly";
+    bot.outline = pentagonOutline(bot.w, bot.h, K);
+    if (cab.type === "cornerWall") {
+      const top = mk({
+        name: "Top (pentagon)",
+        w: Math.max(40, W - T),
+        h: Math.max(40, D - T),
+        material: "plywood",
+        thickness: T,
+        grain: false,
+        note: `5-sided · inset −${T}mm from walls`,
+      });
+      top.shape = "poly";
+      top.outline = pentagonOutline(top.w, top.h, K);
+    }
+    if (kick > 0 && S.kickInNesting !== false) {
+      mk({
+        panelKey: "kick-front",
+        name: "Toe kick front",
+        w: Math.max(20, Ld - 20),
+        h: kick,
+        material: "plywood",
+        thickness: T,
+        matId: defaultPlyId(S),
+        note: "corner front plinth · 75mm front setback",
+      });
+      mk({
+        panelKey: "kick-side",
+        name: "Toe kick side",
+        w: Math.max(20, D - 75 - T),
+        h: kick,
+        qty: 2,
+        material: "plywood",
+        thickness: T,
+        matId: defaultPlyId(S),
+        note: "plinth side ((D - 75) - T)",
+      });
+    }
+
+    cab.rows.forEach((row, ri) => {
+      const col = row.columns[0];
+      if (!col) return;
+      if (col.shelves > 0 && !columnHasDrawers(col)) {
+        const sh = mk({
+          name: `Corner shelf R${ri + 1}`,
+          w: Math.max(40, W - T - 2),
+          h: Math.max(40, D - T - 2),
+          qty: col.shelves,
+          material: "plywood",
+          thickness: T,
+          grain: false,
+          note: `5-sided · inset −${T + 2}mm from walls`,
+        });
+        sh.shape = "poly";
+        sh.outline = pentagonOutline(sh.w, sh.h, K);
+      }
+      if (col.door) genDoor(S, mk, col.door, Ld, row.h, ` R${ri + 1}`);
+      if (columnHasDrawers(col)) col.drawers.forEach((dr, i) => genStandardDrawer(S, mk, dr, Ld, ` R${ri + 1}`, i, undefined, undefined, cab));
+    });
+    return;
   }
+
+  const { outline, w: W, d: D, sideCount, style, syncScope, blindInfo, returnEdges, wallEdges, edgeRoles } = resolved;
+  const isBlind = style === "blindBase" || style === "leMans";
+  const shapeNote = `${sideCount}-sided · ${style}`;
+  const plyBack = cab.backMaterial === "plywood";
+  const backMat = plyBack ? "plywood" : "back";
+  const backT = backThkOf(cab, S);
+  const cabS = resolveCabinetShelfSettings(cab, S);
+  const frontSetback = Math.min(40, Math.max(4, cabS.shelfFrontSetback));
+
+  // Collect all shelf elevations in box coordinates (0..BH) for System-32 pin drilling
+  const shelfElevations: number[] = [];
+  if (syncScope === "full") {
+    let curY = 0;
+    cab.rows.forEach((row) => {
+      const col = row.columns[0];
+      if (col && col.shelves > 0 && !columnHasDrawers(col) && row.h > 20) {
+        const manual = col.shelfMode === "manual" && (col.shelfPositions?.length ?? 0) > 0;
+        const positions = manual
+          ? (col.shelfPositions ?? []).slice(0, col.shelves).map((y) => clamp(y, 4, row.h - 4))
+          : Array.from({ length: col.shelves }, (_, k) => (row.h * (k + 1)) / (col.shelves + 1));
+        positions.forEach((p) => shelfElevations.push(curY + p));
+      }
+      curY += row.h;
+    });
+  }
+
+  const buildShelfPinHoles = (panelW: number, panelH: number, isWallStrip = false): Part["holes"] => {
+    if (shelfElevations.length === 0 || panelW < 40 || panelH < 40) return [];
+    const nPins = Math.max(1, Math.round(cabS.shelfHolesPerSide));
+    const minX = 16;
+    const maxX = Math.max(minX, panelW - 16);
+    const edgeOff = Math.min(cabS.shelfHoleCenter, panelW / 2 - 8);
+    const xs =
+      isWallStrip && panelW < 140
+        ? [panelW / 2]
+        : [clamp(edgeOff, minX, maxX), clamp(panelW - edgeOff, minX, maxX)];
+    const uniqueXs = xs.length === 2 && Math.abs(xs[1] - xs[0]) < 20 ? [panelW / 2] : xs;
+    const holes: Part["holes"] = [];
+    const minY = Math.max(8, T + 4);
+    const maxY = Math.max(minY, panelH - T - 4);
+    shelfElevations.forEach((sy) => {
+      for (let j = 0; j < nPins; j++) {
+        const offsetJ = (j - (nPins - 1) / 2) * cabS.shelfHoleSpacing;
+        const yy = clamp(sy + offsetJ, minY, maxY);
+        uniqueXs.forEach((x) => {
+          holes.push({
+            x: Math.round(x * 10) / 10,
+            y: Math.round(yy * 10) / 10,
+            dia: cabS.holeDiameter,
+            depth: 12,
+            kind: "shelf",
+          });
+        });
+      }
+    });
+    return holes;
+  };
+
+  if (isBlind && blindInfo) {
+    // Blind Base / LeMans: full-height sides, inset Top & Bottom, applied 5mm back veneer, shelf pin holes
+    mk({
+      name: "Back veneer (wall)",
+      w: W,
+      h: BH,
+      material: backMat,
+      thickness: backT,
+      grain: plyBack,
+      note: plyBack ? `${style} plywood back` : `${style} applied outer back (${backT}mm veneer)`,
+    });
+    mk({
+      name: "Side panel L",
+      w: D,
+      h: BH,
+      material: "plywood",
+      thickness: T,
+      band: { right: true },
+      holes: buildShelfPinHoles(D, BH, false),
+      note: `${style} full-height side`,
+    });
+    mk({
+      name: "Side panel R",
+      w: D,
+      h: BH,
+      material: "plywood",
+      thickness: T,
+      band: { left: true },
+      holes: buildShelfPinHoles(D, BH, false),
+      note: `${style} full-height side`,
+    });
+    mk({
+      name: "Bottom",
+      w: Math.max(40, W - 2 * T),
+      h: Math.max(40, D - backT),
+      material: "plywood",
+      thickness: T,
+      grain: false,
+      note: `${style} inset bottom (W − 2T, D − ${backT}mm back)`,
+    });
+    mk({
+      name: "Top",
+      w: Math.max(40, W - 2 * T),
+      h: Math.max(40, D - backT),
+      material: "plywood",
+      thickness: T,
+      grain: false,
+      note: `${style} inset top (W − 2T, D − ${backT}mm back)`,
+    });
+    mk({
+      name: "Blind front panel",
+      w: Math.max(60, blindInfo.blindPanelMm),
+      h: BH,
+      material: "plywood",
+      thickness: T,
+      band: { top: true, left: true, right: true },
+      note: `${style} fixed blind stile`,
+    });
+    if (blindInfo.fillerMm > 0) {
+      mk({
+        name: "Corner filler strip",
+        w: blindInfo.fillerMm,
+        h: BH,
+        material: "plywood",
+        thickness: T,
+        band: { left: true, right: true },
+        note: "corner door clearance filler",
+      });
+    }
+    if (kick > 0 && S.kickInNesting !== false) {
+      mk({
+        panelKey: "kick-front",
+        name: "Toe kick front",
+        w: Math.max(20, W),
+        h: kick,
+        material: "plywood",
+        thickness: T,
+        matId: defaultPlyId(S),
+        note: `${style} plinth`,
+      });
+      mk({
+        panelKey: "kick-side",
+        name: "Toe kick side",
+        w: Math.max(20, D - 75 - T),
+        h: kick,
+        qty: 2,
+        material: "plywood",
+        thickness: T,
+        matId: defaultPlyId(S),
+        note: "plinth side ((D − 75) − T)",
+      });
+    }
+    cab.rows.forEach((row, ri) => {
+      const col = row.columns[0];
+      if (!col) return;
+      if (syncScope === "full" && col.shelves > 0 && !columnHasDrawers(col)) {
+        mk({
+          name: `Corner shelf R${ri + 1}`,
+          w: Math.max(60, W - 2 * T - 4),
+          h: Math.max(60, D - backT - 2 - frontSetback),
+          qty: col.shelves,
+          material: "plywood",
+          thickness: T,
+          grain: false,
+          note: `${style} shelf · −${T + 2}mm sides / −${backT + 2}mm back`,
+        });
+      }
+      if (col.door) genDoor(S, mk, col.door, blindInfo.doorOpeningMm, row.h, ` R${ri + 1}`);
+      if (columnHasDrawers(col)) col.drawers.forEach((dr, i) => genStandardDrawer(S, mk, dr, blindInfo.doorOpeningMm, ` R${ri + 1}`, i, undefined, undefined, cab));
+    });
+    return;
+  }
+
+  // Polygon corner units: Diagonal (5/6), Lazy Susan (6/7), Magic (6/7), Custom (3–12)
+  // Per-edge inset: −T on structural plywood sides/walls, −backT on back veneer edges (5mm veneer or T if plywood back), 0 on open front
+  const topBotInsets =
+    syncScope === "full"
+      ? edgeRoles.map((r) => (r === "structural" ? T : r === "backVeneer" ? backT : 0))
+      : outline.map(() => 0);
+  const topBotRaw = offsetPolygonEdgesInward(outline, topBotInsets);
+  const topBotBounds = polygonBounds(topBotRaw);
+  const topBotNorm = normalizeOutline(topBotRaw);
+
+  const spindleHole =
+    resolved.lazySusanSpindleHole && cab.cornerSpec
+      ? (() => {
+          const tray = buildLazySusanTrayPath(W, D, cab.cornerSpec.returnDepthMm, resolved.hand);
+          return [
+            {
+              x: Math.max(20, Math.min(topBotNorm.w - 20, Math.round((tray.cx - topBotBounds.minX) * 10) / 10)),
+              y: Math.max(20, Math.min(topBotNorm.d - 20, Math.round((tray.cy - topBotBounds.minY) * 10) / 10)),
+              dia: 8,
+              depth: Math.min(T, 10),
+              kind: "fitting" as const,
+            },
+          ];
+        })()
+      : [];
+
+  // ALWAYS emit BOTH Bottom AND Top in the cabinet's chosen carcass plywood material (Base and Wall corners)
+  const insetNote = edgeRoles.includes("backVeneer")
+    ? `inset −${T}mm sides / −${backT}mm back`
+    : `inset −${T}mm sides`;
+  const bot = mk({
+    name: `Bottom (${sideCount}-sided)`,
+    w: topBotNorm.w,
+    h: topBotNorm.d,
+    material: "plywood",
+    thickness: T,
+    grain: false,
+    holes: spindleHole,
+    note: `${shapeNote} · ${insetNote}`,
+  });
+  bot.shape = "poly";
+  bot.outline = topBotNorm.outline;
+
+  const top = mk({
+    name: `Top (${sideCount}-sided)`,
+    w: topBotNorm.w,
+    h: topBotNorm.d,
+    material: "plywood",
+    thickness: T,
+    grain: false,
+    note: `${shapeNote} · ${insetNote}`,
+  });
+  top.shape = "poly";
+  top.outline = topBotNorm.outline;
+
+  if (syncScope === "full") {
+    // 1. Structural return side panels (e2, e4) — full BH, chosen plywood thickness T, System-32 shelf pin holes
+    returnEdges.forEach((edge) => {
+      if (edge.lengthMm >= 40) {
+        mk({
+          name: edge.label,
+          w: edge.lengthMm,
+          h: BH,
+          material: "plywood",
+          thickness: T,
+          band: edge.side === "L" ? { right: true } : { left: true },
+          holes: buildShelfPinHoles(edge.lengthMm, BH, false),
+          note: `${shapeNote} · full-height side (${T}mm)`,
+        });
+      }
+    });
+
+    // 2. Wall straight panels (e1, e5 on chamfered corner in T plywood with butt deduction & pin holes)
+    //    + Applied back veneer panel(s) (e6 on chamfered corner, or 2 back veneers on 90° corner in backT)
+    const edgesToEmit = style === "custom" ? wallEdges.slice(0, Math.min(2, wallEdges.length)) : wallEdges;
+    edgesToEmit.forEach((edge) => {
+      if (edge.lengthMm < 40) return;
+      if (edge.kind === "backVeneer") {
+        mk({
+          name: edge.label,
+          w: edge.lengthMm,
+          h: BH,
+          material: backMat,
+          thickness: backT,
+          grain: plyBack,
+          holes: [],
+          note: plyBack ? `${shapeNote} · plywood back` : `${shapeNote} · applied outer back (${backT}mm veneer)`,
+        });
+      } else {
+        const panelW = edge.buttDeductT ? Math.max(20, Math.round((edge.lengthMm - T) * 10) / 10) : edge.lengthMm;
+        mk({
+          name: edge.label,
+          w: panelW,
+          h: BH,
+          material: "plywood",
+          thickness: T,
+          band: { top: true },
+          holes: buildShelfPinHoles(panelW, BH, true),
+          note: edge.buttDeductT
+            ? `${shapeNote} · ${edge.lengthMm} − ${T} butt inside return`
+            : `${shapeNote} · structural wall (${T}mm)`,
+        });
+      }
+    });
+  }
+
+  const Ld = resolved.doorSegment?.widthMm ?? Math.round(Math.hypot(W * 0.5, D * 0.5));
   if (kick > 0 && S.kickInNesting !== false) {
     mk({
       panelKey: "kick-front",
@@ -2452,39 +2804,95 @@ function buildCorner(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
       material: "plywood",
       thickness: T,
       matId: defaultPlyId(S),
-      note: "corner front plinth · 75mm front setback",
+      note: `${style} front plinth`,
     });
-    mk({
-      panelKey: "kick-side",
-      name: "Toe kick side",
-      w: Math.max(20, D - 75 - T),
-      h: kick,
-      qty: 2,
-      material: "plywood",
-      thickness: T,
-      matId: defaultPlyId(S),
-      note: "plinth side ((D - 75) - T)",
-    });
+    const retA = returnEdges[0]?.lengthMm ?? D;
+    const retB = returnEdges[1]?.lengthMm ?? D;
+    const sideA = Math.max(20, retA - 75 - T);
+    const sideB = Math.max(20, retB - 75 - T);
+    if (Math.abs(sideA - sideB) < 1) {
+      mk({
+        panelKey: "kick-side",
+        name: "Toe kick side",
+        w: sideA,
+        h: kick,
+        qty: 2,
+        material: "plywood",
+        thickness: T,
+        matId: defaultPlyId(S),
+        note: `return plinth ((${retA} − 75) − ${T})`,
+      });
+    } else {
+      mk({
+        panelKey: "kick-side-1",
+        name: "Toe kick side e2",
+        w: sideA,
+        h: kick,
+        material: "plywood",
+        thickness: T,
+        matId: defaultPlyId(S),
+        note: `return plinth ((${retA} − 75) − ${T})`,
+      });
+      mk({
+        panelKey: "kick-side-2",
+        name: "Toe kick side e4",
+        w: sideB,
+        h: kick,
+        material: "plywood",
+        thickness: T,
+        matId: defaultPlyId(S),
+        note: `return plinth ((${retB} − 75) − ${T})`,
+      });
+    }
   }
 
   cab.rows.forEach((row, ri) => {
     const col = row.columns[0];
     if (!col) return;
-    if (col.shelves > 0 && !columnHasDrawers(col)) {
+    if (syncScope === "full" && col.shelves > 0 && !columnHasDrawers(col)) {
+      const shelfInsets = edgeRoles.map((r) =>
+        r === "structural" ? T + 2 : r === "backVeneer" ? backT + 2 : frontSetback,
+      );
+      const insetRaw = offsetPolygonEdgesInward(outline, shelfInsets);
+      const insetBounds = polygonBounds(insetRaw);
+      const insetNorm = normalizeOutline(insetRaw);
+      const shelfHole =
+        resolved.lazySusanSpindleHole && cab.cornerSpec
+          ? (() => {
+              const tray = buildLazySusanTrayPath(W, D, cab.cornerSpec.returnDepthMm, resolved.hand);
+              return [
+                {
+                  x: Math.max(20, Math.min(insetNorm.w - 20, Math.round((tray.cx - insetBounds.minX) * 10) / 10)),
+                  y: Math.max(20, Math.min(insetNorm.d - 20, Math.round((tray.cy - insetBounds.minY) * 10) / 10)),
+                  dia: 8,
+                  depth: Math.min(T, 10),
+                  kind: "fitting" as const,
+                },
+              ];
+            })()
+          : [];
       const sh = mk({
         name: `Corner shelf R${ri + 1}`,
-        w: W - 2 * T - 4,
-        h: D - 2 * T - 4,
+        w: Math.max(60, Math.round(insetNorm.w * 10) / 10),
+        h: Math.max(60, Math.round(insetNorm.d * 10) / 10),
         qty: col.shelves,
         material: "plywood",
         thickness: T,
         grain: false,
-        note: "5-sided",
+        holes: shelfHole,
+        note: `${shapeNote} · inset −${T + 2}mm sides / −${backT + 2}mm back`,
       });
       sh.shape = "poly";
-      sh.outline = pentagonOutline(sh.w, sh.h, K);
+      sh.outline = insetNorm.outline;
     }
-    if (col.door) genDoor(S, mk, col.door, Ld, row.h, ` R${ri + 1}`);
+    if (col.door) {
+      if (resolved.doorSegment && resolved.doorSegment2 && (style === "lazySusan" || style === "magic")) {
+        genDoor(S, mk, col.door, resolved.doorSegment.widthMm, row.h, ` L-wing R${ri + 1}`);
+        genDoor(S, mk, col.door, resolved.doorSegment2.widthMm, row.h, ` R-wing R${ri + 1}`);
+      } else {
+        genDoor(S, mk, col.door, Ld, row.h, ` R${ri + 1}`);
+      }
+    }
     if (columnHasDrawers(col)) col.drawers.forEach((dr, i) => genStandardDrawer(S, mk, dr, Ld, ` R${ri + 1}`, i, undefined, undefined, cab));
   });
 }

@@ -14,6 +14,11 @@ import {
 import type { Cabinet, FillerStrip, RoomConfig, RoomOpening, RoomOpeningKind, WallSegment } from "../../types";
 import { CATALOG_DRAG_MIME, findCatalogPreset, type CatalogDragPayload } from "../../lib/catalog";
 import { isCorner } from "../../lib/model";
+import {
+  buildLazySusanTrayPath,
+  buildLeMansKidneyPath,
+  resolveCornerGeometry,
+} from "../../lib/cornerGeometry";
 import { computeAutoCountertopRuns } from "../../lib/polyboard";
 import {
   cabinetFootprint,
@@ -1372,18 +1377,112 @@ export function RoomPlan2DCanvas({
               }}
               style={{ cursor: tool === "select" ? "grab" : undefined }}
             >
-              <rect
-                x={pos.x}
-                y={pos.y}
-                width={wPx}
-                height={dPx}
-                rx={2}
-                fill={baseFill}
-                fillOpacity={isUpper ? 0.72 : 0.92}
-                stroke={strokeCol}
-                strokeWidth={isSel ? 2.4 : iss ? 2 : 1.35}
-                strokeDasharray={isUpper ? "5 2" : undefined}
-              />
+              {(() => {
+                const isC = isCorner(cab.type);
+                const cGeo = isC && cab.cornerSpec ? resolveCornerGeometry(cab) : null;
+                if (cGeo && cGeo.w > 0 && cGeo.d > 0) {
+                  const ptsAttr = cGeo.outline
+                    .map(([ox, oy]) => `${pos.x + (ox / cGeo.w) * wPx},${pos.y + (oy / cGeo.d) * dPx}`)
+                    .join(" ");
+                  return (
+                    <>
+                      <polygon
+                        points={ptsAttr}
+                        fill={baseFill}
+                        fillOpacity={isUpper ? 0.72 : 0.92}
+                        stroke={strokeCol}
+                        strokeWidth={isSel ? 2.4 : iss ? 2 : 1.35}
+                        strokeDasharray={isUpper ? "5 2" : undefined}
+                      />
+                      {cGeo.doorSegment && (
+                        <line
+                          x1={pos.x + (cGeo.doorSegment.x1 / cGeo.w) * wPx}
+                          y1={pos.y + (cGeo.doorSegment.y1 / cGeo.d) * dPx}
+                          x2={pos.x + (cGeo.doorSegment.x2 / cGeo.w) * wPx}
+                          y2={pos.y + (cGeo.doorSegment.y2 / cGeo.d) * dPx}
+                          stroke={useFinishColor ? arch.frontIndicator : catColors.stroke}
+                          strokeWidth={2.6}
+                          strokeDasharray="4 2"
+                        />
+                      )}
+                      {cGeo.doorSegment2 && (
+                        <line
+                          x1={pos.x + (cGeo.doorSegment2.x1 / cGeo.w) * wPx}
+                          y1={pos.y + (cGeo.doorSegment2.y1 / cGeo.d) * dPx}
+                          x2={pos.x + (cGeo.doorSegment2.x2 / cGeo.w) * wPx}
+                          y2={pos.y + (cGeo.doorSegment2.y2 / cGeo.d) * dPx}
+                          stroke={useFinishColor ? arch.frontIndicator : catColors.stroke}
+                          strokeWidth={2.6}
+                          strokeDasharray="4 2"
+                        />
+                      )}
+                      {cGeo.hardwareOverlay === "lazySusanPie" && cab.cornerSpec && (
+                        <g transform={`translate(${pos.x},${pos.y}) scale(${wPx / cGeo.w},${dPx / cGeo.d})`} className="pointer-events-none">
+                          <path
+                            d={buildLazySusanTrayPath(cGeo.w, cGeo.d, cab.cornerSpec.returnDepthMm, cGeo.hand).d}
+                            fill="rgba(245,158,11,0.12)"
+                            stroke="#d97706"
+                            strokeWidth={12}
+                            strokeDasharray="24 14"
+                          />
+                        </g>
+                      )}
+                      {cGeo.hardwareOverlay === "leMansKidney" && (
+                        <g transform={`translate(${pos.x},${pos.y}) scale(${wPx / cGeo.w},${dPx / cGeo.d})`} className="pointer-events-none">
+                          <path
+                            d={buildLeMansKidneyPath(cGeo.w, cGeo.d, cGeo.hand)}
+                            fill="rgba(245,158,11,0.12)"
+                            stroke="#d97706"
+                            strokeWidth={12}
+                            strokeDasharray="24 14"
+                          />
+                        </g>
+                      )}
+                      {cGeo.hardwareOverlay === "magicBasket" && (
+                        <rect
+                          x={pos.x + (cGeo.hand === "left" ? wPx * 0.08 : wPx * 0.56)}
+                          y={pos.y + dPx * 0.08}
+                          width={wPx * 0.34}
+                          height={dPx * 0.42}
+                          rx={2}
+                          fill="rgba(245,158,11,0.1)"
+                          stroke="#d97706"
+                          strokeWidth={1}
+                          strokeDasharray="3 2"
+                          className="pointer-events-none"
+                        />
+                      )}
+                    </>
+                  );
+                }
+                return (
+                  <>
+                    <rect
+                      x={pos.x}
+                      y={pos.y}
+                      width={wPx}
+                      height={dPx}
+                      rx={2}
+                      fill={baseFill}
+                      fillOpacity={isUpper ? 0.72 : 0.92}
+                      stroke={strokeCol}
+                      strokeWidth={isSel ? 2.4 : iss ? 2 : 1.35}
+                      strokeDasharray={isUpper ? "5 2" : undefined}
+                    />
+                    {isC && (
+                      <line
+                        x1={pos.x}
+                        y1={pos.y}
+                        x2={pos.x + wPx}
+                        y2={pos.y + dPx}
+                        stroke={catColors.stroke}
+                        strokeWidth={1.2}
+                        strokeDasharray="4 2"
+                      />
+                    )}
+                  </>
+                );
+              })()}
               {/* Distinct category marker accent dot in corner */}
               {wPx > 14 && dPx > 14 && (
                 <rect
@@ -1394,17 +1493,6 @@ export function RoomPlan2DCanvas({
                   rx={1}
                   fill={catColors.swatch}
                   className="pointer-events-none"
-                />
-              )}
-              {isCorner(cab.type) && (
-                <line
-                  x1={pos.x}
-                  y1={pos.y}
-                  x2={pos.x + wPx}
-                  y2={pos.y + dPx}
-                  stroke={catColors.stroke}
-                  strokeWidth={1.2}
-                  strokeDasharray="4 2"
                 />
               )}
               <line

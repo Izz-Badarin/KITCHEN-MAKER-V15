@@ -341,12 +341,18 @@ export function CncMachineModal({
                       <label className="text-[10.5px] text-ink-300">ATC Pocket / Holder Config
                         <input className="inp mt-1" value={selected.axisConfig ?? "3-Axis XYZ · 12-Tool ATC"} onChange={(e) => updateProfile({ axisConfig: e.target.value })} />
                       </label>
-                      <div className="sm:col-span-3 flex items-center justify-between pt-1">
-                        <span className="text-[10.5px] text-amber-800 dark:text-amber-300">
-                          Multi-tool TOOLCHANGE (M5/G49/T/G43 H) is configured from PostP — verify magazine capacity on machine.
-                        </span>
+                      <div className="sm:col-span-3 flex flex-wrap items-center justify-between gap-2 pt-1">
+                        <label className="inline-flex items-center gap-2 text-[10.5px] text-amber-800 dark:text-amber-300 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            className="chk !h-3.5 !w-3.5 shrink-0"
+                            checked={selected.verificationMap?.multiToolSequence === "confirmed"}
+                            onChange={(e) => setVerification("multiToolSequence", e.target.checked ? "confirmed" : "unverified")}
+                          />
+                          <span>Multi-tool ATC sequence verified on this physical machine (after dry-run)</span>
+                        </label>
                         <div className="flex items-center gap-1.5">
-                          <Btn size="sm" variant="ok" onClick={() => { setVerification("toolChangerSlots", "confirmed"); setVerification("toolChangeParkCoords", "confirmed"); setVerification("multiToolSequence", "confirmed"); setWizardStep(4); }}>
+                          <Btn size="sm" variant="ok" onClick={() => { setVerification("toolChangerSlots", "confirmed"); setVerification("toolChangeParkCoords", "confirmed"); setWizardStep(4); }}>
                             <CheckCircle2 size={12} /> Confirm ATC &amp; Next
                           </Btn>
                         </div>

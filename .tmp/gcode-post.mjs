@@ -7527,6 +7527,404 @@ function renderProgram(part2, profile2, setup2, options2, paths, stockLeft, stoc
   };
 }
 
+// src/lib/cornerGeometry.ts
+var CORNER_MIN_VERTICES = 3;
+var CORNER_STYLE_META = {
+  diagonal: {
+    id: "diagonal",
+    label: "Diagonal",
+    shortDesc: "45\xB0 front door, optional back chamfer",
+    sidesHint: "5\u20136 sides",
+    isBlindBox: false,
+    supportsBackChamfer: true,
+    defaultHardware: "none"
+  },
+  lazySusan: {
+    id: "lazySusan",
+    label: "Lazy Susan",
+    shortDesc: "L-corner with bi-fold door & pie tray",
+    sidesHint: "6\u20137 sides",
+    isBlindBox: false,
+    supportsBackChamfer: true,
+    defaultHardware: "lazySusanPie"
+  },
+  magic: {
+    id: "magic",
+    label: "Magic",
+    shortDesc: "90\xB0 L-corner for pull-out basket",
+    sidesHint: "6 sides",
+    isBlindBox: false,
+    supportsBackChamfer: false,
+    defaultHardware: "magicBasket"
+  },
+  blindBase: {
+    id: "blindBase",
+    label: "Blind Base",
+    shortDesc: 'Fixed blind panel + 12/15/18" door',
+    sidesHint: "4-sided box",
+    isBlindBox: true,
+    supportsBackChamfer: false,
+    defaultHardware: "none"
+  },
+  leMans: {
+    id: "leMans",
+    label: "LeMans",
+    shortDesc: "Blind box with curved kidney pull-out",
+    sidesHint: "4-sided box",
+    isBlindBox: true,
+    supportsBackChamfer: false,
+    defaultHardware: "leMansKidney"
+  },
+  custom: {
+    id: "custom",
+    label: "Custom",
+    shortDesc: "Free-draw any 3\u201312 sided polygon",
+    sidesHint: "3\u201312 sides",
+    isBlindBox: false,
+    supportsBackChamfer: false,
+    defaultHardware: "none"
+  }
+};
+var r1 = (n) => Math.round(n * 10) / 10;
+function polygonSignedArea(pts) {
+  let s = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const [x1, y1] = pts[i];
+    const [x2, y2] = pts[(i + 1) % pts.length];
+    s += x1 * y2 - x2 * y1;
+  }
+  return s / 2;
+}
+function polygonArea(pts) {
+  return Math.abs(polygonSignedArea(pts));
+}
+function polygonBounds(pts) {
+  if (pts.length === 0) return { minX: 0, minY: 0, maxX: 0, maxY: 0, w: 0, d: 0 };
+  let minX = pts[0][0];
+  let maxX = pts[0][0];
+  let minY = pts[0][1];
+  let maxY = pts[0][1];
+  for (let i = 1; i < pts.length; i++) {
+    const [x, y] = pts[i];
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  }
+  return { minX, minY, maxX, maxY, w: r1(maxX - minX), d: r1(maxY - minY) };
+}
+function normalizeOutline(pts) {
+  if (pts.length < 3) return { outline: pts.map(([x, y]) => [r1(x), r1(y)]), w: 0, d: 0 };
+  const b = polygonBounds(pts);
+  let out = pts.map(([x, y]) => [r1(x - b.minX), r1(y - b.minY)]);
+  if (polygonSignedArea(out) < 0) out = out.reverse();
+  const b2 = polygonBounds(out);
+  return { outline: out, w: b2.w, d: b2.d };
+}
+function flipOutlineX(pts) {
+  const b = polygonBounds(pts);
+  const flipped = pts.map(([x, y]) => [r1(b.maxX - (x - b.minX)), r1(y)]);
+  return normalizeOutline(flipped).outline;
+}
+function edgeLengths(pts) {
+  const out = [];
+  for (let i = 0; i < pts.length; i++) {
+    const [x1, y1] = pts[i];
+    const [x2, y2] = pts[(i + 1) % pts.length];
+    out.push(r1(Math.hypot(x2 - x1, y2 - y1)));
+  }
+  return out;
+}
+function buildDiagonalOutline(backLeftMm, backRightMm, returnDepthMm, backChamferMm = 0) {
+  const W = Math.max(200, backRightMm);
+  const D = Math.max(200, backLeftMm);
+  const retW = Math.max(80, Math.min(W - 60, returnDepthMm));
+  const retD = Math.max(80, Math.min(D - 60, returnDepthMm));
+  const C = Math.max(0, Math.min(Math.min(retW, retD) - 20, Math.round(backChamferMm)));
+  const pts = [];
+  if (C > 0) pts.push([C, 0]);
+  else pts.push([0, 0]);
+  pts.push([W, 0], [W, retD], [retW, D], [0, D]);
+  if (C > 0) pts.push([0, C]);
+  return normalizeOutline(pts).outline;
+}
+function buildLCornerOutline(backLeftMm, backRightMm, returnDepthMm, backChamferMm = 0) {
+  const W = Math.max(260, backRightMm);
+  const D = Math.max(260, backLeftMm);
+  const retW = Math.max(100, Math.min(W - 80, returnDepthMm));
+  const retD = Math.max(100, Math.min(D - 80, returnDepthMm));
+  const C = Math.max(0, Math.min(Math.min(retW, retD) - 20, Math.round(backChamferMm)));
+  const pts = [];
+  if (C > 0) pts.push([C, 0]);
+  else pts.push([0, 0]);
+  pts.push([W, 0], [W, retD], [retW, retD], [retW, D], [0, D]);
+  if (C > 0) pts.push([0, C]);
+  return normalizeOutline(pts).outline;
+}
+function buildRectCornerOutline(widthMm, depthMm) {
+  const W = Math.max(200, widthMm);
+  const D = Math.max(200, depthMm);
+  return [
+    [0, 0],
+    [W, 0],
+    [W, D],
+    [0, D]
+  ];
+}
+function buildOutlineFromSpec(spec) {
+  let pts;
+  switch (spec.style) {
+    case "diagonal":
+      pts = buildDiagonalOutline(spec.backLeftMm, spec.backRightMm, spec.returnDepthMm, spec.backChamferMm);
+      break;
+    case "lazySusan":
+      pts = buildLCornerOutline(spec.backLeftMm, spec.backRightMm, spec.returnDepthMm, spec.backChamferMm);
+      break;
+    case "magic":
+      pts = buildLCornerOutline(spec.backLeftMm, spec.backRightMm, spec.returnDepthMm, 0);
+      break;
+    case "blindBase":
+    case "leMans":
+      pts = buildRectCornerOutline(spec.backRightMm, spec.returnDepthMm);
+      break;
+    case "custom":
+      if (spec.customOutline && spec.customOutline.length >= CORNER_MIN_VERTICES) {
+        pts = normalizeOutline(spec.customOutline).outline;
+      } else {
+        pts = buildDiagonalOutline(spec.backLeftMm, spec.backRightMm, spec.returnDepthMm, spec.backChamferMm);
+      }
+      break;
+  }
+  if (spec.style !== "custom" && spec.hand === "right") {
+    pts = flipOutlineX(pts);
+  }
+  return pts;
+}
+function legacyPentagonOutline(w, h, K) {
+  return [
+    [0, 0],
+    [w, 0],
+    [w, K],
+    [K, h],
+    [0, h]
+  ];
+}
+function resolveCornerGeometry(cab) {
+  const spec = cab.cornerSpec;
+  if (!spec) {
+    const W = cab.width;
+    const D = cab.depth;
+    const K = Math.min(220, Math.round(Math.min(W, D) * 0.32));
+    const outline2 = legacyPentagonOutline(W, D, K);
+    const Ld = Math.round(Math.hypot(W - K, D - K));
+    return {
+      isLegacy: true,
+      style: "diagonal",
+      hand: "left",
+      outline: outline2,
+      w: W,
+      d: D,
+      sideCount: 5,
+      syncScope: "full",
+      doorSegment: { x1: W, y1: K, x2: K, y2: D, widthMm: Ld },
+      doorSegment2: null,
+      wallEdges: [
+        { label: "Back panel R (wall)", lengthMm: W, p1: [0, 0], p2: [W, 0] },
+        { label: "Back panel L (wall)", lengthMm: D, p1: [0, D], p2: [0, 0] }
+      ],
+      hardwareOverlay: "none",
+      lazySusanSpindleHole: false,
+      blindInfo: null
+    };
+  }
+  const rawOutline = buildOutlineFromSpec(spec);
+  const { outline, w, d } = normalizeOutline(rawOutline);
+  const lengths = edgeLengths(outline);
+  const hand = spec.hand;
+  const isBlind = spec.style === "blindBase" || spec.style === "leMans";
+  let doorSegment = null;
+  let doorSegment2 = null;
+  let wallEdges = [];
+  let blindInfo = null;
+  if (spec.style === "diagonal") {
+    const C = Math.max(0, Math.min(Math.min(spec.returnDepthMm, spec.backLeftMm, spec.backRightMm) - 20, Math.round(spec.backChamferMm)));
+    if (hand === "left") {
+      const p1 = [w, Math.min(d - 60, spec.returnDepthMm)];
+      const p2 = [Math.min(w - 60, spec.returnDepthMm), d];
+      doorSegment = { x1: p1[0], y1: p1[1], x2: p2[0], y2: p2[1], widthMm: Math.round(Math.hypot(p2[0] - p1[0], p2[1] - p1[1])) };
+      wallEdges = [
+        { label: "Back panel R (wall)", lengthMm: Math.round(w - C), p1: [C, 0], p2: [w, 0] },
+        { label: "Back panel L (wall)", lengthMm: Math.round(d - C), p1: [0, d], p2: [0, C] }
+      ];
+      if (C > 0) {
+        wallEdges.push({ label: "Back chamfer panel", lengthMm: Math.round(Math.hypot(C, C)), p1: [0, C], p2: [C, 0] });
+      }
+    } else {
+      const retW = Math.min(w - 60, spec.returnDepthMm);
+      const p1 = [w - retW, d];
+      const p2 = [0, Math.min(d - 60, spec.returnDepthMm)];
+      doorSegment = { x1: p1[0], y1: p1[1], x2: p2[0], y2: p2[1], widthMm: Math.round(Math.hypot(p2[0] - p1[0], p2[1] - p1[1])) };
+      wallEdges = [
+        { label: "Back panel L (wall)", lengthMm: Math.round(w - C), p1: [0, 0], p2: [w - C, 0] },
+        { label: "Back panel R (wall)", lengthMm: Math.round(d - C), p1: [w, C], p2: [w, d] }
+      ];
+      if (C > 0) {
+        wallEdges.push({ label: "Back chamfer panel", lengthMm: Math.round(Math.hypot(C, C)), p1: [w - C, 0], p2: [w, C] });
+      }
+    }
+  } else if (spec.style === "lazySusan" || spec.style === "magic") {
+    const ret = Math.max(100, Math.min(Math.min(w, d) - 80, spec.returnDepthMm));
+    const C = spec.style === "lazySusan" ? Math.max(0, Math.min(ret - 20, Math.round(spec.backChamferMm))) : 0;
+    if (hand === "left") {
+      doorSegment = { x1: w, y1: ret, x2: ret, y2: ret, widthMm: Math.round(w - ret) };
+      doorSegment2 = { x1: ret, y1: ret, x2: ret, y2: d, widthMm: Math.round(d - ret) };
+      wallEdges = [
+        { label: "Back panel R (wall)", lengthMm: Math.round(w - C), p1: [C, 0], p2: [w, 0] },
+        { label: "Back panel L (wall)", lengthMm: Math.round(d - C), p1: [0, d], p2: [0, C] }
+      ];
+      if (C > 0) {
+        wallEdges.push({ label: "Back chamfer panel", lengthMm: Math.round(Math.hypot(C, C)), p1: [0, C], p2: [C, 0] });
+      }
+    } else {
+      const ix = w - ret;
+      doorSegment = { x1: ix, y1: ret, x2: 0, y2: ret, widthMm: Math.round(ix) };
+      doorSegment2 = { x1: ix, y1: d, x2: ix, y2: ret, widthMm: Math.round(d - ret) };
+      wallEdges = [
+        { label: "Back panel L (wall)", lengthMm: Math.round(w - C), p1: [0, 0], p2: [w - C, 0] },
+        { label: "Back panel R (wall)", lengthMm: Math.round(d - C), p1: [w, C], p2: [w, d] }
+      ];
+      if (C > 0) {
+        wallEdges.push({ label: "Back chamfer panel", lengthMm: Math.round(Math.hypot(C, C)), p1: [w - C, 0], p2: [w, C] });
+      }
+    }
+  } else if (isBlind) {
+    const fillerMm = Math.max(0, Math.round(spec.fillerMm ?? 50));
+    const doorOpeningMm = Math.max(200, Math.min(w - fillerMm - 100, Math.round(spec.doorOpeningMm ?? (spec.style === "leMans" ? 457 : 381))));
+    const blindPanelMm = Math.max(100, Math.round(w - doorOpeningMm - fillerMm));
+    blindInfo = { blindPanelMm, doorOpeningMm, fillerMm };
+    if (hand === "left") {
+      doorSegment = { x1: blindPanelMm + fillerMm, y1: d, x2: w, y2: d, widthMm: doorOpeningMm };
+    } else {
+      doorSegment = { x1: 0, y1: d, x2: doorOpeningMm, y2: d, widthMm: doorOpeningMm };
+    }
+    wallEdges = [
+      { label: "Back panel (wall)", lengthMm: Math.round(w), p1: [0, 0], p2: [w, 0] },
+      { label: "Return side L", lengthMm: Math.round(d), p1: [0, d], p2: [0, 0] },
+      { label: "Return side R", lengthMm: Math.round(d), p1: [w, 0], p2: [w, d] }
+    ];
+  } else {
+    wallEdges = outline.map((p1, i) => ({
+      label: `Edge ${i + 1}`,
+      lengthMm: Math.round(lengths[i]),
+      p1,
+      p2: outline[(i + 1) % outline.length]
+    }));
+    let bestIdx = 0;
+    let bestScore = -1;
+    for (let i = 0; i < outline.length; i++) {
+      const p1 = outline[i];
+      const p2 = outline[(i + 1) % outline.length];
+      const midY = (p1[1] + p2[1]) / 2;
+      const len = lengths[i];
+      const score = midY * 2 + len * 0.4;
+      if (score > bestScore) {
+        bestScore = score;
+        bestIdx = i;
+      }
+    }
+    const dp1 = outline[bestIdx];
+    const dp2 = outline[(bestIdx + 1) % outline.length];
+    doorSegment = { x1: dp1[0], y1: dp1[1], x2: dp2[0], y2: dp2[1], widthMm: Math.round(lengths[bestIdx]) };
+  }
+  return {
+    isLegacy: false,
+    style: spec.style,
+    hand,
+    outline,
+    w,
+    d,
+    sideCount: outline.length,
+    syncScope: spec.syncScope ?? "full",
+    doorSegment,
+    doorSegment2,
+    wallEdges,
+    hardwareOverlay: spec.hardwareOverlay ?? CORNER_STYLE_META[spec.style].defaultHardware,
+    lazySusanSpindleHole: Boolean(spec.lazySusanSpindleHole && spec.style === "lazySusan"),
+    blindInfo
+  };
+}
+function offsetPolygonInward(pts, inset) {
+  const n = pts.length;
+  if (n < 3 || inset <= 0) return pts.map(([x, y]) => [r1(x), r1(y)]);
+  const areaSign = polygonSignedArea(pts) >= 0 ? 1 : -1;
+  const lines = [];
+  for (let i = 0; i < n; i++) {
+    const [x1, y1] = pts[i];
+    const [x2, y2] = pts[(i + 1) % n];
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const len = Math.hypot(dx, dy);
+    if (len < 1e-6) continue;
+    const nx = -dy / len * areaSign;
+    const ny = dx / len * areaSign;
+    lines.push({
+      px: x1 + nx * inset,
+      py: y1 + ny * inset,
+      dx: dx / len,
+      dy: dy / len
+    });
+  }
+  const m = lines.length;
+  if (m < 3) return pts.map(([x, y]) => [r1(x), r1(y)]);
+  const result = [];
+  for (let i = 0; i < m; i++) {
+    const l1 = lines[(i - 1 + m) % m];
+    const l2 = lines[i];
+    const denom = l1.dx * l2.dy - l1.dy * l2.dx;
+    if (Math.abs(denom) < 1e-5) {
+      result.push([r1(l2.px), r1(l2.py)]);
+    } else {
+      const t = ((l2.px - l1.px) * l2.dy - (l2.py - l1.py) * l2.dx) / denom;
+      let ix = l1.px + t * l1.dx;
+      let iy = l1.py + t * l1.dy;
+      const maxMiter = inset * 4;
+      const orig = pts[i % n];
+      const dist = Math.hypot(ix - orig[0], iy - orig[1]);
+      if (dist > maxMiter) {
+        const s = maxMiter / dist;
+        ix = orig[0] + (ix - orig[0]) * s;
+        iy = orig[1] + (iy - orig[1]) * s;
+      }
+      result.push([r1(ix), r1(iy)]);
+    }
+  }
+  if (polygonArea(result) < polygonArea(pts) * 0.1 || polygonSignedArea(result) * areaSign <= 0) {
+    const cx = pts.reduce((a, p) => a + p[0], 0) / n;
+    const cy = pts.reduce((a, p) => a + p[1], 0) / n;
+    return pts.map(([x, y]) => {
+      const dx = cx - x;
+      const dy = cy - y;
+      const len = Math.hypot(dx, dy) || 1;
+      const step = Math.min(inset, len * 0.45);
+      return [r1(x + dx / len * step), r1(y + dy / len * step)];
+    });
+  }
+  return result;
+}
+function buildLazySusanTrayPath(w, d, retDepth, hand) {
+  const cx = hand === "left" ? Math.round(retDepth * 0.72) : Math.round(w - retDepth * 0.72);
+  const cy = Math.round(retDepth * 0.72);
+  const r = Math.max(80, Math.round(Math.min(retDepth * 0.62, Math.min(w, d) * 0.38)));
+  const startAng = hand === "left" ? Math.PI * 0.5 : 0;
+  const endAng = hand === "left" ? 0 : Math.PI * 0.5;
+  const sx = cx + Math.cos(startAng) * r;
+  const sy = cy + Math.sin(startAng) * r;
+  const ex = cx + Math.cos(endAng) * r;
+  const ey = cy + Math.sin(endAng) * r;
+  const path = `M ${r1(cx)} ${r1(cy)} L ${r1(sx)} ${r1(sy)} A ${r1(r)} ${r1(r)} 0 1 1 ${r1(ex)} ${r1(ey)} Z`;
+  return { cx, cy, r, d: path };
+}
+
 // src/lib/model.ts
 var hasKick = (c, S) => {
   if (typeof c === "string") return TYPE_META[c].kick;
@@ -9123,20 +9521,195 @@ function genDoor(S, mk, door, faceW, rowH, tag, colId = "cab", ctx) {
 function buildCorner(cab, S, mk, T) {
   const kick = kickH(cab, S);
   const BH = cab.height - kick;
-  const W = cab.width;
-  const D = cab.depth;
-  const K = Math.min(220, Math.round(Math.min(W, D) * 0.32));
-  const Ld = Math.round(Math.hypot(W - K, D - K));
-  mk({ name: "Back panel R (wall)", w: W, h: BH, material: "plywood", thickness: T, band: { top: true } });
-  mk({ name: "Back panel L (wall)", w: D, h: BH, material: "plywood", thickness: T, band: { top: true } });
-  const bot = mk({ name: "Bottom (pentagon)", w: W, h: D, material: "plywood", thickness: T, grain: false, note: "5-sided" });
-  bot.shape = "poly";
-  bot.outline = pentagonOutline(W, D, K);
-  if (cab.type === "cornerWall") {
-    const top = mk({ name: "Top (pentagon)", w: W, h: D, material: "plywood", thickness: T, grain: false, note: "5-sided" });
-    top.shape = "poly";
-    top.outline = pentagonOutline(W, D, K);
+  const resolved = resolveCornerGeometry(cab);
+  if (resolved.isLegacy) {
+    const W2 = cab.width;
+    const D2 = cab.depth;
+    const K = Math.min(220, Math.round(Math.min(W2, D2) * 0.32));
+    const Ld2 = Math.round(Math.hypot(W2 - K, D2 - K));
+    mk({ name: "Back panel R (wall)", w: W2, h: BH, material: "plywood", thickness: T, band: { top: true } });
+    mk({ name: "Back panel L (wall)", w: D2, h: BH, material: "plywood", thickness: T, band: { top: true } });
+    const bot2 = mk({ name: "Bottom (pentagon)", w: W2, h: D2, material: "plywood", thickness: T, grain: false, note: "5-sided" });
+    bot2.shape = "poly";
+    bot2.outline = pentagonOutline(W2, D2, K);
+    if (cab.type === "cornerWall") {
+      const top = mk({ name: "Top (pentagon)", w: W2, h: D2, material: "plywood", thickness: T, grain: false, note: "5-sided" });
+      top.shape = "poly";
+      top.outline = pentagonOutline(W2, D2, K);
+    }
+    if (kick > 0 && S.kickInNesting !== false) {
+      mk({
+        panelKey: "kick-front",
+        name: "Toe kick front",
+        w: Math.max(20, Ld2 - 20),
+        h: kick,
+        material: "plywood",
+        thickness: T,
+        matId: defaultPlyId(S),
+        note: "corner front plinth \xB7 75mm front setback"
+      });
+      mk({
+        panelKey: "kick-side",
+        name: "Toe kick side",
+        w: Math.max(20, D2 - 75 - T),
+        h: kick,
+        qty: 2,
+        material: "plywood",
+        thickness: T,
+        matId: defaultPlyId(S),
+        note: "plinth side ((D - 75) - T)"
+      });
+    }
+    cab.rows.forEach((row2, ri) => {
+      const col = row2.columns[0];
+      if (!col) return;
+      if (col.shelves > 0 && !columnHasDrawers(col)) {
+        const sh = mk({
+          name: `Corner shelf R${ri + 1}`,
+          w: W2 - 2 * T - 4,
+          h: D2 - 2 * T - 4,
+          qty: col.shelves,
+          material: "plywood",
+          thickness: T,
+          grain: false,
+          note: "5-sided"
+        });
+        sh.shape = "poly";
+        sh.outline = pentagonOutline(sh.w, sh.h, K);
+      }
+      if (col.door) genDoor(S, mk, col.door, Ld2, row2.h, ` R${ri + 1}`);
+      if (columnHasDrawers(col)) col.drawers.forEach((dr, i) => genStandardDrawer(S, mk, dr, Ld2, ` R${ri + 1}`, i, void 0, void 0, cab));
+    });
+    return;
   }
+  const { outline, w: W, d: D, sideCount, style, syncScope, blindInfo } = resolved;
+  const isBlind = style === "blindBase" || style === "leMans";
+  const shapeNote = `${sideCount}-sided \xB7 ${style}`;
+  const spindleHole = resolved.lazySusanSpindleHole && cab.cornerSpec ? (() => {
+    const tray = buildLazySusanTrayPath(W, D, cab.cornerSpec.returnDepthMm, resolved.hand);
+    return [{ x: tray.cx, y: tray.cy, dia: 8, depth: Math.min(T, 10), kind: "fitting" }];
+  })() : [];
+  if (isBlind && blindInfo) {
+    mk({ name: "Back panel (wall)", w: W, h: BH, material: "plywood", thickness: T, band: { top: true } });
+    mk({ name: "Side panel L", w: D, h: BH, material: "plywood", thickness: T, band: { top: true } });
+    mk({ name: "Side panel R", w: D, h: BH, material: "plywood", thickness: T, band: { top: true } });
+    mk({
+      name: "Bottom",
+      w: Math.max(40, W - 2 * T),
+      h: D,
+      material: "plywood",
+      thickness: T,
+      grain: false,
+      note: style === "leMans" ? "LeMans blind corner base" : "Blind base bottom"
+    });
+    if (cab.type === "cornerWall") {
+      mk({ name: "Top", w: Math.max(40, W - 2 * T), h: D, material: "plywood", thickness: T, grain: false });
+    }
+    mk({
+      name: "Blind front panel",
+      w: Math.max(60, blindInfo.blindPanelMm),
+      h: BH,
+      material: "plywood",
+      thickness: T,
+      band: { top: true, left: true, right: true },
+      note: `${style} fixed blind stile`
+    });
+    if (blindInfo.fillerMm > 0) {
+      mk({
+        name: "Corner filler strip",
+        w: blindInfo.fillerMm,
+        h: BH,
+        material: "plywood",
+        thickness: T,
+        band: { left: true, right: true },
+        note: "corner door clearance filler"
+      });
+    }
+    if (kick > 0 && S.kickInNesting !== false) {
+      mk({
+        panelKey: "kick-front",
+        name: "Toe kick front",
+        w: Math.max(20, W),
+        h: kick,
+        material: "plywood",
+        thickness: T,
+        matId: defaultPlyId(S),
+        note: `${style} plinth`
+      });
+      mk({
+        panelKey: "kick-side",
+        name: "Toe kick side",
+        w: Math.max(20, D - 75 - T),
+        h: kick,
+        qty: 2,
+        material: "plywood",
+        thickness: T,
+        matId: defaultPlyId(S),
+        note: "plinth side ((D - 75) - T)"
+      });
+    }
+    cab.rows.forEach((row2, ri) => {
+      const col = row2.columns[0];
+      if (!col) return;
+      if (syncScope === "full" && col.shelves > 0 && !columnHasDrawers(col)) {
+        mk({
+          name: `Corner shelf R${ri + 1}`,
+          w: Math.max(60, W - 2 * T - 4),
+          h: Math.max(60, D - 2 * T - 4),
+          qty: col.shelves,
+          material: "plywood",
+          thickness: T,
+          grain: false,
+          note: `${style} shelf`
+        });
+      }
+      if (col.door) genDoor(S, mk, col.door, blindInfo.doorOpeningMm, row2.h, ` R${ri + 1}`);
+      if (columnHasDrawers(col)) col.drawers.forEach((dr, i) => genStandardDrawer(S, mk, dr, blindInfo.doorOpeningMm, ` R${ri + 1}`, i, void 0, void 0, cab));
+    });
+    return;
+  }
+  const bot = mk({
+    name: `Bottom (${sideCount}-sided)`,
+    w: W,
+    h: D,
+    material: "plywood",
+    thickness: T,
+    grain: false,
+    holes: spindleHole,
+    note: shapeNote
+  });
+  bot.shape = "poly";
+  bot.outline = outline;
+  if (cab.type === "cornerWall" || syncScope === "top-bottom-only") {
+    const top = mk({
+      name: `Top (${sideCount}-sided)`,
+      w: W,
+      h: D,
+      material: "plywood",
+      thickness: T,
+      grain: false,
+      note: shapeNote
+    });
+    top.shape = "poly";
+    top.outline = outline;
+  }
+  if (syncScope === "full") {
+    const edgesToEmit = style === "custom" ? resolved.wallEdges.slice(0, Math.min(2, resolved.wallEdges.length)) : resolved.wallEdges;
+    edgesToEmit.forEach((edge) => {
+      if (edge.lengthMm >= 40) {
+        mk({
+          name: edge.label,
+          w: edge.lengthMm,
+          h: BH,
+          material: "plywood",
+          thickness: T,
+          band: { top: true },
+          note: shapeNote
+        });
+      }
+    });
+  }
+  const Ld = resolved.doorSegment?.widthMm ?? Math.round(Math.hypot(W * 0.5, D * 0.5));
   if (kick > 0 && S.kickInNesting !== false) {
     mk({
       panelKey: "kick-front",
@@ -9146,7 +9719,7 @@ function buildCorner(cab, S, mk, T) {
       material: "plywood",
       thickness: T,
       matId: defaultPlyId(S),
-      note: "corner front plinth \xB7 75mm front setback"
+      note: `${style} front plinth`
     });
     mk({
       panelKey: "kick-side",
@@ -9163,21 +9736,43 @@ function buildCorner(cab, S, mk, T) {
   cab.rows.forEach((row2, ri) => {
     const col = row2.columns[0];
     if (!col) return;
-    if (col.shelves > 0 && !columnHasDrawers(col)) {
+    if (syncScope === "full" && col.shelves > 0 && !columnHasDrawers(col)) {
+      const insetRaw = offsetPolygonInward(outline, T + 4);
+      const insetNorm = normalizeOutline(insetRaw);
+      const shelfHole = resolved.lazySusanSpindleHole && cab.cornerSpec ? (() => {
+        const tray = buildLazySusanTrayPath(W, D, cab.cornerSpec.returnDepthMm, resolved.hand);
+        return [
+          {
+            x: Math.max(20, Math.min(insetNorm.w - 20, tray.cx - (T + 4))),
+            y: Math.max(20, Math.min(insetNorm.d - 20, tray.cy - (T + 4))),
+            dia: 8,
+            depth: Math.min(T, 10),
+            kind: "fitting"
+          }
+        ];
+      })() : [];
       const sh = mk({
         name: `Corner shelf R${ri + 1}`,
-        w: W - 2 * T - 4,
-        h: D - 2 * T - 4,
+        w: Math.max(60, Math.round(insetNorm.w)),
+        h: Math.max(60, Math.round(insetNorm.d)),
         qty: col.shelves,
         material: "plywood",
         thickness: T,
         grain: false,
-        note: "5-sided"
+        holes: shelfHole,
+        note: shapeNote
       });
       sh.shape = "poly";
-      sh.outline = pentagonOutline(sh.w, sh.h, K);
+      sh.outline = insetNorm.outline;
     }
-    if (col.door) genDoor(S, mk, col.door, Ld, row2.h, ` R${ri + 1}`);
+    if (col.door) {
+      if (resolved.doorSegment && resolved.doorSegment2 && (style === "lazySusan" || style === "magic")) {
+        genDoor(S, mk, col.door, resolved.doorSegment.widthMm, row2.h, ` L-wing R${ri + 1}`);
+        genDoor(S, mk, col.door, resolved.doorSegment2.widthMm, row2.h, ` R-wing R${ri + 1}`);
+      } else {
+        genDoor(S, mk, col.door, Ld, row2.h, ` R${ri + 1}`);
+      }
+    }
     if (columnHasDrawers(col)) col.drawers.forEach((dr, i) => genStandardDrawer(S, mk, dr, Ld, ` R${ri + 1}`, i, void 0, void 0, cab));
   });
 }

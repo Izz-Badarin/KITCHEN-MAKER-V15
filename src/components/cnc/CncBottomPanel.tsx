@@ -57,6 +57,7 @@ export function CncBottomPanel({
   exportLabel,
   onDownloadCurrent,
   onOpenNcCompare,
+  onToggleMultiToolVerified,
 }: {
   report: CncValidationReport;
   collapsed: boolean;
@@ -79,6 +80,7 @@ export function CncBottomPanel({
   exportLabel: string;
   onDownloadCurrent: () => void;
   onOpenNcCompare: () => void;
+  onToggleMultiToolVerified?: (confirmed: boolean) => void;
 }) {
   const [activeTab, setActiveTab] = useState<CncBottomTab>("issues");
 
@@ -221,7 +223,7 @@ export function CncBottomPanel({
               <div className="flex items-start gap-2 rounded-[4px] border border-sky-500/30 bg-sky-50/70 dark:bg-sky-400/[0.06] px-2.5 py-1.5 text-[10px] text-sky-900 dark:text-sky-200">
                 <ShieldAlert size={13} className="shrink-0 mt-0.5 text-sky-600 dark:text-sky-300" />
                 <span>
-                  <strong>Visual Toolpath Preview vs Hardware Check:</strong> The 2D/3D viewport shows programmed tool centerlines and cut depths only — it is <em>not</em> a physical spindle-head, collet, or clamp collision solver. Always verify tool offsets, park coordinates, and dry-run at safe Z on the Syntec E60.
+                  <strong>Visual Toolpath Preview vs Hardware Check:</strong> The 2D/3D viewport shows programmed tool centerlines and cut depths only — it is <em>not</em> a physical spindle-head, collet, or clamp collision solver. Always verify tool offsets, park coordinates, and dry-run at safe Z on {profile?.name ? <strong>{profile.name}</strong> : "your machine"}.
                 </span>
               </div>
 
@@ -252,7 +254,29 @@ export function CncBottomPanel({
                       <p className="opacity-90 leading-snug">{issue.message}</p>
                     </div>
                   </div>
-                  <div className="flex items-center gap-1 shrink-0">
+                  <div className="flex items-center gap-1 shrink-0 flex-wrap justify-end">
+                    {onToggleMultiToolVerified && issue.code === "SYNTEC_MULTITOOL_UNVERIFIED" && (
+                      <Btn
+                        size="sm"
+                        variant="ok"
+                        className="!py-0.5 !px-1.5 text-[9.5px] whitespace-nowrap"
+                        onClick={() => onToggleMultiToolVerified(true)}
+                        title="Record that you dry-ran and verified multi-tool ATC changes on this physical machine"
+                      >
+                        Mark Verified on Machine
+                      </Btn>
+                    )}
+                    {onToggleMultiToolVerified && issue.code === "SYNTEC_MULTITOOL_CONFIRMED" && (
+                      <Btn
+                        size="sm"
+                        variant="ghost"
+                        className="!py-0.5 !px-1.5 text-[9.5px] whitespace-nowrap"
+                        onClick={() => onToggleMultiToolVerified(false)}
+                        title="Reset multi-tool ATC verification back to unverified for this machine"
+                      >
+                        Mark Unverified
+                      </Btn>
+                    )}
                     <Btn size="sm" variant="default" className="!py-0.5 !px-1.5 text-[9.5px]" onClick={() => onJumpToIssue(issue)}>
                       Fix
                     </Btn>

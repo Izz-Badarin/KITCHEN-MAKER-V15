@@ -5794,7 +5794,7 @@ function runCncValidation(input) {
           code: "GEOMETRY_OUTDATED",
           severity: "warning",
           title: `${part.name} dimensions changed since last setup`,
-          message: `Cabinet or panel geometry changed after manual CNC overrides on ${part.name}. Review and regenerate toolpaths in Step 4.`,
+          message: `Cabinet or panel geometry changed after manual CNC overrides on ${part.name}. Review and regenerate toolpaths in 2. Sequence & Simulate.`,
           affectedPartKey: pKey,
           affectedPartName: part.name,
           stepTarget: 4
@@ -6002,14 +6002,26 @@ function runCncValidation(input) {
       const runtimeTools = plannedToolOrder && plannedToolOrder.length > 0 ? [...new Set(plannedToolOrder)] : Array.from(enabledToolNumbers).sort((a, b) => a - b);
       if (runtimeTools.length > 1) {
         const list = runtimeTools.map((n) => `T${n}`).join(" \u2192 ");
-        issues.push({
-          id: "syntec-multitool-unverified",
-          code: "SYNTEC_MULTITOOL_UNVERIFIED",
-          severity: "warning",
-          title: `Multi-tool ATC sequence (${list}) is configured but unverified on K4 hardware`,
-          message: "Real machine file K4.TXT exercised single-tool T4 only. The TOOLCHANGE block (G0 Z / M5 / G49 / T / G43 H / G0 home / M3) comes from PostP config; dry-run above spoilboard before running unattended.",
-          stepTarget: 2
-        });
+        const multiToolConfirmed = profile.verificationMap?.multiToolSequence === "confirmed";
+        if (multiToolConfirmed) {
+          issues.push({
+            id: "syntec-multitool-confirmed",
+            code: "SYNTEC_MULTITOOL_CONFIRMED",
+            severity: "info",
+            title: `Multi-tool ATC sequence (${list}) marked verified by operator on ${profile.name}`,
+            message: "You confirmed multi-tool tool-changes on this machine profile. Still verify tool offsets and dry-run after any tool library or ATC slot changes.",
+            stepTarget: 2
+          });
+        } else {
+          issues.push({
+            id: "syntec-multitool-unverified",
+            code: "SYNTEC_MULTITOOL_UNVERIFIED",
+            severity: "warning",
+            title: `Multi-tool ATC sequence (${list}) is configured but unverified on ${profile.name}`,
+            message: "Real machine file K4.TXT exercised single-tool T4 only. The TOOLCHANGE block (G0 Z / M5 / G49 / T / G43 H / G0 home / M3) comes from PostP config; dry-run above spoilboard before running unattended.",
+            stepTarget: 2
+          });
+        }
       }
       if (profile.verificationMap) {
         const unverifiedKeys = Object.entries(profile.verificationMap).filter(([, level]) => level === "unverified").map(([key]) => key);
@@ -6128,7 +6140,7 @@ function runCncValidation(input) {
       code: "TOOLPATHS_PENDING",
       severity: "info",
       title: "Toolpath generation pending",
-      message: "Proceed to Step 4 to generate and inspect multi-pass toolpaths.",
+      message: "Open 2. Sequence & Simulate to generate and inspect multi-pass toolpaths.",
       stepTarget: 4
     });
   } else if (!hasSimulated && activeParts.length > 0) {
@@ -6137,7 +6149,7 @@ function runCncValidation(input) {
       code: "SIMULATION_PENDING",
       severity: "info",
       title: "Simulation preview not yet played",
-      message: "Run Step 5 simulation to visually inspect cut sequence, rapid heights, and boring operations before exporting.",
+      message: "Run 2. Sequence & Simulate to visually inspect cut sequence, rapid heights, and boring operations before exporting.",
       stepTarget: 5
     });
   }

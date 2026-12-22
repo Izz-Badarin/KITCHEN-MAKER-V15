@@ -316,6 +316,68 @@ export interface RowSpec {
   box?: number;
 }
 
+export type CornerCabinetStyle =
+  | "diagonal"
+  | "lazySusan"
+  | "magic"
+  | "blindBase"
+  | "leMans"
+  | "custom";
+
+export type CornerSyncScope = "full" | "top-bottom-only";
+
+export type CornerHardwareOverlay =
+  | "none"
+  | "lazySusanPie"
+  | "leMansKidney"
+  | "magicBasket";
+
+/** Optional parametric + free-draw configuration for cornerBase / cornerWall cabinets.
+ *  When absent on legacy saved projects, model.ts uses the exact original 5-sided pentagon formula. */
+export interface CornerCabinetSpec {
+  style: CornerCabinetStyle;
+  /** Which side the corner return sits on (mirrors footprint horizontally when "right"). */
+  hand: "left" | "right";
+  /** Wall leg along the left edge — total length before chamfer (mm). */
+  backLeftMm: number;
+  /** Wall leg along the top/back edge — total length before chamfer (mm). */
+  backRightMm: number;
+  /** Straight part of Back L before back-corner chamfer starts (mm). Cutback = backLeftMm - backLeftStraightMm. */
+  backLeftStraightMm?: number;
+  /** Straight part of Back R before back-corner chamfer starts (mm). Cutback = backRightMm - backRightStraightMm. */
+  backRightStraightMm?: number;
+  /** Front return / cabinet run depth (mm) — shared fallback when per-side returns aren't specified. */
+  returnDepthMm: number;
+  /** Optional independent left return side depth (mm). */
+  returnDepthLeftMm?: number;
+  /** Optional independent right return side depth (mm). */
+  returnDepthRightMm?: number;
+  /** Optional 45° back-corner chamfer (mm) — legacy/shared fallback when per-side straight lengths aren't specified. */
+  backChamferMm: number;
+  /** Optional manual override for e3 (front diagonal length, mm). When set, Total adjusts to match. */
+  manualSide3Mm?: number;
+  /** Optional manual override for e6 (back chamfer length, mm). When set, Total adjusts to match. */
+  manualSide6Mm?: number;
+  /** Blind Base / LeMans hinged door opening width (mm). Standard refs: 12"=305, 15"=381, 18"=457. */
+  doorOpeningMm?: number;
+  /** Blind Base / LeMans fixed blind panel width (mm). */
+  blindPanelMm?: number;
+  /** Optional corner filler strip width (mm) for Blind Base / LeMans. */
+  fillerMm?: number;
+  /** Visual clearance overlay (never alters CNC outer cuts unless center spindle bore is toggled). */
+  hardwareOverlay?: CornerHardwareOverlay;
+  /** Optional Lazy Susan center pivot hole (CNC drill mark on bottom/shelves). */
+  lazySusanSpindleHole?: boolean;
+  /** Normalized custom polygon vertices [x, y][] (3 to 12 sides, origin at 0,0) when style === "custom" or edited. */
+  customOutline?: [number, number][];
+  /** Whether internal shelves and wall back panels follow the custom corner shape automatically. */
+  syncScope?: CornerSyncScope;
+  /** Optional label for the last preset before switching to custom free-draw (used by Reset to Preset). */
+  basePreset?: Exclude<CornerCabinetStyle, "custom">;
+  /** When true, corner template starts open-front (no doors) so internal panels are clearly visible. */
+  openFront?: boolean;
+}
+
 export interface Cabinet {
   id: string;
   name: string;
@@ -418,6 +480,8 @@ export interface Cabinet {
   bottomRailDepth?: number;
   /** Polyboard: per-panel overrides (edge banding, priority, insets, material, grain) keyed by panelKey */
   panelOverrides?: Record<string, PanelOverride>;
+  /** Optional custom/preset corner cabinet geometry & hardware spec (Diagonal, Lazy Susan, Magic, Blind Base, LeMans, Custom). */
+  cornerSpec?: CornerCabinetSpec;
 }
 
 /* ---------- project / business ---------- */

@@ -33,6 +33,7 @@ import { ROUTED_DOOR_PRESETS, generateRoutedDoorToolpaths, type RoutedDoorConfig
 import { applyCabinetFinishColor } from "../lib/cabinetFinishes";
 import { emitToast } from "../lib/toast";
 import { CabinetSwapper } from "../components/CabinetSwapper";
+import { CornerControlsPanel } from "../components/CornerControlsPanel";
 import { InfoTip } from "../components/InfoTip";
 import { formatFriendlyIssue, getCabinetTypeInfo, getCabinetTypeTip, WORKSHOP_TIPS } from "../lib/workshopTypes";
 import { useI18n } from "../lib/i18n";
@@ -1018,9 +1019,22 @@ export function EditTab({
                       </span>
                     }
                   >
-                    <PropRow label={t(lang, "width") + " (mm)"}>
-                      <Num className="!py-1 !text-[11.5px]" min={40} value={cab.width} onChange={(v) => runCabinetUpdate((c) => ({ ...c, width: Math.max(40, Math.round(v)) }))} />
-                    </PropRow>
+                    {isCorner(cab.type) && (
+                      <div className="border-b border-slate-200/70 pb-2.5 mb-2 dark:border-white/[0.06]">
+                        <CornerControlsPanel
+                          cab={cab}
+                          kickH={kickH(cab, settings)}
+                          sheetW={settings.sheetW}
+                          sheetH={settings.sheetH}
+                          onUpdateCabinet={runCabinetUpdate}
+                        />
+                      </div>
+                    )}
+                    {!isCorner(cab.type) && (
+                      <PropRow label={t(lang, "width") + " (mm)"}>
+                        <Num className="!py-1 !text-[11.5px]" min={40} value={cab.width} onChange={(v) => runCabinetUpdate((c) => ({ ...c, width: Math.max(40, Math.round(v)) }))} />
+                      </PropRow>
+                    )}
                     <PropRow label="Box height (mm)">
                       <Num
                         className="!py-1 !text-[11.5px]"
@@ -1086,18 +1100,20 @@ export function EditTab({
                         <InfoTip text={WORKSHOP_TIPS.toeKick} />
                       </div>
                     </PropRow>
-                    <PropRow label={t(lang, "depth") + " (mm)"}>
-                      <Num className="!py-1 !text-[11.5px]" min={40} value={cab.depth} onChange={(v) => runCabinetUpdate((c) => {
-                        const depth = Math.max(40, Math.round(v));
-                        const updated = { ...c, depth };
-                        if (!c.isKitchen) return updated;
-                        const nextAutoSlide = slideDepthForCabinet(carcassDepth(updated, settings), true);
-                        return {
-                          ...updated,
-                          rows: updated.rows.map((row) => ({ ...row, columns: updateDrawerSlides(row.columns, nextAutoSlide) })),
-                        };
-                      })} />
-                    </PropRow>
+                    {!isCorner(cab.type) && (
+                      <PropRow label={t(lang, "depth") + " (mm)"}>
+                        <Num className="!py-1 !text-[11.5px]" min={40} value={cab.depth} onChange={(v) => runCabinetUpdate((c) => {
+                          const depth = Math.max(40, Math.round(v));
+                          const updated = { ...c, depth };
+                          if (!c.isKitchen) return updated;
+                          const nextAutoSlide = slideDepthForCabinet(carcassDepth(updated, settings), true);
+                          return {
+                            ...updated,
+                            rows: updated.rows.map((row) => ({ ...row, columns: updateDrawerSlides(row.columns, nextAutoSlide) })),
+                          };
+                        })} />
+                      </PropRow>
+                    )}
                     <PropRow label={t(lang, "qty")}>
                       <Num className="!py-1 !text-[11.5px]" value={cab.qty} onChange={(v) => runCabinetUpdate((c) => ({ ...c, qty: Math.max(1, Math.round(v)) }))} />
                     </PropRow>

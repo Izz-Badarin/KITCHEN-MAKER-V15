@@ -23,6 +23,7 @@ import type {
   Settings,
 } from "../types";
 import { isCorner } from "../lib/model";
+import { resolveCornerGeometry } from "../lib/cornerGeometry";
 import { applyRoomPreset, arrangeCabinetsForPreset, computeAutoCountertopRuns, migrateRoomConfig } from "../lib/polyboard";
 import { CATALOG_DRAG_MIME, findCatalogPreset, type CatalogDragPayload } from "../lib/catalog";
 import { useUiTheme } from "../lib/theme";
@@ -650,8 +651,16 @@ export function PlanTab({
         const py = (p.z - minZ) * SCALE;
         const w = p.w * SCALE;
         const d = p.d * SCALE;
+        const cGeo = isCorner(p.cab.type) && p.cab.cornerSpec ? resolveCornerGeometry(p.cab) : null;
         const rect = `M${px},${py} L${px + w},${py} L${px + w},${py + d} L${px},${py + d} Z`;
-        const shape = isCorner(p.cab.type) ? rect + ` M${px},${py} L${px + w},${py + d}` : rect;
+        const shape =
+          cGeo && cGeo.w > 0 && cGeo.d > 0
+            ? cGeo.outline
+                .map(([ox, oy], idx) => `${idx === 0 ? "M" : "L"}${px + (ox / cGeo.w) * w},${py + (oy / cGeo.d) * d}`)
+                .join(" ") + " Z"
+            : isCorner(p.cab.type)
+              ? rect + ` M${px},${py} L${px + w},${py + d}`
+              : rect;
         return `<path d="${shape}" fill="none" stroke="#0f172a" stroke-width="1.2"/><text x="${px + 6}" y="${py + 16}" font-size="9">${esc(p.cab.name)} · ${esc(getCabinetTypeLabel(p.cab.type))}</text><text x="${px + 6}" y="${py + 28}" font-size="8">${Math.round(p.w)} x ${Math.round(p.d)} (${p.rotDeg}°)</text>`;
       })
       .join("");
@@ -1037,18 +1046,65 @@ export function PlanTab({
                   }}
                   style={{ cursor: "grab", touchAction: "none" }}
                 >
-                  <rect
-                    x={px}
-                    y={py}
-                    width={w}
-                    height={d}
-                    rx={2}
-                    fill={fill}
-                    fillOpacity={isWall ? 0.74 : 0.94}
-                    stroke={stroke}
-                    strokeWidth={selected ? 2.2 : 1.25}
-                    strokeDasharray={isWall ? "5 2" : undefined}
-                  />
+                  {(() => {
+                    const isC = isCorner(p.cab.type);
+                    const cGeo = isC && p.cab.cornerSpec ? resolveCornerGeometry(p.cab) : null;
+                    if (cGeo && cGeo.w > 0 && cGeo.d > 0) {
+                      const ptsAttr = cGeo.outline
+                        .map(([ox, oy]) => `${px + (ox / cGeo.w) * w},${py + (oy / cGeo.d) * d}`)
+                        .join(" ");
+                      return (
+                        <>
+                          <polygon
+                            points={ptsAttr}
+                            fill={fill}
+                            fillOpacity={isWall ? 0.74 : 0.94}
+                            stroke={stroke}
+                            strokeWidth={selected ? 2.2 : 1.25}
+                            strokeDasharray={isWall ? "5 2" : undefined}
+                          />
+                          {cGeo.doorSegment && (
+                            <line
+                              x1={px + (cGeo.doorSegment.x1 / cGeo.w) * w}
+                              y1={py + (cGeo.doorSegment.y1 / cGeo.d) * d}
+                              x2={px + (cGeo.doorSegment.x2 / cGeo.w) * w}
+                              y2={py + (cGeo.doorSegment.y2 / cGeo.d) * d}
+                              stroke={catColors.stroke}
+                              strokeWidth={2}
+                              strokeDasharray="4 2"
+                            />
+                          )}
+                        </>
+                      );
+                    }
+                    return (
+                      <>
+                        <rect
+                          x={px}
+                          y={py}
+                          width={w}
+                          height={d}
+                          rx={2}
+                          fill={fill}
+                          fillOpacity={isWall ? 0.74 : 0.94}
+                          stroke={stroke}
+                          strokeWidth={selected ? 2.2 : 1.25}
+                          strokeDasharray={isWall ? "5 2" : undefined}
+                        />
+                        {isC && (
+                          <line
+                            x1={px}
+                            y1={py}
+                            x2={px + w}
+                            y2={py + d}
+                            stroke={catColors.stroke}
+                            strokeWidth={1.3}
+                            strokeDasharray="4 2"
+                          />
+                        )}
+                      </>
+                    );
+                  })()}
                   {w > 14 && d > 14 && (
                     <rect
                       x={px + 3}
@@ -1058,17 +1114,6 @@ export function PlanTab({
                       rx={1}
                       fill={catColors.swatch}
                       className="pointer-events-none"
-                    />
-                  )}
-                  {isCorner(p.cab.type) && (
-                    <line
-                      x1={px}
-                      y1={py}
-                      x2={px + w}
-                      y2={py + d}
-                      stroke={catColors.stroke}
-                      strokeWidth={1.3}
-                      strokeDasharray="4 2"
                     />
                   )}
                   <text

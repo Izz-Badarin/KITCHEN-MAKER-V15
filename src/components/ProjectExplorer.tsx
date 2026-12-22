@@ -12,6 +12,7 @@ import {
   ListTree,
   PanelLeftClose,
   PanelLeftOpen,
+  PencilRuler,
   Plus,
   RotateCcw,
   Search,
@@ -133,6 +134,7 @@ export function ProjectExplorer({
   onAddFromCatalog,
   onOpenWizard,
   onOpenCustomBuilder,
+  onOpenCornerBuilder,
 }: {
   project: ProjectInfo;
   cabinets: Cabinet[];
@@ -160,6 +162,7 @@ export function ProjectExplorer({
   onAddFromCatalog: (payload: CatalogDragPayload) => void;
   onOpenWizard: () => void;
   onOpenCustomBuilder?: () => void;
+  onOpenCornerBuilder?: () => void;
 }) {
   const { lang, t } = useI18n();
   const [mode, setMode] = useState<"tree" | "catalog">("tree");
@@ -311,6 +314,16 @@ export function ProjectExplorer({
             <SlidersHorizontal size={15} />
           </button>
         )}
+        {onOpenCornerBuilder && (
+          <button
+            type="button"
+            onClick={onOpenCornerBuilder}
+            title="Corner Cabinet Studio (4/5-Side Calc & Chamfer)"
+            className="cad-toolbtn !p-1.5 text-teal-700 dark:text-teal-300"
+          >
+            <PencilRuler size={15} />
+          </button>
+        )}
         <button
           type="button"
           onClick={onOpenSettings}
@@ -339,10 +352,21 @@ export function ProjectExplorer({
               type="button"
               onClick={onOpenCustomBuilder}
               title="Design a custom cabinet from scratch"
-              className="cad-toolbtn !px-1.5 !py-0.5 text-[10.5px] font-semibold text-amber-700 dark:text-amber-300"
+              className="cad-toolbtn !px-1.5 !py-0.5 text-[10.5px] font-semibold whitespace-nowrap shrink-0 text-amber-700 dark:text-amber-300"
             >
               <SlidersHorizontal size={11} />
               <span>Custom</span>
+            </button>
+          )}
+          {onOpenCornerBuilder && (
+            <button
+              type="button"
+              onClick={onOpenCornerBuilder}
+              title="Open Corner Cabinet Studio (4/5-Side Calc, Chamfer & Free-Draw)"
+              className="cad-toolbtn !px-1.5 !py-0.5 text-[10.5px] font-semibold whitespace-nowrap shrink-0 text-teal-700 dark:text-teal-300"
+            >
+              <PencilRuler size={11} />
+              <span>Corner</span>
             </button>
           )}
           <button
@@ -629,9 +653,19 @@ export function ProjectExplorer({
                   <button
                     type="button"
                     onClick={onOpenCustomBuilder}
-                    className="cad-toolbtn text-amber-700 dark:text-amber-300 border-slate-200 dark:border-white/[0.1]"
+                    className="cad-toolbtn whitespace-nowrap shrink-0 text-amber-700 dark:text-amber-300 border-slate-200 dark:border-white/[0.1]"
                   >
                     <SlidersHorizontal size={12} /> Custom
+                  </button>
+                )}
+                {onOpenCornerBuilder && (
+                  <button
+                    type="button"
+                    onClick={onOpenCornerBuilder}
+                    title="Open Corner Cabinet Studio (4/5-Side Calc, Chamfer & Free-Draw)"
+                    className="cad-toolbtn whitespace-nowrap shrink-0 text-teal-700 dark:text-teal-300 border-slate-200 dark:border-white/[0.1]"
+                  >
+                    <PencilRuler size={12} /> Corner
                   </button>
                 )}
                 <button

@@ -36,6 +36,7 @@ import { detectClosedRoomLoop, wallUnitAndNormal } from "../lib/roomPlanner";
 import { getArchitecturalPalette, resolveCabinetColorCategory, ROOM_CATEGORY_PALETTE } from "../lib/roomPalette";
 import { findCabinetFinishPreset } from "../lib/cabinetFinishes";
 import { normalizeHexColor, resolvePanelAppearance } from "../lib/colorResolve";
+import { offsetPolygonEdgesInward, resolveCornerGeometry } from "../lib/cornerGeometry";
 import { modelBounds } from "./bounds";
 
 /* ================= materials ================= */
@@ -1280,92 +1281,233 @@ function buildCorner3D(cab: Cabinet, S: Settings, grp: THREE.Group, doors: DoorA
   const T = S.bodyThk;
   const kick = kickH(cab, S);
   const BH = cab.height - kick;
-  const W = cab.width;
-  const D = cab.depth;
-  const K = Math.min(220, Math.round(Math.min(W, D) * 0.32));
   const gap = S.doorGap;
-  const Ld = Math.hypot(W - K, D - K);
-  const pts: [number, number][] = [
-    [0, 0],
-    [W, 0],
-    [W, -K],
-    [K, -D],
-    [0, -D],
-  ];
-  const insetPoly = (inset: number): [number, number][] => {
-    const cx = pts.reduce((a, p) => a + p[0], 0) / pts.length;
-    const cz = pts.reduce((a, p) => a + p[1], 0) / pts.length;
-    return pts.map(([x, z]) => {
-      const dx = cx - x;
-      const dz = cz - z;
-      const l = Math.hypot(dx, dz);
-      return [x + (dx / l) * inset, z + (dz / l) * inset] as [number, number];
+  const resolved = resolveCornerGeometry(cab);
+
+  // Legacy corner cabinets without cornerSpec keep the exact original 3D builder
+  if (resolved.isLegacy) {
+    const W = cab.width;
+    const D = cab.depth;
+    const K = Math.min(220, Math.round(Math.min(W, D) * 0.32));
+    const Ld = Math.hypot(W - K, D - K);
+    const pts: [number, number][] = [
+      [0, 0],
+      [W, 0],
+      [W, -K],
+      [K, -D],
+      [0, -D],
+    ];
+    const insetPoly = (inset: number): [number, number][] => {
+      const cx = pts.reduce((a, p) => a + p[0], 0) / pts.length;
+      const cz = pts.reduce((a, p) => a + p[1], 0) / pts.length;
+      return pts.map(([x, z]) => {
+        const dx = cx - x;
+        const dz = cz - z;
+        const l = Math.hypot(dx, dz);
+        return [x + (dx / l) * inset, z + (dz / l) * inset] as [number, number];
+      });
+    };
+    const plate = (y: number, th: number, tag: Tag, inset = 0) => {
+      const sh = inset ? insetPoly(inset) : pts;
+      const geo = new THREE.ExtrudeGeometry(new THREE.Shape(sh.map(([x, z]) => new THREE.Vector2(x, -z))), { depth: th, bevelEnabled: false });
+      const m = new THREE.Mesh(geo, woodMat(W, D, ply, false, true));
+      m.rotation.x = -Math.PI / 2;
+      m.position.y = y + th;
+      m.userData.tag = tag;
+      m.castShadow = true;
+      m.receiveShadow = true;
+      grp.add(m);
+    };
+    plate(kick, T, "carcass");
+    if (cab.type === "cornerWall") plate(kick + BH - T, T, "carcass");
+
+    const bR = box(W, BH, T, woodMat(W, BH, ply), "carcass");
+    bR.position.set(W / 2, kick + BH / 2, T / 2);
+    grp.add(bR);
+    const bL = box(T, BH, D, woodMat(D, BH, ply), "carcass");
+    bL.position.set(T / 2, kick + BH / 2, -D / 2);
+    grp.add(bL);
+    const wingA = box(T, BH, K, woodMat(K, BH, ply), "carcass");
+    wingA.position.set(W - T / 2, kick + BH / 2, -K / 2);
+    grp.add(wingA);
+    const wingB = box(K, BH, T, woodMat(K, BH, ply), "carcass");
+    wingB.position.set(K / 2, kick + BH / 2, -D + T / 2);
+    grp.add(wingB);
+
+    cab.rows.forEach((r) => {
+      const col = r.columns[0];
+      if (!col) return;
+      for (let k = 0; k < col.shelves; k++) {
+        const sy = kick + (r.h * (k + 1)) / (col.shelves + 1);
+        const sh = new THREE.Mesh(
+          new THREE.ExtrudeGeometry(new THREE.Shape(insetPoly(T + 4).map(([x, z]) => new THREE.Vector2(x, -z))), { depth: T, bevelEnabled: false }),
+          woodMat(W - 2 * T, D - 2 * T, ply, false, true),
+        );
+        sh.rotation.x = -Math.PI / 2;
+        sh.position.y = sy + T;
+        sh.castShadow = true;
+        sh.receiveShadow = true;
+        sh.userData.tag = "shelf";
+        grp.add(sh);
+      }
+      if (!col.door) return;
+      const dh = r.h - 2 * gap;
+      const dw = Ld - 2 * gap;
+      const thk = col.door.material === "mdf" ? col.door.mdfThk || S.mdfThk : S.bodyThk;
+      const a = new THREE.Vector3(W, 0, -K);
+      const b = new THREE.Vector3(K, 0, -D);
+      const v = b.clone().sub(a);
+      const ang = Math.atan2(-v.z, v.x);
+      const n = new THREE.Vector3(-v.z, 0, v.x).normalize();
+      const off = thk / 2 + gap;
+      const pivot = new THREE.Group();
+      pivot.position.set(a.x + n.x * off, kick + gap, a.z + n.z * off);
+      pivot.rotation.y = ang;
+      const door = box(dw, dh, thk, col.door.material === "glass" ? mats.glass : col.door.material === "mdf" ? mats.mdf : woodMat(dw, dh, ply), "door");
+      door.position.set(dw / 2, dh / 2, 0);
+      pivot.add(door);
+      const hb = handle(Math.min(220, dh * 0.4), "v");
+      hb.position.set(dw - 34, dh - 130, thk / 2 + 10);
+      pivot.add(hb);
+      grp.add(pivot);
+      doors.push({ node: pivot, base: ang, sign: -1, cur: 0, mode: "swing", dist: 0 });
     });
-  };
-  const plate = (y: number, th: number, tag: Tag, inset = 0) => {
-    const sh = inset ? insetPoly(inset) : pts;
-    const geo = new THREE.ExtrudeGeometry(new THREE.Shape(sh.map(([x, z]) => new THREE.Vector2(x, -z))), { depth: th, bevelEnabled: false });
+    return;
+  }
+
+  const { outline, w: W, d: D, style, syncScope, doorSegment, doorSegment2, blindInfo, wallEdges, returnEdges, edgeRoles } = resolved;
+  const backT = backThkOf(cab, S);
+  const plyBack = cab.backMaterial === "plywood";
+  const topBotPoly =
+    syncScope === "full"
+      ? offsetPolygonEdgesInward(
+          outline,
+          edgeRoles.map((r) => (r === "structural" ? T : r === "backVeneer" ? backT : 0)),
+        )
+      : outline;
+  const shelfPoly = offsetPolygonEdgesInward(
+    outline,
+    edgeRoles.map((r) => (r === "structural" ? T + 2 : r === "backVeneer" ? backT + 2 : 20)),
+  );
+
+  const extrudePoly = (pts2d: [number, number][], y: number, th: number, tag: Tag) => {
+    const geo = new THREE.ExtrudeGeometry(
+      new THREE.Shape(pts2d.map(([x, py]) => new THREE.Vector2(x, py))),
+      { depth: th, bevelEnabled: false },
+    );
     const m = new THREE.Mesh(geo, woodMat(W, D, ply, false, true));
     m.rotation.x = -Math.PI / 2;
-    m.position.y = y + th;
+    m.position.y = y;
     m.userData.tag = tag;
     m.castShadow = true;
     m.receiveShadow = true;
     grp.add(m);
   };
-  plate(kick, T, "carcass");
-  if (cab.type === "cornerWall") plate(kick + BH - T, T, "carcass");
 
-  const bR = box(W, BH, T, woodMat(W, BH, ply), "carcass");
-  bR.position.set(W / 2, kick + BH / 2, T / 2);
-  grp.add(bR);
-  const bL = box(T, BH, D, woodMat(D, BH, ply), "carcass");
-  bL.position.set(T / 2, kick + BH / 2, -D / 2);
-  grp.add(bL);
-  const wingA = box(T, BH, K, woodMat(K, BH, ply), "carcass");
-  wingA.position.set(W - T / 2, kick + BH / 2, -K / 2);
-  grp.add(wingA);
-  const wingB = box(K, BH, T, woodMat(K, BH, ply), "carcass");
-  wingB.position.set(K / 2, kick + BH / 2, -D + T / 2);
-  grp.add(wingB);
+  // ALWAYS render BOTH Bottom AND Top inset inside the 16.5mm structural vertical panels
+  extrudePoly(topBotPoly, kick, T, "carcass");
+  extrudePoly(topBotPoly, kick + BH - T, T, "carcass");
 
-  cab.rows.forEach((r) => {
-    const col = r.columns[0];
-    if (!col) return;
-    for (let k = 0; k < col.shelves; k++) {
-      const sy = kick + (r.h * (k + 1)) / (col.shelves + 1);
-      const sh = new THREE.Mesh(
-        new THREE.ExtrudeGeometry(new THREE.Shape(insetPoly(T + 4).map(([x, z]) => new THREE.Vector2(x, -z))), { depth: T, bevelEnabled: false }),
-        woodMat(W - 2 * T, D - 2 * T, ply, false, true),
-      );
-      sh.rotation.x = -Math.PI / 2;
-      sh.position.y = sy + T;
-      sh.castShadow = true;
-      sh.receiveShadow = true;
-      sh.userData.tag = "shelf";
-      grp.add(sh);
+  const polyCX = outline.reduce((s, p) => s + p[0], 0) / outline.length;
+  const polyCY = outline.reduce((s, p) => s + p[1], 0) / outline.length;
+
+  const addPanelOnEdge = (
+    p1: [number, number],
+    p2: [number, number],
+    thk: number,
+    isAppliedBack: boolean,
+    buttDeduct = false,
+  ) => {
+    const fullLen = Math.hypot(p2[0] - p1[0], p2[1] - p1[1]);
+    const len = buttDeduct ? Math.max(20, fullLen - T) : fullLen;
+    if (len < 20) return;
+    const ux = (p2[0] - p1[0]) / fullLen;
+    const uy = (p2[1] - p1[1]) / fullLen;
+    // Perpendicular pointing toward polygon center
+    let nx = -uy;
+    let ny = ux;
+    const mx0 = (p1[0] + p2[0]) / 2;
+    const my0 = (p1[1] + p2[1]) / 2;
+    if (nx * (polyCX - mx0) + ny * (polyCY - my0) < 0) {
+      nx = -nx;
+      ny = -ny;
     }
-    if (!col.door) return;
-    const dh = r.h - 2 * gap;
-    const dw = Ld - 2 * gap;
-    const thk = col.door.material === "mdf" ? col.door.mdfThk || S.mdfThk : S.bodyThk;
-    const a = new THREE.Vector3(W, 0, -K);
-    const b = new THREE.Vector3(K, 0, -D);
+    // Both structural panels (T) and back veneer panels (backT) sit flush inside the outer outline
+    // so nominal outer size stays exact (e.g. 750×750) and Top/Bottom meet the back veneer inner face with zero gap
+    const shift = thk / 2;
+    const midX = mx0 + nx * shift;
+    const midY = my0 + ny * shift;
+    const ang = Math.atan2(p2[1] - p1[1], p2[0] - p1[0]);
+    const mat = isAppliedBack && !plyBack ? mats.back : woodMat(len, BH, ply);
+    const panel = box(len, BH, thk, mat, isAppliedBack ? "back" : "carcass");
+    panel.position.set(midX, kick + BH / 2, -midY);
+    panel.rotation.y = ang;
+    grp.add(panel);
+  };
+
+  if (syncScope === "full") {
+    returnEdges.forEach((e) => addPanelOnEdge(e.p1, e.p2, T, false, false));
+    if (style === "blindBase" || style === "leMans") {
+      wallEdges.forEach((e) => addPanelOnEdge(e.p1, e.p2, backT, true, false));
+      if (blindInfo) {
+        const bx = resolved.hand === "left" ? blindInfo.blindPanelMm / 2 : W - blindInfo.blindPanelMm / 2;
+        const bp = box(blindInfo.blindPanelMm, BH, T, woodMat(blindInfo.blindPanelMm, BH, ply), "carcass");
+        bp.position.set(bx, kick + BH / 2, -D + T / 2);
+        grp.add(bp);
+      }
+    } else if (style !== "custom") {
+      wallEdges.forEach((e) => {
+        if (e.kind === "backVeneer") addPanelOnEdge(e.p1, e.p2, backT, true, false);
+        else addPanelOnEdge(e.p1, e.p2, T, false, Boolean(e.buttDeductT));
+      });
+    } else {
+      wallEdges.slice(0, 2).forEach((e) => addPanelOnEdge(e.p1, e.p2, T, false, false));
+    }
+  }
+
+  const addDoorOnSeg = (seg: { x1: number; y1: number; x2: number; y2: number }, rowH: number, doorSpec: DoorSpec) => {
+    const a = new THREE.Vector3(seg.x1, 0, -seg.y1);
+    const b = new THREE.Vector3(seg.x2, 0, -seg.y2);
     const v = b.clone().sub(a);
+    const segLen = v.length();
+    if (segLen < 60) return;
+    const dh = Math.max(40, rowH - 2 * gap);
+    const dw = Math.max(40, segLen - 2 * gap);
+    const thk = doorSpec.material === "mdf" ? doorSpec.mdfThk || S.mdfThk : S.bodyThk;
     const ang = Math.atan2(-v.z, v.x);
     const n = new THREE.Vector3(-v.z, 0, v.x).normalize();
     const off = thk / 2 + gap;
     const pivot = new THREE.Group();
     pivot.position.set(a.x + n.x * off, kick + gap, a.z + n.z * off);
     pivot.rotation.y = ang;
-    const door = box(dw, dh, thk, col.door.material === "glass" ? mats.glass : col.door.material === "mdf" ? mats.mdf : woodMat(dw, dh, ply), "door");
-    door.position.set(dw / 2, dh / 2, 0);
-    pivot.add(door);
+    const doorMesh = box(
+      dw,
+      dh,
+      thk,
+      doorSpec.material === "glass" ? mats.glass : doorSpec.material === "mdf" ? mats.mdf : woodMat(dw, dh, ply),
+      "door",
+    );
+    doorMesh.position.set(dw / 2, dh / 2, 0);
+    pivot.add(doorMesh);
     const hb = handle(Math.min(220, dh * 0.4), "v");
     hb.position.set(dw - 34, dh - 130, thk / 2 + 10);
     pivot.add(hb);
     grp.add(pivot);
     doors.push({ node: pivot, base: ang, sign: -1, cur: 0, mode: "swing", dist: 0 });
+  };
+
+  cab.rows.forEach((r) => {
+    const col = r.columns[0];
+    if (!col) return;
+    if (syncScope === "full") {
+      for (let k = 0; k < col.shelves; k++) {
+        const sy = kick + (r.h * (k + 1)) / (col.shelves + 1);
+        extrudePoly(shelfPoly, sy, T, "shelf");
+      }
+    }
+    if (!col.door) return;
+    if (doorSegment) addDoorOnSeg(doorSegment, r.h, col.door);
+    if (doorSegment2) addDoorOnSeg(doorSegment2, r.h, col.door);
   });
 }
 

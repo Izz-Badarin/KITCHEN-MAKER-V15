@@ -1337,6 +1337,33 @@ export function CncTab({
     }
   }, [exportRevisionHash, validationReport, rpmVerified, setBottomCollapsed]);
 
+  const handleToggleMultiToolVerified = useCallback(
+    (confirmed: boolean) => {
+      if (!profile) return;
+      const nextLevel = confirmed ? ("confirmed" as const) : ("unverified" as const);
+      const nextProfiles = (settings.machineProfiles ?? []).map((p) =>
+        p.id === profile.id
+          ? {
+              ...p,
+              customConfigured: true,
+              verificationMap: {
+                ...(p.verificationMap ?? {}),
+                multiToolSequence: nextLevel,
+              },
+            }
+          : p,
+      );
+      setSettings({ ...settings, machineProfiles: nextProfiles });
+      emitToast(
+        confirmed
+          ? `Multi-tool ATC marked verified by operator for ${profile.name}.`
+          : `Multi-tool ATC reset to unverified for ${profile.name}.`,
+        confirmed ? "ok" : "warn",
+      );
+    },
+    [profile, settings, setSettings],
+  );
+
   const activeOperationsForAtc = useMemo(() => {
     if (workflowMode === "point-to-point") return activePartOps;
     if (!placedSheet) return [];
@@ -3783,6 +3810,7 @@ export function CncTab({
           setCompareK4Requested(true);
           setViewMode("gcode");
         }}
+        onToggleMultiToolVerified={profile ? handleToggleMultiToolVerified : undefined}
       />
       )}
 

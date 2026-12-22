@@ -236,4 +236,80 @@ function makeSheet(index: number, recommendedCutBitMm?: 4 | 6): Sheet {
   assert.equal(rec.revisionHash, h1);
 }
 
-console.log("PASS cncV2.regression.test.ts: strict tool blocking, incompatible flute check, mixed 4mm/6mm resolution, NOT VERIFIED disclosures, GRBL command blocker, legacy meta warning, and manifest/revision hash");
+// 10. Updated step wording & per-machine multi-tool ATC verification toggle
+{
+  const unverifiedProfile = makeProfile({
+    verificationMap: { multiToolSequence: "unverified" },
+  });
+  const confirmedProfile = makeProfile({
+    verificationMap: { multiToolSequence: "confirmed" },
+  });
+  const sheet = makeSheet(0, 6);
+  const opsMap = new Map<string, never[]>();
+
+  const unverifiedReport = runCncValidation({
+    mode: "nesting",
+    profile: unverifiedProfile,
+    controller: "syntec-atc",
+    parts: [sheet.placed[0].part],
+    selectedPartKeys: new Set(),
+    operationsByPart: opsMap,
+    activeSheet: sheet,
+    unplacedCount: 0,
+    safeZ: 70,
+    hasGeneratedToolpaths: true,
+    hasSimulated: false,
+    plannedToolOrder: [2, 6],
+  });
+  assert.ok(
+    unverifiedReport.warnings.some((w) => w.code === "SYNTEC_MULTITOOL_UNVERIFIED"),
+    "unverified machine profile must emit SYNTEC_MULTITOOL_UNVERIFIED warning",
+  );
+  const simInfo = unverifiedReport.infos.find((i) => i.code === "SIMULATION_PENDING");
+  assert.ok(simInfo?.message.includes("2. Sequence & Simulate"), "SIMULATION_PENDING must reference 2. Sequence & Simulate");
+  assert.ok(!simInfo?.message.includes("Step 5"), "SIMULATION_PENDING must not reference outdated Step 5");
+
+  const pendingPathsReport = runCncValidation({
+    mode: "nesting",
+    profile: unverifiedProfile,
+    controller: "syntec-atc",
+    parts: [sheet.placed[0].part],
+    selectedPartKeys: new Set(),
+    operationsByPart: opsMap,
+    activeSheet: sheet,
+    unplacedCount: 0,
+    safeZ: 70,
+    hasGeneratedToolpaths: false,
+    hasSimulated: false,
+    plannedToolOrder: [2, 6],
+  });
+  const tpInfo = pendingPathsReport.infos.find((i) => i.code === "TOOLPATHS_PENDING");
+  assert.ok(tpInfo?.message.includes("2. Sequence & Simulate"), "TOOLPATHS_PENDING must reference 2. Sequence & Simulate");
+  assert.ok(!tpInfo?.message.includes("Step 4"), "TOOLPATHS_PENDING must not reference outdated Step 4");
+
+  const confirmedReport = runCncValidation({
+    mode: "nesting",
+    profile: confirmedProfile,
+    controller: "syntec-atc",
+    parts: [sheet.placed[0].part],
+    selectedPartKeys: new Set(),
+    operationsByPart: opsMap,
+    activeSheet: sheet,
+    unplacedCount: 0,
+    safeZ: 70,
+    hasGeneratedToolpaths: true,
+    hasSimulated: true,
+    plannedToolOrder: [2, 6],
+  });
+  assert.ok(
+    !confirmedReport.warnings.some((w) => w.code === "SYNTEC_MULTITOOL_UNVERIFIED"),
+    "confirmed machine profile must clear SYNTEC_MULTITOOL_UNVERIFIED warning",
+  );
+  assert.ok(
+    confirmedReport.infos.some((i) => i.code === "SYNTEC_MULTITOOL_CONFIRMED"),
+    "confirmed machine profile must retain SYNTEC_MULTITOOL_CONFIRMED info audit note",
+  );
+}
+
+console.log("PASS cncV2.regression.test.ts: strict tool blocking, incompatible flute check, mixed 4mm/6mm resolution, NOT VERIFIED disclosures, GRBL command blocker, legacy meta warning, manifest/revision hash, updated step wording, and per-machine multi-tool verification toggle");
+

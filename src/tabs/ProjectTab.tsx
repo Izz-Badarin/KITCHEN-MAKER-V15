@@ -10,6 +10,7 @@ import {
   Layers,
   Library,
   Pencil,
+  PencilRuler,
   Plus,
   Ruler,
   ScanSearch,
@@ -103,6 +104,7 @@ export function ProjectTab({
   setPanels,
   onOpenWizard,
   onOpenCustomBuilder,
+  onOpenCornerBuilder,
   onOpenWorkshopPack,
 }: {
   cabinets: Cabinet[];
@@ -120,6 +122,7 @@ export function ProjectTab({
   setPanels?: (fn: (p: PanelItem[]) => PanelItem[]) => void;
   onOpenWizard?: () => void;
   onOpenCustomBuilder?: () => void;
+  onOpenCornerBuilder?: () => void;
   onOpenWorkshopPack?: () => void;
 }) {
   const { t: ti } = useI18n();
@@ -286,6 +289,11 @@ export function ProjectTab({
               {onOpenCustomBuilder && (
                 <Btn size="sm" variant="default" onClick={onOpenCustomBuilder} title="Build any custom cabinet from scratch (dimensions, rows, columns, doors, drawers, method)">
                   <SlidersHorizontal size={12} /> Custom
+                </Btn>
+              )}
+              {onOpenCornerBuilder && (
+                <Btn size="sm" variant="default" onClick={onOpenCornerBuilder} title="Open Corner Cabinet Studio (4/5-Side Calc, Chamfer & Free-Draw)">
+                  <PencilRuler size={12} /> Corner
                 </Btn>
               )}
               {onOpenWizard && (
