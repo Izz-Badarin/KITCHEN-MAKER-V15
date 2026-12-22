@@ -12,7 +12,7 @@ import type {
   Settings,
 } from "../types";
 import { nestSheetEdgeMargins, type PlacedPart, type Sheet } from "./nesting";
-import { computeEqualStepDownDepths, offsetPolygon, toolpathGeometrySignature, type Toolpath, type ToolpathSetup, type WorkOrigin } from "./toolpath";
+import { computeEqualStepDownDepths, offsetPolygon, orderItemsNearestNeighbor, toolpathGeometrySignature, type Toolpath, type ToolpathSetup, type WorkOrigin } from "./toolpath";
 import { cncProfileStartNodePoints, conventionalCutPoints, type CncSimMove } from "./gcode";
 import {
   CUSTOM_CNC_TOOL_LIBRARY_ID,
@@ -1094,7 +1094,7 @@ export function generatePointToPointProgram(
     if (path.stage === "profile" || path.kind === "profile") return 5;
     return 1;
   };
-  const orderedPaths = [...paths].sort((a, b) => {
+  const baseSortedPaths = [...paths].sort((a, b) => {
     const opA = pathToOp.get(a.id);
     const opB = pathToOp.get(b.id);
     const pDiff = phaseRankFor(opA, a) - phaseRankFor(opB, b);
@@ -1107,6 +1107,80 @@ export function generatePointToPointProgram(
     if (opA && opB && opA.id !== opB.id) return opA.id.localeCompare(opB.id);
     return 0;
   });
+
+  // Order drill/hole operations by global nearest neighbor per tool/spindle run
+  // (keeping multi-ring concentric paths of the same hole operation grouped atomically).
+  const initialCursor: [number, number] = isSyntec
+    ? [
+        setup.origin.includes("right") ? part.w - homeX : homeX,
+        setup.origin.includes("top") ? part.h - homeY : homeY,
+      ]
+    : [
+        setup.origin.includes("right") ? part.w : 0,
+        setup.origin.includes("top") ? part.h : 0,
+      ];
+  const orderedPaths: Toolpath[] = [];
+  let cursor: [number, number] = [initialCursor[0], initialCursor[1]];
+  let bi = 0;
+  while (bi < baseSortedPaths.length) {
+    const p = baseSortedPaths[bi];
+    const op = pathToOp.get(p.id);
+    const isHoleOp =
+      p.kind === "hole" ||
+      p.stage === "hole" ||
+      op?.type === "drill-through" ||
+      op?.type === "drill-blind" ||
+      op?.type === "drill-hinge" ||
+      op?.type === "drill-shelf" ||
+      op?.type === "drill-edge";
+    if (!isHoleOp) {
+      orderedPaths.push(p);
+      const endPt = p.points?.at(-1) ?? p.center;
+      if (endPt) cursor = [endPt[0], endPt[1]];
+      bi++;
+      continue;
+    }
+    const runTool = op?.toolNumber ?? p.toolNumber;
+    const runPhase = phaseRankFor(op, p);
+    const runSelector = op?.drillSpindleId && drillUnit?.enabled ? op.drillSpindleId : `T${runTool}`;
+    const holeGroups = new Map<string, Toolpath[]>();
+    while (bi < baseSortedPaths.length) {
+      const cand = baseSortedPaths[bi];
+      const candOp = pathToOp.get(cand.id);
+      const candIsHole =
+        cand.kind === "hole" ||
+        cand.stage === "hole" ||
+        candOp?.type === "drill-through" ||
+        candOp?.type === "drill-blind" ||
+        candOp?.type === "drill-hinge" ||
+        candOp?.type === "drill-shelf" ||
+        candOp?.type === "drill-edge";
+      const candTool = candOp?.toolNumber ?? cand.toolNumber;
+      const candPhase = phaseRankFor(candOp, cand);
+      const candSelector = candOp?.drillSpindleId && drillUnit?.enabled ? candOp.drillSpindleId : `T${candTool}`;
+      if (!candIsHole || candPhase !== runPhase || candSelector !== runSelector) break;
+      const gKey = candOp?.id ?? cand.id;
+      const bucket = holeGroups.get(gKey);
+      if (bucket) bucket.push(cand);
+      else holeGroups.set(gKey, [cand]);
+      bi++;
+    }
+    const units = Array.from(holeGroups.values());
+    const { ordered, endCursor } = orderItemsNearestNeighbor(
+      units,
+      cursor,
+      (unit) => {
+        const first = unit[0];
+        return first.center ?? first.points?.[0] ?? cursor;
+      },
+      (unit) => {
+        const last = unit[unit.length - 1];
+        return last.center ?? last.points?.at(-1) ?? cursor;
+      },
+    );
+    orderedPaths.push(...ordered.flat());
+    cursor = endCursor;
+  }
 
   let activeSelectorKey = "";
   const headState: { mode: "none" | "drill" | "spindle" } = { mode: "none" };

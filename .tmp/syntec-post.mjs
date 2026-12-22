@@ -2495,6 +2495,20 @@ function normalizeDrawerProfiles(list) {
   return out;
 }
 
+// src/lib/polygonNest.ts
+function effectiveRotDeg(pp) {
+  if (pp.rotDeg === 0 || pp.rotDeg === 90 || pp.rotDeg === 180 || pp.rotDeg === 270) {
+    return pp.rotDeg;
+  }
+  return pp.rotated ? 90 : 0;
+}
+function rotPointDeg(x, y, w, h, rotDeg) {
+  if (rotDeg === 90) return [y, w - x];
+  if (rotDeg === 180) return [w - x, h - y];
+  if (rotDeg === 270) return [h - y, x];
+  return [x, y];
+}
+
 // src/lib/nesting.ts
 var DRAWER_SLIDE_GROOVE_OVERHANG_MM = 2.5;
 
@@ -3152,6 +3166,34 @@ function validateToolpathSetup(part, profile, setup, paths = generateToolpaths(p
   }
   return issues;
 }
+function orderItemsNearestNeighbor(items, startCursor, getStart, getEnd = getStart) {
+  if (items.length <= 1) {
+    const endCursor = items.length === 1 ? getEnd(items[0]) : startCursor;
+    return { ordered: items.slice(), endCursor };
+  }
+  const remaining = items.slice();
+  const ordered = [];
+  let cursor = [startCursor[0], startCursor[1]];
+  while (remaining.length > 0) {
+    let bestIdx = 0;
+    let bestDistSq = Infinity;
+    for (let i = 0; i < remaining.length; i++) {
+      const pt = getStart(remaining[i]);
+      const dx = pt[0] - cursor[0];
+      const dy = pt[1] - cursor[1];
+      const dSq = dx * dx + dy * dy;
+      if (dSq < bestDistSq - 1e-9) {
+        bestDistSq = dSq;
+        bestIdx = i;
+      }
+    }
+    const chosen = remaining.splice(bestIdx, 1)[0];
+    ordered.push(chosen);
+    const nextEnd = getEnd(chosen);
+    cursor = [nextEnd[0], nextEnd[1]];
+  }
+  return { ordered, endCursor: cursor };
+}
 
 // src/lib/gcode.ts
 function isWorkshopLockedBottomZProfile(profile) {
@@ -3364,7 +3406,8 @@ function generateCncProgram(part, profile, setup, options) {
   return renderProgram(part, profile, setup, options, outputPaths, (part.w - setup.stockWidth) / 2, (part.h - setup.stockHeight) / 2);
 }
 function placedPoint(placed, margin, [x, y]) {
-  const local = placed.rotated ? [y, placed.part.w - x] : [x, y];
+  const deg = effectiveRotDeg(placed);
+  const local = deg === 0 ? [x, y] : rotPointDeg(x, y, placed.part.w, placed.part.h, deg);
   return [placed.x + margin + local[0], placed.y + margin + local[1]];
 }
 function cncProfileStartNodePoints(points) {
@@ -3702,11 +3745,29 @@ function generateCncSheetProgram(sheet2, profile, setup, options, unplacedCount 
   }
   if (issues.length) return { program: "", issues: [...new Set(issues)], moves: [] };
   let outputPaths = profile.controller === "artcam-atc" ? paths.filter((path2) => path2.toolNumber === options.toolNumber) : paths;
-  if (options.optimizeRapids && profile.controller !== "syntec-atc") {
+  const sheetStartCursor = (() => {
+    if (profile.controller === "syntec-atc") {
+      const hx = options.machineHomeX ?? profile.homeX ?? 0;
+      const hy = options.machineHomeY ?? profile.homeY ?? 0;
+      return [
+        setup.origin.includes("right") ? setup.stockWidth - hx : hx,
+        setup.origin.includes("top") ? setup.stockHeight - hy : hy
+      ];
+    }
+    return [
+      setup.origin.includes("right") ? setup.stockWidth : 0,
+      setup.origin.includes("top") ? setup.stockHeight : 0
+    ];
+  })();
+  if (profile.controller === "syntec-atc") {
+    outputPaths = optimizeSheetHolesOnly(outputPaths, setup.origin, sheetStartCursor);
+  } else if (options.optimizeRapids === true) {
     const requestedOrder = options.partOrder ?? cncSheetPartOrder(sheet2);
     const lastPartIdx = requestedOrder.at(-1);
     const lastProfileId = lastPartIdx != null ? `part-${lastPartIdx + 1}-part-profile` : void 0;
-    outputPaths = optimizeSheetPathOrder(outputPaths, setup.origin, lastProfileId);
+    outputPaths = optimizeSheetPathOrder(outputPaths, setup.origin, lastProfileId, sheetStartCursor);
+  } else {
+    outputPaths = optimizeSheetHolesOnly(outputPaths, setup.origin, sheetStartCursor);
   }
   const pieceNumbersByPartIndex = Object.fromEntries(
     sheet2.placed.map((placed, index) => [index, Number.isFinite(placed.part.partNumber) ? placed.part.partNumber : null])
@@ -3722,15 +3783,74 @@ function generateCncSheetProgram(sheet2, profile, setup, options, unplacedCount 
   );
 }
 function pathAnchorPoints(path2, origin) {
+  if (path2.center && path2.radius === 0) {
+    return { start: path2.center, end: path2.center };
+  }
   const pts = conventionalCutPoints(path2, contourPoints(path2), origin);
   if (!pts.length) return { start: [0, 0], end: [0, 0] };
   return { start: pts[0], end: pts[pts.length - 1] };
 }
-function optimizeSheetPathOrder(paths, origin, lastProfileId) {
+function holeFeatureKey(path2) {
+  const m = path2.id.match(/^((?:part-\d+-)?hole-\d+)-(?:ring-\d+|center)$/);
+  return m ? `${path2.toolNumber}:hole:${m[1]}` : `${path2.toolNumber}:path:${path2.id}`;
+}
+function orderHoleUnitsNearest(holes, origin, startCursor) {
+  if (holes.length <= 1) {
+    const endCursor2 = holes.length === 1 ? pathAnchorPoints(holes[0], origin).end : startCursor;
+    return { ordered: holes.slice(), endCursor: endCursor2 };
+  }
+  const groups = /* @__PURE__ */ new Map();
+  for (const h of holes) {
+    const key = holeFeatureKey(h);
+    const list = groups.get(key);
+    if (list) list.push(h);
+    else groups.set(key, [h]);
+  }
+  const units = Array.from(groups.values());
+  const { ordered, endCursor } = orderItemsNearestNeighbor(
+    units,
+    startCursor,
+    (unit) => {
+      const first = unit[0];
+      return first.center ?? pathAnchorPoints(first, origin).start;
+    },
+    (unit) => {
+      const last = unit[unit.length - 1];
+      return last.center ?? pathAnchorPoints(last, origin).end;
+    }
+  );
+  return { ordered: ordered.flat(), endCursor };
+}
+function optimizeSheetHolesOnly(paths, origin, startCursor) {
+  const out = [];
+  let cursor = [startCursor[0], startCursor[1]];
+  let i = 0;
+  while (i < paths.length) {
+    const p = paths[i];
+    if (p.kind !== "hole") {
+      out.push(p);
+      cursor = pathAnchorPoints(p, origin).end;
+      i++;
+      continue;
+    }
+    const toolNum = p.toolNumber;
+    const isScrew = p.id.startsWith("sheet-screw-hole-");
+    const run = [];
+    while (i < paths.length && paths[i].kind === "hole" && paths[i].toolNumber === toolNum && paths[i].id.startsWith("sheet-screw-hole-") === isScrew) {
+      run.push(paths[i]);
+      i++;
+    }
+    const { ordered, endCursor } = orderHoleUnitsNearest(run, origin, cursor);
+    out.push(...ordered);
+    cursor = endCursor;
+  }
+  return out;
+}
+function optimizeSheetPathOrder(paths, origin, lastProfileId, startCursor = [0, 0]) {
   const screwHoles = paths.filter((p) => p.id.startsWith("sheet-screw-hole-"));
   const rest = paths.filter((p) => !p.id.startsWith("sheet-screw-hole-"));
   const ordered = [];
-  let cursor = [0, 0];
+  let cursor = [startCursor[0], startCursor[1]];
   const pickNearest = (pool, pinnedLastId) => {
     const remaining = [...pool];
     let pinned;
@@ -3738,27 +3858,24 @@ function optimizeSheetPathOrder(paths, origin, lastProfileId) {
       const idx = remaining.findIndex((p) => p.id === pinnedLastId);
       if (idx >= 0) pinned = remaining.splice(idx, 1)[0];
     }
-    while (remaining.length) {
-      let bestIdx = 0;
-      let bestDist = Infinity;
-      for (let i = 0; i < remaining.length; i++) {
-        const { start } = pathAnchorPoints(remaining[i], origin);
-        const d = Math.hypot(start[0] - cursor[0], start[1] - cursor[1]);
-        if (d < bestDist) {
-          bestDist = d;
-          bestIdx = i;
-        }
-      }
-      const chosen = remaining.splice(bestIdx, 1)[0];
-      ordered.push(chosen);
-      cursor = pathAnchorPoints(chosen, origin).end;
-    }
+    const { ordered: sorted, endCursor } = orderItemsNearestNeighbor(
+      remaining,
+      cursor,
+      (p) => pathAnchorPoints(p, origin).start,
+      (p) => pathAnchorPoints(p, origin).end
+    );
+    ordered.push(...sorted);
+    cursor = endCursor;
     if (pinned) {
       ordered.push(pinned);
       cursor = pathAnchorPoints(pinned, origin).end;
     }
   };
-  if (screwHoles.length) pickNearest(screwHoles);
+  if (screwHoles.length) {
+    const { ordered: sortedScrews, endCursor } = orderHoleUnitsNearest(screwHoles, origin, cursor);
+    ordered.push(...sortedScrews);
+    cursor = endCursor;
+  }
   const kinds = ["hole", "groove", "cutout", "profile"];
   for (const kind of kinds) {
     const bucket = rest.filter((p) => p.kind === kind);
@@ -3770,8 +3887,14 @@ function optimizeSheetPathOrder(paths, origin, lastProfileId) {
     for (let ti = 0; ti < toolOrder.length; ti++) {
       const tn = toolOrder[ti];
       const sub = bucket.filter((p) => p.toolNumber === tn);
-      const pinId = kind === "profile" && lastProfileId && sub.some((p) => p.id === lastProfileId) ? lastProfileId : void 0;
-      pickNearest(sub, pinId);
+      if (kind === "hole") {
+        const { ordered: sortedHoles, endCursor } = orderHoleUnitsNearest(sub, origin, cursor);
+        ordered.push(...sortedHoles);
+        cursor = endCursor;
+      } else {
+        const pinId = kind === "profile" && lastProfileId && sub.some((p) => p.id === lastProfileId) ? lastProfileId : void 0;
+        pickNearest(sub, pinId);
+      }
     }
   }
   return ordered;
@@ -5371,7 +5494,7 @@ function generatePointToPointProgram(part, operations, profile, setup, options =
     if (path2.stage === "profile" || path2.kind === "profile") return 5;
     return 1;
   };
-  const orderedPaths = [...paths].sort((a, b) => {
+  const baseSortedPaths = [...paths].sort((a, b) => {
     const opA = pathToOp.get(a.id);
     const opB = pathToOp.get(b.id);
     const pDiff = phaseRankFor(opA, a) - phaseRankFor(opB, b);
@@ -5384,6 +5507,61 @@ function generatePointToPointProgram(part, operations, profile, setup, options =
     if (opA && opB && opA.id !== opB.id) return opA.id.localeCompare(opB.id);
     return 0;
   });
+  const initialCursor = isSyntec ? [
+    setup.origin.includes("right") ? part.w - homeX : homeX,
+    setup.origin.includes("top") ? part.h - homeY : homeY
+  ] : [
+    setup.origin.includes("right") ? part.w : 0,
+    setup.origin.includes("top") ? part.h : 0
+  ];
+  const orderedPaths = [];
+  let cursor = [initialCursor[0], initialCursor[1]];
+  let bi = 0;
+  while (bi < baseSortedPaths.length) {
+    const p = baseSortedPaths[bi];
+    const op = pathToOp.get(p.id);
+    const isHoleOp = p.kind === "hole" || p.stage === "hole" || op?.type === "drill" || op?.type === "drill-edge" || op?.type === "bore";
+    if (!isHoleOp) {
+      orderedPaths.push(p);
+      const endPt = p.points?.at(-1) ?? p.center;
+      if (endPt) cursor = [endPt[0], endPt[1]];
+      bi++;
+      continue;
+    }
+    const runTool = op?.toolNumber ?? p.toolNumber;
+    const runPhase = phaseRankFor(op, p);
+    const runSelector = op?.drillSpindleId && drillUnit?.enabled ? op.drillSpindleId : `T${runTool}`;
+    const holeGroups = /* @__PURE__ */ new Map();
+    while (bi < baseSortedPaths.length) {
+      const cand = baseSortedPaths[bi];
+      const candOp = pathToOp.get(cand.id);
+      const candIsHole = cand.kind === "hole" || cand.stage === "hole" || candOp?.type === "drill" || candOp?.type === "drill-edge" || candOp?.type === "bore";
+      const candTool = candOp?.toolNumber ?? cand.toolNumber;
+      const candPhase = phaseRankFor(candOp, cand);
+      const candSelector = candOp?.drillSpindleId && drillUnit?.enabled ? candOp.drillSpindleId : `T${candTool}`;
+      if (!candIsHole || candPhase !== runPhase || candSelector !== runSelector) break;
+      const gKey = candOp?.id ?? cand.id;
+      const bucket = holeGroups.get(gKey);
+      if (bucket) bucket.push(cand);
+      else holeGroups.set(gKey, [cand]);
+      bi++;
+    }
+    const units = Array.from(holeGroups.values());
+    const { ordered, endCursor } = orderItemsNearestNeighbor(
+      units,
+      cursor,
+      (unit) => {
+        const first = unit[0];
+        return first.center ?? first.points?.[0] ?? cursor;
+      },
+      (unit) => {
+        const last = unit[unit.length - 1];
+        return last.center ?? last.points?.at(-1) ?? cursor;
+      }
+    );
+    orderedPaths.push(...ordered.flat());
+    cursor = endCursor;
+  }
   let activeSelectorKey = "";
   const headState = { mode: "none" };
   let toolChanges = 0;
@@ -6941,18 +7119,19 @@ function buildSheetMachiningIR(sheet2, settings, side = "front", flipAxis = "X")
   const cuts = [];
   for (const pp of sheet2.placed) {
     const tps = generateToolpaths(pp.part, activeProfile);
+    const deg = effectiveRotDeg(pp);
     for (const tp of tps) {
       if (tp.kind === "hole" && tp.center && tp.radius != null) {
         const boreDia = tp.toolDiameter || tp.radius * 2;
         const isFlipHole = pp.part.name.toLowerCase().includes("door") && boreDia >= 30;
         const belongsToSide = side === "back" ? isFlipHole : !isFlipHole;
         if (!belongsToSide) continue;
-        const [lx, ly] = pp.rotated ? [tp.center[1], pp.part.w - tp.center[0]] : tp.center;
+        const [lx, ly] = deg === 0 ? tp.center : rotPointDeg(tp.center[0], tp.center[1], pp.part.w, pp.part.h, deg);
         const [sx, sy] = mirrorPoint(pp.x + lx, pp.y + ly);
         bores.push({ x: sx, y: sy, depth: tp.depth ?? 12.5, dia: boreDia });
       } else if (side === "front" && (tp.kind === "profile" || tp.kind === "groove" || tp.kind === "cutout") && tp.points && tp.points.length >= 2) {
         const mapped = tp.points.map(([px, py]) => {
-          const [lx, ly] = pp.rotated ? [py, pp.part.w - px] : [px, py];
+          const [lx, ly] = deg === 0 ? [px, py] : rotPointDeg(px, py, pp.part.w, pp.part.h, deg);
           return mirrorPoint(pp.x + lx, pp.y + ly);
         });
         const oriented = conventionalCutPoints(tp, mapped, "bottom-left");
@@ -6961,24 +7140,40 @@ function buildSheetMachiningIR(sheet2, settings, side = "front", flipAxis = "X")
     }
   }
   if (bores.length > 0) {
-    instructions.push({
-      op: "tool_change",
-      slot: 2,
-      diameterMm: bores[0].dia,
-      rpm: 6e3,
-      spindle: "vertical_drill_bank",
-      toolName: `DRILL_${bores[0].dia}MM`
-    });
+    const byDia = /* @__PURE__ */ new Map();
     for (const b of bores) {
+      const key = Math.round(b.dia * 100) / 100;
+      const bucket = byDia.get(key);
+      if (bucket) bucket.push(b);
+      else byDia.set(key, [b]);
+    }
+    const diaGroups = Array.from(byDia.entries()).sort((a, b) => a[0] - b[0]);
+    let cursor = [0, 0];
+    let slotOffset = 0;
+    for (const [dia, group] of diaGroups) {
       instructions.push({
-        op: "drill_bore",
-        x: b.x,
-        y: b.y,
-        depthMm: b.depth,
-        diameterMm: b.dia,
-        feedMmMin: 1200
+        op: "tool_change",
+        slot: 2 + slotOffset,
+        diameterMm: dia,
+        rpm: 6e3,
+        spindle: "vertical_drill_bank",
+        toolName: `DRILL_${dia}MM`
       });
-      totalDistance += 80;
+      slotOffset++;
+      const { ordered, endCursor } = orderItemsNearestNeighbor(group, cursor, (b) => [b.x, b.y]);
+      for (const b of ordered) {
+        totalDistance += Math.hypot(b.x - cursor[0], b.y - cursor[1]);
+        instructions.push({
+          op: "drill_bore",
+          x: b.x,
+          y: b.y,
+          depthMm: b.depth,
+          diameterMm: b.dia,
+          feedMmMin: 1200
+        });
+        cursor = [b.x, b.y];
+      }
+      cursor = endCursor;
     }
   }
   if (cuts.length > 0) {

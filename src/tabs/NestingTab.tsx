@@ -8,7 +8,7 @@ import { gapForCutBit, partMatName, plyMaterialById, uid } from "../lib/defaults
 import { resolveJobTooling } from "../lib/atcTools";
 import { emitToast } from "../lib/toast";
 import { buildSwapPlacementUpdate, consumeSavedRemnant, DEFAULT_REMNANT_MIN_H, DEFAULT_REMNANT_MIN_W, filterSavedRemnants, findSwapCandidate, mergeDetectedRemnants, remnantLabelsHtml, remnantQtyOf } from "../lib/workshopSpeed";
-import { NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, NEST_SHIFT_HEADROOM_MM, applyManualPlacementsToGroups, canonicalNestableParts, computeSafeWholeSheetShift, computeSheetShiftSlack, evaluateSheetPlacements, formatSheetBitReason, isSpareToeKickPart, resolveSheetCutParams, runNesting, nestingPartKey, nestingPartsSig, nestingSettingsSig, nestingMaterialGroupKey, partColor, placedFeaturePoint, placedOutline, grainAxisOnSheet, primeNestCache, snapPlacementPosition, type NestGroup, type NestRunProgress, type PlacedPart, type Sheet } from "../lib/nesting";
+import { NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, NEST_SHIFT_HEADROOM_MM, applyManualPlacementsToGroups, canonicalNestableParts, computeSafeWholeSheetShift, computeSheetShiftSlack, evaluateSheetPlacements, formatSheetBitReason, isNonRectPolygonPart, isSpareToeKickPart, offsetPolygonOutward, resolveSheetCutParams, runNesting, nestingPartKey, nestingPartsSig, nestingSettingsSig, nestingMaterialGroupKey, partColor, placedFeaturePoint, placedOutline, grainAxisOnSheet, primeNestCache, snapPlacementPosition, type NestGroup, type NestRunProgress, type PlacedPart, type Sheet } from "../lib/nesting";
 import { getSavedNesting, saveNestingSnapshot, type SavedNestingSnapshot } from "../lib/savedNesting";
 import { buildCabinetCutStatusSummaries, buildRenestPlan, computeCutSheetDiff, emptyCutSheetState, filterGroupsForExport, filterManualPlacementsForFrozenSheets, hasPendingCutStageChanges, isFrozenPlacedPartKey, isReplacementPart, isSheetFrozen, isSheetKeyCut, isSheetKeyFrozen, mergeFrozenWithUncutGroups, normalizeCutSheetState, sheetKeyOf, toggleStagedCutSheet } from "../lib/cutSheets";
 import NestWorker from "../lib/nesting.worker?worker&inline";
@@ -2821,7 +2821,20 @@ const SheetView = memo(function SheetView({
               }}
             >
               {pts ? (
-                <polygon points={pts.map(([px, py]) => `${cx + px},${cy + py}`).join(" ")} fill={fillColor} stroke={strokeColor} strokeWidth={strokeW} strokeDasharray={isSpareKick && !isErrorPart && !isSelectedPart ? "8 4" : undefined} />
+                <>
+                  {isErrorPart && isNonRectPolygonPart(pp.part) && cutParams.gapMm > 0 && (
+                    <polygon
+                      points={offsetPolygonOutward(pts, cutParams.gapMm).map(([px, py]) => `${cx + px},${cy + py}`).join(" ")}
+                      fill="none"
+                      stroke="#ef4444"
+                      strokeWidth="1.6"
+                      strokeDasharray="6 4"
+                      opacity="0.85"
+                      pointerEvents="none"
+                    />
+                  )}
+                  <polygon points={pts.map(([px, py]) => `${cx + px},${cy + py}`).join(" ")} fill={fillColor} stroke={strokeColor} strokeWidth={strokeW} strokeDasharray={isSpareKick && !isErrorPart && !isSelectedPart ? "8 4" : undefined} />
+                </>
               ) : (
                 <rect x={cx} y={cy} width={pp.w} height={pp.h} fill={fillColor} stroke={strokeColor} strokeWidth={strokeW} strokeDasharray={isSpareKick && !isErrorPart && !isSelectedPart ? "8 4" : undefined} />
               )}

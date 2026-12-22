@@ -1,5 +1,5 @@
 import { isCuttablePart, type Cabinet, type DxfLabelOptions, type ManualSheetPlacementMap, type PanelItem, type PartMaterial, type Settings } from "../types";
-import { applyManualPlacementsToGroups, grainAxisOnSheet, nestParts, placedOutline, resolveSheetCutParams, rotPoint, type Sheet } from "./nesting";
+import { applyManualPlacementsToGroups, effectiveRotDeg, grainAxisOnSheet, nestParts, placedOutline, resolveSheetCutParams, rotPointDeg, type Sheet } from "./nesting";
 import { allParts, bandStr, type CutListOverrides, type GrainOverrides, type RotationOverrides, type SizeOverrides, type SkipNestOverrides } from "./model";
 import { DEFAULT_DXF_LABEL_OPTIONS, partMatName, plyMaterialsOf } from "./defaults";
 
@@ -87,10 +87,11 @@ export function buildDxfForSheet(
       const b = pts[(i + 1) % pts.length];
       e += line("CUT", ox + x + a[0], y + a[1], ox + x + b[0], y + b[1]);
     }
+    const deg = effectiveRotDeg(pp);
     // holes — hinge cups & fixing screws are intentionally excluded from DXF (hardware press/drilling tab only).
     part.holes.forEach((hl) => {
       if (hl.kind === "hinge" || hl.kind === "hinge-screw") return;
-      const [hx, hy] = pp.rotated ? rotPoint(hl.x, hl.y, part.w) : [hl.x, hl.y];
+      const [hx, hy] = deg === 0 ? [hl.x, hl.y] : rotPointDeg(hl.x, hl.y, part.w, part.h, deg);
       e += circle(holeLayer(hl.kind), ox + x + hx, y + hy, hl.dia / 2);
     });
     // grooves — drawn as a closed RECTANGLE pocket (not a single line).
@@ -103,7 +104,7 @@ export function buildDxfForSheet(
         [gr.x2, gr.y1],
         [gr.x2, gr.y2],
         [gr.x1, gr.y2],
-      ].map((c) => (pp.rotated ? rotPoint(c[0], c[1], part.w) : [c[0], c[1]])) as [number, number][];
+      ].map((c) => (deg === 0 ? [c[0], c[1]] : rotPointDeg(c[0], c[1], part.w, part.h, deg))) as [number, number][];
       for (let i = 0; i < 4; i++) {
         const a = corners[i];
         const b = corners[(i + 1) % 4];
@@ -112,7 +113,7 @@ export function buildDxfForSheet(
     });
     (part.cutouts ?? []).forEach((cutout) => {
       const mapPoint = (px: number, py: number): [number, number] =>
-        pp.rotated ? rotPoint(px, py, part.w) : [px, py];
+        deg === 0 ? [px, py] : rotPointDeg(px, py, part.w, part.h, deg);
       if (cutout.shape === "circle") {
         const dia = cutout.diameter;
         if (!Number.isFinite(cutout.x) || !Number.isFinite(cutout.y) || !Number.isFinite(dia) || !dia || dia <= 0) return;
@@ -139,14 +140,17 @@ export function buildDxfForSheet(
     // banded edge, centered on the edge midpoint with a short fixed spacing and
     // a small inset from the cut edge. Shorter edges fall back to 1 centered
     // arrow. Band labels already match the part's dims (rotatePartOnce remaps
-    // them); a packer rotation (pp.rotated) shifts them again: Top→Right,
-    // Right→Bottom, Bottom→Left, Left→Top. Drawer box parts are skipped (their
-    // banding is counted in the BOM only — see isDrawerBoxPart).
+    // them); a packer rotation (deg) shifts them again clockwise per 90° step.
     if ((opts?.bandMarkers ?? true) && part.shape === "rect" && !isDrawerBoxPart(part)) {
       const b = part.band;
-      const phys = pp.rotated
-        ? { top: b.left, right: b.top, bottom: b.right, left: b.bottom }
-        : { top: b.top, right: b.right, bottom: b.bottom, left: b.left };
+      const phys =
+        deg === 90
+          ? { top: b.left, right: b.top, bottom: b.right, left: b.bottom }
+          : deg === 180
+            ? { top: b.bottom, right: b.left, bottom: b.top, left: b.right }
+            : deg === 270
+              ? { top: b.right, right: b.bottom, bottom: b.left, left: b.top }
+              : { top: b.top, right: b.right, bottom: b.bottom, left: b.left };
       const W = pp.w;
       const H = pp.h;
       const ins = 8; // arrow TIP inset from the banded (cut) edge

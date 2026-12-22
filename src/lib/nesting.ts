@@ -1,5 +1,21 @@
 import type { ManualSheetPlacementMap, Part, PartMaterial, Settings } from "../types";
 import { defaultPlyId, plyMaterialById } from "./defaults";
+import {
+  compactSheetsWithPolygonInterlock,
+  effectiveRotDeg,
+  isNonRectPolygonPart,
+  partRealArea,
+  placedPolyPoints,
+  polyBounds,
+  polygonsClear,
+  realSheetBounds,
+  repackGroupWithPolygons,
+  rotPointDeg,
+  verifySheetsPolygonClear,
+  type RotDeg,
+} from "./polygonNest";
+
+export { effectiveRotDeg, isNonRectPolygonPart, offsetPolygonOutward, rotPointDeg, type RotDeg } from "./polygonNest";
 
 /* ================= types ================= */
 
@@ -10,6 +26,8 @@ export interface PlacedPart {
   w: number;
   h: number;
   rotated: boolean;
+  /** Exact orthogonal rotation in degrees (0, 90, 180, 270). Falls back to rotated ? 90 : 0. */
+  rotDeg?: RotDeg;
   /** Deterministic per-group occurrence key shared between Nesting, DXF, and CNC */
   instanceKey?: string;
 }
@@ -382,11 +400,9 @@ export function rotPoint(x: number, y: number, w: number): [number, number] {
 
 /** Map a part-local bottom-left feature coordinate to SVG-local top-down coordinates. */
 export function placedFeaturePoint(pp: PlacedPart, x: number, y: number): [number, number] {
-  if (pp.rotated) {
-    const [rotatedX, rotatedY] = rotPoint(x, y, pp.part.w);
-    return [rotatedX, pp.h - rotatedY];
-  }
-  return [x, pp.h - y];
+  const deg = effectiveRotDeg(pp);
+  const [rotatedX, rotatedY] = rotPointDeg(x, y, pp.part.w, pp.part.h, deg);
+  return [rotatedX, pp.h - rotatedY];
 }
 
 /** outline of a placed part in sheet-local coordinates */
@@ -401,7 +417,8 @@ export function placedOutline(pp: PlacedPart): [number, number][] {
           [p.w, p.h],
           [0, p.h],
         ];
-  return pp.rotated ? base.map(([x, y]) => rotPoint(x, y, p.w)) : base;
+  const deg = effectiveRotDeg(pp);
+  return deg === 0 ? base : base.map(([x, y]) => rotPointDeg(x, y, p.w, p.h, deg));
 }
 
 /** real sheet size for a material: honors per-plywood override, Settings.materialSheets, and Settings.mdfSheet */
@@ -552,17 +569,34 @@ function scoreOf(unplaced: number, sheets: Sheet[], sheetArea: number): Score {
  * Any candidate whose parts overlap or fall outside the sheet is discarded,
  * so a buggy heuristic can never reach the user's sheet.
  */
-export function layoutIsValid(sheets: Sheet[], SW: number, SH: number): boolean {
+export function layoutIsValid(sheets: Sheet[], SW: number, SH: number, clr = 0): boolean {
   const EPS = 0.01;
   for (const s of sheets) {
     const p = s.placed;
+    const polyCache = p.map((pp) => (isNonRectPolygonPart(pp.part) ? placedPolyPoints(pp) : null));
     for (let i = 0; i < p.length; i++) {
       const a = p[i];
-      if (a.x < -EPS || a.y < -EPS || a.x + a.w > SW + EPS || a.y + a.h > SH + EPS) return false;
+      const polyA = polyCache[i];
+      if (polyA) {
+        const ba = polyBounds(polyA);
+        if (ba.minX < -EPS || ba.minY < -EPS || ba.maxX > SW + EPS || ba.maxY > SH + EPS) return false;
+      } else if (a.x < -EPS || a.y < -EPS || a.x + a.w > SW + EPS || a.y + a.h > SH + EPS) {
+        return false;
+      }
       for (let j = i + 1; j < p.length; j++) {
         const b = p[j];
-        // axis-aligned overlap test (touching edges are fine)
-        if (a.x + a.w > b.x + EPS && b.x + b.w > a.x + EPS && a.y + a.h > b.y + EPS && b.y + b.h > a.y + EPS) return false;
+        // Fast AABB rejection (touching edges are fine)
+        const aabbOverlap =
+          a.x + a.w > b.x + EPS &&
+          b.x + b.w > a.x + EPS &&
+          a.y + a.h > b.y + EPS &&
+          b.y + b.h > a.y + EPS;
+        if (!aabbOverlap) continue;
+        const polyB = polyCache[j];
+        if (!polyA && !polyB) return false;
+        const ptsA = polyA ?? placedPolyPoints(a);
+        const ptsB = polyB ?? placedPolyPoints(b);
+        if (!polygonsClear(ptsA, ptsB, Math.max(0, clr), undefined, undefined, 0.05)) return false;
       }
     }
   }
@@ -3151,6 +3185,8 @@ export function nestParts(parts: Part[], S: Settings): NestGroup[] {
       if (!g.strategy.endsWith("]")) g.strategy = `${g.strategy} [${g.clampAxis}]`;
     }
     g = fillQarnawiSpareToeKicks(unpadGroupSlideGrooves(finalizeGroupWithOffcuts(g, offcutSheets, rawItems), S), S);
+    optimizeGroupPolygonInterlock(g, S);
+    alignSheetsAfterNest(g.sheets, S);
     out.push(stampGroupInstanceKeys(g));
   });
   out.sort((a, b) => a.key.localeCompare(b.key));
@@ -3260,7 +3296,18 @@ export function fillQarnawiSpareToeKicks(group: NestGroup, S: Settings): NestGro
 
         if (px + pw > maxX + 1e-3 || py + ph > maxY + 1e-3) continue;
         const candBox = { x: px, y: py, w: pw, h: ph };
-        if (allPlaced.some((existing) => rectsOverlapWithGap(candBox, existing, clr))) continue;
+        const candPoly: [number, number][] = [
+          [px, py],
+          [px + pw, py],
+          [px + pw, py + ph],
+          [px, py + ph],
+        ];
+        const collidesExisting = allPlaced.some((existing) => {
+          if (!rectsOverlapWithGap(candBox, existing, clr)) return false;
+          if (!isNonRectPolygonPart(existing.part)) return true;
+          return !polygonsClear(candPoly, placedPolyPoints(existing), Math.max(0, clr), undefined, undefined, 0.02);
+        });
+        if (collidesExisting) continue;
 
         const sparePart: Part = {
           cabId: "spare:qarnawi-kick-115",
@@ -3688,6 +3735,196 @@ function optimizeSheetBottomLeftMargin(sheet: Sheet, S: Settings) {
 
 function optimizeSheetsBottomLeft(sheets: Sheet[], S: Settings) {
   sheets.forEach((sheet) => optimizeSheetBottomLeftMargin(sheet, S));
+}
+
+function optimizeGroupPolygonInterlock(group: NestGroup, S: Settings) {
+  if (!group.sheets.length) return;
+  const hasPoly = group.sheets.some((s) => s.placed.some((p) => isNonRectPolygonPart(p.part)));
+  if (!hasPoly) return;
+
+  const baseMargin = Math.max(0, S.sheetMargin ?? 0);
+  const clr = Math.max(0, S.partClearance || S.bitDiameter * 1.05);
+  const allowRot = !S.grainLock;
+  const canRotatePart = (part: Part): boolean => {
+    const solidPlywood = part.material === "plywood" && plyMaterialById(S, part.matId ?? null).solid === true;
+    return !S.grainLock && !part.grain && (solidPlywood || S.ignoreNoRotate === true || !part.noRotate);
+  };
+
+  const sampleSheet = group.sheets[0];
+  const W = sampleSheet.sheetW || S.sheetW;
+  const H = sampleSheet.sheetH || S.sheetH;
+  const cutParams = resolveSheetCutParams(sampleSheet, S);
+  const bitSafe =
+    typeof cutParams.bitMm === "number" && Number.isFinite(cutParams.bitMm) && cutParams.bitMm > 0
+      ? Number((cutParams.bitMm + 0.01).toFixed(2))
+      : 0;
+  const minEdge = Math.max(NEST_OTHER_EDGE_CLEARANCE, cutParams.marginMm, bitSafe);
+  const minBoundX = minEdge - baseMargin;
+  const minBoundY = minEdge - baseMargin;
+  const maxBoundX = W - minEdge - baseMargin;
+  const maxBoundY = H - minEdge - baseMargin;
+
+  const hasValidOriginal = verifySheetsPolygonClear(group.sheets, minBoundX, minBoundY, maxBoundX, maxBoundY, clr, 0.05);
+  let changed = false;
+  // Pass 1: pull parts from trailing sheets into real polygon voids on earlier sheets
+  if (group.sheets.length >= 2) {
+    const compacted = compactSheetsWithPolygonInterlock(
+      group.sheets,
+      minBoundX,
+      minBoundY,
+      maxBoundX,
+      maxBoundY,
+      clr,
+      allowRot,
+      canRotatePart,
+    );
+    if (
+      compacted.changed &&
+      compacted.sheets.length <= group.sheets.length &&
+      verifySheetsPolygonClear(compacted.sheets, minBoundX, minBoundY, maxBoundX, maxBoundY, clr, 0.03)
+    ) {
+      group.sheets = compacted.sheets;
+      changed = true;
+    }
+  }
+
+  // Pass 2: fresh true polygon-first constructive repack (runs for ALL part counts)
+  const repacked = repackGroupWithPolygons(
+    group.sheets,
+    minBoundX,
+    minBoundY,
+    maxBoundX,
+    maxBoundY,
+    clr,
+    allowRot,
+    canRotatePart,
+    { allowExtraSheetsIfInvalid: !hasValidOriginal },
+  );
+  if (
+    repacked &&
+    repacked.length > 0 &&
+    repacked.length <= group.sheets.length &&
+    verifySheetsPolygonClear(repacked, minBoundX, minBoundY, maxBoundX, maxBoundY, clr, 0.03)
+  ) {
+    group.sheets = repacked;
+    changed = true;
+  } else if (!hasValidOriginal && repacked && repacked.length > 0) {
+    // Only substitute if original had an overlap and repacked passes strictly
+    if (verifySheetsPolygonClear(repacked, minBoundX, minBoundY, maxBoundX, maxBoundY, clr, 0.05)) {
+      group.sheets = repacked;
+      changed = true;
+    }
+  }
+
+  if (changed) {
+    group.sheets.forEach((s, idx) => {
+      s.index = idx;
+      s.usedArea = s.placed.reduce((sum, p) => sum + p.w * p.h, 0);
+      const sheetArea = Math.max(1, (s.sheetW || S.sheetW) * (s.sheetH || S.sheetH));
+      s.util = Math.min(1, s.usedArea / sheetArea);
+      refreshSheetOffcutsInBounds(s, 0, 0, minBoundX, minBoundY, maxBoundX, maxBoundY, S.minOffcut);
+    });
+    group.avgUtil = group.sheets.reduce((sum, s) => sum + s.util, 0) / Math.max(1, group.sheets.length);
+    if (!group.strategy.includes("poly")) {
+      group.strategy = `${group.strategy} + poly-interlock`;
+    }
+  }
+}
+
+/**
+ * Determines whether a sheet is "full" (and therefore should be centered with
+ * equal left/right and bottom/top gaps) vs "partial" (kept bottom-left for offcuts).
+ */
+export function isFullSheetForCentering(
+  sheet: Sheet,
+  sheetIndex: number,
+  totalSheets: number,
+  S: Settings,
+): boolean {
+  if (!sheet.placed.length) return false;
+  if (totalSheets > 1 && sheetIndex < totalSheets - 1) return true;
+  const W = sheet.sheetW || S.sheetW;
+  const H = sheet.sheetH || S.sheetH;
+  const cutParams = resolveSheetCutParams(sheet, S);
+  const bitSafe =
+    typeof cutParams.bitMm === "number" && Number.isFinite(cutParams.bitMm) && cutParams.bitMm > 0
+      ? Number((cutParams.bitMm + 0.01).toFixed(2))
+      : 0;
+  const minEdge = Math.max(NEST_OTHER_EDGE_CLEARANCE, cutParams.marginMm, bitSafe);
+  const usableArea = Math.max(1, (W - 2 * minEdge) * (H - 2 * minEdge));
+  const usedRealArea = sheet.placed.reduce((sum, p) => sum + partRealArea(p.part), 0);
+  const utilRatio = usedRealArea / usableArea;
+  const maxOffcutArea = sheet.offcuts.reduce((m, o) => Math.max(m, o.w * o.h), 0);
+  const offcutRatio = maxOffcutArea / Math.max(1, W * H);
+  return utilRatio >= 0.65 || offcutRatio < 0.25;
+}
+
+/**
+ * Rigidly centers a full sheet's part cluster so left≈right and bottom≈top outer
+ * margins are as equal as possible without changing part spacing or sheet count.
+ */
+function centerFullSheet(sheet: Sheet, S: Settings) {
+  if (!sheet.placed.length) return;
+  const W = sheet.sheetW || S.sheetW;
+  const H = sheet.sheetH || S.sheetH;
+  const baseMargin = S.sheetMargin ?? 0;
+  const cutParams = resolveSheetCutParams(sheet, S);
+  const bitSafe =
+    typeof cutParams.bitMm === "number" && Number.isFinite(cutParams.bitMm) && cutParams.bitMm > 0
+      ? Number((cutParams.bitMm + 0.01).toFixed(2))
+      : 0;
+  const minEdge = Math.max(NEST_OTHER_EDGE_CLEARANCE, cutParams.marginMm, bitSafe);
+  const minBoundX = minEdge - baseMargin;
+  const minBoundY = minEdge - baseMargin;
+  const maxBoundX = W - minEdge - baseMargin;
+  const maxBoundY = H - minEdge - baseMargin;
+
+  const rb = realSheetBounds(sheet);
+  const curMinX = baseMargin + rb.minX;
+  const curMaxX = baseMargin + rb.maxX;
+  const curMinY = baseMargin + rb.minY;
+  const curMaxY = baseMargin + rb.maxY;
+
+  const minAllowedDx = minEdge - curMinX;
+  const maxAllowedDx = (W - minEdge) - curMaxX;
+  const minAllowedDy = minEdge - curMinY;
+  const maxAllowedDy = (H - minEdge) - curMaxY;
+
+  let dx = 0;
+  if (minAllowedDx <= maxAllowedDx) {
+    const desiredDx = (W - (curMinX + curMaxX)) / 2;
+    dx = Math.max(minAllowedDx, Math.min(maxAllowedDx, desiredDx));
+    dx = Math.max(minAllowedDx, Math.min(maxAllowedDx, Math.round(dx * 100) / 100));
+  }
+  let dy = 0;
+  if (minAllowedDy <= maxAllowedDy) {
+    const desiredDy = (H - (curMinY + curMaxY)) / 2;
+    dy = Math.max(minAllowedDy, Math.min(maxAllowedDy, desiredDy));
+    dy = Math.max(minAllowedDy, Math.min(maxAllowedDy, Math.round(dy * 100) / 100));
+  }
+
+  if (Math.abs(dx) <= 1e-6 && Math.abs(dy) <= 1e-6) return;
+  sheet.placed = sheet.placed.map((p) => ({
+    ...p,
+    x: Math.round((p.x + dx) * 100) / 100,
+    y: Math.round((p.y + dy) * 100) / 100,
+  }));
+  refreshSheetOffcutsInBounds(sheet, dx, dy, minBoundX, minBoundY, maxBoundX, maxBoundY, S.minOffcut);
+}
+
+/**
+ * Post-nest alignment: centers full sheets (equal left/right & bottom/top gaps)
+ * while keeping partial sheets bottom-left anchored to preserve reusable offcuts.
+ */
+export function alignSheetsAfterNest(sheets: Sheet[], S: Settings) {
+  const total = sheets.length;
+  for (let i = 0; i < total; i++) {
+    const sheet = sheets[i];
+    if (!sheet.placed.length) continue;
+    if (isFullSheetForCentering(sheet, i, total, S)) {
+      centerFullSheet(sheet, S);
+    }
+  }
 }
 
 /* ---- smart automatic 6mm vs 4mm cut-bit optimization ---- */
@@ -4283,6 +4520,8 @@ export async function runNesting(
     }
 
     const g = fillQarnawiSpareToeKicks(chosenPack!.group, S);
+    optimizeGroupPolygonInterlock(g, S);
+    alignSheetsAfterNest(g.sheets, S);
     groups.push(stampGroupInstanceKeys(g));
     done++;
     onProgress({ running: true, phase: `Finished ${key} — ${g.sheets.length} sheet(s), ${(g.avgUtil * 100).toFixed(1)}% util (${g.strategy})`, done, total, groups: [...groups] });
@@ -4418,8 +4657,8 @@ async function nestGroupBudget(
     const res = step();
     const shouldYield = index === 0 || Date.now() - lastYieldAt >= 50;
     trimOffcutsToUsableSheet(res.sheets, SW, SH, S.minOffcut);
-    // discard any layout that is not geometrically valid
-    if (!layoutIsValid(res.sheets, SW, SH)) {
+    // discard any layout that is not geometrically valid (including polygon clearance)
+    if (!layoutIsValid(res.sheets, SW, SH, clr)) {
       if (shouldYield) {
         await yield0();
         lastYieldAt = Date.now();
@@ -4562,6 +4801,7 @@ export function applyManualPlacementsToGroups(
           w: nextW,
           h: nextH,
           rotated: nextRot,
+          rotDeg: nextRot !== pp.rotated ? (nextRot ? 90 : 0) : pp.rotDeg,
         });
       });
     });
@@ -4625,22 +4865,42 @@ export function evaluateSheetPlacements(
 
   for (let i = 0; i < sheet.placed.length; i++) {
     const a = sheet.placed[i];
-    const bl = baseMargin + a.x;
-    const bb = baseMargin + a.y;
-    if (bl < effMargin - EPS || bb < effMargin - EPS || bl + a.w > SW - effMargin + EPS || bb + a.h > SH - effMargin + EPS) {
-      outOfBoundsIndices.add(i);
+    const isPolyA = isNonRectPolygonPart(a.part);
+    const polyA = isPolyA ? placedPolyPoints(a) : null;
+    if (polyA) {
+      const ba = polyBounds(polyA);
+      const bl = baseMargin + ba.minX;
+      const bb = baseMargin + ba.minY;
+      const br = baseMargin + ba.maxX;
+      const bt = baseMargin + ba.maxY;
+      if (bl < effMargin - EPS || bb < effMargin - EPS || br > SW - effMargin + EPS || bt > SH - effMargin + EPS) {
+        outOfBoundsIndices.add(i);
+      }
+    } else {
+      const bl = baseMargin + a.x;
+      const bb = baseMargin + a.y;
+      if (bl < effMargin - EPS || bb < effMargin - EPS || bl + a.w > SW - effMargin + EPS || bb + a.h > SH - effMargin + EPS) {
+        outOfBoundsIndices.add(i);
+      }
     }
     for (let j = i + 1; j < sheet.placed.length; j++) {
       const b = sheet.placed[j];
-      if (
+      const aabbOverlap =
         a.x + a.w + clrSep > b.x &&
         b.x + b.w + clrSep > a.x &&
         a.y + a.h + clrSep > b.y &&
-        b.y + b.h + clrSep > a.y
-      ) {
-        collidingIndices.add(i);
-        collidingIndices.add(j);
+        b.y + b.h + clrSep > a.y;
+      if (!aabbOverlap) continue;
+      const isPolyB = isNonRectPolygonPart(b.part);
+      if (isPolyA || isPolyB) {
+        const ptsA = polyA ?? placedPolyPoints(a);
+        const ptsB = placedPolyPoints(b);
+        if (polygonsClear(ptsA, ptsB, Math.max(0, clrSep), undefined, undefined, 0.05)) {
+          continue;
+        }
       }
+      collidingIndices.add(i);
+      collidingIndices.add(j);
     }
   }
   return { collidingIndices, outOfBoundsIndices };

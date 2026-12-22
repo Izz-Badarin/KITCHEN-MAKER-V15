@@ -45,7 +45,7 @@ import type {
   MachineToolProfile,
   Part,
 } from "../../types";
-import { isSpareToeKickPart, placedOutline, rotPoint, type PlacedPart, type Sheet } from "../../lib/nesting";
+import { effectiveRotDeg, isSpareToeKickPart, placedOutline, rotPointDeg, type PlacedPart, type Sheet } from "../../lib/nesting";
 import { cncProfileStartNodePoints, cncRestoreProfileStartNodePoints, type CncSimMove } from "../../lib/gcode";
 import type { Toolpath, WorkOrigin } from "../../lib/toolpath";
 import type { CncValidationReport } from "../../lib/cncValidation";
@@ -131,7 +131,8 @@ function formatBandSummary(part: Part): string {
 }
 
 function partLocalToSheet(placed: PlacedPart, margin: number, lx: number, ly: number): [number, number] {
-  const [rx, ry] = placed.rotated ? rotPoint(lx, ly, placed.part.w) : [lx, ly];
+  const deg = effectiveRotDeg(placed);
+  const [rx, ry] = deg === 0 ? [lx, ly] : rotPointDeg(lx, ly, placed.part.w, placed.part.h, deg);
   return [placed.x + margin + rx, placed.y + margin + ry];
 }
 
@@ -1387,7 +1388,7 @@ export function CncViewportCanvas({
                         ? "text-amber-600 dark:text-amber-400"
                         : "text-ink-400"
                   }`}>
-                    {isSpareToeKickPart(hoveredEntity.part) ? "EXTRA" : hoveredEntity.locked ? "LOCKED" : hoveredEntity.rotated ? "ROT 90°" : "0°"}
+                    {isSpareToeKickPart(hoveredEntity.part) ? "EXTRA" : hoveredEntity.locked ? "LOCKED" : effectiveRotDeg(hoveredEntity) > 0 ? `ROT ${effectiveRotDeg(hoveredEntity)}°` : "0°"}
                   </span>
                 </div>
                 <div className="grid grid-cols-[68px_minmax(0,1fr)] gap-x-2 gap-y-1 px-2.5 py-2 text-[10px] font-mono tabular-nums">

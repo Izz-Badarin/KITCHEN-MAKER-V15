@@ -243,6 +243,7 @@ export function defaultCornerSpec(
     syncScope: prev?.syncScope ?? "full",
     basePreset: style === "custom" ? (prev?.basePreset ?? "diagonal") : style,
     customOutline: style === "custom" ? prev?.customOutline : undefined,
+    constructionMethod: prev?.constructionMethod,
   };
 }
 

@@ -722,7 +722,7 @@ function makeCornerCab(overrides?: Partial<Cabinet>): Cabinet {
   assert.equal(sides.length, 2, "90° L-Box must emit 2 return sides (e2 & e4)");
   assert.ok(sides.every((s) => s.w === 295 && s.thickness === T && s.holes.some((h) => h.kind === "shelf")));
   assert.equal(backs.length, 2, "90° L-Box must emit 2 back veneers");
-  assert.ok(backs.every((b) => b.w === 750 && b.thickness === backT && b.holes.length === 0));
+  assert.ok(backs.every((b) => b.w === 748 && b.thickness === backT && b.holes.length === 0));
   assert.equal(doors.length, 0, "90° L-Box open-front template must emit 0 doors");
   assert.ok(shelf && shelf.w === 750 - (T + 2) - (backT + 2) && shelf.h === 750 - (T + 2) - (backT + 2));
 }
@@ -766,7 +766,7 @@ function makeCornerCab(overrides?: Partial<Cabinet>): Cabinet {
   assert.equal(sides.length, 2, "90° Diag must emit 2 return sides (e2 & e4)");
   assert.ok(sides.every((s) => s.w === 295 && s.thickness === T && s.holes.some((h) => h.kind === "shelf")));
   assert.equal(backs.length, 2, "90° Diag must emit 2 back veneers");
-  assert.ok(backs.every((b) => b.w === 750 && b.thickness === backT && b.holes.length === 0));
+  assert.ok(backs.every((b) => b.w === 748 && b.thickness === backT && b.holes.length === 0));
   assert.equal(doors.length, 0, "90° Diag open-front template must emit 0 doors");
   assert.ok(shelf && shelf.w === 750 - (T + 2) - (backT + 2) && shelf.h === 750 - (T + 2) - (backT + 2));
 }

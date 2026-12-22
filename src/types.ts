@@ -376,6 +376,8 @@ export interface CornerCabinetSpec {
   basePreset?: Exclude<CornerCabinetStyle, "custom">;
   /** When true, corner template starts open-front (no doors) so internal panels are clearly visible. */
   openFront?: boolean;
+  /** Corner carcass construction method: "w-minus-33" (sides full height, top/bottom inset) or "h-minus-33" (top/bottom full outer polygon, structural sides & wall panels BH - 2×T). */
+  constructionMethod?: "w-minus-33" | "h-minus-33";
 }
 
 export interface Cabinet {
@@ -516,6 +518,10 @@ export interface PanelItem {
   /** Plan-view position (mm). x = along the wall, z = depth offset from the front
    *  reference line. null = z 0 (front wall). Display-only. */
   plan?: { x: number; z: number } | null;
+  /** Shape of standalone custom part. Defaults to "rect" when omitted. */
+  shape?: "rect" | "poly";
+  /** Closed normalized polygon vertices [x, y][] (mm, origin at 0,0) when shape === "poly". */
+  outline?: [number, number][];
 }
 
 export interface FrozenCutPartEntry {

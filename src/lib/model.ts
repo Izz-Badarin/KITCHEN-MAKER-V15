@@ -2577,14 +2577,16 @@ function buildCorner(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
 
   if (isBlind && blindInfo) {
     // Blind Base / LeMans: full-height sides, inset Top & Bottom, applied 5mm back veneer, shelf pin holes
+    const backW = plyBack ? W : Math.max(20, Math.round((W - 2) * 10) / 10);
+    const backH = plyBack ? BH : Math.max(20, Math.round((BH - 2) * 10) / 10);
     mk({
       name: "Back veneer (wall)",
-      w: W,
-      h: BH,
+      w: backW,
+      h: backH,
       material: backMat,
       thickness: backT,
       grain: plyBack,
-      note: plyBack ? `${style} plywood back` : `${style} applied outer back (${backT}mm veneer)`,
+      note: plyBack ? `${style} plywood back` : `${style} applied outer back (${backT}mm veneer, −2mm W/H)`,
     });
     mk({
       name: "Side panel L",
@@ -2689,9 +2691,13 @@ function buildCorner(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
   }
 
   // Polygon corner units: Diagonal (5/6), Lazy Susan (6/7), Magic (6/7), Custom (3–12)
-  // Per-edge inset: −T on structural plywood sides/walls, −backT on back veneer edges (5mm veneer or T if plywood back), 0 on open front
+  // Construction method:
+  //   • "w-minus-33" (default): Top & Bottom inset −T on structural sides / −backT on back veneer, sides full BH
+  //   • "h-minus-33": Top & Bottom keep FULL outer polygon outline, structural sides & wall panels are BH − 2×T (e.g. H − 33mm at 16.5mm)
+  const isHMinus33 = cab.cornerSpec?.constructionMethod === "h-minus-33";
+  const sideH = isHMinus33 ? Math.max(40, Math.round((BH - 2 * T) * 10) / 10) : BH;
   const topBotInsets =
-    syncScope === "full"
+    syncScope === "full" && !isHMinus33
       ? edgeRoles.map((r) => (r === "structural" ? T : r === "backVeneer" ? backT : 0))
       : outline.map(() => 0);
   const topBotRaw = offsetPolygonEdgesInward(outline, topBotInsets);
@@ -2715,9 +2721,11 @@ function buildCorner(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
       : [];
 
   // ALWAYS emit BOTH Bottom AND Top in the cabinet's chosen carcass plywood material (Base and Wall corners)
-  const insetNote = edgeRoles.includes("backVeneer")
-    ? `inset −${T}mm sides / −${backT}mm back`
-    : `inset −${T}mm sides`;
+  const insetNote = isHMinus33
+    ? `H−${Math.round(2 * T * 10) / 10} method · full outer top/bottom`
+    : edgeRoles.includes("backVeneer")
+      ? `inset −${T}mm sides / −${backT}mm back`
+      : `inset −${T}mm sides`;
   const bot = mk({
     name: `Bottom (${sideCount}-sided)`,
     w: topBotNorm.w,
@@ -2744,18 +2752,20 @@ function buildCorner(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
   top.outline = topBotNorm.outline;
 
   if (syncScope === "full") {
-    // 1. Structural return side panels (e2, e4) — full BH, chosen plywood thickness T, System-32 shelf pin holes
+    // 1. Structural return side panels (e2, e4) — full BH in W−33 mode, BH − 2×T in H−33 mode
     returnEdges.forEach((edge) => {
       if (edge.lengthMm >= 40) {
         mk({
           name: edge.label,
           w: edge.lengthMm,
-          h: BH,
+          h: sideH,
           material: "plywood",
           thickness: T,
           band: edge.side === "L" ? { right: true } : { left: true },
-          holes: buildShelfPinHoles(edge.lengthMm, BH, false),
-          note: `${shapeNote} · full-height side (${T}mm)`,
+          holes: buildShelfPinHoles(edge.lengthMm, sideH, false),
+          note: isHMinus33
+            ? `${shapeNote} · H−${Math.round(2 * T * 10) / 10} side between full Top/Bot (${T}mm)`
+            : `${shapeNote} · full-height side (${T}mm)`,
         });
       }
     });
@@ -2766,29 +2776,37 @@ function buildCorner(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
     edgesToEmit.forEach((edge) => {
       if (edge.lengthMm < 40) return;
       if (edge.kind === "backVeneer") {
+        const backW = plyBack ? edge.lengthMm : Math.max(20, Math.round((edge.lengthMm - 2) * 10) / 10);
+        const backH = plyBack ? BH : Math.max(20, Math.round((BH - 2) * 10) / 10);
         mk({
           name: edge.label,
-          w: edge.lengthMm,
-          h: BH,
+          w: backW,
+          h: backH,
           material: backMat,
           thickness: backT,
           grain: plyBack,
           holes: [],
-          note: plyBack ? `${shapeNote} · plywood back` : `${shapeNote} · applied outer back (${backT}mm veneer)`,
+          note: plyBack
+            ? `${shapeNote} · plywood back`
+            : `${shapeNote} · applied outer back (${backT}mm veneer, −2mm W/H)`,
         });
       } else {
         const panelW = edge.buttDeductT ? Math.max(20, Math.round((edge.lengthMm - T) * 10) / 10) : edge.lengthMm;
         mk({
           name: edge.label,
           w: panelW,
-          h: BH,
+          h: sideH,
           material: "plywood",
           thickness: T,
           band: { top: true },
-          holes: buildShelfPinHoles(panelW, BH, true),
-          note: edge.buttDeductT
-            ? `${shapeNote} · ${edge.lengthMm} − ${T} butt inside return`
-            : `${shapeNote} · structural wall (${T}mm)`,
+          holes: buildShelfPinHoles(panelW, sideH, true),
+          note: isHMinus33
+            ? edge.buttDeductT
+              ? `${shapeNote} · H−${Math.round(2 * T * 10) / 10} wall (${edge.lengthMm} − ${T} butt inside return)`
+              : `${shapeNote} · H−${Math.round(2 * T * 10) / 10} structural wall (${T}mm)`
+            : edge.buttDeductT
+              ? `${shapeNote} · ${edge.lengthMm} − ${T} butt inside return`
+              : `${shapeNote} · structural wall (${T}mm)`,
         });
       }
     });
@@ -3070,18 +3088,23 @@ export function generatePanelParts(panels: PanelItem[], S: Settings): Part[] {
     }
     // pack = how many identical pieces to cut (default 1)
     const pack = Math.max(1, Math.round(pn.pack ?? 1));
+    const rawIsPoly = pn.shape === "poly" && Array.isArray(pn.outline) && pn.outline.length >= 3;
+    const normPoly = rawIsPoly ? normalizeOutline(pn.outline!) : null;
+    const finalW = normPoly && normPoly.w > 0 ? normPoly.w : pn.w;
+    const finalH = normPoly && normPoly.d > 0 ? normPoly.d : pn.h;
+    const shapeNote = normPoly ? ` · custom polygon (${normPoly.outline.length} sides)` : "";
     const note =
-      mat === "mdf"
+      (mat === "mdf"
         ? `raw panel · MDF ${thk}mm · ${finish === "oak" ? "oak · banding: LWLW" : "white · no banding"}`
         : mat === "back"
           ? `raw panel · veneer ${thk}mm`
-          : `raw panel · plywood ${thk}mm · banding: LWLW`;
+          : `raw panel · plywood ${thk}mm · banding: LWLW`) + shapeNote;
     out.push({
       cabId: `panel:${pn.id}`,
       cabName: "Panel",
       name: numLabel ? `${numLabel} · ${baseName}` : baseName,
-      w: Math.max(5, Math.round(pn.w * 10) / 10),
-      h: Math.max(5, Math.round(pn.h * 10) / 10),
+      w: Math.max(5, Math.round(finalW * 10) / 10),
+      h: Math.max(5, Math.round(finalH * 10) / 10),
       qty: pack,
       material: mat,
       thickness: thk,
@@ -3091,8 +3114,8 @@ export function generatePanelParts(panels: PanelItem[], S: Settings): Part[] {
       band: mat === "plywood" ? { top: true, bottom: true, left: true, right: true } : mat === "mdf" ? mdfBand(S, finish) : {},
       holes: [],
       grooves: [],
-      shape: "rect",
-      outline: [],
+      shape: normPoly ? "poly" : "rect",
+      outline: normPoly ? normPoly.outline : [],
       grain,
       note: pack > 1 ? `${note} · pack ×${pack}` : note,
     });

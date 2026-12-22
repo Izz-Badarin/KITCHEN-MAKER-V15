@@ -535,10 +535,14 @@ void runNesting(lockedParts, { ...settings, maxSheets: 1 }, () => {}, () => fals
         const repackMinY = Math.min(...repackGroup.sheets[0].placed.map((p) => p.y + stdSettings.sheetMargin));
         const repackMaxX = Math.max(...repackGroup.sheets[0].placed.map((p) => p.x + stdSettings.sheetMargin + p.w));
         const repackMaxY = Math.max(...repackGroup.sheets[0].placed.map((p) => p.y + stdSettings.sheetMargin + p.h));
-        assert.ok(repackMinX >= 10 - 0.01 && repackMinY >= 10 - 0.01,
-          "sheet with sufficient room shifts cleanly to >= 10mm Bottom & Left");
+        assert.ok(repackMinX >= 4.1 - 0.01 && repackMinY >= 4.1 - 0.01,
+          "centered full sheet strictly keeps >= 4.1mm Bottom & Left clearance");
         assert.ok(1220 - repackMaxX >= 4.1 - 0.01 && 2440 - repackMaxY >= 4.1 - 0.01,
-          "shifted sheet strictly keeps >= 4.1mm Top & Right clearance");
+          "centered full sheet strictly keeps >= 4.1mm Top & Right clearance");
+        assert.ok(Math.abs(repackMinX - (1220 - repackMaxX)) <= 0.1,
+          "centered full sheet equalizes Left & Right margins");
+        assert.ok(Math.abs(repackMinY - (2440 - repackMaxY)) <= 0.1,
+          "centered full sheet equalizes Bottom & Top margins");
 
         // ---- Smart Toe-Kick Sheet Cap regression tests ----
         assert.equal(isToeKickPart({ cabId: "c1", name: "Toe kick front" }), true, "detects cabinet toe kick front");

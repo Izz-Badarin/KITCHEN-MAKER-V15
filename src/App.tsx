@@ -105,13 +105,14 @@ import { buildNewUserSettings, createUser, deleteUser, ensureActiveUser, listUse
 import { collectProductionIssues, summarizeProductionIssues, type ProductionIssue } from "./lib/preflight";
 import { useDebounced } from "./lib/useDebounced";
 import { toggleUiTheme, useUiTheme } from "./lib/theme";
-import { onToastEvent, type ToastOptions } from "./lib/toast";
+import { emitToast, onToastEvent, type ToastOptions } from "./lib/toast";
 import { Btn, Empty } from "./components/ui";
 import { OfflineBadge } from "./components/OfflineBadge";
 import { UserSelectModal, SKIP_USER_GATE_KEY } from "./components/UserSelectModal";
 import { ProjectExplorer, type ZoneSelection } from "./components/ProjectExplorer";
 import { QuickAddWizardModal } from "./components/QuickAddWizardModal";
 import { CornerShapeEditorModal } from "./components/CornerShapeEditorModal";
+import { CustomPartModal } from "./components/CustomPartModal";
 import { WorkshopPackModal } from "./components/WorkshopPackModal";
 import { WorkshopAuditModal } from "./components/WorkshopAuditModal";
 import { buildUnifiedWorkshopAudit } from "./lib/workshopAudit";
@@ -415,6 +416,8 @@ export default function App() {
   const setPanels = useCallback((fn: (p: PanelItem[]) => PanelItem[]) => {
     setProjectState((p) => ({ ...p, panels: fn(p.panels ?? []) }));
   }, []);
+  const [customPartModalOpen, setCustomPartModalOpen] = useState(false);
+  const [editingCustomPanel, setEditingCustomPanel] = useState<PanelItem | null>(null);
 
   const [stage, setStage] = useState<StageId>("design");
   const [designView, setDesignView] = useState<DesignView>(boot.state.cabinets.length > 0 ? "studio" : "project");
@@ -1945,6 +1948,25 @@ export default function App() {
         initialMode={wizardMode}
       />
 
+      <CustomPartModal
+        open={customPartModalOpen}
+        settings={settings}
+        editingPanel={editingCustomPanel}
+        onSave={(item, isEdit) => {
+          setPanels((prev) => (isEdit ? prev.map((x) => (x.id === item.id ? item : x)) : [...prev, item]));
+          setCustomPartModalOpen(false);
+          setEditingCustomPanel(null);
+          emitToast(
+            isEdit ? `Updated custom part ${item.name}` : `Added custom ${item.shape === "poly" ? "polygon" : "part"} ${item.name}`,
+            "ok",
+          );
+        }}
+        onClose={() => {
+          setCustomPartModalOpen(false);
+          setEditingCustomPanel(null);
+        }}
+      />
+
       {cornerStudioState && (
         <CornerShapeEditorModal
           cab={cornerStudioState.cab}
@@ -3068,6 +3090,19 @@ export default function App() {
             onOpenWizard={() => openWizard("preset")}
             onOpenCustomBuilder={() => openWizard("custom")}
             onOpenCornerBuilder={openCornerBuilder}
+            onAddCustomPart={() => {
+              setEditingCustomPanel(null);
+              setCustomPartModalOpen(true);
+            }}
+            onEditCustomPart={(panel) => {
+              setEditingCustomPanel(panel);
+              setCustomPartModalOpen(true);
+            }}
+            onDeleteCustomPart={(panelId) => {
+              const target = panels.find((x) => x.id === panelId);
+              setPanels((prev) => prev.filter((x) => x.id !== panelId));
+              emitToast(`Removed panel ${target?.name || ""}`.trim(), "warn", { actionLabel: "Undo", undoGlobal: true });
+            }}
           />
         )}
 

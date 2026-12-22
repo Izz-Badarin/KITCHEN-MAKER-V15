@@ -12,6 +12,7 @@ import {
   ListTree,
   PanelLeftClose,
   PanelLeftOpen,
+  Pencil,
   PencilRuler,
   Plus,
   RotateCcw,
@@ -135,6 +136,9 @@ export function ProjectExplorer({
   onOpenWizard,
   onOpenCustomBuilder,
   onOpenCornerBuilder,
+  onAddCustomPart,
+  onEditCustomPart,
+  onDeleteCustomPart,
 }: {
   project: ProjectInfo;
   cabinets: Cabinet[];
@@ -163,6 +167,9 @@ export function ProjectExplorer({
   onOpenWizard: () => void;
   onOpenCustomBuilder?: () => void;
   onOpenCornerBuilder?: () => void;
+  onAddCustomPart?: () => void;
+  onEditCustomPart?: (panel: PanelItem) => void;
+  onDeleteCustomPart?: (panelId: string) => void;
 }) {
   const { lang, t } = useI18n();
   const [mode, setMode] = useState<"tree" | "catalog">("tree");
@@ -937,19 +944,77 @@ export function ProjectExplorer({
             </button>
           )}
 
-          {panels.length > 0 && (
-            <button
-              type="button"
-              onClick={onOpenProjectManager}
-              className="flex w-full items-center justify-between px-3 py-2.5 text-left text-[12px] text-ink-200 hover:bg-slate-50 dark:hover:bg-white/[0.03]"
-            >
-              <span className="flex items-center gap-1.5">
+          <div className="border-t border-slate-200/80 dark:border-white/[0.06]">
+            <div className="flex items-center justify-between px-3 py-2 text-[11.5px] text-ink-200">
+              <button
+                type="button"
+                onClick={onOpenProjectManager}
+                className="flex items-center gap-1.5 font-medium hover:text-sky-700 dark:hover:text-sky-300"
+              >
                 <Layers size={13} className="text-sky-700 dark:text-cyan-300" />
-                Raw Panels
-              </span>
-              <span className="font-mono text-[11.5px] tabular-nums text-ink-400">{panels.length}</span>
-            </button>
-          )}
+                <span>Custom Parts</span>
+                <span className="font-mono text-[10.5px] tabular-nums text-ink-400">({panels.length})</span>
+              </button>
+              {onAddCustomPart && (
+                <button
+                  type="button"
+                  onClick={onAddCustomPart}
+                  title="Add a custom rectangular or polygon part"
+                  className="inline-flex items-center gap-1 rounded-[4px] border border-sky-500/40 bg-sky-500/10 px-1.5 py-0.5 text-[10.5px] font-semibold text-sky-700 hover:bg-sky-500/20 dark:text-sky-300"
+                >
+                  <Plus size={11} /> Part
+                </button>
+              )}
+            </div>
+            {panels.length > 0 && (
+              <div className="divide-y divide-slate-200/60 dark:divide-white/[0.04] pb-1">
+                {panels.map((pn) => (
+                  <div
+                    key={pn.id}
+                    className="group flex items-center justify-between gap-1.5 px-3 py-1.5 text-[11.5px] hover:bg-slate-50 dark:hover:bg-white/[0.03]"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 truncate font-medium text-ink-200">
+                        <span className="truncate">{pn.name}</span>
+                        {pn.shape === "poly" && (
+                          <span className="shrink-0 rounded border border-sky-500/35 bg-sky-500/10 px-1 text-[9.5px] font-semibold text-sky-700 dark:text-sky-300">
+                            Poly {pn.outline?.length ?? ""}
+                          </span>
+                        )}
+                      </div>
+                      <div className="font-mono text-[10px] text-ink-400 tabular-nums">
+                        {Math.round(pn.w)}×{Math.round(pn.h)}×{pn.thk} · {pn.pack ?? 1}×
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-0.5">
+                      {onEditCustomPart && (
+                        <button
+                          type="button"
+                          onClick={() => onEditCustomPart(pn)}
+                          title={`Edit ${pn.name}`}
+                          aria-label={`Edit ${pn.name}`}
+                          className="rounded p-1 text-sky-700 hover:bg-sky-500/15 dark:text-sky-300"
+                        >
+                          <Pencil size={11} />
+                        </button>
+                      )}
+                      {onDeleteCustomPart && (
+                        <button
+                          type="button"
+                          onClick={() => onDeleteCustomPart(pn.id)}
+                          title={`Delete ${pn.name}`}
+                          aria-label={`Delete ${pn.name}`}
+                          className="rounded p-1 text-rose-600 hover:bg-rose-500/15 dark:text-rose-300"
+                        >
+                          <Trash2 size={11} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
           </div>
         </div>
       ) : (

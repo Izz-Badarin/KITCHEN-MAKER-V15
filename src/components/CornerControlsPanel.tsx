@@ -389,6 +389,47 @@ export const CornerControlsPanel: React.FC<Props> = ({ cab, kickH, sheetW, sheet
         </div>
       )}
 
+      {/* Corner construction method toggle: W-33 vs H-33 */}
+      {!isBlind && (
+        <div className="rounded border border-slate-200/80 bg-slate-50/70 p-2 dark:border-white/[0.08] dark:bg-white/[0.02]">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+              Construction
+            </span>
+            <div className="inline-flex rounded border border-slate-200 bg-white p-0.5 dark:border-white/[0.1] dark:bg-[#0b121e]">
+              {(
+                [
+                  { id: "w-minus-33", label: "W−33", tip: "Sides full height; Top & Bottom inset by thickness" },
+                  { id: "h-minus-33", label: "H−33", tip: "Top & Bottom full outer polygon; sides shortened by 2×T (H−33 at 16.5mm)" },
+                ] as const
+              ).map((m) => {
+                const active = (spec.constructionMethod ?? "w-minus-33") === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    title={m.tip}
+                    onClick={() => patchSpec({ constructionMethod: m.id })}
+                    className={`rounded px-2 py-0.5 font-mono text-[10.5px] font-semibold transition-colors whitespace-nowrap ${
+                      active
+                        ? "bg-sky-600 text-white shadow-sm"
+                        : "text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white"
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <div className="mt-1 text-[10px] text-slate-500 dark:text-slate-400">
+            {(spec.constructionMethod ?? "w-minus-33") === "h-minus-33"
+              ? "Top & Bottom keep full outer polygon · Sides & walls = H − 2×T"
+              : "Sides & walls keep full height · Top & Bottom inset by T"}
+          </div>
+        </div>
+      )}
+
       {/* Sync scope toggle + Free-draw launch button */}
       <div className="flex items-center justify-between gap-2 pt-0.5">
         <select

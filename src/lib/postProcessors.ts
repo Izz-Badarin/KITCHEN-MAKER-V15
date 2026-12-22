@@ -1,6 +1,6 @@
 import type { Settings } from "../types";
-import type { Sheet } from "./nesting";
-import { generateToolpaths } from "./toolpath";
+import { effectiveRotDeg, rotPointDeg, type Sheet } from "./nesting";
+import { generateToolpaths, orderItemsNearestNeighbor } from "./toolpath";
 import { conventionalCutPoints } from "./gcode";
 
 export type PostFamily = "iso_gcode" | "biesse_cix" | "scm_xxl" | "homag_mpr" | "parametric_dxf";
@@ -732,18 +732,19 @@ export function buildSheetMachiningIR(
 
   for (const pp of sheet.placed) {
     const tps = generateToolpaths(pp.part, activeProfile);
+    const deg = effectiveRotDeg(pp);
     for (const tp of tps) {
       if (tp.kind === "hole" && tp.center && tp.radius != null) {
         const boreDia = tp.toolDiameter || tp.radius * 2;
         const isFlipHole = pp.part.name.toLowerCase().includes("door") && boreDia >= 30;
         const belongsToSide = side === "back" ? isFlipHole : !isFlipHole;
         if (!belongsToSide) continue;
-        const [lx, ly] = pp.rotated ? [tp.center[1], pp.part.w - tp.center[0]] : tp.center;
+        const [lx, ly] = deg === 0 ? tp.center : rotPointDeg(tp.center[0], tp.center[1], pp.part.w, pp.part.h, deg);
         const [sx, sy] = mirrorPoint(pp.x + lx, pp.y + ly);
         bores.push({ x: sx, y: sy, depth: tp.depth ?? 12.5, dia: boreDia });
       } else if (side === "front" && (tp.kind === "profile" || tp.kind === "groove" || tp.kind === "cutout") && tp.points && tp.points.length >= 2) {
         const mapped = tp.points.map(([px, py]) => {
-          const [lx, ly] = pp.rotated ? [py, pp.part.w - px] : [px, py];
+          const [lx, ly] = deg === 0 ? [px, py] : rotPointDeg(px, py, pp.part.w, pp.part.h, deg);
           return mirrorPoint(pp.x + lx, pp.y + ly);
         });
         const oriented = conventionalCutPoints(tp, mapped, "bottom-left");
@@ -753,24 +754,42 @@ export function buildSheetMachiningIR(
   }
 
   if (bores.length > 0) {
-    instructions.push({
-      op: "tool_change",
-      slot: 2,
-      diameterMm: bores[0].dia,
-      rpm: 6000,
-      spindle: "vertical_drill_bank",
-      toolName: `DRILL_${bores[0].dia}MM`,
-    });
+    // Group bores by diameter (minimizing tool changes), then traverse each group
+    // globally across the entire sheet using nearest-neighbor starting from spindle cursor.
+    const byDia = new Map<number, typeof bores>();
     for (const b of bores) {
+      const key = Math.round(b.dia * 100) / 100;
+      const bucket = byDia.get(key);
+      if (bucket) bucket.push(b);
+      else byDia.set(key, [b]);
+    }
+    const diaGroups = Array.from(byDia.entries()).sort((a, b) => a[0] - b[0]);
+    let cursor: [number, number] = [0, 0];
+    let slotOffset = 0;
+    for (const [dia, group] of diaGroups) {
       instructions.push({
-        op: "drill_bore",
-        x: b.x,
-        y: b.y,
-        depthMm: b.depth,
-        diameterMm: b.dia,
-        feedMmMin: 1200,
+        op: "tool_change",
+        slot: 2 + slotOffset,
+        diameterMm: dia,
+        rpm: 6000,
+        spindle: "vertical_drill_bank",
+        toolName: `DRILL_${dia}MM`,
       });
-      totalDistance += 80;
+      slotOffset++;
+      const { ordered, endCursor } = orderItemsNearestNeighbor(group, cursor, (b) => [b.x, b.y]);
+      for (const b of ordered) {
+        totalDistance += Math.hypot(b.x - cursor[0], b.y - cursor[1]);
+        instructions.push({
+          op: "drill_bore",
+          x: b.x,
+          y: b.y,
+          depthMm: b.depth,
+          diameterMm: b.dia,
+          feedMmMin: 1200,
+        });
+        cursor = [b.x, b.y];
+      }
+      cursor = endCursor;
     }
   }
 

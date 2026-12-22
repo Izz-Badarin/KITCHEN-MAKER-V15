@@ -756,3 +756,42 @@ export function formatEstimate(seconds: number): string {
   const minutes = Math.round(seconds / 60);
   return minutes >= 60 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m` : `${minutes} min`;
 }
+
+/**
+ * Deterministic greedy nearest-neighbor ordering starting from `startCursor`.
+ * Always selects the closest unvisited item (by Euclidean distance) to the current cursor.
+ */
+export function orderItemsNearestNeighbor<T>(
+  items: T[],
+  startCursor: [number, number],
+  getStart: (item: T) => [number, number],
+  getEnd: (item: T) => [number, number] = getStart,
+): { ordered: T[]; endCursor: [number, number] } {
+  if (items.length <= 1) {
+    const endCursor = items.length === 1 ? getEnd(items[0]) : startCursor;
+    return { ordered: items.slice(), endCursor };
+  }
+  const remaining = items.slice();
+  const ordered: T[] = [];
+  let cursor: [number, number] = [startCursor[0], startCursor[1]];
+  while (remaining.length > 0) {
+    let bestIdx = 0;
+    let bestDistSq = Infinity;
+    for (let i = 0; i < remaining.length; i++) {
+      const pt = getStart(remaining[i]);
+      const dx = pt[0] - cursor[0];
+      const dy = pt[1] - cursor[1];
+      const dSq = dx * dx + dy * dy;
+      if (dSq < bestDistSq - 1e-9) {
+        bestDistSq = dSq;
+        bestIdx = i;
+      }
+    }
+    const chosen = remaining.splice(bestIdx, 1)[0];
+    ordered.push(chosen);
+    const nextEnd = getEnd(chosen);
+    cursor = [nextEnd[0], nextEnd[1]];
+  }
+  return { ordered, endCursor: cursor };
+}
+
