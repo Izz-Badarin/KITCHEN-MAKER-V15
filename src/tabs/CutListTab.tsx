@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, CheckCircle2, ChevronDown, Circle, Compass, Download, FileArchive, FileSpreadsheet, FileText, LayoutList, Pencil, Plus, Printer, Search, Tags, Trash2, Lock, RotateCw, X } from "lucide-react";
 import type { Cabinet, PanelItem, ProjectInfo, Settings } from "../types";
 import { MATERIAL_LABEL } from "../types";
-import { allProjectPartsMerged, bandLengthMm, bandStr, partToggleId, type CutListOverrides, type GrainOverrides, type RotationOverrides, type SizeOverrides, type SkipNestOverrides } from "../lib/model";
+import { allProjectPartsMerged, bandLengthMm, bandStr, isCorner, partToggleId, type CutListOverrides, type GrainOverrides, type RotationOverrides, type SizeOverrides, type SkipNestOverrides } from "../lib/model";
 import { partMatName, plyMaterialById } from "../lib/defaults";
 import { cutListCsv, cutListHtml, download, labelsHtml, openPrintWindow, shopDrawingHtml } from "../lib/export";
 import { partColor } from "../lib/nesting";
@@ -150,6 +150,7 @@ export function CutListTab({
   );
   const autoPartNumber = useMemo(() => new Map(parts.map((p, index) => [partToggleId(p), index + 1])), [parts]);
   const [filterCab, setFilterCab] = useState<string>("all");
+  const [filterCabType, setFilterCabType] = useState<"all" | "corner" | "base" | "wall" | "tall">("all");
   const [filterMat, setFilterMat] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [sortBy, setSortBy] = useState<"default" | "number" | "cab" | "part" | "length" | "width" | "qty" | "bend" | "holes">("default");
@@ -208,11 +209,47 @@ export function CutListTab({
       return next;
     });
   };
+  const matchesCabType = (cabId: string, cat: typeof filterCabType) => {
+    if (cat === "all") return true;
+    const cab = cabById.get(cabId);
+    if (!cab) return false;
+    if (cat === "corner") return isCorner(cab.type);
+    if (cat === "base") return cab.type === "base";
+    if (cat === "wall") return cab.type === "wall";
+    return cab.type === "tall";
+  };
+  const cabOptions = useMemo(() => {
+    const map = new Map<string, { value: string; label: string }>();
+    for (const p of parts) {
+      if (map.has(p.cabId)) continue;
+      const cab = cabById.get(p.cabId);
+      const typeLbl = cab ? getCabinetTypeLabel(cab.type) : "";
+      const methodBadge =
+        cab && isCorner(cab.type) && cab.cornerSpec?.style !== "blindBase"
+          ? cab.cornerSpec?.constructionMethod === "h-minus-33"
+            ? " · H−33"
+            : " · W−33"
+          : "";
+      const label = typeLbl ? `${p.cabName} (${typeLbl}${methodBadge})` : p.cabName;
+      map.set(p.cabId, { value: p.cabId, label });
+    }
+    return [...map.values()].sort((a, b) => a.label.localeCompare(b.label));
+  }, [parts, cabById]);
+  const cornerCabCount = useMemo(
+    () => cabinets.filter((c) => isCorner(c.type)).length,
+    [cabinets],
+  );
+  useEffect(() => {
+    if (filterCab !== "all" && !cabOptions.some((o) => o.value === filterCab)) {
+      setFilterCab("all");
+    }
+  }, [filterCab, cabOptions]);
   const filtered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return parts.filter((p) => {
       if (onlyChecked && checkedIds && checkedIds.size > 0 && !checkedIds.has(p.cabId)) return false;
-      if (filterCab !== "all" && p.cabName !== filterCab) return false;
+      if (filterCab !== "all" && p.cabId !== filterCab) return false;
+      if (filterCabType !== "all" && !matchesCabType(p.cabId, filterCabType)) return false;
       if (filterMat !== "all" && p.material + "@" + p.thickness + "@" + (p.matId ?? "def") !== filterMat) return false;
       if (filterCutStatus === "cut" && !p.skipNest) return false;
       if (filterCutStatus === "remaining" && p.skipNest) return false;
@@ -221,8 +258,7 @@ export function CutListTab({
       const cabTypeStr = cabById.has(p.cabId) ? getCabinetTypeLabel(cabById.get(p.cabId)!.type) : "";
       return `${numStr} ${p.cabName} ${cabTypeStr} ${p.name} ${p.note}`.toLowerCase().includes(q);
     });
-  }, [parts, filterCab, filterMat, filterCutStatus, searchQuery, autoPartNumber, onlyChecked, checkedIds, cabById]);
-  const cabOptions = [...new Set(parts.map((p) => p.cabName))].sort();
+  }, [parts, filterCab, filterCabType, filterMat, filterCutStatus, searchQuery, autoPartNumber, onlyChecked, checkedIds, cabById]);
   const matOptions = (() => {
     const seen = new Map<string, string>();
     filtered.forEach((p) => {
@@ -399,13 +435,53 @@ export function CutListTab({
           </label>
           <select
             className="inp !w-auto !py-1 !px-2 text-[11.5px]"
+            aria-label="Filter cut list by cabinet"
             value={filterCab}
-            onChange={(e) => setFilterCab(e.target.value)}
+            onChange={(e) => {
+              const next = e.target.value;
+              setFilterCab(next);
+              if (next !== "all") {
+                setFilterCabType("all");
+                if (onlyChecked) setOnlyChecked(false);
+              }
+            }}
             title="Only show this cabinet's parts (across all materials)"
           >
             <option value="all">All cabinets</option>
-            {cabOptions.map((n) => <option key={n} value={n}>{n}</option>)}
+            {cabOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
           </select>
+          {cornerCabCount > 0 && (
+            <div className="inline-flex rounded border border-slate-300 dark:border-white/[0.15] bg-white dark:bg-white/[0.04] p-0.5" role="group" aria-label="Filter by cabinet type">
+              {(
+                [
+                  { id: "all", label: "All types" },
+                  { id: "corner", label: `Corners (${cornerCabCount})` },
+                  { id: "base", label: "Base" },
+                  { id: "wall", label: "Wall" },
+                  { id: "tall", label: "Tall" },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    setFilterCabType(opt.id);
+                    if (opt.id !== "all") {
+                      setFilterCab("all");
+                      if (onlyChecked) setOnlyChecked(false);
+                    }
+                  }}
+                  className={`rounded px-2 py-0.5 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                    filterCabType === opt.id
+                      ? "bg-sky-600 text-white dark:bg-sky-400 dark:text-slate-950"
+                      : "text-ink-300 hover:text-ink-100"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          )}
           {checkedIds && checkedIds.size > 0 && (
             <button
               type="button"
@@ -481,45 +557,55 @@ export function CutListTab({
           <Btn size="sm" onClick={() => setGrain(() => Object.fromEntries(parts.map((p) => [partToggleId(p), false])))}>
             Unlock all
           </Btn>
-          {filtered.some((p) => !p.skipNest) && (
-            <Btn
-              size="sm"
-              variant="ok"
-              onClick={() => {
-                const count = filtered.filter((p) => !p.skipNest).length;
-                setSkipNest((s) => {
-                  const n = { ...s };
-                  filtered.forEach((p) => {
-                    n[partToggleId(p)] = true;
-                  });
-                  return n;
-                });
-                emitToast(`Marked ${count} visible part(s) as cut & excluded from nesting`, "ok");
-              }}
-              title="Mark all currently visible parts as already cut and exclude them from nesting"
-            >
-              <CheckCircle2 size={12} /> Mark visible Cut
-            </Btn>
-          )}
-          {cutTotalCount > 0 && (
-            <Btn
-              size="sm"
-              variant="ghost"
-              onClick={() => {
-                setSkipNest((s) => {
-                  const n = { ...s };
-                  parts.forEach((p) => {
-                    delete n[partToggleId(p)];
-                  });
-                  return n;
-                });
-                emitToast(`Restored ${cutTotalCount} cut part(s) back into nesting`, "ok");
-              }}
-              title="Restore all parts marked as cut back into sheet nesting"
-            >
-              Restore {cutTotalCount} Cut
-            </Btn>
-          )}
+          {(() => {
+            const visibleCount = filtered.length;
+            const visibleUncutCount = filtered.filter((p) => !p.skipNest).length;
+            const allVisibleCut = visibleCount > 0 && visibleUncutCount === 0;
+            return (
+              <Btn
+                size="sm"
+                variant={allVisibleCut ? "ghost" : "ok"}
+                disabled={visibleCount === 0}
+                onClick={() => {
+                  if (visibleCount === 0) return;
+                  if (allVisibleCut) {
+                    setSkipNest((s) => {
+                      const n = { ...s };
+                      filtered.forEach((p) => {
+                        delete n[partToggleId(p)];
+                      });
+                      return n;
+                    });
+                    emitToast(`Restored ${visibleCount} visible part(s) back to To Cut (included in nesting)`, "ok");
+                  } else {
+                    setSkipNest((s) => {
+                      const n = { ...s };
+                      filtered.forEach((p) => {
+                        n[partToggleId(p)] = true;
+                      });
+                      return n;
+                    });
+                    emitToast(`Marked ${visibleUncutCount} visible part(s) as Cut & excluded from nesting`, "ok");
+                  }
+                }}
+                title={
+                  visibleCount === 0
+                    ? "No visible parts to toggle"
+                    : allVisibleCut
+                      ? "Toggle all visible Cut parts back to To Cut (include in nesting)"
+                      : "Toggle all visible parts to Cut (exclude from nesting)"
+                }
+              >
+                {allVisibleCut ? (
+                  <>Restore All ({visibleCount})</>
+                ) : (
+                  <>
+                    <CheckCircle2 size={12} /> All to Cut ({visibleUncutCount})
+                  </>
+                )}
+              </Btn>
+            );
+          })()}
           <Btn size="sm" variant="ghost" onClick={() => setGrain(() => ({}))}>
             Follow system ({settings.grainLock ? "locked" : "free"})
           </Btn>

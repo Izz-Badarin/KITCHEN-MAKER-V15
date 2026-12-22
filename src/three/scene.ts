@@ -1378,8 +1378,10 @@ function buildCorner3D(cab: Cabinet, S: Settings, grp: THREE.Group, doors: DoorA
   const { outline, w: W, d: D, style, syncScope, doorSegment, doorSegment2, blindInfo, wallEdges, returnEdges, edgeRoles } = resolved;
   const backT = backThkOf(cab, S);
   const plyBack = cab.backMaterial === "plywood";
+  const isHMinus33 = cab.cornerSpec?.constructionMethod === "h-minus-33";
+  const sideH = isHMinus33 ? Math.max(40, Math.round((BH - 2 * T) * 10) / 10) : BH;
   const topBotPoly =
-    syncScope === "full"
+    syncScope === "full" && !isHMinus33
       ? offsetPolygonEdgesInward(
           outline,
           edgeRoles.map((r) => (r === "structural" ? T : r === "backVeneer" ? backT : 0)),
@@ -1404,7 +1406,7 @@ function buildCorner3D(cab: Cabinet, S: Settings, grp: THREE.Group, doors: DoorA
     grp.add(m);
   };
 
-  // ALWAYS render BOTH Bottom AND Top inset inside the 16.5mm structural vertical panels
+  // Bottom and Top: full outer polygon in H−33 mode; inset inside vertical panels in W−33 mode
   extrudePoly(topBotPoly, kick, T, "carcass");
   extrudePoly(topBotPoly, kick + BH - T, T, "carcass");
 
@@ -1419,7 +1421,10 @@ function buildCorner3D(cab: Cabinet, S: Settings, grp: THREE.Group, doors: DoorA
     buttDeduct = false,
   ) => {
     const fullLen = Math.hypot(p2[0] - p1[0], p2[1] - p1[1]);
-    const len = buttDeduct ? Math.max(20, fullLen - T) : fullLen;
+    const rawLen = buttDeduct ? Math.max(20, fullLen - T) : fullLen;
+    const len = isAppliedBack && !plyBack ? Math.max(20, rawLen - 2) : rawLen;
+    const panelH = isAppliedBack ? (plyBack ? BH : Math.max(20, BH - 2)) : sideH;
+    const panelCenterY = isAppliedBack ? kick + BH / 2 : isHMinus33 ? kick + T + sideH / 2 : kick + BH / 2;
     if (len < 20) return;
     const ux = (p2[0] - p1[0]) / fullLen;
     const uy = (p2[1] - p1[1]) / fullLen;
@@ -1438,9 +1443,9 @@ function buildCorner3D(cab: Cabinet, S: Settings, grp: THREE.Group, doors: DoorA
     const midX = mx0 + nx * shift;
     const midY = my0 + ny * shift;
     const ang = Math.atan2(p2[1] - p1[1], p2[0] - p1[0]);
-    const mat = isAppliedBack && !plyBack ? mats.back : woodMat(len, BH, ply);
-    const panel = box(len, BH, thk, mat, isAppliedBack ? "back" : "carcass");
-    panel.position.set(midX, kick + BH / 2, -midY);
+    const mat = isAppliedBack && !plyBack ? mats.back : woodMat(len, panelH, ply);
+    const panel = box(len, panelH, thk, mat, isAppliedBack ? "back" : "carcass");
+    panel.position.set(midX, panelCenterY, -midY);
     panel.rotation.y = ang;
     grp.add(panel);
   };
@@ -1451,8 +1456,8 @@ function buildCorner3D(cab: Cabinet, S: Settings, grp: THREE.Group, doors: DoorA
       wallEdges.forEach((e) => addPanelOnEdge(e.p1, e.p2, backT, true, false));
       if (blindInfo) {
         const bx = resolved.hand === "left" ? blindInfo.blindPanelMm / 2 : W - blindInfo.blindPanelMm / 2;
-        const bp = box(blindInfo.blindPanelMm, BH, T, woodMat(blindInfo.blindPanelMm, BH, ply), "carcass");
-        bp.position.set(bx, kick + BH / 2, -D + T / 2);
+        const bp = box(blindInfo.blindPanelMm, sideH, T, woodMat(blindInfo.blindPanelMm, sideH, ply), "carcass");
+        bp.position.set(bx, isHMinus33 ? kick + T + sideH / 2 : kick + BH / 2, -D + T / 2);
         grp.add(bp);
       }
     } else if (style !== "custom") {
@@ -1501,7 +1506,9 @@ function buildCorner3D(cab: Cabinet, S: Settings, grp: THREE.Group, doors: DoorA
     if (!col) return;
     if (syncScope === "full") {
       for (let k = 0; k < col.shelves; k++) {
-        const sy = kick + (r.h * (k + 1)) / (col.shelves + 1);
+        const sy = isHMinus33
+          ? kick + T + (sideH - T) * ((k + 1) / (col.shelves + 1))
+          : kick + (r.h * (k + 1)) / (col.shelves + 1);
         extrudePoly(shelfPoly, sy, T, "shelf");
       }
     }

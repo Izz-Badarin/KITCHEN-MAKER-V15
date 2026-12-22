@@ -20,9 +20,12 @@ import {
   nestParts,
   nestingPartsSig,
   nestingSettingsSig,
+  placedDisplayOutline,
+  placedFeaturePoint,
   runNesting,
   type NestGroup,
 } from "../src/lib/nesting";
+import { placedPolyPoints, polygonsMinDistance, realSheetBounds } from "../src/lib/polygonNest";
 import { buildDxfFromSheets } from "../src/lib/dxf";
 import type { ManualSheetPlacementMap, Part } from "../src/types";
 import {
@@ -48,30 +51,50 @@ check("CNC filename codes map S=plywood, V=veneer/back, M=mdf", () => {
   assert.equal(cncMaterialCode("mdf"), "M");
 });
 
-check("CNC filenames use previous material_Sheet_N_thickness_controller.TXT format", () => {
+check("CNC filenames follow shop format S/V/M with thickness and material token", () => {
   assert.equal(
     formatCncSheetFilename(DEFAULT_SETTINGS, { material: "plywood", index: 0, thickness: 16.5 }, "syntec-atc", ".TXT"),
-    "Plywood_Sheet_1_16.5mm_syntec-atc.TXT",
+    "S1 _ Sheet_1_16.5mm _Plywood_.TXT",
+  );
+  const withWhite = {
+    ...DEFAULT_SETTINGS,
+    plyMaterials: [
+      { id: "ply-white", name: "Polyboard WHITE", color: "#ffffff" },
+    ],
+    defaultPlyId: "ply-white",
+  };
+  assert.equal(
+    formatCncSheetFilename(withWhite, { material: "plywood", matId: "ply-white", index: 2, thickness: 16.5 }, "syntec-atc", ".TXT"),
+    "S3 _ Sheet_3_16.5mm _Polyboard_WHITE_.TXT",
   );
   assert.equal(
     formatCncSheetFilename(DEFAULT_SETTINGS, { material: "back", index: 0, thickness: 5 }, "syntec-atc", ".TXT"),
-    "Back_veneer_Sheet_1_5mm_syntec-atc.TXT",
+    "V1__Sheet_1 Back_veneer_Sheet_1_5mm.TXT",
   );
   assert.equal(
     formatCncSheetFilename(DEFAULT_SETTINGS, { material: "mdf", index: 0, thickness: 18 }, "syntec-atc", ".TXT"),
-    "MDF_Sheet_1_18mm_syntec-atc.TXT",
+    "M1 _ Sheet_1_18mm _MDF_.TXT",
   );
   assert.equal(
     formatCncSheetFilename(DEFAULT_SETTINGS, { material: "plywood", index: 1, thickness: 16.5 }, "syntec-atc", ""),
-    "Plywood_Sheet_2_16.5mm_syntec-atc",
+    "S2 _ Sheet_2_16.5mm _Plywood_",
   );
 });
 
 check("makeUniqueFilename preserves clean name and disambiguates collisions", () => {
   const used = new Set<string>();
-  assert.equal(makeUniqueFilename("Plywood_Sheet_1_16.5mm_syntec-atc.TXT", used), "Plywood_Sheet_1_16.5mm_syntec-atc.TXT");
-  assert.equal(makeUniqueFilename("Plywood_Sheet_1_16.5mm_syntec-atc.TXT", used), "Plywood_Sheet_1_16.5mm_syntec-atc - 2.TXT");
-  assert.equal(makeUniqueFilename("Back_veneer_Sheet_1_5mm_syntec-atc.TXT", used), "Back_veneer_Sheet_1_5mm_syntec-atc.TXT");
+  assert.equal(
+    makeUniqueFilename("S3 _ Sheet_3_16.5mm _Polyboard_WHITE_.TXT", used),
+    "S3 _ Sheet_3_16.5mm _Polyboard_WHITE_.TXT",
+  );
+  assert.equal(
+    makeUniqueFilename("S3 _ Sheet_3_16.5mm _Polyboard_WHITE_.TXT", used),
+    "S3 _ Sheet_3_16.5mm _Polyboard_WHITE_ - 2.TXT",
+  );
+  assert.equal(
+    makeUniqueFilename("V1__Sheet_1 Back_veneer_Sheet_1_5mm.TXT", used),
+    "V1__Sheet_1 Back_veneer_Sheet_1_5mm.TXT",
+  );
 });
 
 check("2D elevation: default allowPush=false keeps flush snap and hard-blocks without shifting neighbors", () => {
@@ -242,16 +265,37 @@ check("Qarnawi spare 115mm toe kicks fill leftover plywood space without adding 
   const back = fillQarnawiSpareToeKicks(makeGroup("back", 1000, 1180), qarnawiSettings);
   assert.equal(back.sheets[0].placed.length, 1);
 
-  // Non-Qarnawi method is skipped
+  // Non-Qarnawi method (e.g. عزات ابو رياش / standard) fills by default at 100mm
   const otherMethod = fillQarnawiSpareToeKicks(makeGroup("plywood", 1000, 1180), {
     ...qarnawiSettings,
-    activeMethodId: "method-ezzat",
+    activeMethodId: "method-izzat-abu-rayash",
+    spareKickWidthMm: undefined,
   });
-  assert.equal(otherMethod.sheets[0].placed.length, 1);
+  const otherSpares = otherMethod.sheets[0].placed.filter((p) => isSpareToeKickPart(p.part));
+  assert.ok(otherSpares.length >= 2, "non-Qarnawi method fills leftover plywood by default");
+  assert.ok(otherSpares.every((s) => Math.min(s.w, s.h) === 100), "default spare width is 100mm for non-Qarnawi methods");
 
-  // Toggle OFF is skipped
+  // Editable custom strip width overrides method default
+  const customWidth = fillQarnawiSpareToeKicks(makeGroup("plywood", 1000, 1180), {
+    ...qarnawiSettings,
+    spareKickWidthMm: 80,
+  });
+  const customSpares = customWidth.sheets[0].placed.filter((p) => isSpareToeKickPart(p.part));
+  assert.ok(customSpares.length >= 2);
+  assert.ok(customSpares.every((s) => Math.min(s.w, s.h) === 80), "custom spareKickWidthMm overrides default width");
+
+  // Explicit general Toggle OFF skips for all methods
+  const disabledAll = fillQarnawiSpareToeKicks(makeGroup("plywood", 1000, 1180), {
+    ...qarnawiSettings,
+    activeMethodId: "method-izzat-abu-rayash",
+    spareKickFillEnabled: false,
+  });
+  assert.equal(disabledAll.sheets[0].placed.length, 1);
+
+  // Legacy Qarnawi toggle OFF is still honored when general toggle is unset
   const disabled = fillQarnawiSpareToeKicks(makeGroup("plywood", 1000, 1180), {
     ...qarnawiSettings,
+    spareKickFillEnabled: undefined,
     qarnawiSpareKick115Fill: false,
   });
   assert.equal(disabled.sheets[0].placed.length, 1);
@@ -264,8 +308,12 @@ check("Canonical nesting signature stays identical between tabs and changes on r
   assert.equal(nestingPartsSig(p1), nestingPartsSig(p2));
   assert.equal(nestingSettingsSig(DEFAULT_SETTINGS), nestingSettingsSig({ ...DEFAULT_SETTINGS }));
   assert.notEqual(
-    nestingSettingsSig({ ...DEFAULT_SETTINGS, qarnawiSpareKick115Fill: true }),
-    nestingSettingsSig({ ...DEFAULT_SETTINGS, qarnawiSpareKick115Fill: false }),
+    nestingSettingsSig({ ...DEFAULT_SETTINGS, spareKickFillEnabled: true }),
+    nestingSettingsSig({ ...DEFAULT_SETTINGS, spareKickFillEnabled: false }),
+  );
+  assert.notEqual(
+    nestingSettingsSig({ ...DEFAULT_SETTINGS, spareKickWidthMm: 100 }),
+    nestingSettingsSig({ ...DEFAULT_SETTINGS, spareKickWidthMm: 120 }),
   );
 
   const edited = [makeCabinet("base", 700, 720, 560, "B1")];
@@ -275,6 +323,98 @@ check("Canonical nesting signature stays identical between tabs and changes on r
     nestingSettingsSig(DEFAULT_SETTINGS),
     nestingSettingsSig({ ...DEFAULT_SETTINGS, sheetW: 3050 }),
   );
+
+  // Polygon outline changes with identical bounding box MUST invalidate nestingPartsSig
+  const basePoly: Part = {
+    cabId: "cab-corner",
+    cabName: "C1",
+    name: "Top (5-sided)",
+    w: 750,
+    h: 750,
+    qty: 1,
+    thickness: 16.5,
+    material: "plywood",
+    band: { top: false, bottom: false, left: false, right: false },
+    shape: "poly",
+    outline: [[0, 0], [750, 0], [750, 350], [350, 750], [0, 750]],
+    grain: false,
+    holes: [],
+    grooves: [],
+    note: "",
+  };
+  const polyB: Part = {
+    ...basePoly,
+    outline: [[0, 0], [750, 0], [750, 450], [450, 750], [0, 750]],
+  };
+  assert.notEqual(nestingPartsSig([basePoly]), nestingPartsSig([polyB]));
+});
+
+check("Polygon-aware spare 100mm toe-kick fill tucks strips cleanly into corner polygon voids", () => {
+  const S = {
+    ...DEFAULT_SETTINGS,
+    activeMethodId: "method-izzat-abu-rayash",
+    spareKickFillEnabled: true,
+    spareKickWidthMm: undefined,
+    sheetW: 1220,
+    sheetH: 1220,
+    sheetMargin: 10,
+    partClearance: 6,
+    grainLock: false,
+  };
+  const cornerTri: Part = {
+    cabId: "cab-corner",
+    cabName: "C1",
+    name: "Corner Top",
+    w: 900,
+    h: 900,
+    qty: 1,
+    thickness: 16.5,
+    material: "plywood",
+    band: { top: false, bottom: false, left: false, right: false },
+    shape: "poly",
+    outline: [[0, 0], [900, 0], [0, 900]],
+    grain: false,
+    holes: [],
+    grooves: [],
+    note: "",
+  };
+  const grp: NestGroup = {
+    key: "plywood-poly-void",
+    material: "plywood",
+    matId: S.defaultPlyId,
+    thickness: 16.5,
+    sheets: [
+      {
+        index: 0,
+        key: "plywood-poly-void",
+        material: "plywood",
+        matId: S.defaultPlyId,
+        thickness: 16.5,
+        sheetW: 1220,
+        sheetH: 1220,
+        strategy: "test",
+        placed: [{ part: cornerTri, x: 0, y: 0, w: 900, h: 900, rotated: false }],
+        offcuts: [],
+        usedArea: (900 * 900) / 2,
+        util: (900 * 900) / 2 / (1220 * 1220),
+      },
+    ],
+    totalArea: (900 * 900) / 2,
+    avgUtil: (900 * 900) / 2 / (1220 * 1220),
+    partCount: 1,
+    unplaced: 0,
+    unplacedParts: [],
+    strategy: "test",
+  };
+  const filled = fillQarnawiSpareToeKicks(grp, S);
+  const sh = filled.sheets[0];
+  const spares = sh.placed.filter((p) => isSpareToeKickPart(p.part));
+  assert.ok(spares.length >= 1, "packs at least one 100mm spare strip around corner polygon");
+  assert.ok(spares.every((s) => Math.min(s.w, s.h) === 100), "default strip width is 100mm");
+  assert.equal(sh.spareKickWidthMm, 100, "records active spare strip width on sheet");
+  const evalRes = evaluateSheetPlacements(sh, S);
+  assert.equal(evalRes.collidingIndices.size, 0, "no spare strip overlaps polygon contour or breaks clearance");
+  assert.equal(evalRes.outOfBoundsIndices.size, 0, "all spare strips remain inside sheet margins");
 });
 
 check("isToeKickPart catches kick/plinth aliases and excludes Qarnawi 115mm spare strips", () => {
@@ -390,6 +530,218 @@ check("Click-to-delete removes only selected spare 115mm kick, protects real par
   // Restore clears removed flags cleanly
   const restored = applyManualPlacementsToGroups(groups, {}, S)[0];
   assert.equal(restored.spareKickCount, spares.length, "restoring brings all spare kicks back");
+});
+
+check("placedDisplayOutline and placedFeaturePoint match mirrorForDisplay with zero crossings across all 4 nestFrom origins", () => {
+  const S = {
+    ...DEFAULT_SETTINGS,
+    grainLock: false,
+    spareKickFillEnabled: true,
+    sheetW: 1220,
+    sheetH: 2440,
+  };
+  const mkTri = (idx: number): Part => ({
+    cabId: `tri-${idx}`,
+    cabName: "Tri",
+    name: `Tri ${idx}`,
+    w: 900,
+    h: 900,
+    qty: 1,
+    thickness: 16.5,
+    material: "plywood",
+    band: { top: false, bottom: false, left: false, right: false },
+    shape: "poly",
+    outline: [
+      [0, 0],
+      [900, 0],
+      [0, 900],
+    ],
+    grain: false,
+    holes: [{ x: 100, y: 120, dia: 8, depth: 10, kind: "fitting" }],
+    grooves: [],
+    note: "",
+  });
+  const origins = ["bottom left", "bottom right", "top left", "top right"] as const;
+  for (const nestFrom of origins) {
+    const cfg = { ...S, nestFrom };
+    const groups = nestParts([mkTri(1), mkTri(2), mkTri(3), mkTri(4)], cfg);
+    const sh = groups[0].sheets[0];
+    assert.ok((sh.spareKickCount ?? 0) > 0, `${nestFrom}: spare toe-kicks filled`);
+    const useW = sh.sheetW - 2 * cfg.sheetMargin;
+    const useH = sh.sheetH - 2 * cfg.sheetMargin;
+
+    const dispPolys = sh.placed.map((p) => {
+      const mx = nestFrom.includes("right") ? useW - p.x - p.w : p.x;
+      const my = nestFrom.includes("bottom") ? useH - p.y - p.h : p.y;
+      return placedDisplayOutline(p, nestFrom).map(([px, py]) => [mx + px, my + py] as [number, number]);
+    });
+
+    for (let i = 0; i < sh.placed.length; i++) {
+      // Every hole stays aligned to the mirrored polygon frame
+      const pi = sh.placed[i];
+      if (pi.part.holes.length) {
+        const h = pi.part.holes[0];
+        const [hx, hy] = placedFeaturePoint(pi, h.x, h.y, nestFrom);
+        assert.ok(hx >= 0 && hx <= pi.w && hy >= 0 && hy <= pi.h, `${nestFrom}: hole stays inside mirrored bounds`);
+      }
+      for (let j = i + 1; j < sh.placed.length; j++) {
+        const dReal = polygonsMinDistance(placedPolyPoints(sh.placed[i]), placedPolyPoints(sh.placed[j]));
+        const dDisp = polygonsMinDistance(dispPolys[i], dispPolys[j]);
+        assert.ok(dReal >= 3.9, `${nestFrom}: canonical clearance violated (${dReal.toFixed(2)}mm)`);
+        assert.ok(dDisp >= 3.9, `${nestFrom}: displayed polygon crossed neighbor (${dDisp.toFixed(2)}mm)`);
+      }
+    }
+
+    // Spare toe-kicks were packed BEFORE centering, so the combined cluster is symmetrically centered
+    const rb = realSheetBounds(sh);
+    const gapL = cfg.sheetMargin + rb.minX;
+    const gapR = sh.sheetW - (cfg.sheetMargin + rb.maxX);
+    const gapB = cfg.sheetMargin + rb.minY;
+    const gapT = sh.sheetH - (cfg.sheetMargin + rb.maxY);
+    assert.ok(Math.abs(gapL - gapR) <= 0.5, `${nestFrom}: X margins balanced after spare fill (${gapL} vs ${gapR})`);
+    assert.ok(Math.abs(gapB - gapT) <= 0.5, `${nestFrom}: Y margins balanced after spare fill (${gapB} vs ${gapT})`);
+  }
+});
+
+check("Spare toe-kick fill picks the longest continuous X-vs-Y strip first, then fills shorter pockets", () => {
+  const S = {
+    ...DEFAULT_SETTINGS,
+    activeMethodId: QARNAWI_SPARE_METHOD_ID,
+    qarnawiSpareKick115Fill: true,
+    qarnawiSpareKickWidthMm: 100,
+    sheetW: 1220,
+    sheetH: 2440,
+    sheetMargin: 10,
+    partClearance: 6,
+    grainLock: false,
+  };
+  // Single main part occupies x=[0..1040], y=[0..2040] inside usable 1200x2420.
+  // Free space is an L-shape:
+  //   · Y-side tall strip: x=[1046..1200] (154mm wide) × y=[0..2420] (2420mm tall!)
+  //   · X-side short pocket: x=[0..1040] (1040mm wide) × y=[2046..2420] (374mm tall)
+  const mainPart = mkPart("MainPanel", 1040, 2040, "plywood");
+  const baseGroup: NestGroup = {
+    key: "plywood::16.5",
+    material: "plywood",
+    thickness: 16.5,
+    matId: null,
+    sheetW: 1220,
+    sheetH: 2440,
+    sheets: [
+      {
+        index: 0,
+        material: "plywood",
+        thickness: 16.5,
+        matId: null,
+        sheetW: 1220,
+        sheetH: 2440,
+        placed: [
+          {
+            part: mainPart,
+            x: 0,
+            y: 0,
+            w: 1040,
+            h: 2040,
+            rotated: false,
+            instanceKey: "plywood::16.5::MainPanel::0",
+          },
+        ],
+        offcuts: [],
+        utilization: 0,
+      },
+    ],
+    totalParts: 1,
+    unplaced: 0,
+    utilization: 0,
+  };
+  const filled = fillQarnawiSpareToeKicks(baseGroup, S);
+  const spares = filled.sheets[0].placed.filter((p) => isSpareToeKickPart(p.part));
+  assert.ok(spares.length >= 2, `expected tall Y strip + shorter X strips, got ${spares.length}`);
+  const tallY = spares.find((p) => p.h > p.w && p.h >= 2400);
+  assert.ok(tallY, `expected the longest continuous Y strip (>=2400mm tall) to be placed first, got ${JSON.stringify(spares.map((s) => ({ x: s.x, y: s.y, w: s.w, h: s.h, r: s.rotated })))}`);
+  const shortX = spares.filter((p) => p.w > p.h);
+  assert.ok(shortX.length >= 1, "expected shorter horizontal X strips to fill the remaining top pocket");
+  // Ensure no pair of placed parts overlaps
+  const all = filled.sheets[0].placed;
+  for (let i = 0; i < all.length; i++) {
+    for (let j = i + 1; j < all.length; j++) {
+      const a = all[i];
+      const b = all[j];
+      const overlap =
+        a.x < b.x + b.w - 0.01 &&
+        a.x + a.w > b.x + 0.01 &&
+        a.y < b.y + b.h - 0.01 &&
+        a.y + a.h > b.y + 0.01;
+      assert.equal(overlap, false, `parts ${a.part.name} and ${b.part.name} must not overlap`);
+    }
+  }
+});
+
+check("Bulk removal via manualSheetPlacements removes only selected spare toe kicks and preserves real parts", () => {
+  const S = {
+    ...DEFAULT_SETTINGS,
+    activeMethodId: QARNAWI_SPARE_METHOD_ID,
+    qarnawiSpareKick115Fill: true,
+    qarnawiSpareKickWidthMm: 100,
+    sheetW: 1220,
+    sheetH: 2440,
+    sheetMargin: 10,
+    partClearance: 6,
+    grainLock: false,
+  };
+  const mainPart = mkPart("RealDoor", 1040, 2040, "plywood");
+  const baseGroup: NestGroup = {
+    key: "plywood::16.5",
+    material: "plywood",
+    thickness: 16.5,
+    matId: null,
+    sheetW: 1220,
+    sheetH: 2440,
+    sheets: [
+      {
+        index: 0,
+        material: "plywood",
+        thickness: 16.5,
+        matId: null,
+        sheetW: 1220,
+        sheetH: 2440,
+        placed: [{ part: mainPart, x: 0, y: 0, w: 1040, h: 2040, rotated: false }],
+        offcuts: [],
+        utilization: 0,
+      },
+    ],
+    totalParts: 1,
+    unplaced: 0,
+    utilization: 0,
+  };
+  const filled = fillQarnawiSpareToeKicks(baseGroup, S);
+  const seeded = applyManualPlacementsToGroups([filled], undefined, S)[0];
+  const allPlaced = seeded.sheets[0].placed;
+  const realPlaced = allPlaced.find((p) => !isSpareToeKickPart(p.part))!;
+  const spares = allPlaced.filter((p) => isSpareToeKickPart(p.part));
+  assert.ok(spares.length >= 2, "need at least 2 spare kicks for bulk delete test");
+  const toDelete = spares.slice(0, 2);
+  const manual: ManualSheetPlacementMap = {
+    [realPlaced.instanceKey!]: { removed: true }, // Must be ignored! Real parts cannot be deleted.
+  };
+  for (const s of toDelete) {
+    manual[s.instanceKey!] = { removed: true };
+  }
+  const after = applyManualPlacementsToGroups([seeded], manual, S)[0];
+  const afterPlaced = after.sheets[0].placed;
+  assert.ok(
+    afterPlaced.some((p) => p.instanceKey === realPlaced.instanceKey),
+    "real cabinet part must never be removed",
+  );
+  for (const s of toDelete) {
+    assert.equal(
+      afterPlaced.some((p) => p.instanceKey === s.instanceKey),
+      false,
+      `selected spare kick ${s.instanceKey} should be removed`,
+    );
+  }
+  assert.equal(afterPlaced.length, allPlaced.length - toDelete.length);
+  assert.equal(after.sheets[0].spareKickCount, spares.length - toDelete.length);
 });
 
 async function runAsyncChecks() {

@@ -1024,6 +1024,8 @@ export function EditTab({
                         <CornerControlsPanel
                           cab={cab}
                           kickH={kickH(cab, settings)}
+                          bodyThk={settings.bodyThk}
+                          backThk={settings.backThk}
                           sheetW={settings.sheetW}
                           sheetH={settings.sheetH}
                           onUpdateCabinet={runCabinetUpdate}

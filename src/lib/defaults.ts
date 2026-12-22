@@ -284,24 +284,38 @@ export function cncMaterialCode(material: string): string {
 }
 
 /**
- * Export-safe NC filename including material name beside sheet number
- * (e.g. "Back_veneer_Sheet_1_5mm_syntec-atc.TXT").
+ * Export-safe NC filename following shop convention:
+ *  · Plywood (S): "S3 _ Sheet_3_16.5mm _Polyboard_WHITE_.TXT"
+ *  · Veneer  (V): "V1__Sheet_1 Back_veneer_Sheet_1_5mm.TXT"
+ *  · MDF     (M): "M1 _ Sheet_1_18mm _MDF_.TXT"
  */
 export function formatCncSheetFilename(
   S: Settings,
   sheet: { material: string; matId?: string | null; thickness?: number; index: number; sheetW?: number; sheetH?: number },
-  controller = "syntec-atc",
+  _controller = "syntec-atc",
   ext = ".TXT",
 ): string {
-  const matName = partMatName(S, { material: sheet.material, matId: sheet.matId ?? null });
-  const thk = sheet.thickness ? `_${sheet.thickness}mm` : "";
-  const ctrl = controller ? `_${controller}` : "";
+  const num = sheet.index + 1;
+  const code = cncMaterialCode(sheet.material);
+  const thk = sheet.thickness ? `${sheet.thickness}mm` : "";
   const cleanExt = !ext ? "" : ext.startsWith(".") ? ext : `.${ext}`;
-  const base = `${matName}_Sheet_${sheet.index + 1}${thk}${ctrl}`
-    .replace(/[^\w.-]+/g, "_")
-    .replace(/_+/g, "_")
-    .replace(/^_|_$/g, "");
-  return `${base}${cleanExt}`;
+  const sanitizeToken = (s: string) =>
+    s.replace(/[^\w.-]+/g, "_").replace(/_+/g, "_").replace(/^_|_$/g, "");
+
+  if (code === "V") {
+    const ply = plyMaterialById(S, sheet.matId ?? null);
+    const matTok =
+      ply.id === S.defaultPlyId
+        ? "Back_veneer"
+        : `Back_veneer_${sanitizeToken(ply.name)}`;
+    const thkPart = thk ? `_${thk}` : "";
+    return `${code}${num}__Sheet_${num} ${matTok}_Sheet_${num}${thkPart}${cleanExt}`;
+  }
+
+  const rawMat = partMatName(S, { material: sheet.material, matId: sheet.matId ?? null });
+  const matTok = sanitizeToken(rawMat) || code;
+  const thkPart = thk ? `_${thk}` : "";
+  return `${code}${num} _ Sheet_${num}${thkPart} _${matTok}_${cleanExt}`;
 }
 
 /**
@@ -1082,6 +1096,7 @@ export const DEFAULT_SETTINGS: Settings = {
   hiddenFrontInset: 30,
   kickInNesting: true,
   kickFitExistingSheets: true,
+  spareKickFillEnabled: true,
   qarnawiSpareKick115Fill: true,
   clampHoles: true,
   plyMaterials: defaultPlyMaterials(),

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, FileImage, Layers2, Maximize2, Paintbrush, RotateCcw, RotateCw, Ruler, X, ZoomIn, ZoomOut } from "lucide-react";
 import type { Cabinet, PanelItem, Settings } from "../types";
-import { backThkOf, collectDoorObstacleBands, columnFaceWidth, columnHasDrawers, columnLayout, coverPanelDims, doorDims, drawerBank, effectiveHasBack, effectiveHingeCount, hingeCupYs, isNarrowEmptyCabinet, kickH, mdfBanded, railShelfYs, resolveHiddenDrawerBox, resolvedBottomRailDepth, resolvedTopRailDepth, solveMdfHingePositions, stackOn, stackedHeights } from "../lib/model";
+import { backThkOf, collectDoorObstacleBands, columnFaceWidth, columnHasDrawers, columnLayout, coverPanelDims, doorDims, drawerBank, effectiveHasBack, effectiveHingeCount, hingeCupYs, isCorner, isNarrowEmptyCabinet, kickH, mdfBanded, railShelfYs, resolveHiddenDrawerBox, resolvedBottomRailDepth, resolvedTopRailDepth, solveMdfHingePositions, stackOn, stackedHeights } from "../lib/model";
 import { Btn, Empty } from "../components/ui";
 import { CabinetMaterialStudio } from "../components/CabinetMaterialStudio";
 import { downloadRaw, frontElevationDxf, frontElevationHtml, openPrintWindow } from "../lib/export";
@@ -1123,6 +1123,8 @@ export function buildFrontSvg(cabs: Cabinet[], S: Settings, opts?: SvgOpts, pane
     if (selA || selB)
       out += `<rect x="${f(x + 4)}" y="${f(top + 4)}" width="18" height="18" rx="4" fill="${selA ? pal.carcassStroke : pal.selB}"/><text x="${f(x + 13)}" y="${f(top + 18)}" fill="${pal.badgeText}" font-size="12" font-weight="700" text-anchor="middle">${selA ? "A" : "B"}</text>`;
     if (kick > 0) out += `<rect x="${f(x)}" y="${f(floor - kick * sc)}" width="${f(cw)}" height="${f(kick * sc)}" fill="url(#kickhatch)" stroke="${pal.kickStroke}"/>`;
+    const isPolyCorner = isCorner(cab.type) && cab.cornerSpec?.style !== "blindBase";
+    const isCornerH33 = isPolyCorner && cab.cornerSpec?.constructionMethod === "h-minus-33";
 
     let y0 = 0;
     cab.rows.forEach((row, ri) => {
@@ -1521,6 +1523,39 @@ export function buildFrontSvg(cabs: Cabinet[], S: Settings, opts?: SvgOpts, pane
       });
     }
 
+    // ---- polygon corner W−33 / H−33 joint frame + badge layered above closed doors ----
+    if (isPolyCorner) {
+      const Tpx = Math.max(2.2, S.bodyThk * sc);
+      const boxTopY = top;
+      const boxBotY = floor - kick * sc;
+      const boxHpx = Math.max(8, boxBotY - boxTopY);
+      const boxH = Math.max(40, Math.round((cab.height - kick) * 10) / 10);
+      const d2T = Math.round(S.bodyThk * 2 * 10) / 10;
+      const sideH = Math.max(40, Math.round((boxH - d2T) * 10) / 10);
+      const capColor = isCornerH33 ? "#0284c7" : "#64748b";
+      const capFill = isCornerH33 ? "rgba(14,165,233,0.34)" : "rgba(100,116,139,0.22)";
+      const wallColor = isCornerH33 ? "#d97706" : "#059669";
+      const wallFill = isCornerH33 ? "rgba(245,158,11,0.26)" : "rgba(16,185,129,0.22)";
+      if (isCornerH33) {
+        out += `<rect x="${f(x)}" y="${f(boxTopY)}" width="${f(cw)}" height="${f(Tpx)}" fill="${capFill}" stroke="${capColor}" stroke-width="1.3"/>`;
+        out += `<rect x="${f(x)}" y="${f(boxBotY - Tpx)}" width="${f(cw)}" height="${f(Tpx)}" fill="${capFill}" stroke="${capColor}" stroke-width="1.3"/>`;
+        out += `<rect x="${f(x)}" y="${f(boxTopY + Tpx)}" width="${f(Tpx)}" height="${f(Math.max(2, boxHpx - 2 * Tpx))}" fill="${wallFill}" stroke="${wallColor}" stroke-width="1.3"/>`;
+        out += `<rect x="${f(x + cw - Tpx)}" y="${f(boxTopY + Tpx)}" width="${f(Tpx)}" height="${f(Math.max(2, boxHpx - 2 * Tpx))}" fill="${wallFill}" stroke="${wallColor}" stroke-width="1.3"/>`;
+      } else {
+        out += `<rect x="${f(x)}" y="${f(boxTopY)}" width="${f(Tpx)}" height="${f(boxHpx)}" fill="${wallFill}" stroke="${wallColor}" stroke-width="1.3"/>`;
+        out += `<rect x="${f(x + cw - Tpx)}" y="${f(boxTopY)}" width="${f(Tpx)}" height="${f(boxHpx)}" fill="${wallFill}" stroke="${wallColor}" stroke-width="1.3"/>`;
+        out += `<rect x="${f(x + Tpx)}" y="${f(boxTopY)}" width="${f(Math.max(4, cw - 2 * Tpx))}" height="${f(Tpx)}" fill="${capFill}" stroke="${capColor}" stroke-width="1.3"/>`;
+        out += `<rect x="${f(x + Tpx)}" y="${f(boxBotY - Tpx)}" width="${f(Math.max(4, cw - 2 * Tpx))}" height="${f(Tpx)}" fill="${capFill}" stroke="${capColor}" stroke-width="1.3"/>`;
+      }
+      if (cw >= 74 && boxHpx >= 60) {
+        const badgeLbl = isCornerH33 ? `H−${d2T} · SIDES ${sideH}` : `W−${d2T} · SIDES ${boxH}`;
+        const bw = Math.min(cw - 12, Math.max(76, badgeLbl.length * 5.8 + 12));
+        const by = boxTopY + Tpx + 8;
+        out += `<rect x="${f(x + cw / 2 - bw / 2)}" y="${f(by)}" width="${f(bw)}" height="16" rx="3" fill="${pal.jointBg}" stroke="${isCornerH33 ? capColor : wallColor}" stroke-width="1.1" opacity="0.96"/>`;
+        out += `<text x="${f(x + cw / 2)}" y="${f(by + 11.2)}" fill="${isCornerH33 ? capColor : wallColor}" font-size="8.5" font-weight="700" text-anchor="middle">${badgeLbl}</text>`;
+      }
+    }
+
     // ---- cover panels (L / R only in the FRONT view) ----
     // Top/Bottom covers are horizontal panels (width × DEEP) — they are NOT
     // visible in a front elevation, so they are not drawn here (they still
@@ -1552,8 +1587,11 @@ export function buildFrontSvg(cabs: Cabinet[], S: Settings, opts?: SvgOpts, pane
         : "";
     const noBackTag = !effectiveHasBack(cab) ? " · NO BACK" : "";
     const typeTag = getCabinetTypePrintLabel(cab.type);
+    const cornerMethodTag = isPolyCorner
+      ? ` · ${isCornerH33 ? `H−${Math.round(S.bodyThk * 2 * 10) / 10} (full T/B)` : `W−${Math.round(S.bodyThk * 2 * 10) / 10} (inset T/B)`}`
+      : "";
     out += `<text x="${f(x + cw / 2)}" y="${f(top - 26)}" fill="${pal.titleColor}" font-size="13" font-weight="700" text-anchor="middle">${esc(cab.name)}${cab.qty > 1 ? ` ×${cab.qty}` : ""} · ${esc(typeTag)}</text>`;
-    out += `<text x="${f(x + cw / 2)}" y="${f(top - 10)}" fill="${pal.subLabelColor}" font-size="9.5" text-anchor="middle">${cab.width}×${cab.height}×${cab.depth}${cab.isKitchen ? " · K" : ""}${railTag}${noBackTag}${cab.type === "L" || cab.type === "C" ? ` · ${cab.type}-notch` : ""}</text>`;
+    out += `<text x="${f(x + cw / 2)}" y="${f(top - 10)}" fill="${pal.subLabelColor}" font-size="9.5" text-anchor="middle">${cab.width}×${cab.height}×${cab.depth}${cab.isKitchen ? " · K" : ""}${cornerMethodTag}${railTag}${noBackTag}${cab.type === "L" || cab.type === "C" ? ` · ${cab.type}-notch` : ""}</text>`;
     out += dim(x, floor + 30, x + cw, floor + 30, `${cab.width}`, pal.dimMain);
     if (!arranged && ci === pos.length - 1) out += dim(x + cw + 24, floor, x + cw + 24, top, `${cab.height}`, pal.dimHeight, "v");
     if (arranged) out += dim(x + cw + 18, floor, x + cw + 18, top, `${cab.height}`, pal.dimHeight, "v");
@@ -1708,13 +1746,40 @@ export function buildSideSvg(cabs: Cabinet[], S: Settings, panels: PanelItem[] =
         out += `<rect x="${f(x)}" y="${f(bodyTop)}" width="${f(topR)}" height="${f(Tpx)}" fill="${pal.colDividerFill}" stroke="${pal.carcassStroke}" stroke-width="1"/>`;
         out += `<rect x="${f(x + bodyW - topR)}" y="${f(bodyTop)}" width="${f(topR)}" height="${f(Tpx)}" fill="${pal.colDividerFill}" stroke="${pal.carcassStroke}" stroke-width="1"/>`;
       } else {
-        out += `<rect x="${f(x)}" y="${f(bodyTop)}" width="${f(bodyW)}" height="${f(Tpx)}" fill="${pal.colDividerFill}" stroke="${pal.carcassStroke}" stroke-width="0.9"/>`;
+        const isSidePolyCorner = isCorner(cab.type) && cab.cornerSpec?.style !== "blindBase";
+        const isSideH33 = isSidePolyCorner && cab.cornerSpec?.constructionMethod === "h-minus-33";
+        const capFill = isSideH33 ? "rgba(14,165,233,0.34)" : pal.colDividerFill;
+        const capStroke = isSideH33 ? "#0284c7" : pal.carcassStroke;
+        const capX = isSidePolyCorner && !isSideH33 ? x + Tpx : x;
+        const capW = isSidePolyCorner && !isSideH33 ? Math.max(4, bodyW - 2 * Tpx) : bodyW;
+        out += `<rect x="${f(capX)}" y="${f(bodyTop)}" width="${f(capW)}" height="${f(Tpx)}" fill="${capFill}" stroke="${capStroke}" stroke-width="${isSidePolyCorner ? "1.1" : "0.9"}"/>`;
       }
       if (cab.bottomPanelMode === "rails") {
         out += `<rect x="${f(x)}" y="${f(bodyBot - Tpx)}" width="${f(botR)}" height="${f(Tpx)}" fill="${pal.colDividerFill}" stroke="${pal.carcassStroke}" stroke-width="1"/>`;
         out += `<rect x="${f(x + bodyW - botR)}" y="${f(bodyBot - Tpx)}" width="${f(botR)}" height="${f(Tpx)}" fill="${pal.colDividerFill}" stroke="${pal.carcassStroke}" stroke-width="1"/>`;
       } else {
-        out += `<rect x="${f(x)}" y="${f(bodyBot - Tpx)}" width="${f(bodyW)}" height="${f(Tpx)}" fill="${pal.colDividerFill}" stroke="${pal.carcassStroke}" stroke-width="0.9"/>`;
+        const isSidePolyCorner = isCorner(cab.type) && cab.cornerSpec?.style !== "blindBase";
+        const isSideH33 = isSidePolyCorner && cab.cornerSpec?.constructionMethod === "h-minus-33";
+        const capFill = isSideH33 ? "rgba(14,165,233,0.34)" : pal.colDividerFill;
+        const capStroke = isSideH33 ? "#0284c7" : pal.carcassStroke;
+        const capX = isSidePolyCorner && !isSideH33 ? x + Tpx : x;
+        const capW = isSidePolyCorner && !isSideH33 ? Math.max(4, bodyW - 2 * Tpx) : bodyW;
+        out += `<rect x="${f(capX)}" y="${f(bodyBot - Tpx)}" width="${f(capW)}" height="${f(Tpx)}" fill="${capFill}" stroke="${capStroke}" stroke-width="${isSidePolyCorner ? "1.1" : "0.9"}"/>`;
+        if (isSidePolyCorner) {
+          const wallColor = isSideH33 ? "#d97706" : "#059669";
+          const wallY = isSideH33 ? bodyTop + Tpx : bodyTop;
+          const wallH = isSideH33 ? Math.max(4, bodyBot - bodyTop - 2 * Tpx) : Math.max(4, bodyBot - bodyTop);
+          const boxH = Math.max(40, Math.round((Hc - kick) * 10) / 10);
+          const sideH = isSideH33 ? Math.max(40, Math.round((boxH - 2 * S.bodyThk) * 10) / 10) : boxH;
+          out += `<line x1="${f(x + bodyW - Tpx / 2)}" y1="${f(wallY)}" x2="${f(x + bodyW - Tpx / 2)}" y2="${f(wallY + wallH)}" stroke="${wallColor}" stroke-width="2" stroke-dasharray="${isSideH33 ? "none" : "5 3"}"/>`;
+          if (bodyW >= 68 && wallH >= 48) {
+            const lbl = isSideH33 ? `H−${Math.round(S.bodyThk * 2 * 10) / 10} · Wall ${sideH}` : `W−${Math.round(S.bodyThk * 2 * 10) / 10} · Wall ${sideH}`;
+            const bw = Math.min(bodyW - 10, Math.max(76, lbl.length * 5.6 + 10));
+            const by = wallY + wallH / 2 - 8;
+            out += `<rect x="${f(x + bodyW / 2 - bw / 2)}" y="${f(by)}" width="${f(bw)}" height="16" rx="3" fill="${pal.jointBg}" stroke="${wallColor}" stroke-width="1" opacity="0.94"/>`;
+            out += `<text x="${f(x + bodyW / 2)}" y="${f(by + 11)}" fill="${wallColor}" font-size="8.2" font-weight="700" text-anchor="middle">${lbl}</text>`;
+          }
+        }
       }
     }
     // overlay front plane (door / drawer faces)
@@ -1777,8 +1842,12 @@ export function buildSideSvg(cabs: Cabinet[], S: Settings, panels: PanelItem[] =
         ? ` · T2×${Math.round(resolvedTopRailDepth(cab))}`
         : "";
     const sideTypeTag = getCabinetTypePrintLabel(cab.type);
+    const sideCornerTag =
+      isCorner(cab.type) && cab.cornerSpec?.style !== "blindBase"
+        ? ` · ${cab.cornerSpec?.constructionMethod === "h-minus-33" ? `H−${Math.round(S.bodyThk * 2 * 10) / 10} (full T/B)` : `W−${Math.round(S.bodyThk * 2 * 10) / 10} (inset T/B)`}`
+        : "";
     out += `<text x="${f(x + dw / 2)}" y="${f(top - 26)}" fill="${pal.titleColor}" font-size="13" font-weight="700" text-anchor="middle">${esc(cab.name)}${cab.qty > 1 ? ` ×${cab.qty}` : ""} · ${esc(sideTypeTag)}</text>`;
-    out += `<text x="${f(x + dw / 2)}" y="${f(top - 10)}" fill="${pal.subLabelColor}" font-size="9.5" text-anchor="middle">D ${Math.round(D)} × H ${Math.round(Hc)} · W ${Math.round(cab.width)}${sideRailNote}${!effectiveHasBack(cab) ? " · NO BACK" : ""}</text>`;
+    out += `<text x="${f(x + dw / 2)}" y="${f(top - 10)}" fill="${pal.subLabelColor}" font-size="9.5" text-anchor="middle">D ${Math.round(D)} × H ${Math.round(Hc)} · W ${Math.round(cab.width)}${sideCornerTag}${sideRailNote}${!effectiveHasBack(cab) ? " · NO BACK" : ""}</text>`;
     out += dim(x, floor + 30, x + dw, floor + 30, `${Math.round(D)}`, pal.dimMain);
     if (ci === pos.length - 1) out += dim(x + dw + 24, floor, x + dw + 24, top, `${Math.round(Hc)}`, pal.dimHeight, "v");
   });

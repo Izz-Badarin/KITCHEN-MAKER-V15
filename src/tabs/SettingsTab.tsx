@@ -13,6 +13,7 @@ import { Tags } from "lucide-react";
 import { ATC_MM_PER_SECOND_TO_MM_PER_MINUTE, ATC_OPERATION_TOOLING_RULES_ID, ATC_T4_CUT_TOOL_NUMBER, ATC_TDB_GROUP_NOTES, ATC_TDB_TOOL_LIBRARY_ID, MIN_CNC_FEED_RATE, MIN_CNC_PLUNGE_RATE, createSyntecAtcProfile } from "../lib/atcTools";
 import { ARTCAM_TDB_TOOL_LIBRARY_ID, createArtcamTdbProfile, parseArtcamTdb, type ArtcamTdbGroup } from "../lib/artcamTdb";
 import { cncProgramFormatLabel } from "../lib/gcode";
+import { QARNAWI_SPARE_METHOD_ID, isSpareToeKickFillEnabled, resolveSpareToeKickWidthMm } from "../lib/nesting";
 
 const MATERIALS: { color: keyof Settings; opacity: keyof Settings; label: string }[] = [
   { color: "colorPlywood", opacity: "opacityPlywood", label: "Plywood / carcass" },
@@ -626,16 +627,62 @@ export function SettingsTab({
                       Prevent extra sheets (defer leftovers)
                     </label>
                   </Field>
-                  <Field label="Spare 115mm toe kicks (محمد القرناوي)">
-                    <label className="flex items-center gap-2 inp !py-2 cursor-pointer text-[13px] text-ink-200">
-                      <input
-                        type="checkbox"
-                        className="chk"
-                        checked={settings.qarnawiSpareKick115Fill !== false}
-                        onChange={(e) => setSettings({ ...settings, qarnawiSpareKick115Fill: e.target.checked })}
-                      />
-                      Auto-fill leftover plywood (115mm × ≥400mm)
-                    </label>
+                  <Field label="Spare toe kicks (remnant fill)">
+                    {(() => {
+                      const spareOn = isSpareToeKickFillEnabled(settings);
+                      const activeW = resolveSpareToeKickWidthMm(settings);
+                      const methodDefaultW = settings.activeMethodId === QARNAWI_SPARE_METHOD_ID ? 115 : 100;
+                      const isCustomW = settings.spareKickWidthMm !== undefined;
+                      return (
+                        <div className="space-y-1.5">
+                          <div className="flex items-center gap-2">
+                            <label className="flex flex-1 items-center gap-2 inp !py-2 cursor-pointer text-[13px] text-ink-200">
+                              <input
+                                type="checkbox"
+                                className="chk"
+                                checked={spareOn}
+                                onChange={(e) => {
+                                  const next = e.target.checked;
+                                  setSettings({
+                                    ...settings,
+                                    spareKickFillEnabled: next,
+                                    qarnawiSpareKick115Fill: next,
+                                  });
+                                }}
+                              />
+                              Auto-fill ({activeW}mm × ≥400mm)
+                            </label>
+                            <div className="flex items-center gap-1 shrink-0" title="Spare toe-kick strip width in mm (100mm default · 115mm for محمد القرناوي)">
+                              <Num
+                                className="!w-16 !py-2 text-center"
+                                min={40}
+                                max={300}
+                                step={5}
+                                disabled={!spareOn}
+                                value={activeW}
+                                onChange={(v) => {
+                                  const clamped = Math.max(40, Math.min(300, Math.round(v)));
+                                  setSettings({ ...settings, spareKickWidthMm: clamped });
+                                }}
+                              />
+                              <span className="text-[11px] text-ink-400">mm</span>
+                            </div>
+                          </div>
+                          <div className="flex items-center justify-between text-[10.5px] text-ink-400">
+                            <span>Default: 100mm all methods · 115mm محمد القرناوي</span>
+                            {isCustomW && (
+                              <button
+                                type="button"
+                                className="text-sky-600 hover:underline dark:text-sky-400"
+                                onClick={() => setSettings({ ...settings, spareKickWidthMm: undefined })}
+                              >
+                                Reset ({methodDefaultW}mm)
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </Field>
                   <Field label="Nesting from">
                     <select className="inp" value={settings.nestFrom} onChange={(e) => setSettings({ ...settings, nestFrom: e.target.value as Settings["nestFrom"] })}>

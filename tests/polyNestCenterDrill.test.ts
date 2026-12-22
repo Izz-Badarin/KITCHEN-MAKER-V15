@@ -32,6 +32,7 @@ function baseSettings(overrides: Partial<Settings> = {}): Settings {
     maxSheets: 10,
     nestDirection: "X",
     grainLock: false,
+    spareKickFillEnabled: false,
     cncSimulation: {
       ...DEFAULT_SETTINGS.cncSimulation,
       cutBitMode: "manual",

@@ -13,6 +13,7 @@ const settings: Settings = {
   partClearance: 4.1,
   maxSheets: 10,
   nestDirection: "X",
+  spareKickFillEnabled: false,
 };
 
 function part(name: string, w: number, h: number, noRotate = false): Part {
@@ -490,7 +491,7 @@ void runNesting(lockedParts, { ...settings, maxSheets: 1 }, () => {}, () => fals
         assert.equal(offcutGroup.sheets[1]?.isOffcut ?? false, false, "overflow part moves onto a standard full stock sheet");
 
         // Adaptive per-sheet 10mm Bottom & Left margin tests (strict zero extra sheets)
-        const stdSettings: Settings = { ...DEFAULT_SETTINGS, maxSheets: 10 };
+        const stdSettings: Settings = { ...DEFAULT_SETTINGS, maxSheets: 10, spareKickFillEnabled: false };
         // 1. Tight sheet (1210 x 2430 on 1220 x 2440) MUST stay on 1 sheet with >= 4.1mm clearances
         const fullTightGroup = nestParts([part("Full Tight", 1210, 2430)], stdSettings)[0];
         assert.equal(fullTightGroup.unplaced, 0, "full tight 1210x2430 panel fits");
@@ -554,7 +555,7 @@ void runNesting(lockedParts, { ...settings, maxSheets: 1 }, () => {}, () => fals
 
         // Main panel leaves a 1210 × 210mm pocket on a 1220 × 2440 sheet (usable ≈ 1211.8 × 2431.8)
         // Toe kicks: two 590×100 + one 800×100 + one 1150×180 continuous plinth -> overflow when forced
-        const capSettings: Settings = { ...DEFAULT_SETTINGS, sheetW: 1220, sheetH: 2440, sheetMargin: 4.1, partClearance: 6.01, maxSheets: 10, kickInNesting: true };
+        const capSettings: Settings = { ...DEFAULT_SETTINGS, sheetW: 1220, sheetH: 2440, sheetMargin: 4.1, partClearance: 6.01, maxSheets: 10, kickInNesting: true, spareKickFillEnabled: false };
         const capMain = part("Main Body Panel", 1210, 2210);
         const capKickA: Part = { ...part("Toe kick front", 800, 100), cabId: "cab-1", cabName: "B1" };
         const capKickB: Part = { ...part("Toe kick side", 590, 100), cabId: "cab-1", cabName: "B1" };

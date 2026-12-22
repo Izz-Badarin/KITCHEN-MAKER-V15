@@ -637,6 +637,50 @@ function allowedRotationsForPart(part: Part, canRotate: boolean): RotDeg[] {
   return part.w === part.h ? [0] : [0, 90];
 }
 
+interface DiagEdge {
+  p1: Pt;
+  p2: Pt;
+  dx: number;
+  dy: number;
+  len: number;
+  ux: number;
+  uy: number;
+  /** Outward unit normal pointing outside the polygon. */
+  nx: number;
+  ny: number;
+}
+
+function extractDiagonalEdges(poly: Pt[]): DiagEdge[] {
+  const n = poly.length;
+  if (n < 3) return [];
+  const sa = polygonSignedArea(poly);
+  const sign = sa >= 0 ? 1 : -1;
+  const out: DiagEdge[] = [];
+  for (let i = 0; i < n; i++) {
+    const p1 = poly[i];
+    const p2 = poly[(i + 1) % n];
+    const dx = p2[0] - p1[0];
+    const dy = p2[1] - p1[1];
+    const len = Math.hypot(dx, dy);
+    if (len < 20 || Math.abs(dx) <= 2 || Math.abs(dy) <= 2) continue;
+    const ux = dx / len;
+    const uy = dy / len;
+    // Outward normal for CCW polygon (sa > 0) is (uy, -ux); flip for CW
+    out.push({
+      p1,
+      p2,
+      dx,
+      dy,
+      len,
+      ux,
+      uy,
+      nx: uy * sign,
+      ny: -ux * sign,
+    });
+  }
+  return out;
+}
+
 function findBestPolyPlacement(
   part: Part,
   canRotate: boolean,
@@ -654,6 +698,7 @@ function findBestPolyPlacement(
   let best: { x: number; y: number; w: number; h: number; rotDeg: RotDeg; score: number } | null = null;
   const maxPolyAnchors = 160;
   const maxRectAnchors = 90;
+  const maxPairedAnchors = 80;
 
   for (const rotDeg of rots) {
     const rawLocal = partRotatedOutline(part, rotDeg);
@@ -668,10 +713,12 @@ function findBestPolyPlacement(
     const validMaxX = maxX - localW;
     const validMaxY = maxY - localH;
 
-    // Separate protected polygon interlocking anchors from standard rect/sheet anchors
-    // so capping on large mixed sheets never drops angled edge-normal or concave-void candidates.
+    // Separate protected angled-pair anchors and polygon interlocking anchors from standard rect/sheet anchors
+    // so capping on large mixed sheets never drops face-to-face diagonal pairs or concave-void candidates.
+    const pairedAnchors: Pt[] = [];
     const polyAnchors: Pt[] = [];
     const rectAnchors: Pt[] = [];
+    const candDiagEdges = candIsPoly ? extractDiagonalEdges(localPoly) : [];
     const seen = new Set<string>();
     const pushTo = (target: Pt[], ax: number, ay: number) => {
       if (!Number.isFinite(ax) || !Number.isFinite(ay)) return;
@@ -684,6 +731,7 @@ function findBestPolyPlacement(
     };
     const pushAnchor = (ax: number, ay: number) => pushTo(rectAnchors, ax, ay);
     const pushPolyAnchor = (ax: number, ay: number) => pushTo(polyAnchors, ax, ay);
+    const pushPairedAnchor = (ax: number, ay: number) => pushTo(pairedAnchors, ax, ay);
 
     // 1. Sheet corners
     pushAnchor(minX, minY);
@@ -756,6 +804,39 @@ function findBestPolyPlacement(
         }
         // 2d. Match candidate polygon vertices against existing AABB corners (for placing triangle into corner void)
         if (candIsPoly && (ex.isPoly || !largeSheet)) {
+          if (ex.isPoly && candDiagEdges.length > 0) {
+            // Angled front-to-front parallel pairing (180° / complementary orthogonal orientations)
+            const exDiagEdges = extractDiagonalEdges(ex.poly);
+            for (const ec of candDiagEdges) {
+              for (const ee of exDiagEdges) {
+                // Parallel & facing each other (outward normals oppose: dot < -0.92, sin < 0.08)
+                const cross = Math.abs(ec.ux * ee.uy - ec.uy * ee.ux);
+                const normalDot = ec.nx * ee.nx + ec.ny * ee.ny;
+                if (cross > 0.08 || normalDot > -0.92) continue;
+                const cMidX = (ec.p1[0] + ec.p2[0]) / 2;
+                const cMidY = (ec.p1[1] + ec.p2[1]) / 2;
+                const eMidX = (ee.p1[0] + ee.p2[0]) / 2;
+                const eMidY = (ee.p1[1] + ee.p2[1]) / 2;
+                const gapOffsetX = ee.nx * (clr + 0.05);
+                const gapOffsetY = ee.ny * (clr + 0.05);
+                // Exact midpoint-to-midpoint facing pair
+                pushPairedAnchor(eMidX + gapOffsetX - cMidX, eMidY + gapOffsetY - cMidY);
+                // Endpoint-to-endpoint alignments along the shared diagonal direction
+                pushPairedAnchor(ee.p1[0] + gapOffsetX - ec.p1[0], ee.p1[1] + gapOffsetY - ec.p1[1]);
+                pushPairedAnchor(ee.p1[0] + gapOffsetX - ec.p2[0], ee.p1[1] + gapOffsetY - ec.p2[1]);
+                pushPairedAnchor(ee.p2[0] + gapOffsetX - ec.p1[0], ee.p2[1] + gapOffsetY - ec.p1[1]);
+                pushPairedAnchor(ee.p2[0] + gapOffsetX - ec.p2[0], ee.p2[1] + gapOffsetY - ec.p2[1]);
+                // Slight tangential slides along the diagonal to nest snugly against adjacent walls
+                for (const slideFrac of [-0.25, 0.25, -0.5, 0.5]) {
+                  const sd = slideFrac * Math.min(ec.len, ee.len);
+                  pushPairedAnchor(
+                    eMidX + ee.ux * sd + gapOffsetX - cMidX,
+                    eMidY + ee.uy * sd + gapOffsetY - cMidY,
+                  );
+                }
+              }
+            }
+          }
           for (let ci = 0; ci < localPoly.length; ci++) {
             const [cx, cy] = localPoly[ci];
             pushPolyAnchor(eb.maxX + clr - cx, eb.minY - cy);
@@ -789,6 +870,10 @@ function findBestPolyPlacement(
       }
     }
 
+    if (pairedAnchors.length > maxPairedAnchors) {
+      pairedAnchors.sort((a, b) => (a[1] + a[0] * 0.6) - (b[1] + b[0] * 0.6));
+      pairedAnchors.length = maxPairedAnchors;
+    }
     if (polyAnchors.length > maxPolyAnchors) {
       polyAnchors.sort((a, b) => (a[1] + a[0] * 0.6) - (b[1] + b[0] * 0.6));
       polyAnchors.length = maxPolyAnchors;
@@ -797,7 +882,7 @@ function findBestPolyPlacement(
       rectAnchors.sort((a, b) => (a[1] + a[0] * 0.6) - (b[1] + b[0] * 0.6));
       rectAnchors.length = maxRectAnchors;
     }
-    const anchors = polyAnchors.length ? [...polyAnchors, ...rectAnchors] : rectAnchors;
+    const anchors = [...pairedAnchors, ...polyAnchors, ...rectAnchors];
 
     for (let ai = 0; ai < anchors.length; ai++) {
       const [ax, ay] = anchors[ai];
@@ -808,15 +893,32 @@ function findBestPolyPlacement(
       const nextMaxX = Math.max(curMaxX, sx + localW);
       const nextMaxY = Math.max(curMaxY, sy + localH);
       const bboxArea = (nextMaxX - minX) * (nextMaxY - minY);
-      // Small bonus for tucking inside an existing polygon's AABB void
+      // Small bonus for tucking inside an existing polygon's AABB void + angled front-to-front pairing
       let inVoidBonus = 0;
+      let pairBonus = 0;
       for (let ei = 0; ei < existing.length; ei++) {
         const eb = existing[ei].bounds;
         const ox = Math.min(sx + localW, eb.maxX) - Math.max(sx, eb.minX);
         const oy = Math.min(sy + localH, eb.maxY) - Math.max(sy, eb.minY);
-        if (ox > 1 && oy > 1) inVoidBonus += ox * oy * 0.02;
+        if (ox > 1 && oy > 1) inVoidBonus += ox * oy * 0.05;
+        if (candDiagEdges.length > 0 && existing[ei].isPoly) {
+          const exDiag = extractDiagonalEdges(existing[ei].poly);
+          for (const ec of candDiagEdges) {
+            const cMidX = sx + (ec.p1[0] + ec.p2[0]) / 2;
+            const cMidY = sy + (ec.p1[1] + ec.p2[1]) / 2;
+            for (const ee of exDiag) {
+              const cross = Math.abs(ec.ux * ee.uy - ec.uy * ee.ux);
+              const nDot = ec.nx * ee.nx + ec.ny * ee.ny;
+              if (cross > 0.08 || nDot > -0.92) continue;
+              const d = Math.sqrt(pointToSegmentDistSq(cMidX, cMidY, ee.p1[0], ee.p1[1], ee.p2[0], ee.p2[1]));
+              if (d <= clr + 10) {
+                pairBonus += Math.min(ec.len, ee.len) * 140;
+              }
+            }
+          }
+        }
       }
-      const score = bboxArea * 2 + (sy + localH * 0.5) * 40 + (sx + localW * 0.5) * 18 - inVoidBonus;
+      const score = bboxArea * 2 + (sy + localH * 0.5) * 40 + (sx + localW * 0.5) * 18 - inVoidBonus - pairBonus;
       if (!best || score < best.score) {
         const dims = rotatedDims(part.w, part.h, rotDeg);
         best = { x: sx + shiftX, y: sy + shiftY, w: dims.w, h: dims.h, rotDeg, score };
@@ -927,7 +1029,7 @@ export function compactSheetsWithPolygonInterlock(
   if (changed) {
     nonEmpty.forEach((s, idx) => {
       s.index = idx;
-      s.usedArea = s.placed.reduce((sum, p) => sum + p.w * p.h, 0);
+      s.usedArea = s.placed.reduce((sum, p) => sum + partRealArea(p.part), 0);
     });
   }
   return { sheets: nonEmpty, changed };
@@ -955,12 +1057,21 @@ export function repackGroupWithPolygons(
 
   const sample = existingSheets[0];
   const strategies: ((a: PlacedPart, b: PlacedPart) => number)[] = [
-    // True non-rectangular polygons first (largest real area), then rectangles
-    (a, b) =>
-      Number(isNonRectPolygonPart(b.part)) - Number(isNonRectPolygonPart(a.part)) ||
-      partRealArea(b.part) - partRealArea(a.part),
+    // Diagonal/angled polygons first (largest real area), so matching corner tops/bottoms/shelves pair front-to-front
+    (a, b) => {
+      const da = isNonRectPolygonPart(a.part) && extractDiagonalEdges(partBaseOutline(a.part)).length > 0 ? 1 : 0;
+      const db = isNonRectPolygonPart(b.part) && extractDiagonalEdges(partBaseOutline(b.part)).length > 0 ? 1 : 0;
+      return db - da ||
+        Number(isNonRectPolygonPart(b.part)) - Number(isNonRectPolygonPart(a.part)) ||
+        partRealArea(b.part) - partRealArea(a.part);
+    },
     // Pure real area descending
     (a, b) => partRealArea(b.part) - partRealArea(a.part),
+    // True non-rectangular polygons first (real area desc, then bbox max side desc)
+    (a, b) =>
+      Number(isNonRectPolygonPart(b.part)) - Number(isNonRectPolygonPart(a.part)) ||
+      Math.max(b.part.w, b.part.h) - Math.max(a.part.w, a.part.h) ||
+      partRealArea(b.part) - partRealArea(a.part),
   ];
 
   const baseBBox = existingSheets.reduce((sum, s) => sum + sheetBBoxArea(s), 0);
@@ -1058,7 +1169,7 @@ export function repackGroupWithPolygons(
     if (failed) continue;
     const candSheets = openSheets.map((o, idx) => {
       o.sheet.index = idx;
-      o.sheet.usedArea = o.sheet.placed.reduce((sum, p) => sum + p.w * p.h, 0);
+      o.sheet.usedArea = o.sheet.placed.reduce((sum, p) => sum + partRealArea(p.part), 0);
       return o.sheet;
     });
     const candBBox = candSheets.reduce((sum, s) => sum + sheetBBoxArea(s), 0);

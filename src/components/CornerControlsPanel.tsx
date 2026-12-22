@@ -25,6 +25,8 @@ import { CornerSideCalcFields } from "./CornerSideCalcFields";
 interface Props {
   cab: Cabinet;
   kickH: number;
+  bodyThk?: number;
+  backThk?: number;
   sheetW?: number;
   sheetH?: number;
   onUpdateCabinet: (fn: (c: Cabinet) => Cabinet) => void;
@@ -83,7 +85,7 @@ const StyleThumb: React.FC<{ style: CornerCabinetStyle; active: boolean }> = ({ 
   );
 };
 
-export const CornerControlsPanel: React.FC<Props> = ({ cab, kickH, sheetW, sheetH, onUpdateCabinet }) => {
+export const CornerControlsPanel: React.FC<Props> = ({ cab, kickH, bodyThk = 16.5, backThk = 5, sheetW, sheetH, onUpdateCabinet }) => {
   const [editorOpen, setEditorOpen] = useState(false);
 
   const spec = useMemo<CornerCabinetSpec>(() => {
@@ -427,6 +429,79 @@ export const CornerControlsPanel: React.FC<Props> = ({ cab, kickH, sheetW, sheet
               ? "Top & Bottom keep full outer polygon · Sides & walls = H − 2×T"
               : "Sides & walls keep full height · Top & Bottom inset by T"}
           </div>
+          {(() => {
+            const boxH = Math.max(40, Math.round((cab.height - kickH) * 10) / 10);
+            const deduct2T = Math.round(bodyThk * 2 * 10) / 10;
+            const sideH = Math.max(40, Math.round((boxH - deduct2T) * 10) / 10);
+            const isH33 = (spec.constructionMethod ?? "w-minus-33") === "h-minus-33";
+            const plyBack = cab.backMaterial === "plywood";
+            // Live cross-section schematic (side elevation of carcass joint: top/bottom vs side walls)
+            const topBotColor = isH33 ? "#0284c7" : "#64748b";
+            const topBotFill = isH33 ? "rgba(14,165,233,0.34)" : "rgba(100,116,139,0.22)";
+            const sideColor = isH33 ? "#d97706" : "#059669";
+            const sideFill = isH33 ? "rgba(245,158,11,0.28)" : "rgba(16,185,129,0.26)";
+            return (
+              <div className="mt-1.5 flex items-center gap-2 rounded border border-slate-200/70 bg-white/85 p-1.5 dark:border-white/[0.06] dark:bg-[#0b121e]/70">
+                <svg
+                  viewBox="0 0 116 68"
+                  className="h-[58px] w-[100px] shrink-0"
+                  role="img"
+                  aria-label={isH33 ? "H minus 33 section diagram: full top and bottom capping shortened sides" : "W minus 33 section diagram: full height sides clamping inset top and bottom"}
+                >
+                  {isH33 ? (
+                    <>
+                      {/* Full outer Top & Bottom panels */}
+                      <rect x="10" y="10" width="66" height="8" rx="1" fill={topBotFill} stroke={topBotColor} strokeWidth="1.2" />
+                      <rect x="10" y="50" width="66" height="8" rx="1" fill={topBotFill} stroke={topBotColor} strokeWidth="1.2" />
+                      {/* Shortened side walls between Top & Bottom */}
+                      <rect x="10" y="18" width="8" height="32" rx="1" fill={sideFill} stroke={sideColor} strokeWidth="1.2" />
+                      <rect x="68" y="18" width="8" height="32" rx="1" fill={sideFill} stroke={sideColor} strokeWidth="1.2" />
+                      {/* Dimension bracket showing BH - 2xT */}
+                      <line x1="84" y1="18" x2="84" y2="50" stroke={sideColor} strokeWidth="1" />
+                      <line x1="80" y1="18" x2="88" y2="18" stroke={sideColor} strokeWidth="1" />
+                      <line x1="80" y1="50" x2="88" y2="50" stroke={sideColor} strokeWidth="1" />
+                      <text x="90" y="36" fontSize="6.5" fontWeight="700" fill={sideColor} fontFamily="JetBrains Mono, monospace">−2T</text>
+                      <text x="43" y="6.8" textAnchor="middle" fontSize="6" fontWeight="700" fill={topBotColor} fontFamily="JetBrains Mono, monospace">FULL OUTER</text>
+                      <text x="43" y="65.2" textAnchor="middle" fontSize="6" fontWeight="700" fill={topBotColor} fontFamily="JetBrains Mono, monospace">T = {bodyThk}</text>
+                    </>
+                  ) : (
+                    <>
+                      {/* Full height outer side walls */}
+                      <rect x="10" y="10" width="8" height="48" rx="1" fill={sideFill} stroke={sideColor} strokeWidth="1.2" />
+                      <rect x="68" y="10" width="8" height="48" rx="1" fill={sideFill} stroke={sideColor} strokeWidth="1.2" />
+                      {/* Inset Top & Bottom panels trapped between sides */}
+                      <rect x="18" y="10" width="50" height="8" rx="1" fill={topBotFill} stroke={topBotColor} strokeWidth="1.2" />
+                      <rect x="18" y="50" width="50" height="8" rx="1" fill={topBotFill} stroke={topBotColor} strokeWidth="1.2" />
+                      {/* Dimension bracket showing full BH */}
+                      <line x1="84" y1="10" x2="84" y2="58" stroke={sideColor} strokeWidth="1" />
+                      <line x1="80" y1="10" x2="88" y2="10" stroke={sideColor} strokeWidth="1" />
+                      <line x1="80" y1="58" x2="88" y2="58" stroke={sideColor} strokeWidth="1" />
+                      <text x="90" y="36" fontSize="6.5" fontWeight="700" fill={sideColor} fontFamily="JetBrains Mono, monospace">FULL</text>
+                      <text x="43" y="6.8" textAnchor="middle" fontSize="6" fontWeight="700" fill={topBotColor} fontFamily="JetBrains Mono, monospace">INSET −T</text>
+                      <text x="43" y="65.2" textAnchor="middle" fontSize="6" fontWeight="700" fill={sideColor} fontFamily="JetBrains Mono, monospace">SIDES = BH</text>
+                    </>
+                  )}
+                </svg>
+                <div className="min-w-0 flex-1 space-y-0.5 font-mono text-[9.5px] tabular-nums text-slate-600 dark:text-slate-300">
+                  <div>
+                    <span className="text-slate-400">Top/Bot:</span>{" "}
+                    {isH33
+                      ? `${Math.round(resolved.w)}×${Math.round(resolved.d)} outer`
+                      : `inset −${bodyThk} / −${plyBack ? bodyThk : backThk}`}
+                  </div>
+                  <div>
+                    <span className="text-slate-400">Side/Wall:</span>{" "}
+                    {isH33 ? `${sideH}mm (BH−${deduct2T})` : `${boxH}mm (full)`}
+                  </div>
+                  {!plyBack && (
+                    <div className="text-[9px] text-slate-500 dark:text-slate-400">
+                      Back ({backThk}mm): {Math.max(20, Math.round((boxH - 2) * 10) / 10)}mm H (−2)
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
         </div>
       )}
 

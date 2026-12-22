@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Columns3, ArrowDownUp, Rows3, Layers, ScanEye, PanelTop, ZoomIn, ZoomOut, Maximize2 } from "lucide-react";
 import type { Cabinet, ColumnSpec, RowSpec, Settings } from "../types";
-import { backThkOf, boxHeight, carcassDepth, columnLayout, doorDims, drawerBank, effectiveCarcassDepth, effectiveHasBack, frontThk, isNarrowEmptyCabinet, kickH, resolveHiddenDrawerBox, resolvedBottomRailDepth, resolvedTopRailDepth, stackOn } from "../lib/model";
+import { backThkOf, boxHeight, carcassDepth, columnLayout, doorDims, drawerBank, effectiveCarcassDepth, effectiveHasBack, frontThk, isCorner, isNarrowEmptyCabinet, kickH, resolveHiddenDrawerBox, resolvedBottomRailDepth, resolvedTopRailDepth, stackOn } from "../lib/model";
 import { resolveCabinetMethod, solveCarcassJoints } from "../lib/polyboard";
 import { mkColumn, mkDrawer, slideDepthForCabinet, uid } from "../lib/defaults";
 import { manualShelfPositions, splitColumnIntoRows } from "../lib/editCabinet";
@@ -132,6 +132,10 @@ export function CadSplit2DCanvas({
   const topRailD = Math.min(carcD, resolvedTopRailDepth(cabinet));
   const botRailD = Math.min(carcD, resolvedBottomRailDepth(cabinet));
   const narrowEmpty = isNarrowEmptyCabinet(cabinet);
+  const isPolyCorner = isCorner(cabinet.type) && cabinet.cornerSpec?.style !== "blindBase";
+  const isCornerH33 = isPolyCorner && cabinet.cornerSpec?.constructionMethod === "h-minus-33";
+  const d2T = Math.round(T * 2 * 10) / 10;
+  const cornerLabel = isPolyCorner ? (isCornerH33 ? `H−${d2T}` : `W−${d2T}`) : "";
 
   // Clean Light CAD drafting schematic palette
   const palette = useMemo(
@@ -447,22 +451,31 @@ export function CadSplit2DCanvas({
     return { row, ri, yBottom, yTop, lays };
   });
 
-  // Top & Bottom exact rectangles based on Polyboard joint priorities!
+  // Top & Bottom exact rectangles based on Polyboard joint priorities (or corner W−33 / H−33 construction)
   const topY = H - T;
   const botY = kh;
-  const leftSideH = joints.sideH;
-  const leftSideBottomY = kh + joints.sideYOffset;
-  const rightSideH = joints.sideH;
+  const topOverpassesLeft = isPolyCorner ? isCornerH33 : method.structure.topPriority === "overpass";
+  const topOverpassesRight = isPolyCorner ? isCornerH33 : method.structure.topPriority === "overpass";
+  const botOverpassesLeft = isPolyCorner ? isCornerH33 : method.structure.bottomPriority === "overpass";
+  const botOverpassesRight = isPolyCorner ? isCornerH33 : method.structure.bottomPriority === "overpass";
 
-  const topOverpassesLeft = method.structure.topPriority === "overpass";
-  const topOverpassesRight = method.structure.topPriority === "overpass";
-  const botOverpassesLeft = method.structure.bottomPriority === "overpass";
-  const botOverpassesRight = method.structure.bottomPriority === "overpass";
+  const leftSideH = isPolyCorner ? (isCornerH33 ? Math.max(40, BH - 2 * T) : BH) : joints.sideH;
+  const leftSideBottomY = isPolyCorner ? (isCornerH33 ? kh + T : kh) : kh + joints.sideYOffset;
+  const rightSideH = leftSideH;
 
   const topX0 = topOverpassesLeft ? 0 : T;
   const topW = W - (topOverpassesLeft ? 0 : T) - (topOverpassesRight ? 0 : T);
   const botX0 = botOverpassesLeft ? 0 : T;
   const botW = W - (botOverpassesLeft ? 0 : T) - (botOverpassesRight ? 0 : T);
+
+  const cornerCapFill = isDark ? "rgba(14, 165, 233, 0.34)" : "rgba(14, 165, 233, 0.28)";
+  const cornerCapStroke = isDark ? "#38bdf8" : "#0284c7";
+  const cornerWallFill = isCornerH33
+    ? (isDark ? "rgba(245, 158, 11, 0.28)" : "rgba(245, 158, 11, 0.26)")
+    : (isDark ? "rgba(16, 185, 129, 0.28)" : "rgba(16, 185, 129, 0.24)");
+  const cornerWallStroke = isCornerH33
+    ? (isDark ? "#fbbf24" : "#d97706")
+    : (isDark ? "#34d399" : "#059669");
 
   const selectedLabel = selectedPanelKey
     ? `Panel: ${HUMAN_PANEL_LABEL(selectedPanelKey)}`
@@ -502,6 +515,18 @@ export function CadSplit2DCanvas({
           <span className="hidden sm:inline-flex items-center gap-1 rounded border border-slate-300 dark:border-white/[0.08] bg-ink-850 dark:bg-ink-900/70 px-2 py-0.5 text-[10.5px] font-medium text-sky-700 dark:text-sky-300">
             <Layers size={11} /> {method.name}
           </span>
+          {isPolyCorner && (
+            <span
+              className={`inline-flex items-center rounded border px-2 py-0.5 font-mono text-[10.5px] font-bold ${
+                isCornerH33
+                  ? "border-sky-500/45 bg-sky-500/15 text-sky-800 dark:text-sky-200"
+                  : "border-emerald-500/45 bg-emerald-500/15 text-emerald-800 dark:text-emerald-200"
+              }`}
+              title={isCornerH33 ? "Top & Bottom cap full polygon; sides shortened by 2×T" : "Sides run full box height; Top & Bottom inset"}
+            >
+              {cornerLabel} · {isCornerH33 ? `Sides ${Math.round(leftSideH * 10) / 10}` : `Sides ${Math.round(BH)}`}
+            </span>
+          )}
           <div className="inline-flex items-center overflow-hidden rounded-md border border-slate-300 dark:border-white/[0.1] bg-ink-900 text-[10.5px]">
             <button
               type="button"
@@ -1004,9 +1029,9 @@ export function CadSplit2DCanvas({
                 y={sy(leftSideBottomY + leftSideH)}
                 width={T}
                 height={leftSideH}
-                fill={isPanelSel("side-L") ? palette.panelSelFill : palette.panelFill}
-                stroke={isPanelSel("side-L") ? palette.panelSelStroke : palette.panelStroke}
-                strokeWidth={isPanelSel("side-L") ? 3.5 : 1.8}
+                fill={isPanelSel("side-L") ? palette.panelSelFill : isPolyCorner ? cornerWallFill : palette.panelFill}
+                stroke={isPanelSel("side-L") ? palette.panelSelStroke : isPolyCorner ? cornerWallStroke : palette.panelStroke}
+                strokeWidth={isPanelSel("side-L") ? 3.5 : isPolyCorner ? 2.4 : 1.8}
                 style={{ cursor: "pointer" }}
                 onClick={(e) => {
                   e.stopPropagation();
@@ -1019,9 +1044,9 @@ export function CadSplit2DCanvas({
                 y={sy(leftSideBottomY + rightSideH)}
                 width={T}
                 height={rightSideH}
-                fill={isPanelSel("side-R") ? palette.panelSelFill : palette.panelFill}
-                stroke={isPanelSel("side-R") ? palette.panelSelStroke : palette.panelStroke}
-                strokeWidth={isPanelSel("side-R") ? 3.5 : 1.8}
+                fill={isPanelSel("side-R") ? palette.panelSelFill : isPolyCorner ? cornerWallFill : palette.panelFill}
+                stroke={isPanelSel("side-R") ? palette.panelSelStroke : isPolyCorner ? cornerWallStroke : palette.panelStroke}
+                strokeWidth={isPanelSel("side-R") ? 3.5 : isPolyCorner ? 2.4 : 1.8}
                 style={{ cursor: "pointer" }}
                 onClick={(e) => {
                   e.stopPropagation();
@@ -1034,9 +1059,9 @@ export function CadSplit2DCanvas({
                 y={sy(topY + T)}
                 width={Math.max(10, topW)}
                 height={T}
-                fill={isPanelSel("top") ? palette.panelSelFill : palette.panelFill}
-                stroke={isPanelSel("top") ? palette.panelSelStroke : palette.panelStroke}
-                strokeWidth={isPanelSel("top") ? 3.5 : 1.8}
+                fill={isPanelSel("top") ? palette.panelSelFill : isPolyCorner ? cornerCapFill : palette.panelFill}
+                stroke={isPanelSel("top") ? palette.panelSelStroke : isPolyCorner ? cornerCapStroke : palette.panelStroke}
+                strokeWidth={isPanelSel("top") ? 3.5 : isPolyCorner ? 2.4 : 1.8}
                 style={{ cursor: "pointer" }}
                 onClick={(e) => {
                   e.stopPropagation();
@@ -1049,15 +1074,28 @@ export function CadSplit2DCanvas({
                 y={sy(botY + T)}
                 width={Math.max(10, botW)}
                 height={T}
-                fill={isPanelSel("bottom") ? palette.panelSelFill : palette.panelFill}
-                stroke={isPanelSel("bottom") ? palette.panelSelStroke : palette.panelStroke}
-                strokeWidth={isPanelSel("bottom") ? 3.5 : 1.8}
+                fill={isPanelSel("bottom") ? palette.panelSelFill : isPolyCorner ? cornerCapFill : palette.panelFill}
+                stroke={isPanelSel("bottom") ? palette.panelSelStroke : isPolyCorner ? cornerCapStroke : palette.panelStroke}
+                strokeWidth={isPanelSel("bottom") ? 3.5 : isPolyCorner ? 2.4 : 1.8}
                 style={{ cursor: "pointer" }}
                 onClick={(e) => {
                   e.stopPropagation();
                   onSelectPanel?.("bottom");
                 }}
               />
+              {isPolyCorner && (
+                <g style={{ pointerEvents: "none" }}>
+                  {renderDimPill(
+                    padL + W / 2,
+                    sy(H - T - 32),
+                    isCornerH33
+                      ? `${cornerLabel} · FULL T/B · SIDES ${Math.round(leftSideH * 10) / 10}`
+                      : `${cornerLabel} · INSET T/B · SIDES ${Math.round(BH)}`,
+                    isCornerH33 ? cornerCapStroke : cornerWallStroke,
+                    14,
+                  )}
+                </g>
+              )}
 
               {/* Kitchen Sink Front Vertical Apron Hint */}
               {isSinkBox && (
@@ -1146,9 +1184,11 @@ export function CadSplit2DCanvas({
 
               {/* Box Type / Joint / Rail Mode Footer */}
               <text x={padL + W / 2} y={padT + H + 34} textAnchor="middle" fontSize={15} fontFamily="monospace" fontWeight={600} fill={palette.accentText}>
-                {isSinkBox
-                  ? `Kitchen Sink · Bot ${Math.round(joints.bottomW)} · Top 3× ${Math.round(joints.topW)}×${Math.round(topRailD)}`
-                  : `Top: ${topRailsMode ? `2×${Math.round(topRailD)}` : method.structure.topPriority.toUpperCase()} · Bot: ${botRailsMode ? `2×${Math.round(botRailD)}` : method.structure.bottomPriority.toUpperCase()}`}
+                {isPolyCorner
+                  ? `Corner ${cornerLabel} · ${isCornerH33 ? `Top/Bot FULL · Sides BH−${d2T} (${Math.round(leftSideH * 10) / 10})` : `Sides FULL (${Math.round(BH)}) · Top/Bot INSET`}`
+                  : isSinkBox
+                    ? `Kitchen Sink · Bot ${Math.round(joints.bottomW)} · Top 3× ${Math.round(joints.topW)}×${Math.round(topRailD)}`
+                    : `Top: ${topRailsMode ? `2×${Math.round(topRailD)}` : method.structure.topPriority.toUpperCase()} · Bot: ${botRailsMode ? `2×${Math.round(botRailD)}` : method.structure.bottomPriority.toUpperCase()}`}
                 {` · Back: ${effectiveHasBack(cabinet) ? method.structure.backMode.toUpperCase() : "NONE"}`}
               </text>
             </g>
@@ -1199,13 +1239,13 @@ export function CadSplit2DCanvas({
                       }
                       return (
                         <rect
-                          x={xRear + backOff}
+                          x={xRear + backOff + (isPolyCorner && !isCornerH33 ? T : 0)}
                           y={sy(H)}
-                          width={Math.max(20, carcD - backOff)}
+                          width={Math.max(20, carcD - backOff - (isPolyCorner && !isCornerH33 ? 2 * T : 0))}
                           height={T}
-                          fill={fill}
-                          stroke={stroke}
-                          strokeWidth={selTop ? 3.5 : 1.8}
+                          fill={selTop ? palette.panelSelFill : isPolyCorner ? cornerCapFill : fill}
+                          stroke={selTop ? palette.panelSelStroke : isPolyCorner ? cornerCapStroke : stroke}
+                          strokeWidth={selTop ? 3.5 : isPolyCorner ? 2.4 : 1.8}
                           style={{ cursor: "pointer" }}
                           onClick={onTopClick}
                         />
@@ -1233,13 +1273,13 @@ export function CadSplit2DCanvas({
                       }
                       return (
                         <rect
-                          x={xRear + backOff}
+                          x={xRear + backOff + (isPolyCorner && !isCornerH33 ? T : 0)}
                           y={sy(kh + T)}
-                          width={Math.max(20, carcD - backOff)}
+                          width={Math.max(20, carcD - backOff - (isPolyCorner && !isCornerH33 ? 2 * T : 0))}
                           height={T}
-                          fill={fill}
-                          stroke={stroke}
-                          strokeWidth={selBot ? 3.5 : 1.8}
+                          fill={selBot ? palette.panelSelFill : isPolyCorner ? cornerCapFill : fill}
+                          stroke={selBot ? palette.panelSelStroke : isPolyCorner ? cornerCapStroke : stroke}
+                          strokeWidth={selBot ? 3.5 : isPolyCorner ? 2.4 : 1.8}
                           style={{ cursor: "pointer" }}
                           onClick={onBotClick}
                         />
@@ -1253,15 +1293,26 @@ export function CadSplit2DCanvas({
                       width={carcD}
                       height={leftSideH}
                       fill={isPanelSel("side-L") ? palette.panelSelFill : "transparent"}
-                      stroke={isPanelSel("side-L") ? palette.panelSelStroke : palette.panelStroke}
-                      strokeWidth={isPanelSel("side-L") ? 3.5 : 1.5}
-                      strokeDasharray={isPanelSel("side-L") ? undefined : "6 4"}
+                      stroke={isPanelSel("side-L") ? palette.panelSelStroke : isPolyCorner ? cornerWallStroke : palette.panelStroke}
+                      strokeWidth={isPanelSel("side-L") ? 3.5 : isPolyCorner ? 2.4 : 1.5}
+                      strokeDasharray={isPanelSel("side-L") || isPolyCorner ? undefined : "6 4"}
                       style={{ cursor: "pointer" }}
                       onClick={(e) => {
                         e.stopPropagation();
                         onSelectPanel?.("side-L");
                       }}
                     />
+                    {isPolyCorner && (
+                      <g style={{ pointerEvents: "none" }}>
+                        {renderDimPill(
+                          xRear + carcD / 2,
+                          sy(leftSideBottomY + leftSideH / 2),
+                          isCornerH33 ? `${cornerLabel} · WALL ${Math.round(leftSideH * 10) / 10}` : `${cornerLabel} · WALL ${Math.round(BH)}`,
+                          cornerWallStroke,
+                          14,
+                        )}
+                      </g>
+                    )}
 
                     {/* Back Panel & Dado Groove Zone */}
                     {effectiveHasBack(cabinet) && backThk > 0 && (
@@ -1374,7 +1425,13 @@ export function CadSplit2DCanvas({
                       {`REAR (Back: ${effectiveHasBack(cabinet) ? method.structure.backMode : "NONE"})`}
                     </text>
                     <text x={xCarcFront} y={padT + H + 30} textAnchor="end" fontSize={14} fontFamily="monospace" fontWeight={600} fill={palette.accentText}>
-                      {isSinkBox ? `SINK 3×${Math.round(topRailD)} · FRONT →` : topRailsMode ? `TOP 2×${Math.round(topRailD)} · FRONT →` : "FRONT →"}
+                      {isPolyCorner
+                        ? `${cornerLabel} (${isCornerH33 ? "FULL T/B" : "FULL SIDES"}) · FRONT →`
+                        : isSinkBox
+                          ? `SINK 3×${Math.round(topRailD)} · FRONT →`
+                          : topRailsMode
+                            ? `TOP 2×${Math.round(topRailD)} · FRONT →`
+                            : "FRONT →"}
                     </text>
                   </g>
                 );

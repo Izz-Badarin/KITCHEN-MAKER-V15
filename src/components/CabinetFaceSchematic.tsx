@@ -18,6 +18,7 @@ import {
   columnLayout,
   drawerBank,
   hasKick,
+  isCorner,
   kickH,
   railShelfYs,
   stackOn,
@@ -124,6 +125,9 @@ export const CabinetFaceSchematic = memo(function CabinetFaceSchematic({
   const BH = boxHeight(cabinet, settings);
   const stacked = stackOn(cabinet);
   const boxHeights = stackedHeights(cabinet);
+  const isPolyCorner = isCorner(cabinet.type) && cabinet.cornerSpec?.style !== "blindBase";
+  const isCornerH33 = isPolyCorner && cabinet.cornerSpec?.constructionMethod === "h-minus-33";
+  const d2T = Math.round(settings.bodyThk * 2 * 10) / 10;
 
   // SVG layout coordinates (cabinet mapped into [padX..padX+cabW, padTop..padTop+cabH])
   const maxDrawW = 280;
@@ -352,7 +356,18 @@ export const CabinetFaceSchematic = memo(function CabinetFaceSchematic({
       <div className="flex items-center justify-between gap-2 px-0.5">
         <div className="flex items-center gap-2 text-[11px]">
           <span className="font-semibold text-ink-100 dark:text-ink-200">2D Face Schematic</span>
-          {onSelectZone && (
+          {isPolyCorner && (
+            <span
+              className={`rounded border px-1.5 py-0.5 font-mono text-[9.5px] font-bold ${
+                isCornerH33
+                  ? "border-sky-500/45 bg-sky-500/15 text-sky-700 dark:text-sky-300"
+                  : "border-emerald-500/45 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+              }`}
+            >
+              {isCornerH33 ? `H−${d2T}` : `W−${d2T}`}
+            </span>
+          )}
+          {onSelectZone && !isPolyCorner && (
             <span className="text-ink-400 hidden sm:inline">Click any compartment to edit</span>
           )}
         </div>
@@ -710,6 +725,64 @@ export const CabinetFaceSchematic = memo(function CabinetFaceSchematic({
               })}
             </g>
           ))}
+          {isPolyCorner && (() => {
+            const tPx = Math.max(2.5, settings.bodyThk * scale);
+            const boxTopY = padTop;
+            const boxBotY = floorY - kick * scale;
+            const boxHpx = Math.max(8, boxBotY - boxTopY);
+            const capColor = isCornerH33 ? "#0284c7" : "#64748b";
+            const capFill = isCornerH33 ? "rgba(14,165,233,0.34)" : "rgba(100,116,139,0.22)";
+            const wallColor = isCornerH33 ? "#d97706" : "#059669";
+            const wallFill = isCornerH33 ? "rgba(245,158,11,0.28)" : "rgba(16,185,129,0.24)";
+            const sideH = isCornerH33 ? Math.max(40, Math.round((BH - d2T) * 10) / 10) : Math.round(BH);
+            const badgeLbl = isCornerH33 ? `H−${d2T} · Sides ${sideH}` : `W−${d2T} · Sides ${sideH}`;
+            const bw = Math.min(drawW - 8, Math.max(66, badgeLbl.length * 4.5 + 10));
+            return (
+              <g pointerEvents="none">
+                {isCornerH33 ? (
+                  <>
+                    <rect x={xStart} y={boxTopY} width={drawW} height={tPx} fill={capFill} stroke={capColor} strokeWidth="1" />
+                    <rect x={xStart} y={boxBotY - tPx} width={drawW} height={tPx} fill={capFill} stroke={capColor} strokeWidth="1" />
+                    <rect x={xStart} y={boxTopY + tPx} width={tPx} height={Math.max(2, boxHpx - 2 * tPx)} fill={wallFill} stroke={wallColor} strokeWidth="1" />
+                    <rect x={xStart + drawW - tPx} y={boxTopY + tPx} width={tPx} height={Math.max(2, boxHpx - 2 * tPx)} fill={wallFill} stroke={wallColor} strokeWidth="1" />
+                  </>
+                ) : (
+                  <>
+                    <rect x={xStart} y={boxTopY} width={tPx} height={boxHpx} fill={wallFill} stroke={wallColor} strokeWidth="1" />
+                    <rect x={xStart + drawW - tPx} y={boxTopY} width={tPx} height={boxHpx} fill={wallFill} stroke={wallColor} strokeWidth="1" />
+                    <rect x={xStart + tPx} y={boxTopY} width={Math.max(4, drawW - 2 * tPx)} height={tPx} fill={capFill} stroke={capColor} strokeWidth="1" />
+                    <rect x={xStart + tPx} y={boxBotY - tPx} width={Math.max(4, drawW - 2 * tPx)} height={tPx} fill={capFill} stroke={capColor} strokeWidth="1" />
+                  </>
+                )}
+                {drawW >= 60 && boxHpx >= 38 && (
+                  <>
+                    <rect
+                      x={xStart + drawW / 2 - bw / 2}
+                      y={boxTopY + tPx + 4}
+                      width={bw}
+                      height="12"
+                      rx="2.5"
+                      fill={isDark ? "#0d1729" : "#ffffff"}
+                      stroke={isCornerH33 ? capColor : wallColor}
+                      strokeWidth="0.9"
+                      opacity="0.94"
+                    />
+                    <text
+                      x={xStart + drawW / 2}
+                      y={boxTopY + tPx + 12.2}
+                      textAnchor="middle"
+                      fontSize="6.8"
+                      fontWeight="700"
+                      fontFamily="monospace"
+                      fill={isCornerH33 ? capColor : wallColor}
+                    >
+                      {badgeLbl}
+                    </text>
+                  </>
+                )}
+              </g>
+            );
+          })()}
         </svg>
       </div>
 

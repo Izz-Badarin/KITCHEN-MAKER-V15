@@ -25,6 +25,8 @@ import {
   LayoutList,
   Link2,
   LogOut,
+  Maximize2,
+  Minimize2,
   Moon,
   Move3d,
   Package,
@@ -429,6 +431,8 @@ export default function App() {
   const [selectedZone, setSelectedZone] = useState<ZoneSelection | null>(null);
   const [explorerCollapsed, setExplorerCollapsed] = useState(false);
   const [inspectorCollapsed, setInspectorCollapsed] = useState(false);
+  const [tabsHidden, setTabsHidden] = useState(false);
+  const prevExplorerCollapsedRef = useRef(false);
   const [checkedCabinetIds, setCheckedCabinetIds] = useState<Set<string>>(() => new Set());
   const [cutListOnlyChecked, setCutListOnlyChecked] = useState(false);
   const uiDensity = useUiDensity();
@@ -1883,6 +1887,32 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [activeDocId, cloudProjectsOpen, confirmDialog, gateOpen, methodsModalOpen, performGlobalRedo, performGlobalUndo, saveAsDialog?.open, wizardOpen]);
 
+  const toggleTabsHidden = useCallback(() => {
+    setTabsHidden((prev) => {
+      if (!prev) {
+        prevExplorerCollapsedRef.current = explorerCollapsed;
+        setExplorerCollapsed(true);
+        return true;
+      }
+      setExplorerCollapsed(prevExplorerCollapsedRef.current);
+      return false;
+    });
+  }, [explorerCollapsed]);
+
+  useEffect(() => {
+    if (!tabsHidden) return;
+    const onEscRestore = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (gateOpen || wizardOpen || methodsModalOpen || confirmDialog || saveAsDialog?.open || cloudProjectsOpen) return;
+      if (document.querySelector('[data-esc-layer], [role="dialog"][aria-modal="true"]')) return;
+      e.preventDefault();
+      setTabsHidden(false);
+      setExplorerCollapsed(prevExplorerCollapsedRef.current);
+    };
+    window.addEventListener("keydown", onEscRestore);
+    return () => window.removeEventListener("keydown", onEscRestore);
+  }, [tabsHidden, gateOpen, wizardOpen, methodsModalOpen, confirmDialog, saveAsDialog?.open, cloudProjectsOpen]);
+
   const selectionBreadcrumb = (() => {
     if (!activeCab) return "No cabinet selected";
     if (selectedZone?.cabinetId === activeCab.id) {
@@ -2252,8 +2282,22 @@ export default function App() {
         </div>
       )}
 
+      {/* Floating restore pill when top tabs & header are hidden */}
+      {tabsHidden && (
+        <button
+          type="button"
+          onClick={toggleTabsHidden}
+          title="Restore top menu, tabs, and sidebar (Esc)"
+          aria-label="Show tabs and top bars"
+          className="fixed right-3 top-2 z-50 inline-flex items-center gap-1.5 rounded-full border border-slate-300/90 dark:border-white/20 bg-white/90 dark:bg-[#0b1424]/90 px-3 py-1.5 text-[11.5px] font-semibold text-slate-800 dark:text-slate-100 shadow-lg backdrop-blur-sm hover:border-sky-500 hover:text-sky-700 dark:hover:border-sky-400 dark:hover:text-sky-300 transition-colors"
+        >
+          <Minimize2 size={13} />
+          <span>Show Tabs</span>
+        </button>
+      )}
+
       {/* POLYBOARD DESKTOP CAD HEADER: Menu Bar + Icon Command Toolbar + Document Tabs */}
-      <header className="sticky top-0 lg:static z-40 shrink-0 bg-white dark:bg-[#08101c] select-none">
+      <header className={tabsHidden ? "hidden" : "sticky top-0 lg:static z-40 shrink-0 bg-white dark:bg-[#08101c] select-none"}>
         {updateAvailable && (
           <div className="flex items-center justify-between gap-2 border-b border-sky-300/60 dark:border-sky-400/30 bg-sky-50 dark:bg-sky-500/15 px-3 py-1 text-[11.5px] text-sky-900 dark:text-sky-100">
             <span>A newer version of CNC Cabinet Designer is live on the server.</span>
@@ -2359,6 +2403,7 @@ export default function App() {
                     <div className="my-1 border-t border-slate-200 dark:border-white/[0.06]" />
                     <button type="button" onClick={() => { setCadMenuOpen(null); setExplorerCollapsed((v) => !v); }} className="flex w-full items-center justify-between rounded-[4px] px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-slate-100 dark:hover:bg-white/[0.06]"><span>Left Structure Tree</span><span>{explorerCollapsed ? "Show" : "Hide"}</span></button>
                     <button type="button" onClick={() => { setCadMenuOpen(null); setInspectorCollapsed((v) => !v); }} className="flex w-full items-center justify-between rounded-[4px] px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-slate-100 dark:hover:bg-white/[0.06]"><span>Right Properties Dock</span><span>{inspectorCollapsed ? "Show" : "Hide"}</span></button>
+                    <button type="button" onClick={() => { setCadMenuOpen(null); toggleTabsHidden(); }} className="flex w-full items-center justify-between rounded-[4px] px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-slate-100 dark:hover:bg-white/[0.06]"><span>Top Tabs &amp; Bars</span><span>{tabsHidden ? "Show" : "Hide"}</span></button>
                     <button type="button" onClick={() => { setCadMenuOpen(null); toggleUiTheme(); }} className="flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-slate-100 dark:hover:bg-white/[0.06]">Switch Theme ({uiTheme === "dark" ? "Light" : "Dark"})</button>
                   </div>
                 )}
@@ -2906,6 +2951,17 @@ export default function App() {
               <Compass size={13} />
               <span className="hidden lg:inline">Guide</span>
             </button>
+            <button
+              type="button"
+              onClick={toggleTabsHidden}
+              className={`cad-toolbtn !px-2 ${tabsHidden ? "active" : ""}`}
+              title="Hide top menu, tabs, and sidebar for fullscreen view (Esc to restore)"
+              aria-label="Hide tabs for fullscreen view"
+              aria-pressed={tabsHidden}
+            >
+              {tabsHidden ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+              <span className="hidden xl:inline">{tabsHidden ? "Show Tabs" : "Fullscreen"}</span>
+            </button>
           </div>
         </nav>
 
@@ -3016,7 +3072,7 @@ export default function App() {
         </div>
       )}
 
-      {guidedMode && (
+      {guidedMode && !tabsHidden && (
         <GuidedModeBar
           cabinetCount={cabinets.length}
           checkedCount={checkedCabinetIds.size}

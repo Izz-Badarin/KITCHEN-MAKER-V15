@@ -62,6 +62,13 @@ export function nestingPartsSig(parts: Part[]): string {
       s += ":g";
       for (const g of p.grooves) s += `${Math.round(g.x1 * 100)},${Math.round(g.y1 * 100)},${Math.round(g.x2 * 100)},${Math.round(g.y2 * 100)},${Math.round(g.width * 100)},${g.kind ?? ""};`;
     }
+    if (p.shape && p.shape !== "rect") {
+      s += `:sh${p.shape}`;
+    }
+    if (p.outline?.length) {
+      s += ":ol";
+      for (const [ox, oy] of p.outline) s += `${Math.round(ox * 10)},${Math.round(oy * 10)};`;
+    }
     if (p.cutouts?.length) {
       s += ":c";
       for (const c of p.cutouts) s += `${c.id},${c.shape},${c.x},${c.y},${c.width ?? ""},${c.height ?? ""},${c.diameter ?? ""},${c.label ?? ""};`;
@@ -166,7 +173,8 @@ export function nestingSettingsSig(S: Settings): string {
     S.defaultPlyId,
     S.kickInNesting !== false ? 1 : 0,
     S.kickFitExistingSheets !== false ? 1 : 0,
-    S.qarnawiSpareKick115Fill !== false ? 1 : 0,
+    isSpareToeKickFillEnabled(S) ? 1 : 0,
+    resolveSpareToeKickWidthMm(S),
     S.activeMethodId ?? "",
     S.ignoreNoRotate === true ? 1 : 0,
     S.useSavedOffcuts === true ? 1 : 0,
@@ -260,8 +268,10 @@ export interface Sheet {
   offcuts: Offcut[];
   util: number;
   usedArea: number;
-  /** Number of bonus 115mm spare toe-kick strips salvaged from leftover plywood space. */
+  /** Number of bonus spare toe-kick strips salvaged from leftover plywood space. */
   spareKickCount?: number;
+  /** Strip width (mm) used for bonus spare toe-kick strips on this sheet. */
+  spareKickWidthMm?: number;
   strategy: string;
   /** Auto-selected outer profile bit diameter for THIS sheet (4 or 6 mm). */
   recommendedCutBitMm?: 4 | 6;
@@ -340,7 +350,7 @@ export interface UnplacedPart {
 }
 
 export function isToeKickPart(part: Pick<Part, "cabId" | "name">): boolean {
-  if (part.cabId === "spare:qarnawi-kick-115") return false;
+  if (isSpareToeKickPart(part)) return false;
   if (part.cabId.startsWith("room:plinth:")) return true;
   const n = part.name.trim().toLowerCase();
   return (
@@ -372,8 +382,10 @@ export interface NestGroup {
   deferredParts?: UnplacedPart[];
   /** Number of extra stock sheets avoided by deferring toe-kick parts. */
   kickCapSheetsSaved?: number;
-  /** Total bonus 115mm spare toe-kick strips salvaged from leftover plywood space (Mohammad Qarnawi). */
+  /** Total bonus spare toe-kick strips salvaged from leftover plywood space. */
   spareKickCount?: number;
+  /** Strip width (mm) used for bonus spare toe-kick strips in this group. */
+  spareKickWidthMm?: number;
   strategy: string;
 }
 
@@ -398,11 +410,37 @@ export function rotPoint(x: number, y: number, w: number): [number, number] {
   return [y, w - x];
 }
 
-/** Map a part-local bottom-left feature coordinate to SVG-local top-down coordinates. */
-export function placedFeaturePoint(pp: PlacedPart, x: number, y: number): [number, number] {
+/**
+ * Map a part-local bottom-left feature coordinate to SVG-local coordinates,
+ * mirrored consistently for the active `nestFrom` sheet origin.
+ */
+export function placedFeaturePoint(
+  pp: PlacedPart,
+  x: number,
+  y: number,
+  nestFrom?: Settings["nestFrom"],
+): [number, number] {
   const deg = effectiveRotDeg(pp);
   const [rotatedX, rotatedY] = rotPointDeg(x, y, pp.part.w, pp.part.h, deg);
-  return [rotatedX, pp.h - rotatedY];
+  const flipX = Boolean(nestFrom?.includes("right"));
+  const flipY = nestFrom === undefined || nestFrom.includes("bottom");
+  return [flipX ? pp.w - rotatedX : rotatedX, flipY ? pp.h - rotatedY : rotatedY];
+}
+
+/**
+ * Outline of a placed part in display SVG-local coordinates relative to the
+ * mirrored bounding box origin `(cx, cy)`. Matches `mirrorForDisplay` and
+ * `placedFeaturePoint` vertex-for-vertex for all four `nestFrom` corners.
+ */
+export function placedDisplayOutline(
+  pp: PlacedPart,
+  nestFrom: Settings["nestFrom"] = "bottom left",
+): [number, number][] {
+  const pts = placedOutline(pp);
+  const flipX = nestFrom.includes("right");
+  const flipY = nestFrom.includes("bottom");
+  if (!flipX && !flipY) return pts;
+  return pts.map(([px, py]) => [flipX ? pp.w - px : px, flipY ? pp.h - py : py]);
 }
 
 /** outline of a placed part in sheet-local coordinates */
@@ -539,7 +577,7 @@ function placedSizeScore(unplaced: number, sheets: Sheet[]): number {
   for (let i = 0; i < n; i++) {
     const weight = n - i;
     for (const p of sheets[i].placed) {
-      const area = p.w * p.h;
+      const area = partRealArea(p.part);
       acc += weight * area * Math.sqrt(area);
     }
   }
@@ -3184,9 +3222,11 @@ export function nestParts(parts: Part[], S: Settings): NestGroup[] {
 
       if (!g.strategy.endsWith("]")) g.strategy = `${g.strategy} [${g.clampAxis}]`;
     }
-    g = fillQarnawiSpareToeKicks(unpadGroupSlideGrooves(finalizeGroupWithOffcuts(g, offcutSheets, rawItems), S), S);
+    g = unpadGroupSlideGrooves(finalizeGroupWithOffcuts(g, offcutSheets, rawItems), S);
     optimizeGroupPolygonInterlock(g, S);
+    g = fillQarnawiSpareToeKicks(g, S);
     alignSheetsAfterNest(g.sheets, S);
+    g.sheets.forEach((s) => ensureSheetBitMeta(s, S));
     out.push(stampGroupInstanceKeys(g));
   });
   out.sort((a, b) => a.key.localeCompare(b.key));
@@ -3195,11 +3235,36 @@ export function nestParts(parts: Part[], S: Settings): NestGroup[] {
 }
 
 export const QARNAWI_SPARE_METHOD_ID = "method-mohammad-qarnawi";
+export const SPARE_TOE_KICK_DEFAULT_WIDTH_MM = 100;
 export const SPARE_TOE_KICK_WIDTH_MM = 115;
 export const SPARE_TOE_KICK_MIN_LEN_MM = 400;
 
+export function resolveSpareToeKickWidthMm(S: Pick<Settings, "activeMethodId" | "spareKickWidthMm">): number {
+  const raw = Number(S.spareKickWidthMm);
+  if (Number.isFinite(raw) && raw >= 40 && raw <= 300) {
+    return Math.round(raw * 10) / 10;
+  }
+  return S.activeMethodId === QARNAWI_SPARE_METHOD_ID
+    ? SPARE_TOE_KICK_WIDTH_MM
+    : SPARE_TOE_KICK_DEFAULT_WIDTH_MM;
+}
+
+export function isSpareToeKickFillEnabled(
+  S: Pick<Settings, "activeMethodId" | "spareKickFillEnabled" | "qarnawiSpareKick115Fill">,
+): boolean {
+  if (S.spareKickFillEnabled === false) return false;
+  if (
+    S.spareKickFillEnabled === undefined &&
+    S.activeMethodId === QARNAWI_SPARE_METHOD_ID &&
+    S.qarnawiSpareKick115Fill === false
+  ) {
+    return false;
+  }
+  return true;
+}
+
 export function isSpareToeKickPart(part: Pick<Part, "cabId">): boolean {
-  return part.cabId === "spare:qarnawi-kick-115";
+  return part.cabId === "spare:qarnawi-kick-115" || part.cabId.startsWith("spare:toe-kick");
 }
 
 function rectsOverlapWithGap(
@@ -3216,14 +3281,14 @@ function rectsOverlapWithGap(
 }
 
 /**
- * Mohammad Qarnawi post-nest leftover filler:
- * Scans every EXISTING plywood sheet's remaining usable space and packs bonus
- * 115mm x (>=400mm) toe-kick strips strictly without adding extra sheets,
+ * Post-nest spare toe-kick remnant filler (ON by default for all methods):
+ * Scans every EXISTING plywood sheet's remaining usable space (including real
+ * voids around non-rectangular corner polygons) and packs bonus strips of
+ * `resolveSpareToeKickWidthMm(S)` × (>=400mm) strictly without adding extra sheets,
  * moving real parts, or violating edge/cutter clearances.
  */
 export function fillQarnawiSpareToeKicks(group: NestGroup, S: Settings): NestGroup {
-  if (S.activeMethodId !== QARNAWI_SPARE_METHOD_ID) return group;
-  if (S.qarnawiSpareKick115Fill === false) return group;
+  if (!isSpareToeKickFillEnabled(S)) return group;
   if (group.material !== "plywood" || !group.sheets.length) return group;
 
   const clr = Math.max(0, S.partClearance || (S.bitDiameter ? S.bitDiameter * 1.05 : 4.01));
@@ -3231,8 +3296,9 @@ export function fillQarnawiSpareToeKicks(group: NestGroup, S: Settings): NestGro
   const clampAxis = group.clampAxis ?? (S.nestDirection === "Y" ? "Y" : "X");
   const margins = nestSheetEdgeMargins(S.sheetMargin ?? 0, clr, origin, clampAxis, S.bitDiameter);
   const margin = Math.max(0, S.sheetMargin ?? 0);
-  const stripW = SPARE_TOE_KICK_WIDTH_MM;
+  const stripW = resolveSpareToeKickWidthMm(S);
   const minLen = SPARE_TOE_KICK_MIN_LEN_MM;
+  const spareCabId = S.activeMethodId === QARNAWI_SPARE_METHOD_ID ? "spare:qarnawi-kick-115" : "spare:toe-kick";
 
   let groupSpareCount = 0;
 
@@ -3258,27 +3324,80 @@ export function fillQarnawiSpareToeKicks(group: NestGroup, S: Settings): NestGro
 
     const allPlaced: PlacedPart[] = sheet.placed.slice();
     const added: PlacedPart[] = [];
+    const polyCache = allPlaced.map((p) => (isNonRectPolygonPart(p.part) ? { placed: p, poly: placedPolyPoints(p) } : null));
 
-    for (let guard = 0; guard < 120 && freeRects.length > 0; guard++) {
-      // Find the best free rectangle that can hold at least one 115mm x >=400mm strip
+    const stripCollides = (px: number, py: number, pw: number, ph: number): boolean => {
+      if (px < minX - 1e-3 || py < minY - 1e-3 || px + pw > maxX + 1e-3 || py + ph > maxY + 1e-3) return true;
+      const candBox = { x: px, y: py, w: pw, h: ph };
+      let candPoly: [number, number][] | null = null;
+      for (let i = 0; i < allPlaced.length; i++) {
+        const existing = allPlaced[i];
+        if (!rectsOverlapWithGap(candBox, existing, clr)) continue;
+        const pc = polyCache[i];
+        if (!pc) return true;
+        if (!candPoly) {
+          candPoly = [
+            [px, py],
+            [px + pw, py],
+            [px + pw, py + ph],
+            [px, py + ph],
+          ];
+        }
+        if (!polygonsClear(candPoly, pc.poly, Math.max(0, clr), undefined, undefined, 0.02)) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    const makeSparePlaced = (px: number, py: number, pw: number, ph: number, stripLen: number, horizontal: boolean): PlacedPart => {
+      const sparePart: Part = {
+        cabId: spareCabId,
+        cabName: `Spare ${stripW}mm`,
+        name: `Toe Kick Spare ${stripW}x${stripLen}`,
+        w: stripLen,
+        h: stripW,
+        qty: 1,
+        thickness: sheet.thickness,
+        material: "plywood",
+        matId: sheet.matId ?? undefined,
+        band: { top: false, bottom: false, left: false, right: false },
+        shape: "rect",
+        outline: [],
+        grain: Boolean(S.grainLock),
+        holes: [],
+        grooves: [],
+        note: `Spare ${stripW}mm toe-kick strip filled from sheet remnant`,
+      };
+      return {
+        part: sparePart,
+        x: Number(px.toFixed(2)),
+        y: Number(py.toFixed(2)),
+        w: pw,
+        h: ph,
+        rotated: !horizontal,
+      };
+    };
+
+    // Pass 1: Longest-first free-rect fill — compare X vs Y, place the longest
+    // single continuous strip first, then re-carve and fill remaining pockets with shorter strips.
+    for (let guard = 0; guard < 240 && freeRects.length > 0; guard++) {
       let best: { rect: FreeRect; horizontal: boolean; len: number; count: number; score: number } | null = null;
       for (const fr of freeRects) {
         if (fr.w + 1e-3 < stripW || fr.h + 1e-3 < stripW) continue;
-        // Horizontal: length along X, width 115mm along Y
         if (fr.w >= minLen && fr.h >= stripW) {
           const len = Math.floor(fr.w);
           const count = Math.max(1, Math.floor((fr.h + clr) / (stripW + clr)));
           const score = count * len;
-          if (!best || score > best.score || (score === best.score && len > best.len)) {
+          if (!best || len > best.len || (len === best.len && score > best.score)) {
             best = { rect: fr, horizontal: true, len, count, score };
           }
         }
-        // Vertical: width 115mm along X, length along Y (respect grainLock only if board forces grain; spare kicks default allowed when unlocked)
         if (!S.grainLock && fr.h >= minLen && fr.w >= stripW) {
           const len = Math.floor(fr.h);
           const count = Math.max(1, Math.floor((fr.w + clr) / (stripW + clr)));
           const score = count * len;
-          if (!best || score > best.score || (score === best.score && len > best.len)) {
+          if (!best || len > best.len || (len === best.len && score > best.score)) {
             best = { rect: fr, horizontal: false, len, count, score };
           }
         }
@@ -3287,69 +3406,146 @@ export function fillQarnawiSpareToeKicks(group: NestGroup, S: Settings): NestGro
 
       const fr = best.rect;
       const stripLen = best.len;
-      let placedAny = false;
-      for (let i = 0; i < best.count; i++) {
-        const px = best.horizontal ? fr.x : fr.x + i * (stripW + clr);
-        const py = best.horizontal ? fr.y + i * (stripW + clr) : fr.y;
-        const pw = best.horizontal ? stripLen : stripW;
-        const ph = best.horizontal ? stripW : stripLen;
+      const px = fr.x;
+      const py = fr.y;
+      const pw = best.horizontal ? stripLen : stripW;
+      const ph = best.horizontal ? stripW : stripLen;
 
-        if (px + pw > maxX + 1e-3 || py + ph > maxY + 1e-3) continue;
-        const candBox = { x: px, y: py, w: pw, h: ph };
-        const candPoly: [number, number][] = [
-          [px, py],
-          [px + pw, py],
-          [px + pw, py + ph],
-          [px, py + ph],
-        ];
-        const collidesExisting = allPlaced.some((existing) => {
-          if (!rectsOverlapWithGap(candBox, existing, clr)) return false;
-          if (!isNonRectPolygonPart(existing.part)) return true;
-          return !polygonsClear(candPoly, placedPolyPoints(existing), Math.max(0, clr), undefined, undefined, 0.02);
-        });
-        if (collidesExisting) continue;
+      if (stripCollides(px, py, pw, ph)) {
+        // Fallback: try other parallel slots inside the same free rect before discarding it
+        let placedFallback = false;
+        for (let i = 1; i < best.count; i++) {
+          const fpx = best.horizontal ? fr.x : fr.x + i * (stripW + clr);
+          const fpy = best.horizontal ? fr.y + i * (stripW + clr) : fr.y;
+          if (stripCollides(fpx, fpy, pw, ph)) continue;
+          const pp = makeSparePlaced(fpx, fpy, pw, ph, stripLen, best.horizontal);
+          allPlaced.push(pp);
+          polyCache.push(null);
+          added.push(pp);
+          const ex = Math.max(minX, pp.x - clr);
+          const ey = Math.max(minY, pp.y - clr);
+          const er = Math.min(maxX, pp.x + pp.w + clr);
+          const et = Math.min(maxY, pp.y + pp.h + clr);
+          splitFreeRects(freeRects, er - ex, et - ey, { x: ex, y: ey, w: er - ex, h: et - ey }, stripW);
+          placedFallback = true;
+          break;
+        }
+        if (!placedFallback) {
+          const idx = freeRects.indexOf(fr);
+          if (idx >= 0) freeRects.splice(idx, 1);
+        }
+        continue;
+      }
 
-        const sparePart: Part = {
-          cabId: "spare:qarnawi-kick-115",
-          cabName: "Spare 115mm",
-          name: `Toe Kick Spare 115x${stripLen}`,
-          w: stripLen,
-          h: stripW,
-          qty: 1,
-          thickness: sheet.thickness,
-          material: "plywood",
-          matId: sheet.matId ?? undefined,
-          band: { top: false, bottom: false, left: false, right: false },
-          shape: "rect",
-          outline: [],
-          grain: Boolean(S.grainLock),
-          holes: [],
-          grooves: [],
-          note: "Spare 115mm toe-kick strip filled from sheet remnant",
+      const pp = makeSparePlaced(px, py, pw, ph, stripLen, best.horizontal);
+      allPlaced.push(pp);
+      polyCache.push(null);
+      added.push(pp);
+
+      const ex = Math.max(minX, pp.x - clr);
+      const ey = Math.max(minY, pp.y - clr);
+      const er = Math.min(maxX, pp.x + pp.w + clr);
+      const et = Math.min(maxY, pp.y + pp.h + clr);
+      splitFreeRects(freeRects, er - ex, et - ey, { x: ex, y: ey, w: er - ex, h: et - ey }, stripW);
+    }
+
+    // Pass 2: Polygon-aware void carving — tuck strips cleanly into leftover triangular/diagonal
+    // pockets around real polygon contours (never discarding an entire corner's bounding box).
+    const hasPolyOnSheet = polyCache.some(Boolean);
+    if (hasPolyOnSheet) {
+      const maxPolyStripAt = (px: number, py: number, horizontal: boolean): number => {
+        const maxPossible = Math.floor(horizontal ? maxX - px : maxY - py);
+        if (maxPossible < minLen) return 0;
+        const pw0 = horizontal ? minLen : stripW;
+        const ph0 = horizontal ? stripW : minLen;
+        if (stripCollides(px, py, pw0, ph0)) return 0;
+        let lo = minLen;
+        let hi = maxPossible;
+        for (let iter = 0; iter < 12 && hi - lo > 1; iter++) {
+          const mid = Math.floor((lo + hi) / 2);
+          const pw = horizontal ? mid : stripW;
+          const ph = horizontal ? stripW : mid;
+          if (!stripCollides(px, py, pw, ph)) lo = mid;
+          else hi = mid - 1;
+        }
+        return !stripCollides(px, py, horizontal ? hi : stripW, horizontal ? stripW : hi) ? hi : lo;
+      };
+
+      for (let guard = 0; guard < 24; guard++) {
+        const anchors: [number, number][] = [];
+        const seenA = new Set<string>();
+        const pushA = (ax: number, ay: number) => {
+          const cx = Math.max(minX, Math.min(maxX - stripW, Math.round(ax)));
+          const cy = Math.max(minY, Math.min(maxY - stripW, Math.round(ay)));
+          const key = `${Math.round(cx / 10)},${Math.round(cy / 10)}`;
+          if (seenA.has(key)) return;
+          seenA.add(key);
+          anchors.push([cx, cy]);
         };
-        const pp: PlacedPart = {
-          part: sparePart,
-          x: Number(px.toFixed(2)),
-          y: Number(py.toFixed(2)),
-          w: pw,
-          h: ph,
-          rotated: !best.horizontal,
-        };
+
+        for (let i = 0; i < polyCache.length; i++) {
+          const pc = polyCache[i];
+          if (!pc) continue;
+          const pb = polyBounds(pc.poly);
+          // Grid inside polygon bbox complement
+          const step = Math.max(40, Math.round(stripW * 0.65));
+          for (let gx = pb.minX; gx <= pb.maxX - stripW; gx += step) {
+            for (let gy = pb.minY; gy <= pb.maxY - stripW; gy += step) {
+              pushA(gx, gy);
+            }
+          }
+          // Outward-offset anchors along polygon edges
+          for (let vi = 0; vi < pc.poly.length; vi++) {
+            const [x1, y1] = pc.poly[vi];
+            const [x2, y2] = pc.poly[(vi + 1) % pc.poly.length];
+            const dx = x2 - x1;
+            const dy = y2 - y1;
+            const len = Math.hypot(dx, dy);
+            if (len < 20) continue;
+            const nx = dy / len;
+            const ny = -dx / len;
+            for (const sign of [1, -1]) {
+              for (const t of [0, 0.35, 0.65, 1]) {
+                const bx = x1 + dx * t + nx * (clr + 1) * sign;
+                const by = y1 + dy * t + ny * (clr + 1) * sign;
+                pushA(bx, by);
+                pushA(bx - stripW, by);
+                pushA(bx, by - stripW);
+              }
+            }
+          }
+        }
+        // Also re-check corners around recently placed strips so parallel rows stack tightly
+        for (const a of added) {
+          pushA(a.x, a.y + a.h + clr);
+          pushA(a.x + a.w + clr, a.y);
+          pushA(a.x, a.y - stripW - clr);
+          pushA(a.x - stripW - clr, a.y);
+        }
+
+        let bestPoly: { px: number; py: number; pw: number; ph: number; len: number; horizontal: boolean } | null = null;
+        for (const [ax, ay] of anchors) {
+          const hLen = maxPolyStripAt(ax, ay, true);
+          if (hLen >= minLen && (!bestPoly || hLen > bestPoly.len)) {
+            bestPoly = { px: ax, py: ay, pw: hLen, ph: stripW, len: hLen, horizontal: true };
+          }
+          if (!S.grainLock) {
+            const vLen = maxPolyStripAt(ax, ay, false);
+            if (vLen >= minLen && (!bestPoly || vLen > bestPoly.len)) {
+              bestPoly = { px: ax, py: ay, pw: stripW, ph: vLen, len: vLen, horizontal: false };
+            }
+          }
+        }
+        if (!bestPoly) break;
+        const pp = makeSparePlaced(bestPoly.px, bestPoly.py, bestPoly.pw, bestPoly.ph, bestPoly.len, bestPoly.horizontal);
         allPlaced.push(pp);
+        polyCache.push(null);
         added.push(pp);
-        placedAny = true;
-
-        // Subtract placed strip expanded by clearance from remaining freeRects
         const ex = Math.max(minX, pp.x - clr);
         const ey = Math.max(minY, pp.y - clr);
         const er = Math.min(maxX, pp.x + pp.w + clr);
         const et = Math.min(maxY, pp.y + pp.h + clr);
         splitFreeRects(freeRects, er - ex, et - ey, { x: ex, y: ey, w: er - ex, h: et - ey }, stripW);
-      }
-      if (!placedAny) {
-        // Remove unusable rect so loop terminates cleanly
-        const idx = freeRects.indexOf(fr);
-        if (idx >= 0) freeRects.splice(idx, 1);
       }
     }
 
@@ -3371,6 +3567,7 @@ export function fillQarnawiSpareToeKicks(group: NestGroup, S: Settings): NestGro
       util: Math.min(1, nextUsedArea / sheetArea),
       offcuts: remainingOffcuts.length ? remainingOffcuts : sheet.offcuts.filter((o) => !added.some((a) => rectsOverlapWithGap(o, a, clr))),
       spareKickCount: added.length,
+      spareKickWidthMm: stripW,
     };
   });
 
@@ -3384,6 +3581,7 @@ export function fillQarnawiSpareToeKicks(group: NestGroup, S: Settings): NestGro
     avgUtil: totalSheetArea > 0 ? Math.min(1, totalArea / totalSheetArea) : group.avgUtil,
     partCount: group.partCount + groupSpareCount,
     spareKickCount: groupSpareCount,
+    spareKickWidthMm: stripW,
   };
 }
 
@@ -3819,7 +4017,7 @@ function optimizeGroupPolygonInterlock(group: NestGroup, S: Settings) {
   if (changed) {
     group.sheets.forEach((s, idx) => {
       s.index = idx;
-      s.usedArea = s.placed.reduce((sum, p) => sum + p.w * p.h, 0);
+      s.usedArea = s.placed.reduce((sum, p) => sum + partRealArea(p.part), 0);
       const sheetArea = Math.max(1, (s.sheetW || S.sheetW) * (s.sheetH || S.sheetH));
       s.util = Math.min(1, s.usedArea / sheetArea);
       refreshSheetOffcutsInBounds(s, 0, 0, minBoundX, minBoundY, maxBoundX, maxBoundY, S.minOffcut);
@@ -3999,6 +4197,35 @@ function stampSheetBitMeta(
   sheet.headroomX = headroomX;
   sheet.headroomY = headroomY;
   sheet.bitDecisionReason = reason;
+}
+
+/**
+ * Ensures every freshly nested sheet carries complete per-sheet bit/gap/margin/headroom
+ * metadata, and refreshes headroom flags after spare toe-kick fill and sheet centering.
+ */
+export function ensureSheetBitMeta(sheet: Sheet, S: Settings): void {
+  const baseMargin = Math.max(0, Number(S.sheetMargin ?? 4.01));
+  const W = sheet.sheetW || 1220;
+  const H = sheet.sheetH || 2440;
+  if (sheet.recommendedCutBitMm === 4 || sheet.recommendedCutBitMm === 6) {
+    const effMargin = sheet.effectiveMarginMm ?? baseMargin;
+    const { headroomX, headroomY } = measurePlacedHeadroom(sheet.placed, W, H, baseMargin, effMargin);
+    sheet.headroomX = headroomX;
+    sheet.headroomY = headroomY;
+    if (sheet.effectiveGapMm == null) {
+      sheet.effectiveGapMm = sheet.recommendedCutBitMm === 6 ? SMART_BIT_6_GAP : SMART_BIT_4_GAP;
+    }
+    if (sheet.effectiveMarginMm == null) {
+      sheet.effectiveMarginMm = Number(baseMargin.toFixed(2));
+    }
+    if (!sheet.bitDecisionReason) {
+      sheet.bitDecisionReason = sheet.recommendedCutBitMm === 6 ? "group-6mm" : "kept-4mm";
+    }
+    return;
+  }
+  const bitMm: 4 | 6 = Number(S.bitDiameter || 4) >= 5.5 ? 6 : 4;
+  const gapMm = Math.max(0, Number(S.partClearance || (bitMm === 6 ? SMART_BIT_6_GAP : SMART_BIT_4_GAP)));
+  stampSheetBitMeta(sheet, baseMargin, bitMm, gapMm, baseMargin, bitMm === 6 ? "group-6mm" : "kept-4mm");
 }
 
 /**
@@ -4519,9 +4746,11 @@ export async function runNesting(
       chosenPack = { group: stdFinal, rawItems: stdPack.rawItems, offcutSheets: [] };
     }
 
-    const g = fillQarnawiSpareToeKicks(chosenPack!.group, S);
+    let g = chosenPack!.group;
     optimizeGroupPolygonInterlock(g, S);
+    g = fillQarnawiSpareToeKicks(g, S);
     alignSheetsAfterNest(g.sheets, S);
+    g.sheets.forEach((s) => ensureSheetBitMeta(s, S));
     groups.push(stampGroupInstanceKeys(g));
     done++;
     onProgress({ running: true, phase: `Finished ${key} — ${g.sheets.length} sheet(s), ${(g.avgUtil * 100).toFixed(1)}% util (${g.strategy})`, done, total, groups: [...groups] });
@@ -4821,7 +5050,7 @@ export function applyManualPlacementsToGroups(
       const SH = s.sheetH || S.sheetH;
       const useW = Math.max(1, SW - 2 * margin);
       const useH = Math.max(1, SH - 2 * margin);
-      s.usedArea = s.placed.reduce((a, p) => a + p.w * p.h, 0);
+      s.usedArea = s.placed.reduce((a, p) => a + partRealArea(p.part), 0);
       s.util = Math.min(1, s.usedArea / (useW * useH));
       s.spareKickCount = s.placed.reduce((a, p) => a + (isSpareToeKickPart(p.part) ? 1 : 0), 0);
       totalArea += s.usedArea;

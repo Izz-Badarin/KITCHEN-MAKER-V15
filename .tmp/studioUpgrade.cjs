@@ -1227,6 +1227,7 @@ var DEFAULT_SETTINGS = {
   hiddenFrontInset: 30,
   kickInNesting: true,
   kickFitExistingSheets: true,
+  spareKickFillEnabled: true,
   qarnawiSpareKick115Fill: true,
   clampHoles: true,
   plyMaterials: defaultPlyMaterials(),
@@ -1553,20 +1554,20 @@ var mkColumn = (p) => ({
   ...p
 });
 var TYPE_META = {
-  custom: { label: "Custom Cabinet", desc: "Blank cabinet \u2014 configure everything", dims: [600, 720, 560], kick: true, kitchen: false },
-  base: { label: "Base Unit", desc: "Floor unit with toe kick", dims: [600, 720, 560], kick: true, kitchen: true },
-  doorBase: { label: "Door Base", desc: "Floor unit with double doors and shelf", dims: [600, 720, 560], kick: true, kitchen: true },
-  sinkBase: { label: "Sink Base", desc: "Double-door floor unit with clear interior", dims: [900, 720, 560], kick: true, kitchen: true },
-  cooktopBase: { label: "Cooktop Drawer Base", desc: "Shallow top drawer and two deep drawers", dims: [800, 720, 560], kick: true, kitchen: true },
-  wall: { label: "Wall Unit", desc: "No kick, wall hung", dims: [600, 720, 350], kick: false, kitchen: true },
-  openWall: { label: "Open Wall Shelves", desc: "Wall-mounted open shelving", dims: [600, 720, 350], kick: false, kitchen: true },
-  tall: { label: "Tall Unit", desc: "Pantry / oven housing", dims: [600, 2100, 560], kick: true, kitchen: true },
-  fridgeHousing: { label: "Refrigerator Housing", desc: "Full-height appliance opening with top storage", dims: [900, 2100, 650], kick: true, kitchen: true },
-  cornerBase: { label: "Corner Base", desc: "5-sided pentagon footprint", dims: [900, 720, 900], kick: true, kitchen: true },
-  cornerWall: { label: "Corner Wall", desc: "5-sided, wall hung", dims: [700, 720, 700], kick: false, kitchen: true },
-  baseDoorFixed: { label: "Base + Door & Fixed", desc: "Door over fixed panel", dims: [600, 720, 560], kick: true, kitchen: false },
-  L: { label: "L Cabinet", desc: "Side panels notched at top-front corner", dims: [600, 720, 560], kick: true, kitchen: true },
-  C: { label: "C Cabinet", desc: "Side panels with top + mid notches", dims: [600, 720, 560], kick: true, kitchen: true }
+  custom: { label: "Custom", desc: "Flexible blank cabinet \u2014 build any layout", dims: [600, 720, 560], kick: true, kitchen: false },
+  base: { label: "Bottom", desc: "Floor cabinet with toe kick", dims: [600, 720, 560], kick: true, kitchen: true },
+  doorBase: { label: "Bottom (Doors)", desc: "Floor cabinet with double doors and shelf", dims: [600, 720, 560], kick: true, kitchen: true },
+  sinkBase: { label: "Sink", desc: "Bottom sink cabinet with clear plumbing space", dims: [900, 720, 560], kick: true, kitchen: true },
+  cooktopBase: { label: "Cooktop", desc: "Bottom drawer unit for stove or cooktop", dims: [800, 720, 560], kick: true, kitchen: true },
+  wall: { label: "Top", desc: "Wall-hung upper cabinet (no toe kick)", dims: [600, 720, 350], kick: false, kitchen: true },
+  openWall: { label: "Top (Open Shelf)", desc: "Wall-hung open shelving unit", dims: [600, 720, 350], kick: false, kitchen: true },
+  tall: { label: "Tall", desc: "Full-height pantry or oven tower", dims: [600, 2100, 560], kick: true, kitchen: true },
+  fridgeHousing: { label: "Fridge", desc: "Full-height fridge enclosure with top storage", dims: [900, 2100, 650], kick: true, kitchen: true },
+  cornerBase: { label: "Corner Bottom", desc: "5-sided floor corner cabinet", dims: [900, 720, 900], kick: true, kitchen: true },
+  cornerWall: { label: "Corner Top", desc: "5-sided wall-hung corner cabinet", dims: [700, 720, 700], kick: false, kitchen: true },
+  baseDoorFixed: { label: "Bottom (Door + Fixed)", desc: "Bottom cabinet with door over fixed panel", dims: [600, 720, 560], kick: true, kitchen: false },
+  L: { label: "L-Notch", desc: "Side panels notched at top-front corner", dims: [600, 720, 560], kick: true, kitchen: true },
+  C: { label: "C-Notch", desc: "Side panels with top and mid notches", dims: [600, 720, 560], kick: true, kitchen: true }
 };
 var DEFAULT_CUTS = {
   lCutW: 27,
@@ -1714,6 +1715,534 @@ function makeCabinet(type, w, h, d, name, settings = DEFAULT_SETTINGS, opts) {
 
 // src/types.ts
 var isCuttablePart = (p) => p.material !== "glass" && !p.reference && !(p.panelKey && (p.panelKey.startsWith("countertop") || p.panelKey.startsWith("backsplash"))) && !(p.name && /\b(countertop|backsplash)\b/i.test(p.name));
+
+// src/lib/cornerGeometry.ts
+var CORNER_MIN_VERTICES = 3;
+var CORNER_STYLE_META = {
+  diagonal: {
+    id: "diagonal",
+    label: "Diagonal",
+    shortDesc: "45\xB0 front door, optional back chamfer",
+    sidesHint: "5\u20136 sides",
+    isBlindBox: false,
+    supportsBackChamfer: true,
+    defaultHardware: "none"
+  },
+  lazySusan: {
+    id: "lazySusan",
+    label: "Lazy Susan",
+    shortDesc: "L-corner with bi-fold door & pie tray",
+    sidesHint: "6\u20137 sides",
+    isBlindBox: false,
+    supportsBackChamfer: true,
+    defaultHardware: "lazySusanPie"
+  },
+  magic: {
+    id: "magic",
+    label: "Magic",
+    shortDesc: "90\xB0 L-corner, optional back chamfer",
+    sidesHint: "6\u20137 sides",
+    isBlindBox: false,
+    supportsBackChamfer: true,
+    defaultHardware: "magicBasket"
+  },
+  blindBase: {
+    id: "blindBase",
+    label: "Blind Base",
+    shortDesc: 'Fixed blind panel + 12/15/18" door',
+    sidesHint: "4-sided box",
+    isBlindBox: true,
+    supportsBackChamfer: false,
+    defaultHardware: "none"
+  },
+  leMans: {
+    id: "leMans",
+    label: "LeMans",
+    shortDesc: "Blind box with curved kidney pull-out",
+    sidesHint: "4-sided box",
+    isBlindBox: true,
+    supportsBackChamfer: false,
+    defaultHardware: "leMansKidney"
+  },
+  custom: {
+    id: "custom",
+    label: "Custom",
+    shortDesc: "Free-draw any 3\u201312 sided polygon",
+    sidesHint: "3\u201312 sides",
+    isBlindBox: false,
+    supportsBackChamfer: false,
+    defaultHardware: "none"
+  }
+};
+var r1 = (n) => Math.round(n * 10) / 10;
+function polygonSignedArea(pts) {
+  let s = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const [x1, y1] = pts[i];
+    const [x2, y2] = pts[(i + 1) % pts.length];
+    s += x1 * y2 - x2 * y1;
+  }
+  return s / 2;
+}
+function polygonArea(pts) {
+  return Math.abs(polygonSignedArea(pts));
+}
+function polygonBounds(pts) {
+  if (pts.length === 0) return { minX: 0, minY: 0, maxX: 0, maxY: 0, w: 0, d: 0 };
+  let minX = pts[0][0];
+  let maxX = pts[0][0];
+  let minY = pts[0][1];
+  let maxY = pts[0][1];
+  for (let i = 1; i < pts.length; i++) {
+    const [x, y] = pts[i];
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  }
+  return { minX, minY, maxX, maxY, w: r1(maxX - minX), d: r1(maxY - minY) };
+}
+function normalizeOutline(pts) {
+  if (pts.length < 3) return { outline: pts.map(([x, y]) => [r1(x), r1(y)]), w: 0, d: 0 };
+  const b = polygonBounds(pts);
+  let out = pts.map(([x, y]) => [r1(x - b.minX), r1(y - b.minY)]);
+  if (polygonSignedArea(out) < 0) out = out.reverse();
+  const b2 = polygonBounds(out);
+  return { outline: out, w: b2.w, d: b2.d };
+}
+function flipOutlineX(pts) {
+  const b = polygonBounds(pts);
+  const flipped = pts.map(([x, y]) => [r1(b.maxX - (x - b.minX)), r1(y)]);
+  return normalizeOutline(flipped).outline;
+}
+function edgeLengths(pts) {
+  const out = [];
+  for (let i = 0; i < pts.length; i++) {
+    const [x1, y1] = pts[i];
+    const [x2, y2] = pts[(i + 1) % pts.length];
+    out.push(r1(Math.hypot(x2 - x1, y2 - y1)));
+  }
+  return out;
+}
+function backClearanceToFrontDiag(px, py, W, D, retW, retD) {
+  const dx = W - retW;
+  const dy = retD - D;
+  const len = Math.hypot(dx, dy);
+  if (len < 1e-6) return 0;
+  return ((px - retW) * dy - (py - D) * dx) / len;
+}
+function computeCornerCalcSummary(spec) {
+  const isL = spec.style === "lazySusan" || spec.style === "magic";
+  const minWall = isL ? 260 : 120;
+  const minRet = isL ? 100 : 40;
+  const totalLeftMm = Math.max(minWall, Math.round(spec.backLeftMm));
+  const totalRightMm = Math.max(minWall, Math.round(spec.backRightMm));
+  const retLeftRaw = spec.returnDepthLeftMm ?? spec.returnDepthMm;
+  const retRightRaw = spec.returnDepthRightMm ?? spec.returnDepthMm;
+  const returnLeftMm = Math.max(minRet, Math.min(totalRightMm - 20, Math.round(retLeftRaw)));
+  const returnRightMm = Math.max(minRet, Math.min(totalLeftMm - 20, Math.round(retRightRaw)));
+  const rawCutL = spec.backLeftStraightMm !== void 0 ? totalLeftMm - spec.backLeftStraightMm : spec.backChamferMm;
+  const rawCutR = spec.backRightStraightMm !== void 0 ? totalRightMm - spec.backRightStraightMm : spec.backChamferMm;
+  const maxCutL = isL ? Math.max(0, totalLeftMm - returnRightMm - 20) : Math.max(0, totalLeftMm - 20);
+  const maxCutR = isL ? Math.max(0, totalRightMm - returnLeftMm - 20) : Math.max(0, totalRightMm - 20);
+  const cutbackLeftMm = Math.max(0, Math.min(maxCutL, Math.round(rawCutL)));
+  const cutbackRightMm = Math.max(0, Math.min(maxCutR, Math.round(rawCutR)));
+  const straightLeftMm = totalLeftMm - cutbackLeftMm;
+  const straightRightMm = totalRightMm - cutbackRightMm;
+  const hasBackChamfer = cutbackLeftMm > 0 || cutbackRightMm > 0;
+  const autoSide5Mm = r1(Math.hypot(totalRightMm - returnLeftMm, totalLeftMm - returnRightMm));
+  const autoSide6Mm = hasBackChamfer ? r1(Math.hypot(cutbackRightMm, cutbackLeftMm)) : 0;
+  let diagonalClearanceMm = 999;
+  let hasOverlapWarning = false;
+  if (!isL && spec.style === "diagonal") {
+    const c1 = backClearanceToFrontDiag(0, hasBackChamfer ? cutbackLeftMm : 0, totalRightMm, totalLeftMm, returnLeftMm, returnRightMm);
+    const c2 = backClearanceToFrontDiag(hasBackChamfer ? cutbackRightMm : 0, 0, totalRightMm, totalLeftMm, returnLeftMm, returnRightMm);
+    diagonalClearanceMm = r1(Math.min(c1, c2));
+    hasOverlapWarning = diagonalClearanceMm < 20;
+  }
+  const sideCount = isL ? hasBackChamfer ? 7 : 6 : spec.style === "diagonal" ? hasBackChamfer ? 6 : 5 : 4;
+  return {
+    totalLeftMm,
+    totalRightMm,
+    straightLeftMm,
+    straightRightMm,
+    cutbackLeftMm,
+    cutbackRightMm,
+    returnLeftMm,
+    returnRightMm,
+    hasBackChamfer,
+    autoSide5Mm,
+    autoSide6Mm,
+    diagonalClearanceMm,
+    hasOverlapWarning,
+    isE3Manual: spec.manualSide3Mm !== void 0 && spec.manualSide3Mm > 0,
+    isE6Manual: spec.manualSide6Mm !== void 0 && spec.manualSide6Mm > 0,
+    sideCount
+  };
+}
+function buildDiagonalOutline(backLeftMm, backRightMm, returnDepthMm, backChamferMm = 0, opts) {
+  const W = Math.max(120, backRightMm);
+  const D = Math.max(120, backLeftMm);
+  const retW = Math.max(40, Math.min(W - 20, opts?.returnLeftMm ?? returnDepthMm));
+  const retD = Math.max(40, Math.min(D - 20, opts?.returnRightMm ?? returnDepthMm));
+  const maxCutL = Math.max(0, D - 20);
+  const maxCutR = Math.max(0, W - 20);
+  const cL = Math.max(0, Math.min(maxCutL, Math.round(opts?.cutbackLeftMm ?? backChamferMm)));
+  const cR = Math.max(0, Math.min(maxCutR, Math.round(opts?.cutbackRightMm ?? backChamferMm)));
+  const pts = [];
+  if (cL > 0 || cR > 0) {
+    pts.push([cR, 0], [W, 0], [W, retD], [retW, D], [0, D]);
+    if (cL > 0) pts.push([0, cL]);
+  } else {
+    pts.push([0, 0], [W, 0], [W, retD], [retW, D], [0, D]);
+  }
+  return normalizeOutline(pts).outline;
+}
+function buildLCornerOutline(backLeftMm, backRightMm, returnDepthMm, backChamferMm = 0, opts) {
+  const W = Math.max(260, backRightMm);
+  const D = Math.max(260, backLeftMm);
+  const retW = Math.max(100, Math.min(W - 80, opts?.returnLeftMm ?? returnDepthMm));
+  const retD = Math.max(100, Math.min(D - 80, opts?.returnRightMm ?? returnDepthMm));
+  const maxCutL = Math.max(0, D - retD - 20);
+  const maxCutR = Math.max(0, W - retW - 20);
+  const cL = Math.max(0, Math.min(maxCutL, Math.round(opts?.cutbackLeftMm ?? backChamferMm)));
+  const cR = Math.max(0, Math.min(maxCutR, Math.round(opts?.cutbackRightMm ?? backChamferMm)));
+  const pts = [];
+  if (cL > 0 || cR > 0) {
+    pts.push([cR, 0], [W, 0], [W, retD], [retW, retD], [retW, D], [0, D]);
+    if (cL > 0) pts.push([0, cL]);
+  } else {
+    pts.push([0, 0], [W, 0], [W, retD], [retW, retD], [retW, D], [0, D]);
+  }
+  return normalizeOutline(pts).outline;
+}
+function buildRectCornerOutline(widthMm, depthMm) {
+  const W = Math.max(200, widthMm);
+  const D = Math.max(200, depthMm);
+  return [
+    [0, 0],
+    [W, 0],
+    [W, D],
+    [0, D]
+  ];
+}
+function buildOutlineFromSpec(spec) {
+  const calc = computeCornerCalcSummary(spec);
+  let pts;
+  switch (spec.style) {
+    case "diagonal":
+      pts = buildDiagonalOutline(calc.totalLeftMm, calc.totalRightMm, spec.returnDepthMm, spec.backChamferMm, {
+        cutbackLeftMm: calc.cutbackLeftMm,
+        cutbackRightMm: calc.cutbackRightMm,
+        returnLeftMm: calc.returnLeftMm,
+        returnRightMm: calc.returnRightMm
+      });
+      break;
+    case "lazySusan":
+    case "magic":
+      pts = buildLCornerOutline(calc.totalLeftMm, calc.totalRightMm, spec.returnDepthMm, spec.backChamferMm, {
+        cutbackLeftMm: calc.cutbackLeftMm,
+        cutbackRightMm: calc.cutbackRightMm,
+        returnLeftMm: calc.returnLeftMm,
+        returnRightMm: calc.returnRightMm
+      });
+      break;
+    case "blindBase":
+    case "leMans":
+      pts = buildRectCornerOutline(spec.backRightMm, spec.returnDepthMm);
+      break;
+    case "custom":
+      if (spec.customOutline && spec.customOutline.length >= CORNER_MIN_VERTICES) {
+        pts = normalizeOutline(spec.customOutline).outline;
+      } else {
+        pts = buildDiagonalOutline(calc.totalLeftMm, calc.totalRightMm, spec.returnDepthMm, spec.backChamferMm, {
+          cutbackLeftMm: calc.cutbackLeftMm,
+          cutbackRightMm: calc.cutbackRightMm,
+          returnLeftMm: calc.returnLeftMm,
+          returnRightMm: calc.returnRightMm
+        });
+      }
+      break;
+  }
+  if (spec.style !== "custom" && spec.hand === "right") {
+    pts = flipOutlineX(pts);
+  }
+  return pts;
+}
+function legacyPentagonOutline(w, h, K) {
+  return [
+    [0, 0],
+    [w, 0],
+    [w, K],
+    [K, h],
+    [0, h]
+  ];
+}
+function resolveCornerGeometry(cab) {
+  const spec = cab.cornerSpec;
+  if (!spec) {
+    const W = cab.width;
+    const D = cab.depth;
+    const K = Math.min(220, Math.round(Math.min(W, D) * 0.32));
+    const outline2 = legacyPentagonOutline(W, D, K);
+    const Ld = Math.round(Math.hypot(W - K, D - K));
+    return {
+      isLegacy: true,
+      style: "diagonal",
+      hand: "left",
+      outline: outline2,
+      w: W,
+      d: D,
+      sideCount: 5,
+      syncScope: "full",
+      doorSegment: { x1: W, y1: K, x2: K, y2: D, widthMm: Ld },
+      doorSegment2: null,
+      wallEdges: [
+        { label: "Back panel R (wall)", lengthMm: W, p1: [0, 0], p2: [W, 0], kind: "structural" },
+        { label: "Back panel L (wall)", lengthMm: D, p1: [0, D], p2: [0, 0], kind: "structural" }
+      ],
+      returnEdges: [],
+      edgeRoles: ["structural", "structural", "door", "structural", "structural"],
+      hardwareOverlay: "none",
+      lazySusanSpindleHole: false,
+      blindInfo: null
+    };
+  }
+  const rawOutline = buildOutlineFromSpec(spec);
+  const { outline, w, d } = normalizeOutline(rawOutline);
+  const lengths = edgeLengths(outline);
+  const hand = spec.hand;
+  const isBlind = spec.style === "blindBase" || spec.style === "leMans";
+  let doorSegment = null;
+  let doorSegment2 = null;
+  let wallEdges = [];
+  let returnEdges = [];
+  let edgeRoles = outline.map(() => "door");
+  let blindInfo = null;
+  const calc = computeCornerCalcSummary(spec);
+  if (spec.style === "diagonal") {
+    const { cutbackLeftMm: cL, cutbackRightMm: cR, returnLeftMm: retW, returnRightMm: retD } = calc;
+    const hasChamfer = cL > 0 || cR > 0;
+    if (hand === "left") {
+      const p1 = [w, retD];
+      const p2 = [retW, d];
+      doorSegment = { x1: p1[0], y1: p1[1], x2: p2[0], y2: p2[1], widthMm: Math.round(Math.hypot(p2[0] - p1[0], p2[1] - p1[1])) };
+      returnEdges = [
+        { label: "Side panel e2 (return R)", lengthMm: Math.round(retD), p1: [w, 0], p2: [w, retD], side: "R" },
+        { label: "Side panel e4 (return L)", lengthMm: Math.round(retW), p1: [retW, d], p2: [0, d], side: "L" }
+      ];
+      if (hasChamfer) {
+        wallEdges = [
+          { label: "Wall panel e1 (back R)", lengthMm: Math.round(w - cR), p1: [cR, 0], p2: [w, 0], kind: "structural", buttDeductT: true },
+          { label: "Wall panel e5 (back L)", lengthMm: Math.round(d - cL), p1: [0, d], p2: [0, cL], kind: "structural", buttDeductT: true },
+          { label: "Back veneer e6 (chamfer)", lengthMm: Math.round(Math.hypot(cR, cL)), p1: [0, cL], p2: [cR, 0], kind: "backVeneer" }
+        ];
+        edgeRoles = outline.length === 6 ? ["structural", "structural", "door", "structural", "structural", "backVeneer"] : outline.map((_, i) => i === 2 ? "door" : "structural");
+      } else {
+        wallEdges = [
+          { label: "Back veneer R (wall)", lengthMm: Math.round(w), p1: [0, 0], p2: [w, 0], kind: "backVeneer" },
+          { label: "Back veneer L (wall)", lengthMm: Math.round(d), p1: [0, d], p2: [0, 0], kind: "backVeneer" }
+        ];
+        edgeRoles = ["backVeneer", "structural", "door", "structural", "backVeneer"];
+      }
+    } else {
+      const p1 = [w - retW, d];
+      const p2 = [0, retD];
+      doorSegment = { x1: p1[0], y1: p1[1], x2: p2[0], y2: p2[1], widthMm: Math.round(Math.hypot(p2[0] - p1[0], p2[1] - p1[1])) };
+      returnEdges = [
+        { label: "Side panel e2 (return L)", lengthMm: Math.round(retD), p1: [0, retD], p2: [0, 0], side: "L" },
+        { label: "Side panel e4 (return R)", lengthMm: Math.round(retW), p1: [w, d], p2: [w - retW, d], side: "R" }
+      ];
+      if (hasChamfer) {
+        wallEdges = [
+          { label: "Wall panel e1 (back L)", lengthMm: Math.round(w - cR), p1: [0, 0], p2: [w - cR, 0], kind: "structural", buttDeductT: true },
+          { label: "Wall panel e5 (back R)", lengthMm: Math.round(d - cL), p1: [w, cL], p2: [w, d], kind: "structural", buttDeductT: true },
+          { label: "Back veneer e6 (chamfer)", lengthMm: Math.round(Math.hypot(cR, cL)), p1: [w - cR, 0], p2: [w, cL], kind: "backVeneer" }
+        ];
+        edgeRoles = outline.length === 6 ? ["structural", "structural", "door", "structural", "structural", "backVeneer"] : outline.map((_, i) => i === 2 ? "door" : "structural");
+      } else {
+        wallEdges = [
+          { label: "Back veneer L (wall)", lengthMm: Math.round(w), p1: [0, 0], p2: [w, 0], kind: "backVeneer" },
+          { label: "Back veneer R (wall)", lengthMm: Math.round(d), p1: [w, 0], p2: [w, d], kind: "backVeneer" }
+        ];
+        edgeRoles = ["backVeneer", "structural", "door", "structural", "backVeneer"];
+      }
+    }
+  } else if (spec.style === "lazySusan" || spec.style === "magic") {
+    const { cutbackLeftMm: cL, cutbackRightMm: cR, returnLeftMm: retW, returnRightMm: retD } = calc;
+    const hasChamfer = cL > 0 || cR > 0;
+    if (hand === "left") {
+      doorSegment = { x1: w, y1: retD, x2: retW, y2: retD, widthMm: Math.round(w - retW) };
+      doorSegment2 = { x1: retW, y1: retD, x2: retW, y2: d, widthMm: Math.round(d - retD) };
+      returnEdges = [
+        { label: "Side panel e2 (return R)", lengthMm: Math.round(retD), p1: [w, 0], p2: [w, retD], side: "R" },
+        { label: "Side panel e4 (return L)", lengthMm: Math.round(retW), p1: [retW, d], p2: [0, d], side: "L" }
+      ];
+      if (hasChamfer) {
+        wallEdges = [
+          { label: "Wall panel e1 (back R)", lengthMm: Math.round(w - cR), p1: [cR, 0], p2: [w, 0], kind: "structural", buttDeductT: true },
+          { label: "Wall panel e5 (back L)", lengthMm: Math.round(d - cL), p1: [0, d], p2: [0, cL], kind: "structural", buttDeductT: true },
+          { label: "Back veneer (chamfer)", lengthMm: Math.round(Math.hypot(cR, cL)), p1: [0, cL], p2: [cR, 0], kind: "backVeneer" }
+        ];
+        edgeRoles = outline.length === 7 ? ["structural", "structural", "door", "door", "structural", "structural", "backVeneer"] : outline.map((_, i) => i === 2 || i === 3 ? "door" : "structural");
+      } else {
+        wallEdges = [
+          { label: "Back veneer R (wall)", lengthMm: Math.round(w), p1: [0, 0], p2: [w, 0], kind: "backVeneer" },
+          { label: "Back veneer L (wall)", lengthMm: Math.round(d), p1: [0, d], p2: [0, 0], kind: "backVeneer" }
+        ];
+        edgeRoles = ["backVeneer", "structural", "door", "door", "structural", "backVeneer"];
+      }
+    } else {
+      const ix = w - retW;
+      doorSegment = { x1: ix, y1: retD, x2: 0, y2: retD, widthMm: Math.round(ix) };
+      doorSegment2 = { x1: ix, y1: d, x2: ix, y2: retD, widthMm: Math.round(d - retD) };
+      returnEdges = [
+        { label: "Side panel e2 (return L)", lengthMm: Math.round(retD), p1: [0, retD], p2: [0, 0], side: "L" },
+        { label: "Side panel e4 (return R)", lengthMm: Math.round(retW), p1: [w, d], p2: [ix, d], side: "R" }
+      ];
+      if (hasChamfer) {
+        wallEdges = [
+          { label: "Wall panel e1 (back L)", lengthMm: Math.round(w - cR), p1: [0, 0], p2: [w - cR, 0], kind: "structural", buttDeductT: true },
+          { label: "Wall panel e5 (back R)", lengthMm: Math.round(d - cL), p1: [w, cL], p2: [w, d], kind: "structural", buttDeductT: true },
+          { label: "Back veneer (chamfer)", lengthMm: Math.round(Math.hypot(cR, cL)), p1: [w - cR, 0], p2: [w, cL], kind: "backVeneer" }
+        ];
+        edgeRoles = outline.length === 7 ? ["structural", "structural", "door", "door", "structural", "structural", "backVeneer"] : outline.map((_, i) => i === 2 || i === 3 ? "door" : "structural");
+      } else {
+        wallEdges = [
+          { label: "Back veneer L (wall)", lengthMm: Math.round(w), p1: [0, 0], p2: [w, 0], kind: "backVeneer" },
+          { label: "Back veneer R (wall)", lengthMm: Math.round(d), p1: [w, 0], p2: [w, d], kind: "backVeneer" }
+        ];
+        edgeRoles = ["backVeneer", "structural", "door", "door", "structural", "backVeneer"];
+      }
+    }
+  } else if (isBlind) {
+    const fillerMm = Math.max(0, Math.round(spec.fillerMm ?? 50));
+    const doorOpeningMm = Math.max(200, Math.min(w - fillerMm - 100, Math.round(spec.doorOpeningMm ?? (spec.style === "leMans" ? 457 : 381))));
+    const blindPanelMm = Math.max(100, Math.round(w - doorOpeningMm - fillerMm));
+    blindInfo = { blindPanelMm, doorOpeningMm, fillerMm };
+    if (hand === "left") {
+      doorSegment = { x1: blindPanelMm + fillerMm, y1: d, x2: w, y2: d, widthMm: doorOpeningMm };
+    } else {
+      doorSegment = { x1: 0, y1: d, x2: doorOpeningMm, y2: d, widthMm: doorOpeningMm };
+    }
+    wallEdges = [
+      { label: "Back veneer (wall)", lengthMm: Math.round(w), p1: [0, 0], p2: [w, 0], kind: "backVeneer" }
+    ];
+    returnEdges = [
+      { label: "Side panel L", lengthMm: Math.round(d), p1: [0, d], p2: [0, 0], side: "L" },
+      { label: "Side panel R", lengthMm: Math.round(d), p1: [w, 0], p2: [w, d], side: "R" }
+    ];
+    edgeRoles = ["backVeneer", "structural", "door", "structural"];
+  } else {
+    wallEdges = outline.map((p1, i) => ({
+      label: `Edge ${i + 1}`,
+      lengthMm: Math.round(lengths[i]),
+      p1,
+      p2: outline[(i + 1) % outline.length],
+      kind: i < 2 ? "structural" : "backVeneer"
+    }));
+    edgeRoles = outline.map((_, i) => i < 2 ? "structural" : "door");
+    let bestIdx = 0;
+    let bestScore = -1;
+    for (let i = 0; i < outline.length; i++) {
+      const p1 = outline[i];
+      const p2 = outline[(i + 1) % outline.length];
+      const midY = (p1[1] + p2[1]) / 2;
+      const len = lengths[i];
+      const score = midY * 2 + len * 0.4;
+      if (score > bestScore) {
+        bestScore = score;
+        bestIdx = i;
+      }
+    }
+    const dp1 = outline[bestIdx];
+    const dp2 = outline[(bestIdx + 1) % outline.length];
+    doorSegment = { x1: dp1[0], y1: dp1[1], x2: dp2[0], y2: dp2[1], widthMm: Math.round(lengths[bestIdx]) };
+  }
+  return {
+    isLegacy: false,
+    style: spec.style,
+    hand,
+    outline,
+    w,
+    d,
+    sideCount: outline.length,
+    syncScope: spec.syncScope ?? "full",
+    doorSegment,
+    doorSegment2,
+    wallEdges,
+    returnEdges,
+    edgeRoles,
+    hardwareOverlay: spec.hardwareOverlay ?? CORNER_STYLE_META[spec.style].defaultHardware,
+    lazySusanSpindleHole: Boolean(spec.lazySusanSpindleHole && spec.style === "lazySusan"),
+    blindInfo
+  };
+}
+function offsetPolygonEdgesInward(pts, edgeInsets) {
+  const n = pts.length;
+  if (n < 3) return pts.map(([x, y]) => [r1(x), r1(y)]);
+  const areaSign = polygonSignedArea(pts) >= 0 ? 1 : -1;
+  const lines = [];
+  for (let i = 0; i < n; i++) {
+    const [x1, y1] = pts[i];
+    const [x2, y2] = pts[(i + 1) % n];
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const len = Math.hypot(dx, dy);
+    if (len < 1e-6) continue;
+    const inset = Math.max(0, edgeInsets[i] ?? 0);
+    const nx = -dy / len * areaSign;
+    const ny = dx / len * areaSign;
+    lines.push({
+      px: x1 + nx * inset,
+      py: y1 + ny * inset,
+      dx: dx / len,
+      dy: dy / len,
+      inset
+    });
+  }
+  const m = lines.length;
+  if (m < 3) return pts.map(([x, y]) => [r1(x), r1(y)]);
+  const result = [];
+  for (let i = 0; i < m; i++) {
+    const l1 = lines[(i - 1 + m) % m];
+    const l2 = lines[i];
+    const denom = l1.dx * l2.dy - l1.dy * l2.dx;
+    if (Math.abs(denom) < 1e-5) {
+      result.push([r1(l2.px), r1(l2.py)]);
+    } else {
+      const t = ((l2.px - l1.px) * l2.dy - (l2.py - l1.py) * l2.dx) / denom;
+      let ix = l1.px + t * l1.dx;
+      let iy = l1.py + t * l1.dy;
+      const localMax = Math.max(l1.inset, l2.inset, 1) * 4;
+      const orig = pts[i % n];
+      const dist = Math.hypot(ix - orig[0], iy - orig[1]);
+      if (dist > localMax && localMax > 0) {
+        const s = localMax / dist;
+        ix = orig[0] + (ix - orig[0]) * s;
+        iy = orig[1] + (iy - orig[1]) * s;
+      }
+      result.push([r1(ix), r1(iy)]);
+    }
+  }
+  if (polygonArea(result) < polygonArea(pts) * 0.1 || polygonSignedArea(result) * areaSign <= 0) {
+    return pts.map(([x, y]) => [r1(x), r1(y)]);
+  }
+  return result;
+}
+function buildLazySusanTrayPath(w, d, retDepth, hand) {
+  const cx = hand === "left" ? Math.round(retDepth * 0.72) : Math.round(w - retDepth * 0.72);
+  const cy = Math.round(retDepth * 0.72);
+  const r3 = Math.max(80, Math.round(Math.min(retDepth * 0.62, Math.min(w, d) * 0.38)));
+  const startAng = hand === "left" ? Math.PI * 0.5 : 0;
+  const endAng = hand === "left" ? 0 : Math.PI * 0.5;
+  const sx = cx + Math.cos(startAng) * r3;
+  const sy = cy + Math.sin(startAng) * r3;
+  const ex = cx + Math.cos(endAng) * r3;
+  const ey = cy + Math.sin(endAng) * r3;
+  const path = `M ${r1(cx)} ${r1(cy)} L ${r1(sx)} ${r1(sy)} A ${r1(r3)} ${r1(r3)} 0 1 1 ${r1(ex)} ${r1(ey)} Z`;
+  return { cx, cy, r: r3, d: path };
+}
 
 // src/lib/model.ts
 var hasKick = (c, S) => {
@@ -3322,20 +3851,334 @@ function genDoor(S, mk, door, faceW, rowH, tag, colId = "cab", ctx) {
 function buildCorner(cab, S, mk, T) {
   const kick = kickH(cab, S);
   const BH = cab.height - kick;
-  const W = cab.width;
-  const D = cab.depth;
-  const K = Math.min(220, Math.round(Math.min(W, D) * 0.32));
-  const Ld = Math.round(Math.hypot(W - K, D - K));
-  mk({ name: "Back panel R (wall)", w: W, h: BH, material: "plywood", thickness: T, band: { top: true } });
-  mk({ name: "Back panel L (wall)", w: D, h: BH, material: "plywood", thickness: T, band: { top: true } });
-  const bot = mk({ name: "Bottom (pentagon)", w: W, h: D, material: "plywood", thickness: T, grain: false, note: "5-sided" });
-  bot.shape = "poly";
-  bot.outline = pentagonOutline(W, D, K);
-  if (cab.type === "cornerWall") {
-    const top = mk({ name: "Top (pentagon)", w: W, h: D, material: "plywood", thickness: T, grain: false, note: "5-sided" });
-    top.shape = "poly";
-    top.outline = pentagonOutline(W, D, K);
+  const resolved = resolveCornerGeometry(cab);
+  if (resolved.isLegacy) {
+    const W2 = cab.width;
+    const D2 = cab.depth;
+    const K = Math.min(220, Math.round(Math.min(W2, D2) * 0.32));
+    const Ld2 = Math.round(Math.hypot(W2 - K, D2 - K));
+    mk({ name: "Back panel R (wall)", w: W2, h: BH, material: "plywood", thickness: T, band: { top: true } });
+    mk({ name: "Back panel L (wall)", w: D2, h: BH, material: "plywood", thickness: T, band: { top: true } });
+    const bot2 = mk({
+      name: "Bottom (pentagon)",
+      w: Math.max(40, W2 - T),
+      h: Math.max(40, D2 - T),
+      material: "plywood",
+      thickness: T,
+      grain: false,
+      note: `5-sided \xB7 inset \u2212${T}mm from walls`
+    });
+    bot2.shape = "poly";
+    bot2.outline = pentagonOutline(bot2.w, bot2.h, K);
+    if (cab.type === "cornerWall") {
+      const top2 = mk({
+        name: "Top (pentagon)",
+        w: Math.max(40, W2 - T),
+        h: Math.max(40, D2 - T),
+        material: "plywood",
+        thickness: T,
+        grain: false,
+        note: `5-sided \xB7 inset \u2212${T}mm from walls`
+      });
+      top2.shape = "poly";
+      top2.outline = pentagonOutline(top2.w, top2.h, K);
+    }
+    if (kick > 0 && S.kickInNesting !== false) {
+      mk({
+        panelKey: "kick-front",
+        name: "Toe kick front",
+        w: Math.max(20, Ld2 - 20),
+        h: kick,
+        material: "plywood",
+        thickness: T,
+        matId: defaultPlyId(S),
+        note: "corner front plinth \xB7 75mm front setback"
+      });
+      mk({
+        panelKey: "kick-side",
+        name: "Toe kick side",
+        w: Math.max(20, D2 - 75 - T),
+        h: kick,
+        qty: 2,
+        material: "plywood",
+        thickness: T,
+        matId: defaultPlyId(S),
+        note: "plinth side ((D - 75) - T)"
+      });
+    }
+    cab.rows.forEach((row2, ri) => {
+      const col = row2.columns[0];
+      if (!col) return;
+      if (col.shelves > 0 && !columnHasDrawers(col)) {
+        const sh = mk({
+          name: `Corner shelf R${ri + 1}`,
+          w: Math.max(40, W2 - T - 2),
+          h: Math.max(40, D2 - T - 2),
+          qty: col.shelves,
+          material: "plywood",
+          thickness: T,
+          grain: false,
+          note: `5-sided \xB7 inset \u2212${T + 2}mm from walls`
+        });
+        sh.shape = "poly";
+        sh.outline = pentagonOutline(sh.w, sh.h, K);
+      }
+      if (col.door) genDoor(S, mk, col.door, Ld2, row2.h, ` R${ri + 1}`);
+      if (columnHasDrawers(col)) col.drawers.forEach((dr, i) => genStandardDrawer(S, mk, dr, Ld2, ` R${ri + 1}`, i, void 0, void 0, cab));
+    });
+    return;
   }
+  const { outline, w: W, d: D, sideCount, style, syncScope, blindInfo, returnEdges, wallEdges, edgeRoles } = resolved;
+  const isBlind = style === "blindBase" || style === "leMans";
+  const shapeNote = `${sideCount}-sided \xB7 ${style}`;
+  const plyBack = cab.backMaterial === "plywood";
+  const backMat = plyBack ? "plywood" : "back";
+  const backT = backThkOf(cab, S);
+  const cabS = resolveCabinetShelfSettings(cab, S);
+  const frontSetback = Math.min(40, Math.max(4, cabS.shelfFrontSetback));
+  const shelfElevations = [];
+  if (syncScope === "full") {
+    let curY = 0;
+    cab.rows.forEach((row2) => {
+      const col = row2.columns[0];
+      if (col && col.shelves > 0 && !columnHasDrawers(col) && row2.h > 20) {
+        const manual = col.shelfMode === "manual" && (col.shelfPositions?.length ?? 0) > 0;
+        const positions = manual ? (col.shelfPositions ?? []).slice(0, col.shelves).map((y) => clamp(y, 4, row2.h - 4)) : Array.from({ length: col.shelves }, (_, k) => row2.h * (k + 1) / (col.shelves + 1));
+        positions.forEach((p) => shelfElevations.push(curY + p));
+      }
+      curY += row2.h;
+    });
+  }
+  const buildShelfPinHoles = (panelW, panelH, isWallStrip = false) => {
+    if (shelfElevations.length === 0 || panelW < 40 || panelH < 40) return [];
+    const nPins = Math.max(1, Math.round(cabS.shelfHolesPerSide));
+    const minX = 16;
+    const maxX = Math.max(minX, panelW - 16);
+    const edgeOff = Math.min(cabS.shelfHoleCenter, panelW / 2 - 8);
+    const xs = isWallStrip && panelW < 140 ? [panelW / 2] : [clamp(edgeOff, minX, maxX), clamp(panelW - edgeOff, minX, maxX)];
+    const uniqueXs = xs.length === 2 && Math.abs(xs[1] - xs[0]) < 20 ? [panelW / 2] : xs;
+    const holes = [];
+    const minY = Math.max(8, T + 4);
+    const maxY = Math.max(minY, panelH - T - 4);
+    shelfElevations.forEach((sy) => {
+      for (let j = 0; j < nPins; j++) {
+        const offsetJ = (j - (nPins - 1) / 2) * cabS.shelfHoleSpacing;
+        const yy = clamp(sy + offsetJ, minY, maxY);
+        uniqueXs.forEach((x) => {
+          holes.push({
+            x: Math.round(x * 10) / 10,
+            y: Math.round(yy * 10) / 10,
+            dia: cabS.holeDiameter,
+            depth: 12,
+            kind: "shelf"
+          });
+        });
+      }
+    });
+    return holes;
+  };
+  if (isBlind && blindInfo) {
+    const backW = plyBack ? W : Math.max(20, Math.round((W - 2) * 10) / 10);
+    const backH = plyBack ? BH : Math.max(20, Math.round((BH - 2) * 10) / 10);
+    mk({
+      name: "Back veneer (wall)",
+      w: backW,
+      h: backH,
+      material: backMat,
+      thickness: backT,
+      grain: plyBack,
+      note: plyBack ? `${style} plywood back` : `${style} applied outer back (${backT}mm veneer, \u22122mm W/H)`
+    });
+    mk({
+      name: "Side panel L",
+      w: D,
+      h: BH,
+      material: "plywood",
+      thickness: T,
+      band: { right: true },
+      holes: buildShelfPinHoles(D, BH, false),
+      note: `${style} full-height side`
+    });
+    mk({
+      name: "Side panel R",
+      w: D,
+      h: BH,
+      material: "plywood",
+      thickness: T,
+      band: { left: true },
+      holes: buildShelfPinHoles(D, BH, false),
+      note: `${style} full-height side`
+    });
+    mk({
+      name: "Bottom",
+      w: Math.max(40, W - 2 * T),
+      h: Math.max(40, D - backT),
+      material: "plywood",
+      thickness: T,
+      grain: false,
+      note: `${style} inset bottom (W \u2212 2T, D \u2212 ${backT}mm back)`
+    });
+    mk({
+      name: "Top",
+      w: Math.max(40, W - 2 * T),
+      h: Math.max(40, D - backT),
+      material: "plywood",
+      thickness: T,
+      grain: false,
+      note: `${style} inset top (W \u2212 2T, D \u2212 ${backT}mm back)`
+    });
+    mk({
+      name: "Blind front panel",
+      w: Math.max(60, blindInfo.blindPanelMm),
+      h: BH,
+      material: "plywood",
+      thickness: T,
+      band: { top: true, left: true, right: true },
+      note: `${style} fixed blind stile`
+    });
+    if (blindInfo.fillerMm > 0) {
+      mk({
+        name: "Corner filler strip",
+        w: blindInfo.fillerMm,
+        h: BH,
+        material: "plywood",
+        thickness: T,
+        band: { left: true, right: true },
+        note: "corner door clearance filler"
+      });
+    }
+    if (kick > 0 && S.kickInNesting !== false) {
+      mk({
+        panelKey: "kick-front",
+        name: "Toe kick front",
+        w: Math.max(20, W),
+        h: kick,
+        material: "plywood",
+        thickness: T,
+        matId: defaultPlyId(S),
+        note: `${style} plinth`
+      });
+      mk({
+        panelKey: "kick-side",
+        name: "Toe kick side",
+        w: Math.max(20, D - 75 - T),
+        h: kick,
+        qty: 2,
+        material: "plywood",
+        thickness: T,
+        matId: defaultPlyId(S),
+        note: "plinth side ((D \u2212 75) \u2212 T)"
+      });
+    }
+    cab.rows.forEach((row2, ri) => {
+      const col = row2.columns[0];
+      if (!col) return;
+      if (syncScope === "full" && col.shelves > 0 && !columnHasDrawers(col)) {
+        mk({
+          name: `Corner shelf R${ri + 1}`,
+          w: Math.max(60, W - 2 * T - 4),
+          h: Math.max(60, D - backT - 2 - frontSetback),
+          qty: col.shelves,
+          material: "plywood",
+          thickness: T,
+          grain: false,
+          note: `${style} shelf \xB7 \u2212${T + 2}mm sides / \u2212${backT + 2}mm back`
+        });
+      }
+      if (col.door) genDoor(S, mk, col.door, blindInfo.doorOpeningMm, row2.h, ` R${ri + 1}`);
+      if (columnHasDrawers(col)) col.drawers.forEach((dr, i) => genStandardDrawer(S, mk, dr, blindInfo.doorOpeningMm, ` R${ri + 1}`, i, void 0, void 0, cab));
+    });
+    return;
+  }
+  const isHMinus33 = cab.cornerSpec?.constructionMethod === "h-minus-33";
+  const sideH = isHMinus33 ? Math.max(40, Math.round((BH - 2 * T) * 10) / 10) : BH;
+  const topBotInsets = syncScope === "full" && !isHMinus33 ? edgeRoles.map((r3) => r3 === "structural" ? T : r3 === "backVeneer" ? backT : 0) : outline.map(() => 0);
+  const topBotRaw = offsetPolygonEdgesInward(outline, topBotInsets);
+  const topBotBounds = polygonBounds(topBotRaw);
+  const topBotNorm = normalizeOutline(topBotRaw);
+  const spindleHole = resolved.lazySusanSpindleHole && cab.cornerSpec ? (() => {
+    const tray = buildLazySusanTrayPath(W, D, cab.cornerSpec.returnDepthMm, resolved.hand);
+    return [
+      {
+        x: Math.max(20, Math.min(topBotNorm.w - 20, Math.round((tray.cx - topBotBounds.minX) * 10) / 10)),
+        y: Math.max(20, Math.min(topBotNorm.d - 20, Math.round((tray.cy - topBotBounds.minY) * 10) / 10)),
+        dia: 8,
+        depth: Math.min(T, 10),
+        kind: "fitting"
+      }
+    ];
+  })() : [];
+  const insetNote = isHMinus33 ? `H\u2212${Math.round(2 * T * 10) / 10} method \xB7 full outer top/bottom` : edgeRoles.includes("backVeneer") ? `inset \u2212${T}mm sides / \u2212${backT}mm back` : `inset \u2212${T}mm sides`;
+  const bot = mk({
+    name: `Bottom (${sideCount}-sided)`,
+    w: topBotNorm.w,
+    h: topBotNorm.d,
+    material: "plywood",
+    thickness: T,
+    grain: false,
+    holes: spindleHole,
+    note: `${shapeNote} \xB7 ${insetNote}`
+  });
+  bot.shape = "poly";
+  bot.outline = topBotNorm.outline;
+  const top = mk({
+    name: `Top (${sideCount}-sided)`,
+    w: topBotNorm.w,
+    h: topBotNorm.d,
+    material: "plywood",
+    thickness: T,
+    grain: false,
+    note: `${shapeNote} \xB7 ${insetNote}`
+  });
+  top.shape = "poly";
+  top.outline = topBotNorm.outline;
+  if (syncScope === "full") {
+    returnEdges.forEach((edge) => {
+      if (edge.lengthMm >= 40) {
+        mk({
+          name: edge.label,
+          w: edge.lengthMm,
+          h: sideH,
+          material: "plywood",
+          thickness: T,
+          band: edge.side === "L" ? { right: true } : { left: true },
+          holes: buildShelfPinHoles(edge.lengthMm, sideH, false),
+          note: isHMinus33 ? `${shapeNote} \xB7 H\u2212${Math.round(2 * T * 10) / 10} side between full Top/Bot (${T}mm)` : `${shapeNote} \xB7 full-height side (${T}mm)`
+        });
+      }
+    });
+    const edgesToEmit = style === "custom" ? wallEdges.slice(0, Math.min(2, wallEdges.length)) : wallEdges;
+    edgesToEmit.forEach((edge) => {
+      if (edge.lengthMm < 40) return;
+      if (edge.kind === "backVeneer") {
+        const backW = plyBack ? edge.lengthMm : Math.max(20, Math.round((edge.lengthMm - 2) * 10) / 10);
+        const backH = plyBack ? BH : Math.max(20, Math.round((BH - 2) * 10) / 10);
+        mk({
+          name: edge.label,
+          w: backW,
+          h: backH,
+          material: backMat,
+          thickness: backT,
+          grain: plyBack,
+          holes: [],
+          note: plyBack ? `${shapeNote} \xB7 plywood back` : `${shapeNote} \xB7 applied outer back (${backT}mm veneer, \u22122mm W/H)`
+        });
+      } else {
+        const panelW = edge.buttDeductT ? Math.max(20, Math.round((edge.lengthMm - T) * 10) / 10) : edge.lengthMm;
+        mk({
+          name: edge.label,
+          w: panelW,
+          h: sideH,
+          material: "plywood",
+          thickness: T,
+          band: { top: true },
+          holes: buildShelfPinHoles(panelW, sideH, true),
+          note: isHMinus33 ? edge.buttDeductT ? `${shapeNote} \xB7 H\u2212${Math.round(2 * T * 10) / 10} wall (${edge.lengthMm} \u2212 ${T} butt inside return)` : `${shapeNote} \xB7 H\u2212${Math.round(2 * T * 10) / 10} structural wall (${T}mm)` : edge.buttDeductT ? `${shapeNote} \xB7 ${edge.lengthMm} \u2212 ${T} butt inside return` : `${shapeNote} \xB7 structural wall (${T}mm)`
+        });
+      }
+    });
+  }
+  const Ld = resolved.doorSegment?.widthMm ?? Math.round(Math.hypot(W * 0.5, D * 0.5));
   if (kick > 0 && S.kickInNesting !== false) {
     mk({
       panelKey: "kick-front",
@@ -3345,38 +4188,91 @@ function buildCorner(cab, S, mk, T) {
       material: "plywood",
       thickness: T,
       matId: defaultPlyId(S),
-      note: "corner front plinth \xB7 75mm front setback"
+      note: `${style} front plinth`
     });
-    mk({
-      panelKey: "kick-side",
-      name: "Toe kick side",
-      w: Math.max(20, D - 75 - T),
-      h: kick,
-      qty: 2,
-      material: "plywood",
-      thickness: T,
-      matId: defaultPlyId(S),
-      note: "plinth side ((D - 75) - T)"
-    });
+    const retA = returnEdges[0]?.lengthMm ?? D;
+    const retB = returnEdges[1]?.lengthMm ?? D;
+    const sideA = Math.max(20, retA - 75 - T);
+    const sideB = Math.max(20, retB - 75 - T);
+    if (Math.abs(sideA - sideB) < 1) {
+      mk({
+        panelKey: "kick-side",
+        name: "Toe kick side",
+        w: sideA,
+        h: kick,
+        qty: 2,
+        material: "plywood",
+        thickness: T,
+        matId: defaultPlyId(S),
+        note: `return plinth ((${retA} \u2212 75) \u2212 ${T})`
+      });
+    } else {
+      mk({
+        panelKey: "kick-side-1",
+        name: "Toe kick side e2",
+        w: sideA,
+        h: kick,
+        material: "plywood",
+        thickness: T,
+        matId: defaultPlyId(S),
+        note: `return plinth ((${retA} \u2212 75) \u2212 ${T})`
+      });
+      mk({
+        panelKey: "kick-side-2",
+        name: "Toe kick side e4",
+        w: sideB,
+        h: kick,
+        material: "plywood",
+        thickness: T,
+        matId: defaultPlyId(S),
+        note: `return plinth ((${retB} \u2212 75) \u2212 ${T})`
+      });
+    }
   }
   cab.rows.forEach((row2, ri) => {
     const col = row2.columns[0];
     if (!col) return;
-    if (col.shelves > 0 && !columnHasDrawers(col)) {
+    if (syncScope === "full" && col.shelves > 0 && !columnHasDrawers(col)) {
+      const shelfInsets = edgeRoles.map(
+        (r3) => r3 === "structural" ? T + 2 : r3 === "backVeneer" ? backT + 2 : frontSetback
+      );
+      const insetRaw = offsetPolygonEdgesInward(outline, shelfInsets);
+      const insetBounds = polygonBounds(insetRaw);
+      const insetNorm = normalizeOutline(insetRaw);
+      const shelfHole = resolved.lazySusanSpindleHole && cab.cornerSpec ? (() => {
+        const tray = buildLazySusanTrayPath(W, D, cab.cornerSpec.returnDepthMm, resolved.hand);
+        return [
+          {
+            x: Math.max(20, Math.min(insetNorm.w - 20, Math.round((tray.cx - insetBounds.minX) * 10) / 10)),
+            y: Math.max(20, Math.min(insetNorm.d - 20, Math.round((tray.cy - insetBounds.minY) * 10) / 10)),
+            dia: 8,
+            depth: Math.min(T, 10),
+            kind: "fitting"
+          }
+        ];
+      })() : [];
       const sh = mk({
         name: `Corner shelf R${ri + 1}`,
-        w: W - 2 * T - 4,
-        h: D - 2 * T - 4,
+        w: Math.max(60, Math.round(insetNorm.w * 10) / 10),
+        h: Math.max(60, Math.round(insetNorm.d * 10) / 10),
         qty: col.shelves,
         material: "plywood",
         thickness: T,
         grain: false,
-        note: "5-sided"
+        holes: shelfHole,
+        note: `${shapeNote} \xB7 inset \u2212${T + 2}mm sides / \u2212${backT + 2}mm back`
       });
       sh.shape = "poly";
-      sh.outline = pentagonOutline(sh.w, sh.h, K);
+      sh.outline = insetNorm.outline;
     }
-    if (col.door) genDoor(S, mk, col.door, Ld, row2.h, ` R${ri + 1}`);
+    if (col.door) {
+      if (resolved.doorSegment && resolved.doorSegment2 && (style === "lazySusan" || style === "magic")) {
+        genDoor(S, mk, col.door, resolved.doorSegment.widthMm, row2.h, ` L-wing R${ri + 1}`);
+        genDoor(S, mk, col.door, resolved.doorSegment2.widthMm, row2.h, ` R-wing R${ri + 1}`);
+      } else {
+        genDoor(S, mk, col.door, Ld, row2.h, ` R${ri + 1}`);
+      }
+    }
     if (columnHasDrawers(col)) col.drawers.forEach((dr, i) => genStandardDrawer(S, mk, dr, Ld, ` R${ri + 1}`, i, void 0, void 0, cab));
   });
 }
@@ -3485,13 +4381,18 @@ function generatePanelParts(panels, S) {
       numLabel = label;
     }
     const pack = Math.max(1, Math.round(pn.pack ?? 1));
-    const note = mat === "mdf" ? `raw panel \xB7 MDF ${thk}mm \xB7 ${finish === "oak" ? "oak \xB7 banding: LWLW" : "white \xB7 no banding"}` : mat === "back" ? `raw panel \xB7 veneer ${thk}mm` : `raw panel \xB7 plywood ${thk}mm \xB7 banding: LWLW`;
+    const rawIsPoly = pn.shape === "poly" && Array.isArray(pn.outline) && pn.outline.length >= 3;
+    const normPoly = rawIsPoly ? normalizeOutline(pn.outline) : null;
+    const finalW = normPoly && normPoly.w > 0 ? normPoly.w : pn.w;
+    const finalH = normPoly && normPoly.d > 0 ? normPoly.d : pn.h;
+    const shapeNote = normPoly ? ` \xB7 custom polygon (${normPoly.outline.length} sides)` : "";
+    const note = (mat === "mdf" ? `raw panel \xB7 MDF ${thk}mm \xB7 ${finish === "oak" ? "oak \xB7 banding: LWLW" : "white \xB7 no banding"}` : mat === "back" ? `raw panel \xB7 veneer ${thk}mm` : `raw panel \xB7 plywood ${thk}mm \xB7 banding: LWLW`) + shapeNote;
     out.push({
       cabId: `panel:${pn.id}`,
       cabName: "Panel",
       name: numLabel ? `${numLabel} \xB7 ${baseName}` : baseName,
-      w: Math.max(5, Math.round(pn.w * 10) / 10),
-      h: Math.max(5, Math.round(pn.h * 10) / 10),
+      w: Math.max(5, Math.round(finalW * 10) / 10),
+      h: Math.max(5, Math.round(finalH * 10) / 10),
       qty: pack,
       material: mat,
       thickness: thk,
@@ -3501,8 +4402,8 @@ function generatePanelParts(panels, S) {
       band: mat === "plywood" ? { top: true, bottom: true, left: true, right: true } : mat === "mdf" ? mdfBand(S, finish) : {},
       holes: [],
       grooves: [],
-      shape: "rect",
-      outline: [],
+      shape: normPoly ? "poly" : "rect",
+      outline: normPoly ? normPoly.outline : [],
       grain,
       note: pack > 1 ? `${note} \xB7 pack \xD7${pack}` : note
     });
@@ -3615,6 +4516,787 @@ function allProjectPartsMerged(cabs, S, project, ov = {}, panels = project?.pane
   return allPartsMerged(cabs, S, ov, panels, rot, skip, size, cutList).filter(isCuttablePart);
 }
 
+// src/lib/polygonNest.ts
+var EPS = 1e-4;
+function effectiveRotDeg(pp) {
+  if (pp.rotDeg === 0 || pp.rotDeg === 90 || pp.rotDeg === 180 || pp.rotDeg === 270) {
+    return pp.rotDeg;
+  }
+  return pp.rotated ? 90 : 0;
+}
+function rotPointDeg(x, y, w, h, rotDeg) {
+  if (rotDeg === 90) return [y, w - x];
+  if (rotDeg === 180) return [w - x, h - y];
+  if (rotDeg === 270) return [h - y, x];
+  return [x, y];
+}
+function rotatedDims(w, h, rotDeg) {
+  return rotDeg === 90 || rotDeg === 270 ? { w: h, h: w } : { w, h };
+}
+function isPolygonPart(part) {
+  return part.shape === "poly" && Array.isArray(part.outline) && part.outline.length >= 3;
+}
+function isNonRectPolygonPart(part) {
+  if (!isPolygonPart(part)) return false;
+  const pts = cleanPolygon(part.outline);
+  if (pts.length < 3) return false;
+  const b = polyBounds(pts);
+  const bw = b.maxX - b.minX;
+  const bh = b.maxY - b.minY;
+  if (bw <= EPS || bh <= EPS) return false;
+  const area = polygonArea2(pts);
+  if (area <= 1e-4) return false;
+  if (area < bw * bh * 0.999) return true;
+  for (let i = 0; i < pts.length; i++) {
+    const [x1, y1] = pts[i];
+    const [x2, y2] = pts[(i + 1) % pts.length];
+    if (x1 > b.minX + 0.2 && x1 < b.maxX - 0.2 && y1 > b.minY + 0.2 && y1 < b.maxY - 0.2) {
+      return true;
+    }
+    if (Math.abs(x2 - x1) > 0.2 && Math.abs(y2 - y1) > 0.2) {
+      return true;
+    }
+  }
+  return false;
+}
+function cleanPolygon(pts) {
+  const out = [];
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i];
+    if (!Number.isFinite(p[0]) || !Number.isFinite(p[1])) continue;
+    const prev = out[out.length - 1];
+    if (!prev || Math.hypot(p[0] - prev[0], p[1] - prev[1]) > 1e-6) {
+      out.push([p[0], p[1]]);
+    }
+  }
+  if (out.length >= 2) {
+    const first = out[0];
+    const last = out[out.length - 1];
+    if (Math.hypot(first[0] - last[0], first[1] - last[1]) <= 1e-6) out.pop();
+  }
+  return out;
+}
+function polygonSignedArea2(pts) {
+  if (pts.length < 3) return 0;
+  let sum = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const [x1, y1] = pts[i];
+    const [x2, y2] = pts[(i + 1) % pts.length];
+    sum += x1 * y2 - x2 * y1;
+  }
+  return sum / 2;
+}
+function polygonArea2(pts) {
+  return Math.abs(polygonSignedArea2(pts));
+}
+function partBaseOutline(part) {
+  if (isPolygonPart(part)) {
+    const cleaned = cleanPolygon(part.outline);
+    if (cleaned.length >= 3 && polygonArea2(cleaned) > 1e-4) return cleaned;
+  }
+  return [
+    [0, 0],
+    [part.w, 0],
+    [part.w, part.h],
+    [0, part.h]
+  ];
+}
+function partRealArea(part) {
+  if (isPolygonPart(part)) {
+    const a = polygonArea2(partBaseOutline(part));
+    if (a > 1e-4) return a;
+  }
+  return Math.max(0, part.w * part.h);
+}
+function partRotatedOutline(part, rotDeg) {
+  const base = partBaseOutline(part);
+  return base.map(([x, y]) => rotPointDeg(x, y, part.w, part.h, rotDeg));
+}
+function placedPolyPoints(pp) {
+  const rotDeg = effectiveRotDeg(pp);
+  const local = partRotatedOutline(pp.part, rotDeg);
+  return local.map(([lx, ly]) => [pp.x + lx, pp.y + ly]);
+}
+function polyBounds(pts) {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (let i = 0; i < pts.length; i++) {
+    const [x, y] = pts[i];
+    if (x < minX) minX = x;
+    if (y < minY) minY = y;
+    if (x > maxX) maxX = x;
+    if (y > maxY) maxY = y;
+  }
+  return { minX, minY, maxX, maxY };
+}
+function realSheetBounds(sheet) {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (let i = 0; i < sheet.placed.length; i++) {
+    const pp = sheet.placed[i];
+    const b = isPolygonPart(pp.part) ? polyBounds(placedPolyPoints(pp)) : { minX: pp.x, minY: pp.y, maxX: pp.x + pp.w, maxY: pp.y + pp.h };
+    if (b.minX < minX) minX = b.minX;
+    if (b.minY < minY) minY = b.minY;
+    if (b.maxX > maxX) maxX = b.maxX;
+    if (b.maxY > maxY) maxY = b.maxY;
+  }
+  return { minX, minY, maxX, maxY };
+}
+function pointInPolygon(px, py, poly) {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i];
+    const [xj, yj] = poly[j];
+    const intersects = yi > py !== yj > py && px < (xj - xi) * (py - yi) / (yj - yi + 1e-18) + xi;
+    if (intersects) inside = !inside;
+  }
+  return inside;
+}
+function pointToSegmentDistSq(px, py, ax, ay, bx, by) {
+  const vx = bx - ax;
+  const vy = by - ay;
+  const lenSq = vx * vx + vy * vy;
+  if (lenSq <= 1e-12) {
+    const dx2 = px - ax;
+    const dy2 = py - ay;
+    return dx2 * dx2 + dy2 * dy2;
+  }
+  const t = Math.max(0, Math.min(1, ((px - ax) * vx + (py - ay) * vy) / lenSq));
+  const cx = ax + t * vx;
+  const cy = ay + t * vy;
+  const dx = px - cx;
+  const dy = py - cy;
+  return dx * dx + dy * dy;
+}
+function orient2d(a, b, c) {
+  return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+}
+function onSegment(a, b, p) {
+  return p[0] >= Math.min(a[0], b[0]) - 1e-7 && p[0] <= Math.max(a[0], b[0]) + 1e-7 && p[1] >= Math.min(a[1], b[1]) - 1e-7 && p[1] <= Math.max(a[1], b[1]) + 1e-7;
+}
+function segmentsIntersect(a1, a2, b1, b2) {
+  const o1 = orient2d(a1, a2, b1);
+  const o2 = orient2d(a1, a2, b2);
+  const o3 = orient2d(b1, b2, a1);
+  const o4 = orient2d(b1, b2, a2);
+  if ((o1 > 1e-7 && o2 < -1e-7 || o1 < -1e-7 && o2 > 1e-7) && (o3 > 1e-7 && o4 < -1e-7 || o3 < -1e-7 && o4 > 1e-7)) {
+    return true;
+  }
+  if (Math.abs(o1) <= 1e-7 && onSegment(a1, a2, b1)) return true;
+  if (Math.abs(o2) <= 1e-7 && onSegment(a1, a2, b2)) return true;
+  if (Math.abs(o3) <= 1e-7 && onSegment(b1, b2, a1)) return true;
+  if (Math.abs(o4) <= 1e-7 && onSegment(b1, b2, a2)) return true;
+  return false;
+}
+function polygonCentroid(pts) {
+  if (!pts.length) return [0, 0];
+  let sx = 0;
+  let sy = 0;
+  for (let i = 0; i < pts.length; i++) {
+    sx += pts[i][0];
+    sy += pts[i][1];
+  }
+  return [sx / pts.length, sy / pts.length];
+}
+function polygonsClear(a, b, minGap, boundsA, boundsB, tol = 0.01) {
+  const req = Math.max(0, minGap - tol);
+  const ba = boundsA ?? polyBounds(a);
+  const bb = boundsB ?? polyBounds(b);
+  if (ba.maxX + req <= bb.minX || bb.maxX + req <= ba.minX || ba.maxY + req <= bb.minY || bb.maxY + req <= ba.minY) {
+    return true;
+  }
+  const na = a.length;
+  const nb = b.length;
+  if (na < 3 || nb < 3) return true;
+  for (let i = 0; i < na; i++) {
+    const a1 = a[i];
+    const a2 = a[(i + 1) % na];
+    for (let j = 0; j < nb; j++) {
+      if (segmentsIntersect(a1, a2, b[j], b[(j + 1) % nb])) return false;
+    }
+  }
+  for (let i = 0; i < na; i++) {
+    if (pointInPolygon(a[i][0], a[i][1], b)) return false;
+  }
+  for (let j = 0; j < nb; j++) {
+    if (pointInPolygon(b[j][0], b[j][1], a)) return false;
+  }
+  const ca = polygonCentroid(a);
+  if (pointInPolygon(ca[0], ca[1], b)) return false;
+  const cb = polygonCentroid(b);
+  if (pointInPolygon(cb[0], cb[1], a)) return false;
+  if (req <= EPS) return true;
+  const reqSq = req * req;
+  for (let i = 0; i < na; i++) {
+    const [px, py] = a[i];
+    for (let j = 0; j < nb; j++) {
+      const b1 = b[j];
+      const b2 = b[(j + 1) % nb];
+      if (pointToSegmentDistSq(px, py, b1[0], b1[1], b2[0], b2[1]) < reqSq) return false;
+    }
+  }
+  for (let j = 0; j < nb; j++) {
+    const [px, py] = b[j];
+    for (let i = 0; i < na; i++) {
+      const a1 = a[i];
+      const a2 = a[(i + 1) % na];
+      if (pointToSegmentDistSq(px, py, a1[0], a1[1], a2[0], a2[1]) < reqSq) return false;
+    }
+  }
+  return true;
+}
+function verifySheetsPolygonClear(sheets, minX, minY, maxX, maxY, clr, tol = 0.02) {
+  for (let si = 0; si < sheets.length; si++) {
+    const placed = sheets[si].placed;
+    const cache = placed.map((pp) => buildCacheEntry(pp));
+    for (let i = 0; i < cache.length; i++) {
+      const ci = cache[i];
+      if (ci.bounds.minX < minX - tol || ci.bounds.minY < minY - tol || ci.bounds.maxX > maxX + tol || ci.bounds.maxY > maxY + tol) {
+        return false;
+      }
+      for (let j = i + 1; j < cache.length; j++) {
+        const cj = cache[j];
+        if (!polygonsClear(ci.poly, cj.poly, Math.max(0, clr), ci.bounds, cj.bounds, tol)) {
+          return false;
+        }
+      }
+    }
+  }
+  return true;
+}
+function buildCacheEntry(placed) {
+  const poly = placedPolyPoints(placed);
+  return {
+    placed,
+    poly,
+    bounds: polyBounds(poly),
+    isPoly: isNonRectPolygonPart(placed.part)
+  };
+}
+function candidateClearAt(localPoly, localW, localH, candIsPoly, x, y, minX, minY, maxX, maxY, clr, existing, tol = 0.01) {
+  if (x < minX - EPS || y < minY - EPS || x + localW > maxX + EPS || y + localH > maxY + EPS) {
+    return false;
+  }
+  const candBounds = { minX: x, minY: y, maxX: x + localW, maxY: y + localH };
+  const req = Math.max(0, clr - tol);
+  let candPoly = null;
+  for (let i = 0; i < existing.length; i++) {
+    const ex = existing[i];
+    const eb = ex.bounds;
+    if (candBounds.maxX + req <= eb.minX || eb.maxX + req <= candBounds.minX || candBounds.maxY + req <= eb.minY || eb.maxY + req <= candBounds.minY) {
+      continue;
+    }
+    if (!candIsPoly && !ex.isPoly) {
+      return false;
+    }
+    if (!candPoly) {
+      candPoly = localPoly.map(([lx, ly]) => [x + lx, y + ly]);
+    }
+    if (!polygonsClear(candPoly, ex.poly, clr, candBounds, eb, tol)) {
+      return false;
+    }
+  }
+  return true;
+}
+function slideToFlush(localPoly, localW, localH, candIsPoly, startX, startY, minX, minY, maxX, maxY, clr, existing) {
+  let x = startX;
+  let y = startY;
+  const maxSpan = Math.max(maxX - minX, maxY - minY);
+  const dirs = [
+    [-1, -1],
+    [-1, 0],
+    [0, -1],
+    [-0.5, -1],
+    [-1, -0.5]
+  ];
+  for (let pass = 0; pass < 2; pass++) {
+    for (const [dx, dy] of dirs) {
+      const len = Math.hypot(dx, dy);
+      const ux = dx / len;
+      const uy = dy / len;
+      let lo = 0;
+      let hi = Math.min(
+        maxSpan,
+        ux < -1e-6 ? Math.max(0, (x - minX) / -ux) : Infinity,
+        uy < -1e-6 ? Math.max(0, (y - minY) / -uy) : Infinity
+      );
+      if (!Number.isFinite(hi) || hi <= 0.1) continue;
+      let step = Math.min(hi, 1);
+      let lastOk = 0;
+      while (step <= hi + 1e-4) {
+        const d = Math.min(hi, step);
+        if (candidateClearAt(localPoly, localW, localH, candIsPoly, x + ux * d, y + uy * d, minX, minY, maxX, maxY, clr, existing, 5e-3)) {
+          lastOk = d;
+          if (d >= hi - 1e-4) {
+            lo = hi;
+            hi = hi;
+            break;
+          }
+          step *= 2;
+        } else {
+          lo = lastOk;
+          hi = d;
+          break;
+        }
+      }
+      if (hi - lo > 0.05) {
+        for (let iter = 0; iter < 10; iter++) {
+          const mid = (lo + hi) / 2;
+          if (candidateClearAt(localPoly, localW, localH, candIsPoly, x + ux * mid, y + uy * mid, minX, minY, maxX, maxY, clr, existing, 5e-3)) {
+            lo = mid;
+          } else {
+            hi = mid;
+          }
+        }
+      }
+      if (lo > 0.05) {
+        x += ux * lo;
+        y += uy * lo;
+      }
+    }
+  }
+  return [x, y];
+}
+function allowedRotationsForPart(part, canRotate) {
+  if (!canRotate) return [0];
+  if (isNonRectPolygonPart(part)) return [0, 90, 180, 270];
+  return part.w === part.h ? [0] : [0, 90];
+}
+function extractDiagonalEdges(poly) {
+  const n = poly.length;
+  if (n < 3) return [];
+  const sa = polygonSignedArea2(poly);
+  const sign = sa >= 0 ? 1 : -1;
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const p1 = poly[i];
+    const p2 = poly[(i + 1) % n];
+    const dx = p2[0] - p1[0];
+    const dy = p2[1] - p1[1];
+    const len = Math.hypot(dx, dy);
+    if (len < 20 || Math.abs(dx) <= 2 || Math.abs(dy) <= 2) continue;
+    const ux = dx / len;
+    const uy = dy / len;
+    out.push({
+      p1,
+      p2,
+      dx,
+      dy,
+      len,
+      ux,
+      uy,
+      nx: uy * sign,
+      ny: -ux * sign
+    });
+  }
+  return out;
+}
+function findBestPolyPlacement(part, canRotate, existing, minX, minY, maxX, maxY, clr, curMaxX, curMaxY) {
+  const rots = allowedRotationsForPart(part, canRotate);
+  const candIsPoly = isNonRectPolygonPart(part);
+  let best = null;
+  const maxPolyAnchors = 160;
+  const maxRectAnchors = 90;
+  const maxPairedAnchors = 80;
+  for (const rotDeg of rots) {
+    const rawLocal = partRotatedOutline(part, rotDeg);
+    const localBounds = polyBounds(rawLocal);
+    const localW = localBounds.maxX - localBounds.minX;
+    const localH = localBounds.maxY - localHZeroFix(localBounds.minY);
+    if (localW > maxX - minX + EPS || localH > maxY - minY + EPS) continue;
+    const shiftX = -localBounds.minX;
+    const shiftY = -localBounds.minY;
+    const localPoly = rawLocal.map(([lx, ly]) => [lx + shiftX, ly + shiftY]);
+    const validMaxX = maxX - localW;
+    const validMaxY = maxY - localH;
+    const pairedAnchors = [];
+    const polyAnchors = [];
+    const rectAnchors = [];
+    const candDiagEdges = candIsPoly ? extractDiagonalEdges(localPoly) : [];
+    const seen = /* @__PURE__ */ new Set();
+    const pushTo = (target, ax, ay) => {
+      if (!Number.isFinite(ax) || !Number.isFinite(ay)) return;
+      const cx = Math.max(minX, Math.min(validMaxX, ax));
+      const cy = Math.max(minY, Math.min(validMaxY, ay));
+      const key = `${Math.round(cx * 2)},${Math.round(cy * 2)}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      target.push([cx, cy]);
+    };
+    const pushAnchor = (ax, ay) => pushTo(rectAnchors, ax, ay);
+    const pushPolyAnchor = (ax, ay) => pushTo(polyAnchors, ax, ay);
+    const pushPairedAnchor = (ax, ay) => pushTo(pairedAnchors, ax, ay);
+    pushAnchor(minX, minY);
+    pushAnchor(validMaxX, minY);
+    pushAnchor(minX, validMaxY);
+    const largeSheet = existing.length > 35;
+    for (let ei = 0; ei < existing.length; ei++) {
+      const ex = existing[ei];
+      const eb = ex.bounds;
+      pushAnchor(eb.maxX + clr, eb.minY);
+      pushAnchor(eb.maxX + clr, minY);
+      pushAnchor(eb.minX, eb.maxY + clr);
+      pushAnchor(minX, eb.maxY + clr);
+      pushAnchor(eb.minX - localW - clr, eb.minY);
+      pushAnchor(eb.minX, eb.minY - localH - clr);
+      pushAnchor(eb.maxX - localW, eb.maxY + clr);
+      pushAnchor(eb.maxX + clr, eb.maxY - localH);
+      if (ex.isPoly || candIsPoly && !largeSheet) {
+        const ep = ex.poly;
+        if (ex.isPoly) {
+          for (let vi = 0; vi < ep.length; vi++) {
+            const [vx, vy] = ep[vi];
+            pushPolyAnchor(vx + clr, vy + clr);
+            pushPolyAnchor(vx + clr, vy - localH - clr);
+            pushPolyAnchor(vx - localW - clr, vy + clr);
+            pushPolyAnchor(vx - localW - clr, vy - localH - clr);
+            pushPolyAnchor(vx + clr, vy);
+            pushPolyAnchor(vx, vy + clr);
+            pushPolyAnchor(vx - localW - clr, vy);
+            pushPolyAnchor(vx, vy - localH - clr);
+          }
+          const tSteps = largeSheet ? [0, 0.5, 1] : [0, 0.25, 0.5, 0.75, 1];
+          for (let si = 0; si < ep.length; si++) {
+            const [x1, y1] = ep[si];
+            const [x2, y2] = ep[(si + 1) % ep.length];
+            const dx = x2 - x1;
+            const dy = y2 - y1;
+            const len = Math.hypot(dx, dy);
+            if (len < 1) continue;
+            const nx = dy / len;
+            const ny = -dx / len;
+            for (const sign of [1, -1]) {
+              const ox = nx * clr * sign;
+              const oy = ny * clr * sign;
+              for (const t of tSteps) {
+                const px = x1 + dx * t + ox;
+                const py = y1 + dy * t + oy;
+                pushPolyAnchor(px, py);
+                pushPolyAnchor(px - localW, py);
+                pushPolyAnchor(px, py - localH);
+                pushPolyAnchor(px - localW, py - localH);
+              }
+            }
+          }
+          const stepX = Math.max(24, Math.min(largeSheet ? 100 : 80, localW * 0.45));
+          const stepY = Math.max(24, Math.min(largeSheet ? 100 : 80, localH * 0.45));
+          if (eb.maxX - eb.minX > localW * 0.25 && eb.maxY - eb.minY > localH * 0.25) {
+            for (let gx = eb.minX; gx <= eb.maxX - localW + stepX * 0.2; gx += stepX) {
+              for (let gy = eb.minY; gy <= eb.maxY - localH + stepY * 0.2; gy += stepY) {
+                pushPolyAnchor(gx, gy);
+              }
+            }
+          }
+        }
+        if (candIsPoly && (ex.isPoly || !largeSheet)) {
+          if (ex.isPoly && candDiagEdges.length > 0) {
+            const exDiagEdges = extractDiagonalEdges(ex.poly);
+            for (const ec of candDiagEdges) {
+              for (const ee of exDiagEdges) {
+                const cross = Math.abs(ec.ux * ee.uy - ec.uy * ee.ux);
+                const normalDot = ec.nx * ee.nx + ec.ny * ee.ny;
+                if (cross > 0.08 || normalDot > -0.92) continue;
+                const cMidX = (ec.p1[0] + ec.p2[0]) / 2;
+                const cMidY = (ec.p1[1] + ec.p2[1]) / 2;
+                const eMidX = (ee.p1[0] + ee.p2[0]) / 2;
+                const eMidY = (ee.p1[1] + ee.p2[1]) / 2;
+                const gapOffsetX = ee.nx * (clr + 0.05);
+                const gapOffsetY = ee.ny * (clr + 0.05);
+                pushPairedAnchor(eMidX + gapOffsetX - cMidX, eMidY + gapOffsetY - cMidY);
+                pushPairedAnchor(ee.p1[0] + gapOffsetX - ec.p1[0], ee.p1[1] + gapOffsetY - ec.p1[1]);
+                pushPairedAnchor(ee.p1[0] + gapOffsetX - ec.p2[0], ee.p1[1] + gapOffsetY - ec.p2[1]);
+                pushPairedAnchor(ee.p2[0] + gapOffsetX - ec.p1[0], ee.p2[1] + gapOffsetY - ec.p1[1]);
+                pushPairedAnchor(ee.p2[0] + gapOffsetX - ec.p2[0], ee.p2[1] + gapOffsetY - ec.p2[1]);
+                for (const slideFrac of [-0.25, 0.25, -0.5, 0.5]) {
+                  const sd = slideFrac * Math.min(ec.len, ee.len);
+                  pushPairedAnchor(
+                    eMidX + ee.ux * sd + gapOffsetX - cMidX,
+                    eMidY + ee.uy * sd + gapOffsetY - cMidY
+                  );
+                }
+              }
+            }
+          }
+          for (let ci = 0; ci < localPoly.length; ci++) {
+            const [cx, cy] = localPoly[ci];
+            pushPolyAnchor(eb.maxX + clr - cx, eb.minY - cy);
+            pushPolyAnchor(eb.minX - clr - cx, eb.minY - cy);
+            pushPolyAnchor(eb.minX - cx, eb.maxY + clr - cy);
+            pushPolyAnchor(eb.minX - cx, eb.minY - clr - cy);
+            if (ex.isPoly) {
+              for (let si = 0; si < ep.length; si++) {
+                const [x1, y1] = ep[si];
+                const [x2, y2] = ep[(si + 1) % ep.length];
+                const dx = x2 - x1;
+                const dy = y2 - y1;
+                const len = Math.hypot(dx, dy);
+                if (len < 1) continue;
+                const isDiag = Math.abs(dx) > 1 && Math.abs(dy) > 1;
+                if (!isDiag) continue;
+                const nx = dy / len;
+                const ny = -dx / len;
+                for (const sign of [1, -1]) {
+                  for (const t of [0, 0.5, 1]) {
+                    const px = x1 + dx * t + nx * clr * sign;
+                    const py = y1 + dy * t + ny * clr * sign;
+                    pushPolyAnchor(px - cx, py - cy);
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    if (pairedAnchors.length > maxPairedAnchors) {
+      pairedAnchors.sort((a, b) => a[1] + a[0] * 0.6 - (b[1] + b[0] * 0.6));
+      pairedAnchors.length = maxPairedAnchors;
+    }
+    if (polyAnchors.length > maxPolyAnchors) {
+      polyAnchors.sort((a, b) => a[1] + a[0] * 0.6 - (b[1] + b[0] * 0.6));
+      polyAnchors.length = maxPolyAnchors;
+    }
+    if (rectAnchors.length > maxRectAnchors) {
+      rectAnchors.sort((a, b) => a[1] + a[0] * 0.6 - (b[1] + b[0] * 0.6));
+      rectAnchors.length = maxRectAnchors;
+    }
+    const anchors = [...pairedAnchors, ...polyAnchors, ...rectAnchors];
+    for (let ai = 0; ai < anchors.length; ai++) {
+      const [ax, ay] = anchors[ai];
+      if (!candidateClearAt(localPoly, localW, localH, candIsPoly, ax, ay, minX, minY, maxX, maxY, clr, existing, 5e-3)) {
+        continue;
+      }
+      const [sx, sy] = slideToFlush(localPoly, localW, localH, candIsPoly, ax, ay, minX, minY, maxX, maxY, clr, existing);
+      const nextMaxX = Math.max(curMaxX, sx + localW);
+      const nextMaxY = Math.max(curMaxY, sy + localH);
+      const bboxArea = (nextMaxX - minX) * (nextMaxY - minY);
+      let inVoidBonus = 0;
+      let pairBonus = 0;
+      for (let ei = 0; ei < existing.length; ei++) {
+        const eb = existing[ei].bounds;
+        const ox = Math.min(sx + localW, eb.maxX) - Math.max(sx, eb.minX);
+        const oy = Math.min(sy + localH, eb.maxY) - Math.max(sy, eb.minY);
+        if (ox > 1 && oy > 1) inVoidBonus += ox * oy * 0.05;
+        if (candDiagEdges.length > 0 && existing[ei].isPoly) {
+          const exDiag = extractDiagonalEdges(existing[ei].poly);
+          for (const ec of candDiagEdges) {
+            const cMidX = sx + (ec.p1[0] + ec.p2[0]) / 2;
+            const cMidY = sy + (ec.p1[1] + ec.p2[1]) / 2;
+            for (const ee of exDiag) {
+              const cross = Math.abs(ec.ux * ee.uy - ec.uy * ee.ux);
+              const nDot = ec.nx * ee.nx + ec.ny * ee.ny;
+              if (cross > 0.08 || nDot > -0.92) continue;
+              const d = Math.sqrt(pointToSegmentDistSq(cMidX, cMidY, ee.p1[0], ee.p1[1], ee.p2[0], ee.p2[1]));
+              if (d <= clr + 10) {
+                pairBonus += Math.min(ec.len, ee.len) * 140;
+              }
+            }
+          }
+        }
+      }
+      const score = bboxArea * 2 + (sy + localH * 0.5) * 40 + (sx + localW * 0.5) * 18 - inVoidBonus - pairBonus;
+      if (!best || score < best.score) {
+        const dims = rotatedDims(part.w, part.h, rotDeg);
+        best = { x: sx + shiftX, y: sy + shiftY, w: dims.w, h: dims.h, rotDeg, score };
+      }
+    }
+  }
+  return best;
+}
+function localHZeroFix(v) {
+  return v;
+}
+function sheetClusterBounds(entries) {
+  let maxX = 0;
+  let maxY = 0;
+  for (const e of entries) {
+    if (e.bounds.maxX > maxX) maxX = e.bounds.maxX;
+    if (e.bounds.maxY > maxY) maxY = e.bounds.maxY;
+  }
+  return { maxX, maxY };
+}
+function sheetBBoxArea(sheet) {
+  if (!sheet.placed.length) return 0;
+  const b = realSheetBounds(sheet);
+  return Math.max(0, b.maxX - b.minX) * Math.max(0, b.maxY - b.minY);
+}
+function compactSheetsWithPolygonInterlock(sheets, minX, minY, maxX, maxY, clr, allowRot, canRotatePart) {
+  const hasAnyPoly = sheets.some((s) => s.placed.some((p) => isNonRectPolygonPart(p.part)));
+  if (!hasAnyPoly || sheets.length < 2) return { sheets, changed: false };
+  const cloned = sheets.map((s) => ({
+    ...s,
+    placed: s.placed.map((p) => ({ ...p })),
+    offcuts: s.offcuts.map((o) => ({ ...o }))
+  }));
+  const caches = cloned.map((s) => s.placed.map((p) => buildCacheEntry(p)));
+  let changed = false;
+  for (let srcIdx = cloned.length - 1; srcIdx >= 1; srcIdx--) {
+    const src = cloned[srcIdx];
+    const srcCache = caches[srcIdx];
+    const indices = src.placed.map((_, i) => i).sort((a, b) => partRealArea(src.placed[b].part) - partRealArea(src.placed[a].part));
+    const moved = /* @__PURE__ */ new Set();
+    for (const pi of indices) {
+      const pp = src.placed[pi];
+      const canRot = allowRot && canRotatePart(pp.part);
+      for (let dstIdx = 0; dstIdx < srcIdx; dstIdx++) {
+        const dstCache = caches[dstIdx];
+        const { maxX: curMaxX, maxY: curMaxY } = sheetClusterBounds(dstCache);
+        const fit = findBestPolyPlacement(pp.part, canRot, dstCache, minX, minY, maxX, maxY, clr, curMaxX, curMaxY);
+        if (fit) {
+          const nextPlaced = {
+            ...pp,
+            x: Math.round(fit.x * 100) / 100,
+            y: Math.round(fit.y * 100) / 100,
+            w: fit.w,
+            h: fit.h,
+            rotated: fit.rotDeg === 90 || fit.rotDeg === 270,
+            rotDeg: fit.rotDeg
+          };
+          const nextEntry = buildCacheEntry(nextPlaced);
+          const roundOk = nextEntry.bounds.minX >= minX - EPS && nextEntry.bounds.minY >= minY - EPS && nextEntry.bounds.maxX <= maxX + EPS && nextEntry.bounds.maxY <= maxY + EPS && dstCache.every((ex) => polygonsClear(nextEntry.poly, ex.poly, clr, nextEntry.bounds, ex.bounds, 0.02));
+          if (roundOk) {
+            cloned[dstIdx].placed.push(nextPlaced);
+            dstCache.push(nextEntry);
+            moved.add(pi);
+            changed = true;
+            break;
+          }
+        }
+      }
+    }
+    if (moved.size > 0) {
+      src.placed = src.placed.filter((_, i) => !moved.has(i));
+      caches[srcIdx] = srcCache.filter((_, i) => !moved.has(i));
+    }
+  }
+  const nonEmpty = cloned.filter((s) => s.placed.length > 0);
+  if (changed) {
+    nonEmpty.forEach((s, idx) => {
+      s.index = idx;
+      s.usedArea = s.placed.reduce((sum, p) => sum + partRealArea(p.part), 0);
+    });
+  }
+  return { sheets: nonEmpty, changed };
+}
+function repackGroupWithPolygons(existingSheets, minX, minY, maxX, maxY, clr, allowRot, canRotatePart, options) {
+  const allPlaced = existingSheets.flatMap((s) => s.placed);
+  if (allPlaced.length === 0) return null;
+  if (!allPlaced.some((p) => isNonRectPolygonPart(p.part))) return null;
+  const sample = existingSheets[0];
+  const strategies = [
+    // Diagonal/angled polygons first (largest real area), so matching corner tops/bottoms/shelves pair front-to-front
+    (a, b) => {
+      const da = isNonRectPolygonPart(a.part) && extractDiagonalEdges(partBaseOutline(a.part)).length > 0 ? 1 : 0;
+      const db = isNonRectPolygonPart(b.part) && extractDiagonalEdges(partBaseOutline(b.part)).length > 0 ? 1 : 0;
+      return db - da || Number(isNonRectPolygonPart(b.part)) - Number(isNonRectPolygonPart(a.part)) || partRealArea(b.part) - partRealArea(a.part);
+    },
+    // Pure real area descending
+    (a, b) => partRealArea(b.part) - partRealArea(a.part),
+    // True non-rectangular polygons first (real area desc, then bbox max side desc)
+    (a, b) => Number(isNonRectPolygonPart(b.part)) - Number(isNonRectPolygonPart(a.part)) || Math.max(b.part.w, b.part.h) - Math.max(a.part.w, a.part.h) || partRealArea(b.part) - partRealArea(a.part)
+  ];
+  const baseBBox = existingSheets.reduce((sum, s) => sum + sheetBBoxArea(s), 0);
+  const maxAllowedSheets = options?.allowExtraSheetsIfInvalid ? existingSheets.length + 2 : existingSheets.length;
+  const deadline = Date.now() + (options?.timeBudgetMs ?? 2500);
+  let bestSheets = null;
+  let bestCount = maxAllowedSheets;
+  let bestBBox = baseBBox;
+  for (let stratIdx = 0; stratIdx < strategies.length; stratIdx++) {
+    if (stratIdx > 0 && Date.now() > deadline) break;
+    const sorter = strategies[stratIdx];
+    const ordered = [...allPlaced].sort(sorter);
+    const openSheets = [];
+    let failed = false;
+    for (const orig of ordered) {
+      if (stratIdx > 0 && Date.now() > deadline) {
+        failed = true;
+        break;
+      }
+      const canRot = allowRot && canRotatePart(orig.part);
+      let placedOk = false;
+      for (const os of openSheets) {
+        const { maxX: curMaxX, maxY: curMaxY } = sheetClusterBounds(os.cache);
+        const fit = findBestPolyPlacement(orig.part, canRot, os.cache, minX, minY, maxX, maxY, clr, curMaxX, curMaxY);
+        if (!fit) continue;
+        const pp = {
+          ...orig,
+          x: Math.round(fit.x * 100) / 100,
+          y: Math.round(fit.y * 100) / 100,
+          w: fit.w,
+          h: fit.h,
+          rotated: fit.rotDeg === 90 || fit.rotDeg === 270,
+          rotDeg: fit.rotDeg
+        };
+        const entry = buildCacheEntry(pp);
+        const ok = entry.bounds.minX >= minX - EPS && entry.bounds.minY >= minY - EPS && entry.bounds.maxX <= maxX + EPS && entry.bounds.maxY <= maxY + EPS && os.cache.every((ex) => polygonsClear(entry.poly, ex.poly, clr, entry.bounds, ex.bounds, 0.02));
+        if (ok) {
+          os.sheet.placed.push(pp);
+          os.cache.push(entry);
+          placedOk = true;
+          break;
+        }
+      }
+      if (!placedOk) {
+        if (openSheets.length >= bestCount) {
+          failed = true;
+          break;
+        }
+        const newSheet = {
+          index: openSheets.length,
+          key: sample.key,
+          material: sample.material,
+          matId: sample.matId,
+          sheetW: sample.sheetW,
+          sheetH: sample.sheetH,
+          thickness: sample.thickness,
+          strategy: sample.strategy,
+          placed: [],
+          offcuts: [],
+          usedArea: 0,
+          util: 0
+        };
+        const cache = [];
+        const fit = findBestPolyPlacement(orig.part, canRot, cache, minX, minY, maxX, maxY, clr, minX, minY);
+        if (!fit) {
+          failed = true;
+          break;
+        }
+        const pp = {
+          ...orig,
+          x: Math.round(fit.x * 100) / 100,
+          y: Math.round(fit.y * 100) / 100,
+          w: fit.w,
+          h: fit.h,
+          rotated: fit.rotDeg === 90 || fit.rotDeg === 270,
+          rotDeg: fit.rotDeg
+        };
+        const entry = buildCacheEntry(pp);
+        newSheet.placed.push(pp);
+        cache.push(entry);
+        openSheets.push({ sheet: newSheet, cache });
+      }
+    }
+    if (failed) continue;
+    const candSheets = openSheets.map((o, idx) => {
+      o.sheet.index = idx;
+      o.sheet.usedArea = o.sheet.placed.reduce((sum, p) => sum + partRealArea(p.part), 0);
+      return o.sheet;
+    });
+    const candBBox = candSheets.reduce((sum, s) => sum + sheetBBoxArea(s), 0);
+    const acceptInvalidOverride = Boolean(options?.allowExtraSheetsIfInvalid && !bestSheets);
+    if (acceptInvalidOverride || candSheets.length < bestCount || candSheets.length === bestCount && candBBox < bestBBox - 10) {
+      bestSheets = candSheets;
+      bestCount = candSheets.length;
+      bestBBox = candBBox;
+    }
+  }
+  return bestSheets;
+}
+
 // src/lib/nesting.ts
 function nestingPartKey(part) {
   return [part.cabId, part.name, part.w, part.h, part.material, part.matId ?? "", part.thickness].join("|");
@@ -3639,6 +5321,13 @@ function nestingPartsSig(parts) {
     if (p.grooves.length) {
       s += ":g";
       for (const g of p.grooves) s += `${Math.round(g.x1 * 100)},${Math.round(g.y1 * 100)},${Math.round(g.x2 * 100)},${Math.round(g.y2 * 100)},${Math.round(g.width * 100)},${g.kind ?? ""};`;
+    }
+    if (p.shape && p.shape !== "rect") {
+      s += `:sh${p.shape}`;
+    }
+    if (p.outline?.length) {
+      s += ":ol";
+      for (const [ox, oy] of p.outline) s += `${Math.round(ox * 10)},${Math.round(oy * 10)};`;
     }
     if (p.cutouts?.length) {
       s += ":c";
@@ -3721,7 +5410,8 @@ function nestingSettingsSig(S) {
     S.defaultPlyId,
     S.kickInNesting !== false ? 1 : 0,
     S.kickFitExistingSheets !== false ? 1 : 0,
-    S.qarnawiSpareKick115Fill !== false ? 1 : 0,
+    isSpareToeKickFillEnabled(S) ? 1 : 0,
+    resolveSpareToeKickWidthMm(S),
     S.activeMethodId ?? "",
     S.ignoreNoRotate === true ? 1 : 0,
     S.useSavedOffcuts === true ? 1 : 0,
@@ -3778,14 +5468,37 @@ function grainAxisOnSheet(part, rotated) {
   if (!part.grain) return "none";
   return rotated ? "Y" : "X";
 }
+function resolveSheetCutParams(sheet, S) {
+  const mode = S.cncSimulation?.cutBitMode ?? "auto-from-gap";
+  const baseMargin = Math.max(0, Number(S.sheetMargin ?? 4.01));
+  const baseGap = Math.max(0, Number(S.partClearance || (S.bitDiameter ? S.bitDiameter + 0.01 : 4.01)));
+  const baseBit = Number(S.bitDiameter || 4);
+  if (mode === "auto-from-gap" && sheet && (sheet.recommendedCutBitMm === 4 || sheet.recommendedCutBitMm === 6)) {
+    return {
+      bitMm: sheet.recommendedCutBitMm,
+      gapMm: sheet.effectiveGapMm ?? (sheet.recommendedCutBitMm === 6 ? 6.01 : 4.01),
+      marginMm: sheet.effectiveMarginMm ?? baseMargin,
+      headroomX: Boolean(sheet.headroomX),
+      headroomY: Boolean(sheet.headroomY),
+      reason: sheet.bitDecisionReason,
+      isAutoBit: true
+    };
+  }
+  return {
+    bitMm: baseBit,
+    gapMm: baseGap,
+    marginMm: baseMargin,
+    headroomX: false,
+    headroomY: false,
+    reason: sheet?.bitDecisionReason,
+    isAutoBit: false
+  };
+}
 function isToeKickPart(part) {
-  if (part.cabId === "spare:qarnawi-kick-115") return false;
+  if (isSpareToeKickPart(part)) return false;
   if (part.cabId.startsWith("room:plinth:")) return true;
   const n = part.name.trim().toLowerCase();
   return n.startsWith("toe kick") || n.startsWith("toe-kick") || n.startsWith("continuous plinth fascia") || n.startsWith("plinth") || n.startsWith("kickplate") || n.startsWith("kick plate") || n.startsWith("kick ");
-}
-function rotPoint(x, y, w) {
-  return [y, w - x];
 }
 function placedOutline(pp) {
   const p = pp.part;
@@ -3795,7 +5508,8 @@ function placedOutline(pp) {
     [p.w, p.h],
     [0, p.h]
   ];
-  return pp.rotated ? base.map(([x, y]) => rotPoint(x, y, p.w)) : base;
+  const deg = effectiveRotDeg(pp);
+  return deg === 0 ? base : base.map(([x, y]) => rotPointDeg(x, y, p.w, p.h, deg));
 }
 function sheetDimsFor(material, S, matId) {
   if (material === "mdf" && (S.mdfSheet === "1220x3050" || S.mdfSheet === "3050x1220")) return { w: 1220, h: 3050 };
@@ -3875,7 +5589,7 @@ function placedSizeScore(unplaced, sheets) {
   for (let i = 0; i < n; i++) {
     const weight = n - i;
     for (const p of sheets[i].placed) {
-      const area = p.w * p.h;
+      const area = partRealArea(p.part);
       acc += weight * area * Math.sqrt(area);
     }
   }
@@ -3894,16 +5608,29 @@ function scoreOf(unplaced, sheets, sheetArea) {
     utils
   ];
 }
-function layoutIsValid(sheets, SW, SH) {
-  const EPS2 = 0.01;
+function layoutIsValid(sheets, SW, SH, clr = 0) {
+  const EPS3 = 0.01;
   for (const s of sheets) {
     const p = s.placed;
+    const polyCache = p.map((pp) => isNonRectPolygonPart(pp.part) ? placedPolyPoints(pp) : null);
     for (let i = 0; i < p.length; i++) {
       const a = p[i];
-      if (a.x < -EPS2 || a.y < -EPS2 || a.x + a.w > SW + EPS2 || a.y + a.h > SH + EPS2) return false;
+      const polyA = polyCache[i];
+      if (polyA) {
+        const ba = polyBounds(polyA);
+        if (ba.minX < -EPS3 || ba.minY < -EPS3 || ba.maxX > SW + EPS3 || ba.maxY > SH + EPS3) return false;
+      } else if (a.x < -EPS3 || a.y < -EPS3 || a.x + a.w > SW + EPS3 || a.y + a.h > SH + EPS3) {
+        return false;
+      }
       for (let j = i + 1; j < p.length; j++) {
         const b = p[j];
-        if (a.x + a.w > b.x + EPS2 && b.x + b.w > a.x + EPS2 && a.y + a.h > b.y + EPS2 && b.y + b.h > a.y + EPS2) return false;
+        const aabbOverlap = a.x + a.w > b.x + EPS3 && b.x + b.w > a.x + EPS3 && a.y + a.h > b.y + EPS3 && b.y + b.h > a.y + EPS3;
+        if (!aabbOverlap) continue;
+        const polyB = polyCache[j];
+        if (!polyA && !polyB) return false;
+        const ptsA = polyA ?? placedPolyPoints(a);
+        const ptsB = polyB ?? placedPolyPoints(b);
+        if (!polygonsClear(ptsA, ptsB, Math.max(0, clr), void 0, void 0, 0.05)) return false;
       }
     }
   }
@@ -5542,8 +7269,8 @@ var toDeferredParts = (items) => items.map((it) => ({
 }));
 function layoutHasClearance(sheets, SW, SH, clr) {
   if (!layoutIsValid(sheets, SW, SH)) return false;
-  const EPS2 = 0.05;
-  const minSep = Math.max(0, clr - EPS2);
+  const EPS3 = 0.05;
+  const minSep = Math.max(0, clr - EPS3);
   if (minSep <= 0) return true;
   for (const s of sheets) {
     const p = s.placed;
@@ -5972,7 +7699,10 @@ function nestParts(parts, S) {
       }
       if (!g.strategy.endsWith("]")) g.strategy = `${g.strategy} [${g.clampAxis}]`;
     }
-    g = fillQarnawiSpareToeKicks(unpadGroupSlideGrooves(finalizeGroupWithOffcuts(g, offcutSheets, rawItems), S), S);
+    g = unpadGroupSlideGrooves(finalizeGroupWithOffcuts(g, offcutSheets, rawItems), S);
+    optimizeGroupPolygonInterlock(g, S);
+    alignSheetsAfterNest(g.sheets, S);
+    g = fillQarnawiSpareToeKicks(g, S);
     out.push(stampGroupInstanceKeys(g));
   });
   out.sort((a, b) => a.key.localeCompare(b.key));
@@ -5980,25 +7710,40 @@ function nestParts(parts, S) {
   return out;
 }
 var QARNAWI_SPARE_METHOD_ID = "method-mohammad-qarnawi";
+var SPARE_TOE_KICK_DEFAULT_WIDTH_MM = 100;
 var SPARE_TOE_KICK_WIDTH_MM = 115;
 var SPARE_TOE_KICK_MIN_LEN_MM = 400;
+function resolveSpareToeKickWidthMm(S) {
+  const raw = Number(S.spareKickWidthMm);
+  if (Number.isFinite(raw) && raw >= 40 && raw <= 300) {
+    return Math.round(raw * 10) / 10;
+  }
+  return S.activeMethodId === QARNAWI_SPARE_METHOD_ID ? SPARE_TOE_KICK_WIDTH_MM : SPARE_TOE_KICK_DEFAULT_WIDTH_MM;
+}
+function isSpareToeKickFillEnabled(S) {
+  if (S.spareKickFillEnabled === false) return false;
+  if (S.spareKickFillEnabled === void 0 && S.activeMethodId === QARNAWI_SPARE_METHOD_ID && S.qarnawiSpareKick115Fill === false) {
+    return false;
+  }
+  return true;
+}
 function isSpareToeKickPart(part) {
-  return part.cabId === "spare:qarnawi-kick-115";
+  return part.cabId === "spare:qarnawi-kick-115" || part.cabId.startsWith("spare:toe-kick");
 }
 function rectsOverlapWithGap(a, b, gap) {
   return a.x < b.x + b.w + gap - 1e-3 && a.x + a.w + gap > b.x + 1e-3 && a.y < b.y + b.h + gap - 1e-3 && a.y + a.h + gap > b.y + 1e-3;
 }
 function fillQarnawiSpareToeKicks(group, S) {
-  if (S.activeMethodId !== QARNAWI_SPARE_METHOD_ID) return group;
-  if (S.qarnawiSpareKick115Fill === false) return group;
+  if (!isSpareToeKickFillEnabled(S)) return group;
   if (group.material !== "plywood" || !group.sheets.length) return group;
   const clr = Math.max(0, S.partClearance || (S.bitDiameter ? S.bitDiameter * 1.05 : 4.01));
   const origin = S.cncSimulation?.origin ?? "bottom-left";
   const clampAxis = group.clampAxis ?? (S.nestDirection === "Y" ? "Y" : "X");
   const margins = nestSheetEdgeMargins(S.sheetMargin ?? 0, clr, origin, clampAxis, S.bitDiameter);
   const margin = Math.max(0, S.sheetMargin ?? 0);
-  const stripW = SPARE_TOE_KICK_WIDTH_MM;
+  const stripW = resolveSpareToeKickWidthMm(S);
   const minLen = SPARE_TOE_KICK_MIN_LEN_MM;
+  const spareCabId = S.activeMethodId === QARNAWI_SPARE_METHOD_ID ? "spare:qarnawi-kick-115" : "spare:toe-kick";
   let groupSpareCount = 0;
   const nextSheets = group.sheets.map((sheet) => {
     const minX = Math.max(0, margins.left - margin);
@@ -6019,6 +7764,58 @@ function fillQarnawiSpareToeKicks(group, S) {
     }
     const allPlaced = sheet.placed.slice();
     const added = [];
+    const polyCache = allPlaced.map((p) => isNonRectPolygonPart(p.part) ? { placed: p, poly: placedPolyPoints(p) } : null);
+    const stripCollides = (px, py, pw, ph) => {
+      if (px < minX - 1e-3 || py < minY - 1e-3 || px + pw > maxX + 1e-3 || py + ph > maxY + 1e-3) return true;
+      const candBox = { x: px, y: py, w: pw, h: ph };
+      let candPoly = null;
+      for (let i = 0; i < allPlaced.length; i++) {
+        const existing = allPlaced[i];
+        if (!rectsOverlapWithGap(candBox, existing, clr)) continue;
+        const pc = polyCache[i];
+        if (!pc) return true;
+        if (!candPoly) {
+          candPoly = [
+            [px, py],
+            [px + pw, py],
+            [px + pw, py + ph],
+            [px, py + ph]
+          ];
+        }
+        if (!polygonsClear(candPoly, pc.poly, Math.max(0, clr), void 0, void 0, 0.02)) {
+          return true;
+        }
+      }
+      return false;
+    };
+    const makeSparePlaced = (px, py, pw, ph, stripLen, horizontal) => {
+      const sparePart = {
+        cabId: spareCabId,
+        cabName: `Spare ${stripW}mm`,
+        name: `Toe Kick Spare ${stripW}x${stripLen}`,
+        w: stripLen,
+        h: stripW,
+        qty: 1,
+        thickness: sheet.thickness,
+        material: "plywood",
+        matId: sheet.matId ?? void 0,
+        band: { top: false, bottom: false, left: false, right: false },
+        shape: "rect",
+        outline: [],
+        grain: Boolean(S.grainLock),
+        holes: [],
+        grooves: [],
+        note: `Spare ${stripW}mm toe-kick strip filled from sheet remnant`
+      };
+      return {
+        part: sparePart,
+        x: Number(px.toFixed(2)),
+        y: Number(py.toFixed(2)),
+        w: pw,
+        h: ph,
+        rotated: !horizontal
+      };
+    };
     for (let guard = 0; guard < 120 && freeRects.length > 0; guard++) {
       let best = null;
       for (const fr2 of freeRects) {
@@ -6049,36 +7846,10 @@ function fillQarnawiSpareToeKicks(group, S) {
         const py = best.horizontal ? fr.y + i * (stripW + clr) : fr.y;
         const pw = best.horizontal ? stripLen : stripW;
         const ph = best.horizontal ? stripW : stripLen;
-        if (px + pw > maxX + 1e-3 || py + ph > maxY + 1e-3) continue;
-        const candBox = { x: px, y: py, w: pw, h: ph };
-        if (allPlaced.some((existing) => rectsOverlapWithGap(candBox, existing, clr))) continue;
-        const sparePart = {
-          cabId: "spare:qarnawi-kick-115",
-          cabName: "Spare 115mm",
-          name: `Toe Kick Spare 115x${stripLen}`,
-          w: stripLen,
-          h: stripW,
-          qty: 1,
-          thickness: sheet.thickness,
-          material: "plywood",
-          matId: sheet.matId ?? void 0,
-          band: { top: false, bottom: false, left: false, right: false },
-          shape: "rect",
-          outline: [],
-          grain: Boolean(S.grainLock),
-          holes: [],
-          grooves: [],
-          note: "Spare 115mm toe-kick strip filled from sheet remnant"
-        };
-        const pp = {
-          part: sparePart,
-          x: Number(px.toFixed(2)),
-          y: Number(py.toFixed(2)),
-          w: pw,
-          h: ph,
-          rotated: !best.horizontal
-        };
+        if (stripCollides(px, py, pw, ph)) continue;
+        const pp = makeSparePlaced(px, py, pw, ph, stripLen, best.horizontal);
         allPlaced.push(pp);
+        polyCache.push(null);
         added.push(pp);
         placedAny = true;
         const ex = Math.max(minX, pp.x - clr);
@@ -6090,6 +7861,97 @@ function fillQarnawiSpareToeKicks(group, S) {
       if (!placedAny) {
         const idx = freeRects.indexOf(fr);
         if (idx >= 0) freeRects.splice(idx, 1);
+      }
+    }
+    const hasPolyOnSheet = polyCache.some(Boolean);
+    if (hasPolyOnSheet) {
+      const maxPolyStripAt = (px, py, horizontal) => {
+        const maxPossible = Math.floor(horizontal ? maxX - px : maxY - py);
+        if (maxPossible < minLen) return 0;
+        const pw0 = horizontal ? minLen : stripW;
+        const ph0 = horizontal ? stripW : minLen;
+        if (stripCollides(px, py, pw0, ph0)) return 0;
+        let lo = minLen;
+        let hi = maxPossible;
+        for (let iter = 0; iter < 12 && hi - lo > 1; iter++) {
+          const mid = Math.floor((lo + hi) / 2);
+          const pw = horizontal ? mid : stripW;
+          const ph = horizontal ? stripW : mid;
+          if (!stripCollides(px, py, pw, ph)) lo = mid;
+          else hi = mid - 1;
+        }
+        return !stripCollides(px, py, horizontal ? hi : stripW, horizontal ? stripW : hi) ? hi : lo;
+      };
+      for (let guard = 0; guard < 24; guard++) {
+        const anchors = [];
+        const seenA = /* @__PURE__ */ new Set();
+        const pushA = (ax, ay) => {
+          const cx = Math.max(minX, Math.min(maxX - stripW, Math.round(ax)));
+          const cy = Math.max(minY, Math.min(maxY - stripW, Math.round(ay)));
+          const key = `${Math.round(cx / 10)},${Math.round(cy / 10)}`;
+          if (seenA.has(key)) return;
+          seenA.add(key);
+          anchors.push([cx, cy]);
+        };
+        for (let i = 0; i < polyCache.length; i++) {
+          const pc = polyCache[i];
+          if (!pc) continue;
+          const pb = polyBounds(pc.poly);
+          const step = Math.max(40, Math.round(stripW * 0.65));
+          for (let gx = pb.minX; gx <= pb.maxX - stripW; gx += step) {
+            for (let gy = pb.minY; gy <= pb.maxY - stripW; gy += step) {
+              pushA(gx, gy);
+            }
+          }
+          for (let vi = 0; vi < pc.poly.length; vi++) {
+            const [x1, y1] = pc.poly[vi];
+            const [x2, y2] = pc.poly[(vi + 1) % pc.poly.length];
+            const dx = x2 - x1;
+            const dy = y2 - y1;
+            const len = Math.hypot(dx, dy);
+            if (len < 20) continue;
+            const nx = dy / len;
+            const ny = -dx / len;
+            for (const sign of [1, -1]) {
+              for (const t of [0, 0.35, 0.65, 1]) {
+                const bx = x1 + dx * t + nx * (clr + 1) * sign;
+                const by = y1 + dy * t + ny * (clr + 1) * sign;
+                pushA(bx, by);
+                pushA(bx - stripW, by);
+                pushA(bx, by - stripW);
+              }
+            }
+          }
+        }
+        for (const a of added) {
+          pushA(a.x, a.y + a.h + clr);
+          pushA(a.x + a.w + clr, a.y);
+          pushA(a.x, a.y - stripW - clr);
+          pushA(a.x - stripW - clr, a.y);
+        }
+        let bestPoly = null;
+        for (const [ax, ay] of anchors) {
+          const hLen = maxPolyStripAt(ax, ay, true);
+          if (hLen >= minLen && (!bestPoly || hLen > bestPoly.len)) {
+            bestPoly = { px: ax, py: ay, pw: hLen, ph: stripW, len: hLen, horizontal: true };
+          }
+          if (!S.grainLock) {
+            const vLen = maxPolyStripAt(ax, ay, false);
+            if (vLen >= minLen && (!bestPoly || vLen > bestPoly.len)) {
+              bestPoly = { px: ax, py: ay, pw: stripW, ph: vLen, len: vLen, horizontal: false };
+            }
+          }
+        }
+        if (!bestPoly) break;
+        const pp = makeSparePlaced(bestPoly.px, bestPoly.py, bestPoly.pw, bestPoly.ph, bestPoly.len, bestPoly.horizontal);
+        allPlaced.push(pp);
+        polyCache.push(null);
+        added.push(pp);
+        const ex = Math.max(minX, pp.x - clr);
+        const ey = Math.max(minY, pp.y - clr);
+        const er = Math.min(maxX, pp.x + pp.w + clr);
+        const et = Math.min(maxY, pp.y + pp.h + clr);
+        splitFreeRects(freeRects, er - ex, et - ey, { x: ex, y: ey, w: er - ex, h: et - ey }, stripW);
       }
     }
     if (!added.length) return sheet;
@@ -6104,7 +7966,8 @@ function fillQarnawiSpareToeKicks(group, S) {
       usedArea: nextUsedArea,
       util: Math.min(1, nextUsedArea / sheetArea),
       offcuts: remainingOffcuts.length ? remainingOffcuts : sheet.offcuts.filter((o) => !added.some((a) => rectsOverlapWithGap(o, a, clr))),
-      spareKickCount: added.length
+      spareKickCount: added.length,
+      spareKickWidthMm: stripW
     };
   });
   if (!groupSpareCount || nextSheets.length !== group.sheets.length) return group;
@@ -6116,7 +7979,8 @@ function fillQarnawiSpareToeKicks(group, S) {
     totalArea,
     avgUtil: totalSheetArea > 0 ? Math.min(1, totalArea / totalSheetArea) : group.avgUtil,
     partCount: group.partCount + groupSpareCount,
-    spareKickCount: groupSpareCount
+    spareKickCount: groupSpareCount,
+    spareKickWidthMm: stripW
   };
 }
 function largestFreeRectInBounds(placed, minX, minY, maxX, maxY, minSide) {
@@ -6236,7 +8100,7 @@ function optimizeSheetBottomLeftMargin(sheet, S) {
   const targetY = targetEdge - S.sheetMargin;
   const maxShiftBoundX = W - shiftFarEdge - S.sheetMargin;
   const maxShiftBoundY = H - shiftFarEdge - S.sheetMargin;
-  const EPS2 = 1e-4;
+  const EPS3 = 1e-4;
   const shiftInPlace = (dx, dy) => {
     if (Math.abs(dx) <= 1e-6 && Math.abs(dy) <= 1e-6) return;
     sheet.placed = sheet.placed.map((p) => ({ ...p, x: p.x + dx, y: p.y + dy }));
@@ -6256,7 +8120,7 @@ function optimizeSheetBottomLeftMargin(sheet, S) {
   const needDy = Math.max(0, targetY - curMinY);
   const slackX = Math.max(0, maxBoundX - curMaxX);
   const slackY = Math.max(0, maxBoundY - curMaxY);
-  if (needDx <= slackX + EPS2 && needDy <= slackY + EPS2 && curMaxX + Math.min(needDx, slackX) <= maxShiftBoundX + EPS2 && curMaxY + Math.min(needDy, slackY) <= maxShiftBoundY + EPS2) {
+  if (needDx <= slackX + EPS3 && needDy <= slackY + EPS3 && curMaxX + Math.min(needDx, slackX) <= maxShiftBoundX + EPS3 && curMaxY + Math.min(needDy, slackY) <= maxShiftBoundY + EPS3) {
     shiftInPlace(Math.min(needDx, slackX), Math.min(needDy, slackY));
     return;
   }
@@ -6281,7 +8145,7 @@ function optimizeSheetBottomLeftMargin(sheet, S) {
     refreshSheetOffcutsInBounds(sheet, 0, 0, minBoundX, minBoundY, maxBoundX, maxBoundY, S.minOffcut);
     return;
   }
-  if (needDx <= slackX + EPS2 && needDy <= slackY + EPS2) {
+  if (needDx <= slackX + EPS3 && needDy <= slackY + EPS3) {
     shiftInPlace(Math.min(needDx, slackX), Math.min(needDy, slackY));
     return;
   }
@@ -6292,7 +8156,7 @@ function optimizeSheetBottomLeftMargin(sheet, S) {
     refreshSheetOffcutsInBounds(sheet, 0, 0, minBoundX, minBoundY, maxBoundX, maxBoundY, S.minOffcut);
     return;
   }
-  if (needDx > slackX + EPS2 && needDy > slackY + EPS2) {
+  if (needDx > slackX + EPS3 && needDy > slackY + EPS3) {
     const repackedX = tryRepackSingleSheetWithEdges(sheet, W, H, targetEdge, minEdge, minEdge, minEdge, S);
     const repackedY = tryRepackSingleSheetWithEdges(sheet, W, H, minEdge, minEdge, targetEdge, minEdge, S);
     const chosen = repackedY ?? repackedX;
@@ -6315,25 +8179,378 @@ function optimizeSheetBottomLeftMargin(sheet, S) {
 function optimizeSheetsBottomLeft(sheets, S) {
   sheets.forEach((sheet) => optimizeSheetBottomLeftMargin(sheet, S));
 }
+function optimizeGroupPolygonInterlock(group, S) {
+  if (!group.sheets.length) return;
+  const hasPoly = group.sheets.some((s) => s.placed.some((p) => isNonRectPolygonPart(p.part)));
+  if (!hasPoly) return;
+  const baseMargin = Math.max(0, S.sheetMargin ?? 0);
+  const clr = Math.max(0, S.partClearance || S.bitDiameter * 1.05);
+  const allowRot = !S.grainLock;
+  const canRotatePart = (part) => {
+    const solidPlywood = part.material === "plywood" && plyMaterialById(S, part.matId ?? null).solid === true;
+    return !S.grainLock && !part.grain && (solidPlywood || S.ignoreNoRotate === true || !part.noRotate);
+  };
+  const sampleSheet = group.sheets[0];
+  const W = sampleSheet.sheetW || S.sheetW;
+  const H = sampleSheet.sheetH || S.sheetH;
+  const cutParams = resolveSheetCutParams(sampleSheet, S);
+  const bitSafe = typeof cutParams.bitMm === "number" && Number.isFinite(cutParams.bitMm) && cutParams.bitMm > 0 ? Number((cutParams.bitMm + 0.01).toFixed(2)) : 0;
+  const minEdge = Math.max(NEST_OTHER_EDGE_CLEARANCE, cutParams.marginMm, bitSafe);
+  const minBoundX = minEdge - baseMargin;
+  const minBoundY = minEdge - baseMargin;
+  const maxBoundX = W - minEdge - baseMargin;
+  const maxBoundY = H - minEdge - baseMargin;
+  const hasValidOriginal = verifySheetsPolygonClear(group.sheets, minBoundX, minBoundY, maxBoundX, maxBoundY, clr, 0.05);
+  let changed = false;
+  if (group.sheets.length >= 2) {
+    const compacted = compactSheetsWithPolygonInterlock(
+      group.sheets,
+      minBoundX,
+      minBoundY,
+      maxBoundX,
+      maxBoundY,
+      clr,
+      allowRot,
+      canRotatePart
+    );
+    if (compacted.changed && compacted.sheets.length <= group.sheets.length && verifySheetsPolygonClear(compacted.sheets, minBoundX, minBoundY, maxBoundX, maxBoundY, clr, 0.03)) {
+      group.sheets = compacted.sheets;
+      changed = true;
+    }
+  }
+  const repacked = repackGroupWithPolygons(
+    group.sheets,
+    minBoundX,
+    minBoundY,
+    maxBoundX,
+    maxBoundY,
+    clr,
+    allowRot,
+    canRotatePart,
+    { allowExtraSheetsIfInvalid: !hasValidOriginal }
+  );
+  if (repacked && repacked.length > 0 && repacked.length <= group.sheets.length && verifySheetsPolygonClear(repacked, minBoundX, minBoundY, maxBoundX, maxBoundY, clr, 0.03)) {
+    group.sheets = repacked;
+    changed = true;
+  } else if (!hasValidOriginal && repacked && repacked.length > 0) {
+    if (verifySheetsPolygonClear(repacked, minBoundX, minBoundY, maxBoundX, maxBoundY, clr, 0.05)) {
+      group.sheets = repacked;
+      changed = true;
+    }
+  }
+  if (changed) {
+    group.sheets.forEach((s, idx) => {
+      s.index = idx;
+      s.usedArea = s.placed.reduce((sum, p) => sum + partRealArea(p.part), 0);
+      const sheetArea = Math.max(1, (s.sheetW || S.sheetW) * (s.sheetH || S.sheetH));
+      s.util = Math.min(1, s.usedArea / sheetArea);
+      refreshSheetOffcutsInBounds(s, 0, 0, minBoundX, minBoundY, maxBoundX, maxBoundY, S.minOffcut);
+    });
+    group.avgUtil = group.sheets.reduce((sum, s) => sum + s.util, 0) / Math.max(1, group.sheets.length);
+    if (!group.strategy.includes("poly")) {
+      group.strategy = `${group.strategy} + poly-interlock`;
+    }
+  }
+}
+function isFullSheetForCentering(sheet, sheetIndex, totalSheets, S) {
+  if (!sheet.placed.length) return false;
+  if (totalSheets > 1 && sheetIndex < totalSheets - 1) return true;
+  const W = sheet.sheetW || S.sheetW;
+  const H = sheet.sheetH || S.sheetH;
+  const cutParams = resolveSheetCutParams(sheet, S);
+  const bitSafe = typeof cutParams.bitMm === "number" && Number.isFinite(cutParams.bitMm) && cutParams.bitMm > 0 ? Number((cutParams.bitMm + 0.01).toFixed(2)) : 0;
+  const minEdge = Math.max(NEST_OTHER_EDGE_CLEARANCE, cutParams.marginMm, bitSafe);
+  const usableArea = Math.max(1, (W - 2 * minEdge) * (H - 2 * minEdge));
+  const usedRealArea = sheet.placed.reduce((sum, p) => sum + partRealArea(p.part), 0);
+  const utilRatio = usedRealArea / usableArea;
+  const maxOffcutArea = sheet.offcuts.reduce((m, o) => Math.max(m, o.w * o.h), 0);
+  const offcutRatio = maxOffcutArea / Math.max(1, W * H);
+  return utilRatio >= 0.65 || offcutRatio < 0.25;
+}
+function centerFullSheet(sheet, S) {
+  if (!sheet.placed.length) return;
+  const W = sheet.sheetW || S.sheetW;
+  const H = sheet.sheetH || S.sheetH;
+  const baseMargin = S.sheetMargin ?? 0;
+  const cutParams = resolveSheetCutParams(sheet, S);
+  const bitSafe = typeof cutParams.bitMm === "number" && Number.isFinite(cutParams.bitMm) && cutParams.bitMm > 0 ? Number((cutParams.bitMm + 0.01).toFixed(2)) : 0;
+  const minEdge = Math.max(NEST_OTHER_EDGE_CLEARANCE, cutParams.marginMm, bitSafe);
+  const minBoundX = minEdge - baseMargin;
+  const minBoundY = minEdge - baseMargin;
+  const maxBoundX = W - minEdge - baseMargin;
+  const maxBoundY = H - minEdge - baseMargin;
+  const rb = realSheetBounds(sheet);
+  const curMinX = baseMargin + rb.minX;
+  const curMaxX = baseMargin + rb.maxX;
+  const curMinY = baseMargin + rb.minY;
+  const curMaxY = baseMargin + rb.maxY;
+  const minAllowedDx = minEdge - curMinX;
+  const maxAllowedDx = W - minEdge - curMaxX;
+  const minAllowedDy = minEdge - curMinY;
+  const maxAllowedDy = H - minEdge - curMaxY;
+  let dx = 0;
+  if (minAllowedDx <= maxAllowedDx) {
+    const desiredDx = (W - (curMinX + curMaxX)) / 2;
+    dx = Math.max(minAllowedDx, Math.min(maxAllowedDx, desiredDx));
+    dx = Math.max(minAllowedDx, Math.min(maxAllowedDx, Math.round(dx * 100) / 100));
+  }
+  let dy = 0;
+  if (minAllowedDy <= maxAllowedDy) {
+    const desiredDy = (H - (curMinY + curMaxY)) / 2;
+    dy = Math.max(minAllowedDy, Math.min(maxAllowedDy, desiredDy));
+    dy = Math.max(minAllowedDy, Math.min(maxAllowedDy, Math.round(dy * 100) / 100));
+  }
+  if (Math.abs(dx) <= 1e-6 && Math.abs(dy) <= 1e-6) return;
+  sheet.placed = sheet.placed.map((p) => ({
+    ...p,
+    x: Math.round((p.x + dx) * 100) / 100,
+    y: Math.round((p.y + dy) * 100) / 100
+  }));
+  refreshSheetOffcutsInBounds(sheet, dx, dy, minBoundX, minBoundY, maxBoundX, maxBoundY, S.minOffcut);
+}
+function alignSheetsAfterNest(sheets, S) {
+  const total = sheets.length;
+  for (let i = 0; i < total; i++) {
+    const sheet = sheets[i];
+    if (!sheet.placed.length) continue;
+    if (isFullSheetForCentering(sheet, i, total, S)) {
+      centerFullSheet(sheet, S);
+    }
+  }
+}
+var SMART_BIT_4_GAP = 4.01;
+var SMART_BIT_6_GAP = 6.01;
+function hasEnabled6mmRouterInSettings(S) {
+  const profiles = S.machineProfiles;
+  if (!profiles?.length) return true;
+  const active = profiles.find((p) => p.id === S.activeMachineProfileId) ?? profiles[0];
+  if (!active?.tools?.length) return true;
+  return active.tools.some(
+    (t) => t.enabled && t.kind === "router" && t.toolShape !== "ball-nose" && Math.abs(t.diameter - 6) <= 0.15
+  );
+}
+function shouldAutoOptimize6mm(S) {
+  const mode = S.cncSimulation?.cutBitMode ?? "auto-from-gap";
+  if (mode !== "auto-from-gap") return false;
+  const curGap = Number(S.partClearance || 4.01);
+  if (curGap > 5.5 && Math.abs(curGap - SMART_BIT_6_GAP) > 0.15) return false;
+  return hasEnabled6mmRouterInSettings(S);
+}
+function measurePlacedHeadroom(placed, W, H, baseMargin, minEdge) {
+  if (!placed.length) return { headroomX: true, headroomY: true };
+  let minLeft = Infinity;
+  let minBottom = Infinity;
+  let maxRight = -Infinity;
+  let maxTop = -Infinity;
+  for (const p of placed) {
+    const l = baseMargin + p.x;
+    const b = baseMargin + p.y;
+    const r3 = l + p.w;
+    const t = b + p.h;
+    if (l < minLeft) minLeft = l;
+    if (b < minBottom) minBottom = b;
+    if (r3 > maxRight) maxRight = r3;
+    if (t > maxTop) maxTop = t;
+  }
+  const slackRight = Math.max(0, W - minEdge - maxRight);
+  const slackTop = Math.max(0, H - minEdge - maxTop);
+  const EPS3 = 0.05;
+  return {
+    headroomX: minLeft >= minEdge - EPS3 && slackRight + EPS3 >= NEST_SHIFT_HEADROOM_MM,
+    headroomY: minBottom >= minEdge - EPS3 && slackTop + EPS3 >= NEST_SHIFT_HEADROOM_MM
+  };
+}
+function stampSheetBitMeta(sheet, baseMargin, bitMm, gapMm, marginMm, reason) {
+  const W = sheet.sheetW || 1220;
+  const H = sheet.sheetH || 2440;
+  const { headroomX, headroomY } = measurePlacedHeadroom(sheet.placed, W, H, baseMargin, marginMm);
+  sheet.recommendedCutBitMm = bitMm;
+  sheet.effectiveGapMm = Number(gapMm.toFixed(2));
+  sheet.effectiveMarginMm = Number(marginMm.toFixed(2));
+  sheet.headroomX = headroomX;
+  sheet.headroomY = headroomY;
+  sheet.bitDecisionReason = reason;
+}
+function tryExpandSheetInPlace(sheet, W, H, baseMargin, targetGap, leftEdge, rightEdge, bottomEdge, topEdge) {
+  const n = sheet.placed.length;
+  if (n === 0) return [];
+  const EPS3 = 1e-3;
+  const maxX = W - rightEdge;
+  const maxY = H - topEdge;
+  const rx = sheet.placed.map((p) => Math.max(leftEdge, baseMargin + p.x));
+  const ry = sheet.placed.map((p) => Math.max(bottomEdge, baseMargin + p.y));
+  const rw = sheet.placed.map((p) => p.w);
+  const rh = sheet.placed.map((p) => p.h);
+  const origDx = sheet.placed.map((p) => baseMargin + p.x);
+  const origDy = sheet.placed.map((p) => baseMargin + p.y);
+  for (let sweep = 0; sweep < 32; sweep++) {
+    let moved = false;
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 1; j < n; j++) {
+        const sepX = rx[i] <= rx[j] ? rx[j] - (rx[i] + rw[i]) : rx[i] - (rx[j] + rw[j]);
+        const sepY = ry[i] <= ry[j] ? ry[j] - (ry[i] + rh[i]) : ry[i] - (ry[j] + rh[j]);
+        if (sepX >= targetGap - EPS3 || sepY >= targetGap - EPS3) continue;
+        const oSepX = origDx[i] <= origDx[j] ? origDx[j] - (origDx[i] + rw[i]) : origDx[i] - (origDx[j] + rw[j]);
+        const oSepY = origDy[i] <= origDy[j] ? origDy[j] - (origDy[i] + rh[i]) : origDy[i] - (origDy[j] + rh[j]);
+        const pushX = oSepX >= oSepY;
+        if (pushX) {
+          const push = targetGap - sepX + 2e-3;
+          if (origDx[i] <= origDx[j]) rx[j] += push;
+          else rx[i] += push;
+        } else {
+          const push = targetGap - sepY + 2e-3;
+          if (origDy[i] <= origDy[j]) ry[j] += push;
+          else ry[i] += push;
+        }
+        moved = true;
+      }
+    }
+    if (!moved) break;
+  }
+  for (let i = 0; i < n; i++) {
+    if (rx[i] < leftEdge - EPS3 || ry[i] < bottomEdge - EPS3) return null;
+    if (rx[i] + rw[i] > maxX + EPS3 || ry[i] + rh[i] > maxY + EPS3) return null;
+  }
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 1; j < n; j++) {
+      const sepX = rx[i] <= rx[j] ? rx[j] - (rx[i] + rw[i]) : rx[i] - (rx[j] + rw[j]);
+      const sepY = ry[i] <= ry[j] ? ry[j] - (ry[i] + rh[i]) : ry[i] - (ry[j] + rh[j]);
+      if (sepX < targetGap - 0.02 && sepY < targetGap - 0.02) return null;
+    }
+  }
+  return sheet.placed.map((p, i) => ({
+    ...p,
+    x: Number((rx[i] - baseMargin).toFixed(2)),
+    y: Number((ry[i] - baseMargin).toFixed(2))
+  }));
+}
+function buildMarginHeadroomCandidates(prevMargin, newMargin) {
+  const margins = Math.abs(newMargin - prevMargin) > 0.05 ? [newMargin, prevMargin] : [newMargin];
+  const out = [];
+  for (const m of margins) {
+    const t = Math.max(NEST_BOTTOM_LEFT_TARGET_MARGIN, m);
+    const far = Number((m + NEST_SHIFT_HEADROOM_MM).toFixed(2));
+    out.push({ left: t, right: far, bottom: t, top: far, marginMm: m });
+    out.push({ left: t, right: far, bottom: t, top: m, marginMm: m });
+    out.push({ left: m, right: far, bottom: m, top: m, marginMm: m });
+    out.push({ left: t, right: m, bottom: t, top: far, marginMm: m });
+    out.push({ left: m, right: m, bottom: m, top: far, marginMm: m });
+    out.push({ left: t, right: m, bottom: t, top: m, marginMm: m });
+    out.push({ left: m, right: m, bottom: m, top: m, marginMm: m });
+  }
+  return out;
+}
+function tryUpgradeSingleSheetTo6mm(sheet, S) {
+  const baseMargin = Math.max(0, Number(S.sheetMargin ?? NEST_OTHER_EDGE_CLEARANCE));
+  const prevMargin = Math.max(NEST_OTHER_EDGE_CLEARANCE, baseMargin);
+  const newMargin = Math.max(SMART_BIT_6_GAP, prevMargin);
+  if (!sheet.placed.length) {
+    stampSheetBitMeta(sheet, baseMargin, 4, SMART_BIT_4_GAP, prevMargin, "kept-4mm");
+    return;
+  }
+  const W = sheet.sheetW || S.sheetW;
+  const H = sheet.sheetH || S.sheetH;
+  const candidates = buildMarginHeadroomCandidates(prevMargin, newMargin);
+  for (const cand of candidates) {
+    const expanded = tryExpandSheetInPlace(
+      sheet,
+      W,
+      H,
+      baseMargin,
+      SMART_BIT_6_GAP,
+      cand.left,
+      cand.right,
+      cand.bottom,
+      cand.top
+    );
+    if (expanded) {
+      sheet.placed = expanded;
+      refreshSheetOffcutsInBounds(
+        sheet,
+        0,
+        0,
+        cand.marginMm - baseMargin,
+        cand.marginMm - baseMargin,
+        W - cand.marginMm - baseMargin,
+        H - cand.marginMm - baseMargin,
+        S.minOffcut
+      );
+      stampSheetBitMeta(sheet, baseMargin, 6, SMART_BIT_6_GAP, cand.marginMm, "sheet-expand-6mm");
+      return;
+    }
+  }
+  for (const cand of candidates) {
+    const S6 = {
+      ...S,
+      bitDiameter: 6,
+      partClearance: SMART_BIT_6_GAP,
+      sheetMargin: cand.marginMm
+    };
+    const repacked = tryRepackSingleSheetWithEdges(
+      sheet,
+      W,
+      H,
+      cand.left,
+      cand.right,
+      cand.bottom,
+      cand.top,
+      S6
+    );
+    if (repacked && repacked.placed.length === sheet.placed.length) {
+      const marginShift = cand.marginMm - baseMargin;
+      sheet.placed = repacked.placed.map((p) => ({
+        ...p,
+        x: Number((p.x + marginShift).toFixed(2)),
+        y: Number((p.y + marginShift).toFixed(2))
+      }));
+      sheet.offcuts = repacked.offcuts.map((o) => ({
+        ...o,
+        x: Number((o.x + marginShift).toFixed(2)),
+        y: Number((o.y + marginShift).toFixed(2))
+      }));
+      refreshSheetOffcutsInBounds(
+        sheet,
+        0,
+        0,
+        cand.marginMm - baseMargin,
+        cand.marginMm - baseMargin,
+        W - cand.marginMm - baseMargin,
+        H - cand.marginMm - baseMargin,
+        S.minOffcut
+      );
+      stampSheetBitMeta(sheet, baseMargin, 6, SMART_BIT_6_GAP, cand.marginMm, "sheet-repack-6mm");
+      return;
+    }
+  }
+  stampSheetBitMeta(sheet, baseMargin, 4, SMART_BIT_4_GAP, prevMargin, "kept-4mm");
+}
+function shiftGroupCoordinates(g, fromMargin, toMargin) {
+  const delta = fromMargin - toMargin;
+  if (Math.abs(delta) <= 1e-6) return;
+  for (const s of g.sheets) {
+    s.placed = s.placed.map((p) => ({ ...p, x: Number((p.x + delta).toFixed(2)), y: Number((p.y + delta).toFixed(2)) }));
+    s.offcuts = s.offcuts.map((o) => ({ ...o, x: Number((o.x + delta).toFixed(2)), y: Number((o.y + delta).toFixed(2)) }));
+  }
+}
 async function runNesting(parts, S, onProgress, shouldStop) {
   const groups = [];
   const entries = [...groupParts(parts, S).entries()];
   const total = entries.length;
   let done = 0;
-  for (const [key, plist] of entries) {
-    if (shouldStop()) break;
-    onProgress({ running: true, phase: `Optimizing ${key} \u2026`, done, total, groups: [...groups] });
-    await yield0();
-    const clr = S.partClearance || S.bitDiameter * 1.05;
-    const rawItems = padItemsForSlideGroove(expand(plist, S), clr);
-    const dims = dimsForGroup(key, S);
+  const auto6mmEnabled = shouldAutoOptimize6mm(S);
+  const baseMargin = Math.max(0, Number(S.sheetMargin ?? NEST_OTHER_EDGE_CLEARANCE));
+  const packSingleGroup = async (key, plist, runS, labelPrefix, budgetCapMs) => {
+    const clr = runS.partClearance || runS.bitDiameter * 1.05;
+    const rawItems = padItemsForSlideGroove(expand(plist, runS), clr);
+    const dims = dimsForGroup(key, runS);
     const orientedForStock = orientItemsForSheet(rawItems, dims);
-    const direction = chooseNestDirection(orientedForStock, dims, S);
-    const { offcutSheets, remaining } = prepackSavedOffcuts(rawItems, key, S, direction);
+    const direction = chooseNestDirection(orientedForStock, dims, runS);
+    const { offcutSheets, remaining } = prepackSavedOffcuts(rawItems, key, runS, direction);
     const remainingOriented = orientItemsForSheet(remaining, dims);
     const runDirRawAsync = async (itemsList, dir, budgetOverrideMs, phaseLabel) => {
       const itemsInFrame = dir === "Y" ? itemsList.map((i) => ({ ...i, w: i.h, h: i.w })) : itemsList;
-      const S2 = makeFrameSettings(S, dims, dir);
+      const S2 = makeFrameSettings(runS, dims, dir);
+      const effectiveBudget = budgetCapMs != null ? Math.min(budgetCapMs, budgetOverrideMs ?? Math.max(300, runS.timeBudget * 1e3)) : budgetOverrideMs;
       const res = await nestGroupBudget(
         itemsInFrame,
         key,
@@ -6343,7 +8560,7 @@ async function runNesting(parts, S, onProgress, shouldStop) {
           if (shouldStop()) return;
           onProgress({
             running: true,
-            phase: `${phaseLabel ?? `Optimizing ${key}`} (${dir}) \u2014 testing layout ${strategyDone}/${strategyTotal}`,
+            phase: `${phaseLabel ?? `${labelPrefix} ${key}`} (${dir}) \u2014 testing layout ${strategyDone}/${strategyTotal}`,
             done,
             total,
             strategyDone,
@@ -6351,7 +8568,7 @@ async function runNesting(parts, S, onProgress, shouldStop) {
             groups: [...groups]
           });
         },
-        budgetOverrideMs
+        effectiveBudget
       );
       res.clampAxis = dir;
       return { group: res, S2 };
@@ -6363,7 +8580,7 @@ async function runNesting(parts, S, onProgress, shouldStop) {
         s.sheetH = dims.h;
       });
       if (res.clampAxis === "Y") untransposeGroup(res);
-      optimizeSheetsBottomLeft(res.sheets, S);
+      optimizeSheetsBottomLeft(res.sheets, runS);
       return res;
     };
     let g;
@@ -6385,19 +8602,20 @@ async function runNesting(parts, S, onProgress, shouldStop) {
       };
     } else {
       const altDir = direction === "X" ? "Y" : "X";
-      const canCapKicks = S.kickInNesting !== false && S.kickFitExistingSheets !== false;
+      const canCapKicks = runS.kickInNesting !== false && runS.kickFitExistingSheets !== false;
       const mainOriented = canCapKicks ? remainingOriented.filter((it) => !isToeKickPart(it.part)) : [];
       const kickOriented = canCapKicks ? remainingOriented.filter((it) => isToeKickPart(it.part)) : [];
       if (canCapKicks && mainOriented.length > 0 && kickOriented.length > 0) {
         const dirsToTry = [direction];
-        if (fitsInDirection(mainOriented, dims, S, altDir) > 0) dirsToTry.push(altDir);
-        const perAxisBudgetMs = dirsToTry.length > 1 ? Math.max(250, Math.floor(Math.max(300, S.timeBudget * 1e3) / 2)) : void 0;
+        if (fitsInDirection(mainOriented, dims, runS, altDir) > 0) dirsToTry.push(altDir);
+        const rawBudget = budgetCapMs ?? Math.max(300, runS.timeBudget * 1e3);
+        const perAxisBudgetMs = dirsToTry.length > 1 ? Math.max(250, Math.floor(rawBudget / 2)) : void 0;
         let bestMainRaw = null;
         let bestCapped = null;
         let bestMainSheets = Infinity;
         for (const dir of dirsToTry) {
           if (shouldStop()) break;
-          const mainRaw = await runDirRawAsync(mainOriented, dir, perAxisBudgetMs, `Optimizing main parts (${key})`);
+          const mainRaw = await runDirRawAsync(mainOriented, dir, perAxisBudgetMs, `${labelPrefix} main parts (${key})`);
           if (!mainRaw.group.sheets.length) continue;
           const mUnplaced = mainRaw.group.unplaced;
           const bestUnplaced = bestMainRaw ? bestMainRaw.group.unplaced : Infinity;
@@ -6426,7 +8644,7 @@ async function runNesting(parts, S, onProgress, shouldStop) {
             dir,
             dims,
             mainRaw.group.sheets.length,
-            S
+            runS
           );
           if (!capped) continue;
           const betterCap = !bestCapped || capped.packedKickArea > bestCapped.packedKickArea + 0.5 || Math.abs(capped.packedKickArea - bestCapped.packedKickArea) <= 0.5 && capped.packedKickCount > bestCapped.packedKickCount;
@@ -6434,7 +8652,7 @@ async function runNesting(parts, S, onProgress, shouldStop) {
         }
         if (bestCapped) {
           if (bestCapped.deferredCount > 0) {
-            const usableBase = usableSheetSize(dims.w, dims.h, S);
+            const usableBase = usableSheetSize(dims.w, dims.h, runS);
             const allRealArea = remainingOriented.reduce((sum, it) => sum + it.w * it.h, 0);
             const minExtra = Math.max(
               1,
@@ -6454,8 +8672,9 @@ async function runNesting(parts, S, onProgress, shouldStop) {
           g = finalizeDirAsync(await runDirRawAsync(remainingOriented, direction));
         }
       } else {
-        const canRunAlt = fitsInDirection(remainingOriented, dims, S, altDir) > 0;
-        const perAxisBudgetMs = canRunAlt ? Math.max(250, Math.floor(Math.max(300, S.timeBudget * 1e3) / 2)) : void 0;
+        const canRunAlt = fitsInDirection(remainingOriented, dims, runS, altDir) > 0;
+        const rawBudget = budgetCapMs ?? Math.max(300, runS.timeBudget * 1e3);
+        const perAxisBudgetMs = canRunAlt ? Math.max(250, Math.floor(rawBudget / 2)) : void 0;
         g = finalizeDirAsync(await runDirRawAsync(remainingOriented, direction, perAxisBudgetMs));
         if (!shouldStop() && canRunAlt) {
           const alt = finalizeDirAsync(await runDirRawAsync(remainingOriented, altDir, perAxisBudgetMs));
@@ -6464,7 +8683,96 @@ async function runNesting(parts, S, onProgress, shouldStop) {
       }
       if (!g.strategy.endsWith("]")) g.strategy = `${g.strategy} [${g.clampAxis}]`;
     }
-    g = fillQarnawiSpareToeKicks(unpadGroupSlideGrooves(finalizeGroupWithOffcuts(g, offcutSheets, rawItems), S), S);
+    return { group: g, rawItems, offcutSheets };
+  };
+  for (const [key, plist] of entries) {
+    if (shouldStop()) break;
+    onProgress({ running: true, phase: `Optimizing ${key} \u2026`, done, total, groups: [...groups] });
+    await yield0();
+    let chosenPack;
+    if (auto6mmEnabled) {
+      const prevMargin = Math.max(NEST_OTHER_EDGE_CLEARANCE, baseMargin);
+      const newMargin = Math.max(SMART_BIT_6_GAP, prevMargin);
+      const S4 = { ...S, bitDiameter: 4, partClearance: SMART_BIT_4_GAP };
+      const basePack = await packSingleGroup(key, plist, S4, "Optimizing (4mm)");
+      const baseGroupFinal = unpadGroupSlideGrooves(
+        finalizeGroupWithOffcuts(basePack.group, basePack.offcutSheets, basePack.rawItems),
+        S4
+      );
+      let usedGroup6mm = false;
+      let chosenMargin6 = newMargin;
+      if (!shouldStop() && baseGroupFinal.sheets.length > 0) {
+        onProgress({ running: true, phase: `Checking faster 6mm fit for ${key} \u2026`, done, total, groups: [...groups] });
+        await yield0();
+        const testBudgetMs = Math.min(1800, Math.max(450, S.timeBudget * 600));
+        const marginTries = Math.abs(newMargin - prevMargin) > 0.05 ? [newMargin, prevMargin] : [newMargin];
+        for (const tryMargin of marginTries) {
+          if (shouldStop()) break;
+          const S6 = { ...S, bitDiameter: 6, partClearance: SMART_BIT_6_GAP, sheetMargin: tryMargin };
+          const candPack = await packSingleGroup(key, plist, S6, "Checking 6mm fit", testBudgetMs);
+          const candFinal = unpadGroupSlideGrooves(
+            finalizeGroupWithOffcuts(candPack.group, candPack.offcutSheets, candPack.rawItems),
+            S6
+          );
+          if (candFinal.sheets.length === baseGroupFinal.sheets.length && candFinal.unplaced <= baseGroupFinal.unplaced) {
+            shiftGroupCoordinates(candFinal, tryMargin, baseMargin);
+            candFinal.sheets.forEach(
+              (s) => stampSheetBitMeta(s, baseMargin, 6, SMART_BIT_6_GAP, tryMargin, "group-6mm")
+            );
+            const maxOffcutArea = (grp) => grp.sheets.reduce(
+              (best, sh) => Math.max(
+                best,
+                sh.offcuts.reduce((sb, o) => Math.max(sb, o.w * o.h), 0)
+              ),
+              0
+            );
+            const expandedBase = {
+              ...baseGroupFinal,
+              sheets: baseGroupFinal.sheets.map((s) => ({
+                ...s,
+                placed: s.placed.map((p) => ({ ...p })),
+                offcuts: s.offcuts.map((o) => ({ ...o }))
+              }))
+            };
+            expandedBase.sheets.forEach((s) => tryUpgradeSingleSheetTo6mm(s, S));
+            const allBaseUpgraded = expandedBase.sheets.every((s) => s.recommendedCutBitMm === 6);
+            if (allBaseUpgraded && maxOffcutArea(expandedBase) > maxOffcutArea(candFinal)) {
+              chosenPack = { group: expandedBase, rawItems: basePack.rawItems, offcutSheets: [] };
+              chosenMargin6 = expandedBase.sheets[0]?.effectiveMarginMm ?? tryMargin;
+            } else {
+              chosenPack = { group: candFinal, rawItems: candPack.rawItems, offcutSheets: [] };
+              chosenMargin6 = tryMargin;
+            }
+            usedGroup6mm = true;
+            break;
+          }
+        }
+      }
+      if (!usedGroup6mm) {
+        onProgress({ running: true, phase: `Checking each sheet for 6mm upgrade (${key}) \u2026`, done, total, groups: [...groups] });
+        await yield0();
+        for (const s of baseGroupFinal.sheets) {
+          tryUpgradeSingleSheetTo6mm(s, S);
+        }
+        chosenPack = { group: baseGroupFinal, rawItems: basePack.rawItems, offcutSheets: [] };
+      } else {
+        const grp = chosenPack.group;
+        if (!grp.strategy.includes("6mm")) {
+          grp.strategy = chosenMargin6 >= SMART_BIT_6_GAP - 0.01 ? `${grp.strategy} \xB7 6mm` : `${grp.strategy} \xB7 6mm (prev margin)`;
+        }
+      }
+    } else {
+      const stdPack = await packSingleGroup(key, plist, S, "Optimizing");
+      const stdFinal = unpadGroupSlideGrooves(
+        finalizeGroupWithOffcuts(stdPack.group, stdPack.offcutSheets, stdPack.rawItems),
+        S
+      );
+      chosenPack = { group: stdFinal, rawItems: stdPack.rawItems, offcutSheets: [] };
+    }
+    let g = chosenPack.group;
+    optimizeGroupPolygonInterlock(g, S);
+    alignSheetsAfterNest(g.sheets, S);
+    g = fillQarnawiSpareToeKicks(g, S);
     groups.push(stampGroupInstanceKeys(g));
     done++;
     onProgress({ running: true, phase: `Finished ${key} \u2014 ${g.sheets.length} sheet(s), ${(g.avgUtil * 100).toFixed(1)}% util (${g.strategy})`, done, total, groups: [...groups] });
@@ -6582,7 +8890,7 @@ async function nestGroupBudget(itemsIn, key, S, shouldStop, onStrategy, budgetOv
     const res = step();
     const shouldYield = index === 0 || Date.now() - lastYieldAt >= 50;
     trimOffcutsToUsableSheet(res.sheets, SW, SH, S.minOffcut);
-    if (!layoutIsValid(res.sheets, SW, SH)) {
+    if (!layoutIsValid(res.sheets, SW, SH, clr)) {
       if (shouldYield) {
         await yield0();
         lastYieldAt = Date.now();
@@ -6698,7 +9006,8 @@ function applyManualPlacementsToGroups(groups, manual, S) {
           y: Math.round(ov.y * 10) / 10,
           w: nextW,
           h: nextH,
-          rotated: nextRot
+          rotated: nextRot,
+          rotDeg: nextRot !== pp.rotated ? nextRot ? 90 : 0 : pp.rotDeg
         });
       });
     });
@@ -6716,7 +9025,7 @@ function applyManualPlacementsToGroups(groups, manual, S) {
       const SH = s.sheetH || S.sheetH;
       const useW = Math.max(1, SW - 2 * margin);
       const useH = Math.max(1, SH - 2 * margin);
-      s.usedArea = s.placed.reduce((a, p) => a + p.w * p.h, 0);
+      s.usedArea = s.placed.reduce((a, p) => a + partRealArea(p.part), 0);
       s.util = Math.min(1, s.usedArea / (useW * useH));
       s.spareKickCount = s.placed.reduce((a, p) => a + (isSpareToeKickPart(p.part) ? 1 : 0), 0);
       totalArea += s.usedArea;
@@ -6746,23 +9055,47 @@ function applyManualPlacementsToGroups(groups, manual, S) {
 function evaluateSheetPlacements(sheet, S) {
   const SW = sheet.sheetW || S.sheetW;
   const SH = sheet.sheetH || S.sheetH;
-  const useW = SW - 2 * S.sheetMargin;
-  const useH = SH - 2 * S.sheetMargin;
+  const cutParams = resolveSheetCutParams(sheet, S);
+  const baseMargin = S.sheetMargin ?? 0;
+  const effMargin = cutParams.marginMm;
   const collidingIndices = /* @__PURE__ */ new Set();
   const outOfBoundsIndices = /* @__PURE__ */ new Set();
-  const EPS2 = 0.05;
-  const clrSep = S.partClearance > 0.25 ? Math.max(0, S.partClearance - 0.15) : -0.05;
+  const EPS3 = 0.05;
+  const clrSep = cutParams.gapMm > 0.25 ? Math.max(0, cutParams.gapMm - 0.15) : -0.05;
   for (let i = 0; i < sheet.placed.length; i++) {
     const a = sheet.placed[i];
-    if (a.x < -EPS2 || a.y < -EPS2 || a.x + a.w > useW + EPS2 || a.y + a.h > useH + EPS2) {
-      outOfBoundsIndices.add(i);
+    const isPolyA = isNonRectPolygonPart(a.part);
+    const polyA = isPolyA ? placedPolyPoints(a) : null;
+    if (polyA) {
+      const ba = polyBounds(polyA);
+      const bl = baseMargin + ba.minX;
+      const bb = baseMargin + ba.minY;
+      const br = baseMargin + ba.maxX;
+      const bt = baseMargin + ba.maxY;
+      if (bl < effMargin - EPS3 || bb < effMargin - EPS3 || br > SW - effMargin + EPS3 || bt > SH - effMargin + EPS3) {
+        outOfBoundsIndices.add(i);
+      }
+    } else {
+      const bl = baseMargin + a.x;
+      const bb = baseMargin + a.y;
+      if (bl < effMargin - EPS3 || bb < effMargin - EPS3 || bl + a.w > SW - effMargin + EPS3 || bb + a.h > SH - effMargin + EPS3) {
+        outOfBoundsIndices.add(i);
+      }
     }
     for (let j = i + 1; j < sheet.placed.length; j++) {
       const b = sheet.placed[j];
-      if (a.x + a.w + clrSep > b.x && b.x + b.w + clrSep > a.x && a.y + a.h + clrSep > b.y && b.y + b.h + clrSep > a.y) {
-        collidingIndices.add(i);
-        collidingIndices.add(j);
+      const aabbOverlap = a.x + a.w + clrSep > b.x && b.x + b.w + clrSep > a.x && a.y + a.h + clrSep > b.y && b.y + b.h + clrSep > a.y;
+      if (!aabbOverlap) continue;
+      const isPolyB = isNonRectPolygonPart(b.part);
+      if (isPolyA || isPolyB) {
+        const ptsA = polyA ?? placedPolyPoints(a);
+        const ptsB = placedPolyPoints(b);
+        if (polygonsClear(ptsA, ptsB, Math.max(0, clrSep), void 0, void 0, 0.05)) {
+          continue;
+        }
       }
+      collidingIndices.add(i);
+      collidingIndices.add(j);
     }
   }
   return { collidingIndices, outOfBoundsIndices };
@@ -6871,9 +9204,10 @@ function buildDxfForSheet(sheet, labels, opts) {
       const b = pts[(i + 1) % pts.length];
       e += line("CUT", ox + x + a[0], y + a[1], ox + x + b[0], y + b[1]);
     }
+    const deg = effectiveRotDeg(pp);
     part.holes.forEach((hl) => {
       if (hl.kind === "hinge" || hl.kind === "hinge-screw") return;
-      const [hx, hy] = pp.rotated ? rotPoint(hl.x, hl.y, part.w) : [hl.x, hl.y];
+      const [hx, hy] = deg === 0 ? [hl.x, hl.y] : rotPointDeg(hl.x, hl.y, part.w, part.h, deg);
       e += circle(holeLayer(hl.kind), ox + x + hx, y + hy, hl.dia / 2);
     });
     part.grooves.forEach((gr) => {
@@ -6883,7 +9217,7 @@ function buildDxfForSheet(sheet, labels, opts) {
         [gr.x2, gr.y1],
         [gr.x2, gr.y2],
         [gr.x1, gr.y2]
-      ].map((c) => pp.rotated ? rotPoint(c[0], c[1], part.w) : [c[0], c[1]]);
+      ].map((c) => deg === 0 ? [c[0], c[1]] : rotPointDeg(c[0], c[1], part.w, part.h, deg));
       for (let i = 0; i < 4; i++) {
         const a = corners[i];
         const b = corners[(i + 1) % 4];
@@ -6891,7 +9225,7 @@ function buildDxfForSheet(sheet, labels, opts) {
       }
     });
     (part.cutouts ?? []).forEach((cutout) => {
-      const mapPoint = (px, py) => pp.rotated ? rotPoint(px, py, part.w) : [px, py];
+      const mapPoint = (px, py) => deg === 0 ? [px, py] : rotPointDeg(px, py, part.w, part.h, deg);
       if (cutout.shape === "circle") {
         const dia = cutout.diameter;
         if (!Number.isFinite(cutout.x) || !Number.isFinite(cutout.y) || !Number.isFinite(dia) || !dia || dia <= 0) return;
@@ -6916,7 +9250,7 @@ function buildDxfForSheet(sheet, labels, opts) {
     });
     if ((opts?.bandMarkers ?? true) && part.shape === "rect" && !isDrawerBoxPart(part)) {
       const b = part.band;
-      const phys = pp.rotated ? { top: b.left, right: b.top, bottom: b.right, left: b.bottom } : { top: b.top, right: b.right, bottom: b.bottom, left: b.left };
+      const phys = deg === 90 ? { top: b.left, right: b.top, bottom: b.right, left: b.bottom } : deg === 180 ? { top: b.bottom, right: b.left, bottom: b.top, left: b.right } : deg === 270 ? { top: b.right, right: b.bottom, bottom: b.left, left: b.top } : { top: b.top, right: b.right, bottom: b.bottom, left: b.left };
       const W = pp.w;
       const H = pp.h;
       const ins = 8;
@@ -7016,12 +9350,13 @@ function buildDxfFromSheets(sel, S, labels, extra = "") {
     frame += line("SHEET", 0, SH, 0, 0);
     if (lblOpts.enabled) {
       const title = partMatName(S, { material: sheet.material, matId: sheet.matId }).replace("\xB7", "-");
+      const cutParams = resolveSheetCutParams(sheet, S);
       frame += text(
         "LABEL",
         0,
         SH + 40,
         46,
-        `Sheet ${sheet.index + 1} - ${title} ${sheet.thickness}mm - ${SW}x${SH} - util ${(sheet.util * 100).toFixed(1)}% - ${sheet.placed.length} parts`
+        `Sheet ${sheet.index + 1} - ${title} ${sheet.thickness}mm - ${SW}x${SH} - BIT ${cutParams.bitMm}mm (GAP ${cutParams.gapMm.toFixed(2)} MARGIN ${cutParams.marginMm.toFixed(2)}) - util ${(sheet.util * 100).toFixed(1)}% - ${sheet.placed.length} parts`
       );
     }
     const clamp2 = S.clampHoles === false ? "" : buildClampHoles(shifted, S);
@@ -7078,12 +9413,12 @@ function offsetEntities(fragment, dx, dy) {
 }
 
 // src/lib/cabinetCollision.ts
-var EPS = 0.5;
+var EPS2 = 0.5;
 var SAME_Z_BAND = 50;
-function rangesOverlap(a0, a1, b0, b1, eps = EPS) {
+function rangesOverlap(a0, a1, b0, b1, eps = EPS2) {
   return Math.min(a1, b1) - Math.max(a0, b0) > eps;
 }
-function boxesOverlap(a, b, eps = EPS) {
+function boxesOverlap(a, b, eps = EPS2) {
   return rangesOverlap(a.x, a.x + a.w, b.x, b.x + b.w, eps) && rangesOverlap(a.y, a.y + a.h, b.y, b.y + b.h, eps);
 }
 function sameZPlane(a, b) {
@@ -7091,7 +9426,7 @@ function sameZPlane(a, b) {
   const zb = typeof b.z === "number" && Number.isFinite(b.z) ? b.z : 0;
   return Math.abs(za - zb) < SAME_Z_BAND;
 }
-function hasAnyElevationOverlap(items, eps = EPS) {
+function hasAnyElevationOverlap(items, eps = EPS2) {
   for (let i = 0; i < items.length; i++) {
     for (let j = i + 1; j < items.length; j++) {
       if (sameZPlane(items[i], items[j]) && boxesOverlap(items[i], items[j], eps)) return true;
@@ -7099,7 +9434,7 @@ function hasAnyElevationOverlap(items, eps = EPS) {
   }
   return false;
 }
-function hasAnyPlanOverlap(items, eps = EPS) {
+function hasAnyPlanOverlap(items, eps = EPS2) {
   for (let i = 0; i < items.length; i++) {
     for (let j = i + 1; j < items.length; j++) {
       const a = items[i];
@@ -7242,7 +9577,7 @@ function resolveElevationMove(moverInit, desiredX, desiredY, others, opts = {}) 
       for (let i = 1; i < items.length; i++) {
         const it = items[i];
         const orig = origById.get(it.id);
-        if (orig && (Math.abs(it.x - orig.x) > EPS || Math.abs(it.y - orig.y) > EPS)) {
+        if (orig && (Math.abs(it.x - orig.x) > EPS2 || Math.abs(it.y - orig.y) > EPS2)) {
           pushed2[it.id] = { x: Math.round(it.x), y: Math.max(minY, Math.round(it.y)) };
         }
       }
@@ -7264,7 +9599,7 @@ function resolveElevationMove(moverInit, desiredX, desiredY, others, opts = {}) 
   for (let i = 1; i < items.length; i++) {
     const it = items[i];
     const orig = origById.get(it.id);
-    if (orig && (Math.abs(it.x - orig.x) > EPS || Math.abs(it.y - orig.y) > EPS)) {
+    if (orig && (Math.abs(it.x - orig.x) > EPS2 || Math.abs(it.y - orig.y) > EPS2)) {
       pushed[it.id] = { x: Math.round(it.x), y: Math.max(minY, Math.round(it.y)) };
     }
   }
@@ -7361,7 +9696,7 @@ function resolvePlanMove(moverInit, desiredX, desiredZ, others, opts = {}) {
       for (let i = 1; i < items.length; i++) {
         const it = items[i];
         const orig = origById.get(it.id);
-        if (orig && (Math.abs(it.x - orig.x) > EPS || Math.abs(it.z - orig.z) > EPS)) {
+        if (orig && (Math.abs(it.x - orig.x) > EPS2 || Math.abs(it.z - orig.z) > EPS2)) {
           pushed2[it.id] = { x: Math.round(it.x), z: Math.round(it.z) };
         }
       }
@@ -7416,7 +9751,7 @@ function resolvePlanMove(moverInit, desiredX, desiredZ, others, opts = {}) {
   for (let i = 1; i < items.length; i++) {
     const it = items[i];
     const orig = origById.get(it.id);
-    if (orig && (Math.abs(it.x - orig.x) > EPS || Math.abs(it.z - orig.z) > EPS)) {
+    if (orig && (Math.abs(it.x - orig.x) > EPS2 || Math.abs(it.z - orig.z) > EPS2)) {
       pushed[it.id] = { x: Math.round(it.x), z: Math.round(it.z) };
     }
   }
@@ -7617,11 +9952,28 @@ check("Qarnawi spare 115mm toe kicks fill leftover plywood space without adding 
   import_strict.default.equal(back.sheets[0].placed.length, 1);
   const otherMethod = fillQarnawiSpareToeKicks(makeGroup("plywood", 1e3, 1180), {
     ...qarnawiSettings,
-    activeMethodId: "method-ezzat"
+    activeMethodId: "method-izzat-abu-rayash",
+    spareKickWidthMm: void 0
   });
-  import_strict.default.equal(otherMethod.sheets[0].placed.length, 1);
+  const otherSpares = otherMethod.sheets[0].placed.filter((p) => isSpareToeKickPart(p.part));
+  import_strict.default.ok(otherSpares.length >= 2, "non-Qarnawi method fills leftover plywood by default");
+  import_strict.default.ok(otherSpares.every((s) => Math.min(s.w, s.h) === 100), "default spare width is 100mm for non-Qarnawi methods");
+  const customWidth = fillQarnawiSpareToeKicks(makeGroup("plywood", 1e3, 1180), {
+    ...qarnawiSettings,
+    spareKickWidthMm: 80
+  });
+  const customSpares = customWidth.sheets[0].placed.filter((p) => isSpareToeKickPart(p.part));
+  import_strict.default.ok(customSpares.length >= 2);
+  import_strict.default.ok(customSpares.every((s) => Math.min(s.w, s.h) === 80), "custom spareKickWidthMm overrides default width");
+  const disabledAll = fillQarnawiSpareToeKicks(makeGroup("plywood", 1e3, 1180), {
+    ...qarnawiSettings,
+    activeMethodId: "method-izzat-abu-rayash",
+    spareKickFillEnabled: false
+  });
+  import_strict.default.equal(disabledAll.sheets[0].placed.length, 1);
   const disabled = fillQarnawiSpareToeKicks(makeGroup("plywood", 1e3, 1180), {
     ...qarnawiSettings,
+    spareKickFillEnabled: void 0,
     qarnawiSpareKick115Fill: false
   });
   import_strict.default.equal(disabled.sheets[0].placed.length, 1);
@@ -7633,8 +9985,12 @@ check("Canonical nesting signature stays identical between tabs and changes on r
   import_strict.default.equal(nestingPartsSig(p1), nestingPartsSig(p2));
   import_strict.default.equal(nestingSettingsSig(DEFAULT_SETTINGS), nestingSettingsSig({ ...DEFAULT_SETTINGS }));
   import_strict.default.notEqual(
-    nestingSettingsSig({ ...DEFAULT_SETTINGS, qarnawiSpareKick115Fill: true }),
-    nestingSettingsSig({ ...DEFAULT_SETTINGS, qarnawiSpareKick115Fill: false })
+    nestingSettingsSig({ ...DEFAULT_SETTINGS, spareKickFillEnabled: true }),
+    nestingSettingsSig({ ...DEFAULT_SETTINGS, spareKickFillEnabled: false })
+  );
+  import_strict.default.notEqual(
+    nestingSettingsSig({ ...DEFAULT_SETTINGS, spareKickWidthMm: 100 }),
+    nestingSettingsSig({ ...DEFAULT_SETTINGS, spareKickWidthMm: 120 })
   );
   const edited = [makeCabinet("base", 700, 720, 560, "B1")];
   const p3 = canonicalNestableParts(allProjectPartsMerged(edited, DEFAULT_SETTINGS, null));
@@ -7643,6 +9999,95 @@ check("Canonical nesting signature stays identical between tabs and changes on r
     nestingSettingsSig(DEFAULT_SETTINGS),
     nestingSettingsSig({ ...DEFAULT_SETTINGS, sheetW: 3050 })
   );
+  const basePoly = {
+    cabId: "cab-corner",
+    cabName: "C1",
+    name: "Top (5-sided)",
+    w: 750,
+    h: 750,
+    qty: 1,
+    thickness: 16.5,
+    material: "plywood",
+    band: { top: false, bottom: false, left: false, right: false },
+    shape: "poly",
+    outline: [[0, 0], [750, 0], [750, 350], [350, 750], [0, 750]],
+    grain: false,
+    holes: [],
+    grooves: [],
+    note: ""
+  };
+  const polyB = {
+    ...basePoly,
+    outline: [[0, 0], [750, 0], [750, 450], [450, 750], [0, 750]]
+  };
+  import_strict.default.notEqual(nestingPartsSig([basePoly]), nestingPartsSig([polyB]));
+});
+check("Polygon-aware spare 100mm toe-kick fill tucks strips cleanly into corner polygon voids", () => {
+  const S = {
+    ...DEFAULT_SETTINGS,
+    activeMethodId: "method-izzat-abu-rayash",
+    spareKickFillEnabled: true,
+    spareKickWidthMm: void 0,
+    sheetW: 1220,
+    sheetH: 1220,
+    sheetMargin: 10,
+    partClearance: 6,
+    grainLock: false
+  };
+  const cornerTri = {
+    cabId: "cab-corner",
+    cabName: "C1",
+    name: "Corner Top",
+    w: 900,
+    h: 900,
+    qty: 1,
+    thickness: 16.5,
+    material: "plywood",
+    band: { top: false, bottom: false, left: false, right: false },
+    shape: "poly",
+    outline: [[0, 0], [900, 0], [0, 900]],
+    grain: false,
+    holes: [],
+    grooves: [],
+    note: ""
+  };
+  const grp = {
+    key: "plywood-poly-void",
+    material: "plywood",
+    matId: S.defaultPlyId,
+    thickness: 16.5,
+    sheets: [
+      {
+        index: 0,
+        key: "plywood-poly-void",
+        material: "plywood",
+        matId: S.defaultPlyId,
+        thickness: 16.5,
+        sheetW: 1220,
+        sheetH: 1220,
+        strategy: "test",
+        placed: [{ part: cornerTri, x: 0, y: 0, w: 900, h: 900, rotated: false }],
+        offcuts: [],
+        usedArea: 900 * 900 / 2,
+        util: 900 * 900 / 2 / (1220 * 1220)
+      }
+    ],
+    totalArea: 900 * 900 / 2,
+    avgUtil: 900 * 900 / 2 / (1220 * 1220),
+    partCount: 1,
+    unplaced: 0,
+    unplacedParts: [],
+    strategy: "test"
+  };
+  const filled = fillQarnawiSpareToeKicks(grp, S);
+  const sh = filled.sheets[0];
+  const spares = sh.placed.filter((p) => isSpareToeKickPart(p.part));
+  import_strict.default.ok(spares.length >= 1, "packs at least one 100mm spare strip around corner polygon");
+  import_strict.default.ok(spares.every((s) => Math.min(s.w, s.h) === 100), "default strip width is 100mm");
+  import_strict.default.equal(sh.spareKickWidthMm, 100, "records active spare strip width on sheet");
+  const evalRes = evaluateSheetPlacements(sh, S);
+  import_strict.default.equal(evalRes.collidingIndices.size, 0, "no spare strip overlaps polygon contour or breaks clearance");
+  import_strict.default.equal(evalRes.outOfBoundsIndices.size, 0, "all spare strips remain inside sheet margins");
 });
 check("isToeKickPart catches kick/plinth aliases and excludes Qarnawi 115mm spare strips", () => {
   import_strict.default.equal(isToeKickPart({ cabId: "c1", name: "Toe kick front" }), true);

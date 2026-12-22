@@ -1032,7 +1032,11 @@ export interface Settings {
   kickInNesting: boolean;
   /** cap nesting to main-part sheet count by fitting the best subset of toe kicks & continuous plinths into existing sheets */
   kickFitExistingSheets?: boolean;
-  /** Mohammad Qarnawi: auto-fill leftover space on existing plywood sheets with bonus 115mm x >=400mm toe-kick strips without adding extra sheets */
+  /** Auto-fill leftover space on existing plywood sheets with spare toe-kick strips (default ON for all methods, never adds extra sheets). */
+  spareKickFillEnabled?: boolean;
+  /** Editable width (mm) of spare toe-kick strips. When unset, resolves to 115mm for محمد القرناوي and 100mm for عزات ابو رياش and all other methods. */
+  spareKickWidthMm?: number;
+  /** Legacy Mohammad Qarnawi toggle retained for backward compatibility when explicitly false in saved projects. */
   qarnawiSpareKick115Fill?: boolean;
   /** add 10mm CNC vacuum-table clamping holes in free areas of the sheet when exporting DXF */
   clampHoles: boolean;

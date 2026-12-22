@@ -5,7 +5,7 @@ import {
   computeCncRevisionHash,
   runCncValidation,
 } from "../src/lib/cncValidation";
-import { resolveSheetCutParams, type Sheet } from "../src/lib/nesting";
+import { ensureSheetBitMeta, nestParts, resolveSheetCutParams, type Sheet } from "../src/lib/nesting";
 import { DEFAULT_SETTINGS } from "../src/lib/defaults";
 import type { MachineToolProfile, Part } from "../src/types";
 
@@ -311,5 +311,32 @@ function makeSheet(index: number, recommendedCutBitMm?: 4 | 6): Sheet {
   );
 }
 
-console.log("PASS cncV2.regression.test.ts: strict tool blocking, incompatible flute check, mixed 4mm/6mm resolution, NOT VERIFIED disclosures, GRBL command blocker, legacy meta warning, manifest/revision hash, updated step wording, and per-machine multi-tool verification toggle");
+// 8. Fresh sync nestParts() always stamps per-sheet bit/gap/margin/headroom metadata
+{
+  const freshGroups = nestParts(
+    [makePart("Side L", 560, 720), makePart("Side R", 560, 720)],
+    { ...DEFAULT_SETTINGS, sheetW: 1220, sheetH: 2440, bitDiameter: 4, partClearance: 4.01, sheetMargin: 4.01 },
+  );
+  assert.ok(freshGroups.length > 0 && freshGroups[0].sheets.length > 0, "fresh nest must produce a sheet");
+  for (const s of freshGroups.flatMap((g) => g.sheets)) {
+    assert.ok(s.recommendedCutBitMm === 4 || s.recommendedCutBitMm === 6, "fresh sheet must stamp recommendedCutBitMm");
+    assert.ok(typeof s.effectiveGapMm === "number" && s.effectiveGapMm > 0, "fresh sheet must stamp effectiveGapMm");
+    assert.ok(typeof s.effectiveMarginMm === "number" && s.effectiveMarginMm >= 0, "fresh sheet must stamp effectiveMarginMm");
+    assert.equal(typeof s.headroomX, "boolean", "fresh sheet must stamp headroomX");
+    assert.equal(typeof s.headroomY, "boolean", "fresh sheet must stamp headroomY");
+    assert.ok(Boolean(s.bitDecisionReason), "fresh sheet must stamp bitDecisionReason");
+  }
 
+  // ensureSheetBitMeta preserves existing 6mm choice while filling missing gap/margin/reason
+  const partial6 = makeSheet(0, 6);
+  delete partial6.effectiveGapMm;
+  delete partial6.effectiveMarginMm;
+  delete partial6.bitDecisionReason;
+  ensureSheetBitMeta(partial6, DEFAULT_SETTINGS);
+  assert.equal(partial6.recommendedCutBitMm, 6);
+  assert.equal(partial6.effectiveGapMm, 6.01);
+  assert.equal(typeof partial6.effectiveMarginMm, "number");
+  assert.equal(partial6.bitDecisionReason, "group-6mm");
+}
+
+console.log("PASS cncV2.regression.test.ts: strict tool blocking, incompatible flute check, mixed 4mm/6mm resolution, NOT VERIFIED disclosures, GRBL command blocker, legacy meta warning, manifest/revision hash, updated step wording, per-machine multi-tool verification toggle, and fresh sheet metadata stamping");

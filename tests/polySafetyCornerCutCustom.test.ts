@@ -192,7 +192,8 @@ const cutTarget = rawCutParts.find((p) => p.name === "Already Cut Panel")!;
 const cutId = partToggleId(cutTarget);
 const markedParts = allPartsMerged([], S, {}, cutTestPanels, {}, { [cutId]: true });
 assert.equal(markedParts.find((p) => p.name === "Already Cut Panel")!.skipNest, true, "skipNest flags cut part");
-const nestedWithoutCut = nestParts(markedParts.filter((p) => !p.skipNest), S);
+const noSpareS: Settings = { ...S, spareKickFillEnabled: false };
+const nestedWithoutCut = nestParts(markedParts.filter((p) => !p.skipNest), noSpareS);
 assert.equal(nestedWithoutCut[0].partCount, 1, "cut part must be excluded from nesting");
 const dxfOut = buildDxfForSheet(nestedWithoutCut[0].sheets[0], true);
 assert.equal(dxfOut.includes("Already Cut Panel"), false, "cut part must not appear in DXF");
@@ -219,7 +220,7 @@ const polyPanel: PanelItem = {
 const customParts = allPartsMerged([], S, {}, [polyPanel]);
 assert.equal(customParts[0].shape, "poly", "custom panel preserves poly shape");
 assert.equal(customParts[0].outline.length, 5, "custom panel preserves 5 vertices");
-const customNested = nestParts(customParts, S);
+const customNested = nestParts(customParts, noSpareS);
 assert.equal(customNested[0].sheets[0].placed.length, 1, "custom polygon nests cleanly");
 const customDxf = buildDxfForSheet(customNested[0].sheets[0], true);
 assert.ok(customDxf.includes("LINE"), "DXF outputs polygon cut segments");
@@ -280,10 +281,25 @@ const largePanels: PanelItem[] = [
   },
 ];
 const largeParts = allPartsMerged([], S, {}, largePanels);
-const largeGroups = nestParts(largeParts, S);
+const largeGroups = nestParts(largeParts, noSpareS);
 const largePly = largeGroups[0];
 const totalLargePlaced = largePly.sheets.reduce((sum, sh) => sum + sh.placed.length, 0);
 assert.equal(totalLargePlaced, 94, "all 94 parts must be placed");
+const largeWithSpare = nestParts(largeParts, S)[0];
+assert.equal(largeWithSpare.sheets.length, largePly.sheets.length, "default spare toe-kick fill never adds extra sheets");
+assert.equal(
+  verifySheetsPolygonClear(
+    largeWithSpare.sheets,
+    0,
+    0,
+    S.sheetW - 2 * S.sheetMargin,
+    S.sheetH - 2 * S.sheetMargin,
+    S.partClearance,
+    0.05,
+  ),
+  true,
+  "94-part mixed polygon+rect nest with spare toe-kicks must pass strict zero-overlap verification",
+);
 assert.equal(
   verifySheetsPolygonClear(
     largePly.sheets,

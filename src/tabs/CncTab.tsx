@@ -59,7 +59,7 @@ import {
   type SizeOverrides,
   type SkipNestOverrides,
 } from "../lib/model";
-import { applyManualPlacementsToGroups, canonicalNestableParts, isSpareToeKickPart, nestingPartsSig, nestingSettingsSig, primeNestCache, resolveSheetCutParams, runNesting, type NestGroup, type NestRunProgress, type Sheet } from "../lib/nesting";
+import { applyManualPlacementsToGroups, canonicalNestableParts, ensureSheetBitMeta, isSpareToeKickPart, nestingPartsSig, nestingSettingsSig, primeNestCache, resolveSheetCutParams, runNesting, type NestGroup, type NestRunProgress, type Sheet } from "../lib/nesting";
 import { getSavedNesting, saveNestingSnapshot, type SavedNestingSnapshot } from "../lib/savedNesting";
 import {
   buildCabinetCutStatusSummaries,
@@ -809,6 +809,7 @@ export function CncTab({
   const [acknowledged, setAcknowledged] = useState(false);
   const [batchAcknowledged, setBatchAcknowledged] = useState(false);
   const [batchExportMessage, setBatchExportMessage] = useState("");
+  const [selectedSpareKeys, setSelectedSpareKeys] = useState<Set<string>>(() => new Set());
   const [hasSimulated, setHasSimulated] = useState(false);
   const [auditOpen, setAuditOpen] = useState(false);
   const [pendingAuditAction, setPendingAuditAction] = useState<(() => void) | null>(null);
@@ -1024,6 +1025,74 @@ export function CncTab({
     [setManualSheetPlacements, placedSheet, sheetOrderKey],
   );
 
+  const handleToggleSpareKickSelect = useCallback(
+    (partIndex: number) => {
+      if (!setManualSheetPlacements || !placedSheet) return;
+      const placed = placedSheet.placed[partIndex];
+      if (!placed || !isSpareToeKickPart(placed.part) || !placed.instanceKey) return;
+      const key = placed.instanceKey;
+      setFocusBoard(null);
+      setSelectedSpareKeys((prev) => {
+        const next = new Set(prev);
+        if (next.has(key)) next.delete(key);
+        else next.add(key);
+        return next;
+      });
+    },
+    [setManualSheetPlacements, placedSheet],
+  );
+
+  const handleDeleteSelectedSpareKicks = useCallback(() => {
+    if (!setManualSheetPlacements || !placedSheet || selectedSpareKeys.size === 0) return;
+    const targets = placedSheet.placed.filter(
+      (p) => p.instanceKey && selectedSpareKeys.has(p.instanceKey) && isSpareToeKickPart(p.part),
+    );
+    if (!targets.length) {
+      setSelectedSpareKeys(new Set());
+      return;
+    }
+    setManualSheetPlacements((prev) => {
+      const next = { ...prev };
+      for (const p of targets) {
+        if (!p.instanceKey) continue;
+        next[p.instanceKey] = {
+          sheetIndex: placedSheet.index,
+          x: p.x,
+          y: p.y,
+          rotated: p.rotated,
+          removed: true,
+        };
+      }
+      return next;
+    });
+    setSelectedSpareKeys(new Set());
+    setFocusBoard(null);
+    setLayoutBySheet((cur) => {
+      if (!(placedSheet.index in cur)) return cur;
+      const next = { ...cur };
+      delete next[placedSheet.index];
+      return next;
+    });
+    if (sheetOrderKey) {
+      setPartOrderBySheet((cur) => {
+        if (!(sheetOrderKey in cur)) return cur;
+        const next = { ...cur };
+        delete next[sheetOrderKey];
+        return next;
+      });
+    }
+    emitToast(
+      `Removed ${targets.length} extra toe kick${targets.length === 1 ? "" : "s"} — leftover remnants restored.`,
+      "ok",
+    );
+  }, [setManualSheetPlacements, placedSheet, selectedSpareKeys, sheetOrderKey]);
+
+  const handleClearSpareSelection = useCallback(() => setSelectedSpareKeys(new Set()), []);
+
+  useEffect(() => {
+    setSelectedSpareKeys(new Set());
+  }, [activeSheetKey]);
+
   const handleRestoreSpareKicks = useCallback(() => {
     if (!setManualSheetPlacements) return;
     setManualSheetPlacements((prev) => {
@@ -1033,6 +1102,7 @@ export function CncTab({
       }
       return next;
     });
+    setSelectedSpareKeys(new Set());
     if (placedSheet) {
       setLayoutBySheet((cur) => {
         if (!(placedSheet.index in cur)) return cur;
@@ -1049,7 +1119,7 @@ export function CncTab({
         return next;
       });
     }
-    emitToast("Restored removed extra 115mm toe kicks.", "ok");
+    emitToast("Restored removed extra toe kicks.", "ok");
   }, [setManualSheetPlacements, placedSheet, sheetOrderKey]);
   const cutSequenceByPart = useMemo(() => new Map(partOrder.map((idx, order) => [idx, order + 1])), [partOrder]);
 
@@ -1364,6 +1434,40 @@ export function CncTab({
     [profile, settings, setSettings],
   );
 
+  const handleConfirmSheetMeta = useCallback(() => {
+    if (!activeGroup || !activeSheet) return;
+    let stamped: Sheet | null = null;
+    const nextGroups = nestProgress.groups.map((g) => {
+      if (g.key !== activeGroup.key) return g;
+      return {
+        ...g,
+        sheets: g.sheets.map((s) => {
+          if (s.index !== activeSheet.index) return s;
+          const clone: Sheet = {
+            ...s,
+            placed: s.placed.map((p) => ({ ...p })),
+            offcuts: s.offcuts.map((o) => ({ ...o })),
+          };
+          ensureSheetBitMeta(clone, settings);
+          stamped = clone;
+          return clone;
+        }),
+      };
+    });
+    if (!stamped) return;
+    const sMeta = stamped as Sheet;
+    setNestProgress((prev) => ({ ...prev, groups: nextGroups }));
+    if (savedSnap) {
+      const nextSnap: SavedNestingSnapshot = { ...savedSnap, groups: nextGroups, savedAt: Date.now() };
+      saveNestingSnapshot(savedNestingScope, nextSnap);
+      setSavedSnap(nextSnap);
+    }
+    emitToast(
+      `Confirmed sheet metadata: Ø${sMeta.recommendedCutBitMm}mm · gap ${sMeta.effectiveGapMm}mm · margin ${sMeta.effectiveMarginMm}mm.`,
+      "ok",
+    );
+  }, [activeGroup, activeSheet, nestProgress.groups, settings, savedSnap, savedNestingScope]);
+
   const activeOperationsForAtc = useMemo(() => {
     if (workflowMode === "point-to-point") return activePartOps;
     if (!placedSheet) return [];
@@ -1394,6 +1498,14 @@ export function CncTab({
     const timer = window.setTimeout(() => setProgress((v) => Math.min(100, v + 0.5 * playbackSpeed)), 35);
     return () => window.clearTimeout(timer);
   }, [playing, progress, playbackSpeed]);
+
+  const handlePlaySimulation = useCallback(() => {
+    setStep("simulate");
+    setViewMode("2d");
+    setHasSimulated(true);
+    setProgress((v) => (v >= 99.5 ? 0 : v));
+    setPlaying(true);
+  }, [setStep, setViewMode]);
 
   const simMoves = useMemo(
     () =>
@@ -2336,6 +2448,10 @@ export function CncTab({
           e.stopPropagation();
           setArrangeSequenceActive(false);
           setArrangePickedOrder([]);
+        } else if (selectedSpareKeys.size > 0) {
+          e.preventDefault();
+          e.stopPropagation();
+          setSelectedSpareKeys(new Set());
         } else if (selection || focusBoard !== null) {
           e.preventDefault();
           e.stopPropagation();
@@ -2346,6 +2462,9 @@ export function CncTab({
         if (selectedOperation?.sourceOrigin === "manual") {
           e.preventDefault();
           handleDeleteCustomOperation(selectedOperation.partKey, selectedOperation.id);
+        } else if (setManualSheetPlacements && workflowMode === "nesting" && selectedSpareKeys.size > 0) {
+          e.preventDefault();
+          handleDeleteSelectedSpareKicks();
         } else if (
           setManualSheetPlacements &&
           workflowMode === "nesting" &&
@@ -2360,7 +2479,7 @@ export function CncTab({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [handleUndo, handleRedo, stepLine, selectedOperation, toolModalOpen, machineModalOpen, cncFullscreen, arrangeSequenceActive, selection, focusBoard, setManualSheetPlacements, workflowMode, placedSheet, handleDeleteSpareKick]);
+  }, [handleUndo, handleRedo, stepLine, selectedOperation, toolModalOpen, machineModalOpen, cncFullscreen, arrangeSequenceActive, selectedSpareKeys, handleDeleteSelectedSpareKicks, selection, focusBoard, setManualSheetPlacements, workflowMode, placedSheet, handleDeleteSpareKick]);
 
   // Drag resize handlers for Left & Right Sidebars (persisted in layoutPrefs)
   const startResize = (side: "left" | "right", startX: number) => {
@@ -2580,7 +2699,7 @@ export function CncTab({
                     variant="default"
                     className="whitespace-nowrap shrink-0"
                     onClick={handleRestoreSpareKicks}
-                    title="Restore previously removed extra 115mm toe kicks"
+                    title="Restore previously removed extra toe kicks"
                   >
                     <RotateCcw size={12} /> Restore Kicks ({removedSpareCount})
                   </Btn>
@@ -3370,6 +3489,10 @@ export function CncTab({
           onToggleLockPart={handleToggleLockPart}
           onReNestUnlocked={handleReNestUnlocked}
           onDeleteSpareKick={setManualSheetPlacements ? handleDeleteSpareKick : undefined}
+          selectedSpareKeys={selectedSpareKeys}
+          onToggleSpareKickSelect={setManualSheetPlacements ? handleToggleSpareKickSelect : undefined}
+          onDeleteSelectedSpareKicks={setManualSheetPlacements ? handleDeleteSelectedSpareKicks : undefined}
+          onClearSpareSelection={handleClearSpareSelection}
           screwHoles={screwHoles}
           activePart={activePtpPart}
           activePartKey={activePtpPart ? partCanonicalKey(activePtpPart) : null}
@@ -3547,7 +3670,7 @@ export function CncTab({
                   variant="default"
                   className="w-full justify-center !py-0.5 text-[9.5px]"
                   onClick={handleRestoreSpareKicks}
-                  title="Restore previously removed extra 115mm toe kicks"
+                  title="Restore previously removed extra toe kicks"
                 >
                   <RotateCcw size={10} /> Restore Kicks ({removedSpareCount})
                 </Btn>
@@ -3811,6 +3934,9 @@ export function CncTab({
           setViewMode("gcode");
         }}
         onToggleMultiToolVerified={profile ? handleToggleMultiToolVerified : undefined}
+        onConfirmSheetMeta={activeSheet ? handleConfirmSheetMeta : undefined}
+        onRerunNesting={() => setRunId((r) => r + 1)}
+        onPlaySimulation={handlePlaySimulation}
       />
       )}
 

@@ -201,6 +201,10 @@ export function CncViewportCanvas({
   onToggleLockPart,
   onReNestUnlocked,
   onDeleteSpareKick,
+  selectedSpareKeys,
+  onToggleSpareKickSelect,
+  onDeleteSelectedSpareKicks,
+  onClearSpareSelection,
   screwHoles,
   // Point-to-Point data
   activePart,
@@ -309,6 +313,10 @@ export function CncViewportCanvas({
   onToggleLockPart: (partKey: string) => void;
   onReNestUnlocked: () => void;
   onDeleteSpareKick?: (placedIndex: number) => void;
+  selectedSpareKeys?: Set<string>;
+  onToggleSpareKickSelect?: (placedIndex: number) => void;
+  onDeleteSelectedSpareKicks?: () => void;
+  onClearSpareSelection?: () => void;
   screwHoles: { x: number; y: number; diameter: number; depth: number; toolNumber: number }[];
   activePart: Part | null;
   activePartKey: string | null;
@@ -660,6 +668,11 @@ export function CncViewportCanvas({
     if (!placed) return;
     const pKey = partCanonicalKey(placed.part);
     const locked = Boolean(lockedPlacements[pKey]);
+    if (event.shiftKey && event.button === 0 && isSpareToeKickPart(placed.part) && onToggleSpareKickSelect && !locked) {
+      event.stopPropagation();
+      onToggleSpareKickSelect(partIndex);
+      return;
+    }
     dragState.current = {
       index: partIndex,
       pointerId: event.pointerId,
@@ -1994,6 +2007,9 @@ export function CncViewportCanvas({
                 const pKey = partCanonicalKey(placed.part);
                 const isLocked = Boolean(lockedPlacements[pKey]);
                 const isSpareKick = isSpareToeKickPart(placed.part);
+                const isSpareMultiSelected = Boolean(
+                  isSpareKick && placed.instanceKey && selectedSpareKeys?.has(placed.instanceKey),
+                );
                 const cutSequence = cutSequenceByPart.get(index) ?? index + 1;
                 const isPickedInSequence = arrangeSequenceActive && arrangePickedOrder.includes(index);
 
@@ -2052,20 +2068,24 @@ export function CncViewportCanvas({
 
                 const partFill = isPickedInSequence
                   ? isDark ? "#134e4a" : "#ccfbf1"
-                  : isSpareKick
-                    ? isDark ? "#0d2e24" : "#ecfdf5"
-                    : focusBoard === index
-                      ? isDark ? "#332b21" : "#f7ebd5"
-                      : isDark ? "#201c17" : "#fffdf8";
+                  : isSpareMultiSelected
+                    ? isDark ? "#452a08" : "#fef3c7"
+                    : isSpareKick
+                      ? isDark ? "#0d2e24" : "#ecfdf5"
+                      : focusBoard === index
+                        ? isDark ? "#332b21" : "#f7ebd5"
+                        : isDark ? "#201c17" : "#fffdf8";
                 const partStroke = isPickedInSequence
                   ? "#14b8a6"
-                  : isSpareKick
-                    ? "#10b981"
-                    : isLocked
-                      ? "#d97706"
-                      : focusBoard === index
-                        ? isDark ? "#e0a458" : "#a85b14"
-                        : isDark ? "#9f9382" : "#3d3730";
+                  : isSpareMultiSelected
+                    ? "#d97706"
+                    : isSpareKick
+                      ? "#10b981"
+                      : isLocked
+                        ? "#d97706"
+                        : focusBoard === index
+                          ? isDark ? "#e0a458" : "#a85b14"
+                          : isDark ? "#9f9382" : "#3d3730";
 
                 return (
                   <g
@@ -2107,13 +2127,19 @@ export function CncViewportCanvas({
                     <polygon
                       points={polygon}
                       fill={partFill}
-                      fillOpacity={isPickedInSequence ? 0.8 : isSpareKick ? 0.9 : focusBoard === index ? 0.95 : isDark ? 0.86 : 0.97}
+                      fillOpacity={isPickedInSequence ? 0.8 : isSpareMultiSelected ? 0.94 : isSpareKick ? 0.9 : focusBoard === index ? 0.95 : isDark ? 0.86 : 0.97}
                       stroke={partStroke}
-                      strokeWidth={(isPickedInSequence || isLocked || focusBoard === index ? 2.9 : 1.85) * uiScale}
+                      strokeWidth={(isPickedInSequence || isSpareMultiSelected || isLocked || focusBoard === index ? 3.2 : 1.85) * uiScale}
                       strokeDasharray={isSpareKick || isLocked ? `${6 * uiScale} ${3.5 * uiScale}` : undefined}
                       opacity={isFocused ? 1 : 0.34}
                     />
-                    <title>{`#${cutSequence} · ${placed.part.name} · ${placed.w}×${placed.h}mm (Double-click to zoom)`}</title>
+                    {isSpareMultiSelected && (
+                      <g pointerEvents="none">
+                        <circle cx={minX + Math.min(10 * uiScale, boardSvgW / 2)} cy={minY + Math.min(10 * uiScale, boardSvgH / 2)} r={7 * uiScale} fill="#d97706" stroke="#ffffff" strokeWidth={1.2 * uiScale} />
+                        <text x={minX + Math.min(10 * uiScale, boardSvgW / 2)} y={minY + Math.min(10 * uiScale, boardSvgH / 2) + 2.8 * uiScale} fill="#ffffff" fontSize={8 * uiScale} fontWeight={800} textAnchor="middle">✓</text>
+                      </g>
+                    )}
+                    <title>{isSpareKick ? `#${cutSequence} · ${placed.part.name} · ${placed.w}×${placed.h}mm (Left Shift + Click to multi-select)` : `#${cutSequence} · ${placed.part.name} · ${placed.w}×${placed.h}mm (Double-click to zoom)`}</title>
 
                     {/* Edge Banding Indicator Stripes */}
                     {bandEdges.map((be) => (
@@ -2793,6 +2819,29 @@ export function CncViewportCanvas({
             </div>
           );
         })()}
+
+        {/* Floating Bulk-Remove Bar for Left-Shift Multi-Selected Extra Toe Kicks */}
+        {mode === "nesting" && viewMode === "2d" && selectedSpareKeys && selectedSpareKeys.size > 0 && onDeleteSelectedSpareKicks && (
+          <div className="absolute bottom-3 left-1/2 z-20 -translate-x-1/2 flex items-center gap-2 rounded-[6px] border border-amber-500/55 bg-white/96 dark:bg-[#1e1810]/96 px-3 py-1.5 shadow-xl backdrop-blur-sm text-[10.5px]">
+            <span className="font-semibold text-amber-900 dark:text-amber-200 whitespace-nowrap">
+              {selectedSpareKeys.size} extra kick{selectedSpareKeys.size === 1 ? "" : "s"} selected
+            </span>
+            <Btn
+              size="sm"
+              variant="danger"
+              className="!py-0.5 !px-2 text-[10px]"
+              onClick={onDeleteSelectedSpareKicks}
+              title="Remove all selected extra toe kicks (Delete)"
+            >
+              <Trash2 size={10} /> Remove Selected ({selectedSpareKeys.size})
+            </Btn>
+            {onClearSpareSelection && (
+              <Btn size="sm" variant="ghost" className="!py-0.5 !px-1.5 text-[10px]" onClick={onClearSpareSelection}>
+                Clear
+              </Btn>
+            )}
+          </div>
+        )}
 
         {/* Unobtrusive Inline Sheet Legend (bottom-left when no part is focused) */}
         {mode === "nesting" && viewMode === "2d" && placedSheet && focusBoard == null && (

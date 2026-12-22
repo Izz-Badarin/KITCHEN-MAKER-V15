@@ -8,7 +8,7 @@ import { gapForCutBit, partMatName, plyMaterialById, uid } from "../lib/defaults
 import { resolveJobTooling } from "../lib/atcTools";
 import { emitToast } from "../lib/toast";
 import { buildSwapPlacementUpdate, consumeSavedRemnant, DEFAULT_REMNANT_MIN_H, DEFAULT_REMNANT_MIN_W, filterSavedRemnants, findSwapCandidate, mergeDetectedRemnants, remnantLabelsHtml, remnantQtyOf } from "../lib/workshopSpeed";
-import { NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, NEST_SHIFT_HEADROOM_MM, applyManualPlacementsToGroups, canonicalNestableParts, computeSafeWholeSheetShift, computeSheetShiftSlack, evaluateSheetPlacements, formatSheetBitReason, isNonRectPolygonPart, isSpareToeKickPart, offsetPolygonOutward, resolveSheetCutParams, runNesting, nestingPartKey, nestingPartsSig, nestingSettingsSig, nestingMaterialGroupKey, partColor, placedFeaturePoint, placedOutline, grainAxisOnSheet, primeNestCache, snapPlacementPosition, type NestGroup, type NestRunProgress, type PlacedPart, type Sheet } from "../lib/nesting";
+import { NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, NEST_SHIFT_HEADROOM_MM, applyManualPlacementsToGroups, canonicalNestableParts, computeSafeWholeSheetShift, computeSheetShiftSlack, evaluateSheetPlacements, formatSheetBitReason, isNonRectPolygonPart, isSpareToeKickFillEnabled, isSpareToeKickPart, offsetPolygonOutward, resolveSheetCutParams, resolveSpareToeKickWidthMm, runNesting, nestingPartKey, nestingPartsSig, nestingSettingsSig, nestingMaterialGroupKey, partColor, placedDisplayOutline, placedFeaturePoint, grainAxisOnSheet, primeNestCache, snapPlacementPosition, type NestGroup, type NestRunProgress, type PlacedPart, type Sheet } from "../lib/nesting";
 import { getSavedNesting, saveNestingSnapshot, type SavedNestingSnapshot } from "../lib/savedNesting";
 import { buildCabinetCutStatusSummaries, buildRenestPlan, computeCutSheetDiff, emptyCutSheetState, filterGroupsForExport, filterManualPlacementsForFrozenSheets, hasPendingCutStageChanges, isFrozenPlacedPartKey, isReplacementPart, isSheetFrozen, isSheetKeyCut, isSheetKeyFrozen, mergeFrozenWithUncutGroups, normalizeCutSheetState, sheetKeyOf, toggleStagedCutSheet } from "../lib/cutSheets";
 import NestWorker from "../lib/nesting.worker?worker&inline";
@@ -153,6 +153,7 @@ export function NestingTab({
   const [newOffcutH, setNewOffcutH] = useState(600);
   const [newOffcutMat, setNewOffcutMat] = useState<PartMaterial>("plywood");
   const [selectedPlacedKey, setSelectedPlacedKey] = useState<string | null>(null);
+  const [selectedSpareKeys, setSelectedSpareKeys] = useState<Set<string>>(() => new Set());
   const [swapArmedKey, setSwapArmedKey] = useState<string | null>(null);
   const [manualUndoStack, setManualUndoStack] = useState<ManualSheetPlacementMap[]>([]);
   const [snapEnabled, setSnapEnabled] = useState(true);
@@ -525,6 +526,79 @@ export function NestingTab({
     emitToast(`Removed ${placed.part.name} — leftover remnant restored.`, "ok");
   };
 
+  const toggleSpareKickSelection = (instanceKey: string) => {
+    if (!setManualSheetPlacements) return;
+    let found: { group: NestGroup; sheet: Sheet; placed: PlacedPart } | null = null;
+    for (const g of groups) {
+      for (const s of g.sheets) {
+        const pp = s.placed.find((p) => p.instanceKey === instanceKey);
+        if (pp) {
+          found = { group: g, sheet: s, placed: pp };
+          break;
+        }
+      }
+      if (found) break;
+    }
+    if (!found || !isSpareToeKickPart(found.placed.part)) return;
+    if (isSheetFrozen(cutState, found.group.key, found.sheet.index) || isFrozenPlacedPartKey(cutState.frozenSheets, instanceKey)) {
+      emitToast("This board is marked Cut (Frozen) — unmark and click Re-nest Uncut Parts to unlock.", "warn");
+      return;
+    }
+    setSelectedPlacedKey(null);
+    setSelectedSpareKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(instanceKey)) next.delete(instanceKey);
+      else next.add(instanceKey);
+      return next;
+    });
+  };
+
+  const deleteSelectedSpareKicksBulk = () => {
+    if (!setManualSheetPlacements || selectedSpareKeys.size === 0) return;
+    const toRemove: { key: string; sheetIndex: number; x: number; y: number; rotated: boolean }[] = [];
+    for (const g of groups) {
+      for (const s of g.sheets) {
+        if (isSheetFrozen(cutState, g.key, s.index)) continue;
+        for (const p of s.placed) {
+          if (!p.instanceKey || !selectedSpareKeys.has(p.instanceKey)) continue;
+          if (!isSpareToeKickPart(p.part)) continue;
+          if (isFrozenPlacedPartKey(cutState.frozenSheets, p.instanceKey)) continue;
+          toRemove.push({
+            key: p.instanceKey,
+            sheetIndex: s.index,
+            x: p.x,
+            y: p.y,
+            rotated: p.rotated,
+          });
+        }
+      }
+    }
+    if (!toRemove.length) {
+      setSelectedSpareKeys(new Set());
+      return;
+    }
+    pushUndoSnapshot();
+    setManualSheetPlacements((prev) => {
+      const next = { ...prev };
+      for (const item of toRemove) {
+        next[item.key] = {
+          sheetIndex: item.sheetIndex,
+          x: item.x,
+          y: item.y,
+          rotated: item.rotated,
+          removed: true,
+        };
+      }
+      return next;
+    });
+    setSelectedSpareKeys(new Set());
+    setSelectedPlacedKey(null);
+    emitToast(
+      `Removed ${toRemove.length} extra toe kick${toRemove.length === 1 ? "" : "s"} — leftover remnants restored.`,
+      "ok",
+    );
+  };
+
   const restoreRemovedSpareKicks = () => {
     if (!setManualSheetPlacements) return;
     setManualSheetPlacements((prev) => {
@@ -534,26 +608,51 @@ export function NestingTab({
       }
       return next;
     });
-    emitToast("Restored removed extra 115mm toe kicks.", "ok");
+    setSelectedSpareKeys(new Set());
+    emitToast("Restored removed extra toe kicks.", "ok");
   };
 
   useEffect(() => {
-    if (!selectedPlacedKey) return;
+    if (selectedSpareKeys.size === 0) return;
+    const valid = new Set<string>();
+    for (const g of groups) {
+      for (const s of g.sheets) {
+        for (const p of s.placed) {
+          if (p.instanceKey && selectedSpareKeys.has(p.instanceKey) && isSpareToeKickPart(p.part)) {
+            valid.add(p.instanceKey);
+          }
+        }
+      }
+    }
+    if (valid.size !== selectedSpareKeys.size) {
+      setSelectedSpareKeys(valid);
+    }
+  }, [groups, selectedSpareKeys]);
+
+  useEffect(() => {
+    if (!selectedPlacedKey && selectedSpareKeys.size === 0) return;
     const onKey = (e: KeyboardEvent) => {
       if (document.querySelector('[role="dialog"]')) return;
       if (e.key === "Escape") {
         setSelectedPlacedKey(null);
+        setSelectedSpareKeys(new Set());
         return;
       }
       if (e.key === "Delete" || e.key === "Backspace") {
         const target = e.target as HTMLElement | null;
         const tag = target?.tagName?.toLowerCase();
         if (tag === "input" || tag === "textarea" || tag === "select" || target?.isContentEditable) return;
+        if (selectedSpareKeys.size > 0 && setManualSheetPlacements) {
+          e.preventDefault();
+          deleteSelectedSpareKicksBulk();
+          return;
+        }
         if (selectedPlacement && isSpareToeKickPart(selectedPlacement.placed.part) && setManualSheetPlacements) {
           e.preventDefault();
           const { sheet, placed } = selectedPlacement;
           const key = placed.instanceKey;
           if (!key) return;
+          pushUndoSnapshot();
           setManualSheetPlacements((prev) => ({
             ...prev,
             [key]: {
@@ -571,7 +670,7 @@ export function NestingTab({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selectedPlacedKey, selectedPlacement, setManualSheetPlacements]);
+  }, [selectedPlacedKey, selectedSpareKeys, selectedPlacement, setManualSheetPlacements, groups, cutState]);
 
   useEffect(() => {
     if (!onSummaryChange) return;
@@ -1202,33 +1301,41 @@ export function NestingTab({
                 />
                 Fit Toe Kicks
               </label>
-              {settings.activeMethodId === "method-mohammad-qarnawi" && (
-                <label
-                  className={`inline-flex items-center gap-1.5 rounded-[4px] border px-2 py-1 text-[11px] transition-colors cursor-pointer ${
-                    settings.qarnawiSpareKick115Fill !== false
-                      ? "border-emerald-500/45 bg-emerald-50 text-emerald-900 dark:border-emerald-400/35 dark:bg-emerald-400/12 dark:text-emerald-100 font-medium"
-                      : "border-slate-200 dark:border-white/[0.08] bg-white dark:bg-ink-900/60 text-ink-300"
-                  }`}
-                  title="محمد القرناوي: automatically fill leftover space on existing plywood sheets with 115mm × ≥400mm toe-kick strips without adding extra sheets"
-                >
-                  <input
-                    type="checkbox"
-                    className="chk !h-3.5 !w-3.5"
-                    checked={settings.qarnawiSpareKick115Fill !== false}
-                    onChange={(e) => {
-                      const next = e.target.checked;
-                      setSettings({ ...settings, qarnawiSpareKick115Fill: next });
-                      emitToast(
-                        next
-                          ? "Spare 115mm Kicks ON — leftover plywood space fills automatically with 115mm toe kicks (no extra sheets)."
-                          : "Spare 115mm Kicks OFF — sheets will contain only project cut-list parts.",
-                        "ok",
-                      );
-                    }}
-                  />
-                  Spare 115mm Kicks
-                </label>
-              )}
+              {(() => {
+                const spareOn = isSpareToeKickFillEnabled(settings);
+                const spareW = resolveSpareToeKickWidthMm(settings);
+                return (
+                  <label
+                    className={`inline-flex items-center gap-1.5 rounded-[4px] border px-2 py-1 text-[11px] transition-colors cursor-pointer ${
+                      spareOn
+                        ? "border-emerald-500/45 bg-emerald-50 text-emerald-900 dark:border-emerald-400/35 dark:bg-emerald-400/12 dark:text-emerald-100 font-medium"
+                        : "border-slate-200 dark:border-white/[0.08] bg-white dark:bg-ink-900/60 text-ink-300"
+                    }`}
+                    title={`Automatically fill leftover space on existing plywood sheets with ${spareW}mm × ≥400mm toe-kick strips without adding extra sheets (edit width in Settings)`}
+                  >
+                    <input
+                      type="checkbox"
+                      className="chk !h-3.5 !w-3.5"
+                      checked={spareOn}
+                      onChange={(e) => {
+                        const next = e.target.checked;
+                        setSettings({
+                          ...settings,
+                          spareKickFillEnabled: next,
+                          qarnawiSpareKick115Fill: next,
+                        });
+                        emitToast(
+                          next
+                            ? `Spare ${spareW}mm Kicks ON — leftover plywood space fills automatically with ${spareW}mm toe kicks (no extra sheets).`
+                            : `Spare ${spareW}mm Kicks OFF — sheets will contain only project cut-list parts.`,
+                          "ok",
+                        );
+                      }}
+                    />
+                    Spare {spareW}mm Kicks
+                  </label>
+                );
+              })()}
               <label className={`inline-flex cursor-pointer items-center gap-1.5 rounded-[4px] border px-2 py-1 text-[11px] transition-colors ${
                 settings.clampHoles !== false
                   ? "border-sky-500/45 bg-sky-50 text-sky-900 dark:border-sky-400/35 dark:bg-sky-400/12 dark:text-sky-100 font-medium"
@@ -1599,9 +1706,31 @@ export function NestingTab({
       )}
 
       {/* Interactive Part Position & 4-Corner Coordinate Bar */}
-      {setManualSheetPlacements && (selectedPlacement || manualCount > 0) && (
+      {setManualSheetPlacements && (selectedSpareKeys.size > 0 || selectedPlacement || manualCount > 0) && (
         <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-sky-500/30 bg-sky-50/75 dark:bg-[#0d1726] px-3 py-1.5 text-[11px]">
-          {selectedPlacement ? (() => {
+          {selectedSpareKeys.size > 0 ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 w-full">
+              <div className="flex flex-wrap items-center gap-2 text-amber-900 dark:text-amber-200">
+                <Chip tone="amber">{selectedSpareKeys.size} selected</Chip>
+                <span>
+                  <b>{selectedSpareKeys.size}</b> extra toe kick{selectedSpareKeys.size === 1 ? "" : "s"} selected · Hold <b>Left Shift</b> and click more to add or unselect.
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Btn size="sm" variant="danger" onClick={deleteSelectedSpareKicksBulk} title="Remove all selected extra toe-kick strips (Delete)">
+                  <Trash2 size={11} /> Remove Selected ({selectedSpareKeys.size})
+                </Btn>
+                <Btn size="sm" variant="ghost" onClick={() => setSelectedSpareKeys(new Set())}>
+                  Clear
+                </Btn>
+                {removedSpareCount > 0 && (
+                  <Btn size="sm" variant="ok" onClick={restoreRemovedSpareKicks}>
+                    <RotateCcw size={11} /> Restore Removed ({removedSpareCount})
+                  </Btn>
+                )}
+              </div>
+            </div>
+          ) : selectedPlacement ? (() => {
             const { sheet, placed } = selectedPlacement;
             const ikey = placed.instanceKey!;
             const margin = settings.sheetMargin;
@@ -1711,7 +1840,7 @@ export function NestingTab({
                     <Btn
                       size="sm"
                       variant="danger"
-                      title="Delete this extra 115mm toe-kick strip to keep the larger remnant (synced to DXF & CNC)"
+                      title="Delete this extra spare toe-kick strip to keep the larger remnant (synced to DXF & CNC)"
                       onClick={deleteSelectedSpareKick}
                     >
                       <Trash2 size={11} /> Delete Extra Kick
@@ -1735,7 +1864,7 @@ export function NestingTab({
                   <><b>{movedManualCount}</b> manual placement{movedManualCount === 1 ? "" : "s"} &amp; <b>{removedSpareCount}</b> removed extra kick{removedSpareCount === 1 ? "" : "s"} active (synced to DXF &amp; CNC).</>
                 )}
                 {removedSpareCount > 0 && movedManualCount === 0 && (
-                  <><b>{removedSpareCount}</b> extra 115mm toe kick{removedSpareCount === 1 ? "" : "s"} removed to keep cleaner remnants (synced to DXF &amp; CNC).</>
+                  <><b>{removedSpareCount}</b> extra toe kick{removedSpareCount === 1 ? "" : "s"} removed to keep cleaner remnants (synced to DXF &amp; CNC).</>
                 )}
                 {removedSpareCount === 0 && movedManualCount > 0 && (
                   <><b>{movedManualCount}</b> manual placement{movedManualCount === 1 ? "" : "s"} active · Drag a part onto another to swap · <b>R</b> rotate · <b>Arrows</b> nudge · <b>Ctrl+Z</b> undo.</>
@@ -1745,7 +1874,7 @@ export function NestingTab({
           )}
           <div className="flex flex-wrap items-center gap-1.5">
             {removedSpareCount > 0 && (
-              <Btn size="sm" variant="ok" onClick={restoreRemovedSpareKicks} title="Restore deleted extra 115mm toe-kick strips">
+              <Btn size="sm" variant="ok" onClick={restoreRemovedSpareKicks} title="Restore deleted extra spare toe-kick strips">
                 <RotateCcw size={11} /> Restore Removed Kicks ({removedSpareCount})
               </Btn>
             )}
@@ -2175,7 +2304,12 @@ export function NestingTab({
               targetSheetKey={targetSheetKey}
               targetPartKey={partTarget?.key ?? null}
               selectedPlacedKey={selectedPlacedKey}
-              onSelectPlacedPart={setSelectedPlacedKey}
+              selectedSpareKeys={selectedSpareKeys}
+              onToggleSpareKick={setManualSheetPlacements ? toggleSpareKickSelection : undefined}
+              onSelectPlacedPart={(k) => {
+                if (k !== null && selectedSpareKeys.size > 0) setSelectedSpareKeys(new Set());
+                setSelectedPlacedKey(k);
+              }}
               snapEnabled={snapEnabled}
               onMovePlacedPart={setManualSheetPlacements ? commitPlacedMove : undefined}
               onSwapPlacedParts={setManualSheetPlacements ? handleSwapPlacedParts : undefined}
@@ -2249,6 +2383,8 @@ function GroupView({
   targetSheetKey,
   targetPartKey,
   selectedPlacedKey,
+  selectedSpareKeys,
+  onToggleSpareKick,
   onSelectPlacedPart,
   snapEnabled,
   onMovePlacedPart,
@@ -2269,6 +2405,8 @@ function GroupView({
   targetSheetKey: string | null;
   targetPartKey: string | null;
   selectedPlacedKey: string | null;
+  selectedSpareKeys?: Set<string>;
+  onToggleSpareKick?: (instanceKey: string) => void;
   onSelectPlacedPart: (instanceKey: string | null) => void;
   snapEnabled: boolean;
   onMovePlacedPart?: (instanceKey: string, sheetIndex: number, x: number, y: number, rotated: boolean) => void;
@@ -2308,7 +2446,7 @@ function GroupView({
           );
         })()}
         {(g.spareKickCount ?? 0) > 0 && (
-          <Chip tone="green">+{g.spareKickCount} spare 115mm</Chip>
+          <Chip tone="green">+{g.spareKickCount} spare {g.spareKickWidthMm ?? resolveSpareToeKickWidthMm(S)}mm</Chip>
         )}
         {g.unplaced > 0 && <Chip tone="red">{g.unplaced} unplaced</Chip>}
       </div>
@@ -2327,6 +2465,8 @@ function GroupView({
               highlighted={targetSheetKey === k}
               targetPartKey={targetSheetKey === k ? targetPartKey : null}
               selectedPlacedKey={selectedPlacedKey}
+              selectedSpareKeys={selectedSpareKeys}
+              onToggleSpareKick={onToggleSpareKick}
               onSelectPlacedPart={onSelectPlacedPart}
               snapEnabled={snapEnabled}
               onMovePlacedPart={onMovePlacedPart}
@@ -2364,6 +2504,8 @@ const SheetView = memo(function SheetView({
   highlighted,
   targetPartKey,
   selectedPlacedKey,
+  selectedSpareKeys,
+  onToggleSpareKick,
   onSelectPlacedPart,
   snapEnabled,
   onMovePlacedPart,
@@ -2385,6 +2527,8 @@ const SheetView = memo(function SheetView({
   highlighted: boolean;
   targetPartKey: string | null;
   selectedPlacedKey: string | null;
+  selectedSpareKeys?: Set<string>;
+  onToggleSpareKick?: (instanceKey: string) => void;
   onSelectPlacedPart: (instanceKey: string | null) => void;
   snapEnabled: boolean;
   onMovePlacedPart?: (instanceKey: string, sheetIndex: number, x: number, y: number, rotated: boolean) => void;
@@ -2741,10 +2885,11 @@ const SheetView = memo(function SheetView({
           const ikey = pp.instanceKey ?? "";
           const cx = m + S.sheetMargin + pp.x;
           const cy = m + S.sheetMargin + pp.y;
-          const pts = pp.part.shape === "poly" ? placedOutline(pp) : null;
+          const pts = pp.part.shape === "poly" ? placedDisplayOutline(pp, S.nestFrom) : null;
           const label = pp.part.name.replace(/ \(row.*\)/, "");
           const isTargetPart = targetPartKey !== null && nestingPartKey(pp.part) === targetPartKey;
           const isSelectedPart = selectedPlacedKey !== null && ikey !== "" && ikey === selectedPlacedKey;
+          const isSpareMultiSelected = Boolean(selectedSpareKeys && ikey !== "" && selectedSpareKeys.has(ikey));
           const isSwapTarget = dragPreview?.swapTargetIndex === i;
           const isErrorPart = !isSwapTarget && (collidingIndices.has(i) || outOfBoundsIndices.has(i));
           const isSpareKick = isSpareToeKickPart(pp.part);
@@ -2753,29 +2898,33 @@ const SheetView = memo(function SheetView({
             ? "#0284c7"
             : isErrorPart
               ? "#ef4444"
-              : isSelectedPart
-                ? "#0284c7"
-                : isTargetPart
-                  ? "#22d3ee"
-                  : isRepl
-                    ? "#d97706"
-                    : isSpareKick
-                      ? "#059669"
-                      : partColor(pp.part);
+              : isSpareMultiSelected
+                ? "#d97706"
+                : isSelectedPart
+                  ? "#0284c7"
+                  : isTargetPart
+                    ? "#22d3ee"
+                    : isRepl
+                      ? "#d97706"
+                      : isSpareKick
+                        ? "#059669"
+                        : partColor(pp.part);
           const fillColor = isSwapTarget
             ? "rgba(2,132,199,0.28)"
             : isErrorPart
               ? "rgba(239,68,68,0.24)"
-              : isSelectedPart
-                ? "rgba(2,132,199,0.24)"
-                : isTargetPart
-                  ? "rgba(34,211,238,0.28)"
-                  : isRepl
-                    ? isDark ? "rgba(245,158,11,0.25)" : "rgba(245,158,11,0.22)"
-                    : isSpareKick
-                      ? isDark ? "rgba(16,185,129,0.20)" : "rgba(16,185,129,0.16)"
-                      : `${partColor(pp.part)}26`;
-          const strokeW = isSwapTarget || isErrorPart || isSelectedPart || isTargetPart ? "4" : isRepl ? "3" : isSpareKick ? "1.8" : "1.3";
+              : isSpareMultiSelected
+                ? isDark ? "rgba(245,158,11,0.34)" : "rgba(245,158,11,0.28)"
+                : isSelectedPart
+                  ? "rgba(2,132,199,0.24)"
+                  : isTargetPart
+                    ? "rgba(34,211,238,0.28)"
+                    : isRepl
+                      ? isDark ? "rgba(245,158,11,0.25)" : "rgba(245,158,11,0.22)"
+                      : isSpareKick
+                        ? isDark ? "rgba(16,185,129,0.20)" : "rgba(16,185,129,0.16)"
+                        : `${partColor(pp.part)}26`;
+          const strokeW = isSwapTarget || isErrorPart || isSpareMultiSelected || isSelectedPart || isTargetPart ? "4" : isRepl ? "3" : isSpareKick ? "1.8" : "1.3";
           const grainAxis = grainAxisOnSheet(pp.part, pp.rotated);
           const axisSize = grainAxis === "X" ? pp.w : pp.h;
           const arrowLength = Math.min(axisSize * 0.62, 180);
@@ -2787,10 +2936,11 @@ const SheetView = memo(function SheetView({
           return (
             <g
               key={ikey || i}
-              style={{ cursor: onMovePlacedPart && !isFrozen ? "grab" : "pointer" }}
+              style={{ cursor: isSpareKick && !isFrozen ? "pointer" : onMovePlacedPart && !isFrozen ? "grab" : "pointer" }}
               onClick={(e) => {
                 e.stopPropagation();
                 if (!ikey) return;
+                if (e.shiftKey && isSpareKick && onToggleSpareKick) return;
                 if (swapArmedKey && swapArmedKey !== ikey && onSwapPlacedParts && !isFrozen) {
                   onSwapPlacedParts(swapArmedKey, ikey);
                   return;
@@ -2800,6 +2950,10 @@ const SheetView = memo(function SheetView({
               onPointerDown={(e) => {
                 e.stopPropagation();
                 if (!ikey) return;
+                if (e.shiftKey && e.button === 0 && isSpareKick && onToggleSpareKick && !isFrozen) {
+                  onToggleSpareKick(ikey);
+                  return;
+                }
                 if (swapArmedKey && swapArmedKey !== ikey && onSwapPlacedParts && !isFrozen) return;
                 onSelectPlacedPart(ikey);
                 if (!onMovePlacedPart || isFrozen) return;
@@ -2836,10 +2990,18 @@ const SheetView = memo(function SheetView({
                   <polygon points={pts.map(([px, py]) => `${cx + px},${cy + py}`).join(" ")} fill={fillColor} stroke={strokeColor} strokeWidth={strokeW} strokeDasharray={isSpareKick && !isErrorPart && !isSelectedPart ? "8 4" : undefined} />
                 </>
               ) : (
-                <rect x={cx} y={cy} width={pp.w} height={pp.h} fill={fillColor} stroke={strokeColor} strokeWidth={strokeW} strokeDasharray={isSpareKick && !isErrorPart && !isSelectedPart ? "8 4" : undefined} />
+                <rect x={cx} y={cy} width={pp.w} height={pp.h} fill={fillColor} stroke={strokeColor} strokeWidth={strokeW} strokeDasharray={isSpareKick && !isErrorPart && !isSelectedPart ? "8 4" : undefined}>
+                  {isSpareKick && !isFrozen && <title>{`${pp.part.name} — Hold Left Shift + Click to multi-select extra kicks for bulk delete`}</title>}
+                </rect>
+              )}
+              {isSpareMultiSelected && (
+                <g pointerEvents="none">
+                  <circle cx={cx + Math.min(22, pp.w / 2)} cy={cy + Math.min(22, pp.h / 2)} r="13" fill="#d97706" stroke="#ffffff" strokeWidth="2.5" />
+                  <text x={cx + Math.min(22, pp.w / 2)} y={cy + Math.min(22, pp.h / 2) + 5} fill="#ffffff" fontSize="15" fontWeight="800" textAnchor="middle">✓</text>
+                </g>
               )}
               {pp.part.holes.map((h, hi) => {
-                const [hx, hy] = placedFeaturePoint(pp, h.x, h.y);
+                const [hx, hy] = placedFeaturePoint(pp, h.x, h.y, S.nestFrom);
                 return (
                   <circle key={hi} cx={cx + hx} cy={cy + hy} r={Math.max(3.2, h.dia / 2)} fill="rgba(2,132,199,0.14)" stroke="#0284c7" strokeWidth="1.8" opacity="0.95">
                     <title>{`${h.kind} hole · Ø${h.dia} mm`}</title>
@@ -2847,8 +3009,8 @@ const SheetView = memo(function SheetView({
                 );
               })}
               {pp.part.grooves.map((groove, gi) => {
-                const [x1, y1] = placedFeaturePoint(pp, groove.x1, groove.y1);
-                const [x2, y2] = placedFeaturePoint(pp, groove.x2, groove.y2);
+                const [x1, y1] = placedFeaturePoint(pp, groove.x1, groove.y1, S.nestFrom);
+                const [x2, y2] = placedFeaturePoint(pp, groove.x2, groove.y2, S.nestFrom);
                 const isSlot = groove.kind === "slot";
                 const color = isSlot ? "#e879f9" : "#38bdf8";
                 return (
@@ -2869,16 +3031,16 @@ const SheetView = memo(function SheetView({
               })}
               {(pp.part.cutouts ?? []).map((cutout) => {
                 if (cutout.shape === "circle") {
-                  const [x, y] = placedFeaturePoint(pp, cutout.x, cutout.y);
+                  const [x, y] = placedFeaturePoint(pp, cutout.x, cutout.y, S.nestFrom);
                   return <circle key={cutout.id} cx={cx + x} cy={cy + y} r={(cutout.diameter ?? 0) / 2} fill="rgba(251,146,60,0.12)" stroke="#fb923c" strokeWidth="2"><title>{cutout.label || "Panel cutout"}</title></circle>;
                 }
                 const width = cutout.width ?? 0;
                 const height = cutout.height ?? 0;
                 const points = [
-                  placedFeaturePoint(pp, cutout.x, cutout.y),
-                  placedFeaturePoint(pp, cutout.x + width, cutout.y),
-                  placedFeaturePoint(pp, cutout.x + width, cutout.y + height),
-                  placedFeaturePoint(pp, cutout.x, cutout.y + height),
+                  placedFeaturePoint(pp, cutout.x, cutout.y, S.nestFrom),
+                  placedFeaturePoint(pp, cutout.x + width, cutout.y, S.nestFrom),
+                  placedFeaturePoint(pp, cutout.x + width, cutout.y + height, S.nestFrom),
+                  placedFeaturePoint(pp, cutout.x, cutout.y + height, S.nestFrom),
                 ];
                 return <polygon key={cutout.id} points={points.map(([x, y]) => `${cx + x},${cy + y}`).join(" ")} fill="rgba(251,146,60,0.12)" stroke="#fb923c" strokeWidth="2"><title>{cutout.label || "Panel cutout"}</title></polygon>;
               })}
@@ -2914,7 +3076,7 @@ const SheetView = memo(function SheetView({
         })}
         <text x={m} y={vh - 10} fill={isDark ? "#38bdf8" : "#0284c7"} fontSize="13" fontWeight="700">
           {sheet.isOffcut ? `OFFCUT #${sheet.index + 1}` : `Sheet ${sheet.index + 1}`} · {SW}×{SH}mm · util {(liveCanonicalSheet.util * 100).toFixed(1)}% · {liveCanonicalSheet.placed.length} parts
-          {(sheet.spareKickCount ?? 0) > 0 ? ` · +${sheet.spareKickCount} spare 115mm` : ""}
+          {(sheet.spareKickCount ?? 0) > 0 ? ` · +${sheet.spareKickCount} spare ${sheet.spareKickWidthMm ?? resolveSpareToeKickWidthMm(S)}mm` : ""}
           {sheet.offcuts.length > 0 ? ` · ${sheet.offcuts.length} offcut${sheet.offcuts.length > 1 ? "s" : ""}` : ""}
         </text>
         {sheet.placed.some((pp) => pp.part.grain) && (

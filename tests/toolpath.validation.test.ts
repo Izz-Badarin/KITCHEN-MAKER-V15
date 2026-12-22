@@ -279,8 +279,8 @@ assert.equal(
 );
 assert.equal(
   formatCncSheetFilename(DEFAULT_SETTINGS, { material: "back", matId: null, thickness: 5, index: 0 }, "syntec-atc", ".TXT"),
-  "Back_veneer_Sheet_1_5mm_syntec-atc.TXT",
-  "CNC export filename uses material_Sheet_N_thickness_controller.TXT format",
+  "V1__Sheet_1 Back_veneer_Sheet_1_5mm.TXT",
+  "CNC export filename uses shop V1__Sheet_1 Back_veneer_Sheet_1_5mm.TXT format",
 );
 const testCabs = [
   makeCabinet("base", 600, 720, 560, "C1"),

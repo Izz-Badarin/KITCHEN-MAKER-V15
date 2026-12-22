@@ -10,6 +10,8 @@ import {
   FileCode2,
   Info,
   Layers,
+  Play,
+  RefreshCw,
   ShieldAlert,
   Timer,
   Wrench,
@@ -58,6 +60,9 @@ export function CncBottomPanel({
   onDownloadCurrent,
   onOpenNcCompare,
   onToggleMultiToolVerified,
+  onConfirmSheetMeta,
+  onRerunNesting,
+  onPlaySimulation,
 }: {
   report: CncValidationReport;
   collapsed: boolean;
@@ -81,8 +86,12 @@ export function CncBottomPanel({
   onDownloadCurrent: () => void;
   onOpenNcCompare: () => void;
   onToggleMultiToolVerified?: (confirmed: boolean) => void;
+  onConfirmSheetMeta?: () => void;
+  onRerunNesting?: () => void;
+  onPlaySimulation?: () => void;
 }) {
   const [activeTab, setActiveTab] = useState<CncBottomTab>("issues");
+  const [limitsOpen, setLimitsOpen] = useState(false);
 
   const startDrag = (e: React.MouseEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -219,12 +228,27 @@ export function CncBottomPanel({
         <div style={{ height: `${heightPx}px` }} className="max-h-[45dvh] overflow-y-auto overscroll-contain border-t border-stone-200/80 dark:border-white/[0.06] p-2.5 text-[10.5px]">
           {activeTab === "issues" && (
             <div className="space-y-1.5">
-              {/* Honest Simulation Disclaimer */}
-              <div className="flex items-start gap-2 rounded-[4px] border border-sky-500/30 bg-sky-50/70 dark:bg-sky-400/[0.06] px-2.5 py-1.5 text-[10px] text-sky-900 dark:text-sky-200">
-                <ShieldAlert size={13} className="shrink-0 mt-0.5 text-sky-600 dark:text-sky-300" />
-                <span>
-                  <strong>Visual Toolpath Preview vs Hardware Check:</strong> The 2D/3D viewport shows programmed tool centerlines and cut depths only — it is <em>not</em> a physical spindle-head, collet, or clamp collision solver. Always verify tool offsets, park coordinates, and dry-run at safe Z on {profile?.name ? <strong>{profile.name}</strong> : "your machine"}.
-                </span>
+              {/* Collapsible Honest Simulation Disclaimer */}
+              <div className="rounded-[4px] border border-sky-500/25 bg-sky-50/55 dark:bg-sky-400/[0.05] text-[10px] text-sky-900 dark:text-sky-200">
+                <button
+                  type="button"
+                  onClick={() => setLimitsOpen((v) => !v)}
+                  className="flex w-full items-center justify-between gap-2 px-2.5 py-1 text-left hover:bg-sky-500/[0.06] transition-colors"
+                >
+                  <span className="inline-flex items-center gap-1.5 font-medium">
+                    <ShieldAlert size={12} className="shrink-0 text-sky-600 dark:text-sky-300" />
+                    Preview Limits: Centerline toolpaths only — dry-run at safe Z on {profile?.name ? <strong>{profile.name}</strong> : "your machine"}
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-[9.5px] font-semibold text-sky-700 dark:text-sky-300 shrink-0">
+                    {limitsOpen ? "Hide" : "Details"}
+                    {limitsOpen ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
+                  </span>
+                </button>
+                {limitsOpen && (
+                  <p className="border-t border-sky-500/20 px-2.5 py-1.5 leading-snug opacity-90">
+                    The 2D/3D viewport shows programmed tool centerlines and cut depths only — it is <em>not</em> a physical spindle-head, collet, or clamp collision solver. Always verify tool offsets, park coordinates, and dry-run at safe Z before cutting.
+                  </p>
+                )}
               </div>
 
               {report.issues.map((issue) => (
@@ -275,6 +299,39 @@ export function CncBottomPanel({
                         title="Reset multi-tool ATC verification back to unverified for this machine"
                       >
                         Mark Unverified
+                      </Btn>
+                    )}
+                    {onConfirmSheetMeta && issue.code === "LEGACY_SHEET_META" && (
+                      <Btn
+                        size="sm"
+                        variant="ok"
+                        className="!py-0.5 !px-1.5 text-[9.5px] whitespace-nowrap"
+                        onClick={onConfirmSheetMeta}
+                        title="Confirm current bit, gap, and margin and stamp this sheet's manufacturing record"
+                      >
+                        Confirm Bit/Margin
+                      </Btn>
+                    )}
+                    {onRerunNesting && issue.code === "LEGACY_SHEET_META" && (
+                      <Btn
+                        size="sm"
+                        variant="default"
+                        className="!py-0.5 !px-1.5 text-[9.5px] whitespace-nowrap inline-flex items-center gap-1"
+                        onClick={onRerunNesting}
+                        title="Re-run nesting to regenerate fresh sheet records"
+                      >
+                        <RefreshCw size={10} /> Re-run Nest
+                      </Btn>
+                    )}
+                    {onPlaySimulation && issue.code === "SIMULATION_PENDING" && (
+                      <Btn
+                        size="sm"
+                        variant="primary"
+                        className="!py-0.5 !px-1.5 text-[9.5px] whitespace-nowrap inline-flex items-center gap-1"
+                        onClick={onPlaySimulation}
+                        title="Open 2D simulation and start playback immediately"
+                      >
+                        <Play size={10} /> Play Simulation
                       </Btn>
                     )}
                     <Btn size="sm" variant="default" className="!py-0.5 !px-1.5 text-[9.5px]" onClick={() => onJumpToIssue(issue)}>

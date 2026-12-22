@@ -1527,6 +1527,7 @@ export function RoomPlan2DCanvas({
                     className="pointer-events-none"
                   >
                     {Math.round(fp.width)}×{Math.round(fp.depth)}
+                    {isCorner(cab.type) && cab.cornerSpec?.constructionMethod === "h-minus-33" ? " · H−33" : ""}
                   </text>
                 </>
               )}
