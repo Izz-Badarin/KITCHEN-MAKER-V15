@@ -989,6 +989,7 @@ function buildBody(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
         shortDividerThresholdMm: method.structure.shortDividerThresholdMm ?? 330,
         dividerRowH: row.h,
         dividerRowY: y0,
+        parentTopY: cab.rows.reduce((sum, rr) => sum + rr.h, 0),
       });
     });
 
@@ -1220,6 +1221,7 @@ function buildStackedBody(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
           shortDividerThresholdMm: stackMethod.structure.shortDividerThresholdMm ?? 330,
           dividerRowH: r.h,
           dividerRowY: y0,
+          parentTopY: rows.reduce((sum, item) => sum + item.r.h, 0),
         });
       });
       y0 += r.h;
@@ -1729,7 +1731,7 @@ function buildColumn(
       const minY = 8;
       const maxY = Math.max(8, part.h - 8);
       const sectionTopY = y0 + rowH;
-      const belowParentTop = isNestedRow && sectionTopY < outerTopY - 0.5;
+      const belowParentTop = (isNestedRow || sides.parentTopY !== undefined) && sectionTopY < outerTopY - 0.5;
       const divYOff = !isOuter && centerDivY ? Math.max(0, (ownerRowH - part.h) / 2) : 0;
       const yOff = isOuter ? ySideOff : ownerRowY + divYOff;
       // Outer side panels on top-level/top-edge openings measure from the outer cabinet top.

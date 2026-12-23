@@ -46,6 +46,7 @@ export function CncExportPanel({
   exportRevisionHash,
   isExportStale = false,
   onValidateProgram,
+  onCopyNc,
 }: {
   mode: CncWorkflowMode;
   profile: MachineToolProfile | undefined;
@@ -81,6 +82,7 @@ export function CncExportPanel({
   exportRevisionHash?: string;
   isExportStale?: boolean;
   onValidateProgram?: () => void;
+  onCopyNc?: () => Promise<string | null | void> | void;
 }) {
   const resolvedSheetLabel = sheetLabel ?? (sheet ? formatCncSheetLabel(settings, sheet, sheet.index) : "Sheet 1");
   const [copyMsg, setCopyMsg] = useState("");
@@ -115,6 +117,15 @@ export function CncExportPanel({
 
   const handleCopy = async () => {
     if (!program) return;
+    if (onCopyNc) {
+      try {
+        const res = await onCopyNc();
+        if (typeof res === "string" && res) setCopyMsg(res);
+      } catch (err) {
+        setCopyMsg(`Copy failed: ${err instanceof Error ? err.message : String(err)}`);
+      }
+      return;
+    }
     try {
       await navigator.clipboard.writeText(program);
       setCopyMsg("NC program copied to clipboard.");

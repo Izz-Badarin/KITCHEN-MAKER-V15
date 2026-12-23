@@ -187,6 +187,7 @@ export function CncRightInspector({
   onValidateProgram,
   exportRevisionHash,
   isExportStale,
+  onCopyNc,
 }: {
   step: CncPrimaryStepId;
   mode: CncWorkflowMode;
@@ -308,6 +309,7 @@ export function CncRightInspector({
   onValidateProgram?: () => void;
   exportRevisionHash?: string;
   isExportStale?: boolean;
+  onCopyNc?: () => Promise<string | null | void> | void;
 }) {
   const [tab, setTab] = useState<"setup" | "inspect" | "export">("setup");
   const [orderSearch, setOrderSearch] = useState("");
@@ -462,6 +464,7 @@ export function CncRightInspector({
             exportRevisionHash={exportRevisionHash}
             isExportStale={isExportStale}
             onValidateProgram={onValidateProgram}
+            onCopyNc={onCopyNc}
           />
         ) : effectiveTab === "inspect" ? (
           <div className="p-3 space-y-3">

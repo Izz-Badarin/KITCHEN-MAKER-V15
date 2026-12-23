@@ -205,14 +205,18 @@ export function DrillTab({
     if (!cur) return null;
     if (/vertical divider|sub col divider/i.test(cur.name)) {
       const frontLeft = !!cur.band.left && !cur.band.right;
+      const hasRail = cur.holes.some((h) => h.kind === "rail");
       return frontLeft
-        ? "VERTICAL DIVIDER — FRONT edge on LEFT (opposite Side panel L) · shelf holes Y-centered"
-        : "VERTICAL DIVIDER — FRONT edge on RIGHT · shelf holes Y-centered";
+        ? `VERTICAL DIVIDER — FRONT edge on LEFT (opposite Side panel L) · shelf${hasRail ? " & rail" : ""} holes Y-centered`
+        : `VERTICAL DIVIDER — FRONT edge on RIGHT · shelf${hasRail ? " & rail" : ""} holes Y-centered`;
     }
-    if (!cur.holes.some((h) => h.kind === "slide")) return null;
-    if (/left|\bL\b|panel L/i.test(cur.name)) return "LEFT panel — FRONT edge on RIGHT · RIGHT is mirrored";
-    if (/right|\bR\b|panel R/i.test(cur.name)) return "RIGHT panel — FRONT edge on LEFT · LEFT is mirrored";
-    return "L/R pair — the opposite panel is mirrored";
+    const hasSlide = cur.holes.some((h) => h.kind === "slide");
+    const hasRail = cur.holes.some((h) => h.kind === "rail");
+    if (!hasSlide && !hasRail) return null;
+    const railNote = hasRail ? " · rail marks Y-centered" : "";
+    if (/left|\bL\b|panel L/i.test(cur.name)) return `LEFT panel — FRONT edge on RIGHT · RIGHT is mirrored${railNote}`;
+    if (/right|\bR\b|panel R/i.test(cur.name)) return `RIGHT panel — FRONT edge on LEFT · LEFT is mirrored${railNote}`;
+    return hasSlide ? `L/R pair — the opposite panel is mirrored${railNote}` : "Rail marks Y-centered on owning side/divider";
   })();
   const addCutout = () => {
     if (!cutoutCabinet || !cutoutTarget || !cutoutFormValid) return;
@@ -270,6 +274,7 @@ export function DrillTab({
           <Chip tone="cobalt">{holeOps.length} holes</Chip>
           <Chip>{count("shelf")} pins</Chip>
           <Chip tone="cyan">{count("slide")} slide</Chip>
+          <Chip tone="amber">{count("rail")} rail</Chip>
           <Chip tone="amber">{count("fitting")} fittings</Chip>
           <Chip>{ops.filter((o) => o.type === "groove").length} grooves</Chip>
           <Btn size="sm" onClick={() => download("drilling.csv", drillingCsv(cabinets, settings, grain, panels, rotation), "text/csv")}>
@@ -349,12 +354,13 @@ export function DrillTab({
           </div>
 
           <div id="drilling-parts-panel" role="tabpanel" aria-labelledby={`drill-cabinet-tab-${cabSelEff}`} className="flex-1 min-h-0 overflow-auto">
-            <table className="tbl w-full min-w-[460px]">
+            <table className="tbl w-full min-w-[510px]">
               <thead className="sticky top-0 z-10 bg-slate-100 dark:bg-[#0f1826]">
                 <tr>
                   <th>Part</th><th>Mat</th><th className="!text-right">Size</th>
                   <th className="!text-right text-sky-700 dark:text-sky-300">Pins</th>
                   <th className="!text-right text-teal-700 dark:text-teal-300">Slide</th>
+                  <th className="!text-right text-amber-700 dark:text-amber-300">Rail</th>
                   <th className="!text-right">Grv</th><th className="!text-right">Qty</th>
                 </tr>
               </thead>
@@ -382,6 +388,7 @@ export function DrillTab({
                     <td className="!text-right font-mono text-[11.5px]">{p.w}×{p.h}</td>
                     <td className="!text-right font-mono text-[11.5px] text-sky-700 dark:text-sky-300">{p.holes.filter((h) => h.kind === "shelf").length || "—"}</td>
                     <td className="!text-right font-mono text-[11.5px] text-teal-700 dark:text-teal-300">{p.holes.filter((h) => h.kind === "slide").length || "—"}</td>
+                    <td className="!text-right font-mono text-[11.5px] text-amber-700 dark:text-amber-300">{p.holes.filter((h) => h.kind === "rail").length || "—"}</td>
                     <td className="!text-right font-mono text-[11.5px] text-fuchsia-700 dark:text-fuchsia-300">{p.grooves.length || "—"}</td>
                     <td className="!text-right font-mono text-[11.5px] font-semibold text-ink-200">{p.qty}</td>
                   </tr>
@@ -1056,7 +1063,7 @@ function PartDrillPreview({ part, dimMode, grid32 }: { part: Part; dimMode: "cha
   const isDark = useUiTheme() === "dark";
   const isRef = !!part.reference; // rule H — dashed, "not drilled"
   const [rot, setRot] = useState(0); // viewing rotation: 0 / 90 / 180 / 270 degrees
-  const [hover, setHover] = useState<{ X: number; Y: number; kind: string; dia: number } | null>(null);
+  const [hover, setHover] = useState<{ X: number; Y: number; kind: string; dia: number; depth: number } | null>(null);
   const vw = 360;
   const vh = 360;
   const leftBand = 60; // cleared space on the left for vertical dims + key
@@ -1091,7 +1098,7 @@ function PartDrillPreview({ part, dimMode, grid32 }: { part: Part; dimMode: "cha
   const sy = (y: number) => oy + h - y * sc;
 
   // holes & grooves mapped into the (possibly rotated) local frame
-  const holesM = part.holes.map((hl) => ({ X: mX(hl.x, hl.y), Y: mY(hl.x, hl.y), kind: hl.kind, dia: hl.dia }));
+  const holesM = part.holes.map((hl) => ({ X: mX(hl.x, hl.y), Y: mY(hl.x, hl.y), kind: hl.kind, dia: hl.dia, depth: hl.depth }));
   const groovesM = part.grooves.map((g) => ({
     X1: mX(g.x1, g.y1),
     Y1: mY(g.x1, g.y1),
@@ -1356,7 +1363,7 @@ function PartDrillPreview({ part, dimMode, grid32 }: { part: Part; dimMode: "cha
               strokeWidth="1.4"
               strokeDasharray={isRef ? "3 2.5" : undefined}
               opacity={isRef ? 0.85 : 1}
-              onMouseEnter={() => setHover({ X: hl.X, Y: hl.Y, kind: hl.kind, dia: hl.dia })}
+              onMouseEnter={() => setHover({ X: hl.X, Y: hl.Y, kind: hl.kind, dia: hl.dia, depth: hl.depth })}
               onMouseLeave={() => setHover(null)}
               style={{ cursor: "crosshair" }}
             />
@@ -1508,7 +1515,7 @@ function PartDrillPreview({ part, dimMode, grid32 }: { part: Part; dimMode: "cha
       {/* per-hole readout */}
       <div className="mt-1.5 h-5 font-mono text-[10.5px] text-ink-200">
         {hover ? (
-          <span className="text-amber-800 dark:text-amber-200">✛ X {r2(hover.X)} · Y {r2(hover.Y)} · Ø{hover.dia}mm · {hover.kind}</span>
+          <span className="text-amber-800 dark:text-amber-200">✛ X {r2(hover.X)} · Y {r2(hover.Y)} · Ø{hover.dia}mm · {hover.depth}mm deep · {hover.kind}</span>
         ) : (
           <span className="text-ink-500">hover a hole for its exact X / Y position</span>
         )}

@@ -47,6 +47,7 @@ import type {
   CutBitMode,
   ManualSheetPlacementMap,
   PanelItem,
+  Part,
   PartMaterial,
   ProjectInfo,
   Settings,
@@ -96,10 +97,13 @@ import {
   MIN_CNC_PLUNGE_RATE,
   applyJobToolingToProfile,
   buildAtcPhaseSummary,
+  findIzzatT5DrillTool,
+  isIzzatProfile,
   optimizeAtcOperationSequence,
   recommendAtcToolForOperation,
   resolveJobTooling,
   safeMarginForCutBit,
+  type ShelfDrawerHoleToolChoice,
 } from "../lib/atcTools";
 import { toSyntecCrlf } from "../lib/syntecPostProcessor";
 import { toolpathGeometrySignature, computeEqualStepDownDepths, type Toolpath, type ToolpathSetup, type WorkOrigin } from "../lib/toolpath";
@@ -813,6 +817,14 @@ export function CncTab({
   const [hasSimulated, setHasSimulated] = useState(false);
   const [auditOpen, setAuditOpen] = useState(false);
   const [pendingAuditAction, setPendingAuditAction] = useState<(() => void) | null>(null);
+  const [sessionShelfDrawerChoice, setSessionShelfDrawerChoice] = useState<ShelfDrawerHoleToolChoice | null>(null);
+  const [shelfDrawerPromptOpen, setShelfDrawerPromptOpen] = useState(false);
+  const [rememberShelfDrawerChoice, setRememberShelfDrawerChoice] = useState(true);
+  const [pendingShelfDrawerAction, setPendingShelfDrawerAction] = useState<{
+    label: string;
+    run: (choice: ShelfDrawerHoleToolChoice) => void;
+  } | null>(null);
+  const promptedSetupSigRef = useRef("");
 
   // Sync SafeZ, Home/Park & RPM when machine profile changes
   const profileId = profile?.id ?? "";
@@ -831,6 +843,8 @@ export function CncTab({
     const thk = activeSheet?.thickness ?? 18;
     const desiredSafeZ = profile.defaultSafeZ ?? 70;
     setSafeZ(desiredSafeZ > thk ? desiredSafeZ : Math.ceil(thk + 2));
+    setSessionShelfDrawerChoice(null);
+    promptedSetupSigRef.current = "";
   }, [profileId]);
 
   useEffect(() => {
@@ -841,18 +855,24 @@ export function CncTab({
 
   // Per-operation bit selection state (persisted directly in settings.cncSimulation)
   const cutBitMode: CutBitMode = settings.cncSimulation.cutBitMode ?? "auto-from-gap";
+  const isIzzatActive = isIzzatProfile(profile);
+  const izzatT5DrillTool = useMemo(() => findIzzatT5DrillTool(profile), [profile]);
+  const effectiveShelfDrawerChoice: ShelfDrawerHoleToolChoice =
+    sessionShelfDrawerChoice ?? settings.cncSimulation.shelfDrawerHoleToolChoice ?? "ask";
   const jobToolOverrides: CncJobToolOverrides = useMemo(
     () => ({
       holeToolNumber: settings.cncSimulation.holeToolNumber,
       drawerGrooveToolNumber: settings.cncSimulation.drawerGrooveToolNumber,
       linearGrooveToolNumber: settings.cncSimulation.linearGrooveToolNumber,
       cutToolNumber: settings.cncSimulation.cutToolNumber,
+      shelfDrawerHoleToolChoice: effectiveShelfDrawerChoice,
     }),
     [
       settings.cncSimulation.holeToolNumber,
       settings.cncSimulation.drawerGrooveToolNumber,
       settings.cncSimulation.linearGrooveToolNumber,
       settings.cncSimulation.cutToolNumber,
+      effectiveShelfDrawerChoice,
     ],
   );
   const patchCncToolSim = useCallback(
@@ -2181,9 +2201,94 @@ export function CncTab({
     }
   }, [hasMachiningSafetyIssue]);
 
-  const executeDownloadCurrent = () => {
+  const partHasShelfOrSlideHoles = (part: Part | null | undefined): boolean =>
+    Boolean(part?.holes.some((h) => h.kind === "shelf" || h.kind === "slide"));
+  const sheetHasShelfOrSlideHoles = (sheet: Sheet | null | undefined): boolean =>
+    Boolean(sheet?.placed.some((p) => partHasShelfOrSlideHoles(p.part)));
+  const groupsHaveShelfOrSlideHoles = (targetGroups: NestGroup[]): boolean =>
+    targetGroups.some((g) => g.sheets.some((s) => sheetHasShelfOrSlideHoles(s)));
+
+  const activeTargetHasShelfOrSlide =
+    workflowMode === "point-to-point"
+      ? partHasShelfOrSlideHoles(activePart)
+      : sheetHasShelfOrSlideHoles(placedSheet);
+
+  useEffect(() => {
+    if (!isIzzatActive || !izzatT5DrillTool) return;
+    if (settings.cncSimulation.holeToolNumber) return;
+    if (effectiveShelfDrawerChoice !== "ask") return;
+    if (!activeTargetHasShelfOrSlide) return;
+    const sig = `${profileId}:${workflowMode}:${groupKey}:${placedSheet?.index ?? -1}:${activePartKey ?? ""}`;
+    if (promptedSetupSigRef.current === sig) return;
+    promptedSetupSigRef.current = sig;
+    setRememberShelfDrawerChoice(true);
+    setPendingShelfDrawerAction(null);
+    setShelfDrawerPromptOpen(true);
+  }, [
+    isIzzatActive,
+    izzatT5DrillTool,
+    settings.cncSimulation.holeToolNumber,
+    effectiveShelfDrawerChoice,
+    activeTargetHasShelfOrSlide,
+    profileId,
+    workflowMode,
+    groupKey,
+    placedSheet?.index,
+    activePartKey,
+  ]);
+
+  const buildProgramForChoice = (choiceOverride?: ShelfDrawerHoleToolChoice): string => {
+    if (!choiceOverride || choiceOverride === effectiveShelfDrawerChoice) return activeProgram;
+    const overrides: CncJobToolOverrides = {
+      ...jobToolOverrides,
+      shelfDrawerHoleToolChoice: choiceOverride,
+    };
+    if (workflowMode === "point-to-point") {
+      if (!activePart || !configuredProfile) return activeProgram;
+      const freshOps = recognizePartOperations(activePart, configuredProfile, settings, cncState, overrides);
+      return generatePointToPointProgram(
+        activePart,
+        freshOps,
+        configuredProfile,
+        { safeZ, origin },
+        { workOffset, materialZZero, useCannedDrill, exactStopG61, machineHomeX, machineHomeY, machineParkZ },
+      ).program;
+    }
+    if (!placedSheet || !configuredProfile) return activeProgram;
+    return generateCncSheetProgram(
+      placedSheet,
+      configuredProfile,
+      sheetSetup,
+      { ...sheetOptions, toolOverrides: overrides },
+      activeGroup?.unplaced ?? 0,
+    ).program;
+  };
+
+  const runWithShelfDrawerChoicePrompt = (
+    label: string,
+    hasShelfOrSlide: boolean,
+    action: (choice?: ShelfDrawerHoleToolChoice) => void,
+  ) => {
+    if (
+      isIzzatActive &&
+      izzatT5DrillTool &&
+      !settings.cncSimulation.holeToolNumber &&
+      effectiveShelfDrawerChoice === "ask" &&
+      hasShelfOrSlide
+    ) {
+      setRememberShelfDrawerChoice(true);
+      setPendingShelfDrawerAction({ label, run: (choice) => action(choice) });
+      setShelfDrawerPromptOpen(true);
+      return;
+    }
+    action();
+  };
+
+  const executeDownloadCurrent = (choiceOverride?: ShelfDrawerHoleToolChoice) => {
     if (!validationReport.canExport || !activeProgram) return;
-    const payload = isSyntecOutput ? toSyntecCrlf(activeProgram) : activeProgram;
+    const programText = buildProgramForChoice(choiceOverride);
+    if (!programText) return;
+    const payload = isSyntecOutput ? toSyntecCrlf(programText) : programText;
     const fname =
       workflowMode === "point-to-point" && activePart
         ? `${`${activePart.cabName}-${activePart.name}-${postController}`.replace(/[^\w.-]+/g, "_")}${activeProgramExt}`
@@ -2220,13 +2325,18 @@ export function CncTab({
         : placedSheet
           ? formatCncSheetLabel(settings, placedSheet, placedSheet.index)
           : "Current NC sheet";
-    runWithMeasurementCheck(label, executeDownloadCurrent);
+    runWithShelfDrawerChoicePrompt(label, activeTargetHasShelfOrSlide, (choice) => {
+      runWithMeasurementCheck(label, () => executeDownloadCurrent(choice));
+    });
   };
 
-  const executeDownloadAllSheets = (allProjectGroups = false) => {
+  const executeDownloadAllSheets = (allProjectGroups = false, choiceOverride?: ShelfDrawerHoleToolChoice) => {
     if (!validationReport.canExport || !configuredProfile) return;
     const targetGroups = allProjectGroups ? groups : activeGroup ? [activeGroup] : [];
     if (!targetGroups.length) return;
+    const effectiveOverrides: CncJobToolOverrides = choiceOverride
+      ? { ...jobToolOverrides, shelfDrawerHoleToolChoice: choiceOverride }
+      : jobToolOverrides;
     const files: { name: string; content: string }[] = [];
     const manifestRecords: SheetManufacturingRecord[] = [];
     const usedNames = new Set<string>();
@@ -2250,7 +2360,7 @@ export function CncTab({
           }),
         };
         const sCutParams = resolveSheetCutParams(s, settings);
-        const sTooling = resolveJobTooling(profile, sCutParams.gapMm, cutBitMode, jobToolOverrides, {
+        const sTooling = resolveJobTooling(profile, sCutParams.gapMm, cutBitMode, effectiveOverrides, {
           stockThicknessMm: s.thickness,
           material: s.material,
         });
@@ -2327,6 +2437,7 @@ export function CncTab({
             screwHoles: candScrewHoles,
             screwHolePartClearance: Math.max(5, sCutParams.gapMm),
             toolNumber: postController === "artcam-atc" ? (sProfile.activeCutToolNumber || 4) : undefined,
+            toolOverrides: effectiveOverrides,
           },
           grp.unplaced,
         );
@@ -2403,10 +2514,41 @@ export function CncTab({
 
   const handleDownloadAllSheets = (allProjectGroups = false) => {
     if (!validationReport.canExport || !configuredProfile) return;
+    const targetGroups = allProjectGroups ? groups : activeGroup ? [activeGroup] : [];
     const targetLabel = allProjectGroups
       ? `All project NC files (${exportableProjectCount} ${includeCutSheets ? "sheets" : "uncut sheets"})`
       : `${activeGroup?.material ?? "Material"} NC ZIP (${exportableMaterialCount} ${includeCutSheets ? "sheets" : "uncut sheets"})`;
-    runWithMeasurementCheck(targetLabel, () => executeDownloadAllSheets(allProjectGroups));
+    runWithShelfDrawerChoicePrompt(targetLabel, groupsHaveShelfOrSlideHoles(targetGroups), (choice) => {
+      runWithMeasurementCheck(targetLabel, () => executeDownloadAllSheets(allProjectGroups, choice));
+    });
+  };
+
+  const handleCopyNc = async (): Promise<string | null> => {
+    if (!activeProgram) return null;
+    if (
+      isIzzatActive &&
+      izzatT5DrillTool &&
+      !settings.cncSimulation.holeToolNumber &&
+      effectiveShelfDrawerChoice === "ask" &&
+      activeTargetHasShelfOrSlide
+    ) {
+      setRememberShelfDrawerChoice(true);
+      setPendingShelfDrawerAction({
+        label: "Copy NC program",
+        run: (choice) => {
+          const text = buildProgramForChoice(choice);
+          if (!text) return;
+          void navigator.clipboard.writeText(text).then(
+            () => emitToast(`NC program copied (${choice === "t5" ? "T5 Ø4.9 drill" : "T4 Ø4"}).`, "ok"),
+            (err) => emitToast(`Copy failed: ${err instanceof Error ? err.message : String(err)}`, "err"),
+          );
+        },
+      });
+      setShelfDrawerPromptOpen(true);
+      return "Select T5 or T4 to copy NC.";
+    }
+    await navigator.clipboard.writeText(activeProgram);
+    return "NC program copied to clipboard.";
   };
 
   // Keyboard shortcuts
@@ -2431,7 +2573,12 @@ export function CncTab({
         e.preventDefault();
         stepLine(1);
       } else if (e.key === "Escape") {
-        if (toolModalOpen) {
+        if (shelfDrawerPromptOpen) {
+          e.preventDefault();
+          e.stopPropagation();
+          setShelfDrawerPromptOpen(false);
+          setPendingShelfDrawerAction(null);
+        } else if (toolModalOpen) {
           e.preventDefault();
           e.stopPropagation();
           setToolModalOpen(false);
@@ -3016,6 +3163,35 @@ export function CncTab({
                             ))}
                           </select>
                         </label>
+                        {isIzzatActive && izzatT5DrillTool && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRememberShelfDrawerChoice(true);
+                              setPendingShelfDrawerAction(null);
+                              setShelfDrawerPromptOpen(true);
+                            }}
+                            className={`inline-flex items-center gap-1 rounded-[4px] border px-1.5 py-0.5 font-mono text-[10px] font-semibold transition-colors whitespace-nowrap ${
+                              settings.cncSimulation.holeToolNumber
+                                ? "border-stone-300 dark:border-white/[0.12] bg-stone-100 dark:bg-white/[0.05] text-ink-400"
+                                : effectiveShelfDrawerChoice === "t5"
+                                  ? "border-amber-500/50 bg-amber-50 dark:bg-amber-500/15 text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-500/25"
+                                  : effectiveShelfDrawerChoice === "t4"
+                                    ? "border-sky-500/40 bg-sky-50 dark:bg-sky-500/10 text-sky-800 dark:text-sky-200 hover:bg-sky-100 dark:hover:bg-sky-500/20"
+                                    : "border-amber-500/45 bg-amber-50/70 dark:bg-amber-500/10 text-amber-800 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-500/20"
+                            }`}
+                            title="Switch shelf & drawer hole tool for عزات ابو رياش between T5 (Ø4.9mm drill, F18000 plunge) and T4 (Ø4mm)"
+                          >
+                            Shelf/Slide:{" "}
+                            {settings.cncSimulation.holeToolNumber
+                              ? `Manual T${settings.cncSimulation.holeToolNumber}`
+                              : effectiveShelfDrawerChoice === "t5"
+                                ? `T5 Ø${izzatT5DrillTool.diameter}`
+                                : effectiveShelfDrawerChoice === "t4"
+                                  ? "T4 Ø4"
+                                  : "Ask"}
+                          </button>
+                        )}
                         <label className="inline-flex items-center gap-1 text-[10px] text-ink-400" title="Auto rules: grooves ≤6mm → 4mm, grooves >6mm → 6mm">
                           <span className="whitespace-nowrap">Groove</span>
                           <select
@@ -3872,6 +4048,7 @@ export function CncTab({
                       machineHomeX,
                       machineHomeY,
                       machineParkZ,
+                      shelfDrawerHoleToolChoice: effectiveShelfDrawerChoice,
                     },
                   });
                   setBatchExportMessage("Saved CNC defaults.");
@@ -3900,6 +4077,7 @@ export function CncTab({
                 onValidateProgram={handleValidateProgram}
                 exportRevisionHash={exportRevisionHash}
                 isExportStale={isExportStale}
+                onCopyNc={handleCopyNc}
               />
             </div>
           </>
@@ -4037,6 +4215,93 @@ export function CncTab({
         cutSheetCount={cutSheetCount}
         hasPendingCutChanges={pendingCutChanges}
       />
+      {shelfDrawerPromptOpen && isIzzatActive && izzatT5DrillTool && (
+        <div
+          className="fixed inset-0 z-[120] flex items-center justify-center bg-black/55 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="izzat-shelf-slide-tool-title"
+          onClick={() => {
+            setShelfDrawerPromptOpen(false);
+            setPendingShelfDrawerAction(null);
+          }}
+        >
+          <div
+            className="w-full max-w-md rounded-[6px] border border-slate-300 dark:border-white/[0.12] bg-white dark:bg-[#1e1b18] p-4 shadow-2xl space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="space-y-1">
+              <h3 id="izzat-shelf-slide-tool-title" className="text-[14px] font-semibold text-ink-100">
+                Shelf &amp; Drawer Hole Tool (عزات ابو رياش)
+              </h3>
+              <p className="text-[12px] leading-relaxed text-ink-300">
+                Use <strong>T5 (Ø{izzatT5DrillTool.diameter} mm drill · plunge F{Math.round(izzatT5DrillTool.plungeRate)})</strong> or stay with{" "}
+                <strong>T4 (Ø4 mm)</strong> for shelf and drawer holes?
+              </p>
+              <p className="text-[11px] text-ink-400">
+                Hanging rail marks (1 mm), hinge cups, hinge screws, grooves, and outer cuts stay unchanged.
+                {pendingShelfDrawerAction ? ` Applies to: ${pendingShelfDrawerAction.label}.` : ""}
+              </p>
+            </div>
+            <label className="flex items-center gap-2 text-[11.5px] text-ink-200 cursor-pointer">
+              <input
+                type="checkbox"
+                className="chk !h-3.5 !w-3.5"
+                checked={rememberShelfDrawerChoice}
+                onChange={(e) => setRememberShelfDrawerChoice(e.target.checked)}
+              />
+              <span>Remember my choice</span>
+            </label>
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+              <Btn
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setShelfDrawerPromptOpen(false);
+                  setPendingShelfDrawerAction(null);
+                }}
+              >
+                Cancel
+              </Btn>
+              <Btn
+                size="sm"
+                onClick={() => {
+                  const nextAction = pendingShelfDrawerAction?.run;
+                  setShelfDrawerPromptOpen(false);
+                  setPendingShelfDrawerAction(null);
+                  if (rememberShelfDrawerChoice) {
+                    setSessionShelfDrawerChoice(null);
+                    patchCncToolSim({ shelfDrawerHoleToolChoice: "t4" });
+                  } else {
+                    setSessionShelfDrawerChoice("t4");
+                  }
+                  nextAction?.("t4");
+                }}
+              >
+                Stay with T4 (Ø4 mm)
+              </Btn>
+              <Btn
+                size="sm"
+                variant="primary"
+                onClick={() => {
+                  const nextAction = pendingShelfDrawerAction?.run;
+                  setShelfDrawerPromptOpen(false);
+                  setPendingShelfDrawerAction(null);
+                  if (rememberShelfDrawerChoice) {
+                    setSessionShelfDrawerChoice(null);
+                    patchCncToolSim({ shelfDrawerHoleToolChoice: "t5" });
+                  } else {
+                    setSessionShelfDrawerChoice("t5");
+                  }
+                  nextAction?.("t5");
+                }}
+              >
+                Use T5 (Ø{izzatT5DrillTool.diameter} mm drill · F{Math.round(izzatT5DrillTool.plungeRate)})
+              </Btn>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

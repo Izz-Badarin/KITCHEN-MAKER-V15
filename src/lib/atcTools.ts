@@ -209,7 +209,60 @@ export const SYNTEC_E60_VERIFIED_MACHINE_ID = "syntec-e60-atc-verified";
 export const SYNTEC_E60_ATC_MACHINE_ID = "syntec-e60-atc-12";
 export const ATC_DRILL_UNIT_MACHINE_ID = "atc-12-extension-drill-unit";
 export const IZZAT_MACHINE_PROFILE_ID = "syntec-izzat-12";
+export const IZZAT_T5_DRILL_TOOL_NUMBER = 5;
+export const IZZAT_T5_DRILL_DIAMETER_MM = 4.9;
+export const IZZAT_T5_DRILL_PLUNGE_RATE = 18000;
 export const QARNAWI_MACHINE_PROFILE_ID = "syntec-qarnawi-20";
+
+export type ShelfDrawerHoleToolChoice = "ask" | "t4" | "t5";
+
+export function createIzzatT5DrillSlot(): MachineToolSlot {
+  const allMat: PartMaterial[] = ["plywood", "mdf", "back"];
+  return {
+    toolNumber: IZZAT_T5_DRILL_TOOL_NUMBER,
+    toolId: "TL-05-DRILL49",
+    name: "T5 Drill Bit Ø4.9mm",
+    kind: "drill",
+    toolShape: "drill",
+    holderInfo: "ISO30-ER32 Collet 4.9mm (Shelf & Drawer Holes)",
+    enabled: true,
+    diameter: IZZAT_T5_DRILL_DIAMETER_MM,
+    cuttingLength: 35,
+    overallLength: 70,
+    rotationDir: "CW",
+    compatibleMaterials: allMat,
+    maxStepDown: 15,
+    stepOverPercent: 100,
+    spindleSpeed: 6000,
+    feedRate: 9000,
+    plungeRate: IZZAT_T5_DRILL_PLUNGE_RATE,
+  };
+}
+
+export function isIzzatProfile(profile: MachineToolProfile | undefined): boolean {
+  return Boolean(profile && profile.id === IZZAT_MACHINE_PROFILE_ID);
+}
+
+export function findIzzatT5DrillTool(profile: MachineToolProfile | undefined): MachineToolSlot | undefined {
+  if (!isIzzatProfile(profile) || !profile) return undefined;
+  return profile.tools.find(
+    (t) =>
+      t.toolNumber === IZZAT_T5_DRILL_TOOL_NUMBER &&
+      t.enabled &&
+      t.kind === "drill" &&
+      Math.abs(t.diameter - IZZAT_T5_DRILL_DIAMETER_MM) <= 0.15,
+  );
+}
+
+export function resolveIzzatShelfDrawerHoleTool(
+  profile: MachineToolProfile | undefined,
+  holeKind: string | undefined,
+  choice: ShelfDrawerHoleToolChoice | undefined,
+): MachineToolSlot | undefined {
+  if (choice !== "t5") return undefined;
+  if (holeKind !== "shelf" && holeKind !== "slide") return undefined;
+  return findIzzatT5DrillTool(profile);
+}
 
 function buildFullCabinet12ToolRack(): MachineToolSlot[] {
   const allMat: PartMaterial[] = ["plywood", "mdf", "back"];
@@ -442,7 +495,9 @@ export function createAtcWithDrillUnitPreset(id = ATC_DRILL_UNIT_MACHINE_ID): Ma
  * Shared Syntec E60 ATC profile for عزات ابو رياش (12-Tool ATC magazine, T4 = 4mm main cut & hole bit).
  */
 export function createIzzat12ToolPreset(id = IZZAT_MACHINE_PROFILE_ID): MachineToolProfile {
-  const tools = buildFullCabinet12ToolRack();
+  const tools = buildFullCabinet12ToolRack().map((t) =>
+    t.toolNumber === IZZAT_T5_DRILL_TOOL_NUMBER ? createIzzatT5DrillSlot() : t,
+  );
   const primaryCut = tools.find((t) => t.toolNumber === 4)!;
   return {
     id,
@@ -471,7 +526,7 @@ export function createIzzat12ToolPreset(id = IZZAT_MACHINE_PROFILE_ID): MachineT
       toolChangerSlots: "confirmed",
     },
     machineNotes:
-      "عزات ابو رياش shared Syntec controller · 1220×3050 mm bed · 12-Tool ATC · Locked Bottom Z0 (Z0.0000 final cut) · Safe Z25 / Park Z120 / Home X0 Y3050 · T4 (4.000 mm) default.",
+      "عزات ابو رياش shared Syntec controller · 1220×3050 mm bed · 12-Tool ATC · Locked Bottom Z0 (Z0.0000 final cut) · Safe Z70 / Park Z120 / Home X0 Y3050 · T4 (4.000 mm) default · T5 (4.9 mm drill, F18000 plunge) available on prompt for shelf & drawer holes.",
     postDialectId: "syntec-e60-atc",
     customConfigured: true,
     controller: "syntec-atc",

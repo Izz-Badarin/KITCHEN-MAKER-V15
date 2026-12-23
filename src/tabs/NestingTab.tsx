@@ -2,13 +2,13 @@ import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowDown, ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, Check, ChevronDown, ChevronUp, CircleStop, FileSpreadsheet, FlipHorizontal2, FlipVertical2, Lock, Magnet, Maximize2, Minus, Move, Package, PackageOpen, Play, Plus, Printer, Recycle, RotateCcw, RotateCw, Search, StickyNote, TriangleAlert, Trash2, Undo2, X, ZoomIn, ZoomOut } from "lucide-react";
 import type { Cabinet, ManualSheetPlacementMap, OffcutStockItem, PanelItem, PartMaterial, ProjectInfo, Settings } from "../types";
-import { MATERIAL_LABEL } from "../types";
+import { HOLE_COLOR, MATERIAL_LABEL } from "../types";
 import { allProjectPartsMerged, partToggleId, type CutListOverrides, type GrainOverrides, type RotationOverrides, type SizeOverrides, type SkipNestOverrides } from "../lib/model";
 import { gapForCutBit, partMatName, plyMaterialById, uid } from "../lib/defaults";
 import { resolveJobTooling } from "../lib/atcTools";
 import { emitToast } from "../lib/toast";
 import { buildSwapPlacementUpdate, consumeSavedRemnant, DEFAULT_REMNANT_MIN_H, DEFAULT_REMNANT_MIN_W, filterSavedRemnants, findSwapCandidate, mergeDetectedRemnants, remnantLabelsHtml, remnantQtyOf } from "../lib/workshopSpeed";
-import { NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, NEST_SHIFT_HEADROOM_MM, applyManualPlacementsToGroups, canonicalNestableParts, computeSafeWholeSheetShift, computeSheetShiftSlack, effectiveRotDeg, evaluateSheetPlacements, formatSheetBitReason, isNonRectPolygonPart, isSpareToeKickFillEnabled, isSpareToeKickPart, offsetPolygonOutward, resolveSheetCutParams, resolveSpareToeKickWidthMm, runNesting, nestingPartKey, nestingPartsSig, nestingSettingsSig, nestingMaterialGroupKey, partColor, placedDisplayOutline, placedFeaturePoint, grainAxisOnSheet, primeNestCache, snapPlacementPosition, type NestGroup, type NestRunProgress, type PlacedPart, type RotDeg, type Sheet } from "../lib/nesting";
+import { NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, NEST_SHIFT_HEADROOM_MM, applyManualPlacementsToGroups, canonicalNestableParts, computeSafeWholeSheetShift, computeSheetShiftSlack, effectiveRotDeg, evaluateSheetPlacements, filterNestGroupsByMaterial, formatSheetBitReason, isNonRectPolygonPart, isSpareToeKickFillEnabled, isSpareToeKickPart, offsetPolygonOutward, resolveSheetCutParams, resolveSpareToeKickWidthMm, runNesting, nestingPartKey, nestingPartsSig, nestingSettingsSig, nestingMaterialGroupKey, partColor, placedDisplayOutline, placedFeaturePoint, grainAxisOnSheet, primeNestCache, snapPlacementPosition, type NestGroup, type NestRunProgress, type PlacedPart, type RotDeg, type Sheet } from "../lib/nesting";
 import { getSavedNesting, saveNestingSnapshot, type SavedNestingSnapshot } from "../lib/savedNesting";
 import { buildCabinetCutStatusSummaries, buildRenestPlan, computeCutSheetDiff, emptyCutSheetState, filterGroupsForExport, filterManualPlacementsForFrozenSheets, hasPendingCutStageChanges, isFrozenPlacedPartKey, isReplacementPart, isSheetFrozen, isSheetKeyCut, isSheetKeyFrozen, mergeFrozenWithUncutGroups, normalizeCutSheetState, sheetKeyOf, toggleStagedCutSheet } from "../lib/cutSheets";
 import NestWorker from "../lib/nesting.worker?worker&inline";
@@ -223,7 +223,7 @@ export function NestingTab({
     const hasCutSheets = cutState.frozenSheets.length > 0 || cutState.stagedCutKeys.length > 0;
     if (hasCutSheets) {
       const filteredGroups = filterGroupsForExport(
-        matSelEff === "all" ? sourceGroups : sourceGroups.filter((g) => g.key === matSelEff),
+        filterNestGroupsByMaterial(sourceGroups, matSelEff, settings),
         cutState,
         includeCutInExport,
       );
@@ -487,6 +487,10 @@ export function NestingTab({
     () => applyManualPlacementsToGroups(prog.groups, safeManualPlacements, settings),
     [prog.groups, safeManualPlacements, settings],
   );
+  const visibleGroups = useMemo(
+    () => filterNestGroupsByMaterial(groups, matSelEff, settings),
+    [groups, matSelEff, settings],
+  );
   const manualEntries = Object.values(manualSheetPlacements);
   const manualCount = manualEntries.length;
   const removedSpareCount = manualEntries.filter((entry) => entry.removed === true).length;
@@ -692,8 +696,8 @@ export function NestingTab({
     );
   }
 
-  const sheetsTotal = groups.reduce((a, g) => a + g.sheets.length, 0);
-  const autoBitCounts = groups.reduce(
+  const sheetsTotal = visibleGroups.reduce((a, g) => a + g.sheets.length, 0);
+  const autoBitCounts = visibleGroups.reduce(
     (acc, g) => {
       g.sheets.forEach((s) => {
         if (s.recommendedCutBitMm === 6) {
@@ -708,11 +712,11 @@ export function NestingTab({
     },
     { hasAny: false, count6: 0, count4: 0 },
   );
-  const avgUtil = groups.length ? groups.reduce((a, g) => a + g.avgUtil, 0) / groups.length : 0;
-  const unplaced = groups.reduce((a, g) => a + g.unplaced, 0);
-  const deferredEntries = groups.flatMap((g) => (g.deferredParts ?? []).map((u) => ({ ...u, matId: g.matId })));
+  const avgUtil = visibleGroups.length ? visibleGroups.reduce((a, g) => a + g.avgUtil, 0) / visibleGroups.length : 0;
+  const unplaced = visibleGroups.reduce((a, g) => a + g.unplaced, 0);
+  const deferredEntries = visibleGroups.flatMap((g) => (g.deferredParts ?? []).map((u) => ({ ...u, matId: g.matId })));
   const deferredTotal = deferredEntries.length;
-  const deferredSheetsSaved = groups.reduce((a, g) => a + (g.kickCapSheetsSaved ?? 0), 0);
+  const deferredSheetsSaved = visibleGroups.reduce((a, g) => a + (g.kickCapSheetsSaved ?? 0), 0);
   const deferredRows = (() => {
     const map = new Map<string, { cabName: string; name: string; matLabel: string; thickness: number; w: number; h: number; qty: number }>();
     for (const u of deferredEntries) {
@@ -725,7 +729,7 @@ export function NestingTab({
     return [...map.values()];
   })();
   const activeGap = settings.partClearance || settings.bitDiameter * 1.05;
-  const minSheetsByGroup = groups.reduce((sum, g) => {
+  const minSheetsByGroup = visibleGroups.reduce((sum, g) => {
     const refSheet = g.sheets.find((s) => !s.isOffcut) ?? g.sheets[0];
     const sw = Math.max(1, (refSheet?.sheetW || settings.sheetW) - 2 * settings.sheetMargin);
     const sh = Math.max(1, (refSheet?.sheetH || settings.sheetH) - 2 * settings.sheetMargin);
@@ -754,18 +758,18 @@ export function NestingTab({
 
   /* ---- per-sheet (per-board) DXF selection ---- */
   const sheetKey = (g: NestGroup, s: Sheet) => `${g.key}#${s.index}`;
-  const allSheetKeys = groups.flatMap((g) => g.sheets.map((s) => sheetKey(g, s)));
-  const selectedRefs = groups.flatMap((g) =>
+  const allSheetKeys = visibleGroups.flatMap((g) => g.sheets.map((s) => sheetKey(g, s)));
+  const selectedRefs = visibleGroups.flatMap((g) =>
     g.sheets.filter((s) => selSheets.has(sheetKey(g, s))).map((sheet) => ({ key: g.key, sheet })),
   );
-  const previewRefs = groups.flatMap((g) =>
+  const previewRefs = visibleGroups.flatMap((g) =>
     g.sheets.map((sheet) => ({
       key: sheetKey(g, sheet),
       sheet,
       label: `${groupLabel(g.key)} · ${g.thickness}mm`,
     })),
   );
-  const offcutInventory = groups.flatMap((group) => group.sheets.flatMap((sheet) =>
+  const offcutInventory = visibleGroups.flatMap((group) => group.sheets.flatMap((sheet) =>
     sheet.offcuts.map((offcut) => ({ group, sheet, offcut })),
   ));
   const rankedOffcuts = [...offcutInventory].sort((a, b) => b.offcut.w * b.offcut.h - a.offcut.w * a.offcut.h);
@@ -1180,7 +1184,7 @@ export function NestingTab({
       {/* Primary CAM toolbar: material filter, search, flags, and batch selection */}
       <div className="cad-toolbar shrink-0 justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          {matGroups.length > 1 && (
+          {(matGroups.length > 1 || groups.length > 1) && (
             <div className="flex items-center gap-1.5">
               <span className="text-[11px] text-ink-400">Material:</span>
               <select
@@ -1506,7 +1510,7 @@ export function NestingTab({
           <Btn size="sm" onClick={() => openSheetsPdf(previewRefs.filter((ref) => selSheets.has(ref.key)), "Selected nesting sheets")} disabled={selectedRefs.length === 0} title="Open only selected sheets in a separate print-ready page">
             <Printer size={12} /> Sel PDF
           </Btn>
-          <Btn size="sm" onClick={() => openPrintWindow(stickersHtml(groups, settings, project, cabinets))} disabled={groups.length === 0} title="Print sheet-grouped grain direction & offcut remnant stickers">
+          <Btn size="sm" onClick={() => openPrintWindow(stickersHtml(visibleGroups, settings, project, cabinets))} disabled={visibleGroups.length === 0} title="Print sheet-grouped grain direction & offcut remnant stickers">
             <StickyNote size={12} /> Sticker Sheet
           </Btn>
           {setSettings && (
@@ -1520,13 +1524,13 @@ export function NestingTab({
               openPrintWindow(
                 operatorJobSheetHtml({
                   projectName: project?.name || "Untitled Project",
-                  parts,
-                  groups,
+                  parts: nestedParts,
+                  groups: visibleGroups,
                   settings,
                 }),
               )
             }
-            disabled={groups.length === 0 && parts.length === 0}
+            disabled={visibleGroups.length === 0 && nestedParts.length === 0}
             title="Open printable Operator Job Sheet PDF with QR codes, sheet schedule, and sign-off footer"
           >
             <Printer size={12} /> Job Sheet PDF
@@ -2023,12 +2027,12 @@ export function NestingTab({
 
           <div className="grid grid-cols-2 gap-1.5 p-2.5 border-b border-slate-200 dark:border-white/[0.07]">
             <Stat label="Sheets" value={String(sheetsTotal)} tone="#0284c7" />
-            <Stat label="Materials" value={String(groups.length)} />
+            <Stat label="Materials" value={String(visibleGroups.length)} />
             <Stat label="Avg util" value={`${(avgUtil * 100).toFixed(1)}%`} tone="#2dd4bf" />
             <Stat
               label="Waste"
               value={(
-                (groups.reduce((a, g) => a + g.sheets.reduce((sa, s) => sa + (s.sheetW || settings.sheetW) * (s.sheetH || settings.sheetH), 0), 0) - groups.reduce((a, g) => a + g.totalArea, 0)) / 1e6
+                (visibleGroups.reduce((a, g) => a + g.sheets.reduce((sa, s) => sa + (s.sheetW || settings.sheetW) * (s.sheetH || settings.sheetH), 0), 0) - visibleGroups.reduce((a, g) => a + g.totalArea, 0)) / 1e6
               ).toFixed(2)}
               unit="m²"
               tone="#fb7185"
@@ -2394,7 +2398,7 @@ export function NestingTab({
                     </tr>
                   </thead>
                   <tbody>
-                    {groups.flatMap((g) => g.unplacedParts.map((u) => ({ ...u, matId: g.matId }))).map((u, i) => (
+                    {visibleGroups.flatMap((g) => g.unplacedParts.map((u) => ({ ...u, matId: g.matId }))).map((u, i) => (
                       <tr key={i}>
                         <td className="!text-[11px]">{u.cabName} · {u.name}</td>
                         <td className="!text-right font-mono !text-[11px]">{u.w}×{u.h}</td>
@@ -2409,7 +2413,12 @@ export function NestingTab({
         </aside>
 
         <div className="flex-1 min-h-0 lg:overflow-y-auto overscroll-contain p-3 lg:p-4 blueprint-grid">
-          {groups.map((g) => (
+          {groups.length > 0 && visibleGroups.length === 0 && (
+            <div className="rounded-[5px] border border-amber-500/40 bg-amber-50/80 dark:bg-amber-500/10 p-4 text-[12px] text-amber-900 dark:text-amber-200">
+              No nested sheets found for <strong>{groupLabel(matSelEff)}</strong> in the current layout. Run Nesting to pack this material, or switch back to <strong>All materials</strong>.
+            </div>
+          )}
+          {visibleGroups.map((g) => (
             <GroupView
               key={g.key}
               g={g}
@@ -3161,9 +3170,10 @@ const SheetView = memo(function SheetView({
               )}
               {pp.part.holes.map((h, hi) => {
                 const [hx, hy] = placedFeaturePoint(pp, h.x, h.y, S.nestFrom);
+                const holeColor = HOLE_COLOR[h.kind] ?? "#0284c7";
                 return (
-                  <circle key={hi} cx={cx + hx} cy={cy + hy} r={Math.max(3.2, h.dia / 2)} fill="rgba(2,132,199,0.14)" stroke="#0284c7" strokeWidth="1.8" opacity="0.95">
-                    <title>{`${h.kind} hole · Ø${h.dia} mm`}</title>
+                  <circle key={hi} cx={cx + hx} cy={cy + hy} r={Math.max(3.2, h.dia / 2)} fill={holeColor} fillOpacity="0.16" stroke={holeColor} strokeWidth="1.8" opacity="0.95">
+                    <title>{`${h.kind} hole · Ø${h.dia} mm · ${h.depth} mm deep`}</title>
                   </circle>
                 );
               })}

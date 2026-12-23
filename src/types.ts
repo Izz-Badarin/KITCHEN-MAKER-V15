@@ -1416,6 +1416,8 @@ export interface CncJobToolOverrides {
   linearGrooveToolNumber?: number;
   /** Optional explicit ATC tool slot for outer profiles & cutouts (default: resolved from CutBitMode / 6mm for >6mm cutouts). */
   cutToolNumber?: number;
+  /** عزات ابو رياش: explicit choice for shelf & drawer slide holes ("ask" | "t4" | "t5"). */
+  shelfDrawerHoleToolChoice?: "ask" | "t4" | "t5";
 }
 
 export interface CncSimulationSettings {
@@ -1455,6 +1457,8 @@ export interface CncSimulationSettings {
   drawerGrooveToolNumber?: number;
   linearGrooveToolNumber?: number;
   cutToolNumber?: number;
+  /** عزات ابو رياش: choose T5 (Ø4.9mm drill) or stay with T4 (Ø4mm) for shelf & drawer slide holes */
+  shelfDrawerHoleToolChoice?: "ask" | "t4" | "t5";
 }
 
 export type WorkOriginSetting = "bottom-left" | "bottom-right" | "top-left" | "top-right";

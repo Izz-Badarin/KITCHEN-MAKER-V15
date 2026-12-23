@@ -27,6 +27,7 @@ import {
   resolveAutoCutoutTool,
   resolveAutoGrooveTool,
   resolveAutoHoleTool,
+  resolveIzzatShelfDrawerHoleTool,
 } from "./atcTools";
 
 export function partCanonicalKey(part: Part): string {
@@ -191,9 +192,12 @@ export function recognizePartOperations(
           : "drill-blind";
 
     const overrideHoleTool = findEnabledToolByNumber(profile, toolOverrides?.holeToolNumber, true);
+    const izzatT5ShelfSlideTool = !overrideHoleTool
+      ? resolveIzzatShelfDrawerHoleTool(profile, hole.kind, toolOverrides?.shelfDrawerHoleToolChoice)
+      : undefined;
     const { tool: pickedTool, drillSpindle: pickedSpindle } = selectToolForOperation(profile, opType, hole.dia, "top");
-    const tool = overrideHoleTool ?? pickedTool;
-    const drillSpindle = overrideHoleTool ? null : pickedSpindle;
+    const tool = overrideHoleTool ?? izzatT5ShelfSlideTool ?? pickedTool;
+    const drillSpindle = overrideHoleTool || izzatT5ShelfSlideTool ? null : pickedSpindle;
     const toolNumber = tool?.toolNumber ?? profile.activeDrillToolNumber ?? profile.activeCutToolNumber;
     const dia = drillSpindle ? drillSpindle.diameter : (tool?.diameter || hole.dia);
     const stepDown = (tool?.maxStepDown && tool.maxStepDown > 0) ? tool.maxStepDown : Math.max(3, profile.maxStepDown || 5);

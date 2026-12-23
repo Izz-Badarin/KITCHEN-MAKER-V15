@@ -240,6 +240,18 @@ export function nestingMaterialGroupKey(part: Pick<Part, "material" | "matId">, 
   return `${part.material}@def`;
 }
 
+/**
+ * Filter NestGroup[] strictly by the Sheet Nesting material dropdown value.
+ * Supports both 2-segment keys (`material@matId`) from `nestingMaterialGroupKey`
+ * and exact 3-segment `NestGroup.key` values (`material@thickness@matId`).
+ */
+export function filterNestGroupsByMaterial(groups: NestGroup[], matSel: string, S?: Settings): NestGroup[] {
+  if (!matSel || matSel === "all") return groups;
+  return groups.filter(
+    (g) => g.key === matSel || nestingMaterialGroupKey({ material: g.material, matId: g.matId ?? undefined }, S) === matSel,
+  );
+}
+
 export function grainAxisOnSheet(part: Pick<Part, "grain">, rotated: boolean): "X" | "Y" | "none" {
   if (!part.grain) return "none";
   return rotated ? "Y" : "X";
