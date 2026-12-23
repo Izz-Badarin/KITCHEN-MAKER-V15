@@ -617,11 +617,31 @@ export interface ProjectInfo {
   cabinetRuns?: CabinetRun[];
 }
 
+export interface CabinetGridCell {
+  cabinetId: string;
+  /** Row index: 0 = floor row, higher rows stack upward */
+  row: number;
+  /** Column index: 0 = leftmost, higher columns move right */
+  col: number;
+}
+
+export type GridColumnAlign = "left" | "center" | "right";
+
 export interface CabinetRun {
   id: string;
   name: string;
-  /** Ordered cabinet IDs standing side-by-side (left → right) */
+  /** Ordered cabinet IDs standing in the run (auto-synced row-major when gridCells are used) */
   cabinetIds: string[];
+  /** Optional 2D wall grid placements; if omitted, legacy cabinetIds load into row 0 left-to-right */
+  gridCells?: CabinetGridCell[];
+  /** Horizontal gap between grid columns (mm), default 0 (flush) */
+  colGapMm?: number;
+  /** Default vertical gap when stacking a row above another (mm), default 0 (flush) */
+  defaultRowGapMm?: number;
+  /** Per-row vertical gap override keyed by row index (e.g. row 1 = 500mm backsplash gap) */
+  rowGapsMm?: Record<number, number>;
+  /** Edge alignment when stacking different-width cabinets in the same column (default "left") */
+  columnAlign?: GridColumnAlign;
   /** Merge candidate floor-datum lines within this tolerance (mm), default 40 */
   toleranceMm?: number;
   /** Keep drawer-bank tops and rail-above-shelf heights as hard anchors */

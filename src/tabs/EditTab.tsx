@@ -27,6 +27,7 @@ import type { Cabinet, CabinetRun, ColumnSpec, CoverPanel, DrawerSpec, DoorSpec,
 import { AVAILABLE_DRAWER_DEPTHS, duplicateCabinet, HINGE_BRANDS, mkColumn, mkDoor, mkDrawer, nextCopyName, plyMaterialById, plyMaterialsOf, recommendedShelves, resolveDrawerProfile, selectableDrawerProfiles, shelfGap, slideDepthForCabinet, TYPE_META, uid, type LibraryItem } from "../lib/defaults";
 import { appliedBackThickness, boxHeight, carcassDepth, columnFaceWidth, columnHasDrawers, columnLayout, coverPanelDims, coverSpanWidth, DEFAULT_SINK_RAIL_DEPTH_MM, DEFAULT_STRETCHER_RAIL_DEPTH_MM, doorDims, drawerBank, drawerSettingsFor, effectiveHingeCount, generateCabinetParts, isCorner, isNarrowEmptyCabinet, isNotched, kickH, kitchenHiddenDeductMm, railShelfYs, resolveCabinetBackPlan, resolvedBottomRailDepth, resolvedTopRailDepth, stackOn, stackedHeights, totalCabinetDepth, validateCabinet } from "../lib/model";
 import { CabinetRunAlignModal } from "../components/CabinetRunAlignModal";
+import { addCabinetToRunCells, normalizeRunGridCells, removeCabinetFromRunCells, syncRunCabinetIdsFromCells } from "../lib/cabinetGrid";
 import { MATERIAL_LABEL } from "../types";
 import { assignDrawerProfile } from "../lib/drawerHardware";
 import { appendStackedBox, manualShelfPositions, remainingSectionHeight, removeStackedBox, resizeRowsToTarget, splitColumnIntoRows, splitRowsAcrossBoxes } from "../lib/editCabinet";
@@ -1396,6 +1397,10 @@ export function EditTab({
                                     id: uid(),
                                     name: `Run ${runs.length + 1}`,
                                     cabinetIds: [cab.id],
+                                    gridCells: [{ cabinetId: cab.id, row: 0, col: 0 }],
+                                    columnAlign: "left",
+                                    colGapMm: 0,
+                                    defaultRowGapMm: 0,
                                     toleranceMm: 40,
                                     lockAnchors: true,
                                   };
@@ -1409,9 +1414,15 @@ export function EditTab({
                                 setProject((prev) => ({
                                   ...prev,
                                   cabinetRuns: (prev.cabinetRuns ?? []).map((r) => {
-                                    const without = r.cabinetIds.filter((cid) => cid !== cab.id);
-                                    if (r.id === targetId) return { ...r, cabinetIds: [...without, cab.id] };
-                                    return { ...r, cabinetIds: without };
+                                    const baseCells = normalizeRunGridCells(r, cabinets);
+                                    const nextCells = r.id === targetId
+                                      ? addCabinetToRunCells(baseCells, cab.id)
+                                      : removeCabinetFromRunCells(baseCells, cab.id);
+                                    return {
+                                      ...r,
+                                      gridCells: nextCells,
+                                      cabinetIds: syncRunCabinetIdsFromCells(nextCells),
+                                    };
                                   }),
                                 }));
                               }}

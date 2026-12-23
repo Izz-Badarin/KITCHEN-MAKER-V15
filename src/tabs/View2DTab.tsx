@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { AlignHorizontalJustifyStart, AlertTriangle, FileImage, Layers2, Maximize2, Paintbrush, RotateCcw, RotateCw, Ruler, X, ZoomIn, ZoomOut } from "lucide-react";
 import type { Cabinet, CabinetRun, PanelItem, ProjectInfo, Settings } from "../types";
 import { appliedBackThickness, backThkOf, collectDoorObstacleBands, columnFaceWidth, columnHasDrawers, columnLayout, coverPanelDims, doorDims, drawerBank, effectiveHasBack, effectiveHingeCount, hingeCupYs, isCorner, isNarrowEmptyCabinet, kickH, mdfBanded, railShelfYs, resolveCabinetBackPlan, resolveHiddenDrawerBox, resolvedBottomRailDepth, resolvedTopRailDepth, solveMdfHingePositions, stackOn, stackedHeights, totalCabinetDepth } from "../lib/model";
-import { computeRunShelfAlignment } from "../lib/shelfAlignment";
+import { computeGridRunShelfAlignment } from "../lib/cabinetGrid";
 import { Btn, Empty } from "../components/ui";
 import { CabinetMaterialStudio } from "../components/CabinetMaterialStudio";
 import { downloadRaw, frontElevationDxf, frontElevationHtml, openPrintWindow } from "../lib/export";
@@ -1666,18 +1666,25 @@ export function buildFrontSvg(cabs: Cabinet[], S: Settings, opts?: SvgOpts, pane
   if (opts?.showRunDatums && opts.cabinetRuns?.length) {
     const drawById = new Map(draw.map((d) => [d.cab.id, d]));
     opts.cabinetRuns.forEach((run) => {
-      const members = run.cabinetIds.map((id) => drawById.get(id)).filter((m): m is (typeof draw)[number] => !!m);
-      if (members.length < 2) return;
-      const plan = computeRunShelfAlignment(run, cabs, S);
-      const xMinMm = Math.min(...members.map((m) => m.x));
-      const xMaxMm = Math.max(...members.map((m) => m.x + m.cab.width));
-      const lx1 = left + (xMinMm - minX) * sc - 14;
-      const lx2 = left + (xMaxMm - minX) * sc + 14;
-      plan.datums.forEach((d) => {
-        if (d.cabIds.length < 2 && d.alignedZoneCount < 2) return;
-        const gy = base - d.floorY * sc;
-        out += `<line x1="${f(lx1)}" y1="${f(gy)}" x2="${f(lx2)}" y2="${f(gy)}" stroke="#0284c7" stroke-width="1.15" stroke-dasharray="6 3" opacity="0.82"/>`;
-        out += `<text x="${f(lx2 + 4)}" y="${f(gy + 3)}" fill="#0284c7" font-size="8.5" font-family="monospace" font-weight="700">Y${Math.round(d.floorY)}</text>`;
+      const solved = computeGridRunShelfAlignment(run, cabs, S);
+      solved.rowPlans.forEach((rp) => {
+        if (rp.cabinetIds.length < 2) return;
+        const members = rp.cabinetIds
+          .map((id) => drawById.get(id))
+          .filter((m): m is (typeof draw)[number] => !!m);
+        if (members.length < 2) return;
+        const xMinMm = Math.min(...members.map((m) => m.x));
+        const xMaxMm = Math.max(...members.map((m) => m.x + m.cab.width));
+        const lx1 = left + (xMinMm - minX) * sc - 14;
+        const lx2 = left + (xMaxMm - minX) * sc + 14;
+        const stroke = rp.row === 0 ? "#0284c7" : "#0891b2";
+        rp.plan.datums.forEach((d) => {
+          if (d.cabIds.length < 2 && d.alignedZoneCount < 2) return;
+          const gy = base - d.floorY * sc;
+          const label = solved.rowPlans.length > 1 ? `R${rp.row + 1} Y${Math.round(d.floorY)}` : `Y${Math.round(d.floorY)}`;
+          out += `<line x1="${f(lx1)}" y1="${f(gy)}" x2="${f(lx2)}" y2="${f(gy)}" stroke="${stroke}" stroke-width="1.15" stroke-dasharray="6 3" opacity="0.82"/>`;
+          out += `<text x="${f(lx2 + 4)}" y="${f(gy + 3)}" fill="${stroke}" font-size="8.5" font-family="monospace" font-weight="700">${label}</text>`;
+        });
       });
     });
   }

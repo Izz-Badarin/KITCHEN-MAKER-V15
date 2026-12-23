@@ -255,6 +255,15 @@ const sanitizeProject = (p: ProjectInfo): ProjectInfo => ({
           id: r.id,
           name: r.name,
           cabinetIds: Array.isArray(r.cabinetIds) ? r.cabinetIds.filter((id): id is string => typeof id === "string") : [],
+          gridCells: Array.isArray(r.gridCells)
+            ? r.gridCells
+                .filter((c) => !!c && typeof c.cabinetId === "string" && Number.isFinite(c.row) && Number.isFinite(c.col))
+                .map((c) => ({ cabinetId: c.cabinetId, row: Math.max(0, Math.floor(c.row)), col: Math.max(0, Math.floor(c.col)) }))
+            : undefined,
+          colGapMm: typeof r.colGapMm === "number" && Number.isFinite(r.colGapMm) ? Math.max(0, Math.round(r.colGapMm)) : undefined,
+          defaultRowGapMm: typeof r.defaultRowGapMm === "number" && Number.isFinite(r.defaultRowGapMm) ? Math.max(0, Math.round(r.defaultRowGapMm)) : undefined,
+          rowGapsMm: r.rowGapsMm && typeof r.rowGapsMm === "object" ? r.rowGapsMm : undefined,
+          columnAlign: r.columnAlign === "center" || r.columnAlign === "right" ? r.columnAlign : "left",
           toleranceMm: typeof r.toleranceMm === "number" && Number.isFinite(r.toleranceMm) ? Math.max(5, Math.min(250, r.toleranceMm)) : 40,
           lockAnchors: r.lockAnchors !== false,
         }))
@@ -1307,12 +1316,13 @@ export default function App() {
             return next;
           });
           setProjectState((prev) => {
-            if (!prev.cabinetRuns?.some((r) => r.cabinetIds.includes(id))) return prev;
+            if (!prev.cabinetRuns?.some((r) => r.cabinetIds.includes(id) || r.gridCells?.some((c) => c.cabinetId === id))) return prev;
             return {
               ...prev,
               cabinetRuns: prev.cabinetRuns.map((r) => ({
                 ...r,
                 cabinetIds: r.cabinetIds.filter((cid) => cid !== id),
+                gridCells: r.gridCells ? r.gridCells.filter((c) => c.cabinetId !== id) : undefined,
               })),
             };
           });
