@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, FileImage, Layers2, Maximize2, Paintbrush, RotateCcw, RotateCw, Ruler, X, ZoomIn, ZoomOut } from "lucide-react";
-import type { Cabinet, PanelItem, Settings } from "../types";
-import { appliedBackThickness, backThkOf, collectDoorObstacleBands, columnFaceWidth, columnHasDrawers, columnLayout, coverPanelDims, doorDims, drawerBank, effectiveHasBack, effectiveHingeCount, hingeCupYs, isCorner, isNarrowEmptyCabinet, kickH, mdfBanded, railShelfYs, resolveHiddenDrawerBox, resolvedBottomRailDepth, resolvedTopRailDepth, solveMdfHingePositions, stackOn, stackedHeights, totalCabinetDepth } from "../lib/model";
+import { AlignHorizontalJustifyStart, AlertTriangle, FileImage, Layers2, Maximize2, Paintbrush, RotateCcw, RotateCw, Ruler, X, ZoomIn, ZoomOut } from "lucide-react";
+import type { Cabinet, CabinetRun, PanelItem, ProjectInfo, Settings } from "../types";
+import { appliedBackThickness, backThkOf, collectDoorObstacleBands, columnFaceWidth, columnHasDrawers, columnLayout, coverPanelDims, doorDims, drawerBank, effectiveHasBack, effectiveHingeCount, hingeCupYs, isCorner, isNarrowEmptyCabinet, kickH, mdfBanded, railShelfYs, resolveCabinetBackPlan, resolveHiddenDrawerBox, resolvedBottomRailDepth, resolvedTopRailDepth, solveMdfHingePositions, stackOn, stackedHeights, totalCabinetDepth } from "../lib/model";
+import { computeRunShelfAlignment } from "../lib/shelfAlignment";
 import { Btn, Empty } from "../components/ui";
 import { CabinetMaterialStudio } from "../components/CabinetMaterialStudio";
 import { downloadRaw, frontElevationDxf, frontElevationHtml, openPrintWindow } from "../lib/export";
@@ -93,6 +94,7 @@ export function View2DTab({
   selectedId = null,
   onSelectCabinet,
   onDropCatalogPreset,
+  project,
 }: {
   cabinets: Cabinet[];
   settings: Settings;
@@ -103,6 +105,7 @@ export function View2DTab({
   selectedId?: string | null;
   onSelectCabinet?: (id: string) => void;
   onDropCatalogPreset?: (payload: CatalogDragPayload) => void;
+  project?: ProjectInfo;
 }) {
   const [tick, setTick] = useState(0);
   const [mode, setMode] = useState<"front" | "side">("front");
@@ -112,6 +115,7 @@ export function View2DTab({
   const [guides, setGuides] = useState<DragGuides | null>(null);
   const [catalogDragOver, setCatalogDragOver] = useState(false);
   const [materialsOpen, setMaterialsOpen] = useState(false);
+  const [showRunDatums, setShowRunDatums] = useState(true);
   const [viewXform, setViewXform] = useState<SvgZoomState>(DEFAULT_SVG_ZOOM);
   const [spacePan, setSpacePan] = useState(false);
   const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -215,8 +219,22 @@ export function View2DTab({
   const overlaps = useMemo(() => overlapBoxes(allBoxes), [allBoxes]);
   const warn = useMemo(() => overlaps.flatMap((o) => [o.a, o.b]), [overlaps]);
   const svg = useMemo(
-    () => buildFrontSvg(cabinets, dSettings, { override: preview, sel, guides, warn }, panels, theme),
-    [cabinets, dSettings, preview, sel, guides, warn, panels, theme, tick],
+    () =>
+      buildFrontSvg(
+        cabinets,
+        dSettings,
+        {
+          override: preview,
+          sel,
+          guides,
+          warn,
+          cabinetRuns: project?.cabinetRuns,
+          showRunDatums,
+        },
+        panels,
+        theme,
+      ),
+    [cabinets, dSettings, preview, sel, guides, warn, panels, theme, tick, project?.cabinetRuns, showRunDatums],
   );
   // depth (side) view — read-only true-depth profile of the same arrangement
   const sideSvg = useMemo(() => buildSideSvg(cabinets, dSettings, panels, theme), [cabinets, dSettings, panels, theme, tick]);
@@ -682,6 +700,16 @@ return (
               <Ruler size={13} /> DXF
             </Btn>
           )}
+          {mode === "front" && (project?.cabinetRuns?.length ?? 0) > 0 && (
+            <Btn
+              size="sm"
+              variant={showRunDatums ? "primary" : "default"}
+              onClick={() => setShowRunDatums((v) => !v)}
+              title="Toggle horizontal shared floor-datum guide lines for side-by-side cabinet runs"
+            >
+              <AlignHorizontalJustifyStart size={13} /> Run Datum Lines
+            </Btn>
+          )}
           <Btn
             size="sm"
             variant={materialsOpen ? "primary" : "default"}
@@ -841,6 +869,8 @@ export interface SvgOpts {
   guides?: { vx?: number; vy?: number; label?: string } | null;
   /** cabinet ids currently overlapping another cabinet — drawn with a warning outline */
   warn?: string[];
+  cabinetRuns?: CabinetRun[];
+  showRunDatums?: boolean;
 }
 
 export interface WarnBox {
@@ -1144,6 +1174,11 @@ export function buildFrontSvg(cabs: Cabinet[], S: Settings, opts?: SvgOpts, pane
         if (col.mdfBack) {
           out += `<rect x="${f(colX)}" y="${f(rowTopY)}" width="${f(colW)}" height="${f(rowH)}" fill="${pal.mdfBackFill}" opacity="0.9"/>`;
           out += `<text x="${f(colX + colW / 2)}" y="${f(rowTopY + 12)}" fill="${pal.mdfBackText}" font-size="7.5" text-anchor="middle" opacity="0.9">MDF BACK</text>`;
+        } else if (cab.hasBack !== false && col.hasBack === false) {
+          out += `<rect x="${f(colX + 2)}" y="${f(rowTopY + 2)}" width="${f(Math.max(4, colW - 4))}" height="${f(Math.max(4, rowH - 4))}" fill="none" stroke="${pal.subLabelColor}" stroke-width="0.9" stroke-dasharray="4 3" opacity="0.72"/>`;
+          if (colW >= 42 && rowH >= 20) {
+            out += `<text x="${f(colX + colW / 2)}" y="${f(rowTopY + 12)}" fill="${pal.subLabelColor}" font-size="7" font-family="monospace" text-anchor="middle" opacity="0.85">OPEN BACK</text>`;
+          }
         }
 
           const isNarrowCab = isNarrowEmptyCabinet(cab);
@@ -1585,7 +1620,13 @@ export function buildFrontSvg(cabs: Cabinet[], S: Settings, opts?: SvgOpts, pane
       : cab.topPanelMode === "rails" || cab.bottomPanelMode === "rails"
         ? ` · ${cab.topPanelMode === "rails" ? `T2×${Math.round(resolvedTopRailDepth(cab))}` : ""}${cab.topPanelMode === "rails" && cab.bottomPanelMode === "rails" ? "/" : ""}${cab.bottomPanelMode === "rails" ? `B2×${Math.round(resolvedBottomRailDepth(cab))}` : ""}`
         : "";
-    const noBackTag = !effectiveHasBack(cab) ? " · NO BACK" : "";
+    const backPlan = resolveCabinetBackPlan(cab, S);
+    const noBackTag =
+      backPlan.mode === "none"
+        ? " · NO BACK"
+        : backPlan.mode === "partial"
+          ? ` · PARTIAL BACK (${backPlan.enabledDivisions}/${backPlan.totalDivisions})`
+          : "";
     const typeTag = getCabinetTypePrintLabel(cab.type);
     const cornerMethodTag = isPolyCorner
       ? ` · ${isCornerH33 ? `H−${Math.round(S.bodyThk * 2 * 10) / 10} (full T/B)` : `W−${Math.round(S.bodyThk * 2 * 10) / 10} (inset T/B)`}`
@@ -1621,6 +1662,24 @@ export function buildFrontSvg(cabs: Cabinet[], S: Settings, opts?: SvgOpts, pane
       out += `<line x1="30" y1="${f(gy)}" x2="${f(W - 30)}" y2="${f(gy)}" stroke="${pal.guideH}" stroke-width="1.2" stroke-dasharray="6 4" opacity="0.85"/>`;
       if (gu.label) out += `<text x="${f(W - 34)}" y="${f(gy - 6)}" fill="${pal.guideH}" font-size="11" text-anchor="end">${gu.label}</text>`;
     }
+  }
+  if (opts?.showRunDatums && opts.cabinetRuns?.length) {
+    const drawById = new Map(draw.map((d) => [d.cab.id, d]));
+    opts.cabinetRuns.forEach((run) => {
+      const members = run.cabinetIds.map((id) => drawById.get(id)).filter((m): m is (typeof draw)[number] => !!m);
+      if (members.length < 2) return;
+      const plan = computeRunShelfAlignment(run, cabs, S);
+      const xMinMm = Math.min(...members.map((m) => m.x));
+      const xMaxMm = Math.max(...members.map((m) => m.x + m.cab.width));
+      const lx1 = left + (xMinMm - minX) * sc - 14;
+      const lx2 = left + (xMaxMm - minX) * sc + 14;
+      plan.datums.forEach((d) => {
+        if (d.cabIds.length < 2 && d.alignedZoneCount < 2) return;
+        const gy = base - d.floorY * sc;
+        out += `<line x1="${f(lx1)}" y1="${f(gy)}" x2="${f(lx2)}" y2="${f(gy)}" stroke="#0284c7" stroke-width="1.15" stroke-dasharray="6 3" opacity="0.82"/>`;
+        out += `<text x="${f(lx2 + 4)}" y="${f(gy + 3)}" fill="#0284c7" font-size="8.5" font-family="monospace" font-weight="700">Y${Math.round(d.floorY)}</text>`;
+      });
+    });
   }
   // raw project panels — cyan dashed labeled rectangles on the floor row
   ppos.forEach(({ pn, x, y }) => {

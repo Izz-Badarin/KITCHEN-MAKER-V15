@@ -305,6 +305,13 @@ export interface ColumnSpec {
   mdfBack?: boolean;
   /** MDF back panel thickness override (mm) — defaults to the global MDF thickness */
   mdfBackThk?: number;
+  /**
+   * Optional per-division structural back panel flag when cabinet `hasBack` is ON.
+   * `undefined` or `true` = back ON (default).
+   * Setting `false` on one or more divisions leaves those bays open and
+   * automatically generates sized back panels only for the remaining ON divisions.
+   */
+  hasBack?: boolean;
 }
 
 /** A horizontal row inside the cabinet, split into one or more columns. */
@@ -606,6 +613,19 @@ export interface ProjectInfo {
   cncState?: CncProjectState;
   /** Persisted frozen cut sheets, staged cut toggles, and cut-part change warnings */
   cutSheets?: CutSheetState;
+  /** Named side-by-side cabinet run groups used for shared floor-datum shelf alignment */
+  cabinetRuns?: CabinetRun[];
+}
+
+export interface CabinetRun {
+  id: string;
+  name: string;
+  /** Ordered cabinet IDs standing side-by-side (left → right) */
+  cabinetIds: string[];
+  /** Merge candidate floor-datum lines within this tolerance (mm), default 40 */
+  toleranceMm?: number;
+  /** Keep drawer-bank tops and rail-above-shelf heights as hard anchors */
+  lockAnchors?: boolean;
 }
 
 export interface Customer {

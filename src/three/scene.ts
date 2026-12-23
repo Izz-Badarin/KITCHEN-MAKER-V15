@@ -16,7 +16,7 @@ import {
   drawerBoxDims,
   drawerSettingsFor,
   effectiveCarcassDepth,
-  effectiveHasBack,
+  resolveCabinetBackPlan,
   frontThk,
   totalCabinetDepth,
   isCorner,
@@ -695,24 +695,44 @@ function buildWing3D(
     wg.add(top);
   }
 
-  if (effectiveHasBack(cab)) {
+  const backPlan = resolveCabinetBackPlan(
+    cab,
+    S,
+    o?.boxIndex !== undefined
+      ? {
+          boxIndex: o.boxIndex,
+          boxRows: cab.rows.filter((r) => (r.box ?? 0) === o.boxIndex),
+          boxH: BH,
+        }
+      : { boxH: BH },
+  );
+  if (backPlan.mode !== "none") {
     const backT = backThkOf(cab, S);
     const backOv = cab.panelOverrides?.back;
     const isDefaultCabPly = !cab.matId || cab.matId === (S.defaultPlyId ?? S.plyMaterials?.[0]?.id);
     const useBackMat =
       cab.backMaterial !== "plywood" && !backOv?.matId && !backOv?.finish && isDefaultCabPly;
-    const backMatFor = (bw: number, bh: number) =>
-      useBackMat ? mats.back : panelMat("back", bw, bh, bh > bw, bh <= bw);
-    if (joint.backMode === "applied") {
-      const back = box(w - 2, BH - 2, backT, backMatFor(w, BH), "back", false, "back");
-      back.position.set(w / 2, BH / 2, -backT / 2);
-      wg.add(back);
+    const backMatFor = (bw: number, bh: number, key = "back") =>
+      useBackMat ? mats.back : panelMat(key, bw, bh, bh > bw, bh <= bw);
+    const zBack = joint.backMode === "applied" ? -backT / 2 : joint.backInsetFromRear + backT / 2;
+    if (backPlan.mode === "full") {
+      if (joint.backMode === "applied") {
+        const back = box(w - 2, BH - 2, backT, backMatFor(w, BH), "back", false, "back");
+        back.position.set(w / 2, BH / 2, zBack);
+        wg.add(back);
+      } else {
+        const backSpanW = Math.max(20, joint.insideW + (joint.backMode === "inset" ? -1 : joint.grooveDepthMm * 2 - 1));
+        const backSpanH = Math.max(20, BH - 2 * T + (joint.backMode === "inset" ? -1 : joint.grooveDepthMm * 2 - 1));
+        const back = box(backSpanW, backSpanH, backT, backMatFor(backSpanW, backSpanH), "back", false, "back");
+        back.position.set(w / 2, BH / 2, zBack);
+        wg.add(back);
+      }
     } else {
-      const backSpanW = Math.max(20, joint.insideW + (joint.backMode === "inset" ? -1 : joint.grooveDepthMm * 2 - 1));
-      const backSpanH = Math.max(20, BH - 2 * T + (joint.backMode === "inset" ? -1 : joint.grooveDepthMm * 2 - 1));
-      const back = box(backSpanW, backSpanH, backT, backMatFor(backSpanW, backSpanH), "back", false, "back");
-      back.position.set(w / 2, BH / 2, joint.backInsetFromRear + backT / 2);
-      wg.add(back);
+      for (const p of backPlan.panels) {
+        const back = box(p.dispW, p.dispH, backT, backMatFor(p.dispW, p.dispH, `back:${p.id}`), "back", false, `back:${p.id}`);
+        back.position.set(p.dispX + p.dispW / 2, p.dispY + p.dispH / 2, zBack);
+        wg.add(back);
+      }
     }
   }
 

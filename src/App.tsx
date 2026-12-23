@@ -248,6 +248,17 @@ const sanitizeProject = (p: ProjectInfo): ProjectInfo => ({
   bomUnitCosts: sanitizeBomUnitCosts(p.bomUnitCosts),
   panels: (p.panels ?? []).map(migratePanel),
   room: migrateRoomConfig(p.room),
+  cabinetRuns: Array.isArray(p.cabinetRuns)
+    ? p.cabinetRuns
+        .filter((r): r is NonNullable<ProjectInfo["cabinetRuns"]>[number] => !!r && typeof r.id === "string" && typeof r.name === "string")
+        .map((r) => ({
+          id: r.id,
+          name: r.name,
+          cabinetIds: Array.isArray(r.cabinetIds) ? r.cabinetIds.filter((id): id is string => typeof id === "string") : [],
+          toleranceMm: typeof r.toleranceMm === "number" && Number.isFinite(r.toleranceMm) ? Math.max(5, Math.min(250, r.toleranceMm)) : 40,
+          lockAnchors: r.lockAnchors !== false,
+        }))
+    : undefined,
 });
 
 function demoCabinets(settings: Settings = DEFAULT_SETTINGS): Cabinet[] {
@@ -1294,6 +1305,16 @@ export default function App() {
             const next = new Set(prev);
             next.delete(id);
             return next;
+          });
+          setProjectState((prev) => {
+            if (!prev.cabinetRuns?.some((r) => r.cabinetIds.includes(id))) return prev;
+            return {
+              ...prev,
+              cabinetRuns: prev.cabinetRuns.map((r) => ({
+                ...r,
+                cabinetIds: r.cabinetIds.filter((cid) => cid !== id),
+              })),
+            };
           });
           showToast(`Deleted ${target.name}`, "warn", { actionLabel: "Undo", undoGlobal: true });
         },
@@ -3265,6 +3286,9 @@ export default function App() {
                 onToggleDims={() => setShowDims((v) => !v)}
                 inspectorCollapsed={inspectorCollapsed}
                 onToggleInspector={() => setInspectorCollapsed((v) => !v)}
+                project={project}
+                setProject={setProjectState}
+                setCabinets={setCabinets}
               />
             )
           )}
@@ -3368,6 +3392,7 @@ export default function App() {
                 setSelectedZone(null);
               }}
               onDropCatalogPreset={(payload) => addCabinetFromCatalog(payload, { placeInLayout: true })}
+              project={project}
             />
           )}
 

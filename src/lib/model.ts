@@ -83,6 +83,236 @@ export const isNarrowEmptyCabinet = (c: Pick<Cabinet, "width" | "depth">): boole
 export const effectiveHasBack = (c: Pick<Cabinet, "width" | "depth" | "hasBack">): boolean =>
   c.hasBack !== false && !isNarrowEmptyCabinet(c);
 
+export interface DivisionBackPanel {
+  id: string;
+  label: string;
+  boxIndex: number;
+  /** Inner opening coords in box space (x: 0..insideW, y: 0..innerH) */
+  x0: number;
+  x1: number;
+  y0: number;
+  y1: number;
+  /** Exact cut dimensions honoring back mounting mode */
+  w: number;
+  h: number;
+  atOuterLeft: boolean;
+  atOuterRight: boolean;
+  atOuterBottom: boolean;
+  atOuterTop: boolean;
+  /** Outer-box display coords (x: 0..W, y: 0..BH from box bottom) for 2D/3D previews */
+  dispX: number;
+  dispY: number;
+  dispW: number;
+  dispH: number;
+}
+
+export interface CabinetBackPlan {
+  mode: "none" | "full" | "partial";
+  totalDivisions: number;
+  enabledDivisions: number;
+  panels: DivisionBackPanel[];
+  /** Divisions explicitly turned OFF (used for open-back indicators in 2D/schematic) */
+  disabledBounds: { id: string; label: string; x0: number; x1: number; y0: number; y1: number; dispX: number; dispY: number; dispW: number; dispH: number }[];
+  isFullBack: boolean;
+}
+
+/**
+ * Resolve structural back panels for a cabinet (or one stacked box).
+ * Rule:
+ * - When cabinet `hasBack` is OFF (or narrow < 200mm) → `mode: "none"`.
+ * - When every leaf division has back ON (`hasBack !== false`) → `mode: "full"` (keeps single full sheet).
+ * - When some leaf divisions have `hasBack === false` → `mode: "partial"`, emitting sized backs
+ *   only for the remaining ON divisions using the cabinet's back material & mounting mode.
+ * - When all leaf divisions are OFF → `mode: "none"` (0 panels, 0 grooves).
+ */
+export function resolveCabinetBackPlan(
+  cab: Cabinet,
+  S: Settings,
+  opts?: { boxIndex?: number; boxRows?: RowSpec[]; boxH?: number },
+): CabinetBackPlan {
+  if (!effectiveHasBack(cab)) {
+    return { mode: "none", totalDivisions: 0, enabledDivisions: 0, panels: [], disabledBounds: [], isFullBack: false };
+  }
+  const T = S.bodyThk;
+  const method = resolveCabinetMethod(cab, S);
+  const boxIndex = opts?.boxIndex ?? 0;
+  const BH = opts?.boxH ?? boxHeight(cab, S);
+  const joint = solveCarcassJoints(cab, S, method, BH, frontThk(cab, S), backThkOf(cab, S));
+  const insideW = Math.max(0, joint.insideW);
+  const innerH = Math.max(0, BH - 2 * T);
+  const rows = opts?.boxRows ?? cab.rows;
+
+  type RawBay = {
+    id: string;
+    label: string;
+    x0: number;
+    x1: number;
+    y0: number;
+    y1: number;
+    enabled: boolean;
+  };
+  const leaves: RawBay[] = [];
+
+  const walkCols = (
+    cols: ColumnSpec[],
+    areaX: number,
+    areaW: number,
+    areaY: number,
+    areaH: number,
+    prefix: string,
+    parentEnabled: boolean,
+  ) => {
+    const lays = columnLayoutIn(areaW, cols, S);
+    lays.forEach((lay, ci) => {
+      const col = lay.col;
+      const enabled = parentEnabled && col.hasBack !== false;
+      const label = lays.length > 1 ? `${prefix}C${ci + 1}` : prefix;
+      const bx0 = areaX + lay.x;
+      const bx1 = bx0 + lay.w;
+      const nestedRows = col.rows ?? [];
+      if (nestedRows.length > 0) {
+        const total = nestedRows.reduce((sum, rr) => sum + rr.h, 0) || 1;
+        let sy = areaY;
+        nestedRows.forEach((sub, si) => {
+          const subH = (sub.h / total) * areaH;
+          walkCols(sub.columns, bx0, lay.w, sy, subH, `${label}.${si + 1}`, enabled);
+          sy += subH;
+        });
+        return;
+      }
+      leaves.push({
+        id: col.id,
+        label,
+        x0: bx0,
+        x1: bx1,
+        y0: areaY,
+        y1: areaY + areaH,
+        enabled,
+      });
+    });
+  };
+
+  let curY = 0;
+  const rowsSum = rows.reduce((sum, rr) => sum + rr.h, 0);
+  rows.forEach((row, ri) => {
+    const rh = rowsSum > 0 && innerH > 0 ? (row.h / rowsSum) * innerH : row.h;
+    walkCols(row.columns, 0, insideW, curY, rh, `R${ri + 1}`, true);
+    curY += rh;
+  });
+
+  const totalDivisions = leaves.length;
+  const enabledLeaves = leaves.filter((b) => b.enabled);
+  const disabledLeaves = leaves.filter((b) => !b.enabled);
+
+  if (totalDivisions === 0 || enabledLeaves.length === totalDivisions) {
+    return {
+      mode: "full",
+      totalDivisions,
+      enabledDivisions: enabledLeaves.length,
+      panels: [],
+      disabledBounds: [],
+      isFullBack: true,
+    };
+  }
+  if (enabledLeaves.length === 0) {
+    return {
+      mode: "none",
+      totalDivisions,
+      enabledDivisions: 0,
+      panels: [],
+      disabledBounds: disabledLeaves.map((b) => ({
+        id: b.id,
+        label: b.label,
+        x0: b.x0,
+        x1: b.x1,
+        y0: b.y0,
+        y1: b.y1,
+        dispX: T + b.x0,
+        dispY: T + b.y0,
+        dispW: Math.max(10, b.x1 - b.x0),
+        dispH: Math.max(10, b.y1 - b.y0),
+      })),
+      isFullBack: false,
+    };
+  }
+
+  const eps = 0.75;
+  const panels: DivisionBackPanel[] = enabledLeaves.map((b) => {
+    const atOuterLeft = b.x0 <= eps;
+    const atOuterRight = b.x1 >= insideW - eps;
+    const atOuterBottom = b.y0 <= eps;
+    const atOuterTop = b.y1 >= innerH - eps;
+
+    let extL = 0;
+    let extR = 0;
+    let extB = 0;
+    let extT = 0;
+    if (joint.backMode === "applied") {
+      extL = atOuterLeft ? Math.max(0, T - 1) : T / 2;
+      extR = atOuterRight ? Math.max(0, T - 1) : T / 2;
+      extB = atOuterBottom ? Math.max(0, T - 1) : T / 2;
+      extT = atOuterTop ? Math.max(0, T - 1) : T / 2;
+    } else if (joint.backMode === "grooved" || joint.backMode === "rabbeted") {
+      const gExt = Math.max(0, joint.grooveDepthMm - 0.5);
+      extL = atOuterLeft ? gExt : T / 2;
+      extR = atOuterRight ? gExt : T / 2;
+      extB = atOuterBottom ? gExt : T / 2;
+      extT = atOuterTop ? gExt : T / 2;
+    } else {
+      // inset: clean inside bay clearance
+      extL = -0.5;
+      extR = -0.5;
+      extB = -0.5;
+      extT = -0.5;
+    }
+
+    const dispX = T + b.x0 - extL;
+    const dispY = T + b.y0 - extB;
+    const w = Math.max(20, Math.round((b.x1 - b.x0 + extL + extR) * 10) / 10);
+    const h = Math.max(20, Math.round((b.y1 - b.y0 + extB + extT) * 10) / 10);
+
+    return {
+      id: b.id,
+      label: b.label,
+      boxIndex,
+      x0: b.x0,
+      x1: b.x1,
+      y0: b.y0,
+      y1: b.y1,
+      w,
+      h,
+      atOuterLeft,
+      atOuterRight,
+      atOuterBottom,
+      atOuterTop,
+      dispX,
+      dispY,
+      dispW: w,
+      dispH: h,
+    };
+  });
+
+  return {
+    mode: "partial",
+    totalDivisions,
+    enabledDivisions: enabledLeaves.length,
+    panels,
+    disabledBounds: disabledLeaves.map((b) => ({
+      id: b.id,
+      label: b.label,
+      x0: b.x0,
+      x1: b.x1,
+      y0: b.y0,
+      y1: b.y1,
+      dispX: T + b.x0,
+      dispY: T + b.y0,
+      dispW: Math.max(10, b.x1 - b.x0),
+      dispH: Math.max(10, b.y1 - b.y0),
+    })),
+    isFullBack: false,
+  };
+}
+
 /** Resolved top rail depth (mm): 80mm default for Kitchen Sink, 100mm default for 2-rail stretchers. */
 export const resolvedTopRailDepth = (c: Pick<Cabinet, "boxType" | "topRailDepth">): number =>
   typeof c.topRailDepth === "number" && Number.isFinite(c.topRailDepth) && c.topRailDepth > 0
@@ -847,22 +1077,52 @@ function buildBody(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
         noRotate: true,
       });
 
+  const backPlan = resolveCabinetBackPlan(cab, S, { boxIndex: 0, boxRows: cab.rows, boxH: BH });
+
   // Back groove / rabbet channel on sides, top, bottom when grooved or rabbeted back is active
-  if (effectiveHasBack(cab) && !notch && (joint.backMode === "grooved" || joint.backMode === "rabbeted")) {
+  if (backPlan.mode !== "none" && !notch && (joint.backMode === "grooved" || joint.backMode === "rabbeted")) {
     const gx1 = joint.backInsetFromRear;
     const gx2 = gx1 + joint.grooveWidthMm;
     if (gx2 < D - 12) {
-      sideL.grooves.push({ x1: gx1, y1: 0, x2: gx2, y2: sideL.h, width: joint.grooveWidthMm, kind: "back-groove" });
-      sideR.grooves.push({ x1: D - gx2, y1: 0, x2: D - gx1, y2: sideR.h, width: joint.grooveWidthMm, kind: "back-groove" });
-      if (!topRailsMode || gx2 < topRailD - 6) {
-        topPart.grooves.push({ x1: 0, y1: gx1, x2: topPart.w, y2: gx2, width: joint.grooveWidthMm, kind: "back-groove" });
+      if (backPlan.mode === "full") {
+        sideL.grooves.push({ x1: gx1, y1: 0, x2: gx2, y2: sideL.h, width: joint.grooveWidthMm, kind: "back-groove" });
+        sideR.grooves.push({ x1: D - gx2, y1: 0, x2: D - gx1, y2: sideR.h, width: joint.grooveWidthMm, kind: "back-groove" });
+        if (!topRailsMode || gx2 < topRailD - 6) {
+          topPart.grooves.push({ x1: 0, y1: gx1, x2: topPart.w, y2: gx2, width: joint.grooveWidthMm, kind: "back-groove" });
+        }
+        if (!bottomRailsMode || gx2 < bottomRailD - 6) {
+          bottomPart.grooves.push({ x1: 0, y1: gx1, x2: bottomPart.w, y2: gx2, width: joint.grooveWidthMm, kind: "back-groove" });
+        }
+        const bgLabel = ` · back ${joint.backMode} ${Math.round(joint.grooveWidthMm * 10) / 10}mm @ ${Math.round(gx1)}mm from rear`;
+        sideL.note += bgLabel;
+        sideR.note += bgLabel;
+      } else {
+        // Partial back: groove only the outer edge spans covered by ON divisions
+        const yOffG = joint.sideYOffset;
+        for (const p of backPlan.panels) {
+          const gy1 = clamp(T + p.y0 - yOffG, 0, sideL.h);
+          const gy2 = clamp(T + p.y1 - yOffG, gy1, sideL.h);
+          if (p.atOuterLeft && gy2 > gy1 + 1) {
+            sideL.grooves.push({ x1: gx1, y1: gy1, x2: gx2, y2: gy2, width: joint.grooveWidthMm, kind: "back-groove" });
+          }
+          if (p.atOuterRight && gy2 > gy1 + 1) {
+            sideR.grooves.push({ x1: D - gx2, y1: gy1, x2: D - gx1, y2: gy2, width: joint.grooveWidthMm, kind: "back-groove" });
+          }
+          const tx1 = clamp(p.x0 + (joint.topOver ? T : 0), 0, topPart.w);
+          const tx2 = clamp(p.x1 + (joint.topOver ? T : 0), tx1, topPart.w);
+          if (p.atOuterTop && (!topRailsMode || gx2 < topRailD - 6) && tx2 > tx1 + 1) {
+            topPart.grooves.push({ x1: tx1, y1: gx1, x2: tx2, y2: gx2, width: joint.grooveWidthMm, kind: "back-groove" });
+          }
+          const bx1 = clamp(p.x0 + (joint.bottomOver ? T : 0), 0, bottomPart.w);
+          const bx2 = clamp(p.x1 + (joint.bottomOver ? T : 0), bx1, bottomPart.w);
+          if (p.atOuterBottom && (!bottomRailsMode || gx2 < bottomRailD - 6) && bx2 > bx1 + 1) {
+            bottomPart.grooves.push({ x1: bx1, y1: gx1, x2: bx2, y2: gx2, width: joint.grooveWidthMm, kind: "back-groove" });
+          }
+        }
+        const pNote = ` · partial back ${joint.backMode} (${backPlan.enabledDivisions}/${backPlan.totalDivisions} bays)`;
+        sideL.note += pNote;
+        sideR.note += pNote;
       }
-      if (!bottomRailsMode || gx2 < bottomRailD - 6) {
-        bottomPart.grooves.push({ x1: 0, y1: gx1, x2: bottomPart.w, y2: gx2, width: joint.grooveWidthMm, kind: "back-groove" });
-      }
-      const bgLabel = ` · back ${joint.backMode} ${Math.round(joint.grooveWidthMm * 10) / 10}mm @ ${Math.round(gx1)}mm from rear`;
-      sideL.note += bgLabel;
-      sideR.note += bgLabel;
     }
   }
 
@@ -892,8 +1152,8 @@ function buildBody(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
     });
   }
 
-  // ---- back panel ----
-  if (effectiveHasBack(cab)) {
+  // ---- back panel (full single sheet when all divisions ON, split per-division when any OFF) ----
+  if (backPlan.mode !== "none") {
     const plyBack = cab.backMaterial === "plywood";
     const backT = plyBack ? T : S.backThk;
     const modeNote =
@@ -904,20 +1164,39 @@ function buildBody(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
           : joint.backMode === "inset"
             ? " · inset"
             : "";
-    mk({
-      panelKey: "back",
-      name: "Back",
-      w: joint.backW,
-      h: joint.backH,
-      material: plyBack ? "plywood" : "back",
-      thickness: backT,
-      matId: cabinetPly.id,
-      grain: cabinetPly.solid !== true,
-      noRotate: true,
-      note: plyBack
-        ? `full cabinet back · PLYWOOD ${backT}mm · follows ${cabinetPly.name}${cabinetPly.solid !== true ? " · grain locked" : ""}${modeNote}`
-        : `full cabinet back · follows ${cabinetPly.name} · ${S.backThk}mm${cabinetPly.solid !== true ? " · grain locked" : ""}${modeNote}`,
-    });
+    if (backPlan.mode === "full") {
+      mk({
+        panelKey: "back",
+        name: "Back",
+        w: joint.backW,
+        h: joint.backH,
+        material: plyBack ? "plywood" : "back",
+        thickness: backT,
+        matId: cabinetPly.id,
+        grain: cabinetPly.solid !== true,
+        noRotate: true,
+        note: plyBack
+          ? `full cabinet back · PLYWOOD ${backT}mm · follows ${cabinetPly.name}${cabinetPly.solid !== true ? " · grain locked" : ""}${modeNote}`
+          : `full cabinet back · follows ${cabinetPly.name} · ${S.backThk}mm${cabinetPly.solid !== true ? " · grain locked" : ""}${modeNote}`,
+      });
+    } else {
+      for (const p of backPlan.panels) {
+        mk({
+          panelKey: `back:${p.id}`,
+          name: `Back ${p.label}`,
+          w: p.w,
+          h: p.h,
+          material: plyBack ? "plywood" : "back",
+          thickness: backT,
+          matId: cabinetPly.id,
+          grain: cabinetPly.solid !== true,
+          noRotate: true,
+          note: plyBack
+            ? `partial division back ${p.label} (${backPlan.enabledDivisions}/${backPlan.totalDivisions}) · PLYWOOD ${backT}mm · follows ${cabinetPly.name}${cabinetPly.solid !== true ? " · grain locked" : ""}${modeNote}`
+            : `partial division back ${p.label} (${backPlan.enabledDivisions}/${backPlan.totalDivisions}) · follows ${cabinetPly.name} · ${S.backThk}mm${cabinetPly.solid !== true ? " · grain locked" : ""}${modeNote}`,
+        });
+      }
+    }
   }
 
   // ---- rows & columns ----
@@ -1089,18 +1368,45 @@ function buildStackedBody(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
       noRotate: true,
     });
 
+    // rows belonging to this box
+    const rows = cab.rows.map((r, i) => ({ r, i })).filter(({ r }) => (r.box ?? 0) === bi);
+    const boxBackPlan = resolveCabinetBackPlan(cab, S, {
+      boxIndex: bi,
+      boxRows: rows.map(({ r }) => r),
+      boxH: bh,
+    });
+
     // Back groove / rabbet channel on sides, top, bottom when grooved or rabbeted back is active
-    if (effectiveHasBack(cab) && (joint.backMode === "grooved" || joint.backMode === "rabbeted")) {
+    if (boxBackPlan.mode !== "none" && (joint.backMode === "grooved" || joint.backMode === "rabbeted")) {
       const gx1 = joint.backInsetFromRear;
       const gx2 = gx1 + joint.grooveWidthMm;
       if (gx2 < D - 12) {
-        sideL.grooves.push({ x1: gx1, y1: 0, x2: gx2, y2: sideL.h, width: joint.grooveWidthMm, kind: "back-groove" });
-        sideR.grooves.push({ x1: D - gx2, y1: 0, x2: D - gx1, y2: sideR.h, width: joint.grooveWidthMm, kind: "back-groove" });
-        topPart.grooves.push({ x1: 0, y1: gx1, x2: topPart.w, y2: gx2, width: joint.grooveWidthMm, kind: "back-groove" });
-        bottomPart.grooves.push({ x1: 0, y1: gx1, x2: bottomPart.w, y2: gx2, width: joint.grooveWidthMm, kind: "back-groove" });
-        const bgLabel = ` · back ${joint.backMode} ${Math.round(joint.grooveWidthMm * 10) / 10}mm @ ${Math.round(gx1)}mm from rear`;
-        sideL.note += bgLabel;
-        sideR.note += bgLabel;
+        if (boxBackPlan.mode === "full") {
+          sideL.grooves.push({ x1: gx1, y1: 0, x2: gx2, y2: sideL.h, width: joint.grooveWidthMm, kind: "back-groove" });
+          sideR.grooves.push({ x1: D - gx2, y1: 0, x2: D - gx1, y2: sideR.h, width: joint.grooveWidthMm, kind: "back-groove" });
+          topPart.grooves.push({ x1: 0, y1: gx1, x2: topPart.w, y2: gx2, width: joint.grooveWidthMm, kind: "back-groove" });
+          bottomPart.grooves.push({ x1: 0, y1: gx1, x2: bottomPart.w, y2: gx2, width: joint.grooveWidthMm, kind: "back-groove" });
+          const bgLabel = ` · back ${joint.backMode} ${Math.round(joint.grooveWidthMm * 10) / 10}mm @ ${Math.round(gx1)}mm from rear`;
+          sideL.note += bgLabel;
+          sideR.note += bgLabel;
+        } else {
+          const yOffG = joint.sideYOffset;
+          for (const p of boxBackPlan.panels) {
+            const gy1 = clamp(T + p.y0 - yOffG, 0, sideL.h);
+            const gy2 = clamp(T + p.y1 - yOffG, gy1, sideL.h);
+            if (p.atOuterLeft && gy2 > gy1 + 1) sideL.grooves.push({ x1: gx1, y1: gy1, x2: gx2, y2: gy2, width: joint.grooveWidthMm, kind: "back-groove" });
+            if (p.atOuterRight && gy2 > gy1 + 1) sideR.grooves.push({ x1: D - gx2, y1: gy1, x2: D - gx1, y2: gy2, width: joint.grooveWidthMm, kind: "back-groove" });
+            const tx1 = clamp(p.x0 + (joint.topOver ? T : 0), 0, topPart.w);
+            const tx2 = clamp(p.x1 + (joint.topOver ? T : 0), tx1, topPart.w);
+            if (p.atOuterTop && tx2 > tx1 + 1) topPart.grooves.push({ x1: tx1, y1: gx1, x2: tx2, y2: gx2, width: joint.grooveWidthMm, kind: "back-groove" });
+            const bx1 = clamp(p.x0 + (joint.bottomOver ? T : 0), 0, bottomPart.w);
+            const bx2 = clamp(p.x1 + (joint.bottomOver ? T : 0), bx1, bottomPart.w);
+            if (p.atOuterBottom && bx2 > bx1 + 1) bottomPart.grooves.push({ x1: bx1, y1: gx1, x2: bx2, y2: gx2, width: joint.grooveWidthMm, kind: "back-groove" });
+          }
+          const pNote = ` · partial back ${joint.backMode} (${boxBackPlan.enabledDivisions}/${boxBackPlan.totalDivisions} bays)`;
+          sideL.note += pNote;
+          sideR.note += pNote;
+        }
       }
     }
 
@@ -1129,7 +1435,7 @@ function buildStackedBody(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
       });
     }
 
-    if (effectiveHasBack(cab)) {
+    if (boxBackPlan.mode !== "none") {
       // per-box back — honors joint.backW / joint.backH (applied, grooved, rabbeted, inset)
       const plyBack = cab.backMaterial === "plywood";
       const backT = plyBack ? T : S.backThk;
@@ -1141,23 +1447,39 @@ function buildStackedBody(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
             : joint.backMode === "inset"
               ? " · inset"
               : "";
-      mk({
-        name: `Back${bTag}`,
-        w: joint.backW,
-        h: joint.backH,
-        material: plyBack ? "plywood" : "back",
-        thickness: backT,
-        matId: cabinetPly.id,
-        grain: cabinetPly.solid !== true,
-        noRotate: true,
-        note: plyBack
-          ? `box ${bi + 1} back · PLYWOOD ${backT}mm · follows ${cabinetPly.name}${cabinetPly.solid !== true ? " · grain locked" : ""}${modeNote}`
-          : `box ${bi + 1} back · follows ${cabinetPly.name}${cabinetPly.solid !== true ? " · grain locked" : ""}${modeNote}`,
-      });
+      if (boxBackPlan.mode === "full") {
+        mk({
+          name: `Back${bTag}`,
+          w: joint.backW,
+          h: joint.backH,
+          material: plyBack ? "plywood" : "back",
+          thickness: backT,
+          matId: cabinetPly.id,
+          grain: cabinetPly.solid !== true,
+          noRotate: true,
+          note: plyBack
+            ? `box ${bi + 1} back · PLYWOOD ${backT}mm · follows ${cabinetPly.name}${cabinetPly.solid !== true ? " · grain locked" : ""}${modeNote}`
+            : `box ${bi + 1} back · follows ${cabinetPly.name}${cabinetPly.solid !== true ? " · grain locked" : ""}${modeNote}`,
+        });
+      } else {
+        for (const p of boxBackPlan.panels) {
+          mk({
+            panelKey: `back:${bi}:${p.id}`,
+            name: `Back ${p.label}${bTag}`,
+            w: p.w,
+            h: p.h,
+            material: plyBack ? "plywood" : "back",
+            thickness: backT,
+            matId: cabinetPly.id,
+            grain: cabinetPly.solid !== true,
+            noRotate: true,
+            note: plyBack
+              ? `box ${bi + 1} partial back ${p.label} (${boxBackPlan.enabledDivisions}/${boxBackPlan.totalDivisions}) · PLYWOOD ${backT}mm · follows ${cabinetPly.name}${cabinetPly.solid !== true ? " · grain locked" : ""}${modeNote}`
+              : `box ${bi + 1} partial back ${p.label} (${boxBackPlan.enabledDivisions}/${boxBackPlan.totalDivisions}) · follows ${cabinetPly.name} · ${S.backThk}mm${cabinetPly.solid !== true ? " · grain locked" : ""}${modeNote}`,
+          });
+        }
+      }
     }
-
-    // rows belonging to this box
-    const rows = cab.rows.map((r, i) => ({ r, i })).filter(({ r }) => (r.box ?? 0) === bi);
     let y0 = 0;
     rows.forEach(({ r, i }, idx) => {
       const lays = columnLayout(cab, r, S);

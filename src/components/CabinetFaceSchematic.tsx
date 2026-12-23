@@ -532,6 +532,34 @@ export const CabinetFaceSchematic = memo(function CabinetFaceSchematic({
                       stroke={isSelected || isDirectTarget ? accentAmber : cellStrokeBase}
                       strokeWidth={isSelected ? 1.6 : 0.9}
                     />
+                    {cabinet.hasBack !== false && col.hasBack === false && (
+                      <g pointerEvents="none">
+                        <rect
+                          x={cx + 2}
+                          y={svgTop + 2}
+                          width={Math.max(2, cw - 4)}
+                          height={Math.max(2, svgHeight - 4)}
+                          fill="none"
+                          stroke={mutedText}
+                          strokeWidth="0.75"
+                          strokeDasharray="3 2"
+                          opacity="0.75"
+                        />
+                        {cw >= 38 && svgHeight >= 26 && (
+                          <text
+                            x={cx + cw / 2}
+                            y={svgTop + svgHeight - 4}
+                            textAnchor="middle"
+                            fill={mutedText}
+                            fontSize="5.8"
+                            fontFamily="monospace"
+                            opacity="0.85"
+                          >
+                            OPEN BACK
+                          </text>
+                        )}
+                      </g>
+                    )}
 
                     {/* Hanging Rail */}
                     {col.rail && col.rail !== "off" && (

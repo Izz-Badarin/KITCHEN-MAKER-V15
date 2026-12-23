@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlignHorizontalJustifyStart,
   AlertTriangle,
   ArrowDownUp,
   Box,
@@ -22,9 +23,10 @@ import {
   Undo2,
   Wrench,
 } from "lucide-react";
-import type { Cabinet, ColumnSpec, CoverPanel, DrawerSpec, DoorSpec, RowSpec, Settings } from "../types";
+import type { Cabinet, CabinetRun, ColumnSpec, CoverPanel, DrawerSpec, DoorSpec, ProjectInfo, RowSpec, Settings } from "../types";
 import { AVAILABLE_DRAWER_DEPTHS, duplicateCabinet, HINGE_BRANDS, mkColumn, mkDoor, mkDrawer, nextCopyName, plyMaterialById, plyMaterialsOf, recommendedShelves, resolveDrawerProfile, selectableDrawerProfiles, shelfGap, slideDepthForCabinet, TYPE_META, uid, type LibraryItem } from "../lib/defaults";
-import { appliedBackThickness, boxHeight, carcassDepth, columnFaceWidth, columnHasDrawers, columnLayout, coverPanelDims, coverSpanWidth, DEFAULT_SINK_RAIL_DEPTH_MM, DEFAULT_STRETCHER_RAIL_DEPTH_MM, doorDims, drawerBank, drawerSettingsFor, effectiveHingeCount, generateCabinetParts, isCorner, isNarrowEmptyCabinet, isNotched, kickH, kitchenHiddenDeductMm, railShelfYs, resolvedBottomRailDepth, resolvedTopRailDepth, stackOn, stackedHeights, totalCabinetDepth, validateCabinet } from "../lib/model";
+import { appliedBackThickness, boxHeight, carcassDepth, columnFaceWidth, columnHasDrawers, columnLayout, coverPanelDims, coverSpanWidth, DEFAULT_SINK_RAIL_DEPTH_MM, DEFAULT_STRETCHER_RAIL_DEPTH_MM, doorDims, drawerBank, drawerSettingsFor, effectiveHingeCount, generateCabinetParts, isCorner, isNarrowEmptyCabinet, isNotched, kickH, kitchenHiddenDeductMm, railShelfYs, resolveCabinetBackPlan, resolvedBottomRailDepth, resolvedTopRailDepth, stackOn, stackedHeights, totalCabinetDepth, validateCabinet } from "../lib/model";
+import { CabinetRunAlignModal } from "../components/CabinetRunAlignModal";
 import { MATERIAL_LABEL } from "../types";
 import { assignDrawerProfile } from "../lib/drawerHardware";
 import { appendStackedBox, manualShelfPositions, remainingSectionHeight, removeStackedBox, resizeRowsToTarget, splitColumnIntoRows, splitRowsAcrossBoxes } from "../lib/editCabinet";
@@ -214,6 +216,9 @@ export function EditTab({
   onToggleDims,
   inspectorCollapsed: controlledInspectorCollapsed,
   onToggleInspector,
+  project,
+  setProject,
+  setCabinets,
 }: {
   cabinets: Cabinet[];
   settings: Settings;
@@ -242,6 +247,9 @@ export function EditTab({
   onToggleDims?: () => void;
   inspectorCollapsed?: boolean;
   onToggleInspector?: () => void;
+  project?: ProjectInfo;
+  setProject?: React.Dispatch<React.SetStateAction<ProjectInfo>>;
+  setCabinets?: (fn: (c: Cabinet[]) => Cabinet[]) => void;
 }) {
   const cab = cabinets.find((c) => c.id === selectedId) ?? cabinets[0] ?? null;
   const cabId = cab?.id ?? null;
@@ -294,6 +302,7 @@ export function EditTab({
   const { t: ti } = useI18n();
   const [templateOpen, setTemplateOpen] = useState(false);
   const [swapOpen, setSwapOpen] = useState(false);
+  const [runAlignOpen, setRunAlignOpen] = useState(false);
   const [templateName, setTemplateName] = useState("");
   const [history, setHistory] = useState<{ past: Cabinet[]; future: Cabinet[] }>({ past: [], future: [] });
   const lastHistoryPushRef = useRef<{ cabId: string; ts: number }>({ cabId: "", ts: 0 });
@@ -1344,18 +1353,88 @@ export function EditTab({
                         ))}
                       </div>
                     </PropRow>
-                    {cab.hasBack !== false && (
-                      <PropRow label="Back material">
-                        <Seg
-                          options={[
-                            { v: "veneer", l: `Veneer ${settings.backThk}mm` },
-                            { v: "plywood", l: `Ply ${settings.bodyThk}mm` },
-                          ]}
-                          value={cab.backMaterial === "plywood" ? "plywood" : "veneer"}
-                          onChange={(v) => updateCabinet(cab.id, (c) => ({ ...c, backMaterial: v as Cabinet["backMaterial"] }))}
-                        />
-                      </PropRow>
-                    )}
+                    {cab.hasBack !== false && (() => {
+                      const backPlan = resolveCabinetBackPlan(cab, settings);
+                      return (
+                        <PropRow label="Back material">
+                          <div className="space-y-1">
+                            <Seg
+                              options={[
+                                { v: "veneer", l: `Veneer ${settings.backThk}mm` },
+                                { v: "plywood", l: `Ply ${settings.bodyThk}mm` },
+                              ]}
+                              value={cab.backMaterial === "plywood" ? "plywood" : "veneer"}
+                              onChange={(v) => updateCabinet(cab.id, (c) => ({ ...c, backMaterial: v as Cabinet["backMaterial"] }))}
+                            />
+                            <div className="font-mono text-[10px] tabular-nums text-ink-400">
+                              {backPlan.mode === "full"
+                                ? backPlan.totalDivisions > 1
+                                  ? `Full back · all ${backPlan.totalDivisions} divisions`
+                                  : "Full back panel"
+                                : backPlan.mode === "partial"
+                                  ? `Partial back · ${backPlan.enabledDivisions}/${backPlan.totalDivisions} divisions`
+                                  : "No back · all divisions turned off"}
+                            </div>
+                          </div>
+                        </PropRow>
+                      );
+                    })()}
+                    {project && setProject && setCabinets && (() => {
+                      const runs = project.cabinetRuns ?? [];
+                      const currentRun = runs.find((r) => r.cabinetIds.includes(cab.id)) ?? null;
+                      return (
+                        <PropRow label="Side-by-Side Run">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <select
+                              aria-label="Assign cabinet to side-by-side run"
+                              className="inp !w-auto min-w-[120px] flex-1 !py-1 text-[11px]"
+                              value={currentRun?.id ?? ""}
+                              onChange={(e) => {
+                                const targetId = e.target.value;
+                                if (targetId === "__new__") {
+                                  const created: CabinetRun = {
+                                    id: uid(),
+                                    name: `Run ${runs.length + 1}`,
+                                    cabinetIds: [cab.id],
+                                    toleranceMm: 40,
+                                    lockAnchors: true,
+                                  };
+                                  setProject((prev) => ({
+                                    ...prev,
+                                    cabinetRuns: [...(prev.cabinetRuns ?? []), created],
+                                  }));
+                                  emitToast(`Created ${created.name} with ${cab.name}.`, "ok");
+                                  return;
+                                }
+                                setProject((prev) => ({
+                                  ...prev,
+                                  cabinetRuns: (prev.cabinetRuns ?? []).map((r) => {
+                                    const without = r.cabinetIds.filter((cid) => cid !== cab.id);
+                                    if (r.id === targetId) return { ...r, cabinetIds: [...without, cab.id] };
+                                    return { ...r, cabinetIds: without };
+                                  }),
+                                }));
+                              }}
+                            >
+                              <option value="">None (unlinked)</option>
+                              {runs.map((r) => (
+                                <option key={r.id} value={r.id}>
+                                  {r.name} ({r.cabinetIds.length})
+                                </option>
+                              ))}
+                              <option value="__new__">+ New run…</option>
+                            </select>
+                            <Btn
+                              size="sm"
+                              onClick={() => setRunAlignOpen(true)}
+                              title="Group neighboring cabinets and align shelves onto shared floor-datum lines"
+                            >
+                              <AlignHorizontalJustifyStart size={12} /> Align Shelves…
+                            </Btn>
+                          </div>
+                        </PropRow>
+                      );
+                    })()}
                     <PropRow label="Material">
                       <div className="flex items-center gap-1.5">
                         <select
@@ -1987,6 +2066,19 @@ export function EditTab({
         </div>
       </div>
       )}
+      {project && setProject && setCabinets && (
+        <CabinetRunAlignModal
+          open={runAlignOpen}
+          onClose={() => setRunAlignOpen(false)}
+          cabinets={cabinets}
+          settings={settings}
+          project={project}
+          setProject={setProject}
+          setCabinets={setCabinets}
+          initialRunId={project.cabinetRuns?.find((r) => r.cabinetIds.includes(cab.id))?.id ?? null}
+          activeCabinetId={cab.id}
+        />
+      )}
     </div>
   );
 }
@@ -2118,6 +2210,22 @@ function ColumnEditor({
         <Btn size="sm" title="Copy this column" onClick={() => setClipboard({ kind: "column", col: { ...col, id: uid() } })}>
           <Copy size={11} />
         </Btn>
+        {cab.hasBack !== false && (r.columns.length > 1 || cab.rows.length > 1 || (col.rows?.length ?? 0) > 0) && (
+          <label
+            className="inline-flex items-center gap-1 cursor-pointer rounded-md border border-slate-200 dark:border-white/10 px-2 py-0.5 text-[11px]"
+            title="Include structural back panel behind this division (turning off emits sized backs only for the remaining ON divisions)"
+          >
+            <input
+              type="checkbox"
+              className="chk !h-3 !w-3"
+              checked={col.hasBack !== false}
+              onChange={(e) => patchCol(r.id, col.id, { hasBack: e.target.checked })}
+            />
+            <span className={col.hasBack === false ? "text-amber-700 dark:text-amber-300 font-medium" : "text-ink-300"}>
+              Back
+            </span>
+          </label>
+        )}
         {clipboard && (
           <Btn size="sm" variant="ok" title="Paste column" onClick={() => setRows((rs) => rs.map((x) => (x.id === r.id ? { ...x, columns: [...x.columns, { ...clipboard.col, id: uid() }] } : x)))}>
             <ClipboardPaste size={11} />
