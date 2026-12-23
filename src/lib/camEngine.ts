@@ -177,6 +177,7 @@ export function recognizePartOperations(
     const isHingeScrew = hole.kind === "hinge-screw";
     const isHinge = !isHingeScrew && (hole.kind === "hinge" || Math.abs(hole.dia - 35) <= 1);
     const isShelf = hole.kind === "shelf";
+    const isRail = hole.kind === "rail";
     const isFitting = hole.kind === "fitting";
     const isThrough = hole.kind === "through" || hole.depth >= part.thickness - 0.1;
 
@@ -210,13 +211,15 @@ export function recognizePartOperations(
         ? `Hinge Screw Ø${hole.dia}`
         : hole.kind === "through"
           ? `Through Bore Ø${hole.dia}`
-          : isShelf
-            ? `Shelf Pin Ø${hole.dia}`
-            : isFitting
-              ? `Fitting Ø${hole.dia}`
-              : hole.kind === "slide"
-                ? `Slide Bore Ø${hole.dia}`
-                : `Bore Ø${hole.dia}`;
+          : isRail
+            ? `Rail Bracket Ø${hole.dia}`
+            : isShelf
+              ? `Shelf Pin Ø${hole.dia}`
+              : isFitting
+                ? `Fitting Ø${hole.dia}`
+                : hole.kind === "slide"
+                  ? `Slide Bore Ø${hole.dia}`
+                  : `Bore Ø${hole.dia}`;
 
     const opId = `${partKey}::hole-${index}`;
     ops.push(applyOverride({

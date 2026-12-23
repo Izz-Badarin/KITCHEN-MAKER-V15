@@ -912,8 +912,8 @@ export function resolveCutBitFromGap(partClearance: number | undefined): 4 | 6 |
   if (typeof partClearance !== "number" || !Number.isFinite(partClearance)) return null;
   if (Math.abs(partClearance - 4.01) <= 0.05) return 4;
   if (Math.abs(partClearance - 6.01) <= 0.05) return 6;
-  if (partClearance >= 4 && partClearance < 5.5) return 4;
-  if (partClearance >= 6 && partClearance < 7.5) return 6;
+  if (partClearance >= 4 && partClearance < 5.96) return 4;
+  if (partClearance >= 5.96 && partClearance < 7.5) return 6;
   return null;
 }
 

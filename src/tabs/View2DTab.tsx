@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, FileImage, Layers2, Maximize2, Paintbrush, RotateCcw, RotateCw, Ruler, X, ZoomIn, ZoomOut } from "lucide-react";
 import type { Cabinet, PanelItem, Settings } from "../types";
-import { backThkOf, collectDoorObstacleBands, columnFaceWidth, columnHasDrawers, columnLayout, coverPanelDims, doorDims, drawerBank, effectiveHasBack, effectiveHingeCount, hingeCupYs, isCorner, isNarrowEmptyCabinet, kickH, mdfBanded, railShelfYs, resolveHiddenDrawerBox, resolvedBottomRailDepth, resolvedTopRailDepth, solveMdfHingePositions, stackOn, stackedHeights } from "../lib/model";
+import { appliedBackThickness, backThkOf, collectDoorObstacleBands, columnFaceWidth, columnHasDrawers, columnLayout, coverPanelDims, doorDims, drawerBank, effectiveHasBack, effectiveHingeCount, hingeCupYs, isCorner, isNarrowEmptyCabinet, kickH, mdfBanded, railShelfYs, resolveHiddenDrawerBox, resolvedBottomRailDepth, resolvedTopRailDepth, solveMdfHingePositions, stackOn, stackedHeights, totalCabinetDepth } from "../lib/model";
 import { Btn, Empty } from "../components/ui";
 import { CabinetMaterialStudio } from "../components/CabinetMaterialStudio";
 import { downloadRaw, frontElevationDxf, frontElevationHtml, openPrintWindow } from "../lib/export";
@@ -1689,7 +1689,7 @@ export function buildSideSvg(cabs: Cabinet[], S: Settings, panels: PanelItem[] =
 
   // metrics — horizontal extent = depths (cabinets) + panel thicknesses
   const W = 1400, H = 720, padL = 110, padR = 130, padT = 96, padB = 110;
-  const minXRaw = Math.min(...pos.map((p) => p.x), ...ppos.map((p) => p.x), 0);
+  const minXRaw = Math.min(...pos.map((p) => p.x - appliedBackThickness(p.cab, S)), ...ppos.map((p) => p.x), 0);
   const maxXRaw = Math.max(...pos.map((p) => p.x + p.cab.depth), ...ppos.map((p) => p.x + thkOf(p.pn)), 1);
   const maxHRaw = Math.max(...pos.map((p) => p.y + p.cab.height), ...ppos.map((p) => (p.y ?? 0) + p.pn.h), 1);
   const minX = Number.isFinite(minXRaw) ? minXRaw : 0;
@@ -1707,28 +1707,29 @@ export function buildSideSvg(cabs: Cabinet[], S: Settings, panels: PanelItem[] =
   for (let gx = 0; gx <= W; gx += 50) out += `<line x1="${gx}" y1="0" x2="${gx}" y2="${H}" stroke="${pal.grid}"/>`;
   out += `<line x1="0" y1="${base}" x2="${W}" y2="${base}" stroke="${pal.floor}" stroke-width="2"/>`;
   out += `<text x="${W / 2}" y="26" fill="${pal.sideTitle}" font-size="15" font-weight="700" text-anchor="middle">DEPTH (SIDE) VIEW — rear at LEFT · front at RIGHT · true depth</text>`;
-  out += `<text x="${W / 2}" y="44" fill="${pal.sideSub}" font-size="10" text-anchor="middle">left side viewed · kick recess, veneer back, overlay front and covers shown to scale</text>`;
+  out += `<text x="${W / 2}" y="44" fill="${pal.sideSub}" font-size="10" text-anchor="middle">left side viewed · kick recess, veneer back (+total depth), overlay front and covers shown to scale</text>`;
 
   pos.forEach((p, ci) => {
     const cab = p.cab;
     const kick = kickH(cab, S);
     const D = cab.depth;
-    const Hc = cab.height;
+    const backAdd = appliedBackThickness(cab, S);
     const frontThk = cab.hasFronts !== false ? S.mdfThk : 0;
-    const bodyD = Math.max(20, D - frontThk);
+    const Hc = cab.height;
+    const bodyD = D;
     const x = left + (p.x - minX) * sc;
     const floor = base - p.y * sc;
     const top = floor - Hc * sc;
     const dw = D * sc;
     const bodyW = bodyD * sc;
 
-    // silhouette (carcass) — amber outline like the front view
+    // silhouette (carcass) — exact entered carcass depth (e.g. 575mm)
     out += `<rect x="${f(x)}" y="${f(top)}" width="${f(dw)}" height="${f(Hc * sc)}" fill="${pal.carcassFill}" stroke="${pal.carcassStroke}" stroke-width="1.6"/>`;
-    // back at the rear — thin veneer sheet, or full plywood thickness when this
-    // cabinet's back material is switched to plywood (matches the cut part)
+    // back at the rear — applied veneer adds behind the carcass (total = 575 + 5 = 580mm)
     if (effectiveHasBack(cab)) {
       const backT = backThkOf(cab, S);
-      out += `<rect x="${f(x)}" y="${f(top)}" width="${f(backT * sc)}" height="${f((Hc - kick) * sc)}" fill="${pal.backStrip}" stroke="${pal.floor}" stroke-width="0.7"/>`;
+      const backX = backAdd > 0 ? x - backT * sc : x;
+      out += `<rect x="${f(backX)}" y="${f(top)}" width="${f(backT * sc)}" height="${f((Hc - kick) * sc)}" fill="${pal.backStrip}" stroke="${pal.floor}" stroke-width="0.7"/>`;
     }
     // structural top/bottom cross-section (Full / 2-Rail Stretchers / 3-Part Kitchen Sink)
     {
@@ -1786,7 +1787,7 @@ export function buildSideSvg(cabs: Cabinet[], S: Settings, panels: PanelItem[] =
     if (frontThk > 0) {
       out += `<rect x="${f(x + bodyW)}" y="${f(top)}" width="${f(frontThk * sc)}" height="${f((Hc - kick) * sc)}" fill="${pal.doorFill}" stroke="${pal.doorStroke}" stroke-width="1"/>`;
       const full = cab.fullDoor && cab.fullDoor !== "off";
-      out += `<text x="${f(x + dw + 6)}" y="${f(top + (Hc - kick) * sc * 0.4)}" fill="${pal.doorText}" font-size="7.5" transform="rotate(-90 ${f(x + dw + 6)} ${f(top + (Hc - kick) * sc * 0.4)})" text-anchor="middle">${full ? (String(cab.fullDoor).startsWith("glass") ? "GLASS" : "FULL DOOR") : "FRONTS"}</text>`;
+      out += `<text x="${f(x + bodyW + frontThk * sc + 6)}" y="${f(top + (Hc - kick) * sc * 0.4)}" fill="${pal.doorText}" font-size="7.5" transform="rotate(-90 ${f(x + bodyW + frontThk * sc + 6)} ${f(top + (Hc - kick) * sc * 0.4)})" text-anchor="middle">${full ? (String(cab.fullDoor).startsWith("glass") ? "GLASS" : "FULL DOOR") : "FRONTS"}</text>`;
     }
     // toe kick recess: board face 75mm behind the cabinet outer depth D
     if (kick > 0) {
@@ -1846,8 +1847,10 @@ export function buildSideSvg(cabs: Cabinet[], S: Settings, panels: PanelItem[] =
       isCorner(cab.type) && cab.cornerSpec?.style !== "blindBase"
         ? ` · ${cab.cornerSpec?.constructionMethod === "h-minus-33" ? `H−${Math.round(S.bodyThk * 2 * 10) / 10} (full T/B)` : `W−${Math.round(S.bodyThk * 2 * 10) / 10} (inset T/B)`}`
         : "";
+    const totalD = totalCabinetDepth(cab, S);
+    const sideDepthLabel = backAdd > 0 ? `D ${Math.round(totalD * 10) / 10} (${Math.round(D)}+${Math.round(backAdd)})` : `D ${Math.round(D)}`;
     out += `<text x="${f(x + dw / 2)}" y="${f(top - 26)}" fill="${pal.titleColor}" font-size="13" font-weight="700" text-anchor="middle">${esc(cab.name)}${cab.qty > 1 ? ` ×${cab.qty}` : ""} · ${esc(sideTypeTag)}</text>`;
-    out += `<text x="${f(x + dw / 2)}" y="${f(top - 10)}" fill="${pal.subLabelColor}" font-size="9.5" text-anchor="middle">D ${Math.round(D)} × H ${Math.round(Hc)} · W ${Math.round(cab.width)}${sideCornerTag}${sideRailNote}${!effectiveHasBack(cab) ? " · NO BACK" : ""}</text>`;
+    out += `<text x="${f(x + dw / 2)}" y="${f(top - 10)}" fill="${pal.subLabelColor}" font-size="9.5" text-anchor="middle">${sideDepthLabel} × H ${Math.round(Hc)} · W ${Math.round(cab.width)}${sideCornerTag}${sideRailNote}${!effectiveHasBack(cab) ? " · NO BACK" : ""}</text>`;
     out += dim(x, floor + 30, x + dw, floor + 30, `${Math.round(D)}`, pal.dimMain);
     if (ci === pos.length - 1) out += dim(x + dw + 24, floor, x + dw + 24, top, `${Math.round(Hc)}`, pal.dimHeight, "v");
   });

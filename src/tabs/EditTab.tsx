@@ -24,7 +24,7 @@ import {
 } from "lucide-react";
 import type { Cabinet, ColumnSpec, CoverPanel, DrawerSpec, DoorSpec, RowSpec, Settings } from "../types";
 import { AVAILABLE_DRAWER_DEPTHS, duplicateCabinet, HINGE_BRANDS, mkColumn, mkDoor, mkDrawer, nextCopyName, plyMaterialById, plyMaterialsOf, recommendedShelves, resolveDrawerProfile, selectableDrawerProfiles, shelfGap, slideDepthForCabinet, TYPE_META, uid, type LibraryItem } from "../lib/defaults";
-import { boxHeight, carcassDepth, columnFaceWidth, columnHasDrawers, columnLayout, coverPanelDims, coverSpanWidth, DEFAULT_SINK_RAIL_DEPTH_MM, DEFAULT_STRETCHER_RAIL_DEPTH_MM, doorDims, drawerBank, drawerSettingsFor, effectiveHingeCount, generateCabinetParts, isCorner, isNarrowEmptyCabinet, isNotched, kickH, kitchenHiddenDeductMm, railShelfYs, resolvedBottomRailDepth, resolvedTopRailDepth, stackOn, stackedHeights, validateCabinet } from "../lib/model";
+import { appliedBackThickness, boxHeight, carcassDepth, columnFaceWidth, columnHasDrawers, columnLayout, coverPanelDims, coverSpanWidth, DEFAULT_SINK_RAIL_DEPTH_MM, DEFAULT_STRETCHER_RAIL_DEPTH_MM, doorDims, drawerBank, drawerSettingsFor, effectiveHingeCount, generateCabinetParts, isCorner, isNarrowEmptyCabinet, isNotched, kickH, kitchenHiddenDeductMm, railShelfYs, resolvedBottomRailDepth, resolvedTopRailDepth, stackOn, stackedHeights, totalCabinetDepth, validateCabinet } from "../lib/model";
 import { MATERIAL_LABEL } from "../types";
 import { assignDrawerProfile } from "../lib/drawerHardware";
 import { appendStackedBox, manualShelfPositions, remainingSectionHeight, removeStackedBox, resizeRowsToTarget, splitColumnIntoRows, splitRowsAcrossBoxes } from "../lib/editCabinet";
@@ -584,11 +584,12 @@ export function EditTab({
             })()}
             <span className="text-ink-500">·</span>
             <span className="font-mono tabular-nums text-ink-300">
-              {cab.width} × {cab.height} × {cab.depth} mm
+              {cab.width} × {cab.height} × {Math.round(totalCabinetDepth(cab, settings) * 10) / 10} mm
             </span>
             <span className="text-ink-500 hidden sm:inline">·</span>
             <span className="font-mono tabular-nums text-ink-400 hidden sm:inline">
-              carcass {Math.round(carcassDepth(cab, settings))} mm
+              carcass {Math.round(carcassDepth(cab, settings) * 10) / 10} mm
+              {appliedBackThickness(cab, settings) > 0 ? ` + ${Math.round(appliedBackThickness(cab, settings) * 10) / 10} back` : ""}
             </span>
             <span className="text-ink-500">·</span>
             <span

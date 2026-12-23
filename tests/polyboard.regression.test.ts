@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { BLUM_PROFILE_ID, DEFAULT_SETTINGS, makeCabinet, migrateSettings, mkColumn, mkDrawer, recommendedShelves, sameConfig } from "../src/lib/defaults";
-import { allParts, allPartsMerged, allProjectPartsMerged, boxHeight, carcassDepth, drawerBoxDims, effectiveCarcassDepth, generateCabinetParts, kickH, validateCabinet } from "../src/lib/model";
+import { allParts, allPartsMerged, allProjectPartsMerged, boxHeight, carcassDepth, drawerBoxDims, effectiveCarcassDepth, generateCabinetParts, kickH, totalCabinetDepth, validateCabinet } from "../src/lib/model";
 import { nestParts } from "../src/lib/nesting";
 import {
   DEFAULT_METHOD_ID,
@@ -355,7 +355,7 @@ console.log("PASS polyboard: methods, overpass/underpass joints, grooved backs, 
   assert.ok(quote.includes("Fabrication & Margin (25%)"), "clientQuoteHtml displays configured markup percentage");
 }
 
-// 11. Shop methods: عزات ابو رياش (sides full height) & محمد القرناوي (900×800×575 → Top/Bot 900×570, L/R 767×570)
+// 11. Shop methods: عزات ابو رياش (sides full height) & محمد القرناوي (900×800×575 → Top/Bot 900×575, L/R 767×575, total depth 580 with 5mm back veneer)
 {
   const methods = migrateManufacturingMethods(undefined);
   const izzatMethod = methods.find((m) => m.id === IZZAT_METHOD_ID)!;
@@ -368,7 +368,8 @@ console.log("PASS polyboard: methods, overpass/underpass joints, grooved backs, 
   const qarnawiSettings = applyMethodWorkshopSettings({ ...baseSettings, activeMethodId: qarnawiMethod.id }, qarnawiMethod);
   const qBox = { ...makeCabinet("doorBase", 900, 800, 575, "Qarnawi-900", qarnawiSettings), hasToeKick: false, hasFronts: true, hasBack: true };
   qBox.rows[0]!.h = 800;
-  assert.equal(carcassDepth(qBox, qarnawiSettings), 570, "محمد القرناوي deducts 5mm back only (575 - 5 = 570)");
+  assert.equal(carcassDepth(qBox, qarnawiSettings), 575, "محمد القرناوي keeps entered carcass depth 575mm");
+  assert.equal(totalCabinetDepth(qBox, qarnawiSettings), 580, "محمد القرناوي adds 5mm back veneer outside carcass (575 + 5 = 580)");
 
   const qRawParts = generateCabinetParts(qBox, qarnawiSettings);
   const qTop = qRawParts.find((p) => p.panelKey === "top")!;
@@ -376,18 +377,18 @@ console.log("PASS polyboard: methods, overpass/underpass joints, grooved backs, 
   const qSideL = qRawParts.find((p) => p.panelKey === "side-L")!;
   const qSideR = qRawParts.find((p) => p.panelKey === "side-R")!;
   assert.equal(qTop.w, 900);
-  assert.equal(qTop.h, 570);
+  assert.equal(qTop.h, 575);
   assert.equal(qBot.w, 900);
-  assert.equal(qBot.h, 570);
-  assert.equal(qSideL.w, 570);
+  assert.equal(qBot.h, 575);
+  assert.equal(qSideL.w, 575);
   assert.equal(qSideL.h, 767, "Side L height is 800 - 33 = 767");
-  assert.equal(qSideR.w, 570);
+  assert.equal(qSideR.w, 575);
   assert.equal(qSideR.h, 767, "Side R height is 800 - 33 = 767");
 
   const qCutListParts = allParts([qBox], qarnawiSettings);
   const cutSideL = qCutListParts.find((p) => p.panelKey === "side-L")!;
   assert.equal(cutSideL.w, 767);
-  assert.equal(cutSideL.h, 570);
+  assert.equal(cutSideL.h, 575);
 
   const izzatSettings = applyMethodWorkshopSettings({ ...baseSettings, activeMethodId: izzatMethod.id }, izzatMethod);
   const iBox = { ...makeCabinet("doorBase", 900, 800, 575, "Izzat-900", izzatSettings), hasToeKick: false, hasFronts: true, hasBack: true };
@@ -397,7 +398,8 @@ console.log("PASS polyboard: methods, overpass/underpass joints, grooved backs, 
   const iSideL = iRawParts.find((p) => p.panelKey === "side-L")!;
   assert.equal(iSideL.h, 800, "عزات ابو رياش keeps full 800mm side height");
   assert.equal(iTop.w, 867, "عزات ابو رياش keeps top/bottom inside sides (900 - 33 = 867)");
-  assert.equal(carcassDepth(iBox, izzatSettings), 551, "عزات ابو رياش deducts front + back (575 - 19 - 5 = 551)");
+  assert.equal(carcassDepth(iBox, izzatSettings), 575, "عزات ابو رياش keeps entered carcass depth 575mm");
+  assert.equal(totalCabinetDepth(iBox, izzatSettings), 580, "عزات ابو رياش adds 5mm back veneer outside carcass (575 + 5 = 580)");
 }
 
 // 12. Full-user calculation audit: Default, عزات ابو رياش, محمد القرناوي, overpass drawers, stacked boxes, kitchen drawer profiles
@@ -410,10 +412,10 @@ console.log("PASS polyboard: methods, overpass/underpass joints, grooved backs, 
   assert.equal(DEFAULT_WORKSHOP_USERS[1]!.defaultMethodId, QARNAWI_METHOD_ID);
 
   // Check every user/method baseline produces valid geometry & zero blocking preflight issues on custom cabinets
-  const userConfigs: { label: string; methodId: string; expectTopOver: boolean; expectDepth: number }[] = [
-    { label: "Default", methodId: DEFAULT_METHOD_ID, expectTopOver: false, expectDepth: 551 },
-    { label: IZZAT_USER_NAME, methodId: IZZAT_METHOD_ID, expectTopOver: false, expectDepth: 551 },
-    { label: QARNAWI_USER_NAME, methodId: QARNAWI_METHOD_ID, expectTopOver: true, expectDepth: 570 },
+  const userConfigs: { label: string; methodId: string; expectTopOver: boolean; expectDepth: number; expectTotalDepth: number }[] = [
+    { label: "Default", methodId: DEFAULT_METHOD_ID, expectTopOver: false, expectDepth: 575, expectTotalDepth: 580 },
+    { label: IZZAT_USER_NAME, methodId: IZZAT_METHOD_ID, expectTopOver: false, expectDepth: 575, expectTotalDepth: 580 },
+    { label: QARNAWI_USER_NAME, methodId: QARNAWI_METHOD_ID, expectTopOver: true, expectDepth: 575, expectTotalDepth: 580 },
   ];
 
   for (const cfg of userConfigs) {
@@ -437,6 +439,9 @@ console.log("PASS polyboard: methods, overpass/underpass joints, grooved backs, 
     ];
 
     assert.equal(effectiveCarcassDepth(customCab, s), cfg.expectDepth, `${cfg.label}: carcass depth = ${cfg.expectDepth}`);
+    assert.equal(totalCabinetDepth(customCab, s), cfg.expectTotalDepth, `${cfg.label}: total cabinet depth = ${cfg.expectTotalDepth}`);
+    const cabNoBack = { ...customCab, hasBack: false };
+    assert.equal(totalCabinetDepth(cabNoBack, s), cfg.expectDepth, `${cfg.label}: no-back total depth stays ${cfg.expectDepth}`);
     const parts = generateCabinetParts(customCab, s);
     const sideL = parts.find((p) => p.panelKey === "side-L")!;
     const sideR = parts.find((p) => p.panelKey === "side-R")!;
@@ -452,7 +457,7 @@ console.log("PASS polyboard: methods, overpass/underpass joints, grooved backs, 
     }
 
     if (cfg.expectTopOver) {
-      // Top & bottom span 900x570, L/R shrink by 33mm -> 767x570
+      // Top & bottom span 900x575, L/R shrink by 33mm -> 767x575
       assert.equal(top.w, 900);
       assert.equal(bottom.w, 900);
       assert.equal(sideL.h, 767);

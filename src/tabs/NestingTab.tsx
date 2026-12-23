@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowDown, ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, Check, ChevronDown, ChevronUp, CircleStop, FileSpreadsheet, Lock, Magnet, Maximize2, Minus, Move, Package, PackageOpen, Play, Plus, Printer, Recycle, RotateCcw, RotateCw, Search, StickyNote, TriangleAlert, Trash2, Undo2, X, ZoomIn, ZoomOut } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, Check, ChevronDown, ChevronUp, CircleStop, FileSpreadsheet, FlipHorizontal2, FlipVertical2, Lock, Magnet, Maximize2, Minus, Move, Package, PackageOpen, Play, Plus, Printer, Recycle, RotateCcw, RotateCw, Search, StickyNote, TriangleAlert, Trash2, Undo2, X, ZoomIn, ZoomOut } from "lucide-react";
 import type { Cabinet, ManualSheetPlacementMap, OffcutStockItem, PanelItem, PartMaterial, ProjectInfo, Settings } from "../types";
 import { MATERIAL_LABEL } from "../types";
 import { allProjectPartsMerged, partToggleId, type CutListOverrides, type GrainOverrides, type RotationOverrides, type SizeOverrides, type SkipNestOverrides } from "../lib/model";
@@ -8,7 +8,7 @@ import { gapForCutBit, partMatName, plyMaterialById, uid } from "../lib/defaults
 import { resolveJobTooling } from "../lib/atcTools";
 import { emitToast } from "../lib/toast";
 import { buildSwapPlacementUpdate, consumeSavedRemnant, DEFAULT_REMNANT_MIN_H, DEFAULT_REMNANT_MIN_W, filterSavedRemnants, findSwapCandidate, mergeDetectedRemnants, remnantLabelsHtml, remnantQtyOf } from "../lib/workshopSpeed";
-import { NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, NEST_SHIFT_HEADROOM_MM, applyManualPlacementsToGroups, canonicalNestableParts, computeSafeWholeSheetShift, computeSheetShiftSlack, evaluateSheetPlacements, formatSheetBitReason, isNonRectPolygonPart, isSpareToeKickFillEnabled, isSpareToeKickPart, offsetPolygonOutward, resolveSheetCutParams, resolveSpareToeKickWidthMm, runNesting, nestingPartKey, nestingPartsSig, nestingSettingsSig, nestingMaterialGroupKey, partColor, placedDisplayOutline, placedFeaturePoint, grainAxisOnSheet, primeNestCache, snapPlacementPosition, type NestGroup, type NestRunProgress, type PlacedPart, type Sheet } from "../lib/nesting";
+import { NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, NEST_SHIFT_HEADROOM_MM, applyManualPlacementsToGroups, canonicalNestableParts, computeSafeWholeSheetShift, computeSheetShiftSlack, effectiveRotDeg, evaluateSheetPlacements, formatSheetBitReason, isNonRectPolygonPart, isSpareToeKickFillEnabled, isSpareToeKickPart, offsetPolygonOutward, resolveSheetCutParams, resolveSpareToeKickWidthMm, runNesting, nestingPartKey, nestingPartsSig, nestingSettingsSig, nestingMaterialGroupKey, partColor, placedDisplayOutline, placedFeaturePoint, grainAxisOnSheet, primeNestCache, snapPlacementPosition, type NestGroup, type NestRunProgress, type PlacedPart, type RotDeg, type Sheet } from "../lib/nesting";
 import { getSavedNesting, saveNestingSnapshot, type SavedNestingSnapshot } from "../lib/savedNesting";
 import { buildCabinetCutStatusSummaries, buildRenestPlan, computeCutSheetDiff, emptyCutSheetState, filterGroupsForExport, filterManualPlacementsForFrozenSheets, hasPendingCutStageChanges, isFrozenPlacedPartKey, isReplacementPart, isSheetFrozen, isSheetKeyCut, isSheetKeyFrozen, mergeFrozenWithUncutGroups, normalizeCutSheetState, sheetKeyOf, toggleStagedCutSheet } from "../lib/cutSheets";
 import NestWorker from "../lib/nesting.worker?worker&inline";
@@ -825,17 +825,73 @@ export function NestingTab({
     emitToast("Undid last nesting change.", "ok");
   };
 
-  const commitPlacedMove = (instanceKey: string, sheetIndex: number, x: number, y: number, rotated: boolean) => {
+  const commitPlacedMove = (
+    instanceKey: string,
+    sheetIndex: number,
+    x: number,
+    y: number,
+    rotated: boolean,
+    xform?: { rotDeg?: RotDeg; mirrorX?: boolean; mirrorY?: boolean },
+  ) => {
     if (!setManualSheetPlacements) return;
     if (isFrozenPlacedPartKey(cutState.frozenSheets, instanceKey)) {
       emitToast("This board is marked Cut (Frozen) — unmark and click Re-nest Uncut Parts to unlock.", "warn");
       return;
     }
+    const rotDeg: RotDeg = xform?.rotDeg ?? (rotated ? 90 : 0);
+    const nextRot = rotDeg === 90 || rotDeg === 270;
     pushUndoSnapshot();
     setManualSheetPlacements((prev) => ({
       ...prev,
-      [instanceKey]: { sheetIndex, x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10, rotated },
+      [instanceKey]: {
+        sheetIndex,
+        x: Math.round(x * 10) / 10,
+        y: Math.round(y * 10) / 10,
+        rotated: nextRot,
+        rotDeg,
+        ...(xform?.mirrorX ? { mirrorX: true } : {}),
+        ...(xform?.mirrorY ? { mirrorY: true } : {}),
+      },
     }));
+  };
+
+  const handleMirrorSheet = (sheet: Sheet, axis: "x" | "y") => {
+    if (!setManualSheetPlacements) return;
+    if (sheet.placed.some((p) => isFrozenPlacedPartKey(cutState.frozenSheets, p.instanceKey)) || (sheet.key && isSheetFrozen(cutState, sheet.key, sheet.index))) {
+      emitToast("This board is marked Cut (Frozen) — unmark and click Re-nest Uncut Parts to unlock.", "warn");
+      return;
+    }
+    const SW = sheet.sheetW || settings.sheetW;
+    const SH = sheet.sheetH || settings.sheetH;
+    const useW = SW - 2 * settings.sheetMargin;
+    const useH = SH - 2 * settings.sheetMargin;
+    const patch: ManualSheetPlacementMap = {};
+    let count = 0;
+    for (const p of sheet.placed) {
+      if (!p.instanceKey) continue;
+      const deg = effectiveRotDeg(p);
+      const nextX = axis === "x" ? useW - p.x - p.w : p.x;
+      const nextY = axis === "y" ? useH - p.y - p.h : p.y;
+      const nextMX = axis === "x" ? !p.mirrorX : Boolean(p.mirrorX);
+      const nextMY = axis === "y" ? !p.mirrorY : Boolean(p.mirrorY);
+      patch[p.instanceKey] = {
+        sheetIndex: sheet.index,
+        x: Math.round(nextX * 10) / 10,
+        y: Math.round(nextY * 10) / 10,
+        rotated: deg === 90 || deg === 270,
+        rotDeg: deg,
+        ...(nextMX ? { mirrorX: true } : {}),
+        ...(nextMY ? { mirrorY: true } : {}),
+      };
+      count += 1;
+    }
+    if (count === 0) {
+      emitToast(`No parts found to mirror on Sheet #${sheet.index + 1}.`, "warn");
+      return;
+    }
+    pushUndoSnapshot();
+    setManualSheetPlacements((prev) => ({ ...prev, ...patch }));
+    emitToast(`Mirrored Sheet #${sheet.index + 1} ${axis === "x" ? "horizontally (X)" : "vertically (Y)"} (${count} parts).`, "ok");
   };
 
   const handleSwapPlacedParts = (sourceKey: string, targetKey: string) => {
@@ -877,11 +933,15 @@ export function NestingTab({
     let movedCount = 0;
     for (const p of sheet.placed) {
       if (!p.instanceKey) continue;
+      const deg = effectiveRotDeg(p);
       patch[p.instanceKey] = {
         sheetIndex: sheet.index,
         x: Math.floor((p.x + dx) * 100) / 100,
         y: Math.floor((p.y + dy) * 100) / 100,
-        rotated: p.rotated,
+        rotated: deg === 90 || deg === 270,
+        rotDeg: deg,
+        ...(p.mirrorX ? { mirrorX: true } : {}),
+        ...(p.mirrorY ? { mirrorY: true } : {}),
       };
       movedCount += 1;
     }
@@ -935,13 +995,18 @@ export function NestingTab({
           emitToast("This board is marked Cut (Frozen) — unmark and click Re-nest Uncut Parts to unlock.", "warn");
           return;
         }
-        const canRotate = !placed.part.grain && !placed.part.noRotate;
-        if (!canRotate) {
+        if (placed.part.grain) {
           emitToast("Grain-locked part cannot be rotated.", "warn");
           return;
         }
-        commitPlacedMove(ikey, sheet.index, placed.x, placed.y, !placed.rotated);
-        emitToast(`Rotated ${placed.part.name} 90°.`, "ok");
+        const curDeg = effectiveRotDeg(placed);
+        const nextDeg = ((curDeg + 90) % 360) as RotDeg;
+        commitPlacedMove(ikey, sheet.index, placed.x, placed.y, nextDeg === 90 || nextDeg === 270, {
+          rotDeg: nextDeg,
+          mirrorX: placed.mirrorX,
+          mirrorY: placed.mirrorY,
+        });
+        emitToast(`Rotated ${placed.part.name} to ${nextDeg}°.`, "ok");
         return;
       }
 
@@ -954,7 +1019,12 @@ export function NestingTab({
         const step = e.shiftKey ? 10 : 1;
         const dx = e.key === "ArrowLeft" ? -step : e.key === "ArrowRight" ? step : 0;
         const dy = e.key === "ArrowUp" ? -step : e.key === "ArrowDown" ? step : 0;
-        commitPlacedMove(ikey, sheet.index, placed.x + dx, placed.y + dy, placed.rotated);
+        const curDeg = effectiveRotDeg(placed);
+        commitPlacedMove(ikey, sheet.index, placed.x + dx, placed.y + dy, placed.rotated, {
+          rotDeg: curDeg,
+          mirrorX: placed.mirrorX,
+          mirrorY: placed.mirrorY,
+        });
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -1740,11 +1810,19 @@ export function NestingTab({
             const blY = Math.round((margin + placed.y) * 10) / 10;
             const brX = Math.round((blX + placed.w) * 10) / 10;
             const tlY = Math.round((blY + placed.h) * 10) / 10;
-            const canRotate = !placed.part.grain && !placed.part.noRotate;
+            const curDeg = effectiveRotDeg(placed);
+            const isLockedCut = isSheetFrozen(cutState, selectedPlacement.group.key, sheet.index) || isFrozenPlacedPartKey(cutState.frozenSheets, ikey);
+            const canRotate = !placed.part.grain && !isLockedCut;
             const evalRes = evaluateSheetPlacements(sheet, settings);
             const hasIssue = evalRes.collidingIndices.has(selectedPlacement.index) || evalRes.outOfBoundsIndices.has(selectedPlacement.index);
+            const partXform = { rotDeg: curDeg, mirrorX: placed.mirrorX, mirrorY: placed.mirrorY };
+            const xformBadge = [
+              curDeg !== 0 ? ` ↻${curDeg}°` : "",
+              placed.mirrorX ? " ↔X" : "",
+              placed.mirrorY ? " ↕Y" : "",
+            ].join("");
             const applyBoardCorner = (nextCanonX: number, nextCanonY: number) => {
-              commitPlacedMove(ikey, sheet.index, nextCanonX, nextCanonY, placed.rotated);
+              commitPlacedMove(ikey, sheet.index, nextCanonX, nextCanonY, placed.rotated, partXform);
             };
             const nudge = (dx: number, dy: number) => applyBoardCorner(placed.x + dx, placed.y + dy);
             return (
@@ -1755,7 +1833,7 @@ export function NestingTab({
                     {placed.part.name}
                   </span>
                   <span className="font-mono text-[10.5px] text-ink-300 tabular-nums whitespace-nowrap">
-                    Sht #{sheet.index + 1} · {Math.round(placed.w)}×{Math.round(placed.h)}mm{placed.rotated ? " ↻" : ""} · ({sw}×{sh})
+                    Sht #{sheet.index + 1} · {Math.round(placed.w)}×{Math.round(placed.h)}mm{xformBadge} · ({sw}×{sh})
                   </span>
                   {hasIssue && (
                     <Chip tone="red">Overlap / Margin Breach</Chip>
@@ -1794,12 +1872,51 @@ export function NestingTab({
                     <Btn size="sm" onClick={() => nudge(0, -nudgeStep)} aria-label="Nudge down"><ArrowDown size={11} /></Btn>
                     <Btn size="sm" onClick={() => nudge(0, nudgeStep)} aria-label="Nudge up"><ArrowUp size={11} /></Btn>
                   </div>
-                  <Btn size="sm" disabled={!canRotate} title={canRotate ? "Rotate placed part 90° (shortcut: R)" : "Grain-locked part cannot rotate"}
+                  <Btn size="sm" disabled={!canRotate} title={isLockedCut ? "Frozen cut sheet is locked" : placed.part.grain ? "Grain-locked part cannot rotate" : "Rotate placed part 90° clockwise (shortcut: R)"}
                     onClick={() => {
-                      commitPlacedMove(ikey, sheet.index, placed.x, placed.y, !placed.rotated);
-                      emitToast(`Rotated ${placed.part.name} 90°.`, "ok");
+                      const nextDeg = ((curDeg + 90) % 360) as RotDeg;
+                      commitPlacedMove(ikey, sheet.index, placed.x, placed.y, nextDeg === 90 || nextDeg === 270, {
+                        rotDeg: nextDeg,
+                        mirrorX: placed.mirrorX,
+                        mirrorY: placed.mirrorY,
+                      });
+                      emitToast(`Rotated ${placed.part.name} to ${nextDeg}°.`, "ok");
                     }}>
                     <RotateCw size={11} /> 90°
+                  </Btn>
+                  <Btn
+                    size="sm"
+                    disabled={isLockedCut}
+                    variant={placed.mirrorX ? "ok" : "ghost"}
+                    title={isLockedCut ? "Frozen cut sheet is locked" : "Mirror selected part horizontally (left ↔ right)"}
+                    onClick={() => {
+                      const nextMX = !placed.mirrorX;
+                      commitPlacedMove(ikey, sheet.index, placed.x, placed.y, placed.rotated, {
+                        rotDeg: curDeg,
+                        mirrorX: nextMX,
+                        mirrorY: placed.mirrorY,
+                      });
+                      emitToast(`${nextMX ? "Mirrored" : "Un-mirrored"} ${placed.part.name} horizontally (X).`, "ok");
+                    }}
+                  >
+                    <FlipHorizontal2 size={11} /> Mirror X
+                  </Btn>
+                  <Btn
+                    size="sm"
+                    disabled={isLockedCut}
+                    variant={placed.mirrorY ? "ok" : "ghost"}
+                    title={isLockedCut ? "Frozen cut sheet is locked" : "Mirror selected part vertically (top ↔ bottom)"}
+                    onClick={() => {
+                      const nextMY = !placed.mirrorY;
+                      commitPlacedMove(ikey, sheet.index, placed.x, placed.y, placed.rotated, {
+                        rotDeg: curDeg,
+                        mirrorX: placed.mirrorX,
+                        mirrorY: nextMY,
+                      });
+                      emitToast(`${nextMY ? "Mirrored" : "Un-mirrored"} ${placed.part.name} vertically (Y).`, "ok");
+                    }}
+                  >
+                    <FlipVertical2 size={11} /> Mirror Y
                   </Btn>
                   <Btn
                     size="sm"
@@ -2314,6 +2431,7 @@ export function NestingTab({
               onMovePlacedPart={setManualSheetPlacements ? commitPlacedMove : undefined}
               onSwapPlacedParts={setManualSheetPlacements ? handleSwapPlacedParts : undefined}
               onShiftSheet={setManualSheetPlacements ? handleShiftSheet : undefined}
+              onMirrorSheet={setManualSheetPlacements ? handleMirrorSheet : undefined}
               swapArmedKey={swapArmedKey}
               cutState={cutState}
               onToggleCutSheet={handleToggleCutSheet}
@@ -2390,6 +2508,7 @@ function GroupView({
   onMovePlacedPart,
   onSwapPlacedParts,
   onShiftSheet,
+  onMirrorSheet,
   swapArmedKey,
   onQuickSaveOffcut,
   cutState,
@@ -2409,9 +2528,10 @@ function GroupView({
   onToggleSpareKick?: (instanceKey: string) => void;
   onSelectPlacedPart: (instanceKey: string | null) => void;
   snapEnabled: boolean;
-  onMovePlacedPart?: (instanceKey: string, sheetIndex: number, x: number, y: number, rotated: boolean) => void;
+  onMovePlacedPart?: (instanceKey: string, sheetIndex: number, x: number, y: number, rotated: boolean, xform?: { rotDeg?: RotDeg; mirrorX?: boolean; mirrorY?: boolean }) => void;
   onSwapPlacedParts?: (sourceKey: string, targetKey: string) => void;
   onShiftSheet?: (sheet: Sheet) => void;
+  onMirrorSheet?: (sheet: Sheet, axis: "x" | "y") => void;
   swapArmedKey: string | null;
   onQuickSaveOffcut?: (sheetIndex: number, offcut: { x: number; y: number; w: number; h: number }) => void;
   cutState?: ReturnType<typeof normalizeCutSheetState>;
@@ -2446,7 +2566,9 @@ function GroupView({
           );
         })()}
         {(g.spareKickCount ?? 0) > 0 && (
-          <Chip tone="green">+{g.spareKickCount} spare {g.spareKickWidthMm ?? resolveSpareToeKickWidthMm(S)}mm</Chip>
+          <Chip tone="green">
+            +{g.spareKickCount} spare {(g.spareKickWidthsUsed?.length ? g.spareKickWidthsUsed.join("/") : g.spareKickWidthMm ?? resolveSpareToeKickWidthMm(S))}mm
+          </Chip>
         )}
         {g.unplaced > 0 && <Chip tone="red">{g.unplaced} unplaced</Chip>}
       </div>
@@ -2472,6 +2594,7 @@ function GroupView({
               onMovePlacedPart={onMovePlacedPart}
               onSwapPlacedParts={onSwapPlacedParts}
               onShiftSheet={onShiftSheet}
+              onMirrorSheet={onMirrorSheet}
               swapArmedKey={swapArmedKey}
               onQuickSaveOffcut={onQuickSaveOffcut}
               isCut={isSheetKeyCut(cutState, k)}
@@ -2511,6 +2634,7 @@ const SheetView = memo(function SheetView({
   onMovePlacedPart,
   onSwapPlacedParts,
   onShiftSheet,
+  onMirrorSheet,
   swapArmedKey,
   onQuickSaveOffcut,
   isCut = false,
@@ -2531,9 +2655,10 @@ const SheetView = memo(function SheetView({
   onToggleSpareKick?: (instanceKey: string) => void;
   onSelectPlacedPart: (instanceKey: string | null) => void;
   snapEnabled: boolean;
-  onMovePlacedPart?: (instanceKey: string, sheetIndex: number, x: number, y: number, rotated: boolean) => void;
+  onMovePlacedPart?: (instanceKey: string, sheetIndex: number, x: number, y: number, rotated: boolean, xform?: { rotDeg?: RotDeg; mirrorX?: boolean; mirrorY?: boolean }) => void;
   onSwapPlacedParts?: (sourceKey: string, targetKey: string) => void;
   onShiftSheet?: (sheet: Sheet) => void;
+  onMirrorSheet?: (sheet: Sheet, axis: "x" | "y") => void;
   swapArmedKey: string | null;
   onQuickSaveOffcut?: (sheetIndex: number, offcut: { x: number; y: number; w: number; h: number }) => void;
   isCut?: boolean;
@@ -2556,6 +2681,9 @@ const SheetView = memo(function SheetView({
     w: number;
     h: number;
     rotated: boolean;
+    rotDeg: RotDeg;
+    mirrorX: boolean;
+    mirrorY: boolean;
     moved: boolean;
   } | null>(null);
   const sheetSvgRef = useRef<SVGSVGElement>(null);
@@ -2665,7 +2793,11 @@ const SheetView = memo(function SheetView({
         }
       }
       if (onMovePlacedPart) {
-        onMovePlacedPart(st.key, sheet.index, dragPreview.x, dragPreview.y, st.rotated);
+        onMovePlacedPart(st.key, sheet.index, dragPreview.x, dragPreview.y, st.rotated, {
+          rotDeg: st.rotDeg,
+          mirrorX: st.mirrorX,
+          mirrorY: st.mirrorY,
+        });
       }
     } else if (swapArmedKey && swapArmedKey !== st.key && onSwapPlacedParts) {
       onSwapPlacedParts(swapArmedKey, st.key);
@@ -2748,6 +2880,30 @@ const SheetView = memo(function SheetView({
           >
             X {shiftSlack.slackRight.toFixed(1)} · Y {shiftSlack.slackTop.toFixed(1)}mm
           </span>
+          {onMirrorSheet && !isFrozen && (
+            <>
+              <button
+                type="button"
+                onClick={(event) => { event.stopPropagation(); onMirrorSheet(sheet, "x"); }}
+                className="flex h-7 items-center gap-1 rounded-[4px] border border-slate-300 dark:border-white/20 bg-white/90 dark:bg-black/75 px-1.5 text-[10px] font-medium text-slate-700 dark:text-ink-200 hover:border-sky-500 dark:hover:border-sky-400 hover:text-sky-700 dark:hover:text-sky-200"
+                aria-label={`Mirror sheet ${sheet.index + 1} horizontally`}
+                title={`Mirror all parts on Sheet #${sheet.index + 1} horizontally (left ↔ right)`}
+              >
+                <FlipHorizontal2 size={11} />
+                <span>Mirror X</span>
+              </button>
+              <button
+                type="button"
+                onClick={(event) => { event.stopPropagation(); onMirrorSheet(sheet, "y"); }}
+                className="flex h-7 items-center gap-1 rounded-[4px] border border-slate-300 dark:border-white/20 bg-white/90 dark:bg-black/75 px-1.5 text-[10px] font-medium text-slate-700 dark:text-ink-200 hover:border-sky-500 dark:hover:border-sky-400 hover:text-sky-700 dark:hover:text-sky-200"
+                aria-label={`Mirror sheet ${sheet.index + 1} vertically`}
+                title={`Mirror all parts on Sheet #${sheet.index + 1} vertically (top ↔ bottom)`}
+              >
+                <FlipVertical2 size={11} />
+                <span>Mirror Y</span>
+              </button>
+            </>
+          )}
           {onShiftSheet && !isFrozen && (
             <button
               type="button"
@@ -2967,6 +3123,9 @@ const SheetView = memo(function SheetView({
                   w: pp.w,
                   h: pp.h,
                   rotated: pp.rotated,
+                  rotDeg: effectiveRotDeg(pp),
+                  mirrorX: Boolean(pp.mirrorX),
+                  mirrorY: Boolean(pp.mirrorY),
                   moved: false,
                 };
                 try {
@@ -3064,7 +3223,10 @@ const SheetView = memo(function SheetView({
                 {label}
               </text>
               <text x={cx + pp.w / 2} y={cy + pp.h / 2 + Math.min(20, Math.max(12, pp.w / 18))} fill={isDark ? "#7d8ea6" : "#475569"} fontSize={Math.min(20, Math.max(10, pp.w / 20))} textAnchor="middle" style={{ userSelect: "none" }}>
-                {pp.part.w}×{pp.part.h}{pp.rotated ? " ↻" : ""} · {pp.part.cabName}{(() => { const t = cabTypeById.get(pp.part.cabId); return t ? ` (${t})` : ""; })()}
+                {pp.part.w}×{pp.part.h}{(() => {
+                  const d = effectiveRotDeg(pp);
+                  return `${d !== 0 ? ` ↻${d}°` : ""}${pp.mirrorX ? " ↔X" : ""}${pp.mirrorY ? " ↕Y" : ""}`;
+                })()} · {pp.part.cabName}{(() => { const t = cabTypeById.get(pp.part.cabId); return t ? ` (${t})` : ""; })()}
               </text>
               {isSwapTarget && (
                 <text x={cx + pp.w / 2} y={cy + Math.max(24, pp.h / 2 - 26)} fill={isDark ? "#38bdf8" : "#0369a1"} fontSize={Math.min(26, Math.max(13, pp.w / 12))} fontWeight="700" textAnchor="middle" style={{ userSelect: "none" }}>
@@ -3076,7 +3238,9 @@ const SheetView = memo(function SheetView({
         })}
         <text x={m} y={vh - 10} fill={isDark ? "#38bdf8" : "#0284c7"} fontSize="13" fontWeight="700">
           {sheet.isOffcut ? `OFFCUT #${sheet.index + 1}` : `Sheet ${sheet.index + 1}`} · {SW}×{SH}mm · util {(liveCanonicalSheet.util * 100).toFixed(1)}% · {liveCanonicalSheet.placed.length} parts
-          {(sheet.spareKickCount ?? 0) > 0 ? ` · +${sheet.spareKickCount} spare ${sheet.spareKickWidthMm ?? resolveSpareToeKickWidthMm(S)}mm` : ""}
+          {(sheet.spareKickCount ?? 0) > 0
+            ? ` · +${sheet.spareKickCount} spare ${sheet.spareKickWidthsUsed?.length ? sheet.spareKickWidthsUsed.join("/") : sheet.spareKickWidthMm ?? resolveSpareToeKickWidthMm(S)}mm`
+            : ""}
           {sheet.offcuts.length > 0 ? ` · ${sheet.offcuts.length} offcut${sheet.offcuts.length > 1 ? "s" : ""}` : ""}
         </text>
         {sheet.placed.some((pp) => pp.part.grain) && (

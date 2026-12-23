@@ -32,6 +32,45 @@ export function rotatedDims(w: number, h: number, rotDeg: RotDeg): { w: number; 
   return rotDeg === 90 || rotDeg === 270 ? { w: h, h: w } : { w, h };
 }
 
+/** Rotate a part-local point by rotDeg CW, then optionally mirror X/Y inside the rotated bounding box. */
+export function transformLocalPoint(
+  x: number,
+  y: number,
+  partW: number,
+  partH: number,
+  rotDeg: RotDeg,
+  mirrorX = false,
+  mirrorY = false,
+): Pt {
+  const [rx, ry] = rotDeg === 0 ? [x, y] : rotPointDeg(x, y, partW, partH, rotDeg);
+  if (!mirrorX && !mirrorY) return [rx, ry];
+  const dims = rotatedDims(partW, partH, rotDeg);
+  return [mirrorX ? dims.w - rx : rx, mirrorY ? dims.h - ry : ry];
+}
+
+/** Map a part's edge-banding flags through orthogonal CW rotation and optional X/Y mirroring. */
+export function mapPlacedBandEdges(
+  band: { top?: boolean; right?: boolean; bottom?: boolean; left?: boolean },
+  rotDeg: RotDeg,
+  mirrorX = false,
+  mirrorY = false,
+): { top: boolean; right: boolean; bottom: boolean; left: boolean } {
+  let top = Boolean(band.top);
+  let right = Boolean(band.right);
+  let bottom = Boolean(band.bottom);
+  let left = Boolean(band.left);
+  if (rotDeg === 90) {
+    [top, right, bottom, left] = [left, top, right, bottom];
+  } else if (rotDeg === 180) {
+    [top, right, bottom, left] = [bottom, left, top, right];
+  } else if (rotDeg === 270) {
+    [top, right, bottom, left] = [right, bottom, left, top];
+  }
+  if (mirrorX) [left, right] = [right, left];
+  if (mirrorY) [top, bottom] = [bottom, top];
+  return { top, right, bottom, left };
+}
+
 export function isPolygonPart(part: Part): boolean {
   return part.shape === "poly" && Array.isArray(part.outline) && part.outline.length >= 3;
 }
@@ -201,8 +240,13 @@ export function partRotatedOutline(part: Part, rotDeg: RotDeg): Pt[] {
 /** Absolute sheet-local polygon vertices for a placed part. */
 export function placedPolyPoints(pp: PlacedPart): Pt[] {
   const rotDeg = effectiveRotDeg(pp);
-  const local = partRotatedOutline(pp.part, rotDeg);
-  return local.map(([lx, ly]) => [pp.x + lx, pp.y + ly]);
+  const mirrorX = Boolean(pp.mirrorX);
+  const mirrorY = Boolean(pp.mirrorY);
+  const base = partBaseOutline(pp.part);
+  return base.map(([x, y]) => {
+    const [lx, ly] = transformLocalPoint(x, y, pp.part.w, pp.part.h, rotDeg, mirrorX, mirrorY);
+    return [pp.x + lx, pp.y + ly];
+  });
 }
 
 export function polyBounds(pts: Pt[]): Bounds2D {

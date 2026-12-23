@@ -13,7 +13,7 @@ import { Tags } from "lucide-react";
 import { ATC_MM_PER_SECOND_TO_MM_PER_MINUTE, ATC_OPERATION_TOOLING_RULES_ID, ATC_T4_CUT_TOOL_NUMBER, ATC_TDB_GROUP_NOTES, ATC_TDB_TOOL_LIBRARY_ID, MIN_CNC_FEED_RATE, MIN_CNC_PLUNGE_RATE, createSyntecAtcProfile } from "../lib/atcTools";
 import { ARTCAM_TDB_TOOL_LIBRARY_ID, createArtcamTdbProfile, parseArtcamTdb, type ArtcamTdbGroup } from "../lib/artcamTdb";
 import { cncProgramFormatLabel } from "../lib/gcode";
-import { QARNAWI_SPARE_METHOD_ID, isSpareToeKickFillEnabled, resolveSpareToeKickWidthMm } from "../lib/nesting";
+import { isSpareToeKickFillEnabled, resolveSpareToeKickWidthMm } from "../lib/nesting";
 
 const MATERIALS: { color: keyof Settings; opacity: keyof Settings; label: string }[] = [
   { color: "colorPlywood", opacity: "opacityPlywood", label: "Plywood / carcass" },
@@ -631,7 +631,6 @@ export function SettingsTab({
                     {(() => {
                       const spareOn = isSpareToeKickFillEnabled(settings);
                       const activeW = resolveSpareToeKickWidthMm(settings);
-                      const methodDefaultW = settings.activeMethodId === QARNAWI_SPARE_METHOD_ID ? 115 : 100;
                       const isCustomW = settings.spareKickWidthMm !== undefined;
                       return (
                         <div className="space-y-1.5">
@@ -650,9 +649,9 @@ export function SettingsTab({
                                   });
                                 }}
                               />
-                              Auto-fill ({activeW}mm × ≥400mm)
+                              Auto-fill ({isCustomW ? `≤${activeW}mm` : "115→80mm"} × ≥400mm)
                             </label>
-                            <div className="flex items-center gap-1 shrink-0" title="Spare toe-kick strip width in mm (100mm default · 115mm for محمد القرناوي)">
+                            <div className="flex items-center gap-1 shrink-0" title="Max spare toe-kick strip width in mm (cascades large → small through 115, 110, 100, 90, 80mm)">
                               <Num
                                 className="!w-16 !py-2 text-center"
                                 min={40}
@@ -669,14 +668,14 @@ export function SettingsTab({
                             </div>
                           </div>
                           <div className="flex items-center justify-between text-[10.5px] text-ink-400">
-                            <span>Default: 100mm all methods · 115mm محمد القرناوي</span>
+                            <span>All users cascade large → small: 115 → 110 → 100 → 90 → 80mm</span>
                             {isCustomW && (
                               <button
                                 type="button"
                                 className="text-sky-600 hover:underline dark:text-sky-400"
                                 onClick={() => setSettings({ ...settings, spareKickWidthMm: undefined })}
                               >
-                                Reset ({methodDefaultW}mm)
+                                Reset (115→80mm)
                               </button>
                             )}
                           </div>

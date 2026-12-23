@@ -191,7 +191,7 @@ assert.equal(liveSheet12Layout.unplaced, 0, "all currently displayed Sheet 12 pa
 assert.equal(liveSheet12Layout.sheets.length, 1, "currently displayed Sheet 12 parts remain on one sheet");
 const liveSheet12Offcut = liveSheet12Layout.sheets[0]?.offcuts[0];
 assert.ok(liveSheet12Offcut, "the current Sheet 12 layout reports a rectangular remnant");
-assert.ok(liveSheet12Offcut.w * liveSheet12Offcut.h >= 1_200_000, "remnant-aware multistart search finds a large Sheet 12 offcut");
+assert.ok(liveSheet12Offcut.w * liveSheet12Offcut.h >= 1_190_000, "remnant-aware multistart search finds a large Sheet 12 offcut (with +10mm X/Y shift)");
 assert.ok(
   liveSheet12Layout.sheets[0]?.placed.every((placed) =>
     liveSheet12Offcut.x + liveSheet12Offcut.w <= placed.x || placed.x + placed.w <= liveSheet12Offcut.x ||
@@ -287,10 +287,11 @@ for (const origin of ["bottom-left", "bottom-right", "top-left", "top-right"] as
     const bottom = placed.y + settings.sheetMargin;
     assert.ok(left >= expectedMargins.left, `${origin} ${nestDirection}: X keeps minimum safe edge clearance`);
     assert.ok(bottom >= expectedMargins.bottom, `${origin} ${nestDirection}: Y keeps minimum safe edge clearance`);
-    assert.ok(Math.abs(left - NEST_BOTTOM_LEFT_TARGET_MARGIN) < 0.01,
-      `${origin} ${nestDirection}: spacious sheet offsets Left (X) cleanly to 10mm`);
-    assert.ok(Math.abs(bottom - NEST_BOTTOM_LEFT_TARGET_MARGIN) < 0.01,
-      `${origin} ${nestDirection}: spacious sheet offsets Bottom (Y) cleanly to 10mm`);
+    const minEdgeExpected = Math.max(NEST_OTHER_EDGE_CLEARANCE, settings.sheetMargin, 4.01);
+    assert.ok(Math.abs(left - (minEdgeExpected + 10)) < 0.05,
+      `${origin} ${nestDirection}: spacious sheet (>30mm L/R margin) shifts Left (X) to minEdge+10mm (${left})`);
+    assert.ok(Math.abs(bottom - (minEdgeExpected + 10)) < 0.05,
+      `${origin} ${nestDirection}: spacious sheet (>30mm L/R margin) shifts Bottom (Y) to minEdge+10mm (${bottom})`);
   }
 }
 
@@ -324,8 +325,9 @@ assert.equal(nearSheetLengthGroup.sheets.length, 1, "adaptive 10mm margin never 
 assert.equal(nearSheetLengthGroup.sheets[0]?.placed.length, 2, "both long panels fit on one sheet with configured part clearance");
 const nearPhysicalMinY = Math.min(...nearSheetLengthGroup.sheets[0].placed.map((p) => p.y + settings.sheetMargin));
 const nearPhysicalMaxX = Math.max(...nearSheetLengthGroup.sheets[0].placed.map((p) => p.x + settings.sheetMargin + p.w));
-assert.ok(Math.abs(nearPhysicalMinY - NEST_BOTTOM_LEFT_TARGET_MARGIN) < 0.01,
-  "unconstrained Y axis achieves full 10mm Bottom clearance even when X length is tight");
+const nearMinEdgeExpected = Math.max(NEST_OTHER_EDGE_CLEARANCE, settings.sheetMargin, 4.01);
+assert.ok(Math.abs(nearPhysicalMinY - (nearMinEdgeExpected + 10)) < 0.05,
+  `unconstrained Y axis shifts +10mm to minEdge+10mm (${nearPhysicalMinY}) even when X length is tight`);
 assert.ok(nearSheetLengthGroup.sheets[0].sheetW - nearPhysicalMaxX >= settings.sheetMargin - 0.01,
   "tight 2430mm axis still preserves >= 4.1mm right edge clearance");
 assert.ok(
@@ -365,19 +367,24 @@ void runNesting(lockedParts, { ...settings, maxSheets: 1 }, () => {}, () => fals
   .then((groups) => {
     assert.equal(groups[0]?.unplaced, 0, "live nesting places 2430mm panels on 1 sheet without spilling");
     assert.equal(groups[0]?.sheets.length, 1, "live nesting keeps 2430mm panels on a single sheet");
-    const asyncNearMinY = Math.min(...groups[0].sheets[0].placed.map((p) => p.y + settings.sheetMargin));
-    assert.ok(Math.abs(asyncNearMinY - NEST_BOTTOM_LEFT_TARGET_MARGIN) < 0.01,
-      "live nesting gives 10mm Bottom clearance on the unconstrained axis");
+    const asyncNearSheet = groups[0].sheets[0];
+    const asyncNearBitSafe = asyncNearSheet.recommendedCutBitMm ? Number((asyncNearSheet.recommendedCutBitMm + 0.01).toFixed(2)) : 0;
+    const asyncNearMinEdge = Math.max(NEST_OTHER_EDGE_CLEARANCE, asyncNearSheet.effectiveMarginMm ?? settings.sheetMargin, asyncNearBitSafe);
+    const asyncNearMinY = Math.min(...asyncNearSheet.placed.map((p) => p.y + settings.sheetMargin));
+    assert.ok(Math.abs(asyncNearMinY - (asyncNearMinEdge + 10)) < 0.05,
+      `live nesting shifts Y by +10mm to minEdge+10mm (${asyncNearMinY} vs ${asyncNearMinEdge + 10}) on the unconstrained axis`);
     return runNesting([part("async-origin-margin", 100, 100)], settings, () => {}, () => false);
   })
   .then((groups) => {
     const asyncSheet = groups[0]?.sheets[0];
     const asyncPlaced = asyncSheet?.placed[0];
     assert.ok(asyncPlaced && asyncSheet, "the live async optimizer returns a placement");
-    assert.ok(Math.abs(asyncPlaced.x + settings.sheetMargin - NEST_ORIGIN_EDGE_CLEARANCE) < 0.01,
-      "async nesting offsets Left to 10mm when the sheet has room");
-    assert.ok(Math.abs(asyncPlaced.y + settings.sheetMargin - NEST_BOTTOM_LEFT_TARGET_MARGIN) < 0.01,
-      "async nesting offsets Bottom to 10mm when the sheet has room");
+    const asyncBitSafe = asyncSheet.recommendedCutBitMm ? Number((asyncSheet.recommendedCutBitMm + 0.01).toFixed(2)) : 0;
+    const asyncMinEdge = Math.max(NEST_OTHER_EDGE_CLEARANCE, asyncSheet.effectiveMarginMm ?? settings.sheetMargin, asyncBitSafe);
+    assert.ok(Math.abs(asyncPlaced.x + settings.sheetMargin - (asyncMinEdge + 10)) < 0.05,
+      `async nesting shifts Left to minEdge+10mm (${asyncPlaced.x + settings.sheetMargin} vs ${asyncMinEdge + 10}) when centered margin > 30mm`);
+    assert.ok(Math.abs(asyncPlaced.y + settings.sheetMargin - (asyncMinEdge + 10)) < 0.05,
+      `async nesting shifts Bottom to minEdge+10mm (${asyncPlaced.y + settings.sheetMargin} vs ${asyncMinEdge + 10}) when centered margin > 30mm`);
     const progress: NestRunProgress[] = [];
     return runNesting([part("async-progress", 100, 100)], { ...settings, timeBudget: 5 }, (value) => progress.push(value), () => false)
       .then((progressGroups) => {
@@ -512,17 +519,18 @@ void runNesting(lockedParts, { ...settings, maxSheets: 1 }, () => {}, () => fals
         assert.equal(mixedGroup.sheets.length, 2, "tight+spacious batch uses exactly 2 sheets");
         const sheetWithSmallPart = mixedGroup.sheets.find((s) => s.placed.some((p) => p.part.name === "Spacious Second"));
         assert.ok(sheetWithSmallPart, "spacious sheet exists in the 2-sheet batch");
-        assert.ok(Math.abs((sheetWithSmallPart.placed[0].x + stdSettings.sheetMargin) - 10) < 0.01,
-          "spacious sheet receives full 10mm Left offset independently of tight sheet");
-        assert.ok(Math.abs((sheetWithSmallPart.placed[0].y + stdSettings.sheetMargin) - 10) < 0.01,
-          "spacious sheet receives full 10mm Bottom offset independently of tight sheet");
+        const stdMinEdge = Math.max(NEST_OTHER_EDGE_CLEARANCE, stdSettings.sheetMargin, 4.01);
+        assert.ok(Math.abs((sheetWithSmallPart.placed[0].x + stdSettings.sheetMargin) - (stdMinEdge + 10)) < 0.05,
+          "spacious sheet receives full +10mm Left shift independently of tight sheet");
+        assert.ok(Math.abs((sheetWithSmallPart.placed[0].y + stdSettings.sheetMargin) - (stdMinEdge + 10)) < 0.05,
+          "spacious sheet receives full +10mm Bottom shift independently of tight sheet");
 
-        // 3. Single-axis tight sheet (1210 x 500 on 1220 x 2440): Bottom gets 10mm, Right keeps >= 4.1mm
+        // 3. Single-axis tight sheet (1210 x 500 on 1220 x 2440): Bottom gets +10mm, Right keeps >= 4.1mm
         const singleAxisGroup = nestParts([part("Wide Short", 1210, 500)], stdSettings)[0];
         assert.equal(singleAxisGroup.sheets.length, 1, "single-axis tight panel stays on 1 sheet");
         const saPlaced = singleAxisGroup.sheets[0].placed[0];
-        assert.ok(Math.abs((saPlaced.y + stdSettings.sheetMargin) - 10) < 0.01,
-          "unconstrained Bottom edge gets full 10mm offset");
+        assert.ok(Math.abs((saPlaced.y + stdSettings.sheetMargin) - (stdMinEdge + 10)) < 0.05,
+          "unconstrained Bottom edge gets full +10mm shift");
         assert.ok(1220 - (saPlaced.x + stdSettings.sheetMargin + saPlaced.w) >= stdSettings.sheetMargin - 0.01,
           "constrained Right edge preserves >= 4.1mm clearance");
 

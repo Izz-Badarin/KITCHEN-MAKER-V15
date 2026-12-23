@@ -327,19 +327,95 @@ const S: Settings = { ...DEFAULT_SETTINGS };
   check("cups: last at 140 from top", cupYs.length === 4 && Math.abs(cupYs[3] - (dh - 140)) < 1, `${cupYs[3]} vs ${dh - 140}`);
 }
 
-/* 13 — rail bracket pilot holes (A): one Ø4 pilot per rail end at rail-center height */
+/* 13 — hanging rail bracket pilot holes: centered (part.w/2), 70mm & 102mm from outer top (or divider top), 1mm depth, both users */
 {
-  const c = makeCabinet("tall", 600, 2400, 560, "Rail");
-  c.rows = [{ id: "r1", h: 2400, columns: [{ id: "c1", width: 0, shelves: 0, fixed: false, drawers: [], door: null, rail: "suits" as const, railHeight: 1100 }] }];
-  const sideHoles = (parts: ReturnType<typeof generateCabinetParts>) =>
-    parts.filter((p) => p.name.startsWith("Side panel")).flatMap((p) => p.holes);
   const railDia = S.railHoleDiameter ?? 4;
-  const single = sideHoles(generateCabinetParts(c, S)).filter((h) => h.dia === railDia);
-  check("rail: 1 rail → 2 pilots at rail center", single.length === 2 && single.every((h) => h.y === 1100 - 86.5), `${single.length} @ ${single.map((h) => h.y)}`);
-  c.rows[0].columns[0].rail = "double";
-  const dbl = sideHoles(generateCabinetParts(c, S)).filter((h) => h.dia === railDia);
-  check("rail: double → 4 pilots (2 per rail)", dbl.length === 4, `${dbl.length}`);
-  check("rail: pilots at both rail heights", dbl.some((h) => h.y === 1100 - 86.5) && dbl.some((h) => h.y === S.railDouble2 - 86.5), dbl.map((h) => h.y).join(","));
+  const izzatS = { ...S, activeMethodId: IZZAT_METHOD_ID, bodyThk: 16.5 };
+  const qarnawiS = { ...S, activeMethodId: QARNAWI_METHOD_ID, bodyThk: 16.5 };
+
+  // A) عزات (full-height sides, topOver = false) — 70mm & 102mm from outer top = side top edge
+  const cIzzat = makeCabinet("tall", 600, 2400, 560, "RailIzzat");
+  cIzzat.rows = [{ id: "r1", h: 2400, columns: [{ id: "c1", width: 0, shelves: 0, fixed: false, drawers: [], door: null, rail: "suits" as const, railHeight: 1100 }] }];
+  const izzatParts = generateCabinetParts(cIzzat, izzatS);
+  const izzatSideL = izzatParts.find((p) => p.name === "Side panel L")!;
+  const izzatSideR = izzatParts.find((p) => p.name === "Side panel R")!;
+  const izzatRailL = izzatSideL.holes.filter((h) => h.kind === "rail");
+  const izzatRailR = izzatSideR.holes.filter((h) => h.kind === "rail");
+  check("rail (عزات): 2 centered Ø4×1mm holes on Side L at h-70 & h-102",
+    izzatRailL.length === 2 &&
+    izzatRailL.every((h) => h.x === izzatSideL.w / 2 && h.dia === railDia && h.depth === 1) &&
+    izzatRailL.some((h) => h.y === izzatSideL.h - 70) &&
+    izzatRailL.some((h) => h.y === izzatSideL.h - 102),
+    JSON.stringify(izzatRailL));
+  check("rail (عزات): 2 centered Ø4×1mm holes on Side R at h-70 & h-102",
+    izzatRailR.length === 2 &&
+    izzatRailR.every((h) => h.x === izzatSideR.w / 2 && h.dia === railDia && h.depth === 1) &&
+    izzatRailR.some((h) => h.y === izzatSideR.h - 70) &&
+    izzatRailR.some((h) => h.y === izzatSideR.h - 102),
+    JSON.stringify(izzatRailR));
+
+  // B) محمد القرناوي (top over sides, topOver = true, T = 16.5) — 70mm & 102mm from OUTER cabinet top
+  const cQarnawi = makeCabinet("tall", 600, 2400, 560, "RailQarnawi");
+  cQarnawi.rows = [{ id: "r1", h: 2400, columns: [{ id: "c1", width: 0, shelves: 0, fixed: false, drawers: [], door: null, rail: "suits" as const, railHeight: 1100 }] }];
+  const qarnawiParts = generateCabinetParts(cQarnawi, qarnawiS);
+  const qSideL = qarnawiParts.find((p) => p.name === "Side panel L")!;
+  const qSideR = qarnawiParts.find((p) => p.name === "Side panel R")!;
+  const qRailL = qSideL.holes.filter((h) => h.kind === "rail");
+  const qRailR = qSideR.holes.filter((h) => h.kind === "rail");
+  check("rail (محمد القرناوي): outer-top 70/102mm maps to side h-53.5 & h-85.5, centered, 1mm deep",
+    qRailL.length === 2 && qRailR.length === 2 &&
+    qRailL.every((h) => h.x === qSideL.w / 2 && h.depth === 1) &&
+    qRailR.every((h) => h.x === qSideR.w / 2 && h.depth === 1) &&
+    qRailL.some((h) => h.y === qSideL.h + 16.5 - 70) &&
+    qRailL.some((h) => h.y === qSideL.h + 16.5 - 102),
+    JSON.stringify(qRailL));
+
+  // C) Divided cabinet — vertical divider measures 70mm & 102mm from DIVIDER top and centers on divider width
+  const cDiv = makeCabinet("tall", 1000, 2400, 560, "RailDiv");
+  cDiv.rows = [{
+    id: "r1",
+    h: 2400,
+    columns: [
+      { id: "c1", width: 0, shelves: 0, fixed: false, drawers: [], door: null, rail: "suits" as const },
+      { id: "c2", width: 0, shelves: 2, fixed: false, drawers: [], door: null },
+    ],
+  }];
+  const qDivParts = generateCabinetParts(cDiv, qarnawiS);
+  const qDiv = qDivParts.find((p) => p.name.startsWith("Vertical divider"))!;
+  const qDivRails = qDiv.holes.filter((h) => h.kind === "rail");
+  check("rail (divided): divider holes measure from divider top and center on divider.w/2",
+    qDivRails.length === 2 &&
+    qDivRails.every((h) => h.x === qDiv.w / 2 && h.depth === 1) &&
+    qDivRails.some((h) => h.y === qDiv.h - 70) &&
+    qDivRails.some((h) => h.y === qDiv.h - 102),
+    JSON.stringify(qDivRails));
+
+  // D) Double rail — upper pair at outer top 70/102mm + lower pair 32mm apart at railDouble2
+  cIzzat.rows[0].columns[0].rail = "double";
+  const dblParts = generateCabinetParts(cIzzat, izzatS);
+  const dblL = dblParts.find((p) => p.name === "Side panel L")!.holes.filter((h) => h.kind === "rail");
+  check("rail: double → 4 holes per side (top 70/102mm + lower 32mm pair)",
+    dblL.length === 4 &&
+    dblL.some((h) => h.y === izzatSideL.h - 70) &&
+    dblL.some((h) => h.y === izzatSideL.h - 102) &&
+    dblL.some((h) => h.y === izzatS.railDouble2) &&
+    dblL.some((h) => h.y === izzatS.railDouble2 - 32),
+    JSON.stringify(dblL));
+
+  // E) Custom offsets & depth from Settings override defaults
+  const customRailS = { ...izzatS, railHoleTopOffset1: 80, railHoleTopOffset2: 120, railHoleDepth: 2.5 };
+  cIzzat.rows[0].columns[0].rail = "suits";
+  const customL = generateCabinetParts(cIzzat, customRailS).find((p) => p.name === "Side panel L")!.holes.filter((h) => h.kind === "rail");
+  check("rail: custom Settings offsets & depth honored",
+    customL.length === 2 &&
+    customL.every((h) => h.depth === 2.5) &&
+    customL.some((h) => h.y === izzatSideL.h - 80) &&
+    customL.some((h) => h.y === izzatSideL.h - 120),
+    JSON.stringify(customL));
+
+  // F) DXF export routes "rail" holes to existing SHELF_HOLES layer
+  const dxfOut = buildDxf([cIzzat], izzatS);
+  check("rail: DXF routes rail holes to SHELF_HOLES layer", dxfOut.includes("SHELF_HOLES"), "missing SHELF_HOLES");
 }
 
 /* 14 — cover thickness auto (P): thk 0 → MDF 19 / plywood 16.5 */
@@ -750,7 +826,7 @@ const S: Settings = { ...DEFAULT_SETTINGS };
   const ven = makeCabinet("custom", 600, 720, 560, "VenBack");
   const venBack = allParts([ven], S2).find((p) => p.name === "Back")!;
   check("veneer back (default): material 'back' @ backThk", venBack.material === "back" && venBack.thickness === 5, `${venBack.material}@${venBack.thickness}`);
-  check("veneer back (default): carcass depth deducts 5mm", Math.abs(carcassDepth(ven, S2) - (560 - 5)) < 0.01, `${carcassDepth(ven, S2)}`);
+  check("veneer back (default): carcass depth stays 560mm", Math.abs(carcassDepth(ven, S2) - 560) < 0.01, `${carcassDepth(ven, S2)}`);
   // plywood back override
   const c = makeCabinet("custom", 600, 720, 560, "PlyBack");
   c.backMaterial = "plywood";
@@ -760,7 +836,7 @@ const S: Settings = { ...DEFAULT_SETTINGS };
   check("plywood back: full carcass thickness (bodyThk)", back.thickness === 18, `${back.thickness}`);
   check("plywood back: follows the cabinet matId", back.matId === "ply-oak", `${back.matId}`);
   check("plywood back: grain locked (oak rule)", back.grain === true);
-  check("plywood back: carcass depth deducts 18mm", Math.abs(carcassDepth(c, S2) - (560 - 18)) < 0.01, `${carcassDepth(c, S2)}`);
+  check("plywood back: carcass depth stays 560mm", Math.abs(carcassDepth(c, S2) - 560) < 0.01, `${carcassDepth(c, S2)}`);
   // stacked boxes: every box back follows the override
   const st = makeCabinet("custom", 600, 720, 560, "PlyBackStack");
   st.backMaterial = "plywood";
@@ -785,7 +861,7 @@ const S: Settings = { ...DEFAULT_SETTINGS };
   c.hasFronts = true;
   c.rows[0].columns[0].door = { id: "g1", type: "hinged", style: "overlay", swing: "left", material: "glass", hingeCount: 2 } as never;
   check("glass front: frontThk = glassThk", frontThk(c, S2) === 19, `${frontThk(c, S2)}`);
-  check("glass front: carcass depth deducts glassThk (not legacy 10)", Math.abs(carcassDepth(c, S2) - (560 - 19 - 5)) < 0.01, `${carcassDepth(c, S2)}`);
+  check("glass front: carcass depth stays 560mm (no front/back deduction)", Math.abs(carcassDepth(c, S2) - 560) < 0.01, `${carcassDepth(c, S2)}`);
   check("glass front: default setting is 19mm", S.glassThk === 19);
 }
 

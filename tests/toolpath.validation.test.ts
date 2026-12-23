@@ -298,4 +298,33 @@ const gRoom = applyRoomPreset("galley");
 const gArranged = arrangeCabinetsForPreset(testCabs, gRoom);
 assert.ok(gArranged.some((c) => c.plan?.rotDeg === 0) && gArranged.some((c) => c.plan?.rotDeg === 180), "Galley preset splits cabinets across north and south walls");
 
-console.log("PASS toolpath validation fixtures: rectangle, concave profile, cutouts, holes, grooves, stock/clamp clearance, CAM comparison, migration, equal step-down, cut bit gap, sheet naming, room presets");
+// Verify ATC toolpath generation preserves 1mm depth for hanging rail holes (kind: "rail")
+// while shelf pin holes (kind: "shelf") continue using the 12mm ATC depth rule.
+const railAndShelfPart: Part = {
+  id: "rail-depth-part",
+  cabId: "c-rail",
+  cabName: "Rail Wardrobe",
+  name: "Side panel L",
+  material: "plywood",
+  thickness: 16.5,
+  w: 560,
+  h: 2400,
+  qty: 1,
+  band: {},
+  grain: true,
+  noRotate: false,
+  holes: [
+    { x: 280, y: 2330, dia: 4, depth: 1, kind: "rail" },
+    { x: 280, y: 2298, dia: 4, depth: 1, kind: "rail" },
+    { x: 39, y: 1200, dia: 4.9, depth: 12, kind: "shelf" },
+  ],
+  grooves: [],
+};
+const atcProfile = DEFAULT_SETTINGS.machineProfiles.find((p) => p.controller === "syntec-atc") ?? DEFAULT_SETTINGS.machineProfiles[0];
+const railPaths = generateToolpaths(railAndShelfPart, atcProfile).filter((tp) => tp.kind === "hole");
+assert.equal(railPaths.length, 3, "expected 2 rail holes + 1 shelf hole toolpath");
+assert.equal(railPaths[0].depth, 1, "ATC must preserve 1mm depth for first hanging rail hole");
+assert.equal(railPaths[1].depth, 1, "ATC must preserve 1mm depth for second hanging rail hole");
+assert.equal(railPaths[2].depth, 12, "ATC must preserve 12mm depth for shelf pin hole");
+
+console.log("PASS toolpath validation fixtures: rectangle, concave profile, cutouts, holes, grooves, stock/clamp clearance, CAM comparison, migration, equal step-down, cut bit gap, sheet naming, room presets, rail 1mm depth preservation");

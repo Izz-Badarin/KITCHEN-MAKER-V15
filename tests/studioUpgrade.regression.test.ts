@@ -8,9 +8,12 @@ import {
 } from "../src/lib/defaults";
 import { allProjectPartsMerged } from "../src/lib/model";
 import {
+  CENTER_MAX_LR_MARGIN_MM,
   QARNAWI_SPARE_METHOD_ID,
   SPARE_TOE_KICK_MIN_LEN_MM,
+  SPARE_TOE_KICK_WIDTHS_MM,
   SPARE_TOE_KICK_WIDTH_MM,
+  alignSheetsAfterNest,
   applyManualPlacementsToGroups,
   canonicalNestableParts,
   evaluateSheetPlacements,
@@ -22,8 +25,10 @@ import {
   nestingSettingsSig,
   placedDisplayOutline,
   placedFeaturePoint,
+  resolveSpareToeKickWidthsMm,
   runNesting,
   type NestGroup,
+  type Sheet,
 } from "../src/lib/nesting";
 import { placedPolyPoints, polygonsMinDistance, realSheetBounds } from "../src/lib/polygonNest";
 import { buildDxfFromSheets } from "../src/lib/dxf";
@@ -216,7 +221,8 @@ check("Qarnawi spare 115mm toe kicks fill leftover plywood space without adding 
   assert.ok((sh.spareKickCount ?? 0) >= 2, "packs multiple parallel 115mm strips into wide remnant");
   const spares = sh.placed.filter((p) => isSpareToeKickPart(p.part));
   assert.equal(spares.length, sh.spareKickCount);
-  assert.ok(spares.every((s) => Math.min(s.w, s.h) === SPARE_TOE_KICK_WIDTH_MM));
+  assert.ok(spares.every((s) => (SPARE_TOE_KICK_WIDTHS_MM as readonly number[]).includes(Math.min(s.w, s.h))), "every spare width comes from [115,110,100,90,80]");
+  assert.ok(spares.some((s) => Math.min(s.w, s.h) === SPARE_TOE_KICK_WIDTH_MM), "starts with largest width 115mm first");
   assert.ok(spares.every((s) => Math.max(s.w, s.h) >= SPARE_TOE_KICK_MIN_LEN_MM));
   const checkRes = evaluateSheetPlacements(sh, qarnawiSettings);
   assert.equal(checkRes.collidingIndices.size, 0, "no spare strip overlaps any part or violates clearance");
@@ -265,7 +271,7 @@ check("Qarnawi spare 115mm toe kicks fill leftover plywood space without adding 
   const back = fillQarnawiSpareToeKicks(makeGroup("back", 1000, 1180), qarnawiSettings);
   assert.equal(back.sheets[0].placed.length, 1);
 
-  // Non-Qarnawi method (e.g. عزات ابو رياش / standard) fills by default at 100mm
+  // Non-Qarnawi method (e.g. عزات ابو رياش / standard) also cascades 115 → 110 → 100 → 90 → 80mm
   const otherMethod = fillQarnawiSpareToeKicks(makeGroup("plywood", 1000, 1180), {
     ...qarnawiSettings,
     activeMethodId: "method-izzat-abu-rayash",
@@ -273,7 +279,8 @@ check("Qarnawi spare 115mm toe kicks fill leftover plywood space without adding 
   });
   const otherSpares = otherMethod.sheets[0].placed.filter((p) => isSpareToeKickPart(p.part));
   assert.ok(otherSpares.length >= 2, "non-Qarnawi method fills leftover plywood by default");
-  assert.ok(otherSpares.every((s) => Math.min(s.w, s.h) === 100), "default spare width is 100mm for non-Qarnawi methods");
+  assert.ok(otherSpares.every((s) => (SPARE_TOE_KICK_WIDTHS_MM as readonly number[]).includes(Math.min(s.w, s.h))), "uses standard 115→80mm cascade for all methods");
+  assert.ok(otherSpares.some((s) => Math.min(s.w, s.h) === 115), "starts at largest 115mm for non-Qarnawi methods too");
 
   // Editable custom strip width overrides method default
   const customWidth = fillQarnawiSpareToeKicks(makeGroup("plywood", 1000, 1180), {
@@ -409,9 +416,9 @@ check("Polygon-aware spare 100mm toe-kick fill tucks strips cleanly into corner 
   const filled = fillQarnawiSpareToeKicks(grp, S);
   const sh = filled.sheets[0];
   const spares = sh.placed.filter((p) => isSpareToeKickPart(p.part));
-  assert.ok(spares.length >= 1, "packs at least one 100mm spare strip around corner polygon");
-  assert.ok(spares.every((s) => Math.min(s.w, s.h) === 100), "default strip width is 100mm");
-  assert.equal(sh.spareKickWidthMm, 100, "records active spare strip width on sheet");
+  assert.ok(spares.length >= 1, "packs spare strips around corner polygon");
+  assert.ok(spares.every((s) => (SPARE_TOE_KICK_WIDTHS_MM as readonly number[]).includes(Math.min(s.w, s.h))), "all spare widths are from [115,110,100,90,80]");
+  assert.equal(sh.spareKickWidthMm, Math.max(...spares.map((s) => Math.min(s.w, s.h))), "records widest spare strip width placed on sheet");
   const evalRes = evaluateSheetPlacements(sh, S);
   assert.equal(evalRes.collidingIndices.size, 0, "no spare strip overlaps polygon contour or breaks clearance");
   assert.equal(evalRes.outOfBoundsIndices.size, 0, "all spare strips remain inside sheet margins");
@@ -592,14 +599,22 @@ check("placedDisplayOutline and placedFeaturePoint match mirrorForDisplay with z
       }
     }
 
-    // Spare toe-kicks were packed BEFORE centering, so the combined cluster is symmetrically centered
+    // Spare toe-kicks were packed BEFORE alignment:
+    //   · if centered L/R margin ≤ 30mm → symmetrically centered
+    //   · if centered L/R margin > 30mm → placed at minEdge + 10mm (X+Y → X → Y)
     const rb = realSheetBounds(sh);
     const gapL = cfg.sheetMargin + rb.minX;
     const gapR = sh.sheetW - (cfg.sheetMargin + rb.maxX);
     const gapB = cfg.sheetMargin + rb.minY;
     const gapT = sh.sheetH - (cfg.sheetMargin + rb.maxY);
-    assert.ok(Math.abs(gapL - gapR) <= 0.5, `${nestFrom}: X margins balanced after spare fill (${gapL} vs ${gapR})`);
-    assert.ok(Math.abs(gapB - gapT) <= 0.5, `${nestFrom}: Y margins balanced after spare fill (${gapB} vs ${gapT})`);
+    const centeredMarginX = (sh.sheetW - (rb.maxX - rb.minX)) / 2;
+    if (centeredMarginX <= CENTER_MAX_LR_MARGIN_MM + 0.01) {
+      assert.ok(Math.abs(gapL - gapR) <= 0.5, `${nestFrom}: X margins balanced after spare fill (${gapL} vs ${gapR})`);
+      assert.ok(Math.abs(gapB - gapT) <= 0.5, `${nestFrom}: Y margins balanced after spare fill (${gapB} vs ${gapT})`);
+    } else {
+      assert.ok(gapL >= 13.5 && gapL <= 14.5, `${nestFrom}: >30mm margin skips centering and shifts X to minEdge+10 (${gapL})`);
+      assert.ok(gapB >= 4.0 && gapB <= 14.5, `${nestFrom}: >30mm margin keeps Y at minEdge or minEdge+10 (${gapB})`);
+    }
   }
 });
 
@@ -742,6 +757,124 @@ check("Bulk removal via manualSheetPlacements removes only selected spare toe ki
   }
   assert.equal(afterPlaced.length, allPlaced.length - toDelete.length);
   assert.equal(after.sheets[0].spareKickCount, spares.length - toDelete.length);
+});
+
+check("Multi-width spare toe kicks cascade 115 → 110 → 100 → 90 → 80mm from large to small", () => {
+  assert.deepEqual(
+    resolveSpareToeKickWidthsMm({ activeMethodId: "method-izzat-abu-rayash", spareKickWidthMm: undefined }),
+    [115, 110, 100, 90, 80],
+  );
+  assert.deepEqual(
+    resolveSpareToeKickWidthsMm({ activeMethodId: QARNAWI_SPARE_METHOD_ID, spareKickWidthMm: 100 }),
+    [100, 90, 80],
+  );
+  const S = {
+    ...DEFAULT_SETTINGS,
+    activeMethodId: "method-izzat-abu-rayash",
+    spareKickFillEnabled: true,
+    spareKickWidthMm: undefined,
+    sheetW: 1220,
+    sheetH: 2440,
+    sheetMargin: 10,
+    partClearance: 6,
+    grainLock: false,
+  };
+  // Usable 1200x2420. Place a main panel leaving:
+  //   · Right pocket: 122mm wide × 2420mm tall → fits 115mm strip!
+  //   · Top pocket:   1072mm wide × 95mm tall → cannot fit 115/110/100, fits 90mm strip!
+  const mainPanel = mkPart("Main", 1072, 2319, "plywood");
+  const grp: NestGroup = {
+    key: "plywood::16.5",
+    material: "plywood",
+    thickness: 16.5,
+    matId: null,
+    sheetW: 1220,
+    sheetH: 2440,
+    sheets: [
+      {
+        index: 0,
+        material: "plywood",
+        thickness: 16.5,
+        matId: null,
+        sheetW: 1220,
+        sheetH: 2440,
+        placed: [{ part: mainPanel, x: 0, y: 0, w: 1072, h: 2319, rotated: false }],
+        offcuts: [],
+        util: (1072 * 2319) / (1220 * 2440),
+        usedArea: 1072 * 2319,
+        strategy: "test",
+      },
+    ],
+    totalParts: 1,
+    totalArea: 1072 * 2319,
+    avgUtil: (1072 * 2319) / (1220 * 2440),
+    partCount: 1,
+    unplaced: 0,
+    unplacedParts: [],
+    strategy: "test",
+  };
+  const filled = fillQarnawiSpareToeKicks(grp, S);
+  const spares = filled.sheets[0].placed.filter((p) => isSpareToeKickPart(p.part));
+  const widths = spares.map((s) => Math.min(s.w, s.h));
+  assert.ok(widths.includes(115), `expected 115mm strip in wide right pocket, got ${widths.join(",")}`);
+  assert.ok(widths.includes(90), `expected 90mm strip in 95mm top pocket, got ${widths.join(",")}`);
+  assert.deepEqual(filled.sheets[0].spareKickWidthsUsed, [115, 90]);
+  const res = evaluateSheetPlacements(filled.sheets[0], S);
+  assert.equal(res.collidingIndices.size, 0, "cascaded strips must not overlap");
+  assert.equal(res.outOfBoundsIndices.size, 0, "cascaded strips must remain within sheet bounds");
+});
+
+check("30mm centering rule: center if L/R ≤ 30mm, else shift +10mm in X+Y → X → Y across all materials", () => {
+  assert.equal(CENTER_MAX_LR_MARGIN_MM, 30);
+  const makeTestSheet = (mat: "plywood" | "mdf" | "back", w: number, h: number, sheetW = 1220, sheetH = 2440): Sheet => ({
+    index: 0,
+    material: mat,
+    thickness: mat === "back" ? 5 : 16.5,
+    matId: null,
+    sheetW,
+    sheetH,
+    placed: [{ part: mkPart("P", w, h, mat), x: 0, y: 0, w, h, rotated: false }],
+    offcuts: [],
+    util: (w * h) / (sheetW * sheetH),
+    usedArea: w * h,
+    strategy: "test",
+    effectiveMarginMm: 10,
+  });
+
+  for (const mat of ["plywood", "mdf", "back"] as const) {
+    const S = { ...DEFAULT_SETTINGS, sheetW: 1220, sheetH: 2440, sheetMargin: 10, partClearance: 6 };
+
+    // 1) Tight sheet (centered L/R = 25mm ≤ 30mm) → CENTERED
+    const tight = makeTestSheet(mat, 1170, 2390);
+    alignSheetsAfterNest([tight], S);
+    const tL = S.sheetMargin + tight.placed[0].x;
+    const tR = tight.sheetW - (S.sheetMargin + tight.placed[0].x + tight.placed[0].w);
+    const tB = S.sheetMargin + tight.placed[0].y;
+    const tT = tight.sheetH - (S.sheetMargin + tight.placed[0].y + tight.placed[0].h);
+    assert.ok(Math.abs(tL - tR) <= 0.5 && Math.abs(tB - tT) <= 0.5, `${mat} tight sheet should center (L=${tL}, R=${tR}, B=${tB}, T=${tT})`);
+
+    // 2) Wide margin (centered L/R = 60mm > 30mm), plenty of Y → NOT centered, shifted minEdge+10 in X AND Y
+    const wide = makeTestSheet(mat, 1100, 2300);
+    alignSheetsAfterNest([wide], S);
+    const wL = S.sheetMargin + wide.placed[0].x;
+    const wB = S.sheetMargin + wide.placed[0].y;
+    assert.equal(wL, 20, `${mat} wide sheet must shift +10mm in X (minEdge=10 → 20), got ${wL}`);
+    assert.equal(wB, 20, `${mat} wide sheet must shift +10mm in Y (minEdge=10 → 20), got ${wB}`);
+
+    // 3) Wide X (>30mm), tight Y (slackY = 0) → X-only +10mm, Y stays at minEdge
+    const xOnly = makeTestSheet(mat, 1100, 2420);
+    alignSheetsAfterNest([xOnly], S);
+    assert.equal(S.sheetMargin + xOnly.placed[0].x, 20, `${mat} X-only fallback shifts X by +10mm`);
+    assert.equal(S.sheetMargin + xOnly.placed[0].y, 10, `${mat} X-only fallback keeps Y at minEdge`);
+  }
+
+  // 4) Single-axis Y-only check (tight X where slackX = 0, large Y offcut → partial sheet)
+  const S = { ...DEFAULT_SETTINGS, sheetW: 1220, sheetH: 2440, sheetMargin: 10, partClearance: 6 };
+  const yOnly = makeTestSheet("plywood", 1200, 1200);
+  yOnly.offcuts = [{ x: 0, y: 1200, w: 1200, h: 1200 }];
+  alignSheetsAfterNest([yOnly], S);
+  assert.equal(S.sheetMargin + yOnly.placed[0].x, 10, "Y-only fallback keeps X at minEdge");
+  assert.equal(S.sheetMargin + yOnly.placed[0].y, 20, "Y-only fallback shifts Y by +10mm");
 });
 
 async function runAsyncChecks() {

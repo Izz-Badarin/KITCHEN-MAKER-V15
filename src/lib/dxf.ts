@@ -1,5 +1,5 @@
 import { isCuttablePart, type Cabinet, type DxfLabelOptions, type ManualSheetPlacementMap, type PanelItem, type PartMaterial, type Settings } from "../types";
-import { applyManualPlacementsToGroups, effectiveRotDeg, grainAxisOnSheet, nestParts, placedOutline, resolveSheetCutParams, rotPointDeg, type Sheet } from "./nesting";
+import { applyManualPlacementsToGroups, effectiveRotDeg, grainAxisOnSheet, mapPlacedBandEdges, nestParts, placedOutline, resolveSheetCutParams, transformLocalPoint, type Sheet } from "./nesting";
 import { allParts, bandStr, type CutListOverrides, type GrainOverrides, type RotationOverrides, type SizeOverrides, type SkipNestOverrides } from "./model";
 import { DEFAULT_DXF_LABEL_OPTIONS, partMatName, plyMaterialsOf } from "./defaults";
 
@@ -22,7 +22,7 @@ const LAYERS: [string, number][] = [
 export const DXF_GRID_ROWS = 5;
 
 const holeLayer = (kind: string) =>
-  kind === "shelf"
+  kind === "shelf" || kind === "rail"
     ? "SHELF_HOLES"
     : kind === "hinge"
       ? "HINGE_HOLES"
@@ -88,10 +88,16 @@ export function buildDxfForSheet(
       e += line("CUT", ox + x + a[0], y + a[1], ox + x + b[0], y + b[1]);
     }
     const deg = effectiveRotDeg(pp);
+    const mirrorX = Boolean(pp.mirrorX);
+    const mirrorY = Boolean(pp.mirrorY);
+    const mapPoint = (px: number, py: number): [number, number] =>
+      deg === 0 && !mirrorX && !mirrorY
+        ? [px, py]
+        : transformLocalPoint(px, py, part.w, part.h, deg, mirrorX, mirrorY);
     // holes — hinge cups & fixing screws are intentionally excluded from DXF (hardware press/drilling tab only).
     part.holes.forEach((hl) => {
       if (hl.kind === "hinge" || hl.kind === "hinge-screw") return;
-      const [hx, hy] = deg === 0 ? [hl.x, hl.y] : rotPointDeg(hl.x, hl.y, part.w, part.h, deg);
+      const [hx, hy] = mapPoint(hl.x, hl.y);
       e += circle(holeLayer(hl.kind), ox + x + hx, y + hy, hl.dia / 2);
     });
     // grooves — drawn as a closed RECTANGLE pocket (not a single line).
@@ -104,7 +110,7 @@ export function buildDxfForSheet(
         [gr.x2, gr.y1],
         [gr.x2, gr.y2],
         [gr.x1, gr.y2],
-      ].map((c) => (deg === 0 ? [c[0], c[1]] : rotPointDeg(c[0], c[1], part.w, part.h, deg))) as [number, number][];
+      ].map((c) => mapPoint(c[0], c[1])) as [number, number][];
       for (let i = 0; i < 4; i++) {
         const a = corners[i];
         const b = corners[(i + 1) % 4];
@@ -112,8 +118,6 @@ export function buildDxfForSheet(
       }
     });
     (part.cutouts ?? []).forEach((cutout) => {
-      const mapPoint = (px: number, py: number): [number, number] =>
-        deg === 0 ? [px, py] : rotPointDeg(px, py, part.w, part.h, deg);
       if (cutout.shape === "circle") {
         const dia = cutout.diameter;
         if (!Number.isFinite(cutout.x) || !Number.isFinite(cutout.y) || !Number.isFinite(dia) || !dia || dia <= 0) return;
@@ -140,17 +144,9 @@ export function buildDxfForSheet(
     // banded edge, centered on the edge midpoint with a short fixed spacing and
     // a small inset from the cut edge. Shorter edges fall back to 1 centered
     // arrow. Band labels already match the part's dims (rotatePartOnce remaps
-    // them); a packer rotation (deg) shifts them again clockwise per 90° step.
+    // them); packer rotation + mirror transform them identically to geometry.
     if ((opts?.bandMarkers ?? true) && part.shape === "rect" && !isDrawerBoxPart(part)) {
-      const b = part.band;
-      const phys =
-        deg === 90
-          ? { top: b.left, right: b.top, bottom: b.right, left: b.bottom }
-          : deg === 180
-            ? { top: b.bottom, right: b.left, bottom: b.top, left: b.right }
-            : deg === 270
-              ? { top: b.right, right: b.bottom, bottom: b.left, left: b.top }
-              : { top: b.top, right: b.right, bottom: b.bottom, left: b.left };
+      const phys = mapPlacedBandEdges(part.band, deg, mirrorX, mirrorY);
       const W = pp.w;
       const H = pp.h;
       const ins = 8; // arrow TIP inset from the banded (cut) edge
@@ -196,10 +192,15 @@ export function buildDxfForSheet(
       const grainAxis = grainAxisOnSheet(part, pp.rotated);
       const grainText = part.grain ? (grainAxis === "Y" ? "GRAIN Y" : "GRAIN X") : "";
       const matText = opts?.settings ? `${partMatName(opts.settings, part)} ${part.thickness}mm` : `${part.material} ${part.thickness}mm`;
+      const xformTag = [
+        deg !== 0 ? ` R${deg}` : "",
+        mirrorX ? " MX" : "",
+        mirrorY ? " MY" : "",
+      ].join("");
       const lines = [
         lblOpts.cabName ? [partNoStr, part.cabName].filter(Boolean).join(" ") : partNoStr || undefined,
         lblOpts.partName ? part.name : undefined,
-        lblOpts.dimensions ? `${part.w} x ${part.h}${pp.rotated ? " R90" : ""}` : undefined,
+        lblOpts.dimensions ? `${part.w} x ${part.h}${xformTag}` : undefined,
         lblOpts.material ? matText : undefined,
         lblOpts.banding && bandText ? `Band: ${bandText}` : undefined,
         lblOpts.grain && grainText ? grainText : undefined,
@@ -259,6 +260,8 @@ export function buildDxfFromSheets(sel: DxfSheetRef[], S: Settings, labels: bool
         ...pp,
         x: S.sheetMargin + (mx ? UW - pp.x - pp.w : pp.x),
         y: S.sheetMargin + (my ? UH - pp.y - pp.h : pp.y),
+        ...(mx ? { mirrorX: !pp.mirrorX } : {}),
+        ...(my ? { mirrorY: !pp.mirrorY } : {}),
       })),
     };
 

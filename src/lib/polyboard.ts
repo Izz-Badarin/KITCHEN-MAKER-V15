@@ -36,6 +36,9 @@ export const WORKSHOP_165_SNAPSHOT: MethodWorkshopSnapshot = {
   holeDiameter: 4.9,
   slideHoleDiameter: 4.9,
   railHoleDiameter: 4,
+  railHoleTopOffset1: 70,
+  railHoleTopOffset2: 102,
+  railHoleDepth: 1,
   kickHeight: 115,
   shelfHoleCenter: 39,
   shelfHoleSpacing: 32,
@@ -58,6 +61,9 @@ export const QARNAWI_WORKSHOP_SNAPSHOT: MethodWorkshopSnapshot = {
   holeDiameter: 4.9,
   slideHoleDiameter: 4.9,
   railHoleDiameter: 4,
+  railHoleTopOffset1: 70,
+  railHoleTopOffset2: 102,
+  railHoleDepth: 1,
   kickHeight: 115,
   shelfGapMin: 400,
   shelfGapMax: 450,
@@ -366,6 +372,9 @@ export function migrateManufacturingMethods(raw?: Partial<ManufacturingMethod>[]
                   holeDiameter: rawWs.holeDiameter ?? 4.9,
                   slideHoleDiameter: rawWs.slideHoleDiameter ?? 4.9,
                   railHoleDiameter: rawWs.railHoleDiameter == null || Math.abs(rawWs.railHoleDiameter - 4.02) < 0.005 ? 4 : rawWs.railHoleDiameter,
+                  railHoleTopOffset1: rawWs.railHoleTopOffset1 ?? 70,
+                  railHoleTopOffset2: rawWs.railHoleTopOffset2 ?? 102,
+                  railHoleDepth: rawWs.railHoleDepth ?? 1,
                   kickHeight: rawWs.kickHeight ?? 115,
                   kickInNesting: true,
                 },
@@ -379,6 +388,9 @@ export function migrateManufacturingMethods(raw?: Partial<ManufacturingMethod>[]
               holeDiameter: rawWs.holeDiameter ?? 4.9,
               slideHoleDiameter: rawWs.slideHoleDiameter ?? 4.9,
               railHoleDiameter: rawWs.railHoleDiameter == null || Math.abs(rawWs.railHoleDiameter - 4.02) < 0.005 ? 4 : rawWs.railHoleDiameter,
+              railHoleTopOffset1: rawWs.railHoleTopOffset1 ?? 70,
+              railHoleTopOffset2: rawWs.railHoleTopOffset2 ?? 102,
+              railHoleDepth: rawWs.railHoleDepth ?? 1,
               kickHeight: rawWs.kickHeight ?? 115,
               kickInNesting: true,
             },
@@ -601,6 +613,9 @@ export function applyMethodWorkshopSettings(S: Settings, method: ManufacturingMe
     holeDiameter: ws.holeDiameter ?? S.holeDiameter,
     slideHoleDiameter: ws.slideHoleDiameter ?? S.slideHoleDiameter,
     railHoleDiameter: ws.railHoleDiameter ?? S.railHoleDiameter ?? 4,
+    railHoleTopOffset1: ws.railHoleTopOffset1 ?? S.railHoleTopOffset1 ?? 70,
+    railHoleTopOffset2: ws.railHoleTopOffset2 ?? S.railHoleTopOffset2 ?? 102,
+    railHoleDepth: ws.railHoleDepth ?? S.railHoleDepth ?? 1,
     kickHeight: ws.kickHeight ?? S.kickHeight,
     shelfGapMin: ws.shelfGapMin ?? S.shelfGapMin,
     shelfGapMax: ws.shelfGapMax ?? S.shelfGapMax,
@@ -724,7 +739,7 @@ export function solveCarcassJoints(
   S: Settings,
   method: ManufacturingMethod,
   boxH: number,
-  frontThkVal: number,
+  _frontThkVal: number,
   backThkVal: number,
 ): CarcassJointSolution {
   const T = S.bodyThk;
@@ -735,10 +750,9 @@ export function solveCarcassJoints(
   const backMode = method.structure.backMode;
   const plinthMode = method.structure.plinthMode;
 
-  const deductFront = method.structure.carcassDepthMode !== "deduct-back-only";
-  const frontDeduction = deductFront && cab.hasFronts !== false ? frontThkVal : 0;
-  const appliedBackDeduction = backMode === "applied" && cab.hasBack !== false ? backThkVal : 0;
-  const depthMm = Math.max(40, cab.depth - frontDeduction - appliedBackDeduction);
+  // Universal rule for all users: entered cab.depth is the exact carcass depth.
+  // Applied back veneer adds onto total cabinet depth behind the carcass instead of shrinking it.
+  const depthMm = Math.max(40, cab.depth);
 
   const sideH = Math.max(40, boxH - (topOver ? T : 0) - (bottomOver ? T : 0));
   const sideYOffset = bottomOver ? T : 0;

@@ -3,6 +3,7 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import type { Cabinet, ColumnSpec, CoverPanel, DoorSpec, PanelItem, PlywoodMaterial, RoomConfig, Settings } from "../types";
 import {
+  appliedBackThickness,
   backThkOf,
   boxHeight,
   columnFaceWidth,
@@ -17,6 +18,7 @@ import {
   effectiveCarcassDepth,
   effectiveHasBack,
   frontThk,
+  totalCabinetDepth,
   isCorner,
   isNarrowEmptyCabinet,
   isNotched,
@@ -448,14 +450,16 @@ export function buildCabinetGroup(cab: Cabinet, S: Settings): BuiltCabinet {
   const drawers: DrawerAnim[] = [];
   const dims = new THREE.Group();
 
+  const totalD = totalCabinetDepth(cab, S);
+
   if (isCorner(cab.type)) buildCorner3D(cab, S, grp, doors, plyMaterialOf(S, cab));
   else if (stackOn(cab)) {
     // stacked boxes — each box is its own mini-carcass (own sides/top/bottom/back)
     const D = effectiveCarcassDepth(cab, S);
     const heights = stackedHeights(cab);
     const fullH = heights.reduce((a, h) => a + h, 0) - kick;
-    const deductFront = resolveCabinetMethod(cab, S).structure.carcassDepthMode !== "deduct-back-only";
-    const z0 = -cab.depth + (deductFront && cab.hasFronts !== false ? frontThk(cab, S) : 0);
+    // Carcass spans -D..0; applied back veneer adds behind -D to -totalD.
+    const z0 = -D;
     let yBase = kick;
     heights.forEach((bh, bi) => {
       const bKick = bi === 0 ? kick : 0;
@@ -479,9 +483,8 @@ export function buildCabinetGroup(cab: Cabinet, S: Settings): BuiltCabinet {
   } else {
     const D = effectiveCarcassDepth(cab, S);
     const wg = new THREE.Group();
-    const deductFront = resolveCabinetMethod(cab, S).structure.carcassDepthMode !== "deduct-back-only";
-    // overall depth = back panel + carcass (+ front when deducted inside box depth)
-    wg.position.set(0, kick, -cab.depth + (deductFront && cab.hasFronts !== false ? frontThk(cab, S) : 0));
+    // Carcass spans -D..0; applied back veneer sits at -D - backT..-D (total = D + backT).
+    wg.position.set(0, kick, -D);
     grp.add(wg);
     buildWing3D(cab, S, cab.width, D, BH, wg, doors, drawers, T, plyMaterialOf(S, cab), { fullH: BH });
   }
@@ -495,7 +498,7 @@ export function buildCabinetGroup(cab: Cabinet, S: Settings): BuiltCabinet {
   // tag the group so raycasting can identify which cabinet was clicked
   grp.userData = { cabId: cab.id, cab };
 
-  return { group: grp, doors, drawers, dims, width: cab.width, height: cab.height, depth: cab.depth };
+  return { group: grp, doors, drawers, dims, width: cab.width, height: cab.height, depth: totalD };
 }
 
 /**
@@ -730,15 +733,14 @@ function buildWing3D(
         }
       }
     } else {
-      const rearZ = joint.backMode === "applied" && effectiveHasBack(cab) ? -backThkOf(cab, S) : 0;
-      const sideDepth = Math.max(20, cab.depth - 75 - T);
+      const sideDepth = Math.max(20, d - 75 - T);
       const frontW = Math.max(20, w - 10);
       const front = box(frontW, kick - 2, T, mats.kick, "kick", false, "kick-front");
-      front.position.set(w / 2, -kick / 2 - 1, rearZ + cab.depth - 75 - T / 2);
+      front.position.set(w / 2, -kick / 2 - 1, d - 75 - T / 2);
       wg.add(front);
       [5 + T / 2, w - 5 - T / 2].forEach((sx) => {
         const side = box(T, kick - 2, sideDepth, mats.kick, "kick", false, "kick-side");
-        side.position.set(sx, -kick / 2 - 1, rearZ + sideDepth / 2);
+        side.position.set(sx, -kick / 2 - 1, sideDepth / 2);
         wg.add(side);
       });
     }
@@ -1522,10 +1524,18 @@ function buildCorner3D(cab: Cabinet, S: Settings, grp: THREE.Group, doors: DoorA
 function buildDims(cab: Cabinet, S: Settings, dims: THREE.Group) {
   const H = cab.height;
   const W = cab.width;
-  const D = cab.depth;
+  const D = effectiveCarcassDepth(cab, S);
+  const backAdd = appliedBackThickness(cab, S);
+  const totalD = D + backAdd;
   dims.add(dimLine(new THREE.Vector3(0, H + 130, 60), new THREE.Vector3(W, H + 130, 60), `${W}`));
   dims.add(dimLine(new THREE.Vector3(W + 150, 0, 60), new THREE.Vector3(W + 150, H, 60), `${H}`));
-  dims.add(dimLine(new THREE.Vector3(-150, 40, 0), new THREE.Vector3(-150, 40, -D), `${D}`));
+  dims.add(
+    dimLine(
+      new THREE.Vector3(-150, 40, 0),
+      new THREE.Vector3(-150, 40, -totalD),
+      backAdd > 0 ? `${totalD} (${D}+${backAdd})` : `${D}`,
+    ),
+  );
   const kick = kickH(cab, S);
   if (kick > 0) {
     const kickColor = activeViewerTheme === "light" ? "#0369a1" : "#7dd3fc";

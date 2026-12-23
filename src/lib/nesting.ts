@@ -8,14 +8,16 @@ import {
   placedPolyPoints,
   polyBounds,
   polygonsClear,
+  polygonsMinDistance,
   realSheetBounds,
   repackGroupWithPolygons,
-  rotPointDeg,
+  rotatedDims,
+  transformLocalPoint,
   verifySheetsPolygonClear,
   type RotDeg,
 } from "./polygonNest";
 
-export { effectiveRotDeg, isNonRectPolygonPart, offsetPolygonOutward, rotPointDeg, type RotDeg } from "./polygonNest";
+export { effectiveRotDeg, isNonRectPolygonPart, mapPlacedBandEdges, offsetPolygonOutward, rotatedDims, rotPointDeg, transformLocalPoint, type RotDeg } from "./polygonNest";
 
 /* ================= types ================= */
 
@@ -28,6 +30,10 @@ export interface PlacedPart {
   rotated: boolean;
   /** Exact orthogonal rotation in degrees (0, 90, 180, 270). Falls back to rotated ? 90 : 0. */
   rotDeg?: RotDeg;
+  /** Horizontal flip (left↔right) in the part's rotated bounding box. */
+  mirrorX?: boolean;
+  /** Vertical flip (top↔bottom) in the part's rotated bounding box. */
+  mirrorY?: boolean;
   /** Deterministic per-group occurrence key shared between Nesting, DXF, and CNC */
   instanceKey?: string;
 }
@@ -250,7 +256,8 @@ export type SheetBitDecisionReason =
   | "group-6mm"
   | "sheet-expand-6mm"
   | "sheet-repack-6mm"
-  | "kept-4mm";
+  | "kept-4mm"
+  | "manual-measured";
 
 export interface Sheet {
   index: number;
@@ -272,6 +279,8 @@ export interface Sheet {
   spareKickCount?: number;
   /** Strip width (mm) used for bonus spare toe-kick strips on this sheet. */
   spareKickWidthMm?: number;
+  /** Distinct spare toe-kick strip widths placed on this sheet (largest first). */
+  spareKickWidthsUsed?: number[];
   strategy: string;
   /** Auto-selected outer profile bit diameter for THIS sheet (4 or 6 mm). */
   recommendedCutBitMm?: 4 | 6;
@@ -296,22 +305,104 @@ export interface ResolvedSheetCutParams {
   isAutoBit: boolean;
 }
 
+/**
+ * Measures the actual minimum edge-to-edge clearance between placed parts on a sheet
+ * (respecting part rotations, mirroring, and non-rectangular polygon outlines).
+ * Returns null when the sheet has fewer than 2 parts.
+ */
+export function measureSheetMinPartGapMm(placed: PlacedPart[]): number | null {
+  const n = placed.length;
+  if (n < 2) return null;
+  let best = Infinity;
+  const polys: ([number, number][] | null)[] = new Array(n).fill(null);
+
+  const getPoly = (idx: number): [number, number][] => {
+    let p = polys[idx];
+    if (!p) {
+      const pp = placed[idx];
+      if (isNonRectPolygonPart(pp.part)) {
+        p = placedPolyPoints(pp);
+      } else {
+        p = [
+          [pp.x, pp.y],
+          [pp.x + pp.w, pp.y],
+          [pp.x + pp.w, pp.y + pp.h],
+          [pp.x, pp.y + pp.h],
+        ];
+      }
+      polys[idx] = p;
+    }
+    return p;
+  };
+
+  for (let i = 0; i < n; i++) {
+    const a = placed[i];
+    const aPoly = isNonRectPolygonPart(a.part);
+    for (let j = i + 1; j < n; j++) {
+      const b = placed[j];
+      const dx = Math.max(0, a.x - (b.x + b.w), b.x - (a.x + a.w));
+      const dy = Math.max(0, a.y - (b.y + b.h), b.y - (a.y + a.h));
+      const boxDist = dx > 0 && dy > 0 ? Math.hypot(dx, dy) : Math.max(dx, dy);
+      if (boxDist >= best) continue;
+      let dist = boxDist;
+      if (aPoly || isNonRectPolygonPart(b.part)) {
+        dist = polygonsMinDistance(getPoly(i), getPoly(j));
+      }
+      if (dist < best) {
+        best = dist;
+        if (best <= 0) return 0;
+      }
+    }
+  }
+  return Number.isFinite(best) ? Number(best.toFixed(2)) : null;
+}
+
 /** Single source of truth for a sheet's effective cut bit, gap, and outer margin. */
 export function resolveSheetCutParams(sheet: Sheet | null | undefined, S: Settings): ResolvedSheetCutParams {
   const mode = S.cncSimulation?.cutBitMode ?? "auto-from-gap";
   const baseMargin = Math.max(0, Number(S.sheetMargin ?? 4.01));
   const baseGap = Math.max(0, Number(S.partClearance || (S.bitDiameter ? S.bitDiameter + 0.01 : 4.01)));
   const baseBit = Number(S.bitDiameter || 4);
-  if (mode === "auto-from-gap" && sheet && (sheet.recommendedCutBitMm === 4 || sheet.recommendedCutBitMm === 6)) {
-    return {
-      bitMm: sheet.recommendedCutBitMm,
-      gapMm: sheet.effectiveGapMm ?? (sheet.recommendedCutBitMm === 6 ? 6.01 : 4.01),
-      marginMm: sheet.effectiveMarginMm ?? baseMargin,
-      headroomX: Boolean(sheet.headroomX),
-      headroomY: Boolean(sheet.headroomY),
-      reason: sheet.bitDecisionReason,
-      isAutoBit: true,
-    };
+  if (mode === "auto-from-gap" && sheet) {
+    const hasTag = sheet.recommendedCutBitMm === 4 || sheet.recommendedCutBitMm === 6;
+    const realGap = sheet.placed.length >= 2 ? measureSheetMinPartGapMm(sheet.placed) : null;
+    if (!hasTag || sheet.bitDecisionReason === "manual-measured") {
+      if (realGap !== null) {
+        const bitMm: 4 | 6 = realGap >= 6.01 - 0.05 ? 6 : 4;
+        return {
+          bitMm,
+          gapMm: bitMm === 6 ? 6.01 : realGap,
+          marginMm: sheet.effectiveMarginMm ?? baseMargin,
+          headroomX: Boolean(sheet.headroomX),
+          headroomY: Boolean(sheet.headroomY),
+          reason: "manual-measured",
+          isAutoBit: true,
+        };
+      }
+    }
+    if (hasTag) {
+      // Safety guard: never run a 6mm cutter if actual spacing between parts dropped below 6.01mm.
+      if (sheet.recommendedCutBitMm === 6 && realGap !== null && realGap < 6.01 - 0.05) {
+        return {
+          bitMm: 4,
+          gapMm: Number(Math.min(Math.max(0, realGap), 5.95).toFixed(2)),
+          marginMm: sheet.effectiveMarginMm ?? baseMargin,
+          headroomX: Boolean(sheet.headroomX),
+          headroomY: Boolean(sheet.headroomY),
+          reason: "manual-measured",
+          isAutoBit: true,
+        };
+      }
+      return {
+        bitMm: sheet.recommendedCutBitMm!,
+        gapMm: sheet.effectiveGapMm ?? (sheet.recommendedCutBitMm === 6 ? SMART_BIT_6_GAP : SMART_BIT_4_GAP),
+        marginMm: sheet.effectiveMarginMm ?? baseMargin,
+        headroomX: Boolean(sheet.headroomX),
+        headroomY: Boolean(sheet.headroomY),
+        reason: sheet.bitDecisionReason,
+        isAutoBit: true,
+      };
+    }
   }
   return {
     bitMm: baseBit,
@@ -334,6 +425,8 @@ export function formatSheetBitReason(reason: SheetBitDecisionReason | undefined)
       return "Repacked this sheet at 6.01mm (all parts fit)";
     case "kept-4mm":
       return "Kept 4mm (tight sheet — 6.01mm would not fit)";
+    case "manual-measured":
+      return "Measured actual spacing on sheet";
     default:
       return "Standard cut bit setting";
   }
@@ -386,6 +479,8 @@ export interface NestGroup {
   spareKickCount?: number;
   /** Strip width (mm) used for bonus spare toe-kick strips in this group. */
   spareKickWidthMm?: number;
+  /** Distinct spare toe-kick strip widths placed in this group (largest first). */
+  spareKickWidthsUsed?: number[];
   strategy: string;
 }
 
@@ -421,10 +516,10 @@ export function placedFeaturePoint(
   nestFrom?: Settings["nestFrom"],
 ): [number, number] {
   const deg = effectiveRotDeg(pp);
-  const [rotatedX, rotatedY] = rotPointDeg(x, y, pp.part.w, pp.part.h, deg);
+  const [tx, ty] = transformLocalPoint(x, y, pp.part.w, pp.part.h, deg, Boolean(pp.mirrorX), Boolean(pp.mirrorY));
   const flipX = Boolean(nestFrom?.includes("right"));
   const flipY = nestFrom === undefined || nestFrom.includes("bottom");
-  return [flipX ? pp.w - rotatedX : rotatedX, flipY ? pp.h - rotatedY : rotatedY];
+  return [flipX ? pp.w - tx : tx, flipY ? pp.h - ty : ty];
 }
 
 /**
@@ -456,7 +551,10 @@ export function placedOutline(pp: PlacedPart): [number, number][] {
           [0, p.h],
         ];
   const deg = effectiveRotDeg(pp);
-  return deg === 0 ? base : base.map(([x, y]) => rotPointDeg(x, y, p.w, p.h, deg));
+  const mx = Boolean(pp.mirrorX);
+  const my = Boolean(pp.mirrorY);
+  if (deg === 0 && !mx && !my) return base;
+  return base.map(([x, y]) => transformLocalPoint(x, y, p.w, p.h, deg, mx, my));
 }
 
 /** real sheet size for a material: honors per-plywood override, Settings.materialSheets, and Settings.mdfSheet */
@@ -3237,16 +3335,29 @@ export function nestParts(parts: Part[], S: Settings): NestGroup[] {
 export const QARNAWI_SPARE_METHOD_ID = "method-mohammad-qarnawi";
 export const SPARE_TOE_KICK_DEFAULT_WIDTH_MM = 100;
 export const SPARE_TOE_KICK_WIDTH_MM = 115;
+export const SPARE_TOE_KICK_WIDTHS_MM = [115, 110, 100, 90, 80] as const;
 export const SPARE_TOE_KICK_MIN_LEN_MM = 400;
 
-export function resolveSpareToeKickWidthMm(S: Pick<Settings, "activeMethodId" | "spareKickWidthMm">): number {
+/**
+ * Descending width cascade for extra toe-kick remnant filling.
+ *   · Default (no custom max set): [115, 110, 100, 90, 80] for ALL users.
+ *   · Explicit custom max (Settings → spareKickWidthMm): starts at the chosen
+ *     width and steps down through smaller standard sizes (e.g. 100 → 100, 90, 80;
+ *     80 → 80).
+ */
+export function resolveSpareToeKickWidthsMm(
+  S: Pick<Settings, "activeMethodId" | "spareKickWidthMm">,
+): number[] {
   const raw = Number(S.spareKickWidthMm);
   if (Number.isFinite(raw) && raw >= 40 && raw <= 300) {
-    return Math.round(raw * 10) / 10;
+    const cap = Math.round(raw * 10) / 10;
+    return [cap, ...SPARE_TOE_KICK_WIDTHS_MM.filter((w) => w < cap)];
   }
-  return S.activeMethodId === QARNAWI_SPARE_METHOD_ID
-    ? SPARE_TOE_KICK_WIDTH_MM
-    : SPARE_TOE_KICK_DEFAULT_WIDTH_MM;
+  return [...SPARE_TOE_KICK_WIDTHS_MM];
+}
+
+export function resolveSpareToeKickWidthMm(S: Pick<Settings, "activeMethodId" | "spareKickWidthMm">): number {
+  return resolveSpareToeKickWidthsMm(S)[0] ?? SPARE_TOE_KICK_WIDTH_MM;
 }
 
 export function isSpareToeKickFillEnabled(
@@ -3291,40 +3402,42 @@ export function fillQarnawiSpareToeKicks(group: NestGroup, S: Settings): NestGro
   if (!isSpareToeKickFillEnabled(S)) return group;
   if (group.material !== "plywood" || !group.sheets.length) return group;
 
-  const clr = Math.max(0, S.partClearance || (S.bitDiameter ? S.bitDiameter * 1.05 : 4.01));
+  const baseClr = Math.max(0, S.partClearance || (S.bitDiameter ? S.bitDiameter * 1.05 : 4.01));
   const origin = S.cncSimulation?.origin ?? "bottom-left";
   const clampAxis = group.clampAxis ?? (S.nestDirection === "Y" ? "Y" : "X");
-  const margins = nestSheetEdgeMargins(S.sheetMargin ?? 0, clr, origin, clampAxis, S.bitDiameter);
   const margin = Math.max(0, S.sheetMargin ?? 0);
-  const stripW = resolveSpareToeKickWidthMm(S);
+  const widthCascade = resolveSpareToeKickWidthsMm(S);
+  const smallestW = widthCascade[widthCascade.length - 1] ?? 80;
   const minLen = SPARE_TOE_KICK_MIN_LEN_MM;
   const spareCabId = S.activeMethodId === QARNAWI_SPARE_METHOD_ID ? "spare:qarnawi-kick-115" : "spare:toe-kick";
 
   let groupSpareCount = 0;
+  const groupWidthsSet = new Set<number>();
 
   const nextSheets = group.sheets.map((sheet) => {
+    // Respect each sheet's own promoted clearance (e.g. 6.01mm) so spare kicks never shrink a 6mm sheet's gaps.
+    const clr = Math.max(
+      baseClr,
+      sheet.effectiveGapMm ?? (sheet.recommendedCutBitMm === 6 ? SMART_BIT_6_GAP : baseClr),
+    );
+    const margins = nestSheetEdgeMargins(
+      S.sheetMargin ?? 0,
+      clr,
+      origin,
+      clampAxis,
+      sheet.recommendedCutBitMm ?? S.bitDiameter,
+    );
     const minX = Math.max(0, margins.left - margin);
     const minY = Math.max(0, margins.bottom - margin);
     const maxX = sheet.sheetW - margin - margins.right;
     const maxY = sheet.sheetH - margin - margins.top;
-    if (maxX - minX < stripW || maxY - minY < stripW) return sheet;
-
-    const freeRects: FreeRect[] = [{ x: minX, y: minY, w: maxX - minX, h: maxY - minY }];
-    // Subtract every existing placed part expanded by cutter clearance (clamped to sheet bounds)
-    for (const p of sheet.placed) {
-      const ex = Math.max(minX, p.x - clr);
-      const ey = Math.max(minY, p.y - clr);
-      const er = Math.min(maxX, p.x + p.w + clr);
-      const et = Math.min(maxY, p.y + p.h + clr);
-      if (er > ex && et > ey) {
-        splitFreeRects(freeRects, er - ex, et - ey, { x: ex, y: ey, w: er - ex, h: et - ey }, stripW);
-      }
-      if (!freeRects.length || freeRects.length > 600) break;
-    }
+    if (maxX - minX < smallestW || maxY - minY < smallestW) return sheet;
 
     const allPlaced: PlacedPart[] = sheet.placed.slice();
     const added: PlacedPart[] = [];
+    const sheetWidthsSet = new Set<number>();
     const polyCache = allPlaced.map((p) => (isNonRectPolygonPart(p.part) ? { placed: p, poly: placedPolyPoints(p) } : null));
+    let lastFreeRects: FreeRect[] = [];
 
     const stripCollides = (px: number, py: number, pw: number, ph: number): boolean => {
       if (px < minX - 1e-3 || py < minY - 1e-3 || px + pw > maxX + 1e-3 || py + ph > maxY + 1e-3) return true;
@@ -3350,7 +3463,15 @@ export function fillQarnawiSpareToeKicks(group: NestGroup, S: Settings): NestGro
       return false;
     };
 
-    const makeSparePlaced = (px: number, py: number, pw: number, ph: number, stripLen: number, horizontal: boolean): PlacedPart => {
+    const makeSparePlaced = (
+      px: number,
+      py: number,
+      pw: number,
+      ph: number,
+      stripLen: number,
+      stripW: number,
+      horizontal: boolean,
+    ): PlacedPart => {
       const sparePart: Part = {
         cabId: spareCabId,
         cabName: `Spare ${stripW}mm`,
@@ -3379,182 +3500,202 @@ export function fillQarnawiSpareToeKicks(group: NestGroup, S: Settings): NestGro
       };
     };
 
-    // Pass 1: Longest-first free-rect fill — compare X vs Y, place the longest
-    // single continuous strip first, then re-carve and fill remaining pockets with shorter strips.
-    for (let guard = 0; guard < 240 && freeRects.length > 0; guard++) {
-      let best: { rect: FreeRect; horizontal: boolean; len: number; count: number; score: number } | null = null;
-      for (const fr of freeRects) {
-        if (fr.w + 1e-3 < stripW || fr.h + 1e-3 < stripW) continue;
-        if (fr.w >= minLen && fr.h >= stripW) {
-          const len = Math.floor(fr.w);
-          const count = Math.max(1, Math.floor((fr.h + clr) / (stripW + clr)));
-          const score = count * len;
-          if (!best || len > best.len || (len === best.len && score > best.score)) {
-            best = { rect: fr, horizontal: true, len, count, score };
-          }
-        }
-        if (!S.grainLock && fr.h >= minLen && fr.w >= stripW) {
-          const len = Math.floor(fr.h);
-          const count = Math.max(1, Math.floor((fr.w + clr) / (stripW + clr)));
-          const score = count * len;
-          if (!best || len > best.len || (len === best.len && score > best.score)) {
-            best = { rect: fr, horizontal: false, len, count, score };
-          }
-        }
-      }
-      if (!best) break;
-
-      const fr = best.rect;
-      const stripLen = best.len;
-      const px = fr.x;
-      const py = fr.y;
-      const pw = best.horizontal ? stripLen : stripW;
-      const ph = best.horizontal ? stripW : stripLen;
-
-      if (stripCollides(px, py, pw, ph)) {
-        // Fallback: try other parallel slots inside the same free rect before discarding it
-        let placedFallback = false;
-        for (let i = 1; i < best.count; i++) {
-          const fpx = best.horizontal ? fr.x : fr.x + i * (stripW + clr);
-          const fpy = best.horizontal ? fr.y + i * (stripW + clr) : fr.y;
-          if (stripCollides(fpx, fpy, pw, ph)) continue;
-          const pp = makeSparePlaced(fpx, fpy, pw, ph, stripLen, best.horizontal);
-          allPlaced.push(pp);
-          polyCache.push(null);
-          added.push(pp);
-          const ex = Math.max(minX, pp.x - clr);
-          const ey = Math.max(minY, pp.y - clr);
-          const er = Math.min(maxX, pp.x + pp.w + clr);
-          const et = Math.min(maxY, pp.y + pp.h + clr);
-          splitFreeRects(freeRects, er - ex, et - ey, { x: ex, y: ey, w: er - ex, h: et - ey }, stripW);
-          placedFallback = true;
-          break;
-        }
-        if (!placedFallback) {
-          const idx = freeRects.indexOf(fr);
-          if (idx >= 0) freeRects.splice(idx, 1);
-        }
-        continue;
-      }
-
-      const pp = makeSparePlaced(px, py, pw, ph, stripLen, best.horizontal);
-      allPlaced.push(pp);
-      polyCache.push(null);
-      added.push(pp);
-
-      const ex = Math.max(minX, pp.x - clr);
-      const ey = Math.max(minY, pp.y - clr);
-      const er = Math.min(maxX, pp.x + pp.w + clr);
-      const et = Math.min(maxY, pp.y + pp.h + clr);
-      splitFreeRects(freeRects, er - ex, et - ey, { x: ex, y: ey, w: er - ex, h: et - ey }, stripW);
-    }
-
-    // Pass 2: Polygon-aware void carving — tuck strips cleanly into leftover triangular/diagonal
-    // pockets around real polygon contours (never discarding an entire corner's bounding box).
+    // Cascade from largest to smallest width (default: 115 → 110 → 100 → 90 → 80 mm).
+    // For each width, rebuild freeRects cleanly from allPlaced so narrower remnants
+    // discarded by wider passes become available, then run longest-first X-vs-Y fill
+    // followed by polygon void carving.
     const hasPolyOnSheet = polyCache.some(Boolean);
-    if (hasPolyOnSheet) {
-      const maxPolyStripAt = (px: number, py: number, horizontal: boolean): number => {
-        const maxPossible = Math.floor(horizontal ? maxX - px : maxY - py);
-        if (maxPossible < minLen) return 0;
-        const pw0 = horizontal ? minLen : stripW;
-        const ph0 = horizontal ? stripW : minLen;
-        if (stripCollides(px, py, pw0, ph0)) return 0;
-        let lo = minLen;
-        let hi = maxPossible;
-        for (let iter = 0; iter < 12 && hi - lo > 1; iter++) {
-          const mid = Math.floor((lo + hi) / 2);
-          const pw = horizontal ? mid : stripW;
-          const ph = horizontal ? stripW : mid;
-          if (!stripCollides(px, py, pw, ph)) lo = mid;
-          else hi = mid - 1;
+    for (const stripW of widthCascade) {
+      if (maxX - minX < stripW || maxY - minY < stripW) continue;
+      const freeRects: FreeRect[] = [{ x: minX, y: minY, w: maxX - minX, h: maxY - minY }];
+      for (const p of allPlaced) {
+        const ex = Math.max(minX, p.x - clr);
+        const ey = Math.max(minY, p.y - clr);
+        const er = Math.min(maxX, p.x + p.w + clr);
+        const et = Math.min(maxY, p.y + p.h + clr);
+        if (er > ex && et > ey) {
+          splitFreeRects(freeRects, er - ex, et - ey, { x: ex, y: ey, w: er - ex, h: et - ey }, stripW);
         }
-        return !stripCollides(px, py, horizontal ? hi : stripW, horizontal ? stripW : hi) ? hi : lo;
-      };
+        if (!freeRects.length || freeRects.length > 600) break;
+      }
 
-      for (let guard = 0; guard < 24; guard++) {
-        const anchors: [number, number][] = [];
-        const seenA = new Set<string>();
-        const pushA = (ax: number, ay: number) => {
-          const cx = Math.max(minX, Math.min(maxX - stripW, Math.round(ax)));
-          const cy = Math.max(minY, Math.min(maxY - stripW, Math.round(ay)));
-          const key = `${Math.round(cx / 10)},${Math.round(cy / 10)}`;
-          if (seenA.has(key)) return;
-          seenA.add(key);
-          anchors.push([cx, cy]);
-        };
-
-        for (let i = 0; i < polyCache.length; i++) {
-          const pc = polyCache[i];
-          if (!pc) continue;
-          const pb = polyBounds(pc.poly);
-          // Grid inside polygon bbox complement
-          const step = Math.max(40, Math.round(stripW * 0.65));
-          for (let gx = pb.minX; gx <= pb.maxX - stripW; gx += step) {
-            for (let gy = pb.minY; gy <= pb.maxY - stripW; gy += step) {
-              pushA(gx, gy);
+      // Pass 1: Longest-first free-rect fill — compare X vs Y, place the longest
+      // single continuous strip first, then re-carve and fill remaining pockets.
+      for (let guard = 0; guard < 240 && freeRects.length > 0; guard++) {
+        let best: { rect: FreeRect; horizontal: boolean; len: number; count: number; score: number } | null = null;
+        for (const fr of freeRects) {
+          if (fr.w + 1e-3 < stripW || fr.h + 1e-3 < stripW) continue;
+          if (fr.w >= minLen && fr.h >= stripW) {
+            const len = Math.floor(fr.w);
+            const count = Math.max(1, Math.floor((fr.h + clr) / (stripW + clr)));
+            const score = count * len;
+            if (!best || len > best.len || (len === best.len && score > best.score)) {
+              best = { rect: fr, horizontal: true, len, count, score };
             }
           }
-          // Outward-offset anchors along polygon edges
-          for (let vi = 0; vi < pc.poly.length; vi++) {
-            const [x1, y1] = pc.poly[vi];
-            const [x2, y2] = pc.poly[(vi + 1) % pc.poly.length];
-            const dx = x2 - x1;
-            const dy = y2 - y1;
-            const len = Math.hypot(dx, dy);
-            if (len < 20) continue;
-            const nx = dy / len;
-            const ny = -dx / len;
-            for (const sign of [1, -1]) {
-              for (const t of [0, 0.35, 0.65, 1]) {
-                const bx = x1 + dx * t + nx * (clr + 1) * sign;
-                const by = y1 + dy * t + ny * (clr + 1) * sign;
-                pushA(bx, by);
-                pushA(bx - stripW, by);
-                pushA(bx, by - stripW);
-              }
+          if (!S.grainLock && fr.h >= minLen && fr.w >= stripW) {
+            const len = Math.floor(fr.h);
+            const count = Math.max(1, Math.floor((fr.w + clr) / (stripW + clr)));
+            const score = count * len;
+            if (!best || len > best.len || (len === best.len && score > best.score)) {
+              best = { rect: fr, horizontal: false, len, count, score };
             }
           }
         }
-        // Also re-check corners around recently placed strips so parallel rows stack tightly
-        for (const a of added) {
-          pushA(a.x, a.y + a.h + clr);
-          pushA(a.x + a.w + clr, a.y);
-          pushA(a.x, a.y - stripW - clr);
-          pushA(a.x - stripW - clr, a.y);
+        if (!best) break;
+
+        const fr = best.rect;
+        const stripLen = best.len;
+        const px = fr.x;
+        const py = fr.y;
+        const pw = best.horizontal ? stripLen : stripW;
+        const ph = best.horizontal ? stripW : stripLen;
+
+        if (stripCollides(px, py, pw, ph)) {
+          let placedFallback = false;
+          for (let i = 1; i < best.count; i++) {
+            const fpx = best.horizontal ? fr.x : fr.x + i * (stripW + clr);
+            const fpy = best.horizontal ? fr.y + i * (stripW + clr) : fr.y;
+            if (stripCollides(fpx, fpy, pw, ph)) continue;
+            const pp = makeSparePlaced(fpx, fpy, pw, ph, stripLen, stripW, best.horizontal);
+            allPlaced.push(pp);
+            polyCache.push(null);
+            added.push(pp);
+            sheetWidthsSet.add(stripW);
+            const ex = Math.max(minX, pp.x - clr);
+            const ey = Math.max(minY, pp.y - clr);
+            const er = Math.min(maxX, pp.x + pp.w + clr);
+            const et = Math.min(maxY, pp.y + pp.h + clr);
+            splitFreeRects(freeRects, er - ex, et - ey, { x: ex, y: ey, w: er - ex, h: et - ey }, stripW);
+            placedFallback = true;
+            break;
+          }
+          if (!placedFallback) {
+            const idx = freeRects.indexOf(fr);
+            if (idx >= 0) freeRects.splice(idx, 1);
+          }
+          continue;
         }
 
-        let bestPoly: { px: number; py: number; pw: number; ph: number; len: number; horizontal: boolean } | null = null;
-        for (const [ax, ay] of anchors) {
-          const hLen = maxPolyStripAt(ax, ay, true);
-          if (hLen >= minLen && (!bestPoly || hLen > bestPoly.len)) {
-            bestPoly = { px: ax, py: ay, pw: hLen, ph: stripW, len: hLen, horizontal: true };
-          }
-          if (!S.grainLock) {
-            const vLen = maxPolyStripAt(ax, ay, false);
-            if (vLen >= minLen && (!bestPoly || vLen > bestPoly.len)) {
-              bestPoly = { px: ax, py: ay, pw: stripW, ph: vLen, len: vLen, horizontal: false };
-            }
-          }
-        }
-        if (!bestPoly) break;
-        const pp = makeSparePlaced(bestPoly.px, bestPoly.py, bestPoly.pw, bestPoly.ph, bestPoly.len, bestPoly.horizontal);
+        const pp = makeSparePlaced(px, py, pw, ph, stripLen, stripW, best.horizontal);
         allPlaced.push(pp);
         polyCache.push(null);
         added.push(pp);
+        sheetWidthsSet.add(stripW);
+
         const ex = Math.max(minX, pp.x - clr);
         const ey = Math.max(minY, pp.y - clr);
         const er = Math.min(maxX, pp.x + pp.w + clr);
         const et = Math.min(maxY, pp.y + pp.h + clr);
         splitFreeRects(freeRects, er - ex, et - ey, { x: ex, y: ey, w: er - ex, h: et - ey }, stripW);
       }
+
+      // Pass 2: Polygon-aware void carving for this width around non-rect corner contours
+      if (hasPolyOnSheet) {
+        const maxPolyStripAt = (px: number, py: number, horizontal: boolean): number => {
+          const maxPossible = Math.floor(horizontal ? maxX - px : maxY - py);
+          if (maxPossible < minLen) return 0;
+          const pw0 = horizontal ? minLen : stripW;
+          const ph0 = horizontal ? stripW : minLen;
+          if (stripCollides(px, py, pw0, ph0)) return 0;
+          let lo = minLen;
+          let hi = maxPossible;
+          for (let iter = 0; iter < 12 && hi - lo > 1; iter++) {
+            const mid = Math.floor((lo + hi) / 2);
+            const pw = horizontal ? mid : stripW;
+            const ph = horizontal ? stripW : mid;
+            if (!stripCollides(px, py, pw, ph)) lo = mid;
+            else hi = mid - 1;
+          }
+          return !stripCollides(px, py, horizontal ? hi : stripW, horizontal ? stripW : hi) ? hi : lo;
+        };
+
+        for (let guard = 0; guard < 24; guard++) {
+          const anchors: [number, number][] = [];
+          const seenA = new Set<string>();
+          const pushA = (ax: number, ay: number) => {
+            const cx = Math.max(minX, Math.min(maxX - stripW, Math.round(ax)));
+            const cy = Math.max(minY, Math.min(maxY - stripW, Math.round(ay)));
+            const key = `${Math.round(cx / 10)},${Math.round(cy / 10)}`;
+            if (seenA.has(key)) return;
+            seenA.add(key);
+            anchors.push([cx, cy]);
+          };
+
+          for (let i = 0; i < polyCache.length; i++) {
+            const pc = polyCache[i];
+            if (!pc) continue;
+            const pb = polyBounds(pc.poly);
+            const step = Math.max(40, Math.round(stripW * 0.65));
+            for (let gx = pb.minX; gx <= pb.maxX - stripW; gx += step) {
+              for (let gy = pb.minY; gy <= pb.maxY - stripW; gy += step) {
+                pushA(gx, gy);
+              }
+            }
+            for (let vi = 0; vi < pc.poly.length; vi++) {
+              const [x1, y1] = pc.poly[vi];
+              const [x2, y2] = pc.poly[(vi + 1) % pc.poly.length];
+              const dx = x2 - x1;
+              const dy = y2 - y1;
+              const len = Math.hypot(dx, dy);
+              if (len < 20) continue;
+              const nx = dy / len;
+              const ny = -dx / len;
+              for (const sign of [1, -1]) {
+                for (const t of [0, 0.35, 0.65, 1]) {
+                  const bx = x1 + dx * t + nx * (clr + 1) * sign;
+                  const by = y1 + dy * t + ny * (clr + 1) * sign;
+                  pushA(bx, by);
+                  pushA(bx - stripW, by);
+                  pushA(bx, by - stripW);
+                }
+              }
+            }
+          }
+          for (const a of added) {
+            pushA(a.x, a.y + a.h + clr);
+            pushA(a.x + a.w + clr, a.y);
+            pushA(a.x, a.y - stripW - clr);
+            pushA(a.x - stripW - clr, a.y);
+          }
+
+          let bestPoly: { px: number; py: number; pw: number; ph: number; len: number; horizontal: boolean } | null = null;
+          for (const [ax, ay] of anchors) {
+            const hLen = maxPolyStripAt(ax, ay, true);
+            if (hLen >= minLen && (!bestPoly || hLen > bestPoly.len)) {
+              bestPoly = { px: ax, py: ay, pw: hLen, ph: stripW, len: hLen, horizontal: true };
+            }
+            if (!S.grainLock) {
+              const vLen = maxPolyStripAt(ax, ay, false);
+              if (vLen >= minLen && (!bestPoly || vLen > bestPoly.len)) {
+                bestPoly = { px: ax, py: ay, pw: stripW, ph: vLen, len: vLen, horizontal: false };
+              }
+            }
+          }
+          if (!bestPoly) break;
+          const pp = makeSparePlaced(bestPoly.px, bestPoly.py, bestPoly.pw, bestPoly.ph, bestPoly.len, stripW, bestPoly.horizontal);
+          allPlaced.push(pp);
+          polyCache.push(null);
+          added.push(pp);
+          sheetWidthsSet.add(stripW);
+          const ex = Math.max(minX, pp.x - clr);
+          const ey = Math.max(minY, pp.y - clr);
+          const er = Math.min(maxX, pp.x + pp.w + clr);
+          const et = Math.min(maxY, pp.y + pp.h + clr);
+          splitFreeRects(freeRects, er - ex, et - ey, { x: ex, y: ey, w: er - ex, h: et - ey }, stripW);
+        }
+      }
+      lastFreeRects = freeRects;
     }
 
     if (!added.length) return sheet;
     groupSpareCount += added.length;
+    const widthsUsed = [...sheetWidthsSet].sort((a, b) => b - a);
+    widthsUsed.forEach((w) => groupWidthsSet.add(w));
     const addedArea = added.reduce((sum, p) => sum + p.w * p.h, 0);
     const nextUsedArea = sheet.usedArea + addedArea;
     const sheetArea = Math.max(1, sheet.sheetW * sheet.sheetH);
-    const remainingOffcuts = freeRects
+    const remainingOffcuts = lastFreeRects
       .filter((r) => r.w >= S.minOffcut && r.h >= S.minOffcut)
       .sort((a, b) => b.w * b.h - a.w * a.h)
       .slice(0, 1)
@@ -3565,15 +3706,17 @@ export function fillQarnawiSpareToeKicks(group: NestGroup, S: Settings): NestGro
       placed: allPlaced,
       usedArea: nextUsedArea,
       util: Math.min(1, nextUsedArea / sheetArea),
-      offcuts: remainingOffcuts.length ? remainingOffcuts : sheet.offcuts.filter((o) => !added.some((a) => rectsOverlapWithGap(o, a, clr))),
+      offcuts: remainingOffcuts.length ? remainingOffcuts : (sheet.offcuts ?? []).filter((o) => !added.some((a) => rectsOverlapWithGap(o, a, clr))),
       spareKickCount: added.length,
-      spareKickWidthMm: stripW,
+      spareKickWidthMm: widthsUsed[0] ?? widthCascade[0],
+      spareKickWidthsUsed: widthsUsed,
     };
   });
 
   if (!groupSpareCount || nextSheets.length !== group.sheets.length) return group;
   const totalArea = nextSheets.reduce((s, sh) => s + sh.usedArea, 0);
   const totalSheetArea = nextSheets.reduce((s, sh) => s + Math.max(1, sh.sheetW * sh.sheetH), 0);
+  const groupWidthsUsed = [...groupWidthsSet].sort((a, b) => b - a);
   return {
     ...group,
     sheets: nextSheets,
@@ -3581,7 +3724,8 @@ export function fillQarnawiSpareToeKicks(group: NestGroup, S: Settings): NestGro
     avgUtil: totalSheetArea > 0 ? Math.min(1, totalArea / totalSheetArea) : group.avgUtil,
     partCount: group.partCount + groupSpareCount,
     spareKickCount: groupSpareCount,
-    spareKickWidthMm: stripW,
+    spareKickWidthMm: groupWidthsUsed[0] ?? widthCascade[0],
+    spareKickWidthsUsed: groupWidthsUsed,
   };
 }
 
@@ -3619,12 +3763,12 @@ function refreshSheetOffcutsInBounds(
   minSide: number,
 ) {
   const shiftedClipped = sheet.offcuts.flatMap((o) => {
-    const left = Math.max(minX, o.x + dx);
-    const bottom = Math.max(minY, o.y + dy);
-    const right = Math.min(maxX, o.x + o.w + dx);
-    const top = Math.min(maxY, o.y + o.h + dy);
-    const w = right - left;
-    const h = top - bottom;
+    const left = Math.ceil(Math.max(minX, o.x + dx) * 100 - 1e-6) / 100;
+    const bottom = Math.ceil(Math.max(minY, o.y + dy) * 100 - 1e-6) / 100;
+    const right = Math.floor(Math.min(maxX, o.x + o.w + dx) * 100 + 1e-6) / 100;
+    const top = Math.floor(Math.min(maxY, o.y + o.h + dy) * 100 + 1e-6) / 100;
+    const w = Math.round((right - left) * 100) / 100;
+    const h = Math.round((top - bottom) * 100) / 100;
     return w >= minSide && h >= minSide ? [{ x: left, y: bottom, w, h }] : [];
   });
   const shiftedArea = shiftedClipped.reduce((m, o) => Math.max(m, o.w * o.h), 0);
@@ -4052,7 +4196,7 @@ export function isFullSheetForCentering(
   const usableArea = Math.max(1, (W - 2 * minEdge) * (H - 2 * minEdge));
   const usedRealArea = sheet.placed.reduce((sum, p) => sum + partRealArea(p.part), 0);
   const utilRatio = usedRealArea / usableArea;
-  const maxOffcutArea = sheet.offcuts.reduce((m, o) => Math.max(m, o.w * o.h), 0);
+  const maxOffcutArea = (sheet.offcuts ?? []).reduce((m, o) => Math.max(m, o.w * o.h), 0);
   const offcutRatio = maxOffcutArea / Math.max(1, W * H);
   return utilRatio >= 0.65 || offcutRatio < 0.25;
 }
@@ -4110,17 +4254,83 @@ function centerFullSheet(sheet: Sheet, S: Settings) {
   refreshSheetOffcutsInBounds(sheet, dx, dy, minBoundX, minBoundY, maxBoundX, maxBoundY, S.minOffcut);
 }
 
+export const CENTER_MAX_LR_MARGIN_MM = 30;
+
+function shiftSheetToOriginPlusHeadroom(sheet: Sheet, S: Settings) {
+  if (!sheet.placed.length) return;
+  const W = sheet.sheetW || S.sheetW;
+  const H = sheet.sheetH || S.sheetH;
+  const baseMargin = S.sheetMargin ?? 0;
+  const cutParams = resolveSheetCutParams(sheet, S);
+  const bitSafe =
+    typeof cutParams.bitMm === "number" && Number.isFinite(cutParams.bitMm) && cutParams.bitMm > 0
+      ? Number((cutParams.bitMm + 0.01).toFixed(2))
+      : 0;
+  const minEdge = Math.max(NEST_OTHER_EDGE_CLEARANCE, cutParams.marginMm, bitSafe);
+  const minBoundX = minEdge - baseMargin;
+  const minBoundY = minEdge - baseMargin;
+  const maxBoundX = W - minEdge - baseMargin;
+  const maxBoundY = H - minEdge - baseMargin;
+
+  const rb = realSheetBounds(sheet);
+  const curMinX = baseMargin + rb.minX;
+  const curMaxX = baseMargin + rb.maxX;
+  const curMinY = baseMargin + rb.minY;
+  const curMaxY = baseMargin + rb.maxY;
+  const clusterW = curMaxX - curMinX;
+  const clusterH = curMaxY - curMinY;
+
+  const slackX = W - 2 * minEdge - clusterW;
+  const slackY = H - 2 * minEdge - clusterH;
+  const canX = slackX + 1e-4 >= NEST_SHIFT_HEADROOM_MM;
+  const canY = slackY + 1e-4 >= NEST_SHIFT_HEADROOM_MM;
+  // Priority: both X+Y (+10mm) → X only (+10mm) → Y only (+10mm) → tight at minEdge.
+  const targetMinX = minEdge + (canX ? NEST_SHIFT_HEADROOM_MM : 0);
+  const targetMinY = minEdge + (canY ? NEST_SHIFT_HEADROOM_MM : 0);
+
+  const minAllowedDx = minEdge - curMinX;
+  const maxAllowedDx = (W - minEdge) - curMaxX;
+  const minAllowedDy = minEdge - curMinY;
+  const maxAllowedDy = (H - minEdge) - curMaxY;
+
+  let dx = 0;
+  if (minAllowedDx <= maxAllowedDx) {
+    dx = Math.max(minAllowedDx, Math.min(maxAllowedDx, Math.round((targetMinX - curMinX) * 100) / 100));
+  }
+  let dy = 0;
+  if (minAllowedDy <= maxAllowedDy) {
+    dy = Math.max(minAllowedDy, Math.min(maxAllowedDy, Math.round((targetMinY - curMinY) * 100) / 100));
+  }
+
+  if (Math.abs(dx) <= 1e-6 && Math.abs(dy) <= 1e-6) return;
+  sheet.placed = sheet.placed.map((p) => ({
+    ...p,
+    x: Math.round((p.x + dx) * 100) / 100,
+    y: Math.round((p.y + dy) * 100) / 100,
+  }));
+  refreshSheetOffcutsInBounds(sheet, dx, dy, minBoundX, minBoundY, maxBoundX, maxBoundY, S.minOffcut);
+}
+
 /**
- * Post-nest alignment: centers full sheets (equal left/right & bottom/top gaps)
- * while keeping partial sheets bottom-left anchored to preserve reusable offcuts.
+ * Post-nest alignment across ALL materials:
+ *  · Centers full sheets ONLY when centered left & right margin is ≤ 30mm.
+ *  · When centered left or right margin exceeds 30mm (or on partial sheets),
+ *    keeps parts near the origin and shifts +10mm in X & Y (else X-only, else
+ *    Y-only, else tight at minEdge) to preserve large reusable offcuts.
  */
 export function alignSheetsAfterNest(sheets: Sheet[], S: Settings) {
   const total = sheets.length;
   for (let i = 0; i < total; i++) {
     const sheet = sheets[i];
     if (!sheet.placed.length) continue;
-    if (isFullSheetForCentering(sheet, i, total, S)) {
+    const W = sheet.sheetW || S.sheetW;
+    const rb = realSheetBounds(sheet);
+    const clusterW = rb.maxX - rb.minX;
+    const centeredMarginX = (W - clusterW) / 2;
+    if (isFullSheetForCentering(sheet, i, total, S) && centeredMarginX <= CENTER_MAX_LR_MARGIN_MM + 0.01) {
       centerFullSheet(sheet, S);
+    } else {
+      shiftSheetToOriginPlusHeadroom(sheet, S);
     }
   }
 }
@@ -4222,6 +4432,14 @@ export function ensureSheetBitMeta(sheet: Sheet, S: Settings): void {
       sheet.bitDecisionReason = sheet.recommendedCutBitMm === 6 ? "group-6mm" : "kept-4mm";
     }
     return;
+  }
+  if (sheet.placed.length >= 2) {
+    const measuredGap = measureSheetMinPartGapMm(sheet.placed);
+    if (measuredGap !== null) {
+      const bitMm: 4 | 6 = measuredGap >= SMART_BIT_6_GAP - 0.05 ? 6 : 4;
+      stampSheetBitMeta(sheet, baseMargin, bitMm, measuredGap, baseMargin, "manual-measured");
+      return;
+    }
   }
   const bitMm: 4 | 6 = Number(S.bitDiameter || 4) >= 5.5 ? 6 : 4;
   const gapMm = Math.max(0, Number(S.partClearance || (bitMm === 6 ? SMART_BIT_6_GAP : SMART_BIT_4_GAP)));
@@ -4999,6 +5217,7 @@ export function applyManualPlacementsToGroups(
     if (!hasManual) return g;
     const sheets: Sheet[] = g.sheets.map((s) => ({ ...s, placed: [] as PlacedPart[] }));
     const removedOnSheet = new Set<number>();
+    const editedSheets = new Set<number>();
     let touched = false;
     g.sheets.forEach((srcSheet, srcIdx) => {
       srcSheet.placed.forEach((pp) => {
@@ -5012,6 +5231,7 @@ export function applyManualPlacementsToGroups(
         if (ov.removed && isSpareToeKickPart(pp.part)) {
           touched = true;
           removedOnSheet.add(srcIdx);
+          editedSheets.add(srcIdx);
           return;
         }
         if (ov.removed && !isSpareToeKickPart(pp.part)) {
@@ -5020,17 +5240,30 @@ export function applyManualPlacementsToGroups(
         }
         touched = true;
         const tgtIdx = Math.max(0, Math.min(sheets.length - 1, Math.round(ov.sheetIndex)));
-        const nextRot = Boolean(ov.rotated);
-        const nextW = nextRot !== pp.rotated ? pp.h : pp.w;
-        const nextH = nextRot !== pp.rotated ? pp.w : pp.h;
+        editedSheets.add(srcIdx);
+        editedSheets.add(tgtIdx);
+        const nextDeg: RotDeg =
+          ov.rotDeg === 0 || ov.rotDeg === 90 || ov.rotDeg === 180 || ov.rotDeg === 270
+            ? ov.rotDeg
+            : ov.rotated === pp.rotated
+              ? effectiveRotDeg(pp)
+              : ov.rotated
+                ? 90
+                : 0;
+        const nextRot = nextDeg === 90 || nextDeg === 270;
+        const baseDims = rotatedDims(pp.part.w, pp.part.h, nextDeg);
+        const nextMirrorX = ov.mirrorX !== undefined ? Boolean(ov.mirrorX) : Boolean(pp.mirrorX);
+        const nextMirrorY = ov.mirrorY !== undefined ? Boolean(ov.mirrorY) : Boolean(pp.mirrorY);
         sheets[tgtIdx].placed.push({
           ...pp,
           x: Math.round(ov.x * 10) / 10,
           y: Math.round(ov.y * 10) / 10,
-          w: nextW,
-          h: nextH,
+          w: baseDims.w,
+          h: baseDims.h,
           rotated: nextRot,
-          rotDeg: nextRot !== pp.rotated ? (nextRot ? 90 : 0) : pp.rotDeg,
+          rotDeg: nextDeg,
+          ...(nextMirrorX ? { mirrorX: true } : { mirrorX: false }),
+          ...(nextMirrorY ? { mirrorY: true } : { mirrorY: false }),
         });
       });
     });
@@ -5056,6 +5289,14 @@ export function applyManualPlacementsToGroups(
       totalArea += s.usedArea;
       totalParts += s.placed.length;
       totalSpareKicks += s.spareKickCount;
+      if (editedSheets.has(idx)) {
+        const realGap = measureSheetMinPartGapMm(s.placed);
+        if (realGap !== null) {
+          s.recommendedCutBitMm = realGap >= SMART_BIT_6_GAP - 0.05 ? 6 : 4;
+          s.effectiveGapMm = realGap;
+          s.bitDecisionReason = "manual-measured";
+        }
+      }
       if (removedOnSheet.has(idx)) {
         const minX = Math.max(0, margins.left - margin);
         const minY = Math.max(0, margins.bottom - margin);

@@ -954,6 +954,9 @@ export interface Settings {
   holeDiameter: number; // shelf pin holes
   slideHoleDiameter: number; // drawer slide holes
   railHoleDiameter?: number; // hanging rail bracket pilot holes on Side L/R (default 4mm)
+  railHoleTopOffset1?: number; // first hanging rail hole offset from outer cabinet top / divider top (default 70mm)
+  railHoleTopOffset2?: number; // second hanging rail hole offset from outer cabinet top / divider top (default 102mm)
+  railHoleDepth?: number; // hanging rail bracket hole depth (default 1mm marking pilot)
   shelfGapMin: number;
   shelfGapMax: number;
   shelfGapTarget: number;
@@ -1137,6 +1140,12 @@ export interface ManualSheetPlacement {
   x: number;
   y: number;
   rotated: boolean;
+  /** Exact orthogonal rotation in degrees (0, 90, 180, 270). Falls back to rotated ? 90 : 0. */
+  rotDeg?: 0 | 90 | 180 | 270;
+  /** Horizontal flip (left↔right) in the part's rotated bounding box. */
+  mirrorX?: boolean;
+  /** Vertical flip (top↔bottom) in the part's rotated bounding box. */
+  mirrorY?: boolean;
   /** True only for deleted bonus spare 115mm toe-kick strips (ignored on real cut-list parts). */
   removed?: boolean;
 }
@@ -1236,6 +1245,9 @@ export interface MethodWorkshopSnapshot {
   holeDiameter?: number;
   slideHoleDiameter?: number;
   railHoleDiameter?: number;
+  railHoleTopOffset1?: number;
+  railHoleTopOffset2?: number;
+  railHoleDepth?: number;
   kickHeight?: number;
   slotWidth?: number;
   slotFromFront?: number;
@@ -1451,7 +1463,7 @@ export type WorkOriginSetting = "bottom-left" | "bottom-right" | "top-left" | "t
 
 export type PartMaterial = "plywood" | "mdf" | "back" | "glass";
 
-export type HoleKind = "shelf" | "slide" | "hinge" | "hinge-screw" | "fitting" | "through";
+export type HoleKind = "shelf" | "slide" | "hinge" | "hinge-screw" | "fitting" | "through" | "rail";
 
 export interface Hole {
   x: number;
@@ -1581,6 +1593,7 @@ export const HOLE_COLOR: Record<HoleKind, string> = {
   "hinge-screw": "#fb7185",
   fitting: "#fb923c",
   through: "#a78bfa",
+  rail: "#eab308",
 };
 
 export const isCuttablePart = (p: Pick<Part, "material" | "reference"> & { name?: string; panelKey?: string }): boolean =>

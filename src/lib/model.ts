@@ -114,17 +114,34 @@ export function kitchenHiddenDeductMm(
 export const backThkOf = (c: Cabinet, S: Settings): number =>
   effectiveHasBack(c) && c.backMaterial === "plywood" ? S.bodyThk : S.backThk;
 
-export const carcassDepth = (c: Cabinet, S: Settings) => {
-  const deductFront = resolveCabinetMethod(c, S).structure.carcassDepthMode !== "deduct-back-only";
-  return Math.max(40, c.depth - (deductFront && c.hasFronts !== false ? frontThk(c, S) : 0) - (effectiveHasBack(c) ? backThkOf(c, S) : 0));
-};
+/**
+ * Thickness added behind the carcass by an external (applied) back panel.
+ * Returns 0 when the back is disabled or mounted inside the carcass (grooved / rabbeted / inset).
+ */
+export function appliedBackThickness(c: Cabinet, S: Settings): number {
+  if (!effectiveHasBack(c)) return 0;
+  return resolveCabinetMethod(c, S).structure.backMode === "applied" ? backThkOf(c, S) : 0;
+}
 
-/** Effective carcass side/top/bottom depth honoring the resolved Polyboard back mounting mode. */
-export function effectiveCarcassDepth(c: Cabinet, S: Settings): number {
-  const method = resolveCabinetMethod(c, S);
-  if (method.structure.backMode === "applied") return carcassDepth(c, S);
-  const deductFront = method.structure.carcassDepthMode !== "deduct-back-only";
-  return Math.max(40, c.depth - (deductFront && c.hasFronts !== false ? frontThk(c, S) : 0));
+/**
+ * Carcass side/top/bottom depth (ALL users).
+ * The user's entered `c.depth` (e.g. 575 mm) is ALWAYS the carcass depth —
+ * neither front doors nor applied back veneer are subtracted from it.
+ */
+export const carcassDepth = (c: Cabinet, _S?: Settings) => Math.max(40, c.depth);
+
+/** Effective carcass side/top/bottom depth (ALL users): always the entered carcass depth. */
+export function effectiveCarcassDepth(c: Cabinet, _S?: Settings): number {
+  return Math.max(40, c.depth);
+}
+
+/**
+ * Total exterior cabinet depth (ALL users).
+ * When an applied back veneer is enabled (e.g. 5 mm), it is ADDED behind the carcass:
+ * carcass 575 mm + back veneer 5 mm = 580 mm total depth.
+ */
+export function totalCabinetDepth(c: Cabinet, S: Settings): number {
+  return Math.max(40, c.depth) + appliedBackThickness(c, S);
 }
 
 /** thickness of the front material actually used on this cabinet (glass / aluminum
@@ -1228,7 +1245,7 @@ function buildColumn(
   rowH: number,
   y0: number,
   tag: string,
-  sides: { L: Part; R: Part; first: boolean; last: boolean; dividerL?: Part | null; dividerR?: Part | null; rowY?: number; fullH?: number; suppressDoor?: boolean; suppressAllDoors?: boolean; depthMm?: number; sideYOffset?: number; topOver?: boolean; centerDividerY?: boolean; shortDividerThresholdMm?: number; dividerRowH?: number; dividerRowY?: number },
+  sides: { L: Part; R: Part; first: boolean; last: boolean; dividerL?: Part | null; dividerR?: Part | null; rowY?: number; fullH?: number; suppressDoor?: boolean; suppressAllDoors?: boolean; depthMm?: number; sideYOffset?: number; topOver?: boolean; centerDividerY?: boolean; shortDividerThresholdMm?: number; dividerRowH?: number; dividerRowY?: number; dividerRowHL?: number; dividerRowYL?: number; dividerRowHR?: number; dividerRowYR?: number; isNestedRow?: boolean; parentTopY?: number },
 ) {
   const T = S.bodyThk;
   const cabS = resolveCabinetShelfSettings(cab, S);
@@ -1243,6 +1260,12 @@ function buildColumn(
   const rowY = sides.rowY ?? 0;
   const divBaseH = sides.dividerRowH ?? rowH;
   const divBaseY = sides.dividerRowY ?? rowY;
+  const divBaseHL = sides.dividerRowHL ?? divBaseH;
+  const divBaseYL = sides.dividerRowYL ?? divBaseY;
+  const divBaseHR = sides.dividerRowHR ?? divBaseH;
+  const divBaseYR = sides.dividerRowYR ?? divBaseY;
+  const isNestedRow = sides.isNestedRow === true;
+  const outerTopY = sides.parentTopY ?? (y0 + rowH);
 
   /* ---- column → row split: this column is divided into stacked sub-rows ---- */
   const nested = col.rows ?? [];
@@ -1270,9 +1293,10 @@ function buildColumn(
       const subDivDepth = subMethod.id === QARNAWI_METHOD_ID
         ? Math.max(40, D - cabS.shelfFrontSetback)
         : D;
+      const subDividers: (Part | null)[] = [];
       subLays.forEach((sl, sci) => {
-        if (!sl.last)
-          mk({
+        if (!sl.last) {
+          subDividers[sci] = mk({
             panelKey: `subcol:${col.id}:${si}:${sci}`,
             name: `Sub col divider${tag}.${si + 1}C${sci + 1}`,
             w: subDivDepth,
@@ -1283,22 +1307,36 @@ function buildColumn(
             note: "row → column divider · banding: front (opposite Side L)",
             grain: true,
           });
+        } else {
+          subDividers[sci] = null;
+        }
+      });
+      const subIsNested = isNestedRow || nested.length > 1;
+      subLays.forEach((sl, sci) => {
+        const hasNewLeftDiv = sci > 0 && !!subDividers[sci - 1];
+        const hasNewRightDiv = !sl.last && !!subDividers[sci];
         const subFaceW = subLays.length === 1 ? lay.w : sl.w + T;
         buildColumn(cab, S, mk, sl, subFaceW, subH, sy, `${tag}.${si + 1}${subLays.length > 1 ? `C${sci + 1}` : ""}`, {
           L: sides.L,
           R: sides.R,
           first: sides.first && sl.first,
           last: sides.last && sl.last,
-          dividerL: sides.dividerL,
-          dividerR: sides.dividerR,
+          dividerL: hasNewLeftDiv ? subDividers[sci - 1] : sides.dividerL,
+          dividerR: hasNewRightDiv ? subDividers[sci] : sides.dividerR,
           rowY: sy,
           depthMm: D,
           sideYOffset: ySideOff,
           topOver,
           centerDividerY: centerDivY,
           shortDividerThresholdMm: shortDivThreshold,
-          dividerRowH: divBaseH,
-          dividerRowY: divBaseY,
+          dividerRowH: subH,
+          dividerRowY: sy,
+          dividerRowHL: hasNewLeftDiv ? subH : divBaseHL,
+          dividerRowYL: hasNewLeftDiv ? sy : divBaseYL,
+          dividerRowHR: hasNewRightDiv ? subH : divBaseHR,
+          dividerRowYR: hasNewRightDiv ? sy : divBaseYR,
+          isNestedRow: subIsNested,
+          parentTopY: outerTopY,
         });
       });
       sy += subH;
@@ -1313,12 +1351,12 @@ function buildColumn(
   const drillLeft = (x: number, y: number, dia: number, kind: "shelf" | "slide", forcedY?: number) => {
     const part = sides.first ? sides.L : sides.dividerL;
     if (!part) return;
-    const divYOff = !sides.first && centerDivY ? Math.max(0, (divBaseH - part.h) / 2) : 0;
+    const divYOff = !sides.first && centerDivY ? Math.max(0, (divBaseHL - part.h) / 2) : 0;
     const rawY = !sides.first && forcedY !== undefined
       ? forcedY
       : sides.first
         ? y - ySideOff
-        : y - divBaseY - divYOff;
+        : y - divBaseYL - divYOff;
     const flipX = !sides.first && !!part.band.left && !part.band.right;
     const holeX = flipX ? D - x : x;
     part.holes.push({ x: holeX, y: clamp(rawY, 8, part.h - 8), dia, depth: 12, kind });
@@ -1327,12 +1365,12 @@ function buildColumn(
   const drillRight = (x: number, y: number, dia: number, kind: "shelf" | "slide", forcedY?: number) => {
     const part = sides.last ? sides.R : sides.dividerR;
     if (!part) return;
-    const divYOff = !sides.last && centerDivY ? Math.max(0, (divBaseH - part.h) / 2) : 0;
+    const divYOff = !sides.last && centerDivY ? Math.max(0, (divBaseHR - part.h) / 2) : 0;
     const rawY = !sides.last && forcedY !== undefined
       ? forcedY
       : sides.last
         ? y - ySideOff
-        : y - divBaseY - divYOff;
+        : y - divBaseYR - divYOff;
     const flipX = sides.last || (!!part.band.left && !part.band.right);
     const holeX = flipX ? D - x : x;
     part.holes.push({ x: holeX, y: clamp(rawY, 8, part.h - 8), dia, depth: 12, kind });
@@ -1662,28 +1700,69 @@ function buildColumn(
   /* ---- hanging rail ---- */
   const rail = narrowEmpty ? "off" : (col.rail ?? "off");
 
-  /* ---- rail bracket pilot holes (rule A) ----
-   * One Ø4 (bitDiameter) pilot per rail end — 2 per rail — at the rail CENTER
-   * height, drilled into the same faces that carry the shelf pins (outer side
-   * panels or the column dividers). They are real drill ops: shown in the
-   * Drilling tab and exported to the DXF SHELF_HOLES layer. A "double" rail
-   * (suits + dresses) gets one pair per rail. */
+  /* ---- hanging rail bracket pilot holes ----
+   * Centered (part.w / 2) on both left & right faces (outer sides or inner
+   * vertical dividers), with two holes per rail at configurable top offsets
+   * (default 70mm and 102mm) and marking depth (default 1mm).
+   *   · Outer side panels (both عزات and محمد القرناوي): measured from the
+   *     OUTER top of the cabinet box (part.h + (topOver ? T : 0) - offset).
+   *   · Inner vertical dividers: measured from the TOP edge of the divider
+   *     panel itself (part.h - offset).
+   * Uses dedicated kind: "rail" so ATC CNC toolpaths preserve exact 1mm depth
+   * instead of overriding to 12mm shelf-pin depth. DXF still routes "rail"
+   * holes to the SHELF_HOLES layer. */
   if (rail !== "off") {
     const railDia = cabS.railHoleDiameter ?? S.railHoleDiameter ?? 4;
-    const railCenterX = D / 2;
-    const minRailY = ySideOff + 8;
-    const maxRailY = ySideOff + sides.L.h - 8;
-    const RAIL_HOLE_OFFSET_CORRECTION = 86.5;
-    const primaryY = col.railHeight != null
-      ? clamp(y0 + col.railHeight - RAIL_HOLE_OFFSET_CORRECTION, minRailY, maxRailY)
-      : clamp(ySideOff + sides.L.h - 70 - RAIL_HOLE_OFFSET_CORRECTION, minRailY, maxRailY);
-    const railYs = rail === "double"
-      ? [primaryY, clamp(y0 + S.railDouble2 - RAIL_HOLE_OFFSET_CORRECTION, minRailY, maxRailY)]
-      : [primaryY];
-    railYs.forEach((yy) => {
-      drillLeft(railCenterX, yy, railDia, "shelf");
-      drillRight(railCenterX, yy, railDia, "shelf");
-    });
+    const offset1 = Math.max(8, cabS.railHoleTopOffset1 ?? S.railHoleTopOffset1 ?? 70);
+    const offset2 = Math.max(8, cabS.railHoleTopOffset2 ?? S.railHoleTopOffset2 ?? 102);
+    const railDepth = clamp(cabS.railHoleDepth ?? S.railHoleDepth ?? 1, 0.5, Math.max(0.5, T));
+    const railSpacing = Math.abs(offset2 - offset1);
+
+    const addRailHoles = (
+      part: Part | null | undefined,
+      isOuter: boolean,
+      ownerRowH: number,
+      ownerRowY: number,
+    ) => {
+      if (!part) return;
+      const cx = part.w / 2;
+      const minY = 8;
+      const maxY = Math.max(8, part.h - 8);
+      const sectionTopY = y0 + rowH;
+      const belowParentTop = isNestedRow && sectionTopY < outerTopY - 0.5;
+      const divYOff = !isOuter && centerDivY ? Math.max(0, (ownerRowH - part.h) / 2) : 0;
+      const yOff = isOuter ? ySideOff : ownerRowY + divYOff;
+      // Outer side panels on top-level/top-edge openings measure from the outer cabinet top.
+      // Dividers and nested sub-rows below a horizontal divider measure from their owning top edge.
+      const topRef = isOuter
+        ? belowParentTop
+          ? clamp(sectionTopY - ySideOff, minY, maxY)
+          : part.h + (topOver ? T : 0)
+        : belowParentTop
+          ? clamp(sectionTopY - yOff, minY, part.h)
+          : part.h;
+      const ys = [
+        clamp(topRef - offset1, minY, maxY),
+        clamp(topRef - offset2, minY, maxY),
+      ];
+      if (rail === "double") {
+        ys.push(clamp(y0 + S.railDouble2 - yOff, minY, maxY));
+        if (railSpacing > 0.01) {
+          ys.push(clamp(y0 + S.railDouble2 - railSpacing - yOff, minY, maxY));
+        }
+      }
+      const seen = new Set<string>();
+      for (const rawY of ys) {
+        const yy = Math.round(rawY * 100) / 100;
+        const key = `${Math.round(cx * 100)}:${yy}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        part.holes.push({ x: cx, y: yy, dia: railDia, depth: railDepth, kind: "rail" });
+      }
+    };
+
+    addRailHoles(sides.first ? sides.L : sides.dividerL, sides.first, divBaseHL, divBaseYL);
+    addRailHoles(sides.last ? sides.R : sides.dividerR, sides.last, divBaseHR, divBaseYR);
   }
 
   /* ---- shelves above the hanging rail (real shelf parts + pin holes) ----

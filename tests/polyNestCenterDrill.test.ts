@@ -138,15 +138,15 @@ function makePart(overrides: Partial<Part>): Part {
 
 /* ================= 2. FULL-SHEET CENTERING (PARTIAL STAYS BOTTOM-LEFT) ================= */
 
-// 2a. Full sheet gets centered (left≈right, bottom≈top)
+// 2a. Full sheet with centered L/R margin ≤ 30mm gets centered (left≈right, bottom≈top)
 {
   const S = baseSettings({ sheetW: 2440, sheetH: 1220, sheetMargin: 10, partClearance: 6.01, bitDiameter: 6 });
-  const bigPanels = makePart({ name: "Big Panel", w: 1050, h: 520, qty: 4 });
+  const bigPanels = makePart({ name: "Big Panel", w: 1190, h: 590, qty: 4, noRotate: true });
   const groups = nestParts([bigPanels], S);
   const g = groups[0];
   assert.equal(g.sheets.length, 1, "4 panels fit on 1 sheet");
   const sh = g.sheets[0];
-  assert.equal(isFullSheetForCentering(sh, 0, 1, S), true, "sheet with ~73% util is classified as full");
+  assert.equal(isFullSheetForCentering(sh, 0, 1, S), true, "sheet with ~83% util is classified as full");
   const rb = realSheetBounds(sh);
   const leftGap = S.sheetMargin + rb.minX;
   const rightGap = sh.sheetW - (S.sheetMargin + rb.maxX);
@@ -154,11 +154,11 @@ function makePart(overrides: Partial<Part>): Part {
   const topGap = sh.sheetH - (S.sheetMargin + rb.maxY);
   assert.ok(Math.abs(leftGap - rightGap) <= 0.1, `full sheet X gaps must be equal (L=${leftGap.toFixed(2)}, R=${rightGap.toFixed(2)})`);
   assert.ok(Math.abs(bottomGap - topGap) <= 0.1, `full sheet Y gaps must be equal (B=${bottomGap.toFixed(2)}, T=${topGap.toFixed(2)})`);
-  assert.ok(leftGap >= 10 - 0.05 && bottomGap >= 10 - 0.05, "margins remain safe");
-  console.log(`PASS 2a: Full sheet centered (L=${leftGap.toFixed(2)} R=${rightGap.toFixed(2)} | B=${bottomGap.toFixed(2)} T=${topGap.toFixed(2)})`);
+  assert.ok(leftGap >= 10 - 0.05 && bottomGap >= 10 - 0.05 && leftGap <= 30.05, "margins remain safe and ≤ 30mm");
+  console.log(`PASS 2a: Full sheet (L/R ≤ 30mm) centered (L=${leftGap.toFixed(2)} R=${rightGap.toFixed(2)} | B=${bottomGap.toFixed(2)} T=${topGap.toFixed(2)})`);
 }
 
-// 2b. Partial sheet stays bottom-left for reusable offcuts
+// 2b. Partial / wide-margin sheet (>30mm) shifts to minEdge + 10mm (20mm) for reusable offcuts
 {
   const S = baseSettings({ sheetW: 2440, sheetH: 1220, sheetMargin: 10, partClearance: 6.01, bitDiameter: 6 });
   const smallPanel = makePart({ name: "Small Panel", w: 400, h: 300, qty: 1 });
@@ -168,16 +168,16 @@ function makePart(overrides: Partial<Part>): Part {
   const rb = realSheetBounds(sh);
   const leftGap = S.sheetMargin + rb.minX;
   const bottomGap = S.sheetMargin + rb.minY;
-  assert.ok(Math.abs(leftGap - 10) <= 0.1, `partial sheet stays left-anchored at 10mm (got ${leftGap.toFixed(2)})`);
-  assert.ok(Math.abs(bottomGap - 10) <= 0.1, `partial sheet stays bottom-anchored at 10mm (got ${bottomGap.toFixed(2)})`);
-  console.log(`PASS 2b: Partial sheet stays bottom-left (L=${leftGap.toFixed(2)} B=${bottomGap.toFixed(2)})`);
+  assert.ok(Math.abs(leftGap - 20) <= 0.1, `partial sheet shifts left to minEdge+10 = 20mm (got ${leftGap.toFixed(2)})`);
+  assert.ok(Math.abs(bottomGap - 20) <= 0.1, `partial sheet shifts bottom to minEdge+10 = 20mm (got ${bottomGap.toFixed(2)})`);
+  console.log(`PASS 2b: Partial sheet shifted to minEdge+10mm (L=${leftGap.toFixed(2)} B=${bottomGap.toFixed(2)})`);
 }
 
-// 2c. Multi-sheet run: full sheet 0 centered, sparse trailing sheet 1 bottom-left
+// 2c. Multi-sheet run: full sheet 0 (L/R ≤ 30mm) centered, trailing sheet 1 (>30mm) shifted minEdge+10mm
 {
   const S = baseSettings({ sheetW: 2440, sheetH: 1220, sheetMargin: 10, partClearance: 6.01, bitDiameter: 6 });
   const parts = [
-    makePart({ name: "Large", w: 1050, h: 520, qty: 4 }),
+    makePart({ name: "Large", w: 1190, h: 590, qty: 4, noRotate: true }),
     makePart({ name: "ExtraLarge", w: 1100, h: 900, qty: 1 }),
   ];
   const groups = nestParts(parts, S);
@@ -194,11 +194,11 @@ function makePart(overrides: Partial<Part>): Part {
   const rb1 = realSheetBounds(s1);
   const l1 = S.sheetMargin + rb1.minX;
   const b1 = S.sheetMargin + rb1.minY;
-  assert.ok(Math.abs(l1 - 10) <= 0.1 && Math.abs(b1 - 10) <= 0.1, `trailing partial sheet 1 bottom-left (L=${l1},B=${b1})`);
+  assert.ok(Math.abs(l1 - 20) <= 0.1 && Math.abs(b1 - 20) <= 0.1, `trailing partial sheet 1 shifted to minEdge+10mm (L=${l1},B=${b1})`);
   // Also ensure alignSheetsAfterNest is idempotent and never changes sheet count
   alignSheetsAfterNest(g.sheets, S);
   assert.equal(g.sheets.length, 2);
-  console.log("PASS 2c: Multi-sheet full centered + trailing partial bottom-left");
+  console.log("PASS 2c: Multi-sheet full (L/R ≤ 30mm) centered + trailing partial shifted minEdge+10mm");
 }
 
 /* ================= 3. GLOBAL NEAREST-HOLE DRILLING ORDER ================= */

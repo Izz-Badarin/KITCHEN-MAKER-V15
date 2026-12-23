@@ -139,12 +139,18 @@ export function buildSwapPlacementUpdate(
       x: srcNewX,
       y: srcNewY,
       rotated: src.placed.rotated,
+      ...(src.placed.rotDeg !== undefined ? { rotDeg: src.placed.rotDeg } : {}),
+      ...(src.placed.mirrorX ? { mirrorX: true } : {}),
+      ...(src.placed.mirrorY ? { mirrorY: true } : {}),
     },
     [targetInstanceKey]: {
       sheetIndex: src.sheet.index,
       x: dstNewX,
       y: dstNewY,
       rotated: dst.placed.rotated,
+      ...(dst.placed.rotDeg !== undefined ? { rotDeg: dst.placed.rotDeg } : {}),
+      ...(dst.placed.mirrorX ? { mirrorX: true } : {}),
+      ...(dst.placed.mirrorY ? { mirrorY: true } : {}),
     },
   };
 

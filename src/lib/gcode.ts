@@ -8,7 +8,7 @@ import type {
   MachineToolProfile,
   Part,
 } from "../types";
-import { DRAWER_SLIDE_GROOVE_OVERHANG_MM, effectiveRotDeg, nestSheetEdgeMargins, rotPointDeg, type Sheet, type PlacedPart } from "./nesting";
+import { DRAWER_SLIDE_GROOVE_OVERHANG_MM, effectiveRotDeg, nestSheetEdgeMargins, transformLocalPoint, type Sheet, type PlacedPart } from "./nesting";
 export { DRAWER_SLIDE_GROOVE_OVERHANG_MM };
 import { computeEqualStepDownDepths, generateToolpaths, orderItemsNearestNeighbor, validateToolpathSetup, type Toolpath, type ToolpathSetup } from "./toolpath";
 import {
@@ -359,7 +359,12 @@ export function generateCncProgram(
 
 function placedPoint(placed: PlacedPart, margin: number, [x, y]: [number, number]): [number, number] {
   const deg = effectiveRotDeg(placed);
-  const local: [number, number] = deg === 0 ? [x, y] : rotPointDeg(x, y, placed.part.w, placed.part.h, deg);
+  const mx = Boolean(placed.mirrorX);
+  const my = Boolean(placed.mirrorY);
+  const local: [number, number] =
+    deg === 0 && !mx && !my
+      ? [x, y]
+      : transformLocalPoint(x, y, placed.part.w, placed.part.h, deg, mx, my);
   return [placed.x + margin + local[0], placed.y + margin + local[1]];
 }
 

@@ -86,7 +86,11 @@ export function CncExportPanel({
   const [copyMsg, setCopyMsg] = useState("");
   const allDialects = useMemo(() => postProcessorRegistry.listProfiles(), []);
   const [dialectQuery, setDialectQuery] = useState("");
-  const [selectedDialectId, setSelectedDialectId] = useState(() => allDialects[0]?.id ?? "");
+  const [selectedDialectId, setSelectedDialectId] = useState(() => {
+    const exact = allDialects.find((d) => d.model.toLowerCase().includes("syntec 6ma atc"));
+    const fallback = allDialects.find((d) => d.model.toLowerCase().includes("syntec 6ma"));
+    return exact?.id ?? fallback?.id ?? allDialects[0]?.id ?? "";
+  });
   const [flipSide, setFlipSide] = useState<"front" | "back">("front");
 
   const filteredDialects = useMemo(() => {
@@ -271,7 +275,7 @@ export function CncExportPanel({
               <FileCode2 size={13} className="text-sky-600 dark:text-sky-400" />
               Machine-Specific Dialects ({allDialects.length})
             </span>
-            <span className="font-mono text-[9.5px] text-ink-400">{dialectOutput?.profile.fileExtension ?? ".cix"}</span>
+            <span className="font-mono text-[9.5px] text-ink-400">{dialectOutput?.profile.fileExtension ?? ".TXT"}</span>
           </div>
           <input
             type="search"
