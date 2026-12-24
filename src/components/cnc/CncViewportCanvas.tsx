@@ -2349,8 +2349,28 @@ export function CncViewportCanvas({
 
                     {/* Progressive Grooves & Holes Metadata Details */}
                     {showFeatureDetails && placed.part.grooves.map((g, gi) => {
-                      const [gaX, gaY] = sxy(...partLocalToSheet(placed, margin, g.x1, g.y1));
-                      const [gbX, gbY] = sxy(...partLocalToSheet(placed, margin, g.x2, g.y2));
+                      const corners = [
+                        sxy(...partLocalToSheet(placed, margin, g.x1, g.y1)),
+                        sxy(...partLocalToSheet(placed, margin, g.x2, g.y1)),
+                        sxy(...partLocalToSheet(placed, margin, g.x2, g.y2)),
+                        sxy(...partLocalToSheet(placed, margin, g.x1, g.y2)),
+                      ];
+                      const gXs = corners.map((c) => c[0]);
+                      const gYs = corners.map((c) => c[1]);
+                      const gMinX = Math.min(...gXs);
+                      const gMaxX = Math.max(...gXs);
+                      const gMinY = Math.min(...gYs);
+                      const gMaxY = Math.max(...gYs);
+                      const gMidX = (gMinX + gMaxX) / 2;
+                      const gMidY = (gMinY + gMaxY) / 2;
+                      const rawW = gMaxX - gMinX;
+                      const rawH = gMaxY - gMinY;
+                      const svgHoriz = rawW >= rawH;
+                      const minThick = 2 * uiScale;
+                      const rectW = svgHoriz ? Math.max(1 * uiScale, rawW) : Math.max(minThick, rawW);
+                      const rectH = svgHoriz ? Math.max(minThick, rawH) : Math.max(1 * uiScale, rawH);
+                      const rectX = gMidX - rectW / 2;
+                      const rectY = gMidY - rectH / 2;
                       const gLen = Math.hypot(g.x2 - g.x1, g.y2 - g.y1);
                       const isHoriz = Math.abs(g.x2 - g.x1) >= Math.abs(g.y2 - g.y1);
                       const tips: Array<[number, number, number, number]> = [];
@@ -2375,15 +2395,17 @@ export function CncViewportCanvas({
                             setHoveredEntity({ kind: "groove", partName: placed.part.name, groove: g, lengthMm: gLen });
                           }}
                         >
-                          <line
-                            x1={gaX}
-                            y1={gaY}
-                            x2={gbX}
-                            y2={gbY}
+                          <rect
+                            x={rectX}
+                            y={rectY}
+                            width={rectW}
+                            height={rectH}
+                            fill="#f43f5e"
+                            fillOpacity={0.28}
                             stroke="#f43f5e"
-                            strokeOpacity={0.35}
-                            strokeWidth={Math.max(2 * uiScale, g.width * baseScale)}
-                            strokeLinecap="round"
+                            strokeOpacity={0.85}
+                            strokeWidth={Math.max(0.8 * uiScale, 0.9 * uiScale)}
+                            rx={Math.min(rectW, rectH) * 0.1}
                           />
                           {tips.map(([tx1, ty1, tx2, ty2], ti) => {
                             const [ox1, oy1] = sxy(...partLocalToSheet(placed, margin, tx1, ty1));
@@ -2405,8 +2427,8 @@ export function CncViewportCanvas({
                           })}
                           {effPxPerMm >= 1.1 && (
                             <text
-                              x={(gaX + gbX) / 2}
-                              y={(gaY + gbY) / 2 - 4 * uiScale}
+                              x={gMidX}
+                              y={rectY - 4 * uiScale}
                               fill={isDark ? "#fda4af" : "#be123c"}
                               fontSize={7.5 * uiScale}
                               fontFamily="monospace"

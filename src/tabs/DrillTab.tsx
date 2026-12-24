@@ -523,7 +523,7 @@ export function DrillTab({
                   <span className="h-2.5 w-2.5 rounded-[2px]" style={{ background: HOLE_COLOR[k] }} /> {k}
                 </span>
               ))}
-              <Chip tone="slate">groove — line</Chip>
+              <Chip tone="slate">groove — rect</Chip>
             </div>
           </div>
 
@@ -1145,12 +1145,27 @@ function PartDrillPreview({ part, dimMode, grid32 }: { part: Part; dimMode: "cha
 
   // holes & grooves mapped into the (possibly rotated) local frame
   const holesM = part.holes.map((hl) => ({ X: mX(hl.x, hl.y), Y: mY(hl.x, hl.y), kind: hl.kind, dia: hl.dia, depth: hl.depth }));
-  const groovesM = part.grooves.map((g) => ({
-    X1: mX(g.x1, g.y1),
-    Y1: mY(g.x1, g.y1),
-    X2: mX(g.x2, g.y2),
-    Y2: mY(g.x2, g.y2),
-  }));
+  const groovesM = part.grooves.map((g) => {
+    const cornersX = [
+      mX(g.x1, g.y1),
+      mX(g.x2, g.y1),
+      mX(g.x2, g.y2),
+      mX(g.x1, g.y2),
+    ];
+    const cornersY = [
+      mY(g.x1, g.y1),
+      mY(g.x2, g.y1),
+      mY(g.x2, g.y2),
+      mY(g.x1, g.y2),
+    ];
+    return {
+      minX: Math.min(...cornersX),
+      maxX: Math.max(...cornersX),
+      minY: Math.min(...cornersY),
+      maxY: Math.max(...cornersY),
+      kind: g.kind,
+    };
+  });
   const cutoutsM = (part.cutouts ?? []).map((cutout) => {
     if (cutout.shape === "circle") {
       return { id: cutout.id, shape: cutout.shape, cx: mX(cutout.x, cutout.y), cy: mY(cutout.x, cutout.y), diameter: cutout.diameter ?? 0, label: cutout.label };
@@ -1414,17 +1429,34 @@ function PartDrillPreview({ part, dimMode, grid32 }: { part: Part; dimMode: "cha
               style={{ cursor: "crosshair" }}
             />
           ))}
-          {groovesM.map((g, i) => (
-            <line
-              key={i}
-              x1={sx(g.X1)}
-              y1={sy(g.Y1)}
-              x2={sx(g.X2)}
-              y2={sy(g.Y2)}
-              stroke={isDark ? "#f0abfc" : "#a21caf"}
-              strokeWidth="2.6"
-            />
-          ))}
+          {groovesM.map((g, i) => {
+            const x1 = sx(g.minX);
+            const x2 = sx(g.maxX);
+            const y1 = sy(g.maxY);
+            const y2 = sy(g.minY);
+            const rawW = Math.abs(x2 - x1);
+            const rawH = Math.abs(y2 - y1);
+            const isHoriz = rawW >= rawH;
+            const drawW = isHoriz ? Math.max(1.5, rawW) : Math.max(2.6, rawW);
+            const drawH = isHoriz ? Math.max(2.6, rawH) : Math.max(1.5, rawH);
+            const rx = (Math.min(x1, x2) + Math.max(x1, x2) - drawW) / 2;
+            const ry = (Math.min(y1, y2) + Math.max(y1, y2) - drawH) / 2;
+            const strokeColor = isDark ? "#f0abfc" : "#a21caf";
+            return (
+              <rect
+                key={i}
+                x={rx}
+                y={ry}
+                width={drawW}
+                height={drawH}
+                fill={strokeColor}
+                fillOpacity={g.kind === "slot" ? 0.14 : 0.28}
+                stroke={strokeColor}
+                strokeWidth="1.2"
+                strokeDasharray={g.kind === "slot" ? "4 2.5" : undefined}
+              />
+            );
+          })}
           {cutoutsM.map((cutout) =>
             cutout.shape === "circle" ? (
               <circle

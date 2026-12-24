@@ -656,6 +656,20 @@ export function usableSheetSize(width: number, height: number, S?: Settings) {
   return { width: width - edges.left - edges.right, height: height - edges.bottom - edges.top };
 }
 
+/** Area-weighted average utilization across all sheets in the given groups using usableSheetSize consistently. */
+export function weightedGroupsAvgUtil(groups: Pick<NestGroup, "sheets">[], S: Settings): number {
+  let used = 0;
+  let usableTotal = 0;
+  for (const g of groups) {
+    for (const s of g.sheets) {
+      const usable = usableSheetSize(s.sheetW || S.sheetW, s.sheetH || S.sheetH, S);
+      used += s.usedArea;
+      usableTotal += Math.max(1, usable.width * usable.height);
+    }
+  }
+  return usableTotal > 0 ? Math.min(1, used / usableTotal) : 0;
+}
+
 function applySheetEdgeOffsets(sheets: Sheet[], S: Settings) {
   const edges = sheetEdgeMargins(S);
   sheets.forEach((sheet) => {
@@ -799,6 +813,57 @@ const better = (a: Score, b: Score): boolean => {
   return ua.length > ub.length; // equal so far → the fuller set of sheets wins
 };
 
+function estimateStripBandArea(
+  placed: PlacedPart[],
+  SW: number,
+  SH: number,
+  clr: number,
+  allowRot: boolean,
+  minStripW = 80,
+  minStripL = SPARE_TOE_KICK_MIN_LEN_MM,
+): number {
+  const free: FreeRect[] = [{ x: 0, y: 0, w: SW, h: SH }];
+  for (const p of placed) {
+    const ex = Math.max(0, p.x - clr);
+    const ey = Math.max(0, p.y - clr);
+    const er = Math.min(SW, p.x + p.w + clr);
+    const et = Math.min(SH, p.y + p.h + clr);
+    if (er > ex && et > ey) {
+      splitFreeRects(free, er - ex, et - ey, { x: ex, y: ey, w: er - ex, h: et - ey }, minStripW);
+    }
+    if (!free.length || free.length > 500) break;
+  }
+  let totalArea = 0;
+  for (let guard = 0; guard < 60 && free.length > 0; guard++) {
+    let best: { fr: FreeRect; horiz: boolean; len: number; count: number; area: number } | null = null;
+    for (const fr of free) {
+      if (fr.w + 1e-3 < minStripW || fr.h + 1e-3 < minStripW) continue;
+      if (fr.w >= minStripL && fr.h >= minStripW) {
+        const len = Math.floor(fr.w);
+        const count = Math.max(1, Math.floor((fr.h + clr) / (minStripW + clr)));
+        const area = count * minStripW * len;
+        if (!best || area > best.area) best = { fr, horiz: true, len, count, area };
+      }
+      if (allowRot && fr.h >= minStripL && fr.w >= minStripW) {
+        const len = Math.floor(fr.h);
+        const count = Math.max(1, Math.floor((fr.w + clr) / (minStripW + clr)));
+        const area = count * minStripW * len;
+        if (!best || area > best.area) best = { fr, horiz: false, len, count, area };
+      }
+    }
+    if (!best) break;
+    const pw = best.horiz ? best.len : best.count * minStripW + (best.count - 1) * clr;
+    const ph = best.horiz ? best.count * minStripW + (best.count - 1) * clr : best.len;
+    totalArea += best.area;
+    const ex = Math.max(0, best.fr.x - clr);
+    const ey = Math.max(0, best.fr.y - clr);
+    const er = Math.min(SW, best.fr.x + pw + clr);
+    const et = Math.min(SH, best.fr.y + ph + clr);
+    splitFreeRects(free, er - ex, et - ey, { x: ex, y: ey, w: er - ex, h: et - ey }, minStripW);
+  }
+  return totalArea;
+}
+
 function refineSheetRemnants(
   sheets: Sheet[],
   itemsIn: Item[],
@@ -817,39 +882,88 @@ function refineSheetRemnants(
     itemsByPart.set(item.part, items);
   });
   let improved = false;
-  for (const sheet of sheets) {
-    if (sheet.placed.length === 0 || sheet.placed.length > 24) continue;
+  for (let si = 0; si < sheets.length; si++) {
+    const sheet = sheets[si];
+    if (sheet.placed.length === 0 || sheet.placed.length > 60) continue;
     const sheetItems = sheet.placed.map((placed) => {
       const item = itemsByPart.get(placed.part)?.shift();
       if (!item) throw new Error(`Missing nesting item for ${placed.part.name} while refining sheet remnants`);
       return item;
     });
-    let bestArea = sheet.offcuts.reduce((area, offcut) => Math.max(area, offcut.w * offcut.h), 0);
+    const isLastSheet = si === sheets.length - 1;
+    const spareRoom = SW * SH - sheet.usedArea;
+    const optimizeStrips = spareRoom >= 80 * SPARE_TOE_KICK_MIN_LEN_MM;
+    const baseOffcut = sheet.offcuts.reduce((area, offcut) => Math.max(area, offcut.w * offcut.h), 0);
+    const baseStripArea = optimizeStrips
+      ? estimateStripBandArea(sheet.placed, SW, SH, clr, allowRot)
+      : 0;
+    let bestScore = baseOffcut + (isLastSheet ? baseStripArea * 2.5 : baseStripArea * 1.5);
+    let bestOffcutArea = baseOffcut;
     let bestPlacement: PlacedPart[] | null = null;
     let bestOffcuts: Offcut[] | null = null;
-    for (const heur of REMNANT_HEURISTICS) {
-      for (let seed = 1; seed <= randomMaxRectsTrials(sheetItems.length); seed++) {
-        const result = maxRectsPack(sheetItems, packW, packH, "area_desc", heur, allowRot, clr, 1, minOffcut, seed, 10);
-        if (result.unplaced.length || result.sheets.length !== 1) continue;
-        attachLargestOffcut(result.sheets, result.freeFinal, SW, SH, minOffcut);
-        const candidate = result.sheets[0];
-        if (!candidate || !layoutIsValid(result.sheets, SW, SH)) continue;
-        const offcut = candidate.offcuts[0];
-        if (!offcut) continue;
-        const overlapsPart = candidate.placed.some((placed) =>
+
+    const considerCandidate = (candidate: Sheet | undefined, freeFinal: FreeRect[][] | undefined) => {
+      if (!candidate) return;
+      attachLargestOffcut([candidate], freeFinal, SW, SH, minOffcut);
+      if (!layoutIsValid([candidate], SW, SH, clr)) return;
+      const offcut = candidate.offcuts[0];
+      if (
+        offcut &&
+        candidate.placed.some((placed) =>
           offcut.x < placed.x + placed.w && placed.x < offcut.x + offcut.w &&
           offcut.y < placed.y + placed.h && placed.y < offcut.y + offcut.h,
-        );
-        if (overlapsPart) continue;
-        const area = offcut.w * offcut.h;
-        if (area > bestArea) {
-          bestArea = area;
-          bestPlacement = candidate.placed;
-          bestOffcuts = candidate.offcuts;
-          improved = true;
+        )
+      ) {
+        candidate.offcuts = [];
+      }
+      const offArea = candidate.offcuts.reduce((a, o) => Math.max(a, o.w * o.h), 0);
+      const stripArea = optimizeStrips
+        ? estimateStripBandArea(candidate.placed, SW, SH, clr, allowRot)
+        : 0;
+      const sc = offArea + (isLastSheet ? stripArea * 2.5 : stripArea * 1.5);
+      if (sc > bestScore + 1000 || (Math.abs(sc - bestScore) <= 1000 && offArea > bestOffcutArea + 1000)) {
+        bestScore = sc;
+        bestOffcutArea = offArea;
+        bestPlacement = candidate.placed;
+        bestOffcuts = candidate.offcuts;
+        improved = true;
+      }
+    };
+
+    const sheetDeadline = Date.now() + (isLastSheet ? 320 : 180);
+    const trialLimit = sheetItems.length <= 24 ? randomMaxRectsTrials(sheetItems.length) : 14;
+    const remHeurs = [...REMNANT_HEURISTICS, "BL"] as const;
+    const remSorts = sheetItems.length <= 24 ? ["area_desc"] : ["area_desc", "height_desc", "width_desc", "max_side"];
+
+    for (const bpMode of ["TIGHT", "AREA"] as const) {
+      if (Date.now() >= sheetDeadline) break;
+      const bp = bestPairSheetPack(sheetItems, packW, packH, allowRot, clr, 1, minOffcut, bpMode, 2, 71 + si);
+      if (bp.unplaced.length === 0 && bp.sheets.length === 1) {
+        considerCandidate(bp.sheets[0], bp.freeFinal);
+      }
+    }
+
+    for (const sort of remSorts) {
+      if (Date.now() >= sheetDeadline) break;
+      for (const heur of remHeurs) {
+        if (Date.now() >= sheetDeadline) break;
+        const det = maxRectsPack(sheetItems, packW, packH, sort, heur, allowRot, clr, 1, minOffcut, 0, 10, {
+          sheetFirst: true,
+          rotFirst: false,
+        });
+        if (det.unplaced.length === 0 && det.sheets.length === 1) {
+          considerCandidate(det.sheets[0], det.freeFinal);
+        }
+        const trials = sort === "area_desc" ? trialLimit : Math.min(4, trialLimit);
+        for (let seed = 1; seed <= trials; seed++) {
+          if (Date.now() >= sheetDeadline) break;
+          const result = maxRectsPack(sheetItems, packW, packH, sort, heur, allowRot, clr, 1, minOffcut, seed, 10);
+          if (result.unplaced.length || result.sheets.length !== 1) continue;
+          considerCandidate(result.sheets[0], result.freeFinal);
         }
       }
     }
+
     if (bestPlacement && bestOffcuts) {
       sheet.placed = bestPlacement;
       sheet.offcuts = bestOffcuts;
@@ -1375,6 +1489,48 @@ function tryReduceSheetCount(
   while (best.sheets.length > minByArea) {
     if (deadlineMs != null && Date.now() >= deadlineMs) break;
     const target = best.sheets.length - 1;
+    let found = false;
+
+    const acceptReduction = (
+      res: { sheets: Sheet[]; unplaced: Item[]; freeFinal?: FreeRect[][] },
+      tag: string,
+    ): boolean => {
+      if (res.unplaced.length !== 0 || res.sheets.length > target) return false;
+      const placedCount = res.sheets.reduce((sum, sh) => sum + sh.placed.length, 0);
+      if (placedCount !== itemsIn.length) return false;
+      attachLargestOffcut(res.sheets, res.freeFinal, SW, SH, minOff);
+      trimOffcutsToUsableSheet(res.sheets, SW, SH, minOff);
+      if (!layoutIsValid(res.sheets, SW, SH, clr)) return false;
+      best.sheets = res.sheets;
+      best.unplaced = 0;
+      best.unplacedItems = [];
+      best.score = scoreOf(0, res.sheets, sheetArea);
+      if (!best.strategy.includes(tag)) best.strategy = `${best.strategy}${tag}`;
+      reduced = true;
+      found = true;
+      return true;
+    };
+
+    // Fast structural packers at exact target sheet count before randomized weight escalation.
+    for (let mIdx = 0; mIdx < BEST_PAIR_MODES.length && !found; mIdx++) {
+      if (deadlineMs != null && Date.now() >= deadlineMs) break;
+      const bp = bestPairSheetPack(itemsIn, packW, packH, allowRot, clr, target, minOff, BEST_PAIR_MODES[mIdx], itemsIn.length <= 160 ? 4 : 2, 100 + target * 7 + mIdx);
+      acceptReduction(bp, "+bp-red");
+    }
+    if (!found) {
+      const redSorts = ["area_desc", "max_side", "height_desc", "perimeter", "diff_desc"];
+      for (const sort of redSorts) {
+        if (found || (deadlineMs != null && Date.now() >= deadlineMs)) break;
+        const sky = skylinePack(itemsIn, packW, packH, sort, allowRot, clr, target, minOff);
+        if (acceptReduction(sky, "+sky-red")) break;
+        for (const sp of GUILLOTINE_SPLITS) {
+          const gui = guillotinePack(itemsIn, packW, packH, sort, sp, allowRot, clr, target, minOff);
+          if (acceptReduction(gui, "+gui-red")) break;
+        }
+      }
+    }
+    if (found) continue;
+
     const weights = new Float64Array(itemsIn.length);
     for (let i = 0; i < itemsIn.length; i++) {
       const it = itemsIn[i];
@@ -1385,7 +1541,6 @@ function tryReduceSheetCount(
       seed = (Math.imul(seed, 1664525) + 1013904223) | 0;
       return (seed >>> 0) / 4294967296;
     };
-    let found = false;
 
     for (let iter = 0; iter < maxTrials; iter++) {
       if (deadlineMs != null && (iter & 7) === 0 && Date.now() >= deadlineMs) break;
@@ -3503,30 +3658,6 @@ export function fillQarnawiSpareToeKicks(group: NestGroup, S: Settings): NestGro
     const polyCache = allPlaced.map((p) => (isNonRectPolygonPart(p.part) ? { placed: p, poly: placedPolyPoints(p) } : null));
     let lastFreeRects: FreeRect[] = [];
 
-    const stripCollides = (px: number, py: number, pw: number, ph: number): boolean => {
-      if (px < minX - 1e-3 || py < minY - 1e-3 || px + pw > maxX + 1e-3 || py + ph > maxY + 1e-3) return true;
-      const candBox = { x: px, y: py, w: pw, h: ph };
-      let candPoly: [number, number][] | null = null;
-      for (let i = 0; i < allPlaced.length; i++) {
-        const existing = allPlaced[i];
-        if (!rectsOverlapWithGap(candBox, existing, clr)) continue;
-        const pc = polyCache[i];
-        if (!pc) return true;
-        if (!candPoly) {
-          candPoly = [
-            [px, py],
-            [px + pw, py],
-            [px + pw, py + ph],
-            [px, py + ph],
-          ];
-        }
-        if (!polygonsClear(candPoly, pc.poly, Math.max(0, clr), undefined, undefined, 0.02)) {
-          return true;
-        }
-      }
-      return false;
-    };
-
     const makeSparePlaced = (
       px: number,
       py: number,
@@ -3564,193 +3695,385 @@ export function fillQarnawiSpareToeKicks(group: NestGroup, S: Settings): NestGro
       };
     };
 
-    // Cascade from largest to smallest width (default: 115 → 110 → 100 → 90 → 80 mm).
-    // For each width, rebuild freeRects cleanly from allPlaced so narrower remnants
-    // discarded by wider passes become available, then run longest-first X-vs-Y fill
-    // followed by polygon void carving.
+    // Multi-strategy spare strip tournament per plywood sheet.
+    // Compares longest-first cascade, exact-band max-area cascade, and per-pocket
+    // best-fit width selection (e.g. choosing 2×90mm instead of 1×115mm in a 185mm band,
+    // or 2×100mm instead of 115+80mm in a 205mm band) across X-first / Y-first / balanced
+    // modes — keeping strictly the layout with the highest total added strip area.
     const hasPolyOnSheet = polyCache.some(Boolean);
-    for (const stripW of widthCascade) {
-      if (maxX - minX < stripW || maxY - minY < stripW) continue;
+    const pruneFreeRects = (freeRects: FreeRect[], minSide: number) => {
+      if (freeRects.length <= 900) return;
+      const eligible = freeRects
+        .filter((r) => r.w + 1e-3 >= minSide && r.h + 1e-3 >= minSide && Math.max(r.w, r.h) + 1e-3 >= minLen)
+        .sort((a, b) => b.w * b.h - a.w * a.h);
+      freeRects.length = 0;
+      freeRects.push(...eligible.slice(0, 450));
+    };
+
+    const buildBaseFreeRects = (placedList: PlacedPart[], minSide: number): FreeRect[] => {
       const freeRects: FreeRect[] = [{ x: minX, y: minY, w: maxX - minX, h: maxY - minY }];
-      for (const p of allPlaced) {
+      for (const p of placedList) {
         const ex = Math.max(minX, p.x - clr);
         const ey = Math.max(minY, p.y - clr);
         const er = Math.min(maxX, p.x + p.w + clr);
         const et = Math.min(maxY, p.y + p.h + clr);
         if (er > ex && et > ey) {
-          splitFreeRects(freeRects, er - ex, et - ey, { x: ex, y: ey, w: er - ex, h: et - ey }, stripW);
+          splitFreeRects(freeRects, er - ex, et - ey, { x: ex, y: ey, w: er - ex, h: et - ey }, minSide);
+          pruneFreeRects(freeRects, minSide);
         }
-        if (!freeRects.length || freeRects.length > 600) break;
+        if (!freeRects.length) break;
       }
+      return freeRects;
+    };
 
-      // Pass 1: Longest-first free-rect fill — compare X vs Y, place the longest
-      // single continuous strip first, then re-carve and fill remaining pockets.
-      for (let guard = 0; guard < 240 && freeRects.length > 0; guard++) {
-        let best: { rect: FreeRect; horizontal: boolean; len: number; count: number; score: number } | null = null;
-        for (const fr of freeRects) {
-          if (fr.w + 1e-3 < stripW || fr.h + 1e-3 < stripW) continue;
-          if (fr.w >= minLen && fr.h >= stripW) {
-            const len = Math.floor(fr.w);
-            const count = Math.max(1, Math.floor((fr.h + clr) / (stripW + clr)));
-            const score = count * len;
-            if (!best || len > best.len || (len === best.len && score > best.score)) {
-              best = { rect: fr, horizontal: true, len, count, score };
+    const basePlaced = allPlaced.slice();
+    const basePolyCache = polyCache.slice();
+    const runPolyVoidCarve = (
+      localPlaced: PlacedPart[],
+      localPolyCache: ({ placed: PlacedPart; poly: [number, number][] } | null)[],
+      localAdded: PlacedPart[],
+      localWidths: Set<number>,
+      freeRects: FreeRect[],
+      stripW: number,
+    ) => {
+      if (!hasPolyOnSheet) return;
+      const collidesLocal = (px: number, py: number, pw: number, ph: number): boolean => {
+        if (px < minX - 1e-3 || py < minY - 1e-3 || px + pw > maxX + 1e-3 || py + ph > maxY + 1e-3) return true;
+        const candBox = { x: px, y: py, w: pw, h: ph };
+        let candPoly: [number, number][] | null = null;
+        for (let i = 0; i < localPlaced.length; i++) {
+          const existing = localPlaced[i];
+          if (!rectsOverlapWithGap(candBox, existing, clr)) continue;
+          const pc = localPolyCache[i];
+          if (!pc) return true;
+          if (!candPoly) {
+            candPoly = [
+              [px, py],
+              [px + pw, py],
+              [px + pw, py + ph],
+              [px, py + ph],
+            ];
+          }
+          if (!polygonsClear(candPoly, pc.poly, Math.max(0, clr), undefined, undefined, 0.02)) {
+            return true;
+          }
+        }
+        return false;
+      };
+      const maxPolyStripAt = (px: number, py: number, horizontal: boolean): number => {
+        const maxPossible = Math.floor(horizontal ? maxX - px : maxY - py);
+        if (maxPossible < minLen) return 0;
+        const pw0 = horizontal ? minLen : stripW;
+        const ph0 = horizontal ? stripW : minLen;
+        if (collidesLocal(px, py, pw0, ph0)) return 0;
+        let lo = minLen;
+        let hi = maxPossible;
+        for (let iter = 0; iter < 12 && hi - lo > 1; iter++) {
+          const mid = Math.floor((lo + hi) / 2);
+          const pw = horizontal ? mid : stripW;
+          const ph = horizontal ? stripW : mid;
+          if (!collidesLocal(px, py, pw, ph)) lo = mid;
+          else hi = mid - 1;
+        }
+        return !collidesLocal(px, py, horizontal ? hi : stripW, horizontal ? stripW : hi) ? hi : lo;
+      };
+
+      for (let guard = 0; guard < 24; guard++) {
+        const anchors: [number, number][] = [];
+        const seenA = new Set<string>();
+        const pushA = (ax: number, ay: number) => {
+          const cx = Math.max(minX, Math.min(maxX - stripW, Math.round(ax)));
+          const cy = Math.max(minY, Math.min(maxY - stripW, Math.round(ay)));
+          const key = `${Math.round(cx / 10)},${Math.round(cy / 10)}`;
+          if (seenA.has(key)) return;
+          seenA.add(key);
+          anchors.push([cx, cy]);
+        };
+
+        for (let i = 0; i < localPolyCache.length; i++) {
+          const pc = localPolyCache[i];
+          if (!pc) continue;
+          const pb = polyBounds(pc.poly);
+          const step = Math.max(40, Math.round(stripW * 0.65));
+          for (let gx = pb.minX; gx <= pb.maxX - stripW; gx += step) {
+            for (let gy = pb.minY; gy <= pb.maxY - stripW; gy += step) {
+              pushA(gx, gy);
             }
           }
-          if (!S.grainLock && fr.h >= minLen && fr.w >= stripW) {
-            const len = Math.floor(fr.h);
-            const count = Math.max(1, Math.floor((fr.w + clr) / (stripW + clr)));
-            const score = count * len;
-            if (!best || len > best.len || (len === best.len && score > best.score)) {
-              best = { rect: fr, horizontal: false, len, count, score };
+          for (let vi = 0; vi < pc.poly.length; vi++) {
+            const [x1, y1] = pc.poly[vi];
+            const [x2, y2] = pc.poly[(vi + 1) % pc.poly.length];
+            const dx = x2 - x1;
+            const dy = y2 - y1;
+            const len = Math.hypot(dx, dy);
+            if (len < 20) continue;
+            const nx = dy / len;
+            const ny = -dx / len;
+            for (const sign of [1, -1]) {
+              for (const t of [0, 0.35, 0.65, 1]) {
+                const bx = x1 + dx * t + nx * (clr + 1) * sign;
+                const by = y1 + dy * t + ny * (clr + 1) * sign;
+                pushA(bx, by);
+                pushA(bx - stripW, by);
+                pushA(bx, by - stripW);
+              }
             }
           }
         }
-        if (!best) break;
-
-        const fr = best.rect;
-        const stripLen = best.len;
-        const px = fr.x;
-        const py = fr.y;
-        const pw = best.horizontal ? stripLen : stripW;
-        const ph = best.horizontal ? stripW : stripLen;
-
-        if (stripCollides(px, py, pw, ph)) {
-          let placedFallback = false;
-          for (let i = 1; i < best.count; i++) {
-            const fpx = best.horizontal ? fr.x : fr.x + i * (stripW + clr);
-            const fpy = best.horizontal ? fr.y + i * (stripW + clr) : fr.y;
-            if (stripCollides(fpx, fpy, pw, ph)) continue;
-            const pp = makeSparePlaced(fpx, fpy, pw, ph, stripLen, stripW, best.horizontal);
-            allPlaced.push(pp);
-            polyCache.push(null);
-            added.push(pp);
-            sheetWidthsSet.add(stripW);
-            const ex = Math.max(minX, pp.x - clr);
-            const ey = Math.max(minY, pp.y - clr);
-            const er = Math.min(maxX, pp.x + pp.w + clr);
-            const et = Math.min(maxY, pp.y + pp.h + clr);
-            splitFreeRects(freeRects, er - ex, et - ey, { x: ex, y: ey, w: er - ex, h: et - ey }, stripW);
-            placedFallback = true;
-            break;
-          }
-          if (!placedFallback) {
-            const idx = freeRects.indexOf(fr);
-            if (idx >= 0) freeRects.splice(idx, 1);
-          }
-          continue;
+        for (const a of localAdded) {
+          pushA(a.x, a.y + a.h + clr);
+          pushA(a.x + a.w + clr, a.y);
+          pushA(a.x, a.y - stripW - clr);
+          pushA(a.x - stripW - clr, a.y);
         }
 
-        const pp = makeSparePlaced(px, py, pw, ph, stripLen, stripW, best.horizontal);
-        allPlaced.push(pp);
-        polyCache.push(null);
-        added.push(pp);
-        sheetWidthsSet.add(stripW);
-
+        let bestPoly: { px: number; py: number; pw: number; ph: number; len: number; horizontal: boolean } | null = null;
+        for (const [ax, ay] of anchors) {
+          const hLen = maxPolyStripAt(ax, ay, true);
+          if (hLen >= minLen && (!bestPoly || hLen > bestPoly.len)) {
+            bestPoly = { px: ax, py: ay, pw: hLen, ph: stripW, len: hLen, horizontal: true };
+          }
+          if (!S.grainLock) {
+            const vLen = maxPolyStripAt(ax, ay, false);
+            if (vLen >= minLen && (!bestPoly || vLen > bestPoly.len)) {
+              bestPoly = { px: ax, py: ay, pw: stripW, ph: vLen, len: vLen, horizontal: false };
+            }
+          }
+        }
+        if (!bestPoly) break;
+        const pp = makeSparePlaced(bestPoly.px, bestPoly.py, bestPoly.pw, bestPoly.ph, bestPoly.len, stripW, bestPoly.horizontal);
+        localPlaced.push(pp);
+        localPolyCache.push(null);
+        localAdded.push(pp);
+        localWidths.add(stripW);
         const ex = Math.max(minX, pp.x - clr);
         const ey = Math.max(minY, pp.y - clr);
         const er = Math.min(maxX, pp.x + pp.w + clr);
         const et = Math.min(maxY, pp.y + pp.h + clr);
         splitFreeRects(freeRects, er - ex, et - ey, { x: ex, y: ey, w: er - ex, h: et - ey }, stripW);
+        pruneFreeRects(freeRects, stripW);
       }
+    };
 
-      // Pass 2: Polygon-aware void carving for this width around non-rect corner contours
-      if (hasPolyOnSheet) {
-        const maxPolyStripAt = (px: number, py: number, horizontal: boolean): number => {
-          const maxPossible = Math.floor(horizontal ? maxX - px : maxY - py);
-          if (maxPossible < minLen) return 0;
-          const pw0 = horizontal ? minLen : stripW;
-          const ph0 = horizontal ? stripW : minLen;
-          if (stripCollides(px, py, pw0, ph0)) return 0;
-          let lo = minLen;
-          let hi = maxPossible;
-          for (let iter = 0; iter < 12 && hi - lo > 1; iter++) {
-            const mid = Math.floor((lo + hi) / 2);
-            const pw = horizontal ? mid : stripW;
-            const ph = horizontal ? stripW : mid;
-            if (!stripCollides(px, py, pw, ph)) lo = mid;
-            else hi = mid - 1;
-          }
-          return !stripCollides(px, py, horizontal ? hi : stripW, horizontal ? stripW : hi) ? hi : lo;
-        };
+    type SpareStrategyMode = "cascade-longest" | "cascade-area" | "bestfit-area" | "bestfit-horiz" | "bestfit-vert";
+    const strategies: SpareStrategyMode[] = S.grainLock
+      ? ["cascade-longest", "cascade-area", "bestfit-area"]
+      : ["cascade-longest", "cascade-area", "bestfit-area", "bestfit-horiz", "bestfit-vert"];
 
-        for (let guard = 0; guard < 24; guard++) {
-          const anchors: [number, number][] = [];
-          const seenA = new Set<string>();
-          const pushA = (ax: number, ay: number) => {
-            const cx = Math.max(minX, Math.min(maxX - stripW, Math.round(ax)));
-            const cy = Math.max(minY, Math.min(maxY - stripW, Math.round(ay)));
-            const key = `${Math.round(cx / 10)},${Math.round(cy / 10)}`;
-            if (seenA.has(key)) return;
-            seenA.add(key);
-            anchors.push([cx, cy]);
-          };
+    const runStrategy = (mode: SpareStrategyMode) => {
+      const localPlaced = basePlaced.slice();
+      const localPolyCache = basePolyCache.slice();
+      const localAdded: PlacedPart[] = [];
+      const localWidths = new Set<number>();
 
-          for (let i = 0; i < polyCache.length; i++) {
-            const pc = polyCache[i];
-            if (!pc) continue;
-            const pb = polyBounds(pc.poly);
-            const step = Math.max(40, Math.round(stripW * 0.65));
-            for (let gx = pb.minX; gx <= pb.maxX - stripW; gx += step) {
-              for (let gy = pb.minY; gy <= pb.maxY - stripW; gy += step) {
-                pushA(gx, gy);
-              }
-            }
-            for (let vi = 0; vi < pc.poly.length; vi++) {
-              const [x1, y1] = pc.poly[vi];
-              const [x2, y2] = pc.poly[(vi + 1) % pc.poly.length];
-              const dx = x2 - x1;
-              const dy = y2 - y1;
-              const len = Math.hypot(dx, dy);
-              if (len < 20) continue;
-              const nx = dy / len;
-              const ny = -dx / len;
-              for (const sign of [1, -1]) {
-                for (const t of [0, 0.35, 0.65, 1]) {
-                  const bx = x1 + dx * t + nx * (clr + 1) * sign;
-                  const by = y1 + dy * t + ny * (clr + 1) * sign;
-                  pushA(bx, by);
-                  pushA(bx - stripW, by);
-                  pushA(bx, by - stripW);
-                }
-              }
-            }
+      const collidesLocal = (px: number, py: number, pw: number, ph: number): boolean => {
+        if (px < minX - 1e-3 || py < minY - 1e-3 || px + pw > maxX + 1e-3 || py + ph > maxY + 1e-3) return true;
+        const candBox = { x: px, y: py, w: pw, h: ph };
+        let candPoly: [number, number][] | null = null;
+        for (let i = 0; i < localPlaced.length; i++) {
+          const existing = localPlaced[i];
+          if (!rectsOverlapWithGap(candBox, existing, clr)) continue;
+          const pc = localPolyCache[i];
+          if (!pc) return true;
+          if (!candPoly) {
+            candPoly = [
+              [px, py],
+              [px + pw, py],
+              [px + pw, py + ph],
+              [px, py + ph],
+            ];
           }
-          for (const a of added) {
-            pushA(a.x, a.y + a.h + clr);
-            pushA(a.x + a.w + clr, a.y);
-            pushA(a.x, a.y - stripW - clr);
-            pushA(a.x - stripW - clr, a.y);
+          if (!polygonsClear(candPoly, pc.poly, Math.max(0, clr), undefined, undefined, 0.02)) {
+            return true;
           }
+        }
+        return false;
+      };
 
-          let bestPoly: { px: number; py: number; pw: number; ph: number; len: number; horizontal: boolean } | null = null;
-          for (const [ax, ay] of anchors) {
-            const hLen = maxPolyStripAt(ax, ay, true);
-            if (hLen >= minLen && (!bestPoly || hLen > bestPoly.len)) {
-              bestPoly = { px: ax, py: ay, pw: hLen, ph: stripW, len: hLen, horizontal: true };
-            }
-            if (!S.grainLock) {
-              const vLen = maxPolyStripAt(ax, ay, false);
-              if (vLen >= minLen && (!bestPoly || vLen > bestPoly.len)) {
-                bestPoly = { px: ax, py: ay, pw: stripW, ph: vLen, len: vLen, horizontal: false };
-              }
-            }
-          }
-          if (!bestPoly) break;
-          const pp = makeSparePlaced(bestPoly.px, bestPoly.py, bestPoly.pw, bestPoly.ph, bestPoly.len, stripW, bestPoly.horizontal);
-          allPlaced.push(pp);
-          polyCache.push(null);
-          added.push(pp);
-          sheetWidthsSet.add(stripW);
+      const placeRect = (
+        fr: FreeRect,
+        stripW: number,
+        stripLen: number,
+        horizontal: boolean,
+        count: number,
+        freeRects: FreeRect[],
+      ): boolean => {
+        const pw = horizontal ? stripLen : stripW;
+        const ph = horizontal ? stripW : stripLen;
+        for (let i = 0; i < count; i++) {
+          const px = horizontal ? fr.x : fr.x + i * (stripW + clr);
+          const py = horizontal ? fr.y + i * (stripW + clr) : fr.y;
+          if (collidesLocal(px, py, pw, ph)) continue;
+          const pp = makeSparePlaced(px, py, pw, ph, stripLen, stripW, horizontal);
+          localPlaced.push(pp);
+          localPolyCache.push(null);
+          localAdded.push(pp);
+          localWidths.add(stripW);
           const ex = Math.max(minX, pp.x - clr);
           const ey = Math.max(minY, pp.y - clr);
           const er = Math.min(maxX, pp.x + pp.w + clr);
           const et = Math.min(maxY, pp.y + pp.h + clr);
-          splitFreeRects(freeRects, er - ex, et - ey, { x: ex, y: ey, w: er - ex, h: et - ey }, stripW);
+          splitFreeRects(freeRects, er - ex, et - ey, { x: ex, y: ey, w: er - ex, h: et - ey }, smallestW);
+          pruneFreeRects(freeRects, smallestW);
+          return true;
+        }
+        return false;
+      };
+
+      if (mode === "cascade-longest" || mode === "cascade-area") {
+        for (const stripW of widthCascade) {
+          if (maxX - minX < stripW || maxY - minY < stripW) continue;
+          const freeRects = buildBaseFreeRects(localPlaced, stripW);
+          for (let guard = 0; guard < 240 && freeRects.length > 0; guard++) {
+            let best: { rect: FreeRect; horizontal: boolean; len: number; count: number; area: number; leftover: number } | null = null;
+            for (const fr of freeRects) {
+              if (fr.w + 1e-3 < stripW || fr.h + 1e-3 < stripW) continue;
+              const checkOrient = (horizontal: boolean) => {
+                const along = horizontal ? fr.w : fr.h;
+                const across = horizontal ? fr.h : fr.w;
+                if (along < minLen || across < stripW) return;
+                const len = Math.floor(along);
+                const count = Math.max(1, Math.floor((across + clr) / (stripW + clr)));
+                const area = count * stripW * len;
+                const usedAcross = count * stripW + (count - 1) * clr;
+                const leftover = Math.max(0, across - usedAcross);
+                if (mode === "cascade-longest") {
+                  if (!best || len > best.len || (len === best.len && area > best.area)) {
+                    best = { rect: fr, horizontal, len, count, area, leftover };
+                  }
+                } else {
+                  const fullFit = leftover < smallestW ? 1 : 0;
+                  const bestFull = best ? (best.leftover < smallestW ? 1 : 0) : -1;
+                  if (
+                    !best ||
+                    area > best.area + 100 ||
+                    (Math.abs(area - best.area) <= 100 && fullFit > bestFull) ||
+                    (Math.abs(area - best.area) <= 100 && fullFit === bestFull && len > best.len)
+                  ) {
+                    best = { rect: fr, horizontal, len, count, area, leftover };
+                  }
+                }
+              };
+              checkOrient(true);
+              if (!S.grainLock) checkOrient(false);
+            }
+            if (!best) break;
+            const chosen = best as { rect: FreeRect; horizontal: boolean; len: number; count: number; area: number; leftover: number };
+            if (!placeRect(chosen.rect, stripW, chosen.len, chosen.horizontal, chosen.count, freeRects)) {
+              const idx = freeRects.indexOf(chosen.rect);
+              if (idx >= 0) freeRects.splice(idx, 1);
+            }
+          }
+          runPolyVoidCarve(localPlaced, localPolyCache, localAdded, localWidths, freeRects, stripW);
+          lastFreeRects = freeRects;
+        }
+      } else {
+        // Best-fit width & orientation selection per open pocket:
+        // tests every width in [115, 110, 100, 90, 80] and picks full parallel packs
+        // that maximize actual filled strip area instead of stranding dead gaps.
+        const freeRects = buildBaseFreeRects(localPlaced, smallestW);
+        for (let guard = 0; guard < 300 && freeRects.length > 0; guard++) {
+          let best: { rect: FreeRect; stripW: number; horizontal: boolean; len: number; count: number; score: number; rawArea: number } | null = null;
+          for (const fr of freeRects) {
+            if (fr.w + 1e-3 < smallestW || fr.h + 1e-3 < smallestW) continue;
+            if (Math.max(fr.w, fr.h) < minLen) continue;
+            for (const stripW of widthCascade) {
+              const evalOrient = (horizontal: boolean) => {
+                const along = horizontal ? fr.w : fr.h;
+                const across = horizontal ? fr.h : fr.w;
+                if (along < minLen || across < stripW) return;
+                const len = Math.floor(along);
+                const count = Math.max(1, Math.floor((across + clr) / (stripW + clr)));
+                const rawArea = count * stripW * len;
+                const usedAcross = count * stripW + (count - 1) * clr;
+                const leftover = Math.max(0, across - usedAcross);
+                const fillRatio = rawArea / Math.max(1, fr.w * fr.h);
+                const orientBonus =
+                  mode === "bestfit-horiz" ? (horizontal ? 1.08 : 1) :
+                  mode === "bestfit-vert" ? (!horizontal ? 1.08 : 1) : 1;
+                const deadWastePenalty = leftover >= 20 && leftover < smallestW ? leftover * len * 0.15 : 0;
+                const score = (rawArea * (0.85 + 0.35 * fillRatio) - deadWastePenalty) * orientBonus;
+                if (
+                  !best ||
+                  score > best.score + 50 ||
+                  (Math.abs(score - best.score) <= 50 && stripW > best.stripW)
+                ) {
+                  best = { rect: fr, stripW, horizontal, len, count, score, rawArea };
+                }
+              };
+              evalOrient(true);
+              if (!S.grainLock) evalOrient(false);
+            }
+          }
+          if (!best) break;
+          const chosen = best as { rect: FreeRect; stripW: number; horizontal: boolean; len: number; count: number; score: number; rawArea: number };
+          if (!placeRect(chosen.rect, chosen.stripW, chosen.len, chosen.horizontal, chosen.count, freeRects)) {
+            const idx = freeRects.indexOf(chosen.rect);
+            if (idx >= 0) freeRects.splice(idx, 1);
+          }
+        }
+        // Cleanup cascade across every allowed width + polygon void carving
+        for (const stripW of widthCascade) {
+          const cleanFree = buildBaseFreeRects(localPlaced, stripW);
+          for (let guard = 0; guard < 120 && cleanFree.length > 0; guard++) {
+            let best: { rect: FreeRect; horizontal: boolean; len: number; count: number; area: number } | null = null;
+            for (const fr of cleanFree) {
+              const check = (horizontal: boolean) => {
+                const along = horizontal ? fr.w : fr.h;
+                const across = horizontal ? fr.h : fr.w;
+                if (along < minLen || across < stripW) return;
+                const len = Math.floor(along);
+                const count = Math.max(1, Math.floor((across + clr) / (stripW + clr)));
+                const area = count * stripW * len;
+                if (!best || area > best.area) best = { rect: fr, horizontal, len, count, area };
+              };
+              check(true);
+              if (!S.grainLock) check(false);
+            }
+            if (!best) break;
+            const chosen = best as { rect: FreeRect; horizontal: boolean; len: number; count: number; area: number };
+            if (!placeRect(chosen.rect, stripW, chosen.len, chosen.horizontal, chosen.count, cleanFree)) {
+              const idx = cleanFree.indexOf(chosen.rect);
+              if (idx >= 0) cleanFree.splice(idx, 1);
+            }
+          }
+          runPolyVoidCarve(localPlaced, localPolyCache, localAdded, localWidths, cleanFree, stripW);
+          lastFreeRects = cleanFree;
         }
       }
-      lastFreeRects = freeRects;
+
+      const totalAddedArea = localAdded.reduce((s, p) => s + p.w * p.h, 0);
+      const avgWidth = localAdded.length
+        ? localAdded.reduce((s, p) => s + Math.min(p.w, p.h), 0) / localAdded.length
+        : 0;
+      return {
+        placed: localPlaced,
+        added: localAdded,
+        widths: localWidths,
+        freeRects: lastFreeRects,
+        totalAddedArea,
+        avgWidth,
+      };
+    };
+
+    let winner = runStrategy(strategies[0]);
+    for (let si = 1; si < strategies.length; si++) {
+      const cand = runStrategy(strategies[si]);
+      if (
+        cand.totalAddedArea > winner.totalAddedArea + 100 ||
+        (Math.abs(cand.totalAddedArea - winner.totalAddedArea) <= 100 &&
+          (cand.avgWidth > winner.avgWidth + 0.5 ||
+            (Math.abs(cand.avgWidth - winner.avgWidth) <= 0.5 && cand.added.length < winner.added.length)))
+      ) {
+        winner = cand;
+      }
     }
+
+    added.push(...winner.added);
+    allPlaced.length = 0;
+    allPlaced.push(...winner.placed);
+    winner.widths.forEach((w) => sheetWidthsSet.add(w));
+    lastFreeRects = winner.freeRects;
 
     if (!added.length) return sheet;
     groupSpareCount += added.length;
@@ -3758,7 +4081,10 @@ export function fillQarnawiSpareToeKicks(group: NestGroup, S: Settings): NestGro
     widthsUsed.forEach((w) => groupWidthsSet.add(w));
     const addedArea = added.reduce((sum, p) => sum + p.w * p.h, 0);
     const nextUsedArea = sheet.usedArea + addedArea;
-    const sheetArea = Math.max(1, sheet.sheetW * sheet.sheetH);
+    // Keep the exact same usableSheetSize denominator as standard sheets so adding spare strips
+    // always increases reported utilization instead of dropping it by ~1%.
+    const usable = usableSheetSize(sheet.sheetW || S.sheetW, sheet.sheetH || S.sheetH, S);
+    const usableArea = Math.max(1, usable.width * usable.height);
     const remainingOffcuts = lastFreeRects
       .filter((r) => r.w >= S.minOffcut && r.h >= S.minOffcut)
       .sort((a, b) => b.w * b.h - a.w * a.h)
@@ -3769,7 +4095,7 @@ export function fillQarnawiSpareToeKicks(group: NestGroup, S: Settings): NestGro
       ...sheet,
       placed: allPlaced,
       usedArea: nextUsedArea,
-      util: Math.min(1, nextUsedArea / sheetArea),
+      util: Math.min(1, nextUsedArea / usableArea),
       offcuts: remainingOffcuts.length ? remainingOffcuts : (sheet.offcuts ?? []).filter((o) => !added.some((a) => rectsOverlapWithGap(o, a, clr))),
       spareKickCount: added.length,
       spareKickWidthMm: widthsUsed[0] ?? widthCascade[0],
@@ -3779,13 +4105,16 @@ export function fillQarnawiSpareToeKicks(group: NestGroup, S: Settings): NestGro
 
   if (!groupSpareCount || nextSheets.length !== group.sheets.length) return group;
   const totalArea = nextSheets.reduce((s, sh) => s + sh.usedArea, 0);
-  const totalSheetArea = nextSheets.reduce((s, sh) => s + Math.max(1, sh.sheetW * sh.sheetH), 0);
+  const totalUsableArea = nextSheets.reduce((s, sh) => {
+    const usable = usableSheetSize(sh.sheetW || S.sheetW, sh.sheetH || S.sheetH, S);
+    return s + Math.max(1, usable.width * usable.height);
+  }, 0);
   const groupWidthsUsed = [...groupWidthsSet].sort((a, b) => b - a);
   return {
     ...group,
     sheets: nextSheets,
     totalArea,
-    avgUtil: totalSheetArea > 0 ? Math.min(1, totalArea / totalSheetArea) : group.avgUtil,
+    avgUtil: totalUsableArea > 0 ? Math.min(1, totalArea / totalUsableArea) : group.avgUtil,
     partCount: group.partCount + groupSpareCount,
     spareKickCount: groupSpareCount,
     spareKickWidthMm: groupWidthsUsed[0] ?? widthCascade[0],
@@ -4226,7 +4555,8 @@ function optimizeGroupPolygonInterlock(group: NestGroup, S: Settings) {
     group.sheets.forEach((s, idx) => {
       s.index = idx;
       s.usedArea = s.placed.reduce((sum, p) => sum + partRealArea(p.part), 0);
-      const sheetArea = Math.max(1, (s.sheetW || S.sheetW) * (s.sheetH || S.sheetH));
+      const usable = usableSheetSize(s.sheetW || S.sheetW, s.sheetH || S.sheetH, S);
+      const sheetArea = Math.max(1, usable.width * usable.height);
       s.util = Math.min(1, s.usedArea / sheetArea);
       refreshSheetOffcutsInBounds(s, 0, 0, minBoundX, minBoundY, maxBoundX, maxBoundY, S.minOffcut);
     });

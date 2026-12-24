@@ -8,7 +8,7 @@ import { gapForCutBit, partMatName, plyMaterialById, uid } from "../lib/defaults
 import { resolveJobTooling } from "../lib/atcTools";
 import { emitToast } from "../lib/toast";
 import { buildSwapPlacementUpdate, consumeSavedRemnant, DEFAULT_REMNANT_MIN_H, DEFAULT_REMNANT_MIN_W, filterSavedRemnants, findSwapCandidate, mergeDetectedRemnants, remnantLabelsHtml, remnantQtyOf } from "../lib/workshopSpeed";
-import { NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, NEST_SHIFT_HEADROOM_MM, applyManualPlacementsToGroups, canonicalNestableParts, computeSafeWholeSheetShift, computeSheetShiftSlack, effectiveRotDeg, evaluateSheetPlacements, filterNestGroupsByMaterial, formatSheetBitReason, isNonRectPolygonPart, isSpareToeKickFillEnabled, isSpareToeKickPart, offsetPolygonOutward, resolveSheetCutParams, resolveSpareToeKickWidthMm, runNesting, nestingPartKey, nestingPartsSig, nestingSettingsSig, nestingMaterialGroupKey, partColor, placedDisplayOutline, placedFeaturePoint, grainAxisOnSheet, primeNestCache, snapPlacementPosition, verifyNestConservation, type NestGroup, type NestRunProgress, type PlacedPart, type RotDeg, type Sheet } from "../lib/nesting";
+import { NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, NEST_SHIFT_HEADROOM_MM, applyManualPlacementsToGroups, canonicalNestableParts, computeSafeWholeSheetShift, computeSheetShiftSlack, effectiveRotDeg, evaluateSheetPlacements, filterNestGroupsByMaterial, formatSheetBitReason, isNonRectPolygonPart, isSpareToeKickFillEnabled, isSpareToeKickPart, offsetPolygonOutward, resolveSheetCutParams, resolveSpareToeKickWidthMm, runNesting, nestingPartKey, nestingPartsSig, nestingSettingsSig, nestingMaterialGroupKey, partColor, placedDisplayOutline, placedFeaturePoint, grainAxisOnSheet, primeNestCache, snapPlacementPosition, verifyNestConservation, weightedGroupsAvgUtil, type NestGroup, type NestRunProgress, type PlacedPart, type RotDeg, type Sheet } from "../lib/nesting";
 import { clearSavedNesting, getSavedNesting, hydrateSavedNesting, saveNestingSnapshot, type SavedNestingSnapshot } from "../lib/savedNesting";
 import { buildCabinetCutStatusSummaries, buildRenestPlan, computeCutSheetDiff, emptyCutSheetState, filterGroupsForExport, filterManualPlacementsForFrozenSheets, hasPendingCutStageChanges, isFrozenPlacedPartKey, isReplacementPart, isSheetFrozen, isSheetKeyCut, isSheetKeyFrozen, mergeFrozenWithUncutGroups, normalizeCutSheetState, sheetKeyOf, skipNestSignature, toggleStagedCutSheet } from "../lib/cutSheets";
 import NestWorker from "../lib/nesting.worker?worker&inline";
@@ -916,9 +916,9 @@ export function NestingTab({
       return;
     }
     const sheets = groups.reduce((a, g) => a + g.sheets.length, 0);
-    const avg = groups.reduce((a, g) => a + g.avgUtil, 0) / groups.length;
+    const avg = weightedGroupsAvgUtil(groups, settings);
     onSummaryChange({ sheets, avgUtil: avg });
-  }, [cabinets.length, panels.length, groups, uncutNestableParts.length, onSummaryChange]);
+  }, [cabinets.length, panels.length, groups, settings, uncutNestableParts.length, onSummaryChange]);
 
   if (cabinets.length === 0 && panels.length === 0) {
     return (
@@ -949,7 +949,7 @@ export function NestingTab({
     },
     { hasAny: false, count6: 0, count4: 0 },
   );
-  const avgUtil = visibleGroups.length ? visibleGroups.reduce((a, g) => a + g.avgUtil, 0) / visibleGroups.length : 0;
+  const avgUtil = weightedGroupsAvgUtil(visibleGroups, settings);
   const unplaced = visibleGroups.reduce((a, g) => a + g.unplaced, 0);
   const conservation = useMemo(() => {
     if (prog.running || !groups.length || cutState.frozenSheets.length > 0) return null;
@@ -3700,24 +3700,43 @@ const SheetView = memo(function SheetView({
                 );
               })}
               {pp.part.grooves.map((groove, gi) => {
-                const [x1, y1] = placedFeaturePoint(pp, groove.x1, groove.y1, S.nestFrom);
-                const [x2, y2] = placedFeaturePoint(pp, groove.x2, groove.y2, S.nestFrom);
+                const corners = [
+                  placedFeaturePoint(pp, groove.x1, groove.y1, S.nestFrom),
+                  placedFeaturePoint(pp, groove.x2, groove.y1, S.nestFrom),
+                  placedFeaturePoint(pp, groove.x2, groove.y2, S.nestFrom),
+                  placedFeaturePoint(pp, groove.x1, groove.y2, S.nestFrom),
+                ];
+                const xs = corners.map((c) => c[0]);
+                const ys = corners.map((c) => c[1]);
+                const minX = Math.min(...xs);
+                const maxX = Math.max(...xs);
+                const minY = Math.min(...ys);
+                const maxY = Math.max(...ys);
+                const rawW = maxX - minX;
+                const rawH = maxY - minY;
+                const isHoriz = rawW >= rawH;
+                const drawW = isHoriz ? Math.max(1, rawW) : Math.max(2.5, rawW);
+                const drawH = isHoriz ? Math.max(2.5, rawH) : Math.max(1, rawH);
+                const rx = cx + (minX + maxX - drawW) / 2;
+                const ry = cy + (minY + maxY - drawH) / 2;
                 const isSlot = groove.kind === "slot";
                 const color = isSlot ? "#e879f9" : "#38bdf8";
                 return (
-                  <line
+                  <rect
                     key={`groove-${gi}`}
-                    x1={cx + x1}
-                    y1={cy + y1}
-                    x2={cx + x2}
-                    y2={cy + y2}
+                    x={rx}
+                    y={ry}
+                    width={drawW}
+                    height={drawH}
+                    fill={color}
+                    fillOpacity="0.32"
                     stroke={color}
-                    strokeWidth={Math.max(5, groove.width)}
-                    strokeLinecap="round"
-                    opacity="0.9"
+                    strokeWidth="1.2"
+                    strokeDasharray={isSlot ? "6 4" : undefined}
+                    opacity="0.95"
                   >
                     <title>{`${isSlot ? "Linear slot" : "Drawer groove"} · ${groove.width} mm wide`}</title>
-                  </line>
+                  </rect>
                 );
               })}
               {(pp.part.cutouts ?? []).map((cutout) => {
