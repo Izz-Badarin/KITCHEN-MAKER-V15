@@ -4,7 +4,8 @@ import type { CncController, MachineToolProfile, MachineToolSlot, NewUserSetupPa
 import { DEFAULT_SETTINGS, DEFAULT_PLY_ID, AVAILABLE_DRAWER_DEPTHS, SETTINGS_META, defaultPlyMaterials, gapForCutBit, plyMaterialsOf, uid, SETTINGS_VERSION, updateSlideHolePattern, validateSettings } from "../lib/defaults";
 import { emitToast } from "../lib/toast";
 import { Btn, Chip, Field, Num } from "../components/ui";
-import { storageInfo, listBackups, loadRaw, saveRaw, safeParse, rotateBackups } from "../lib/storage";
+import { storageInfo, estimateStorageQuota, listBackups, listIdbBackups, loadIdbBackup, clearIdbBackups, loadRaw, saveRaw, safeParse, rotateBackups, type IdbBackupEntry } from "../lib/storage";
+import { OFFLINE_CACHE_VERSION } from "../lib/appVersion";
 import { userStorageKey } from "../lib/users";
 import { UserSelectModal } from "../components/UserSelectModal";
 import { DrawerHardwareCard } from "../components/DrawerHardwareCard";
@@ -1618,7 +1619,9 @@ function exportRawStorage(userName: string, activeUserId: string): boolean {
 
 function OfflineStoragePanel({ userId, onSaveCurrent }: { userId?: string; onSaveCurrent?: () => { ok: boolean; error?: string } }) {
   const [info, setInfo] = useState(() => storageInfo());
+  const [browserQuota, setBrowserQuota] = useState<{ usageBytes: number; quotaBytes: number; percent: number } | null>(null);
   const [backs, setBacks] = useState(() => listBackups(SETTINGS_VERSION, userId));
+  const [idbBacks, setIdbBacks] = useState<IdbBackupEntry[]>([]);
   const [restoreCandidate, setRestoreCandidate] = useState<string | null>(null);
   const [restoreMessage, setRestoreMessage] = useState("");
   const [clearBackupsArmed, setClearBackupsArmed] = useState(false);
@@ -1631,9 +1634,15 @@ function OfflineStoragePanel({ userId, onSaveCurrent }: { userId?: string; onSav
     }
   });
   useEffect(() => {
+    const refreshAsync = () => {
+      void estimateStorageQuota().then(setBrowserQuota);
+      void listIdbBackups(SETTINGS_VERSION, userId).then(setIdbBacks);
+    };
+    refreshAsync();
     const id = setInterval(() => {
       setInfo(storageInfo());
       setBacks(listBackups(SETTINGS_VERSION, userId));
+      refreshAsync();
       try {
         setLog(localStorage.getItem("cnc-error-log") || "");
       } catch {}
@@ -1643,8 +1652,8 @@ function OfflineStoragePanel({ userId, onSaveCurrent }: { userId?: string; onSav
   const userBackupPrefix = userId ? `cnc-backup-v${SETTINGS_VERSION}-u-${userId}-` : "";
   const restorableBackups = userId ? backs.filter((backup) => backup.key.startsWith(userBackupPrefix)) : backs;
   const clearableBackups = userId ? restorableBackups : backs;
-  const restoreBackup = (backupKey: string) => {
-    const raw = loadRaw(backupKey);
+  const restoreBackup = async (backupKey: string, source: "local" | "idb" = "local") => {
+    const raw = source === "idb" ? await loadIdbBackup(backupKey) : loadRaw(backupKey);
     const data = safeParse<Record<string, unknown>>(raw);
     if (!raw || !data || !(data.settings || data.cabinets || data.project)) {
       setRestoreMessage("This backup cannot be read as a CNC-PRO project.");
@@ -1679,7 +1688,10 @@ function OfflineStoragePanel({ userId, onSaveCurrent }: { userId?: string; onSav
         <div className="rounded-[4px] border border-slate-200 dark:border-white/[0.07] bg-slate-50 dark:bg-[#09101a] p-3">
           <div className="text-[10.5px] uppercase tracking-wide font-semibold text-ink-400">LocalStorage used</div>
           <div className="mt-1 font-mono text-[18px] font-bold tabular-nums text-sky-700 dark:text-sky-300">{Math.round(info.used / 1024)} KB</div>
-          <div className="text-[11px] font-mono tabular-nums text-ink-400">{info.percent}% of ~5MB • {info.count} keys</div>
+          <div className="text-[11px] font-mono tabular-nums text-ink-400">
+            {info.percent}% of ~5MB • {info.count} keys
+            {browserQuota ? ` • ${(browserQuota.usageBytes / (1024 * 1024)).toFixed(1)}/${Math.round(browserQuota.quotaBytes / (1024 * 1024))}MB browser` : ""}
+          </div>
           <div className="mt-2 h-1.5 rounded-[3px] bg-slate-200 dark:bg-ink-700 overflow-hidden"><div className={`h-full ${info.percent > 85 ? "bg-red-500 dark:bg-red-400" : info.percent > 70 ? "bg-amber-500 dark:bg-amber-400" : "bg-emerald-500 dark:bg-emerald-400"}`} style={{ width: `${Math.min(100, info.percent)}%` }} /></div>
         </div>
         <div className="rounded-[4px] border border-slate-200 dark:border-white/[0.07] bg-slate-50 dark:bg-[#09101a] p-3">
@@ -1688,12 +1700,12 @@ function OfflineStoragePanel({ userId, onSaveCurrent }: { userId?: string; onSav
             {typeof navigator !== "undefined" && !navigator.onLine ? <WifiOff size={15} className="text-amber-600 dark:text-amber-300" /> : <ShieldCheck size={15} className="text-emerald-600 dark:text-emerald-400" />}
             <span className="font-mono text-[12.5px] text-ink-100">{location.protocol === "file:" ? "FILE:// SINGLE-FILE" : typeof navigator !== "undefined" && navigator.onLine ? "ONLINE (offline-ready)" : "OFFLINE / PLANE MODE"}</span>
           </div>
-          <div className="text-[11px] text-ink-400 mt-1">SW: {"serviceWorker" in navigator ? (location.protocol === "file:" ? "N/A file:// (single-file works)" : "supported — v21 offline cache") : "not supported"}</div>
+          <div className="text-[11px] text-ink-400 mt-1">SW: {"serviceWorker" in navigator ? (location.protocol === "file:" ? "N/A file:// (single-file works)" : `supported — ${OFFLINE_CACHE_VERSION} offline cache`) : "not supported"}</div>
         </div>
         <div className="rounded-[4px] border border-slate-200 dark:border-white/[0.07] bg-slate-50 dark:bg-[#09101a] p-3">
-          <div className="text-[10.5px] uppercase tracking-wide font-semibold text-ink-400">Backups (last 5 kept)</div>
-          <div className="mt-1 font-mono text-[13px] tabular-nums text-ink-100">{userId ? restorableBackups.length : backs.length} backups</div>
-          <div className="text-[11px] text-ink-400">Auto every 60s • rotation • IndexedDB fallback</div>
+          <div className="text-[10.5px] uppercase tracking-wide font-semibold text-ink-400">Backups (5 local + 15 IDB)</div>
+          <div className="mt-1 font-mono text-[13px] tabular-nums text-ink-100">{userId ? restorableBackups.length : backs.length} local · {idbBacks.length} IDB</div>
+          <div className="text-[11px] text-ink-400">Auto every 60s • IndexedDB mirror</div>
           <div className="mt-2 flex gap-1.5 flex-wrap">
             {(userId ? restorableBackups : backs).slice(0, 3).map((b) => (
               <span key={b.key} className="rounded-[3px] bg-slate-200/80 dark:bg-white/[0.06] px-1.5 py-0.5 text-[10px] font-mono tabular-nums text-ink-400">{b.date.slice(0, 19)} {Math.round(b.size / 1024)}KB</span>
@@ -1710,7 +1722,7 @@ function OfflineStoragePanel({ userId, onSaveCurrent }: { userId?: string; onSav
           </div>
           {restoreMessage && <span className="text-[10.5px] text-red-700 dark:text-red-300" role="alert">{restoreMessage}</span>}
         </div>
-        {restorableBackups.length ? (
+        {restorableBackups.length || idbBacks.length ? (
           <div className="mt-2 space-y-1">
             {restorableBackups.map((backup) => (
               <div key={backup.key} className="flex items-center justify-between gap-2 rounded-[4px] bg-slate-50 dark:bg-[#09101a] border border-slate-200/70 dark:border-white/[0.05] px-2.5 py-1.5">
@@ -1721,7 +1733,7 @@ function OfflineStoragePanel({ userId, onSaveCurrent }: { userId?: string; onSav
                     size="sm"
                     variant={restoreCandidate === backup.key ? "warn" : "default"}
                     onClick={() => {
-                      if (restoreCandidate === backup.key) restoreBackup(backup.key);
+                      if (restoreCandidate === backup.key) void restoreBackup(backup.key, "local");
                       else { setRestoreMessage(""); setRestoreCandidate(backup.key); }
                     }}
                   >
@@ -1730,6 +1742,27 @@ function OfflineStoragePanel({ userId, onSaveCurrent }: { userId?: string; onSav
                 </div>
               </div>
             ))}
+            {idbBacks
+              .filter((entry) => !restorableBackups.some((b) => b.key === entry.key))
+              .slice(0, 5)
+              .map((entry) => (
+                <div key={`idb-${entry.key}`} className="flex items-center justify-between gap-2 rounded-[4px] bg-slate-50 dark:bg-[#09101a] border border-sky-200/70 dark:border-sky-400/15 px-2.5 py-1.5">
+                  <span className="min-w-0 truncate font-mono text-[10.5px] tabular-nums text-ink-300">[IDB] {entry.date} · {Math.max(1, Math.round(entry.size / 1024))} KB</span>
+                  <div className="flex shrink-0 items-center gap-1">
+                    {restoreCandidate === `idb-${entry.key}` && <Btn size="sm" variant="ghost" onClick={() => setRestoreCandidate(null)}>Cancel</Btn>}
+                    <Btn
+                      size="sm"
+                      variant={restoreCandidate === `idb-${entry.key}` ? "warn" : "default"}
+                      onClick={() => {
+                        if (restoreCandidate === `idb-${entry.key}`) void restoreBackup(entry.key, "idb");
+                        else { setRestoreMessage(""); setRestoreCandidate(`idb-${entry.key}`); }
+                      }}
+                    >
+                      {restoreCandidate === `idb-${entry.key}` ? "Confirm restore" : "Restore"}
+                    </Btn>
+                  </div>
+                </div>
+              ))}
           </div>
         ) : (
           <p className="mt-2 text-[11px] text-ink-500">No backups exist for this user yet.</p>
@@ -1737,15 +1770,18 @@ function OfflineStoragePanel({ userId, onSaveCurrent }: { userId?: string; onSav
       </div>
 
       <div className="mt-4 flex items-center gap-2 flex-wrap">
-        <Btn size="sm" onClick={() => { setInfo(storageInfo()); setBacks(listBackups(SETTINGS_VERSION, userId)); setDiagNotice(null); }}><HardDrive size={12} /> Refresh</Btn>
+        <Btn size="sm" onClick={() => { setInfo(storageInfo()); setBacks(listBackups(SETTINGS_VERSION, userId)); void estimateStorageQuota().then(setBrowserQuota); void listIdbBackups(SETTINGS_VERSION, userId).then(setIdbBacks); setDiagNotice(null); }}><HardDrive size={12} /> Refresh</Btn>
         {clearBackupsArmed && <Btn size="sm" variant="ghost" onClick={() => setClearBackupsArmed(false)}>Cancel</Btn>}
-        <Btn size="sm" variant="danger" disabled={!clearableBackups.length} onClick={() => {
+        <Btn size="sm" variant="danger" disabled={!clearableBackups.length && !idbBacks.length} onClick={() => {
           if (!clearBackupsArmed) { setClearBackupsArmed(true); return; }
           clearableBackups.forEach((b) => { try { localStorage.removeItem(b.key); } catch {} });
+          void clearIdbBackups(SETTINGS_VERSION, userId).then((n) => {
+            setIdbBacks([]);
+            setDiagNotice(`Cleared ${clearableBackups.length} local and ${n} IndexedDB backup${n === 1 ? "" : "s"} for this user.`);
+          });
           setBacks(listBackups(SETTINGS_VERSION, userId));
           setClearBackupsArmed(false);
-          setDiagNotice(`Cleared ${clearableBackups.length} backup${clearableBackups.length === 1 ? "" : "s"} for this user.`);
-        }}><Trash size={12} /> {clearBackupsArmed ? `Confirm clear (${clearableBackups.length})` : "Clear backups"}</Btn>
+        }}><Trash size={12} /> {clearBackupsArmed ? `Confirm clear (${clearableBackups.length + idbBacks.length})` : "Clear backups"}</Btn>
         <Btn size="sm" onClick={() => {
           try {
             const data = loadRaw(userId ? userStorageKey(userId, SETTINGS_VERSION) : `cnc-cabinet-designer-pro-v${SETTINGS_VERSION}`);
@@ -1787,7 +1823,7 @@ function OfflineStoragePanel({ userId, onSaveCurrent }: { userId?: string; onSav
       )}
 
       <div className="mt-4 rounded-[4px] border border-slate-200 dark:border-white/[0.06] bg-slate-50 dark:bg-white/[0.02] p-3 text-[11px] text-ink-400 leading-relaxed">
-        <b className="text-ink-200">Plane mode checklist:</b> No external URLs in build (verified) • Worker inline blob works file:// • Textures procedural canvas • Downloads via Blob+fallback • Hash share links offline • 3D PNG screenshot in localStorage for BOM report • Drag-drop .json works offline • PWA manifest v2 with shortcuts • SW v2 cache-first + navigation fallback • Beforeunload dirty guard • Backup rotation + IndexedDB fallback when quota full.
+        <b className="text-ink-200">Plane mode checklist:</b> No external URLs in build (verified) • Worker inline blob works file:// • Textures procedural canvas • Downloads via Blob+fallback • Hash share links offline • 3D PNG screenshot in localStorage for BOM report • Drag-drop .json works offline • PWA manifest with shortcuts • SW {OFFLINE_CACHE_VERSION} cache-first + navigation fallback • Beforeunload dirty guard • Backup rotation + IndexedDB fallback when quota full.
       </div>
       </div>
     </div>

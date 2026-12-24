@@ -76,20 +76,41 @@ const IDB_DB = "cnc-pro-db";
 const IDB_STORE = "kv";
 const IDB_VERSION = 1;
 
+let cachedDbPromise: Promise<IDBDatabase> | null = null;
+
 function openIDB(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+  if (cachedDbPromise) return cachedDbPromise;
+  cachedDbPromise = new Promise<IDBDatabase>((resolve, reject) => {
     try {
       const req = indexedDB.open(IDB_DB, IDB_VERSION);
       req.onupgradeneeded = () => {
         const db = req.result;
         if (!db.objectStoreNames.contains(IDB_STORE)) db.createObjectStore(IDB_STORE);
       };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
+      req.onsuccess = () => {
+        const db = req.result;
+        db.onversionchange = () => {
+          db.close();
+          cachedDbPromise = null;
+        };
+        db.onclose = () => {
+          cachedDbPromise = null;
+        };
+        resolve(db);
+      };
+      req.onerror = () => {
+        cachedDbPromise = null;
+        reject(req.error);
+      };
+      req.onblocked = () => {
+        cachedDbPromise = null;
+      };
     } catch (e) {
+      cachedDbPromise = null;
       reject(e);
     }
   });
+  return cachedDbPromise;
 }
 
 export async function idbSet(key: string, value: string): Promise<boolean> {
@@ -98,14 +119,8 @@ export async function idbSet(key: string, value: string): Promise<boolean> {
     return new Promise((resolve) => {
       const tx = db.transaction(IDB_STORE, "readwrite");
       tx.objectStore(IDB_STORE).put(value, key);
-      tx.oncomplete = () => {
-        db.close();
-        resolve(true);
-      };
-      tx.onerror = () => {
-        db.close();
-        resolve(false);
-      };
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(false);
     });
   } catch {
     return false;
@@ -119,14 +134,10 @@ export async function idbGet(key: string): Promise<string | null> {
       const tx = db.transaction(IDB_STORE, "readonly");
       const req = tx.objectStore(IDB_STORE).get(key);
       req.onsuccess = () => {
-        db.close();
         const v = req.result;
         resolve(typeof v === "string" ? v : null);
       };
-      req.onerror = () => {
-        db.close();
-        resolve(null);
-      };
+      req.onerror = () => resolve(null);
     });
   } catch (err) {
     console.warn("[storage] idbGet failed for", key, err);
@@ -140,14 +151,8 @@ export async function idbRemove(key: string): Promise<boolean> {
     return new Promise((resolve) => {
       const tx = db.transaction(IDB_STORE, "readwrite");
       tx.objectStore(IDB_STORE).delete(key);
-      tx.oncomplete = () => {
-        db.close();
-        resolve(true);
-      };
-      tx.onerror = () => {
-        db.close();
-        resolve(false);
-      };
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(false);
     });
   } catch (err) {
     console.warn("[storage] idbRemove failed for", key, err);
@@ -163,11 +168,66 @@ export async function idbRemove(key: string): Promise<boolean> {
 const backupScope = (currentVersion: number, userId?: string | null) =>
   `${BACKUP_PREFIX}${currentVersion}${userId ? `-u-${userId}` : ""}-`;
 
+const IDB_BACKUP_INDEX_PREFIX = "cnc-idb-backup-idx-";
+const IDB_BACKUP_KEEP = 15;
+
+export interface IdbBackupEntry {
+  key: string;
+  date: string;
+  size: number;
+}
+
+async function rotateIdbBackup(currentVersion: number, currentData: string, userId?: string | null): Promise<void> {
+  try {
+    const scope = backupScope(currentVersion, userId);
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+    const entryKey = `${scope}${stamp}`;
+    const saved = await idbSet(entryKey, currentData);
+    if (!saved) return;
+    const idxKey = `${IDB_BACKUP_INDEX_PREFIX}${scope}`;
+    const existing = safeParse<IdbBackupEntry[]>(await idbGet(idxKey)) ?? [];
+    const deduped = existing.filter((e) => e.key !== entryKey);
+    const next = [{ key: entryKey, date: stamp, size: currentData.length }, ...deduped];
+    const kept = next.slice(0, IDB_BACKUP_KEEP);
+    const dropped = next.slice(IDB_BACKUP_KEEP);
+    await idbSet(idxKey, JSON.stringify(kept));
+    for (const d of dropped) {
+      await idbRemove(d.key);
+    }
+  } catch (err) {
+    console.warn("[storage] IndexedDB backup rotation failed:", err);
+  }
+}
+
+export async function listIdbBackups(currentVersion: number, userId?: string | null): Promise<IdbBackupEntry[]> {
+  const scope = backupScope(currentVersion, userId);
+  const idxKey = `${IDB_BACKUP_INDEX_PREFIX}${scope}`;
+  const entries = safeParse<IdbBackupEntry[]>(await idbGet(idxKey));
+  return Array.isArray(entries) ? entries : [];
+}
+
+export async function loadIdbBackup(backupKey: string): Promise<string | null> {
+  return idbGet(backupKey);
+}
+
+export async function clearIdbBackups(currentVersion: number, userId?: string | null): Promise<number> {
+  const scope = backupScope(currentVersion, userId);
+  const idxKey = `${IDB_BACKUP_INDEX_PREFIX}${scope}`;
+  const entries = safeParse<IdbBackupEntry[]>(await idbGet(idxKey)) ?? [];
+  for (const e of entries) {
+    await idbRemove(e.key);
+  }
+  await idbRemove(idxKey);
+  return entries.length;
+}
+
 export function rotateBackups(currentVersion: number, currentData: string, userId?: string | null) {
+  // Always mirror into IndexedDB asynchronously (much higher quota than localStorage)
+  void rotateIdbBackup(currentVersion, currentData, userId);
   try {
     const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
     localStorage.setItem(`${backupScope(currentVersion, userId)}${stamp}`, currentData);
-    // keep only 5 newest backups for this scope
+    // keep only 5 newest backups in tight localStorage
     const all = allLocalKeys()
       .filter((k) => k.startsWith(backupScope(currentVersion, userId)))
       .sort()
@@ -180,7 +240,7 @@ export function rotateBackups(currentVersion: number, currentData: string, userI
       }
     });
   } catch {
-    // quota — ignore, main save matters more
+    // quota — IndexedDB mirror handles larger projects
   }
 }
 
@@ -213,10 +273,26 @@ export function storageInfo(): { used: number; quota: number; percent: number; c
       }
     }
   } catch {}
-  // localStorage quota is typically ~5MB, but we estimate 5MB = 5*1024*1024 chars ~ 2 bytes per char? rough
+  // localStorage quota is typically ~5MB UTF-16 code units; prefer estimateStorageQuota() when async is allowed
   const quota = 5 * 1024 * 1024;
   const percent = Math.min(100, Math.round((used / quota) * 100));
   return { used, quota, percent, count };
+}
+
+export async function estimateStorageQuota(): Promise<{ usageBytes: number; quotaBytes: number; percent: number } | null> {
+  try {
+    if (typeof navigator !== "undefined" && navigator.storage?.estimate) {
+      const est = await navigator.storage.estimate();
+      const usageBytes = est.usage ?? 0;
+      const quotaBytes = est.quota ?? 0;
+      if (quotaBytes > 0) {
+        return { usageBytes, quotaBytes, percent: Math.min(100, Math.round((usageBytes / quotaBytes) * 100)) };
+      }
+    }
+  } catch {
+    // estimate() unavailable in restricted contexts
+  }
+  return null;
 }
 
 /* ---------- Safe JSON parse with migration ---------- */

@@ -1,9 +1,16 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Copy, Download, Upload, Wrench, X } from "lucide-react";
+import { Copy, Download, Gauge, RotateCcw, Upload, Wrench, X } from "lucide-react";
 import type { ExtendedToolType, MachineToolProfile, MachineToolSlot, PartMaterial, Settings } from "../../types";
 import { exportToolLibraryJson, importToolLibraryJson } from "../../lib/atcTools";
 import { downloadRaw } from "../../lib/export";
+import {
+  getToolWear,
+  recordToolWear,
+  resetToolWearAfterService,
+  setToolServiceThreshold,
+  toolWearPercent,
+} from "../../lib/toolWear";
 import { Btn } from "../ui";
 
 const TOOL_SHAPES: { value: ExtendedToolType; label: string; kind: "router" | "drill" }[] = [
@@ -36,7 +43,23 @@ export function CncToolLibraryModal({
 }) {
   const [selectedSlot, setSelectedSlot] = useState<number>(profile?.activeCutToolNumber || 4);
   const [statusMsg, setStatusMsg] = useState<string>("");
+  const [wearRev, setWearRev] = useState(0);
+  const [logMeters, setLogMeters] = useState("");
+  const [logMinutes, setLogMinutes] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [onClose, open]);
 
   if (!open || !profile) return null;
 
@@ -300,6 +323,114 @@ export function CncToolLibraryModal({
                   })}
                 </div>
               </div>
+
+              {(() => {
+                // wearRev triggers fresh read after mutations to localStorage
+                void wearRev;
+                const wear = getToolWear(profile.id, activeTool.toolNumber);
+                const pct = toolWearPercent(wear);
+                const barTone =
+                  pct >= 95
+                    ? "bg-red-500"
+                    : pct >= 75
+                      ? "bg-amber-500"
+                      : "bg-emerald-500";
+                const badgeTone =
+                  pct >= 95
+                    ? "text-red-700 dark:text-red-300"
+                    : pct >= 75
+                      ? "text-amber-700 dark:text-amber-300"
+                      : "text-emerald-700 dark:text-emerald-300";
+                return (
+                  <div className="rounded-[5px] border border-slate-200 dark:border-white/[0.08] bg-slate-50/70 dark:bg-black/20 p-3 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 text-[11px] font-semibold text-ink-200">
+                        <Gauge size={13} className="text-sky-600 dark:text-sky-400" />
+                        Tool Wear &amp; Service Tracker
+                      </div>
+                      <span className={`font-mono text-[10.5px] font-semibold tabular-nums ${badgeTone}`}>
+                        {pct}% used · {wear.cutMeters.toFixed(1)} / {wear.serviceThresholdMeters} m
+                      </span>
+                    </div>
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-white/10">
+                      <div className={`h-full transition-all ${barTone}`} style={{ width: `${pct}%` }} />
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10.5px] tabular-nums text-ink-400">
+                      <span>Spindle runtime: {wear.runtimeMin.toFixed(1)} min</span>
+                      <span>Last serviced: {new Date(wear.lastServicedAt).toLocaleDateString()}</span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto_auto] gap-2 items-end pt-1">
+                      <label className="text-[10.5px] text-ink-400">
+                        Service threshold (m)
+                        <input
+                          type="number"
+                          className="inp mt-1 font-mono"
+                          min={10}
+                          step={10}
+                          value={wear.serviceThresholdMeters}
+                          onChange={(e) => {
+                            setToolServiceThreshold(profile.id, activeTool.toolNumber, Number(e.target.value) || 250);
+                            setWearRev((v) => v + 1);
+                          }}
+                        />
+                      </label>
+                      <div className="flex items-end gap-1.5">
+                        <label className="text-[10.5px] text-ink-400">
+                          +Cut (m)
+                          <input
+                            type="number"
+                            className="inp mt-1 w-20 font-mono"
+                            min={0}
+                            step={0.5}
+                            placeholder="0"
+                            value={logMeters}
+                            onChange={(e) => setLogMeters(e.target.value)}
+                          />
+                        </label>
+                        <label className="text-[10.5px] text-ink-400">
+                          +Min
+                          <input
+                            type="number"
+                            className="inp mt-1 w-20 font-mono"
+                            min={0}
+                            step={1}
+                            placeholder="0"
+                            value={logMinutes}
+                            onChange={(e) => setLogMinutes(e.target.value)}
+                          />
+                        </label>
+                        <Btn
+                          size="sm"
+                          onClick={() => {
+                            const m = Math.max(0, Number(logMeters) || 0);
+                            const min = Math.max(0, Number(logMinutes) || 0);
+                            if (m === 0 && min === 0) return;
+                            recordToolWear(profile.id, activeTool.toolNumber, m, min);
+                            setLogMeters("");
+                            setLogMinutes("");
+                            setWearRev((v) => v + 1);
+                            setStatusMsg(`Logged +${m} m / +${min} min on T${activeTool.toolNumber}.`);
+                          }}
+                        >
+                          Log
+                        </Btn>
+                      </div>
+                      <Btn
+                        size="sm"
+                        variant="ghost"
+                        title="Reset counters after resharpening or replacing this bit"
+                        onClick={() => {
+                          resetToolWearAfterService(profile.id, activeTool.toolNumber);
+                          setWearRev((v) => v + 1);
+                          setStatusMsg(`Reset wear counters for T${activeTool.toolNumber} after service.`);
+                        }}
+                      >
+                        <RotateCcw size={11} /> Reset
+                      </Btn>
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           )}
         </div>

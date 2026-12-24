@@ -9,6 +9,25 @@ import type { RoomConfig } from "../../src/types.ts";
 
 const MAX_WS_PAYLOAD_BYTES = 2 * 1024 * 1024;
 const MAX_ROOM_MEMBERS = 100;
+const HEARTBEAT_INTERVAL_MS = 30_000;
+const RATE_LIMIT_WINDOW_MS = 5_000;
+const RATE_LIMIT_MAX_MSGS = 40;
+
+function isAllowedUpgradeOrigin(req: { headers: Record<string, string | string[] | undefined> }): boolean {
+  const originHeader = req.headers.origin;
+  const origin = Array.isArray(originHeader) ? originHeader[0] : originHeader;
+  if (!origin) return true; // Non-browser / local desktop clients send no Origin header
+  try {
+    const originHost = new URL(origin).host.toLowerCase();
+    const fwdHost = req.headers["x-forwarded-host"];
+    const expectedRaw = (Array.isArray(fwdHost) ? fwdHost[0] : fwdHost) || (Array.isArray(req.headers.host) ? req.headers.host[0] : req.headers.host) || "";
+    const expectedHost = expectedRaw.split(",")[0].trim().toLowerCase();
+    if (!expectedHost) return false;
+    return originHost === expectedHost;
+  } catch {
+    return false;
+  }
+}
 
 interface ClientSession {
   ws: WebSocket;
@@ -25,6 +44,8 @@ export type WsIncoming =
       projectId: string;
       cabinet: Cabinet;
       settings?: Partial<Settings>;
+      updatedAt?: number;
+      baseHash?: string;
     }
   | {
       type: "room:move_cabinet";
@@ -62,11 +83,30 @@ export function attachWebSocketSyncHub(httpServer: HttpServer) {
     console.error("[CNC-PRO] WebSocket server error:", err);
   });
 
+  const aliveSockets = new WeakMap<WebSocket, boolean>();
+  const heartbeat = setInterval(() => {
+    for (const client of wss.clients) {
+      if (aliveSockets.get(client) === false) {
+        client.terminate();
+        continue;
+      }
+      aliveSockets.set(client, false);
+      if (client.readyState === WebSocket.OPEN) client.ping();
+    }
+  }, HEARTBEAT_INTERVAL_MS);
+  heartbeat.unref();
+  wss.on("close", () => clearInterval(heartbeat));
+
   httpServer.on("upgrade", (req, socket, head) => {
     socket.on("error", () => {});
     const urlPath = req.url?.split("?")[0] ?? "";
     if (urlPath !== "/ws") {
       // Do not hijack other upgrade paths (such as Vite dev channels)
+      return;
+    }
+    if (!isAllowedUpgradeOrigin(req)) {
+      socket.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+      socket.destroy();
       return;
     }
     try {
@@ -80,6 +120,10 @@ export function attachWebSocketSyncHub(httpServer: HttpServer) {
 
   wss.on("connection", (ws) => {
     ws.on("error", () => {});
+    aliveSockets.set(ws, true);
+    ws.on("pong", () => aliveSockets.set(ws, true));
+    let msgWindowStart = Date.now();
+    let msgWindowCount = 0;
     const session: ClientSession = {
       ws,
       clientId: crypto.randomUUID().slice(0, 12),
@@ -131,6 +175,15 @@ export function attachWebSocketSyncHub(httpServer: HttpServer) {
 
     ws.on("message", (buf) => {
       try {
+        const now = Date.now();
+        if (now - msgWindowStart > RATE_LIMIT_WINDOW_MS) {
+          msgWindowStart = now;
+          msgWindowCount = 0;
+        }
+        if (++msgWindowCount > RATE_LIMIT_MAX_MSGS) {
+          sendError("Rate limit exceeded — slowing down sync messages");
+          return;
+        }
         const byteSize = Buffer.isBuffer(buf)
           ? buf.byteLength
           : Array.isArray(buf)
@@ -162,6 +215,9 @@ export function attachWebSocketSyncHub(httpServer: HttpServer) {
             requestId: msg.requestId ?? "",
             projectId: session.projectId,
             senderId: session.clientId,
+            senderName: session.displayName,
+            updatedAt: typeof msg.updatedAt === "number" ? msg.updatedAt : Date.now(),
+            baseHash: typeof msg.baseHash === "string" ? msg.baseHash.slice(0, 64) : undefined,
             cabinet: cab,
             partCount: parts.reduce((acc, p) => acc + p.qty, 0),
             holeCount: parts.reduce((acc, p) => acc + p.qty * p.holes.length, 0),

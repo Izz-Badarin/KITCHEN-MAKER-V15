@@ -13,6 +13,7 @@ import { layoutCabs, panelPositions, type CabPos } from "../lib/layout2d";
 import { CATALOG_DRAG_MIME, findCatalogPreset, type CatalogDragPayload } from "../lib/catalog";
 import { useDebounced } from "../lib/useDebounced";
 import { useUiTheme, type UiTheme } from "../lib/theme";
+import { sanitizeSvgMarkup } from "../lib/sanitizeSvg";
 import { plyMaterialOf } from "../lib/defaults";
 import { getCabinetTypeInfo, getCabinetTypeLabel, getCabinetTypePrintLabel } from "../lib/workshopTypes";
 import { contrastTextForHex, findCabinetFinishPreset, primaryCabinetDoorMaterial } from "../lib/cabinetFinishes";
@@ -258,6 +259,7 @@ export function View2DTab({
     [activeBaseVb.w, activeBaseVb.h, viewXform],
   );
   const displaySvg = useMemo(() => rewriteSvgViewBox(rawActiveSvg, activeVb), [rawActiveSvg, activeVb]);
+  const safeDisplaySvg = useMemo(() => sanitizeSvgMarkup(displaySvg), [displaySvg]);
 
   const toElevBoxes = (sourcePos: CabPos[]): Box2D[] =>
     sourcePos.map((p) => ({
@@ -876,7 +878,7 @@ return (
         >
           <div
             className="h-full w-full"
-            dangerouslySetInnerHTML={{ __html: displaySvg }}
+            dangerouslySetInnerHTML={{ __html: safeDisplaySvg }}
           />
           {viewXform.zoom !== 1 && (
             <div className="pointer-events-none absolute bottom-2 right-2 rounded bg-black/60 px-2 py-0.5 font-mono text-[10px] text-white tabular-nums">

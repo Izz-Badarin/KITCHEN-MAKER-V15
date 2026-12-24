@@ -6,10 +6,21 @@ export interface PresenceUser {
   displayName: string;
 }
 
+export interface RemoteCabinetMeta {
+  senderId?: string;
+  senderName: string;
+  updatedAt: number;
+  baseHash?: string;
+}
+
+export function cabinetRevisionHash(cab: Cabinet): string {
+  return `${cab.name}|${cab.width}x${cab.height}x${cab.depth}|q${cab.qty ?? 1}|${cab.type}|${cab.rows?.length ?? 0}`;
+}
+
 export function useRealtimeSync(
   projectId: string,
   displayName: string,
-  onRemoteCabinetUpdate?: (cabinet: Cabinet) => void,
+  onRemoteCabinetUpdate?: (cabinet: Cabinet, meta: RemoteCabinetMeta) => void,
   onRemoteRoomSnap?: (cabinetId: string, plan: { x: number; z: number; rotDeg: number }) => void,
 ) {
   const wsRef = useRef<WebSocket | null>(null);
@@ -56,7 +67,12 @@ export function useRealtimeSync(
           } else if (msg.type === "cabinet:remote_updated" && msg.cabinet && onCabRef.current) {
             isRemoteUpdateRef.current = true;
             try {
-              onCabRef.current(msg.cabinet as Cabinet);
+              onCabRef.current(msg.cabinet as Cabinet, {
+                senderId: typeof msg.senderId === "string" ? msg.senderId : undefined,
+                senderName: typeof msg.senderName === "string" && msg.senderName.trim() ? msg.senderName : "Collaborator",
+                updatedAt: typeof msg.updatedAt === "number" ? msg.updatedAt : Date.now(),
+                baseHash: typeof msg.baseHash === "string" ? msg.baseHash : undefined,
+              });
             } finally {
               isRemoteUpdateRef.current = false;
             }
@@ -74,9 +90,10 @@ export function useRealtimeSync(
       ws.onclose = () => {
         setConnected(false);
         wsRef.current = null;
-        if (!closedByEffect && (everConnected || attempt < 1)) {
-          const delay = Math.min(8000, 600 * Math.pow(1.6, attempt++));
-          reconnectTimer = window.setTimeout(connect, delay);
+        if (!closedByEffect && (everConnected || attempt < 4)) {
+          const base = Math.min(15000, 600 * Math.pow(1.7, attempt++));
+          const jitter = Math.floor(Math.random() * 400);
+          reconnectTimer = window.setTimeout(connect, base + jitter);
         }
       };
 
@@ -85,9 +102,30 @@ export function useRealtimeSync(
       };
     };
 
+    const scheduleReconnectNow = () => {
+      if (closedByEffect) return;
+      if (wsRef.current && (wsRef.current.readyState === WebSocket.OPEN || wsRef.current.readyState === WebSocket.CONNECTING)) {
+        return;
+      }
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+      attempt = 0;
+      connect();
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") scheduleReconnectNow();
+    };
+
     connect();
+    window.addEventListener("online", scheduleReconnectNow);
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
       closedByEffect = true;
+      window.removeEventListener("online", scheduleReconnectNow);
+      document.removeEventListener("visibilitychange", onVisibility);
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
       wsRef.current?.close();
       wsRef.current = null;
@@ -106,6 +144,8 @@ export function useRealtimeSync(
         projectId,
         cabinet,
         settings,
+        updatedAt: Date.now(),
+        baseHash: cabinetRevisionHash(cabinet),
       }),
     );
   }, [projectId]);

@@ -533,6 +533,11 @@ const XP_JS = `
   var C = 0.8660254, S3 = 0.5;
   var blocks = [];
   function P(o, s, x, y, z) { return [o.x + (x - z) * C * s, o.y + ((x + z) * S3 - y) * s]; }
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
   function render(b, t) {
     var d = b.data, o = d.o, s = d.s, svg = b.svg;
     var list = d.parts.map(function (p) {
@@ -548,15 +553,15 @@ const XP_JS = `
       ].map(function (q) { return P(o, s, q[0], q[1], q[2]); });
       var face = function (idx, fill) {
         var pts = idx.map(function (j) { return c[j][0].toFixed(1) + ',' + c[j][1].toFixed(1); }).join(' ');
-        return '<polygon points="' + pts + '" fill="' + fill + '" stroke="#5b4a2f" stroke-width="0.9" stroke-linejoin="round"/>';
+        return '<polygon points="' + pts + '" fill="' + esc(fill) + '" stroke="#5b4a2f" stroke-width="0.9" stroke-linejoin="round"/>';
       };
       out += face([1, 5, 6, 2], p.c[2]) + face([4, 5, 6, 7], p.c[1]) + face([3, 7, 6, 2], p.c[0]);
       if (Math.max(p.w * s, p.h * s, p.d * s) > 26) {
         var lab = P(o, s, x1, y1, z1);
         var lo = Math.min(1, t * 1.25).toFixed(2);
         out += '<g opacity="' + lo + '"><text x="' + (lab[0] + 5).toFixed(1) + '" y="' + (lab[1] - 4).toFixed(1) +
-          '" font-size="9.5" font-weight="700" fill="#333">' + p.n + '</text><text x="' + (lab[0] + 5).toFixed(1) +
-          '" y="' + (lab[1] + 6).toFixed(1) + '" font-size="8.5" fill="#666">' + p.l + ' mm</text></g>';
+          '" font-size="9.5" font-weight="700" fill="#333">' + esc(p.n) + '</text><text x="' + (lab[0] + 5).toFixed(1) +
+          '" y="' + (lab[1] + 6).toFixed(1) + '" font-size="8.5" fill="#666">' + esc(p.l) + ' mm</text></g>';
       }
       // hinge cups (door leaves) on the leaf front face — fade in with the explode
       if (p.hc && t > 0.35) {

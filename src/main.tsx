@@ -100,8 +100,8 @@ if (typeof window !== "undefined") {
  * can't be recovered (a common cause was the drill preview's pan/zoom state).
  * With it, an error shows a recoverable overlay instead and hands back control.
  */
-class Boundary extends Component<{ children: ReactNode }, { error: unknown }> {
-  state = { error: null as unknown };
+class Boundary extends Component<{ children: ReactNode }, { error: unknown; confirmReset: boolean }> {
+  state = { error: null as unknown, confirmReset: false };
   static getDerivedStateFromError(error: unknown) {
     return { error };
   }
@@ -118,27 +118,25 @@ class Boundary extends Component<{ children: ReactNode }, { error: unknown }> {
         } catch {}
         window.location.reload();
       };
-      const hardReset = () => {
-        if (confirm("Hard reset: clear CNC-PRO browser storage and reload? Your browser-saved projects will be lost (use Save files you exported). Continue?")) {
-          try {
-            // keep the error log; clear ONLY this app's keys — a blanket
-            // localStorage.clear() would wipe every other site's data on this
-            // browser profile / origin
-            const log = localStorage.getItem("cnc-error-log");
-            const keys: string[] = [];
-            for (let i = 0; i < localStorage.length; i++) {
-              const k = localStorage.key(i);
-              if (k && k.startsWith("cnc-")) keys.push(k);
-            }
-            keys.forEach((k) => {
-              try {
-                localStorage.removeItem(k);
-              } catch {}
-            });
-            if (log) localStorage.setItem("cnc-error-log", log);
-          } catch {}
-          window.location.reload();
-        }
+      const performHardReset = () => {
+        try {
+          // keep the error log; clear ONLY this app's keys — a blanket
+          // localStorage.clear() would wipe every other site's data on this
+          // browser profile / origin
+          const log = localStorage.getItem("cnc-error-log");
+          const keys: string[] = [];
+          for (let i = 0; i < localStorage.length; i++) {
+            const k = localStorage.key(i);
+            if (k && k.startsWith("cnc-")) keys.push(k);
+          }
+          keys.forEach((k) => {
+            try {
+              localStorage.removeItem(k);
+            } catch {}
+          });
+          if (log) localStorage.setItem("cnc-error-log", log);
+        } catch {}
+        window.location.reload();
       };
       return (
         <div
@@ -179,7 +177,12 @@ class Boundary extends Component<{ children: ReactNode }, { error: unknown }> {
           >
             {errStr}
           </pre>
-          <div style={{ display: "flex", gap: 10 }}>
+          {this.state.confirmReset && (
+            <p style={{ margin: 0, maxWidth: 520, fontSize: 12, color: "#fca5a5" }}>
+              This will clear all browser-saved CNC-PRO projects on this device and reload. Exported .json files are not affected.
+            </p>
+          )}
+          <div style={{ display: "flex", gap: 10, flexWrap: "wrap", justifyContent: "center" }}>
             <button
               onClick={reset}
               style={{
@@ -194,20 +197,53 @@ class Boundary extends Component<{ children: ReactNode }, { error: unknown }> {
             >
               Reload app
             </button>
-            <button
-              onClick={hardReset}
-              style={{
-                padding: "8px 18px",
-                borderRadius: 8,
-                border: "1px solid #334155",
-                background: "#0f172a",
-                color: "#94a3b8",
-                fontWeight: 600,
-                cursor: "pointer",
-              }}
-            >
-              Hard reset storage
-            </button>
+            {this.state.confirmReset ? (
+              <>
+                <button
+                  onClick={() => this.setState({ confirmReset: false })}
+                  style={{
+                    padding: "8px 18px",
+                    borderRadius: 8,
+                    border: "1px solid #334155",
+                    background: "#0f172a",
+                    color: "#cbd5e1",
+                    fontWeight: 600,
+                    cursor: "pointer",
+                  }}
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={performHardReset}
+                  style={{
+                    padding: "8px 18px",
+                    borderRadius: 8,
+                    border: 0,
+                    background: "#dc2626",
+                    color: "#ffffff",
+                    fontWeight: 700,
+                    cursor: "pointer",
+                  }}
+                >
+                  Confirm hard reset
+                </button>
+              </>
+            ) : (
+              <button
+                onClick={() => this.setState({ confirmReset: true })}
+                style={{
+                  padding: "8px 18px",
+                  borderRadius: 8,
+                  border: "1px solid #334155",
+                  background: "#0f172a",
+                  color: "#94a3b8",
+                  fontWeight: 600,
+                  cursor: "pointer",
+                }}
+              >
+                Hard reset storage
+              </button>
+            )}
           </div>
           <p style={{ fontSize: 10, color: "#475569" }}>Plane mode: all data is local. If you have a .json export, you can re-import after reset.</p>
         </div>

@@ -1,4 +1,5 @@
 import type { Cabinet, CabinetGroup, Customer, ManualSheetPlacementMap, PanelItem, ProjectInfo, Settings } from "../types";
+import { toCsv } from "./csv";
 import {
   allPartsMerged,
   bandLengthMm,
@@ -116,8 +117,7 @@ export function downloadBlob(filename: string, blob: Blob) {
   emitToast(ok ? `Downloaded ${filename}.` : `Could not download ${filename}.`, ok ? "ok" : "err");
 }
 
-const csv = (rows: (string | number)[][]) =>
-  rows.map((row) => row.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\r\n");
+const csv = (rows: (string | number)[][]) => toCsv(rows, "\r\n");
 
 /* ================= dimensioned front elevation (rule D2) ================= */
 

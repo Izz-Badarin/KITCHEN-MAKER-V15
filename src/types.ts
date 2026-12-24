@@ -616,6 +616,8 @@ export interface CutSheetState {
 }
 
 export interface ProjectInfo {
+  /** Stable identifier surviving project renames (used for shop-floor tracking and cloud sync). */
+  id?: string;
   name: string;
   type: string;
   customerId: string | null;

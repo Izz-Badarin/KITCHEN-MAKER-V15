@@ -13,7 +13,15 @@ import { explodedReportHtml } from "../lib/explodedReport";
 import { captureAllCabinetShots, type CabShots } from "../lib/cabShots";
 import { Compass, FileText, FileSpreadsheet, Printer, Camera, Layers, PackageOpen, Loader2, Tag, Clock, Save, Trash2, RotateCcw } from "lucide-react";
 import { bomCostKey, formatBomMoney, normalizeBomCurrency } from "../lib/bomCosting";
+import { csvCell } from "../lib/csv";
 import { emitToast } from "../lib/toast";
+import {
+  listStoredQuoteLinks,
+  markStoredQuoteLinkRevoked,
+  recordStoredQuoteLink,
+  removeStoredQuoteLink,
+  type StoredQuoteLink,
+} from "../lib/quoteLinks";
 import { computeEdgeBandRollPlan, EDGE_BAND_ROLL_PRESETS, edgeBandLabelsHtml, normalizeBandMatKey, resolveBandRollLengthM } from "../lib/workshopSpeed";
 import {
   clientQuoteExtendedHtml,
@@ -81,6 +89,8 @@ export function BomTab({ cabinets, settings, setSettings, panels = [], grain = {
   const [quoteNotes, setQuoteNotes] = useState("");
   const [approvalLink, setApprovalLink] = useState<{ token: string; url: string; expiresAtMs: number; revoked?: boolean } | null>(null);
   const [approvalBusy, setApprovalBusy] = useState(false);
+  const [storedLinks, setStoredLinks] = useState<StoredQuoteLink[]>(() => listStoredQuoteLinks());
+  const [showStoredLinks, setShowStoredLinks] = useState(false);
   const [quoteRevLabel, setQuoteRevLabel] = useState("");
   const quoteStorageKey = `cnc-quote-prefs:${project?.name || "default"}`;
   const quoteRevsKey = `cnc-quote-revs:${project?.name || "default"}`;
@@ -222,7 +232,6 @@ export function BomTab({ cabinets, settings, setSettings, panels = [], grain = {
   const defaultRollM = resolveBandRollLengthM(settings);
 
   const exportBandRollsCsv = () => {
-    const csvCell = (value: string | number) => `"${String(value).replace(/"/g, '""')}"`;
     const header = ["Material", "Net (m)", `Order (+${wastePct}%) (m)`, "Roll Length (m)", "Rolls Needed", "Total Roll (m)", "Leftover (m)"].map(csvCell).join(",");
     const lines = edgeBandRollPlan.map((row) =>
       [row.material, row.netMeters, row.orderMeters, row.rollLengthM, row.rollsNeeded, row.totalPurchasedM, row.leftoverM].map(csvCell).join(","),
@@ -395,7 +404,6 @@ export function BomTab({ cabinets, settings, setSettings, panels = [], grain = {
   }, [projectGroups, cabinets, settings, grain, panels, rotation, sizeOverride, cutListOverrides, project?.cabinetGroups]);
 
   const exportCsv = () => {
-    const csvCell = (value: string | number) => `"${String(value).replace(/"/g, '""')}"`;
     const h = ["Category", "Item", "Net qty", `Order qty (+${wastePct}% waste)`, "Unit", "Unit cost", "Extended cost", "Currency", "Note"].map(csvCell).join(",");
     const l = bom.map((r) => {
       const cost = project?.bomUnitCosts?.[bomCostKey(r.category, r.item, r.unit)];
@@ -955,6 +963,20 @@ export function BomTab({ cabinets, settings, setSettings, panels = [], grain = {
                 })
                   .then((res) => {
                     setApprovalLink({ ...res, revoked: false });
+                    setStoredLinks(
+                      recordStoredQuoteLink({
+                        token: res.token,
+                        url: res.url,
+                        projectName: project?.name || "Untitled Project",
+                        revisionLabel: quoteRevLabel.trim() || "Rev 1",
+                        clientName: customerName,
+                        currency,
+                        grandTotal: quotePricing.grandTotal,
+                        expiresAtMs: res.expiresAtMs,
+                        createdAtMs: Date.now(),
+                        revoked: false,
+                      }),
+                    );
                     if (navigator.clipboard?.writeText) {
                       void navigator.clipboard.writeText(res.url).catch(() => {});
                     }
@@ -998,6 +1020,7 @@ export function BomTab({ cabinets, settings, setSettings, panels = [], grain = {
                     void revokeQuoteApproval(approvalLink.token)
                       .then(() => {
                         setApprovalLink({ ...approvalLink, revoked: true });
+                        setStoredLinks(markStoredQuoteLinkRevoked(approvalLink.token));
                         emitToast("Revoked client approval link.", "ok");
                       })
                       .catch(() => emitToast("Could not revoke link.", "err"));
@@ -1007,6 +1030,92 @@ export function BomTab({ cabinets, settings, setSettings, panels = [], grain = {
                 </Btn>
               )}
             </div>
+          </div>
+        )}
+        {storedLinks.length > 0 && (
+          <div className="border-b border-slate-200 dark:border-white/[0.08] bg-slate-50/70 dark:bg-white/[0.02] px-4 py-1.5 text-[11px]">
+            <button
+              type="button"
+              onClick={() => setShowStoredLinks((v) => !v)}
+              className="flex w-full items-center justify-between gap-2 text-left font-medium text-ink-300 hover:text-ink-100"
+            >
+              <span>Issued Approval Links ({storedLinks.length})</span>
+              <span className="text-[10.5px] text-sky-700 dark:text-sky-300">
+                {showStoredLinks ? "Hide" : "Manage"}
+              </span>
+            </button>
+            {showStoredLinks && (
+              <div className="mt-2 space-y-1.5 pb-1">
+                {storedLinks.map((lnk) => {
+                  const expired = !lnk.revoked && lnk.expiresAtMs <= Date.now();
+                  const statusLabel = lnk.revoked ? "REVOKED" : expired ? "EXPIRED" : "ACTIVE";
+                  const statusCls = lnk.revoked
+                    ? "text-red-700 dark:text-red-300"
+                    : expired
+                      ? "text-amber-700 dark:text-amber-300"
+                      : "text-emerald-700 dark:text-emerald-300";
+                  return (
+                    <div
+                      key={lnk.token}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-200/80 dark:border-white/[0.08] bg-white dark:bg-black/20 px-2.5 py-1.5"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className={`font-mono text-[10px] font-bold ${statusCls}`}>{statusLabel}</span>
+                          <span className="font-semibold text-ink-100 truncate">{lnk.projectName}</span>
+                          <span className="text-ink-400">· {lnk.revisionLabel}</span>
+                          {lnk.clientName && <span className="text-ink-400">· {lnk.clientName}</span>}
+                        </div>
+                        <div className="mt-0.5 font-mono text-[10px] tabular-nums text-ink-400">
+                          {formatBomMoney(lnk.grandTotal, lnk.currency)} · Exp {new Date(lnk.expiresAtMs).toLocaleDateString()}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <Btn
+                          size="sm"
+                          onClick={() => {
+                            void navigator.clipboard?.writeText(lnk.url).catch(() => {});
+                            emitToast("Copied client approval link.", "ok");
+                          }}
+                        >
+                          <Copy size={11} /> Copy
+                        </Btn>
+                        {!lnk.revoked && !expired && (
+                          <Btn
+                            size="sm"
+                            variant="warn"
+                            onClick={() => {
+                              void revokeQuoteApproval(lnk.token)
+                                .then(() => {
+                                  setStoredLinks(markStoredQuoteLinkRevoked(lnk.token));
+                                  if (approvalLink?.token === lnk.token) {
+                                    setApprovalLink({ ...approvalLink, revoked: true });
+                                  }
+                                  emitToast("Revoked client approval link.", "ok");
+                                })
+                                .catch(() => emitToast("Could not revoke link.", "err"));
+                            }}
+                          >
+                            Revoke
+                          </Btn>
+                        )}
+                        <Btn
+                          size="sm"
+                          variant="ghost"
+                          title="Remove from local list"
+                          onClick={() => {
+                            setStoredLinks(removeStoredQuoteLink(lnk.token));
+                            emitToast("Removed link from local list.", "ok");
+                          }}
+                        >
+                          <Trash2 size={11} />
+                        </Btn>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
         <div className="p-4 space-y-3">

@@ -8,6 +8,8 @@ import { viteSingleFile } from "vite-plugin-singlefile";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+const isWebSplitBuild = process.env.VITE_WEB_SPLIT === "1";
+
 // https://vite.dev/config/
 export default defineConfig({
   // Relative base so the single-file build can be opened directly from the
@@ -22,10 +24,14 @@ export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
-    viteSingleFile({
-      // keep asset inlining but preserve manifest/sw as separate files in dist for PWA
-      removeViteModuleLoader: true,
-    }),
+    ...(isWebSplitBuild
+      ? []
+      : [
+          viteSingleFile({
+            // keep asset inlining but preserve manifest/sw as separate files in dist for PWA
+            removeViteModuleLoader: true,
+          }),
+        ]),
   ],
   resolve: {
     dedupe: ["react", "react-dom"],
@@ -36,8 +42,21 @@ export default defineConfig({
   worker: {
     format: "es",
   },
-  build: {
-    // ensure inline worker works for file://
-    assetsInlineLimit: 100000000,
-  },
+  build: isWebSplitBuild
+    ? {
+        rollupOptions: {
+          output: {
+            manualChunks: {
+              react: ["react", "react-dom"],
+              three: ["three"],
+              firebase: ["firebase/app", "firebase/auth", "firebase/firestore"],
+              icons: ["lucide-react"],
+            },
+          },
+        },
+      }
+    : {
+        // ensure inline worker works for file://
+        assetsInlineLimit: 100000000,
+      },
 });

@@ -34,11 +34,33 @@ function testAllDivisionsOnEmitsSingleFullBack() {
   assert.equal(plan.totalDivisions, 3);
   assert.equal(plan.enabledDivisions, 3);
 
-  const parts = generateCabinetParts(cab, S);
-  const backs = parts.filter((p) => p.name.startsWith("Back"));
-  assert.equal(backs.length, 1, "All ON divisions should keep 1 single full Back panel");
-  assert.equal(backs[0].name, "Back");
-  console.log("  PASS: all divisions ON -> 1 single full Back");
+  // Oversized 1800×2100 full back exceeds default 1220mm sheet width so it auto-splits into Back A + Back B
+  const splitParts = generateCabinetParts(cab, S);
+  const splitBacks = splitParts.filter((p) => p.name.startsWith("Back"));
+  assert.deepEqual(
+    splitBacks.map((p) => p.name).sort(),
+    ["Back A", "Back B"],
+    "Oversized 1800×2100 full back should auto-split into Back A + Back B",
+  );
+
+  // Sheet-fitting 1100×2100 full back emits 1 single full Back panel
+  const fitCab = makeCabinet("tall", 1100, 2100, 580, "Cab-Full-Fit", S);
+  fitCab.hasBack = true;
+  fitCab.rows = [
+    {
+      id: "r1",
+      h: 2100 - S.kickHeight,
+      columns: [
+        mkColumn({ id: "c1", shelves: 3 }),
+        mkColumn({ id: "c2", shelves: 3 }),
+      ],
+    },
+  ];
+  const fitParts = generateCabinetParts(fitCab, S);
+  const fitBacks = fitParts.filter((p) => p.name.startsWith("Back"));
+  assert.equal(fitBacks.length, 1, "All ON divisions fitting on one sheet should keep 1 single full Back panel");
+  assert.equal(fitBacks[0].name, "Back");
+  console.log("  PASS: all divisions ON -> 1 single full Back (and Back A + Back B when oversized)");
 }
 
 function testPartialBackEmitsSizedDivisionBacksAndRespectsMaterial() {

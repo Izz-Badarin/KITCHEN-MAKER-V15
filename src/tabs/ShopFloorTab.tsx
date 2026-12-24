@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { CheckCircle2, Cloud, Layers, QrCode, Printer, Search, Wrench } from "lucide-react";
+import { Camera, CheckCircle2, Cloud, Layers, QrCode, Printer, Search, Wrench } from "lucide-react";
 import type { User as FirebaseUser } from "firebase/auth";
 import { isCuttablePart, type Cabinet, type ManualSheetPlacementMap, type PanelItem, type ProjectInfo, type Settings } from "../types";
 import {
@@ -23,6 +23,7 @@ import {
 } from "../lib/firebase";
 import { Btn, Empty } from "../components/ui";
 import { LabelTemplateModal } from "../components/LabelTemplateDesigner";
+import { QrCameraScannerModal } from "../components/QrCameraScannerModal";
 import { emitToast } from "../lib/toast";
 import {
   applyBulkStage,
@@ -91,6 +92,7 @@ export function ShopFloorTab({
   manualSheetPlacements,
   setSettings,
   firebaseUser,
+  userId,
 }: {
   cabinets: Cabinet[];
   settings: Settings;
@@ -104,6 +106,7 @@ export function ShopFloorTab({
   manualSheetPlacements?: ManualSheetPlacementMap;
   setSettings?: (s: Settings) => void;
   firebaseUser?: FirebaseUser | null;
+  userId?: string | null;
 }) {
   const parts = useMemo(
     () => allPartsMerged(cabinets, settings, grain, panels, rotation, skipNest, sizeOverride, cutListOverrides, project?.cabinetGroups),
@@ -111,15 +114,27 @@ export function ShopFloorTab({
   );
   const projectGroups = useMemo(() => getCabinetGroups(project), [project]);
 
-  const storageKey = `cnc-shop-labels:${project.name || "default"}`;
-  const [stageMap, setStageMap] = useState<Record<string, ShopLabelStage>>(() => {
+  const stableProjectId = (project.id || project.name || "default").trim() || "default";
+  const legacyStorageKey = `cnc-shop-labels:${project.name || "default"}`;
+  const storageKey = userId
+    ? `cnc-shop-labels:u:${userId}:p:${stableProjectId}`
+    : `cnc-shop-labels:p:${stableProjectId}`;
+  const readInitialStageMap = (): Record<string, ShopLabelStage> => {
     try {
-      const raw = localStorage.getItem(storageKey);
-      return raw ? (JSON.parse(raw) as Record<string, ShopLabelStage>) : {};
+      const scoped = localStorage.getItem(storageKey);
+      if (scoped) return JSON.parse(scoped) as Record<string, ShopLabelStage>;
+      const legacy = localStorage.getItem(legacyStorageKey);
+      if (legacy) {
+        const parsed = JSON.parse(legacy) as Record<string, ShopLabelStage>;
+        localStorage.setItem(storageKey, JSON.stringify(parsed));
+        return parsed;
+      }
+      return {};
     } catch {
       return {};
     }
-  });
+  };
+  const [stageMap, setStageMap] = useState<Record<string, ShopLabelStage>>(readInitialStageMap);
   const [query, setQuery] = useState("");
   const [scanValue, setScanValue] = useState("");
   const [undoSnapshot, setUndoSnapshot] = useState<Record<string, ShopLabelStage> | null>(null);
@@ -131,16 +146,28 @@ export function ShopFloorTab({
     firebaseUser ? "syncing" : "local",
   );
   const [labelDesignerOpen, setLabelDesignerOpen] = useState(false);
+  const [cameraScanOpen, setCameraScanOpen] = useState(false);
 
   useEffect(() => {
     try {
-      const raw = localStorage.getItem(storageKey);
-      setStageMap(raw ? (JSON.parse(raw) as Record<string, ShopLabelStage>) : {});
+      const scoped = localStorage.getItem(storageKey);
+      if (scoped) {
+        setStageMap(JSON.parse(scoped) as Record<string, ShopLabelStage>);
+        return;
+      }
+      const legacy = localStorage.getItem(legacyStorageKey);
+      if (legacy) {
+        const parsed = JSON.parse(legacy) as Record<string, ShopLabelStage>;
+        localStorage.setItem(storageKey, JSON.stringify(parsed));
+        setStageMap(parsed);
+        return;
+      }
+      setStageMap({});
     } catch (err) {
       console.warn("[ShopFloor] failed reading stageMap", err);
       setStageMap({});
     }
-  }, [storageKey]);
+  }, [storageKey, legacyStorageKey]);
 
   const persistStageMap = (updated: Record<string, ShopLabelStage>) => {
     try {
@@ -158,7 +185,7 @@ export function ShopFloorTab({
     setSyncNotice("syncing");
     const unsubscribe = subscribeShopLabelStages(
       firebaseUser,
-      project.name || "Untitled Project",
+      stableProjectId,
       (remote) => {
         setSyncNotice("live");
         if (Object.keys(remote).length > 0) {
@@ -175,7 +202,7 @@ export function ShopFloorTab({
     );
     return () => unsubscribe();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [firebaseUser, project.name]);
+  }, [firebaseUser, stableProjectId]);
 
   const parentProjectCtx = useMemo(
     () => ({
@@ -190,7 +217,7 @@ export function ShopFloorTab({
   const syncBatchToCloud = (updates: Record<string, ShopLabelStage>) => {
     if (!firebaseUser || Object.keys(updates).length === 0) return;
     setSyncNotice("syncing");
-    void saveShopLabelStagesBatch(firebaseUser, project.name || "Untitled Project", updates, parentProjectCtx)
+    void saveShopLabelStagesBatch(firebaseUser, stableProjectId, updates, parentProjectCtx)
       .then(() => setSyncNotice("live"))
       .catch(() => {
         setSyncNotice("saved-local");
@@ -257,16 +284,22 @@ export function ShopFloorTab({
     emitToast("Undid last shop-floor status change.", "ok");
   };
 
-  const handleScanSubmit = () => {
-    const match = matchScannedPartEntry(enriched, scanValue);
+  const handleScanValue = (rawCode: string) => {
+    const trimmed = rawCode.trim();
+    if (!trimmed) return;
+    const match = matchScannedPartEntry(enriched, trimmed);
     if (!match) {
-      emitToast(`No part matched scan "${scanValue.trim()}".`, "warn");
+      emitToast(`No part matched scan "${trimmed}".`, "warn");
       return;
     }
     const next = nextShopStage(match.stage);
     setPartStage(match.key, next);
     emitToast(`${match.part.cabName} · ${match.part.name} → ${STAGE_LABEL[next]}`, "ok");
     setScanValue("");
+  };
+
+  const handleScanSubmit = () => {
+    handleScanValue(scanValue);
   };
 
   const enriched = useMemo(
@@ -560,6 +593,13 @@ export function ShopFloorTab({
           <Btn size="sm" variant="primary" disabled={!scanValue.trim()} onClick={handleScanSubmit}>
             Scan Advance
           </Btn>
+          <Btn
+            size="sm"
+            onClick={() => setCameraScanOpen(true)}
+            title="Scan printed QR label using device camera"
+          >
+            <Camera size={12} /> Camera Scan
+          </Btn>
           <Btn size="sm" onClick={() => handleBulkStage("cut")}>Mark Visible Cut</Btn>
           <Btn size="sm" onClick={() => handleBulkStage("banded")}>Mark Banded</Btn>
           <Btn size="sm" variant="ok" onClick={() => handleBulkStage("assembled")}>Mark Assembled</Btn>
@@ -758,6 +798,11 @@ export function ShopFloorTab({
           projectName={project?.name}
         />
       )}
+      <QrCameraScannerModal
+        open={cameraScanOpen}
+        onClose={() => setCameraScanOpen(false)}
+        onDetected={handleScanValue}
+      />
     </div>
   );
 }

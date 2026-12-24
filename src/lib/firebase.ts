@@ -4,6 +4,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  documentId,
   getDoc,
   getDocFromServer,
   getDocs,
@@ -14,10 +15,14 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  startAfter,
   updateDoc,
   where,
   writeBatch,
+  type DocumentData,
   type Firestore,
+  type QueryConstraint,
+  type QueryDocumentSnapshot,
 } from "firebase/firestore";
 import firebaseConfig from "../../firebase-applet-config.json";
 import type { Cabinet, ManualSheetPlacementMap, ProjectInfo, ProjectStatus, Settings } from "../types";
@@ -138,6 +143,33 @@ function cleanFirestoreValue<T>(val: T): T {
 
 const sanitizeId = (raw: string) => raw.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 120) || "item";
 
+const MAX_CLOUD_CABINETS = 500;
+const FIRESTORE_PAGE_SIZE = 200;
+const FIRESTORE_BATCH_LIMIT = 400;
+
+async function fetchAllDocsPaginated(
+  colRef: ReturnType<typeof collection>,
+  extraConstraints: QueryConstraint[] = [],
+  maxDocs = 2000,
+): Promise<QueryDocumentSnapshot<DocumentData>[]> {
+  const all: QueryDocumentSnapshot<DocumentData>[] = [];
+  let cursor: QueryDocumentSnapshot<DocumentData> | null = null;
+  while (all.length < maxDocs) {
+    const pageLimit = Math.min(FIRESTORE_PAGE_SIZE, maxDocs - all.length);
+    const constraints: QueryConstraint[] = [
+      ...extraConstraints,
+      orderBy(documentId()),
+      ...(cursor ? [startAfter(cursor)] : []),
+      limit(pageLimit),
+    ];
+    const snap = await getDocs(query(colRef, ...constraints));
+    all.push(...snap.docs);
+    if (snap.docs.length < pageLimit) break;
+    cursor = snap.docs[snap.docs.length - 1];
+  }
+  return all;
+}
+
 const VALID_PROJECT_STATUSES: ProjectStatus[] = ["draft", "quoted", "production", "done"];
 function normalizeCloudStatus(raw: unknown): ProjectStatus {
   if (raw === "released" || raw === "manufacturing") return "production";
@@ -218,7 +250,7 @@ export async function saveProjectToCloud(
       name: (project.name || "Untitled Project").slice(0, 120),
       status: normalizeCloudStatus(project.status),
       notes: (project.notes || "").slice(0, 2000),
-      cabinetCount: cabinets.length,
+      cabinetCount: Math.min(MAX_CLOUD_CABINETS, cabinets.length),
       settings: cleanFirestoreValue(settings),
       panels: cleanFirestoreValue((project.panels ?? []).slice(0, 200)),
       bomCurrency: (project.bomCurrency || "USD").slice(0, 16),
@@ -253,15 +285,18 @@ export async function saveProjectToCloud(
     }
 
     const cabColRef = collection(db, "users", user.uid, "projects", projectId, "cabinets");
-    const existingSnap = await getDocs(query(cabColRef, limit(200)));
-    const existingIds = new Set(existingSnap.docs.map((d) => d.id));
-    const targetCabs = cabinets.slice(0, 100);
+    const existingDocs = await fetchAllDocsPaginated(cabColRef, [], 2000);
+    const existingIds = new Set(existingDocs.map((d) => d.id));
+    if (cabinets.length > MAX_CLOUD_CABINETS) {
+      console.warn(`[CNC-PRO] Project has ${cabinets.length} cabinets; cloud sync saves up to ${MAX_CLOUD_CABINETS}.`);
+    }
+    const targetCabs = cabinets.slice(0, MAX_CLOUD_CABINETS);
     const nextIds = new Set(targetCabs.map((c) => sanitizeId(c.id)));
 
-    const batch = writeBatch(db);
-    for (const existingDoc of existingSnap.docs) {
+    const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+    for (const existingDoc of existingDocs) {
       if (!nextIds.has(existingDoc.id)) {
-        batch.delete(existingDoc.ref);
+        ops.push((b) => b.delete(existingDoc.ref));
       }
     }
 
@@ -279,17 +314,23 @@ export async function saveProjectToCloud(
         updatedAt: serverTimestamp(),
       };
       if (existingIds.has(cabId)) {
-        batch.update(cabRef, mutableCabFields);
+        ops.push((b) => b.update(cabRef, mutableCabFields));
       } else {
-        batch.set(cabRef, {
-          ...mutableCabFields,
-          ownerUid: user.uid,
-          projectId,
-          createdAt: serverTimestamp(),
-        });
+        ops.push((b) =>
+          b.set(cabRef, {
+            ...mutableCabFields,
+            ownerUid: user.uid,
+            projectId,
+            createdAt: serverTimestamp(),
+          }),
+        );
       }
     }
-    await batch.commit();
+    for (let i = 0; i < ops.length; i += FIRESTORE_BATCH_LIMIT) {
+      const batch = writeBatch(db);
+      for (const apply of ops.slice(i, i + FIRESTORE_BATCH_LIMIT)) apply(batch);
+      await batch.commit();
+    }
     return projectId;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, projectPath);
@@ -332,10 +373,12 @@ export async function loadProjectFromCloud(
     const projSnap = await getDocFromServer(doc(db, "users", user.uid, "projects", projectId));
     if (!projSnap.exists()) return null;
     const data = projSnap.data();
-    const cabSnap = await getDocs(
-      query(collection(db, "users", user.uid, "projects", projectId, "cabinets"), limit(200)),
+    const cabDocs = await fetchAllDocsPaginated(
+      collection(db, "users", user.uid, "projects", projectId, "cabinets"),
+      [],
+      MAX_CLOUD_CABINETS,
     );
-    const cabinets = cabSnap.docs.map((d) => d.data().spec as Cabinet).filter(Boolean);
+    const cabinets = cabDocs.map((d) => d.data().spec as Cabinet).filter(Boolean);
     const rawOverrides = (data.overrides && typeof data.overrides === "object" ? data.overrides : {}) as CloudProjectOverrides;
     return {
       project: {
@@ -369,12 +412,14 @@ export async function deleteCloudProject(user: FirebaseUser, projectIdRaw: strin
   const projectId = sanitizeId(projectIdRaw);
   const path = `users/${user.uid}/projects/${projectId}`;
   try {
-    const cabSnap = await getDocs(query(collection(db, "users", user.uid, "projects", projectId, "cabinets"), limit(200)));
-    const labelSnap = await getDocs(query(collection(db, "users", user.uid, "projects", projectId, "shopLabels"), limit(200)));
-    const batch = writeBatch(db);
-    cabSnap.docs.forEach((d) => batch.delete(d.ref));
-    labelSnap.docs.forEach((d) => batch.delete(d.ref));
-    await batch.commit();
+    const cabDocs = await fetchAllDocsPaginated(collection(db, "users", user.uid, "projects", projectId, "cabinets"), [], 2000);
+    const labelDocs = await fetchAllDocsPaginated(collection(db, "users", user.uid, "projects", projectId, "shopLabels"), [], 5000);
+    const allRefs = [...cabDocs, ...labelDocs].map((d) => d.ref);
+    for (let i = 0; i < allRefs.length; i += FIRESTORE_BATCH_LIMIT) {
+      const batch = writeBatch(db);
+      for (const ref of allRefs.slice(i, i + FIRESTORE_BATCH_LIMIT)) batch.delete(ref);
+      await batch.commit();
+    }
     await deleteDoc(doc(db, "users", user.uid, "projects", projectId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
@@ -513,11 +558,14 @@ export function subscribeShopLabelStages(
   const q = query(
     collection(db, "users", user.uid, "projects", projectId, "shopLabels"),
     where("ownerUid", "==", user.uid),
-    limit(200),
+    limit(1000),
   );
   return onSnapshot(
     q,
     (snap) => {
+      if (snap.docs.length >= 1000) {
+        console.warn("[CNC-PRO] Shop label listener reached 1,000-part limit; older labels may not stream live.");
+      }
       const out: Record<string, ShopLabelStage> = {};
       snap.docs.forEach((d) => {
         const data = d.data();
@@ -545,15 +593,13 @@ export async function listShopLabelStages(
   const projectId = sanitizeId(projectIdRaw);
   const path = `users/${user.uid}/projects/${projectId}/shopLabels`;
   try {
-    const snap = await getDocs(
-      query(
-        collection(db, "users", user.uid, "projects", projectId, "shopLabels"),
-        where("ownerUid", "==", user.uid),
-        limit(200),
-      ),
+    const labelDocs = await fetchAllDocsPaginated(
+      collection(db, "users", user.uid, "projects", projectId, "shopLabels"),
+      [where("ownerUid", "==", user.uid)],
+      5000,
     );
     const out: Record<string, ShopLabelStage> = {};
-    snap.docs.forEach((d) => {
+    labelDocs.forEach((d) => {
       const data = d.data();
       if (typeof data.partKey === "string" && typeof data.stage === "string") {
         out[data.partKey] = data.stage as ShopLabelStage;

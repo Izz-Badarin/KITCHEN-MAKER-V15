@@ -14,6 +14,7 @@ import { buildCabinetCutStatusSummaries, buildRenestPlan, computeCutSheetDiff, e
 import NestWorker from "../lib/nesting.worker?worker&inline";
 import { buildDxf, buildDxfFromSheets, dxfFileDefs, plyGroupMatch } from "../lib/dxf";
 import { download, downloadRaw, nestingCsv, openPrintWindow, stickersHtml } from "../lib/export";
+import { csvCell } from "../lib/csv";
 import { Btn, Chip, Empty, Stat } from "../components/ui";
 import { LabelTemplateModal } from "../components/LabelTemplateDesigner";
 import { CutStatusSummaryPanel } from "../components/CutStatusSummaryPanel";
@@ -1015,7 +1016,6 @@ export function NestingTab({
   const reusableOffcutArea = offcutInventory.reduce((area, item) => area + item.offcut.w * item.offcut.h, 0);
   const largestOffcut = rankedOffcuts[0]?.offcut;
   const exportOffcutInventory = () => {
-    const csvCell = (value: string | number) => `"${String(value).replace(/"/g, '""')}"`;
     const rows = [
       ["Material", "Thickness (mm)", "Source sheet", "Sheet width (mm)", "Sheet height (mm)", "Left (mm)", "Bottom (mm)", "Width (mm)", "Height (mm)", "Area (m2)"],
       ...offcutInventory.map(({ group, sheet, offcut }) => [

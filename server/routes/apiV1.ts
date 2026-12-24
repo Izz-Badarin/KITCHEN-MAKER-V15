@@ -1,4 +1,4 @@
-import { Router } from "express";
+import { Router, type NextFunction, type Request, type Response } from "express";
 import type { Cabinet, RoomConfig, Settings } from "../../src/types.ts";
 import { DEFAULT_SETTINGS, migrateCabinet, migrateSettings } from "../../src/lib/defaults.ts";
 import { allParts, allPartsMerged, bandLengthMm, validateCabinet } from "../../src/lib/model.ts";
@@ -11,8 +11,37 @@ import { generateRoutedDoorToolpaths, ROUTED_DOOR_PRESETS, type RoutedDoorConfig
 
 const SERVER_BUILD_SIGNATURE = `${process.env.npm_package_version || "11.0.0"}-${Date.now().toString(36)}`;
 
+function createRateLimiter(maxRequests: number, windowMs: number) {
+  const buckets = new Map<string, number[]>();
+  const timer = setInterval(() => {
+    const cutoff = Date.now() - windowMs;
+    for (const [key, hits] of buckets.entries()) {
+      const recent = hits.filter((t) => t > cutoff);
+      if (recent.length === 0) buckets.delete(key);
+      else buckets.set(key, recent);
+    }
+  }, windowMs);
+  timer.unref();
+  return (req: Request, res: Response, next: NextFunction) => {
+    const key = req.ip || req.socket.remoteAddress || "local";
+    const now = Date.now();
+    const cutoff = now - windowMs;
+    const recent = (buckets.get(key) ?? []).filter((t) => t > cutoff);
+    if (recent.length >= maxRequests) {
+      res.status(429).json({ error: "Too many requests — please wait a moment and retry." });
+      return;
+    }
+    recent.push(now);
+    buckets.set(key, recent);
+    next();
+  };
+}
+
 export function createApiV1Router(): Router {
   const router = Router();
+  const generalLimiter = createRateLimiter(120, 60_000);
+  const heavyLimiter = createRateLimiter(20, 60_000);
+  router.use(generalLimiter);
 
   router.get("/health", (_req, res) => {
     res.json({
@@ -85,7 +114,7 @@ export function createApiV1Router(): Router {
   router.post("/views/orthographic", (req, res) => {
     try {
       const body = req.body as { cabinets?: Cabinet[]; settings?: Partial<Settings> };
-      const cabinets = Array.isArray(body?.cabinets) ? body.cabinets.map(migrateCabinet) : [];
+      const cabinets = Array.isArray(body?.cabinets) ? body.cabinets.slice(0, 250).map(migrateCabinet) : [];
       const settings = body?.settings ? migrateSettings(body.settings) : DEFAULT_SETTINGS;
       const runLayout = layoutCabs(cabinets);
       const parts = allParts(cabinets, settings);
@@ -115,7 +144,7 @@ export function createApiV1Router(): Router {
   router.post("/cut-list", (req, res) => {
     try {
       const body = req.body as { cabinets?: Cabinet[]; settings?: Partial<Settings> };
-      const cabinets = Array.isArray(body?.cabinets) ? body.cabinets.map(migrateCabinet) : [];
+      const cabinets = Array.isArray(body?.cabinets) ? body.cabinets.slice(0, 250).map(migrateCabinet) : [];
       const settings = body?.settings ? migrateSettings(body.settings) : DEFAULT_SETTINGS;
       const merged = allPartsMerged(cabinets, settings);
       const totalParts = merged.reduce((s, p) => s + p.qty, 0);
@@ -143,7 +172,7 @@ export function createApiV1Router(): Router {
     res.json({ total: all.length, count: filtered.length, dialects: filtered });
   });
 
-  router.post("/cnc/emit", (req, res) => {
+  router.post("/cnc/emit", heavyLimiter, (req, res) => {
     try {
       const body = req.body as {
         cabinets?: Cabinet[];

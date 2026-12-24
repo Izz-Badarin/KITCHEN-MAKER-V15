@@ -19,6 +19,7 @@ import {
   FolderKanban,
   FolderOpen,
   HardDrive,
+  History,
   Layers,
   Layers2,
   LayoutGrid,
@@ -69,7 +70,7 @@ import {
   type CloudProjectSummary,
 } from "./lib/firebase";
 import { clearSavedNesting } from "./lib/savedNesting";
-import { useRealtimeSync } from "./lib/realtimeSync";
+import { cabinetRevisionHash, useRealtimeSync, type RemoteCabinetMeta } from "./lib/realtimeSync";
 import type { Cabinet, CabinetType, ColumnSpec, Customer, ManualSheetPlacementMap, NewUserSetupParams, PanelItem, ProjectInfo, ProjectStatus, Settings, User } from "./types";
 import { normalizeBomCurrency, sanitizeBomUnitCosts } from "./lib/bomCosting";
 import {
@@ -128,6 +129,9 @@ import { CornerShapeEditorModal } from "./components/CornerShapeEditorModal";
 import { CustomPartModal } from "./components/CustomPartModal";
 import { WorkshopPackModal } from "./components/WorkshopPackModal";
 import { WorkshopAuditModal } from "./components/WorkshopAuditModal";
+import { CommandPaletteModal, KeyboardShortcutsModal, type CommandPaletteItem } from "./components/CommandPaletteModal";
+import { RevisionHistoryModal } from "./components/RevisionHistoryModal";
+import { SyncConflictBanner, type SyncConflict } from "./components/SyncConflictBanner";
 import { buildUnifiedWorkshopAudit } from "./lib/workshopAudit";
 import { useI18n, type I18nKey } from "./lib/i18n";
 import { MethodsModal } from "./components/MethodsModal";
@@ -504,6 +508,11 @@ export default function App() {
   const { lang, setLang, t } = useI18n();
   const [methodsModalOpen, setMethodsModalOpen] = useState(false);
   const [workshopPackOpen, setWorkshopPackOpen] = useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [revisionsOpen, setRevisionsOpen] = useState(false);
+  const [syncConflicts, setSyncConflicts] = useState<SyncConflict[]>([]);
+  const lastLocalCabEditRef = useRef<Map<string, number>>(new Map());
   const [globalAuditOpen, setGlobalAuditOpen] = useState(false);
   const [updateAvailable, setUpdateAvailable] = useState(false);
   const waitingSwRegRef = useRef<ServiceWorkerRegistration | null>(null);
@@ -892,8 +901,29 @@ export default function App() {
   } = useRealtimeSync(
     project.name || "Untitled Project",
     firebaseUser?.displayName || activeUserDisplay,
-    useCallback((remoteCab: Cabinet) => {
-      setCabinetsState((prev) => prev.map((c) => (c.id === remoteCab.id ? migrateCabinet(remoteCab) : c)));
+    useCallback((remoteCab: Cabinet, meta: RemoteCabinetMeta) => {
+      const migrated = migrateCabinet(remoteCab);
+      const localCab = stateRef.current.cabinets.find((c) => c.id === migrated.id);
+      const lastEdit = lastLocalCabEditRef.current.get(migrated.id) ?? 0;
+      const recentlyEditedLocally = Date.now() - lastEdit < 20_000;
+      if (localCab && recentlyEditedLocally && cabinetRevisionHash(localCab) !== cabinetRevisionHash(migrated)) {
+        setSyncConflicts((prev) => {
+          const rest = prev.filter((p) => p.cabinetId !== migrated.id);
+          return [
+            {
+              cabinetId: migrated.id,
+              cabinetName: localCab.name || migrated.name,
+              senderName: meta.senderName,
+              receivedAt: meta.updatedAt,
+              localCab,
+              remoteCab: migrated,
+            },
+            ...rest,
+          ].slice(0, 5);
+        });
+        return;
+      }
+      setCabinetsState((prev) => prev.map((c) => (c.id === migrated.id ? migrated : c)));
     }, []),
     useCallback((cabinetId: string, snappedPlan: { x: number; z: number; rotDeg: number }) => {
       setCabinetsState((prev) =>
@@ -944,6 +974,7 @@ export default function App() {
       const updated = existing ? fn(existing) : null;
       setCabinetsState((prev) => prev.map((c) => (c.id === id ? (updated ?? fn(c)) : c)));
       if (updated) {
+        lastLocalCabEditRef.current.set(id, Date.now());
         emitCabinetParams(updated, stateRef.current.settings);
         if (updated.plan !== existing?.plan) {
           emitRoomMove(updated, stateRef.current.project.room);
@@ -1912,7 +1943,12 @@ export default function App() {
       setTimeout(() => setShareFlash(false), 1800);
       setMenuOpen(false);
       setCadMenuOpen(null);
-      showToast("Offline project link copied to clipboard.", "ok");
+      if (url.length > 8000) {
+        const kb = (url.length / 1024).toFixed(1);
+        showToast(`Link copied (${kb} KB) — some chat apps may truncate long URLs. Consider .json export.`, "warn");
+      } else {
+        showToast("Offline project link copied to clipboard.", "ok");
+      }
       return true;
     } catch {
       showToast("Could not create share link. Try downloading the project file instead.", "err");
@@ -2132,13 +2168,33 @@ export default function App() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || !(e.ctrlKey || e.metaKey)) return;
-      if (gateOpen || wizardOpen || methodsModalOpen || confirmDialog || saveAsDialog?.open || cloudProjectsOpen) return;
-      if (activeDocId === "room3d" || activeDocId === "cnc") return;
+      if (e.defaultPrevented) return;
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName ?? "";
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target?.isContentEditable) return;
+      const isEditing = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target?.isContentEditable;
       const k = e.key.toLowerCase();
+
+      // Ctrl/Cmd + K opens the Command Palette from anywhere
+      if ((e.ctrlKey || e.metaKey) && k === "k") {
+        e.preventDefault();
+        setShortcutsOpen(false);
+        setCommandPaletteOpen((prev) => !prev);
+        return;
+      }
+
+      // "?" opens keyboard shortcut cheat sheet when not typing
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key === "?" && !isEditing) {
+        if (!commandPaletteOpen) {
+          e.preventDefault();
+          setShortcutsOpen((prev) => !prev);
+        }
+        return;
+      }
+
+      if (!(e.ctrlKey || e.metaKey)) return;
+      if (gateOpen || wizardOpen || methodsModalOpen || confirmDialog || saveAsDialog?.open || cloudProjectsOpen || commandPaletteOpen || shortcutsOpen || revisionsOpen) return;
+      if (activeDocId === "room3d" || activeDocId === "cnc") return;
+      if (isEditing) return;
       if (k === "z" && !e.shiftKey) {
         if (globalPastRef.current.length > 0) {
           e.preventDefault();
@@ -2153,7 +2209,92 @@ export default function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeDocId, cloudProjectsOpen, confirmDialog, gateOpen, methodsModalOpen, performGlobalRedo, performGlobalUndo, saveAsDialog?.open, wizardOpen]);
+  }, [activeDocId, cloudProjectsOpen, commandPaletteOpen, confirmDialog, gateOpen, methodsModalOpen, performGlobalRedo, performGlobalUndo, revisionsOpen, saveAsDialog?.open, shortcutsOpen, wizardOpen]);
+
+  const commandPaletteItems = useMemo<CommandPaletteItem[]>(() => {
+    const navItems: CommandPaletteItem[] = DOC_TABS.map((tab) => ({
+      id: `nav-${tab.id}`,
+      group: "Navigate",
+      label: tab.label,
+      sub: tab.stage.toUpperCase(),
+      icon: tab.icon,
+      keywords: `${tab.id} ${tab.stage} tab view`,
+      onSelect: () => navigateToLegacyTab(tab.id),
+    }));
+    const cabItems: CommandPaletteItem[] = cabinets.map((cab) => ({
+      id: `cab-${cab.id}`,
+      group: "Cabinets",
+      label: cab.name,
+      sub: `${cab.width}×${cab.height}×${cab.depth} mm`,
+      icon: <Box size={13} />,
+      keywords: `${cab.type} cabinet mm`,
+      onSelect: () => {
+        setSelectedId(cab.id);
+        setSelectedZone(null);
+        navigateToLegacyTab("edit");
+      },
+    }));
+    const actionItems: CommandPaletteItem[] = [
+      {
+        id: "act-audit",
+        group: "Actions",
+        label: "Open Global Audit",
+        icon: <ShieldCheck size={13} />,
+        keywords: "preflight audit check safety errors warnings",
+        onSelect: () => setGlobalAuditOpen(true),
+      },
+      {
+        id: "act-revisions",
+        group: "Actions",
+        label: "Project Revisions & Diff",
+        icon: <History size={13} />,
+        keywords: "snapshot history revision version diff compare restore",
+        onSelect: () => setRevisionsOpen(true),
+      },
+      {
+        id: "act-pack",
+        group: "Actions",
+        label: "Export Workshop Pack",
+        icon: <FileArchive size={13} />,
+        keywords: "zip pdf csv pack export",
+        onSelect: () => setWorkshopPackOpen(true),
+      },
+      {
+        id: "act-methods",
+        group: "Actions",
+        label: "Manufacturing Methods",
+        icon: <SlidersHorizontal size={13} />,
+        keywords: "polyboard construction method back plinth",
+        onSelect: () => setMethodsModalOpen(true),
+      },
+      {
+        id: "act-theme",
+        group: "Actions",
+        label: `Switch to ${uiTheme === "dark" ? "Light" : "Dark"} Theme`,
+        icon: uiTheme === "dark" ? <Sun size={13} /> : <Moon size={13} />,
+        keywords: "theme dark light mode appearance",
+        onSelect: () => toggleUiTheme(),
+      },
+      {
+        id: "act-density",
+        group: "Actions",
+        label: `Switch UI Density (${uiDensity === "compact" ? "Comfortable" : "Compact"})`,
+        icon: <LayoutGrid size={13} />,
+        keywords: "density spacing compact comfortable tablet",
+        onSelect: () => toggleUiDensity(),
+      },
+      {
+        id: "act-shortcuts",
+        group: "Actions",
+        label: "Keyboard Shortcuts",
+        shortcut: "?",
+        icon: <Compass size={13} />,
+        keywords: "help hotkeys keys shortcuts",
+        onSelect: () => setShortcutsOpen(true),
+      },
+    ];
+    return [...navItems, ...cabItems, ...actionItems];
+  }, [cabinets, navigateToLegacyTab, uiDensity, uiTheme]);
 
   const toggleTabsHidden = useCallback(() => {
     setTabsHidden((prev) => {
@@ -3886,6 +4027,7 @@ export default function App() {
               manualSheetPlacements={manualSheetPlacements}
               setSettings={setSettingsState}
               firebaseUser={firebaseUser}
+              userId={activeUserId}
             />
           )}
 
@@ -3988,9 +4130,86 @@ export default function App() {
                   : "Preflight ready"}
           </button>
           <span className="text-ink-500">·</span>
+          <button
+            type="button"
+            onClick={() => setRevisionsOpen(true)}
+            className="hidden sm:inline-flex items-center gap-1 rounded border border-slate-300/80 dark:border-white/15 bg-slate-100/80 dark:bg-white/[0.05] px-1.5 py-0.5 text-[10px] text-ink-300 hover:bg-sky-50 hover:text-sky-800 dark:hover:bg-sky-400/15 dark:hover:text-sky-200"
+            title="Project Revisions & Diff"
+          >
+            <History size={10} /> Rev
+          </button>
+          <button
+            type="button"
+            onClick={() => setCommandPaletteOpen(true)}
+            className="hidden sm:inline-flex items-center gap-1 rounded border border-slate-300/80 dark:border-white/15 bg-slate-100/80 dark:bg-white/[0.05] px-1.5 py-0.5 text-[10px] text-ink-300 hover:bg-sky-50 hover:text-sky-800 dark:hover:bg-sky-400/15 dark:hover:text-sky-200"
+            title="Open Command Palette (Ctrl+K)"
+          >
+            Ctrl+K
+          </button>
+          <button
+            type="button"
+            onClick={() => setShortcutsOpen(true)}
+            className="hidden sm:inline-flex items-center justify-center rounded border border-slate-300/80 dark:border-white/15 bg-slate-100/80 dark:bg-white/[0.05] px-1.5 py-0.5 text-[10px] text-ink-300 hover:bg-sky-50 hover:text-sky-800 dark:hover:bg-sky-400/15 dark:hover:text-sky-200"
+            title="Keyboard Shortcuts (?)"
+            aria-label="Keyboard shortcuts"
+          >
+            ?
+          </button>
+          <span className="text-ink-500 hidden sm:inline">·</span>
           <span className="text-ink-400">{isDirty ? "Autosaving…" : `Saved ${lastSavedLabel}`}</span>
         </div>
       </footer>
+
+      <CommandPaletteModal
+        open={commandPaletteOpen}
+        onClose={() => setCommandPaletteOpen(false)}
+        items={commandPaletteItems}
+      />
+      <KeyboardShortcutsModal
+        open={shortcutsOpen}
+        onClose={() => setShortcutsOpen(false)}
+      />
+      <RevisionHistoryModal
+        open={revisionsOpen}
+        onClose={() => setRevisionsOpen(false)}
+        scope={activeUserId}
+        project={project}
+        cabinets={cabinets}
+        panels={panels}
+        settings={settings}
+        onRestore={(snap) => {
+          if (historyBurstTimerRef.current !== null) {
+            window.clearTimeout(historyBurstTimerRef.current);
+            historyBurstTimerRef.current = null;
+          }
+          const currentSnap = cloneSnap({ cabinets: stateRef.current.cabinets, project: stateRef.current.project });
+          globalPastRef.current = [...globalPastRef.current.slice(-34), currentSnap];
+          globalFutureRef.current = [];
+          skipHistoryRef.current = true;
+          const nextCabs = (snap.cabinets ?? []).map(migrateCabinet);
+          const nextProj = sanitizeProject({
+            ...defaultProject(),
+            ...snap.project,
+            panels: Array.isArray(snap.panels) ? snap.panels.map(migratePanel) : (snap.project?.panels ?? []),
+          });
+          settledHistoryRef.current = cloneSnap({ cabinets: nextCabs, project: nextProj });
+          setCabinetsState(nextCabs);
+          setProjectState(nextProj);
+          if (snap.settings) setSettingsState(migrateSettings(snap.settings));
+          setSelectedId((cur) => (cur && nextCabs.some((c) => c.id === cur) ? cur : (nextCabs[0]?.id ?? null)));
+          setHistoryCounts({ past: globalPastRef.current.length, future: 0 });
+        }}
+      />
+      <SyncConflictBanner
+        conflicts={syncConflicts}
+        onKeepLocal={(cabId) => setSyncConflicts((prev) => prev.filter((c) => c.cabinetId !== cabId))}
+        onAcceptRemote={(cf) => {
+          setCabinetsState((prev) => prev.map((c) => (c.id === cf.cabinetId ? migrateCabinet(cf.remoteCab) : c)));
+          lastLocalCabEditRef.current.delete(cf.cabinetId);
+          setSyncConflicts((prev) => prev.filter((c) => c.cabinetId !== cf.cabinetId));
+          showToast(`Accepted remote changes to ${cf.cabinetName}`, "ok");
+        }}
+      />
     </div>
   );
 }
