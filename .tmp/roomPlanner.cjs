@@ -193,7 +193,25 @@ var SYNTEC_E60_VERIFIED_MACHINE_ID = "syntec-e60-atc-verified";
 var SYNTEC_E60_ATC_MACHINE_ID = "syntec-e60-atc-12";
 var ATC_DRILL_UNIT_MACHINE_ID = "atc-12-extension-drill-unit";
 var IZZAT_MACHINE_PROFILE_ID = "syntec-izzat-12";
+var IZZAT_T5_DRILL_TOOL_NUMBER = 5;
 var QARNAWI_MACHINE_PROFILE_ID = "syntec-qarnawi-20";
+function createIzzatEmptyT5Slot() {
+  return {
+    toolNumber: IZZAT_T5_DRILL_TOOL_NUMBER,
+    toolId: "TL-05-EMPTY",
+    name: "Empty (Spare)",
+    kind: "router",
+    toolShape: "unknown",
+    holderInfo: "Removed \u2014 holes \u2264 6 mm use T4 (\xD84 mm)",
+    enabled: false,
+    diameter: 0,
+    maxStepDown: 0,
+    stepOverPercent: 30,
+    spindleSpeed: 0,
+    feedRate: 0,
+    plungeRate: 0
+  };
+}
 function buildFullCabinet12ToolRack() {
   const allMat = ["plywood", "mdf", "back"];
   return [
@@ -428,7 +446,9 @@ function createAtcWithDrillUnitPreset(id = ATC_DRILL_UNIT_MACHINE_ID) {
   };
 }
 function createIzzat12ToolPreset(id = IZZAT_MACHINE_PROFILE_ID) {
-  const tools = buildFullCabinet12ToolRack();
+  const tools = buildFullCabinet12ToolRack().map(
+    (t) => t.toolNumber === IZZAT_T5_DRILL_TOOL_NUMBER ? createIzzatEmptyT5Slot() : t
+  );
   const primaryCut = tools.find((t) => t.toolNumber === 4);
   return {
     id,
@@ -456,7 +476,7 @@ function createIzzat12ToolPreset(id = IZZAT_MACHINE_PROFILE_ID) {
       workAreaTravel: "configured",
       toolChangerSlots: "confirmed"
     },
-    machineNotes: "\u0639\u0632\u0627\u062A \u0627\u0628\u0648 \u0631\u064A\u0627\u0634 shared Syntec controller \xB7 1220\xD73050 mm bed \xB7 12-Tool ATC \xB7 Locked Bottom Z0 (Z0.0000 final cut) \xB7 Safe Z25 / Park Z120 / Home X0 Y3050 \xB7 T4 (4.000 mm) default.",
+    machineNotes: "\u0639\u0632\u0627\u062A \u0627\u0628\u0648 \u0631\u064A\u0627\u0634 shared Syntec controller \xB7 1220\xD73050 mm bed \xB7 12-Tool ATC \xB7 Locked Bottom Z0 (Z0.0000 final cut) \xB7 Safe Z70 / Park Z120 / Home X0 Y3050 \xB7 T4 (4.000 mm) handles all holes \u2264 6 mm (incl. \xD84.9 mm shelf/slide & \xD86 mm drawer connectors) \xB7 T5 empty/disabled.",
     postDialectId: "syntec-e60-atc",
     customConfigured: true,
     controller: "syntec-atc",
@@ -566,13 +586,16 @@ var WORKSHOP_165_SNAPSHOT = {
   holeDiameter: 4.9,
   slideHoleDiameter: 4.9,
   railHoleDiameter: 4,
+  railHoleTopOffset1: 70,
+  railHoleTopOffset2: 102,
+  railHoleDepth: 1,
   kickHeight: 115,
   shelfHoleCenter: 39,
   shelfHoleSpacing: 32,
   shelfHolesPerSide: 3,
   shelfFrontSetback: 5,
   shelfIncrease: 0.5,
-  slotWidth: 18.5,
+  slotWidth: 18,
   slotFromFront: 80,
   kickInNesting: true,
   clampHoles: false,
@@ -587,6 +610,9 @@ var QARNAWI_WORKSHOP_SNAPSHOT = {
   holeDiameter: 4.9,
   slideHoleDiameter: 4.9,
   railHoleDiameter: 4,
+  railHoleTopOffset1: 70,
+  railHoleTopOffset2: 102,
+  railHoleDepth: 1,
   kickHeight: 115,
   shelfGapMin: 400,
   shelfGapMax: 450,
@@ -693,7 +719,7 @@ function defaultManufacturingMethods() {
         topPriority: "overpass",
         bottomPriority: "overpass",
         backMode: "applied",
-        carcassDepthMode: "deduct-back-only",
+        carcassDepthMode: "deduct-front-and-back",
         backGrooveDepthMm: 8,
         backRearClearanceMm: 12,
         plinthMode: "separate-box",
@@ -956,6 +982,7 @@ var DEFAULT_LABEL_FIELDS = {
   sheetNo: true,
   partNo: true,
   projectName: false,
+  groupName: true,
   cabinetName: true,
   partName: true,
   rotation: true,
@@ -998,6 +1025,7 @@ var DEFAULT_LABEL_TEMPLATE = {
 var DEFAULT_DXF_LABEL_OPTIONS = {
   enabled: true,
   cabName: true,
+  groupName: true,
   partName: true,
   dimensions: true,
   material: true,
@@ -1040,6 +1068,9 @@ var DEFAULT_SETTINGS = {
   holeDiameter: 4.9,
   slideHoleDiameter: 4.9,
   railHoleDiameter: 4,
+  railHoleTopOffset1: 70,
+  railHoleTopOffset2: 102,
+  railHoleDepth: 1,
   shelfGapMin: 300,
   shelfGapMax: 350,
   shelfGapTarget: 325,
@@ -1103,6 +1134,7 @@ var DEFAULT_SETTINGS = {
   hiddenFrontInset: 30,
   kickInNesting: true,
   kickFitExistingSheets: true,
+  spareKickFillEnabled: true,
   qarnawiSpareKick115Fill: true,
   clampHoles: true,
   plyMaterials: defaultPlyMaterials(),
@@ -1200,7 +1232,16 @@ var DEFAULT_SETTINGS = {
   offcutLibrary: [],
   useSavedOffcuts: false,
   dxfLabelOptions: { ...DEFAULT_DXF_LABEL_OPTIONS },
-  labelTemplate: { ...DEFAULT_LABEL_TEMPLATE, fields: { ...DEFAULT_LABEL_FIELDS } }
+  labelTemplate: { ...DEFAULT_LABEL_TEMPLATE, fields: { ...DEFAULT_LABEL_FIELDS } },
+  edgeBandDeductionEnabled: false,
+  edgeBandThicknessMm: 1,
+  shelfPinDepth: 12,
+  slideHoleDepth: 12,
+  drawerCornerHoleDepth: 10,
+  linearSlotOverhangMm: 3,
+  drawerGrooveOverhangMm: 3,
+  drawerSideLengthMode: "auto",
+  drawerSideExtraLengthMm: 25
 };
 var DEFAULT_SLIDE_CM = 50;
 var DRAWER_HOLE_PATTERNS = {
@@ -1297,20 +1338,20 @@ var mkColumn = (p) => ({
   ...p
 });
 var TYPE_META = {
-  custom: { label: "Custom Cabinet", desc: "Blank cabinet \u2014 configure everything", dims: [600, 720, 560], kick: true, kitchen: false },
-  base: { label: "Base Unit", desc: "Floor unit with toe kick", dims: [600, 720, 560], kick: true, kitchen: true },
-  doorBase: { label: "Door Base", desc: "Floor unit with double doors and shelf", dims: [600, 720, 560], kick: true, kitchen: true },
-  sinkBase: { label: "Sink Base", desc: "Double-door floor unit with clear interior", dims: [900, 720, 560], kick: true, kitchen: true },
-  cooktopBase: { label: "Cooktop Drawer Base", desc: "Shallow top drawer and two deep drawers", dims: [800, 720, 560], kick: true, kitchen: true },
-  wall: { label: "Wall Unit", desc: "No kick, wall hung", dims: [600, 720, 350], kick: false, kitchen: true },
-  openWall: { label: "Open Wall Shelves", desc: "Wall-mounted open shelving", dims: [600, 720, 350], kick: false, kitchen: true },
-  tall: { label: "Tall Unit", desc: "Pantry / oven housing", dims: [600, 2100, 560], kick: true, kitchen: true },
-  fridgeHousing: { label: "Refrigerator Housing", desc: "Full-height appliance opening with top storage", dims: [900, 2100, 650], kick: true, kitchen: true },
-  cornerBase: { label: "Corner Base", desc: "5-sided pentagon footprint", dims: [900, 720, 900], kick: true, kitchen: true },
-  cornerWall: { label: "Corner Wall", desc: "5-sided, wall hung", dims: [700, 720, 700], kick: false, kitchen: true },
-  baseDoorFixed: { label: "Base + Door & Fixed", desc: "Door over fixed panel", dims: [600, 720, 560], kick: true, kitchen: false },
-  L: { label: "L Cabinet", desc: "Side panels notched at top-front corner", dims: [600, 720, 560], kick: true, kitchen: true },
-  C: { label: "C Cabinet", desc: "Side panels with top + mid notches", dims: [600, 720, 560], kick: true, kitchen: true }
+  custom: { label: "Custom", desc: "Flexible blank cabinet \u2014 build any layout", dims: [600, 720, 560], kick: true, kitchen: false },
+  base: { label: "Bottom", desc: "Floor cabinet with toe kick", dims: [600, 720, 560], kick: true, kitchen: true },
+  doorBase: { label: "Bottom (Doors)", desc: "Floor cabinet with double doors and shelf", dims: [600, 720, 560], kick: true, kitchen: true },
+  sinkBase: { label: "Sink", desc: "Bottom sink cabinet with clear plumbing space", dims: [900, 720, 560], kick: true, kitchen: true },
+  cooktopBase: { label: "Cooktop", desc: "Bottom drawer unit for stove or cooktop", dims: [800, 720, 560], kick: true, kitchen: true },
+  wall: { label: "Top", desc: "Wall-hung upper cabinet (no toe kick)", dims: [600, 720, 350], kick: false, kitchen: true },
+  openWall: { label: "Top (Open Shelf)", desc: "Wall-hung open shelving unit", dims: [600, 720, 350], kick: false, kitchen: true },
+  tall: { label: "Tall", desc: "Full-height pantry or oven tower", dims: [600, 2100, 560], kick: true, kitchen: true },
+  fridgeHousing: { label: "Fridge", desc: "Full-height fridge enclosure with top storage", dims: [900, 2100, 650], kick: true, kitchen: true },
+  cornerBase: { label: "Corner Bottom", desc: "5-sided floor corner cabinet", dims: [900, 720, 900], kick: true, kitchen: true },
+  cornerWall: { label: "Corner Top", desc: "5-sided wall-hung corner cabinet", dims: [700, 720, 700], kick: false, kitchen: true },
+  baseDoorFixed: { label: "Bottom (Door + Fixed)", desc: "Bottom cabinet with door over fixed panel", dims: [600, 720, 560], kick: true, kitchen: false },
+  L: { label: "L-Notch", desc: "Side panels notched at top-front corner", dims: [600, 720, 560], kick: true, kitchen: true },
+  C: { label: "C-Notch", desc: "Side panels with top and mid notches", dims: [600, 720, 560], kick: true, kitchen: true }
 };
 var DEFAULT_CUTS = {
   lCutW: 27,

@@ -171,7 +171,25 @@ var SYNTEC_E60_VERIFIED_MACHINE_ID = "syntec-e60-atc-verified";
 var SYNTEC_E60_ATC_MACHINE_ID = "syntec-e60-atc-12";
 var ATC_DRILL_UNIT_MACHINE_ID = "atc-12-extension-drill-unit";
 var IZZAT_MACHINE_PROFILE_ID = "syntec-izzat-12";
+var IZZAT_T5_DRILL_TOOL_NUMBER = 5;
 var QARNAWI_MACHINE_PROFILE_ID = "syntec-qarnawi-20";
+function createIzzatEmptyT5Slot() {
+  return {
+    toolNumber: IZZAT_T5_DRILL_TOOL_NUMBER,
+    toolId: "TL-05-EMPTY",
+    name: "Empty (Spare)",
+    kind: "router",
+    toolShape: "unknown",
+    holderInfo: "Removed \u2014 holes \u2264 6 mm use T4 (\xD84 mm)",
+    enabled: false,
+    diameter: 0,
+    maxStepDown: 0,
+    stepOverPercent: 30,
+    spindleSpeed: 0,
+    feedRate: 0,
+    plungeRate: 0
+  };
+}
 function buildFullCabinet12ToolRack() {
   const allMat = ["plywood", "mdf", "back"];
   return [
@@ -406,7 +424,9 @@ function createAtcWithDrillUnitPreset(id = ATC_DRILL_UNIT_MACHINE_ID) {
   };
 }
 function createIzzat12ToolPreset(id = IZZAT_MACHINE_PROFILE_ID) {
-  const tools = buildFullCabinet12ToolRack();
+  const tools = buildFullCabinet12ToolRack().map(
+    (t) => t.toolNumber === IZZAT_T5_DRILL_TOOL_NUMBER ? createIzzatEmptyT5Slot() : t
+  );
   const primaryCut = tools.find((t) => t.toolNumber === 4);
   return {
     id,
@@ -434,7 +454,7 @@ function createIzzat12ToolPreset(id = IZZAT_MACHINE_PROFILE_ID) {
       workAreaTravel: "configured",
       toolChangerSlots: "confirmed"
     },
-    machineNotes: "\u0639\u0632\u0627\u062A \u0627\u0628\u0648 \u0631\u064A\u0627\u0634 shared Syntec controller \xB7 1220\xD73050 mm bed \xB7 12-Tool ATC \xB7 Locked Bottom Z0 (Z0.0000 final cut) \xB7 Safe Z25 / Park Z120 / Home X0 Y3050 \xB7 T4 (4.000 mm) default.",
+    machineNotes: "\u0639\u0632\u0627\u062A \u0627\u0628\u0648 \u0631\u064A\u0627\u0634 shared Syntec controller \xB7 1220\xD73050 mm bed \xB7 12-Tool ATC \xB7 Locked Bottom Z0 (Z0.0000 final cut) \xB7 Safe Z70 / Park Z120 / Home X0 Y3050 \xB7 T4 (4.000 mm) handles all holes \u2264 6 mm (incl. \xD84.9 mm shelf/slide & \xD86 mm drawer connectors) \xB7 T5 empty/disabled.",
     postDialectId: "syntec-e60-atc",
     customConfigured: true,
     controller: "syntec-atc",
@@ -783,13 +803,16 @@ var WORKSHOP_165_SNAPSHOT = {
   holeDiameter: 4.9,
   slideHoleDiameter: 4.9,
   railHoleDiameter: 4,
+  railHoleTopOffset1: 70,
+  railHoleTopOffset2: 102,
+  railHoleDepth: 1,
   kickHeight: 115,
   shelfHoleCenter: 39,
   shelfHoleSpacing: 32,
   shelfHolesPerSide: 3,
   shelfFrontSetback: 5,
   shelfIncrease: 0.5,
-  slotWidth: 18.5,
+  slotWidth: 18,
   slotFromFront: 80,
   kickInNesting: true,
   clampHoles: false,
@@ -804,6 +827,9 @@ var QARNAWI_WORKSHOP_SNAPSHOT = {
   holeDiameter: 4.9,
   slideHoleDiameter: 4.9,
   railHoleDiameter: 4,
+  railHoleTopOffset1: 70,
+  railHoleTopOffset2: 102,
+  railHoleDepth: 1,
   kickHeight: 115,
   shelfGapMin: 400,
   shelfGapMax: 450,
@@ -910,7 +936,7 @@ function defaultManufacturingMethods() {
         topPriority: "overpass",
         bottomPriority: "overpass",
         backMode: "applied",
-        carcassDepthMode: "deduct-back-only",
+        carcassDepthMode: "deduct-front-and-back",
         backGrooveDepthMm: 8,
         backRearClearanceMm: 12,
         plinthMode: "separate-box",
@@ -1037,7 +1063,7 @@ function migrateManufacturingMethods(raw) {
         topPriority: item.structure?.topPriority === "overpass" ? "overpass" : "underpass",
         bottomPriority: item.structure?.bottomPriority === "overpass" ? "overpass" : "underpass",
         backMode: item.structure?.backMode === "grooved" || item.structure?.backMode === "rabbeted" || item.structure?.backMode === "inset" ? item.structure.backMode : "applied",
-        carcassDepthMode: item.structure?.carcassDepthMode === "deduct-back-only" ? "deduct-back-only" : item.structure?.carcassDepthMode === "deduct-front-and-back" ? "deduct-front-and-back" : matchingBuiltin.structure.carcassDepthMode ?? "deduct-front-and-back",
+        carcassDepthMode: item.id === IZZAT_METHOD_ID || item.id === QARNAWI_METHOD_ID || item.id === DEFAULT_METHOD_ID || item.id === WORKSHOP_METHOD_ID ? "deduct-front-and-back" : item.structure?.carcassDepthMode === "deduct-back-only" ? "deduct-back-only" : item.structure?.carcassDepthMode === "deduct-front-and-back" ? "deduct-front-and-back" : matchingBuiltin.structure.carcassDepthMode ?? "deduct-front-and-back",
         backGrooveDepthMm: Number.isFinite(item.structure?.backGrooveDepthMm) ? Math.max(4, Math.min(14, Number(item.structure.backGrooveDepthMm))) : matchingBuiltin.structure.backGrooveDepthMm,
         backRearClearanceMm: Number.isFinite(item.structure?.backRearClearanceMm) ? Math.max(0, Math.min(40, Number(item.structure.backRearClearanceMm))) : matchingBuiltin.structure.backRearClearanceMm,
         plinthMode: item.structure?.plinthMode === "integrated-sides" || item.structure?.plinthMode === "legs" ? item.structure.plinthMode : "separate-box",
@@ -1067,7 +1093,12 @@ function migrateManufacturingMethods(raw) {
               holeDiameter: rawWs.holeDiameter ?? 4.9,
               slideHoleDiameter: rawWs.slideHoleDiameter ?? 4.9,
               railHoleDiameter: rawWs.railHoleDiameter == null || Math.abs(rawWs.railHoleDiameter - 4.02) < 5e-3 ? 4 : rawWs.railHoleDiameter,
+              railHoleTopOffset1: rawWs.railHoleTopOffset1 ?? 70,
+              railHoleTopOffset2: rawWs.railHoleTopOffset2 ?? 102,
+              railHoleDepth: rawWs.railHoleDepth ?? 1,
               kickHeight: rawWs.kickHeight ?? 115,
+              slotWidth: rawWs.slotWidth == null || rawWs.slotWidth === 18.5 ? 18 : rawWs.slotWidth,
+              slotFromFront: rawWs.slotFromFront ?? 80,
               kickInNesting: true
             }
           };
@@ -1080,7 +1111,12 @@ function migrateManufacturingMethods(raw) {
               holeDiameter: rawWs.holeDiameter ?? 4.9,
               slideHoleDiameter: rawWs.slideHoleDiameter ?? 4.9,
               railHoleDiameter: rawWs.railHoleDiameter == null || Math.abs(rawWs.railHoleDiameter - 4.02) < 5e-3 ? 4 : rawWs.railHoleDiameter,
+              railHoleTopOffset1: rawWs.railHoleTopOffset1 ?? 70,
+              railHoleTopOffset2: rawWs.railHoleTopOffset2 ?? 102,
+              railHoleDepth: rawWs.railHoleDepth ?? 1,
               kickHeight: rawWs.kickHeight ?? 115,
+              slotWidth: rawWs.slotWidth == null || rawWs.slotWidth === 18.5 ? 18 : rawWs.slotWidth,
+              slotFromFront: rawWs.slotFromFront ?? 80,
               kickInNesting: true
             }
           };
@@ -1104,6 +1140,7 @@ var DEFAULT_LABEL_FIELDS = {
   sheetNo: true,
   partNo: true,
   projectName: false,
+  groupName: true,
   cabinetName: true,
   partName: true,
   rotation: true,
@@ -1151,6 +1188,7 @@ function resolveLabelTemplate(raw) {
     sheetNo: rawFields?.sheetNo ?? DEFAULT_LABEL_FIELDS.sheetNo,
     partNo: rawFields?.partNo ?? DEFAULT_LABEL_FIELDS.partNo,
     projectName: rawFields?.projectName ?? DEFAULT_LABEL_FIELDS.projectName,
+    groupName: rawFields?.groupName ?? DEFAULT_LABEL_FIELDS.groupName ?? true,
     cabinetName: rawFields?.cabinetName ?? DEFAULT_LABEL_FIELDS.cabinetName,
     partName: rawFields?.partName ?? DEFAULT_LABEL_FIELDS.partName,
     rotation: rawFields?.rotation ?? DEFAULT_LABEL_FIELDS.rotation,
@@ -1194,6 +1232,7 @@ function resolveLabelTemplate(raw) {
 var DEFAULT_DXF_LABEL_OPTIONS = {
   enabled: true,
   cabName: true,
+  groupName: true,
   partName: true,
   dimensions: true,
   material: true,
@@ -1286,6 +1325,9 @@ function migrateSettings(raw) {
         const merged = { ...fb, ...savedTool ?? {}, toolNumber };
         if (merged.toolNumber === 6 && (merged.toolId === "TL-06-BALL6" || merged.toolShape === "ball-nose" && merged.name === "T6 Ball Nose \xD86mm")) {
           return createFlat6mmT6Slot();
+        }
+        if (profile2.id === IZZAT_MACHINE_PROFILE_ID && merged.toolNumber === 5 && (merged.toolId === "TL-05-DRILL49" || merged.toolId === "TL-05-UP5" || merged.kind === "drill" && Math.abs(merged.diameter - 4.9) <= 0.15 || merged.kind === "router" && merged.toolShape === "upcut" && merged.name === "T5 Upcut Groove \xD85mm" && Math.abs(merged.diameter - 5) <= 0.05)) {
+          return createIzzatEmptyT5Slot();
         }
         return merged;
       });
@@ -1465,9 +1507,14 @@ function migrateSettings(raw) {
     holeToolNumber: savedCncSimulation?.tooling4635MigratedV1 && typeof savedCncSimulation?.holeToolNumber === "number" && savedCncSimulation.holeToolNumber > 0 ? savedCncSimulation.holeToolNumber : void 0,
     drawerGrooveToolNumber: savedCncSimulation?.tooling4635MigratedV1 && typeof savedCncSimulation?.drawerGrooveToolNumber === "number" && savedCncSimulation.drawerGrooveToolNumber > 0 ? savedCncSimulation.drawerGrooveToolNumber : void 0,
     linearGrooveToolNumber: savedCncSimulation?.tooling4635MigratedV1 && typeof savedCncSimulation?.linearGrooveToolNumber === "number" && savedCncSimulation.linearGrooveToolNumber > 0 ? savedCncSimulation.linearGrooveToolNumber : void 0,
-    cutToolNumber: savedCncSimulation?.tooling4635MigratedV1 && typeof savedCncSimulation?.cutToolNumber === "number" && savedCncSimulation.cutToolNumber > 0 ? savedCncSimulation.cutToolNumber : void 0
+    cutToolNumber: savedCncSimulation?.tooling4635MigratedV1 && typeof savedCncSimulation?.cutToolNumber === "number" && savedCncSimulation.cutToolNumber > 0 ? savedCncSimulation.cutToolNumber : void 0,
+    shelfDrawerHoleToolChoice: "t4"
   };
+  base.edgeBandDeductionEnabled = base.edgeBandDeductionEnabled === true;
+  base.edgeBandThicknessMm = typeof base.edgeBandThicknessMm === "number" && Number.isFinite(base.edgeBandThicknessMm) && base.edgeBandThicknessMm >= 0 && base.edgeBandThicknessMm <= 5 ? Math.round(base.edgeBandThicknessMm * 100) / 100 : 1;
   for (const profile2 of base.machineProfiles) {
+    profile2.kerfOffsetMm = typeof profile2.kerfOffsetMm === "number" && Number.isFinite(profile2.kerfOffsetMm) ? Math.max(-0.5, Math.min(0.5, Math.round(profile2.kerfOffsetMm * 100) / 100)) : 0;
+    profile2.holeDiameterOffsetMm = typeof profile2.holeDiameterOffsetMm === "number" && Number.isFinite(profile2.holeDiameterOffsetMm) ? Math.max(-0.5, Math.min(0.5, Math.round(profile2.holeDiameterOffsetMm * 100) / 100)) : 0;
     let activeCutTool = profile2.tools.find(
       (tool) => tool.toolNumber === profile2.activeCutToolNumber && tool.enabled && tool.kind === "router"
     );
@@ -1702,12 +1749,53 @@ function migrateSettings(raw) {
     base.kickInNesting = true;
   }
   if (base.activeMethodId === IZZAT_METHOD_ID || base.activeMethodId === QARNAWI_METHOD_ID) {
-    base.holeDiameter = 4.9;
-    base.slideHoleDiameter = 4.9;
+    if (raw?.holeDiameter == null || !Number.isFinite(raw.holeDiameter) || raw.holeDiameter <= 0) {
+      base.holeDiameter = 4.9;
+    }
+    if (raw?.slideHoleDiameter == null || !Number.isFinite(raw.slideHoleDiameter) || raw.slideHoleDiameter <= 0) {
+      base.slideHoleDiameter = 4.9;
+    }
     base.railHoleDiameter = raw?.railHoleDiameter == null || Math.abs(raw.railHoleDiameter - 4.02) < 5e-3 ? 4 : raw.railHoleDiameter;
     if (raw?.kickHeight == null || raw.kickHeight === 100) base.kickHeight = 115;
+    if (raw?.slotWidth == null || raw.slotWidth === 18.5) base.slotWidth = 18;
+  }
+  if (raw?.shelfPinDepth == null || !Number.isFinite(raw.shelfPinDepth) || raw.shelfPinDepth <= 0) {
+    base.shelfPinDepth = 12;
+  }
+  if (raw?.slideHoleDepth == null || !Number.isFinite(raw.slideHoleDepth) || raw.slideHoleDepth <= 0) {
+    base.slideHoleDepth = 12;
+  }
+  if (raw?.drawerCornerHoleDepth == null || !Number.isFinite(raw.drawerCornerHoleDepth) || raw.drawerCornerHoleDepth <= 0) {
+    base.drawerCornerHoleDepth = 10;
+  }
+  if (raw?.linearSlotOverhangMm == null || !Number.isFinite(raw.linearSlotOverhangMm) || raw.linearSlotOverhangMm < 0) {
+    base.linearSlotOverhangMm = 3;
+  }
+  if (raw?.drawerGrooveOverhangMm == null || !Number.isFinite(raw.drawerGrooveOverhangMm) || raw.drawerGrooveOverhangMm < 0) {
+    base.drawerGrooveOverhangMm = 3;
+  }
+  if (raw?.drawerSideLengthMode !== "auto" && raw?.drawerSideLengthMode !== "boxDepth" && raw?.drawerSideLengthMode !== "slidePlusExtra") {
+    base.drawerSideLengthMode = "auto";
+  }
+  if (raw?.drawerSideExtraLengthMm == null || !Number.isFinite(raw.drawerSideExtraLengthMm)) {
+    base.drawerSideExtraLengthMm = 25;
+  }
+  if (raw?.edgeBandDeductionEnabled == null) {
+    base.edgeBandDeductionEnabled = false;
+  }
+  if (raw?.edgeBandThicknessMm == null || !Number.isFinite(raw.edgeBandThicknessMm) || raw.edgeBandThicknessMm < 0) {
+    base.edgeBandThicknessMm = 1;
   }
   if (raw?.railHoleDiameter == null || Math.abs(raw.railHoleDiameter - 4.02) < 5e-3) base.railHoleDiameter = 4;
+  if (raw?.railHoleTopOffset1 == null || !Number.isFinite(raw.railHoleTopOffset1) || raw.railHoleTopOffset1 < 8) {
+    base.railHoleTopOffset1 = 70;
+  }
+  if (raw?.railHoleTopOffset2 == null || !Number.isFinite(raw.railHoleTopOffset2) || raw.railHoleTopOffset2 < 8) {
+    base.railHoleTopOffset2 = 102;
+  }
+  if (raw?.railHoleDepth == null || !Number.isFinite(raw.railHoleDepth) || raw.railHoleDepth <= 0) {
+    base.railHoleDepth = 1;
+  }
   if (raw?.cncSimulation?.grooveDepth == null || raw.cncSimulation.grooveDepth === 6) {
     base.cncSimulation.grooveDepth = 10;
   }
@@ -1727,6 +1815,7 @@ function migrateSettings(raw) {
   base.dxfLabelOptions = {
     enabled: rawDxf?.enabled ?? DEFAULT_DXF_LABEL_OPTIONS.enabled,
     cabName: rawDxf?.cabName ?? DEFAULT_DXF_LABEL_OPTIONS.cabName,
+    groupName: rawDxf?.groupName ?? DEFAULT_DXF_LABEL_OPTIONS.groupName ?? true,
     partName: rawDxf?.partName ?? DEFAULT_DXF_LABEL_OPTIONS.partName,
     dimensions: rawDxf?.dimensions ?? DEFAULT_DXF_LABEL_OPTIONS.dimensions,
     material: rawDxf?.material ?? DEFAULT_DXF_LABEL_OPTIONS.material,
@@ -1750,6 +1839,9 @@ var DEFAULT_SETTINGS = {
   holeDiameter: 4.9,
   slideHoleDiameter: 4.9,
   railHoleDiameter: 4,
+  railHoleTopOffset1: 70,
+  railHoleTopOffset2: 102,
+  railHoleDepth: 1,
   shelfGapMin: 300,
   shelfGapMax: 350,
   shelfGapTarget: 325,
@@ -1813,6 +1905,7 @@ var DEFAULT_SETTINGS = {
   hiddenFrontInset: 30,
   kickInNesting: true,
   kickFitExistingSheets: true,
+  spareKickFillEnabled: true,
   qarnawiSpareKick115Fill: true,
   clampHoles: true,
   plyMaterials: defaultPlyMaterials(),
@@ -1910,7 +2003,16 @@ var DEFAULT_SETTINGS = {
   offcutLibrary: [],
   useSavedOffcuts: false,
   dxfLabelOptions: { ...DEFAULT_DXF_LABEL_OPTIONS },
-  labelTemplate: { ...DEFAULT_LABEL_TEMPLATE, fields: { ...DEFAULT_LABEL_FIELDS } }
+  labelTemplate: { ...DEFAULT_LABEL_TEMPLATE, fields: { ...DEFAULT_LABEL_FIELDS } },
+  edgeBandDeductionEnabled: false,
+  edgeBandThicknessMm: 1,
+  shelfPinDepth: 12,
+  slideHoleDepth: 12,
+  drawerCornerHoleDepth: 10,
+  linearSlotOverhangMm: 3,
+  drawerGrooveOverhangMm: 3,
+  drawerSideLengthMode: "auto",
+  drawerSideExtraLengthMm: 25
 };
 function wastePctOf(S) {
   const v = Number(S?.bomWastePct);

@@ -123,6 +123,9 @@ import { buildUnifiedWorkshopAudit } from "./lib/workshopAudit";
 import { useI18n, type I18nKey } from "./lib/i18n";
 import { MethodsModal } from "./components/MethodsModal";
 import { StartModeModal } from "./components/StartModeModal";
+import { RoleChooserModal } from "./components/RoleChooserModal";
+import { EasyModeWorkspace } from "./components/EasyModeWorkspace";
+import { readStoredUiMode, writeStoredUiMode, type AppUiMode } from "./lib/easyMode";
 import { GuidedModeBar } from "./components/GuidedModeBar";
 import { toggleUiDensity, useGuidedMode, useUiDensity } from "./lib/density";
 import { getCabinetTypeLabel, WORKSHOP_TIPS } from "./lib/workshopTypes";
@@ -593,15 +596,18 @@ export default function App() {
   });
   const [gateClosable, setGateClosable] = useState(false);
 
-  // Trigger StartModeModal automatically on initial empty workspace once user gate is cleared
+  const [uiMode, setUiMode] = useState<AppUiMode>(() => readStoredUiMode() ?? "pro");
+  const [roleChooserOpen, setRoleChooserOpen] = useState<boolean>(() => readStoredUiMode() === null);
+
+  // Trigger StartModeModal automatically on initial empty workspace once user gate & role chooser are cleared
   useEffect(() => {
-    if (gateOpen || startPromptedRef.current) return;
+    if (gateOpen || roleChooserOpen || uiMode === "easy" || startPromptedRef.current) return;
     startPromptedRef.current = true;
     if (cabinets.length === 0 && panels.length === 0) {
       setStartModeIsNew(false);
       setStartModeOpen(true);
     }
-  }, [gateOpen, cabinets.length, panels.length]);
+  }, [gateOpen, roleChooserOpen, uiMode, cabinets.length, panels.length]);
 
   useEffect(() => {
     if (!menuOpen && !cadMenuOpen) return;
@@ -1745,35 +1751,45 @@ export default function App() {
     });
   };
 
-  const performShareLink = async () => {
-    const url = await buildShareUrl({
-      settings,
-      cabinets,
-      project,
-      customers,
-      library: library.filter((l) => !l.builtin),
-      grain,
-      rotation,
-      skipNest,
-      sizeOverride,
-      cutListOverrides,
-      manualSheetPlacements,
-    });
+  const performShareLink = async (): Promise<boolean> => {
     try {
-      await navigator.clipboard.writeText(url);
+      const url = await buildShareUrl({
+        settings,
+        cabinets,
+        project,
+        customers,
+        library: library.filter((l) => !l.builtin),
+        grain,
+        rotation,
+        skipNest,
+        sizeOverride,
+        cutListOverrides,
+        manualSheetPlacements,
+      });
+      if (url.length > 180000) {
+        showToast("This project is too large for a link. Download a .json file to share it instead.", "warn");
+        return false;
+      }
+      try {
+        await navigator.clipboard.writeText(url);
+      } catch {
+        const ta = document.createElement("textarea");
+        ta.value = url;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        ta.remove();
+      }
+      setShareFlash(true);
+      setTimeout(() => setShareFlash(false), 1800);
+      setMenuOpen(false);
+      setCadMenuOpen(null);
+      showToast("Offline project link copied to clipboard.", "ok");
+      return true;
     } catch {
-      const ta = document.createElement("textarea");
-      ta.value = url;
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand("copy");
-      ta.remove();
+      showToast("Could not create share link. Try downloading the project file instead.", "err");
+      return false;
     }
-    setShareFlash(true);
-    setTimeout(() => setShareFlash(false), 1800);
-    setMenuOpen(false);
-    setCadMenuOpen(null);
-    showToast("Offline project link copied to clipboard.", "ok");
   };
 
   const shareLink = () => {
@@ -2053,6 +2069,70 @@ export default function App() {
     return `${activeCab.name} (${TYPE_META[activeCab.type].label})`;
   })();
 
+  const handleSelectMode = (mode: AppUiMode, remember: boolean) => {
+    setUiMode(mode);
+    setRoleChooserOpen(false);
+    if (remember) writeStoredUiMode(mode);
+    if (mode === "easy") {
+      showToast("Switched to Easy Mode", "ok");
+    }
+  };
+
+  if (uiMode === "easy" && !gateOpen && !roleChooserOpen) {
+    return (
+      <>
+        <EasyModeWorkspace
+          cabinets={cabinets}
+          settings={settings}
+          project={project}
+          room={migrateRoomConfig(project.room)}
+          selectedId={selectedId}
+          onSelectCabinet={setSelectedId}
+          onSetCabinets={(next) => setCabinetsState(next)}
+          onSetProject={(next) => setProjectState(next)}
+          onSetSettings={(next) => setSettingsState(next)}
+          onSwitchToPro={() => {
+            setUiMode("pro");
+            writeStoredUiMode("pro");
+            showToast("Switched to Pro Workshop", "ok");
+          }}
+          onShareLink={performShareLink}
+          onUndo={performGlobalUndo}
+          onRedo={performGlobalRedo}
+          canUndo={historyCounts.past > 0}
+          canRedo={historyCounts.future > 0}
+          onToast={(msg, tone) => showToast(msg, tone ?? "ok")}
+        />
+        {toast && (
+          <div
+            role="status"
+            className={`fixed bottom-20 left-1/2 -translate-x-1/2 z-[140] flex items-center gap-2 rounded-lg border px-3.5 py-2 text-xs font-medium shadow-lg ${
+              toast.tone === "err"
+                ? "border-red-300 bg-red-50 text-red-900 dark:border-red-400/35 dark:bg-red-950 dark:text-red-100"
+                : toast.tone === "warn"
+                  ? "border-orange-300 bg-orange-50 text-orange-900 dark:border-orange-400/35 dark:bg-orange-950 dark:text-orange-100"
+                  : "border-emerald-300 bg-emerald-50 text-emerald-900 dark:border-emerald-400/35 dark:bg-emerald-950 dark:text-emerald-100"
+            }`}
+          >
+            {toast.tone === "err" ? <AlertTriangle size={13} /> : <CheckCircle2 size={13} />}
+            <span>{toast.text}</span>
+          </div>
+        )}
+        <input
+          ref={fileRef}
+          type="file"
+          accept=".json"
+          className="hidden"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            if (f) void loadProject(f);
+            e.target.value = "";
+          }}
+        />
+      </>
+    );
+  }
+
   return (
     <div
       className="h-dvh overflow-hidden flex flex-col bg-ink-950"
@@ -2087,6 +2167,18 @@ export default function App() {
         closable={gateClosable}
         onSelect={switchToUser}
         onCreate={handleCreateUser}
+      />
+
+      <RoleChooserModal
+        open={roleChooserOpen && !gateOpen}
+        onClose={() => setRoleChooserOpen(false)}
+        onChooseEasy={(remember) => handleSelectMode("easy", remember)}
+        onChoosePro={(remember) => handleSelectMode("pro", remember)}
+        onOpenProjectFile={() => {
+          setRoleChooserOpen(false);
+          fileRef.current?.click();
+        }}
+        closable={cabinets.length > 0}
       />
 
       <QuickAddWizardModal
@@ -2628,6 +2720,20 @@ export default function App() {
                 عربي
               </button>
             </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setUiMode("easy");
+                writeStoredUiMode("easy");
+                showToast("Switched to Easy Mode", "ok");
+              }}
+              title="Switch to simplified Easy Mode"
+              className="cad-toolbtn !px-2 !py-1 border border-slate-200 dark:border-white/[0.1] text-sky-700 dark:text-sky-300 whitespace-nowrap shrink-0"
+            >
+              <SlidersHorizontal size={13} />
+              <span className="hidden sm:inline">Easy Mode</span>
+            </button>
 
             <button
               type="button"

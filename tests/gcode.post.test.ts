@@ -26,7 +26,7 @@ import {
   generateCncSheetProgram,
   generateCncSheetToolpaths,
 } from "../src/lib/gcode";
-import { nestParts, NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, type Sheet } from "../src/lib/nesting";
+import { nestParts, NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, NEST_SHIFT_HEADROOM_MM, type Sheet } from "../src/lib/nesting";
 import type { Part } from "../src/types";
 import { generateCabinetParts, mergePieces, rotatePartManual, rotatePartOnce } from "../src/lib/model";
 import { estimatePartToolpath, generateToolpaths, type Toolpath, type ToolpathSetup } from "../src/lib/toolpath";
@@ -240,16 +240,18 @@ const sameOrderParts: Sheet = {
   ],
 };
 assert.deepEqual(cncSheetPartOrder(sameOrderParts), [1, 0], "smaller parts are cut first when origin distance ties");
-const nestedClampSheet = nestParts([part], DEFAULT_SETTINGS)[0].sheets[0];
+const originTestSettings = { ...DEFAULT_SETTINGS, spareKickFillEnabled: false };
+const nestedClampSheet = nestParts([part], originTestSettings)[0].sheets[0];
 const nestedPart = nestedClampSheet.placed[0];
-const nestedLeft = DEFAULT_SETTINGS.sheetMargin + nestedPart.x;
-const nestedBottom = DEFAULT_SETTINGS.sheetMargin + nestedPart.y;
+const nestedLeft = originTestSettings.sheetMargin + nestedPart.x;
+const nestedBottom = originTestSettings.sheetMargin + nestedPart.y;
 assert.ok(nestedLeft >= NEST_ORIGIN_EDGE_CLEARANCE, "Nesting offsets Left to 10mm when the sheet has room");
 assert.ok(nestedBottom >= NEST_ORIGIN_EDGE_CLEARANCE, "Nesting offsets Bottom to 10mm when the sheet has room");
-assert.ok(nestedClampSheet.sheetW - DEFAULT_SETTINGS.sheetMargin - nestedPart.x - nestedPart.w >= NEST_OTHER_EDGE_CLEARANCE, "the opposite X edge keeps at least 4mm clearance");
-assert.ok(nestedClampSheet.sheetH - DEFAULT_SETTINGS.sheetMargin - nestedPart.y - nestedPart.h >= NEST_OTHER_EDGE_CLEARANCE, "the opposite Y edge keeps at least 4mm clearance");
-assert.equal(nestedLeft, NEST_ORIGIN_EDGE_CLEARANCE, "Nesting starts at 10mm Left instead of centering the part");
-assert.equal(nestedBottom, NEST_ORIGIN_EDGE_CLEARANCE, "Nesting starts at 10mm Bottom instead of centering the part");
+assert.ok(nestedClampSheet.sheetW - originTestSettings.sheetMargin - nestedPart.x - nestedPart.w >= NEST_OTHER_EDGE_CLEARANCE, "the opposite X edge keeps at least 4mm clearance");
+assert.ok(nestedClampSheet.sheetH - originTestSettings.sheetMargin - nestedPart.y - nestedPart.h >= NEST_OTHER_EDGE_CLEARANCE, "the opposite Y edge keeps at least 4mm clearance");
+const expectedOriginOffset = Number((NEST_OTHER_EDGE_CLEARANCE + NEST_SHIFT_HEADROOM_MM).toFixed(2));
+assert.equal(nestedLeft, expectedOriginOffset, "Nesting starts at minEdge + 10mm headroom on Left instead of centering the part");
+assert.equal(nestedBottom, expectedOriginOffset, "Nesting starts at minEdge + 10mm headroom on Bottom instead of centering the part");
 const clampLocations = cncSheetClampHoleLocations(
   nestedClampSheet,
   DEFAULT_SETTINGS.sheetMargin,
@@ -529,12 +531,12 @@ const drawerSheetGroove = drawerSheetGrooves[drawerSheetGrooves.length - 1]!;
 const dXs = drawerSheetGroove.points!.map((p) => p[0]);
 const dYs = drawerSheetGroove.points!.map((p) => p[1]);
 assert.equal(drawerSheetGroove.closed, true, "drawer sheet outer area-clearance pass is a closed rectangular pocket ring");
-assert.deepEqual([Math.min(...dXs), Math.max(...dXs)], [6, 307],
-  "CNC sheet simulation uses the selected 300mm slide length +2.5mm in each direction along its modeled slide axis");
+assert.deepEqual([Math.min(...dXs), Math.max(...dXs)], [9, 304],
+  "CNC sheet simulation uses the modeled 293mm side length +3mm overhang in each direction along its slide axis");
 assert.deepEqual([
   Math.max(...dXs) - Math.min(...dXs) + drawerSheetGroove.toolDiameter,
   (Math.min(...dXs) + Math.max(...dXs)) / 2 - 10,
-], [305, 146.5], "the cutter envelope extends 2.5mm past each end of the selected slide length and remains centered");
+], [299, 146.5], "the cutter envelope extends 3mm past each end of the side length and remains centered");
 assert.ok(Math.abs(Math.min(...dYs) - 10 - 14) < 1e-8,
   "the outer pass edge aligns with the modeled across-axis groove edge");
 assert.deepEqual([drawerSheetGroove?.toolNumber, drawerSheetGroove?.depth], [4, Math.min(drawerSide.thickness, ATC_DRAWER_SLOT_DEPTH)],
@@ -553,8 +555,8 @@ const rotOuter = rotGrooves[rotGrooves.length - 1]!;
 const rYs = rotOuter.points!.map((p) => p[1]);
 assert.deepEqual(
   [Math.min(...rYs), Math.max(...rYs)],
-  [66, 367],
-  "rotated drawer sides keep the full selected slide groove (+2.5mm each direction) on its original axis",
+  [69, 364],
+  "rotated drawer sides keep the full side-length groove (+3mm overhang each direction) on its original axis",
 );
 const depthFixByLength = Object.fromEntries(AVAILABLE_DRAWER_DEPTHS.map((length, index) => [String(length), 4 + index * 2]));
 const slideSettings = {
@@ -575,10 +577,11 @@ for (const slideLengthCm of AVAILABLE_DRAWER_DEPTHS) {
   drawerCabinet.rows[0].columns[0].door = null;
   const generatedSide = generateCabinetParts(drawerCabinet, slideSettings)
     .find((candidate) => candidate.name.includes("Drawer side"));
+  const expectedSideLength = slideLengthCm * 10 - depthFixByLength[String(slideLengthCm)];
   assert.ok(generatedSide, `${slideLengthCm}cm hardware produces drawer sides`);
-  assert.equal(generatedSide.drawerSlideLengthMm, slideLengthCm * 10,
-    `${slideLengthCm}cm drawer side carries its selected nominal slide length into CNC machining`);
-  assert.equal(generatedSide.w, slideLengthCm * 10 - depthFixByLength[String(slideLengthCm)],
+  assert.equal(generatedSide.drawerSlideLengthMm, expectedSideLength,
+    `${slideLengthCm}cm drawer side carries its adjusted side length into CNC machining`);
+  assert.equal(generatedSide.w, expectedSideLength,
     `${slideLengthCm}cm slide generates its profile-adjusted drawer-side depth`);
     assert.equal(generatedSide.drawerSlideAxis, "x",
       `${slideLengthCm}cm slide groove starts on the generated drawer-depth axis`);
@@ -608,8 +611,8 @@ for (const slideLengthCm of AVAILABLE_DRAWER_DEPTHS) {
       const coords = slidePath.points.map((pt) => pt[sheetAxis]);
       const axisStart = Math.min(...coords) - 100 - 10;
       const axisEnd = Math.max(...coords) - 100 - 10;
-      assert.equal(axisEnd - axisStart + slidePath.toolDiameter, slideLengthCm * 10 + 5,
-        `${slideLengthCm}cm CNC groove cutter envelope extends 2.5mm past each end of the selected slide length`);
+      assert.equal(axisEnd - axisStart + slidePath.toolDiameter, slideSideLength + 6,
+        `${slideLengthCm}cm CNC groove cutter envelope extends 3mm past each end of the drawer side length`);
       assert.equal((axisStart + axisEnd) / 2, slideSideLength / 2,
         `${slideLengthCm}cm CNC groove is centered on the drawer side along the slide axis`);
     }
@@ -618,7 +621,7 @@ for (const slideLengthCm of AVAILABLE_DRAWER_DEPTHS) {
     ...drawerSideSheet,
     placed: [
       drawerSideSheet.placed[0],
-      { part: { ...part, name: "Neighboring panel", holes: [], grooves: [] }, x: 296, y: 0, w: 100, h: 100, rotated: false },
+      { part: { ...part, name: "Neighboring panel", holes: [], grooves: [] }, x: 295, y: 0, w: 100, h: 100, rotated: false },
     ],
   };
   const drawerSheetProgramResult = generateCncSheetProgram(

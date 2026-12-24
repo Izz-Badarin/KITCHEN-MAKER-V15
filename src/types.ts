@@ -437,6 +437,9 @@ export interface Cabinet {
   roomFinishColor?: string;
   /** Whether roomFinishColor styles only fronts/doors/covers ("fronts") or the whole cabinet ("all", default). */
   roomFinishScope?: "all" | "fronts";
+  /** Optional 3D showroom handle style & metallic finish override (display-only). */
+  handleStyle?: CabinetHandleStyle;
+  handleFinish?: CabinetHandleFinish;
   /**
    * Linear slot cut into the side panels (e.g. for a glass panel / track):
    * `cab.slotWidth ?? Settings.slotWidth` mm wide (default 18 mm) × full carcass height + 6 mm (+3 mm/end),
@@ -1482,7 +1485,16 @@ export interface RoomConfig {
   showCountertopIn3D: boolean;
   showDimensions?: boolean;
   roomColorMode?: "category" | "finish";
+  /** Optional 3D Showroom presentation preferences (persisted with project). */
+  showroomLighting?: ShowroomLightingMood;
+  showroomFloor?: ShowroomFloorMaterial;
+  showroomGrid?: boolean;
 }
+
+export type ShowroomLightingMood = "daylight" | "warm" | "gallery" | "dramatic";
+export type ShowroomFloorMaterial = "oak" | "concrete" | "limestone" | "slate";
+export type CabinetHandleStyle = "bar" | "knob" | "rail" | "none";
+export type CabinetHandleFinish = "steel" | "black" | "brass" | "champagne";
 
 export type CncHoldDownMode = "none" | "tabs" | "onion-skin" | "both";
 export type CncWorkOffset = "G54" | "G55" | "G56" | "G57" | "G58" | "G59";

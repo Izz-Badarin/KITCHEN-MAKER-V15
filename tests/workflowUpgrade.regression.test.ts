@@ -146,7 +146,8 @@ const mkRow = (h: number, columns: ColumnSpec[]): RowSpec => ({ id: `row-${++rSe
   const cab = makeCabinet("doorBase", 600, 720, 560, "InteractiveCab");
   cab.matId = settings.plyMaterials.find((m) => !m.solid)?.id ?? cab.matId;
   const parts = allParts([cab], settings);
-  const groups = nestParts(parts, settings);
+  const manualSettings = { ...settings, spareKickFillEnabled: false };
+  const groups = nestParts(parts, manualSettings);
   const plyGroup = groups.find((g) => g.material === "plywood")!;
   assert.ok(plyGroup && plyGroup.sheets.length >= 1);
 
@@ -163,7 +164,7 @@ const mkRow = (h: number, columns: ColumnSpec[]): RowSpec => ({ id: `row-${++rSe
     p0.y,
     p0.w,
     p0.h,
-    settings,
+    manualSettings,
     12,
   );
   assert.ok(Number.isFinite(snapped.x) && Number.isFinite(snapped.y));
@@ -172,25 +173,37 @@ const mkRow = (h: number, columns: ColumnSpec[]): RowSpec => ({ id: `row-${++rSe
   const manualMap: ManualSheetPlacementMap = {
     [p0.instanceKey!]: { sheetIndex: firstSheet.index, x: p1.x + 1, y: p1.y + 1, rotated: p0.rotated },
   };
-  const overriddenGroups = applyManualPlacementsToGroups(groups, manualMap, settings);
+  const overriddenGroups = applyManualPlacementsToGroups(groups, manualMap, manualSettings);
   const ovSheet = overriddenGroups.find((g) => g.material === "plywood")!.sheets[0];
-  const evalOverlap = evaluateSheetPlacements(ovSheet, settings);
+  const evalOverlap = evaluateSheetPlacements(ovSheet, manualSettings);
   assert.ok(evalOverlap.collidingIndices.size > 0, "overlapping manual placement triggers collision diagnostic");
 
   // Valid non-overlapping manual coordinate flows into DXF and CNC program!
-  const movedX = Math.round(Math.max(0, firstSheet.sheetW - 2 * settings.sheetMargin - p0.w - 5) * 10) / 10;
-  const movedY = Math.round(Math.max(0, firstSheet.sheetH - 2 * settings.sheetMargin - p0.h - 5) * 10) / 10;
+  const movedX = Math.round(Math.max(0, firstSheet.sheetW - 2 * manualSettings.sheetMargin - p0.w - 5) * 10) / 10;
+  const movedY = Math.round(Math.max(0, firstSheet.sheetH - 2 * manualSettings.sheetMargin - p0.h - 5) * 10) / 10;
   const cleanMap: ManualSheetPlacementMap = {
     [p0.instanceKey!]: { sheetIndex: firstSheet.index, x: movedX, y: movedY, rotated: p0.rotated },
   };
-  const syncedGroups = applyManualPlacementsToGroups(groups, cleanMap, settings);
+  const syncedGroups = applyManualPlacementsToGroups(groups, cleanMap, manualSettings);
   const syncedSheet = syncedGroups.find((g) => g.material === "plywood")!.sheets[0];
-  const evalClean = evaluateSheetPlacements(syncedSheet, settings);
+  const evalClean = evaluateSheetPlacements(syncedSheet, manualSettings);
   assert.equal(evalClean.collidingIndices.size, 0, "clean manual placement has zero collisions");
   assert.equal(evalClean.outOfBoundsIndices.size, 0, "clean manual placement stays within sheet bounds");
   const syncedP0 = syncedSheet.placed.find((p) => p.instanceKey === p0.instanceKey)!;
   assert.equal(syncedP0.x, movedX, "applyManualPlacementsToGroups applies exact manual X");
   assert.equal(syncedP0.y, movedY, "applyManualPlacementsToGroups applies exact manual Y");
+
+  // With default spare toe-kick fill enabled, moving p0 into the filled corner flags collision
+  const filledGroups = nestParts(parts, settings);
+  const filledSheet = filledGroups.find((g) => g.material === "plywood")!.sheets[0];
+  const fp0 = filledSheet.placed[0];
+  if (fp0?.instanceKey && filledSheet.placed.length > firstSheet.placed.length) {
+    const spareMap: ManualSheetPlacementMap = {
+      [fp0.instanceKey]: { sheetIndex: filledSheet.index, x: movedX, y: movedY, rotated: fp0.rotated },
+    };
+    const spareOv = applyManualPlacementsToGroups(filledGroups, spareMap, settings).find((g) => g.material === "plywood")!.sheets[0];
+    assert.ok(evaluateSheetPlacements(spareOv, settings).collidingIndices.size > 0, "moving onto spare toe-kick strips flags collision");
+  }
 
   const labelOpts: DxfLabelOptions = {
     ...DEFAULT_DXF_LABEL_OPTIONS,

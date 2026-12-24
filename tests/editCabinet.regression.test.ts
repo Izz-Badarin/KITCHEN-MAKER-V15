@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { DEFAULT_SETTINGS, makeCabinet, mkColumn, mkDrawer, TYPE_META } from "../src/lib/defaults";
 import { appendStackedBox, manualShelfPositions, remainingSectionHeight, removeStackedBox, resizeRowsToTarget, splitColumnIntoRows, splitRowsAcrossBoxes } from "../src/lib/editCabinet";
-import { kickH, validateCabinet } from "../src/lib/model";
+import { effectiveDrawerHoleY, kickH, validateCabinet } from "../src/lib/model";
 
 for (const type of Object.keys(TYPE_META) as (keyof typeof TYPE_META)[]) {
   const fresh = makeCabinet(type, ...TYPE_META[type].dims, `Fresh ${type}`);
@@ -64,4 +64,25 @@ assert.deepEqual(manualShelfPositions(500, 3), [125, 250, 375], "manual Y create
 
 const splitBoxRows = splitRowsAcrossBoxes([{ id: "r1", h: 720 }], [360, 360]);
 assert.deepEqual(splitBoxRows.map((row) => ({ h: row.h, box: row.box })), [{ h: 360, box: 0 }, { h: 360, box: 1 }], "split stacks divide a single tall row across the two boxes");
-console.log("PASS edit: manual Y positions, stacked-box add preserves heights and remaining row space is safe");
+
+// Independent per-drawer kitchen last-drawer Y-offset rule
+const kStart = DEFAULT_SETTINGS.kitchenHoleYStart ?? 37;
+const kLast = DEFAULT_SETTINGS.kitchenHoleLastOffset ?? 55;
+const kStackDefault = [mkDrawer(180), mkDrawer(180), mkDrawer(240)];
+assert.equal(effectiveDrawerHoleY(kStackDefault[0], kStackDefault, true, 0, DEFAULT_SETTINGS), kStart, "default drawer 0 uses start offset");
+assert.equal(effectiveDrawerHoleY(kStackDefault[1], kStackDefault, true, 1, DEFAULT_SETTINGS), kStart + 180, "default drawer 1 uses start + cumulative height");
+assert.equal(effectiveDrawerHoleY(kStackDefault[2], kStackDefault, true, 2, DEFAULT_SETTINGS), 360 + kLast, "default final drawer uses last-drawer offset");
+
+const kStackForcedOff = [mkDrawer(180), mkDrawer(180), { ...mkDrawer(240), isLastDrawer: false }];
+assert.equal(effectiveDrawerHoleY(kStackForcedOff[2], kStackForcedOff, true, 2, DEFAULT_SETTINGS), kStart + 360, "isLastDrawer=false forces standard kitchen Y offset on last drawer");
+
+const kStackMixed = [
+  { ...mkDrawer(180), isLastDrawer: true },
+  { ...mkDrawer(180), isLastDrawer: false },
+  mkDrawer(240),
+];
+assert.equal(effectiveDrawerHoleY(kStackMixed[0], kStackMixed, true, 0, DEFAULT_SETTINGS), kLast, "isLastDrawer=true on drawer 0 uses last-drawer offset");
+assert.equal(effectiveDrawerHoleY(kStackMixed[1], kStackMixed, true, 1, DEFAULT_SETTINGS), kStart + 180, "isLastDrawer=false on drawer 1 stays standard independently");
+assert.equal(effectiveDrawerHoleY(kStackMixed[2], kStackMixed, true, 2, DEFAULT_SETTINGS), 360 + kLast, "undefined drawer 2 still defaults to last-drawer offset independently");
+
+console.log("PASS edit: manual Y positions, stacked-box add preserves heights, remaining row space, and independent kitchen last-drawer rule");

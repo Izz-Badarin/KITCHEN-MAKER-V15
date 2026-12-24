@@ -2884,14 +2884,13 @@ function drawerHoleHeights(drawers, S, cab) {
 }
 function kitchenHoleHeights(drawers, S, cab) {
   const n = drawers.length;
-  const hasManualLast = drawers.some((d) => d.isLastDrawer !== void 0);
-  const lastIndex = hasManualLast ? drawers.findIndex((d) => d.isLastDrawer === true) : n - 1;
   let cum = 0;
   return drawers.map((d, i) => {
     const drawerSettings = d.slideDepthCm ? drawerSettingsFor(d, S, true, cab) : S;
     const start = drawerSettings.kitchenHoleYStart ?? KITCHEN_FIRST_HOLE_Y;
     const last = drawerSettings.kitchenHoleLastOffset ?? KITCHEN_LAST_DRAWER_OFFSET;
-    const y = i === lastIndex ? cum + last : i === 0 ? start : start + cum;
+    const isLast = d.isLastDrawer !== void 0 ? d.isLastDrawer === true : i === n - 1;
+    const y = isLast ? cum + last : i === 0 ? start : start + cum;
     cum += d.frontHeight;
     return y;
   });

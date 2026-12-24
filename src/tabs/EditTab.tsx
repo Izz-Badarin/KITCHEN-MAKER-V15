@@ -25,7 +25,7 @@ import {
 } from "lucide-react";
 import type { Cabinet, CabinetRun, ColumnSpec, CoverPanel, DrawerSpec, DoorSpec, ProjectInfo, RowSpec, Settings } from "../types";
 import { AVAILABLE_DRAWER_DEPTHS, duplicateCabinet, HINGE_BRANDS, mkColumn, mkDoor, mkDrawer, nextCopyName, plyMaterialById, plyMaterialsOf, recommendedShelves, resolveDrawerProfile, selectableDrawerProfiles, shelfGap, slideDepthForCabinet, TYPE_META, uid, type LibraryItem } from "../lib/defaults";
-import { appliedBackThickness, appliedFrontThickness, boxHeight, carcassDepth, columnFaceWidth, columnHasDrawers, columnLayout, coverPanelDims, coverSpanWidth, DEFAULT_SINK_RAIL_DEPTH_MM, DEFAULT_STRETCHER_RAIL_DEPTH_MM, doorDims, drawerBank, drawerSettingsFor, effectiveHingeCount, generateCabinetParts, isCorner, isNarrowEmptyCabinet, isNotched, kickH, kitchenHiddenDeductMm, railShelfYs, resolveCabinetBackPlan, resolvedBottomRailDepth, resolvedTopRailDepth, stackOn, stackedHeights, totalCabinetDepth, validateCabinet } from "../lib/model";
+import { appliedBackThickness, appliedFrontThickness, boxHeight, carcassDepth, columnFaceWidth, columnHasDrawers, columnLayout, coverPanelDims, coverSpanWidth, DEFAULT_SINK_RAIL_DEPTH_MM, DEFAULT_STRETCHER_RAIL_DEPTH_MM, doorDims, drawerBank, drawerSettingsFor, effectiveDrawerHoleY, effectiveHingeCount, generateCabinetParts, isCorner, isNarrowEmptyCabinet, isNotched, kickH, kitchenHiddenDeductMm, railShelfYs, resolveCabinetBackPlan, resolvedBottomRailDepth, resolvedTopRailDepth, stackOn, stackedHeights, totalCabinetDepth, validateCabinet } from "../lib/model";
 import { CabinetRunAlignModal } from "../components/CabinetRunAlignModal";
 import { addCabinetToRunCells, normalizeRunGridCells, removeCabinetFromRunCells, syncRunCabinetIdsFromCells } from "../lib/cabinetGrid";
 import { MATERIAL_LABEL } from "../types";
@@ -87,12 +87,17 @@ import { PanelInspector } from "../components/PanelInspector";
 import { CATALOG_DRAG_MIME, findCatalogPreset, proportionedKitchenDrawerHeights, type CatalogDragPayload } from "../lib/catalog";
 import type { CabinetViewer } from "../three/scene";
 
-const isLastDrawerSelected = (drawers: DrawerSpec[], index: number) =>
-  drawers.some((drawer) => drawer.isLastDrawer !== undefined)
-    ? drawers[index]?.isLastDrawer === true
-    : index === drawers.length - 1;
-const selectLastDrawer = (drawers: DrawerSpec[], id: string, selected: boolean) =>
-  drawers.map((drawer) => ({ ...drawer, isLastDrawer: selected && drawer.id === id }));
+const isLastDrawerSelected = (drawers: DrawerSpec[], index: number) => {
+  const d = drawers[index];
+  if (!d) return false;
+  return d.isLastDrawer !== undefined ? d.isLastDrawer === true : index === drawers.length - 1;
+};
+const toggleDrawerLastRule = (drawers: DrawerSpec[], id: string) =>
+  drawers.map((drawer, idx) => {
+    if (drawer.id !== id) return drawer;
+    const cur = drawer.isLastDrawer !== undefined ? drawer.isLastDrawer === true : idx === drawers.length - 1;
+    return { ...drawer, isLastDrawer: !cur, yOffset: undefined };
+  });
 
 const FRONTS = [
   { v: "open", l: "No door" },
@@ -2518,22 +2523,25 @@ function ColumnEditor({
                   })}
                 </div>
               )}
-              {advanced && cab.isKitchen && (
-                <label
-                  className={`flex items-center gap-1 cursor-pointer rounded-md border px-1.5 py-0.5 ${
-                    isLastDrawerSelected(col.drawers, di) ? "border-amber-500/50 dark:border-amber-400/40 bg-amber-50 dark:bg-amber-400/10 text-amber-800 dark:text-amber-200" : "border-slate-200 dark:border-white/[0.07]"
-                  }`}
-                  title="Use the kitchen final-drawer hole offset for this drawer. Selecting it makes other drawers use the regular sequence."
-                >
-                  <input
-                    type="checkbox"
-                    className="chk !h-3 !w-3"
-                    checked={isLastDrawerSelected(col.drawers, di)}
-                    onChange={(e) => patchCol(r.id, col.id, { drawers: selectLastDrawer(col.drawers, d.id, e.target.checked) })}
-                  />
-                  Last drawer
-                </label>
-              )}
+              {advanced && cab.isKitchen && (() => {
+                const isLast = isLastDrawerSelected(col.drawers, di);
+                const resolvedY = Math.round(effectiveDrawerHoleY(d, col.drawers, true, di, settings, cab));
+                return (
+                  <button
+                    type="button"
+                    onClick={() => patchCol(r.id, col.id, { drawers: toggleDrawerLastRule(col.drawers, d.id) })}
+                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10.5px] font-semibold transition-colors whitespace-nowrap ${
+                      isLast
+                        ? "border-amber-500/60 dark:border-amber-400/50 bg-amber-100 dark:bg-amber-400/15 text-amber-900 dark:text-amber-200 hover:bg-amber-200/80"
+                        : "border-slate-300 dark:border-white/[0.12] bg-slate-50 dark:bg-white/[0.04] text-ink-300 hover:bg-slate-100 dark:hover:bg-white/[0.08]"
+                    }`}
+                    title="Click to toggle whether this kitchen drawer uses the Last-Drawer Y offset or the Standard Y offset."
+                  >
+                    <span>{isLast ? "Last Drawer" : "Standard"}</span>
+                    <span className="font-mono tabular-nums opacity-80">· Y{resolvedY}</span>
+                  </button>
+                );
+              })()}
               {advanced && (
                 <>
                   <select
@@ -3259,22 +3267,25 @@ function ColumnEditor({
                             })}
                           </div>
                         )}
-                        {cab.isKitchen && (
-                          <label
-                            className={`flex items-center gap-1 cursor-pointer rounded-md border px-1.5 py-0.5 ${
-                              isLastDrawerSelected(sub.drawers, di) ? "border-amber-500/50 dark:border-amber-400/40 bg-amber-50 dark:bg-amber-400/10 text-amber-800 dark:text-amber-200" : "border-slate-200 dark:border-white/[0.07]"
-                            }`}
-                            title="Use the kitchen final-drawer hole offset for this drawer. Selecting it makes other drawers use the regular sequence."
-                          >
-                            <input
-                              type="checkbox"
-                              className="chk !h-3 !w-3"
-                              checked={isLastDrawerSelected(sub.drawers, di)}
-                              onChange={(e) => setSub({ drawers: selectLastDrawer(sub.drawers, d.id, e.target.checked) })}
-                            />
-                            Last drawer
-                          </label>
-                        )}
+                        {cab.isKitchen && (() => {
+                          const isLast = isLastDrawerSelected(sub.drawers, di);
+                          const resolvedY = Math.round(effectiveDrawerHoleY(d, sub.drawers, true, di, settings, cab));
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => setSub({ drawers: toggleDrawerLastRule(sub.drawers, d.id) })}
+                              className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10.5px] font-semibold transition-colors whitespace-nowrap ${
+                                isLast
+                                  ? "border-amber-500/60 dark:border-amber-400/50 bg-amber-100 dark:bg-amber-400/15 text-amber-900 dark:text-amber-200 hover:bg-amber-200/80"
+                                  : "border-slate-300 dark:border-white/[0.12] bg-slate-50 dark:bg-white/[0.04] text-ink-300 hover:bg-slate-100 dark:hover:bg-white/[0.08]"
+                              }`}
+                              title="Click to toggle whether this kitchen drawer uses the Last-Drawer Y offset or the Standard Y offset."
+                            >
+                              <span>{isLast ? "Last Drawer" : "Standard"}</span>
+                              <span className="font-mono tabular-nums opacity-80">· Y{resolvedY}</span>
+                            </button>
+                          );
+                        })()}
                         <select
                           className="inp !w-[80px] !py-1 !px-1.5 text-[11px]"
                           value={cab.isKitchen ? autoSlideCm : d.slideDepthCm}

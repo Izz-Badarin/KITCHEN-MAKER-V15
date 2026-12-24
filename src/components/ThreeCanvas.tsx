@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { Cabinet, PanelItem, RoomConfig, Settings } from "../types";
+import type { Cabinet, PanelItem, RoomConfig, Settings, ShowroomFloorMaterial, ShowroomLightingMood } from "../types";
 import { CabinetViewer } from "../three/scene";
 import { useDebounced } from "../lib/useDebounced";
 import { useUiTheme } from "../lib/theme";
@@ -35,6 +35,10 @@ export function ThreeCanvas({
   selectedWallId = null,
   selectedOpeningId = null,
   selectionLocked = false,
+  lightingMood = null,
+  floorMaterial = null,
+  showGrid = null,
+  autoOrbit = false,
   onReady,
   onCabinetClick,
   onWallClick,
@@ -62,6 +66,10 @@ export function ThreeCanvas({
   selectedWallId?: string | null;
   selectedOpeningId?: string | null;
   selectionLocked?: boolean;
+  lightingMood?: ShowroomLightingMood | null;
+  floorMaterial?: ShowroomFloorMaterial | null;
+  showGrid?: boolean | null;
+  autoOrbit?: boolean;
   onReady?: (v: CabinetViewer) => void;
   onCabinetClick?: (cab: Cabinet | null) => void;
   onWallClick?: (wallId: string) => void;
@@ -237,6 +245,22 @@ export function ThreeCanvas({
   useEffect(() => {
     viewerRef.current?.setExploded(resolvedExplode);
   }, [resolvedExplode]);
+
+  useEffect(() => {
+    viewerRef.current?.setLightingMood(lightingMood ?? null);
+  }, [lightingMood]);
+
+  useEffect(() => {
+    viewerRef.current?.setFloorMaterial(floorMaterial ?? null);
+  }, [floorMaterial]);
+
+  useEffect(() => {
+    viewerRef.current?.setGridVisible(showGrid ?? null);
+  }, [showGrid]);
+
+  useEffect(() => {
+    viewerRef.current?.setAutoOrbit(!!autoOrbit);
+  }, [autoOrbit]);
 
   const sceneLabel = cabinets.length
     ? `3D preview showing ${cabinets.length} cabinet${cabinets.length === 1 ? "" : "s"}${panels.length ? ` and ${panels.length} raw panel${panels.length === 1 ? "" : "s"}` : ""}. Use the camera controls to change the view.${onCabinetClick || onSelectZone ? " Click a cabinet to select it." : ""}`

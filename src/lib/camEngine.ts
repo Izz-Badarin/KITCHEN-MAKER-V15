@@ -752,8 +752,16 @@ export function reNestUnlockedPartsOnSheet(
 
   // Match the exact usable-sheet coordinate system used by nesting.ts & placedPoint():
   // placed.x/y live in [minX .. maxX - p.w], where placedPoint adds `margin` back.
-  const clr = Math.max(0, partClearance);
-  const edges = nestSheetEdgeMargins(margin, clr, origin, clampAxis);
+  const effGap =
+    typeof sheet.effectiveGapMm === "number" && Number.isFinite(sheet.effectiveGapMm) && sheet.effectiveGapMm >= 0
+      ? sheet.effectiveGapMm
+      : partClearance;
+  const effMargin =
+    typeof sheet.effectiveMarginMm === "number" && Number.isFinite(sheet.effectiveMarginMm) && sheet.effectiveMarginMm >= 0
+      ? sheet.effectiveMarginMm
+      : margin;
+  const clr = Math.max(0, effGap);
+  const edges = nestSheetEdgeMargins(effMargin, clr, origin, clampAxis);
   const minX = Math.max(0, edges.left - margin);
   const minY = Math.max(0, edges.bottom - margin);
   const usableW = Math.max(10, sheet.sheetW - margin * 2);
@@ -775,6 +783,22 @@ export function reNestUnlockedPartsOnSheet(
         y < o.y + o.h + clr - 1e-4 &&
         y + h + clr - 1e-4 > o.y,
     );
+
+  // Use the sheet's actual locked/original coordinates as a tighter fallback bound when
+  // alignment shifted parts slightly inside the margin.
+  const lockedMinX = locked.reduce((m, { p }) => Math.min(m, p.x), minX);
+  const lockedMinY = locked.reduce((m, { p }) => Math.min(m, p.y), minY);
+  const lockedMaxX = locked.reduce((m, { p }) => Math.max(m, p.x + p.w), maxX);
+  const lockedMaxY = locked.reduce((m, { p }) => Math.max(m, p.y + p.h), maxY);
+  const boundMinX = Math.min(minX, lockedMinX);
+  const boundMinY = Math.min(minY, lockedMinY);
+  const boundMaxX = Math.max(maxX, lockedMaxX);
+  const boundMaxY = Math.max(maxY, lockedMaxY);
+  const fitsActiveBounds = (cx: number, cy: number, w: number, h: number) =>
+    cx >= boundMinX - 1e-4 &&
+    cy >= boundMinY - 1e-4 &&
+    cx + w <= boundMaxX + 1e-4 &&
+    cy + h <= boundMaxY + 1e-4;
 
   const tryStrategy = (
     sorter: (a: { p: PlacedPart; idx: number }, b: { p: PlacedPart; idx: number }) => number,
@@ -799,45 +823,62 @@ export function reNestUnlockedPartsOnSheet(
       }
       const orientations = preferRotate ? [...baseOrientations].reverse() : baseOrientations;
 
-      const xs = Array.from(new Set([
-        minX,
-        ...occupied.map((o) => Number((o.x + o.w + clr).toFixed(2))).filter((v) => v >= minX - 1e-4 && v <= maxX + 1e-4),
-        ...occupied.map((o) => Number((o.x).toFixed(2))).filter((v) => v >= minX - 1e-4 && v <= maxX + 1e-4),
-      ])).sort((a, b) => a - b);
-      const ys = Array.from(new Set([
-        minY,
-        ...occupied.map((o) => Number((o.y + o.h + clr).toFixed(2))).filter((v) => v >= minY - 1e-4 && v <= maxY + 1e-4),
-        ...occupied.map((o) => Number((o.y).toFixed(2))).filter((v) => v >= minY - 1e-4 && v <= maxY + 1e-4),
-      ])).sort((a, b) => a - b);
-
       let chosen: { x: number; y: number; w: number; h: number; rotated: boolean } | null = null;
-      if (scanOrder === "yx") {
-        for (const cx of xs) {
-          for (const cy of ys) {
-            for (const o of orientations) {
-              if (!fitsBounds(cx, cy, o.w, o.h)) continue;
-              if (!hitsAny(occupied, cx, cy, o.w, o.h)) {
-                chosen = { x: Number(cx.toFixed(2)), y: Number(cy.toFixed(2)), w: o.w, h: o.h, rotated: o.rotated };
-                break;
-              }
-            }
-            if (chosen) break;
-          }
-          if (chosen) break;
-        }
-      } else {
-        for (const cy of ys) {
+      const tryOrientations = (o: { w: number; h: number; rotated: boolean }) => {
+        const xs = Array.from(new Set([
+          boundMinX,
+          minX,
+          Number((boundMaxX - o.w).toFixed(2)),
+          Number((maxX - o.w).toFixed(2)),
+          ...occupied.flatMap((occ) => [
+            Number((occ.x + occ.w + clr).toFixed(2)),
+            Number((occ.x - o.w - clr).toFixed(2)),
+            Number((occ.x).toFixed(2)),
+          ]),
+        ]))
+          .filter((v) => v >= boundMinX - 1e-4 && v <= boundMaxX - o.w + 1e-4)
+          .sort((a, b) => a - b);
+        const ys = Array.from(new Set([
+          boundMinY,
+          minY,
+          Number((boundMaxY - o.h).toFixed(2)),
+          Number((maxY - o.h).toFixed(2)),
+          ...occupied.flatMap((occ) => [
+            Number((occ.y + occ.h + clr).toFixed(2)),
+            Number((occ.y - o.h - clr).toFixed(2)),
+            Number((occ.y).toFixed(2)),
+          ]),
+        ]))
+          .filter((v) => v >= boundMinY - 1e-4 && v <= boundMaxY - o.h + 1e-4)
+          .sort((a, b) => a - b);
+
+        if (scanOrder === "yx") {
           for (const cx of xs) {
-            for (const o of orientations) {
-              if (!fitsBounds(cx, cy, o.w, o.h)) continue;
+            for (const cy of ys) {
+              if (!fitsActiveBounds(cx, cy, o.w, o.h)) continue;
               if (!hitsAny(occupied, cx, cy, o.w, o.h)) {
-                chosen = { x: Number(cx.toFixed(2)), y: Number(cy.toFixed(2)), w: o.w, h: o.h, rotated: o.rotated };
-                break;
+                return { x: Number(cx.toFixed(2)), y: Number(cy.toFixed(2)), w: o.w, h: o.h, rotated: o.rotated };
               }
             }
-            if (chosen) break;
           }
-          if (chosen) break;
+        } else {
+          for (const cy of ys) {
+            for (const cx of xs) {
+              if (!fitsActiveBounds(cx, cy, o.w, o.h)) continue;
+              if (!hitsAny(occupied, cx, cy, o.w, o.h)) {
+                return { x: Number(cx.toFixed(2)), y: Number(cy.toFixed(2)), w: o.w, h: o.h, rotated: o.rotated };
+              }
+            }
+          }
+        }
+        return null;
+      };
+
+      for (const o of orientations) {
+        const hit = tryOrientations(o);
+        if (hit) {
+          chosen = hit;
+          break;
         }
       }
 
@@ -876,6 +917,9 @@ export function reNestUnlockedPartsOnSheet(
     (a, b) => Math.max(b.p.w, b.p.h) - Math.max(a.p.w, a.p.h) || (b.p.w * b.p.h) - (a.p.w * a.p.h),
     (a, b) => b.p.h - a.p.h || b.p.w - a.p.w,
     (a, b) => b.p.w - a.p.w || b.p.h - a.p.h,
+    (a, b) => a.p.x - b.p.x || a.p.y - b.p.y,
+    (a, b) => a.p.y - b.p.y || a.p.x - b.p.x,
+    (a, b) => a.idx - b.idx,
   ];
 
   let best = tryStrategy(sorters[0], "xy", false);
@@ -888,9 +932,29 @@ export function reNestUnlockedPartsOnSheet(
     }
   }
 
-  // Final safety: if every strategy left any part unplaced, preserve the original sheet layout
-  // rather than creating overlapping coordinates on the user's sheet.
+  // Final safety: if every greedy strategy left any part unplaced, check whether keeping
+  // unlocked parts at their original coordinates gives a strictly valid zero-overlap layout
+  // around the locked parts (common on 100%-packed sheets filled with spare toe kicks).
   if (best.unplacedIndices.length > 0) {
+    const origOccupied: { x: number; y: number; w: number; h: number }[] = [];
+    let origValid = true;
+    for (const p of sheet.placed) {
+      if (hitsAny(origOccupied, p.x, p.y, p.w, p.h)) {
+        origValid = false;
+        break;
+      }
+      origOccupied.push({ x: p.x, y: p.y, w: p.w, h: p.h });
+    }
+    if (origValid) {
+      return {
+        sheet: {
+          ...sheet,
+          placed: sheet.placed.map((p) => ({ ...p })),
+          strategy: `${sheet.strategy.replace(/\+locked$/, "")}+locked`,
+        },
+        unplacedIndices: [],
+      };
+    }
     return {
       sheet: { ...sheet, placed: sheet.placed.map((p) => ({ ...p })) },
       unplacedIndices: best.unplacedIndices,

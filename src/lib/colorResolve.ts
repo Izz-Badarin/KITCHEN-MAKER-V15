@@ -180,7 +180,7 @@ export function appearanceSignature(settings: Settings, cabinets: Cabinet[], roo
         .sort(([a], [b]) => a.localeCompare(b))
         .map(([k, v]) => `${k}=${v?.matId ?? ""}:${v?.finish ?? ""}`)
         .join(",");
-      return `${c.id}:${c.matId ?? ""}:${c.roomFinishColor ?? ""}:${c.roomFinishScope ?? ""}:${c.plan?.finishColor ?? ""}:${ovSig}`;
+      return `${c.id}:${c.matId ?? ""}:${c.roomFinishColor ?? ""}:${c.roomFinishScope ?? ""}:${c.handleStyle ?? ""}:${c.handleFinish ?? ""}:${c.plan?.finishColor ?? ""}:${ovSig}`;
     })
     .join(";");
   return [

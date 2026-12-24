@@ -41260,14 +41260,13 @@ function drawerHoleHeights(drawers, S2, cab) {
 }
 function kitchenHoleHeights(drawers, S2, cab) {
   const n = drawers.length;
-  const hasManualLast = drawers.some((d) => d.isLastDrawer !== void 0);
-  const lastIndex = hasManualLast ? drawers.findIndex((d) => d.isLastDrawer === true) : n - 1;
   let cum = 0;
   return drawers.map((d, i) => {
     const drawerSettings = d.slideDepthCm ? drawerSettingsFor(d, S2, true, cab) : S2;
     const start = drawerSettings.kitchenHoleYStart ?? KITCHEN_FIRST_HOLE_Y;
     const last = drawerSettings.kitchenHoleLastOffset ?? KITCHEN_LAST_DRAWER_OFFSET;
-    const y = i === lastIndex ? cum + last : i === 0 ? start : start + cum;
+    const isLast = d.isLastDrawer !== void 0 ? d.isLastDrawer === true : i === n - 1;
+    const y = isLast ? cum + last : i === 0 ? start : start + cum;
     cum += d.frontHeight;
     return y;
   });
@@ -49425,6 +49424,132 @@ function resolvePanelAppearance(cab, settings, panelKey, role = "carcass") {
 }
 
 // src/three/scene.ts
+var activeHandleStyle = "bar";
+var activeHandleFinish = null;
+var handleFinishCache = /* @__PURE__ */ new Map();
+function getHandleMaterial() {
+  if (!activeHandleFinish) return mats.metal;
+  const cached = handleFinishCache.get(activeHandleFinish);
+  if (cached) return cached;
+  const spec = {
+    steel: { color: "#cfd3da", roughness: 0.28, metalness: 0.88 },
+    black: { color: "#1e2024", roughness: 0.42, metalness: 0.72 },
+    brass: { color: "#c9a45c", roughness: 0.26, metalness: 0.9 },
+    champagne: { color: "#d4c3a3", roughness: 0.3, metalness: 0.84 }
+  };
+  const cfg = spec[activeHandleFinish];
+  const mat = new MeshStandardMaterial({ color: cfg.color, roughness: cfg.roughness, metalness: cfg.metalness });
+  mat.userData.__shared = true;
+  handleFinishCache.set(activeHandleFinish, mat);
+  return mat;
+}
+var showroomFloorTexCache = /* @__PURE__ */ new Map();
+function createShowroomFloorBaseTexture(floor) {
+  const existing = showroomFloorTexCache.get(floor);
+  if (existing) return existing;
+  const c = document.createElement("canvas");
+  c.width = 512;
+  c.height = 512;
+  const ctx = c.getContext("2d");
+  if (floor === "oak") {
+    ctx.fillStyle = "#c9ab84";
+    ctx.fillRect(0, 0, 512, 512);
+    const planks = 6;
+    const ph = 512 / planks;
+    for (let i = 0; i < planks; i++) {
+      const y = i * ph;
+      const shade = i * 37 % 18 - 9;
+      ctx.fillStyle = `rgb(${196 + shade}, ${165 + shade}, ${126 + shade})`;
+      ctx.fillRect(0, y, 512, ph);
+      for (let g = 0; g < 18; g++) {
+        const gy = y + g / 18 * ph + Math.sin(g * 1.7 + i) * 1.5;
+        ctx.strokeStyle = g % 3 === 0 ? "rgba(110,78,46,0.16)" : "rgba(240,220,190,0.11)";
+        ctx.lineWidth = g % 4 === 0 ? 1.5 : 0.8;
+        ctx.beginPath();
+        ctx.moveTo(0, gy);
+        ctx.bezierCurveTo(170, gy + Math.sin(i + g) * 2.5, 340, gy - Math.cos(i + g) * 2.5, 512, gy);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = "rgba(85,58,34,0.34)";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(512, y);
+      ctx.stroke();
+      const jointX = (i * 193 + 110) % 512;
+      ctx.beginPath();
+      ctx.moveTo(jointX, y);
+      ctx.lineTo(jointX, y + ph);
+      ctx.stroke();
+    }
+  } else if (floor === "concrete") {
+    ctx.fillStyle = "#b9bcc0";
+    ctx.fillRect(0, 0, 512, 512);
+    for (let i = 0; i < 420; i++) {
+      const x = i * 97 % 512;
+      const y = (i * 173 + 29) % 512;
+      const r3 = 12 + i % 28;
+      ctx.fillStyle = i % 2 === 0 ? "rgba(255,255,255,0.035)" : "rgba(70,74,80,0.04)";
+      ctx.beginPath();
+      ctx.arc(x, y, r3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.strokeStyle = "rgba(95,99,105,0.22)";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(1, 1, 510, 510);
+  } else if (floor === "limestone") {
+    ctx.fillStyle = "#ded7cb";
+    ctx.fillRect(0, 0, 512, 512);
+    const tiles = 2;
+    const step = 512 / tiles;
+    for (let row2 = 0; row2 < tiles; row2++) {
+      for (let col = 0; col < tiles; col++) {
+        const s = (row2 * 3 + col * 7) % 10 - 5;
+        ctx.fillStyle = `rgb(${220 + s}, ${213 + s}, ${201 + s})`;
+        ctx.fillRect(col * step, row2 * step, step, step);
+        ctx.fillStyle = "rgba(180,168,150,0.08)";
+        for (let k = 0; k < 18; k++) {
+          ctx.fillRect(col * step + k * 43 % step, row2 * step + k * 67 % step, 38 + k % 24, 4);
+        }
+        ctx.strokeStyle = "rgba(130,120,108,0.26)";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(col * step, row2 * step, step, step);
+      }
+    }
+  } else {
+    ctx.fillStyle = "#4b5058";
+    ctx.fillRect(0, 0, 512, 512);
+    const tiles = 2;
+    const step = 512 / tiles;
+    for (let row2 = 0; row2 < tiles; row2++) {
+      for (let col = 0; col < tiles; col++) {
+        const s = (row2 * 5 + col * 11) % 12 - 6;
+        ctx.fillStyle = `rgb(${75 + s}, ${80 + s}, ${88 + s})`;
+        ctx.fillRect(col * step, row2 * step, step, step);
+        for (let k = 0; k < 24; k++) {
+          ctx.fillStyle = k % 2 === 0 ? "rgba(255,255,255,0.025)" : "rgba(15,18,24,0.08)";
+          ctx.fillRect(col * step + k * 59 % step, row2 * step + k * 83 % step, 44 + k % 30, 6);
+        }
+        ctx.strokeStyle = "rgba(22,25,30,0.52)";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(col * step, row2 * step, step, step);
+      }
+    }
+  }
+  const tex = new CanvasTexture(c);
+  tex.colorSpace = SRGBColorSpace;
+  tex.wrapS = RepeatWrapping;
+  tex.wrapT = RepeatWrapping;
+  tex.anisotropy = 4;
+  showroomFloorTexCache.set(floor, tex);
+  return tex;
+}
+var SHOWROOM_FLOOR_ROUGHNESS = {
+  oak: { roughness: 0.62, metalness: 0.04 },
+  concrete: { roughness: 0.86, metalness: 0.02 },
+  limestone: { roughness: 0.78, metalness: 0.02 },
+  slate: { roughness: 0.68, metalness: 0.08 }
+};
 var woodTex = null;
 function getWoodTexture() {
   if (woodTex) return woodTex;
@@ -49830,43 +49955,52 @@ function buildCabinetGroup(cab, S2) {
   const drawers = [];
   const dims = new Group();
   const totalD = totalCabinetDepth(cab, S2);
-  if (isCorner(cab.type)) buildCorner3D(cab, S2, grp, doors, plyMaterialOf(S2, cab));
-  else if (stackOn(cab)) {
-    const D = effectiveCarcassDepth(cab, S2);
-    const heights = stackedHeights(cab);
-    const fullH = heights.reduce((a, h) => a + h, 0) - kick;
-    const z0 = -D;
-    let yBase = kick;
-    heights.forEach((bh, bi) => {
-      const bKick = bi === 0 ? kick : 0;
-      const bH = Math.max(40, bh - bKick);
-      const wg = new Group();
-      wg.position.set(0, yBase, z0);
-      grp.add(wg);
-      buildWing3D(cab, S2, cab.width, D, bH, wg, doors, drawers, T, plyMaterialOf(S2, cab), {
-        boxIndex: bi,
-        skipKick: bi > 0,
-        skipFullDoors: true,
-        fullH
+  const prevHandleStyle = activeHandleStyle;
+  const prevHandleFinish = activeHandleFinish;
+  activeHandleStyle = cab.handleStyle ?? "bar";
+  activeHandleFinish = cab.handleFinish ?? null;
+  try {
+    if (isCorner(cab.type)) buildCorner3D(cab, S2, grp, doors, plyMaterialOf(S2, cab));
+    else if (stackOn(cab)) {
+      const D = effectiveCarcassDepth(cab, S2);
+      const heights = stackedHeights(cab);
+      const fullH = heights.reduce((a, h) => a + h, 0) - kick;
+      const z0 = -D;
+      let yBase = kick;
+      heights.forEach((bh, bi) => {
+        const bKick = bi === 0 ? kick : 0;
+        const bH = Math.max(40, bh - bKick);
+        const wg = new Group();
+        wg.position.set(0, yBase, z0);
+        grp.add(wg);
+        buildWing3D(cab, S2, cab.width, D, bH, wg, doors, drawers, T, plyMaterialOf(S2, cab), {
+          boxIndex: bi,
+          skipKick: bi > 0,
+          skipFullDoors: true,
+          fullH
+        });
+        yBase += bH;
       });
-      yBase += bH;
-    });
-    const wgF = new Group();
-    wgF.position.set(0, kick, z0);
-    grp.add(wgF);
-    buildFullDoors3D(cab, S2, cab.width, D, fullH, wgF, doors, T);
-  } else {
-    const D = effectiveCarcassDepth(cab, S2);
-    const wg = new Group();
-    wg.position.set(0, kick, -D);
-    grp.add(wg);
-    buildWing3D(cab, S2, cab.width, D, BH, wg, doors, drawers, T, plyMaterialOf(S2, cab), { fullH: BH });
+      const wgF = new Group();
+      wgF.position.set(0, kick, z0);
+      grp.add(wgF);
+      buildFullDoors3D(cab, S2, cab.width, D, fullH, wgF, doors, T);
+    } else {
+      const D = effectiveCarcassDepth(cab, S2);
+      const wg = new Group();
+      wg.position.set(0, kick, -D);
+      grp.add(wg);
+      buildWing3D(cab, S2, cab.width, D, BH, wg, doors, drawers, T, plyMaterialOf(S2, cab), { fullH: BH });
+    }
+    buildDims(cab, S2, dims);
+    grp.add(dims);
+    (cab.covers ?? []).forEach((cv) => buildCover3D(cab, S2, cv, grp, kick));
+    grp.userData = { cabId: cab.id, cab };
+    return { group: grp, doors, drawers, dims, width: cab.width, height: cab.height, depth: totalD };
+  } finally {
+    activeHandleStyle = prevHandleStyle;
+    activeHandleFinish = prevHandleFinish;
   }
-  buildDims(cab, S2, dims);
-  grp.add(dims);
-  (cab.covers ?? []).forEach((cv) => buildCover3D(cab, S2, cv, grp, kick));
-  grp.userData = { cabId: cab.id, cab };
-  return { group: grp, doors, drawers, dims, width: cab.width, height: cab.height, depth: totalD };
 }
 function buildCover3D(cab, S2, cv, grp, kick) {
   const mat = cv.mat ?? "mdf";
@@ -50466,12 +50600,43 @@ function buildFullDoors3D(cab, S2, w, d, fullH, wg, doors, T) {
 }
 function handle(len, orient) {
   const g = new Group();
+  if (activeHandleStyle === "none") return g;
+  const mat = getHandleMaterial();
+  if (activeHandleStyle === "knob") {
+    const stem = new Mesh(new CylinderGeometry(5, 5.5, 14, 14), mat);
+    stem.rotation.x = Math.PI / 2;
+    stem.position.set(0, 0, -4);
+    stem.castShadow = true;
+    stem.userData.tag = "handle";
+    const cap = new Mesh(new CylinderGeometry(15, 13, 8, 20), mat);
+    cap.rotation.x = Math.PI / 2;
+    cap.position.set(0, 0, 5);
+    cap.castShadow = true;
+    cap.userData.tag = "handle";
+    g.add(stem, cap);
+    return g;
+  }
+  if (activeHandleStyle === "rail") {
+    const railLen = Math.max(46, len * 1.15);
+    const barGeo = orient === "h" ? new BoxGeometry(railLen, 8, 16) : new BoxGeometry(8, railLen, 16);
+    const bar = new Mesh(barGeo, mat);
+    bar.position.set(0, 0, -2);
+    bar.castShadow = true;
+    bar.userData.tag = "handle";
+    const lipGeo = orient === "h" ? new BoxGeometry(railLen, 4, 22) : new BoxGeometry(4, railLen, 22);
+    const lip = new Mesh(lipGeo, mat);
+    lip.position.set(0, orient === "h" ? 2 : 0, 2);
+    lip.castShadow = true;
+    lip.userData.tag = "handle";
+    g.add(bar, lip);
+    return g;
+  }
   const r3 = 6;
-  const grip = new Mesh(new CylinderGeometry(r3, r3, Math.max(30, len), 14), mats.metal);
+  const grip = new Mesh(new CylinderGeometry(r3, r3, Math.max(30, len), 14), mat);
   grip.castShadow = true;
   grip.userData.tag = "handle";
   if (orient === "h") grip.rotation.z = Math.PI / 2;
-  const p1 = new Mesh(new CylinderGeometry(r3 * 0.72, r3 * 0.72, 18, 10), mats.metal);
+  const p1 = new Mesh(new CylinderGeometry(r3 * 0.72, r3 * 0.72, 18, 10), mat);
   p1.rotation.x = Math.PI / 2;
   p1.userData.tag = "handle";
   const p2 = p1.clone();
@@ -50830,6 +50995,10 @@ var CabinetViewer = class {
   gridLight;
   gridDark;
   theme = typeof document !== "undefined" && document.documentElement.classList.contains("dark") ? "dark" : "light";
+  lightingMood = null;
+  floorMaterial = null;
+  showGridOverride = null;
+  autoOrbit = false;
   lastW = 0;
   lastH = 0;
   lastDimsData = [];
@@ -50993,21 +51162,7 @@ var CabinetViewer = class {
     if (this.disposed || this.theme === theme) return;
     this.theme = theme;
     activeViewerTheme = theme;
-    const isDark = theme === "dark";
-    this.renderer.toneMappingExposure = isDark ? 0.98 : 0.94;
-    this.scene.background = new Color(isDark ? "#191715" : "#ece7df");
-    this.scene.fog = new Fog(isDark ? "#191715" : "#ece7df", 26, 70);
-    this.hemiLight.color.set(isDark ? "#f2e8da" : "#f7f3ed");
-    this.hemiLight.groundColor.set(isDark ? "#28211a" : "#c7b8a3");
-    this.hemiLight.intensity = isDark ? 0.86 : 0.96;
-    this.dirLight.color.set(isDark ? "#ffebd2" : "#fff4e2");
-    this.dirLight.intensity = isDark ? 1.68 : 1.46;
-    this.fillLight.color.set(isDark ? "#d8cbb8" : "#dce5ea");
-    this.fillLight.intensity = isDark ? 0.48 : 0.44;
-    this.groundMesh.material.color.set(isDark ? "#221f1b" : "#dfd8cc");
-    this.contactShadow.material.opacity = isDark ? 0.5 : 0.28;
-    this.gridLight.visible = !isDark;
-    this.gridDark.visible = isDark;
+    this.applyEnvironmentVisuals();
     this.built.forEach((b, idx) => {
       const payload = this.lastDimsData[idx];
       if (!payload) return;
@@ -51018,6 +51173,158 @@ var CabinetViewer = class {
     });
     this.refreshSelectionHighlight();
     this.requestRender();
+  }
+  setLightingMood(mood) {
+    if (this.disposed || this.lightingMood === mood) return;
+    this.lightingMood = mood;
+    this.applyEnvironmentVisuals();
+    this.requestRender();
+  }
+  setFloorMaterial(floor) {
+    if (this.disposed || this.floorMaterial === floor) return;
+    this.floorMaterial = floor;
+    this.applyEnvironmentVisuals();
+    this.requestRender();
+  }
+  setGridVisible(show) {
+    if (this.disposed || this.showGridOverride === show) return;
+    this.showGridOverride = show;
+    this.applyEnvironmentVisuals();
+    this.requestRender();
+  }
+  setAutoOrbit(enabled) {
+    if (this.disposed || this.autoOrbit === enabled) return;
+    this.autoOrbit = enabled;
+    this.controls.autoRotate = enabled;
+    this.controls.autoRotateSpeed = 0.85;
+    if (enabled) this.camTransition = null;
+    this.requestRender();
+  }
+  applyEnvironmentVisuals() {
+    const isDark = this.lightingMood === "dramatic" || !this.lightingMood && this.theme === "dark";
+    const moodCfg = {
+      daylight: {
+        bg: "#edf1f5",
+        exposure: 1,
+        hemiSky: "#ffffff",
+        hemiGround: "#d2cfc9",
+        hemiInt: 1.12,
+        dirColor: "#fff8ed",
+        dirInt: 1.48,
+        fillColor: "#d6e5f5",
+        fillInt: 0.56,
+        shadowOp: 0.24,
+        groundColor: "#e4e6e9"
+      },
+      warm: {
+        bg: "#f1e8dc",
+        exposure: 1.02,
+        hemiSky: "#fff6ea",
+        hemiGround: "#c7b299",
+        hemiInt: 0.98,
+        dirColor: "#ffe5c2",
+        dirInt: 1.62,
+        fillColor: "#ebd7c1",
+        fillInt: 0.44,
+        shadowOp: 0.3,
+        groundColor: "#dfd3c2"
+      },
+      gallery: {
+        bg: "#e7e9ed",
+        exposure: 0.97,
+        hemiSky: "#f8f9fb",
+        hemiGround: "#bfc3c9",
+        hemiInt: 0.9,
+        dirColor: "#f7f5f2",
+        dirInt: 1.68,
+        fillColor: "#d2dae4",
+        fillInt: 0.5,
+        shadowOp: 0.34,
+        groundColor: "#d8dbe0"
+      },
+      dramatic: {
+        bg: "#16191f",
+        exposure: 1.08,
+        hemiSky: "#c8d0dc",
+        hemiGround: "#1c1917",
+        hemiInt: 0.62,
+        dirColor: "#ffd9a8",
+        dirInt: 2.05,
+        fillColor: "#7e9ec2",
+        fillInt: 0.6,
+        shadowOp: 0.58,
+        groundColor: "#1f2228"
+      }
+    };
+    if (this.lightingMood) {
+      const mCfg = moodCfg[this.lightingMood];
+      this.renderer.toneMappingExposure = mCfg.exposure;
+      this.scene.background = new Color(mCfg.bg);
+      this.scene.fog = new Fog(mCfg.bg, 26, 70);
+      this.hemiLight.color.set(mCfg.hemiSky);
+      this.hemiLight.groundColor.set(mCfg.hemiGround);
+      this.hemiLight.intensity = mCfg.hemiInt;
+      this.dirLight.color.set(mCfg.dirColor);
+      this.dirLight.intensity = mCfg.dirInt;
+      this.fillLight.color.set(mCfg.fillColor);
+      this.fillLight.intensity = mCfg.fillInt;
+      this.contactShadow.material.opacity = mCfg.shadowOp;
+      const gMat = this.groundMesh.material;
+      if (this.floorMaterial) {
+        const tex = createShowroomFloorBaseTexture(this.floorMaterial).clone();
+        tex.repeat.set(34, 34);
+        tex.needsUpdate = true;
+        if (gMat.map) gMat.map.dispose();
+        gMat.map = tex;
+        gMat.color.set("#ffffff");
+        gMat.roughness = SHOWROOM_FLOOR_ROUGHNESS[this.floorMaterial].roughness;
+        gMat.metalness = SHOWROOM_FLOOR_ROUGHNESS[this.floorMaterial].metalness;
+      } else {
+        if (gMat.map) {
+          gMat.map.dispose();
+          gMat.map = null;
+        }
+        gMat.color.set(mCfg.groundColor);
+        gMat.roughness = 0.96;
+        gMat.metalness = 0.01;
+      }
+      gMat.needsUpdate = true;
+    } else {
+      this.renderer.toneMappingExposure = isDark ? 0.98 : 0.94;
+      this.scene.background = new Color(isDark ? "#191715" : "#ece7df");
+      this.scene.fog = new Fog(isDark ? "#191715" : "#ece7df", 26, 70);
+      this.hemiLight.color.set(isDark ? "#f2e8da" : "#f7f3ed");
+      this.hemiLight.groundColor.set(isDark ? "#28211a" : "#c7b8a3");
+      this.hemiLight.intensity = isDark ? 0.86 : 0.96;
+      this.dirLight.color.set(isDark ? "#ffebd2" : "#fff4e2");
+      this.dirLight.intensity = isDark ? 1.68 : 1.46;
+      this.fillLight.color.set(isDark ? "#d8cbb8" : "#dce5ea");
+      this.fillLight.intensity = isDark ? 0.48 : 0.44;
+      const gMat = this.groundMesh.material;
+      if (this.floorMaterial) {
+        const tex = createShowroomFloorBaseTexture(this.floorMaterial).clone();
+        tex.repeat.set(34, 34);
+        tex.needsUpdate = true;
+        if (gMat.map) gMat.map.dispose();
+        gMat.map = tex;
+        gMat.color.set("#ffffff");
+        gMat.roughness = SHOWROOM_FLOOR_ROUGHNESS[this.floorMaterial].roughness;
+        gMat.metalness = SHOWROOM_FLOOR_ROUGHNESS[this.floorMaterial].metalness;
+      } else {
+        if (gMat.map) {
+          gMat.map.dispose();
+          gMat.map = null;
+        }
+        gMat.color.set(isDark ? "#221f1b" : "#dfd8cc");
+        gMat.roughness = 0.96;
+        gMat.metalness = 0.01;
+      }
+      gMat.needsUpdate = true;
+      this.contactShadow.material.opacity = isDark ? 0.5 : 0.28;
+    }
+    const showGrid = this.showGridOverride !== null ? this.showGridOverride : true;
+    this.gridLight.visible = showGrid && !isDark;
+    this.gridDark.visible = showGrid && isDark;
   }
   afterDraw(cb) {
     try {
@@ -51076,6 +51383,7 @@ var CabinetViewer = class {
     } else if (this.explodedK !== this.explodedTarget) {
       this.applyExplodedPositions(this.explodedTarget);
     }
+    if (this.controls.autoRotate) animating = true;
     this.controls.update();
     this.built.forEach((b) => {
       b.doors.forEach((d) => {
@@ -51232,7 +51540,7 @@ var CabinetViewer = class {
     this.roomGroup.children.forEach((c) => disposeObject(c));
     this.roomGroup.clear();
     if (opts.room) {
-      buildRoom3D(opts.room, cabs, S2, this.roomGroup, this.theme);
+      buildRoom3D(opts.room, cabs, S2, this.roomGroup, this.theme, this.floorMaterial);
     }
     const bbox = _tmpBox.setFromObject(this.builtWrap);
     if (opts.room) {
@@ -51531,7 +51839,7 @@ var CabinetViewer = class {
     this.renderer.domElement.remove();
   }
 };
-function buildRoom3D(room, cabs, S2, root, theme) {
+function buildRoom3D(room, cabs, S2, root, theme, floorMaterialOverride) {
   const grp = new Group();
   grp.scale.setScalar(1e-3);
   const arch = getArchitecturalPalette(theme === "dark");
@@ -51547,12 +51855,21 @@ function buildRoom3D(room, cabs, S2, root, theme) {
   const floorDepth = wallDepth >= 500 ? wallDepth : 3e3;
   const floorMaxX = wallWidth >= 500 ? Math.max(...wallXs) : minX + floorWidth;
   const floorMaxZ = wallDepth >= 500 ? Math.max(...wallZs) : minZ + floorDepth;
-  const floorMat = new MeshStandardMaterial({
-    color: arch.floor3D,
-    roughness: 0.92,
-    metalness: 0.02
-  });
+  const resolvedFloor = floorMaterialOverride ?? room.showroomFloor ?? null;
   const closedPoly = detectClosedRoomLoop(walls);
+  let floorMap = null;
+  if (resolvedFloor) {
+    floorMap = createShowroomFloorBaseTexture(resolvedFloor).clone();
+    if (closedPoly && closedPoly.length >= 3) floorMap.repeat.set(1 / 1200, 1 / 1200);
+    else floorMap.repeat.set(Math.max(1, floorWidth / 1200), Math.max(1, floorDepth / 1200));
+    floorMap.needsUpdate = true;
+  }
+  const floorMat = new MeshStandardMaterial({
+    color: resolvedFloor ? "#ffffff" : arch.floor3D,
+    map: floorMap,
+    roughness: resolvedFloor ? SHOWROOM_FLOOR_ROUGHNESS[resolvedFloor].roughness : 0.92,
+    metalness: resolvedFloor ? SHOWROOM_FLOOR_ROUGHNESS[resolvedFloor].metalness : 0.02
+  });
   if (closedPoly && closedPoly.length >= 3) {
     const shape = new Shape(closedPoly.map((p) => new Vector2(p.x, -p.y)));
     const geo = new ExtrudeGeometry(shape, { depth: 8, bevelEnabled: false });
@@ -52174,8 +52491,10 @@ function partCanonicalKey(part) {
 function reNestUnlockedPartsOnSheet(sheet, lockedPartIndices, partClearance, margin, origin = "bottom-left", clampAxis = "X") {
   const locked = sheet.placed.map((p, idx) => ({ p, idx })).filter(({ idx }) => lockedPartIndices.has(idx));
   const unlocked = sheet.placed.map((p, idx) => ({ p, idx })).filter(({ idx }) => !lockedPartIndices.has(idx));
-  const clr = Math.max(0, partClearance);
-  const edges = nestSheetEdgeMargins(margin, clr, origin, clampAxis);
+  const effGap = typeof sheet.effectiveGapMm === "number" && Number.isFinite(sheet.effectiveGapMm) && sheet.effectiveGapMm >= 0 ? sheet.effectiveGapMm : partClearance;
+  const effMargin = typeof sheet.effectiveMarginMm === "number" && Number.isFinite(sheet.effectiveMarginMm) && sheet.effectiveMarginMm >= 0 ? sheet.effectiveMarginMm : margin;
+  const clr = Math.max(0, effGap);
+  const edges = nestSheetEdgeMargins(effMargin, clr, origin, clampAxis);
   const minX = Math.max(0, edges.left - margin);
   const minY = Math.max(0, edges.bottom - margin);
   const usableW = Math.max(10, sheet.sheetW - margin * 2);
@@ -52186,6 +52505,15 @@ function reNestUnlockedPartsOnSheet(sheet, lockedPartIndices, partClearance, mar
   const hitsAny = (occupied, x, y, w, h) => occupied.some(
     (o) => x < o.x + o.w + clr - 1e-4 && x + w + clr - 1e-4 > o.x && y < o.y + o.h + clr - 1e-4 && y + h + clr - 1e-4 > o.y
   );
+  const lockedMinX = locked.reduce((m2, { p }) => Math.min(m2, p.x), minX);
+  const lockedMinY = locked.reduce((m2, { p }) => Math.min(m2, p.y), minY);
+  const lockedMaxX = locked.reduce((m2, { p }) => Math.max(m2, p.x + p.w), maxX);
+  const lockedMaxY = locked.reduce((m2, { p }) => Math.max(m2, p.y + p.h), maxY);
+  const boundMinX = Math.min(minX, lockedMinX);
+  const boundMinY = Math.min(minY, lockedMinY);
+  const boundMaxX = Math.max(maxX, lockedMaxX);
+  const boundMaxY = Math.max(maxY, lockedMaxY);
+  const fitsActiveBounds = (cx, cy, w, h) => cx >= boundMinX - 1e-4 && cy >= boundMinY - 1e-4 && cx + w <= boundMaxX + 1e-4 && cy + h <= boundMaxY + 1e-4;
   const tryStrategy = (sorter, scanOrder, preferRotate) => {
     const placedOut = new Array(sheet.placed.length);
     const occupied = [];
@@ -52203,44 +52531,56 @@ function reNestUnlockedPartsOnSheet(sheet, lockedPartIndices, partClearance, mar
         baseOrientations.push({ w: p.h, h: p.w, rotated: !p.rotated });
       }
       const orientations = preferRotate ? [...baseOrientations].reverse() : baseOrientations;
-      const xs = Array.from(/* @__PURE__ */ new Set([
-        minX,
-        ...occupied.map((o) => Number((o.x + o.w + clr).toFixed(2))).filter((v) => v >= minX - 1e-4 && v <= maxX + 1e-4),
-        ...occupied.map((o) => Number(o.x.toFixed(2))).filter((v) => v >= minX - 1e-4 && v <= maxX + 1e-4)
-      ])).sort((a, b) => a - b);
-      const ys = Array.from(/* @__PURE__ */ new Set([
-        minY,
-        ...occupied.map((o) => Number((o.y + o.h + clr).toFixed(2))).filter((v) => v >= minY - 1e-4 && v <= maxY + 1e-4),
-        ...occupied.map((o) => Number(o.y.toFixed(2))).filter((v) => v >= minY - 1e-4 && v <= maxY + 1e-4)
-      ])).sort((a, b) => a - b);
       let chosen = null;
-      if (scanOrder === "yx") {
-        for (const cx of xs) {
-          for (const cy of ys) {
-            for (const o of orientations) {
-              if (!fitsBounds(cx, cy, o.w, o.h)) continue;
-              if (!hitsAny(occupied, cx, cy, o.w, o.h)) {
-                chosen = { x: Number(cx.toFixed(2)), y: Number(cy.toFixed(2)), w: o.w, h: o.h, rotated: o.rotated };
-                break;
-              }
-            }
-            if (chosen) break;
-          }
-          if (chosen) break;
-        }
-      } else {
-        for (const cy of ys) {
+      const tryOrientations = (o) => {
+        const xs = Array.from(/* @__PURE__ */ new Set([
+          boundMinX,
+          minX,
+          Number((boundMaxX - o.w).toFixed(2)),
+          Number((maxX - o.w).toFixed(2)),
+          ...occupied.flatMap((occ) => [
+            Number((occ.x + occ.w + clr).toFixed(2)),
+            Number((occ.x - o.w - clr).toFixed(2)),
+            Number(occ.x.toFixed(2))
+          ])
+        ])).filter((v) => v >= boundMinX - 1e-4 && v <= boundMaxX - o.w + 1e-4).sort((a, b) => a - b);
+        const ys = Array.from(/* @__PURE__ */ new Set([
+          boundMinY,
+          minY,
+          Number((boundMaxY - o.h).toFixed(2)),
+          Number((maxY - o.h).toFixed(2)),
+          ...occupied.flatMap((occ) => [
+            Number((occ.y + occ.h + clr).toFixed(2)),
+            Number((occ.y - o.h - clr).toFixed(2)),
+            Number(occ.y.toFixed(2))
+          ])
+        ])).filter((v) => v >= boundMinY - 1e-4 && v <= boundMaxY - o.h + 1e-4).sort((a, b) => a - b);
+        if (scanOrder === "yx") {
           for (const cx of xs) {
-            for (const o of orientations) {
-              if (!fitsBounds(cx, cy, o.w, o.h)) continue;
+            for (const cy of ys) {
+              if (!fitsActiveBounds(cx, cy, o.w, o.h)) continue;
               if (!hitsAny(occupied, cx, cy, o.w, o.h)) {
-                chosen = { x: Number(cx.toFixed(2)), y: Number(cy.toFixed(2)), w: o.w, h: o.h, rotated: o.rotated };
-                break;
+                return { x: Number(cx.toFixed(2)), y: Number(cy.toFixed(2)), w: o.w, h: o.h, rotated: o.rotated };
               }
             }
-            if (chosen) break;
           }
-          if (chosen) break;
+        } else {
+          for (const cy of ys) {
+            for (const cx of xs) {
+              if (!fitsActiveBounds(cx, cy, o.w, o.h)) continue;
+              if (!hitsAny(occupied, cx, cy, o.w, o.h)) {
+                return { x: Number(cx.toFixed(2)), y: Number(cy.toFixed(2)), w: o.w, h: o.h, rotated: o.rotated };
+              }
+            }
+          }
+        }
+        return null;
+      };
+      for (const o of orientations) {
+        const hit = tryOrientations(o);
+        if (hit) {
+          chosen = hit;
+          break;
         }
       }
       if (chosen) {
@@ -52272,7 +52612,10 @@ function reNestUnlockedPartsOnSheet(sheet, lockedPartIndices, partClearance, mar
     (a, b) => b.p.w * b.p.h - a.p.w * a.p.h || Math.max(b.p.w, b.p.h) - Math.max(a.p.w, a.p.h),
     (a, b) => Math.max(b.p.w, b.p.h) - Math.max(a.p.w, a.p.h) || b.p.w * b.p.h - a.p.w * a.p.h,
     (a, b) => b.p.h - a.p.h || b.p.w - a.p.w,
-    (a, b) => b.p.w - a.p.w || b.p.h - a.p.h
+    (a, b) => b.p.w - a.p.w || b.p.h - a.p.h,
+    (a, b) => a.p.x - b.p.x || a.p.y - b.p.y,
+    (a, b) => a.p.y - b.p.y || a.p.x - b.p.x,
+    (a, b) => a.idx - b.idx
   ];
   let best = tryStrategy(sorters[0], "xy", false);
   for (const sorter of sorters) {
@@ -52284,6 +52627,25 @@ function reNestUnlockedPartsOnSheet(sheet, lockedPartIndices, partClearance, mar
     }
   }
   if (best.unplacedIndices.length > 0) {
+    const origOccupied = [];
+    let origValid = true;
+    for (const p of sheet.placed) {
+      if (hitsAny(origOccupied, p.x, p.y, p.w, p.h)) {
+        origValid = false;
+        break;
+      }
+      origOccupied.push({ x: p.x, y: p.y, w: p.w, h: p.h });
+    }
+    if (origValid) {
+      return {
+        sheet: {
+          ...sheet,
+          placed: sheet.placed.map((p) => ({ ...p })),
+          strategy: `${sheet.strategy.replace(/\+locked$/, "")}+locked`
+        },
+        unplacedIndices: []
+      };
+    }
     return {
       sheet: { ...sheet, placed: sheet.placed.map((p) => ({ ...p })) },
       unplacedIndices: best.unplacedIndices
