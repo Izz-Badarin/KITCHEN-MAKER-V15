@@ -439,12 +439,14 @@ export interface Cabinet {
   roomFinishScope?: "all" | "fronts";
   /**
    * Linear slot cut into the side panels (e.g. for a glass panel / track):
-   * 18mm wide × full carcass height, `Settings.slotFromFront` mm back from the
-   * front edge. "none" (default) / left / right / both.
+   * `cab.slotWidth ?? Settings.slotWidth` mm wide (default 18 mm) × full carcass height + 6 mm (+3 mm/end),
+   * `cab.slotFromFront ?? Settings.slotFromFront` mm back from the front edge.
    */
   slot?: "none" | "left" | "right" | "both";
   /** per-cabinet slot distance from front override (mm) — null/undefined = global Settings.slotFromFront */
   slotFromFront?: number | null;
+  /** per-cabinet slot width override (mm) — null/undefined = global Settings.slotWidth */
+  slotWidth?: number | null;
   /** CNC openings attached to matching generated panels; coordinates use each panel's pre-rotation lower-left origin. */
   cutouts?: CabinetCutout[];
   /**

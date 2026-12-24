@@ -45,7 +45,7 @@ export const WORKSHOP_165_SNAPSHOT: MethodWorkshopSnapshot = {
   shelfHolesPerSide: 3,
   shelfFrontSetback: 5,
   shelfIncrease: 0.5,
-  slotWidth: 18.5,
+  slotWidth: 18,
   slotFromFront: 80,
   kickInNesting: true,
   clampHoles: false,
@@ -174,7 +174,7 @@ export function defaultManufacturingMethods(): ManufacturingMethod[] {
         topPriority: "overpass",
         bottomPriority: "overpass",
         backMode: "applied",
-        carcassDepthMode: "deduct-back-only",
+        carcassDepthMode: "deduct-front-and-back",
         backGrooveDepthMm: 8,
         backRearClearanceMm: 12,
         plinthMode: "separate-box",
@@ -313,11 +313,13 @@ export function migrateManufacturingMethods(raw?: Partial<ManufacturingMethod>[]
             ? item.structure.backMode
             : "applied",
         carcassDepthMode:
-          item.structure?.carcassDepthMode === "deduct-back-only"
-            ? "deduct-back-only"
-            : item.structure?.carcassDepthMode === "deduct-front-and-back"
-              ? "deduct-front-and-back"
-              : matchingBuiltin.structure.carcassDepthMode ?? "deduct-front-and-back",
+          item.id === IZZAT_METHOD_ID || item.id === QARNAWI_METHOD_ID || item.id === DEFAULT_METHOD_ID || item.id === WORKSHOP_METHOD_ID
+            ? "deduct-front-and-back"
+            : item.structure?.carcassDepthMode === "deduct-back-only"
+              ? "deduct-back-only"
+              : item.structure?.carcassDepthMode === "deduct-front-and-back"
+                ? "deduct-front-and-back"
+                : matchingBuiltin.structure.carcassDepthMode ?? "deduct-front-and-back",
         backGrooveDepthMm: Number.isFinite(item.structure?.backGrooveDepthMm)
           ? Math.max(4, Math.min(14, Number(item.structure!.backGrooveDepthMm)))
           : matchingBuiltin.structure.backGrooveDepthMm,
@@ -376,6 +378,8 @@ export function migrateManufacturingMethods(raw?: Partial<ManufacturingMethod>[]
                   railHoleTopOffset2: rawWs.railHoleTopOffset2 ?? 102,
                   railHoleDepth: rawWs.railHoleDepth ?? 1,
                   kickHeight: rawWs.kickHeight ?? 115,
+                  slotWidth: rawWs.slotWidth == null || rawWs.slotWidth === 18.5 ? 18 : rawWs.slotWidth,
+                  slotFromFront: rawWs.slotFromFront ?? 80,
                   kickInNesting: true,
                 },
           };
@@ -392,6 +396,8 @@ export function migrateManufacturingMethods(raw?: Partial<ManufacturingMethod>[]
               railHoleTopOffset2: rawWs.railHoleTopOffset2 ?? 102,
               railHoleDepth: rawWs.railHoleDepth ?? 1,
               kickHeight: rawWs.kickHeight ?? 115,
+              slotWidth: rawWs.slotWidth == null || rawWs.slotWidth === 18.5 ? 18 : rawWs.slotWidth,
+              slotFromFront: rawWs.slotFromFront ?? 80,
               kickInNesting: true,
             },
           };
@@ -546,7 +552,7 @@ export function extractMethodFromProjectJson(
         shelfHolesPerSide,
         shelfFrontSetback: Number.isFinite(rs.shelfFrontSetback) ? rs.shelfFrontSetback! : 5,
         shelfIncrease: Number.isFinite(rs.shelfIncrease) ? rs.shelfIncrease! : 0.5,
-        slotWidth: Number.isFinite(rs.slotWidth) ? rs.slotWidth! : 18.5,
+        slotWidth: Number.isFinite(rs.slotWidth) ? rs.slotWidth! : 18,
         slotFromFront: Number.isFinite(rs.slotFromFront) ? rs.slotFromFront! : 80,
         kickInNesting: rs.kickInNesting ?? true,
         clampHoles: rs.clampHoles ?? false,

@@ -26,7 +26,7 @@ import {
 } from "lucide-react";
 import type { Cabinet, CabinetType, ColumnSpec, PanelItem, ProjectInfo, Settings } from "../types";
 import { TYPE_META } from "../lib/defaults";
-import { stackOn, stackedHeights, validateCabinet } from "../lib/model";
+import { appliedBackThickness, appliedFrontThickness, boxHeight, kickH, stackOn, stackedHeights, totalCabinetDepth, validateCabinet } from "../lib/model";
 import {
   BULK_CONVERT_OPTIONS,
   WORKSHOP_GROUPS,
@@ -746,7 +746,20 @@ export function ProjectExplorer({
                         )}
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11.5px] tabular-nums text-ink-400">
-                        <span>{cab.width}×{cab.height}×{cab.depth} mm</span>
+                        <span>{cab.width}×{Math.round(boxHeight(cab, settings) * 10) / 10}×{cab.depth} mm</span>
+                        {kickH(cab, settings) > 0 && (
+                          <span className="text-amber-700 dark:text-amber-300">+ kick {Math.round(kickH(cab, settings) * 10) / 10}</span>
+                        )}
+                        {(appliedBackThickness(cab, settings) > 0 || appliedFrontThickness(cab, settings) > 0) && (
+                          <span
+                            className="text-ink-500"
+                            title={`Total exterior depth: ${Math.round(totalCabinetDepth(cab, settings) * 10) / 10} mm`}
+                          >
+                            {appliedBackThickness(cab, settings) > 0 ? `+${Math.round(appliedBackThickness(cab, settings) * 10) / 10}B` : ""}
+                            {appliedFrontThickness(cab, settings) > 0 ? `+${Math.round(appliedFrontThickness(cab, settings) * 10) / 10}F` : ""}
+                            {`=${Math.round(totalCabinetDepth(cab, settings) * 10) / 10}`}
+                          </span>
+                        )}
                         {health && health.err > 0 && (
                           <span className="font-sans font-semibold text-red-700 dark:text-red-300">· {health.err} issue{health.err === 1 ? "" : "s"}</span>
                         )}

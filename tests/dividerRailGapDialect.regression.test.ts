@@ -360,14 +360,9 @@ function placedRect(name: string, x: number, y: number, w: number, h: number, in
 {
   const izzat = createIzzat12ToolPreset();
   const izzatT5 = izzat.tools.find((t) => t.toolNumber === 5);
-  assert.ok(izzatT5, "Izzat profile must define T5");
-  assert.equal(izzatT5.kind, "drill", "Izzat T5 must be a drill tool");
-  assert.equal(izzatT5.toolShape, "drill", "Izzat T5 shape must be drill");
-  assert.equal(izzatT5.diameter, 4.9, "Izzat T5 diameter must be 4.9mm");
-  assert.ok(
-    izzatT5.plungeRate >= MIN_CNC_PLUNGE_RATE * 2,
-    `Izzat T5 plungeRate (${izzatT5.plungeRate}) must be at least double default (${MIN_CNC_PLUNGE_RATE * 2})`,
-  );
+  assert.ok(izzatT5, "Izzat profile must define T5 slot");
+  assert.equal(izzatT5.enabled, false, "Izzat T5 must be disabled/empty");
+  assert.equal(izzatT5.diameter, 0, "Izzat T5 diameter must be 0 when empty");
 
   // Qarnawi profile must remain untouched
   const qarnawi = createQarnawi20ToolPreset();
@@ -375,7 +370,7 @@ function placedRect(name: string, x: number, y: number, w: number, h: number, in
   assert.ok(qarnawiT5, "Qarnawi profile must still have T5");
   assert.notEqual(qarnawiT5.toolId, izzatT5.toolId, "Qarnawi T5 must not be altered by Izzat T5 preset");
 
-  // Legacy unmodified TL-05-UP5 migrates cleanly
+  // Legacy unmodified TL-05-UP5 migrates cleanly to disabled empty slot
   const legacySettings = migrateSettings({
     ...DEFAULT_SETTINGS,
     machineProfiles: [
@@ -390,10 +385,25 @@ function placedRect(name: string, x: number, y: number, w: number, h: number, in
     ],
   });
   const migratedT5 = legacySettings.machineProfiles[0].tools.find((t) => t.toolNumber === 5)!;
-  assert.equal(migratedT5.kind, "drill", "Legacy unmodified Izzat T5 must migrate to drill");
-  assert.equal(migratedT5.diameter, 4.9);
-  assert.equal(migratedT5.plungeRate, 18000);
-  assert.equal(legacySettings.cncSimulation.shelfDrawerHoleToolChoice, "ask", "Default choice must be ask");
+  assert.equal(migratedT5.enabled, false, "Legacy unmodified Izzat T5 must migrate to disabled/empty");
+  assert.equal(migratedT5.toolId, "TL-05-EMPTY");
+  assert.equal(legacySettings.cncSimulation.shelfDrawerHoleToolChoice, "t4", "Default choice must be t4");
+
+  // Legacy TL-05-DRILL49 migrates cleanly to disabled empty slot
+  const legacyDrill49Settings = migrateSettings({
+    ...DEFAULT_SETTINGS,
+    machineProfiles: [
+      {
+        ...izzat,
+        tools: izzat.tools.map((t) =>
+          t.toolNumber === 5
+            ? { ...t, toolId: "TL-05-DRILL49", name: "T5 Drill Ø4.9mm", kind: "drill" as const, toolShape: "drill" as const, diameter: 4.9, plungeRate: 18000 }
+            : t,
+        ),
+      },
+    ],
+  });
+  assert.equal(legacyDrill49Settings.machineProfiles[0].tools.find((t) => t.toolNumber === 5)!.enabled, false);
 
   // Custom user-edited T5 on Izzat profile must be preserved
   const customSettings = migrateSettings({
@@ -416,7 +426,7 @@ function placedRect(name: string, x: number, y: number, w: number, h: number, in
   assert.equal(preservedT5.plungeRate, 11000);
 }
 
-// 7. Shelf & slide hole routing on Izzat T5 vs T4 (direct plunge + F18000), leaving rail/hinge/groove untouched
+// 7. Shelf & slide hole routing on Izzat always uses T4 (Ø4mm router), even if legacy "t5" choice is passed
 {
   const izzat = createIzzat12ToolPreset();
   const qarnawi = createQarnawi20ToolPreset();
@@ -425,49 +435,37 @@ function placedRect(name: string, x: number, y: number, w: number, h: number, in
     holes: [
       { x: 50, y: 200, dia: 4, depth: 12, kind: "shelf" },
       { x: 50, y: 232, dia: 4.9, depth: 12, kind: "shelf" },
-      { x: 50, y: 120, dia: 5, depth: 12, kind: "slide" },
+      { x: 50, y: 120, dia: 4.9, depth: 12, kind: "slide" },
       { x: 280, y: 650, dia: 4, depth: 1, kind: "rail" },
       { x: 500, y: 400, dia: 35, depth: 13, kind: "hinge" },
     ],
     grooves: [{ x1: 18, y1: 0, x2: 18, y2: 720, width: 8, depth: 8, kind: "back-groove" }],
   };
 
-  // Choice "t5" on Izzat routes ONLY shelf & slide to T5 with direct plunge (radius: 0)
+  // Even if legacy "t5" override is passed, shelf & slide holes must always route to T4 (Ø4mm) on Izzat
   const pathsT5 = generateToolpaths(samplePart, izzat, undefined, { shelfDrawerHoleToolChoice: "t5" });
   const hole0 = pathsT5.find((p) => p.id === "hole-0");
-  const hole1 = pathsT5.find((p) => p.id === "hole-1");
-  const hole2 = pathsT5.find((p) => p.id === "hole-2");
+  const hole1 = pathsT5.find((p) => p.id === "hole-1" || p.id.startsWith("hole-1-"));
+  const hole2 = pathsT5.find((p) => p.id === "hole-2" || p.id.startsWith("hole-2-"));
   const railHole = pathsT5.find((p) => p.id === "hole-3");
   const hingeHole = pathsT5.find((p) => p.id.startsWith("hole-4"));
-  assert.equal(hole0?.toolNumber, 5, "4mm shelf hole must route to T5");
-  assert.equal(hole0?.radius, 0, "T5 drill must use direct plunge (no helix)");
-  assert.equal(hole1?.toolNumber, 5, "4.9mm shelf hole must route to T5");
-  assert.equal(hole1?.radius, 0);
-  assert.equal(hole2?.toolNumber, 5, "5mm slide hole must route to T5");
-  assert.equal(hole2?.radius, 0);
+  assert.equal(hole0?.toolNumber, 4, "4mm shelf hole must route to T4");
+  assert.equal(hole1?.toolNumber, 4, "4.9mm shelf hole must route to T4");
+  assert.equal(hole2?.toolNumber, 4, "4.9mm slide hole must route to T4");
   assert.equal(railHole?.toolNumber, 4, "1mm rail mark must stay on T4");
   assert.equal(railHole?.depth, 1, "1mm rail mark depth must stay 1mm");
   assert.notEqual(hingeHole?.toolNumber, 5, "35mm hinge cup must never route to T5");
 
-  // CAM op recognition mirrors T5 plungeRate = 18000
   const opsT5 = recognizePartOperations(samplePart, izzat, baseSettings(), undefined, { shelfDrawerHoleToolChoice: "t5" });
-  assert.equal(opsT5[0].toolNumber, 5);
-  assert.equal(opsT5[0].plungeRate, 18000);
+  assert.equal(opsT5[0].toolNumber, 4);
+  assert.equal(opsT5[1].toolNumber, 4);
+  assert.equal(opsT5[2].toolNumber, 4);
   assert.equal(opsT5[3].toolNumber, 4, "Rail mark op must stay on T4");
 
-  // Choice "t4" or "ask" keeps shelf & slide on T4
-  const pathsT4 = generateToolpaths(samplePart, izzat, undefined, { shelfDrawerHoleToolChoice: "t4" });
-  const pathsAsk = generateToolpaths(samplePart, izzat, undefined, { shelfDrawerHoleToolChoice: "ask" });
-  assert.equal(pathsT4.find((p) => p.id === "hole-0")?.toolNumber, 4);
-  assert.equal(pathsT4.find((p) => p.id === "hole-2" || p.id.startsWith("hole-2-"))?.toolNumber, 4);
-  assert.equal(pathsAsk.find((p) => p.id === "hole-0")?.toolNumber, 4);
-
-  // Even with "t5", Qarnawi profile must never switch to Izzat T5
   const pathsQ = generateToolpaths(samplePart, qarnawi, undefined, { shelfDrawerHoleToolChoice: "t5" });
   assert.notEqual(pathsQ.find((p) => p.id === "hole-0")?.toolNumber, 5);
 
-  // G-code sheet output emits T5 and F18000 plunge feed when chosen
-  const sheetForT5: Sheet = {
+  const sheetForT4: Sheet = {
     index: 0,
     key: "plywood@16.5@def",
     material: "plywood",
@@ -481,14 +479,14 @@ function placedRect(name: string, x: number, y: number, w: number, h: number, in
     usedArea: samplePart.w * samplePart.h,
     strategy: "test",
   };
-  const gcodeT5 = generateCncSheetProgram(
-    sheetForT5,
+  const gcodeT4 = generateCncSheetProgram(
+    sheetForT4,
     izzat,
     { stockWidth: 1220, stockHeight: 2440, stockThickness: 16.5, safeZ: 70, origin: "bottom-left", clamps: [] },
     { grooveDepth: 8, tabCount: 0, tabWidth: 0, tabThickness: 0, sheetMargin: 10, toolOverrides: { shelfDrawerHoleToolChoice: "t5" } },
   );
-  assert.match(gcodeT5.program, /\bT5\b/, "Generated G-code must call T5 when chosen");
-  assert.match(gcodeT5.program, /F18000\b/, "Generated G-code must emit doubled plunge rate F18000 for T5");
+  assert.doesNotMatch(gcodeT4.program, /\bT5\b/, "Generated G-code must not call retired T5 on Izzat");
+  assert.match(gcodeT4.program, /\bT4\b/, "Generated G-code must use T4 for shelf/slide holes on Izzat");
   assert.ok(IZZAT_MACHINE_PROFILE_ID !== QARNAWI_MACHINE_PROFILE_ID);
 }
 

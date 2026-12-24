@@ -959,7 +959,7 @@ const S: Settings = { ...DEFAULT_SETTINGS };
   const c = makeCabinet("base", 600, 720, 560, "SideTest");
   const svg = buildSideSvg([c], S);
   check("side view is an svg", svg.startsWith("<svg") && svg.includes("DEPTH (SIDE) VIEW"));
-  check("side view shows depth + height", svg.includes("D 560 × H 720") && svg.includes(">560<"));
+  check("side view shows depth + height", svg.includes("D 565 (560+5B) × H 720") && svg.includes(">560<"));
   const withPanels = buildSideSvg([c], S, [{ id: "p1", name: "Oak", side: "L", w: 1200, h: 600, thk: 0, material: "mdf", finish: "oak" } as any]);
   check("side view includes raw panels", withPanels.includes("Oak") && withPanels.includes("19 × 600"));
 }
@@ -1651,9 +1651,9 @@ const overrideRoundTrip = (async () => {
     const ovGroove = ovSide?.grooves.find((g) => g.kind !== "slot");
     const gStart = ovGroove ? (sideHoriz ? Math.min(ovGroove.x1, ovGroove.x2) : Math.min(ovGroove.y1, ovGroove.y2)) : NaN;
     const gEnd = ovGroove ? (sideHoriz ? Math.max(ovGroove.x1, ovGroove.x2) : Math.max(ovGroove.y1, ovGroove.y2)) : NaN;
-    check("cut-list slide override: updates drawerSlideLengthMm and extends groove +2.5mm each end",
+    check("cut-list slide override: updates drawerSlideLengthMm and extends groove +3mm each end",
       !!ovSide && !!ovGroove && ovSide.drawerSlideLengthMm === newSlideLen &&
-      Math.abs(gStart - (-2.5)) < 1e-6 && Math.abs(gEnd - (newSlideLen + 2.5)) < 1e-6,
+      Math.abs(gStart - (-3)) < 1e-6 && Math.abs(gEnd - (newSlideLen + 3)) < 1e-6,
       `axis=${baseSide.drawerSlideAxis} slide=${ovSide?.drawerSlideLengthMm}/${newSlideLen} g=[${gStart},${gEnd}]`);
 
     const ovCoords = ovBack ? ovBack.holes.map((h) => (backHoriz ? h.x : h.y)) : [];
@@ -1680,20 +1680,20 @@ const overrideRoundTrip = (async () => {
     const iSideLen = iSide ? (iSideHoriz ? iSide.w : iSide.h) : -1;
     const qBotDepth = qBot ? Math.max(qBot.w, qBot.h) : -1;
     const qBotShort = qBot ? Math.min(qBot.w, qBot.h) : -1;
-    check("محمد القرناوي: drawer side = slide+25mm (475mm) and groove ref = 475mm with 2.5mm/end overhang",
-      qSideLen === 475 && qSide?.drawerSlideLengthMm === 475 && qSide?.drawerSlideGrooveOverhangMm === 2.5,
+    check("محمد القرناوي: drawer side = slide+25mm (475mm) and groove ref = 475mm with 3mm/end overhang",
+      qSideLen === 475 && qSide?.drawerSlideLengthMm === 475 && qSide?.drawerSlideGrooveOverhangMm === 3,
       `len=${qSideLen} ref=${qSide?.drawerSlideLengthMm} oh=${qSide?.drawerSlideGrooveOverhangMm}`);
     check("محمد القرناوي: drawer bottom depth matches 475mm drawer side",
       qBotDepth === 475 || qBotShort === 475,
       `bot=${qBot?.w}x${qBot?.h}`);
-    check("عزات ابو رياش: drawer side keeps boxD (443mm), 450mm slide ref, and 2.5mm/end overhang",
-      iSideLen === 443 && iSide?.drawerSlideLengthMm === 450 && iSide?.drawerSlideGrooveOverhangMm === 2.5,
+    check("عزات ابو رياش: drawer side keeps boxD (443mm), 443mm groove ref, and 3mm/end overhang",
+      iSideLen === 443 && iSide?.drawerSlideLengthMm === 443 && iSide?.drawerSlideGrooveOverhangMm === 3,
       `len=${iSideLen} ref=${iSide?.drawerSlideLengthMm} oh=${iSide?.drawerSlideGrooveOverhangMm}`);
     if (qSide && iSide) {
       const qGeom = drawerSlideGrooveGeometry(qSide);
       const iGeom = drawerSlideGrooveGeometry(iSide);
-      check("nesting groove geometry: محمد القرناوي overhang is 2.5mm/end (no extra padding at 4.01mm clearance)",
-        !!qGeom && Math.abs(qGeom.overhang - 2.5) < 1e-6 && !!iGeom && Math.abs(iGeom.overhang - 6) < 1e-6,
+      check("nesting groove geometry: both methods overhang 3mm/end past cut side (no extra padding at 4.01mm clearance)",
+        !!qGeom && Math.abs(qGeom.overhang - 3) < 1e-6 && !!iGeom && Math.abs(iGeom.overhang - 3) < 1e-6,
         `q=${qGeom?.overhang} i=${iGeom?.overhang}`);
       const qNewLen = qSideLen + 50;
       const qOv = allParts([drwCab], S_qarnawi, {}, [], {}, {}, {
@@ -1702,8 +1702,8 @@ const overrideRoundTrip = (async () => {
       const qg = qOv?.grooves.find((g) => g.kind !== "slot");
       const qgStart = qg ? (qSideHoriz ? Math.min(qg.x1, qg.x2) : Math.min(qg.y1, qg.y2)) : NaN;
       const qgEnd = qg ? (qSideHoriz ? Math.max(qg.x1, qg.x2) : Math.max(qg.y1, qg.y2)) : NaN;
-      check("محمد القرناوي cut-list slide override: extends groove ±2.5mm past each end",
-        !!qg && Math.abs(qgStart - (-2.5)) < 1e-6 && Math.abs(qgEnd - (qNewLen + 2.5)) < 1e-6,
+      check("محمد القرناوي cut-list slide override: extends groove ±3mm past each end",
+        !!qg && Math.abs(qgStart - (-3)) < 1e-6 && Math.abs(qgEnd - (qNewLen + 3)) < 1e-6,
         `g=[${qgStart},${qgEnd}]`);
       const qSlideHoles = qCarcassL?.holes.filter((h) => h.kind === "slide") ?? [];
       const iSlideHoles = iCarcassL?.holes.filter((h) => h.kind === "slide") ?? [];

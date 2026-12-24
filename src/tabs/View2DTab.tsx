@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AlignHorizontalJustifyStart, AlertTriangle, FileImage, Layers2, Maximize2, Paintbrush, RotateCcw, RotateCw, Ruler, X, ZoomIn, ZoomOut } from "lucide-react";
 import type { Cabinet, CabinetRun, PanelItem, ProjectInfo, Settings } from "../types";
-import { appliedBackThickness, backThkOf, collectDoorObstacleBands, columnFaceWidth, columnHasDrawers, columnLayout, coverPanelDims, doorDims, drawerBank, effectiveHasBack, effectiveHingeCount, hingeCupYs, isCorner, isNarrowEmptyCabinet, kickH, mdfBanded, railShelfYs, resolveCabinetBackPlan, resolveHiddenDrawerBox, resolvedBottomRailDepth, resolvedTopRailDepth, solveMdfHingePositions, stackOn, stackedHeights, totalCabinetDepth } from "../lib/model";
+import { appliedBackThickness, appliedFrontThickness, backThkOf, boxHeight, collectDoorObstacleBands, columnFaceWidth, columnHasDrawers, columnLayout, coverPanelDims, doorDims, drawerBank, effectiveHasBack, effectiveHingeCount, hingeCupYs, isCorner, isNarrowEmptyCabinet, kickH, mdfBanded, railShelfYs, resolveCabinetBackPlan, resolveHiddenDrawerBox, resolvedBottomRailDepth, resolvedTopRailDepth, solveMdfHingePositions, stackOn, stackedHeights, totalCabinetDepth } from "../lib/model";
 import { computeGridRunShelfAlignment } from "../lib/cabinetGrid";
 import { Btn, Empty } from "../components/ui";
 import { CabinetMaterialStudio } from "../components/CabinetMaterialStudio";
@@ -1631,11 +1631,20 @@ export function buildFrontSvg(cabs: Cabinet[], S: Settings, opts?: SvgOpts, pane
     const cornerMethodTag = isPolyCorner
       ? ` · ${isCornerH33 ? `H−${Math.round(S.bodyThk * 2 * 10) / 10} (full T/B)` : `W−${Math.round(S.bodyThk * 2 * 10) / 10} (inset T/B)`}`
       : "";
+    const cabKick = Math.round(kickH(cab, S) * 10) / 10;
+    const cabBoxH = Math.round(boxHeight(cab, S) * 10) / 10;
+    const backAddElev = Math.round(appliedBackThickness(cab, S) * 10) / 10;
+    const frontAddElev = Math.round(appliedFrontThickness(cab, S) * 10) / 10;
+    const totalDElev = Math.round(totalCabinetDepth(cab, S) * 10) / 10;
+    const kickTag = cabKick > 0 ? ` + kick ${cabKick}` : "";
+    const depthTag = backAddElev > 0 || frontAddElev > 0
+      ? ` (D ${totalDElev}: ${cab.depth}${backAddElev > 0 ? `+${backAddElev}B` : ""}${frontAddElev > 0 ? `+${frontAddElev}F` : ""})`
+      : "";
     out += `<text x="${f(x + cw / 2)}" y="${f(top - 26)}" fill="${pal.titleColor}" font-size="13" font-weight="700" text-anchor="middle">${esc(cab.name)}${cab.qty > 1 ? ` ×${cab.qty}` : ""} · ${esc(typeTag)}</text>`;
-    out += `<text x="${f(x + cw / 2)}" y="${f(top - 10)}" fill="${pal.subLabelColor}" font-size="9.5" text-anchor="middle">${cab.width}×${cab.height}×${cab.depth}${cab.isKitchen ? " · K" : ""}${cornerMethodTag}${railTag}${noBackTag}${cab.type === "L" || cab.type === "C" ? ` · ${cab.type}-notch` : ""}</text>`;
+    out += `<text x="${f(x + cw / 2)}" y="${f(top - 10)}" fill="${pal.subLabelColor}" font-size="9.5" text-anchor="middle">${cab.width}×${cabBoxH}×${cab.depth}${kickTag}${depthTag}${cab.isKitchen ? " · K" : ""}${cornerMethodTag}${railTag}${noBackTag}${cab.type === "L" || cab.type === "C" ? ` · ${cab.type}-notch` : ""}</text>`;
     out += dim(x, floor + 30, x + cw, floor + 30, `${cab.width}`, pal.dimMain);
-    if (!arranged && ci === pos.length - 1) out += dim(x + cw + 24, floor, x + cw + 24, top, `${cab.height}`, pal.dimHeight, "v");
-    if (arranged) out += dim(x + cw + 18, floor, x + cw + 18, top, `${cab.height}`, pal.dimHeight, "v");
+    if (!arranged && ci === pos.length - 1) out += dim(x + cw + 24, floor, x + cw + 24, top, `${cabBoxH}${cabKick > 0 ? ` (+${cabKick})` : ""}`, pal.dimHeight, "v");
+    if (arranged) out += dim(x + cw + 18, floor, x + cw + 18, top, `${cabBoxH}${cabKick > 0 ? ` (+${cabKick})` : ""}`, pal.dimHeight, "v");
   });
 
   // ---- Inter-cabinet horizontal GAP dimensions (between adjacent non-overlapping cabinets) ----
@@ -1913,12 +1922,18 @@ export function buildSideSvg(cabs: Cabinet[], S: Settings, panels: PanelItem[] =
       isCorner(cab.type) && cab.cornerSpec?.style !== "blindBase"
         ? ` · ${cab.cornerSpec?.constructionMethod === "h-minus-33" ? `H−${Math.round(S.bodyThk * 2 * 10) / 10} (full T/B)` : `W−${Math.round(S.bodyThk * 2 * 10) / 10} (inset T/B)`}`
         : "";
+    const frontAdd = Math.round(appliedFrontThickness(cab, S) * 10) / 10;
     const totalD = totalCabinetDepth(cab, S);
-    const sideDepthLabel = backAdd > 0 ? `D ${Math.round(totalD * 10) / 10} (${Math.round(D)}+${Math.round(backAdd)})` : `D ${Math.round(D)}`;
+    const sideDepthLabel =
+      backAdd > 0 || frontAdd > 0
+        ? `D ${Math.round(totalD * 10) / 10} (${Math.round(D)}${backAdd > 0 ? `+${Math.round(backAdd)}B` : ""}${frontAdd > 0 ? `+${Math.round(frontAdd)}F` : ""})`
+        : `D ${Math.round(D)}`;
+    const sideKickMm = Math.round(kickH(cab, S) * 10) / 10;
+    const sideBoxH = Math.round(boxHeight(cab, S) * 10) / 10;
     out += `<text x="${f(x + dw / 2)}" y="${f(top - 26)}" fill="${pal.titleColor}" font-size="13" font-weight="700" text-anchor="middle">${esc(cab.name)}${cab.qty > 1 ? ` ×${cab.qty}` : ""} · ${esc(sideTypeTag)}</text>`;
-    out += `<text x="${f(x + dw / 2)}" y="${f(top - 10)}" fill="${pal.subLabelColor}" font-size="9.5" text-anchor="middle">${sideDepthLabel} × H ${Math.round(Hc)} · W ${Math.round(cab.width)}${sideCornerTag}${sideRailNote}${!effectiveHasBack(cab) ? " · NO BACK" : ""}</text>`;
+    out += `<text x="${f(x + dw / 2)}" y="${f(top - 10)}" fill="${pal.subLabelColor}" font-size="9.5" text-anchor="middle">${sideDepthLabel} × H ${sideBoxH}${sideKickMm > 0 ? ` + kick ${sideKickMm}` : ""} · W ${Math.round(cab.width)}${sideCornerTag}${sideRailNote}${!effectiveHasBack(cab) ? " · NO BACK" : ""}</text>`;
     out += dim(x, floor + 30, x + dw, floor + 30, `${Math.round(D)}`, pal.dimMain);
-    if (ci === pos.length - 1) out += dim(x + dw + 24, floor, x + dw + 24, top, `${Math.round(Hc)}`, pal.dimHeight, "v");
+    if (ci === pos.length - 1) out += dim(x + dw + 24, floor, x + dw + 24, top, `${sideBoxH}${sideKickMm > 0 ? ` (+${sideKickMm})` : ""}`, pal.dimHeight, "v");
   });
 
   // raw panels — edge-on slabs (thk × h), dashed cyan

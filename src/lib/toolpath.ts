@@ -13,7 +13,6 @@ import {
   resolveAutoCutoutTool,
   resolveAutoGrooveTool,
   resolveAutoHoleTool,
-  resolveIzzatShelfDrawerHoleTool,
 } from "./atcTools";
 
 export type ToolpathKind = "profile" | "cutout" | "hole" | "groove";
@@ -338,12 +337,8 @@ export function generateToolpaths(
   }
 
   part.holes.forEach((hole, index) => {
-    const izzatT5ShelfSlideTool = !holeOverrideTool
-      ? resolveIzzatShelfDrawerHoleTool(profileObj, hole.kind, toolOverrides?.shelfDrawerHoleToolChoice)
-      : undefined;
     const assignedHoleTool =
       holeOverrideTool ??
-      izzatT5ShelfSlideTool ??
       (useAuto4635Rules
         ? resolveAutoHoleTool(profileObj, hole.dia, hole.kind, default4mmRouter ?? cutTool) ?? cutTool
         : atcTooling
@@ -354,10 +349,7 @@ export function generateToolpaths(
     const holeDepth = atcTooling && (hole.kind === "shelf" || hole.kind === "slide")
       ? ATC_SHELF_DRAWER_HOLE_DEPTH
       : hole.depth;
-    if (
-      izzatT5ShelfSlideTool ||
-      (assignedHoleTool.kind === "drill" && Math.abs(hole.dia - assignedHoleTool.diameter) <= 0.1)
-    ) {
+    if (assignedHoleTool.kind === "drill" && Math.abs(hole.dia - assignedHoleTool.diameter) <= 0.1) {
       paths.push({
         id: `hole-${index}`,
         kind: "hole",
@@ -670,14 +662,8 @@ export function validateToolpathSetup(part: Part, profile: MachineToolProfile, s
     const pathTool = holePaths.length ? profile.tools?.find((tool) => tool.toolNumber === holePaths[0].toolNumber) : undefined;
     const holeTool = pathTool ?? (drillTool.kind === "drill" ? drillTool : cutTool);
     if (holeTool.kind === "drill") {
-      const approvedIzzatT5 =
-        resolveIzzatShelfDrawerHoleTool(profile, hole.kind, "t5")?.toolNumber === holeTool.toolNumber;
       if (holeTool.diameter > hole.dia) {
-        if (approvedIzzatT5) {
-          issues.push({ level: "warning", message: `Using approved Izzat T${holeTool.toolNumber} drill Ø${holeTool.diameter}mm for ${hole.kind} hole (nominal Ø${hole.dia}mm).` });
-        } else {
-          issues.push({ level: "error", message: `T${holeTool.toolNumber} drill Ø${holeTool.diameter}mm is larger than the ${hole.kind} hole Ø${hole.dia}mm.` });
-        }
+        issues.push({ level: "error", message: `T${holeTool.toolNumber} drill Ø${holeTool.diameter}mm is larger than the ${hole.kind} hole Ø${hole.dia}mm.` });
       } else if (Math.abs(hole.dia - holeTool.diameter) > 0.1) {
         issues.push({ level: "warning", message: `${hole.kind} hole Ø${hole.dia}mm differs from T${holeTool.toolNumber} drill Ø${holeTool.diameter}mm; check the intended drilling strategy.` });
       }

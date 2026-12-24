@@ -23,7 +23,7 @@ import {
 } from "lucide-react";
 import type { Cabinet, CabinetType, Customer, PanelItem, ProjectInfo, ProjectStatus, Settings } from "../types";
 import { DEFAULT_DIMS, DEFAULT_PLY_ID, duplicateCabinet, makeCabinet, nextCopyName, plyMaterialsOf, PROJECT_TYPES, sameConfig, TYPE_META, uid, type LibraryItem } from "../lib/defaults";
-import { generateCabinetParts, validateCabinet } from "../lib/model";
+import { boxHeight, generateCabinetParts, kickH, validateCabinet } from "../lib/model";
 import { Btn, Chip, Empty, Field, Num, Stat } from "../components/ui";
 import { useI18n } from "../lib/i18n";
 import { PackDialog } from "../components/PackDialog";
@@ -236,7 +236,7 @@ export function ProjectTab({
       ...l,
       ...selected.map((cab) => ({
         id: uid(),
-        name: `${cab.name} — ${cab.width}×${cab.height}×${cab.depth}`,
+        name: `${cab.name} — ${cab.width}×${Math.round(boxHeight(cab, settings) * 10) / 10}×${cab.depth}${kickH(cab, settings) > 0 ? ` + kick ${Math.round(kickH(cab, settings) * 10) / 10}` : ""}`,
         cabinet: duplicateCabinet(cab, cab.name),
       })),
     ]);
@@ -727,7 +727,10 @@ export function ProjectTab({
                     {errs > 0 && <Chip tone="red">{errs} error{errs > 1 ? "s" : ""}</Chip>}
                   </div>
                   <div className="mt-1 flex items-center gap-3 text-[11.5px] text-ink-300 font-mono tabular-nums">
-                    <span className="inline-flex items-center gap-1"><Ruler size={11} /> {c.width}×{c.height}×{c.depth}</span>
+                    <span className="inline-flex items-center gap-1">
+                      <Ruler size={11} /> {c.width}×{Math.round(boxHeight(c, settings) * 10) / 10}×{c.depth}
+                      {kickH(c, settings) > 0 && <span className="text-amber-700 dark:text-amber-300">+ kick {Math.round(kickH(c, settings) * 10) / 10}</span>}
+                    </span>
                     <span>{c.rows.length} sect.</span>
                     <span className="text-sky-700 dark:text-sky-300/90 font-medium">{pc} parts</span>
                   </div>
@@ -746,7 +749,7 @@ export function ProjectTab({
                     size="sm"
                     title="Save to library"
                     onClick={() => {
-                      setLibrary((l) => [...l, { id: uid(), name: `${c.name} — ${c.width}×${c.height}×${c.depth}`, cabinet: duplicateCabinet(c, c.name) }]);
+                      setLibrary((l) => [...l, { id: uid(), name: `${c.name} — ${c.width}×${Math.round(boxHeight(c, settings) * 10) / 10}×${c.depth}${kickH(c, settings) > 0 ? ` + kick ${Math.round(kickH(c, settings) * 10) / 10}` : ""}`, cabinet: duplicateCabinet(c, c.name) }]);
                       notifyLibrarySaved(`Saved "${c.name}" to Library`);
                     }}
                   >

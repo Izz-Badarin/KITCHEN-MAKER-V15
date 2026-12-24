@@ -169,6 +169,19 @@ export function collectProductionIssues(
       }
     }
     for (const groove of part.grooves) {
+      const horiz = Math.abs(groove.x2 - groove.x1) >= Math.abs(groove.y2 - groove.y1);
+      const isDrawerSlideGroove =
+        groove.kind !== "slot" &&
+        typeof part.drawerSlideLengthMm === "number" &&
+        part.drawerSlideLengthMm > 0;
+      const allowedOverhang =
+        groove.kind === "slot"
+          ? 3
+          : isDrawerSlideGroove
+            ? Math.max(0, part.drawerSlideGrooveOverhangMm ?? 3)
+            : 0;
+      const allowX = horiz ? allowedOverhang : 0;
+      const allowY = horiz ? 0 : allowedOverhang;
       if (
         !Number.isFinite(groove.x1) ||
         !Number.isFinite(groove.y1) ||
@@ -176,10 +189,10 @@ export function collectProductionIssues(
         !Number.isFinite(groove.y2) ||
         !Number.isFinite(groove.width) ||
         groove.width <= 0 ||
-        Math.min(groove.x1, groove.x2) < -0.01 ||
-        Math.max(groove.x1, groove.x2) > part.w + 0.01 ||
-        Math.min(groove.y1, groove.y2) < -0.01 ||
-        Math.max(groove.y1, groove.y2) > part.h + 0.01
+        Math.min(groove.x1, groove.x2) < -allowX - 0.01 ||
+        Math.max(groove.x1, groove.x2) > part.w + allowX + 0.01 ||
+        Math.min(groove.y1, groove.y2) < -allowY - 0.01 ||
+        Math.max(groove.y1, groove.y2) > part.h + allowY + 0.01
       ) {
         issues.push({
           level: "error",

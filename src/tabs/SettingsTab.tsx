@@ -770,9 +770,12 @@ export function SettingsTab({
                   <Field label="Linear slot from front (global, mm)">
                     <Num value={settings.slotFromFront} onChange={(v)=> setSettings({...settings, slotFromFront: Math.max(10,Math.round(v))})} />
                   </Field>
+                  <Field label="Linear slot width (global, mm)">
+                    <Num value={settings.slotWidth} min={6} onChange={(v)=> setSettings({...settings, slotWidth: Math.max(6, Math.round(v * 10) / 10)})} />
+                  </Field>
                   <p className="hint mt-1 text-[12px] bg-slate-100/80 dark:bg-white/[0.03] rounded-md px-3 py-2 col-span-full">
                     Hinges: universal 35mm — the Ø35 cup is bored in the DOOR, never in the plywood, and is never exported to DXF.
-                    Shelf pins Ø{settings.holeDiameter}mm · slide holes Ø{settings.slideHoleDiameter}mm · linear slot {settings.slotWidth}mm wide @ {settings.slotFromFront}mm from front (editable per cabinet too).
+                    Shelf pins Ø{settings.holeDiameter}mm · slide holes Ø{settings.slideHoleDiameter}mm · linear slot {settings.slotWidth}mm wide (+3mm/end) @ {settings.slotFromFront}mm from front (editable per cabinet too).
                   </p>
                 </>
               )}

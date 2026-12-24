@@ -25,7 +25,7 @@ import {
 } from "lucide-react";
 import type { Cabinet, CabinetRun, ColumnSpec, CoverPanel, DrawerSpec, DoorSpec, ProjectInfo, RowSpec, Settings } from "../types";
 import { AVAILABLE_DRAWER_DEPTHS, duplicateCabinet, HINGE_BRANDS, mkColumn, mkDoor, mkDrawer, nextCopyName, plyMaterialById, plyMaterialsOf, recommendedShelves, resolveDrawerProfile, selectableDrawerProfiles, shelfGap, slideDepthForCabinet, TYPE_META, uid, type LibraryItem } from "../lib/defaults";
-import { appliedBackThickness, boxHeight, carcassDepth, columnFaceWidth, columnHasDrawers, columnLayout, coverPanelDims, coverSpanWidth, DEFAULT_SINK_RAIL_DEPTH_MM, DEFAULT_STRETCHER_RAIL_DEPTH_MM, doorDims, drawerBank, drawerSettingsFor, effectiveHingeCount, generateCabinetParts, isCorner, isNarrowEmptyCabinet, isNotched, kickH, kitchenHiddenDeductMm, railShelfYs, resolveCabinetBackPlan, resolvedBottomRailDepth, resolvedTopRailDepth, stackOn, stackedHeights, totalCabinetDepth, validateCabinet } from "../lib/model";
+import { appliedBackThickness, appliedFrontThickness, boxHeight, carcassDepth, columnFaceWidth, columnHasDrawers, columnLayout, coverPanelDims, coverSpanWidth, DEFAULT_SINK_RAIL_DEPTH_MM, DEFAULT_STRETCHER_RAIL_DEPTH_MM, doorDims, drawerBank, drawerSettingsFor, effectiveHingeCount, generateCabinetParts, isCorner, isNarrowEmptyCabinet, isNotched, kickH, kitchenHiddenDeductMm, railShelfYs, resolveCabinetBackPlan, resolvedBottomRailDepth, resolvedTopRailDepth, stackOn, stackedHeights, totalCabinetDepth, validateCabinet } from "../lib/model";
 import { CabinetRunAlignModal } from "../components/CabinetRunAlignModal";
 import { addCabinetToRunCells, normalizeRunGridCells, removeCabinetFromRunCells, syncRunCabinetIdsFromCells } from "../lib/cabinetGrid";
 import { MATERIAL_LABEL } from "../types";
@@ -594,13 +594,24 @@ export function EditTab({
             })()}
             <span className="text-ink-500">·</span>
             <span className="font-mono tabular-nums text-ink-300">
-              {cab.width} × {cab.height} × {Math.round(totalCabinetDepth(cab, settings) * 10) / 10} mm
+              {cab.width} × {Math.round(boxHeight(cab, settings) * 10) / 10} × {Math.round(carcassDepth(cab, settings) * 10) / 10} mm
             </span>
-            <span className="text-ink-500 hidden sm:inline">·</span>
-            <span className="font-mono tabular-nums text-ink-400 hidden sm:inline">
-              carcass {Math.round(carcassDepth(cab, settings) * 10) / 10} mm
-              {appliedBackThickness(cab, settings) > 0 ? ` + ${Math.round(appliedBackThickness(cab, settings) * 10) / 10} back` : ""}
-            </span>
+            {kickH(cab, settings) > 0 && (
+              <span className="font-mono tabular-nums text-amber-700 dark:text-amber-300">
+                + kick {Math.round(kickH(cab, settings) * 10) / 10} mm
+              </span>
+            )}
+            {(appliedBackThickness(cab, settings) > 0 || appliedFrontThickness(cab, settings) > 0) && (
+              <>
+                <span className="text-ink-500 hidden sm:inline">·</span>
+                <span className="font-mono tabular-nums text-ink-400 hidden sm:inline">
+                  {appliedBackThickness(cab, settings) > 0 ? `+${Math.round(appliedBackThickness(cab, settings) * 10) / 10} back` : ""}
+                  {appliedBackThickness(cab, settings) > 0 && appliedFrontThickness(cab, settings) > 0 ? " " : ""}
+                  {appliedFrontThickness(cab, settings) > 0 ? `+${Math.round(appliedFrontThickness(cab, settings) * 10) / 10} front` : ""}
+                  {` = ${Math.round(totalCabinetDepth(cab, settings) * 10) / 10} mm`}
+                </span>
+              </>
+            )}
             <span className="text-ink-500">·</span>
             <span
               className={`font-semibold ${
@@ -986,11 +997,15 @@ export function EditTab({
                   >
                     <PropRow label="Active cabinet">
                       <select className="inp !py-1.5 text-[12.5px]" value={cab.id} onChange={(e) => setSelectedId(e.target.value)}>
-                        {cabinets.map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.name} [{getCabinetTypeInfo(c.type).label}] — {c.width}×{c.height}×{c.depth}
-                          </option>
-                        ))}
+                        {cabinets.map((c) => {
+                          const ck = Math.round(kickH(c, settings) * 10) / 10;
+                          const bh = Math.round(boxHeight(c, settings) * 10) / 10;
+                          return (
+                            <option key={c.id} value={c.id}>
+                              {c.name} [{getCabinetTypeInfo(c.type).label}] — {c.width}×{bh}×{c.depth}{ck > 0 ? ` + kick ${ck}` : ""}
+                            </option>
+                          );
+                        })}
                       </select>
                     </PropRow>
                     <PropRow label="Cabinet type">
@@ -1549,16 +1564,26 @@ export function EditTab({
                             onChange={(v) => updateCabinet(cab.id, (c) => ({ ...c, slot: v as Cabinet["slot"] }))}
                           />
                           {(cab.slot ?? "none") !== "none" && (
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <Num
-                                className="!w-[68px] !py-1 !px-1.5"
-                                value={cab.slotFromFront ?? settings.slotFromFront}
-                                onChange={(v) => updateCabinet(cab.id, (c) => ({ ...c, slotFromFront: Math.max(10, Math.round(v)) }))}
-                              />
-                              <span className="text-[10px] text-ink-400">mm ({settings.slotWidth}mm)</span>
-                              {cab.slotFromFront != null && (
-                                <Btn size="sm" variant="ghost" onClick={() => updateCabinet(cab.id, (c) => ({ ...c, slotFromFront: null }))}>Reset</Btn>
-                              )}
+                            <div className="space-y-1.5">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="text-[10px] text-ink-400">From front</span>
+                                <Num
+                                  className="!w-[64px] !py-1 !px-1.5"
+                                  value={cab.slotFromFront ?? settings.slotFromFront}
+                                  onChange={(v) => updateCabinet(cab.id, (c) => ({ ...c, slotFromFront: Math.max(10, Math.round(v)) }))}
+                                />
+                                <span className="text-[10px] text-ink-400">mm · Width</span>
+                                <Num
+                                  className="!w-[60px] !py-1 !px-1.5"
+                                  min={6}
+                                  value={cab.slotWidth ?? settings.slotWidth}
+                                  onChange={(v) => updateCabinet(cab.id, (c) => ({ ...c, slotWidth: Math.max(6, Math.round(v * 10) / 10) }))}
+                                />
+                                <span className="text-[10px] text-ink-400">mm</span>
+                                {(cab.slotFromFront != null || cab.slotWidth != null) && (
+                                  <Btn size="sm" variant="ghost" onClick={() => updateCabinet(cab.id, (c) => ({ ...c, slotFromFront: null, slotWidth: null }))}>Reset</Btn>
+                                )}
+                              </div>
                             </div>
                           )}
                         </div>

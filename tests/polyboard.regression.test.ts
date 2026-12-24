@@ -46,10 +46,17 @@ const baseSettings: Settings = {
   assert.ok(top && sideL && kickFront, "standard base with toe kick emits top, side-L, and toe kick front");
   assert.equal(top.w, 600 - 2 * baseSettings.bodyThk, "underpass top fits between side panels");
   assert.equal(sideL.h, 720 - baseSettings.kickHeight, "underpass side spans full carcass box height");
+  const cornerHoles = parts
+    .filter((p) => /box back/i.test(p.name))
+    .flatMap((p) => p.holes);
+  assert.ok(
+    cornerHoles.length > 0 && cornerHoles.every((h) => h.kind === "fitting" && h.depth === 10),
+    "drawer box back corner connectors are blind 10mm fitting holes",
+  );
   assert.equal(
-    parts.flatMap((p) => p.holes).filter((h) => h.kind === "fitting").length,
+    parts.filter((p) => !/box back/i.test(p.name)).flatMap((p) => p.holes).filter((h) => h.kind === "fitting").length,
     0,
-    "standard flush method emits zero fitting holes",
+    "standard flush method emits zero carcass fitting holes",
   );
   assert.equal(
     parts.flatMap((p) => p.grooves).filter((g) => g.kind === "back-groove").length,
@@ -369,7 +376,7 @@ console.log("PASS polyboard: methods, overpass/underpass joints, grooved backs, 
   const qBox = { ...makeCabinet("doorBase", 900, 800, 575, "Qarnawi-900", qarnawiSettings), hasToeKick: false, hasFronts: true, hasBack: true };
   qBox.rows[0]!.h = 800;
   assert.equal(carcassDepth(qBox, qarnawiSettings), 575, "محمد القرناوي keeps entered carcass depth 575mm");
-  assert.equal(totalCabinetDepth(qBox, qarnawiSettings), 580, "محمد القرناوي adds 5mm back veneer outside carcass (575 + 5 = 580)");
+  assert.equal(totalCabinetDepth(qBox, qarnawiSettings), 575 + 5 + qarnawiSettings.mdfThk, "محمد القرناوي adds 5mm back veneer + front MDF door outside carcass");
 
   const qRawParts = generateCabinetParts(qBox, qarnawiSettings);
   const qTop = qRawParts.find((p) => p.panelKey === "top")!;
@@ -399,7 +406,7 @@ console.log("PASS polyboard: methods, overpass/underpass joints, grooved backs, 
   assert.equal(iSideL.h, 800, "عزات ابو رياش keeps full 800mm side height");
   assert.equal(iTop.w, 867, "عزات ابو رياش keeps top/bottom inside sides (900 - 33 = 867)");
   assert.equal(carcassDepth(iBox, izzatSettings), 575, "عزات ابو رياش keeps entered carcass depth 575mm");
-  assert.equal(totalCabinetDepth(iBox, izzatSettings), 580, "عزات ابو رياش adds 5mm back veneer outside carcass (575 + 5 = 580)");
+  assert.equal(totalCabinetDepth(iBox, izzatSettings), 575 + 5 + izzatSettings.mdfThk, "عزات ابو رياش adds 5mm back veneer + front MDF door outside carcass");
 }
 
 // 12. Full-user calculation audit: Default, عزات ابو رياش, محمد القرناوي, overpass drawers, stacked boxes, kitchen drawer profiles

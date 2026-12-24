@@ -226,10 +226,10 @@ const asymPart: Part = {
 
     if (method.structure.backMode === "applied") {
       assert.equal(appliedBackThickness(cab, s), 5, `${method.name}: applied back veneer adds 5mm`);
-      assert.equal(totalCabinetDepth(cab, s), 580, `${method.name}: totalCabinetDepth = 575 + 5 = 580mm`);
+      assert.equal(totalCabinetDepth(cab, s), 575 + 5 + s.mdfThk, `${method.name}: totalCabinetDepth = 575 + 5 + MDF door`);
     } else {
       assert.equal(appliedBackThickness(cab, s), 0, `${method.name}: non-applied back adds 0mm`);
-      assert.equal(totalCabinetDepth(cab, s), 575, `${method.name}: totalCabinetDepth stays 575mm`);
+      assert.equal(totalCabinetDepth(cab, s), 575 + s.mdfThk, `${method.name}: totalCabinetDepth = 575 + MDF door`);
     }
 
     const parts = generateCabinetParts(cab, s);
@@ -237,7 +237,9 @@ const asymPart: Part = {
     assert.equal(sideL.w, 575, `${method.name}: Side L depth matches exact carcass depth 575mm`);
 
     const noBackCab = { ...cab, hasBack: false };
-    assert.equal(totalCabinetDepth(noBackCab, s), 575, `${method.name}: disabling back veneer returns total depth to 575mm`);
+    assert.equal(totalCabinetDepth(noBackCab, s), 575 + s.mdfThk, `${method.name}: disabling back veneer keeps carcass + MDF door`);
+    const bareCab = { ...cab, hasBack: false, hasFronts: false };
+    assert.equal(totalCabinetDepth(bareCab, s), 575, `${method.name}: no back & no front stays exact carcass 575mm`);
   }
 }
 

@@ -83,8 +83,8 @@ export function nestingPartsSig(parts: Part[]): string {
   return s;
 }
 
-/** Overhang added past each end of the nominal drawer slide length during CNC groove machining (mm). */
-export const DRAWER_SLIDE_GROOVE_OVERHANG_MM = 2.5;
+/** Overhang added past each end of the cut drawer side length during CNC groove machining (mm). */
+export const DRAWER_SLIDE_GROOVE_OVERHANG_MM = 3;
 
 /** Axis and per-end overhang (mm) of a drawer slide groove extending past the part edge during CNC machining. */
 export function drawerSlideGrooveGeometry(
@@ -105,19 +105,29 @@ export function drawerSlideGrooveGeometry(
     part.drawerSlideGrooveOverhangMm >= 0
       ? part.drawerSlideGrooveOverhangMm
       : DRAWER_SLIDE_GROOVE_OVERHANG_MM;
-  const grooveLength = slideLength + 2 * overhangMm;
+  const grooveLength = sideLength + 2 * overhangMm;
   return { horizontal, overhang: Math.max(0, (grooveLength - sideLength) / 2) };
 }
 
 function padItemsForSlideGroove(items: Item[], clr: number): Item[] {
   return items.map((it) => {
+    let padX = 0;
+    let padY = 0;
     const geom = drawerSlideGrooveGeometry(it.part);
-    if (!geom || geom.overhang <= 0) return it;
-    const extraPad = Math.max(0, Math.ceil((geom.overhang - clr + 0.05) * 10) / 10);
-    if (extraPad <= 0) return it;
-    return geom.horizontal
-      ? { ...it, w: it.w + 2 * extraPad }
-      : { ...it, h: it.h + 2 * extraPad };
+    if (geom && geom.overhang > 0) {
+      const extraPad = Math.max(0, Math.ceil((geom.overhang - clr + 0.05) * 10) / 10);
+      if (geom.horizontal) padX = Math.max(padX, extraPad);
+      else padY = Math.max(padY, extraPad);
+    }
+    for (const g of it.part.grooves) {
+      if (g.kind !== "slot") continue;
+      const ohX = Math.max(0, -Math.min(g.x1, g.x2), Math.max(g.x1, g.x2) - it.part.w);
+      const ohY = Math.max(0, -Math.min(g.y1, g.y2), Math.max(g.y1, g.y2) - it.part.h);
+      if (ohX > 0) padX = Math.max(padX, Math.max(0, Math.ceil((ohX - clr + 0.05) * 10) / 10));
+      if (ohY > 0) padY = Math.max(padY, Math.max(0, Math.ceil((ohY - clr + 0.05) * 10) / 10));
+    }
+    if (padX <= 0 && padY <= 0) return it;
+    return { ...it, w: it.w + 2 * padX, h: it.h + 2 * padY };
   });
 }
 

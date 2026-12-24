@@ -17,7 +17,7 @@ import {
   createFlat6mmT6Slot,
   createHinge35mmT15Slot,
   createIzzat12ToolPreset,
-  createIzzatT5DrillSlot,
+  createIzzatEmptyT5Slot,
   createQarnawi20ToolPreset,
   createSyntecAtcProfile,
   createSyntecE60AtcPreset,
@@ -422,17 +422,19 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
           ) {
             return createFlat6mmT6Slot();
           }
-          // Safe migration: upgrade unmodified legacy Izzat T5 upcut preset to Ø4.9mm drill (F18000 plunge)
+          // Safe migration: disable retired Izzat T5 Ø4.9mm drill (or legacy upcut T5) so all holes ≤ 6 mm use T4 (Ø4 mm)
           if (
             profile.id === IZZAT_MACHINE_PROFILE_ID &&
             merged.toolNumber === 5 &&
-            (merged.toolId === "TL-05-UP5" ||
+            (merged.toolId === "TL-05-DRILL49" ||
+              merged.toolId === "TL-05-UP5" ||
+              (merged.kind === "drill" && Math.abs(merged.diameter - 4.9) <= 0.15) ||
               (merged.kind === "router" &&
                 merged.toolShape === "upcut" &&
                 merged.name === "T5 Upcut Groove Ø5mm" &&
                 Math.abs(merged.diameter - 5) <= 0.05))
           ) {
-            return createIzzatT5DrillSlot();
+            return createIzzatEmptyT5Slot();
           }
           return merged;
         });
@@ -714,11 +716,7 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
       savedCncSimulation.cutToolNumber > 0
         ? savedCncSimulation.cutToolNumber
         : undefined,
-    shelfDrawerHoleToolChoice:
-      savedCncSimulation?.shelfDrawerHoleToolChoice === "t4" ||
-      savedCncSimulation?.shelfDrawerHoleToolChoice === "t5"
-        ? savedCncSimulation.shelfDrawerHoleToolChoice
-        : "ask",
+    shelfDrawerHoleToolChoice: "t4",
   };
   for (const profile of base.machineProfiles) {
     let activeCutTool = profile.tools.find((tool) =>
@@ -774,17 +772,10 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
       profile.tools = profile.tools.map((tool) => {
         if (tool.diameter <= 0) return tool;
         const is6mm = Math.abs(tool.diameter - 6) <= 0.1;
-        const isIzzatT5Drill =
-          profile.id === IZZAT_MACHINE_PROFILE_ID &&
-          tool.toolNumber === 5 &&
-          tool.kind === "drill" &&
-          Math.abs(tool.diameter - 4.9) <= 0.05;
         return {
           ...tool,
           feedRate: is6mm ? DEFAULT_6MM_FEED_RATE : (tool.feedRate > 0 ? tool.feedRate : MIN_CNC_FEED_RATE),
-          plungeRate: isIzzatT5Drill
-            ? Math.max(MIN_CNC_PLUNGE_RATE * 2, tool.plungeRate || 0)
-            : MIN_CNC_PLUNGE_RATE,
+          plungeRate: MIN_CNC_PLUNGE_RATE,
         };
       });
       if (profile.extensionDrillUnit) {
@@ -1016,6 +1007,7 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
     base.slideHoleDiameter = 4.9;
     base.railHoleDiameter = raw?.railHoleDiameter == null || Math.abs(raw.railHoleDiameter - 4.02) < 0.005 ? 4 : raw.railHoleDiameter;
     if (raw?.kickHeight == null || raw.kickHeight === 100) base.kickHeight = 115;
+    if (raw?.slotWidth == null || raw.slotWidth === 18.5) base.slotWidth = 18;
   }
   if (raw?.railHoleDiameter == null || Math.abs(raw.railHoleDiameter - 4.02) < 0.005) base.railHoleDiameter = 4;
   if (raw?.railHoleTopOffset1 == null || !Number.isFinite(raw.railHoleTopOffset1) || raw.railHoleTopOffset1 < 8) {
@@ -1913,6 +1905,7 @@ const stripIds = (c: Cabinet) => ({
   fullDoorHinges: c.fullDoorHinges ?? null,
   slot: c.slot ?? "none",
   slotFromFront: c.slotFromFront ?? null,
+  slotWidth: c.slotWidth ?? null,
   methodId: c.methodId ?? null,
   structureOverride: c.structureOverride ?? null,
   boxType: c.boxType ?? null,
@@ -2080,6 +2073,7 @@ export function migrateCabinet(c: Cabinet): Cabinet {
     delete out.kickHeight;
   }
   if (!Number.isFinite(out.slotFromFront)) delete out.slotFromFront;
+  if (!Number.isFinite(out.slotWidth)) delete out.slotWidth;
   if (out.stack) out.stack = out.stack.map((h) => finite(h, 400));
   return out;
 }

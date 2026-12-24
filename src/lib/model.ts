@@ -365,13 +365,42 @@ export function effectiveCarcassDepth(c: Cabinet, _S?: Settings): number {
   return Math.max(40, c.depth);
 }
 
+/** Per-end overhang past the cut panel edge for linear side slots (mm). */
+export const LINEAR_SLOT_OVERHANG_MM = 3;
+
+/**
+ * Exterior thickness added in front of the carcass by visible doors or MDF drawer fronts.
+ * Returns 0 when `hasFronts === false`, when no overlay front exists, or when fronts are inset.
+ */
+export function appliedFrontThickness(c: Cabinet, S: Settings): number {
+  if (c.hasFronts === false) return 0;
+  if (c.fullDoor && c.fullDoor !== "off") {
+    return (c.fullDoor as string).startsWith("glass") ? S.glassThk : S.mdfThk;
+  }
+  let maxThk = 0;
+  for (const r of c.rows) {
+    for (const col of r.columns) {
+      if (col.door && col.door.style !== "inset") {
+        const d = col.door;
+        const thk = d.material === "glass" ? S.glassThk : d.material === "mdf" ? d.mdfThk || S.mdfThk : S.bodyThk;
+        if (thk > maxThk) maxThk = thk;
+      }
+      if (col.drawers.some((dr) => dr.frontMdf && !dr.hidden)) {
+        if (S.mdfThk > maxThk) maxThk = S.mdfThk;
+      }
+    }
+  }
+  return maxThk;
+}
+
 /**
  * Total exterior cabinet depth (ALL users).
- * When an applied back veneer is enabled (e.g. 5 mm), it is ADDED behind the carcass:
- * carcass 575 mm + back veneer 5 mm = 580 mm total depth.
+ * Carcass `c.depth` is pure carcass depth. Any enabled applied back panel AND any
+ * visible overlay door/MDF drawer front are ADDED to the total exterior depth.
+ * Example: 580 carcass + 5 back + 19 MDF door = 604 mm total depth.
  */
 export function totalCabinetDepth(c: Cabinet, S: Settings): number {
-  return Math.max(40, c.depth) + appliedBackThickness(c, S);
+  return Math.max(40, c.depth) + appliedBackThickness(c, S) + appliedFrontThickness(c, S);
 }
 
 /** thickness of the front material actually used on this cabinet (glass / aluminum
@@ -995,7 +1024,7 @@ function buildBody(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
   const slot = cab.slot ?? "none";
   const slotFromFront = cab.slotFromFront != null && cab.slotFromFront > 0 ? cab.slotFromFront : S.slotFromFront;
   if (slot !== "none" && !notch) {
-    const sw = Math.max(6, S.slotWidth);
+    const sw = Math.max(6, cab.slotWidth != null && cab.slotWidth > 0 ? cab.slotWidth : S.slotWidth);
     const cx = D - Math.max(sw, slotFromFront); // slot center x on the panel
     const x1 = cx - sw / 2;
     const x2 = cx + sw / 2;
@@ -1003,8 +1032,8 @@ function buildBody(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
       const targets = slot === "left" ? [sideL] : slot === "right" ? [sideR] : [sideL, sideR];
       targets.forEach((sp) => {
         const isR = sp === sideR;
-        sp.grooves.push({ x1: isR ? D - x2 : x1, y1: 0, x2: isR ? D - x1 : x2, y2: sp.h, width: sw, kind: "slot" });
-        sp.note = `${sp.note} · slot ${sw}mm @ ${Math.round(slotFromFront)}mm from front${isR ? " (mirrored)" : ""}`;
+        sp.grooves.push({ x1: isR ? D - x2 : x1, y1: -LINEAR_SLOT_OVERHANG_MM, x2: isR ? D - x1 : x2, y2: sp.h + LINEAR_SLOT_OVERHANG_MM, width: sw, kind: "slot" });
+        sp.note = `${sp.note} · slot ${sw}mm (+${LINEAR_SLOT_OVERHANG_MM}mm/end) @ ${Math.round(slotFromFront)}mm from front${isR ? " (mirrored)" : ""}`;
       });
     }
   }
@@ -1333,7 +1362,7 @@ function buildStackedBody(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
     // MIRRORED (x=0 = front edge) so BOTH panels read "slotFromFront from front".
     const slotFromFront2 = cab.slotFromFront != null && cab.slotFromFront > 0 ? cab.slotFromFront : S.slotFromFront;
     if (slot !== "none") {
-      const sw = Math.max(6, S.slotWidth);
+      const sw = Math.max(6, cab.slotWidth != null && cab.slotWidth > 0 ? cab.slotWidth : S.slotWidth);
       const cx = D - Math.max(sw, slotFromFront2);
       const x1 = cx - sw / 2;
       const x2 = cx + sw / 2;
@@ -1341,8 +1370,8 @@ function buildStackedBody(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
         const targets = slot === "left" ? [sideL] : slot === "right" ? [sideR] : [sideL, sideR];
         targets.forEach((sp) => {
           const isR = sp === sideR;
-          sp.grooves.push({ x1: isR ? D - x2 : x1, y1: 0, x2: isR ? D - x1 : x2, y2: sp.h, width: sw, kind: "slot" });
-          sp.note = `${sp.note} · slot ${sw}mm @ ${Math.round(slotFromFront2)}mm from front${isR ? " (mirrored)" : ""}`;
+          sp.grooves.push({ x1: isR ? D - x2 : x1, y1: -LINEAR_SLOT_OVERHANG_MM, x2: isR ? D - x1 : x2, y2: sp.h + LINEAR_SLOT_OVERHANG_MM, width: sw, kind: "slot" });
+          sp.note = `${sp.note} · slot ${sw}mm (+${LINEAR_SLOT_OVERHANG_MM}mm/end) @ ${Math.round(slotFromFront2)}mm from front${isR ? " (mirrored)" : ""}`;
         });
       }
     }
@@ -2300,30 +2329,29 @@ function genStandardDrawer(
     }
   }
 
-  // box sides (left + right plywood sliders) — محمد القرناوي uses slideLength + 25mm
-  // with groove ref matching side length (+2.5mm/end overhang → e.g. 475mm side / 480mm groove).
-  // عزات ابو رياش and other methods keep boxD (slideLength − depthFix) and nominal slide ref.
+  // box sides (left + right plywood sliders) — محمد القرناوي uses slideLength + 25mm;
+  // عزات ابو رياش and other methods keep boxD (slideLength − depthFix).
+  // Bottom groove runs strictly +6 mm longer than the CUT side length (+3 mm past each end).
   const cabMethod = cab ? resolveCabinetMethod(cab, S) : null;
   const isQarnawi = cabMethod?.id === QARNAWI_METHOD_ID;
   const sideLen = isQarnawi ? slideMm + 25 : boxD;
-  const slideRefLen = isQarnawi ? sideLen : slideMm;
-  const slideOverhangMm = 2.5;
-  const grooveLen = Math.max(drawerSettings.drawerGrooveMinLength, sideLen - drawerSettings.grooveShorter);
-  const gInset = (sideLen - grooveLen) / 2;
+  const slideOverhangMm = 3;
+  const grooveLen = sideLen + 2 * slideOverhangMm;
+  const gInset = -slideOverhangMm;
   const side = mk({
     name: `${label} side${tag} #${i + 1}`,
     w: sideLen,
     h: sideH,
-    drawerSlideLengthMm: slideRefLen,
+    drawerSlideLengthMm: sideLen,
     drawerSlideAxis: "x",
     drawerSlideGrooveOverhangMm: slideOverhangMm,
     qty: 2,
     material: "plywood",
     thickness: dt,
     band: { top: true },
-    note: `groove ${drawerSettings.grooveWidth}mm × ${Math.round(grooveLen)}mm (slider ${Math.round(sideLen)}mm${isQarnawi ? " · slide+25" : ""} − ${drawerSettings.grooveShorter}) · overhang +${slideOverhangMm}mm/end @ ${drawerSettings.grooveFromBottom}mm from bottom`,
+    note: `groove ${drawerSettings.grooveWidth}mm × ${Math.round(grooveLen)}mm (slider ${Math.round(sideLen)}mm${isQarnawi ? " · slide+25" : ""} + ${2 * slideOverhangMm}mm) · overhang +${slideOverhangMm}mm/end @ ${drawerSettings.grooveFromBottom}mm from bottom`,
   });
-  // rectangle pocket: grooveLen × 5.7mm, centred along the slider
+  // rectangle pocket: (sideLen + 6mm) × grooveWidth, extending 3mm past each end
   const gy = drawerSettings.grooveFromBottom;
   side.grooves.push({ x1: gInset, y1: gy, x2: gInset + grooveLen, y2: gy + drawerSettings.grooveWidth, width: drawerSettings.grooveWidth });
 
@@ -2337,9 +2365,9 @@ function genStandardDrawer(
     thickness: dt,
     note: `outer width − ${drawerSettings.drawerBoxFrontDeduct} − ${backDeduct}${dr.hidden ? ` − ${drawerSettings.drawerBoxHiddenExtra} (hidden)` : ""}`,
   });
-  // 6mm corner connector through-holes
-  back.holes.push({ x: drawerSettings.drawerCornerHoleOffset, y: drawerSettings.drawerCornerHoleOffset, dia: drawerSettings.drawerCornerHoleDiameter, depth: dt, kind: "through" });
-  back.holes.push({ x: fbW - drawerSettings.drawerCornerHoleOffset, y: drawerSettings.drawerCornerHoleOffset, dia: drawerSettings.drawerCornerHoleDiameter, depth: dt, kind: "through" });
+  // 6mm corner connector blind holes (10mm deep)
+  back.holes.push({ x: drawerSettings.drawerCornerHoleOffset, y: drawerSettings.drawerCornerHoleOffset, dia: drawerSettings.drawerCornerHoleDiameter, depth: Math.min(dt, 10), kind: "fitting" });
+  back.holes.push({ x: fbW - drawerSettings.drawerCornerHoleOffset, y: drawerSettings.drawerCornerHoleOffset, dia: drawerSettings.drawerCornerHoleDiameter, depth: Math.min(dt, 10), kind: "fitting" });
   mk({
     name: `${label} box front${tag} #${i + 1}`,
     w: fbW,
@@ -3526,12 +3554,12 @@ export function generatePanelParts(panels: PanelItem[], S: Settings): Part[] {
   return out;
 }
 
-const CUT_LIST_SLIDE_GROOVE_OVERHANG_MM = 2.5;
+const CUT_LIST_SLIDE_GROOVE_OVERHANG_MM = 3;
 
 /**
  * Apply a cut-list size override to a single part while keeping machining geometry synchronized:
- * - Drawer side (slide length changed): extends non-slot slide groove to totalLength + 5mm
- *   (+2.5mm overhang past each end) and updates drawerSlideLengthMm.
+ * - Drawer side (slide length changed): extends non-slot slide groove to totalLength + 6mm
+ *   (+3mm overhang past each end) and updates drawerSlideLengthMm.
  * - Drawer back / front (and any part with edge-anchored holes): shifts far-edge holes by
  *   the exact width/height delta so offsets from each edge stay fixed.
  */
@@ -3724,7 +3752,7 @@ export function drillOps(
         ops.push({ cabName: p.cabName, part: p.name, material: p.material, instance: i + 1, x: h.x, y: h.y, dia: h.dia, depth: h.depth, type: h.kind }),
       );
       p.grooves.forEach((g) =>
-        ops.push({ cabName: p.cabName, part: p.name, material: p.material, instance: i + 1, x: -1, y: g.y1, dia: g.width, depth: 8, type: g.kind === "slot" ? "slot" : "groove" }),
+        ops.push({ cabName: p.cabName, part: p.name, material: p.material, instance: i + 1, x: -1, y: g.y1, dia: g.width, depth: g.kind === "back-groove" ? 8 : 10, type: g.kind === "slot" ? "slot" : "groove" }),
       );
     }
   });
