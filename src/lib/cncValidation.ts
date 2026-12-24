@@ -5,8 +5,10 @@ import type {
   CncWorkflowMode,
   MachineToolProfile,
   Part,
+  Settings,
 } from "../types";
 import { effectiveRotDeg, transformLocalPoint, type Sheet } from "./nesting";
+import { findMisorientedDrawerGroovesOnSheet } from "./drawerGrooveOrientation";
 import type { ResolvedJobTooling } from "./atcTools";
 import { partCanonicalKey } from "./camEngine";
 
@@ -71,6 +73,8 @@ export interface CncValidationInput {
   clampFixturesConfigured?: boolean;
   /** Optional explicit sheet edge margin (mm); defaults to activeSheet.effectiveMarginMm. */
   sheetMargin?: number;
+  /** Optional sheet origin setting used to evaluate visual top/right drawer groove orientation. */
+  nestFrom?: Settings["nestFrom"];
 }
 
 export function runCncValidation(input: CncValidationInput): CncValidationReport {
@@ -99,6 +103,7 @@ export function runCncValidation(input: CncValidationInput): CncValidationReport
     isLegacySheetMeta,
     clampFixturesConfigured,
     sheetMargin,
+    nestFrom,
   } = input;
   const notVerifiedChecks: CncNotVerifiedCheck[] = [];
 
@@ -740,6 +745,27 @@ export function runCncValidation(input: CncValidationInput): CncValidationReport
     }
   }
 
+  // 4c-iii. Warn when any grooved drawer side has its groove-nearest edge facing visual bottom or left
+  if (activeSheet && activeSheet.placed.length > 0) {
+    const misorientedGrooves = findMisorientedDrawerGroovesOnSheet(activeSheet, nestFrom ?? "bottom left");
+    if (misorientedGrooves.length > 0) {
+      const previewNames = misorientedGrooves
+        .slice(0, 3)
+        .map((m) => `${m.partName} (${m.grooveEdge})`)
+        .join(", ");
+      const extra = misorientedGrooves.length > 3 ? ` +${misorientedGrooves.length - 3} more` : "";
+      issues.push({
+        id: "drawer-groove-orientation",
+        code: "DRAWER_GROOVE_ORIENTATION",
+        severity: "warning",
+        title: `${misorientedGrooves.length} drawer side groove${misorientedGrooves.length === 1 ? "" : "s"} facing bottom/left`,
+        message: `${previewNames}${extra}. Click Fix 180° to flip in place toward visual top or right without moving any part or affecting neighbors.`,
+        affectedPartName: misorientedGrooves[0].partName,
+        stepTarget: 3,
+      });
+    }
+  }
+
   // 4d. Honest NOT VERIFIED disclosures (never show fake green checkmarks)
   if (!clampFixturesConfigured) {
     notVerifiedChecks.push({
@@ -831,6 +857,7 @@ export interface SheetManufacturingRecord {
   controller: CncController;
   machineProfileId: string | null;
   machineProfileName: string | null;
+  archivePath?: string;
   revisionHash: string;
   generatedAtIso: string;
 }

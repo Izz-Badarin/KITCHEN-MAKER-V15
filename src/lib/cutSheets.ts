@@ -173,6 +173,9 @@ export function freezeSheetSnapshot(
       placedW: pp.w,
       placedH: pp.h,
       rotated: pp.rotated,
+      ...(pp.rotDeg !== undefined ? { rotDeg: pp.rotDeg } : {}),
+      ...(pp.mirrorX ? { mirrorX: true } : {}),
+      ...(pp.mirrorY ? { mirrorY: true } : {}),
       partSnapshot: partUnit,
     };
   });
@@ -473,6 +476,9 @@ export function reconstructFrozenSheet(frozen: FrozenCutSheet, settings: Setting
     w: entry.placedW,
     h: entry.placedH,
     rotated: entry.rotated,
+    ...(entry.rotDeg !== undefined ? { rotDeg: entry.rotDeg } : {}),
+    ...(entry.mirrorX ? { mirrorX: true } : {}),
+    ...(entry.mirrorY ? { mirrorY: true } : {}),
     instanceKey: entry.instanceKey,
   }));
   const usedArea = placed.reduce((sum, p) => sum + p.w * p.h, 0);

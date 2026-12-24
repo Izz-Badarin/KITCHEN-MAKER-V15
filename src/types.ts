@@ -569,6 +569,10 @@ export interface FrozenCutPartEntry {
   placedW: number;
   placedH: number;
   rotated: boolean;
+  /** Exact orthogonal rotation (0/90/180/270°) when available; falls back to rotated?90:0. */
+  rotDeg?: 0 | 90 | 180 | 270;
+  mirrorX?: boolean;
+  mirrorY?: boolean;
   partSnapshot: Part;
 }
 

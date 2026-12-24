@@ -32,6 +32,7 @@ import {
 } from "./export";
 import { buildDxfForSheet } from "./dxf";
 import { createZipArchive, type ZipEntry } from "./zip";
+import { buildQarnawiCncArchivePath, countSheetsByMaterial, isQarnawiMethod } from "./qarnawiZipLayout";
 import {
   ATC_DRAWER_SLOT_DEPTH,
   BUILTIN_MACHINE_PRESETS,
@@ -186,7 +187,13 @@ function buildCncEntries(
   const margin = Math.max(0, settings.sheetMargin ?? 10);
   const grooveDepth = sim?.grooveDepth ?? ATC_DRAWER_SLOT_DEPTH;
 
+  const useQarnawiFolders = isQarnawiMethod(settings);
+  const allPlacedSheets = groups.flatMap((g) => g.sheets.filter((s) => s.placed.length > 0));
+  const matTotals = countSheetsByMaterial(allPlacedSheets);
+  const matCounters: Record<string, number> = { plywood: 0, back: 0, mdf: 0 };
+
   const usedCncNames = new Set<string>();
+  const usedLeafByFolder = new Map<string, Set<string>>();
   for (const grp of groups) {
     for (const sheet of grp.sheets) {
       if (!sheet.placed.length) continue;
@@ -237,8 +244,31 @@ function buildCncEntries(
         if (!sampleWarning) sampleWarning = res.issues[0];
         continue;
       }
+      const rawLeaf = formatCncSheetFilename(settings, sheet, profile.controller, ".TXT");
+      let entryName: string;
+      if (useQarnawiFolders) {
+        matCounters[sheet.material] = (matCounters[sheet.material] ?? 0) + 1;
+        const candidatePath = buildQarnawiCncArchivePath(
+          sheet.material,
+          matCounters[sheet.material],
+          matTotals[sheet.material] ?? 0,
+          rawLeaf,
+        );
+        const slashIdx = candidatePath.lastIndexOf("/");
+        const folderPath = slashIdx >= 0 ? candidatePath.slice(0, slashIdx) : "";
+        const leaf = slashIdx >= 0 ? candidatePath.slice(slashIdx + 1) : candidatePath;
+        let folderSet = usedLeafByFolder.get(folderPath);
+        if (!folderSet) {
+          folderSet = new Set<string>();
+          usedLeafByFolder.set(folderPath, folderSet);
+        }
+        const uniqueLeaf = makeUniqueFilename(leaf, folderSet);
+        entryName = folderPath ? `${folderPath}/${uniqueLeaf}` : uniqueLeaf;
+      } else {
+        entryName = makeUniqueFilename(rawLeaf, usedCncNames);
+      }
       files.push({
-        name: makeUniqueFilename(formatCncSheetFilename(settings, sheet, profile.controller, ".TXT"), usedCncNames),
+        name: entryName,
         content: toSyntecCrlf(res.program),
       });
     }
@@ -555,7 +585,7 @@ export function createWorkshopPackZip(input: WorkshopPackInput): WorkshopPackRes
     ...cnc.files,
   ];
 
-  const archive = createZipArchive(entries);
+  const archive = createZipArchive(entries, { allowSubdirs: isQarnawiMethod(input.settings) });
   const dateStamp = new Date().toISOString().slice(0, 10);
   const slug = safeSlug(input.project?.name || "workshop-pack", "workshop-pack");
   return {

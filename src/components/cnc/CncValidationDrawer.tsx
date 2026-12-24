@@ -14,11 +14,13 @@ export function CncValidationDrawer({
   onClose,
   report,
   onJumpToIssue,
+  onFixDrawerGrooves,
 }: {
   open: boolean;
   onClose: () => void;
   report: CncValidationReport;
   onJumpToIssue: (issue: CncValidationIssue) => void;
+  onFixDrawerGrooves?: () => void;
 }) {
   if (!open) return null;
 
@@ -77,9 +79,16 @@ export function CncValidationDrawer({
                         <div className="text-[10.5px] opacity-90">{issue.message}</div>
                       </div>
                     </div>
-                    <Btn size="sm" variant="ghost" className="shrink-0 !py-0.5 text-[10px]" onClick={() => onJumpToIssue(issue)}>
-                      {PRIMARY_STEP_BADGE[mapValidationStepToPrimary(issue.stepTarget)]} <ArrowRight size={11} />
-                    </Btn>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {onFixDrawerGrooves && issue.code === "DRAWER_GROOVE_ORIENTATION" && (
+                        <Btn size="sm" variant="warn" className="shrink-0 !py-0.5 text-[10px]" onClick={onFixDrawerGrooves}>
+                          Fix 180°
+                        </Btn>
+                      )}
+                      <Btn size="sm" variant="ghost" className="shrink-0 !py-0.5 text-[10px]" onClick={() => onJumpToIssue(issue)}>
+                        {PRIMARY_STEP_BADGE[mapValidationStepToPrimary(issue.stepTarget)]} <ArrowRight size={11} />
+                      </Btn>
+                    </div>
                   </div>
                 ))}
               </div>

@@ -63,6 +63,7 @@ export function CncBottomPanel({
   onConfirmSheetMeta,
   onRerunNesting,
   onPlaySimulation,
+  onFixDrawerGrooves,
 }: {
   report: CncValidationReport;
   collapsed: boolean;
@@ -89,6 +90,7 @@ export function CncBottomPanel({
   onConfirmSheetMeta?: () => void;
   onRerunNesting?: () => void;
   onPlaySimulation?: () => void;
+  onFixDrawerGrooves?: () => void;
 }) {
   const [activeTab, setActiveTab] = useState<CncBottomTab>("issues");
   const [limitsOpen, setLimitsOpen] = useState(false);
@@ -310,6 +312,17 @@ export function CncBottomPanel({
                         title="Confirm current bit, gap, and margin and stamp this sheet's manufacturing record"
                       >
                         Confirm Bit/Margin
+                      </Btn>
+                    )}
+                    {onFixDrawerGrooves && issue.code === "DRAWER_GROOVE_ORIENTATION" && (
+                      <Btn
+                        size="sm"
+                        variant="warn"
+                        className="!py-0.5 !px-1.5 text-[9.5px] whitespace-nowrap"
+                        onClick={onFixDrawerGrooves}
+                        title="Flip misoriented drawer sides 180° in place so grooves face visual top or right"
+                      >
+                        Fix 180°
                       </Btn>
                     )}
                     {onRerunNesting && issue.code === "LEGACY_SHEET_META" && (

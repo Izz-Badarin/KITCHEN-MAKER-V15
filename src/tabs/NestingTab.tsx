@@ -21,6 +21,7 @@ import { CutStatusSummaryPanel } from "../components/CutStatusSummaryPanel";
 import { CutExcludedPartsModal } from "../components/CutExcludedPartsModal";
 import { UnplacedPartsModal } from "../components/UnplacedPartsModal";
 import { FrozenSheetsModal } from "../components/FrozenSheetsModal";
+import { buildDrawerGrooveFixPatch, findMisorientedDrawerGroovesOnSheet, fixFrozenSheetDrawerGrooves, inspectPlacedDrawerGroove } from "../lib/drawerGrooveOrientation";
 import { getCabinetGroups } from "../lib/cabinetGroups";
 import { useUiTheme } from "../lib/theme";
 import { FileArchive, Tags } from "lucide-react";
@@ -1201,6 +1202,22 @@ export function NestingTab({
     );
   };
 
+  const handleFixSheetDrawerGrooves = (sheet: Sheet) => {
+    if (!setManualSheetPlacements) return;
+    if (sheet.placed.some((p) => isFrozenPlacedPartKey(cutState.frozenSheets, p.instanceKey)) || (sheet.key && isSheetFrozen(cutState, sheet.key, sheet.index))) {
+      emitToast("This board is marked Cut (Frozen) — use Frozen Sheets modal to fix drawer grooves.", "warn");
+      return;
+    }
+    const { patch, fixedCount } = buildDrawerGrooveFixPatch(sheet, settings.nestFrom);
+    if (fixedCount === 0) {
+      emitToast(`Sheet #${sheet.index + 1}: all drawer side grooves already face visual top or right.`, "ok");
+      return;
+    }
+    pushUndoSnapshot();
+    setManualSheetPlacements((prev) => ({ ...prev, ...patch }));
+    emitToast(`Flipped ${fixedCount} drawer side${fixedCount === 1 ? "" : "s"} 180° in place on Sheet #${sheet.index + 1}.`, "ok");
+  };
+
   // Fast operator keyboard shortcuts when a nested part is selected
   useEffect(() => {
     if (!setManualSheetPlacements) return;
@@ -2125,6 +2142,34 @@ export function NestingTab({
                   {hasIssue && (
                     <Chip tone="red">Overlap / Margin Breach</Chip>
                   )}
+                  {(() => {
+                    const gCheck = inspectPlacedDrawerGroove(placed, settings.nestFrom);
+                    if (!gCheck.needsFlip) return null;
+                    return (
+                      <>
+                        <Chip tone="amber">Groove {gCheck.grooveEdge === "bottom" ? "↓" : "←"}</Chip>
+                        {!isLockedCut && (
+                          <Btn
+                            size="sm"
+                            variant="warn"
+                            className="!py-0.5 !px-1.5 text-[10px]"
+                            title="Flip this drawer side 180° in place (keeps size, grain, and neighbors untouched)"
+                            onClick={() => {
+                              const nextDeg = (((curDeg + 180) % 360) as RotDeg);
+                              commitPlacedMove(ikey, sheet.index, placed.x, placed.y, nextDeg === 90 || nextDeg === 270, {
+                                rotDeg: nextDeg,
+                                mirrorX: placed.mirrorX,
+                                mirrorY: placed.mirrorY,
+                              });
+                              emitToast(`Flipped ${placed.part.name} 180° so its groove faces visual top/right.`, "ok");
+                            }}
+                          >
+                            <RotateCw size={10} /> Fix 180°
+                          </Btn>
+                        )}
+                      </>
+                    );
+                  })()}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -2816,6 +2861,7 @@ export function NestingTab({
               onSwapPlacedParts={setManualSheetPlacements ? handleSwapPlacedParts : undefined}
               onShiftSheet={setManualSheetPlacements ? handleShiftSheet : undefined}
               onMirrorSheet={setManualSheetPlacements ? handleMirrorSheet : undefined}
+              onFixDrawerGrooves={setManualSheetPlacements ? handleFixSheetDrawerGrooves : undefined}
               swapArmedKey={swapArmedKey}
               cutState={cutState}
               onToggleCutSheet={handleToggleCutSheet}
@@ -2907,6 +2953,20 @@ export function NestingTab({
           updateCutSheets(emptyCutSheetState());
           emitToast("Cut sheet marks cleared — click Re-nest to repack all sheets.", "ok");
         }}
+        onFixDrawerGrooves={() => {
+          let totalFixed = 0;
+          const nextFrozen = cutState.frozenSheets.map((rec) => {
+            const res = fixFrozenSheetDrawerGrooves(rec, settings.nestFrom);
+            totalFixed += res.fixedCount;
+            return res.record;
+          });
+          if (totalFixed === 0) {
+            emitToast("All frozen drawer side grooves already face visual top or right.", "ok");
+            return;
+          }
+          updateCutSheets({ ...cutState, frozenSheets: nextFrozen });
+          emitToast(`Flipped ${totalFixed} frozen drawer side${totalFixed === 1 ? "" : "s"} 180° in place.`, "ok");
+        }}
       />
     </div>
   );
@@ -2930,6 +2990,7 @@ function GroupView({
   onSwapPlacedParts,
   onShiftSheet,
   onMirrorSheet,
+  onFixDrawerGrooves,
   swapArmedKey,
   onQuickSaveOffcut,
   cutState,
@@ -2955,6 +3016,7 @@ function GroupView({
   onSwapPlacedParts?: (sourceKey: string, targetKey: string) => void;
   onShiftSheet?: (sheet: Sheet) => void;
   onMirrorSheet?: (sheet: Sheet, axis: "x" | "y") => void;
+  onFixDrawerGrooves?: (sheet: Sheet) => void;
   swapArmedKey: string | null;
   onQuickSaveOffcut?: (sheetIndex: number, offcut: { x: number; y: number; w: number; h: number }) => void;
   cutState?: ReturnType<typeof normalizeCutSheetState>;
@@ -3038,6 +3100,7 @@ function GroupView({
               onSwapPlacedParts={onSwapPlacedParts}
               onShiftSheet={onShiftSheet}
               onMirrorSheet={onMirrorSheet}
+              onFixDrawerGrooves={onFixDrawerGrooves}
               swapArmedKey={swapArmedKey}
               onQuickSaveOffcut={onQuickSaveOffcut}
               isCut={isSheetKeyCut(cutState, k)}
@@ -3078,6 +3141,7 @@ const SheetView = memo(function SheetView({
   onSwapPlacedParts,
   onShiftSheet,
   onMirrorSheet,
+  onFixDrawerGrooves,
   swapArmedKey,
   onQuickSaveOffcut,
   isCut = false,
@@ -3102,6 +3166,7 @@ const SheetView = memo(function SheetView({
   onSwapPlacedParts?: (sourceKey: string, targetKey: string) => void;
   onShiftSheet?: (sheet: Sheet) => void;
   onMirrorSheet?: (sheet: Sheet, axis: "x" | "y") => void;
+  onFixDrawerGrooves?: (sheet: Sheet) => void;
   swapArmedKey: string | null;
   onQuickSaveOffcut?: (sheetIndex: number, offcut: { x: number; y: number; w: number; h: number }) => void;
   isCut?: boolean;
@@ -3159,6 +3224,15 @@ const SheetView = memo(function SheetView({
     [liveCanonicalSheet, S],
   );
   const sheetHasWarning = collidingIndices.size > 0 || outOfBoundsIndices.size > 0;
+  const misorientedGrooves = useMemo(
+    () => findMisorientedDrawerGroovesOnSheet(liveCanonicalSheet, S.nestFrom),
+    [liveCanonicalSheet, S.nestFrom],
+  );
+  const misorientedGrooveByIdx = useMemo(() => {
+    const m = new Map<number, "bottom" | "left">();
+    for (const item of misorientedGrooves) m.set(item.index, item.grooveEdge);
+    return m;
+  }, [misorientedGrooves]);
   const cutParams = useMemo(() => resolveSheetCutParams(sheet, S), [sheet, S]);
   const shiftSlack = useMemo(
     () => computeSheetShiftSlack(liveCanonicalSheet, S),
@@ -3323,6 +3397,20 @@ const SheetView = memo(function SheetView({
           >
             X {shiftSlack.slackRight.toFixed(1)} · Y {shiftSlack.slackTop.toFixed(1)}mm
           </span>
+          {misorientedGrooves.length > 0 && !isFrozen && (
+            <button
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation();
+                onFixDrawerGrooves?.(liveCanonicalSheet);
+              }}
+              className="flex h-7 items-center gap-1 rounded-[4px] border border-amber-500/60 bg-amber-50/95 dark:bg-amber-950/75 px-1.5 text-[10px] font-semibold text-amber-800 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/70"
+              title="Flip misoriented drawer sides 180° in place so grooves face visual top or right"
+            >
+              <TriangleAlert size={11} />
+              <span>Fix {misorientedGrooves.length} groove{misorientedGrooves.length === 1 ? "" : "s"} (180°)</span>
+            </button>
+          )}
           {onMirrorSheet && !isFrozen && (
             <>
               <button
@@ -3675,6 +3763,19 @@ const SheetView = memo(function SheetView({
               {isSwapTarget && (
                 <text x={cx + pp.w / 2} y={cy + Math.max(24, pp.h / 2 - 26)} fill={isDark ? "#38bdf8" : "#0369a1"} fontSize={Math.min(26, Math.max(13, pp.w / 12))} fontWeight="700" textAnchor="middle" style={{ userSelect: "none" }}>
                   SWAP
+                </text>
+              )}
+              {misorientedGrooveByIdx.has(i) && (
+                <text
+                  x={cx + pp.w / 2}
+                  y={cy + Math.min(pp.h - 10, pp.h / 2 + Math.min(40, Math.max(26, pp.w / 10)))}
+                  fill={isDark ? "#fbbf24" : "#b45309"}
+                  fontSize={Math.min(18, Math.max(10, pp.w / 20))}
+                  fontWeight="700"
+                  textAnchor="middle"
+                  style={{ userSelect: "none" }}
+                >
+                  {`⚠ Groove ${misorientedGrooveByIdx.get(i) === "bottom" ? "↓" : "←"}`}
                 </text>
               )}
             </g>

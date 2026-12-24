@@ -9,6 +9,7 @@ import { buildSheetMachiningIR, postProcessorRegistry } from "../../lib/postProc
 import { toSyntecCrlf } from "../../lib/syntecPostProcessor";
 import { formatCncSheetFilename, formatCncSheetLabel } from "../../lib/defaults";
 import { downloadRaw } from "../../lib/export";
+import { isQarnawiMethod, QARNAWI_ZIP_BATCH_THRESHOLD } from "../../lib/qarnawiZipLayout";
 import { Btn } from "../ui";
 
 export function CncExportPanel({
@@ -216,6 +217,11 @@ export function CncExportPanel({
               : "Confirm operator sign-off below before downloading. "}
             {mode === "nesting" && allSheets.length > 1 && "Batch ZIPs include export-manifest.json and _BIT4/_BIT6 filenames."}
           </div>
+          {mode === "nesting" && isQarnawiMethod(settings) && (
+            <div className="pl-[22px] text-[10px] text-sky-800 dark:text-sky-200/90">
+              ZIP folders: <strong>polybords</strong>, <strong>vanner back</strong>, <strong>MDF</strong> (materials over {QARNAWI_ZIP_BATCH_THRESHOLD} sheets split into <code>1-9</code>, <code>10-19</code>, <code>20-29</code>…).
+            </div>
+          )}
         </div>
       )}
 

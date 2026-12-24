@@ -17,6 +17,8 @@ import {
   type RotDeg,
 } from "./polygonNest";
 
+import { normalizeSheetDrawerGrooves } from "./drawerGrooveOrientation";
+
 export { effectiveRotDeg, isNonRectPolygonPart, mapPlacedBandEdges, offsetPolygonOutward, rotatedDims, rotPointDeg, transformLocalPoint, type RotDeg } from "./polygonNest";
 
 /* ================= types ================= */
@@ -3382,6 +3384,7 @@ export function nestParts(parts: Part[], S: Settings): NestGroup[] {
     g = unpadGroupSlideGrooves(finalizeGroupWithOffcuts(g, offcutSheets, rawItems), S);
     optimizeGroupPolygonInterlock(g, S);
     g = fillQarnawiSpareToeKicks(g, S);
+    g.sheets.forEach((s) => normalizeSheetDrawerGrooves(s, S.nestFrom));
     alignSheetsAfterNest(g.sheets, S);
     g.sheets.forEach((s) => ensureSheetBitMeta(s, S));
     out.push(stampGroupInstanceKeys(g));
@@ -4343,11 +4346,14 @@ function shiftSheetToOriginPlusHeadroom(sheet: Sheet, S: Settings) {
 
   const slackX = W - 2 * minEdge - clusterW;
   const slackY = H - 2 * minEdge - clusterH;
-  const canX = slackX + 1e-4 >= NEST_SHIFT_HEADROOM_MM;
-  const canY = slackY + 1e-4 >= NEST_SHIFT_HEADROOM_MM;
-  // Priority: both X+Y (+10mm) → X only (+10mm) → Y only (+10mm) → tight at minEdge.
-  const targetMinX = minEdge + (canX ? NEST_SHIFT_HEADROOM_MM : 0);
-  const targetMinY = minEdge + (canY ? NEST_SHIFT_HEADROOM_MM : 0);
+  // Claim every available millimeter of slack up to NEST_SHIFT_HEADROOM_MM on each axis independently:
+  // - slack >= 10mm → minEdge + 10mm (preserves large reusable offcuts on partial sheets)
+  // - 0 < slack < 10mm → minEdge + slack (maximizes bottom-left margin instead of dropping to 0)
+  // - slack <= 0 → tight at minEdge (never adds a sheet or overflows bounds)
+  const shiftX = Math.max(0, Math.min(NEST_SHIFT_HEADROOM_MM, Math.floor((slackX + 1e-6) * 100) / 100));
+  const shiftY = Math.max(0, Math.min(NEST_SHIFT_HEADROOM_MM, Math.floor((slackY + 1e-6) * 100) / 100));
+  const targetMinX = minEdge + shiftX;
+  const targetMinY = minEdge + shiftY;
 
   const minAllowedDx = minEdge - curMinX;
   const maxAllowedDx = (W - minEdge) - curMaxX;
@@ -5028,6 +5034,7 @@ export async function runNesting(
     let g = chosenPack!.group;
     optimizeGroupPolygonInterlock(g, S);
     g = fillQarnawiSpareToeKicks(g, S);
+    g.sheets.forEach((s) => normalizeSheetDrawerGrooves(s, S.nestFrom));
     alignSheetsAfterNest(g.sheets, S);
     g.sheets.forEach((s) => ensureSheetBitMeta(s, S));
     groups.push(stampGroupInstanceKeys(g));

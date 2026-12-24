@@ -62,7 +62,9 @@ import {
   type SizeOverrides,
   type SkipNestOverrides,
 } from "../lib/model";
-import { applyManualPlacementsToGroups, canonicalNestableParts, ensureSheetBitMeta, isSpareToeKickPart, nestingPartsSig, nestingSettingsSig, primeNestCache, resolveSheetCutParams, runNesting, type NestGroup, type NestRunProgress, type RotDeg, type Sheet } from "../lib/nesting";
+import { applyManualPlacementsToGroups, canonicalNestableParts, effectiveRotDeg, ensureSheetBitMeta, isSpareToeKickPart, nestingPartsSig, nestingSettingsSig, primeNestCache, resolveSheetCutParams, runNesting, type NestGroup, type NestRunProgress, type RotDeg, type Sheet } from "../lib/nesting";
+import { buildDrawerGrooveFixPatch } from "../lib/drawerGrooveOrientation";
+import { buildQarnawiCncArchivePath, countSheetsByMaterial, isQarnawiMethod } from "../lib/qarnawiZipLayout";
 import { buildPartTransformPlacement, buildResetSheetMirrorPatch, buildSheetMirrorPatch } from "../lib/sheetMirror";
 import { clearSavedNesting, getSavedNesting, hydrateSavedNesting, saveNestingSnapshot, type SavedNestingSnapshot } from "../lib/savedNesting";
 import { getCabinetGroups } from "../lib/cabinetGroups";
@@ -1140,6 +1142,21 @@ export function CncTab({
     [setManualSheetPlacements, placedSheet, sheetOrderKey],
   );
 
+  const handleFixDrawerGrooves = useCallback(() => {
+    if (!setManualSheetPlacements || !placedSheet) return;
+    if (isSheetKeyFrozen(cutState, sheetKeyOf(groupKey, placedSheet.index)) || placedSheet.placed.some((p) => isFrozenPlacedPartKey(cutState.frozenSheets, p.instanceKey))) {
+      emitToast("This board is marked Cut (Frozen) — fix drawer grooves from Nesting → Frozen Sheets.", "warn");
+      return;
+    }
+    const { patch, fixedCount } = buildDrawerGrooveFixPatch(placedSheet, settings.nestFrom);
+    if (fixedCount === 0) {
+      emitToast("All drawer side grooves on this sheet already face visual top or right.", "ok");
+      return;
+    }
+    setManualSheetPlacements((prev) => ({ ...prev, ...patch }));
+    emitToast(`Flipped ${fixedCount} drawer side${fixedCount === 1 ? "" : "s"} 180° in place toward visual top/right.`, "ok");
+  }, [setManualSheetPlacements, placedSheet, cutState, groupKey, settings.nestFrom]);
+
   const handleToggleSpareKickSelect = useCallback(
     (partIndex: number) => {
       if (!setManualSheetPlacements || !placedSheet) return;
@@ -1611,8 +1628,9 @@ export function CncTab({
         resolvedTooling,
         programText: validationProgramText,
         isLegacySheetMeta,
+        nestFrom: settings.nestFrom,
       }),
-    [workflowMode, configuredProfile, postController, machinableParts, selectedPartKeys, operationsByPart, placedSheet, activeGroup?.unplaced, safeZ, materialZZero, machineHomeX, machineHomeY, machineParkZ, spindleRpm, rawSheetIssues, paths.length, hasSimulated, phaseSummary, resolvedTooling, validationProgramText, isLegacySheetMeta],
+    [workflowMode, configuredProfile, postController, machinableParts, selectedPartKeys, operationsByPart, placedSheet, activeGroup?.unplaced, safeZ, materialZZero, machineHomeX, machineHomeY, machineParkZ, spindleRpm, rawSheetIssues, paths.length, hasSimulated, phaseSummary, resolvedTooling, validationProgramText, isLegacySheetMeta, settings.nestFrom],
   );
 
   const exportRevisionHash = useMemo(
@@ -1622,7 +1640,7 @@ export function CncTab({
         sheetIdx: placedSheet?.index ?? -1,
         mat: placedSheet?.material ?? "",
         thk: placedSheet?.thickness ?? 0,
-        placed: placedSheet?.placed.map((p) => [p.x, p.y, p.w, p.h, p.rotated ? 1 : 0]) ?? [],
+        placed: placedSheet?.placed.map((p) => [p.x, p.y, p.w, p.h, effectiveRotDeg(p), p.mirrorX ? 1 : 0, p.mirrorY ? 1 : 0]) ?? [],
         ctrl: postController,
         profileId: profile?.id ?? "",
         cutTool: resolvedTooling.cutTool?.toolNumber ?? null,
@@ -2513,7 +2531,14 @@ export function CncTab({
     const effectiveOverrides: CncJobToolOverrides = jobToolOverrides;
     const files: { name: string; content: string }[] = [];
     const manifestRecords: SheetManufacturingRecord[] = [];
+    const useQarnawiFolders = isQarnawiMethod(settings);
+    const sheetsToExport = targetGroups.flatMap((grp) =>
+      grp.sheets.filter((s) => includeCutSheets || !isSheetKeyCut(cutState, sheetKeyOf(grp.key, s.index))),
+    );
+    const matTotals = countSheetsByMaterial(sheetsToExport);
+    const matCounters: Record<string, number> = { plywood: 0, back: 0, mdf: 0 };
     const usedNames = new Set<string>();
+    const usedLeafByFolder = new Map<string, Set<string>>();
     const ext = cncProgramExtension(postController);
     for (const grp of targetGroups) {
       const grpClampAxis = grp.clampAxis ?? (settings.nestDirection === "Y" ? "Y" : "X");
@@ -2625,12 +2650,34 @@ export function CncTab({
           ? `BIT${Number(sTooling.cutTool.diameter.toFixed(1))}`
           : `BIT${sCutParams.bitMm}`;
         const rawBaseName = formatCncSheetFilename(settings, s, `${postController}_${bitTag}`, ext);
+        let archivePath: string;
+        if (useQarnawiFolders) {
+          matCounters[s.material] = (matCounters[s.material] ?? 0) + 1;
+          const candidate = buildQarnawiCncArchivePath(
+            s.material,
+            matCounters[s.material],
+            matTotals[s.material] ?? 0,
+            rawBaseName,
+          );
+          const slashIdx = candidate.lastIndexOf("/");
+          const folderPath = slashIdx >= 0 ? candidate.slice(0, slashIdx) : "";
+          const leaf = slashIdx >= 0 ? candidate.slice(slashIdx + 1) : candidate;
+          let folderSet = usedLeafByFolder.get(folderPath);
+          if (!folderSet) {
+            folderSet = new Set<string>();
+            usedLeafByFolder.set(folderPath, folderSet);
+          }
+          const uniqueLeaf = makeUniqueFilename(leaf, folderSet);
+          archivePath = folderPath ? `${folderPath}/${uniqueLeaf}` : uniqueLeaf;
+        } else {
+          archivePath = makeUniqueFilename(rawBaseName, usedNames);
+        }
         files.push({
-          name: makeUniqueFilename(rawBaseName, usedNames),
+          name: archivePath,
           content: isSyntecOutput ? toSyntecCrlf(res.program) : res.program,
         });
-        manifestRecords.push(
-          buildSheetManufacturingRecord({
+        manifestRecords.push({
+          ...buildSheetManufacturingRecord({
             sheet: cand,
             controller: postController,
             profile: sProfile,
@@ -2642,13 +2689,14 @@ export function CncTab({
               sheetIdx: cand.index,
               mat: cand.material,
               thk: cand.thickness,
-              placed: cand.placed.map((p) => [p.x, p.y, p.w, p.h, p.rotated ? 1 : 0]),
+              placed: cand.placed.map((p) => [p.x, p.y, p.w, p.h, effectiveRotDeg(p), p.mirrorX ? 1 : 0, p.mirrorY ? 1 : 0]),
               tool: sTooling.cutTool?.toolNumber ?? null,
               gap: sCutParams.gapMm,
               ctrl: postController,
             }),
           }),
-        );
+          archivePath,
+        });
       }
     }
     if (!files.length) return;
@@ -2676,14 +2724,19 @@ export function CncTab({
         2,
       ),
     });
-    const zipBytes = createZipArchive(files);
+    const zipBytes = createZipArchive(files, { allowSubdirs: useQarnawiFolders });
     const zipName = allProjectGroups
       ? `all-project-sheets-${postController}.zip`
       : `${activeGroup?.material ?? "sheet"}-${activeGroup?.thickness ?? 18}mm-all-sheets-${postController}.zip`;
     const safeZip = zipName.replace(/[^\w.-]+/g, "_");
     downloadBlob(safeZip, new Blob([zipBytes as unknown as BlobPart], { type: "application/zip" }));
-    setBatchExportMessage(`Exported ${manifestRecords.length} ready NC files + export-manifest.json into ${safeZip}.`);
-    emitToast(`Exported ${manifestRecords.length} NC files + manifest to ${safeZip}.`, "ok");
+    setBatchExportMessage(
+      `Exported ${manifestRecords.length} ready NC files + export-manifest.json into ${safeZip}${useQarnawiFolders ? " (organized by polybords / vanner back / MDF)" : ""}.`,
+    );
+    emitToast(
+      `Exported ${manifestRecords.length} NC files${useQarnawiFolders ? " into material folders" : ""} in ${safeZip}.`,
+      "ok",
+    );
   };
 
   const handleDownloadAllSheets = (allProjectGroups = false) => {
@@ -4304,6 +4357,7 @@ export function CncTab({
         onConfirmSheetMeta={activeSheet ? handleConfirmSheetMeta : undefined}
         onRerunNesting={() => setRunId((r) => r + 1)}
         onPlaySimulation={handlePlaySimulation}
+        onFixDrawerGrooves={setManualSheetPlacements && placedSheet ? handleFixDrawerGrooves : undefined}
       />
       )}
 

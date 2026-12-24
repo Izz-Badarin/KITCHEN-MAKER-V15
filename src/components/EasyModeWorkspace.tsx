@@ -12,12 +12,15 @@ import {
   Download,
   Eye,
   EyeOff,
+  FilePlus2,
   FileText,
+  FolderOpen,
   FolderPlus,
   Home,
-  Layers,
+  Image as ImageIcon,
   Link2,
   Maximize2,
+  Moon,
   Palette,
   PanelLeftClose,
   PanelLeftOpen,
@@ -25,10 +28,13 @@ import {
   Plus,
   Printer,
   Redo2,
+  RotateCcw,
   RotateCw,
+  Save,
   Share2,
   SlidersHorizontal,
   Sparkles,
+  Sun,
   Trash2,
   Undo2,
   Wrench,
@@ -76,9 +82,29 @@ import { createRectangularRoom, createRoomOpening, findRoomPlacement, getRoomDim
 import { effectiveDrawerHoleY } from "../lib/model";
 import { clientPresentationPackHtml, openPrintWindow } from "../lib/export";
 import { mkDoor, mkDrawer, uid } from "../lib/defaults";
+import { useI18n } from "../lib/i18n";
+import { toggleUiTheme, useUiTheme } from "../lib/theme";
+import {
+  EASY_ALUMETAL_PRESETS,
+  computeEasyWarnings,
+  isDressingCabinetChoice,
+  isKitchenCabinetChoice,
+  parseEasyProjectJson,
+  type EasyMaterialTrack,
+  type EasyProjectKind,
+} from "../lib/easyModeChecks";
+import {
+  EasyOverlayControlsCard,
+  EasyStageImageLayers,
+  EasyWarningsStrip,
+  createOverlayFromFile,
+  type EasyImageOverlayState,
+} from "./easy/EasyStageOverlays";
+import { EasyDocsView } from "./easy/EasyDocsView";
 
 type DockTab = "build" | "style" | "render" | "share";
 type BuildSection = "rooms" | "cabinet" | "room" | "groups";
+type StageView = "design" | "parts" | "price";
 
 export interface EasyModeWorkspaceProps {
   cabinets: Cabinet[];
@@ -161,10 +187,23 @@ export function EasyModeWorkspace({
   canRedo,
   onToast,
 }: EasyModeWorkspaceProps) {
+  const { lang, toggleLang, isRtl } = useI18n();
+  const isAr = lang === "ar";
+  const uiTheme = useUiTheme();
   const [dockTab, setDockTab] = useState<DockTab>("build");
   const [buildSection, setBuildSection] = useState<BuildSection>(() => (cabinets.length > 0 ? "cabinet" : "rooms"));
+  const [stageView, setStageView] = useState<StageView>("design");
+  const [projectKind, setProjectKind] = useState<EasyProjectKind>(() =>
+    /wardrobe|closet|dressing/i.test(project.name || "") ? "dressing" : "kitchen",
+  );
+  const [materialTrack, setMaterialTrack] = useState<EasyMaterialTrack>("wood");
   const [drawerOpen, setDrawerOpen] = useState(true);
-  const [unit, setUnit] = useState<"cm" | "mm">("cm");
+  const [dockWidth, setDockWidth] = useState(336);
+  const [overlaysOpen, setOverlaysOpen] = useState(false);
+  const [refPhoto, setRefPhoto] = useState<EasyImageOverlayState | null>(null);
+  const [spacePlan, setSpacePlan] = useState<EasyImageOverlayState | null>(null);
+  const openFileRef = useRef<HTMLInputElement>(null);
+  const [unit] = useState<"cm" | "mm">("mm");
   const [nudgeCm, setNudgeCm] = useState<1 | 5 | 10>(5);
   const [doorsOpen, setDoorsOpen] = useState(false);
   const [drawersOpen, setDrawersOpen] = useState(false);
@@ -178,11 +217,22 @@ export function EasyModeWorkspace({
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [finishScope, setFinishScope] = useState<"selected" | "all">("all");
   const viewerRef = useRef<CabinetViewer | null>(null);
+  const refUrlRef = useRef<string | null>(null);
+  const spaceUrlRef = useRef<string | null>(null);
+  refUrlRef.current = refPhoto?.url ?? null;
+  spaceUrlRef.current = spacePlan?.url ?? null;
+
+  useEffect(() => {
+    return () => {
+      if (refUrlRef.current) URL.revokeObjectURL(refUrlRef.current);
+      if (spaceUrlRef.current) URL.revokeObjectURL(spaceUrlRef.current);
+    };
+  }, []);
 
   const lightingMood: ShowroomLightingMood = room.showroomLighting ?? "daylight";
   const floorMaterial: ShowroomFloorMaterial = room.showroomFloor ?? "oak";
   const showGrid: boolean = room.showroomGrid ?? false;
-  const isDramatic = lightingMood === "dramatic";
+  const isDramatic = lightingMood === "dramatic" || uiTheme === "dark";
 
   const groups = useMemo(() => getCabinetGroups(project), [project]);
   const visibleCabinets = useMemo(() => filterVisibleCabinets(cabinets, groups), [cabinets, groups]);
@@ -201,15 +251,157 @@ export function EasyModeWorkspace({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && presenting360) setPresenting360(false);
+      if (e.key === "Escape") {
+        if (presenting360) setPresenting360(false);
+        else if (proposalHtml) setProposalHtml(null);
+        else if (overlaysOpen) setOverlaysOpen(false);
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [presenting360]);
+  }, [overlaysOpen, presenting360, proposalHtml]);
 
   const price = useMemo(() => estimateEasyProjectPrice(cabinets, settings, project), [cabinets, settings, project]);
   const simpleRows = useMemo(() => buildSimplePartsSummary(cabinets, settings, project), [cabinets, settings, project]);
   const totalUnits = useMemo(() => cabinets.reduce((sum, c) => sum + (c.qty || 1), 0), [cabinets]);
+  const easyWarnings = useMemo(() => computeEasyWarnings(visibleCabinets, room), [visibleCabinets, room]);
+
+  const filteredRooms = useMemo(() => {
+    if (projectKind === "dressing") {
+      const list = READY_MADE_ROOMS.filter((r) => r.id === "walk-in-wardrobe" || r.id === "single-cabinet");
+      return list.length ? list : READY_MADE_ROOMS;
+    }
+    const list = READY_MADE_ROOMS.filter((r) => r.id !== "walk-in-wardrobe");
+    return list.length ? list : READY_MADE_ROOMS;
+  }, [projectKind]);
+
+  const filteredCabChoices = useMemo(
+    () => EASY_CABINET_CHOICES.filter((c) => (projectKind === "dressing" ? isDressingCabinetChoice(c.presetId) : isKitchenCabinetChoice(c.presetId))),
+    [projectKind],
+  );
+
+  const handleNewEasyProject = () => {
+    const freshRoom = createRectangularRoom(room, { width: 3600, depth: 2800, height: 2600 });
+    onSetCabinets([]);
+    onSelectCabinet(null);
+    onSetProject({
+      ...project,
+      name: projectKind === "dressing" ? (isAr ? "غرفة ملابس جديدة" : "New Dressing Room") : isAr ? "مطبخ جديد" : "New Kitchen",
+      cabinetGroups: [],
+      room: { ...freshRoom, showWallsIn3D: true, roomColorMode: "finish", showroomLighting: lightingMood, showroomFloor: floorMaterial, showroomGrid: showGrid },
+    });
+    setStageView("design");
+    setDockTab("build");
+    setBuildSection("rooms");
+    onToast(isAr ? "تم بدء مشروع جديد" : "Started a new empty project", "ok");
+  };
+
+  const handleSaveEasyJson = () => {
+    const payload = JSON.stringify({ project, cabinets, settings, savedAt: new Date().toISOString() }, null, 2);
+    const blob = new Blob([payload], { type: "application/json;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const slug = (project.name || "project").toLowerCase().replace(/[^a-z0-9]+/g, "-");
+    downloadDataUrl(url, `${slug}.json`);
+    window.setTimeout(() => URL.revokeObjectURL(url), 2000);
+    onToast(isAr ? "تم حفظ ملف المشروع (.json)" : "Saved project file (.json)", "ok");
+  };
+
+  const handleOpenEasyJson = async (file: File | undefined) => {
+    if (!file) return;
+    const text = await file.text();
+    const res = parseEasyProjectJson(text, project, settings);
+    if (!res.ok) {
+      onToast(res.error, "err");
+      return;
+    }
+    onSetProject(res.project);
+    onSetCabinets(res.cabinets);
+    onSetSettings?.(res.settings);
+    onSelectCabinet(res.cabinets[0]?.id ?? null);
+    setStageView("design");
+    onToast(isAr ? `تم فتح "${res.project.name}"` : `Opened "${res.project.name}"`, "ok");
+  };
+
+  const handleUploadRefPhoto = (file: File) => {
+    const res = createOverlayFromFile(file);
+    if (!res.ok) {
+      onToast(res.error, "err");
+      return;
+    }
+    if (refPhoto?.url) URL.revokeObjectURL(refPhoto.url);
+    setRefPhoto({ ...res.state, opacity: 40 });
+    onToast(isAr ? "تمت إضافة الصورة المرجعية" : "Reference photo added", "ok");
+  };
+
+  const handleUploadSpacePlan = (file: File) => {
+    const res = createOverlayFromFile(file);
+    if (!res.ok) {
+      onToast(res.error, "err");
+      return;
+    }
+    if (spacePlan?.url) URL.revokeObjectURL(spacePlan.url);
+    setSpacePlan({ ...res.state, opacity: 60 });
+    onToast(isAr ? "تمت إضافة مخطط المساحة" : "Floor plan added", "ok");
+  };
+
+  const applyAlumetalPreset = (presetId: string) => {
+    const preset = EASY_ALUMETAL_PRESETS.find((p) => p.id === presetId);
+    if (!preset) return;
+    if (finishScope === "selected" && selectedCab) {
+      updateSelectedCabinet((c) => applyCabinetFinishColor(c, preset.frontColor, "fronts"));
+    } else {
+      onSetCabinets(cabinets.map((c) => applyCabinetFinishColor(c, preset.frontColor, "fronts")));
+    }
+    if (onSetSettings) {
+      onSetSettings({
+        ...settings,
+        frameColor: preset.frameColor,
+        glassColor: preset.glassColor,
+        glassOpacity: preset.glassOpacity,
+      });
+    }
+    patchRoom({ roomColorMode: "finish" });
+    onToast(isAr ? `تم تطبيق ${preset.nameAr}` : `Applied ${preset.nameEn}`, "ok");
+  };
+
+  const resetSelectedTransform = () => {
+    if (!selectedCab) return;
+    const place = findRoomPlacement(selectedCab, cabinets.filter((c) => c.id !== selectedCab.id), room, 20);
+    updateSelectedCabinet((c) => ({
+      ...c,
+      plan: { ...c.plan, x: place.x, z: place.z, rotDeg: 0, wallId: "room-front" },
+      layout: { x: place.x, y: c.type === "wall" ? 1460 : 0 },
+    }));
+    onToast(isAr ? "تمت إعادة تموضع الوحدة" : "Reset unit position", "ok");
+  };
+
+  const resetSelectedDefaults = () => {
+    if (!selectedCab) return;
+    const fallbackDims =
+      selectedCab.type === "tall"
+        ? { width: 600, height: 2100, depth: 580 }
+        : selectedCab.type === "wall"
+          ? { width: 800, height: 720, depth: 340 }
+          : { width: 800, height: 720, depth: 580 };
+    updateSelectedCabinet((c) => ({ ...c, ...fallbackDims }));
+    onToast(isAr ? "تمت إعادة المقاسات الافتراضية" : "Reset unit to default size (mm)", "ok");
+  };
+
+  const startDockResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = dockWidth;
+    const onMove = (ev: PointerEvent) => {
+      const dx = isRtl ? startX - ev.clientX : ev.clientX - startX;
+      setDockWidth(Math.max(290, Math.min(520, startW + dx)));
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
 
   const patchRoom = (patch: Partial<RoomConfig>) => {
     onSetProject({ ...project, room: { ...room, ...patch } });
@@ -651,6 +843,32 @@ export function EasyModeWorkspace({
         }}
         className="absolute inset-0 h-full w-full"
       />
+      {stageView === "design" && (
+        <EasyStageImageLayers refPhoto={refPhoto} spacePlan={spacePlan} />
+      )}
+      {stageView !== "design" && (
+        <EasyDocsView
+          mode={stageView}
+          lang={lang}
+          isDramatic={isDramatic}
+          projectName={project.name}
+          unitCount={totalUnits}
+          rows={simpleRows}
+          price={price}
+          onPrintSummary={handlePrintSimpleSummary}
+          onOpenProposal={handleOpenProposal}
+        />
+      )}
+      <input
+        ref={openFileRef}
+        type="file"
+        accept=".json,application/json"
+        className="hidden"
+        onChange={(e) => {
+          void handleOpenEasyJson(e.target.files?.[0]);
+          e.target.value = "";
+        }}
+      />
 
       {/* 360° PRESENTATION MODE MINIMAL BAR */}
       {presenting360 ? (
@@ -680,19 +898,58 @@ export function EasyModeWorkspace({
         <>
           {/* TOP FLOATING BAR (3 clean zones) */}
           <header className="pointer-events-none fixed inset-x-0 top-3 z-30 flex items-center justify-between gap-2 px-3">
-            {/* Zone 1: Brand + Drawer toggle */}
-            <div className={`pointer-events-auto flex items-center gap-2 rounded-xl border px-2.5 py-1.5 backdrop-blur-xl ${glassPanel}`}>
+            {/* Zone 1: Panel toggle + Project Name + Kitchen/Dressing switch */}
+            <div className={`pointer-events-auto flex items-center gap-1.5 rounded-xl border px-2 py-1.5 backdrop-blur-xl min-w-0 ${glassPanel}`}>
               <button
                 type="button"
                 onClick={() => setDrawerOpen((v) => !v)}
-                className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border transition cursor-pointer ${chipIdle}`}
-                title={drawerOpen ? "Hide panel" : "Show panel"}
+                className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition cursor-pointer ${chipIdle}`}
+                title={drawerOpen ? (isAr ? "إخفاء اللوحة" : "Hide panel") : isAr ? "إظهار اللوحة" : "Show panel"}
+                aria-label={drawerOpen ? "Hide panel" : "Show panel"}
               >
                 {drawerOpen ? <PanelLeftClose className="h-4 w-4" /> : <PanelLeftOpen className="h-4 w-4" />}
               </button>
-              <div className="hidden sm:flex items-center gap-2 pr-1">
-                <Home className="h-4 w-4 text-emerald-500" />
-                <span className="font-display text-sm font-semibold tracking-tight whitespace-nowrap">Cabinet Studio</span>
+              <input
+                type="text"
+                value={project.name}
+                onChange={(e) => onSetProject({ ...project, name: e.target.value })}
+                aria-label={isAr ? "اسم المشروع" : "Project name"}
+                placeholder={isAr ? "اسم المشروع" : "Project name"}
+                className={`hidden md:block w-36 bg-transparent px-1.5 py-1 text-xs font-semibold outline-none rounded border border-transparent focus:border-emerald-500/60`}
+              />
+              <div className={`hidden sm:flex items-center gap-0.5 rounded-lg border p-0.5 ${dividerClass}`} role="tablist" aria-label={isAr ? "نوع المشروع" : "Space type"}>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={projectKind === "kitchen"}
+                  onClick={() => {
+                    setProjectKind("kitchen");
+                    setStageView("design");
+                    setDockTab("build");
+                    setBuildSection("rooms");
+                  }}
+                  className={`rounded-md px-2 py-1 text-[10.5px] font-semibold cursor-pointer whitespace-nowrap ${
+                    projectKind === "kitchen" ? chipActive : isDramatic ? "text-slate-300" : "text-slate-600"
+                  }`}
+                >
+                  {isAr ? "مطبخ" : "Kitchen"}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={projectKind === "dressing"}
+                  onClick={() => {
+                    setProjectKind("dressing");
+                    setStageView("design");
+                    setDockTab("build");
+                    setBuildSection("rooms");
+                  }}
+                  className={`rounded-md px-2 py-1 text-[10.5px] font-semibold cursor-pointer whitespace-nowrap ${
+                    projectKind === "dressing" ? chipActive : isDramatic ? "text-slate-300" : "text-slate-600"
+                  }`}
+                >
+                  {isAr ? "دريسينج" : "Dressing"}
+                </button>
               </div>
             </div>
 
@@ -700,23 +957,24 @@ export function EasyModeWorkspace({
             <nav className={`pointer-events-auto flex items-center gap-1 rounded-xl border p-1 backdrop-blur-xl ${glassPanel}`}>
               {(
                 [
-                  { id: "build", label: "Build", icon: SlidersHorizontal },
-                  { id: "style", label: "Style", icon: Palette },
-                  { id: "render", label: "Render", icon: Sparkles },
-                  { id: "share", label: "Share", icon: Share2 },
+                  { id: "build", label: isAr ? "التصميم" : "Build", icon: SlidersHorizontal, view: "design" as const },
+                  { id: "style", label: isAr ? "الألوان" : "Style", icon: Palette, view: "design" as const },
+                  { id: "render", label: isAr ? "العرض" : "Render", icon: Sparkles, view: "design" as const },
+                  { id: "share", label: isAr ? "مشاركة" : "Share", icon: Share2, view: "design" as const },
                 ] as const
               ).map((tab) => {
                 const Icon = tab.icon;
-                const active = dockTab === tab.id;
+                const active = stageView === "design" && dockTab === tab.id;
                 return (
                   <button
                     key={tab.id}
                     type="button"
                     onClick={() => {
+                      setStageView(tab.view);
                       setDockTab(tab.id);
                       setDrawerOpen(true);
                     }}
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
                       active ? chipActive : isDramatic ? "text-slate-300 hover:bg-white/10" : "text-slate-600 hover:bg-slate-900/6"
                     }`}
                   >
@@ -727,22 +985,73 @@ export function EasyModeWorkspace({
               })}
             </nav>
 
-            {/* Zone 3: Unit, Undo/Redo, Quick Pro */}
+            {/* Zone 3: File actions, Overlays, Language, Theme, Undo/Redo, Pro */}
             <div className={`pointer-events-auto flex items-center gap-1 rounded-xl border px-2 py-1.5 backdrop-blur-xl ${glassPanel}`}>
               <button
                 type="button"
-                onClick={() => setUnit((u) => (u === "cm" ? "mm" : "cm"))}
-                className={`hidden md:inline-flex h-8 items-center rounded-lg border px-2 text-[11px] font-semibold uppercase tracking-wide transition cursor-pointer ${chipIdle}`}
-                title="Switch units"
+                onClick={handleNewEasyProject}
+                className={`hidden lg:inline-flex h-8 w-8 items-center justify-center rounded-lg border transition cursor-pointer ${chipIdle}`}
+                title={isAr ? "مشروع جديد" : "New project"}
+                aria-label={isAr ? "مشروع جديد" : "New project"}
               >
-                {unit}
+                <FilePlus2 className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => openFileRef.current?.click()}
+                className={`hidden lg:inline-flex h-8 w-8 items-center justify-center rounded-lg border transition cursor-pointer ${chipIdle}`}
+                title={isAr ? "فتح ملف (.json)" : "Open project (.json)"}
+                aria-label={isAr ? "فتح ملف" : "Open project"}
+              >
+                <FolderOpen className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveEasyJson}
+                className={`hidden lg:inline-flex h-8 w-8 items-center justify-center rounded-lg border transition cursor-pointer ${chipIdle}`}
+                title={isAr ? "حفظ نسخة ملف (.json)" : "Save project (.json)"}
+                aria-label={isAr ? "حفظ ملف" : "Save project"}
+              >
+                <Save className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setStageView("design");
+                  setOverlaysOpen((v) => !v);
+                }}
+                className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-[11px] font-semibold transition cursor-pointer ${
+                  overlaysOpen || refPhoto?.visible || spacePlan?.visible ? chipActive : chipIdle
+                }`}
+                title={isAr ? "صورة مرجعية ومخطط المساحة" : "Reference Photo & Space Plan"}
+              >
+                <ImageIcon className="h-3.5 w-3.5" />
+                <span className="hidden xl:inline">{isAr ? "المخطط" : "Space"}</span>
+              </button>
+              <button
+                type="button"
+                onClick={toggleLang}
+                className={`hidden sm:inline-flex h-8 items-center rounded-lg border px-2 text-[11px] font-bold transition cursor-pointer ${chipIdle}`}
+                title="English / عربي"
+              >
+                {isAr ? "EN" : "عربي"}
+              </button>
+              <button
+                type="button"
+                onClick={() => toggleUiTheme()}
+                className={`hidden sm:inline-flex h-8 w-8 items-center justify-center rounded-lg border transition cursor-pointer ${chipIdle}`}
+                title={uiTheme === "dark" ? "Light mode" : "Dark mode"}
+                aria-label={uiTheme === "dark" ? "Light mode" : "Dark mode"}
+              >
+                {uiTheme === "dark" ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
               </button>
               <button
                 type="button"
                 onClick={onUndo}
                 disabled={!canUndo}
                 className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border transition cursor-pointer disabled:opacity-35 ${chipIdle}`}
-                title="Undo"
+                title={isAr ? "تراجع" : "Undo"}
+                aria-label={isAr ? "تراجع" : "Undo"}
               >
                 <Undo2 className="h-3.5 w-3.5" />
               </button>
@@ -751,7 +1060,8 @@ export function EasyModeWorkspace({
                 onClick={onRedo}
                 disabled={!canRedo}
                 className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border transition cursor-pointer disabled:opacity-35 ${chipIdle}`}
-                title="Redo"
+                title={isAr ? "إعادة" : "Redo"}
+                aria-label={isAr ? "إعادة" : "Redo"}
               >
                 <Redo2 className="h-3.5 w-3.5" />
               </button>
@@ -759,7 +1069,7 @@ export function EasyModeWorkspace({
                 type="button"
                 onClick={onSwitchToPro}
                 className={`hidden sm:inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition cursor-pointer whitespace-nowrap ${chipIdle}`}
-                title="Open full Pro Workshop"
+                title={isAr ? "فتح وضع المحترفين Pro" : "Open full Pro Workshop"}
               >
                 <Wrench className="h-3.5 w-3.5" />
                 Pro
@@ -767,20 +1077,28 @@ export function EasyModeWorkspace({
             </div>
           </header>
 
-          {/* COLLAPSIBLE LEFT FLOATING DOCK */}
-          {drawerOpen && (
+          {/* COLLAPSIBLE & RESIZABLE START-SIDE FLOATING DOCK */}
+          {stageView === "design" && drawerOpen && (
             <aside
-              className={`fixed left-3 top-[68px] bottom-[72px] z-20 flex w-[336px] max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded-2xl border backdrop-blur-xl ${glassPanel}`}
+              style={{ width: `${dockWidth}px` }}
+              className={`fixed start-3 top-[68px] bottom-[72px] z-20 flex max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded-2xl border backdrop-blur-xl ${glassPanel}`}
             >
+              {/* Drag handle splitter */}
+              <div
+                onPointerDown={startDockResize}
+                onDoubleClick={() => setDockWidth(336)}
+                title={isAr ? "اسحب لتغيير عرض اللوحة" : "Drag to resize panel (double-click to reset)"}
+                className="hidden sm:block absolute top-3 bottom-3 end-0 w-1.5 cursor-col-resize hover:bg-emerald-500/40 z-30 rounded-full"
+              />
               {/* Sub-nav for Build tab */}
               {dockTab === "build" && (
                 <div className={`grid grid-cols-4 border-b p-1.5 gap-1 ${dividerClass}`}>
                   {(
                     [
-                      { id: "rooms", label: "Rooms" },
-                      { id: "cabinet", label: "Unit" },
-                      { id: "room", label: "Walls" },
-                      { id: "groups", label: "Groups" },
+                      { id: "rooms", label: isAr ? "المساحات" : "Rooms" },
+                      { id: "cabinet", label: isAr ? "الوحدة" : "Unit" },
+                      { id: "room", label: isAr ? "الجدران" : "Walls" },
+                      { id: "groups", label: isAr ? "المجموعات" : "Groups" },
                     ] as const
                   ).map((sec) => (
                     <button
@@ -803,16 +1121,18 @@ export function EasyModeWorkspace({
                   <>
                     <div>
                       <div className="flex items-center justify-between mb-2">
-                        <h3 className="text-xs font-semibold tracking-tight">Ready-Made Spaces</h3>
-                        <span className={`text-[11px] ${subtleText}`}>{READY_MADE_ROOMS.length} presets</span>
+                        <h3 className="text-xs font-semibold tracking-tight">
+                          {projectKind === "dressing" ? (isAr ? "مساحات دريسينج جاهزة" : "Ready-Made Closets") : isAr ? "مطابخ جاهزة" : "Ready-Made Kitchens"}
+                        </h3>
+                        <span className={`text-[11px] ${subtleText}`}>{filteredRooms.length} {isAr ? "تصاميم" : "presets"}</span>
                       </div>
                       <div className="space-y-2">
-                        {READY_MADE_ROOMS.map((tpl) => (
+                        {filteredRooms.map((tpl) => (
                           <button
                             key={tpl.id}
                             type="button"
                             onClick={() => applyReadyMadeRoom(tpl)}
-                            className={`group flex w-full items-center gap-3 rounded-xl border p-2 text-left transition cursor-pointer ${chipIdle}`}
+                            className={`group flex w-full items-center gap-3 rounded-xl border p-2 text-start transition cursor-pointer ${chipIdle}`}
                           >
                             <div className="h-14 w-20 shrink-0 overflow-hidden rounded-lg bg-slate-200 dark:bg-slate-800">
                               {!brokenImages[tpl.id] ? (
@@ -840,14 +1160,16 @@ export function EasyModeWorkspace({
                     </div>
 
                     <div className={`border-t pt-3 ${dividerClass}`}>
-                      <h3 className="text-xs font-semibold tracking-tight mb-2">Add a Cabinet</h3>
+                      <h3 className="text-xs font-semibold tracking-tight mb-2">
+                        {projectKind === "dressing" ? (isAr ? "إضافة وحدة دولاب" : "Add Wardrobe Unit") : isAr ? "إضافة خزانة" : "Add a Cabinet"}
+                      </h3>
                       <div className="grid grid-cols-2 gap-2">
-                        {EASY_CABINET_CHOICES.map((item) => (
+                        {filteredCabChoices.map((item) => (
                           <button
                             key={item.presetId}
                             type="button"
                             onClick={() => handleAddCabinet(item.presetId)}
-                            className={`flex flex-col items-start gap-1.5 rounded-xl border p-2 text-left transition cursor-pointer ${chipIdle}`}
+                            className={`flex flex-col items-start gap-1.5 rounded-xl border p-2 text-start transition cursor-pointer ${chipIdle}`}
                           >
                             <div className="flex h-12 w-full items-center justify-center rounded-lg bg-white/70 text-slate-800">
                               <CatalogThumb kind={item.preview} className="h-10 w-10" />
@@ -978,10 +1300,18 @@ export function EasyModeWorkspace({
                             </div>
                             <div className="grid grid-cols-2 gap-1.5">
                               <button type="button" onClick={snapSelectedToBackWall} className={`rounded-lg border py-1.5 text-[11px] font-medium cursor-pointer ${chipIdle}`}>
-                                Snap to Wall
+                                {isAr ? "محاذاة للجدار" : "Snap to Wall"}
                               </button>
                               <button type="button" onClick={alignSelectedNextToPrev} disabled={cabinets.length < 2} className={`rounded-lg border py-1.5 text-[11px] font-medium cursor-pointer disabled:opacity-40 ${chipIdle}`}>
-                                Align Next
+                                {isAr ? "بجانب السابقة" : "Align Next"}
+                              </button>
+                            </div>
+                            <div className="grid grid-cols-2 gap-1.5">
+                              <button type="button" onClick={resetSelectedTransform} className={`inline-flex items-center justify-center gap-1 rounded-lg border py-1.5 text-[10.5px] font-medium cursor-pointer ${chipIdle}`}>
+                                <RotateCcw className="h-3 w-3" /> {isAr ? "إرجاع المكان" : "Reset Position"}
+                              </button>
+                              <button type="button" onClick={resetSelectedDefaults} className={`inline-flex items-center justify-center gap-1 rounded-lg border py-1.5 text-[10.5px] font-medium cursor-pointer ${chipIdle}`}>
+                                {isAr ? "المقاس الافتراضي" : "Reset Default"}
                               </button>
                             </div>
                           </div>
@@ -1371,28 +1701,79 @@ export function EasyModeWorkspace({
                       </div>
                     </div>
 
-                    {/* Door & Front Finishes */}
-                    <div className={`space-y-2 border-t pt-3 ${dividerClass}`}>
-                      <h3 className="text-xs font-semibold">Cabinet Door Finish</h3>
-                      <div className="grid grid-cols-4 gap-2">
-                        {EASY_FINISH_SWATCHES.map((sw) => {
-                          const active = (selectedCab?.roomFinishColor ?? "").toLowerCase() === sw.color.toLowerCase();
-                          return (
-                            <button
-                              key={sw.id}
-                              type="button"
-                              onClick={() => applyFinish(sw.color, finishScope)}
-                              className={`flex flex-col items-center gap-1 rounded-lg border p-1.5 transition cursor-pointer ${
-                                active ? "border-emerald-500 ring-1 ring-emerald-500/40" : dividerClass
-                              }`}
-                            >
-                              <span className="h-7 w-full rounded-md border border-black/10" style={{ backgroundColor: sw.color }} />
-                              <span className="text-[9px] font-medium truncate w-full text-center">{sw.name.split(" ")[0]}</span>
-                            </button>
-                          );
-                        })}
-                      </div>
+                    {/* Wood vs Alumetal Material Track Switch */}
+                    <div className={`grid grid-cols-2 gap-1 rounded-xl border p-1 ${dividerClass}`} role="tablist" aria-label={isAr ? "نوع الخامة" : "Material system"}>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={materialTrack === "wood"}
+                        onClick={() => setMaterialTrack("wood")}
+                        className={`rounded-lg py-1.5 text-[11px] font-semibold cursor-pointer ${materialTrack === "wood" ? chipActive : isDramatic ? "text-slate-300" : "text-slate-600"}`}
+                      >
+                        {isAr ? "خشب" : "Wood"}
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={materialTrack === "alumetal"}
+                        onClick={() => setMaterialTrack("alumetal")}
+                        className={`rounded-lg py-1.5 text-[11px] font-semibold cursor-pointer ${materialTrack === "alumetal" ? chipActive : isDramatic ? "text-slate-300" : "text-slate-600"}`}
+                      >
+                        {isAr ? "ألوميتال" : "Alumetal"}
+                      </button>
                     </div>
+
+                    {/* Door & Front Finishes */}
+                    {materialTrack === "wood" ? (
+                      <div className={`space-y-2 border-t pt-3 ${dividerClass}`}>
+                        <h3 className="text-xs font-semibold">{isAr ? "ألوان وخامات الخشب" : "Cabinet Door Finish"}</h3>
+                        <div className="grid grid-cols-4 gap-2">
+                          {EASY_FINISH_SWATCHES.map((sw) => {
+                            const active = (selectedCab?.roomFinishColor ?? "").toLowerCase() === sw.color.toLowerCase();
+                            return (
+                              <button
+                                key={sw.id}
+                                type="button"
+                                onClick={() => applyFinish(sw.color, finishScope)}
+                                className={`flex flex-col items-center gap-1 rounded-lg border p-1.5 transition cursor-pointer ${
+                                  active ? "border-emerald-500 ring-1 ring-emerald-500/40" : dividerClass
+                                }`}
+                              >
+                                <span className="h-7 w-full rounded-md border border-black/10" style={{ backgroundColor: sw.color }} />
+                                <span className="text-[9px] font-medium truncate w-full text-center">{sw.name.split(" ")[0]}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ) : (
+                      <div className={`space-y-2 border-t pt-3 ${dividerClass}`}>
+                        <h3 className="text-xs font-semibold">{isAr ? "تشطيبات فريم الألوميتال والزجاج" : "Alumetal Frame & Glass Finishes"}</h3>
+                        <div className="grid grid-cols-2 gap-2">
+                          {EASY_ALUMETAL_PRESETS.map((ap) => {
+                            const active = (settings.frameColor ?? "").toLowerCase() === ap.frameColor.toLowerCase();
+                            return (
+                              <button
+                                key={ap.id}
+                                type="button"
+                                onClick={() => applyAlumetalPreset(ap.id)}
+                                className={`flex items-center gap-2 rounded-xl border p-2 text-start transition cursor-pointer ${
+                                  active ? "border-emerald-500 ring-1 ring-emerald-500/40" : chipIdle
+                                }`}
+                              >
+                                <span
+                                  className="h-8 w-8 shrink-0 rounded-md border-4"
+                                  style={{ borderColor: ap.frameColor, backgroundColor: ap.glassColor }}
+                                />
+                                <span className="text-[11px] font-semibold leading-tight">
+                                  {isAr ? ap.nameAr : ap.nameEn}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
 
                     {/* Countertop Studio */}
                     <div className={`space-y-2.5 border-t pt-3 ${dividerClass}`}>
@@ -1707,8 +2088,45 @@ export function EasyModeWorkspace({
             </aside>
           )}
 
-          {/* RIGHT FLOATING CAMERA & PRESENTATION HUD */}
-          <div className={`fixed right-3 top-1/2 z-20 -translate-y-1/2 hidden sm:flex flex-col gap-1 rounded-2xl border p-1.5 backdrop-blur-xl ${glassPanel}`}>
+          {/* OVERLAYS PANEL & LIVE WARNINGS */}
+          {stageView === "design" && (
+            <>
+              <EasyOverlayControlsCard
+                open={overlaysOpen}
+                onClose={() => setOverlaysOpen(false)}
+                lang={lang}
+                isDramatic={isDramatic}
+                refPhoto={refPhoto}
+                spacePlan={spacePlan}
+                onUploadRef={handleUploadRefPhoto}
+                onPatchRef={(p) => setRefPhoto((prev) => (prev ? { ...prev, ...p } : null))}
+                onRemoveRef={() => {
+                  if (refPhoto?.url) URL.revokeObjectURL(refPhoto.url);
+                  setRefPhoto(null);
+                }}
+                onUploadSpace={handleUploadSpacePlan}
+                onPatchSpace={(p) => setSpacePlan((prev) => (prev ? { ...prev, ...p } : null))}
+                onRemoveSpace={() => {
+                  if (spacePlan?.url) URL.revokeObjectURL(spacePlan.url);
+                  setSpacePlan(null);
+                }}
+              />
+              <EasyWarningsStrip
+                warnings={easyWarnings}
+                lang={lang}
+                onSelectCabinet={(id) => {
+                  onSelectCabinet(id);
+                  setDockTab("build");
+                  setBuildSection("cabinet");
+                  setDrawerOpen(true);
+                }}
+              />
+            </>
+          )}
+
+          {/* END-SIDE FLOATING CAMERA & PRESENTATION HUD */}
+          {stageView === "design" && (
+          <div className={`fixed end-3 top-1/2 z-20 -translate-y-1/2 hidden sm:flex flex-col gap-1 rounded-2xl border p-1.5 backdrop-blur-xl ${glassPanel}`}>
             {(
               [
                 { preset: "iso", label: "Iso" },
@@ -1761,42 +2179,51 @@ export function EasyModeWorkspace({
               <Camera className="h-3.5 w-3.5" />
             </button>
           </div>
+          )}
 
-          {/* BOTTOM FLOATING SINGLE-CLICK PRO HANDOFF BAR */}
+          {/* BOTTOM FLOATING GUIDED STEPPER & PRO HANDOFF BAR */}
           <footer className="pointer-events-none fixed inset-x-0 bottom-3 z-30 flex justify-center px-3">
             <div
-              className={`pointer-events-auto flex w-full max-w-4xl items-center justify-between gap-3 rounded-2xl border px-3.5 py-2 backdrop-blur-xl ${glassPanel}`}
+              className={`pointer-events-auto flex w-full max-w-5xl items-center justify-between gap-2.5 rounded-2xl border px-3 py-2 backdrop-blur-xl ${glassPanel}`}
             >
-              <div className="flex min-w-0 items-center gap-3 overflow-x-auto text-xs">
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <Layers className="h-3.5 w-3.5 text-emerald-500" />
-                  <span className="font-semibold truncate max-w-[140px]">{project.name || "Untitled Project"}</span>
+              <nav className="flex min-w-0 items-center gap-1 overflow-x-auto" aria-label={isAr ? "مراحل المشروع" : "Project steps"}>
+                {(
+                  [
+                    { id: "space", label: isAr ? "1. المساحة" : "1. Space", active: stageView === "design" && dockTab === "build" && (buildSection === "rooms" || buildSection === "room"), go: () => { setStageView("design"); setDockTab("build"); setBuildSection("rooms"); setDrawerOpen(true); } },
+                    { id: "design", label: isAr ? "2. التصميم" : "2. Design", active: stageView === "design" && dockTab === "build" && (buildSection === "cabinet" || buildSection === "groups"), go: () => { setStageView("design"); setDockTab("build"); setBuildSection("cabinet"); setDrawerOpen(true); } },
+                    { id: "style", label: isAr ? "3. التشطيب" : "3. Style", active: stageView === "design" && dockTab === "style", go: () => { setStageView("design"); setDockTab("style"); setDrawerOpen(true); } },
+                    { id: "parts", label: isAr ? "4. القطع" : "4. Parts", active: stageView === "parts", go: () => setStageView("parts") },
+                    { id: "price", label: isAr ? "5. التسعير" : "5. Quote", active: stageView === "price", go: () => setStageView("price") },
+                  ] as const
+                ).map((step) => (
+                  <button
+                    key={step.id}
+                    type="button"
+                    onClick={step.go}
+                    className={`shrink-0 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition cursor-pointer whitespace-nowrap ${
+                      step.active ? chipActive : chipIdle
+                    }`}
+                  >
+                    {step.label}
+                  </button>
+                ))}
+              </nav>
+              <div className="flex items-center gap-2 shrink-0">
+                <div className="hidden md:flex items-center gap-2 text-xs tabular-nums">
+                  <span className={subtleText}>{totalUnits} {isAr ? "وحدة" : "u"} · ~{price.sheetEstimate} {isAr ? "لوح" : "sh"}</span>
+                  <span className="font-bold text-emerald-600 dark:text-emerald-400">
+                    {price.currency} {price.total.toLocaleString()}
+                  </span>
                 </div>
-                <span className={`hidden sm:inline ${subtleText}`}>·</span>
-                <span className="hidden sm:inline shrink-0 tabular-nums font-medium">{totalUnits} units</span>
-                <span className={`hidden md:inline ${subtleText}`}>·</span>
-                <span className="hidden md:inline shrink-0 tabular-nums">{price.partCount} parts</span>
-                {groups.length > 0 && (
-                  <>
-                    <span className={`hidden lg:inline ${subtleText}`}>·</span>
-                    <span className="hidden lg:inline shrink-0 tabular-nums">{groups.length} groups</span>
-                  </>
-                )}
-                <span className={`hidden md:inline ${subtleText}`}>·</span>
-                <span className="hidden md:inline shrink-0 tabular-nums">~{price.sheetEstimate} sheets</span>
-                <span className={`${subtleText}`}>·</span>
-                <span className="shrink-0 tabular-nums font-bold text-emerald-500">
-                  {price.currency} {price.total.toLocaleString()}
-                </span>
+                <button
+                  type="button"
+                  onClick={onSwitchToPro}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-emerald-500 px-3 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-600 cursor-pointer whitespace-nowrap"
+                >
+                  {isAr ? "المتابعة في Pro" : "Continue in Pro"}
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={onSwitchToPro}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-600 cursor-pointer whitespace-nowrap"
-              >
-                Continue in Pro
-                <ArrowRight className="h-3.5 w-3.5" />
-              </button>
             </div>
           </footer>
         </>

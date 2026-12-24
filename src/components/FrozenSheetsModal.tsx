@@ -1,8 +1,9 @@
-import { useEffect } from "react";
-import { Lock, MapPin, RotateCcw, X } from "lucide-react";
+import { useEffect, useMemo } from "react";
+import { AlertTriangle, Lock, MapPin, RotateCcw, RotateCw, X } from "lucide-react";
 import type { FrozenCutSheet, Settings } from "../types";
 import { MATERIAL_LABEL } from "../types";
 import { partMatName, plyMaterialById } from "../lib/defaults";
+import { countMisorientedFrozenDrawerGrooves } from "../lib/drawerGrooveOrientation";
 import { Btn, Chip } from "./ui";
 
 interface FrozenSheetsModalProps {
@@ -12,6 +13,7 @@ interface FrozenSheetsModalProps {
   settings: Settings;
   onJumpToSheet?: (groupKey: string, sheetIndex: number) => void;
   onResetCutMarks?: () => void;
+  onFixDrawerGrooves?: () => void;
 }
 
 function frozenMatLabel(rec: FrozenCutSheet, settings: Settings): string {
@@ -34,6 +36,7 @@ export function FrozenSheetsModal({
   settings,
   onJumpToSheet,
   onResetCutMarks,
+  onFixDrawerGrooves,
 }: FrozenSheetsModalProps) {
   useEffect(() => {
     if (!open) return;
@@ -46,6 +49,20 @@ export function FrozenSheetsModal({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open, onClose]);
+
+  const grooveIssuesByKey = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const rec of frozenSheets) {
+      const n = countMisorientedFrozenDrawerGrooves(rec, settings.nestFrom);
+      if (n > 0) map.set(rec.sheetKey, n);
+    }
+    return map;
+  }, [frozenSheets, settings.nestFrom]);
+
+  const totalGrooveIssues = useMemo(
+    () => Array.from(grooveIssuesByKey.values()).reduce((a, b) => a + b, 0),
+    [grooveIssuesByKey],
+  );
 
   if (!open) return null;
 
@@ -71,6 +88,12 @@ export function FrozenSheetsModal({
                 Frozen Cut Sheets
               </h2>
               <Chip tone="green">{frozenSheets.length} sheet{frozenSheets.length === 1 ? "" : "s"}</Chip>
+              {totalGrooveIssues > 0 && (
+                <Chip tone="amber">
+                  <AlertTriangle size={10} className="inline mr-0.5" />
+                  {totalGrooveIssues} groove{totalGrooveIssues === 1 ? "" : "s"} ↓/←
+                </Chip>
+              )}
               <span className="font-mono text-[11px] tabular-nums text-ink-400">
                 ({totalParts} frozen pcs)
               </span>
@@ -113,7 +136,17 @@ export function FrozenSheetsModal({
                   return (
                     <tr key={rec.sheetKey} className="hover:bg-emerald-50/40 dark:hover:bg-emerald-500/[0.06]">
                       <td className="px-4 py-2 font-mono font-semibold text-ink-100">
-                        {rec.label || `Sheet #${rec.sheetIndex + 1}`}
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span>{rec.label || `Sheet #${rec.sheetIndex + 1}`}</span>
+                          {(grooveIssuesByKey.get(rec.sheetKey) ?? 0) > 0 && (
+                            <span
+                              className="inline-flex items-center gap-0.5 rounded-[3px] border border-amber-500/40 bg-amber-50 dark:bg-amber-500/10 px-1 py-0.5 font-sans text-[9.5px] font-semibold text-amber-800 dark:text-amber-200"
+                              title="Drawer side groove facing visual bottom or left"
+                            >
+                              <AlertTriangle size={9} /> {grooveIssuesByKey.get(rec.sheetKey)} groove ↓/←
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="px-3 py-2 text-[11.5px] text-ink-200">
                         {frozenMatLabel(rec, settings)}
@@ -150,7 +183,17 @@ export function FrozenSheetsModal({
           <div className="font-mono text-[11px] tabular-nums text-ink-400">
             {frozenSheets.length} frozen sheet{frozenSheets.length === 1 ? "" : "s"} · {totalParts} locked pcs
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {totalGrooveIssues > 0 && onFixDrawerGrooves && (
+              <Btn
+                size="sm"
+                variant="warn"
+                onClick={onFixDrawerGrooves}
+                title="Flip misoriented drawer sides 180° in place so grooves face visual top or right"
+              >
+                <RotateCw size={12} /> Fix Drawer Grooves (180°)
+              </Btn>
+            )}
             {frozenSheets.length > 0 && onResetCutMarks && (
               <Btn
                 size="sm"

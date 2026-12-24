@@ -22,15 +22,32 @@ export interface ZipEntry {
   content: string;
 }
 
-export function createZipArchive(entries: ZipEntry[]): Uint8Array {
+export interface ZipArchiveOptions {
+  /** Allow safe forward-slash subdirectory paths inside the archive (default false). */
+  allowSubdirs?: boolean;
+}
+
+function isSafeZipEntryPath(name: string, allowSubdirs: boolean): boolean {
+  if (!name || name.includes("\\") || /[\u0000-\u001f\u007f]/.test(name)) return false;
+  if (/^[A-Za-z]:/.test(name)) return false;
+  if (!allowSubdirs) {
+    return !name.includes("/") && !name.includes("..");
+  }
+  if (name.startsWith("/") || name.endsWith("/")) return false;
+  const segments = name.split("/");
+  return segments.every((seg) => seg.length > 0 && seg !== "." && seg !== ".." && !seg.includes(".."));
+}
+
+export function createZipArchive(entries: ZipEntry[], options?: ZipArchiveOptions): Uint8Array {
   if (!entries.length) throw new Error("Cannot create an empty CNC export archive.");
   if (entries.length > 0xffff) throw new Error("The CNC export archive contains too many files.");
+  const allowSubdirs = Boolean(options?.allowSubdirs);
   const localRecords: Uint8Array[] = [];
   const centralRecords: Uint8Array[] = [];
   let localOffset = 0;
 
   for (const entry of entries) {
-    if (!entry.name || entry.name.includes("/") || entry.name.includes("\\") || entry.name.includes("..")) {
+    if (!isSafeZipEntryPath(entry.name, allowSubdirs)) {
       throw new Error(`Invalid CNC archive filename: ${entry.name}`);
     }
     const name = encoder.encode(entry.name);
