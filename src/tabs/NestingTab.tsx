@@ -17,6 +17,7 @@ import { download, downloadRaw, nestingCsv, openPrintWindow, stickersHtml } from
 import { Btn, Chip, Empty, Stat } from "../components/ui";
 import { LabelTemplateModal } from "../components/LabelTemplateDesigner";
 import { CutStatusSummaryPanel } from "../components/CutStatusSummaryPanel";
+import { CutExcludedPartsModal } from "../components/CutExcludedPartsModal";
 import { useUiTheme } from "../lib/theme";
 import { FileArchive, Tags } from "lucide-react";
 import { useI18n } from "../lib/i18n";
@@ -34,6 +35,7 @@ export function NestingTab({
   setCutListOverrides,
   rotation = {},
   skipNest = {},
+  setSkipNest,
   sizeOverride = {},
   cutListOverrides = {},
   manualSheetPlacements = {},
@@ -52,6 +54,7 @@ export function NestingTab({
   setCutListOverrides?: (fn: (overrides: CutListOverrides) => CutListOverrides) => void;
   rotation?: RotationOverrides;
   skipNest?: SkipNestOverrides;
+  setSkipNest?: (fn: (s: SkipNestOverrides) => SkipNestOverrides) => void;
   sizeOverride?: SizeOverrides;
   cutListOverrides?: CutListOverrides;
   manualSheetPlacements?: ManualSheetPlacementMap;
@@ -79,9 +82,10 @@ export function NestingTab({
   const nestableParts = useMemo(() => canonicalNestableParts(parts), [parts]);
   const uncutNestableParts = useMemo(() => nestableParts.filter((p) => !p.skipNest), [nestableParts]);
   const partsToNestCount = useMemo(() => uncutNestableParts.reduce((a, p) => a + p.qty, 0), [uncutNestableParts]);
+  const excludedParts = useMemo(() => nestableParts.filter((p) => p.skipNest), [nestableParts]);
   const cutPartsCount = useMemo(
-    () => nestableParts.filter((p) => p.skipNest).reduce((a, p) => a + p.qty, 0),
-    [nestableParts],
+    () => excludedParts.reduce((a, p) => a + p.qty, 0),
+    [excludedParts],
   );
   const partsSig = useMemo(() => nestingPartsSig(nestableParts), [nestableParts]);
   const currentSkipSig = useMemo(() => skipNestSignature(skipNest), [skipNest]);
@@ -96,6 +100,34 @@ export function NestingTab({
   });
   const initialAutoRanRef = useRef(false);
   const [labelDesignerOpen, setLabelDesignerOpen] = useState(false);
+  const [excludedModalOpen, setExcludedModalOpen] = useState(false);
+
+  const handleRestoreExcludedSingle = (part: (typeof excludedParts)[number]) => {
+    if (!setSkipNest) return;
+    const id = partToggleId(part);
+    setSkipNest((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    emitToast(`Restored “${part.name}” (${part.qty} pcs) to To Cut & nesting`, "ok", { actionLabel: "Undo", undoGlobal: true });
+  };
+  const handleRestoreExcludedMany = (list: typeof excludedParts, label: string) => {
+    if (!setSkipNest || list.length === 0) return;
+    const pcs = list.reduce((a, p) => a + p.qty, 0);
+    setSkipNest((prev) => {
+      const next = { ...prev };
+      for (const p of list) delete next[partToggleId(p)];
+      return next;
+    });
+    emitToast(`Restored ${pcs} ${label} piece(s) to To Cut & nesting`, "ok", { actionLabel: "Undo", undoGlobal: true });
+  };
+  const handleRestoreExcludedAll = () => {
+    if (!setSkipNest) return;
+    const pcs = cutPartsCount;
+    setSkipNest(() => ({}));
+    emitToast(`Restored all ${pcs} cut-excluded piece(s) to To Cut & nesting`, "ok", { actionLabel: "Undo", undoGlobal: true });
+  };
   const [deferredOpen, setDeferredOpen] = useState(false);
   const [storageWarning, setStorageWarning] = useState<string | null>(null);
   const stopRef = useRef(false);
@@ -552,7 +584,12 @@ export function NestingTab({
   const isOutOfDate = Boolean(
     savedSnap &&
       savedSnap.groups.length > 0 &&
-      (savedSnap.partsSig !== partsSig || savedSnap.settingsSig !== nestSettingsSig || savedSnap.matKey !== matSelEff),
+      (savedSnap.partsSig !== partsSig ||
+        savedSnap.settingsSig !== nestSettingsSig ||
+        savedSnap.matKey !== matSelEff ||
+        (savedSnap.skipNestSig !== undefined
+          ? savedSnap.skipNestSig !== currentSkipSig
+          : currentSkipSig.length > 0)),
   );
 
   const groups = useMemo(
@@ -772,6 +809,11 @@ export function NestingTab({
   }
 
   const sheetsTotal = visibleGroups.reduce((a, g) => a + g.sheets.length, 0);
+  const frozenSheetsTotal = visibleGroups.reduce(
+    (a, g) => a + g.sheets.filter((s) => isSheetFrozen(cutState, g.key, s.index)).length,
+    0,
+  );
+  const uncutSheetsTotal = sheetsTotal - frozenSheetsTotal;
   const autoBitCounts = visibleGroups.reduce(
     (acc, g) => {
       g.sheets.forEach((s) => {
@@ -1194,8 +1236,23 @@ export function NestingTab({
           <span className="font-display text-[13px] font-semibold text-ink-100 truncate">Nesting Optimization — Sheet Layouts</span>
           <span className="hidden md:inline-block text-[11px] font-mono tabular-nums text-ink-400">
             · {partsToNestCount} part{partsToNestCount === 1 ? "" : "s"} to nest
-            {cutPartsCount > 0 ? ` (${cutPartsCount} cut excluded)` : ""}
-            {" "}· {sheetsTotal} sheet{sheetsTotal === 1 ? "" : "s"}
+            {cutPartsCount > 0 && (
+              <>
+                {" "}
+                <button
+                  type="button"
+                  onClick={() => setExcludedModalOpen(true)}
+                  className="underline decoration-dotted underline-offset-2 text-emerald-700 hover:text-emerald-800 dark:text-emerald-400 dark:hover:text-emerald-300"
+                  title="Click to inspect and restore cut-excluded parts"
+                >
+                  ({cutPartsCount} cut excluded)
+                </button>
+              </>
+            )}
+            {" "}·{" "}
+            {frozenSheetsTotal > 0
+              ? `${uncutSheetsTotal} uncut + ${frozenSheetsTotal} frozen = ${sheetsTotal} sheet${sheetsTotal === 1 ? "" : "s"}`
+              : `${sheetsTotal} sheet${sheetsTotal === 1 ? "" : "s"}`}
             {minSheetsByGroup > 0 ? ` (min ${minSheetsByGroup.toFixed(2)})` : ""}
             {" "}· {(avgUtil * 100).toFixed(1)}% util · bit Ø{settings.bitDiameter}mm · gap {settings.partClearance}mm · margin {settings.sheetMargin}mm · X+Y auto
             {!settings.grainLock && rotLockedNonGrain > 0 ? ` · ${rotLockedNonGrain} rot-locked` : ""}
@@ -1700,6 +1757,9 @@ export function NestingTab({
             <Check size={14} className="shrink-0 text-teal-700 dark:text-teal-300" />
             <span>
               <strong>{cutState.stagedCutKeys.length}</strong> sheet{cutState.stagedCutKeys.length === 1 ? "" : "s"} marked cut
+              {frozenSheetsTotal > 0
+                ? ` — showing ${uncutSheetsTotal} active uncut + ${frozenSheetsTotal} frozen (${sheetsTotal} total)`
+                : ""}
               {pendingCutChanges ? " (pending re-nest — pick all cut boards first, then click Re-nest Uncut Parts)" : ""}
               {cutState.frozenSheets.length > 0 && !pendingCutChanges
                 ? ` · ${liveCutDiff.matchedCutCount} part${liveCutDiff.matchedCutCount === 1 ? "" : "s"} frozen · ${liveCutDiff.uncutCount} uncut`
@@ -2103,12 +2163,18 @@ export function NestingTab({
         <aside className="lg:w-[300px] xl:w-[340px] shrink-0 lg:min-h-0 border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-white/[0.08] bg-slate-50/50 dark:bg-[#09101a] lg:overflow-y-auto overscroll-contain">
           <div className="cad-pane-header">
             <span>Batch Summary &amp; Offcuts</span>
-            <span className="font-mono text-[10.5px] tabular-nums text-ink-400">{sheetsTotal} sheets</span>
+            <span className="font-mono text-[10.5px] tabular-nums text-ink-400">
+              {frozenSheetsTotal > 0
+                ? `${uncutSheetsTotal} uncut + ${frozenSheetsTotal} frozen`
+                : `${sheetsTotal} sheets`}
+            </span>
           </div>
 
           <div className="grid grid-cols-2 gap-1.5 p-2.5 border-b border-slate-200 dark:border-white/[0.07]">
             <Stat label="Parts to nest" value={String(partsToNestCount)} tone="#0284c7" />
-            <Stat label="Sheets" value={String(sheetsTotal)} tone="#0284c7" />
+            <Stat label={frozenSheetsTotal > 0 ? "Active uncut sheets" : "Sheets"} value={String(frozenSheetsTotal > 0 ? uncutSheetsTotal : sheetsTotal)} tone="#0284c7" />
+            {frozenSheetsTotal > 0 && <Stat label="Frozen cut sheets" value={String(frozenSheetsTotal)} tone="#10b981" />}
+            {frozenSheetsTotal > 0 && <Stat label="Total sheets" value={String(sheetsTotal)} />}
             <Stat label="Materials" value={String(visibleGroups.length)} />
             <Stat label="Avg util" value={`${(avgUtil * 100).toFixed(1)}%`} tone="#2dd4bf" />
             <Stat
@@ -2119,7 +2185,23 @@ export function NestingTab({
               unit="m²"
               tone="#fb7185"
             />
-            {cutPartsCount > 0 && <Stat label="Cut excluded" value={String(cutPartsCount)} tone="#10b981" />}
+            {cutPartsCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setExcludedModalOpen(true)}
+                aria-label={`View ${cutPartsCount} cut-excluded parts`}
+                title="Click to inspect, filter, and restore cut-excluded parts"
+                className="group rounded-[5px] border border-emerald-500/30 bg-ink-850 dark:bg-ink-900/70 px-3 py-2 min-w-[104px] text-left transition-colors hover:border-emerald-500/70 hover:bg-emerald-50/70 dark:hover:bg-emerald-500/[0.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
+              >
+                <div className="flex items-center justify-between gap-1 text-[10px] tracking-[0.06em] text-ink-400 font-semibold">
+                  <span>Cut excluded</span>
+                  <span className="text-[9.5px] font-semibold text-emerald-700 dark:text-emerald-400 group-hover:underline">View</span>
+                </div>
+                <div className="font-mono text-base font-semibold mt-0.5 text-emerald-700 dark:text-emerald-400 tabular-nums">
+                  {cutPartsCount}
+                </div>
+              </button>
+            )}
             {unplaced > 0 && <Stat label="Unplaced" value={String(unplaced)} tone="#fb7185" />}
           </div>
 
@@ -2607,6 +2689,15 @@ export function NestingTab({
           projectName={project?.name}
         />
       )}
+      <CutExcludedPartsModal
+        open={excludedModalOpen}
+        onClose={() => setExcludedModalOpen(false)}
+        excludedParts={excludedParts}
+        settings={settings}
+        onRestoreSingle={setSkipNest ? handleRestoreExcludedSingle : undefined}
+        onRestoreMany={setSkipNest ? handleRestoreExcludedMany : undefined}
+        onRestoreAll={setSkipNest ? handleRestoreExcludedAll : undefined}
+      />
     </div>
   );
 }

@@ -607,19 +607,26 @@ export function SettingsTab({
                   <span className="min-w-0 text-[12px] leading-snug text-ink-200">
                     {m.label}<span className="ml-1.5 font-mono text-[10px] text-ink-500">{m.unit}</span>
                   </span>
-                  <Num
-                    className="!w-[112px] shrink-0 !py-1.5 text-right text-[12px]"
-                    value={num(m.key)}
-                    onChange={(v) => {
-                      if (m.key === "bitDiameter" && v > 0) {
-                        const nextGap = gapForCutBit(v);
-                        setSettings({ ...settings, bitDiameter: v, partClearance: nextGap, sheetMargin: nextGap });
-                        emitToast(`Cut bit Ø${v}mm — margin & part gap auto-set to ${nextGap}mm.`, "ok");
-                      } else {
-                        setSettings({ ...settings, [m.key]: v });
-                      }
-                    }}
-                  />
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {m.key === "maxSheets" && num(m.key) <= 0 && (
+                      <span className="rounded-[3px] border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                        Unlimited
+                      </span>
+                    )}
+                    <Num
+                      className="!w-[112px] shrink-0 !py-1.5 text-right text-[12px]"
+                      value={num(m.key)}
+                      onChange={(v) => {
+                        if (m.key === "bitDiameter" && v > 0) {
+                          const nextGap = gapForCutBit(v);
+                          setSettings({ ...settings, bitDiameter: v, partClearance: nextGap, sheetMargin: nextGap });
+                          emitToast(`Cut bit Ø${v}mm — margin & part gap auto-set to ${nextGap}mm.`, "ok");
+                        } else {
+                          setSettings({ ...settings, [m.key]: v });
+                        }
+                      }}
+                    />
+                  </div>
                 </label>
               ))}
               {!query && g === "Nesting" && (

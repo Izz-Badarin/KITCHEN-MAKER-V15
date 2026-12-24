@@ -242,7 +242,7 @@ const DEFAULT_SETTINGS_FALLBACK: Settings = {
   railSuitsH: 1100, railDressesH: 1750, railDouble1: 1000, railDouble2: 2000, railShelfGap: 60,
   hingeCupDiameter: 35, hingeCupDepth: 12.5, hingeCupEdge: 21.5, mdfFinish: "white",
   glassColor: "#bcd8e8", glassOpacity: 0.32, frameColor: "#c9ccd4",
-  sheetMargin: 10, partClearance: 4.01, maxSheets: 50, timeBudget: 5, sheetFullThreshold: 0.9,
+  sheetMargin: 10, partClearance: 4.01, maxSheets: 0, timeBudget: 5, sheetFullThreshold: 0.9,
   grainLock: false, nestFrom: "bottom left", nestDirection: "Y", minOffcut: 300, railShelfMinGap: 250,
   colorPlywood: "#c29b6c", colorMdf: "#d6cfc3", colorBack: "#9a8268", colorKick: "#b28a5d", colorEdge: "#0284c7",
   opacityPlywood: 1, opacityMdf: 1, opacityBack: 1, opacityKick: 1,

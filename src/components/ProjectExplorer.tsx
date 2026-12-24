@@ -9,6 +9,7 @@ import {
   FolderKanban,
   FolderPlus,
   GripVertical,
+  Hash,
   Layers,
   LayoutGrid,
   LayoutList,
@@ -145,6 +146,7 @@ export function ProjectExplorer({
   onDeleteCustomPart,
   onCreateGroup,
   onRenameGroup,
+  onRenumberGroup,
   onToggleGroupCollapse,
   onToggleGroupVisible,
   onDeleteGroup,
@@ -183,6 +185,7 @@ export function ProjectExplorer({
   onDeleteCustomPart?: (panelId: string) => void;
   onCreateGroup?: () => void;
   onRenameGroup?: (groupId: string, name: string) => void;
+  onRenumberGroup?: (groupId: string) => void;
   onToggleGroupCollapse?: (groupId: string) => void;
   onToggleGroupVisible?: (groupId: string) => void;
   onDeleteGroup?: (groupId: string) => void;
@@ -1107,6 +1110,17 @@ export function ProjectExplorer({
                                 className="rounded px-1 py-0.5 text-[10px] font-semibold text-sky-700 hover:bg-sky-500/15 dark:text-sky-300"
                               >
                                 {allGroupChecked ? "None" : "All"}
+                              </button>
+                            )}
+                            {onRenumberGroup && items.length > 0 && !isRenaming && (
+                              <button
+                                type="button"
+                                onClick={() => onRenumberGroup(group.id)}
+                                title={`Renumber cabinets in ${group.name} starting from 1`}
+                                aria-label={`Renumber cabinets in ${group.name}`}
+                                className="rounded p-1 text-ink-400 hover:bg-slate-200/70 dark:hover:bg-white/[0.08] hover:text-ink-100"
+                              >
+                                <Hash size={11} />
                               </button>
                             )}
                             {onRenameGroup && !isRenaming && (

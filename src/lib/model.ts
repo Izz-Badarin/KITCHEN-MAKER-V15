@@ -3593,8 +3593,9 @@ function partKey(p: Part): string {
   const ol = p.outline.map(([x, y]) => `${r2(x)},${r2(y)}`).join(";");
   const cs = cutoutSignature(p);
   // matId splits plywood into per-material groups (default plywood = "")
+  // cabId keeps duplicate-name cabinets' cut flags distinct; skipNest prevents mixing cut/uncut rows
   // groupName keeps identical cabinets in different wardrobe groups distinct on labels/nesting
-  return [p.name, p.cabName, p.groupName ?? "", r2(p.w), r2(p.h), p.material, p.matId ?? "", p.thickness, p.shape, ol, bandStr(p.band), p.note, hs, gs, cs, p.drawerSlideLengthMm ?? "", p.drawerSlideAxis ?? "", p.drawerSlideGrooveOverhangMm ?? "", p.drawerSlideFrontEdge ?? ""].join("|");
+  return [p.cabId, p.name, p.cabName, p.groupName ?? "", p.skipNest ? "skip" : "cut", r2(p.w), r2(p.h), p.material, p.matId ?? "", p.thickness, p.shape, ol, bandStr(p.band), p.note, hs, gs, cs, p.drawerSlideLengthMm ?? "", p.drawerSlideAxis ?? "", p.drawerSlideGrooveOverhangMm ?? "", p.drawerSlideFrontEdge ?? ""].join("|");
 }
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const cutoutSignature = (p: Part) =>

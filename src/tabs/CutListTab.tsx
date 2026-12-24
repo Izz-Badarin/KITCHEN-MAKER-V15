@@ -10,7 +10,6 @@ import { partColor } from "../lib/nesting";
 import { Btn, Chip, Empty, Num, Stat } from "../components/ui";
 import { LabelTemplateModal } from "../components/LabelTemplateDesigner";
 import { CustomPartModal } from "../components/CustomPartModal";
-import { useDebounced } from "../lib/useDebounced";
 import { collectProductionIssues, type ProductionIssue } from "../lib/preflight";
 import { ProductionPreflight } from "../components/ProductionPreflight";
 import { useI18n } from "../lib/i18n";
@@ -141,13 +140,10 @@ export function CutListTab({
         }}
       />
     ) : null;
-  // heavy recompute — let typing settle first
-  const dCabinets = useDebounced(cabinets, 180);
-  const dSettings = useDebounced(settings, 180);
-  const dPanels = useDebounced(panels, 180);
+  // Compute live parts directly so edits, qty changes, and cut toggles stay in sync with zero lag
   const parts = useMemo(
-    () => allProjectPartsMerged(dCabinets, dSettings, project, grain, dPanels, rotation, skipNest, sizeOverride, cutListOverrides),
-    [dCabinets, dSettings, project, grain, dPanels, rotation, skipNest, sizeOverride, cutListOverrides],
+    () => allProjectPartsMerged(cabinets, settings, project, grain, panels, rotation, skipNest, sizeOverride, cutListOverrides),
+    [cabinets, settings, project, grain, panels, rotation, skipNest, sizeOverride, cutListOverrides],
   );
   const autoPartNumber = useMemo(() => new Map(parts.map((p, index) => [partToggleId(p), index + 1])), [parts]);
   const projectGroups = useMemo(() => getCabinetGroups(project), [project]);
@@ -366,9 +362,12 @@ export function CutListTab({
     ) / 1000;
   const lockedCount = filtered.filter((p) => p.grain).length;
   const rotatedCount = filtered.filter((p) => p.note.includes("manual 90°")).length;
-  const excludedInView = filtered.filter((p) => p.skipNest).length;
-  const cutTotalCount = parts.filter((p) => p.skipNest).length;
-  const toCutTotalCount = parts.length - cutTotalCount;
+  const excludedInViewPieces = filtered.reduce((a, p) => a + (p.skipNest ? p.qty : 0), 0);
+  const totalPiecesAll = parts.reduce((a, p) => a + p.qty, 0);
+  const cutTotalPieces = parts.reduce((a, p) => a + (p.skipNest ? p.qty : 0), 0);
+  const toCutTotalPieces = totalPiecesAll - cutTotalPieces;
+  const cutTotalRows = parts.filter((p) => p.skipNest).length;
+  const toCutTotalRows = parts.length - cutTotalRows;
   const overriddenCount = parts.filter((p) => p.sizeOverride).length;
   const overriddenInView = filtered.filter((p) => p.sizeOverride).length;
 
@@ -380,7 +379,11 @@ export function CutListTab({
           <span className="font-display font-semibold text-ink-100">{t(lang, "cutList")}</span>
           <Chip tone="slate">{totalParts} pcs</Chip>
           <Chip tone="cobalt">{totalArea.toFixed(2)} m²</Chip>
-          {cutTotalCount > 0 && <Chip tone="green">Cut: {cutTotalCount}/{parts.length}</Chip>}
+          {cutTotalPieces > 0 && (
+            <span title={`${cutTotalRows} of ${parts.length} merged rows marked cut`}>
+              <Chip tone="green">Cut: {cutTotalPieces}/{totalPiecesAll} pcs</Chip>
+            </span>
+          )}
         </div>
         <div className="flex gap-1.5 flex-wrap">
           {setPanels && (
@@ -433,21 +436,24 @@ export function CutListTab({
             {
               id: "remaining",
               label: "To Cut",
-              count: toCutTotalCount,
+              count: toCutTotalPieces,
+              rows: toCutTotalRows,
               activeCls: "border-sky-600 text-sky-700 bg-white dark:border-sky-400 dark:text-sky-300 dark:bg-[#0b121e]",
               badgeCls: "bg-sky-100 text-sky-800 dark:bg-sky-400/20 dark:text-sky-200",
             },
             {
               id: "cut",
               label: "Cut Parts",
-              count: cutTotalCount,
+              count: cutTotalPieces,
+              rows: cutTotalRows,
               activeCls: "border-emerald-600 text-emerald-700 bg-white dark:border-emerald-400 dark:text-emerald-300 dark:bg-[#0b121e]",
               badgeCls: "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-200",
             },
             {
               id: "all",
               label: "All",
-              count: parts.length,
+              count: totalPiecesAll,
+              rows: parts.length,
               activeCls: "border-slate-500 text-ink-100 bg-white dark:border-slate-400 dark:text-ink-100 dark:bg-[#0b121e]",
               badgeCls: "bg-slate-200/80 text-ink-200 dark:bg-white/[0.1] dark:text-ink-200",
             },
@@ -461,6 +467,7 @@ export function CutListTab({
               role="tab"
               aria-selected={active}
               onClick={() => setFilterCutStatus(tab.id)}
+              title={`${tab.count} piece${tab.count === 1 ? "" : "s"} (${tab.rows} row${tab.rows === 1 ? "" : "s"})`}
               className={`inline-flex items-center gap-1.5 rounded-t-[5px] border border-b-0 px-3 py-1.5 text-[12px] font-semibold transition-colors whitespace-nowrap -mb-px ${
                 active
                   ? tab.activeCls
@@ -473,6 +480,11 @@ export function CutListTab({
               <span className={`rounded-full px-1.5 py-0.2 font-mono text-[10.5px] font-bold tabular-nums ${active ? tab.badgeCls : "bg-slate-200/60 text-ink-300 dark:bg-white/[0.07] dark:text-ink-400"}`}>
                 {tab.count}
               </span>
+              {tab.rows !== tab.count && (
+                <span className="hidden sm:inline font-mono text-[10px] font-normal text-ink-400 tabular-nums">
+                  ({tab.rows}r)
+                </span>
+              )}
             </button>
           );
         })}
@@ -610,7 +622,7 @@ export function CutListTab({
               {byMat.some(([k]) => !collapsedGroups[k]) ? "Collapse all" : "Expand all"}
             </Btn>
           )}
-          {excludedInView > 0 && filterCutStatus === "all" && <Chip tone="green">Cut: {excludedInView}</Chip>}
+          {excludedInViewPieces > 0 && filterCutStatus === "all" && <Chip tone="green">Cut: {excludedInViewPieces} pcs</Chip>}
           {overriddenInView > 0 && (
             <span title="These parts are cut at edited sizes that don't match the 3D model — nesting/DXF show the override, drilling stays on the real geometry">
               <Chip tone="amber">Size override: {overriddenInView}</Chip>
@@ -627,8 +639,11 @@ export function CutListTab({
           </Btn>
           {(() => {
             const visibleCount = filtered.length;
+            const visiblePieces = filtered.reduce((a, p) => a + p.qty, 0);
             const visibleUncutCount = filtered.filter((p) => !p.skipNest).length;
+            const visibleUncutPieces = filtered.reduce((a, p) => a + (!p.skipNest ? p.qty : 0), 0);
             const visibleCutCount = filtered.filter((p) => p.skipNest).length;
+            const visibleCutPieces = filtered.reduce((a, p) => a + (p.skipNest ? p.qty : 0), 0);
             const allVisibleCut = visibleCount > 0 && visibleUncutCount === 0;
             if (filterCutStatus === "cut") {
               return (
@@ -646,23 +661,23 @@ export function CutListTab({
                         });
                         return n;
                       });
-                      emitToast(`Restored ${visibleCutCount} visible part(s) to To Cut & nesting`, "ok", { actionLabel: "Undo", undoGlobal: true });
+                      emitToast(`Restored ${visibleCutPieces} visible piece(s) to To Cut & nesting`, "ok", { actionLabel: "Undo", undoGlobal: true });
                     }}
                     title="Restore visible cut parts back to To Cut and nesting"
                   >
-                    <RotateCw size={12} /> Restore Visible ({visibleCutCount})
+                    <RotateCw size={12} /> Restore Visible ({visibleCutPieces} pcs)
                   </Btn>
-                  {cutTotalCount > visibleCutCount && (
+                  {cutTotalRows > visibleCutCount && (
                     <Btn
                       size="sm"
                       variant="ghost"
                       onClick={() => {
                         setSkipNest(() => ({}));
-                        emitToast(`Restored all ${cutTotalCount} cut part(s) to To Cut & nesting`, "ok", { actionLabel: "Undo", undoGlobal: true });
+                        emitToast(`Restored all ${cutTotalPieces} cut piece(s) to To Cut & nesting`, "ok", { actionLabel: "Undo", undoGlobal: true });
                       }}
                       title="Restore every cut part across all filters back to To Cut and nesting"
                     >
-                      Restore All ({cutTotalCount})
+                      Restore All ({cutTotalPieces} pcs)
                     </Btn>
                   )}
                 </>
@@ -683,7 +698,7 @@ export function CutListTab({
                       });
                       return n;
                     });
-                    emitToast(`Restored ${visibleCount} part(s) back to To Cut & nesting`, "ok", { actionLabel: "Undo", undoGlobal: true });
+                    emitToast(`Restored ${visiblePieces} piece(s) back to To Cut & nesting`, "ok", { actionLabel: "Undo", undoGlobal: true });
                   } else {
                     setSkipNest((s) => {
                       const n = { ...s };
@@ -692,7 +707,7 @@ export function CutListTab({
                       });
                       return n;
                     });
-                    emitToast(`Moved ${visibleUncutCount} part(s) to Cut Parts & removed from nesting`, "ok", { actionLabel: "Undo", undoGlobal: true });
+                    emitToast(`Moved ${visibleUncutPieces} piece(s) to Cut Parts & removed from nesting`, "ok", { actionLabel: "Undo", undoGlobal: true });
                   }
                 }}
                 title={
@@ -704,10 +719,10 @@ export function CutListTab({
                 }
               >
                 {allVisibleCut ? (
-                  <>Restore All ({visibleCount})</>
+                  <>Restore All ({visiblePieces} pcs)</>
                 ) : (
                   <>
-                    <CheckCircle2 size={12} /> Mark Visible Cut ({visibleUncutCount})
+                    <CheckCircle2 size={12} /> Mark Visible Cut ({visibleUncutPieces} pcs)
                   </>
                 )}
               </Btn>
@@ -1055,13 +1070,13 @@ export function CutListTab({
       })}
       {byMat.length === 0 && (
         <div className="rounded-[5px] border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0b121e] p-6 text-center text-[13px] text-ink-400 space-y-2">
-          {filterCutStatus === "cut" && cutTotalCount === 0 ? (
+          {filterCutStatus === "cut" && cutTotalPieces === 0 ? (
             <p>No cut parts yet. Click <span className="font-semibold text-ink-200">Mark Cut</span> on any part in <span className="font-semibold text-sky-700 dark:text-sky-300">To Cut</span> to move it here and remove it from nesting.</p>
-          ) : filterCutStatus === "remaining" && toCutTotalCount === 0 && parts.length > 0 ? (
+          ) : filterCutStatus === "remaining" && toCutTotalPieces === 0 && totalPiecesAll > 0 ? (
             <>
               <p className="text-emerald-700 dark:text-emerald-300 font-medium">All parts are marked cut and removed from active nesting.</p>
               <Btn size="sm" variant="ok" onClick={() => setFilterCutStatus("cut")}>
-                View Cut Parts ({cutTotalCount})
+                View Cut Parts ({cutTotalPieces} pcs)
               </Btn>
             </>
           ) : (

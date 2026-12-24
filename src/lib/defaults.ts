@@ -1099,6 +1099,15 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
     fontScale: Number.isFinite(rawDxf?.fontScale) ? Math.min(2, Math.max(0.6, rawDxf!.fontScale!)) : 1,
   };
   base.labelTemplate = resolveLabelTemplate(raw?.labelTemplate);
+  if (
+    raw?.maxSheets == null ||
+    !Number.isFinite(raw.maxSheets) ||
+    raw.maxSheets <= 0 ||
+    raw.maxSheets === 50 ||
+    raw.maxSheets === 200
+  ) {
+    base.maxSheets = 0;
+  }
   return base;
 }
 
@@ -1153,7 +1162,7 @@ export const DEFAULT_SETTINGS: Settings = {
   frameColor: "#c9ccd4",
   sheetMargin: 4.01,
   partClearance: 4.01,
-  maxSheets: 200,
+  maxSheets: 0,
   timeBudget: 8,
   sheetFullThreshold: 0.9,
   grainLock: false,
@@ -2229,7 +2238,7 @@ export const SETTINGS_META: { key: keyof Settings; label: string; unit: string; 
   { key: "sheetMargin", label: "Sheet edge margin", unit: "mm", group: "Nesting" },
   { key: "partClearance", label: "Part clearance (kerf)", unit: "mm", group: "Nesting" },
   { key: "edgeBandThicknessMm", label: "Edge-band tape thickness deduction", unit: "mm", group: "Nesting" },
-  { key: "maxSheets", label: "Max sheets per material", unit: "n", group: "Nesting" },
+  { key: "maxSheets", label: "Max sheets per material (0 = unlimited)", unit: "n", group: "Nesting" },
   { key: "timeBudget", label: "Optimizer time budget", unit: "s/group", group: "Nesting" },
   { key: "sheetFullThreshold", label: "Sheet full threshold (0–1)", unit: "ratio", group: "Nesting" },
   { key: "minOffcut", label: "Min offcut dimension", unit: "mm", group: "Nesting" },

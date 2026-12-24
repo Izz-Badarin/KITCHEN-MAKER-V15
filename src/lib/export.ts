@@ -1495,7 +1495,7 @@ export function bomReportHtml(
     <h2>Nesting Summary - One-material-at-a-time (N) + Strategies</h2>
     <table><thead><tr><th>Group</th><th>Sheets</th><th>Parts</th><th>Area</th><th>Avg util</th><th>Strategy / Offcuts</th><th>Unplaced</th></tr></thead><tbody>${nestingTable || '<tr><td colspan="7">No nesting</td></tr>'}</tbody></table>
     <h3>Sheet size rules</h3>
-    <div class="card small">Plywood / Veneer back: ${settings.materialSheets?.plywood?.w ?? 1220}x${settings.materialSheets?.plywood?.h ?? 2440}. MDF: ${escH(settings.mdfSheet)} (auto = tall >2420 on 1220x3050 else 1220x2440). Margin ${settings.sheetMargin}mm - clearance ${settings.partClearance}mm - min offcut ${settings.minOffcut}mm - max sheets ${settings.maxSheets} - grainLock ${settings.grainLock ? "ON" : "OFF"} - nestFrom ${escH(settings.nestFrom)} - direction ${escH(settings.nestDirection)}</div>
+    <div class="card small">Plywood / Veneer back: ${settings.materialSheets?.plywood?.w ?? 1220}x${settings.materialSheets?.plywood?.h ?? 2440}. MDF: ${escH(settings.mdfSheet)} (auto = tall >2420 on 1220x3050 else 1220x2440). Margin ${settings.sheetMargin}mm - clearance ${settings.partClearance}mm - min offcut ${settings.minOffcut}mm - max sheets ${settings.maxSheets > 0 ? settings.maxSheets : "unlimited"} - grainLock ${settings.grainLock ? "ON" : "OFF"} - nestFrom ${escH(settings.nestFrom)} - direction ${escH(settings.nestDirection)}</div>
     <div class="footer"><span>${escH(projName)} - Nesting - ${totalSheets} sheets</span><span>Page 6 / 7</span></div>
   </div>
 

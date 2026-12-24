@@ -2421,6 +2421,12 @@ interface RunResult {
   strategy: string;
 }
 
+/** Effective sheet cap per material group: `<= 0` or non-finite means unlimited. */
+export function effectiveMaxSheets(S: Pick<Settings, "maxSheets">): number {
+  const n = S.maxSheets;
+  return typeof n === "number" && Number.isFinite(n) && n > 0 ? Math.floor(n) : Number.POSITIVE_INFINITY;
+}
+
 const toUnplaced = (items: Item[] = [], S: Settings): UnplacedPart[] =>
   items.map((it) => {
     const maxSide = Math.max(it.w, it.h);
@@ -2431,7 +2437,7 @@ const toUnplaced = (items: Item[] = [], S: Settings): UnplacedPart[] =>
         ? `too large for the sheet (${Math.round(maxSide)}mm > ${Math.round(sheetMax)}mm)`
         : it.part.grain
           ? "no space left with grain locked (rotation not allowed)"
-          : "sheet limit reached — increase max sheets";
+          : "sheet limit reached — set max sheets to 0 for unlimited";
     return {
       name: it.part.name,
       cabName: it.part.cabName,
@@ -2468,6 +2474,7 @@ function nestGroupSync(items: Item[], key: string, S: Settings): NestGroup {
   const packW = SW + clr;
   const packH = SH + clr;
   const allowRot = !S.grainLock;
+  const maxSheets = effectiveMaxSheets(S);
   const sheetArea = SW * SH;
 
   const candidates: RunResult[] = [];
@@ -2483,13 +2490,13 @@ function nestGroupSync(items: Item[], key: string, S: Settings): NestGroup {
   // phase 0: OptiNest-style best-(item × freeRect × orientation) sequential sheet packer
   for (let mIdx = 0; mIdx < BEST_PAIR_MODES.length; mIdx++) {
     const mode = BEST_PAIR_MODES[mIdx];
-    const res = bestPairSheetPack(items, packW, packH, allowRot, clr, S.maxSheets, S.minOffcut, mode, items.length <= 160 ? 6 : 3, mIdx);
+    const res = bestPairSheetPack(items, packW, packH, allowRot, clr, maxSheets, S.minOffcut, mode, items.length <= 160 ? 6 : 3, mIdx);
     push({ sheets: res.sheets, unplaced: res.unplaced, freeFinal: res.freeFinal }, `bestpair/${mode}`);
   }
   const bpRestarts = items.length <= 180 ? 12 : 4;
   for (let rs = 1; rs <= bpRestarts; rs++) {
     const mode = BEST_PAIR_MODES[rs % BEST_PAIR_MODES.length];
-    const res = bestPairSheetPack(items, packW, packH, allowRot, clr, S.maxSheets, S.minOffcut, mode, 3, 10 + rs);
+    const res = bestPairSheetPack(items, packW, packH, allowRot, clr, maxSheets, S.minOffcut, mode, 3, 10 + rs);
     push({ sheets: res.sheets, unplaced: res.unplaced, freeFinal: res.freeFinal }, `bestpair/${mode}/${rs}`);
   }
 
@@ -2499,7 +2506,7 @@ function nestGroupSync(items: Item[], key: string, S: Settings): NestGroup {
   for (const rf of smartRotOpts) {
     for (const sort of CORE_MR_SORTS) {
       for (const heur of SMART_HEUR) {
-        const res = maxRectsPack(items, packW, packH, sort, heur, allowRot, clr, S.maxSheets, S.minOffcut, 0, 10, {
+        const res = maxRectsPack(items, packW, packH, sort, heur, allowRot, clr, maxSheets, S.minOffcut, 0, 10, {
           sheetFirst: true,
           rotFirst: rf,
         });
@@ -2513,7 +2520,7 @@ function nestGroupSync(items: Item[], key: string, S: Settings): NestGroup {
   // phase 2: shelf packing — 6 sorts × rotation on/off
   for (const rot of rotOpts) {
     for (const sort of SHELF_SORTS) {
-      const res = shelfPack(items, packW, packH, sort, rot, clr, S.maxSheets);
+      const res = shelfPack(items, packW, packH, sort, rot, clr, maxSheets);
       push(res, `shelf/${sort}${rot ? "+rot" : ""}`);
     }
   }
@@ -2521,7 +2528,7 @@ function nestGroupSync(items: Item[], key: string, S: Settings): NestGroup {
   for (const rot of rotOpts) {
     for (const sort of MR_SORTS) {
       for (const heur of MR_HEUR) {
-        const res = maxRectsPack(items, packW, packH, sort, heur, rot, clr, S.maxSheets, S.minOffcut);
+        const res = maxRectsPack(items, packW, packH, sort, heur, rot, clr, maxSheets, S.minOffcut);
         push({ sheets: res.sheets, unplaced: res.unplaced, freeFinal: res.freeFinal }, `maxrects/${sort}/${heur}${rot ? "+rot" : ""}`);
       }
     }
@@ -2530,7 +2537,7 @@ function nestGroupSync(items: Item[], key: string, S: Settings): NestGroup {
   for (const rot of rotOpts) {
     for (const sort of MR_SORTS) {
       for (const sp of GUILLOTINE_SPLITS) {
-        const res = guillotinePack(items, packW, packH, sort, sp, rot, clr, S.maxSheets, S.minOffcut);
+        const res = guillotinePack(items, packW, packH, sort, sp, rot, clr, maxSheets, S.minOffcut);
         push({ sheets: res.sheets, unplaced: res.unplaced, freeFinal: res.freeFinal }, `guillotine/${sort}/${sp}${rot ? "+rot" : ""}`);
       }
     }
@@ -2538,11 +2545,11 @@ function nestGroupSync(items: Item[], key: string, S: Settings): NestGroup {
   // phase 5: FFD — fill-first MaxRects + Skyline Bottom-Left
   for (const rot of rotOpts) {
     for (const sort of FFD_SORTS) {
-      const res = maxRectsFFD(items, packW, packH, sort, rot, clr, S.maxSheets);
+      const res = maxRectsFFD(items, packW, packH, sort, rot, clr, maxSheets);
       push({ sheets: res.sheets, unplaced: res.unplaced, freeFinal: res.freeFinal }, `ffd/${sort}${rot ? "+rot" : ""}`);
     }
     for (const sort of CORE_MR_SORTS) {
-      const res = skylinePack(items, packW, packH, sort, rot, clr, S.maxSheets, S.minOffcut);
+      const res = skylinePack(items, packW, packH, sort, rot, clr, maxSheets, S.minOffcut);
       push({ sheets: res.sheets, unplaced: res.unplaced, freeFinal: res.freeFinal }, `skyline/${sort}${rot ? "+rot" : ""}`);
     }
   }
@@ -2553,7 +2560,7 @@ function nestGroupSync(items: Item[], key: string, S: Settings): NestGroup {
       const before = candidates.length;
       const sort = CORE_MR_SORTS[seed % CORE_MR_SORTS.length];
       const heur = seed % 3 === 0 ? "BSSF" : "CP";
-      const res = maxRectsPack(items, packW, packH, sort, heur, allowRot, clr, S.maxSheets, S.minOffcut, 0, 20, {
+      const res = maxRectsPack(items, packW, packH, sort, heur, allowRot, clr, maxSheets, S.minOffcut, 0, 20, {
         sheetFirst: true,
         rotFirst: seed % 2 === 1,
         noisySeed: seed,
@@ -2567,7 +2574,7 @@ function nestGroupSync(items: Item[], key: string, S: Settings): NestGroup {
     const randLimit = items.length <= 100 ? randomMaxRectsTrials(items.length) : 32;
     for (let seed = 1; seed <= randLimit; seed++) {
       const before = candidates.length;
-      const res = maxRectsPack(items, packW, packH, "area_desc", "WSSF", allowRot, clr, S.maxSheets, S.minOffcut, seed, 10);
+      const res = maxRectsPack(items, packW, packH, "area_desc", "WSSF", allowRot, clr, maxSheets, S.minOffcut, seed, 10);
       push({ sheets: res.sheets, unplaced: res.unplaced, freeFinal: res.freeFinal }, `maxrects/multistart-wssf/${seed}`);
       const candidate = candidates.length > before ? candidates[candidates.length - 1] : null;
       if (candidate?.unplaced === 0 && candidate.sheets.length === minimumSheetsByArea) break;
@@ -5049,6 +5056,7 @@ async function nestGroupBudget(
   const packW = SW + clr;
   const packH = SH + clr;
   const allowRot = !S.grainLock;
+  const maxSheets = effectiveMaxSheets(S);
   const sheetArea = SW * SH;
 
   const plan: (() => RunResult)[] = [];
@@ -5073,7 +5081,7 @@ async function nestGroupBudget(
   for (let mIdx = 0; mIdx < BEST_PAIR_MODES.length; mIdx++) {
     const mode = BEST_PAIR_MODES[mIdx];
     plan.push(() => {
-      const r = bestPairSheetPack(itemsIn, packW, packH, allowRot, clr, S.maxSheets, S.minOffcut, mode, itemsIn.length <= 160 ? 6 : itemsIn.length <= 320 ? 3 : 2, mIdx, bpDeadline);
+      const r = bestPairSheetPack(itemsIn, packW, packH, allowRot, clr, maxSheets, S.minOffcut, mode, itemsIn.length <= 160 ? 6 : itemsIn.length <= 320 ? 3 : 2, mIdx, bpDeadline);
       return toRunResult(r, `bestpair/${mode}`);
     });
   }
@@ -5081,7 +5089,7 @@ async function nestGroupBudget(
   for (let rs = 1; rs <= bpRestartsAsync; rs++) {
     const mode = BEST_PAIR_MODES[rs % BEST_PAIR_MODES.length];
     plan.push(() => {
-      const r = bestPairSheetPack(itemsIn, packW, packH, allowRot, clr, S.maxSheets, S.minOffcut, mode, itemsIn.length <= 240 ? 3 : 2, 10 + rs, bpDeadline);
+      const r = bestPairSheetPack(itemsIn, packW, packH, allowRot, clr, maxSheets, S.minOffcut, mode, itemsIn.length <= 240 ? 3 : 2, 10 + rs, bpDeadline);
       return toRunResult(r, `bestpair/${mode}/${rs}`);
     });
   }
@@ -5090,7 +5098,7 @@ async function nestGroupBudget(
     for (const sort of CORE_MR_SORTS) {
       for (const heur of SMART_HEUR) {
         plan.push(() => {
-          const r = maxRectsPack(itemsIn, packW, packH, sort, heur, allowRot, clr, S.maxSheets, S.minOffcut, 0, 10, {
+          const r = maxRectsPack(itemsIn, packW, packH, sort, heur, allowRot, clr, maxSheets, S.minOffcut, 0, 10, {
             sheetFirst: true,
             rotFirst: rf,
           });
@@ -5103,29 +5111,29 @@ async function nestGroupBudget(
   for (const rot of rotOpts) {
     for (const sort of FFD_SORTS)
       plan.push(() => {
-        const r = maxRectsFFD(itemsIn, packW, packH, sort, rot, clr, S.maxSheets);
+        const r = maxRectsFFD(itemsIn, packW, packH, sort, rot, clr, maxSheets);
         return toRunResult(r, `ffd/${sort}${rot ? "+rot" : ""}`);
       });
     for (const sort of MR_SORTS)
       for (const heur of MR_HEUR)
         plan.push(() => {
-          const r = maxRectsPack(itemsIn, packW, packH, sort, heur, rot, clr, S.maxSheets, S.minOffcut);
+          const r = maxRectsPack(itemsIn, packW, packH, sort, heur, rot, clr, maxSheets, S.minOffcut);
           return toRunResult(r, `maxrects/${sort}/${heur}${rot ? "+rot" : ""}`);
         });
     for (const sort of MR_SORTS)
       for (const sp of GUILLOTINE_SPLITS)
         plan.push(() => {
-          const r = guillotinePack(itemsIn, packW, packH, sort, sp, rot, clr, S.maxSheets, S.minOffcut);
+          const r = guillotinePack(itemsIn, packW, packH, sort, sp, rot, clr, maxSheets, S.minOffcut);
           return toRunResult(r, `guillotine/${sort}/${sp}${rot ? "+rot" : ""}`);
         });
     for (const sort of CORE_MR_SORTS)
       plan.push(() => {
-        const r = skylinePack(itemsIn, packW, packH, sort, rot, clr, S.maxSheets, S.minOffcut);
+        const r = skylinePack(itemsIn, packW, packH, sort, rot, clr, maxSheets, S.minOffcut);
         return toRunResult(r, `skyline/${sort}${rot ? "+rot" : ""}`);
       });
     for (const sort of SHELF_SORTS)
       plan.push(() => {
-        const r = shelfPack(itemsIn, packW, packH, sort, rot, clr, S.maxSheets);
+        const r = shelfPack(itemsIn, packW, packH, sort, rot, clr, maxSheets);
         return toRunResult(r, `shelf/${sort}${rot ? "+rot" : ""}`);
       });
   }
@@ -5135,7 +5143,7 @@ async function nestGroupBudget(
     const sort = CORE_MR_SORTS[seed % CORE_MR_SORTS.length];
     const heur = seed % 3 === 0 ? "BSSF" : "CP";
     plan.push(() => {
-      const r = maxRectsPack(itemsIn, packW, packH, sort, heur, allowRot, clr, S.maxSheets, S.minOffcut, 0, 20, {
+      const r = maxRectsPack(itemsIn, packW, packH, sort, heur, allowRot, clr, maxSheets, S.minOffcut, 0, 20, {
         sheetFirst: true,
         rotFirst: seed % 2 === 1,
         noisySeed: seed,
@@ -5146,7 +5154,7 @@ async function nestGroupBudget(
   // 4. Random multistart fallback (remnant & combinatorial edge cases)
   for (let seed = 1; seed <= randomMaxRectsTrials(itemsIn.length); seed++) {
     plan.push(() => {
-      const r = maxRectsPack(itemsIn, packW, packH, "area_desc", "WSSF", allowRot, clr, S.maxSheets, S.minOffcut, seed, 10);
+      const r = maxRectsPack(itemsIn, packW, packH, "area_desc", "WSSF", allowRot, clr, maxSheets, S.minOffcut, seed, 10);
       return toRunResult(r, `maxrects/multistart-wssf/${seed}`);
     });
   }
@@ -5178,7 +5186,7 @@ async function nestGroupBudget(
   // ever stops early with a partial layout when all parts fit.
   if (!shouldStop() && (!best || best.unplaced > 0)) {
     const fastMr = toRunResult(
-      maxRectsPack(itemsIn, packW, packH, "area_desc", "BSSF", allowRot, clr, S.maxSheets, S.minOffcut, 0, 10, {
+      maxRectsPack(itemsIn, packW, packH, "area_desc", "BSSF", allowRot, clr, maxSheets, S.minOffcut, 0, 10, {
         sheetFirst: true,
         rotFirst: true,
       }),

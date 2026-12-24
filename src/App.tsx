@@ -87,7 +87,14 @@ import {
   uid,
   type LibraryItem,
 } from "./lib/defaults";
-import { nextGroupName } from "./lib/cabinetGroups";
+import {
+  assignCabinetsToGroupWithNames,
+  nextGroupCabinetName,
+  nextGroupName,
+  renameGroupPrefixOnCabinets,
+  renumberCabinetsInGroup,
+  stripGroupPrefix,
+} from "./lib/cabinetGroups";
 import { applyMethodWorkshopSettings, defaultManufacturingMethods, extractMethodFromCabinet, migrateRoomConfig } from "./lib/polyboard";
 import { BUILTIN_MACHINE_PRESETS, SYNTEC_E60_VERIFIED_MACHINE_ID } from "./lib/atcTools";
 import { DEFAULT_MACHINE_PROFILE_ID } from "./lib/defaults";
@@ -1291,12 +1298,20 @@ export default function App() {
     (id: string) => {
       const src = cabinets.find((c) => c.id === id);
       if (!src) return;
-      const dup = duplicateCabinet(src, nextCopyName(src.name, cabinets.map((c) => c.name)));
+      const srcGroup = src.groupId ? project.cabinetGroups?.find((g) => g.id === src.groupId) : undefined;
+      const name = srcGroup
+        ? nextGroupCabinetName(
+            srcGroup.name,
+            src.type,
+            cabinets.filter((c) => c.groupId === srcGroup.id),
+          )
+        : nextCopyName(src.name, cabinets.map((c) => c.name));
+      const dup = duplicateCabinet(src, name);
       setCabinetsState((cs) => [...cs, dup]);
       setSelectedId(dup.id);
       setSelectedZone(null);
     },
-    [cabinets],
+    [cabinets, project.cabinetGroups],
   );
 
   const handleDeleteCabinet = useCallback(
@@ -1356,18 +1371,34 @@ export default function App() {
       const sources = cabinets.filter((c) => idSet.has(c.id));
       if (sources.length === 0) return;
       const existingNames = cabinets.map((c) => c.name);
+      const occupiedByGroup = new Map<string, { id: string; name: string }[]>();
       const copies: Cabinet[] = [];
       for (const src of sources) {
-        const name = nextCopyName(src.name, existingNames);
-        existingNames.push(name);
-        copies.push(duplicateCabinet(src, name));
+        const srcGroup = src.groupId ? project.cabinetGroups?.find((g) => g.id === src.groupId) : undefined;
+        let name: string;
+        if (srcGroup) {
+          let occupied = occupiedByGroup.get(srcGroup.id);
+          if (!occupied) {
+            occupied = cabinets.filter((c) => c.groupId === srcGroup.id).map((c) => ({ id: c.id, name: c.name }));
+            occupiedByGroup.set(srcGroup.id, occupied);
+          }
+          name = nextGroupCabinetName(srcGroup.name, src.type, occupied);
+          const dup = duplicateCabinet(src, name);
+          occupied.push({ id: dup.id, name });
+          existingNames.push(name);
+          copies.push(dup);
+        } else {
+          name = nextCopyName(src.name, existingNames);
+          existingNames.push(name);
+          copies.push(duplicateCabinet(src, name));
+        }
       }
       setCabinetsState((curr) => [...curr, ...copies]);
       setSelectedId(copies[copies.length - 1].id);
       setCheckedCabinetIds(new Set(copies.map((c) => c.id)));
       showToast(`Duplicated ${copies.length} unit${copies.length === 1 ? "" : "s"}`, "ok");
     },
-    [cabinets, showToast],
+    [cabinets, project.cabinetGroups, showToast],
   );
 
   const handleBulkDelete = useCallback(
@@ -1439,13 +1470,37 @@ export default function App() {
   const handleRenameGroup = useCallback((groupId: string, name: string) => {
     const trimmed = name.trim();
     if (!trimmed) return;
+    const oldName = project.cabinetGroups?.find((g) => g.id === groupId)?.name ?? "";
     setProjectState((prev) => ({
       ...prev,
       cabinetGroups: (prev.cabinetGroups ?? []).map((g) =>
         g.id === groupId ? { ...g, name: trimmed } : g,
       ),
     }));
-  }, []);
+    if (oldName && oldName !== trimmed) {
+      setCabinetsState((curr) => renameGroupPrefixOnCabinets(curr, groupId, oldName, trimmed));
+    }
+  }, [project.cabinetGroups]);
+
+  const handleRenumberGroup = useCallback(
+    (groupId: string) => {
+      const grp = project.cabinetGroups?.find((g) => g.id === groupId);
+      if (!grp) return;
+      let updatedCount = 0;
+      setCabinetsState((curr) => {
+        const res = renumberCabinetsInGroup(curr, groupId, project.cabinetGroups);
+        updatedCount = res.count;
+        return res.cabinets;
+      });
+      if (updatedCount > 0) {
+        showToast(`Renumbered ${updatedCount} cabinet${updatedCount === 1 ? "" : "s"} in ${grp.name} starting from 1.`, "ok", {
+          actionLabel: "Undo",
+          undoGlobal: true,
+        });
+      }
+    },
+    [project.cabinetGroups, showToast],
+  );
 
   const handleToggleGroupCollapse = useCallback((groupId: string) => {
     setProjectState((prev) => ({
@@ -1474,38 +1529,49 @@ export default function App() {
 
   const handleDeleteGroup = useCallback(
     (groupId: string) => {
+      const oldGroupName = project.cabinetGroups?.find((g) => g.id === groupId)?.name;
       setProjectState((prev) => ({
         ...prev,
         cabinetGroups: (prev.cabinetGroups ?? []).filter((g) => g.id !== groupId),
       }));
       setCabinetsState((curr) =>
-        curr.map((c) => (c.groupId === groupId ? { ...c, groupId: null } : c)),
+        curr.map((c) =>
+          c.groupId === groupId
+            ? { ...c, groupId: null, name: stripGroupPrefix(c.name, project.cabinetGroups, oldGroupName) }
+            : c,
+        ),
       );
       showToast("Deleted group (cabinets moved to Ungrouped).", "warn", {
         actionLabel: "Undo",
         undoGlobal: true,
       });
     },
-    [showToast],
+    [project.cabinetGroups, showToast],
   );
 
-  const handleAssignCabinetGroup = useCallback((cabId: string, groupId: string | null) => {
-    setCabinetsState((curr) =>
-      curr.map((c) => (c.id === cabId ? { ...c, groupId } : c)),
-    );
-  }, []);
+  const handleAssignCabinetGroup = useCallback(
+    (cabId: string, groupId: string | null) => {
+      setCabinetsState((curr) =>
+        assignCabinetsToGroupWithNames(curr, [cabId], groupId, project.cabinetGroups),
+      );
+    },
+    [project.cabinetGroups],
+  );
 
   const handleBulkAssignGroup = useCallback(
     (ids: string[], groupId: string | null) => {
       const idSet = new Set(ids);
       if (idSet.size === 0) return;
       setCabinetsState((curr) =>
-        curr.map((c) => (idSet.has(c.id) ? { ...c, groupId } : c)),
+        assignCabinetsToGroupWithNames(curr, ids, groupId, project.cabinetGroups),
       );
       const grpName = groupId
         ? project.cabinetGroups?.find((g) => g.id === groupId)?.name ?? "group"
         : "Ungrouped";
-      showToast(`Moved ${idSet.size} unit${idSet.size === 1 ? "" : "s"} to ${grpName}.`, "ok");
+      showToast(`Moved ${idSet.size} unit${idSet.size === 1 ? "" : "s"} to ${grpName}.`, "ok", {
+        actionLabel: "Undo",
+        undoGlobal: true,
+      });
     },
     [project.cabinetGroups, showToast],
   );
@@ -3396,6 +3462,7 @@ export default function App() {
             }}
             onCreateGroup={handleCreateGroup}
             onRenameGroup={handleRenameGroup}
+            onRenumberGroup={handleRenumberGroup}
             onToggleGroupCollapse={handleToggleGroupCollapse}
             onToggleGroupVisible={handleToggleGroupVisible}
             onDeleteGroup={handleDeleteGroup}
@@ -3702,6 +3769,7 @@ export default function App() {
               setProject={setProjectState}
               rotation={rotation}
               skipNest={skipNest}
+              setSkipNest={setSkipNestState}
               sizeOverride={sizeOverride}
               cutListOverrides={cutListOverrides}
               setCutListOverrides={setCutListOverridesState}

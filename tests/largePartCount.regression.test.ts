@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { DEFAULT_SETTINGS, makeCabinet } from "../src/lib/defaults";
-import { allPartsMerged } from "../src/lib/model";
-import { isSpareToeKickPart, nestParts, resolveSheetCutParams, runNesting, verifyNestConservation } from "../src/lib/nesting";
+import { DEFAULT_SETTINGS, makeCabinet, migrateSettings } from "../src/lib/defaults";
+import { allPartsMerged, partToggleId } from "../src/lib/model";
+import { canonicalNestableParts, effectiveMaxSheets, isSpareToeKickPart, nestParts, resolveSheetCutParams, runNesting, verifyNestConservation } from "../src/lib/nesting";
 import { buildDxfFromSheets } from "../src/lib/dxf";
 import { applyJobToolingToProfile, createSyntecE60AtcPreset } from "../src/lib/atcTools";
 import { cncSheetClampHoleLocations, cncSheetPartOrder, generateCncSheetProgram } from "../src/lib/gcode";
@@ -34,9 +34,14 @@ function assertClearanceAndBounds(groups: ReturnType<typeof nestParts>, S: Setti
 }
 
 async function main() {
-  // 1) Default maxSheets raised above 50
-  assert.ok(DEFAULT_SETTINGS.maxSheets >= 200, `Expected maxSheets >= 200, got ${DEFAULT_SETTINGS.maxSheets}`);
-  console.log("PASS 1: default maxSheets =", DEFAULT_SETTINGS.maxSheets);
+  // 1) Default maxSheets is 0 (unlimited) and legacy 50/200 caps migrate to 0
+  assert.equal(DEFAULT_SETTINGS.maxSheets, 0, `Expected default maxSheets === 0 (unlimited), got ${DEFAULT_SETTINGS.maxSheets}`);
+  assert.equal(effectiveMaxSheets(DEFAULT_SETTINGS), Number.POSITIVE_INFINITY);
+  assert.equal(effectiveMaxSheets({ maxSheets: 2 }), 2);
+  assert.equal(migrateSettings({ maxSheets: 50 }).maxSheets, 0, "Legacy maxSheets=50 should migrate to 0");
+  assert.equal(migrateSettings({ maxSheets: 200 }).maxSheets, 0, "Legacy maxSheets=200 should migrate to 0");
+  assert.equal(migrateSettings({ maxSheets: -5 }).maxSheets, 0, "Negative maxSheets should migrate to 0");
+  console.log("PASS 1: default maxSheets = 0 (unlimited), legacy 50/200 migrate to 0");
 
   // 2) Forced low maxSheets (2): unplaced > 0 and ZERO spare toe-kicks filled
   {
@@ -195,6 +200,65 @@ async function main() {
       okSheets++;
     }
     console.log(`PASS 4: 18 cabs sync+async conserved (${asyncReport.placedRealCount} real), DXF code-safe, CNC G-code ok on ${okSheets}/${plyGroup.sheets.length} sheets`);
+  }
+
+  // 5) 718 parts across multiple materials with maxSheets=0 (unlimited) -> all 718 placed, 0 unplaced
+  {
+    const S: Settings = { ...DEFAULT_SETTINGS, maxSheets: 0, timeBudget: 4 };
+    const sizes = [
+      [720, 560], [764, 560], [764, 100], [560, 764], [380, 716], [500, 140], [724, 490], [600, 120],
+      [450, 300], [800, 320], [900, 560], [564, 580], [180, 716], [400, 250], [650, 420], [520, 380],
+    ];
+    const mats: Part["material"][] = ["plywood", "mdf", "back"];
+    const parts: Part[] = Array.from({ length: 718 }, (_, i) => {
+      const [w, h] = sizes[i % sizes.length];
+      const material = mats[i % mats.length];
+      return {
+        cabId: `poly-${Math.floor(i / 8)}`,
+        cabName: `Poly-${Math.floor(i / 8)}`,
+        name: `P${i}`,
+        w: w + (i % 5) * 3,
+        h: h + (i % 3) * 2,
+        qty: 1,
+        thickness: material === "back" ? 6 : 18,
+        material,
+        band: { top: false, bottom: false, left: false, right: false },
+        shape: "rect",
+        outline: [],
+        grain: false,
+        holes: [],
+        grooves: [],
+      };
+    });
+    const groups = await runNesting(parts, S, () => {}, () => false);
+    const report = verifyNestConservation(groups, parts);
+    const totalSheets = groups.reduce((s, g) => s + g.sheets.length, 0);
+    assert.equal(report.ok, true, `718-part conservation failed: ${JSON.stringify(report)}`);
+    assert.equal(report.unplacedCount, 0, `Expected 0 unplaced for 718 parts, got ${report.unplacedCount}`);
+    assert.equal(report.placedRealCount, 718, `Expected 718 real placed, got ${report.placedRealCount}`);
+    assert.ok(totalSheets > 0, "Expected sheets > 0");
+    console.log(`PASS 5: 718 parts across ${groups.length} materials -> ${totalSheets} sheets, 0 unplaced`);
+  }
+
+  // 6) Duplicate-name cabinets keep independent skipNest flags & Cut List piece count matches Nesting 1:1
+  {
+    const S: Settings = { ...DEFAULT_SETTINGS, maxSheets: 0, timeBudget: 2 };
+    const c1 = makeCabinet("base", 600, 720, 560, "Base 1", S);
+    const c2 = makeCabinet("base", 600, 720, 560, "Base 1", S); // intentionally identical cabName
+    const baseParts = allPartsMerged([c1, c2], S);
+    const c1Parts = baseParts.filter((p) => p.cabId === c1.id);
+    assert.ok(c1Parts.length > 0, "Expected parts for first duplicate-name cabinet");
+    const skipNest: Record<string, boolean> = {};
+    for (const p of c1Parts) skipNest[partToggleId(p)] = true;
+    const mergedWithSkip = allPartsMerged([c1, c2], S, undefined, undefined, undefined, skipNest);
+    const cutListToCutPieces = mergedWithSkip.reduce((a, p) => a + (p.skipNest ? 0 : p.qty), 0);
+    const cutListCutPieces = mergedWithSkip.reduce((a, p) => a + (p.skipNest ? p.qty : 0), 0);
+    const nestUncut = canonicalNestableParts(mergedWithSkip).filter((p) => !p.skipNest);
+    const nestToCutPieces = nestUncut.reduce((a, p) => a + p.qty, 0);
+    assert.ok(cutListCutPieces > 0, "Expected c1 pieces marked cut");
+    assert.ok(cutListToCutPieces > 0, "Expected c2 pieces to remain uncut despite identical cabName");
+    assert.equal(cutListToCutPieces, nestToCutPieces, "Cut List 'To Cut' pieces must equal Nesting 'Parts to nest'");
+    console.log(`PASS 6: duplicate cabName skipNest independent (${cutListCutPieces} cut, ${cutListToCutPieces} to cut === nesting)`);
   }
 
   console.log("ALL LARGE-PART REGRESSION CHECKS PASSED");

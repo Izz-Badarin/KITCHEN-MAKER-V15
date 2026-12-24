@@ -1,4 +1,174 @@
-import type { Cabinet, CabinetGroup, Part, ProjectInfo } from "../types";
+import type { Cabinet, CabinetGroup, CabinetType, Part, ProjectInfo } from "../types";
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+export function groupCabinetTypeLabel(type: CabinetType): string {
+  switch (type) {
+    case "custom":
+      return "Custom Cab";
+    case "base":
+      return "Base";
+    case "wall":
+      return "Wall";
+    case "tall":
+      return "Tall";
+    case "cornerBase":
+      return "Corner Base";
+    case "cornerWall":
+      return "Corner Wall";
+    case "baseDoorFixed":
+      return "Base Door";
+    case "doorBase":
+      return "Door Base";
+    case "sinkBase":
+      return "Sink Base";
+    case "cooktopBase":
+      return "Cooktop Base";
+    case "openWall":
+      return "Open Wall";
+    case "fridgeHousing":
+      return "Fridge Housing";
+    case "L":
+      return "L-Shape";
+    case "C":
+      return "C-Shape";
+    default:
+      return "Cabinet";
+  }
+}
+
+export function hasGroupNamePrefix(name: string, groupName: string): boolean {
+  const g = groupName.trim();
+  if (!g) return false;
+  return new RegExp(`^${escapeRegExp(g)}\\s*-\\s*`, "i").test(name.trim());
+}
+
+export function stripGroupPrefix(
+  name: string,
+  groups?: CabinetGroup[] | null,
+  extraGroupName?: string,
+): string {
+  const trimmed = name.trim();
+  const candidates: string[] = [];
+  if (extraGroupName?.trim()) candidates.push(extraGroupName.trim());
+  if (groups) {
+    for (const g of groups) {
+      if (g?.name?.trim()) candidates.push(g.name.trim());
+    }
+  }
+  candidates.sort((a, b) => b.length - a.length);
+  for (const gName of candidates) {
+    const rx = new RegExp(`^${escapeRegExp(gName)}\\s*-\\s*`, "i");
+    if (rx.test(trimmed)) {
+      const stripped = trimmed.replace(rx, "").trim();
+      return stripped || trimmed;
+    }
+  }
+  return trimmed;
+}
+
+export function nextGroupCabinetName(
+  groupName: string,
+  cabType: CabinetType,
+  existingInGroup: Pick<Cabinet, "id" | "name">[],
+  excludeIds?: Set<string>,
+): string {
+  const g = groupName.trim();
+  const label = groupCabinetTypeLabel(cabType);
+  const rx = new RegExp(`^${escapeRegExp(g)}\\s*-\\s*${escapeRegExp(label)}\\s+(\\d+)$`, "i");
+  const used = new Set<number>();
+  for (const cab of existingInGroup) {
+    if (excludeIds?.has(cab.id)) continue;
+    const match = cab.name.trim().match(rx);
+    if (match) {
+      const n = Number.parseInt(match[1], 10);
+      if (Number.isFinite(n) && n >= 1) used.add(n);
+    }
+  }
+  let n = 1;
+  while (used.has(n)) n++;
+  return `${g} - ${label} ${n}`;
+}
+
+export function assignCabinetsToGroupWithNames(
+  cabinets: Cabinet[],
+  targetIds: string[],
+  groupId: string | null,
+  groups?: CabinetGroup[] | null,
+): Cabinet[] {
+  const idSet = new Set(targetIds);
+  if (idSet.size === 0) return cabinets;
+  if (!groupId) {
+    return cabinets.map((c) => {
+      if (!idSet.has(c.id)) return c;
+      const prevGrp = c.groupId ? groups?.find((g) => g.id === c.groupId)?.name : undefined;
+      return {
+        ...c,
+        groupId: null,
+        name: stripGroupPrefix(c.name, groups, prevGrp),
+      };
+    });
+  }
+  const targetGroup = groups?.find((g) => g.id === groupId);
+  if (!targetGroup) {
+    return cabinets.map((c) => (idSet.has(c.id) ? { ...c, groupId } : c));
+  }
+  // Track names already held by stationary cabinets in the destination group
+  const occupied: Pick<Cabinet, "id" | "name">[] = cabinets
+    .filter((c) => c.groupId === groupId && !idSet.has(c.id))
+    .map((c) => ({ id: c.id, name: c.name }));
+  return cabinets.map((c) => {
+    if (!idSet.has(c.id)) return c;
+    // Keep existing name if it already belongs to this same group
+    if (c.groupId === groupId && hasGroupNamePrefix(c.name, targetGroup.name)) {
+      occupied.push({ id: c.id, name: c.name });
+      return c;
+    }
+    const nextName = nextGroupCabinetName(targetGroup.name, c.type, occupied);
+    occupied.push({ id: c.id, name: nextName });
+    return { ...c, groupId, name: nextName };
+  });
+}
+
+export function renameGroupPrefixOnCabinets(
+  cabinets: Cabinet[],
+  groupId: string,
+  oldGroupName: string,
+  newGroupName: string,
+): Cabinet[] {
+  const oldTrim = oldGroupName.trim();
+  const newTrim = newGroupName.trim();
+  if (!oldTrim || !newTrim || oldTrim === newTrim) return cabinets;
+  const rx = new RegExp(`^${escapeRegExp(oldTrim)}(\\s*-\\s*)`, "i");
+  return cabinets.map((c) => {
+    if (c.groupId !== groupId) return c;
+    if (!rx.test(c.name.trim())) return c;
+    return { ...c, name: c.name.trim().replace(rx, `${newTrim} - `) };
+  });
+}
+
+export function renumberCabinetsInGroup(
+  cabinets: Cabinet[],
+  groupId: string,
+  groups?: CabinetGroup[] | null,
+): { cabinets: Cabinet[]; count: number } {
+  const group = groups?.find((g) => g.id === groupId);
+  if (!group) return { cabinets, count: 0 };
+  const counters = new Map<string, number>();
+  let count = 0;
+  const next = cabinets.map((c) => {
+    if (c.groupId !== groupId) return c;
+    const label = groupCabinetTypeLabel(c.type);
+    const n = (counters.get(label) ?? 0) + 1;
+    counters.set(label, n);
+    count++;
+    const nextName = `${group.name.trim()} - ${label} ${n}`;
+    return nextName === c.name ? c : { ...c, name: nextName };
+  });
+  return { cabinets: next, count };
+}
 
 export function getCabinetGroups(project?: ProjectInfo | null): CabinetGroup[] {
   const raw = project?.cabinetGroups;
@@ -86,5 +256,7 @@ export function resolveCabinetGroupName(
 }
 
 export function formatPartCabLabel(part: Pick<Part, "cabName" | "groupName">): string {
-  return part.groupName ? `[${part.groupName}] ${part.cabName}` : part.cabName;
+  if (!part.groupName) return part.cabName;
+  if (hasGroupNamePrefix(part.cabName, part.groupName)) return part.cabName;
+  return `[${part.groupName}] ${part.cabName}`;
 }
