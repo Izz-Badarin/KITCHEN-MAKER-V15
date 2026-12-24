@@ -195,7 +195,25 @@ var SYNTEC_E60_VERIFIED_MACHINE_ID = "syntec-e60-atc-verified";
 var SYNTEC_E60_ATC_MACHINE_ID = "syntec-e60-atc-12";
 var ATC_DRILL_UNIT_MACHINE_ID = "atc-12-extension-drill-unit";
 var IZZAT_MACHINE_PROFILE_ID = "syntec-izzat-12";
+var IZZAT_T5_DRILL_TOOL_NUMBER = 5;
 var QARNAWI_MACHINE_PROFILE_ID = "syntec-qarnawi-20";
+function createIzzatEmptyT5Slot() {
+  return {
+    toolNumber: IZZAT_T5_DRILL_TOOL_NUMBER,
+    toolId: "TL-05-EMPTY",
+    name: "Empty (Spare)",
+    kind: "router",
+    toolShape: "unknown",
+    holderInfo: "Removed \u2014 holes \u2264 6 mm use T4 (\xD84 mm)",
+    enabled: false,
+    diameter: 0,
+    maxStepDown: 0,
+    stepOverPercent: 30,
+    spindleSpeed: 0,
+    feedRate: 0,
+    plungeRate: 0
+  };
+}
 function buildFullCabinet12ToolRack() {
   const allMat = ["plywood", "mdf", "back"];
   return [
@@ -430,7 +448,9 @@ function createAtcWithDrillUnitPreset(id = ATC_DRILL_UNIT_MACHINE_ID) {
   };
 }
 function createIzzat12ToolPreset(id = IZZAT_MACHINE_PROFILE_ID) {
-  const tools = buildFullCabinet12ToolRack();
+  const tools = buildFullCabinet12ToolRack().map(
+    (t) => t.toolNumber === IZZAT_T5_DRILL_TOOL_NUMBER ? createIzzatEmptyT5Slot() : t
+  );
   const primaryCut = tools.find((t) => t.toolNumber === 4);
   return {
     id,
@@ -458,7 +478,7 @@ function createIzzat12ToolPreset(id = IZZAT_MACHINE_PROFILE_ID) {
       workAreaTravel: "configured",
       toolChangerSlots: "confirmed"
     },
-    machineNotes: "\u0639\u0632\u0627\u062A \u0627\u0628\u0648 \u0631\u064A\u0627\u0634 shared Syntec controller \xB7 1220\xD73050 mm bed \xB7 12-Tool ATC \xB7 Locked Bottom Z0 (Z0.0000 final cut) \xB7 Safe Z25 / Park Z120 / Home X0 Y3050 \xB7 T4 (4.000 mm) default.",
+    machineNotes: "\u0639\u0632\u0627\u062A \u0627\u0628\u0648 \u0631\u064A\u0627\u0634 shared Syntec controller \xB7 1220\xD73050 mm bed \xB7 12-Tool ATC \xB7 Locked Bottom Z0 (Z0.0000 final cut) \xB7 Safe Z70 / Park Z120 / Home X0 Y3050 \xB7 T4 (4.000 mm) handles all holes \u2264 6 mm (incl. \xD84.9 mm shelf/slide & \xD86 mm drawer connectors) \xB7 T5 empty/disabled.",
     postDialectId: "syntec-e60-atc",
     customConfigured: true,
     controller: "syntec-atc",
@@ -571,13 +591,16 @@ var WORKSHOP_165_SNAPSHOT = {
   holeDiameter: 4.9,
   slideHoleDiameter: 4.9,
   railHoleDiameter: 4,
+  railHoleTopOffset1: 70,
+  railHoleTopOffset2: 102,
+  railHoleDepth: 1,
   kickHeight: 115,
   shelfHoleCenter: 39,
   shelfHoleSpacing: 32,
   shelfHolesPerSide: 3,
   shelfFrontSetback: 5,
   shelfIncrease: 0.5,
-  slotWidth: 18.5,
+  slotWidth: 18,
   slotFromFront: 80,
   kickInNesting: true,
   clampHoles: false,
@@ -592,6 +615,9 @@ var QARNAWI_WORKSHOP_SNAPSHOT = {
   holeDiameter: 4.9,
   slideHoleDiameter: 4.9,
   railHoleDiameter: 4,
+  railHoleTopOffset1: 70,
+  railHoleTopOffset2: 102,
+  railHoleDepth: 1,
   kickHeight: 115,
   shelfGapMin: 400,
   shelfGapMax: 450,
@@ -698,7 +724,7 @@ function defaultManufacturingMethods() {
         topPriority: "overpass",
         bottomPriority: "overpass",
         backMode: "applied",
-        carcassDepthMode: "deduct-back-only",
+        carcassDepthMode: "deduct-front-and-back",
         backGrooveDepthMm: 8,
         backRearClearanceMm: 12,
         plinthMode: "separate-box",
@@ -825,7 +851,7 @@ function migrateManufacturingMethods(raw) {
         topPriority: item.structure?.topPriority === "overpass" ? "overpass" : "underpass",
         bottomPriority: item.structure?.bottomPriority === "overpass" ? "overpass" : "underpass",
         backMode: item.structure?.backMode === "grooved" || item.structure?.backMode === "rabbeted" || item.structure?.backMode === "inset" ? item.structure.backMode : "applied",
-        carcassDepthMode: item.structure?.carcassDepthMode === "deduct-back-only" ? "deduct-back-only" : item.structure?.carcassDepthMode === "deduct-front-and-back" ? "deduct-front-and-back" : matchingBuiltin.structure.carcassDepthMode ?? "deduct-front-and-back",
+        carcassDepthMode: item.id === IZZAT_METHOD_ID || item.id === QARNAWI_METHOD_ID || item.id === DEFAULT_METHOD_ID || item.id === WORKSHOP_METHOD_ID ? "deduct-front-and-back" : item.structure?.carcassDepthMode === "deduct-back-only" ? "deduct-back-only" : item.structure?.carcassDepthMode === "deduct-front-and-back" ? "deduct-front-and-back" : matchingBuiltin.structure.carcassDepthMode ?? "deduct-front-and-back",
         backGrooveDepthMm: Number.isFinite(item.structure?.backGrooveDepthMm) ? Math.max(4, Math.min(14, Number(item.structure.backGrooveDepthMm))) : matchingBuiltin.structure.backGrooveDepthMm,
         backRearClearanceMm: Number.isFinite(item.structure?.backRearClearanceMm) ? Math.max(0, Math.min(40, Number(item.structure.backRearClearanceMm))) : matchingBuiltin.structure.backRearClearanceMm,
         plinthMode: item.structure?.plinthMode === "integrated-sides" || item.structure?.plinthMode === "legs" ? item.structure.plinthMode : "separate-box",
@@ -855,7 +881,12 @@ function migrateManufacturingMethods(raw) {
               holeDiameter: rawWs.holeDiameter ?? 4.9,
               slideHoleDiameter: rawWs.slideHoleDiameter ?? 4.9,
               railHoleDiameter: rawWs.railHoleDiameter == null || Math.abs(rawWs.railHoleDiameter - 4.02) < 5e-3 ? 4 : rawWs.railHoleDiameter,
+              railHoleTopOffset1: rawWs.railHoleTopOffset1 ?? 70,
+              railHoleTopOffset2: rawWs.railHoleTopOffset2 ?? 102,
+              railHoleDepth: rawWs.railHoleDepth ?? 1,
               kickHeight: rawWs.kickHeight ?? 115,
+              slotWidth: rawWs.slotWidth == null || rawWs.slotWidth === 18.5 ? 18 : rawWs.slotWidth,
+              slotFromFront: rawWs.slotFromFront ?? 80,
               kickInNesting: true
             }
           };
@@ -868,7 +899,12 @@ function migrateManufacturingMethods(raw) {
               holeDiameter: rawWs.holeDiameter ?? 4.9,
               slideHoleDiameter: rawWs.slideHoleDiameter ?? 4.9,
               railHoleDiameter: rawWs.railHoleDiameter == null || Math.abs(rawWs.railHoleDiameter - 4.02) < 5e-3 ? 4 : rawWs.railHoleDiameter,
+              railHoleTopOffset1: rawWs.railHoleTopOffset1 ?? 70,
+              railHoleTopOffset2: rawWs.railHoleTopOffset2 ?? 102,
+              railHoleDepth: rawWs.railHoleDepth ?? 1,
               kickHeight: rawWs.kickHeight ?? 115,
+              slotWidth: rawWs.slotWidth == null || rawWs.slotWidth === 18.5 ? 18 : rawWs.slotWidth,
+              slotFromFront: rawWs.slotFromFront ?? 80,
               kickInNesting: true
             }
           };
@@ -938,7 +974,7 @@ function methodUsesCustomGeometry(method) {
   const s = method.structure;
   return s.topPriority !== "underpass" || s.bottomPriority !== "underpass" || s.backMode !== "applied" || s.carcassDepthMode === "deduct-back-only" || s.plinthMode !== "separate-box";
 }
-function solveCarcassJoints(cab2, S, method, boxH, frontThkVal, backThkVal) {
+function solveCarcassJoints(cab2, S, method, boxH, _frontThkVal, backThkVal) {
   const T = S.bodyThk;
   const W = cab2.width;
   const insideW = Math.max(40, W - 2 * T);
@@ -946,10 +982,7 @@ function solveCarcassJoints(cab2, S, method, boxH, frontThkVal, backThkVal) {
   const bottomOver = method.structure.bottomPriority === "overpass";
   const backMode = method.structure.backMode;
   const plinthMode = method.structure.plinthMode;
-  const deductFront = method.structure.carcassDepthMode !== "deduct-back-only";
-  const frontDeduction = deductFront && cab2.hasFronts !== false ? frontThkVal : 0;
-  const appliedBackDeduction = backMode === "applied" && cab2.hasBack !== false ? backThkVal : 0;
-  const depthMm = Math.max(40, cab2.depth - frontDeduction - appliedBackDeduction);
+  const depthMm = Math.max(40, cab2.depth);
   const sideH = Math.max(40, boxH - (topOver ? T : 0) - (bottomOver ? T : 0));
   const sideYOffset = bottomOver ? T : 0;
   const topW = topOver ? W : insideW;
@@ -1113,6 +1146,7 @@ var DEFAULT_LABEL_FIELDS = {
   sheetNo: true,
   partNo: true,
   projectName: false,
+  groupName: true,
   cabinetName: true,
   partName: true,
   rotation: true,
@@ -1160,6 +1194,7 @@ function resolveLabelTemplate(raw) {
     sheetNo: rawFields?.sheetNo ?? DEFAULT_LABEL_FIELDS.sheetNo,
     partNo: rawFields?.partNo ?? DEFAULT_LABEL_FIELDS.partNo,
     projectName: rawFields?.projectName ?? DEFAULT_LABEL_FIELDS.projectName,
+    groupName: rawFields?.groupName ?? DEFAULT_LABEL_FIELDS.groupName ?? true,
     cabinetName: rawFields?.cabinetName ?? DEFAULT_LABEL_FIELDS.cabinetName,
     partName: rawFields?.partName ?? DEFAULT_LABEL_FIELDS.partName,
     rotation: rawFields?.rotation ?? DEFAULT_LABEL_FIELDS.rotation,
@@ -1203,6 +1238,7 @@ function resolveLabelTemplate(raw) {
 var DEFAULT_DXF_LABEL_OPTIONS = {
   enabled: true,
   cabName: true,
+  groupName: true,
   partName: true,
   dimensions: true,
   material: true,
@@ -1311,6 +1347,9 @@ function migrateSettings(raw) {
         const merged = { ...fb, ...savedTool ?? {}, toolNumber };
         if (merged.toolNumber === 6 && (merged.toolId === "TL-06-BALL6" || merged.toolShape === "ball-nose" && merged.name === "T6 Ball Nose \xD86mm")) {
           return createFlat6mmT6Slot();
+        }
+        if (profile2.id === IZZAT_MACHINE_PROFILE_ID && merged.toolNumber === 5 && (merged.toolId === "TL-05-DRILL49" || merged.toolId === "TL-05-UP5" || merged.kind === "drill" && Math.abs(merged.diameter - 4.9) <= 0.15 || merged.kind === "router" && merged.toolShape === "upcut" && merged.name === "T5 Upcut Groove \xD85mm" && Math.abs(merged.diameter - 5) <= 0.05)) {
+          return createIzzatEmptyT5Slot();
         }
         return merged;
       });
@@ -1490,9 +1529,14 @@ function migrateSettings(raw) {
     holeToolNumber: savedCncSimulation?.tooling4635MigratedV1 && typeof savedCncSimulation?.holeToolNumber === "number" && savedCncSimulation.holeToolNumber > 0 ? savedCncSimulation.holeToolNumber : void 0,
     drawerGrooveToolNumber: savedCncSimulation?.tooling4635MigratedV1 && typeof savedCncSimulation?.drawerGrooveToolNumber === "number" && savedCncSimulation.drawerGrooveToolNumber > 0 ? savedCncSimulation.drawerGrooveToolNumber : void 0,
     linearGrooveToolNumber: savedCncSimulation?.tooling4635MigratedV1 && typeof savedCncSimulation?.linearGrooveToolNumber === "number" && savedCncSimulation.linearGrooveToolNumber > 0 ? savedCncSimulation.linearGrooveToolNumber : void 0,
-    cutToolNumber: savedCncSimulation?.tooling4635MigratedV1 && typeof savedCncSimulation?.cutToolNumber === "number" && savedCncSimulation.cutToolNumber > 0 ? savedCncSimulation.cutToolNumber : void 0
+    cutToolNumber: savedCncSimulation?.tooling4635MigratedV1 && typeof savedCncSimulation?.cutToolNumber === "number" && savedCncSimulation.cutToolNumber > 0 ? savedCncSimulation.cutToolNumber : void 0,
+    shelfDrawerHoleToolChoice: "t4"
   };
+  base.edgeBandDeductionEnabled = base.edgeBandDeductionEnabled === true;
+  base.edgeBandThicknessMm = typeof base.edgeBandThicknessMm === "number" && Number.isFinite(base.edgeBandThicknessMm) && base.edgeBandThicknessMm >= 0 && base.edgeBandThicknessMm <= 5 ? Math.round(base.edgeBandThicknessMm * 100) / 100 : 1;
   for (const profile2 of base.machineProfiles) {
+    profile2.kerfOffsetMm = typeof profile2.kerfOffsetMm === "number" && Number.isFinite(profile2.kerfOffsetMm) ? Math.max(-0.5, Math.min(0.5, Math.round(profile2.kerfOffsetMm * 100) / 100)) : 0;
+    profile2.holeDiameterOffsetMm = typeof profile2.holeDiameterOffsetMm === "number" && Number.isFinite(profile2.holeDiameterOffsetMm) ? Math.max(-0.5, Math.min(0.5, Math.round(profile2.holeDiameterOffsetMm * 100) / 100)) : 0;
     let activeCutTool = profile2.tools.find(
       (tool) => tool.toolNumber === profile2.activeCutToolNumber && tool.enabled && tool.kind === "router"
     );
@@ -1727,12 +1771,53 @@ function migrateSettings(raw) {
     base.kickInNesting = true;
   }
   if (base.activeMethodId === IZZAT_METHOD_ID || base.activeMethodId === QARNAWI_METHOD_ID) {
-    base.holeDiameter = 4.9;
-    base.slideHoleDiameter = 4.9;
+    if (raw?.holeDiameter == null || !Number.isFinite(raw.holeDiameter) || raw.holeDiameter <= 0) {
+      base.holeDiameter = 4.9;
+    }
+    if (raw?.slideHoleDiameter == null || !Number.isFinite(raw.slideHoleDiameter) || raw.slideHoleDiameter <= 0) {
+      base.slideHoleDiameter = 4.9;
+    }
     base.railHoleDiameter = raw?.railHoleDiameter == null || Math.abs(raw.railHoleDiameter - 4.02) < 5e-3 ? 4 : raw.railHoleDiameter;
     if (raw?.kickHeight == null || raw.kickHeight === 100) base.kickHeight = 115;
+    if (raw?.slotWidth == null || raw.slotWidth === 18.5) base.slotWidth = 18;
+  }
+  if (raw?.shelfPinDepth == null || !Number.isFinite(raw.shelfPinDepth) || raw.shelfPinDepth <= 0) {
+    base.shelfPinDepth = 12;
+  }
+  if (raw?.slideHoleDepth == null || !Number.isFinite(raw.slideHoleDepth) || raw.slideHoleDepth <= 0) {
+    base.slideHoleDepth = 12;
+  }
+  if (raw?.drawerCornerHoleDepth == null || !Number.isFinite(raw.drawerCornerHoleDepth) || raw.drawerCornerHoleDepth <= 0) {
+    base.drawerCornerHoleDepth = 10;
+  }
+  if (raw?.linearSlotOverhangMm == null || !Number.isFinite(raw.linearSlotOverhangMm) || raw.linearSlotOverhangMm < 0) {
+    base.linearSlotOverhangMm = 3;
+  }
+  if (raw?.drawerGrooveOverhangMm == null || !Number.isFinite(raw.drawerGrooveOverhangMm) || raw.drawerGrooveOverhangMm < 0) {
+    base.drawerGrooveOverhangMm = 3;
+  }
+  if (raw?.drawerSideLengthMode !== "auto" && raw?.drawerSideLengthMode !== "boxDepth" && raw?.drawerSideLengthMode !== "slidePlusExtra") {
+    base.drawerSideLengthMode = "auto";
+  }
+  if (raw?.drawerSideExtraLengthMm == null || !Number.isFinite(raw.drawerSideExtraLengthMm)) {
+    base.drawerSideExtraLengthMm = 25;
+  }
+  if (raw?.edgeBandDeductionEnabled == null) {
+    base.edgeBandDeductionEnabled = false;
+  }
+  if (raw?.edgeBandThicknessMm == null || !Number.isFinite(raw.edgeBandThicknessMm) || raw.edgeBandThicknessMm < 0) {
+    base.edgeBandThicknessMm = 1;
   }
   if (raw?.railHoleDiameter == null || Math.abs(raw.railHoleDiameter - 4.02) < 5e-3) base.railHoleDiameter = 4;
+  if (raw?.railHoleTopOffset1 == null || !Number.isFinite(raw.railHoleTopOffset1) || raw.railHoleTopOffset1 < 8) {
+    base.railHoleTopOffset1 = 70;
+  }
+  if (raw?.railHoleTopOffset2 == null || !Number.isFinite(raw.railHoleTopOffset2) || raw.railHoleTopOffset2 < 8) {
+    base.railHoleTopOffset2 = 102;
+  }
+  if (raw?.railHoleDepth == null || !Number.isFinite(raw.railHoleDepth) || raw.railHoleDepth <= 0) {
+    base.railHoleDepth = 1;
+  }
   if (raw?.cncSimulation?.grooveDepth == null || raw.cncSimulation.grooveDepth === 6) {
     base.cncSimulation.grooveDepth = 10;
   }
@@ -1752,6 +1837,7 @@ function migrateSettings(raw) {
   base.dxfLabelOptions = {
     enabled: rawDxf?.enabled ?? DEFAULT_DXF_LABEL_OPTIONS.enabled,
     cabName: rawDxf?.cabName ?? DEFAULT_DXF_LABEL_OPTIONS.cabName,
+    groupName: rawDxf?.groupName ?? DEFAULT_DXF_LABEL_OPTIONS.groupName ?? true,
     partName: rawDxf?.partName ?? DEFAULT_DXF_LABEL_OPTIONS.partName,
     dimensions: rawDxf?.dimensions ?? DEFAULT_DXF_LABEL_OPTIONS.dimensions,
     material: rawDxf?.material ?? DEFAULT_DXF_LABEL_OPTIONS.material,
@@ -1775,6 +1861,9 @@ var DEFAULT_SETTINGS = {
   holeDiameter: 4.9,
   slideHoleDiameter: 4.9,
   railHoleDiameter: 4,
+  railHoleTopOffset1: 70,
+  railHoleTopOffset2: 102,
+  railHoleDepth: 1,
   shelfGapMin: 300,
   shelfGapMax: 350,
   shelfGapTarget: 325,
@@ -1838,6 +1927,7 @@ var DEFAULT_SETTINGS = {
   hiddenFrontInset: 30,
   kickInNesting: true,
   kickFitExistingSheets: true,
+  spareKickFillEnabled: true,
   qarnawiSpareKick115Fill: true,
   clampHoles: true,
   plyMaterials: defaultPlyMaterials(),
@@ -1935,7 +2025,16 @@ var DEFAULT_SETTINGS = {
   offcutLibrary: [],
   useSavedOffcuts: false,
   dxfLabelOptions: { ...DEFAULT_DXF_LABEL_OPTIONS },
-  labelTemplate: { ...DEFAULT_LABEL_TEMPLATE, fields: { ...DEFAULT_LABEL_FIELDS } }
+  labelTemplate: { ...DEFAULT_LABEL_TEMPLATE, fields: { ...DEFAULT_LABEL_FIELDS } },
+  edgeBandDeductionEnabled: false,
+  edgeBandThicknessMm: 1,
+  shelfPinDepth: 12,
+  slideHoleDepth: 12,
+  drawerCornerHoleDepth: 10,
+  linearSlotOverhangMm: 3,
+  drawerGrooveOverhangMm: 3,
+  drawerSideLengthMode: "auto",
+  drawerSideExtraLengthMm: 25
 };
 function wastePctOf(S) {
   const v = Number(S?.bomWastePct);
@@ -2247,20 +2346,20 @@ var mkColumn = (p) => ({
   ...p
 });
 var TYPE_META = {
-  custom: { label: "Custom Cabinet", desc: "Blank cabinet \u2014 configure everything", dims: [600, 720, 560], kick: true, kitchen: false },
-  base: { label: "Base Unit", desc: "Floor unit with toe kick", dims: [600, 720, 560], kick: true, kitchen: true },
-  doorBase: { label: "Door Base", desc: "Floor unit with double doors and shelf", dims: [600, 720, 560], kick: true, kitchen: true },
-  sinkBase: { label: "Sink Base", desc: "Double-door floor unit with clear interior", dims: [900, 720, 560], kick: true, kitchen: true },
-  cooktopBase: { label: "Cooktop Drawer Base", desc: "Shallow top drawer and two deep drawers", dims: [800, 720, 560], kick: true, kitchen: true },
-  wall: { label: "Wall Unit", desc: "No kick, wall hung", dims: [600, 720, 350], kick: false, kitchen: true },
-  openWall: { label: "Open Wall Shelves", desc: "Wall-mounted open shelving", dims: [600, 720, 350], kick: false, kitchen: true },
-  tall: { label: "Tall Unit", desc: "Pantry / oven housing", dims: [600, 2100, 560], kick: true, kitchen: true },
-  fridgeHousing: { label: "Refrigerator Housing", desc: "Full-height appliance opening with top storage", dims: [900, 2100, 650], kick: true, kitchen: true },
-  cornerBase: { label: "Corner Base", desc: "5-sided pentagon footprint", dims: [900, 720, 900], kick: true, kitchen: true },
-  cornerWall: { label: "Corner Wall", desc: "5-sided, wall hung", dims: [700, 720, 700], kick: false, kitchen: true },
-  baseDoorFixed: { label: "Base + Door & Fixed", desc: "Door over fixed panel", dims: [600, 720, 560], kick: true, kitchen: false },
-  L: { label: "L Cabinet", desc: "Side panels notched at top-front corner", dims: [600, 720, 560], kick: true, kitchen: true },
-  C: { label: "C Cabinet", desc: "Side panels with top + mid notches", dims: [600, 720, 560], kick: true, kitchen: true }
+  custom: { label: "Custom", desc: "Flexible blank cabinet \u2014 build any layout", dims: [600, 720, 560], kick: true, kitchen: false },
+  base: { label: "Bottom", desc: "Floor cabinet with toe kick", dims: [600, 720, 560], kick: true, kitchen: true },
+  doorBase: { label: "Bottom (Doors)", desc: "Floor cabinet with double doors and shelf", dims: [600, 720, 560], kick: true, kitchen: true },
+  sinkBase: { label: "Sink", desc: "Bottom sink cabinet with clear plumbing space", dims: [900, 720, 560], kick: true, kitchen: true },
+  cooktopBase: { label: "Cooktop", desc: "Bottom drawer unit for stove or cooktop", dims: [800, 720, 560], kick: true, kitchen: true },
+  wall: { label: "Top", desc: "Wall-hung upper cabinet (no toe kick)", dims: [600, 720, 350], kick: false, kitchen: true },
+  openWall: { label: "Top (Open Shelf)", desc: "Wall-hung open shelving unit", dims: [600, 720, 350], kick: false, kitchen: true },
+  tall: { label: "Tall", desc: "Full-height pantry or oven tower", dims: [600, 2100, 560], kick: true, kitchen: true },
+  fridgeHousing: { label: "Fridge", desc: "Full-height fridge enclosure with top storage", dims: [900, 2100, 650], kick: true, kitchen: true },
+  cornerBase: { label: "Corner Bottom", desc: "5-sided floor corner cabinet", dims: [900, 720, 900], kick: true, kitchen: true },
+  cornerWall: { label: "Corner Top", desc: "5-sided wall-hung corner cabinet", dims: [700, 720, 700], kick: false, kitchen: true },
+  baseDoorFixed: { label: "Bottom (Door + Fixed)", desc: "Bottom cabinet with door over fixed panel", dims: [600, 720, 560], kick: true, kitchen: false },
+  L: { label: "L-Notch", desc: "Side panels notched at top-front corner", dims: [600, 720, 560], kick: true, kitchen: true },
+  C: { label: "C-Notch", desc: "Side panels with top and mid notches", dims: [600, 720, 560], kick: true, kitchen: true }
 };
 var DEFAULT_CUTS = {
   lCutW: 27,
@@ -2447,21 +2546,29 @@ var SETTINGS_META = [
   { key: "hiddenFrontInset", label: "Hidden drawer front inlay depth", unit: "mm", group: "Construction" },
   { key: "bitDiameter", label: "Router bit diameter", unit: "mm", group: "Drilling" },
   { key: "holeDiameter", label: "Shelf pin hole diameter", unit: "mm", group: "Drilling" },
+  { key: "shelfPinDepth", label: "Shelf pin hole depth", unit: "mm", group: "Drilling" },
   { key: "slideHoleDiameter", label: "Drawer slide hole diameter", unit: "mm", group: "Drilling" },
+  { key: "slideHoleDepth", label: "Drawer slide hole depth", unit: "mm", group: "Drilling" },
   { key: "railHoleDiameter", label: "Hanging rail hanger hole diameter", unit: "mm", group: "Drilling" },
+  { key: "railHoleTopOffset1", label: "Hanging rail hole 1 offset from top", unit: "mm", group: "Drilling" },
+  { key: "railHoleTopOffset2", label: "Hanging rail hole 2 offset from top", unit: "mm", group: "Drilling" },
+  { key: "railHoleDepth", label: "Hanging rail hole depth", unit: "mm", group: "Drilling" },
   { key: "grooveWidth", label: "Drawer groove width", unit: "mm", group: "Drilling" },
   { key: "grooveFromBottom", label: "Groove distance from bottom", unit: "mm", group: "Drilling" },
   { key: "grooveShorter", label: "Groove shorter than slider by", unit: "mm", group: "Drilling" },
+  { key: "drawerGrooveOverhangMm", label: "Drawer bottom groove overhang (per end)", unit: "mm", group: "Drilling" },
   { key: "slotWidth", label: "Linear slot width (side panels)", unit: "mm", group: "Drilling" },
   { key: "slotFromFront", label: "Linear slot center from front edge", unit: "mm", group: "Drilling" },
+  { key: "linearSlotOverhangMm", label: "Linear side slot overhang (per end)", unit: "mm", group: "Drilling" },
   { key: "drawerHoleYStart", label: "First drawer slide-hole Y (from bottom)", unit: "mm", group: "Drilling" },
   { key: "drawerHoleYStep", label: "Drawer slide-hole Y step", unit: "mm", group: "Drilling" },
   { key: "kitchenHoleYStart", label: "Kitchen drawer \u2014 first slide-hole Y (from bottom)", unit: "mm", group: "Kitchen drawer" },
   { key: "kitchenHoleLastOffset", label: "Kitchen drawer \u2014 last slide-hole offset", unit: "mm", group: "Kitchen drawer" },
-  { key: "drawerBoxFrontDeduct", label: "Drawer box width \u2212 front (divider)", unit: "mm", group: "Drilling" },
-  { key: "drawerBoxBackDeduct", label: "Drawer box width \u2212 back", unit: "mm", group: "Drilling" },
-  { key: "drawerBoxHiddenExtra", label: "Drawer box width \u2212 extra (hidden)", unit: "mm", group: "Drilling" },
-  { key: "drawerBoxDepthFix", label: "Drawer box depth = slide \u2212 offset", unit: "mm", group: "Drilling" },
+  { key: "drawerBoxFrontDeduct", label: "Drawer box width \u2212 front (divider)", unit: "mm", group: "Drawer construction" },
+  { key: "drawerBoxBackDeduct", label: "Drawer box width \u2212 back", unit: "mm", group: "Drawer construction" },
+  { key: "drawerBoxHiddenExtra", label: "Drawer box width \u2212 extra (hidden)", unit: "mm", group: "Drawer construction" },
+  { key: "drawerBoxDepthFix", label: "Drawer box depth = slide \u2212 offset", unit: "mm", group: "Drawer construction" },
+  { key: "drawerSideExtraLengthMm", label: "Drawer side extra length (slide + mm)", unit: "mm", group: "Drawer construction" },
   { key: "drawerBottomThk", label: "Drawer bottom sheet thickness", unit: "mm", group: "Drawer construction" },
   { key: "drawerSideHeightDeduct", label: "Drawer side height deduction from front", unit: "mm", group: "Drawer construction" },
   { key: "drawerFrontBackHeightDeduct", label: "Drawer front/back height deduction from side", unit: "mm", group: "Drawer construction" },
@@ -2473,6 +2580,7 @@ var SETTINGS_META = [
   { key: "drawerBottomWidthExtra", label: "Drawer bottom width extra", unit: "mm", group: "Drawer construction" },
   { key: "drawerCornerHoleOffset", label: "Drawer connector hole inset", unit: "mm", group: "Drawer construction" },
   { key: "drawerCornerHoleDiameter", label: "Drawer connector hole diameter", unit: "mm", group: "Drawer construction" },
+  { key: "drawerCornerHoleDepth", label: "Drawer connector hole depth", unit: "mm", group: "Drawer construction" },
   { key: "kitchenDrawerBottomWidthDeduct", label: "Kitchen drawer bottom width deduction", unit: "mm", group: "Drawer construction" },
   { key: "kitchenDrawerBackWidthDeduct", label: "Kitchen drawer back width deduction", unit: "mm", group: "Drawer construction" },
   { key: "kitchenDrawerHiddenExtra", label: "Kitchen hidden drawer extra width deduction", unit: "mm", group: "Drawer construction" },
@@ -2502,6 +2610,7 @@ var SETTINGS_META = [
   { key: "doorGap", label: "Front reveal gap", unit: "mm", group: "Construction" },
   { key: "sheetMargin", label: "Sheet edge margin", unit: "mm", group: "Nesting" },
   { key: "partClearance", label: "Part clearance (kerf)", unit: "mm", group: "Nesting" },
+  { key: "edgeBandThicknessMm", label: "Edge-band tape thickness deduction", unit: "mm", group: "Nesting" },
   { key: "maxSheets", label: "Max sheets per material", unit: "n", group: "Nesting" },
   { key: "timeBudget", label: "Optimizer time budget", unit: "s/group", group: "Nesting" },
   { key: "sheetFullThreshold", label: "Sheet full threshold (0\u20131)", unit: "ratio", group: "Nesting" },
@@ -2635,6 +2744,567 @@ function assignDrawerProfile(id, settings2) {
   return { profileId: profile2.id, profileSnapshot: snapshot, pinnedProfileId: profile2.id, pinnedProfileSig: profileSignature(profile2) };
 }
 
+// src/lib/cabinetGroups.ts
+function buildGroupByIdMap(groups) {
+  const map = /* @__PURE__ */ new Map();
+  if (!groups) return map;
+  for (const g of groups) {
+    if (g && g.id) map.set(g.id, g);
+  }
+  return map;
+}
+function buildGroupNameByCabId(cabs, groups) {
+  const out = /* @__PURE__ */ new Map();
+  if (!groups || groups.length === 0) return out;
+  const byId = buildGroupByIdMap(groups);
+  for (const cab2 of cabs) {
+    if (!cab2.groupId) continue;
+    const grp = byId.get(cab2.groupId);
+    if (grp) {
+      out.set(cab2.id, { groupId: grp.id, groupName: grp.name });
+    }
+  }
+  return out;
+}
+function stampPartGroups(parts, cabs, groups) {
+  if (!groups || groups.length === 0) return parts;
+  const byCab = buildGroupNameByCabId(cabs, groups);
+  if (byCab.size === 0) return parts;
+  return parts.map((p) => {
+    const info = byCab.get(p.cabId);
+    if (!info) return p;
+    return { ...p, groupId: info.groupId, groupName: info.groupName };
+  });
+}
+
+// src/lib/cornerGeometry.ts
+var CORNER_MIN_VERTICES = 3;
+var CORNER_STYLE_META = {
+  diagonal: {
+    id: "diagonal",
+    label: "Diagonal",
+    shortDesc: "45\xB0 front door, optional back chamfer",
+    sidesHint: "5\u20136 sides",
+    isBlindBox: false,
+    supportsBackChamfer: true,
+    defaultHardware: "none"
+  },
+  lazySusan: {
+    id: "lazySusan",
+    label: "Lazy Susan",
+    shortDesc: "L-corner with bi-fold door & pie tray",
+    sidesHint: "6\u20137 sides",
+    isBlindBox: false,
+    supportsBackChamfer: true,
+    defaultHardware: "lazySusanPie"
+  },
+  magic: {
+    id: "magic",
+    label: "Magic",
+    shortDesc: "90\xB0 L-corner, optional back chamfer",
+    sidesHint: "6\u20137 sides",
+    isBlindBox: false,
+    supportsBackChamfer: true,
+    defaultHardware: "magicBasket"
+  },
+  blindBase: {
+    id: "blindBase",
+    label: "Blind Base",
+    shortDesc: 'Fixed blind panel + 12/15/18" door',
+    sidesHint: "4-sided box",
+    isBlindBox: true,
+    supportsBackChamfer: false,
+    defaultHardware: "none"
+  },
+  leMans: {
+    id: "leMans",
+    label: "LeMans",
+    shortDesc: "Blind box with curved kidney pull-out",
+    sidesHint: "4-sided box",
+    isBlindBox: true,
+    supportsBackChamfer: false,
+    defaultHardware: "leMansKidney"
+  },
+  custom: {
+    id: "custom",
+    label: "Custom",
+    shortDesc: "Free-draw any 3\u201312 sided polygon",
+    sidesHint: "3\u201312 sides",
+    isBlindBox: false,
+    supportsBackChamfer: false,
+    defaultHardware: "none"
+  }
+};
+var r1 = (n) => Math.round(n * 10) / 10;
+function polygonSignedArea(pts) {
+  let s = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const [x1, y1] = pts[i];
+    const [x2, y2] = pts[(i + 1) % pts.length];
+    s += x1 * y2 - x2 * y1;
+  }
+  return s / 2;
+}
+function polygonArea(pts) {
+  return Math.abs(polygonSignedArea(pts));
+}
+function polygonBounds(pts) {
+  if (pts.length === 0) return { minX: 0, minY: 0, maxX: 0, maxY: 0, w: 0, d: 0 };
+  let minX = pts[0][0];
+  let maxX = pts[0][0];
+  let minY = pts[0][1];
+  let maxY = pts[0][1];
+  for (let i = 1; i < pts.length; i++) {
+    const [x, y] = pts[i];
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  }
+  return { minX, minY, maxX, maxY, w: r1(maxX - minX), d: r1(maxY - minY) };
+}
+function normalizeOutline(pts) {
+  if (pts.length < 3) return { outline: pts.map(([x, y]) => [r1(x), r1(y)]), w: 0, d: 0 };
+  const b = polygonBounds(pts);
+  let out = pts.map(([x, y]) => [r1(x - b.minX), r1(y - b.minY)]);
+  if (polygonSignedArea(out) < 0) out = out.reverse();
+  const b2 = polygonBounds(out);
+  return { outline: out, w: b2.w, d: b2.d };
+}
+function flipOutlineX(pts) {
+  const b = polygonBounds(pts);
+  const flipped = pts.map(([x, y]) => [r1(b.maxX - (x - b.minX)), r1(y)]);
+  return normalizeOutline(flipped).outline;
+}
+function edgeLengths(pts) {
+  const out = [];
+  for (let i = 0; i < pts.length; i++) {
+    const [x1, y1] = pts[i];
+    const [x2, y2] = pts[(i + 1) % pts.length];
+    out.push(r1(Math.hypot(x2 - x1, y2 - y1)));
+  }
+  return out;
+}
+function backClearanceToFrontDiag(px, py, W, D, retW, retD) {
+  const dx = W - retW;
+  const dy = retD - D;
+  const len = Math.hypot(dx, dy);
+  if (len < 1e-6) return 0;
+  return ((px - retW) * dy - (py - D) * dx) / len;
+}
+function computeCornerCalcSummary(spec) {
+  const isL = spec.style === "lazySusan" || spec.style === "magic";
+  const minWall = isL ? 260 : 120;
+  const minRet = isL ? 100 : 40;
+  const totalLeftMm = Math.max(minWall, Math.round(spec.backLeftMm));
+  const totalRightMm = Math.max(minWall, Math.round(spec.backRightMm));
+  const retLeftRaw = spec.returnDepthLeftMm ?? spec.returnDepthMm;
+  const retRightRaw = spec.returnDepthRightMm ?? spec.returnDepthMm;
+  const returnLeftMm = Math.max(minRet, Math.min(totalRightMm - 20, Math.round(retLeftRaw)));
+  const returnRightMm = Math.max(minRet, Math.min(totalLeftMm - 20, Math.round(retRightRaw)));
+  const rawCutL = spec.backLeftStraightMm !== void 0 ? totalLeftMm - spec.backLeftStraightMm : spec.backChamferMm;
+  const rawCutR = spec.backRightStraightMm !== void 0 ? totalRightMm - spec.backRightStraightMm : spec.backChamferMm;
+  const maxCutL = isL ? Math.max(0, totalLeftMm - returnRightMm - 20) : Math.max(0, totalLeftMm - 20);
+  const maxCutR = isL ? Math.max(0, totalRightMm - returnLeftMm - 20) : Math.max(0, totalRightMm - 20);
+  const cutbackLeftMm = Math.max(0, Math.min(maxCutL, Math.round(rawCutL)));
+  const cutbackRightMm = Math.max(0, Math.min(maxCutR, Math.round(rawCutR)));
+  const straightLeftMm = totalLeftMm - cutbackLeftMm;
+  const straightRightMm = totalRightMm - cutbackRightMm;
+  const hasBackChamfer = cutbackLeftMm > 0 || cutbackRightMm > 0;
+  const autoSide5Mm = r1(Math.hypot(totalRightMm - returnLeftMm, totalLeftMm - returnRightMm));
+  const autoSide6Mm = hasBackChamfer ? r1(Math.hypot(cutbackRightMm, cutbackLeftMm)) : 0;
+  let diagonalClearanceMm = 999;
+  let hasOverlapWarning = false;
+  if (!isL && spec.style === "diagonal") {
+    const c1 = backClearanceToFrontDiag(0, hasBackChamfer ? cutbackLeftMm : 0, totalRightMm, totalLeftMm, returnLeftMm, returnRightMm);
+    const c2 = backClearanceToFrontDiag(hasBackChamfer ? cutbackRightMm : 0, 0, totalRightMm, totalLeftMm, returnLeftMm, returnRightMm);
+    diagonalClearanceMm = r1(Math.min(c1, c2));
+    hasOverlapWarning = diagonalClearanceMm < 20;
+  }
+  const sideCount = isL ? hasBackChamfer ? 7 : 6 : spec.style === "diagonal" ? hasBackChamfer ? 6 : 5 : 4;
+  return {
+    totalLeftMm,
+    totalRightMm,
+    straightLeftMm,
+    straightRightMm,
+    cutbackLeftMm,
+    cutbackRightMm,
+    returnLeftMm,
+    returnRightMm,
+    hasBackChamfer,
+    autoSide5Mm,
+    autoSide6Mm,
+    diagonalClearanceMm,
+    hasOverlapWarning,
+    isE3Manual: spec.manualSide3Mm !== void 0 && spec.manualSide3Mm > 0,
+    isE6Manual: spec.manualSide6Mm !== void 0 && spec.manualSide6Mm > 0,
+    sideCount
+  };
+}
+function buildDiagonalOutline(backLeftMm, backRightMm, returnDepthMm, backChamferMm = 0, opts) {
+  const W = Math.max(120, backRightMm);
+  const D = Math.max(120, backLeftMm);
+  const retW = Math.max(40, Math.min(W - 20, opts?.returnLeftMm ?? returnDepthMm));
+  const retD = Math.max(40, Math.min(D - 20, opts?.returnRightMm ?? returnDepthMm));
+  const maxCutL = Math.max(0, D - 20);
+  const maxCutR = Math.max(0, W - 20);
+  const cL = Math.max(0, Math.min(maxCutL, Math.round(opts?.cutbackLeftMm ?? backChamferMm)));
+  const cR = Math.max(0, Math.min(maxCutR, Math.round(opts?.cutbackRightMm ?? backChamferMm)));
+  const pts = [];
+  if (cL > 0 || cR > 0) {
+    pts.push([cR, 0], [W, 0], [W, retD], [retW, D], [0, D]);
+    if (cL > 0) pts.push([0, cL]);
+  } else {
+    pts.push([0, 0], [W, 0], [W, retD], [retW, D], [0, D]);
+  }
+  return normalizeOutline(pts).outline;
+}
+function buildLCornerOutline(backLeftMm, backRightMm, returnDepthMm, backChamferMm = 0, opts) {
+  const W = Math.max(260, backRightMm);
+  const D = Math.max(260, backLeftMm);
+  const retW = Math.max(100, Math.min(W - 80, opts?.returnLeftMm ?? returnDepthMm));
+  const retD = Math.max(100, Math.min(D - 80, opts?.returnRightMm ?? returnDepthMm));
+  const maxCutL = Math.max(0, D - retD - 20);
+  const maxCutR = Math.max(0, W - retW - 20);
+  const cL = Math.max(0, Math.min(maxCutL, Math.round(opts?.cutbackLeftMm ?? backChamferMm)));
+  const cR = Math.max(0, Math.min(maxCutR, Math.round(opts?.cutbackRightMm ?? backChamferMm)));
+  const pts = [];
+  if (cL > 0 || cR > 0) {
+    pts.push([cR, 0], [W, 0], [W, retD], [retW, retD], [retW, D], [0, D]);
+    if (cL > 0) pts.push([0, cL]);
+  } else {
+    pts.push([0, 0], [W, 0], [W, retD], [retW, retD], [retW, D], [0, D]);
+  }
+  return normalizeOutline(pts).outline;
+}
+function buildRectCornerOutline(widthMm, depthMm) {
+  const W = Math.max(200, widthMm);
+  const D = Math.max(200, depthMm);
+  return [
+    [0, 0],
+    [W, 0],
+    [W, D],
+    [0, D]
+  ];
+}
+function buildOutlineFromSpec(spec) {
+  const calc = computeCornerCalcSummary(spec);
+  let pts;
+  switch (spec.style) {
+    case "diagonal":
+      pts = buildDiagonalOutline(calc.totalLeftMm, calc.totalRightMm, spec.returnDepthMm, spec.backChamferMm, {
+        cutbackLeftMm: calc.cutbackLeftMm,
+        cutbackRightMm: calc.cutbackRightMm,
+        returnLeftMm: calc.returnLeftMm,
+        returnRightMm: calc.returnRightMm
+      });
+      break;
+    case "lazySusan":
+    case "magic":
+      pts = buildLCornerOutline(calc.totalLeftMm, calc.totalRightMm, spec.returnDepthMm, spec.backChamferMm, {
+        cutbackLeftMm: calc.cutbackLeftMm,
+        cutbackRightMm: calc.cutbackRightMm,
+        returnLeftMm: calc.returnLeftMm,
+        returnRightMm: calc.returnRightMm
+      });
+      break;
+    case "blindBase":
+    case "leMans":
+      pts = buildRectCornerOutline(spec.backRightMm, spec.returnDepthMm);
+      break;
+    case "custom":
+      if (spec.customOutline && spec.customOutline.length >= CORNER_MIN_VERTICES) {
+        pts = normalizeOutline(spec.customOutline).outline;
+      } else {
+        pts = buildDiagonalOutline(calc.totalLeftMm, calc.totalRightMm, spec.returnDepthMm, spec.backChamferMm, {
+          cutbackLeftMm: calc.cutbackLeftMm,
+          cutbackRightMm: calc.cutbackRightMm,
+          returnLeftMm: calc.returnLeftMm,
+          returnRightMm: calc.returnRightMm
+        });
+      }
+      break;
+  }
+  if (spec.style !== "custom" && spec.hand === "right") {
+    pts = flipOutlineX(pts);
+  }
+  return pts;
+}
+function legacyPentagonOutline(w, h, K) {
+  return [
+    [0, 0],
+    [w, 0],
+    [w, K],
+    [K, h],
+    [0, h]
+  ];
+}
+function resolveCornerGeometry(cab2) {
+  const spec = cab2.cornerSpec;
+  if (!spec) {
+    const W = cab2.width;
+    const D = cab2.depth;
+    const K = Math.min(220, Math.round(Math.min(W, D) * 0.32));
+    const outline2 = legacyPentagonOutline(W, D, K);
+    const Ld = Math.round(Math.hypot(W - K, D - K));
+    return {
+      isLegacy: true,
+      style: "diagonal",
+      hand: "left",
+      outline: outline2,
+      w: W,
+      d: D,
+      sideCount: 5,
+      syncScope: "full",
+      doorSegment: { x1: W, y1: K, x2: K, y2: D, widthMm: Ld },
+      doorSegment2: null,
+      wallEdges: [
+        { label: "Back panel R (wall)", lengthMm: W, p1: [0, 0], p2: [W, 0], kind: "structural" },
+        { label: "Back panel L (wall)", lengthMm: D, p1: [0, D], p2: [0, 0], kind: "structural" }
+      ],
+      returnEdges: [],
+      edgeRoles: ["structural", "structural", "door", "structural", "structural"],
+      hardwareOverlay: "none",
+      lazySusanSpindleHole: false,
+      blindInfo: null
+    };
+  }
+  const rawOutline = buildOutlineFromSpec(spec);
+  const { outline, w, d } = normalizeOutline(rawOutline);
+  const lengths = edgeLengths(outline);
+  const hand = spec.hand;
+  const isBlind = spec.style === "blindBase" || spec.style === "leMans";
+  let doorSegment = null;
+  let doorSegment2 = null;
+  let wallEdges = [];
+  let returnEdges = [];
+  let edgeRoles = outline.map(() => "door");
+  let blindInfo = null;
+  const calc = computeCornerCalcSummary(spec);
+  if (spec.style === "diagonal") {
+    const { cutbackLeftMm: cL, cutbackRightMm: cR, returnLeftMm: retW, returnRightMm: retD } = calc;
+    const hasChamfer = cL > 0 || cR > 0;
+    if (hand === "left") {
+      const p1 = [w, retD];
+      const p2 = [retW, d];
+      doorSegment = { x1: p1[0], y1: p1[1], x2: p2[0], y2: p2[1], widthMm: Math.round(Math.hypot(p2[0] - p1[0], p2[1] - p1[1])) };
+      returnEdges = [
+        { label: "Side panel e2 (return R)", lengthMm: Math.round(retD), p1: [w, 0], p2: [w, retD], side: "R" },
+        { label: "Side panel e4 (return L)", lengthMm: Math.round(retW), p1: [retW, d], p2: [0, d], side: "L" }
+      ];
+      if (hasChamfer) {
+        wallEdges = [
+          { label: "Wall panel e1 (back R)", lengthMm: Math.round(w - cR), p1: [cR, 0], p2: [w, 0], kind: "structural", buttDeductT: true },
+          { label: "Wall panel e5 (back L)", lengthMm: Math.round(d - cL), p1: [0, d], p2: [0, cL], kind: "structural", buttDeductT: true },
+          { label: "Back veneer e6 (chamfer)", lengthMm: Math.round(Math.hypot(cR, cL)), p1: [0, cL], p2: [cR, 0], kind: "backVeneer" }
+        ];
+        edgeRoles = outline.length === 6 ? ["structural", "structural", "door", "structural", "structural", "backVeneer"] : outline.map((_, i) => i === 2 ? "door" : "structural");
+      } else {
+        wallEdges = [
+          { label: "Back veneer R (wall)", lengthMm: Math.round(w), p1: [0, 0], p2: [w, 0], kind: "backVeneer" },
+          { label: "Back veneer L (wall)", lengthMm: Math.round(d), p1: [0, d], p2: [0, 0], kind: "backVeneer" }
+        ];
+        edgeRoles = ["backVeneer", "structural", "door", "structural", "backVeneer"];
+      }
+    } else {
+      const p1 = [w - retW, d];
+      const p2 = [0, retD];
+      doorSegment = { x1: p1[0], y1: p1[1], x2: p2[0], y2: p2[1], widthMm: Math.round(Math.hypot(p2[0] - p1[0], p2[1] - p1[1])) };
+      returnEdges = [
+        { label: "Side panel e2 (return L)", lengthMm: Math.round(retD), p1: [0, retD], p2: [0, 0], side: "L" },
+        { label: "Side panel e4 (return R)", lengthMm: Math.round(retW), p1: [w, d], p2: [w - retW, d], side: "R" }
+      ];
+      if (hasChamfer) {
+        wallEdges = [
+          { label: "Wall panel e1 (back L)", lengthMm: Math.round(w - cR), p1: [0, 0], p2: [w - cR, 0], kind: "structural", buttDeductT: true },
+          { label: "Wall panel e5 (back R)", lengthMm: Math.round(d - cL), p1: [w, cL], p2: [w, d], kind: "structural", buttDeductT: true },
+          { label: "Back veneer e6 (chamfer)", lengthMm: Math.round(Math.hypot(cR, cL)), p1: [w - cR, 0], p2: [w, cL], kind: "backVeneer" }
+        ];
+        edgeRoles = outline.length === 6 ? ["structural", "structural", "door", "structural", "structural", "backVeneer"] : outline.map((_, i) => i === 2 ? "door" : "structural");
+      } else {
+        wallEdges = [
+          { label: "Back veneer L (wall)", lengthMm: Math.round(w), p1: [0, 0], p2: [w, 0], kind: "backVeneer" },
+          { label: "Back veneer R (wall)", lengthMm: Math.round(d), p1: [w, 0], p2: [w, d], kind: "backVeneer" }
+        ];
+        edgeRoles = ["backVeneer", "structural", "door", "structural", "backVeneer"];
+      }
+    }
+  } else if (spec.style === "lazySusan" || spec.style === "magic") {
+    const { cutbackLeftMm: cL, cutbackRightMm: cR, returnLeftMm: retW, returnRightMm: retD } = calc;
+    const hasChamfer = cL > 0 || cR > 0;
+    if (hand === "left") {
+      doorSegment = { x1: w, y1: retD, x2: retW, y2: retD, widthMm: Math.round(w - retW) };
+      doorSegment2 = { x1: retW, y1: retD, x2: retW, y2: d, widthMm: Math.round(d - retD) };
+      returnEdges = [
+        { label: "Side panel e2 (return R)", lengthMm: Math.round(retD), p1: [w, 0], p2: [w, retD], side: "R" },
+        { label: "Side panel e4 (return L)", lengthMm: Math.round(retW), p1: [retW, d], p2: [0, d], side: "L" }
+      ];
+      if (hasChamfer) {
+        wallEdges = [
+          { label: "Wall panel e1 (back R)", lengthMm: Math.round(w - cR), p1: [cR, 0], p2: [w, 0], kind: "structural", buttDeductT: true },
+          { label: "Wall panel e5 (back L)", lengthMm: Math.round(d - cL), p1: [0, d], p2: [0, cL], kind: "structural", buttDeductT: true },
+          { label: "Back veneer (chamfer)", lengthMm: Math.round(Math.hypot(cR, cL)), p1: [0, cL], p2: [cR, 0], kind: "backVeneer" }
+        ];
+        edgeRoles = outline.length === 7 ? ["structural", "structural", "door", "door", "structural", "structural", "backVeneer"] : outline.map((_, i) => i === 2 || i === 3 ? "door" : "structural");
+      } else {
+        wallEdges = [
+          { label: "Back veneer R (wall)", lengthMm: Math.round(w), p1: [0, 0], p2: [w, 0], kind: "backVeneer" },
+          { label: "Back veneer L (wall)", lengthMm: Math.round(d), p1: [0, d], p2: [0, 0], kind: "backVeneer" }
+        ];
+        edgeRoles = ["backVeneer", "structural", "door", "door", "structural", "backVeneer"];
+      }
+    } else {
+      const ix = w - retW;
+      doorSegment = { x1: ix, y1: retD, x2: 0, y2: retD, widthMm: Math.round(ix) };
+      doorSegment2 = { x1: ix, y1: d, x2: ix, y2: retD, widthMm: Math.round(d - retD) };
+      returnEdges = [
+        { label: "Side panel e2 (return L)", lengthMm: Math.round(retD), p1: [0, retD], p2: [0, 0], side: "L" },
+        { label: "Side panel e4 (return R)", lengthMm: Math.round(retW), p1: [w, d], p2: [ix, d], side: "R" }
+      ];
+      if (hasChamfer) {
+        wallEdges = [
+          { label: "Wall panel e1 (back L)", lengthMm: Math.round(w - cR), p1: [0, 0], p2: [w - cR, 0], kind: "structural", buttDeductT: true },
+          { label: "Wall panel e5 (back R)", lengthMm: Math.round(d - cL), p1: [w, cL], p2: [w, d], kind: "structural", buttDeductT: true },
+          { label: "Back veneer (chamfer)", lengthMm: Math.round(Math.hypot(cR, cL)), p1: [w - cR, 0], p2: [w, cL], kind: "backVeneer" }
+        ];
+        edgeRoles = outline.length === 7 ? ["structural", "structural", "door", "door", "structural", "structural", "backVeneer"] : outline.map((_, i) => i === 2 || i === 3 ? "door" : "structural");
+      } else {
+        wallEdges = [
+          { label: "Back veneer L (wall)", lengthMm: Math.round(w), p1: [0, 0], p2: [w, 0], kind: "backVeneer" },
+          { label: "Back veneer R (wall)", lengthMm: Math.round(d), p1: [w, 0], p2: [w, d], kind: "backVeneer" }
+        ];
+        edgeRoles = ["backVeneer", "structural", "door", "door", "structural", "backVeneer"];
+      }
+    }
+  } else if (isBlind) {
+    const fillerMm = Math.max(0, Math.round(spec.fillerMm ?? 50));
+    const doorOpeningMm = Math.max(200, Math.min(w - fillerMm - 100, Math.round(spec.doorOpeningMm ?? (spec.style === "leMans" ? 457 : 381))));
+    const blindPanelMm = Math.max(100, Math.round(w - doorOpeningMm - fillerMm));
+    blindInfo = { blindPanelMm, doorOpeningMm, fillerMm };
+    if (hand === "left") {
+      doorSegment = { x1: blindPanelMm + fillerMm, y1: d, x2: w, y2: d, widthMm: doorOpeningMm };
+    } else {
+      doorSegment = { x1: 0, y1: d, x2: doorOpeningMm, y2: d, widthMm: doorOpeningMm };
+    }
+    wallEdges = [
+      { label: "Back veneer (wall)", lengthMm: Math.round(w), p1: [0, 0], p2: [w, 0], kind: "backVeneer" }
+    ];
+    returnEdges = [
+      { label: "Side panel L", lengthMm: Math.round(d), p1: [0, d], p2: [0, 0], side: "L" },
+      { label: "Side panel R", lengthMm: Math.round(d), p1: [w, 0], p2: [w, d], side: "R" }
+    ];
+    edgeRoles = ["backVeneer", "structural", "door", "structural"];
+  } else {
+    wallEdges = outline.map((p1, i) => ({
+      label: `Edge ${i + 1}`,
+      lengthMm: Math.round(lengths[i]),
+      p1,
+      p2: outline[(i + 1) % outline.length],
+      kind: i < 2 ? "structural" : "backVeneer"
+    }));
+    edgeRoles = outline.map((_, i) => i < 2 ? "structural" : "door");
+    let bestIdx = 0;
+    let bestScore = -1;
+    for (let i = 0; i < outline.length; i++) {
+      const p1 = outline[i];
+      const p2 = outline[(i + 1) % outline.length];
+      const midY = (p1[1] + p2[1]) / 2;
+      const len = lengths[i];
+      const score = midY * 2 + len * 0.4;
+      if (score > bestScore) {
+        bestScore = score;
+        bestIdx = i;
+      }
+    }
+    const dp1 = outline[bestIdx];
+    const dp2 = outline[(bestIdx + 1) % outline.length];
+    doorSegment = { x1: dp1[0], y1: dp1[1], x2: dp2[0], y2: dp2[1], widthMm: Math.round(lengths[bestIdx]) };
+  }
+  return {
+    isLegacy: false,
+    style: spec.style,
+    hand,
+    outline,
+    w,
+    d,
+    sideCount: outline.length,
+    syncScope: spec.syncScope ?? "full",
+    doorSegment,
+    doorSegment2,
+    wallEdges,
+    returnEdges,
+    edgeRoles,
+    hardwareOverlay: spec.hardwareOverlay ?? CORNER_STYLE_META[spec.style].defaultHardware,
+    lazySusanSpindleHole: Boolean(spec.lazySusanSpindleHole && spec.style === "lazySusan"),
+    blindInfo
+  };
+}
+function offsetPolygonEdgesInward(pts, edgeInsets) {
+  const n = pts.length;
+  if (n < 3) return pts.map(([x, y]) => [r1(x), r1(y)]);
+  const areaSign = polygonSignedArea(pts) >= 0 ? 1 : -1;
+  const lines = [];
+  for (let i = 0; i < n; i++) {
+    const [x1, y1] = pts[i];
+    const [x2, y2] = pts[(i + 1) % n];
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const len = Math.hypot(dx, dy);
+    if (len < 1e-6) continue;
+    const inset = Math.max(0, edgeInsets[i] ?? 0);
+    const nx = -dy / len * areaSign;
+    const ny = dx / len * areaSign;
+    lines.push({
+      px: x1 + nx * inset,
+      py: y1 + ny * inset,
+      dx: dx / len,
+      dy: dy / len,
+      inset
+    });
+  }
+  const m = lines.length;
+  if (m < 3) return pts.map(([x, y]) => [r1(x), r1(y)]);
+  const result = [];
+  for (let i = 0; i < m; i++) {
+    const l1 = lines[(i - 1 + m) % m];
+    const l2 = lines[i];
+    const denom = l1.dx * l2.dy - l1.dy * l2.dx;
+    if (Math.abs(denom) < 1e-5) {
+      result.push([r1(l2.px), r1(l2.py)]);
+    } else {
+      const t = ((l2.px - l1.px) * l2.dy - (l2.py - l1.py) * l2.dx) / denom;
+      let ix = l1.px + t * l1.dx;
+      let iy = l1.py + t * l1.dy;
+      const localMax = Math.max(l1.inset, l2.inset, 1) * 4;
+      const orig = pts[i % n];
+      const dist = Math.hypot(ix - orig[0], iy - orig[1]);
+      if (dist > localMax && localMax > 0) {
+        const s = localMax / dist;
+        ix = orig[0] + (ix - orig[0]) * s;
+        iy = orig[1] + (iy - orig[1]) * s;
+      }
+      result.push([r1(ix), r1(iy)]);
+    }
+  }
+  if (polygonArea(result) < polygonArea(pts) * 0.1 || polygonSignedArea(result) * areaSign <= 0) {
+    return pts.map(([x, y]) => [r1(x), r1(y)]);
+  }
+  return result;
+}
+function buildLazySusanTrayPath(w, d, retDepth, hand) {
+  const cx = hand === "left" ? Math.round(retDepth * 0.72) : Math.round(w - retDepth * 0.72);
+  const cy = Math.round(retDepth * 0.72);
+  const r = Math.max(80, Math.round(Math.min(retDepth * 0.62, Math.min(w, d) * 0.38)));
+  const startAng = hand === "left" ? Math.PI * 0.5 : 0;
+  const endAng = hand === "left" ? 0 : Math.PI * 0.5;
+  const sx = cx + Math.cos(startAng) * r;
+  const sy = cy + Math.sin(startAng) * r;
+  const ex = cx + Math.cos(endAng) * r;
+  const ey = cy + Math.sin(endAng) * r;
+  const path = `M ${r1(cx)} ${r1(cy)} L ${r1(sx)} ${r1(sy)} A ${r1(r)} ${r1(r)} 0 1 1 ${r1(ex)} ${r1(ey)} Z`;
+  return { cx, cy, r, d: path };
+}
+
 // src/lib/model.ts
 var hasKick = (c, S) => {
   if (typeof c === "string") return TYPE_META[c].kick;
@@ -2649,11 +3319,167 @@ var kickH = (c, S) => {
   }
   return Math.max(0, S.kickHeight);
 };
+var boxHeight = (c, S) => c.height - kickH(c, S);
 var NARROW_EMPTY_CABINET_WIDTH_MM = 200;
 var DEFAULT_STRETCHER_RAIL_DEPTH_MM = 100;
 var DEFAULT_SINK_RAIL_DEPTH_MM = 80;
 var isNarrowEmptyCabinet = (c) => Number.isFinite(c.width) && c.width < NARROW_EMPTY_CABINET_WIDTH_MM || Number.isFinite(c.depth) && c.depth < NARROW_EMPTY_CABINET_WIDTH_MM;
 var effectiveHasBack = (c) => c.hasBack !== false && !isNarrowEmptyCabinet(c);
+function resolveCabinetBackPlan(cab2, S, opts) {
+  if (!effectiveHasBack(cab2)) {
+    return { mode: "none", totalDivisions: 0, enabledDivisions: 0, panels: [], disabledBounds: [], isFullBack: false };
+  }
+  const T = S.bodyThk;
+  const method = resolveCabinetMethod(cab2, S);
+  const boxIndex = opts?.boxIndex ?? 0;
+  const BH = opts?.boxH ?? boxHeight(cab2, S);
+  const joint = solveCarcassJoints(cab2, S, method, BH, frontThk(cab2, S), backThkOf(cab2, S));
+  const insideW = Math.max(0, joint.insideW);
+  const innerH = Math.max(0, BH - 2 * T);
+  const rows = opts?.boxRows ?? cab2.rows;
+  const leaves = [];
+  const walkCols = (cols, areaX, areaW, areaY, areaH, prefix, parentEnabled) => {
+    const lays = columnLayoutIn(areaW, cols, S);
+    lays.forEach((lay, ci) => {
+      const col = lay.col;
+      const enabled = parentEnabled && col.hasBack !== false;
+      const label = lays.length > 1 ? `${prefix}C${ci + 1}` : prefix;
+      const bx0 = areaX + lay.x;
+      const bx1 = bx0 + lay.w;
+      const nestedRows = col.rows ?? [];
+      if (nestedRows.length > 0) {
+        const total = nestedRows.reduce((sum, rr) => sum + rr.h, 0) || 1;
+        let sy = areaY;
+        nestedRows.forEach((sub, si) => {
+          const subH = sub.h / total * areaH;
+          walkCols(sub.columns, bx0, lay.w, sy, subH, `${label}.${si + 1}`, enabled);
+          sy += subH;
+        });
+        return;
+      }
+      leaves.push({
+        id: col.id,
+        label,
+        x0: bx0,
+        x1: bx1,
+        y0: areaY,
+        y1: areaY + areaH,
+        enabled
+      });
+    });
+  };
+  let curY = 0;
+  const rowsSum = rows.reduce((sum, rr) => sum + rr.h, 0);
+  rows.forEach((row2, ri) => {
+    const rh = rowsSum > 0 && innerH > 0 ? row2.h / rowsSum * innerH : row2.h;
+    walkCols(row2.columns, 0, insideW, curY, rh, `R${ri + 1}`, true);
+    curY += rh;
+  });
+  const totalDivisions = leaves.length;
+  const enabledLeaves = leaves.filter((b) => b.enabled);
+  const disabledLeaves = leaves.filter((b) => !b.enabled);
+  if (totalDivisions === 0 || enabledLeaves.length === totalDivisions) {
+    return {
+      mode: "full",
+      totalDivisions,
+      enabledDivisions: enabledLeaves.length,
+      panels: [],
+      disabledBounds: [],
+      isFullBack: true
+    };
+  }
+  if (enabledLeaves.length === 0) {
+    return {
+      mode: "none",
+      totalDivisions,
+      enabledDivisions: 0,
+      panels: [],
+      disabledBounds: disabledLeaves.map((b) => ({
+        id: b.id,
+        label: b.label,
+        x0: b.x0,
+        x1: b.x1,
+        y0: b.y0,
+        y1: b.y1,
+        dispX: T + b.x0,
+        dispY: T + b.y0,
+        dispW: Math.max(10, b.x1 - b.x0),
+        dispH: Math.max(10, b.y1 - b.y0)
+      })),
+      isFullBack: false
+    };
+  }
+  const eps = 0.75;
+  const panels = enabledLeaves.map((b) => {
+    const atOuterLeft = b.x0 <= eps;
+    const atOuterRight = b.x1 >= insideW - eps;
+    const atOuterBottom = b.y0 <= eps;
+    const atOuterTop = b.y1 >= innerH - eps;
+    let extL = 0;
+    let extR = 0;
+    let extB = 0;
+    let extT = 0;
+    if (joint.backMode === "applied") {
+      extL = atOuterLeft ? Math.max(0, T - 1) : T / 2;
+      extR = atOuterRight ? Math.max(0, T - 1) : T / 2;
+      extB = atOuterBottom ? Math.max(0, T - 1) : T / 2;
+      extT = atOuterTop ? Math.max(0, T - 1) : T / 2;
+    } else if (joint.backMode === "grooved" || joint.backMode === "rabbeted") {
+      const gExt = Math.max(0, joint.grooveDepthMm - 0.5);
+      extL = atOuterLeft ? gExt : T / 2;
+      extR = atOuterRight ? gExt : T / 2;
+      extB = atOuterBottom ? gExt : T / 2;
+      extT = atOuterTop ? gExt : T / 2;
+    } else {
+      extL = -0.5;
+      extR = -0.5;
+      extB = -0.5;
+      extT = -0.5;
+    }
+    const dispX = T + b.x0 - extL;
+    const dispY = T + b.y0 - extB;
+    const w = Math.max(20, Math.round((b.x1 - b.x0 + extL + extR) * 10) / 10);
+    const h = Math.max(20, Math.round((b.y1 - b.y0 + extB + extT) * 10) / 10);
+    return {
+      id: b.id,
+      label: b.label,
+      boxIndex,
+      x0: b.x0,
+      x1: b.x1,
+      y0: b.y0,
+      y1: b.y1,
+      w,
+      h,
+      atOuterLeft,
+      atOuterRight,
+      atOuterBottom,
+      atOuterTop,
+      dispX,
+      dispY,
+      dispW: w,
+      dispH: h
+    };
+  });
+  return {
+    mode: "partial",
+    totalDivisions,
+    enabledDivisions: enabledLeaves.length,
+    panels,
+    disabledBounds: disabledLeaves.map((b) => ({
+      id: b.id,
+      label: b.label,
+      x0: b.x0,
+      x1: b.x1,
+      y0: b.y0,
+      y1: b.y1,
+      dispX: T + b.x0,
+      dispY: T + b.y0,
+      dispW: Math.max(10, b.x1 - b.x0),
+      dispH: Math.max(10, b.y1 - b.y0)
+    })),
+    isFullBack: false
+  };
+}
 var resolvedTopRailDepth = (c) => typeof c.topRailDepth === "number" && Number.isFinite(c.topRailDepth) && c.topRailDepth > 0 ? c.topRailDepth : c.boxType === "sink" ? DEFAULT_SINK_RAIL_DEPTH_MM : DEFAULT_STRETCHER_RAIL_DEPTH_MM;
 var resolvedBottomRailDepth = (c) => typeof c.bottomRailDepth === "number" && Number.isFinite(c.bottomRailDepth) && c.bottomRailDepth > 0 ? c.bottomRailDepth : DEFAULT_STRETCHER_RAIL_DEPTH_MM;
 function kitchenHiddenDeductMm(dr, drawerSettings) {
@@ -2661,16 +3487,13 @@ function kitchenHiddenDeductMm(dr, drawerSettings) {
   return dr.hiddenDeductMode === "half" ? 25 : drawerSettings.kitchenDrawerHiddenExtra ?? 50;
 }
 var backThkOf = (c, S) => effectiveHasBack(c) && c.backMaterial === "plywood" ? S.bodyThk : S.backThk;
-var carcassDepth = (c, S) => {
-  const deductFront = resolveCabinetMethod(c, S).structure.carcassDepthMode !== "deduct-back-only";
-  return Math.max(40, c.depth - (deductFront && c.hasFronts !== false ? frontThk(c, S) : 0) - (effectiveHasBack(c) ? backThkOf(c, S) : 0));
-};
-function effectiveCarcassDepth(c, S) {
-  const method = resolveCabinetMethod(c, S);
-  if (method.structure.backMode === "applied") return carcassDepth(c, S);
-  const deductFront = method.structure.carcassDepthMode !== "deduct-back-only";
-  return Math.max(40, c.depth - (deductFront && c.hasFronts !== false ? frontThk(c, S) : 0));
+var carcassDepth = (c, _S) => Math.max(40, c.depth);
+function effectiveCarcassDepth(c, _S) {
+  return Math.max(40, c.depth);
 }
+var LINEAR_SLOT_OVERHANG_MM = 3;
+var resolvePositiveSetting = (v, fallback) => typeof v === "number" && Number.isFinite(v) && v > 0 ? v : fallback;
+var resolveNonNegSetting = (v, fallback) => typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : fallback;
 function frontThk(c, S) {
   for (const r of c.rows) for (const col of r.columns) if (col.door) {
     const d = col.door;
@@ -3051,16 +3874,17 @@ function buildBody(cab2, S, mk, T) {
   const slot = cab2.slot ?? "none";
   const slotFromFront = cab2.slotFromFront != null && cab2.slotFromFront > 0 ? cab2.slotFromFront : S.slotFromFront;
   if (slot !== "none" && !notch) {
-    const sw = Math.max(6, S.slotWidth);
+    const sw = Math.max(6, cab2.slotWidth != null && cab2.slotWidth > 0 ? cab2.slotWidth : S.slotWidth);
     const cx = D - Math.max(sw, slotFromFront);
     const x1 = cx - sw / 2;
     const x2 = cx + sw / 2;
     if (x1 > 8 && x2 < D - 8) {
       const targets = slot === "left" ? [sideL] : slot === "right" ? [sideR] : [sideL, sideR];
+      const slotOverhang = resolveNonNegSetting(S.linearSlotOverhangMm, LINEAR_SLOT_OVERHANG_MM);
       targets.forEach((sp) => {
         const isR = sp === sideR;
-        sp.grooves.push({ x1: isR ? D - x2 : x1, y1: 0, x2: isR ? D - x1 : x2, y2: sp.h, width: sw, kind: "slot" });
-        sp.note = `${sp.note} \xB7 slot ${sw}mm @ ${Math.round(slotFromFront)}mm from front${isR ? " (mirrored)" : ""}`;
+        sp.grooves.push({ x1: isR ? D - x2 : x1, y1: -slotOverhang, x2: isR ? D - x1 : x2, y2: sp.h + slotOverhang, width: sw, kind: "slot" });
+        sp.note = `${sp.note} \xB7 slot ${sw}mm (+${slotOverhang}mm/end) @ ${Math.round(slotFromFront)}mm from front${isR ? " (mirrored)" : ""}`;
       });
     }
   }
@@ -3124,21 +3948,49 @@ function buildBody(cab2, S, mk, T) {
     note: joint.bottomOver ? "overpassing \xB7 banding: front" : "banding: front",
     noRotate: true
   });
-  if (effectiveHasBack(cab2) && !notch && (joint.backMode === "grooved" || joint.backMode === "rabbeted")) {
+  const backPlan = resolveCabinetBackPlan(cab2, S, { boxIndex: 0, boxRows: cab2.rows, boxH: BH });
+  if (backPlan.mode !== "none" && !notch && (joint.backMode === "grooved" || joint.backMode === "rabbeted")) {
     const gx1 = joint.backInsetFromRear;
     const gx2 = gx1 + joint.grooveWidthMm;
     if (gx2 < D - 12) {
-      sideL.grooves.push({ x1: gx1, y1: 0, x2: gx2, y2: sideL.h, width: joint.grooveWidthMm, kind: "back-groove" });
-      sideR.grooves.push({ x1: D - gx2, y1: 0, x2: D - gx1, y2: sideR.h, width: joint.grooveWidthMm, kind: "back-groove" });
-      if (!topRailsMode || gx2 < topRailD - 6) {
-        topPart.grooves.push({ x1: 0, y1: gx1, x2: topPart.w, y2: gx2, width: joint.grooveWidthMm, kind: "back-groove" });
+      if (backPlan.mode === "full") {
+        sideL.grooves.push({ x1: gx1, y1: 0, x2: gx2, y2: sideL.h, width: joint.grooveWidthMm, kind: "back-groove" });
+        sideR.grooves.push({ x1: D - gx2, y1: 0, x2: D - gx1, y2: sideR.h, width: joint.grooveWidthMm, kind: "back-groove" });
+        if (!topRailsMode || gx2 < topRailD - 6) {
+          topPart.grooves.push({ x1: 0, y1: gx1, x2: topPart.w, y2: gx2, width: joint.grooveWidthMm, kind: "back-groove" });
+        }
+        if (!bottomRailsMode || gx2 < bottomRailD - 6) {
+          bottomPart.grooves.push({ x1: 0, y1: gx1, x2: bottomPart.w, y2: gx2, width: joint.grooveWidthMm, kind: "back-groove" });
+        }
+        const bgLabel = ` \xB7 back ${joint.backMode} ${Math.round(joint.grooveWidthMm * 10) / 10}mm @ ${Math.round(gx1)}mm from rear`;
+        sideL.note += bgLabel;
+        sideR.note += bgLabel;
+      } else {
+        const yOffG = joint.sideYOffset;
+        for (const p of backPlan.panels) {
+          const gy1 = clamp(T + p.y0 - yOffG, 0, sideL.h);
+          const gy2 = clamp(T + p.y1 - yOffG, gy1, sideL.h);
+          if (p.atOuterLeft && gy2 > gy1 + 1) {
+            sideL.grooves.push({ x1: gx1, y1: gy1, x2: gx2, y2: gy2, width: joint.grooveWidthMm, kind: "back-groove" });
+          }
+          if (p.atOuterRight && gy2 > gy1 + 1) {
+            sideR.grooves.push({ x1: D - gx2, y1: gy1, x2: D - gx1, y2: gy2, width: joint.grooveWidthMm, kind: "back-groove" });
+          }
+          const tx1 = clamp(p.x0 + (joint.topOver ? T : 0), 0, topPart.w);
+          const tx2 = clamp(p.x1 + (joint.topOver ? T : 0), tx1, topPart.w);
+          if (p.atOuterTop && (!topRailsMode || gx2 < topRailD - 6) && tx2 > tx1 + 1) {
+            topPart.grooves.push({ x1: tx1, y1: gx1, x2: tx2, y2: gx2, width: joint.grooveWidthMm, kind: "back-groove" });
+          }
+          const bx1 = clamp(p.x0 + (joint.bottomOver ? T : 0), 0, bottomPart.w);
+          const bx2 = clamp(p.x1 + (joint.bottomOver ? T : 0), bx1, bottomPart.w);
+          if (p.atOuterBottom && (!bottomRailsMode || gx2 < bottomRailD - 6) && bx2 > bx1 + 1) {
+            bottomPart.grooves.push({ x1: bx1, y1: gx1, x2: bx2, y2: gx2, width: joint.grooveWidthMm, kind: "back-groove" });
+          }
+        }
+        const pNote = ` \xB7 partial back ${joint.backMode} (${backPlan.enabledDivisions}/${backPlan.totalDivisions} bays)`;
+        sideL.note += pNote;
+        sideR.note += pNote;
       }
-      if (!bottomRailsMode || gx2 < bottomRailD - 6) {
-        bottomPart.grooves.push({ x1: 0, y1: gx1, x2: bottomPart.w, y2: gx2, width: joint.grooveWidthMm, kind: "back-groove" });
-      }
-      const bgLabel = ` \xB7 back ${joint.backMode} ${Math.round(joint.grooveWidthMm * 10) / 10}mm @ ${Math.round(gx1)}mm from rear`;
-      sideL.note += bgLabel;
-      sideR.note += bgLabel;
     }
   }
   if (kick > 0 && S.kickInNesting !== false && joint.plinthMode === "separate-box") {
@@ -3164,22 +4016,80 @@ function buildBody(cab2, S, mk, T) {
       note: "plinth side ((D - 75) - T)"
     });
   }
-  if (effectiveHasBack(cab2)) {
+  if (backPlan.mode !== "none") {
     const plyBack = cab2.backMaterial === "plywood";
     const backT = plyBack ? T : S.backThk;
     const modeNote = joint.backMode === "grooved" ? ` \xB7 grooved (+${joint.grooveDepthMm}mm dado)` : joint.backMode === "rabbeted" ? ` \xB7 rabbeted (+${joint.grooveDepthMm}mm)` : joint.backMode === "inset" ? " \xB7 inset" : "";
-    mk({
-      panelKey: "back",
-      name: "Back",
-      w: joint.backW,
-      h: joint.backH,
-      material: plyBack ? "plywood" : "back",
-      thickness: backT,
-      matId: cabinetPly.id,
-      grain: cabinetPly.solid !== true,
-      noRotate: true,
-      note: plyBack ? `full cabinet back \xB7 PLYWOOD ${backT}mm \xB7 follows ${cabinetPly.name}${cabinetPly.solid !== true ? " \xB7 grain locked" : ""}${modeNote}` : `full cabinet back \xB7 follows ${cabinetPly.name} \xB7 ${S.backThk}mm${cabinetPly.solid !== true ? " \xB7 grain locked" : ""}${modeNote}`
-    });
+    if (backPlan.mode === "full") {
+      const backW = joint.backW;
+      const backH = joint.backH;
+      const backUsable = {
+        w: Math.max(100, (S.sheetW || 1220) - 2 * Math.max(0, S.sheetMargin || 0)),
+        h: Math.max(100, (S.sheetH || 2440) - 2 * Math.max(0, S.sheetMargin || 0))
+      };
+      const maxSheetDim = Math.max(backUsable.w, backUsable.h);
+      const minSheetDim = Math.min(backUsable.w, backUsable.h);
+      const fitsSheet = Math.max(backW, backH) <= maxSheetDim + 0.01 && Math.min(backW, backH) <= minSheetDim + 0.01;
+      const baseNote = plyBack ? `full cabinet back \xB7 PLYWOOD ${backT}mm \xB7 follows ${cabinetPly.name}${cabinetPly.solid !== true ? " \xB7 grain locked" : ""}${modeNote}` : `full cabinet back \xB7 follows ${cabinetPly.name} \xB7 ${S.backThk}mm${cabinetPly.solid !== true ? " \xB7 grain locked" : ""}${modeNote}`;
+      if (!fitsSheet && cab2.splitBack !== false) {
+        const splitH = backH >= backW;
+        const halfA = splitH ? Math.round(backH / 2 * 10) / 10 : Math.round(backW / 2 * 10) / 10;
+        const halfB = splitH ? Math.round((backH - halfA) * 10) / 10 : Math.round((backW - halfA) * 10) / 10;
+        const jointAt = Math.round(halfA);
+        mk({
+          panelKey: "back:A",
+          name: "Back A",
+          w: splitH ? backW : halfA,
+          h: splitH ? halfA : backH,
+          material: plyBack ? "plywood" : "back",
+          thickness: backT,
+          matId: cabinetPly.id,
+          grain: cabinetPly.solid !== true,
+          noRotate: true,
+          note: `split back (1/2) \xB7 joint @ ${jointAt}mm \xB7 ${baseNote}`
+        });
+        mk({
+          panelKey: "back:B",
+          name: "Back B",
+          w: splitH ? backW : halfB,
+          h: splitH ? halfB : backH,
+          material: plyBack ? "plywood" : "back",
+          thickness: backT,
+          matId: cabinetPly.id,
+          grain: cabinetPly.solid !== true,
+          noRotate: true,
+          note: `split back (2/2) \xB7 joint @ ${jointAt}mm \xB7 ${baseNote}`
+        });
+      } else {
+        mk({
+          panelKey: "back",
+          name: "Back",
+          w: backW,
+          h: backH,
+          material: plyBack ? "plywood" : "back",
+          thickness: backT,
+          matId: cabinetPly.id,
+          grain: cabinetPly.solid !== true,
+          noRotate: true,
+          note: baseNote
+        });
+      }
+    } else {
+      for (const p of backPlan.panels) {
+        mk({
+          panelKey: `back:${p.id}`,
+          name: `Back ${p.label}`,
+          w: p.w,
+          h: p.h,
+          material: plyBack ? "plywood" : "back",
+          thickness: backT,
+          matId: cabinetPly.id,
+          grain: cabinetPly.solid !== true,
+          noRotate: true,
+          note: plyBack ? `partial division back ${p.label} (${backPlan.enabledDivisions}/${backPlan.totalDivisions}) \xB7 PLYWOOD ${backT}mm \xB7 follows ${cabinetPly.name}${cabinetPly.solid !== true ? " \xB7 grain locked" : ""}${modeNote}` : `partial division back ${p.label} (${backPlan.enabledDivisions}/${backPlan.totalDivisions}) \xB7 follows ${cabinetPly.name} \xB7 ${S.backThk}mm${cabinetPly.solid !== true ? " \xB7 grain locked" : ""}${modeNote}`
+        });
+      }
+    }
   }
   const fullDoorCols = fullDoorColumns(cab2);
   let y0 = 0;
@@ -3239,7 +4149,8 @@ function buildBody(cab2, S, mk, T) {
         centerDividerY: method.structure.dividerCenterY !== false,
         shortDividerThresholdMm: method.structure.shortDividerThresholdMm ?? 330,
         dividerRowH: row2.h,
-        dividerRowY: y0
+        dividerRowY: y0,
+        parentTopY: cab2.rows.reduce((sum, rr) => sum + rr.h, 0)
       });
     });
     y0 += row2.h;
@@ -3287,16 +4198,17 @@ function buildStackedBody(cab2, S, mk, T) {
     });
     const slotFromFront2 = cab2.slotFromFront != null && cab2.slotFromFront > 0 ? cab2.slotFromFront : S.slotFromFront;
     if (slot !== "none") {
-      const sw = Math.max(6, S.slotWidth);
+      const sw = Math.max(6, cab2.slotWidth != null && cab2.slotWidth > 0 ? cab2.slotWidth : S.slotWidth);
       const cx = D - Math.max(sw, slotFromFront2);
       const x1 = cx - sw / 2;
       const x2 = cx + sw / 2;
       if (x1 > 8 && x2 < D - 8) {
         const targets = slot === "left" ? [sideL] : slot === "right" ? [sideR] : [sideL, sideR];
+        const slotOverhang = resolveNonNegSetting(S.linearSlotOverhangMm, LINEAR_SLOT_OVERHANG_MM);
         targets.forEach((sp) => {
           const isR = sp === sideR;
-          sp.grooves.push({ x1: isR ? D - x2 : x1, y1: 0, x2: isR ? D - x1 : x2, y2: sp.h, width: sw, kind: "slot" });
-          sp.note = `${sp.note} \xB7 slot ${sw}mm @ ${Math.round(slotFromFront2)}mm from front${isR ? " (mirrored)" : ""}`;
+          sp.grooves.push({ x1: isR ? D - x2 : x1, y1: -slotOverhang, x2: isR ? D - x1 : x2, y2: sp.h + slotOverhang, width: sw, kind: "slot" });
+          sp.note = `${sp.note} \xB7 slot ${sw}mm (+${slotOverhang}mm/end) @ ${Math.round(slotFromFront2)}mm from front${isR ? " (mirrored)" : ""}`;
         });
       }
     }
@@ -3320,17 +4232,42 @@ function buildStackedBody(cab2, S, mk, T) {
       note: `box ${bi + 1} \xB7 ${joint.bottomOver ? "overpassing \xB7 " : ""}banding: front`,
       noRotate: true
     });
-    if (effectiveHasBack(cab2) && (joint.backMode === "grooved" || joint.backMode === "rabbeted")) {
+    const rows = cab2.rows.map((r, i) => ({ r, i })).filter(({ r }) => (r.box ?? 0) === bi);
+    const boxBackPlan = resolveCabinetBackPlan(cab2, S, {
+      boxIndex: bi,
+      boxRows: rows.map(({ r }) => r),
+      boxH: bh
+    });
+    if (boxBackPlan.mode !== "none" && (joint.backMode === "grooved" || joint.backMode === "rabbeted")) {
       const gx1 = joint.backInsetFromRear;
       const gx2 = gx1 + joint.grooveWidthMm;
       if (gx2 < D - 12) {
-        sideL.grooves.push({ x1: gx1, y1: 0, x2: gx2, y2: sideL.h, width: joint.grooveWidthMm, kind: "back-groove" });
-        sideR.grooves.push({ x1: D - gx2, y1: 0, x2: D - gx1, y2: sideR.h, width: joint.grooveWidthMm, kind: "back-groove" });
-        topPart.grooves.push({ x1: 0, y1: gx1, x2: topPart.w, y2: gx2, width: joint.grooveWidthMm, kind: "back-groove" });
-        bottomPart.grooves.push({ x1: 0, y1: gx1, x2: bottomPart.w, y2: gx2, width: joint.grooveWidthMm, kind: "back-groove" });
-        const bgLabel = ` \xB7 back ${joint.backMode} ${Math.round(joint.grooveWidthMm * 10) / 10}mm @ ${Math.round(gx1)}mm from rear`;
-        sideL.note += bgLabel;
-        sideR.note += bgLabel;
+        if (boxBackPlan.mode === "full") {
+          sideL.grooves.push({ x1: gx1, y1: 0, x2: gx2, y2: sideL.h, width: joint.grooveWidthMm, kind: "back-groove" });
+          sideR.grooves.push({ x1: D - gx2, y1: 0, x2: D - gx1, y2: sideR.h, width: joint.grooveWidthMm, kind: "back-groove" });
+          topPart.grooves.push({ x1: 0, y1: gx1, x2: topPart.w, y2: gx2, width: joint.grooveWidthMm, kind: "back-groove" });
+          bottomPart.grooves.push({ x1: 0, y1: gx1, x2: bottomPart.w, y2: gx2, width: joint.grooveWidthMm, kind: "back-groove" });
+          const bgLabel = ` \xB7 back ${joint.backMode} ${Math.round(joint.grooveWidthMm * 10) / 10}mm @ ${Math.round(gx1)}mm from rear`;
+          sideL.note += bgLabel;
+          sideR.note += bgLabel;
+        } else {
+          const yOffG = joint.sideYOffset;
+          for (const p of boxBackPlan.panels) {
+            const gy1 = clamp(T + p.y0 - yOffG, 0, sideL.h);
+            const gy2 = clamp(T + p.y1 - yOffG, gy1, sideL.h);
+            if (p.atOuterLeft && gy2 > gy1 + 1) sideL.grooves.push({ x1: gx1, y1: gy1, x2: gx2, y2: gy2, width: joint.grooveWidthMm, kind: "back-groove" });
+            if (p.atOuterRight && gy2 > gy1 + 1) sideR.grooves.push({ x1: D - gx2, y1: gy1, x2: D - gx1, y2: gy2, width: joint.grooveWidthMm, kind: "back-groove" });
+            const tx1 = clamp(p.x0 + (joint.topOver ? T : 0), 0, topPart.w);
+            const tx2 = clamp(p.x1 + (joint.topOver ? T : 0), tx1, topPart.w);
+            if (p.atOuterTop && tx2 > tx1 + 1) topPart.grooves.push({ x1: tx1, y1: gx1, x2: tx2, y2: gx2, width: joint.grooveWidthMm, kind: "back-groove" });
+            const bx1 = clamp(p.x0 + (joint.bottomOver ? T : 0), 0, bottomPart.w);
+            const bx2 = clamp(p.x1 + (joint.bottomOver ? T : 0), bx1, bottomPart.w);
+            if (p.atOuterBottom && bx2 > bx1 + 1) bottomPart.grooves.push({ x1: bx1, y1: gx1, x2: bx2, y2: gx2, width: joint.grooveWidthMm, kind: "back-groove" });
+          }
+          const pNote = ` \xB7 partial back ${joint.backMode} (${boxBackPlan.enabledDivisions}/${boxBackPlan.totalDivisions} bays)`;
+          sideL.note += pNote;
+          sideR.note += pNote;
+        }
       }
     }
     if (bi === 0 && bKick > 0 && S.kickInNesting !== false && joint.plinthMode === "separate-box") {
@@ -3356,23 +4293,76 @@ function buildStackedBody(cab2, S, mk, T) {
         note: "plinth side ((D - 75) - T)"
       });
     }
-    if (effectiveHasBack(cab2)) {
+    if (boxBackPlan.mode !== "none") {
       const plyBack = cab2.backMaterial === "plywood";
       const backT = plyBack ? T : S.backThk;
       const modeNote = joint.backMode === "grooved" ? ` \xB7 grooved (+${joint.grooveDepthMm}mm dado)` : joint.backMode === "rabbeted" ? ` \xB7 rabbeted (+${joint.grooveDepthMm}mm)` : joint.backMode === "inset" ? " \xB7 inset" : "";
-      mk({
-        name: `Back${bTag}`,
-        w: joint.backW,
-        h: joint.backH,
-        material: plyBack ? "plywood" : "back",
-        thickness: backT,
-        matId: cabinetPly.id,
-        grain: cabinetPly.solid !== true,
-        noRotate: true,
-        note: plyBack ? `box ${bi + 1} back \xB7 PLYWOOD ${backT}mm \xB7 follows ${cabinetPly.name}${cabinetPly.solid !== true ? " \xB7 grain locked" : ""}${modeNote}` : `box ${bi + 1} back \xB7 follows ${cabinetPly.name}${cabinetPly.solid !== true ? " \xB7 grain locked" : ""}${modeNote}`
-      });
+      if (boxBackPlan.mode === "full") {
+        const backW = joint.backW;
+        const backH = joint.backH;
+        const backUsable = {
+          w: Math.max(100, (S.sheetW || 1220) - 2 * Math.max(0, S.sheetMargin || 0)),
+          h: Math.max(100, (S.sheetH || 2440) - 2 * Math.max(0, S.sheetMargin || 0))
+        };
+        const fitsSheet = Math.max(backW, backH) <= Math.max(backUsable.w, backUsable.h) + 0.01 && Math.min(backW, backH) <= Math.min(backUsable.w, backUsable.h) + 0.01;
+        const baseNote = plyBack ? `box ${bi + 1} back \xB7 PLYWOOD ${backT}mm \xB7 follows ${cabinetPly.name}${cabinetPly.solid !== true ? " \xB7 grain locked" : ""}${modeNote}` : `box ${bi + 1} back \xB7 follows ${cabinetPly.name}${cabinetPly.solid !== true ? " \xB7 grain locked" : ""}${modeNote}`;
+        if (!fitsSheet && cab2.splitBack !== false) {
+          const splitH = backH >= backW;
+          const halfA = splitH ? Math.round(backH / 2 * 10) / 10 : Math.round(backW / 2 * 10) / 10;
+          const halfB = splitH ? Math.round((backH - halfA) * 10) / 10 : Math.round((backW - halfA) * 10) / 10;
+          const jointAt = Math.round(halfA);
+          mk({
+            name: `Back A${bTag}`,
+            w: splitH ? backW : halfA,
+            h: splitH ? halfA : backH,
+            material: plyBack ? "plywood" : "back",
+            thickness: backT,
+            matId: cabinetPly.id,
+            grain: cabinetPly.solid !== true,
+            noRotate: true,
+            note: `split back (1/2) \xB7 joint @ ${jointAt}mm \xB7 ${baseNote}`
+          });
+          mk({
+            name: `Back B${bTag}`,
+            w: splitH ? backW : halfB,
+            h: splitH ? halfB : backH,
+            material: plyBack ? "plywood" : "back",
+            thickness: backT,
+            matId: cabinetPly.id,
+            grain: cabinetPly.solid !== true,
+            noRotate: true,
+            note: `split back (2/2) \xB7 joint @ ${jointAt}mm \xB7 ${baseNote}`
+          });
+        } else {
+          mk({
+            name: `Back${bTag}`,
+            w: backW,
+            h: backH,
+            material: plyBack ? "plywood" : "back",
+            thickness: backT,
+            matId: cabinetPly.id,
+            grain: cabinetPly.solid !== true,
+            noRotate: true,
+            note: baseNote
+          });
+        }
+      } else {
+        for (const p of boxBackPlan.panels) {
+          mk({
+            panelKey: `back:${bi}:${p.id}`,
+            name: `Back ${p.label}${bTag}`,
+            w: p.w,
+            h: p.h,
+            material: plyBack ? "plywood" : "back",
+            thickness: backT,
+            matId: cabinetPly.id,
+            grain: cabinetPly.solid !== true,
+            noRotate: true,
+            note: plyBack ? `box ${bi + 1} partial back ${p.label} (${boxBackPlan.enabledDivisions}/${boxBackPlan.totalDivisions}) \xB7 PLYWOOD ${backT}mm \xB7 follows ${cabinetPly.name}${cabinetPly.solid !== true ? " \xB7 grain locked" : ""}${modeNote}` : `box ${bi + 1} partial back ${p.label} (${boxBackPlan.enabledDivisions}/${boxBackPlan.totalDivisions}) \xB7 follows ${cabinetPly.name} \xB7 ${S.backThk}mm${cabinetPly.solid !== true ? " \xB7 grain locked" : ""}${modeNote}`
+          });
+        }
+      }
     }
-    const rows = cab2.rows.map((r, i) => ({ r, i })).filter(({ r }) => (r.box ?? 0) === bi);
     let y0 = 0;
     rows.forEach(({ r, i }, idx) => {
       const lays = columnLayout(cab2, r, S);
@@ -3431,7 +4421,8 @@ function buildStackedBody(cab2, S, mk, T) {
           centerDividerY: stackMethod.structure.dividerCenterY !== false,
           shortDividerThresholdMm: stackMethod.structure.shortDividerThresholdMm ?? 330,
           dividerRowH: r.h,
-          dividerRowY: y0
+          dividerRowY: y0,
+          parentTopY: rows.reduce((sum, item) => sum + item.r.h, 0)
         });
       });
       y0 += r.h;
@@ -3457,6 +4448,12 @@ function buildColumn(cab2, S, mk, lay, faceW, rowH, y0, tag, sides) {
   const rowY = sides.rowY ?? 0;
   const divBaseH = sides.dividerRowH ?? rowH;
   const divBaseY = sides.dividerRowY ?? rowY;
+  const divBaseHL = sides.dividerRowHL ?? divBaseH;
+  const divBaseYL = sides.dividerRowYL ?? divBaseY;
+  const divBaseHR = sides.dividerRowHR ?? divBaseH;
+  const divBaseYR = sides.dividerRowYR ?? divBaseY;
+  const isNestedRow = sides.isNestedRow === true;
+  const outerTopY = sides.parentTopY ?? y0 + rowH;
   const nested = col.rows ?? [];
   if (nested.length > 0) {
     const total = nested.reduce((a, r) => a + r.h, 0) || 1;
@@ -3479,9 +4476,10 @@ function buildColumn(cab2, S, mk, lay, faceW, rowH, y0, tag, sides) {
       const subLays = columnLayoutIn(lay.w, sub.columns, S);
       const subMethod = resolveCabinetMethod(cab2, S);
       const subDivDepth = subMethod.id === QARNAWI_METHOD_ID ? Math.max(40, D - cabS.shelfFrontSetback) : D;
+      const subDividers = [];
       subLays.forEach((sl, sci) => {
-        if (!sl.last)
-          mk({
+        if (!sl.last) {
+          subDividers[sci] = mk({
             panelKey: `subcol:${col.id}:${si}:${sci}`,
             name: `Sub col divider${tag}.${si + 1}C${sci + 1}`,
             w: subDivDepth,
@@ -3492,22 +4490,36 @@ function buildColumn(cab2, S, mk, lay, faceW, rowH, y0, tag, sides) {
             note: "row \u2192 column divider \xB7 banding: front (opposite Side L)",
             grain: true
           });
+        } else {
+          subDividers[sci] = null;
+        }
+      });
+      const subIsNested = isNestedRow || nested.length > 1;
+      subLays.forEach((sl, sci) => {
+        const hasNewLeftDiv = sci > 0 && !!subDividers[sci - 1];
+        const hasNewRightDiv = !sl.last && !!subDividers[sci];
         const subFaceW = subLays.length === 1 ? lay.w : sl.w + T;
         buildColumn(cab2, S, mk, sl, subFaceW, subH, sy, `${tag}.${si + 1}${subLays.length > 1 ? `C${sci + 1}` : ""}`, {
           L: sides.L,
           R: sides.R,
           first: sides.first && sl.first,
           last: sides.last && sl.last,
-          dividerL: sides.dividerL,
-          dividerR: sides.dividerR,
+          dividerL: hasNewLeftDiv ? subDividers[sci - 1] : sides.dividerL,
+          dividerR: hasNewRightDiv ? subDividers[sci] : sides.dividerR,
           rowY: sy,
           depthMm: D,
           sideYOffset: ySideOff,
           topOver,
           centerDividerY: centerDivY,
           shortDividerThresholdMm: shortDivThreshold,
-          dividerRowH: divBaseH,
-          dividerRowY: divBaseY
+          dividerRowH: subH,
+          dividerRowY: sy,
+          dividerRowHL: hasNewLeftDiv ? subH : divBaseHL,
+          dividerRowYL: hasNewLeftDiv ? sy : divBaseYL,
+          dividerRowHR: hasNewRightDiv ? subH : divBaseHR,
+          dividerRowYR: hasNewRightDiv ? sy : divBaseYR,
+          isNestedRow: subIsNested,
+          parentTopY: outerTopY
         });
       });
       sy += subH;
@@ -3517,21 +4529,23 @@ function buildColumn(cab2, S, mk, lay, faceW, rowH, y0, tag, sides) {
   const drillLeft = (x, y, dia, kind, forcedY) => {
     const part = sides.first ? sides.L : sides.dividerL;
     if (!part) return;
-    const divYOff = !sides.first && centerDivY ? Math.max(0, (divBaseH - part.h) / 2) : 0;
-    const rawY = !sides.first && forcedY !== void 0 ? forcedY : sides.first ? y - ySideOff : y - divBaseY - divYOff;
+    const divYOff = !sides.first && centerDivY ? Math.max(0, (divBaseHL - part.h) / 2) : 0;
+    const rawY = !sides.first && forcedY !== void 0 ? forcedY : sides.first ? y - ySideOff : y - divBaseYL - divYOff;
     const flipX = !sides.first && !!part.band.left && !part.band.right;
     const holeX = flipX ? D - x : x;
-    part.holes.push({ x: holeX, y: clamp(rawY, 8, part.h - 8), dia, depth: 12, kind });
+    const holeDepth = kind === "slide" ? resolvePositiveSetting(S.slideHoleDepth, 12) : resolvePositiveSetting(S.shelfPinDepth, 12);
+    part.holes.push({ x: holeX, y: clamp(rawY, 8, part.h - 8), dia, depth: holeDepth, kind });
     if (kind === "slide") part.drawerSlideFrontEdge = flipX ? "left" : "right";
   };
   const drillRight = (x, y, dia, kind, forcedY) => {
     const part = sides.last ? sides.R : sides.dividerR;
     if (!part) return;
-    const divYOff = !sides.last && centerDivY ? Math.max(0, (divBaseH - part.h) / 2) : 0;
-    const rawY = !sides.last && forcedY !== void 0 ? forcedY : sides.last ? y - ySideOff : y - divBaseY - divYOff;
+    const divYOff = !sides.last && centerDivY ? Math.max(0, (divBaseHR - part.h) / 2) : 0;
+    const rawY = !sides.last && forcedY !== void 0 ? forcedY : sides.last ? y - ySideOff : y - divBaseYR - divYOff;
     const flipX = sides.last || !!part.band.left && !part.band.right;
     const holeX = flipX ? D - x : x;
-    part.holes.push({ x: holeX, y: clamp(rawY, 8, part.h - 8), dia, depth: 12, kind });
+    const holeDepth = kind === "slide" ? resolvePositiveSetting(S.slideHoleDepth, 12) : resolvePositiveSetting(S.shelfPinDepth, 12);
+    part.holes.push({ x: holeX, y: clamp(rawY, 8, part.h - 8), dia, depth: holeDepth, kind });
     if (kind === "slide") part.drawerSlideFrontEdge = flipX ? "left" : "right";
   };
   const bank = hasDr ? drawerBank(col, rowH, S) : { y: 0, h: 0 };
@@ -3672,8 +4686,9 @@ function buildColumn(cab2, S, mk, lay, faceW, rowH, y0, tag, sides) {
         const yBox = clamp(localHoleY, 8, hBox.boxH - 8);
         pattern.forEach((p) => {
           const xInner = clamp(hBox.boxD - p, 8, hBox.boxD - 8);
-          innerBoxL.holes.push({ x: xInner, y: yBox, dia: drawerSettings.slideHoleDiameter, depth: 12, kind: "slide" });
-          innerBoxR.holes.push({ x: hBox.boxD - xInner, y: yBox, dia: drawerSettings.slideHoleDiameter, depth: 12, kind: "slide" });
+          const innerSlideDepth = resolvePositiveSetting(drawerSettings.slideHoleDepth, 12);
+          innerBoxL.holes.push({ x: xInner, y: yBox, dia: drawerSettings.slideHoleDiameter, depth: innerSlideDepth, kind: "slide" });
+          innerBoxR.holes.push({ x: hBox.boxD - xInner, y: yBox, dia: drawerSettings.slideHoleDiameter, depth: innerSlideDepth, kind: "slide" });
         });
         innerBoxL.drawerSlideFrontEdge = "right";
         innerBoxR.drawerSlideFrontEdge = "left";
@@ -3785,16 +4800,41 @@ function buildColumn(cab2, S, mk, lay, faceW, rowH, y0, tag, sides) {
   const rail = narrowEmpty ? "off" : col.rail ?? "off";
   if (rail !== "off") {
     const railDia = cabS.railHoleDiameter ?? S.railHoleDiameter ?? 4;
-    const railCenterX = D / 2;
-    const minRailY = ySideOff + 8;
-    const maxRailY = ySideOff + sides.L.h - 8;
-    const RAIL_HOLE_OFFSET_CORRECTION = 86.5;
-    const primaryY = col.railHeight != null ? clamp(y0 + col.railHeight - RAIL_HOLE_OFFSET_CORRECTION, minRailY, maxRailY) : clamp(ySideOff + sides.L.h - 70 - RAIL_HOLE_OFFSET_CORRECTION, minRailY, maxRailY);
-    const railYs = rail === "double" ? [primaryY, clamp(y0 + S.railDouble2 - RAIL_HOLE_OFFSET_CORRECTION, minRailY, maxRailY)] : [primaryY];
-    railYs.forEach((yy) => {
-      drillLeft(railCenterX, yy, railDia, "shelf");
-      drillRight(railCenterX, yy, railDia, "shelf");
-    });
+    const offset1 = Math.max(8, cabS.railHoleTopOffset1 ?? S.railHoleTopOffset1 ?? 70);
+    const offset2 = Math.max(8, cabS.railHoleTopOffset2 ?? S.railHoleTopOffset2 ?? 102);
+    const railDepth = clamp(cabS.railHoleDepth ?? S.railHoleDepth ?? 1, 0.5, Math.max(0.5, T));
+    const railSpacing = Math.abs(offset2 - offset1);
+    const addRailHoles = (part, isOuter, ownerRowH, ownerRowY) => {
+      if (!part) return;
+      const cx = part.w / 2;
+      const minY = 8;
+      const maxY = Math.max(8, part.h - 8);
+      const sectionTopY = y0 + rowH;
+      const belowParentTop = (isNestedRow || sides.parentTopY !== void 0) && sectionTopY < outerTopY - 0.5;
+      const divYOff = !isOuter && centerDivY ? Math.max(0, (ownerRowH - part.h) / 2) : 0;
+      const yOff = isOuter ? ySideOff : ownerRowY + divYOff;
+      const topRef = isOuter ? belowParentTop ? clamp(sectionTopY - ySideOff, minY, maxY) : part.h + (topOver ? T : 0) : belowParentTop ? clamp(sectionTopY - yOff, minY, part.h) : part.h;
+      const ys = [
+        clamp(topRef - offset1, minY, maxY),
+        clamp(topRef - offset2, minY, maxY)
+      ];
+      if (rail === "double") {
+        ys.push(clamp(y0 + S.railDouble2 - yOff, minY, maxY));
+        if (railSpacing > 0.01) {
+          ys.push(clamp(y0 + S.railDouble2 - railSpacing - yOff, minY, maxY));
+        }
+      }
+      const seen = /* @__PURE__ */ new Set();
+      for (const rawY of ys) {
+        const yy = Math.round(rawY * 100) / 100;
+        const key = `${Math.round(cx * 100)}:${yy}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        part.holes.push({ x: cx, y: yy, dia: railDia, depth: railDepth, kind: "rail" });
+      }
+    };
+    addRailHoles(sides.first ? sides.L : sides.dividerL, sides.first, divBaseHL, divBaseYL);
+    addRailHoles(sides.last ? sides.R : sides.dividerR, sides.last, divBaseHR, divBaseYR);
   }
   if (rail !== "off" && col.railShelf) {
     const ys = railShelfYs(col, cabS, rowH);
@@ -3926,23 +4966,25 @@ function genStandardDrawer(S, mk, dr, faceW, tag, i, cabOuterW, sectionW, cab2) 
   }
   const cabMethod = cab2 ? resolveCabinetMethod(cab2, S) : null;
   const isQarnawi = cabMethod?.id === QARNAWI_METHOD_ID;
-  const sideLen = isQarnawi ? slideMm + 25 : boxD;
-  const slideRefLen = isQarnawi ? sideLen : slideMm;
-  const slideOverhangMm = 2.5;
-  const grooveLen = Math.max(drawerSettings.drawerGrooveMinLength, sideLen - drawerSettings.grooveShorter);
-  const gInset = (sideLen - grooveLen) / 2;
+  const sideMode = drawerSettings.drawerSideLengthMode ?? "auto";
+  const sideExtraMm = typeof drawerSettings.drawerSideExtraLengthMm === "number" && Number.isFinite(drawerSettings.drawerSideExtraLengthMm) ? drawerSettings.drawerSideExtraLengthMm : 25;
+  const usesSlidePlusExtra = sideMode === "slidePlusExtra" || sideMode === "auto" && isQarnawi;
+  const sideLen = usesSlidePlusExtra ? Math.max(40, slideMm + sideExtraMm) : boxD;
+  const slideOverhangMm = resolveNonNegSetting(drawerSettings.drawerGrooveOverhangMm, 3);
+  const grooveLen = sideLen + 2 * slideOverhangMm;
+  const gInset = -slideOverhangMm;
   const side = mk({
     name: `${label} side${tag} #${i + 1}`,
     w: sideLen,
     h: sideH,
-    drawerSlideLengthMm: slideRefLen,
+    drawerSlideLengthMm: sideLen,
     drawerSlideAxis: "x",
     drawerSlideGrooveOverhangMm: slideOverhangMm,
     qty: 2,
     material: "plywood",
     thickness: dt,
     band: { top: true },
-    note: `groove ${drawerSettings.grooveWidth}mm \xD7 ${Math.round(grooveLen)}mm (slider ${Math.round(sideLen)}mm${isQarnawi ? " \xB7 slide+25" : ""} \u2212 ${drawerSettings.grooveShorter}) \xB7 overhang +${slideOverhangMm}mm/end @ ${drawerSettings.grooveFromBottom}mm from bottom`
+    note: `groove ${drawerSettings.grooveWidth}mm \xD7 ${Math.round(grooveLen)}mm (slider ${Math.round(sideLen)}mm${usesSlidePlusExtra ? ` \xB7 slide+${sideExtraMm}` : ""} + ${2 * slideOverhangMm}mm) \xB7 overhang +${slideOverhangMm}mm/end @ ${drawerSettings.grooveFromBottom}mm from bottom`
   });
   const gy = drawerSettings.grooveFromBottom;
   side.grooves.push({ x1: gInset, y1: gy, x2: gInset + grooveLen, y2: gy + drawerSettings.grooveWidth, width: drawerSettings.grooveWidth });
@@ -3955,8 +4997,9 @@ function genStandardDrawer(S, mk, dr, faceW, tag, i, cabOuterW, sectionW, cab2) 
     thickness: dt,
     note: `outer width \u2212 ${drawerSettings.drawerBoxFrontDeduct} \u2212 ${backDeduct}${dr.hidden ? ` \u2212 ${drawerSettings.drawerBoxHiddenExtra} (hidden)` : ""}`
   });
-  back.holes.push({ x: drawerSettings.drawerCornerHoleOffset, y: drawerSettings.drawerCornerHoleOffset, dia: drawerSettings.drawerCornerHoleDiameter, depth: dt, kind: "through" });
-  back.holes.push({ x: fbW - drawerSettings.drawerCornerHoleOffset, y: drawerSettings.drawerCornerHoleOffset, dia: drawerSettings.drawerCornerHoleDiameter, depth: dt, kind: "through" });
+  const cornerHoleDepth = Math.min(dt, resolvePositiveSetting(drawerSettings.drawerCornerHoleDepth, 10));
+  back.holes.push({ x: drawerSettings.drawerCornerHoleOffset, y: drawerSettings.drawerCornerHoleOffset, dia: drawerSettings.drawerCornerHoleDiameter, depth: cornerHoleDepth, kind: "fitting" });
+  back.holes.push({ x: fbW - drawerSettings.drawerCornerHoleOffset, y: drawerSettings.drawerCornerHoleOffset, dia: drawerSettings.drawerCornerHoleDiameter, depth: cornerHoleDepth, kind: "fitting" });
   mk({
     name: `${label} box front${tag} #${i + 1}`,
     w: fbW,
@@ -4241,20 +5284,334 @@ function genDoor(S, mk, door, faceW, rowH, tag, colId = "cab", ctx) {
 function buildCorner(cab2, S, mk, T) {
   const kick = kickH(cab2, S);
   const BH = cab2.height - kick;
-  const W = cab2.width;
-  const D = cab2.depth;
-  const K = Math.min(220, Math.round(Math.min(W, D) * 0.32));
-  const Ld = Math.round(Math.hypot(W - K, D - K));
-  mk({ name: "Back panel R (wall)", w: W, h: BH, material: "plywood", thickness: T, band: { top: true } });
-  mk({ name: "Back panel L (wall)", w: D, h: BH, material: "plywood", thickness: T, band: { top: true } });
-  const bot = mk({ name: "Bottom (pentagon)", w: W, h: D, material: "plywood", thickness: T, grain: false, note: "5-sided" });
-  bot.shape = "poly";
-  bot.outline = pentagonOutline(W, D, K);
-  if (cab2.type === "cornerWall") {
-    const top = mk({ name: "Top (pentagon)", w: W, h: D, material: "plywood", thickness: T, grain: false, note: "5-sided" });
-    top.shape = "poly";
-    top.outline = pentagonOutline(W, D, K);
+  const resolved = resolveCornerGeometry(cab2);
+  if (resolved.isLegacy) {
+    const W2 = cab2.width;
+    const D2 = cab2.depth;
+    const K = Math.min(220, Math.round(Math.min(W2, D2) * 0.32));
+    const Ld2 = Math.round(Math.hypot(W2 - K, D2 - K));
+    mk({ name: "Back panel R (wall)", w: W2, h: BH, material: "plywood", thickness: T, band: { top: true } });
+    mk({ name: "Back panel L (wall)", w: D2, h: BH, material: "plywood", thickness: T, band: { top: true } });
+    const bot2 = mk({
+      name: "Bottom (pentagon)",
+      w: Math.max(40, W2 - T),
+      h: Math.max(40, D2 - T),
+      material: "plywood",
+      thickness: T,
+      grain: false,
+      note: `5-sided \xB7 inset \u2212${T}mm from walls`
+    });
+    bot2.shape = "poly";
+    bot2.outline = pentagonOutline(bot2.w, bot2.h, K);
+    if (cab2.type === "cornerWall") {
+      const top2 = mk({
+        name: "Top (pentagon)",
+        w: Math.max(40, W2 - T),
+        h: Math.max(40, D2 - T),
+        material: "plywood",
+        thickness: T,
+        grain: false,
+        note: `5-sided \xB7 inset \u2212${T}mm from walls`
+      });
+      top2.shape = "poly";
+      top2.outline = pentagonOutline(top2.w, top2.h, K);
+    }
+    if (kick > 0 && S.kickInNesting !== false) {
+      mk({
+        panelKey: "kick-front",
+        name: "Toe kick front",
+        w: Math.max(20, Ld2 - 20),
+        h: kick,
+        material: "plywood",
+        thickness: T,
+        matId: defaultPlyId(S),
+        note: "corner front plinth \xB7 75mm front setback"
+      });
+      mk({
+        panelKey: "kick-side",
+        name: "Toe kick side",
+        w: Math.max(20, D2 - 75 - T),
+        h: kick,
+        qty: 2,
+        material: "plywood",
+        thickness: T,
+        matId: defaultPlyId(S),
+        note: "plinth side ((D - 75) - T)"
+      });
+    }
+    cab2.rows.forEach((row2, ri) => {
+      const col = row2.columns[0];
+      if (!col) return;
+      if (col.shelves > 0 && !columnHasDrawers(col)) {
+        const sh = mk({
+          name: `Corner shelf R${ri + 1}`,
+          w: Math.max(40, W2 - T - 2),
+          h: Math.max(40, D2 - T - 2),
+          qty: col.shelves,
+          material: "plywood",
+          thickness: T,
+          grain: false,
+          note: `5-sided \xB7 inset \u2212${T + 2}mm from walls`
+        });
+        sh.shape = "poly";
+        sh.outline = pentagonOutline(sh.w, sh.h, K);
+      }
+      if (col.door) genDoor(S, mk, col.door, Ld2, row2.h, ` R${ri + 1}`);
+      if (columnHasDrawers(col)) col.drawers.forEach((dr, i) => genStandardDrawer(S, mk, dr, Ld2, ` R${ri + 1}`, i, void 0, void 0, cab2));
+    });
+    return;
   }
+  const { outline, w: W, d: D, sideCount, style, syncScope, blindInfo, returnEdges, wallEdges, edgeRoles } = resolved;
+  const isBlind = style === "blindBase" || style === "leMans";
+  const shapeNote = `${sideCount}-sided \xB7 ${style}`;
+  const plyBack = cab2.backMaterial === "plywood";
+  const backMat = plyBack ? "plywood" : "back";
+  const backT = backThkOf(cab2, S);
+  const cabS = resolveCabinetShelfSettings(cab2, S);
+  const frontSetback = Math.min(40, Math.max(4, cabS.shelfFrontSetback));
+  const shelfElevations = [];
+  if (syncScope === "full") {
+    let curY = 0;
+    cab2.rows.forEach((row2) => {
+      const col = row2.columns[0];
+      if (col && col.shelves > 0 && !columnHasDrawers(col) && row2.h > 20) {
+        const manual = col.shelfMode === "manual" && (col.shelfPositions?.length ?? 0) > 0;
+        const positions = manual ? (col.shelfPositions ?? []).slice(0, col.shelves).map((y) => clamp(y, 4, row2.h - 4)) : Array.from({ length: col.shelves }, (_, k) => row2.h * (k + 1) / (col.shelves + 1));
+        positions.forEach((p) => shelfElevations.push(curY + p));
+      }
+      curY += row2.h;
+    });
+  }
+  const buildShelfPinHoles = (panelW, panelH, isWallStrip = false) => {
+    if (shelfElevations.length === 0 || panelW < 40 || panelH < 40) return [];
+    const nPins = Math.max(1, Math.round(cabS.shelfHolesPerSide));
+    const minX = 16;
+    const maxX = Math.max(minX, panelW - 16);
+    const edgeOff = Math.min(cabS.shelfHoleCenter, panelW / 2 - 8);
+    const xs = isWallStrip && panelW < 140 ? [panelW / 2] : [clamp(edgeOff, minX, maxX), clamp(panelW - edgeOff, minX, maxX)];
+    const uniqueXs = xs.length === 2 && Math.abs(xs[1] - xs[0]) < 20 ? [panelW / 2] : xs;
+    const holes = [];
+    const minY = Math.max(8, T + 4);
+    const maxY = Math.max(minY, panelH - T - 4);
+    shelfElevations.forEach((sy) => {
+      for (let j = 0; j < nPins; j++) {
+        const offsetJ = (j - (nPins - 1) / 2) * cabS.shelfHoleSpacing;
+        const yy = clamp(sy + offsetJ, minY, maxY);
+        uniqueXs.forEach((x) => {
+          holes.push({
+            x: Math.round(x * 10) / 10,
+            y: Math.round(yy * 10) / 10,
+            dia: cabS.holeDiameter,
+            depth: resolvePositiveSetting(cabS.shelfPinDepth, 12),
+            kind: "shelf"
+          });
+        });
+      }
+    });
+    return holes;
+  };
+  if (isBlind && blindInfo) {
+    const backW = plyBack ? W : Math.max(20, Math.round((W - 2) * 10) / 10);
+    const backH = plyBack ? BH : Math.max(20, Math.round((BH - 2) * 10) / 10);
+    mk({
+      name: "Back veneer (wall)",
+      w: backW,
+      h: backH,
+      material: backMat,
+      thickness: backT,
+      grain: plyBack,
+      note: plyBack ? `${style} plywood back` : `${style} applied outer back (${backT}mm veneer, \u22122mm W/H)`
+    });
+    mk({
+      name: "Side panel L",
+      w: D,
+      h: BH,
+      material: "plywood",
+      thickness: T,
+      band: { right: true },
+      holes: buildShelfPinHoles(D, BH, false),
+      note: `${style} full-height side`
+    });
+    mk({
+      name: "Side panel R",
+      w: D,
+      h: BH,
+      material: "plywood",
+      thickness: T,
+      band: { left: true },
+      holes: buildShelfPinHoles(D, BH, false),
+      note: `${style} full-height side`
+    });
+    mk({
+      name: "Bottom",
+      w: Math.max(40, W - 2 * T),
+      h: Math.max(40, D - backT),
+      material: "plywood",
+      thickness: T,
+      grain: false,
+      note: `${style} inset bottom (W \u2212 2T, D \u2212 ${backT}mm back)`
+    });
+    mk({
+      name: "Top",
+      w: Math.max(40, W - 2 * T),
+      h: Math.max(40, D - backT),
+      material: "plywood",
+      thickness: T,
+      grain: false,
+      note: `${style} inset top (W \u2212 2T, D \u2212 ${backT}mm back)`
+    });
+    mk({
+      name: "Blind front panel",
+      w: Math.max(60, blindInfo.blindPanelMm),
+      h: BH,
+      material: "plywood",
+      thickness: T,
+      band: { top: true, left: true, right: true },
+      note: `${style} fixed blind stile`
+    });
+    if (blindInfo.fillerMm > 0) {
+      mk({
+        name: "Corner filler strip",
+        w: blindInfo.fillerMm,
+        h: BH,
+        material: "plywood",
+        thickness: T,
+        band: { left: true, right: true },
+        note: "corner door clearance filler"
+      });
+    }
+    if (kick > 0 && S.kickInNesting !== false) {
+      mk({
+        panelKey: "kick-front",
+        name: "Toe kick front",
+        w: Math.max(20, W),
+        h: kick,
+        material: "plywood",
+        thickness: T,
+        matId: defaultPlyId(S),
+        note: `${style} plinth`
+      });
+      mk({
+        panelKey: "kick-side",
+        name: "Toe kick side",
+        w: Math.max(20, D - 75 - T),
+        h: kick,
+        qty: 2,
+        material: "plywood",
+        thickness: T,
+        matId: defaultPlyId(S),
+        note: "plinth side ((D \u2212 75) \u2212 T)"
+      });
+    }
+    cab2.rows.forEach((row2, ri) => {
+      const col = row2.columns[0];
+      if (!col) return;
+      if (syncScope === "full" && col.shelves > 0 && !columnHasDrawers(col)) {
+        mk({
+          name: `Corner shelf R${ri + 1}`,
+          w: Math.max(60, W - 2 * T - 4),
+          h: Math.max(60, D - backT - 2 - frontSetback),
+          qty: col.shelves,
+          material: "plywood",
+          thickness: T,
+          grain: false,
+          note: `${style} shelf \xB7 \u2212${T + 2}mm sides / \u2212${backT + 2}mm back`
+        });
+      }
+      if (col.door) genDoor(S, mk, col.door, blindInfo.doorOpeningMm, row2.h, ` R${ri + 1}`);
+      if (columnHasDrawers(col)) col.drawers.forEach((dr, i) => genStandardDrawer(S, mk, dr, blindInfo.doorOpeningMm, ` R${ri + 1}`, i, void 0, void 0, cab2));
+    });
+    return;
+  }
+  const isHMinus33 = cab2.cornerSpec?.constructionMethod === "h-minus-33";
+  const sideH = isHMinus33 ? Math.max(40, Math.round((BH - 2 * T) * 10) / 10) : BH;
+  const topBotInsets = syncScope === "full" && !isHMinus33 ? edgeRoles.map((r) => r === "structural" ? T : r === "backVeneer" ? backT : 0) : outline.map(() => 0);
+  const topBotRaw = offsetPolygonEdgesInward(outline, topBotInsets);
+  const topBotBounds = polygonBounds(topBotRaw);
+  const topBotNorm = normalizeOutline(topBotRaw);
+  const spindleHole = resolved.lazySusanSpindleHole && cab2.cornerSpec ? (() => {
+    const tray = buildLazySusanTrayPath(W, D, cab2.cornerSpec.returnDepthMm, resolved.hand);
+    return [
+      {
+        x: Math.max(20, Math.min(topBotNorm.w - 20, Math.round((tray.cx - topBotBounds.minX) * 10) / 10)),
+        y: Math.max(20, Math.min(topBotNorm.d - 20, Math.round((tray.cy - topBotBounds.minY) * 10) / 10)),
+        dia: 8,
+        depth: Math.min(T, 10),
+        kind: "fitting"
+      }
+    ];
+  })() : [];
+  const insetNote = isHMinus33 ? `H\u2212${Math.round(2 * T * 10) / 10} method \xB7 full outer top/bottom` : edgeRoles.includes("backVeneer") ? `inset \u2212${T}mm sides / \u2212${backT}mm back` : `inset \u2212${T}mm sides`;
+  const bot = mk({
+    name: `Bottom (${sideCount}-sided)`,
+    w: topBotNorm.w,
+    h: topBotNorm.d,
+    material: "plywood",
+    thickness: T,
+    grain: false,
+    holes: spindleHole,
+    note: `${shapeNote} \xB7 ${insetNote}`
+  });
+  bot.shape = "poly";
+  bot.outline = topBotNorm.outline;
+  const top = mk({
+    name: `Top (${sideCount}-sided)`,
+    w: topBotNorm.w,
+    h: topBotNorm.d,
+    material: "plywood",
+    thickness: T,
+    grain: false,
+    note: `${shapeNote} \xB7 ${insetNote}`
+  });
+  top.shape = "poly";
+  top.outline = topBotNorm.outline;
+  if (syncScope === "full") {
+    returnEdges.forEach((edge) => {
+      if (edge.lengthMm >= 40) {
+        mk({
+          name: edge.label,
+          w: edge.lengthMm,
+          h: sideH,
+          material: "plywood",
+          thickness: T,
+          band: edge.side === "L" ? { right: true } : { left: true },
+          holes: buildShelfPinHoles(edge.lengthMm, sideH, false),
+          note: isHMinus33 ? `${shapeNote} \xB7 H\u2212${Math.round(2 * T * 10) / 10} side between full Top/Bot (${T}mm)` : `${shapeNote} \xB7 full-height side (${T}mm)`
+        });
+      }
+    });
+    const edgesToEmit = style === "custom" ? wallEdges.slice(0, Math.min(2, wallEdges.length)) : wallEdges;
+    edgesToEmit.forEach((edge) => {
+      if (edge.lengthMm < 40) return;
+      if (edge.kind === "backVeneer") {
+        const backW = plyBack ? edge.lengthMm : Math.max(20, Math.round((edge.lengthMm - 2) * 10) / 10);
+        const backH = plyBack ? BH : Math.max(20, Math.round((BH - 2) * 10) / 10);
+        mk({
+          name: edge.label,
+          w: backW,
+          h: backH,
+          material: backMat,
+          thickness: backT,
+          grain: plyBack,
+          holes: [],
+          note: plyBack ? `${shapeNote} \xB7 plywood back` : `${shapeNote} \xB7 applied outer back (${backT}mm veneer, \u22122mm W/H)`
+        });
+      } else {
+        const panelW = edge.buttDeductT ? Math.max(20, Math.round((edge.lengthMm - T) * 10) / 10) : edge.lengthMm;
+        mk({
+          name: edge.label,
+          w: panelW,
+          h: sideH,
+          material: "plywood",
+          thickness: T,
+          band: { top: true },
+          holes: buildShelfPinHoles(panelW, sideH, true),
+          note: isHMinus33 ? edge.buttDeductT ? `${shapeNote} \xB7 H\u2212${Math.round(2 * T * 10) / 10} wall (${edge.lengthMm} \u2212 ${T} butt inside return)` : `${shapeNote} \xB7 H\u2212${Math.round(2 * T * 10) / 10} structural wall (${T}mm)` : edge.buttDeductT ? `${shapeNote} \xB7 ${edge.lengthMm} \u2212 ${T} butt inside return` : `${shapeNote} \xB7 structural wall (${T}mm)`
+        });
+      }
+    });
+  }
+  const Ld = resolved.doorSegment?.widthMm ?? Math.round(Math.hypot(W * 0.5, D * 0.5));
   if (kick > 0 && S.kickInNesting !== false) {
     mk({
       panelKey: "kick-front",
@@ -4264,38 +5621,91 @@ function buildCorner(cab2, S, mk, T) {
       material: "plywood",
       thickness: T,
       matId: defaultPlyId(S),
-      note: "corner front plinth \xB7 75mm front setback"
+      note: `${style} front plinth`
     });
-    mk({
-      panelKey: "kick-side",
-      name: "Toe kick side",
-      w: Math.max(20, D - 75 - T),
-      h: kick,
-      qty: 2,
-      material: "plywood",
-      thickness: T,
-      matId: defaultPlyId(S),
-      note: "plinth side ((D - 75) - T)"
-    });
+    const retA = returnEdges[0]?.lengthMm ?? D;
+    const retB = returnEdges[1]?.lengthMm ?? D;
+    const sideA = Math.max(20, retA - 75 - T);
+    const sideB = Math.max(20, retB - 75 - T);
+    if (Math.abs(sideA - sideB) < 1) {
+      mk({
+        panelKey: "kick-side",
+        name: "Toe kick side",
+        w: sideA,
+        h: kick,
+        qty: 2,
+        material: "plywood",
+        thickness: T,
+        matId: defaultPlyId(S),
+        note: `return plinth ((${retA} \u2212 75) \u2212 ${T})`
+      });
+    } else {
+      mk({
+        panelKey: "kick-side-1",
+        name: "Toe kick side e2",
+        w: sideA,
+        h: kick,
+        material: "plywood",
+        thickness: T,
+        matId: defaultPlyId(S),
+        note: `return plinth ((${retA} \u2212 75) \u2212 ${T})`
+      });
+      mk({
+        panelKey: "kick-side-2",
+        name: "Toe kick side e4",
+        w: sideB,
+        h: kick,
+        material: "plywood",
+        thickness: T,
+        matId: defaultPlyId(S),
+        note: `return plinth ((${retB} \u2212 75) \u2212 ${T})`
+      });
+    }
   }
   cab2.rows.forEach((row2, ri) => {
     const col = row2.columns[0];
     if (!col) return;
-    if (col.shelves > 0 && !columnHasDrawers(col)) {
+    if (syncScope === "full" && col.shelves > 0 && !columnHasDrawers(col)) {
+      const shelfInsets = edgeRoles.map(
+        (r) => r === "structural" ? T + 2 : r === "backVeneer" ? backT + 2 : frontSetback
+      );
+      const insetRaw = offsetPolygonEdgesInward(outline, shelfInsets);
+      const insetBounds = polygonBounds(insetRaw);
+      const insetNorm = normalizeOutline(insetRaw);
+      const shelfHole = resolved.lazySusanSpindleHole && cab2.cornerSpec ? (() => {
+        const tray = buildLazySusanTrayPath(W, D, cab2.cornerSpec.returnDepthMm, resolved.hand);
+        return [
+          {
+            x: Math.max(20, Math.min(insetNorm.w - 20, Math.round((tray.cx - insetBounds.minX) * 10) / 10)),
+            y: Math.max(20, Math.min(insetNorm.d - 20, Math.round((tray.cy - insetBounds.minY) * 10) / 10)),
+            dia: 8,
+            depth: Math.min(T, 10),
+            kind: "fitting"
+          }
+        ];
+      })() : [];
       const sh = mk({
         name: `Corner shelf R${ri + 1}`,
-        w: W - 2 * T - 4,
-        h: D - 2 * T - 4,
+        w: Math.max(60, Math.round(insetNorm.w * 10) / 10),
+        h: Math.max(60, Math.round(insetNorm.d * 10) / 10),
         qty: col.shelves,
         material: "plywood",
         thickness: T,
         grain: false,
-        note: "5-sided"
+        holes: shelfHole,
+        note: `${shapeNote} \xB7 inset \u2212${T + 2}mm sides / \u2212${backT + 2}mm back`
       });
       sh.shape = "poly";
-      sh.outline = pentagonOutline(sh.w, sh.h, K);
+      sh.outline = insetNorm.outline;
     }
-    if (col.door) genDoor(S, mk, col.door, Ld, row2.h, ` R${ri + 1}`);
+    if (col.door) {
+      if (resolved.doorSegment && resolved.doorSegment2 && (style === "lazySusan" || style === "magic")) {
+        genDoor(S, mk, col.door, resolved.doorSegment.widthMm, row2.h, ` L-wing R${ri + 1}`);
+        genDoor(S, mk, col.door, resolved.doorSegment2.widthMm, row2.h, ` R-wing R${ri + 1}`);
+      } else {
+        genDoor(S, mk, col.door, Ld, row2.h, ` R${ri + 1}`);
+      }
+    }
     if (columnHasDrawers(col)) col.drawers.forEach((dr, i) => genStandardDrawer(S, mk, dr, Ld, ` R${ri + 1}`, i, void 0, void 0, cab2));
   });
 }
@@ -4387,13 +5797,18 @@ function generatePanelParts(panels, S) {
       numLabel = label;
     }
     const pack = Math.max(1, Math.round(pn.pack ?? 1));
-    const note = mat === "mdf" ? `raw panel \xB7 MDF ${thk}mm \xB7 ${finish === "oak" ? "oak \xB7 banding: LWLW" : "white \xB7 no banding"}` : mat === "back" ? `raw panel \xB7 veneer ${thk}mm` : `raw panel \xB7 plywood ${thk}mm \xB7 banding: LWLW`;
+    const rawIsPoly = pn.shape === "poly" && Array.isArray(pn.outline) && pn.outline.length >= 3;
+    const normPoly = rawIsPoly ? normalizeOutline(pn.outline) : null;
+    const finalW = normPoly && normPoly.w > 0 ? normPoly.w : pn.w;
+    const finalH = normPoly && normPoly.d > 0 ? normPoly.d : pn.h;
+    const shapeNote = normPoly ? ` \xB7 custom polygon (${normPoly.outline.length} sides)` : "";
+    const note = (mat === "mdf" ? `raw panel \xB7 MDF ${thk}mm \xB7 ${finish === "oak" ? "oak \xB7 banding: LWLW" : "white \xB7 no banding"}` : mat === "back" ? `raw panel \xB7 veneer ${thk}mm` : `raw panel \xB7 plywood ${thk}mm \xB7 banding: LWLW`) + shapeNote;
     out.push({
       cabId: `panel:${pn.id}`,
       cabName: "Panel",
       name: numLabel ? `${numLabel} \xB7 ${baseName}` : baseName,
-      w: Math.max(5, Math.round(pn.w * 10) / 10),
-      h: Math.max(5, Math.round(pn.h * 10) / 10),
+      w: Math.max(5, Math.round(finalW * 10) / 10),
+      h: Math.max(5, Math.round(finalH * 10) / 10),
       qty: pack,
       material: mat,
       thickness: thk,
@@ -4403,15 +5818,15 @@ function generatePanelParts(panels, S) {
       band: mat === "plywood" ? { top: true, bottom: true, left: true, right: true } : mat === "mdf" ? mdfBand(S, finish) : {},
       holes: [],
       grooves: [],
-      shape: "rect",
-      outline: [],
+      shape: normPoly ? "poly" : "rect",
+      outline: normPoly ? normPoly.outline : [],
       grain,
       note: pack > 1 ? `${note} \xB7 pack \xD7${pack}` : note
     });
   }
   return out;
 }
-var CUT_LIST_SLIDE_GROOVE_OVERHANG_MM = 2.5;
+var CUT_LIST_SLIDE_GROOVE_OVERHANG_MM = 3;
 function applySizeOverrideToPart(p, so) {
   const origW = p.w;
   const origH = p.h;
@@ -4471,10 +5886,21 @@ function applySizeOverrideToPart(p, so) {
     sizeOverride: { w: newW, h: newH }
   };
 }
-function allParts(cabs, S, ov = {}, panels = [], rot = {}, skip = {}, size = {}, cutList = {}) {
+function allParts(cabs, S, ov = {}, panels = [], rot = {}, skip = {}, size = {}, cutList = {}, cabinetGroups) {
   const panelParts = generatePanelParts(panels, S).map(rotatePartOnce);
   const rotated = cabs.flatMap((c) => generateCabinetParts(c, S)).map(rotatePartOnce);
-  const out = applyGrain(applyManualRotation([...panelParts, ...rotated], rot), S, ov);
+  const outRaw = applyGrain(applyManualRotation([...panelParts, ...rotated], rot), S, ov);
+  const tapeThk = S.edgeBandDeductionEnabled === true && typeof S.edgeBandThicknessMm === "number" && Number.isFinite(S.edgeBandThicknessMm) && S.edgeBandThicknessMm > 0 ? Math.min(5, S.edgeBandThicknessMm) : 0;
+  const outDed = tapeThk <= 0 ? outRaw : outRaw.map((p) => {
+    const deductW = (p.band.left ? tapeThk : 0) + (p.band.right ? tapeThk : 0);
+    const deductH = (p.band.top ? tapeThk : 0) + (p.band.bottom ? tapeThk : 0);
+    if (deductW <= 0 && deductH <= 0) return p;
+    const nw = Math.max(10, Math.round((p.w - deductW) * 100) / 100);
+    const nh = Math.max(10, Math.round((p.h - deductH) * 100) / 100);
+    const tag = ` \xB7 cut \u2212${deductW > 0 ? `${Math.round(deductW * 10) / 10}W` : ""}${deductW > 0 && deductH > 0 ? "/" : ""}${deductH > 0 ? `${Math.round(deductH * 10) / 10}H` : ""} tape`;
+    return { ...p, w: nw, h: nh, note: `${p.note}${tag}` };
+  });
+  const out = cabinetGroups && cabinetGroups.length > 0 ? stampPartGroups(outDed, cabs, cabinetGroups) : outDed;
   if (Object.keys(skip).length === 0 && Object.keys(size).length === 0 && Object.keys(cutList).length === 0) return out;
   return out.map((p) => {
     let q = { ...p, canonicalId: canonicalPartId(p) };
@@ -4503,7 +5929,7 @@ function drillOps(cabs, S, ov = {}, panels = [], rot = {}) {
         (h) => ops.push({ cabName: p.cabName, part: p.name, material: p.material, instance: i + 1, x: h.x, y: h.y, dia: h.dia, depth: h.depth, type: h.kind })
       );
       p.grooves.forEach(
-        (g) => ops.push({ cabName: p.cabName, part: p.name, material: p.material, instance: i + 1, x: -1, y: g.y1, dia: g.width, depth: 8, type: g.kind === "slot" ? "slot" : "groove" })
+        (g) => ops.push({ cabName: p.cabName, part: p.name, material: p.material, instance: i + 1, x: -1, y: g.y1, dia: g.width, depth: g.kind === "back-groove" ? 8 : 10, type: g.kind === "slot" ? "slot" : "groove" })
       );
     }
   });

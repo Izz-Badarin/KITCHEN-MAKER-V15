@@ -84,8 +84,10 @@ import {
   migratePanel,
   migrateSettings,
   nextCopyName,
+  uid,
   type LibraryItem,
 } from "./lib/defaults";
+import { nextGroupName } from "./lib/cabinetGroups";
 import { applyMethodWorkshopSettings, defaultManufacturingMethods, extractMethodFromCabinet, migrateRoomConfig } from "./lib/polyboard";
 import { BUILTIN_MACHINE_PRESETS, SYNTEC_E60_VERIFIED_MACHINE_ID } from "./lib/atcTools";
 import { DEFAULT_MACHINE_PROFILE_ID } from "./lib/defaults";
@@ -1406,6 +1408,97 @@ export default function App() {
       );
     },
     [showToast],
+  );
+
+  const handleCreateGroup = useCallback(() => {
+    let createdName = "";
+    setProjectState((prev) => {
+      const existing = prev.cabinetGroups ?? [];
+      const name = nextGroupName(existing);
+      createdName = name;
+      return {
+        ...prev,
+        cabinetGroups: [
+          ...existing,
+          { id: uid(), name, collapsed: false, visible: true, order: existing.length },
+        ],
+      };
+    });
+    if (createdName) showToast(`Created ${createdName}.`, "ok");
+  }, [showToast]);
+
+  const handleRenameGroup = useCallback((groupId: string, name: string) => {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    setProjectState((prev) => ({
+      ...prev,
+      cabinetGroups: (prev.cabinetGroups ?? []).map((g) =>
+        g.id === groupId ? { ...g, name: trimmed } : g,
+      ),
+    }));
+  }, []);
+
+  const handleToggleGroupCollapse = useCallback((groupId: string) => {
+    setProjectState((prev) => ({
+      ...prev,
+      cabinetGroups: (prev.cabinetGroups ?? []).map((g) =>
+        g.id === groupId ? { ...g, collapsed: !g.collapsed } : g,
+      ),
+    }));
+  }, []);
+
+  const handleToggleGroupVisible = useCallback((groupId: string) => {
+    setProjectState((prev) => ({
+      ...prev,
+      cabinetGroups: (prev.cabinetGroups ?? []).map((g) =>
+        g.id === groupId ? { ...g, visible: g.visible === false ? true : false } : g,
+      ),
+    }));
+  }, []);
+
+  const handleSetAllGroupsVisible = useCallback((visible: boolean) => {
+    setProjectState((prev) => ({
+      ...prev,
+      cabinetGroups: (prev.cabinetGroups ?? []).map((g) => ({ ...g, visible })),
+    }));
+  }, []);
+
+  const handleDeleteGroup = useCallback(
+    (groupId: string) => {
+      setProjectState((prev) => ({
+        ...prev,
+        cabinetGroups: (prev.cabinetGroups ?? []).filter((g) => g.id !== groupId),
+      }));
+      setCabinetsState((curr) =>
+        curr.map((c) => (c.groupId === groupId ? { ...c, groupId: null } : c)),
+      );
+      showToast("Deleted group (cabinets moved to Ungrouped).", "warn", {
+        actionLabel: "Undo",
+        undoGlobal: true,
+      });
+    },
+    [showToast],
+  );
+
+  const handleAssignCabinetGroup = useCallback((cabId: string, groupId: string | null) => {
+    setCabinetsState((curr) =>
+      curr.map((c) => (c.id === cabId ? { ...c, groupId } : c)),
+    );
+  }, []);
+
+  const handleBulkAssignGroup = useCallback(
+    (ids: string[], groupId: string | null) => {
+      const idSet = new Set(ids);
+      if (idSet.size === 0) return;
+      setCabinetsState((curr) =>
+        curr.map((c) => (idSet.has(c.id) ? { ...c, groupId } : c)),
+      );
+      const grpName = groupId
+        ? project.cabinetGroups?.find((g) => g.id === groupId)?.name ?? "group"
+        : "Ungrouped";
+      showToast(`Moved ${idSet.size} unit${idSet.size === 1 ? "" : "s"} to ${grpName}.`, "ok");
+    },
+    [project.cabinetGroups, showToast],
   );
 
   useEffect(() => {
@@ -3190,6 +3283,13 @@ export default function App() {
               setPanels((prev) => prev.filter((x) => x.id !== panelId));
               emitToast(`Removed panel ${target?.name || ""}`.trim(), "warn", { actionLabel: "Undo", undoGlobal: true });
             }}
+            onCreateGroup={handleCreateGroup}
+            onRenameGroup={handleRenameGroup}
+            onToggleGroupCollapse={handleToggleGroupCollapse}
+            onToggleGroupVisible={handleToggleGroupVisible}
+            onDeleteGroup={handleDeleteGroup}
+            onAssignCabinetGroup={handleAssignCabinetGroup}
+            onBulkAssignGroup={handleBulkAssignGroup}
           />
         )}
 
@@ -3385,6 +3485,8 @@ export default function App() {
               }
               project={project}
               customers={customers}
+              onToggleGroupVisible={handleToggleGroupVisible}
+              onSetAllGroupsVisible={handleSetAllGroupsVisible}
             />
           )}
 
@@ -3403,6 +3505,8 @@ export default function App() {
               }}
               onDropCatalogPreset={(payload) => addCabinetFromCatalog(payload, { placeInLayout: true })}
               project={project}
+              onToggleGroupVisible={handleToggleGroupVisible}
+              onSetAllGroupsVisible={handleSetAllGroupsVisible}
             />
           )}
 

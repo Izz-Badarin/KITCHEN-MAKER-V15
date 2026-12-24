@@ -5,6 +5,7 @@ import { MATERIAL_LABEL } from "../types";
 import { allProjectPartsMerged, bandLengthMm, bandStr, isCorner, partToggleId, type CutListOverrides, type GrainOverrides, type RotationOverrides, type SizeOverrides, type SkipNestOverrides } from "../lib/model";
 import { partMatName, plyMaterialById } from "../lib/defaults";
 import { cutListCsv, cutListHtml, download, labelsHtml, openPrintWindow, shopDrawingHtml } from "../lib/export";
+import { getCabinetGroups } from "../lib/cabinetGroups";
 import { partColor } from "../lib/nesting";
 import { Btn, Chip, Empty, Num, Stat } from "../components/ui";
 import { LabelTemplateModal } from "../components/LabelTemplateDesigner";
@@ -149,6 +150,8 @@ export function CutListTab({
     [dCabinets, dSettings, project, grain, dPanels, rotation, skipNest, sizeOverride, cutListOverrides],
   );
   const autoPartNumber = useMemo(() => new Map(parts.map((p, index) => [partToggleId(p), index + 1])), [parts]);
+  const projectGroups = useMemo(() => getCabinetGroups(project), [project]);
+  const [filterGroup, setFilterGroup] = useState<string>("all");
   const [filterCab, setFilterCab] = useState<string>("all");
   const [filterCabType, setFilterCabType] = useState<"all" | "corner" | "base" | "wall" | "tall">("all");
   const [filterMat, setFilterMat] = useState<string>("all");
@@ -248,6 +251,8 @@ export function CutListTab({
     const q = searchQuery.trim().toLowerCase();
     return parts.filter((p) => {
       if (onlyChecked && checkedIds && checkedIds.size > 0 && !checkedIds.has(p.cabId)) return false;
+      if (filterGroup === "__ungrouped__" && p.groupId) return false;
+      if (filterGroup !== "all" && filterGroup !== "__ungrouped__" && p.groupId !== filterGroup) return false;
       if (filterCab !== "all" && p.cabId !== filterCab) return false;
       if (filterCabType !== "all" && !matchesCabType(p.cabId, filterCabType)) return false;
       if (filterMat !== "all" && p.material + "@" + p.thickness + "@" + (p.matId ?? "def") !== filterMat) return false;
@@ -256,9 +261,9 @@ export function CutListTab({
       if (!q) return true;
       const numStr = String(p.partNumber ?? autoPartNumber.get(partToggleId(p)) ?? "");
       const cabTypeStr = cabById.has(p.cabId) ? getCabinetTypeLabel(cabById.get(p.cabId)!.type) : "";
-      return `${numStr} ${p.cabName} ${cabTypeStr} ${p.name} ${p.note}`.toLowerCase().includes(q);
+      return `${numStr} ${p.groupName ?? ""} ${p.cabName} ${cabTypeStr} ${p.name} ${p.note}`.toLowerCase().includes(q);
     });
-  }, [parts, filterCab, filterCabType, filterMat, filterCutStatus, searchQuery, autoPartNumber, onlyChecked, checkedIds, cabById]);
+  }, [parts, filterGroup, filterCab, filterCabType, filterMat, filterCutStatus, searchQuery, autoPartNumber, onlyChecked, checkedIds, cabById]);
   const matOptions = (() => {
     const seen = new Map<string, string>();
     filtered.forEach((p) => {
@@ -374,13 +379,13 @@ export function CutListTab({
               <Plus size={13} /> Add Custom Part
             </Btn>
           )}
-          <Btn size="sm" disabled={exportBlocked} title={exportBlocked ? "Resolve preflight errors or check the reviewed override" : undefined} onClick={() => download("cut-list.csv", cutListCsv(cabinets, settings, grain, panels, rotation, sizeOverride, cutListOverrides), "text/csv")}>
+          <Btn size="sm" disabled={exportBlocked} title={exportBlocked ? "Resolve preflight errors or check the reviewed override" : undefined} onClick={() => download("cut-list.csv", cutListCsv(cabinets, settings, grain, panels, rotation, sizeOverride, cutListOverrides, project), "text/csv")}>
             <FileSpreadsheet size={13} /> {t(lang, "csv")}
           </Btn>
-          <Btn size="sm" variant="ok" disabled={exportBlocked} title={exportBlocked ? "Resolve preflight errors or check the reviewed override" : undefined} onClick={() => openPrintWindow(cutListHtml(cabinets, settings, grain, panels, rotation, sizeOverride, cutListOverrides))}>
+          <Btn size="sm" variant="ok" disabled={exportBlocked} title={exportBlocked ? "Resolve preflight errors or check the reviewed override" : undefined} onClick={() => openPrintWindow(cutListHtml(cabinets, settings, grain, panels, rotation, sizeOverride, cutListOverrides, project))}>
             <FileText size={13} /> {t(lang, "print")}
           </Btn>
-          <Btn size="sm" variant="warn" disabled={exportBlocked} title={exportBlocked ? "Resolve preflight errors or check the reviewed override" : undefined} onClick={() => openPrintWindow(cutListHtml(cabinets, settings, grain, panels, rotation, sizeOverride, cutListOverrides))}>
+          <Btn size="sm" variant="warn" disabled={exportBlocked} title={exportBlocked ? "Resolve preflight errors or check the reviewed override" : undefined} onClick={() => openPrintWindow(cutListHtml(cabinets, settings, grain, panels, rotation, sizeOverride, cutListOverrides, project))}>
             <Printer size={13} /> {t(lang, "pdf")}
           </Btn>
           <Btn size="sm" disabled={exportBlocked} title={exportBlocked ? "Resolve preflight errors or check the reviewed override" : undefined} onClick={() => openPrintWindow(labelsHtml(cabinets, settings, grain, panels, rotation, sizeOverride, cutListOverrides, project))}>
@@ -433,6 +438,21 @@ export function CutListTab({
               </button>
             )}
           </label>
+          {projectGroups.length > 0 && (
+            <select
+              className="inp !w-auto !py-1 !px-2 text-[11.5px]"
+              aria-label="Filter cut list by project group"
+              value={filterGroup}
+              onChange={(e) => setFilterGroup(e.target.value)}
+              title="Only show parts in this project group"
+            >
+              <option value="all">All groups</option>
+              {projectGroups.map((g) => (
+                <option key={g.id} value={g.id}>{g.name}</option>
+              ))}
+              <option value="__ungrouped__">Ungrouped</option>
+            </select>
+          )}
           <select
             className="inp !w-auto !py-1 !px-2 text-[11.5px]"
             aria-label="Filter cut list by cabinet"
@@ -717,6 +737,7 @@ export function CutListTab({
                     <th scope="col" className="!text-center" title="Mark a part as already cut to remove it from nesting, DXF & G-code (it stays in the Cut List & BOM and can be restored anytime)">Cut / Nest</th>
                     <th scope="col" className="cursor-pointer select-none hover:text-sky-700 dark:hover:text-sky-300" onClick={() => toggleSort("number")} title="Sort by part number"># {sortIndicator("number")}</th>
                     <th scope="col" className="cursor-pointer select-none hover:text-sky-700 dark:hover:text-sky-300" onClick={() => toggleSort("cab")} title="Sort by cabinet">{t(lang, "cabinets")} {sortIndicator("cab")}</th>
+                    <th scope="col" title="Wardrobe / project group">Group</th>
                     <th scope="col" title="Plain workshop cabinet type (Top, Bottom, Sink, Tall, etc.)">Type</th>
                     <th scope="col" className="cursor-pointer select-none hover:text-sky-700 dark:hover:text-sky-300" onClick={() => toggleSort("part")} title="Sort by part name">{t(lang, "part")} {sortIndicator("part")}</th>
                     <th scope="col" className="!text-center" title="Rotate this piece 90° — length ↔ width, holes, grooves and banding all follow; nesting, DXF, drilling and BOM update to match">
@@ -788,6 +809,15 @@ export function CutListTab({
                           />
                         </td>
                         <td className="text-ink-200 font-medium">{p.cabName}</td>
+                        <td>
+                          {p.groupName ? (
+                            <span className="inline-block rounded-[3px] border border-sky-500/40 bg-sky-50 px-1.5 py-0.5 text-[10px] font-semibold text-sky-800 dark:border-sky-400/35 dark:bg-sky-400/15 dark:text-sky-200 whitespace-nowrap">
+                              {p.groupName}
+                            </span>
+                          ) : (
+                            <span className="text-[11px] text-ink-500">—</span>
+                          )}
+                        </td>
                         <td>
                           {(() => {
                             const cab = cabById.get(p.cabId);

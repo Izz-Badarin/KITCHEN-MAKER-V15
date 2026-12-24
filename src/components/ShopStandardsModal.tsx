@@ -74,18 +74,18 @@ export function ShopStandardsModal({ open, onClose, settings, activeUserName }: 
         items: [
           {
             label: "Shelf pin holes",
-            izzat: `Ø${settings.holeDiameter} mm × ${ATC_SHELF_DRAWER_HOLE_DEPTH} mm blind (via T4 Ø4 mm)`,
-            qarnawi: `Ø${settings.holeDiameter} mm × ${ATC_SHELF_DRAWER_HOLE_DEPTH} mm blind`,
+            izzat: `Ø${settings.holeDiameter} mm × ${settings.shelfPinDepth ?? ATC_SHELF_DRAWER_HOLE_DEPTH} mm blind (via T4 Ø4 mm)`,
+            qarnawi: `Ø${settings.holeDiameter} mm × ${settings.shelfPinDepth ?? ATC_SHELF_DRAWER_HOLE_DEPTH} mm blind`,
           },
           {
             label: "Drawer slide holes",
-            izzat: `Ø${settings.slideHoleDiameter} mm × ${ATC_SHELF_DRAWER_HOLE_DEPTH} mm blind (via T4 Ø4 mm)`,
-            qarnawi: `Ø${settings.slideHoleDiameter} mm × ${ATC_SHELF_DRAWER_HOLE_DEPTH} mm blind`,
+            izzat: `Ø${settings.slideHoleDiameter} mm × ${settings.slideHoleDepth ?? ATC_SHELF_DRAWER_HOLE_DEPTH} mm blind (via T4 Ø4 mm)`,
+            qarnawi: `Ø${settings.slideHoleDiameter} mm × ${settings.slideHoleDepth ?? ATC_SHELF_DRAWER_HOLE_DEPTH} mm blind`,
           },
           {
             label: "Drawer back corner connectors",
-            izzat: "Ø6.0 mm × 10 mm blind (fitting, 7 mm inset)",
-            qarnawi: "Ø6.0 mm × 10 mm blind (fitting, 7 mm inset)",
+            izzat: `Ø${settings.drawerCornerHoleDiameter} mm × ${settings.drawerCornerHoleDepth ?? 10} mm blind (${settings.drawerCornerHoleOffset} mm inset)`,
+            qarnawi: `Ø${settings.drawerCornerHoleDiameter} mm × ${settings.drawerCornerHoleDepth ?? 10} mm blind (${settings.drawerCornerHoleOffset} mm inset)`,
           },
           {
             label: "Confirmat / dowel carcass",
@@ -109,13 +109,26 @@ export function ShopStandardsModal({ open, onClose, settings, activeUserName }: 
           },
           {
             label: "Linear side slot length",
-            izzat: "Part length + 6 mm (+3 mm each end)",
-            qarnawi: "Part length + 6 mm (+3 mm each end)",
+            izzat: `Part length + ${(settings.linearSlotOverhangMm ?? 3) * 2} mm (+${settings.linearSlotOverhangMm ?? 3} mm each end)`,
+            qarnawi: `Part length + ${(settings.linearSlotOverhangMm ?? 3) * 2} mm (+${settings.linearSlotOverhangMm ?? 3} mm each end)`,
           },
           {
             label: "Drawer bottom groove length",
-            izzat: "Cut side length + 6 mm (+3 mm each end)",
-            qarnawi: "Cut side length + 6 mm (+3 mm each end)",
+            izzat: `Cut side length + ${(settings.drawerGrooveOverhangMm ?? 3) * 2} mm (+${settings.drawerGrooveOverhangMm ?? 3} mm each end)`,
+            qarnawi: `Cut side length + ${(settings.drawerGrooveOverhangMm ?? 3) * 2} mm (+${settings.drawerGrooveOverhangMm ?? 3} mm each end)`,
+          },
+          {
+            label: "Drawer side length rule",
+            izzat:
+              settings.drawerSideLengthMode === "slidePlusExtra"
+                ? `Slide + ${settings.drawerSideExtraLengthMm ?? 25} mm`
+                : settings.drawerSideLengthMode === "boxDepth"
+                  ? `Slide − ${settings.drawerBoxDepthFix} mm`
+                  : `Auto (boxDepth = slide − ${settings.drawerBoxDepthFix} mm)`,
+            qarnawi:
+              settings.drawerSideLengthMode === "boxDepth"
+                ? `Slide − ${settings.drawerBoxDepthFix} mm`
+                : `Slide + ${settings.drawerSideExtraLengthMm ?? 25} mm`,
           },
         ],
       },

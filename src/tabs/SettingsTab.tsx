@@ -1,4 +1,4 @@
-import { Plus, RotateCcw, Save, Settings2, Palette, Trash2, MoveVertical, Sparkles, HardDrive, ShieldCheck, WifiOff, Download, Trash, Upload, Users as UsersIcon, UserRound, Search, X, ChevronDown, CircleCheck, CircleAlert, Wrench, Check, Pencil, Ruler, Tags } from "lucide-react";
+import { Plus, RotateCcw, Save, Settings2, Palette, Trash2, MoveVertical, Sparkles, HardDrive, ShieldCheck, WifiOff, Download, Trash, Upload, Users as UsersIcon, UserRound, Search, X, ChevronDown, CircleCheck, CircleAlert, Wrench, Check, Pencil, Ruler, Tags, SlidersHorizontal } from "lucide-react";
 import { useState, useEffect, useRef, type ChangeEvent, type FormEvent } from "react";
 import type { CncController, MachineToolProfile, MachineToolSlot, NewUserSetupParams, PlywoodMaterial, Settings, User } from "../types";
 import { DEFAULT_SETTINGS, DEFAULT_PLY_ID, AVAILABLE_DRAWER_DEPTHS, SETTINGS_META, defaultPlyMaterials, gapForCutBit, plyMaterialsOf, uid, SETTINGS_VERSION, updateSlideHolePattern, validateSettings } from "../lib/defaults";
@@ -9,6 +9,7 @@ import { userStorageKey } from "../lib/users";
 import { UserSelectModal } from "../components/UserSelectModal";
 import { DrawerHardwareCard } from "../components/DrawerHardwareCard";
 import { LabelTemplateDesigner } from "../components/LabelTemplateDesigner";
+import { ParametersPanel } from "../components/ParametersPanel";
 import { ShopStandardsModal } from "../components/ShopStandardsModal";
 import { ATC_MM_PER_SECOND_TO_MM_PER_MINUTE, ATC_OPERATION_TOOLING_RULES_ID, ATC_T4_CUT_TOOL_NUMBER, ATC_TDB_GROUP_NOTES, ATC_TDB_TOOL_LIBRARY_ID, MIN_CNC_FEED_RATE, MIN_CNC_PLUNGE_RATE, createSyntecAtcProfile } from "../lib/atcTools";
 import { ARTCAM_TDB_TOOL_LIBRARY_ID, createArtcamTdbProfile, parseArtcamTdb, type ArtcamTdbGroup } from "../lib/artcamTdb";
@@ -69,6 +70,7 @@ export function SettingsTab({
   const blockingIssues = settingsIssues.filter((issue) => issue.level === "error");
   const groupId = (g: string) => `settings-group-${g.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
   const sections = [
+    { id: "parameters", label: "Parameters", icon: <SlidersHorizontal size={14} /> },
     { id: "build", label: "Build", icon: <Settings2 size={14} /> },
     { id: "slides", label: "Drawer slides", icon: <Wrench size={14} /> },
     { id: "appearance", label: "Appearance", icon: <Palette size={14} /> },
@@ -342,7 +344,9 @@ export function SettingsTab({
               value={search}
               onChange={(e) => {
                 setSearch(e.target.value);
-                if (e.target.value.trim()) setActiveSection("build");
+                if (e.target.value.trim() && activeSection !== "parameters" && activeSection !== "build") {
+                  setActiveSection("parameters");
+                }
               }}
               placeholder="Search parameters..."
               aria-label="Search settings parameters"
@@ -383,6 +387,19 @@ export function SettingsTab({
           </nav>
         </div>
       </div>
+
+      {activeSection === "parameters" && (
+        <div id="settings-panel-parameters" role="tabpanel" aria-labelledby="settings-tab-parameters" tabIndex={0} className="focus:outline-none">
+          <ParametersPanel
+            settings={settings}
+            setSettings={setSettings}
+            users={users}
+            activeUserId={activeUserId}
+            externalSearch={search}
+            onClearExternalSearch={() => setSearch("")}
+          />
+        </div>
+      )}
 
       {activeSection === "build" && <div id="settings-panel-build" role="tabpanel" aria-labelledby="settings-tab-build" tabIndex={0} className="cad-pane rounded-[5px] border border-slate-200 dark:border-white/[0.08] overflow-hidden focus:outline-none">
         <div className="cad-pane-header">

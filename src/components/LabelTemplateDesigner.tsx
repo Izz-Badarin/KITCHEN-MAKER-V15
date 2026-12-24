@@ -21,6 +21,7 @@ const FIELD_GROUPS: {
       { key: "sheetNo", label: "Sheet number" },
       { key: "partNo", label: "Part number" },
       { key: "projectName", label: "Project name" },
+      { key: "groupName", label: "Group name" },
       { key: "cabinetName", label: "Cabinet name" },
       { key: "partName", label: "Part name" },
       { key: "rotation", label: "Rotation badge (↻90°)" },

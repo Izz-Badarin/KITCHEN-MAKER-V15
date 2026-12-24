@@ -373,6 +373,10 @@ export function renderPartLabelCardHtml(input: LabelPartCardInput, tplIn?: Label
   if (f.cabinetName && p.cabName) {
     headerBits.push(`<span dir="auto">${escH(p.cabName)}</span>`);
   }
+  const groupBadgeText = (p.groupName || "").trim();
+  const groupBadgeHtml = (f.groupName !== false) && groupBadgeText
+    ? `<span class="lbl-group-pill" dir="auto">${escH(groupBadgeText)}</span>`
+    : "";
   const typeBannerText = (input.cabinetTypeLabel || "").trim();
   const typeBannerHtml = f.cabinetName && typeBannerText
     ? `<span class="lbl-type-pill" dir="ltr">${escH(typeBannerText.toUpperCase())}</span>`
@@ -455,7 +459,7 @@ export function renderPartLabelCardHtml(input: LabelPartCardInput, tplIn?: Label
     ${customHeaderHtml}
     <div class="lbl-top">
       <div class="lbl-head-info">
-        ${headerBits.length || typeBannerHtml || bitBannerHtml ? `<div class="lbl-hd-row">${typeBannerHtml}${bitBannerHtml}${headerBits.length ? `<div class="lbl-hd">${headerBits.join(' <span class="sep">·</span> ')}</div>` : ""}</div>` : ""}
+        ${headerBits.length || typeBannerHtml || bitBannerHtml || groupBadgeHtml ? `<div class="lbl-hd-row">${groupBadgeHtml}${typeBannerHtml}${bitBannerHtml}${headerBits.length ? `<div class="lbl-hd">${headerBits.join(' <span class="sep">·</span> ')}</div>` : ""}</div>` : ""}
         ${f.partName ? `<div class="lbl-nm" dir="auto">${escH(p.name)}${input.qtyTag ? ` <span dir="ltr">${escH(input.qtyTag)}</span>` : ""}${f.rotation && rotated ? ` <span class="lbl-rot" dir="ltr">${lblText("rot90", lang)}</span>` : ""}</div>` : ""}
         ${customNameHtml}
       </div>
@@ -561,7 +565,8 @@ export function buildLabelPrintCss(tplIn?: LabelTemplateSettings): string {
   .lbl-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 1.4mm; min-width: 0; }
   .lbl-head-info { flex: 1; min-width: 0; }
   .lbl-qr { flex: none; border: 0.7px solid #cbd5e1; padding: 0.5mm; background: #fff; line-height: 0; }
-  .lbl-hd-row { display: flex; align-items: center; gap: 1.2mm; min-width: 0; margin-bottom: 0.35mm; }
+  .lbl-hd-row { display: flex; flex-wrap: wrap; align-items: center; gap: 1.0mm; min-width: 0; margin-bottom: 0.35mm; }
+  .lbl-group-pill { flex: none; display: inline-block; padding: 0.35mm 1.15mm; border: 0.9px solid #0284c7; border-radius: 0.8mm; background: #e0f2fe; color: #075985; font-size: ${fz(6.3)}; font-weight: 800; letter-spacing: 0.03em; line-height: 1.05; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .lbl-type-pill { flex: none; display: inline-block; padding: 0.35mm 1.25mm; border: 0.9px solid #0f172a; border-radius: 0.8mm; background: #0f172a; color: #ffffff; font-size: ${fz(6.8)}; font-weight: 800; letter-spacing: 0.05em; line-height: 1.05; }
   .lbl-bit-pill { flex: none; display: inline-block; padding: 0.35mm 1.1mm; border: 0.9px solid #b45309; border-radius: 0.8mm; background: #fffbeb; color: #78350f; font-size: ${fz(6.4)}; font-weight: 800; letter-spacing: 0.03em; line-height: 1.05; }
   .lbl-bit-pill.is-6mm { border-color: #0f766e; background: #f0fdfa; color: #115e59; }
@@ -599,6 +604,7 @@ export function buildSamplePreviewSheet(): {
   const samplePart: Part = {
     cabId: "demo-cab",
     cabName: "CUSTOM-06_800X1835",
+    groupName: "Group 1",
     name: "Bottom / القاعدة",
     w: 800,
     h: 525,

@@ -495,6 +495,8 @@ export interface Cabinet {
   panelOverrides?: Record<string, PanelOverride>;
   /** Optional custom/preset corner cabinet geometry & hardware spec (Diagonal, Lazy Susan, Magic, Blind Base, LeMans, Custom). */
   cornerSpec?: CornerCabinetSpec;
+  /** Optional project group id for organizing large multi-wardrobe projects (separate from CabinetRun alignment runs). */
+  groupId?: string | null;
 }
 
 /* ---------- project / business ---------- */
@@ -619,6 +621,19 @@ export interface ProjectInfo {
   cutSheets?: CutSheetState;
   /** Named side-by-side cabinet run groups used for shared floor-datum shelf alignment */
   cabinetRuns?: CabinetRun[];
+  /** Named collapsible project groups for organizing large multi-wardrobe jobs (separate from cabinetRuns). */
+  cabinetGroups?: CabinetGroup[];
+}
+
+export interface CabinetGroup {
+  id: string;
+  name: string;
+  /** Collapsed state of the group header arrow in Project Explorer */
+  collapsed?: boolean;
+  /** Visibility in 2D and 3D views (default true) */
+  visible?: boolean;
+  /** Optional sort order */
+  order?: number;
 }
 
 export interface CabinetGridCell {
@@ -1185,6 +1200,20 @@ export interface Settings {
   edgeBandDeductionEnabled?: boolean;
   /** Default edge-band tape thickness (mm) deducted per banded edge when enabled (default 1.0). */
   edgeBandThicknessMm?: number;
+  /** Shelf pin hole blind depth (mm, default 12). */
+  shelfPinDepth?: number;
+  /** Drawer slide hole blind depth (mm, default 12). */
+  slideHoleDepth?: number;
+  /** Drawer back corner connector hole blind depth (mm, default 10). */
+  drawerCornerHoleDepth?: number;
+  /** Linear side slot overhang per end past cut panel edge (mm, default 3). */
+  linearSlotOverhangMm?: number;
+  /** Drawer bottom groove overhang per end past cut drawer side edge (mm, default 3). */
+  drawerGrooveOverhangMm?: number;
+  /** Drawer side cut length mode: "auto" keeps Qarnawi=slide+25 / others=boxD; "boxDepth" uses slide-depthFix; "slidePlusExtra" uses slide+drawerSideExtraLengthMm. */
+  drawerSideLengthMode?: "auto" | "boxDepth" | "slidePlusExtra";
+  /** Extra length (mm) added to nominal slide length when drawerSideLengthMode is "slidePlusExtra" (default 25). */
+  drawerSideExtraLengthMm?: number;
 }
 
 export interface ManualSheetPlacement {
@@ -1207,6 +1236,7 @@ export type ManualSheetPlacementMap = Record<string, ManualSheetPlacement>;
 export interface DxfLabelOptions {
   enabled: boolean;
   cabName: boolean;
+  groupName?: boolean;
   partName: boolean;
   dimensions: boolean;
   material: boolean;
@@ -1222,6 +1252,7 @@ export interface LabelTemplateFields {
   sheetNo: boolean;
   partNo: boolean;
   projectName: boolean;
+  groupName?: boolean;
   cabinetName: boolean;
   partName: boolean;
   rotation: boolean;
@@ -1569,6 +1600,9 @@ export interface Banding {
 export interface Part {
   cabId: string;
   cabName: string;
+  /** Optional parent project group id & name (propagated to cut lists, labels, nesting, DXF). */
+  groupId?: string;
+  groupName?: string;
   name: string;
   w: number;
   h: number;

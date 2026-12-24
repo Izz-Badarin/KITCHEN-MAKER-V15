@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AlignHorizontalJustifyStart, AlertTriangle, FileImage, Layers2, Maximize2, Paintbrush, RotateCcw, RotateCw, Ruler, X, ZoomIn, ZoomOut } from "lucide-react";
+import { AlignHorizontalJustifyStart, AlertTriangle, Eye, EyeOff, FileImage, Layers2, Maximize2, Paintbrush, RotateCcw, RotateCw, Ruler, X, ZoomIn, ZoomOut } from "lucide-react";
 import type { Cabinet, CabinetRun, PanelItem, ProjectInfo, Settings } from "../types";
 import { appliedBackThickness, appliedFrontThickness, backThkOf, boxHeight, collectDoorObstacleBands, columnFaceWidth, columnHasDrawers, columnLayout, coverPanelDims, doorDims, drawerBank, effectiveHasBack, effectiveHingeCount, hingeCupYs, isCorner, isNarrowEmptyCabinet, kickH, mdfBanded, railShelfYs, resolveCabinetBackPlan, resolveHiddenDrawerBox, resolvedBottomRailDepth, resolvedTopRailDepth, solveMdfHingePositions, stackOn, stackedHeights, totalCabinetDepth } from "../lib/model";
 import { computeGridRunShelfAlignment } from "../lib/cabinetGrid";
+import { filterVisibleCabinets, getCabinetGroups } from "../lib/cabinetGroups";
 import { Btn, Empty } from "../components/ui";
 import { CabinetMaterialStudio } from "../components/CabinetMaterialStudio";
 import { downloadRaw, frontElevationDxf, frontElevationHtml, openPrintWindow } from "../lib/export";
@@ -95,6 +96,8 @@ export function View2DTab({
   onSelectCabinet,
   onDropCatalogPreset,
   project,
+  onToggleGroupVisible,
+  onSetAllGroupsVisible,
 }: {
   cabinets: Cabinet[];
   settings: Settings;
@@ -106,6 +109,8 @@ export function View2DTab({
   onSelectCabinet?: (id: string) => void;
   onDropCatalogPreset?: (payload: CatalogDragPayload) => void;
   project?: ProjectInfo;
+  onToggleGroupVisible?: (groupId: string) => void;
+  onSetAllGroupsVisible?: (visible: boolean) => void;
 }) {
   const [tick, setTick] = useState(0);
   const [mode, setMode] = useState<"front" | "side">("front");
@@ -174,10 +179,15 @@ export function View2DTab({
   }, []);
   const dSettings = useDebounced(settings, 160);
   const theme = useUiTheme();
-  const pos = useMemo(() => layoutCabs(cabinets), [cabinets]);
-  const pposMemo = useMemo(() => panelPositions(cabinets, panels), [cabinets, panels]);
+  const projectGroups = useMemo(() => getCabinetGroups(project), [project]);
+  const visibleCabinets = useMemo(
+    () => filterVisibleCabinets(cabinets, project?.cabinetGroups),
+    [cabinets, project?.cabinetGroups],
+  );
+  const pos = useMemo(() => layoutCabs(visibleCabinets), [visibleCabinets]);
+  const pposMemo = useMemo(() => panelPositions(visibleCabinets, panels), [visibleCabinets, panels]);
   const vm = useMemo(() => viewMetrics(pos, pposMemo.length ? { maxX: Math.max(...pposMemo.map(p=>p.x+p.pn.w)), maxH: Math.max(...pposMemo.map(p=>(p.y??0)+p.pn.h)) } : undefined), [pos, pposMemo]);
-  const anyLayout = cabinets.some((c) => c.layout);
+  const anyLayout = visibleCabinets.some((c) => c.layout);
   // during a drag the preview position (plus any pushed neighbors) is overlaid
   // straight into the SVG so cabinets never visually merge; commit happens on release
   const curPos = useMemo(
@@ -221,7 +231,7 @@ export function View2DTab({
   const svg = useMemo(
     () =>
       buildFrontSvg(
-        cabinets,
+        visibleCabinets,
         dSettings,
         {
           override: preview,
@@ -234,10 +244,10 @@ export function View2DTab({
         panels,
         theme,
       ),
-    [cabinets, dSettings, preview, sel, guides, warn, panels, theme, tick, project?.cabinetRuns, showRunDatums],
+    [visibleCabinets, dSettings, preview, sel, guides, warn, panels, theme, tick, project?.cabinetRuns, showRunDatums],
   );
   // depth (side) view — read-only true-depth profile of the same arrangement
-  const sideSvg = useMemo(() => buildSideSvg(cabinets, dSettings, panels, theme), [cabinets, dSettings, panels, theme, tick]);
+  const sideSvg = useMemo(() => buildSideSvg(visibleCabinets, dSettings, panels, theme), [visibleCabinets, dSettings, panels, theme, tick]);
   const rawActiveSvg = mode === "front" ? svg : sideSvg;
   const activeBaseVb = useMemo(() => extractSvgBaseViewBox(rawActiveSvg), [rawActiveSvg]);
   baseVbRef.current = activeBaseVb;
@@ -721,6 +731,51 @@ return (
           <Btn size="sm" onClick={() => setTick((t) => t + 1)}><RotateCw size={13} /> Refresh</Btn>
         </div>
       </div>
+
+      {projectGroups.length > 0 && (
+        <div className="shrink-0 flex flex-wrap items-center gap-1.5 border-b border-slate-200 dark:border-white/[0.08] bg-slate-50/90 dark:bg-[#09111e] px-3 py-1.5 text-[11px]">
+          <span className="font-semibold text-ink-400 mr-0.5">Groups:</span>
+          {onSetAllGroupsVisible && (
+            <button
+              type="button"
+              onClick={() => onSetAllGroupsVisible(true)}
+              className={`rounded-[4px] border px-2 py-0.5 font-semibold transition-colors ${
+                projectGroups.every((g) => g.visible !== false)
+                  ? "border-sky-600 bg-sky-600 text-white dark:border-sky-400 dark:bg-sky-400 dark:text-slate-950"
+                  : "border-slate-300 dark:border-white/[0.12] bg-white dark:bg-white/[0.04] text-ink-300 hover:text-ink-100"
+              }`}
+            >
+              Show All
+            </button>
+          )}
+          {projectGroups.map((g) => {
+            const isVis = g.visible !== false;
+            const count = cabinets.filter((c) => c.groupId === g.id).length;
+            return (
+              <button
+                key={g.id}
+                type="button"
+                onClick={() => onToggleGroupVisible?.(g.id)}
+                title={isVis ? `Hide ${g.name} in 2D & 3D` : `Show ${g.name} in 2D & 3D`}
+                className={`inline-flex items-center gap-1 rounded-[4px] border px-2 py-0.5 font-medium transition-colors ${
+                  isVis
+                    ? "border-sky-500/45 bg-sky-50 text-sky-900 dark:border-sky-400/35 dark:bg-sky-400/15 dark:text-sky-100"
+                    : "border-amber-400/45 bg-amber-50/70 text-amber-800 opacity-75 dark:border-amber-400/30 dark:bg-amber-500/10 dark:text-amber-200"
+                }`}
+              >
+                {isVis ? <Eye size={11} /> : <EyeOff size={11} />}
+                <span>{g.name}</span>
+                <span className="font-mono text-[10px] opacity-75">{count}</span>
+              </button>
+            );
+          })}
+          {visibleCabinets.length < cabinets.length && (
+            <span className="ml-auto font-mono text-[10.5px] text-amber-700 dark:text-amber-300">
+              Showing {visibleCabinets.length} of {cabinets.length}
+            </span>
+          )}
+        </div>
+      )}
 
       {overlaps.length > 0 && (
         <div className={`shrink-0 border-b px-3 py-1.5 ${preview ? "border-amber-500/40 dark:border-amber-400/30 bg-amber-50 dark:bg-amber-400/[0.06]" : "border-red-500/40 dark:border-red-400/40 bg-red-50 dark:bg-red-500/[0.08]"}`}>

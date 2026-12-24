@@ -1,4 +1,4 @@
-import { isCuttablePart, type Cabinet, type DxfLabelOptions, type ManualSheetPlacementMap, type PanelItem, type PartMaterial, type Settings } from "../types";
+import { isCuttablePart, type Cabinet, type CabinetGroup, type DxfLabelOptions, type ManualSheetPlacementMap, type PanelItem, type PartMaterial, type Settings } from "../types";
 import { applyManualPlacementsToGroups, effectiveRotDeg, grainAxisOnSheet, mapPlacedBandEdges, nestParts, placedOutline, resolveSheetCutParams, transformLocalPoint, type Sheet } from "./nesting";
 import { allParts, bandStr, type CutListOverrides, type GrainOverrides, type RotationOverrides, type SizeOverrides, type SkipNestOverrides } from "./model";
 import { DEFAULT_DXF_LABEL_OPTIONS, partMatName, plyMaterialsOf } from "./defaults";
@@ -197,8 +197,10 @@ export function buildDxfForSheet(
         mirrorX ? " MX" : "",
         mirrorY ? " MY" : "",
       ].join("");
+      const grpTag = lblOpts.groupName !== false && part.groupName ? `[${part.groupName}] ` : "";
+      const cabLine = lblOpts.cabName ? `${grpTag}${part.cabName}` : (grpTag.trim() || "");
       const lines = [
-        lblOpts.cabName ? [partNoStr, part.cabName].filter(Boolean).join(" ") : partNoStr || undefined,
+        cabLine ? [partNoStr, cabLine].filter(Boolean).join(" ") : partNoStr || undefined,
         lblOpts.partName ? part.name : undefined,
         lblOpts.dimensions ? `${part.w} x ${part.h}${xformTag}` : undefined,
         lblOpts.material ? matText : undefined,
@@ -311,9 +313,10 @@ export function buildDxf(
   size: SizeOverrides = {},
   manualPlacements?: ManualSheetPlacementMap,
   cutListOverrides: CutListOverrides = {},
+  cabinetGroups?: CabinetGroup[] | null,
 ): string {
   const nested = applyManualPlacementsToGroups(
-    nestParts(allParts(cabs, S, ov, panels, rot, skip, size, cutListOverrides), S),
+    nestParts(allParts(cabs, S, ov, panels, rot, skip, size, cutListOverrides, cabinetGroups), S),
     manualPlacements,
     S,
   );

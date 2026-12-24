@@ -473,11 +473,11 @@ export function createWorkshopPackZip(input: WorkshopPackInput): WorkshopPackRes
     },
     {
       name: "01-cut-list.csv",
-      content: cutListCsv(input.cabinets, input.settings, grain, panels, rotation, size, cutList),
+      content: cutListCsv(input.cabinets, input.settings, grain, panels, rotation, size, cutList, input.project ?? null),
     },
     {
       name: "02-cut-list.html",
-      content: cutListHtml(input.cabinets, input.settings, grain, panels, rotation, size, cutList),
+      content: cutListHtml(input.cabinets, input.settings, grain, panels, rotation, size, cutList, input.project ?? null),
     },
     {
       name: "03-drilling-list.csv",
@@ -485,7 +485,7 @@ export function createWorkshopPackZip(input: WorkshopPackInput): WorkshopPackRes
     },
     {
       name: "04-nesting-layout.csv",
-      content: nestingCsv(input.cabinets, input.settings, panels, grain, rotation, skip, size, cutList),
+      content: nestingCsv(input.cabinets, input.settings, panels, grain, rotation, skip, size, cutList, input.project ?? null),
     },
     {
       name: "05-part-labels.html",

@@ -59,8 +59,8 @@ export function DxfTab({
   // cut-list manual 90° rotations are part of the input — the DXF nests the
   // rotated pieces exactly as the cut list shows them
   const parts = useMemo(
-    () => allPartsMerged(cabinets, settings, grain, panels, rotation, skipNest, sizeOverride, cutListOverrides),
-    [cabinets, settings, grain, panels, rotation, skipNest, sizeOverride, cutListOverrides],
+    () => allPartsMerged(cabinets, settings, grain, panels, rotation, skipNest, sizeOverride, cutListOverrides, project?.cabinetGroups),
+    [cabinets, settings, grain, panels, rotation, skipNest, sizeOverride, cutListOverrides, project?.cabinetGroups],
   );
   const partsSig = useMemo(() => nestingPartsSig(parts), [parts]);
   const nestSettingsSig = useMemo(() => nestingSettingsSig(settings), [settings]);
@@ -191,7 +191,7 @@ export function DxfTab({
         }
         downloadRaw(
           `${d.filename}${labels ? "" : "_nolabel"}.dxf`,
-          buildDxf(cabinets, settings, d.material, labelArg, grain, d.matId, panels, rotation, skipNest, sizeOverride, safeManualPlacements, cutListOverrides),
+          buildDxf(cabinets, settings, d.material, labelArg, grain, d.matId, panels, rotation, skipNest, sizeOverride, safeManualPlacements, cutListOverrides, project?.cabinetGroups),
         );
         made++;
       });
@@ -232,7 +232,7 @@ export function DxfTab({
     const name = `${def.filename}${labels ? "" : "_nolabel"}.dxf`;
     downloadRaw(
       name,
-      buildDxf(cabinets, settings, mat, labelArg, grain, def.matId, panels, rotation, skipNest, sizeOverride, safeManualPlacements, cutListOverrides),
+      buildDxf(cabinets, settings, mat, labelArg, grain, def.matId, panels, rotation, skipNest, sizeOverride, safeManualPlacements, cutListOverrides, project?.cabinetGroups),
     );
     setPreview(
       `Exported ${name} — ${st.sheets} sheet(s), ${st.parts} parts, avg util ${(st.util * 100).toFixed(1)}%${labels ? "" : " (no labels)"}.`,
@@ -412,6 +412,7 @@ export function DxfTab({
               {(
                 [
                   ["partIndex", "Part #"],
+                  ["groupName", "Group Name"],
                   ["cabName", "Cabinet"],
                   ["partName", "Part Name"],
                   ["dimensions", "W × H Dimensions"],

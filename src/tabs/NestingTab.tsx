@@ -188,7 +188,7 @@ export function NestingTab({
   const addedPanelParts = parts.filter((part) => part.cabId.startsWith("panel:"));
   const partSearchResults = useMemo(() => {
     const q = partSearch.trim().toLowerCase();
-    return q ? parts.filter((part) => `${part.name} ${part.cabName}`.toLowerCase().includes(q)).slice(0, 10) : [];
+    return q ? parts.filter((part) => `${part.groupName ?? ""} ${part.name} ${part.cabName}`.toLowerCase().includes(q)).slice(0, 10) : [];
   }, [partSearch, parts]);
   useEffect(() => {
     if (!partTarget || prog.running) return;
@@ -254,7 +254,7 @@ export function NestingTab({
             return true;
           });
     defsToExport.forEach((d) => {
-      const dxf = buildDxf(cabinets, settings, d.material, labelCfg, grain, d.matId, panels, rotation, skipNest, sizeOverride, manualSheetPlacements, cutListOverrides);
+      const dxf = buildDxf(cabinets, settings, d.material, labelCfg, grain, d.matId, panels, rotation, skipNest, sizeOverride, manualSheetPlacements, cutListOverrides, project?.cabinetGroups);
       if (dxf.includes("LINE")) {
         downloadRaw(`${d.filename}${labels ? "" : "_nolabel"}.dxf`, dxf);
         n++;
@@ -1170,7 +1170,7 @@ export function NestingTab({
               </Btn>
             </>
           )}
-          <Btn size="sm" onClick={() => download("nesting.csv", nestingCsv(cabinets, settings, panels, grain, rotation, skipNest, sizeOverride, cutListOverrides), "text/csv")}>
+          <Btn size="sm" onClick={() => download("nesting.csv", nestingCsv(cabinets, settings, panels, grain, rotation, skipNest, sizeOverride, cutListOverrides, project), "text/csv")}>
             <FileSpreadsheet size={13} /> Nesting CSV
           </Btn>
           {onOpenWorkshopPack && (
@@ -1244,7 +1244,7 @@ export function NestingTab({
                       }}
                     >
                       <span className="font-semibold">{part.name}</span>
-                      <span className="text-ink-400"> · {part.cabName} · {partMatName(settings, { material: part.material, matId: part.matId ?? null })} {part.thickness}mm · {part.w}×{part.h}</span>
+                      <span className="text-ink-400"> · {part.groupName ? `[${part.groupName}] ` : ""}{part.cabName} · {partMatName(settings, { material: part.material, matId: part.matId ?? null })} {part.thickness}mm · {part.w}×{part.h}</span>
                     </button>
                   );
                 }) : <p className="px-2 py-1.5 text-[10.5px] text-ink-400">No matching parts.</p>}
@@ -3236,7 +3236,7 @@ const SheetView = memo(function SheetView({
                 {pp.part.w}×{pp.part.h}{(() => {
                   const d = effectiveRotDeg(pp);
                   return `${d !== 0 ? ` ↻${d}°` : ""}${pp.mirrorX ? " ↔X" : ""}${pp.mirrorY ? " ↕Y" : ""}`;
-                })()} · {pp.part.cabName}{(() => { const t = cabTypeById.get(pp.part.cabId); return t ? ` (${t})` : ""; })()}
+                })()} · {pp.part.groupName ? `[${pp.part.groupName}] ` : ""}{pp.part.cabName}{(() => { const t = cabTypeById.get(pp.part.cabId); return t ? ` (${t})` : ""; })()}
               </text>
               {isSwapTarget && (
                 <text x={cx + pp.w / 2} y={cy + Math.max(24, pp.h / 2 - 26)} fill={isDark ? "#38bdf8" : "#0369a1"} fontSize={Math.min(26, Math.max(13, pp.w / 12))} fontWeight="700" textAnchor="middle" style={{ userSelect: "none" }}>

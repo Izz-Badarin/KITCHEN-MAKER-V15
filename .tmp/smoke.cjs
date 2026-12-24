@@ -34618,6 +34618,7 @@ var DEFAULT_LABEL_FIELDS = {
   sheetNo: true,
   partNo: true,
   projectName: false,
+  groupName: true,
   cabinetName: true,
   partName: true,
   rotation: true,
@@ -34665,6 +34666,7 @@ function resolveLabelTemplate(raw) {
     sheetNo: rawFields?.sheetNo ?? DEFAULT_LABEL_FIELDS.sheetNo,
     partNo: rawFields?.partNo ?? DEFAULT_LABEL_FIELDS.partNo,
     projectName: rawFields?.projectName ?? DEFAULT_LABEL_FIELDS.projectName,
+    groupName: rawFields?.groupName ?? DEFAULT_LABEL_FIELDS.groupName ?? true,
     cabinetName: rawFields?.cabinetName ?? DEFAULT_LABEL_FIELDS.cabinetName,
     partName: rawFields?.partName ?? DEFAULT_LABEL_FIELDS.partName,
     rotation: rawFields?.rotation ?? DEFAULT_LABEL_FIELDS.rotation,
@@ -34708,6 +34710,7 @@ function resolveLabelTemplate(raw) {
 var DEFAULT_DXF_LABEL_OPTIONS = {
   enabled: true,
   cabName: true,
+  groupName: true,
   partName: true,
   dimensions: true,
   material: true,
@@ -35250,11 +35253,42 @@ function migrateSettings(raw) {
     base.kickInNesting = true;
   }
   if (base.activeMethodId === IZZAT_METHOD_ID || base.activeMethodId === QARNAWI_METHOD_ID) {
-    base.holeDiameter = 4.9;
-    base.slideHoleDiameter = 4.9;
+    if (raw?.holeDiameter == null || !Number.isFinite(raw.holeDiameter) || raw.holeDiameter <= 0) {
+      base.holeDiameter = 4.9;
+    }
+    if (raw?.slideHoleDiameter == null || !Number.isFinite(raw.slideHoleDiameter) || raw.slideHoleDiameter <= 0) {
+      base.slideHoleDiameter = 4.9;
+    }
     base.railHoleDiameter = raw?.railHoleDiameter == null || Math.abs(raw.railHoleDiameter - 4.02) < 5e-3 ? 4 : raw.railHoleDiameter;
     if (raw?.kickHeight == null || raw.kickHeight === 100) base.kickHeight = 115;
     if (raw?.slotWidth == null || raw.slotWidth === 18.5) base.slotWidth = 18;
+  }
+  if (raw?.shelfPinDepth == null || !Number.isFinite(raw.shelfPinDepth) || raw.shelfPinDepth <= 0) {
+    base.shelfPinDepth = 12;
+  }
+  if (raw?.slideHoleDepth == null || !Number.isFinite(raw.slideHoleDepth) || raw.slideHoleDepth <= 0) {
+    base.slideHoleDepth = 12;
+  }
+  if (raw?.drawerCornerHoleDepth == null || !Number.isFinite(raw.drawerCornerHoleDepth) || raw.drawerCornerHoleDepth <= 0) {
+    base.drawerCornerHoleDepth = 10;
+  }
+  if (raw?.linearSlotOverhangMm == null || !Number.isFinite(raw.linearSlotOverhangMm) || raw.linearSlotOverhangMm < 0) {
+    base.linearSlotOverhangMm = 3;
+  }
+  if (raw?.drawerGrooveOverhangMm == null || !Number.isFinite(raw.drawerGrooveOverhangMm) || raw.drawerGrooveOverhangMm < 0) {
+    base.drawerGrooveOverhangMm = 3;
+  }
+  if (raw?.drawerSideLengthMode !== "auto" && raw?.drawerSideLengthMode !== "boxDepth" && raw?.drawerSideLengthMode !== "slidePlusExtra") {
+    base.drawerSideLengthMode = "auto";
+  }
+  if (raw?.drawerSideExtraLengthMm == null || !Number.isFinite(raw.drawerSideExtraLengthMm)) {
+    base.drawerSideExtraLengthMm = 25;
+  }
+  if (raw?.edgeBandDeductionEnabled == null) {
+    base.edgeBandDeductionEnabled = false;
+  }
+  if (raw?.edgeBandThicknessMm == null || !Number.isFinite(raw.edgeBandThicknessMm) || raw.edgeBandThicknessMm < 0) {
+    base.edgeBandThicknessMm = 1;
   }
   if (raw?.railHoleDiameter == null || Math.abs(raw.railHoleDiameter - 4.02) < 5e-3) base.railHoleDiameter = 4;
   if (raw?.railHoleTopOffset1 == null || !Number.isFinite(raw.railHoleTopOffset1) || raw.railHoleTopOffset1 < 8) {
@@ -35285,6 +35319,7 @@ function migrateSettings(raw) {
   base.dxfLabelOptions = {
     enabled: rawDxf?.enabled ?? DEFAULT_DXF_LABEL_OPTIONS.enabled,
     cabName: rawDxf?.cabName ?? DEFAULT_DXF_LABEL_OPTIONS.cabName,
+    groupName: rawDxf?.groupName ?? DEFAULT_DXF_LABEL_OPTIONS.groupName ?? true,
     partName: rawDxf?.partName ?? DEFAULT_DXF_LABEL_OPTIONS.partName,
     dimensions: rawDxf?.dimensions ?? DEFAULT_DXF_LABEL_OPTIONS.dimensions,
     material: rawDxf?.material ?? DEFAULT_DXF_LABEL_OPTIONS.material,
@@ -35472,7 +35507,16 @@ var DEFAULT_SETTINGS = {
   offcutLibrary: [],
   useSavedOffcuts: false,
   dxfLabelOptions: { ...DEFAULT_DXF_LABEL_OPTIONS },
-  labelTemplate: { ...DEFAULT_LABEL_TEMPLATE, fields: { ...DEFAULT_LABEL_FIELDS } }
+  labelTemplate: { ...DEFAULT_LABEL_TEMPLATE, fields: { ...DEFAULT_LABEL_FIELDS } },
+  edgeBandDeductionEnabled: false,
+  edgeBandThicknessMm: 1,
+  shelfPinDepth: 12,
+  slideHoleDepth: 12,
+  drawerCornerHoleDepth: 10,
+  linearSlotOverhangMm: 3,
+  drawerGrooveOverhangMm: 3,
+  drawerSideLengthMode: "auto",
+  drawerSideExtraLengthMm: 25
 };
 function wastePctOf(S2) {
   const v = Number(S2?.bomWastePct);
@@ -40261,6 +40305,39 @@ function applyManualPlacementsToGroups(groups, manual, S2) {
   });
 }
 
+// src/lib/cabinetGroups.ts
+function buildGroupByIdMap(groups) {
+  const map = /* @__PURE__ */ new Map();
+  if (!groups) return map;
+  for (const g of groups) {
+    if (g && g.id) map.set(g.id, g);
+  }
+  return map;
+}
+function buildGroupNameByCabId(cabs, groups) {
+  const out = /* @__PURE__ */ new Map();
+  if (!groups || groups.length === 0) return out;
+  const byId = buildGroupByIdMap(groups);
+  for (const cab of cabs) {
+    if (!cab.groupId) continue;
+    const grp = byId.get(cab.groupId);
+    if (grp) {
+      out.set(cab.id, { groupId: grp.id, groupName: grp.name });
+    }
+  }
+  return out;
+}
+function stampPartGroups(parts, cabs, groups) {
+  if (!groups || groups.length === 0) return parts;
+  const byCab = buildGroupNameByCabId(cabs, groups);
+  if (byCab.size === 0) return parts;
+  return parts.map((p) => {
+    const info = byCab.get(p.cabId);
+    if (!info) return p;
+    return { ...p, groupId: info.groupId, groupName: info.groupName };
+  });
+}
+
 // src/lib/cornerGeometry.ts
 var CORNER_MIN_VERTICES = 3;
 var CORNER_STYLE_META = {
@@ -40980,6 +41057,8 @@ function effectiveCarcassDepth(c, _S) {
   return Math.max(40, c.depth);
 }
 var LINEAR_SLOT_OVERHANG_MM = 3;
+var resolvePositiveSetting = (v, fallback) => typeof v === "number" && Number.isFinite(v) && v > 0 ? v : fallback;
+var resolveNonNegSetting = (v, fallback) => typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : fallback;
 function appliedFrontThickness(c, S2) {
   if (c.hasFronts === false) return 0;
   if (c.fullDoor && c.fullDoor !== "off") {
@@ -41404,10 +41483,11 @@ function buildBody(cab, S2, mk, T) {
     const x2 = cx + sw / 2;
     if (x1 > 8 && x2 < D - 8) {
       const targets = slot === "left" ? [sideL] : slot === "right" ? [sideR] : [sideL, sideR];
+      const slotOverhang = resolveNonNegSetting(S2.linearSlotOverhangMm, LINEAR_SLOT_OVERHANG_MM);
       targets.forEach((sp) => {
         const isR = sp === sideR;
-        sp.grooves.push({ x1: isR ? D - x2 : x1, y1: -LINEAR_SLOT_OVERHANG_MM, x2: isR ? D - x1 : x2, y2: sp.h + LINEAR_SLOT_OVERHANG_MM, width: sw, kind: "slot" });
-        sp.note = `${sp.note} \xB7 slot ${sw}mm (+${LINEAR_SLOT_OVERHANG_MM}mm/end) @ ${Math.round(slotFromFront)}mm from front${isR ? " (mirrored)" : ""}`;
+        sp.grooves.push({ x1: isR ? D - x2 : x1, y1: -slotOverhang, x2: isR ? D - x1 : x2, y2: sp.h + slotOverhang, width: sw, kind: "slot" });
+        sp.note = `${sp.note} \xB7 slot ${sw}mm (+${slotOverhang}mm/end) @ ${Math.round(slotFromFront)}mm from front${isR ? " (mirrored)" : ""}`;
       });
     }
   }
@@ -41727,10 +41807,11 @@ function buildStackedBody(cab, S2, mk, T) {
       const x2 = cx + sw / 2;
       if (x1 > 8 && x2 < D - 8) {
         const targets = slot === "left" ? [sideL] : slot === "right" ? [sideR] : [sideL, sideR];
+        const slotOverhang = resolveNonNegSetting(S2.linearSlotOverhangMm, LINEAR_SLOT_OVERHANG_MM);
         targets.forEach((sp) => {
           const isR = sp === sideR;
-          sp.grooves.push({ x1: isR ? D - x2 : x1, y1: -LINEAR_SLOT_OVERHANG_MM, x2: isR ? D - x1 : x2, y2: sp.h + LINEAR_SLOT_OVERHANG_MM, width: sw, kind: "slot" });
-          sp.note = `${sp.note} \xB7 slot ${sw}mm (+${LINEAR_SLOT_OVERHANG_MM}mm/end) @ ${Math.round(slotFromFront2)}mm from front${isR ? " (mirrored)" : ""}`;
+          sp.grooves.push({ x1: isR ? D - x2 : x1, y1: -slotOverhang, x2: isR ? D - x1 : x2, y2: sp.h + slotOverhang, width: sw, kind: "slot" });
+          sp.note = `${sp.note} \xB7 slot ${sw}mm (+${slotOverhang}mm/end) @ ${Math.round(slotFromFront2)}mm from front${isR ? " (mirrored)" : ""}`;
         });
       }
     }
@@ -42055,7 +42136,8 @@ function buildColumn(cab, S2, mk, lay, faceW, rowH, y0, tag, sides) {
     const rawY = !sides.first && forcedY !== void 0 ? forcedY : sides.first ? y - ySideOff : y - divBaseYL - divYOff;
     const flipX = !sides.first && !!part.band.left && !part.band.right;
     const holeX = flipX ? D - x : x;
-    part.holes.push({ x: holeX, y: clamp2(rawY, 8, part.h - 8), dia, depth: 12, kind });
+    const holeDepth = kind === "slide" ? resolvePositiveSetting(S2.slideHoleDepth, 12) : resolvePositiveSetting(S2.shelfPinDepth, 12);
+    part.holes.push({ x: holeX, y: clamp2(rawY, 8, part.h - 8), dia, depth: holeDepth, kind });
     if (kind === "slide") part.drawerSlideFrontEdge = flipX ? "left" : "right";
   };
   const drillRight = (x, y, dia, kind, forcedY) => {
@@ -42065,7 +42147,8 @@ function buildColumn(cab, S2, mk, lay, faceW, rowH, y0, tag, sides) {
     const rawY = !sides.last && forcedY !== void 0 ? forcedY : sides.last ? y - ySideOff : y - divBaseYR - divYOff;
     const flipX = sides.last || !!part.band.left && !part.band.right;
     const holeX = flipX ? D - x : x;
-    part.holes.push({ x: holeX, y: clamp2(rawY, 8, part.h - 8), dia, depth: 12, kind });
+    const holeDepth = kind === "slide" ? resolvePositiveSetting(S2.slideHoleDepth, 12) : resolvePositiveSetting(S2.shelfPinDepth, 12);
+    part.holes.push({ x: holeX, y: clamp2(rawY, 8, part.h - 8), dia, depth: holeDepth, kind });
     if (kind === "slide") part.drawerSlideFrontEdge = flipX ? "left" : "right";
   };
   const bank = hasDr ? drawerBank(col, rowH, S2) : { y: 0, h: 0 };
@@ -42206,8 +42289,9 @@ function buildColumn(cab, S2, mk, lay, faceW, rowH, y0, tag, sides) {
         const yBox = clamp2(localHoleY, 8, hBox.boxH - 8);
         pattern.forEach((p) => {
           const xInner = clamp2(hBox.boxD - p, 8, hBox.boxD - 8);
-          innerBoxL.holes.push({ x: xInner, y: yBox, dia: drawerSettings.slideHoleDiameter, depth: 12, kind: "slide" });
-          innerBoxR.holes.push({ x: hBox.boxD - xInner, y: yBox, dia: drawerSettings.slideHoleDiameter, depth: 12, kind: "slide" });
+          const innerSlideDepth = resolvePositiveSetting(drawerSettings.slideHoleDepth, 12);
+          innerBoxL.holes.push({ x: xInner, y: yBox, dia: drawerSettings.slideHoleDiameter, depth: innerSlideDepth, kind: "slide" });
+          innerBoxR.holes.push({ x: hBox.boxD - xInner, y: yBox, dia: drawerSettings.slideHoleDiameter, depth: innerSlideDepth, kind: "slide" });
         });
         innerBoxL.drawerSlideFrontEdge = "right";
         innerBoxR.drawerSlideFrontEdge = "left";
@@ -42485,8 +42569,11 @@ function genStandardDrawer(S2, mk, dr, faceW, tag, i, cabOuterW, sectionW, cab) 
   }
   const cabMethod = cab ? resolveCabinetMethod(cab, S2) : null;
   const isQarnawi = cabMethod?.id === QARNAWI_METHOD_ID;
-  const sideLen = isQarnawi ? slideMm + 25 : boxD;
-  const slideOverhangMm = 3;
+  const sideMode = drawerSettings.drawerSideLengthMode ?? "auto";
+  const sideExtraMm = typeof drawerSettings.drawerSideExtraLengthMm === "number" && Number.isFinite(drawerSettings.drawerSideExtraLengthMm) ? drawerSettings.drawerSideExtraLengthMm : 25;
+  const usesSlidePlusExtra = sideMode === "slidePlusExtra" || sideMode === "auto" && isQarnawi;
+  const sideLen = usesSlidePlusExtra ? Math.max(40, slideMm + sideExtraMm) : boxD;
+  const slideOverhangMm = resolveNonNegSetting(drawerSettings.drawerGrooveOverhangMm, 3);
   const grooveLen = sideLen + 2 * slideOverhangMm;
   const gInset = -slideOverhangMm;
   const side = mk({
@@ -42500,7 +42587,7 @@ function genStandardDrawer(S2, mk, dr, faceW, tag, i, cabOuterW, sectionW, cab) 
     material: "plywood",
     thickness: dt,
     band: { top: true },
-    note: `groove ${drawerSettings.grooveWidth}mm \xD7 ${Math.round(grooveLen)}mm (slider ${Math.round(sideLen)}mm${isQarnawi ? " \xB7 slide+25" : ""} + ${2 * slideOverhangMm}mm) \xB7 overhang +${slideOverhangMm}mm/end @ ${drawerSettings.grooveFromBottom}mm from bottom`
+    note: `groove ${drawerSettings.grooveWidth}mm \xD7 ${Math.round(grooveLen)}mm (slider ${Math.round(sideLen)}mm${usesSlidePlusExtra ? ` \xB7 slide+${sideExtraMm}` : ""} + ${2 * slideOverhangMm}mm) \xB7 overhang +${slideOverhangMm}mm/end @ ${drawerSettings.grooveFromBottom}mm from bottom`
   });
   const gy = drawerSettings.grooveFromBottom;
   side.grooves.push({ x1: gInset, y1: gy, x2: gInset + grooveLen, y2: gy + drawerSettings.grooveWidth, width: drawerSettings.grooveWidth });
@@ -42513,8 +42600,9 @@ function genStandardDrawer(S2, mk, dr, faceW, tag, i, cabOuterW, sectionW, cab) 
     thickness: dt,
     note: `outer width \u2212 ${drawerSettings.drawerBoxFrontDeduct} \u2212 ${backDeduct}${dr.hidden ? ` \u2212 ${drawerSettings.drawerBoxHiddenExtra} (hidden)` : ""}`
   });
-  back.holes.push({ x: drawerSettings.drawerCornerHoleOffset, y: drawerSettings.drawerCornerHoleOffset, dia: drawerSettings.drawerCornerHoleDiameter, depth: Math.min(dt, 10), kind: "fitting" });
-  back.holes.push({ x: fbW - drawerSettings.drawerCornerHoleOffset, y: drawerSettings.drawerCornerHoleOffset, dia: drawerSettings.drawerCornerHoleDiameter, depth: Math.min(dt, 10), kind: "fitting" });
+  const cornerHoleDepth = Math.min(dt, resolvePositiveSetting(drawerSettings.drawerCornerHoleDepth, 10));
+  back.holes.push({ x: drawerSettings.drawerCornerHoleOffset, y: drawerSettings.drawerCornerHoleOffset, dia: drawerSettings.drawerCornerHoleDiameter, depth: cornerHoleDepth, kind: "fitting" });
+  back.holes.push({ x: fbW - drawerSettings.drawerCornerHoleOffset, y: drawerSettings.drawerCornerHoleOffset, dia: drawerSettings.drawerCornerHoleDiameter, depth: cornerHoleDepth, kind: "fitting" });
   mk({
     name: `${label} box front${tag} #${i + 1}`,
     w: fbW,
@@ -43006,7 +43094,7 @@ function buildCorner(cab, S2, mk, T) {
             x: Math.round(x * 10) / 10,
             y: Math.round(yy * 10) / 10,
             dia: cabS.holeDiameter,
-            depth: 12,
+            depth: resolvePositiveSetting(cabS.shelfPinDepth, 12),
             kind: "shelf"
           });
         });
@@ -43318,7 +43406,7 @@ function partKey(p) {
   const gs = p.grooves.map((g) => `${r2(g.x1)},${r2(g.y1)},${r2(g.x2)},${r2(g.y2)}`).join(";");
   const ol = p.outline.map(([x, y]) => `${r2(x)},${r2(y)}`).join(";");
   const cs = cutoutSignature(p);
-  return [p.name, p.cabName, r2(p.w), r2(p.h), p.material, p.matId ?? "", p.thickness, p.shape, ol, bandStr(p.band), p.note, hs, gs, cs, p.drawerSlideLengthMm ?? "", p.drawerSlideAxis ?? "", p.drawerSlideGrooveOverhangMm ?? "", p.drawerSlideFrontEdge ?? ""].join("|");
+  return [p.name, p.cabName, p.groupName ?? "", r2(p.w), r2(p.h), p.material, p.matId ?? "", p.thickness, p.shape, ol, bandStr(p.band), p.note, hs, gs, cs, p.drawerSlideLengthMm ?? "", p.drawerSlideAxis ?? "", p.drawerSlideGrooveOverhangMm ?? "", p.drawerSlideFrontEdge ?? ""].join("|");
 }
 var r2 = (n) => Math.round(n * 100) / 100;
 var cutoutSignature = (p) => (p.cutouts ?? []).map((c) => `${c.shape},${r2(c.x)},${r2(c.y)},${r2(c.width ?? 0)},${r2(c.height ?? 0)},${r2(c.diameter ?? 0)},${c.label ?? ""}`).join(";");
@@ -43507,12 +43595,12 @@ function applySizeOverrideToPart(p, so) {
     sizeOverride: { w: newW, h: newH }
   };
 }
-function allParts(cabs, S2, ov = {}, panels = [], rot = {}, skip = {}, size = {}, cutList = {}) {
+function allParts(cabs, S2, ov = {}, panels = [], rot = {}, skip = {}, size = {}, cutList = {}, cabinetGroups) {
   const panelParts = generatePanelParts(panels, S2).map(rotatePartOnce);
   const rotated = cabs.flatMap((c) => generateCabinetParts(c, S2)).map(rotatePartOnce);
   const outRaw = applyGrain(applyManualRotation([...panelParts, ...rotated], rot), S2, ov);
   const tapeThk = S2.edgeBandDeductionEnabled === true && typeof S2.edgeBandThicknessMm === "number" && Number.isFinite(S2.edgeBandThicknessMm) && S2.edgeBandThicknessMm > 0 ? Math.min(5, S2.edgeBandThicknessMm) : 0;
-  const out = tapeThk <= 0 ? outRaw : outRaw.map((p) => {
+  const outDed = tapeThk <= 0 ? outRaw : outRaw.map((p) => {
     const deductW = (p.band.left ? tapeThk : 0) + (p.band.right ? tapeThk : 0);
     const deductH = (p.band.top ? tapeThk : 0) + (p.band.bottom ? tapeThk : 0);
     if (deductW <= 0 && deductH <= 0) return p;
@@ -43521,6 +43609,7 @@ function allParts(cabs, S2, ov = {}, panels = [], rot = {}, skip = {}, size = {}
     const tag = ` \xB7 cut \u2212${deductW > 0 ? `${Math.round(deductW * 10) / 10}W` : ""}${deductW > 0 && deductH > 0 ? "/" : ""}${deductH > 0 ? `${Math.round(deductH * 10) / 10}H` : ""} tape`;
     return { ...p, w: nw, h: nh, note: `${p.note}${tag}` };
   });
+  const out = cabinetGroups && cabinetGroups.length > 0 ? stampPartGroups(outDed, cabs, cabinetGroups) : outDed;
   if (Object.keys(skip).length === 0 && Object.keys(size).length === 0 && Object.keys(cutList).length === 0) return out;
   return out.map((p) => {
     let q = { ...p, canonicalId: canonicalPartId(p) };
@@ -43541,8 +43630,8 @@ function allParts(cabs, S2, ov = {}, panels = [], rot = {}, skip = {}, size = {}
     return q;
   });
 }
-function allPartsMerged(cabs, S2, ov = {}, panels = [], rot = {}, skip = {}, size = {}, cutList = {}) {
-  const merged = mergePieces(allParts(cabs, S2, ov, panels, rot, skip, size));
+function allPartsMerged(cabs, S2, ov = {}, panels = [], rot = {}, skip = {}, size = {}, cutList = {}, cabinetGroups) {
+  const merged = mergePieces(allParts(cabs, S2, ov, panels, rot, skip, size, {}, cabinetGroups));
   if (Object.keys(skip).length === 0 && Object.keys(cutList).length === 0) return merged;
   return merged.map((p) => {
     let q = p;
@@ -43560,7 +43649,7 @@ function allPartsMerged(cabs, S2, ov = {}, panels = [], rot = {}, skip = {}, siz
   });
 }
 function allProjectPartsMerged(cabs, S2, project, ov = {}, panels = project?.panels ?? [], rot = {}, skip = {}, size = {}, cutList = {}) {
-  return allPartsMerged(cabs, S2, ov, panels, rot, skip, size, cutList).filter(isCuttablePart);
+  return allPartsMerged(cabs, S2, ov, panels, rot, skip, size, cutList, project?.cabinetGroups).filter(isCuttablePart);
 }
 function drillOps(cabs, S2, ov = {}, panels = [], rot = {}) {
   const ops = [];
@@ -43936,8 +44025,10 @@ function buildDxfForSheet(sheet, labels, opts) {
         mirrorX ? " MX" : "",
         mirrorY ? " MY" : ""
       ].join("");
+      const grpTag = lblOpts.groupName !== false && part.groupName ? `[${part.groupName}] ` : "";
+      const cabLine = lblOpts.cabName ? `${grpTag}${part.cabName}` : grpTag.trim() || "";
       const lines = [
-        lblOpts.cabName ? [partNoStr, part.cabName].filter(Boolean).join(" ") : partNoStr || void 0,
+        cabLine ? [partNoStr, cabLine].filter(Boolean).join(" ") : partNoStr || void 0,
         lblOpts.partName ? part.name : void 0,
         lblOpts.dimensions ? `${part.w} x ${part.h}${xformTag}` : void 0,
         lblOpts.material ? matText : void 0,
@@ -44017,9 +44108,9 @@ function buildDxfFromSheets(sel, S2, labels, extra = "") {
   return out;
 }
 var plyGroupMatch = (g, matId, defId) => g.matId === (matId ?? null) || g.matId === null && matId === defId;
-function buildDxf(cabs, S2, material, labels, ov = {}, matId, panels = [], rot = {}, skip = {}, size = {}, manualPlacements, cutListOverrides = {}) {
+function buildDxf(cabs, S2, material, labels, ov = {}, matId, panels = [], rot = {}, skip = {}, size = {}, manualPlacements, cutListOverrides = {}, cabinetGroups) {
   const nested = applyManualPlacementsToGroups(
-    nestParts(allParts(cabs, S2, ov, panels, rot, skip, size, cutListOverrides), S2),
+    nestParts(allParts(cabs, S2, ov, panels, rot, skip, size, cutListOverrides, cabinetGroups), S2),
     manualPlacements,
     S2
   );
@@ -45142,7 +45233,7 @@ function getCabinetTypePrintLabel(type) {
 }
 
 // src/lib/export.ts
-var allParts2 = (c, S2, ov = {}, panels = [], rot = {}, skip = {}, size = {}, cutList = {}) => allPartsMerged(c, S2, ov, panels, rot, skip, size, cutList);
+var allParts2 = (c, S2, ov = {}, panels = [], rot = {}, skip = {}, size = {}, cutList = {}, cabinetGroups) => allPartsMerged(c, S2, ov, panels, rot, skip, size, cutList, cabinetGroups);
 var matLabel = (S2, p) => partMatName(S2, p);
 var csv = (rows) => rows.map((row2) => row2.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\r\n");
 function elevationItems(cabs, panels, settings) {
@@ -45367,13 +45458,14 @@ EOF
 `;
   return out;
 }
-function cutListCsv(cabs, S2, ov = {}, panels = [], rot = {}, size = {}, cutList = {}) {
+function cutListCsv(cabs, S2, ov = {}, panels = [], rot = {}, size = {}, cutList = {}, project) {
   const rows = [
-    ["#", "Cabinet", "Part", "Material", "Grain locked", "Length mm", "Width mm", "Qty", "Edge banding", "Bend length m", "Holes", "Shape"]
+    ["#", "Group", "Cabinet", "Part", "Material", "Grain locked", "Length mm", "Width mm", "Qty", "Edge banding", "Bend length m", "Holes", "Shape"]
   ];
-  allParts2(cabs, S2, ov, panels, rot, {}, size, cutList).forEach((p, index) => {
+  allParts2(cabs, S2, ov, panels, rot, {}, size, cutList, project?.cabinetGroups).forEach((p, index) => {
     rows.push([
       p.partNumber ?? index + 1,
+      p.groupName ?? "",
       p.cabName,
       p.name,
       matLabel(S2, p),
@@ -45403,8 +45495,8 @@ function bomReportHtml(cabinets, settings, panels = [], grain = {}, project, cus
   const bomCurrency = normalizeBomCurrency(project?.bomCurrency);
   const customer = customers?.find((c) => c.id === project?.customerId) ?? null;
   const frontSvg = frontElevationSvg(cabinets, panels);
-  const parts = allParts2(cabinets, settings, grain, panels, rot, skip, size);
-  const merged = allPartsMerged(cabinets, settings, grain, panels, rot, skip, size);
+  const parts = allParts2(cabinets, settings, grain, panels, rot, skip, size, {}, project?.cabinetGroups);
+  const merged = allPartsMerged(cabinets, settings, grain, panels, rot, skip, size, {}, project?.cabinetGroups);
   const nesting = nestParts(parts, settings);
   const totalSheets = nesting.reduce((a, g) => a + g.sheets.length, 0);
   const totalParts = merged.reduce((a, p) => a + p.qty, 0);

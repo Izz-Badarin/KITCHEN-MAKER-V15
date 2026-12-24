@@ -4,7 +4,10 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  Eye,
+  EyeOff,
   FolderKanban,
+  FolderPlus,
   GripVertical,
   Layers,
   LayoutGrid,
@@ -25,6 +28,7 @@ import {
   X,
 } from "lucide-react";
 import type { Cabinet, CabinetType, ColumnSpec, PanelItem, ProjectInfo, Settings } from "../types";
+import { getCabinetGroups } from "../lib/cabinetGroups";
 import { TYPE_META } from "../lib/defaults";
 import { appliedBackThickness, appliedFrontThickness, boxHeight, kickH, stackOn, stackedHeights, totalCabinetDepth, validateCabinet } from "../lib/model";
 import {
@@ -139,6 +143,13 @@ export function ProjectExplorer({
   onAddCustomPart,
   onEditCustomPart,
   onDeleteCustomPart,
+  onCreateGroup,
+  onRenameGroup,
+  onToggleGroupCollapse,
+  onToggleGroupVisible,
+  onDeleteGroup,
+  onAssignCabinetGroup,
+  onBulkAssignGroup,
 }: {
   project: ProjectInfo;
   cabinets: Cabinet[];
@@ -170,6 +181,13 @@ export function ProjectExplorer({
   onAddCustomPart?: () => void;
   onEditCustomPart?: (panel: PanelItem) => void;
   onDeleteCustomPart?: (panelId: string) => void;
+  onCreateGroup?: () => void;
+  onRenameGroup?: (groupId: string, name: string) => void;
+  onToggleGroupCollapse?: (groupId: string) => void;
+  onToggleGroupVisible?: (groupId: string) => void;
+  onDeleteGroup?: (groupId: string) => void;
+  onAssignCabinetGroup?: (cabId: string, groupId: string | null) => void;
+  onBulkAssignGroup?: (ids: string[], groupId: string | null) => void;
 }) {
   const { lang, t } = useI18n();
   const [mode, setMode] = useState<"tree" | "catalog">("tree");
@@ -180,7 +198,20 @@ export function ProjectExplorer({
   const [typeFilter, setTypeFilter] = useState<WorkshopTypeGroup | "all">("all");
   const [groupByType, setGroupByType] = useState<boolean>(true);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [ungroupedCollapsed, setUngroupedCollapsed] = useState<boolean>(false);
+  const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
+  const [editingGroupName, setEditingGroupName] = useState<string>("");
+  const [dropTargetGroupId, setDropTargetGroupId] = useState<string | null>(null);
   const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
+  const projectGroups = useMemo(() => getCabinetGroups(project), [project]);
+  const CAB_DRAG_MIME = "application/x-cnc-cabinet-id";
+  const commitGroupRename = () => {
+    if (!editingGroupId) return;
+    const trimmed = editingGroupName.trim();
+    if (trimmed && onRenameGroup) onRenameGroup(editingGroupId, trimmed);
+    setEditingGroupId(null);
+    setEditingGroupName("");
+  };
   const [localChecked, setLocalChecked] = useState<Set<string>>(() => new Set());
   const checkedIds = externalCheckedIds ?? localChecked;
   const toggleCheck = (id: string) => {
@@ -595,6 +626,27 @@ export function ProjectExplorer({
                       ))}
                     </select>
                   )}
+                  {onBulkAssignGroup && projectGroups.length > 0 && (
+                    <select
+                      aria-label="Assign group for checked cabinets"
+                      defaultValue=""
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (!val) return;
+                        onBulkAssignGroup(checkedCabs.map((c) => c.id), val === "__ungrouped__" ? null : val);
+                        e.target.value = "";
+                      }}
+                      className="rounded-[4px] border border-sky-400/50 dark:border-sky-400/35 bg-white dark:bg-[#1e1b18] px-1.5 py-1 text-[11px] font-medium text-ink-100 outline-none"
+                    >
+                      <option value="">Move to group...</option>
+                      {projectGroups.map((g) => (
+                        <option key={g.id} value={g.id}>
+                          {g.name}
+                        </option>
+                      ))}
+                      <option value="__ungrouped__">Ungrouped</option>
+                    </select>
+                  )}
                   {onOpenCutListChecked && (
                     <button
                       type="button"
@@ -620,15 +672,28 @@ export function ProjectExplorer({
           )}
 
           <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain divide-y divide-slate-200/70 dark:divide-white/[0.05] max-h-[300px] lg:max-h-none">
-          <div className="flex items-center justify-between px-3 py-1.5 bg-slate-50/70 dark:bg-[#09111e]/60 text-[11.5px] font-semibold text-ink-300">
+          <div className="flex items-center justify-between gap-1 px-3 py-1.5 bg-slate-50/70 dark:bg-[#09111e]/60 text-[11.5px] font-semibold text-ink-300">
             <span>Cabinets ({filteredCabs.length}{filteredCabs.length !== cabinets.length ? ` of ${cabinets.length}` : ""})</span>
-            <button
-              type="button"
-              onClick={() => setMode("catalog")}
-              className="text-[11.5px] font-semibold text-sky-700 hover:text-sky-800 dark:text-sky-300 dark:hover:text-sky-200"
-            >
-              + From Catalog
-            </button>
+            <div className="flex items-center gap-2">
+              {onCreateGroup && (
+                <button
+                  type="button"
+                  onClick={onCreateGroup}
+                  title="Create a collapsible wardrobe/room group (Group 1, Group 2, ...)"
+                  className="inline-flex items-center gap-1 rounded-[4px] border border-sky-500/40 bg-sky-500/10 px-1.5 py-0.5 text-[10.5px] font-semibold text-sky-700 hover:bg-sky-500/20 dark:text-sky-300"
+                >
+                  <FolderPlus size={11} />
+                  <span>+ Group</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setMode("catalog")}
+                className="text-[11px] font-semibold text-sky-700 hover:text-sky-800 dark:text-sky-300 dark:hover:text-sky-200"
+              >
+                + Catalog
+              </button>
+            </div>
           </div>
 
           {filteredCabs.length === 0 && (
@@ -699,6 +764,12 @@ export function ProjectExplorer({
               return (
                 <div
                   key={cab.id}
+                  draggable={Boolean(onAssignCabinetGroup && projectGroups.length > 0)}
+                  onDragStart={(e) => {
+                    if (!onAssignCabinetGroup || projectGroups.length === 0) return;
+                    e.dataTransfer.setData(CAB_DRAG_MIME, cab.id);
+                    e.dataTransfer.effectAllowed = "move";
+                  }}
                   className={
                     isSelected
                       ? "bg-sky-500/12 dark:bg-sky-400/[0.1]"
@@ -794,6 +865,26 @@ export function ProjectExplorer({
                       <div className="px-1.5 pb-1 text-[11px] text-ink-400">
                         Type: <span className="font-semibold text-ink-200">{typeInfo.label}</span> · {typeInfo.tip}
                       </div>
+                      {onAssignCabinetGroup && projectGroups.length > 0 && (
+                        <div className="flex items-center justify-between gap-2 px-1.5 pb-1">
+                          <label className="text-[10.5px] font-medium text-ink-400" htmlFor={`cab-grp-${cab.id}`}>
+                            Group
+                          </label>
+                          <select
+                            id={`cab-grp-${cab.id}`}
+                            value={cab.groupId ?? "__ungrouped__"}
+                            onChange={(e) => onAssignCabinetGroup(cab.id, e.target.value === "__ungrouped__" ? null : e.target.value)}
+                            className="rounded-[4px] border border-slate-300 dark:border-white/[0.12] bg-white dark:bg-[#0b121e] px-1.5 py-0.5 text-[11px] font-medium text-ink-100 outline-none max-w-[160px]"
+                          >
+                            <option value="__ungrouped__">Ungrouped</option>
+                            {projectGroups.map((g) => (
+                              <option key={g.id} value={g.id}>
+                                {g.name}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
                       {stacked && (
                         <div className="px-1.5 py-0.5 text-[11px] font-mono tabular-nums text-ink-400">
                           {boxHeights.length} boxes ({boxHeights.join(" + ")})
@@ -901,6 +992,211 @@ export function ProjectExplorer({
                 </div>
               );
             };
+
+            if (projectGroups.length > 0) {
+              const validGroupIds = new Set(projectGroups.map((g) => g.id));
+              const ungroupedItems = filteredCabs.filter((c) => !c.groupId || !validGroupIds.has(c.groupId));
+              const handleDropOnGroup = (targetGroupId: string | null) => (e: React.DragEvent) => {
+                const cabId = e.dataTransfer.getData(CAB_DRAG_MIME);
+                setDropTargetGroupId(null);
+                if (!cabId || !onAssignCabinetGroup) return;
+                e.preventDefault();
+                e.stopPropagation();
+                onAssignCabinetGroup(cabId, targetGroupId);
+              };
+              const handleDragOverGroup = (key: string) => (e: React.DragEvent) => {
+                if (!e.dataTransfer.types.includes(CAB_DRAG_MIME)) return;
+                e.preventDefault();
+                e.dataTransfer.dropEffect = "move";
+                if (dropTargetGroupId !== key) setDropTargetGroupId(key);
+              };
+              return (
+                <>
+                  {projectGroups.map((group) => {
+                    const items = filteredCabs.filter((c) => c.groupId === group.id);
+                    const totalQty = items.reduce((sum, c) => sum + Math.max(1, c.qty ?? 1), 0);
+                    const isCollapsed = group.collapsed ?? false;
+                    const isVisible = group.visible !== false;
+                    const allGroupChecked = items.length > 0 && items.every((c) => checkedIds.has(c.id));
+                    const isDrop = dropTargetGroupId === group.id;
+                    const isRenaming = editingGroupId === group.id;
+                    return (
+                      <div key={group.id} className={isVisible ? "" : "opacity-65"}>
+                        <div
+                          onDragOver={handleDragOverGroup(group.id)}
+                          onDragLeave={() => {
+                            if (dropTargetGroupId === group.id) setDropTargetGroupId(null);
+                          }}
+                          onDrop={handleDropOnGroup(group.id)}
+                          className={`flex items-center justify-between gap-1.5 px-2.5 py-1.5 border-b border-slate-200/80 dark:border-white/[0.08] transition-colors ${
+                            isDrop
+                              ? "bg-sky-500/20 ring-1 ring-inset ring-sky-500 dark:ring-sky-400"
+                              : "bg-sky-50/70 dark:bg-[#132033]"
+                          }`}
+                        >
+                          <div className="flex min-w-0 flex-1 items-center gap-1">
+                            <button
+                              type="button"
+                              aria-label={isCollapsed ? `Expand ${group.name}` : `Collapse ${group.name}`}
+                              title={isCollapsed ? `Expand ${group.name}` : `Collapse ${group.name}`}
+                              onClick={() => onToggleGroupCollapse?.(group.id)}
+                              className="rounded p-0.5 text-sky-700 dark:text-sky-300 hover:bg-sky-500/15 shrink-0"
+                            >
+                              {isCollapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
+                            </button>
+                            {isRenaming ? (
+                              <input
+                                autoFocus
+                                value={editingGroupName}
+                                onChange={(e) => setEditingGroupName(e.target.value)}
+                                onBlur={commitGroupRename}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter") commitGroupRename();
+                                  else if (e.key === "Escape") {
+                                    setEditingGroupId(null);
+                                    setEditingGroupName("");
+                                  }
+                                }}
+                                aria-label="Rename group"
+                                className="min-w-0 flex-1 rounded border border-sky-500 bg-white dark:bg-[#0b121e] px-1.5 py-0.5 text-[11.5px] font-semibold text-ink-100 outline-none"
+                              />
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => onToggleGroupCollapse?.(group.id)}
+                                onDoubleClick={() => {
+                                  if (!onRenameGroup) return;
+                                  setEditingGroupId(group.id);
+                                  setEditingGroupName(group.name);
+                                }}
+                                className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-[12px] font-semibold text-sky-950 dark:text-sky-100"
+                              >
+                                <span className="truncate">{group.name}</span>
+                                <span className="rounded bg-white/80 dark:bg-white/[0.08] px-1 font-mono text-[10px] font-medium tabular-nums text-sky-800 dark:text-sky-200 shrink-0">
+                                  {items.length}{totalQty !== items.length ? ` · ${totalQty}u` : ""}
+                                </span>
+                              </button>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-0.5 shrink-0">
+                            {onToggleGroupVisible && (
+                              <button
+                                type="button"
+                                onClick={() => onToggleGroupVisible(group.id)}
+                                title={isVisible ? `Hide ${group.name} in 2D & 3D views` : `Show ${group.name} in 2D & 3D views`}
+                                aria-label={isVisible ? `Hide ${group.name}` : `Show ${group.name}`}
+                                className={`rounded p-1 transition-colors ${
+                                  isVisible
+                                    ? "text-sky-700 hover:bg-sky-500/15 dark:text-sky-300"
+                                    : "text-amber-700 bg-amber-500/15 hover:bg-amber-500/25 dark:text-amber-300"
+                                }`}
+                              >
+                                {isVisible ? <Eye size={12.5} /> : <EyeOff size={12.5} />}
+                              </button>
+                            )}
+                            {items.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const next = new Set(checkedIds);
+                                  if (allGroupChecked) items.forEach((c) => next.delete(c.id));
+                                  else items.forEach((c) => next.add(c.id));
+                                  setChecked(next);
+                                }}
+                                title={allGroupChecked ? `Uncheck all in ${group.name}` : `Check all in ${group.name}`}
+                                className="rounded px-1 py-0.5 text-[10px] font-semibold text-sky-700 hover:bg-sky-500/15 dark:text-sky-300"
+                              >
+                                {allGroupChecked ? "None" : "All"}
+                              </button>
+                            )}
+                            {onRenameGroup && !isRenaming && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingGroupId(group.id);
+                                  setEditingGroupName(group.name);
+                                }}
+                                title={`Rename ${group.name}`}
+                                aria-label={`Rename ${group.name}`}
+                                className="rounded p-1 text-ink-400 hover:bg-slate-200/70 dark:hover:bg-white/[0.08] hover:text-ink-100"
+                              >
+                                <Pencil size={11} />
+                              </button>
+                            )}
+                            {onDeleteGroup && (
+                              <button
+                                type="button"
+                                onClick={() => onDeleteGroup(group.id)}
+                                title={`Delete ${group.name} (cabinets stay ungrouped)`}
+                                aria-label={`Delete ${group.name}`}
+                                className="rounded p-1 text-ink-400 hover:bg-red-500/15 hover:text-red-700 dark:hover:text-red-300"
+                              >
+                                <Trash2 size={11} />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                        {!isCollapsed && (
+                          items.length > 0 ? (
+                            <div className="divide-y divide-slate-200/70 dark:divide-white/[0.05]">{items.map(renderCabRow)}</div>
+                          ) : (
+                            <div className="px-3 py-2 text-[11px] italic text-ink-400 bg-white/60 dark:bg-[#0b121e]/40">
+                              Drop cabinet here or choose &ldquo;{group.name}&rdquo; on any unit
+                            </div>
+                          )
+                        )}
+                      </div>
+                    );
+                  })}
+
+                  <div
+                    onDragOver={handleDragOverGroup("__ungrouped__")}
+                    onDragLeave={() => {
+                      if (dropTargetGroupId === "__ungrouped__") setDropTargetGroupId(null);
+                    }}
+                    onDrop={handleDropOnGroup(null)}
+                  >
+                    <div
+                      className={`flex items-center justify-between gap-2 px-2.5 py-1.5 border-b border-slate-200/70 dark:border-white/[0.06] ${
+                        dropTargetGroupId === "__ungrouped__"
+                          ? "bg-sky-500/20 ring-1 ring-inset ring-sky-500"
+                          : "bg-slate-100/85 dark:bg-[#141c2b]"
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setUngroupedCollapsed((v) => !v)}
+                        className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-[11.5px] font-semibold text-ink-300"
+                      >
+                        {ungroupedCollapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
+                        <span className="truncate">Ungrouped</span>
+                        <span className="font-mono text-[10.5px] font-normal tabular-nums text-ink-400">({ungroupedItems.length})</span>
+                      </button>
+                      {ungroupedItems.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const allU = ungroupedItems.every((c) => checkedIds.has(c.id));
+                            const next = new Set(checkedIds);
+                            if (allU) ungroupedItems.forEach((c) => next.delete(c.id));
+                            else ungroupedItems.forEach((c) => next.add(c.id));
+                            setChecked(next);
+                          }}
+                          className="text-[10.5px] font-medium text-sky-700 dark:text-sky-300 shrink-0"
+                        >
+                          {ungroupedItems.every((c) => checkedIds.has(c.id)) ? "None" : "All"}
+                        </button>
+                      )}
+                    </div>
+                    {!ungroupedCollapsed && ungroupedItems.length > 0 && (
+                      <div className="divide-y divide-slate-200/70 dark:divide-white/[0.05]">
+                        {ungroupedItems.map(renderCabRow)}
+                      </div>
+                    )}
+                  </div>
+                </>
+              );
+            }
 
             if (groupedCabs && groupedCabs.length > 0) {
               return groupedCabs.map((group) => {

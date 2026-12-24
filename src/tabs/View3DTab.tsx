@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState } from "react";
-import { Camera, Download, FileText, Move3d, Paintbrush, Palette, PencilRuler, SlidersHorizontal, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Camera, Download, Eye, EyeOff, FileText, Move3d, Paintbrush, Palette, PencilRuler, SlidersHorizontal, X } from "lucide-react";
 import type { Cabinet, Customer, PanelItem, ProjectInfo, RoomConfig, Settings } from "../types";
 import { Btn, Empty, Field, Num } from "../components/ui";
 import { ThreeCanvas } from "../components/ThreeCanvas";
 import { ViewportDock } from "../components/ViewportDock";
 import { CabinetMaterialStudio } from "../components/CabinetMaterialStudio";
 import { CATALOG_DRAG_MIME, findCatalogPreset, type CatalogDragPayload } from "../lib/catalog";
+import { filterVisibleCabinets, getCabinetGroups } from "../lib/cabinetGroups";
 import { getCabinetTypeInfo, getCabinetTypeTip } from "../lib/workshopTypes";
 import {
   clientPresentationPackHtml,
@@ -38,6 +39,8 @@ export function View3DTab({
   onToggleColorMode,
   project,
   customers = [],
+  onToggleGroupVisible,
+  onSetAllGroupsVisible,
 }: {
   cabinets: Cabinet[];
   settings: Settings;
@@ -61,6 +64,8 @@ export function View3DTab({
   onToggleColorMode?: () => void;
   project?: ProjectInfo;
   customers?: Customer[];
+  onToggleGroupVisible?: (groupId: string) => void;
+  onSetAllGroupsVisible?: (visible: boolean) => void;
 }) {
   const viewer = useRef<CabinetViewer | null>(null);
   const [spacing, setSpacing] = useState(0);
@@ -153,15 +158,20 @@ export function View3DTab({
     return () => window.removeEventListener("keydown", onKey, true);
   }, [lightboxPng, panelMode]);
 
-  const anyLaid = cabinets.some((c) => c.layout);
-  const selectedCab = cabinets.find((c) => c.id === selectedId) ?? null;
+  const projectGroups = useMemo(() => getCabinetGroups(project), [project]);
+  const visibleCabinets = useMemo(
+    () => filterVisibleCabinets(cabinets, project?.cabinetGroups),
+    [cabinets, project?.cabinetGroups],
+  );
+  const anyLaid = visibleCabinets.some((c) => c.layout);
+  const selectedCab = visibleCabinets.find((c) => c.id === selectedId) ?? cabinets.find((c) => c.id === selectedId) ?? null;
   const totalRun =
     followLayout && anyLaid
       ? (() => {
-          const xs = cabinets.flatMap((c) => (c.layout ? [c.layout.x, c.layout.x + c.width] : []));
-          return xs.length ? Math.max(...xs) - Math.min(0, ...xs) : cabinets.reduce((a, c) => a + c.width, 0);
+          const xs = visibleCabinets.flatMap((c) => (c.layout ? [c.layout.x, c.layout.x + c.width] : []));
+          return xs.length ? Math.max(...xs) - Math.min(0, ...xs) : visibleCabinets.reduce((a, c) => a + c.width, 0);
         })()
-      : cabinets.reduce((a, c) => a + c.width, 0) + spacing * Math.max(0, cabinets.length - 1);
+      : visibleCabinets.reduce((a, c) => a + c.width, 0) + spacing * Math.max(0, visibleCabinets.length - 1);
 
   if (cabinets.length === 0 && panels.length === 0) {
     return (
@@ -301,6 +311,51 @@ export function View3DTab({
         onToggleSelectionLock={() => setSelectionLocked((v) => !v)}
       />
 
+      {projectGroups.length > 0 && (
+        <div className="shrink-0 flex flex-wrap items-center gap-1.5 border-b border-slate-200 dark:border-white/[0.08] bg-slate-50/90 dark:bg-[#09111e] px-3 py-1.5 text-[11px]">
+          <span className="font-semibold text-ink-400 mr-0.5">Groups:</span>
+          {onSetAllGroupsVisible && (
+            <button
+              type="button"
+              onClick={() => onSetAllGroupsVisible(true)}
+              className={`rounded-[4px] border px-2 py-0.5 font-semibold transition-colors ${
+                projectGroups.every((g) => g.visible !== false)
+                  ? "border-sky-600 bg-sky-600 text-white dark:border-sky-400 dark:bg-sky-400 dark:text-slate-950"
+                  : "border-slate-300 dark:border-white/[0.12] bg-white dark:bg-white/[0.04] text-ink-300 hover:text-ink-100"
+              }`}
+            >
+              Show All
+            </button>
+          )}
+          {projectGroups.map((g) => {
+            const isVis = g.visible !== false;
+            const count = cabinets.filter((c) => c.groupId === g.id).length;
+            return (
+              <button
+                key={g.id}
+                type="button"
+                onClick={() => onToggleGroupVisible?.(g.id)}
+                title={isVis ? `Hide ${g.name} in 2D & 3D` : `Show ${g.name} in 2D & 3D`}
+                className={`inline-flex items-center gap-1 rounded-[4px] border px-2 py-0.5 font-medium transition-colors ${
+                  isVis
+                    ? "border-sky-500/45 bg-sky-50 text-sky-900 dark:border-sky-400/35 dark:bg-sky-400/15 dark:text-sky-100"
+                    : "border-amber-400/45 bg-amber-50/70 text-amber-800 opacity-75 dark:border-amber-400/30 dark:bg-amber-500/10 dark:text-amber-200"
+                }`}
+              >
+                {isVis ? <Eye size={11} /> : <EyeOff size={11} />}
+                <span>{g.name}</span>
+                <span className="font-mono text-[10px] opacity-75">{count}</span>
+              </button>
+            );
+          })}
+          {visibleCabinets.length < cabinets.length && (
+            <span className="ml-auto font-mono text-[10.5px] text-amber-700 dark:text-amber-300">
+              Showing {visibleCabinets.length} of {cabinets.length}
+            </span>
+          )}
+        </div>
+      )}
+
       <div
         className="relative h-[380px] sm:h-[460px] lg:h-auto lg:flex-1 lg:min-h-0 bg-[#eef2f7] dark:bg-[#070b12]"
         onDragOver={(e) => {
@@ -431,7 +486,7 @@ export function View3DTab({
         )}
 
         <ThreeCanvas
-          cabinets={cabinets}
+          cabinets={visibleCabinets}
           settings={settings}
           spacing={spacing}
           showDims={showDims}
