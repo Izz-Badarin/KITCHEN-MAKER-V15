@@ -25,7 +25,8 @@ import { Btn } from "../ui";
 const STEP_SHORT_LABEL: Record<CncPrimaryStepId, string> = {
   setup: "1. Setup",
   simulate: "2. Sim",
-  export: "3. Export",
+  sheets: "3. Sheets",
+  export: "4. Export",
 };
 
 export type CncBottomTab = "issues" | "stats" | "nc" | "export";

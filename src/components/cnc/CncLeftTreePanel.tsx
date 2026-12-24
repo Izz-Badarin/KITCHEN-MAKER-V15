@@ -123,6 +123,7 @@ export function CncLeftTreePanel({
   onToggleSheetCut,
   projectName,
   profile,
+  hideCabinets = false,
 }: {
   mode: CncWorkflowMode;
   cabinets?: Cabinet[];
@@ -159,6 +160,7 @@ export function CncLeftTreePanel({
   onToggleSheetCut?: (sheetKey: string) => void;
   projectName?: string;
   profile?: MachineToolProfile;
+  hideCabinets?: boolean;
 }) {
   const [search, setSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState<WorkshopTypeGroup | "all">("all");
@@ -349,7 +351,8 @@ export function CncLeftTreePanel({
         </button>
       </div>
 
-      {/* Search & Cabinet Type Filter */}
+      {/* Search & Cabinet Type Filter (hidden inside Simulation) */}
+      {!hideCabinets && (
       <div className="shrink-0 border-b border-slate-200 dark:border-white/[0.08] p-2.5 space-y-2">
         <label className="relative flex items-center">
           <Search size={13} className="pointer-events-none absolute left-2.5 text-ink-400" />
@@ -403,9 +406,11 @@ export function CncLeftTreePanel({
           </div>
         )}
       </div>
+      )}
 
       <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain divide-y divide-slate-200 dark:divide-white/[0.08]">
-        {/* 1. CABINETS & PARTS */}
+        {/* 1. CABINETS & PARTS (hidden inside Simulation) */}
+        {!hideCabinets && (
         <div>
           <div className="flex items-center justify-between bg-slate-100/80 dark:bg-[#1e1b18] px-3 py-2">
             <button
@@ -564,6 +569,7 @@ export function CncLeftTreePanel({
             </div>
           )}
         </div>
+        )}
 
         {/* 2. SHEETS (NESTING MODE) */}
         {mode === "nesting" && (

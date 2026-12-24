@@ -12,23 +12,25 @@ import { conventionalCutPoints } from "../../lib/gcode";
 import { toolpathGeometrySignature } from "../../lib/toolpath";
 
 export type CncStepId = 1 | 2 | 3 | 4 | 5 | 6;
-export type CncPrimaryStepId = "setup" | "simulate" | "export";
+export type CncPrimaryStepId = "setup" | "simulate" | "sheets" | "export";
 
 export const CNC_PRIMARY_STEPS: ReadonlyArray<{
   id: CncPrimaryStepId;
-  num: 1 | 2 | 3;
+  num: 1 | 2 | 3 | 4;
   shortLabel: string;
   label: string;
   description: string;
 }> = [
   { id: "setup", num: 1, shortLabel: "1. Setup", label: "Setup", description: "Machine, ATC tooling, Z0 & hold-down" },
-  { id: "simulate", num: 2, shortLabel: "2. Sequence & Simulate", label: "Sequence & Simulate", description: "1:1 bed inspection, cut order & depth passes" },
-  { id: "export", num: 3, shortLabel: "3. Export", label: "Export", description: "Preflight sign-off & Syntec .TXT export" },
+  { id: "simulate", num: 2, shortLabel: "2. Simulate", label: "Simulate", description: "Clean 1:1 2D/3D bed simulation & toolpath playback" },
+  { id: "sheets", num: 3, shortLabel: "3. Sheets", label: "Sheets", description: "Sheet arrangement, cut order, mirroring & locks" },
+  { id: "export", num: 4, shortLabel: "4. Export", label: "Export", description: "Preflight sign-off & Syntec .TXT export" },
 ];
 
 export function mapValidationStepToPrimary(stepTarget: CncStepId): CncPrimaryStepId {
   if (stepTarget <= 3) return "setup";
-  if (stepTarget <= 5) return "simulate";
+  if (stepTarget === 4) return "sheets";
+  if (stepTarget === 5) return "simulate";
   return "export";
 }
 

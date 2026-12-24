@@ -13,15 +13,15 @@ export interface CncLayoutPrefs {
   rightWidth?: number;
 }
 
-export const CNC_LAYOUT_STORAGE_KEY = "cnc_output_layout_v1";
+export const CNC_LAYOUT_STORAGE_KEY = "cnc_output_layout_v2";
 
 export const DEFAULT_CNC_LEFT_WIDTH = 316;
 export const DEFAULT_CNC_RIGHT_WIDTH = 376;
 
 export const DEFAULT_CNC_LAYOUT_PREFS: CncLayoutPrefs = {
-  topRibbon: true,
-  leftTree: true,
-  rightInspector: true,
+  topRibbon: false,
+  leftTree: false,
+  rightInspector: false,
   bottomPanel: false,
   cutBannerExpanded: false,
   leftWidth: DEFAULT_CNC_LEFT_WIDTH,

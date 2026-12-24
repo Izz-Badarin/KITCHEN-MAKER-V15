@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowDown, ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, Check, ChevronDown, ChevronUp, CircleStop, FileSpreadsheet, FlipHorizontal2, FlipVertical2, Lock, Magnet, Maximize2, Minus, Move, Package, PackageOpen, Play, Plus, Printer, Recycle, Redo2, RotateCcw, RotateCw, Search, StickyNote, TriangleAlert, Trash2, Undo2, X, ZoomIn, ZoomOut } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, Check, ChevronDown, ChevronUp, CircleStop, FileSpreadsheet, FlipHorizontal2, FlipVertical2, Info, Lock, Magnet, Maximize2, Minus, Move, Package, PackageOpen, Play, Plus, Printer, Recycle, Redo2, RotateCcw, RotateCw, Search, StickyNote, TriangleAlert, Trash2, Undo2, X, ZoomIn, ZoomOut } from "lucide-react";
 import type { Cabinet, ManualSheetPlacementMap, OffcutStockItem, PanelItem, PartMaterial, ProjectInfo, Settings } from "../types";
 import { HOLE_COLOR, MATERIAL_LABEL } from "../types";
 import { allProjectPartsMerged, partToggleId, type CutListOverrides, type GrainOverrides, type RotationOverrides, type SizeOverrides, type SkipNestOverrides } from "../lib/model";
@@ -2374,36 +2374,30 @@ export function NestingTab({
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row lg:overflow-hidden">
         <aside className="lg:w-[300px] xl:w-[340px] shrink-0 lg:min-h-0 border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-white/[0.08] bg-slate-50/50 dark:bg-[#09101a] lg:overflow-y-auto overscroll-contain">
           <div className="cad-pane-header">
-            <span>Batch Summary &amp; Offcuts</span>
-            <span className="font-mono text-[10.5px] tabular-nums text-ink-400">
-              {frozenSheetsTotal > 0
-                ? `${uncutSheetsTotal} uncut + ${frozenSheetsTotal} frozen`
-                : `${sheetsTotal} sheets`}
+            <span className="flex items-center gap-1.5">
+              <span>Batch Summary &amp; Offcuts</span>
+              <span
+                title={`Origin ${settings.cncSimulation.origin}: ${NEST_ORIGIN_EDGE_CLEARANCE}mm Bottom & Left when room permits; ${Math.max(NEST_OTHER_EDGE_CLEARANCE, settings.sheetMargin, gapForCutBit(settings.bitDiameter))}mm min edge & gap (Bit Ø + 0.01mm). Reserves +${NEST_SHIFT_HEADROOM_MM}mm shift headroom. Direction ${settings.nestDirection}, from "${settings.nestFrom}"${settings.grainLock ? ", grain locked" : ""}.`}
+                aria-label="Nesting margin and origin rules"
+                className="inline-flex cursor-help text-ink-400 hover:text-sky-600 dark:hover:text-sky-400"
+              >
+                <Info size={12} />
+              </span>
             </span>
+            {visibleGroups.length > 0 && (
+              <span className="font-mono text-[10.5px] tabular-nums text-ink-400">
+                {visibleGroups.length} mat{visibleGroups.length === 1 ? "" : "s"}
+              </span>
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-1.5 p-2.5 border-b border-slate-200 dark:border-white/[0.07]">
-            <Stat label="Parts to nest" value={String(partsToNestCount)} tone="#0284c7" />
-            <Stat label={frozenSheetsTotal > 0 ? "Active uncut sheets" : "Sheets"} value={String(frozenSheetsTotal > 0 ? uncutSheetsTotal : sheetsTotal)} tone="#0284c7" />
-            {frozenSheetsTotal > 0 && (
-              <button
-                type="button"
-                onClick={() => setFrozenModalOpen(true)}
-                aria-label={`View ${frozenSheetsTotal} frozen cut sheets`}
-                title="Click to inspect frozen cut sheets, jump to a board, or reset cut marks"
-                className="group rounded-[5px] border border-emerald-500/30 bg-ink-850 dark:bg-ink-900/70 px-3 py-2 min-w-[104px] text-left transition-colors hover:border-emerald-500/70 hover:bg-emerald-50/70 dark:hover:bg-emerald-500/[0.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
-              >
-                <div className="flex items-center justify-between gap-1 text-[10px] tracking-[0.06em] text-ink-400 font-semibold">
-                  <span>Frozen cut sheets</span>
-                  <span className="text-[9.5px] font-semibold text-emerald-700 dark:text-emerald-400 group-hover:underline">View</span>
-                </div>
-                <div className="font-mono text-base font-semibold mt-0.5 text-emerald-700 dark:text-emerald-400 tabular-nums">
-                  {frozenSheetsTotal}
-                </div>
-              </button>
-            )}
-            {frozenSheetsTotal > 0 && <Stat label="Total sheets" value={String(sheetsTotal)} />}
-            <Stat label="Materials" value={String(visibleGroups.length)} />
+            <Stat label="Parts" value={String(partsToNestCount)} tone="#0284c7" />
+            <Stat
+              label={frozenSheetsTotal > 0 ? "Uncut / Total" : "Sheets"}
+              value={frozenSheetsTotal > 0 ? `${uncutSheetsTotal}/${sheetsTotal}` : String(sheetsTotal)}
+              tone="#0284c7"
+            />
             <Stat label="Avg util" value={`${(avgUtil * 100).toFixed(1)}%`} tone="#2dd4bf" />
             <Stat
               label="Waste"
@@ -2413,6 +2407,20 @@ export function NestingTab({
               unit="m²"
               tone="#fb7185"
             />
+            {frozenSheetsTotal > 0 && (
+              <button
+                type="button"
+                onClick={() => setFrozenModalOpen(true)}
+                aria-label={`View ${frozenSheetsTotal} frozen cut sheets`}
+                title="Click to inspect frozen cut sheets, jump to a board, or reset cut marks"
+                className="group col-span-2 flex items-center justify-between rounded-[5px] border border-emerald-500/30 bg-ink-850 dark:bg-ink-900/70 px-3 py-1.5 text-left transition-colors hover:border-emerald-500/70 hover:bg-emerald-50/70 dark:hover:bg-emerald-500/[0.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
+              >
+                <span className="text-[11px] font-semibold text-ink-300">Frozen cut sheets</span>
+                <span className="font-mono text-[12px] font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                  {frozenSheetsTotal} · View
+                </span>
+              </button>
+            )}
             {visibleGroups.length > 0 && (() => {
               let usableTotal = 0;
               let realArea = 0;
@@ -2434,17 +2442,13 @@ export function NestingTab({
               const sparePct = Math.min(100 - realPct, (spareArea / usableTotal) * 100);
               const wastePct = Math.max(0, 100 - realPct - sparePct);
               return (
-                <div className="col-span-2 rounded-[5px] border border-slate-200 dark:border-white/[0.08] bg-white/70 dark:bg-ink-900/60 px-2.5 py-2">
-                  <div className="flex items-center justify-between text-[10px] font-semibold tracking-[0.04em] text-ink-400 mb-1.5">
-                    <span>Yield breakdown</span>
-                    <span className="font-mono tabular-nums text-ink-200">{(realPct + sparePct).toFixed(1)}% usable</span>
-                  </div>
+                <div className="col-span-2 pt-1">
                   <div className="flex h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800" role="img" aria-label={`Real parts ${realPct.toFixed(1)}%, bonus spares ${sparePct.toFixed(1)}%, waste and kerf ${wastePct.toFixed(1)}%`}>
                     <div className="bg-teal-500" style={{ width: `${realPct}%` }} title={`Real parts: ${realPct.toFixed(1)}%`} />
                     {sparePct > 0.05 && <div className="bg-amber-400" style={{ width: `${sparePct}%` }} title={`Bonus spare strips: ${sparePct.toFixed(1)}%`} />}
                     <div className="bg-rose-400/75" style={{ width: `${wastePct}%` }} title={`Waste / kerf: ${wastePct.toFixed(1)}%`} />
                   </div>
-                  <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1 text-[10px] font-mono tabular-nums text-ink-400">
+                  <div className="mt-1 flex flex-wrap items-center justify-between gap-1 text-[10px] font-mono tabular-nums text-ink-400">
                     <span className="text-teal-700 dark:text-teal-400">Parts {realPct.toFixed(1)}%</span>
                     {sparePct > 0.05 && <span className="text-amber-700 dark:text-amber-300">Spares {sparePct.toFixed(1)}%</span>}
                     <span className="text-rose-700 dark:text-rose-400">Waste {wastePct.toFixed(1)}%</span>
@@ -2486,10 +2490,6 @@ export function NestingTab({
                 </div>
               </button>
             )}
-          </div>
-
-          <div className="border-b border-slate-200 dark:border-white/[0.07] px-2.5 py-2 text-[10.5px] leading-relaxed text-ink-400">
-            Origin {settings.cncSimulation.origin}: {NEST_ORIGIN_EDGE_CLEARANCE}mm Bottom &amp; Left when room permits; {Math.max(NEST_OTHER_EDGE_CLEARANCE, settings.sheetMargin, gapForCutBit(settings.bitDiameter))}mm min edge &amp; gap (Bit Ø + 0.01mm). Reserves +{NEST_SHIFT_HEADROOM_MM}mm shift headroom (X+Y → X → Y → tight, never adds a sheet). Direction {settings.nestDirection}, from &ldquo;{settings.nestFrom}&rdquo;{settings.grainLock ? ", grain locked" : ""}.
           </div>
 
           {setCutListOverrides && (

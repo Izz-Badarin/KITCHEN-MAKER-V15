@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { allPartsMerged, allProjectPartsMerged, bandingByMaterial, columnFaceWidth, columnLayout, doorDims, effectiveHingeCount, glassDoorRefs, kickH, stackOn, stackedHeights, columnHasDrawers, type CutListOverrides, type RotationOverrides, type SizeOverrides, type SkipNestOverrides } from "../lib/model";
 import { countertopBomRows, fittingHardwareBom } from "../lib/polyboard";
 import { nestParts, nestingPartsSig, nestingSettingsSig } from "../lib/nesting";
@@ -11,7 +11,7 @@ import { auth, createQuoteApprovalLink, revokeQuoteApproval } from "../lib/fireb
 import { Link2, Copy } from "lucide-react";
 import { explodedReportHtml } from "../lib/explodedReport";
 import { captureAllCabinetShots, type CabShots } from "../lib/cabShots";
-import { Compass, FileText, FileSpreadsheet, Printer, Camera, Layers, PackageOpen, Loader2, Tag, Clock, Save, Trash2, RotateCcw } from "lucide-react";
+import { ChevronDown, Compass, FileText, FileSpreadsheet, Printer, Camera, Layers, PackageOpen, Loader2, Tag, Clock, Save, Trash2, RotateCcw } from "lucide-react";
 import { bomCostKey, formatBomMoney, normalizeBomCurrency } from "../lib/bomCosting";
 import { csvCell } from "../lib/csv";
 import { emitToast } from "../lib/toast";
@@ -73,6 +73,16 @@ export function BomTab({ cabinets, settings, setSettings, panels = [], grain = {
   /** automatic ISO/front/left/exploded photos per cabinet — captured headlessly on demand */
   const [autoPhotos, setAutoPhotos] = useState(true);
   const [capturing, setCapturing] = useState<{ done: number; total: number } | null>(null);
+  const [reportMenu, setReportMenu] = useState<"full" | "exploded" | null>(null);
+  const reportMenuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!reportMenu) return;
+    const onDown = (e: MouseEvent) => {
+      if (!reportMenuRef.current?.contains(e.target as Node)) setReportMenu(null);
+    };
+    window.addEventListener("mousedown", onDown);
+    return () => window.removeEventListener("mousedown", onDown);
+  }, [reportMenu]);
   const [currencyDraft, setCurrencyDraft] = useState(project?.bomCurrency ?? "USD");
   const [quoteMarkupPct, setQuoteMarkupPct] = useState(30);
   const [quoteLaborHours, setQuoteLaborHours] = useState(0);
@@ -666,7 +676,7 @@ export function BomTab({ cabinets, settings, setSettings, panels = [], grain = {
             <span className="font-display font-semibold text-ink-100">Bill of Materials &amp; Hardware</span>
             <Chip tone="slate">{bom.length} lines</Chip>
           </div>
-          <div className="flex gap-1.5 flex-wrap items-center">
+          <div className="flex gap-1.5 flex-wrap items-center" ref={reportMenuRef}>
             {projectGroups.length > 0 && (
               <select
                 className="inp !w-auto !py-1 !px-2 text-[11.5px]"
@@ -682,74 +692,89 @@ export function BomTab({ cabinets, settings, setSettings, panels = [], grain = {
                 <option value="__ungrouped__">Ungrouped</option>
               </select>
             )}
-            <Btn size="sm" onClick={exportCsv}><FileSpreadsheet size={13} /> CSV</Btn>
-            <Btn size="sm" variant="ok" onClick={exportHtml}><Printer size={13} /> Simple HTML</Btn>
-            <Btn size="sm" variant="warn" onClick={() => fullReport(true)} title="Multi-page customer report — cover, 3D screenshot (E1), front elevation D2, cabinets, BOM, cut list by material, nesting, banding"><FileText size={13} /> Full Report (print)</Btn>
-            <Btn size="sm" onClick={() => fullReport(false)} title="Save multi-page BOM report as HTML file"><FileText size={13} /> Save Full Report</Btn>
-            <Btn size="sm" variant="ok" onClick={() => openPrintWindow(shopDrawingHtml(cabinets, settings, project, grain, panels, rotation, sizeOverride, cutListOverrides, skipNest))} title="Landscape Shop Drawing sheet with dimensioned elevation, Side L vs divider boring datum schedule, and cut list">
-              <Compass size={13} /> Shop Drawing
-            </Btn>
-            <Btn size="sm" variant="ok" onClick={() => void explodedReport(true)} title="Exploded per-cabinet report - each cabinet gets its own pages: exploded view, open-door view, drilling map, panel size table and hardware">
-              {capturing ? <Loader2 size={13} className="animate-spin" /> : <Layers size={13} />} {capturing ? `Capturing ${capturing.done}/${capturing.total}…` : "Exploded (print)"}
-            </Btn>
-            <Btn size="sm" onClick={() => void explodedReport(false)} title="Save the exploded per-cabinet report as one offline HTML file">
-              {capturing ? <Loader2 size={13} className="animate-spin" /> : <PackageOpen size={13} />} {capturing ? `Capturing ${capturing.done}/${capturing.total}…` : "Save Exploded"}
-            </Btn>
-            <label className="cad-toolbtn cursor-pointer border border-slate-200 dark:border-white/[0.08] text-[11px]" title="Capture ISO / front / left / EXPLODED photos of every cabinet automatically (no screenshots needed) and embed them in the Exploded Report — cabinet only, no panels">
-              <input type="checkbox" className="chk !h-3.5 !w-3.5" checked={autoPhotos} onChange={(e) => setAutoPhotos(e.target.checked)} />
-              <Camera size={12} className="text-sky-600 dark:text-sky-400" /> Auto 3D photos
-            </label>
+            <div className="relative">
+              <Btn
+                size="sm"
+                variant="warn"
+                onClick={() => setReportMenu((m) => (m === "full" ? null : "full"))}
+                title="Full report, HTML, CSV, and Shop Drawing exports"
+              >
+                <FileText size={13} /> Reports <ChevronDown size={12} />
+              </Btn>
+              {reportMenu === "full" && (
+                <div className="absolute right-0 mt-1 w-52 rounded-md border border-slate-300 dark:border-white/[0.12] bg-white dark:bg-[#0a111c] p-1 shadow-xl z-40">
+                  <button type="button" onClick={() => { setReportMenu(null); fullReport(true); }} className="flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-slate-100 dark:hover:bg-white/[0.06]"><Printer size={13} /> Full Report (Print / PDF)</button>
+                  <button type="button" onClick={() => { setReportMenu(null); fullReport(false); }} className="flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-slate-100 dark:hover:bg-white/[0.06]"><FileText size={13} /> Save Full Report (.html)</button>
+                  <button type="button" onClick={() => { setReportMenu(null); openPrintWindow(shopDrawingHtml(cabinets, settings, project, grain, panels, rotation, sizeOverride, cutListOverrides, skipNest)); }} className="flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-slate-100 dark:hover:bg-white/[0.06]"><Compass size={13} /> Shop Drawing</button>
+                  <div className="my-1 border-t border-slate-200 dark:border-white/[0.06]" />
+                  <button type="button" onClick={() => { setReportMenu(null); exportHtml(); }} className="flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-slate-100 dark:hover:bg-white/[0.06]"><Printer size={13} /> Simple HTML Summary</button>
+                  <button type="button" onClick={() => { setReportMenu(null); exportCsv(); }} className="flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-slate-100 dark:hover:bg-white/[0.06]"><FileSpreadsheet size={13} /> Export CSV</button>
+                </div>
+              )}
+            </div>
+            <div className="relative">
+              <Btn
+                size="sm"
+                variant="ok"
+                onClick={() => setReportMenu((m) => (m === "exploded" ? null : "exploded"))}
+                title="Per-cabinet exploded views, open-door hinges, and drilling map"
+              >
+                {capturing ? <Loader2 size={13} className="animate-spin" /> : <Layers size={13} />}
+                {capturing ? `Capturing ${capturing.done}/${capturing.total}…` : "Exploded"}
+                <ChevronDown size={12} />
+              </Btn>
+              {reportMenu === "exploded" && (
+                <div className="absolute right-0 mt-1 w-56 rounded-md border border-slate-300 dark:border-white/[0.12] bg-white dark:bg-[#0a111c] p-1 shadow-xl z-40">
+                  <button type="button" onClick={() => { setReportMenu(null); void explodedReport(true); }} className="flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-slate-100 dark:hover:bg-white/[0.06]"><Printer size={13} /> Print / PDF Exploded</button>
+                  <button type="button" onClick={() => { setReportMenu(null); void explodedReport(false); }} className="flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-slate-100 dark:hover:bg-white/[0.06]"><PackageOpen size={13} /> Save Exploded (.html)</button>
+                  <div className="my-1 border-t border-slate-200 dark:border-white/[0.06]" />
+                  <label className="flex w-full cursor-pointer items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-[12px] text-ink-200 hover:bg-slate-100 dark:hover:bg-white/[0.06]">
+                    <input type="checkbox" className="chk !h-3.5 !w-3.5" checked={autoPhotos} onChange={(e) => setAutoPhotos(e.target.checked)} />
+                    <Camera size={12} className="text-sky-600 dark:text-sky-400" /> Auto 3D photos
+                  </label>
+                </div>
+              )}
+            </div>
           </div>
         </div>
 
-        <div className="border-b border-slate-200 dark:border-white/[0.08] bg-slate-50/70 dark:bg-[#09101a] px-4 py-2.5 space-y-2">
-          {groupRollups.length > 0 && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 pb-1">
-              {groupRollups.map((g) => {
-                const active = filterGroup === g.id;
-                return (
-                  <button
-                    key={g.id}
-                    type="button"
-                    onClick={() => setFilterGroup((cur) => (cur === g.id ? "all" : g.id))}
-                    className={`rounded-[5px] border px-2.5 py-1.5 text-left transition-colors ${
-                      active
-                        ? "border-sky-500 bg-sky-50 dark:border-sky-400 dark:bg-sky-400/10"
-                        : "border-slate-200 dark:border-white/[0.08] bg-white dark:bg-white/[0.02] hover:border-sky-400/50"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-[11.5px] text-ink-100 truncate">{g.name}</span>
-                      <span className="font-mono text-[10px] text-ink-400 tabular-nums">{g.cabs} cab{g.cabs === 1 ? "" : "s"}</span>
-                    </div>
-                    <div className="mt-0.5 font-mono text-[10.5px] text-ink-300 tabular-nums">
-                      {g.pieces} pcs · {g.areaM2.toFixed(2)} m²
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-          <p className="hint">
-            Sheet counts match nesting output · slides by real depth pairs/drawer · hinges &lt;900→2 … ≥3000→6 incl. glass/full doors · glass doors listed here only (purchased, never DXF).{" "}
-            <span className="text-sky-700 dark:text-sky-300 font-medium">Net</span> = exact quantity · <span className="text-teal-700 dark:text-teal-300 font-medium">Order</span> = net + {wastePct}% waste/loss (Settings → BOM).
-          </p>
-          <div className="flex flex-wrap items-center gap-2">
-            {lastScreenshot ? (
-              <>
-                <Chip tone="green"><Camera size={12} /> 3D screenshot ready ({Math.round(lastScreenshot.length/1024)} KB) · included in Full Report</Chip>
-                <Btn size="sm" variant="danger" onClick={() => { try{ localStorage.removeItem("cnc-last-3d-png"); }catch{}; setLastScreenshot(null); }}>Clear screenshot</Btn>
-              </>
-            ) : (
-              <div className="rounded-[4px] border border-sky-500/30 dark:border-sky-400/20 bg-sky-50 dark:bg-sky-400/[0.05] px-2.5 py-1.5 text-[11px] text-sky-900 dark:text-sky-200/90">
-                <Camera size={12} className="inline mr-1 -mt-0.5" /> No 3D screenshot yet — open <b>3D View</b> → click <b>PNG</b> to embed it in Full Report.
+        {(groupRollups.length > 0 || lastScreenshot) && (
+          <div className="border-b border-slate-200 dark:border-white/[0.08] bg-slate-50/70 dark:bg-[#09101a] px-4 py-2 space-y-2">
+            {groupRollups.length > 0 && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                {groupRollups.map((g) => {
+                  const active = filterGroup === g.id;
+                  return (
+                    <button
+                      key={g.id}
+                      type="button"
+                      onClick={() => setFilterGroup((cur) => (cur === g.id ? "all" : g.id))}
+                      className={`rounded-[5px] border px-2.5 py-1.5 text-left transition-colors ${
+                        active
+                          ? "border-sky-500 bg-sky-50 dark:border-sky-400 dark:bg-sky-400/10"
+                          : "border-slate-200 dark:border-white/[0.08] bg-white dark:bg-white/[0.02] hover:border-sky-400/50"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-[11.5px] text-ink-100 truncate">{g.name}</span>
+                        <span className="font-mono text-[10px] text-ink-400 tabular-nums">{g.cabs} cab{g.cabs === 1 ? "" : "s"}</span>
+                      </div>
+                      <div className="mt-0.5 font-mono text-[10.5px] text-ink-300 tabular-nums">
+                        {g.pieces} pcs · {g.areaM2.toFixed(2)} m²
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
             )}
-            <div className="rounded-[4px] border border-teal-500/30 dark:border-teal-400/20 bg-teal-50 dark:bg-teal-400/[0.05] px-2.5 py-1.5 text-[11px] text-teal-900 dark:text-teal-200/90">
-              <PackageOpen size={12} className="inline mr-1 -mt-0.5" /> <b>Exploded Report</b> includes ISO/front/left/exploded views, interactive diagram, open-door hinges, and drilling map per cabinet.
-            </div>
+            {lastScreenshot && (
+              <div className="flex flex-wrap items-center gap-2">
+                <Chip tone="green"><Camera size={12} /> 3D screenshot ready ({Math.round(lastScreenshot.length/1024)} KB)</Chip>
+                <Btn size="sm" variant="danger" onClick={() => { try{ localStorage.removeItem("cnc-last-3d-png"); }catch{}; setLastScreenshot(null); }}>Clear</Btn>
+              </div>
+            )}
           </div>
-        </div>
+        )}
 
         <div className="overflow-x-auto overflow-y-hidden">
           <table className="tbl w-full">

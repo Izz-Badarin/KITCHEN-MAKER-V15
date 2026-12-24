@@ -16,6 +16,7 @@ import { ATC_MM_PER_SECOND_TO_MM_PER_MINUTE, ATC_OPERATION_TOOLING_RULES_ID, ATC
 import { ARTCAM_TDB_TOOL_LIBRARY_ID, createArtcamTdbProfile, parseArtcamTdb, type ArtcamTdbGroup } from "../lib/artcamTdb";
 import { cncProgramFormatLabel } from "../lib/gcode";
 import { isSpareToeKickFillEnabled, resolveSpareToeKickWidthMm } from "../lib/nesting";
+import { setUiDensity, useUiDensity } from "../lib/density";
 
 const MATERIALS: { color: keyof Settings; opacity: keyof Settings; label: string }[] = [
   { color: "colorPlywood", opacity: "opacityPlywood", label: "Plywood / carcass" },
@@ -29,6 +30,51 @@ function flattenTdbGroups(groups: ArtcamTdbGroup[], prefix = ""): { path: string
     const path = prefix ? `${prefix}.${index}` : String(index);
     return [{ path, group }, ...flattenTdbGroups(group.groups, path)];
   });
+}
+
+function DisplayDensityCard() {
+  const density = useUiDensity();
+  return (
+    <div className="cad-pane rounded-[5px] border border-slate-200 dark:border-white/[0.08] overflow-hidden">
+      <div className="cad-pane-header">
+        <span className="flex items-center gap-1.5 font-display text-[12.5px] font-semibold text-ink-100">
+          <SlidersHorizontal size={15} className="text-sky-600 dark:text-sky-400" /> Display density
+        </span>
+      </div>
+      <div className="p-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <div className="text-[12.5px] font-medium text-ink-100">Workspace spacing</div>
+          <p className="hint mt-0.5">Spacious is the default. Switch to Compact on smaller laptop screens.</p>
+        </div>
+        <div className="inline-flex items-center gap-1 rounded-md border border-slate-200 dark:border-white/[0.1] bg-slate-100 dark:bg-white/[0.04] p-0.5" role="group" aria-label="Display density">
+          <button
+            type="button"
+            onClick={() => setUiDensity("comfortable")}
+            aria-pressed={density === "comfortable"}
+            className={`rounded-[4px] px-3 py-1.5 text-[12px] font-medium transition-colors whitespace-nowrap ${
+              density === "comfortable"
+                ? "bg-white dark:bg-sky-400 text-slate-900 dark:text-slate-950 shadow-xs font-semibold"
+                : "text-ink-300 hover:text-ink-100"
+            }`}
+          >
+            Spacious
+          </button>
+          <button
+            type="button"
+            onClick={() => setUiDensity("compact")}
+            aria-pressed={density === "compact"}
+            className={`rounded-[4px] px-3 py-1.5 text-[12px] font-medium transition-colors whitespace-nowrap ${
+              density === "compact"
+                ? "bg-white dark:bg-sky-400 text-slate-900 dark:text-slate-950 shadow-xs font-semibold"
+                : "text-ink-300 hover:text-ink-100"
+            }`}
+          >
+            Compact
+          </button>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 export function SettingsTab({
@@ -978,6 +1024,7 @@ export function SettingsTab({
 
       {/* per-material colour + opacity */}
       {activeSection === "appearance" && <div id="settings-panel-appearance" role="tabpanel" aria-labelledby="settings-tab-appearance" tabIndex={0} className="space-y-3 focus:outline-none">
+      <DisplayDensityCard />
       <div id="settings-appearance" className="cad-pane scroll-mt-24 rounded-[5px] border border-slate-200 dark:border-white/[0.08] overflow-hidden">
         <div className="cad-pane-header">
           <span className="flex items-center gap-1.5 font-display text-[12.5px] font-semibold text-ink-100">

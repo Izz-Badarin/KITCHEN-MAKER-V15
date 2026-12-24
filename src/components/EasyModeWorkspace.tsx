@@ -21,8 +21,8 @@ import {
   Link2,
   Maximize2,
   Moon,
+  MoreHorizontal,
   Package,
-  Palette,
   PanelLeftClose,
   PanelLeftOpen,
   Play,
@@ -32,10 +32,7 @@ import {
   RotateCcw,
   RotateCw,
   Save,
-  Share2,
   ShieldCheck,
-  SlidersHorizontal,
-  Sparkles,
   Sun,
   Trash2,
   Undo2,
@@ -212,6 +209,23 @@ export function EasyModeWorkspace({
   const [drawerOpen, setDrawerOpen] = useState(true);
   const [dockWidth, setDockWidth] = useState(336);
   const [overlaysOpen, setOverlaysOpen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (!moreMenuRef.current?.contains(e.target as Node)) setMoreMenuOpen(false);
+    };
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMoreMenuOpen(false);
+    };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onEsc);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onEsc);
+    };
+  }, [moreMenuOpen]);
   const [refPhoto, setRefPhoto] = useState<EasyImageOverlayState | null>(null);
   const [spacePlan, setSpacePlan] = useState<EasyImageOverlayState | null>(null);
   const openFileRef = useRef<HTMLInputElement>(null);
@@ -1001,143 +1015,14 @@ export function EasyModeWorkspace({
               </div>
             </div>
 
-            {/* Zone 2: Segmented Studio Dock Tabs */}
-            <nav className={`pointer-events-auto flex items-center gap-1 rounded-xl border p-1 backdrop-blur-xl ${glassPanel}`}>
-              {(
-                [
-                  { id: "build", label: isAr ? "التصميم" : "Build", icon: SlidersHorizontal, view: "design" as const },
-                  { id: "style", label: isAr ? "الألوان" : "Style", icon: Palette, view: "design" as const },
-                  { id: "render", label: isAr ? "العرض" : "Render", icon: Sparkles, view: "design" as const },
-                  { id: "share", label: isAr ? "مشاركة" : "Share", icon: Share2, view: "design" as const },
-                ] as const
-              ).map((tab) => {
-                const Icon = tab.icon;
-                const active = stageView === "design" && dockTab === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => {
-                      setStageView(tab.view);
-                      setDockTab(tab.id);
-                      setDrawerOpen(true);
-                    }}
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
-                      active ? chipActive : isDramatic ? "text-slate-300 hover:bg-white/10" : "text-slate-600 hover:bg-slate-900/6"
-                    }`}
-                  >
-                    <Icon className="h-3.5 w-3.5" />
-                    <span className="hidden xs:inline">{tab.label}</span>
-                  </button>
-                );
-              })}
-            </nav>
-
-            {/* Zone 3: File actions, Overlays, Language, Theme, Undo/Redo, Pro */}
+            {/* Zone 2: Undo/Redo, Unit toggle, Overflow More menu, Single Pro Workshop button */}
             <div className={`pointer-events-auto flex items-center gap-1 rounded-xl border px-2 py-1.5 backdrop-blur-xl ${glassPanel}`}>
-              <button
-                type="button"
-                onClick={handleNewEasyProject}
-                className={`hidden lg:inline-flex h-8 w-8 items-center justify-center rounded-lg border transition cursor-pointer ${chipIdle}`}
-                title={isAr ? "مشروع جديد" : "New project"}
-                aria-label={isAr ? "مشروع جديد" : "New project"}
-              >
-                <FilePlus2 className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => (onOpenProjectFile ? onOpenProjectFile() : openFileRef.current?.click())}
-                className={`hidden lg:inline-flex h-8 w-8 items-center justify-center rounded-lg border transition cursor-pointer ${chipIdle}`}
-                title={isAr ? "فتح ملف (.json)" : "Open project (.json)"}
-                aria-label={isAr ? "فتح ملف" : "Open project"}
-              >
-                <FolderOpen className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={handleSaveEasyJson}
-                className={`hidden lg:inline-flex h-8 w-8 items-center justify-center rounded-lg border transition cursor-pointer ${chipIdle}`}
-                title={isAr ? "حفظ نسخة ملف (.json)" : "Save project (.json)"}
-                aria-label={isAr ? "حفظ ملف" : "Save project"}
-              >
-                <Save className="h-3.5 w-3.5" />
-              </button>
-              {onOpenAudit && (
-                <button
-                  type="button"
-                  onClick={onOpenAudit}
-                  className={`hidden xl:inline-flex h-8 w-8 items-center justify-center rounded-lg border transition cursor-pointer ${chipIdle}`}
-                  title={isAr ? "فحص الأمان قبل التصدير" : "Workshop safety audit"}
-                  aria-label="Workshop safety audit"
-                >
-                  <ShieldCheck
-                    className={`h-3.5 w-3.5 ${
-                      auditAlertLevel === "err"
-                        ? "text-rose-500"
-                        : auditAlertLevel === "warn"
-                          ? "text-amber-500"
-                          : "text-emerald-500"
-                    }`}
-                  />
-                </button>
-              )}
-              {onOpenPack && (
-                <button
-                  type="button"
-                  onClick={onOpenPack}
-                  className={`hidden xl:inline-flex h-8 w-8 items-center justify-center rounded-lg border transition cursor-pointer ${chipIdle}`}
-                  title={isAr ? "حزمة الورشة" : "Export workshop pack"}
-                  aria-label="Export workshop pack"
-                >
-                  <Package className="h-3.5 w-3.5 text-sky-500" />
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => {
-                  setStageView("design");
-                  setOverlaysOpen((v) => !v);
-                }}
-                className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-[11px] font-semibold transition cursor-pointer ${
-                  overlaysOpen || refPhoto?.visible || spacePlan?.visible ? chipActive : chipIdle
-                }`}
-                title={isAr ? "صورة مرجعية ومخطط المساحة" : "Reference Photo & Space Plan"}
-              >
-                <ImageIcon className="h-3.5 w-3.5" />
-                <span className="hidden xl:inline">{isAr ? "المخطط" : "Space"}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setUnit((u) => (u === "mm" ? "cm" : "mm"))}
-                className={`hidden md:inline-flex h-8 items-center rounded-lg border px-2 text-[11px] font-mono font-bold transition cursor-pointer ${chipIdle}`}
-                title={isAr ? "تبديل الوحدة (مم / سم)" : "Toggle unit (mm / cm)"}
-                aria-label="Toggle measurement unit"
-              >
-                {unit}
-              </button>
-              <button
-                type="button"
-                onClick={toggleLang}
-                className={`hidden sm:inline-flex h-8 items-center rounded-lg border px-2 text-[11px] font-bold transition cursor-pointer ${chipIdle}`}
-                title="English / عربي"
-              >
-                {isAr ? "EN" : "عربي"}
-              </button>
-              <button
-                type="button"
-                onClick={() => toggleUiTheme()}
-                className={`hidden sm:inline-flex h-8 w-8 items-center justify-center rounded-lg border transition cursor-pointer ${chipIdle}`}
-                title={uiTheme === "dark" ? "Light mode" : "Dark mode"}
-                aria-label={uiTheme === "dark" ? "Light mode" : "Dark mode"}
-              >
-                {uiTheme === "dark" ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-              </button>
               <button
                 type="button"
                 onClick={onUndo}
                 disabled={!canUndo}
                 className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border transition cursor-pointer disabled:opacity-35 ${chipIdle}`}
-                title={isAr ? "تراجع" : "Undo"}
+                title={isAr ? "تراجع" : "Undo (Ctrl+Z)"}
                 aria-label={isAr ? "تراجع" : "Undo"}
               >
                 <Undo2 className="h-3.5 w-3.5" />
@@ -1147,19 +1032,129 @@ export function EasyModeWorkspace({
                 onClick={onRedo}
                 disabled={!canRedo}
                 className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border transition cursor-pointer disabled:opacity-35 ${chipIdle}`}
-                title={isAr ? "إعادة" : "Redo"}
+                title={isAr ? "إعادة" : "Redo (Ctrl+Y)"}
                 aria-label={isAr ? "إعادة" : "Redo"}
               >
                 <Redo2 className="h-3.5 w-3.5" />
               </button>
               <button
                 type="button"
+                onClick={() => setUnit((u) => (u === "mm" ? "cm" : "mm"))}
+                className={`hidden sm:inline-flex h-8 items-center rounded-lg border px-2 text-[11px] font-mono font-bold transition cursor-pointer ${chipIdle}`}
+                title={isAr ? "تبديل الوحدة (مم / سم)" : "Toggle unit (mm / cm)"}
+                aria-label="Toggle measurement unit"
+              >
+                {unit}
+              </button>
+              <div className="relative" ref={moreMenuRef}>
+                <button
+                  type="button"
+                  onClick={() => setMoreMenuOpen((v) => !v)}
+                  aria-expanded={moreMenuOpen}
+                  aria-label={isAr ? "المزيد من الأدوات" : "More tools"}
+                  title={isAr ? "المزيد من الأدوات" : "More tools"}
+                  className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border transition cursor-pointer ${
+                    moreMenuOpen ? chipActive : chipIdle
+                  }`}
+                >
+                  <MoreHorizontal className="h-4 w-4" />
+                </button>
+                {moreMenuOpen && (
+                  <div
+                    className={`absolute ${isRtl ? "left-0" : "right-0"} mt-2 w-56 rounded-xl border p-1.5 shadow-2xl backdrop-blur-xl z-50 ${
+                      isDramatic
+                        ? "border-white/15 bg-slate-900/95 text-slate-100"
+                        : "border-slate-200 bg-white/95 text-slate-800"
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => { setMoreMenuOpen(false); handleNewEasyProject(); }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium hover:bg-slate-500/10 cursor-pointer"
+                    >
+                      <FilePlus2 className="h-3.5 w-3.5" /> {isAr ? "مشروع جديد" : "New project"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setMoreMenuOpen(false); onOpenProjectFile ? onOpenProjectFile() : openFileRef.current?.click(); }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium hover:bg-slate-500/10 cursor-pointer"
+                    >
+                      <FolderOpen className="h-3.5 w-3.5" /> {isAr ? "فتح ملف (.json)" : "Open project (.json)"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setMoreMenuOpen(false); handleSaveEasyJson(); }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium hover:bg-slate-500/10 cursor-pointer"
+                    >
+                      <Save className="h-3.5 w-3.5" /> {isAr ? "حفظ نسخة ملف (.json)" : "Save project (.json)"}
+                    </button>
+                    {(onOpenAudit || onOpenPack) && <div className="my-1 border-t border-slate-500/20" />}
+                    {onOpenAudit && (
+                      <button
+                        type="button"
+                        onClick={() => { setMoreMenuOpen(false); onOpenAudit(); }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium hover:bg-slate-500/10 cursor-pointer"
+                      >
+                        <ShieldCheck
+                          className={`h-3.5 w-3.5 ${
+                            auditAlertLevel === "err" ? "text-rose-500" : auditAlertLevel === "warn" ? "text-amber-500" : "text-emerald-500"
+                          }`}
+                        />
+                        {isAr ? "فحص الأمان" : "Workshop safety audit"}
+                      </button>
+                    )}
+                    {onOpenPack && (
+                      <button
+                        type="button"
+                        onClick={() => { setMoreMenuOpen(false); onOpenPack(); }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium hover:bg-slate-500/10 cursor-pointer"
+                      >
+                        <Package className="h-3.5 w-3.5 text-sky-500" /> {isAr ? "حزمة الورشة" : "Export workshop pack"}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => { setMoreMenuOpen(false); setStageView("design"); setOverlaysOpen((v) => !v); }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium hover:bg-slate-500/10 cursor-pointer"
+                    >
+                      <ImageIcon className="h-3.5 w-3.5" /> {isAr ? "صورة مرجعية ومخطط" : "Reference Photo & Plan"}
+                    </button>
+                    <div className="my-1 border-t border-slate-500/20" />
+                    <button
+                      type="button"
+                      onClick={() => { setMoreMenuOpen(false); setUnit((u) => (u === "mm" ? "cm" : "mm")); }}
+                      className="flex sm:hidden w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs font-medium hover:bg-slate-500/10 cursor-pointer"
+                    >
+                      <span>{isAr ? "وحدة القياس" : "Measurement unit"}</span>
+                      <span className="font-mono font-bold">{unit}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setMoreMenuOpen(false); toggleLang(); }}
+                      className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs font-medium hover:bg-slate-500/10 cursor-pointer"
+                    >
+                      <span>{isAr ? "اللغة" : "Language"}</span>
+                      <span className="font-semibold">{isAr ? "EN" : "عربي"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setMoreMenuOpen(false); toggleUiTheme(); }}
+                      className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs font-medium hover:bg-slate-500/10 cursor-pointer"
+                    >
+                      <span>{uiTheme === "dark" ? (isAr ? "الوضع الفاتح" : "Light mode") : isAr ? "الوضع الداكن" : "Dark mode"}</span>
+                      {uiTheme === "dark" ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+                    </button>
+                  </div>
+                )}
+              </div>
+              <button
+                type="button"
                 onClick={onSwitchToPro}
-                className={`hidden sm:inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition cursor-pointer whitespace-nowrap ${chipIdle}`}
+                className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-emerald-500 px-3 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-600 cursor-pointer whitespace-nowrap"
                 title={isAr ? "فتح وضع المحترفين Pro" : "Open full Pro Workshop"}
               >
                 <Wrench className="h-3.5 w-3.5" />
-                Pro
+                <span>{isAr ? "Pro" : "Pro Workshop"}</span>
               </button>
             </div>
           </header>
@@ -2268,10 +2263,10 @@ export function EasyModeWorkspace({
           </div>
           )}
 
-          {/* BOTTOM FLOATING GUIDED STEPPER & PRO HANDOFF BAR */}
+          {/* BOTTOM FLOATING SINGLE NAVIGATION BAR */}
           <footer className="pointer-events-none fixed inset-x-0 bottom-3 z-30 flex justify-center px-3">
             <div
-              className={`pointer-events-auto flex w-full max-w-5xl items-center justify-between gap-2.5 rounded-2xl border px-3 py-2 backdrop-blur-xl ${glassPanel}`}
+              className={`pointer-events-auto flex w-full max-w-4xl items-center justify-between gap-2.5 rounded-2xl border px-3 py-2 backdrop-blur-xl ${glassPanel}`}
             >
               <nav className="flex min-w-0 items-center gap-1 overflow-x-auto" aria-label={isAr ? "مراحل المشروع" : "Project steps"}>
                 {(
@@ -2279,6 +2274,8 @@ export function EasyModeWorkspace({
                     { id: "space", label: isAr ? "1. المساحة" : "1. Space", active: stageView === "design" && dockTab === "build" && (buildSection === "rooms" || buildSection === "room"), go: () => { setStageView("design"); setDockTab("build"); setBuildSection("rooms"); setDrawerOpen(true); } },
                     { id: "design", label: isAr ? "2. التصميم" : "2. Design", active: stageView === "design" && dockTab === "build" && (buildSection === "cabinet" || buildSection === "groups"), go: () => { setStageView("design"); setDockTab("build"); setBuildSection("cabinet"); setDrawerOpen(true); } },
                     { id: "style", label: isAr ? "3. التشطيب" : "3. Style", active: stageView === "design" && dockTab === "style", go: () => { setStageView("design"); setDockTab("style"); setDrawerOpen(true); } },
+                    { id: "render", label: isAr ? "العرض" : "Render", active: stageView === "design" && dockTab === "render", go: () => { setStageView("design"); setDockTab("render"); setDrawerOpen(true); } },
+                    { id: "share", label: isAr ? "مشاركة" : "Share", active: stageView === "design" && dockTab === "share", go: () => { setStageView("design"); setDockTab("share"); setDrawerOpen(true); } },
                     { id: "parts", label: isAr ? "4. القطع" : "4. Parts", active: stageView === "parts", go: () => setStageView("parts") },
                     { id: "price", label: isAr ? "5. التسعير" : "5. Quote", active: stageView === "price", go: () => setStageView("price") },
                   ] as const
@@ -2295,21 +2292,11 @@ export function EasyModeWorkspace({
                   </button>
                 ))}
               </nav>
-              <div className="flex items-center gap-2 shrink-0">
-                <div className="hidden md:flex items-center gap-2 text-xs tabular-nums">
-                  <span className={subtleText}>{totalUnits} {isAr ? "وحدة" : "u"} · ~{price.sheetEstimate} {isAr ? "لوح" : "sh"}</span>
-                  <span className="font-bold text-emerald-600 dark:text-emerald-400">
-                    {price.currency} {price.total.toLocaleString()}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={onSwitchToPro}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-emerald-500 px-3 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-600 cursor-pointer whitespace-nowrap"
-                >
-                  {isAr ? "المتابعة في Pro" : "Continue in Pro"}
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </button>
+              <div className="hidden md:flex items-center gap-2 shrink-0 text-xs tabular-nums">
+                <span className={subtleText}>{totalUnits} {isAr ? "وحدة" : "u"} · ~{price.sheetEstimate} {isAr ? "لوح" : "sh"}</span>
+                <span className="font-bold text-emerald-600 dark:text-emerald-400">
+                  {price.currency} {price.total.toLocaleString()}
+                </span>
               </div>
             </div>
           </footer>

@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, CheckCircle2, ChevronDown, Circle, Compass, Download, FileArchive, FileSpreadsheet, FileText, LayoutList, Pencil, Plus, Printer, Search, Tags, Trash2, Lock, RotateCw, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ArrowDown, ArrowUp, CheckCircle2, ChevronDown, Circle, Compass, Download, FileSpreadsheet, FileText, LayoutList, Pencil, Plus, Printer, Search, Tags, Trash2, Lock, RotateCw, X } from "lucide-react";
 import type { Cabinet, PanelItem, ProjectInfo, Settings } from "../types";
 import { MATERIAL_LABEL } from "../types";
 import { allProjectPartsMerged, bandLengthMm, bandStr, isCorner, partToggleId, type CutListOverrides, type GrainOverrides, type RotationOverrides, type SizeOverrides, type SkipNestOverrides } from "../lib/model";
@@ -13,7 +13,6 @@ import { LabelTemplateModal } from "../components/LabelTemplateDesigner";
 import { CustomPartModal } from "../components/CustomPartModal";
 import { collectProductionIssues, type ProductionIssue } from "../lib/preflight";
 import { ProductionPreflight } from "../components/ProductionPreflight";
-import { useI18n } from "../lib/i18n";
 import { emitToast } from "../lib/toast";
 import { getCabinetTypeInfo, getCabinetTypeLabel, getCabinetTypePrintLabel, WORKSHOP_TIPS } from "../lib/workshopTypes";
 import { InfoTip } from "../components/InfoTip";
@@ -66,7 +65,6 @@ export function CutListTab({
   setRotation,
   setSettings,
   onNavigateToIssue,
-  onOpenWorkshopPack,
   checkedIds,
   onlyChecked: externalOnlyChecked,
   onToggleOnlyChecked,
@@ -97,12 +95,21 @@ export function CutListTab({
   savedNestingScope?: string;
   onJumpToNestedSheet?: (target: { groupKey: string; sheetIndex: number; partToggleId: string }) => void;
 }) {
-  const { t: ti } = useI18n();
   const [localOnlyChecked, setLocalOnlyChecked] = useState(false);
   const onlyChecked = externalOnlyChecked ?? localOnlyChecked;
   const setOnlyChecked = (v: boolean) => (onToggleOnlyChecked ? onToggleOnlyChecked(v) : setLocalOnlyChecked(v));
   const cabById = useMemo(() => new Map(cabinets.map((c) => [c.id, c])), [cabinets]);
   const [labelDesignerOpen, setLabelDesignerOpen] = useState(false);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const exportMenuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!exportMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (!exportMenuRef.current?.contains(e.target as Node)) setExportMenuOpen(false);
+    };
+    window.addEventListener("mousedown", onDown);
+    return () => window.removeEventListener("mousedown", onDown);
+  }, [exportMenuOpen]);
   const [addPartOpen, setAddPartOpen] = useState(false);
   const [editingPanel, setEditingPanel] = useState<PanelItem | null>(null);
   const [filterCutStatus, setFilterCutStatus] = useState<"all" | "remaining" | "cut">("remaining");
@@ -415,59 +422,84 @@ export function CutListTab({
             </span>
           )}
         </div>
-        <div className="flex gap-1.5 flex-wrap">
+        <div className="flex gap-1.5 flex-wrap items-center" ref={exportMenuRef}>
           {setPanels && (
             <Btn size="sm" variant="primary" onClick={openAddPartModal} title="Add a custom rectangular or polygon part directly to the cut list, nesting, DXF, CNC, and BOM">
-              <Plus size={13} /> Add Custom Part
+              <Plus size={13} /> Add Part
             </Btn>
           )}
-          <Btn size="sm" disabled={exportBlocked} title={exportBlocked ? "Resolve preflight errors or check the reviewed override" : "Export remaining uncut parts to CSV"} onClick={() => download("cut-list.csv", cutListCsv(cabinets, settings, grain, panels, rotation, sizeOverride, cutListOverrides, project, skipNest), "text/csv")}>
-            <FileSpreadsheet size={13} /> {t(lang, "csv")}
-          </Btn>
-          <Btn size="sm" variant="ok" disabled={exportBlocked} title={exportBlocked ? "Resolve preflight errors or check the reviewed override" : "Print remaining uncut parts"} onClick={() => openPrintWindow(cutListHtml(cabinets, settings, grain, panels, rotation, sizeOverride, cutListOverrides, project, skipNest))}>
-            <FileText size={13} /> {t(lang, "print")}
-          </Btn>
-          <Btn size="sm" variant="warn" disabled={exportBlocked} title={exportBlocked ? "Resolve preflight errors or check the reviewed override" : "Save PDF of remaining uncut parts"} onClick={() => openPrintWindow(cutListHtml(cabinets, settings, grain, panels, rotation, sizeOverride, cutListOverrides, project, skipNest))}>
-            <Printer size={13} /> {t(lang, "pdf")}
-          </Btn>
-          <Btn size="sm" disabled={exportBlocked} title={exportBlocked ? "Resolve preflight errors or check the reviewed override" : "Print labels for remaining uncut parts"} onClick={() => openPrintWindow(labelsHtml(cabinets, settings, grain, panels, rotation, sizeOverride, cutListOverrides, project, undefined, skipNest))}>
-            <Tags size={13} /> {t(lang, "labels")}
-          </Btn>
-          <Btn
-            size="sm"
-            variant="ghost"
-            title="Export Cut vs Remaining parts log (CSV) for shift handoff"
-            onClick={() => download("cut-parts-log.csv", cutPartsLogCsv(cabinets, settings, grain, panels, rotation, sizeOverride, cutListOverrides, project, skipNest), "text/csv")}
-          >
-            <FileSpreadsheet size={13} /> Cut Log CSV
-          </Btn>
-          <Btn
-            size="sm"
-            variant="ghost"
-            title="Print Cut vs Remaining parts log for shift handoff"
-            onClick={() => openPrintWindow(cutPartsLogHtml(cabinets, settings, grain, panels, rotation, sizeOverride, cutListOverrides, project, skipNest))}
-          >
-            <FileText size={13} /> Cut Log
-          </Btn>
-          {setSettings && (
-            <Btn size="sm" onClick={() => setLabelDesignerOpen(true)} title="Customize label template, Arabic RTL, banding arrows, and sheet mini-map">
-              <Tags size={13} /> Customize
+          <div className="relative">
+            <Btn
+              size="sm"
+              onClick={() => setExportMenuOpen((v) => !v)}
+              title="Export cut list, print/PDF, labels, cut logs, or shop drawing"
+            >
+              <Download size={13} /> Export <ChevronDown size={12} />
             </Btn>
-          )}
-          {onOpenWorkshopPack && (
-            <Btn size="sm" variant="primary" onClick={onOpenWorkshopPack} title={ti("pack.subtitle")}>
-              <FileArchive size={13} /> {ti("action.workshopPack")}
-            </Btn>
-          )}
-          <Btn
-            size="sm"
-            variant="ok"
-            disabled={exportBlocked}
-            title={exportBlocked ? "Resolve preflight errors or check the reviewed override" : "Front elevation + Side L vs Vertical Divider boring datum schedule + remaining cut list"}
-            onClick={() => openPrintWindow(shopDrawingHtml(cabinets, settings, project, grain, panels, rotation, sizeOverride, cutListOverrides, skipNest))}
-          >
-            <Compass size={13} /> Shop Drawing
-          </Btn>
+            {exportMenuOpen && (
+              <div className="absolute right-0 mt-1 w-52 rounded-md border border-slate-300 dark:border-white/[0.12] bg-white dark:bg-[#0a111c] p-1 shadow-xl z-40">
+                <button
+                  type="button"
+                  disabled={exportBlocked}
+                  onClick={() => { setExportMenuOpen(false); download("cut-list.csv", cutListCsv(cabinets, settings, grain, panels, rotation, sizeOverride, cutListOverrides, project, skipNest), "text/csv"); }}
+                  className="flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-slate-100 dark:hover:bg-white/[0.06] disabled:opacity-40"
+                >
+                  <FileSpreadsheet size={13} /> Cut List CSV
+                </button>
+                <button
+                  type="button"
+                  disabled={exportBlocked}
+                  onClick={() => { setExportMenuOpen(false); openPrintWindow(cutListHtml(cabinets, settings, grain, panels, rotation, sizeOverride, cutListOverrides, project, skipNest)); }}
+                  className="flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-slate-100 dark:hover:bg-white/[0.06] disabled:opacity-40"
+                >
+                  <Printer size={13} /> Print / Save PDF
+                </button>
+                <button
+                  type="button"
+                  disabled={exportBlocked}
+                  onClick={() => { setExportMenuOpen(false); openPrintWindow(labelsHtml(cabinets, settings, grain, panels, rotation, sizeOverride, cutListOverrides, project, undefined, skipNest)); }}
+                  className="flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-slate-100 dark:hover:bg-white/[0.06] disabled:opacity-40"
+                >
+                  <Tags size={13} /> Print Labels
+                </button>
+                <button
+                  type="button"
+                  disabled={exportBlocked}
+                  onClick={() => { setExportMenuOpen(false); openPrintWindow(shopDrawingHtml(cabinets, settings, project, grain, panels, rotation, sizeOverride, cutListOverrides, skipNest)); }}
+                  className="flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-slate-100 dark:hover:bg-white/[0.06] disabled:opacity-40"
+                >
+                  <Compass size={13} /> Shop Drawing
+                </button>
+                <div className="my-1 border-t border-slate-200 dark:border-white/[0.06]" />
+                <button
+                  type="button"
+                  onClick={() => { setExportMenuOpen(false); download("cut-parts-log.csv", cutPartsLogCsv(cabinets, settings, grain, panels, rotation, sizeOverride, cutListOverrides, project, skipNest), "text/csv"); }}
+                  className="flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-slate-100 dark:hover:bg-white/[0.06]"
+                >
+                  <FileSpreadsheet size={13} /> Cut Log CSV
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setExportMenuOpen(false); openPrintWindow(cutPartsLogHtml(cabinets, settings, grain, panels, rotation, sizeOverride, cutListOverrides, project, skipNest)); }}
+                  className="flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-slate-100 dark:hover:bg-white/[0.06]"
+                >
+                  <FileText size={13} /> Print Cut Log
+                </button>
+                {setSettings && (
+                  <>
+                    <div className="my-1 border-t border-slate-200 dark:border-white/[0.06]" />
+                    <button
+                      type="button"
+                      onClick={() => { setExportMenuOpen(false); setLabelDesignerOpen(true); }}
+                      className="flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-slate-100 dark:hover:bg-white/[0.06]"
+                    >
+                      <Tags size={13} /> Customize Labels…
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </div>
 

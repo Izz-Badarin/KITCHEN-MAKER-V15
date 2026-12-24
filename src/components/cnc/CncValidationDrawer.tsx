@@ -6,7 +6,8 @@ import { Btn } from "../ui";
 const PRIMARY_STEP_BADGE = {
   setup: "1. Setup",
   simulate: "2. Simulate",
-  export: "3. Export",
+  sheets: "3. Sheets",
+  export: "4. Export",
 } as const;
 
 export function CncValidationDrawer({

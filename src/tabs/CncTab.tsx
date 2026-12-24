@@ -148,6 +148,7 @@ import {
 } from "../components/cnc/cncTypes";
 import { CncLeftTreePanel } from "../components/cnc/CncLeftTreePanel";
 import { CncRightInspector } from "../components/cnc/CncRightInspector";
+import { CncSheetsView } from "../components/cnc/CncSheetsView";
 import { CncViewportCanvas } from "../components/cnc/CncViewportCanvas";
 import { CncMachineModal } from "../components/cnc/CncMachineModal";
 import { CncToolLibraryModal } from "../components/cnc/CncToolLibraryModal";
@@ -157,7 +158,7 @@ import { Gauge } from "lucide-react";
 import { CncBottomPanel } from "../components/cnc/CncBottomPanel";
 import { WorkshopAuditModal } from "../components/WorkshopAuditModal";
 import { buildUnifiedWorkshopAudit } from "../lib/workshopAudit";
-import { ShieldAlert, ShieldCheck } from "lucide-react";
+import { ShieldAlert } from "lucide-react";
 
 const EMPTY_NEST_PROGRESS: NestRunProgress = { running: false, phase: "Waiting to nest", done: 0, total: 0, groups: [] };
 const EMPTY_PART_LAYOUT: Record<number, { x: number; y: number }> = {};
@@ -319,7 +320,25 @@ export function CncTab({
   const [fullBoard, setFullBoard] = useState(false);
   const [cncFullscreen, setCncFullscreen] = useState(false);
   const [lastValidatedRevHash, setLastValidatedRevHash] = useState<string>("");
+  const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
+  const toolsMenuRef = useRef<HTMLDivElement>(null);
   const preFullBoardPrefsRef = useRef<CncLayoutPrefs | null>(null);
+
+  useEffect(() => {
+    if (!toolsMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (!toolsMenuRef.current?.contains(e.target as Node)) setToolsMenuOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setToolsMenuOpen(false);
+    };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [toolsMenuOpen]);
 
   const leftOpen = layoutPrefs.leftTree;
   const rightOpen = layoutPrefs.rightInspector;
@@ -2851,12 +2870,13 @@ export function CncTab({
 
   const selectPrimaryStep = useCallback((nextStep: CncPrimaryStepId) => {
     setStep(nextStep);
+    setToolsMenuOpen(false);
     if (nextStep === "setup" || nextStep === "export") {
       setRightOpen(true);
-    } else {
+    } else if (nextStep === "simulate") {
       setViewMode((cur) => (cur === "gcode" ? "2d" : cur));
     }
-  }, []);
+  }, [setRightOpen]);
 
   const handleJumpToIssue = (issue: CncValidationIssue) => {
     const target = mapValidationStepToPrimary(issue.stepTarget);
@@ -2951,14 +2971,14 @@ export function CncTab({
             <Btn size="sm" variant="ghost" onClick={handleRedo} disabled={!redoStack.length} title="Redo (Ctrl+Y)"><Redo2 size={12} /></Btn>
           </div>
 
-          {/* Center: Clean 3-Step Workflow Bar */}
-          <nav className="inline-flex items-center rounded-[5px] border border-stone-200 dark:border-white/[0.09] bg-stone-50/90 dark:bg-black/20 p-0.5 gap-0.5 min-w-0 overflow-x-auto" aria-label="CNC 3-Step Workflow">
+          {/* Center: Clean 4-Step Workflow Bar */}
+          <nav className="inline-flex items-center rounded-[5px] border border-stone-200 dark:border-white/[0.09] bg-stone-50/90 dark:bg-black/20 p-0.5 gap-0.5 min-w-0 overflow-x-auto" aria-label="CNC 4-Step Workflow">
             {CNC_PRIMARY_STEPS.map((s) => {
               const active = step === s.id;
               const hasErr = stepErrors(s.id);
               const hasWarn = !hasErr && stepWarnings(s.id);
               const stepOrder = s.num;
-              const currentNum = step === "setup" ? 1 : step === "simulate" ? 2 : 3;
+              const currentNum = step === "setup" ? 1 : step === "simulate" ? 2 : step === "sheets" ? 3 : 4;
               const completed = stepOrder < currentNum && !hasErr;
               return (
                 <button
@@ -2987,128 +3007,117 @@ export function CncTab({
             })}
           </nav>
 
-          {/* Right: Machine, Tools, Validate, Export, Drawer Toggles */}
+          {/* Right: Tidy Tools menu, Status, Export & Drawer Toggles */}
           <div className="flex flex-wrap items-center gap-1 shrink-0">
-            {projectGroups.length > 0 && (
-              <select
-                className="inp !w-auto !py-1 !px-2 text-[11px]"
-                aria-label="Filter CNC parts by project group"
-                value={groupFilter}
-                onChange={(e) => setGroupFilter(e.target.value)}
-                title="Scope CNC part list to a single project group"
+            {workflowMode === "nesting" && isNestOutOfDate && (
+              <span
+                className="inline-flex items-center gap-1 rounded-[4px] border border-amber-400/50 bg-amber-500/10 px-1.5 py-0.5 text-[10.5px] font-medium text-amber-700 dark:text-amber-300 whitespace-nowrap shrink-0"
+                title="Parts or nesting settings changed since this layout was saved"
               >
-                <option value="all">All groups</option>
-                {projectGroups.map((g) => (
-                  <option key={g.id} value={g.id}>{g.name}</option>
-                ))}
-                <option value="__ungrouped__">Ungrouped</option>
-              </select>
+                <AlertTriangle size={11} /> Out of date
+              </span>
             )}
-            <Btn size="sm" className="whitespace-nowrap shrink-0" onClick={() => setMachineModalOpen(true)} title="Machine profile & bed setup">
-              <Cpu size={12} /> <span className="max-w-[140px] truncate">{profile?.name ?? "Machine"}</span>
-            </Btn>
-            <Btn size="sm" className="whitespace-nowrap shrink-0" onClick={() => setToolModalOpen(true)}>
-              <Wrench size={12} /> Tools ({profile?.tools.filter((t) => t.enabled).length ?? 0})
-            </Btn>
-            <Btn size="sm" className="whitespace-nowrap shrink-0" onClick={() => setPresetsModalOpen(true)} title="Manage and apply CNC speed & feed presets">
-              <Gauge size={12} /> Presets
-            </Btn>
-            <Btn size="sm" className="whitespace-nowrap shrink-0" onClick={() => setStandardsModalOpen(true)} title="View side-by-side shop drilling, groove, and calibration standards">
-              <Ruler size={12} /> Standards
-            </Btn>
-            <Btn size="sm" variant="default" className="hidden xl:inline-flex whitespace-nowrap shrink-0" onClick={() => handleAutoSelectToolsForPart()} title="Auto-select recommended ATC cutters & drills">
-              <Wand2 size={12} /> Auto-Tools
-            </Btn>
-            {workflowMode === "nesting" && (
-              <>
-                {isNestOutOfDate && (
-                  <span className="inline-flex items-center gap-1 rounded-[4px] border border-amber-400/50 bg-amber-500/10 px-1.5 py-0.5 text-[10.5px] font-medium text-amber-700 dark:text-amber-300 whitespace-nowrap shrink-0" title="Parts or nesting settings changed since this layout was saved">
-                    <AlertTriangle size={11} /> Out of date
-                  </span>
-                )}
-                {activeSheetKey && (
-                  <Btn
-                    size="sm"
-                    variant={activeSheetIsCut ? "ok" : "default"}
-                    className={`whitespace-nowrap shrink-0 ${
-                      activeSheetIsCut
-                        ? activeSheetIsFrozen
-                          ? "!bg-emerald-600 !text-white !border-emerald-600 hover:!bg-emerald-700"
-                          : "!bg-amber-600 !text-white !border-amber-600 hover:!bg-amber-700"
-                        : ""
-                    }`}
-                    onClick={() => handleToggleSheetCut(activeSheetKey)}
-                    title={
-                      activeSheetIsCut
-                        ? "Unmark active sheet as cut (click Re-nest Uncut Parts to apply)"
-                        : "Mark active sheet as cut (pick all cut boards, then click Re-nest Uncut Parts)"
-                    }
-                  >
-                    <Check size={12} /> {activeSheetIsCut ? (activeSheetIsFrozen ? "Cut ✓ (Frozen)" : "Cut ✓") : "Mark Cut"}
-                  </Btn>
-                )}
-                <Btn
-                  size="sm"
-                  variant={isNestOutOfDate || pendingCutChanges ? "warn" : "default"}
-                  className="whitespace-nowrap shrink-0"
-                  onClick={() => {
-                    setLayoutBySheet({});
-                    setRunId((r) => r + 1);
-                  }}
-                  disabled={nestProgress.running}
-                >
-                  <RotateCcw size={12} className={nestProgress.running ? "animate-spin" : ""} />{" "}
-                  {cutState.stagedCutKeys.length > 0 || cutState.frozenSheets.length > 0 ? "Re-nest Uncut" : "Re-nest"}
-                </Btn>
-                {setManualSheetPlacements && placedSheet && (
-                  <>
-                    <Btn
-                      size="sm"
-                      variant={placedSheet.placed.some((p) => p.mirrorX) ? "ok" : "default"}
-                      className="whitespace-nowrap shrink-0"
-                      disabled={activeSheetIsFrozen}
-                      onClick={() => handleMirrorSheet("x")}
-                      title={activeSheetIsFrozen ? "Frozen cut sheet is locked — unmark to mirror" : "Mirror active sheet horizontally (X) — skips locked parts"}
-                    >
-                      <FlipHorizontal2 size={12} /> Mirror X
-                    </Btn>
-                    <Btn
-                      size="sm"
-                      variant={placedSheet.placed.some((p) => p.mirrorY) ? "ok" : "default"}
-                      className="whitespace-nowrap shrink-0"
-                      disabled={activeSheetIsFrozen}
-                      onClick={() => handleMirrorSheet("y")}
-                      title={activeSheetIsFrozen ? "Frozen cut sheet is locked — unmark to mirror" : "Mirror active sheet vertically (Y) — skips locked parts"}
-                    >
-                      <FlipVertical2 size={12} /> Mirror Y
-                    </Btn>
-                    {activeSheetHasMirroredParts && (
-                      <Btn
-                        size="sm"
-                        variant="ghost"
-                        className="whitespace-nowrap shrink-0"
-                        disabled={activeSheetIsFrozen}
-                        onClick={handleResetSheetMirror}
-                        title="Clear horizontal & vertical mirror flags on active sheet"
+            <div className="relative" ref={toolsMenuRef}>
+              <Btn
+                size="sm"
+                className="whitespace-nowrap shrink-0"
+                onClick={() => setToolsMenuOpen((v) => !v)}
+                aria-expanded={toolsMenuOpen}
+                title="Machine setup, ATC tools, presets, standards & sheet actions"
+              >
+                <Wrench size={12} /> Tools <ChevronDown size={11} />
+              </Btn>
+              {toolsMenuOpen && (
+                <div className="absolute right-0 mt-1 w-60 rounded-md border border-stone-300 dark:border-white/[0.14] bg-white dark:bg-[#1e1b18] p-1.5 shadow-xl z-50 space-y-1">
+                  {projectGroups.length > 0 && (
+                    <div className="px-1.5 pb-1.5 border-b border-stone-200 dark:border-white/[0.08]">
+                      <label className="block text-[10px] font-semibold text-ink-400 mb-1">
+                        Project group
+                      </label>
+                      <select
+                        className="inp !py-1 !px-2 text-[11px]"
+                        aria-label="Filter CNC parts by project group"
+                        value={groupFilter}
+                        onChange={(e) => setGroupFilter(e.target.value)}
                       >
-                        <RotateCcw size={12} /> Reset Mirror
-                      </Btn>
-                    )}
-                  </>
-                )}
-                {setManualSheetPlacements && removedSpareCount > 0 && (
-                  <Btn
-                    size="sm"
-                    variant="default"
-                    className="whitespace-nowrap shrink-0"
-                    onClick={handleRestoreSpareKicks}
-                    title="Restore previously removed extra toe kicks"
-                  >
-                    <RotateCcw size={12} /> Restore Kicks ({removedSpareCount})
-                  </Btn>
-                )}
-              </>
-            )}
+                        <option value="all">All groups</option>
+                        {projectGroups.map((g) => (
+                          <option key={g.id} value={g.id}>{g.name}</option>
+                        ))}
+                        <option value="__ungrouped__">Ungrouped</option>
+                      </select>
+                    </div>
+                  )}
+                  <button type="button" onClick={() => { setToolsMenuOpen(false); setMachineModalOpen(true); }} className="flex w-full items-center gap-2 rounded-[4px] px-2 py-1.5 text-left text-[11.5px] text-ink-200 hover:bg-stone-100 dark:hover:bg-white/[0.06]">
+                    <Cpu size={12} className="text-sky-600 dark:text-sky-400 shrink-0" />
+                    <span className="truncate">{profile?.name ?? "Machine profile"}</span>
+                  </button>
+                  <button type="button" onClick={() => { setToolsMenuOpen(false); setToolModalOpen(true); }} className="flex w-full items-center gap-2 rounded-[4px] px-2 py-1.5 text-left text-[11.5px] text-ink-200 hover:bg-stone-100 dark:hover:bg-white/[0.06]">
+                    <Wrench size={12} className="text-ink-400 shrink-0" />
+                    <span>Tool Library ({profile?.tools.filter((t) => t.enabled).length ?? 0})</span>
+                  </button>
+                  <button type="button" onClick={() => { setToolsMenuOpen(false); setPresetsModalOpen(true); }} className="flex w-full items-center gap-2 rounded-[4px] px-2 py-1.5 text-left text-[11.5px] text-ink-200 hover:bg-stone-100 dark:hover:bg-white/[0.06]">
+                    <Gauge size={12} className="text-ink-400 shrink-0" />
+                    <span>Speed &amp; Feed Presets</span>
+                  </button>
+                  <button type="button" onClick={() => { setToolsMenuOpen(false); setStandardsModalOpen(true); }} className="flex w-full items-center gap-2 rounded-[4px] px-2 py-1.5 text-left text-[11.5px] text-ink-200 hover:bg-stone-100 dark:hover:bg-white/[0.06]">
+                    <Ruler size={12} className="text-ink-400 shrink-0" />
+                    <span>Shop Standards</span>
+                  </button>
+                  <button type="button" onClick={() => { setToolsMenuOpen(false); handleAutoSelectToolsForPart(); }} className="flex w-full items-center gap-2 rounded-[4px] px-2 py-1.5 text-left text-[11.5px] text-ink-200 hover:bg-stone-100 dark:hover:bg-white/[0.06]">
+                    <Wand2 size={12} className="text-ink-400 shrink-0" />
+                    <span>Auto-select ATC Tools</span>
+                  </button>
+                  {workflowMode === "nesting" && (
+                    <div className="pt-1 border-t border-stone-200 dark:border-white/[0.08] space-y-0.5">
+                      {activeSheetKey && (
+                        <button type="button" onClick={() => { setToolsMenuOpen(false); handleToggleSheetCut(activeSheetKey); }} className="flex w-full items-center gap-2 rounded-[4px] px-2 py-1.5 text-left text-[11.5px] text-ink-200 hover:bg-stone-100 dark:hover:bg-white/[0.06]">
+                          <Check size={12} className={activeSheetIsCut ? "text-emerald-500" : "text-ink-400"} />
+                          <span>{activeSheetIsCut ? (activeSheetIsFrozen ? "Unmark Cut (Frozen)" : "Unmark Cut") : "Mark Active Sheet Cut"}</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={nestProgress.running}
+                        onClick={() => {
+                          setToolsMenuOpen(false);
+                          setLayoutBySheet({});
+                          setRunId((r) => r + 1);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-[4px] px-2 py-1.5 text-left text-[11.5px] text-ink-200 hover:bg-stone-100 dark:hover:bg-white/[0.06] disabled:opacity-45"
+                      >
+                        <RotateCcw size={12} className={nestProgress.running ? "animate-spin" : "text-ink-400"} />
+                        <span>{cutState.stagedCutKeys.length > 0 || cutState.frozenSheets.length > 0 ? "Re-nest Uncut Sheets" : "Re-nest Sheets"}</span>
+                      </button>
+                      {setManualSheetPlacements && placedSheet && (
+                        <>
+                          <button type="button" disabled={activeSheetIsFrozen} onClick={() => { setToolsMenuOpen(false); handleMirrorSheet("x"); }} className="flex w-full items-center gap-2 rounded-[4px] px-2 py-1.5 text-left text-[11.5px] text-ink-200 hover:bg-stone-100 dark:hover:bg-white/[0.06] disabled:opacity-40">
+                            <FlipHorizontal2 size={12} className="text-ink-400" />
+                            <span>Mirror Sheet X</span>
+                          </button>
+                          <button type="button" disabled={activeSheetIsFrozen} onClick={() => { setToolsMenuOpen(false); handleMirrorSheet("y"); }} className="flex w-full items-center gap-2 rounded-[4px] px-2 py-1.5 text-left text-[11.5px] text-ink-200 hover:bg-stone-100 dark:hover:bg-white/[0.06] disabled:opacity-40">
+                            <FlipVertical2 size={12} className="text-ink-400" />
+                            <span>Mirror Sheet Y</span>
+                          </button>
+                          {activeSheetHasMirroredParts && (
+                            <button type="button" disabled={activeSheetIsFrozen} onClick={() => { setToolsMenuOpen(false); handleResetSheetMirror(); }} className="flex w-full items-center gap-2 rounded-[4px] px-2 py-1.5 text-left text-[11.5px] text-ink-200 hover:bg-stone-100 dark:hover:bg-white/[0.06] disabled:opacity-40">
+                              <RotateCcw size={12} className="text-ink-400" />
+                              <span>Reset Sheet Mirror</span>
+                            </button>
+                          )}
+                        </>
+                      )}
+                      {setManualSheetPlacements && removedSpareCount > 0 && (
+                        <button type="button" onClick={() => { setToolsMenuOpen(false); handleRestoreSpareKicks(); }} className="flex w-full items-center gap-2 rounded-[4px] px-2 py-1.5 text-left text-[11.5px] text-ink-200 hover:bg-stone-100 dark:hover:bg-white/[0.06]">
+                          <RotateCcw size={12} className="text-ink-400" />
+                          <span>Restore Kicks ({removedSpareCount})</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
             <Btn
               size="sm"
               variant={validationReport.errors.length > 0 ? "warn" : "default"}
@@ -3118,18 +3127,20 @@ export function CncTab({
             >
               <CheckCircle2 size={12} /> {validationReport.errors.length > 0 ? `Check (${validationReport.errors.length}E)` : "Valid"}
             </Btn>
-            <Btn
-              size="sm"
-              variant={auditReport.blocking > 0 ? "danger" : auditReport.warnings > 0 ? "warn" : "default"}
-              className="whitespace-nowrap shrink-0"
-              onClick={() => {
-                setPendingAuditAction(null);
-                setAuditOpen(true);
-              }}
-              title="Open unified pre-export workshop safety audit"
-            >
-              {auditReport.blocking > 0 ? <ShieldAlert size={12} /> : <ShieldCheck size={12} />} {auditReport.label}
-            </Btn>
+            {(auditReport.blocking > 0 || auditReport.warnings > 0) && (
+              <Btn
+                size="sm"
+                variant={auditReport.blocking > 0 ? "danger" : "warn"}
+                className="whitespace-nowrap shrink-0"
+                onClick={() => {
+                  setPendingAuditAction(null);
+                  setAuditOpen(true);
+                }}
+                title="Review sheet-specific CNC safety audit findings"
+              >
+                <ShieldAlert size={12} /> {auditReport.label}
+              </Btn>
+            )}
             <Btn
               size="sm"
               variant="ok"
@@ -3138,7 +3149,7 @@ export function CncTab({
               onClick={() => {
                 if (!acknowledged || !rpmVerified) {
                   selectPrimaryStep("export");
-                  setBatchExportMessage("Confirm safety sign-off in 3. Export to download your NC file.");
+                  setBatchExportMessage("Confirm safety sign-off in 4. Export to download your NC file.");
                   return;
                 }
                 handleDownloadCurrent();
@@ -3147,12 +3158,13 @@ export function CncTab({
                 !validationReport.canExport || !activeProgram
                   ? "Resolve validation errors to enable CNC export"
                   : !acknowledged || !rpmVerified
-                    ? "Open 3. Export sign-off to download NC file"
+                    ? "Open 4. Export sign-off to download NC file"
                     : "Export NC Program"
               }
             >
               <Download size={12} /> Export {activeProgramExt}
             </Btn>
+            {step !== "sheets" && (
             <div className="inline-flex items-center gap-0.5 rounded-[5px] border border-stone-200 dark:border-white/[0.1] bg-stone-100/80 dark:bg-black/25 p-0.5">
               {workflowMode === "nesting" && (
                 <button
@@ -3227,6 +3239,7 @@ export function CncTab({
                 <Maximize2 size={11} /> Full
               </button>
             </div>
+            )}
           </div>
         </div>
         {/* Material Selector & Cutting Parameters Ribbon (toggleable with Top / T) */}
@@ -3748,7 +3761,80 @@ export function CncTab({
         </div>
       )}
 
-      {/* MAIN 3-COLUMN WORKSPACE: LEFT TREE | CENTER VIEWPORT | RIGHT INSPECTOR (Unified across Standard, Simulate & Fullscreen) */}
+      {/* DEDICATED SHEETS ARRANGEMENT VIEW (step === "sheets", next to Export) */}
+      {step === "sheets" ? (
+        <CncSheetsView
+          groups={groups}
+          activeGroup={activeGroup}
+          activeSheetIndex={activeSheetIndex}
+          placedSheet={placedSheet}
+          cabinets={cabinets}
+          settings={settings}
+          cutState={cutState}
+          includeCutSheets={includeCutSheets}
+          onChangeIncludeCutSheets={setIncludeCutSheets}
+          onJumpToMaterial={handleJumpToMaterial}
+          onSelectSheet={(gk, idx) => {
+            setGroupKey(gk);
+            setSheetIndex(idx);
+          }}
+          onOpenSimulate={(gk, idx) => {
+            if (gk != null) setGroupKey(gk);
+            if (idx != null) setSheetIndex(idx);
+            setStep("simulate");
+          }}
+          onToggleSheetCut={handleToggleSheetCut}
+          onRenest={() => {
+            setLayoutBySheet({});
+            setRunId((r) => r + 1);
+          }}
+          nestingRunning={nestProgress.running}
+          isNestOutOfDate={isNestOutOfDate}
+          pendingCutChanges={pendingCutChanges}
+          removedSpareCount={removedSpareCount}
+          onRestoreSpareKicks={setManualSheetPlacements ? handleRestoreSpareKicks : undefined}
+          partOrder={partOrder}
+          focusBoard={focusBoard}
+          onFocusBoard={setFocusBoard}
+          lockedPlacements={cncState.lockedPlacements ?? {}}
+          onToggleLockPart={handleToggleLockPart}
+          onMovePartOrder={(idx, delta) => {
+            if (!placedSheet || !sheetOrderKey) return;
+            pushUndo();
+            setPartOrderBySheet((all) => {
+              const cur = all[sheetOrderKey] ?? defaultPartOrder;
+              const pos = cur.indexOf(idx);
+              const tgt = pos + delta;
+              if (pos < 0 || tgt < 0 || tgt >= cur.length) return all;
+              const next = [...cur];
+              [next[pos], next[tgt]] = [next[tgt], next[pos]];
+              return { ...all, [sheetOrderKey]: next };
+            });
+          }}
+          onRestoreNestOrder={handleResetPartOrder}
+          onRestoreNestLayout={() => {
+            if (!placedSheet) return;
+            setLayoutBySheet((c) => {
+              const n = { ...c };
+              delete n[placedSheet.index];
+              return n;
+            });
+          }}
+          onReNestUnlocked={handleReNestUnlocked}
+          onMirrorSheet={setManualSheetPlacements ? handleMirrorSheet : undefined}
+          onResetSheetMirror={setManualSheetPlacements ? handleResetSheetMirror : undefined}
+          onTransformPlacedPart={setManualSheetPlacements ? handleTransformPlacedPart : undefined}
+          onResetPartTransform={setManualSheetPlacements ? handleResetPartTransform : undefined}
+          onStartArrangeOnBed={() => {
+            if (!arrangeSequenceActive) handleToggleArrangeSequence();
+            setStep("simulate");
+          }}
+          arrangeSequenceActive={arrangeSequenceActive}
+          isSheetFrozen={activeSheetIsFrozen}
+          hasMirroredParts={activeSheetHasMirroredParts}
+        />
+      ) : (
+      /* MAIN 3-COLUMN WORKSPACE: LEFT TREE | CENTER VIEWPORT | RIGHT INSPECTOR */
       <div className="flex flex-1 min-h-0 flex-col lg:flex-row lg:overflow-hidden">
         {!leftOpen && (
           <button
@@ -3770,6 +3856,7 @@ export function CncTab({
             >
               <CncLeftTreePanel
                 mode={workflowMode}
+                hideCabinets={step === "simulate"}
                 cabinets={cabinets}
                 parts={parts}
                 selectedPartKeys={selectedPartKeys}
@@ -4096,7 +4183,7 @@ export function CncTab({
                 onClick={() => {
                   if (!acknowledged || !rpmVerified) {
                     selectPrimaryStep("export");
-                    setBatchExportMessage("Confirm safety sign-off in 3. Export to download your NC file.");
+                    setBatchExportMessage("Confirm safety sign-off in 4. Export to download your NC file.");
                     return;
                   }
                   handleDownloadCurrent();
@@ -4325,6 +4412,7 @@ export function CncTab({
           </>
         )}
       </div>
+      )}
 
       {/* RESIZABLE & COLLAPSIBLE BOTTOM DIAGNOSTICS / STATS / NC PANEL */}
       {!immersiveSimActive && (
