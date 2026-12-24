@@ -20,6 +20,7 @@ import {
   PencilRuler,
   Plus,
   RotateCcw,
+  Scissors,
   Search,
   Settings2,
   SlidersHorizontal,
@@ -148,6 +149,7 @@ export function ProjectExplorer({
   onCreateGroup,
   onRenameGroup,
   onRenumberGroup,
+  onMarkGroupCut,
   onToggleGroupCollapse,
   onToggleGroupVisible,
   onDeleteGroup,
@@ -189,6 +191,7 @@ export function ProjectExplorer({
   onCreateGroup?: () => void;
   onRenameGroup?: (groupId: string, name: string) => void;
   onRenumberGroup?: (groupId: string) => void;
+  onMarkGroupCut?: (groupId: string) => void;
   onToggleGroupCollapse?: (groupId: string) => void;
   onToggleGroupVisible?: (groupId: string) => void;
   onDeleteGroup?: (groupId: string) => void;
@@ -1146,6 +1149,17 @@ export function ProjectExplorer({
                                 className="rounded p-1 text-ink-400 hover:bg-slate-200/70 dark:hover:bg-white/[0.08] hover:text-ink-100"
                               >
                                 <Hash size={11} />
+                              </button>
+                            )}
+                            {onMarkGroupCut && items.length > 0 && !isRenaming && (
+                              <button
+                                type="button"
+                                onClick={() => onMarkGroupCut(group.id)}
+                                title={`Mark all parts in ${group.name} as Cut (excluded from Nesting)`}
+                                aria-label={`Mark all parts in ${group.name} as Cut`}
+                                className="rounded p-1 text-ink-400 hover:bg-emerald-500/15 hover:text-emerald-700 dark:hover:text-emerald-300"
+                              >
+                                <Scissors size={11} />
                               </button>
                             )}
                             {onRenameGroup && !isRenaming && (

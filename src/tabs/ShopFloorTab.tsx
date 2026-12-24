@@ -36,6 +36,8 @@ import {
 } from "../lib/workshopOps";
 import { useI18n } from "../lib/i18n";
 import { Tags, Undo2, ClipboardList, ScanLine } from "lucide-react";
+import { getCabinetGroups } from "../lib/cabinetGroups";
+import { buildQrMatrix } from "../lib/qrCode";
 
 const STAGE_ORDER: ShopLabelStage[] = ["pending", "cut", "banded", "drilled", "assembled"];
 
@@ -56,34 +58,22 @@ const STAGE_BADGE: Record<ShopLabelStage, string> = {
 };
 
 function MatrixBarcodeSvg({ value, size = 58 }: { value: string; size?: number }) {
-  const grid = 9;
-  const cells: boolean[] = [];
-  let hash = 2166136261;
-  for (let i = 0; i < value.length; i++) {
-    hash ^= value.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  for (let r = 0; r < grid; r++) {
-    for (let c = 0; c < grid; c++) {
-      const isCorner = (r < 3 && c < 3) || (r < 3 && c >= grid - 3) || (r >= grid - 3 && c < 3);
-      if (isCorner) {
-        const outer = r === 0 || c === 0 || r === grid - 1 || c === grid - 1 || r === 2 || c === 2 || r === grid - 3 || c === grid - 3;
-        cells.push(outer);
-      } else {
-        const bit = ((hash >>> ((r * grid + c) % 24)) ^ (r * 7 + c * 13)) & 1;
-        cells.push(bit === 1);
-      }
-    }
-  }
-  const cellSize = size / grid;
+  const { size: count, rects } = useMemo(() => buildQrMatrix(value), [value]);
+  const quiet = 2;
+  const total = count + quiet * 2;
   return (
-    <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="shrink-0 rounded bg-white p-1 border border-slate-200" aria-label={`QR label ${value}`}>
-      {cells.map((on, idx) => {
-        if (!on) return null;
-        const r = Math.floor(idx / grid);
-        const c = idx % grid;
-        return <rect key={idx} x={c * cellSize} y={r * cellSize} width={cellSize} height={cellSize} fill="#0f172a" />;
-      })}
+    <svg
+      width={size}
+      height={size}
+      viewBox={`0 0 ${total} ${total}`}
+      shapeRendering="crispEdges"
+      className="shrink-0 rounded bg-white p-0.5 border border-slate-200"
+      aria-label={`QR label ${value}`}
+    >
+      <rect width={total} height={total} fill="#ffffff" />
+      {rects.map((cell, idx) => (
+        <rect key={idx} x={cell.x + quiet} y={cell.y + quiet} width={1} height={1} fill="#0f172a" />
+      ))}
     </svg>
   );
 }
@@ -116,9 +106,10 @@ export function ShopFloorTab({
   firebaseUser?: FirebaseUser | null;
 }) {
   const parts = useMemo(
-    () => allPartsMerged(cabinets, settings, grain, panels, rotation, skipNest, sizeOverride, cutListOverrides),
-    [cabinets, settings, grain, panels, rotation, skipNest, sizeOverride, cutListOverrides],
+    () => allPartsMerged(cabinets, settings, grain, panels, rotation, skipNest, sizeOverride, cutListOverrides, project?.cabinetGroups),
+    [cabinets, settings, grain, panels, rotation, skipNest, sizeOverride, cutListOverrides, project?.cabinetGroups],
   );
+  const projectGroups = useMemo(() => getCabinetGroups(project), [project]);
 
   const storageKey = `cnc-shop-labels:${project.name || "default"}`;
   const [stageMap, setStageMap] = useState<Record<string, ShopLabelStage>>(() => {
@@ -133,6 +124,7 @@ export function ShopFloorTab({
   const [scanValue, setScanValue] = useState("");
   const [undoSnapshot, setUndoSnapshot] = useState<Record<string, ShopLabelStage> | null>(null);
   const [stageFilter, setStageFilter] = useState<ShopLabelStage | "all">("all");
+  const [groupFilter, setGroupFilter] = useState<string>("all");
   const [cabFilter, setCabFilter] = useState<string>("all");
   const { lang } = useI18n();
   const [syncNotice, setSyncNotice] = useState<"local" | "syncing" | "live" | "saved-local">(
@@ -144,7 +136,8 @@ export function ShopFloorTab({
     try {
       const raw = localStorage.getItem(storageKey);
       setStageMap(raw ? (JSON.parse(raw) as Record<string, ShopLabelStage>) : {});
-    } catch {
+    } catch (err) {
+      console.warn("[ShopFloor] failed reading stageMap", err);
       setStageMap({});
     }
   }, [storageKey]);
@@ -152,7 +145,9 @@ export function ShopFloorTab({
   const persistStageMap = (updated: Record<string, ShopLabelStage>) => {
     try {
       localStorage.setItem(storageKey, JSON.stringify(updated));
-    } catch {}
+    } catch (err) {
+      console.warn("[ShopFloor] failed persisting stageMap", err);
+    }
   };
 
   useEffect(() => {
@@ -292,15 +287,48 @@ export function ShopFloorTab({
     [parts, stageMap],
   );
 
+  const cabGroupMap = useMemo(() => {
+    const m = new Map<string, string | null>();
+    for (const c of cabinets) m.set(c.id, c.groupId ?? null);
+    return m;
+  }, [cabinets]);
+
+  const groupRollups = useMemo(() => {
+    if (!projectGroups.length) return [];
+    const buckets = new Map<string, { id: string; name: string; total: number; cut: number; banded: number; assembled: number }>();
+    for (const g of projectGroups) {
+      buckets.set(g.id, { id: g.id, name: g.name, total: 0, cut: 0, banded: 0, assembled: 0 });
+    }
+    const ungrouped = { id: "__ungrouped__", name: "Ungrouped", total: 0, cut: 0, banded: 0, assembled: 0 };
+    const rank = (s: ShopLabelStage) => STAGE_ORDER.indexOf(s);
+    for (const row of enriched) {
+      const gid = row.part.groupId ?? cabGroupMap.get(row.part.cabId) ?? null;
+      const b = gid && buckets.has(gid) ? buckets.get(gid)! : ungrouped;
+      const q = Math.max(1, row.part.qty || 1);
+      b.total += q;
+      const r = rank(row.stage);
+      if (r >= 1) b.cut += q;
+      if (r >= 2) b.banded += q;
+      if (r >= 4) b.assembled += q;
+    }
+    const list = [...buckets.values()].filter((b) => b.total > 0);
+    if (ungrouped.total > 0) list.push(ungrouped);
+    return list;
+  }, [projectGroups, enriched, cabGroupMap]);
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return enriched.filter((row) => {
       if (stageFilter !== "all" && row.stage !== stageFilter) return false;
+      if (groupFilter !== "all") {
+        const gid = row.part.groupId ?? cabGroupMap.get(row.part.cabId) ?? null;
+        if (groupFilter === "__ungrouped__" ? Boolean(gid) : gid !== groupFilter) return false;
+      }
       if (cabFilter !== "all" && row.part.cabName !== cabFilter) return false;
       if (!q) return true;
-      return `${row.part.name} ${row.part.cabName} ${row.part.note}`.toLowerCase().includes(q);
+      return `${row.part.name} ${row.part.cabName} ${row.part.groupName ?? ""} ${row.part.note}`.toLowerCase().includes(q);
     });
-  }, [enriched, query, stageFilter, cabFilter]);
+  }, [enriched, query, stageFilter, groupFilter, cabFilter, cabGroupMap]);
 
   const counts = useMemo(() => {
     const map: Record<ShopLabelStage, number> = {
@@ -477,6 +505,20 @@ export function ShopFloorTab({
               onChange={(e) => setQuery(e.target.value)}
             />
           </label>
+          {projectGroups.length > 0 && (
+            <select
+              className="inp !w-auto min-w-[140px] !py-1.5 text-[12px]"
+              aria-label="Filter shop floor by group"
+              value={groupFilter}
+              onChange={(e) => setGroupFilter(e.target.value)}
+            >
+              <option value="all">All Groups ({projectGroups.length})</option>
+              {projectGroups.map((g) => (
+                <option key={g.id} value={g.id}>{g.name}</option>
+              ))}
+              <option value="__ungrouped__">Ungrouped</option>
+            </select>
+          )}
           <select
             className="inp !w-auto min-w-[160px] !py-1.5 text-[12px]"
             value={cabFilter}
@@ -527,6 +569,44 @@ export function ShopFloorTab({
             </Btn>
           )}
         </div>
+
+        {groupRollups.length > 0 && (
+          <div className="pt-2 border-t border-slate-200 dark:border-white/[0.06]">
+            <div className="text-[10.5px] font-semibold uppercase tracking-wider text-ink-400 mb-1.5">
+              Group Progress Rollups ({groupRollups.length})
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+              {groupRollups.map((g) => {
+                const cutPct = g.total ? Math.round((g.cut / g.total) * 100) : 0;
+                const bandPct = g.total ? Math.round((g.banded / g.total) * 100) : 0;
+                const asmPct = g.total ? Math.round((g.assembled / g.total) * 100) : 0;
+                const active = groupFilter === g.id;
+                return (
+                  <button
+                    key={g.id}
+                    type="button"
+                    onClick={() => setGroupFilter((cur) => (cur === g.id ? "all" : g.id))}
+                    className={`rounded-[5px] border px-2.5 py-2 text-left transition-colors ${
+                      active
+                        ? "border-sky-500 bg-sky-50 dark:border-sky-400 dark:bg-sky-400/10"
+                        : "border-slate-200 dark:border-white/[0.08] bg-slate-50/60 dark:bg-white/[0.02] hover:border-sky-400/50"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-[12px] text-ink-100 truncate">{g.name}</span>
+                      <span className="font-mono text-[10.5px] text-ink-400 tabular-nums">{g.total} pcs</span>
+                    </div>
+                    <div className="mt-1 flex items-center gap-2 font-mono text-[10.5px] tabular-nums">
+                      <span className="text-sky-700 dark:text-sky-300">Cut {cutPct}%</span>
+                      <span className="text-amber-700 dark:text-amber-300">Band {bandPct}%</span>
+                      <span className="text-emerald-700 dark:text-emerald-300">Asm {asmPct}%</span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {sheetRollups.length > 0 && (
           <div id="shop-sheets" className="pt-2 border-t border-slate-200 dark:border-white/[0.06] space-y-1.5 scroll-mt-12">

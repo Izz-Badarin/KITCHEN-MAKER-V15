@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CornerUpRight, Crosshair, FileSpreadsheet, Download, Move, Plus, Minus, RotateCcw, RotateCw, Trash2, Pencil, Wrench, Play, Pause, ChevronDown, ChevronUp } from "lucide-react";
-import type { Cabinet, CabinetCutout, CncHoldDownMode, HoleKind, PanelItem, Part, Settings, ToolpathValidationRecord } from "../types";
+import type { Cabinet, CabinetCutout, CncHoldDownMode, HoleKind, PanelItem, Part, ProjectInfo, Settings, ToolpathValidationRecord } from "../types";
 import { HOLE_COLOR, MATERIAL_LABEL } from "../types";
-import { allParts, drillOps, generateCabinetParts, glassDoorRefs, type GrainOverrides, type RotationOverrides } from "../lib/model";
+import { allParts, drillOps, generateCabinetParts, glassDoorRefs, type CutListOverrides, type GrainOverrides, type RotationOverrides, type SizeOverrides, type SkipNestOverrides } from "../lib/model";
 import { download, downloadRaw, drillingCsv } from "../lib/export";
 import { Btn, Chip, Empty } from "../components/ui";
 import { useDebounced } from "../lib/useDebounced";
@@ -11,6 +11,7 @@ import { alignedCutoutFits, alignedCutoutPosition, type CutoutHorizontalAlign, t
 import { estimatePartToolpath, formatEstimate, generateToolpaths, relativeDifferencePercent, toolpathGeometrySignature, validateToolpathSetup, type Toolpath, type ToolpathSetup, type WorkOrigin } from "../lib/toolpath";
 import { cncProgramExtension, cncProgramFormatLabel, generateCncProgram } from "../lib/gcode";
 import { useUiTheme } from "../lib/theme";
+import { getCabinetGroups } from "../lib/cabinetGroups";
 
 export function DrillTab({
   cabinets,
@@ -19,6 +20,10 @@ export function DrillTab({
   grain = {},
   panels = [],
   rotation = {},
+  skipNest = {},
+  sizeOverride = {},
+  cutListOverrides = {},
+  project = null,
   updateCabinet,
   focusCabinetId = null,
 }: {
@@ -28,22 +33,40 @@ export function DrillTab({
   grain?: GrainOverrides;
   panels?: PanelItem[];
   rotation?: RotationOverrides;
+  skipNest?: SkipNestOverrides;
+  sizeOverride?: SizeOverrides;
+  cutListOverrides?: CutListOverrides;
+  project?: ProjectInfo | null;
   updateCabinet: (id: string, fn: (cabinet: Cabinet) => Cabinet) => void;
   focusCabinetId?: string | null;
 }) {
   const dCabinets = useDebounced(cabinets, 180);
   const dSettings = useDebounced(settings, 180);
+  const projectGroups = useMemo(() => getCabinetGroups(project), [project]);
+  const [groupFilter, setGroupFilter] = useState<string>("all");
+  const [showCutParts, setShowCutParts] = useState(false);
+  const activeCabinets = useMemo(() => {
+    if (groupFilter === "all") return dCabinets;
+    if (groupFilter === "__ungrouped__") return dCabinets.filter((c) => !c.groupId);
+    return dCabinets.filter((c) => c.groupId === groupFilter);
+  }, [dCabinets, groupFilter]);
+  const activePanels = useMemo(() => (groupFilter === "all" ? panels : []), [panels, groupFilter]);
   // cut parts with holes/grooves + glass-door REFERENCE entries (rule H —
-  // dashed "not drilled"; never in the CSV). Cut-list manual 90° rotations
-  // are included, so the coordinates match the nested DXF exactly.
-  const parts = useMemo(
+  // dashed "not drilled"; never in the CSV). Already-cut (skipNest) parts are
+  // excluded by default so operators drill only remaining work.
+  const allDrilledParts = useMemo(
     () =>
-      allParts(dCabinets, dSettings, grain, panels, rotation)
+      allParts(activeCabinets, dSettings, grain, activePanels, rotation, skipNest, sizeOverride, cutListOverrides, project?.cabinetGroups)
         .filter((p) => p.holes.length > 0 || p.grooves.length > 0 || (p.cutouts?.length ?? 0) > 0)
-        .concat(glassDoorRefs(dCabinets, dSettings).filter((p) => p.holes.length > 0)),
-    [dCabinets, dSettings, grain, panels, rotation]
+        .concat(glassDoorRefs(activeCabinets, dSettings).filter((p) => p.holes.length > 0)),
+    [activeCabinets, dSettings, grain, activePanels, rotation, skipNest, sizeOverride, cutListOverrides, project?.cabinetGroups],
   );
-  const ops = useMemo(() => drillOps(dCabinets, dSettings, grain, panels, rotation), [dCabinets, dSettings, grain, panels, rotation]);
+  const parts = useMemo(
+    () => (showCutParts ? allDrilledParts : allDrilledParts.filter((p) => !p.skipNest)),
+    [allDrilledParts, showCutParts],
+  );
+  const hiddenCutCount = allDrilledParts.length - allDrilledParts.filter((p) => !p.skipNest).length;
+  const ops = useMemo(() => drillOps(activeCabinets, dSettings, grain, activePanels, rotation), [activeCabinets, dSettings, grain, activePanels, rotation]);
   const [sel, setSel] = useState(0);
   /** cabinet filter (rule G) — "all" or a single cabinet id */
   const [cabSel, setCabSel] = useState("all");
@@ -271,13 +294,36 @@ export function DrillTab({
           </span>
         </div>
         <div className="flex items-center gap-1.5 flex-wrap">
+          {projectGroups.length > 0 && (
+            <select
+              className="inp !w-auto !py-1 !px-2 text-[11.5px]"
+              aria-label="Filter drilling by project group"
+              value={groupFilter}
+              onChange={(e) => {
+                setGroupFilter(e.target.value);
+                setCabSel("all");
+              }}
+            >
+              <option value="all">All groups</option>
+              {projectGroups.map((g) => (
+                <option key={g.id} value={g.id}>{g.name}</option>
+              ))}
+              <option value="__ungrouped__">Ungrouped</option>
+            </select>
+          )}
+          {hiddenCutCount > 0 && (
+            <label className="cad-toolbtn cursor-pointer border border-slate-200 dark:border-white/[0.1] text-[11px]" title="Include already-cut parts in drilling preview">
+              <input type="checkbox" className="chk !h-3 !w-3" checked={showCutParts} onChange={(e) => setShowCutParts(e.target.checked)} />
+              Show cut ({hiddenCutCount})
+            </label>
+          )}
           <Chip tone="cobalt">{holeOps.length} holes</Chip>
           <Chip>{count("shelf")} pins</Chip>
           <Chip tone="cyan">{count("slide")} slide</Chip>
           <Chip tone="amber">{count("rail")} rail</Chip>
           <Chip tone="amber">{count("fitting")} fittings</Chip>
           <Chip>{ops.filter((o) => o.type === "groove").length} grooves</Chip>
-          <Btn size="sm" onClick={() => download("drilling.csv", drillingCsv(cabinets, settings, grain, panels, rotation), "text/csv")}>
+          <Btn size="sm" onClick={() => download("drilling.csv", drillingCsv(activeCabinets, settings, grain, activePanels, rotation), "text/csv")}>
             <FileSpreadsheet size={13} /> Drilling CSV ({holeOps.length})
           </Btn>
         </div>

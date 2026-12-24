@@ -65,7 +65,9 @@ export function saveRaw(key: string, value: string): { ok: boolean; quota: boole
 export function removeRaw(key: string) {
   try {
     localStorage.removeItem(key);
-  } catch {}
+  } catch (err) {
+    console.warn("[storage] removeRaw failed for", key, err);
+  }
 }
 
 /* ---------- IndexedDB fallback (tiny wrapper, no external dep) ---------- */
@@ -126,8 +128,30 @@ export async function idbGet(key: string): Promise<string | null> {
         resolve(null);
       };
     });
-  } catch {
+  } catch (err) {
+    console.warn("[storage] idbGet failed for", key, err);
     return null;
+  }
+}
+
+export async function idbRemove(key: string): Promise<boolean> {
+  try {
+    const db = await openIDB();
+    return new Promise((resolve) => {
+      const tx = db.transaction(IDB_STORE, "readwrite");
+      tx.objectStore(IDB_STORE).delete(key);
+      tx.oncomplete = () => {
+        db.close();
+        resolve(true);
+      };
+      tx.onerror = () => {
+        db.close();
+        resolve(false);
+      };
+    });
+  } catch (err) {
+    console.warn("[storage] idbRemove failed for", key, err);
+    return false;
   }
 }
 
@@ -151,7 +175,9 @@ export function rotateBackups(currentVersion: number, currentData: string, userI
     all.slice(5).forEach((k) => {
       try {
         localStorage.removeItem(k);
-      } catch {}
+      } catch (err) {
+        console.warn("[storage] backup prune failed for", k, err);
+      }
     });
   } catch {
     // quota — ignore, main save matters more

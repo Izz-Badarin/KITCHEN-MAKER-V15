@@ -25,6 +25,7 @@ import {
   type QuoteRevisionStatus,
 } from "../lib/workshopOps";
 import { estimateGroupsCncSeconds } from "../lib/workshopPack";
+import { getCabinetGroups } from "../lib/cabinetGroups";
 
 interface Props {
   cabinets: Cabinet[];
@@ -52,6 +53,14 @@ interface BomRow {
 }
 
 export function BomTab({ cabinets, settings, setSettings, panels = [], grain = {}, rotation = {}, skipNest = {}, sizeOverride = {}, cutListOverrides = {}, project = null, setProject, customers = null }: Props) {
+  const projectGroups = useMemo(() => getCabinetGroups(project), [project]);
+  const [filterGroup, setFilterGroup] = useState<string>("all");
+  const activeCabinets = useMemo(() => {
+    if (filterGroup === "all") return cabinets;
+    if (filterGroup === "__ungrouped__") return cabinets.filter((c) => !c.groupId);
+    return cabinets.filter((c) => c.groupId === filterGroup);
+  }, [cabinets, filterGroup]);
+  const activePanels = useMemo(() => (filterGroup === "all" ? panels : []), [panels, filterGroup]);
   const [lastScreenshot, setLastScreenshot] = useState<string | null>(null);
   /** automatic ISO/front/left/exploded photos per cabinet — captured headlessly on demand */
   const [autoPhotos, setAutoPhotos] = useState(true);
@@ -95,7 +104,9 @@ export function BomTab({ cabinets, settings, setSettings, panels = [], grain = {
     setQuoteRevisions(next);
     try {
       localStorage.setItem(quoteRevsKey, JSON.stringify(next));
-    } catch {}
+    } catch (err) {
+      console.warn("[BOM] failed saving quote revisions", err);
+    }
   };
   useEffect(() => {
     try {
@@ -115,7 +126,9 @@ export function BomTab({ cabinets, settings, setSettings, panels = [], grain = {
       if (saved.lang === "en" || saved.lang === "ar" || saved.lang === "both") setQuoteLang(saved.lang);
       if (typeof saved.showInternal === "boolean") setShowInternalOnPdf(saved.showInternal);
       if (typeof saved.notes === "string") setQuoteNotes(saved.notes);
-    } catch {}
+    } catch (err) {
+      console.warn("[BOM] failed reading quote preferences", err);
+    }
   }, [quoteStorageKey]);
   useEffect(() => {
     try {
@@ -137,7 +150,9 @@ export function BomTab({ cabinets, settings, setSettings, panels = [], grain = {
           notes: quoteNotes,
         }),
       );
-    } catch {}
+    } catch (err) {
+      console.warn("[BOM] failed saving quote preferences", err);
+    }
   }, [
     quoteStorageKey,
     quoteMarkupPct,
@@ -221,7 +236,7 @@ export function BomTab({ cabinets, settings, setSettings, panels = [], grain = {
     let hinges = 0, railMm = 0;
     // shelf PINS are hardware: 4 per shelf (2 per side), independent of how many
     // holes are drilled — the Drilling tab keeps the hole-op count (e.g. 132)
-    const allForPins = allPartsMerged(cabinets, settings, grain, panels, rotation, {}, {}, cutListOverrides);
+    const allForPins = allPartsMerged(activeCabinets, settings, grain, activePanels, rotation, {}, sizeOverride, cutListOverrides, project?.cabinetGroups);
     const totalShelves = allForPins.filter((p) => p.name.startsWith("Shelf")).reduce((a, p) => a + p.qty, 0);
     const shelfPins = totalShelves * 4;
     const slides: Record<number, number> = {};
@@ -234,9 +249,9 @@ export function BomTab({ cabinets, settings, setSettings, panels = [], grain = {
       materials[m] = (materials[m] ?? 0) + (p.w / 1000) * (p.h / 1000) * p.qty;
       if (p.material === "back") backArea[m] = (backArea[m] ?? 0) + (p.w / 1000) * (p.h / 1000) * p.qty;
     };
-    allProjectPartsMerged([], settings, project, grain, panels, rotation, {}, {}, cutListOverrides).forEach(addArea);
-    cabinets.forEach((cab) => {
-      allPartsMerged([cab], settings, grain, [], rotation, {}, {}, cutListOverrides).forEach(addArea);
+    allProjectPartsMerged([], settings, project, grain, activePanels, rotation, {}, sizeOverride, cutListOverrides).forEach(addArea);
+    activeCabinets.forEach((cab) => {
+      allPartsMerged([cab], settings, grain, [], rotation, {}, sizeOverride, cutListOverrides, project?.cabinetGroups).forEach(addArea);
       // HINGES are counted ONCE, from the door definitions below (loop + full
       // door). drillOps() is NOT used for the BOM count — its hinge cups are
       // the same cups the door loop counts, so adding both doubled the BOM
@@ -355,7 +370,29 @@ export function BomTab({ cabinets, settings, setSettings, panels = [], grain = {
       rows.push(ctRow);
     });
     return rows;
-  }, [cabinets, settings, panels, project, grain, rotation, cutListOverrides, sheetCount, edgeBandRollPlan]);
+  }, [activeCabinets, cabinets, settings, activePanels, panels, project, grain, rotation, sizeOverride, cutListOverrides, sheetCount, edgeBandRollPlan]);
+
+  const groupRollups = useMemo(() => {
+    if (!projectGroups.length) return [];
+    const byId = new Map<string, { id: string; name: string; cabs: number; pieces: number; areaM2: number }>();
+    for (const g of projectGroups) byId.set(g.id, { id: g.id, name: g.name, cabs: 0, pieces: 0, areaM2: 0 });
+    const ungrouped = { id: "__ungrouped__", name: "Ungrouped", cabs: 0, pieces: 0, areaM2: 0 };
+    const allWithGroups = allPartsMerged(cabinets, settings, grain, panels, rotation, {}, sizeOverride, cutListOverrides, project?.cabinetGroups);
+    const cabGroupMap = new Map(cabinets.map((c) => [c.id, c.groupId ?? null]));
+    for (const c of cabinets) {
+      const b = c.groupId && byId.has(c.groupId) ? byId.get(c.groupId)! : ungrouped;
+      b.cabs += c.qty ?? 1;
+    }
+    for (const p of allWithGroups) {
+      const gid = p.groupId ?? cabGroupMap.get(p.cabId) ?? null;
+      const b = gid && byId.has(gid) ? byId.get(gid)! : ungrouped;
+      b.pieces += p.qty;
+      b.areaM2 += (p.w / 1000) * (p.h / 1000) * p.qty;
+    }
+    const list = [...byId.values()].filter((g) => g.cabs > 0 || g.pieces > 0);
+    if (ungrouped.cabs > 0 || ungrouped.pieces > 0) list.push(ungrouped);
+    return list;
+  }, [projectGroups, cabinets, settings, grain, panels, rotation, sizeOverride, cutListOverrides, project?.cabinetGroups]);
 
   const exportCsv = () => {
     const csvCell = (value: string | number) => `"${String(value).replace(/"/g, '""')}"`;
@@ -622,6 +659,21 @@ export function BomTab({ cabinets, settings, setSettings, panels = [], grain = {
             <Chip tone="slate">{bom.length} lines</Chip>
           </div>
           <div className="flex gap-1.5 flex-wrap items-center">
+            {projectGroups.length > 0 && (
+              <select
+                className="inp !w-auto !py-1 !px-2 text-[11.5px]"
+                aria-label="Filter BOM by project group"
+                value={filterGroup}
+                onChange={(e) => setFilterGroup(e.target.value)}
+                title="Scope BOM hardware and panel area to this group"
+              >
+                <option value="all">All groups ({cabinets.length})</option>
+                {projectGroups.map((g) => (
+                  <option key={g.id} value={g.id}>{g.name}</option>
+                ))}
+                <option value="__ungrouped__">Ungrouped</option>
+              </select>
+            )}
             <Btn size="sm" onClick={exportCsv}><FileSpreadsheet size={13} /> CSV</Btn>
             <Btn size="sm" variant="ok" onClick={exportHtml}><Printer size={13} /> Simple HTML</Btn>
             <Btn size="sm" variant="warn" onClick={() => fullReport(true)} title="Multi-page customer report — cover, 3D screenshot (E1), front elevation D2, cabinets, BOM, cut list by material, nesting, banding"><FileText size={13} /> Full Report (print)</Btn>
@@ -643,6 +695,33 @@ export function BomTab({ cabinets, settings, setSettings, panels = [], grain = {
         </div>
 
         <div className="border-b border-slate-200 dark:border-white/[0.08] bg-slate-50/70 dark:bg-[#09101a] px-4 py-2.5 space-y-2">
+          {groupRollups.length > 0 && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 pb-1">
+              {groupRollups.map((g) => {
+                const active = filterGroup === g.id;
+                return (
+                  <button
+                    key={g.id}
+                    type="button"
+                    onClick={() => setFilterGroup((cur) => (cur === g.id ? "all" : g.id))}
+                    className={`rounded-[5px] border px-2.5 py-1.5 text-left transition-colors ${
+                      active
+                        ? "border-sky-500 bg-sky-50 dark:border-sky-400 dark:bg-sky-400/10"
+                        : "border-slate-200 dark:border-white/[0.08] bg-white dark:bg-white/[0.02] hover:border-sky-400/50"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-[11.5px] text-ink-100 truncate">{g.name}</span>
+                      <span className="font-mono text-[10px] text-ink-400 tabular-nums">{g.cabs} cab{g.cabs === 1 ? "" : "s"}</span>
+                    </div>
+                    <div className="mt-0.5 font-mono text-[10.5px] text-ink-300 tabular-nums">
+                      {g.pieces} pcs · {g.areaM2.toFixed(2)} m²
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
           <p className="hint">
             Sheet counts match nesting output · slides by real depth pairs/drawer · hinges &lt;900→2 … ≥3000→6 incl. glass/full doors · glass doors listed here only (purchased, never DXF).{" "}
             <span className="text-sky-700 dark:text-sky-300 font-medium">Net</span> = exact quantity · <span className="text-teal-700 dark:text-teal-300 font-medium">Order</span> = net + {wastePct}% waste/loss (Settings → BOM).

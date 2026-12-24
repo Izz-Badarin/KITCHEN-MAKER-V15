@@ -4,10 +4,10 @@ import type { Cabinet, PanelItem, ProjectInfo, Settings } from "../types";
 import { MATERIAL_LABEL } from "../types";
 import { allProjectPartsMerged, bandLengthMm, bandStr, isCorner, partToggleId, type CutListOverrides, type GrainOverrides, type RotationOverrides, type SizeOverrides, type SkipNestOverrides } from "../lib/model";
 import { partMatName, plyMaterialById } from "../lib/defaults";
-import { cutListCsv, cutListHtml, download, labelsHtml, openPrintWindow, shopDrawingHtml } from "../lib/export";
+import { cutListCsv, cutListHtml, cutPartsLogCsv, cutPartsLogHtml, download, labelsHtml, openPrintWindow, shopDrawingHtml } from "../lib/export";
 import { getCabinetGroups } from "../lib/cabinetGroups";
 import { partColor } from "../lib/nesting";
-import { getSavedNesting } from "../lib/savedNesting";
+import { getSavedNesting, hydrateSavedNesting } from "../lib/savedNesting";
 import { Btn, Chip, Empty, Num, Stat } from "../components/ui";
 import { LabelTemplateModal } from "../components/LabelTemplateDesigner";
 import { CustomPartModal } from "../components/CustomPartModal";
@@ -150,6 +150,17 @@ export function CutListTab({
     () => allProjectPartsMerged(cabinets, settings, project, grain, panels, rotation, skipNest, sizeOverride, cutListOverrides),
     [cabinets, settings, project, grain, panels, rotation, skipNest, sizeOverride, cutListOverrides],
   );
+  const [hydratedNestRev, setHydratedNestRev] = useState(0);
+  useEffect(() => {
+    if (getSavedNesting(savedNestingScope)) return;
+    let alive = true;
+    void hydrateSavedNesting(savedNestingScope).then((snap) => {
+      if (alive && snap?.groups?.length) setHydratedNestRev((r) => r + 1);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [savedNestingScope]);
   const savedSheetByPartId = useMemo(() => {
     const map = new Map<string, { groupKey: string; sheetIndex: number }>();
     const snap = getSavedNesting(savedNestingScope);
@@ -163,7 +174,7 @@ export function CutListTab({
       }
     }
     return map;
-  }, [savedNestingScope, parts]);
+  }, [savedNestingScope, parts, hydratedNestRev]);
   const autoPartNumber = useMemo(() => new Map(parts.map((p, index) => [partToggleId(p), index + 1])), [parts]);
   const projectGroups = useMemo(() => getCabinetGroups(project), [project]);
   const [filterGroup, setFilterGroup] = useState<string>("all");
@@ -421,6 +432,22 @@ export function CutListTab({
           </Btn>
           <Btn size="sm" disabled={exportBlocked} title={exportBlocked ? "Resolve preflight errors or check the reviewed override" : "Print labels for remaining uncut parts"} onClick={() => openPrintWindow(labelsHtml(cabinets, settings, grain, panels, rotation, sizeOverride, cutListOverrides, project, undefined, skipNest))}>
             <Tags size={13} /> {t(lang, "labels")}
+          </Btn>
+          <Btn
+            size="sm"
+            variant="ghost"
+            title="Export Cut vs Remaining parts log (CSV) for shift handoff"
+            onClick={() => download("cut-parts-log.csv", cutPartsLogCsv(cabinets, settings, grain, panels, rotation, sizeOverride, cutListOverrides, project, skipNest), "text/csv")}
+          >
+            <FileSpreadsheet size={13} /> Cut Log CSV
+          </Btn>
+          <Btn
+            size="sm"
+            variant="ghost"
+            title="Print Cut vs Remaining parts log for shift handoff"
+            onClick={() => openPrintWindow(cutPartsLogHtml(cabinets, settings, grain, panels, rotation, sizeOverride, cutListOverrides, project, skipNest))}
+          >
+            <FileText size={13} /> Cut Log
           </Btn>
           {setSettings && (
             <Btn size="sm" onClick={() => setLabelDesignerOpen(true)} title="Customize label template, Arabic RTL, banding arrows, and sheet mini-map">

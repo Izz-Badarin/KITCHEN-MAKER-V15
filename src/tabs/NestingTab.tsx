@@ -9,7 +9,7 @@ import { resolveJobTooling } from "../lib/atcTools";
 import { emitToast } from "../lib/toast";
 import { buildSwapPlacementUpdate, consumeSavedRemnant, DEFAULT_REMNANT_MIN_H, DEFAULT_REMNANT_MIN_W, filterSavedRemnants, findSwapCandidate, mergeDetectedRemnants, remnantLabelsHtml, remnantQtyOf } from "../lib/workshopSpeed";
 import { NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, NEST_SHIFT_HEADROOM_MM, applyManualPlacementsToGroups, canonicalNestableParts, computeSafeWholeSheetShift, computeSheetShiftSlack, effectiveRotDeg, evaluateSheetPlacements, filterNestGroupsByMaterial, formatSheetBitReason, isNonRectPolygonPart, isSpareToeKickFillEnabled, isSpareToeKickPart, offsetPolygonOutward, resolveSheetCutParams, resolveSpareToeKickWidthMm, runNesting, nestingPartKey, nestingPartsSig, nestingSettingsSig, nestingMaterialGroupKey, partColor, placedDisplayOutline, placedFeaturePoint, grainAxisOnSheet, primeNestCache, snapPlacementPosition, verifyNestConservation, type NestGroup, type NestRunProgress, type PlacedPart, type RotDeg, type Sheet } from "../lib/nesting";
-import { clearSavedNesting, getSavedNesting, saveNestingSnapshot, type SavedNestingSnapshot } from "../lib/savedNesting";
+import { clearSavedNesting, getSavedNesting, hydrateSavedNesting, saveNestingSnapshot, type SavedNestingSnapshot } from "../lib/savedNesting";
 import { buildCabinetCutStatusSummaries, buildRenestPlan, computeCutSheetDiff, emptyCutSheetState, filterGroupsForExport, filterManualPlacementsForFrozenSheets, hasPendingCutStageChanges, isFrozenPlacedPartKey, isReplacementPart, isSheetFrozen, isSheetKeyCut, isSheetKeyFrozen, mergeFrozenWithUncutGroups, normalizeCutSheetState, sheetKeyOf, skipNestSignature, toggleStagedCutSheet } from "../lib/cutSheets";
 import NestWorker from "../lib/nesting.worker?worker&inline";
 import { buildDxf, buildDxfFromSheets, dxfFileDefs, plyGroupMatch } from "../lib/dxf";
@@ -105,6 +105,22 @@ export function NestingTab({
     }
     return { running: false, phase: "Idle", done: 0, total: 0, groups: [] };
   });
+  useEffect(() => {
+    if (savedSnap) return;
+    let alive = true;
+    void hydrateSavedNesting(savedNestingScope).then((snap) => {
+      if (!alive || !snap || !snap.groups.length) return;
+      setSavedSnap((prev) => prev ?? snap);
+      setProg((prev) =>
+        prev.running || prev.groups.length > 0
+          ? prev
+          : { running: false, phase: "Saved layout", done: snap.groups.length, total: snap.groups.length, groups: snap.groups },
+      );
+    });
+    return () => {
+      alive = false;
+    };
+  }, [savedNestingScope, savedSnap]);
   const initialAutoRanRef = useRef(false);
   const [labelDesignerOpen, setLabelDesignerOpen] = useState(false);
   const [excludedModalOpen, setExcludedModalOpen] = useState(false);

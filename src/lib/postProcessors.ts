@@ -1,5 +1,5 @@
 import type { Settings } from "../types";
-import { effectiveRotDeg, rotPointDeg, type Sheet } from "./nesting";
+import { effectiveRotDeg, transformLocalPoint, type Sheet } from "./nesting";
 import { generateToolpaths, orderItemsNearestNeighbor } from "./toolpath";
 import { conventionalCutPoints } from "./gcode";
 
@@ -733,18 +733,24 @@ export function buildSheetMachiningIR(
   for (const pp of sheet.placed) {
     const tps = generateToolpaths(pp.part, activeProfile);
     const deg = effectiveRotDeg(pp);
+    const mx = Boolean(pp.mirrorX);
+    const my = Boolean(pp.mirrorY);
     for (const tp of tps) {
       if (tp.kind === "hole" && tp.center && tp.radius != null) {
         const boreDia = tp.toolDiameter || tp.radius * 2;
         const isFlipHole = pp.part.name.toLowerCase().includes("door") && boreDia >= 30;
         const belongsToSide = side === "back" ? isFlipHole : !isFlipHole;
         if (!belongsToSide) continue;
-        const [lx, ly] = deg === 0 ? tp.center : rotPointDeg(tp.center[0], tp.center[1], pp.part.w, pp.part.h, deg);
+        const [lx, ly] = deg === 0 && !mx && !my
+          ? tp.center
+          : transformLocalPoint(tp.center[0], tp.center[1], pp.part.w, pp.part.h, deg, mx, my);
         const [sx, sy] = mirrorPoint(pp.x + lx, pp.y + ly);
         bores.push({ x: sx, y: sy, depth: tp.depth ?? 12.5, dia: boreDia });
       } else if (side === "front" && (tp.kind === "profile" || tp.kind === "groove" || tp.kind === "cutout") && tp.points && tp.points.length >= 2) {
         const mapped = tp.points.map(([px, py]) => {
-          const [lx, ly] = deg === 0 ? [px, py] : rotPointDeg(px, py, pp.part.w, pp.part.h, deg);
+          const [lx, ly] = deg === 0 && !mx && !my
+            ? [px, py]
+            : transformLocalPoint(px, py, pp.part.w, pp.part.h, deg, mx, my);
           return mirrorPoint(pp.x + lx, pp.y + ly);
         });
         const oriented = conventionalCutPoints(tp, mapped, "bottom-left");

@@ -45,7 +45,7 @@ import type {
   MachineToolProfile,
   Part,
 } from "../../types";
-import { effectiveRotDeg, isSpareToeKickPart, placedOutline, rotPointDeg, type PlacedPart, type Sheet } from "../../lib/nesting";
+import { effectiveRotDeg, isSpareToeKickPart, placedOutline, transformLocalPoint, type PlacedPart, type RotDeg, type Sheet } from "../../lib/nesting";
 import { cncProfileStartNodePoints, cncRestoreProfileStartNodePoints, type CncSimMove } from "../../lib/gcode";
 import type { Toolpath, WorkOrigin } from "../../lib/toolpath";
 import type { CncValidationReport } from "../../lib/cncValidation";
@@ -81,6 +81,9 @@ type HoveredCadEntity =
       y: number;
       locked: boolean;
       rotated: boolean;
+      rotDeg?: RotDeg;
+      mirrorX?: boolean;
+      mirrorY?: boolean;
     }
   | {
       kind: "hole";
@@ -132,7 +135,12 @@ function formatBandSummary(part: Part): string {
 
 function partLocalToSheet(placed: PlacedPart, margin: number, lx: number, ly: number): [number, number] {
   const deg = effectiveRotDeg(placed);
-  const [rx, ry] = deg === 0 ? [lx, ly] : rotPointDeg(lx, ly, placed.part.w, placed.part.h, deg);
+  const mx = Boolean(placed.mirrorX);
+  const my = Boolean(placed.mirrorY);
+  const [rx, ry] =
+    deg === 0 && !mx && !my
+      ? [lx, ly]
+      : transformLocalPoint(lx, ly, placed.part.w, placed.part.h, deg, mx, my);
   return [placed.x + margin + rx, placed.y + margin + ry];
 }
 
@@ -1401,7 +1409,15 @@ export function CncViewportCanvas({
                         ? "text-amber-600 dark:text-amber-400"
                         : "text-ink-400"
                   }`}>
-                    {isSpareToeKickPart(hoveredEntity.part) ? "EXTRA" : hoveredEntity.locked ? "LOCKED" : effectiveRotDeg(hoveredEntity) > 0 ? `ROT ${effectiveRotDeg(hoveredEntity)}°` : "0°"}
+                    {isSpareToeKickPart(hoveredEntity.part)
+                      ? "EXTRA"
+                      : hoveredEntity.locked
+                        ? "LOCKED"
+                        : [
+                            effectiveRotDeg(hoveredEntity) > 0 ? `ROT ${effectiveRotDeg(hoveredEntity)}°` : "",
+                            hoveredEntity.mirrorX ? "MX" : "",
+                            hoveredEntity.mirrorY ? "MY" : "",
+                          ].filter(Boolean).join(" ") || "0°"}
                   </span>
                 </div>
                 <div className="grid grid-cols-[68px_minmax(0,1fr)] gap-x-2 gap-y-1 px-2.5 py-2 text-[10px] font-mono tabular-nums">
@@ -2109,6 +2125,9 @@ export function CncViewportCanvas({
                         y: placed.y + margin,
                         locked: isLocked,
                         rotated: placed.rotated,
+                        rotDeg: effectiveRotDeg(placed),
+                        mirrorX: Boolean(placed.mirrorX),
+                        mirrorY: Boolean(placed.mirrorY),
                       })
                     }
                     onKeyDown={(e) => {
@@ -2139,7 +2158,14 @@ export function CncViewportCanvas({
                         <text x={minX + Math.min(10 * uiScale, boardSvgW / 2)} y={minY + Math.min(10 * uiScale, boardSvgH / 2) + 2.8 * uiScale} fill="#ffffff" fontSize={8 * uiScale} fontWeight={800} textAnchor="middle">✓</text>
                       </g>
                     )}
-                    <title>{isSpareKick ? `#${cutSequence} · ${placed.part.name} · ${placed.w}×${placed.h}mm (Left Shift + Click to multi-select)` : `#${cutSequence} · ${placed.part.name} · ${placed.w}×${placed.h}mm (Double-click to zoom)`}</title>
+                    <title>{(() => {
+                      const deg = effectiveRotDeg(placed);
+                      const xf = [deg > 0 ? `↻${deg}°` : "", placed.mirrorX ? "MX" : "", placed.mirrorY ? "MY" : ""].filter(Boolean).join(" ");
+                      const xfStr = xf ? ` · ${xf}` : "";
+                      return isSpareKick
+                        ? `#${cutSequence} · ${placed.part.name} · ${placed.w}×${placed.h}mm${xfStr} (Left Shift + Click to multi-select)`
+                        : `#${cutSequence} · ${placed.part.name} · ${placed.w}×${placed.h}mm${xfStr} (Double-click to zoom)`;
+                    })()}</title>
 
                     {/* Edge Banding Indicator Stripes */}
                     {bandEdges.map((be) => (
@@ -2193,6 +2219,36 @@ export function CncViewportCanvas({
                             EXTRA
                           </text>
                         )}
+                        {!isSpareKick && (placed.mirrorX || placed.mirrorY) && (() => {
+                          const mLabel = [placed.mirrorX ? "↔X" : "", placed.mirrorY ? "↕Y" : ""].filter(Boolean).join(" ");
+                          const mW = Math.max(20, mLabel.length * 5.8 + 8) * uiScale;
+                          const mX = minX + 8 * uiScale + badgeW;
+                          return (
+                            <>
+                              <rect
+                                x={mX}
+                                y={minY + 5 * uiScale}
+                                width={mW}
+                                height={badgeH}
+                                rx={2.5 * uiScale}
+                                fill={isDark ? "#451a03" : "#fef3c7"}
+                                stroke="#d97706"
+                                strokeWidth={0.85 * uiScale}
+                              />
+                              <text
+                                x={mX + mW / 2}
+                                y={minY + 5 * uiScale + 10 * uiScale}
+                                fill={isDark ? "#fcd34d" : "#92400e"}
+                                fontSize={7.5 * uiScale}
+                                fontWeight="800"
+                                fontFamily="monospace"
+                                textAnchor="middle"
+                              >
+                                {mLabel}
+                              </text>
+                            </>
+                          );
+                        })()}
                       </g>
                     ) : !isNarrowVertical ? (
                       <g pointerEvents="none" opacity={isFocused ? 1 : 0.35}>

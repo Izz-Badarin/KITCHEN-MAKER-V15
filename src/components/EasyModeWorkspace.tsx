@@ -74,7 +74,7 @@ import {
 import { filterVisibleCabinets, getCabinetGroups, nextGroupName } from "../lib/cabinetGroups";
 import { createRectangularRoom, createRoomOpening, findRoomPlacement, getRoomDimensions } from "../lib/roomPlanner";
 import { effectiveDrawerHoleY } from "../lib/model";
-import { clientPresentationPackHtml } from "../lib/export";
+import { clientPresentationPackHtml, openPrintWindow } from "../lib/export";
 import { mkDoor, mkDrawer, uid } from "../lib/defaults";
 
 type DockTab = "build" | "style" | "render" | "share";
@@ -116,31 +116,7 @@ function downloadHtmlFile(html: string, filename: string) {
 }
 
 function printHtmlSilently(html: string) {
-  const iframe = document.createElement("iframe");
-  iframe.style.position = "fixed";
-  iframe.style.right = "0";
-  iframe.style.bottom = "0";
-  iframe.style.width = "0";
-  iframe.style.height = "0";
-  iframe.style.border = "0";
-  iframe.setAttribute("aria-hidden", "true");
-  document.body.appendChild(iframe);
-  const win = iframe.contentWindow;
-  if (!win) {
-    iframe.remove();
-    return false;
-  }
-  win.document.open();
-  win.document.write(html);
-  win.document.close();
-  window.setTimeout(() => {
-    try {
-      win.focus();
-      win.print();
-    } finally {
-      window.setTimeout(() => iframe.remove(), 1500);
-    }
-  }, 250);
+  openPrintWindow(html);
   return true;
 }
 

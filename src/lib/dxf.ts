@@ -2,6 +2,7 @@ import { isCuttablePart, type Cabinet, type CabinetGroup, type DxfLabelOptions, 
 import { applyManualPlacementsToGroups, effectiveRotDeg, grainAxisOnSheet, mapPlacedBandEdges, nestParts, placedOutline, resolveSheetCutParams, transformLocalPoint, type Sheet } from "./nesting";
 import { allParts, bandStr, type CutListOverrides, type GrainOverrides, type RotationOverrides, type SizeOverrides, type SkipNestOverrides } from "./model";
 import { DEFAULT_DXF_LABEL_OPTIONS, partMatName, plyMaterialsOf } from "./defaults";
+import { hasGroupNamePrefix } from "./cabinetGroups";
 
 const LAYERS: [string, number][] = [
   ["SHEET", 8],
@@ -10,6 +11,7 @@ const LAYERS: [string, number][] = [
   ["CLAMP_HOLES", 6],
   ["SHELF_HOLES", 2],
   ["HINGE_HOLES", 3],
+  ["HANDLE_HOLES", 1],
   ["FITTING_HOLES", 3],
   ["SLIDE_HOLES", 4],
   ["DRAWER_GROOVE", 5],
@@ -26,9 +28,11 @@ const holeLayer = (kind: string) =>
     ? "SHELF_HOLES"
     : kind === "hinge"
       ? "HINGE_HOLES"
-      : kind === "fitting"
-        ? "FITTING_HOLES"
-        : "SLIDE_HOLES";
+      : kind === "handle"
+        ? "HANDLE_HOLES"
+        : kind === "fitting"
+          ? "FITTING_HOLES"
+          : "SLIDE_HOLES";
 
 /**
  * Drawer BOX parts (sides / box front-back / bottoms — but NOT the visible MDF
@@ -197,8 +201,12 @@ export function buildDxfForSheet(
         mirrorX ? " MX" : "",
         mirrorY ? " MY" : "",
       ].join("");
-      const grpTag = lblOpts.groupName !== false && part.groupName ? `[${part.groupName}] ` : "";
-      const cabLine = lblOpts.cabName ? `${grpTag}${part.cabName}` : (grpTag.trim() || "");
+      const showGrp = lblOpts.groupName !== false && Boolean(part.groupName);
+      const alreadyPrefixed = showGrp && hasGroupNamePrefix(part.cabName, part.groupName!);
+      const grpTag = showGrp && !alreadyPrefixed ? `[${part.groupName}] ` : "";
+      const cabLine = lblOpts.cabName
+        ? `${grpTag}${part.cabName}`
+        : (showGrp ? (alreadyPrefixed ? part.groupName! : grpTag.trim()) : "");
       const lines = [
         cabLine ? [partNoStr, cabLine].filter(Boolean).join(" ") : partNoStr || undefined,
         lblOpts.partName ? part.name : undefined,

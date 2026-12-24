@@ -3897,7 +3897,51 @@ export function allParts(
   // manual cut-list 90° rotation goes BEFORE grain lock and merging, so every
   // downstream consumer (cut list merge, nesting, DXF, drilling, reports)
   // sees the rotated piece exactly as the user chose it
-  const outRaw = applyGrain(applyManualRotation([...panelParts, ...rotated], rot), S, ov);
+  const applyHandleHoles = (p: Part): Part => {
+    if (S.handleHolesEnabled !== true || p.reference || p.material === "glass") return p;
+    const isDrawerFront = /drawer/i.test(p.name) && /front/i.test(p.name);
+    const isDoor = /\bdoor\b/i.test(p.name) && !isDrawerFront;
+    if (!isDrawerFront && !isDoor) return p;
+    const spacing = Math.max(32, Number(S.handleHoleSpacingMm) || 128);
+    const edgeOff = Math.max(15, Number(S.handleHoleEdgeOffsetMm) || 45);
+    const dia = Math.max(2, Number(S.handleHoleDiameterMm) || 5);
+    const depth = Math.max(1, Number(S.handleHoleDepthMm) || p.thickness || S.mdfThk || 18);
+    if (isDrawerFront) {
+      if (p.w < spacing + 30 || p.h < 40) return p;
+      const cy = Math.round((p.h / 2) * 10) / 10;
+      const x1 = Math.round((p.w / 2 - spacing / 2) * 10) / 10;
+      const x2 = Math.round((p.w / 2 + spacing / 2) * 10) / 10;
+      return {
+        ...p,
+        holes: [
+          ...p.holes,
+          { x: x1, y: cy, dia, depth, kind: "handle" as const },
+          { x: x2, y: cy, dia, depth, kind: "handle" as const },
+        ],
+      };
+    }
+    // Door: place 2 vertical holes opposite hinge cups
+    if (p.h < spacing + 30 || p.w < edgeOff + 25) return p;
+    const hingeHoles = p.holes.filter((h) => h.kind === "hinge");
+    const avgHingeX = hingeHoles.length
+      ? hingeHoles.reduce((s, h) => s + h.x, 0) / hingeHoles.length
+      : /\bL\b/i.test(p.name)
+        ? 0
+        : p.w;
+    const hx = Math.round((avgHingeX < p.w / 2 ? p.w - edgeOff : edgeOff) * 10) / 10;
+    const y1 = Math.round((p.h / 2 - spacing / 2) * 10) / 10;
+    const y2 = Math.round((p.h / 2 + spacing / 2) * 10) / 10;
+    return {
+      ...p,
+      holes: [
+        ...p.holes,
+        { x: hx, y: y1, dia, depth, kind: "handle" as const },
+        { x: hx, y: y2, dia, depth, kind: "handle" as const },
+      ],
+    };
+  };
+  const withHandles = S.handleHolesEnabled === true ? [...panelParts, ...rotated].map(applyHandleHoles) : [...panelParts, ...rotated];
+  const outRaw = applyGrain(applyManualRotation(withHandles, rot), S, ov);
   const tapeThk =
     S.edgeBandDeductionEnabled === true &&
     typeof S.edgeBandThicknessMm === "number" &&

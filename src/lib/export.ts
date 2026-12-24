@@ -41,6 +41,7 @@ import {
 } from "./labelTemplate";
 import { getCabinetTypePrintLabel } from "./workshopTypes";
 import { emitToast } from "./toast";
+import { formatPartCabLabel } from "./cabinetGroups";
 
 const allParts = (c: Cabinet[], S: Settings, ov: GrainOverrides = {}, panels: PanelItem[] = [], rot: RotationOverrides = {}, skip: SkipNestOverrides = {}, size: SizeOverrides = {}, cutList: CutListOverrides = {}, cabinetGroups?: CabinetGroup[] | null) =>
   allPartsMerged(c, S, ov, panels, rot, skip, size, cutList, cabinetGroups);
@@ -354,14 +355,65 @@ export function drillingCsv(cabs: Cabinet[], S: Settings, ov: GrainOverrides = {
 export function nestingCsv(cabs: Cabinet[], S: Settings, panels: PanelItem[] = [], ov: GrainOverrides = {}, rot: RotationOverrides = {}, skip: SkipNestOverrides = {}, size: SizeOverrides = {}, cutList: CutListOverrides = {}, project?: ProjectInfo | null): string {
   const cabTypeMap = new Map<string, string>(cabs.map((c) => [c.id, getCabinetTypePrintLabel(c.type)]));
   const rows: (string | number)[][] = [["Sheet group", "Sheet #", "Cut-list #", "Group", "Cabinet", "Type", "Part", "X mm", "Y mm", "W mm", "H mm", "Rotated", "Grain axis on sheet"]];
-  nestParts(allParts(cabs, S, ov, panels, rot, skip, size, cutList, project?.cabinetGroups), S).forEach((g) =>
+  const uncutParts = allParts(cabs, S, ov, panels, rot, skip, size, cutList, project?.cabinetGroups).filter((p) => !p.skipNest);
+  nestParts(uncutParts, S).forEach((g) =>
     g.sheets.forEach((s) =>
       s.placed.forEach((pp) =>
-        rows.push([g.key, s.index + 1, pp.part.partNumber ?? "", pp.part.groupName ?? "", pp.part.cabName, cabTypeMap.get(pp.part.cabId) ?? "PANEL", pp.part.name, pp.x, pp.y, pp.w, pp.h, pp.rotated ? "yes" : "no", grainAxisOnSheet(pp.part, pp.rotated)]),
+        rows.push([g.key, s.index + 1, pp.part.partNumber ?? "", pp.part.groupName ?? "", formatPartCabLabel(pp.part), cabTypeMap.get(pp.part.cabId) ?? "PANEL", pp.part.name, pp.x, pp.y, pp.w, pp.h, pp.rotated ? "yes" : "no", grainAxisOnSheet(pp.part, pp.rotated)]),
       ),
     ),
   );
   return csv(rows);
+}
+
+/* ---------------- cut parts log (shift handoff) ---------------- */
+export function cutPartsLogCsv(cabs: Cabinet[], S: Settings, ov: GrainOverrides = {}, panels: PanelItem[] = [], rot: RotationOverrides = {}, size: SizeOverrides = {}, cutList: CutListOverrides = {}, project?: ProjectInfo | null, skip: SkipNestOverrides = {}): string {
+  const rows: (string | number)[][] = [
+    ["Status", "#", "Group", "Cabinet", "Part", "Material", "Thk mm", "Length mm", "Width mm", "Qty", "Edge banding"],
+  ];
+  const all = allParts(cabs, S, ov, panels, rot, skip, size, cutList, project?.cabinetGroups);
+  const ordered = [...all.filter((p) => p.skipNest), ...all.filter((p) => !p.skipNest)];
+  ordered.forEach((p, index) => {
+    rows.push([
+      p.skipNest ? "CUT" : "REMAINING",
+      p.partNumber ?? index + 1,
+      p.groupName ?? "",
+      formatPartCabLabel(p),
+      p.name,
+      matLabel(S, p),
+      p.thickness,
+      p.w,
+      p.h,
+      p.qty,
+      bandStr(p.band),
+    ]);
+  });
+  return csv(rows);
+}
+
+export function cutPartsLogHtml(cabs: Cabinet[], S: Settings, ov: GrainOverrides = {}, panels: PanelItem[] = [], rot: RotationOverrides = {}, size: SizeOverrides = {}, cutList: CutListOverrides = {}, project?: ProjectInfo | null, skip: SkipNestOverrides = {}): string {
+  const all = allParts(cabs, S, ov, panels, rot, skip, size, cutList, project?.cabinetGroups);
+  const cut = all.filter((p) => p.skipNest);
+  const rem = all.filter((p) => !p.skipNest);
+  const cutQty = cut.reduce((s, p) => s + p.qty, 0);
+  const remQty = rem.reduce((s, p) => s + p.qty, 0);
+  const renderRows = (list: typeof all, statusLabel: string, cls: string) =>
+    list
+      .map((p, i) => `<tr><td><span class="st ${cls}">${statusLabel}</span></td><td>${p.partNumber ?? i + 1}</td><td>${escH(p.groupName || "—")}</td><td>${escH(formatPartCabLabel(p))}</td><td>${escH(p.name)}</td><td>${escH(matLabel(S, p))} ${p.thickness}mm</td><td>${p.w} × ${p.h}</td><td>${p.qty}</td></tr>`)
+      .join("");
+  return `<!doctype html><html><head><meta charset="utf-8"><title>Cut Parts Log — Shift Handoff</title>
+  <style>body{font-family:Arial,Helvetica,sans-serif;color:#0f172a;padding:24px;font-size:11.5px}
+  h1{font-size:18px;margin:0 0 6px} .summary{display:flex;gap:16px;margin:10px 0 14px;font-weight:700}
+  table{border-collapse:collapse;width:100%;margin-top:8px} th,td{border:1px solid #cbd5e1;padding:4px 7px;text-align:left}
+  th{background:#f1f5f9} .st{font-size:9.5px;font-weight:800;padding:1px 6px;border-radius:3px}
+  .cut{background:#dcfce7;color:#166534;border:1px solid #86efac} .rem{background:#e0f2fe;color:#075985;border:1px solid #7dd3fc}
+  @media print{body{padding:10px}}</style></head><body>
+  <h1>Cut Parts Log — Shift Handoff</h1>
+  <div>Project: <b>${escH(project?.name || "Untitled Project")}</b> · Generated ${new Date().toLocaleString()}</div>
+  <div class="summary"><span>Already Cut: ${cutQty} pcs (${cut.length} lines)</span><span>Remaining To Cut: ${remQty} pcs (${rem.length} lines)</span><span>Total: ${cutQty + remQty} pcs</span></div>
+  <table><thead><tr><th>Status</th><th>#</th><th>Group</th><th>Cabinet</th><th>Part</th><th>Material</th><th>Size mm</th><th>Qty</th></tr></thead>
+  <tbody>${renderRows(cut, "CUT", "cut")}${renderRows(rem, "REMAINING", "rem")}</tbody></table>
+  <script>window.onload=()=>window.print()</script></body></html>`;
 }
 
 /* ---------------- HTML / print ---------------- */
@@ -373,7 +425,7 @@ export function cutListHtml(cabs: Cabinet[], S: Settings, ov: GrainOverrides = {
       (p, i) => {
         const typeLabel = cabTypeMap.get(p.cabId) ?? "PANEL";
         const groupCell = p.groupName ? `<span class="grp-pill">${escH(p.groupName)}</span>` : "—";
-        return `<tr><td>${p.partNumber ?? i + 1}</td><td>${groupCell}</td><td>${escH(p.cabName)}</td><td><span class="type-pill">${escH(typeLabel)}</span></td><td>${escH(p.name)}</td><td>${escH(matLabel(S, p))}</td>
+        return `<tr><td>${p.partNumber ?? i + 1}</td><td>${groupCell}</td><td>${escH(formatPartCabLabel(p))}</td><td><span class="type-pill">${escH(typeLabel)}</span></td><td>${escH(p.name)}</td><td>${escH(matLabel(S, p))}</td>
       <td>${p.thickness}</td><td>${p.w}</td><td>${p.h}</td><td>${p.qty}</td><td>${escH(bandStr(p.band))}</td><td>${((bandLengthMm(p) * p.qty) / 1000).toFixed(2)}</td><td>${p.holes.length * p.qty}</td></tr>`;
       },
     )
@@ -433,6 +485,9 @@ export function labelsHtml(
             sheetNo: match ? match.sheet.index + 1 : undefined,
             qtyTag: p.qty > 1 ? `(${i + 1}/${p.qty})` : undefined,
             rotated: match?.pp.rotated ?? false,
+            rotDeg: match?.pp.rotDeg,
+            mirrorX: match?.pp.mirrorX,
+            mirrorY: match?.pp.mirrorY,
             boardX,
             boardY,
             cutW: match?.pp.w ?? p.w,
@@ -478,6 +533,9 @@ export function stickersHtml(groups: NestGroup[], S: Settings, project?: Project
               projectName: project?.name,
               sheetNo,
               rotated: pp.rotated,
+              rotDeg: pp.rotDeg,
+              mirrorX: pp.mirrorX,
+              mirrorY: pp.mirrorY,
               boardX: S.sheetMargin + pp.x,
               boardY: S.sheetMargin + pp.y,
               cutW: pp.w,

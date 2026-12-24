@@ -7,9 +7,13 @@ import {
   Clock,
   Cpu,
   Drill,
+  FlipHorizontal2,
+  FlipVertical2,
   Lock,
   Plus,
   RefreshCw,
+  RotateCcw,
+  RotateCw,
   Search,
   SlidersHorizontal,
   Trash2,
@@ -34,7 +38,8 @@ import type {
   Part,
   Settings,
 } from "../../types";
-import { formatSheetBitReason, resolveSheetCutParams, type Sheet } from "../../lib/nesting";
+import { effectiveRotDeg, formatSheetBitReason, resolveSheetCutParams, type RotDeg, type Sheet } from "../../lib/nesting";
+import { formatPlacementTransformBadge } from "../../lib/sheetMirror";
 import type { Toolpath, WorkOrigin } from "../../lib/toolpath";
 import type { CncValidationReport } from "../../lib/cncValidation";
 import {
@@ -101,6 +106,11 @@ export function CncRightInspector({
   onRestoreNestLayout,
   onReNestUnlocked,
   onSetPartPlacement,
+  isSheetFrozen = false,
+  onMirrorSheet,
+  onResetSheetMirror,
+  onTransformPlacedPart,
+  onResetPartTransform,
   onResetPartStartNode,
   arrangeSequenceActive = false,
   onToggleArrangeSequence,
@@ -225,6 +235,11 @@ export function CncRightInspector({
   onRestoreNestLayout: () => void;
   onReNestUnlocked: () => void;
   onSetPartPlacement: (idx: number, x: number, y: number) => void;
+  isSheetFrozen?: boolean;
+  onMirrorSheet?: (axis: "x" | "y") => void;
+  onResetSheetMirror?: () => void;
+  onTransformPlacedPart?: (partIndex: number, next: { rotDeg?: RotDeg; mirrorX?: boolean; mirrorY?: boolean }) => void;
+  onResetPartTransform?: (partIndex: number) => void;
   onResetPartStartNode?: (partIndex: number) => void;
   arrangeSequenceActive?: boolean;
   onToggleArrangeSequence?: () => void;
@@ -902,6 +917,42 @@ export function CncRightInspector({
                       {arrangeSequenceActive ? "Finish Sequence" : "Arrange Sequence"}
                     </Btn>
                   )}
+                  {onMirrorSheet && (
+                    <>
+                      <Btn
+                        size="sm"
+                        variant={placedSheet.placed.some((p) => p.mirrorX) ? "ok" : "default"}
+                        className="!py-1 !px-2 text-[10.5px] whitespace-nowrap shrink-0"
+                        disabled={isSheetFrozen}
+                        title={isSheetFrozen ? "Frozen cut sheet is locked — unmark to mirror" : "Mirror entire sheet horizontally (X) — skips locked parts"}
+                        onClick={() => onMirrorSheet("x")}
+                      >
+                        <FlipHorizontal2 size={11} /> Mirror X
+                      </Btn>
+                      <Btn
+                        size="sm"
+                        variant={placedSheet.placed.some((p) => p.mirrorY) ? "ok" : "default"}
+                        className="!py-1 !px-2 text-[10.5px] whitespace-nowrap shrink-0"
+                        disabled={isSheetFrozen}
+                        title={isSheetFrozen ? "Frozen cut sheet is locked — unmark to mirror" : "Mirror entire sheet vertically (Y) — skips locked parts"}
+                        onClick={() => onMirrorSheet("y")}
+                      >
+                        <FlipVertical2 size={11} /> Mirror Y
+                      </Btn>
+                    </>
+                  )}
+                  {onResetSheetMirror && placedSheet.placed.some((p) => p.mirrorX || p.mirrorY) && (
+                    <Btn
+                      size="sm"
+                      variant="ghost"
+                      className="!py-1 !px-2 text-[10.5px] whitespace-nowrap shrink-0"
+                      disabled={isSheetFrozen}
+                      title="Clear horizontal & vertical mirror flags on unlocked parts of this sheet"
+                      onClick={onResetSheetMirror}
+                    >
+                      <RotateCcw size={11} /> Reset Mirror
+                    </Btn>
+                  )}
                   <Btn size="sm" variant="ghost" className="!py-1 !px-2 text-[10.5px] whitespace-nowrap shrink-0" onClick={onRestoreNestLayout}>Restore Layout</Btn>
                   <Btn size="sm" variant="ghost" className="!py-1 !px-2 text-[10.5px] whitespace-nowrap shrink-0" onClick={onRestoreNestOrder} title="Reset to Top-Right → Bottom-Left default order">Reset (TR→BL)</Btn>
                 </div>
@@ -910,26 +961,103 @@ export function CncRightInspector({
                   Apply chosen start node to similar parts
                 </label>
 
-                {focusBoard != null && placedSheet.placed[focusBoard] && (
-                  <div className="grid grid-cols-2 gap-2 rounded-[4px] border border-sky-500/30 bg-sky-50/40 dark:bg-sky-500/[0.06] p-2">
-                    <label className="text-[10.5px] font-medium text-ink-300">Placed X (mm)
-                      <input type="number" step="0.5" className="inp mt-1 !py-1 font-mono text-[11px]" value={placedSheet.placed[focusBoard].x}
-                        onChange={(e) => onSetPartPlacement(focusBoard, Number(e.target.value), placedSheet.placed[focusBoard].y)} />
-                    </label>
-                    <label className="text-[10.5px] font-medium text-ink-300">Placed Y (mm)
-                      <input type="number" step="0.5" className="inp mt-1 !py-1 font-mono text-[11px]" value={placedSheet.placed[focusBoard].y}
-                        onChange={(e) => onSetPartPlacement(focusBoard, placedSheet.placed[focusBoard].x, Number(e.target.value))} />
-                    </label>
-                    {onResetPartStartNode && defaultStartNodes && startNodesByPart[focusBoard] !== defaultStartNodes[focusBoard] && (
-                      <div className="col-span-2 flex items-center justify-between pt-0.5">
-                        <span className="text-[10.5px] text-ink-300">Start point: N{(startNodesByPart[focusBoard] ?? 0) + 1}</span>
-                        <Btn size="sm" variant="ghost" className="!py-0.5 !px-2 text-[10.5px]" onClick={() => onResetPartStartNode(focusBoard)}>
-                          Reset Bottom Midpoint
-                        </Btn>
-                      </div>
-                    )}
-                  </div>
-                )}
+                {focusBoard != null && placedSheet.placed[focusBoard] && (() => {
+                  const selPlaced = placedSheet.placed[focusBoard];
+                  const selKey = partCanonicalKey(selPlaced.part);
+                  const selLocked = Boolean(lockedPlacements[selKey]);
+                  const selDisabled = isSheetFrozen || selLocked;
+                  const selDeg = effectiveRotDeg(selPlaced);
+                  const selBadge = formatPlacementTransformBadge(selPlaced, "symbols");
+                  const selMirrored = Boolean(selPlaced.mirrorX || selPlaced.mirrorY);
+                  return (
+                    <div className="grid grid-cols-2 gap-2 rounded-[4px] border border-sky-500/30 bg-sky-50/40 dark:bg-sky-500/[0.06] p-2">
+                      <label className="text-[10.5px] font-medium text-ink-300">Placed X (mm)
+                        <input type="number" step="0.5" className="inp mt-1 !py-1 font-mono text-[11px]" value={selPlaced.x}
+                          onChange={(e) => onSetPartPlacement(focusBoard, Number(e.target.value), selPlaced.y)} />
+                      </label>
+                      <label className="text-[10.5px] font-medium text-ink-300">Placed Y (mm)
+                        <input type="number" step="0.5" className="inp mt-1 !py-1 font-mono text-[11px]" value={selPlaced.y}
+                          onChange={(e) => onSetPartPlacement(focusBoard, selPlaced.x, Number(e.target.value))} />
+                      </label>
+                      {onTransformPlacedPart && (
+                        <div className="col-span-2 space-y-1.5 border-t border-sky-500/20 pt-2">
+                          <div className="flex items-center justify-between gap-2 text-[10px]">
+                            <span className="font-semibold text-ink-200">Part Transform</span>
+                            {selBadge && (
+                              <span className={`rounded-[3px] border px-1.5 py-px font-mono text-[9.5px] font-bold ${
+                                selMirrored
+                                  ? "border-amber-500/50 bg-amber-100/90 text-amber-900 dark:bg-amber-950/75 dark:text-amber-200"
+                                  : "border-sky-500/40 bg-sky-100/80 text-sky-900 dark:bg-sky-950/70 dark:text-sky-200"
+                              }`}>
+                                {selBadge}
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap gap-1">
+                            <Btn
+                              size="sm"
+                              variant="ghost"
+                              className="!py-1 !px-2 text-[10px]"
+                              disabled={selDisabled}
+                              title={isSheetFrozen ? "Frozen cut sheet is locked" : selLocked ? "Unlock part to rotate" : "Rotate part 90° clockwise"}
+                              onClick={() => {
+                                const nextDeg = (((selDeg + 90) % 360) as RotDeg);
+                                onTransformPlacedPart(focusBoard, { rotDeg: nextDeg });
+                              }}
+                            >
+                              <RotateCw size={11} /> 90°
+                            </Btn>
+                            <Btn
+                              size="sm"
+                              variant={selPlaced.mirrorX ? "ok" : "ghost"}
+                              className="!py-1 !px-2 text-[10px]"
+                              disabled={selDisabled}
+                              title={isSheetFrozen ? "Frozen cut sheet is locked" : selLocked ? "Unlock part to mirror" : "Mirror selected part horizontally (left ↔ right)"}
+                              onClick={() => onTransformPlacedPart(focusBoard, { mirrorX: !selPlaced.mirrorX })}
+                            >
+                              <FlipHorizontal2 size={11} /> Mirror X
+                            </Btn>
+                            <Btn
+                              size="sm"
+                              variant={selPlaced.mirrorY ? "ok" : "ghost"}
+                              className="!py-1 !px-2 text-[10px]"
+                              disabled={selDisabled}
+                              title={isSheetFrozen ? "Frozen cut sheet is locked" : selLocked ? "Unlock part to mirror" : "Mirror selected part vertically (top ↔ bottom)"}
+                              onClick={() => onTransformPlacedPart(focusBoard, { mirrorY: !selPlaced.mirrorY })}
+                            >
+                              <FlipVertical2 size={11} /> Mirror Y
+                            </Btn>
+                            {onResetPartTransform && (selDeg !== 0 || selMirrored) && (
+                              <Btn
+                                size="sm"
+                                variant="ghost"
+                                className="!py-1 !px-2 text-[10px]"
+                                disabled={selDisabled}
+                                title="Reset rotation to 0° and clear mirror flags"
+                                onClick={() => onResetPartTransform(focusBoard)}
+                              >
+                                <RotateCcw size={11} /> Reset
+                              </Btn>
+                            )}
+                          </div>
+                          {selMirrored && (
+                            <p className="rounded-[4px] border border-amber-500/35 bg-amber-50/90 dark:bg-amber-500/[0.08] px-2 py-1 text-[9.5px] leading-snug text-amber-900 dark:text-amber-200">
+                              Mirrored part — handedness (L/R) and edge-banding sides are flipped across CNC, DXF, and labels.
+                            </p>
+                          )}
+                        </div>
+                      )}
+                      {onResetPartStartNode && defaultStartNodes && startNodesByPart[focusBoard] !== defaultStartNodes[focusBoard] && (
+                        <div className="col-span-2 flex items-center justify-between pt-0.5">
+                          <span className="text-[10.5px] text-ink-300">Start point: N{(startNodesByPart[focusBoard] ?? 0) + 1}</span>
+                          <Btn size="sm" variant="ghost" className="!py-0.5 !px-2 text-[10.5px]" onClick={() => onResetPartStartNode(focusBoard)}>
+                            Reset Bottom Midpoint
+                          </Btn>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {placedSheet.placed.length > 6 && (
                   <label className="relative flex items-center">
@@ -970,6 +1098,23 @@ export function CncRightInspector({
                               {String(orderIdx + 1).padStart(2, "0")}
                             </span>
                             <span className="truncate text-[11.5px] font-medium text-ink-100">{placed.part.name}</span>
+                            {(() => {
+                              const xf = formatPlacementTransformBadge(placed, "symbols");
+                              if (!xf) return null;
+                              const isMir = Boolean(placed.mirrorX || placed.mirrorY);
+                              return (
+                                <span
+                                  className={`shrink-0 rounded-[3px] border px-1 py-px font-mono text-[9px] font-bold leading-none ${
+                                    isMir
+                                      ? "border-amber-500/50 bg-amber-100/90 text-amber-900 dark:bg-amber-950/75 dark:text-amber-200"
+                                      : "border-sky-500/35 bg-sky-100/75 text-sky-900 dark:bg-sky-950/70 dark:text-sky-200"
+                                  }`}
+                                  title={isMir ? "Mirrored / rotated part (check L/R handedness)" : "Rotated part"}
+                                >
+                                  {xf}
+                                </span>
+                              );
+                            })()}
                             {tInfo && (
                               <span className={`cab-type-chip shrink-0 ${tInfo.badgeClass}`}>{tInfo.label}</span>
                             )}

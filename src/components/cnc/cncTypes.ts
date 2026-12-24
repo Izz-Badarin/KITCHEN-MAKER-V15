@@ -3,6 +3,7 @@ import type {
   CncOperationSpec,
   CncWorkflowMode,
   MachineToolProfile,
+  ManualSheetPlacementMap,
 } from "../../types";
 import type { Sheet } from "../../lib/nesting";
 import type { Toolpath, WorkOrigin } from "../../lib/toolpath";
@@ -59,6 +60,7 @@ export interface CncHistorySnapshot {
   lockedPlacements: Record<string, CncLockedPlacement>;
   partOrderBySheet: Record<string, number[]>;
   layoutBySheet: Record<number, Record<number, { x: number; y: number }>>;
+  manualSheetPlacements?: ManualSheetPlacementMap;
 }
 
 export const PATH_COLORS: Record<Toolpath["kind"], string> = {

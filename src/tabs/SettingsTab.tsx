@@ -805,6 +805,43 @@ export function SettingsTab({
                     Hinges: universal 35mm — the Ø35 cup is bored in the DOOR, never in the plywood, and is never exported to DXF.
                     Shelf pins Ø{settings.holeDiameter}mm · slide holes Ø{settings.slideHoleDiameter}mm · linear slot {settings.slotWidth}mm wide (+3mm/end) @ {settings.slotFromFront}mm from front (editable per cabinet too).
                   </p>
+                  <div className="col-span-full mt-1 rounded-md border border-slate-200 dark:border-white/[0.08] bg-slate-50/70 dark:bg-white/[0.02] p-3 space-y-2.5">
+                    <label className="flex items-center gap-2 text-[12px] font-semibold text-ink-100 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        className="chk !h-3.5 !w-3.5"
+                        checked={settings.handleHolesEnabled === true}
+                        onChange={(e) => setSettings({ ...settings, handleHolesEnabled: e.target.checked })}
+                      />
+                      Enable optional handle-hole drilling on doors &amp; drawer fronts (DXF layer: HANDLE_HOLES)
+                    </label>
+                    {settings.handleHolesEnabled === true && (
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+                        <Field label="Center-to-center spacing (mm)">
+                          <Num
+                            value={settings.handleHoleSpacingMm ?? 128}
+                            min={32}
+                            onChange={(v) => setSettings({ ...settings, handleHoleSpacingMm: Math.max(32, Math.round(v)) })}
+                          />
+                        </Field>
+                        <Field label="Door edge offset (mm)">
+                          <Num
+                            value={settings.handleHoleEdgeOffsetMm ?? 45}
+                            min={15}
+                            onChange={(v) => setSettings({ ...settings, handleHoleEdgeOffsetMm: Math.max(15, Math.round(v)) })}
+                          />
+                        </Field>
+                        <Field label="Hole diameter (mm)">
+                          <Num
+                            value={settings.handleHoleDiameterMm ?? 5}
+                            min={2}
+                            step={0.5}
+                            onChange={(v) => setSettings({ ...settings, handleHoleDiameterMm: Math.max(2, Math.round(v * 10) / 10) })}
+                          />
+                        </Field>
+                      </div>
+                    )}
+                  </div>
                 </>
               )}
               {!query && g === "Materials" && (

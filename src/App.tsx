@@ -100,7 +100,9 @@ import { BUILTIN_MACHINE_PRESETS, SYNTEC_E60_VERIFIED_MACHINE_ID } from "./lib/a
 import { DEFAULT_MACHINE_PROFILE_ID } from "./lib/defaults";
 import {
   allParts,
+  allProjectPartsMerged,
   isCorner,
+  partToggleId,
   validateCabinet,
   type CutListOverrides,
   type GrainOverrides,
@@ -1508,6 +1510,35 @@ export default function App() {
       }
     },
     [project.cabinetGroups, showToast],
+  );
+
+  const handleMarkGroupCut = useCallback(
+    (groupId: string) => {
+      const grp = project.cabinetGroups?.find((g) => g.id === groupId);
+      const groupCabs = cabinets.filter((c) => c.groupId === groupId);
+      if (!grp || groupCabs.length === 0) return;
+      const groupParts = allProjectPartsMerged(groupCabs, settings, project, grain, [], rotation, skipNest, sizeOverride, cutListOverrides);
+      if (!groupParts.length) return;
+      const allAlreadyCut = groupParts.every((p) => p.skipNest);
+      const targetIds = groupParts.map((p) => partToggleId(p));
+      const pieces = groupParts.reduce((s, p) => s + p.qty, 0);
+      setSkipNestState((prev) => {
+        const next = { ...prev };
+        for (const id of targetIds) {
+          if (allAlreadyCut) delete next[id];
+          else next[id] = true;
+        }
+        return next;
+      });
+      showToast(
+        allAlreadyCut
+          ? `Restored ${pieces} piece${pieces === 1 ? "" : "s"} in ${grp.name} to To Cut.`
+          : `Marked ${pieces} piece${pieces === 1 ? "" : "s"} in ${grp.name} as Cut.`,
+        "ok",
+        { actionLabel: "Undo", undoGlobal: true },
+      );
+    },
+    [cabinets, cutListOverrides, grain, project, rotation, settings, showToast, sizeOverride, skipNest],
   );
 
   const handleToggleGroupCollapse = useCallback((groupId: string) => {
@@ -3492,6 +3523,7 @@ export default function App() {
             onCreateGroup={handleCreateGroup}
             onRenameGroup={handleRenameGroup}
             onRenumberGroup={handleRenumberGroup}
+            onMarkGroupCut={handleMarkGroupCut}
             onToggleGroupCollapse={handleToggleGroupCollapse}
             onToggleGroupVisible={handleToggleGroupVisible}
             onDeleteGroup={handleDeleteGroup}
@@ -3865,6 +3897,10 @@ export default function App() {
               grain={grain}
               panels={panels}
               rotation={rotation}
+              skipNest={skipNest}
+              sizeOverride={sizeOverride}
+              cutListOverrides={cutListOverrides}
+              project={project}
               updateCabinet={updateCabinet}
               focusCabinetId={selectedId}
             />

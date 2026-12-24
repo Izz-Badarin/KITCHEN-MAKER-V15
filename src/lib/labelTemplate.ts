@@ -1,7 +1,9 @@
 import type { LabelLanguage, LabelTemplateSettings, Part, ProjectInfo, Settings } from "../types";
 import type { NestGroup, Offcut, PlacedPart, Sheet } from "./nesting";
-import { grainAxisOnSheet } from "./nesting";
+import { grainAxisOnSheet, mapPlacedBandEdges, type RotDeg } from "./nesting";
 import { partMatName, resolveLabelTemplate } from "./defaults";
+import { buildQrSvgString } from "./qrCode";
+import { hasGroupNamePrefix } from "./cabinetGroups";
 
 type Band = Part["band"];
 
@@ -87,28 +89,7 @@ export function lblText(key: DictKey, lang: LabelLanguage, sep = " / "): string 
 }
 
 export function renderPartMatrixSvg(seed: string, size = 34): string {
-  const n = 9;
-  let h1 = 2166136261 >>> 0;
-  let h2 = 16777619 >>> 0;
-  for (let i = 0; i < seed.length; i++) {
-    const ch = seed.charCodeAt(i);
-    h1 = Math.imul(h1 ^ ch, 16777619) >>> 0;
-    h2 = Math.imul(h2 + ch * (i + 3), 2246822519) >>> 0;
-  }
-  const cell = size / n;
-  let rects = "";
-  for (let r = 0; r < n; r++) {
-    for (let c = 0; c < n; c++) {
-      const isFinder = c === 0 || r === n - 1;
-      const isTiming = (r === 0 && c % 2 === 0) || (c === n - 1 && r % 2 === 0);
-      const bitIndex = (r * n + c) % 31;
-      const mix = ((h1 >>> (bitIndex % 16)) ^ (h2 >>> ((bitIndex + 7) % 16)) ^ (r * 7 + c * 13)) & 1;
-      if (isFinder || isTiming || (r > 0 && c > 0 && r < n - 1 && c < n - 1 && mix === 1)) {
-        rects += `<rect x="${eF(c * cell)}" y="${eF(r * cell)}" width="${eF(cell + 0.15)}" height="${eF(cell + 0.15)}" fill="#0f172a"/>`;
-      }
-    }
-  }
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${eF(size)}" height="${eF(size)}" viewBox="0 0 ${eF(size)} ${eF(size)}" shape-rendering="crispEdges">${rects}</svg>`;
+  return buildQrSvgString(seed, size, 2);
 }
 
 /**
@@ -293,6 +274,9 @@ export interface LabelPartCardInput {
   sheetNo?: number;
   qtyTag?: string;
   rotated?: boolean;
+  rotDeg?: RotDeg;
+  mirrorX?: boolean;
+  mirrorY?: boolean;
   boardX?: number;
   boardY?: number;
   cutW?: number;
@@ -340,11 +324,18 @@ export function renderPartLabelCardHtml(input: LabelPartCardInput, tplIn?: Label
   const isRtl = lang === "ar";
   const dirAttr = isRtl ? ' dir="rtl"' : ' dir="ltr"';
   const { p, rotated, sheet } = { p: input.part, rotated: Boolean(input.rotated), sheet: input.sheet };
+  const rotDeg: RotDeg =
+    input.rotDeg === 0 || input.rotDeg === 90 || input.rotDeg === 180 || input.rotDeg === 270
+      ? input.rotDeg
+      : rotated
+        ? 90
+        : 0;
+  const isQuarterTurn = rotDeg === 90 || rotDeg === 270;
+  const mirrorX = Boolean(input.mirrorX);
+  const mirrorY = Boolean(input.mirrorY);
   const { qrSize, diagW, diagH, mapW, mapH } = getCardMetrics(tpl);
 
-  const physBand: Band = rotated
-    ? { top: p.band.left, right: p.band.top, bottom: p.band.right, left: p.band.bottom }
-    : { top: p.band.top, right: p.band.right, bottom: p.band.bottom, left: p.band.left };
+  const physBand: Band = mapPlacedBandEdges(p.band, rotDeg, mirrorX, mirrorY);
 
   const isDivOpp =
     /vertical divider|sub col divider/i.test(p.name) &&
@@ -374,7 +365,8 @@ export function renderPartLabelCardHtml(input: LabelPartCardInput, tplIn?: Label
     headerBits.push(`<span dir="auto">${escH(p.cabName)}</span>`);
   }
   const groupBadgeText = (p.groupName || "").trim();
-  const groupBadgeHtml = (f.groupName !== false) && groupBadgeText
+  const cabAlreadyHasGroup = Boolean(groupBadgeText && hasGroupNamePrefix(p.cabName, groupBadgeText));
+  const groupBadgeHtml = (f.groupName !== false) && groupBadgeText && !(f.cabinetName && cabAlreadyHasGroup)
     ? `<span class="lbl-group-pill" dir="auto">${escH(groupBadgeText)}</span>`
     : "";
   const typeBannerText = (input.cabinetTypeLabel || "").trim();
@@ -386,7 +378,7 @@ export function renderPartLabelCardHtml(input: LabelPartCardInput, tplIn?: Label
     ? `<span class="lbl-bit-pill${/6/.test(bitBannerText) ? " is-6mm" : ""}" dir="ltr">${escH(bitBannerText)}</span>`
     : "";
 
-  const grainAxis = sheet ? grainAxisOnSheet(p, rotated) : (p.grain ? "X" : "none");
+  const grainAxis = sheet ? grainAxisOnSheet(p, isQuarterTurn) : (p.grain ? "X" : "none");
   const grainText =
     grainAxis === "X"
       ? `→ ${lblText("grainX", lang)}`
@@ -460,7 +452,19 @@ export function renderPartLabelCardHtml(input: LabelPartCardInput, tplIn?: Label
     <div class="lbl-top">
       <div class="lbl-head-info">
         ${headerBits.length || typeBannerHtml || bitBannerHtml || groupBadgeHtml ? `<div class="lbl-hd-row">${groupBadgeHtml}${typeBannerHtml}${bitBannerHtml}${headerBits.length ? `<div class="lbl-hd">${headerBits.join(' <span class="sep">·</span> ')}</div>` : ""}</div>` : ""}
-        ${f.partName ? `<div class="lbl-nm" dir="auto">${escH(p.name)}${input.qtyTag ? ` <span dir="ltr">${escH(input.qtyTag)}</span>` : ""}${f.rotation && rotated ? ` <span class="lbl-rot" dir="ltr">${lblText("rot90", lang)}</span>` : ""}</div>` : ""}
+        ${f.partName ? (() => {
+          const xformBits = f.rotation
+            ? [
+                rotDeg !== 0 ? `↻${rotDeg}°` : "",
+                mirrorX ? "MX" : "",
+                mirrorY ? "MY" : "",
+              ].filter(Boolean)
+            : [];
+          const xformHtml = xformBits.length
+            ? ` <span class="lbl-rot${mirrorX || mirrorY ? " is-mirrored" : ""}" dir="ltr">${xformBits.join(" ")}</span>`
+            : "";
+          return `<div class="lbl-nm" dir="auto">${escH(p.name)}${input.qtyTag ? ` <span dir="ltr">${escH(input.qtyTag)}</span>` : ""}${xformHtml}</div>`;
+        })() : ""}
         ${customNameHtml}
       </div>
       ${qrSvg}
@@ -574,6 +578,7 @@ export function buildLabelPrintCss(tplIn?: LabelTemplateSettings): string {
   .lbl-offcut-hd { color: #047857; }
   .lbl-nm { font-size: ${fz(9.0)}; font-weight: 800; color: #0f172a; margin-top: 0.3mm; line-height: 1.12; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .lbl-rot { font-size: ${fz(6.8)}; color: #0284c7; font-weight: 800; }
+  .lbl-rot.is-mirrored { color: #b45309; }
   .lbl-dm { font-size: ${fz(7.8)}; font-weight: 700; margin-top: 0.35mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .lbl-num { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; font-weight: 800; unicode-bidi: isolate; }
   .lbl-mat { font-size: ${fz(6.2)}; color: #475569; font-weight: 500; }

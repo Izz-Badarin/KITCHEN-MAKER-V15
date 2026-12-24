@@ -1033,6 +1033,11 @@ export interface Settings {
   railHoleTopOffset1?: number; // first hanging rail hole offset from outer cabinet top / divider top (default 70mm)
   railHoleTopOffset2?: number; // second hanging rail hole offset from outer cabinet top / divider top (default 102mm)
   railHoleDepth?: number; // hanging rail bracket hole depth (default 1mm marking pilot)
+  handleHolesEnabled?: boolean; // opt-in 2x handle holes on doors & drawer fronts (default false)
+  handleHoleSpacingMm?: number; // center-to-center spacing (default 128mm)
+  handleHoleEdgeOffsetMm?: number; // inset from door edge opposite hinges (default 45mm)
+  handleHoleDiameterMm?: number; // drill diameter (default 5mm)
+  handleHoleDepthMm?: number; // hole depth (default through MDF thickness)
   shelfGapMin: number;
   shelfGapMax: number;
   shelfGapTarget: number;
@@ -1572,7 +1577,7 @@ export type WorkOriginSetting = "bottom-left" | "bottom-right" | "top-left" | "t
 
 export type PartMaterial = "plywood" | "mdf" | "back" | "glass";
 
-export type HoleKind = "shelf" | "slide" | "hinge" | "hinge-screw" | "fitting" | "through" | "rail";
+export type HoleKind = "shelf" | "slide" | "hinge" | "hinge-screw" | "handle" | "fitting" | "through" | "rail";
 
 export interface Hole {
   x: number;
@@ -1703,6 +1708,7 @@ export const HOLE_COLOR: Record<HoleKind, string> = {
   slide: "#2dd4bf",
   hinge: "#f87171",
   "hinge-screw": "#fb7185",
+  handle: "#f43f5e",
   fitting: "#fb923c",
   through: "#a78bfa",
   rail: "#eab308",

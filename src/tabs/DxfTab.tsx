@@ -3,7 +3,8 @@ import { FileDown, FolderDown, Layers, PackageOpen, ShieldAlert, ShieldCheck, St
 import type { Cabinet, DxfLabelOptions, ManualSheetPlacementMap, PanelItem, PartMaterial, ProjectInfo, Settings } from "../types";
 import { buildDxf, buildDxfFromSheets, dxfFileDefs, plyGroupMatch } from "../lib/dxf";
 import { filterGroupsForExport, filterManualPlacementsForFrozenSheets, normalizeCutSheetState, skipNestSignature } from "../lib/cutSheets";
-import { getSavedNesting } from "../lib/savedNesting";
+import { getSavedNesting, hydrateSavedNesting } from "../lib/savedNesting";
+import { getCabinetGroups } from "../lib/cabinetGroups";
 import { DEFAULT_DXF_LABEL_OPTIONS } from "../lib/defaults";
 import { allPartsMerged, type CutListOverrides, type GrainOverrides, type RotationOverrides, type SizeOverrides, type SkipNestOverrides } from "../lib/model";
 import { applyManualPlacementsToGroups, nestParts, nestingPartsSig, nestingSettingsSig } from "../lib/nesting";
@@ -56,11 +57,19 @@ export function DxfTab({
 }) {
   const defs = useMemo(() => dxfFileDefs(settings), [settings]);
   const [labelDesignerOpen, setLabelDesignerOpen] = useState(false);
+  const projectGroups = useMemo(() => getCabinetGroups(project), [project]);
+  const [filterGroup, setFilterGroup] = useState<string>("all");
+  const activeCabinets = useMemo(() => {
+    if (filterGroup === "all") return cabinets;
+    if (filterGroup === "__ungrouped__") return cabinets.filter((c) => !c.groupId);
+    return cabinets.filter((c) => c.groupId === filterGroup);
+  }, [cabinets, filterGroup]);
+  const activePanels = useMemo(() => (filterGroup === "all" ? panels : []), [panels, filterGroup]);
   // cut-list manual 90° rotations are part of the input — the DXF nests the
   // rotated pieces exactly as the cut list shows them
   const parts = useMemo(
-    () => allPartsMerged(cabinets, settings, grain, panels, rotation, skipNest, sizeOverride, cutListOverrides, project?.cabinetGroups),
-    [cabinets, settings, grain, panels, rotation, skipNest, sizeOverride, cutListOverrides, project?.cabinetGroups],
+    () => allPartsMerged(activeCabinets, settings, grain, activePanels, rotation, skipNest, sizeOverride, cutListOverrides, project?.cabinetGroups),
+    [activeCabinets, activePanels, settings, grain, rotation, skipNest, sizeOverride, cutListOverrides, project?.cabinetGroups],
   );
   const partsSig = useMemo(() => nestingPartsSig(parts), [parts]);
   const nestSettingsSig = useMemo(() => nestingSettingsSig(settings), [settings]);
@@ -68,9 +77,20 @@ export function DxfTab({
   const hasCutSheets = cutState.frozenSheets.length > 0 || cutState.stagedCutKeys.length > 0;
   const currentSkipSig = useMemo(() => skipNestSignature(skipNest), [skipNest]);
   const uncutParts = useMemo(() => parts.filter((p) => !p.skipNest), [parts]);
+  const [hydratedNestRev, setHydratedNestRev] = useState(0);
+  useEffect(() => {
+    if (!savedNestingScope || getSavedNesting(savedNestingScope)) return;
+    let alive = true;
+    void hydrateSavedNesting(savedNestingScope).then((snap) => {
+      if (alive && snap?.groups?.length) setHydratedNestRev((r) => r + 1);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [savedNestingScope]);
   const savedSnap = useMemo(
-    () => (savedNestingScope ? getSavedNesting(savedNestingScope) : null),
-    [savedNestingScope, partsSig, nestSettingsSig, currentSkipSig, project?.cutSheets],
+    () => (savedNestingScope && filterGroup === "all" ? getSavedNesting(savedNestingScope) : null),
+    [savedNestingScope, filterGroup, partsSig, nestSettingsSig, currentSkipSig, project?.cutSheets, hydratedNestRev],
   );
   const snapSkipMatches = Boolean(
     savedSnap &&
@@ -199,7 +219,7 @@ export function DxfTab({
         }
         downloadRaw(
           `${d.filename}${labels ? "" : "_nolabel"}.dxf`,
-          buildDxf(cabinets, settings, d.material, labelArg, grain, d.matId, panels, rotation, skipNest, sizeOverride, safeManualPlacements, cutListOverrides, project?.cabinetGroups),
+          buildDxf(activeCabinets, settings, d.material, labelArg, grain, d.matId, activePanels, rotation, skipNest, sizeOverride, filterGroup === "all" ? safeManualPlacements : {}, cutListOverrides, project?.cabinetGroups),
         );
         made++;
       });
@@ -240,7 +260,7 @@ export function DxfTab({
     const name = `${def.filename}${labels ? "" : "_nolabel"}.dxf`;
     downloadRaw(
       name,
-      buildDxf(cabinets, settings, mat, labelArg, grain, def.matId, panels, rotation, skipNest, sizeOverride, safeManualPlacements, cutListOverrides, project?.cabinetGroups),
+      buildDxf(activeCabinets, settings, mat, labelArg, grain, def.matId, activePanels, rotation, skipNest, sizeOverride, filterGroup === "all" ? safeManualPlacements : {}, cutListOverrides, project?.cabinetGroups),
     );
     setPreview(
       `Exported ${name} — ${st.sheets} sheet(s), ${st.parts} parts, avg util ${(st.util * 100).toFixed(1)}%${labels ? "" : " (no labels)"}.`,
@@ -260,6 +280,21 @@ export function DxfTab({
           )}
         </div>
         <div className="flex items-center gap-1.5 flex-wrap">
+          {projectGroups.length > 0 && (
+            <select
+              className="inp !w-auto !py-1 !px-2 text-[11.5px]"
+              aria-label="Filter DXF exports by project group"
+              value={filterGroup}
+              onChange={(e) => setFilterGroup(e.target.value)}
+              title="Only export DXF layouts for cabinets in this group"
+            >
+              <option value="all">All groups</option>
+              {projectGroups.map((g) => (
+                <option key={g.id} value={g.id}>{g.name}</option>
+              ))}
+              <option value="__ungrouped__">Ungrouped</option>
+            </select>
+          )}
           <Btn
             size="sm"
             variant={auditReport.blocking > 0 ? "danger" : auditReport.warnings > 0 ? "warn" : "default"}
