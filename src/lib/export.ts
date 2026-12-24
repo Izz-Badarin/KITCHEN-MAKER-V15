@@ -315,11 +315,11 @@ export function frontElevationDxf(cabs: Cabinet[], panels: PanelItem[] = [], set
 }
 
 /* ---------------- cut list csv ---------------- */
-export function cutListCsv(cabs: Cabinet[], S: Settings, ov: GrainOverrides = {}, panels: PanelItem[] = [], rot: RotationOverrides = {}, size: SizeOverrides = {}, cutList: CutListOverrides = {}, project?: ProjectInfo | null): string {
+export function cutListCsv(cabs: Cabinet[], S: Settings, ov: GrainOverrides = {}, panels: PanelItem[] = [], rot: RotationOverrides = {}, size: SizeOverrides = {}, cutList: CutListOverrides = {}, project?: ProjectInfo | null, skip: SkipNestOverrides = {}): string {
   const rows: (string | number)[][] = [
     ["#", "Group", "Cabinet", "Part", "Material", "Grain locked", "Length mm", "Width mm", "Qty", "Edge banding", "Bend length m", "Holes", "Shape"],
   ];
-  allParts(cabs, S, ov, panels, rot, {}, size, cutList, project?.cabinetGroups).forEach((p, index) => {
+  allParts(cabs, S, ov, panels, rot, skip, size, cutList, project?.cabinetGroups).filter((p) => !p.skipNest).forEach((p, index) => {
   rows.push([
     p.partNumber ?? index + 1,
     p.groupName ?? "",
@@ -365,8 +365,8 @@ export function nestingCsv(cabs: Cabinet[], S: Settings, panels: PanelItem[] = [
 }
 
 /* ---------------- HTML / print ---------------- */
-export function cutListHtml(cabs: Cabinet[], S: Settings, ov: GrainOverrides = {}, panels: PanelItem[] = [], rot: RotationOverrides = {}, size: SizeOverrides = {}, cutList: CutListOverrides = {}, project?: ProjectInfo | null): string {
-  const parts = allParts(cabs, S, ov, panels, rot, {}, size, cutList, project?.cabinetGroups);
+export function cutListHtml(cabs: Cabinet[], S: Settings, ov: GrainOverrides = {}, panels: PanelItem[] = [], rot: RotationOverrides = {}, size: SizeOverrides = {}, cutList: CutListOverrides = {}, project?: ProjectInfo | null, skip: SkipNestOverrides = {}): string {
+  const parts = allParts(cabs, S, ov, panels, rot, skip, size, cutList, project?.cabinetGroups).filter((p) => !p.skipNest);
   const cabTypeMap = new Map<string, string>(cabs.map((c) => [c.id, getCabinetTypePrintLabel(c.type)]));
   const trs = parts
     .map(
@@ -400,9 +400,10 @@ export function labelsHtml(
   cutList: CutListOverrides = {},
   project?: ProjectInfo | null,
   groups?: NestGroup[],
+  skip: SkipNestOverrides = {},
 ): string {
   const tpl = resolveLabelTemplate(S.labelTemplate);
-  const parts = allParts(cabs, S, ov, panels, rot, {}, size, cutList, project?.cabinetGroups);
+  const parts = allParts(cabs, S, ov, panels, rot, skip, size, cutList, project?.cabinetGroups).filter((p) => !p.skipNest);
   const nestGroups =
     tpl.fields.sheetMap && parts.length > 0
       ? (groups && groups.length > 0 ? groups : nestParts(parts, S))
@@ -538,11 +539,12 @@ export function shopDrawingHtml(
   rot: RotationOverrides = {},
   size: SizeOverrides = {},
   cutList: CutListOverrides = {},
+  skip: SkipNestOverrides = {},
 ): string {
   const projName = project?.name?.trim() || "Untitled Project";
   const dateStr = new Date().toLocaleString();
   const frontSvg = frontElevationSvg(cabs, panels);
-  const parts = allParts(cabs, S, ov, panels, rot, {}, size, cutList, project?.cabinetGroups);
+  const parts = allParts(cabs, S, ov, panels, rot, skip, size, cutList, project?.cabinetGroups).filter((p) => !p.skipNest);
   const totalQty = parts.reduce((a, p) => a + p.qty, 0);
 
   const dividerRows = parts

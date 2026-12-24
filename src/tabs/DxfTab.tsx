@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { FileDown, FolderDown, Layers, PackageOpen, ShieldAlert, ShieldCheck, StickyNote, Tag } from "lucide-react";
 import type { Cabinet, DxfLabelOptions, ManualSheetPlacementMap, PanelItem, PartMaterial, ProjectInfo, Settings } from "../types";
 import { buildDxf, buildDxfFromSheets, dxfFileDefs, plyGroupMatch } from "../lib/dxf";
-import { filterGroupsForExport, filterManualPlacementsForFrozenSheets, normalizeCutSheetState } from "../lib/cutSheets";
+import { filterGroupsForExport, filterManualPlacementsForFrozenSheets, normalizeCutSheetState, skipNestSignature } from "../lib/cutSheets";
 import { getSavedNesting } from "../lib/savedNesting";
 import { DEFAULT_DXF_LABEL_OPTIONS } from "../lib/defaults";
 import { allPartsMerged, type CutListOverrides, type GrainOverrides, type RotationOverrides, type SizeOverrides, type SkipNestOverrides } from "../lib/model";
@@ -66,15 +66,23 @@ export function DxfTab({
   const nestSettingsSig = useMemo(() => nestingSettingsSig(settings), [settings]);
   const cutState = useMemo(() => normalizeCutSheetState(project?.cutSheets), [project?.cutSheets]);
   const hasCutSheets = cutState.frozenSheets.length > 0 || cutState.stagedCutKeys.length > 0;
+  const currentSkipSig = useMemo(() => skipNestSignature(skipNest), [skipNest]);
+  const uncutParts = useMemo(() => parts.filter((p) => !p.skipNest), [parts]);
   const savedSnap = useMemo(
     () => (savedNestingScope ? getSavedNesting(savedNestingScope) : null),
-    [savedNestingScope, partsSig, nestSettingsSig, project?.cutSheets],
+    [savedNestingScope, partsSig, nestSettingsSig, currentSkipSig, project?.cutSheets],
   );
-  const usingSavedSnapshot = Boolean(hasCutSheets && savedSnap && savedSnap.groups.length > 0);
+  const snapSkipMatches = Boolean(
+    savedSnap &&
+      (savedSnap.skipNestSig !== undefined
+        ? savedSnap.skipNestSig === currentSkipSig
+        : currentSkipSig.length === 0),
+  );
+  const usingSavedSnapshot = Boolean(hasCutSheets && savedSnap && savedSnap.groups.length > 0 && snapSkipMatches);
   const rawGroups = useMemo(
-    () => (usingSavedSnapshot && savedSnap ? savedSnap.groups : nestParts(parts, settings)),
+    () => (usingSavedSnapshot && savedSnap ? savedSnap.groups : nestParts(uncutParts, settings)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [usingSavedSnapshot, savedSnap, partsSig, nestSettingsSig],
+    [usingSavedSnapshot, savedSnap, partsSig, nestSettingsSig, currentSkipSig],
   );
   const safeManualPlacements = useMemo(
     () => filterManualPlacementsForFrozenSheets(manualSheetPlacements, cutState.frozenSheets),
@@ -310,7 +318,7 @@ export function DxfTab({
 
       <div className="p-2.5 sm:p-4 space-y-4">
         {(() => {
-          const rem = suggestSavedRemnantsForParts(parts, settings.offcutLibrary, settings);
+          const rem = suggestSavedRemnantsForParts(uncutParts, settings.offcutLibrary, settings);
           const libCount = settings.offcutLibrary?.length ?? 0;
           const alreadyActive = settings.useSavedOffcuts === true;
           if (rem.suggestions.length > 0 && !alreadyActive) {

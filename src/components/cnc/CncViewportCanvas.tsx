@@ -995,9 +995,9 @@ export function CncViewportCanvas({
                   variant={arrangeSequenceActive ? "ok" : "default"}
                   className="w-full justify-center !py-1 text-[10px]"
                   onClick={onToggleArrangeSequence}
-                  title="Click parts directly on the sheet to set custom cut sequence (1, 2, 3…)"
+                  title={arrangeSequenceActive ? "Click to stop Arrange Order mode" : "Click parts in cut order across sheets — advances automatically and stops after the last sheet"}
                 >
-                  <ListOrdered size={11} /> {arrangeSequenceActive ? `Done (${arrangePickedOrder.length}/${placedSheet.placed.length})` : "Arrange Order"}
+                  <ListOrdered size={11} /> {arrangeSequenceActive ? `Done (${arrangePickedOrder.length}/${placedSheet.placed.length} · ${activeSheetIndex + 1}/${allSheets.length})` : "Arrange Order"}
                 </Btn>
               )}
               {arrangeSequenceActive && onResetPartOrder && (
@@ -1219,9 +1219,9 @@ export function CncViewportCanvas({
                   variant={arrangeSequenceActive ? "ok" : "default"}
                   className="!py-0.5 !px-2 text-[10px] whitespace-nowrap shrink-0"
                   onClick={onToggleArrangeSequence}
-                  title="Click parts directly on the sheet to set custom cut sequence (1, 2, 3…)"
+                  title={arrangeSequenceActive ? "Click to stop Arrange Order mode" : "Click parts in cut order across sheets — advances automatically and stops after the last sheet"}
                 >
-                  <ListOrdered size={11} /> {arrangeSequenceActive ? `Picking (${arrangePickedOrder.length}/${placedSheet.placed.length}) · Done` : "Arrange Order"}
+                  <ListOrdered size={11} /> {arrangeSequenceActive ? `Picking ${arrangePickedOrder.length}/${placedSheet.placed.length} · S${activeSheetIndex + 1}/${allSheets.length} · Done` : "Arrange Order"}
                 </Btn>
               )}
               {arrangeSequenceActive && onResetPartOrder && (
@@ -1371,13 +1371,13 @@ export function CncViewportCanvas({
       {/* Interactive Main Canvas Area (100% height when side rails active!) */}
       <div className="relative h-[420px] sm:h-[520px] lg:h-auto lg:flex-1 lg:min-w-0 lg:min-h-0 overflow-hidden flex flex-col items-center justify-center select-none">
         {placementMessage && mode === "nesting" && viewMode === "2d" && (
-          <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-20 rounded-[5px] border border-sky-500/40 bg-white/95 dark:bg-[#1a1714]/95 px-3 py-1 text-[10.5px] font-medium text-sky-700 dark:text-sky-200 shadow-sm">
+          <div className={`pointer-events-none absolute left-1/2 -translate-x-1/2 z-20 rounded-[5px] border border-sky-500/40 bg-white/95 dark:bg-[#1a1714]/95 px-3 py-1 text-[10.5px] font-medium text-sky-700 dark:text-sky-200 shadow-sm ${arrangeSequenceActive && placedSheet ? "top-11" : "top-3"}`}>
             {placementMessage}
           </div>
         )}
         {arrangeSequenceActive && mode === "nesting" && viewMode === "2d" && placedSheet && (
           <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-20 rounded-[5px] border border-teal-500/50 bg-white/95 dark:bg-[#1a1714]/95 px-3 py-1 text-[10.5px] font-medium text-teal-800 dark:text-teal-200 shadow-sm">
-            Arrange Sequence active — click parts in cut order (next: #{arrangePickedOrder.length + 1}; click #{arrangePickedOrder.length || 1} again to undo)
+            Arrange Order active (Sheet {activeSheetIndex + 1}/{allSheets.length}) — click parts in cut order (next: #{arrangePickedOrder.length + 1}; stops automatically after final sheet · click Done to stop early)
           </div>
         )}
 

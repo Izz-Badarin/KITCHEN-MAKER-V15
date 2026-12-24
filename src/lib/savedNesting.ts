@@ -6,6 +6,7 @@ export interface SavedNestingSnapshot {
   settingsSig: string;
   matKey: string;
   savedAt: number;
+  skipNestSig?: string;
 }
 
 const STORAGE_PREFIX = "ccd_saved_nesting_v1::";
@@ -31,6 +32,7 @@ export function getSavedNesting(scope = "default"): SavedNestingSnapshot | null 
       settingsSig: typeof parsed.settingsSig === "string" ? parsed.settingsSig : "",
       matKey: typeof parsed.matKey === "string" ? parsed.matKey : "all",
       savedAt: typeof parsed.savedAt === "number" ? parsed.savedAt : Date.now(),
+      ...(typeof parsed.skipNestSig === "string" ? { skipNestSig: parsed.skipNestSig } : {}),
     };
     memoryCache.set(key, snap);
     return snap;

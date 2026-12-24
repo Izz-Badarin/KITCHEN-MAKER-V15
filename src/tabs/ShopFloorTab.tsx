@@ -424,7 +424,7 @@ export function ShopFloorTab({
                   operatorJobSheetHtml({
                     projectName: project.name || "Untitled Project",
                     lang: lang === "ar" ? "ar" : "en",
-                    parts,
+                    parts: nestPartsForShop,
                     groups: nestedGroups,
                     settings,
                     stageMap,
@@ -438,7 +438,7 @@ export function ShopFloorTab({
             <Btn
               size="sm"
               variant="ok"
-              onClick={() => openPrintWindow(labelsHtml(cabinets, settings, grain, panels, rotation, sizeOverride, cutListOverrides, project))}
+              onClick={() => openPrintWindow(labelsHtml(cabinets, settings, grain, panels, rotation, sizeOverride, cutListOverrides, project, undefined, skipNest))}
               title="Print formatted shop-floor QR & edge-banding label cards"
             >
               <Printer size={12} /> Print Labels

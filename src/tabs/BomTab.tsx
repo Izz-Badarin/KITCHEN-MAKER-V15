@@ -626,7 +626,7 @@ export function BomTab({ cabinets, settings, setSettings, panels = [], grain = {
             <Btn size="sm" variant="ok" onClick={exportHtml}><Printer size={13} /> Simple HTML</Btn>
             <Btn size="sm" variant="warn" onClick={() => fullReport(true)} title="Multi-page customer report — cover, 3D screenshot (E1), front elevation D2, cabinets, BOM, cut list by material, nesting, banding"><FileText size={13} /> Full Report (print)</Btn>
             <Btn size="sm" onClick={() => fullReport(false)} title="Save multi-page BOM report as HTML file"><FileText size={13} /> Save Full Report</Btn>
-            <Btn size="sm" variant="ok" onClick={() => openPrintWindow(shopDrawingHtml(cabinets, settings, project, grain, panels, rotation, sizeOverride, cutListOverrides))} title="Landscape Shop Drawing sheet with dimensioned elevation, Side L vs divider boring datum schedule, and cut list">
+            <Btn size="sm" variant="ok" onClick={() => openPrintWindow(shopDrawingHtml(cabinets, settings, project, grain, panels, rotation, sizeOverride, cutListOverrides, skipNest))} title="Landscape Shop Drawing sheet with dimensioned elevation, Side L vs divider boring datum schedule, and cut list">
               <Compass size={13} /> Shop Drawing
             </Btn>
             <Btn size="sm" variant="ok" onClick={() => void explodedReport(true)} title="Exploded per-cabinet report - each cabinet gets its own pages: exploded view, open-door view, drilling map, panel size table and hardware">

@@ -18,7 +18,7 @@ import {
   type SkipNestOverrides,
 } from "./model";
 import { applyManualPlacementsToGroups, nestParts, type NestGroup } from "./nesting";
-import { filterGroupsForExport, filterManualPlacementsForFrozenSheets, isSheetKeyCut, normalizeCutSheetState, sheetKeyOf } from "./cutSheets";
+import { filterGroupsForExport, filterManualPlacementsForFrozenSheets, isSheetKeyCut, normalizeCutSheetState, sheetKeyOf, skipNestSignature } from "./cutSheets";
 import { getSavedNesting } from "./savedNesting";
 import {
   bomReportHtml,
@@ -128,10 +128,17 @@ export function resolveNestGroups(input: WorkshopPackInput): {
   );
   const cutState = normalizeCutSheetState(input.project?.cutSheets);
   const hasCutSheets = cutState.frozenSheets.length > 0 || cutState.stagedCutKeys.length > 0;
+  const currentSkipSig = skipNestSignature(input.skipNest);
   const savedSnap = hasCutSheets && input.savedNestingScope ? getSavedNesting(input.savedNestingScope) : null;
-  const nestable = merged.filter((p) => isCuttablePart(p) && !input.skipNest?.[partToggleId(p)]);
+  const snapSkipMatches = Boolean(
+    savedSnap &&
+      (savedSnap.skipNestSig !== undefined
+        ? savedSnap.skipNestSig === currentSkipSig
+        : currentSkipSig.length === 0),
+  );
+  const nestable = merged.filter((p) => isCuttablePart(p) && !p.skipNest && !input.skipNest?.[partToggleId(p)]);
   const rawGroups =
-    savedSnap && savedSnap.groups.length > 0
+    savedSnap && savedSnap.groups.length > 0 && snapSkipMatches
       ? savedSnap.groups
       : nestable.length
         ? nestParts(nestable, input.settings)
@@ -147,7 +154,7 @@ export function resolveNestGroups(input: WorkshopPackInput): {
   const totalSheets = allGroups.reduce((sum, g) => sum + g.sheets.length, 0);
   const uncutSheetCount = Math.max(0, totalSheets - cutSheetCount);
   const groups = filterGroupsForExport(allGroups, cutState, Boolean(input.includeCutSheets));
-  const partCount = merged.reduce((sum, p) => sum + (p.qty || 0), 0);
+  const partCount = nestable.reduce((sum, p) => sum + (p.qty || 0), 0);
   return { groups, panels, partCount, cutSheetCount, uncutSheetCount };
 }
 
@@ -473,11 +480,11 @@ export function createWorkshopPackZip(input: WorkshopPackInput): WorkshopPackRes
     },
     {
       name: "01-cut-list.csv",
-      content: cutListCsv(input.cabinets, input.settings, grain, panels, rotation, size, cutList, input.project ?? null),
+      content: cutListCsv(input.cabinets, input.settings, grain, panels, rotation, size, cutList, input.project ?? null, skip),
     },
     {
       name: "02-cut-list.html",
-      content: cutListHtml(input.cabinets, input.settings, grain, panels, rotation, size, cutList, input.project ?? null),
+      content: cutListHtml(input.cabinets, input.settings, grain, panels, rotation, size, cutList, input.project ?? null, skip),
     },
     {
       name: "03-drilling-list.csv",

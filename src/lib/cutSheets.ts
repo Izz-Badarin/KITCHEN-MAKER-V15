@@ -226,6 +226,33 @@ function fmtSize(w: number, h: number): string {
  * - Frozen entry missing from current parts -> emit deleted warning.
  * - New / previously uncut parts -> included in uncutParts.
  */
+/** Canonical deterministic signature of parts marked Cut (skipNest). */
+export function skipNestSignature(skip: Record<string, boolean | undefined> | undefined | null): string {
+  if (!skip) return "";
+  return Object.keys(skip)
+    .filter((k) => Boolean(skip[k]))
+    .sort()
+    .join("|");
+}
+
+function buildIntentionallyCutPool(currentParts: Part[]): Map<string, number> {
+  const pool = new Map<string, number>();
+  for (const p of canonicalNestableParts(currentParts)) {
+    if (!p.skipNest || p.qty <= 0) continue;
+    const k = `${p.cabId}||${p.name}`;
+    pool.set(k, (pool.get(k) ?? 0) + p.qty);
+  }
+  return pool;
+}
+
+function consumeIntentionallyCut(pool: Map<string, number>, cabId: string, partName: string): boolean {
+  const k = `${cabId}||${partName}`;
+  const avail = pool.get(k) ?? 0;
+  if (avail <= 0) return false;
+  pool.set(k, avail - 1);
+  return true;
+}
+
 export function computeCutSheetDiff(
   currentParts: Part[],
   frozenSheets: FrozenCutSheet[],
@@ -241,6 +268,7 @@ export function computeCutSheetDiff(
       replacementKeys: [],
     };
   }
+  const intentionallyCutPool = buildIntentionallyCutPool(currentParts);
 
   const occs: PartOccurrence[] = [];
   for (const p of nestable) {
@@ -311,9 +339,14 @@ export function computeCutSheetDiff(
     }
   }
 
-  // Pass 3: deleted parts that were already cut
+  // Pass 3: deleted parts that were already cut (skip warnings for parts intentionally marked Cut)
   for (const fe of frozenEntries) {
     if (fe.matched) continue;
+    if (consumeIntentionallyCut(intentionallyCutPool, fe.entry.cabId, fe.entry.partName)) {
+      fe.matched = true;
+      matchedCutCount++;
+      continue;
+    }
     warnings.push({
       id: `del:${fe.sheet.sheetKey}:${fe.entry.instanceKey}`,
       kind: "deleted",
@@ -647,6 +680,7 @@ export function buildCabinetCutStatusSummaries(
   frozenSheets: FrozenCutSheet[] | undefined | null,
 ): CabinetCutStatusSummary[] {
   const nestable = canonicalNestableParts(currentParts).filter((p) => !p.skipNest && p.qty > 0);
+  const intentionallyCutPool = buildIntentionallyCutPool(currentParts);
   const frozen = frozenSheets ?? [];
 
   const occs: Array<{
@@ -793,10 +827,32 @@ export function buildCabinetCutStatusSummaries(
     }
   }
 
-  // Pass 3: deleted parts that remain on frozen cut sheets
+  // Pass 3: deleted parts that remain on frozen cut sheets (skip intentionally marked Cut parts)
   for (const fe of frozenEntries) {
     if (fe.matched) continue;
+    const isIntentionallyCut = consumeIntentionallyCut(intentionallyCutPool, fe.entry.cabId, fe.entry.partName);
     const bucket = ensureCab(fe.entry.cabId, fe.entry.cabName);
+    if (isIntentionallyCut) {
+      bucket.cutCount++;
+      const pKey = `cut|${fe.entry.partName}|${fe.entry.signature}|${fe.sheet.label}`;
+      const existing = bucket.grouped.get(pKey);
+      if (existing) {
+        existing.qty += 1;
+      } else {
+        bucket.grouped.set(pKey, {
+          key: pKey,
+          partName: fe.entry.partName,
+          status: "cut",
+          qty: 1,
+          material: fe.entry.material,
+          thickness: fe.entry.thickness,
+          w: fe.entry.w,
+          h: fe.entry.h,
+          sheetLabel: fe.sheet.label,
+        });
+      }
+      continue;
+    }
     bucket.deletedCount++;
     const pKey = `deleted-after-cut|${fe.entry.partName}|${fe.entry.signature}|${fe.sheet.label}`;
     const existing = bucket.grouped.get(pKey);
