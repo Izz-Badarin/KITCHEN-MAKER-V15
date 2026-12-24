@@ -447,6 +447,8 @@ export interface Cabinet {
   slotFromFront?: number | null;
   /** per-cabinet slot width override (mm) — null/undefined = global Settings.slotWidth */
   slotWidth?: number | null;
+  /** Auto-split backs larger than the usable sheet into two halves across the short axis (default true). */
+  splitBack?: boolean;
   /** CNC openings attached to matching generated panels; coordinates use each panel's pre-rotation lower-left origin. */
   cutouts?: CabinetCutout[];
   /**
@@ -840,6 +842,10 @@ export interface MachineToolProfile {
   /** Tracks one-time migration setting all 6mm bits to 12000 feed and all active bits to 9000 plunge. */
   feed6mm12000PlungeAll9000MigratedV1?: boolean;
   hingeT15MigratedV1?: boolean;
+  /** Optional CAM-only kerf/profile offset (mm, clamped -0.5..+0.5). Positive widens part cut slightly; negative trims tighter. */
+  kerfOffsetMm?: number;
+  /** Optional CAM-only hole diameter offset (mm, clamped -0.5..+0.5). Positive enlarges milled bores slightly; negative tightens fit. */
+  holeDiameterOffsetMm?: number;
 }
 
 export type CncController = "grbl" | "mach3" | "linuxcnc" | "syntec-atc" | "artcam-atc" | "iso-tap";
@@ -1175,6 +1181,10 @@ export interface Settings {
   remnantMinWidth?: number;
   /** Minimum remnant height (mm) when batch-saving detected remnants. */
   remnantMinHeight?: number;
+  /** Opt-in: deduct edge-band tape thickness from cut-list dimensions along banded edges (default false). */
+  edgeBandDeductionEnabled?: boolean;
+  /** Default edge-band tape thickness (mm) deducted per banded edge when enabled (default 1.0). */
+  edgeBandThicknessMm?: number;
 }
 
 export interface ManualSheetPlacement {

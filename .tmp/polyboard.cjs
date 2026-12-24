@@ -2064,7 +2064,11 @@ function migrateSettings(raw) {
     cutToolNumber: savedCncSimulation?.tooling4635MigratedV1 && typeof savedCncSimulation?.cutToolNumber === "number" && savedCncSimulation.cutToolNumber > 0 ? savedCncSimulation.cutToolNumber : void 0,
     shelfDrawerHoleToolChoice: "t4"
   };
+  base.edgeBandDeductionEnabled = base.edgeBandDeductionEnabled === true;
+  base.edgeBandThicknessMm = typeof base.edgeBandThicknessMm === "number" && Number.isFinite(base.edgeBandThicknessMm) && base.edgeBandThicknessMm >= 0 && base.edgeBandThicknessMm <= 5 ? Math.round(base.edgeBandThicknessMm * 100) / 100 : 1;
   for (const profile of base.machineProfiles) {
+    profile.kerfOffsetMm = typeof profile.kerfOffsetMm === "number" && Number.isFinite(profile.kerfOffsetMm) ? Math.max(-0.5, Math.min(0.5, Math.round(profile.kerfOffsetMm * 100) / 100)) : 0;
+    profile.holeDiameterOffsetMm = typeof profile.holeDiameterOffsetMm === "number" && Number.isFinite(profile.holeDiameterOffsetMm) ? Math.max(-0.5, Math.min(0.5, Math.round(profile.holeDiameterOffsetMm * 100) / 100)) : 0;
     let activeCutTool = profile.tools.find(
       (tool) => tool.toolNumber === profile.activeCutToolNumber && tool.enabled && tool.kind === "router"
     );
@@ -3053,6 +3057,7 @@ var stripIds = (c) => ({
   slot: c.slot ?? "none",
   slotFromFront: c.slotFromFront ?? null,
   slotWidth: c.slotWidth ?? null,
+  splitBack: c.splitBack ?? true,
   methodId: c.methodId ?? null,
   structureOverride: c.structureOverride ?? null,
   boxType: c.boxType ?? null,
@@ -4551,18 +4556,59 @@ function buildBody(cab, S, mk, T) {
     const backT = plyBack ? T : S.backThk;
     const modeNote = joint.backMode === "grooved" ? ` \xB7 grooved (+${joint.grooveDepthMm}mm dado)` : joint.backMode === "rabbeted" ? ` \xB7 rabbeted (+${joint.grooveDepthMm}mm)` : joint.backMode === "inset" ? " \xB7 inset" : "";
     if (backPlan.mode === "full") {
-      mk({
-        panelKey: "back",
-        name: "Back",
-        w: joint.backW,
-        h: joint.backH,
-        material: plyBack ? "plywood" : "back",
-        thickness: backT,
-        matId: cabinetPly.id,
-        grain: cabinetPly.solid !== true,
-        noRotate: true,
-        note: plyBack ? `full cabinet back \xB7 PLYWOOD ${backT}mm \xB7 follows ${cabinetPly.name}${cabinetPly.solid !== true ? " \xB7 grain locked" : ""}${modeNote}` : `full cabinet back \xB7 follows ${cabinetPly.name} \xB7 ${S.backThk}mm${cabinetPly.solid !== true ? " \xB7 grain locked" : ""}${modeNote}`
-      });
+      const backW = joint.backW;
+      const backH = joint.backH;
+      const backUsable = {
+        w: Math.max(100, (S.sheetW || 1220) - 2 * Math.max(0, S.sheetMargin || 0)),
+        h: Math.max(100, (S.sheetH || 2440) - 2 * Math.max(0, S.sheetMargin || 0))
+      };
+      const maxSheetDim = Math.max(backUsable.w, backUsable.h);
+      const minSheetDim = Math.min(backUsable.w, backUsable.h);
+      const fitsSheet = Math.max(backW, backH) <= maxSheetDim + 0.01 && Math.min(backW, backH) <= minSheetDim + 0.01;
+      const baseNote = plyBack ? `full cabinet back \xB7 PLYWOOD ${backT}mm \xB7 follows ${cabinetPly.name}${cabinetPly.solid !== true ? " \xB7 grain locked" : ""}${modeNote}` : `full cabinet back \xB7 follows ${cabinetPly.name} \xB7 ${S.backThk}mm${cabinetPly.solid !== true ? " \xB7 grain locked" : ""}${modeNote}`;
+      if (!fitsSheet && cab.splitBack !== false) {
+        const splitH = backH >= backW;
+        const halfA = splitH ? Math.round(backH / 2 * 10) / 10 : Math.round(backW / 2 * 10) / 10;
+        const halfB = splitH ? Math.round((backH - halfA) * 10) / 10 : Math.round((backW - halfA) * 10) / 10;
+        const jointAt = Math.round(halfA);
+        mk({
+          panelKey: "back:A",
+          name: "Back A",
+          w: splitH ? backW : halfA,
+          h: splitH ? halfA : backH,
+          material: plyBack ? "plywood" : "back",
+          thickness: backT,
+          matId: cabinetPly.id,
+          grain: cabinetPly.solid !== true,
+          noRotate: true,
+          note: `split back (1/2) \xB7 joint @ ${jointAt}mm \xB7 ${baseNote}`
+        });
+        mk({
+          panelKey: "back:B",
+          name: "Back B",
+          w: splitH ? backW : halfB,
+          h: splitH ? halfB : backH,
+          material: plyBack ? "plywood" : "back",
+          thickness: backT,
+          matId: cabinetPly.id,
+          grain: cabinetPly.solid !== true,
+          noRotate: true,
+          note: `split back (2/2) \xB7 joint @ ${jointAt}mm \xB7 ${baseNote}`
+        });
+      } else {
+        mk({
+          panelKey: "back",
+          name: "Back",
+          w: backW,
+          h: backH,
+          material: plyBack ? "plywood" : "back",
+          thickness: backT,
+          matId: cabinetPly.id,
+          grain: cabinetPly.solid !== true,
+          noRotate: true,
+          note: baseNote
+        });
+      }
     } else {
       for (const p of backPlan.panels) {
         mk({
@@ -4786,17 +4832,54 @@ function buildStackedBody(cab, S, mk, T) {
       const backT = plyBack ? T : S.backThk;
       const modeNote = joint.backMode === "grooved" ? ` \xB7 grooved (+${joint.grooveDepthMm}mm dado)` : joint.backMode === "rabbeted" ? ` \xB7 rabbeted (+${joint.grooveDepthMm}mm)` : joint.backMode === "inset" ? " \xB7 inset" : "";
       if (boxBackPlan.mode === "full") {
-        mk({
-          name: `Back${bTag}`,
-          w: joint.backW,
-          h: joint.backH,
-          material: plyBack ? "plywood" : "back",
-          thickness: backT,
-          matId: cabinetPly.id,
-          grain: cabinetPly.solid !== true,
-          noRotate: true,
-          note: plyBack ? `box ${bi + 1} back \xB7 PLYWOOD ${backT}mm \xB7 follows ${cabinetPly.name}${cabinetPly.solid !== true ? " \xB7 grain locked" : ""}${modeNote}` : `box ${bi + 1} back \xB7 follows ${cabinetPly.name}${cabinetPly.solid !== true ? " \xB7 grain locked" : ""}${modeNote}`
-        });
+        const backW = joint.backW;
+        const backH = joint.backH;
+        const backUsable = {
+          w: Math.max(100, (S.sheetW || 1220) - 2 * Math.max(0, S.sheetMargin || 0)),
+          h: Math.max(100, (S.sheetH || 2440) - 2 * Math.max(0, S.sheetMargin || 0))
+        };
+        const fitsSheet = Math.max(backW, backH) <= Math.max(backUsable.w, backUsable.h) + 0.01 && Math.min(backW, backH) <= Math.min(backUsable.w, backUsable.h) + 0.01;
+        const baseNote = plyBack ? `box ${bi + 1} back \xB7 PLYWOOD ${backT}mm \xB7 follows ${cabinetPly.name}${cabinetPly.solid !== true ? " \xB7 grain locked" : ""}${modeNote}` : `box ${bi + 1} back \xB7 follows ${cabinetPly.name}${cabinetPly.solid !== true ? " \xB7 grain locked" : ""}${modeNote}`;
+        if (!fitsSheet && cab.splitBack !== false) {
+          const splitH = backH >= backW;
+          const halfA = splitH ? Math.round(backH / 2 * 10) / 10 : Math.round(backW / 2 * 10) / 10;
+          const halfB = splitH ? Math.round((backH - halfA) * 10) / 10 : Math.round((backW - halfA) * 10) / 10;
+          const jointAt = Math.round(halfA);
+          mk({
+            name: `Back A${bTag}`,
+            w: splitH ? backW : halfA,
+            h: splitH ? halfA : backH,
+            material: plyBack ? "plywood" : "back",
+            thickness: backT,
+            matId: cabinetPly.id,
+            grain: cabinetPly.solid !== true,
+            noRotate: true,
+            note: `split back (1/2) \xB7 joint @ ${jointAt}mm \xB7 ${baseNote}`
+          });
+          mk({
+            name: `Back B${bTag}`,
+            w: splitH ? backW : halfB,
+            h: splitH ? halfB : backH,
+            material: plyBack ? "plywood" : "back",
+            thickness: backT,
+            matId: cabinetPly.id,
+            grain: cabinetPly.solid !== true,
+            noRotate: true,
+            note: `split back (2/2) \xB7 joint @ ${jointAt}mm \xB7 ${baseNote}`
+          });
+        } else {
+          mk({
+            name: `Back${bTag}`,
+            w: backW,
+            h: backH,
+            material: plyBack ? "plywood" : "back",
+            thickness: backT,
+            matId: cabinetPly.id,
+            grain: cabinetPly.solid !== true,
+            noRotate: true,
+            note: baseNote
+          });
+        }
       } else {
         for (const p of boxBackPlan.panels) {
           mk({
@@ -6439,7 +6522,17 @@ function applySizeOverrideToPart(p, so) {
 function allParts(cabs, S, ov = {}, panels = [], rot = {}, skip = {}, size = {}, cutList = {}) {
   const panelParts = generatePanelParts(panels, S).map(rotatePartOnce);
   const rotated = cabs.flatMap((c) => generateCabinetParts(c, S)).map(rotatePartOnce);
-  const out = applyGrain(applyManualRotation([...panelParts, ...rotated], rot), S, ov);
+  const outRaw = applyGrain(applyManualRotation([...panelParts, ...rotated], rot), S, ov);
+  const tapeThk = S.edgeBandDeductionEnabled === true && typeof S.edgeBandThicknessMm === "number" && Number.isFinite(S.edgeBandThicknessMm) && S.edgeBandThicknessMm > 0 ? Math.min(5, S.edgeBandThicknessMm) : 0;
+  const out = tapeThk <= 0 ? outRaw : outRaw.map((p) => {
+    const deductW = (p.band.left ? tapeThk : 0) + (p.band.right ? tapeThk : 0);
+    const deductH = (p.band.top ? tapeThk : 0) + (p.band.bottom ? tapeThk : 0);
+    if (deductW <= 0 && deductH <= 0) return p;
+    const nw = Math.max(10, Math.round((p.w - deductW) * 100) / 100);
+    const nh = Math.max(10, Math.round((p.h - deductH) * 100) / 100);
+    const tag = ` \xB7 cut \u2212${deductW > 0 ? `${Math.round(deductW * 10) / 10}W` : ""}${deductW > 0 && deductH > 0 ? "/" : ""}${deductH > 0 ? `${Math.round(deductH * 10) / 10}H` : ""} tape`;
+    return { ...p, w: nw, h: nh, note: `${p.note}${tag}` };
+  });
   if (Object.keys(skip).length === 0 && Object.keys(size).length === 0 && Object.keys(cutList).length === 0) return out;
   return out.map((p) => {
     let q = { ...p, canonicalId: canonicalPartId(p) };
@@ -6599,6 +6692,13 @@ function validateCabinet(c, S) {
         const { w: dw, h: dh } = doorDims(faceW, r3.h, col.door, S);
         if (dw < 130) out.push({ level: "warn", msg: `${label}: door leaf ${Math.round(dw)}mm wide (too narrow)` });
         if (dw > 620) out.push({ level: "warn", msg: `${label}: door leaf ${Math.round(dw)}mm wide (consider double)` });
+        if (col.door.material === "mdf") {
+          const maxMdfLong = Math.max(S.materialSheets?.mdf?.w ?? 1220, S.materialSheets?.mdf?.h ?? 3050, 3050) - 2 * Math.max(0, S.sheetMargin || 0);
+          const maxMdfShort = Math.min(S.materialSheets?.mdf?.w ?? 1220, S.materialSheets?.mdf?.h ?? 3050) - 2 * Math.max(0, S.sheetMargin || 0);
+          if (Math.max(dw, dh) > maxMdfLong + 0.5 || Math.min(dw, dh) > maxMdfShort + 0.5) {
+            out.push({ level: "warn", msg: `${label}: MDF door ${Math.round(dw)}\xD7${Math.round(dh)}mm exceeds max MDF sheet (${Math.round(maxMdfShort)}\xD7${Math.round(maxMdfLong)}mm usable)` });
+          }
+        }
         if (col.door.material !== "poly" && dh >= 900 && doorHingeCount(dh) < 3) out.push({ level: "warn", msg: `${label}: tall door needs 3 hinges` });
         if (col.door.material === "mdf") {
           const nH = effectiveHingeCount(col.door, dh);
@@ -6618,6 +6718,16 @@ function validateCabinet(c, S) {
       }
     });
   });
+  if (effectiveHasBack(c) && !stackOn(c)) {
+    const usableLong = Math.max(S.sheetW || 1220, S.sheetH || 2440) - 2 * Math.max(0, S.sheetMargin || 0);
+    const usableShort = Math.min(S.sheetW || 1220, S.sheetH || 2440) - 2 * Math.max(0, S.sheetMargin || 0);
+    if (Math.max(c.width, BH) > usableLong + 0.5 || Math.min(c.width, BH) > usableShort + 0.5) {
+      out.push({
+        level: "warn",
+        msg: c.splitBack !== false ? `Oversized back (${Math.round(c.width)}\xD7${Math.round(BH)}mm) will auto-split into Back A + Back B to fit sheet` : `Oversized back (${Math.round(c.width)}\xD7${Math.round(BH)}mm) exceeds usable sheet (${Math.round(usableShort)}\xD7${Math.round(usableLong)}mm) \u2014 enable Auto-Split Back`
+      });
+    }
+  }
   return out;
 }
 
@@ -12880,19 +12990,30 @@ function getCabinetTypePrintLabel(type) {
 // src/lib/export.ts
 var allParts2 = (c, S, ov = {}, panels = [], rot = {}, skip = {}, size = {}, cutList = {}) => allPartsMerged(c, S, ov, panels, rot, skip, size, cutList);
 var matLabel = (S, p) => partMatName(S, p);
-function elevationItems(cabs, panels) {
+function elevationItems(cabs, panels, settings) {
   const pos = layoutCabs(cabs);
   const ppos = panelPositions(cabs, panels);
   return [
-    ...pos.map((p) => ({
-      x: p.x,
-      w: p.cab.width,
-      h: p.cab.height,
-      lift: p.y,
-      label: p.cab.name + (p.cab.qty > 1 ? ` x${p.cab.qty}` : ""),
-      sub: `${p.cab.width}x${p.cab.height}x${p.cab.depth}`,
-      dashed: false
-    })),
+    ...pos.map((p) => {
+      const kick = settings ? kickH(p.cab, settings) : 0;
+      const bh = settings ? boxHeight(p.cab, settings) : p.cab.height;
+      const bThk = settings ? appliedBackThickness(p.cab, settings) : 0;
+      const fThk = settings ? appliedFrontThickness(p.cab, settings) : 0;
+      const totalD = settings ? totalCabinetDepth(p.cab, settings) : p.cab.depth;
+      const extras = [
+        kick > 0 ? `+kick ${kick}` : "",
+        bThk > 0 || fThk > 0 ? `(${totalD} tot)` : ""
+      ].filter(Boolean).join(" ");
+      return {
+        x: p.x,
+        w: p.cab.width,
+        h: p.cab.height,
+        lift: p.y,
+        label: p.cab.name + (p.cab.qty > 1 ? ` x${p.cab.qty}` : ""),
+        sub: settings ? `${p.cab.width}x${bh}x${p.cab.depth}${extras ? ` ${extras}` : ""}` : `${p.cab.width}x${p.cab.height}x${p.cab.depth}`,
+        dashed: false
+      };
+    }),
     ...ppos.map((p) => ({
       x: p.x,
       w: p.pn.w,
@@ -12922,8 +13043,8 @@ function chainDimSvg(pts, X, y) {
   }
   return s;
 }
-function frontElevationSvg(cabs, panels = []) {
-  const items = elevationItems(cabs, panels);
+function frontElevationSvg(cabs, panels = [], settings) {
+  const items = elevationItems(cabs, panels, settings);
   if (items.length === 0) return "";
   const minX = Math.min(...items.map((i) => i.x));
   const maxX = Math.max(...items.map((i) => i.x + i.w));
@@ -13585,7 +13706,9 @@ function generateToolpaths(part, toolInput, drillToolDiameter, toolOverrides) {
   const holeOverrideTool = findEnabledToolByNumber(profileObj, toolOverrides?.holeToolNumber, true);
   const drawerGrooveOverrideTool = findEnabledToolByNumber(profileObj, toolOverrides?.drawerGrooveToolNumber, false);
   const linearGrooveOverrideTool = findEnabledToolByNumber(profileObj, toolOverrides?.linearGrooveToolNumber, false);
-  const radius = toolDiameter / 2;
+  const kerfOffsetMm = profileObj && typeof profileObj.kerfOffsetMm === "number" && Number.isFinite(profileObj.kerfOffsetMm) ? Math.max(-0.5, Math.min(0.5, profileObj.kerfOffsetMm)) : 0;
+  const holeDiameterOffsetMm = profileObj && typeof profileObj.holeDiameterOffsetMm === "number" && Number.isFinite(profileObj.holeDiameterOffsetMm) ? Math.max(-0.5, Math.min(0.5, profileObj.holeDiameterOffsetMm)) : 0;
+  const radius = Math.max(0.1, toolDiameter / 2 + kerfOffsetMm);
   const boundary = part.shape === "poly" && part.outline.length >= 3 ? offsetPolygon(part.outline, radius) : rectanglePath(0, 0, part.w, part.h, radius);
   const paths = [];
   if (boundary) paths.push({ id: "part-profile", kind: "profile", stage: "profile", points: boundary, closed: true, toolNumber: cutTool.toolNumber, toolDiameter });
@@ -13622,7 +13745,8 @@ function generateToolpaths(part, toolInput, drillToolDiameter, toolOverrides) {
       return;
     }
     const holeTool = assignedHoleTool;
-    const pathRadius = (hole.dia - holeTool.diameter) / 2;
+    const effectiveHoleDia = Math.max(holeTool.diameter, hole.dia + holeDiameterOffsetMm);
+    const pathRadius = (effectiveHoleDia - holeTool.diameter) / 2;
     if (pathRadius > 0.1) {
       const laneSpacing = holeTool.diameter * stepoverPercent(holeTool) / 100;
       const radii = [];

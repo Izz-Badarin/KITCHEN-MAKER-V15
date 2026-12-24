@@ -1391,6 +1391,15 @@ export function EditTab({
                                   ? `Partial back · ${backPlan.enabledDivisions}/${backPlan.totalDivisions} divisions`
                                   : "No back · all divisions turned off"}
                             </div>
+                            <label className="inline-flex items-center gap-1.5 pt-0.5 cursor-pointer text-[10.5px] text-ink-300">
+                              <input
+                                type="checkbox"
+                                className="chk !h-3 !w-3"
+                                checked={cab.splitBack !== false}
+                                onChange={(e) => updateCabinet(cab.id, (c) => ({ ...c, splitBack: e.target.checked }))}
+                              />
+                              <span>Auto-split oversized back (A / B)</span>
+                            </label>
                           </div>
                         </PropRow>
                       );

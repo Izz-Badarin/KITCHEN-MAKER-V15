@@ -1194,20 +1194,62 @@ function buildBody(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
             ? " · inset"
             : "";
     if (backPlan.mode === "full") {
-      mk({
-        panelKey: "back",
-        name: "Back",
-        w: joint.backW,
-        h: joint.backH,
-        material: plyBack ? "plywood" : "back",
-        thickness: backT,
-        matId: cabinetPly.id,
-        grain: cabinetPly.solid !== true,
-        noRotate: true,
-        note: plyBack
-          ? `full cabinet back · PLYWOOD ${backT}mm · follows ${cabinetPly.name}${cabinetPly.solid !== true ? " · grain locked" : ""}${modeNote}`
-          : `full cabinet back · follows ${cabinetPly.name} · ${S.backThk}mm${cabinetPly.solid !== true ? " · grain locked" : ""}${modeNote}`,
-      });
+      const backW = joint.backW;
+      const backH = joint.backH;
+      const backUsable = {
+        w: Math.max(100, (S.sheetW || 1220) - 2 * Math.max(0, S.sheetMargin || 0)),
+        h: Math.max(100, (S.sheetH || 2440) - 2 * Math.max(0, S.sheetMargin || 0)),
+      };
+      const maxSheetDim = Math.max(backUsable.w, backUsable.h);
+      const minSheetDim = Math.min(backUsable.w, backUsable.h);
+      const fitsSheet =
+        (Math.max(backW, backH) <= maxSheetDim + 0.01 && Math.min(backW, backH) <= minSheetDim + 0.01);
+      const baseNote = plyBack
+        ? `full cabinet back · PLYWOOD ${backT}mm · follows ${cabinetPly.name}${cabinetPly.solid !== true ? " · grain locked" : ""}${modeNote}`
+        : `full cabinet back · follows ${cabinetPly.name} · ${S.backThk}mm${cabinetPly.solid !== true ? " · grain locked" : ""}${modeNote}`;
+      if (!fitsSheet && cab.splitBack !== false) {
+        const splitH = backH >= backW;
+        const halfA = splitH ? Math.round((backH / 2) * 10) / 10 : Math.round((backW / 2) * 10) / 10;
+        const halfB = splitH ? Math.round((backH - halfA) * 10) / 10 : Math.round((backW - halfA) * 10) / 10;
+        const jointAt = Math.round(halfA);
+        mk({
+          panelKey: "back:A",
+          name: "Back A",
+          w: splitH ? backW : halfA,
+          h: splitH ? halfA : backH,
+          material: plyBack ? "plywood" : "back",
+          thickness: backT,
+          matId: cabinetPly.id,
+          grain: cabinetPly.solid !== true,
+          noRotate: true,
+          note: `split back (1/2) · joint @ ${jointAt}mm · ${baseNote}`,
+        });
+        mk({
+          panelKey: "back:B",
+          name: "Back B",
+          w: splitH ? backW : halfB,
+          h: splitH ? halfB : backH,
+          material: plyBack ? "plywood" : "back",
+          thickness: backT,
+          matId: cabinetPly.id,
+          grain: cabinetPly.solid !== true,
+          noRotate: true,
+          note: `split back (2/2) · joint @ ${jointAt}mm · ${baseNote}`,
+        });
+      } else {
+        mk({
+          panelKey: "back",
+          name: "Back",
+          w: backW,
+          h: backH,
+          material: plyBack ? "plywood" : "back",
+          thickness: backT,
+          matId: cabinetPly.id,
+          grain: cabinetPly.solid !== true,
+          noRotate: true,
+          note: baseNote,
+        });
+      }
     } else {
       for (const p of backPlan.panels) {
         mk({
@@ -1477,19 +1519,58 @@ function buildStackedBody(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
               ? " · inset"
               : "";
       if (boxBackPlan.mode === "full") {
-        mk({
-          name: `Back${bTag}`,
-          w: joint.backW,
-          h: joint.backH,
-          material: plyBack ? "plywood" : "back",
-          thickness: backT,
-          matId: cabinetPly.id,
-          grain: cabinetPly.solid !== true,
-          noRotate: true,
-          note: plyBack
-            ? `box ${bi + 1} back · PLYWOOD ${backT}mm · follows ${cabinetPly.name}${cabinetPly.solid !== true ? " · grain locked" : ""}${modeNote}`
-            : `box ${bi + 1} back · follows ${cabinetPly.name}${cabinetPly.solid !== true ? " · grain locked" : ""}${modeNote}`,
-        });
+        const backW = joint.backW;
+        const backH = joint.backH;
+        const backUsable = {
+          w: Math.max(100, (S.sheetW || 1220) - 2 * Math.max(0, S.sheetMargin || 0)),
+          h: Math.max(100, (S.sheetH || 2440) - 2 * Math.max(0, S.sheetMargin || 0)),
+        };
+        const fitsSheet =
+          Math.max(backW, backH) <= Math.max(backUsable.w, backUsable.h) + 0.01 &&
+          Math.min(backW, backH) <= Math.min(backUsable.w, backUsable.h) + 0.01;
+        const baseNote = plyBack
+          ? `box ${bi + 1} back · PLYWOOD ${backT}mm · follows ${cabinetPly.name}${cabinetPly.solid !== true ? " · grain locked" : ""}${modeNote}`
+          : `box ${bi + 1} back · follows ${cabinetPly.name}${cabinetPly.solid !== true ? " · grain locked" : ""}${modeNote}`;
+        if (!fitsSheet && cab.splitBack !== false) {
+          const splitH = backH >= backW;
+          const halfA = splitH ? Math.round((backH / 2) * 10) / 10 : Math.round((backW / 2) * 10) / 10;
+          const halfB = splitH ? Math.round((backH - halfA) * 10) / 10 : Math.round((backW - halfA) * 10) / 10;
+          const jointAt = Math.round(halfA);
+          mk({
+            name: `Back A${bTag}`,
+            w: splitH ? backW : halfA,
+            h: splitH ? halfA : backH,
+            material: plyBack ? "plywood" : "back",
+            thickness: backT,
+            matId: cabinetPly.id,
+            grain: cabinetPly.solid !== true,
+            noRotate: true,
+            note: `split back (1/2) · joint @ ${jointAt}mm · ${baseNote}`,
+          });
+          mk({
+            name: `Back B${bTag}`,
+            w: splitH ? backW : halfB,
+            h: splitH ? halfB : backH,
+            material: plyBack ? "plywood" : "back",
+            thickness: backT,
+            matId: cabinetPly.id,
+            grain: cabinetPly.solid !== true,
+            noRotate: true,
+            note: `split back (2/2) · joint @ ${jointAt}mm · ${baseNote}`,
+          });
+        } else {
+          mk({
+            name: `Back${bTag}`,
+            w: backW,
+            h: backH,
+            material: plyBack ? "plywood" : "back",
+            thickness: backT,
+            matId: cabinetPly.id,
+            grain: cabinetPly.solid !== true,
+            noRotate: true,
+            note: baseNote,
+          });
+        }
       } else {
         for (const p of boxBackPlan.panels) {
           mk({
@@ -3655,7 +3736,25 @@ export function allParts(
   // manual cut-list 90° rotation goes BEFORE grain lock and merging, so every
   // downstream consumer (cut list merge, nesting, DXF, drilling, reports)
   // sees the rotated piece exactly as the user chose it
-  const out = applyGrain(applyManualRotation([...panelParts, ...rotated], rot), S, ov);
+  const outRaw = applyGrain(applyManualRotation([...panelParts, ...rotated], rot), S, ov);
+  const tapeThk =
+    S.edgeBandDeductionEnabled === true &&
+    typeof S.edgeBandThicknessMm === "number" &&
+    Number.isFinite(S.edgeBandThicknessMm) &&
+    S.edgeBandThicknessMm > 0
+      ? Math.min(5, S.edgeBandThicknessMm)
+      : 0;
+  const out = tapeThk <= 0
+    ? outRaw
+    : outRaw.map((p) => {
+        const deductW = (p.band.left ? tapeThk : 0) + (p.band.right ? tapeThk : 0);
+        const deductH = (p.band.top ? tapeThk : 0) + (p.band.bottom ? tapeThk : 0);
+        if (deductW <= 0 && deductH <= 0) return p;
+        const nw = Math.max(10, Math.round((p.w - deductW) * 100) / 100);
+        const nh = Math.max(10, Math.round((p.h - deductH) * 100) / 100);
+        const tag = ` · cut −${deductW > 0 ? `${Math.round(deductW * 10) / 10}W` : ""}${deductW > 0 && deductH > 0 ? "/" : ""}${deductH > 0 ? `${Math.round(deductH * 10) / 10}H` : ""} tape`;
+        return { ...p, w: nw, h: nh, note: `${p.note}${tag}` };
+      });
   if (Object.keys(skip).length === 0 && Object.keys(size).length === 0 && Object.keys(cutList).length === 0) return out;
   return out.map((p) => {
     // canonicalId is the STABLE pre-override id — captured before the size
@@ -3925,6 +4024,13 @@ export function validateCabinet(c: Cabinet, S: Settings): { level: "err" | "warn
         const { w: dw, h: dh } = doorDims(faceW, r.h, col.door, S);
         if (dw < 130) out.push({ level: "warn", msg: `${label}: door leaf ${Math.round(dw)}mm wide (too narrow)` });
         if (dw > 620) out.push({ level: "warn", msg: `${label}: door leaf ${Math.round(dw)}mm wide (consider double)` });
+        if (col.door.material === "mdf") {
+          const maxMdfLong = Math.max(S.materialSheets?.mdf?.w ?? 1220, S.materialSheets?.mdf?.h ?? 3050, 3050) - 2 * Math.max(0, S.sheetMargin || 0);
+          const maxMdfShort = Math.min(S.materialSheets?.mdf?.w ?? 1220, S.materialSheets?.mdf?.h ?? 3050) - 2 * Math.max(0, S.sheetMargin || 0);
+          if (Math.max(dw, dh) > maxMdfLong + 0.5 || Math.min(dw, dh) > maxMdfShort + 0.5) {
+            out.push({ level: "warn", msg: `${label}: MDF door ${Math.round(dw)}×${Math.round(dh)}mm exceeds max MDF sheet (${Math.round(maxMdfShort)}×${Math.round(maxMdfLong)}mm usable)` });
+          }
+        }
         if (col.door.material !== "poly" && dh >= 900 && doorHingeCount(dh) < 3) out.push({ level: "warn", msg: `${label}: tall door needs 3 hinges` });
         if (col.door.material === "mdf") {
           const nH = effectiveHingeCount(col.door, dh);
@@ -3944,5 +4050,17 @@ export function validateCabinet(c: Cabinet, S: Settings): { level: "err" | "warn
       }
     });
   });
+  if (effectiveHasBack(c) && !stackOn(c)) {
+    const usableLong = Math.max(S.sheetW || 1220, S.sheetH || 2440) - 2 * Math.max(0, S.sheetMargin || 0);
+    const usableShort = Math.min(S.sheetW || 1220, S.sheetH || 2440) - 2 * Math.max(0, S.sheetMargin || 0);
+    if (Math.max(c.width, BH) > usableLong + 0.5 || Math.min(c.width, BH) > usableShort + 0.5) {
+      out.push({
+        level: "warn",
+        msg: c.splitBack !== false
+          ? `Oversized back (${Math.round(c.width)}×${Math.round(BH)}mm) will auto-split into Back A + Back B to fit sheet`
+          : `Oversized back (${Math.round(c.width)}×${Math.round(BH)}mm) exceeds usable sheet (${Math.round(usableShort)}×${Math.round(usableLong)}mm) — enable Auto-Split Back`,
+      });
+    }
+  }
   return out;
 }

@@ -303,7 +303,15 @@ export function generateToolpaths(
   const holeOverrideTool = findEnabledToolByNumber(profileObj, toolOverrides?.holeToolNumber, true);
   const drawerGrooveOverrideTool = findEnabledToolByNumber(profileObj, toolOverrides?.drawerGrooveToolNumber, false);
   const linearGrooveOverrideTool = findEnabledToolByNumber(profileObj, toolOverrides?.linearGrooveToolNumber, false);
-  const radius = toolDiameter / 2;
+  const kerfOffsetMm =
+    profileObj && typeof profileObj.kerfOffsetMm === "number" && Number.isFinite(profileObj.kerfOffsetMm)
+      ? Math.max(-0.5, Math.min(0.5, profileObj.kerfOffsetMm))
+      : 0;
+  const holeDiameterOffsetMm =
+    profileObj && typeof profileObj.holeDiameterOffsetMm === "number" && Number.isFinite(profileObj.holeDiameterOffsetMm)
+      ? Math.max(-0.5, Math.min(0.5, profileObj.holeDiameterOffsetMm))
+      : 0;
+  const radius = Math.max(0.1, toolDiameter / 2 + kerfOffsetMm);
   const boundary = part.shape === "poly" && part.outline.length >= 3
     ? offsetPolygon(part.outline, radius)
     : rectanglePath(0, 0, part.w, part.h, radius);
@@ -364,7 +372,8 @@ export function generateToolpaths(
       return;
     }
     const holeTool = assignedHoleTool;
-    const pathRadius = (hole.dia - holeTool.diameter) / 2;
+    const effectiveHoleDia = Math.max(holeTool.diameter, hole.dia + holeDiameterOffsetMm);
+    const pathRadius = (effectiveHoleDia - holeTool.diameter) / 2;
     if (pathRadius > 0.1) {
       const laneSpacing = holeTool.diameter * stepoverPercent(holeTool) / 100;
       const radii: number[] = [];

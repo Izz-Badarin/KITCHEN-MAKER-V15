@@ -2296,6 +2296,21 @@ export function CncViewportCanvas({
                       const [gaX, gaY] = sxy(...partLocalToSheet(placed, margin, g.x1, g.y1));
                       const [gbX, gbY] = sxy(...partLocalToSheet(placed, margin, g.x2, g.y2));
                       const gLen = Math.hypot(g.x2 - g.x1, g.y2 - g.y1);
+                      const isHoriz = Math.abs(g.x2 - g.x1) >= Math.abs(g.y2 - g.y1);
+                      const tips: Array<[number, number, number, number]> = [];
+                      if (isHoriz) {
+                        const minX = Math.min(g.x1, g.x2);
+                        const maxX = Math.max(g.x1, g.x2);
+                        const ym = (g.y1 + g.y2) / 2;
+                        if (minX < -0.05) tips.push([minX, ym, 0, ym]);
+                        if (maxX > placed.part.w + 0.05) tips.push([placed.part.w, ym, maxX, ym]);
+                      } else {
+                        const minY = Math.min(g.y1, g.y2);
+                        const maxY = Math.max(g.y1, g.y2);
+                        const xm = (g.x1 + g.x2) / 2;
+                        if (minY < -0.05) tips.push([xm, minY, xm, 0]);
+                        if (maxY > placed.part.h + 0.05) tips.push([xm, placed.part.h, xm, maxY]);
+                      }
                       return (
                         <g
                           key={`g-${gi}`}
@@ -2314,6 +2329,24 @@ export function CncViewportCanvas({
                             strokeWidth={Math.max(2 * uiScale, g.width * baseScale)}
                             strokeLinecap="round"
                           />
+                          {tips.map(([tx1, ty1, tx2, ty2], ti) => {
+                            const [ox1, oy1] = sxy(...partLocalToSheet(placed, margin, tx1, ty1));
+                            const [ox2, oy2] = sxy(...partLocalToSheet(placed, margin, tx2, ty2));
+                            return (
+                              <line
+                                key={`oh-${ti}`}
+                                x1={ox1}
+                                y1={oy1}
+                                x2={ox2}
+                                y2={oy2}
+                                stroke="#f59e0b"
+                                strokeOpacity={0.95}
+                                strokeWidth={Math.max(1.8 * uiScale, 2.2 * uiScale)}
+                                strokeDasharray={`${3 * uiScale} ${2 * uiScale}`}
+                                pointerEvents="none"
+                              />
+                            );
+                          })}
                           {effPxPerMm >= 1.1 && (
                             <text
                               x={(gaX + gbX) / 2}

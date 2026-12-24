@@ -18,6 +18,10 @@ import {
   effectiveHingeCount,
   hingeCupYs,
   kickH as modelKickH,
+  boxHeight as modelBoxHeight,
+  appliedBackThickness as modelAppliedBackThk,
+  appliedFrontThickness as modelAppliedFrontThk,
+  totalCabinetDepth as modelTotalDepth,
   stackOn as modelStackOn,
   stackedHeights as modelStackedHeights,
   railShelfYs,
@@ -105,7 +109,14 @@ function explodedCabinetSvg(cab: Cabinet, S: Settings, grain: GrainOverrides, ro
 
   let out = `<svg xmlns="http://www.w3.org/2000/svg" width="${VW}" height="${H}" viewBox="0 0 ${VW} ${H}" font-family="Arial, Helvetica, sans-serif">`;
   out += `<rect width="${VW}" height="${H}" fill="#ffffff"/>`;
-  out += `<text x="${VW / 2}" y="26" font-size="15" font-weight="700" text-anchor="middle" fill="#111">${escH(cab.name)} – Exploded Parts Layout – ${cab.width}×${cab.height}×${cab.depth}</text>`;
+  const bh = modelBoxHeight(cab, S);
+  const kick = modelKickH(cab, S);
+  const bThk = modelAppliedBackThk(cab, S);
+  const fThk = modelAppliedFrontThk(cab, S);
+  const totalD = modelTotalDepth(cab, S);
+  const depthExtra = bThk > 0 || fThk > 0 ? ` (${totalD}mm tot: ${cab.depth}${bThk > 0 ? `+${bThk}B` : ""}${fThk > 0 ? `+${fThk}F` : ""})` : "";
+  const kickExtra = kick > 0 ? ` + kick ${kick}` : "";
+  out += `<text x="${VW / 2}" y="26" font-size="15" font-weight="700" text-anchor="middle" fill="#111">${escH(cab.name)} – Exploded Parts Layout – ${cab.width}×${bh}×${cab.depth}${kickExtra}${depthExtra}</text>`;
   const manualCount = parts.filter((p) => p.note.includes("manual 90°")).reduce((a, p) => a + p.qty, 0);
   out += `<text x="${VW / 2}" y="42" font-size="10" text-anchor="middle" fill="#666">${parts.length} part types · ${totalQty} pieces · ${totalArea.toFixed(2)} m² – drawn at 1:${f2(1 / sc)} from the real cut list (same rotation as DXF)${manualCount ? ` · ${manualCount} manually rotated 90°` : ""}</text>`;
 
@@ -1068,14 +1079,14 @@ export function explodedReportHtml(
     <div class="card"><div class="v">${allMerged.reduce((a,p)=>a+p.holes.length*p.qty,0)}</div><div class="l">Holes</div><div class="small">${banding.length} banding mats</div></div>
   </div>`;
 
-  const overallFront = frontElevationSvg(cabinets, panels);
+  const overallFront = frontElevationSvg(cabinets, panels, settings);
   const screenshotHtml = opts.screenshotDataUrl
     ? `<div class="shot"><img src="${opts.screenshotDataUrl}" alt="3D view"/><div class="small">3D iso view – ${escH(nowStr)}</div></div>`
     : `<div class="card" style="text-align:center;padding:14px"><b>3D screenshot not included</b><br/><span class="small">Go to 3D View → PNG (top bar). The app saves last screenshot in localStorage <code>cnc-last-3d-png</code>. Then re-open Exploded Report.</span></div>`;
 
   // per-cabinet sections
   const perCabSections = cabinets.map((cab, idx)=>{
-    const cabFront = frontElevationSvg([cab], []);
+    const cabFront = frontElevationSvg([cab], [], settings);
     const explodedSvg = explodedCabinetSvg(cab, settings, grain, rot);
     const openSvg = openDoorViewSvg(cab, settings);
     const drillL = drillingMapSvg(cab, settings, 'L', grain, rot);
@@ -1109,9 +1120,16 @@ export function explodedReportHtml(
     const totalCabParts = parts.reduce((a,p)=>a+p.qty,0);
     const totalCabArea = parts.reduce((a,p)=>a+(p.w*p.h*p.qty)/1e6,0);
 
+    const bh = modelBoxHeight(cab, settings);
+    const kick = modelKickH(cab, settings);
+    const bThk = modelAppliedBackThk(cab, settings);
+    const fThk = modelAppliedFrontThk(cab, settings);
+    const totalD = modelTotalDepth(cab, settings);
+    const depthMeta = bThk > 0 || fThk > 0 ? ` (${totalD} tot: ${cab.depth}${bThk > 0 ? `+${bThk}B` : ""}${fThk > 0 ? `+${fThk}F` : ""})` : "";
+    const kickMeta = kick > 0 ? ` + kick ${kick}` : "";
     return `
     <div class="page" id="cab-${cab.id}">
-      <h2>Cabinet ${idx+1}/${cabinets.length} – ${escH(cab.name)} – ${cab.width}×${cab.height}×${cab.depth} – ${escH(cab.type)} – Qty ${cab.qty}</h2>
+      <h2>Cabinet ${idx+1}/${cabinets.length} – ${escH(cab.name)} – ${cab.width}×${bh}×${cab.depth}${kickMeta}${depthMeta} – ${escH(cab.type)} – Qty ${cab.qty}</h2>
       <div class="card small">Plywood: ${escH(matLabel(settings,{material:'plywood', matId:cab.matId??undefined}))} · ${cab.hasToeKick?'kick':'no-kick'} · ${cab.hasBack===false?'no-back':'back'} · ${cab.hasFronts===false?'no-fronts':'fronts'} · ${modelStackOn(cab)?'stacked '+modelStackedHeights(cab).join('+')+'mm':'single box'} · ${cab.slot && cab.slot!=='none'?'slot '+cab.slot+' '+ (cab.slotFromFront ?? settings.slotFromFront)+'mm':''}</div>
       ${kpis}
       <div style="margin-top:10px">

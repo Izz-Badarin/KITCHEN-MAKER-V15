@@ -1,4 +1,4 @@
-import { Plus, RotateCcw, Save, Settings2, Palette, Trash2, MoveVertical, Sparkles, HardDrive, ShieldCheck, WifiOff, Download, Trash, Upload, Users as UsersIcon, UserRound, Search, X, ChevronDown, CircleCheck, CircleAlert, Wrench, Check, Pencil } from "lucide-react";
+import { Plus, RotateCcw, Save, Settings2, Palette, Trash2, MoveVertical, Sparkles, HardDrive, ShieldCheck, WifiOff, Download, Trash, Upload, Users as UsersIcon, UserRound, Search, X, ChevronDown, CircleCheck, CircleAlert, Wrench, Check, Pencil, Ruler, Tags } from "lucide-react";
 import { useState, useEffect, useRef, type ChangeEvent, type FormEvent } from "react";
 import type { CncController, MachineToolProfile, MachineToolSlot, NewUserSetupParams, PlywoodMaterial, Settings, User } from "../types";
 import { DEFAULT_SETTINGS, DEFAULT_PLY_ID, AVAILABLE_DRAWER_DEPTHS, SETTINGS_META, defaultPlyMaterials, gapForCutBit, plyMaterialsOf, uid, SETTINGS_VERSION, updateSlideHolePattern, validateSettings } from "../lib/defaults";
@@ -9,7 +9,7 @@ import { userStorageKey } from "../lib/users";
 import { UserSelectModal } from "../components/UserSelectModal";
 import { DrawerHardwareCard } from "../components/DrawerHardwareCard";
 import { LabelTemplateDesigner } from "../components/LabelTemplateDesigner";
-import { Tags } from "lucide-react";
+import { ShopStandardsModal } from "../components/ShopStandardsModal";
 import { ATC_MM_PER_SECOND_TO_MM_PER_MINUTE, ATC_OPERATION_TOOLING_RULES_ID, ATC_T4_CUT_TOOL_NUMBER, ATC_TDB_GROUP_NOTES, ATC_TDB_TOOL_LIBRARY_ID, MIN_CNC_FEED_RATE, MIN_CNC_PLUNGE_RATE, createSyntecAtcProfile } from "../lib/atcTools";
 import { ARTCAM_TDB_TOOL_LIBRARY_ID, createArtcamTdbProfile, parseArtcamTdb, type ArtcamTdbGroup } from "../lib/artcamTdb";
 import { cncProgramFormatLabel } from "../lib/gcode";
@@ -62,6 +62,7 @@ export function SettingsTab({
   const [selectedTdbGroup, setSelectedTdbGroup] = useState("");
   const [tdbFileName, setTdbFileName] = useState("");
   const [tdbImportMessage, setTdbImportMessage] = useState("");
+  const [standardsOpen, setStandardsOpen] = useState(false);
   const groups = [...new Set(SETTINGS_META.map((m) => m.group))];
   const activeUser = users?.find((user) => user.id === activeUserId);
   const settingsIssues = validateSettings(settings);
@@ -312,6 +313,9 @@ export function SettingsTab({
                 {saveResult.message}
               </span>
             )}
+            <Btn size="sm" onClick={() => setStandardsOpen(true)} title="View side-by-side shop drilling, groove, and calibration standards">
+              <Ruler size={13} /> Standards
+            </Btn>
             <Btn size="sm" variant="primary" onClick={save} disabled={blockingIssues.length > 0} title={blockingIssues.length ? "Correct settings errors before saving" : "Save the active user's settings and project now"}><Save size={13} /> Save now</Btn>
           </div>
         </div>
@@ -780,24 +784,66 @@ export function SettingsTab({
                 </>
               )}
               {!query && g === "Materials" && (
-                <Field label="Default MDF finish (doors & covers)">
-                  <div className="flex gap-2">
-                    {(["white", "oak"] as const).map((f) => (
-                      <button
-                        key={f}
-                        type="button"
-                        className={`flex-1 rounded-[4px] px-2 py-1.5 text-[12px] font-semibold capitalize transition-colors ${
-                          (settings.mdfFinish ?? "white") === f
-                            ? "bg-sky-600 text-white dark:bg-sky-400 dark:text-slate-950"
-                            : "border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#09101a] text-ink-300 hover:text-ink-100"
-                        }`}
-                        onClick={() => setSettings({ ...settings, mdfFinish: f })}
-                      >
-                        {f === "oak" ? "Oak (banded)" : "White (no banding)"}
-                      </button>
-                    ))}
-                  </div>
-                </Field>
+                <>
+                  <Field label="Default MDF finish (doors & covers)">
+                    <div className="flex gap-2">
+                      {(["white", "oak"] as const).map((f) => (
+                        <button
+                          key={f}
+                          type="button"
+                          className={`flex-1 rounded-[4px] px-2 py-1.5 text-[12px] font-semibold capitalize transition-colors ${
+                            (settings.mdfFinish ?? "white") === f
+                              ? "bg-sky-600 text-white dark:bg-sky-400 dark:text-slate-950"
+                              : "border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#09101a] text-ink-300 hover:text-ink-100"
+                          }`}
+                          onClick={() => setSettings({ ...settings, mdfFinish: f })}
+                        >
+                          {f === "oak" ? "Oak (banded)" : "White (no banding)"}
+                        </button>
+                      ))}
+                    </div>
+                  </Field>
+                  <Field label="Edge-band tape deduction (cut list)">
+                    <div className="space-y-2">
+                      <label className="inline-flex items-center gap-2 text-[11.5px] text-ink-200 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          className="chk"
+                          checked={Boolean(settings.edgeBandDeductionEnabled)}
+                          onChange={(e) => setSettings({ ...settings, edgeBandDeductionEnabled: e.target.checked })}
+                        />
+                        <span>Deduct tape thickness from banded cut edges</span>
+                      </label>
+                      {settings.edgeBandDeductionEnabled && (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {[0.4, 0.8, 1.0, 2.0].map((t) => (
+                            <button
+                              key={t}
+                              type="button"
+                              onClick={() => setSettings({ ...settings, edgeBandThicknessMm: t })}
+                              className={`rounded-[4px] px-2 py-1 font-mono text-[11px] font-semibold transition-colors ${
+                                (settings.edgeBandThicknessMm ?? 1) === t
+                                  ? "bg-sky-600 text-white dark:bg-sky-400 dark:text-slate-950"
+                                  : "border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#09101a] text-ink-300 hover:text-ink-100"
+                              }`}
+                            >
+                              {t.toFixed(1)}mm
+                            </button>
+                          ))}
+                          <div className="w-[82px]">
+                            <Num
+                              value={settings.edgeBandThicknessMm ?? 1}
+                              min={0}
+                              max={5}
+                              step={0.1}
+                              onChange={(v) => setSettings({ ...settings, edgeBandThicknessMm: Math.max(0, Math.min(5, Math.round(v * 100) / 100)) })}
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </Field>
+                </>
               )}
             </div>
           </details>
@@ -1252,6 +1298,12 @@ export function SettingsTab({
 
       <div id="settings-storage" className="scroll-mt-24"><OfflineStoragePanel userId={activeUserId} onSaveCurrent={onSaveSettings} /></div>
       </div>}
+      <ShopStandardsModal
+        open={standardsOpen}
+        onClose={() => setStandardsOpen(false)}
+        settings={settings}
+        activeUserName={activeUser?.name}
+      />
     </div>
   );
 }

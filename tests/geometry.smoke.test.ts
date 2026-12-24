@@ -18,6 +18,8 @@ import { reNestUnlockedPartsOnSheet } from "../src/lib/camEngine";
 import { cncSheetDefaultStartNodes } from "../src/lib/gcode";
 import { createIzzat12ToolPreset, createQarnawi20ToolPreset, safeMarginForCutBit } from "../src/lib/atcTools";
 import { IZZAT_METHOD_ID, QARNAWI_METHOD_ID } from "../src/lib/polyboard";
+import { generateToolpaths } from "../src/lib/toolpath";
+import { runCncValidation } from "../src/lib/cncValidation";
 
 /* Node has no DOM — scene.ts bakes textures / label sprites on a 2D canvas.
  * A minimal stub keeps those code paths alive in the smoke suite. */
@@ -237,8 +239,9 @@ const S: Settings = { ...DEFAULT_SETTINGS };
   const skipId = canonicalPartId(base[0]);
   const skipped = allParts([c], S, {}, [], {}, { [skipId]: true });
   check("skipNest: flag attached", skipped[0].skipNest === true, skipped[0].name);
-  const allNest = nestParts(base, S);
-  const skipNestG = nestParts(skipped, S);
+  const noSpareS: Settings = { ...S, spareKickFillEnabled: false };
+  const allNest = nestParts(base, noSpareS);
+  const skipNestG = nestParts(skipped, noSpareS);
   const allQty = allNest.reduce((a, g) => a + g.partCount, 0);
   const skipQty = skipNestG.reduce((a, g) => a + g.partCount, 0);
   check("skipNest: nesting drops the unchecked part", allQty - skipQty === base[0].qty, "all=" + allQty + " skip=" + skipQty);
@@ -1076,7 +1079,8 @@ const S: Settings = { ...DEFAULT_SETTINGS };
     return hit!;
   };
   const D = carcassDepth(c, S);
-  const frontWorldZ = -c.depth + S.mdfThk + D + S.mdfThk / 2 + S.doorGap;
+  // Pure-carcass depth rule: carcass spans [-c.depth .. -c.depth + D], so front overlay sits at -c.depth + D + mdfThk/2 + doorGap
+  const frontWorldZ = -c.depth + D + S.mdfThk / 2 + S.doorGap;
   const vis = findMdfFront(bg);
   const visZ = vis.getWorldPosition(new THREE.Vector3()).z;
   check("3D visible drawer MDF front sits ON the front face",
@@ -1958,6 +1962,7 @@ const overrideRoundTrip = (async () => {
     sheetMargin: 4.01,
     partClearance: 4.01,
     grainLock: false,
+    spareKickFillEnabled: false,
   };
   const roomyParts: Part[] = [
     { id: "rm-1", cabId: "cab-rm", cabName: "T", name: "Side", material: "plywood", thickness: 18, w: 560, h: 720, qty: 2, band: [0, 0, 0, 0], holes: [], grooves: [] },
@@ -1996,6 +2001,132 @@ const overrideRoundTrip = (async () => {
   check("Tight 6mm sheet never adds a new sheet", tightNest.sheets.length === 1 && tightNest.unplaced === 0, JSON.stringify({ sheets: tightNest.sheets.length, unplaced: tightNest.unplaced }));
   const tightShift = computeSafeWholeSheetShift(tightNest.sheets[0], tightS, NEST_SHIFT_HEADROOM_MM, NEST_SHIFT_HEADROOM_MM);
   check("Tight 6mm sheet clamps shift to available slack (< 1mm)", tightShift.dx < 1 && tightShift.dy < 1, JSON.stringify(tightShift));
+}
+
+// 17. Plan 2 precision enhancements: CAM calibration offsets, edge-band deduction, oversized back split, CNC overhang warning
+{
+  // (a) Per-machine kerf & hole Ø offsets (CAM-only, nominal part untouched)
+  const testPart: Part = {
+    id: "cal-1",
+    cabId: "cab-cal",
+    cabName: "Cal",
+    name: "Cal Side",
+    material: "plywood",
+    thickness: 18,
+    w: 500,
+    h: 700,
+    qty: 1,
+    band: [0, 0, 0, 0],
+    holes: [{ x: 50, y: 50, dia: 4.9, depth: 12, kind: "shelf" }],
+    grooves: [],
+  };
+  const baseProf = createIzzat12ToolPreset();
+  const calProf = { ...baseProf, kerfOffsetMm: 0.25, holeDiameterOffsetMm: 0.2 };
+  const baseTp = generateToolpaths(testPart, baseProf);
+  const calTp = generateToolpaths(testPart, calProf);
+  const baseOuter = baseTp.find((t) => t.kind === "profile")?.points ?? [];
+  const calOuter = calTp.find((t) => t.kind === "profile")?.points ?? [];
+  const baseMinX = Math.min(...baseOuter.map((p) => p[0]));
+  const calMinX = Math.min(...calOuter.map((p) => p[0]));
+  check("CAM kerfOffsetMm shifts profile toolpath by -0.25mm without mutating part", Math.abs(calMinX - (baseMinX - 0.25)) < 1e-3 && testPart.w === 500, `base=${baseMinX} cal=${calMinX}`);
+  const baseHole = baseTp.find((t) => t.kind === "hole");
+  const calHole = calTp.find((t) => t.kind === "hole");
+  check("CAM holeDiameterOffsetMm widens hole pocket radius by +0.1mm", !!baseHole && !!calHole && Math.abs((calHole.radius ?? 0) - ((baseHole.radius ?? 0) + 0.1)) < 1e-3, `base=${baseHole?.radius} cal=${calHole?.radius}`);
+
+  // (b) Opt-in edge-band cut deduction
+  const bandCab = makeCabinet("base", 600, 720, 560, "BandTest");
+  const nomParts = allParts([bandCab], { ...DEFAULT_SETTINGS, edgeBandDeductionEnabled: false });
+  const dedParts = allParts([bandCab], { ...DEFAULT_SETTINGS, edgeBandDeductionEnabled: true, edgeBandThicknessMm: 1 });
+  const nomShelf = nomParts.find((p) => p.band && (p.band.left || p.band.right || p.band.top || p.band.bottom));
+  const dedShelf = dedParts.find((p) => p.name === nomShelf?.name);
+  if (nomShelf && dedShelf) {
+    const expW = nomShelf.w - ((nomShelf.band.left ? 1 : 0) + (nomShelf.band.right ? 1 : 0));
+    const expH = nomShelf.h - ((nomShelf.band.top ? 1 : 0) + (nomShelf.band.bottom ? 1 : 0));
+    check("Edge-band deduction trims only banded cut edges", Math.abs(dedShelf.w - expW) < 1e-3 && Math.abs(dedShelf.h - expH) < 1e-3, `nom=${nomShelf.w}x${nomShelf.h} ded=${dedShelf.w}x${dedShelf.h}`);
+  }
+
+  // (c) Oversized back auto-split ON vs OFF warning
+  const tallCab = makeCabinet("tall", 1400, 2600, 560, "BigBack");
+  tallCab.hasBack = true;
+  tallCab.splitBack = true;
+  const splitParts = allParts([tallCab], DEFAULT_SETTINGS);
+  const splitBacks = splitParts.filter((p) => p.material === "back");
+  check("Oversized back auto-splits into Back A and Back B", splitBacks.length >= 2 && splitBacks.some((p) => p.name.includes("Back A")) && splitBacks.some((p) => p.name.includes("Back B")), splitBacks.map((p) => p.name).join(", "));
+  const noSplitCab = { ...tallCab, splitBack: false };
+  const warnList = validateCabinet(noSplitCab, DEFAULT_SETTINGS);
+  check("Oversized back emits warning when splitBack is false", warnList.some((m) => m.msg.toLowerCase().includes("auto-split")), warnList.map((m) => m.msg).join(" | "));
+
+  // (d) CNC overhang collision warning on sheet edge + neighbor
+  const slotPart: Part = {
+    id: "oh-1",
+    cabId: "cab-oh",
+    cabName: "OH",
+    name: "Slotted Side",
+    material: "plywood",
+    thickness: 18,
+    w: 500,
+    h: 700,
+    qty: 1,
+    band: [0, 0, 0, 0],
+    holes: [],
+    grooves: [{ x1: 80, y1: -3, x2: 80, y2: 703, width: 18, depth: 9, kind: "slot" }],
+  };
+  const edgeSheet = {
+    index: 0,
+    key: "plywood@18",
+    material: "plywood" as const,
+    matId: null,
+    thickness: 18,
+    sheetW: 1220,
+    sheetH: 2440,
+    placed: [
+      { part: slotPart, x: 0, y: 0, w: 500, h: 700, rotated: false },
+    ],
+    offcuts: [],
+    util: 0.1,
+    usedArea: 500 * 700,
+    strategy: "test",
+    effectiveMarginMm: 1.5,
+  };
+  const ohReport = runCncValidation({
+    mode: "nesting",
+    profile: baseProf,
+    controller: baseProf.controller,
+    parts: [slotPart],
+    selectedPartKeys: new Set(),
+    operationsByPart: new Map(),
+    activeSheet: edgeSheet,
+    unplacedCount: 0,
+    safeZ: 30,
+    hasGeneratedToolpaths: true,
+    hasSimulated: true,
+    sheetMargin: 1.5,
+  });
+  check("CNC validation warns when +3mm slot overhang exits sheet edge", ohReport.warnings.some((w) => w.code === "GROOVE_OVERHANG_CLEARANCE"), ohReport.warnings.map((w) => w.code).join(", "));
+
+  const neighborSheet = {
+    ...edgeSheet,
+    effectiveMarginMm: 10,
+    placed: [
+      { part: slotPart, x: 0, y: 0, w: 500, h: 700, rotated: false },
+      { part: { ...slotPart, id: "oh-2", name: "Neighbor", grooves: [] }, x: 0, y: 701, w: 500, h: 400, rotated: false },
+    ],
+  };
+  const nbReport = runCncValidation({
+    mode: "nesting",
+    profile: baseProf,
+    controller: baseProf.controller,
+    parts: neighborSheet.placed.map((p) => p.part),
+    selectedPartKeys: new Set(),
+    operationsByPart: new Map(),
+    activeSheet: neighborSheet,
+    unplacedCount: 0,
+    safeZ: 30,
+    hasGeneratedToolpaths: true,
+    hasSimulated: true,
+    sheetMargin: 10,
+  });
+  check("CNC validation warns when +3mm slot overhang overlaps neighbor part", nbReport.warnings.some((w) => w.code === "GROOVE_OVERHANG_CLEARANCE" && w.message.includes("Neighbor")), nbReport.warnings.map((w) => w.message).join(" | "));
 }
 
 Promise.all([autoShotTest, roundTripPanels, drawerRegression, overrideRoundTrip]).then(() => {

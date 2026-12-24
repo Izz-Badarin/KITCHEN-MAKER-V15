@@ -445,6 +445,67 @@ export function CncMachineModal({
                 </label>
               </div>
 
+              {/* Optional Per-Machine Calibration Offsets (CAM Only) */}
+              <div className="rounded-[5px] border border-slate-200 dark:border-white/[0.08] bg-slate-50/70 dark:bg-black/20 p-3">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-[11px] font-semibold text-ink-200">Calibration Offsets (CAM Only)</div>
+                    <div className="text-[10px] text-ink-400">
+                      Fine-tune cutter wear or drill fit at toolpath generation (±0.50 mm). Nominal CAD dimensions are never altered.
+                    </div>
+                  </div>
+                  {((selected.kerfOffsetMm ?? 0) !== 0 || (selected.holeDiameterOffsetMm ?? 0) !== 0) && (
+                    <button
+                      type="button"
+                      onClick={() => updateProfile({ kerfOffsetMm: 0, holeDiameterOffsetMm: 0 })}
+                      className="rounded-[4px] border border-slate-300 dark:border-white/[0.12] px-2 py-0.5 text-[10px] font-medium text-ink-300 hover:bg-slate-200/70 dark:hover:bg-white/[0.06]"
+                    >
+                      Reset to 0
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <label className="text-[10.5px] text-ink-400">
+                    Kerf Radius Offset (mm)
+                    <input
+                      type="number"
+                      className="inp mt-1 font-mono"
+                      min={-0.5}
+                      max={0.5}
+                      step={0.05}
+                      value={selected.kerfOffsetMm ?? 0}
+                      onChange={(e) => {
+                        const raw = Number(e.target.value);
+                        const clamped = Number.isFinite(raw) ? Math.max(-0.5, Math.min(0.5, Math.round(raw * 100) / 100)) : 0;
+                        updateProfile({ kerfOffsetMm: clamped });
+                      }}
+                    />
+                    <span className="mt-0.5 block text-[9.5px] text-ink-500">
+                      + widens offset (looser fit) · − narrows offset (tighter fit)
+                    </span>
+                  </label>
+                  <label className="text-[10.5px] text-ink-400">
+                    Hole Diameter Offset (mm)
+                    <input
+                      type="number"
+                      className="inp mt-1 font-mono"
+                      min={-0.5}
+                      max={0.5}
+                      step={0.05}
+                      value={selected.holeDiameterOffsetMm ?? 0}
+                      onChange={(e) => {
+                        const raw = Number(e.target.value);
+                        const clamped = Number.isFinite(raw) ? Math.max(-0.5, Math.min(0.5, Math.round(raw * 100) / 100)) : 0;
+                        updateProfile({ holeDiameterOffsetMm: clamped });
+                      }}
+                    />
+                    <span className="mt-0.5 block text-[9.5px] text-ink-500">
+                      Added to pocket/bore target Ø for dowel &amp; pin fit tuning
+                    </span>
+                  </label>
+                </div>
+              </div>
+
               {/* Supported Operation Capabilities */}
               <div className="rounded-[5px] border border-slate-200 dark:border-white/[0.08] p-3">
                 <div className="mb-2 text-[11px] font-semibold text-ink-200">Supported Operations</div>

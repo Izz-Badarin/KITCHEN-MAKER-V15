@@ -1903,7 +1903,11 @@ function migrateSettings(raw) {
     cutToolNumber: savedCncSimulation?.tooling4635MigratedV1 && typeof savedCncSimulation?.cutToolNumber === "number" && savedCncSimulation.cutToolNumber > 0 ? savedCncSimulation.cutToolNumber : void 0,
     shelfDrawerHoleToolChoice: "t4"
   };
+  base.edgeBandDeductionEnabled = base.edgeBandDeductionEnabled === true;
+  base.edgeBandThicknessMm = typeof base.edgeBandThicknessMm === "number" && Number.isFinite(base.edgeBandThicknessMm) && base.edgeBandThicknessMm >= 0 && base.edgeBandThicknessMm <= 5 ? Math.round(base.edgeBandThicknessMm * 100) / 100 : 1;
   for (const profile of base.machineProfiles) {
+    profile.kerfOffsetMm = typeof profile.kerfOffsetMm === "number" && Number.isFinite(profile.kerfOffsetMm) ? Math.max(-0.5, Math.min(0.5, Math.round(profile.kerfOffsetMm * 100) / 100)) : 0;
+    profile.holeDiameterOffsetMm = typeof profile.holeDiameterOffsetMm === "number" && Number.isFinite(profile.holeDiameterOffsetMm) ? Math.max(-0.5, Math.min(0.5, Math.round(profile.holeDiameterOffsetMm * 100) / 100)) : 0;
     let activeCutTool = profile.tools.find(
       (tool) => tool.toolNumber === profile.activeCutToolNumber && tool.enabled && tool.kind === "router"
     );
@@ -2886,7 +2890,9 @@ function generateToolpaths(part, toolInput, drillToolDiameter, toolOverrides) {
   const holeOverrideTool = findEnabledToolByNumber(profileObj, toolOverrides?.holeToolNumber, true);
   const drawerGrooveOverrideTool = findEnabledToolByNumber(profileObj, toolOverrides?.drawerGrooveToolNumber, false);
   const linearGrooveOverrideTool = findEnabledToolByNumber(profileObj, toolOverrides?.linearGrooveToolNumber, false);
-  const radius = toolDiameter / 2;
+  const kerfOffsetMm = profileObj && typeof profileObj.kerfOffsetMm === "number" && Number.isFinite(profileObj.kerfOffsetMm) ? Math.max(-0.5, Math.min(0.5, profileObj.kerfOffsetMm)) : 0;
+  const holeDiameterOffsetMm = profileObj && typeof profileObj.holeDiameterOffsetMm === "number" && Number.isFinite(profileObj.holeDiameterOffsetMm) ? Math.max(-0.5, Math.min(0.5, profileObj.holeDiameterOffsetMm)) : 0;
+  const radius = Math.max(0.1, toolDiameter / 2 + kerfOffsetMm);
   const boundary = part.shape === "poly" && part.outline.length >= 3 ? offsetPolygon(part.outline, radius) : rectanglePath(0, 0, part.w, part.h, radius);
   const paths = [];
   if (boundary) paths.push({ id: "part-profile", kind: "profile", stage: "profile", points: boundary, closed: true, toolNumber: cutTool.toolNumber, toolDiameter });
@@ -2923,7 +2929,8 @@ function generateToolpaths(part, toolInput, drillToolDiameter, toolOverrides) {
       return;
     }
     const holeTool = assignedHoleTool;
-    const pathRadius = (hole.dia - holeTool.diameter) / 2;
+    const effectiveHoleDia = Math.max(holeTool.diameter, hole.dia + holeDiameterOffsetMm);
+    const pathRadius = (effectiveHoleDia - holeTool.diameter) / 2;
     if (pathRadius > 0.1) {
       const laneSpacing = holeTool.diameter * stepoverPercent(holeTool) / 100;
       const radii = [];
@@ -5869,7 +5876,8 @@ function runCncValidation(input) {
     resolvedTooling,
     programText,
     isLegacySheetMeta,
-    clampFixturesConfigured
+    clampFixturesConfigured,
+    sheetMargin
   } = input;
   const notVerifiedChecks = [];
   const isBottomZ = (controller === "syntec-atc" || controller === "artcam-atc") && materialZZero !== "top";
@@ -6352,6 +6360,95 @@ function runCncValidation(input) {
         message: `Generated program contains command(s) not verified for ${controller}: ${unsupported.join(" | ")}.`,
         stepTarget: 6
       });
+    }
+  }
+  if (activeSheet && activeSheet.placed.length > 0) {
+    const margin = sheetMargin ?? activeSheet.effectiveMarginMm ?? 4.01;
+    const sheetW = activeSheet.sheetW;
+    const sheetH = activeSheet.sheetH;
+    const EPS = 0.05;
+    let overhangWarnCount = 0;
+    for (let pi = 0; pi < activeSheet.placed.length; pi++) {
+      const pp = activeSheet.placed[pi];
+      const grooves = pp.part.grooves ?? [];
+      if (!grooves.length) continue;
+      const rot = effectiveRotDeg(pp);
+      const mx = Boolean(pp.mirrorX);
+      const my = Boolean(pp.mirrorY);
+      for (let gi = 0; gi < grooves.length; gi++) {
+        const g = grooves[gi];
+        const isHoriz = Math.abs(g.x2 - g.x1) >= Math.abs(g.y2 - g.y1);
+        const halfW = Math.max(0, (g.width || 0) / 2);
+        const tips = [];
+        if (isHoriz) {
+          const minX = Math.min(g.x1, g.x2);
+          const maxX = Math.max(g.x1, g.x2);
+          const yMid = (g.y1 + g.y2) / 2;
+          if (minX < -EPS) tips.push([minX, yMid, 0, yMid]);
+          if (maxX > pp.part.w + EPS) tips.push([pp.part.w, yMid, maxX, yMid]);
+        } else {
+          const minY = Math.min(g.y1, g.y2);
+          const maxY = Math.max(g.y1, g.y2);
+          const xMid = (g.x1 + g.x2) / 2;
+          if (minY < -EPS) tips.push([xMid, minY, xMid, 0]);
+          if (maxY > pp.part.h + EPS) tips.push([xMid, pp.part.h, xMid, maxY]);
+        }
+        if (!tips.length) continue;
+        const grooveLabel = g.kind === "slot" ? "linear side slot" : "drawer groove";
+        let edgeHit = null;
+        let neighborHit = null;
+        for (const [lx1, ly1, lx2, ly2] of tips) {
+          const [rx1, ry1] = transformLocalPoint(lx1, ly1, pp.part.w, pp.part.h, rot, mx, my);
+          const [rx2, ry2] = transformLocalPoint(lx2, ly2, pp.part.w, pp.part.h, rot, mx, my);
+          const sx1 = pp.x + margin + rx1;
+          const sy1 = pp.y + margin + ry1;
+          const sx2 = pp.x + margin + rx2;
+          const sy2 = pp.y + margin + ry2;
+          const sheetHoriz = Math.abs(sx2 - sx1) >= Math.abs(sy2 - sy1);
+          const minSX = Math.min(sx1, sx2) - (sheetHoriz ? 0 : halfW);
+          const maxSX = Math.max(sx1, sx2) + (sheetHoriz ? 0 : halfW);
+          const minSY = Math.min(sy1, sy2) - (sheetHoriz ? halfW : 0);
+          const maxSY = Math.max(sy1, sy2) + (sheetHoriz ? halfW : 0);
+          if (!edgeHit) {
+            if (minSX < -EPS || minSY < -EPS || maxSX > sheetW + EPS || maxSY > sheetH + EPS) {
+              edgeHit = `sheet edge (margin ${margin.toFixed(2)} mm)`;
+            }
+          }
+          if (!neighborHit) {
+            for (let oi = 0; oi < activeSheet.placed.length; oi++) {
+              if (oi === pi) continue;
+              const other = activeSheet.placed[oi];
+              const ox0 = other.x + margin;
+              const oy0 = other.y + margin;
+              const ox1 = ox0 + other.w;
+              const oy1 = oy0 + other.h;
+              if (maxSX > ox0 + EPS && minSX < ox1 - EPS && maxSY > oy0 + EPS && minSY < oy1 - EPS) {
+                neighborHit = other.part.name;
+                break;
+              }
+            }
+          }
+        }
+        if (edgeHit || neighborHit) {
+          overhangWarnCount++;
+          const detail = [
+            edgeHit ? `extends past ${edgeHit}` : null,
+            neighborHit ? `overlaps neighboring part "${neighborHit}"` : null
+          ].filter(Boolean).join(" and ");
+          issues.push({
+            id: `groove-overhang-${pi}-${gi}`,
+            code: "GROOVE_OVERHANG_CLEARANCE",
+            severity: "warning",
+            title: `${pp.part.name}: ${grooveLabel} overhang clearance`,
+            message: `The extended ${grooveLabel} tip on "${pp.part.name}" ${detail}. Verify sheet placement or increase margin/gap before cutting.`,
+            affectedPartKey: partCanonicalKey(pp.part),
+            affectedPartName: pp.part.name,
+            stepTarget: 3
+          });
+          if (overhangWarnCount >= 12) break;
+        }
+      }
+      if (overhangWarnCount >= 12) break;
     }
   }
   if (!clampFixturesConfigured) {

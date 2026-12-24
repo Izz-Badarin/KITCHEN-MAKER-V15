@@ -718,7 +718,20 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
         : undefined,
     shelfDrawerHoleToolChoice: "t4",
   };
+  base.edgeBandDeductionEnabled = base.edgeBandDeductionEnabled === true;
+  base.edgeBandThicknessMm =
+    typeof base.edgeBandThicknessMm === "number" && Number.isFinite(base.edgeBandThicknessMm) && base.edgeBandThicknessMm >= 0 && base.edgeBandThicknessMm <= 5
+      ? Math.round(base.edgeBandThicknessMm * 100) / 100
+      : 1;
   for (const profile of base.machineProfiles) {
+    profile.kerfOffsetMm =
+      typeof profile.kerfOffsetMm === "number" && Number.isFinite(profile.kerfOffsetMm)
+        ? Math.max(-0.5, Math.min(0.5, Math.round(profile.kerfOffsetMm * 100) / 100))
+        : 0;
+    profile.holeDiameterOffsetMm =
+      typeof profile.holeDiameterOffsetMm === "number" && Number.isFinite(profile.holeDiameterOffsetMm)
+        ? Math.max(-0.5, Math.min(0.5, Math.round(profile.holeDiameterOffsetMm * 100) / 100))
+        : 0;
     let activeCutTool = profile.tools.find((tool) =>
       tool.toolNumber === profile.activeCutToolNumber && tool.enabled && tool.kind === "router",
     );
@@ -1906,6 +1919,7 @@ const stripIds = (c: Cabinet) => ({
   slot: c.slot ?? "none",
   slotFromFront: c.slotFromFront ?? null,
   slotWidth: c.slotWidth ?? null,
+  splitBack: c.splitBack ?? true,
   methodId: c.methodId ?? null,
   structureOverride: c.structureOverride ?? null,
   boxType: c.boxType ?? null,
@@ -2074,6 +2088,7 @@ export function migrateCabinet(c: Cabinet): Cabinet {
   }
   if (!Number.isFinite(out.slotFromFront)) delete out.slotFromFront;
   if (!Number.isFinite(out.slotWidth)) delete out.slotWidth;
+  if (out.splitBack !== false && out.splitBack !== true) delete out.splitBack;
   if (out.stack) out.stack = out.stack.map((h) => finite(h, 400));
   return out;
 }

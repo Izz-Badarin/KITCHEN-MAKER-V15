@@ -6,7 +6,7 @@ import type {
   MachineToolProfile,
   Part,
 } from "../types";
-import type { Sheet } from "./nesting";
+import { effectiveRotDeg, transformLocalPoint, type Sheet } from "./nesting";
 import type { ResolvedJobTooling } from "./atcTools";
 import { partCanonicalKey } from "./camEngine";
 
@@ -69,6 +69,8 @@ export interface CncValidationInput {
   isLegacySheetMeta?: boolean;
   /** Optional flag indicating physical clamps/fixtures were modeled. */
   clampFixturesConfigured?: boolean;
+  /** Optional explicit sheet edge margin (mm); defaults to activeSheet.effectiveMarginMm. */
+  sheetMargin?: number;
 }
 
 export function runCncValidation(input: CncValidationInput): CncValidationReport {
@@ -96,6 +98,7 @@ export function runCncValidation(input: CncValidationInput): CncValidationReport
     programText,
     isLegacySheetMeta,
     clampFixturesConfigured,
+    sheetMargin,
   } = input;
   const notVerifiedChecks: CncNotVerifiedCheck[] = [];
 
@@ -633,6 +636,107 @@ export function runCncValidation(input: CncValidationInput): CncValidationReport
         message: `Generated program contains command(s) not verified for ${controller}: ${unsupported.join(" | ")}.`,
         stepTarget: 6,
       });
+    }
+  }
+
+  // 4c-ii. Warn when +3 mm linear side slot or drawer bottom groove overhangs approach/cross sheet edges or neighboring parts
+  if (activeSheet && activeSheet.placed.length > 0) {
+    const margin = sheetMargin ?? activeSheet.effectiveMarginMm ?? 4.01;
+    const sheetW = activeSheet.sheetW;
+    const sheetH = activeSheet.sheetH;
+    const EPS = 0.05;
+    let overhangWarnCount = 0;
+
+    for (let pi = 0; pi < activeSheet.placed.length; pi++) {
+      const pp = activeSheet.placed[pi];
+      const grooves = pp.part.grooves ?? [];
+      if (!grooves.length) continue;
+      const rot = effectiveRotDeg(pp);
+      const mx = Boolean(pp.mirrorX);
+      const my = Boolean(pp.mirrorY);
+
+      for (let gi = 0; gi < grooves.length; gi++) {
+        const g = grooves[gi];
+        const isHoriz = Math.abs(g.x2 - g.x1) >= Math.abs(g.y2 - g.y1);
+        const halfW = Math.max(0, (g.width || 0) / 2);
+
+        // Collect only the exterior overhang sub-segments past the part edge.
+        const tips: Array<[number, number, number, number]> = [];
+        if (isHoriz) {
+          const minX = Math.min(g.x1, g.x2);
+          const maxX = Math.max(g.x1, g.x2);
+          const yMid = (g.y1 + g.y2) / 2;
+          if (minX < -EPS) tips.push([minX, yMid, 0, yMid]);
+          if (maxX > pp.part.w + EPS) tips.push([pp.part.w, yMid, maxX, yMid]);
+        } else {
+          const minY = Math.min(g.y1, g.y2);
+          const maxY = Math.max(g.y1, g.y2);
+          const xMid = (g.x1 + g.x2) / 2;
+          if (minY < -EPS) tips.push([xMid, minY, xMid, 0]);
+          if (maxY > pp.part.h + EPS) tips.push([xMid, pp.part.h, xMid, maxY]);
+        }
+        if (!tips.length) continue;
+
+        const grooveLabel = g.kind === "slot" ? "linear side slot" : "drawer groove";
+        let edgeHit: string | null = null;
+        let neighborHit: string | null = null;
+
+        for (const [lx1, ly1, lx2, ly2] of tips) {
+          const [rx1, ry1] = transformLocalPoint(lx1, ly1, pp.part.w, pp.part.h, rot, mx, my);
+          const [rx2, ry2] = transformLocalPoint(lx2, ly2, pp.part.w, pp.part.h, rot, mx, my);
+          const sx1 = pp.x + margin + rx1;
+          const sy1 = pp.y + margin + ry1;
+          const sx2 = pp.x + margin + rx2;
+          const sy2 = pp.y + margin + ry2;
+          const sheetHoriz = Math.abs(sx2 - sx1) >= Math.abs(sy2 - sy1);
+          const minSX = Math.min(sx1, sx2) - (sheetHoriz ? 0 : halfW);
+          const maxSX = Math.max(sx1, sx2) + (sheetHoriz ? 0 : halfW);
+          const minSY = Math.min(sy1, sy2) - (sheetHoriz ? halfW : 0);
+          const maxSY = Math.max(sy1, sy2) + (sheetHoriz ? halfW : 0);
+
+          if (!edgeHit) {
+            if (minSX < -EPS || minSY < -EPS || maxSX > sheetW + EPS || maxSY > sheetH + EPS) {
+              edgeHit = `sheet edge (margin ${margin.toFixed(2)} mm)`;
+            }
+          }
+          if (!neighborHit) {
+            for (let oi = 0; oi < activeSheet.placed.length; oi++) {
+              if (oi === pi) continue;
+              const other = activeSheet.placed[oi];
+              const ox0 = other.x + margin;
+              const oy0 = other.y + margin;
+              const ox1 = ox0 + other.w;
+              const oy1 = oy0 + other.h;
+              if (maxSX > ox0 + EPS && minSX < ox1 - EPS && maxSY > oy0 + EPS && minSY < oy1 - EPS) {
+                neighborHit = other.part.name;
+                break;
+              }
+            }
+          }
+        }
+
+        if (edgeHit || neighborHit) {
+          overhangWarnCount++;
+          const detail = [
+            edgeHit ? `extends past ${edgeHit}` : null,
+            neighborHit ? `overlaps neighboring part "${neighborHit}"` : null,
+          ]
+            .filter(Boolean)
+            .join(" and ");
+          issues.push({
+            id: `groove-overhang-${pi}-${gi}`,
+            code: "GROOVE_OVERHANG_CLEARANCE",
+            severity: "warning",
+            title: `${pp.part.name}: ${grooveLabel} overhang clearance`,
+            message: `The extended ${grooveLabel} tip on "${pp.part.name}" ${detail}. Verify sheet placement or increase margin/gap before cutting.`,
+            affectedPartKey: partCanonicalKey(pp.part),
+            affectedPartName: pp.part.name,
+            stepTarget: 3,
+          });
+          if (overhangWarnCount >= 12) break;
+        }
+      }
+      if (overhangWarnCount >= 12) break;
     }
   }
 

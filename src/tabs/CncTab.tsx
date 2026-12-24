@@ -18,6 +18,7 @@ import {
   PanelRightOpen,
   Redo2,
   RotateCcw,
+  Ruler,
   SlidersHorizontal,
   Undo2,
   Wand2,
@@ -143,6 +144,7 @@ import { CncViewportCanvas } from "../components/cnc/CncViewportCanvas";
 import { CncMachineModal } from "../components/cnc/CncMachineModal";
 import { CncToolLibraryModal } from "../components/cnc/CncToolLibraryModal";
 import { CncSpeedPresetModal } from "../components/CncSpeedPresetModal";
+import { ShopStandardsModal } from "../components/ShopStandardsModal";
 import { Gauge } from "lucide-react";
 import { CncBottomPanel } from "../components/cnc/CncBottomPanel";
 import { WorkshopAuditModal } from "../components/WorkshopAuditModal";
@@ -372,7 +374,7 @@ export function CncTab({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (shouldIgnoreCncLayoutShortcut(e.target)) return;
-      if (machineModalOpen || toolModalOpen || presetsModalOpen || auditOpen || measureCheckOpen) return;
+      if (machineModalOpen || toolModalOpen || presetsModalOpen || standardsModalOpen || auditOpen || measureCheckOpen) return;
       const key = e.key.toLowerCase();
       if (key === "t") {
         e.preventDefault();
@@ -412,6 +414,7 @@ export function CncTab({
   const [machineModalOpen, setMachineModalOpen] = useState(false);
   const [toolModalOpen, setToolModalOpen] = useState(false);
   const [presetsModalOpen, setPresetsModalOpen] = useState(false);
+  const [standardsModalOpen, setStandardsModalOpen] = useState(false);
   const [bottomHeight, setBottomHeight] = useState(160);
   const [compareK4Requested, setCompareK4Requested] = useState(false);
 
@@ -2660,6 +2663,9 @@ export function CncTab({
             <Btn size="sm" className="whitespace-nowrap shrink-0" onClick={() => setPresetsModalOpen(true)} title="Manage and apply CNC speed & feed presets">
               <Gauge size={12} /> Presets
             </Btn>
+            <Btn size="sm" className="whitespace-nowrap shrink-0" onClick={() => setStandardsModalOpen(true)} title="View side-by-side shop drilling, groove, and calibration standards">
+              <Ruler size={12} /> Standards
+            </Btn>
             <Btn size="sm" variant="default" className="hidden xl:inline-flex whitespace-nowrap shrink-0" onClick={() => handleAutoSelectToolsForPart()} title="Auto-select recommended ATC cutters & drills">
               <Wand2 size={12} /> Auto-Tools
             </Btn>
@@ -3970,6 +3976,11 @@ export function CncTab({
         profile={profile}
         settings={settings}
         onUpdateSettings={setSettings}
+      />
+      <ShopStandardsModal
+        open={standardsModalOpen}
+        onClose={() => setStandardsModalOpen(false)}
+        settings={settings}
       />
       <CncSpeedPresetModal
         open={presetsModalOpen}

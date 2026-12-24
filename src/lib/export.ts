@@ -18,6 +18,10 @@ import {
   columnHasDrawers,
   generatePanelParts as modelPanelParts,
   kickH as modelKickH,
+  boxHeight as modelBoxHeight,
+  appliedBackThickness as modelAppliedBackThk,
+  appliedFrontThickness as modelAppliedFrontThk,
+  totalCabinetDepth as modelTotalDepth,
   stackOn as modelStackOn,
   stackedHeights as modelStackedHeights,
   drillOps as modelDrillOps,
@@ -127,19 +131,32 @@ interface ElevItem {
 }
 
 /** elevation items = cabinets (their run) + raw panels, sorted left → right */
-function elevationItems(cabs: Cabinet[], panels: PanelItem[]): ElevItem[] {
+function elevationItems(cabs: Cabinet[], panels: PanelItem[], settings?: Settings): ElevItem[] {
   const pos = layoutCabs(cabs);
   const ppos = panelPositions(cabs, panels);
   return [
-    ...pos.map((p) => ({
-      x: p.x,
-      w: p.cab.width,
-      h: p.cab.height,
-      lift: p.y,
-      label: p.cab.name + (p.cab.qty > 1 ? ` x${p.cab.qty}` : ""),
-      sub: `${p.cab.width}x${p.cab.height}x${p.cab.depth}`,
-      dashed: false,
-    })),
+    ...pos.map((p) => {
+      const kick = settings ? modelKickH(p.cab, settings) : 0;
+      const bh = settings ? modelBoxHeight(p.cab, settings) : p.cab.height;
+      const bThk = settings ? modelAppliedBackThk(p.cab, settings) : 0;
+      const fThk = settings ? modelAppliedFrontThk(p.cab, settings) : 0;
+      const totalD = settings ? modelTotalDepth(p.cab, settings) : p.cab.depth;
+      const extras = [
+        kick > 0 ? `+kick ${kick}` : "",
+        bThk > 0 || fThk > 0 ? `(${totalD} tot)` : "",
+      ].filter(Boolean).join(" ");
+      return {
+        x: p.x,
+        w: p.cab.width,
+        h: p.cab.height,
+        lift: p.y,
+        label: p.cab.name + (p.cab.qty > 1 ? ` x${p.cab.qty}` : ""),
+        sub: settings
+          ? `${p.cab.width}x${bh}x${p.cab.depth}${extras ? ` ${extras}` : ""}`
+          : `${p.cab.width}x${p.cab.height}x${p.cab.depth}`,
+        dashed: false,
+      };
+    }),
     ...ppos.map((p) => ({
       x: p.x,
       w: p.pn.w,
@@ -177,8 +194,8 @@ function chainDimSvg(pts: number[], X: (mm: number) => number, y: number): strin
 /** SVG of the dimensioned front elevation: floor line + hatching, per-cabinet
  *  W×H outlines with labels, chain dimension along the floor, overall
  *  dimension and a per-item height dimension (rule D2) */
-export function frontElevationSvg(cabs: Cabinet[], panels: PanelItem[] = []): string {
-  const items = elevationItems(cabs, panels);
+export function frontElevationSvg(cabs: Cabinet[], panels: PanelItem[] = [], settings?: Settings): string {
+  const items = elevationItems(cabs, panels, settings);
   if (items.length === 0) return "";
   const minX = Math.min(...items.map((i) => i.x));
   const maxX = Math.max(...items.map((i) => i.x + i.w));
@@ -233,8 +250,8 @@ export function frontElevationSvg(cabs: Cabinet[], panels: PanelItem[] = []): st
 }
 
 /** print/HTML wrapper around the dimensioned elevation SVG */
-export function frontElevationHtml(cabs: Cabinet[], panels: PanelItem[] = []): string {
-  const svg = frontElevationSvg(cabs, panels);
+export function frontElevationHtml(cabs: Cabinet[], panels: PanelItem[] = [], settings?: Settings): string {
+  const svg = frontElevationSvg(cabs, panels, settings);
   return `<!doctype html><html><head><meta charset="utf-8"><title>Front elevation</title>
   <style>body{margin:0;padding:16px;background:#fff}</style></head>
   <body>${svg}<script>window.onload=()=>window.print()</script></body></html>`;
@@ -242,8 +259,8 @@ export function frontElevationHtml(cabs: Cabinet[], panels: PanelItem[] = []): s
 
 /** DXF of the dimensioned front elevation (real mm, floor at y=0, layers
  *  FLOOR / ELEVATION / DIMENSION / LABEL — for plot or CAM reference) */
-export function frontElevationDxf(cabs: Cabinet[], panels: PanelItem[] = []): string {
-  const items = elevationItems(cabs, panels);
+export function frontElevationDxf(cabs: Cabinet[], panels: PanelItem[] = [], settings?: Settings): string {
+  const items = elevationItems(cabs, panels, settings);
   if (items.length === 0) return "";
   const minX = Math.min(...items.map((i) => i.x));
   const maxX = Math.max(...items.map((i) => i.x + i.w));
