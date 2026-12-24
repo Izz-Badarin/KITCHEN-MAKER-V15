@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Columns3, ArrowDownUp, Rows3, Layers, ScanEye, PanelTop, ZoomIn, ZoomOut, Maximize2 } from "lucide-react";
 import type { Cabinet, ColumnSpec, RowSpec, Settings } from "../types";
-import { backThkOf, boxHeight, carcassDepth, columnLayout, doorDims, drawerBank, effectiveCarcassDepth, effectiveHasBack, frontThk, isCorner, isNarrowEmptyCabinet, kickH, resolveHiddenDrawerBox, resolvedBottomRailDepth, resolvedTopRailDepth, stackOn } from "../lib/model";
-import { resolveCabinetMethod, solveCarcassJoints } from "../lib/polyboard";
+import { backThkOf, boxHeight, carcassDepth, columnLayout, doorDims, drawerBank, effectiveCarcassDepth, effectiveHasBack, frontThk, isCorner, isNarrowEmptyCabinet, kickH, railShelfYs, resolveHiddenDrawerBox, resolvedBottomRailDepth, resolvedTopRailDepth, stackOn } from "../lib/model";
+import { resolveCabinetMethod, resolveCabinetShelfSettings, solveCarcassJoints } from "../lib/polyboard";
 import { mkColumn, mkDrawer, slideDepthForCabinet, uid } from "../lib/defaults";
 import { manualShelfPositions, splitColumnIntoRows } from "../lib/editCabinet";
 import { useUiTheme } from "../lib/theme";
@@ -15,12 +15,22 @@ import {
   type SvgZoomState,
 } from "../lib/svgZoom";
 
-function shelfYsInZone(col: ColumnSpec, rowH: number): number[] {
-  if (col.shelves <= 0 || col.drawers.length > 0) return [];
-  if (col.shelfMode === "manual" && (col.shelfPositions?.length ?? 0) > 0) {
-    return manualShelfPositions(rowH, col.shelves, col.shelfPositions ?? []);
+function shelfYsInZone(col: ColumnSpec, rowH: number, S: Settings): number[] {
+  if (col.rail && col.rail !== "off") {
+    return col.railShelf ? railShelfYs(col, S, rowH) : [];
   }
-  return Array.from({ length: col.shelves }, (_, si) => (rowH * (si + 1)) / (col.shelves + 1));
+  const count = col.shelves > 0 ? col.shelves : col.splitter ? col.splitterShelves ?? 0 : 0;
+  if (count <= 0) return [];
+  const hasDr = col.drawers.length > 0;
+  const bank = hasDr ? drawerBank(col, rowH, S) : { y: 0, h: 0 };
+  const above = col.drawerAlign !== "top";
+  const zoneY = above ? bank.y + bank.h : 0;
+  const zoneH = Math.max(0, above ? rowH - zoneY : bank.y);
+  if (zoneH <= 20) return [];
+  if (col.shelfMode === "manual" && (col.shelfPositions?.length ?? 0) > 0) {
+    return manualShelfPositions(zoneH, count, col.shelfPositions ?? []).map((y) => zoneY + y);
+  }
+  return Array.from({ length: count }, (_, si) => zoneY + (zoneH * (si + 1)) / (count + 1));
 }
 
 function resolveRailHeight(col: ColumnSpec, S: Settings): number | null {
@@ -739,8 +749,9 @@ export function CadSplit2DCanvas({
                     const isZoneActive = selectedRowId === row.id && (!selectedColId || selectedColId === col.id) && !selectedPanelKey;
 
                     const narrowEmpty = isNarrowEmptyCabinet(cabinet);
+                    const cabS = resolveCabinetShelfSettings(cabinet, settings);
                     const bank = narrowEmpty ? { y: 0, h: 0 } : drawerBank(col, row.h, settings);
-                    const shelvesYs = !narrowEmpty && col.shelves > 0 ? shelfYsInZone(col, row.h) : [];
+                    const shelvesYs = !narrowEmpty ? shelfYsInZone(col, row.h, cabS) : [];
                     const railY = !narrowEmpty && col.rail && col.rail !== "off" ? resolveRailHeight(col, settings) : null;
                     const doorInfo = col.door ? doorDims(cellW, col.door.full ? BH : row.h, col.door, settings) : null;
 
@@ -766,33 +777,52 @@ export function CadSplit2DCanvas({
                           strokeDasharray={isZoneActive ? "8 4" : undefined}
                         />
 
-                        {/* Shelves (clickable panelKey: shelf:${col.id}:${si}) + vertical gap callouts */}
+                        {/* Shelves (clickable panelKey: shelf:${col.id}:${si}) + shelf-pin holes + vertical gap callouts */}
                         {shelvesYs.map((shY, si) => {
                           const pKey = `shelf:${col.id}:${si}`;
                           const sel = isPanelSel(pKey);
+                          const nPins = Math.max(1, Math.round(cabS.shelfHolesPerSide));
+                          const pinR = Math.max(2.2, Math.min(4.2, cabS.holeDiameter * 0.65));
                           return (
-                            <rect
-                              key={pKey}
-                              x={cellX + 2}
-                              y={sy(yBottom + shY + T / 2)}
-                              width={Math.max(4, cellW - 4)}
-                              height={T}
-                              fill={sel ? palette.panelSelFill : palette.panelFill}
-                              stroke={sel ? palette.panelSelStroke : palette.panelStroke}
-                              strokeWidth={sel ? 3 : 1.5}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onSelectPanel?.(pKey, { boxIdx: row.box ?? 0, rowId: row.id, colId: col.id });
-                              }}
-                            />
+                            <g key={pKey}>
+                              <rect
+                                x={cellX + 2}
+                                y={sy(yBottom + shY + T / 2)}
+                                width={Math.max(4, cellW - 4)}
+                                height={T}
+                                fill={sel ? palette.panelSelFill : palette.panelFill}
+                                stroke={sel ? palette.panelSelStroke : palette.panelStroke}
+                                strokeWidth={sel ? 3 : 1.5}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onSelectPanel?.(pKey, { boxIdx: row.box ?? 0, rowId: row.id, colId: col.id });
+                                }}
+                              />
+                              {Array.from({ length: nPins }, (_, j) => {
+                                const py = sy(yBottom + shY + (j - (nPins - 1) / 2) * cabS.shelfHoleSpacing);
+                                return (
+                                  <g key={`pin-${j}`} style={{ pointerEvents: "none" }}>
+                                    <circle cx={cellX + 5} cy={py} r={pinR} fill={palette.dimStroke} opacity={0.9} />
+                                    <circle cx={cellX + cellW - 5} cy={py} r={pinR} fill={palette.dimStroke} opacity={0.9} />
+                                  </g>
+                                );
+                              })}
+                            </g>
                           );
                         })}
                         {!narrowEmpty && cellW >= 64 && (() => {
                           const botDeduct = ri === 0 ? T : T / 2;
                           const topDeduct = ri === effectiveRows.length - 1 ? T : T / 2;
-                          const { segments } = computeSectionClearGaps(row.h, botDeduct, topDeduct, shelvesYs.length, T);
+                          const hasDr = col.drawers.length > 0;
+                          const aboveBank = col.drawerAlign !== "top";
+                          const zoneH = hasDr ? Math.max(0, aboveBank ? row.h - bank.y - bank.h : bank.y) : row.h;
+                          const localCenters = hasDr
+                            ? shelvesYs.map((y) => y - (aboveBank ? bank.y + bank.h : 0))
+                            : shelvesYs;
+                          const { segments } = computeSectionClearGaps(zoneH, hasDr && aboveBank ? 0 : botDeduct, hasDr && !aboveBank ? 0 : topDeduct, localCenters.length, T, localCenters);
                           const visibleSegs = segments.filter((sg) => sg.gapMm >= 25);
                           if (visibleSegs.length === 0) return null;
+                          const yBaseSeg = hasDr && aboveBank ? yBottom + bank.y + bank.h : yBottom;
                           const gx = cellX + cellW - Math.min(26, cellW * 0.2);
                           return (
                             <g style={{ pointerEvents: "none" }}>
@@ -800,8 +830,8 @@ export function CadSplit2DCanvas({
                                 <g key={`sgap-${col.id}-${sgi}`}>
                                   {renderDimV(
                                     gx,
-                                    sy(yBottom + sg.toMm),
-                                    sy(yBottom + sg.fromMm),
+                                    sy(yBaseSeg + sg.toMm),
+                                    sy(yBaseSeg + sg.fromMm),
                                     `${sg.gapMm}`,
                                     palette.gapStroke,
                                     13,
@@ -1374,19 +1404,36 @@ export function CadSplit2DCanvas({
                             strokeWidth={1.5}
                           />
                         )}
-                        {(row.columns[0]?.shelves ?? 0) > 0 &&
-                          shelfYsInZone(row.columns[0]!, row.h).map((shY, si) => (
-                            <rect
-                              key={si}
-                              x={xRear + backInset + backThk + 4}
-                              y={sy(yBottom + shY + T / 2)}
-                              width={Math.max(20, carcD - backInset - backThk - 14)}
-                              height={T}
-                              fill={palette.panelFill}
-                              stroke={palette.panelStroke}
-                              strokeWidth={1.4}
-                            />
-                          ))}
+                        {row.columns[0] && (() => {
+                          const cabSSide = resolveCabinetShelfSettings(cabinet, settings);
+                          const sideYs = shelfYsInZone(row.columns[0]!, row.h, cabSSide);
+                          const nSidePins = Math.max(1, Math.round(cabSSide.shelfHolesPerSide));
+                          const sidePinR = Math.max(2.2, Math.min(4.2, cabSSide.holeDiameter * 0.65));
+                          const xPinRear = xRear + backInset + backThk + cabSSide.shelfHoleCenter;
+                          const xPinFront = Math.max(xPinRear + 16, xFrontDoor - cabSSide.shelfHoleCenter);
+                          return sideYs.map((shY, si) => (
+                            <g key={si}>
+                              <rect
+                                x={xRear + backInset + backThk + 4}
+                                y={sy(yBottom + shY + T / 2)}
+                                width={Math.max(20, carcD - backInset - backThk - 14)}
+                                height={T}
+                                fill={palette.panelFill}
+                                stroke={palette.panelStroke}
+                                strokeWidth={1.4}
+                              />
+                              {Array.from({ length: nSidePins }, (_, j) => {
+                                const py = sy(yBottom + shY + (j - (nSidePins - 1) / 2) * cabSSide.shelfHoleSpacing);
+                                return (
+                                  <g key={`spin-${j}`} style={{ pointerEvents: "none" }}>
+                                    <circle cx={xPinRear} cy={py} r={sidePinR} fill={palette.dimStroke} opacity={0.9} />
+                                    <circle cx={xPinFront} cy={py} r={sidePinR} fill={palette.dimStroke} opacity={0.9} />
+                                  </g>
+                                );
+                              })}
+                            </g>
+                          ));
+                        })()}
                       </g>
                     ))}
 

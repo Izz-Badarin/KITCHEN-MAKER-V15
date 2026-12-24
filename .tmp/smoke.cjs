@@ -41258,25 +41258,25 @@ function drawerHoleHeights(drawers, S2, cab) {
     return y;
   });
 }
-function kitchenHoleHeights(drawers, S2, cab) {
+function kitchenHoleHeights(drawers, S2, cab, overrides) {
   const n = drawers.length;
   let cum = 0;
   return drawers.map((d, i) => {
     const drawerSettings = d.slideDepthCm ? drawerSettingsFor(d, S2, true, cab) : S2;
-    const start = drawerSettings.kitchenHoleYStart ?? KITCHEN_FIRST_HOLE_Y;
-    const last = drawerSettings.kitchenHoleLastOffset ?? KITCHEN_LAST_DRAWER_OFFSET;
+    const start = typeof overrides?.kitchenHoleYStart === "number" && Number.isFinite(overrides.kitchenHoleYStart) ? overrides.kitchenHoleYStart : drawerSettings.kitchenHoleYStart ?? KITCHEN_FIRST_HOLE_Y;
+    const last = typeof overrides?.kitchenHoleLastOffset === "number" && Number.isFinite(overrides.kitchenHoleLastOffset) ? overrides.kitchenHoleLastOffset : drawerSettings.kitchenHoleLastOffset ?? KITCHEN_LAST_DRAWER_OFFSET;
     const isLast = d.isLastDrawer !== void 0 ? d.isLastDrawer === true : i === n - 1;
     const y = isLast ? cum + last : i === 0 ? start : start + cum;
     cum += d.frontHeight;
     return y;
   });
 }
-function autoDrawerHoleY(drawers, isKitchen, i, S2, cab) {
-  const ys = isKitchen ? kitchenHoleHeights(drawers, S2, cab) : drawerHoleHeights(drawers, S2, cab);
+function autoDrawerHoleY(drawers, isKitchen, i, S2, cab, overrides) {
+  const ys = isKitchen ? kitchenHoleHeights(drawers, S2, cab, overrides) : drawerHoleHeights(drawers, S2, cab);
   return ys[Math.min(i, Math.max(0, ys.length - 1))];
 }
-function effectiveDrawerHoleY(dr, drawers, isKitchen, i, S2, cab) {
-  return typeof dr.yOffset === "number" && Number.isFinite(dr.yOffset) ? dr.yOffset : autoDrawerHoleY(drawers, isKitchen, i, S2, cab);
+function effectiveDrawerHoleY(dr, drawers, isKitchen, i, S2, cab, overrides) {
+  return typeof dr.yOffset === "number" && Number.isFinite(dr.yOffset) ? dr.yOffset : autoDrawerHoleY(drawers, isKitchen, i, S2, cab, overrides);
 }
 function drawerBank(col, rowH, S2) {
   const h = col.drawers.reduce((a, d) => a + d.frontHeight, 0);
@@ -42232,7 +42232,20 @@ function buildColumn(cab, S2, mk, lay, faceW, rowH, y0, tag, sides) {
       }
     }
   }
-  const hBox = narrowEmpty ? { enabled: false, boxW: 0, boxH: 0, boxD: 0, count: 0, effectiveDrawers: [] } : resolveHiddenDrawerBox(col, cab, S2, rowH);
+  const hBox = narrowEmpty ? {
+    enabled: false,
+    mode: "off",
+    count: 0,
+    boxW: 0,
+    boxH: 0,
+    boxD: 0,
+    sideInset: 50,
+    isKitchen: false,
+    slideDepthCm: 0,
+    holeOverrides: void 0,
+    effectiveSettings: S2,
+    effectiveDrawers: []
+  } : resolveHiddenDrawerBox(col, cab, S2, rowH);
   let innerBoxL = null;
   let innerBoxR = null;
   if (hBox.enabled) {
@@ -42272,17 +42285,20 @@ function buildColumn(cab, S2, mk, lay, faceW, rowH, y0, tag, sides) {
       });
     }
   }
-  const activeDrawers = hasDr ? col.drawers : hBox.enabled ? hBox.effectiveDrawers : [];
+  const activeDrawers = hBox.enabled ? hBox.effectiveDrawers : hasDr ? col.drawers : [];
   if (activeDrawers.length > 0) {
     const minDrawerY = Math.max(12, ySideOff + 8);
     const maxDrawerY = ySideOff + sides.L.h - 12;
+    const effectiveIsKitchen = hBox.enabled ? hBox.isKitchen : cab.isKitchen;
+    const boxBaseSettings = hBox.enabled ? hBox.effectiveSettings : S2;
+    const boxHoleOverrides = hBox.enabled ? hBox.holeOverrides : void 0;
     const effectiveCabWForDrawers = hBox.enabled ? hBox.boxW + S2.drawerBoxFrontDeduct : cab.width;
     const effectiveLayWForDrawers = hBox.enabled ? hBox.boxW : lay.w;
     activeDrawers.forEach((dr0, i) => {
       const dr = hBox.enabled ? { ...dr0, hidden: false, frontMdf: false } : dr0;
-      const drawerSettings = drawerSettingsFor(dr, S2, cab.isKitchen, cab);
-      const pattern = resolveSlidePatternX(dr, cab.isKitchen, drawerSettings, cab);
-      const localHoleY = effectiveDrawerHoleY(dr, activeDrawers, cab.isKitchen, i, S2, cab);
+      const drawerSettings = drawerSettingsFor(dr, boxBaseSettings, effectiveIsKitchen, cab);
+      const pattern = resolveSlidePatternX(dr, effectiveIsKitchen, drawerSettings, cab);
+      const localHoleY = effectiveDrawerHoleY(dr, activeDrawers, effectiveIsKitchen, i, boxBaseSettings, cab, boxHoleOverrides);
       const y = clamp2(y0 + bank.y + localHoleY, minDrawerY, maxDrawerY);
       if (innerBoxL && innerBoxR) {
         const yBox = clamp2(localHoleY, 8, hBox.boxH - 8);
@@ -42301,7 +42317,7 @@ function buildColumn(cab, S2, mk, lay, faceW, rowH, y0, tag, sides) {
           drillRight(xL, y, drawerSettings.slideHoleDiameter, "slide");
         });
       }
-      if (cab.isKitchen) genKitchenDrawer(drawerSettings, mk, dr, hBox.enabled ? hBox.boxW : faceW, tag, i, cab);
+      if (effectiveIsKitchen) genKitchenDrawer(drawerSettings, mk, dr, hBox.enabled ? hBox.boxW : faceW, tag, i, cab);
       else genStandardDrawer(drawerSettings, mk, dr, hBox.enabled ? hBox.boxW : faceW, tag, i, effectiveCabWForDrawers, effectiveLayWForDrawers, cab);
     });
   }
@@ -42339,6 +42355,8 @@ function buildColumn(cab, S2, mk, lay, faceW, rowH, y0, tag, sides) {
           note: mdfBanded(S2) ? "sub-section MDF oak \xB7 banding: LWLW" : "sub-section MDF white \xB7 no banding"
         });
       } else if (sub.shelves > 0) {
+        const subManual = sub.shelfMode === "manual" && (sub.shelfPositions?.length ?? 0) > 0;
+        const subPositions = subManual ? (sub.shelfPositions ?? []).slice(0, sub.shelves).map((y) => clamp2(y, 4, Math.max(4, subH - 4))) : Array.from({ length: sub.shelves }, (_, k) => subH * (k + 1) / (sub.shelves + 1));
         mk({
           name: `Shelf${stag}`,
           w: lay.w - cabS.shelfIncrease,
@@ -42349,8 +42367,22 @@ function buildColumn(cab, S2, mk, lay, faceW, rowH, y0, tag, sides) {
           band: { top: true },
           grain: true,
           noRotate: true,
-          note: "sub-section shelf \xB7 banding: front"
+          note: subManual ? `sub-section shelf \xB7 manual Y: ${subPositions.map((y) => Math.round(y)).join(", ")}mm \xB7 banding: front` : "sub-section shelf \xB7 banding: front"
         });
+        const perSub = Math.max(1, Math.round(cabS.shelfHolesPerSide));
+        const minSubShelfY = ySideOff > 0 ? ySideOff + 8 : S2.bodyThk + 4;
+        const maxSubShelfY = topOver ? ySideOff + sides.L.h - 8 : ySideOff + sides.L.h - S2.bodyThk - 4;
+        const subBaseY = y0 + si * subH;
+        for (let k = 0; k < sub.shelves; k++) {
+          const sy = subBaseY + subPositions[k];
+          for (let j = 0; j < perSub; j++) {
+            const yy = clamp2(sy + (j - (perSub - 1) / 2) * cabS.shelfHoleSpacing, minSubShelfY, maxSubShelfY);
+            [cabS.shelfHoleCenter, D - cabS.shelfHoleCenter].forEach((x) => {
+              drillLeft(x, yy, cabS.holeDiameter, "shelf");
+              drillRight(x, yy, cabS.holeDiameter, "shelf");
+            });
+          }
+        }
       }
       if (si < subs.length - 1)
         mk({
@@ -42497,8 +42529,21 @@ function railShelfYs(col, S2, rowH) {
 var clamp2 = (v, lo, hi) => Math.min(Math.max(v, lo), Math.max(lo, hi));
 function resolveHiddenDrawerBox(col, cab, S2, rowH) {
   const mode = col.hiddenDrawerBox ?? "off";
-  if (mode === "off" || cab.isKitchen) {
-    return { enabled: false, mode: "off", count: 0, boxW: 0, boxH: 0, boxD: 0, sideInset: 50, effectiveDrawers: [] };
+  if (mode === "off") {
+    return {
+      enabled: false,
+      mode: "off",
+      count: 0,
+      boxW: 0,
+      boxH: 0,
+      boxD: 0,
+      sideInset: 50,
+      isKitchen: false,
+      slideDepthCm: 0,
+      holeOverrides: void 0,
+      effectiveSettings: S2,
+      effectiveDrawers: []
+    };
   }
   const presetCount = mode === "5" ? 5 : mode === "4" ? 4 : mode === "3" ? 3 : 2;
   const count = mode === "custom" ? Math.max(1, Math.min(12, Math.round(col.hiddenDrawerBoxCount ?? presetCount))) : presetCount;
@@ -42511,16 +42556,39 @@ function resolveHiddenDrawerBox(col, cab, S2, rowH) {
   const boxD = Math.max(120, Math.min(maxAllowedD, Math.round(rawD)));
   const boxW = Math.max(S2.drawerBoxMinWidth, Math.round(cab.width - S2.dividerDeduct - 100));
   const sideInset = Math.max(0, Math.round((cab.width - S2.dividerDeduct - boxW) / 2));
-  const slideCm = Math.max(20, Math.round((boxD - 20) / 50) * 5);
-  const effectiveDrawers = col.drawers.length > 0 ? col.drawers.map((d) => ({ ...d, hidden: false, frontMdf: false })) : Array.from({ length: count }, (_, idx) => {
+  const isKitchen = col.hiddenDrawerBoxKitchen ?? false;
+  const autoSlideCm = Math.max(20, Math.round((boxD - 20) / 50) * 5);
+  const overrideSlideCm = typeof col.hiddenDrawerBoxSlideDepthCm === "number" && Number.isFinite(col.hiddenDrawerBoxSlideDepthCm) && col.hiddenDrawerBoxSlideDepthCm > 0 ? Math.round(col.hiddenDrawerBoxSlideDepthCm) : void 0;
+  const slideCm = overrideSlideCm ?? autoSlideCm;
+  const hasYOverride = typeof col.hiddenDrawerBoxYOffset === "number" && Number.isFinite(col.hiddenDrawerBoxYOffset);
+  const hasLastOverride = typeof col.hiddenDrawerBoxLastOffset === "number" && Number.isFinite(col.hiddenDrawerBoxLastOffset);
+  const holeOverrides = hasYOverride || hasLastOverride ? {
+    ...hasYOverride ? { kitchenHoleYStart: col.hiddenDrawerBoxYOffset } : {},
+    ...hasLastOverride ? { kitchenHoleLastOffset: col.hiddenDrawerBoxLastOffset } : {}
+  } : void 0;
+  const effectiveSettings = holeOverrides ? {
+    ...S2,
+    ...hasYOverride ? { kitchenHoleYStart: col.hiddenDrawerBoxYOffset } : {},
+    ...hasLastOverride ? { kitchenHoleLastOffset: col.hiddenDrawerBoxLastOffset } : {}
+  } : S2;
+  const lastFlags = col.hiddenDrawerBoxLastFlags;
+  const effectiveDrawers = col.drawers.length > 0 ? col.drawers.map((d, idx) => ({
+    ...d,
+    hidden: false,
+    frontMdf: false,
+    ...overrideSlideCm ? { slideDepthCm: overrideSlideCm } : {},
+    ...lastFlags && typeof lastFlags[idx] === "boolean" ? { isLastDrawer: lastFlags[idx] } : {}
+  })) : Array.from({ length: count }, (_, idx) => {
     const base = Math.floor(boxH / count);
     const rem = boxH - base * count;
+    const explicitLast = lastFlags && typeof lastFlags[idx] === "boolean" ? lastFlags[idx] : void 0;
     return {
       id: `hidden-box-${col.id}-${idx}`,
       frontHeight: base + (idx < rem ? 1 : 0),
       hidden: false,
       frontMdf: false,
-      slideDepthCm: slideCm
+      slideDepthCm: slideCm,
+      ...explicitLast !== void 0 ? { isLastDrawer: explicitLast } : {}
     };
   });
   return {
@@ -42531,6 +42599,10 @@ function resolveHiddenDrawerBox(col, cab, S2, rowH) {
     boxH,
     boxD,
     sideInset,
+    isKitchen,
+    slideDepthCm: slideCm,
+    holeOverrides,
+    effectiveSettings,
     effectiveDrawers
   };
 }
@@ -43065,10 +43137,21 @@ function buildCorner(cab, S2, mk, T) {
     let curY = 0;
     cab.rows.forEach((row2) => {
       const col = row2.columns[0];
-      if (col && col.shelves > 0 && !columnHasDrawers(col) && row2.h > 20) {
-        const manual = col.shelfMode === "manual" && (col.shelfPositions?.length ?? 0) > 0;
-        const positions = manual ? (col.shelfPositions ?? []).slice(0, col.shelves).map((y) => clamp2(y, 4, row2.h - 4)) : Array.from({ length: col.shelves }, (_, k) => row2.h * (k + 1) / (col.shelves + 1));
-        positions.forEach((p) => shelfElevations.push(curY + p));
+      if (col && row2.h > 20) {
+        if (col.rail && col.rail !== "off" && col.railShelf) {
+          railShelfYs(col, cabS, row2.h).forEach((p) => shelfElevations.push(curY + p));
+        } else if (col.shelves > 0) {
+          const hasDr = columnHasDrawers(col);
+          const bank = hasDr ? drawerBank(col, row2.h, S2) : { y: 0, h: 0 };
+          const aboveBank = col.drawerAlign !== "top";
+          const zoneY = aboveBank ? bank.y + bank.h : 0;
+          const zoneH = Math.max(0, aboveBank ? row2.h - zoneY : bank.y);
+          if (zoneH > 20) {
+            const manual = col.shelfMode === "manual" && (col.shelfPositions?.length ?? 0) > 0;
+            const positions = manual ? (col.shelfPositions ?? []).slice(0, col.shelves).map((y) => clamp2(y, 4, zoneH - 4)) : Array.from({ length: col.shelves }, (_, k) => zoneH * (k + 1) / (col.shelves + 1));
+            positions.forEach((p) => shelfElevations.push(curY + zoneY + p));
+          }
+        }
       }
       curY += row2.h;
     });
@@ -44165,6 +44248,18 @@ function offsetEntities(fragment2, dx, dy) {
 
 // src/tabs/View2DTab.tsx
 var import_react5 = __toESM(require_react(), 1);
+
+// src/lib/editCabinet.ts
+function manualShelfPositions(totalHeight, shelfCount, existing = []) {
+  const count = Math.max(0, Math.round(shelfCount));
+  if (count === 0) return [];
+  const limit = Math.max(0, Math.round(totalHeight));
+  return Array.from({ length: count }, (_, index) => {
+    const prev = existing[index];
+    if (typeof prev === "number" && Number.isFinite(prev)) return Math.max(0, Math.min(Math.round(prev), limit));
+    return Math.round(limit * (index + 1) / (count + 1));
+  });
+}
 
 // src/lib/shelfAlignment.ts
 var ANCHOR_PRIORITY = {
@@ -45837,11 +45932,12 @@ async function readProjectFile(file) {
 var import_react4 = __toESM(require_react(), 1);
 
 // src/lib/svgZoom.ts
-function computeSectionClearGaps(sectionH, bottomDeductMm, topDeductMm, shelfCount, shelfThkMm) {
+function computeSectionClearGaps(sectionH, bottomDeductMm, topDeductMm, shelfCount, shelfThkMm, shelfCentersMm) {
   const bot = Math.max(0, bottomDeductMm);
   const topLimit = Math.max(bot, sectionH - Math.max(0, topDeductMm));
   const clearTotalMm = Math.max(0, topLimit - bot);
-  const n = Math.max(0, Math.round(shelfCount));
+  const explicitCenters = shelfCentersMm && shelfCentersMm.length > 0 ? [...shelfCentersMm].filter((y) => Number.isFinite(y)).sort((a, b) => a - b) : null;
+  const n = explicitCenters ? explicitCenters.length : Math.max(0, Math.round(shelfCount));
   if (n === 0 || clearTotalMm <= 0) {
     return {
       clearTotalMm,
@@ -45852,7 +45948,7 @@ function computeSectionClearGaps(sectionH, bottomDeductMm, topDeductMm, shelfCou
   const segments = [];
   let prev = bot;
   for (let i = 0; i < n; i++) {
-    const center = sectionH * (i + 1) / (n + 1);
+    const center = explicitCenters ? explicitCenters[i] : sectionH * (i + 1) / (n + 1);
     const shelfBot = Math.min(topLimit, Math.max(prev, center - thk / 2));
     const gap = Math.round(shelfBot - prev);
     if (gap > 0) segments.push({ fromMm: prev, toMm: shelfBot, gapMm: gap });
@@ -46162,15 +46258,28 @@ function buildFrontSvg(cabs, S2, opts, panels = [], theme = "dark") {
             }
             dy += d.frontHeight;
           });
+          const cabS = resolveCabinetShelfSettings(cab, S2);
           const aboveBank = col.drawerAlign !== "top";
+          const shelfZoneStart = aboveBank ? bank.y + bank.h : 0;
           const shelfH = aboveBank ? row2.h - bank.y - bank.h : bank.y;
           const above = col.shelves > 0 ? col.shelves : col.splitter ? col.splitterShelves ?? 0 : 0;
           if (shelfH > 20 && (col.shelves > 0 || col.splitter)) {
             const splitY = floor - (kick + y0 + (aboveBank ? bank.y + bank.h : bank.y)) * sc;
             out += `<line x1="${f(colX)}" y1="${f(splitY)}" x2="${f(colX + colW)}" y2="${f(splitY)}" stroke="${pal.splitStroke}" stroke-width="2"/>`;
-            for (let k = 0; k < above; k++) {
-              const sy = floor - (kick + y0 + (aboveBank ? bank.y + bank.h : 0) + shelfH * (k + 1) / (above + 1)) * sc;
-              out += `<line x1="${f(colX + 3)}" y1="${f(sy)}" x2="${f(colX + colW - 3)}" y2="${f(sy)}" stroke="${pal.shelfStroke}" stroke-dasharray="3 4"/>`;
+            const isManualShelf = col.shelfMode === "manual" && (col.shelfPositions?.length ?? 0) > 0;
+            const shelfYsMm = isManualShelf ? manualShelfPositions(shelfH, above, col.shelfPositions ?? []) : Array.from({ length: above }, (_, k) => shelfH * (k + 1) / (above + 1));
+            const nPins = Math.max(1, Math.round(cabS.shelfHolesPerSide));
+            const pinR = Math.max(1.1, Math.min(2.1, cabS.holeDiameter * sc * 0.45));
+            for (const mm of shelfYsMm) {
+              const sy = floor - (kick + y0 + shelfZoneStart + mm) * sc;
+              out += `<line x1="${f(colX + 3)}" y1="${f(sy)}" x2="${f(colX + colW - 3)}" y2="${f(sy)}" stroke="${pal.shelfStroke}" stroke-width="${isManualShelf ? "1.4" : "1.1"}" stroke-dasharray="${isManualShelf ? "none" : "3 4"}"/>`;
+              if (!isNarrowCab && colW >= 18) {
+                for (let j = 0; j < nPins; j++) {
+                  const py2 = floor - (kick + y0 + shelfZoneStart + mm + (j - (nPins - 1) / 2) * cabS.shelfHoleSpacing) * sc;
+                  out += `<circle cx="${f(colX + 3.5)}" cy="${f(py2)}" r="${f(pinR)}" fill="${pal.dimMain}" opacity="0.85"/>`;
+                  out += `<circle cx="${f(colX + colW - 3.5)}" cy="${f(py2)}" r="${f(pinR)}" fill="${pal.dimMain}" opacity="0.85"/>`;
+                }
+              }
             }
           }
           if (col.door && col.drawers.every((d) => d.hidden) && !col.door.full && !suppressed) {
@@ -46243,14 +46352,26 @@ function buildFrontSvg(cabs, S2, opts, panels = [], theme = "dark") {
             const hx = n === 2 && j === 0 ? colX + dw - g - 9 : colX + j * dw + g + 9;
             out += `<circle cx="${f(hx)}" cy="${f(rowTopY + rowH - 40)}" r="2.4" fill="${pal.handleFill}"/>`;
           }
-          for (let k = 0; k < col.shelves; k++) {
-            const sy = floor - (kick + y0 + row2.h * (k + 1) / (col.shelves + 1)) * sc;
-            out += `<line x1="${f(colX + 3)}" y1="${f(sy)}" x2="${f(colX + colW - 3)}" y2="${f(sy)}" stroke="${pal.shelfStroke}" stroke-dasharray="3 4" opacity="0.7"/>`;
+          const cabS = resolveCabinetShelfSettings(cab, S2);
+          const isManualDoorShelf = col.shelfMode === "manual" && (col.shelfPositions?.length ?? 0) > 0;
+          const doorShelfCenters = col.shelves > 0 ? isManualDoorShelf ? manualShelfPositions(row2.h, col.shelves, col.shelfPositions ?? []) : Array.from({ length: col.shelves }, (_, k) => row2.h * (k + 1) / (col.shelves + 1)) : [];
+          const nDoorPins = Math.max(1, Math.round(cabS.shelfHolesPerSide));
+          const doorPinR = Math.max(1.1, Math.min(2.1, cabS.holeDiameter * sc * 0.45));
+          for (const mm of doorShelfCenters) {
+            const sy = floor - (kick + y0 + mm) * sc;
+            out += `<line x1="${f(colX + 3)}" y1="${f(sy)}" x2="${f(colX + colW - 3)}" y2="${f(sy)}" stroke="${pal.shelfStroke}" stroke-dasharray="3 4" opacity="0.75"/>`;
+            if (!isNarrowCab && colW >= 18) {
+              for (let j = 0; j < nDoorPins; j++) {
+                const py2 = floor - (kick + y0 + mm + (j - (nDoorPins - 1) / 2) * cabS.shelfHoleSpacing) * sc;
+                out += `<circle cx="${f(colX + 3.5)}" cy="${f(py2)}" r="${f(doorPinR)}" fill="${pal.dimMain}" opacity="0.7"/>`;
+                out += `<circle cx="${f(colX + colW - 3.5)}" cy="${f(py2)}" r="${f(doorPinR)}" fill="${pal.dimMain}" opacity="0.7"/>`;
+              }
+            }
           }
           if (!isNarrowCab && colW >= 32) {
             const botDeduct = ri === 0 ? S2.bodyThk : S2.bodyThk / 2;
             const topDeduct = ri === cab.rows.length - 1 ? S2.bodyThk : S2.bodyThk / 2;
-            const { segments } = computeSectionClearGaps(row2.h, botDeduct, topDeduct, col.shelves, S2.bodyThk);
+            const { segments } = computeSectionClearGaps(row2.h, botDeduct, topDeduct, col.shelves, S2.bodyThk, doorShelfCenters);
             const gx = colX + colW - Math.min(18, colW * 0.24);
             segments.forEach((sg) => {
               const gTop = floor - (kick + y0 + sg.toMm) * sc;
@@ -46268,17 +46389,28 @@ function buildFrontSvg(cabs, S2, opts, panels = [], theme = "dark") {
           }
         } else {
           out += `<rect x="${f(colX)}" y="${f(rowTopY)}" width="${f(colW)}" height="${f(rowH)}" fill="${hasCustomCabTint ? cabBoxFill : pal.openFill}" stroke="${pal.openStroke}" stroke-dasharray="4 3"/>`;
-          if (!isNarrowCab && col.shelves > 0) {
-            for (let k = 0; k < col.shelves; k++) {
-              const mm = row2.h * (k + 1) / (col.shelves + 1);
+          const cabS = resolveCabinetShelfSettings(cab, S2);
+          const isManualOpenShelf = col.shelfMode === "manual" && (col.shelfPositions?.length ?? 0) > 0;
+          const openShelfCenters = !isNarrowCab && col.shelves > 0 ? isManualOpenShelf ? manualShelfPositions(row2.h, col.shelves, col.shelfPositions ?? []) : Array.from({ length: col.shelves }, (_, k) => row2.h * (k + 1) / (col.shelves + 1)) : [];
+          if (openShelfCenters.length > 0) {
+            const nOpenPins = Math.max(1, Math.round(cabS.shelfHolesPerSide));
+            const openPinR = Math.max(1.2, Math.min(2.2, cabS.holeDiameter * sc * 0.45));
+            for (const mm of openShelfCenters) {
               const sy = floor - (kick + y0 + mm) * sc;
-              out += `<line x1="${f(colX + 3)}" y1="${f(sy)}" x2="${f(colX + colW - 3)}" y2="${f(sy)}" stroke="${pal.shelfStroke}" stroke-width="1.3" stroke-dasharray="4 3"/>`;
+              out += `<line x1="${f(colX + 3)}" y1="${f(sy)}" x2="${f(colX + colW - 3)}" y2="${f(sy)}" stroke="${pal.shelfStroke}" stroke-width="1.3" stroke-dasharray="${isManualOpenShelf ? "none" : "4 3"}"/>`;
+              if (colW >= 18) {
+                for (let j = 0; j < nOpenPins; j++) {
+                  const py2 = floor - (kick + y0 + mm + (j - (nOpenPins - 1) / 2) * cabS.shelfHoleSpacing) * sc;
+                  out += `<circle cx="${f(colX + 3.5)}" cy="${f(py2)}" r="${f(openPinR)}" fill="${pal.dimMain}" opacity="0.85"/>`;
+                  out += `<circle cx="${f(colX + colW - 3.5)}" cy="${f(py2)}" r="${f(openPinR)}" fill="${pal.dimMain}" opacity="0.85"/>`;
+                }
+              }
             }
           }
           if (!isNarrowCab && colW >= 32) {
             const botDeduct = ri === 0 ? S2.bodyThk : S2.bodyThk / 2;
             const topDeduct = ri === cab.rows.length - 1 ? S2.bodyThk : S2.bodyThk / 2;
-            const { segments } = computeSectionClearGaps(row2.h, botDeduct, topDeduct, col.shelves, S2.bodyThk);
+            const { segments } = computeSectionClearGaps(row2.h, botDeduct, topDeduct, col.shelves, S2.bodyThk, openShelfCenters);
             const gx = colX + colW - Math.min(18, colW * 0.25);
             segments.forEach((sg) => {
               const gTop = floor - (kick + y0 + sg.toMm) * sc;
@@ -46370,9 +46502,19 @@ function buildFrontSvg(cabs, S2, opts, panels = [], theme = "dark") {
             drawRail(S2.railDouble2, "DRESSES");
           }
           if (col.railShelf) {
-            railShelfYs(col, S2, row2.h).forEach((shelfY) => {
+            const cabS = resolveCabinetShelfSettings(cab, S2);
+            const nRailPins = Math.max(1, Math.round(cabS.shelfHolesPerSide));
+            const railPinR = Math.max(1.1, Math.min(2.1, cabS.holeDiameter * sc * 0.45));
+            railShelfYs(col, cabS, row2.h).forEach((shelfY) => {
               const sy = floor - (kick + y0 + shelfY) * sc;
-              out += `<line x1="${f(colX + 3)}" y1="${f(sy)}" x2="${f(colX + colW - 3)}" y2="${f(sy)}" stroke="${pal.shelfStroke}" stroke-dasharray="3 4"/>`;
+              out += `<line x1="${f(colX + 3)}" y1="${f(sy)}" x2="${f(colX + colW - 3)}" y2="${f(sy)}" stroke="${pal.shelfStroke}" stroke-width="1.2" stroke-dasharray="${col.railShelfMode === "manual" ? "none" : "3 4"}"/>`;
+              if (!isNarrowCab && colW >= 18) {
+                for (let j = 0; j < nRailPins; j++) {
+                  const py2 = floor - (kick + y0 + shelfY + (j - (nRailPins - 1) / 2) * cabS.shelfHoleSpacing) * sc;
+                  out += `<circle cx="${f(colX + 3.5)}" cy="${f(py2)}" r="${f(railPinR)}" fill="${pal.dimMain}" opacity="0.85"/>`;
+                  out += `<circle cx="${f(colX + colW - 3.5)}" cy="${f(py2)}" r="${f(railPinR)}" fill="${pal.dimMain}" opacity="0.85"/>`;
+                }
+              }
             });
           }
         }
@@ -50292,12 +50434,32 @@ function buildColumn3D(cab, S2, col, faceW, faceCx, clearW, d, y0, rowH, wg, doo
       const shOv = cab.panelOverrides?.[shKey];
       const shPly = shOv?.matId ? plyMaterialById(S2, shOv.matId) : basePly;
       const shMat = shOv?.finish === "oak" ? woodMat(clearW, d, { ...OAK_MDF_PLY, color: S2.colorMdf || OAK_MDF_PLY.color, opacity: clampOp(S2.opacityMdf) }, false, true) : shOv?.finish === "white" ? mats.mdf : woodMat(clearW, d, shPly, false, true);
+      const pinGeo = new CylinderGeometry(Math.max(2, cabS.holeDiameter / 2), Math.max(2, cabS.holeDiameter / 2), 4, 8);
+      pinGeo.rotateZ(Math.PI / 2);
+      const pinMat = new MeshStandardMaterial({ color: "#0ea5e9", roughness: 0.45, metalness: 0.6 });
+      const nPins = Math.max(1, Math.round(cabS.shelfHolesPerSide));
+      const addPinsAt = (elevY) => {
+        const edgeX = clearW / 2 - 2;
+        [cabS.shelfHoleCenter, d - cabS.shelfHoleCenter].forEach((zOff) => {
+          const pz2 = Math.min(Math.max(8, zOff), d - 8);
+          for (let j = 0; j < nPins; j++) {
+            const py2 = elevY + (j - (nPins - 1) / 2) * cabS.shelfHoleSpacing;
+            const pL = new Mesh(pinGeo, pinMat);
+            pL.position.set(faceCx - edgeX, py2, pz2);
+            wg.add(pL);
+            const pR = new Mesh(pinGeo, pinMat);
+            pR.position.set(faceCx + edgeX, py2, pz2);
+            wg.add(pR);
+          }
+        });
+      };
       for (let k = 0; k < shelvesAbove; k++) {
         const sy2 = shY + positions[k];
         const sd = d - cabS.shelfFrontSetback - 6;
         const sh = box(clearW - 6, T, sd, shMat, "shelf", true, shKey);
         sh.position.set(faceCx, sy2, sd / 2 + 2);
         wg.add(sh);
+        addPinsAt(sy2);
       }
     }
     if (dz > 0 && shH > 20 && (col.shelves > 0 || col.splitter)) {
@@ -50338,12 +50500,29 @@ function buildColumn3D(cab, S2, col, faceW, faceCx, clearW, d, y0, rowH, wg, doo
         drawRail(S2.railDouble2);
       }
       if (col.railShelf) {
+        const railPinGeo = new CylinderGeometry(Math.max(2, cabS.holeDiameter / 2), Math.max(2, cabS.holeDiameter / 2), 4, 8);
+        railPinGeo.rotateZ(Math.PI / 2);
+        const railPinMat = new MeshStandardMaterial({ color: "#0ea5e9", roughness: 0.45, metalness: 0.6 });
+        const nRailPins = Math.max(1, Math.round(cabS.shelfHolesPerSide));
         for (const shelfY of railShelfYs(col, cabS, rowH)) {
           if (shelfY >= rowH - 10) continue;
           const sd = d - cabS.shelfFrontSetback - 6;
           const sh = box(clearW - 6, T, sd, woodMat(clearW, d, ply, false, true), "shelf");
           sh.position.set(faceCx, y0 + shelfY, sd / 2 + 2);
           wg.add(sh);
+          const edgeX = clearW / 2 - 2;
+          [cabS.shelfHoleCenter, d - cabS.shelfHoleCenter].forEach((zOff) => {
+            const pz2 = Math.min(Math.max(8, zOff), d - 8);
+            for (let j = 0; j < nRailPins; j++) {
+              const py2 = y0 + shelfY + (j - (nRailPins - 1) / 2) * cabS.shelfHoleSpacing;
+              const pL = new Mesh(railPinGeo, railPinMat);
+              pL.position.set(faceCx - edgeX, py2, pz2);
+              wg.add(pL);
+              const pR = new Mesh(railPinGeo, railPinMat);
+              pR.position.set(faceCx + edgeX, py2, pz2);
+              wg.add(pR);
+            }
+          });
         }
       }
     }
@@ -50360,12 +50539,31 @@ function buildColumn3D(cab, S2, col, faceW, faceCx, clearW, d, y0, rowH, wg, doo
           wg.add(sd2);
         }
         if (sub.shelves > 0) {
+          const subManual = sub.shelfMode === "manual" && (sub.shelfPositions?.length ?? 0) > 0;
+          const subPositions = subManual ? (sub.shelfPositions ?? []).slice(0, sub.shelves).map((y) => Math.min(Math.max(y, 4), Math.max(4, subH - 4))) : Array.from({ length: sub.shelves }, (_, k) => subH * (k + 1) / (sub.shelves + 1));
+          const subPinGeo = new CylinderGeometry(Math.max(2, cabS.holeDiameter / 2), Math.max(2, cabS.holeDiameter / 2), 4, 8);
+          subPinGeo.rotateZ(Math.PI / 2);
+          const subPinMat = new MeshStandardMaterial({ color: "#0ea5e9", roughness: 0.45, metalness: 0.6 });
+          const nSubPins = Math.max(1, Math.round(cabS.shelfHolesPerSide));
           for (let k = 0; k < sub.shelves; k++) {
-            const sy2 = baseY + subH * (k + 1) / (sub.shelves + 1);
+            const sy2 = baseY + subPositions[k];
             const sd3 = d - cabS.shelfFrontSetback - 6;
             const sh = box(clearW - 6, T, sd3, woodMat(clearW, d, ply, false, true), "shelf");
             sh.position.set(faceCx, sy2, sd3 / 2 + 2);
             wg.add(sh);
+            const edgeX = clearW / 2 - 2;
+            [cabS.shelfHoleCenter, d - cabS.shelfHoleCenter].forEach((zOff) => {
+              const pz2 = Math.min(Math.max(8, zOff), d - 8);
+              for (let j = 0; j < nSubPins; j++) {
+                const py2 = sy2 + (j - (nSubPins - 1) / 2) * cabS.shelfHoleSpacing;
+                const pL = new Mesh(subPinGeo, subPinMat);
+                pL.position.set(faceCx - edgeX, py2, pz2);
+                wg.add(pL);
+                const pR = new Mesh(subPinGeo, subPinMat);
+                pR.position.set(faceCx + edgeX, py2, pz2);
+                wg.add(pR);
+              }
+            });
           }
         } else if (sub.fixed) {
           const fp = box(clearW - 2 * gap, subH - gap, S2.mdfThk, mats.mdf, "door");
@@ -50387,7 +50585,7 @@ function buildColumn3D(cab, S2, col, faceW, faceCx, clearW, d, y0, rowH, wg, doo
   }
   if (!isNarrowEmptyCabinet(cab)) {
     const hBox = resolveHiddenDrawerBox(col, cab, S2, rowH);
-    const activeDrawers = col.drawers.length > 0 ? col.drawers : hBox.effectiveDrawers;
+    const activeDrawers = hBox.enabled ? hBox.effectiveDrawers : col.drawers;
     if (hBox.enabled) {
       const boxZ = d - hBox.boxD / 2;
       const boxCy = y0 + hBox.boxH / 2;
@@ -50399,11 +50597,13 @@ function buildColumn3D(cab, S2, col, faceW, faceCx, clearW, d, y0, rowH, wg, doo
       wallR.position.set(faceCx + innerHalfW, boxCy, boxZ);
       wg.add(wallR);
     }
+    const effectiveIsKitchen = hBox.enabled ? hBox.isKitchen : cab.isKitchen;
+    const boxBaseSettings = hBox.enabled ? hBox.effectiveSettings : S2;
     const bank = col.drawers.length > 0 ? drawerBank(col, rowH, S2) : { y: 0, h: hBox.boxH };
     let dy = y0 + bank.y;
     const effectiveFaceW = hBox.enabled ? hBox.boxW : faceW;
     activeDrawers.forEach((dr0) => {
-      const dr = hBox.enabled ? { ...dr0, hidden: true } : dr0;
+      const dr = hBox.enabled ? { ...dr0, hidden: false, frontMdf: false } : dr0;
       const fh = dr.frontHeight - gap;
       const fcy = dy + fh / 2 + gap / 2;
       const frontZ = d + S2.mdfThk / 2 + gap;
@@ -50411,7 +50611,7 @@ function buildColumn3D(cab, S2, col, faceW, faceCx, clearW, d, y0, rowH, wg, doo
       dg.position.set(faceCx, fcy, frontZ);
       const w = effectiveFaceW;
       const fw = effectiveFaceW - 2 * gap;
-      const drawerSettings = drawerSettingsFor(dr, S2, cab.isKitchen, cab);
+      const drawerSettings = drawerSettingsFor(dr, boxBaseSettings, effectiveIsKitchen, cab);
       if (dr.frontMdf && cab.hasFronts !== false) {
         const inset = drawerSettings.hiddenFrontInset || 30;
         const fwMdf = dr.hidden ? Math.max(60, w - drawerSettings.hiddenFrontDeduct) : fw;
@@ -50419,7 +50619,7 @@ function buildColumn3D(cab, S2, col, faceW, faceCx, clearW, d, y0, rowH, wg, doo
         mf.position.z = dr.hidden ? -inset : 0;
         dg.add(mf);
       }
-      if (cab.isKitchen) {
+      if (effectiveIsKitchen) {
         const slideCm = Math.round(dr.slideDepthCm ?? 50);
         const hiddenDeduct = kitchenHiddenDeductMm(dr, drawerSettings);
         const hiddenInsetZ = dr.hidden ? drawerSettings.hiddenFrontInset || 30 : 0;

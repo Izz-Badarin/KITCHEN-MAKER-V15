@@ -264,6 +264,16 @@ export interface ColumnSpec {
   hiddenDrawerBoxHeight?: number;
   /** custom hidden drawer inner box depth (mm) */
   hiddenDrawerBoxDepth?: number;
+  /** when true, drawers inside this hidden drawer box use kitchen drawer rules independent of cab.isKitchen */
+  hiddenDrawerBoxKitchen?: boolean;
+  /** optional slide depth override (cm) for drawers inside this hidden drawer box (e.g. 30, 35, 40, 45, 50) */
+  hiddenDrawerBoxSlideDepthCm?: number;
+  /** optional start Y-offset override (mm) for kitchen drawers inside this hidden drawer box */
+  hiddenDrawerBoxYOffset?: number;
+  /** optional last-drawer Y-offset override (mm) for kitchen drawers inside this hidden drawer box */
+  hiddenDrawerBoxLastOffset?: number;
+  /** optional per-drawer Last Drawer override flags for auto-generated drawers inside this hidden drawer box */
+  hiddenDrawerBoxLastFlags?: boolean[];
   /**
    * Shelf placement mode:
    * "auto" (default) — shelves are evenly distributed in the shelf zone;

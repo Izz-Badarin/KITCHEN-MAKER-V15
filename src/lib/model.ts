@@ -710,13 +710,29 @@ export function drawerHoleHeights(drawers: { frontHeight: number; slideDepthCm?:
   });
 }
 
-function kitchenHoleHeights(drawers: { frontHeight: number; slideDepthCm?: number; profileId?: string; profileSnapshot?: DrawerSlideProfile; isLastDrawer?: boolean }[], S: Settings, cab?: Cabinet): number[] {
+export interface KitchenHoleOverrides {
+  kitchenHoleYStart?: number;
+  kitchenHoleLastOffset?: number;
+}
+
+function kitchenHoleHeights(
+  drawers: { frontHeight: number; slideDepthCm?: number; profileId?: string; profileSnapshot?: DrawerSlideProfile; isLastDrawer?: boolean }[],
+  S: Settings,
+  cab?: Cabinet,
+  overrides?: KitchenHoleOverrides,
+): number[] {
   const n = drawers.length;
   let cum = 0;
   return drawers.map((d, i) => {
     const drawerSettings = d.slideDepthCm ? drawerSettingsFor(d as { slideDepthCm: number; profileId?: string; profileSnapshot?: DrawerSlideProfile }, S, true, cab) : S;
-    const start = drawerSettings.kitchenHoleYStart ?? KITCHEN_FIRST_HOLE_Y;
-    const last = drawerSettings.kitchenHoleLastOffset ?? KITCHEN_LAST_DRAWER_OFFSET;
+    const start =
+      typeof overrides?.kitchenHoleYStart === "number" && Number.isFinite(overrides.kitchenHoleYStart)
+        ? overrides.kitchenHoleYStart
+        : drawerSettings.kitchenHoleYStart ?? KITCHEN_FIRST_HOLE_Y;
+    const last =
+      typeof overrides?.kitchenHoleLastOffset === "number" && Number.isFinite(overrides.kitchenHoleLastOffset)
+        ? overrides.kitchenHoleLastOffset
+        : drawerSettings.kitchenHoleLastOffset ?? KITCHEN_LAST_DRAWER_OFFSET;
     const isLast = d.isLastDrawer !== undefined ? d.isLastDrawer === true : i === n - 1;
     const y = isLast ? cum + last : i === 0 ? start : start + cum;
     cum += d.frontHeight;
@@ -725,14 +741,31 @@ function kitchenHoleHeights(drawers: { frontHeight: number; slideDepthCm?: numbe
 }
 
 /** auto slide-hole Y (from the row/bank bottom) for the drawer at index i, honoring kitchen mode */
-export function autoDrawerHoleY(drawers: { frontHeight: number; slideDepthCm?: number; profileId?: string; profileSnapshot?: DrawerSlideProfile; isLastDrawer?: boolean }[], isKitchen: boolean, i: number, S: Settings, cab?: Cabinet): number {
-  const ys = isKitchen ? kitchenHoleHeights(drawers, S, cab) : drawerHoleHeights(drawers, S, cab);
+export function autoDrawerHoleY(
+  drawers: { frontHeight: number; slideDepthCm?: number; profileId?: string; profileSnapshot?: DrawerSlideProfile; isLastDrawer?: boolean }[],
+  isKitchen: boolean,
+  i: number,
+  S: Settings,
+  cab?: Cabinet,
+  overrides?: KitchenHoleOverrides,
+): number {
+  const ys = isKitchen ? kitchenHoleHeights(drawers, S, cab, overrides) : drawerHoleHeights(drawers, S, cab);
   return ys[Math.min(i, Math.max(0, ys.length - 1))];
 }
 
 /** effective Y for a drawer: manual override wins, otherwise the auto rule */
-export function effectiveDrawerHoleY(dr: { yOffset?: number; frontHeight: number }, drawers: { frontHeight: number; slideDepthCm?: number; profileId?: string; profileSnapshot?: DrawerSlideProfile; isLastDrawer?: boolean }[], isKitchen: boolean, i: number, S: Settings, cab?: Cabinet): number {
-  return typeof dr.yOffset === "number" && Number.isFinite(dr.yOffset) ? dr.yOffset : autoDrawerHoleY(drawers, isKitchen, i, S, cab);
+export function effectiveDrawerHoleY(
+  dr: { yOffset?: number; frontHeight: number },
+  drawers: { frontHeight: number; slideDepthCm?: number; profileId?: string; profileSnapshot?: DrawerSlideProfile; isLastDrawer?: boolean }[],
+  isKitchen: boolean,
+  i: number,
+  S: Settings,
+  cab?: Cabinet,
+  overrides?: KitchenHoleOverrides,
+): number {
+  return typeof dr.yOffset === "number" && Number.isFinite(dr.yOffset)
+    ? dr.yOffset
+    : autoDrawerHoleY(drawers, isKitchen, i, S, cab, overrides);
 }
 /**
  * Where a column's drawer bank starts inside its section, and how tall it is.
@@ -1939,7 +1972,20 @@ function buildColumn(
 
   /* ---- hidden drawer inner box (open top & bottom: any count, height, depth; width = W - dividerDeduct - 100) ---- */
   const hBox = narrowEmpty
-    ? { enabled: false, boxW: 0, boxH: 0, boxD: 0, count: 0, effectiveDrawers: [] as DrawerSpec[] }
+    ? {
+        enabled: false,
+        mode: "off" as const,
+        count: 0,
+        boxW: 0,
+        boxH: 0,
+        boxD: 0,
+        sideInset: 50,
+        isKitchen: false,
+        slideDepthCm: 0,
+        holeOverrides: undefined as KitchenHoleOverrides | undefined,
+        effectiveSettings: S,
+        effectiveDrawers: [] as DrawerSpec[],
+      }
     : resolveHiddenDrawerBox(col, cab, S, rowH);
   let innerBoxL: Part | null = null;
   let innerBoxR: Part | null = null;
@@ -1982,26 +2028,29 @@ function buildColumn(
   }
 
   /* ---- drawers (manual column drawers OR auto-generated hidden drawer box drawers) ---- */
-  const activeDrawers: DrawerSpec[] = hasDr
-    ? col.drawers
-    : hBox.enabled
-      ? hBox.effectiveDrawers
+  const activeDrawers: DrawerSpec[] = hBox.enabled
+    ? hBox.effectiveDrawers
+    : hasDr
+      ? col.drawers
       : [];
   if (activeDrawers.length > 0) {
     const minDrawerY = Math.max(12, ySideOff + 8);
     const maxDrawerY = ySideOff + sides.L.h - 12;
+    const effectiveIsKitchen = hBox.enabled ? hBox.isKitchen : cab.isKitchen;
+    const boxBaseSettings = hBox.enabled ? hBox.effectiveSettings : S;
+    const boxHoleOverrides = hBox.enabled ? hBox.holeOverrides : undefined;
     const effectiveCabWForDrawers = hBox.enabled ? hBox.boxW + S.drawerBoxFrontDeduct : cab.width;
     const effectiveLayWForDrawers = hBox.enabled ? hBox.boxW : lay.w;
     activeDrawers.forEach((dr0, i) => {
-      // Kitchen mode supports hidden drawers (FULL HIDDEN −50mm / HALF HIDDEN −25mm).
       // Drawers mounted INSIDE a Hidden Drawer Box are treated as normal non-hidden drawers
-      // (no double deduction and no MDF fronts generated by default).
+      // (no double deduction and no MDF fronts generated by default), while still supporting
+      // independent Standard vs Kitchen drawer rules.
       const dr = hBox.enabled
         ? { ...dr0, hidden: false, frontMdf: false }
         : dr0;
-      const drawerSettings = drawerSettingsFor(dr, S, cab.isKitchen, cab);
-      const pattern = resolveSlidePatternX(dr, cab.isKitchen, drawerSettings, cab);
-      const localHoleY = effectiveDrawerHoleY(dr, activeDrawers, cab.isKitchen, i, S, cab);
+      const drawerSettings = drawerSettingsFor(dr, boxBaseSettings, effectiveIsKitchen, cab);
+      const pattern = resolveSlidePatternX(dr, effectiveIsKitchen, drawerSettings, cab);
+      const localHoleY = effectiveDrawerHoleY(dr, activeDrawers, effectiveIsKitchen, i, boxBaseSettings, cab, boxHoleOverrides);
       const y = clamp(y0 + bank.y + localHoleY, minDrawerY, maxDrawerY);
       if (innerBoxL && innerBoxR) {
         const yBox = clamp(localHoleY, 8, hBox.boxH - 8);
@@ -2020,7 +2069,7 @@ function buildColumn(
           drillRight(xL, y, drawerSettings.slideHoleDiameter, "slide");
         });
       }
-      if (cab.isKitchen) genKitchenDrawer(drawerSettings, mk, dr, hBox.enabled ? hBox.boxW : faceW, tag, i, cab);
+      if (effectiveIsKitchen) genKitchenDrawer(drawerSettings, mk, dr, hBox.enabled ? hBox.boxW : faceW, tag, i, cab);
       else genStandardDrawer(drawerSettings, mk, dr, hBox.enabled ? hBox.boxW : faceW, tag, i, effectiveCabWForDrawers, effectiveLayWForDrawers, cab);
     });
   }
@@ -2062,6 +2111,10 @@ function buildColumn(
           note: mdfBanded(S) ? "sub-section MDF oak · banding: LWLW" : "sub-section MDF white · no banding",
         });
       } else if (sub.shelves > 0) {
+        const subManual = sub.shelfMode === "manual" && (sub.shelfPositions?.length ?? 0) > 0;
+        const subPositions: number[] = subManual
+          ? (sub.shelfPositions ?? []).slice(0, sub.shelves).map((y) => clamp(y, 4, Math.max(4, subH - 4)))
+          : Array.from({ length: sub.shelves }, (_, k) => (subH * (k + 1)) / (sub.shelves + 1));
         mk({
           name: `Shelf${stag}`,
           w: lay.w - cabS.shelfIncrease,
@@ -2072,8 +2125,24 @@ function buildColumn(
           band: { top: true },
           grain: true,
           noRotate: true,
-          note: "sub-section shelf · banding: front",
+          note: subManual
+            ? `sub-section shelf · manual Y: ${subPositions.map((y) => Math.round(y)).join(", ")}mm · banding: front`
+            : "sub-section shelf · banding: front",
         });
+        const perSub = Math.max(1, Math.round(cabS.shelfHolesPerSide));
+        const minSubShelfY = ySideOff > 0 ? ySideOff + 8 : S.bodyThk + 4;
+        const maxSubShelfY = topOver ? ySideOff + sides.L.h - 8 : ySideOff + sides.L.h - S.bodyThk - 4;
+        const subBaseY = y0 + si * subH;
+        for (let k = 0; k < sub.shelves; k++) {
+          const sy = subBaseY + subPositions[k];
+          for (let j = 0; j < perSub; j++) {
+            const yy = clamp(sy + (j - (perSub - 1) / 2) * cabS.shelfHoleSpacing, minSubShelfY, maxSubShelfY);
+            [cabS.shelfHoleCenter, D - cabS.shelfHoleCenter].forEach((x) => {
+              drillLeft(x, yy, cabS.holeDiameter, "shelf");
+              drillRight(x, yy, cabS.holeDiameter, "shelf");
+            });
+          }
+        }
       }
       // sub-section divider (except after the last one)
       if (si < subs.length - 1)
@@ -2305,6 +2374,10 @@ export interface ResolvedHiddenDrawerBox {
   boxH: number;
   boxD: number;
   sideInset: number;
+  isKitchen: boolean;
+  slideDepthCm: number;
+  holeOverrides?: KitchenHoleOverrides;
+  effectiveSettings: Settings;
   effectiveDrawers: DrawerSpec[];
 }
 
@@ -2312,6 +2385,7 @@ export interface ResolvedHiddenDrawerBox {
  * Single source of truth for the optional open-top/open-bottom hidden drawer inner box.
  * Supports "2" (500×470), "3" (750×470), "4" (1000×470), and "5" (1250×470) presets
  * (+250mm height per drawer) plus arbitrary custom count, height, and depth.
+ * Works both on standard wardrobe cabinets and kitchen cabinets (independent Standard / Kitchen rule toggle).
  * Outer box width stays strictly `cab.width - dividerDeduct - 100`.
  */
 export function resolveHiddenDrawerBox(
@@ -2321,8 +2395,21 @@ export function resolveHiddenDrawerBox(
   rowH?: number,
 ): ResolvedHiddenDrawerBox {
   const mode = col.hiddenDrawerBox ?? "off";
-  if (mode === "off" || cab.isKitchen) {
-    return { enabled: false, mode: "off", count: 0, boxW: 0, boxH: 0, boxD: 0, sideInset: 50, effectiveDrawers: [] };
+  if (mode === "off") {
+    return {
+      enabled: false,
+      mode: "off",
+      count: 0,
+      boxW: 0,
+      boxH: 0,
+      boxD: 0,
+      sideInset: 50,
+      isKitchen: false,
+      slideDepthCm: 0,
+      holeOverrides: undefined,
+      effectiveSettings: S,
+      effectiveDrawers: [],
+    };
   }
   const presetCount =
     mode === "5" ? 5 :
@@ -2346,18 +2433,54 @@ export function resolveHiddenDrawerBox(
   const boxW = Math.max(S.drawerBoxMinWidth, Math.round(cab.width - S.dividerDeduct - 100));
   const sideInset = Math.max(0, Math.round((cab.width - S.dividerDeduct - boxW) / 2));
 
-  const slideCm = Math.max(20, Math.round((boxD - 20) / 50) * 5);
+  const isKitchen = col.hiddenDrawerBoxKitchen ?? false;
+  const autoSlideCm = Math.max(20, Math.round((boxD - 20) / 50) * 5);
+  const overrideSlideCm =
+    typeof col.hiddenDrawerBoxSlideDepthCm === "number" &&
+    Number.isFinite(col.hiddenDrawerBoxSlideDepthCm) &&
+    col.hiddenDrawerBoxSlideDepthCm > 0
+      ? Math.round(col.hiddenDrawerBoxSlideDepthCm)
+      : undefined;
+  const slideCm = overrideSlideCm ?? autoSlideCm;
+
+  const hasYOverride = typeof col.hiddenDrawerBoxYOffset === "number" && Number.isFinite(col.hiddenDrawerBoxYOffset);
+  const hasLastOverride = typeof col.hiddenDrawerBoxLastOffset === "number" && Number.isFinite(col.hiddenDrawerBoxLastOffset);
+  const holeOverrides: KitchenHoleOverrides | undefined =
+    hasYOverride || hasLastOverride
+      ? {
+          ...(hasYOverride ? { kitchenHoleYStart: col.hiddenDrawerBoxYOffset } : {}),
+          ...(hasLastOverride ? { kitchenHoleLastOffset: col.hiddenDrawerBoxLastOffset } : {}),
+        }
+      : undefined;
+  const effectiveSettings: Settings =
+    holeOverrides
+      ? {
+          ...S,
+          ...(hasYOverride ? { kitchenHoleYStart: col.hiddenDrawerBoxYOffset } : {}),
+          ...(hasLastOverride ? { kitchenHoleLastOffset: col.hiddenDrawerBoxLastOffset } : {}),
+        }
+      : S;
+
+  const lastFlags = col.hiddenDrawerBoxLastFlags;
   const effectiveDrawers: DrawerSpec[] = col.drawers.length > 0
-    ? col.drawers.map((d) => ({ ...d, hidden: false, frontMdf: false }))
+    ? col.drawers.map((d, idx) => ({
+        ...d,
+        hidden: false,
+        frontMdf: false,
+        ...(overrideSlideCm ? { slideDepthCm: overrideSlideCm } : {}),
+        ...(lastFlags && typeof lastFlags[idx] === "boolean" ? { isLastDrawer: lastFlags[idx] } : {}),
+      }))
     : Array.from({ length: count }, (_, idx) => {
         const base = Math.floor(boxH / count);
         const rem = boxH - base * count;
+        const explicitLast = lastFlags && typeof lastFlags[idx] === "boolean" ? lastFlags[idx] : undefined;
         return {
           id: `hidden-box-${col.id}-${idx}`,
           frontHeight: base + (idx < rem ? 1 : 0),
           hidden: false,
           frontMdf: false,
           slideDepthCm: slideCm,
+          ...(explicitLast !== undefined ? { isLastDrawer: explicitLast } : {}),
         };
       });
 
@@ -2369,6 +2492,10 @@ export function resolveHiddenDrawerBox(
     boxH,
     boxD,
     sideInset,
+    isKitchen,
+    slideDepthCm: slideCm,
+    holeOverrides,
+    effectiveSettings,
     effectiveDrawers,
   };
 }
@@ -3064,12 +3191,23 @@ function buildCorner(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
     let curY = 0;
     cab.rows.forEach((row) => {
       const col = row.columns[0];
-      if (col && col.shelves > 0 && !columnHasDrawers(col) && row.h > 20) {
-        const manual = col.shelfMode === "manual" && (col.shelfPositions?.length ?? 0) > 0;
-        const positions = manual
-          ? (col.shelfPositions ?? []).slice(0, col.shelves).map((y) => clamp(y, 4, row.h - 4))
-          : Array.from({ length: col.shelves }, (_, k) => (row.h * (k + 1)) / (col.shelves + 1));
-        positions.forEach((p) => shelfElevations.push(curY + p));
+      if (col && row.h > 20) {
+        if (col.rail && col.rail !== "off" && col.railShelf) {
+          railShelfYs(col, cabS, row.h).forEach((p) => shelfElevations.push(curY + p));
+        } else if (col.shelves > 0) {
+          const hasDr = columnHasDrawers(col);
+          const bank = hasDr ? drawerBank(col, row.h, S) : { y: 0, h: 0 };
+          const aboveBank = col.drawerAlign !== "top";
+          const zoneY = aboveBank ? bank.y + bank.h : 0;
+          const zoneH = Math.max(0, aboveBank ? row.h - zoneY : bank.y);
+          if (zoneH > 20) {
+            const manual = col.shelfMode === "manual" && (col.shelfPositions?.length ?? 0) > 0;
+            const positions = manual
+              ? (col.shelfPositions ?? []).slice(0, col.shelves).map((y) => clamp(y, 4, zoneH - 4))
+              : Array.from({ length: col.shelves }, (_, k) => (zoneH * (k + 1)) / (col.shelves + 1));
+            positions.forEach((p) => shelfElevations.push(curY + zoneY + p));
+          }
+        }
       }
       curY += row.h;
     });

@@ -25,11 +25,11 @@ import {
 } from "lucide-react";
 import type { Cabinet, CabinetRun, ColumnSpec, CoverPanel, DrawerSpec, DoorSpec, ProjectInfo, RowSpec, Settings } from "../types";
 import { AVAILABLE_DRAWER_DEPTHS, duplicateCabinet, HINGE_BRANDS, mkColumn, mkDoor, mkDrawer, nextCopyName, plyMaterialById, plyMaterialsOf, recommendedShelves, resolveDrawerProfile, selectableDrawerProfiles, shelfGap, slideDepthForCabinet, TYPE_META, uid, type LibraryItem } from "../lib/defaults";
-import { appliedBackThickness, appliedFrontThickness, boxHeight, carcassDepth, columnFaceWidth, columnHasDrawers, columnLayout, coverPanelDims, coverSpanWidth, DEFAULT_SINK_RAIL_DEPTH_MM, DEFAULT_STRETCHER_RAIL_DEPTH_MM, doorDims, drawerBank, drawerSettingsFor, effectiveDrawerHoleY, effectiveHingeCount, generateCabinetParts, isCorner, isNarrowEmptyCabinet, isNotched, kickH, kitchenHiddenDeductMm, railShelfYs, resolveCabinetBackPlan, resolvedBottomRailDepth, resolvedTopRailDepth, stackOn, stackedHeights, totalCabinetDepth, validateCabinet } from "../lib/model";
+import { appliedBackThickness, appliedFrontThickness, boxHeight, carcassDepth, columnFaceWidth, columnHasDrawers, columnLayout, coverPanelDims, coverSpanWidth, DEFAULT_SINK_RAIL_DEPTH_MM, DEFAULT_STRETCHER_RAIL_DEPTH_MM, doorDims, drawerBank, drawerSettingsFor, effectiveDrawerHoleY, effectiveHingeCount, generateCabinetParts, isCorner, isNarrowEmptyCabinet, isNotched, kickH, kitchenHiddenDeductMm, railShelfYs, resolveCabinetBackPlan, resolveHiddenDrawerBox, resolvedBottomRailDepth, resolvedTopRailDepth, stackOn, stackedHeights, totalCabinetDepth, validateCabinet } from "../lib/model";
 import { CabinetRunAlignModal } from "../components/CabinetRunAlignModal";
 import { addCabinetToRunCells, normalizeRunGridCells, removeCabinetFromRunCells, syncRunCabinetIdsFromCells } from "../lib/cabinetGrid";
 import { MATERIAL_LABEL } from "../types";
-import { assignDrawerProfile } from "../lib/drawerHardware";
+import { assignDrawerProfile, isLastDrawerSelected, toggleDrawerLastRule } from "../lib/drawerHardware";
 import { appendStackedBox, manualShelfPositions, remainingSectionHeight, removeStackedBox, resizeRowsToTarget, splitColumnIntoRows, splitRowsAcrossBoxes } from "../lib/editCabinet";
 import { defaultManufacturingMethods, resolveCabinetMethod, resolveCabinetShelfSettings } from "../lib/polyboard";
 import { ROUTED_DOOR_PRESETS, generateRoutedDoorToolpaths, type RoutedDoorConfig, type RoutedDoorProfileKind } from "../lib/routedDoors";
@@ -87,17 +87,7 @@ import { PanelInspector } from "../components/PanelInspector";
 import { CATALOG_DRAG_MIME, findCatalogPreset, proportionedKitchenDrawerHeights, type CatalogDragPayload } from "../lib/catalog";
 import type { CabinetViewer } from "../three/scene";
 
-const isLastDrawerSelected = (drawers: DrawerSpec[], index: number) => {
-  const d = drawers[index];
-  if (!d) return false;
-  return d.isLastDrawer !== undefined ? d.isLastDrawer === true : index === drawers.length - 1;
-};
-const toggleDrawerLastRule = (drawers: DrawerSpec[], id: string) =>
-  drawers.map((drawer, idx) => {
-    if (drawer.id !== id) return drawer;
-    const cur = drawer.isLastDrawer !== undefined ? drawer.isLastDrawer === true : idx === drawers.length - 1;
-    return { ...drawer, isLastDrawer: !cur, yOffset: undefined };
-  });
+
 
 const FRONTS = [
   { v: "open", l: "No door" },
@@ -2355,65 +2345,189 @@ function ColumnEditor({
                 }}
               />
             </div>
-            {hbActive && (
-              <div className="flex items-center gap-2 flex-wrap pl-1">
-                <label className="flex items-center gap-1 text-[10.5px] text-ink-400">
-                  Drawers
-                  <Num
-                    className="!w-14 !py-0.5 !text-[11px]"
-                    value={hbCount}
-                    onChange={(v) => {
-                      const nextCount = Math.max(1, Math.min(12, Math.round(v || 1)));
-                      const nextHeight = Math.max(120, Math.min(r.h, nextCount * 250));
-                      patchCol(r.id, col.id, {
-                        hiddenDrawerBox: "custom",
-                        hiddenDrawerBoxCount: nextCount,
-                        hiddenDrawerBoxHeight: nextHeight,
-                        hiddenDrawerBoxDepth: hbDepth,
-                      });
-                    }}
-                  />
-                </label>
-                <label className="flex items-center gap-1 text-[10.5px] text-ink-400">
-                  H (mm)
-                  <Num
-                    className="!w-16 !py-0.5 !text-[11px]"
-                    value={hbHeight}
-                    onChange={(v) =>
-                      patchCol(r.id, col.id, {
-                        hiddenDrawerBox: "custom",
-                        hiddenDrawerBoxCount: hbCount,
-                        hiddenDrawerBoxHeight: Math.max(120, Math.min(r.h, Math.round(v || hbHeight))),
-                        hiddenDrawerBoxDepth: hbDepth,
-                      })
-                    }
-                  />
-                </label>
-                <label className="flex items-center gap-1 text-[10.5px] text-ink-400">
-                  D (mm)
-                  <Num
-                    className="!w-16 !py-0.5 !text-[11px]"
-                    value={hbDepth}
-                    onChange={(v) =>
-                      patchCol(r.id, col.id, {
-                        hiddenDrawerBox: "custom",
-                        hiddenDrawerBoxCount: hbCount,
-                        hiddenDrawerBoxHeight: hbHeight,
-                        hiddenDrawerBoxDepth: Math.max(120, Math.min(cab.depth, Math.round(v || hbDepth))),
-                      })
-                    }
-                  />
-                </label>
-                <Chip tone="cyan">
-                  {hbWidth} × {hbHeight} × {hbDepth}mm · {hbCount} drw · + 4× 50×{hbHeight}mm aux
-                </Chip>
-                {hbClamped && (
-                  <Chip tone="amber">
-                    Clamped to row {Math.round(r.h)}mm
-                  </Chip>
-                )}
-              </div>
-            )}
+            {hbActive && (() => {
+              const hBoxResolved = resolveHiddenDrawerBox(col, cab, settings, r.h);
+              const hbIsKitchen = col.hiddenDrawerBoxKitchen ?? false;
+              const hbSlideOverride = col.hiddenDrawerBoxSlideDepthCm ?? 0;
+              const hbEffectiveDrawers = hBoxResolved.effectiveDrawers;
+              return (
+                <div className="space-y-2 pl-1 rounded-[4px] border border-sky-500/20 bg-sky-500/5 p-2">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <label className="flex items-center gap-1 text-[10.5px] text-ink-400">
+                      Drawers
+                      <Num
+                        className="!w-14 !py-0.5 !text-[11px]"
+                        value={hbCount}
+                        onChange={(v) => {
+                          const nextCount = Math.max(1, Math.min(12, Math.round(v || 1)));
+                          const nextHeight = Math.max(120, Math.min(r.h, nextCount * 250));
+                          patchCol(r.id, col.id, {
+                            hiddenDrawerBox: "custom",
+                            hiddenDrawerBoxCount: nextCount,
+                            hiddenDrawerBoxHeight: nextHeight,
+                            hiddenDrawerBoxDepth: hbDepth,
+                          });
+                        }}
+                      />
+                    </label>
+                    <label className="flex items-center gap-1 text-[10.5px] text-ink-400">
+                      H (mm)
+                      <Num
+                        className="!w-16 !py-0.5 !text-[11px]"
+                        value={hbHeight}
+                        onChange={(v) =>
+                          patchCol(r.id, col.id, {
+                            hiddenDrawerBox: "custom",
+                            hiddenDrawerBoxCount: hbCount,
+                            hiddenDrawerBoxHeight: Math.max(120, Math.min(r.h, Math.round(v || hbHeight))),
+                            hiddenDrawerBoxDepth: hbDepth,
+                          })
+                        }
+                      />
+                    </label>
+                    <label className="flex items-center gap-1 text-[10.5px] text-ink-400">
+                      D (mm)
+                      <Num
+                        className="!w-16 !py-0.5 !text-[11px]"
+                        value={hbDepth}
+                        onChange={(v) =>
+                          patchCol(r.id, col.id, {
+                            hiddenDrawerBox: "custom",
+                            hiddenDrawerBoxCount: hbCount,
+                            hiddenDrawerBoxHeight: hbHeight,
+                            hiddenDrawerBoxDepth: Math.max(120, Math.min(cab.depth, Math.round(v || hbDepth))),
+                          })
+                        }
+                      />
+                    </label>
+                    <Chip tone="cyan">
+                      {hbWidth} × {hbHeight} × {hbDepth}mm · {hbCount} drw · + 4× 50×{hbHeight}mm aux
+                    </Chip>
+                    {hbClamped && (
+                      <Chip tone="amber">
+                        Clamped to row {Math.round(r.h)}mm
+                      </Chip>
+                    )}
+                  </div>
+
+                  {/* Independent Standard vs Kitchen drawer rules + slide & Y-offset overrides */}
+                  <div className="flex items-center gap-2 flex-wrap pt-1 border-t border-sky-500/15">
+                    <span className="text-[10.5px] text-ink-400">Drawer rule:</span>
+                    <Seg
+                      options={[
+                        { v: "standard", l: "Standard" },
+                        { v: "kitchen", l: "Kitchen" },
+                      ]}
+                      value={hbIsKitchen ? "kitchen" : "standard"}
+                      onChange={(v) =>
+                        patchCol(r.id, col.id, {
+                          hiddenDrawerBoxKitchen: v === "kitchen",
+                        })
+                      }
+                    />
+                    <label className="flex items-center gap-1 text-[10.5px] text-ink-400">
+                      Slide (cm)
+                      <select
+                        className="inp !w-20 !py-0.5 !px-1.5 !text-[11px]"
+                        value={hbSlideOverride || 0}
+                        onChange={(e) => {
+                          const n = Number(e.target.value);
+                          patchCol(r.id, col.id, {
+                            hiddenDrawerBoxSlideDepthCm: n > 0 ? n : undefined,
+                          });
+                        }}
+                      >
+                        <option value={0}>Auto ({hBoxResolved.slideDepthCm})</option>
+                        {[30, 35, 40, 45, 50].map((cm) => (
+                          <option key={cm} value={cm}>{cm} cm</option>
+                        ))}
+                      </select>
+                    </label>
+                    {hbIsKitchen && (
+                      <>
+                        <label className="flex items-center gap-1 text-[10.5px] text-ink-400">
+                          Start Y
+                          <input
+                            type="number"
+                            placeholder={`${settings.kitchenHoleYStart ?? 50}`}
+                            className="inp !w-16 !py-0.5 !px-1.5 !text-[11px] font-mono tabular-nums"
+                            value={col.hiddenDrawerBoxYOffset ?? ""}
+                            onChange={(e) => {
+                              const raw = e.target.value;
+                              patchCol(r.id, col.id, {
+                                hiddenDrawerBoxYOffset: raw === "" ? undefined : Number(raw),
+                              });
+                            }}
+                          />
+                        </label>
+                        <label className="flex items-center gap-1 text-[10.5px] text-ink-400">
+                          Last off
+                          <input
+                            type="number"
+                            placeholder={`${settings.kitchenHoleLastOffset ?? 100}`}
+                            className="inp !w-16 !py-0.5 !px-1.5 !text-[11px] font-mono tabular-nums"
+                            value={col.hiddenDrawerBoxLastOffset ?? ""}
+                            onChange={(e) => {
+                              const raw = e.target.value;
+                              patchCol(r.id, col.id, {
+                                hiddenDrawerBoxLastOffset: raw === "" ? undefined : Number(raw),
+                              });
+                            }}
+                          />
+                        </label>
+                      </>
+                    )}
+                  </div>
+
+                  {hbIsKitchen && hbEffectiveDrawers.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      {hbEffectiveDrawers.map((d, di) => {
+                        const isLast = isLastDrawerSelected(hbEffectiveDrawers, di);
+                        const yVal = Math.round(
+                          effectiveDrawerHoleY(
+                            d,
+                            hbEffectiveDrawers,
+                            true,
+                            di,
+                            hBoxResolved.effectiveSettings,
+                            cab,
+                            hBoxResolved.holeOverrides,
+                          ),
+                        );
+                        return (
+                          <button
+                            key={d.id}
+                            type="button"
+                            onClick={() => {
+                              if (col.drawers.length > 0) {
+                                patchCol(r.id, col.id, {
+                                  drawers: toggleDrawerLastRule(col.drawers, d.id),
+                                });
+                              } else {
+                                const nextFlags = hbEffectiveDrawers.map((_, idx) =>
+                                  idx === di ? !isLast : isLastDrawerSelected(hbEffectiveDrawers, idx),
+                                );
+                                patchCol(r.id, col.id, {
+                                  hiddenDrawerBoxLastFlags: nextFlags,
+                                });
+                              }
+                            }}
+                            className={`px-2 py-0.5 rounded-[3px] border text-[10.5px] font-mono tabular-nums transition-colors ${
+                              isLast
+                                ? "border-amber-500/60 bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                                : "border-slate-300 dark:border-white/15 bg-white/70 dark:bg-ink-900/50 text-ink-400 hover:border-sky-400"
+                            }`}
+                            title="Toggle between Standard and Last Drawer kitchen hole rule"
+                          >
+                            D{di + 1}: {isLast ? "Last" : "Std"} · Y{yVal}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
           </div>
         );
       })()}

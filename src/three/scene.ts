@@ -1052,12 +1052,32 @@ function buildColumn3D(
           : shOv?.finish === "white"
             ? mats.mdf
             : woodMat(clearW, d, shPly, false, true);
+      const pinGeo = new THREE.CylinderGeometry(Math.max(2, cabS.holeDiameter / 2), Math.max(2, cabS.holeDiameter / 2), 4, 8);
+      pinGeo.rotateZ(Math.PI / 2);
+      const pinMat = new THREE.MeshStandardMaterial({ color: "#0ea5e9", roughness: 0.45, metalness: 0.6 });
+      const nPins = Math.max(1, Math.round(cabS.shelfHolesPerSide));
+      const addPinsAt = (elevY: number) => {
+        const edgeX = clearW / 2 - 2;
+        [cabS.shelfHoleCenter, d - cabS.shelfHoleCenter].forEach((zOff) => {
+          const pz = Math.min(Math.max(8, zOff), d - 8);
+          for (let j = 0; j < nPins; j++) {
+            const py = elevY + (j - (nPins - 1) / 2) * cabS.shelfHoleSpacing;
+            const pL = new THREE.Mesh(pinGeo, pinMat);
+            pL.position.set(faceCx - edgeX, py, pz);
+            wg.add(pL);
+            const pR = new THREE.Mesh(pinGeo, pinMat);
+            pR.position.set(faceCx + edgeX, py, pz);
+            wg.add(pR);
+          }
+        });
+      };
       for (let k = 0; k < shelvesAbove; k++) {
         const sy2 = shY + positions[k];
         const sd = d - cabS.shelfFrontSetback - 6;
         const sh = box(clearW - 6, T, sd, shMat, "shelf", true, shKey);
         sh.position.set(faceCx, sy2, sd / 2 + 2);
         wg.add(sh);
+        addPinsAt(sy2);
       }
     }
     // splitter panel at the bank edge — always drawn when requested
@@ -1107,12 +1127,29 @@ function buildColumn3D(
       // fill the rest only when the space is big enough), so 3D always shows
       // exactly what the cut list cuts
       if (col.railShelf) {
+        const railPinGeo = new THREE.CylinderGeometry(Math.max(2, cabS.holeDiameter / 2), Math.max(2, cabS.holeDiameter / 2), 4, 8);
+        railPinGeo.rotateZ(Math.PI / 2);
+        const railPinMat = new THREE.MeshStandardMaterial({ color: "#0ea5e9", roughness: 0.45, metalness: 0.6 });
+        const nRailPins = Math.max(1, Math.round(cabS.shelfHolesPerSide));
         for (const shelfY of railShelfYs(col, cabS, rowH)) {
           if (shelfY >= rowH - 10) continue;
           const sd = d - cabS.shelfFrontSetback - 6;
           const sh = box(clearW - 6, T, sd, woodMat(clearW, d, ply, false, true), "shelf");
           sh.position.set(faceCx, y0 + shelfY, sd / 2 + 2);
           wg.add(sh);
+          const edgeX = clearW / 2 - 2;
+          [cabS.shelfHoleCenter, d - cabS.shelfHoleCenter].forEach((zOff) => {
+            const pz = Math.min(Math.max(8, zOff), d - 8);
+            for (let j = 0; j < nRailPins; j++) {
+              const py = y0 + shelfY + (j - (nRailPins - 1) / 2) * cabS.shelfHoleSpacing;
+              const pL = new THREE.Mesh(railPinGeo, railPinMat);
+              pL.position.set(faceCx - edgeX, py, pz);
+              wg.add(pL);
+              const pR = new THREE.Mesh(railPinGeo, railPinMat);
+              pR.position.set(faceCx + edgeX, py, pz);
+              wg.add(pR);
+            }
+          });
         }
       }
     }
@@ -1131,12 +1168,33 @@ function buildColumn3D(
           wg.add(sd2);
         }
         if (sub.shelves > 0) {
+          const subManual = sub.shelfMode === "manual" && (sub.shelfPositions?.length ?? 0) > 0;
+          const subPositions = subManual
+            ? (sub.shelfPositions ?? []).slice(0, sub.shelves).map((y) => Math.min(Math.max(y, 4), Math.max(4, subH - 4)))
+            : Array.from({ length: sub.shelves }, (_, k) => (subH * (k + 1)) / (sub.shelves + 1));
+          const subPinGeo = new THREE.CylinderGeometry(Math.max(2, cabS.holeDiameter / 2), Math.max(2, cabS.holeDiameter / 2), 4, 8);
+          subPinGeo.rotateZ(Math.PI / 2);
+          const subPinMat = new THREE.MeshStandardMaterial({ color: "#0ea5e9", roughness: 0.45, metalness: 0.6 });
+          const nSubPins = Math.max(1, Math.round(cabS.shelfHolesPerSide));
           for (let k = 0; k < sub.shelves; k++) {
-            const sy2 = baseY + (subH * (k + 1)) / (sub.shelves + 1);
+            const sy2 = baseY + subPositions[k];
             const sd3 = d - cabS.shelfFrontSetback - 6;
             const sh = box(clearW - 6, T, sd3, woodMat(clearW, d, ply, false, true), "shelf");
             sh.position.set(faceCx, sy2, sd3 / 2 + 2);
             wg.add(sh);
+            const edgeX = clearW / 2 - 2;
+            [cabS.shelfHoleCenter, d - cabS.shelfHoleCenter].forEach((zOff) => {
+              const pz = Math.min(Math.max(8, zOff), d - 8);
+              for (let j = 0; j < nSubPins; j++) {
+                const py = sy2 + (j - (nSubPins - 1) / 2) * cabS.shelfHoleSpacing;
+                const pL = new THREE.Mesh(subPinGeo, subPinMat);
+                pL.position.set(faceCx - edgeX, py, pz);
+                wg.add(pL);
+                const pR = new THREE.Mesh(subPinGeo, subPinMat);
+                pR.position.set(faceCx + edgeX, py, pz);
+                wg.add(pR);
+              }
+            });
           }
         } else if (sub.fixed) {
           const fp = box(clearW - 2 * gap, subH - gap, S.mdfThk, mats.mdf, "door");
@@ -1159,7 +1217,7 @@ function buildColumn3D(
 
   if (!isNarrowEmptyCabinet(cab)) {
     const hBox = resolveHiddenDrawerBox(col, cab, S, rowH);
-    const activeDrawers = col.drawers.length > 0 ? col.drawers : hBox.effectiveDrawers;
+    const activeDrawers = hBox.enabled ? hBox.effectiveDrawers : col.drawers;
     if (hBox.enabled) {
       const boxZ = d - hBox.boxD / 2;
       const boxCy = y0 + hBox.boxH / 2;
@@ -1171,11 +1229,13 @@ function buildColumn3D(
       wallR.position.set(faceCx + innerHalfW, boxCy, boxZ);
       wg.add(wallR);
     }
+    const effectiveIsKitchen = hBox.enabled ? hBox.isKitchen : cab.isKitchen;
+    const boxBaseSettings = hBox.enabled ? hBox.effectiveSettings : S;
     const bank = col.drawers.length > 0 ? drawerBank(col, rowH, S) : { y: 0, h: hBox.boxH };
     let dy = y0 + bank.y;
     const effectiveFaceW = hBox.enabled ? hBox.boxW : faceW;
     activeDrawers.forEach((dr0) => {
-      const dr = hBox.enabled ? { ...dr0, hidden: true } : dr0;
+      const dr = hBox.enabled ? { ...dr0, hidden: false, frontMdf: false } : dr0;
       const fh = dr.frontHeight - gap;
       const fcy = dy + fh / 2 + gap / 2;
       const frontZ = d + S.mdfThk / 2 + gap;
@@ -1183,7 +1243,7 @@ function buildColumn3D(
       dg.position.set(faceCx, fcy, frontZ);
       const w = effectiveFaceW;
       const fw = effectiveFaceW - 2 * gap;
-      const drawerSettings = drawerSettingsFor(dr, S, cab.isKitchen, cab);
+      const drawerSettings = drawerSettingsFor(dr, boxBaseSettings, effectiveIsKitchen, cab);
       // MDF fronts are opt-in for every drawer. A VISIBLE front sits ON the
       // overlay front plane (like a door, flush with the cabinet face); a
       // HIDDEN front is inlaid inside the carcass so a door can close over it.
@@ -1194,7 +1254,7 @@ function buildColumn3D(
         mf.position.z = dr.hidden ? -inset : 0;
         dg.add(mf);
       }
-      if (cab.isKitchen) {
+      if (effectiveIsKitchen) {
         const slideCm = Math.round(dr.slideDepthCm ?? 50);
         const hiddenDeduct = kitchenHiddenDeductMm(dr, drawerSettings);
         const hiddenInsetZ = dr.hidden ? (drawerSettings.hiddenFrontInset || 30) : 0;

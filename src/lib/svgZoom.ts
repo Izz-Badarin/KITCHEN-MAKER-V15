@@ -142,11 +142,16 @@ export function computeSectionClearGaps(
   topDeductMm: number,
   shelfCount: number,
   shelfThkMm: number,
+  shelfCentersMm?: number[],
 ): { clearTotalMm: number; segments: ClearGapSegment[] } {
   const bot = Math.max(0, bottomDeductMm);
   const topLimit = Math.max(bot, sectionH - Math.max(0, topDeductMm));
   const clearTotalMm = Math.max(0, topLimit - bot);
-  const n = Math.max(0, Math.round(shelfCount));
+  const explicitCenters =
+    shelfCentersMm && shelfCentersMm.length > 0
+      ? [...shelfCentersMm].filter((y) => Number.isFinite(y)).sort((a, b) => a - b)
+      : null;
+  const n = explicitCenters ? explicitCenters.length : Math.max(0, Math.round(shelfCount));
 
   if (n === 0 || clearTotalMm <= 0) {
     return {
@@ -159,7 +164,7 @@ export function computeSectionClearGaps(
   const segments: ClearGapSegment[] = [];
   let prev = bot;
   for (let i = 0; i < n; i++) {
-    const center = (sectionH * (i + 1)) / (n + 1);
+    const center = explicitCenters ? explicitCenters[i] : (sectionH * (i + 1)) / (n + 1);
     const shelfBot = Math.min(topLimit, Math.max(prev, center - thk / 2));
     const gap = Math.round(shelfBot - prev);
     if (gap > 0) segments.push({ fromMm: prev, toMm: shelfBot, gapMm: gap });

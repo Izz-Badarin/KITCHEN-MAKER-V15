@@ -4284,25 +4284,25 @@ function drawerHoleHeights(drawers, S, cab) {
     return y;
   });
 }
-function kitchenHoleHeights(drawers, S, cab) {
+function kitchenHoleHeights(drawers, S, cab, overrides) {
   const n = drawers.length;
   let cum = 0;
   return drawers.map((d, i) => {
     const drawerSettings = d.slideDepthCm ? drawerSettingsFor(d, S, true, cab) : S;
-    const start = drawerSettings.kitchenHoleYStart ?? KITCHEN_FIRST_HOLE_Y;
-    const last = drawerSettings.kitchenHoleLastOffset ?? KITCHEN_LAST_DRAWER_OFFSET;
+    const start = typeof overrides?.kitchenHoleYStart === "number" && Number.isFinite(overrides.kitchenHoleYStart) ? overrides.kitchenHoleYStart : drawerSettings.kitchenHoleYStart ?? KITCHEN_FIRST_HOLE_Y;
+    const last = typeof overrides?.kitchenHoleLastOffset === "number" && Number.isFinite(overrides.kitchenHoleLastOffset) ? overrides.kitchenHoleLastOffset : drawerSettings.kitchenHoleLastOffset ?? KITCHEN_LAST_DRAWER_OFFSET;
     const isLast = d.isLastDrawer !== void 0 ? d.isLastDrawer === true : i === n - 1;
     const y = isLast ? cum + last : i === 0 ? start : start + cum;
     cum += d.frontHeight;
     return y;
   });
 }
-function autoDrawerHoleY(drawers, isKitchen, i, S, cab) {
-  const ys = isKitchen ? kitchenHoleHeights(drawers, S, cab) : drawerHoleHeights(drawers, S, cab);
+function autoDrawerHoleY(drawers, isKitchen, i, S, cab, overrides) {
+  const ys = isKitchen ? kitchenHoleHeights(drawers, S, cab, overrides) : drawerHoleHeights(drawers, S, cab);
   return ys[Math.min(i, Math.max(0, ys.length - 1))];
 }
-function effectiveDrawerHoleY(dr, drawers, isKitchen, i, S, cab) {
-  return typeof dr.yOffset === "number" && Number.isFinite(dr.yOffset) ? dr.yOffset : autoDrawerHoleY(drawers, isKitchen, i, S, cab);
+function effectiveDrawerHoleY(dr, drawers, isKitchen, i, S, cab, overrides) {
+  return typeof dr.yOffset === "number" && Number.isFinite(dr.yOffset) ? dr.yOffset : autoDrawerHoleY(drawers, isKitchen, i, S, cab, overrides);
 }
 function drawerBank(col, rowH, S) {
   const h = col.drawers.reduce((a, d) => a + d.frontHeight, 0);
@@ -5251,7 +5251,20 @@ function buildColumn(cab, S, mk, lay, faceW, rowH, y0, tag, sides) {
       }
     }
   }
-  const hBox = narrowEmpty ? { enabled: false, boxW: 0, boxH: 0, boxD: 0, count: 0, effectiveDrawers: [] } : resolveHiddenDrawerBox(col, cab, S, rowH);
+  const hBox = narrowEmpty ? {
+    enabled: false,
+    mode: "off",
+    count: 0,
+    boxW: 0,
+    boxH: 0,
+    boxD: 0,
+    sideInset: 50,
+    isKitchen: false,
+    slideDepthCm: 0,
+    holeOverrides: void 0,
+    effectiveSettings: S,
+    effectiveDrawers: []
+  } : resolveHiddenDrawerBox(col, cab, S, rowH);
   let innerBoxL = null;
   let innerBoxR = null;
   if (hBox.enabled) {
@@ -5291,17 +5304,20 @@ function buildColumn(cab, S, mk, lay, faceW, rowH, y0, tag, sides) {
       });
     }
   }
-  const activeDrawers = hasDr ? col.drawers : hBox.enabled ? hBox.effectiveDrawers : [];
+  const activeDrawers = hBox.enabled ? hBox.effectiveDrawers : hasDr ? col.drawers : [];
   if (activeDrawers.length > 0) {
     const minDrawerY = Math.max(12, ySideOff + 8);
     const maxDrawerY = ySideOff + sides.L.h - 12;
+    const effectiveIsKitchen = hBox.enabled ? hBox.isKitchen : cab.isKitchen;
+    const boxBaseSettings = hBox.enabled ? hBox.effectiveSettings : S;
+    const boxHoleOverrides = hBox.enabled ? hBox.holeOverrides : void 0;
     const effectiveCabWForDrawers = hBox.enabled ? hBox.boxW + S.drawerBoxFrontDeduct : cab.width;
     const effectiveLayWForDrawers = hBox.enabled ? hBox.boxW : lay.w;
     activeDrawers.forEach((dr0, i) => {
       const dr = hBox.enabled ? { ...dr0, hidden: false, frontMdf: false } : dr0;
-      const drawerSettings = drawerSettingsFor(dr, S, cab.isKitchen, cab);
-      const pattern = resolveSlidePatternX(dr, cab.isKitchen, drawerSettings, cab);
-      const localHoleY = effectiveDrawerHoleY(dr, activeDrawers, cab.isKitchen, i, S, cab);
+      const drawerSettings = drawerSettingsFor(dr, boxBaseSettings, effectiveIsKitchen, cab);
+      const pattern = resolveSlidePatternX(dr, effectiveIsKitchen, drawerSettings, cab);
+      const localHoleY = effectiveDrawerHoleY(dr, activeDrawers, effectiveIsKitchen, i, boxBaseSettings, cab, boxHoleOverrides);
       const y = clamp(y0 + bank.y + localHoleY, minDrawerY, maxDrawerY);
       if (innerBoxL && innerBoxR) {
         const yBox = clamp(localHoleY, 8, hBox.boxH - 8);
@@ -5320,7 +5336,7 @@ function buildColumn(cab, S, mk, lay, faceW, rowH, y0, tag, sides) {
           drillRight(xL, y, drawerSettings.slideHoleDiameter, "slide");
         });
       }
-      if (cab.isKitchen) genKitchenDrawer(drawerSettings, mk, dr, hBox.enabled ? hBox.boxW : faceW, tag, i, cab);
+      if (effectiveIsKitchen) genKitchenDrawer(drawerSettings, mk, dr, hBox.enabled ? hBox.boxW : faceW, tag, i, cab);
       else genStandardDrawer(drawerSettings, mk, dr, hBox.enabled ? hBox.boxW : faceW, tag, i, effectiveCabWForDrawers, effectiveLayWForDrawers, cab);
     });
   }
@@ -5358,6 +5374,8 @@ function buildColumn(cab, S, mk, lay, faceW, rowH, y0, tag, sides) {
           note: mdfBanded(S) ? "sub-section MDF oak \xB7 banding: LWLW" : "sub-section MDF white \xB7 no banding"
         });
       } else if (sub.shelves > 0) {
+        const subManual = sub.shelfMode === "manual" && (sub.shelfPositions?.length ?? 0) > 0;
+        const subPositions = subManual ? (sub.shelfPositions ?? []).slice(0, sub.shelves).map((y) => clamp(y, 4, Math.max(4, subH - 4))) : Array.from({ length: sub.shelves }, (_, k) => subH * (k + 1) / (sub.shelves + 1));
         mk({
           name: `Shelf${stag}`,
           w: lay.w - cabS.shelfIncrease,
@@ -5368,8 +5386,22 @@ function buildColumn(cab, S, mk, lay, faceW, rowH, y0, tag, sides) {
           band: { top: true },
           grain: true,
           noRotate: true,
-          note: "sub-section shelf \xB7 banding: front"
+          note: subManual ? `sub-section shelf \xB7 manual Y: ${subPositions.map((y) => Math.round(y)).join(", ")}mm \xB7 banding: front` : "sub-section shelf \xB7 banding: front"
         });
+        const perSub = Math.max(1, Math.round(cabS.shelfHolesPerSide));
+        const minSubShelfY = ySideOff > 0 ? ySideOff + 8 : S.bodyThk + 4;
+        const maxSubShelfY = topOver ? ySideOff + sides.L.h - 8 : ySideOff + sides.L.h - S.bodyThk - 4;
+        const subBaseY = y0 + si * subH;
+        for (let k = 0; k < sub.shelves; k++) {
+          const sy = subBaseY + subPositions[k];
+          for (let j = 0; j < perSub; j++) {
+            const yy = clamp(sy + (j - (perSub - 1) / 2) * cabS.shelfHoleSpacing, minSubShelfY, maxSubShelfY);
+            [cabS.shelfHoleCenter, D - cabS.shelfHoleCenter].forEach((x) => {
+              drillLeft(x, yy, cabS.holeDiameter, "shelf");
+              drillRight(x, yy, cabS.holeDiameter, "shelf");
+            });
+          }
+        }
       }
       if (si < subs.length - 1)
         mk({
@@ -5516,8 +5548,21 @@ function railShelfYs(col, S, rowH) {
 var clamp = (v, lo, hi) => Math.min(Math.max(v, lo), Math.max(lo, hi));
 function resolveHiddenDrawerBox(col, cab, S, rowH) {
   const mode = col.hiddenDrawerBox ?? "off";
-  if (mode === "off" || cab.isKitchen) {
-    return { enabled: false, mode: "off", count: 0, boxW: 0, boxH: 0, boxD: 0, sideInset: 50, effectiveDrawers: [] };
+  if (mode === "off") {
+    return {
+      enabled: false,
+      mode: "off",
+      count: 0,
+      boxW: 0,
+      boxH: 0,
+      boxD: 0,
+      sideInset: 50,
+      isKitchen: false,
+      slideDepthCm: 0,
+      holeOverrides: void 0,
+      effectiveSettings: S,
+      effectiveDrawers: []
+    };
   }
   const presetCount = mode === "5" ? 5 : mode === "4" ? 4 : mode === "3" ? 3 : 2;
   const count = mode === "custom" ? Math.max(1, Math.min(12, Math.round(col.hiddenDrawerBoxCount ?? presetCount))) : presetCount;
@@ -5530,16 +5575,39 @@ function resolveHiddenDrawerBox(col, cab, S, rowH) {
   const boxD = Math.max(120, Math.min(maxAllowedD, Math.round(rawD)));
   const boxW = Math.max(S.drawerBoxMinWidth, Math.round(cab.width - S.dividerDeduct - 100));
   const sideInset = Math.max(0, Math.round((cab.width - S.dividerDeduct - boxW) / 2));
-  const slideCm = Math.max(20, Math.round((boxD - 20) / 50) * 5);
-  const effectiveDrawers = col.drawers.length > 0 ? col.drawers.map((d) => ({ ...d, hidden: false, frontMdf: false })) : Array.from({ length: count }, (_, idx) => {
+  const isKitchen = col.hiddenDrawerBoxKitchen ?? false;
+  const autoSlideCm = Math.max(20, Math.round((boxD - 20) / 50) * 5);
+  const overrideSlideCm = typeof col.hiddenDrawerBoxSlideDepthCm === "number" && Number.isFinite(col.hiddenDrawerBoxSlideDepthCm) && col.hiddenDrawerBoxSlideDepthCm > 0 ? Math.round(col.hiddenDrawerBoxSlideDepthCm) : void 0;
+  const slideCm = overrideSlideCm ?? autoSlideCm;
+  const hasYOverride = typeof col.hiddenDrawerBoxYOffset === "number" && Number.isFinite(col.hiddenDrawerBoxYOffset);
+  const hasLastOverride = typeof col.hiddenDrawerBoxLastOffset === "number" && Number.isFinite(col.hiddenDrawerBoxLastOffset);
+  const holeOverrides = hasYOverride || hasLastOverride ? {
+    ...hasYOverride ? { kitchenHoleYStart: col.hiddenDrawerBoxYOffset } : {},
+    ...hasLastOverride ? { kitchenHoleLastOffset: col.hiddenDrawerBoxLastOffset } : {}
+  } : void 0;
+  const effectiveSettings = holeOverrides ? {
+    ...S,
+    ...hasYOverride ? { kitchenHoleYStart: col.hiddenDrawerBoxYOffset } : {},
+    ...hasLastOverride ? { kitchenHoleLastOffset: col.hiddenDrawerBoxLastOffset } : {}
+  } : S;
+  const lastFlags = col.hiddenDrawerBoxLastFlags;
+  const effectiveDrawers = col.drawers.length > 0 ? col.drawers.map((d, idx) => ({
+    ...d,
+    hidden: false,
+    frontMdf: false,
+    ...overrideSlideCm ? { slideDepthCm: overrideSlideCm } : {},
+    ...lastFlags && typeof lastFlags[idx] === "boolean" ? { isLastDrawer: lastFlags[idx] } : {}
+  })) : Array.from({ length: count }, (_, idx) => {
     const base = Math.floor(boxH / count);
     const rem = boxH - base * count;
+    const explicitLast = lastFlags && typeof lastFlags[idx] === "boolean" ? lastFlags[idx] : void 0;
     return {
       id: `hidden-box-${col.id}-${idx}`,
       frontHeight: base + (idx < rem ? 1 : 0),
       hidden: false,
       frontMdf: false,
-      slideDepthCm: slideCm
+      slideDepthCm: slideCm,
+      ...explicitLast !== void 0 ? { isLastDrawer: explicitLast } : {}
     };
   });
   return {
@@ -5550,6 +5618,10 @@ function resolveHiddenDrawerBox(col, cab, S, rowH) {
     boxH,
     boxD,
     sideInset,
+    isKitchen,
+    slideDepthCm: slideCm,
+    holeOverrides,
+    effectiveSettings,
     effectiveDrawers
   };
 }
@@ -6084,10 +6156,21 @@ function buildCorner(cab, S, mk, T) {
     let curY = 0;
     cab.rows.forEach((row2) => {
       const col = row2.columns[0];
-      if (col && col.shelves > 0 && !columnHasDrawers(col) && row2.h > 20) {
-        const manual = col.shelfMode === "manual" && (col.shelfPositions?.length ?? 0) > 0;
-        const positions = manual ? (col.shelfPositions ?? []).slice(0, col.shelves).map((y) => clamp(y, 4, row2.h - 4)) : Array.from({ length: col.shelves }, (_, k) => row2.h * (k + 1) / (col.shelves + 1));
-        positions.forEach((p) => shelfElevations.push(curY + p));
+      if (col && row2.h > 20) {
+        if (col.rail && col.rail !== "off" && col.railShelf) {
+          railShelfYs(col, cabS, row2.h).forEach((p) => shelfElevations.push(curY + p));
+        } else if (col.shelves > 0) {
+          const hasDr = columnHasDrawers(col);
+          const bank = hasDr ? drawerBank(col, row2.h, S) : { y: 0, h: 0 };
+          const aboveBank = col.drawerAlign !== "top";
+          const zoneY = aboveBank ? bank.y + bank.h : 0;
+          const zoneH = Math.max(0, aboveBank ? row2.h - zoneY : bank.y);
+          if (zoneH > 20) {
+            const manual = col.shelfMode === "manual" && (col.shelfPositions?.length ?? 0) > 0;
+            const positions = manual ? (col.shelfPositions ?? []).slice(0, col.shelves).map((y) => clamp(y, 4, zoneH - 4)) : Array.from({ length: col.shelves }, (_, k) => zoneH * (k + 1) / (col.shelves + 1));
+            positions.forEach((p) => shelfElevations.push(curY + zoneY + p));
+          }
+        }
       }
       curY += row2.h;
     });

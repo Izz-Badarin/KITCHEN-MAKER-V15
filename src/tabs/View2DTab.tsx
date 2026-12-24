@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { AlignHorizontalJustifyStart, AlertTriangle, Eye, EyeOff, FileImage, Layers2, Maximize2, Paintbrush, RotateCcw, RotateCw, Ruler, X, ZoomIn, ZoomOut } from "lucide-react";
 import type { Cabinet, CabinetRun, PanelItem, ProjectInfo, Settings } from "../types";
 import { appliedBackThickness, appliedFrontThickness, backThkOf, boxHeight, collectDoorObstacleBands, columnFaceWidth, columnHasDrawers, columnLayout, coverPanelDims, doorDims, drawerBank, effectiveHasBack, effectiveHingeCount, hingeCupYs, isCorner, isNarrowEmptyCabinet, kickH, mdfBanded, railShelfYs, resolveCabinetBackPlan, resolveHiddenDrawerBox, resolvedBottomRailDepth, resolvedTopRailDepth, solveMdfHingePositions, stackOn, stackedHeights, totalCabinetDepth } from "../lib/model";
+import { manualShelfPositions } from "../lib/editCabinet";
+import { resolveCabinetShelfSettings } from "../lib/polyboard";
 import { computeGridRunShelfAlignment } from "../lib/cabinetGrid";
 import { filterVisibleCabinets, getCabinetGroups } from "../lib/cabinetGroups";
 import { Btn, Empty } from "../components/ui";
@@ -1270,15 +1272,30 @@ export function buildFrontSvg(cabs: Cabinet[], S: Settings, opts?: SvgOpts, pane
             dy += d.frontHeight;
           });
 
+          const cabS = resolveCabinetShelfSettings(cab, S);
           const aboveBank = col.drawerAlign !== "top";
+          const shelfZoneStart = aboveBank ? bank.y + bank.h : 0;
           const shelfH = aboveBank ? row.h - bank.y - bank.h : bank.y;
           const above = col.shelves > 0 ? col.shelves : col.splitter ? col.splitterShelves ?? 0 : 0;
           if (shelfH > 20 && (col.shelves > 0 || col.splitter)) {
             const splitY = floor - (kick + y0 + (aboveBank ? bank.y + bank.h : bank.y)) * sc;
             out += `<line x1="${f(colX)}" y1="${f(splitY)}" x2="${f(colX + colW)}" y2="${f(splitY)}" stroke="${pal.splitStroke}" stroke-width="2"/>`;
-            for (let k = 0; k < above; k++) {
-              const sy = floor - (kick + y0 + (aboveBank ? bank.y + bank.h : 0) + (shelfH * (k + 1)) / (above + 1)) * sc;
-              out += `<line x1="${f(colX + 3)}" y1="${f(sy)}" x2="${f(colX + colW - 3)}" y2="${f(sy)}" stroke="${pal.shelfStroke}" stroke-dasharray="3 4"/>`;
+            const isManualShelf = col.shelfMode === "manual" && (col.shelfPositions?.length ?? 0) > 0;
+            const shelfYsMm = isManualShelf
+              ? manualShelfPositions(shelfH, above, col.shelfPositions ?? [])
+              : Array.from({ length: above }, (_, k) => (shelfH * (k + 1)) / (above + 1));
+            const nPins = Math.max(1, Math.round(cabS.shelfHolesPerSide));
+            const pinR = Math.max(1.1, Math.min(2.1, cabS.holeDiameter * sc * 0.45));
+            for (const mm of shelfYsMm) {
+              const sy = floor - (kick + y0 + shelfZoneStart + mm) * sc;
+              out += `<line x1="${f(colX + 3)}" y1="${f(sy)}" x2="${f(colX + colW - 3)}" y2="${f(sy)}" stroke="${pal.shelfStroke}" stroke-width="${isManualShelf ? "1.4" : "1.1"}" stroke-dasharray="${isManualShelf ? "none" : "3 4"}"/>`;
+              if (!isNarrowCab && colW >= 18) {
+                for (let j = 0; j < nPins; j++) {
+                  const py = floor - (kick + y0 + shelfZoneStart + mm + (j - (nPins - 1) / 2) * cabS.shelfHoleSpacing) * sc;
+                  out += `<circle cx="${f(colX + 3.5)}" cy="${f(py)}" r="${f(pinR)}" fill="${pal.dimMain}" opacity="0.85"/>`;
+                  out += `<circle cx="${f(colX + colW - 3.5)}" cy="${f(py)}" r="${f(pinR)}" fill="${pal.dimMain}" opacity="0.85"/>`;
+                }
+              }
             }
           }
           if (col.door && col.drawers.every((d) => d.hidden) && !col.door.full && !suppressed) {
@@ -1355,15 +1372,32 @@ export function buildFrontSvg(cabs: Cabinet[], S: Settings, opts?: SvgOpts, pane
             const hx = n === 2 && j === 0 ? colX + dw - g - 9 : colX + j * dw + g + 9;
             out += `<circle cx="${f(hx)}" cy="${f(rowTopY + rowH - 40)}" r="2.4" fill="${pal.handleFill}"/>`;
           }
-          for (let k = 0; k < col.shelves; k++) {
-            const sy = floor - (kick + y0 + (row.h * (k + 1)) / (col.shelves + 1)) * sc;
-            out += `<line x1="${f(colX + 3)}" y1="${f(sy)}" x2="${f(colX + colW - 3)}" y2="${f(sy)}" stroke="${pal.shelfStroke}" stroke-dasharray="3 4" opacity="0.7"/>`;
+          const cabS = resolveCabinetShelfSettings(cab, S);
+          const isManualDoorShelf = col.shelfMode === "manual" && (col.shelfPositions?.length ?? 0) > 0;
+          const doorShelfCenters =
+            col.shelves > 0
+              ? isManualDoorShelf
+                ? manualShelfPositions(row.h, col.shelves, col.shelfPositions ?? [])
+                : Array.from({ length: col.shelves }, (_, k) => (row.h * (k + 1)) / (col.shelves + 1))
+              : [];
+          const nDoorPins = Math.max(1, Math.round(cabS.shelfHolesPerSide));
+          const doorPinR = Math.max(1.1, Math.min(2.1, cabS.holeDiameter * sc * 0.45));
+          for (const mm of doorShelfCenters) {
+            const sy = floor - (kick + y0 + mm) * sc;
+            out += `<line x1="${f(colX + 3)}" y1="${f(sy)}" x2="${f(colX + colW - 3)}" y2="${f(sy)}" stroke="${pal.shelfStroke}" stroke-dasharray="3 4" opacity="0.75"/>`;
+            if (!isNarrowCab && colW >= 18) {
+              for (let j = 0; j < nDoorPins; j++) {
+                const py = floor - (kick + y0 + mm + (j - (nDoorPins - 1) / 2) * cabS.shelfHoleSpacing) * sc;
+                out += `<circle cx="${f(colX + 3.5)}" cy="${f(py)}" r="${f(doorPinR)}" fill="${pal.dimMain}" opacity="0.7"/>`;
+                out += `<circle cx="${f(colX + colW - 3.5)}" cy="${f(py)}" r="${f(doorPinR)}" fill="${pal.dimMain}" opacity="0.7"/>`;
+              }
+            }
           }
           // Inner clear vertical gap callouts (after top/bottom panels + shelf gaps)
           if (!isNarrowCab && colW >= 32) {
             const botDeduct = ri === 0 ? S.bodyThk : S.bodyThk / 2;
             const topDeduct = ri === cab.rows.length - 1 ? S.bodyThk : S.bodyThk / 2;
-            const { segments } = computeSectionClearGaps(row.h, botDeduct, topDeduct, col.shelves, S.bodyThk);
+            const { segments } = computeSectionClearGaps(row.h, botDeduct, topDeduct, col.shelves, S.bodyThk, doorShelfCenters);
             const gx = colX + colW - Math.min(18, colW * 0.24);
             segments.forEach((sg) => {
               const gTop = floor - (kick + y0 + sg.toMm) * sc;
@@ -1381,18 +1415,34 @@ export function buildFrontSvg(cabs: Cabinet[], S: Settings, opts?: SvgOpts, pane
           }
         } else {
           out += `<rect x="${f(colX)}" y="${f(rowTopY)}" width="${f(colW)}" height="${f(rowH)}" fill="${hasCustomCabTint ? cabBoxFill : pal.openFill}" stroke="${pal.openStroke}" stroke-dasharray="4 3"/>`;
-          if (!isNarrowCab && col.shelves > 0) {
-            for (let k = 0; k < col.shelves; k++) {
-              const mm = (row.h * (k + 1)) / (col.shelves + 1);
+          const cabS = resolveCabinetShelfSettings(cab, S);
+          const isManualOpenShelf = col.shelfMode === "manual" && (col.shelfPositions?.length ?? 0) > 0;
+          const openShelfCenters =
+            !isNarrowCab && col.shelves > 0
+              ? isManualOpenShelf
+                ? manualShelfPositions(row.h, col.shelves, col.shelfPositions ?? [])
+                : Array.from({ length: col.shelves }, (_, k) => (row.h * (k + 1)) / (col.shelves + 1))
+              : [];
+          if (openShelfCenters.length > 0) {
+            const nOpenPins = Math.max(1, Math.round(cabS.shelfHolesPerSide));
+            const openPinR = Math.max(1.2, Math.min(2.2, cabS.holeDiameter * sc * 0.45));
+            for (const mm of openShelfCenters) {
               const sy = floor - (kick + y0 + mm) * sc;
-              out += `<line x1="${f(colX + 3)}" y1="${f(sy)}" x2="${f(colX + colW - 3)}" y2="${f(sy)}" stroke="${pal.shelfStroke}" stroke-width="1.3" stroke-dasharray="4 3"/>`;
+              out += `<line x1="${f(colX + 3)}" y1="${f(sy)}" x2="${f(colX + colW - 3)}" y2="${f(sy)}" stroke="${pal.shelfStroke}" stroke-width="1.3" stroke-dasharray="${isManualOpenShelf ? "none" : "4 3"}"/>`;
+              if (colW >= 18) {
+                for (let j = 0; j < nOpenPins; j++) {
+                  const py = floor - (kick + y0 + mm + (j - (nOpenPins - 1) / 2) * cabS.shelfHoleSpacing) * sc;
+                  out += `<circle cx="${f(colX + 3.5)}" cy="${f(py)}" r="${f(openPinR)}" fill="${pal.dimMain}" opacity="0.85"/>`;
+                  out += `<circle cx="${f(colX + colW - 3.5)}" cy="${f(py)}" r="${f(openPinR)}" fill="${pal.dimMain}" opacity="0.85"/>`;
+                }
+              }
             }
           }
           // Clear inner vertical gap callouts after top/bottom panels (+ shelf-to-shelf openings)
           if (!isNarrowCab && colW >= 32) {
             const botDeduct = ri === 0 ? S.bodyThk : S.bodyThk / 2;
             const topDeduct = ri === cab.rows.length - 1 ? S.bodyThk : S.bodyThk / 2;
-            const { segments } = computeSectionClearGaps(row.h, botDeduct, topDeduct, col.shelves, S.bodyThk);
+            const { segments } = computeSectionClearGaps(row.h, botDeduct, topDeduct, col.shelves, S.bodyThk, openShelfCenters);
             const gx = colX + colW - Math.min(18, colW * 0.25);
             segments.forEach((sg) => {
               const gTop = floor - (kick + y0 + sg.toMm) * sc;
@@ -1488,9 +1538,19 @@ export function buildFrontSvg(cabs: Cabinet[], S: Settings, opts?: SvgOpts, pane
 
           // shelves above the rail (auto = max count with gap ≥ railShelfMinGap, evenly spaced; manual = Y positions)
           if (col.railShelf) {
-            railShelfYs(col, S, row.h).forEach((shelfY) => {
+            const cabS = resolveCabinetShelfSettings(cab, S);
+            const nRailPins = Math.max(1, Math.round(cabS.shelfHolesPerSide));
+            const railPinR = Math.max(1.1, Math.min(2.1, cabS.holeDiameter * sc * 0.45));
+            railShelfYs(col, cabS, row.h).forEach((shelfY) => {
               const sy = floor - (kick + y0 + shelfY) * sc;
-              out += `<line x1="${f(colX + 3)}" y1="${f(sy)}" x2="${f(colX + colW - 3)}" y2="${f(sy)}" stroke="${pal.shelfStroke}" stroke-dasharray="3 4"/>`;
+              out += `<line x1="${f(colX + 3)}" y1="${f(sy)}" x2="${f(colX + colW - 3)}" y2="${f(sy)}" stroke="${pal.shelfStroke}" stroke-width="1.2" stroke-dasharray="${col.railShelfMode === "manual" ? "none" : "3 4"}"/>`;
+              if (!isNarrowCab && colW >= 18) {
+                for (let j = 0; j < nRailPins; j++) {
+                  const py = floor - (kick + y0 + shelfY + (j - (nRailPins - 1) / 2) * cabS.shelfHoleSpacing) * sc;
+                  out += `<circle cx="${f(colX + 3.5)}" cy="${f(py)}" r="${f(railPinR)}" fill="${pal.dimMain}" opacity="0.85"/>`;
+                  out += `<circle cx="${f(colX + colW - 3.5)}" cy="${f(py)}" r="${f(railPinR)}" fill="${pal.dimMain}" opacity="0.85"/>`;
+                }
+              }
             });
           }
         }

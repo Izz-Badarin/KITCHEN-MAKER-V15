@@ -9,7 +9,8 @@ import {
   CheckCircle2,
   Columns3,
   Copy,
-  Layers,
+  FolderPlus,
+  Palette,
   Plus,
   Rows3,
   SlidersHorizontal,
@@ -17,7 +18,18 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import type { Cabinet, CabinetType, ColumnSpec, DoorSpec, RowSpec, Settings } from "../types";
+import type {
+  Cabinet,
+  CabinetGroup,
+  CabinetHandleFinish,
+  CabinetHandleStyle,
+  CabinetType,
+  ColumnSpec,
+  CoverPanel,
+  DoorSpec,
+  RowSpec,
+  Settings,
+} from "../types";
 import type { LibraryItem } from "../lib/defaults";
 import {
   buildBatchCabinetsFromTemplate,
@@ -36,6 +48,7 @@ import {
   mkDoor,
   mkDrawer,
   nextCopyName,
+  plyMaterialById,
   plyMaterialOf,
   plyMaterialsOf,
   recommendedShelves,
@@ -48,17 +61,22 @@ import {
   backThkOf,
   boxHeight,
   carcassDepth,
+  coverPanelDims,
+  coverSpanWidth,
   DEFAULT_SINK_RAIL_DEPTH_MM,
   DEFAULT_STRETCHER_RAIL_DEPTH_MM,
+  effectiveDrawerHoleY,
   frontThk,
   isNarrowEmptyCabinet,
   isNotched,
   kickH,
+  resolveHiddenDrawerBox,
   resolvedBottomRailDepth,
   resolvedTopRailDepth,
   validateCabinet,
 } from "../lib/model";
-import { assignDrawerProfile } from "../lib/drawerHardware";
+import { assignDrawerProfile, isLastDrawerSelected, toggleDrawerLastRule } from "../lib/drawerHardware";
+import { applyCabinetFinishColor, CABINET_FINISH_PRESETS } from "../lib/cabinetFinishes";
 import { defaultManufacturingMethods, resolveCabinetMethod, resolveCabinetShelfSettings, solveCarcassJoints } from "../lib/polyboard";
 import { resizeRowsToTarget } from "../lib/editCabinet";
 import {
@@ -140,6 +158,8 @@ export function QuickAddWizardModal({
   customTemplates = [],
   onSaveTemplate,
   onDeleteTemplate,
+  groups = [],
+  onCreateGroup,
   initialMode = "preset",
 }: {
   open: boolean;
@@ -151,6 +171,8 @@ export function QuickAddWizardModal({
   customTemplates?: LibraryItem[];
   onSaveTemplate?: (name: string, cab: Cabinet) => void;
   onDeleteTemplate?: (id: string) => void;
+  groups?: CabinetGroup[];
+  onCreateGroup?: (customName?: string) => string;
   initialMode?: WizardMode;
 }) {
   const { lang } = useI18n();
@@ -182,9 +204,10 @@ export function QuickAddWizardModal({
   const [sessionCreatedNames, setSessionCreatedNames] = useState<string[]>([]);
   const [sessionCount, setSessionCount] = useState<number>(0);
   const [lastCreatedLabel, setLastCreatedLabel] = useState<string | null>(null);
-  const [templatesOpen, setTemplatesOpen] = useState<boolean>(false);
+  const [activeGroupId, setActiveGroupId] = useState<string>("");
+  const [newGroupName, setNewGroupName] = useState<string>("");
+  const [builderTab, setBuilderTab] = useState<"structure" | "insides" | "style" | "batch">("structure");
   const [tplName, setTplName] = useState<string>("");
-  const [batchOpen, setBatchOpen] = useState<boolean>(false);
   const [batchRaw, setBatchRaw] = useState<string>("400, 600, 800");
   const nameInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -210,8 +233,8 @@ export function QuickAddWizardModal({
     setSessionCreatedNames([]);
     setSessionCount(0);
     setLastCreatedLabel(null);
-    setTemplatesOpen(false);
-    setBatchOpen(false);
+    setNewGroupName("");
+    setBuilderTab("structure");
     setTplName("");
     const freshCustom = buildInitialCustomCabinet(existingCabinets, settings);
     setCustomCab(freshCustom);
@@ -348,6 +371,10 @@ export function QuickAddWizardModal({
     [customCab, settings, allTakenNames],
   );
   const parsedBatch = useMemo(() => parseBatchWidths(batchRaw), [batchRaw]);
+  const activeGroup = useMemo(
+    () => groups.find((g) => g.id === activeGroupId) ?? null,
+    [groups, activeGroupId],
+  );
 
   const handleCreateCustomRef = useRef<(after: "copy" | "new") => void>(() => {});
   useEffect(() => {
@@ -595,6 +622,20 @@ export function QuickAddWizardModal({
     });
   };
 
+  const handleCreateBuilderGroup = () => {
+    if (!onCreateGroup) return;
+    const desired = newGroupName.trim() || undefined;
+    const newId = onCreateGroup(desired);
+    if (newId) setActiveGroupId(newId);
+    setNewGroupName("");
+  };
+
+  const handleDuplicateDraft = () => {
+    const bumped = nextAvailableCabinetName(customCab.name, allTakenNames);
+    const cloned = JSON.parse(JSON.stringify(customCab)) as Cabinet;
+    setCustomCab({ ...cloned, id: uid(), name: bumped });
+  };
+
   const handleCreateCustom = (after: "copy" | "new") => {
     const finalName = nextAvailableCabinetName(customCab.name, allTakenNames);
     const created: Cabinet = {
@@ -602,13 +643,16 @@ export function QuickAddWizardModal({
       id: uid(),
       name: finalName,
       qty: Math.max(1, Math.round(customCab.qty || 1)),
+      groupId: activeGroupId || undefined,
     };
     onCreateCabinet(created, { keepOpen: true });
 
     const nextTaken = [...allTakenNames, finalName];
     setSessionCreatedNames((prev) => [...prev, finalName]);
     setSessionCount((c) => c + 1);
-    setLastCreatedLabel(`${finalName} (${created.width}×${created.height}×${created.depth})`);
+    setLastCreatedLabel(
+      `${finalName} (${created.width}×${created.height}×${created.depth})${activeGroup ? ` → ${activeGroup.name}` : ""}`,
+    );
 
     if (after === "copy") {
       const bumpedName = nextAvailableCabinetName(finalName, nextTaken);
@@ -628,7 +672,8 @@ export function QuickAddWizardModal({
 
   const handleCreateBatch = () => {
     if (parsedBatch.widths.length === 0) return;
-    const batch = buildBatchCabinetsFromTemplate(customCab, parsedBatch.widths, allTakenNames);
+    const stampedTemplate: Cabinet = { ...customCab, groupId: activeGroupId || undefined };
+    const batch = buildBatchCabinetsFromTemplate(stampedTemplate, parsedBatch.widths, allTakenNames);
     if (onCreateBatch) {
       onCreateBatch(batch);
     } else {
@@ -638,10 +683,11 @@ export function QuickAddWizardModal({
     const nextTaken = [...allTakenNames, ...createdNames];
     setSessionCreatedNames((prev) => [...prev, ...createdNames]);
     setSessionCount((c) => c + batch.length);
-    setLastCreatedLabel(`${batch.length} units (${parsedBatch.widths.join(", ")}mm)`);
+    setLastCreatedLabel(
+      `${batch.length} units (${parsedBatch.widths.join(", ")}mm)${activeGroup ? ` → ${activeGroup.name}` : ""}`,
+    );
     const bumpedName = nextAvailableCabinetName(customCab.name, nextTaken);
     setCustomCab((prev) => ({ ...prev, name: bumpedName }));
-    setBatchOpen(false);
   };
 
   const handleLoadTemplate = (item: LibraryItem) => {
@@ -651,7 +697,7 @@ export function QuickAddWizardModal({
     setCustomCab(loaded);
     setSelectedRowId(loaded.rows[0]?.id ?? "");
     setSelectedColId(loaded.rows[0]?.columns[0]?.id ?? "");
-    setTemplatesOpen(false);
+    setBuilderTab("structure");
   };
 
   const handleSaveCurrentTemplate = () => {
@@ -680,6 +726,7 @@ export function QuickAddWizardModal({
       id: uid(),
       name: finalName,
       qty: Math.max(1, Math.round(draftCabinet.qty || 1)),
+      groupId: activeGroupId || undefined,
     });
     onClose();
   };
@@ -780,140 +827,105 @@ export function QuickAddWizardModal({
           {mode === "custom" ? (
             <div className="grid gap-5 lg:grid-cols-[1fr_320px]">
               {/* Left configuration form */}
-              <div className="space-y-4">
-                {/* Compact Templates & Batch Widths toolbar */}
-                <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 dark:border-white/[0.07] pb-2.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTemplatesOpen((v) => !v);
-                      setBatchOpen(false);
-                    }}
-                    className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11.5px] font-medium whitespace-nowrap shrink-0 transition-colors ${
-                      templatesOpen
-                        ? "border-sky-400/60 bg-sky-500/10 text-sky-700 dark:text-sky-300"
-                        : "border-slate-200 dark:border-white/[0.1] text-ink-300 hover:bg-slate-100 dark:hover:bg-white/[0.05]"
-                    }`}
-                  >
-                    <Bookmark size={12} /> Templates{customTemplates.length > 0 ? ` (${customTemplates.length})` : ""}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setBatchOpen((v) => !v);
-                      setTemplatesOpen(false);
-                    }}
-                    className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11.5px] font-medium whitespace-nowrap shrink-0 transition-colors ${
-                      batchOpen
-                        ? "border-amber-400/60 bg-amber-500/10 text-amber-800 dark:text-amber-300"
-                        : "border-slate-200 dark:border-white/[0.1] text-ink-300 hover:bg-slate-100 dark:hover:bg-white/[0.05]"
-                    }`}
-                  >
-                    <Layers size={12} /> Batch Widths
-                  </button>
-                  <span className="ml-auto text-[11px] text-ink-400 tabular-nums whitespace-nowrap">
-                    Ctrl+Enter copy · Ctrl+Shift+Enter new
-                  </span>
-                </div>
-
-                {templatesOpen && (
-                  <div className="rounded-lg border border-slate-200 dark:border-white/[0.08] bg-slate-50 dark:bg-[#08101b] p-3 space-y-2.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <input
-                        className="inp flex-1 min-w-[160px]"
-                        value={tplName}
-                        onChange={(e) => setTplName(e.target.value)}
-                        placeholder={`Template name (default: ${customCab.name || "Custom Template"})`}
-                      />
-                      {onSaveTemplate && (
-                        <Btn size="sm" variant="ok" onClick={handleSaveCurrentTemplate}>
-                          <BookmarkPlus size={12} /> Save template
-                        </Btn>
-                      )}
-                    </div>
-                    {customTemplates.length === 0 ? (
-                      <p className="text-[11px] text-ink-400">
-                        No saved custom templates yet. Save your current cabinet setup to reuse it across projects.
-                      </p>
-                    ) : (
-                      <div className="divide-y divide-slate-200 dark:divide-white/[0.06] max-h-40 overflow-y-auto">
-                        {customTemplates.map((tpl) => (
-                          <div key={tpl.id} className="flex items-center justify-between gap-2 py-1.5 text-[11.5px]">
-                            <button
-                              type="button"
-                              onClick={() => handleLoadTemplate(tpl)}
-                              className="flex-1 text-left hover:text-sky-700 dark:hover:text-sky-300 truncate"
-                              title="Load this template into the builder"
-                            >
-                              <span className="font-medium text-ink-100">{tpl.name}</span>
-                              <span className="ml-2 font-mono tabular-nums text-[11px] text-ink-400">
-                                {tpl.cabinet.width}×{tpl.cabinet.height}×{tpl.cabinet.depth} mm
-                              </span>
-                            </button>
-                            {onDeleteTemplate && (
-                              <button
-                                type="button"
-                                onClick={() => onDeleteTemplate(tpl.id)}
-                                className="rounded p-1 text-ink-400 hover:bg-red-500/10 hover:text-red-600 dark:hover:text-red-300"
-                                aria-label={`Delete template ${tpl.name}`}
-                              >
-                                <Trash2 size={12} />
-                              </button>
-                            )}
-                          </div>
-                        ))}
+              <div className="space-y-3.5">
+                {/* Pinned Project Group Bar */}
+                <div className="rounded-lg border border-slate-200 dark:border-white/[0.08] bg-slate-50/90 dark:bg-[#08101b] p-2.5 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-300">
+                      Project Group
+                    </span>
+                    <span className="text-[11px] text-ink-400 tabular-nums">
+                      {activeGroup ? `Adding new cabinets to "${activeGroup.name}"` : "No group selected (ungrouped)"}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setActiveGroupId("")}
+                      className={`rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                        activeGroupId === ""
+                          ? "border-sky-500 bg-sky-500/15 text-sky-900 dark:text-sky-100 font-semibold"
+                          : "border-slate-200 dark:border-white/[0.1] bg-white dark:bg-ink-900 text-ink-300 hover:border-sky-400"
+                      }`}
+                    >
+                      No Group
+                    </button>
+                    {groups.map((g) => {
+                      const count = existingCabinets.filter((c) => c.groupId === g.id).length;
+                      const active = activeGroupId === g.id;
+                      return (
+                        <button
+                          key={g.id}
+                          type="button"
+                          onClick={() => setActiveGroupId(g.id)}
+                          className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                            active
+                              ? "border-amber-500 bg-amber-500/15 text-amber-900 dark:text-amber-100 font-semibold"
+                              : "border-slate-200 dark:border-white/[0.1] bg-white dark:bg-ink-900 text-ink-300 hover:border-amber-400"
+                          }`}
+                        >
+                          <span>{g.name}</span>
+                          <span className="font-mono text-[10px] opacity-80">({count})</span>
+                        </button>
+                      );
+                    })}
+                    {onCreateGroup && (
+                      <div className="inline-flex items-center gap-1 ml-auto">
+                        <input
+                          className="inp !w-32 !py-1 !px-2 text-[11px]"
+                          placeholder="New group name..."
+                          value={newGroupName}
+                          onChange={(e) => setNewGroupName(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              handleCreateBuilderGroup();
+                            }
+                          }}
+                        />
+                        <button
+                          type="button"
+                          onClick={handleCreateBuilderGroup}
+                          className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2 py-1 text-[11px] font-semibold text-emerald-800 dark:text-emerald-200 hover:bg-emerald-500/25 whitespace-nowrap"
+                        >
+                          <FolderPlus size={12} /> + Group
+                        </button>
                       </div>
                     )}
                   </div>
-                )}
+                </div>
 
-                {batchOpen && (
-                  <div className="rounded-lg border border-amber-300/60 dark:border-amber-400/30 bg-amber-50/70 dark:bg-amber-500/[0.07] p-3 space-y-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
-                      <span className="font-semibold text-ink-100">Generate multiple widths from current setup</span>
-                      <span className="font-mono tabular-nums text-[11px] text-ink-400">
-                        {parsedBatch.widths.length} cabinet{parsedBatch.widths.length === 1 ? "" : "s"} · ~{parsedBatch.widths.length * customPartSummary.total} parts
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {QUICK_BATCH_WIDTHS.map((w) => {
-                        const active = parsedBatch.widths.includes(w);
-                        return (
-                          <button
-                            key={w}
-                            type="button"
-                            onClick={() => toggleQuickWidth(w)}
-                            className={`rounded border px-2 py-0.5 font-mono tabular-nums text-[11px] transition-colors ${
-                              active
-                                ? "border-amber-500 bg-amber-500/20 text-amber-900 dark:text-amber-200 font-semibold"
-                                : "border-slate-300 dark:border-white/[0.12] bg-white dark:bg-[#0b1320] text-ink-300 hover:text-ink-100"
-                            }`}
-                          >
-                            {w}
-                          </button>
-                        );
-                      })}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <input
-                        className="inp flex-1 min-w-[180px] font-mono tabular-nums"
-                        value={batchRaw}
-                        onChange={(e) => setBatchRaw(e.target.value)}
-                        placeholder="e.g. 400, 600, 800"
-                        aria-label="Batch cabinet widths in millimeters"
-                      />
-                      <Btn size="sm" variant="ok" disabled={parsedBatch.widths.length === 0} onClick={handleCreateBatch}>
-                        <Plus size={12} /> Create {parsedBatch.widths.length} Cabinet{parsedBatch.widths.length === 1 ? "" : "s"}
-                      </Btn>
-                    </div>
-                    {parsedBatch.invalidTokens.length > 0 && (
-                      <p className="text-[11px] text-amber-800 dark:text-amber-300">
-                        Skipped invalid widths (40–3600mm): {parsedBatch.invalidTokens.join(", ")}
-                      </p>
-                    )}
-                  </div>
-                )}
+                {/* 4-Tab Bar */}
+                <div className="flex flex-wrap items-center gap-1 border-b border-slate-200 dark:border-white/[0.08] pb-2">
+                  {([
+                    { id: "structure", label: "Structure", icon: Rows3 },
+                    { id: "insides", label: "Insides & Drawers", icon: Columns3 },
+                    { id: "style", label: "Style & Covers", icon: Palette },
+                    { id: "batch", label: "Batch & Save", icon: Bookmark },
+                  ] as const).map(({ id, label, icon: Icon }) => {
+                    const active = builderTab === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => setBuilderTab(id)}
+                        className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[11.5px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+                          active
+                            ? "border-sky-500/60 bg-sky-500/15 text-sky-900 dark:text-sky-100 font-semibold"
+                            : "border-transparent text-ink-300 hover:bg-slate-100 dark:hover:bg-white/[0.05] hover:text-ink-100"
+                        }`}
+                      >
+                        <Icon size={12.5} /> {label}
+                      </button>
+                    );
+                  })}
+                  <span className="ml-auto hidden sm:inline text-[10.5px] text-ink-400 tabular-nums whitespace-nowrap">
+                    Ctrl+Enter add · Ctrl+Shift+Enter new
+                  </span>
+                </div>
 
+                {/* TAB 1: STRUCTURE */}
+                <div className={builderTab === "structure" ? "space-y-4" : "hidden"}>
                 {/* 1. Identity, Role & Overall Dimensions */}
                 <section className="rounded-lg border border-slate-200 dark:border-white/[0.08] bg-slate-50/70 dark:bg-[#08101b] p-3.5 space-y-3">
                   <div className="flex items-center justify-between">
@@ -1326,7 +1338,10 @@ export function QuickAddWizardModal({
                     </div>
                   )}
                 </section>
+                </div>
 
+                {/* TAB 2: INSIDES & DRAWERS */}
+                <div className={builderTab === "insides" ? "space-y-4" : "hidden"}>
                 {/* 3. Rows, Columns & Interior Builder */}
                 <section className="rounded-lg border border-slate-200 dark:border-white/[0.08] bg-slate-50/70 dark:bg-[#08101b] p-3.5 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1692,6 +1707,28 @@ export function QuickAddWizardModal({
                                       />
                                       <span className="text-[10.5px]">Hidden</span>
                                     </label>
+                                    {customCab.isKitchen && (() => {
+                                      const isLast = isLastDrawerSelected(activeCol.drawers, di);
+                                      const yVal = Math.round(effectiveDrawerHoleY(dr, activeCol.drawers, true, di, settings, customCab));
+                                      return (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            updateActiveCol({
+                                              drawers: toggleDrawerLastRule(activeCol.drawers, dr.id),
+                                            })
+                                          }
+                                          className={`px-1.5 py-0.5 rounded-[3px] border text-[10px] font-mono tabular-nums ${
+                                            isLast
+                                              ? "border-amber-500/60 bg-amber-500/15 text-amber-800 dark:text-amber-200"
+                                              : "border-slate-300 dark:border-white/15 bg-white dark:bg-ink-900 text-ink-400"
+                                          }`}
+                                          title="Toggle Last Drawer kitchen hole-offset rule"
+                                        >
+                                          {isLast ? "Last" : "Std"} · Y{yVal}
+                                        </button>
+                                      );
+                                    })()}
                                     {activeCol.drawers.length > 1 && (
                                       <button
                                         type="button"
@@ -1711,11 +1748,689 @@ export function QuickAddWizardModal({
                               </div>
                             </div>
                           )}
+
+                          {/* Hidden Drawer Box (محمد قرناوي) — with Standard / Kitchen toggle & overrides */}
+                          {(() => {
+                            const hbMode = activeCol.hiddenDrawerBox ?? "off";
+                            const hbActive = hbMode !== "off";
+                            const hbCount =
+                              hbMode === "5" ? 5 :
+                              hbMode === "4" ? 4 :
+                              hbMode === "3" ? 3 :
+                              hbMode === "2" ? 2 :
+                              Math.max(1, Math.min(12, Math.round(activeCol.hiddenDrawerBoxCount ?? 2)));
+                            const hbDesiredH =
+                              hbMode === "5" ? 1250 :
+                              hbMode === "4" ? 1000 :
+                              hbMode === "3" ? 750 :
+                              hbMode === "2" ? 500 :
+                              Math.max(120, Math.round(activeCol.hiddenDrawerBoxHeight ?? hbCount * 250));
+                            const hbHeight = Math.max(120, Math.min(activeRow.h, hbDesiredH));
+                            const hbDepth = hbMode === "custom" ? Math.max(120, Math.min(customCab.depth, Math.round(activeCol.hiddenDrawerBoxDepth ?? 470))) : 470;
+                            const hbIsKitchen = activeCol.hiddenDrawerBoxKitchen ?? false;
+                            const hBoxResolved = resolveHiddenDrawerBox(activeCol, customCab, settings, activeRow.h);
+                            return (
+                              <div className="rounded-md border border-sky-500/25 bg-sky-500/5 p-2.5 space-y-2 text-[11px]">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <span className="font-semibold text-sky-900 dark:text-sky-200">
+                                    Hidden Drawer Box (Open Top/Bottom)
+                                  </span>
+                                  <select
+                                    className="inp !w-auto !py-0.5 !px-2 text-[11px]"
+                                    value={hbMode}
+                                    onChange={(e) => {
+                                      const next = e.target.value as NonNullable<ColumnSpec["hiddenDrawerBox"]>;
+                                      if (next === "off") updateActiveCol({ hiddenDrawerBox: "off" });
+                                      else if (next === "custom") {
+                                        updateActiveCol({
+                                          hiddenDrawerBox: "custom",
+                                          hiddenDrawerBoxCount: hbCount,
+                                          hiddenDrawerBoxHeight: hbHeight,
+                                          hiddenDrawerBoxDepth: hbDepth,
+                                        });
+                                      } else {
+                                        const c = Number(next);
+                                        updateActiveCol({
+                                          hiddenDrawerBox: next,
+                                          hiddenDrawerBoxCount: c,
+                                          hiddenDrawerBoxHeight: c * 250,
+                                          hiddenDrawerBoxDepth: 470,
+                                        });
+                                      }
+                                    }}
+                                  >
+                                    <option value="off">Off</option>
+                                    <option value="2">2× (500×470)</option>
+                                    <option value="3">3× (750×470)</option>
+                                    <option value="4">4× (1000×470)</option>
+                                    <option value="5">5× (1250×470)</option>
+                                    <option value="custom">Custom</option>
+                                  </select>
+                                </div>
+                                {hbActive && (
+                                  <div className="space-y-2">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <label className="flex items-center gap-1 text-ink-300">
+                                        Count
+                                        <Num
+                                          className="!w-14 !py-0.5 !px-1.5"
+                                          min={1}
+                                          max={12}
+                                          value={hbCount}
+                                          onChange={(v) => {
+                                            const nc = Math.max(1, Math.min(12, Math.round(v || 1)));
+                                            updateActiveCol({
+                                              hiddenDrawerBox: "custom",
+                                              hiddenDrawerBoxCount: nc,
+                                              hiddenDrawerBoxHeight: Math.max(120, Math.min(activeRow.h, nc * 250)),
+                                              hiddenDrawerBoxDepth: hbDepth,
+                                            });
+                                          }}
+                                        />
+                                      </label>
+                                      <label className="flex items-center gap-1 text-ink-300">
+                                        H
+                                        <Num
+                                          className="!w-16 !py-0.5 !px-1.5"
+                                          min={120}
+                                          value={hbHeight}
+                                          onChange={(v) =>
+                                            updateActiveCol({
+                                              hiddenDrawerBox: "custom",
+                                              hiddenDrawerBoxCount: hbCount,
+                                              hiddenDrawerBoxHeight: Math.max(120, Math.min(activeRow.h, Math.round(v || hbHeight))),
+                                              hiddenDrawerBoxDepth: hbDepth,
+                                            })
+                                          }
+                                        />
+                                      </label>
+                                      <label className="flex items-center gap-1 text-ink-300">
+                                        D
+                                        <Num
+                                          className="!w-16 !py-0.5 !px-1.5"
+                                          min={120}
+                                          value={hbDepth}
+                                          onChange={(v) =>
+                                            updateActiveCol({
+                                              hiddenDrawerBox: "custom",
+                                              hiddenDrawerBoxCount: hbCount,
+                                              hiddenDrawerBoxHeight: hbHeight,
+                                              hiddenDrawerBoxDepth: Math.max(120, Math.min(customCab.depth, Math.round(v || hbDepth))),
+                                            })
+                                          }
+                                        />
+                                      </label>
+                                      <span className="font-mono text-[10.5px] text-sky-700 dark:text-sky-300">
+                                        {hBoxResolved.boxW}×{hBoxResolved.boxH}×{hBoxResolved.boxD}mm
+                                      </span>
+                                    </div>
+                                    <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-sky-500/15">
+                                      <span className="text-ink-400">Rule:</span>
+                                      {(["standard", "kitchen"] as const).map((rule) => (
+                                        <button
+                                          key={rule}
+                                          type="button"
+                                          onClick={() => updateActiveCol({ hiddenDrawerBoxKitchen: rule === "kitchen" })}
+                                          className={`rounded border px-2 py-0.5 text-[10.5px] font-medium ${
+                                            (rule === "kitchen") === hbIsKitchen
+                                              ? "border-sky-500 bg-sky-500/15 text-sky-900 dark:text-sky-100"
+                                              : "border-slate-200 dark:border-white/[0.1] bg-white dark:bg-ink-900 text-ink-300"
+                                          }`}
+                                        >
+                                          {rule === "kitchen" ? "Kitchen" : "Standard"}
+                                        </button>
+                                      ))}
+                                      <select
+                                        className="inp !w-auto !py-0.5 !px-1.5 text-[10.5px]"
+                                        value={activeCol.hiddenDrawerBoxSlideDepthCm ?? 0}
+                                        onChange={(e) => {
+                                          const n = Number(e.target.value);
+                                          updateActiveCol({ hiddenDrawerBoxSlideDepthCm: n > 0 ? n : undefined });
+                                        }}
+                                      >
+                                        <option value={0}>Slide Auto ({hBoxResolved.slideDepthCm}cm)</option>
+                                        {[30, 35, 40, 45, 50].map((cm) => (
+                                          <option key={cm} value={cm}>Slide {cm}cm</option>
+                                        ))}
+                                      </select>
+                                      {hbIsKitchen && (
+                                        <>
+                                          <input
+                                            type="number"
+                                            placeholder={`Start Y (${settings.kitchenHoleYStart ?? 50})`}
+                                            className="inp !w-24 !py-0.5 !px-1.5 text-[10.5px] font-mono"
+                                            value={activeCol.hiddenDrawerBoxYOffset ?? ""}
+                                            onChange={(e) =>
+                                              updateActiveCol({
+                                                hiddenDrawerBoxYOffset: e.target.value === "" ? undefined : Number(e.target.value),
+                                              })
+                                            }
+                                          />
+                                          <input
+                                            type="number"
+                                            placeholder={`Last off (${settings.kitchenHoleLastOffset ?? 100})`}
+                                            className="inp !w-24 !py-0.5 !px-1.5 text-[10.5px] font-mono"
+                                            value={activeCol.hiddenDrawerBoxLastOffset ?? ""}
+                                            onChange={(e) =>
+                                              updateActiveCol({
+                                                hiddenDrawerBoxLastOffset: e.target.value === "" ? undefined : Number(e.target.value),
+                                              })
+                                            }
+                                          />
+                                        </>
+                                      )}
+                                    </div>
+                                    {hbIsKitchen && hBoxResolved.effectiveDrawers.length > 0 && (
+                                      <div className="flex flex-wrap gap-1.5">
+                                        {hBoxResolved.effectiveDrawers.map((hd, hdi) => {
+                                          const isLast = isLastDrawerSelected(hBoxResolved.effectiveDrawers, hdi);
+                                          const yVal = Math.round(
+                                            effectiveDrawerHoleY(
+                                              hd,
+                                              hBoxResolved.effectiveDrawers,
+                                              true,
+                                              hdi,
+                                              hBoxResolved.effectiveSettings,
+                                              customCab,
+                                              hBoxResolved.holeOverrides,
+                                            ),
+                                          );
+                                          return (
+                                            <button
+                                              key={hd.id}
+                                              type="button"
+                                              onClick={() => {
+                                                if (activeCol.drawers.length > 0) {
+                                                  updateActiveCol({ drawers: toggleDrawerLastRule(activeCol.drawers, hd.id) });
+                                                } else {
+                                                  const nextFlags = hBoxResolved.effectiveDrawers.map((_, idx) =>
+                                                    idx === hdi ? !isLast : isLastDrawerSelected(hBoxResolved.effectiveDrawers, idx),
+                                                  );
+                                                  updateActiveCol({ hiddenDrawerBoxLastFlags: nextFlags });
+                                                }
+                                              }}
+                                              className={`px-2 py-0.5 rounded-[3px] border text-[10px] font-mono tabular-nums ${
+                                                isLast
+                                                  ? "border-amber-500/60 bg-amber-500/15 text-amber-800 dark:text-amber-200"
+                                                  : "border-slate-300 dark:border-white/15 bg-white dark:bg-ink-900 text-ink-400"
+                                              }`}
+                                            >
+                                              D{hdi + 1}: {isLast ? "Last" : "Std"} · Y{yVal}
+                                            </button>
+                                          );
+                                        })}
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
+
+                          {/* Sub-sections (col.sub) editor */}
+                          <div className="rounded-md border border-slate-200 dark:border-white/[0.06] bg-slate-50/70 dark:bg-[#08101b] p-2.5 space-y-2 text-[11px]">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-semibold text-ink-200">
+                                Sub-sections ({(activeCol.sub ?? []).length})
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateActiveCol({
+                                    sub: [...(activeCol.sub ?? []), mkColumn({ shelves: 1 })],
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 rounded border border-sky-500/40 bg-sky-500/10 px-2 py-0.5 text-[10.5px] font-semibold text-sky-800 dark:text-sky-200"
+                              >
+                                <Plus size={11} /> Add Sub-section
+                              </button>
+                            </div>
+                            {(activeCol.sub ?? []).length > 0 && (
+                              <div className="space-y-1.5">
+                                {(activeCol.sub ?? []).map((sub, si) => {
+                                  const subType = sub.drawers.length > 0 ? "drawers" : sub.fixed ? "fixed" : "shelves";
+                                  return (
+                                    <div key={sub.id} className="flex flex-wrap items-center gap-2 rounded border border-slate-200 dark:border-white/[0.06] bg-white dark:bg-ink-900/60 px-2 py-1">
+                                      <span className="font-mono text-ink-400">S{si + 1}</span>
+                                      <select
+                                        className="inp !w-auto !py-0.5 !px-1.5 text-[10.5px]"
+                                        value={subType}
+                                        onChange={(e) => {
+                                          const nt = e.target.value;
+                                          const nextSubs = (activeCol.sub ?? []).map((s, idx) => {
+                                            if (idx !== si) return s;
+                                            if (nt === "drawers") {
+                                              const slideCm = slideDepthForCabinet(carcassDepth(customCab, settings), customCab.isKitchen);
+                                              return { ...s, fixed: false, shelves: 0, drawers: [mkDrawer(180, { slideDepthCm: slideCm })] };
+                                            }
+                                            if (nt === "fixed") return { ...s, fixed: true, shelves: 0, drawers: [] };
+                                            return { ...s, fixed: false, shelves: Math.max(1, s.shelves || 1), drawers: [] };
+                                          });
+                                          updateActiveCol({ sub: nextSubs });
+                                        }}
+                                      >
+                                        <option value="shelves">Shelves</option>
+                                        <option value="drawers">Drawers</option>
+                                        <option value="fixed">Fixed panel</option>
+                                      </select>
+                                      {subType === "shelves" && (
+                                        <label className="flex items-center gap-1 text-ink-400">
+                                          Qty
+                                          <Num
+                                            className="!w-12 !py-0.5 !px-1 text-[10.5px]"
+                                            min={0}
+                                            max={8}
+                                            value={sub.shelves}
+                                            onChange={(v) =>
+                                              updateActiveCol({
+                                                sub: (activeCol.sub ?? []).map((s, idx) =>
+                                                  idx === si ? { ...s, shelves: Math.max(0, Math.round(v)) } : s,
+                                                ),
+                                              })
+                                            }
+                                          />
+                                        </label>
+                                      )}
+                                      {subType === "drawers" && (
+                                        <span className="font-mono text-[10px] text-ink-400">
+                                          {sub.drawers.length} drw
+                                        </span>
+                                      )}
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          updateActiveCol({
+                                            sub: (activeCol.sub ?? []).filter((_, idx) => idx !== si),
+                                          })
+                                        }
+                                        className="ml-auto rounded p-0.5 text-red-600 dark:text-red-400 hover:bg-red-500/10"
+                                        title="Remove sub-section"
+                                      >
+                                        <Trash2 size={11} />
+                                      </button>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
                         </div>
                       )}
                     </div>
                   )}
                 </section>
+                </div>
+
+                {/* TAB 3: STYLE & COVERS */}
+                <div className={builderTab === "style" ? "space-y-4" : "hidden"}>
+                  <section className="rounded-lg border border-slate-200 dark:border-white/[0.08] bg-slate-50/70 dark:bg-[#08101b] p-3.5 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-300">
+                        Door &amp; Front Finish Color
+                      </span>
+                      <div className="inline-flex rounded border border-slate-200 dark:border-white/[0.1] bg-white dark:bg-ink-900 p-0.5 text-[10.5px]">
+                        {(["fronts", "all"] as const).map((sc) => (
+                          <button
+                            key={sc}
+                            type="button"
+                            onClick={() =>
+                              updateCustom((prev) =>
+                                prev.roomFinishColor
+                                  ? applyCabinetFinishColor(prev, prev.roomFinishColor, sc)
+                                  : { ...prev, roomFinishScope: sc },
+                              )
+                            }
+                            className={`rounded px-2 py-0.5 font-medium ${
+                              (customCab.roomFinishScope ?? "fronts") === sc
+                                ? "bg-sky-500/20 text-sky-900 dark:text-sky-100"
+                                : "text-ink-400"
+                            }`}
+                          >
+                            {sc === "fronts" ? "Fronts only" : "Entire cabinet"}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {(["matte", "wood", "satin"] as const).map((cat) => (
+                      <div key={cat} className="space-y-1.5">
+                        <div className="text-[10.5px] uppercase tracking-wider text-ink-400">{cat}</div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {CABINET_FINISH_PRESETS.filter((p) => p.category === cat).map((presetItem) => {
+                            const active =
+                              customCab.roomFinishColor?.toLowerCase() === presetItem.color.toLowerCase();
+                            return (
+                              <button
+                                key={presetItem.id}
+                                type="button"
+                                onClick={() =>
+                                  updateCustom((prev) =>
+                                    applyCabinetFinishColor(prev, presetItem.color, prev.roomFinishScope ?? "fronts"),
+                                  )
+                                }
+                                className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] transition-colors ${
+                                  active
+                                    ? "border-amber-500 bg-amber-500/15 text-ink-100 font-semibold"
+                                    : "border-slate-200 dark:border-white/[0.1] bg-white dark:bg-ink-900 text-ink-300 hover:border-sky-400"
+                                }`}
+                              >
+                                <span
+                                  className="h-3.5 w-3.5 rounded-sm border border-black/15 shrink-0"
+                                  style={{ backgroundColor: presetItem.color }}
+                                />
+                                <span>{presetItem.name}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </section>
+
+                  <section className="rounded-lg border border-slate-200 dark:border-white/[0.08] bg-slate-50/70 dark:bg-[#08101b] p-3.5 space-y-3">
+                    <div className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-300">
+                      Handles &amp; Hardware Style
+                    </div>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <Field label="Handle style">
+                        <div className="flex flex-wrap gap-1.5">
+                          {(["bar", "knob", "rail", "none"] as CabinetHandleStyle[]).map((hs) => (
+                            <button
+                              key={hs}
+                              type="button"
+                              onClick={() => updateCustom((prev) => ({ ...prev, handleStyle: hs }))}
+                              className={`rounded border px-2.5 py-1 text-[11px] capitalize ${
+                                (customCab.handleStyle ?? "bar") === hs
+                                  ? "border-sky-500 bg-sky-500/15 text-sky-900 dark:text-sky-100 font-semibold"
+                                  : "border-slate-200 dark:border-white/[0.1] bg-white dark:bg-ink-900 text-ink-300"
+                              }`}
+                            >
+                              {hs}
+                            </button>
+                          ))}
+                        </div>
+                      </Field>
+                      <Field label="Handle finish">
+                        <div className="flex flex-wrap gap-1.5">
+                          {(["steel", "black", "brass", "champagne"] as CabinetHandleFinish[]).map((hf) => (
+                            <button
+                              key={hf}
+                              type="button"
+                              onClick={() => updateCustom((prev) => ({ ...prev, handleFinish: hf }))}
+                              className={`rounded border px-2.5 py-1 text-[11px] capitalize ${
+                                (customCab.handleFinish ?? "steel") === hf
+                                  ? "border-sky-500 bg-sky-500/15 text-sky-900 dark:text-sky-100 font-semibold"
+                                  : "border-slate-200 dark:border-white/[0.1] bg-white dark:bg-ink-900 text-ink-300"
+                              }`}
+                            >
+                              {hf}
+                            </button>
+                          ))}
+                        </div>
+                      </Field>
+                    </div>
+                  </section>
+
+                  <section className="rounded-lg border border-slate-200 dark:border-white/[0.08] bg-slate-50/70 dark:bg-[#08101b] p-3.5 space-y-3">
+                    <div className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-300">
+                      Cover Panels (Exterior L / R / T / B)
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {(["L", "R", "T", "B"] as const).map((side) => {
+                        const exists = (customCab.covers ?? []).some((cv) => cv.side === side);
+                        const label = side === "L" ? "Left" : side === "R" ? "Right" : side === "T" ? "Top" : "Bottom";
+                        return (
+                          <button
+                            key={side}
+                            type="button"
+                            disabled={exists}
+                            onClick={() =>
+                              updateCustom((prev) => {
+                                const cur = prev.covers ?? [];
+                                return {
+                                  ...prev,
+                                  covers: [
+                                    ...cur,
+                                    {
+                                      id: uid(),
+                                      side,
+                                      w: side === "T" || side === "B" ? coverSpanWidth(prev, settings, cur) : prev.depth,
+                                      h: side === "T" || side === "B" ? prev.depth : prev.height,
+                                      thk: 0,
+                                      mat: "mdf",
+                                    },
+                                  ],
+                                };
+                              })
+                            }
+                            className={`inline-flex items-center gap-1 rounded border px-2.5 py-1 text-[11px] font-medium ${
+                              exists
+                                ? "border-slate-200 dark:border-white/[0.06] opacity-40 cursor-not-allowed text-ink-400"
+                                : "border-sky-500/40 bg-sky-500/10 text-sky-900 dark:text-sky-200 hover:bg-sky-500/20"
+                            }`}
+                          >
+                            <Plus size={11} /> {label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {(customCab.covers ?? []).length > 0 && (
+                      <div className="space-y-2">
+                        {(customCab.covers ?? []).map((cv) => {
+                          const dims = coverPanelDims(customCab, settings, cv);
+                          return (
+                            <div key={cv.id} className="flex flex-wrap items-center gap-2 rounded border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-ink-900/60 px-2.5 py-1.5 text-[11px]">
+                              <span className="font-semibold text-sky-700 dark:text-sky-300 w-11">
+                                {cv.side === "L" ? "Left" : cv.side === "R" ? "Right" : cv.side === "T" ? "Top" : "Bottom"}
+                              </span>
+                              <select
+                                className="inp !w-auto !py-0.5 !px-1.5 text-[10.5px]"
+                                value={cv.mat ?? "mdf"}
+                                onChange={(e) =>
+                                  updateCustom((prev) => ({
+                                    ...prev,
+                                    covers: (prev.covers ?? []).map((x) =>
+                                      x.id === cv.id ? { ...x, mat: e.target.value as CoverPanel["mat"] } : x,
+                                    ),
+                                  }))
+                                }
+                              >
+                                <option value="mdf">MDF</option>
+                                <option value="plywood">Plywood</option>
+                              </select>
+                              {cv.mat === "mdf" ? (
+                                <select
+                                  className="inp !w-auto !py-0.5 !px-1.5 text-[10.5px]"
+                                  value={cv.finish ?? settings.mdfFinish ?? "white"}
+                                  onChange={(e) =>
+                                    updateCustom((prev) => ({
+                                      ...prev,
+                                      covers: (prev.covers ?? []).map((x) =>
+                                        x.id === cv.id ? { ...x, finish: e.target.value as CoverPanel["finish"] } : x,
+                                      ),
+                                    }))
+                                  }
+                                >
+                                  <option value="white">White</option>
+                                  <option value="oak">Oak</option>
+                                </select>
+                              ) : (
+                                <select
+                                  className="inp !w-[130px] !py-0.5 !px-1.5 text-[10.5px]"
+                                  value={cv.matId ?? ""}
+                                  onChange={(e) =>
+                                    updateCustom((prev) => ({
+                                      ...prev,
+                                      covers: (prev.covers ?? []).map((x) =>
+                                        x.id === cv.id ? { ...x, matId: e.target.value || null } : x,
+                                      ),
+                                    }))
+                                  }
+                                >
+                                  <option value="">Default — {plyMaterialById(settings, null).name}</option>
+                                  {plyMaterialsOf(settings).map((m) => (
+                                    <option key={m.id} value={m.id}>{m.name}</option>
+                                  ))}
+                                </select>
+                              )}
+                              <label className="flex items-center gap-1 text-ink-400">
+                                Thk
+                                <Num
+                                  className="!w-12 !py-0.5 !px-1 text-[10.5px]"
+                                  min={0}
+                                  value={cv.thk ?? 0}
+                                  onChange={(v) =>
+                                    updateCustom((prev) => ({
+                                      ...prev,
+                                      covers: (prev.covers ?? []).map((x) =>
+                                        x.id === cv.id ? { ...x, thk: Math.max(0, Math.round(v)) } : x,
+                                      ),
+                                    }))
+                                  }
+                                />
+                              </label>
+                              <span className="font-mono text-[10px] text-ink-400">
+                                {Math.round(dims.w)}×{Math.round(dims.h)}mm
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateCustom((prev) => ({
+                                    ...prev,
+                                    covers: (prev.covers ?? []).filter((x) => x.id !== cv.id),
+                                  }))
+                                }
+                                className="ml-auto rounded p-0.5 text-red-600 dark:text-red-400 hover:bg-red-500/10"
+                              >
+                                <Trash2 size={11} />
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </section>
+                </div>
+
+                {/* TAB 4: BATCH & SAVE */}
+                <div className={builderTab === "batch" ? "space-y-4" : "hidden"}>
+                  <section className="rounded-lg border border-slate-200 dark:border-white/[0.08] bg-slate-50/70 dark:bg-[#08101b] p-3.5 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-300">
+                          Active Group &amp; Draft
+                        </div>
+                        <p className="text-[11px] text-ink-400 mt-0.5">
+                          Target group:{" "}
+                          <span className="font-semibold text-ink-100">
+                            {activeGroup ? activeGroup.name : "No Group (ungrouped)"}
+                          </span>
+                        </p>
+                      </div>
+                      <Btn size="sm" variant="default" onClick={handleDuplicateDraft}>
+                        <Copy size={12} /> Duplicate Draft
+                      </Btn>
+                    </div>
+                  </section>
+
+                  <section className="rounded-lg border border-amber-300/60 dark:border-amber-400/30 bg-amber-50/70 dark:bg-amber-500/[0.07] p-3.5 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
+                      <span className="font-semibold text-ink-100">Batch Create Multiple Widths</span>
+                      <span className="font-mono tabular-nums text-[11px] text-ink-400">
+                        {parsedBatch.widths.length} cabinet{parsedBatch.widths.length === 1 ? "" : "s"} · ~{parsedBatch.widths.length * customPartSummary.total} parts
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {QUICK_BATCH_WIDTHS.map((w) => {
+                        const active = parsedBatch.widths.includes(w);
+                        return (
+                          <button
+                            key={w}
+                            type="button"
+                            onClick={() => toggleQuickWidth(w)}
+                            className={`rounded border px-2 py-0.5 font-mono tabular-nums text-[11px] transition-colors ${
+                              active
+                                ? "border-amber-500 bg-amber-500/20 text-amber-900 dark:text-amber-200 font-semibold"
+                                : "border-slate-300 dark:border-white/[0.12] bg-white dark:bg-[#0b1320] text-ink-300 hover:text-ink-100"
+                            }`}
+                          >
+                            {w}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        className="inp flex-1 min-w-[180px] font-mono tabular-nums"
+                        value={batchRaw}
+                        onChange={(e) => setBatchRaw(e.target.value)}
+                        placeholder="e.g. 400, 600, 800"
+                        aria-label="Batch cabinet widths in millimeters"
+                      />
+                      <Btn size="sm" variant="ok" disabled={parsedBatch.widths.length === 0} onClick={handleCreateBatch}>
+                        <Plus size={12} /> Create {parsedBatch.widths.length} Cabinet{parsedBatch.widths.length === 1 ? "" : "s"}
+                        {activeGroup ? ` → ${activeGroup.name}` : ""}
+                      </Btn>
+                    </div>
+                    {parsedBatch.invalidTokens.length > 0 && (
+                      <p className="text-[11px] text-amber-800 dark:text-amber-300">
+                        Skipped invalid widths (40–3600mm): {parsedBatch.invalidTokens.join(", ")}
+                      </p>
+                    )}
+                  </section>
+
+                  <section className="rounded-lg border border-slate-200 dark:border-white/[0.08] bg-slate-50/70 dark:bg-[#08101b] p-3.5 space-y-2.5">
+                    <div className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-300">
+                      Saved Templates ({customTemplates.length})
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        className="inp flex-1 min-w-[160px]"
+                        value={tplName}
+                        onChange={(e) => setTplName(e.target.value)}
+                        placeholder={`Template name (default: ${customCab.name || "Custom Template"})`}
+                      />
+                      {onSaveTemplate && (
+                        <Btn size="sm" variant="ok" onClick={handleSaveCurrentTemplate}>
+                          <BookmarkPlus size={12} /> Save template
+                        </Btn>
+                      )}
+                    </div>
+                    {customTemplates.length === 0 ? (
+                      <p className="text-[11px] text-ink-400">
+                        No saved custom templates yet. Save your current cabinet setup to reuse it across projects.
+                      </p>
+                    ) : (
+                      <div className="divide-y divide-slate-200 dark:divide-white/[0.06] max-h-48 overflow-y-auto">
+                        {customTemplates.map((tpl) => (
+                          <div key={tpl.id} className="flex items-center justify-between gap-2 py-1.5 text-[11.5px]">
+                            <button
+                              type="button"
+                              onClick={() => handleLoadTemplate(tpl)}
+                              className="flex-1 text-left hover:text-sky-700 dark:hover:text-sky-300 truncate"
+                              title="Load this template into the builder"
+                            >
+                              <span className="font-medium text-ink-100">{tpl.name}</span>
+                              <span className="ml-2 font-mono tabular-nums text-[11px] text-ink-400">
+                                {tpl.cabinet.width}×{tpl.cabinet.height}×{tpl.cabinet.depth} mm
+                              </span>
+                            </button>
+                            {onDeleteTemplate && (
+                              <button
+                                type="button"
+                                onClick={() => onDeleteTemplate(tpl.id)}
+                                className="rounded p-1 text-ink-400 hover:bg-red-500/10 hover:text-red-600 dark:hover:text-red-300"
+                                aria-label={`Delete template ${tpl.name}`}
+                              >
+                                <Trash2 size={12} />
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+                </div>
               </div>
 
               {/* Right live schematic + exact carcass cut breakdown */}
@@ -2097,7 +2812,7 @@ export function QuickAddWizardModal({
                   <Plus size={14} /> Create &amp; New
                 </Btn>
                 <Btn variant="ok" onClick={() => handleCreateCustom("copy")} className="whitespace-nowrap shrink-0" title="Create cabinet and keep settings for the next copy (Ctrl+Enter)">
-                  <Copy size={14} /> Create &amp; Copy
+                  <Copy size={14} /> {activeGroup ? "Add to Group & Build Another" : "Create & Copy"}
                 </Btn>
               </div>
             </>

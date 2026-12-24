@@ -8,7 +8,6 @@ import {
   mkDoor,
   mkDrawer,
   recommendedShelves,
-  shelfGap,
   slideDepthForCabinet,
   uid,
 } from "../lib/defaults";
@@ -71,16 +70,17 @@ function shelfYsForCol(col: ColumnSpec, rowH: number, settings: Settings): numbe
   if (col.rail && col.rail !== "off") {
     return col.railShelf ? railShelfYs(col, settings, rowH) : [];
   }
-  if (col.shelves <= 0) return [];
+  const count = col.shelves > 0 ? col.shelves : col.splitter ? col.splitterShelves ?? 0 : 0;
+  if (count <= 0) return [];
   const bank = drawerBank(col, rowH, settings);
   const above = col.drawerAlign !== "top";
   const zoneStart = above ? bank.y + bank.h : 0;
   const zoneH = Math.max(0, above ? rowH - zoneStart : bank.y);
-  if (col.shelfMode === "manual") {
-    return manualShelfPositions(zoneH, col.shelves, col.shelfPositions ?? []).map((y) => zoneStart + y);
+  if (zoneH <= 20) return [];
+  if (col.shelfMode === "manual" && (col.shelfPositions?.length ?? 0) > 0) {
+    return manualShelfPositions(zoneH, count, col.shelfPositions ?? []).map((y) => zoneStart + y);
   }
-  const gap = shelfGap(zoneH, col.shelves, settings);
-  return Array.from({ length: col.shelves }, (_, i) => zoneStart + (i + 1) * gap + i * settings.bodyThk);
+  return Array.from({ length: count }, (_, i) => zoneStart + (zoneH * (i + 1)) / (count + 1));
 }
 
 export const CabinetFaceSchematic = memo(function CabinetFaceSchematic({
@@ -586,21 +586,34 @@ export const CabinetFaceSchematic = memo(function CabinetFaceSchematic({
                       </g>
                     )}
 
-                    {/* Shelves */}
+                    {/* Shelves + shelf-pin holes */}
                     {shelfYs.map((sy, si) => {
                       const yPx = svgTop + svgHeight - sy * scale;
                       if (yPx <= svgTop + 2 || yPx >= svgTop + svgHeight - 2) return null;
+                      const nPins = Math.max(1, Math.round(cabS.shelfHolesPerSide));
+                      const isManual = col.shelfMode === "manual" || col.railShelfMode === "manual";
                       return (
-                        <line
-                          key={si}
-                          x1={cx + 1.5}
-                          y1={yPx}
-                          x2={cx + cw - 1.5}
-                          y2={yPx}
-                          stroke={mutedText}
-                          strokeWidth="1"
-                          strokeDasharray={col.door ? "3 2" : undefined}
-                        />
+                        <g key={si}>
+                          <line
+                            x1={cx + 1.5}
+                            y1={yPx}
+                            x2={cx + cw - 1.5}
+                            y2={yPx}
+                            stroke={isManual ? dimStroke : mutedText}
+                            strokeWidth={isManual ? "1.25" : "1"}
+                            strokeDasharray={col.door && !isManual ? "3 2" : undefined}
+                          />
+                          {cw >= 16 &&
+                            Array.from({ length: nPins }, (_, j) => {
+                              const py = svgTop + svgHeight - (sy + (j - (nPins - 1) / 2) * cabS.shelfHoleSpacing) * scale;
+                              return (
+                                <g key={j} pointerEvents="none">
+                                  <circle cx={cx + 2.8} cy={py} r="1" fill={dimStroke} opacity="0.9" />
+                                  <circle cx={cx + cw - 2.8} cy={py} r="1" fill={dimStroke} opacity="0.9" />
+                                </g>
+                              );
+                            })}
+                        </g>
                       );
                     })}
 

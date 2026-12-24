@@ -1416,21 +1416,24 @@ export default function App() {
     [showToast],
   );
 
-  const handleCreateGroup = useCallback(() => {
-    let createdName = "";
+  const handleCreateGroup = useCallback((customName?: string): string => {
+    const newId = uid();
+    const fallbackName = customName?.trim() || "";
+    let toastName = fallbackName;
     setProjectState((prev) => {
       const existing = prev.cabinetGroups ?? [];
-      const name = nextGroupName(existing);
-      createdName = name;
+      const name = fallbackName || nextGroupName(existing);
+      toastName = name;
       return {
         ...prev,
         cabinetGroups: [
           ...existing,
-          { id: uid(), name, collapsed: false, visible: true, order: existing.length },
+          { id: newId, name, collapsed: false, visible: true, order: existing.length },
         ],
       };
     });
-    if (createdName) showToast(`Created ${createdName}.`, "ok");
+    showToast(`Created ${toastName || "group"}.`, "ok");
+    return newId;
   }, [showToast]);
 
   const handleRenameGroup = useCallback((groupId: string, name: string) => {
@@ -2191,6 +2194,8 @@ export default function App() {
         customTemplates={library.filter((l) => !l.builtin)}
         onSaveTemplate={handleSaveCustomTemplate}
         onDeleteTemplate={handleDeleteCustomTemplate}
+        groups={project.cabinetGroups ?? []}
+        onCreateGroup={handleCreateGroup}
         initialMode={wizardMode}
       />
 

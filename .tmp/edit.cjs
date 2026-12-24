@@ -1670,25 +1670,25 @@ function drawerHoleHeights(drawers, S, cab) {
     return y;
   });
 }
-function kitchenHoleHeights(drawers, S, cab) {
+function kitchenHoleHeights(drawers, S, cab, overrides) {
   const n = drawers.length;
   let cum = 0;
   return drawers.map((d, i) => {
     const drawerSettings = d.slideDepthCm ? drawerSettingsFor(d, S, true, cab) : S;
-    const start = drawerSettings.kitchenHoleYStart ?? KITCHEN_FIRST_HOLE_Y;
-    const last = drawerSettings.kitchenHoleLastOffset ?? KITCHEN_LAST_DRAWER_OFFSET;
+    const start = typeof overrides?.kitchenHoleYStart === "number" && Number.isFinite(overrides.kitchenHoleYStart) ? overrides.kitchenHoleYStart : drawerSettings.kitchenHoleYStart ?? KITCHEN_FIRST_HOLE_Y;
+    const last = typeof overrides?.kitchenHoleLastOffset === "number" && Number.isFinite(overrides.kitchenHoleLastOffset) ? overrides.kitchenHoleLastOffset : drawerSettings.kitchenHoleLastOffset ?? KITCHEN_LAST_DRAWER_OFFSET;
     const isLast = d.isLastDrawer !== void 0 ? d.isLastDrawer === true : i === n - 1;
     const y = isLast ? cum + last : i === 0 ? start : start + cum;
     cum += d.frontHeight;
     return y;
   });
 }
-function autoDrawerHoleY(drawers, isKitchen, i, S, cab) {
-  const ys = isKitchen ? kitchenHoleHeights(drawers, S, cab) : drawerHoleHeights(drawers, S, cab);
+function autoDrawerHoleY(drawers, isKitchen, i, S, cab, overrides) {
+  const ys = isKitchen ? kitchenHoleHeights(drawers, S, cab, overrides) : drawerHoleHeights(drawers, S, cab);
   return ys[Math.min(i, Math.max(0, ys.length - 1))];
 }
-function effectiveDrawerHoleY(dr, drawers, isKitchen, i, S, cab) {
-  return typeof dr.yOffset === "number" && Number.isFinite(dr.yOffset) ? dr.yOffset : autoDrawerHoleY(drawers, isKitchen, i, S, cab);
+function effectiveDrawerHoleY(dr, drawers, isKitchen, i, S, cab, overrides) {
+  return typeof dr.yOffset === "number" && Number.isFinite(dr.yOffset) ? dr.yOffset : autoDrawerHoleY(drawers, isKitchen, i, S, cab, overrides);
 }
 function drawerBank(col, rowH, S) {
   const h = col.drawers.reduce((a, d) => a + d.frontHeight, 0);
