@@ -138,7 +138,7 @@ import { MethodsModal } from "./components/MethodsModal";
 import { StartModeModal } from "./components/StartModeModal";
 import { RoleChooserModal } from "./components/RoleChooserModal";
 import { EasyModeWorkspace } from "./components/EasyModeWorkspace";
-import { readStoredUiMode, writeStoredUiMode, type AppUiMode } from "./lib/easyMode";
+import { type AppUiMode } from "./lib/easyMode";
 import { GuidedModeBar } from "./components/GuidedModeBar";
 import { toggleUiDensity, useGuidedMode, useUiDensity } from "./lib/density";
 import { getCabinetTypeLabel, WORKSHOP_TIPS } from "./lib/workshopTypes";
@@ -621,8 +621,9 @@ export default function App() {
   });
   const [gateClosable, setGateClosable] = useState(false);
 
-  const [uiMode, setUiMode] = useState<AppUiMode>(() => readStoredUiMode() ?? "pro");
-  const [roleChooserOpen, setRoleChooserOpen] = useState<boolean>(() => readStoredUiMode() === null);
+  // Always launch normally in Pro Mode; Easy Mode is entered intentionally from the top bar.
+  const [uiMode, setUiMode] = useState<AppUiMode>("pro");
+  const [roleChooserOpen, setRoleChooserOpen] = useState<boolean>(false);
 
   // Trigger StartModeModal automatically on initial empty workspace once user gate & role chooser are cleared
   useEffect(() => {
@@ -2338,10 +2339,9 @@ export default function App() {
     return `${activeCab.name} (${TYPE_META[activeCab.type].label})`;
   })();
 
-  const handleSelectMode = (mode: AppUiMode, remember: boolean) => {
+  const handleSelectMode = (mode: AppUiMode, _remember: boolean) => {
     setUiMode(mode);
     setRoleChooserOpen(false);
-    if (remember) writeStoredUiMode(mode);
     if (mode === "easy") {
       showToast("Switched to Easy Mode", "ok");
     }
@@ -2349,7 +2349,26 @@ export default function App() {
 
   if (uiMode === "easy" && !gateOpen && !roleChooserOpen) {
     return (
-      <>
+      <div
+        className="relative h-dvh w-screen overflow-hidden"
+        onDragOver={(e) => {
+          if (e.dataTransfer.types.includes(CATALOG_DRAG_MIME) || !e.dataTransfer.types.includes("Files")) return;
+          e.preventDefault();
+          setDragOver(true);
+        }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragOver(false);
+        }}
+        onDrop={(e) => {
+          setDragOver(false);
+          if (e.dataTransfer.types.includes(CATALOG_DRAG_MIME)) return;
+          const f = e.dataTransfer.files?.[0];
+          if (f && f.name.endsWith(".json")) {
+            e.preventDefault();
+            void loadProject(f);
+          }
+        }}
+      >
         <EasyModeWorkspace
           cabinets={cabinets}
           settings={settings}
@@ -2362,9 +2381,15 @@ export default function App() {
           onSetSettings={(next) => setSettingsState(next)}
           onSwitchToPro={() => {
             setUiMode("pro");
-            writeStoredUiMode("pro");
             showToast("Switched to Pro Workshop", "ok");
           }}
+          onSaveProject={() => performExportProject(project.name || "cabinet-project")}
+          onOpenProjectFile={() => fileRef.current?.click()}
+          onOpenAudit={() => setGlobalAuditOpen(true)}
+          onOpenPack={() => setWorkshopPackOpen(true)}
+          auditAlertLevel={
+            projectPreflight.blocking > 0 ? "err" : projectPreflight.warningCount > 0 ? "warn" : "ok"
+          }
           onShareLink={performShareLink}
           onUndo={performGlobalUndo}
           onRedo={performGlobalRedo}
@@ -2372,6 +2397,61 @@ export default function App() {
           canRedo={historyCounts.future > 0}
           onToast={(msg, tone) => showToast(msg, tone ?? "ok")}
         />
+        <WorkshopPackModal
+          open={workshopPackOpen}
+          onClose={() => setWorkshopPackOpen(false)}
+          cabinets={cabinets}
+          settings={settings}
+          project={project}
+          customers={customers}
+          library={library}
+          grain={grain}
+          rotation={rotation}
+          skipNest={skipNest}
+          sizeOverride={sizeOverride}
+          cutListOverrides={cutListOverrides}
+          manualSheetPlacements={manualSheetPlacements}
+          savedNestingScope={userLsKey}
+          onDone={(msg) => showToast(msg, "ok")}
+          onNavigateToIssue={(issue) => {
+            setWorkshopPackOpen(false);
+            setUiMode("pro");
+            if (issue.targetTab === "cnc") {
+              setStage("cam");
+            } else if (issue.targetTab) {
+              navigateToProductionIssue({ ...issue, targetTab: issue.targetTab });
+            }
+          }}
+        />
+        {globalAuditReport && (
+          <WorkshopAuditModal
+            open={globalAuditOpen}
+            onClose={() => setGlobalAuditOpen(false)}
+            report={globalAuditReport}
+            onNavigate={(issue) => {
+              setGlobalAuditOpen(false);
+              setUiMode("pro");
+              if (issue.cabinetId && cabinets.some((c) => c.id === issue.cabinetId)) {
+                setSelectedId(issue.cabinetId);
+              }
+              if (issue.targetTab) navigateToLegacyTab(issue.targetTab);
+            }}
+          />
+        )}
+        <CommandPaletteModal
+          open={commandPaletteOpen}
+          onClose={() => setCommandPaletteOpen(false)}
+          items={commandPaletteItems}
+        />
+        {dragOver && (
+          <div className="fixed inset-0 z-[100] flex items-center justify-center bg-ink-950/90 dark:bg-ink-950/85 pointer-events-none">
+            <div className="rounded-md border-2 border-dashed border-sky-500 bg-sky-500/10 px-10 py-12 text-center">
+              <FolderOpen size={32} className="mx-auto text-sky-600 dark:text-sky-400 mb-3" />
+              <p className="font-display font-bold text-sky-900 dark:text-sky-100">Drop project .json to load</p>
+              <p className="text-[11px] text-ink-400 mt-1">Works offline — plane mode safe</p>
+            </div>
+          </div>
+        )}
         {toast && (
           <div
             role="status"
@@ -2398,7 +2478,7 @@ export default function App() {
             e.target.value = "";
           }}
         />
-      </>
+      </div>
     );
   }
 
@@ -2997,7 +3077,6 @@ export default function App() {
               type="button"
               onClick={() => {
                 setUiMode("easy");
-                writeStoredUiMode("easy");
                 showToast("Switched to Easy Mode", "ok");
               }}
               title="Switch to simplified Easy Mode"

@@ -696,6 +696,36 @@ export function SettingsTab({
                               <span className="text-[11px] text-ink-400">mm</span>
                             </div>
                           </div>
+                          <div className="flex flex-wrap items-center gap-3 pt-1 text-[10.5px] text-ink-300">
+                            <span className="text-ink-400">Apply to:</span>
+                            {(["plywood", "mdf", "back"] as const).map((mat) => {
+                              const activeList =
+                                Array.isArray(settings.spareKickMaterials) && settings.spareKickMaterials.length > 0
+                                  ? settings.spareKickMaterials
+                                  : ["plywood"];
+                              const checked = activeList.includes(mat);
+                              return (
+                                <label key={mat} className="inline-flex items-center gap-1 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    className="chk !h-3.5 !w-3.5"
+                                    disabled={!spareOn}
+                                    checked={checked}
+                                    onChange={(e) => {
+                                      const next = e.target.checked
+                                        ? Array.from(new Set([...activeList, mat]))
+                                        : activeList.filter((x) => x !== mat);
+                                      setSettings({
+                                        ...settings,
+                                        spareKickMaterials: next.length > 0 ? (next as ("plywood" | "mdf" | "back")[]) : ["plywood"],
+                                      });
+                                    }}
+                                  />
+                                  <span className="capitalize">{mat === "back" ? "Back" : mat === "mdf" ? "MDF" : "Plywood"}</span>
+                                </label>
+                              );
+                            })}
+                          </div>
                           <div className="flex items-center justify-between text-[10.5px] text-ink-400">
                             <span>All users cascade large → small: 115 → 110 → 100 → 90 → 80mm</span>
                             {isCustomW && (
@@ -707,6 +737,23 @@ export function SettingsTab({
                                 Reset (115→80mm)
                               </button>
                             )}
+                          </div>
+                          <div className="flex items-center justify-between gap-2 pt-1">
+                            <span className="text-[11px] text-ink-400">Nesting goal</span>
+                            <select
+                              className="inp !py-1 !px-2 text-[11px] max-w-[190px]"
+                              value={settings.nestObjective ?? "min_sheets"}
+                              onChange={(e) =>
+                                setSettings({
+                                  ...settings,
+                                  nestObjective: e.target.value as "min_sheets" | "max_util" | "max_offcut",
+                                })
+                              }
+                            >
+                              <option value="min_sheets">Min sheets (Balanced)</option>
+                              <option value="max_util">Max utilization</option>
+                              <option value="max_offcut">Largest reusable offcut</option>
+                            </select>
                           </div>
                         </div>
                       );

@@ -21,6 +21,7 @@ import {
   Link2,
   Maximize2,
   Moon,
+  Package,
   Palette,
   PanelLeftClose,
   PanelLeftOpen,
@@ -32,6 +33,7 @@ import {
   RotateCw,
   Save,
   Share2,
+  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Sun,
@@ -117,6 +119,11 @@ export interface EasyModeWorkspaceProps {
   onSetProject: (next: ProjectInfo) => void;
   onSetSettings?: (next: Settings) => void;
   onSwitchToPro: () => void;
+  onSaveProject?: () => void;
+  onOpenProjectFile?: () => void;
+  onOpenAudit?: () => void;
+  onOpenPack?: () => void;
+  auditAlertLevel?: "ok" | "warn" | "err";
   onShareLink: () => Promise<boolean>;
   onUndo: () => void;
   onRedo: () => void;
@@ -180,6 +187,11 @@ export function EasyModeWorkspace({
   onSetProject,
   onSetSettings,
   onSwitchToPro,
+  onSaveProject,
+  onOpenProjectFile,
+  onOpenAudit,
+  onOpenPack,
+  auditAlertLevel = "ok",
   onShareLink,
   onUndo,
   onRedo,
@@ -203,7 +215,7 @@ export function EasyModeWorkspace({
   const [refPhoto, setRefPhoto] = useState<EasyImageOverlayState | null>(null);
   const [spacePlan, setSpacePlan] = useState<EasyImageOverlayState | null>(null);
   const openFileRef = useRef<HTMLInputElement>(null);
-  const [unit] = useState<"cm" | "mm">("mm");
+  const [unit, setUnit] = useState<"cm" | "mm">("mm");
   const [nudgeCm, setNudgeCm] = useState<1 | 5 | 10>(5);
   const [doorsOpen, setDoorsOpen] = useState(false);
   const [drawersOpen, setDrawersOpen] = useState(false);
@@ -255,11 +267,42 @@ export function EasyModeWorkspace({
         if (presenting360) setPresenting360(false);
         else if (proposalHtml) setProposalHtml(null);
         else if (overlaysOpen) setOverlaysOpen(false);
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      const inField = target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable);
+      if (inField || !(e.ctrlKey || e.metaKey)) return;
+      const lower = e.key.toLowerCase();
+      if (lower === "z" && !e.shiftKey) {
+        if (canUndo) {
+          e.preventDefault();
+          onUndo();
+        }
+      } else if ((lower === "z" && e.shiftKey) || lower === "y") {
+        if (canRedo) {
+          e.preventDefault();
+          onRedo();
+        }
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [overlaysOpen, presenting360, proposalHtml]);
+  }, [overlaysOpen, presenting360, proposalHtml, canUndo, canRedo, onUndo, onRedo]);
+
+  // Ensure ThreeCanvas sizes and frames immediately whenever switching into Easy Mode.
+  useEffect(() => {
+    const raf = window.requestAnimationFrame(() => {
+      window.dispatchEvent(new Event("resize"));
+    });
+    const timer = window.setTimeout(() => {
+      window.dispatchEvent(new Event("resize"));
+      viewerRef.current?.setView("iso");
+    }, 140);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.clearTimeout(timer);
+    };
+  }, []);
 
   const price = useMemo(() => estimateEasyProjectPrice(cabinets, settings, project), [cabinets, settings, project]);
   const simpleRows = useMemo(() => buildSimplePartsSummary(cabinets, settings, project), [cabinets, settings, project]);
@@ -297,6 +340,10 @@ export function EasyModeWorkspace({
   };
 
   const handleSaveEasyJson = () => {
+    if (onSaveProject) {
+      onSaveProject();
+      return;
+    }
     const payload = JSON.stringify({ project, cabinets, settings, savedAt: new Date().toISOString() }, null, 2);
     const blob = new Blob([payload], { type: "application/json;charset=utf-8" });
     const url = URL.createObjectURL(blob);
@@ -832,6 +879,7 @@ export function EasyModeWorkspace({
         autoOrbit={presenting360}
         onReady={(v) => {
           viewerRef.current = v;
+          window.requestAnimationFrame(() => v.setView("iso"));
         }}
         onCabinetClick={(cab) => {
           if (presenting360) return;
@@ -998,7 +1046,7 @@ export function EasyModeWorkspace({
               </button>
               <button
                 type="button"
-                onClick={() => openFileRef.current?.click()}
+                onClick={() => (onOpenProjectFile ? onOpenProjectFile() : openFileRef.current?.click())}
                 className={`hidden lg:inline-flex h-8 w-8 items-center justify-center rounded-lg border transition cursor-pointer ${chipIdle}`}
                 title={isAr ? "فتح ملف (.json)" : "Open project (.json)"}
                 aria-label={isAr ? "فتح ملف" : "Open project"}
@@ -1014,6 +1062,36 @@ export function EasyModeWorkspace({
               >
                 <Save className="h-3.5 w-3.5" />
               </button>
+              {onOpenAudit && (
+                <button
+                  type="button"
+                  onClick={onOpenAudit}
+                  className={`hidden xl:inline-flex h-8 w-8 items-center justify-center rounded-lg border transition cursor-pointer ${chipIdle}`}
+                  title={isAr ? "فحص الأمان قبل التصدير" : "Workshop safety audit"}
+                  aria-label="Workshop safety audit"
+                >
+                  <ShieldCheck
+                    className={`h-3.5 w-3.5 ${
+                      auditAlertLevel === "err"
+                        ? "text-rose-500"
+                        : auditAlertLevel === "warn"
+                          ? "text-amber-500"
+                          : "text-emerald-500"
+                    }`}
+                  />
+                </button>
+              )}
+              {onOpenPack && (
+                <button
+                  type="button"
+                  onClick={onOpenPack}
+                  className={`hidden xl:inline-flex h-8 w-8 items-center justify-center rounded-lg border transition cursor-pointer ${chipIdle}`}
+                  title={isAr ? "حزمة الورشة" : "Export workshop pack"}
+                  aria-label="Export workshop pack"
+                >
+                  <Package className="h-3.5 w-3.5 text-sky-500" />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -1027,6 +1105,15 @@ export function EasyModeWorkspace({
               >
                 <ImageIcon className="h-3.5 w-3.5" />
                 <span className="hidden xl:inline">{isAr ? "المخطط" : "Space"}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setUnit((u) => (u === "mm" ? "cm" : "mm"))}
+                className={`hidden md:inline-flex h-8 items-center rounded-lg border px-2 text-[11px] font-mono font-bold transition cursor-pointer ${chipIdle}`}
+                title={isAr ? "تبديل الوحدة (مم / سم)" : "Toggle unit (mm / cm)"}
+                aria-label="Toggle measurement unit"
+              >
+                {unit}
               </button>
               <button
                 type="button"

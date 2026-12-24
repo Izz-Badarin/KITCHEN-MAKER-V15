@@ -33,7 +33,11 @@ export function loadCncLayoutPrefs(): CncLayoutPrefs {
   try {
     const raw = window.localStorage.getItem(CNC_LAYOUT_STORAGE_KEY);
     if (!raw) return DEFAULT_CNC_LAYOUT_PREFS;
-    const parsed = JSON.parse(raw) as Partial<CncLayoutPrefs>;
+    const parsedUnknown: unknown = JSON.parse(raw);
+    if (!parsedUnknown || typeof parsedUnknown !== "object" || Array.isArray(parsedUnknown)) {
+      return DEFAULT_CNC_LAYOUT_PREFS;
+    }
+    const parsed = parsedUnknown as Partial<CncLayoutPrefs>;
     return {
       topRibbon: typeof parsed.topRibbon === "boolean" ? parsed.topRibbon : DEFAULT_CNC_LAYOUT_PREFS.topRibbon,
       leftTree: typeof parsed.leftTree === "boolean" ? parsed.leftTree : DEFAULT_CNC_LAYOUT_PREFS.leftTree,

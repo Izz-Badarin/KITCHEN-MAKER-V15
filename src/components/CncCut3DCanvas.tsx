@@ -122,8 +122,9 @@ export function CncCut3DCanvas({
         safeZ,
         toolDiameter: activeToolDiameter,
         screwHoles,
+        placedParts: sheet.placed.map((p) => ({ name: p.part.name, x: p.x, y: p.y, w: p.w, h: p.h })),
       }),
-    [moves, sheet.sheetW, sheet.sheetH, sheet.thickness, margin, safeZ, activeToolDiameter, screwHoles],
+    [moves, sheet.sheetW, sheet.sheetH, sheet.thickness, sheet.placed, margin, safeZ, activeToolDiameter, screwHoles],
   );
 
   useEffect(() => {

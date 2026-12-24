@@ -31,7 +31,6 @@ if ("serviceWorker" in navigator && location.protocol !== "file:") {
             if (!nw) return;
             nw.addEventListener("statechange", () => {
               if (nw.state === "installed" && navigator.serviceWorker.controller) {
-                console.log("[CNC-PRO] New offline version ready — prompting refresh");
                 window.dispatchEvent(new CustomEvent("cnc:sw-update", { detail: { reg } }));
               }
             });
@@ -138,6 +137,30 @@ class Boundary extends Component<{ children: ReactNode }, { error: unknown; conf
         } catch {}
         window.location.reload();
       };
+      const exportErrorLog = () => {
+        try {
+          const log = localStorage.getItem("cnc-error-log") || "(empty)";
+          const payload = JSON.stringify(
+            {
+              exportedAt: new Date().toISOString(),
+              error: errStr,
+              userAgent: navigator.userAgent,
+              errorLog: log,
+            },
+            null,
+            2,
+          );
+          const blob = new Blob([payload], { type: "application/json;charset=utf-8" });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = `cnc-recovery-log-${Date.now()}.json`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 2000);
+        } catch {}
+      };
       return (
         <div
           style={{
@@ -196,6 +219,20 @@ class Boundary extends Component<{ children: ReactNode }, { error: unknown; conf
               }}
             >
               Reload app
+            </button>
+            <button
+              onClick={exportErrorLog}
+              style={{
+                padding: "8px 18px",
+                borderRadius: 8,
+                border: "1px solid #334155",
+                background: "#0f172a",
+                color: "#cbd5e1",
+                fontWeight: 600,
+                cursor: "pointer",
+              }}
+            >
+              Export error log
             </button>
             {this.state.confirmReset ? (
               <>

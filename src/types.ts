@@ -1128,6 +1128,10 @@ export interface Settings {
   spareKickWidthMm?: number;
   /** Legacy Mohammad Qarnawi toggle retained for backward compatibility when explicitly false in saved projects. */
   qarnawiSpareKick115Fill?: boolean;
+  /** Optional nesting optimization goal (defaults to balanced max_util with minimum sheets). */
+  nestObjective?: "min_sheets" | "max_util" | "max_offcut";
+  /** Materials eligible for auto spare toe-kick strips (defaults strictly to ["plywood"]). */
+  spareKickMaterials?: PartMaterial[];
   /** add 10mm CNC vacuum-table clamping holes in free areas of the sheet when exporting DXF */
   clampHoles: boolean;
 

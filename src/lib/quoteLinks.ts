@@ -22,8 +22,18 @@ const MAX_LINKS = 40;
 export function listStoredQuoteLinks(): StoredQuoteLink[] {
   try {
     const raw = localStorage.getItem(KEY);
-    const parsed = raw ? (JSON.parse(raw) as StoredQuoteLink[]) : [];
-    return Array.isArray(parsed) ? parsed : [];
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is StoredQuoteLink =>
+        Boolean(item) &&
+        typeof item === "object" &&
+        typeof (item as StoredQuoteLink).token === "string" &&
+        typeof (item as StoredQuoteLink).url === "string" &&
+        typeof (item as StoredQuoteLink).expiresAtMs === "number" &&
+        Number.isFinite((item as StoredQuoteLink).expiresAtMs),
+    );
   } catch {
     return [];
   }

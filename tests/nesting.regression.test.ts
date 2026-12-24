@@ -95,14 +95,21 @@ const featurePart: Part = {
 const featureSheet = nestParts([featurePart], settings)[0].sheets[0];
 assert.deepEqual(featureSheet.placed[0].part, featurePart, "nesting preserves drawer holes, grooves, and cutouts for CNC output");
 const featurePlacement = featureSheet.placed[0];
-assert.deepEqual(placedFeaturePoint(featurePlacement, 25, 30), [25, featurePart.h - 30],
+// normalizeSheetDrawerGrooves flips drawer sides whose groove faces visual bottom 180° in place
+// so the bottom groove faces the sheet's visual top edge.
+assert.equal(featurePlacement.rotDeg, 180,
+  "drawer side with bottom groove is normalized 180° so its groove faces the visual top edge");
+assert.deepEqual(placedFeaturePoint(featurePlacement, 25, 30), [featurePart.w - 25, 30],
+  "normalized 180° drawer side maps model bottom-left features to the sheet's top-right edge");
+const unrotatedFeaturePlacement = { ...featurePlacement, rotDeg: 0 as const, rotated: false };
+assert.deepEqual(placedFeaturePoint(unrotatedFeaturePlacement, 25, 30), [25, featurePart.h - 30],
   "unrotated feature coordinates map from model bottom-left to the sheet's top-down view");
-const rotatedFeaturePlacement = { ...featurePlacement, w: featurePart.h, h: featurePart.w, rotated: true };
+const rotatedFeaturePlacement = { ...featurePlacement, w: featurePart.h, h: featurePart.w, rotated: true, rotDeg: 90 as const };
 assert.deepEqual(placedFeaturePoint(rotatedFeaturePlacement, 25, 30), [30, 25],
   "rotated feature coordinates map consistently into the rotated part's sheet bounds");
-assert.deepEqual(placedFeaturePoint(featurePlacement, 20, 35), [20, featurePart.h - 35],
+assert.deepEqual(placedFeaturePoint(unrotatedFeaturePlacement, 20, 35), [20, featurePart.h - 35],
   "linear slot endpoints use the same bottom-left to top-down coordinate transform as holes");
-assert.deepEqual(placedFeaturePoint(featurePlacement, 100, 400), [100, 0],
+assert.deepEqual(placedFeaturePoint(unrotatedFeaturePlacement, 100, 400), [100, 0],
   "full-height linear slots map their upper endpoint to the top edge of the Nesting preview");
 assert.ok(featureSheet.offcuts.length > 0, "nesting reports reusable full-size rectangular offcuts");
 for (const offcut of featureSheet.offcuts) {

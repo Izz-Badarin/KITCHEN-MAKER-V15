@@ -228,11 +228,18 @@ export function createApiV1Router(): Router {
   });
 
   router.post("/doors/routed-preview", (req, res) => {
-    const body = req.body as { widthMm?: number; heightMm?: number; thicknessMm?: number; config?: RoutedDoorConfig };
-    const w = Math.max(80, Math.min(2400, Number(body?.widthMm ?? 450)));
-    const h = Math.max(80, Math.min(2800, Number(body?.heightMm ?? 716)));
-    const thk = Math.max(12, Math.min(40, Number(body?.thicknessMm ?? 19)));
-    const cfg: RoutedDoorConfig = body?.config ?? ROUTED_DOOR_PRESETS[1].defaults;
+    const body = req.body as { widthMm?: unknown; heightMm?: unknown; thicknessMm?: unknown; config?: RoutedDoorConfig };
+    const rawW = body?.widthMm === undefined ? 450 : Number(body.widthMm);
+    const rawH = body?.heightMm === undefined ? 716 : Number(body.heightMm);
+    const rawThk = body?.thicknessMm === undefined ? 19 : Number(body.thicknessMm);
+    if (!Number.isFinite(rawW) || !Number.isFinite(rawH) || !Number.isFinite(rawThk)) {
+      res.status(400).json({ error: "widthMm, heightMm, and thicknessMm must be finite numbers" });
+      return;
+    }
+    const w = Math.max(80, Math.min(2400, rawW));
+    const h = Math.max(80, Math.min(2800, rawH));
+    const thk = Math.max(12, Math.min(40, rawThk));
+    const cfg: RoutedDoorConfig = body?.config && typeof body.config === "object" ? body.config : ROUTED_DOOR_PRESETS[1].defaults;
     const toolpaths = generateRoutedDoorToolpaths(w, h, thk, cfg);
     res.json({ widthMm: w, heightMm: h, thicknessMm: thk, toolpaths });
   });

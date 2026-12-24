@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowDown, ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, Check, ChevronDown, ChevronUp, CircleStop, FileSpreadsheet, FlipHorizontal2, FlipVertical2, Lock, Magnet, Maximize2, Minus, Move, Package, PackageOpen, Play, Plus, Printer, Recycle, RotateCcw, RotateCw, Search, StickyNote, TriangleAlert, Trash2, Undo2, X, ZoomIn, ZoomOut } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, Check, ChevronDown, ChevronUp, CircleStop, FileSpreadsheet, FlipHorizontal2, FlipVertical2, Lock, Magnet, Maximize2, Minus, Move, Package, PackageOpen, Play, Plus, Printer, Recycle, Redo2, RotateCcw, RotateCw, Search, StickyNote, TriangleAlert, Trash2, Undo2, X, ZoomIn, ZoomOut } from "lucide-react";
 import type { Cabinet, ManualSheetPlacementMap, OffcutStockItem, PanelItem, PartMaterial, ProjectInfo, Settings } from "../types";
 import { HOLE_COLOR, MATERIAL_LABEL } from "../types";
 import { allProjectPartsMerged, partToggleId, type CutListOverrides, type GrainOverrides, type RotationOverrides, type SizeOverrides, type SkipNestOverrides } from "../lib/model";
@@ -231,6 +231,7 @@ export function NestingTab({
   const [selectedSpareKeys, setSelectedSpareKeys] = useState<Set<string>>(() => new Set());
   const [swapArmedKey, setSwapArmedKey] = useState<string | null>(null);
   const [manualUndoStack, setManualUndoStack] = useState<ManualSheetPlacementMap[]>([]);
+  const [manualRedoStack, setManualRedoStack] = useState<ManualSheetPlacementMap[]>([]);
   const [snapEnabled, setSnapEnabled] = useState(true);
   const [nudgeStep, setNudgeStep] = useState<1 | 10>(10);
   const [remnantMatFilter, setRemnantMatFilter] = useState<"all" | PartMaterial>("all");
@@ -920,6 +921,11 @@ export function NestingTab({
     onSummaryChange({ sheets, avgUtil: avg });
   }, [cabinets.length, panels.length, groups, settings, uncutNestableParts.length, onSummaryChange]);
 
+  const conservation = useMemo(() => {
+    if (prog.running || !groups.length || cutState.frozenSheets.length > 0) return null;
+    return verifyNestConservation(groups, uncutNestableParts);
+  }, [prog.running, groups, cutState.frozenSheets.length, uncutNestableParts]);
+
   if (cabinets.length === 0 && panels.length === 0) {
     return (
       <div className="cad-pane flex flex-1 min-h-0 items-center justify-center p-6">
@@ -951,10 +957,6 @@ export function NestingTab({
   );
   const avgUtil = weightedGroupsAvgUtil(visibleGroups, settings);
   const unplaced = visibleGroups.reduce((a, g) => a + g.unplaced, 0);
-  const conservation = useMemo(() => {
-    if (prog.running || !groups.length || cutState.frozenSheets.length > 0) return null;
-    return verifyNestConservation(groups, uncutNestableParts);
-  }, [prog.running, groups, cutState.frozenSheets.length, uncutNestableParts]);
   const deferredEntries = visibleGroups.flatMap((g) => (g.deferredParts ?? []).map((u) => ({ ...u, matId: g.matId })));
   const deferredTotal = deferredEntries.length;
   const deferredSheetsSaved = visibleGroups.reduce((a, g) => a + (g.kickCapSheetsSaved ?? 0), 0);
@@ -1059,14 +1061,25 @@ export function NestingTab({
 
   const pushUndoSnapshot = () => {
     setManualUndoStack((stack) => [...stack.slice(-19), { ...manualSheetPlacements }]);
+    setManualRedoStack([]);
   };
 
   const undoManualPlacement = () => {
     if (!setManualSheetPlacements || manualUndoStack.length === 0) return;
     const prev = manualUndoStack[manualUndoStack.length - 1];
+    setManualRedoStack((stack) => [...stack.slice(-19), { ...manualSheetPlacements }]);
     setManualUndoStack((stack) => stack.slice(0, -1));
     setManualSheetPlacements(() => prev);
     emitToast("Undid last nesting change.", "ok");
+  };
+
+  const redoManualPlacement = () => {
+    if (!setManualSheetPlacements || manualRedoStack.length === 0) return;
+    const next = manualRedoStack[manualRedoStack.length - 1];
+    setManualUndoStack((stack) => [...stack.slice(-19), { ...manualSheetPlacements }]);
+    setManualRedoStack((stack) => stack.slice(0, -1));
+    setManualSheetPlacements(() => next);
+    emitToast("Redid nesting change.", "ok");
   };
 
   const commitPlacedMove = (
@@ -1233,6 +1246,13 @@ export function NestingTab({
         }
         return;
       }
+      if ((e.ctrlKey || e.metaKey) && ((e.key.toLowerCase() === "z" && e.shiftKey) || e.key.toLowerCase() === "y")) {
+        if (manualRedoStack.length > 0) {
+          e.preventDefault();
+          redoManualPlacement();
+        }
+        return;
+      }
 
       if (e.key === "Escape") {
         if (swapArmedKey) {
@@ -1290,7 +1310,7 @@ export function NestingTab({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedPlacement, selectedPlacedKey, swapArmedKey, manualUndoStack, manualSheetPlacements, setManualSheetPlacements, cutState]);
+  }, [selectedPlacement, selectedPlacedKey, swapArmedKey, manualUndoStack, manualRedoStack, manualSheetPlacements, setManualSheetPlacements, cutState]);
   const openSheetsPdf = (refs: typeof previewRefs, title: string) => {
     const drawings = new Map(
       Array.from(document.querySelectorAll<SVGSVGElement>(".nest-sheet-card svg[data-nesting-sheet-key]"))
@@ -2270,6 +2290,11 @@ export function NestingTab({
                       <Undo2 size={11} /> Undo
                     </Btn>
                   )}
+                  {manualRedoStack.length > 0 && (
+                    <Btn size="sm" variant="ghost" title="Redo nesting move, swap, or rotation (Ctrl+Y)" onClick={redoManualPlacement}>
+                      <Redo2 size={11} /> Redo
+                    </Btn>
+                  )}
                   <Btn size="sm" variant={snapEnabled ? "ok" : "ghost"} onClick={() => setSnapEnabled((s) => !s)} title="Toggle edge & clearance snap-assist while dragging">
                     <Magnet size={11} /> {snapEnabled ? "Snap ON" : "Snap OFF"}
                   </Btn>
@@ -2388,6 +2413,45 @@ export function NestingTab({
               unit="m²"
               tone="#fb7185"
             />
+            {visibleGroups.length > 0 && (() => {
+              let usableTotal = 0;
+              let realArea = 0;
+              let spareArea = 0;
+              for (const g of visibleGroups) {
+                for (const s of g.sheets) {
+                  const sw = Math.max(1, (s.sheetW || settings.sheetW) - 2 * settings.sheetMargin);
+                  const sh = Math.max(1, (s.sheetH || settings.sheetH) - 2 * settings.sheetMargin);
+                  usableTotal += sw * sh;
+                  for (const pp of s.placed) {
+                    const a = pp.w * pp.h;
+                    if (isSpareToeKickPart(pp.part)) spareArea += a;
+                    else realArea += a;
+                  }
+                }
+              }
+              if (usableTotal <= 0) return null;
+              const realPct = Math.min(100, (realArea / usableTotal) * 100);
+              const sparePct = Math.min(100 - realPct, (spareArea / usableTotal) * 100);
+              const wastePct = Math.max(0, 100 - realPct - sparePct);
+              return (
+                <div className="col-span-2 rounded-[5px] border border-slate-200 dark:border-white/[0.08] bg-white/70 dark:bg-ink-900/60 px-2.5 py-2">
+                  <div className="flex items-center justify-between text-[10px] font-semibold tracking-[0.04em] text-ink-400 mb-1.5">
+                    <span>Yield breakdown</span>
+                    <span className="font-mono tabular-nums text-ink-200">{(realPct + sparePct).toFixed(1)}% usable</span>
+                  </div>
+                  <div className="flex h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800" role="img" aria-label={`Real parts ${realPct.toFixed(1)}%, bonus spares ${sparePct.toFixed(1)}%, waste and kerf ${wastePct.toFixed(1)}%`}>
+                    <div className="bg-teal-500" style={{ width: `${realPct}%` }} title={`Real parts: ${realPct.toFixed(1)}%`} />
+                    {sparePct > 0.05 && <div className="bg-amber-400" style={{ width: `${sparePct}%` }} title={`Bonus spare strips: ${sparePct.toFixed(1)}%`} />}
+                    <div className="bg-rose-400/75" style={{ width: `${wastePct}%` }} title={`Waste / kerf: ${wastePct.toFixed(1)}%`} />
+                  </div>
+                  <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1 text-[10px] font-mono tabular-nums text-ink-400">
+                    <span className="text-teal-700 dark:text-teal-400">Parts {realPct.toFixed(1)}%</span>
+                    {sparePct > 0.05 && <span className="text-amber-700 dark:text-amber-300">Spares {sparePct.toFixed(1)}%</span>}
+                    <span className="text-rose-700 dark:text-rose-400">Waste {wastePct.toFixed(1)}%</span>
+                  </div>
+                </div>
+              );
+            })()}
             {cutPartsCount > 0 && (
               <button
                 type="button"
@@ -3813,6 +3877,35 @@ const SheetView = memo(function SheetView({
           </text>
         )}
         </svg>
+        {(() => {
+          const usableArea = Math.max(1, useW * useH);
+          let realArea = 0;
+          let spareArea = 0;
+          for (const pp of liveCanonicalSheet.placed) {
+            const area = pp.w * pp.h;
+            if (isSpareToeKickPart(pp.part)) spareArea += area;
+            else realArea += area;
+          }
+          const realPct = Math.min(100, (realArea / usableArea) * 100);
+          const sparePct = Math.min(Math.max(0, 100 - realPct), (spareArea / usableArea) * 100);
+          const wastePct = Math.max(0, 100 - realPct - sparePct);
+          return (
+            <div className="mt-1.5 flex items-center gap-2 text-[10px] tabular-nums text-ink-400">
+              <div className="flex h-1.5 flex-1 overflow-hidden rounded-full bg-slate-200 dark:bg-white/10" aria-label={`Sheet ${sheet.index + 1} yield breakdown`}>
+                <div className="h-full bg-emerald-500 dark:bg-emerald-400" style={{ width: `${realPct.toFixed(2)}%` }} />
+                {sparePct > 0.05 && (
+                  <div className="h-full bg-amber-500 dark:bg-amber-400" style={{ width: `${sparePct.toFixed(2)}%` }} />
+                )}
+                <div className="h-full bg-rose-400/70 dark:bg-rose-500/50" style={{ width: `${wastePct.toFixed(2)}%` }} />
+              </div>
+              <span className="shrink-0 text-emerald-700 dark:text-emerald-300">Parts {realPct.toFixed(1)}%</span>
+              {sparePct > 0.05 && (
+                <span className="shrink-0 text-amber-700 dark:text-amber-300">Spares {sparePct.toFixed(1)}%</span>
+              )}
+              <span className="shrink-0 text-rose-700 dark:text-rose-300">Waste {wastePct.toFixed(1)}%</span>
+            </div>
+          );
+        })()}
       </div>
       {zoomOpen && createPortal(
         <div data-esc-layer="lightbox" className="fixed inset-0 z-[100] flex flex-col bg-slate-900/75 dark:bg-[#070b12]/95 p-3 sm:p-5" role="dialog" aria-modal="true" aria-label={`Magnified sheet ${sheet.index + 1}`}>

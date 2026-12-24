@@ -197,6 +197,8 @@ export function nestingSettingsSig(S: Settings): string {
     S.ignoreNoRotate === true ? 1 : 0,
     S.useSavedOffcuts === true ? 1 : 0,
     S.cncSimulation?.origin ?? "bottom-left",
+    S.nestObjective ?? "min_sheets",
+    (S.spareKickMaterials ?? ["plywood"]).slice().sort().join(","),
     mats,
     offcuts,
   ].join("|");
@@ -724,18 +726,65 @@ function placedSizeScore(unplaced: number, sheets: Sheet[]): number {
  * utilizations straight from usedArea (Sheet.util is only finalized AFTER the
  * candidate comparison, so it must never feed the score)
  */
+let activeNestObjective: NonNullable<Settings["nestObjective"]> = "min_sheets";
+
 function scoreOf(unplaced: number, sheets: Sheet[], sheetArea: number): Score {
   const utils = sheets.map((s) => s.usedArea / sheetArea).sort((a, b) => b - a);
   const offcuts = sheets.flatMap((sheet) => sheet.offcuts);
+  const maxOffcut = offcuts.reduce((area, offcut) => Math.max(area, offcut.w * offcut.h), 0);
+  const totalOffcut = offcuts.reduce((area, offcut) => area + offcut.w * offcut.h, 0);
+  const sizeScore = placedSizeScore(unplaced, sheets);
+  if (activeNestObjective === "max_offcut") {
+    return [unplaced, sheets.length, maxOffcut, totalOffcut, -offcuts.length, sizeScore, utils];
+  }
+  if (activeNestObjective === "max_util") {
+    const avgUtilScore = utils.reduce((a, b) => a + b, 0) / Math.max(1, utils.length);
+    return [unplaced, sheets.length, avgUtilScore, maxOffcut, -offcuts.length, sizeScore, utils];
+  }
   return [
     unplaced,
     sheets.length,
-    placedSizeScore(unplaced, sheets),
-    offcuts.reduce((area, offcut) => Math.max(area, offcut.w * offcut.h), 0),
+    sizeScore,
+    maxOffcut,
     -offcuts.length,
-    offcuts.reduce((area, offcut) => area + offcut.w * offcut.h, 0),
+    totalOffcut,
     utils,
   ];
+}
+
+/**
+ * Convert a margin-relative placed part coordinate into physical outer-sheet coordinates.
+ * Single source of truth for aligning downstream verification with machine sheet bounds.
+ */
+export function toOuterSheetCoords(
+  placed: Pick<PlacedPart, "x" | "y" | "w" | "h">,
+  margin: number,
+): { x: number; y: number; x2: number; y2: number } {
+  const m = Math.max(0, margin);
+  const x = placed.x + m;
+  const y = placed.y + m;
+  return { x, y, x2: x + placed.w, y2: y + placed.h };
+}
+
+/**
+ * Verify every placed part on a margin-relative sheet stays within the outer physical sheet
+ * dimensions respecting the specified edge margin.
+ */
+export function verifySheetOuterMargin(
+  sheet: Pick<Sheet, "placed" | "sheetW" | "sheetH">,
+  margin: number,
+  tolerance = 0.05,
+): { ok: boolean; minGapMm: number; violations: number } {
+  const m = Math.max(0, margin);
+  let minGapMm = Infinity;
+  let violations = 0;
+  for (const pp of sheet.placed) {
+    const outer = toOuterSheetCoords(pp, m);
+    const gap = Math.min(outer.x, outer.y, sheet.sheetW - outer.x2, sheet.sheetH - outer.y2);
+    if (gap < minGapMm) minGapMm = gap;
+    if (gap < m - tolerance) violations++;
+  }
+  return { ok: violations === 0, minGapMm: Number.isFinite(minGapMm) ? Number(minGapMm.toFixed(2)) : m, violations };
 }
 
 /**
@@ -874,6 +923,7 @@ function refineSheetRemnants(
   clr: number,
   allowRot: boolean,
   minOffcut: number,
+  enableStripBonus = false,
 ): boolean {
   const itemsByPart = new Map<Part, Item[]>();
   itemsIn.forEach((item) => {
@@ -882,6 +932,7 @@ function refineSheetRemnants(
     itemsByPart.set(item.part, items);
   });
   let improved = false;
+  const totalDeadline = Date.now() + 900;
   for (let si = 0; si < sheets.length; si++) {
     const sheet = sheets[si];
     if (sheet.placed.length === 0 || sheet.placed.length > 60) continue;
@@ -892,7 +943,7 @@ function refineSheetRemnants(
     });
     const isLastSheet = si === sheets.length - 1;
     const spareRoom = SW * SH - sheet.usedArea;
-    const optimizeStrips = spareRoom >= 80 * SPARE_TOE_KICK_MIN_LEN_MM;
+    const optimizeStrips = enableStripBonus && spareRoom >= 80 * SPARE_TOE_KICK_MIN_LEN_MM;
     const baseOffcut = sheet.offcuts.reduce((area, offcut) => Math.max(area, offcut.w * offcut.h), 0);
     const baseStripArea = optimizeStrips
       ? estimateStripBandArea(sheet.placed, SW, SH, clr, allowRot)
@@ -930,7 +981,8 @@ function refineSheetRemnants(
       }
     };
 
-    const sheetDeadline = Date.now() + (isLastSheet ? 320 : 180);
+    if (Date.now() >= totalDeadline) break;
+    const sheetDeadline = Math.min(totalDeadline, Date.now() + (isLastSheet ? 180 : 90));
     const trialLimit = sheetItems.length <= 24 ? randomMaxRectsTrials(sheetItems.length) : 14;
     const remHeurs = [...REMNANT_HEURISTICS, "BL"] as const;
     const remSorts = sheetItems.length <= 24 ? ["area_desc"] : ["area_desc", "height_desc", "width_desc", "max_side"];
@@ -2745,7 +2797,7 @@ function nestGroupSync(items: Item[], key: string, S: Settings): NestGroup {
   consolidateSparseSheets(best, items, SW, SH, packW, packH, clr, allowRot, S.minOffcut);
   tryReduceSheetCount(best, items, SW, SH, packW, packH, clr, allowRot, S.minOffcut, items.length <= 160 ? 220 : 120);
   eliminateLastSheetLNS(best, items, SW, SH, packW, packH, clr, allowRot, S.minOffcut, items.length <= 160 ? 900 : 600);
-  if (refineSheetRemnants(best.sheets, items, SW, SH, packW, packH, clr, allowRot, S.minOffcut)) {
+  if (refineSheetRemnants(best.sheets, items, SW, SH, packW, packH, clr, allowRot, S.minOffcut, isSpareToeKickFillEnabled(S) && key.startsWith("plywood@"))) {
     best.score = scoreOf(best.unplaced, best.sheets, sheetArea);
     best.strategy = `${best.strategy}+remnant`;
   }
@@ -3409,6 +3461,9 @@ export function nestParts(parts: Part[], S: Settings): NestGroup[] {
       return cloneNestGroups(cached);
     }
   }
+  const prevObjective = activeNestObjective;
+  activeNestObjective = S.nestObjective ?? "min_sheets";
+  try {
   const out: NestGroup[] = [];
   groupParts(parts, S).forEach((plist, key) => {
     const dims = dimsForGroup(key, S);
@@ -3547,6 +3602,9 @@ export function nestParts(parts: Part[], S: Settings): NestGroup[] {
   out.sort((a, b) => a.key.localeCompare(b.key));
   primeNestCache(parts, S, out);
   return out;
+  } finally {
+    activeNestObjective = prevObjective;
+  }
 }
 
 export const QARNAWI_SPARE_METHOD_ID = "method-mohammad-qarnawi";
@@ -3615,9 +3673,18 @@ function rectsOverlapWithGap(
  * `resolveSpareToeKickWidthMm(S)` × (>=400mm) strictly without adding extra sheets,
  * moving real parts, or violating edge/cutter clearances.
  */
+export function resolveSpareKickMaterials(
+  S: Pick<Settings, "spareKickMaterials">,
+): PartMaterial[] {
+  const raw = S.spareKickMaterials;
+  if (!Array.isArray(raw) || raw.length === 0) return ["plywood"];
+  const allowed = raw.filter((m): m is PartMaterial => m === "plywood" || m === "mdf" || m === "back");
+  return allowed.length > 0 ? allowed : ["plywood"];
+}
+
 export function fillQarnawiSpareToeKicks(group: NestGroup, S: Settings): NestGroup {
   if (!isSpareToeKickFillEnabled(S)) return group;
-  if (group.material !== "plywood" || !group.sheets.length) return group;
+  if (!resolveSpareKickMaterials(S).includes(group.material) || !group.sheets.length) return group;
   // Never fill optional spare strips when real cabinet parts are unplaced or deferred.
   if (group.unplaced > 0 || (group.deferredParts?.length ?? 0) > 0) return group;
 
@@ -4043,6 +4110,7 @@ export function fillQarnawiSpareToeKicks(group: NestGroup, S: Settings): NestGro
       }
 
       const totalAddedArea = localAdded.reduce((s, p) => s + p.w * p.h, 0);
+      const maxStripLen = localAdded.reduce((m, p) => Math.max(m, Math.max(p.w, p.h)), 0);
       const avgWidth = localAdded.length
         ? localAdded.reduce((s, p) => s + Math.min(p.w, p.h), 0) / localAdded.length
         : 0;
@@ -4052,13 +4120,25 @@ export function fillQarnawiSpareToeKicks(group: NestGroup, S: Settings): NestGro
         widths: localWidths,
         freeRects: lastFreeRects,
         totalAddedArea,
+        maxStripLen,
         avgWidth,
       };
     };
 
+    const FULL_LENGTH_THRESHOLD = 2200;
     let winner = runStrategy(strategies[0]);
     for (let si = 1; si < strategies.length; si++) {
       const cand = runStrategy(strategies[si]);
+      const candHasLong = cand.maxStripLen >= FULL_LENGTH_THRESHOLD;
+      const winHasLong = winner.maxStripLen >= FULL_LENGTH_THRESHOLD;
+      if (candHasLong && !winHasLong) {
+        winner = cand;
+        continue;
+      }
+      if (!candHasLong && winHasLong) {
+        // Never chop a continuous full-length (>=2200mm) rail into shorter scraps
+        continue;
+      }
       if (
         cand.totalAddedArea > winner.totalAddedArea + 100 ||
         (Math.abs(cand.totalAddedArea - winner.totalAddedArea) <= 100 &&
@@ -5077,6 +5157,9 @@ export async function runNesting(
   onProgress: (p: NestRunProgress) => void,
   shouldStop: () => boolean,
 ): Promise<NestGroup[]> {
+  const prevObjective = activeNestObjective;
+  activeNestObjective = S.nestObjective ?? "min_sheets";
+  try {
   const groups: NestGroup[] = [];
   const entries = [...groupParts(parts, S).entries()];
   const total = entries.length;
@@ -5375,6 +5458,9 @@ export async function runNesting(
   if (!shouldStop()) primeNestCache(parts, S, groups);
   onProgress({ running: false, phase: "Done", done, total, groups: [...groups] });
   return groups;
+  } finally {
+    activeNestObjective = prevObjective;
+  }
 }
 
 /** strategy-by-strategy evaluation honoring the time budget and live best */
@@ -5550,9 +5636,9 @@ async function nestGroupBudget(
     started + Math.max(budgetMs, 1200) + 1200,
   );
   if (!shouldStop()) {
-    eliminateLastSheetLNS(best, itemsIn, SW, SH, packW, packH, clr, allowRot, S.minOffcut, itemsIn.length <= 180 ? 2200 : 1500);
+    eliminateLastSheetLNS(best, itemsIn, SW, SH, packW, packH, clr, allowRot, S.minOffcut, itemsIn.length <= 180 ? 1200 : 900);
   }
-  if (refineSheetRemnants(best.sheets, itemsIn, SW, SH, packW, packH, clr, allowRot, S.minOffcut)) {
+  if (refineSheetRemnants(best.sheets, itemsIn, SW, SH, packW, packH, clr, allowRot, S.minOffcut, isSpareToeKickFillEnabled(S) && key.startsWith("plywood@"))) {
     best.score = scoreOf(best.unplaced, best.sheets, sheetArea);
     best.strategy = `${best.strategy}+remnant`;
   }

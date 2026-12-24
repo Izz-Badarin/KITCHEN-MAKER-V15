@@ -575,7 +575,15 @@ const XP_JS = `
         }
       }
     }
-    svg.innerHTML = out;
+    var parsed = new DOMParser().parseFromString('<svg xmlns="http://www.w3.org/2000/svg">' + out + '</svg>', 'image/svg+xml');
+    var root = parsed.documentElement;
+    if (root && root.nodeName === 'svg') {
+      var frag = document.createDocumentFragment();
+      while (root.firstChild) {
+        frag.appendChild(document.importNode(root.firstChild, true));
+      }
+      svg.replaceChildren(frag);
+    }
     if (b.slider) b.slider.value = String(t);
   }
   function animate(b, from, to, dur) {

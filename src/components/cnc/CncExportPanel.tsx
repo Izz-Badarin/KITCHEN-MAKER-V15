@@ -95,6 +95,11 @@ export function CncExportPanel({
     return exact?.id ?? fallback?.id ?? allDialects[0]?.id ?? "";
   });
   const [flipSide, setFlipSide] = useState<"front" | "back">("front");
+  const [showDialectDiff, setShowDialectDiff] = useState(false);
+  const [compareDialectId, setCompareDialectId] = useState(() => {
+    const biesse = allDialects.find((d) => d.vendor.toLowerCase().includes("biesse"));
+    return biesse?.id ?? allDialects[1]?.id ?? allDialects[0]?.id ?? "";
+  });
 
   const filteredDialects = useMemo(() => {
     const q = dialectQuery.trim().toLowerCase();
@@ -115,6 +120,16 @@ export function CncExportPanel({
       return null;
     }
   }, [sheet, settings, flipSide, clampAxis, selectedDialectId, filteredDialects, allDialects]);
+
+  const compareOutput = useMemo(() => {
+    if (!showDialectDiff || !sheet || !compareDialectId) return null;
+    try {
+      const ir = buildSheetMachiningIR(sheet, settings, flipSide, clampAxis);
+      return postProcessorRegistry.emit(ir, compareDialectId);
+    } catch {
+      return null;
+    }
+  }, [showDialectDiff, sheet, settings, flipSide, clampAxis, compareDialectId]);
 
   const handleCopy = async () => {
     if (!program) return;
@@ -325,19 +340,57 @@ export function CncExportPanel({
                 </button>
               ))}
             </div>
-            <Btn
-              size="sm"
-              disabled={!validationReport.canExport || !dialectOutput}
-              onClick={() => {
-                if (!dialectOutput || !sheet) return;
-                const name = formatCncSheetFilename(settings, sheet, `${flipSide}-${dialectOutput.profile.id}`, dialectOutput.profile.fileExtension);
-                const payload = dialectOutput.profile.fileExtension === ".TXT" ? toSyntecCrlf(dialectOutput.content) : dialectOutput.content;
-                downloadRaw(name, payload, "text/plain");
-              }}
-            >
-              <Download size={11} /> Export {dialectOutput?.profile.fileExtension ?? ""}
-            </Btn>
+            <div className="flex items-center gap-1.5">
+              <Btn
+                size="sm"
+                variant="ghost"
+                onClick={() => setShowDialectDiff((v) => !v)}
+                title="Compare header and footer output against a second CNC dialect"
+              >
+                {showDialectDiff ? "Hide Diff" : "Compare"}
+              </Btn>
+              <Btn
+                size="sm"
+                disabled={!validationReport.canExport || !dialectOutput}
+                onClick={() => {
+                  if (!dialectOutput || !sheet) return;
+                  const name = formatCncSheetFilename(settings, sheet, `${flipSide}-${dialectOutput.profile.id}`, dialectOutput.profile.fileExtension);
+                  const payload = dialectOutput.profile.fileExtension === ".TXT" ? toSyntecCrlf(dialectOutput.content) : dialectOutput.content;
+                  downloadRaw(name, payload, "text/plain");
+                }}
+              >
+                <Download size={11} /> Export {dialectOutput?.profile.fileExtension ?? ""}
+              </Btn>
+            </div>
           </div>
+          {showDialectDiff && dialectOutput && (
+            <div className="mt-2 space-y-1.5 rounded-[4px] border border-slate-200 dark:border-white/[0.08] bg-slate-50/70 dark:bg-black/25 p-2">
+              <div className="flex items-center justify-between gap-2 text-[10px]">
+                <span className="font-semibold text-ink-200">Compare vs.</span>
+                <select
+                  className="inp !py-0.5 !px-1.5 text-[10px] max-w-[200px]"
+                  value={compareDialectId}
+                  onChange={(e) => setCompareDialectId(e.target.value)}
+                >
+                  {allDialects.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.vendor} · {d.model} ({d.fileExtension})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5 font-mono text-[9px] leading-snug">
+                <pre className="max-h-32 overflow-auto rounded border border-slate-200 dark:border-white/10 bg-white dark:bg-slate-950 p-1.5 text-ink-200">
+                  {`# ${dialectOutput.profile.model} (${dialectOutput.lineCount} lines)\n${dialectOutput.content.split(/\r?\n/).slice(0, 10).join("\n")}\n…\n${dialectOutput.content.split(/\r?\n/).slice(-4).join("\n")}`}
+                </pre>
+                <pre className="max-h-32 overflow-auto rounded border border-slate-200 dark:border-white/10 bg-white dark:bg-slate-950 p-1.5 text-ink-200">
+                  {compareOutput
+                    ? `# ${compareOutput.profile.model} (${compareOutput.lineCount} lines)\n${compareOutput.content.split(/\r?\n/).slice(0, 10).join("\n")}\n…\n${compareOutput.content.split(/\r?\n/).slice(-4).join("\n")}`
+                    : "Unable to preview selected dialect."}
+                </pre>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>

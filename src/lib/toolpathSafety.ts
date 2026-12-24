@@ -1,6 +1,6 @@
 import type { CncSimMove } from "./gcode";
 
-export type ToolpathWarningKind = "clamp" | "rapid-low-z" | "out-of-bounds" | "margin" | "pass-depth";
+export type ToolpathWarningKind = "clamp" | "rapid-low-z" | "out-of-bounds" | "margin" | "pass-depth" | "thin-web";
 export type ToolpathWarningSeverity = "error" | "warning";
 
 export interface ToolpathSafetyFinding {
@@ -23,6 +23,7 @@ export interface ToolpathSafetySummary {
   outOfBounds: number;
   marginViolations: number;
   deepPasses: number;
+  thinWebWarnings: number;
   maxCutDepthMm: number;
   remainingStockMm: number;
   throughCut: boolean;
@@ -37,6 +38,8 @@ export interface AnalyzeToolpathSafetyInput {
   safeZ?: number;
   toolDiameter?: number;
   screwHoles?: { x: number; y: number; diameter: number; depth: number }[];
+  placedParts?: { name: string; x: number; y: number; w: number; h: number }[];
+  minThinWebMm?: number;
   maxPassDepthMm?: number;
   maxFindings?: number;
 }
@@ -75,9 +78,11 @@ export function analyzeToolpathSafety(input: AnalyzeToolpathSafetyInput): Toolpa
     safeZ = 70,
     toolDiameter = 6,
     screwHoles = [],
+    placedParts = [],
     maxFindings = 80,
   } = input;
 
+  const minThinWebMm = input.minThinWebMm ?? Math.max(2, toolDiameter * 0.45);
   const maxPassDepthMm =
     input.maxPassDepthMm ?? Math.max(12, Number((toolDiameter * 2.5).toFixed(1)));
   const findings: ToolpathSafetyFinding[] = [];
@@ -93,6 +98,7 @@ export function analyzeToolpathSafety(input: AnalyzeToolpathSafetyInput): Toolpa
   let outOfBounds = 0;
   let marginViolations = 0;
   let deepPasses = 0;
+  let thinWebWarnings = 0;
   let maxCutDepthMm = 0;
 
   const pushFinding = (f: Omit<ToolpathSafetyFinding, "id">) => {
@@ -106,6 +112,7 @@ export function analyzeToolpathSafety(input: AnalyzeToolpathSafetyInput): Toolpa
     else if (f.kind === "out-of-bounds") outOfBounds++;
     else if (f.kind === "margin") marginViolations++;
     else if (f.kind === "pass-depth") deepPasses++;
+    else if (f.kind === "thin-web") thinWebWarnings++;
     if (findings.length < maxFindings) {
       findings.push({ ...f, id: `${f.kind}-${f.moveIndex}-${findings.length}` });
     }
@@ -225,6 +232,40 @@ export function analyzeToolpathSafety(input: AnalyzeToolpathSafetyInput): Toolpa
     }
   }
 
+  // 6. Thin-web & vacuum hold-down risk check across neighboring placed parts
+  if (placedParts.length >= 2) {
+    for (let i = 0; i < placedParts.length; i++) {
+      const a = placedParts[i];
+      const aSmall = a.w * a.h < 120_000;
+      for (let j = i + 1; j < placedParts.length; j++) {
+        const b = placedParts[j];
+        const bSmall = b.w * b.h < 120_000;
+        const overlapY = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+        const overlapX = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+        const gapX = Math.max(a.x - (b.x + b.w), b.x - (a.x + a.w));
+        const gapY = Math.max(a.y - (b.y + b.h), b.y - (a.y + a.h));
+        const parallelGap =
+          overlapY > 60 && gapX > toolDiameter ? gapX :
+          overlapX > 60 && gapY > toolDiameter ? gapY : -1;
+        if (parallelGap <= 0) continue;
+        const leftoverWeb = parallelGap - toolDiameter;
+        if (leftoverWeb > 0.3 && leftoverWeb < minThinWebMm && (aSmall || bSmall || leftoverWeb < 1.8)) {
+          const mx = (a.x + a.w / 2 + b.x + b.w / 2) / 2;
+          const my = (a.y + a.h / 2 + b.y + b.h / 2) / 2;
+          pushFinding({
+            severity: "warning",
+            kind: "thin-web",
+            moveIndex: -1,
+            x: mx,
+            y: my,
+            z: 0,
+            message: `Thin ${leftoverWeb.toFixed(1)}mm waste web between "${a.name}" and "${b.name}" may snap or vibrate during cutting.`,
+          });
+        }
+      }
+    }
+  }
+
   const remainingStockMm = Math.max(0, Number((thickness - maxCutDepthMm).toFixed(2)));
   return {
     findings,
@@ -235,6 +276,7 @@ export function analyzeToolpathSafety(input: AnalyzeToolpathSafetyInput): Toolpa
     outOfBounds,
     marginViolations,
     deepPasses,
+    thinWebWarnings,
     maxCutDepthMm: Number(maxCutDepthMm.toFixed(2)),
     remainingStockMm,
     throughCut: maxCutDepthMm >= thickness - 0.15,

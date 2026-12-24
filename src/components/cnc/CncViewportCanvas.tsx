@@ -2371,7 +2371,7 @@ export function CncViewportCanvas({
                       const rectH = svgHoriz ? Math.max(minThick, rawH) : Math.max(1 * uiScale, rawH);
                       const rectX = gMidX - rectW / 2;
                       const rectY = gMidY - rectH / 2;
-                      const gLen = Math.hypot(g.x2 - g.x1, g.y2 - g.y1);
+                      const gLen = Math.max(Math.abs(g.x2 - g.x1), Math.abs(g.y2 - g.y1));
                       const isHoriz = Math.abs(g.x2 - g.x1) >= Math.abs(g.y2 - g.y1);
                       const tips: Array<[number, number, number, number]> = [];
                       if (isHoriz) {
