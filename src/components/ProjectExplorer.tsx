@@ -25,6 +25,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Square,
+  Target,
   Trash2,
   X,
 } from "lucide-react";
@@ -152,6 +153,8 @@ export function ProjectExplorer({
   onDeleteGroup,
   onAssignCabinetGroup,
   onBulkAssignGroup,
+  activeGroupId = null,
+  onSetActiveGroup,
 }: {
   project: ProjectInfo;
   cabinets: Cabinet[];
@@ -191,6 +194,8 @@ export function ProjectExplorer({
   onDeleteGroup?: (groupId: string) => void;
   onAssignCabinetGroup?: (cabId: string, groupId: string | null) => void;
   onBulkAssignGroup?: (ids: string[], groupId: string | null) => void;
+  activeGroupId?: string | null;
+  onSetActiveGroup?: (groupId: string | null) => void;
 }) {
   const { lang, t } = useI18n();
   const [mode, setMode] = useState<"tree" | "catalog">("tree");
@@ -1110,6 +1115,26 @@ export function ProjectExplorer({
                                 className="rounded px-1 py-0.5 text-[10px] font-semibold text-sky-700 hover:bg-sky-500/15 dark:text-sky-300"
                               >
                                 {allGroupChecked ? "None" : "All"}
+                              </button>
+                            )}
+                            {onSetActiveGroup && !isRenaming && (
+                              <button
+                                type="button"
+                                onClick={() => onSetActiveGroup(activeGroupId === group.id ? null : group.id)}
+                                title={
+                                  activeGroupId === group.id
+                                    ? `New cabinets go into ${group.name} (click to clear)`
+                                    : `Set ${group.name} as target for new cabinets`
+                                }
+                                aria-label={`Set ${group.name} as target group for new cabinets`}
+                                aria-pressed={activeGroupId === group.id}
+                                className={`rounded p-1 transition-colors ${
+                                  activeGroupId === group.id
+                                    ? "bg-sky-600 text-white dark:bg-sky-400 dark:text-slate-950"
+                                    : "text-ink-400 hover:bg-slate-200/70 dark:hover:bg-white/[0.08] hover:text-ink-100"
+                                }`}
+                              >
+                                <Target size={11} />
                               </button>
                             )}
                             {onRenumberGroup && items.length > 0 && !isRenaming && (

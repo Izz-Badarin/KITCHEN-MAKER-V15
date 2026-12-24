@@ -224,7 +224,7 @@ console.log("PASS polyboard: methods, overpass/underpass joints, grooved backs, 
   assert.equal(WORKSHOP_165_SNAPSHOT.shelfHoleSpacing, 32);
   assert.equal(WORKSHOP_165_SNAPSHOT.shelfHolesPerSide, 3);
 
-  const jsonPath = resolve(process.cwd(), "public/assets/aistudio/1______a79645c5.json");
+  const jsonPath = resolve(process.cwd(), "tests/fixtures/1______a79645c5.json");
   const rawJson = readFileSync(jsonPath, "utf8");
   const imported = extractMethodFromProjectJson(rawJson, "Imported 16.5 White", 8);
   assert.ok(imported.method && !imported.error, "extractMethodFromProjectJson parses uploaded project JSON cleanly");
@@ -243,7 +243,7 @@ console.log("PASS polyboard: methods, overpass/underpass joints, grooved backs, 
 
 // 8. Cabinet #9 Vertical Divider R1C1 opposite-face banding & exact Y-position matching Side panel L + short divider (<330mm) centering
 {
-  const jsonPath = resolve(process.cwd(), "public/assets/aistudio/1______a79645c5.json");
+  const jsonPath = resolve(process.cwd(), "tests/fixtures/1______a79645c5.json");
   const projectJson = JSON.parse(readFileSync(jsonPath, "utf8").replace(/^\uFEFF/, "")) as { settings: Settings; cabinets: Cabinet[] };
   const cab9 = projectJson.cabinets[8]!;
   assert.ok(cab9 && cab9.width === 750 && cab9.height === 1800, "Cabinet #9 loaded from uploaded JSON");

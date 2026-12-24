@@ -48,7 +48,7 @@ import type { Sheet } from "../src/lib/nesting";
 import type { CncOperationSpec, Part } from "../src/types";
 
 // 1. Exact character-for-character & line-by-line Golden Test against real Syntec E60 file K4_0c078492.TXT
-const k4Path = path.resolve(process.cwd(), "public/assets/aistudio/K4_0c078492.TXT");
+const k4Path = path.resolve(process.cwd(), "tests/fixtures/K4_0c078492.TXT");
 const realK4Text = readFileSync(k4Path, "utf8");
 const compiledK4 = compileSyntecPostProgram(buildK4GoldenIntermediateProgram(), {
   lineEnding: "\r\n",
@@ -57,7 +57,7 @@ const compiledK4 = compileSyntecPostProgram(buildK4GoldenIntermediateProgram(), 
 });
 
 assert.equal(realK4Text.includes("\r\n"), true, "reference K4.TXT uses CRLF line endings");
-assert.equal(compiledK4, realK4Text, "compiled Syntec K4 output matches public/assets/aistudio/K4_0c078492.TXT byte-for-byte");
+assert.equal(compiledK4, realK4Text, "compiled Syntec K4 output matches tests/fixtures/K4_0c078492.TXT byte-for-byte");
 assert.equal(K4_GOLDEN_REFERENCE, realK4Text, "exported K4_GOLDEN_REFERENCE matches real K4.TXT verbatim");
 assert.equal(compiledK4.split("\r\n").length, 35, "golden K4 program contains exact 35 CRLF split lines");
 

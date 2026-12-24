@@ -18,6 +18,9 @@ import { Btn, Chip, Empty, Stat } from "../components/ui";
 import { LabelTemplateModal } from "../components/LabelTemplateDesigner";
 import { CutStatusSummaryPanel } from "../components/CutStatusSummaryPanel";
 import { CutExcludedPartsModal } from "../components/CutExcludedPartsModal";
+import { UnplacedPartsModal } from "../components/UnplacedPartsModal";
+import { FrozenSheetsModal } from "../components/FrozenSheetsModal";
+import { getCabinetGroups } from "../lib/cabinetGroups";
 import { useUiTheme } from "../lib/theme";
 import { FileArchive, Tags } from "lucide-react";
 import { useI18n } from "../lib/i18n";
@@ -43,6 +46,8 @@ export function NestingTab({
   savedNestingScope = "default",
   onSummaryChange,
   onOpenWorkshopPack,
+  onOpenCutList,
+  jumpTarget,
 }: {
   cabinets: Cabinet[];
   settings: Settings;
@@ -62,6 +67,8 @@ export function NestingTab({
   savedNestingScope?: string;
   onSummaryChange?: (summary: { sheets: number; avgUtil: number } | null) => void;
   onOpenWorkshopPack?: () => void;
+  onOpenCutList?: () => void;
+  jumpTarget?: { groupKey: string; sheetIndex: number; partToggleId?: string; nonce: number } | null;
 }) {
   const { t: ti } = useI18n();
   // cut-list manual 90° rotations are part of the input — nesting packs the
@@ -101,6 +108,16 @@ export function NestingTab({
   const initialAutoRanRef = useRef(false);
   const [labelDesignerOpen, setLabelDesignerOpen] = useState(false);
   const [excludedModalOpen, setExcludedModalOpen] = useState(false);
+  const [unplacedModalOpen, setUnplacedModalOpen] = useState(false);
+  const [frozenModalOpen, setFrozenModalOpen] = useState(false);
+  const [filterGroup, setFilterGroup] = useState<string>("all");
+  const [singleMatRunning, setSingleMatRunning] = useState<string | null>(null);
+  const projectGroups = useMemo(() => getCabinetGroups(project), [project]);
+  const cabGroupIdById = useMemo(() => {
+    const m = new Map<string, string | null>();
+    for (const c of cabinets) m.set(c.id, c.groupId ?? null);
+    return m;
+  }, [cabinets]);
 
   const handleRestoreExcludedSingle = (part: (typeof excludedParts)[number]) => {
     if (!setSkipNest) return;
@@ -244,6 +261,31 @@ export function NestingTab({
     setTargetSheetKey(key);
     document.getElementById(`nesting-sheet-${encodeURIComponent(key)}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
   }, [partTarget, prog.groups, prog.running]);
+  useEffect(() => {
+    if (!jumpTarget) return;
+    setMatSel("all");
+    setFilterGroup("all");
+    const key = `${jumpTarget.groupKey}#${jumpTarget.sheetIndex}`;
+    setTargetSheetKey(key);
+    if (jumpTarget.partToggleId) {
+      const grp = prog.groups.find((g) => g.key === jumpTarget.groupKey);
+      const sh = grp?.sheets.find((s) => s.index === jumpTarget.sheetIndex);
+      const match = sh?.placed.find((pl) => partToggleId(pl.part) === jumpTarget.partToggleId);
+      if (match) {
+        setPartTarget({
+          key: nestingPartKey(match.part),
+          material: grp!.material,
+          matId: grp!.matId,
+          thickness: grp!.thickness,
+        });
+        if (match.instanceKey) setSelectedPlacedKey(match.instanceKey);
+      }
+    }
+    const tid = window.setTimeout(() => {
+      document.getElementById(`nesting-sheet-${encodeURIComponent(key)}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, 80);
+    return () => window.clearTimeout(tid);
+  }, [jumpTarget, prog.groups]);
   const groupLabel = (k: string) => {
     const [mat, mid] = k.split("@");
     if (mat === "plywood") {
@@ -600,6 +642,66 @@ export function NestingTab({
     () => filterNestGroupsByMaterial(groups, matSelEff, settings),
     [groups, matSelEff, settings],
   );
+  const displayedGroups = useMemo(() => {
+    if (filterGroup === "all") return visibleGroups;
+    return visibleGroups
+      .map((g) => {
+        const sheets = g.sheets.filter((s) =>
+          s.placed.some((pl) => {
+            const gid = pl.part.groupId ?? cabGroupIdById.get(pl.part.cabId) ?? null;
+            return filterGroup === "__ungrouped__" ? !gid : gid === filterGroup;
+          }),
+        );
+        return sheets.length > 0 ? { ...g, sheets } : null;
+      })
+      .filter((g): g is NestGroup => g !== null);
+  }, [visibleGroups, filterGroup, cabGroupIdById]);
+  const renestSingleMaterial = async (targetGroupKey: string) => {
+    if (prog.running || singleMatRunning) return;
+    const [mat, thkStr, midRaw] = targetGroupKey.split("@");
+    const matId = midRaw && midRaw !== "def" ? midRaw : null;
+    const thk = Number.parseFloat(thkStr);
+    const matchingParts = uncutNestableParts.filter(
+      (p) => p.material === mat && (p.matId ?? null) === matId && Math.abs(p.thickness - thk) < 0.01,
+    );
+    if (matchingParts.length === 0) {
+      emitToast("No uncut parts found for this material group.", "warn");
+      return;
+    }
+    const frozenForGroup = cutState.frozenSheets.filter((f) => f.groupKey === targetGroupKey);
+    const partsToRun = frozenForGroup.length > 0
+      ? computeCutSheetDiff(matchingParts, frozenForGroup).uncutParts
+      : matchingParts;
+    setSingleMatRunning(targetGroupKey);
+    const label = groupLabel(`${mat}@${midRaw ?? "def"}`);
+    emitToast(`Re-nesting ${label} (${thk}mm)…`, "ok");
+    try {
+      const nextForGroup = partsToRun.length > 0
+        ? await runNesting(partsToRun, settings, () => {}, () => false)
+        : [];
+      const mergedTarget = frozenForGroup.length > 0
+        ? mergeFrozenWithUncutGroups(frozenForGroup, nextForGroup, settings)
+        : nextForGroup;
+      const updated = prog.groups.flatMap((g) => (g.key === targetGroupKey ? mergedTarget : [g]));
+      // If group didn't exist in previous state (unlikely), append it
+      if (!prog.groups.some((g) => g.key === targetGroupKey)) updated.push(...mergedTarget);
+      persistSnapshot(updated, partsSig, nestSettingsSig, matSelEff);
+      setProg((p) => ({
+        ...p,
+        running: false,
+        groups: updated,
+        done: updated.length,
+        total: updated.length,
+        phase: `Re-nested ${label} (${thk}mm)`,
+      }));
+      emitToast(`Re-nested ${label} (${thk}mm) — other materials untouched.`, "ok");
+    } catch (err) {
+      console.error("Single-material re-nest failed:", err);
+      emitToast(`Could not re-nest ${label} (${thk}mm).`, "warn");
+    } finally {
+      setSingleMatRunning(null);
+    }
+  };
   const manualEntries = Object.values(manualSheetPlacements);
   const manualCount = manualEntries.length;
   const removedSpareCount = manualEntries.filter((entry) => entry.removed === true).length;
@@ -1341,6 +1443,30 @@ export function NestingTab({
               {matSelEff !== "all" && (
                 <Chip tone="cobalt">
                   {nestedParts.reduce((a, p) => a + p.qty, 0)} parts
+                </Chip>
+              )}
+            </div>
+          )}
+
+          {projectGroups.length > 0 && (
+            <div className="flex items-center gap-1.5">
+              <span className="text-[11px] text-ink-400">Group:</span>
+              <select
+                className="inp !w-[165px] !py-1 !px-2 text-[11.5px] rounded-[4px]"
+                value={filterGroup}
+                onChange={(e) => setFilterGroup(e.target.value)}
+                aria-label="Filter nesting sheets by cabinet group"
+                title="Show only sheets that contain parts from this group"
+              >
+                <option value="all">All groups</option>
+                {projectGroups.map((grp) => (
+                  <option key={grp.id} value={grp.id}>{grp.name}</option>
+                ))}
+                <option value="__ungrouped__">Ungrouped</option>
+              </select>
+              {filterGroup !== "all" && (
+                <Chip tone="cobalt">
+                  {displayedGroups.reduce((a, g) => a + g.sheets.length, 0)} sh
                 </Chip>
               )}
             </div>
@@ -2173,7 +2299,23 @@ export function NestingTab({
           <div className="grid grid-cols-2 gap-1.5 p-2.5 border-b border-slate-200 dark:border-white/[0.07]">
             <Stat label="Parts to nest" value={String(partsToNestCount)} tone="#0284c7" />
             <Stat label={frozenSheetsTotal > 0 ? "Active uncut sheets" : "Sheets"} value={String(frozenSheetsTotal > 0 ? uncutSheetsTotal : sheetsTotal)} tone="#0284c7" />
-            {frozenSheetsTotal > 0 && <Stat label="Frozen cut sheets" value={String(frozenSheetsTotal)} tone="#10b981" />}
+            {frozenSheetsTotal > 0 && (
+              <button
+                type="button"
+                onClick={() => setFrozenModalOpen(true)}
+                aria-label={`View ${frozenSheetsTotal} frozen cut sheets`}
+                title="Click to inspect frozen cut sheets, jump to a board, or reset cut marks"
+                className="group rounded-[5px] border border-emerald-500/30 bg-ink-850 dark:bg-ink-900/70 px-3 py-2 min-w-[104px] text-left transition-colors hover:border-emerald-500/70 hover:bg-emerald-50/70 dark:hover:bg-emerald-500/[0.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
+              >
+                <div className="flex items-center justify-between gap-1 text-[10px] tracking-[0.06em] text-ink-400 font-semibold">
+                  <span>Frozen cut sheets</span>
+                  <span className="text-[9.5px] font-semibold text-emerald-700 dark:text-emerald-400 group-hover:underline">View</span>
+                </div>
+                <div className="font-mono text-base font-semibold mt-0.5 text-emerald-700 dark:text-emerald-400 tabular-nums">
+                  {frozenSheetsTotal}
+                </div>
+              </button>
+            )}
             {frozenSheetsTotal > 0 && <Stat label="Total sheets" value={String(sheetsTotal)} />}
             <Stat label="Materials" value={String(visibleGroups.length)} />
             <Stat label="Avg util" value={`${(avgUtil * 100).toFixed(1)}%`} tone="#2dd4bf" />
@@ -2202,7 +2344,23 @@ export function NestingTab({
                 </div>
               </button>
             )}
-            {unplaced > 0 && <Stat label="Unplaced" value={String(unplaced)} tone="#fb7185" />}
+            {unplaced > 0 && (
+              <button
+                type="button"
+                onClick={() => setUnplacedModalOpen(true)}
+                aria-label={`View ${unplaced} unplaced parts`}
+                title="Click to inspect unplaced parts and see why they did not fit"
+                className="group rounded-[5px] border border-rose-500/35 bg-ink-850 dark:bg-ink-900/70 px-3 py-2 min-w-[104px] text-left transition-colors hover:border-rose-500/75 hover:bg-rose-50/70 dark:hover:bg-rose-500/[0.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500/50"
+              >
+                <div className="flex items-center justify-between gap-1 text-[10px] tracking-[0.06em] text-ink-400 font-semibold">
+                  <span>Unplaced</span>
+                  <span className="text-[9.5px] font-semibold text-rose-700 dark:text-rose-400 group-hover:underline">View</span>
+                </div>
+                <div className="font-mono text-base font-semibold mt-0.5 text-rose-700 dark:text-rose-400 tabular-nums">
+                  {unplaced}
+                </div>
+              </button>
+            )}
           </div>
 
           <div className="border-b border-slate-200 dark:border-white/[0.07] px-2.5 py-2 text-[10.5px] leading-relaxed text-ink-400">
@@ -2611,7 +2769,13 @@ export function NestingTab({
               No nested sheets found for <strong>{groupLabel(matSelEff)}</strong> in the current layout. Run Nesting to pack this material, or switch back to <strong>All materials</strong>.
             </div>
           )}
-          {visibleGroups.map((g) => (
+          {visibleGroups.length > 0 && displayedGroups.length === 0 && filterGroup !== "all" && (
+            <div className="rounded-[5px] border border-amber-500/40 bg-amber-50/80 dark:bg-amber-500/10 p-4 text-[12px] text-amber-900 dark:text-amber-200 flex items-center justify-between gap-2 flex-wrap">
+              <span>No nested sheets contain parts from the selected group.</span>
+              <Btn size="sm" variant="ghost" onClick={() => setFilterGroup("all")}>Show all groups</Btn>
+            </div>
+          )}
+          {displayedGroups.map((g) => (
             <GroupView
               key={g.key}
               g={g}
@@ -2619,6 +2783,8 @@ export function NestingTab({
               cabTypeById={cabTypeById}
               selected={selSheets}
               onToggle={toggleSheet}
+              onRenestGroup={prog.running || Boolean(singleMatRunning) ? undefined : () => renestSingleMaterial(g.key)}
+              renestingGroup={singleMatRunning === g.key}
               sheetKey={(s) => sheetKey(g, s)}
               targetSheetKey={targetSheetKey}
               targetPartKey={partTarget?.key ?? null}
@@ -2694,9 +2860,37 @@ export function NestingTab({
         onClose={() => setExcludedModalOpen(false)}
         excludedParts={excludedParts}
         settings={settings}
+        initialGroupFilter={filterGroup}
         onRestoreSingle={setSkipNest ? handleRestoreExcludedSingle : undefined}
         onRestoreMany={setSkipNest ? handleRestoreExcludedMany : undefined}
         onRestoreAll={setSkipNest ? handleRestoreExcludedAll : undefined}
+      />
+      <UnplacedPartsModal
+        open={unplacedModalOpen}
+        onClose={() => setUnplacedModalOpen(false)}
+        groups={visibleGroups}
+        settings={settings}
+        onOpenCutList={onOpenCutList}
+      />
+      <FrozenSheetsModal
+        open={frozenModalOpen}
+        onClose={() => setFrozenModalOpen(false)}
+        frozenSheets={cutState.frozenSheets}
+        settings={settings}
+        onJumpToSheet={(gk, si) => {
+          setMatSel("all");
+          setFilterGroup("all");
+          const key = `${gk}#${si}`;
+          setTargetSheetKey(key);
+          window.setTimeout(() => {
+            document.getElementById(`nesting-sheet-${encodeURIComponent(key)}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+          }, 80);
+        }}
+        onResetCutMarks={() => {
+          setConfirmResetCut(false);
+          updateCutSheets(emptyCutSheetState());
+          emitToast("Cut sheet marks cleared — click Re-nest to repack all sheets.", "ok");
+        }}
       />
     </div>
   );
@@ -2725,6 +2919,8 @@ function GroupView({
   cutState,
   onToggleCutSheet,
   replacementKeys,
+  onRenestGroup,
+  renestingGroup,
 }: {
   g: NestGroup;
   S: Settings;
@@ -2748,6 +2944,8 @@ function GroupView({
   cutState?: ReturnType<typeof normalizeCutSheetState>;
   onToggleCutSheet?: (sheetKey: string) => void;
   replacementKeys?: string[];
+  onRenestGroup?: () => void;
+  renestingGroup?: boolean;
 }) {
   return (
     <div className="mb-6 last:mb-0">
@@ -2786,6 +2984,20 @@ function GroupView({
           </Chip>
         )}
         {g.unplaced > 0 && <Chip tone="red">{g.unplaced} unplaced</Chip>}
+        {(onRenestGroup || renestingGroup) && (
+          <div className="ml-auto">
+            <Btn
+              size="sm"
+              variant="ghost"
+              disabled={renestingGroup || !onRenestGroup}
+              onClick={onRenestGroup}
+              title="Re-nest only this material group (keeps other materials and frozen sheets untouched)"
+            >
+              <RotateCcw size={11} className={renestingGroup ? "animate-spin" : undefined} />
+              {renestingGroup ? "Re-nesting…" : "Re-nest material"}
+            </Btn>
+          </div>
+        )}
       </div>
       <div className="grid gap-3.5 xl:grid-cols-2">
         {g.sheets.map((s) => {

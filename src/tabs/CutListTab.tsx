@@ -7,6 +7,7 @@ import { partMatName, plyMaterialById } from "../lib/defaults";
 import { cutListCsv, cutListHtml, download, labelsHtml, openPrintWindow, shopDrawingHtml } from "../lib/export";
 import { getCabinetGroups } from "../lib/cabinetGroups";
 import { partColor } from "../lib/nesting";
+import { getSavedNesting } from "../lib/savedNesting";
 import { Btn, Chip, Empty, Num, Stat } from "../components/ui";
 import { LabelTemplateModal } from "../components/LabelTemplateDesigner";
 import { CustomPartModal } from "../components/CustomPartModal";
@@ -69,6 +70,8 @@ export function CutListTab({
   checkedIds,
   onlyChecked: externalOnlyChecked,
   onToggleOnlyChecked,
+  savedNestingScope = "default",
+  onJumpToNestedSheet,
 }: {
   cabinets: Cabinet[];
   settings: Settings;
@@ -91,6 +94,8 @@ export function CutListTab({
   checkedIds?: Set<string>;
   onlyChecked?: boolean;
   onToggleOnlyChecked?: (next: boolean) => void;
+  savedNestingScope?: string;
+  onJumpToNestedSheet?: (target: { groupKey: string; sheetIndex: number; partToggleId: string }) => void;
 }) {
   const { t: ti } = useI18n();
   const [localOnlyChecked, setLocalOnlyChecked] = useState(false);
@@ -145,6 +150,20 @@ export function CutListTab({
     () => allProjectPartsMerged(cabinets, settings, project, grain, panels, rotation, skipNest, sizeOverride, cutListOverrides),
     [cabinets, settings, project, grain, panels, rotation, skipNest, sizeOverride, cutListOverrides],
   );
+  const savedSheetByPartId = useMemo(() => {
+    const map = new Map<string, { groupKey: string; sheetIndex: number }>();
+    const snap = getSavedNesting(savedNestingScope);
+    if (!snap?.groups?.length) return map;
+    for (const g of snap.groups) {
+      for (const s of g.sheets) {
+        for (const pl of s.placed) {
+          const k = partToggleId(pl.part);
+          if (!map.has(k)) map.set(k, { groupKey: g.key, sheetIndex: s.index });
+        }
+      }
+    }
+    return map;
+  }, [savedNestingScope, parts]);
   const autoPartNumber = useMemo(() => new Map(parts.map((p, index) => [partToggleId(p), index + 1])), [parts]);
   const projectGroups = useMemo(() => getCabinetGroups(project), [project]);
   const [filterGroup, setFilterGroup] = useState<string>("all");
@@ -939,6 +958,20 @@ export function CutListTab({
                           <span className="inline-flex items-center gap-2">
                             <span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: partColor(p) }} />
                             <span className={p.skipNest ? "line-through decoration-emerald-600/70" : undefined}>{p.name}</span>
+                            {!p.skipNest && onJumpToNestedSheet && (() => {
+                              const hit = savedSheetByPartId.get(id);
+                              if (!hit) return null;
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={() => onJumpToNestedSheet({ ...hit, partToggleId: id })}
+                                  title={`Jump to Sheet #${hit.sheetIndex + 1} in Nesting and highlight this part`}
+                                  className="rounded border border-sky-500/40 bg-sky-50 px-1 py-0 text-[10px] font-mono font-semibold text-sky-700 hover:bg-sky-100 dark:border-sky-400/40 dark:bg-sky-500/15 dark:text-sky-300 dark:hover:bg-sky-500/25 tabular-nums"
+                                >
+                                  S{hit.sheetIndex + 1}
+                                </button>
+                              );
+                            })()}
                             {rotated && (
                               <span className="rounded border border-cyan-500/45 dark:border-cyan-400/40 px-1 text-[10px] text-cyan-700 dark:text-cyan-300" title="Manually rotated 90° — reflected in nesting, DXF, drilling and BOM">
                                 ⟳ 90°

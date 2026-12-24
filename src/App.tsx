@@ -442,6 +442,13 @@ export default function App() {
   const [grain, setGrainState] = useState<GrainOverrides>(boot.state.grain);
   const [rotation, setRotationState] = useState<RotationOverrides>(boot.state.rotation);
   const [skipNest, setSkipNestState] = useState<SkipNestOverrides>(boot.state.skipNest);
+  const [activeGroupId, setActiveGroupId] = useState<string | null>(null);
+  const [nestingJumpTarget, setNestingJumpTarget] = useState<{
+    groupKey: string;
+    sheetIndex: number;
+    partToggleId?: string;
+    nonce: number;
+  } | null>(null);
   const [sizeOverride, setSizeOverrideState] = useState<SizeOverrides>(boot.state.sizeOverride);
   const [cutListOverrides, setCutListOverridesState] = useState<CutListOverrides>(boot.state.cutListOverrides);
   const [manualSheetPlacements, setManualSheetPlacementsState] = useState<ManualSheetPlacementMap>(boot.state.manualSheetPlacements ?? {});
@@ -1463,6 +1470,7 @@ export default function App() {
         ],
       };
     });
+    setActiveGroupId(newId);
     showToast(`Created ${toastName || "group"}.`, "ok");
     return newId;
   }, [showToast]);
@@ -1541,6 +1549,7 @@ export default function App() {
             : c,
         ),
       );
+      setActiveGroupId((prev) => (prev === groupId ? null : prev));
       showToast("Deleted group (cabinets moved to Ungrouped).", "warn", {
         actionLabel: "Undo",
         undoGlobal: true,
@@ -1590,10 +1599,27 @@ export default function App() {
     });
   }, [cabinets]);
 
+  const withActiveGroup = useCallback(
+    (incoming: Cabinet[]): Cabinet[] => {
+      if (!activeGroupId || !project.cabinetGroups?.some((g) => g.id === activeGroupId)) {
+        return incoming;
+      }
+      const combined = assignCabinetsToGroupWithNames(
+        [...cabinets, ...incoming],
+        incoming.map((c) => c.id),
+        activeGroupId,
+        project.cabinetGroups,
+      );
+      return combined.slice(cabinets.length);
+    },
+    [activeGroupId, cabinets, project.cabinetGroups],
+  );
+
   const addCabinetFromCatalog = useCallback(
     (payload: CatalogDragPayload, opts?: { openStudio?: boolean; placeInLayout?: boolean; placeInRoom?: boolean }) => {
-      const cab = buildFromCatalogPreset(payload.presetId, payload, cabinets, settings);
-      if (!cab) return;
+      const built = buildFromCatalogPreset(payload.presetId, payload, cabinets, settings);
+      if (!built) return;
+      const [cab] = withActiveGroup([built]);
       if (opts?.placeInRoom) {
         const placement = findRoomPlacement(cab, cabinets, migrateRoomConfig(project.room));
         if (!placement.fits) {
@@ -1646,38 +1672,40 @@ export default function App() {
       }
       showToast(`Added ${cab.name} (${cab.width}×${cab.height}×${cab.depth} mm)`, "ok");
     },
-    [cabinets, project.room, settings, showToast],
+    [cabinets, project.room, settings, showToast, withActiveGroup],
   );
 
   const handleWizardCreate = useCallback(
     (cab: Cabinet, opts?: { keepOpen?: boolean }) => {
-      setCabinetsState((cs) => [...cs, cab]);
-      setSelectedId(cab.id);
+      const [named] = withActiveGroup([cab]);
+      setCabinetsState((cs) => [...cs, named]);
+      setSelectedId(named.id);
       setSelectedZone(null);
       if (!opts?.keepOpen) {
         setStage("design");
         setDesignView("studio");
       }
-      showToast(`Created ${cab.name} (${cab.width}×${cab.height}×${cab.depth} mm)`, "ok", {
+      showToast(`Created ${named.name} (${named.width}×${named.height}×${named.depth} mm)`, "ok", {
         actionLabel: "Undo",
         undoGlobal: true,
       });
     },
-    [showToast],
+    [showToast, withActiveGroup],
   );
 
   const handleWizardCreateBatch = useCallback(
     (cabs: Cabinet[]) => {
       if (cabs.length === 0) return;
-      setCabinetsState((cs) => [...cs, ...cabs]);
-      setSelectedId(cabs[cabs.length - 1].id);
+      const named = withActiveGroup(cabs);
+      setCabinetsState((cs) => [...cs, ...named]);
+      setSelectedId(named[named.length - 1].id);
       setSelectedZone(null);
-      showToast(`Created ${cabs.length} cabinets (${cabs.map((c) => `${c.width}mm`).join(", ")})`, "ok", {
+      showToast(`Created ${named.length} cabinets (${named.map((c) => `${c.width}mm`).join(", ")})`, "ok", {
         actionLabel: "Undo",
         undoGlobal: true,
       });
     },
-    [showToast],
+    [showToast, withActiveGroup],
   );
 
   const handleSaveCustomTemplate = useCallback(
@@ -2299,7 +2327,7 @@ export default function App() {
                 ? rows.map((r) => ({ ...r, columns: r.columns.map((col) => ({ ...col, door: null })) }))
                 : rows;
             if (isNew) {
-              const created: Cabinet = {
+              const rawCreated: Cabinet = {
                 ...cab,
                 width: roundedW,
                 depth: roundedD,
@@ -2307,6 +2335,7 @@ export default function App() {
                 rows: stripDoors(cab.rows),
                 cornerSpec: nextSpec,
               };
+              const [created] = withActiveGroup([rawCreated]);
               setCabinetsState((cs) => [...cs, created]);
               setSelectedId(created.id);
               setSelectedZone(null);
@@ -3468,6 +3497,8 @@ export default function App() {
             onDeleteGroup={handleDeleteGroup}
             onAssignCabinetGroup={handleAssignCabinetGroup}
             onBulkAssignGroup={handleBulkAssignGroup}
+            activeGroupId={activeGroupId}
+            onSetActiveGroup={setActiveGroupId}
           />
         )}
 
@@ -3755,6 +3786,12 @@ export default function App() {
               onToggleOnlyChecked={setCutListOnlyChecked}
               onNavigateToIssue={navigateToProductionIssue}
               onOpenWorkshopPack={() => setWorkshopPackOpen(true)}
+              savedNestingScope={userLsKey}
+              onJumpToNestedSheet={(target) => {
+                setNestingJumpTarget({ ...target, nonce: Date.now() });
+                setStage("nest");
+                setNestView("nest");
+              }}
             />
           )}
 
@@ -3778,6 +3815,11 @@ export default function App() {
               savedNestingScope={userLsKey}
               onSummaryChange={setNestSummary}
               onOpenWorkshopPack={() => setWorkshopPackOpen(true)}
+              onOpenCutList={() => {
+                setStage("nest");
+                setNestView("cut");
+              }}
+              jumpTarget={nestingJumpTarget}
             />
           )}
 

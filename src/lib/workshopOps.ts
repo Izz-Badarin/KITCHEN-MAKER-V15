@@ -67,7 +67,7 @@ export function applyBulkStage(
 
 export function computeCabinetShopRollups(entries: ShopPartEntry[], cabinets: Cabinet[]): ShopGroupRollup[] {
   return cabinets.map((c) => {
-    const items = entries.filter((e) => e.part.cabId === c.id || e.part.cabName === c.name);
+    const items = entries.filter((e) => (e.part.cabId ? e.part.cabId === c.id : e.part.cabName === c.name));
     const total = items.length;
     const cutOrBeyond = items.filter((e) => stageRank(e.stage) >= 1).length;
     const bandedOrBeyond = items.filter((e) => stageRank(e.stage) >= 2).length;

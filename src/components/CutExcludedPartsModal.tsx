@@ -12,6 +12,7 @@ interface CutExcludedPartsModalProps {
   onClose: () => void;
   excludedParts: Part[];
   settings: Settings;
+  initialGroupFilter?: string;
   onRestoreSingle?: (part: Part) => void;
   onRestoreMany?: (parts: Part[], label: string) => void;
   onRestoreAll?: () => void;
@@ -37,20 +38,23 @@ export function CutExcludedPartsModal({
   onClose,
   excludedParts,
   settings,
+  initialGroupFilter = "all",
   onRestoreSingle,
   onRestoreMany,
   onRestoreAll,
 }: CutExcludedPartsModalProps) {
   const [searchQuery, setSearchQuery] = useState("");
+  const [filterGroup, setFilterGroup] = useState(initialGroupFilter);
   const [filterMat, setFilterMat] = useState("all");
   const [filterCab, setFilterCab] = useState("all");
 
   useEffect(() => {
     if (!open) return;
     setSearchQuery("");
+    setFilterGroup(initialGroupFilter);
     setFilterMat("all");
     setFilterCab("all");
-  }, [open]);
+  }, [open, initialGroupFilter]);
 
   useEffect(() => {
     if (!open) return;
@@ -85,9 +89,25 @@ export function CutExcludedPartsModal({
       .sort((a, b) => a.label.localeCompare(b.label));
   }, [excludedParts]);
 
+  const groupOptions = useMemo(() => {
+    const seen = new Map<string, string>();
+    let hasUngrouped = false;
+    for (const p of excludedParts) {
+      if (p.groupId && p.groupName) seen.set(p.groupId, p.groupName);
+      else hasUngrouped = true;
+    }
+    const list = [...seen.entries()]
+      .map(([value, label]) => ({ value, label }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+    if (hasUngrouped && list.length > 0) list.push({ value: "__ungrouped__", label: "Ungrouped" });
+    return list;
+  }, [excludedParts]);
+
   const filtered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return excludedParts.filter((p) => {
+      if (filterGroup === "__ungrouped__" && p.groupId) return false;
+      if (filterGroup !== "all" && filterGroup !== "__ungrouped__" && p.groupId !== filterGroup) return false;
       if (filterMat !== "all" && partMaterialKey(p) !== filterMat) return false;
       if (filterCab !== "all" && p.cabId !== filterCab) return false;
       if (!q) return true;
@@ -97,7 +117,7 @@ export function CutExcludedPartsModal({
         .toLowerCase()
         .includes(q);
     });
-  }, [excludedParts, filterMat, filterCab, searchQuery]);
+  }, [excludedParts, filterGroup, filterMat, filterCab, searchQuery]);
 
   const totalPieces = useMemo(
     () => excludedParts.reduce((a, p) => a + p.qty, 0),
@@ -107,13 +127,14 @@ export function CutExcludedPartsModal({
     () => filtered.reduce((a, p) => a + p.qty, 0),
     [filtered],
   );
-  const isFiltered = searchQuery.trim().length > 0 || filterMat !== "all" || filterCab !== "all";
+  const isFiltered = searchQuery.trim().length > 0 || filterGroup !== "all" || filterMat !== "all" || filterCab !== "all";
   const canRestore = Boolean(onRestoreSingle || onRestoreMany || onRestoreAll);
 
   if (!open) return null;
 
   const clearFilters = () => {
     setSearchQuery("");
+    setFilterGroup("all");
     setFilterMat("all");
     setFilterCab("all");
   };
@@ -183,6 +204,21 @@ export function CutExcludedPartsModal({
                 </button>
               )}
             </label>
+            {groupOptions.length > 0 && (
+              <select
+                value={filterGroup}
+                onChange={(e) => setFilterGroup(e.target.value)}
+                aria-label="Filter excluded parts by group"
+                className="inp !w-auto !py-1.5 !px-2 text-[12px]"
+              >
+                <option value="all">All groups</option>
+                {groupOptions.map((g) => (
+                  <option key={g.value} value={g.value}>
+                    {g.label}
+                  </option>
+                ))}
+              </select>
+            )}
             <select
               value={filterMat}
               onChange={(e) => setFilterMat(e.target.value)}
