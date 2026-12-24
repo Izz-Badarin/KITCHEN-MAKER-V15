@@ -368,23 +368,40 @@ function buildClampHoles(sheet: Sheet, S: Settings): string {
   return e;
 }
 
-/** apply a uniform XY offset to all DXF coordinates in a fragment */
+/** apply a uniform XY offset to all DXF coordinates in a fragment (single-pass, code/value safe) */
 function offsetEntities(fragment: string, dx: number, dy: number): string {
-  const lines = fragment.split("\n");
-  const out: string[] = [];
-  for (let i = 0; i < lines.length; i++) {
-    const code = lines[i];
-    if ((code === "10" || code === "11") && i + 1 < lines.length) {
-      out.push(code, String(parseFloat(lines[i + 1]) + dx));
-      i++;
-    } else if ((code === "20" || code === "21") && i + 1 < lines.length) {
-      out.push(code, String(parseFloat(lines[i + 1]) + dy));
-      i++;
-    } else {
-      out.push(code);
+  if (!fragment || (dx === 0 && dy === 0)) return fragment;
+  const parts: string[] = [];
+  let pos = 0;
+  const len = fragment.length;
+  while (pos < len) {
+    const codeEnd = fragment.indexOf("\n", pos);
+    if (codeEnd === -1) {
+      parts.push(fragment.slice(pos));
+      break;
     }
+    const code = fragment.slice(pos, codeEnd);
+    const valStart = codeEnd + 1;
+    const valEnd = fragment.indexOf("\n", valStart);
+    if (valEnd === -1) {
+      parts.push(fragment.slice(pos));
+      break;
+    }
+    if (code === "10" || code === "11" || code === "20" || code === "21") {
+      const val = fragment.slice(valStart, valEnd);
+      const num = Number(val);
+      if (Number.isFinite(num)) {
+        const shifted = code === "10" || code === "11" ? num + dx : num + dy;
+        parts.push(code, "\n", String(Math.round(shifted * 1000) / 1000), "\n");
+      } else {
+        parts.push(fragment.slice(pos, valEnd + 1));
+      }
+    } else {
+      parts.push(fragment.slice(pos, valEnd + 1));
+    }
+    pos = valEnd + 1;
   }
-  return out.join("\n");
+  return parts.join("");
 }
 
 export interface DxfFileDef {

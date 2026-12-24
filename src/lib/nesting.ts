@@ -971,7 +971,8 @@ function shelfPack(
     if (canRot && it.h <= SW && it.w <= SH && it.w !== it.h) opts.push({ w: it.h, h: it.w, rot: true });
     opts.sort((a, b) => a.h - b.h);
     let placed = false;
-    for (let guard = 0; guard < 400 && !placed; guard++) {
+    const maxShelfLoops = Math.max(400, Math.ceil(SH / Math.max(1, Math.min(it.w, it.h))) + 8);
+    for (let guard = 0; guard < maxShelfLoops && !placed; guard++) {
       for (const o of opts) {
         if (cursorX + o.w <= SW && (shelfH === 0 || o.h <= shelfH)) {
           sheet.placed.push({ part: it.part, x: cursorX, y: cursorY, w: o.w, h: o.h, rotated: Boolean(it.baseRotated) !== o.rot });
@@ -1012,10 +1013,17 @@ function shelfPack(
       });
       for (const [by, b] of bands) {
         for (const o of opts) {
-          if (o.h <= b.h && b.right + clr + o.w <= SW) {
-            s.placed.push({ part: it.part, x: b.right + clr, y: by, w: o.w, h: o.h, rotated: Boolean(it.baseRotated) !== o.rot });
+          const nx = b.right + clr;
+          if (o.h <= b.h && nx + o.w <= SW && by + o.h <= SH) {
+            const overlapsAny = s.placed.some((p) => {
+              const gapX = Math.max(nx - (p.x + p.w), p.x - (nx + o.w));
+              const gapY = Math.max(by - (p.y + p.h), p.y - (by + o.h));
+              return gapX < clr - 0.05 && gapY < clr - 0.05;
+            });
+            if (overlapsAny) continue;
+            s.placed.push({ part: it.part, x: nx, y: by, w: o.w, h: o.h, rotated: Boolean(it.baseRotated) !== o.rot });
             s.usedArea += it.w * it.h;
-            b.right += clr + o.w;
+            b.right = nx + o.w;
             unplaced.splice(i, 1);
             break outer;
           }
@@ -1274,9 +1282,11 @@ function consolidateSparseSheets(
       let replacement: Sheet[] | null = null;
       const tryCandidate = (res: { sheets: Sheet[]; unplaced: Item[]; freeFinal: FreeRect[][] }) => {
         if (res.unplaced.length > 0 || res.sheets.length >= k) return false;
+        const placedCount = res.sheets.reduce((sum, sh) => sum + sh.placed.length, 0);
+        if (placedCount !== subsetItems.length) return false;
         attachLargestOffcut(res.sheets, res.freeFinal, SW, SH, minOff);
         trimOffcutsToUsableSheet(res.sheets, SW, SH, minOff);
-        if (!layoutIsValid(res.sheets, SW, SH)) return false;
+        if (!layoutIsValid(res.sheets, SW, SH, clr)) return false;
         replacement = res.sheets;
         return true;
       };
@@ -1390,9 +1400,11 @@ function tryReduceSheetCount(
         customOrder,
       });
       if (res.unplaced.length === 0 && res.sheets.length <= target) {
+        const placedCount = res.sheets.reduce((sum, sh) => sum + sh.placed.length, 0);
+        if (placedCount !== itemsIn.length) continue;
         attachLargestOffcut(res.sheets, res.freeFinal, SW, SH, minOff);
         trimOffcutsToUsableSheet(res.sheets, SW, SH, minOff);
-        if (layoutIsValid(res.sheets, SW, SH)) {
+        if (layoutIsValid(res.sheets, SW, SH, clr)) {
           best.sheets = res.sheets;
           best.unplaced = 0;
           best.unplacedItems = [];
@@ -1551,14 +1563,17 @@ function bestPairSheetPack(
   mode: BestPairMode,
   trialsPerSheet = 4,
   seedOffset = 0,
+  deadlineMs?: number,
 ): { sheets: Sheet[]; unplaced: Item[]; freeFinal: FreeRect[][] } {
   const sheets: Sheet[] = [];
   const freeFinal: FreeRect[][] = [];
   let remaining = [...itemsIn];
 
   while (remaining.length > 0 && sheets.length < maxSheets) {
+    if (deadlineMs != null && Date.now() >= deadlineMs) break;
     let best: ReturnType<typeof fillOneSheetBestPair> | null = null;
     for (let t = 0; t < trialsPerSheet; t++) {
+      if (deadlineMs != null && t > 0 && Date.now() >= deadlineMs) break;
       const m = t === 0 ? mode : BEST_PAIR_MODES[(t + seedOffset) % BEST_PAIR_MODES.length];
       const cand = fillOneSheetBestPair(
         remaining,
@@ -1612,13 +1627,14 @@ function fillSheetWithOptions(
   noise: number,
   anchorItem: Item | null,
   forcedItems?: Item[],
-): { sheet: Sheet; free: FreeRect[]; packUsedArea: number; remaining: Item[] } | null {
+): { sheet: Sheet; free: FreeRect[]; placedItems: Item[]; packUsedArea: number; remaining: Item[] } | null {
   let state = (seed * 9127 + 53) | 0;
   const rnd = () => {
     state = (Math.imul(state, 1664525) + 1013904223) | 0;
     return (state >>> 0) / 4294967296;
   };
   const sheet = newShell(0);
+  const placedItems: Item[] = [];
   const free: FreeRect[] = [{ x: 0, y: 0, w: packW, h: packH }];
   const forcedSet = forcedItems?.length ? new Set(forcedItems) : null;
   const avail = forcedSet ? pool.filter((it) => !forcedSet.has(it)) : [...pool];
@@ -1634,6 +1650,7 @@ function fillSheetWithOptions(
       h: h - clr,
       rotated: Boolean(it.baseRotated) !== rot,
     });
+    placedItems.push(it);
     sheet.usedArea += it.w * it.h;
     packUsedArea += w * h;
     arr.splice(ai, 1);
@@ -1714,7 +1731,7 @@ function fillSheetWithOptions(
     if (!best) break;
     commitFrom(avail, best.ai, best.fr, best.w, best.h, best.rot);
   }
-  return { sheet, free, packUsedArea, remaining: avail };
+  return { sheet, free, placedItems, packUsedArea, remaining: avail };
 }
 
 function bestSingleSheetForLns(
@@ -1725,11 +1742,11 @@ function bestSingleSheetForLns(
   allowRot: boolean,
   trials: number,
   seedBase: number,
-): { sheet: Sheet; free: FreeRect[]; packUsedArea: number; remaining: Item[] } | null {
+): { sheet: Sheet; free: FreeRect[]; placedItems: Item[]; packUsedArea: number; remaining: Item[] } | null {
   if (!rem.length) return null;
   const byMaxDim = [...rem].sort((a, b) => Math.max(b.w, b.h) - Math.max(a.w, a.h) || b.w * b.h - a.w * a.h);
   const byArea = [...rem].sort((a, b) => b.w * b.h - a.w * a.h);
-  let best: { sheet: Sheet; free: FreeRect[]; packUsedArea: number; remaining: Item[] } | null = null;
+  let best: { sheet: Sheet; free: FreeRect[]; placedItems: Item[]; packUsedArea: number; remaining: Item[] } | null = null;
   for (let t = 0; t < trials; t++) {
     const mode = t % 5;
     const anchor = t === 0 ? byMaxDim[0] : t === 1 ? byArea[0] : null;
@@ -1839,16 +1856,33 @@ function eliminateLastSheetLNS(
     }
   };
 
+  const verifyExactMultiset = (candidateSheets: Sheet[]): boolean => {
+    const expected = new Map<Part, number>();
+    for (const it of itemsIn) expected.set(it.part, (expected.get(it.part) ?? 0) + 1);
+    let total = 0;
+    for (const sh of candidateSheets) {
+      for (const pp of sh.placed) {
+        total++;
+        const remCount = expected.get(pp.part) ?? 0;
+        if (remCount <= 0) return false;
+        if (remCount === 1) expected.delete(pp.part);
+        else expected.set(pp.part, remCount - 1);
+      }
+    }
+    return total === itemsIn.length && expected.size === 0;
+  };
+
   const commitSheetCountDrop = (list: LnsSheet[]) => {
     const candidateSheets = list.map((w) => ({
       ...w.sheet,
       placed: w.sheet.placed.map((p) => ({ ...p })),
       offcuts: [] as Offcut[],
     }));
+    if (!verifyExactMultiset(candidateSheets)) return false;
     const freeFinal = list.map((w) => w.free.filter((f) => f.w >= minOff && f.h >= minOff));
     attachLargestOffcut(candidateSheets, freeFinal, SW, SH, minOff);
     trimOffcutsToUsableSheet(candidateSheets, SW, SH, minOff);
-    if (!layoutIsValid(candidateSheets, SW, SH)) return false;
+    if (!layoutIsValid(candidateSheets, SW, SH, clr)) return false;
     bestSavedSheets = candidateSheets;
     return true;
   };
@@ -1884,7 +1918,7 @@ function eliminateLastSheetLNS(
       if (res.remaining.length === 0) {
         const ti = tail.items.indexOf(targetItem);
         if (ti < 0) continue;
-        work[si] = { sheet: res.sheet, items: pool, free: res.free };
+        work[si] = { sheet: res.sheet, items: res.placedItems, free: res.free };
         tail.sheet.usedArea -= targetItem.w * targetItem.h;
         tail.items.splice(ti, 1);
         tail.sheet.placed.splice(ti, 1);
@@ -1926,8 +1960,7 @@ function eliminateLastSheetLNS(
         if (remLeft.length === 0) {
           const ti = tail.items.indexOf(targetItem);
           if (ti < 0) continue;
-          const bumpedSet = new Set(res.remaining);
-          work[si] = { sheet: res.sheet, items: pool.filter((x) => !bumpedSet.has(x)), free: res.free };
+          work[si] = { sheet: res.sheet, items: res.placedItems, free: res.free };
           for (const ad of additions) {
             const os = work[ad.oi];
             os.sheet.placed.push({
@@ -1953,8 +1986,7 @@ function eliminateLastSheetLNS(
           const newTailPool = [...tail.items.filter((x) => x !== targetItem), ...remLeft];
           const tp = bestSingleSheetForLns(newTailPool, packW, packH, clr, allowRot, 2, 2000 + iter);
           if (tp && tp.remaining.length === 0) {
-            const bumpedSet = new Set(res.remaining);
-            work[si] = { sheet: res.sheet, items: pool.filter((x) => !bumpedSet.has(x)), free: res.free };
+            work[si] = { sheet: res.sheet, items: res.placedItems, free: res.free };
             for (const ad of additions) {
               const os = work[ad.oi];
               os.sheet.placed.push({
@@ -1969,7 +2001,7 @@ function eliminateLastSheetLNS(
               os.items.push(ad.it);
               splitFreeRects(os.free, ad.w, ad.h, ad.fr, 4);
             }
-            work[tailIdx] = { sheet: tp.sheet, items: newTailPool, free: tp.free };
+            work[tailIdx] = { sheet: tp.sheet, items: tp.placedItems, free: tp.free };
           }
         }
       }
@@ -1999,9 +2031,8 @@ function eliminateLastSheetLNS(
         if (b1 && b1.remaining.length > 0) {
           const b2 = bestSingleSheetForLns(b1.remaining, packW, packH, clr, allowRot, 2, 4000 + iter * 11);
           if (b2 && b2.remaining.length === 0 && b2.sheet.usedArea < tail.sheet.usedArea + 200000) {
-            const remSet = new Set(b1.remaining);
-            work[chosen[1]] = { sheet: b1.sheet, items: pool.filter((x) => !remSet.has(x)), free: b1.free };
-            work[chosen[0]] = { sheet: b2.sheet, items: b1.remaining, free: b2.free };
+            work[chosen[1]] = { sheet: b1.sheet, items: b1.placedItems, free: b1.free };
+            work[chosen[0]] = { sheet: b2.sheet, items: b2.placedItems, free: b2.free };
           }
         }
       }
@@ -2013,8 +2044,7 @@ function eliminateLastSheetLNS(
     for (let s = 0; s < fitCount && rem.length > 0; s++) {
       const res = bestSingleSheetForLns(rem, packW, packH, clr, allowRot, fitCount <= 3 ? 6 : 4, 5000 + iter * 31 + s * 7);
       if (!res || res.sheet.placed.length === 0) break;
-      const remSet = new Set(res.remaining);
-      built.push({ sheet: res.sheet, items: rem.filter((x) => !remSet.has(x)), free: res.free });
+      built.push({ sheet: res.sheet, items: res.placedItems, free: res.free });
       rem = res.remaining;
     }
     if (rem.length === 0) {
@@ -2028,7 +2058,7 @@ function eliminateLastSheetLNS(
       const rp = bestSingleSheetForLns(rem, packW, packH, clr, allowRot, 2, 6000 + iter * 17);
       if (rp && rp.remaining.length === 0) {
         const dropSet = new Set(chosen);
-        work = [...work.filter((_, idx) => !dropSet.has(idx)), ...built, { sheet: rp.sheet, items: rem, free: rp.free }];
+        work = [...work.filter((_, idx) => !dropSet.has(idx)), ...built, { sheet: rp.sheet, items: rp.placedItems, free: rp.free }];
       }
     }
   }
@@ -2444,8 +2474,8 @@ function nestGroupSync(items: Item[], key: string, S: Settings): NestGroup {
   const push = (res: { sheets: Sheet[]; unplaced: Item[]; freeFinal?: FreeRect[][] }, strategy: string) => {
     attachLargestOffcut(res.sheets, res.freeFinal, SW, SH, S.minOffcut);
     trimOffcutsToUsableSheet(res.sheets, SW, SH, S.minOffcut);
-    // never accept a geometrically invalid layout
-    if (!layoutIsValid(res.sheets, SW, SH)) return;
+    // never accept a geometrically invalid layout (including cutter clearance)
+    if (!layoutIsValid(res.sheets, SW, SH, clr)) return;
     const sc = scoreOf(res.unplaced.length, res.sheets, sheetArea);
     candidates.push({ sheets: res.sheets, unplaced: res.unplaced.length, unplacedItems: res.unplaced, score: sc, strategy });
   };
@@ -3423,6 +3453,8 @@ function rectsOverlapWithGap(
 export function fillQarnawiSpareToeKicks(group: NestGroup, S: Settings): NestGroup {
   if (!isSpareToeKickFillEnabled(S)) return group;
   if (group.material !== "plywood" || !group.sheets.length) return group;
+  // Never fill optional spare strips when real cabinet parts are unplaced or deferred.
+  if (group.unplaced > 0 || (group.deferredParts?.length ?? 0) > 0) return group;
 
   const baseClr = Math.max(0, S.partClearance || (S.bitDiameter ? S.bitDiameter * 1.05 : 4.01));
   const origin = S.cncSimulation?.origin ?? "bottom-left";
@@ -5036,19 +5068,20 @@ async function nestGroupBudget(
   };
   const rotOpts = allowRot ? [true, false] : [false];
   const smartRotOpts = allowRot ? [true, false] : [false];
+  const bpDeadline = started + Math.max(budgetMs, 1500);
   // 0. OptiNest-style best-(item × freeRect × orientation) sequential sheet packer FIRST (ultra-dense, ~20ms)
   for (let mIdx = 0; mIdx < BEST_PAIR_MODES.length; mIdx++) {
     const mode = BEST_PAIR_MODES[mIdx];
     plan.push(() => {
-      const r = bestPairSheetPack(itemsIn, packW, packH, allowRot, clr, S.maxSheets, S.minOffcut, mode, itemsIn.length <= 160 ? 6 : 3, mIdx);
+      const r = bestPairSheetPack(itemsIn, packW, packH, allowRot, clr, S.maxSheets, S.minOffcut, mode, itemsIn.length <= 160 ? 6 : itemsIn.length <= 320 ? 3 : 2, mIdx, bpDeadline);
       return toRunResult(r, `bestpair/${mode}`);
     });
   }
-  const bpRestartsAsync = itemsIn.length <= 180 ? 16 : 6;
+  const bpRestartsAsync = itemsIn.length <= 160 ? 16 : itemsIn.length <= 300 ? 6 : 2;
   for (let rs = 1; rs <= bpRestartsAsync; rs++) {
     const mode = BEST_PAIR_MODES[rs % BEST_PAIR_MODES.length];
     plan.push(() => {
-      const r = bestPairSheetPack(itemsIn, packW, packH, allowRot, clr, S.maxSheets, S.minOffcut, mode, 3, 10 + rs);
+      const r = bestPairSheetPack(itemsIn, packW, packH, allowRot, clr, S.maxSheets, S.minOffcut, mode, itemsIn.length <= 240 ? 3 : 2, 10 + rs, bpDeadline);
       return toRunResult(r, `bestpair/${mode}/${rs}`);
     });
   }
@@ -5140,6 +5173,22 @@ async function nestGroupBudget(
       lastYieldAt = Date.now();
     }
   }
+  // Safety net: if the budget expired during slow Best-Pair passes on a very large job
+  // leaving parts unplaced, run one fast deterministic MaxRects pass so no huge job
+  // ever stops early with a partial layout when all parts fit.
+  if (!shouldStop() && (!best || best.unplaced > 0)) {
+    const fastMr = toRunResult(
+      maxRectsPack(itemsIn, packW, packH, "area_desc", "BSSF", allowRot, clr, S.maxSheets, S.minOffcut, 0, 10, {
+        sheetFirst: true,
+        rotFirst: true,
+      }),
+      "maxrects/area_desc/BSSF+sf+rf-fallback",
+    );
+    trimOffcutsToUsableSheet(fastMr.sheets, SW, SH, S.minOffcut);
+    if (layoutIsValid(fastMr.sheets, SW, SH, clr) && (!best || better(fastMr.score, best.score))) {
+      best = fastMr;
+    }
+  }
   if (!best) return noValidNestGroup(itemsIn, key, S);
   consolidateSparseSheets(best, itemsIn, SW, SH, packW, packH, clr, allowRot, S.minOffcut);
   tryReduceSheetCount(
@@ -5186,6 +5235,71 @@ async function nestGroupBudget(
     unplaced: best.unplaced,
     unplacedParts: toUnplaced(best.unplacedItems, S),
     strategy: best.strategy,
+  };
+}
+
+export interface NestConservationReport {
+  ok: boolean;
+  inputCount: number;
+  placedRealCount: number;
+  spareCount: number;
+  unplacedCount: number;
+  deferredCount: number;
+  missingCount: number;
+  extraCount: number;
+}
+
+/** Verify exact real-part conservation across a set of nested groups against uncut input parts. */
+export function verifyNestConservation(groups: NestGroup[], inputParts: Part[]): NestConservationReport {
+  const uncut = inputParts.filter((p) => !p.reference && p.skipNest !== true);
+  const inputCount = uncut.reduce((sum, p) => sum + p.qty, 0);
+  const expected = new Map<string, number>();
+  for (const p of uncut) {
+    const k = nestingPartKey(p);
+    expected.set(k, (expected.get(k) ?? 0) + p.qty);
+  }
+  const actual = new Map<string, number>();
+  let placedRealCount = 0;
+  let spareCount = 0;
+  let unplacedCount = 0;
+  let deferredCount = 0;
+
+  for (const g of groups) {
+    unplacedCount += g.unplaced;
+    deferredCount += g.deferredParts?.length ?? 0;
+    for (const s of g.sheets) {
+      for (const pp of s.placed) {
+        if (isSpareToeKickPart(pp.part)) {
+          spareCount++;
+          continue;
+        }
+        placedRealCount++;
+        const k = nestingPartKey(pp.part);
+        actual.set(k, (actual.get(k) ?? 0) + 1);
+      }
+    }
+  }
+  let missingCount = 0;
+  let extraCount = 0;
+  for (const [k, v] of expected) {
+    const got = actual.get(k) ?? 0;
+    if (got < v) missingCount += v - got;
+  }
+  for (const [k, v] of actual) {
+    const want = expected.get(k) ?? 0;
+    if (v > want) extraCount += v - want;
+  }
+  const accounted = placedRealCount + unplacedCount + deferredCount;
+  const ok = accounted === inputCount && extraCount === 0 && Math.max(0, missingCount - unplacedCount - deferredCount) === 0;
+  return {
+    ok,
+    inputCount,
+    placedRealCount,
+    spareCount,
+    unplacedCount,
+    deferredCount,
+    missingCount,
+    extraCount,
   };
 }
 

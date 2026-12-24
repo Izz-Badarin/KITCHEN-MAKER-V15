@@ -1153,7 +1153,7 @@ export const DEFAULT_SETTINGS: Settings = {
   frameColor: "#c9ccd4",
   sheetMargin: 4.01,
   partClearance: 4.01,
-  maxSheets: 50,
+  maxSheets: 200,
   timeBudget: 8,
   sheetFullThreshold: 0.9,
   grainLock: false,

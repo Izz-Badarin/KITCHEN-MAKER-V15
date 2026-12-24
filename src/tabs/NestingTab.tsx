@@ -8,7 +8,7 @@ import { gapForCutBit, partMatName, plyMaterialById, uid } from "../lib/defaults
 import { resolveJobTooling } from "../lib/atcTools";
 import { emitToast } from "../lib/toast";
 import { buildSwapPlacementUpdate, consumeSavedRemnant, DEFAULT_REMNANT_MIN_H, DEFAULT_REMNANT_MIN_W, filterSavedRemnants, findSwapCandidate, mergeDetectedRemnants, remnantLabelsHtml, remnantQtyOf } from "../lib/workshopSpeed";
-import { NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, NEST_SHIFT_HEADROOM_MM, applyManualPlacementsToGroups, canonicalNestableParts, computeSafeWholeSheetShift, computeSheetShiftSlack, effectiveRotDeg, evaluateSheetPlacements, filterNestGroupsByMaterial, formatSheetBitReason, isNonRectPolygonPart, isSpareToeKickFillEnabled, isSpareToeKickPart, offsetPolygonOutward, resolveSheetCutParams, resolveSpareToeKickWidthMm, runNesting, nestingPartKey, nestingPartsSig, nestingSettingsSig, nestingMaterialGroupKey, partColor, placedDisplayOutline, placedFeaturePoint, grainAxisOnSheet, primeNestCache, snapPlacementPosition, type NestGroup, type NestRunProgress, type PlacedPart, type RotDeg, type Sheet } from "../lib/nesting";
+import { NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, NEST_SHIFT_HEADROOM_MM, applyManualPlacementsToGroups, canonicalNestableParts, computeSafeWholeSheetShift, computeSheetShiftSlack, effectiveRotDeg, evaluateSheetPlacements, filterNestGroupsByMaterial, formatSheetBitReason, isNonRectPolygonPart, isSpareToeKickFillEnabled, isSpareToeKickPart, offsetPolygonOutward, resolveSheetCutParams, resolveSpareToeKickWidthMm, runNesting, nestingPartKey, nestingPartsSig, nestingSettingsSig, nestingMaterialGroupKey, partColor, placedDisplayOutline, placedFeaturePoint, grainAxisOnSheet, primeNestCache, snapPlacementPosition, verifyNestConservation, type NestGroup, type NestRunProgress, type PlacedPart, type RotDeg, type Sheet } from "../lib/nesting";
 import { clearSavedNesting, getSavedNesting, saveNestingSnapshot, type SavedNestingSnapshot } from "../lib/savedNesting";
 import { buildCabinetCutStatusSummaries, buildRenestPlan, computeCutSheetDiff, emptyCutSheetState, filterGroupsForExport, filterManualPlacementsForFrozenSheets, hasPendingCutStageChanges, isFrozenPlacedPartKey, isReplacementPart, isSheetFrozen, isSheetKeyCut, isSheetKeyFrozen, mergeFrozenWithUncutGroups, normalizeCutSheetState, sheetKeyOf, skipNestSignature, toggleStagedCutSheet } from "../lib/cutSheets";
 import NestWorker from "../lib/nesting.worker?worker&inline";
@@ -97,6 +97,7 @@ export function NestingTab({
   const initialAutoRanRef = useRef(false);
   const [labelDesignerOpen, setLabelDesignerOpen] = useState(false);
   const [deferredOpen, setDeferredOpen] = useState(false);
+  const [storageWarning, setStorageWarning] = useState<string | null>(null);
   const stopRef = useRef(false);
   const workerRef = useRef<Worker | null>(null);
   const timer = useRef<number | null>(null);
@@ -280,7 +281,15 @@ export function NestingTab({
       savedAt: Date.now(),
       skipNestSig: runSkipSig,
     };
-    saveNestingSnapshot(savedNestingScope, snap);
+    const res = saveNestingSnapshot(savedNestingScope, snap);
+    if (!res.persisted) {
+      const mb = (res.bytes / (1024 * 1024)).toFixed(1);
+      const msg = `Layout too large for browser storage (${mb} MB). Kept in memory for this session — export DXF/CNC before refreshing.`;
+      setStorageWarning(msg);
+      emitToast(msg, "warn");
+    } else {
+      setStorageWarning(null);
+    }
     setSavedSnap(snap);
   };
 
@@ -402,9 +411,14 @@ export function NestingTab({
             setProg(frozenToMerge.length > 0 ? { ...m.p, groups: mergeFrozenWithUncutGroups(frozenToMerge, m.p.groups, settings) } : m.p);
           }
         } else if (m.type === "done") {
-          if (lastGroups.length > 0 && !stopRef.current && frozenToMerge.length === 0) primeNestCache(runParts, settings, lastGroups);
           w.terminate();
           workerRef.current = null;
+          if (lastGroups.length > 0 && !stopRef.current && frozenToMerge.length === 0) primeNestCache(runParts, settings, lastGroups);
+          if (lastGroups.length === 0 && !stopRef.current && runParts.length > 0) {
+            emitToast("Nesting worker returned no layouts — retrying in main thread.", "warn");
+            void run(runParts);
+            return;
+          }
           finish(mode, stopRef.current, lastGroups, runPartsSig, runSettingsSig, runMatKey, frozenToMerge);
         } else if (m.type === "error") {
           w.terminate();
@@ -775,6 +789,10 @@ export function NestingTab({
   );
   const avgUtil = visibleGroups.length ? visibleGroups.reduce((a, g) => a + g.avgUtil, 0) / visibleGroups.length : 0;
   const unplaced = visibleGroups.reduce((a, g) => a + g.unplaced, 0);
+  const conservation = useMemo(() => {
+    if (prog.running || !groups.length || cutState.frozenSheets.length > 0) return null;
+    return verifyNestConservation(groups, uncutNestableParts);
+  }, [prog.running, groups, cutState.frozenSheets.length, uncutNestableParts]);
   const deferredEntries = visibleGroups.flatMap((g) => (g.deferredParts ?? []).map((u) => ({ ...u, matId: g.matId })));
   const deferredTotal = deferredEntries.length;
   const deferredSheetsSaved = visibleGroups.reduce((a, g) => a + (g.kickCapSheetsSaved ?? 0), 0);
@@ -2445,6 +2463,29 @@ export function NestingTab({
                 </table>
               </div>
             </section>
+          )}
+
+          {storageWarning && (
+            <div className="p-2.5 bg-amber-50/80 dark:bg-amber-400/[0.08] border-b border-amber-200 dark:border-amber-400/20 flex items-center gap-2 text-[11.5px] text-amber-900 dark:text-amber-200">
+              <TriangleAlert size={14} className="shrink-0 text-amber-600 dark:text-amber-300" />
+              <span>{storageWarning}</span>
+            </div>
+          )}
+
+          {conservation && !conservation.ok && (
+            <div className="p-2.5 bg-red-50/80 dark:bg-red-400/[0.08] border-b border-red-200 dark:border-red-400/20 flex items-center justify-between gap-2 text-[11.5px] text-red-900 dark:text-red-200" aria-label="Part conservation mismatch">
+              <div className="flex items-center gap-2">
+                <TriangleAlert size={14} className="shrink-0 text-red-600 dark:text-red-300" />
+                <span>
+                  Part count mismatch: <span className="font-mono tabular-nums">{conservation.placedRealCount}</span> placed +{" "}
+                  <span className="font-mono tabular-nums">{conservation.unplacedCount}</span> unplaced +{" "}
+                  <span className="font-mono tabular-nums">{conservation.deferredCount}</span> deferred vs{" "}
+                  <span className="font-mono tabular-nums">{conservation.inputCount}</span> uncut input parts
+                  {conservation.extraCount > 0 ? ` (${conservation.extraCount} extra)` : ""}. Please re-run Nesting.
+                </span>
+              </div>
+              <Btn size="sm" variant="default" onClick={() => start("none")}>Re-nest</Btn>
+            </div>
           )}
 
           {unplaced > 0 && (

@@ -41,14 +41,28 @@ export function getSavedNesting(scope = "default"): SavedNestingSnapshot | null 
   }
 }
 
-export function saveNestingSnapshot(scope: string, snapshot: SavedNestingSnapshot): void {
+export interface SaveNestingResult {
+  persisted: boolean;
+  bytes: number;
+  reason?: string;
+}
+
+export function saveNestingSnapshot(scope: string, snapshot: SavedNestingSnapshot): SaveNestingResult {
   const key = scope || "default";
   memoryCache.set(key, snapshot);
-  if (typeof window === "undefined" || !window.localStorage) return;
+  if (typeof window === "undefined" || !window.localStorage) {
+    return { persisted: false, bytes: 0, reason: "Browser storage unavailable" };
+  }
+  let serialized = "";
   try {
-    window.localStorage.setItem(storageKey(key), JSON.stringify(snapshot));
-  } catch {
-    // Quota exceeded or storage disabled — keep snapshot safely in memory for the session.
+    serialized = JSON.stringify(snapshot);
+    window.localStorage.setItem(storageKey(key), serialized);
+    return { persisted: true, bytes: serialized.length };
+  } catch (err) {
+    // Quota exceeded or storage disabled — keep snapshot safely in memory for the session
+    // and report failure so the UI warns the user instead of silently reverting on reload.
+    const msg = err instanceof Error ? err.message : "Storage quota exceeded";
+    return { persisted: false, bytes: serialized.length, reason: msg };
   }
 }
 

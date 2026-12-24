@@ -172,6 +172,8 @@ export function CncLeftTreePanel({
     programs: true,
   });
   const [collapsedCabs, setCollapsedCabs] = useState<Set<string>>(new Set());
+  const [opLimit, setOpLimit] = useState(120);
+  const [pathLimit, setPathLimit] = useState(120);
 
   const cabById = useMemo(() => new Map<string, Cabinet>(cabinets.map((c) => [c.id, c])), [cabinets]);
   const machinableParts = useMemo(() => parts.filter((p) => !p.reference), [parts]);
@@ -647,7 +649,7 @@ export function CncLeftTreePanel({
                                     className="h-9 w-6 shrink-0 rounded-[2px] border border-slate-300 dark:border-white/[0.15] bg-slate-50 dark:bg-[#0d1117]"
                                     aria-hidden="true"
                                   >
-                                    {s.placed.slice(0, 40).map((pp, pi) => (
+                                    {s.placed.map((pp, pi) => (
                                       <rect
                                         key={pi}
                                         x={bm + pp.x}
@@ -833,7 +835,7 @@ export function CncLeftTreePanel({
               )}
 
               <div className="max-h-64 overflow-y-auto space-y-1">
-                {displayedOps.slice(0, 120).map((op) => {
+                {displayedOps.slice(0, opLimit).map((op) => {
                   const isSel = selection?.kind === "operation" && selection.operationId === op.id;
                   return (
                     <div
@@ -881,6 +883,15 @@ export function CncLeftTreePanel({
                     </div>
                   );
                 })}
+                {displayedOps.length > opLimit && (
+                  <button
+                    type="button"
+                    onClick={() => setOpLimit(displayedOps.length)}
+                    className="w-full rounded-[4px] border border-slate-300 dark:border-white/[0.12] bg-slate-50 dark:bg-white/[0.04] px-2 py-1 text-[10.5px] font-medium text-sky-700 dark:text-sky-300 hover:bg-sky-500/[0.08]"
+                  >
+                    Showing {opLimit} of {displayedOps.length} — Show all operations
+                  </button>
+                )}
                 {!displayedOps.length && (
                   <p className="px-2 py-2 text-[11px] text-ink-400">
                     {opFilter === "outdated"
@@ -941,7 +952,7 @@ export function CncLeftTreePanel({
                 </div>
               )}
               <div className="max-h-56 overflow-y-auto space-y-1">
-                {filteredPaths.slice(0, 120).map((tp, idx) => (
+                {filteredPaths.slice(0, pathLimit).map((tp, idx) => (
                   <button
                     key={tp.id}
                     type="button"
@@ -957,6 +968,15 @@ export function CncLeftTreePanel({
                     </span>
                   </button>
                 ))}
+                {filteredPaths.length > pathLimit && (
+                  <button
+                    type="button"
+                    onClick={() => setPathLimit(filteredPaths.length)}
+                    className="w-full rounded-[4px] border border-slate-300 dark:border-white/[0.12] bg-slate-50 dark:bg-white/[0.04] px-2 py-1 text-[10.5px] font-medium text-sky-700 dark:text-sky-300 hover:bg-sky-500/[0.08]"
+                  >
+                    Showing {pathLimit} of {filteredPaths.length} — Show all toolpaths
+                  </button>
+                )}
                 {!filteredPaths.length && (
                   <p className="px-2 py-2 text-[11px] text-ink-400">No active toolpaths for this filter.</p>
                 )}

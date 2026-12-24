@@ -649,7 +649,11 @@ export function CncTab({
           savedAt: Date.now(),
           skipNestSig: runSkipSig,
         };
-        saveNestingSnapshot(savedNestingScope, snap);
+        const saveRes = saveNestingSnapshot(savedNestingScope, snap);
+        if (!saveRes.persisted) {
+          const mb = (saveRes.bytes / (1024 * 1024)).toFixed(1);
+          emitToast(`CNC layout too large for browser storage (${mb} MB) — kept in memory for this session.`, "warn");
+        }
         setSavedSnap(snap);
       }
       lastCompletedRunIdRef.current = runId;
@@ -706,6 +710,10 @@ export function CncTab({
         } else if (m.type === "done") {
           w.terminate();
           if (activeWorker === w) activeWorker = null;
+          if (finalGroups.length === 0 && currentParts.length > 0) {
+            runFallback();
+            return;
+          }
           if (!frozenToMerge.length) primeNestCache(currentParts, currentSettings, finalGroups);
           const merged = commitSaved(finalGroups);
           setNestProgress({ running: false, phase: "Saved layout", done: merged.length, total: merged.length, groups: merged });
