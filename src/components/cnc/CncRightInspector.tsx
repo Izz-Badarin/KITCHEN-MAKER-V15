@@ -38,7 +38,7 @@ import type {
   Part,
   Settings,
 } from "../../types";
-import { effectiveRotDeg, formatSheetBitReason, resolveSheetCutParams, type RotDeg, type Sheet, type SheetPlacementAudit } from "../../lib/nesting";
+import { effectiveRotDeg, formatSheetBitReason, isCncPlacementLocked, resolveSheetCutParams, type RotDeg, type Sheet, type SheetPlacementAudit } from "../../lib/nesting";
 import { formatPlacementTransformBadge } from "../../lib/sheetMirror";
 import type { Toolpath, WorkOrigin } from "../../lib/toolpath";
 import type { CncValidationReport } from "../../lib/cncValidation";
@@ -227,8 +227,8 @@ export function CncRightInspector({
   onAutoSelectToolsForPart?: (partKey: string) => void;
   onRegenerateOutdatedForPart: (partKey: string) => void;
   isPartLocked: boolean;
-  onToggleLockPart: (partKey: string) => void;
-  lockedPlacements?: Record<string, { sheetIndex: number; x: number; y: number }>;
+  onToggleLockPart: (partKey: string, instanceKey?: string) => void;
+  lockedPlacements?: Record<string, { partKey?: string; instanceKey?: string; sheetIndex: number; x: number; y: number }>;
   placedSheet: Sheet | null;
   allSheets: Sheet[];
   paths: Toolpath[];
@@ -869,7 +869,7 @@ export function CncRightInspector({
                     </div>
                   </div>
                   {mode === "nesting" && (
-                    <Btn size="sm" variant={isPartLocked ? "warn" : "default"} className="!py-1 !px-2 text-[11px] shrink-0" onClick={() => onToggleLockPart(activePartKey)}>
+                    <Btn size="sm" variant={isPartLocked ? "warn" : "default"} className="!py-1 !px-2 text-[11px] shrink-0" onClick={() => onToggleLockPart(activePartKey, focusBoard != null ? placedSheet?.placed[focusBoard]?.instanceKey : undefined)}>
                       {isPartLocked ? <><Lock size={11} /> Locked</> : <><Unlock size={11} /> Lock</>}
                     </Btn>
                   )}
@@ -984,7 +984,7 @@ export function CncRightInspector({
                 {focusBoard != null && placedSheet.placed[focusBoard] && (() => {
                   const selPlaced = placedSheet.placed[focusBoard];
                   const selKey = partCanonicalKey(selPlaced.part);
-                  const selLocked = Boolean(lockedPlacements[selKey]);
+                  const selLocked = isCncPlacementLocked(lockedPlacements, selKey, selPlaced.instanceKey);
                   const selDisabled = isSheetFrozen || selLocked;
                   const selDeg = effectiveRotDeg(selPlaced);
                   const selBadge = formatPlacementTransformBadge(selPlaced, "symbols");
@@ -1124,7 +1124,7 @@ export function CncRightInspector({
                 <div className="max-h-64 overflow-y-auto rounded-[5px] border border-slate-200 dark:border-white/[0.08] divide-y divide-slate-200/70 dark:divide-white/[0.05]">
                   {filteredOrderEntries.map(({ partIndex, orderIdx, placed }) => {
                     const pKey = partCanonicalKey(placed.part);
-                    const pLocked = Boolean(lockedPlacements[pKey]);
+                    const pLocked = isCncPlacementLocked(lockedPlacements, pKey, placed.instanceKey);
                     const cabType = cabById.get(placed.part.cabId)?.type;
                     const tInfo = cabType ? getCabinetTypeInfo(cabType) : null;
                     const profilePath = paths.find((p) => p.id.startsWith(`part-${partIndex + 1}-`) && p.kind === "profile");
@@ -1176,7 +1176,7 @@ export function CncRightInspector({
                         <div className="flex items-center gap-0.5 shrink-0">
                           <button
                             type="button"
-                            onClick={() => onToggleLockPart(pKey)}
+                            onClick={() => onToggleLockPart(pKey, placed.instanceKey)}
                             className={`rounded p-1 transition-colors ${pLocked ? "text-amber-600 dark:text-amber-400 hover:bg-amber-500/10" : "text-ink-400 hover:text-ink-100 hover:bg-slate-200/70 dark:hover:bg-white/[0.08]"}`}
                             title={pLocked ? "Unlock part position" : "Lock part position"}
                             aria-label={pLocked ? `Unlock ${placed.part.name}` : `Lock ${placed.part.name}`}

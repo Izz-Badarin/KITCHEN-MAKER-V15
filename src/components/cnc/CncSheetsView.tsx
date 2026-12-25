@@ -24,6 +24,7 @@ import type {
 } from "../../types";
 import {
   effectiveRotDeg,
+  isCncPlacementLocked,
   type NestGroup,
   type RotDeg,
   type Sheet,
@@ -164,7 +165,7 @@ export function CncSheetsView({
   focusBoard: number | null;
   onFocusBoard: (idx: number | null) => void;
   lockedPlacements: Record<string, CncLockedPlacement>;
-  onToggleLockPart: (partKey: string) => void;
+  onToggleLockPart: (partKey: string, instanceKey?: string) => void;
   onMovePartOrder: (partIdx: number, delta: -1 | 1) => void;
   onRestoreNestOrder: () => void;
   placementConflictsBySheetKey?: Map<string, SheetPlacementAudit>;
@@ -311,7 +312,7 @@ export function CncSheetsView({
               const isCut = isSheetKeyCut(cutState, sKey);
               const isFrozen = isSheetKeyFrozen(cutState, sKey);
               const lockedCount = s.placed.filter(
-                (p) => lockedPlacements[partCanonicalKey(p.part)],
+                (p) => isCncPlacementLocked(lockedPlacements, partCanonicalKey(p.part), p.instanceKey),
               ).length;
               const mirrored = s.placed.some((p) => p.mirrorX || p.mirrorY);
               const sheetArea = Math.max(1, (s.sheetW || 1220) * (s.sheetH || 2440));
@@ -493,7 +494,7 @@ export function CncSheetsView({
               <div className="max-h-[420px] overflow-y-auto rounded-[6px] border border-stone-200 dark:border-white/[0.08] divide-y divide-stone-200/70 dark:divide-white/[0.05]">
                 {orderedEntries.map(({ partIndex, orderIdx, placed }) => {
                   const pKey = partCanonicalKey(placed.part);
-                  const isLocked = Boolean(lockedPlacements[pKey]);
+                  const isLocked = isCncPlacementLocked(lockedPlacements, pKey, placed.instanceKey);
                   const isFocused = focusBoard === partIndex;
                   const deg = effectiveRotDeg(placed);
                   const badge = formatPlacementTransformBadge(placed, "symbols");
@@ -566,7 +567,7 @@ export function CncSheetsView({
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              onToggleLockPart(pKey);
+                              onToggleLockPart(pKey, placed.instanceKey);
                             }}
                             title={isLocked ? "Unlock part placement" : "Lock part placement"}
                             className={`rounded p-1 hover:bg-stone-200/70 dark:hover:bg-white/[0.08] ${

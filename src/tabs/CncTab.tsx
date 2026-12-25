@@ -62,7 +62,7 @@ import {
   type SizeOverrides,
   type SkipNestOverrides,
 } from "../lib/model";
-import { applyManualPlacementsToGroups, auditSheetPlacementsDetailed, canonicalNestableParts, effectiveRotDeg, ensureSheetBitMeta, findPullInsidePosition, isSpareToeKickPart, nestingPartsSig, nestingSettingsSig, primeNestCache, resolveSheetCutParams, runNesting, snapFreePlacementPosition, type NestGroup, type NestRunProgress, type RotDeg, type Sheet, type SheetPlacementAudit } from "../lib/nesting";
+import { applyManualPlacementsToGroups, auditSheetPlacementsDetailed, canonicalNestableParts, effectiveRotDeg, ensureSheetBitMeta, findPullInsidePosition, isCncPlacementLocked, isSpareToeKickPart, nestingPartsSig, nestingSettingsSig, primeNestCache, resolveSheetCutParams, runNesting, snapFreePlacementPosition, type NestGroup, type NestRunProgress, type RotDeg, type Sheet, type SheetPlacementAudit } from "../lib/nesting";
 import { buildDrawerGrooveFixPatch } from "../lib/drawerGrooveOrientation";
 import { buildQarnawiCncArchivePath, countSheetsByMaterial, isQarnawiMethod } from "../lib/qarnawiZipLayout";
 import { buildPartTransformPlacement, buildResetSheetMirrorPatch, buildSheetMirrorPatch } from "../lib/sheetMirror";
@@ -160,7 +160,6 @@ import { buildUnifiedWorkshopAudit } from "../lib/workshopAudit";
 import { ShieldAlert } from "lucide-react";
 
 const EMPTY_NEST_PROGRESS: NestRunProgress = { running: false, phase: "Waiting to nest", done: 0, total: 0, groups: [] };
-const EMPTY_PART_LAYOUT: Record<number, { x: number; y: number }> = {};
 
 function createEmptyCncState(): CncProjectState {
   return {
@@ -842,8 +841,28 @@ export function CncTab({
   }, [groups, groupKey]);
 
   // Sheet Layout, Cut Order & Start Node Preferences
-  const [partOrderBySheet, setPartOrderBySheet] = useState<Record<string, number[]>>({});
-  const [layoutBySheet, setLayoutBySheet] = useState<Record<string, Record<number, { x: number; y: number; w?: number; h?: number; rotated?: boolean }>>>({});
+  // Single source of truth: cut order persists in project.cncState.partOrderBySheet;
+  // part positions/rotations/mirrors persist directly in manualSheetPlacements (auto-saved & shared across all tabs).
+  const partOrderBySheet = useMemo(() => cncState.partOrderBySheet ?? {}, [cncState.partOrderBySheet]);
+  const setPartOrderBySheet = useCallback(
+    (updater: Record<string, number[]> | ((prev: Record<string, number[]>) => Record<string, number[]>)) => {
+      updateCncState((prev) => {
+        const current = prev.partOrderBySheet ?? {};
+        const next = typeof updater === "function" ? updater(current) : updater;
+        return { ...prev, partOrderBySheet: next };
+      });
+    },
+    [updateCncState],
+  );
+  const [dragPreview, setDragPreview] = useState<{ sheetKey: string; partIndex: number; x: number; y: number } | null>(null);
+  const dragPreviewRef = useRef<{ sheetKey: string; partIndex: number; x: number; y: number } | null>(null);
+  useEffect(() => {
+    dragPreviewRef.current = dragPreview;
+  }, [dragPreview]);
+  useEffect(() => {
+    dragPreviewRef.current = null;
+    setDragPreview(null);
+  }, [activeSheetKey]);
   const [snapEnabled, setSnapEnabled] = useState<boolean>(true);
   const [focusRedNonce, setFocusRedNonce] = useState<number>(0);
   const [startNodePreferences, setStartNodePreferences] = useState<Record<string, number>>({});
@@ -863,11 +882,10 @@ export function CncTab({
     customOperations: JSON.parse(JSON.stringify(cncState.customOperations ?? {})),
     lockedPlacements: JSON.parse(JSON.stringify(cncState.lockedPlacements ?? {})),
     partOrderBySheet: JSON.parse(JSON.stringify(partOrderBySheet)),
-    layoutBySheet: JSON.parse(JSON.stringify(layoutBySheet)),
     ...(setManualSheetPlacements
       ? { manualSheetPlacements: JSON.parse(JSON.stringify(manualSheetPlacements ?? {})) }
       : {}),
-  }), [selectedPartKeys, cncState, partOrderBySheet, layoutBySheet, setManualSheetPlacements, manualSheetPlacements]);
+  }), [selectedPartKeys, cncState, partOrderBySheet, setManualSheetPlacements, manualSheetPlacements]);
 
   const pushUndo = useCallback(() => {
     const snap = takeSnapshot();
@@ -882,9 +900,10 @@ export function CncTab({
       operationOverrides: snap.operationOverrides,
       customOperations: snap.customOperations,
       lockedPlacements: snap.lockedPlacements,
+      partOrderBySheet: snap.partOrderBySheet,
     }));
-    setPartOrderBySheet(snap.partOrderBySheet);
-    setLayoutBySheet(snap.layoutBySheet);
+    dragPreviewRef.current = null;
+    setDragPreview(null);
     if (setManualSheetPlacements && snap.manualSheetPlacements !== undefined) {
       const restored = snap.manualSheetPlacements;
       setManualSheetPlacements(() => restored);
@@ -1080,21 +1099,16 @@ export function CncTab({
   const margin = settings.sheetMargin;
   const clampAxis = activeGroup?.clampAxis ?? (settings.nestDirection === "Y" ? "Y" : "X");
   const activeLayoutKey = activeGroup && activeSheet ? sheetKeyOf(activeGroup.key, activeSheet.index) : "";
-  const partLayout = activeLayoutKey ? (layoutBySheet[activeLayoutKey] ?? EMPTY_PART_LAYOUT) : EMPTY_PART_LAYOUT;
   const placedSheet: Sheet | null = useMemo(() => {
     if (!activeSheet) return null;
+    if (!dragPreview || dragPreview.sheetKey !== activeLayoutKey) return activeSheet;
     return {
       ...activeSheet,
-      placed: activeSheet.placed.map((placed, index) => {
-        const pKey = partCanonicalKey(placed.part);
-        const lock = cncState.lockedPlacements?.[pKey];
-        if (lock && lock.sheetIndex === activeSheet.index) {
-          return { ...placed, x: lock.x, y: lock.y };
-        }
-        return partLayout[index] ? { ...placed, ...partLayout[index] } : placed;
-      }),
+      placed: activeSheet.placed.map((placed, index) =>
+        index === dragPreview.partIndex ? { ...placed, x: dragPreview.x, y: dragPreview.y } : placed,
+      ),
     };
-  }, [activeSheet, partLayout, cncState.lockedPlacements]);
+  }, [activeSheet, dragPreview, activeLayoutKey]);
 
   // Project-wide real-time placement conflict audit (same rules for red canvas, Pull-Inside & export gate)
   const placementConflictsBySheetKey = useMemo(() => {
@@ -1104,18 +1118,15 @@ export function CncTab({
       const grpClampAxis = grp.clampAxis ?? (settings.nestDirection === "Y" ? "Y" : "X");
       for (const s of grp.sheets) {
         const sk = sheetKeyOf(grp.key, s.index);
-        const lay = layoutBySheet[sk] ?? EMPTY_PART_LAYOUT;
-        const cand: Sheet = {
-          ...s,
-          placed: s.placed.map((p, idx) => {
-            const pKey = partCanonicalKey(p.part);
-            const lock = cncState.lockedPlacements?.[pKey];
-            if (lock && lock.sheetIndex === s.index) {
-              return { ...p, x: lock.x, y: lock.y };
-            }
-            return lay[idx] ? { ...p, ...lay[idx] } : p;
-          }),
-        };
+        const cand: Sheet =
+          dragPreview && dragPreview.sheetKey === sk
+            ? {
+                ...s,
+                placed: s.placed.map((p, idx) =>
+                  idx === dragPreview.partIndex ? { ...p, x: dragPreview.x, y: dragPreview.y } : p,
+                ),
+              }
+            : s;
         const cp = resolveSheetCutParams(s, settings);
         const audit = auditSheetPlacementsDetailed(cand, {
           margin,
@@ -1129,7 +1140,7 @@ export function CncTab({
       }
     }
     return map;
-  }, [workflowMode, groups, layoutBySheet, cncState.lockedPlacements, settings, margin, origin]);
+  }, [workflowMode, groups, dragPreview, settings, margin, origin]);
 
   const activePlacementAudit = activeSheetKey ? placementConflictsBySheetKey.get(activeSheetKey) : undefined;
 
@@ -1172,12 +1183,64 @@ export function CncTab({
     return null;
   }, [groups, includeCutSheets, cutState, placementConflictsBySheetKey, settings]);
 
+  const commitPartPlacementToManual = useCallback(
+    (pIdx: number, x: number, y: number) => {
+      if (!setManualSheetPlacements || !activeSheet) return false;
+      const target = activeSheet.placed[pIdx];
+      if (!target || !target.instanceKey || !Number.isFinite(x) || !Number.isFinite(y)) return false;
+      if (activeSheetIsFrozen || isFrozenPlacedPartKey(cutState.frozenSheets, target.instanceKey)) {
+        emitToast("This board is marked Cut (Frozen) — unmark and click Re-nest Uncut to unlock.", "warn");
+        return false;
+      }
+      if (isCncPlacementLocked(cncState.lockedPlacements, partCanonicalKey(target.part), target.instanceKey)) {
+        return false;
+      }
+      const nextX = Math.round(x * 10) / 10;
+      const nextY = Math.round(y * 10) / 10;
+      if (Math.abs(target.x - nextX) < 1e-4 && Math.abs(target.y - nextY) < 1e-4) {
+        return false;
+      }
+      const instanceKey = target.instanceKey;
+      setManualSheetPlacements((prev) => ({
+        ...prev,
+        [instanceKey]: {
+          sheetIndex: activeSheet.index,
+          x: nextX,
+          y: nextY,
+          rotated: target.rotated,
+          ...(target.rotDeg !== undefined ? { rotDeg: target.rotDeg } : {}),
+          ...(target.mirrorX ? { mirrorX: true } : {}),
+          ...(target.mirrorY ? { mirrorY: true } : {}),
+        },
+      }));
+      setPlacementMessage("");
+      return true;
+    },
+    [setManualSheetPlacements, activeSheet, activeSheetIsFrozen, cutState.frozenSheets, cncState.lockedPlacements],
+  );
+
+  const handleBeginPartDrag = useCallback(
+    (pIdx: number) => {
+      if (!activeSheet) return;
+      const target = activeSheet.placed[pIdx];
+      if (!target) return;
+      if (activeSheetIsFrozen || isFrozenPlacedPartKey(cutState.frozenSheets, target.instanceKey)) {
+        emitToast("This board is marked Cut (Frozen) — unmark and click Re-nest Uncut to unlock.", "warn");
+        return;
+      }
+      if (isCncPlacementLocked(cncState.lockedPlacements, partCanonicalKey(target.part), target.instanceKey)) return;
+      pushUndo();
+    },
+    [activeSheet, activeSheetIsFrozen, cutState.frozenSheets, cncState.lockedPlacements, pushUndo],
+  );
+
   const handleSetPartPlacement = useCallback(
-    (pIdx: number, x: number, y: number, opts?: { skipSnap?: boolean }) => {
+    (pIdx: number, x: number, y: number, opts?: { skipSnap?: boolean; commit?: boolean }) => {
       if (!placedSheet || !activeLayoutKey) return false;
       const target = placedSheet.placed[pIdx];
       if (!target || !Number.isFinite(x) || !Number.isFinite(y)) return false;
-      if (cncState.lockedPlacements?.[partCanonicalKey(target.part)]) return false;
+      if (activeSheetIsFrozen || isFrozenPlacedPartKey(cutState.frozenSheets, target.instanceKey)) return false;
+      if (isCncPlacementLocked(cncState.lockedPlacements, partCanonicalKey(target.part), target.instanceKey)) return false;
       let nextX = Math.round(x * 10) / 10;
       let nextY = Math.round(y * 10) / 10;
       if (snapEnabled && !opts?.skipSnap) {
@@ -1190,17 +1253,29 @@ export function CncTab({
         nextX = snapped.x;
         nextY = snapped.y;
       }
-      setLayoutBySheet((c) => ({
-        ...c,
-        [activeLayoutKey]: {
-          ...(c[activeLayoutKey] ?? {}),
-          [pIdx]: { x: nextX, y: nextY },
-        },
-      }));
+      if (opts?.commit) {
+        dragPreviewRef.current = null;
+        setDragPreview(null);
+        return commitPartPlacementToManual(pIdx, nextX, nextY);
+      }
+      const nextPreview = { sheetKey: activeLayoutKey, partIndex: pIdx, x: nextX, y: nextY };
+      dragPreviewRef.current = nextPreview;
+      setDragPreview(nextPreview);
       setPlacementMessage("");
       return true;
     },
-    [placedSheet, activeLayoutKey, cncState.lockedPlacements, snapEnabled, margin, activeSheetCutParams.gapMm, origin, clampAxis],
+    [placedSheet, activeLayoutKey, activeSheetIsFrozen, cutState.frozenSheets, cncState.lockedPlacements, snapEnabled, margin, activeSheetCutParams.gapMm, origin, clampAxis, commitPartPlacementToManual],
+  );
+
+  const handleEndPartDrag = useCallback(
+    (pIdx: number) => {
+      const preview = dragPreviewRef.current;
+      dragPreviewRef.current = null;
+      setDragPreview(null);
+      if (!preview || preview.sheetKey !== activeLayoutKey || preview.partIndex !== pIdx) return;
+      commitPartPlacementToManual(pIdx, preview.x, preview.y);
+    },
+    [activeLayoutKey, commitPartPlacementToManual],
   );
 
   const handleJumpToRed = useCallback(() => {
@@ -1229,12 +1304,14 @@ export function CncTab({
   }, [groups, placementConflictsBySheetKey, groupKey, activeSheetIndex, focusBoard]);
 
   const handlePullInside = useCallback(() => {
-    if (!placedSheet || !activeLayoutKey || !activePlacementAudit || activePlacementAudit.isValid) return;
+    if (!setManualSheetPlacements || !placedSheet || !activePlacementAudit || activePlacementAudit.isValid) return;
+    if (activeSheetIsFrozen) {
+      emitToast("This board is marked Cut (Frozen) — unmark and click Re-nest Uncut to unlock.", "warn");
+      return;
+    }
     pushUndo();
     const nextPlaced = placedSheet.placed.map((p) => ({ ...p }));
-    const sheetUpdates: Record<number, { x: number; y: number }> = {
-      ...(layoutBySheet[activeLayoutKey] ?? {}),
-    };
+    const manualPatch: ManualSheetPlacementMap = {};
     const targets = activePlacementAudit.outOfBoundsIndices.size > 0
       ? [...activePlacementAudit.outOfBoundsIndices]
       : focusBoard != null && activePlacementAudit.conflictsByIndex.has(focusBoard)
@@ -1244,7 +1321,9 @@ export function CncTab({
     let remainingOverlaps = 0;
     for (const idx of targets) {
       const part = nextPlaced[idx];
-      if (!part || cncState.lockedPlacements?.[partCanonicalKey(part.part)]) continue;
+      if (!part || !part.instanceKey) continue;
+      if (isFrozenPlacedPartKey(cutState.frozenSheets, part.instanceKey)) continue;
+      if (isCncPlacementLocked(cncState.lockedPlacements, partCanonicalKey(part.part), part.instanceKey)) continue;
       const workingSheet: Sheet = { ...placedSheet, placed: nextPlaced };
       const solved = findPullInsidePosition(workingSheet, idx, {
         margin,
@@ -1254,17 +1333,29 @@ export function CncTab({
       });
       if (!solved) continue;
       nextPlaced[idx] = { ...part, x: solved.x, y: solved.y };
-      sheetUpdates[idx] = { x: solved.x, y: solved.y };
+      manualPatch[part.instanceKey] = {
+        sheetIndex: placedSheet.index,
+        x: solved.x,
+        y: solved.y,
+        rotated: part.rotated,
+        ...(part.rotDeg !== undefined ? { rotDeg: part.rotDeg } : {}),
+        ...(part.mirrorX ? { mirrorX: true } : {}),
+        ...(part.mirrorY ? { mirrorY: true } : {}),
+      };
       if (!solved.clearedOverlap) remainingOverlaps++;
     }
 
-    setLayoutBySheet((c) => ({ ...c, [activeLayoutKey]: sheetUpdates }));
+    if (Object.keys(manualPatch).length > 0) {
+      dragPreviewRef.current = null;
+      setDragPreview(null);
+      setManualSheetPlacements((prev) => ({ ...prev, ...manualPatch }));
+    }
     if (remainingOverlaps > 0) {
       emitToast("Pulled inside margins — some parts still overlap. Move or Undo to adjust.", "warn");
     } else {
       emitToast("Pulled red part(s) safely inside sheet margins.", "ok");
     }
-  }, [placedSheet, activeLayoutKey, activePlacementAudit, pushUndo, layoutBySheet, focusBoard, cncState.lockedPlacements, margin, activeSheetCutParams.gapMm, origin, clampAxis, emitToast]);
+  }, [setManualSheetPlacements, placedSheet, activeSheetIsFrozen, cutState.frozenSheets, activePlacementAudit, pushUndo, focusBoard, cncState.lockedPlacements, margin, activeSheetCutParams.gapMm, origin, clampAxis, emitToast]);
 
   const screwHoles = useMemo(
     () =>
@@ -1313,12 +1404,6 @@ export function CncTab({
         if (cur.kind === "part" && cur.partKey === removedPartKey) return null;
         return cur;
       });
-      setLayoutBySheet((cur) => {
-        if (!activeLayoutKey || !(activeLayoutKey in cur)) return cur;
-        const next = { ...cur };
-        delete next[activeLayoutKey];
-        return next;
-      });
       if (sheetOrderKey) {
         setPartOrderBySheet((cur) => {
           if (!(sheetOrderKey in cur)) return cur;
@@ -1330,7 +1415,7 @@ export function CncTab({
       setPlacementMessage("");
       emitToast(`Removed ${placed.part.name} — leftover remnant restored.`, "ok");
     },
-    [setManualSheetPlacements, placedSheet, sheetOrderKey],
+    [setManualSheetPlacements, placedSheet, sheetOrderKey, setPartOrderBySheet],
   );
 
   const handleFixDrawerGrooves = useCallback(() => {
@@ -1389,13 +1474,6 @@ export function CncTab({
       return next;
     });
     setSelectedSpareKeys(new Set());
-    setFocusBoard(null);
-    setLayoutBySheet((cur) => {
-      if (!(placedSheet.index in cur)) return cur;
-      const next = { ...cur };
-      delete next[placedSheet.index];
-      return next;
-    });
     if (sheetOrderKey) {
       setPartOrderBySheet((cur) => {
         if (!(sheetOrderKey in cur)) return cur;
@@ -1408,7 +1486,7 @@ export function CncTab({
       `Removed ${targets.length} extra toe kick${targets.length === 1 ? "" : "s"} — leftover remnants restored.`,
       "ok",
     );
-  }, [setManualSheetPlacements, placedSheet, selectedSpareKeys, sheetOrderKey]);
+  }, [setManualSheetPlacements, placedSheet, selectedSpareKeys, sheetOrderKey, setPartOrderBySheet]);
 
   const handleClearSpareSelection = useCallback(() => setSelectedSpareKeys(new Set()), []);
 
@@ -1426,14 +1504,6 @@ export function CncTab({
       return next;
     });
     setSelectedSpareKeys(new Set());
-    if (placedSheet) {
-      setLayoutBySheet((cur) => {
-        if (!(placedSheet.index in cur)) return cur;
-        const next = { ...cur };
-        delete next[placedSheet.index];
-        return next;
-      });
-    }
     if (sheetOrderKey) {
       setPartOrderBySheet((cur) => {
         if (!(sheetOrderKey in cur)) return cur;
@@ -1443,14 +1513,14 @@ export function CncTab({
       });
     }
     emitToast("Restored removed extra toe kicks.", "ok");
-  }, [setManualSheetPlacements, placedSheet, sheetOrderKey]);
+  }, [setManualSheetPlacements, sheetOrderKey, setPartOrderBySheet]);
 
   const lockedInstanceKeysOnActiveSheet = useMemo(() => {
     const set = new Set<string>();
     if (!placedSheet) return set;
     for (const p of placedSheet.placed) {
       if (!p.instanceKey) continue;
-      if (cncState.lockedPlacements?.[partCanonicalKey(p.part)]) {
+      if (isCncPlacementLocked(cncState.lockedPlacements, partCanonicalKey(p.part), p.instanceKey)) {
         set.add(p.instanceKey);
       }
     }
@@ -1462,13 +1532,9 @@ export function CncTab({
     [placedSheet],
   );
 
-  const clearSheetDerivedCaches = useCallback((sheetIdx: number) => {
-    setLayoutBySheet((cur) => {
-      if (!(sheetIdx in cur)) return cur;
-      const next = { ...cur };
-      delete next[sheetIdx];
-      return next;
-    });
+  const clearSheetDerivedCaches = useCallback((_sheetIdx: number) => {
+    dragPreviewRef.current = null;
+    setDragPreview(null);
     if (sheetOrderKey) {
       setPartOrderBySheet((cur) => {
         if (!(sheetOrderKey in cur)) return cur;
@@ -1477,7 +1543,7 @@ export function CncTab({
         return next;
       });
     }
-  }, [sheetOrderKey]);
+  }, [sheetOrderKey, setPartOrderBySheet]);
 
   const handleMirrorSheet = useCallback(
     (axis: "x" | "y") => {
@@ -1548,21 +1614,16 @@ export function CncTab({
         emitToast("This board is marked Cut (Frozen) — unmark and click Re-nest Uncut to unlock.", "warn");
         return;
       }
-      if (cncState.lockedPlacements?.[partCanonicalKey(placed.part)]) {
+      if (isCncPlacementLocked(cncState.lockedPlacements, partCanonicalKey(placed.part), placed.instanceKey)) {
         emitToast(`Unlock ${placed.part.name} before rotating or mirroring.`, "warn");
         return;
       }
       const entry = buildPartTransformPlacement(placed, placedSheet, margin, next);
       if (!entry) return;
       pushUndo();
+      dragPreviewRef.current = null;
+      setDragPreview(null);
       setManualSheetPlacements((prev) => ({ ...prev, [placed.instanceKey!]: entry }));
-      setLayoutBySheet((cur) => {
-        const sheetMap = cur[placedSheet.index];
-        if (!sheetMap || !(partIndex in sheetMap)) return cur;
-        const nextSheetMap = { ...sheetMap };
-        delete nextSheetMap[partIndex];
-        return { ...cur, [placedSheet.index]: nextSheetMap };
-      });
       if (next.mirrorX !== undefined) {
         emitToast(
           `${next.mirrorX ? "Mirrored" : "Un-mirrored"} ${placed.part.name} horizontally (X)${next.mirrorX ? " — check L/R handedness" : ""}.`,
@@ -1625,6 +1686,8 @@ export function CncTab({
   }, [selection, machinableParts, workflowMode, activePtpPart, focusedPlacedPart]);
 
   const activePartKey = activePart ? partCanonicalKey(activePart) : null;
+  const activePlacedInstanceKey =
+    placedSheet && focusBoard != null ? placedSheet.placed[focusBoard]?.instanceKey : undefined;
   const activePartOps = activePartKey ? (operationsByPart.get(activePartKey) ?? []) : [];
   const selectedOperation =
     selection?.kind === "operation"
@@ -2314,35 +2377,94 @@ export function CncTab({
     });
   };
 
-  const handleToggleLockPart = (partKey: string) => {
+  const handleToggleLockPart = (partKey: string, instanceKey?: string) => {
     if (!placedSheet) return;
-    const idx = placedSheet.placed.findIndex((p) => partCanonicalKey(p.part) === partKey);
-    const placed = idx >= 0 ? placedSheet.placed[idx] : null;
+    const placed =
+      (instanceKey ? placedSheet.placed.find((p) => p.instanceKey === instanceKey) : null) ??
+      placedSheet.placed.find((p) => partCanonicalKey(p.part) === partKey) ??
+      null;
+    const lockId = instanceKey || placed?.instanceKey || partKey;
     pushUndo();
     updateCncState((prev) => {
       const nextLocks = { ...(prev.lockedPlacements ?? {}) };
-      if (nextLocks[partKey]) {
-        delete nextLocks[partKey];
+      const hadInstance = Boolean(nextLocks[lockId]);
+      const hadLegacy = Boolean(
+        nextLocks[partKey] && (!nextLocks[partKey].instanceKey || !instanceKey || nextLocks[partKey].instanceKey === instanceKey),
+      );
+      if (hadInstance || hadLegacy) {
+        if (hadInstance) delete nextLocks[lockId];
+        if (hadLegacy) delete nextLocks[partKey];
       } else if (placed) {
-        nextLocks[partKey] = { partKey, sheetIndex: placedSheet.index, x: placed.x, y: placed.y };
+        nextLocks[lockId] = {
+          partKey,
+          ...(placed.instanceKey ? { instanceKey: placed.instanceKey } : {}),
+          sheetIndex: placedSheet.index,
+          x: placed.x,
+          y: placed.y,
+        };
       }
       return { ...prev, lockedPlacements: nextLocks };
     });
   };
 
+  const handleRestoreNestLayout = useCallback(() => {
+    if (!setManualSheetPlacements || !placedSheet) return;
+    if (activeSheetIsFrozen) {
+      emitToast("This board is marked Cut (Frozen) — unmark and click Re-nest Uncut to unlock.", "warn");
+      return;
+    }
+    pushUndo();
+    dragPreviewRef.current = null;
+    setDragPreview(null);
+    setManualSheetPlacements((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const p of placedSheet.placed) {
+        const key = p.instanceKey;
+        if (!key || !next[key] || next[key].removed) continue;
+        if (isFrozenPlacedPartKey(cutState.frozenSheets, key)) continue;
+        if (isCncPlacementLocked(cncState.lockedPlacements, partCanonicalKey(p.part), key)) continue;
+        delete next[key];
+        changed = true;
+      }
+      return changed ? next : prev;
+    });
+    emitToast("Restored unlocked parts to their nested layout.", "ok");
+  }, [setManualSheetPlacements, placedSheet, activeSheetIsFrozen, cutState.frozenSheets, cncState.lockedPlacements, pushUndo]);
+
   const handleReNestUnlocked = () => {
-    if (!placedSheet) return;
+    if (!placedSheet || !setManualSheetPlacements) return;
+    if (activeSheetIsFrozen) {
+      emitToast("This board is marked Cut (Frozen) — unmark and click Re-nest Uncut to unlock.", "warn");
+      return;
+    }
     pushUndo();
     const lockedSet = new Set<number>();
     placedSheet.placed.forEach((p, idx) => {
-      if (cncState.lockedPlacements?.[partCanonicalKey(p.part)]) lockedSet.add(idx);
+      if (
+        isCncPlacementLocked(cncState.lockedPlacements, partCanonicalKey(p.part), p.instanceKey) ||
+        isFrozenPlacedPartKey(cutState.frozenSheets, p.instanceKey)
+      ) {
+        lockedSet.add(idx);
+      }
     });
     const res = reNestUnlockedPartsOnSheet(placedSheet, lockedSet, activeSheetCutParams.gapMm, margin, origin, clampAxis);
-    const nextLayout: Record<number, { x: number; y: number; w: number; h: number; rotated: boolean }> = {};
+    const patch: ManualSheetPlacementMap = {};
     res.sheet.placed.forEach((p, idx) => {
-      nextLayout[idx] = { x: p.x, y: p.y, w: p.w, h: p.h, rotated: p.rotated };
+      if (lockedSet.has(idx) || !p.instanceKey) return;
+      patch[p.instanceKey] = {
+        sheetIndex: placedSheet.index,
+        x: Math.round(p.x * 10) / 10,
+        y: Math.round(p.y * 10) / 10,
+        rotated: p.rotated,
+        ...(p.rotDeg !== undefined ? { rotDeg: p.rotDeg } : {}),
+        ...(p.mirrorX ? { mirrorX: true } : {}),
+        ...(p.mirrorY ? { mirrorY: true } : {}),
+      };
     });
-    setLayoutBySheet((c) => ({ ...c, [placedSheet.index]: nextLayout }));
+    dragPreviewRef.current = null;
+    setDragPreview(null);
+    setManualSheetPlacements((prev) => ({ ...prev, ...patch }));
     setPlacementMessage(
       res.unplacedIndices.length
         ? `Re-nested unlocked parts; ${res.unplacedIndices.length} part(s) kept at their prior position because the sheet is full.`
@@ -2756,18 +2878,7 @@ export function CncTab({
         if (!includeCutSheets && isSheetKeyCut(cutState, sk)) {
           continue;
         }
-        const lay = layoutBySheet[sk] ?? EMPTY_PART_LAYOUT;
-        const cand: Sheet = {
-          ...s,
-          placed: s.placed.map((p, idx) => {
-            const pKey = partCanonicalKey(p.part);
-            const lock = cncState.lockedPlacements?.[pKey];
-            if (lock && lock.sheetIndex === s.index) {
-              return { ...p, x: lock.x, y: lock.y };
-            }
-            return lay[idx] ? { ...p, ...lay[idx] } : p;
-          }),
-        };
+        const cand: Sheet = s;
         const sCutParams = resolveSheetCutParams(s, settings);
         const sPlacementAudit = auditSheetPlacementsDetailed(cand, {
           margin,
@@ -3290,7 +3401,8 @@ export function CncTab({
                         disabled={nestProgress.running}
                         onClick={() => {
                           setToolsMenuOpen(false);
-                          setLayoutBySheet({});
+                          dragPreviewRef.current = null;
+                          setDragPreview(null);
                           setRunId((r) => r + 1);
                         }}
                         className="flex w-full items-center gap-2 rounded-[4px] px-2 py-1.5 text-left text-[11.5px] text-ink-200 hover:bg-stone-100 dark:hover:bg-white/[0.06] disabled:opacity-45"
@@ -3936,7 +4048,8 @@ export function CncTab({
                 variant="warn"
                 disabled={nestProgress.running}
                 onClick={() => {
-                  setLayoutBySheet({});
+                  dragPreviewRef.current = null;
+                  setDragPreview(null);
                   setRunId((r) => r + 1);
                 }}
               >
@@ -3995,7 +4108,8 @@ export function CncTab({
           }}
           onToggleSheetCut={handleToggleSheetCut}
           onRenest={() => {
-            setLayoutBySheet({});
+            dragPreviewRef.current = null;
+            setDragPreview(null);
             setRunId((r) => r + 1);
           }}
           nestingRunning={nestProgress.running}
@@ -4022,14 +4136,7 @@ export function CncTab({
             });
           }}
           onRestoreNestOrder={handleResetPartOrder}
-          onRestoreNestLayout={() => {
-            if (!placedSheet) return;
-            setLayoutBySheet((c) => {
-              const n = { ...c };
-              delete n[placedSheet.index];
-              return n;
-            });
-          }}
+          onRestoreNestLayout={handleRestoreNestLayout}
           onReNestUnlocked={handleReNestUnlocked}
           onMirrorSheet={setManualSheetPlacements ? handleMirrorSheet : undefined}
           onResetSheetMirror={setManualSheetPlacements ? handleResetSheetMirror : undefined}
@@ -4187,7 +4294,8 @@ export function CncTab({
             setStartNodePreferences((cur) => ({ ...cur, ...updates }));
           }}
           onSetPartPlacement={handleSetPartPlacement}
-          onBeginPartDrag={() => pushUndo()}
+          onBeginPartDrag={handleBeginPartDrag}
+          onEndPartDrag={handleEndPartDrag}
           placementAudit={activePlacementAudit}
           projectPlacementConflicts={projectPlacementConflicts}
           snapEnabled={snapEnabled}
@@ -4456,7 +4564,7 @@ export function CncTab({
                 onAddCustomOperation={(pk, type) => createCustomOperation(pk, type)}
                 onAutoSelectToolsForPart={(pk) => handleAutoSelectToolsForPart(pk)}
                 onRegenerateOutdatedForPart={handleRegenerateOutdatedForPart}
-                isPartLocked={Boolean(activePartKey && cncState.lockedPlacements?.[activePartKey])}
+                isPartLocked={Boolean(activePartKey && isCncPlacementLocked(cncState.lockedPlacements, activePartKey, activePlacedInstanceKey))}
                 onToggleLockPart={handleToggleLockPart}
                 lockedPlacements={cncState.lockedPlacements ?? {}}
                 placedSheet={placedSheet}
@@ -4485,18 +4593,11 @@ export function CncTab({
                   });
                 }}
                 onRestoreNestOrder={handleResetPartOrder}
-                onRestoreNestLayout={() => {
-                  if (!activeLayoutKey) return;
-                  pushUndo();
-                  setLayoutBySheet((c) => {
-                    const n = { ...c };
-                    delete n[activeLayoutKey];
-                    return n;
-                  });
-                }}
+                onRestoreNestLayout={handleRestoreNestLayout}
                 onReNestUnlocked={handleReNestUnlocked}
                 onSetPartPlacement={(idx, x, y) => {
-                  handleSetPartPlacement(idx, x, y, { skipSnap: true });
+                  pushUndo();
+                  handleSetPartPlacement(idx, x, y, { skipSnap: true, commit: true });
                 }}
                 placementAudit={activePlacementAudit}
                 materialZipBlockedReason={materialZipBlockedReason}

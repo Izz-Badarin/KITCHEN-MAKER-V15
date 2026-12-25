@@ -13,6 +13,7 @@ import {
   type SkipNestOverrides,
 } from "../lib/model";
 import { applyManualPlacementsToGroups, nestParts, nestingPartsSig, nestingSettingsSig } from "../lib/nesting";
+import { filterManualPlacementsForFrozenSheets, normalizeCutSheetState } from "../lib/cutSheets";
 import { partMatName } from "../lib/defaults";
 import { labelsHtml, openPrintWindow } from "../lib/export";
 import {
@@ -386,12 +387,17 @@ export function ShopFloorTab({
   );
   const nestPartsSig = useMemo(() => nestingPartsSig(nestPartsForShop), [nestPartsForShop]);
   const nestSettingsSig = useMemo(() => nestingSettingsSig(settings), [settings]);
+  const cutState = useMemo(() => normalizeCutSheetState(project?.cutSheets), [project?.cutSheets]);
+  const safeManualPlacements = useMemo(
+    () => (manualSheetPlacements ? filterManualPlacementsForFrozenSheets(manualSheetPlacements, cutState.frozenSheets) : undefined),
+    [manualSheetPlacements, cutState.frozenSheets],
+  );
   const nestedGroups = useMemo(() => {
     if (!nestPartsForShop.length) return [];
     const raw = nestParts(nestPartsForShop, settings);
-    return manualSheetPlacements ? applyManualPlacementsToGroups(raw, manualSheetPlacements, settings) : raw;
+    return safeManualPlacements ? applyManualPlacementsToGroups(raw, safeManualPlacements, settings) : raw;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nestPartsSig, nestSettingsSig, manualSheetPlacements]);
+  }, [nestPartsSig, nestSettingsSig, safeManualPlacements]);
 
   const sheetRollups = useMemo(
     () => computeSheetShopRollups(nestedGroups, enriched),

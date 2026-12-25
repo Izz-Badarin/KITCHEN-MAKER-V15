@@ -6340,3 +6340,24 @@ export function snapFreePlacementPosition(
   return { x: Math.round(bestX * 10) / 10, y: Math.round(bestY * 10) / 10 };
 }
 
+/**
+ * Checks whether a placed part is locked using either its unique instanceKey
+ * (preferred, prevents duplicate parts from locking each other) or a legacy
+ * canonical partKey lock entry.
+ */
+export function isCncPlacementLocked(
+  lockedPlacements: Record<string, { partKey?: string; instanceKey?: string }> | undefined,
+  canonicalKey: string,
+  instanceKey?: string,
+): boolean {
+  if (!lockedPlacements) return false;
+  if (instanceKey && lockedPlacements[instanceKey]) return true;
+  if (lockedPlacements[canonicalKey]) {
+    const entry = lockedPlacements[canonicalKey];
+    // If entry specifies a different instanceKey, do not lock sibling duplicates
+    if (entry.instanceKey && instanceKey && entry.instanceKey !== instanceKey) return false;
+    return true;
+  }
+  return false;
+}
+

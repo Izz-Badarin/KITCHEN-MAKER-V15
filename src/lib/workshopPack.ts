@@ -17,7 +17,7 @@ import {
   type SizeOverrides,
   type SkipNestOverrides,
 } from "./model";
-import { applyManualPlacementsToGroups, nestParts, type NestGroup } from "./nesting";
+import { applyManualPlacementsToGroups, auditSheetPlacementsDetailed, nestParts, resolveSheetCutParams, type NestGroup } from "./nesting";
 import { filterGroupsForExport, filterManualPlacementsForFrozenSheets, isSheetKeyCut, normalizeCutSheetState, sheetKeyOf, skipNestSignature } from "./cutSheets";
 import { getSavedNesting } from "./savedNesting";
 import {
@@ -175,6 +175,7 @@ function resolveCncProfile(settings: Settings) {
 function buildCncEntries(
   groups: NestGroup[],
   settings: Settings,
+  partOrderBySheet?: Record<string, number[]>,
 ): { files: ZipEntry[]; warningCount: number; sampleWarning?: string } {
   const files: ZipEntry[] = [];
   let warningCount = 0;
@@ -197,7 +198,13 @@ function buildCncEntries(
   for (const grp of groups) {
     for (const sheet of grp.sheets) {
       if (!sheet.placed.length) continue;
-      const order = cncSheetPartOrder(sheet, [], margin);
+      const savedOrder = partOrderBySheet?.[`${grp.key}::${sheet.index}`];
+      const validSavedOrder =
+        savedOrder &&
+        savedOrder.length === sheet.placed.length &&
+        savedOrder.every((i) => Number.isInteger(i) && i >= 0 && i < sheet.placed.length) &&
+        new Set(savedOrder).size === sheet.placed.length;
+      const order = validSavedOrder ? savedOrder : cncSheetPartOrder(sheet, [], margin);
       const startNodes = cncSheetDefaultStartNodes(sheet, profile, margin, order);
       const res = generateCncSheetProgram(
         sheet,
@@ -481,6 +488,26 @@ export function previewWorkshopPackManifest(input: WorkshopPackInput): WorkshopP
 
 export function createWorkshopPackZip(input: WorkshopPackInput): WorkshopPackResult {
   const { groups, panels, partCount, cutSheetCount, uncutSheetCount } = resolveNestGroups(input);
+  const origin = input.settings.cncSimulation?.origin ?? "bottom-left";
+  const margin = Math.max(0, input.settings.sheetMargin ?? 0);
+  for (const grp of groups) {
+    const clampAxis = grp.clampAxis ?? (input.settings.nestDirection === "Y" ? "Y" : "X");
+    for (const sheet of grp.sheets) {
+      if (!sheet.placed.length) continue;
+      const cp = resolveSheetCutParams(sheet, input.settings);
+      const audit = auditSheetPlacementsDetailed(sheet, {
+        margin,
+        clearance: cp.gapMm,
+        origin,
+        clampAxis,
+      });
+      if (!audit.isValid) {
+        throw new Error(
+          `Workshop Pack blocked: Sheet #${sheet.index + 1} (${grp.material.toUpperCase()} ${grp.thickness}mm) has ${audit.totalConflicts} red part${audit.totalConflicts === 1 ? "" : "s"} outside margins or overlapping. Fix them in Nesting or CNC Output first.`,
+        );
+      }
+    }
+  }
   const grain = input.grain ?? {};
   const rotation = input.rotation ?? {};
   const skip = input.skipNest ?? {};
@@ -500,7 +527,7 @@ export function createWorkshopPackZip(input: WorkshopPackInput): WorkshopPackRes
   }
 
   const cnc = input.includeCnc
-    ? buildCncEntries(groups, input.settings)
+    ? buildCncEntries(groups, input.settings, input.project?.cncState?.partOrderBySheet)
     : { files: [] as ZipEntry[], warningCount: 0, sampleWarning: undefined };
 
   const entries: ZipEntry[] = [

@@ -1283,6 +1283,7 @@ export interface CncOperationSpec {
 
 export interface CncLockedPlacement {
   partKey: string;
+  instanceKey?: string;
   sheetIndex: number;
   x: number;
   y: number;

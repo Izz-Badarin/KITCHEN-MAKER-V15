@@ -8,7 +8,8 @@ import { gapForCutBit, partMatName, plyMaterialById, uid } from "../lib/defaults
 import { resolveJobTooling } from "../lib/atcTools";
 import { emitToast } from "../lib/toast";
 import { buildSwapPlacementUpdate, consumeSavedRemnant, DEFAULT_REMNANT_MIN_H, DEFAULT_REMNANT_MIN_W, filterSavedRemnants, findSwapCandidate, mergeDetectedRemnants, remnantLabelsHtml, remnantQtyOf } from "../lib/workshopSpeed";
-import { NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, NEST_SHIFT_HEADROOM_MM, applyManualPlacementsToGroups, canonicalNestableParts, computeSafeWholeSheetShift, computeSheetShiftSlack, effectiveRotDeg, evaluateSheetPlacements, filterNestGroupsByMaterial, formatSheetBitReason, isNonRectPolygonPart, isSpareToeKickFillEnabled, isSpareToeKickPart, offsetPolygonOutward, resolveSheetCutParams, resolveSpareToeKickWidthMm, runNesting, nestingPartKey, nestingPartsSig, nestingSettingsSig, nestingMaterialGroupKey, partColor, placedDisplayOutline, placedFeaturePoint, grainAxisOnSheet, primeNestCache, snapPlacementPosition, verifyNestConservation, weightedGroupsAvgUtil, type NestGroup, type NestRunProgress, type PlacedPart, type RotDeg, type Sheet } from "../lib/nesting";
+import { NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, NEST_SHIFT_HEADROOM_MM, applyManualPlacementsToGroups, auditSheetPlacementsDetailed, canonicalNestableParts, computeSafeWholeSheetShift, computeSheetShiftSlack, effectiveRotDeg, evaluateSheetPlacements, filterNestGroupsByMaterial, formatSheetBitReason, isCncPlacementLocked, isNonRectPolygonPart, isSpareToeKickFillEnabled, isSpareToeKickPart, offsetPolygonOutward, resolveSheetCutParams, resolveSpareToeKickWidthMm, runNesting, nestingPartKey, nestingPartsSig, nestingSettingsSig, nestingMaterialGroupKey, partColor, placedDisplayOutline, placedFeaturePoint, grainAxisOnSheet, primeNestCache, snapPlacementPosition, verifyNestConservation, weightedGroupsAvgUtil, type NestGroup, type NestRunProgress, type PlacedPart, type RotDeg, type Sheet } from "../lib/nesting";
+import { partCanonicalKey } from "../lib/camEngine";
 import { clearSavedNesting, getSavedNesting, hydrateSavedNesting, saveNestingSnapshot, type SavedNestingSnapshot } from "../lib/savedNesting";
 import { buildCabinetCutStatusSummaries, buildRenestPlan, computeCutSheetDiff, emptyCutSheetState, filterGroupsForExport, filterManualPlacementsForFrozenSheets, hasPendingCutStageChanges, isFrozenPlacedPartKey, isReplacementPart, isSheetFrozen, isSheetKeyCut, isSheetKeyFrozen, mergeFrozenWithUncutGroups, normalizeCutSheetState, sheetKeyOf, skipNestSignature, toggleStagedCutSheet } from "../lib/cutSheets";
 import NestWorker from "../lib/nesting.worker?worker&inline";
@@ -348,6 +349,27 @@ export function NestingTab({
     return MATERIAL_LABEL[mat as keyof typeof MATERIAL_LABEL];
   };
 
+  const findRedPlacementBlock = (targetGroups: NestGroup[]): string | null => {
+    const origin = settings.cncSimulation?.origin ?? "bottom-left";
+    const margin = Math.max(0, settings.sheetMargin ?? 0);
+    for (const g of targetGroups) {
+      const clampAxis = g.clampAxis ?? (settings.nestDirection === "Y" ? "Y" : "X");
+      for (const s of g.sheets) {
+        const cp = resolveSheetCutParams(s, settings);
+        const audit = auditSheetPlacementsDetailed(s, {
+          margin,
+          clearance: cp.gapMm,
+          origin,
+          clampAxis,
+        });
+        if (!audit.isValid) {
+          return `DXF export blocked: Sheet #${s.index + 1} (${g.material.toUpperCase()} ${g.thickness}mm) has ${audit.totalConflicts} red part${audit.totalConflicts === 1 ? "" : "s"} outside margins or overlapping.`;
+        }
+      }
+    }
+    return null;
+  };
+
   const exportDxf = (labels: boolean, sourceGroups: NestGroup[] = prog.groups) => {
     let n = 0;
     const labelCfg = labels ? (settings.dxfLabelOptions ?? true) : false;
@@ -358,6 +380,12 @@ export function NestingTab({
         cutState,
         includeCutInExport,
       );
+      const redErr = findRedPlacementBlock(filteredGroups);
+      if (redErr) {
+        emitToast(redErr, "err");
+        setProg((p) => ({ ...p, phase: redErr }));
+        return 0;
+      }
       for (const g of filteredGroups) {
         const refs = g.sheets.map((sheet) => ({ key: g.key, sheet }));
         if (!refs.length) continue;
@@ -370,6 +398,16 @@ export function NestingTab({
         }
       }
       return n;
+    }
+    const groupsToAudit =
+      sourceGroups === prog.groups
+        ? filterNestGroupsByMaterial(groups, matSelEff, settings)
+        : filterNestGroupsByMaterial(applyManualPlacementsToGroups(sourceGroups, safeManualPlacements, settings), matSelEff, settings);
+    const redErr = findRedPlacementBlock(groupsToAudit);
+    if (redErr) {
+      emitToast(redErr, "err");
+      setProg((p) => ({ ...p, phase: redErr }));
+      return 0;
     }
     const defs = dxfFileDefs(settings);
     // one-material mode → export ONLY that material's file. Plywood AND
@@ -385,7 +423,7 @@ export function NestingTab({
             return true;
           });
     defsToExport.forEach((d) => {
-      const dxf = buildDxf(cabinets, settings, d.material, labelCfg, grain, d.matId, panels, rotation, skipNest, sizeOverride, manualSheetPlacements, cutListOverrides, project?.cabinetGroups);
+      const dxf = buildDxf(cabinets, settings, d.material, labelCfg, grain, d.matId, panels, rotation, skipNest, sizeOverride, safeManualPlacements, cutListOverrides, project?.cabinetGroups);
       if (dxf.includes("LINE")) {
         downloadRaw(`${d.filename}${labels ? "" : "_nolabel"}.dxf`, dxf);
         n++;
@@ -687,6 +725,22 @@ export function NestingTab({
     () => applyManualPlacementsToGroups(prog.groups, safeManualPlacements, settings),
     [prog.groups, safeManualPlacements, settings],
   );
+  const cncLockedPlacements = project?.cncState?.lockedPlacements;
+  const cncLockedInstanceKeys = useMemo(() => {
+    const set = new Set<string>();
+    if (!cncLockedPlacements) return set;
+    for (const g of groups) {
+      for (const s of g.sheets) {
+        for (const p of s.placed) {
+          if (!p.instanceKey) continue;
+          if (isCncPlacementLocked(cncLockedPlacements, partCanonicalKey(p.part), p.instanceKey)) {
+            set.add(p.instanceKey);
+          }
+        }
+      }
+    }
+    return set;
+  }, [groups, cncLockedPlacements]);
   const visibleGroups = useMemo(
     () => filterNestGroupsByMaterial(groups, matSelEff, settings),
     [groups, matSelEff, settings],
@@ -1083,6 +1137,24 @@ export function NestingTab({
       emitToast("All selected sheets are marked Cut — check 'Include cut sheets' to export them.", "warn");
       return;
     }
+    const origin = settings.cncSimulation?.origin ?? "bottom-left";
+    const margin = Math.max(0, settings.sheetMargin ?? 0);
+    for (const ref of refsToExport) {
+      const grp = groups.find((g) => g.key === ref.key);
+      const cp = resolveSheetCutParams(ref.sheet, settings);
+      const audit = auditSheetPlacementsDetailed(ref.sheet, {
+        margin,
+        clearance: cp.gapMm,
+        origin,
+        clampAxis: grp?.clampAxis ?? (settings.nestDirection === "Y" ? "Y" : "X"),
+      });
+      if (!audit.isValid) {
+        const msg = `DXF export blocked: Sheet #${ref.sheet.index + 1} has ${audit.totalConflicts} red part${audit.totalConflicts === 1 ? "" : "s"} outside margins or overlapping.`;
+        emitToast(msg, "err");
+        setProg((p) => ({ ...p, phase: msg }));
+        return;
+      }
+    }
     const labelCfg = labels ? (settings.dxfLabelOptions ?? true) : false;
     const dxf = buildDxfFromSheets(refsToExport, settings, labelCfg);
     downloadRaw(`nested_selected${labels ? "" : "_nolabel"}.dxf`, dxf);
@@ -1125,6 +1197,10 @@ export function NestingTab({
       emitToast("This board is marked Cut (Frozen) — unmark and click Re-nest Uncut Parts to unlock.", "warn");
       return;
     }
+    if (cncLockedInstanceKeys.has(instanceKey)) {
+      emitToast("This part is locked in CNC Output — unlock it there before moving or rotating.", "warn");
+      return;
+    }
     const rotDeg: RotDeg = xform?.rotDeg ?? (rotated ? 90 : 0);
     const nextRot = rotDeg === 90 || rotDeg === 270;
     pushUndoSnapshot();
@@ -1155,6 +1231,7 @@ export function NestingTab({
     };
     const res = buildSheetMirrorPatch(normalizedSheet, axis, settings.sheetMargin, {
       flipPartFlags: false,
+      lockedInstanceKeys: cncLockedInstanceKeys,
     });
     if (res.mirroredCount === 0) {
       emitToast(`No parts found to rearrange on Sheet #${sheet.index + 1}.`, "warn");
@@ -1192,7 +1269,7 @@ export function NestingTab({
     setManualSheetPlacements((prev) => {
       const next: ManualSheetPlacementMap = {};
       for (const [k, v] of Object.entries(prev)) {
-        if (sheetKeys.has(k) && !v.removed) continue;
+        if (sheetKeys.has(k) && !v.removed && !cncLockedInstanceKeys.has(k)) continue;
         next[k] = v;
       }
       return next;
@@ -1210,7 +1287,7 @@ export function NestingTab({
     setManualSheetPlacements((prev) => {
       const next: ManualSheetPlacementMap = {};
       for (const [k, v] of Object.entries(prev)) {
-        if (v.removed) next[k] = v;
+        if (v.removed || cncLockedInstanceKeys.has(k)) next[k] = v;
       }
       return next;
     });
@@ -1223,6 +1300,11 @@ export function NestingTab({
     if (!setManualSheetPlacements) return;
     if (isFrozenPlacedPartKey(cutState.frozenSheets, sourceKey) || isFrozenPlacedPartKey(cutState.frozenSheets, targetKey)) {
       emitToast("Cannot swap parts on a frozen Cut sheet — unmark and click Re-nest Uncut Parts to unlock.", "warn");
+      setSwapArmedKey(null);
+      return;
+    }
+    if (cncLockedInstanceKeys.has(sourceKey) || cncLockedInstanceKeys.has(targetKey)) {
+      emitToast("Cannot swap a part locked in CNC Output — unlock it there first.", "warn");
       setSwapArmedKey(null);
       return;
     }
@@ -1257,7 +1339,7 @@ export function NestingTab({
     const patch: ManualSheetPlacementMap = {};
     let movedCount = 0;
     for (const p of sheet.placed) {
-      if (!p.instanceKey) continue;
+      if (!p.instanceKey || cncLockedInstanceKeys.has(p.instanceKey)) continue;
       const deg = effectiveRotDeg(p);
       patch[p.instanceKey] = {
         sheetIndex: sheet.index,
@@ -2306,6 +2388,9 @@ export function NestingTab({
                   <span className="font-mono text-[10.5px] text-ink-300 tabular-nums whitespace-nowrap">
                     Sht #{sheet.index + 1} · {Math.round(placed.w)}×{Math.round(placed.h)}mm{xformBadge} · ({sw}×{sh})
                   </span>
+                  {cncLockedInstanceKeys.has(ikey) && (
+                    <Chip tone="amber"><Lock size={10} /> CNC Locked</Chip>
+                  )}
                   {hasIssue && (
                     <Chip tone="red">Overlap / Margin Breach</Chip>
                   )}
@@ -2446,14 +2531,20 @@ export function NestingTab({
                     <Magnet size={11} /> {snapEnabled ? "Snap ON" : "Snap OFF"}
                   </Btn>
                   {manualSheetPlacements[ikey] && (
-                    <Btn size="sm" onClick={() => {
-                      pushUndoSnapshot();
-                      setManualSheetPlacements((prev) => {
-                        const next = { ...prev };
-                        delete next[ikey];
-                        return next;
-                      });
-                    }}>
+                    <Btn
+                      size="sm"
+                      disabled={cncLockedInstanceKeys.has(ikey)}
+                      title={cncLockedInstanceKeys.has(ikey) ? "Part is locked in CNC Output — unlock it there first" : "Reset this part to its nested position"}
+                      onClick={() => {
+                        if (cncLockedInstanceKeys.has(ikey)) return;
+                        pushUndoSnapshot();
+                        setManualSheetPlacements((prev) => {
+                          const next = { ...prev };
+                          delete next[ikey];
+                          return next;
+                        });
+                      }}
+                    >
                       <RotateCcw size={11} /> Reset Part
                     </Btn>
                   )}

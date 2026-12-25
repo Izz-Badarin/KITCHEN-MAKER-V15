@@ -7,7 +7,7 @@ import { getSavedNesting, hydrateSavedNesting } from "../lib/savedNesting";
 import { getCabinetGroups } from "../lib/cabinetGroups";
 import { DEFAULT_DXF_LABEL_OPTIONS } from "../lib/defaults";
 import { allPartsMerged, type CutListOverrides, type GrainOverrides, type RotationOverrides, type SizeOverrides, type SkipNestOverrides } from "../lib/model";
-import { applyManualPlacementsToGroups, nestParts, nestingPartsSig, nestingSettingsSig } from "../lib/nesting";
+import { applyManualPlacementsToGroups, auditSheetPlacementsDetailed, nestParts, nestingPartsSig, nestingSettingsSig, resolveSheetCutParams } from "../lib/nesting";
 import { downloadRaw, openPrintWindow, stickersHtml } from "../lib/export";
 import { Btn, Empty, Stat } from "../components/ui";
 import { LabelTemplateModal } from "../components/LabelTemplateDesigner";
@@ -179,7 +179,60 @@ export function DxfTab({
     return { sheets, parts, util, thks };
   };
 
+  const redPlacementBlock = useMemo(() => {
+    const filterOrigin = settings.cncSimulation?.origin ?? "bottom-left";
+    const margin = Math.max(0, settings.sheetMargin ?? 0);
+    const targetGroups = hasCutSheets ? filterGroupsForExport(groups, cutState, includeCutInExport) : groups;
+    for (const g of targetGroups) {
+      const clampAxis = g.clampAxis ?? (settings.nestDirection === "Y" ? "Y" : "X");
+      for (const s of g.sheets) {
+        const cp = resolveSheetCutParams(s, settings);
+        const audit = auditSheetPlacementsDetailed(s, {
+          margin,
+          clearance: cp.gapMm,
+          origin: filterOrigin,
+          clampAxis,
+        });
+        if (!audit.isValid) {
+          return `DXF export blocked: Sheet #${s.index + 1} (${g.material.toUpperCase()} ${g.thickness}mm) has ${audit.totalConflicts} red part${audit.totalConflicts === 1 ? "" : "s"} outside margins or overlapping. Fix in Nesting or CNC Output first.`;
+        }
+      }
+    }
+    return null;
+  }, [groups, hasCutSheets, cutState, includeCutInExport, settings]);
+
   const doExport = (mat: PartMaterial | null, labels: boolean, matId?: string | null, bypassAudit = false) => {
+    const filterCut = hasCutSheets && !includeCutInExport;
+    const exportGroups = hasCutSheets ? filterGroupsForExport(groups, cutState, includeCutInExport) : groups;
+    // Hard placement guard: never allow exporting draft red sheets (even with Export Anyway)
+    const origin = settings.cncSimulation?.origin ?? "bottom-left";
+    const margin = Math.max(0, settings.sheetMargin ?? 0);
+    const targetAuditGroups =
+      mat === null
+        ? exportGroups
+        : exportGroups.filter((g) => {
+            if (g.material !== mat) return false;
+            if (mat === "plywood" || mat === "back") return plyGroupMatch(g, matId ?? null, settings.defaultPlyId);
+            return true;
+          });
+    for (const g of targetAuditGroups) {
+      const clampAxis = g.clampAxis ?? (settings.nestDirection === "Y" ? "Y" : "X");
+      for (const s of g.sheets) {
+        const cp = resolveSheetCutParams(s, settings);
+        const audit = auditSheetPlacementsDetailed(s, {
+          margin,
+          clearance: cp.gapMm,
+          origin,
+          clampAxis,
+        });
+        if (!audit.isValid) {
+          const msg = `DXF export blocked: Sheet #${s.index + 1} (${g.material.toUpperCase()} ${g.thickness}mm) has ${audit.totalConflicts} red part${audit.totalConflicts === 1 ? "" : "s"} outside margins or overlapping.`;
+          emitToast(msg, "err");
+          setPreview(msg);
+          return;
+        }
+      }
+    }
     if (exportBlocked && !bypassAudit) {
       setPendingExport({ mat, labels, matId });
       setAuditOpen(true);
@@ -187,8 +240,6 @@ export function DxfTab({
       return;
     }
     const labelArg: boolean | DxfLabelOptions = labels ? labelOpts : false;
-    const filterCut = hasCutSheets && !includeCutInExport;
-    const exportGroups = hasCutSheets ? filterGroupsForExport(groups, cutState, includeCutInExport) : groups;
     if (mat === null) {
       let made = 0;
       const skipped: string[] = [];
@@ -278,6 +329,11 @@ export function DxfTab({
               {manualCount} manual layout{manualCount === 1 ? "" : "s"} synced
             </span>
           )}
+          {redPlacementBlock && (
+            <span className="rounded-[3px] border border-red-500/60 bg-red-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-red-700 dark:text-red-300">
+              Red parts — DXF blocked
+            </span>
+          )}
         </div>
         <div className="flex items-center gap-1.5 flex-wrap">
           {projectGroups.length > 0 && (
@@ -352,6 +408,12 @@ export function DxfTab({
       </div>
 
       <div className="p-2.5 sm:p-4 space-y-4">
+        {redPlacementBlock && (
+          <div className="flex flex-wrap items-center gap-2 rounded-[4px] border border-red-500/60 bg-red-50 dark:border-red-400/50 dark:bg-red-950/40 px-3 py-2 text-[11.5px] font-medium text-red-900 dark:text-red-100">
+            <ShieldAlert size={14} className="text-red-600 dark:text-red-400 shrink-0" />
+            <span>{redPlacementBlock}</span>
+          </div>
+        )}
         {(() => {
           const rem = suggestSavedRemnantsForParts(uncutParts, settings.offcutLibrary, settings);
           const libCount = settings.offcutLibrary?.length ?? 0;

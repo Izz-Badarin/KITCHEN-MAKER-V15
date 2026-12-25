@@ -18,7 +18,7 @@ import {
   X,
 } from "lucide-react";
 import type { Cabinet, CncOperationSpec, CncOperationType, CncWorkflowMode, CutSheetState, Part, Settings } from "../../types";
-import { formatSheetBitReason, resolveSheetCutParams, type NestGroup, type Sheet, type SheetPlacementAudit } from "../../lib/nesting";
+import { formatSheetBitReason, isCncPlacementLocked, resolveSheetCutParams, type NestGroup, type Sheet, type SheetPlacementAudit } from "../../lib/nesting";
 import { isSheetKeyCut, isSheetKeyFrozen, sheetKeyOf } from "../../lib/cutSheets";
 import type { Toolpath } from "../../lib/toolpath";
 import type { CncValidationReport } from "../../lib/cncValidation";
@@ -144,7 +144,7 @@ export function CncLeftTreePanel({
   onToggleOperationEnabled: (partKey: string, opId: string, enabled: boolean) => void;
   onAddCustomOperation: (partKey: string, type: CncOperationType) => void;
   visiblePaths: Toolpath[];
-  lockedPlacements: Record<string, { sheetIndex: number; x: number; y: number }>;
+  lockedPlacements: Record<string, { partKey?: string; instanceKey?: string; sheetIndex: number; x: number; y: number }>;
   onJumpToToolpath: (toolpathId: string) => void;
   onRecalculateNest: () => void;
   nestingRunning: boolean;
@@ -515,7 +515,7 @@ export function CncLeftTreePanel({
                           const checked = selectedPartKeys.size === 0 || selectedPartKeys.has(key);
                           const isFocused =
                             (selection?.kind === "part" && selection.partKey === key) || activePartKey === key;
-                          const isLocked = Boolean(lockedPlacements[key]);
+                          const isLocked = isCncPlacementLocked(lockedPlacements, key);
                           const opCount = (operationsByPart.get(key) ?? []).filter((o) => o.enabled).length;
                           return (
                             <div
@@ -619,7 +619,7 @@ export function CncLeftTreePanel({
                     </div>
                     {grp.sheets.map((s: Sheet) => {
                       const isCur = activeGroup?.key === grp.key && activeSheetIndex === s.index;
-                      const lockedOnSheet = s.placed.filter((p) => lockedPlacements[partCanonicalKey(p.part)]).length;
+                      const lockedOnSheet = s.placed.filter((p) => isCncPlacementLocked(lockedPlacements, partCanonicalKey(p.part), p.instanceKey)).length;
                       const sk = sheetKeyOf(grp.key, s.index);
                       const isCut = isSheetKeyCut(cutSheetState, sk);
                       const isFrozen = isSheetKeyFrozen(cutSheetState, sk);

@@ -58,7 +58,7 @@ import type {
   MachineToolProfile,
   Part,
 } from "../../types";
-import { effectiveRotDeg, isSpareToeKickPart, placedOutline, transformLocalPoint, type PlacedPart, type RotDeg, type Sheet, type SheetPlacementAudit } from "../../lib/nesting";
+import { effectiveRotDeg, isCncPlacementLocked, isSpareToeKickPart, placedOutline, transformLocalPoint, type PlacedPart, type RotDeg, type Sheet, type SheetPlacementAudit } from "../../lib/nesting";
 import { cncProfileStartNodePoints, cncRestoreProfileStartNodePoints, type CncSimMove } from "../../lib/gcode";
 import type { Toolpath, WorkOrigin } from "../../lib/toolpath";
 import type { CncValidationReport } from "../../lib/cncValidation";
@@ -215,6 +215,7 @@ export function CncViewportCanvas({
   onResetPartStartNode,
   onSetPartPlacement,
   onBeginPartDrag,
+  onEndPartDrag,
   placementAudit,
   projectPlacementConflicts,
   snapEnabled = true,
@@ -342,6 +343,7 @@ export function CncViewportCanvas({
   onResetPartStartNode?: (partIndex: number) => void;
   onSetPartPlacement: (partIndex: number, x: number, y: number, opts?: { skipSnap?: boolean }) => boolean;
   onBeginPartDrag?: (partIndex: number) => void;
+  onEndPartDrag?: (partIndex: number) => void;
   placementAudit?: SheetPlacementAudit;
   projectPlacementConflicts?: { totalRedParts: number; sheetCount: number; otherSheetsCount: number };
   snapEnabled?: boolean;
@@ -357,7 +359,7 @@ export function CncViewportCanvas({
   onArrangePickPart?: (partIndex: number) => void;
   onResetPartOrder?: () => void;
   lockedPlacements: Record<string, CncLockedPlacement>;
-  onToggleLockPart: (partKey: string) => void;
+  onToggleLockPart: (partKey: string, instanceKey?: string) => void;
   onReNestUnlocked: () => void;
   onDeleteSpareKick?: (placedIndex: number) => void;
   selectedSpareKeys?: Set<string>;
@@ -821,7 +823,7 @@ export function CncViewportCanvas({
     const placed = placedSheet.placed[partIndex];
     if (!placed) return;
     const pKey = partCanonicalKey(placed.part);
-    const locked = Boolean(lockedPlacements[pKey]);
+    const locked = isCncPlacementLocked(lockedPlacements, pKey, placed.instanceKey);
     if (event.shiftKey && event.button === 0 && isSpareToeKickPart(placed.part) && onToggleSpareKickSelect && !locked) {
       event.stopPropagation();
       onToggleSpareKickSelect(partIndex);
@@ -846,7 +848,7 @@ export function CncViewportCanvas({
     const drag = dragState.current;
     if (!drag || drag.pointerId !== event.pointerId || !placedSheet) return;
     const placed = placedSheet.placed[drag.index];
-    if (!placed || lockedPlacements[partCanonicalKey(placed.part)]) return;
+    if (!placed || isCncPlacementLocked(lockedPlacements, partCanonicalKey(placed.part), placed.instanceKey)) return;
     const svg = event.currentTarget.ownerSVGElement;
     const bounds = svg?.getBoundingClientRect();
     if (!bounds || !baseScale) return;
@@ -874,6 +876,10 @@ export function CncViewportCanvas({
     if (drag?.pointerId !== event.pointerId || !placedSheet) return;
     dragState.current = null;
     const placed = placedSheet.placed[drag.index];
+    if (drag.moved) {
+      onEndPartDrag?.(drag.index);
+      return;
+    }
     if (!drag.moved && placed) {
       const nextFocus = focusBoard === drag.index ? null : drag.index;
       onFocusBoard(nextFocus);
@@ -2542,7 +2548,7 @@ export function CncViewportCanvas({
                 const polygon = svgOutline.map(([x, y]) => `${x},${y}`).join(" ");
                 const isFocused = focusBoard === null || focusBoard === index;
                 const pKey = partCanonicalKey(placed.part);
-                const isLocked = Boolean(lockedPlacements[pKey]);
+                const isLocked = isCncPlacementLocked(lockedPlacements, pKey, placed.instanceKey);
                 const isSpareKick = isSpareToeKickPart(placed.part);
                 const isSpareMultiSelected = Boolean(
                   isSpareKick && placed.instanceKey && selectedSpareKeys?.has(placed.instanceKey),
@@ -2654,7 +2660,7 @@ export function CncViewportCanvas({
                           disabled: isSheetFrozen,
                           locked: isSheetFrozen,
                           disabledReason: "Frozen cut sheet is locked",
-                          onSelect: () => onToggleLockPart(pKey),
+                          onSelect: () => onToggleLockPart(pKey, placed.instanceKey),
                         },
                         {
                           id: `cnc-part-focus-${index}`,
@@ -3552,11 +3558,11 @@ export function CncViewportCanvas({
               )}
               <Btn
                 size="sm"
-                variant={lockedPlacements[partCanonicalKey(focusedPlaced.part)] ? "warn" : "default"}
+                variant={isCncPlacementLocked(lockedPlacements, partCanonicalKey(focusedPlaced.part), focusedPlaced.instanceKey) ? "warn" : "default"}
                 className="!py-0.5 !px-1.5 text-[10px]"
-                onClick={() => onToggleLockPart(partCanonicalKey(focusedPlaced.part))}
+                onClick={() => onToggleLockPart(partCanonicalKey(focusedPlaced.part), focusedPlaced.instanceKey)}
               >
-                {lockedPlacements[partCanonicalKey(focusedPlaced.part)]
+                {isCncPlacementLocked(lockedPlacements, partCanonicalKey(focusedPlaced.part), focusedPlaced.instanceKey)
                   ? <><Lock size={10} /> Locked</>
                   : <><Unlock size={10} /> Lock Part</>}
               </Btn>
