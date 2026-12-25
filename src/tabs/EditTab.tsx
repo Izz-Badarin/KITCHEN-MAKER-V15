@@ -2714,7 +2714,7 @@ function ColumnEditor({
                           Last off
                           <input
                             type="number"
-                            placeholder={`${settings.kitchenHoleLastOffset ?? 100}`}
+                            placeholder={`${settings.kitchenHoleLastOffset ?? 45}`}
                             className="inp !w-16 !py-0.5 !px-1.5 !text-[11px] font-mono tabular-nums"
                             value={col.hiddenDrawerBoxLastOffset ?? ""}
                             onChange={(e) => {

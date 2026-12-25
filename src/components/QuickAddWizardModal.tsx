@@ -1908,7 +1908,7 @@ export function QuickAddWizardModal({
                                           />
                                           <input
                                             type="number"
-                                            placeholder={`Last off (${settings.kitchenHoleLastOffset ?? 100})`}
+                                            placeholder={`Last off (${settings.kitchenHoleLastOffset ?? 45})`}
                                             className="inp !w-24 !py-0.5 !px-1.5 text-[10.5px] font-mono"
                                             value={activeCol.hiddenDrawerBoxLastOffset ?? ""}
                                             onChange={(e) =>

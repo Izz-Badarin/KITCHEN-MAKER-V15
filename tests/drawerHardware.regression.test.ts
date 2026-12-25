@@ -230,11 +230,11 @@ const kitchenStack = [
   { ...drawer, id: "kitchen-lower", frontHeight: 220 },
   { ...drawer, id: "kitchen-upper", frontHeight: 180 },
 ];
-assert.equal(effectiveDrawerHoleY(kitchenStack[1], kitchenStack, true, 1, settings), 275, "kitchen final drawer uses the special last-drawer offset by default");
+assert.equal(effectiveDrawerHoleY(kitchenStack[1], kitchenStack, true, 1, settings), 265, "kitchen final drawer uses the special last-drawer offset by default");
 const noKitchenLast = kitchenStack.map((item) => ({ ...item, isLastDrawer: false }));
 assert.equal(effectiveDrawerHoleY(noKitchenLast[1], noKitchenLast, true, 1, settings), 295, "unchecked last drawer uses the regular second-drawer sequence");
 const explicitKitchenLast = kitchenStack.map((item, index) => ({ ...item, isLastDrawer: index === 0 }));
-assert.equal(effectiveDrawerHoleY(explicitKitchenLast[0], explicitKitchenLast, true, 0, settings), 55, "explicit last-drawer selection moves the special offset to the selected drawer");
+assert.equal(effectiveDrawerHoleY(explicitKitchenLast[0], explicitKitchenLast, true, 0, settings), 45, "explicit last-drawer selection moves the special offset to the selected drawer");
 assert.equal(effectiveDrawerHoleY(explicitKitchenLast[1], explicitKitchenLast, true, 1, settings), 295, "other drawers keep their normal sequence when a last drawer is selected");
 assert.deepEqual(resolveSlidePatternX(drawer50, false, settings), [50, 160, 260, 440], "profile per-length custom pattern wins");
 const cab40 = makeCabinet("base", 600, 720, 560, "Length 40 regression");

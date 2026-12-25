@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, dialog, ipcMain, shell } = require("electron");
+const { app, BrowserWindow, Menu, dialog, ipcMain, screen, shell } = require("electron");
 const crypto = require("crypto");
 const fs = require("fs");
 const https = require("https");
@@ -70,11 +70,25 @@ function loadWindowState() {
   try {
     const raw = fs.readFileSync(getWindowStatePath(), "utf8");
     const parsed = JSON.parse(raw);
+    const width = Number.isFinite(parsed.width) && parsed.width >= 1024 ? parsed.width : 1440;
+    const height = Number.isFinite(parsed.height) && parsed.height >= 680 ? parsed.height : 900;
+    let x = Number.isFinite(parsed.x) ? parsed.x : undefined;
+    let y = Number.isFinite(parsed.y) ? parsed.y : undefined;
+    if (x !== undefined && y !== undefined) {
+      const visible = screen.getAllDisplays().some((d) => {
+        const b = d.workArea;
+        return x + 100 > b.x && x < b.x + b.width - 100 && y + 60 > b.y && y < b.y + b.height - 60;
+      });
+      if (!visible) {
+        x = undefined;
+        y = undefined;
+      }
+    }
     return {
-      width: Number.isFinite(parsed.width) && parsed.width >= 800 ? parsed.width : 1440,
-      height: Number.isFinite(parsed.height) && parsed.height >= 600 ? parsed.height : 900,
-      x: Number.isFinite(parsed.x) ? parsed.x : undefined,
-      y: Number.isFinite(parsed.y) ? parsed.y : undefined,
+      width,
+      height,
+      x,
+      y,
       isMaximized: !!parsed.isMaximized,
     };
   } catch {
@@ -599,11 +613,14 @@ function registerUpdateIpcHandlers() {
         detached: true,
         stdio: "ignore",
       });
+      child.on("error", (err) => {
+        logDesktop("ERROR", `Failed to launch update ${filePath}: ${err.message}`);
+      });
       child.unref();
       setTimeout(() => {
         app.quit();
       }, mode === "portable" ? 600 : 450);
-      return { ok: true };
+      return { ok: true, mode, filePath };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
@@ -637,7 +654,7 @@ function buildErrorHtml(title, detail) {
     <p>CNC Cabinet Designer Pro hit an error while loading the workspace.</p>
     <pre>${esc(detail)}</pre>
     <p>Diagnostic log: <code>${esc(getLogPath())}</code></p>
-    <button onclick="location.reload()">Reload</button>
+    <button onclick="location.href='cnc-retry://reload'">Retry Load</button>
   </div>
 </body>
 </html>`;
@@ -795,7 +812,39 @@ function createMainWindow() {
     ensureVisible();
   });
 
-  mainWindow.webContents.on("did-fail-load", (_event, errorCode, errorDescription, validatedURL) => {
+  const loadWorkspace = () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (isDev) {
+      logDesktop("INFO", `Loading dev URL: ${process.env.ELECTRON_DEV_URL}`);
+      mainWindow.loadURL(process.env.ELECTRON_DEV_URL).catch((err) => {
+        showLoadFailure(mainWindow, "Failed to connect to dev server", String(err));
+      });
+    } else {
+      const distIndex = path.join(__dirname, "..", "dist", "index.html");
+      logDesktop("INFO", `Loading offline bundle: ${distIndex} (v${app.getVersion()}, ${buildCommit}, ${process.platform})`);
+      if (!fs.existsSync(distIndex)) {
+        showLoadFailure(
+          mainWindow,
+          "Missing offline build",
+          `Could not find ${distIndex}.\nRun npm run build before packaging or launching the desktop app.`,
+        );
+        return;
+      }
+      mainWindow.loadFile(distIndex).catch((err) => {
+        showLoadFailure(mainWindow, "Failed to open offline bundle", String(err));
+      });
+    }
+  };
+
+  mainWindow.webContents.on("will-navigate", (event, url) => {
+    if (url === "cnc-retry://reload") {
+      event.preventDefault();
+      loadWorkspace();
+    }
+  });
+
+  mainWindow.webContents.on("did-fail-load", (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+    if (!isMainFrame || errorCode === -3) return;
     showLoadFailure(
       mainWindow,
       "Failed to load workspace",
@@ -811,9 +860,16 @@ function createMainWindow() {
     );
   });
 
-  mainWindow.webContents.on("console-message", (_event, level, message, line, sourceId) => {
-    if (level >= 2) {
-      logDesktop(level >= 3 ? "RENDERER-ERROR" : "RENDERER-WARN", `${message} (${sourceId}:${line})`);
+  mainWindow.webContents.on("console-message", (event, legacyLevel, legacyMessage, legacyLine, legacySourceId) => {
+    const isDetailsObj = event && typeof event.level !== "undefined" && typeof event.message === "string";
+    const level = isDetailsObj ? event.level : legacyLevel;
+    const message = isDetailsObj ? event.message : legacyMessage;
+    const line = isDetailsObj ? event.lineNumber : legacyLine;
+    const sourceId = isDetailsObj ? event.sourceId : legacySourceId;
+    const isError = level === "error" || (typeof level === "number" && level >= 3);
+    const isWarn = level === "warning" || level === 2;
+    if (isError || isWarn) {
+      logDesktop(isError ? "RENDERER-ERROR" : "RENDERER-WARN", `${message} (${sourceId || ""}:${line || 0})`);
     }
   });
 
@@ -824,32 +880,15 @@ function createMainWindow() {
   });
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//i.test(url)) {
+    if (isAllowedHost(url, ALLOWED_EXTERNAL_HOSTS) || isAllowedHost(url, ALLOWED_DOWNLOAD_HOSTS)) {
       shell.openExternal(url).catch(() => {});
+    } else {
+      logDesktop("WARN", `Blocked external window.open URL: ${url}`);
     }
     return { action: "deny" };
   });
 
-  if (isDev) {
-    logDesktop("INFO", `Loading dev URL: ${process.env.ELECTRON_DEV_URL}`);
-    mainWindow.loadURL(process.env.ELECTRON_DEV_URL).catch((err) => {
-      showLoadFailure(mainWindow, "Failed to connect to dev server", String(err));
-    });
-  } else {
-    const distIndex = path.join(__dirname, "..", "dist", "index.html");
-    logDesktop("INFO", `Loading offline bundle: ${distIndex} (v${app.getVersion()}, ${buildCommit}, ${process.platform})`);
-    if (!fs.existsSync(distIndex)) {
-      showLoadFailure(
-        mainWindow,
-        "Missing offline build",
-        `Could not find ${distIndex}.\nRun npm run build before packaging or launching the desktop app.`,
-      );
-      return;
-    }
-    mainWindow.loadFile(distIndex).catch((err) => {
-      showLoadFailure(mainWindow, "Failed to open offline bundle", String(err));
-    });
-  }
+  loadWorkspace();
 }
 
 process.on("uncaughtException", (err) => {

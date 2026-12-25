@@ -291,7 +291,9 @@ export function UpdatesAuditCard() {
                 {lastChecked ? new Date(lastChecked).toLocaleString() : "Never checked"}
               </div>
               <div className="text-[11px] text-ink-400 mt-0.5">
-                Setup upgrades keep all saved projects.
+                {installed.isPortable
+                  ? "Portable updates save to Downloads without overwriting the old EXE."
+                  : "Setup upgrades keep all saved projects."}
               </div>
             </div>
           </div>

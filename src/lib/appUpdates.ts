@@ -81,19 +81,52 @@ export const UPGRADE_AUDIT_ITEMS: UpgradeAuditItem[] = [
       "Updated bump-version.mjs to synchronize package.json, public/sw.js, and src/lib/appVersion.ts in lockstep, and updated build-windows-exe.bat to stamp the Git commit SHA.",
   },
   {
+    id: "tests-42-suites-wired",
+    title: "3 failing assertions & 3 skipped regression test suites",
+    category: "Geometry & Quality",
+    severity: "blocker",
+    status: "fixed",
+    summary:
+      "test:hardware, test:cutouts, and test:criticalUpgrade had stale assertions after intentional geometry/toolpath/report upgrades, and test:assembly, test:criticalUpgrade, and test:assemblyQa were missing from npm test.",
+    recommendation:
+      "Updated stale assertions (adding Ø26mm multi-ring and side-cover overhang coverage), aligned UI placeholders to 45mm, and wired all 42 test suites into npm test.",
+  },
+  {
+    id: "exe-icon-metadata-hygiene",
+    title: "Packaged EXE runtime icons, metadata editing & artifact names",
+    category: "Build & Release",
+    severity: "blocker",
+    status: "fixed",
+    summary:
+      "electron-builder.yml omitted build icons from runtime files, copied 1.7 MB of unused reference dumps, skipped EXE icon/metadata editing via signAndEditExecutable: false, and put spaces in installer filenames.",
+    recommendation:
+      "Bundled runtime icons, excluded dist/assets/aistudio/**/*, switched to signExecutable: false to keep icon/version metadata applied, and used hyphenated Setup/Portable filenames.",
+  },
+  {
+    id: "electron-45-recovery-hardening",
+    title: "Electron 45 console logging, Retry Load recovery & link allowlist",
+    category: "Desktop & Security",
+    severity: "recommended",
+    status: "fixed",
+    summary:
+      "electron/main.cjs used the deprecated positional console-message listener, reloaded the error data URL on Reload, reacted to sub-frame/aborted load failures, lacked off-screen bounds clamping, and allowed arbitrary window.open hosts.",
+    recommendation:
+      "Upgraded console logging to event details, added cnc-retry://reload workspace recovery, scoped did-fail-load to main-frame non-aborted errors, clamped window position to active displays, and enforced the GitHub host allowlist.",
+  },
+  {
     id: "exe-code-signing",
     title: "Unsigned Windows executables trigger SmartScreen prompts",
     category: "Desktop & Security",
     severity: "recommended",
     status: "open",
     summary:
-      "electron-builder.yml disables executable code signing (signAndEditExecutable: false), so Windows Defender SmartScreen may warn users downloading new EXEs.",
+      "electron-builder.yml sets signExecutable: false (keeping custom icon/version metadata applied), so Windows Defender SmartScreen may warn users downloading new EXEs.",
     recommendation:
       "Add an EV/OV Windows code-signing certificate via GitHub Actions secrets when distributing broadly outside your own shop PCs.",
   },
   {
     id: "desktop-sandbox-hardening",
-    title: "Electron renderer sandbox is currently disabled",
+    title: "Electron renderer sandbox is enabled",
     category: "Desktop & Security",
     severity: "recommended",
     status: "fixed",

@@ -19,34 +19,49 @@ if errorlevel 1 (
   exit /b 1
 )
 
-rem Avoid unsigned winCodeSign symlink errors on Windows machines without Developer Mode
+rem Avoid unsigned winCodeSign signing failures on Windows machines without a code-signing cert
 set "CSC_IDENTITY_AUTO_DISCOVERY=false"
 
-echo [1/5] Bumping app patch version and stamping build commit...
+echo [1/6] Installing dependencies...
+if exist "package-lock.json" (
+  call npm ci --no-audit --no-fund
+) else (
+  call npm install --no-audit --no-fund
+)
+if errorlevel 1 (
+  echo ERROR: Dependency install failed. Check internet connection or Node.js version.
+  pause
+  exit /b 1
+)
+
+echo [2/6] Bumping app patch version and stamping build metadata...
 call node scripts\bump-version.mjs
 if errorlevel 1 (
   echo ERROR: Version bump failed.
   pause
   exit /b 1
 )
+set "BUILD_SHA=local"
 where git >nul 2>&1
 if not errorlevel 1 (
   for /f %%i in ('git rev-parse --short^=7 HEAD 2^>nul') do set "BUILD_SHA=%%i"
 )
-if defined BUILD_SHA (
-  node -e "const fs=require('fs');const pkg=JSON.parse(fs.readFileSync('package.json','utf8'));fs.writeFileSync('electron/build-info.json',JSON.stringify({version:pkg.version,commit:process.env.BUILD_SHA,builtAt:new Date().toISOString()},null,2));const p='src/lib/appVersion.ts';fs.writeFileSync(p,fs.readFileSync(p,'utf8').replace(/export const APP_BUILD_COMMIT = \"[^\"]*\";/,'export const APP_BUILD_COMMIT = \"'+process.env.BUILD_SHA+'\";'));"
-  echo Stamped build commit: %BUILD_SHA%
-)
-
-echo [2/5] Installing dependencies...
-call npm install --no-audit --no-fund
+node scripts\stamp-build-info.mjs "%BUILD_SHA%"
 if errorlevel 1 (
-  echo ERROR: npm install failed. Check internet connection or Node.js version.
+  echo ERROR: Failed to stamp build metadata.
   pause
   exit /b 1
 )
 
-echo [3/5] Building offline web bundle...
+echo [3/6] Running strict TypeScript check...
+call npm run lint
+if errorlevel 1 (
+  echo ERROR: TypeScript check failed. Fix errors above before building the EXE.
+  pause
+  exit /b 1
+)
+
+echo [4/6] Building offline web bundle...
 call npm run build
 if errorlevel 1 (
   echo ERROR: Vite production build failed.
@@ -59,7 +74,7 @@ if not exist "dist\index.html" (
   exit /b 1
 )
 
-echo [4/5] Generating Windows app icon...
+echo [5/6] Generating Windows app icons...
 call npm run desktop:icon
 if errorlevel 1 (
   echo ERROR: Icon generation failed.
@@ -71,8 +86,13 @@ if not exist "build\icon.ico" (
   pause
   exit /b 1
 )
+if not exist "build\icon.png" (
+  echo ERROR: build\icon.png was not generated.
+  pause
+  exit /b 1
+)
 
-echo [5/5] Packaging Windows Setup & Portable EXE...
+echo [6/6] Packaging Windows Setup & Portable EXEs...
 call npx electron-builder --win --x64
 if errorlevel 1 (
   echo ERROR: Windows EXE packaging failed. See log above.
@@ -81,7 +101,10 @@ if errorlevel 1 (
 )
 
 echo.
-echo Build succeeded! Run the new Setup EXE over your existing install to upgrade in place (all saved data is preserved).
-echo Opening release\ folder...
+echo Build succeeded! Generated EXEs in release\:
+dir /b release\*.exe
+echo.
+echo Note: Run the Setup EXE over an existing install to upgrade in place (all saved data is preserved).
+echo Portable EXEs run standalone and do not overwrite older portable EXE copies.
 if exist "release" start "" explorer "release"
 endlocal

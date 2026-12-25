@@ -253,7 +253,15 @@ const simulationPaths = generateToolpaths(simulatedPart, 10);
 assert.deepEqual(simulationPaths.find((path) => path.kind === "profile")?.points?.[0], [-5, -5], "outside part profile is offset by one tool radius");
 assert.deepEqual(simulationPaths.find((path) => path.kind === "cutout")?.points?.[0], [125, 25], "internal rectangular cutouts offset inward by one tool radius");
 const holeRingRadii = simulationPaths.filter((path) => path.kind === "hole").map((path) => path.radius);
-assert.deepEqual(holeRingRadii, [2, 5], "hole path clears inside-out at 30% step-over and finishes at cutter-compensated radius");
+assert.deepEqual(holeRingRadii, [5], "holes <= 2x tool diameter clear in a single cutter-compensated circular orbit");
+const largeHolePart: Part = {
+  ...simulatedPart,
+  holes: [{ x: 100, y: 50, dia: 26, depth: 12, kind: "shelf" }],
+};
+const largeHoleRadii = generateToolpaths(largeHolePart, 10)
+  .filter((path) => path.kind === "hole")
+  .map((path) => path.radius);
+assert.ok(largeHoleRadii.length >= 3 && largeHoleRadii[0] === 0 && largeHoleRadii[largeHoleRadii.length - 1] === 8, "holes > 2x tool diameter plunge center core first and step outward to compensated radius");
 assert.deepEqual(simulationPaths.find((path) => path.kind === "groove")?.points, [[25, 32.5], [75, 32.5]], "groove centerline compensates for end radius");
 const simulationSetup: ToolpathSetup = {
   stockWidth: 220,

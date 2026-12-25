@@ -7,14 +7,17 @@ directories:
   buildResources: build
 files:
   - dist/**/*
+  - "!dist/assets/aistudio/**/*"
   - electron/**/*
+  - build/icon.ico
+  - build/icon.png
   - package.json
 asar: true
 win:
   icon: build/icon.ico
-  signAndEditExecutable: false
+  signExecutable: false
   verifyUpdateCodeSignature: false
-  artifactName: "${productName}-${version}-win-${arch}.${ext}"
+  artifactName: "CNC-Cabinet-Designer-Pro-${version}-win-${arch}.${ext}"
   target:
     - target: nsis
       arch:
@@ -23,7 +26,7 @@ win:
       arch:
         - x64
 nsis:
-  artifactName: "${productName}-${version}-Setup-${arch}.${ext}"
+  artifactName: "CNC-Cabinet-Designer-Pro-${version}-Setup-${arch}.${ext}"
   oneClick: false
   perMachine: false
   allowToChangeInstallationDirectory: true
@@ -33,4 +36,4 @@ nsis:
   createStartMenuShortcut: true
   shortcutName: CNC Cabinet Designer Pro
 portable:
-  artifactName: "${productName}-${version}-Portable-${arch}.${ext}"
+  artifactName: "CNC-Cabinet-Designer-Pro-${version}-Portable-${arch}.${ext}"

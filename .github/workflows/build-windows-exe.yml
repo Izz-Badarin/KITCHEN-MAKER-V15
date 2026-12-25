@@ -12,13 +12,13 @@ on:
         type: boolean
         default: false
       run_tests:
-        description: "Run full 40-suite regression tests (adds ~3 min on Windows)"
+        description: "Run full 42-suite regression tests (adds ~3 min on Windows)"
         type: boolean
-        default: false
+        default: true
       allow_known_test_failures:
         description: "Continue packaging EXE if tests fail (reported in Release notes)"
         type: boolean
-        default: true
+        default: false
   push:
     branches:
       - main
@@ -57,7 +57,7 @@ jobs:
             ~\AppData\Local\npm-cache
             ~\AppData\Local\electron\Cache
             ~\AppData\Local\electron-builder\Cache
-          key: win-exe-${{ hashFiles('package.json') }}
+          key: win-exe-${{ hashFiles('package.json', 'package-lock.json') }}
           restore-keys: |
             win-exe-
 
@@ -86,35 +86,24 @@ jobs:
           "short_sha=$shortSha" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "release_tag=$releaseTag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
-          @{
-            version = $version
-            commit = $shortSha
-            builtAt = (Get-Date).ToUniversalTime().ToString("o")
-          } | ConvertTo-Json | Set-Content -Path "electron/build-info.json" -Encoding UTF8
-
-          $appVerPath = "src/lib/appVersion.ts"
-          if (Test-Path $appVerPath) {
-            $content = Get-Content $appVerPath -Raw
-            $updated = $content -replace 'export const APP_BUILD_COMMIT = "[^"]*";', "export const APP_BUILD_COMMIT = `"$shortSha`";"
-            Set-Content -Path $appVerPath -Value $updated -Encoding UTF8 -NoNewline
-          }
+          node scripts/stamp-build-info.mjs $shortSha
 
       - name: Type-check (strict TypeScript)
         run: npm run lint
 
       - name: Run regression test suite
         id: tests
-        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.run_tests == true)
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'push' || inputs.run_tests != false
         shell: pwsh
         run: |
           npm test
           if ($LASTEXITCODE -ne 0) {
             "status=failed" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-            if ("${{ inputs.allow_known_test_failures }}" -eq "false") {
-              exit $LASTEXITCODE
+            if ("${{ inputs.allow_known_test_failures }}" -eq "true") {
+              Write-Warning "Regression tests reported failures; continuing EXE build as requested and documenting in release notes."
+              exit 0
             }
-            Write-Warning "Regression tests reported failures; continuing EXE build as requested and documenting in release notes."
-            exit 0
+            exit $LASTEXITCODE
           }
           "status=passed" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 

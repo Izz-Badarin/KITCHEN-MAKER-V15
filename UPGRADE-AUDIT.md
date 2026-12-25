@@ -29,8 +29,24 @@ This checklist tracks real, verified items from inspecting the **CNC Cabinet Des
 - **[FIXED] Outdated offline documentation & dark-only PWA manifest** (*Docs & Polish*)
   - **Status**: Fixed — refreshed `README-OFFLINE.md` to match current caching/storage/EXE update behavior and aligned `public/manifest.webmanifest` and `index.html` theme colors with the warm studio light default (`#f1ede6` / `#a85b14`).
 
+- **[FIXED] 3 failing regression tests & 3 orphaned suites missing from `npm test`** (*Geometry & Quality*)
+  - `test:hardware` still expected legacy `55mm` kitchen last-drawer offset (`275` / `55` vs `45mm` default `265` / `45`), `test:cutouts` expected legacy multi-ring `[2, 5]` on holes `<= 2× tool diameter` (now single-orbit `[5]`), and `test:criticalUpgrade` expected side-cover `+8mm ovh` format on a `top-cover` (now `F8/B0`). In addition, `test:assembly`, `test:criticalUpgrade`, and `test:assemblyQa` were omitted from the master `npm test` script.
+  - **Status**: Fixed — updated stale test assertions (preserving single-orbit and adding multi-ring Ø26mm coverage), aligned UI placeholder fallbacks to `45mm`, and wired all 42 suites into `npm test`.
+
+- **[FIXED] Windows EXE missing icon/metadata, unused reference dumps & space-laden names** (*Build & Release*)
+  - `electron-builder.yml` omitted `build/icon.ico`/`build/icon.png` from runtime `files:`, copied 1.7 MB of `dist/assets/aistudio/` dev dumps into the EXE, set `signAndEditExecutable: false` (which skipped icon & version metadata embedding even when unsigned), and used spaces in installer filenames.
+  - **Status**: Fixed — bundled runtime icons, excluded `dist/assets/aistudio/**/*`, switched to `signExecutable: false` so icons/metadata are embedded while skipping code signing, and adopted clean hyphenated filenames.
+
+- **[FIXED] Electron 45 runtime bugs & load-error recovery** (*Desktop & Security*)
+  - `electron/main.cjs` used the deprecated positional `console-message` listener, reloaded the `data:text/html` error page on Reload click, triggered crash UI on non-main-frame or aborted loads, did not guard off-screen window restore coordinates, and allowed arbitrary `http/https` URLs in `setWindowOpenHandler`.
+  - **Status**: Fixed — migrated to structured `console-message` event details with legacy fallback, wired `cnc-retry://reload` to reload the real workspace, scoped `did-fail-load` to main-frame non-aborted errors, added display-bounds validation on window restore, guarded `spawn` errors during updates, and restricted `setWindowOpenHandler` to the official GitHub host allowlist.
+
+- **[FIXED] Local & CI Windows EXE builder hardening** (*Build & Release*)
+  - `build-windows-exe.bat` ran `npm install` after bumping version, lacked strict TypeScript validation, and used inline `node -e` quoting. `.github/workflows/build-windows-exe.yml` skipped tests by default and ignored failures.
+  - **Status**: Fixed — added cross-platform `scripts/stamp-build-info.mjs`, reordered `build-windows-exe.bat` with `npm run lint` and icon verification, and defaulted GitHub Actions CI to run all 42 suites and fail on regressions.
+
 - **[OPEN] Unsigned Windows executables trigger SmartScreen warnings** (*Desktop & Security*)
-  - `electron-builder.yml` sets `signAndEditExecutable: false`, so Windows may show an "Unknown publisher" warning when running downloaded EXEs.
+  - `electron-builder.yml` sets `signExecutable: false`, so Windows Defender SmartScreen may show an "Unknown publisher" warning when running downloaded EXEs.
   - **Next step**: Add a code-signing certificate via GitHub Actions secrets before distributing broadly outside your own shop PCs.
 
 - **[OPEN] Commit `package-lock.json` for deterministic CI installs** (*Build & Release*)
@@ -39,5 +55,5 @@ This checklist tracks real, verified items from inspecting the **CNC Cabinet Des
 ## Planned / Future
 
 - **[OPEN] Optional signed silent background auto-updater & macOS/Linux builds** (*Desktop & Security*)
-  - Today, updates run strictly on click from **Settings → Updates & Audit** (preserving 100% offline/plane-mode behavior) with SHA-256 verification and safe in-place Setup handoff.
+  - Today, updates run strictly on click from **Settings → Updates & Audit** (preserving 100% offline/plane-mode behavior) with SHA-256 verification and clear Setup vs. Portable handoff.
   - **Next step**: Consider `electron-updater` and macOS/Linux release targets if code signing is added later.

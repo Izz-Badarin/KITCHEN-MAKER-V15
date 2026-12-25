@@ -270,6 +270,7 @@ check("Test H: Assembly HTML report includes A3 landscape print rules, door styl
     gridCells: [{ cabinetId: cab.id, row: 0, col: 0 }],
     studioElements: [
       { id: "cv-top", kind: "top-cover", name: "Crown Cover", wall: "back", targetCabinetIds: [cab.id], overhangMm: 8, presentationOnly: true },
+      { id: "cv-side", kind: "side-cover-r", name: "Right End Panel", wall: "back", targetCabinetIds: [cab.id], overhangMm: 8, presentationOnly: true },
     ],
   };
   const multi = solveMultiWallAssembly(run, [cab], S);
@@ -283,7 +284,8 @@ check("Test H: Assembly HTML report includes A3 landscape print rules, door styl
   assert.ok(html.includes("DOOR STYLE"), "Cabinet schedule must include DOOR STYLE column");
   assert.ok(html.includes("Engraved MDF"), "Cabinet schedule must display resolved door style");
   assert.ok(html.includes("FIT / STYLE / ALIGNMENT"), "Studio schedule must include fit/alignment details");
-  assert.ok(html.includes("+8mm ovh"), "Studio schedule must show overhang readout");
+  assert.ok(html.includes("F8/B0"), "Studio schedule must show top-cover directional overhang readout");
+  assert.ok(html.includes("+8mm ovh"), "Studio schedule must show side-cover overhang readout");
 });
 
 // Test I: JSON serialization round-trip preserves all door style and Studio element settings
