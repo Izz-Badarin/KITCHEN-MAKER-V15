@@ -1,4 +1,4 @@
-import { Plus, RotateCcw, Save, Settings2, Palette, Trash2, MoveVertical, Sparkles, HardDrive, ShieldCheck, WifiOff, Download, Trash, Upload, Users as UsersIcon, UserRound, Search, X, ChevronDown, CircleCheck, CircleAlert, Wrench, Check, Pencil, Ruler, Tags, SlidersHorizontal } from "lucide-react";
+import { Plus, RotateCcw, Save, Settings2, Palette, Trash2, MoveVertical, Sparkles, HardDrive, ShieldCheck, WifiOff, Download, Trash, Upload, Users as UsersIcon, UserRound, Search, X, ChevronDown, CircleCheck, CircleAlert, Wrench, Check, Pencil, Ruler, Tags, SlidersHorizontal, GitBranch } from "lucide-react";
 import { useState, useEffect, useRef, type ChangeEvent, type FormEvent } from "react";
 import type { CncController, MachineToolProfile, MachineToolSlot, NewUserSetupParams, PlywoodMaterial, Settings, User } from "../types";
 import { DEFAULT_SETTINGS, DEFAULT_PLY_ID, AVAILABLE_DRAWER_DEPTHS, SETTINGS_META, defaultPlyMaterials, gapForCutBit, plyMaterialsOf, uid, SETTINGS_VERSION, updateSlideHolePattern, validateSettings } from "../lib/defaults";
@@ -12,6 +12,7 @@ import { DrawerHardwareCard } from "../components/DrawerHardwareCard";
 import { LabelTemplateDesigner } from "../components/LabelTemplateDesigner";
 import { ParametersPanel } from "../components/ParametersPanel";
 import { ShopStandardsModal } from "../components/ShopStandardsModal";
+import { UpdatesAuditCard } from "../components/UpdatesAuditCard";
 import { ATC_MM_PER_SECOND_TO_MM_PER_MINUTE, ATC_OPERATION_TOOLING_RULES_ID, ATC_T4_CUT_TOOL_NUMBER, ATC_TDB_GROUP_NOTES, ATC_TDB_TOOL_LIBRARY_ID, MIN_CNC_FEED_RATE, MIN_CNC_PLUNGE_RATE, createSyntecAtcProfile } from "../lib/atcTools";
 import { ARTCAM_TDB_TOOL_LIBRARY_ID, createArtcamTdbProfile, parseArtcamTdb, type ArtcamTdbGroup } from "../lib/artcamTdb";
 import { cncProgramFormatLabel } from "../lib/gcode";
@@ -87,6 +88,7 @@ export function SettingsTab({
   onCreateUser,
   onRenameUser,
   onDeleteUser,
+  focusUpdatesNonce,
 }: {
   settings: Settings;
   setSettings: (s: Settings) => void;
@@ -98,10 +100,16 @@ export function SettingsTab({
   onCreateUser?: (params: NewUserSetupParams | string, defaultMethodId?: string) => boolean | void;
   onRenameUser?: (id: string, name: string) => void;
   onDeleteUser?: (id: string) => void;
+  focusUpdatesNonce?: number;
 }) {
   const [patDepth, setPatDepth] = useState("50");
   const [search, setSearch] = useState("");
   const [activeSection, setActiveSection] = useState("build");
+  useEffect(() => {
+    if (focusUpdatesNonce && focusUpdatesNonce > 0) {
+      setActiveSection("updates");
+    }
+  }, [focusUpdatesNonce]);
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({ Materials: true });
   const [saveResult, setSaveResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [resetGroupArmed, setResetGroupArmed] = useState<string | null>(null);
@@ -124,6 +132,7 @@ export function SettingsTab({
     { id: "workshop", label: "Workshop", icon: <MoveVertical size={14} /> },
     { id: "labels", label: "Labels", icon: <Tags size={14} /> },
     ...(users ? [{ id: "accounts", label: "Users & storage", icon: <UsersIcon size={14} /> }] : []),
+    { id: "updates", label: "Updates & Audit", icon: <GitBranch size={14} /> },
   ];
 
   const save = () => {
@@ -1453,6 +1462,10 @@ export function SettingsTab({
       )}
 
       <div id="settings-storage" className="scroll-mt-24"><OfflineStoragePanel userId={activeUserId} onSaveCurrent={onSaveSettings} /></div>
+      </div>}
+
+      {activeSection === "updates" && <div id="settings-panel-updates" role="tabpanel" aria-labelledby="settings-tab-updates" tabIndex={0} className="space-y-3 focus:outline-none">
+        <UpdatesAuditCard />
       </div>}
       <ShopStandardsModal
         open={standardsOpen}

@@ -1,10 +1,36 @@
-const { contextBridge } = require("electron");
+const { contextBridge, ipcRenderer } = require("electron");
 
-const versionArg = process.argv.find((arg) => arg.startsWith("--cnc-app-version="));
-const version = versionArg ? versionArg.slice("--cnc-app-version=".length) : "11.0.0";
+const readArg = (prefix, fallback) => {
+  const hit = process.argv.find((arg) => arg.startsWith(prefix));
+  return hit ? hit.slice(prefix.length) : fallback;
+};
+
+const version = readArg("--cnc-app-version=", "11.0.0");
+const buildCommit = readArg("--cnc-build-commit=", "local");
+const isPortable = readArg("--cnc-is-portable=", "0") === "1";
 
 contextBridge.exposeInMainWorld("cncDesktop", {
   isDesktop: true,
   platform: process.platform,
   version,
+  buildCommit,
+  isPortable,
+  checkForUpdates: () => ipcRenderer.invoke("cnc:update:check"),
+  downloadUpdate: (payload) => ipcRenderer.invoke("cnc:update:download", payload),
+  cancelUpdateDownload: () => ipcRenderer.invoke("cnc:update:cancel"),
+  installUpdate: (payload) => ipcRenderer.invoke("cnc:update:install", payload),
+  openExternalSafe: (url) => ipcRenderer.invoke("cnc:open-external-safe", url),
+  showItemInFolder: (filePath) => ipcRenderer.invoke("cnc:show-item-in-folder", filePath),
+  onUpdateProgress: (cb) => {
+    if (typeof cb !== "function") return () => {};
+    const handler = (_event, data) => cb(data);
+    ipcRenderer.on("cnc:update:progress", handler);
+    return () => ipcRenderer.removeListener("cnc:update:progress", handler);
+  },
+  onOpenUpdatesRequested: (cb) => {
+    if (typeof cb !== "function") return () => {};
+    const handler = () => cb();
+    ipcRenderer.on("cnc:open-updates", handler);
+    return () => ipcRenderer.removeListener("cnc:open-updates", handler);
+  },
 });

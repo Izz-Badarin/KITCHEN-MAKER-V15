@@ -471,6 +471,7 @@ export default function App() {
 
   const [stage, setStage] = useState<StageId>("design");
   const [designView, setDesignView] = useState<DesignView>(boot.state.cabinets.length > 0 ? "studio" : "project");
+  const [focusUpdatesNonce, setFocusUpdatesNonce] = useState(0);
   const [layoutView, setLayoutView] = useState<LayoutView>("view3d");
   const [nestView, setNestView] = useState<NestView>("cut");
   const [camView, setCamView] = useState<CamView>("drill");
@@ -586,11 +587,17 @@ export default function App() {
       setUpdateAvailable(true);
     };
     window.addEventListener("cnc:sw-update", onSwUpdate);
+    const unsubOpenUpdates = window.cncDesktop?.onOpenUpdatesRequested?.(() => {
+      setStage("design");
+      setDesignView("settings");
+      setFocusUpdatesNonce((n) => n + 1);
+    });
     return () => {
       active = false;
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", onVis);
       window.removeEventListener("cnc:sw-update", onSwUpdate);
+      unsubOpenUpdates?.();
     };
   }, []);
 
@@ -3891,6 +3898,7 @@ export default function App() {
               onCreateUser={handleCreateUser}
               onRenameUser={handleRenameUser}
               onDeleteUser={handleDeleteUser}
+              focusUpdatesNonce={focusUpdatesNonce}
             />
           )}
 

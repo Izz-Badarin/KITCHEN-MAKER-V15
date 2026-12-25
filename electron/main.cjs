@@ -1,12 +1,49 @@
-const { app, BrowserWindow, Menu, dialog, shell } = require("electron");
+const { app, BrowserWindow, Menu, dialog, ipcMain, shell } = require("electron");
+const crypto = require("crypto");
 const fs = require("fs");
+const https = require("https");
 const path = require("path");
+const { spawn } = require("child_process");
 
 const isDev = !!process.env.ELECTRON_DEV_URL;
 const APP_TITLE = "CNC Cabinet Designer Pro";
 const BG_COLOR = "#f1f5f9";
+const GITHUB_REPO_SLUG = "Izz-Badarin/KITCHEN-MAKER-V15";
+const GITHUB_REPO_URL = `https://github.com/${GITHUB_REPO_SLUG}`;
+const GITHUB_RELEASES_URL = `${GITHUB_REPO_URL}/releases`;
+
+const ALLOWED_DOWNLOAD_HOSTS = new Set([
+  "github.com",
+  "api.github.com",
+  "objects.githubusercontent.com",
+  "release-assets.githubusercontent.com",
+]);
+
+const ALLOWED_EXTERNAL_HOSTS = new Set([
+  "github.com",
+]);
 
 let mainWindow = null;
+let activeDownloadReq = null;
+let activeDownloadCancelled = false;
+let lastDownloadedFilePath = null;
+
+function readBuildCommit() {
+  try {
+    const infoPath = path.join(__dirname, "build-info.json");
+    if (!fs.existsSync(infoPath)) return "local";
+    const parsed = JSON.parse(fs.readFileSync(infoPath, "utf8"));
+    return typeof parsed.commit === "string" && parsed.commit.trim()
+      ? parsed.commit.trim().slice(0, 12)
+      : "local";
+  } catch {
+    return "local";
+  }
+}
+
+function isPortableRuntime() {
+  return Boolean(process.env.PORTABLE_EXECUTABLE_DIR || process.env.PORTABLE_EXECUTABLE_FILE);
+}
 
 function getLogPath() {
   try {
@@ -60,6 +97,457 @@ function saveWindowState(win) {
   }
 }
 
+function isAllowedHost(rawUrl, allowSet) {
+  try {
+    const u = new URL(String(rawUrl));
+    return u.protocol === "https:" && allowSet.has(u.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+function sanitizeDownloadFileName(rawName) {
+  const base = path.basename(String(rawName || "CNC-Cabinet-Designer-Pro-Update.exe"));
+  const cleaned = base.replace(/[^a-zA-Z0-9._ -]/g, "_").trim();
+  if (!cleaned || !cleaned.toLowerCase().endsWith(".exe")) {
+    return "CNC-Cabinet-Designer-Pro-Update.exe";
+  }
+  return cleaned;
+}
+
+function classifyAsset(name) {
+  const lower = String(name || "").toLowerCase();
+  if (lower.includes("sha256") || lower.endsWith(".sha256")) return "checksums";
+  if (lower.endsWith(".exe") && lower.includes("portable")) return "portable";
+  if (lower.endsWith(".exe") && (lower.includes("setup") || lower.includes("installer"))) return "setup";
+  if (lower.endsWith(".exe")) return "setup";
+  return "other";
+}
+
+function normalizeVersion(raw) {
+  return String(raw || "").trim().replace(/^v/i, "");
+}
+
+function httpsGetBuffer(rawUrl, { timeoutMs = 12000, maxRedirects = 5, maxBytes = 2 * 1024 * 1024 } = {}) {
+  return new Promise((resolve, reject) => {
+    if (!isAllowedHost(rawUrl, ALLOWED_DOWNLOAD_HOSTS)) {
+      reject(new Error(`Blocked disallowed host for URL: ${rawUrl}`));
+      return;
+    }
+    const req = https.get(
+      rawUrl,
+      {
+        headers: {
+          "User-Agent": `CNC-Cabinet-Designer-Pro/${app.getVersion()}`,
+          Accept: "application/vnd.github+json",
+        },
+        timeout: timeoutMs,
+      },
+      (res) => {
+        const status = res.statusCode || 0;
+        if (status >= 300 && status < 400 && res.headers.location && maxRedirects > 0) {
+          res.resume();
+          const nextUrl = new URL(res.headers.location, rawUrl).toString();
+          httpsGetBuffer(nextUrl, { timeoutMs, maxRedirects: maxRedirects - 1, maxBytes })
+            .then(resolve)
+            .catch(reject);
+          return;
+        }
+        const chunks = [];
+        let received = 0;
+        res.on("data", (chunk) => {
+          received += chunk.length;
+          if (received > maxBytes) {
+            req.destroy(new Error("Response exceeded maximum allowed size."));
+            return;
+          }
+          chunks.push(chunk);
+        });
+        res.on("end", () => {
+          resolve({ status, buffer: Buffer.concat(chunks) });
+        });
+      },
+    );
+    req.on("timeout", () => req.destroy(new Error("Timed out connecting to GitHub.")));
+    req.on("error", reject);
+  });
+}
+
+function sendUpdateProgress(payload) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send("cnc:update:progress", payload);
+  }
+}
+
+function downloadFileWithProgress(rawUrl, destPath, { maxRedirects = 5, timeoutMs = 60000 } = {}) {
+  return new Promise((resolve, reject) => {
+    if (!isAllowedHost(rawUrl, ALLOWED_DOWNLOAD_HOSTS)) {
+      reject(new Error("Blocked download from untrusted host."));
+      return;
+    }
+    const req = https.get(
+      rawUrl,
+      {
+        headers: {
+          "User-Agent": `CNC-Cabinet-Designer-Pro/${app.getVersion()}`,
+          Accept: "application/octet-stream",
+        },
+        timeout: timeoutMs,
+      },
+      (res) => {
+        const status = res.statusCode || 0;
+        if (status >= 300 && status < 400 && res.headers.location && maxRedirects > 0) {
+          res.resume();
+          const nextUrl = new URL(res.headers.location, rawUrl).toString();
+          downloadFileWithProgress(nextUrl, destPath, { maxRedirects: maxRedirects - 1, timeoutMs })
+            .then(resolve)
+            .catch(reject);
+          return;
+        }
+        if (status < 200 || status >= 300) {
+          res.resume();
+          reject(new Error(`GitHub download failed with HTTP ${status}`));
+          return;
+        }
+
+        const totalBytes = Number(res.headers["content-length"] || 0);
+        let receivedBytes = 0;
+        const hash = crypto.createHash("sha256");
+        const out = fs.createWriteStream(destPath);
+        let lastEmit = 0;
+
+        res.on("data", (chunk) => {
+          if (activeDownloadCancelled) {
+            req.destroy(new Error("CANCELLED"));
+            return;
+          }
+          receivedBytes += chunk.length;
+          hash.update(chunk);
+          const now = Date.now();
+          if (now - lastEmit >= 120) {
+            lastEmit = now;
+            const percent = totalBytes > 0 ? Math.min(99, Math.round((receivedBytes / totalBytes) * 100)) : 0;
+            sendUpdateProgress({
+              phase: "downloading",
+              receivedBytes,
+              totalBytes,
+              percent,
+              fileName: path.basename(destPath),
+            });
+          }
+        });
+
+        out.on("error", (err) => {
+          req.destroy(err);
+        });
+
+        out.on("finish", () => {
+          out.close(() => {
+            if (activeDownloadCancelled) {
+              try { fs.unlinkSync(destPath); } catch {}
+              reject(new Error("CANCELLED"));
+              return;
+            }
+            resolve({ receivedBytes, totalBytes: totalBytes || receivedBytes, sha256: hash.digest("hex") });
+          });
+        });
+
+        res.on("error", (err) => {
+          out.destroy();
+          try { fs.unlinkSync(destPath); } catch {}
+          reject(err);
+        });
+
+        res.pipe(out);
+      },
+    );
+
+    activeDownloadReq = req;
+    req.on("timeout", () => req.destroy(new Error("Download timed out.")));
+    req.on("error", (err) => {
+      try { fs.unlinkSync(destPath); } catch {}
+      reject(err);
+    });
+  });
+}
+
+function parseSha256ForFile(text, fileName) {
+  const target = path.basename(fileName).toLowerCase();
+  const lines = String(text || "").split(/\r?\n/);
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) continue;
+    const match = line.match(/^([a-fA-F0-9]{64})\s+\*?(.+)$/);
+    if (!match) continue;
+    const entryName = path.basename(match[2].trim()).toLowerCase();
+    if (entryName === target) return match[1].toLowerCase();
+  }
+  return null;
+}
+
+function registerUpdateIpcHandlers() {
+  ipcMain.handle("cnc:open-external-safe", async (_event, url) => {
+    if (!isAllowedHost(url, ALLOWED_EXTERNAL_HOSTS) && !isAllowedHost(url, ALLOWED_DOWNLOAD_HOSTS)) {
+      return { ok: false, error: "Only official GitHub links can be opened." };
+    }
+    try {
+      await shell.openExternal(String(url));
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  });
+
+  ipcMain.handle("cnc:show-item-in-folder", async (_event, filePath) => {
+    if (typeof filePath !== "string" || !filePath || filePath !== lastDownloadedFilePath) {
+      return { ok: false };
+    }
+    if (!fs.existsSync(filePath)) return { ok: false };
+    shell.showItemInFolder(filePath);
+    return { ok: true };
+  });
+
+  ipcMain.handle("cnc:update:check", async () => {
+    const checkedAt = new Date().toISOString();
+    const currentVersion = app.getVersion();
+    const currentCommit = readBuildCommit();
+    const apiBase = `https://api.github.com/repos/${GITHUB_REPO_SLUG}`;
+
+    try {
+      const [releaseRes, commitsRes] = await Promise.all([
+        httpsGetBuffer(`${apiBase}/releases/latest`).catch(() => ({ status: 0, buffer: Buffer.alloc(0) })),
+        httpsGetBuffer(`${apiBase}/commits?sha=main&per_page=5`).catch(() => ({ status: 0, buffer: Buffer.alloc(0) })),
+      ]);
+
+      if (releaseRes.status === 0 && commitsRes.status === 0) {
+        return {
+          ok: false,
+          error: "Could not reach GitHub. Check your internet connection or plane mode.",
+          checkedAt,
+          currentVersion,
+          currentCommit,
+          hasRelease: false,
+          recentCommits: [],
+        };
+      }
+
+      if (releaseRes.status >= 400 && releaseRes.status !== 404 && commitsRes.status >= 400) {
+        return {
+          ok: false,
+          error: `GitHub returned HTTP ${releaseRes.status}.`,
+          checkedAt,
+          currentVersion,
+          currentCommit,
+          hasRelease: false,
+          recentCommits: [],
+        };
+      }
+
+      let release;
+      if (releaseRes.status >= 200 && releaseRes.status < 300) {
+        const raw = JSON.parse(releaseRes.buffer.toString("utf8"));
+        const tag = String(raw.tag_name || "").trim();
+        const assets = (Array.isArray(raw.assets) ? raw.assets : [])
+          .map((a) => ({
+            name: String(a.name || ""),
+            url: String(a.browser_download_url || ""),
+            size: Number(a.size || 0),
+            kind: classifyAsset(a.name),
+          }))
+          .filter((a) => a.name && a.url);
+        release = {
+          tag: tag || `v${currentVersion}`,
+          version: normalizeVersion(tag || currentVersion),
+          name: String(raw.name || tag || "Latest Release"),
+          url: String(raw.html_url || GITHUB_RELEASES_URL),
+          publishedAt: String(raw.published_at || raw.created_at || ""),
+          body: String(raw.body || ""),
+          prerelease: Boolean(raw.prerelease),
+          assets,
+        };
+      }
+
+      let recentCommits = [];
+      if (commitsRes.status >= 200 && commitsRes.status < 300) {
+        const rawCommits = JSON.parse(commitsRes.buffer.toString("utf8"));
+        if (Array.isArray(rawCommits)) {
+          recentCommits = rawCommits.slice(0, 5).map((c) => {
+            const sha = String(c.sha || "");
+            const msg = String(c.commit?.message || "").trim().split(/\r?\n/)[0] || "(no message)";
+            return {
+              sha,
+              shortSha: sha.slice(0, 7),
+              message: msg,
+              date: String(c.commit?.author?.date || ""),
+              author: String(c.commit?.author?.name || "Unknown"),
+              url: String(c.html_url || GITHUB_REPO_URL),
+            };
+          });
+        }
+      }
+
+      return {
+        ok: true,
+        checkedAt,
+        currentVersion,
+        currentCommit,
+        hasRelease: Boolean(release),
+        release,
+        mainHeadCommit: recentCommits[0],
+        recentCommits,
+      };
+    } catch (err) {
+      logDesktop("WARN", `Update check failed: ${err instanceof Error ? err.message : String(err)}`);
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : "Update check failed.",
+        checkedAt,
+        currentVersion,
+        currentCommit,
+        hasRelease: false,
+        recentCommits: [],
+      };
+    }
+  });
+
+  ipcMain.handle("cnc:update:cancel", async () => {
+    activeDownloadCancelled = true;
+    if (activeDownloadReq) {
+      try { activeDownloadReq.destroy(new Error("CANCELLED")); } catch {}
+      activeDownloadReq = null;
+    }
+    return { ok: true };
+  });
+
+  ipcMain.handle("cnc:update:download", async (_event, payload) => {
+    const assetUrl = String(payload?.assetUrl || "");
+    const checksumsUrl = payload?.checksumsUrl ? String(payload.checksumsUrl) : "";
+    const fileName = sanitizeDownloadFileName(payload?.fileName);
+
+    if (!isAllowedHost(assetUrl, ALLOWED_DOWNLOAD_HOSTS)) {
+      return {
+        phase: "error",
+        receivedBytes: 0,
+        totalBytes: 0,
+        percent: 0,
+        error: "Update URL is not an official GitHub Release host.",
+      };
+    }
+
+    const updatesDir = isPortableRuntime()
+      ? app.getPath("downloads")
+      : path.join(app.getPath("temp"), "cnc-cabinet-designer-updates");
+    fs.mkdirSync(updatesDir, { recursive: true });
+    const destPath = path.join(updatesDir, fileName);
+
+    activeDownloadCancelled = false;
+    try {
+      const downloaded = await downloadFileWithProgress(assetUrl, destPath);
+      activeDownloadReq = null;
+
+      if (downloaded.receivedBytes < 1024 * 1024) {
+        try { fs.unlinkSync(destPath); } catch {}
+        return {
+          phase: "error",
+          receivedBytes: downloaded.receivedBytes,
+          totalBytes: downloaded.totalBytes,
+          percent: 0,
+          error: "Downloaded file was unexpectedly small and was discarded for safety.",
+        };
+      }
+
+      let checksumStatus = "missing";
+      if (checksumsUrl && isAllowedHost(checksumsUrl, ALLOWED_DOWNLOAD_HOSTS)) {
+        sendUpdateProgress({
+          phase: "verifying",
+          receivedBytes: downloaded.receivedBytes,
+          totalBytes: downloaded.totalBytes,
+          percent: 99,
+          fileName,
+        });
+        try {
+          const sumRes = await httpsGetBuffer(checksumsUrl, { maxBytes: 256 * 1024 });
+          if (sumRes.status >= 200 && sumRes.status < 300) {
+            const expected = parseSha256ForFile(sumRes.buffer.toString("utf8"), fileName);
+            if (expected) {
+              if (expected !== downloaded.sha256.toLowerCase()) {
+                try { fs.unlinkSync(destPath); } catch {}
+                return {
+                  phase: "error",
+                  receivedBytes: downloaded.receivedBytes,
+                  totalBytes: downloaded.totalBytes,
+                  percent: 0,
+                  checksumStatus: "mismatch",
+                  error: "SHA-256 checksum mismatch. The download was removed for safety.",
+                };
+              }
+              checksumStatus = "verified";
+            }
+          }
+        } catch (err) {
+          logDesktop("WARN", `Checksum fetch failed: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+
+      lastDownloadedFilePath = destPath;
+      const done = {
+        phase: "ready",
+        receivedBytes: downloaded.receivedBytes,
+        totalBytes: downloaded.totalBytes,
+        percent: 100,
+        fileName,
+        filePath: destPath,
+        sha256: downloaded.sha256,
+        checksumStatus,
+      };
+      sendUpdateProgress(done);
+      logDesktop("INFO", `Downloaded update ${fileName} (${downloaded.receivedBytes} bytes, checksum=${checksumStatus})`);
+      return done;
+    } catch (err) {
+      activeDownloadReq = null;
+      if (err instanceof Error && err.message === "CANCELLED") {
+        const cancelled = { phase: "cancelled", receivedBytes: 0, totalBytes: 0, percent: 0, fileName };
+        sendUpdateProgress(cancelled);
+        return cancelled;
+      }
+      const failed = {
+        phase: "error",
+        receivedBytes: 0,
+        totalBytes: 0,
+        percent: 0,
+        fileName,
+        error: err instanceof Error ? err.message : "Download failed.",
+      };
+      sendUpdateProgress(failed);
+      logDesktop("ERROR", `Update download failed: ${failed.error}`);
+      return failed;
+    }
+  });
+
+  ipcMain.handle("cnc:update:install", async (_event, payload) => {
+    const filePath = String(payload?.filePath || "");
+    const mode = payload?.mode === "portable" ? "portable" : "setup";
+    if (!filePath || filePath !== lastDownloadedFilePath || !fs.existsSync(filePath)) {
+      return { ok: false, error: "Verified update file could not be found." };
+    }
+    try {
+      const child = spawn(filePath, [], {
+        detached: true,
+        stdio: "ignore",
+      });
+      child.unref();
+      if (mode === "setup") {
+        setTimeout(() => {
+          app.quit();
+        }, 450);
+      }
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  });
+}
+
 function buildErrorHtml(title, detail) {
   const esc = (s) =>
     String(s)
@@ -102,6 +590,7 @@ function showLoadFailure(win, title, detail) {
 }
 
 function buildAppMenu() {
+  const buildCommit = readBuildCommit();
   const template = [
     {
       label: "File",
@@ -146,6 +635,21 @@ function buildAppMenu() {
       label: "Help",
       submenu: [
         {
+          label: "Check & Update from GitHub...",
+          click: () => {
+            if (mainWindow && !mainWindow.isDestroyed()) {
+              mainWindow.webContents.send("cnc:open-updates");
+            }
+          },
+        },
+        {
+          label: "Open GitHub Releases",
+          click: () => {
+            shell.openExternal(GITHUB_RELEASES_URL).catch(() => {});
+          },
+        },
+        { type: "separator" },
+        {
           label: "Toggle Developer Tools",
           accelerator: "F12",
           click: () => mainWindow?.webContents.toggleDevTools(),
@@ -164,8 +668,8 @@ function buildAppMenu() {
             dialog.showMessageBox(mainWindow ?? undefined, {
               type: "info",
               title: `About ${APP_TITLE}`,
-              message: `${APP_TITLE} v${app.getVersion()}`,
-              detail: `Saved projects and settings folder:\n${app.getPath("userData")}\n\nTo upgrade, run the newer Setup EXE directly over this install. All saved data is preserved.`,
+              message: `${APP_TITLE} v${app.getVersion()} (${buildCommit})`,
+              detail: `Saved projects and settings folder:\n${app.getPath("userData")}\n\nTo upgrade, use Help → Check & Update from GitHub or run the newer Setup EXE directly over this install. All saved data is preserved.`,
               buttons: ["OK"],
             });
           },
@@ -178,6 +682,7 @@ function buildAppMenu() {
 
 function createMainWindow() {
   const state = loadWindowState();
+  const buildCommit = readBuildCommit();
   const iconCandidates = [
     path.join(__dirname, "..", "build", "icon.ico"),
     path.join(__dirname, "..", "build", "icon.png"),
@@ -198,7 +703,11 @@ function createMainWindow() {
     ...(iconPath ? { icon: iconPath } : {}),
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
-      additionalArguments: [`--cnc-app-version=${app.getVersion()}`],
+      additionalArguments: [
+        `--cnc-app-version=${app.getVersion()}`,
+        `--cnc-build-commit=${buildCommit}`,
+        `--cnc-is-portable=${isPortableRuntime() ? "1" : "0"}`,
+      ],
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
@@ -266,7 +775,7 @@ function createMainWindow() {
     });
   } else {
     const distIndex = path.join(__dirname, "..", "dist", "index.html");
-    logDesktop("INFO", `Loading offline bundle: ${distIndex} (v${app.getVersion()}, ${process.platform})`);
+    logDesktop("INFO", `Loading offline bundle: ${distIndex} (v${app.getVersion()}, ${buildCommit}, ${process.platform})`);
     if (!fs.existsSync(distIndex)) {
       showLoadFailure(
         mainWindow,
@@ -301,6 +810,7 @@ if (!gotLock) {
 
   app.whenReady().then(() => {
     app.setAppUserModelId("com.cncworkbench.cabinetdesigner");
+    registerUpdateIpcHandlers();
     buildAppMenu();
     createMainWindow();
 

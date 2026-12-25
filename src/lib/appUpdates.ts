@@ -1,0 +1,421 @@
+import {
+  APP_BUILD_COMMIT,
+  APP_VERSION,
+  GITHUB_RELEASES_URL,
+  GITHUB_REPO_SLUG,
+  GITHUB_REPO_URL,
+  OFFLINE_CACHE_VERSION,
+} from "./appVersion";
+import type { DesktopCommitSummary, DesktopReleaseCheckResult, DesktopUpdateAsset } from "../vite-env";
+
+export type UpdateCheckStatus =
+  | "idle"
+  | "checking"
+  | "up_to_date"
+  | "changes_on_main"
+  | "update_available"
+  | "error";
+
+export type AuditSeverity = "blocker" | "recommended" | "planned";
+export type AuditCategory =
+  | "Build & Release"
+  | "Geometry & Quality"
+  | "Desktop & Security"
+  | "Docs & Polish";
+
+export interface UpgradeAuditItem {
+  id: string;
+  title: string;
+  category: AuditCategory;
+  severity: AuditSeverity;
+  status: "open" | "fixed";
+  summary: string;
+  recommendation: string;
+}
+
+export const LAST_UPDATE_CHECK_KEY = "cnc-last-github-update-check";
+
+export const UPGRADE_AUDIT_ITEMS: UpgradeAuditItem[] = [
+  {
+    id: "geom-kitchen-slide-y",
+    title: "2 failing kitchen drawer slide-hole Y assertions",
+    category: "Geometry & Quality",
+    severity: "blocker",
+    status: "open",
+    summary:
+      "The geometry regression suite reports Bottom Kitchen slide-hole Y = [58.5, 198.5, 448.5] (expected 458.5) and Top Kitchen Y = [75, 215, 465] (expected 475) — a 10 mm difference on the rear hole.",
+    recommendation:
+      "Confirm the real workshop slide-hole spec before editing manufacturing output, then align the model or test expectation so CI passes cleanly.",
+  },
+  {
+    id: "ci-lockfile-cache",
+    title: "GitHub Actions npm cache without package-lock.json",
+    category: "Build & Release",
+    severity: "blocker",
+    status: "fixed",
+    summary:
+      "The original Windows EXE workflow enabled setup-node npm caching even though no package-lock.json is committed, which aborted cloud builds before installing packages.",
+    recommendation:
+      "Fixed in workflow by removing the broken lockfile cache flag and adding optional SHA-256 + GitHub Release publishing. Committing package-lock.json is recommended for faster reproducible builds.",
+  },
+  {
+    id: "ci-release-publishing",
+    title: "Setup & Portable EXE publishing on manual runs and tags",
+    category: "Build & Release",
+    severity: "recommended",
+    status: "fixed",
+    summary:
+      "Previously, EXE downloads were only attached to GitHub Releases on v* tags; manual runs and main branch pushes produced temporary expiring artifacts only.",
+    recommendation:
+      "Workflow now generates SHA256SUMS.txt, stamps the commit SHA, writes structured Upgrade Audit release notes, and attaches both Setup and Portable EXEs directly to GitHub Releases.",
+  },
+  {
+    id: "version-sync-script",
+    title: "Version bump script sync with in-app version badge",
+    category: "Build & Release",
+    severity: "recommended",
+    status: "fixed",
+    summary:
+      "scripts/bump-version.mjs previously updated package.json and public/sw.js without updating src/lib/appVersion.ts.",
+    recommendation:
+      "Updated bump-version.mjs to synchronize package.json, public/sw.js, and src/lib/appVersion.ts in lockstep.",
+  },
+  {
+    id: "exe-code-signing",
+    title: "Unsigned Windows executables trigger SmartScreen prompts",
+    category: "Desktop & Security",
+    severity: "recommended",
+    status: "open",
+    summary:
+      "electron-builder.yml disables executable code signing (signAndEditExecutable: false), so Windows Defender SmartScreen may warn users downloading new EXEs.",
+    recommendation:
+      "Add an EV/OV Windows code-signing certificate via GitHub Actions secrets when distributing broadly outside your own shop PCs.",
+  },
+  {
+    id: "desktop-sandbox-hardening",
+    title: "Electron renderer sandbox is currently disabled",
+    category: "Desktop & Security",
+    severity: "recommended",
+    status: "open",
+    summary:
+      "electron/main.cjs keeps contextIsolation: true and nodeIntegration: false, but sets sandbox: false for the renderer process.",
+    recommendation:
+      "Verify preload compatibility and migrate to sandbox: true in a future desktop security pass.",
+  },
+  {
+    id: "offline-docs-manifest-drift",
+    title: "Outdated offline docs & dark-only PWA manifest colors",
+    category: "Docs & Polish",
+    severity: "recommended",
+    status: "open",
+    summary:
+      "README-OFFLINE.md still mentions legacy v14 storage keys and v2 SW notes while the app uses cache v25, and manifest.webmanifest still uses dark #070b12 theme colors instead of the warm studio light default.",
+    recommendation:
+      "Refresh README-OFFLINE.md to match current cache/storage behavior and align manifest background/theme colors with the default theme.",
+  },
+  {
+    id: "package-lock-reproducibility",
+    title: "No package-lock.json committed for locked installs",
+    category: "Build & Release",
+    severity: "recommended",
+    status: "open",
+    summary:
+      "Without a committed package-lock.json, Windows CI uses npm install instead of deterministic npm ci, so dependency versions can drift between builds.",
+    recommendation:
+      "Run npm install locally once, verify the build and tests, and commit package-lock.json so CI can switch to npm ci with cache enabled.",
+  },
+  {
+    id: "signed-auto-updates",
+    title: "Optional silent background auto-updater & macOS/Linux builds",
+    category: "Desktop & Security",
+    severity: "planned",
+    status: "open",
+    summary:
+      "Current updates use an explicit on-click GitHub check with SHA-256 verification and manual launch — ideal for plane-mode workshops and unsigned builds.",
+    recommendation:
+      "If you add code signing later, consider optional electron-updater background checks and cross-platform builds (macOS/Linux).",
+  },
+];
+
+export function normalizeVersion(raw: string): string {
+  return String(raw || "").trim().replace(/^v/i, "");
+}
+
+/**
+ * Returns >0 if a > b, <0 if a < b, 0 if equal.
+ */
+export function compareSemver(aRaw: string, bRaw: string): number {
+  const parse = (v: string) => {
+    const clean = normalizeVersion(v).split("-")[0];
+    const parts = clean.split(".").map((n) => {
+      const parsed = Number.parseInt(n, 10);
+      return Number.isFinite(parsed) ? parsed : 0;
+    });
+    return [parts[0] ?? 0, parts[1] ?? 0, parts[2] ?? 0];
+  };
+  const a = parse(aRaw);
+  const b = parse(bRaw);
+  for (let i = 0; i < 3; i++) {
+    if (a[i] !== b[i]) return a[i] - b[i];
+  }
+  return 0;
+}
+
+export function classifyReleaseAsset(name: string): DesktopUpdateAsset["kind"] {
+  const lower = name.toLowerCase();
+  if (lower.includes("sha256") || lower.endsWith(".sha256")) return "checksums";
+  if (lower.endsWith(".exe") && lower.includes("portable")) return "portable";
+  if (lower.endsWith(".exe") && (lower.includes("setup") || lower.includes("installer"))) return "setup";
+  if (lower.endsWith(".exe")) return "setup";
+  return "other";
+}
+
+export function pickPreferredExeAsset(
+  assets: DesktopUpdateAsset[],
+  isPortable: boolean,
+): DesktopUpdateAsset | undefined {
+  if (isPortable) {
+    return assets.find((a) => a.kind === "portable") ?? assets.find((a) => a.kind === "setup");
+  }
+  return assets.find((a) => a.kind === "setup") ?? assets.find((a) => a.kind === "portable");
+}
+
+export function getInstalledVersionInfo(): {
+  version: string;
+  buildCommit: string;
+  isDesktop: boolean;
+  isPortable: boolean;
+  platform: string;
+} {
+  const bridge = typeof window !== "undefined" ? window.cncDesktop : undefined;
+  return {
+    version: bridge?.version || APP_VERSION,
+    buildCommit: bridge?.buildCommit || APP_BUILD_COMMIT,
+    isDesktop: Boolean(bridge?.isDesktop),
+    isPortable: Boolean(bridge?.isPortable),
+    platform: bridge?.platform || "web",
+  };
+}
+
+export function evaluateUpdateStatus(result: DesktopReleaseCheckResult): UpdateCheckStatus {
+  if (!result.ok) return "error";
+  if (result.hasRelease && result.release) {
+    const cmp = compareSemver(result.release.version, result.currentVersion);
+    if (cmp > 0) return "update_available";
+  }
+  const curSha = result.currentCommit.trim().toLowerCase();
+  const headSha = result.mainHeadCommit?.shortSha?.trim().toLowerCase() ?? "";
+  if (headSha && curSha && curSha !== "local" && curSha !== "dev" && !result.mainHeadCommit?.sha.toLowerCase().startsWith(curSha)) {
+    return "changes_on_main";
+  }
+  if ((curSha === "local" || curSha === "dev") && result.recentCommits.length > 0 && !result.hasRelease) {
+    return "changes_on_main";
+  }
+  return "up_to_date";
+}
+
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export function loadLastUpdateCheck(): string | null {
+  try {
+    return localStorage.getItem(LAST_UPDATE_CHECK_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function saveLastUpdateCheck(iso: string): void {
+  try {
+    localStorage.setItem(LAST_UPDATE_CHECK_KEY, iso);
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+async function fetchJsonWithTimeout(url: string, timeoutMs = 10000): Promise<{ ok: boolean; status: number; data?: unknown; error?: string }> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      method: "GET",
+      headers: { Accept: "application/vnd.github+json" },
+      signal: controller.signal,
+      cache: "no-store",
+    });
+    if (!res.ok) {
+      return { ok: false, status: res.status, error: `GitHub returned HTTP ${res.status}` };
+    }
+    const data = await res.json();
+    return { ok: true, status: res.status, data };
+  } catch (err) {
+    const msg =
+      err instanceof Error && err.name === "AbortError"
+        ? "Timed out connecting to GitHub."
+        : "Could not reach GitHub. Check your internet connection or plane mode.";
+    return { ok: false, status: 0, error: msg };
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+export function mapGitHubReleaseResponse(raw: Record<string, unknown>) {
+  const tag = String(raw.tag_name || "").trim();
+  const rawAssets = Array.isArray(raw.assets) ? raw.assets : [];
+  const assets: DesktopUpdateAsset[] = rawAssets
+    .map((entry) => {
+      const a = entry as Record<string, unknown>;
+      const name = String(a.name || "");
+      const url = String(a.browser_download_url || "");
+      const size = Number(a.size || 0);
+      return { name, url, size, kind: classifyReleaseAsset(name) };
+    })
+    .filter((a) => Boolean(a.name && a.url));
+
+  return {
+    tag: tag || `v${APP_VERSION}`,
+    version: normalizeVersion(tag || APP_VERSION),
+    name: String(raw.name || tag || "Latest Release"),
+    url: String(raw.html_url || GITHUB_RELEASES_URL),
+    publishedAt: String(raw.published_at || raw.created_at || ""),
+    body: String(raw.body || ""),
+    prerelease: Boolean(raw.prerelease),
+    assets,
+  };
+}
+
+export function mapGitHubCommitsResponse(raw: unknown): DesktopCommitSummary[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.slice(0, 5).map((entry) => {
+    const c = entry as Record<string, unknown>;
+    const commitObj = (c.commit as Record<string, unknown> | undefined) ?? {};
+    const authorObj = (commitObj.author as Record<string, unknown> | undefined) ?? {};
+    const sha = String(c.sha || "");
+    const messageFull = String(commitObj.message || "").trim();
+    const message = messageFull.split(/\r?\n/)[0] || "(no commit message)";
+    return {
+      sha,
+      shortSha: sha.slice(0, 7),
+      message,
+      date: String(authorObj.date || ""),
+      author: String(authorObj.name || "Unknown"),
+      url: String(c.html_url || GITHUB_REPO_URL),
+    };
+  });
+}
+
+/**
+ * Manual, on-click GitHub check for browser/PWA environments.
+ * Never called automatically on app load.
+ */
+export async function checkGitHubUpdatesWeb(): Promise<DesktopReleaseCheckResult> {
+  const installed = getInstalledVersionInfo();
+  const checkedAt = new Date().toISOString();
+  const apiBase = `https://api.github.com/repos/${GITHUB_REPO_SLUG}`;
+
+  const [releaseRes, commitsRes] = await Promise.all([
+    fetchJsonWithTimeout(`${apiBase}/releases/latest`),
+    fetchJsonWithTimeout(`${apiBase}/commits?sha=main&per_page=5`),
+  ]);
+
+  if (!releaseRes.ok && releaseRes.status !== 404 && !commitsRes.ok) {
+    return {
+      ok: false,
+      error: releaseRes.error || commitsRes.error || "Unable to reach GitHub.",
+      checkedAt,
+      currentVersion: installed.version,
+      currentCommit: installed.buildCommit,
+      hasRelease: false,
+      recentCommits: [],
+    };
+  }
+
+  const release =
+    releaseRes.ok && releaseRes.data && typeof releaseRes.data === "object"
+      ? mapGitHubReleaseResponse(releaseRes.data as Record<string, unknown>)
+      : undefined;
+
+  const recentCommits = commitsRes.ok ? mapGitHubCommitsResponse(commitsRes.data) : [];
+
+  return {
+    ok: true,
+    checkedAt,
+    currentVersion: installed.version,
+    currentCommit: installed.buildCommit,
+    hasRelease: Boolean(release),
+    release,
+    mainHeadCommit: recentCommits[0],
+    recentCommits,
+  };
+}
+
+export async function checkGitHubUpdates(): Promise<DesktopReleaseCheckResult> {
+  const bridge = typeof window !== "undefined" ? window.cncDesktop : undefined;
+  if (bridge?.isDesktop && typeof bridge.checkForUpdates === "function") {
+    return bridge.checkForUpdates();
+  }
+  return checkGitHubUpdatesWeb();
+}
+
+export function openGitHubUrlSafe(url: string): void {
+  const bridge = typeof window !== "undefined" ? window.cncDesktop : undefined;
+  if (bridge?.isDesktop && typeof bridge.openExternalSafe === "function") {
+    void bridge.openExternalSafe(url);
+    return;
+  }
+  try {
+    const a = document.createElement("a");
+    a.href = url;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  } catch {
+    window.location.href = url;
+  }
+}
+
+export function formatUpgradeAuditMarkdown(
+  items: UpgradeAuditItem[] = UPGRADE_AUDIT_ITEMS,
+  latestInfo?: DesktopReleaseCheckResult | null,
+): string {
+  const installed = getInstalledVersionInfo();
+  const lines: string[] = [
+    "# CNC Cabinet Designer Pro — Upgrade Audit",
+    "",
+    `- **Repository**: ${GITHUB_REPO_SLUG}`,
+    `- **Installed Version**: v${installed.version} (${installed.buildCommit})`,
+    `- **Offline Cache**: ${OFFLINE_CACHE_VERSION}`,
+    `- **Runtime**: ${installed.isDesktop ? `Desktop (${installed.isPortable ? "Portable" : "Installed"})` : "Browser / PWA"}`,
+  ];
+  if (latestInfo?.ok && latestInfo.release) {
+    lines.push(`- **Latest GitHub Release**: ${latestInfo.release.tag} (${latestInfo.release.publishedAt.slice(0, 10) || "unknown date"})`);
+  }
+  lines.push("");
+
+  const sections: { key: AuditSeverity; label: string }[] = [
+    { key: "blocker", label: "Blockers (Fix First)" },
+    { key: "recommended", label: "Recommended Upgrades" },
+    { key: "planned", label: "Planned / Future" },
+  ];
+
+  for (const section of sections) {
+    const group = items.filter((i) => i.severity === section.key);
+    if (!group.length) continue;
+    lines.push(`## ${section.label}`, "");
+    for (const item of group) {
+      const badge = item.status === "fixed" ? "[FIXED]" : "[OPEN]";
+      lines.push(`- **${badge} ${item.title}** (*${item.category}*)`);
+      lines.push(`  - ${item.summary}`);
+      lines.push(`  - Next step: ${item.recommendation}`);
+    }
+    lines.push("");
+  }
+
+  return lines.join("\n").trimEnd();
+}
