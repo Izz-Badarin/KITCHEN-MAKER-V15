@@ -1,0 +1,3067 @@
+# CRITICAL TASK: FIX AND PROFESSIONALIZE ASSEMBLY STUDIO
+
+## PROJECT CONTEXT
+
+My application already has a working cabinet designer
+and an Assembly Studio.
+
+However, Assembly Studio still contains serious
+geometry, positioning, rendering, and usability problems.
+
+Previous implementation attempts did not fully resolve
+these issues.
+
+I DO NOT WANT ANOTHER COSMETIC REDESIGN.
+
+I want you to inspect the actual implementation,
+identify the root causes, and fix the problems properly.
+
+The final result must feel like professional furniture
+assembly software, combining the usability of SketchUp
+with the cabinet assembly capabilities of Cabinet Vision.
+
+Do not rebuild the existing cabinet designer.
+
+==================================================
+1. FIX EXPLODED VIEW: HIDDEN BOTTOM PANELS
+==================================================
+
+CRITICAL BUG:
+
+When I activate Exploded View, some bottom panels
+are hidden, missing, or obscured.
+
+This makes it impossible to understand the complete
+cabinet construction.
+
+REQUIRED FIX:
+
+- Inspect the exploded-view transformation logic.
+- Verify that every cabinet panel is included.
+- Fix incorrect panel visibility.
+- Fix overlapping exploded components.
+- Fix depth-buffer and transparency problems.
+- Fix clipping planes and camera framing.
+- Check panel normals and rendering order.
+- Verify that bottom panels are not hidden
+  behind other components.
+
+Improve exploded-view behavior:
+
+- Separate components along logical assembly axes.
+- Give bottom panels enough clearance to be visible.
+- Avoid overlapping panels.
+- Keep panel identification labels readable.
+- Automatically adjust the camera to show all parts.
+
+Add:
+
+- Explode Distance slider.
+- Reset Exploded View.
+- Show/Hide Panel Labels.
+- Fit All Exploded Parts.
+- Rotate Exploded Assembly.
+
+IMPORTANT:
+
+Do not simply make every panel transparent.
+
+The exploded view must clearly show the real
+construction and location of every component.
+
+==================================================
+2. FIX DOOR POSITIONING IN ASSEMBLY STUDIO
+==================================================
+
+CRITICAL BUG:
+
+Doors added in Assembly Studio do not fit correctly
+against the front of the cabinets.
+
+They appear offset, floating, misaligned,
+or incorrectly positioned.
+
+REQUIRED FIX:
+
+Calculate door positions using the actual
+cabinet front plane.
+
+Support:
+
+- Overlay doors.
+- Inset doors.
+- Full-height doors.
+- Doors spanning multiple cabinet modules.
+
+Doors must:
+
+- Follow cabinet orientation.
+- Align correctly with the front surface.
+- Respect door thickness.
+- Respect configured clearances.
+- Fit the selected cabinet opening.
+- Update when cabinet dimensions change.
+
+Add professional controls:
+
+- Auto Fit Door.
+- Snap to Cabinet Front.
+- Fit to Selected Cabinet.
+- Fit to Selected Group.
+- Door Width.
+- Door Height.
+- Door Thickness.
+- Door Gap.
+- Overlay / Inset.
+- Horizontal Offset.
+- Vertical Offset.
+
+DEFAULT BEHAVIOR:
+
+When I select a cabinet and click "Add Door",
+the door must automatically fit its front.
+
+I should not need to manually correct
+the door position.
+
+==================================================
+3. FIX COVER PANELS
+==================================================
+
+CRITICAL BUG:
+
+Top and left cover panels do not fit correctly.
+
+Their positions, sizes, and alignment are unreliable.
+
+REQUIRED FIX:
+
+Implement accurate cover panel geometry.
+
+Support:
+
+- Left cover.
+- Right cover.
+- Top cover.
+- Bottom cover.
+- Back cover.
+- Filler panel.
+
+Every cover must have editable dimensions:
+
+- Width.
+- Height.
+- Depth.
+- Thickness.
+- Offset.
+- Overhang.
+- Reveal.
+
+Allow users to:
+
+- Enter exact dimensions in millimeters.
+- Automatically fit the cover to the cabinet.
+- Fit the cover to the entire assembly.
+- Align front.
+- Align back.
+- Align left.
+- Align right.
+- Reset dimensions to calculated defaults.
+
+EXAMPLE:
+
+Wardrobe dimensions:
+
+Width: 2400 mm
+Height: 2400 mm
+Depth: 600 mm
+
+TOP COVER:
+
+Default:
+Width = 2400 mm
+Depth = 600 mm
+
+LEFT COVER:
+
+Default:
+Height = 2400 mm
+Depth = 600 mm
+
+Thickness must be configurable.
+
+The system must calculate correct positions
+based on the chosen mounting method.
+
+Do not place covers using arbitrary offsets.
+
+==================================================
+4. PROFESSIONAL ASSEMBLY STUDIO UX
+==================================================
+
+Redesign the Assembly Studio workflow to be
+significantly easier and more intuitive.
+
+MAIN WORKSPACE:
+
+LEFT PANEL:
+- Cabinet groups.
+- Available cabinets.
+- Assembly structure.
+- Doors.
+- Cover panels.
+
+CENTER:
+- Large interactive 3D assembly viewport.
+- 2D front assembly grid.
+- Exploded view.
+- X-ray view.
+
+RIGHT PANEL:
+- Properties of selected object.
+- Dimensions.
+- Alignment.
+- Position.
+- Appearance.
+- Auto-fit controls.
+
+TOP TOOLBAR:
+- Add Cabinet.
+- Add Door.
+- Add Cover.
+- Align.
+- Explode.
+- X-ray.
+- Generate Drawings.
+
+BOTTOM STATUS:
+- Selected object.
+- Current dimensions.
+- Active operation.
+- Validation warnings.
+
+All controls must be clearly labeled.
+
+Avoid unnecessary menus and confusing settings.
+
+==================================================
+5. DIRECT OBJECT MANIPULATION
+==================================================
+
+Allow users to interact directly with the assembly.
+
+When selecting a cabinet, door, or cover:
+
+- Highlight the selected object.
+- Show relevant dimensions.
+- Show contextual editing controls.
+- Allow precise movement.
+- Allow direct dimension editing.
+
+Provide:
+
+- Smart snapping.
+- Alignment guides.
+- Clear selection feedback.
+- Undo/redo.
+- Keyboard shortcuts.
+- Contextual right-click actions.
+
+Use millimeters for all dimensions.
+
+==================================================
+6. REAL-TIME GEOMETRY UPDATES
+==================================================
+
+When a cabinet changes size:
+
+- Recalculate its assembly position.
+- Update neighboring cabinets.
+- Refit attached doors.
+- Refit associated covers.
+- Update exploded-view geometry.
+- Update total assembly dimensions.
+- Update technical drawings.
+
+Use one consistent coordinate system.
+
+Clearly define:
+
+- Cabinet local coordinates.
+- Assembly coordinates.
+- Wall-local coordinates.
+- World coordinates.
+
+Avoid mixing coordinate systems.
+
+==================================================
+7. VISUAL QUALITY
+==================================================
+
+Improve rendering quality.
+
+Requirements:
+
+- Correct panel visibility.
+- Accurate panel thickness.
+- Consistent lighting.
+- Clear material appearance.
+- Correct transparency.
+- Reliable camera framing.
+- No z-fighting.
+- No clipped components.
+- No floating doors.
+- No incorrectly positioned covers.
+
+Ensure the viewport remains responsive
+with large multi-cabinet assemblies.
+
+==================================================
+8. REQUIRED ACCEPTANCE TESTS
+==================================================
+
+TEST 1:
+Create a cabinet with bottom, top,
+sides, shelves, and drawers.
+
+Activate Exploded View.
+
+EXPECTED:
+Every component, including bottom panels,
+is visible and separated correctly.
+
+TEST 2:
+Rotate the exploded assembly 360 degrees.
+
+EXPECTED:
+No components disappear or become clipped.
+
+TEST 3:
+Create a wardrobe cabinet.
+
+Click "Add Door".
+
+EXPECTED:
+The door automatically fits the cabinet front.
+
+TEST 4:
+Resize the cabinet.
+
+EXPECTED:
+The attached door updates correctly.
+
+TEST 5:
+Create a six-cabinet wardrobe.
+
+Add a full-height assembly door.
+
+EXPECTED:
+The door fits the intended assembly opening.
+
+TEST 6:
+Add a top cover.
+
+EXPECTED:
+The cover fits the wardrobe width and depth.
+
+TEST 7:
+Add a left cover.
+
+EXPECTED:
+The cover fits the wardrobe height and depth.
+
+TEST 8:
+Manually change cover dimensions.
+
+EXPECTED:
+The 3D cover updates immediately.
+
+TEST 9:
+Create an L-shaped wardrobe.
+
+EXPECTED:
+Doors and covers align correctly
+with each cabinet's wall orientation.
+
+TEST 10:
+Save and reopen the project.
+
+EXPECTED:
+All door, cover, and exploded-view settings
+are preserved correctly.
+
+TEST 11:
+Generate technical drawings.
+
+EXPECTED:
+Doors, covers, and all cabinet components
+appear in the correct positions.
+
+TEST 12:
+Verify CNC, nesting, and cut-list data.
+
+EXPECTED:
+Presentation-only changes do not modify
+manufacturing output.
+
+==================================================
+9. MANDATORY VISUAL VERIFICATION
+==================================================
+
+Do not rely only on TypeScript compilation
+or automated unit tests.
+
+Run the actual application.
+
+Capture screenshots of:
+
+1. Complete cabinet in Solid View.
+2. Exploded View showing bottom panels.
+3. Door fitted correctly to cabinet front.
+4. Top cover correctly fitted.
+5. Left cover correctly fitted.
+6. Six-cabinet wardrobe assembly.
+7. L-shaped assembly with doors and covers.
+
+Inspect every screenshot.
+
+If any object is missing, floating, clipped,
+or incorrectly positioned, fix it.
+
+Do not mark the task complete without
+visual verification.
+
+==================================================
+10. IMPLEMENTATION APPROACH
+==================================================
+
+PHASE 1:
+Inspect the current implementation and identify
+the root causes of the reported bugs.
+
+PHASE 2:
+Fix exploded-view geometry and visibility.
+
+PHASE 3:
+Fix automatic door positioning.
+
+PHASE 4:
+Fix cover panel sizing and positioning.
+
+PHASE 5:
+Improve Assembly Studio interaction design.
+
+PHASE 6:
+Implement regression tests.
+
+PHASE 7:
+Perform actual visual verification.
+
+Preserve existing functionality throughout.
+
+==================================================
+FINAL OBJECTIVE
+==================================================
+
+Make Assembly Studio a professional,
+accurate, and intuitive furniture assembly tool.
+
+The user must be able to:
+
+- Assemble cabinets easily.
+- See every panel in Exploded View.
+- Add perfectly aligned doors automatically.
+- Add accurately fitted cover panels.
+- Edit cover dimensions directly.
+- Navigate and edit assemblies naturally.
+- Generate correct technical drawings.
+
+DO NOT REPORT COMPLETION BASED ONLY ON
+SUCCESSFUL BUILDS OR UNIT TESTS.
+
+THE FEATURE IS COMPLETE ONLY WHEN THE
+ACTUAL APPLICATION WORKS CORRECTLY.
+
+# CRITICAL DEVELOPMENT DIRECTIVE
+# ASSEMBLY STUDIO: FUNCTIONAL CORRECTIONS, UX REDESIGN
+# AND PROFESSIONAL CARPENTER DOCUMENTATION
+
+## PRIORITY: CRITICAL
+## STATUS: PREVIOUS IMPLEMENTATION NOT ACCEPTED
+
+The previous implementation of Assembly Studio
+does not meet the required professional standard.
+
+Although you reported successful compilation,
+passing tests, and completed functionality,
+several fundamental problems remain unresolved.
+
+The application is intended for professional
+cabinetmakers, carpenters, and furniture manufacturers.
+
+It must produce accurate assemblies and complete
+technical documentation suitable for workshop use.
+
+I DO NOT ACCEPT:
+
+- Superficial visual improvements.
+- Features that exist in code but do not work.
+- Incorrectly positioned cabinet components.
+- Missing panels in exploded views.
+- Doors floating in front of cabinets.
+- Covers that do not fit correctly.
+- Incomplete HTML or PDF documentation.
+- Small or unreadable dimensions.
+- Reports that require the carpenter to guess
+  measurements or assembly relationships.
+- Completion claims based only on passing builds.
+
+Your responsibility is to identify and resolve
+the underlying problems, not work around them.
+
+==================================================
+1. FIX EXPLODED VIEW COMPLETELY
+==================================================
+
+CURRENT PROBLEM:
+
+Bottom cabinet panels disappear, become hidden,
+or cannot be seen clearly in Exploded View.
+
+THIS IS NOT ACCEPTABLE.
+
+REQUIRED ACTION:
+
+Investigate the complete exploded-view system.
+
+Check:
+
+- Panel inclusion in the assembly hierarchy.
+- Component transformation calculations.
+- Explosion directions and distances.
+- Mesh visibility.
+- Rendering order.
+- Depth-buffer behavior.
+- Camera clipping.
+- Transparency.
+- Panel normals.
+- Overlapping components.
+
+REQUIRED RESULT:
+
+Every cabinet component must be visible and
+clearly identifiable in Exploded View.
+
+This includes:
+
+- Bottom panels.
+- Top panels.
+- Left and right side panels.
+- Shelves.
+- Vertical dividers.
+- Back panels.
+- Drawer components.
+- Toe kicks.
+- Other construction components.
+
+Implement intelligent explosion directions.
+
+Bottom panels must move into visible positions
+rather than becoming hidden beneath the assembly.
+
+Provide:
+
+- Explode Distance.
+- Fit All Components.
+- Component Labels.
+- Reset View.
+- Individual Component Highlighting.
+
+Do not consider this fixed until all components
+can be inspected from multiple camera angles.
+
+==================================================
+2. CORRECT DOOR POSITIONING
+==================================================
+
+CURRENT PROBLEM:
+
+Doors added in Assembly Studio do not align
+correctly with the cabinet fronts.
+
+Some appear floating, offset, or incorrectly sized.
+
+REQUIRED RESULT:
+
+When I select a cabinet and choose "Add Door",
+the application must automatically create a door
+that fits the selected cabinet correctly.
+
+The system must calculate:
+
+- Actual cabinet front plane.
+- Cabinet orientation.
+- Door width.
+- Door height.
+- Door thickness.
+- Door overlay or inset.
+- Required clearances.
+- Correct mounting position.
+
+Do not use arbitrary positioning offsets.
+
+Support:
+
+- Single doors.
+- Double doors.
+- Full-height wardrobe doors.
+- Doors spanning multiple cabinet modules.
+- Doors on different wall orientations.
+
+Add:
+
+- Auto Fit Door.
+- Fit to Selected Cabinet.
+- Fit to Selected Assembly.
+- Reset Door Position.
+- Editable Door Dimensions.
+- Overlay / Inset Settings.
+
+The default workflow must require minimal
+manual adjustment.
+
+If the cabinet is resized, attached doors
+must update automatically.
+
+==================================================
+3. FIX COVER PANEL GEOMETRY
+==================================================
+
+CURRENT PROBLEM:
+
+Top and left cover panels do not fit properly.
+
+Their dimensions and positioning are unreliable.
+
+REQUIRED RESULT:
+
+Cover panels must automatically fit the
+selected cabinet or complete assembly.
+
+Support:
+
+- Left cover.
+- Right cover.
+- Top cover.
+- Bottom cover.
+- Back cover.
+- Filler panels.
+
+Every cover must support precise editing of:
+
+- Width.
+- Height.
+- Depth.
+- Thickness.
+- Offset.
+- Overhang.
+- Reveal.
+
+All measurements must use millimeters.
+
+Provide:
+
+- Auto Fit.
+- Fit to Cabinet.
+- Fit to Assembly.
+- Flush Front.
+- Flush Back.
+- Custom Dimensions.
+
+When a cabinet changes size, automatically
+recalculate attached cover geometry.
+
+Never silently overwrite user-defined
+custom dimensions.
+
+==================================================
+4. REDESIGN ASSEMBLY STUDIO FOR PROFESSIONAL USE
+==================================================
+
+The current Assembly Studio workflow is not
+intuitive enough for professional cabinetmaking.
+
+Improve the actual user experience.
+
+A carpenter or furniture designer should be
+able to understand the interface without
+extensive instructions.
+
+REQUIRED WORKFLOW:
+
+1. Select existing cabinets or groups.
+2. Arrange cabinets into an assembly.
+3. Automatically calculate their positions.
+4. Add correctly fitted doors.
+5. Add correctly fitted covers.
+6. Review the assembly in 3D.
+7. Inspect internal construction.
+8. Generate complete assembly documentation.
+
+The interface must provide:
+
+- Clear selection feedback.
+- Direct object manipulation.
+- Smart snapping.
+- Editable dimensions.
+- Context-sensitive properties.
+- Undo and redo.
+- Reliable camera controls.
+- Easy access to Solid, X-Ray, and Exploded views.
+
+Reduce unnecessary clicks.
+
+Remove confusing or redundant controls.
+
+Do not add more settings to compensate
+for incorrect geometry calculations.
+
+Fix the underlying behavior first.
+
+==================================================
+5. COMPLETELY REWORK HTML ASSEMBLY REPORTS
+==================================================
+
+CRITICAL PROBLEM:
+
+The current generated HTML report is incomplete
+and not professional enough.
+
+It does not contain all the information a
+carpenter needs to physically assemble the
+cabinet or wardrobe.
+
+THIS MUST BE CORRECTED.
+
+The HTML report must become a complete,
+workshop-ready assembly manual.
+
+A carpenter should be able to use the report
+to understand:
+
+- What must be assembled.
+- Which panels belong together.
+- Where each component is positioned.
+- How components connect.
+- Which dimensions must be followed.
+- The correct assembly sequence.
+- The final expected result.
+
+The report must not require the carpenter
+to guess missing measurements.
+
+==================================================
+6. REQUIRED HTML REPORT CONTENT
+==================================================
+
+SECTION 1: PROJECT INFORMATION
+
+Include:
+
+- Project name.
+- Assembly or cabinet group name.
+- Cabinet identification.
+- Overall dimensions.
+- Material specifications.
+- Panel thicknesses.
+- Revision and generation date.
+
+SECTION 2: COMPLETE ASSEMBLY OVERVIEW
+
+Include:
+
+- Dimensioned 3D isometric view.
+- Dimensioned front elevation.
+- Dimensioned side elevation.
+- Dimensioned top view.
+- X-Ray internal construction view.
+- Exploded assembly view.
+
+All images must be clear, correctly framed,
+and large enough to read.
+
+SECTION 3: CABINET POSITIONING PLAN
+
+Show:
+
+- Every cabinet ID.
+- Cabinet width, height, and depth.
+- Position within the assembly.
+- Left/right relationships.
+- Above/below relationships.
+- Spacing between cabinets.
+- Front/back depth alignment.
+- Total assembly dimensions.
+
+SECTION 4: COMPLETE INTERNAL DIMENSIONS
+
+This section is mandatory.
+
+Show:
+
+- Shelf-to-shelf distances.
+- Shelf-to-bottom distances.
+- Shelf-to-top distances.
+- Divider-to-divider distances.
+- Internal compartment widths.
+- Internal compartment heights.
+- Drawer opening dimensions.
+- Door opening dimensions.
+- Panel thicknesses.
+- Back panel positions.
+- Toe-kick dimensions.
+
+Use actual geometry.
+
+Do not omit dimensions simply because
+they make the drawing crowded.
+
+Create additional detail views when necessary.
+
+SECTION 5: PANEL IDENTIFICATION
+
+Every construction panel must have a unique ID.
+
+Provide a panel schedule containing:
+
+- Panel ID.
+- Cabinet ID.
+- Component name.
+- Quantity.
+- Length.
+- Width.
+- Thickness.
+- Material.
+- Edge banding.
+- Construction orientation.
+
+Panel IDs must match the labels shown
+in exploded drawings.
+
+SECTION 6: EXPLODED CONSTRUCTION DRAWINGS
+
+Generate exploded views showing:
+
+- Every construction panel.
+- Clear panel identification.
+- Correct assembly relationships.
+- Visible bottom panels.
+- Component positioning.
+- Assembly orientation.
+
+Provide multiple exploded views when one
+camera angle cannot show every component.
+
+SECTION 7: STEP-BY-STEP ASSEMBLY INSTRUCTIONS
+
+Generate a clear assembly sequence.
+
+For example:
+
+STEP 1:
+Identify and prepare the cabinet panels.
+
+STEP 2:
+Position the bottom panel and side panels.
+
+STEP 3:
+Install internal dividers and fixed shelves.
+
+STEP 4:
+Install the top panel.
+
+STEP 5:
+Install the back panel.
+
+STEP 6:
+Install adjustable shelves and drawer systems.
+
+STEP 7:
+Install cabinet doors.
+
+STEP 8:
+Position and connect cabinet modules.
+
+STEP 9:
+Install cover and filler panels.
+
+STEP 10:
+Verify final dimensions and alignment.
+
+IMPORTANT:
+
+These are example steps only.
+
+Generate the actual assembly sequence using
+the cabinet's real construction configuration.
+
+Do not invent connector locations, drilling
+patterns, or hardware specifications.
+
+If required assembly information is missing,
+clearly identify it as "Not Specified".
+
+SECTION 8: DOORS AND COVERS
+
+Include:
+
+- Door identification.
+- Door dimensions.
+- Door positions.
+- Door opening direction, if defined.
+- Cover panel identification.
+- Cover dimensions.
+- Cover placement.
+- Overhangs and reveals.
+- Front/back alignment.
+
+Provide separate drawings showing:
+
+A. Assembly with doors and covers.
+
+B. Assembly without doors and covers.
+
+SECTION 9: FINAL ASSEMBLY CHECKLIST
+
+Provide a practical checklist for the carpenter.
+
+Include:
+
+- Verify overall width.
+- Verify overall height.
+- Verify overall depth.
+- Verify cabinet alignment.
+- Verify shelf positions.
+- Verify drawer clearances.
+- Verify door alignment.
+- Verify cover positioning.
+- Verify assembly completeness.
+
+==================================================
+7. IMPROVE PDF DOCUMENTATION
+==================================================
+
+The PDF report must contain the same essential
+technical information as the HTML report.
+
+Do not generate a shortened or incomplete
+version of the assembly documentation.
+
+Use:
+
+- Professional A3 drawing sheets.
+- Large technical views.
+- Readable dimension annotations.
+- Consistent drawing scales.
+- Clear panel labels.
+- High-quality 3D images.
+- Vector-based 2D drawings.
+
+If a drawing contains too many dimensions,
+split it across additional sheets.
+
+Never reduce dimensions until they become
+unreadable.
+
+The PDF must be suitable for printing
+and using directly in a workshop.
+
+==================================================
+8. AUTOMATIC VIEW GENERATION
+==================================================
+
+Improve automatic camera selection.
+
+For each assembly, generate the views
+necessary to explain its construction.
+
+Do not limit the output to one fixed
+isometric angle.
+
+Support:
+
+- Front.
+- Back.
+- Left.
+- Right.
+- Top.
+- Bottom.
+- Isometric.
+- X-Ray.
+- Exploded.
+
+For L-shaped and U-shaped assemblies,
+generate separate elevations for every
+wall containing cabinets.
+
+Every view must:
+
+- Fit the complete relevant geometry.
+- Include appropriate dimensions.
+- Avoid clipped components.
+- Avoid unreadable annotations.
+- Show the necessary construction details.
+
+==================================================
+9. MANDATORY ACCEPTANCE TESTS
+==================================================
+
+TEST 1: EXPLODED VIEW
+
+Create a cabinet with bottom, top, sides,
+shelves, drawers, and a back panel.
+
+EXPECTED:
+Every component is visible in Exploded View.
+
+TEST 2: DOOR FITTING
+
+Select a cabinet and add a door.
+
+EXPECTED:
+The door automatically fits the cabinet front
+without unwanted gaps or floating geometry.
+
+TEST 3: COVER FITTING
+
+Add top and left covers to a wardrobe.
+
+EXPECTED:
+Both covers fit the intended surfaces accurately.
+
+TEST 4: CUSTOM COVER DIMENSIONS
+
+Manually change cover dimensions.
+
+EXPECTED:
+The 3D geometry updates correctly and
+the custom dimensions are preserved.
+
+TEST 5: SIX-CABINET ASSEMBLY
+
+Create six cabinets in a 3-column,
+2-row wardrobe arrangement.
+
+EXPECTED:
+All cabinets are positioned correctly.
+
+TEST 6: COMPLETE HTML REPORT
+
+Generate an HTML assembly report.
+
+EXPECTED:
+The report contains all required sections,
+dimensions, panel IDs, and assembly information.
+
+TEST 7: ASSEMBLY INSTRUCTIONS
+
+Inspect the generated assembly sequence.
+
+EXPECTED:
+Instructions reflect the actual construction
+and do not invent missing hardware information.
+
+TEST 8: PDF REPORT
+
+Generate the same assembly as PDF.
+
+EXPECTED:
+All essential information is present,
+readable, and correctly scaled.
+
+TEST 9: MULTI-WALL ASSEMBLY
+
+Create an L-shaped wardrobe.
+
+EXPECTED:
+Separate wall elevations are generated.
+
+TEST 10: REGRESSION
+
+Verify existing:
+
+- Cabinet editing.
+- Parametric dimensions.
+- Cut lists.
+- CNC output.
+- Nesting.
+- Project storage.
+
+EXPECTED:
+No unintended manufacturing changes.
+
+==================================================
+10. REQUIRED IMPLEMENTATION PROCESS
+==================================================
+
+PHASE 1:
+Audit the existing implementation.
+
+Identify the root cause of every reported issue.
+
+PHASE 2:
+Fix exploded-view geometry.
+
+PHASE 3:
+Fix door and cover positioning.
+
+PHASE 4:
+Improve Assembly Studio usability.
+
+PHASE 5:
+Rebuild HTML assembly documentation.
+
+PHASE 6:
+Improve PDF drawing output.
+
+PHASE 7:
+Implement automated and visual tests.
+
+PHASE 8:
+Perform complete end-to-end verification.
+
+Do not skip phases.
+
+Do not claim that a feature is complete
+without testing the actual user workflow.
+
+==================================================
+11. FINAL DELIVERY REQUIREMENTS
+==================================================
+
+Provide:
+
+1. Summary of actual code changes.
+2. List of root causes identified.
+3. Screenshots showing corrected geometry.
+4. Complete sample HTML assembly report.
+5. Complete sample PDF assembly report.
+6. Automated test results.
+7. Visual verification results.
+8. Remaining limitations.
+
+If something is not implemented,
+state that clearly.
+
+If visual testing cannot be performed,
+do not claim visual verification.
+
+==================================================
+FINAL ACCEPTANCE STANDARD
+==================================================
+
+ASSEMBLY STUDIO IS NOT COMPLETE UNTIL:
+
+- Every panel is visible in Exploded View.
+- Doors fit cabinet fronts accurately.
+- Covers fit correctly with editable dimensions.
+- Assembly Studio is intuitive and efficient.
+- HTML reports contain complete assembly details.
+- PDF drawings are accurate and readable.
+- Carpenters can understand the assembly without
+  guessing dimensions or component relationships.
+- Existing manufacturing functionality is preserved.
+
+THE GOAL IS NOT TO PRODUCE MORE FEATURES.
+
+THE GOAL IS TO DELIVER A RELIABLE,
+PROFESSIONAL, WORKSHOP-READY SYSTEM.
+
+FIX THE EXISTING PROBLEMS COMPLETELY
+BEFORE REPORTING SUCCESS.
+
+My recommendation
+
+The HTML report should be treated as a digital assembly manual, not simply a collection of 3D screenshots.
+
+For your application, the ideal result is:
+
+Cabinet designer: Creates the individual cabinets.
+Assembly Studio: Combines cabinets into complete furniture.
+HTML report: Explains how to assemble the furniture.
+PDF report: Provides printable technical drawings and assembly instructions.
+CNC tab: Produces manufacturing operations separately.
+
+# P0 CRITICAL: ASSEMBLY STUDIO QUALITY RECOVERY
+# MANDATORY ENGINEERING CORRECTIONS
+# CARPENTER-READY TECHNICAL DOCUMENTATION
+
+## STATUS: PREVIOUS IMPLEMENTATION REJECTED
+
+The previous implementation does not meet the
+required quality standard.
+
+You have repeatedly reported successful implementation
+while fundamental problems remain unresolved.
+
+This is unacceptable for professional cabinet design
+and manufacturing software.
+
+The application is intended for real carpenters,
+cabinetmakers, furniture manufacturers, and installers.
+
+Incorrect geometry, missing components, incomplete
+dimensions, and misleading assembly documentation
+can cause expensive manufacturing mistakes.
+
+THIS TASK IS NOT A REQUEST FOR ANOTHER REDESIGN.
+
+IT IS A REQUIREMENT TO FIX THE EXISTING SYSTEM.
+
+Do not add unnecessary features.
+Do not replace working components.
+Do not hide bugs behind interface changes.
+Do not report success without evidence.
+
+==================================================
+1. NON-NEGOTIABLE ENGINEERING REQUIREMENTS
+==================================================
+
+The following issues must be resolved:
+
+P0-01: Missing bottom panels in Exploded View.
+
+P0-02: Incorrect Studio door positioning.
+
+P0-03: Incorrect top and side cover positioning.
+
+P0-04: Missing precise cover dimension controls.
+
+P0-05: Confusing Assembly Studio interactions.
+
+P0-06: Incomplete HTML assembly documentation.
+
+P0-07: Unreadable PDF technical dimensions.
+
+P0-08: Missing carpenter-ready assembly diagrams.
+
+P0-09: Inadequate visual verification.
+
+P0-10: Incorrect completion reporting.
+
+Every issue requires:
+
+1. Root-cause investigation.
+2. Correct implementation.
+3. Automated tests where applicable.
+4. Actual visual verification.
+5. Evidence of the corrected behavior.
+
+No issue may be marked resolved simply because
+the application compiles successfully.
+
+==================================================
+2. EXPLODED VIEW: FIX MISSING COMPONENTS
+==================================================
+
+CURRENT DEFECT:
+
+Bottom panels disappear or become hidden
+when the cabinet is exploded.
+
+REQUIRED RESULT:
+
+Every construction component must remain visible,
+identifiable, and correctly positioned.
+
+Inspect and correct:
+
+- Scene hierarchy.
+- Mesh visibility.
+- Exploded transformations.
+- Component separation.
+- Coordinate systems.
+- Depth-buffer behavior.
+- Camera clipping.
+- Transparency.
+- Rendering order.
+- Overlapping geometry.
+
+Implement logical explosion directions.
+
+Bottom panels must separate downward or outward
+when necessary to remain clearly visible.
+
+Provide:
+
+- Adjustable explosion distance.
+- Component identification labels.
+- Fit All Components.
+- Reset Exploded View.
+- Individual component highlighting.
+
+MANDATORY TEST:
+
+Create a cabinet containing:
+
+- Bottom panel.
+- Top panel.
+- Side panels.
+- Back panel.
+- Fixed shelves.
+- Adjustable shelves.
+- Vertical dividers.
+- Drawers.
+
+Explode the cabinet.
+
+EXPECTED:
+
+Every component must be visible and selectable.
+
+Rotate the view and verify that no component
+has disappeared or been incorrectly transformed.
+
+==================================================
+3. DOORS: FIX POSITIONING AT THE GEOMETRY LEVEL
+==================================================
+
+CURRENT DEFECT:
+
+Studio doors do not fit correctly against
+cabinet front surfaces.
+
+REQUIRED RESULT:
+
+Doors must automatically fit the selected
+cabinet or assembly opening.
+
+Calculate placement using:
+
+- Cabinet local coordinate system.
+- Actual front mounting plane.
+- Door dimensions.
+- Door thickness.
+- Overlay/inset configuration.
+- Required clearance.
+- Cabinet rotation.
+- Wall orientation.
+
+DO NOT USE ARBITRARY OFFSETS.
+
+Provide:
+
+- Add Door to Selected Cabinet.
+- Add Doors to Selected Group.
+- Auto Fit.
+- Reset Position.
+- Editable Width.
+- Editable Height.
+- Editable Thickness.
+- Editable Door Gap.
+- Overlay / Inset.
+
+Default behavior must be automatic.
+
+A user should select a cabinet, click Add Door,
+and receive a correctly positioned door.
+
+Manual adjustment must be optional.
+
+MANDATORY TEST:
+
+Create a cabinet measuring:
+
+800 × 2400 × 600 mm.
+
+Add a door.
+
+EXPECTED:
+
+The door aligns with the correct cabinet
+front mounting plane.
+
+No unintended gap.
+No floating geometry.
+No incorrect rotation.
+No cabinet intersection.
+
+Repeat for cabinets on rotated walls.
+
+==================================================
+4. COVER PANELS: COMPLETE GEOMETRY CORRECTION
+==================================================
+
+CURRENT DEFECT:
+
+Top and left cover panels do not fit accurately.
+
+REQUIRED RESULT:
+
+Cover panels must automatically fit the
+selected cabinet or complete assembly.
+
+Support:
+
+- Left cover.
+- Right cover.
+- Top cover.
+- Bottom cover.
+- Back cover.
+- Filler panel.
+
+Every cover must expose:
+
+- Width.
+- Height.
+- Depth.
+- Thickness.
+- Offset.
+- Reveal.
+- Overhang.
+- Alignment reference.
+
+Provide:
+
+- Auto Fit to Cabinet.
+- Auto Fit to Assembly.
+- Flush Front.
+- Flush Back.
+- Custom Dimensions.
+- Reset to Calculated Size.
+
+Use actual assembly geometry.
+
+Do not calculate cover positions using
+fixed arbitrary offsets.
+
+EXAMPLE:
+
+Wardrobe:
+
+Width: 2400 mm
+Height: 2400 mm
+Depth: 600 mm
+
+Top cover:
+
+Nominal length: 2400 mm
+Nominal depth: 600 mm
+
+Left cover:
+
+Nominal height: 2400 mm
+Nominal depth: 600 mm
+
+These are reference dimensions before applying
+the selected mounting, overlap, and thickness rules.
+
+MANDATORY TEST:
+
+Change cabinet dimensions.
+
+EXPECTED:
+
+Automatically fitted covers update correctly.
+
+Manually overridden dimensions remain preserved
+unless the user explicitly resets them.
+
+==================================================
+5. ASSEMBLY STUDIO: PROFESSIONAL UX CORRECTION
+==================================================
+
+The current workflow is not sufficiently intuitive.
+
+A carpenter must be able to create an assembly
+without understanding the internal data model.
+
+REQUIRED WORKFLOW:
+
+1. Select existing cabinets.
+2. Arrange cabinets.
+3. Automatically align them.
+4. Add correctly fitted doors.
+5. Add correctly fitted covers.
+6. Inspect the complete assembly.
+7. Generate technical documentation.
+
+Improve:
+
+- Object selection.
+- Drag-and-drop placement.
+- Smart snapping.
+- Dimension editing.
+- Alignment controls.
+- Contextual properties.
+- Camera navigation.
+- Undo/redo.
+- Visual feedback.
+
+Do not expose unnecessary technical settings
+during basic operations.
+
+Provide advanced controls only when needed.
+
+==================================================
+6. HTML REPORT: COMPLETE REBUILD OF CONTENT QUALITY
+==================================================
+
+CURRENT DEFECT:
+
+The HTML report does not contain sufficient
+information for a carpenter to assemble
+the furniture correctly.
+
+THIS IS A CRITICAL FUNCTIONAL FAILURE.
+
+The HTML report must become a complete
+digital workshop assembly manual.
+
+It must not be a collection of screenshots.
+
+It must explain the actual construction.
+
+REQUIRED CONTENT:
+
+A. Project identification.
+
+B. Complete cabinet and assembly dimensions.
+
+C. Cabinet positioning plan.
+
+D. Detailed internal dimensions.
+
+E. Panel identification schedule.
+
+F. Exploded construction drawings.
+
+G. Step-by-step assembly diagrams.
+
+H. Door and cover installation information.
+
+I. Material and edge-banding information.
+
+J. Hardware and connector information,
+   where defined by the existing project.
+
+K. Final assembly verification checklist.
+
+L. Technical notes and unresolved information.
+
+Every technical statement must derive from
+the actual project data.
+
+Never invent hardware or connector positions.
+
+If information is unavailable, mark it clearly:
+
+"NOT SPECIFIED - REQUIRES WORKSHOP CONFIRMATION"
+
+==================================================
+7. NEW MANDATORY FEATURE:
+CARPENTER-READY TECHNICAL DIAGRAM SYSTEM
+==================================================
+
+This is a critical requirement.
+
+Create a professional technical diagram generator
+specifically designed for workshop assembly.
+
+These must be REAL technical diagrams generated
+from the application's cabinet geometry.
+
+Do not use decorative illustrations.
+
+Do not use AI-generated images as substitutes
+for accurate manufacturing diagrams.
+
+--------------------------------------------------
+7.1 PANEL IDENTIFICATION DIAGRAM
+--------------------------------------------------
+
+Generate a diagram showing every cabinet component.
+
+Every component must have a unique identification.
+
+Example:
+
+C01-LS: Left side panel
+C01-RS: Right side panel
+C01-BT: Bottom panel
+C01-TP: Top panel
+C01-BK: Back panel
+C01-SH01: Shelf 1
+C01-SH02: Shelf 2
+C01-DV01: Vertical divider 1
+
+Use the actual project's component IDs where
+available and maintain a stable mapping.
+
+Show:
+
+- Component identification.
+- Component position.
+- Component orientation.
+- Component dimensions.
+- Material thickness.
+
+Labels must match the cut list.
+
+--------------------------------------------------
+7.2 DIMENSIONED CONSTRUCTION DIAGRAMS
+--------------------------------------------------
+
+Generate separate dimensioned diagrams showing:
+
+- Cabinet carcass construction.
+- Bottom panel placement.
+- Top panel placement.
+- Side panel relationships.
+- Fixed shelf positions.
+- Adjustable shelf positions.
+- Vertical divider positions.
+- Back panel installation position.
+- Drawer compartment dimensions.
+- Door opening dimensions.
+
+EVERY RELEVANT INTERNAL DIMENSION IS REQUIRED.
+
+Show:
+
+- Shelf-to-shelf clear distances.
+- Divider-to-divider clear distances.
+- Bottom-to-shelf clearances.
+- Top-to-shelf clearances.
+- Panel thickness.
+- Component offsets.
+- Overall dimensions.
+
+Avoid dimension overlap.
+
+Use multiple detail drawings when necessary.
+
+--------------------------------------------------
+7.3 STEP-BY-STEP ASSEMBLY DIAGRAMS
+--------------------------------------------------
+
+Generate a visual diagram for each assembly step.
+
+Each step must show:
+
+1. Components required.
+2. Their identification numbers.
+3. Starting positions.
+4. Final positions.
+5. Assembly direction.
+6. Relevant dimensions.
+7. Required hardware, if specified.
+8. A short, clear written instruction.
+
+Use arrows to show assembly direction.
+
+Use consistent component colors.
+
+Previously assembled components should appear
+in a neutral color.
+
+Components added during the current step
+should be highlighted.
+
+EXAMPLE:
+
+STEP 01:
+Position the bottom panel.
+
+STEP 02:
+Attach the left and right side panels.
+
+STEP 03:
+Install the internal vertical divider.
+
+STEP 04:
+Install fixed shelves.
+
+STEP 05:
+Install the top panel.
+
+STEP 06:
+Install the back panel.
+
+STEP 07:
+Install drawers and adjustable shelves.
+
+STEP 08:
+Install doors and cover panels.
+
+IMPORTANT:
+
+This is only an example sequence.
+
+Actual steps must follow the cabinet's
+real construction configuration.
+
+Do not invent connection details.
+
+--------------------------------------------------
+7.4 CABINET-TO-CABINET CONNECTION DIAGRAMS
+--------------------------------------------------
+
+For assemblies containing multiple cabinets,
+generate diagrams showing:
+
+- Which cabinet is beside another.
+- Which cabinet is above another.
+- Relative cabinet positions.
+- Horizontal alignment.
+- Vertical alignment.
+- Front/back depth alignment.
+- Gaps between cabinets.
+- Overall assembly dimensions.
+
+Show cabinet IDs clearly.
+
+For six-cabinet wardrobes, generate a complete
+positioning diagram before assembly instructions.
+
+Do not invent fastening methods.
+
+If cabinet-to-cabinet connectors are undefined,
+identify the connection as requiring confirmation.
+
+--------------------------------------------------
+7.5 DOOR INSTALLATION DIAGRAMS
+--------------------------------------------------
+
+Generate diagrams showing:
+
+- Door identification.
+- Door dimensions.
+- Door orientation.
+- Overlay or inset.
+- Door gaps.
+- Front mounting plane.
+- Handle position.
+- Door opening direction, if specified.
+
+Include front and side details where necessary.
+
+Do not invent hinge drilling locations.
+
+--------------------------------------------------
+7.6 COVER PANEL INSTALLATION DIAGRAMS
+--------------------------------------------------
+
+Generate diagrams for:
+
+- Left covers.
+- Right covers.
+- Top covers.
+- Bottom covers.
+- Fillers.
+
+Show:
+
+- Exact cover dimensions.
+- Panel thickness.
+- Mounting position.
+- Alignment reference.
+- Overhang.
+- Reveal.
+- Offset.
+- Relationship to adjacent cabinets.
+
+These diagrams must match the actual
+3D cover geometry exactly.
+
+--------------------------------------------------
+7.7 EXPLODED ASSEMBLY DIAGRAMS
+--------------------------------------------------
+
+Generate detailed exploded diagrams with:
+
+- Every component visible.
+- Bottom panels clearly shown.
+- Stable component labels.
+- Logical separation.
+- Assembly direction arrows.
+- Component identification legend.
+
+If one view is insufficient,
+generate additional views automatically.
+
+--------------------------------------------------
+7.8 CONSTRUCTION COLOR DIAGRAMS
+--------------------------------------------------
+
+Use the existing construction color system.
+
+Construction Color Mode must be ON by default.
+
+Clearly distinguish construction panel roles.
+
+Include a legend explaining the colors.
+
+Color must help carpenters understand
+how the cabinet is constructed.
+
+Provide a monochrome-friendly alternative
+using labels or line patterns.
+
+--------------------------------------------------
+7.9 DIAGRAM QUALITY REQUIREMENTS
+--------------------------------------------------
+
+All technical diagrams must:
+
+- Use actual parametric geometry.
+- Maintain accurate proportions.
+- Display readable dimensions.
+- Use consistent component IDs.
+- Avoid overlapping annotations.
+- Show correct panel thickness.
+- Include orientation references.
+- Use appropriate drawing scales.
+- Remain readable when printed.
+- Match the actual 3D assembly.
+
+Use vector SVG for technical line drawings
+where practical.
+
+Use real 3D geometry for exploded illustrations.
+
+Never estimate dimensions from screenshots.
+
+==================================================
+8. PDF REPORT: WORKSHOP PRINT QUALITY
+==================================================
+
+The PDF must contain the same essential
+assembly information as the HTML report.
+
+Generate professional multi-page drawing packs.
+
+Use A3 landscape by default for assemblies.
+
+Include:
+
+- Complete assembly overview.
+- Front, side, and top elevations.
+- Internal dimension diagrams.
+- Panel identification diagrams.
+- Exploded construction diagrams.
+- Step-by-step assembly diagrams.
+- Door installation details.
+- Cover installation details.
+- Panel schedule.
+- Assembly checklist.
+
+Use additional pages whenever necessary.
+
+DO NOT shrink drawings until dimensions
+become unreadable.
+
+Maintain correct drawing scales.
+
+Include:
+
+- Project name.
+- Assembly name.
+- Drawing number.
+- Sheet number.
+- Revision.
+- Units.
+- Scale.
+- Date.
+
+==================================================
+9. MANDATORY QUALITY GATES
+==================================================
+
+GATE 1: GEOMETRY
+
+All cabinet components, doors, and covers
+must be positioned correctly.
+
+GATE 2: VISUALIZATION
+
+No missing panels, clipping, floating geometry,
+or incorrect exploded transformations.
+
+GATE 3: DIMENSIONS
+
+All displayed dimensions must match the
+actual parametric geometry.
+
+GATE 4: DOCUMENTATION
+
+HTML and PDF reports must contain complete
+carpenter-ready assembly information.
+
+GATE 5: USABILITY
+
+The complete assembly workflow must be
+understandable without extensive training.
+
+GATE 6: REGRESSION
+
+Existing cabinet design, cut lists,
+nesting, and CNC output must remain correct.
+
+GATE 7: EVIDENCE
+
+Provide actual screenshots, sample reports,
+and executed test results.
+
+A gate cannot be marked PASS without evidence.
+
+==================================================
+10. REQUIRED END-TO-END ACCEPTANCE TEST
+==================================================
+
+Create a wardrobe using six cabinets.
+
+Arrangement:
+
+Three cabinets on the bottom row.
+Three cabinets on the top row.
+
+Include:
+
+- Different cabinet depths.
+- Shelves.
+- Vertical dividers.
+- Drawers.
+- Doors.
+- Top cover.
+- Left cover.
+- Back panels.
+
+Perform the following:
+
+1. Arrange all six cabinets.
+2. Verify their spatial relationships.
+3. Verify depth alignment.
+4. Add doors automatically.
+5. Add correctly sized covers.
+6. Activate Exploded View.
+7. Confirm every panel is visible.
+8. Generate the HTML assembly manual.
+9. Generate the PDF drawing pack.
+10. Verify every panel ID.
+11. Verify internal dimensions.
+12. Verify assembly diagrams.
+13. Verify door and cover diagrams.
+14. Save and reopen the project.
+15. Verify CNC and cut-list data.
+
+EXPECTED RESULT:
+
+The carpenter receives a complete,
+accurate, understandable assembly package.
+
+No missing panels.
+No incorrect door positions.
+No incorrect cover dimensions.
+No missing essential measurements.
+No unreadable diagrams.
+No invented manufacturing instructions.
+
+==================================================
+11. REQUIRED FINAL DELIVERY
+==================================================
+
+Provide:
+
+1. Root-cause report for every P0 defect.
+2. List of modified source files.
+3. Explanation of geometry corrections.
+4. Screenshots of corrected exploded views.
+5. Screenshots of correctly fitted doors.
+6. Screenshots of correctly fitted covers.
+7. Complete sample HTML assembly manual.
+8. Complete sample PDF drawing pack.
+9. Sample step-by-step assembly diagrams.
+10. Automated test results.
+11. Visual verification results.
+12. Remaining limitations and blockers.
+
+For every acceptance requirement, report:
+
+PASS
+FAIL
+BLOCKED
+NOT VERIFIED
+
+Do not report PASS without supporting evidence.
+
+==================================================
+12. FINAL ACCEPTANCE POLICY
+==================================================
+
+THE IMPLEMENTATION WILL BE REJECTED IF:
+
+- Bottom panels remain hidden.
+- Doors remain incorrectly positioned.
+- Covers remain incorrectly sized.
+- Internal dimensions are missing.
+- Assembly diagrams are incomplete.
+- Component IDs do not match the cut list.
+- HTML documentation is insufficient.
+- PDF drawings are unreadable.
+- Existing CNC functionality is damaged.
+- Visual verification is not performed.
+- Completion claims are unsupported.
+
+DO NOT REPEAT THE PREVIOUS MISTAKE OF
+REPORTING FEATURES AS COMPLETE WITHOUT
+VERIFYING THEIR ACTUAL BEHAVIOR.
+
+THE GOAL IS NOT TO PASS A BUILD.
+
+THE GOAL IS TO DELIVER PROFESSIONAL,
+RELIABLE, CARPENTER-READY SOFTWARE.
+
+DO NOT DECLARE THIS TASK COMPLETE UNTIL
+ALL CRITICAL QUALITY GATES HAVE PASSED.
+
+One additional requirement I strongly recommend
+
+Tell the agent to implement a Workshop Documentation Completeness Check.
+
+Before exporting HTML or PDF, the application should verify that the assembly package includes:
+
+Every cabinet and panel ID
+Complete panel dimensions
+All relevant internal dimensions
+Exploded construction diagrams
+Cabinet positioning diagrams
+Door and cover dimensions
+Assembly steps
+Material specifications
+Any required but unspecified hardware information
+
+If something is missing, the report should clearly identify it rather than silently omit it.
+
+What makes this version stronger: It introduces explicit P0 defects, mandatory carpenter-ready diagrams, measurable quality gates, and an evidence-based acceptance policy. The agent must demonstrate that a carpenter can actually use the documentation to assemble the furniture, not merely that the application can generate a report.
+
+# P0 CRITICAL: ASSEMBLY STUDIO QUALITY RECOVERY
+
+## STATUS: IMPLEMENTATION NOT ACCEPTED
+
+The previous implementation remains incomplete.
+
+Do not report success based only on compilation,
+unit tests, or the existence of UI controls.
+
+Fix the actual application and verify the results.
+
+DO NOT rebuild the cabinet designer.
+DO NOT break CNC, nesting, cut lists, or project data.
+DO NOT add cosmetic features before fixing defects.
+
+==================================================
+1. FIX CRITICAL GEOMETRY DEFECTS
+==================================================
+
+A. EXPLODED VIEW
+
+Bottom panels are missing or hidden.
+
+Fix mesh visibility, explosion transforms,
+overlapping geometry, camera clipping,
+and rendering order.
+
+REQUIRED:
+- Every panel must remain visible and identifiable.
+- Bottom panels must be clearly exposed.
+- Components must separate logically.
+- Add Fit All, Reset, and Explode Distance controls.
+- Panel IDs must match the cut list.
+
+B. DOOR POSITIONING
+
+Doors do not fit cabinet fronts correctly.
+
+REQUIRED:
+- Calculate placement from actual cabinet geometry.
+- Respect front plane, thickness, overlay/inset,
+  orientation, and configured clearances.
+- Automatically fit doors to selected cabinets.
+- Support single and multi-cabinet doors.
+- Update doors when cabinets resize.
+- No unintended gaps, floating doors, or intersections.
+
+C. COVER PANELS
+
+Top and side covers do not fit correctly.
+
+REQUIRED:
+- Auto-fit covers to cabinets or assemblies.
+- Editable width, height, depth, and thickness.
+- Editable offsets, overhangs, and reveals.
+- Flush-front and flush-back alignment.
+- Correct positioning on rotated walls.
+- Preserve manually entered dimensions.
+
+==================================================
+2. PROFESSIONAL ASSEMBLY STUDIO UX
+==================================================
+
+Make the workflow simple:
+
+Select Cabinets
+→ Arrange
+→ Add Doors
+→ Add Covers
+→ Inspect 3D
+→ Generate Documentation
+
+Provide:
+
+- Direct object selection.
+- Smart snapping.
+- Automatic fitting.
+- Editable dimensions.
+- Context-sensitive properties.
+- Undo/redo.
+- Clear validation messages.
+- Reliable camera controls.
+
+Users must not need to manually correct
+normal door or cover placement.
+
+==================================================
+3. CARPENTER-READY TECHNICAL DIAGRAMS
+==================================================
+
+Generate accurate diagrams from real geometry.
+
+MANDATORY DIAGRAMS:
+
+1. Complete dimensioned assembly overview.
+2. Front, side, and top elevations.
+3. Individual cabinet construction diagrams.
+4. Internal shelf and divider dimension diagrams.
+5. Panel identification diagrams.
+6. Exploded assembly diagrams.
+7. Step-by-step assembly diagrams.
+8. Cabinet-to-cabinet positioning diagrams.
+9. Door installation diagrams.
+10. Cover panel installation diagrams.
+
+Each diagram must include:
+
+- Relevant component IDs.
+- Accurate dimensions in millimeters.
+- Clear orientation.
+- Readable labels.
+- Correct construction relationships.
+- Assembly direction arrows where applicable.
+
+All panel IDs must match the actual cut list.
+
+Never invent hardware or connection details.
+
+==================================================
+4. MEASURABLE DIAGRAM ACCEPTANCE CRITERIA
+==================================================
+
+A. COMPONENT COVERAGE
+
+100% of actual construction panels must appear
+in the panel schedule.
+
+100% of panel IDs must be traceable between
+the model, cut list, and relevant diagrams.
+
+No duplicated or missing component IDs.
+
+B. DIMENSION ACCURACY
+
+All dimensions must come from parametric geometry.
+
+Displayed dimensions must match source geometry
+within 0.1 mm, accounting for display rounding.
+
+Verify:
+
+- Overall dimensions.
+- Panel dimensions.
+- Shelf spacing.
+- Divider spacing.
+- Drawer openings.
+- Door positions.
+- Cover dimensions.
+
+C. DIAGRAM READABILITY
+
+For printed A3 drawings:
+
+- Dimension text height: minimum 3.0 mm.
+- Component labels: minimum 3.5 mm.
+- Primary geometry lines: minimum 0.25 mm.
+- No overlapping dimension text.
+- No clipped geometry or annotations.
+- Every drawing must state its scale.
+
+Use additional sheets instead of shrinking
+drawings below these limits.
+
+D. EXPLODED VIEW
+
+100% of construction components must be
+included and individually identifiable.
+
+Bottom panels must be visible.
+
+No component may disappear due to incorrect
+transforms, clipping, or rendering settings.
+
+Generate additional views if one angle
+cannot show every component clearly.
+
+E. ASSEMBLY STEPS
+
+Every assembly step must identify:
+
+- Required components.
+- Component IDs.
+- Placement direction.
+- Final position.
+- Relevant dimensions.
+- Required hardware, if specified.
+
+Every component must be accounted for in
+the assembly sequence or explicitly identified
+as preassembled or installed separately.
+
+F. VIEW COVERAGE
+
+Generate front, side, top, and isometric views.
+
+For L-shaped or U-shaped assemblies,
+generate one front elevation per occupied wall.
+
+All important internal construction details
+must appear in at least one appropriate view.
+
+==================================================
+5. MANDATORY DOCUMENTATION COMPLETENESS CHECKER
+==================================================
+
+Implement an automatic completeness checker
+before HTML or PDF export.
+
+The checker must validate:
+
+[ ] Project and assembly identification.
+[ ] Every cabinet is represented.
+[ ] Every construction panel has a unique ID.
+[ ] Panel IDs match the cut list.
+[ ] Panel quantities are correct.
+[ ] Panel dimensions are available.
+[ ] Materials and thicknesses are specified.
+[ ] Edge banding is documented where applicable.
+[ ] Overall dimensions are included.
+[ ] Internal shelf spacing is dimensioned.
+[ ] Divider spacing is dimensioned.
+[ ] Drawer openings are dimensioned.
+[ ] Cabinet positions are documented.
+[ ] Front/back depth alignment is documented.
+[ ] Door dimensions and positions are included.
+[ ] Cover dimensions and positions are included.
+[ ] Exploded diagrams include all components.
+[ ] Assembly steps cover all components.
+[ ] Required wall elevations are included.
+[ ] Hardware specifications are documented
+    when defined in the project.
+[ ] All drawings are readable and correctly scaled.
+[ ] No dimensions or annotations are clipped.
+
+CHECKER RESULTS:
+
+PASS:
+Requirement is satisfied.
+
+WARNING:
+Optional or unspecified information requires review.
+
+FAIL:
+Required information is missing or inconsistent.
+
+EXPORT RULES:
+
+- FAIL blocks the "Workshop-Ready" export.
+- WARNING allows draft export with visible notices.
+- PASS allows the report to be marked "Workshop-Ready".
+- Draft exports must be clearly watermarked "DRAFT".
+- Never silently omit missing manufacturing information.
+- Never invent connector or hardware specifications.
+
+Provide a clickable validation report showing
+which cabinet, panel, drawing, or step needs attention.
+
+Re-run validation after geometry or assembly changes.
+
+==================================================
+6. HTML AND PDF REPORT REQUIREMENTS
+==================================================
+
+HTML must function as a complete digital
+carpenter assembly manual.
+
+PDF must contain the same essential information
+in professional printable sheets.
+
+Include:
+
+- Project information.
+- Assembly overview.
+- Complete dimensions.
+- Panel schedule.
+- Material and edge-banding details.
+- Construction diagrams.
+- Exploded diagrams.
+- Step-by-step assembly instructions.
+- Door and cover installation diagrams.
+- Final assembly checklist.
+- Completeness-check results.
+
+Use:
+
+- Vector technical drawings where practical.
+- High-resolution 3D views.
+- A3 landscape sheets for assemblies.
+- Clear dimension hierarchy.
+- Automatic page layout.
+- Additional detail sheets when necessary.
+
+Do not export unreadable screenshots
+as substitutes for technical drawings.
+
+==================================================
+7. REQUIRED END-TO-END TEST
+==================================================
+
+Create a six-cabinet wardrobe:
+
+- Three cabinets on the bottom row.
+- Three cabinets on the top row.
+- Different cabinet depths.
+- Shelves and dividers.
+- Drawers.
+- Doors.
+- Top and left covers.
+- Back panels.
+
+VERIFY:
+
+1. All six cabinets align correctly.
+2. Doors automatically fit their fronts.
+3. Covers fit and accept custom dimensions.
+4. Exploded View shows every panel.
+5. Every panel ID matches the cut list.
+6. All internal dimensions are correct.
+7. Assembly steps cover all components.
+8. HTML contains complete assembly instructions.
+9. PDF drawings meet readability requirements.
+10. Completeness Checker detects missing data.
+11. Invalid documentation cannot be marked ready.
+12. Existing CNC and nesting output remains unchanged.
+
+Also test:
+
+- Individual cabinets.
+- L-shaped assemblies.
+- U-shaped assemblies.
+- Save/reopen.
+- Cabinet resizing.
+- Undo/redo.
+
+==================================================
+8. MANDATORY DELIVERY EVIDENCE
+==================================================
+
+Provide:
+
+1. Root causes and fixes for each defect.
+2. Modified source files.
+3. Screenshots of corrected exploded views.
+4. Screenshots of correctly fitted doors and covers.
+5. Complete sample HTML assembly manual.
+6. Complete sample PDF drawing pack.
+7. Sample carpenter-ready diagrams.
+8. Completeness-check results.
+9. Automated test results.
+10. Actual UI verification results.
+11. Remaining limitations.
+
+For every requirement report:
+
+PASS / FAIL / BLOCKED / NOT VERIFIED
+
+Do not mark PASS without executing the test.
+
+==================================================
+9. FINAL ACCEPTANCE POLICY
+==================================================
+
+The implementation is REJECTED if:
+
+- Bottom panels remain hidden.
+- Doors or covers are incorrectly positioned.
+- Panel IDs are inconsistent.
+- Required dimensions are missing.
+- Assembly diagrams are incomplete.
+- HTML reports lack assembly instructions.
+- PDF dimensions are unreadable.
+- The completeness checker fails to detect
+  missing or inconsistent information.
+- Existing manufacturing data is damaged.
+- Visual verification is not performed.
+
+DO NOT CLAIM COMPLETION UNTIL ALL
+CRITICAL REQUIREMENTS HAVE PASSED.
+
+THE REQUIRED RESULT IS A PROFESSIONAL,
+ACCURATE, CARPENTER-READY ASSEMBLY SYSTEM.
+
+Recommended additional acceptance test
+
+Ask the agent to perform a Carpenter Handover Test:
+
+Give the generated HTML or PDF report to someone unfamiliar with the original cabinet design and ask them to identify:
+
+Every panel required.
+Its dimensions and orientation.
+Where it belongs.
+Which components connect.
+The correct assembly sequence.
+Any missing hardware or installation information.
+
+Acceptance target: All six questions must be answerable from the documentation, without opening the design application or guessing.
+
+# P0 CRITICAL: ASSEMBLY STUDIO QA & RELEASE CHECKLIST
+
+STATUS: PREVIOUS IMPLEMENTATION REJECTED
+
+Fix the existing application. Do not rebuild it.
+
+Passing compilation or unit tests does not mean
+the application is working correctly.
+
+Every requirement must be tested in the running
+application before being marked complete.
+
+## 1. GEOMETRY & STUDIO QA
+
+- [ ] Exploded View displays 100% of cabinet panels.
+- [ ] Bottom panels remain visible and identifiable.
+- [ ] No missing, overlapping, or clipped components.
+- [ ] Doors automatically fit cabinet front planes.
+- [ ] Doors respect overlay, inset, and thickness.
+- [ ] Doors update correctly after cabinet resizing.
+- [ ] Top, left, right, and bottom covers fit accurately.
+- [ ] Cover dimensions are editable in millimeters.
+- [ ] Custom cover dimensions persist after saving.
+- [ ] Front/back alignment works with different depths.
+- [ ] L-shaped and U-shaped assemblies work correctly.
+- [ ] Assembly Studio is intuitive and easy to operate.
+- [ ] Existing CNC, nesting, and cut lists are unaffected.
+
+## 2. CARPENTER-READY DIAGRAM QA
+
+- [ ] Every panel has a unique, consistent ID.
+- [ ] 100% of panels appear in the panel schedule.
+- [ ] Panel IDs match the model and cut list.
+- [ ] Overall dimensions are included.
+- [ ] Shelf-to-shelf dimensions are included.
+- [ ] Divider-to-divider dimensions are included.
+- [ ] Drawer opening dimensions are included.
+- [ ] Door and cover dimensions are included.
+- [ ] Front, side, top, and isometric views are included.
+- [ ] Every occupied wall has a front elevation.
+- [ ] Exploded diagrams identify every component.
+- [ ] Step-by-step diagrams show assembly directions.
+- [ ] Assembly steps account for every component.
+- [ ] Missing hardware details are clearly identified.
+- [ ] HTML and PDF contain complete assembly information.
+
+### MEASURABLE DRAWING STANDARDS
+
+- Dimension accuracy: within 0.1 mm.
+- A3 dimension text height: at least 3 mm.
+- Component label height: at least 3.5 mm.
+- Primary line thickness: at least 0.25 mm.
+- No overlapping or clipped annotations.
+- Every scaled drawing states its scale.
+- Generate additional sheets when necessary.
+
+## 3. DOCUMENTATION COMPLETENESS CHECKER
+
+Implement an automatic checker before export.
+
+CHECK:
+
+- [ ] Project and assembly identification.
+- [ ] All cabinets and panels included.
+- [ ] Unique and matching component IDs.
+- [ ] Correct quantities and dimensions.
+- [ ] Materials, thicknesses, and edge banding.
+- [ ] Overall and internal dimensions.
+- [ ] Cabinet positioning and depth alignment.
+- [ ] Door and cover placement.
+- [ ] Complete exploded diagrams.
+- [ ] Complete assembly steps.
+- [ ] Required wall elevations.
+- [ ] Readable, unclipped technical drawings.
+- [ ] Defined hardware details are documented.
+
+RESULTS:
+
+PASS:
+All mandatory checks succeed.
+
+WARNING:
+Noncritical information needs review.
+
+FAIL:
+Required information is missing or inconsistent.
+
+EXPORT RULES:
+
+- PASS: Allow Workshop-Ready export.
+- WARNING: Allow Draft export with warnings.
+- FAIL: Block Workshop-Ready export.
+- Draft reports must display "DRAFT".
+- Never invent missing manufacturing information.
+- Show the exact cabinet, panel, or drawing
+  responsible for each issue.
+
+## 4. COMPLETENESS CHECKER TEST CASES
+
+TC-01: COMPLETE PROJECT
+
+INPUT:
+A valid six-cabinet wardrobe with all required data.
+
+EXPECTED:
+PASS. Workshop-Ready export enabled.
+
+TC-02: MISSING PANEL
+
+INPUT:
+Remove one required panel from the panel schedule.
+
+EXPECTED:
+FAIL. Identify the missing panel ID.
+
+TC-03: DUPLICATE PANEL ID
+
+INPUT:
+Assign the same ID to two different components.
+
+EXPECTED:
+FAIL. Identify both conflicting components.
+
+TC-04: INCORRECT DIMENSION
+
+INPUT:
+Change a displayed dimension by 2 mm
+without changing the source geometry.
+
+EXPECTED:
+FAIL. Report the dimension mismatch.
+
+TC-05: MISSING INTERNAL DIMENSIONS
+
+INPUT:
+Remove shelf or divider spacing annotations.
+
+EXPECTED:
+FAIL. Identify the affected cabinet and view.
+
+TC-06: MISSING EXPLODED COMPONENT
+
+INPUT:
+Hide a bottom panel in the exploded diagram.
+
+EXPECTED:
+FAIL. Identify the missing component.
+
+TC-07: INCOMPLETE ASSEMBLY STEPS
+
+INPUT:
+Omit a required construction panel
+from all assembly steps.
+
+EXPECTED:
+FAIL. Identify the uncovered panel ID.
+
+TC-08: MISSING HARDWARE INFORMATION
+
+INPUT:
+Use a connection requiring hardware
+without defining its specification.
+
+EXPECTED:
+WARNING or FAIL according to whether
+the missing detail prevents safe assembly.
+
+TC-09: UNREADABLE DRAWING
+
+INPUT:
+Generate an A3 drawing with 2 mm
+dimension text.
+
+EXPECTED:
+FAIL. Minimum required size is 3 mm.
+
+TC-10: CLIPPED DIMENSIONS
+
+INPUT:
+Generate a drawing with dimension labels
+outside the printable area.
+
+EXPECTED:
+FAIL. Identify the affected drawing sheet.
+
+TC-11: MISSING WALL ELEVATION
+
+INPUT:
+Create an L-shaped assembly but generate
+an elevation for only one occupied wall.
+
+EXPECTED:
+FAIL. Identify the missing wall view.
+
+TC-12: INCORRECT COVER DIMENSIONS
+
+INPUT:
+Change the actual top cover dimensions
+without updating its drawing.
+
+EXPECTED:
+FAIL. Report the mismatch.
+
+TC-13: DRAFT EXPORT
+
+INPUT:
+A project containing unresolved warnings.
+
+EXPECTED:
+Draft export allowed with visible warnings
+and DRAFT watermark.
+
+TC-14: BLOCKED WORKSHOP EXPORT
+
+INPUT:
+A project with one critical validation failure.
+
+EXPECTED:
+Workshop-Ready export disabled.
+Draft export remains available with a clear
+incomplete-documentation warning.
+
+TC-15: LIVE REVALIDATION
+
+INPUT:
+Fix a missing dimension or component ID.
+
+EXPECTED:
+Checker automatically updates its result.
+No stale validation errors remain.
+
+TC-16: SAVE AND REOPEN
+
+INPUT:
+Save a project, close it, and reopen it.
+
+EXPECTED:
+Validation results are recalculated correctly
+from the restored project data.
+
+TC-17: CNC REGRESSION
+
+INPUT:
+Generate CNC output before and after
+adding presentation-only doors, handles,
+and decorative engraving.
+
+EXPECTED:
+CNC toolpaths and manufacturing data
+remain unchanged.
+
+## 5. FINAL END-TO-END QA
+
+Create a six-cabinet wardrobe with:
+
+- Three columns and two rows.
+- Different cabinet depths.
+- Shelves, drawers, and dividers.
+- Doors and cover panels.
+- Back panels.
+
+Verify:
+
+- [ ] Assembly geometry is correct.
+- [ ] All doors and covers fit.
+- [ ] Every panel appears in Exploded View.
+- [ ] All dimensions match actual geometry.
+- [ ] HTML provides complete assembly instructions.
+- [ ] PDF drawings are readable at print size.
+- [ ] Completeness Checker passes all test cases.
+- [ ] Existing manufacturing output remains correct.
+- [ ] Save/reopen preserves all settings.
+
+## 6. REQUIRED DELIVERY EVIDENCE
+
+For every checklist item, report:
+
+PASS / FAIL / BLOCKED / NOT VERIFIED
+
+Provide:
+
+- Root cause and fix.
+- Screenshots from the running application.
+- Sample HTML assembly manual.
+- Sample PDF drawing pack.
+- Checker test results.
+- Automated regression results.
+- Remaining limitations.
+
+DO NOT MARK PASS WITHOUT EXECUTING THE TEST.
+
+DO NOT DECLARE COMPLETION WHILE CRITICAL
+DEFECTS OR FAILED ACCEPTANCE TESTS REMAIN.
+
+FINAL GOAL:
+A reliable, professional, carpenter-ready
+Assembly Studio with verified documentation.
+
+One important recommendation
+
+Require the agent to deliver a QA results table with these columns:
+
+Test ID	Result	Evidence	Issue / Fix
+TC-01	PASS / FAIL	Screenshot or test log	Description
+TC-02	PASS / FAIL	Validation output	Description
+TC-03	PASS / FAIL	Validation output	Description
+TC-04	PASS / FAIL	Drawing comparison	Description
+
+Why this version is stronger: It removes repetitive instructions, turns the requirements into executable checks, and includes 17 specific checker tests. Your agent now has a clear, measurable standard for determining whether Assembly Studio is genuinely ready for professional carpentry work
+
+import { describe, it, expect } from "vitest";
+
+/**
+ * Assembly Studio QA contract.
+ *
+ * Connect this suite to the real application.
+ * Do not mock the completeness checker itself.
+ */
+
+type Severity = "PASS" | "WARNING" | "FAIL";
+
+interface QAResult {
+  status: Severity;
+  issues: Array<{
+    code: string;
+    targetId?: string;
+    message: string;
+  }>;
+}
+
+interface AssemblyFixture {
+  id: string;
+  name: string;
+  cabinets: any[];
+  panels: any[];
+  dimensions: any[];
+  drawings: any[];
+  assemblySteps: any[];
+  hardware: any[];
+  presentation: Record<string, unknown>;
+}
+
+/*
+ * REQUIRED APPLICATION ADAPTERS
+ *
+ * The AI agent must implement these using actual
+ * production functions.
+ */
+
+declare function createSixCabinetFixture(): AssemblyFixture;
+
+declare function validateDocumentation(
+  assembly: AssemblyFixture
+): QAResult;
+
+declare function generateDrawings(
+  assembly: AssemblyFixture
+): Promise<any>;
+
+declare function exportWorkshopPDF(
+  assembly: AssemblyFixture
+): Promise<Uint8Array>;
+
+declare function exportDraftPDF(
+  assembly: AssemblyFixture
+): Promise<Uint8Array>;
+
+declare function generateCNC(
+  assembly: AssemblyFixture
+): Promise<string>;
+
+declare function saveAndReload(
+  assembly: AssemblyFixture
+): Promise<AssemblyFixture>;
+
+function expectIssue(
+  result: QAResult,
+  code: string
+) {
+  expect(result.issues.some(i => i.code === code))
+    .toBe(true);
+}
+
+describe("Assembly Studio Documentation QA", () => {
+
+  it("TC-01: accepts complete assembly", () => {
+    const assembly = createSixCabinetFixture();
+
+    const result = validateDocumentation(assembly);
+
+    expect(result.status).toBe("PASS");
+    expect(result.issues.filter(
+      i => i.code.startsWith("CRITICAL")
+    )).toHaveLength(0);
+  });
+
+  it("TC-02: detects missing panel", () => {
+    const assembly = createSixCabinetFixture();
+
+    assembly.panels.pop();
+
+    const result = validateDocumentation(assembly);
+
+    expect(result.status).toBe("FAIL");
+    expectIssue(result, "MISSING_PANEL");
+  });
+
+  it("TC-03: detects duplicate panel IDs", () => {
+    const assembly = createSixCabinetFixture();
+
+    assembly.panels[1].id = assembly.panels[0].id;
+
+    const result = validateDocumentation(assembly);
+
+    expect(result.status).toBe("FAIL");
+    expectIssue(result, "DUPLICATE_PANEL_ID");
+  });
+
+  it("TC-04: detects incorrect dimensions", () => {
+    const assembly = createSixCabinetFixture();
+
+    assembly.dimensions[0].value += 2;
+
+    const result = validateDocumentation(assembly);
+
+    expect(result.status).toBe("FAIL");
+    expectIssue(result, "DIMENSION_MISMATCH");
+  });
+
+  it("TC-05: detects missing internal dimensions", () => {
+    const assembly = createSixCabinetFixture();
+
+    assembly.dimensions =
+      assembly.dimensions.filter(
+        d => d.type !== "shelfSpacing"
+      );
+
+    const result = validateDocumentation(assembly);
+
+    expect(result.status).toBe("FAIL");
+    expectIssue(result, "MISSING_INTERNAL_DIMENSION");
+  });
+
+  it("TC-06: detects missing exploded components", () => {
+    const assembly = createSixCabinetFixture();
+
+    const exploded = assembly.drawings.find(
+      d => d.type === "exploded"
+    );
+
+    exploded.componentIds.pop();
+
+    const result = validateDocumentation(assembly);
+
+    expect(result.status).toBe("FAIL");
+    expectIssue(result, "MISSING_EXPLODED_COMPONENT");
+  });
+
+  it("TC-07: detects incomplete assembly steps", () => {
+    const assembly = createSixCabinetFixture();
+
+    assembly.assemblySteps =
+      assembly.assemblySteps.filter(
+        s => !s.componentIds.includes(
+          assembly.panels[0].id
+        )
+      );
+
+    const result = validateDocumentation(assembly);
+
+    expect(result.status).toBe("FAIL");
+    expectIssue(result, "UNASSIGNED_COMPONENT");
+  });
+
+  it("TC-08: flags missing hardware details", () => {
+    const assembly = createSixCabinetFixture();
+
+    assembly.hardware = [];
+
+    const result = validateDocumentation(assembly);
+
+    expect(["WARNING", "FAIL"]).toContain(
+      result.status
+    );
+
+    expectIssue(result, "MISSING_HARDWARE");
+  });
+
+  it("TC-09: rejects unreadable dimensions", () => {
+    const assembly = createSixCabinetFixture();
+
+    assembly.drawings[0].dimensionTextHeight = 2;
+
+    const result = validateDocumentation(assembly);
+
+    expect(result.status).toBe("FAIL");
+    expectIssue(result, "TEXT_TOO_SMALL");
+  });
+
+  it("TC-10: detects clipped annotations", () => {
+    const assembly = createSixCabinetFixture();
+
+    assembly.drawings[0].hasClippedAnnotations = true;
+
+    const result = validateDocumentation(assembly);
+
+    expect(result.status).toBe("FAIL");
+    expectIssue(result, "CLIPPED_ANNOTATION");
+  });
+
+  it("TC-11: detects missing wall elevations", () => {
+    const assembly = createSixCabinetFixture();
+
+    assembly.drawings =
+      assembly.drawings.filter(
+        d => d.type !== "wallElevation"
+      );
+
+    const result = validateDocumentation(assembly);
+
+    expect(result.status).toBe("FAIL");
+    expectIssue(result, "MISSING_WALL_ELEVATION");
+  });
+
+  it("TC-12: detects incorrect cover dimensions", () => {
+    const assembly = createSixCabinetFixture();
+
+    const cover = assembly.panels.find(
+      p => p.type === "cover"
+    );
+
+    cover.width += 20;
+
+    const result = validateDocumentation(assembly);
+
+    expect(result.status).toBe("FAIL");
+    expectIssue(result, "COVER_DIMENSION_MISMATCH");
+  });
+
+  it("TC-13: allows draft export with warnings", async () => {
+    const assembly = createSixCabinetFixture();
+
+    assembly.hardware = [];
+
+    const pdf = await exportDraftPDF(assembly);
+
+    expect(pdf.byteLength).toBeGreaterThan(0);
+
+    // Also verify visible DRAFT watermark
+    // using PDF text or rendered-page inspection.
+  });
+
+  it("TC-14: blocks workshop export on failure", async () => {
+    const assembly = createSixCabinetFixture();
+
+    assembly.panels.pop();
+
+    await expect(
+      exportWorkshopPDF(assembly)
+    ).rejects.toThrow();
+  });
+
+  it("TC-15: clears errors after correction", () => {
+    const assembly = createSixCabinetFixture();
+
+    const removed = assembly.panels.pop();
+
+    expect(
+      validateDocumentation(assembly).status
+    ).toBe("FAIL");
+
+    assembly.panels.push(removed);
+
+    expect(
+      validateDocumentation(assembly).status
+    ).toBe("PASS");
+  });
+
+  it("TC-16: recalculates after save/reopen", async () => {
+    const assembly = createSixCabinetFixture();
+
+    const restored = await saveAndReload(assembly);
+
+    expect(
+      validateDocumentation(restored).status
+    ).toBe("PASS");
+  });
+
+  it("TC-17: presentation does not change CNC", async () => {
+    const assembly = createSixCabinetFixture();
+
+    const before = await generateCNC(assembly);
+
+    assembly.presentation = {
+      handles: "integrated",
+      engraving: "decorative",
+      doorFinish: "black-frame-glass"
+    };
+
+    const after = await generateCNC(assembly);
+
+    expect(after).toBe(before);
+  });
+
+});
+
+5. Final Instruction to Your AI Agent
+
+Add this at the end of your request:
+
+Do not write another “Completed & Verified” summary unless you provide executed test results, actual application screenshots, and downloadable HTML/PDF examples.
+
+Implement the tests against the real production code, not mocks or placeholder adapters.
+
+Fix every failing test and visually inspect the corrected application.
+
+If a feature cannot be verified, report it as NOT VERIFIED, not PASS.
+
+My recommendation
+
+Start by running the 17 completeness-checker tests, then the 12 visual regression scenarios, followed by the full six-cabinet end-to-end workflow.
+
+Why this is stronger: You now have executable test contracts, visual quality criteria, and a formal release report. This makes it much harder for the agent to claim completion while the actual Assembly Studio remains broken.

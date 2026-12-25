@@ -38,6 +38,9 @@ import type {
   GridColumnAlign,
   ProjectInfo,
   Settings,
+  StudioCoverAlign,
+  StudioDoorFitMode,
+  StudioDoorStyle,
   StudioPresentationElement,
   StudioPresentationElementKind,
 } from "../types";
@@ -87,6 +90,11 @@ import {
   cabinetHasMdfDoors,
   resolveDimVisibility,
 } from "../lib/constructionViz";
+import {
+  buildAssemblyDocPackage,
+  buildWorkshopManualHtml,
+  validateAssemblyDocumentation,
+} from "../lib/carpenterDocs";
 
 function wallDisplayName(w: AssemblyWallId): string {
   return w === "back" ? "Back Wall" : w === "left" ? "Left Wall" : "Right Wall";
@@ -215,8 +223,11 @@ export function AssemblyStudioTab({
   const [moveTargetWall, setMoveTargetWall] = useState<AssemblyWallId>("back");
   const [moveTargetRow, setMoveTargetRow] = useState(0);
   const [moveTargetCol, setMoveTargetCol] = useState(0);
-  const [newStudioElKind, setNewStudioElKind] = useState<StudioPresentationElementKind>("black-frame-glass");
+  const [newStudioElKind, setNewStudioElKind] = useState<StudioPresentationElementKind>("hinged-door");
   const [newStudioElLabel, setNewStudioElLabel] = useState("");
+  const [newStudioDoorStyle, setNewStudioDoorStyle] = useState<StudioDoorStyle>("finger-pull-mdf");
+  const [newStudioDoorCount, setNewStudioDoorCount] = useState<number>(0); // 0 = auto
+  const [selectedStudioElId, setSelectedStudioElId] = useState<string | null>(null);
   const [extraRows, setExtraRows] = useState(0);
   const [extraCols, setExtraCols] = useState(0);
   const [dragCabId, setDragCabId] = useState<string | null>(null);
@@ -232,7 +243,8 @@ export function AssemblyStudioTab({
   const [view3dMode, setView3dMode] = useState<"solid" | "xray" | "exploded">("solid");
   const [xrayOpacity, setXrayOpacity] = useState(0.14);
   const [xrayShowDoors, setXrayShowDoors] = useState(true);
-  const [partExplode, setPartExplode] = useState(false);
+  const [partExplode, setPartExplode] = useState(true);
+  const [showExplodedLabels, setShowExplodedLabels] = useState(true);
   const [showBadges, setShowBadges] = useState(true);
   const [activeSheetIdx, setActiveSheetIdx] = useState(0);
   const [capturing, setCapturing] = useState(false);
@@ -283,8 +295,25 @@ export function AssemblyStudioTab({
   const [showDimPopover, setShowDimPopover] = useState(false);
 
   const solvedStudioElements = useMemo(
-    () => (activeRun && multi ? solveStudioElements(activeRun, multi) : []),
-    [activeRun, multi],
+    () => (activeRun && multi ? solveStudioElements(activeRun, multi, settings) : []),
+    [activeRun, multi, settings],
+  );
+
+  // Live Documentation Completeness Checker (auto-revalidates on every edit — TC-15)
+  const docPackage = useMemo(
+    () =>
+      activeRun && multi
+        ? buildAssemblyDocPackage(activeRun, multi, solvedStudioElements, settings, {
+            projectId: project.name ? project.name.slice(0, 12).toUpperCase().replace(/[^A-Z0-9]+/g, "-") : "PRJ-001",
+            projectName: project.name || "Cabinet Project",
+          })
+        : null,
+    [activeRun, multi, solvedStudioElements, settings, project.name],
+  );
+
+  const docValidation = useMemo(
+    () => (docPackage ? validateAssemblyDocumentation(docPackage) : null),
+    [docPackage],
   );
 
   const availableGroups = useMemo(
@@ -479,7 +508,9 @@ export function AssemblyStudioTab({
       return;
     }
     try {
-      const hasMdf = multi.worldUnits.some((u) => cabinetHasMdfDoors(u.cabinet));
+      const hasMdf =
+        multi.worldUnits.some((u) => cabinetHasMdfDoors(u.cabinet)) ||
+        solvedStudioElements.some((s) => s.isDoor && s.doorStyle !== "black-frame-glass");
       const all = viewer.captureAllViewsAndWalls({
         badges: showBadges ? multi.worldUnits.map((u) => ({ cabId: u.instanceKey, label: u.tag })) : null,
         activeWalls: multi.activeWalls,
@@ -814,28 +845,41 @@ export function AssemblyStudioTab({
     );
   };
 
-  const handleAddStudioElement = () => {
+  const handleAddStudioElement = (overrideKind?: StudioPresentationElementKind, overrideTargets?: string[]) => {
     if (!activeRun) return;
-    const targets = activeCabId ? [activeCabId] : [];
+    const kind = overrideKind ?? newStudioElKind;
+    const targets = overrideTargets ?? (activeCabId ? [activeCabId] : []);
+    const isDoorEl = kind === "hinged-door" || kind === "sliding-door" || kind === "black-frame-glass";
     const kindLabels: Record<StudioPresentationElementKind, string> = {
-      "hinged-door": "Full Hinged Door",
+      "hinged-door": "Fitted Door",
       "sliding-door": "Sliding Door",
       "black-frame-glass": "Black Frame Glass Door",
       "side-cover-l": "Left Side Cover",
       "side-cover-r": "Right Side Cover",
       "top-cover": "Top Cover Panel",
       "bottom-cover": "Bottom Cover Panel",
+      "back-cover": "Back Cover Panel",
       filler: "Filler Strip",
       "end-panel": "End Panel",
     };
+    const nextStyle: StudioDoorStyle = kind === "black-frame-glass" ? "black-frame-glass" : newStudioDoorStyle;
     const nextEl: StudioPresentationElement = {
       id: uid(),
-      kind: newStudioElKind,
-      name: newStudioElLabel.trim() || kindLabels[newStudioElKind],
+      kind,
+      name: newStudioElLabel.trim() || kindLabels[kind],
       wall: effectiveWall,
       targetCabinetIds: targets,
       thicknessMm: 18,
-      widthOverrideMm: newStudioElKind === "filler" ? 50 : undefined,
+      doorCount: isDoorEl && newStudioDoorCount > 0 ? newStudioDoorCount : undefined,
+      doorStyle: isDoorEl ? nextStyle : undefined,
+      fitMode: isDoorEl ? "overlay" : undefined,
+      doorGapMm: isDoorEl ? (settings.doorGap ?? 2) : undefined,
+      replaceExistingDoors: isDoorEl ? true : undefined,
+      coverAlign: !isDoorEl ? "flush-back-to-door" : undefined,
+      revealMm: !isDoorEl ? 0 : undefined,
+      overhangMm: !isDoorEl ? 0 : undefined,
+      fillerSide: kind === "filler" ? "right" : undefined,
+      widthOverrideMm: kind === "filler" ? 50 : undefined,
       visible: true,
       presentationOnly: true,
     };
@@ -843,8 +887,17 @@ export function AssemblyStudioTab({
       ...r,
       studioElements: [...(r.studioElements ?? []), nextEl],
     }));
+    setSelectedStudioElId(nextEl.id);
     setNewStudioElLabel("");
-    emitToast(`Added "${nextEl.name}" (presentation only).`, "ok");
+    emitToast(`Added "${nextEl.name}" (${targets.length > 0 ? `${targets.length} cab` : "full wall"} · auto-fit).`, "ok");
+  };
+
+  const patchStudioEl = (id: string, patch: Partial<StudioPresentationElement>) => {
+    if (!activeRun) return;
+    updateRun(activeRun.id, (r) => ({
+      ...r,
+      studioElements: (r.studioElements ?? []).map((x) => (x.id === id ? { ...x, ...patch } : x)),
+    }));
   };
 
   const handleDeleteRun = (runId: string) => {
@@ -1015,7 +1068,8 @@ export function AssemblyStudioTab({
   const displayRows = Array.from({ length: gridRows }, (_, idx) => gridRows - 1 - idx);
 
   return (
-    <div className="flex flex-1 min-h-0 flex-col lg:flex-row bg-ink-900 dark:bg-[#08101c] lg:overflow-hidden">
+    <div className="flex flex-1 min-h-0 flex-col bg-ink-900 dark:bg-[#08101c] lg:overflow-hidden">
+      <div className="flex flex-1 min-h-0 flex-col lg:flex-row lg:overflow-hidden">
       {/* LEFT RAIL: Assemblies list + Unplaced cabinets tray */}
       <aside className="w-full lg:w-[252px] shrink-0 flex flex-col border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0b121e] lg:overflow-hidden">
         <div className="relative flex items-center justify-between gap-1.5 px-3 py-2.5 border-b border-slate-200 dark:border-white/[0.08]">
@@ -1884,6 +1938,7 @@ export function AssemblyStudioTab({
                       doorsOpen={doorsOpen}
                       drawersOpen={drawersOpen}
                       exploded={view3dMode === "exploded" && partExplode}
+                      showExplodedLabels={showExplodedLabels}
                       xray={view3dMode === "xray"}
                       xrayOpacity={xrayOpacity}
                       xrayShowDoors={xrayShowDoors}
@@ -1995,6 +2050,47 @@ export function AssemblyStudioTab({
                               />
                               Explode parts
                             </label>
+                            <label className="flex items-center gap-1.5 text-ink-200 cursor-pointer whitespace-nowrap">
+                              <input
+                                type="checkbox"
+                                className="chk"
+                                checked={showExplodedLabels}
+                                onChange={(e) => {
+                                  const next = e.target.checked;
+                                  setShowExplodedLabels(next);
+                                  updateRun(activeRun.id, (r) => ({
+                                    ...r,
+                                    explodedSettings: { ...r.explodedSettings, showLabels: next, distance: explodeSpread },
+                                  }));
+                                }}
+                              />
+                              Labels
+                            </label>
+                            <button
+                              type="button"
+                              onClick={() => viewerRef.current?.fitExploded()}
+                              className="rounded border border-slate-300 dark:border-white/[0.15] bg-white dark:bg-[#08101c] px-2 py-0.5 font-semibold text-ink-100 hover:border-sky-500"
+                            >
+                              Fit All
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => viewerRef.current?.rotateExplodedBy(Math.PI / 2)}
+                              className="rounded border border-slate-300 dark:border-white/[0.15] bg-white dark:bg-[#08101c] px-2 py-0.5 font-semibold text-ink-100 hover:border-sky-500"
+                            >
+                              Rotate 90°
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                updateRun(activeRun.id, (r) => ({ ...r, explodeSpread: 0.35, explodedSettings: { ...r.explodedSettings, distance: 0 } }));
+                                viewerRef.current?.resetExploded();
+                                setView3dMode("solid");
+                              }}
+                              className="rounded border border-slate-300 dark:border-white/[0.15] bg-white dark:bg-[#08101c] px-2 py-0.5 font-semibold text-ink-100 hover:border-sky-500"
+                            >
+                              Reset
+                            </button>
                           </>
                         )}
                       </div>
@@ -2525,7 +2621,7 @@ export function AssemblyStudioTab({
           <div className="space-y-2 border-t border-slate-200 dark:border-white/[0.08] pt-3">
             <div className="flex items-center justify-between gap-2">
               <div className="text-[11.5px] font-semibold text-ink-200">Studio Doors &amp; Covers</div>
-              <span className="text-[9.5px] font-mono text-ink-400">Visual only</span>
+              <span className="text-[9.5px] font-mono text-ink-400">Zero CNC edits</span>
             </div>
             <label className="flex items-center gap-2 text-[11px] text-ink-200 cursor-pointer">
               <input
@@ -2534,78 +2630,360 @@ export function AssemblyStudioTab({
                 checked={Boolean(activeRun.hideStudioDoors)}
                 onChange={(e) => updateRun(activeRun.id, (r) => ({ ...r, hideStudioDoors: e.target.checked }))}
               />
-              Hide Studio doors
+              Hide Studio doors (show cabinet internals)
             </label>
-            <div className="space-y-1.5">
-              <select
-                value={newStudioElKind}
-                onChange={(e) => setNewStudioElKind(e.target.value as StudioPresentationElementKind)}
-                className="w-full rounded-[4px] border border-slate-300 dark:border-white/[0.12] bg-white dark:bg-[#08101c] px-2 py-1 text-[11px] text-ink-100 focus:border-sky-500 focus:outline-none"
-              >
-                <option value="black-frame-glass">Black Frame Glass Door</option>
-                <option value="hinged-door">Full-Height Hinged Door</option>
-                <option value="sliding-door">Sliding Door Overlay</option>
-                <option value="side-cover-l">Left Side Cover Panel</option>
-                <option value="side-cover-r">Right Side Cover Panel</option>
-                <option value="top-cover">Top Cover Panel</option>
-                <option value="bottom-cover">Bottom Cover Panel</option>
-                <option value="filler">Filler Strip</option>
-                <option value="end-panel">Decorative End Panel</option>
-              </select>
+
+            {/* Quick Add Doors / Covers */}
+            <div className="rounded-[5px] border border-slate-200 dark:border-white/[0.08] bg-slate-50/70 dark:bg-ink-900/40 p-2 space-y-1.5">
+              <div className="grid grid-cols-2 gap-1">
+                <Btn
+                  size="sm"
+                  variant="default"
+                  onClick={() =>
+                    handleAddStudioElement(
+                      newStudioDoorStyle === "black-frame-glass" ? "black-frame-glass" : "hinged-door",
+                      activeCabId ? [activeCabId] : [],
+                    )
+                  }
+                >
+                  <Plus size={11} /> Add Doors
+                </Btn>
+                <select
+                  value={newStudioElKind}
+                  aria-label="Studio element type"
+                  onChange={(e) => {
+                    const k = e.target.value as StudioPresentationElementKind;
+                    setNewStudioElKind(k);
+                    if (k === "black-frame-glass") setNewStudioDoorStyle("black-frame-glass");
+                  }}
+                  className="w-full rounded-[4px] border border-slate-300 dark:border-white/[0.12] bg-white dark:bg-[#08101c] px-1.5 py-1 text-[10.5px] text-ink-100 focus:border-sky-500 focus:outline-none"
+                >
+                  <option value="hinged-door">Hinged Door</option>
+                  <option value="sliding-door">Sliding Door</option>
+                  <option value="black-frame-glass">Black Frame Glass</option>
+                  <option value="side-cover-l">Left Side Cover</option>
+                  <option value="side-cover-r">Right Side Cover</option>
+                  <option value="top-cover">Top Cover</option>
+                  <option value="bottom-cover">Bottom Cover</option>
+                  <option value="back-cover">Back Cover</option>
+                  <option value="filler">Filler Strip</option>
+                  <option value="end-panel">End Panel</option>
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-1 text-[10px]">
+                <select
+                  aria-label="New door style"
+                  value={newStudioDoorStyle}
+                  onChange={(e) => setNewStudioDoorStyle(e.target.value as StudioDoorStyle)}
+                  className="rounded-[4px] border border-slate-300 dark:border-white/[0.12] bg-white dark:bg-[#08101c] px-1.5 py-1 text-[10px] text-ink-100"
+                >
+                  <option value="standard-mdf">Standard MDF</option>
+                  <option value="black-frame-glass">Black Frame Glass</option>
+                  <option value="engraved-mdf">Engraved MDF</option>
+                  <option value="finger-pull-mdf">Finger Pull (C-Ch)</option>
+                </select>
+                <select
+                  aria-label="Panel count"
+                  value={newStudioDoorCount}
+                  onChange={(e) => setNewStudioDoorCount(Number(e.target.value))}
+                  className="rounded-[4px] border border-slate-300 dark:border-white/[0.12] bg-white dark:bg-[#08101c] px-1.5 py-1 text-[10px] text-ink-100"
+                >
+                  <option value={0}>Panels: Auto</option>
+                  <option value={1}>1 Panel</option>
+                  <option value={2}>2 Panels</option>
+                  <option value={3}>3 Panels</option>
+                  <option value={4}>4 Panels</option>
+                </select>
+              </div>
               <div className="flex items-center gap-1.5">
                 <input
                   type="text"
                   value={newStudioElLabel}
                   placeholder="Optional label"
                   onChange={(e) => setNewStudioElLabel(e.target.value)}
-                  className="min-w-0 flex-1 rounded-[4px] border border-slate-300 dark:border-white/[0.12] bg-white dark:bg-[#08101c] px-2 py-1 text-[11px] text-ink-100 focus:border-sky-500 focus:outline-none"
+                  className="min-w-0 flex-1 rounded-[4px] border border-slate-300 dark:border-white/[0.12] bg-white dark:bg-[#08101c] px-2 py-1 text-[10.5px] text-ink-100 focus:border-sky-500 focus:outline-none"
                 />
-                <Btn size="sm" variant="default" onClick={handleAddStudioElement}>
+                <Btn size="sm" variant="default" onClick={() => handleAddStudioElement()}>
                   <Plus size={11} /> Add
                 </Btn>
               </div>
-              <div className="text-[10px] text-ink-400">
-                {selectedUnit ? `Targets ${selectedUnit.tag} on ${wallDisplayName(effectiveWall)}.` : `Spans full ${wallDisplayName(effectiveWall)}.`}
+              <div className="text-[9.5px] text-ink-400">
+                {selectedUnit ? `Targets ${selectedUnit.tag} on ${wallDisplayName(effectiveWall)} · auto-fits carcass front.` : `Spans full ${wallDisplayName(effectiveWall)} · auto-fits carcass front.`}
               </div>
             </div>
+
+            {/* Active Studio Elements List + In-Place Editor */}
             {(activeRun.studioElements ?? []).length > 0 && (
-              <div className="space-y-1 max-h-[140px] overflow-y-auto pt-1">
-                {(activeRun.studioElements ?? []).map((el) => (
-                  <div
-                    key={el.id}
-                    className="flex items-center justify-between gap-1.5 rounded-[4px] border border-slate-200 dark:border-white/[0.08] px-2 py-1 text-[10.5px]"
-                  >
-                    <label className="flex items-center gap-1.5 min-w-0 flex-1 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        className="chk"
-                        checked={el.visible !== false}
-                        onChange={(e) =>
-                          updateRun(activeRun.id, (r) => ({
-                            ...r,
-                            studioElements: (r.studioElements ?? []).map((x) =>
-                              x.id === el.id ? { ...x, visible: e.target.checked } : x,
-                            ),
-                          }))
-                        }
-                      />
-                      <span className="truncate text-ink-100">{el.name}</span>
-                    </label>
-                    <button
-                      type="button"
-                      aria-label={`Remove ${el.name}`}
-                      onClick={() =>
-                        updateRun(activeRun.id, (r) => ({
-                          ...r,
-                          studioElements: (r.studioElements ?? []).filter((x) => x.id !== el.id),
-                        }))
-                      }
-                      className="text-ink-400 hover:text-red-500"
-                    >
-                      <Trash2 size={11} />
-                    </button>
-                  </div>
-                ))}
+              <div className="space-y-1.5 pt-0.5">
+                <div className="space-y-1 max-h-[130px] overflow-y-auto">
+                  {(activeRun.studioElements ?? []).map((el) => {
+                    const solved = solvedStudioElements.find((s) => s.element.id === el.id);
+                    const isSel = selectedStudioElId === el.id;
+                    return (
+                      <div
+                        key={el.id}
+                        onClick={() => setSelectedStudioElId(isSel ? null : el.id)}
+                        className={`cursor-pointer rounded-[4px] border px-2 py-1 text-[10.5px] transition-colors ${
+                          isSel
+                            ? "border-sky-500 bg-sky-50/70 dark:bg-sky-500/10"
+                            : "border-slate-200 dark:border-white/[0.08] hover:border-sky-400/60"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1.5">
+                          <label className="flex items-center gap-1.5 min-w-0 flex-1 cursor-pointer" onClick={(e) => e.stopPropagation()}>
+                            <input
+                              type="checkbox"
+                              className="chk"
+                              checked={el.visible !== false}
+                              onChange={(e) => patchStudioEl(el.id, { visible: e.target.checked })}
+                            />
+                            <span className="truncate font-semibold text-ink-100">{el.name}</span>
+                          </label>
+                          <button
+                            type="button"
+                            aria-label={`Remove ${el.name}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (selectedStudioElId === el.id) setSelectedStudioElId(null);
+                              updateRun(activeRun.id, (r) => ({
+                                ...r,
+                                studioElements: (r.studioElements ?? []).filter((x) => x.id !== el.id),
+                              }));
+                            }}
+                            className="text-ink-400 hover:text-red-500"
+                          >
+                            <Trash2 size={11} />
+                          </button>
+                        </div>
+                        {solved && (
+                          <div className="mt-0.5 pl-5 font-mono text-[9.5px] text-ink-400 truncate" title={solved.fitReadout}>
+                            {solved.fitReadout}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Selected Element Quick-Fit & Parametric Controls */}
+                {(() => {
+                  const selEl = (activeRun.studioElements ?? []).find((x) => x.id === selectedStudioElId);
+                  if (!selEl) return null;
+                  const isDoorEl =
+                    selEl.kind === "hinged-door" || selEl.kind === "sliding-door" || selEl.kind === "black-frame-glass";
+                  const solvedSel = solvedStudioElements.find((s) => s.element.id === selEl.id);
+                  const activeGroupCabIds = (() => {
+                    if (!selectedUnit) return activeRun.cabinetIds ?? [];
+                    const gid = selectedUnit.cabinet.groupId;
+                    const wallUnits = multi?.walls[selEl.wall ?? effectiveWall]?.units ?? [];
+                    const sameGroup = gid ? wallUnits.filter((u) => u.cabinet.groupId === gid).map((u) => u.cabinetId) : [];
+                    return sameGroup.length > 0 ? sameGroup : wallUnits.map((u) => u.cabinetId);
+                  })();
+
+                  return (
+                    <div className="rounded-[5px] border border-sky-500/35 bg-sky-50/40 dark:bg-sky-500/[0.06] p-2 space-y-1.5 text-[10px]">
+                      <div className="font-semibold text-ink-100 truncate">Edit: {selEl.name}</div>
+                      {solvedSel && (
+                        <div className="rounded bg-white/80 dark:bg-ink-900/60 px-1.5 py-1 font-mono text-[9.5px] text-sky-900 dark:text-sky-200">
+                          {solvedSel.fitReadout}
+                        </div>
+                      )}
+                      {isDoorEl ? (
+                        <>
+                          <div className="grid grid-cols-2 gap-1">
+                            <select
+                              aria-label="Door style"
+                              value={selEl.doorStyle ?? (selEl.kind === "black-frame-glass" ? "black-frame-glass" : "finger-pull-mdf")}
+                              onChange={(e) => {
+                                const st = e.target.value as StudioDoorStyle;
+                                patchStudioEl(selEl.id, {
+                                  doorStyle: st,
+                                  kind: st === "black-frame-glass" ? "black-frame-glass" : selEl.kind === "black-frame-glass" ? "hinged-door" : selEl.kind,
+                                });
+                              }}
+                              className="rounded border border-slate-300 dark:border-white/[0.12] bg-white dark:bg-[#08101c] px-1 py-0.5 text-[10px] text-ink-100"
+                            >
+                              <option value="standard-mdf">Standard MDF</option>
+                              <option value="black-frame-glass">Black Frame Glass</option>
+                              <option value="engraved-mdf">Engraved MDF</option>
+                              <option value="finger-pull-mdf">Finger Pull (C-Ch)</option>
+                            </select>
+                            <select
+                              aria-label="Fit mode"
+                              value={selEl.fitMode ?? "overlay"}
+                              onChange={(e) => patchStudioEl(selEl.id, { fitMode: e.target.value as StudioDoorFitMode })}
+                              className="rounded border border-slate-300 dark:border-white/[0.12] bg-white dark:bg-[#08101c] px-1 py-0.5 text-[10px] text-ink-100"
+                            >
+                              <option value="overlay">Overlay</option>
+                              <option value="inset">Inset</option>
+                            </select>
+                          </div>
+                          <div className="grid grid-cols-3 gap-1">
+                            <label className="flex flex-col gap-0.5 text-ink-300">
+                              <span>Panels</span>
+                              <Num className="!py-0.5 !px-1" min={1} max={8} value={selEl.doorCount ?? solvedSel?.panelCount ?? 2} onChange={(v) => patchStudioEl(selEl.id, { doorCount: Math.max(1, Math.round(v)) })} />
+                            </label>
+                            <label className="flex flex-col gap-0.5 text-ink-300">
+                              <span>Gap mm</span>
+                              <Num className="!py-0.5 !px-1" min={0} max={12} value={selEl.doorGapMm ?? settings.doorGap ?? 2} onChange={(v) => patchStudioEl(selEl.id, { doorGapMm: Math.max(0, v) })} />
+                            </label>
+                            <label className="flex flex-col gap-0.5 text-ink-300">
+                              <span>Thk mm</span>
+                              <Num className="!py-0.5 !px-1" min={4} max={40} value={selEl.thicknessMm ?? 18} onChange={(v) => patchStudioEl(selEl.id, { thicknessMm: Math.max(4, Math.round(v)) })} />
+                            </label>
+                            <label className="flex flex-col gap-0.5 text-ink-300">
+                              <span>Width mm</span>
+                              <Num className="!py-0.5 !px-1" min={20} max={6000} value={selEl.widthOverrideMm ?? Math.round(solvedSel?.width ?? 800)} onChange={(v) => patchStudioEl(selEl.id, { widthOverrideMm: Math.max(20, v), customDimensions: true })} />
+                            </label>
+                            <label className="flex flex-col gap-0.5 text-ink-300">
+                              <span>Height mm</span>
+                              <Num className="!py-0.5 !px-1" min={20} max={4000} value={selEl.heightOverrideMm ?? Math.round(solvedSel?.height ?? 2400)} onChange={(v) => patchStudioEl(selEl.id, { heightOverrideMm: Math.max(20, v), customDimensions: true })} />
+                            </label>
+                            <label className="flex flex-col gap-0.5 text-ink-300">
+                              <span>Off Z</span>
+                              <Num className="!py-0.5 !px-1" min={-200} max={200} value={selEl.offsetZMm ?? 0} onChange={(v) => patchStudioEl(selEl.id, { offsetZMm: v })} />
+                            </label>
+                          </div>
+                          <label className="flex items-center gap-1.5 text-[10px] text-ink-200 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              className="chk"
+                              checked={selEl.replaceExistingDoors !== false}
+                              onChange={(e) => patchStudioEl(selEl.id, { replaceExistingDoors: e.target.checked })}
+                            />
+                            Replace original cabinet doors in preview
+                          </label>
+                          <div className="grid grid-cols-2 gap-1 pt-0.5">
+                            <Btn size="sm" onClick={() => patchStudioEl(selEl.id, { offsetZMm: 0, fitMode: "overlay" })}>
+                              Snap to Front
+                            </Btn>
+                            <Btn
+                              size="sm"
+                              onClick={() => {
+                                if (!activeCabId) return emitToast("Select a cabinet first.", "warn");
+                                patchStudioEl(selEl.id, { targetCabinetIds: [activeCabId], wall: effectiveWall, offsetXMm: 0, offsetYMm: 0, offsetZMm: 0 });
+                              }}
+                            >
+                              Fit to Cabinet
+                            </Btn>
+                            <Btn
+                              size="sm"
+                              onClick={() =>
+                                patchStudioEl(selEl.id, { targetCabinetIds: activeGroupCabIds, wall: effectiveWall, offsetXMm: 0, offsetYMm: 0, offsetZMm: 0 })
+                              }
+                            >
+                              Fit to Group
+                            </Btn>
+                            <Btn
+                              size="sm"
+                              onClick={() =>
+                                patchStudioEl(selEl.id, {
+                                  offsetXMm: 0, offsetYMm: 0, offsetZMm: 0,
+                                  widthOverrideMm: undefined, heightOverrideMm: undefined, depthOverrideMm: undefined,
+                                  customDimensions: false,
+                                  doorGapMm: settings.doorGap ?? 2, fitMode: "overlay",
+                                })
+                              }
+                            >
+                              Reset Size
+                            </Btn>
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          <div className="grid grid-cols-2 gap-1">
+                            <select
+                              aria-label="Cover alignment"
+                              value={selEl.coverAlign ?? "flush-back-to-door"}
+                              onChange={(e) => patchStudioEl(selEl.id, { coverAlign: e.target.value as StudioCoverAlign })}
+                              className="col-span-2 rounded border border-slate-300 dark:border-white/[0.12] bg-white dark:bg-[#08101c] px-1 py-0.5 text-[10px] text-ink-100"
+                            >
+                              <option value="flush-back-to-door">Flush Back → Door Front (Default)</option>
+                              <option value="flush-back-to-carcass">Flush Back → Carcass Front</option>
+                              <option value="flush-front">Flush Front (Lock Front)</option>
+                              <option value="flush-back">Flush Back (Lock Rear)</option>
+                            </select>
+                            <label className="flex flex-col gap-0.5 text-ink-300">
+                              <span>Reveal mm</span>
+                              <Num className="!py-0.5 !px-1" min={0} max={60} value={selEl.revealMm ?? 0} onChange={(v) => patchStudioEl(selEl.id, { revealMm: Math.max(0, v) })} />
+                            </label>
+                            <label className="flex flex-col gap-0.5 text-ink-300">
+                              <span>Overhang mm</span>
+                              <Num className="!py-0.5 !px-1" min={0} max={100} value={selEl.overhangMm ?? 0} onChange={(v) => patchStudioEl(selEl.id, { overhangMm: Math.max(0, v) })} />
+                            </label>
+                            <label className="flex flex-col gap-0.5 text-ink-300">
+                              <span>Thk mm</span>
+                              <Num className="!py-0.5 !px-1" min={8} max={60} value={selEl.thicknessMm ?? 18} onChange={(v) => patchStudioEl(selEl.id, { thicknessMm: Math.max(8, Math.round(v)) })} />
+                            </label>
+                            <label className="flex flex-col gap-0.5 text-ink-300">
+                              <span>Width mm</span>
+                              <Num className="!py-0.5 !px-1" min={4} max={6000} value={selEl.widthOverrideMm ?? Math.round(solvedSel?.width ?? 600)} onChange={(v) => patchStudioEl(selEl.id, { widthOverrideMm: Math.max(4, v), customDimensions: true })} />
+                            </label>
+                            <label className="flex flex-col gap-0.5 text-ink-300">
+                              <span>Height mm</span>
+                              <Num className="!py-0.5 !px-1" min={4} max={4000} value={selEl.heightOverrideMm ?? Math.round(solvedSel?.height ?? 2400)} onChange={(v) => patchStudioEl(selEl.id, { heightOverrideMm: Math.max(4, v), customDimensions: true })} />
+                            </label>
+                            <label className="flex flex-col gap-0.5 text-ink-300">
+                              <span>Depth mm</span>
+                              <Num className="!py-0.5 !px-1" min={4} max={2000} value={selEl.depthOverrideMm ?? Math.round(solvedSel?.depth ?? 600)} onChange={(v) => patchStudioEl(selEl.id, { depthOverrideMm: Math.max(4, v), customDimensions: true })} />
+                            </label>
+                            <label className="flex flex-col gap-0.5 text-ink-300">
+                              <span>Off Z mm</span>
+                              <Num className="!py-0.5 !px-1" min={-200} max={200} value={selEl.offsetZMm ?? 0} onChange={(v) => patchStudioEl(selEl.id, { offsetZMm: v })} />
+                            </label>
+                            {selEl.kind === "filler" && (
+                              <select
+                                aria-label="Filler side"
+                                value={selEl.fillerSide ?? "right"}
+                                onChange={(e) => patchStudioEl(selEl.id, { fillerSide: e.target.value as "left" | "right" })}
+                                className="self-end rounded border border-slate-300 dark:border-white/[0.12] bg-white dark:bg-[#08101c] px-1 py-0.5 text-[10px] text-ink-100"
+                              >
+                                <option value="left">Left Side</option>
+                                <option value="right">Right Side</option>
+                              </select>
+                            )}
+                          </div>
+                          {solvedSel?.isCustomDimensions && (
+                            <div className="rounded bg-amber-100/80 dark:bg-amber-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-amber-800 dark:text-amber-300">
+                              Custom dimensions locked — resize won&apos;t overwrite.
+                            </div>
+                          )}
+                          <div className="grid grid-cols-3 gap-1 pt-0.5">
+                            <Btn
+                              size="sm"
+                              onClick={() =>
+                                patchStudioEl(selEl.id, {
+                                  coverAlign: "flush-back-to-door",
+                                  widthOverrideMm: undefined, heightOverrideMm: undefined, depthOverrideMm: undefined,
+                                  customDimensions: false, revealMm: 0, overhangMm: 0, offsetXMm: 0, offsetYMm: 0, offsetZMm: 0,
+                                })
+                              }
+                            >
+                              Reset Auto
+                            </Btn>
+                            <Btn
+                              size="sm"
+                              onClick={() => {
+                                if (!activeCabId) return emitToast("Select a cabinet first.", "warn");
+                                patchStudioEl(selEl.id, { targetCabinetIds: [activeCabId], wall: effectiveWall, customDimensions: false, widthOverrideMm: undefined, heightOverrideMm: undefined, depthOverrideMm: undefined });
+                              }}
+                            >
+                              Fit Cab
+                            </Btn>
+                            <Btn
+                              size="sm"
+                              onClick={() =>
+                                patchStudioEl(selEl.id, { targetCabinetIds: [], wall: effectiveWall, customDimensions: false, widthOverrideMm: undefined, heightOverrideMm: undefined, depthOverrideMm: undefined })
+                              }
+                            >
+                              Fit All
+                            </Btn>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
             )}
           </div>
@@ -2623,6 +3001,124 @@ export function AssemblyStudioTab({
             </Field>
           </div>
 
+          {/* Documentation Completeness Checker & Workshop Manual Gate */}
+          {docPackage && docValidation && (
+            <div className="border-t border-slate-200 dark:border-white/[0.08] pt-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-[11.5px] font-semibold text-ink-100">Workshop Documentation Gate</div>
+                <span
+                  className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold ${
+                    docValidation.status === "PASS"
+                      ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300"
+                      : docValidation.status === "WARNING"
+                        ? "bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300"
+                        : "bg-red-100 text-red-800 dark:bg-red-500/20 dark:text-red-300"
+                  }`}
+                >
+                  {docValidation.status}
+                </span>
+              </div>
+              <div className="text-[10px] font-mono text-ink-400">
+                {docValidation.counts.panels} panels · {docValidation.counts.dimensions} dims · {docValidation.counts.sheets} A3 sheets · {docValidation.counts.fails} fail · {docValidation.counts.warnings} warn
+              </div>
+              <label className="flex items-center gap-1.5 text-[10.5px] text-ink-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  className="chk"
+                  checked={Boolean(activeRun.hardwareNotApplicable)}
+                  onChange={(e) => updateRun(activeRun.id, (r) => ({ ...r, hardwareNotApplicable: e.target.checked }))}
+                />
+                No hardware required for this assembly (N/A)
+              </label>
+              {!activeRun.hardwareNotApplicable && docPackage.hardware.length > 0 && (
+                <div className="space-y-1">
+                  {docPackage.hardware.map((hw) => {
+                    const existing = (activeRun.hardwareSpecs ?? []).find((x) => x.category === hw.category);
+                    return (
+                      <div key={hw.id} className="text-[10px] space-y-0.5">
+                        <div className="flex items-center justify-between text-ink-300">
+                          <span>{hw.label}</span>
+                          <span className={hw.required ? "text-red-600 dark:text-red-400 font-semibold" : "text-amber-600 dark:text-amber-400"}>
+                            {hw.required ? "REQ" : "OPT"}
+                          </span>
+                        </div>
+                        <input
+                          type="text"
+                          value={existing?.spec ?? ""}
+                          placeholder={hw.required ? "Enter spec to unlock Workshop-Ready…" : "Optional spec…"}
+                          onChange={(e) => {
+                            const specVal = e.target.value;
+                            updateRun(activeRun.id, (r) => {
+                              const prev = r.hardwareSpecs ?? [];
+                              const rest = prev.filter((x) => x.category !== hw.category);
+                              return {
+                                ...r,
+                                hardwareSpecs: specVal.trim()
+                                  ? [...rest, { id: hw.id, category: hw.category, label: hw.label, spec: specVal, required: hw.required }]
+                                  : rest,
+                              };
+                            });
+                          }}
+                          className="w-full rounded-[4px] border border-slate-300 dark:border-white/[0.12] bg-white dark:bg-[#08101c] px-2 py-1 text-[10.5px] text-ink-100"
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+              {docValidation.issues.length > 0 && (
+                <ul className="max-h-[120px] overflow-y-auto space-y-1 text-[10px] border border-slate-200 dark:border-white/[0.08] rounded p-1.5 bg-slate-50 dark:bg-ink-900/50">
+                  {docValidation.issues.map((iss, idx) => (
+                    <li key={idx} className={iss.severity === "FAIL" ? "text-red-700 dark:text-red-300" : "text-amber-700 dark:text-amber-300"}>
+                      <strong>[{iss.severity}]</strong> {iss.message}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <div className="grid grid-cols-1 gap-1.5">
+                <Btn
+                  size="sm"
+                  variant="primary"
+                  disabled={!docValidation.canExportWorkshopReady}
+                  onClick={() => {
+                    try {
+                      const html = buildWorkshopManualHtml(docPackage, "workshop", {
+                        frontPng: activeHtmlReport?.fourViews.frontPng,
+                        frontNoDoorsPng: activeHtmlReport?.fourViews.frontNoDoorsPng,
+                        isoPng: activeHtmlReport?.fourViews.isoPng,
+                        explodedPng: activeCaptures?.explodedPng,
+                        xrayPng: activeCaptures?.xrayPng,
+                      });
+                      openAssemblyHtmlReport(html);
+                      emitToast("Opened Workshop-Ready Assembly Manual (A3 landscape).", "ok");
+                    } catch (err) {
+                      emitToast((err as Error).message, "err");
+                    }
+                  }}
+                >
+                  Workshop-Ready Manual (A3 PDF/HTML)
+                </Btn>
+                <Btn
+                  size="sm"
+                  variant="default"
+                  onClick={() => {
+                    const html = buildWorkshopManualHtml(docPackage, "draft", {
+                      frontPng: activeHtmlReport?.fourViews.frontPng,
+                      frontNoDoorsPng: activeHtmlReport?.fourViews.frontNoDoorsPng,
+                      isoPng: activeHtmlReport?.fourViews.isoPng,
+                      explodedPng: activeCaptures?.explodedPng,
+                      xrayPng: activeCaptures?.xrayPng,
+                    });
+                    openAssemblyHtmlReport(html);
+                    emitToast("Opened DRAFT Assembly Manual (watermarked).", "warn");
+                  }}
+                >
+                  Export Draft Manual (Watermarked)
+                </Btn>
+              </div>
+            </div>
+          )}
+
           {/* Spatial Relationships */}
           {multi.allRelationshipLines.length > 0 && (
             <div className="border-t border-slate-200 dark:border-white/[0.08] pt-3">
@@ -2636,6 +3132,53 @@ export function AssemblyStudioTab({
           )}
         </aside>
       )}
+      </div>
+      {/* Compact 3-Pane Status Bar */}
+      <footer className="shrink-0 flex items-center justify-between gap-3 px-3 py-1 border-t border-slate-200 dark:border-white/[0.08] bg-slate-50 dark:bg-[#070d18] text-[10.5px] font-mono text-ink-300">
+        <div className="flex items-center gap-3 truncate">
+          <span className="truncate">
+            <strong className="text-ink-100">Selected:</strong>{" "}
+            {selectedStudioElId
+              ? solvedStudioElements.find((s) => s.element.id === selectedStudioElId)?.element.name ?? "Studio element"
+              : selectedUnit
+                ? `${selectedUnit.tag} · ${selectedUnit.cabinet.name}`
+                : activeRun
+                  ? `${activeRun.name} (${multi?.worldUnits.length ?? 0} units)`
+                  : "None"}
+          </span>
+          {selectedUnit && (
+            <span className="text-sky-700 dark:text-sky-400">
+              {Math.round(selectedUnit.width)}×{Math.round(selectedUnit.height)}×{Math.round(selectedUnit.depth)} mm
+            </span>
+          )}
+          {!selectedUnit && multi && (
+            <span className="text-ink-400">
+              Run {multi.roomBounds.totalW}×{multi.roomBounds.totalH}×{multi.roomBounds.totalD} mm
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-3 shrink-0">
+          <span>
+            View: <strong className="text-ink-100 uppercase">{centerMode === "3d" ? view3dMode : centerMode}</strong>
+          </span>
+          <span>
+            Wall: <strong className="text-ink-100 uppercase">{effectiveWall}</strong>
+          </span>
+          {docValidation && (
+            <span
+              className={`rounded px-1.5 py-0.2 font-bold ${
+                docValidation.status === "PASS"
+                  ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300"
+                  : docValidation.status === "WARNING"
+                    ? "bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300"
+                    : "bg-red-100 text-red-800 dark:bg-red-500/20 dark:text-red-300"
+              }`}
+            >
+              DOCS: {docValidation.status}
+            </span>
+          )}
+        </div>
+      </footer>
     </div>
   );
 }

@@ -3,6 +3,7 @@ import type { AssemblyDrawingStyle, DimensionVisibilityConfig } from "../types";
 import {
   CONSTRUCTION_COLORS,
   cabinetHasMdfDoors,
+  describeDoorStyle,
   resolveDimVisibility,
 } from "./constructionViz";
 import { downloadBlob, downloadRaw, nextExportFilename, openPrintWindow, sanitizeExportFilename, svgToPngDataUrl } from "./export";
@@ -15,17 +16,17 @@ export const A3_W = 1680;
 export const A3_H = 1188;
 export const A3_PX_PER_MM = 4;
 
-const MARGIN = 36;
-const INNER_X0 = MARGIN + 22;
-const INNER_Y0 = MARGIN + 22;
-const INNER_X1 = A3_W - MARGIN - 22;
-const INNER_Y1 = A3_H - MARGIN - 22;
-const TITLE_BLOCK_H = 108;
+const MARGIN = 20;
+const INNER_X0 = MARGIN + 14;
+const INNER_Y0 = MARGIN + 14;
+const INNER_X1 = A3_W - MARGIN - 14;
+const INNER_Y1 = A3_H - MARGIN - 14;
+const TITLE_BLOCK_H = 100;
 
-const VIEW_X0 = INNER_X0 + 18;
-const VIEW_Y0 = INNER_Y0 + 18;
-const VIEW_X1 = INNER_X1 - 18;
-const VIEW_Y1 = INNER_Y1 - TITLE_BLOCK_H - 18;
+const VIEW_X0 = INNER_X0 + 10;
+const VIEW_Y0 = INNER_Y0 + 10;
+const VIEW_X1 = INNER_X1 - 10;
+const VIEW_Y1 = INNER_Y1 - TITLE_BLOCK_H - 10;
 const VIEW_W = VIEW_X1 - VIEW_X0;
 const VIEW_H = VIEW_Y1 - VIEW_Y0;
 
@@ -112,11 +113,11 @@ function pickMetricScale(worldWmm: number, worldHmm: number, availWpx: number, a
 
 function arrowDefs(): string {
   return `<defs>
-    <marker id="cadArrStart" viewBox="0 0 10 10" refX="1.2" refY="5" markerWidth="7.5" markerHeight="7.5" orient="auto">
-      <path d="M 9.5 1.5 L 1 5 L 9.5 8.5 z" fill="#0f172a"/>
+    <marker id="cadArrStart" viewBox="0 0 10 10" refX="1.2" refY="5" markerWidth="10" markerHeight="10" orient="auto">
+      <path d="M 9.5 1.2 L 0.8 5 L 9.5 8.8 z" fill="#0f172a"/>
     </marker>
-    <marker id="cadArrEnd" viewBox="0 0 10 10" refX="8.8" refY="5" markerWidth="7.5" markerHeight="7.5" orient="auto">
-      <path d="M 0.5 1.5 L 9 5 L 0.5 8.5 z" fill="#0f172a"/>
+    <marker id="cadArrEnd" viewBox="0 0 10 10" refX="8.8" refY="5" markerWidth="10" markerHeight="10" orient="auto">
+      <path d="M 0.5 1.2 L 9.2 5 L 0.5 8.8 z" fill="#0f172a"/>
     </marker>
     <pattern id="hatchEmpty" width="12" height="12" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
       <line x1="0" y1="0" x2="0" y2="12" stroke="#cbd5e1" stroke-width="1"/>
@@ -194,18 +195,18 @@ function dimH(x1: number, x2: number, y: number, label: string, extFromY?: numbe
   if (rx - lx < 12) return "";
   const mid = (lx + rx) / 2;
   const stroke = "#0f172a";
-  const sw = bold ? 2.5 : 1.7;
-  const fs = bold ? 16.5 : 13;
-  const tw = Math.max(38, label.length * (fs * 0.68) + 12);
+  const sw = bold ? 3.0 : 2.1;
+  const fs = bold ? 22 : 17.5;
+  const tw = Math.max(48, label.length * (fs * 0.67) + 18);
   const th = fs * 1.48;
   const ext = extFromY !== undefined
-    ? `<line x1="${lx}" y1="${extFromY}" x2="${lx}" y2="${y + (y >= extFromY ? 8 : -8)}" stroke="#475569" stroke-width="${bold ? 1.3 : 1}"/>
-       <line x1="${rx}" y1="${extFromY}" x2="${rx}" y2="${y + (y >= extFromY ? 8 : -8)}" stroke="#475569" stroke-width="${bold ? 1.3 : 1}"/>`
+    ? `<line x1="${lx}" y1="${extFromY}" x2="${lx}" y2="${y + (y >= extFromY ? 10 : -10)}" stroke="#334155" stroke-width="${bold ? 1.6 : 1.25}"/>
+       <line x1="${rx}" y1="${extFromY}" x2="${rx}" y2="${y + (y >= extFromY ? 10 : -10)}" stroke="#334155" stroke-width="${bold ? 1.6 : 1.25}"/>`
     : "";
   return `<g>
     ${ext}
     <line x1="${lx}" y1="${y}" x2="${rx}" y2="${y}" stroke="${stroke}" stroke-width="${sw}" marker-start="url(#cadArrStart)" marker-end="url(#cadArrEnd)"/>
-    <rect x="${mid - tw / 2}" y="${y - th / 2}" width="${tw}" height="${th}" fill="#ffffff" stroke="${bold ? "#0f172a" : "#cbd5e1"}" stroke-width="${bold ? 1.2 : 0.7}" rx="3"/>
+    <rect x="${mid - tw / 2}" y="${y - th / 2}" width="${tw}" height="${th}" fill="#ffffff" stroke="${bold ? "#0f172a" : "#94a3b8"}" stroke-width="${bold ? 1.5 : 0.9}" rx="3.5"/>
     <text x="${mid}" y="${y + fs * 0.35}" text-anchor="middle" font-family="${FONT_MONO}" font-size="${fs}" font-weight="800" fill="${stroke}">${esc(label)}</text>
   </g>`;
 }
@@ -216,19 +217,19 @@ function dimV(y1: number, y2: number, x: number, label: string, extFromX?: numbe
   if (by - ty < 12) return "";
   const mid = (ty + by) / 2;
   const stroke = "#0f172a";
-  const sw = bold ? 2.5 : 1.7;
-  const fs = bold ? 16.5 : 13;
-  const tw = Math.max(38, label.length * (fs * 0.68) + 12);
+  const sw = bold ? 3.0 : 2.1;
+  const fs = bold ? 22 : 17.5;
+  const tw = Math.max(48, label.length * (fs * 0.67) + 18);
   const th = fs * 1.48;
   const ext = extFromX !== undefined
-    ? `<line x1="${extFromX}" y1="${ty}" x2="${x + (x >= extFromX ? 8 : -8)}" y2="${ty}" stroke="#475569" stroke-width="${bold ? 1.3 : 1}"/>
-       <line x1="${extFromX}" y1="${by}" x2="${x + (x >= extFromX ? 8 : -8)}" y2="${by}" stroke="#475569" stroke-width="${bold ? 1.3 : 1}"/>`
+    ? `<line x1="${extFromX}" y1="${ty}" x2="${x + (x >= extFromX ? 10 : -10)}" y2="${ty}" stroke="#334155" stroke-width="${bold ? 1.6 : 1.25}"/>
+       <line x1="${extFromX}" y1="${by}" x2="${x + (x >= extFromX ? 10 : -10)}" y2="${by}" stroke="#334155" stroke-width="${bold ? 1.6 : 1.25}"/>`
     : "";
   return `<g>
     ${ext}
     <line x1="${x}" y1="${ty}" x2="${x}" y2="${by}" stroke="${stroke}" stroke-width="${sw}" marker-start="url(#cadArrStart)" marker-end="url(#cadArrEnd)"/>
     <g transform="translate(${x} ${mid}) rotate(-90)">
-      <rect x="${-tw / 2}" y="${-th / 2}" width="${tw}" height="${th}" fill="#ffffff" stroke="${bold ? "#0f172a" : "#cbd5e1"}" stroke-width="${bold ? 1.2 : 0.7}" rx="3"/>
+      <rect x="${-tw / 2}" y="${-th / 2}" width="${tw}" height="${th}" fill="#ffffff" stroke="${bold ? "#0f172a" : "#94a3b8"}" stroke-width="${bold ? 1.5 : 0.9}" rx="3.5"/>
       <text x="0" y="${fs * 0.35}" text-anchor="middle" font-family="${FONT_MONO}" font-size="${fs}" font-weight="800" fill="${stroke}">${esc(label)}</text>
     </g>
   </g>`;
@@ -291,19 +292,19 @@ function buildA3FrameSvg(params: {
 
   const tbY = INNER_Y1 - TITLE_BLOCK_H;
   const tbW = INNER_X1 - INNER_X0;
-  const col1 = INNER_X0 + 360;
-  const col2 = INNER_X0 + 790;
-  const col3 = INNER_X0 + 1140;
-  const col4 = INNER_X0 + 1350;
+  const col1 = INNER_X0 + 310;
+  const col2 = INNER_X0 + 820;
+  const col3 = INNER_X0 + 1185;
+  const col4 = INNER_X0 + 1385;
 
   // Graphical metric scale bar (e.g. 500 mm / 1000 mm)
   let scaleBarSvg = "";
   if (scaleDenom && scaleDenom > 0) {
     const barWorldMm = scaleDenom >= 40 ? 1000 : scaleDenom >= 15 ? 500 : 200;
     const barPx = (barWorldMm * A3_PX_PER_MM) / scaleDenom;
-    if (barPx >= 40 && barPx <= 190) {
-      const bx = col3 + 16;
-      const by = tbY + 64;
+    if (barPx >= 40 && barPx <= 170) {
+      const bx = col3 + 14;
+      const by = tbY + 62;
       const segs = 4;
       const sw = barPx / segs;
       const rects = Array.from({ length: segs }, (_, idx) =>
@@ -320,6 +321,9 @@ function buildA3FrameSvg(params: {
 
   const ts = assembly.thicknessSummary;
   const cleanNotes = (notes ?? "").trim();
+  const safeSubtitle = subtitle.length > 74 ? `${subtitle.slice(0, 71)}…` : subtitle;
+  const alignSummary = `mm · ${assembly.depthAlign} · ${assembly.columnAlign} · Gap ${assembly.colGapMm}/${assembly.defaultRowGapMm}`;
+  const safeAlign = alignSummary.length > 48 ? `${alignSummary.slice(0, 45)}…` : alignSummary;
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${A3_W} ${A3_H}" width="${A3_W}" height="${A3_H}">
@@ -338,36 +342,36 @@ function buildA3FrameSvg(params: {
   <line x1="${col2}" y1="${tbY}" x2="${col2}" y2="${INNER_Y1}" stroke="#0f172a" stroke-width="1.2"/>
   <line x1="${col3}" y1="${tbY}" x2="${col3}" y2="${INNER_Y1}" stroke="#0f172a" stroke-width="1.2"/>
   <line x1="${col4}" y1="${tbY}" x2="${col4}" y2="${INNER_Y1}" stroke="#0f172a" stroke-width="1.2"/>
-  <line x1="${INNER_X0}" y1="${tbY + 52}" x2="${col3}" y2="${tbY + 52}" stroke="#94a3b8" stroke-width="0.9"/>
+  <line x1="${INNER_X0}" y1="${tbY + 50}" x2="${col3}" y2="${tbY + 50}" stroke="#94a3b8" stroke-width="0.9"/>
 
   <!-- Col 1: Project / Assembly -->
-  <text x="${INNER_X0 + 14}" y="${tbY + 18}" font-family="${FONT_SANS}" font-size="9.5" font-weight="600" fill="#64748b" letter-spacing="0.8">PROJECT</text>
-  <text x="${INNER_X0 + 14}" y="${tbY + 40}" font-family="${FONT_SANS}" font-size="16" font-weight="700" fill="#0f172a">${esc(projectName || "Cabinet Project")}</text>
-  <text x="${INNER_X0 + 14}" y="${tbY + 69}" font-family="${FONT_SANS}" font-size="9.5" font-weight="600" fill="#64748b" letter-spacing="0.8">ASSEMBLY</text>
-  <text x="${INNER_X0 + 14}" y="${tbY + 91}" font-family="${FONT_SANS}" font-size="14" font-weight="700" fill="#0284c7">${esc(assembly.runName)}</text>
+  <text x="${INNER_X0 + 14}" y="${tbY + 17}" font-family="${FONT_SANS}" font-size="9.5" font-weight="600" fill="#64748b" letter-spacing="0.8">PROJECT</text>
+  <text x="${INNER_X0 + 14}" y="${tbY + 38}" font-family="${FONT_SANS}" font-size="16" font-weight="700" fill="#0f172a">${esc((projectName || "Cabinet Project").slice(0, 26))}</text>
+  <text x="${INNER_X0 + 14}" y="${tbY + 66}" font-family="${FONT_SANS}" font-size="9.5" font-weight="600" fill="#64748b" letter-spacing="0.8">ASSEMBLY</text>
+  <text x="${INNER_X0 + 14}" y="${tbY + 87}" font-family="${FONT_SANS}" font-size="13.5" font-weight="700" fill="#0284c7">${esc(assembly.runName.slice(0, 28))}</text>
 
   <!-- Col 2: Sheet Title / Subtitle -->
-  <text x="${col1 + 14}" y="${tbY + 18}" font-family="${FONT_SANS}" font-size="9.5" font-weight="600" fill="#64748b" letter-spacing="0.8">DRAWING TITLE</text>
-  <text x="${col1 + 14}" y="${tbY + 41}" font-family="${FONT_SANS}" font-size="18" font-weight="700" fill="#0f172a">${esc(title)}</text>
-  <text x="${col1 + 14}" y="${tbY + 72}" font-family="${FONT_SANS}" font-size="11.5" fill="#334155">${esc(subtitle)}</text>
-  ${cleanNotes ? `<text x="${col1 + 14}" y="${tbY + 94}" font-family="${FONT_SANS}" font-size="10" fill="#475569">Note: ${esc(cleanNotes.slice(0, 72))}</text>` : `<text x="${col1 + 14}" y="${tbY + 94}" font-family="${FONT_MONO}" font-size="10" fill="#475569">Overall: ${assembly.bounds.totalW} × ${assembly.bounds.totalH} × ${assembly.bounds.totalD} mm · ${assembly.units.length} unit(s)</text>`}
+  <text x="${col1 + 14}" y="${tbY + 17}" font-family="${FONT_SANS}" font-size="9.5" font-weight="600" fill="#64748b" letter-spacing="0.8">DRAWING TITLE</text>
+  <text x="${col1 + 14}" y="${tbY + 39}" font-family="${FONT_SANS}" font-size="18" font-weight="700" fill="#0f172a">${esc(title)}</text>
+  <text x="${col1 + 14}" y="${tbY + 68}" font-family="${FONT_SANS}" font-size="11" fill="#334155">${esc(safeSubtitle)}</text>
+  ${cleanNotes ? `<text x="${col1 + 14}" y="${tbY + 88}" font-family="${FONT_SANS}" font-size="10" fill="#475569">Note: ${esc(cleanNotes.slice(0, 72))}</text>` : `<text x="${col1 + 14}" y="${tbY + 88}" font-family="${FONT_MONO}" font-size="10" fill="#475569">Overall: ${assembly.bounds.totalW} × ${assembly.bounds.totalH} × ${assembly.bounds.totalD} mm · ${assembly.units.length} unit(s)</text>`}
 
   <!-- Col 3: Panel Thickness Legend & Units -->
-  <text x="${col2 + 14}" y="${tbY + 18}" font-family="${FONT_SANS}" font-size="9.5" font-weight="600" fill="#64748b" letter-spacing="0.8">PANEL THICKNESSES (MM)</text>
-  <text x="${col2 + 14}" y="${tbY + 39}" font-family="${FONT_MONO}" font-size="11" font-weight="600" fill="#0f172a">Board ${ts.bodyThk} · Back ${ts.backThk} · MDF ${ts.mdfThk} · Glass ${ts.glassThk}</text>
-  <text x="${col2 + 14}" y="${tbY + 69}" font-family="${FONT_SANS}" font-size="9.5" font-weight="600" fill="#64748b" letter-spacing="0.8">UNITS &amp; ALIGNMENT</text>
-  <text x="${col2 + 14}" y="${tbY + 91}" font-family="${FONT_MONO}" font-size="10.5" fill="#334155">mm · Flush-${esc(assembly.depthAlign)} · ${esc(assembly.columnAlign)} · Gap ${assembly.colGapMm}/${assembly.defaultRowGapMm}</text>
+  <text x="${col2 + 14}" y="${tbY + 17}" font-family="${FONT_SANS}" font-size="9.5" font-weight="600" fill="#64748b" letter-spacing="0.8">PANEL THICKNESSES (MM)</text>
+  <text x="${col2 + 14}" y="${tbY + 37}" font-family="${FONT_MONO}" font-size="11" font-weight="600" fill="#0f172a">Board ${ts.bodyThk} · Back ${ts.backThk} · MDF ${ts.mdfThk} · Glass ${ts.glassThk}</text>
+  <text x="${col2 + 14}" y="${tbY + 66}" font-family="${FONT_SANS}" font-size="9.5" font-weight="600" fill="#64748b" letter-spacing="0.8">UNITS &amp; ALIGNMENT</text>
+  <text x="${col2 + 14}" y="${tbY + 87}" font-family="${FONT_MONO}" font-size="10" fill="#334155">${esc(safeAlign)}</text>
 
   <!-- Col 4: Scale & Graphic Bar -->
-  <text x="${col3 + 14}" y="${tbY + 18}" font-family="${FONT_SANS}" font-size="9.5" font-weight="600" fill="#64748b" letter-spacing="0.8">SCALE (A3 LANDSCAPE)</text>
-  <text x="${col3 + 14}" y="${tbY + 46}" font-family="${FONT_MONO}" font-size="22" font-weight="700" fill="#0f172a">${esc(scaleLabel)}</text>
+  <text x="${col3 + 14}" y="${tbY + 17}" font-family="${FONT_SANS}" font-size="9.5" font-weight="600" fill="#64748b" letter-spacing="0.8">SCALE (A3 LANDSCAPE)</text>
+  <text x="${col3 + 14}" y="${tbY + 45}" font-family="${FONT_MONO}" font-size="22" font-weight="700" fill="#0f172a">${esc(scaleLabel)}</text>
   ${scaleBarSvg}
 
   <!-- Col 5: Sheet Index & Date -->
-  <text x="${col4 + 14}" y="${tbY + 18}" font-family="${FONT_SANS}" font-size="9.5" font-weight="600" fill="#64748b" letter-spacing="0.8">SHEET</text>
-  <text x="${col4 + 14}" y="${tbY + 54}" font-family="${FONT_MONO}" font-size="28" font-weight="700" fill="#0284c7">${sheetNumber}<tspan font-size="16" fill="#64748b"> / ${totalSheets}</tspan></text>
-  <text x="${col4 + 14}" y="${tbY + 78}" font-family="${FONT_SANS}" font-size="9.5" font-weight="600" fill="#64748b" letter-spacing="0.8">DATE</text>
-  <text x="${col4 + 14}" y="${tbY + 95}" font-family="${FONT_MONO}" font-size="11" fill="#334155">${esc(dateStr)}</text>
+  <text x="${col4 + 14}" y="${tbY + 17}" font-family="${FONT_SANS}" font-size="9.5" font-weight="600" fill="#64748b" letter-spacing="0.8">SHEET</text>
+  <text x="${col4 + 14}" y="${tbY + 51}" font-family="${FONT_MONO}" font-size="28" font-weight="700" fill="#0284c7">${sheetNumber}<tspan font-size="16" fill="#64748b"> / ${totalSheets}</tspan></text>
+  <text x="${col4 + 14}" y="${tbY + 72}" font-family="${FONT_SANS}" font-size="9.5" font-weight="600" fill="#64748b" letter-spacing="0.8">DATE</text>
+  <text x="${col4 + 14}" y="${tbY + 89}" font-family="${FONT_MONO}" font-size="11" fill="#334155">${esc(dateStr)}</text>
 </svg>`;
 }
 
@@ -407,8 +411,8 @@ function renderUnitFrontSvg(
   // Toe kick recess
   if (g.kickHeight > 0) {
     out.push(`<rect x="${x0 + 2}" y="${yBot - kickPx}" width="${Math.max(1, wPx - 4)}" height="${kickPx}" fill="#e2e8f0" stroke="#475569" stroke-width="1"/>`);
-    if (opts.dimVis.toeKick && kickPx > 10 && wPx > 45) {
-      out.push(`<text x="${x0 + wPx / 2}" y="${yBot - kickPx / 2 + 3.5}" text-anchor="middle" font-family="${FONT_MONO}" font-size="8.5" font-weight="700" fill="#334155">KICK ${fmtMm(g.kickHeight)}</text>`);
+    if (opts.dimVis.toeKick && kickPx > 12 && wPx > 50) {
+      out.push(`<text x="${x0 + wPx / 2}" y="${yBot - kickPx / 2 + 4.5}" text-anchor="middle" font-family="${FONT_MONO}" font-size="11" font-weight="800" fill="#1e293b">KICK ${fmtMm(g.kickHeight)}</text>`);
     }
   }
 
@@ -471,9 +475,9 @@ function renderUnitFrontSvg(
       if (spanMm >= 60 && spanMm * k >= 28) {
         const lx = x0 + xs[i] * k;
         const rx = x0 + xs[i + 1] * k;
-        out.push(`<line x1="${lx + 2}" y1="${divDimY}" x2="${rx - 2}" y2="${divDimY}" stroke="#475569" stroke-width="0.9" marker-start="url(#cadArrStart)" marker-end="url(#cadArrEnd)"/>`);
-        out.push(`<rect x="${(lx + rx) / 2 - 15}" y="${divDimY - 6.5}" width="30" height="13" rx="2" fill="#ffffff" fill-opacity="0.92"/>`);
-        out.push(`<text x="${(lx + rx) / 2}" y="${divDimY + 3.2}" text-anchor="middle" font-family="${FONT_MONO}" font-size="8.2" font-weight="700" fill="#0f172a">${spanMm}</text>`);
+        out.push(`<line x1="${lx + 2}" y1="${divDimY}" x2="${rx - 2}" y2="${divDimY}" stroke="#334155" stroke-width="1.2" marker-start="url(#cadArrStart)" marker-end="url(#cadArrEnd)"/>`);
+        out.push(`<rect x="${(lx + rx) / 2 - 21}" y="${divDimY - 9}" width="42" height="18" rx="2.5" fill="#ffffff" stroke="#cbd5e1" stroke-width="0.6" fill-opacity="0.96"/>`);
+        out.push(`<text x="${(lx + rx) / 2}" y="${divDimY + 4}" text-anchor="middle" font-family="${FONT_MONO}" font-size="11.5" font-weight="800" fill="#0f172a">${spanMm}</text>`);
       }
     }
   }
@@ -495,8 +499,9 @@ function renderUnitFrontSvg(
       const y1 = floorY - (unit.y + shYs[i + 1]) * k;
       const y2 = floorY - (unit.y + shYs[i]) * k;
       if (y2 - y1 >= 18) {
-        out.push(`<line x1="${tx}" y1="${y1 + 2}" x2="${tx}" y2="${y2 - 2}" stroke="#0369a1" stroke-width="0.8"/>`);
-        out.push(`<text x="${tx + 4}" y="${(y1 + y2) / 2 + 3}" font-family="${FONT_MONO}" font-size="7.8" font-weight="700" fill="#0369a1">${gapMm}</text>`);
+        out.push(`<line x1="${tx}" y1="${y1 + 2}" x2="${tx}" y2="${y2 - 2}" stroke="#0369a1" stroke-width="1.1"/>`);
+        out.push(`<rect x="${tx + 2}" y="${(y1 + y2) / 2 - 8.5}" width="34" height="17" rx="2" fill="#ffffff" fill-opacity="0.94"/>`);
+        out.push(`<text x="${tx + 5}" y="${(y1 + y2) / 2 + 4}" font-family="${FONT_MONO}" font-size="11" font-weight="800" fill="#0369a1">${gapMm}</text>`);
       }
     }
   }
@@ -514,7 +519,7 @@ function renderUnitFrontSvg(
       out.push(`<rect x="${dx + boxMarginX}" y="${dy + dh - boxHpx - 2}" width="${dw - boxMarginX * 2}" height="${boxHpx}" fill="none" stroke="#475569" stroke-width="0.7" stroke-dasharray="3 2"/>`);
     }
     if (opts.dimVis.drawers && dh > 15 && dw > 42) {
-      out.push(`<text x="${dx + dw / 2}" y="${dy + dh / 2 + 3}" text-anchor="middle" font-family="${FONT_MONO}" font-size="8.1" font-weight="700" fill="#0f172a">${dr.hidden ? "IN-DRW" : "DRW"} ${Math.round(dr.frontW)}×${Math.round(dr.frontH)} · D${Math.round(dr.boxD)}</text>`);
+      out.push(`<text x="${dx + dw / 2}" y="${dy + dh / 2 + 4}" text-anchor="middle" font-family="${FONT_MONO}" font-size="11" font-weight="800" fill="#0f172a">${dr.hidden ? "IN-DRW" : "DRW"} ${Math.round(dr.frontW)}×${Math.round(dr.frontH)} · D${Math.round(dr.boxD)}</text>`);
     }
   }
 
@@ -558,27 +563,28 @@ function renderUnitFrontSvg(
           out.push(`<polyline points="${hingeX},${dy} ${openX},${dy + dh / 2} ${hingeX},${dy + dh}" fill="none" stroke="#0284c7" stroke-width="0.7" stroke-dasharray="4 3"/>`);
         }
       }
-      if (opts.dimVis.doors && dw > 44 && dh > 36) {
+      if (opts.dimVis.doors && dw > 44 && dh > 44) {
         const tag = door.material === "glass" ? `GLASS ${Math.round(door.w)}×${Math.round(door.h)}` : `${Math.round(door.w)}×${Math.round(door.h)}`;
-        out.push(`<text x="${dx + dw / 2}" y="${dy + dh - 6}" text-anchor="middle" font-family="${FONT_MONO}" font-size="7.5" font-weight="700" fill="${door.material === "glass" ? "#14171c" : "#0369a1"}">${tag}</text>`);
+        const labelY = opts.dimVis.thicknesses && dh > 72 ? dy + dh - 26 : dy + dh - 8;
+        out.push(`<text x="${dx + dw / 2}" y="${labelY}" text-anchor="middle" font-family="${FONT_MONO}" font-size="11" font-weight="800" fill="${door.material === "glass" ? "#14171c" : "#0369a1"}" stroke="#ffffff" stroke-width="3" paint-order="stroke">${tag}</text>`);
       }
     }
   }
 
   // Panel thickness badge
   if (opts.dimVis.thicknesses && wPx > 72 && hPx > 88) {
-    out.push(`<text x="${x0 + wPx / 2}" y="${bodyBot - bt - 5}" text-anchor="middle" font-family="${FONT_MONO}" font-size="7.6" fill="#475569">T=${fmtMm(g.bodyThk)} · B=${fmtMm(g.backThk)}</text>`);
+    out.push(`<text x="${x0 + wPx / 2}" y="${bodyBot - bt - 6}" text-anchor="middle" font-family="${FONT_MONO}" font-size="10.5" font-weight="700" fill="#334155" stroke="#ffffff" stroke-width="2.5" paint-order="stroke">T=${fmtMm(g.bodyThk)} · B=${fmtMm(g.backThk)}</text>`);
   }
 
   // Tag badge centered in upper section
   out.push(calloutBadge(x0 + wPx / 2, yTop + Math.min(28, hPx * 0.25), unit.tag));
   if (hPx > 66 && wPx > 64) {
-    out.push(`<text x="${x0 + wPx / 2}" y="${yTop + Math.min(46, hPx * 0.25 + 19)}" text-anchor="middle" font-family="${FONT_SANS}" font-size="9.5" font-weight="600" fill="#334155">${esc(unit.cabinet.name.slice(0, 18))}</text>`);
+    out.push(`<text x="${x0 + wPx / 2}" y="${yTop + Math.min(48, hPx * 0.25 + 21)}" text-anchor="middle" font-family="${FONT_SANS}" font-size="12" font-weight="700" fill="#0f172a">${esc(unit.cabinet.name.slice(0, 18))}</text>`);
     if (opts.dimVis.panels) {
-      out.push(`<text x="${x0 + wPx / 2}" y="${yTop + Math.min(59, hPx * 0.25 + 31)}" text-anchor="middle" font-family="${FONT_MONO}" font-size="8.4" font-weight="700" fill="#334155">${unit.width}×${unit.height}×${unit.depth}</text>`);
+      out.push(`<text x="${x0 + wPx / 2}" y="${yTop + Math.min(63, hPx * 0.25 + 36)}" text-anchor="middle" font-family="${FONT_MONO}" font-size="11.5" font-weight="800" fill="#334155">${unit.width}×${unit.height}×${unit.depth}</text>`);
     }
     if (cc) {
-      out.push(`<text x="${x0 + wPx / 2}" y="${yTop + Math.min(71, hPx * 0.25 + 42)}" text-anchor="middle" font-family="${FONT_MONO}" font-size="7.6" font-weight="700" fill="${CONSTRUCTION_COLORS.overpassStroke}">${esc(unit.construction.ruleKind === "horizontal-overpass" ? "H-33 OVERPASS" : unit.construction.ruleKind === "vertical-overpass" ? "SIDES OVERPASS" : "MIXED")}</text>`);
+      out.push(`<text x="${x0 + wPx / 2}" y="${yTop + Math.min(77, hPx * 0.25 + 50)}" text-anchor="middle" font-family="${FONT_MONO}" font-size="10.5" font-weight="700" fill="${CONSTRUCTION_COLORS.overpassStroke}">${esc(unit.construction.ruleKind === "horizontal-overpass" ? "H-33 OVERPASS" : unit.construction.ruleKind === "vertical-overpass" ? "SIDES OVERPASS" : "MIXED")}</text>`);
     }
   }
 
@@ -1494,20 +1500,25 @@ export function buildAssemblyHtmlReport(
     .join("\n");
 
   const scheduleRows = multi.worldUnits
-    .map(
-      (u) => `<tr>
+    .map((u) => {
+      const doorStyles = (u.cabinet.rows ?? [])
+        .flatMap((r) => r.columns.map((c) => (c.door ? describeDoorStyle(c.door) : "")))
+        .filter(Boolean);
+      const uniqueStyles = [...new Set(doorStyles)].join(" · ") || "Open / Drawers";
+      return `<tr>
         <td class="tag">${esc(u.tag)}</td>
         <td class="mono cap">${esc(u.wall)}</td>
         <td><strong>${esc(u.cabinet.name)}</strong></td>
         <td class="mono"><strong>${Math.max(1, u.cabinet.qty || 1)}</strong>${u.instanceCount > 1 ? ` <span style="color:#64748b">(${u.instanceIndex + 1}/${u.instanceCount})</span>` : ""}</td>
         <td class="mono"><strong>${u.width} × ${u.height} × ${u.depth}</strong></td>
         <td class="mono">${u.worldX} / ${u.worldY} / ${u.worldZ} / ${u.rotDeg}°</td>
+        <td class="mono">${esc(uniqueStyles)}</td>
         <td class="mono">${esc(u.construction.shortLabel)}</td>
         <td class="mono">${u.geometry.shelves.length} / ${u.geometry.drawers.length} / ${u.geometry.verticalDividers.length}</td>
         <td class="mono">${u.geometry.kickHeight} / ${fmtMm(u.geometry.backThk)}</td>
         <td class="mono"><strong>${u.geometry.partCount}</strong></td>
-      </tr>`,
-    )
+      </tr>`;
+    })
     .join("\n");
 
   const studioElRows = (opts.studioElements ?? [])
@@ -1517,6 +1528,7 @@ export function buildAssemblyHtmlReport(
         <td class="mono cap">${esc(s.wall)}</td>
         <td>${esc(s.element.name)}</td>
         <td class="mono">${Math.round(s.width)} × ${Math.round(s.height)} × ${Math.round(s.depth)} mm</td>
+        <td class="mono">${esc(s.fitReadout || (s.isDoor ? `${s.doorStyle ?? "door"} · ${s.fitMode}` : `${s.coverAlign}`))}</td>
         <td class="mono">${s.isDoor ? "Door Overlay" : "Cover / Filler"}</td>
         <td class="mono">Presentation Only</td>
       </tr>`,
@@ -1533,7 +1545,7 @@ export function buildAssemblyHtmlReport(
           <table>
             <thead>
               <tr>
-                <th>TYPE</th><th>WALL</th><th>LABEL</th><th>SIZE (W × H × D)</th><th>CATEGORY</th><th>MANUFACTURING</th>
+                <th>TYPE</th><th>WALL</th><th>LABEL</th><th>SIZE (W × H × D)</th><th>FIT / STYLE / ALIGNMENT</th><th>CATEGORY</th><th>MANUFACTURING</th>
               </tr>
             </thead>
             <tbody>${studioElRows}</tbody>
@@ -1551,7 +1563,7 @@ export function buildAssemblyHtmlReport(
   <meta name="viewport" content="width=device-width,initial-scale=1"/>
   <title>${esc(sanitizeExportFilename(reportFileBase, "Report", "html").replace(/\.html$/i, ""))} — CAD Studio Assembly Report</title>
   <style>
-    @page { size: A4 landscape; margin: 10mm; }
+    @page { size: A3 landscape; margin: 8mm; }
     * { box-sizing: border-box; }
     body { margin: 0; padding: 24px; background: #e2e8f0; color: #0f172a; font-family: ${FONT_SANS}; line-height: 1.4; }
     .toolbar { max-width: 1320px; margin: 0 auto 14px; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
@@ -1655,7 +1667,7 @@ export function buildAssemblyHtmlReport(
       <table>
         <thead>
           <tr>
-            <th>TAG</th><th>WALL</th><th>CABINET</th><th>QTY</th><th>W × H × D (MM)</th><th>POS X / Y / Z / ROT</th><th>CONSTRUCTION</th><th>SHF / DRW / DIV</th><th>KICK / BACK</th><th>PARTS</th>
+            <th>TAG</th><th>WALL</th><th>CABINET</th><th>QTY</th><th>W × H × D (MM)</th><th>POS X / Y / Z / ROT</th><th>DOOR STYLE</th><th>CONSTRUCTION</th><th>SHF / DRW / DIV</th><th>KICK / BACK</th><th>PARTS</th>
           </tr>
         </thead>
         <tbody>${scheduleRows}</tbody>

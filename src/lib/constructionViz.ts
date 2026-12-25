@@ -316,6 +316,144 @@ export function resolveDecorativeEngraving(
   };
 }
 
+/* ============================================================================
+ *  2B. Unified Door Style Selector (Standard / Black Glass / Engraved / Pull)
+ *      Strictly presentation-only — never changes cabinet dimensions or CNC.
+ * ========================================================================== */
+
+export type UnifiedDoorStyle =
+  | "standard-mdf"
+  | "black-frame-glass"
+  | "engraved-mdf"
+  | "finger-pull-mdf";
+
+export const UNIFIED_DOOR_STYLE_OPTIONS: Array<{
+  id: UnifiedDoorStyle;
+  label: string;
+  shortLabel: string;
+  description: string;
+}> = [
+  {
+    id: "standard-mdf",
+    label: "Standard MDF",
+    shortLabel: "Standard MDF",
+    description: "Clean flat panel with no visual grooves or recessed handle overlay",
+  },
+  {
+    id: "black-frame-glass",
+    label: "Black Frame Glass",
+    shortLabel: "Black Glass",
+    description: "Anodized black aluminum perimeter frame with tinted translucent glass",
+  },
+  {
+    id: "engraved-mdf",
+    label: "Engraved MDF",
+    shortLabel: "Engraved MDF",
+    description: "Decorative linear, fluted, or miter-frame grooves (visual only)",
+  },
+  {
+    id: "finger-pull-mdf",
+    label: "MDF with Integrated Finger Pull",
+    shortLabel: "Finger Pull",
+    description: "Reference concave C-channel edge pull with selectable finish",
+  },
+];
+
+/**
+ * Determine the active unified presentation Door Style from a DoorSpec.
+ * Priority: Black Frame Glass -> Engraved MDF -> Integrated Finger Pull -> Standard MDF.
+ */
+export function resolveUnifiedDoorStyle(
+  door?: Pick<DoorSpec, "material" | "visualHandle" | "blackFrameGlass" | "decorativeEngraving"> | null,
+  S?: Pick<Settings, "visualMdfHandle"> | null,
+): UnifiedDoorStyle {
+  if (!door) return "standard-mdf";
+  if (door.blackFrameGlass?.enabled || door.material === "glass") {
+    return "black-frame-glass";
+  }
+  if (door.decorativeEngraving?.enabled) {
+    return "engraved-mdf";
+  }
+  const vh = resolveVisualDoorHandleConfig(door, S);
+  if (door.material === "mdf" && vh.enabled) {
+    return "finger-pull-mdf";
+  }
+  return "standard-mdf";
+}
+
+/**
+ * Switch a door cleanly to one of the four unified Door Styles.
+ * Preserves cabinet/door dimensions and NEVER alters cut-list material or CNC output.
+ */
+export function applyUnifiedDoorStyle(
+  door: DoorSpec,
+  style: UnifiedDoorStyle,
+  S?: Pick<Settings, "visualMdfHandle"> | null,
+): DoorSpec {
+  const prevVh = resolveVisualDoorHandleConfig(door, S);
+  const prevBfg = resolveBlackFrameGlass(door);
+  const prevEng = resolveDecorativeEngraving(door);
+
+  switch (style) {
+    case "standard-mdf":
+      return {
+        ...door,
+        blackFrameGlass: { ...prevBfg, enabled: false },
+        decorativeEngraving: { ...prevEng, enabled: false },
+        visualHandle: { ...prevVh, enabled: false },
+      };
+    case "black-frame-glass":
+      return {
+        ...door,
+        blackFrameGlass: { ...prevBfg, enabled: true },
+        decorativeEngraving: { ...prevEng, enabled: false },
+        visualHandle: { ...prevVh, enabled: false },
+      };
+    case "engraved-mdf":
+      return {
+        ...door,
+        blackFrameGlass: { ...prevBfg, enabled: false },
+        decorativeEngraving: { ...prevEng, enabled: true },
+        visualHandle: { ...prevVh, enabled: false },
+      };
+    case "finger-pull-mdf":
+      return {
+        ...door,
+        blackFrameGlass: { ...prevBfg, enabled: false },
+        decorativeEngraving: { ...prevEng, enabled: false },
+        visualHandle: { ...prevVh, enabled: true, style: "recessed" },
+      };
+  }
+}
+
+/**
+ * Human-readable door style summary for Cabinet Studio and Assembly Studio reports.
+ */
+export function describeDoorStyle(
+  door?: Pick<DoorSpec, "material" | "finish" | "visualHandle" | "blackFrameGlass" | "decorativeEngraving"> | null,
+  S?: Pick<Settings, "visualMdfHandle" | "mdfFinish"> | null,
+): string {
+  if (!door) return "None";
+  const style = resolveUnifiedDoorStyle(door, S);
+  if (style === "black-frame-glass") {
+    const bfg = resolveBlackFrameGlass(door);
+    return `Black Frame Glass (${bfg.frameWidthMm}mm frame, ${Math.round(bfg.glassOpacity * 100)}% tint)`;
+  }
+  if (style === "engraved-mdf") {
+    const eng = resolveDecorativeEngraving(door);
+    const patLabel = eng.pattern === "miter-frame" ? "Miter Frame" : eng.pattern === "fluted" ? "Fluted" : "Lines";
+    return `Engraved MDF — ${patLabel}${eng.pattern !== "miter-frame" ? ` (${eng.orientation}, ${eng.spacingMm}mm pitch)` : ""} · ${eng.grooveWidthMm}mm wide`;
+  }
+  if (style === "finger-pull-mdf") {
+    const vh = resolveVisualDoorHandleConfig(door, S);
+    const fin = INTEGRATED_HANDLE_FINISHES[vh.finish ?? "match"]?.label ?? "Match Door";
+    return `MDF + Integrated Finger Pull (${vh.lengthMm}mm, ${fin} finish, @ ${vh.bottomFromFloorMm}mm)`;
+  }
+  if (door.material === "poly") return "Standard Plywood";
+  const finish = door.finish ?? S?.mdfFinish ?? "white";
+  return `Standard MDF (${finish === "oak" ? "Oak" : "White"})`;
+}
+
 export interface ResolvedVisualDoorHandle {
   config: VisualDoorHandleConfig;
   /** True when the handle mesh should actually be drawn (enabled + MDF door). */

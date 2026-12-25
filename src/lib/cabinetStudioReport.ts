@@ -11,6 +11,7 @@ import {
   CONSTRUCTION_COLORS,
   cabinetHasMdfDoors,
   constructionRoleColor,
+  describeDoorStyle,
   resolveCabinetConstructionRoles,
   resolveDimVisibility,
   resolveVisualDoorHandle,
@@ -157,9 +158,13 @@ export function buildCabinetStudioReportHtml(
     })
     .join("\n");
 
-  // Paginated Cut List (Page 5+)
-  const cutPages = paginate(cutParts, 20);
-  const totalPages = 4 + cutPages.length + 1;
+  // Paginated Cut List & dedicated A4 portrait elevation pages
+  const cutPages = paginate(cutParts, 24);
+  const elevPageCount = hasMdf ? 4 : 3;
+  const totalPages = 1 + elevPageCount + 2 + cutPages.length + 1;
+  const internalPageNum = 1 + elevPageCount + 1;
+  const explodedPageNum = internalPageNum + 1;
+  const cutStartPage = explodedPageNum + 1;
 
   const cutListPageHtml = cutPages
     .map((rows, pi) => {
@@ -185,7 +190,7 @@ export function buildCabinetStudioReportHtml(
       return `<section class="page">
         <div class="page-head">
           <div>
-            <div class="kicker">Cabinet Studio Technical Report · Page ${5 + pi} of ${totalPages}</div>
+            <div class="kicker">Cabinet Studio Technical Report · Page ${cutStartPage + pi} of ${totalPages}</div>
             <h2>Complete Cut List${cutPages.length > 1 ? ` (Part ${pi + 1}/${cutPages.length})` : ""}</h2>
           </div>
           <div class="mono meta">${esc(cab.name)} · ${cutParts.length} lines · Total ${cutParts.reduce((s, p) => s + p.qty, 0)} pcs</div>
@@ -220,9 +225,10 @@ export function buildCabinetStudioReportHtml(
         const { w: dw, h: dh, count } = doorDims(lay.w, row.h || bh, col.door, S);
         const hCount = effectiveHingeCount(col.door, dh);
         const cupYs = hingeCupYs(dh, hCount).map((y) => Math.round(y));
+        const styleSummary = describeDoorStyle(col.door, S);
         const vh = col.door.material === "mdf" ? resolveVisualDoorHandle(col.door, S, dh, floorDatum) : null;
         hardwareDetails.push(
-          `<li><strong>Door (${esc(col.door.material.toUpperCase())} · ${esc(col.door.type)} ×${count}):</strong> ${Math.round(dw)}×${Math.round(dh)}mm · ${hCount} hinges @ Y=[${cupYs.join(", ")}]mm${
+          `<li><strong>Door (${esc(styleSummary)} · ${esc(col.door.type)} ×${count}):</strong> ${Math.round(dw)}×${Math.round(dh)}mm · ${hCount} hinges @ Y=[${cupYs.join(", ")}]mm${
             vh && vh.visible
               ? ` · Visual Handle (NOT in CNC): ${esc(vh.config.style === "engraved" ? `CNC-style engraved ${vh.config.bitDiaMm}mm groove @ ${vh.insetFromEdgeMm}mm offset` : `Recessed ${vh.effectiveLengthMm}mm @ ${Math.round(vh.floorY0Mm)}–${Math.round(vh.floorY1Mm)}mm`)}`
               : ""
@@ -244,12 +250,12 @@ export function buildCabinetStudioReportHtml(
   <meta name="viewport" content="width=device-width,initial-scale=1"/>
   <title>${esc(sanitizeExportFilename(opts.groupName || cab.name, "Report", "pdf").replace(/\.pdf$/i, ""))}</title>
   <style>
-    @page { size: A4 landscape; margin: 10mm; }
+    @page { size: A4 portrait; margin: 8mm; }
     * { box-sizing: border-box; }
-    body { margin: 0; padding: 20px; background: #e2e8f0; color: #0f172a; font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; line-height: 1.4; }
-    .toolbar { max-width: 1180px; margin: 0 auto 14px; display: flex; justify-content: space-between; align-items: center; }
+    body { margin: 0; padding: 18px; background: #e2e8f0; color: #0f172a; font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; line-height: 1.4; }
+    .toolbar { max-width: 820px; margin: 0 auto 14px; display: flex; justify-content: space-between; align-items: center; }
     .toolbar button { background: #0284c7; color: #fff; border: 0; border-radius: 6px; padding: 9px 16px; font-weight: 700; cursor: pointer; font-size: 13px; }
-    .page { max-width: 1180px; margin: 0 auto 20px; background: #fff; border: 1.5px solid #cbd5e1; border-radius: 6px; padding: 20px 24px; box-shadow: 0 2px 10px rgba(15,23,42,.06); page-break-after: always; break-after: page; }
+    .page { max-width: 820px; margin: 0 auto 20px; background: #fff; border: 1.5px solid #cbd5e1; border-radius: 6px; padding: 18px 20px; box-shadow: 0 2px 10px rgba(15,23,42,.06); page-break-after: always; break-after: page; }
     .page:last-child { page-break-after: auto; break-after: auto; }
     .page-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; border-bottom: 2.5px solid #0f172a; padding-bottom: 10px; margin-bottom: 14px; }
     .page-head h1, .page-head h2 { margin: 2px 0 0; letter-spacing: -0.02em; }
@@ -283,10 +289,11 @@ export function buildCabinetStudioReportHtml(
     ul.details { margin: 8px 0 0; padding-left: 18px; font-size: 12.5px; }
     ul.details li { margin-bottom: 6px; }
     .note-box { margin-top: 12px; padding: 10px 12px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 5px; font-size: 12px; }
+    .svg-box.full svg { width: 100%; height: auto; display: block; }
     @media print {
       body { background: #fff; padding: 0; }
       .toolbar { display: none; }
-      .page { box-shadow: none; border-radius: 0; border: 0; margin: 0; padding: 0; max-width: none; }
+      .page { box-shadow: none; border-radius: 0; border: 0; margin: 0; padding: 0; max-width: none; width: 100%; }
     }
   </style>
 </head>
@@ -321,81 +328,111 @@ export function buildCabinetStudioReportHtml(
     ${legendBar}
   </section>
 
-  <!-- PAGE 2: DIMENSIONED FRONT, SIDE & TOP ELEVATIONS (+ MDF WITH/WITHOUT DOORS) -->
+  <!-- DEDICATED FULL-WIDTH A4 PORTRAIT ELEVATIONS -->
   <section class="page">
     <div class="page-head">
       <div>
         <div class="kicker">Cabinet Studio Technical Report · Page 2 of ${totalPages}</div>
-        <h2>Dimensioned Elevations${hasMdf ? " — Front (With & Without MDF Doors), Side & Top" : " — Front, Side & Top"}</h2>
+        <h2>Front Elevation${hasMdf ? " — WITH MDF Doors" : ""}</h2>
       </div>
       <div class="mono meta">${Math.round(cab.width)} × ${Math.round(cab.height)} × ${Math.round(cab.depth)} mm · Units: mm</div>
     </div>
-    ${
-      hasMdf
-        ? `<div class="grid-2" style="margin-bottom:10px">
-            <div class="svg-box"><div class="svg-cap">Front Elevation — WITH MDF Doors</div>${frontWithDoors.svg}</div>
-            <div class="svg-box"><div class="svg-cap">Front Elevation — WITHOUT MDF Doors</div>${frontNoDoors.svg}</div>
-          </div>
-          <div class="grid-2">
-            <div class="svg-box"><div class="svg-cap">Side Elevation / Section</div>${sideSheet.svg}</div>
-            <div class="svg-box"><div class="svg-cap">Top Plan View</div>${topSheet.svg}</div>
-          </div>`
-        : `<div class="grid-2" style="margin-bottom:10px">
-            <div class="svg-box"><div class="svg-cap">Front Elevation</div>${frontWithDoors.svg}</div>
-            <div class="svg-box"><div class="svg-cap">Side Elevation / Section</div>${sideSheet.svg}</div>
-          </div>
-          <div class="svg-box"><div class="svg-cap">Top Plan View</div>${topSheet.svg}</div>`
-    }
+    <div class="svg-box full">
+      <div class="svg-cap">Front Elevation${hasMdf ? " — WITH Doors &amp; Presentation Style" : ""}</div>
+      ${frontWithDoors.svg}
+    </div>
+    ${caps.frontPng ? `<div class="img-box" style="margin-top:12px"><img src="${caps.frontPng}" alt="Front 3D Capture" style="max-height:360px"/></div>` : ""}
   </section>
 
-  <!-- PAGE 3: INTERNAL CONSTRUCTION & SPACING DIMENSIONS -->
+  ${
+    hasMdf
+      ? `<section class="page">
+          <div class="page-head">
+            <div>
+              <div class="kicker">Cabinet Studio Technical Report · Page 3 of ${totalPages}</div>
+              <h2>Front Elevation — WITHOUT MDF Doors (Internal Structure)</h2>
+            </div>
+            <div class="mono meta">Shelves: ${unit?.geometry.shelves.length ?? 0} · Dividers: ${unit?.geometry.verticalDividers.length ?? 0} · Drawers: ${unit?.geometry.drawers.length ?? 0}</div>
+          </div>
+          <div class="svg-box full">
+            <div class="svg-cap">Front Elevation — WITHOUT MDF Doors</div>
+            ${frontNoDoors.svg}
+          </div>
+          ${caps.frontNoDoorsPng ? `<div class="img-box" style="margin-top:12px"><img src="${caps.frontNoDoorsPng}" alt="Doorless Front 3D Capture" style="max-height:360px"/></div>` : ""}
+        </section>`
+      : ""
+  }
+
   <section class="page">
     <div class="page-head">
       <div>
-        <div class="kicker">Cabinet Studio Technical Report · Page 3 of ${totalPages}</div>
+        <div class="kicker">Cabinet Studio Technical Report · Page ${hasMdf ? 4 : 3} of ${totalPages}</div>
+        <h2>Side Elevation / Section</h2>
+      </div>
+      <div class="mono meta">Depth ${Math.round(cab.depth)} mm · Height ${Math.round(cab.height)} mm</div>
+    </div>
+    <div class="svg-box full">
+      <div class="svg-cap">Side Elevation / Cross Section</div>
+      ${sideSheet.svg}
+    </div>
+    ${caps.sidePng ? `<div class="img-box" style="margin-top:12px"><img src="${caps.sidePng}" alt="Side 3D Capture" style="max-height:360px"/></div>` : ""}
+  </section>
+
+  <section class="page">
+    <div class="page-head">
+      <div>
+        <div class="kicker">Cabinet Studio Technical Report · Page ${hasMdf ? 5 : 4} of ${totalPages}</div>
+        <h2>Top Plan View</h2>
+      </div>
+      <div class="mono meta">Width ${Math.round(cab.width)} mm × Depth ${Math.round(cab.depth)} mm</div>
+    </div>
+    <div class="svg-box full">
+      <div class="svg-cap">Top Plan View</div>
+      ${topSheet.svg}
+    </div>
+    ${caps.topPng ? `<div class="img-box" style="margin-top:12px"><img src="${caps.topPng}" alt="Top 3D Capture" style="max-height:360px"/></div>` : ""}
+  </section>
+
+  <!-- INTERNAL CONSTRUCTION & SPACING DIMENSIONS -->
+  <section class="page">
+    <div class="page-head">
+      <div>
+        <div class="kicker">Cabinet Studio Technical Report · Page ${internalPageNum} of ${totalPages}</div>
         <h2>Internal Construction — Shelves, Dividers, Drawers &amp; Clearances</h2>
       </div>
       <div class="mono meta">Shelves: ${unit?.geometry.shelves.length ?? 0} · Dividers: ${unit?.geometry.verticalDividers.length ?? 0} · Drawers: ${unit?.geometry.drawers.length ?? 0}</div>
     </div>
-    <div class="grid-2">
-      <div class="svg-box">
-        <div class="svg-cap">Internal Structure (Doorless CAD Elevation)</div>
-        ${frontNoDoors.svg}
-      </div>
-      <div style="display:flex;flex-direction:column;gap:10px">
-        <div class="img-box sm">
-          ${caps.frontNoDoorsPng || caps.xrayPng ? `<img src="${caps.frontNoDoorsPng || caps.xrayPng}" alt="Internal View"/>` : `<div class="img-empty">Internal X-Ray / doorless view</div>`}
-        </div>
-        <div class="note-box">
-          <strong>Construction Summary:</strong><br/>
-          ${esc(roles.description)}<br/>
-          <span class="mono">Body ${S.bodyThk}mm · Back ${S.backThk}mm · MDF ${S.mdfThk}mm · Door gap ${S.doorGap}mm · Kick ${kh}mm</span>
-        </div>
-      </div>
+    <div class="svg-box full" style="margin-bottom:12px">
+      <div class="svg-cap">Internal Structure (Doorless CAD Elevation)</div>
+      ${frontNoDoors.svg}
+    </div>
+    <div class="img-box sm" style="margin-bottom:10px">
+      ${caps.frontNoDoorsPng || caps.xrayPng ? `<img src="${caps.frontNoDoorsPng || caps.xrayPng}" alt="Internal View" style="max-height:280px"/>` : `<div class="img-empty">Internal X-Ray / doorless view</div>`}
+    </div>
+    <div class="note-box">
+      <strong>Construction Summary:</strong><br/>
+      ${esc(roles.description)}<br/>
+      <span class="mono">Body ${S.bodyThk}mm · Back ${S.backThk}mm · MDF ${S.mdfThk}mm · Door gap ${S.doorGap}mm · Kick ${kh}mm</span>
     </div>
   </section>
 
-  <!-- PAGE 4: EXPLODED ASSEMBLY VIEW & PANEL IDENTIFICATION -->
+  <!-- EXPLODED ASSEMBLY VIEW & PANEL IDENTIFICATION -->
   <section class="page">
     <div class="page-head">
       <div>
-        <div class="kicker">Cabinet Studio Technical Report · Page 4 of ${totalPages}</div>
+        <div class="kicker">Cabinet Studio Technical Report · Page ${explodedPageNum} of ${totalPages}</div>
         <h2>Exploded Assembly View &amp; Panel Identification</h2>
       </div>
       <div class="mono meta">${cutParts.length} unique panel rows · Construction Coding</div>
     </div>
     ${legendBar}
-    <div class="grid-2">
-      <div class="img-box">
-        ${caps.explodedPng ? `<img src="${caps.explodedPng}" alt="Exploded Assembly View"/>` : `<div class="img-empty">Exploded 3D view</div>`}
-      </div>
-      <div style="max-height:470px;overflow:hidden">
-        <table>
-          <thead><tr><th>ID</th><th>PANEL</th><th>DIMENSIONS</th><th>QTY</th><th>ROLE</th></tr></thead>
-          <tbody>${panelIdRows}</tbody>
-        </table>
-      </div>
+    <div class="img-box" style="margin-bottom:12px">
+      ${caps.explodedPng ? `<img src="${caps.explodedPng}" alt="Exploded Assembly View" style="max-height:360px"/>` : `<div class="img-empty">Exploded 3D view</div>`}
     </div>
+    <table>
+      <thead><tr><th>ID</th><th>PANEL</th><th>DIMENSIONS</th><th>QTY</th><th>ROLE</th></tr></thead>
+      <tbody>${panelIdRows}</tbody>
+    </table>
   </section>
 
   <!-- PAGE 5+: COMPLETE CUT LIST (PAGINATED) -->

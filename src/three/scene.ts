@@ -7,7 +7,9 @@ import type {
   CabinetHandleStyle,
   ColumnSpec,
   CoverPanel,
+  DecorativeEngravingConfig,
   DoorSpec,
+  IntegratedHandleFinish,
   PanelItem,
   PlywoodMaterial,
   RoomConfig,
@@ -1352,6 +1354,292 @@ function buildColumn3D(
   }
 }
 
+/**
+ * Shared VISUALIZATION-ONLY decorative engraved door pattern builder (mm space).
+ * Reused identically by both Cabinet Studio (`buildDoor3D`) and Assembly Studio (`setStudioElements`).
+ */
+function buildDecorativeEngravingGroupMm(
+  dw: number,
+  dh: number,
+  thk: number,
+  eng: DecorativeEngravingConfig,
+  leafXCenter: number,
+  isStudioDoor: boolean,
+): THREE.Group | null {
+  if (!eng.enabled) return null;
+  const g = new THREE.Group();
+  g.userData.tag = "door";
+  g.userData.visualOnly = true;
+  g.userData.isMdfDoorVisual = !isStudioDoor;
+  g.userData.isStudioDoor = isStudioDoor;
+
+  const depthVis = Math.max(1.2, Math.min(5.5, eng.grooveDepthMm * 0.65));
+  const gw = Math.max(2.5, Math.min(24, eng.grooveWidthMm || eng.bitDiaMm || 12));
+  const margin = Math.max(12, Math.min(Math.min(dw, dh) * 0.35, eng.edgeOffsetMm));
+  const grooveMat = new THREE.MeshStandardMaterial({
+    color: "#6b655d",
+    roughness: 0.78,
+    metalness: 0.06,
+  });
+  const highlightMat = new THREE.MeshStandardMaterial({
+    color: "#d6d0c7",
+    roughness: 0.45,
+    metalness: 0.04,
+  });
+
+  if (eng.pattern === "miter-frame") {
+    const fw = Math.max(margin, 55);
+    const innerW = Math.max(20, dw - fw * 2);
+    const innerH = Math.max(20, dh - fw * 2);
+    const strips: [number, number, number, number][] = [
+      [innerW + gw * 2, gw, 0, innerH / 2 + gw / 2],
+      [innerW + gw * 2, gw, 0, -(innerH / 2 + gw / 2)],
+      [gw, innerH, -(innerW / 2 + gw / 2), 0],
+      [gw, innerH, innerW / 2 + gw / 2, 0],
+    ];
+    for (const [sw, sh, sx, sy] of strips) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(sw, sh, depthVis), grooveMat);
+      m.position.set(leafXCenter + sx, dh / 2 + sy, thk / 2 + depthVis * 0.25);
+      m.userData.visualOnly = true;
+      m.userData.isMdfDoorVisual = !isStudioDoor;
+      m.userData.isStudioDoor = isStudioDoor;
+      g.add(m);
+    }
+    const diagLen = Math.hypot(gw, gw) * 1.4;
+    for (const [sx, sy, rot] of [
+      [-(innerW / 2 + gw * 0.7), innerH / 2 + gw * 0.7, Math.PI / 4],
+      [innerW / 2 + gw * 0.7, innerH / 2 + gw * 0.7, -Math.PI / 4],
+      [-(innerW / 2 + gw * 0.7), -(innerH / 2 + gw * 0.7), -Math.PI / 4],
+      [innerW / 2 + gw * 0.7, -(innerH / 2 + gw * 0.7), Math.PI / 4],
+    ] as [number, number, number][]) {
+      const miter = new THREE.Mesh(new THREE.BoxGeometry(diagLen, 1.5, depthVis + 0.4), highlightMat);
+      miter.position.set(leafXCenter + sx, dh / 2 + sy, thk / 2 + depthVis * 0.3);
+      miter.rotation.z = rot;
+      miter.userData.visualOnly = true;
+      miter.userData.isMdfDoorVisual = !isStudioDoor;
+      miter.userData.isStudioDoor = isStudioDoor;
+      g.add(miter);
+    }
+  } else {
+    const isHoriz = eng.orientation === "horizontal";
+    const spacing = Math.max(gw + 6, eng.spacingMm);
+    const span = isHoriz ? Math.max(20, dh - margin * 2) : Math.max(20, dw - margin * 2);
+    const lineLen = isHoriz ? Math.max(20, dw - margin * 2) : Math.max(20, dh - margin * 2);
+    const count = Math.max(1, Math.min(40, Math.floor(span / spacing) + 1));
+    const totalUsed = (count - 1) * spacing;
+    const startOff = -totalUsed / 2;
+    for (let i = 0; i < count; i++) {
+      const off = startOff + i * spacing;
+      const bar = new THREE.Mesh(
+        new THREE.BoxGeometry(isHoriz ? lineLen : gw, isHoriz ? gw : lineLen, depthVis),
+        grooveMat,
+      );
+      bar.position.set(
+        leafXCenter + (isHoriz ? 0 : off),
+        dh / 2 + (isHoriz ? off : 0),
+        thk / 2 + (eng.pattern === "fluted" ? depthVis * 0.5 : depthVis * 0.2),
+      );
+      bar.userData.visualOnly = true;
+      bar.userData.isMdfDoorVisual = !isStudioDoor;
+      bar.userData.isStudioDoor = isStudioDoor;
+      g.add(bar);
+    }
+  }
+  return g;
+}
+
+/**
+ * Shared VISUALIZATION-ONLY concave C-channel finger-pull & CNC-style groove handle builder (mm space).
+ * Reused identically by both Cabinet Studio (`buildDoor3D`) and Assembly Studio (`setStudioElements`).
+ */
+function buildVisualMdfHandleGroupMm(opts: {
+  dw: number;
+  dh: number;
+  thk: number;
+  leafXCenter: number;
+  leafSide: "left" | "right";
+  doorHex: string;
+  isHoriz: boolean;
+  style: "recessed" | "engraved";
+  lengthMm: number;
+  midYMm: number;
+  bitDiaMm?: number;
+  insetFromEdgeMm?: number;
+  grooveProfile?: "ball-nose" | "u-channel";
+  finish?: IntegratedHandleFinish;
+  isStudioDoor: boolean;
+}): THREE.Group {
+  const { dw, dh, thk, leafXCenter, leafSide, doorHex, isHoriz, style, midYMm, isStudioDoor } = opts;
+  const g = new THREE.Group();
+  g.userData.tag = "handle";
+  g.userData.visualOnly = true;
+  g.userData.isMdfDoorVisual = !isStudioDoor;
+  g.userData.isStudioDoor = isStudioDoor;
+
+  const len = isHoriz ? Math.min(opts.lengthMm, Math.max(60, dw - 48)) : opts.lengthMm;
+
+  if (style === "engraved") {
+    const dia = Math.max(6, Math.min(28, opts.bitDiaMm || 12));
+    const inset = Math.max(15, Math.min(dw * 0.45, opts.insetFromEdgeMm || 60));
+    const grooveColor = opts.grooveProfile === "ball-nose" ? "#78716c" : "#64748b";
+    const grooveMat = new THREE.MeshStandardMaterial({
+      color: grooveColor,
+      roughness: 0.72,
+      metalness: 0.08,
+    });
+    const rimMat = new THREE.MeshStandardMaterial({
+      color: "#cbd5e1",
+      roughness: 0.45,
+      metalness: 0.12,
+    });
+    const gx = isHoriz
+      ? leafXCenter
+      : leafXCenter + (leafSide === "right" ? dw / 2 - inset : -(dw / 2 - inset));
+    const barW = isHoriz ? Math.max(20, len - dia) : dia;
+    const barH = isHoriz ? dia : Math.max(20, len - dia);
+    const body = new THREE.Mesh(new THREE.BoxGeometry(barW, barH, 2.2), grooveMat);
+    body.position.set(gx, midYMm, thk / 2 + 0.6);
+    body.userData.tag = "handle";
+    body.userData.visualOnly = true;
+    body.userData.isMdfDoorVisual = !isStudioDoor;
+    body.userData.isStudioDoor = isStudioDoor;
+    g.add(body);
+
+    const capGeo = new THREE.CylinderGeometry(dia / 2, dia / 2, 2.2, 16);
+    capGeo.rotateX(Math.PI / 2);
+    const capA = new THREE.Mesh(capGeo, grooveMat);
+    const capB = new THREE.Mesh(capGeo, grooveMat);
+    if (isHoriz) {
+      capA.position.set(gx - barW / 2, midYMm, thk / 2 + 0.6);
+      capB.position.set(gx + barW / 2, midYMm, thk / 2 + 0.6);
+    } else {
+      capA.position.set(gx, midYMm - barH / 2, thk / 2 + 0.6);
+      capB.position.set(gx, midYMm + barH / 2, thk / 2 + 0.6);
+    }
+    capA.userData.tag = capB.userData.tag = "handle";
+    capA.userData.visualOnly = capB.userData.visualOnly = true;
+    capA.userData.isMdfDoorVisual = capB.userData.isMdfDoorVisual = !isStudioDoor;
+    capA.userData.isStudioDoor = capB.userData.isStudioDoor = isStudioDoor;
+    g.add(capA, capB);
+
+    const innerRim = new THREE.Mesh(
+      new THREE.BoxGeometry(
+        isHoriz ? Math.max(16, len - 6) : Math.max(2, dia * 0.28),
+        isHoriz ? Math.max(2, dia * 0.28) : Math.max(16, len - 6),
+        0.9,
+      ),
+      rimMat,
+    );
+    innerRim.position.set(gx, midYMm, thk / 2 + 1.85);
+    innerRim.userData.tag = "handle";
+    innerRim.userData.visualOnly = true;
+    innerRim.userData.isMdfDoorVisual = !isStudioDoor;
+    innerRim.userData.isStudioDoor = isStudioDoor;
+    g.add(innerRim);
+  } else {
+    // Reference-matched edge-mounted recessed concealed wardrobe handle:
+    // Flush beveled 3-sided bezel framing top, bottom & inner side, OPEN on the door-gap edge,
+    // with smooth concave C-channel finger pull inside.
+    const hf = resolveIntegratedHandleFinish(opts.finish, doorHex);
+    const bodyMat = new THREE.MeshStandardMaterial({
+      color: hf.color,
+      roughness: hf.roughness,
+      metalness: hf.metalness,
+    });
+    const pocketMat = new THREE.MeshStandardMaterial({
+      color: hf.pocketColor,
+      roughness: Math.min(0.85, hf.roughness + 0.18),
+      metalness: Math.max(0.02, hf.metalness * 0.6),
+    });
+    const pocketDepth = Math.max(12, Math.min(18, thk * 0.9));
+    const pocketW = isHoriz ? len : 38;
+    const pocketH = isHoriz ? 38 : len;
+    const lipT = 3.2;
+    const dirSign = leafSide === "right" ? 1 : -1;
+
+    const edgeX = isHoriz ? leafXCenter : leafXCenter + dirSign * (dw / 2 - pocketW / 2);
+
+    const curveShape = new THREE.Shape();
+    const cw = 32;
+    const cd = pocketDepth;
+    curveShape.moveTo(0, 0);
+    curveShape.lineTo(cw, 0);
+    curveShape.lineTo(cw, -2.5);
+    curveShape.quadraticCurveTo(cw * 0.25, -cd * 0.35, 3, -cd);
+    curveShape.lineTo(0, -cd);
+    curveShape.closePath();
+
+    const extrudeLen = Math.max(40, isHoriz ? pocketW : pocketH);
+    const curveGeo = new THREE.ExtrudeGeometry(curveShape, {
+      depth: extrudeLen - lipT * 2,
+      bevelEnabled: true,
+      bevelThickness: 1.2,
+      bevelSize: 0.9,
+      bevelSegments: 2,
+    });
+    const pocketMesh = new THREE.Mesh(curveGeo, pocketMat);
+    if (isHoriz) {
+      pocketMesh.rotation.y = Math.PI / 2;
+      pocketMesh.position.set(edgeX - (extrudeLen - lipT * 2) / 2, midYMm, thk / 2 + 1.0);
+    } else {
+      pocketMesh.rotation.x = -Math.PI / 2;
+      if (leafSide === "left") pocketMesh.rotation.y = Math.PI;
+      pocketMesh.position.set(
+        leafXCenter + dirSign * (dw / 2 - cw),
+        midYMm - (extrudeLen - lipT * 2) / 2,
+        thk / 2 + 1.2,
+      );
+    }
+    pocketMesh.userData.tag = "handle";
+    pocketMesh.userData.visualOnly = true;
+    pocketMesh.userData.isMdfDoorVisual = !isStudioDoor;
+    pocketMesh.userData.isStudioDoor = isStudioDoor;
+    g.add(pocketMesh);
+
+    const frameBars: [number, number, number, number][] = isHoriz
+      ? [
+          [pocketW, lipT, edgeX, midYMm + pocketH / 2 - lipT / 2],
+          [lipT, pocketH, edgeX - pocketW / 2 + lipT / 2, midYMm],
+          [lipT, pocketH, edgeX + pocketW / 2 - lipT / 2, midYMm],
+        ]
+      : [
+          [pocketW, lipT, edgeX, midYMm + pocketH / 2 - lipT / 2],
+          [pocketW, lipT, edgeX, midYMm - pocketH / 2 + lipT / 2],
+          [lipT, pocketH, edgeX - dirSign * (pocketW / 2 - lipT / 2), midYMm],
+        ];
+    for (const [fw, fh, fx, fy] of frameBars) {
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(fw, fh, 3.2), bodyMat);
+      cap.position.set(fx, fy, thk / 2 + 1.6);
+      cap.userData.tag = "handle";
+      cap.userData.visualOnly = true;
+      cap.userData.isMdfDoorVisual = !isStudioDoor;
+      cap.userData.isStudioDoor = isStudioDoor;
+      g.add(cap);
+    }
+
+    const shadowWall = new THREE.Mesh(
+      new THREE.BoxGeometry(
+        isHoriz ? pocketW - lipT * 2 : 2.8,
+        isHoriz ? 2.8 : pocketH - lipT * 2,
+        pocketDepth * 0.72,
+      ),
+      pocketMat,
+    );
+    shadowWall.position.set(
+      isHoriz ? edgeX : edgeX - dirSign * (pocketW / 2 - lipT - 1.2),
+      isHoriz ? midYMm + pocketH / 2 - lipT - 1.2 : midYMm,
+      thk / 2 - pocketDepth * 0.25,
+    );
+    shadowWall.userData.tag = "handle";
+    shadowWall.userData.visualOnly = true;
+    shadowWall.userData.isMdfDoorVisual = !isStudioDoor;
+    shadowWall.userData.isStudioDoor = isStudioDoor;
+    g.add(shadowWall);
+  }
+  void dh;
+  return g;
+}
+
 function buildDoor3D(
   S: Settings,
   w: number,
@@ -1452,83 +1740,8 @@ function buildDoor3D(
    */
   const addDecorativeEngraving = (parent: THREE.Object3D, leafXCenter: number) => {
     if (door.material !== "mdf" || !eng.enabled) return;
-    const g = new THREE.Group();
-    g.userData.tag = "door";
-    g.userData.visualOnly = true;
-    g.userData.isMdfDoorVisual = true;
-
-    const depthVis = Math.max(1.2, Math.min(5.5, eng.grooveDepthMm * 0.65));
-    const gw = Math.max(2.5, Math.min(24, eng.grooveWidthMm || eng.bitDiaMm || 12));
-    const margin = Math.max(12, Math.min(Math.min(dw, dh) * 0.35, eng.edgeOffsetMm));
-    const grooveMat = new THREE.MeshStandardMaterial({
-      color: "#6b655d",
-      roughness: 0.78,
-      metalness: 0.06,
-    });
-    const highlightMat = new THREE.MeshStandardMaterial({
-      color: "#d6d0c7",
-      roughness: 0.45,
-      metalness: 0.04,
-    });
-
-    if (eng.pattern === "miter-frame") {
-      // Beveled Shaker / mitered recessed frame appearance matching reference image
-      const fw = Math.max(margin, 55);
-      const innerW = Math.max(20, dw - fw * 2);
-      const innerH = Math.max(20, dh - fw * 2);
-      const strips: [number, number, number, number][] = [
-        [innerW + gw * 2, gw, 0, innerH / 2 + gw / 2],
-        [innerW + gw * 2, gw, 0, -(innerH / 2 + gw / 2)],
-        [gw, innerH, -(innerW / 2 + gw / 2), 0],
-        [gw, innerH, innerW / 2 + gw / 2, 0],
-      ];
-      for (const [sw, sh, sx, sy] of strips) {
-        const m = new THREE.Mesh(new THREE.BoxGeometry(sw, sh, depthVis), grooveMat);
-        m.position.set(leafXCenter + sx, dh / 2 + sy, thk / 2 + depthVis * 0.25);
-        m.userData.visualOnly = true;
-        m.userData.isMdfDoorVisual = true;
-        g.add(m);
-      }
-      // Subtle diagonal miter corner accents
-      const diagLen = Math.hypot(gw, gw) * 1.4;
-      for (const [sx, sy, rot] of [
-        [-(innerW / 2 + gw * 0.7), innerH / 2 + gw * 0.7, Math.PI / 4],
-        [innerW / 2 + gw * 0.7, innerH / 2 + gw * 0.7, -Math.PI / 4],
-        [-(innerW / 2 + gw * 0.7), -(innerH / 2 + gw * 0.7), -Math.PI / 4],
-        [innerW / 2 + gw * 0.7, -(innerH / 2 + gw * 0.7), Math.PI / 4],
-      ] as [number, number, number][]) {
-        const miter = new THREE.Mesh(new THREE.BoxGeometry(diagLen, 1.5, depthVis + 0.4), highlightMat);
-        miter.position.set(leafXCenter + sx, dh / 2 + sy, thk / 2 + depthVis * 0.3);
-        miter.rotation.z = rot;
-        miter.userData.visualOnly = true;
-        miter.userData.isMdfDoorVisual = true;
-        g.add(miter);
-      }
-    } else {
-      const isHoriz = eng.orientation === "horizontal";
-      const spacing = Math.max(gw + 6, eng.spacingMm);
-      const span = isHoriz ? Math.max(20, dh - margin * 2) : Math.max(20, dw - margin * 2);
-      const lineLen = isHoriz ? Math.max(20, dw - margin * 2) : Math.max(20, dh - margin * 2);
-      const count = Math.max(1, Math.min(40, Math.floor(span / spacing) + 1));
-      const totalUsed = (count - 1) * spacing;
-      const startOff = -totalUsed / 2;
-      for (let i = 0; i < count; i++) {
-        const off = startOff + i * spacing;
-        const bar = new THREE.Mesh(
-          new THREE.BoxGeometry(isHoriz ? lineLen : gw, isHoriz ? gw : lineLen, depthVis),
-          grooveMat,
-        );
-        bar.position.set(
-          leafXCenter + (isHoriz ? 0 : off),
-          dh / 2 + (isHoriz ? off : 0),
-          thk / 2 + (eng.pattern === "fluted" ? depthVis * 0.5 : depthVis * 0.2),
-        );
-        bar.userData.visualOnly = true;
-        bar.userData.isMdfDoorVisual = true;
-        g.add(bar);
-      }
-    }
-    parent.add(g);
+    const g = buildDecorativeEngravingGroupMm(dw, dh, thk, eng, leafXCenter, false);
+    if (g) parent.add(g);
   };
 
   /**
@@ -1543,171 +1756,28 @@ function buildDoor3D(
     if (door.material !== "mdf") return false;
     const vh = resolveVisualDoorHandle(door, S, dh, doorBottomFromFloorMm, leafSide);
     if (!vh.visible) return false;
-    const g = new THREE.Group();
-    g.userData.tag = "handle";
-    g.userData.visualOnly = true;
-    g.userData.isMdfDoorVisual = true;
-
-    const isHoriz = vh.config.orientation === "horizontal";
-    const len = isHoriz ? Math.min(vh.effectiveLengthMm, Math.max(60, dw - 48)) : vh.effectiveLengthMm;
-    const midY = isHoriz
-      ? vh.resolvedEdge === "bottom"
-        ? Math.min(48, dh * 0.15)
-        : Math.max(dh - 48, dh * 0.85)
-      : (vh.localY0Mm + vh.localY1Mm) / 2;
-
-    if (vh.config.style === "engraved") {
-      // CNC-style ball-nose engraved groove appearance (default 12mm dia, 60mm edge offset)
-      const dia = Math.max(6, Math.min(28, vh.config.bitDiaMm || 12));
-      const inset = Math.max(15, Math.min(dw * 0.45, vh.insetFromEdgeMm || 60));
-      const grooveColor = vh.config.grooveProfile === "ball-nose" ? "#78716c" : "#64748b";
-      const grooveMat = new THREE.MeshStandardMaterial({
-        color: grooveColor,
-        roughness: 0.72,
-        metalness: 0.08,
-      });
-      const rimMat = new THREE.MeshStandardMaterial({
-        color: "#cbd5e1",
-        roughness: 0.45,
-        metalness: 0.12,
-      });
-      const gx = isHoriz
-        ? leafXCenter
-        : leafXCenter + (leafSide === "right" ? dw / 2 - inset : -(dw / 2 - inset));
-      const barW = isHoriz ? Math.max(20, len - dia) : dia;
-      const barH = isHoriz ? dia : Math.max(20, len - dia);
-      const body = new THREE.Mesh(new THREE.BoxGeometry(barW, barH, 2.2), grooveMat);
-      body.position.set(gx, midY, thk / 2 + 0.6);
-      body.userData.tag = "handle";
-      body.userData.visualOnly = true;
-      body.userData.isMdfDoorVisual = true;
-      g.add(body);
-
-      const capGeo = new THREE.CylinderGeometry(dia / 2, dia / 2, 2.2, 16);
-      capGeo.rotateX(Math.PI / 2);
-      const capA = new THREE.Mesh(capGeo, grooveMat);
-      const capB = new THREE.Mesh(capGeo, grooveMat);
-      if (isHoriz) {
-        capA.position.set(gx - barW / 2, midY, thk / 2 + 0.6);
-        capB.position.set(gx + barW / 2, midY, thk / 2 + 0.6);
-      } else {
-        capA.position.set(gx, midY - barH / 2, thk / 2 + 0.6);
-        capB.position.set(gx, midY + barH / 2, thk / 2 + 0.6);
-      }
-      capA.userData.tag = capB.userData.tag = "handle";
-      capA.userData.visualOnly = capB.userData.visualOnly = true;
-      capA.userData.isMdfDoorVisual = capB.userData.isMdfDoorVisual = true;
-      g.add(capA, capB);
-
-      const innerRim = new THREE.Mesh(
-        new THREE.BoxGeometry(isHoriz ? Math.max(16, len - 6) : Math.max(2, dia * 0.28), isHoriz ? Math.max(2, dia * 0.28) : Math.max(16, len - 6), 0.9),
-        rimMat,
-      );
-      innerRim.position.set(gx, midY, thk / 2 + 1.85);
-      innerRim.userData.tag = "handle";
-      innerRim.userData.visualOnly = true;
-      innerRim.userData.isMdfDoorVisual = true;
-      g.add(innerRim);
-    } else {
-      // Reference-matched edge-mounted recessed concealed wardrobe handle (image_5ca54765.png)
-      // Flush beveled bezel framing top, bottom & inner side, OPEN on the door-gap edge,
-      // with smooth concave C-channel finger pull inside!
-      const doorHex = mdfColorCustomized ? S.colorMdf : finish === "oak" ? "#c29b6c" : "#d6cfc3";
-      const hf = resolveIntegratedHandleFinish(vh.config.finish, doorHex);
-      const bodyMat = new THREE.MeshStandardMaterial({
-        color: hf.color,
-        roughness: hf.roughness,
-        metalness: hf.metalness,
-      });
-      const pocketMat = new THREE.MeshStandardMaterial({
-        color: hf.pocketColor,
-        roughness: Math.min(0.85, hf.roughness + 0.18),
-        metalness: Math.max(0.02, hf.metalness * 0.6),
-      });
-      const pocketDepth = Math.max(12, Math.min(18, thk * 0.9));
-      const pocketW = isHoriz ? len : 38;
-      const pocketH = isHoriz ? 38 : len;
-      const lipT = 3.2;
-      const dirSign = leafSide === "right" ? 1 : -1;
-
-      const edgeX = isHoriz
-        ? leafXCenter
-        : leafXCenter + dirSign * (dw / 2 - pocketW / 2);
-
-      // Curved concave back wall via ExtrudeGeometry (gives real sculptural pocket shadow)
-      const curveShape = new THREE.Shape();
-      const cw = 32;
-      const cd = pocketDepth;
-      curveShape.moveTo(0, 0);
-      curveShape.lineTo(cw, 0);
-      curveShape.lineTo(cw, -2.5);
-      curveShape.quadraticCurveTo(cw * 0.25, -cd * 0.35, 3, -cd);
-      curveShape.lineTo(0, -cd);
-      curveShape.closePath();
-
-      const extrudeLen = Math.max(40, isHoriz ? pocketW : pocketH);
-      const curveGeo = new THREE.ExtrudeGeometry(curveShape, {
-        depth: extrudeLen - lipT * 2,
-        bevelEnabled: true,
-        bevelThickness: 1.2,
-        bevelSize: 0.9,
-        bevelSegments: 2,
-      });
-      const pocketMesh = new THREE.Mesh(curveGeo, pocketMat);
-      if (isHoriz) {
-        pocketMesh.rotation.y = Math.PI / 2;
-        pocketMesh.position.set(edgeX - (extrudeLen - lipT * 2) / 2, midY, thk / 2 + 1.0);
-      } else {
-        pocketMesh.rotation.x = -Math.PI / 2;
-        if (leafSide === "left") pocketMesh.rotation.y = Math.PI;
-        pocketMesh.position.set(
-          leafXCenter + dirSign * (dw / 2 - cw),
-          midY - (extrudeLen - lipT * 2) / 2,
-          thk / 2 + 1.2,
-        );
-      }
-      pocketMesh.userData.tag = "handle";
-      pocketMesh.userData.visualOnly = true;
-      pocketMesh.userData.isMdfDoorVisual = true;
-      g.add(pocketMesh);
-
-      // Outer 3-sided flush bezel frame (open on the door-gap edge!)
-      const frameBars: [number, number, number, number][] = isHoriz
-        ? [
-            [pocketW, lipT, edgeX, midY + pocketH / 2 - lipT / 2],
-            [lipT, pocketH, edgeX - pocketW / 2 + lipT / 2, midY],
-            [lipT, pocketH, edgeX + pocketW / 2 - lipT / 2, midY],
-          ]
-        : [
-            [pocketW, lipT, edgeX, midY + pocketH / 2 - lipT / 2], // top cap
-            [pocketW, lipT, edgeX, midY - pocketH / 2 + lipT / 2], // bottom cap
-            [lipT, pocketH, edgeX - dirSign * (pocketW / 2 - lipT / 2), midY], // inner flange
-          ];
-      for (const [fw, fh, fx, fy] of frameBars) {
-        const cap = new THREE.Mesh(new THREE.BoxGeometry(fw, fh, 3.2), bodyMat);
-        cap.position.set(fx, fy, thk / 2 + 1.6);
-        cap.userData.tag = "handle";
-        cap.userData.visualOnly = true;
-        cap.userData.isMdfDoorVisual = true;
-        g.add(cap);
-      }
-
-      // Inner deep shadow return wall for strong contrast along open side
-      const shadowWall = new THREE.Mesh(
-        new THREE.BoxGeometry(isHoriz ? pocketW - lipT * 2 : 2.8, isHoriz ? 2.8 : pocketH - lipT * 2, pocketDepth * 0.72),
-        pocketMat,
-      );
-      shadowWall.position.set(
-        isHoriz ? edgeX : edgeX - dirSign * (pocketW / 2 - lipT - 1.2),
-        isHoriz ? midY + pocketH / 2 - lipT - 1.2 : midY,
-        thk / 2 - pocketDepth * 0.25,
-      );
-      shadowWall.userData.tag = "handle";
-      shadowWall.userData.visualOnly = true;
-      shadowWall.userData.isMdfDoorVisual = true;
-      g.add(shadowWall);
-    }
-
+    const doorHex = mdfColorCustomized ? S.colorMdf : finish === "oak" ? "#c29b6c" : "#d6cfc3";
+    const g = buildVisualMdfHandleGroupMm({
+      dw,
+      dh,
+      thk,
+      leafXCenter,
+      leafSide,
+      doorHex,
+      isHoriz: vh.config.orientation === "horizontal",
+      style: vh.config.style,
+      lengthMm: vh.effectiveLengthMm,
+      midYMm: vh.config.orientation === "horizontal"
+        ? vh.resolvedEdge === "bottom"
+          ? Math.min(48, dh * 0.15)
+          : Math.max(dh - 48, dh * 0.85)
+        : (vh.localY0Mm + vh.localY1Mm) / 2,
+      bitDiaMm: vh.config.bitDiaMm,
+      insetFromEdgeMm: vh.insetFromEdgeMm,
+      grooveProfile: vh.config.grooveProfile,
+      finish: vh.config.finish,
+      isStudioDoor: false,
+    });
     parent.add(g);
     return true;
   };
@@ -2305,6 +2375,9 @@ export class CabinetViewer {
   private explodedTarget = 0;
   /** current damped explode scale (0..1) */
   private explodedK = 0;
+  /** show 3D panel ID labels during exploded view */
+  private explodedLabelsFlag = true;
+  private explodedLabelsGroup = new THREE.Group();
   /** dimension-overlay on/off, restored when leaving the exploded state */
   private dimsFlag = true;
   layerVis: Record<Tag, boolean> = { carcass: true, door: true, drawer: true, shelf: true, back: true, handle: true, kick: true, panel: true };
@@ -2320,6 +2393,9 @@ export class CabinetViewer {
   private constructionEdges: THREE.LineSegments[] = [];
   private hideMdfDoorsFlag = false;
   private hiddenMdfMeshes: { obj: THREE.Object3D; vis: boolean }[] = [];
+  private replacedDoorNodes: { obj: THREE.Object3D; vis: boolean }[] = [];
+  private lastStudioReplacedIds = new Set<string>();
+  private studioHideDoorsFlag = false;
   private studioElementsGroup = new THREE.Group();
   private assemblyExplode = 0;
   private assemblyBadgesGroup = new THREE.Group();
@@ -2473,6 +2549,8 @@ export class CabinetViewer {
     this.scene.add(this.roomGroup);
     this.scene.add(this.selectionGroup);
     this.scene.add(this.assemblyBadgesGroup);
+    this.explodedLabelsGroup.name = "explodedPanelLabels";
+    this.scene.add(this.explodedLabelsGroup);
 
     this.ro = new ResizeObserver(() => {
       if (this.resizeTimer || this.disposed) return;
@@ -3341,6 +3419,52 @@ export class CabinetViewer {
     this.hiddenMdfMeshes = [];
   }
 
+  private clearReplacedCabinetDoors() {
+    for (const entry of this.replacedDoorNodes) {
+      entry.obj.visible = entry.vis;
+    }
+    this.replacedDoorNodes = [];
+  }
+
+  private applyReplacedCabinetDoors() {
+    this.clearReplacedCabinetDoors();
+    if (this.studioHideDoorsFlag || this.lastStudioReplacedIds.size === 0) return;
+    for (let i = 0; i < this.built.length; i++) {
+      const cabId = this.lastDimsData[i]?.cab?.id ?? "";
+      const baseId = cabId.includes("#") ? cabId.split("#")[0] : cabId;
+      if (!this.lastStudioReplacedIds.has(cabId) && !this.lastStudioReplacedIds.has(baseId)) continue;
+      for (const d of this.built[i].doors) {
+        this.replacedDoorNodes.push({ obj: d.node, vis: d.node.visible });
+        d.node.visible = false;
+      }
+    }
+  }
+
+  /** Compute bounding box across both cabinet meshes AND visible Studio presentation elements. */
+  private sceneBoundsForFraming(): THREE.Box3 {
+    const bbox = modelBounds(this.builtWrap);
+    if (this.studioElementsGroup.children.length > 0) {
+      this.studioElementsGroup.updateWorldMatrix(true, true);
+      const t = new THREE.Box3();
+      this.studioElementsGroup.traverse((obj) => {
+        const m = obj as THREE.Mesh;
+        if (!m.isMesh || !m.geometry) return;
+        // Skip hidden ancestors (e.g. hidden Studio doors)
+        let cur: THREE.Object3D | null = m;
+        while (cur) {
+          if (!cur.visible) return;
+          cur = cur.parent;
+        }
+        if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
+        if (m.geometry.boundingBox) {
+          t.copy(m.geometry.boundingBox).applyMatrix4(m.matrixWorld);
+          bbox.union(t);
+        }
+      });
+    }
+    return bbox;
+  }
+
   private applyHideMdfDoorsInternal() {
     this.clearHideMdfDoors();
     if (!this.hideMdfDoorsFlag) return;
@@ -3389,13 +3513,17 @@ export class CabinetViewer {
       });
       this.studioElementsGroup.remove(child);
     }
+
+    this.studioHideDoorsFlag = Boolean(hideDoors);
+    this.lastStudioReplacedIds = new Set<string>();
+
     if (!solved || solved.length === 0) {
+      this.clearReplacedCabinetDoors();
       this.requestRender();
       return;
     }
 
     const mm = 0.001;
-    // Match exact centering offset of builtWrap by computing base minX/minZ from built groups
     let wrapOffX = 0;
     let wrapOffZ = 0;
     if (this.built.length > 0) {
@@ -3408,7 +3536,12 @@ export class CabinetViewer {
     this.studioElementsGroup.position.set(wrapOffX, 0, wrapOffZ);
 
     for (const s of solved) {
+      if (s.isDoor && s.replacedCabinetIds?.length) {
+        s.replacedCabinetIds.forEach((id) => this.lastStudioReplacedIds.add(id));
+        s.replacedInstanceKeys?.forEach((k) => this.lastStudioReplacedIds.add(k));
+      }
       if (hideDoors && s.isDoor) continue;
+
       const el = s.element;
       const wallGroup = new THREE.Group();
       wallGroup.userData.visualOnly = true;
@@ -3431,15 +3564,23 @@ export class CabinetViewer {
         }
       }
       wallGroup.position.set(wx, s.localY * mm, wz);
+      wallGroup.userData.studioKind = el.kind;
+      wallGroup.userData.studioWall = s.wall;
+      wallGroup.userData.studioWidthMm = s.width;
+      wallGroup.userData.studioHeightMm = s.height;
+      wallGroup.userData.studioDepthMm = s.depth;
+      wallGroup.userData.studioBasePos = wallGroup.position.clone();
 
       const wM = s.width * mm;
       const hM = s.height * mm;
       const dM = s.depth * mm;
+      const effectiveStyle = s.doorStyle ?? (el.kind === "black-frame-glass" ? "black-frame-glass" : "finger-pull-mdf");
 
-      if (el.kind === "black-frame-glass") {
-        const leaves = Math.max(1, el.doorCount ?? Math.max(1, Math.round(s.width / 500)));
+      if (s.isDoor && effectiveStyle === "black-frame-glass") {
+        const leaves = Math.max(1, s.panelCount ?? el.doorCount ?? Math.max(1, Math.round(s.width / 500)));
         const lw = wM / leaves;
-        const fw = Math.max(0.015, (el.frameWidthMm ?? 32) * mm);
+        const gapM = el.kind === "sliding-door" ? 0 : 0.002;
+        const fw = Math.max(0.014, (el.frameWidthMm ?? 32) * mm);
         const fMat = new THREE.MeshStandardMaterial({ color: "#14171c", roughness: 0.34, metalness: 0.72 });
         const gMat = new THREE.MeshPhysicalMaterial({
           color: new THREE.Color(el.color ?? "#1e293b"),
@@ -3452,55 +3593,105 @@ export class CabinetViewer {
           side: THREE.DoubleSide,
         });
         for (let i = 0; i < leaves; i++) {
+          const zShift = el.kind === "sliding-door" && i % 2 === 1 ? dM + 0.008 : 0;
+          const effLw = Math.max(0.04, lw - gapM);
           const cx = lw * i + lw / 2;
-          const pane = new THREE.Mesh(new THREE.BoxGeometry(Math.max(0.02, lw - fw * 2), Math.max(0.02, hM - fw * 2), 0.006), gMat);
-          pane.position.set(cx, hM / 2, dM / 2);
+          const pane = new THREE.Mesh(
+            new THREE.BoxGeometry(Math.max(0.02, effLw - fw * 2), Math.max(0.02, hM - fw * 2), 0.006),
+            gMat,
+          );
+          pane.position.set(cx, hM / 2, dM / 2 + zShift);
           pane.renderOrder = 4;
           pane.userData.isStudioDoor = true;
           pane.userData.visualOnly = true;
           wallGroup.add(pane);
           const bars: [number, number, number, number][] = [
-            [lw - 0.004, fw, cx, hM - fw / 2],
-            [lw - 0.004, fw, cx, fw / 2],
-            [fw, hM - fw * 2, lw * i + fw / 2 + 0.002, hM / 2],
-            [fw, hM - fw * 2, lw * (i + 1) - fw / 2 - 0.002, hM / 2],
+            [effLw, fw, cx, hM - fw / 2],
+            [effLw, fw, cx, fw / 2],
+            [fw, Math.max(0.02, hM - fw * 2), cx - effLw / 2 + fw / 2, hM / 2],
+            [fw, Math.max(0.02, hM - fw * 2), cx + effLw / 2 - fw / 2, hM / 2],
           ];
           for (const [bw, bh, bx, by] of bars) {
             const bMesh = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, dM), fMat);
-            bMesh.position.set(bx, by, dM / 2);
+            bMesh.position.set(bx, by, dM / 2 + zShift);
             bMesh.userData.isStudioDoor = true;
             bMesh.userData.visualOnly = true;
             wallGroup.add(bMesh);
           }
         }
-      } else if (el.kind === "hinged-door" || el.kind === "sliding-door") {
-        const leaves = Math.max(1, el.doorCount ?? Math.max(1, Math.round(s.width / 500)));
-        const lw = wM / leaves;
-        const gapM = 0.003;
+      } else if (s.isDoor) {
+        const leaves = Math.max(1, s.panelCount ?? el.doorCount ?? Math.max(1, Math.round(s.width / 500)));
+        const lwMm = s.width / leaves;
+        const gapMm = el.kind === "sliding-door" ? 0 : Math.min(4, Math.max(2, s.doorGapMm || 2));
+        const leafWMm = Math.max(20, lwMm - gapMm);
+        const leafHMm = Math.max(20, s.height);
+        const doorHex = el.color ?? "#e5e7eb";
         const mat = new THREE.MeshStandardMaterial({
-          color: el.color ?? "#e5e7eb",
+          color: doorHex,
           roughness: 0.48,
           metalness: 0.04,
         });
-        const hf = resolveIntegratedHandleFinish(el.handleFinish, el.color ?? "#e5e7eb");
-        const hMat = new THREE.MeshStandardMaterial({ color: hf.pocketColor, roughness: hf.roughness, metalness: hf.metalness });
         for (let i = 0; i < leaves; i++) {
-          const zShift = el.kind === "sliding-door" && i % 2 === 1 ? dM + 0.008 : 0;
-          const leaf = new THREE.Mesh(new THREE.BoxGeometry(Math.max(0.02, lw - gapM), Math.max(0.02, hM - gapM), dM), mat);
-          leaf.position.set(lw * i + lw / 2, hM / 2, dM / 2 + zShift);
-          leaf.userData.isStudioDoor = true;
-          leaf.userData.visualOnly = true;
-          wallGroup.add(leaf);
-          // Reference-style vertical edge handle at meeting edge
-          const hLen = Math.min(0.4, hM * 0.5);
-          const hY = hM > 1.35 ? 1.1 : hM / 2;
-          const edgeRight = i % 2 === 0;
-          const hx = lw * i + (edgeRight ? lw - 0.022 : 0.022);
-          const pull = new THREE.Mesh(new THREE.BoxGeometry(0.032, hLen, 0.006), hMat);
-          pull.position.set(hx, hY, dM + zShift + 0.002);
-          pull.userData.isStudioDoor = true;
-          pull.userData.visualOnly = true;
-          wallGroup.add(pull);
+          const zShiftMm = el.kind === "sliding-door" && i % 2 === 1 ? s.depth + 8 : 0;
+          const cxMm = lwMm * i + lwMm / 2;
+          const leafGrp = new THREE.Group();
+          leafGrp.scale.setScalar(mm);
+          leafGrp.position.set(cxMm * mm, 0, (s.depth / 2 + zShiftMm) * mm);
+          leafGrp.userData.isStudioDoor = true;
+          leafGrp.userData.visualOnly = true;
+
+          const leafMesh = new THREE.Mesh(new THREE.BoxGeometry(leafWMm, leafHMm, s.depth), mat);
+          leafMesh.position.set(0, leafHMm / 2, 0);
+          leafMesh.userData.isStudioDoor = true;
+          leafMesh.userData.visualOnly = true;
+          leafGrp.add(leafMesh);
+
+          if (effectiveStyle === "engraved-mdf") {
+            const engGrp = buildDecorativeEngravingGroupMm(
+              leafWMm,
+              leafHMm,
+              s.depth,
+              {
+                enabled: true,
+                pattern: el.engravingPattern ?? "fluted",
+                orientation: el.engravingOrientation ?? "vertical",
+                spacingMm: el.engravingSpacingMm ?? 42,
+                grooveWidthMm: el.engravingGrooveWidthMm ?? 10,
+                grooveDepthMm: el.engravingGrooveDepthMm ?? 4,
+                edgeOffsetMm: el.engravingEdgeOffsetMm ?? 24,
+                bitDiaMm: 12,
+              },
+              0,
+              true,
+            );
+            if (engGrp) leafGrp.add(engGrp);
+          } else if (effectiveStyle === "finger-pull-mdf") {
+            const leafSide: "left" | "right" = leaves === 1 ? "right" : i % 2 === 0 ? "right" : "left";
+            const reqLen = el.handleLengthMm ?? 400;
+            const effLen = Math.max(80, Math.min(reqLen, leafHMm - 60));
+            const baseFloorY = el.handleBottomFromFloorMm ?? (leafHMm > 1350 ? 900 : Math.max(60, (leafHMm - effLen) / 2));
+            const localBottom = Math.max(30, Math.min(leafHMm - effLen - 30, baseFloorY - s.localY));
+            const midYMm = localBottom + effLen / 2;
+            const pullGrp = buildVisualMdfHandleGroupMm({
+              dw: leafWMm,
+              dh: leafHMm,
+              thk: s.depth,
+              leafXCenter: 0,
+              leafSide,
+              doorHex,
+              isHoriz: false,
+              style: "recessed",
+              lengthMm: effLen,
+              midYMm,
+              bitDiaMm: 12,
+              insetFromEdgeMm: 60,
+              grooveProfile: "ball-nose",
+              finish: el.handleFinish ?? "match",
+              isStudioDoor: true,
+            });
+            leafGrp.add(pullGrp);
+          }
+          wallGroup.add(leafGrp);
         }
       } else {
         // Side / Top / Bottom Cover / Filler / End Panel
@@ -3517,7 +3708,11 @@ export class CabinetViewer {
 
       this.studioElementsGroup.add(wallGroup);
     }
+    this.applyReplacedCabinetDoors();
     this.applyHideMdfDoorsInternal();
+    if (this.explodedK > 0.01) {
+      this.applyExplodedPositions(this.explodedK);
+    }
     this.requestRender();
   }
 
@@ -3947,8 +4142,8 @@ export class CabinetViewer {
     const prevGroundColor = (this.groundMesh.material as THREE.MeshStandardMaterial).color.clone();
     const prevShadowOp = (this.contactShadow.material as THREE.MeshBasicMaterial).opacity;
 
-    const frameTight = (dirVec: THREE.Vector3, marginMult = 1.24) => {
-      const bbox = modelBounds(this.builtWrap);
+    const frameTight = (dirVec: THREE.Vector3, marginMult = 1.14) => {
+      const bbox = this.sceneBoundsForFraming();
       if (bbox.isEmpty()) return;
       bbox.getCenter(this.center);
       const size = bbox.getSize(_tmpVec);
@@ -3981,10 +4176,10 @@ export class CabinetViewer {
       const hFov = 2 * Math.atan(Math.tan(vFov / 2) * aspect);
       const distV = (halfH * marginMult) / Math.tan(vFov / 2);
       const distH = (halfW * marginMult) / Math.tan(hFov / 2);
-      const dist = Math.max(distV, distH) + halfD * 1.05;
+      const dist = Math.max(distV, distH) + halfD * 1.02;
 
       this.controls.target.copy(this.center);
-      this.camera.position.copy(this.center.clone().addScaledVector(d, Math.max(0.65, dist)));
+      this.camera.position.copy(this.center.clone().addScaledVector(d, Math.max(0.55, dist)));
       this.camera.lookAt(this.center);
       this.controls.update();
     };
@@ -4021,12 +4216,12 @@ export class CabinetViewer {
       if (targetRatio > prevRatio) this.renderer.setPixelRatio(targetRatio);
 
       // 1. Isometric
-      frameTight(new THREE.Vector3(1.12, 0.72, 1.52), 1.24);
+      frameTight(new THREE.Vector3(1.12, 0.72, 1.52), 1.14);
       this.renderer.render(this.scene, this.camera);
       const isoPng = this.renderer.domElement.toDataURL("image/png");
 
       // 2. Front (WITH doors)
-      frameTight(new THREE.Vector3(0, 0.04, 1.0), 1.22);
+      frameTight(new THREE.Vector3(0, 0.04, 1.0), 1.12);
       this.renderer.render(this.scene, this.camera);
       const frontPng = this.renderer.domElement.toDataURL("image/png");
 
@@ -4035,7 +4230,7 @@ export class CabinetViewer {
       if (opts.includeNoDoorsFront) {
         this.hideMdfDoorsFlag = true;
         this.applyHideMdfDoorsInternal();
-        frameTight(new THREE.Vector3(0, 0.04, 1.0), 1.22);
+        frameTight(new THREE.Vector3(0, 0.04, 1.0), 1.12);
         this.renderer.render(this.scene, this.camera);
         frontNoDoorsPng = this.renderer.domElement.toDataURL("image/png");
         this.hideMdfDoorsFlag = false;
@@ -4043,12 +4238,12 @@ export class CabinetViewer {
       }
 
       // 4. Side (Left elevation)
-      frameTight(new THREE.Vector3(-1.0, 0.06, 0.04), 1.24);
+      frameTight(new THREE.Vector3(-1.0, 0.06, 0.04), 1.14);
       this.renderer.render(this.scene, this.camera);
       const sidePng = this.renderer.domElement.toDataURL("image/png");
 
       // 5. Top
-      frameTight(new THREE.Vector3(0.01, 1.0, 0.08), 1.26);
+      frameTight(new THREE.Vector3(0.01, 1.0, 0.08), 1.16);
       this.renderer.render(this.scene, this.camera);
       const topPng = this.renderer.domElement.toDataURL("image/png");
 
@@ -4057,7 +4252,7 @@ export class CabinetViewer {
       this.xrayOpacity = THREE.MathUtils.clamp(opts.xrayOpacity ?? 0.14, 0.06, 0.45);
       this.xrayShowDoors = true;
       this.applyXrayInternal(true);
-      frameTight(new THREE.Vector3(1.12, 0.72, 1.52), 1.24);
+      frameTight(new THREE.Vector3(1.12, 0.72, 1.52), 1.14);
       this.renderer.render(this.scene, this.camera);
       const xrayPng = this.renderer.domElement.toDataURL("image/png");
       this.xrayEnabled = false;
@@ -4071,7 +4266,7 @@ export class CabinetViewer {
         this.applyAssemblyExplodeInternal();
       }
       if (this.constructionColorMode) this.applyConstructionColorsInternal();
-      frameTight(new THREE.Vector3(1.15, 0.74, 1.5), 1.28);
+      frameTight(new THREE.Vector3(1.15, 0.74, 1.5), 1.16);
       this.renderer.render(this.scene, this.camera);
       const explodedPng = this.renderer.domElement.toDataURL("image/png");
 
@@ -4095,6 +4290,7 @@ export class CabinetViewer {
       this.applyXrayInternal();
       this.hideMdfDoorsFlag = prevHideMdf;
       this.applyHideMdfDoorsInternal();
+      this.applyReplacedCabinetDoors();
       this.assemblyExplode = prevAsmExplode;
       this.applyAssemblyExplodeInternal();
       this.applyExplodedPositions(prevPartExplode);
@@ -4121,19 +4317,35 @@ export class CabinetViewer {
     this.requestRender();
   }
 
-  /** Fit entire active assembly/cabinet cleanly inside the current viewport. */
-  fitToView(marginMult = 1.25) {
-    const bbox = modelBounds(this.builtWrap);
+  /** Fit entire active assembly/cabinet (including visible Studio doors/covers) cleanly inside viewport. */
+  fitToView(marginMult = 1.14) {
+    const bbox = this.sceneBoundsForFraming();
     if (bbox.isEmpty()) return;
     bbox.getCenter(this.center);
     const size = bbox.getSize(_tmpVec);
     this.radius = Math.max(size.x, size.y, size.z, 0.5) / 2;
-    const curDir = this.camera.position.clone().sub(this.controls.target);
-    if (curDir.lengthSq() < 1e-4) curDir.set(1.15, 0.8, 1.45);
-    curDir.normalize();
+    const d = this.camera.position.clone().sub(this.controls.target);
+    if (d.lengthSq() < 1e-4) d.set(1.15, 0.8, 1.45);
+    d.normalize();
+    const up = Math.abs(d.y) > 0.94 ? new THREE.Vector3(0, 0, -1) : new THREE.Vector3(0, 1, 0);
+    const right = new THREE.Vector3().crossVectors(up, d).normalize();
+    const camUp = new THREE.Vector3().crossVectors(d, right).normalize();
+    let halfW = 0.25, halfH = 0.25, halfD = 0.25;
+    for (const x of [bbox.min.x, bbox.max.x]) {
+      for (const y of [bbox.min.y, bbox.max.y]) {
+        for (const z of [bbox.min.z, bbox.max.z]) {
+          const c = new THREE.Vector3(x, y, z).sub(this.center);
+          halfW = Math.max(halfW, Math.abs(c.dot(right)));
+          halfH = Math.max(halfH, Math.abs(c.dot(camUp)));
+          halfD = Math.max(halfD, Math.abs(c.dot(d)));
+        }
+      }
+    }
     const vFov = THREE.MathUtils.degToRad(this.camera.fov);
-    const dist = Math.max(0.8, (this.radius * marginMult) / Math.sin(vFov / 2));
-    const goalPos = this.center.clone().addScaledVector(curDir, dist * 0.92);
+    const aspect = Math.max(0.4, this.camera.aspect || 1.4);
+    const hFov = 2 * Math.atan(Math.tan(vFov / 2) * aspect);
+    const dist = Math.max((halfH * marginMult) / Math.tan(vFov / 2), (halfW * marginMult) / Math.tan(hFov / 2)) + halfD * 1.02;
+    const goalPos = this.center.clone().addScaledVector(d, Math.max(0.6, dist));
     if (this.isSoftwareGl) {
       this.controls.target.copy(this.center);
       this.camera.position.copy(goalPos);
@@ -4179,8 +4391,8 @@ export class CabinetViewer {
     const prevDarkVis = this.gridDark.visible;
     const prevSelVis = this.selectionGroup.visible;
 
-    const frameDir = (dirVec: THREE.Vector3, marginMult = 1.24) => {
-      const bbox = modelBounds(this.builtWrap);
+    const frameDir = (dirVec: THREE.Vector3, marginMult = 1.14) => {
+      const bbox = this.sceneBoundsForFraming();
       if (bbox.isEmpty()) return;
       bbox.getCenter(this.center);
       const d = dirVec.clone().normalize();
@@ -4200,9 +4412,9 @@ export class CabinetViewer {
       }
       const vFov = THREE.MathUtils.degToRad(this.camera.fov);
       const hFov = 2 * Math.atan(Math.tan(vFov / 2) * Math.max(0.4, this.camera.aspect || 1.4));
-      const dist = Math.max((halfH * marginMult) / Math.tan(vFov / 2), (halfW * marginMult) / Math.tan(hFov / 2)) + halfD * 1.05;
+      const dist = Math.max((halfH * marginMult) / Math.tan(vFov / 2), (halfW * marginMult) / Math.tan(hFov / 2)) + halfD * 1.02;
       this.controls.target.copy(this.center);
-      this.camera.position.copy(this.center.clone().addScaledVector(d, Math.max(0.65, dist)));
+      this.camera.position.copy(this.center.clone().addScaledVector(d, Math.max(0.55, dist)));
       this.camera.lookAt(this.center);
       this.controls.update();
     };
@@ -4217,25 +4429,24 @@ export class CabinetViewer {
       this.scene.background = new THREE.Color("#ffffff");
       this.scene.fog = null;
 
-      frameDir(new THREE.Vector3(0, 0.08, -1.0), 1.24);
+      frameDir(new THREE.Vector3(0, 0.08, -1.0), 1.14);
       this.renderer.render(this.scene, this.camera);
       backPng = this.renderer.domElement.toDataURL("image/png");
 
-      frameDir(new THREE.Vector3(1.0, 0.06, 0.04), 1.24);
+      frameDir(new THREE.Vector3(1.0, 0.06, 0.04), 1.14);
       this.renderer.render(this.scene, this.camera);
       rightPng = this.renderer.domElement.toDataURL("image/png");
 
       const walls: ("back" | "left" | "right")[] =
         opts.activeWalls && opts.activeWalls.length > 0 ? opts.activeWalls : ["back"];
       for (const wid of walls) {
-        // Look straight at each wall from inside the room (respecting 90° L/U orientations!)
         const dir =
           wid === "left"
             ? new THREE.Vector3(1.0, 0.06, 0.02)
             : wid === "right"
               ? new THREE.Vector3(-1.0, 0.06, 0.02)
               : new THREE.Vector3(0, 0.06, 1.0);
-        frameDir(dir, 1.26);
+        frameDir(dir, 1.16);
         this.renderer.render(this.scene, this.camera);
         wallCaptures.push({
           wallId: wid,
@@ -4302,10 +4513,116 @@ export class CabinetViewer {
     this.requestRender();
   }
 
+  /** Toggle 3D panel ID labels rendered during Exploded View. */
+  setExplodedLabels(show: boolean) {
+    this.explodedLabelsFlag = Boolean(show);
+    this.refreshExplodedLabels();
+    this.requestRender();
+  }
+
+  /** Reframe camera tightly around all currently exploded meshes and Studio elements. */
+  fitExploded() {
+    this.fitToView(1.18);
+  }
+
+  /** Return smoothly to assembled 0% view and ground floor Y=0. */
+  resetExploded() {
+    this.explodedTarget = 0;
+    this.applyExplodedPositions(0);
+    this.fitToView(1.14);
+    this.requestRender();
+  }
+
+  /** Rotate camera orbit horizontally by delta radians around the exploded center. */
+  rotateExplodedBy(deltaRad: number) {
+    const off = _tmpVec.copy(this.camera.position).sub(this.controls.target);
+    const cos = Math.cos(deltaRad);
+    const sin = Math.sin(deltaRad);
+    const nx = off.x * cos - off.z * sin;
+    const nz = off.x * sin + off.z * cos;
+    off.x = nx;
+    off.z = nz;
+    this.camera.position.copy(this.controls.target).add(off);
+    this.controls.update();
+    this.requestRender();
+  }
+
+  private clearExplodedLabels() {
+    this.explodedLabelsGroup.children.forEach((child) => {
+      const sp = child as THREE.Sprite;
+      if (sp.material) {
+        const m = sp.material as THREE.SpriteMaterial;
+        m.map?.dispose();
+        m.dispose();
+      }
+    });
+    this.explodedLabelsGroup.clear();
+  }
+
+  private refreshExplodedLabels() {
+    this.clearExplodedLabels();
+    if (!this.explodedLabelsFlag || this.explodedK <= 0.05) return;
+    this.builtWrap.updateWorldMatrix(true, true);
+    const bb = new THREE.Box3();
+    const ctr = new THREE.Vector3();
+
+    this.built.forEach((b, ci) => {
+      const cabTag = `C${String(ci + 1).padStart(2, "0")}`;
+      let shIdx = 0;
+      let dvIdx = 0;
+      let drIdx = 0;
+      const seenKeys = new Set<string>();
+      b.group.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        if (!mesh.isMesh || !mesh.visible || !mesh.geometry) return;
+        const tag = mesh.userData?.tag as Tag | undefined;
+        const pk = String(mesh.userData?.panelKey ?? "");
+        if (!tag || tag === "handle" || tag === "panel") return;
+        // Pick one clean label per semantic role/panel to keep viewport readable
+        let code = "";
+        if (pk === "left" || pk === "left-side") code = `${cabTag}-LS`;
+        else if (pk === "right" || pk === "right-side") code = `${cabTag}-RS`;
+        else if (pk === "bottom") code = `${cabTag}-BT`;
+        else if (pk === "top") code = `${cabTag}-TP`;
+        else if (pk === "back" || pk.startsWith("back:")) code = `${cabTag}-BK`;
+        else if (pk === "kick-front") code = `${cabTag}-TK`;
+        else if (tag === "shelf") {
+          shIdx += 1;
+          if (shIdx <= 3) code = `${cabTag}-SH${String(shIdx).padStart(2, "0")}`;
+        } else if (pk.startsWith("div:") || pk.startsWith("up:")) {
+          dvIdx += 1;
+          if (dvIdx <= 3) code = `${cabTag}-DV${String(dvIdx).padStart(2, "0")}`;
+        } else if (tag === "drawer") {
+          drIdx += 1;
+          if (drIdx <= 2) code = `${cabTag}-DR${String(drIdx).padStart(2, "0")}`;
+        } else if (tag === "door") {
+          code = `${cabTag}-DOOR`;
+        }
+        if (!code || seenKeys.has(code)) return;
+        seenKeys.add(code);
+        if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+        if (!mesh.geometry.boundingBox) return;
+        bb.copy(mesh.geometry.boundingBox).applyMatrix4(mesh.matrixWorld);
+        bb.getCenter(ctr);
+        const sp = textSprite(code, pk === "bottom" ? "#ea580c" : undefined);
+        sp.position.set(ctr.x, ctr.y + 0.03, ctr.z + 0.02);
+        sp.scale.multiplyScalar(0.58);
+        sp.renderOrder = 20;
+        if (sp.material) (sp.material as THREE.SpriteMaterial).depthTest = false;
+        this.explodedLabelsGroup.add(sp);
+      });
+    });
+  }
+
   private applyExplodedPositions(scale: number) {
     const k = Math.max(0, Math.min(1, scale));
     const entering = k > 0.01 && this.explodedK <= 0.01;
     const leaving = k <= 0.01 && this.explodedK > 0.01;
+
+    // Reset lift first so we can measure raw minimum Y cleanly
+    this.builtWrap.position.y = 0;
+    this.studioElementsGroup.position.y = 0;
+
     this.built.forEach((b) => {
       const W = Math.max(1, b.width);
       const H = Math.max(1, b.height);
@@ -4318,47 +4635,126 @@ export class CabinetViewer {
         if (!tag || tag === "panel") return;
         if (mesh.userData.basePos === undefined) mesh.userData.basePos = mesh.position.clone();
         const base = mesh.userData.basePos as THREE.Vector3;
+        const pk = String(mesh.userData?.panelKey ?? "");
         let gw = 0;
+        let gh = 0;
         if (mesh.geometry) {
           if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
           const bb = mesh.geometry.boundingBox;
-          if (bb) gw = bb.max.x - bb.min.x;
+          if (bb) {
+            gw = bb.max.x - bb.min.x;
+            gh = bb.max.y - bb.min.y;
+          }
         }
         const worldY = o.getWorldPosition(_tmpWorld).y;
         const relY = THREE.MathUtils.clamp((worldY - b.group.position.y) / (H * 0.001), 0, 1);
         _tmpOff.set(0, 0, 0);
-        if (tag === "back") _tmpOff.z = -0.45 * D;
-        else if (tag === "door") _tmpOff.z = 0.8 * D;
-        else if (tag === "handle") _tmpOff.z = 0.85 * D;
-        else if (tag === "drawer") _tmpOff.z = 1.0 * D;
-        else if (tag === "kick") _tmpOff.z = 0.55 * D;
-        else if (tag === "shelf") {
-          _tmpOff.y = 0.1 * H;
-          _tmpOff.z = 0.3 * D;
+
+        if (tag === "back" || pk === "back" || pk.startsWith("back:")) {
+          _tmpOff.z = -0.48 * D;
+        } else if (tag === "door") {
+          _tmpOff.z = 0.82 * D;
+        } else if (tag === "handle") {
+          _tmpOff.z = 0.88 * D;
+        } else if (tag === "drawer") {
+          _tmpOff.z = 0.96 * D;
+        } else if (tag === "kick" || pk.startsWith("kick")) {
+          _tmpOff.y = -0.22 * H;
+          _tmpOff.z = 0.44 * D;
+        } else if (tag === "shelf") {
+          _tmpOff.y = (relY - 0.5) * 0.14 * H;
+          _tmpOff.z = 0.34 * D;
         } else if (tag === "carcass") {
-          if (gw <= 26 && (base.x < W * 0.1 || base.x > W * 0.9)) {
-            _tmpOff.x = base.x < W / 2 ? -0.3 * W : 0.3 * W;
-          } else if (gw <= 26) {
-            _tmpOff.y = 0.25 * H;
-            _tmpOff.z = 0.3 * D;
+          if (pk === "bottom") {
+            // Explicit semantic bottom panel: outward (+Z) & downward (-Y) with guaranteed floor lift below
+            _tmpOff.y = -0.14 * H;
+            _tmpOff.z = 0.18 * D;
+          } else if (pk === "top") {
+            _tmpOff.y = 0.28 * H;
+          } else if (pk === "left" || pk === "left-side") {
+            _tmpOff.x = -0.34 * W;
+          } else if (pk === "right" || pk === "right-side") {
+            _tmpOff.x = 0.34 * W;
+          } else if (pk.startsWith("row:")) {
+            _tmpOff.y = (relY - 0.5) * 0.16 * H;
+            _tmpOff.z = 0.24 * D;
+          } else if (pk.startsWith("div:") || pk.startsWith("up:") || (gw <= 26 && gh > 80)) {
+            if (base.x < W * 0.12) _tmpOff.x = -0.34 * W;
+            else if (base.x > W * 0.88) _tmpOff.x = 0.34 * W;
+            else _tmpOff.z = 0.44 * D;
           } else if (base.y < 40) {
-            _tmpOff.y = -0.16 * H;
+            // Unlabeled bottom panel / bottom rail fallback
+            _tmpOff.y = -0.14 * H;
+            _tmpOff.z = 0.18 * D;
           } else {
-            _tmpOff.y = 0.3 * H * (0.35 + 0.65 * relY);
+            _tmpOff.y = 0.28 * H * (0.35 + 0.65 * relY);
           }
         }
         mesh.position.copy(base).addScaledVector(_tmpOff, k);
       });
       if (b.dims) b.dims.visible = k <= 0.01 ? this.dimsFlag : false;
     });
+
+    // Explode Studio presentation doors & covers outward along their own wall-local normals
+    this.studioElementsGroup.children.forEach((child) => {
+      const grp = child as THREE.Group;
+      const bp = grp.userData?.studioBasePos as THREE.Vector3 | undefined;
+      if (!bp) return;
+      if (k <= 0.001) {
+        grp.position.copy(bp);
+        return;
+      }
+      const kind = String(grp.userData?.studioKind ?? "");
+      const wM = (grp.userData?.studioWidthMm ?? 800) * 0.001;
+      const hM = (grp.userData?.studioHeightMm ?? 2400) * 0.001;
+      const dM = (grp.userData?.studioDepthMm ?? 600) * 0.001;
+      const localOff = new THREE.Vector3(0, 0, 0);
+      if (grp.userData?.isStudioDoor) localOff.z = 0.56 * k;
+      else if (kind === "top-cover") localOff.y = 0.36 * Math.max(0.6, hM * 25) * 0.04 * k + 0.32 * k;
+      else if (kind === "bottom-cover") {
+        localOff.y = -0.22 * k;
+        localOff.z = 0.18 * k;
+      } else if (kind === "side-cover-l") localOff.x = -Math.max(0.28, wM * 2) * k;
+      else if (kind === "side-cover-r" || kind === "end-panel") localOff.x = Math.max(0.28, wM * 2) * k;
+      else if (kind === "back-cover") localOff.z = -Math.max(0.38, dM * 2) * k;
+      else if (kind === "filler") localOff.z = 0.25 * k;
+      localOff.applyAxisAngle(new THREE.Vector3(0, 1, 0), grp.rotation.y);
+      grp.position.copy(bp).add(localOff);
+    });
+
+    // CRITICAL FIX: Raise BOTH builtWrap AND studioElementsGroup so bottom panels NEVER sit beneath Y=0 floor!
+    if (k > 0.01) {
+      this.builtWrap.updateWorldMatrix(true, true);
+      this.studioElementsGroup.updateWorldMatrix(true, true);
+      const fullBox = this.sceneBoundsForFraming();
+      if (!fullBox.isEmpty()) {
+        const minClearance = 0.16 * k; // 160 mm guaranteed air gap above floor
+        if (fullBox.min.y < minClearance) {
+          const lift = minClearance - fullBox.min.y;
+          this.builtWrap.position.y = lift;
+          this.studioElementsGroup.position.y = lift;
+        }
+        // Expand camera far plane safely so 360° orbit never clips exploded extremes
+        const maxExtent = fullBox.getSize(_tmpVec).length();
+        this.camera.far = Math.max(200, maxExtent * 16);
+        this.camera.updateProjectionMatrix();
+      }
+      // Subtle contact shadow fade while floating exploded
+      (this.contactShadow.material as THREE.MeshBasicMaterial).opacity = 0.12;
+    } else {
+      (this.contactShadow.material as THREE.MeshBasicMaterial).opacity = this.theme === "dark" ? 0.5 : 0.28;
+    }
+
     this.explodedK = k;
-    if (entering || leaving) this.reframe();
+    this.refreshExplodedLabels();
+    if (entering) this.fitToView(1.18);
+    else if (leaving) this.fitToView(1.14);
     this.refreshSelectionHighlight();
   }
 
-  /** re-fit camera target + framing to the current physical bounds */
+  /** re-fit camera target + framing to the current physical bounds (including visible Studio elements) */
   reframe() {
-    const bbox = modelBounds(this.builtWrap);
+    const bbox = this.sceneBoundsForFraming();
     if (!bbox.isEmpty()) {
       bbox.getCenter(this.center);
       const size = bbox.getSize(_tmpVec);
@@ -4430,6 +4826,7 @@ export class CabinetViewer {
     this.clearConstructionColors();
     this.clearHideMdfDoors();
     this.clearAssemblyBadges();
+    this.clearExplodedLabels();
     this.built.forEach((b) => disposeObject(b.group));
     this.panelGroups.forEach((g) => disposeObject(g));
     this.panelGroups = [];

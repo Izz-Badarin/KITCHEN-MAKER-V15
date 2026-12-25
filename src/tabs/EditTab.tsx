@@ -41,10 +41,14 @@ import { getCornerCoverExtensionEdges } from "../lib/cornerGeometry";
 import {
   CONSTRUCTION_COLORS,
   INTEGRATED_HANDLE_FINISHES,
+  UNIFIED_DOOR_STYLE_OPTIONS,
+  applyUnifiedDoorStyle,
   cabinetHasMdfDoors,
+  describeDoorStyle,
   resolveBlackFrameGlass,
   resolveCabinetConstructionRoles,
   resolveDecorativeEngraving,
+  resolveUnifiedDoorStyle,
   resolveVisualDoorHandleConfig,
 } from "../lib/constructionViz";
 import { findSpatialNeighborCabinet, solveAssembly } from "../lib/assemblyModel";
@@ -3324,37 +3328,158 @@ function ColumnEditor({
             );
           })()}
 
-          {col.door.material === "mdf" && (() => {
+          {(() => {
+            const activeDoorStyle = resolveUnifiedDoorStyle(col.door, settings);
             const vh = resolveVisualDoorHandleConfig(col.door, settings);
             const setVh = (patch: Partial<VisualDoorHandleConfig>) =>
               patchDoor(r.id, col.id, { visualHandle: { ...vh, ...patch } });
+            const eng = resolveDecorativeEngraving(col.door);
+            const setEng = (patch: Partial<DecorativeEngravingConfig>) =>
+              patchDoor(r.id, col.id, { decorativeEngraving: { ...eng, ...patch } });
+            const bfg = resolveBlackFrameGlass(col.door);
+            const setBfg = (patch: Partial<BlackFrameGlassConfig>) =>
+              patchDoor(r.id, col.id, { blackFrameGlass: { ...bfg, ...patch } });
+
             return (
-              <div className="rounded-md border border-amber-500/30 bg-amber-50/50 dark:bg-amber-500/[0.06] p-2 space-y-1.5">
+              <div className="rounded-md border border-sky-500/35 bg-sky-50/50 dark:bg-sky-500/[0.06] p-2.5 space-y-2">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <div className="flex items-center gap-1.5">
-                    <span className="text-[10.5px] font-semibold text-amber-900 dark:text-amber-200">
-                      Visual MDF Handle
-                    </span>
-                    <span className="text-[9.5px] font-medium text-amber-700 dark:text-amber-300/80">
-                      (Visualization only — not in CNC)
+                    <span className="text-[11px] font-bold text-ink-100">Door Style</span>
+                    <span className="text-[9.5px] font-medium text-sky-800 dark:text-sky-300/90">
+                      (Presentation only — zero CNC changes)
                     </span>
                   </div>
-                  <label className="flex items-center gap-1 text-[10.5px] text-ink-200 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      className="chk"
-                      checked={vh.enabled}
-                      onChange={(e) => setVh({ enabled: e.target.checked })}
-                    />
-                    Show
-                  </label>
+                  <Chip tone={activeDoorStyle === "standard-mdf" ? undefined : "cyan"}>
+                    {UNIFIED_DOOR_STYLE_OPTIONS.find((o) => o.id === activeDoorStyle)?.shortLabel}
+                  </Chip>
                 </div>
-                {vh.enabled && (
-                  <div className="space-y-1.5">
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1">
+                  {UNIFIED_DOOR_STYLE_OPTIONS.map((opt) => {
+                    const selected = activeDoorStyle === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        title={opt.description}
+                        aria-pressed={selected}
+                        onClick={() => {
+                          const next = applyUnifiedDoorStyle(col.door!, opt.id, settings);
+                          patchDoor(r.id, col.id, {
+                            blackFrameGlass: next.blackFrameGlass,
+                            decorativeEngraving: next.decorativeEngraving,
+                            visualHandle: next.visualHandle,
+                          });
+                        }}
+                        className={`rounded-[5px] border px-2 py-1.5 text-left transition-colors ${
+                          selected
+                            ? "border-sky-600 bg-sky-600 text-white shadow-sm"
+                            : "border-slate-300 dark:border-white/[0.14] bg-white/80 dark:bg-ink-900/50 text-ink-200 hover:border-sky-400"
+                        }`}
+                      >
+                        <div className="text-[10.5px] font-bold leading-tight">{opt.shortLabel}</div>
+                        <div className={`text-[9px] leading-tight mt-0.5 ${selected ? "text-sky-100" : "text-ink-400"}`}>
+                          {opt.id === "standard-mdf"
+                            ? "Clean panel"
+                            : opt.id === "black-frame-glass"
+                              ? "Alu frame + tint"
+                              : opt.id === "engraved-mdf"
+                                ? "Lines / Fluted"
+                                : "C-channel pull"}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {activeDoorStyle === "standard-mdf" && (
+                  <div className="rounded border border-slate-200 dark:border-white/[0.08] bg-white/70 dark:bg-ink-900/40 px-2.5 py-1.5 text-[10.5px] text-ink-300 flex items-center justify-between gap-2 flex-wrap">
+                    <span>{describeDoorStyle(col.door, settings)}</span>
+                    <span className="text-[9.5px] text-ink-400">No visual overlays active</span>
+                  </div>
+                )}
+
+                {activeDoorStyle === "black-frame-glass" && (
+                  <div className="rounded border border-slate-400/40 bg-white/80 dark:bg-ink-900/50 p-2 space-y-1.5">
+                    <div className="flex items-center gap-1.5 text-[10px] font-semibold text-ink-200">
+                      <span className="inline-block h-2.5 w-2.5 rounded-[2px] bg-[#14171c] border border-slate-500" />
+                      <span>Black Aluminum Frame &amp; Tinted Glass</span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5 text-[10px] text-ink-300">
+                      <label className="flex flex-col gap-0.5">
+                        <span>Frame mm</span>
+                        <Num className="!py-0.5 !px-1.5" min={12} max={80} value={bfg.frameWidthMm} onChange={(v) => setBfg({ frameWidthMm: Math.round(v) })} />
+                      </label>
+                      <label className="flex flex-col gap-0.5">
+                        <span>Opacity %</span>
+                        <Num className="!py-0.5 !px-1.5" min={10} max={95} value={Math.round(bfg.glassOpacity * 100)} onChange={(v) => setBfg({ glassOpacity: Math.max(0.1, Math.min(0.95, v / 100)) })} />
+                      </label>
+                      <label className="flex flex-col gap-0.5">
+                        <span>Glass tint</span>
+                        <input
+                          type="color"
+                          className="h-6 w-full cursor-pointer rounded border border-slate-300 dark:border-white/[0.15] bg-transparent p-0"
+                          value={bfg.glassTint}
+                          onChange={(e) => setBfg({ glassTint: e.target.value })}
+                        />
+                      </label>
+                    </div>
+                  </div>
+                )}
+
+                {activeDoorStyle === "engraved-mdf" && (
+                  <div className="rounded border border-slate-300 dark:border-white/[0.12] bg-white/80 dark:bg-ink-900/50 p-2 space-y-1.5">
+                    {col.door.material !== "mdf" && (
+                      <div className="text-[10px] text-amber-700 dark:text-amber-300">
+                        Switch door material to MDF to display engraved grooves on the 3D panel.
+                      </div>
+                    )}
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <Seg
+                        options={[{ v: "lines", l: "Lines" }, { v: "fluted", l: "Fluted" }, { v: "miter-frame", l: "Miter Frame" }]}
+                        value={eng.pattern}
+                        onChange={(v) => setEng({ pattern: v as DecorativeEngravingConfig["pattern"] })}
+                      />
+                      {eng.pattern !== "miter-frame" && (
+                        <Seg
+                          options={[{ v: "vertical", l: "Vertical" }, { v: "horizontal", l: "Horizontal" }]}
+                          value={eng.orientation}
+                          onChange={(v) => setEng({ orientation: v as DecorativeEngravingConfig["orientation"] })}
+                        />
+                      )}
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[10px] text-ink-300">
+                      <label className="flex flex-col gap-0.5">
+                        <span>Spacing mm</span>
+                        <Num className="!py-0.5 !px-1.5" min={14} max={260} value={eng.spacingMm} onChange={(v) => setEng({ spacingMm: Math.round(v) })} />
+                      </label>
+                      <label className="flex flex-col gap-0.5">
+                        <span>Groove W</span>
+                        <Num className="!py-0.5 !px-1.5" min={3} max={30} value={eng.grooveWidthMm} onChange={(v) => setEng({ grooveWidthMm: Math.round(v) })} />
+                      </label>
+                      <label className="flex flex-col gap-0.5">
+                        <span>Depth vis</span>
+                        <Num className="!py-0.5 !px-1.5" min={1} max={12} value={eng.grooveDepthMm} onChange={(v) => setEng({ grooveDepthMm: Math.round(v) })} />
+                      </label>
+                      <label className="flex flex-col gap-0.5">
+                        <span>Edge mm</span>
+                        <Num className="!py-0.5 !px-1.5" min={10} max={200} value={eng.edgeOffsetMm} onChange={(v) => setEng({ edgeOffsetMm: Math.round(v) })} />
+                      </label>
+                    </div>
+                  </div>
+                )}
+
+                {activeDoorStyle === "finger-pull-mdf" && (
+                  <div className="rounded border border-amber-500/35 bg-amber-50/60 dark:bg-amber-500/[0.08] p-2 space-y-1.5">
+                    {col.door.material !== "mdf" && (
+                      <div className="text-[10px] text-amber-800 dark:text-amber-300">
+                        Switch door material to MDF to render the integrated finger pull.
+                      </div>
+                    )}
                     <div className="grid grid-cols-2 gap-1">
                       {([
-                        { v: "recessed", l: "Recessed (400mm)" },
-                        { v: "engraved", l: "CNC Engraved (12mm)" },
+                        { v: "recessed", l: "Concave C-Channel" },
+                        { v: "engraved", l: "Groove Slot (12mm)" },
                       ] as const).map((opt) => (
                         <button
                           key={opt.v}
@@ -3392,9 +3517,23 @@ function ColumnEditor({
                         </>
                       )}
                     </div>
+                    <div className="flex items-center gap-2 flex-wrap text-[10px] text-ink-300">
+                      <Seg
+                        options={[{ v: "vertical", l: "Vertical" }, { v: "horizontal", l: "Horizontal" }]}
+                        value={vh.orientation}
+                        onChange={(v) => setVh({ orientation: v as VisualDoorHandleConfig["orientation"] })}
+                      />
+                      {vh.style === "engraved" && (
+                        <Seg
+                          options={[{ v: "ball-nose", l: "Ball-nose" }, { v: "u-channel", l: "U-Channel" }]}
+                          value={vh.grooveProfile}
+                          onChange={(v) => setVh({ grooveProfile: v as VisualDoorHandleConfig["grooveProfile"] })}
+                        />
+                      )}
+                    </div>
                     {vh.style === "recessed" && (
                       <div className="space-y-1">
-                        <span className="text-[9.5px] text-ink-400">Integrated edge handle finish</span>
+                        <span className="text-[9.5px] text-ink-400">Handle finish</span>
                         <div className="flex flex-wrap gap-1">
                           {(Object.keys(INTEGRATED_HANDLE_FINISHES) as IntegratedHandleFinish[]).map((fk) => {
                             const meta = INTEGRATED_HANDLE_FINISHES[fk];
@@ -3421,123 +3560,6 @@ function ColumnEditor({
                         </div>
                       </div>
                     )}
-                    {vh.style === "engraved" && (
-                      <div className="flex items-center gap-2 flex-wrap text-[10px] text-ink-300">
-                        <Seg
-                          options={[{ v: "vertical", l: "Vertical" }, { v: "horizontal", l: "Horizontal" }]}
-                          value={vh.orientation}
-                          onChange={(v) => setVh({ orientation: v as VisualDoorHandleConfig["orientation"] })}
-                        />
-                        <Seg
-                          options={[{ v: "ball-nose", l: "Ball-nose" }, { v: "u-channel", l: "U-Channel" }]}
-                          value={vh.grooveProfile}
-                          onChange={(v) => setVh({ grooveProfile: v as VisualDoorHandleConfig["grooveProfile"] })}
-                        />
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            );
-          })()}
-
-          {col.door.material === "mdf" && (() => {
-            const eng = resolveDecorativeEngraving(col.door);
-            const setEng = (patch: Partial<DecorativeEngravingConfig>) =>
-              patchDoor(r.id, col.id, { decorativeEngraving: { ...eng, ...patch } });
-            return (
-              <div className="rounded-md border border-slate-300 dark:border-white/[0.12] bg-slate-50/70 dark:bg-white/[0.03] p-2 space-y-1.5">
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-[10.5px] font-semibold text-ink-100">Decorative Engraved Door</span>
-                    <span className="text-[9.5px] text-ink-400">(Visual only — no CNC)</span>
-                  </div>
-                  <label className="flex items-center gap-1 text-[10.5px] text-ink-200 cursor-pointer">
-                    <input type="checkbox" className="chk" checked={eng.enabled} onChange={(e) => setEng({ enabled: e.target.checked })} />
-                    Enable
-                  </label>
-                </div>
-                {eng.enabled && (
-                  <div className="space-y-1.5">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <Seg
-                        options={[{ v: "lines", l: "Lines" }, { v: "fluted", l: "Fluted" }, { v: "miter-frame", l: "Miter Frame" }]}
-                        value={eng.pattern}
-                        onChange={(v) => setEng({ pattern: v as DecorativeEngravingConfig["pattern"] })}
-                      />
-                      {eng.pattern !== "miter-frame" && (
-                        <Seg
-                          options={[{ v: "vertical", l: "Vertical" }, { v: "horizontal", l: "Horizontal" }]}
-                          value={eng.orientation}
-                          onChange={(v) => setEng({ orientation: v as DecorativeEngravingConfig["orientation"] })}
-                        />
-                      )}
-                    </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[10px] text-ink-300">
-                      <label className="flex flex-col gap-0.5">
-                        <span>Spacing mm</span>
-                        <Num className="!py-0.5 !px-1.5" min={14} max={260} value={eng.spacingMm} onChange={(v) => setEng({ spacingMm: Math.round(v) })} />
-                      </label>
-                      <label className="flex flex-col gap-0.5">
-                        <span>Groove W</span>
-                        <Num className="!py-0.5 !px-1.5" min={3} max={30} value={eng.grooveWidthMm} onChange={(v) => setEng({ grooveWidthMm: Math.round(v) })} />
-                      </label>
-                      <label className="flex flex-col gap-0.5">
-                        <span>Depth vis</span>
-                        <Num className="!py-0.5 !px-1.5" min={1} max={12} value={eng.grooveDepthMm} onChange={(v) => setEng({ grooveDepthMm: Math.round(v) })} />
-                      </label>
-                      <label className="flex flex-col gap-0.5">
-                        <span>Edge mm</span>
-                        <Num className="!py-0.5 !px-1.5" min={10} max={200} value={eng.edgeOffsetMm} onChange={(v) => setEng({ edgeOffsetMm: Math.round(v) })} />
-                      </label>
-                    </div>
-                  </div>
-                )}
-              </div>
-            );
-          })()}
-
-          {(() => {
-            const bfg = resolveBlackFrameGlass(col.door);
-            const setBfg = (patch: Partial<BlackFrameGlassConfig>) =>
-              patchDoor(r.id, col.id, { blackFrameGlass: { ...bfg, ...patch } });
-            return (
-              <div className="rounded-md border border-slate-400/40 bg-slate-900/[0.04] dark:bg-white/[0.04] p-2 space-y-1.5">
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <div className="flex items-center gap-1.5">
-                    <span className="inline-block h-2.5 w-2.5 rounded-[2px] bg-[#14171c] border border-slate-500" />
-                    <span className="text-[10.5px] font-semibold text-ink-100">Black Frame Glass Door</span>
-                    <span className="text-[9.5px] text-ink-400">(Presentation)</span>
-                  </div>
-                  <label className="flex items-center gap-1 text-[10.5px] text-ink-200 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      className="chk"
-                      checked={bfg.enabled}
-                      onChange={(e) => setBfg({ enabled: e.target.checked })}
-                    />
-                    Use Style
-                  </label>
-                </div>
-                {bfg.enabled && (
-                  <div className="grid grid-cols-3 gap-1.5 text-[10px] text-ink-300">
-                    <label className="flex flex-col gap-0.5">
-                      <span>Frame mm</span>
-                      <Num className="!py-0.5 !px-1.5" min={12} max={80} value={bfg.frameWidthMm} onChange={(v) => setBfg({ frameWidthMm: Math.round(v) })} />
-                    </label>
-                    <label className="flex flex-col gap-0.5">
-                      <span>Opacity %</span>
-                      <Num className="!py-0.5 !px-1.5" min={10} max={95} value={Math.round(bfg.glassOpacity * 100)} onChange={(v) => setBfg({ glassOpacity: Math.max(0.1, Math.min(0.95, v / 100)) })} />
-                    </label>
-                    <label className="flex flex-col gap-0.5">
-                      <span>Glass tint</span>
-                      <input
-                        type="color"
-                        className="h-6 w-full cursor-pointer rounded border border-slate-300 dark:border-white/[0.15] bg-transparent p-0"
-                        value={bfg.glassTint}
-                        onChange={(e) => setBfg({ glassTint: e.target.value })}
-                      />
-                    </label>
                   </div>
                 )}
               </div>

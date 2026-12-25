@@ -782,8 +782,14 @@ export type StudioPresentationElementKind =
   | "side-cover-r"
   | "top-cover"
   | "bottom-cover"
+  | "back-cover"
   | "filler"
   | "end-panel";
+
+export type StudioDoorStyle = "standard-mdf" | "black-frame-glass" | "engraved-mdf" | "finger-pull-mdf";
+export type StudioDoorFitMode = "overlay" | "inset";
+export type StudioCoverAlign = "flush-back-to-door" | "flush-back-to-carcass" | "flush-front" | "flush-back";
+export type StudioCoverSide = "left" | "right";
 
 /**
  * Assembly-level presentation-only door / cover / filler panel.
@@ -801,16 +807,52 @@ export interface StudioPresentationElement {
   thicknessMm?: number;
   /** Optional door leaf count for spanning hinged/sliding doors (default auto). */
   doorCount?: number;
-  /** Optional width/depth override for filler or decorative end panel (mm). */
+  /** Unified presentation door style (used for Studio hinged/sliding/glass doors). */
+  doorStyle?: StudioDoorStyle;
+  /** Door mounting mode: overlay on carcass front plane or inset inside carcass opening. */
+  fitMode?: StudioDoorFitMode;
+  /** Reveal / perimeter gap around fitted Studio doors (mm, default settings.doorGap or 2). */
+  doorGapMm?: number;
+  /** When true (default for Studio doors), visually replace/hide original doors on targeted cabinets without modifying CNC data. */
+  replaceExistingDoors?: boolean;
+  /** Cover panel depth alignment rule (default "flush-back-to-door" for mixed depths). */
+  coverAlign?: StudioCoverAlign;
+  /** Optional setback/reveal from the front datum plane (mm, default 0). */
+  revealMm?: number;
+  /** Optional overhang past the front datum plane (mm, default 0). */
+  overhangMm?: number;
+  /** Side selection for filler strips (default "right"). */
+  fillerSide?: StudioCoverSide;
+  /** Optional explicit fit scope (cabinet, group, or assembly). */
+  fitScope?: "cabinet" | "group" | "assembly";
+  /** Optional alignment edge for cover/filler positioning. */
+  alignEdge?: "left" | "right" | "top" | "bottom";
+  /** When true, manual dimension overrides stay locked even when targeted cabinets resize. */
+  customDimensions?: boolean;
+  /** Optional width/height/depth overrides (mm). Honored across all door & cover kinds. */
   widthOverrideMm?: number;
+  heightOverrideMm?: number;
   depthOverrideMm?: number;
   /** Finish color hex (default "#e5e7eb" matte light or "#14171c" black frame). */
   color?: string;
   /** Optional black-frame glass appearance overrides. */
   frameWidthMm?: number;
   glassOpacity?: number;
-  /** Optional vertical handle finish on studio doors. */
+  /** Optional decorative engraving overrides (presentation only). */
+  engravingPattern?: DecorativeEngravingPattern;
+  engravingOrientation?: "vertical" | "horizontal";
+  engravingSpacingMm?: number;
+  engravingGrooveWidthMm?: number;
+  engravingGrooveDepthMm?: number;
+  engravingEdgeOffsetMm?: number;
+  /** Optional vertical C-channel finger-pull handle overrides. */
   handleFinish?: IntegratedHandleFinish;
+  handleLengthMm?: number;
+  handleBottomFromFloorMm?: number;
+  /** Manual fine-tuning offsets (mm), resettable via Reset Door Position. */
+  offsetXMm?: number;
+  offsetYMm?: number;
+  offsetZMm?: number;
   /** Presentation flag: always true unless user explicitly moves to manufacturing. */
   presentationOnly: true;
   visible?: boolean;
@@ -873,10 +915,33 @@ export interface CabinetRun {
   drawingNotes?: string;
   /** Optional separation factor (0..1) for the 3D Exploded Assembly view */
   explodeSpread?: number;
+  /** Persisted Exploded View preferences for Assembly Studio. */
+  explodedSettings?: {
+    distance?: number;
+    showLabels?: boolean;
+    mode?: "parts" | "cabinets";
+  };
+  /** Explicit hardware / connector specifications for workshop documentation validation. */
+  hardwareSpecs?: HardwareSpecEntry[];
+  /** True when the user explicitly confirms this assembly genuinely requires no hardware. */
+  hardwareNotApplicable?: boolean;
+  /** Optional revision tag printed on A3 drawing title blocks and HTML manuals. */
+  revision?: string;
   /** Merge candidate floor-datum lines within this tolerance (mm), default 40 */
   toleranceMm?: number;
   /** Keep drawer-bank tops and rail-above-shelf heights as hard anchors */
   lockAnchors?: boolean;
+}
+
+export interface HardwareSpecEntry {
+  id: string;
+  category: "hinge" | "slide" | "connector" | "shelf-pin" | "handle" | "damper" | "other";
+  label: string;
+  spec: string;
+  required: boolean;
+  applicable?: boolean;
+  cabinetId?: string;
+  qty?: number;
 }
 
 export interface Customer {

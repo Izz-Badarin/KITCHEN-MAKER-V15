@@ -27,6 +27,7 @@ export function ThreeCanvas({
   drawersOpen = false,
   exploded = false,
   explodeAmount,
+  showExplodedLabels = true,
   followLayout = false,
   panels = [],
   room = null,
@@ -68,6 +69,8 @@ export function ThreeCanvas({
   explodeAmount?: number;
   /** boolean convenience wrapper */
   exploded?: boolean;
+  /** show 3D panel ID labels during Exploded View */
+  showExplodedLabels?: boolean;
   followLayout?: boolean;
   panels?: PanelItem[];
   room?: RoomConfig | null;
@@ -306,6 +309,10 @@ export function ThreeCanvas({
   useEffect(() => {
     viewerRef.current?.setAssemblyBadges(assemblyBadges);
   }, [assemblyBadges]);
+
+  useEffect(() => {
+    viewerRef.current?.setExplodedLabels(showExplodedLabels !== false);
+  }, [showExplodedLabels]);
 
   const sceneLabel = cabinets.length
     ? `3D preview showing ${cabinets.length} cabinet${cabinets.length === 1 ? "" : "s"}${panels.length ? ` and ${panels.length} raw panel${panels.length === 1 ? "" : "s"}` : ""}. Use the camera controls to change the view.${onCabinetClick || onSelectZone ? " Click a cabinet to select it." : ""}`
