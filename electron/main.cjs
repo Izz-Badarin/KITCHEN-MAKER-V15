@@ -128,7 +128,7 @@ function normalizeVersion(raw) {
   return String(raw || "").trim().replace(/^v/i, "");
 }
 
-function httpsGetBuffer(rawUrl, { timeoutMs = 12000, maxRedirects = 5, maxBytes = 2 * 1024 * 1024 } = {}) {
+function httpsGetBuffer(rawUrl, { timeoutMs = 12000, maxRedirects = 5, maxBytes = 2 * 1024 * 1024, followRedirects = true } = {}) {
   return new Promise((resolve, reject) => {
     if (!isAllowedHost(rawUrl, ALLOWED_DOWNLOAD_HOSTS)) {
       reject(new Error(`Blocked disallowed host for URL: ${rawUrl}`));
@@ -145,10 +145,10 @@ function httpsGetBuffer(rawUrl, { timeoutMs = 12000, maxRedirects = 5, maxBytes 
       },
       (res) => {
         const status = res.statusCode || 0;
-        if (status >= 300 && status < 400 && res.headers.location && maxRedirects > 0) {
+        if (followRedirects && status >= 300 && status < 400 && res.headers.location && maxRedirects > 0) {
           res.resume();
           const nextUrl = new URL(res.headers.location, rawUrl).toString();
-          httpsGetBuffer(nextUrl, { timeoutMs, maxRedirects: maxRedirects - 1, maxBytes })
+          httpsGetBuffer(nextUrl, { timeoutMs, maxRedirects: maxRedirects - 1, maxBytes, followRedirects })
             .then(resolve)
             .catch(reject);
           return;
@@ -164,7 +164,7 @@ function httpsGetBuffer(rawUrl, { timeoutMs = 12000, maxRedirects = 5, maxBytes 
           chunks.push(chunk);
         });
         res.on("end", () => {
-          resolve({ status, buffer: Buffer.concat(chunks) });
+          resolve({ status, headers: res.headers || {}, buffer: Buffer.concat(chunks) });
         });
       },
     );
@@ -323,6 +323,58 @@ function registerUpdateIpcHandlers() {
         return {
           ok: false,
           error: "Could not reach GitHub. Check your internet connection or plane mode.",
+          checkedAt,
+          currentVersion,
+          currentCommit,
+          hasRelease: false,
+          recentCommits: [],
+        };
+      }
+
+      if (releaseRes.status === 403) {
+        // Fallback: check the non-API web redirect /releases/latest (does not consume the 60/hr API quota)
+        const webLatest = await httpsGetBuffer(`${GITHUB_RELEASES_URL}/latest`, { followRedirects: false }).catch(() => null);
+        const location = webLatest?.headers?.location ? String(webLatest.headers.location) : "";
+        const tagMatch = location.match(/\/releases\/tag\/([^/?#]+)/);
+        if (webLatest && webLatest.status >= 300 && webLatest.status < 400 && tagMatch) {
+          const tag = decodeURIComponent(tagMatch[1]);
+          return {
+            ok: true,
+            checkedAt,
+            currentVersion,
+            currentCommit,
+            hasRelease: true,
+            release: {
+              tag,
+              version: normalizeVersion(tag),
+              name: `Release ${tag}`,
+              url: `${GITHUB_RELEASES_URL}/tag/${encodeURIComponent(tag)}`,
+              publishedAt: "",
+              body: "GitHub REST API rate limit reached (HTTP 403). Found the latest release tag directly — click Open GitHub Releases or try again later for direct in-app download.",
+              prerelease: /-(alpha|beta|rc|build)/i.test(tag),
+              assets: [],
+            },
+            recentCommits: [],
+          };
+        }
+
+        let apiMsg = "";
+        try {
+          const parsed = JSON.parse(releaseRes.buffer.toString("utf8"));
+          if (typeof parsed?.message === "string") apiMsg = parsed.message;
+        } catch {}
+        const remaining = releaseRes.headers?.["x-ratelimit-remaining"];
+        const resetSec = Number(releaseRes.headers?.["x-ratelimit-reset"] || 0);
+        const resetTime = resetSec > 0 ? new Date(resetSec * 1000).toLocaleTimeString() : "";
+        const reason =
+          String(remaining) === "0" || /rate limit/i.test(apiMsg)
+            ? `GitHub API rate limit reached${resetTime ? ` (resets at ${resetTime})` : ""}. Wait a few minutes or click Open GitHub Releases.`
+            : apiMsg
+              ? `GitHub returned HTTP 403: ${apiMsg}`
+              : `GitHub returned HTTP 403 for ${GITHUB_REPO_SLUG}. If this repo is private or blocked by network policy, make it public or check Open GitHub Releases.`;
+        return {
+          ok: false,
+          error: reason,
           checkedAt,
           currentVersion,
           currentCommit,

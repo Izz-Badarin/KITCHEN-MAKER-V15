@@ -311,7 +311,31 @@ async function fetchJsonWithTimeout(url: string, timeoutMs = 10000): Promise<{ o
       cache: "no-store",
     });
     if (!res.ok) {
-      return { ok: false, status: res.status, error: `GitHub returned HTTP ${res.status}` };
+      let apiMsg = "";
+      try {
+        const errJson = (await res.json()) as { message?: string };
+        if (typeof errJson?.message === "string") apiMsg = errJson.message;
+      } catch {
+        // ignore non-JSON body
+      }
+      if (res.status === 403) {
+        const rem = res.headers.get("x-ratelimit-remaining");
+        const resetSec = Number(res.headers.get("x-ratelimit-reset") || 0);
+        const resetTime = resetSec > 0 ? new Date(resetSec * 1000).toLocaleTimeString() : "";
+        if (rem === "0" || /rate limit/i.test(apiMsg)) {
+          return {
+            ok: false,
+            status: 403,
+            error: `GitHub API rate limit reached${resetTime ? ` (resets at ${resetTime})` : ""}. Wait a few minutes or open GitHub Releases directly.`,
+          };
+        }
+        return {
+          ok: false,
+          status: 403,
+          error: apiMsg ? `GitHub returned HTTP 403: ${apiMsg}` : `GitHub returned HTTP 403 for ${GITHUB_REPO_SLUG}.`,
+        };
+      }
+      return { ok: false, status: res.status, error: apiMsg ? `GitHub returned HTTP ${res.status}: ${apiMsg}` : `GitHub returned HTTP ${res.status}` };
     }
     const data = await res.json();
     return { ok: true, status: res.status, data };
