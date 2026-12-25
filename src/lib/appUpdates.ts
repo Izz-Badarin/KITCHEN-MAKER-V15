@@ -114,6 +114,17 @@ export const UPGRADE_AUDIT_ITEMS: UpgradeAuditItem[] = [
       "Upgraded console logging to event details, added cnc-retry://reload workspace recovery, scoped did-fail-load to main-frame non-aborted errors, clamped window position to active displays, and enforced the GitHub host allowlist.",
   },
   {
+    id: "in-place-windows-updater",
+    title: "True in-place Windows self-updater (no duplicate EXEs)",
+    category: "Desktop & Security",
+    severity: "recommended",
+    status: "fixed",
+    summary:
+      "Portable updates previously saved a second EXE to Downloads without replacing the running copy, and Setup updates launched interactively without rollback backup or temp cleanup.",
+    recommendation:
+      "Both Portable and Setup now download strictly to OS temp, check target folder writability before exiting, replace/upgrade silently via an env-var-driven PowerShell helper with rollback backup, clean up backups and temp files after verified startup, and display a confirmation or rollback toast.",
+  },
+  {
     id: "exe-code-signing",
     title: "Unsigned Windows executables trigger SmartScreen prompts",
     category: "Desktop & Security",
@@ -164,7 +175,7 @@ export const UPGRADE_AUDIT_ITEMS: UpgradeAuditItem[] = [
     severity: "planned",
     status: "open",
     summary:
-      "Current updates use an explicit on-click GitHub check with SHA-256 verification and manual launch — ideal for plane-mode workshops and unsigned builds.",
+      "Current updates check silently when online (15-min cooldown) and install in place on click with SHA-256 verification and rollback backup for both Setup and Portable — ideal for plane-mode workshops and unsigned builds.",
     recommendation:
       "If you add code signing later, consider optional electron-updater background checks and cross-platform builds (macOS/Linux).",
   },
@@ -267,13 +278,82 @@ export function formatBytes(bytes: number): string {
 }
 
 export const PENDING_GITHUB_UPDATE_KEY = "cnc-pending-github-update";
+export const DISMISSED_GITHUB_UPDATE_KEY = "cnc-dismissed-github-update";
 export const GITHUB_UPDATE_EVENT = "cnc:github-update-available";
+export const AUTO_UPDATE_CHECK_COOLDOWN_MS = 15 * 60 * 1000;
+
+export type PendingGitHubUpdateKind = "release" | "main_commit";
 
 export interface PendingGitHubUpdate {
+  kind?: PendingGitHubUpdateKind;
   version: string;
   tag: string;
   url: string;
   detectedAt: string;
+  commitMessage?: string;
+}
+
+export function getPendingUpdateKey(update: PendingGitHubUpdate): string {
+  const kind: PendingGitHubUpdateKind = update.kind === "main_commit" ? "main_commit" : "release";
+  return `${kind}:${update.tag.trim().toLowerCase()}`;
+}
+
+export function loadDismissedGitHubUpdateKey(): string | null {
+  try {
+    return localStorage.getItem(DISMISSED_GITHUB_UPDATE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function clearDismissedGitHubUpdate(): void {
+  try {
+    localStorage.removeItem(DISMISSED_GITHUB_UPDATE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function dismissPendingGitHubUpdate(update: PendingGitHubUpdate): void {
+  try {
+    localStorage.setItem(DISMISSED_GITHUB_UPDATE_KEY, getPendingUpdateKey(update));
+  } catch {
+    // ignore storage errors
+  }
+  savePendingGitHubUpdate(null);
+}
+
+export function shouldRunAutoUpdateCheck(nowMs: number = Date.now()): boolean {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return false;
+  const last = loadLastUpdateCheck();
+  if (!last) return true;
+  const parsed = Date.parse(last);
+  if (!Number.isFinite(parsed)) return true;
+  return nowMs - parsed >= AUTO_UPDATE_CHECK_COOLDOWN_MS;
+}
+
+export function buildPendingUpdateFromCheck(result: DesktopReleaseCheckResult): PendingGitHubUpdate | null {
+  const status = evaluateUpdateStatus(result);
+  if (status === "update_available" && result.release) {
+    return {
+      kind: "release",
+      version: result.release.version,
+      tag: result.release.tag,
+      url: result.release.url,
+      detectedAt: result.checkedAt,
+    };
+  }
+  if (status === "changes_on_main" && result.mainHeadCommit) {
+    return {
+      kind: "main_commit",
+      version: result.currentVersion,
+      tag: result.mainHeadCommit.shortSha,
+      url: result.mainHeadCommit.url || GITHUB_REPO_URL,
+      detectedAt: result.checkedAt,
+      commitMessage: result.mainHeadCommit.message,
+    };
+  }
+  return null;
 }
 
 export function loadPendingGitHubUpdate(): PendingGitHubUpdate | null {
@@ -283,18 +363,39 @@ export function loadPendingGitHubUpdate(): PendingGitHubUpdate | null {
     const parsed = JSON.parse(raw) as Partial<PendingGitHubUpdate>;
     if (!parsed?.version || !parsed?.tag || !parsed?.url) return null;
     const installed = getInstalledVersionInfo();
-    const cmp = compareSemver(parsed.version, installed.version);
-    const isBuildTag = /-build\.\d+/i.test(parsed.tag);
-    if (cmp < 0 || (cmp === 0 && !isBuildTag)) {
-      localStorage.removeItem(PENDING_GITHUB_UPDATE_KEY);
-      return null;
+    const kind: PendingGitHubUpdateKind = parsed.kind === "main_commit" ? "main_commit" : "release";
+
+    if (kind === "main_commit") {
+      const curSha = installed.buildCommit.trim().toLowerCase();
+      const targetSha = String(parsed.tag).trim().toLowerCase();
+      if (curSha && curSha !== "local" && curSha !== "dev" && targetSha.startsWith(curSha)) {
+        localStorage.removeItem(PENDING_GITHUB_UPDATE_KEY);
+        return null;
+      }
+    } else {
+      const cmp = compareSemver(parsed.version, installed.version);
+      const isBuildTag = /-build\.\d+/i.test(parsed.tag);
+      if (cmp < 0 || (cmp === 0 && !isBuildTag)) {
+        localStorage.removeItem(PENDING_GITHUB_UPDATE_KEY);
+        return null;
+      }
     }
-    return {
+
+    const update: PendingGitHubUpdate = {
+      kind,
       version: String(parsed.version),
       tag: String(parsed.tag),
       url: String(parsed.url),
       detectedAt: String(parsed.detectedAt || ""),
+      ...(typeof parsed.commitMessage === "string" && parsed.commitMessage.trim()
+        ? { commitMessage: parsed.commitMessage.trim() }
+        : {}),
     };
+    const dismissed = loadDismissedGitHubUpdateKey();
+    if (dismissed && dismissed === getPendingUpdateKey(update)) {
+      return null;
+    }
+    return update;
   } catch {
     return null;
   }

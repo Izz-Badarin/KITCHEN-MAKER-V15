@@ -49,6 +49,14 @@ export interface DesktopUpdateProgress {
   error?: string;
 }
 
+export interface DesktopPostUpdateStatus {
+  status: "success" | "rolled_back";
+  mode: "setup" | "portable";
+  version?: string;
+  error?: string;
+  cleanedUp?: boolean;
+}
+
 interface CncDesktopBridge {
   isDesktop: boolean;
   platform: string;
@@ -60,15 +68,19 @@ interface CncDesktopBridge {
     assetUrl: string;
     fileName: string;
     checksumsUrl?: string;
+    version?: string;
   }) => Promise<DesktopUpdateProgress>;
   cancelUpdateDownload?: () => Promise<{ ok: boolean }>;
   installUpdate?: (payload: {
     filePath: string;
     mode: "setup" | "portable";
-  }) => Promise<{ ok: boolean; error?: string }>;
+    version?: string;
+  }) => Promise<{ ok: boolean; mode?: "setup" | "portable"; targetPath?: string; error?: string }>;
   openExternalSafe?: (url: string) => Promise<{ ok: boolean; error?: string }>;
   showItemInFolder?: (filePath: string) => Promise<{ ok: boolean }>;
+  consumePostUpdateStatus?: () => Promise<DesktopPostUpdateStatus | null>;
   onUpdateProgress?: (cb: (progress: DesktopUpdateProgress) => void) => () => void;
+  onPostUpdateStatus?: (cb: (status: DesktopPostUpdateStatus) => void) => () => void;
   onOpenUpdatesRequested?: (cb: () => void) => () => void;
 }
 

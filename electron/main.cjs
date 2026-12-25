@@ -27,6 +27,8 @@ let mainWindow = null;
 let activeDownloadReq = null;
 let activeDownloadCancelled = false;
 let lastDownloadedFilePath = null;
+let lastDownloadedVersion = "";
+let pendingPostUpdateStatus = null;
 
 function readBuildCommit() {
   try {
@@ -43,6 +45,405 @@ function readBuildCommit() {
 
 function isPortableRuntime() {
   return Boolean(process.env.PORTABLE_EXECUTABLE_DIR || process.env.PORTABLE_EXECUTABLE_FILE);
+}
+
+function getUpdatesDir() {
+  return path.join(app.getPath("temp"), "cnc-cabinet-designer-updates");
+}
+
+function getUpdateMarkerPath() {
+  return path.join(app.getPath("userData"), "pending-update-status.json");
+}
+
+function isPathInsideDir(candidatePath, baseDir) {
+  const resolvedCandidate = path.resolve(candidatePath);
+  const resolvedBase = path.resolve(baseDir);
+  if (resolvedCandidate === resolvedBase) return false;
+  const rel = path.relative(resolvedBase, resolvedCandidate);
+  return Boolean(rel && !rel.startsWith("..") && !path.isAbsolute(rel));
+}
+
+function ensureDirWritable(dirPath) {
+  try {
+    if (!fs.existsSync(dirPath)) {
+      return { ok: false, error: `Target folder does not exist: ${dirPath}` };
+    }
+    const probe = path.join(dirPath, `.cnc-write-probe-${process.pid}-${Date.now()}.tmp`);
+    const fd = fs.openSync(probe, "wx");
+    try {
+      fs.writeSync(fd, "ok");
+    } finally {
+      fs.closeSync(fd);
+    }
+    fs.unlinkSync(probe);
+    return { ok: true };
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    return {
+      ok: false,
+      error: `Cannot write to app folder (${dirPath}). Move the app to a writable folder (not a read-only USB or locked directory) and try again. Details: ${detail}`,
+    };
+  }
+}
+
+function resolveInPlaceTarget(mode) {
+  if (mode === "portable") {
+    const rawExe = process.env.PORTABLE_EXECUTABLE_FILE ? String(process.env.PORTABLE_EXECUTABLE_FILE).trim() : "";
+    if (!rawExe || !rawExe.toLowerCase().endsWith(".exe")) {
+      return {
+        ok: false,
+        error: "Could not determine the running Portable EXE location. Launch the packaged Portable .exe directly and retry.",
+      };
+    }
+    const targetExe = path.resolve(rawExe);
+    if (!fs.existsSync(targetExe) || !fs.statSync(targetExe).isFile()) {
+      return {
+        ok: false,
+        error: `Running Portable EXE could not be found at ${targetExe}.`,
+      };
+    }
+    return { ok: true, mode: "portable", targetExe, installDir: path.dirname(targetExe) };
+  }
+
+  const targetExe = path.resolve(process.execPath);
+  if (!targetExe.toLowerCase().endsWith(".exe") || !fs.existsSync(targetExe)) {
+    return {
+      ok: false,
+      error: `Could not locate the installed executable at ${targetExe}.`,
+    };
+  }
+  return { ok: true, mode: "setup", targetExe, installDir: path.dirname(targetExe) };
+}
+
+function buildPortableUpdateScript() {
+  return [
+    '$ErrorActionPreference = "Stop"',
+    "",
+    "$targetExe = $env:CNC_TARGET_EXE",
+    "$newExe = $env:CNC_NEW_EXE",
+    "$backupPath = $env:CNC_BACKUP_PATH",
+    "$stagedPath = $env:CNC_STAGED_PATH",
+    "$markerFile = $env:CNC_MARKER_FILE",
+    "$helperScript = $env:CNC_HELPER_SCRIPT",
+    "$targetVersion = $env:CNC_TARGET_VERSION",
+    "$oldPidRaw = $env:CNC_OLD_PID",
+    "$oldPid = 0",
+    "[int]::TryParse($oldPidRaw, [ref]$oldPid) | Out-Null",
+    "",
+    "function Write-Marker {",
+    "  param([string]$Status, [string]$ErrMsg)",
+    "  try {",
+    "    $parent = Split-Path -Parent $markerFile",
+    "    if ($parent -and -not (Test-Path -LiteralPath $parent)) {",
+    "      New-Item -ItemType Directory -Path $parent -Force | Out-Null",
+    "    }",
+    "    $obj = @{",
+    "      status = $Status",
+    '      mode = "portable"',
+    "      version = $targetVersion",
+    "      targetExe = $targetExe",
+    "      backupPath = $backupPath",
+    "      helperScriptPath = $helperScript",
+    "      tempDownloadPath = $newExe",
+    '      completedAt = (Get-Date).ToUniversalTime().ToString("o")',
+    "    }",
+    "    if ($ErrMsg) {",
+    "      $obj.error = $ErrMsg",
+    "    }",
+    "    $json = $obj | ConvertTo-Json -Depth 4 -Compress",
+    "    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)",
+    "    [System.IO.File]::WriteAllText($markerFile, $json, $utf8NoBom)",
+    "  } catch {",
+    "  }",
+    "}",
+    "",
+    "function Wait-ForOldPid {",
+    "  if ($oldPid -le 0) { return }",
+    "  $deadline = (Get-Date).AddSeconds(35)",
+    "  while ((Get-Date) -lt $deadline) {",
+    "    $proc = Get-Process -Id $oldPid -ErrorAction SilentlyContinue",
+    "    if (-not $proc) { break }",
+    "    Start-Sleep -Milliseconds 300",
+    "  }",
+    "}",
+    "",
+    "function Move-WithRetry {",
+    "  param([string]$Src, [string]$Dst, [int]$MaxAttempts = 40)",
+    "  for ($i = 1; $i -le $MaxAttempts; $i++) {",
+    "    try {",
+    "      Move-Item -LiteralPath $Src -Destination $Dst -Force",
+    "      return",
+    "    } catch {",
+    "      if ($i -eq $MaxAttempts) { throw }",
+    "      Start-Sleep -Milliseconds 500",
+    "    }",
+    "  }",
+    "}",
+    "",
+    "function Relaunch-App {",
+    "  if ($targetExe -and (Test-Path -LiteralPath $targetExe)) {",
+    "    $workDir = Split-Path -Parent $targetExe",
+    "    Start-Process -FilePath $targetExe -WorkingDirectory $workDir | Out-Null",
+    "  }",
+    "}",
+    "",
+    "$backupCreated = $false",
+    "try {",
+    "  if (-not $targetExe -or -not $newExe -or -not (Test-Path -LiteralPath $newExe)) {",
+    '    throw "Update files were missing before replacement."',
+    "  }",
+    "",
+    "  Wait-ForOldPid",
+    "  Start-Sleep -Milliseconds 500",
+    "",
+    "  $expectedSize = (Get-Item -LiteralPath $newExe).Length",
+    "  if ($expectedSize -lt 1048576) {",
+    '    throw "Downloaded update file was unexpectedly small."',
+    "  }",
+    "",
+    "  if (Test-Path -LiteralPath $stagedPath) {",
+    "    Remove-Item -LiteralPath $stagedPath -Force -ErrorAction SilentlyContinue",
+    "  }",
+    "  Copy-Item -LiteralPath $newExe -Destination $stagedPath -Force",
+    "  $stagedSize = (Get-Item -LiteralPath $stagedPath).Length",
+    "  if ($stagedSize -ne $expectedSize) {",
+    '    throw "Staged copy size mismatch while preparing update."',
+    "  }",
+    "",
+    "  if (Test-Path -LiteralPath $backupPath) {",
+    "    Remove-Item -LiteralPath $backupPath -Force -ErrorAction SilentlyContinue",
+    "  }",
+    "",
+    "  Move-WithRetry -Src $targetExe -Dst $backupPath -MaxAttempts 60",
+    "  $backupCreated = $true",
+    "",
+    "  Move-WithRetry -Src $stagedPath -Dst $targetExe -MaxAttempts 20",
+    "  $finalSize = (Get-Item -LiteralPath $targetExe).Length",
+    "  if ($finalSize -ne $expectedSize) {",
+    '    throw "Replaced EXE size check failed."',
+    "  }",
+    "",
+    "  Remove-Item -LiteralPath $newExe -Force -ErrorAction SilentlyContinue",
+    "",
+    '  Write-Marker -Status "success" -ErrMsg ""',
+    "  Relaunch-App",
+    "  exit 0",
+    "} catch {",
+    "  $errText = $_.Exception.Message",
+    "  if (Test-Path -LiteralPath $stagedPath) {",
+    "    Remove-Item -LiteralPath $stagedPath -Force -ErrorAction SilentlyContinue",
+    "  }",
+    "  if ($backupCreated -and (Test-Path -LiteralPath $backupPath)) {",
+    "    try {",
+    "      Move-WithRetry -Src $backupPath -Dst $targetExe -MaxAttempts 30",
+    "    } catch {",
+    '      $errText = "$errText | Rollback error: $($_.Exception.Message)"',
+    "    }",
+    "  }",
+    '  Write-Marker -Status "rolled_back" -ErrMsg $errText',
+    "  Relaunch-App",
+    "  exit 1",
+    "}",
+    "",
+  ].join("\r\n");
+}
+
+function buildSetupUpdateScript() {
+  return [
+    '$ErrorActionPreference = "Stop"',
+    "",
+    "$targetExe = $env:CNC_TARGET_EXE",
+    "$installDir = $env:CNC_INSTALL_DIR",
+    "$newExe = $env:CNC_NEW_EXE",
+    "$backupPath = $env:CNC_BACKUP_PATH",
+    "$markerFile = $env:CNC_MARKER_FILE",
+    "$helperScript = $env:CNC_HELPER_SCRIPT",
+    "$targetVersion = $env:CNC_TARGET_VERSION",
+    "$useDArg = $env:CNC_USE_D_ARG",
+    "$oldPidRaw = $env:CNC_OLD_PID",
+    "$oldPid = 0",
+    "[int]::TryParse($oldPidRaw, [ref]$oldPid) | Out-Null",
+    "",
+    "function Write-Marker {",
+    "  param([string]$Status, [string]$ErrMsg)",
+    "  try {",
+    "    $parent = Split-Path -Parent $markerFile",
+    "    if ($parent -and -not (Test-Path -LiteralPath $parent)) {",
+    "      New-Item -ItemType Directory -Path $parent -Force | Out-Null",
+    "    }",
+    "    $obj = @{",
+    "      status = $Status",
+    '      mode = "setup"',
+    "      version = $targetVersion",
+    "      targetExe = $targetExe",
+    "      backupPath = $backupPath",
+    "      helperScriptPath = $helperScript",
+    "      tempDownloadPath = $newExe",
+    '      completedAt = (Get-Date).ToUniversalTime().ToString("o")',
+    "    }",
+    "    if ($ErrMsg) {",
+    "      $obj.error = $ErrMsg",
+    "    }",
+    "    $json = $obj | ConvertTo-Json -Depth 4 -Compress",
+    "    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)",
+    "    [System.IO.File]::WriteAllText($markerFile, $json, $utf8NoBom)",
+    "  } catch {",
+    "  }",
+    "}",
+    "",
+    "function Wait-ForOldPid {",
+    "  if ($oldPid -le 0) { return }",
+    "  $deadline = (Get-Date).AddSeconds(35)",
+    "  while ((Get-Date) -lt $deadline) {",
+    "    $proc = Get-Process -Id $oldPid -ErrorAction SilentlyContinue",
+    "    if (-not $proc) { break }",
+    "    Start-Sleep -Milliseconds 300",
+    "  }",
+    "}",
+    "",
+    "function Relaunch-App {",
+    "  if ($targetExe -and (Test-Path -LiteralPath $targetExe)) {",
+    "    Start-Process -FilePath $targetExe -WorkingDirectory $installDir | Out-Null",
+    "  }",
+    "}",
+    "",
+    "$backupCreated = $false",
+    "try {",
+    "  if (-not $targetExe -or -not $installDir -or -not $newExe -or -not (Test-Path -LiteralPath $newExe)) {",
+    '    throw "Update files were missing before silent install."',
+    "  }",
+    "",
+    "  Wait-ForOldPid",
+    "  Start-Sleep -Milliseconds 500",
+    "",
+    "  if (Test-Path -LiteralPath $backupPath) {",
+    "    Remove-Item -LiteralPath $backupPath -Recurse -Force -ErrorAction SilentlyContinue",
+    "  }",
+    "  New-Item -ItemType Directory -Path $backupPath -Force | Out-Null",
+    "  Get-ChildItem -LiteralPath $installDir -Force | ForEach-Object {",
+    "    Copy-Item -LiteralPath $_.FullName -Destination $backupPath -Recurse -Force",
+    "  }",
+    "  $backupCreated = $true",
+    "",
+    "  $psi = New-Object System.Diagnostics.ProcessStartInfo",
+    "  $psi.FileName = $newExe",
+    '  if ($useDArg -eq "1") {',
+    '    $psi.Arguments = "/S /D=$installDir"',
+    "  } else {",
+    '    $psi.Arguments = "/S"',
+    "  }",
+    "  $psi.UseShellExecute = $false",
+    "  $psi.CreateNoWindow = $true",
+    "  $proc = [System.Diagnostics.Process]::Start($psi)",
+    "  if (-not $proc) {",
+    '    throw "Could not start the silent installer process."',
+    "  }",
+    "  $finished = $proc.WaitForExit(300000)",
+    "  if (-not $finished) {",
+    "    try { $proc.Kill() } catch {}",
+    '    throw "Silent installer timed out after 5 minutes."',
+    "  }",
+    "  if ($proc.ExitCode -ne 0) {",
+    '    throw "Silent installer exited with code $($proc.ExitCode)."',
+    "  }",
+    "  if (-not (Test-Path -LiteralPath $targetExe)) {",
+    '    throw "Installed executable was not found after upgrade."',
+    "  }",
+    "",
+    "  Remove-Item -LiteralPath $newExe -Force -ErrorAction SilentlyContinue",
+    "",
+    '  Write-Marker -Status "success" -ErrMsg ""',
+    "  Relaunch-App",
+    "  exit 0",
+    "} catch {",
+    "  $errText = $_.Exception.Message",
+    "  if ($backupCreated -and (Test-Path -LiteralPath $backupPath)) {",
+    "    try {",
+    "      Get-ChildItem -LiteralPath $backupPath -Force | ForEach-Object {",
+    "        Copy-Item -LiteralPath $_.FullName -Destination $installDir -Recurse -Force",
+    "      }",
+    "    } catch {",
+    '      $errText = "$errText | Rollback error: $($_.Exception.Message)"',
+    "    }",
+    "  }",
+    '  Write-Marker -Status "rolled_back" -ErrMsg $errText',
+    "  Relaunch-App",
+    "  exit 1",
+    "}",
+    "",
+  ].join("\r\n");
+}
+
+function handlePendingUpdateMarker() {
+  const markerPath = getUpdateMarkerPath();
+  if (!fs.existsSync(markerPath)) return null;
+  let statusPayload = null;
+  try {
+    const raw = fs.readFileSync(markerPath, "utf8").replace(/^\uFEFF/, "");
+    const parsed = JSON.parse(raw);
+    const status = parsed?.status === "rolled_back" ? "rolled_back" : parsed?.status === "success" ? "success" : null;
+    if (!status) return null;
+
+    const mode = parsed?.mode === "portable" ? "portable" : "setup";
+    const updatesDir = getUpdatesDir();
+    let cleanedUp = true;
+
+    const tryRemove = (candidate, allowCheck) => {
+      if (typeof candidate !== "string" || !candidate.trim()) return;
+      const resolved = path.resolve(candidate);
+      if (!allowCheck(resolved)) return;
+      try {
+        if (fs.existsSync(resolved)) {
+          fs.rmSync(resolved, { recursive: true, force: true });
+        }
+      } catch (err) {
+        cleanedUp = false;
+        logDesktop("WARN", `Post-update cleanup skipped for ${resolved}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    };
+
+    const portableExe = process.env.PORTABLE_EXECUTABLE_FILE ? path.resolve(process.env.PORTABLE_EXECUTABLE_FILE) : "";
+    tryRemove(parsed.backupPath, (resolved) => {
+      if (mode === "portable") {
+        if (portableExe && resolved === `${portableExe}.bak`) return true;
+        if (typeof parsed.targetExe === "string" && parsed.targetExe.trim()) {
+          const expected = `${path.resolve(parsed.targetExe)}.bak`;
+          if (resolved === expected) return true;
+        }
+        return false;
+      }
+      return isPathInsideDir(resolved, updatesDir);
+    });
+
+    tryRemove(parsed.helperScriptPath, (resolved) => {
+      return isPathInsideDir(resolved, updatesDir) && resolved.toLowerCase().endsWith(".ps1");
+    });
+
+    tryRemove(parsed.tempDownloadPath, (resolved) => {
+      return isPathInsideDir(resolved, updatesDir) && resolved.toLowerCase().endsWith(".exe");
+    });
+
+    statusPayload = {
+      status,
+      mode,
+      version: typeof parsed.version === "string" && parsed.version.trim() ? parsed.version.trim() : app.getVersion(),
+      ...(typeof parsed.error === "string" && parsed.error.trim() ? { error: parsed.error.trim() } : {}),
+      cleanedUp,
+    };
+    logDesktop(
+      status === "success" ? "INFO" : "WARN",
+      `Post-update status: ${status} (${mode}, v${statusPayload.version}, cleanedUp=${cleanedUp})${statusPayload.error ? ` — ${statusPayload.error}` : ""}`,
+    );
+  } catch (err) {
+    logDesktop("WARN", `Failed reading update marker: ${err instanceof Error ? err.message : String(err)}`);
+  } finally {
+    try {
+      fs.rmSync(markerPath, { force: true });
+    } catch {
+      // ignore marker unlink errors
+    }
+  }
+  return statusPayload;
 }
 
 function getLogPath() {
@@ -497,10 +898,17 @@ function registerUpdateIpcHandlers() {
     return { ok: true };
   });
 
+  ipcMain.handle("cnc:update:consume-post-status", async () => {
+    const out = pendingPostUpdateStatus;
+    pendingPostUpdateStatus = null;
+    return out;
+  });
+
   ipcMain.handle("cnc:update:download", async (_event, payload) => {
     const assetUrl = String(payload?.assetUrl || "");
     const checksumsUrl = payload?.checksumsUrl ? String(payload.checksumsUrl) : "";
     const fileName = sanitizeDownloadFileName(payload?.fileName);
+    const version = payload?.version ? normalizeVersion(payload.version) : "";
 
     if (!isAllowedHost(assetUrl, ALLOWED_DOWNLOAD_HOSTS)) {
       return {
@@ -512,9 +920,8 @@ function registerUpdateIpcHandlers() {
       };
     }
 
-    const updatesDir = isPortableRuntime()
-      ? app.getPath("downloads")
-      : path.join(app.getPath("temp"), "cnc-cabinet-designer-updates");
+    // Always download into the OS temp folder so neither Portable nor Setup creates duplicate EXEs in Downloads.
+    const updatesDir = getUpdatesDir();
     fs.mkdirSync(updatesDir, { recursive: true });
     const destPath = path.join(updatesDir, fileName);
 
@@ -568,6 +975,7 @@ function registerUpdateIpcHandlers() {
       }
 
       lastDownloadedFilePath = destPath;
+      lastDownloadedVersion = version;
       const done = {
         phase: "ready",
         receivedBytes: downloaded.receivedBytes,
@@ -579,7 +987,7 @@ function registerUpdateIpcHandlers() {
         checksumStatus,
       };
       sendUpdateProgress(done);
-      logDesktop("INFO", `Downloaded update ${fileName} (${downloaded.receivedBytes} bytes, checksum=${checksumStatus})`);
+      logDesktop("INFO", `Downloaded update ${fileName} (${downloaded.receivedBytes} bytes, checksum=${checksumStatus}) to temp`);
       return done;
     } catch (err) {
       activeDownloadReq = null;
@@ -604,24 +1012,110 @@ function registerUpdateIpcHandlers() {
 
   ipcMain.handle("cnc:update:install", async (_event, payload) => {
     const filePath = String(payload?.filePath || "");
-    const mode = payload?.mode === "portable" ? "portable" : "setup";
     if (!filePath || filePath !== lastDownloadedFilePath || !fs.existsSync(filePath)) {
       return { ok: false, error: "Verified update file could not be found." };
     }
+    if (isDev || process.platform !== "win32") {
+      return {
+        ok: false,
+        error: "In-place EXE replacement is only supported inside a packaged Windows desktop build.",
+      };
+    }
+
+    const mode = isPortableRuntime() ? "portable" : "setup";
+    const assetKind = classifyAsset(path.basename(filePath));
+    if (mode === "portable" && assetKind === "setup") {
+      return {
+        ok: false,
+        error: "This release does not include a Portable EXE asset. Download the Setup installer manually to switch modes.",
+      };
+    }
+    if (mode === "setup" && assetKind === "portable") {
+      return {
+        ok: false,
+        error: "This release only includes a Portable EXE asset, which cannot silently upgrade a Setup installation.",
+      };
+    }
+
+    const resolvedTarget = resolveInPlaceTarget(mode);
+    if (!resolvedTarget.ok) {
+      return { ok: false, error: resolvedTarget.error };
+    }
+
+    const writeCheck = ensureDirWritable(resolvedTarget.installDir);
+    if (!writeCheck.ok) {
+      return { ok: false, error: writeCheck.error };
+    }
+
+    const updatesDir = getUpdatesDir();
+    const markerFile = getUpdateMarkerPath();
+    const targetVersion =
+      (payload?.version ? normalizeVersion(payload.version) : "") || lastDownloadedVersion || app.getVersion();
+    const helperFileName = mode === "portable" ? "apply-portable-update.ps1" : "apply-setup-update.ps1";
+    const helperScriptPath = path.join(updatesDir, helperFileName);
+    const backupPath =
+      mode === "portable"
+        ? `${resolvedTarget.targetExe}.bak`
+        : path.join(updatesDir, `setup-backup-${Date.now()}`);
+    const stagedPath = `${resolvedTarget.targetExe}.new.tmp`;
+
     try {
-      const child = spawn(filePath, [], {
-        detached: true,
-        stdio: "ignore",
-      });
+      fs.mkdirSync(updatesDir, { recursive: true });
+      const scriptContent = mode === "portable" ? buildPortableUpdateScript() : buildSetupUpdateScript();
+      fs.writeFileSync(helperScriptPath, `\uFEFF${scriptContent}`, "utf8");
+
+      const systemRoot = process.env.SystemRoot || process.env.WINDIR || "C:\\Windows";
+      const psExe = path.join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+      const psBin = fs.existsSync(psExe) ? psExe : "powershell.exe";
+
+      const helperEnv = {
+        ...process.env,
+        CNC_TARGET_EXE: resolvedTarget.targetExe,
+        CNC_INSTALL_DIR: resolvedTarget.installDir,
+        CNC_NEW_EXE: filePath,
+        CNC_BACKUP_PATH: backupPath,
+        CNC_STAGED_PATH: stagedPath,
+        CNC_MARKER_FILE: markerFile,
+        CNC_HELPER_SCRIPT: helperScriptPath,
+        CNC_TARGET_VERSION: targetVersion,
+        CNC_OLD_PID: String(process.pid),
+        CNC_USE_D_ARG: "1",
+      };
+
+      const child = spawn(
+        psBin,
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-WindowStyle",
+          "Hidden",
+          "-ExecutionPolicy",
+          "Bypass",
+          "-File",
+          helperScriptPath,
+        ],
+        {
+          detached: true,
+          stdio: "ignore",
+          windowsHide: true,
+          env: helperEnv,
+        },
+      );
       child.on("error", (err) => {
-        logDesktop("ERROR", `Failed to launch update ${filePath}: ${err.message}`);
+        logDesktop("ERROR", `Failed to launch in-place updater helper: ${err.message}`);
       });
       child.unref();
+
+      logDesktop(
+        "INFO",
+        `Scheduled in-place ${mode} update to v${targetVersion}: target=${resolvedTarget.targetExe}`,
+      );
       setTimeout(() => {
         app.quit();
-      }, mode === "portable" ? 600 : 450);
-      return { ok: true, mode, filePath };
+      }, 450);
+      return { ok: true, mode, filePath, targetPath: resolvedTarget.targetExe };
     } catch (err) {
+      logDesktop("ERROR", `Could not prepare in-place update: ${err instanceof Error ? err.message : String(err)}`);
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
   });
@@ -810,6 +1304,12 @@ function createMainWindow() {
   mainWindow.once("ready-to-show", () => {
     clearTimeout(showFallbackTimer);
     ensureVisible();
+    if (!pendingPostUpdateStatus) {
+      pendingPostUpdateStatus = handlePendingUpdateMarker();
+    }
+    if (pendingPostUpdateStatus && mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send("cnc:update:post-status", pendingPostUpdateStatus);
+    }
   });
 
   const loadWorkspace = () => {

@@ -46,7 +46,7 @@ Audit & Execution Checklist:
      * Verify the load-error recovery button genuinely reloads `dist/index.html` (or dev URL), NOT the `data:text/html` error page.
      * Verify saved window bounds are clamped onto an active display work area.
      * Verify `setWindowOpenHandler` uses the same HTTPS host allowlist as `cnc:open-external-safe`.
-     * Verify update spawn calls attach an `error` listener and handle Portable vs Setup UX honestly (Portable saves to `Downloads` and does not overwrite the old portable EXE).
+     * Verify update downloads stay in OS temp, `spawn` calls attach an `error` listener with env-var-only paths (never interpolated strings), write-permission pre-checks run before quitting, and both Portable and Setup replace in place with rollback backup and post-startup cleanup.
    - Build Scripts & CI:
      * `build-windows-exe.bat`: Install dependencies before bumping version, run `scripts/stamp-build-info.mjs`, run `npm run lint`, run `npm run build`, generate & verify both `build\icon.ico` and `build\icon.png`, run `npx electron-builder --win --x64`, and list built EXEs in `release\`.
      * `.github/workflows/build-windows-exe.yml`: Default `run_tests: true` and `allow_known_test_failures: false`, stamp build commit via `scripts/stamp-build-info.mjs`, generate `SHA256SUMS.txt` and `RELEASE-NOTES.md`, and publish Setup + Portable EXEs to GitHub Releases.

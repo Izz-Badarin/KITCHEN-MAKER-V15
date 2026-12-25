@@ -57,7 +57,7 @@ const notes = [
   "",
   "1. Inside the installed desktop app, go to **Settings → Updates & Audit** (or **Help → Check & Update from GitHub...**).",
   "2. Click **Check GitHub for Updates** to view this release and recent changes on `main`.",
-  "3. Click **Download & Update** to download, verify SHA-256, and launch the newer build — **Setup** upgrades in place keeping all saved projects, while **Portable** saves to `Downloads` and launches separately without overwriting your old portable EXE.",
+  "3. Click **Download & Update** to download into a temporary folder and verify SHA-256, then click **Update & Restart** — **both Setup and Portable** replace your existing app silently in place (no duplicate EXE), keep a rollback backup until the new build opens cleanly, delete all temporary files, and relaunch automatically.",
   "4. Or manually download the **Setup EXE** above and run it over your previous installation.",
   "",
   "> **Note on Windows SmartScreen:** Builds are currently unsigned. If SmartScreen prompts, click **More info → Run anyway** (or add a code-signing certificate — tracked in the Upgrade Audit below).",

@@ -130,12 +130,19 @@ import { buildUnifiedWorkshopAudit } from "./lib/workshopAudit";
 import { useI18n, type I18nKey } from "./lib/i18n";
 import {
   GITHUB_UPDATE_EVENT,
+  buildPendingUpdateFromCheck,
+  checkGitHubUpdates,
+  dismissPendingGitHubUpdate,
+  getPendingUpdateKey,
+  loadDismissedGitHubUpdateKey,
   loadPendingGitHubUpdate,
   openGitHubUrlSafe,
+  saveLastUpdateCheck,
   savePendingGitHubUpdate,
+  shouldRunAutoUpdateCheck,
   type PendingGitHubUpdate,
 } from "./lib/appUpdates";
-import { APP_VERSION } from "./lib/appVersion";
+import { APP_VERSION, GITHUB_ACTIONS_EXE_URL } from "./lib/appVersion";
 import { MethodsModal } from "./components/MethodsModal";
 import { StartModeModal } from "./components/StartModeModal";
 import { RoleChooserModal } from "./components/RoleChooserModal";
@@ -606,6 +613,37 @@ export default function App() {
       setDesignView("settings");
       setFocusUpdatesNonce((n) => n + 1);
     });
+    let handledPostUpdate = false;
+    const showPostUpdateToast = (info: {
+      status: "success" | "rolled_back";
+      mode: "setup" | "portable";
+      version?: string;
+      error?: string;
+      cleanedUp?: boolean;
+    } | null) => {
+      if (!info || handledPostUpdate) return;
+      handledPostUpdate = true;
+      const verLabel = info.version ? ` v${info.version}` : "";
+      if (info.status === "success") {
+        emitToast(
+          info.cleanedUp === false
+            ? `Updated in place to${verLabel} (some temp backup files could not be removed yet).`
+            : `Updated in place to${verLabel} — temporary files and backup cleaned up.`,
+          "ok",
+        );
+      } else {
+        emitToast(
+          `Update failed and was rolled back to the previous version${info.error ? `: ${info.error}` : "."}`,
+          "warn",
+        );
+      }
+    };
+    const unsubPostUpdate = window.cncDesktop?.onPostUpdateStatus?.((info) => {
+      showPostUpdateToast(info);
+    });
+    void window.cncDesktop?.consumePostUpdateStatus?.().then((info) => {
+      showPostUpdateToast(info);
+    });
     return () => {
       active = false;
       window.clearInterval(timer);
@@ -613,6 +651,36 @@ export default function App() {
       window.removeEventListener("cnc:sw-update", onSwUpdate);
       window.removeEventListener(GITHUB_UPDATE_EVENT, onGithubUpdate);
       unsubOpenUpdates?.();
+      unsubPostUpdate?.();
+    };
+  }, []);
+
+  // Silent online-only startup check for new GitHub EXE Releases or newer main commits (15-min cooldown, plane-mode safe).
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (!shouldRunAutoUpdateCheck()) return;
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      if (cancelled || (typeof navigator !== "undefined" && navigator.onLine === false)) return;
+      try {
+        const res = await checkGitHubUpdates();
+        if (cancelled || !res.ok) return;
+        saveLastUpdateCheck(res.checkedAt);
+        const pending = buildPendingUpdateFromCheck(res);
+        if (!pending) {
+          savePendingGitHubUpdate(null);
+          return;
+        }
+        const dismissed = loadDismissedGitHubUpdateKey();
+        if (dismissed && dismissed === getPendingUpdateKey(pending)) return;
+        savePendingGitHubUpdate(pending);
+      } catch {
+        // Silent failure: never interrupt offline/plane-mode startup
+      }
+    }, 1500);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
     };
   }, []);
 
@@ -3057,51 +3125,64 @@ export default function App() {
             </button>
           </div>
         )}
-        {githubUpdateBanner && (
-          <div
-            role="status"
-            aria-live="polite"
-            className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-300/80 dark:border-amber-400/35 bg-amber-50 dark:bg-amber-500/15 px-3 py-1.5 text-[11.5px] text-amber-950 dark:text-amber-100"
-          >
-            <span className="flex items-center gap-1.5 font-medium">
-              <Sparkles size={13} className="shrink-0 text-amber-600 dark:text-amber-400" />
-              <span>
-                There is an update version available: <strong className="font-mono">{githubUpdateBanner.tag}</strong>{" "}
-                <span className="font-mono text-[10.5px] opacity-80">
-                  (current v{window.cncDesktop?.version || APP_VERSION} → v{githubUpdateBanner.version})
-                </span>
+        {githubUpdateBanner && (() => {
+          const isMainCommit = githubUpdateBanner.kind === "main_commit";
+          return (
+            <div
+              role="status"
+              aria-live="polite"
+              className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-300/80 dark:border-amber-400/35 bg-amber-50 dark:bg-amber-500/15 px-3 py-1.5 text-[11.5px] text-amber-950 dark:text-amber-100"
+            >
+              <span className="flex min-w-0 items-center gap-1.5 font-medium">
+                <Sparkles size={13} className="shrink-0 text-amber-600 dark:text-amber-400" />
+                {isMainCommit ? (
+                  <span className="truncate">
+                    New changes on GitHub main:{" "}
+                    <strong className="font-mono">{githubUpdateBanner.tag}</strong>
+                    {githubUpdateBanner.commitMessage ? (
+                      <span className="text-[11px] opacity-85"> — {githubUpdateBanner.commitMessage}</span>
+                    ) : null}
+                  </span>
+                ) : (
+                  <span>
+                    There is an update version available: <strong className="font-mono">{githubUpdateBanner.tag}</strong>{" "}
+                    <span className="font-mono text-[10.5px] opacity-80">
+                      (current v{window.cncDesktop?.version || APP_VERSION} → v{githubUpdateBanner.version})
+                    </span>
+                  </span>
+                )}
               </span>
-            </span>
-            <div className="flex shrink-0 items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => {
-                  setStage("design");
-                  setDesignView("settings");
-                  setFocusUpdatesNonce((n) => n + 1);
-                }}
-                className="inline-flex items-center gap-1 rounded-[4px] border border-amber-500/70 bg-amber-600 px-2.5 py-0.5 text-[11px] font-semibold text-white hover:bg-amber-700"
-              >
-                <RefreshCw size={11} /> Update Now
-              </button>
-              <button
-                type="button"
-                onClick={() => openGitHubUrlSafe(githubUpdateBanner.url)}
-                className="inline-flex items-center gap-1 rounded-[4px] border border-amber-400/60 bg-white dark:bg-amber-400/20 px-2 py-0.5 text-[11px] font-semibold text-amber-900 dark:text-amber-100 hover:bg-amber-100 dark:hover:bg-amber-400/30"
-              >
-                GitHub
-              </button>
-              <button
-                type="button"
-                aria-label="Dismiss update banner"
-                onClick={() => savePendingGitHubUpdate(null)}
-                className="rounded p-0.5 text-amber-800/80 hover:bg-amber-200/70 dark:text-amber-200 dark:hover:bg-amber-400/20"
-              >
-                <X size={13} />
-              </button>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStage("design");
+                    setDesignView("settings");
+                    setFocusUpdatesNonce((n) => n + 1);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-[4px] border border-amber-500/70 bg-amber-600 px-2.5 py-0.5 text-[11px] font-semibold text-white hover:bg-amber-700"
+                >
+                  <RefreshCw size={11} /> {isMainCommit ? "View Updates" : "Update Now"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openGitHubUrlSafe(isMainCommit ? GITHUB_ACTIONS_EXE_URL : githubUpdateBanner.url)}
+                  className="inline-flex items-center gap-1 rounded-[4px] border border-amber-400/60 bg-white dark:bg-amber-400/20 px-2 py-0.5 text-[11px] font-semibold text-amber-900 dark:text-amber-100 hover:bg-amber-100 dark:hover:bg-amber-400/30"
+                >
+                  {isMainCommit ? "Build EXE" : "GitHub"}
+                </button>
+                <button
+                  type="button"
+                  aria-label="Dismiss update banner"
+                  onClick={() => dismissPendingGitHubUpdate(githubUpdateBanner)}
+                  className="rounded p-0.5 text-amber-800/80 hover:bg-amber-200/70 dark:text-amber-200 dark:hover:bg-amber-400/20"
+                >
+                  <X size={13} />
+                </button>
+              </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
         {/* BAND 1: Classic CAD Desktop Menu Bar */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#091220] px-2.5 py-1">
           <div className="flex min-w-0 items-center gap-2">

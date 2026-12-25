@@ -21,11 +21,18 @@ contextBridge.exposeInMainWorld("cncDesktop", {
   installUpdate: (payload) => ipcRenderer.invoke("cnc:update:install", payload),
   openExternalSafe: (url) => ipcRenderer.invoke("cnc:open-external-safe", url),
   showItemInFolder: (filePath) => ipcRenderer.invoke("cnc:show-item-in-folder", filePath),
+  consumePostUpdateStatus: () => ipcRenderer.invoke("cnc:update:consume-post-status"),
   onUpdateProgress: (cb) => {
     if (typeof cb !== "function") return () => {};
     const handler = (_event, data) => cb(data);
     ipcRenderer.on("cnc:update:progress", handler);
     return () => ipcRenderer.removeListener("cnc:update:progress", handler);
+  },
+  onPostUpdateStatus: (cb) => {
+    if (typeof cb !== "function") return () => {};
+    const handler = (_event, data) => cb(data);
+    ipcRenderer.on("cnc:update:post-status", handler);
+    return () => ipcRenderer.removeListener("cnc:update:post-status", handler);
   },
   onOpenUpdatesRequested: (cb) => {
     if (typeof cb !== "function") return () => {};

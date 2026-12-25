@@ -45,6 +45,10 @@ This checklist tracks real, verified items from inspecting the **CNC Cabinet Des
   - `build-windows-exe.bat` ran `npm install` after bumping version, lacked strict TypeScript validation, and used inline `node -e` quoting. `.github/workflows/build-windows-exe.yml` skipped tests by default and ignored failures.
   - **Status**: Fixed — added cross-platform `scripts/stamp-build-info.mjs`, reordered `build-windows-exe.bat` with `npm run lint` and icon verification, and defaulted GitHub Actions CI to run all 42 suites and fail on regressions.
 
+- **[FIXED] True in-place Windows self-updater (no duplicate EXEs)** (*Desktop & Security*)
+  - Previously, Portable updates downloaded to `Downloads` and launched a duplicate copy alongside the original EXE, and Setup updates ran interactively without rollback protection or temp cleanup.
+  - **Status**: Fixed — both Setup and Portable now download strictly to OS temp, verify SHA-256 and target folder writability before quitting, swap/upgrade silently in place via an env-var-driven PowerShell helper with rollback backup, delete temp files and backups after verified startup, and show a confirmation or rollback toast.
+
 - **[OPEN] Unsigned Windows executables trigger SmartScreen warnings** (*Desktop & Security*)
   - `electron-builder.yml` sets `signExecutable: false`, so Windows Defender SmartScreen may show an "Unknown publisher" warning when running downloaded EXEs.
   - **Next step**: Add a code-signing certificate via GitHub Actions secrets before distributing broadly outside your own shop PCs.
@@ -55,5 +59,5 @@ This checklist tracks real, verified items from inspecting the **CNC Cabinet Des
 ## Planned / Future
 
 - **[OPEN] Optional signed silent background auto-updater & macOS/Linux builds** (*Desktop & Security*)
-  - Today, updates run strictly on click from **Settings → Updates & Audit** (preserving 100% offline/plane-mode behavior) with SHA-256 verification and clear Setup vs. Portable handoff.
+  - Today, updates check silently when online (15-min cooldown) and install in place on click from **Settings → Updates & Audit** (preserving 100% offline/plane-mode behavior) with SHA-256 verification and rollback backup for both Setup and Portable.
   - **Next step**: Consider `electron-updater` and macOS/Linux release targets if code signing is added later.

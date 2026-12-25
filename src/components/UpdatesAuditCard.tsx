@@ -19,7 +19,9 @@ import {
 import { Btn } from "./ui";
 import {
   UPGRADE_AUDIT_ITEMS,
+  buildPendingUpdateFromCheck,
   checkGitHubUpdates,
+  clearDismissedGitHubUpdate,
   evaluateUpdateStatus,
   formatBytes,
   formatUpgradeAuditMarkdown,
@@ -102,17 +104,17 @@ export function UpdatesAuditCard() {
       saveLastUpdateCheck(res.checkedAt);
       const nextStatus = evaluateUpdateStatus(res);
       setCheckStatus(nextStatus);
-      if (nextStatus === "update_available" && res.release) {
-        savePendingGitHubUpdate({
-          version: res.release.version,
-          tag: res.release.tag,
-          url: res.release.url,
-          detectedAt: res.checkedAt,
-        });
-        emitToast(`Update available: ${res.release.tag}`, "ok");
-      } else if (nextStatus === "changes_on_main") {
+      const pending = buildPendingUpdateFromCheck(res);
+      if (nextStatus === "update_available" && pending) {
+        clearDismissedGitHubUpdate();
+        savePendingGitHubUpdate(pending);
+        emitToast(`Update available: ${pending.tag}`, "ok");
+      } else if (nextStatus === "changes_on_main" && pending) {
+        clearDismissedGitHubUpdate();
+        savePendingGitHubUpdate(pending);
         emitToast("New commits detected on GitHub main branch.", "warn");
       } else if (nextStatus === "up_to_date") {
+        clearDismissedGitHubUpdate();
         savePendingGitHubUpdate(null);
         emitToast("You are up to date with GitHub.", "ok");
       }
@@ -170,6 +172,7 @@ export function UpdatesAuditCard() {
         assetUrl: preferredAsset.url,
         fileName: preferredAsset.name,
         checksumsUrl: checksumsAsset?.url,
+        version: result?.release?.version,
       });
       setDownloadState(done);
       setIsDownloading(false);
@@ -188,7 +191,7 @@ export function UpdatesAuditCard() {
         error: err instanceof Error ? err.message : "Download failed.",
       });
     }
-  }, [checksumsAsset, preferredAsset]);
+  }, [checksumsAsset, preferredAsset, result?.release?.version]);
 
   const handleCancelDownload = useCallback(async () => {
     await window.cncDesktop?.cancelUpdateDownload?.();
@@ -200,16 +203,19 @@ export function UpdatesAuditCard() {
     const bridge = window.cncDesktop;
     if (!bridge?.isDesktop || typeof bridge.installUpdate !== "function") return;
     setIsLaunching(true);
-    const mode = preferredAsset?.kind === "portable" || installed.isPortable ? "portable" : "setup";
-    const res = await bridge.installUpdate({ filePath: downloadState.filePath, mode });
+    const mode = installed.isPortable ? "portable" : "setup";
+    const res = await bridge.installUpdate({
+      filePath: downloadState.filePath,
+      mode,
+      version: result?.release?.version,
+    });
     if (!res.ok) {
       setIsLaunching(false);
-      emitToast(res.error || "Could not launch update installer.", "err");
-    } else if (mode === "portable") {
-      setIsLaunching(false);
-      emitToast("Launched new portable version.", "ok");
+      emitToast(res.error || "Could not start in-place update.", "err");
+    } else {
+      emitToast("Closing to update in place — the app will relaunch automatically.", "ok");
     }
-  }, [downloadState?.filePath, installed.isPortable, preferredAsset?.kind]);
+  }, [downloadState?.filePath, installed.isPortable, result?.release?.version]);
 
   const handleApplySwUpdate = useCallback(() => {
     if (swWaitingReg?.waiting) {
@@ -291,9 +297,7 @@ export function UpdatesAuditCard() {
                 {lastChecked ? new Date(lastChecked).toLocaleString() : "Never checked"}
               </div>
               <div className="text-[11px] text-ink-400 mt-0.5">
-                {installed.isPortable
-                  ? "Portable updates save to Downloads without overwriting the old EXE."
-                  : "Setup upgrades keep all saved projects."}
+                Replaces this app in place (no duplicate EXE) with a rollback backup cleaned up after restart.
               </div>
             </div>
           </div>
@@ -345,8 +349,10 @@ export function UpdatesAuditCard() {
               <div className="space-y-1">
                 <div className="font-semibold">New changes detected on GitHub main branch</div>
                 <div className="text-[11.5px] opacity-90">
-                  Source updates exist on GitHub that are newer than this build. Run the{" "}
-                  <b>Build Windows EXE</b> workflow (or push a new <code>v*</code> tag) to publish a new downloadable EXE release.
+                  Source updates exist on GitHub that are newer than this build. Every push to{" "}
+                  <code>main</code> now auto-publishes Setup &amp; Portable EXE releases — check{" "}
+                  <b>EXE Build Workflow</b> if a build is still running, then click{" "}
+                  <b>Check GitHub for Updates</b> again once finished.
                 </div>
               </div>
             </div>
@@ -482,7 +488,7 @@ export function UpdatesAuditCard() {
                         size="sm"
                         onClick={() => void window.cncDesktop?.showItemInFolder?.(downloadState.filePath!)}
                       >
-                        <FolderOpen size={12} /> Show File
+                        <FolderOpen size={12} /> Show Temp File
                       </Btn>
                     )}
                     <Btn
@@ -491,8 +497,8 @@ export function UpdatesAuditCard() {
                       disabled={isLaunching}
                       onClick={() => void handleInstallUpdate()}
                     >
-                      <Download size={12} />
-                      {installed.isPortable ? "Restart into New Portable EXE" : "Install & Restart"}
+                      {isLaunching ? <Loader2 size={12} className="animate-spin" /> : <Download size={12} />}
+                      {isLaunching ? "Restarting to Update..." : "Update & Restart"}
                     </Btn>
                   </div>
                 </div>
