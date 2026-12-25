@@ -16,6 +16,8 @@ import {
   SplitSquareHorizontal,
   Trash2,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Copy,
   FileCode2,
@@ -30,6 +32,7 @@ import { AVAILABLE_DRAWER_DEPTHS, duplicateCabinet, HINGE_BRANDS, mkColumn, mkDo
 import { appliedBackThickness, appliedFrontThickness, boxHeight, carcassDepth, columnFaceWidth, columnHasDrawers, columnLayout, coverPanelDims, coverSpanWidth, DEFAULT_SINK_RAIL_DEPTH_MM, DEFAULT_STRETCHER_RAIL_DEPTH_MM, doorDims, drawerBank, drawerSettingsFor, effectiveDrawerHoleY, effectiveHingeCount, generateCabinetParts, isCorner, isNarrowEmptyCabinet, isNotched, kickH, kitchenHiddenDeductMm, railShelfYs, resolveCabinetBackPlan, resolveHiddenDrawerBox, resolvedBottomRailDepth, resolvedTopRailDepth, stackOn, stackedHeights, totalCabinetDepth, validateCabinet } from "../lib/model";
 import { CabinetRunAlignModal } from "../components/CabinetRunAlignModal";
 import { addCabinetToRunCells, normalizeRunGridCells, removeCabinetFromRunCells, syncRunCabinetIdsFromCells } from "../lib/cabinetGrid";
+import { assignCabinetsToGroupWithNames } from "../lib/cabinetGroups";
 import { MATERIAL_LABEL } from "../types";
 import { assignDrawerProfile, isLastDrawerSelected, toggleDrawerLastRule } from "../lib/drawerHardware";
 import { appendStackedBox, manualShelfPositions, remainingSectionHeight, removeStackedBox, resizeRowsToTarget, splitColumnIntoRows, splitRowsAcrossBoxes } from "../lib/editCabinet";
@@ -238,6 +241,7 @@ export function EditTab({
   project,
   setProject,
   setCabinets,
+  onAssignCabinetGroup,
 }: {
   cabinets: Cabinet[];
   settings: Settings;
@@ -269,6 +273,7 @@ export function EditTab({
   project?: ProjectInfo;
   setProject?: React.Dispatch<React.SetStateAction<ProjectInfo>>;
   setCabinets?: (fn: (c: Cabinet[]) => Cabinet[]) => void;
+  onAssignCabinetGroup?: (cabId: string, groupId: string | null) => void;
 }) {
   const cab = cabinets.find((c) => c.id === selectedId) ?? cabinets[0] ?? null;
   const cabId = cab?.id ?? null;
@@ -1135,19 +1140,84 @@ export function EditTab({
                       </div>
                     }
                   >
-                    <PropRow label="Active cabinet">
-                      <select className="inp !py-1.5 text-[12.5px]" value={cab.id} onChange={(e) => setSelectedId(e.target.value)}>
-                        {cabinets.map((c) => {
-                          const ck = Math.round(kickH(c, settings) * 10) / 10;
-                          const bh = Math.round(boxHeight(c, settings) * 10) / 10;
-                          return (
-                            <option key={c.id} value={c.id}>
-                              {c.name} [{getCabinetTypeInfo(c.type).label}] — {c.width}×{bh}×{c.depth}{ck > 0 ? ` + kick ${ck}` : ""}
-                            </option>
-                          );
-                        })}
-                      </select>
-                    </PropRow>
+                    {(() => {
+                      const groups = project?.cabinetGroups ?? [];
+                      const cabIdx = cabinets.findIndex((c) => c.id === cab.id);
+                      const hasPrev = cabIdx > 0;
+                      const hasNext = cabIdx >= 0 && cabIdx < cabinets.length - 1;
+                      const handleGroupChange = (nextGroupId: string | null) => {
+                        if (onAssignCabinetGroup) {
+                          onAssignCabinetGroup(cab.id, nextGroupId);
+                        } else if (setCabinets) {
+                          setCabinets((curr) => assignCabinetsToGroupWithNames(curr, [cab.id], nextGroupId, groups));
+                        } else {
+                          runCabinetUpdate((c) => ({ ...c, groupId: nextGroupId }));
+                        }
+                      };
+                      return (
+                        <>
+                          <PropRow label="Group">
+                            <select
+                              aria-label="Cabinet group"
+                              className="inp !py-1.5 text-[12.5px] w-full min-w-0"
+                              value={cab.groupId ?? ""}
+                              onChange={(e) => handleGroupChange(e.target.value || null)}
+                            >
+                              <option value="">Ungrouped</option>
+                              {groups.map((g) => (
+                                <option key={g.id} value={g.id}>
+                                  {g.name}
+                                </option>
+                              ))}
+                            </select>
+                          </PropRow>
+                          <PropRow label="Active cabinet">
+                            <div className="flex items-center gap-1 min-w-0">
+                              <button
+                                type="button"
+                                aria-label="Previous cabinet"
+                                title={hasPrev ? `Previous cabinet (${cabIdx}/${cabinets.length})` : "First cabinet"}
+                                disabled={!hasPrev}
+                                onClick={() => {
+                                  if (hasPrev) setSelectedId(cabinets[cabIdx - 1].id);
+                                }}
+                                className="btn-icon !h-[30px] !w-[26px] shrink-0 rounded-[4px] border border-slate-300 dark:border-white/[0.14] bg-white/80 dark:bg-[#09111e] text-ink-200 hover:border-sky-500 hover:text-sky-700 dark:hover:text-sky-300 disabled:opacity-35 disabled:pointer-events-none flex items-center justify-center"
+                              >
+                                <ChevronLeft size={14} />
+                              </button>
+                              <select
+                                aria-label="Active cabinet"
+                                className="inp !py-1.5 text-[12.5px] flex-1 min-w-0"
+                                value={cab.id}
+                                onChange={(e) => setSelectedId(e.target.value)}
+                              >
+                                {cabinets.map((c) => {
+                                  const ck = Math.round(kickH(c, settings) * 10) / 10;
+                                  const bh = Math.round(boxHeight(c, settings) * 10) / 10;
+                                  return (
+                                    <option key={c.id} value={c.id}>
+                                      {c.name} [{getCabinetTypeInfo(c.type).label}] — {c.width}×{bh}×{c.depth}{ck > 0 ? ` + kick ${ck}` : ""}
+                                    </option>
+                                  );
+                                })}
+                              </select>
+                              <button
+                                type="button"
+                                aria-label="Next cabinet"
+                                title={hasNext ? `Next cabinet (${cabIdx + 2}/${cabinets.length})` : "Last cabinet"}
+                                disabled={!hasNext}
+                                onClick={() => {
+                                  if (hasNext) setSelectedId(cabinets[cabIdx + 1].id);
+                                }}
+                                className="btn-icon !h-[30px] !w-[26px] shrink-0 rounded-[4px] border border-slate-300 dark:border-white/[0.14] bg-white/80 dark:bg-[#09111e] text-ink-200 hover:border-sky-500 hover:text-sky-700 dark:hover:text-sky-300 disabled:opacity-35 disabled:pointer-events-none flex items-center justify-center"
+                              >
+                                <ChevronRight size={14} />
+                              </button>
+                            </div>
+                          </PropRow>
+                        </>
+                      );
+                    })()}
                     <PropRow label="Cabinet type">
                       <div className="flex items-center justify-between gap-2 py-0.5">
                         <span className={`cab-type-chip ${getCabinetTypeInfo(cab.type).badgeClass}`}>

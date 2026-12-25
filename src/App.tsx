@@ -3822,6 +3822,7 @@ export default function App() {
                 project={project}
                 setProject={setProjectState}
                 setCabinets={setCabinets}
+                onAssignCabinetGroup={handleAssignCabinetGroup}
               />
             )
           )}
