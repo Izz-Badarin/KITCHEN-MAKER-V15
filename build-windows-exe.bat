@@ -22,12 +22,20 @@ if errorlevel 1 (
 rem Avoid unsigned winCodeSign symlink errors on Windows machines without Developer Mode
 set "CSC_IDENTITY_AUTO_DISCOVERY=false"
 
-echo [1/5] Bumping app patch version (11.0.x)...
+echo [1/5] Bumping app patch version and stamping build commit...
 call node scripts\bump-version.mjs
 if errorlevel 1 (
   echo ERROR: Version bump failed.
   pause
   exit /b 1
+)
+where git >nul 2>&1
+if not errorlevel 1 (
+  for /f %%i in ('git rev-parse --short^=7 HEAD 2^>nul') do set "BUILD_SHA=%%i"
+)
+if defined BUILD_SHA (
+  node -e "const fs=require('fs');const pkg=JSON.parse(fs.readFileSync('package.json','utf8'));fs.writeFileSync('electron/build-info.json',JSON.stringify({version:pkg.version,commit:process.env.BUILD_SHA,builtAt:new Date().toISOString()},null,2));const p='src/lib/appVersion.ts';fs.writeFileSync(p,fs.readFileSync(p,'utf8').replace(/export const APP_BUILD_COMMIT = \"[^\"]*\";/,'export const APP_BUILD_COMMIT = \"'+process.env.BUILD_SHA+'\";'));"
+  echo Stamped build commit: %BUILD_SHA%
 )
 
 echo [2/5] Installing dependencies...

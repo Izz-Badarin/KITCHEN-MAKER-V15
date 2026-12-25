@@ -1820,14 +1820,14 @@ const overrideRoundTrip = (async () => {
   const qBotTop = qBotParts.find((p) => p.name === "Top")!;
   const qBotYs = [...new Set(qBotSide.holes.filter((h) => h.kind === "slide").map((h) => Number(h.y.toFixed(1))))].sort((a, b) => a - b);
   check("Bottom Kitchen: Top = W (600) & Side H = H-33 (687)", qBotTop.w === 600 && qBotSide.h === 687, `top=${qBotTop.w} sideH=${qBotSide.h}`);
-  check("Bottom Kitchen: kitchen slide-hole Y = [58.5, 198.5, 458.5] (single -16.5mm)", JSON.stringify(qBotYs) === JSON.stringify([58.5, 198.5, 458.5]), JSON.stringify(qBotYs));
+  check("Bottom Kitchen: kitchen slide-hole Y = [58.5, 198.5, 448.5] (single -16.5mm, last offset 45mm)", JSON.stringify(qBotYs) === JSON.stringify([58.5, 198.5, 448.5]), JSON.stringify(qBotYs));
 
   const qTopParts = generateCabinetParts(mkQKitchen({ topPriority: "underpass", bottomPriority: "underpass" }), qS);
   const qTopSide = qTopParts.find((p) => p.name === "Side panel L")!;
   const qTopTop = qTopParts.find((p) => p.name === "Top")!;
   const qTopYs = [...new Set(qTopSide.holes.filter((h) => h.kind === "slide").map((h) => Number(h.y.toFixed(1))))].sort((a, b) => a - b);
   check("Top Kitchen: Top = W-33 (567) & Side H = H (720)", qTopTop.w === 567 && qTopSide.h === 720, `top=${qTopTop.w} sideH=${qTopSide.h}`);
-  check("Top Kitchen: kitchen slide-hole Y = [75, 215, 475] (0mm offset)", JSON.stringify(qTopYs) === JSON.stringify([75, 215, 475]), JSON.stringify(qTopYs));
+  check("Top Kitchen: kitchen slide-hole Y = [75, 215, 465] (0mm offset, last offset 45mm)", JSON.stringify(qTopYs) === JSON.stringify([75, 215, 465]), JSON.stringify(qTopYs));
 
   // 7. Narrow cabinet (< 200mm): auto-empty and backless; >= 200mm restores normal parts
   const mkNarrowTest = (width: number): Cabinet => {

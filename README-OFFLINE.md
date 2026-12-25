@@ -1,27 +1,30 @@
-# CNC Cabinet Designer Pro — Offline & Plane Mode Guide v2
+# CNC Cabinet Designer Pro — Offline, Desktop EXE & Plane Mode Guide
 
-This app is **100% offline**. No internet is used while you work: the 3D viewer generates its own wood textures, nesting runs in a Web Worker bundled inline, all data is saved in your browser (localStorage + IndexedDB fallback), and CSV/DXF exports are produced locally. There are **no web fonts, no CDNs, no cloud calls**.
+This app is **100% offline-first**. No internet is required while you design: the 3D viewer generates procedural wood textures, nesting runs in an inline Web Worker, projects autosave locally (`localStorage` + IndexedDB fallback), and CSV/DXF/G-code exports are generated on your machine.
 
-Plane mode: copy `dist/` folder to USB, shop PC, tablet — double-click `index.html` — works with no server, no install, no internet.
+Plane mode: run the installed **Windows Desktop EXE**, the **Portable EXE** from a USB stick, or copy `dist/` to any shop PC and double-click `index.html`.
 
 ---
 
-## ► Easiest way (recommended): `start-offline.bat`
+## Easiest options
 
-Double-click **`start-offline.bat`**. It will:
+### 1. Windows Desktop EXE (recommended)
+Download either the **Setup Installer** (upgrades in place, preserves all saved projects) or **Portable EXE** (no install needed) from **GitHub Releases**:
 
-1. Build `dist/` automatically if missing or if source files changed (needs internet once for `npm install` when `node_modules` is absent, then works offline forever).
-2. Start a zero-dependency local offline web server on `http://127.0.0.1:4173/` and open it in your default browser (so `localStorage`, IndexedDB, Web Workers, and PWA caching all work cleanly with no `file://` restrictions).
-3. If `dist/` is already built and you are offline, it launches immediately without needing internet; if already running, a second double-click opens a new browser tab cleanly.
+- **In-app Updates**: Open **Settings → Updates & Audit** (or **Help → Check & Update from GitHub...** in the desktop app) and click **Check GitHub for Updates**.
+- Zero automatic background network requests — GitHub is only contacted when you click the button.
+- Downloaded updates are verified against `SHA256SUMS.txt` when attached to the release before launching the installer.
 
-On macOS/Linux, you can also run:
+To build locally on Windows, double-click **`build-windows-exe.bat`**. It bumps the patch version, stamps the current Git commit hash, installs dependencies, builds the offline bundle, generates the app icon, and outputs both `.exe` installers into `release/`.
 
+### 2. Local offline browser launcher: `start-offline.bat`
+Double-click **`start-offline.bat`**. It builds `dist/` if needed, starts a zero-dependency local server on `http://127.0.0.1:4173/`, and opens the app in your default browser with full PWA/IndexedDB support.
+
+On macOS/Linux:
 ```sh
 npm run build
 npm run start:offline
 ```
-
-> The built app lives in the **`dist/`** folder as a single self-contained file: **`dist/index.html`** (JS+CSS+Worker inlined) plus `manifest.webmanifest`, `sw.js`, `icon.svg`. You can still copy `dist/` to a USB stick or shop PC without Node.js and double-click `dist/index.html` directly.
 
 ---
 
@@ -32,57 +35,34 @@ npm install
 npm run build
 ```
 
-Then open:
-
-```
-dist\index.html
-```
-
-or copy `dist/` anywhere and open `dist/index.html`.
+The single-file offline bundle is generated at **`dist/index.html`** (JS + CSS + Web Worker inlined), alongside `manifest.webmanifest`, `sw.js`, and `icon.svg`.
 
 ---
 
-## Reliability upgrades v2
+## Current offline architecture & reliability
 
-### Storage
-- **Version migration**: old keys `cnc-cabinet-designer-pro-v*` are auto-detected, newest migrated to current version (`v14`). No data loss on upgrade.
-- **Quota handling**: if localStorage full (~5MB), app warns, trims oldest backups, falls back to IndexedDB (`cnc-pro-db`).
-- **Backup rotation**: every ~60s a timestamped backup `cnc-backup-v14-YYYY-MM-DD-HH-MM-SS` is saved, last 5 kept.
-- **Autosave**: debounced 400ms, dirty flag, `beforeunload` warning if unsaved.
-- **Error log**: `cnc-error-log` in localStorage (last 20KB) for plane-mode debugging — visible in DevTools.
+### Version & cache synchronization
+- `scripts/bump-version.mjs` keeps `package.json`, `public/sw.js`, and `src/lib/appVersion.ts` (`APP_VERSION` & `OFFLINE_CACHE_VERSION`) synchronized together.
+- In production web/PWA builds, the Service Worker uses network-first navigation with offline `index.html` fallback and cache-first assets scoped only to `cnc-*` caches.
 
-### Offline detection
-- Header/footer show **ONLINE/OFFLINE**, storage usage KB, and **FILE:// OFFLINE / PWA CACHED / SINGLE-FILE** badge.
-- Service worker v2: cache-first, navigation fallback to `index.html`, stale-while-revalidate, auto-cleanup old caches. Works on `https://` and `http://localhost`. `file://` can't use SW (browser restriction) but single-file build works without SW.
-- **Drag & drop**: drop a `.json` project file anywhere on the app to load — works offline.
-- **PWA install**: `beforeinstallprompt` handled, shows **Install** button when browser allows. Installed PWA works fully offline, plane mode, standalone window.
-- **Downloads**: robust `triggerDownload` with Blob URL + `msSaveBlob` + dataURL fallback + new-tab fallback — works `file://`, Safari, PWA.
+### Storage & backups
+- **Version migration**: older `cnc-cabinet-designer-pro-v*` keys are detected and migrated forward automatically without losing projects.
+- **Quota handling**: when `localStorage` fills up (~5 MB), the app trims oldest backups and falls back to IndexedDB (`cnc-pro-db`).
+- **Backup rotation**: saves rotating timestamped backups (5 local + 15 IndexedDB) alongside manual `.json` project export/import.
+- **Autosave & error log**: debounced autosave with `beforeunload` dirty guard and a rolling 20 KB `cnc-error-log` viewable inside **Settings → Users & storage**.
 
-### Plane mode usage
-- No network calls: `npm run build` output has no external URLs (checked).
-- Worker: `nesting.worker?worker&inline` bundled as blob — works `file://`.
-- Textures: procedural canvas, no images.
-- Share links: hash-based `#p=...` deflate-compressed, works offline — copy via clipboard or textarea fallback.
-- 3D screenshot: `cnc-last-3d-png` in localStorage, included in BOM full report even offline.
+### Desktop security & plane mode
+- Electron runs with `contextIsolation: true`, `nodeIntegration: false`, and `sandbox: true`.
+- GitHub update downloads strictly allowlist official GitHub hosts and never run automatically on startup.
+- Manifest colors match the default warm studio light palette (`#f1ede6` background, `#a85b14` accent).
+- Hash-based share links (`#p=...`) and 3D PNG screenshots stored locally continue working completely offline.
 
 ---
 
-## Live editing during development
+## Live development
 
 ```sh
 npm run dev
 ```
-This starts a local dev server (http://localhost:5173) with hot reload. SW registers on localhost for PWA testing.
 
----
-
-## Notes
-
-- **Why can't I just open `index.html` at the project root?**
-  That is the *source* file — it references `src/main.tsx`, which needs the build/dev server and cannot run straight from disk. It now detects this and shows a launcher button to `dist\index.html` instead of a blank page, plus plane-mode tips.
-
-- **Data storage:** Projects autosave to browser. Same browser must be used to see saved work (use `File → Save/Open` for portable `.json` files). If storage full, export and clear old backups via DevTools → Application → Local Storage.
-
-- **PWA install:** On Chrome/Edge, address bar shows install icon when served via https or localhost. After install, app opens standalone, offline, with its own window — perfect for shop tablet.
-
-- **File:// quirks:** Some browsers block `download` attribute on `file://` — fallback opens content in new tab for manual save. Chrome works fine.
+Starts the local full-stack dev server on `http://localhost:3000`.

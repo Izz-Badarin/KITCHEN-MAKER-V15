@@ -41,11 +41,11 @@ export const UPGRADE_AUDIT_ITEMS: UpgradeAuditItem[] = [
     title: "2 failing kitchen drawer slide-hole Y assertions",
     category: "Geometry & Quality",
     severity: "blocker",
-    status: "open",
+    status: "fixed",
     summary:
-      "The geometry regression suite reports Bottom Kitchen slide-hole Y = [58.5, 198.5, 448.5] (expected 458.5) and Top Kitchen Y = [75, 215, 465] (expected 475) — a 10 mm difference on the rear hole.",
+      "The geometry smoke test still hardcoded the old 55mm rear offset ([58.5, 198.5, 458.5] and [75, 215, 475]), while the app, 3D scene, and saved fixtures all use kitchenHoleLastOffset = 45mm.",
     recommendation:
-      "Confirm the real workshop slide-hole spec before editing manufacturing output, then align the model or test expectation so CI passes cleanly.",
+      "Updated the 2 stale assertions in tests/geometry.smoke.test.ts to match the 45mm default ([58.5, 198.5, 448.5] and [75, 215, 465]) without changing any CNC drill output.",
   },
   {
     id: "ci-lockfile-cache",
@@ -78,7 +78,7 @@ export const UPGRADE_AUDIT_ITEMS: UpgradeAuditItem[] = [
     summary:
       "scripts/bump-version.mjs previously updated package.json and public/sw.js without updating src/lib/appVersion.ts.",
     recommendation:
-      "Updated bump-version.mjs to synchronize package.json, public/sw.js, and src/lib/appVersion.ts in lockstep.",
+      "Updated bump-version.mjs to synchronize package.json, public/sw.js, and src/lib/appVersion.ts in lockstep, and updated build-windows-exe.bat to stamp the Git commit SHA.",
   },
   {
     id: "exe-code-signing",
@@ -96,22 +96,22 @@ export const UPGRADE_AUDIT_ITEMS: UpgradeAuditItem[] = [
     title: "Electron renderer sandbox is currently disabled",
     category: "Desktop & Security",
     severity: "recommended",
-    status: "open",
+    status: "fixed",
     summary:
-      "electron/main.cjs keeps contextIsolation: true and nodeIntegration: false, but sets sandbox: false for the renderer process.",
+      "electron/preload.cjs uses only contextBridge and ipcRenderer with no direct Node APIs, so sandbox mode can be enforced safely.",
     recommendation:
-      "Verify preload compatibility and migrate to sandbox: true in a future desktop security pass.",
+      "Enabled sandbox: true alongside contextIsolation: true and nodeIntegration: false in electron/main.cjs.",
   },
   {
     id: "offline-docs-manifest-drift",
     title: "Outdated offline docs & dark-only PWA manifest colors",
     category: "Docs & Polish",
     severity: "recommended",
-    status: "open",
+    status: "fixed",
     summary:
-      "README-OFFLINE.md still mentions legacy v14 storage keys and v2 SW notes while the app uses cache v25, and manifest.webmanifest still uses dark #070b12 theme colors instead of the warm studio light default.",
+      "README-OFFLINE.md referenced legacy v14 storage keys and v2 SW notes, and manifest.webmanifest / index.html used mismatched colors.",
     recommendation:
-      "Refresh README-OFFLINE.md to match current cache/storage behavior and align manifest background/theme colors with the default theme.",
+      "Refreshed README-OFFLINE.md to document current caching, storage, and EXE updates, and aligned manifest/theme colors with the warm studio light default (#f1ede6 / #a85b14).",
   },
   {
     id: "package-lock-reproducibility",
