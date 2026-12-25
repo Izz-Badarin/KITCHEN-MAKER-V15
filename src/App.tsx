@@ -128,6 +128,14 @@ import { RevisionHistoryModal } from "./components/RevisionHistoryModal";
 import { SyncConflictBanner, type SyncConflict } from "./components/SyncConflictBanner";
 import { buildUnifiedWorkshopAudit } from "./lib/workshopAudit";
 import { useI18n, type I18nKey } from "./lib/i18n";
+import {
+  GITHUB_UPDATE_EVENT,
+  loadPendingGitHubUpdate,
+  openGitHubUrlSafe,
+  savePendingGitHubUpdate,
+  type PendingGitHubUpdate,
+} from "./lib/appUpdates";
+import { APP_VERSION } from "./lib/appVersion";
 import { MethodsModal } from "./components/MethodsModal";
 import { StartModeModal } from "./components/StartModeModal";
 import { RoleChooserModal } from "./components/RoleChooserModal";
@@ -518,6 +526,7 @@ export default function App() {
   const lastLocalCabEditRef = useRef<Map<string, number>>(new Map());
   const [globalAuditOpen, setGlobalAuditOpen] = useState(false);
   const [updateAvailable, setUpdateAvailable] = useState(false);
+  const [githubUpdateBanner, setGithubUpdateBanner] = useState<PendingGitHubUpdate | null>(() => loadPendingGitHubUpdate());
   const waitingSwRegRef = useRef<ServiceWorkerRegistration | null>(null);
   const initialBuildSigRef = useRef<string | null>(null);
   const [startModeOpen, setStartModeOpen] = useState(false);
@@ -587,6 +596,11 @@ export default function App() {
       setUpdateAvailable(true);
     };
     window.addEventListener("cnc:sw-update", onSwUpdate);
+    const onGithubUpdate = (ev: Event) => {
+      const detail = (ev as CustomEvent<PendingGitHubUpdate | null>).detail ?? null;
+      setGithubUpdateBanner(detail);
+    };
+    window.addEventListener(GITHUB_UPDATE_EVENT, onGithubUpdate);
     const unsubOpenUpdates = window.cncDesktop?.onOpenUpdatesRequested?.(() => {
       setStage("design");
       setDesignView("settings");
@@ -597,6 +611,7 @@ export default function App() {
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", onVis);
       window.removeEventListener("cnc:sw-update", onSwUpdate);
+      window.removeEventListener(GITHUB_UPDATE_EVENT, onGithubUpdate);
       unsubOpenUpdates?.();
     };
   }, []);
@@ -3040,6 +3055,51 @@ export default function App() {
             >
               <RefreshCw size={11} /> Refresh to Latest
             </button>
+          </div>
+        )}
+        {githubUpdateBanner && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-300/80 dark:border-amber-400/35 bg-amber-50 dark:bg-amber-500/15 px-3 py-1.5 text-[11.5px] text-amber-950 dark:text-amber-100"
+          >
+            <span className="flex items-center gap-1.5 font-medium">
+              <Sparkles size={13} className="shrink-0 text-amber-600 dark:text-amber-400" />
+              <span>
+                There is an update version available: <strong className="font-mono">{githubUpdateBanner.tag}</strong>{" "}
+                <span className="font-mono text-[10.5px] opacity-80">
+                  (current v{window.cncDesktop?.version || APP_VERSION} → v{githubUpdateBanner.version})
+                </span>
+              </span>
+            </span>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setStage("design");
+                  setDesignView("settings");
+                  setFocusUpdatesNonce((n) => n + 1);
+                }}
+                className="inline-flex items-center gap-1 rounded-[4px] border border-amber-500/70 bg-amber-600 px-2.5 py-0.5 text-[11px] font-semibold text-white hover:bg-amber-700"
+              >
+                <RefreshCw size={11} /> Update Now
+              </button>
+              <button
+                type="button"
+                onClick={() => openGitHubUrlSafe(githubUpdateBanner.url)}
+                className="inline-flex items-center gap-1 rounded-[4px] border border-amber-400/60 bg-white dark:bg-amber-400/20 px-2 py-0.5 text-[11px] font-semibold text-amber-900 dark:text-amber-100 hover:bg-amber-100 dark:hover:bg-amber-400/30"
+              >
+                GitHub
+              </button>
+              <button
+                type="button"
+                aria-label="Dismiss update banner"
+                onClick={() => savePendingGitHubUpdate(null)}
+                className="rounded p-0.5 text-amber-800/80 hover:bg-amber-200/70 dark:text-amber-200 dark:hover:bg-amber-400/20"
+              >
+                <X size={13} />
+              </button>
+            </div>
           </div>
         )}
         {/* BAND 1: Classic CAD Desktop Menu Bar */}

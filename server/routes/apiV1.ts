@@ -9,7 +9,7 @@ import { nestParts } from "../../src/lib/nesting.ts";
 import { buildSheetMachiningIR, postProcessorRegistry } from "../../src/lib/postProcessors.ts";
 import { generateRoutedDoorToolpaths, ROUTED_DOOR_PRESETS, type RoutedDoorConfig } from "../../src/lib/routedDoors.ts";
 
-const SERVER_BUILD_SIGNATURE = `${process.env.npm_package_version || "11.0.0"}-${Date.now().toString(36)}`;
+const SERVER_BUILD_SIGNATURE = `${process.env.npm_package_version || "12.0.0"}-${Date.now().toString(36)}`;
 
 function createRateLimiter(maxRequests: number, windowMs: number) {
   const buckets = new Map<string, number[]>();
@@ -47,7 +47,7 @@ export function createApiV1Router(): Router {
     res.json({
       ok: true,
       service: "cnc-cabinet-designer-api",
-      version: "11.0.0",
+      version: "12.0.0",
       buildSignature: SERVER_BUILD_SIGNATURE,
       dialectsCount: postProcessorRegistry.listProfiles().length,
     });

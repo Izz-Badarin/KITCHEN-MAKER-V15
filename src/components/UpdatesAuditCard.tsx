@@ -28,6 +28,7 @@ import {
   openGitHubUrlSafe,
   pickPreferredExeAsset,
   saveLastUpdateCheck,
+  savePendingGitHubUpdate,
   type AuditSeverity,
   type UpdateCheckStatus,
 } from "../lib/appUpdates";
@@ -102,10 +103,17 @@ export function UpdatesAuditCard() {
       const nextStatus = evaluateUpdateStatus(res);
       setCheckStatus(nextStatus);
       if (nextStatus === "update_available" && res.release) {
+        savePendingGitHubUpdate({
+          version: res.release.version,
+          tag: res.release.tag,
+          url: res.release.url,
+          detectedAt: res.checkedAt,
+        });
         emitToast(`Update available: ${res.release.tag}`, "ok");
       } else if (nextStatus === "changes_on_main") {
         emitToast("New commits detected on GitHub main branch.", "warn");
       } else if (nextStatus === "up_to_date") {
+        savePendingGitHubUpdate(null);
         emitToast("You are up to date with GitHub.", "ok");
       }
     } catch (err) {

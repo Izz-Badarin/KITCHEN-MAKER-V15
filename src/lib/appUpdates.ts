@@ -233,6 +233,57 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+export const PENDING_GITHUB_UPDATE_KEY = "cnc-pending-github-update";
+export const GITHUB_UPDATE_EVENT = "cnc:github-update-available";
+
+export interface PendingGitHubUpdate {
+  version: string;
+  tag: string;
+  url: string;
+  detectedAt: string;
+}
+
+export function loadPendingGitHubUpdate(): PendingGitHubUpdate | null {
+  try {
+    const raw = localStorage.getItem(PENDING_GITHUB_UPDATE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PendingGitHubUpdate>;
+    if (!parsed?.version || !parsed?.tag || !parsed?.url) return null;
+    const installed = getInstalledVersionInfo();
+    const cmp = compareSemver(parsed.version, installed.version);
+    const isBuildTag = /-build\.\d+/i.test(parsed.tag);
+    if (cmp < 0 || (cmp === 0 && !isBuildTag)) {
+      localStorage.removeItem(PENDING_GITHUB_UPDATE_KEY);
+      return null;
+    }
+    return {
+      version: String(parsed.version),
+      tag: String(parsed.tag),
+      url: String(parsed.url),
+      detectedAt: String(parsed.detectedAt || ""),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function savePendingGitHubUpdate(update: PendingGitHubUpdate | null): void {
+  try {
+    if (!update) {
+      localStorage.removeItem(PENDING_GITHUB_UPDATE_KEY);
+    } else {
+      localStorage.setItem(PENDING_GITHUB_UPDATE_KEY, JSON.stringify(update));
+    }
+  } catch {
+    // ignore storage errors
+  }
+  try {
+    window.dispatchEvent(new CustomEvent<PendingGitHubUpdate | null>(GITHUB_UPDATE_EVENT, { detail: update }));
+  } catch {
+    // ignore non-DOM environments
+  }
+}
+
 export function loadLastUpdateCheck(): string | null {
   try {
     return localStorage.getItem(LAST_UPDATE_CHECK_KEY);

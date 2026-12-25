@@ -1529,7 +1529,7 @@ export function bomReportHtml(
 
   return `<!doctype html><html><head><meta charset="utf-8"><title>BOM Report - ${escH(projName)}</title><style>${css}</style></head><body>
   <div class="page cover">
-    <div class="badge">CNC Cabinet Designer Pro v11 - BOM Report</div>
+    <div class="badge">CNC Cabinet Designer Pro v12 - BOM Report</div>
     <h1>${escH(projName)}</h1>
     <div class="sub">${escH(projType)} - ${escH(projStatus)} - ${escH(nowStr)}<br/>${cabinets.length} cabinets - ${panels.length} panels - ${totalParts} parts - ${totalSheets} sheets</div>
     ${kpis}

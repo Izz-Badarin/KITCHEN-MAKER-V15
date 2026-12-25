@@ -5,7 +5,7 @@ const readArg = (prefix, fallback) => {
   return hit ? hit.slice(prefix.length) : fallback;
 };
 
-const version = readArg("--cnc-app-version=", "11.0.0");
+const version = readArg("--cnc-app-version=", "12.0.0");
 const buildCommit = readArg("--cnc-build-commit=", "local");
 const isPortable = readArg("--cnc-is-portable=", "0") === "1";
 

@@ -404,7 +404,7 @@ function buildJobSummaryText(
     `Client        : ${customer?.name || "-"}`,
     `Method        : ${method?.name || "Default"}`,
     `Exported      : ${new Date().toISOString()}`,
-    `App Version   : v${input.appVersion || "11.0.0"}`,
+    `App Version   : v${input.appVersion || "12.0.0"}`,
     "",
     "SUMMARY",
     `Cabinets (qty): ${totalCabinets}`,

@@ -8,7 +8,7 @@ const releaseDir = path.join(rootDir, "release");
 fs.mkdirSync(releaseDir, { recursive: true });
 
 const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, "package.json"), "utf8"));
-const version = process.env.BUILD_VERSION || pkg.version || "11.0.0";
+const version = process.env.BUILD_VERSION || pkg.version || "12.0.0";
 const commit = process.env.BUILD_COMMIT || "local";
 const tag = process.env.BUILD_TAG || `v${version}`;
 const testStatus = process.env.TEST_STATUS || "unknown";
