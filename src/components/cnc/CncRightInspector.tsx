@@ -38,7 +38,7 @@ import type {
   Part,
   Settings,
 } from "../../types";
-import { effectiveRotDeg, formatSheetBitReason, resolveSheetCutParams, type RotDeg, type Sheet } from "../../lib/nesting";
+import { effectiveRotDeg, formatSheetBitReason, resolveSheetCutParams, type RotDeg, type Sheet, type SheetPlacementAudit } from "../../lib/nesting";
 import { formatPlacementTransformBadge } from "../../lib/sheetMirror";
 import type { Toolpath, WorkOrigin } from "../../lib/toolpath";
 import type { CncValidationReport } from "../../lib/cncValidation";
@@ -106,6 +106,13 @@ export function CncRightInspector({
   onRestoreNestLayout,
   onReNestUnlocked,
   onSetPartPlacement,
+  placementAudit,
+  materialZipBlockedReason,
+  projectZipBlockedReason,
+  onJumpToRed,
+  onPullInside,
+  onUndoPlacement,
+  canUndoPlacement = false,
   isSheetFrozen = false,
   onMirrorSheet,
   onResetSheetMirror,
@@ -235,6 +242,13 @@ export function CncRightInspector({
   onRestoreNestLayout: () => void;
   onReNestUnlocked: () => void;
   onSetPartPlacement: (idx: number, x: number, y: number) => void;
+  placementAudit?: SheetPlacementAudit;
+  materialZipBlockedReason?: string | null;
+  projectZipBlockedReason?: string | null;
+  onJumpToRed?: () => void;
+  onPullInside?: () => void;
+  onUndoPlacement?: () => void;
+  canUndoPlacement?: boolean;
   isSheetFrozen?: boolean;
   onMirrorSheet?: (axis: "x" | "y") => void;
   onResetSheetMirror?: () => void;
@@ -480,6 +494,12 @@ export function CncRightInspector({
             isExportStale={isExportStale}
             onValidateProgram={onValidateProgram}
             onCopyNc={onCopyNc}
+            materialZipBlockedReason={materialZipBlockedReason}
+            projectZipBlockedReason={projectZipBlockedReason}
+            onJumpToRed={onJumpToRed}
+            onPullInside={onPullInside}
+            onUndoPlacement={onUndoPlacement}
+            canUndoPlacement={canUndoPlacement}
           />
         ) : effectiveTab === "inspect" ? (
           <div className="p-3 space-y-3">
@@ -979,6 +999,35 @@ export function CncRightInspector({
                         <input type="number" step="0.5" className="inp mt-1 !py-1 font-mono text-[11px]" value={selPlaced.y}
                           onChange={(e) => onSetPartPlacement(focusBoard, selPlaced.x, Number(e.target.value))} />
                       </label>
+                      {(() => {
+                        const conflict = placementAudit?.conflictsByIndex.get(focusBoard);
+                        if (!conflict) return null;
+                        return (
+                          <div className="col-span-2 rounded-[4px] border border-red-500/50 bg-red-50/90 dark:bg-red-950/50 p-2 text-[10px] text-red-900 dark:text-red-200 space-y-1.5" role="alert">
+                            <div className="font-semibold">Part Conflict — Export Blocked</div>
+                            {conflict.reasons.map((r, ri) => (
+                              <div key={ri} className="leading-snug">{r}</div>
+                            ))}
+                            <div className="flex flex-wrap gap-1 pt-0.5">
+                              {onJumpToRed && (
+                                <Btn size="sm" variant="danger" className="!py-0.5 !px-1.5 text-[9.5px]" onClick={onJumpToRed}>
+                                  Jump to Red
+                                </Btn>
+                              )}
+                              {onPullInside && (
+                                <Btn size="sm" variant="default" className="!py-0.5 !px-1.5 text-[9.5px]" onClick={onPullInside}>
+                                  Pull Inside
+                                </Btn>
+                              )}
+                              {onUndoPlacement && (
+                                <Btn size="sm" variant="ghost" className="!py-0.5 !px-1.5 text-[9.5px]" disabled={!canUndoPlacement} onClick={onUndoPlacement}>
+                                  Undo
+                                </Btn>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })()}
                       {onTransformPlacedPart && (
                         <div className="col-span-2 space-y-1.5 border-t border-sky-500/20 pt-2">
                           <div className="flex items-center justify-between gap-2 text-[10px]">

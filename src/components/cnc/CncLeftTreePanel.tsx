@@ -18,7 +18,7 @@ import {
   X,
 } from "lucide-react";
 import type { Cabinet, CncOperationSpec, CncOperationType, CncWorkflowMode, CutSheetState, Part, Settings } from "../../types";
-import { formatSheetBitReason, resolveSheetCutParams, type NestGroup, type Sheet } from "../../lib/nesting";
+import { formatSheetBitReason, resolveSheetCutParams, type NestGroup, type Sheet, type SheetPlacementAudit } from "../../lib/nesting";
 import { isSheetKeyCut, isSheetKeyFrozen, sheetKeyOf } from "../../lib/cutSheets";
 import type { Toolpath } from "../../lib/toolpath";
 import type { CncValidationReport } from "../../lib/cncValidation";
@@ -124,6 +124,7 @@ export function CncLeftTreePanel({
   projectName,
   profile,
   hideCabinets = false,
+  placementConflictsBySheetKey,
 }: {
   mode: CncWorkflowMode;
   cabinets?: Cabinet[];
@@ -158,6 +159,7 @@ export function CncLeftTreePanel({
   onOpenExportTab?: () => void;
   cutSheetState?: CutSheetState | null;
   onToggleSheetCut?: (sheetKey: string) => void;
+  placementConflictsBySheetKey?: Map<string, SheetPlacementAudit>;
   projectName?: string;
   profile?: MachineToolProfile;
   hideCabinets?: boolean;
@@ -621,18 +623,22 @@ export function CncLeftTreePanel({
                       const sk = sheetKeyOf(grp.key, s.index);
                       const isCut = isSheetKeyCut(cutSheetState, sk);
                       const isFrozen = isSheetKeyFrozen(cutSheetState, sk);
+                      const sheetAudit = placementConflictsBySheetKey?.get(sk);
+                      const hasRedConflict = Boolean(sheetAudit && sheetAudit.totalConflicts > 0);
                       const utilPct = Math.round(s.util * 100);
                       return (
                         <div
                           key={`${grp.key}:${s.index}`}
                           className={`rounded-[5px] border px-2 py-1.5 transition-colors ${
-                            isCur
-                              ? "border-sky-500/70 bg-sky-500/[0.1] dark:border-sky-400/60 dark:bg-sky-400/[0.12] text-ink-100"
-                              : isCut
-                                ? isFrozen
-                                  ? "border-emerald-500/45 bg-emerald-50/60 dark:bg-emerald-500/10 text-ink-100"
-                                  : "border-dashed border-amber-500/55 bg-amber-50/60 dark:bg-amber-500/10 text-ink-100"
-                                : "border-slate-200 dark:border-white/[0.07] bg-white dark:bg-[#171512] text-ink-200 hover:border-sky-500/40"
+                            hasRedConflict
+                              ? "border-red-500/75 bg-red-50/75 dark:border-red-400/70 dark:bg-red-950/35 text-ink-100"
+                              : isCur
+                                ? "border-sky-500/70 bg-sky-500/[0.1] dark:border-sky-400/60 dark:bg-sky-400/[0.12] text-ink-100"
+                                : isCut
+                                  ? isFrozen
+                                    ? "border-emerald-500/45 bg-emerald-50/60 dark:bg-emerald-500/10 text-ink-100"
+                                    : "border-dashed border-amber-500/55 bg-amber-50/60 dark:bg-amber-500/10 text-ink-100"
+                                  : "border-slate-200 dark:border-white/[0.07] bg-white dark:bg-[#171512] text-ink-200 hover:border-sky-500/40"
                           }`}
                         >
                           <div className="flex items-center gap-1.5">
@@ -662,7 +668,13 @@ export function CncLeftTreePanel({
                                         y={sh - (bm + pp.y + pp.h)}
                                         width={Math.max(4, pp.w)}
                                         height={Math.max(4, pp.h)}
-                                        className={isCur ? "fill-sky-500/45 stroke-sky-700 dark:stroke-sky-300" : "fill-slate-400/40 stroke-slate-600/70 dark:fill-slate-500/40 dark:stroke-slate-300/60"}
+                                        className={
+                                          sheetAudit?.conflictsByIndex.has(pi)
+                                            ? "fill-red-500/65 stroke-red-700 dark:stroke-red-300"
+                                            : isCur
+                                              ? "fill-sky-500/45 stroke-sky-700 dark:stroke-sky-300"
+                                              : "fill-slate-400/40 stroke-slate-600/70 dark:fill-slate-500/40 dark:stroke-slate-300/60"
+                                        }
                                         strokeWidth={Math.max(10, sw * 0.015)}
                                       />
                                     ))}
@@ -677,6 +689,14 @@ export function CncLeftTreePanel({
                                   >
                                     {formatCncSheetLabel(settings, { material: grp.material, matId: grp.matId, thickness: grp.thickness }, s.index)}
                                   </span>
+                                  {hasRedConflict && sheetAudit && (
+                                    <span
+                                      className="shrink-0 inline-flex items-center gap-0.5 rounded-[3px] border border-red-500/70 bg-red-600 px-1 py-px font-mono text-[8.5px] font-bold text-white"
+                                      title={`${sheetAudit.totalConflicts} part(s) outside margin or overlapping — export blocked`}
+                                    >
+                                      <AlertTriangle size={8} /> {sheetAudit.totalConflicts} RED
+                                    </span>
+                                  )}
                                   {(() => {
                                     const cp = resolveSheetCutParams(s, settings);
                                     const st = resolveJobTooling(

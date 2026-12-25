@@ -5987,3 +5987,356 @@ export function snapPlacementPosition(
   }
   return { x: Math.round(bestX * 10) / 10, y: Math.round(bestY * 10) / 10 };
 }
+
+export interface PlacementAuditParams {
+  margin: number;
+  clearance: number;
+  origin?: Settings["cncSimulation"]["origin"];
+  clampAxis?: "X" | "Y";
+  bitDiameter?: number;
+}
+
+export type SheetPlacementIssueKind = "out-of-bounds" | "overlap" | "both";
+
+export interface PartPlacementConflict {
+  partIndex: number;
+  partName: string;
+  kind: SheetPlacementIssueKind;
+  outOfBounds: boolean;
+  overlapping: boolean;
+  overhangMm: { left: number; right: number; bottom: number; top: number };
+  collidingWith: { partIndex: number; partName: string; overlapMm: number }[];
+  reasons: string[];
+}
+
+export interface SheetPlacementAudit {
+  conflictsByIndex: Map<number, PartPlacementConflict>;
+  conflictingIndices: number[];
+  outOfBoundsIndices: Set<number>;
+  collidingIndices: Set<number>;
+  totalConflicts: number;
+  isValid: boolean;
+  margins: { left: number; right: number; bottom: number; top: number };
+}
+
+function fmtMm(v: number): string {
+  const r = Math.round(v * 10) / 10;
+  return Number.isInteger(r) ? `${r}` : r.toFixed(1);
+}
+
+/**
+ * Shared placement safety evaluator used identically by 2D red highlighting,
+ * Pull-Inside quick-fix, CNC validation, and single/batch ZIP export guards.
+ */
+export function auditSheetPlacementsDetailed(
+  sheet: Sheet,
+  params: PlacementAuditParams,
+): SheetPlacementAudit {
+  const SW = sheet.sheetW;
+  const SH = sheet.sheetH;
+  const baseMargin = Math.max(0, params.margin);
+  const clearance = Math.max(0, params.clearance);
+  const margins = nestSheetEdgeMargins(
+    baseMargin,
+    clearance,
+    params.origin ?? "bottom-left",
+    params.clampAxis ?? "X",
+    params.bitDiameter,
+  );
+  const EPS = 0.05;
+  const clrSep = clearance > 0.25 ? Math.max(0, clearance - 0.15) : -0.05;
+
+  const outOfBoundsIndices = new Set<number>();
+  const collidingIndices = new Set<number>();
+  const overhangByIdx = new Map<number, { left: number; right: number; bottom: number; top: number }>();
+  const collisionsByIdx = new Map<number, { partIndex: number; partName: string; overlapMm: number }[]>();
+
+  const polyCache: ([number, number][] | null)[] = [];
+  const boundsCache: { minX: number; minY: number; maxX: number; maxY: number }[] = [];
+
+  for (let i = 0; i < sheet.placed.length; i++) {
+    const a = sheet.placed[i];
+    const isPolyA = isNonRectPolygonPart(a.part);
+    const polyA = isPolyA ? placedPolyPoints(a) : null;
+    polyCache.push(polyA);
+    const ba = polyA
+      ? polyBounds(polyA)
+      : { minX: a.x, minY: a.y, maxX: a.x + a.w, maxY: a.y + a.h };
+    boundsCache.push(ba);
+
+    const bl = baseMargin + ba.minX;
+    const bb = baseMargin + ba.minY;
+    const br = baseMargin + ba.maxX;
+    const bt = baseMargin + ba.maxY;
+
+    const overL = bl < margins.left - EPS ? margins.left - bl : 0;
+    const overB = bb < margins.bottom - EPS ? margins.bottom - bb : 0;
+    const overR = br > SW - margins.right + EPS ? br - (SW - margins.right) : 0;
+    const overT = bt > SH - margins.top + EPS ? bt - (SH - margins.top) : 0;
+
+    if (overL > 0 || overB > 0 || overR > 0 || overT > 0) {
+      outOfBoundsIndices.add(i);
+      overhangByIdx.set(i, {
+        left: Math.round(overL * 10) / 10,
+        right: Math.round(overR * 10) / 10,
+        bottom: Math.round(overB * 10) / 10,
+        top: Math.round(overT * 10) / 10,
+      });
+    }
+  }
+
+  for (let i = 0; i < sheet.placed.length; i++) {
+    const a = sheet.placed[i];
+    const ba = boundsCache[i];
+    const polyA = polyCache[i];
+    for (let j = i + 1; j < sheet.placed.length; j++) {
+      const b = sheet.placed[j];
+      const bb = boundsCache[j];
+      const polyB = polyCache[j];
+
+      const gapX = Math.max(bb.minX - ba.maxX, ba.minX - bb.maxX);
+      const gapY = Math.max(bb.minY - ba.maxY, ba.minY - bb.maxY);
+      const aabbOverlap = gapX < clrSep && gapY < clrSep;
+      if (!aabbOverlap) continue;
+
+      if (polyA || polyB) {
+        const ptsA = polyA ?? placedPolyPoints(a);
+        const ptsB = polyB ?? placedPolyPoints(b);
+        if (polygonsClear(ptsA, ptsB, Math.max(0, clrSep), undefined, undefined, 0.05)) {
+          continue;
+        }
+      }
+
+      const sep = Math.max(gapX, gapY);
+      const shortfall = Math.max(0.1, Math.round((clearance - sep) * 10) / 10);
+
+      collidingIndices.add(i);
+      collidingIndices.add(j);
+
+      const listI = collisionsByIdx.get(i) ?? [];
+      listI.push({ partIndex: j, partName: b.part.name, overlapMm: shortfall });
+      collisionsByIdx.set(i, listI);
+
+      const listJ = collisionsByIdx.get(j) ?? [];
+      listJ.push({ partIndex: i, partName: a.part.name, overlapMm: shortfall });
+      collisionsByIdx.set(j, listJ);
+    }
+  }
+
+  const conflictsByIndex = new Map<number, PartPlacementConflict>();
+  const conflictingIndices: number[] = [];
+
+  for (let i = 0; i < sheet.placed.length; i++) {
+    const outOfBounds = outOfBoundsIndices.has(i);
+    const overlapping = collidingIndices.has(i);
+    if (!outOfBounds && !overlapping) continue;
+    const pp = sheet.placed[i];
+    const overhangMm = overhangByIdx.get(i) ?? { left: 0, right: 0, bottom: 0, top: 0 };
+    const collidingWith = collisionsByIdx.get(i) ?? [];
+    const reasons: string[] = [];
+    if (outOfBounds) {
+      const edges: string[] = [];
+      if (overhangMm.left > 0) edges.push(`${fmtMm(overhangMm.left)}mm past left margin`);
+      if (overhangMm.right > 0) edges.push(`${fmtMm(overhangMm.right)}mm past right margin`);
+      if (overhangMm.bottom > 0) edges.push(`${fmtMm(overhangMm.bottom)}mm past bottom margin`);
+      if (overhangMm.top > 0) edges.push(`${fmtMm(overhangMm.top)}mm past top margin`);
+      reasons.push(`Outside sheet margin: ${edges.join(", ")}`);
+    }
+    if (overlapping) {
+      const names = collidingWith.slice(0, 3).map((c) => `"${c.partName}"`);
+      const extra = collidingWith.length > 3 ? ` +${collidingWith.length - 3} more` : "";
+      reasons.push(`Overlaps / too close to ${names.join(", ")}${extra}`);
+    }
+    const kind: SheetPlacementIssueKind =
+      outOfBounds && overlapping ? "both" : outOfBounds ? "out-of-bounds" : "overlap";
+    conflictsByIndex.set(i, {
+      partIndex: i,
+      partName: pp.part.name,
+      kind,
+      outOfBounds,
+      overlapping,
+      overhangMm,
+      collidingWith,
+      reasons,
+    });
+    conflictingIndices.push(i);
+  }
+
+  return {
+    conflictsByIndex,
+    conflictingIndices,
+    outOfBoundsIndices,
+    collidingIndices,
+    totalConflicts: conflictingIndices.length,
+    isValid: conflictingIndices.length === 0,
+    margins,
+  };
+}
+
+/**
+ * Pulls a part inside the safe sheet margins, then searches near the clamped
+ * point for the closest collision-free location when possible.
+ */
+export function findPullInsidePosition(
+  sheet: Sheet,
+  partIndex: number,
+  params: PlacementAuditParams,
+): { x: number; y: number; clearedOverlap: boolean } | null {
+  const moving = sheet.placed[partIndex];
+  if (!moving) return null;
+  const SW = sheet.sheetW;
+  const SH = sheet.sheetH;
+  const baseMargin = Math.max(0, params.margin);
+  const clearance = Math.max(0, params.clearance);
+  const margins = nestSheetEdgeMargins(
+    baseMargin,
+    clearance,
+    params.origin ?? "bottom-left",
+    params.clampAxis ?? "X",
+    params.bitDiameter,
+  );
+  const minX = margins.left - baseMargin;
+  const minY = margins.bottom - baseMargin;
+  const maxX = Math.max(minX, SW - margins.right - baseMargin - moving.w);
+  const maxY = Math.max(minY, SH - margins.top - baseMargin - moving.h);
+
+  const clampedX = Math.round(Math.min(maxX, Math.max(minX, moving.x)) * 10) / 10;
+  const clampedY = Math.round(Math.min(maxY, Math.max(minY, moving.y)) * 10) / 10;
+
+  const isFreeAt = (tx: number, ty: number): boolean => {
+    if (tx < minX - 0.05 || ty < minY - 0.05 || tx > maxX + 0.05 || ty > maxY + 0.05) return false;
+    const isPolyM = isNonRectPolygonPart(moving.part);
+    const candPoly = isPolyM ? placedPolyPoints({ ...moving, x: tx, y: ty }) : null;
+    for (let j = 0; j < sheet.placed.length; j++) {
+      if (j === partIndex) continue;
+      const other = sheet.placed[j];
+      const clr = Math.max(0, clearance);
+      const aabbOverlap =
+        tx + moving.w + clr > other.x &&
+        other.x + other.w + clr > tx &&
+        ty + moving.h + clr > other.y &&
+        other.y + other.h + clr > ty;
+      if (!aabbOverlap) continue;
+      if (isPolyM || isNonRectPolygonPart(other.part)) {
+        const ptsA = candPoly ?? placedPolyPoints({ ...moving, x: tx, y: ty });
+        const ptsB = placedPolyPoints(other);
+        if (polygonsClear(ptsA, ptsB, clr, undefined, undefined, 0.05)) continue;
+      }
+      return false;
+    }
+    return true;
+  };
+
+  if (isFreeAt(clampedX, clampedY)) {
+    return { x: clampedX, y: clampedY, clearedOverlap: true };
+  }
+
+  // First try tight edge-snapped spots around neighbors, then coarse grid inside sheet margins
+  let best: { x: number; y: number; dist: number } | null = null;
+  const tryCand = (tx: number, ty: number) => {
+    const rx = Math.round(tx * 10) / 10;
+    const ry = Math.round(ty * 10) / 10;
+    if (!isFreeAt(rx, ry)) return;
+    const d = Math.hypot(rx - clampedX, ry - clampedY);
+    if (!best || d < best.dist) best = { x: rx, y: ry, dist: d };
+  };
+
+  const candXs = new Set<number>([minX, maxX, clampedX]);
+  const candYs = new Set<number>([minY, maxY, clampedY]);
+  const pad = Math.max(0, clearance) + 0.1;
+  for (let j = 0; j < sheet.placed.length; j++) {
+    if (j === partIndex) continue;
+    const o = sheet.placed[j];
+    candXs.add(o.x + o.w + pad);
+    candXs.add(o.x - moving.w - pad);
+    candXs.add(o.x);
+    candYs.add(o.y + o.h + pad);
+    candYs.add(o.y - moving.h - pad);
+    candYs.add(o.y);
+  }
+  for (const cx of candXs) {
+    if (cx < minX - 0.05 || cx > maxX + 0.05) continue;
+    for (const cy of candYs) {
+      if (cy < minY - 0.05 || cy > maxY + 0.05) continue;
+      tryCand(cx, cy);
+    }
+  }
+  if (best) {
+    return { x: (best as { x: number; y: number }).x, y: (best as { x: number; y: number }).y, clearedOverlap: true };
+  }
+
+  const spanX = maxX - minX;
+  const spanY = maxY - minY;
+  const step = Math.max(25, Math.min(80, Math.min(moving.w, moving.h) * 0.5));
+  for (let tx = minX; tx <= maxX + 0.1; tx += step) {
+    for (let ty = minY; ty <= maxY + 0.1; ty += step) {
+      tryCand(Math.min(maxX, tx), Math.min(maxY, ty));
+    }
+    if (spanX === 0) break;
+  }
+  if (best) {
+    return { x: (best as { x: number; y: number }).x, y: (best as { x: number; y: number }).y, clearedOverlap: true };
+  }
+  if (spanY === 0 && isFreeAt(clampedX, minY)) {
+    return { x: clampedX, y: minY, clearedOverlap: true };
+  }
+  return { x: clampedX, y: clampedY, clearedOverlap: false };
+}
+
+/**
+ * Snaps a freely dragged part gently to safe sheet margin edges and nearby part
+ * edges/clearances when within thresholdMm — never blocks or clamps movement.
+ */
+export function snapFreePlacementPosition(
+  sheet: Sheet,
+  movedIdx: number,
+  candX: number,
+  candY: number,
+  params: PlacementAuditParams,
+  thresholdMm = 14,
+): { x: number; y: number } {
+  const moving = sheet.placed[movedIdx];
+  if (!moving) return { x: Math.round(candX * 10) / 10, y: Math.round(candY * 10) / 10 };
+  const baseMargin = Math.max(0, params.margin);
+  const clr = Math.max(0, params.clearance);
+  const margins = nestSheetEdgeMargins(
+    baseMargin,
+    clr,
+    params.origin ?? "bottom-left",
+    params.clampAxis ?? "X",
+    params.bitDiameter,
+  );
+  const minX = margins.left - baseMargin;
+  const minY = margins.bottom - baseMargin;
+  const maxX = sheet.sheetW - margins.right - baseMargin - moving.w;
+  const maxY = sheet.sheetH - margins.top - baseMargin - moving.h;
+
+  const xs: number[] = [minX, maxX];
+  const ys: number[] = [minY, maxY];
+  sheet.placed.forEach((other, i) => {
+    if (i === movedIdx) return;
+    xs.push(other.x, other.x + other.w - moving.w, other.x + other.w + clr, other.x - moving.w - clr);
+    ys.push(other.y, other.y + other.h - moving.h, other.y + other.h + clr, other.y - moving.h - clr);
+  });
+
+  let bestX = candX;
+  let bestDx = thresholdMm;
+  for (const cx of xs) {
+    const d = Math.abs(candX - cx);
+    if (d <= bestDx) {
+      bestDx = d;
+      bestX = cx;
+    }
+  }
+  let bestY = candY;
+  let bestDy = thresholdMm;
+  for (const cy of ys) {
+    const d = Math.abs(candY - cy);
+    if (d <= bestDy) {
+      bestDy = d;
+      bestY = cy;
+    }
+  }
+  return { x: Math.round(bestX * 10) / 10, y: Math.round(bestY * 10) / 10 };
+}
+

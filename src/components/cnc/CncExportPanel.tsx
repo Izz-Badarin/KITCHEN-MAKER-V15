@@ -48,6 +48,12 @@ export function CncExportPanel({
   isExportStale = false,
   onValidateProgram,
   onCopyNc,
+  materialZipBlockedReason,
+  projectZipBlockedReason,
+  onJumpToRed,
+  onPullInside,
+  onUndoPlacement,
+  canUndoPlacement = false,
 }: {
   mode: CncWorkflowMode;
   profile: MachineToolProfile | undefined;
@@ -84,6 +90,12 @@ export function CncExportPanel({
   isExportStale?: boolean;
   onValidateProgram?: () => void;
   onCopyNc?: () => Promise<string | null | void> | void;
+  materialZipBlockedReason?: string | null;
+  projectZipBlockedReason?: string | null;
+  onJumpToRed?: () => void;
+  onPullInside?: () => void;
+  onUndoPlacement?: () => void;
+  canUndoPlacement?: boolean;
 }) {
   const resolvedSheetLabel = sheetLabel ?? (sheet ? formatCncSheetLabel(settings, sheet, sheet.index) : "Sheet 1");
   const [copyMsg, setCopyMsg] = useState("");
@@ -151,7 +163,8 @@ export function CncExportPanel({
   };
 
   const canSingleExport = validationReport.canExport && Boolean(program) && acknowledged;
-  const canBatchExport = validationReport.canExport && rpmVerified && batchAcknowledged && mode === "nesting" && allSheets.length > 0;
+  const canMaterialZipExport = validationReport.canExport && !materialZipBlockedReason && rpmVerified && batchAcknowledged && mode === "nesting" && allSheets.length > 0;
+  const canProjectZipExport = validationReport.canExport && !projectZipBlockedReason && rpmVerified && batchAcknowledged && mode === "nesting" && (exportableProjectCount ?? totalProjectSheets ?? 0) > 0;
 
   return (
     <div className="space-y-3 p-3">
@@ -217,6 +230,44 @@ export function CncExportPanel({
               <Cpu size={12} /> Switch to Ready Syntec E60 Preset
             </Btn>
           )}
+          {(onJumpToRed || onPullInside || onUndoPlacement) && (materialZipBlockedReason || projectZipBlockedReason || validationReport.errors.some((e) => e.code === "PLACEMENT_CONFLICT" || e.message.startsWith("Placement conflict:"))) && (
+            <div className="flex flex-wrap gap-1.5 pt-1">
+              {onJumpToRed && (
+                <Btn size="sm" variant="danger" onClick={onJumpToRed}>
+                  Jump to Red
+                </Btn>
+              )}
+              {onPullInside && (
+                <Btn size="sm" variant="default" onClick={onPullInside}>
+                  Pull Inside Sheet
+                </Btn>
+              )}
+              {onUndoPlacement && (
+                <Btn size="sm" variant="ghost" disabled={!canUndoPlacement} onClick={onUndoPlacement}>
+                  Undo
+                </Btn>
+              )}
+            </div>
+          )}
+        </div>
+      ) : (materialZipBlockedReason || projectZipBlockedReason) ? (
+        <div className="rounded-[5px] border border-red-500/40 bg-red-50 dark:bg-red-500/[0.08] p-2.5 text-[11px] text-red-800 dark:text-red-200 space-y-2" role="alert">
+          <div className="flex items-center gap-1.5 font-semibold">
+            <AlertCircle size={13} /> Batch ZIP Blocked
+          </div>
+          <p className="text-[10.5px] leading-snug">{projectZipBlockedReason || materialZipBlockedReason}</p>
+          <div className="flex flex-wrap gap-1.5">
+            {onJumpToRed && (
+              <Btn size="sm" variant="danger" onClick={onJumpToRed}>
+                Jump to Red
+              </Btn>
+            )}
+            {onUndoPlacement && (
+              <Btn size="sm" variant="ghost" disabled={!canUndoPlacement} onClick={onUndoPlacement}>
+                Undo
+              </Btn>
+            )}
+          </div>
         </div>
       ) : (
         <div className="rounded-[5px] border border-teal-500/35 bg-teal-50 dark:bg-teal-400/[0.08] px-2.5 py-2 text-[11px] text-teal-900 dark:text-teal-200 space-y-1">
@@ -275,7 +326,8 @@ export function CncExportPanel({
           {mode === "nesting" && (
             <Btn
               size="sm"
-              disabled={!canBatchExport || (exportableMaterialCount ?? allSheets.length) === 0}
+              disabled={!canMaterialZipExport || (exportableMaterialCount ?? allSheets.length) === 0}
+              title={materialZipBlockedReason ?? undefined}
               onClick={onDownloadAllSheets}
             >
               <FileArchive size={12} /> Material ZIP ({exportableMaterialCount ?? allSheets.length}{cutSheetCount > 0 && !includeCutSheets ? " uncut" : ""})
@@ -285,7 +337,8 @@ export function CncExportPanel({
             <Btn
               size="sm"
               variant="ok"
-              disabled={!validationReport.canExport || !rpmVerified || !batchAcknowledged || (exportableProjectCount ?? totalProjectSheets ?? 0) === 0}
+              disabled={!canProjectZipExport}
+              title={projectZipBlockedReason ?? undefined}
               onClick={onDownloadAllProjectZip}
             >
               <FileArchive size={12} /> All Project Sheets ZIP ({exportableProjectCount ?? totalProjectSheets}{cutSheetCount > 0 && !includeCutSheets ? " uncut" : ""})

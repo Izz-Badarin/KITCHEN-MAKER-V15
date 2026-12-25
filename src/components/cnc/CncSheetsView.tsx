@@ -27,6 +27,7 @@ import {
   type NestGroup,
   type RotDeg,
   type Sheet,
+  type SheetPlacementAudit,
 } from "../../lib/nesting";
 import {
   isSheetKeyCut,
@@ -43,10 +44,12 @@ function SheetThumbnail({
   sheet,
   isActive,
   focusBoard,
+  audit,
 }: {
   sheet: Sheet;
   isActive: boolean;
   focusBoard: number | null;
+  audit?: SheetPlacementAudit;
 }) {
   const sw = Math.max(10, sheet.sheetW || 1220);
   const sh = Math.max(10, sheet.sheetH || 2440);
@@ -54,9 +57,11 @@ function SheetThumbnail({
     <svg
       viewBox={`0 0 ${sw} ${sh}`}
       className={`h-32 w-full rounded-[4px] border bg-stone-50 dark:bg-[#141210] ${
-        isActive
-          ? "border-sky-500/70"
-          : "border-stone-200 dark:border-white/[0.08]"
+        audit && audit.totalConflicts > 0
+          ? "border-red-500/80"
+          : isActive
+            ? "border-sky-500/70"
+            : "border-stone-200 dark:border-white/[0.08]"
       }`}
       preserveAspectRatio="xMidYMid meet"
       aria-hidden="true"
@@ -72,11 +77,14 @@ function SheetThumbnail({
       {sheet.placed.map((p, idx) => {
         const isFocused = isActive && focusBoard === idx;
         const isMirrored = Boolean(p.mirrorX || p.mirrorY);
-        const fillClass = isFocused
-          ? "fill-sky-500/55 stroke-sky-700 dark:fill-sky-400/50 dark:stroke-sky-200"
-          : isMirrored
-            ? "fill-amber-400/35 stroke-amber-600 dark:fill-amber-400/25 dark:stroke-amber-300"
-            : "fill-sky-500/20 stroke-sky-700/70 dark:fill-sky-400/20 dark:stroke-sky-300/60";
+        const isConflict = Boolean(audit?.conflictsByIndex.has(idx));
+        const fillClass = isConflict
+          ? "fill-red-500/60 stroke-red-700 dark:fill-red-500/55 dark:stroke-red-300"
+          : isFocused
+            ? "fill-sky-500/55 stroke-sky-700 dark:fill-sky-400/50 dark:stroke-sky-200"
+            : isMirrored
+              ? "fill-amber-400/35 stroke-amber-600 dark:fill-amber-400/25 dark:stroke-amber-300"
+              : "fill-sky-500/20 stroke-sky-700/70 dark:fill-sky-400/20 dark:stroke-sky-300/60";
         return (
           <g key={`${partCanonicalKey(p.part)}-${idx}`}>
             <rect
@@ -131,6 +139,7 @@ export function CncSheetsView({
   arrangeSequenceActive,
   isSheetFrozen,
   hasMirroredParts,
+  placementConflictsBySheetKey,
 }: {
   groups: NestGroup[];
   activeGroup: NestGroup | null;
@@ -158,6 +167,7 @@ export function CncSheetsView({
   onToggleLockPart: (partKey: string) => void;
   onMovePartOrder: (partIdx: number, delta: -1 | 1) => void;
   onRestoreNestOrder: () => void;
+  placementConflictsBySheetKey?: Map<string, SheetPlacementAudit>;
   onRestoreNestLayout: () => void;
   onReNestUnlocked: () => void;
   onMirrorSheet?: (axis: "x" | "y") => void;
@@ -308,14 +318,18 @@ export function CncSheetsView({
               const usedArea = s.placed.reduce((acc, p) => acc + p.w * p.h, 0);
               const utilPct = Math.min(100, Math.round((usedArea / sheetArea) * 100));
               const label = formatCncSheetLabel(settings, s, s.index);
+              const sheetAudit = placementConflictsBySheetKey?.get(sKey);
+              const hasRedConflict = Boolean(sheetAudit && sheetAudit.totalConflicts > 0);
               return (
                 <div
                   key={sKey}
                   onClick={() => onSelectSheet(activeGroup.key, s.index)}
                   className={`group cursor-pointer rounded-[8px] border p-2.5 transition-colors space-y-2 ${
-                    isSelected
-                      ? "border-sky-500 bg-white dark:bg-[#231f1b] ring-1 ring-sky-500/35"
-                      : "border-stone-200 dark:border-white/[0.08] bg-white/85 dark:bg-[#1c1916] hover:border-sky-400/60"
+                    hasRedConflict
+                      ? "border-red-500/75 bg-red-50/70 dark:bg-red-950/30 ring-1 ring-red-500/35"
+                      : isSelected
+                        ? "border-sky-500 bg-white dark:bg-[#231f1b] ring-1 ring-sky-500/35"
+                        : "border-stone-200 dark:border-white/[0.08] bg-white/85 dark:bg-[#1c1916] hover:border-sky-400/60"
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
@@ -327,20 +341,27 @@ export function CncSheetsView({
                         {mirrored ? " · mirrored" : ""}
                       </div>
                     </div>
-                    {isCut && (
-                      <span
-                        className={`shrink-0 rounded-[4px] px-1.5 py-0.5 text-[10px] font-semibold ${
-                          isFrozen
-                            ? "bg-emerald-600/15 text-emerald-700 dark:bg-emerald-400/20 dark:text-emerald-300"
-                            : "bg-amber-500/15 text-amber-800 dark:bg-amber-400/20 dark:text-amber-200"
-                        }`}
-                      >
-                        {isFrozen ? "Frozen" : "Cut"}
-                      </span>
-                    )}
+                    <div className="flex items-center gap-1 shrink-0">
+                      {hasRedConflict && sheetAudit && (
+                        <span className="rounded-[4px] bg-red-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                          {sheetAudit.totalConflicts} Red
+                        </span>
+                      )}
+                      {isCut && (
+                        <span
+                          className={`rounded-[4px] px-1.5 py-0.5 text-[10px] font-semibold ${
+                            isFrozen
+                              ? "bg-emerald-600/15 text-emerald-700 dark:bg-emerald-400/20 dark:text-emerald-300"
+                              : "bg-amber-500/15 text-amber-800 dark:bg-amber-400/20 dark:text-amber-200"
+                          }`}
+                        >
+                          {isFrozen ? "Frozen" : "Cut"}
+                        </span>
+                      )}
+                    </div>
                   </div>
 
-                  <SheetThumbnail sheet={s} isActive={isSelected} focusBoard={focusBoard} />
+                  <SheetThumbnail sheet={s} isActive={isSelected} focusBoard={focusBoard} audit={sheetAudit} />
 
                   <div className="flex items-center justify-between gap-1.5 pt-0.5">
                     <button

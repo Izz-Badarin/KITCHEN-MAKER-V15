@@ -61,7 +61,7 @@ export interface CncHistorySnapshot {
   customOperations: Record<string, CncOperationSpec[]>;
   lockedPlacements: Record<string, CncLockedPlacement>;
   partOrderBySheet: Record<string, number[]>;
-  layoutBySheet: Record<number, Record<number, { x: number; y: number }>>;
+  layoutBySheet: Record<string, Record<number, { x: number; y: number }>>;
   manualSheetPlacements?: ManualSheetPlacementMap;
 }
 

@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import {
+  AlertTriangle,
   ChevronLeft,
   ChevronRight,
   Compass,
@@ -19,6 +20,7 @@ import {
   GripHorizontal,
   ListOrdered,
   Lock,
+  Magnet,
   Maximize2,
   Minimize2,
   Minus,
@@ -36,6 +38,7 @@ import {
   SkipForward,
   Square,
   Trash2,
+  Undo2,
   Unlock,
   X,
   Zap,
@@ -55,7 +58,7 @@ import type {
   MachineToolProfile,
   Part,
 } from "../../types";
-import { effectiveRotDeg, isSpareToeKickPart, placedOutline, transformLocalPoint, type PlacedPart, type RotDeg, type Sheet } from "../../lib/nesting";
+import { effectiveRotDeg, isSpareToeKickPart, placedOutline, transformLocalPoint, type PlacedPart, type RotDeg, type Sheet, type SheetPlacementAudit } from "../../lib/nesting";
 import { cncProfileStartNodePoints, cncRestoreProfileStartNodePoints, type CncSimMove } from "../../lib/gcode";
 import type { Toolpath, WorkOrigin } from "../../lib/toolpath";
 import type { CncValidationReport } from "../../lib/cncValidation";
@@ -211,6 +214,16 @@ export function CncViewportCanvas({
   onSetPartStartNode,
   onResetPartStartNode,
   onSetPartPlacement,
+  onBeginPartDrag,
+  placementAudit,
+  projectPlacementConflicts,
+  snapEnabled = true,
+  onToggleSnap,
+  focusRedNonce = 0,
+  onJumpToRed,
+  onPullInside,
+  onUndoPlacement,
+  canUndoPlacement = false,
   arrangeSequenceActive = false,
   arrangePickedOrder = [],
   onToggleArrangeSequence,
@@ -327,7 +340,17 @@ export function CncViewportCanvas({
   defaultStartNodes?: Record<number, number>;
   onSetPartStartNode: (partIndex: number, nodeIndex: number) => void;
   onResetPartStartNode?: (partIndex: number) => void;
-  onSetPartPlacement: (partIndex: number, x: number, y: number) => boolean;
+  onSetPartPlacement: (partIndex: number, x: number, y: number, opts?: { skipSnap?: boolean }) => boolean;
+  onBeginPartDrag?: (partIndex: number) => void;
+  placementAudit?: SheetPlacementAudit;
+  projectPlacementConflicts?: { totalRedParts: number; sheetCount: number; otherSheetsCount: number };
+  snapEnabled?: boolean;
+  onToggleSnap?: () => void;
+  focusRedNonce?: number;
+  onJumpToRed?: () => void;
+  onPullInside?: () => void;
+  onUndoPlacement?: () => void;
+  canUndoPlacement?: boolean;
   arrangeSequenceActive?: boolean;
   arrangePickedOrder?: number[];
   onToggleArrangeSequence?: () => void;
@@ -664,6 +687,28 @@ export function CncViewportCanvas({
     );
   }, [viewMode, mode, canvasScope, immersiveSimLayout, placedSheet?.index, placedSheet?.sheetW, placedSheet?.sheetH, bedOrientation, isFullscreen, fitSvgBox, sheetRectSvg.x, sheetRectSvg.y, sheetRectSvg.w, sheetRectSvg.h]);
 
+  // Pan & zoom smoothly onto the focused red part (even when parked far off-sheet)
+  useEffect(() => {
+    if (!focusRedNonce || viewMode !== "2d" || mode !== "nesting" || !placedSheet || focusBoard === null) return;
+    const placed = placedSheet.placed[focusBoard];
+    if (!placed) return;
+    const outline = placedOutline(placed).map(([x, y]) =>
+      sxy(x + placed.x + margin, y + placed.y + margin),
+    );
+    if (!outline.length) return;
+    const xs = outline.map(([x]) => x);
+    const ys = outline.map(([, y]) => y);
+    const padSvg = 46;
+    fitSvgBox(
+      Math.min(...xs) - padSvg,
+      Math.min(...ys) - padSvg,
+      Math.max(...xs) + padSvg,
+      Math.max(...ys) + padSvg,
+      0.75,
+    );
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusRedNonce]);
+
   const handleZoomByStep = useCallback((factor: number) => {
     const prevZoom = zoomRef.current;
     const nextZoom = clampZoom(prevZoom * factor);
@@ -816,10 +861,11 @@ export function CncViewportCanvas({
 
     if (!drag.moved && Math.hypot(event.clientX - drag.clientX, event.clientY - drag.clientY) >= 6) {
       drag.moved = true;
+      onBeginPartDrag?.(drag.index);
       onFocusBoard(drag.index);
     }
     if (!drag.moved) return;
-    onSetPartPlacement(drag.index, drag.x + dxMm, drag.y + dyMm);
+    onSetPartPlacement(drag.index, drag.x + dxMm, drag.y + dyMm, { skipSnap: event.altKey });
   };
 
   const endPartDrag = (event: PointerEventType<SVGGElement>) => {
@@ -1428,6 +1474,18 @@ export function CncViewportCanvas({
                   >
                     <Scan size={11} /> Sheet
                   </Btn>
+                  {onToggleSnap && (
+                    <Btn
+                      size="sm"
+                      variant={snapEnabled ? "primary" : "ghost"}
+                      className="!py-0.5 !px-1.5 text-[10px] whitespace-nowrap shrink-0"
+                      onClick={onToggleSnap}
+                      aria-pressed={snapEnabled}
+                      title={snapEnabled ? "Snap ON: snaps gently to margins & neighbor parts (hold Alt while dragging to bypass)" : "Snap OFF: pure free-form dragging anywhere"}
+                    >
+                      <Magnet size={11} /> Snap
+                    </Btn>
+                  )}
                   <div className="mx-0.5 h-3.5 w-px bg-stone-200 dark:bg-white/[0.08]" aria-hidden />
                 </>
               )}
@@ -1630,15 +1688,19 @@ export function CncViewportCanvas({
         }}
       >
         {(() => {
+          const activeRedCount = placementAudit?.totalConflicts ?? 0;
+          const totalProjectRed = projectPlacementConflicts?.totalRedParts ?? activeRedCount;
+          const otherRedSheets = projectPlacementConflicts?.otherSheetsCount ?? 0;
+          const hasRed = totalProjectRed > 0 && mode === "nesting" && viewMode === "2d";
           const showArrange = arrangeSequenceActive && mode === "nesting" && viewMode === "2d" && Boolean(placedSheet);
           const showMsg = Boolean(placementMessage) && placementMessage !== dismissedPlacementMsg && mode === "nesting" && viewMode === "2d";
-          if (!showArrange && !showMsg) return null;
+          if (!showArrange && !showMsg && !hasRed) return null;
           const posStyle = statusHudPos
             ? { left: statusHudPos.x, top: statusHudPos.y }
             : statusHudSide === "left"
               ? { left: 12, top: 12 }
               : { right: 12, top: 12 };
-          if (showArrange && statusHudCollapsed) {
+          if (showArrange && statusHudCollapsed && !hasRed) {
             return (
               <div
                 ref={statusHudRef}
@@ -1681,17 +1743,22 @@ export function CncViewportCanvas({
               ref={statusHudRef}
               style={posStyle}
               onPointerDown={(e) => e.stopPropagation()}
-              className={`absolute z-20 w-[248px] max-w-[calc(100%-24px)] rounded-[6px] border bg-white/95 dark:bg-[#1a1714]/95 shadow-md backdrop-blur-xs text-[10.5px] ${
-                showArrange
-                  ? "border-teal-500/50 text-teal-900 dark:text-teal-100"
-                  : "border-sky-500/40 text-sky-900 dark:text-sky-100"
+              className={`absolute z-20 w-[268px] max-w-[calc(100%-24px)] rounded-[6px] border bg-white/95 dark:bg-[#1a1714]/95 shadow-md backdrop-blur-xs text-[10.5px] ${
+                hasRed
+                  ? "border-red-500/70 text-red-950 dark:text-red-100"
+                  : showArrange
+                    ? "border-teal-500/50 text-teal-900 dark:text-teal-100"
+                    : "border-sky-500/40 text-sky-900 dark:text-sky-100"
               }`}
+              role={hasRed ? "alert" : undefined}
             >
               <div
                 className={`flex items-center justify-between gap-1 rounded-t-[5px] px-2 py-1 border-b ${
-                  showArrange
-                    ? "border-teal-500/25 bg-teal-50/90 dark:bg-teal-950/40"
-                    : "border-sky-500/20 bg-sky-50/90 dark:bg-sky-950/35"
+                  hasRed
+                    ? "border-red-500/30 bg-red-50/95 dark:bg-red-950/60"
+                    : showArrange
+                      ? "border-teal-500/25 bg-teal-50/90 dark:bg-teal-950/40"
+                      : "border-sky-500/20 bg-sky-50/90 dark:bg-sky-950/35"
                 }`}
               >
                 <button
@@ -1704,10 +1771,13 @@ export function CncViewportCanvas({
                   className="inline-flex min-w-0 flex-1 items-center gap-1 text-left cursor-grab active:cursor-grabbing font-semibold text-[10px]"
                 >
                   <GripHorizontal size={12} className="shrink-0 opacity-65" />
+                  {hasRed && <AlertTriangle size={11} className="shrink-0 text-red-600 dark:text-red-400" />}
                   <span className="truncate">
-                    {showArrange
-                      ? `Arrange Order · Sheet ${activeSheetIndex + 1}/${allSheets.length}`
-                      : "CNC Status"}
+                    {hasRed
+                      ? `Export Blocked · ${totalProjectRed} Red Part${totalProjectRed === 1 ? "" : "s"}`
+                      : showArrange
+                        ? `Arrange Order · Sheet ${activeSheetIndex + 1}/${allSheets.length}`
+                        : "CNC Status"}
                   </span>
                 </button>
                 <div className="flex items-center gap-0.5 shrink-0">
@@ -1737,23 +1807,68 @@ export function CncViewportCanvas({
                   >
                     <PanelRight size={11} />
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (showArrange) setStatusHudCollapsed(true);
-                      else setDismissedPlacementMsg(placementMessage);
-                    }}
-                    title={showArrange ? "Minimize to small badge" : "Dismiss message"}
-                    aria-label={showArrange ? "Minimize Arrange Order box" : "Dismiss status message"}
-                    className="rounded-[3px] p-0.5 text-ink-400 hover:bg-black/5 dark:hover:bg-white/10 hover:text-ink-100"
-                  >
-                    {showArrange ? <Minus size={11} /> : <X size={11} />}
-                  </button>
+                  {!hasRed && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (showArrange) setStatusHudCollapsed(true);
+                        else setDismissedPlacementMsg(placementMessage);
+                      }}
+                      title={showArrange ? "Minimize to small badge" : "Dismiss message"}
+                      aria-label={showArrange ? "Minimize Arrange Order box" : "Dismiss status message"}
+                      className="rounded-[3px] p-0.5 text-ink-400 hover:bg-black/5 dark:hover:bg-white/10 hover:text-ink-100"
+                    >
+                      {showArrange ? <Minus size={11} /> : <X size={11} />}
+                    </button>
+                  )}
                 </div>
               </div>
-              <div className="px-2.5 py-1.5 space-y-1 text-[10px] leading-snug">
+              <div className="px-2.5 py-1.5 space-y-1.5 text-[10px] leading-snug">
+                {hasRed && (
+                  <>
+                    <div className="text-[10px] text-red-800 dark:text-red-200 font-medium">
+                      {activeRedCount > 0
+                        ? `${activeRedCount} part${activeRedCount === 1 ? "" : "s"} outside margin or overlapping on this sheet.`
+                        : `Conflicts remain on ${otherRedSheets} other sheet${otherRedSheets === 1 ? "" : "s"}.`}
+                      {activeRedCount > 0 && otherRedSheets > 0 && ` (+${otherRedSheets} other sheet${otherRedSheets === 1 ? "" : "s"})`}
+                    </div>
+                    <div className="flex flex-wrap gap-1 pt-0.5">
+                      {onJumpToRed && (
+                        <button
+                          type="button"
+                          onClick={onJumpToRed}
+                          className="inline-flex items-center gap-1 rounded-[4px] border border-red-500/50 bg-red-600 px-1.5 py-0.5 text-[9.5px] font-semibold text-white hover:bg-red-700 cursor-pointer"
+                          title="Jump and zoom to the next red part"
+                        >
+                          <Crosshair size={10} /> Jump to Red
+                        </button>
+                      )}
+                      {onPullInside && activeRedCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={onPullInside}
+                          className="inline-flex items-center gap-1 rounded-[4px] border border-red-500/45 bg-white dark:bg-red-950/70 px-1.5 py-0.5 text-[9.5px] font-semibold text-red-700 dark:text-red-200 hover:bg-red-50 dark:hover:bg-red-900/60 cursor-pointer"
+                          title="Pull out-of-margin or overlapping part back inside the safe sheet margins"
+                        >
+                          <Scan size={10} /> Pull Inside
+                        </button>
+                      )}
+                      {onUndoPlacement && (
+                        <button
+                          type="button"
+                          disabled={!canUndoPlacement}
+                          onClick={onUndoPlacement}
+                          className="inline-flex items-center gap-1 rounded-[4px] border border-stone-300 dark:border-white/20 bg-white dark:bg-black/30 px-1.5 py-0.5 text-[9.5px] font-semibold text-ink-200 hover:bg-stone-100 dark:hover:bg-white/10 disabled:opacity-40 cursor-pointer"
+                          title="Undo last part move (Ctrl+Z)"
+                        >
+                          <Undo2 size={10} /> Undo
+                        </button>
+                      )}
+                    </div>
+                  </>
+                )}
                 {showArrange && placedSheet && (
-                  <div className="flex items-center justify-between gap-2 font-medium">
+                  <div className={`flex items-center justify-between gap-2 font-medium ${hasRed ? "border-t border-red-500/20 pt-1" : ""}`}>
                     <span>Click parts in cut order (next: <b>#{arrangePickedOrder.length + 1}</b>)</span>
                     <span className="font-mono text-[9.5px] tabular-nums opacity-75 shrink-0">
                       {arrangePickedOrder.length}/{placedSheet.placed.length}
@@ -1761,7 +1876,7 @@ export function CncViewportCanvas({
                   </div>
                 )}
                 {showMsg && (
-                  <div className={showArrange ? "text-[9.5px] opacity-80 border-t border-teal-500/15 pt-1" : "font-medium"}>
+                  <div className={showArrange || hasRed ? "text-[9.5px] opacity-85 border-t border-current/15 pt-1" : "font-medium"}>
                     {placementMessage}
                   </div>
                 )}
@@ -1781,7 +1896,7 @@ export function CncViewportCanvas({
             className={`pointer-events-none absolute top-3 ${
               !statusHudPos &&
               statusHudSide === "left" &&
-              (arrangeSequenceActive || (placementMessage && placementMessage !== dismissedPlacementMsg))
+              (arrangeSequenceActive || (placementMessage && placementMessage !== dismissedPlacementMsg) || (projectPlacementConflicts?.totalRedParts ?? placementAudit?.totalConflicts ?? 0) > 0)
                 ? "right-3"
                 : "left-3"
             } z-20 w-[268px] rounded-[6px] border border-stone-300/90 dark:border-white/[0.13] bg-white/95 dark:bg-[#1a1714]/95 shadow-md backdrop-blur-xs overflow-hidden text-[10.5px]`}
@@ -1824,6 +1939,20 @@ export function CncViewportCanvas({
                   <span className="font-sans text-ink-400">Features</span>
                   <span className="text-ink-200">{hoveredEntity.part.holes.length} bores · {hoveredEntity.part.grooves.length} grooves</span>
                 </div>
+                {(() => {
+                  const conflict = placementAudit?.conflictsByIndex.get(hoveredEntity.index);
+                  if (!conflict) return null;
+                  return (
+                    <div className="border-t border-red-500/35 bg-red-50/95 dark:bg-red-950/60 px-2.5 py-1.5 text-[10px] text-red-800 dark:text-red-200 space-y-0.5">
+                      <div className="font-semibold flex items-center gap-1">
+                        <AlertTriangle size={10} /> Export Blocked
+                      </div>
+                      {conflict.reasons.map((r, ri) => (
+                        <div key={ri} className="leading-snug">{r}</div>
+                      ))}
+                    </div>
+                  );
+                })()}
               </>
             ) : hoveredEntity.kind === "hole" ? (
               <div className="px-2.5 py-2 space-y-1">
@@ -2474,26 +2603,31 @@ export function CncViewportCanvas({
                   });
                 }
 
-                const partFill = isPickedInSequence
-                  ? isDark ? "#134e4a" : "#ccfbf1"
-                  : isSpareMultiSelected
-                    ? isDark ? "#452a08" : "#fef3c7"
-                    : isSpareKick
-                      ? isDark ? "#0d2e24" : "#ecfdf5"
-                      : focusBoard === index
-                        ? isDark ? "#332b21" : "#f7ebd5"
-                        : isDark ? "#201c17" : "#fffdf8";
-                const partStroke = isPickedInSequence
-                  ? "#14b8a6"
-                  : isSpareMultiSelected
-                    ? "#d97706"
-                    : isSpareKick
-                      ? "#10b981"
-                      : isLocked
-                        ? "#d97706"
+                const conflict = placementAudit?.conflictsByIndex.get(index);
+                const partFill = conflict
+                  ? isDark ? "#450a0a" : "#fee2e2"
+                  : isPickedInSequence
+                    ? isDark ? "#134e4a" : "#ccfbf1"
+                    : isSpareMultiSelected
+                      ? isDark ? "#452a08" : "#fef3c7"
+                      : isSpareKick
+                        ? isDark ? "#0d2e24" : "#ecfdf5"
                         : focusBoard === index
-                          ? isDark ? "#e0a458" : "#a85b14"
-                          : isDark ? "#9f9382" : "#3d3730";
+                          ? isDark ? "#332b21" : "#f7ebd5"
+                          : isDark ? "#201c17" : "#fffdf8";
+                const partStroke = conflict
+                  ? isDark ? "#f87171" : "#dc2626"
+                  : isPickedInSequence
+                    ? "#14b8a6"
+                    : isSpareMultiSelected
+                      ? "#d97706"
+                      : isSpareKick
+                        ? "#10b981"
+                        : isLocked
+                          ? "#d97706"
+                          : focusBoard === index
+                            ? isDark ? "#e0a458" : "#a85b14"
+                            : isDark ? "#9f9382" : "#3d3730";
 
                 return (
                   <g
@@ -2638,12 +2772,30 @@ export function CncViewportCanvas({
                     <polygon
                       points={polygon}
                       fill={partFill}
-                      fillOpacity={isPickedInSequence ? 0.8 : isSpareMultiSelected ? 0.94 : isSpareKick ? 0.9 : focusBoard === index ? 0.95 : isDark ? 0.86 : 0.97}
+                      fillOpacity={conflict ? (isDark ? 0.9 : 0.96) : isPickedInSequence ? 0.8 : isSpareMultiSelected ? 0.94 : isSpareKick ? 0.9 : focusBoard === index ? 0.95 : isDark ? 0.86 : 0.97}
                       stroke={partStroke}
-                      strokeWidth={(isPickedInSequence || isSpareMultiSelected || isLocked || focusBoard === index ? 3.2 : 1.85) * uiScale}
-                      strokeDasharray={isSpareKick || isLocked ? `${6 * uiScale} ${3.5 * uiScale}` : undefined}
-                      opacity={isFocused ? 1 : 0.34}
+                      strokeWidth={(conflict ? 3.5 : isPickedInSequence || isSpareMultiSelected || isLocked || focusBoard === index ? 3.2 : 1.85) * uiScale}
+                      strokeDasharray={conflict?.outOfBounds && !conflict.overlapping ? `${7 * uiScale} ${3.5 * uiScale}` : isSpareKick || isLocked ? `${6 * uiScale} ${3.5 * uiScale}` : undefined}
+                      opacity={conflict ? 1 : isFocused ? 1 : 0.34}
                     />
+                    {conflict && (() => {
+                      const errText = conflict.kind === "both" ? "OUT + OVERLAP" : conflict.outOfBounds ? "OUT" : "OVERLAP";
+                      const errW = Math.max(26, errText.length * 5.2 + 8) * uiScale;
+                      const errH = 13 * uiScale;
+                      const bx = minX + Math.max(2 * uiScale, (boardSvgW - errW) / 2);
+                      const by = minY + 4 * uiScale;
+                      const showErrText = boardScreenW >= 44 && boardScreenH >= 20;
+                      return showErrText ? (
+                        <g pointerEvents="none">
+                          <rect x={bx} y={by} width={errW} height={errH} rx={2.5 * uiScale} fill="#dc2626" stroke="#ffffff" strokeWidth={0.9 * uiScale} />
+                          <text x={bx + errW / 2} y={by + 9.2 * uiScale} fill="#ffffff" fontSize={7.2 * uiScale} fontWeight={800} fontFamily="monospace" textAnchor="middle">
+                            {errText}
+                          </text>
+                        </g>
+                      ) : (
+                        <circle cx={minX + boardSvgW / 2} cy={minY + boardSvgH / 2} r={4.5 * uiScale} fill="#dc2626" stroke="#ffffff" strokeWidth={0.9 * uiScale} pointerEvents="none" />
+                      );
+                    })()}
                     {isSpareMultiSelected && (
                       <g pointerEvents="none">
                         <circle cx={minX + Math.min(10 * uiScale, boardSvgW / 2)} cy={minY + Math.min(10 * uiScale, boardSvgH / 2)} r={7 * uiScale} fill="#d97706" stroke="#ffffff" strokeWidth={1.2 * uiScale} />
@@ -2654,9 +2806,10 @@ export function CncViewportCanvas({
                       const deg = effectiveRotDeg(placed);
                       const xf = [deg > 0 ? `↻${deg}°` : "", placed.mirrorX ? "MX" : "", placed.mirrorY ? "MY" : ""].filter(Boolean).join(" ");
                       const xfStr = xf ? ` · ${xf}` : "";
+                      const errStr = conflict ? ` · ERROR: ${conflict.reasons.join("; ")}` : "";
                       return isSpareKick
-                        ? `#${cutSequence} · ${placed.part.name} · ${placed.w}×${placed.h}mm${xfStr} (Left Shift + Click to multi-select)`
-                        : `#${cutSequence} · ${placed.part.name} · ${placed.w}×${placed.h}mm${xfStr} (Double-click to zoom)`;
+                        ? `#${cutSequence} · ${placed.part.name} · ${placed.w}×${placed.h}mm${xfStr}${errStr} (Left Shift + Click to multi-select)`
+                        : `#${cutSequence} · ${placed.part.name} · ${placed.w}×${placed.h}mm${xfStr}${errStr} (Double-click to zoom)`;
                     })()}</title>
 
                     {/* Edge Banding Indicator Stripes */}
