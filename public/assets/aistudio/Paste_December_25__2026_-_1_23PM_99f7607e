@@ -1,0 +1,898 @@
+P0 ADDITIONAL REQUIREMENTS
+ASSEMBLY STUDIO GEOMETRY & VISUALIZATION
+These requirements are mandatory additions to
+the approved Assembly Studio implementation plan.
+Do not consider the implementation complete
+until all requirements are tested.
+==================================================
+DOORS MUST FOLLOW THEIR PARENT CABINETS
+==================================================
+Every Studio door must remain attached to
+the cabinet or cabinet group it belongs to.
+When a cabinet moves, rotates, resizes, or
+changes its position in the assembly:
+Its door must follow automatically.
+Door orientation must remain correct.
+Door alignment must remain correct.
+Door dimensions must update when auto-fit is enabled.
+EXPLODED VIEW:
+When a cabinet is exploded:
+Its door must follow the parent cabinet.
+The door must remain associated with that cabinet.
+Door separation must be relative to the cabinet.
+Doors must not remain floating at their
+original world coordinates.
+Support two explosion modes:
+A. Cabinet Assembly Explode:
+Separate cabinet modules while keeping
+their doors attached.
+B. Component Explode:
+Separate individual cabinet panels and doors,
+while preserving their parent relationships.
+==================================================
+2. X-RAY MUST SHOW THROUGH DOORS
+When X-Ray mode is enabled:
+Doors must become transparent.
+Shelves must remain visible through doors.
+Drawers must remain visible through doors.
+Internal partitions must remain visible.
+Internal cabinet construction must be readable.
+Support:
+Transparent Doors.
+Hide Doors.
+Transparent Outer Panels.
+Show Internal Components.
+X-Ray must work with:
+MDF doors.
+Glass doors.
+Engraved doors.
+Integrated-handle doors.
+Assembly-level Studio doors.
+Do not allow door materials or rendering order
+to hide the internal construction.
+==================================================
+3. CORRECT DEPTH ALIGNMENT
+EXAMPLE:
+BOTTOM CABINET:
+Width: 800 mm
+Depth: 450 mm
+TOP CABINET:
+Width: 800 mm
+Depth: 250 mm
+DEFAULT FOR THIS EXAMPLE:
+FLUSH BACK
+Both cabinet back faces must align.
+The top cabinet is 200 mm shallower.
+Its front face must therefore be recessed
+200 mm relative to the bottom cabinet front.
+DO NOT automatically align the front doors.
+ALIGNMENT OPTIONS:
+A. FLUSH BACK
+Align cabinet back planes.
+B. FLUSH FRONT
+Align cabinet front planes.
+C. ALIGN DOOR FRONTS
+Align the visible outer surfaces of doors,
+accounting for door thickness and overlay.
+D. CUSTOM OFFSET
+Allow a precise manual depth offset in mm.
+REFERENCE OPTIONS:
+Bottom cabinet.
+Adjacent cabinet.
+Selected reference cabinet.
+Assembly front plane.
+Assembly back plane.
+Use the selected reference consistently.
+Alignment must work correctly on:
+Straight assemblies.
+Stacked cabinets.
+L-shaped assemblies.
+U-shaped assemblies.
+Rotated walls.
+==================================================
+4. SMART TOP COVER PANEL
+The top cover must automatically span
+the selected neighboring cabinets.
+EXAMPLE:
+Three adjacent cabinets:
+Cabinet 1 width: 800 mm
+Cabinet 2 width: 600 mm
+Cabinet 3 width: 800 mm
+No gaps.
+DEFAULT TOP COVER WIDTH:
+2200 mm
+The cover must span all three cabinets.
+If gaps exist, include the actual spacing
+in the calculated cover width.
+TOP COVER PARAMETERS:
+Width
+Depth
+Thickness / Height
+Front overhang
+Back overhang
+Left overhang
+Right overhang
+Position offset
+All dimensions must be editable in millimeters.
+AUTO-FIT MODE:
+Automatically calculate the cover dimensions
+from the selected cabinets' bounding geometry.
+CUSTOM MODE:
+Allow users to override:
+Width
+Depth
+Thickness
+Position
+Manual dimensions must remain unchanged
+until the user selects Reset to Auto-Fit.
+IMPORTANT:
+The cover must follow the selected cabinet group
+when the assembly moves or rotates.
+If cabinet dimensions change:
+Auto-fit cover updates automatically.
+Custom cover dimensions remain preserved.
+Cover position updates according to
+its selected attachment and alignment rules.
+==================================================
+5. REQUIRED ACCEPTANCE TESTS
+TEST 1: DOOR FOLLOWS CABINET
+Move and rotate a cabinet with a door.
+EXPECTED:
+Door follows without losing alignment.
+TEST 2: ASSEMBLY EXPLODE
+Explode a six-cabinet wardrobe.
+EXPECTED:
+Doors remain attached to their parent cabinets.
+TEST 3: COMPONENT EXPLODE
+Explode an individual cabinet.
+EXPECTED:
+Door separates logically while retaining
+its parent relationship and identification.
+TEST 4: X-RAY THROUGH DOORS
+Enable X-Ray with MDF doors.
+EXPECTED:
+Shelves, drawers, and dividers remain visible.
+TEST 5: FLUSH BACK
+Bottom depth: 450 mm.
+Top depth: 250 mm.
+EXPECTED:
+Back faces align within 0.1 mm.
+Top front face is recessed by 200 mm.
+TEST 6: FLUSH FRONT
+Use the same cabinets.
+EXPECTED:
+Front faces align within 0.1 mm.
+Back faces differ by 200 mm.
+TEST 7: DOOR FRONT ALIGNMENT
+Use cabinets with different door thicknesses.
+EXPECTED:
+Visible door front surfaces align within 0.1 mm.
+TEST 8: SMART TOP COVER
+Use three adjacent cabinets:
+800 + 600 + 800 mm.
+EXPECTED:
+Auto-fit top cover width = 2200 mm
+when gaps and overhangs are zero.
+TEST 9: COVER RESIZING
+Change Cabinet 2 width from 600 to 700 mm.
+EXPECTED:
+Auto-fit cover width becomes 2300 mm.
+TEST 10: CUSTOM COVER
+Manually set top cover width to 2400 mm.
+EXPECTED:
+Width remains 2400 mm after cabinet resizing.
+TEST 11: SAVE AND REOPEN
+Save and reopen the assembly.
+EXPECTED:
+Door attachments, alignment modes,
+reference cabinets, and custom cover
+dimensions remain correct.
+TEST 12: CNC REGRESSION
+Generate CNC output before and after
+changing presentation-only door and cover settings.
+EXPECTED:
+Existing CNC and nesting data remain unchanged.
+==================================================
+6. FINAL IMPLEMENTATION RULES
+Use a consistent parent-child transform system.
+Doors must be attached to their actual cabinets.
+Covers must be attached to their selected
+cabinet group or assembly.
+Do not use arbitrary world-coordinate offsets.
+Use actual geometry to calculate alignment.
+Do not mark any feature complete without
+numerical tests and visual verification.
+FINAL GOAL:
+Accurate door attachment, correct X-Ray visibility,
+flexible front/back depth alignment, and intelligent
+editable top cover panels.
+Important distinction: Three alignment modes
+Mode What aligns
+Flush Back Rear faces of the cabinet carcasses
+Flush Front Front faces of the cabinet carcasses
+Align Door Fronts Visible outer surfaces of the installed doors
+For your 450 mm bottom cabinet and 250 mm top cabinet, Flush Back means the upper cabinet sits 200 mm behind the lower cabinet's front face.
+What this improves: It prevents doors from becoming detached during explosions, makes X-ray views genuinely useful, and gives you precise control over cabinet depth alignment and top cover dimensions without losing automatic fitting.One additional recommendation: Make Flush Back the default for stacked cabinets, but allow the user to change it independently for each cabinet column or group. This gives you the flexibility to build wardrobes with recessed upper cabinets or perfectly aligned door fronts.
+APPROVED PLAN ADDENDUM
+ASSEMBLY STUDIO: GEOMETRY, DOORS, COVERS & GAP VALIDATION
+PRIORITY: P0 CRITICAL
+STATUS: MANDATORY ADDITION TO APPROVED IMPLEMENTATION PLAN
+Integrate these requirements into the existing
+Assembly Studio Quality Recovery Plan.
+Do not implement them as disconnected features.
+Preserve all previously approved requirements,
+including:
+Exploded View corrections.
+Professional 3-pane workspace.
+Carpenter-ready technical diagrams.
+Documentation Completeness Checker.
+Automatic A3 detail sheets.
+HTML/PDF assembly manuals.
+CNC and nesting regression protection.
+==================================================
+PARENT-CHILD DOOR ATTACHMENT
+==================================================
+Every door must be attached to its actual
+parent cabinet or selected cabinet group.
+Use consistent local coordinate transformations.
+When the cabinet:
+Moves
+Rotates
+Resizes
+Changes wall
+Changes assembly position
+Its door must follow automatically.
+EXPLODED VIEW:
+Support two modes:
+A. ASSEMBLY EXPLODE
+Separate cabinet modules while keeping their
+doors attached to their parent cabinets.
+B. COMPONENT EXPLODE
+Separate individual construction components,
+including doors, while preserving parent IDs.
+No floating doors or incorrect transformations.
+X-RAY:
+When X-Ray is enabled:
+MDF doors become transparent.
+Glass doors remain visually transparent.
+Engraved doors become transparent.
+Studio-level doors become transparent.
+Internal shelves, drawers, and dividers
+remain clearly visible.
+Ensure transparent materials do not incorrectly
+occlude internal components.
+==================================================
+2. FLEXIBLE DEPTH ALIGNMENT
+Support four alignment modes:
+FLUSH BACK
+FLUSH FRONT
+ALIGN DOOR FRONTS
+CUSTOM DEPTH OFFSET
+Allow alignment relative to:
+Bottom cabinet.
+Adjacent cabinet.
+Selected reference cabinet.
+Assembly front plane.
+Assembly back plane.
+DEFAULT:
+Flush Back for vertically stacked cabinets.
+EXAMPLE:
+Bottom cabinet:
+Width = 800 mm
+Depth = 450 mm
+Top cabinet:
+Width = 800 mm
+Depth = 250 mm
+FLUSH BACK:
+Both back planes align.
+Top cabinet front is recessed 200 mm.
+FLUSH FRONT:
+Both carcass front planes align.
+Back planes differ by 200 mm.
+ALIGN DOOR FRONTS:
+Visible door outer faces align,
+accounting for door thickness and overlay.
+All calculations must use the correct
+wall-local coordinate system.
+==================================================
+3. SMART TOP COVER ACROSS NEIGHBORING CABINETS
+Top covers must span the actual selected
+neighboring cabinets.
+Use their combined bounding geometry.
+The cover must support:
+Automatic width.
+Automatic depth.
+Editable thickness.
+Editable width.
+Editable depth.
+Left/right overhang.
+Front/back overhang.
+Custom position offsets.
+AUTO-FIT:
+Calculate the cover from the actual positions
+and dimensions of the selected cabinets.
+CUSTOM:
+Allow manual dimension overrides.
+Custom dimensions must remain locked until
+the user selects Reset to Auto-Fit.
+The cover must follow its parent assembly
+when the assembly moves or rotates.
+==================================================
+4. UNEVEN CABINET GAPS
+CRITICAL REQUIREMENT:
+Do not assume all cabinets have equal spacing.
+Support different gaps between individual cabinets.
+EXAMPLE:
+Cabinet A width = 800 mm
+Cabinet B width = 600 mm
+Cabinet C width = 800 mm
+Gap A-B = 20 mm
+Gap B-C = 45 mm
+TOTAL WIDTH:
+800 + 20 + 600 + 45 + 800 = 2265 mm
+EXPECTED TOP COVER WIDTH:
+2265 mm
+Assuming zero left/right overhang.
+The top cover must span the entire selected
+cabinet arrangement, including actual gaps.
+Do not calculate cover width by multiplying
+a single gap value.
+Use actual cabinet bounding coordinates.
+==================================================
+5. MANDATORY AUTOMATED ACCEPTANCE TESTS
+TC-18: DOOR ATTACHMENT
+Move and rotate a cabinet.
+EXPECTED:
+Door remains correctly attached.
+TC-19: ASSEMBLY EXPLODE
+Explode a six-cabinet wardrobe.
+EXPECTED:
+Doors follow their parent cabinet modules.
+TC-20: COMPONENT EXPLODE
+Explode one cabinet into construction panels.
+EXPECTED:
+Doors separate logically and retain parent IDs.
+TC-21: X-RAY THROUGH DOORS
+Enable X-Ray with MDF and glass doors.
+EXPECTED:
+Shelves, drawers, and dividers remain visible.
+TC-22: FLUSH BACK ALIGNMENT
+Bottom depth = 450 mm.
+Top depth = 250 mm.
+EXPECTED:
+Back planes align within 0.1 mm.
+Top front is recessed 200 mm.
+TC-23: FLUSH FRONT ALIGNMENT
+Use the same cabinets.
+EXPECTED:
+Front planes align within 0.1 mm.
+Back planes differ by 200 mm.
+TC-24: DOOR FRONT ALIGNMENT
+Use different door thicknesses.
+EXPECTED:
+Visible door faces align within 0.1 mm.
+TC-25: TOP COVER AUTO-FIT
+Cabinet widths:
+800 + 600 + 800 mm
+No gaps.
+EXPECTED:
+Cover width = 2200 mm.
+TC-26: UNEVEN GAPS
+Widths:
+800 + 600 + 800 mm
+Gaps:
+20 mm and 45 mm.
+EXPECTED:
+Cover width = 2265 mm.
+TC-27: UNEVEN GAPS WITH OVERHANG
+Use TC-26.
+Left overhang = 15 mm.
+Right overhang = 25 mm.
+EXPECTED:
+Cover width = 2305 mm.
+TC-28: CABINET RESIZING
+Use TC-26.
+Increase Cabinet B width from
+600 mm to 700 mm.
+EXPECTED:
+Cover width = 2365 mm.
+TC-29: GAP EDITING
+Use TC-26.
+Change Gap A-B from 20 mm to 35 mm.
+EXPECTED:
+Cover width = 2280 mm.
+TC-30: CUSTOM COVER WIDTH
+Use TC-26.
+Manually set cover width = 2400 mm.
+Change cabinet widths and gaps.
+EXPECTED:
+Cover width remains 2400 mm.
+TC-31: NON-ADJACENT CABINETS
+Select Cabinets A and C with Cabinet B
+between them.
+EXPECTED:
+The cover spans the selected outer boundaries,
+including the space between them.
+The UI must clearly show the covered range
+and any unselected cabinets within it.
+TC-32: MIXED DEPTHS
+Cabinet depths:
+A = 600 mm
+B = 450 mm
+C = 300 mm
+Flush Back selected.
+EXPECTED:
+All back planes align within 0.1 mm.
+Auto-fit top cover depth = 600 mm,
+before front/back overhangs.
+TC-33: MIXED DEPTHS WITH FRONT ALIGNMENT
+Use TC-32.
+Select Flush Front.
+EXPECTED:
+All front planes align within 0.1 mm.
+Auto-fit cover depth = 600 mm.
+TC-34: ROTATED WALL
+Place the same cabinets on a wall
+rotated 90 degrees.
+EXPECTED:
+Gaps, alignment, and cover dimensions
+remain correct in wall-local coordinates.
+TC-35: SAVE AND REOPEN
+Save an assembly with:
+Uneven gaps.
+Mixed depths.
+Door attachments.
+Custom cover dimensions.
+Selected alignment references.
+EXPECTED:
+All settings persist correctly.
+TC-36: MANUFACTURING REGRESSION
+Compare CNC, nesting, and cut-list output
+before and after presentation-only changes.
+EXPECTED:
+No unintended manufacturing changes.
+==================================================
+6. GEOMETRY VALIDATION RULES
+Use the following calculations:
+TOTAL COVER WIDTH:
+max(selected cabinet right edges)
+min(selected cabinet left edges)
++
+left overhang
++
+right overhang
+TOTAL COVER DEPTH:
+max(selected cabinet front/back extent)
+min(selected cabinet front/back extent)
++
+front overhang
++
+back overhang
+These calculations must use the same
+wall-local coordinate system.
+Do not assume:
+Equal cabinet widths.
+Equal cabinet depths.
+Equal cabinet gaps.
+Identical front alignment.
+Identical back alignment.
+All calculated dimensions must match
+source geometry within 0.1 mm.
+==================================================
+7. VISUAL REGRESSION REQUIREMENTS
+Capture screenshots of:
+VR-13:
+Doors following cabinets in Assembly Explode.
+VR-14:
+Transparent doors in X-Ray.
+VR-15:
+450 mm and 250 mm stacked cabinets,
+Flush Back.
+VR-16:
+Same cabinets, Flush Front.
+VR-17:
+Three cabinets with uneven gaps.
+VR-18:
+Top cover spanning uneven gaps.
+VR-19:
+Top cover with custom dimensions.
+VR-20:
+Mixed-depth cabinets on rotated walls.
+REQUIRED:
+No floating doors.
+No hidden internal components.
+No incorrectly aligned cabinet faces.
+No missing gaps.
+No incorrect cover dimensions.
+No clipped geometry.
+No visual regressions.
+==================================================
+8. DOCUMENTATION COMPLETENESS CHECKER
+Extend the existing checker to verify:
+Door parent relationships.
+Door alignment references.
+Correct front/back alignment.
+Cabinet gaps.
+Top cover span.
+Cover dimensions.
+Custom dimension overrides.
+Door and cover positioning diagrams.
+Accurate assembly dimensions.
+If any required geometry or documentation
+is inconsistent, return FAIL.
+Block Workshop-Ready export until corrected.
+Draft export remains available with a
+visible incomplete-documentation watermark.
+==================================================
+9. FINAL DELIVERY REQUIREMENTS
+Update the existing QA matrix to include:
+TC-18 through TC-36.
+VR-13 through VR-20.
+Provide:
+Automated test results.
+Numerical geometry verification.
+Visual screenshots.
+Updated HTML assembly manual.
+Updated A3 PDF drawing pack.
+Documentation Completeness Checker results.
+CNC regression results.
+Use:
+PASS / FAIL / BLOCKED / NOT VERIFIED
+Do not report PASS without executing the test.
+FINAL ACCEPTANCE:
+The implementation is complete only when
+the original approved quality requirements
+and these additional tests pass.
+Do not claim completion based only on
+successful compilation.
+Important technical note
+For your uneven-gap example:
+Item Width
+Cabinet A 800 mm
+Gap A–B 20 mm
+Cabinet B 600 mm
+Gap B–C 45 mm
+Cabinet C 800 mm
+Total span 2265 mm
+With a 15 mm left overhang and 25 mm right overhang, the top cover must be 2305 mm wide.
+My recommendation: Make the top cover's default behavior Auto-Fit to Selected Cabinet Range, with a clearly visible Custom Size option. This gives you precise automatic sizing while allowing manual adjustments whenever needed.
+What this adds: The approved implementation plan now includes 19 additional automated tests, eight visual regression scenarios, and precise geometry rules for uneven gaps, mixed depths, door attachment, and smart top covers.
+ASSEMBLY STUDIO: FINAL IMPLEMENTATION & QA DIRECTIVE
+1. IMPLEMENTATION CHECKLIST
+Complete these tasks in order.
+PHASE 1: GEOMETRY
+[ ] Fix hidden bottom panels in Exploded View.
+[ ] Implement semantic panel identification.
+[ ] Attach doors to their parent cabinets.
+[ ] Make doors follow cabinets during movement.
+[ ] Support Assembly and Component Explode modes.
+[ ] Make doors transparent in X-Ray.
+[ ] Fix front/back/door-front depth alignment.
+[ ] Support uneven cabinet gaps.
+[ ] Support left and right end clearances.
+PHASE 2: DOORS & COVERS
+[ ] Automatically fit doors to cabinet fronts.
+[ ] Correct top, left, right, and bottom covers.
+[ ] Implement editable cover dimensions.
+[ ] Auto-fit top covers across selected cabinets.
+[ ] Include uneven gaps in cover calculations.
+[ ] Support configurable end overhangs.
+[ ] Preserve custom dimensions after resizing.
+[ ] Support rotated and multi-wall assemblies.
+PHASE 3: USER EXPERIENCE
+[ ] Implement professional 3-pane workspace.
+[ ] Improve cabinet and component selection.
+[ ] Add contextual properties.
+[ ] Add precise dimension controls.
+[ ] Add automatic fitting and reset actions.
+[ ] Improve camera framing and navigation.
+[ ] Preserve undo/redo and project persistence.
+PHASE 4: DOCUMENTATION
+[ ] Generate carpenter-ready technical diagrams.
+[ ] Generate complete HTML assembly manuals.
+[ ] Generate professional A3 PDF drawing packs.
+[ ] Include every relevant internal dimension.
+[ ] Generate exploded assembly instructions.
+[ ] Include door and cover installation diagrams.
+[ ] Automatically split overcrowded A3 sheets.
+[ ] Implement Documentation Completeness Checker.
+PHASE 5: VERIFICATION
+[ ] Execute all 36 functional QA tests.
+[ ] Execute all 20 visual regression scenarios.
+[ ] Verify dimensions within 0.1 mm.
+[ ] Verify readable A3 print dimensions.
+[ ] Verify CNC and nesting remain unchanged.
+[ ] Provide screenshots and sample reports.
+[ ] Report PASS / FAIL / BLOCKED / NOT VERIFIED.
+Do not declare completion without evidence.
+==================================================
+2. COMPLETE FUNCTIONAL QA MATRIX
+Use the following as the master test register.
+Each test must record:
+Test ID
+Actual result
+Expected result
+PASS / FAIL / BLOCKED / NOT VERIFIED
+Evidence
+Issue or fix reference
+DOCUMENTATION COMPLETENESS CHECKER
+TC-01 | Complete six-cabinet project
+Expected: PASS; Workshop-Ready export enabled.
+TC-02 | Missing required panel
+Expected: FAIL; identify missing panel ID.
+TC-03 | Duplicate panel IDs
+Expected: FAIL; identify conflicting components.
+TC-04 | Incorrect displayed dimension
+Expected: FAIL when mismatch exceeds 0.1 mm.
+TC-05 | Missing internal dimensions
+Expected: FAIL; identify missing shelf/divider dimensions.
+TC-06 | Missing exploded component
+Expected: FAIL; identify omitted component.
+TC-07 | Incomplete assembly steps
+Expected: FAIL; identify unaccounted component.
+TC-08 | Missing required hardware
+Expected: FAIL and block Workshop-Ready export.
+Optional missing hardware: WARNING.
+Not applicable: PASS.
+TC-09 | Dimension text below 3 mm on A3
+Expected: FAIL.
+TC-10 | Clipped annotations
+Expected: FAIL; identify sheet and annotation.
+TC-11 | Missing occupied-wall elevation
+Expected: FAIL; identify missing wall view.
+TC-12 | Cover dimensions disagree with geometry
+Expected: FAIL; report actual mismatch.
+TC-13 | Draft export with unresolved warnings
+Expected: Export allowed with DRAFT watermark.
+TC-14 | Workshop export with critical failure
+Expected: Workshop-Ready export blocked.
+TC-15 | Fix missing data
+Expected: Checker updates without stale errors.
+TC-16 | Save and reopen
+Expected: Validation recalculated correctly.
+TC-17 | Presentation-only CNC regression
+Expected: Manufacturing output unchanged.
+DOOR, ALIGNMENT & COVER GEOMETRY
+TC-18 | Move/rotate cabinet with attached door
+Expected: Door follows parent cabinet.
+TC-19 | Assembly Explode
+Expected: Doors follow their cabinet modules.
+TC-20 | Component Explode
+Expected: Doors separate logically; parent IDs retained.
+TC-21 | X-Ray with MDF and glass doors
+Expected: Internal shelves/drawers/dividers visible.
+TC-22 | Flush Back: depths 450/250 mm
+Expected: Back planes align within 0.1 mm;
+upper front recessed 200 mm.
+TC-23 | Flush Front: depths 450/250 mm
+Expected: Front planes align within 0.1 mm;
+back planes differ by 200 mm.
+TC-24 | Align visible door fronts
+Expected: Door outer faces align within 0.1 mm.
+TC-25 | Top cover: 800+600+800 mm, zero gaps
+Expected: Width = 2200 mm.
+TC-26 | Uneven gaps: 20 mm and 45 mm
+Expected: Width = 2265 mm.
+TC-27 | Uneven gaps + 15/25 mm overhang
+Expected: Width = 2305 mm.
+TC-28 | Middle cabinet increases to 700 mm
+Expected: Auto-fit width = 2365 mm.
+TC-29 | First gap changes from 20 to 35 mm
+Expected: Auto-fit width = 2280 mm.
+TC-30 | Custom cover width = 2400 mm
+Expected: Width stays locked after cabinet resizing.
+TC-31 | Select non-adjacent cabinets
+Expected: Cover spans selected outer boundaries;
+intermediate occupied space is identified.
+TC-32 | Mixed depths 600/450/300 mm, Flush Back
+Expected: Back planes align; cover depth = 600 mm.
+TC-33 | Mixed depths 600/450/300 mm, Flush Front
+Expected: Front planes align; cover depth = 600 mm.
+TC-34 | Rotate wall by 90 degrees
+Expected: Local geometry, gaps, and covers remain correct.
+TC-35 | Save/reopen mixed-depth uneven-gap assembly
+Expected: All settings and attachments persist.
+TC-36 | Manufacturing regression
+Expected: Presentation-only changes do not alter
+CNC, nesting, or cut-list output.
+==================================================
+3. VISUAL REGRESSION MATRIX
+VR-01 | Single cabinet Solid View
+VR-02 | Exploded View with visible bottom panel
+VR-03 | Correctly fitted cabinet door
+VR-04 | Correctly fitted left and top covers
+VR-05 | Complete six-cabinet wardrobe
+VR-06 | L-shaped assembly
+VR-07 | U-shaped assembly
+VR-08 | X-Ray showing shelves and drawers
+VR-09 | Dimensioned front elevation
+VR-10 | A3 technical PDF drawing
+VR-11 | HTML carpenter assembly manual
+VR-12 | Glass-frame and engraved MDF doors
+VR-13 | Doors following Assembly Explode
+VR-14 | Transparent doors in X-Ray
+VR-15 | 450/250 mm cabinets, Flush Back
+VR-16 | 450/250 mm cabinets, Flush Front
+VR-17 | Three cabinets with uneven gaps
+VR-18 | Auto-fit top cover spanning uneven gaps
+VR-19 | Custom top cover dimensions
+VR-20 | Mixed-depth cabinets on rotated walls
+VISUAL ACCEPTANCE:
+No missing or hidden panels.
+No floating doors.
+No incorrectly fitted covers.
+No clipped geometry.
+No missing internal components.
+No unreadable dimensions.
+No incorrect front/back alignment.
+No overlapping annotations.
+No unintended layout changes.
+Use deterministic camera positions and test data.
+Do not automatically approve changed baselines.
+==================================================
+4. NEW REQUIREMENT: END GAPS & CLEARANCES
+The system must distinguish:
+A. INTERNAL GAPS
+Spacing between neighboring cabinets.
+B. END CLEARANCES
+Space between the outer cabinets and the
+available wall or installation boundaries.
+C. COVER OVERHANGS
+How far the cover extends beyond the selected
+cabinet geometry.
+These are independent measurements.
+EXAMPLE:
+Three cabinets:
+Cabinet A width = 800 mm
+Cabinet B width = 600 mm
+Cabinet C width = 800 mm
+Internal gaps:
+A-B = 20 mm
+B-C = 45 mm
+End clearances:
+Left = 30 mm
+Right = 50 mm
+Cover overhangs:
+Left = 15 mm
+Right = 25 mm
+CALCULATIONS:
+Cabinet widths:
+800 + 600 + 800 = 2200 mm
+Internal gaps:
+20 + 45 = 65 mm
+Occupied cabinet span:
+2200 + 65 = 2265 mm
+Required installation opening:
+30 + 2265 + 50 = 2345 mm
+Top cover width:
+2265 + 15 + 25 = 2305 mm
+IMPORTANT:
+End clearances do not automatically increase
+the top cover width.
+They describe installation space outside
+the cabinet assembly.
+Cover overhangs determine how far the cover
+extends beyond the cabinet assembly.
+Allow the user to explicitly select:
+Cover Cabinet Span
+Cover Installation Opening
+Custom Cover Width
+DEFAULT:
+Cover Cabinet Span.
+For Cover Installation Opening:
+Default width = 2345 mm.
+For Custom Cover Width:
+Use the manually entered dimension.
+==================================================
+5. ADDITIONAL END-GAP ACCEPTANCE TESTS
+TC-37 | Uneven internal and end gaps
+Cabinet widths: 800, 600, 800 mm.
+Internal gaps: 20, 45 mm.
+End clearances: 30, 50 mm.
+Expected occupied span: 2265 mm.
+Expected installation opening: 2345 mm.
+TC-38 | Cover Cabinet Span
+Use TC-37.
+Overhangs: 15 mm left, 25 mm right.
+Expected cover width: 2305 mm.
+TC-39 | Cover Installation Opening
+Use TC-37.
+Select Cover Installation Opening.
+Use zero additional cover overhang.
+Expected cover width: 2345 mm.
+TC-40 | Change left end clearance
+Use TC-37.
+Change left clearance from 30 to 60 mm.
+Expected installation opening: 2375 mm.
+Expected cabinet-span cover width:
+Unchanged at 2305 mm when the 15/25 mm
+overhang settings remain unchanged.
+TC-41 | Change internal gap
+Use TC-37.
+Change A-B gap from 20 to 40 mm.
+Expected occupied span: 2285 mm.
+Expected installation opening: 2365 mm.
+TC-42 | Custom cover width
+Use TC-37.
+Set custom cover width to 2400 mm.
+Change internal gaps and end clearances.
+Expected:
+Cover width remains 2400 mm.
+TC-43 | End clearance collision
+Use an installation opening smaller than
+the required occupied cabinet span.
+Expected:
+FAIL with a clear installation clearance error.
+TC-44 | Rotated wall with end gaps
+Move the assembly to a perpendicular wall.
+Expected:
+Internal gaps, end clearances, and cover
+dimensions remain correct in wall-local coordinates.
+==================================================
+6. DOCUMENTATION COMPLETENESS CHECKER
+Extend validation to include:
+[ ] Internal cabinet gaps.
+[ ] Left end clearance.
+[ ] Right end clearance.
+[ ] Installation opening dimensions.
+[ ] Cover sizing mode.
+[ ] Cover overhang dimensions.
+[ ] Cover alignment and position.
+[ ] Custom dimension locks.
+[ ] Correct wall-local coordinates.
+[ ] Dimension consistency in technical drawings.
+The HTML and PDF must clearly distinguish:
+Cabinet span.
+Installation opening.
+Cover width.
+Internal gaps.
+End clearances.
+Do not label these as the same dimension.
+==================================================
+7. FINAL RELEASE REQUIREMENTS
+Execute:
+TC-01 through TC-44.
+VR-01 through VR-20.
+Existing CNC and cabinet regression suites.
+Verify:
+Geometry accuracy within 0.1 mm.
+A3 dimension text height >= 3 mm.
+Component labels >= 3.5 mm.
+Primary lines >= 0.25 mm.
+No clipped technical annotations.
+Complete carpenter-ready documentation.
+No unintended manufacturing changes.
+Deliver:
+Completed QA matrix.
+Screenshots of corrected geometry.
+HTML assembly manual.
+A3 PDF drawing pack.
+Completeness-check results.
+CNC regression results.
+Known limitations.
+Report every test as:
+PASS / FAIL / BLOCKED / NOT VERIFIED.
+Do not claim completion without evidence.
+FINAL OBJECTIVE:
+A professional Assembly Studio with accurate
+cabinet positioning, reliable door attachment,
+intelligent cover sizing, complete documentation,
+and verified manufacturing isolation.
+Important: How the three measurements differ
+For your example:
+Measurement Result
+Total cabinet widths 2200 mm
+Internal gaps 65 mm
+Occupied cabinet span 2265 mm
+Left + right end clearances 80 mm
+Installation opening 2345 mm
+Cover overhangs 40 mm
+Cabinet-span cover width 2305 mm
+One additional practical rule
+If the top cover extends into an installation opening with only 30 mm clearance on the left and 50 mm on the right, the chosen overhangs must not exceed those clearances unless the user explicitly allows the cover to extend beyond the opening.
+For example:
+Left overhang: 15 mm, available clearance: 30 mm. Valid.
+Right overhang: 25 mm, available clearance: 50 mm. Valid.
+Left overhang: 40 mm, available clearance: 30 mm. Collision warning.
+What changed: The master QA matrix now includes 44 functional tests, 20 visual regression scenarios, and precise rules for uneven internal gaps, end clearances, and top cover overhangs. This gives your agent a single implementation and verification standard.
+plan

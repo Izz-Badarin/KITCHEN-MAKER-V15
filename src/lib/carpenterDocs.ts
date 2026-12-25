@@ -141,18 +141,43 @@ export interface DocHardwareRequirement {
 
 export type DocValidationSeverity = "PASS" | "WARNING" | "FAIL";
 
+export interface DocGapSummary {
+  wall: AssemblyWallId;
+  totalCabinetWidthsMm: number;
+  totalInternalGapsMm: number;
+  colGapsResolved: number[];
+  occupiedSpanMm: number;
+  leftEndClearanceMm: number;
+  rightEndClearanceMm: number;
+  installationOpeningMm: number;
+  hasOpeningCollision: boolean;
+  openingDeficitMm: number;
+  depthAlign: string;
+  depthAlignRef: string;
+  depthAlignRefCabinetId?: string;
+}
+
 export interface DocValidationIssue {
   code: string;
   severity: "WARNING" | "FAIL";
   targetId?: string;
   sheetId?: string;
   message: string;
+  /** Concrete workshop/designer action required to resolve the issue. */
+  correction?: string;
+  /** True only when a WARNING has been explicitly classified non-blocking (never applies to FAIL). */
+  nonBlocking?: boolean;
 }
 
 export interface DocValidationResult {
   status: DocValidationSeverity;
   canExportWorkshopReady: boolean;
   issues: DocValidationIssue[];
+  /** Deterministic fingerprint of source geometry & required documentation inputs. */
+  signature: string;
+  /** True when a previously saved Workshop-Ready export signature no longer matches live data. */
+  isOutdated: boolean;
+  lastExportSignature?: string;
   counts: {
     panels: number;
     dimensions: number;
@@ -160,6 +185,8 @@ export interface DocValidationResult {
     steps: number;
     fails: number;
     warnings: number;
+    blockingWarnings: number;
+    nonBlockingWarnings: number;
   };
 }
 
@@ -184,6 +211,120 @@ export interface AssemblyDocPackage {
   /** True when the live assembly actually requires at least one internal shelf/divider dim. */
   expectsShelfSpacing: boolean;
   expectsDividerSpacing: boolean;
+  /** Distinct cabinet span / internal gap / end clearance / opening breakdown per occupied wall. */
+  gapSummaries: DocGapSummary[];
+  /** Warning codes explicitly classified non-blocking (never bypasses FAIL severity). */
+  nonBlockingWarningCodes?: string[];
+  /** Deterministic fingerprint over geometry, gaps, doors, covers, panels, hardware & steps. */
+  signature: string;
+  /** Signature of last Workshop-Ready export for outdated detection (TC-50). */
+  lastValidatedExportSignature?: string;
+}
+
+export const DRAFT_BANNER_TEXT = "DRAFT - INCOMPLETE DOCUMENTATION";
+export const WORKSHOP_READY_BANNER_TEXT = "WORKSHOP-READY - VALIDATED";
+
+function fnv1aHash(str: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16).padStart(8, "0");
+}
+
+function defaultCorrectionFor(code: string): string {
+  switch (code) {
+    case "MISSING_PROJECT_ID": return "Enter both Project Name and Assembly Name before Workshop-Ready export.";
+    case "MISSING_PANEL": return "Restore the missing panel or rebuild the panel schedule from live geometry.";
+    case "DUPLICATE_PANEL_ID": return "Ensure every cabinet and panel has a unique traceable ID.";
+    case "DIMENSION_MISMATCH":
+    case "COVER_DIMENSION_MISMATCH":
+    case "COVER_MODE_MISMATCH": return "Recalculate or Reset to Auto-Fit so displayed dimensions match source geometry within 0.1 mm.";
+    case "MISSING_INTERNAL_DIMENSION": return "Include shelf-to-shelf and divider-to-divider spacing dimensions.";
+    case "MISSING_EXPLODED_COMPONENT": return "Regenerate the Exploded View diagram so every panel ID is included.";
+    case "UNASSIGNED_COMPONENT": return "Assign every panel ID to an assembly step in the manual.";
+    case "MISSING_HARDWARE": return "Specify the required hardware model/spec in Assembly Studio or mark Hardware N/A if inapplicable.";
+    case "TEXT_TOO_SMALL": return "Split dense sheets so all dimension text >= 3.0 mm and labels >= 3.5 mm on A3.";
+    case "CLIPPED_ANNOTATION": return "Adjust sheet layout margins so no annotations clip outside printable bounds.";
+    case "MISSING_WALL_ELEVATION": return "Generate a dedicated front elevation sheet for every occupied wall.";
+    case "OPENING_CLEARANCE_COLLISION": return "Increase Installation Opening or reduce cabinet widths / internal gaps until occupied span fits.";
+    case "OVERHANG_CLEARANCE_COLLISION": return "Reduce top cover overhang or increase end clearance, or explicitly enable Allow overhang past opening.";
+    case "NON_ADJACENT_COVER_SPAN": return "Include intermediate cabinets or confirm the spanning cover intentionally bridges unselected modules.";
+    case "MISSING_DOOR_PARENT": return "Re-target the Studio door to valid cabinet IDs in the run.";
+    case "DEPTH_ALIGN_REF_MISSING": return "Select a valid reference cabinet for Depth Alignment Reference.";
+    default: return "Review and resolve this item, then revalidate.";
+  }
+}
+
+export function computeAssemblyDocSignature(params: {
+  run: CabinetRun;
+  multi: SolvedMultiWallAssembly;
+  studioElements: SolvedStudioElement[];
+  panels: DocPanelEntry[];
+  dimensions: DocDimensionEntry[];
+  hardware: DocHardwareRequirement[];
+  assemblySteps: DocAssemblyStep[];
+}): string {
+  const { run, multi, studioElements, panels, dimensions, hardware, assemblySteps } = params;
+  const walls: AssemblyWallId[] = ["back", "left", "right"];
+  const payload = {
+    rev: run.revision ?? "R1",
+    hwNA: Boolean(run.hardwareNotApplicable),
+    units: walls.flatMap((w) =>
+      multi.walls[w].units.map((u) => ({
+        w,
+        tag: u.tag,
+        id: u.cabinetId,
+        x: r1(u.x),
+        y: r1(u.y),
+        z: r1(u.z),
+        W: r1(u.width),
+        H: r1(u.height),
+        D: r1(u.depth),
+        row: u.row,
+        col: u.col,
+      })),
+    ),
+    gaps: walls
+      .filter((w) => multi.walls[w].units.length > 0)
+      .map((w) => {
+        const wa = multi.walls[w];
+        return {
+          w,
+          g: wa.colGapsResolved.map(r1),
+          l: r1(wa.leftEndClearanceMm),
+          r: r1(wa.rightEndClearanceMm),
+          o: r1(wa.installationOpeningMm),
+          da: wa.depthAlign,
+          dr: wa.depthAlignRef,
+          drc: wa.depthAlignRefCabinetId ?? "",
+          off: r1(wa.customDepthOffsetMm ?? 0),
+        };
+      }),
+    studio: studioElements.map((s) => ({
+      id: s.element.id,
+      kind: s.element.kind,
+      w: s.wall,
+      W: r1(s.width),
+      H: r1(s.height),
+      D: r1(s.depth),
+      T: r1(s.thickness),
+      x: r1(s.localX),
+      y: r1(s.localY),
+      z: r1(s.localZ),
+      mode: s.coverWidthMode ?? "",
+      ovh: [r1(s.leftOverhangMm), r1(s.rightOverhangMm), r1(s.frontOverhangMm), r1(s.backOverhangMm)],
+      cust: s.isCustomDimensions,
+      allow: Boolean(s.element.allowExceedOpening),
+      parents: s.attachedParentIds,
+    })),
+    panels: panels.map((p) => [p.id, p.qty, r1(p.lengthMm), r1(p.widthMm), r1(p.thicknessMm), p.material]),
+    dims: dimensions.map((d) => [d.id, r1(d.value)]),
+    hw: hardware.map((h) => [h.id, h.required, h.specified, h.spec]),
+    steps: assemblySteps.map((s) => [s.stepNumber, s.title, s.componentIds.length]),
+  };
+  return fnv1aHash(JSON.stringify(payload));
 }
 
 /* ============================================================================
@@ -702,10 +843,15 @@ function a3Shell(
   isDraft: boolean,
 ): string {
   const draftMark = isDraft
-    ? `<g opacity="0.16" pointer-events="none">
-        <text x="${A3_W / 2}" y="${A3_H / 2 + 40}" text-anchor="middle" transform="rotate(-24 ${A3_W / 2} ${A3_H / 2})" font-family="${FONT_SANS}" font-size="140" font-weight="900" fill="#dc2626" letter-spacing="18">DRAFT</text>
+    ? `<g pointer-events="none">
+        <rect x="20" y="20" width="${A3_W - 40}" height="32" fill="#dc2626"/>
+        <text x="${A3_W / 2}" y="42" text-anchor="middle" font-family="${FONT_SANS}" font-size="17" font-weight="900" fill="#ffffff" letter-spacing="1.2">${DRAFT_BANNER_TEXT}</text>
+        <text x="${A3_W / 2}" y="${A3_H / 2 + 40}" text-anchor="middle" transform="rotate(-24 ${A3_W / 2} ${A3_H / 2})" font-family="${FONT_SANS}" font-size="120" font-weight="900" fill="#dc2626" opacity="0.14" letter-spacing="12">${DRAFT_BANNER_TEXT}</text>
       </g>`
-    : "";
+    : `<g pointer-events="none">
+        <rect x="20" y="20" width="${A3_W - 40}" height="24" fill="#0f766e"/>
+        <text x="${A3_W / 2}" y="37" text-anchor="middle" font-family="${FONT_SANS}" font-size="13" font-weight="800" fill="#ffffff" letter-spacing="1">${WORKSHOP_READY_BANNER_TEXT} · Rev ${esc(revision)} · Validated ${esc(dateStr)}</text>
+      </g>`;
   return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${A3_W} ${A3_H}" width="${A3_W}" height="${A3_H}">
   <defs>
@@ -718,7 +864,7 @@ function a3Shell(
   </defs>
   <rect x="0" y="0" width="${A3_W}" height="${A3_H}" fill="#ffffff"/>
   <rect x="20" y="20" width="${A3_W - 40}" height="${A3_H - 40}" fill="none" stroke="#0f172a" stroke-width="2.2"/>
-  <rect x="34" y="34" width="${A3_W - 68}" height="${A3_H - 168}" fill="none" stroke="#cbd5e1" stroke-width="1.2"/>
+  <rect x="34" y="54" width="${A3_W - 68}" height="${A3_H - 188}" fill="none" stroke="#cbd5e1" stroke-width="1.2"/>
   ${body}
   ${draftMark}
   <!-- ISO A3 Title Block (readable >= 3.0mm dims & >= 3.5mm labels) -->
@@ -1039,7 +1185,7 @@ export function buildDoorCoverDetailSheet(
       body.push(`<text x="380" y="${y + 29}" font-family="${FONT_MONO}" font-size="13" fill="#334155">${s.wall.toUpperCase()} · ${esc(s.element.kind)}</text>`);
       body.push(`<text x="620" y="${y + 29}" font-family="${FONT_MONO}" font-size="14" font-weight="700" fill="#0284c7">${fmt(s.width)} × ${fmt(s.height)} × ${fmt(s.depth)}</text>`);
       body.push(`<text x="890" y="${y + 29}" font-family="${FONT_MONO}" font-size="13" fill="#334155">${fmt(s.localX)} / ${fmt(s.localY)} / ${fmt(s.localZ)}</text>`);
-      body.push(`<text x="1180" y="${y + 29}" font-family="${FONT_MONO}" font-size="12.5" fill="#334155">${s.isDoor ? `${s.fitMode} · gap ${s.doorGapMm}mm` : `${s.coverAlign} · rev ${s.revealMm} · ovh ${s.overhangMm}`}</text>`);
+      body.push(`<text x="1180" y="${y + 29}" font-family="${FONT_MONO}" font-size="12" fill="#334155">${s.isDoor ? `${s.fitMode} · gap ${s.doorGapMm}mm` : `${s.coverWidthMode ?? "cabinet-span"} · L${fmt(s.leftOverhangMm)} R${fmt(s.rightOverhangMm)} F${fmt(s.frontOverhangMm)} B${fmt(s.backOverhangMm)}`}</text>`);
       y += 46;
     });
   }
@@ -1257,6 +1403,35 @@ export function buildAssemblyDocPackage(
     hasClippedAnnotations: false,
   });
 
+  const gapSummaries: DocGapSummary[] = occupiedWalls.map((w) => {
+    const wa = multi.walls[w];
+    return {
+      wall: w,
+      totalCabinetWidthsMm: r1(wa.totalCabinetWidthsMm),
+      totalInternalGapsMm: r1(wa.totalInternalGapsMm),
+      colGapsResolved: wa.colGapsResolved.map(r1),
+      occupiedSpanMm: r1(wa.occupiedSpanMm),
+      leftEndClearanceMm: r1(wa.leftEndClearanceMm),
+      rightEndClearanceMm: r1(wa.rightEndClearanceMm),
+      installationOpeningMm: r1(wa.installationOpeningMm),
+      hasOpeningCollision: wa.hasOpeningCollision,
+      openingDeficitMm: r1(wa.openingDeficitMm),
+      depthAlign: wa.depthAlign,
+      depthAlignRef: wa.depthAlignRef,
+      depthAlignRefCabinetId: wa.depthAlignRefCabinetId,
+    };
+  });
+
+  const signature = computeAssemblyDocSignature({
+    run,
+    multi,
+    studioElements,
+    panels,
+    dimensions,
+    hardware,
+    assemblySteps,
+  });
+
   return {
     projectId,
     projectName,
@@ -1276,6 +1451,10 @@ export function buildAssemblyDocPackage(
     hardwareNotApplicable: Boolean(run.hardwareNotApplicable),
     expectsShelfSpacing,
     expectsDividerSpacing,
+    gapSummaries,
+    nonBlockingWarningCodes: run.nonBlockingWarningCodes ? [...run.nonBlockingWarningCodes] : undefined,
+    signature,
+    lastValidatedExportSignature: run.lastValidatedExport?.signature,
   };
 }
 
@@ -1470,14 +1649,107 @@ export function validateAssemblyDocumentation(pkg: AssemblyDocPackage): DocValid
     }
   }
 
-  const fails = issues.filter((i) => i.severity === "FAIL").length;
-  const warnings = issues.filter((i) => i.severity === "WARNING").length;
+  // 12. Installation opening collision check (FAIL — TC-43)
+  for (const gs of pkg.gapSummaries ?? []) {
+    if (gs.hasOpeningCollision) {
+      issues.push({
+        code: "OPENING_CLEARANCE_COLLISION",
+        severity: "FAIL",
+        targetId: gs.wall.toUpperCase(),
+        message: `${gs.wall.toUpperCase()} wall occupied span (${fmt(gs.occupiedSpanMm)}mm) exceeds installation opening (${fmt(gs.installationOpeningMm)}mm) by ${fmt(gs.openingDeficitMm)}mm.`,
+      });
+    }
+    if (gs.depthAlignRef === "selected-ref") {
+      const wa = pkg.multi.walls[gs.wall];
+      const refId = gs.depthAlignRefCabinetId;
+      const found = Boolean(refId && wa.units.some((u) => u.cabinetId === refId || u.cabinet.id === refId));
+      if (!found) {
+        issues.push({
+          code: "DEPTH_ALIGN_REF_MISSING",
+          severity: "WARNING",
+          targetId: refId ?? gs.wall.toUpperCase(),
+          message: `${gs.wall.toUpperCase()} wall uses Selected Reference depth alignment, but target cabinet is missing or not in the run.`,
+        });
+      }
+    }
+  }
+
+  // 13. Studio door parent linkage, non-adjacent cover spans, overhang collisions & cover-mode parity
+  for (const s of pkg.studioElements) {
+    if (s.isDoor && (!s.attachedParentIds || s.attachedParentIds.length === 0)) {
+      issues.push({
+        code: "MISSING_DOOR_PARENT",
+        severity: "FAIL",
+        targetId: s.element.id,
+        message: `Studio door "${s.element.name}" has no matched parent cabinet in the run.`,
+      });
+    }
+    if (!s.isDoor && s.unselectedIntermediateTags && s.unselectedIntermediateTags.length > 0) {
+      issues.push({
+        code: "NON_ADJACENT_COVER_SPAN",
+        severity: "WARNING",
+        targetId: s.element.id,
+        message: `Cover "${s.element.name}" spans across unselected intermediate cabinet(s): ${s.unselectedIntermediateTags.join(", ")}.`,
+      });
+    }
+    if (s.clearanceCollision?.hasCollision && !s.element.allowExceedOpening) {
+      issues.push({
+        code: "OVERHANG_CLEARANCE_COLLISION",
+        severity: "WARNING",
+        targetId: s.element.id,
+        message: `Cover "${s.element.name}" overhang exceeds wall end clearance (L +${fmt(s.clearanceCollision.leftExceedMm)}mm, R +${fmt(s.clearanceCollision.rightExceedMm)}mm).`,
+      });
+    }
+    if (!s.isDoor) {
+      const panelRow = pkg.panels.find((p) => p.cutListRef === s.element.id && p.isPresentation);
+      if (panelRow) {
+        const expectedLen = r1(
+          Math.max(
+            s.element.kind === "side-cover-l" || s.element.kind === "side-cover-r" || s.element.kind === "end-panel"
+              ? s.depth
+              : s.width,
+            s.element.kind === "top-cover" || s.element.kind === "bottom-cover"
+              ? s.depth
+              : s.height,
+          ),
+        );
+        if (Math.abs(panelRow.lengthMm - expectedLen) > MAX_DIM_TOLERANCE_MM) {
+          issues.push({
+            code: "COVER_MODE_MISMATCH",
+            severity: "FAIL",
+            targetId: panelRow.id,
+            message: `Cover "${s.element.name}" schedule length (${fmt(panelRow.lengthMm)}mm) disagrees with solved ${s.coverWidthMode ?? "cabinet-span"} geometry (${fmt(expectedLen)}mm).`,
+          });
+        }
+      }
+    }
+  }
+
+  // Enrich issues with concrete corrections & honor nonBlockingWarningCodes ONLY for WARNINGs
+  const nbSet = new Set(pkg.nonBlockingWarningCodes ?? []);
+  const enrichedIssues = issues.map((iss) => ({
+    ...iss,
+    correction: iss.correction ?? defaultCorrectionFor(iss.code),
+    nonBlocking: iss.severity === "WARNING" && nbSet.has(iss.code),
+  }));
+
+  const fails = enrichedIssues.filter((i) => i.severity === "FAIL").length;
+  const warnings = enrichedIssues.filter((i) => i.severity === "WARNING").length;
+  const nonBlockingWarnings = enrichedIssues.filter((i) => i.severity === "WARNING" && i.nonBlocking).length;
+  const blockingWarnings = warnings - nonBlockingWarnings;
   const status: DocValidationSeverity = fails > 0 ? "FAIL" : warnings > 0 ? "WARNING" : "PASS";
+  const canExportWorkshopReady = fails === 0 && blockingWarnings === 0;
+  const isOutdated = Boolean(
+    pkg.lastValidatedExportSignature && pkg.lastValidatedExportSignature !== pkg.signature,
+  );
 
   return {
     status,
-    canExportWorkshopReady: status === "PASS",
-    issues,
+    canExportWorkshopReady,
+    issues: enrichedIssues,
+    signature: pkg.signature ?? "",
+    isOutdated,
+    lastExportSignature: pkg.lastValidatedExportSignature,
     counts: {
       panels: pkg.panels.length,
       dimensions: pkg.dimensions.length,
@@ -1485,6 +1757,8 @@ export function validateAssemblyDocumentation(pkg: AssemblyDocPackage): DocValid
       steps: pkg.assemblySteps.length,
       fails,
       warnings,
+      blockingWarnings,
+      nonBlockingWarnings,
     },
   };
 }
@@ -1504,11 +1778,10 @@ export function buildWorkshopManualHtml(
       `Workshop-Ready export blocked (${validation.counts.fails} fail, ${validation.counts.warnings} warning): ${validation.issues[0]?.message ?? "Incomplete documentation."}`,
     );
   }
-  const isDraft = mode === "draft" && validation.status !== "PASS";
-
-  const watermarkBanner = isDraft
-    ? `<div class="draft-banner">DRAFT — INCOMPLETE DOCUMENTATION (${validation.counts.fails} FAIL · ${validation.counts.warnings} WARNING). NOT APPROVED FOR PRODUCTION WITHOUT REVIEW.</div>`
-    : `<div class="ready-banner">WORKSHOP-READY ASSEMBLY MANUAL · COMPLETENESS CHECK PASSED (${pkg.panels.length} panels · ${pkg.dimensions.length} dims · ${pkg.drawings.length} A3 sheets)</div>`;
+  const isDraft = mode === "draft";
+  const pageHeaderBanner = isDraft
+    ? `<div class="draft-banner">${DRAFT_BANNER_TEXT} (${validation.counts.fails} FAIL · ${validation.counts.warnings} WARNING) — Review missing information &amp; required corrections below.</div>`
+    : `<div class="ready-banner">${WORKSHOP_READY_BANNER_TEXT} · Rev ${esc(pkg.revision)} · Validated ${esc(pkg.dateStr)} (${pkg.panels.length} panels · ${pkg.dimensions.length} dims · ${pkg.drawings.length} A3 sheets)</div>`;
 
   const panelRows = pkg.panels
     .map(
@@ -1525,6 +1798,35 @@ export function buildWorkshopManualHtml(
     )
     .join("");
 
+  const gapRows = (pkg.gapSummaries ?? [])
+    .map((gs) => {
+      const gapList = gs.colGapsResolved.length > 0 ? gs.colGapsResolved.map((v, i) => `C${i + 1}-C${i + 2}: ${fmt(v)}mm`).join(", ") : "None";
+      return `<tr>
+        <td class="mono bold">${gs.wall.toUpperCase()}</td>
+        <td class="num mono">${fmt(gs.totalCabinetWidthsMm)} mm</td>
+        <td class="mono">${fmt(gs.totalInternalGapsMm)} mm (${esc(gapList)})</td>
+        <td class="num mono bold">${fmt(gs.occupiedSpanMm)} mm</td>
+        <td class="num mono">L ${fmt(gs.leftEndClearanceMm)} / R ${fmt(gs.rightEndClearanceMm)} mm</td>
+        <td class="num mono ${gs.hasOpeningCollision ? "err" : "ok"}">${fmt(gs.installationOpeningMm)} mm${gs.hasOpeningCollision ? ` (DEFICIT ${fmt(gs.openingDeficitMm)}mm)` : ""}</td>
+        <td class="mono">${esc(gs.depthAlign)} (${esc(gs.depthAlignRef)})</td>
+      </tr>`;
+    })
+    .join("");
+
+  const coverRows = pkg.studioElements.length === 0
+    ? `<tr><td colspan="7">No Assembly Studio doors or cover panels configured.</td></tr>`
+    : pkg.studioElements
+        .map((s) => `<tr>
+          <td class="bold">${esc(s.element.name)}${s.isCustomDimensions ? " [CUSTOM LOCKED]" : ""}</td>
+          <td class="mono">${s.wall.toUpperCase()} · ${esc(s.element.kind)}</td>
+          <td class="mono">${s.isDoor ? `${s.fitMode}` : esc(s.coverWidthMode ?? "cabinet-span")}</td>
+          <td class="num mono">${fmt(s.width)} × ${fmt(s.height)} × ${fmt(s.depth)}</td>
+          <td class="mono">${s.isDoor ? `Gap ${fmt(s.doorGapMm)}mm` : `L ${fmt(s.leftOverhangMm)} / R ${fmt(s.rightOverhangMm)} / F ${fmt(s.frontOverhangMm)} / B ${fmt(s.backOverhangMm)} mm`}</td>
+          <td class="mono">${esc(s.attachedParentIds.join(", ") || "—")}</td>
+          <td class="${s.clearanceCollision?.hasCollision ? "warn" : "ok"}">${s.clearanceCollision?.hasCollision ? (s.element.allowExceedOpening ? "Override Allowed" : "Overhang > Clearance") : "OK"}</td>
+        </tr>`)
+        .join("");
+
   const hwRows = pkg.hardwareNotApplicable
     ? `<tr><td colspan="4">Hardware explicitly marked Not Applicable (N/A) for this assembly.</td></tr>`
     : pkg.hardware.length === 0
@@ -1540,9 +1842,14 @@ export function buildWorkshopManualHtml(
           )
           .join("");
 
+  const missingInfoItems = validation.issues
+    .filter((i) => i.severity === "FAIL" || i.code.includes("MISSING"))
+    .map((i) => `<li class="err"><strong>[${i.severity}] ${esc(i.code)}</strong>${i.targetId ? ` (${esc(i.targetId)})` : ""}: ${esc(i.message)}<br/><em>Required correction: ${esc(i.correction ?? defaultCorrectionFor(i.code))}</em></li>`)
+    .join("");
+
   const issueRows = validation.issues.length === 0
     ? `<p class="ok">All documentation completeness checks passed.</p>`
-    : `<ul>${validation.issues.map((i) => `<li class="${i.severity === "FAIL" ? "err" : "warn"}"><strong>[${i.severity}] ${esc(i.code)}</strong>${i.targetId ? ` (${esc(i.targetId)})` : ""}: ${esc(i.message)}</li>`).join("")}</ul>`;
+    : `<ul>${validation.issues.map((i) => `<li class="${i.severity === "FAIL" ? "err" : "warn"}"><strong>[${i.severity}${i.nonBlocking ? " · NON-BLOCKING" : ""}] ${esc(i.code)}</strong>${i.targetId ? ` (${esc(i.targetId)})` : ""}: ${esc(i.message)}${i.correction ? `<br/><em>Required correction: ${esc(i.correction)}</em>` : ""}</li>`).join("")}</ul>`;
 
   const stepCards = pkg.assemblySteps
     .map(
@@ -1566,6 +1873,7 @@ export function buildWorkshopManualHtml(
   const svgSheets = pkg.drawings
     .map(
       (sh) => `<section class="sheet page-break">
+        ${pageHeaderBanner}
         <div class="sheet-wrap">${sh.svg}</div>
       </section>`,
     )
@@ -1575,17 +1883,18 @@ export function buildWorkshopManualHtml(
 <html lang="en">
 <head>
 <meta charset="utf-8"/>
-<title>${esc(pkg.assemblyName)} — ${isDraft ? "DRAFT " : ""}Workshop Assembly Manual</title>
+<title>${esc(pkg.assemblyName)} — ${isDraft ? DRAFT_BANNER_TEXT : WORKSHOP_READY_BANNER_TEXT}</title>
 <style>
   @page { size: A3 landscape; margin: 6mm; }
   * { box-sizing: border-box; }
   body { margin: 0; font-family: ${FONT_SANS}; color: #0f172a; background: #e2e8f0; }
-  .draft-banner { background: #dc2626; color: #fff; padding: 10px 16px; font-weight: 800; text-align: center; letter-spacing: 0.4px; }
-  .ready-banner { background: #0f766e; color: #fff; padding: 10px 16px; font-weight: 800; text-align: center; }
-  .page { position: relative; background: #fff; max-width: 1580px; margin: 14px auto; padding: 20px 24px; border: 1px solid #cbd5e1; page-break-after: always; overflow: hidden; }
-  .sheet { background: #fff; max-width: 1680px; margin: 14px auto; border: 1px solid #94a3b8; page-break-after: always; }
+  .draft-banner { background: #dc2626; color: #fff; padding: 8px 14px; font-weight: 900; font-size: 13px; text-align: center; letter-spacing: 0.6px; }
+  .ready-banner { background: #0f766e; color: #fff; padding: 8px 14px; font-weight: 800; font-size: 12.5px; text-align: center; letter-spacing: 0.4px; }
+  .page { position: relative; background: #fff; max-width: 1580px; margin: 14px auto; padding: 0 24px 20px; border: 1px solid #cbd5e1; page-break-after: always; overflow: hidden; }
+  .page > .draft-banner, .page > .ready-banner { margin: 0 -24px 16px; }
+  .sheet { background: #fff; max-width: 1680px; margin: 14px auto; border: 1px solid #94a3b8; page-break-after: always; overflow: hidden; }
   .sheet-wrap svg { width: 100%; height: auto; display: block; }
-  .wm { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; font-size: 132px; font-weight: 900; color: rgba(220,38,38,0.10); transform: rotate(-22deg); letter-spacing: 16px; }
+  .wm { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; font-size: 64px; font-weight: 900; color: rgba(220,38,38,0.09); transform: rotate(-20deg); letter-spacing: 6px; text-align: center; }
   h1 { margin: 0 0 6px; font-size: 26px; }
   h2 { margin: 18px 0 8px; font-size: 18px; border-bottom: 2px solid #0f172a; padding-bottom: 4px; }
   .kpi-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 12px 0; }
@@ -1620,16 +1929,16 @@ export function buildWorkshopManualHtml(
 </style>
 </head>
 <body>
-${watermarkBanner}
 <section class="page">
-  ${isDraft ? '<div class="wm">DRAFT</div>' : ""}
+  ${pageHeaderBanner}
+  ${isDraft ? `<div class="wm">${DRAFT_BANNER_TEXT}</div>` : ""}
   <h1>${esc(pkg.assemblyName)} — Workshop Assembly Manual</h1>
-  <div class="meta">Project: <strong>${esc(pkg.projectName)}</strong> (${esc(pkg.projectId)}) · Revision: <strong>${esc(pkg.revision)}</strong> · Date: <strong>${esc(pkg.dateStr)}</strong> · Walls: <strong>${pkg.occupiedWalls.map((w) => w.toUpperCase()).join(", ")}</strong></div>
+  <div class="meta">Project: <strong>${esc(pkg.projectName)}</strong> (${esc(pkg.projectId)}) · Revision: <strong>${esc(pkg.revision)}</strong> · Validation Date: <strong>${esc(pkg.dateStr)}</strong> · Signature: <strong class="mono">${esc(validation.signature || pkg.signature)}</strong> · Walls: <strong>${pkg.occupiedWalls.map((w) => w.toUpperCase()).join(", ")}</strong></div>
   <div class="kpi-row">
     <div class="kpi"><div class="k">Overall Dimensions</div><div class="v mono">${fmt(pkg.multi.roomBounds.totalW)} × ${fmt(pkg.multi.roomBounds.totalH)} × ${fmt(pkg.multi.roomBounds.totalD)} mm</div></div>
     <div class="kpi"><div class="k">Traceable Panels</div><div class="v">${pkg.panels.length}</div></div>
     <div class="kpi"><div class="k">Internal Dimensions</div><div class="v">${pkg.dimensions.length}</div></div>
-    <div class="kpi"><div class="k">Documentation Status</div><div class="v ${validation.status === "PASS" ? "ok" : validation.status === "WARNING" ? "warn" : "err"}">${validation.status}${isDraft ? " (DRAFT)" : ""}</div></div>
+    <div class="kpi"><div class="k">Documentation Status</div><div class="v ${validation.status === "PASS" ? "ok" : validation.status === "WARNING" ? "warn" : "err"}">${validation.status}${isDraft ? " (DRAFT)" : " (VALIDATED)"}</div></div>
   </div>
   <h2>2. Assembly Views (Solid / Exploded / X-Ray / With &amp; Without Doors)</h2>
   <div class="grid-2">
@@ -1638,12 +1947,24 @@ ${watermarkBanner}
     ${viewBlock("Front Elevation — WITH Doors & Covers", extraViews?.frontPng)}
     ${viewBlock("Front Elevation — WITHOUT Doors & Covers (Internal)", extraViews?.frontNoDoorsPng ?? extraViews?.xrayPng)}
   </div>
-  <h2>11. Completeness Check Summary</h2>
+  <h2>11. Completeness Check Summary${isDraft ? " &amp; Missing Information List" : ""}</h2>
+  ${isDraft && missingInfoItems ? `<h3>Missing / Failed Items Requiring Correction</h3><ul>${missingInfoItems}</ul>` : ""}
   ${issueRows}
 </section>
 
 <section class="page">
-  ${isDraft ? '<div class="wm">DRAFT</div>' : ""}
+  ${pageHeaderBanner}
+  ${isDraft ? `<div class="wm">${DRAFT_BANNER_TEXT}</div>` : ""}
+  <h2>3. Positioning, Gaps, End Clearances &amp; Installation Opening</h2>
+  <table>
+    <thead><tr><th>Wall</th><th>Cabinet Widths</th><th>Internal Gaps (Per Boundary)</th><th>Cabinet Span</th><th>End Clearances (L / R)</th><th>Installation Opening</th><th>Depth Align / Ref</th></tr></thead>
+    <tbody>${gapRows}</tbody>
+  </table>
+  <h2>4. Doors &amp; Cover Panels (Sizing Mode &amp; Overhangs)</h2>
+  <table>
+    <thead><tr><th>Element</th><th>Wall / Kind</th><th>Sizing Mode</th><th>W × H × D (mm)</th><th>Gaps / Overhangs (L/R/F/B)</th><th>Parent Cabinets</th><th>Clearance Status</th></tr></thead>
+    <tbody>${coverRows}</tbody>
+  </table>
   <h2>5. Complete Panel Identification Schedule (100% Traceable to Cut List)</h2>
   <table>
     <thead><tr><th>Panel ID</th><th>Cab</th><th>Component</th><th>Qty</th><th>L × W × T (mm)</th><th>Material</th><th>Edge Banding</th><th>Orientation</th></tr></thead>
@@ -1657,7 +1978,8 @@ ${watermarkBanner}
 </section>
 
 <section class="page">
-  ${isDraft ? '<div class="wm">DRAFT</div>' : ""}
+  ${pageHeaderBanner}
+  ${isDraft ? `<div class="wm">${DRAFT_BANNER_TEXT}</div>` : ""}
   <h2>7. Step-by-Step Assembly Instructions</h2>
   <div class="steps">${stepCards}</div>
   <h2>12. Final Workshop Verification Checklist</h2>
@@ -1665,11 +1987,13 @@ ${watermarkBanner}
     <div class="chk">☐ Verify overall width (${fmt(pkg.multi.roomBounds.totalW)} mm)</div>
     <div class="chk">☐ Verify overall height (${fmt(pkg.multi.roomBounds.totalH)} mm)</div>
     <div class="chk">☐ Verify overall depth (${fmt(pkg.multi.roomBounds.totalD)} mm)</div>
+    <div class="chk">☐ Verify cabinet span vs installation opening &amp; L/R end clearances</div>
+    <div class="chk">☐ Verify internal gaps per boundary match Positioning Schedule</div>
     <div class="chk">☐ Verify carcass squareness &amp; bottom panel seating</div>
     <div class="chk">☐ Verify shelf-to-shelf &amp; divider-to-divider clearances</div>
     <div class="chk">☐ Verify drawer openings &amp; slide clearances</div>
     <div class="chk">☐ Verify door front-plane alignment &amp; reveals</div>
-    <div class="chk">☐ Verify cover overhangs, reveals &amp; custom sizes</div>
+    <div class="chk">☐ Verify cover overhangs (L/R/F/B), reveals &amp; custom locks</div>
     <div class="chk">☐ Verify all ${pkg.panels.length} panel IDs accounted for</div>
   </div>
 </section>

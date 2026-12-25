@@ -2384,6 +2384,9 @@ export class CabinetViewer {
   private xrayEnabled = false;
   private xrayOpacity = 0.14;
   private xrayShowDoors = true;
+  private xrayTransparentDoors = true;
+  private xrayTransparentOuterPanels = true;
+  private xrayShowInternals = true;
   private xrayBackups: { mesh: THREE.Mesh; mat: THREE.Material | THREE.Material[]; vis: boolean; renderOrder: number }[] = [];
   private xrayEdges: THREE.LineSegments[] = [];
   private xrayMats: THREE.Material[] = [];
@@ -3200,11 +3203,20 @@ export class CabinetViewer {
     const doorShellMat = new THREE.MeshStandardMaterial({
       color: isDark ? "#38bdf8" : "#0284c7",
       transparent: true,
-      opacity: Math.min(opacity * 0.9, 0.28),
+      opacity: Math.min(opacity * 0.9, 0.24),
       depthWrite: false,
       roughness: 0.3,
       metalness: 0.05,
       side: THREE.FrontSide,
+    });
+    const studioDoorGlassMat = new THREE.MeshStandardMaterial({
+      color: isDark ? "#7dd3fc" : "#0ea5e9",
+      transparent: true,
+      opacity: Math.min(opacity * 0.55, 0.14),
+      depthWrite: false,
+      roughness: 0.12,
+      metalness: 0.05,
+      side: THREE.DoubleSide,
     });
     const edgeColor = isDark ? "#bae6fd" : "#0f172a";
     const edgeMat = new THREE.LineBasicMaterial({
@@ -3219,7 +3231,7 @@ export class CabinetViewer {
       opacity: isDark ? 0.58 : 0.46,
       depthWrite: false,
     });
-    this.xrayMats.push(carcassShellMat, doorShellMat, edgeMat, doorEdgeMat);
+    this.xrayMats.push(carcassShellMat, doorShellMat, studioDoorGlassMat, edgeMat, doorEdgeMat);
 
     for (const b of this.built) {
       const W = Math.max(1, b.width);
@@ -3228,35 +3240,107 @@ export class CabinetViewer {
         const mesh = o as THREE.Mesh;
         if (!mesh.isMesh) return;
         const tag = mesh.userData?.tag as Tag | undefined;
-        if (!tag || tag === "panel") return;
+        const isDoorOrHandle =
+          tag === "door" ||
+          tag === "handle" ||
+          Boolean(mesh.userData?.isMdfDoor || mesh.userData?.isMdfDoorVisual || mesh.userData?.isGlassDoor || mesh.userData?.isStudioDoor);
+        if (!tag && !isDoorOrHandle) return;
+        if (tag === "panel") return;
 
-        // Keep shelves, drawers, and inner dividers 100% solid & opaque so overlapping
-        // transparent outer panels never obscure internal construction.
-        if (this.isInternalXrayMesh(mesh, W, H)) {
+        // Keep shelves, drawers, and inner dividers 100% solid & opaque (unless user hides internals)
+        if (!isDoorOrHandle && this.isInternalXrayMesh(mesh, W, H)) {
           this.xrayBackups.push({ mesh, mat: mesh.material, vis: mesh.visible, renderOrder: mesh.renderOrder });
+          mesh.visible = this.xrayShowInternals;
           mesh.renderOrder = 1;
           return;
         }
 
-        const isDoorOrHandle = tag === "door" || tag === "handle";
         this.xrayBackups.push({ mesh, mat: mesh.material, vis: mesh.visible, renderOrder: mesh.renderOrder });
-        if (!this.xrayShowDoors && isDoorOrHandle) {
-          mesh.visible = false;
-          return;
-        }
-
-        if (tag === "handle") {
-          mesh.material = doorShellMat;
+        if (isDoorOrHandle) {
+          if (!this.xrayShowDoors) {
+            mesh.visible = false;
+            return;
+          }
+          if (!this.xrayTransparentDoors) {
+            mesh.renderOrder = 3;
+            return;
+          }
+          if (tag === "handle") {
+            mesh.material = doorShellMat;
+            mesh.renderOrder = 3;
+            return;
+          }
+          mesh.material = mesh.userData?.isGlassDoor ? studioDoorGlassMat : doorShellMat;
           mesh.renderOrder = 3;
+          if (mesh.geometry) {
+            const edgesGeo = new THREE.EdgesGeometry(mesh.geometry, 25);
+            const line = new THREE.LineSegments(edgesGeo, doorEdgeMat);
+            line.raycast = () => {};
+            line.renderOrder = 10;
+            mesh.add(line);
+            this.xrayEdges.push(line);
+          }
           return;
         }
 
-        mesh.material = tag === "door" ? doorShellMat : carcassShellMat;
+        if (!this.xrayTransparentOuterPanels) {
+          mesh.renderOrder = 2;
+          return;
+        }
+
+        mesh.material = carcassShellMat;
         mesh.renderOrder = 2;
 
         if (mesh.geometry) {
           const edgesGeo = new THREE.EdgesGeometry(mesh.geometry, 25);
-          const line = new THREE.LineSegments(edgesGeo, tag === "door" ? doorEdgeMat : edgeMat);
+          const line = new THREE.LineSegments(edgesGeo, edgeMat);
+          line.raycast = () => {};
+          line.renderOrder = 10;
+          mesh.add(line);
+          this.xrayEdges.push(line);
+        }
+      });
+    }
+
+    // Apply X-Ray pass across ALL Assembly-level Studio doors & decorative covers
+    if (this.studioElementsGroup.children.length > 0) {
+      this.studioElementsGroup.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        const isStudioDoor = Boolean(mesh.userData?.isStudioDoor);
+        const isStudioGlass = Boolean(mesh.userData?.isStudioGlass);
+        this.xrayBackups.push({ mesh, mat: mesh.material, vis: mesh.visible, renderOrder: mesh.renderOrder });
+        if (isStudioDoor) {
+          if (!this.xrayShowDoors) {
+            mesh.visible = false;
+            return;
+          }
+          if (!this.xrayTransparentDoors) {
+            mesh.renderOrder = 3;
+            return;
+          }
+          mesh.material = isStudioGlass ? studioDoorGlassMat : doorShellMat;
+          mesh.renderOrder = 3;
+          if (mesh.geometry && !isStudioGlass) {
+            const edgesGeo = new THREE.EdgesGeometry(mesh.geometry, 25);
+            const line = new THREE.LineSegments(edgesGeo, doorEdgeMat);
+            line.raycast = () => {};
+            line.renderOrder = 10;
+            mesh.add(line);
+            this.xrayEdges.push(line);
+          }
+          return;
+        }
+        // Studio covers/fillers act as outer shell panels in X-Ray
+        if (!this.xrayTransparentOuterPanels) {
+          mesh.renderOrder = 2;
+          return;
+        }
+        mesh.material = carcassShellMat;
+        mesh.renderOrder = 2;
+        if (mesh.geometry) {
+          const edgesGeo = new THREE.EdgesGeometry(mesh.geometry, 25);
+          const line = new THREE.LineSegments(edgesGeo, edgeMat);
           line.raycast = () => {};
           line.renderOrder = 10;
           mesh.add(line);
@@ -3267,23 +3351,40 @@ export class CabinetViewer {
   }
 
   /**
-   * Toggle two-pass X-Ray mode: translucent outer carcass/doors/back/kick with crisp
-   * edge outlines while keeping internal shelves, drawers, and dividers fully opaque.
+   * Toggle multi-layer X-Ray mode across both cabinet carcass/doors AND Studio presentation elements.
    */
-  setXray(opts: { enabled: boolean; opacity?: number; showDoors?: boolean }) {
+  setXray(opts: {
+    enabled: boolean;
+    opacity?: number;
+    showDoors?: boolean;
+    transparentDoors?: boolean;
+    transparentOuterPanels?: boolean;
+    showInternals?: boolean;
+  }) {
     const nextEnabled = !!opts.enabled;
     const nextOpacity = opts.opacity !== undefined ? THREE.MathUtils.clamp(opts.opacity, 0.04, 0.55) : this.xrayOpacity;
     const nextShowDoors = opts.showDoors !== undefined ? !!opts.showDoors : this.xrayShowDoors;
+    const nextTransparentDoors =
+      opts.transparentDoors !== undefined ? !!opts.transparentDoors : this.xrayTransparentDoors;
+    const nextTransparentOuterPanels =
+      opts.transparentOuterPanels !== undefined ? !!opts.transparentOuterPanels : this.xrayTransparentOuterPanels;
+    const nextShowInternals = opts.showInternals !== undefined ? !!opts.showInternals : this.xrayShowInternals;
     if (
       nextEnabled === this.xrayEnabled &&
       Math.abs(nextOpacity - this.xrayOpacity) < 0.001 &&
-      nextShowDoors === this.xrayShowDoors
+      nextShowDoors === this.xrayShowDoors &&
+      nextTransparentDoors === this.xrayTransparentDoors &&
+      nextTransparentOuterPanels === this.xrayTransparentOuterPanels &&
+      nextShowInternals === this.xrayShowInternals
     ) {
       return;
     }
     this.xrayEnabled = nextEnabled;
     this.xrayOpacity = nextOpacity;
     this.xrayShowDoors = nextShowDoors;
+    this.xrayTransparentDoors = nextTransparentDoors;
+    this.xrayTransparentOuterPanels = nextTransparentOuterPanels;
+    this.xrayShowInternals = nextShowInternals;
     this.applyXrayInternal();
     this.requestRender();
   }
@@ -3570,6 +3671,8 @@ export class CabinetViewer {
       wallGroup.userData.studioHeightMm = s.height;
       wallGroup.userData.studioDepthMm = s.depth;
       wallGroup.userData.studioBasePos = wallGroup.position.clone();
+      wallGroup.userData.studioParentIds = s.attachedParentIds ?? el.targetCabinetIds;
+      wallGroup.userData.attachedParentInstanceKeys = s.attachedParentInstanceKeys ?? el.targetCabinetIds;
 
       const wM = s.width * mm;
       const hM = s.height * mm;
@@ -3596,28 +3699,42 @@ export class CabinetViewer {
           const zShift = el.kind === "sliding-door" && i % 2 === 1 ? dM + 0.008 : 0;
           const effLw = Math.max(0.04, lw - gapM);
           const cx = lw * i + lw / 2;
+          const leafParentKey = s.leafParentInstanceKeys?.[i] ?? s.attachedParentInstanceKeys?.[0] ?? "";
+          const leafGrp = new THREE.Group();
+          leafGrp.position.set(cx, 0, dM / 2 + zShift);
+          leafGrp.userData.isStudioDoor = true;
+          leafGrp.userData.isStudioDoorLeaf = true;
+          leafGrp.userData.visualOnly = true;
+          leafGrp.userData.parentInstanceKey = leafParentKey;
+          leafGrp.userData.studioParentIds = s.attachedParentIds ?? el.targetCabinetIds;
+          leafGrp.userData.studioBaseLeafPos = leafGrp.position.clone();
+
           const pane = new THREE.Mesh(
             new THREE.BoxGeometry(Math.max(0.02, effLw - fw * 2), Math.max(0.02, hM - fw * 2), 0.006),
             gMat,
           );
-          pane.position.set(cx, hM / 2, dM / 2 + zShift);
+          pane.position.set(0, hM / 2, 0);
           pane.renderOrder = 4;
           pane.userData.isStudioDoor = true;
+          pane.userData.isStudioGlass = true;
           pane.userData.visualOnly = true;
-          wallGroup.add(pane);
+          pane.userData.parentInstanceKey = leafParentKey;
+          leafGrp.add(pane);
           const bars: [number, number, number, number][] = [
-            [effLw, fw, cx, hM - fw / 2],
-            [effLw, fw, cx, fw / 2],
-            [fw, Math.max(0.02, hM - fw * 2), cx - effLw / 2 + fw / 2, hM / 2],
-            [fw, Math.max(0.02, hM - fw * 2), cx + effLw / 2 - fw / 2, hM / 2],
+            [effLw, fw, 0, hM - fw / 2],
+            [effLw, fw, 0, fw / 2],
+            [fw, Math.max(0.02, hM - fw * 2), -effLw / 2 + fw / 2, hM / 2],
+            [fw, Math.max(0.02, hM - fw * 2), effLw / 2 - fw / 2, hM / 2],
           ];
           for (const [bw, bh, bx, by] of bars) {
             const bMesh = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, dM), fMat);
-            bMesh.position.set(bx, by, dM / 2 + zShift);
+            bMesh.position.set(bx, by, 0);
             bMesh.userData.isStudioDoor = true;
             bMesh.userData.visualOnly = true;
-            wallGroup.add(bMesh);
+            bMesh.userData.parentInstanceKey = leafParentKey;
+            leafGrp.add(bMesh);
           }
+          wallGroup.add(leafGrp);
         }
       } else if (s.isDoor) {
         const leaves = Math.max(1, s.panelCount ?? el.doorCount ?? Math.max(1, Math.round(s.width / 500)));
@@ -3634,16 +3751,22 @@ export class CabinetViewer {
         for (let i = 0; i < leaves; i++) {
           const zShiftMm = el.kind === "sliding-door" && i % 2 === 1 ? s.depth + 8 : 0;
           const cxMm = lwMm * i + lwMm / 2;
+          const leafParentKey = s.leafParentInstanceKeys?.[i] ?? s.attachedParentInstanceKeys?.[0] ?? "";
           const leafGrp = new THREE.Group();
           leafGrp.scale.setScalar(mm);
           leafGrp.position.set(cxMm * mm, 0, (s.depth / 2 + zShiftMm) * mm);
           leafGrp.userData.isStudioDoor = true;
+          leafGrp.userData.isStudioDoorLeaf = true;
           leafGrp.userData.visualOnly = true;
+          leafGrp.userData.parentInstanceKey = leafParentKey;
+          leafGrp.userData.studioParentIds = s.attachedParentIds ?? el.targetCabinetIds;
+          leafGrp.userData.studioBaseLeafPos = leafGrp.position.clone();
 
           const leafMesh = new THREE.Mesh(new THREE.BoxGeometry(leafWMm, leafHMm, s.depth), mat);
           leafMesh.position.set(0, leafHMm / 2, 0);
           leafMesh.userData.isStudioDoor = true;
           leafMesh.userData.visualOnly = true;
+          leafMesh.userData.parentInstanceKey = leafParentKey;
           leafGrp.add(leafMesh);
 
           if (effectiveStyle === "engraved-mdf") {
@@ -3664,7 +3787,13 @@ export class CabinetViewer {
               0,
               true,
             );
-            if (engGrp) leafGrp.add(engGrp);
+            if (engGrp) {
+              engGrp.traverse((ch) => {
+                ch.userData.isStudioDoor = true;
+                ch.userData.parentInstanceKey = leafParentKey;
+              });
+              leafGrp.add(engGrp);
+            }
           } else if (effectiveStyle === "finger-pull-mdf") {
             const leafSide: "left" | "right" = leaves === 1 ? "right" : i % 2 === 0 ? "right" : "left";
             const reqLen = el.handleLengthMm ?? 400;
@@ -3689,6 +3818,10 @@ export class CabinetViewer {
               finish: el.handleFinish ?? "match",
               isStudioDoor: true,
             });
+            pullGrp.traverse((ch) => {
+              ch.userData.isStudioDoor = true;
+              ch.userData.parentInstanceKey = leafParentKey;
+            });
             leafGrp.add(pullGrp);
           }
           wallGroup.add(leafGrp);
@@ -3710,8 +3843,14 @@ export class CabinetViewer {
     }
     this.applyReplacedCabinetDoors();
     this.applyHideMdfDoorsInternal();
+    if (this.assemblyExplode > 0.01) {
+      this.applyAssemblyExplodeInternal();
+    }
     if (this.explodedK > 0.01) {
       this.applyExplodedPositions(this.explodedK);
+    }
+    if (this.xrayEnabled) {
+      this.applyXrayInternal();
     }
     this.requestRender();
   }
@@ -3742,10 +3881,17 @@ export class CabinetViewer {
     const centerZ = (minZ + maxZ) / 2;
     const k = THREE.MathUtils.clamp(this.assemblyExplode, 0, 1);
 
-    for (const b of this.built) {
+    const deltaByCabId = new Map<string, THREE.Vector3>();
+    for (let i = 0; i < this.built.length; i++) {
+      const b = this.built[i];
+      const cabId = this.lastDimsData[i]?.cab?.id ?? "";
+      const baseId = cabId.includes("#") ? cabId.split("#")[0] : cabId;
       const bp = b.group.userData.asmBasePos as THREE.Vector3;
       if (k <= 0.001) {
         b.group.position.copy(bp);
+        const zero = new THREE.Vector3(0, 0, 0);
+        if (cabId) deltaByCabId.set(cabId, zero);
+        if (baseId && !deltaByCabId.has(baseId)) deltaByCabId.set(baseId, zero);
         continue;
       }
       const cx = bp.x + (b.width * 0.001) / 2;
@@ -3758,6 +3904,57 @@ export class CabinetViewer {
       const spreadY = Math.max(0, dy * 0.52 * k + (dy > 0.05 ? 0.14 * k : 0));
       const spreadZ = dz * 0.48 * k + (dy > 0.05 ? 0.1 * k : 0);
       b.group.position.set(bp.x + spreadX, bp.y + spreadY, bp.z + spreadZ);
+      const dVec = new THREE.Vector3(spreadX, spreadY, spreadZ);
+      if (cabId) deltaByCabId.set(cabId, dVec);
+      if (baseId && !deltaByCabId.has(baseId)) deltaByCabId.set(baseId, dVec);
+    }
+
+    // Move attached Studio doors (splitting spanning door leaves onto their parent cabinets!)
+    // and move covers/fillers with the mean displacement of their attached parent cabinet group.
+    const yAxis = new THREE.Vector3(0, 1, 0);
+    for (const child of this.studioElementsGroup.children) {
+      const grp = child as THREE.Group;
+      const bp = grp.userData?.studioBasePos as THREE.Vector3 | undefined;
+      if (!bp) continue;
+      if (grp.userData?.isStudioDoor) {
+        grp.position.copy(bp);
+        grp.children.forEach((leafObj) => {
+          const leaf = leafObj as THREE.Group;
+          const baseLeafPos = leaf.userData?.studioBaseLeafPos as THREE.Vector3 | undefined;
+          if (!baseLeafPos) return;
+          if (k <= 0.001) {
+            leaf.position.copy(baseLeafPos);
+            return;
+          }
+          const parentKey = String(leaf.userData?.parentInstanceKey ?? "");
+          const baseParent = parentKey.includes("#") ? parentKey.split("#")[0] : parentKey;
+          const worldDelta = deltaByCabId.get(parentKey) ?? deltaByCabId.get(baseParent);
+          if (!worldDelta) {
+            leaf.position.copy(baseLeafPos);
+            return;
+          }
+          const localDelta = worldDelta.clone().applyAxisAngle(yAxis, -grp.rotation.y);
+          leaf.position.copy(baseLeafPos).add(localDelta);
+        });
+      } else {
+        if (k <= 0.001) {
+          grp.position.copy(bp);
+          continue;
+        }
+        const parentKeys = (grp.userData?.attachedParentInstanceKeys as string[] | undefined) ?? [];
+        const matchedDeltas = parentKeys
+          .map((pk) => deltaByCabId.get(pk) ?? deltaByCabId.get(pk.includes("#") ? pk.split("#")[0] : pk))
+          .filter((d): d is THREE.Vector3 => Boolean(d));
+        if (matchedDeltas.length > 0) {
+          const avg = new THREE.Vector3(0, 0, 0);
+          matchedDeltas.forEach((d) => avg.add(d));
+          avg.divideScalar(matchedDeltas.length);
+          const extraLift = grp.userData?.studioKind === "top-cover" ? 0.12 * k : grp.userData?.studioKind === "bottom-cover" ? -0.06 * k : 0;
+          grp.position.set(bp.x + avg.x, Math.max(0, bp.y + avg.y + extraLift), bp.z + avg.z);
+        } else {
+          grp.position.copy(bp);
+        }
+      }
     }
   }
 
@@ -4700,8 +4897,15 @@ export class CabinetViewer {
       const grp = child as THREE.Group;
       const bp = grp.userData?.studioBasePos as THREE.Vector3 | undefined;
       if (!bp) return;
+      if (grp.userData?.isStudioDoor && this.assemblyExplode <= 0.001) {
+        grp.children.forEach((leafObj) => {
+          const leaf = leafObj as THREE.Group;
+          const baseLeafPos = leaf.userData?.studioBaseLeafPos as THREE.Vector3 | undefined;
+          if (baseLeafPos) leaf.position.copy(baseLeafPos);
+        });
+      }
       if (k <= 0.001) {
-        grp.position.copy(bp);
+        if (this.assemblyExplode <= 0.001) grp.position.copy(bp);
         return;
       }
       const kind = String(grp.userData?.studioKind ?? "");

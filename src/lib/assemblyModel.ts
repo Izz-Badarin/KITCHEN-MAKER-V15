@@ -173,10 +173,29 @@ export interface SolvedAssembly {
   rowHeights: number[];
   rowStarts: number[];
   colGapMm: number;
+  /** Resolved per-boundary horizontal gaps (length = max(0, colCount - 1)). */
+  colGapsResolved: number[];
+  /** Independent left wall end clearance outside the occupied cabinet span (mm). */
+  leftEndClearanceMm: number;
+  /** Independent right wall end clearance outside the occupied cabinet span (mm). */
+  rightEndClearanceMm: number;
+  /** Sum of placed cabinet widths along the wall excluding gaps (mm). */
+  totalCabinetWidthsMm: number;
+  /** Sum of internal gaps between placed cabinets along the wall (mm). */
+  totalInternalGapsMm: number;
+  /** Occupied cabinet span = totalCabinetWidths + totalInternalGaps (maxX - minX) (mm). */
+  occupiedSpanMm: number;
+  /** Required or explicit installation opening width (mm). */
+  installationOpeningMm: number;
+  /** True when user entered an explicit opening narrower than occupiedSpanMm. */
+  hasOpeningCollision: boolean;
+  /** Deficit in mm when explicit opening is narrower than occupiedSpanMm (0 when valid). */
+  openingDeficitMm: number;
   defaultRowGapMm: number;
   columnAlign: GridColumnAlign;
   depthAlign: AssemblyDepthAlign;
   depthAlignRef: DepthAlignReference;
+  depthAlignRefCabinetId?: string;
   customDepthOffsetMm: number;
   preserveEmptyCells: boolean;
   emptySlots: Array<{ row: number; col: number; x: number; y: number; w: number; h: number }>;
@@ -836,6 +855,13 @@ export function extractCabinetAssemblyGeometry(cab: Cabinet, S: Settings): Extra
  * 4. FULL ASSEMBLY SOLVER (SPANNING, EMPTY CELLS, ALIGNMENT, NEIGHBORS)
  * ============================================================================ */
 
+export function getColGapMm(run: Pick<CabinetRun, "colGapMm" | "colGapsMm">, leftColIndex: number): number {
+  const override = run.colGapsMm?.[leftColIndex];
+  if (typeof override === "number" && Number.isFinite(override)) return Math.max(0, Math.round(override));
+  const def = typeof run.colGapMm === "number" && Number.isFinite(run.colGapMm) ? run.colGapMm : 0;
+  return Math.max(0, Math.round(def));
+}
+
 export function solveAssembly(
   run: CabinetRun,
   cabinets: Cabinet[],
@@ -846,13 +872,23 @@ export function solveAssembly(
   const colGap = typeof run.colGapMm === "number" && Number.isFinite(run.colGapMm)
     ? Math.max(0, Math.round(run.colGapMm))
     : 0;
+  const leftEndClearanceMm = typeof run.leftEndClearanceMm === "number" && Number.isFinite(run.leftEndClearanceMm)
+    ? Math.max(0, Math.round(run.leftEndClearanceMm))
+    : 0;
+  const rightEndClearanceMm = typeof run.rightEndClearanceMm === "number" && Number.isFinite(run.rightEndClearanceMm)
+    ? Math.max(0, Math.round(run.rightEndClearanceMm))
+    : 0;
+  const explicitOpening =
+    typeof run.installationOpeningMm === "number" && Number.isFinite(run.installationOpeningMm) && run.installationOpeningMm > 0
+      ? Math.round(run.installationOpeningMm)
+      : undefined;
   const defRowGap = typeof run.defaultRowGapMm === "number" && Number.isFinite(run.defaultRowGapMm)
     ? Math.max(0, Math.round(run.defaultRowGapMm))
     : 0;
   const colAlign: GridColumnAlign = run.columnAlign ?? "left";
   const depthAlign: AssemblyDepthAlign = run.depthAlign ?? "back";
   const depthAlignRef: DepthAlignReference =
-    run.depthAlignRef ?? (depthAlign === "front" ? "assembly-front" : "assembly-back");
+    run.depthAlignRef ?? (depthAlign === "front" || depthAlign === "door-front" ? "assembly-front" : "assembly-back");
   const expandQty = run.expandQuantities !== false;
   const qtyGap = typeof run.quantitySpacingMm === "number" && Number.isFinite(run.quantitySpacingMm)
     ? Math.max(0, Math.round(run.quantitySpacingMm))
@@ -879,6 +915,15 @@ export function solveAssembly(
       rowHeights: [],
       rowStarts: [],
       colGapMm: colGap,
+      colGapsResolved: [],
+      leftEndClearanceMm,
+      rightEndClearanceMm,
+      totalCabinetWidthsMm: 0,
+      totalInternalGapsMm: 0,
+      occupiedSpanMm: 0,
+      installationOpeningMm: explicitOpening ?? leftEndClearanceMm + rightEndClearanceMm,
+      hasOpeningCollision: false,
+      openingDeficitMm: 0,
       defaultRowGapMm: defRowGap,
       columnAlign: colAlign,
       depthAlign,
@@ -964,7 +1009,10 @@ export function solveAssembly(
     const cab = cabById.get(cell.cabinetId);
     if (!cab) continue;
     const cabW = Math.max(1, Math.round(cab.width));
-    const internalGaps = (cell.colSpan - 1) * colGap;
+    let internalGaps = 0;
+    for (let c = cell.col; c < cell.col + cell.colSpan - 1; c++) {
+      internalGaps += getColGapMm(run, c);
+    }
     let sum = 0;
     for (let c = cell.col; c < cell.col + cell.colSpan; c++) sum += colWidths[c];
     const targetSum = Math.max(0, cabW - internalGaps);
@@ -989,7 +1037,7 @@ export function solveAssembly(
     }
   }
 
-  // Compute column X starts (honoring quantitySpacingMm between sibling qty instances!)
+  // Compute column X starts (honoring uneven per-boundary colGapsMm and quantitySpacingMm!)
   const isSiblingQtyBoundary = (colIdx: number): boolean => {
     const a = expandedCells.find((c) => c.col + c.colSpan - 1 === colIdx && c.instanceCount > 1);
     if (!a) return false;
@@ -997,13 +1045,18 @@ export function solveAssembly(
       (b) => b.cabinetId === a.cabinetId && b.row === a.row && b.col === colIdx + 1 && b.instanceIndex === a.instanceIndex + 1,
     );
   };
+  const colGapsResolved: number[] = [];
   const colStarts = Array.from({ length: colCount }, () => 0);
   let cursorX = 0;
   for (let c = 0; c < colCount; c++) {
     colStarts[c] = cursorX;
     if (colWidths[c] > 0) {
-      const gapAfter = c < colCount - 1 ? (isSiblingQtyBoundary(c) ? qtyGap : colGap) : 0;
+      const hasMoreVisibleCols = c < colCount - 1 && colWidths.slice(c + 1).some((w) => w > 0);
+      const gapAfter = hasMoreVisibleCols ? (isSiblingQtyBoundary(c) ? qtyGap : getColGapMm(run, c)) : 0;
+      if (c < colCount - 1) colGapsResolved.push(gapAfter);
       cursorX += colWidths[c] + gapAfter;
+    } else if (c < colCount - 1) {
+      colGapsResolved.push(0);
     }
   }
 
@@ -1098,11 +1151,46 @@ export function solveAssembly(
     tagByKey.set(cell.instanceKey, cell.instanceCount > 1 ? `${baseTag}${cell.instanceIndex + 1}` : baseTag);
   });
 
-  // Pre-compute Z offsets honoring BOTH depthAlign AND depthAlignRef!
+  // Pre-extract geometry once so door-front alignment knows exact door thickness & overlay gap
+  const geomByCabId = new Map<string, ExtractedCabinetGeometry>();
+  for (const cell of orderedCells) {
+    if (!geomByCabId.has(cell.cabinetId)) {
+      const cab = cabById.get(cell.cabinetId);
+      if (cab) geomByCabId.set(cell.cabinetId, extractCabinetAssemblyGeometry(cab, S));
+    }
+  }
+  const defaultDoorGapMm = Number.isFinite(S.doorGap) ? Math.max(0, S.doorGap) : 2;
+  const doorFrontProjectionOf = (cab: Cabinet): number => {
+    // Check if an active Studio door overrides front thickness/gap for this cabinet
+    const activeStudioDoor = (run.studioElements ?? []).find(
+      (el) =>
+        el.visible !== false &&
+        (el.kind === "hinged-door" || el.kind === "sliding-door" || el.kind === "black-frame-glass") &&
+        (el.targetCabinetIds.length === 0 || el.targetCabinetIds.includes(cab.id)),
+    );
+    if (activeStudioDoor) {
+      const sThk = Math.max(4, Math.min(60, activeStudioDoor.thicknessMm ?? 18));
+      const sGap = Number.isFinite(activeStudioDoor.doorGapMm) ? Math.max(0, activeStudioDoor.doorGapMm!) : defaultDoorGapMm;
+      const fitMode = activeStudioDoor.fitMode ?? "overlay";
+      const slidingExtra = activeStudioDoor.kind === "sliding-door" ? sThk + 8 : 0;
+      return fitMode === "inset" ? 0 : sGap + sThk + slidingExtra;
+    }
+    const g = geomByCabId.get(cab.id);
+    const hasFront = Boolean(g && (g.doors.length > 0 || g.drawers.length > 0));
+    if (!hasFront) return 0;
+    const fThk = appliedFrontThickness(cab, S) || g?.frontThk || 0;
+    return fThk > 0 ? defaultDoorGapMm + fThk : 0;
+  };
+  const maxDoorFrontExtent = orderedCells.reduce((m, cell) => {
+    const cab = cabById.get(cell.cabinetId);
+    if (!cab) return m;
+    return Math.max(m, Math.max(1, Math.round(cab.depth)) + doorFrontProjectionOf(cab));
+  }, 0);
+
+  // Pre-compute Z offsets honoring ALL 4 depthAlign modes & ALL 5 depthAlignRef references!
   const zByKey = new Map<string, number>();
-  const resolveBaseRef = (cell: ExpandedCell): { refZ: number; refD: number } => {
+  const resolveBaseRef = (cell: ExpandedCell): { refZ: number; refD: number; refDoorFrontAbs: number } => {
     if (depthAlignRef === "column-bottom") {
-      // Find lowest row cabinet occupying any overlapping column
       let bottomCell: ExpandedCell | null = null;
       for (const cand of orderedCells) {
         if (cand.col < cell.col + cell.colSpan && cand.col + cand.colSpan > cell.col) {
@@ -1112,28 +1200,25 @@ export function solveAssembly(
       if (bottomCell) {
         const bCab = cabById.get(bottomCell.cabinetId)!;
         const bD = Math.max(1, Math.round(bCab.depth));
-        const bZ = zByKey.get(bottomCell.instanceKey) ?? (depthAlign === "front" ? 0 : 0);
-        return { refZ: bZ, refD: bD };
+        const bZ = zByKey.get(bottomCell.instanceKey) ?? 0;
+        return { refZ: bZ, refD: bD, refDoorFrontAbs: bZ + bD + doorFrontProjectionOf(bCab) };
       }
     }
-    if (depthAlignRef === "adjacent") {
+    if (depthAlignRef === "adjacent" || depthAlignRef === "selected-ref") {
       const targetId = run.depthAlignRefCabinetId;
       const adj =
         (targetId ? orderedCells.find((c) => c.cabinetId === targetId) : null) ??
-        slotToCell.get(`${cell.row}:${cell.col - 1}`) ??
-        slotToCell.get(`${cell.row}:${cell.col + cell.colSpan}`) ??
-        null;
+        (depthAlignRef === "adjacent"
+          ? slotToCell.get(`${cell.row}:${cell.col - 1}`) ?? slotToCell.get(`${cell.row}:${cell.col + cell.colSpan}`) ?? null
+          : null);
       if (adj && adj.instanceKey !== cell.instanceKey) {
         const aCab = cabById.get(adj.cabinetId)!;
         const aD = Math.max(1, Math.round(aCab.depth));
         const aZ = zByKey.get(adj.instanceKey) ?? 0;
-        return { refZ: aZ, refD: aD };
+        return { refZ: aZ, refD: aD, refDoorFrontAbs: aZ + aD + doorFrontProjectionOf(aCab) };
       }
     }
-    if (depthAlignRef === "assembly-front") {
-      return { refZ: 0, refD: maxDepth };
-    }
-    return { refZ: 0, refD: maxDepth };
+    return { refZ: 0, refD: maxDepth, refDoorFrontAbs: maxDoorFrontExtent };
   };
 
   // Pass 1: anchor row 0 and reference cabinet first so stacked/adjacent units align deterministically
@@ -1146,36 +1231,48 @@ export function solveAssembly(
   for (const cell of depthOrder) {
     const cab = cabById.get(cell.cabinetId)!;
     const cabD = Math.max(1, Math.round(cab.depth));
+    const doorProj = doorFrontProjectionOf(cab);
     const customZ = run.depthOffsetsByCabinetId?.[cell.cabinetId] ?? run.customDepthOffsetMm ?? 0;
     const isBottomInCol = depthAlignRef === "column-bottom" && !orderedCells.some(
       (c) => c.row < cell.row && c.col < cell.col + cell.colSpan && c.col + c.colSpan > cell.col,
     );
-    const isAdjacentRef =
-      depthAlignRef === "adjacent" &&
+    const isExplicitRef =
+      (depthAlignRef === "adjacent" || depthAlignRef === "selected-ref") &&
       Boolean(run.depthAlignRefCabinetId && cell.cabinetId === run.depthAlignRefCabinetId);
     const selfOverrideZ = run.depthOffsetsByCabinetId?.[cell.cabinetId];
     if (depthAlign === "offset") {
-      if (isBottomInCol || isAdjacentRef) {
-        zByKey.set(cell.instanceKey, Math.round(selfOverrideZ ?? 0));
+      if (isBottomInCol || isExplicitRef) {
+        zByKey.set(cell.instanceKey, selfOverrideZ ?? 0);
       } else if (depthAlignRef === "assembly-back" || depthAlignRef === "assembly-front") {
-        zByKey.set(cell.instanceKey, Math.round(customZ));
+        zByKey.set(cell.instanceKey, customZ);
       } else {
         const { refZ } = resolveBaseRef(cell);
-        zByKey.set(cell.instanceKey, Math.round(refZ + customZ));
+        zByKey.set(cell.instanceKey, refZ + customZ);
+      }
+    } else if (depthAlign === "door-front") {
+      if (isBottomInCol || isExplicitRef) {
+        zByKey.set(cell.instanceKey, 0);
+      } else {
+        const { refDoorFrontAbs } = resolveBaseRef(cell);
+        // Align visible outer door faces within <= 0.1 mm (keep exact floating-point precision)
+        zByKey.set(cell.instanceKey, Math.round((refDoorFrontAbs - (cabD + doorProj)) * 100) / 100);
       }
     } else if (depthAlign === "front") {
-      const { refZ, refD } = isBottomInCol || isAdjacentRef ? { refZ: 0, refD: depthAlignRef === "column-bottom" || isAdjacentRef ? cabD : maxDepth } : resolveBaseRef(cell);
+      const { refZ, refD } =
+        isBottomInCol || isExplicitRef
+          ? { refZ: 0, refD: cabD }
+          : resolveBaseRef(cell);
       zByKey.set(cell.instanceKey, Math.round(refZ + refD - cabD));
     } else {
-      // Flush Back
-      const { refZ } = isBottomInCol || isAdjacentRef ? { refZ: 0 } : resolveBaseRef(cell);
+      // Flush Back (default for stacked cabinets)
+      const { refZ } = isBottomInCol || isExplicitRef ? { refZ: 0 } : resolveBaseRef(cell);
       zByKey.set(cell.instanceKey, Math.round(refZ));
     }
   }
   // Normalize minZ so rear-most unit sits at Z >= 0 cleanly
   const rawMinZ = Math.min(...[...zByKey.values()], 0);
   if (rawMinZ < 0) {
-    for (const [k, v] of zByKey.entries()) zByKey.set(k, v - rawMinZ);
+    for (const [k, v] of zByKey.entries()) zByKey.set(k, Math.round((v - rawMinZ) * 100) / 100);
   }
 
   // Compute solved units
@@ -1189,7 +1286,7 @@ export function solveAssembly(
     let slotW = 0;
     for (let c = cell.col; c < cell.col + cell.colSpan; c++) {
       slotW += colWidths[c];
-      if (c > cell.col) slotW += colGap;
+      if (c > cell.col) slotW += colGapsResolved[c - 1] ?? getColGapMm(run, c - 1);
     }
     let slotH = 0;
     for (let r = cell.row; r < cell.row + cell.rowSpan; r++) {
@@ -1284,7 +1381,7 @@ export function solveAssembly(
     }
   }
 
-  // Overall bounds
+  // Overall bounds & distinct gap/clearance/opening summary
   const minX = Math.min(...units.map((u) => u.x), 0);
   const maxX = Math.max(...units.map((u) => u.x + u.width), cursorX);
   const minY = Math.min(...units.map((u) => u.y), 0);
@@ -1292,6 +1389,13 @@ export function solveAssembly(
   const minZ = Math.min(...units.map((u) => u.z), 0);
   const maxZ = Math.max(...units.map((u) => u.z + u.depth), maxDepth);
   const totalCarcassD = Math.max(...units.map((u) => u.z + u.geometry.carcassDepth), 0);
+  const occupiedSpanMm = Math.round(maxX - minX);
+  const totalCabinetWidthsMm = colWidths.reduce((s, w) => s + w, 0);
+  const totalInternalGapsMm = Math.max(0, occupiedSpanMm - totalCabinetWidthsMm);
+  const requiredOpeningMm = leftEndClearanceMm + occupiedSpanMm + rightEndClearanceMm;
+  const installationOpeningMm = explicitOpening ?? requiredOpeningMm;
+  const openingDeficitMm = Math.max(0, occupiedSpanMm - installationOpeningMm);
+  const hasOpeningCollision = explicitOpening !== undefined && explicitOpening < occupiedSpanMm;
 
   // Human-readable spatial relationships
   const relationshipLines: string[] = [];
@@ -1319,10 +1423,20 @@ export function solveAssembly(
     rowHeights,
     rowStarts,
     colGapMm: colGap,
+    colGapsResolved,
+    leftEndClearanceMm,
+    rightEndClearanceMm,
+    totalCabinetWidthsMm,
+    totalInternalGapsMm,
+    occupiedSpanMm,
+    installationOpeningMm,
+    hasOpeningCollision,
+    openingDeficitMm,
     defaultRowGapMm: defRowGap,
     columnAlign: colAlign,
     depthAlign,
     depthAlignRef,
+    depthAlignRefCabinetId: run.depthAlignRefCabinetId,
     customDepthOffsetMm: run.customDepthOffsetMm ?? 0,
     preserveEmptyCells: preserveEmpty,
     emptySlots,
@@ -1822,9 +1936,30 @@ export interface SolvedStudioElement {
   panelCount: number;
   /** Resolved cover depth alignment rule. */
   coverAlign: NonNullable<StudioPresentationElement["coverAlign"]>;
-  /** Resolved front reveal setback (mm) and overhang extension (mm). */
+  /** Resolved cover width sizing mode (default "cabinet-span"). */
+  coverWidthMode: NonNullable<StudioPresentationElement["coverWidthMode"]>;
+  /** Resolved front reveal setback (mm) and independent overhangs (mm). */
   revealMm: number;
   overhangMm: number;
+  leftOverhangMm: number;
+  rightOverhangMm: number;
+  frontOverhangMm: number;
+  backOverhangMm: number;
+  /** Parent cabinet IDs / instance keys attached to this Studio element. */
+  attachedParentIds: string[];
+  attachedParentInstanceKeys: string[];
+  /** Per-leaf parent mapping so spanning Studio doors split onto their parent cabinets in Assembly Explode. */
+  leafParentInstanceKeys: string[];
+  /** Unselected cabinets located horizontally between non-adjacent selected targets. */
+  unselectedIntermediateIds: string[];
+  unselectedIntermediateTags: string[];
+  /** Overhang vs end-clearance collision metadata. */
+  clearanceCollision: {
+    hasCollision: boolean;
+    leftExceedMm: number;
+    rightExceedMm: number;
+    allowed: boolean;
+  };
   /** Reference Z planes (mm) in wall-local coords for diagnostics & reports. */
   carcassFrontZ: number;
   rearFlushZ: number;
@@ -1849,9 +1984,10 @@ export function solveStudioElements(
   const isDoorKind = (kind: StudioPresentationElement["kind"]) =>
     kind === "hinged-door" || kind === "sliding-door" || kind === "black-frame-glass";
 
-  // Helper to compute exact rear, carcass-front, and outer door-front Z planes in wall-local coords
-  // matching Three.js buildCabinetGroup (wg at z = -carcassDepth, carcass front plane = u.z).
-  const unitZPlanes = (u: SolvedAssemblyUnit) => {
+  // Helper to compute exact rear, carcass-front, and outer door-front Z planes in wall-local coords.
+  // solveAssembly stores u.z as REAR offset from wall datum; normalizing against wall maxCarcassD
+  // keeps deepest carcass front at Z = 0 and rear at Z = -maxCarcassD for BOTH Flush Back and Flush Front.
+  const unitZPlanes = (u: SolvedAssemblyUnit, wallMaxCarcassD: number) => {
     const carcassD = u.geometry.carcassDepth > 0 ? u.geometry.carcassDepth : u.depth;
     const appliedBack = S
       ? appliedBackThickness(u.cabinet, S)
@@ -1864,11 +2000,14 @@ export function solveStudioElements(
         ? appliedFrontThickness(u.cabinet, S)
         : u.geometry.frontThk
       : 0;
-    const carcassFrontZ = u.z;
-    const rearZ = u.z - carcassD - appliedBack;
+    const carcassFrontZ = u.z - wallMaxCarcassD + carcassD;
+    const rearZ = u.z - wallMaxCarcassD - appliedBack;
     const existingDoorFrontZ = hasFrontPanel ? carcassFrontZ + defaultGap + appliedFront : carcassFrontZ;
     return { carcassD, appliedBack, appliedFront, hasFrontPanel, carcassFrontZ, rearZ, existingDoorFrontZ };
   };
+
+  const wallMaxCarcassD = (wa: SolvedAssembly) =>
+    Math.max(0, ...wa.units.map((u) => (u.geometry.carcassDepth > 0 ? u.geometry.carcassDepth : u.depth)));
 
   // Pre-pass: compute front plane of visible Studio doors per wall+unit so covers auto-flush to Studio doors too.
   const studioDoorFrontByInstance = new Map<string, number>();
@@ -1884,7 +2023,8 @@ export function solveStudioElements(
     const fitMode = el.fitMode ?? "overlay";
     const gap = Number.isFinite(el.doorGapMm) ? Math.max(0, el.doorGapMm!) : defaultGap;
     const offsetZ = el.offsetZMm ?? 0;
-    const carcassFrontZ = Math.max(...matched.map((u) => unitZPlanes(u).carcassFrontZ));
+    const maxD = wallMaxCarcassD(wa);
+    const carcassFrontZ = Math.max(...matched.map((u) => unitZPlanes(u, maxD).carcassFrontZ));
     const slidingExtra = el.kind === "sliding-door" ? thk + 8 : 0;
     const frontZ = fitMode === "inset" ? carcassFrontZ - 2 + offsetZ : carcassFrontZ + gap + thk + slidingExtra + offsetZ;
     for (const u of matched) {
@@ -1906,7 +2046,8 @@ export function solveStudioElements(
     const maxX = Math.max(...matched.map((u) => u.x + u.width));
     const minY = Math.min(...matched.map((u) => u.y));
     const maxY = Math.max(...matched.map((u) => u.y + u.height));
-    const planes = matched.map(unitZPlanes);
+    const maxD = wallMaxCarcassD(wa);
+    const planes = matched.map((u) => unitZPlanes(u, maxD));
     const carcassFrontZ = Math.max(...planes.map((p) => p.carcassFrontZ));
     const rearFlushZ = Math.min(...planes.map((p) => p.rearZ));
     const existingDoorFrontZ = Math.max(...planes.map((p) => p.existingDoorFrontZ));
@@ -1918,6 +2059,17 @@ export function solveStudioElements(
       ? Math.max(existingDoorFrontZ, maxStudioDoorFrontZ)
       : existingDoorFrontZ;
 
+    // Detect unselected intermediate cabinets horizontally inside the selected outer span (TC-31)
+    const matchedKeySet = new Set(matched.map((u) => u.instanceKey));
+    const intermediateUnits = wa.units.filter(
+      (u) => !matchedKeySet.has(u.instanceKey) && u.x + u.width > minX + 0.1 && u.x < maxX - 0.1,
+    );
+    const unselectedIntermediateIds = [...new Set(intermediateUnits.map((u) => u.cabinetId))];
+    const unselectedIntermediateTags = intermediateUnits.map((u) => u.tag);
+
+    const attachedParentIds = [...new Set(matched.map((u) => u.cabinetId))];
+    const attachedParentInstanceKeys = [...new Set(matched.map((u) => u.instanceKey))];
+
     const spanW = Math.max(20, maxX - minX);
     const spanH = Math.max(20, maxY - minY);
     const thk = Math.max(4, Math.min(60, el.thicknessMm ?? 18));
@@ -1927,25 +2079,74 @@ export function solveStudioElements(
     const panelCount = Math.max(1, el.doorCount ?? Math.max(1, Math.round(spanW / 500)));
     const doorStyle = el.doorStyle ?? (el.kind === "black-frame-glass" ? "black-frame-glass" : "finger-pull-mdf");
     const coverAlign: NonNullable<StudioPresentationElement["coverAlign"]> = el.coverAlign ?? "flush-back-to-door";
+    const coverWidthMode: NonNullable<StudioPresentationElement["coverWidthMode"]> =
+      el.coverWidthMode ?? (el.customDimensions && el.widthOverrideMm !== undefined ? "custom" : "cabinet-span");
     const revealMm = Number.isFinite(el.revealMm) ? Math.max(0, el.revealMm!) : 0;
-    const overhangMm = Number.isFinite(el.overhangMm) ? Math.max(0, el.overhangMm!) : 0;
+    const frontOverhangMm = Number.isFinite(el.frontOverhangMm)
+      ? Math.max(0, el.frontOverhangMm!)
+      : Number.isFinite(el.overhangMm)
+        ? Math.max(0, el.overhangMm!)
+        : 0;
+    const backOverhangMm = Number.isFinite(el.backOverhangMm) ? Math.max(0, el.backOverhangMm!) : 0;
+    const leftOverhangMm = Number.isFinite(el.leftOverhangMm) ? Math.max(0, el.leftOverhangMm!) : 0;
+    const rightOverhangMm = Number.isFinite(el.rightOverhangMm) ? Math.max(0, el.rightOverhangMm!) : 0;
+    const overhangMm = frontOverhangMm;
     const offsetX = el.offsetXMm ?? 0;
     const offsetY = el.offsetYMm ?? 0;
     const offsetZ = el.offsetZMm ?? 0;
     const hasCustomDims = Boolean(
       el.customDimensions ||
+      coverWidthMode === "custom" ||
       el.widthOverrideMm !== undefined ||
       el.heightOverrideMm !== undefined ||
       el.depthOverrideMm !== undefined,
     );
 
-    // Resolve cover panel Z origin and depth according to coverAlign rule.
+    // Resolve overhang-vs-end-clearance collision against wall end clearances
+    const leftClearance = wa.leftEndClearanceMm ?? 0;
+    const rightClearance = wa.rightEndClearanceMm ?? 0;
+    const isHorizontalCover = el.kind === "top-cover" || el.kind === "bottom-cover" || el.kind === "back-cover";
+    const leftExceedMm =
+      isHorizontalCover && coverWidthMode === "cabinet-span" && (leftClearance > 0 || (run.leftEndClearanceMm ?? 0) > 0)
+        ? Math.max(0, leftOverhangMm - leftClearance)
+        : 0;
+    const rightExceedMm =
+      isHorizontalCover && coverWidthMode === "cabinet-span" && (rightClearance > 0 || (run.rightEndClearanceMm ?? 0) > 0)
+        ? Math.max(0, rightOverhangMm - rightClearance)
+        : 0;
+    const clearanceCollision = {
+      hasCollision: leftExceedMm > 0.1 || rightExceedMm > 0.1,
+      leftExceedMm: round1(leftExceedMm),
+      rightExceedMm: round1(rightExceedMm),
+      allowed: Boolean(el.allowExceedOpening),
+    };
+
+    // Map each door leaf center X to the actual parent cabinet covering it (for split Assembly Explode)
+    const leafParentInstanceKeys: string[] = [];
+    if (isDoor) {
+      const sortedMatched = [...matched].sort((a, b) => a.x - b.x);
+      const lw = spanW / panelCount;
+      for (let i = 0; i < panelCount; i++) {
+        const cx = minX + lw * i + lw / 2;
+        const hit =
+          sortedMatched.find((u) => cx >= u.x && cx <= u.x + u.width) ??
+          sortedMatched.reduce((best, cand) => {
+            const bestDist = Math.abs(best.x + best.width / 2 - cx);
+            const candDist = Math.abs(cand.x + cand.width / 2 - cx);
+            return candDist < bestDist ? cand : best;
+          }, sortedMatched[0]);
+        leafParentInstanceKeys.push(hit.instanceKey);
+      }
+    }
+
+    // Resolve cover panel Z origin and depth according to coverAlign rule + independent F/B overhangs
     const resolveCoverDepth = () => {
       const targetFrontZ =
         coverAlign === "flush-back-to-carcass" || coverAlign === "flush-back"
-          ? carcassFrontZ + overhangMm - revealMm
-          : outerDoorFrontZ + overhangMm - revealMm;
-      const autoDepth = Math.max(4, targetFrontZ - rearFlushZ);
+          ? carcassFrontZ + frontOverhangMm - revealMm
+          : outerDoorFrontZ + frontOverhangMm - revealMm;
+      const targetRearZ = rearFlushZ - backOverhangMm;
+      const autoDepth = Math.max(4, targetFrontZ - targetRearZ);
       const depth =
         el.depthOverrideMm !== undefined && Number.isFinite(el.depthOverrideMm)
           ? Math.max(4, el.depthOverrideMm)
@@ -1953,11 +2154,28 @@ export function solveStudioElements(
       if (coverAlign === "flush-front") {
         return { localZ: targetFrontZ - depth + offsetZ, depth, autoDepth, frontZ: targetFrontZ + offsetZ };
       }
-      if (coverAlign === "flush-back") {
-        return { localZ: rearFlushZ + offsetZ, depth, autoDepth, frontZ: rearFlushZ + depth + offsetZ };
+      // flush-back, flush-back-to-door (default), flush-back-to-carcass: anchor rear to targetRearZ
+      return { localZ: targetRearZ + offsetZ, depth, autoDepth, frontZ: targetRearZ + depth + offsetZ };
+    };
+
+    const resolveSpanWidth = () => {
+      if (coverWidthMode === "installation-opening") {
+        const openW = Math.max(20, wa.installationOpeningMm || wa.occupiedSpanMm || spanW);
+        const autoW = openW + leftOverhangMm + rightOverhangMm;
+        const effW = el.widthOverrideMm !== undefined && coverWidthMode !== "installation-opening" ? el.widthOverrideMm : autoW;
+        const baseLeft = -leftClearance - leftOverhangMm + offsetX;
+        return { autoW, effW, localX: el.alignEdge === "right" ? wa.occupiedSpanMm + rightClearance + rightOverhangMm - effW + offsetX : baseLeft };
       }
-      // flush-back-to-door (default) & flush-back-to-carcass: anchor rear to rearFlushZ, extend forward to targetFrontZ
-      return { localZ: rearFlushZ + offsetZ, depth, autoDepth, frontZ: rearFlushZ + depth + offsetZ };
+      const autoW = Math.max(20, spanW + leftOverhangMm + rightOverhangMm);
+      const effW =
+        (coverWidthMode === "custom" || el.widthOverrideMm !== undefined) && el.widthOverrideMm !== undefined
+          ? Math.max(20, el.widthOverrideMm)
+          : autoW;
+      const lx =
+        el.alignEdge === "right"
+          ? maxX + rightOverhangMm - effW + offsetX
+          : minX - leftOverhangMm + offsetX;
+      return { autoW, effW, localX: lx };
     };
 
     const replaceDoors = isDoor && el.replaceExistingDoors !== false;
@@ -1973,6 +2191,19 @@ export function solveStudioElements(
             ? "Flush Front"
             : "Flush Back";
     const lockTag = hasCustomDims ? " · Custom" : "";
+    const commonMeta = {
+      attachedParentIds,
+      attachedParentInstanceKeys,
+      leafParentInstanceKeys,
+      unselectedIntermediateIds,
+      unselectedIntermediateTags,
+      clearanceCollision,
+      coverWidthMode,
+      leftOverhangMm,
+      rightOverhangMm,
+      frontOverhangMm,
+      backOverhangMm,
+    };
 
     switch (el.kind) {
       case "side-cover-l": {
@@ -1981,7 +2212,7 @@ export function solveStudioElements(
         const effH = el.heightOverrideMm !== undefined ? Math.max(20, el.heightOverrideMm) : spanH;
         const ly = el.alignEdge === "top" ? maxY - effH + offsetY : minY + offsetY;
         out.push({
-          element: el, wall,
+          element: el, wall, ...commonMeta,
           localX: minX - effW + offsetX, localY: ly, localZ: cv.localZ,
           width: effW, height: effH, depth: cv.depth,
           autoWidth: thk, autoHeight: spanH, autoDepth: cv.autoDepth,
@@ -1989,7 +2220,7 @@ export function solveStudioElements(
           doorStyle, fitMode, doorGapMm, panelCount: 1, coverAlign, revealMm, overhangMm,
           carcassFrontZ, rearFlushZ, doorFrontZ: cv.frontZ,
           replacedCabinetIds: [], replacedInstanceKeys: [],
-          fitReadout: `${round1(cv.depth)}×${round1(effH)}×${round1(effW)}mm · ${alignLabel}${revealMm ? ` · -${revealMm}mm rev` : ""}${overhangMm ? ` · +${overhangMm}mm ovh` : ""}${lockTag}`,
+          fitReadout: `${round1(cv.depth)}×${round1(effH)}×${round1(effW)}mm · ${alignLabel}${revealMm ? ` · -${revealMm}mm rev` : ""}${frontOverhangMm ? ` · +${frontOverhangMm}mm ovh` : ""}${lockTag}`,
         });
         break;
       }
@@ -2000,7 +2231,7 @@ export function solveStudioElements(
         const effH = el.heightOverrideMm !== undefined ? Math.max(20, el.heightOverrideMm) : spanH;
         const ly = el.alignEdge === "top" ? maxY - effH + offsetY : minY + offsetY;
         out.push({
-          element: el, wall,
+          element: el, wall, ...commonMeta,
           localX: maxX + offsetX, localY: ly, localZ: cv.localZ,
           width: effW, height: effH, depth: cv.depth,
           autoWidth: thk, autoHeight: spanH, autoDepth: cv.autoDepth,
@@ -2008,63 +2239,67 @@ export function solveStudioElements(
           doorStyle, fitMode, doorGapMm, panelCount: 1, coverAlign, revealMm, overhangMm,
           carcassFrontZ, rearFlushZ, doorFrontZ: cv.frontZ,
           replacedCabinetIds: [], replacedInstanceKeys: [],
-          fitReadout: `${round1(cv.depth)}×${round1(effH)}×${round1(effW)}mm · ${alignLabel}${revealMm ? ` · -${revealMm}mm rev` : ""}${overhangMm ? ` · +${overhangMm}mm ovh` : ""}${lockTag}`,
+          fitReadout: `${round1(cv.depth)}×${round1(effH)}×${round1(effW)}mm · ${alignLabel}${revealMm ? ` · -${revealMm}mm rev` : ""}${frontOverhangMm ? ` · +${frontOverhangMm}mm ovh` : ""}${lockTag}`,
         });
         break;
       }
       case "top-cover": {
         const cv = resolveCoverDepth();
-        const effW = el.widthOverrideMm !== undefined ? Math.max(20, el.widthOverrideMm) : spanW;
+        const sp = resolveSpanWidth();
         const effH = el.heightOverrideMm !== undefined ? Math.max(4, el.heightOverrideMm) : thk;
-        const lx = el.alignEdge === "right" ? maxX - effW + offsetX : minX + offsetX;
+        const modeLabel =
+          coverWidthMode === "installation-opening"
+            ? "Opening"
+            : coverWidthMode === "custom"
+              ? "Custom"
+              : "Cab Span";
+        const interTag = unselectedIntermediateTags.length > 0 ? ` · Spans ${unselectedIntermediateTags.join(",")}` : "";
         out.push({
-          element: el, wall,
-          localX: lx, localY: maxY + offsetY, localZ: cv.localZ,
-          width: effW, height: effH, depth: cv.depth,
-          autoWidth: spanW, autoHeight: thk, autoDepth: cv.autoDepth,
+          element: el, wall, ...commonMeta,
+          localX: sp.localX, localY: maxY + offsetY, localZ: cv.localZ,
+          width: sp.effW, height: effH, depth: cv.depth,
+          autoWidth: sp.autoW, autoHeight: thk, autoDepth: cv.autoDepth,
           isCustomDimensions: hasCustomDims, thickness: effH, isDoor: false,
           doorStyle, fitMode, doorGapMm, panelCount: 1, coverAlign, revealMm, overhangMm,
           carcassFrontZ, rearFlushZ, doorFrontZ: cv.frontZ,
           replacedCabinetIds: [], replacedInstanceKeys: [],
-          fitReadout: `${round1(effW)}×${round1(cv.depth)}×${round1(effH)}mm · ${alignLabel}${revealMm ? ` · -${revealMm}mm rev` : ""}${overhangMm ? ` · +${overhangMm}mm ovh` : ""}${lockTag}`,
+          fitReadout: `${round1(sp.effW)}×${round1(cv.depth)}×${round1(effH)}mm · ${modeLabel} · ${alignLabel}${leftOverhangMm || rightOverhangMm ? ` · L${leftOverhangMm}/R${rightOverhangMm}` : ""}${frontOverhangMm || backOverhangMm ? ` · F${frontOverhangMm}/B${backOverhangMm}` : ""}${interTag}${lockTag}`,
         });
         break;
       }
       case "bottom-cover": {
         const cv = resolveCoverDepth();
-        const effW = el.widthOverrideMm !== undefined ? Math.max(20, el.widthOverrideMm) : spanW;
+        const sp = resolveSpanWidth();
         const effH = el.heightOverrideMm !== undefined ? Math.max(4, el.heightOverrideMm) : thk;
-        const lx = el.alignEdge === "right" ? maxX - effW + offsetX : minX + offsetX;
         out.push({
-          element: el, wall,
-          localX: lx, localY: Math.max(0, minY - effH) + offsetY, localZ: cv.localZ,
-          width: effW, height: effH, depth: cv.depth,
-          autoWidth: spanW, autoHeight: thk, autoDepth: cv.autoDepth,
+          element: el, wall, ...commonMeta,
+          localX: sp.localX, localY: Math.max(0, minY - effH) + offsetY, localZ: cv.localZ,
+          width: sp.effW, height: effH, depth: cv.depth,
+          autoWidth: sp.autoW, autoHeight: thk, autoDepth: cv.autoDepth,
           isCustomDimensions: hasCustomDims, thickness: effH, isDoor: false,
           doorStyle, fitMode, doorGapMm, panelCount: 1, coverAlign, revealMm, overhangMm,
           carcassFrontZ, rearFlushZ, doorFrontZ: cv.frontZ,
           replacedCabinetIds: [], replacedInstanceKeys: [],
-          fitReadout: `${round1(effW)}×${round1(cv.depth)}×${round1(effH)}mm · ${alignLabel}${revealMm ? ` · -${revealMm}mm rev` : ""}${overhangMm ? ` · +${overhangMm}mm ovh` : ""}${lockTag}`,
+          fitReadout: `${round1(sp.effW)}×${round1(cv.depth)}×${round1(effH)}mm · ${alignLabel}${leftOverhangMm || rightOverhangMm ? ` · L${leftOverhangMm}/R${rightOverhangMm}` : ""}${lockTag}`,
         });
         break;
       }
       case "back-cover": {
-        const effW = el.widthOverrideMm !== undefined ? Math.max(20, el.widthOverrideMm) : spanW;
+        const sp = resolveSpanWidth();
         const effH = el.heightOverrideMm !== undefined ? Math.max(20, el.heightOverrideMm) : spanH;
         const effD = el.depthOverrideMm !== undefined ? Math.max(4, el.depthOverrideMm) : thk;
-        const lx = el.alignEdge === "right" ? maxX - effW + offsetX : minX + offsetX;
         const ly = el.alignEdge === "top" ? maxY - effH + offsetY : minY + offsetY;
         const lz = rearFlushZ - effD + offsetZ;
         out.push({
-          element: el, wall,
-          localX: lx, localY: ly, localZ: lz,
-          width: effW, height: effH, depth: effD,
-          autoWidth: spanW, autoHeight: spanH, autoDepth: thk,
+          element: el, wall, ...commonMeta,
+          localX: sp.localX, localY: ly, localZ: lz,
+          width: sp.effW, height: effH, depth: effD,
+          autoWidth: sp.autoW, autoHeight: spanH, autoDepth: thk,
           isCustomDimensions: hasCustomDims, thickness: effD, isDoor: false,
           doorStyle, fitMode, doorGapMm, panelCount: 1, coverAlign: "flush-back", revealMm, overhangMm,
           carcassFrontZ, rearFlushZ, doorFrontZ: lz + effD,
           replacedCabinetIds: [], replacedInstanceKeys: [],
-          fitReadout: `${round1(effW)}×${round1(effH)}×${round1(effD)}mm · Back Flush${lockTag}`,
+          fitReadout: `${round1(sp.effW)}×${round1(effH)}×${round1(effD)}mm · Back Flush${lockTag}`,
         });
         break;
       }
@@ -2074,14 +2309,14 @@ export function solveStudioElements(
         const side = el.fillerSide ?? (el.alignEdge === "left" ? "left" : "right");
         const targetFrontZ =
           coverAlign === "flush-back-to-carcass" || coverAlign === "flush-back"
-            ? carcassFrontZ + overhangMm - revealMm
-            : outerDoorFrontZ + overhangMm - revealMm;
+            ? carcassFrontZ + frontOverhangMm - revealMm
+            : outerDoorFrontZ + frontOverhangMm - revealMm;
         const fDepth = Math.max(4, el.depthOverrideMm ?? thk);
         const fx = side === "left" ? minX - fw + offsetX : maxX + offsetX;
         const fy = el.alignEdge === "top" ? maxY - fh + offsetY : minY + offsetY;
         const fz = coverAlign === "flush-back" ? rearFlushZ + offsetZ : targetFrontZ - fDepth + offsetZ;
         out.push({
-          element: el, wall,
+          element: el, wall, ...commonMeta,
           localX: fx, localY: fy, localZ: fz,
           width: fw, height: fh, depth: fDepth,
           autoWidth: 50, autoHeight: spanH, autoDepth: thk,
@@ -2114,7 +2349,7 @@ export function solveStudioElements(
                 ? "Finger Pull"
                 : "Standard MDF";
         out.push({
-          element: el, wall,
+          element: el, wall, ...commonMeta,
           localX: dx, localY: dy, localZ: dz,
           width: dw, height: dh, depth: dd,
           autoWidth: autoW, autoHeight: autoH, autoDepth: thk,

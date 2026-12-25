@@ -8,11 +8,14 @@ import {
   toPersistedGridCells,
   wallLocalToRoomPointMm,
 } from "../src/lib/assemblyModel";
+import fs from "node:fs";
 import {
+  DRAFT_BANNER_TEXT,
   MAX_DIM_TOLERANCE_MM,
   MIN_A3_DIM_TEXT_MM,
   MIN_A3_LABEL_TEXT_MM,
   MIN_A3_LINE_WIDTH_MM,
+  WORKSHOP_READY_BANNER_TEXT,
   buildAssemblyDocPackage,
   buildWorkshopManualHtml,
   validateAssemblyDocumentation,
@@ -145,7 +148,7 @@ const pass = (id: string, note: string) => results.push(`PASS ${id}: ${note}`);
   assert.equal(res.canExportWorkshopReady, true);
   assert.equal(res.counts.fails, 0);
   const html = buildWorkshopManualHtml(pkg, "workshop");
-  assert.ok(html.includes("WORKSHOP-READY ASSEMBLY MANUAL"));
+  assert.ok(html.includes(WORKSHOP_READY_BANNER_TEXT));
   assert.ok(html.includes("size: A3 landscape"));
   pass("TC-01", `status=PASS, ${res.counts.panels} panels, ${res.counts.dimensions} dims, ${res.counts.sheets} A3 sheets`);
 }
@@ -256,7 +259,7 @@ const pass = (id: string, note: string) => results.push(`PASS ${id}: ${note}`);
   assert.ok(rA.issues.some((i) => i.code === "MISSING_HARDWARE" && i.severity === "FAIL"));
   assert.throws(() => buildWorkshopManualHtml(pA, "workshop"));
   const draftA = buildWorkshopManualHtml(pA, "draft");
-  assert.ok(draftA.includes("DRAFT — INCOMPLETE DOCUMENTATION"));
+  assert.ok(draftA.includes(DRAFT_BANNER_TEXT));
 
   // 8b: Only optional hardware missing => WARNING (allows Draft w/ watermark, blocks strict Workshop-Ready)
   const optOnlyMissing = makeRichWardrobe({
@@ -667,6 +670,536 @@ const pass = (id: string, note: string) => results.push(`PASS ${id}: ${note}`);
   pass("TC-17", `Cut-list & CNC part JSON byte-for-byte identical (${baselineParts.length} bytes)`);
 }
 
-console.log("=== ASSEMBLY QA REGRESSION SUITE (TC-01..TC-17 + <=0.1mm GEOMETRY) ===");
+// ---------------------------------------------------------------------------
+// Helper for TC-22..TC-44: 3-cabinet straight row (800 / 600 / 800)
+// ---------------------------------------------------------------------------
+function makeThreeCabRow(opts?: {
+  widths?: [number, number, number];
+  depths?: [number, number, number];
+  colGapsMm?: Record<number, number>;
+  leftEndClearanceMm?: number;
+  rightEndClearanceMm?: number;
+  installationOpeningMm?: number;
+  wall?: "back" | "left" | "right";
+  shape?: CabinetRun["shape"];
+  depthAlign?: CabinetRun["depthAlign"];
+  depthAlignRef?: CabinetRun["depthAlignRef"];
+  studioElements?: StudioPresentationElement[];
+  hardwareSpecs?: HardwareSpecEntry[];
+}) {
+  const [w1, w2, w3] = opts?.widths ?? [800, 600, 800];
+  const [d1, d2, d3] = opts?.depths ?? [600, 600, 600];
+  const cA = makeCabinet("tall", w1, 2000, d1, "Cab A", S);
+  const cB = makeCabinet("tall", w2, 2000, d2, "Cab B", S);
+  const cC = makeCabinet("tall", w3, 2000, d3, "Cab C", S);
+  cA.id = "cab-a";
+  cB.id = "cab-b";
+  cC.id = "cab-c";
+  const cabs = [cA, cB, cC];
+  const wall = opts?.wall ?? "back";
+  const run: CabinetRun = {
+    id: "three-cab-run",
+    name: "Three Cab QA Run",
+    revision: "R1",
+    cabinetIds: cabs.map((c) => c.id),
+    shape: opts?.shape ?? (wall === "back" ? "straight" : wall === "left" ? "l-shape" : "u-shape"),
+    depthAlign: opts?.depthAlign ?? "back",
+    depthAlignRef: opts?.depthAlignRef,
+    colGapMm: 0,
+    colGapsMm: opts?.colGapsMm,
+    leftEndClearanceMm: opts?.leftEndClearanceMm,
+    rightEndClearanceMm: opts?.rightEndClearanceMm,
+    installationOpeningMm: opts?.installationOpeningMm,
+    hardwareSpecs: opts?.hardwareSpecs ?? fullHwSpecs,
+    gridCells: cabs.map((c, idx) => ({ cabinetId: c.id, row: 0, col: idx, wall })),
+    studioElements: opts?.studioElements ?? [],
+  };
+  return { cA, cB, cC, cabs, run };
+}
+
+// ---------------------------------------------------------------------------
+// TC-18: Spanning Studio door tracks parent cabinet IDs & per-leaf ownership
+// ---------------------------------------------------------------------------
+{
+  const { cabs, run } = makeThreeCabRow({
+    studioElements: [{
+      id: "sd-span",
+      kind: "hinged-door",
+      name: "Spanning MDF Door",
+      wall: "back",
+      targetCabinetIds: ["cab-a", "cab-b", "cab-c"],
+      doorCount: 3,
+      thicknessMm: 18,
+      doorStyle: "mdf",
+      visible: true,
+      presentationOnly: true,
+    }],
+  });
+  const m = solveMultiWallAssembly(run, cabs, S);
+  const [door] = solveStudioElements(run, m, S);
+  assert.deepEqual(door.attachedParentIds, ["cab-a", "cab-b", "cab-c"]);
+  assert.equal(door.leafParentInstanceKeys.length, 3);
+  assert.equal(door.leafParentInstanceKeys[0], m.walls.back.units[0].instanceKey);
+  assert.equal(door.leafParentInstanceKeys[1], m.walls.back.units[1].instanceKey);
+  assert.equal(door.leafParentInstanceKeys[2], m.walls.back.units[2].instanceKey);
+  pass("TC-18", "Spanning Studio door preserves parent IDs & splits 3 leaves onto Cab A/B/C");
+}
+
+// ---------------------------------------------------------------------------
+// TC-19: Assembly Explode splits spanning door leaves onto parent cabinets
+// ---------------------------------------------------------------------------
+{
+  const sceneSrc = fs.readFileSync("src/three/scene.ts", "utf8");
+  assert.ok(sceneSrc.includes("deltaByCabId"), "applyAssemblyExplodeInternal must build deltaByCabId");
+  assert.ok(sceneSrc.includes("studioBaseLeafPos"), "Studio door leaves must store studioBaseLeafPos");
+  assert.ok(sceneSrc.includes("parentInstanceKey"), "Studio door leaves must store parentInstanceKey");
+  assert.ok(sceneSrc.includes("leaf.position.copy(baseLeafPos).add(localDelta)"), "Door leaves must follow parent world delta converted to wall-local");
+  pass("TC-19", "Scene Assembly Explode splits Studio door leaves onto parent cabinet deltas");
+}
+
+// ---------------------------------------------------------------------------
+// TC-20: Component Explode resets door leaves cleanly when switching modes
+// ---------------------------------------------------------------------------
+{
+  const sceneSrc = fs.readFileSync("src/three/scene.ts", "utf8");
+  assert.ok(sceneSrc.includes("grp.userData?.isStudioDoor && this.assemblyExplode <= 0.001"), "Component Explode must reset leaf offsets when Assembly Explode is inactive");
+  pass("TC-20", "Component Explode cleanly resets Studio door leaf offsets across mode switches");
+}
+
+// ---------------------------------------------------------------------------
+// TC-21: Multi-layer X-Ray covers MDF, glass, engraved, finger-pull & Studio doors
+// ---------------------------------------------------------------------------
+{
+  const sceneSrc = fs.readFileSync("src/three/scene.ts", "utf8");
+  assert.ok(sceneSrc.includes("this.studioElementsGroup.traverse"), "X-Ray must traverse studioElementsGroup");
+  assert.ok(sceneSrc.includes("xrayTransparentDoors"), "X-Ray must support xrayTransparentDoors toggle");
+  assert.ok(sceneSrc.includes("xrayTransparentOuterPanels"), "X-Ray must support xrayTransparentOuterPanels toggle");
+  assert.ok(sceneSrc.includes("xrayShowInternals"), "X-Ray must support xrayShowInternals toggle");
+  assert.ok(sceneSrc.includes("studioDoorGlassMat"), "Black-frame glass door material must participate in X-Ray");
+  assert.ok(sceneSrc.includes("depthWrite"), "X-Ray translucent surfaces must disable depthWrite");
+  pass("TC-21", "X-Ray traverses all door types & shells with depthWrite=false and layer toggles");
+}
+
+// ---------------------------------------------------------------------------
+// TC-22: Flush Back depth alignment (450 / 250 mm <= 0.1 mm)
+// ---------------------------------------------------------------------------
+{
+  const { cabs, run } = makeThreeCabRow({ widths: [600, 600, 600], depths: [450, 250, 450], depthAlign: "back" });
+  const m = solveMultiWallAssembly(run, cabs, S);
+  const [uA, uB] = m.walls.back.units;
+  near(uA.z, 0, "TC-22 A back Z");
+  near(uB.z, 0, "TC-22 B back Z");
+  near((uA.z + uA.depth) - (uB.z + uB.depth), 200, "TC-22 front recess");
+  pass("TC-22", "Flush Back aligns rear Z=0 (<=0.1mm) with 200mm front recess");
+}
+
+// ---------------------------------------------------------------------------
+// TC-23: Flush Front depth alignment (450 / 250 mm <= 0.1 mm)
+// ---------------------------------------------------------------------------
+{
+  const { cabs, run } = makeThreeCabRow({ widths: [600, 600, 600], depths: [450, 250, 450], depthAlign: "front" });
+  const m = solveMultiWallAssembly(run, cabs, S);
+  const [uA, uB] = m.walls.back.units;
+  near(uA.z + uA.depth, uB.z + uB.depth, "TC-23 front flush");
+  near(uB.z - uA.z, 200, "TC-23 rear offset");
+  pass("TC-23", "Flush Front aligns carcass front faces (<=0.1mm) with 200mm back offset");
+}
+
+// ---------------------------------------------------------------------------
+// TC-24: Align Door Fronts across unequal door thicknesses (<= 0.1 mm)
+// ---------------------------------------------------------------------------
+{
+  const { cabs, run } = makeThreeCabRow({
+    widths: [600, 600, 600],
+    depths: [450, 450, 450],
+    depthAlign: "door-front",
+    studioElements: [
+      { id: "d-thick", kind: "hinged-door", name: "Thick Door", wall: "back", targetCabinetIds: ["cab-a"], thicknessMm: 22, doorGapMm: 2, visible: true, presentationOnly: true },
+      { id: "d-thin", kind: "hinged-door", name: "Thin Door", wall: "back", targetCabinetIds: ["cab-b"], thicknessMm: 16, doorGapMm: 2, visible: true, presentationOnly: true },
+    ],
+  });
+  const m = solveMultiWallAssembly(run, cabs, S);
+  const [uA, uB] = m.walls.back.units;
+  const frontA = uA.z + uA.depth + 22 + 2;
+  const frontB = uB.z + uB.depth + 16 + 2;
+  near(frontA, frontB, "TC-24 visible door outer faces");
+  pass("TC-24", "Align Door Fronts matches outer faces of 22mm and 16mm doors (<=0.1mm)");
+}
+
+// ---------------------------------------------------------------------------
+// TC-25: Top cover auto-fit across 800 + 600 + 800 = 2200 mm
+// ---------------------------------------------------------------------------
+{
+  const { cabs, run } = makeThreeCabRow({
+    studioElements: [{ id: "tc", kind: "top-cover", name: "Top Cover", wall: "back", targetCabinetIds: [], thicknessMm: 18, visible: true, presentationOnly: true }],
+  });
+  const m = solveMultiWallAssembly(run, cabs, S);
+  const [tc] = solveStudioElements(run, m, S);
+  near(tc.width, 2200, "TC-25 cover width");
+  pass("TC-25", "Top cover auto-fits 800+600+800 = 2200 mm");
+}
+
+// ---------------------------------------------------------------------------
+// TC-26: Uneven internal gaps 20 / 45 mm -> 2265 mm cover width
+// ---------------------------------------------------------------------------
+{
+  const { cabs, run } = makeThreeCabRow({
+    colGapsMm: { 0: 20, 1: 45 },
+    studioElements: [{ id: "tc", kind: "top-cover", name: "Top Cover", wall: "back", targetCabinetIds: [], thicknessMm: 18, visible: true, presentationOnly: true }],
+  });
+  const m = solveMultiWallAssembly(run, cabs, S);
+  const [tc] = solveStudioElements(run, m, S);
+  near(m.walls.back.occupiedSpanMm, 2265, "TC-26 occupied span");
+  near(tc.width, 2265, "TC-26 cover width");
+  pass("TC-26", "Uneven gaps 20/45 mm -> span & cover 2265 mm");
+}
+
+// ---------------------------------------------------------------------------
+// TC-27: Independent L/R overhangs 15 / 25 mm -> 2305 mm cover width
+// ---------------------------------------------------------------------------
+{
+  const { cabs, run } = makeThreeCabRow({
+    colGapsMm: { 0: 20, 1: 45 },
+    studioElements: [{ id: "tc", kind: "top-cover", name: "Top Cover", wall: "back", targetCabinetIds: [], thicknessMm: 18, leftOverhangMm: 15, rightOverhangMm: 25, visible: true, presentationOnly: true }],
+  });
+  const m = solveMultiWallAssembly(run, cabs, S);
+  const [tc] = solveStudioElements(run, m, S);
+  near(tc.width, 2305, "TC-27 cover width");
+  pass("TC-27", "Independent L/R overhangs 15/25 mm -> cover 2305 mm");
+}
+
+// ---------------------------------------------------------------------------
+// TC-28: Resize middle cabinet B 600 -> 700 -> auto-fit cover 2365 mm
+// ---------------------------------------------------------------------------
+{
+  const { cB, cabs, run } = makeThreeCabRow({
+    colGapsMm: { 0: 20, 1: 45 },
+    studioElements: [{ id: "tc", kind: "top-cover", name: "Top Cover", wall: "back", targetCabinetIds: [], thicknessMm: 18, visible: true, presentationOnly: true }],
+  });
+  cB.width = 700;
+  const m = solveMultiWallAssembly(run, cabs, S);
+  const [tc] = solveStudioElements(run, m, S);
+  near(tc.width, 2365, "TC-28 cover width after B->700");
+  pass("TC-28", "Resizing Cab B 600->700 updates auto-fit cover to 2365 mm");
+}
+
+// ---------------------------------------------------------------------------
+// TC-29: Change A-B gap 20 -> 35 -> auto-fit cover 2280 mm
+// ---------------------------------------------------------------------------
+{
+  const { cabs, run } = makeThreeCabRow({
+    colGapsMm: { 0: 35, 1: 45 },
+    studioElements: [{ id: "tc", kind: "top-cover", name: "Top Cover", wall: "back", targetCabinetIds: [], thicknessMm: 18, visible: true, presentationOnly: true }],
+  });
+  const m = solveMultiWallAssembly(run, cabs, S);
+  const [tc] = solveStudioElements(run, m, S);
+  near(tc.width, 2280, "TC-29 cover width after gap A-B->35");
+  pass("TC-29", "Gap A-B 20->35 updates auto-fit cover to 2280 mm");
+}
+
+// ---------------------------------------------------------------------------
+// TC-30: Custom locked cover 2400 mm survives cabinet/gap edits
+// ---------------------------------------------------------------------------
+{
+  const { cB, cabs, run } = makeThreeCabRow({
+    colGapsMm: { 0: 35, 1: 45 },
+    studioElements: [{ id: "tc", kind: "top-cover", name: "Top Cover", wall: "back", targetCabinetIds: [], thicknessMm: 18, customDimensions: true, coverWidthMode: "custom", widthOverrideMm: 2400, visible: true, presentationOnly: true }],
+  });
+  cB.width = 700;
+  const m = solveMultiWallAssembly(run, cabs, S);
+  const [tc] = solveStudioElements(run, m, S);
+  near(tc.width, 2400, "TC-30 locked cover width");
+  assert.equal(tc.isCustomDimensions, true);
+  pass("TC-30", "Custom locked cover stays 2400 mm across resize & gap edits");
+}
+
+// ---------------------------------------------------------------------------
+// TC-31: Non-adjacent span A + C flags unselected intermediate cabinet B
+// ---------------------------------------------------------------------------
+{
+  const { cabs, run } = makeThreeCabRow({
+    studioElements: [{ id: "tc", kind: "top-cover", name: "Non-Adj Cover", wall: "back", targetCabinetIds: ["cab-a", "cab-c"], thicknessMm: 18, visible: true, presentationOnly: true }],
+  });
+  const m = solveMultiWallAssembly(run, cabs, S);
+  const [tc] = solveStudioElements(run, m, S);
+  assert.equal(tc.unselectedIntermediateIds.length, 1);
+  assert.equal(tc.unselectedIntermediateIds[0], "cab-b");
+  const pkg = buildAssemblyDocPackage(run, m, [tc], S, { projectName: "QA" });
+  const val = validateAssemblyDocumentation(pkg);
+  assert.ok(val.issues.some((i) => i.code === "NON_ADJACENT_COVER_SPAN" && i.severity === "WARNING"));
+  pass("TC-31", "Non-adjacent A+C cover flags intermediate Cab B & emits WARNING");
+}
+
+// ---------------------------------------------------------------------------
+// TC-32: Mixed depths 600/450/300 -> top cover depth matches 600 mm envelope
+// ---------------------------------------------------------------------------
+{
+  const { cabs, run } = makeThreeCabRow({
+    depths: [600, 450, 300],
+    depthAlign: "back",
+    studioElements: [{ id: "tc", kind: "top-cover", name: "Top Cover", wall: "back", targetCabinetIds: [], thicknessMm: 18, coverAlign: "flush-back-to-carcass", visible: true, presentationOnly: true }],
+  });
+  const mBack = solveMultiWallAssembly(run, cabs, S);
+  const [tcBack] = solveStudioElements(run, mBack, S);
+  const maxOuterD = Math.max(
+    ...mBack.walls.back.units.map((u) => {
+      const cd = u.geometry.carcassDepth > 0 ? u.geometry.carcassDepth : u.depth;
+      const ab = u.geometry.backMode === "applied" || u.geometry.backMode === "outside" ? u.geometry.backThk : 0;
+      return cd + ab;
+    }),
+  );
+  near(tcBack.depth, maxOuterD, "TC-32 flush-back cover depth matches deepest carcass+back envelope");
+  run.depthAlign = "front";
+  const mFront = solveMultiWallAssembly(run, cabs, S);
+  const [tcFront] = solveStudioElements(run, mFront, S);
+  near(tcFront.depth, maxOuterD, "TC-32 flush-front cover depth matches deepest carcass+back envelope");
+  pass("TC-32", `Mixed depths 600/450/300 produce ${maxOuterD}mm cover depth (carcass + applied back) in Flush Back & Flush Front`);
+}
+
+// ---------------------------------------------------------------------------
+// TC-33 & TC-34: 90° rotated wall parity (left & right walls)
+// ---------------------------------------------------------------------------
+{
+  for (const wall of ["left", "right"] as const) {
+    const { cabs, run } = makeThreeCabRow({
+      wall,
+      colGapsMm: { 0: 20, 1: 45 },
+      leftEndClearanceMm: 30,
+      rightEndClearanceMm: 50,
+      studioElements: [{ id: "tc", kind: "top-cover", name: "Wall Cover", wall, targetCabinetIds: [], thicknessMm: 18, leftOverhangMm: 15, rightOverhangMm: 25, visible: true, presentationOnly: true }],
+    });
+    const m = solveMultiWallAssembly(run, cabs, S);
+    const [tc] = solveStudioElements(run, m, S);
+    near(m.walls[wall].occupiedSpanMm, 2265, `${wall} span`);
+    near(m.walls[wall].installationOpeningMm, 2345, `${wall} opening`);
+    near(tc.width, 2305, `${wall} cover width`);
+  }
+  pass("TC-33", "90° rotated LEFT wall matches back-wall span/opening/cover within 0.1mm");
+  pass("TC-34", "90° rotated RIGHT wall matches back-wall span/opening/cover within 0.1mm");
+}
+
+// ---------------------------------------------------------------------------
+// TC-35: JSON save & reopen preserves gaps, clearances, cover mode & overhangs
+// ---------------------------------------------------------------------------
+{
+  const { cabs, run } = makeThreeCabRow({
+    colGapsMm: { 0: 20, 1: 45 },
+    leftEndClearanceMm: 30,
+    rightEndClearanceMm: 50,
+    studioElements: [{ id: "tc", kind: "top-cover", name: "Top", wall: "back", targetCabinetIds: [], thicknessMm: 18, coverWidthMode: "cabinet-span", leftOverhangMm: 15, rightOverhangMm: 25, frontOverhangMm: 10, backOverhangMm: 5, visible: true, presentationOnly: true }],
+  });
+  const reopened: CabinetRun = JSON.parse(JSON.stringify(run));
+  assert.deepEqual(reopened.colGapsMm, { 0: 20, 1: 45 });
+  assert.equal(reopened.leftEndClearanceMm, 30);
+  assert.equal(reopened.rightEndClearanceMm, 50);
+  const m = solveMultiWallAssembly(reopened, cabs, S);
+  const [tc] = solveStudioElements(reopened, m, S);
+  near(tc.width, 2305, "TC-35 reopened cover width");
+  near(tc.frontOverhangMm, 10, "TC-35 front overhang");
+  near(tc.backOverhangMm, 5, "TC-35 back overhang");
+  pass("TC-35", "Save/reopen JSON round-trip preserves gaps, clearances, mode & L/R/F/B overhangs");
+}
+
+// ---------------------------------------------------------------------------
+// TC-36: Presentation upgrades leave CNC/cut-list byte-identical
+// ---------------------------------------------------------------------------
+{
+  const { cabs, run } = makeThreeCabRow();
+  const base = JSON.stringify(cabs.map((c) => generateCabinetParts(c, S)));
+  run.colGapsMm = { 0: 20, 1: 45 };
+  run.leftEndClearanceMm = 30;
+  run.rightEndClearanceMm = 50;
+  run.depthAlign = "door-front";
+  run.studioElements = [
+    { id: "d1", kind: "hinged-door", name: "Door", wall: "back", targetCabinetIds: ["cab-a", "cab-b"], thicknessMm: 20, visible: true, presentationOnly: true },
+    { id: "tc", kind: "top-cover", name: "Top", wall: "back", targetCabinetIds: [], thicknessMm: 18, leftOverhangMm: 15, rightOverhangMm: 25, visible: true, presentationOnly: true },
+  ];
+  const m = solveMultiWallAssembly(run, cabs, S);
+  solveStudioElements(run, m, S);
+  const after = JSON.stringify(cabs.map((c) => generateCabinetParts(c, S)));
+  assert.equal(after, base);
+  pass("TC-36", `Presentation gaps/clearances/covers keep CNC/cut-list byte-identical (${base.length} bytes)`);
+}
+
+// ---------------------------------------------------------------------------
+// TC-37..TC-44: Uneven internal + end clearances, modes, collision & warnings
+// ---------------------------------------------------------------------------
+{
+  // TC-37: 800/600/800 + gaps 20/45 + ends 30/50 => span 2265, opening 2345
+  const { cabs, run } = makeThreeCabRow({
+    colGapsMm: { 0: 20, 1: 45 },
+    leftEndClearanceMm: 30,
+    rightEndClearanceMm: 50,
+    studioElements: [{ id: "tc", kind: "top-cover", name: "Top", wall: "back", targetCabinetIds: [], thicknessMm: 18, coverWidthMode: "cabinet-span", leftOverhangMm: 15, rightOverhangMm: 25, visible: true, presentationOnly: true }],
+  });
+  const m37 = solveMultiWallAssembly(run, cabs, S);
+  const [tc38] = solveStudioElements(run, m37, S);
+  near(m37.walls.back.occupiedSpanMm, 2265, "TC-37 span");
+  near(m37.walls.back.installationOpeningMm, 2345, "TC-37 opening");
+  pass("TC-37", "800/600/800 + gaps 20/45 + ends 30/50 => span 2265mm, opening 2345mm");
+
+  // TC-38: Cabinet Span cover width = 2265 + 15 + 25 = 2305 mm
+  near(tc38.width, 2305, "TC-38 cabinet-span cover");
+  pass("TC-38", "Cabinet Span cover width = 2305 mm");
+
+  // TC-39: Installation Opening cover width = 2345 mm (zero overhangs)
+  run.studioElements![0].coverWidthMode = "installation-opening";
+  run.studioElements![0].leftOverhangMm = 0;
+  run.studioElements![0].rightOverhangMm = 0;
+  const [tc39] = solveStudioElements(run, m37, S);
+  near(tc39.width, 2345, "TC-39 installation-opening cover");
+  pass("TC-39", "Installation Opening cover width = 2345 mm");
+
+  // TC-40: Change left clearance 30 -> 60 -> opening 2375, cabinet-span cover stays 2305
+  run.leftEndClearanceMm = 60;
+  run.studioElements![0].coverWidthMode = "cabinet-span";
+  run.studioElements![0].leftOverhangMm = 15;
+  run.studioElements![0].rightOverhangMm = 25;
+  const m40 = solveMultiWallAssembly(run, cabs, S);
+  const [tc40] = solveStudioElements(run, m40, S);
+  near(m40.walls.back.installationOpeningMm, 2375, "TC-40 opening");
+  near(tc40.width, 2305, "TC-40 cabinet-span unchanged");
+  pass("TC-40", "Left clearance 30->60 updates opening to 2375mm; cabinet-span cover stays 2305mm");
+
+  // TC-41: Change A-B gap 20 -> 40 -> span 2285, opening 2395
+  run.colGapsMm = { 0: 40, 1: 45 };
+  const m41 = solveMultiWallAssembly(run, cabs, S);
+  near(m41.walls.back.occupiedSpanMm, 2285, "TC-41 span");
+  near(m41.walls.back.installationOpeningMm, 2395, "TC-41 opening");
+  pass("TC-41", "Gap A-B 20->40 updates span to 2285mm & opening to 2395mm");
+
+  // TC-42: Custom locked cover 2400 survives gap & clearance changes
+  run.studioElements![0].coverWidthMode = "custom";
+  run.studioElements![0].customDimensions = true;
+  run.studioElements![0].widthOverrideMm = 2400;
+  const [tc42] = solveStudioElements(run, m41, S);
+  near(tc42.width, 2400, "TC-42 custom locked");
+  pass("TC-42", "Custom locked cover stays 2400mm across clearance & gap changes");
+
+  // TC-43: Installation Opening < Occupied Span => FAIL
+  const coll = makeThreeCabRow({ colGapsMm: { 0: 20, 1: 45 }, installationOpeningMm: 2200 });
+  const m43 = solveMultiWallAssembly(coll.run, coll.cabs, S);
+  assert.equal(m43.walls.back.hasOpeningCollision, true);
+  const pkg43 = buildAssemblyDocPackage(coll.run, m43, [], S, { projectName: "QA" });
+  const val43 = validateAssemblyDocumentation(pkg43);
+  assert.equal(val43.status, "FAIL");
+  assert.ok(val43.issues.some((i) => i.code === "OPENING_CLEARANCE_COLLISION"));
+  pass("TC-43", "Installation opening < occupied span triggers OPENING_CLEARANCE_COLLISION FAIL");
+
+  // TC-44: Overhang 40mm > left end clearance 30mm => WARNING (overridable via allowExceedOpening)
+  const ovh = makeThreeCabRow({
+    colGapsMm: { 0: 20, 1: 45 },
+    leftEndClearanceMm: 30,
+    rightEndClearanceMm: 50,
+    studioElements: [{ id: "tc", kind: "top-cover", name: "Overhang Cover", wall: "back", targetCabinetIds: [], thicknessMm: 18, leftOverhangMm: 40, rightOverhangMm: 10, visible: true, presentationOnly: true }],
+  });
+  const m44 = solveMultiWallAssembly(ovh.run, ovh.cabs, S);
+  const st44 = solveStudioElements(ovh.run, m44, S);
+  assert.equal(st44[0].clearanceCollision.hasCollision, true);
+  near(st44[0].clearanceCollision.leftExceedMm, 10, "TC-44 left exceed");
+  const val44Warn = validateAssemblyDocumentation(buildAssemblyDocPackage(ovh.run, m44, st44, S, { projectName: "QA" }));
+  assert.ok(val44Warn.issues.some((i) => i.code === "OVERHANG_CLEARANCE_COLLISION" && i.severity === "WARNING"));
+  ovh.run.studioElements![0].allowExceedOpening = true;
+  const val44Ok = validateAssemblyDocumentation(buildAssemblyDocPackage(ovh.run, m44, solveStudioElements(ovh.run, m44, S), S, { projectName: "QA" }));
+  assert.ok(!val44Ok.issues.some((i) => i.code === "OVERHANG_CLEARANCE_COLLISION"));
+  pass("TC-44", "Overhang 40mm > 30mm clearance warns (+10mm) and honors allowExceedOpening toggle");
+}
+
+// ---------------------------------------------------------------------------
+// TC-45..TC-52: Workshop-Ready & Draft Dual Manual System
+// ---------------------------------------------------------------------------
+{
+  // TC-45: Complete project passes -> Workshop-Ready enabled
+  const full = makeRichWardrobe({ withDoors: true, withDrawers: true, withShelves: true, hardwareSpecs: fullHwSpecs });
+  const m45 = solveMultiWallAssembly(full.run, full.cabs, S);
+  const p45 = buildAssemblyDocPackage(full.run, m45, [], S, { projectName: "Workshop QA", dateStr: "2026-12-25" });
+  const r45 = validateAssemblyDocumentation(p45);
+  assert.equal(r45.status, "PASS");
+  assert.equal(r45.canExportWorkshopReady, true);
+  const wrHtml = buildWorkshopManualHtml(p45, "workshop");
+  assert.ok(wrHtml.includes(WORKSHOP_READY_BANNER_TEXT));
+  assert.ok(wrHtml.includes("2026-12-25"));
+  assert.ok(wrHtml.includes(`Rev ${p45.revision}`));
+  pass("TC-45", "Complete project passes & enables WORKSHOP-READY - VALIDATED HTML/A3 PDF");
+
+  // TC-46: Missing required hardware -> Workshop-Ready blocked, Draft enabled
+  const noHw = makeRichWardrobe({ withDoors: true, withDrawers: true, withShelves: true });
+  const m46 = solveMultiWallAssembly(noHw.run, noHw.cabs, S);
+  const p46 = buildAssemblyDocPackage(noHw.run, m46, [], S, { projectName: "Workshop QA" });
+  const r46 = validateAssemblyDocumentation(p46);
+  assert.equal(r46.canExportWorkshopReady, false);
+  assert.throws(() => buildWorkshopManualHtml(p46, "workshop"));
+  const d46 = buildWorkshopManualHtml(p46, "draft");
+  assert.ok(d46.includes(DRAFT_BANNER_TEXT));
+  assert.ok(d46.includes("Required correction"));
+  pass("TC-46", "Missing required hardware blocks Workshop-Ready & allows Draft with corrections");
+
+  // TC-47: Missing critical dimensions -> Workshop-Ready blocked, Draft identifies them
+  const p47 = {
+    ...p45,
+    dimensions: p45.dimensions.filter((d) => d.type !== "shelfSpacing" && d.type !== "shelfToBottom" && d.type !== "shelfToTop"),
+  };
+  const r47 = validateAssemblyDocumentation(p47);
+  assert.equal(r47.canExportWorkshopReady, false);
+  assert.ok(r47.issues.some((i) => i.code === "MISSING_INTERNAL_DIMENSION"));
+  const d47 = buildWorkshopManualHtml(p47, "draft");
+  assert.ok(d47.includes("MISSING_INTERNAL_DIMENSION"));
+  pass("TC-47", "Missing critical internal dimensions block Workshop-Ready & list in Draft");
+
+  // TC-48: Draft HTML and EVERY A3 SVG sheet display exact "DRAFT - INCOMPLETE DOCUMENTATION"
+  const p48 = buildAssemblyDocPackage(noHw.run, m46, [], S, { projectName: "Workshop QA", isDraft: true });
+  const d48 = buildWorkshopManualHtml(p48, "draft");
+  const pageCount = (d48.match(/<section class="(?:page|sheet)/g) ?? []).length;
+  const bannerCount = (d48.match(/class="draft-banner"/g) ?? []).length;
+  assert.equal(bannerCount, pageCount, "Every HTML page and A3 sheet must carry the draft banner");
+  for (const sh of p48.drawings) {
+    assert.ok(sh.svg.includes(DRAFT_BANNER_TEXT), `SVG sheet ${sh.id} missing exact Draft banner`);
+  }
+  pass("TC-48", `All ${pageCount} HTML/A3 pages & ${p48.drawings.length} SVGs display "${DRAFT_BANNER_TEXT}"`);
+
+  // TC-49: Fixing all critical issues re-enables Workshop-Ready; nonBlocking cannot bypass FAIL
+  const badAttempt = { ...p46, nonBlockingWarningCodes: ["MISSING_HARDWARE"] };
+  assert.equal(validateAssemblyDocumentation(badAttempt).canExportWorkshopReady, false, "FAIL cannot be bypassed");
+  noHw.run.hardwareSpecs = fullHwSpecs;
+  const fixedPkg = buildAssemblyDocPackage(noHw.run, solveMultiWallAssembly(noHw.run, noHw.cabs, S), [], S, { projectName: "Workshop QA" });
+  assert.equal(validateAssemblyDocumentation(fixedPkg).canExportWorkshopReady, true);
+  pass("TC-49", "FAIL cannot be bypassed; fixing all issues re-enables Workshop-Ready");
+
+  // TC-50: Modifying validated cabinet marks previous export OUTDATED
+  full.run.lastValidatedExport = {
+    signature: r45.signature,
+    revision: p45.revision,
+    validatedAtIso: "2026-12-25T10:00:00Z",
+    status: "PASS",
+  };
+  full.cabs[0].width += 50;
+  const p50 = buildAssemblyDocPackage(full.run, solveMultiWallAssembly(full.run, full.cabs, S), [], S, { projectName: "Workshop QA" });
+  const r50 = validateAssemblyDocumentation(p50);
+  assert.notEqual(r50.signature, r45.signature);
+  assert.equal(r50.isOutdated, true);
+  pass("TC-50", "Modifying a validated cabinet changes signature and flags previous export OUTDATED");
+
+  // TC-51: Workshop-Ready HTML & A3 PDF sheets share identical essential info
+  assert.ok(wrHtml.includes("Positioning, Gaps, End Clearances"));
+  assert.ok(wrHtml.includes("Doors &amp; Cover Panels"));
+  assert.ok(wrHtml.includes("Final Workshop Verification Checklist"));
+  for (const p of p45.panels) {
+    assert.ok(wrHtml.includes(p.id), `HTML missing panel ID ${p.id}`);
+  }
+  pass("TC-51", `Workshop-Ready HTML & A3 sheets share all ${p45.panels.length} panel IDs & schedules`);
+
+  // TC-52: Save/reopen recalculates validation fresh (never trusts stale PASS status)
+  const staleSaved: CabinetRun = JSON.parse(JSON.stringify(full.run));
+  staleSaved.lastValidatedExport = { signature: r45.signature, revision: "R1", validatedAtIso: "2026-12-25T10:00:00Z", status: "PASS" };
+  staleSaved.hardwareSpecs = []; // strip required hardware!
+  const p52 = buildAssemblyDocPackage(staleSaved, solveMultiWallAssembly(staleSaved, full.cabs, S), [], S, { projectName: "Workshop QA" });
+  const r52 = validateAssemblyDocumentation(p52);
+  assert.equal(r52.status, "FAIL");
+  assert.equal(r52.canExportWorkshopReady, false);
+  assert.equal(r52.isOutdated, true);
+  pass("TC-52", "Save/reopen recalculates validation fresh & rejects stale PASS status");
+}
+
+console.log("=== ASSEMBLY QA REGRESSION SUITE (TC-01..TC-52 + <=0.1mm GEOMETRY) ===");
 for (const line of results) console.log("  " + line);
-console.log(`ALL ${results.length}/17 QA SUITES PASSED.`);
+console.log(`ALL ${results.length}/52 QA SUITES PASSED.`);

@@ -185,6 +185,7 @@ function constructionLegendSvg(x: number, y: number, active: boolean): string {
 
 function depthAlignLabel(align: SolvedAssembly["depthAlign"], offsetMm = 0): string {
   if (align === "front") return "FLUSH FRONT";
+  if (align === "door-front") return "ALIGN DOOR FRONTS";
   if (align === "offset") return `CUSTOM OFFSET (${offsetMm >= 0 ? "+" : ""}${offsetMm}mm)`;
   return "FLUSH BACK";
 }

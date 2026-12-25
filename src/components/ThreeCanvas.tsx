@@ -44,6 +44,9 @@ export function ThreeCanvas({
   xray = false,
   xrayOpacity = 0.14,
   xrayShowDoors = true,
+  xrayTransparentDoors = true,
+  xrayTransparentOuterPanels = true,
+  xrayShowInternals = true,
   constructionColorMode = true,
   hideMdfDoors = false,
   studioElements = null,
@@ -87,6 +90,9 @@ export function ThreeCanvas({
   xray?: boolean;
   xrayOpacity?: number;
   xrayShowDoors?: boolean;
+  xrayTransparentDoors?: boolean;
+  xrayTransparentOuterPanels?: boolean;
+  xrayShowInternals?: boolean;
   constructionColorMode?: boolean;
   hideMdfDoors?: boolean;
   studioElements?: SolvedStudioElement[] | null;
@@ -287,8 +293,15 @@ export function ThreeCanvas({
   }, [autoOrbit]);
 
   useEffect(() => {
-    viewerRef.current?.setXray({ enabled: !!xray, opacity: xrayOpacity, showDoors: xrayShowDoors });
-  }, [xray, xrayOpacity, xrayShowDoors]);
+    viewerRef.current?.setXray({
+      enabled: !!xray,
+      opacity: xrayOpacity,
+      showDoors: xrayShowDoors,
+      transparentDoors: xrayTransparentDoors,
+      transparentOuterPanels: xrayTransparentOuterPanels,
+      showInternals: xrayShowInternals,
+    });
+  }, [xray, xrayOpacity, xrayShowDoors, xrayTransparentDoors, xrayTransparentOuterPanels, xrayShowInternals]);
 
   useEffect(() => {
     viewerRef.current?.setConstructionColorMode(!!constructionColorMode);

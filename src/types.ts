@@ -767,12 +767,13 @@ export interface CabinetGridCell {
 }
 
 export type GridColumnAlign = "left" | "center" | "right";
-export type AssemblyDepthAlign = "back" | "front" | "offset";
+export type AssemblyDepthAlign = "back" | "front" | "door-front" | "offset";
 export type DepthAlignReference =
   | "assembly-back"
   | "assembly-front"
   | "column-bottom"
-  | "adjacent";
+  | "adjacent"
+  | "selected-ref";
 
 export type StudioPresentationElementKind =
   | "hinged-door"
@@ -790,6 +791,7 @@ export type StudioDoorStyle = "standard-mdf" | "black-frame-glass" | "engraved-m
 export type StudioDoorFitMode = "overlay" | "inset";
 export type StudioCoverAlign = "flush-back-to-door" | "flush-back-to-carcass" | "flush-front" | "flush-back";
 export type StudioCoverSide = "left" | "right";
+export type StudioCoverWidthMode = "cabinet-span" | "installation-opening" | "custom";
 
 /**
  * Assembly-level presentation-only door / cover / filler panel.
@@ -803,6 +805,8 @@ export interface StudioPresentationElement {
   wall?: AssemblyWallId;
   /** Cabinets spanned/covered by this presentation element. */
   targetCabinetIds: string[];
+  /** Explicit parent cabinet ID(s) / instance keys for transform attachment & validation. */
+  attachedParentIds?: string[];
   /** Panel thickness (mm, default 18mm). */
   thicknessMm?: number;
   /** Optional door leaf count for spanning hinged/sliding doors (default auto). */
@@ -817,10 +821,22 @@ export interface StudioPresentationElement {
   replaceExistingDoors?: boolean;
   /** Cover panel depth alignment rule (default "flush-back-to-door" for mixed depths). */
   coverAlign?: StudioCoverAlign;
+  /** Smart width sizing mode for top/bottom/back covers (default "cabinet-span"). */
+  coverWidthMode?: StudioCoverWidthMode;
   /** Optional setback/reveal from the front datum plane (mm, default 0). */
   revealMm?: number;
-  /** Optional overhang past the front datum plane (mm, default 0). */
+  /** Legacy front overhang past the front datum plane (mm, default 0). */
   overhangMm?: number;
+  /** Independent front overhang past max front extent (mm, falls back to overhangMm). */
+  frontOverhangMm?: number;
+  /** Independent back overhang past min rear extent (mm, default 0). */
+  backOverhangMm?: number;
+  /** Independent left overhang past selected left edge (mm, default 0). */
+  leftOverhangMm?: number;
+  /** Independent right overhang past selected right edge (mm, default 0). */
+  rightOverhangMm?: number;
+  /** Explicit override allowing cover overhangs to extend past available wall end clearances. */
+  allowExceedOpening?: boolean;
   /** Side selection for filler strips (default "right"). */
   fillerSide?: StudioCoverSide;
   /** Optional explicit fit scope (cabinet, group, or assembly). */
@@ -867,19 +883,27 @@ export interface CabinetRun {
   gridCells?: CabinetGridCell[];
   /** Cabinet Group IDs assigned to this assembly (prevents accidental duplicate assignment across assemblies). */
   assignedGroupIds?: string[];
-  /** Horizontal gap between grid columns (mm), default 0 (flush) */
+  /** Default horizontal gap between grid columns (mm), default 0 (flush) */
   colGapMm?: number;
+  /** Per-boundary horizontal gap override keyed by left column index c (gap between col c and c+1). */
+  colGapsMm?: Record<number, number>;
+  /** Independent left wall end clearance outside the outer-left cabinet (mm, default 0). */
+  leftEndClearanceMm?: number;
+  /** Independent right wall end clearance outside the outer-right cabinet (mm, default 0). */
+  rightEndClearanceMm?: number;
+  /** Optional explicit installation opening width (mm). Triggers collision error when smaller than occupied cabinet span. */
+  installationOpeningMm?: number;
   /** Default vertical gap when stacking a row above another (mm), default 0 (flush) */
   defaultRowGapMm?: number;
   /** Per-row vertical gap override keyed by row index (e.g. row 1 = 500mm backsplash gap) */
   rowGapsMm?: Record<number, number>;
   /** Edge alignment when stacking different-width cabinets in the same column (default "left") */
   columnAlign?: GridColumnAlign;
-  /** Depth alignment across mixed-depth cabinets: "back" (flush rear wall), "front" (flush doors), or "offset" (manual mm) */
+  /** Depth alignment across mixed-depth cabinets: "back", "front", "door-front", or "offset" (manual mm) */
   depthAlign?: AssemblyDepthAlign;
-  /** Alignment reference plane: assembly back/front, bottom cabinet in same column, or adjacent cabinet. */
+  /** Alignment reference plane: assembly back/front, bottom cabinet in same column, adjacent cabinet, or selected ref cabinet. */
   depthAlignRef?: DepthAlignReference;
-  /** Specific cabinet ID used when depthAlignRef === "adjacent". */
+  /** Specific cabinet ID used when depthAlignRef === "adjacent" or "selected-ref". */
   depthAlignRefCabinetId?: string;
   /** Global depth offset (mm) from reference datum when depthAlign === "offset" (default 0) */
   customDepthOffsetMm?: number;
@@ -927,6 +951,15 @@ export interface CabinetRun {
   hardwareNotApplicable?: boolean;
   /** Optional revision tag printed on A3 drawing title blocks and HTML manuals. */
   revision?: string;
+  /** Last generated Workshop-Ready export signature used to detect outdated reports after edits. */
+  lastValidatedExport?: {
+    signature: string;
+    revision: string;
+    validatedAtIso: string;
+    status: "PASS" | "WARNING" | "FAIL";
+  };
+  /** Optional warning codes explicitly acknowledged as non-blocking (never applies to FAIL checks). */
+  nonBlockingWarningCodes?: string[];
   /** Merge candidate floor-datum lines within this tolerance (mm), default 40 */
   toleranceMm?: number;
   /** Keep drawer-bank tops and rail-above-shelf heights as hard anchors */

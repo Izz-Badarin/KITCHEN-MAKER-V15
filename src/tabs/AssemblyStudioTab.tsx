@@ -39,6 +39,7 @@ import type {
   ProjectInfo,
   Settings,
   StudioCoverAlign,
+  StudioCoverWidthMode,
   StudioDoorFitMode,
   StudioDoorStyle,
   StudioPresentationElement,
@@ -243,7 +244,10 @@ export function AssemblyStudioTab({
   const [view3dMode, setView3dMode] = useState<"solid" | "xray" | "exploded">("solid");
   const [xrayOpacity, setXrayOpacity] = useState(0.14);
   const [xrayShowDoors, setXrayShowDoors] = useState(true);
-  const [partExplode, setPartExplode] = useState(true);
+  const [xrayTransparentDoors, setXrayTransparentDoors] = useState(true);
+  const [xrayTransparentOuterPanels, setXrayTransparentOuterPanels] = useState(true);
+  const [xrayShowInternals, setXrayShowInternals] = useState(true);
+  const [partExplode, setPartExplode] = useState(false);
   const [showExplodedLabels, setShowExplodedLabels] = useState(true);
   const [showBadges, setShowBadges] = useState(true);
   const [activeSheetIdx, setActiveSheetIdx] = useState(0);
@@ -1942,6 +1946,9 @@ export function AssemblyStudioTab({
                       xray={view3dMode === "xray"}
                       xrayOpacity={xrayOpacity}
                       xrayShowDoors={xrayShowDoors}
+                      xrayTransparentDoors={xrayTransparentDoors}
+                      xrayTransparentOuterPanels={xrayTransparentOuterPanels}
+                      xrayShowInternals={xrayShowInternals}
                       constructionColorMode={constructionColorMode}
                       studioElements={solvedStudioElements}
                       studioRoomBounds={
@@ -1996,36 +2003,81 @@ export function AssemblyStudioTab({
                       <div className="absolute bottom-3 left-3 z-10 flex flex-wrap items-center gap-3 rounded-[5px] border border-slate-300/90 dark:border-white/[0.14] bg-white/95 dark:bg-[#0b121e]/95 px-3 py-1.5 text-[11px] shadow-sm backdrop-blur-sm">
                         {view3dMode === "xray" ? (
                           <>
-                            <span className="font-semibold text-ink-100 whitespace-nowrap">X-Ray Shell</span>
-                            <label className="flex items-center gap-2 text-ink-300 whitespace-nowrap">
-                              <span>Opacity</span>
+                            <span className="font-semibold text-ink-100 whitespace-nowrap">X-Ray</span>
+                            <label className="flex items-center gap-1.5 text-ink-200 cursor-pointer whitespace-nowrap">
                               <input
-                                type="range"
-                                min={0.05}
-                                max={0.4}
-                                step={0.01}
-                                value={xrayOpacity}
-                                onChange={(e) => setXrayOpacity(Number(e.target.value))}
-                                className="w-24 accent-sky-600 dark:accent-sky-400"
+                                type="checkbox"
+                                className="chk"
+                                checked={xrayTransparentDoors}
+                                onChange={(e) => setXrayTransparentDoors(e.target.checked)}
                               />
-                              <span className="font-mono tabular-nums w-8 text-right">{Math.round(xrayOpacity * 100)}%</span>
+                              Transparent doors
                             </label>
                             <label className="flex items-center gap-1.5 text-ink-200 cursor-pointer whitespace-nowrap">
                               <input
                                 type="checkbox"
                                 className="chk"
-                                checked={xrayShowDoors}
-                                onChange={(e) => setXrayShowDoors(e.target.checked)}
+                                checked={!xrayShowDoors}
+                                onChange={(e) => setXrayShowDoors(!e.target.checked)}
                               />
-                              Show doors
+                              Hide doors
                             </label>
-                            <span className="text-[10.5px] text-ink-400 hidden sm:inline">
-                              Shelves, drawers & dividers stay solid
-                            </span>
+                            <label className="flex items-center gap-1.5 text-ink-200 cursor-pointer whitespace-nowrap">
+                              <input
+                                type="checkbox"
+                                className="chk"
+                                checked={xrayTransparentOuterPanels}
+                                onChange={(e) => setXrayTransparentOuterPanels(e.target.checked)}
+                              />
+                              Transparent shell
+                            </label>
+                            <label className="flex items-center gap-1.5 text-ink-200 cursor-pointer whitespace-nowrap">
+                              <input
+                                type="checkbox"
+                                className="chk"
+                                checked={xrayShowInternals}
+                                onChange={(e) => setXrayShowInternals(e.target.checked)}
+                              />
+                              Show internals
+                            </label>
+                            <label className="flex items-center gap-2 text-ink-300 whitespace-nowrap">
+                              <span>Opacity</span>
+                              <input
+                                type="range"
+                                min={0.05}
+                                max={0.45}
+                                step={0.01}
+                                value={xrayOpacity}
+                                onChange={(e) => setXrayOpacity(Number(e.target.value))}
+                                className="w-20 accent-sky-600 dark:accent-sky-400"
+                              />
+                              <span className="font-mono tabular-nums w-8 text-right">{Math.round(xrayOpacity * 100)}%</span>
+                            </label>
                           </>
                         ) : (
                           <>
-                            <span className="font-semibold text-ink-100 whitespace-nowrap">Explode Spread</span>
+                            <div className="inline-flex rounded-[4px] border border-slate-300 dark:border-white/[0.15] overflow-hidden">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setPartExplode(false);
+                                  updateRun(activeRun.id, (r) => ({ ...r, explodedSettings: { ...r.explodedSettings, mode: "cabinets" } }));
+                                }}
+                                className={`px-2 py-0.5 text-[10.5px] font-semibold transition-colors ${!partExplode ? "bg-sky-600 text-white dark:bg-sky-400 dark:text-slate-950" : "text-ink-300 hover:text-ink-100"}`}
+                              >
+                                Assembly Explode
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setPartExplode(true);
+                                  updateRun(activeRun.id, (r) => ({ ...r, explodedSettings: { ...r.explodedSettings, mode: "parts" } }));
+                                }}
+                                className={`px-2 py-0.5 text-[10.5px] font-semibold border-l border-slate-300 dark:border-white/[0.15] transition-colors ${partExplode ? "bg-sky-600 text-white dark:bg-sky-400 dark:text-slate-950" : "text-ink-300 hover:text-ink-100"}`}
+                              >
+                                Component Explode
+                              </button>
+                            </div>
                             <label className="flex items-center gap-2 text-ink-300 whitespace-nowrap">
                               <input
                                 type="range"
@@ -2037,18 +2089,9 @@ export function AssemblyStudioTab({
                                   const val = Number(e.target.value);
                                   updateRun(activeRun.id, (r) => ({ ...r, explodeSpread: val }));
                                 }}
-                                className="w-24 accent-sky-600 dark:accent-sky-400"
+                                className="w-20 accent-sky-600 dark:accent-sky-400"
                               />
                               <span className="font-mono tabular-nums w-8 text-right">{Math.round(explodeSpread * 100)}%</span>
-                            </label>
-                            <label className="flex items-center gap-1.5 text-ink-200 cursor-pointer whitespace-nowrap">
-                              <input
-                                type="checkbox"
-                                className="chk"
-                                checked={partExplode}
-                                onChange={(e) => setPartExplode(e.target.checked)}
-                              />
-                              Explode parts
                             </label>
                             <label className="flex items-center gap-1.5 text-ink-200 cursor-pointer whitespace-nowrap">
                               <input
@@ -2259,7 +2302,7 @@ export function AssemblyStudioTab({
           <div className="space-y-2.5 border-t border-slate-200 dark:border-white/[0.08] pt-3">
             <div className="text-[11.5px] font-semibold text-ink-200">Grid & Alignment</div>
             <div className="grid grid-cols-2 gap-2">
-              <Field label="Col gap mm">
+              <Field label="Default col gap mm">
                 <Num
                   value={activeRun.colGapMm ?? 0}
                   min={0}
@@ -2275,6 +2318,74 @@ export function AssemblyStudioTab({
                   onChange={(v) => updateRun(activeRun.id, (r) => ({ ...r, defaultRowGapMm: Math.max(0, v) }))}
                 />
               </Field>
+            </div>
+
+            {assembly.colGapsResolved.length > 0 && (
+              <div className="space-y-1">
+                <div className="text-[10.5px] font-medium text-ink-300">Internal Gaps (per boundary)</div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {assembly.colGapsResolved.map((gapVal, bIdx) => (
+                    <Field key={bIdx} label={`Gap C${bIdx + 1}–C${bIdx + 2} mm`}>
+                      <Num
+                        value={activeRun.colGapsMm?.[bIdx] ?? gapVal}
+                        min={0}
+                        max={500}
+                        onChange={(v) =>
+                          updateRun(activeRun.id, (r) => ({
+                            ...r,
+                            colGapsMm: { ...(r.colGapsMm ?? {}), [bIdx]: Math.max(0, v) },
+                          }))
+                        }
+                      />
+                    </Field>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-2">
+              <Field label="Left end clear. mm">
+                <Num
+                  value={activeRun.leftEndClearanceMm ?? 0}
+                  min={0}
+                  max={1000}
+                  onChange={(v) => updateRun(activeRun.id, (r) => ({ ...r, leftEndClearanceMm: Math.max(0, v) }))}
+                />
+              </Field>
+              <Field label="Right end clear. mm">
+                <Num
+                  value={activeRun.rightEndClearanceMm ?? 0}
+                  min={0}
+                  max={1000}
+                  onChange={(v) => updateRun(activeRun.id, (r) => ({ ...r, rightEndClearanceMm: Math.max(0, v) }))}
+                />
+              </Field>
+            </div>
+
+            <Field label="Installation opening override (mm, 0=auto)">
+              <Num
+                value={activeRun.installationOpeningMm ?? 0}
+                min={0}
+                max={20000}
+                onChange={(v) =>
+                  updateRun(activeRun.id, (r) => ({
+                    ...r,
+                    installationOpeningMm: v > 0 ? v : undefined,
+                  }))
+                }
+              />
+            </Field>
+
+            <div className="rounded border border-slate-200 dark:border-white/[0.08] bg-slate-50/90 dark:bg-[#08101c] p-2 text-[10.5px] font-mono space-y-0.5 text-ink-300">
+              <div className="flex justify-between"><span>Cabinet widths:</span><span className="text-ink-100">{Math.round(assembly.totalCabinetWidthsMm)} mm</span></div>
+              <div className="flex justify-between"><span>Internal gaps:</span><span className="text-ink-100">{Math.round(assembly.totalInternalGapsMm)} mm</span></div>
+              <div className="flex justify-between font-semibold"><span>Cabinet span:</span><span className="text-sky-700 dark:text-sky-400">{Math.round(assembly.occupiedSpanMm)} mm</span></div>
+              <div className="flex justify-between font-semibold"><span>Install opening:</span><span className={assembly.hasOpeningCollision ? "text-red-600 dark:text-red-400" : "text-emerald-700 dark:text-emerald-400"}>{Math.round(assembly.installationOpeningMm)} mm</span></div>
+              {assembly.hasOpeningCollision && (
+                <div className="pt-1 text-[10px] font-sans font-semibold text-red-700 dark:text-red-300">
+                  Collision: opening is {Math.round(assembly.openingDeficitMm)} mm smaller than occupied span.
+                </div>
+              )}
             </div>
 
             <div>
@@ -2299,11 +2410,12 @@ export function AssemblyStudioTab({
 
             <div>
               <div className="text-[11px] text-ink-300 mb-1">Depth alignment</div>
-              <div className="grid grid-cols-3 gap-1">
+              <div className="grid grid-cols-2 gap-1">
                 {([
                   { id: "back", label: "Flush Back" },
                   { id: "front", label: "Flush Front" },
-                  { id: "offset", label: "Offset" },
+                  { id: "door-front", label: "Align Door Fronts" },
+                  { id: "offset", label: "Custom Offset" },
                 ] as { id: AssemblyDepthAlign; label: string }[]).map((opt) => (
                   <button
                     key={opt.id}
@@ -2322,7 +2434,7 @@ export function AssemblyStudioTab({
               <div className="mt-2">
                 <div className="text-[11px] text-ink-300 mb-1">Depth alignment reference</div>
                 <select
-                  value={activeRun.depthAlignRef ?? ((activeRun.depthAlign ?? "back") === "front" ? "assembly-front" : "assembly-back")}
+                  value={activeRun.depthAlignRef ?? ((activeRun.depthAlign ?? "back") === "front" || (activeRun.depthAlign ?? "back") === "door-front" ? "assembly-front" : "assembly-back")}
                   onChange={(e) =>
                     updateRun(activeRun.id, (r) => ({
                       ...r,
@@ -2334,9 +2446,10 @@ export function AssemblyStudioTab({
                   <option value="assembly-back">Assembly Back (Z = 0)</option>
                   <option value="assembly-front">Assembly Front (Max Depth)</option>
                   <option value="column-bottom">Bottom Cabinet in Column</option>
-                  <option value="adjacent">Adjacent / Reference Cabinet</option>
+                  <option value="adjacent">Adjacent Cabinet</option>
+                  <option value="selected-ref">Selected Reference Cabinet</option>
                 </select>
-                {(activeRun.depthAlignRef ?? "assembly-back") === "adjacent" && assembly.units.length > 0 && (
+                {((activeRun.depthAlignRef ?? "assembly-back") === "adjacent" || (activeRun.depthAlignRef ?? "assembly-back") === "selected-ref") && assembly.units.length > 0 && (
                   <select
                     value={activeRun.depthAlignRefCabinetId ?? ""}
                     onChange={(e) =>
@@ -2893,6 +3006,23 @@ export function AssemblyStudioTab({
                         <>
                           <div className="grid grid-cols-2 gap-1">
                             <select
+                              aria-label="Cover width mode"
+                              value={selEl.coverWidthMode ?? (selEl.customDimensions ? "custom" : "cabinet-span")}
+                              onChange={(e) => {
+                                const m = e.target.value as StudioCoverWidthMode;
+                                patchStudioEl(selEl.id, {
+                                  coverWidthMode: m,
+                                  customDimensions: m === "custom" ? true : false,
+                                  ...(m !== "custom" ? { widthOverrideMm: undefined } : {}),
+                                });
+                              }}
+                              className="col-span-2 rounded border border-slate-300 dark:border-white/[0.12] bg-white dark:bg-[#08101c] px-1 py-0.5 text-[10px] text-ink-100"
+                            >
+                              <option value="cabinet-span">Width: Cabinet Span (Auto-Fit)</option>
+                              <option value="installation-opening">Width: Installation Opening</option>
+                              <option value="custom">Width: Custom Locked</option>
+                            </select>
+                            <select
                               aria-label="Cover alignment"
                               value={selEl.coverAlign ?? "flush-back-to-door"}
                               onChange={(e) => patchStudioEl(selEl.id, { coverAlign: e.target.value as StudioCoverAlign })}
@@ -2904,12 +3034,24 @@ export function AssemblyStudioTab({
                               <option value="flush-back">Flush Back (Lock Rear)</option>
                             </select>
                             <label className="flex flex-col gap-0.5 text-ink-300">
-                              <span>Reveal mm</span>
-                              <Num className="!py-0.5 !px-1" min={0} max={60} value={selEl.revealMm ?? 0} onChange={(v) => patchStudioEl(selEl.id, { revealMm: Math.max(0, v) })} />
+                              <span>Left Ovh mm</span>
+                              <Num className="!py-0.5 !px-1" min={0} max={300} value={selEl.leftOverhangMm ?? selEl.overhangMm ?? 0} onChange={(v) => patchStudioEl(selEl.id, { leftOverhangMm: Math.max(0, v) })} />
                             </label>
                             <label className="flex flex-col gap-0.5 text-ink-300">
-                              <span>Overhang mm</span>
-                              <Num className="!py-0.5 !px-1" min={0} max={100} value={selEl.overhangMm ?? 0} onChange={(v) => patchStudioEl(selEl.id, { overhangMm: Math.max(0, v) })} />
+                              <span>Right Ovh mm</span>
+                              <Num className="!py-0.5 !px-1" min={0} max={300} value={selEl.rightOverhangMm ?? selEl.overhangMm ?? 0} onChange={(v) => patchStudioEl(selEl.id, { rightOverhangMm: Math.max(0, v) })} />
+                            </label>
+                            <label className="flex flex-col gap-0.5 text-ink-300">
+                              <span>Front Ovh mm</span>
+                              <Num className="!py-0.5 !px-1" min={0} max={300} value={selEl.frontOverhangMm ?? selEl.overhangMm ?? 0} onChange={(v) => patchStudioEl(selEl.id, { frontOverhangMm: Math.max(0, v) })} />
+                            </label>
+                            <label className="flex flex-col gap-0.5 text-ink-300">
+                              <span>Back Ovh mm</span>
+                              <Num className="!py-0.5 !px-1" min={0} max={300} value={selEl.backOverhangMm ?? 0} onChange={(v) => patchStudioEl(selEl.id, { backOverhangMm: Math.max(0, v) })} />
+                            </label>
+                            <label className="flex flex-col gap-0.5 text-ink-300">
+                              <span>Reveal mm</span>
+                              <Num className="!py-0.5 !px-1" min={0} max={60} value={selEl.revealMm ?? 0} onChange={(v) => patchStudioEl(selEl.id, { revealMm: Math.max(0, v) })} />
                             </label>
                             <label className="flex flex-col gap-0.5 text-ink-300">
                               <span>Thk mm</span>
@@ -2917,32 +3059,56 @@ export function AssemblyStudioTab({
                             </label>
                             <label className="flex flex-col gap-0.5 text-ink-300">
                               <span>Width mm</span>
-                              <Num className="!py-0.5 !px-1" min={4} max={6000} value={selEl.widthOverrideMm ?? Math.round(solvedSel?.width ?? 600)} onChange={(v) => patchStudioEl(selEl.id, { widthOverrideMm: Math.max(4, v), customDimensions: true })} />
-                            </label>
-                            <label className="flex flex-col gap-0.5 text-ink-300">
-                              <span>Height mm</span>
-                              <Num className="!py-0.5 !px-1" min={4} max={4000} value={selEl.heightOverrideMm ?? Math.round(solvedSel?.height ?? 2400)} onChange={(v) => patchStudioEl(selEl.id, { heightOverrideMm: Math.max(4, v), customDimensions: true })} />
+                              <Num className="!py-0.5 !px-1" min={4} max={6000} value={selEl.widthOverrideMm ?? Math.round(solvedSel?.width ?? 600)} onChange={(v) => patchStudioEl(selEl.id, { widthOverrideMm: Math.max(4, v), customDimensions: true, coverWidthMode: "custom" })} />
                             </label>
                             <label className="flex flex-col gap-0.5 text-ink-300">
                               <span>Depth mm</span>
                               <Num className="!py-0.5 !px-1" min={4} max={2000} value={selEl.depthOverrideMm ?? Math.round(solvedSel?.depth ?? 600)} onChange={(v) => patchStudioEl(selEl.id, { depthOverrideMm: Math.max(4, v), customDimensions: true })} />
                             </label>
                             <label className="flex flex-col gap-0.5 text-ink-300">
-                              <span>Off Z mm</span>
-                              <Num className="!py-0.5 !px-1" min={-200} max={200} value={selEl.offsetZMm ?? 0} onChange={(v) => patchStudioEl(selEl.id, { offsetZMm: v })} />
+                              <span>Off X mm</span>
+                              <Num className="!py-0.5 !px-1" min={-500} max={500} value={selEl.offsetXMm ?? 0} onChange={(v) => patchStudioEl(selEl.id, { offsetXMm: v })} />
+                            </label>
+                            <label className="flex flex-col gap-0.5 text-ink-300">
+                              <span>Off Y / Z mm</span>
+                              <div className="flex gap-1">
+                                <Num className="!py-0.5 !px-1 w-1/2" min={-500} max={500} value={selEl.offsetYMm ?? 0} onChange={(v) => patchStudioEl(selEl.id, { offsetYMm: v })} />
+                                <Num className="!py-0.5 !px-1 w-1/2" min={-200} max={200} value={selEl.offsetZMm ?? 0} onChange={(v) => patchStudioEl(selEl.id, { offsetZMm: v })} />
+                              </div>
                             </label>
                             {selEl.kind === "filler" && (
                               <select
                                 aria-label="Filler side"
                                 value={selEl.fillerSide ?? "right"}
                                 onChange={(e) => patchStudioEl(selEl.id, { fillerSide: e.target.value as "left" | "right" })}
-                                className="self-end rounded border border-slate-300 dark:border-white/[0.12] bg-white dark:bg-[#08101c] px-1 py-0.5 text-[10px] text-ink-100"
+                                className="col-span-2 rounded border border-slate-300 dark:border-white/[0.12] bg-white dark:bg-[#08101c] px-1 py-0.5 text-[10px] text-ink-100"
                               >
                                 <option value="left">Left Side</option>
                                 <option value="right">Right Side</option>
                               </select>
                             )}
                           </div>
+                          {solvedSel?.unselectedIntermediateTags && solvedSel.unselectedIntermediateTags.length > 0 && (
+                            <div className="rounded bg-amber-100/80 dark:bg-amber-500/15 px-1.5 py-1 text-[9.5px] font-semibold text-amber-800 dark:text-amber-300">
+                              Non-adjacent span crosses unselected cabinet(s): {solvedSel.unselectedIntermediateTags.join(", ")}.
+                            </div>
+                          )}
+                          {solvedSel?.clearanceCollision?.hasCollision && (
+                            <div className="rounded bg-amber-100/90 dark:bg-amber-500/20 px-1.5 py-1 text-[9.5px] font-semibold text-amber-900 dark:text-amber-200 space-y-1">
+                              <div>
+                                Overhang exceeds end clearance (L +{Math.round(solvedSel.clearanceCollision.leftExceedMm)}mm, R +{Math.round(solvedSel.clearanceCollision.rightExceedMm)}mm).
+                              </div>
+                              <label className="flex items-center gap-1 cursor-pointer font-normal">
+                                <input
+                                  type="checkbox"
+                                  className="chk"
+                                  checked={Boolean(selEl.allowExceedOpening)}
+                                  onChange={(e) => patchStudioEl(selEl.id, { allowExceedOpening: e.target.checked })}
+                                />
+                                Allow overhang past opening
+                              </label>
+                            </div>
+                          )}
                           {solvedSel?.isCustomDimensions && (
                             <div className="rounded bg-amber-100/80 dark:bg-amber-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-amber-800 dark:text-amber-300">
                               Custom dimensions locked — resize won&apos;t overwrite.
@@ -2954,12 +3120,17 @@ export function AssemblyStudioTab({
                               onClick={() =>
                                 patchStudioEl(selEl.id, {
                                   coverAlign: "flush-back-to-door",
+                                  coverWidthMode: "cabinet-span",
                                   widthOverrideMm: undefined, heightOverrideMm: undefined, depthOverrideMm: undefined,
-                                  customDimensions: false, revealMm: 0, overhangMm: 0, offsetXMm: 0, offsetYMm: 0, offsetZMm: 0,
+                                  customDimensions: false, revealMm: 0, overhangMm: 0,
+                                  leftOverhangMm: undefined, rightOverhangMm: undefined,
+                                  frontOverhangMm: undefined, backOverhangMm: undefined,
+                                  allowExceedOpening: false,
+                                  offsetXMm: 0, offsetYMm: 0, offsetZMm: 0,
                                 })
                               }
                             >
-                              Reset Auto
+                              Reset Auto-Fit
                             </Btn>
                             <Btn
                               size="sm"
@@ -3019,8 +3190,13 @@ export function AssemblyStudioTab({
                 </span>
               </div>
               <div className="text-[10px] font-mono text-ink-400">
-                {docValidation.counts.panels} panels · {docValidation.counts.dimensions} dims · {docValidation.counts.sheets} A3 sheets · {docValidation.counts.fails} fail · {docValidation.counts.warnings} warn
+                {docValidation.counts.panels} panels · {docValidation.counts.dimensions} dims · {docValidation.counts.sheets} A3 sheets · {docValidation.counts.fails} fail · {docValidation.counts.warnings} warn · sig {docValidation.signature.slice(0, 6)}
               </div>
+              {docValidation.isOutdated && (
+                <div className="rounded border border-amber-400/70 bg-amber-50 dark:bg-amber-500/15 px-2 py-1 text-[10px] font-semibold text-amber-900 dark:text-amber-200">
+                  OUTDATED — Geometry changed since last Workshop-Ready export ({activeRun.lastValidatedExport?.revision}). Revalidate before exporting again.
+                </div>
+              )}
               <label className="flex items-center gap-1.5 text-[10.5px] text-ink-200 cursor-pointer">
                 <input
                   type="checkbox"
@@ -3067,10 +3243,29 @@ export function AssemblyStudioTab({
                 </div>
               )}
               {docValidation.issues.length > 0 && (
-                <ul className="max-h-[120px] overflow-y-auto space-y-1 text-[10px] border border-slate-200 dark:border-white/[0.08] rounded p-1.5 bg-slate-50 dark:bg-ink-900/50">
+                <ul className="max-h-[150px] overflow-y-auto space-y-1 text-[10px] border border-slate-200 dark:border-white/[0.08] rounded p-1.5 bg-slate-50 dark:bg-ink-900/50">
                   {docValidation.issues.map((iss, idx) => (
                     <li key={idx} className={iss.severity === "FAIL" ? "text-red-700 dark:text-red-300" : "text-amber-700 dark:text-amber-300"}>
-                      <strong>[{iss.severity}]</strong> {iss.message}
+                      <div><strong>[{iss.severity}{iss.nonBlocking ? " · NON-BLOCKING" : ""}]</strong> {iss.message}</div>
+                      {iss.severity === "WARNING" && (
+                        <label className="mt-0.5 inline-flex items-center gap-1 cursor-pointer text-[9.5px] text-ink-300">
+                          <input
+                            type="checkbox"
+                            className="chk"
+                            checked={Boolean((activeRun.nonBlockingWarningCodes ?? []).includes(iss.code))}
+                            onChange={(e) => {
+                              const checked = e.target.checked;
+                              updateRun(activeRun.id, (r) => {
+                                const cur = new Set(r.nonBlockingWarningCodes ?? []);
+                                if (checked) cur.add(iss.code);
+                                else cur.delete(iss.code);
+                                return { ...r, nonBlockingWarningCodes: Array.from(cur) };
+                              });
+                            }}
+                          />
+                          Classify warning as non-blocking
+                        </label>
+                      )}
                     </li>
                   ))}
                 </ul>
@@ -3089,8 +3284,17 @@ export function AssemblyStudioTab({
                         explodedPng: activeCaptures?.explodedPng,
                         xrayPng: activeCaptures?.xrayPng,
                       });
+                      updateRun(activeRun.id, (r) => ({
+                        ...r,
+                        lastValidatedExport: {
+                          signature: docValidation.signature,
+                          revision: docPackage.revision,
+                          validatedAtIso: new Date().toISOString(),
+                          status: "PASS",
+                        },
+                      }));
                       openAssemblyHtmlReport(html);
-                      emitToast("Opened Workshop-Ready Assembly Manual (A3 landscape).", "ok");
+                      emitToast("Opened Workshop-Ready Manual (WORKSHOP-READY - VALIDATED).", "ok");
                     } catch (err) {
                       emitToast((err as Error).message, "err");
                     }
@@ -3110,10 +3314,10 @@ export function AssemblyStudioTab({
                       xrayPng: activeCaptures?.xrayPng,
                     });
                     openAssemblyHtmlReport(html);
-                    emitToast("Opened DRAFT Assembly Manual (watermarked).", "warn");
+                    emitToast("Opened DRAFT - INCOMPLETE DOCUMENTATION manual.", "warn");
                   }}
                 >
-                  Export Draft Manual (Watermarked)
+                  Export Draft Manual (HTML / A3 PDF)
                 </Btn>
               </div>
             </div>
