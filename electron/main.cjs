@@ -343,6 +343,18 @@ function registerUpdateIpcHandlers() {
         };
       }
 
+      if (releaseRes.status === 404 && commitsRes.status === 404) {
+        return {
+          ok: false,
+          error: `GitHub returned HTTP 404 for ${GITHUB_REPO_SLUG}. If this repository is private, unauthenticated in-app updates cannot access it — make it public or use a public releases repo.`,
+          checkedAt,
+          currentVersion,
+          currentCommit,
+          hasRelease: false,
+          recentCommits: [],
+        };
+      }
+
       let release;
       if (releaseRes.status >= 200 && releaseRes.status < 300) {
         const raw = JSON.parse(releaseRes.buffer.toString("utf8"));
@@ -536,11 +548,9 @@ function registerUpdateIpcHandlers() {
         stdio: "ignore",
       });
       child.unref();
-      if (mode === "setup") {
-        setTimeout(() => {
-          app.quit();
-        }, 450);
-      }
+      setTimeout(() => {
+        app.quit();
+      }, mode === "portable" ? 600 : 450);
       return { ok: true };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };

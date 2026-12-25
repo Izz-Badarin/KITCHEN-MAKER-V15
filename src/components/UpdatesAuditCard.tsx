@@ -482,7 +482,7 @@ export function UpdatesAuditCard() {
                       onClick={() => void handleInstallUpdate()}
                     >
                       <Download size={12} />
-                      {installed.isPortable ? "Launch New Portable EXE" : "Install & Restart"}
+                      {installed.isPortable ? "Restart into New Portable EXE" : "Install & Restart"}
                     </Btn>
                   </div>
                 </div>

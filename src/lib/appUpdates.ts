@@ -199,13 +199,25 @@ export function getInstalledVersionInfo(): {
 
 export function evaluateUpdateStatus(result: DesktopReleaseCheckResult): UpdateCheckStatus {
   if (!result.ok) return "error";
+  const curSha = result.currentCommit.trim().toLowerCase();
+  const headSha = result.mainHeadCommit?.shortSha?.trim().toLowerCase() ?? "";
+  const commitDiffers =
+    Boolean(headSha) &&
+    Boolean(curSha) &&
+    curSha !== "local" &&
+    curSha !== "dev" &&
+    !result.mainHeadCommit?.sha.toLowerCase().startsWith(curSha);
+
   if (result.hasRelease && result.release) {
     const cmp = compareSemver(result.release.version, result.currentVersion);
     if (cmp > 0) return "update_available";
+    const hasExeAsset = result.release.assets.some((a) => a.kind === "setup" || a.kind === "portable");
+    const isBuildRelease = /-build\.\d+/i.test(result.release.tag);
+    if (cmp === 0 && hasExeAsset && isBuildRelease && (commitDiffers || curSha === "local" || curSha === "dev")) {
+      return "update_available";
+    }
   }
-  const curSha = result.currentCommit.trim().toLowerCase();
-  const headSha = result.mainHeadCommit?.shortSha?.trim().toLowerCase() ?? "";
-  if (headSha && curSha && curSha !== "local" && curSha !== "dev" && !result.mainHeadCommit?.sha.toLowerCase().startsWith(curSha)) {
+  if (commitDiffers) {
     return "changes_on_main";
   }
   if ((curSha === "local" || curSha === "dev") && result.recentCommits.length > 0 && !result.hasRelease) {
@@ -326,6 +338,18 @@ export async function checkGitHubUpdatesWeb(): Promise<DesktopReleaseCheckResult
     return {
       ok: false,
       error: releaseRes.error || commitsRes.error || "Unable to reach GitHub.",
+      checkedAt,
+      currentVersion: installed.version,
+      currentCommit: installed.buildCommit,
+      hasRelease: false,
+      recentCommits: [],
+    };
+  }
+
+  if (releaseRes.status === 404 && commitsRes.status === 404) {
+    return {
+      ok: false,
+      error: `GitHub returned HTTP 404 for ${GITHUB_REPO_SLUG}. If this repository is private, unauthenticated in-app updates cannot access it — make it public or use a public releases repo.`,
       checkedAt,
       currentVersion: installed.version,
       currentCommit: installed.buildCommit,
