@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import type { Cabinet, CabinetGridCell, CabinetRun, GridColumnAlign, ProjectInfo, Settings } from "../types";
 import { uid } from "../lib/defaults";
-import { resetRunShelfAlignment, type DatumAnchorSource } from "../lib/shelfAlignment";
+import { collectRunCabinetIds, resetRunShelfAlignment, type DatumAnchorSource } from "../lib/shelfAlignment";
 import {
   applyGridAndAlignShelves,
   applyGridLayoutToCabinets,
@@ -112,10 +112,21 @@ export function CabinetRunAlignModal({
   };
 
   const handleDeleteRun = (runId: string) => {
+    const deleted = runs.find((r) => r.id === runId);
+    const affectedIds = collectRunCabinetIds(deleted);
     const remaining = runs.filter((r) => r.id !== runId);
     setProject((prev) => ({ ...prev, cabinetRuns: remaining }));
+    if (affectedIds.length > 0) {
+      setCabinets((curr) => resetRunShelfAlignment(curr, affectedIds));
+    }
     setSelectedRunId(remaining[0]?.id ?? null);
     setArmedCabId(null);
+    emitToast(
+      affectedIds.length > 0
+        ? `Deleted ${deleted?.name ?? "run"} and reset shelves to Auto on ${affectedIds.length} cabinet${affectedIds.length === 1 ? "" : "s"}.`
+        : `Deleted ${deleted?.name ?? "run"}.`,
+      "ok",
+    );
   };
 
   const solved = useMemo(() => {

@@ -16,6 +16,10 @@ export function Btn({
   ariaPressed,
   ariaExpanded,
   ariaControls,
+  "aria-label": ariaLabelAttr,
+  "aria-pressed": ariaPressedAttr,
+  "aria-expanded": ariaExpandedAttr,
+  "aria-controls": ariaControlsAttr,
 }: {
   children: ReactNode;
   onClick?: () => void;
@@ -29,6 +33,10 @@ export function Btn({
   ariaPressed?: boolean;
   ariaExpanded?: boolean;
   ariaControls?: string;
+  "aria-label"?: string;
+  "aria-pressed"?: boolean;
+  "aria-expanded"?: boolean;
+  "aria-controls"?: string;
 }) {
   const base =
     "inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 rounded-[5px] font-medium transition-colors duration-100 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/70 focus-visible:ring-offset-1 focus-visible:ring-offset-ink-950 disabled:opacity-40 disabled:pointer-events-none select-none";
@@ -47,10 +55,10 @@ export function Btn({
       type={type}
       onClick={onClick}
       title={title}
-      aria-label={ariaLabel}
-      aria-pressed={ariaPressed}
-      aria-expanded={ariaExpanded}
-      aria-controls={ariaControls}
+      aria-label={ariaLabel ?? ariaLabelAttr}
+      aria-pressed={ariaPressed ?? ariaPressedAttr}
+      aria-expanded={ariaExpanded ?? ariaExpandedAttr}
+      aria-controls={ariaControls ?? ariaControlsAttr}
       disabled={disabled}
       className={cn(base, sizes[size], variants[variant], className)}
     >

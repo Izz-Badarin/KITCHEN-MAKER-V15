@@ -3,6 +3,7 @@ import {
   CheckSquare,
   ChevronDown,
   ChevronRight,
+  ChevronUp,
   Copy,
   Eye,
   EyeOff,
@@ -60,6 +61,7 @@ import {
 } from "../lib/catalog";
 import { useI18n } from "../lib/i18n";
 import { CatalogThumb } from "./CatalogThumb";
+import { useContextMenu, type ContextMenuItem } from "./ContextMenu";
 
 export interface ZoneSelection {
   cabinetId: string;
@@ -201,6 +203,7 @@ export function ProjectExplorer({
   onSetActiveGroup?: (groupId: string | null) => void;
 }) {
   const { lang, t } = useI18n();
+  const { openContextMenu } = useContextMenu();
   const [mode, setMode] = useState<"tree" | "catalog">("tree");
   const [search, setSearch] = useState("");
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -781,6 +784,83 @@ export function ProjectExplorer({
                     e.dataTransfer.setData(CAB_DRAG_MIME, cab.id);
                     e.dataTransfer.effectAllowed = "move";
                   }}
+                  onContextMenu={(e) => {
+                    if ((e.target as HTMLElement)?.closest("input, textarea, select")) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onSelectCabinet(cab.id);
+                    const items: ContextMenuItem[] = [
+                      {
+                        id: `exp-select-${cab.id}`,
+                        label: "Open / Edit Cabinet",
+                        icon: <Pencil size={13} />,
+                        onSelect: () => onSelectCabinet(cab.id),
+                      },
+                      {
+                        id: `exp-dup-${cab.id}`,
+                        label: "Duplicate Cabinet",
+                        icon: <Copy size={13} />,
+                        onSelect: () => onDuplicateCabinet(cab.id),
+                      },
+                      {
+                        id: `exp-check-${cab.id}`,
+                        label: isChecked ? "Uncheck for Batch" : "Check for Batch",
+                        icon: isChecked ? <Square size={13} /> : <CheckSquare size={13} />,
+                        checked: isChecked,
+                        onSelect: () => toggleCheck(cab.id),
+                      },
+                      {
+                        id: `exp-expand-${cab.id}`,
+                        label: isOpen ? "Collapse Zones" : "Expand Zones",
+                        icon: <ListTree size={13} />,
+                        onSelect: () => setExpanded((prev) => ({ ...prev, [cab.id]: !isOpen })),
+                      },
+                    ];
+                    if (onAssignCabinetGroup && projectGroups.length > 0) {
+                      items.push({ kind: "separator", id: `exp-sep-grp-${cab.id}` });
+                      items.push({ kind: "label", id: `exp-lbl-grp-${cab.id}`, label: "Move to Group" });
+                      projectGroups.forEach((grp) => {
+                        const inGroup = cab.groupId === grp.id;
+                        items.push({
+                          id: `exp-grp-${cab.id}-${grp.id}`,
+                          label: grp.name,
+                          icon: <FolderKanban size={13} />,
+                          checked: inGroup,
+                          onSelect: () => onAssignCabinetGroup(cab.id, grp.id),
+                        });
+                      });
+                      if (cab.groupId) {
+                        items.push({
+                          id: `exp-grp-none-${cab.id}`,
+                          label: "Remove from Group",
+                          icon: <X size={13} />,
+                          onSelect: () => onAssignCabinetGroup(cab.id, null),
+                        });
+                      }
+                    }
+                    items.push(
+                      { kind: "separator", id: `exp-sep-del-${cab.id}` },
+                      {
+                        id: `exp-del-${cab.id}`,
+                        label: "Delete Cabinet",
+                        icon: <Trash2 size={13} />,
+                        danger: true,
+                        confirmLabel: "Delete cabinet?",
+                        onSelect: () => onDeleteCabinet(cab.id),
+                      },
+                    );
+                    openContextMenu({
+                      x: e.clientX,
+                      y: e.clientY,
+                      header: {
+                        title: cab.name,
+                        subtitle: `${cab.width}×${Math.round(boxHeight(cab, settings) * 10) / 10}×${cab.depth} mm`,
+                        badge: typeInfo.label,
+                        badgeTone: "info",
+                      },
+                      items,
+                    });
+                  }}
                   className={
                     isSelected
                       ? "bg-sky-500/12 dark:bg-sky-400/[0.1]"
@@ -852,6 +932,43 @@ export function ProjectExplorer({
                     </button>
 
                     <div className="flex items-center gap-0.5 shrink-0 opacity-75 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+                      {isSelected && (() => {
+                        const siblings = cabinets.filter((c) => (c.groupId ?? null) === (cab.groupId ?? null));
+                        if (siblings.length <= 1) return null;
+                        const sIdx = siblings.findIndex((c) => c.id === cab.id);
+                        const prevCab = sIdx > 0 ? siblings[sIdx - 1] : null;
+                        const nextCab = sIdx >= 0 && sIdx < siblings.length - 1 ? siblings[sIdx + 1] : null;
+                        return (
+                          <>
+                            <button
+                              type="button"
+                              disabled={!prevCab}
+                              title={prevCab ? `Previous in group: ${prevCab.name}` : "First cabinet in group"}
+                              aria-label="Previous cabinet in group"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (prevCab) onSelectCabinet(prevCab.id);
+                              }}
+                              className="rounded-[4px] p-1 text-sky-700 dark:text-sky-300 hover:bg-sky-500/15 disabled:opacity-30"
+                            >
+                              <ChevronUp size={12.5} />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={!nextCab}
+                              title={nextCab ? `Next in group: ${nextCab.name}` : "Last cabinet in group"}
+                              aria-label="Next cabinet in group"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (nextCab) onSelectCabinet(nextCab.id);
+                              }}
+                              className="rounded-[4px] p-1 text-sky-700 dark:text-sky-300 hover:bg-sky-500/15 disabled:opacity-30"
+                            >
+                              <ChevronDown size={12.5} />
+                            </button>
+                          </>
+                        );
+                      })()}
                       <button
                         type="button"
                         title={`Duplicate ${cab.name} (${typeInfo.label})`}
@@ -1260,7 +1377,23 @@ export function ProjectExplorer({
                     <div className="flex items-center justify-between gap-2 bg-slate-100/85 dark:bg-[#141c2b] px-2.5 py-1.5 border-b border-slate-200/70 dark:border-white/[0.06]">
                       <button
                         type="button"
-                        onClick={() => setCollapsedGroups((prev) => ({ ...prev, [group.id]: !isCollapsed }))}
+                        onClick={() => {
+                          const willOpen = isCollapsed;
+                          setCollapsedGroups(() => {
+                            if (!willOpen) {
+                              const next: Record<string, boolean> = {};
+                              groupedCabs.forEach((g) => {
+                                next[g.id] = g.id === group.id ? true : false;
+                              });
+                              return next;
+                            }
+                            const next: Record<string, boolean> = {};
+                            groupedCabs.forEach((g) => {
+                              next[g.id] = g.id !== group.id;
+                            });
+                            return next;
+                          });
+                        }}
                         className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-[11.5px] font-semibold text-ink-200"
                       >
                         {isCollapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}

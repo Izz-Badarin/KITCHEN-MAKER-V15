@@ -132,7 +132,12 @@ export function cncProgramFormatLabel(controller: CncController): string {
 }
 
 function safeComment(value: string): string {
-  return value.replace(/[()\r\n]/g, " ").replace(/[^\x20-\x7E]/g, "?").trim().slice(0, 100);
+  return value
+    .replace(/[Øø]/g, "D")
+    .replace(/[()\r\n]/g, " ")
+    .replace(/[^\x20-\x7E]/g, "?")
+    .trim()
+    .slice(0, 100);
 }
 
 function number(value: number): string {

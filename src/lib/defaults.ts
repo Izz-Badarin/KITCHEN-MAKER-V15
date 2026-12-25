@@ -467,6 +467,14 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
           defaultSafeZ: isLinkedWorkshopProfile ? 70 : profile.defaultSafeZ,
           workAreaX: normalizedWorkAreaX,
           toolChangerSlots: profile.toolChangerSlots ?? slotCount,
+          verificationMap:
+            profile.id === IZZAT_MACHINE_PROFILE_ID &&
+            profile.verificationMap?.multiToolSequence !== "unverified"
+              ? {
+                  ...profile.verificationMap,
+                  multiToolSequence: "confirmed" as const,
+                }
+              : profile.verificationMap,
           extensionDrillUnit: profile.extensionDrillUnit
             ? {
                 ...profile.extensionDrillUnit,
@@ -1198,7 +1206,7 @@ export const DEFAULT_SETTINGS: Settings = {
   drawerHoleYStep: 55,
   // kitchen drawers use their own hole-height rule (industry pattern)
   kitchenHoleYStart: 75,
-  kitchenHoleLastOffset: 55,
+  kitchenHoleLastOffset: 45,
   drawerBoxFrontDeduct: 33,
   drawerBoxBackDeduct: 49,
   drawerBoxHiddenExtra: 50,
@@ -1296,6 +1304,7 @@ export const DEFAULT_SETTINGS: Settings = {
   drawerGrooveOverhangMm: 3,
   drawerSideLengthMode: "auto",
   drawerSideExtraLengthMm: 25,
+  constructionColorMode: true,
 };
 
 /**
@@ -1385,7 +1394,7 @@ export function findNearestDrawerDepth(depthMm: number): number {
 export const KITCHEN_SLIDE_CM = 50;
 export const KITCHEN_SLIDE_PATTERN = [38, 61, 261.5, 294.5];
 export const KITCHEN_FIRST_HOLE_Y = 75;
-export const KITCHEN_LAST_DRAWER_OFFSET = 55;
+export const KITCHEN_LAST_DRAWER_OFFSET = 45;
 
 /* ================= drawer slide HARDWARE profiles ================= */
 

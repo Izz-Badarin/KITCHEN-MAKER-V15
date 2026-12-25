@@ -133,16 +133,21 @@ export function proportionedKitchenDrawerHeights(totalH: number, count: number):
   const h = Math.max(120, Math.round(totalH));
   if (n === 1) return [h];
   if (n === 2) {
-    const a = Math.floor(h / 2);
-    return [h - a, a];
+    // Kitchen 2-drawer rule: bottom = 300mm, top = remaining height
+    // (safe proportional fallback only when total height is below 380mm)
+    if (h >= 380) return [300, h - 300];
+    const bot = Math.round(h * 0.55);
+    return [bot, h - bot];
   }
   if (n === 3) {
-    // 1 top cutlery (~22%) + 2 deep pot drawers (bottom to top in rows, drawers stack bottom -> top)
-    const top = Math.max(110, Math.round(h * 0.22));
+    // Kitchen 3-drawer rule: bottom = 300mm, middle = 300mm, top = remaining height
+    // Example: 755mm → [300, 300, 155], producing slide Y = 75, 375, 645mm
+    if (h >= 680) return [300, 300, h - 600];
+    // Safe fallback if box is unusually short (< 680mm)
+    const top = Math.max(90, Math.round(h * 0.2));
     const rem = Math.max(160, h - top);
     const bot = Math.floor(rem / 2);
-    const mid = rem - bot;
-    return [bot, mid, top];
+    return [bot, rem - bot, top];
   }
   if (n === 4) {
     // Bottom pot drawer + mid + 2 shallow cutlery drawers

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   AlertTriangle,
   ArrowRight,
@@ -112,6 +113,7 @@ import { useDebounced } from "./lib/useDebounced";
 import { toggleUiTheme, useUiTheme } from "./lib/theme";
 import { emitToast, onToastEvent, type ToastOptions } from "./lib/toast";
 import { Btn, Empty } from "./components/ui";
+import { isNativeContextMenuTarget, useContextMenu } from "./components/ContextMenu";
 import { OfflineBadge } from "./components/OfflineBadge";
 import { UserSelectModal, SKIP_USER_GATE_KEY } from "./components/UserSelectModal";
 import { ProjectExplorer, type ZoneSelection } from "./components/ProjectExplorer";
@@ -138,6 +140,7 @@ import { layoutCabs } from "./lib/layout2d";
 import { ProjectTab } from "./tabs/ProjectTab";
 import { EditTab } from "./tabs/EditTab";
 import { View3DTab } from "./tabs/View3DTab";
+import { AssemblyStudioTab } from "./tabs/AssemblyStudioTab";
 import { View2DTab } from "./tabs/View2DTab";
 import { CutListTab } from "./tabs/CutListTab";
 import { NestingTab } from "./tabs/NestingTab";
@@ -151,9 +154,9 @@ import { RoomPlannerTab } from "./tabs/RoomPlannerTab";
 import { ShopFloorTab } from "./tabs/ShopFloorTab";
 import { findRoomPlacement } from "./lib/roomPlanner";
 
-type LegacyTabId = "project" | "edit" | "view3d" | "view2d" | "plan" | "room3d" | "cut" | "nest" | "bom" | "shop" | "drill" | "cnc" | "dxf" | "settings";
+type LegacyTabId = "project" | "edit" | "assembly" | "view3d" | "view2d" | "plan" | "room3d" | "cut" | "nest" | "bom" | "shop" | "drill" | "cnc" | "dxf" | "settings";
 type StageId = "design" | "layout" | "nest" | "cam";
-type DesignView = "studio" | "project" | "settings";
+type DesignView = "studio" | "assembly" | "project" | "settings";
 type LayoutView = "view3d" | "view2d" | "plan" | "room3d";
 type NestView = "cut" | "nest" | "bom" | "shop";
 type CamView = "drill" | "cnc" | "dxf";
@@ -208,6 +211,7 @@ type DocTabDef = {
 
 const DOC_TABS: DocTabDef[] = [
   { id: "edit", stage: "design", sub: "studio", label: "Cabinet Studio", i18nKey: "tab.edit", icon: <PencilRuler size={12} /> },
+  { id: "assembly", stage: "design", sub: "assembly", label: "Assembly Studio", i18nKey: "tab.assembly", icon: <Layers2 size={12} /> },
   { id: "view3d", stage: "layout", sub: "view3d", label: "3D Run", i18nKey: "tab.view3d", icon: <Move3d size={12} /> },
   { id: "view2d", stage: "layout", sub: "view2d", label: "2D Elevation", i18nKey: "tab.view2d", icon: <Layers2 size={12} /> },
   { id: "plan", stage: "layout", sub: "plan", label: "Floor Plan", i18nKey: "tab.plan", icon: <LayoutGrid size={12} /> },
@@ -514,6 +518,8 @@ export default function App() {
   const [cadMenuOpen, setCadMenuOpen] = useState<"file" | "edit" | "view" | "output" | "new" | null>(null);
   const cadMenuRef = useRef<HTMLDivElement>(null);
   const newMenuRef = useRef<HTMLDivElement>(null);
+  const newMenuPopupRef = useRef<HTMLDivElement>(null);
+  const [newMenuPos, setNewMenuPos] = useState<{ top: number; left?: number; right?: number } | null>(null);
   const [confirmDialog, setConfirmDialog] = useState<{
     title: string;
     message: string;
@@ -528,6 +534,7 @@ export default function App() {
   const [cloudProjects, setCloudProjects] = useState<CloudProjectSummary[]>([]);
   const [cloudBusy, setCloudBusy] = useState(false);
   const uiTheme = useUiTheme();
+  const { openContextMenu } = useContextMenu();
 
   useEffect(() => {
     if (!auth) return;
@@ -633,7 +640,8 @@ export default function App() {
       if (
         cadMenuOpen &&
         !cadMenuRef.current?.contains(e.target as Node) &&
-        !newMenuRef.current?.contains(e.target as Node)
+        !newMenuRef.current?.contains(e.target as Node) &&
+        !newMenuPopupRef.current?.contains(e.target as Node)
       ) {
         setCadMenuOpen(null);
       }
@@ -641,6 +649,40 @@ export default function App() {
     window.addEventListener("mousedown", onDown);
     return () => window.removeEventListener("mousedown", onDown);
   }, [menuOpen, cadMenuOpen]);
+
+  useEffect(() => {
+    if (cadMenuOpen !== "new") {
+      setNewMenuPos(null);
+      return;
+    }
+    const updatePos = () => {
+      const el = newMenuRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const menuW = 208;
+      const margin = 8;
+      const isRtl = typeof document !== "undefined" && document.documentElement.dir === "rtl";
+      const top = Math.min(window.innerHeight - 140, rect.bottom + 4);
+      if (isRtl) {
+        const left = Math.max(margin, Math.min(rect.left, window.innerWidth - menuW - margin));
+        setNewMenuPos({ top, left });
+      } else {
+        const right = Math.max(margin, window.innerWidth - rect.right);
+        if (window.innerWidth - right - menuW < margin) {
+          setNewMenuPos({ top, left: margin });
+        } else {
+          setNewMenuPos({ top, right });
+        }
+      }
+    };
+    updatePos();
+    window.addEventListener("resize", updatePos);
+    window.addEventListener("scroll", updatePos, true);
+    return () => {
+      window.removeEventListener("resize", updatePos);
+      window.removeEventListener("scroll", updatePos, true);
+    };
+  }, [cadMenuOpen]);
 
   // Priority-Ordered Global Esc Stack:
   // (1) Lightboxes / zoom previews (defer via data-esc-layer="lightbox")
@@ -1285,6 +1327,9 @@ export default function App() {
     } else if (target === "edit") {
       setStage("design");
       setDesignView("studio");
+    } else if (target === "assembly") {
+      setStage("design");
+      setDesignView("assembly");
     } else if (target === "settings") {
       setStage("design");
       setDesignView("settings");
@@ -1571,12 +1616,21 @@ export default function App() {
   );
 
   const handleToggleGroupCollapse = useCallback((groupId: string) => {
-    setProjectState((prev) => ({
-      ...prev,
-      cabinetGroups: (prev.cabinetGroups ?? []).map((g) =>
-        g.id === groupId ? { ...g, collapsed: !g.collapsed } : g,
-      ),
-    }));
+    setProjectState((prev) => {
+      const list = prev.cabinetGroups ?? [];
+      const target = list.find((g) => g.id === groupId);
+      const willExpand = target ? Boolean(target.collapsed) : true;
+      return {
+        ...prev,
+        cabinetGroups: list.map((g) =>
+          g.id === groupId
+            ? { ...g, collapsed: !willExpand }
+            : willExpand
+              ? { ...g, collapsed: true }
+              : g,
+        ),
+      };
+    });
   }, []);
 
   const handleToggleGroupVisible = useCallback((groupId: string) => {
@@ -2158,7 +2212,7 @@ export default function App() {
           : camView;
 
   const isViewportLockedHeight =
-    (stage === "design" && designView === "studio") ||
+    (stage === "design" && (designView === "studio" || designView === "assembly")) ||
     stage === "layout" ||
     (stage === "nest" && nestView === "nest") ||
     (stage === "cam" && (camView === "drill" || camView === "cnc"));
@@ -2207,6 +2261,97 @@ export default function App() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [activeDocId, cloudProjectsOpen, commandPaletteOpen, confirmDialog, gateOpen, methodsModalOpen, performGlobalRedo, performGlobalUndo, revisionsOpen, saveAsDialog?.open, shortcutsOpen, wizardOpen]);
+
+  // Global fallback context menu (fires only when no specific surface handled right-click
+  // and target is not a native text input / editable / G-code viewer).
+  useEffect(() => {
+    const onContextMenu = (e: MouseEvent) => {
+      if (e.defaultPrevented) return;
+      if (isNativeContextMenuTarget(e.target)) return;
+      e.preventDefault();
+      openContextMenu({
+        x: e.clientX,
+        y: e.clientY,
+        header: {
+          title: "Quick Navigation",
+          subtitle: activeDocId.toUpperCase(),
+        },
+        items: [
+          { kind: "label", id: "nav-lbl", label: "Pipeline" },
+          {
+            id: "nav-design",
+            label: "1. Design & Room",
+            icon: <Compass size={13} />,
+            checked: stage === "layout" && layoutView === "room3d",
+            onSelect: () => navigateToLegacyTab("room3d"),
+          },
+          {
+            id: "nav-cut",
+            label: "2. Cut List",
+            icon: <LayoutList size={13} />,
+            checked: stage === "nest" && nestView === "cut",
+            onSelect: () => navigateToLegacyTab("cut"),
+          },
+          {
+            id: "nav-nest",
+            label: "3. Sheet Nesting",
+            icon: <Layers size={13} />,
+            checked: stage === "nest" && nestView === "nest",
+            onSelect: () => navigateToLegacyTab("nest"),
+          },
+          {
+            id: "nav-cnc",
+            label: "4. CNC Output",
+            icon: <Cpu size={13} />,
+            checked: stage === "cam",
+            onSelect: () => navigateToLegacyTab("cnc"),
+          },
+          { kind: "separator", id: "sep-hist" },
+          {
+            id: "global-undo",
+            label: "Undo",
+            icon: <Undo2 size={13} />,
+            shortcut: "Ctrl+Z",
+            disabled: historyCounts.past === 0,
+            disabledReason: "Nothing to undo",
+            onSelect: performGlobalUndo,
+          },
+          {
+            id: "global-redo",
+            label: "Redo",
+            icon: <Redo2 size={13} />,
+            shortcut: "Ctrl+Y",
+            disabled: historyCounts.future === 0,
+            disabledReason: "Nothing to redo",
+            onSelect: performGlobalRedo,
+          },
+          { kind: "separator", id: "sep-tools" },
+          {
+            id: "cmd-palette",
+            label: "Command Palette",
+            icon: <Sparkles size={13} />,
+            shortcut: "Ctrl+K",
+            onSelect: () => setCommandPaletteOpen(true),
+          },
+          {
+            id: "toggle-theme",
+            label: uiTheme === "dark" ? "Switch to Light Mode" : "Switch to Dark Mode",
+            icon: uiTheme === "dark" ? <Sun size={13} /> : <Moon size={13} />,
+            onSelect: toggleUiTheme,
+          },
+          {
+            id: "shortcuts",
+            label: "Keyboard Shortcuts",
+            icon: <Settings2 size={13} />,
+            shortcut: "?",
+            onSelect: () => setShortcutsOpen(true),
+          },
+        ],
+      });
+    };
+    window.addEventListener("contextmenu", onContextMenu);
+    return () => window.removeEventListener("contextmenu", onContextMenu);
+  }, [activeDocId, historyCounts.future, historyCounts.past, layoutView, navigateToLegacyTab, nestView, openContextMenu, performGlobalRedo, performGlobalUndo, stage, uiTheme]);
 
   const commandPaletteItems = useMemo<CommandPaletteItem[]>(() => {
     const navItems: CommandPaletteItem[] = DOC_TABS.map((tab) => ({
@@ -3289,12 +3434,23 @@ export default function App() {
                 <span>New</span>
                 <ChevronDown size={11} />
               </button>
-              {cadMenuOpen === "new" && (
-                <div className="absolute right-0 mt-1 w-52 rounded-md border border-slate-300 dark:border-white/[0.12] bg-ink-850 dark:bg-[#0a111c] p-1 shadow-xl z-50">
-                  <button type="button" onClick={() => { setCadMenuOpen(null); openWizard("preset"); }} className="flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-slate-100 dark:hover:bg-white/[0.06]"><Sparkles size={13} className="text-sky-500" /> Guided Cabinet Wizard…</button>
-                  <button type="button" onClick={() => { setCadMenuOpen(null); openWizard("custom"); }} className="flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-slate-100 dark:hover:bg-white/[0.06]"><SlidersHorizontal size={13} /> Custom Cabinet Builder…</button>
-                  <button type="button" onClick={() => { setCadMenuOpen(null); openCornerBuilder(); }} className="flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left text-[12px] text-teal-700 dark:text-teal-300 hover:bg-slate-100 dark:hover:bg-white/[0.06]"><PencilRuler size={13} /> Corner Cabinet Studio…</button>
-                </div>
+              {cadMenuOpen === "new" && newMenuPos && typeof document !== "undefined" && createPortal(
+                <div
+                  ref={newMenuPopupRef}
+                  role="menu"
+                  style={{
+                    position: "fixed",
+                    top: newMenuPos.top,
+                    left: newMenuPos.left,
+                    right: newMenuPos.right,
+                  }}
+                  className="w-52 rounded-md border border-slate-300 dark:border-white/[0.12] bg-ink-850 dark:bg-[#0a111c] p-1 shadow-xl z-[1000]"
+                >
+                  <button type="button" role="menuitem" onClick={() => { setCadMenuOpen(null); openWizard("preset"); }} className="flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-slate-100 dark:hover:bg-white/[0.06]"><Sparkles size={13} className="text-sky-500" /> Guided Cabinet Wizard…</button>
+                  <button type="button" role="menuitem" onClick={() => { setCadMenuOpen(null); openWizard("custom"); }} className="flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-slate-100 dark:hover:bg-white/[0.06]"><SlidersHorizontal size={13} /> Custom Cabinet Builder…</button>
+                  <button type="button" role="menuitem" onClick={() => { setCadMenuOpen(null); openCornerBuilder(); }} className="flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left text-[12px] text-teal-700 dark:text-teal-300 hover:bg-slate-100 dark:hover:bg-white/[0.06]"><PencilRuler size={13} /> Corner Cabinet Studio…</button>
+                </div>,
+                document.body,
               )}
             </div>
 
@@ -3331,22 +3487,17 @@ export default function App() {
           </div>
         </nav>
 
-        {/* BAND 3: 5-Step Production Pipeline Strip (Design & Room → Cut List → Sheet Nesting → Nesting DXF → CNC Output) */}
+        {/* BAND 3: 4-Step Production Pipeline Strip (Design & Room → Cut List → Sheet Nesting → CNC Output) */}
         {(() => {
           const pipelineSteps: Array<{ num: number; label: string; target: LegacyTabId }> = [
             { num: 1, label: "Design & Room", target: "room3d" },
             { num: 2, label: "Cut List", target: "cut" },
             { num: 3, label: "Sheet Nesting", target: "nest" },
-            { num: 4, label: "Nesting DXF", target: "dxf" },
-            { num: 5, label: "CNC Output", target: "cnc" },
+            { num: 4, label: "CNC Output", target: "cnc" },
           ];
           const activeNum =
             stage === "cam"
-              ? camView === "cnc"
-                ? 5
-                : camView === "dxf"
-                  ? 4
-                  : 4
+              ? 4
               : stage === "nest"
                 ? nestView === "nest" || nestView === "bom" || nestView === "shop"
                   ? 3
@@ -3673,6 +3824,26 @@ export default function App() {
                 setCabinets={setCabinets}
               />
             )
+          )}
+
+          {stage === "design" && designView === "assembly" && (
+            <AssemblyStudioTab
+              cabinets={cabinets}
+              settings={settings}
+              project={project}
+              setProject={setProjectState}
+              setCabinets={setCabinets}
+              selectedCabinetId={selectedId}
+              onSelectCabinet={(id) => {
+                setSelectedId(id);
+                setSelectedZone(null);
+              }}
+              onEditCabinet={(id) => {
+                setSelectedId(id);
+                setSelectedZone(null);
+                setDesignView("studio");
+              }}
+            />
           )}
 
           {stage === "design" && designView === "project" && (

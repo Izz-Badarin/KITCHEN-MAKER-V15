@@ -136,7 +136,10 @@ export function CncCodeViewer({
   };
 
   return (
-    <div className="flex h-full w-full flex-col rounded-[4px] border border-slate-300 dark:border-white/[0.1] bg-[#141210] overflow-hidden text-slate-200">
+    <div
+      data-native-context-menu
+      className="flex h-full w-full flex-col rounded-[4px] border border-slate-300 dark:border-white/[0.1] bg-[#141210] overflow-hidden text-slate-200"
+    >
       {/* Top Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] bg-[#0b1320] px-3 py-1.5 text-[10.5px]">
         <div className="flex flex-wrap items-center gap-2 font-mono">

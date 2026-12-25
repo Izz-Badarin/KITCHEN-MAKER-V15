@@ -117,6 +117,49 @@ export function downloadBlob(filename: string, blob: Blob) {
   emitToast(ok ? `Downloaded ${filename}.` : `Could not download ${filename}.`, ok ? "ok" : "err");
 }
 
+const _exportFilenameCounts = new Map<string, number>();
+
+/**
+ * Sanitize a group or assembly name into a filesystem-safe export filename.
+ * Example: "Master Bedroom Wardrobe" + "Report" + "pdf" -> "Master_Bedroom_Wardrobe_Report.pdf"
+ */
+export function sanitizeExportFilename(
+  rawName: string | undefined | null,
+  suffix = "Report",
+  ext = "html",
+): string {
+  const cleaned = String(rawName ?? "")
+    .trim()
+    .replace(/[<>:"/\\|?*\u0000-\u001f]+/g, " ")
+    .replace(/\s+/g, "_")
+    .replace(/_+/g, "_")
+    .replace(/^_+|_+$/g, "");
+  const base = cleaned || "Cabinet_Group";
+  const cleanSuffix = suffix.replace(/[^a-zA-Z0-9_-]+/g, "_").replace(/^_+|_+$/g, "");
+  const cleanExt = ext.replace(/^\.+/, "").toLowerCase() || "html";
+  return cleanSuffix ? `${base}_${cleanSuffix}.${cleanExt}` : `${base}.${cleanExt}`;
+}
+
+/**
+ * Generate a unique group-based filename across repeated exports in the same session.
+ * First call returns `Master_Bedroom_Wardrobe_Report.html`, second returns `..._2.html`, etc.
+ */
+export function nextExportFilename(
+  rawName: string | undefined | null,
+  suffix = "Report",
+  ext = "html",
+  registry?: Map<string, number>,
+): string {
+  const file = sanitizeExportFilename(rawName, suffix, ext);
+  const tracker = registry ?? _exportFilenameCounts;
+  const key = file.toLowerCase();
+  const prev = tracker.get(key) ?? 0;
+  tracker.set(key, prev + 1);
+  if (prev === 0) return file;
+  const dot = file.lastIndexOf(".");
+  return dot > 0 ? `${file.slice(0, dot)}_${prev + 1}${file.slice(dot)}` : `${file}_${prev + 1}`;
+}
+
 const csv = (rows: (string | number)[][]) => toCsv(rows, "\r\n");
 
 /* ================= dimensioned front elevation (rule D2) ================= */

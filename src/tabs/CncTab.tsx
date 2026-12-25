@@ -3993,6 +3993,11 @@ export function CncTab({
           onToggleSpareKickSelect={setManualSheetPlacements ? handleToggleSpareKickSelect : undefined}
           onDeleteSelectedSpareKicks={setManualSheetPlacements ? handleDeleteSelectedSpareKicks : undefined}
           onClearSpareSelection={handleClearSpareSelection}
+          isSheetFrozen={activeSheetIsFrozen}
+          hasMirroredParts={activeSheetHasMirroredParts}
+          onMirrorSheet={setManualSheetPlacements ? handleMirrorSheet : undefined}
+          onResetSheetMirror={setManualSheetPlacements ? handleResetSheetMirror : undefined}
+          onTransformPart={setManualSheetPlacements ? handleTransformPlacedPart : undefined}
           screwHoles={screwHoles}
           activePart={activePtpPart}
           activePartKey={activePtpPart ? partCanonicalKey(activePtpPart) : null}

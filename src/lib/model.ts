@@ -35,6 +35,7 @@ import {
   solveCarcassJoints,
 } from "./polyboard";
 import {
+  buildCornerCoverOutline,
   buildLazySusanTrayPath,
   normalizeOutline,
   offsetPolygonEdgesInward,
@@ -958,8 +959,34 @@ export function generateCabinetParts(cab: Cabinet, S: Settings): Part[] {
     const matId = mat === "plywood" ? (cv.matId ?? plyMaterialOf(S, cab).id) : undefined;
     const matName = mat === "mdf" ? (finish === "oak" ? `MDF oak ${thk}mm` : `MDF white ${thk}mm`) : `plywood ${thk}mm`;
     const spanNote = tB
-      ? ` · spans cabinet ${Math.round(cab.width)} + L/R covers → ${Math.round(w)} (centered)`
+      ? isCorner(cab.type)
+        ? ` · shape-matched corner cover`
+        : ` · spans cabinet ${Math.round(cab.width)} + L/R covers → ${Math.round(w)} (centered)`
       : "";
+    if (tB && isCorner(cab.type)) {
+      const poly = buildCornerCoverOutline(cab, {
+        extendE3: Boolean(cv.extendE3),
+        extendE4: Boolean(cv.extendE4),
+      });
+      const extNote = poly.extendedEdges.length
+        ? ` · +20mm ${poly.extendedEdges.join(" & ")}`
+        : "";
+      mk({
+        name: `Cover panel ${label}`,
+        w: poly.w,
+        h: poly.h,
+        shape: "poly",
+        outline: poly.outline,
+        material: mat,
+        thickness: thk,
+        matId,
+        band: mat === "plywood" ? { top: true, bottom: true, left: true, right: true } : mdfBand(S, finish),
+        grain: mat === "plywood" || finish === "oak",
+        noRotate: true,
+        note: `cover ${label.toLowerCase()} · ${matName}${spanNote}${extNote} · ${mat === "plywood" || finish === "oak" ? "banding: LWLW" : "white MDF · no banding"}`,
+      });
+      return;
+    }
     mk({
       name: `Cover panel ${label}`,
       w,

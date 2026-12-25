@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Cabinet, PanelItem, RoomConfig, Settings, ShowroomFloorMaterial, ShowroomLightingMood } from "../types";
+import type { SolvedStudioElement } from "../lib/assemblyModel";
 import { CabinetViewer } from "../three/scene";
 import { useDebounced } from "../lib/useDebounced";
 import { useUiTheme } from "../lib/theme";
@@ -39,6 +40,16 @@ export function ThreeCanvas({
   floorMaterial = null,
   showGrid = null,
   autoOrbit = false,
+  xray = false,
+  xrayOpacity = 0.14,
+  xrayShowDoors = true,
+  constructionColorMode = true,
+  hideMdfDoors = false,
+  studioElements = null,
+  studioRoomBounds = null,
+  hideStudioDoors = false,
+  assemblyExplode = 0,
+  assemblyBadges = null,
   onReady,
   onCabinetClick,
   onWallClick,
@@ -70,6 +81,16 @@ export function ThreeCanvas({
   floorMaterial?: ShowroomFloorMaterial | null;
   showGrid?: boolean | null;
   autoOrbit?: boolean;
+  xray?: boolean;
+  xrayOpacity?: number;
+  xrayShowDoors?: boolean;
+  constructionColorMode?: boolean;
+  hideMdfDoors?: boolean;
+  studioElements?: SolvedStudioElement[] | null;
+  studioRoomBounds?: { backStartX: number; leftStartZ: number; leftLen?: number; rightWallX: number; rightStartZ: number } | null;
+  hideStudioDoors?: boolean;
+  assemblyExplode?: number;
+  assemblyBadges?: { cabId: string; label: string }[] | null;
   onReady?: (v: CabinetViewer) => void;
   onCabinetClick?: (cab: Cabinet | null) => void;
   onWallClick?: (wallId: string) => void;
@@ -261,6 +282,30 @@ export function ThreeCanvas({
   useEffect(() => {
     viewerRef.current?.setAutoOrbit(!!autoOrbit);
   }, [autoOrbit]);
+
+  useEffect(() => {
+    viewerRef.current?.setXray({ enabled: !!xray, opacity: xrayOpacity, showDoors: xrayShowDoors });
+  }, [xray, xrayOpacity, xrayShowDoors]);
+
+  useEffect(() => {
+    viewerRef.current?.setConstructionColorMode(!!constructionColorMode);
+  }, [constructionColorMode]);
+
+  useEffect(() => {
+    viewerRef.current?.setHideMdfDoors(!!hideMdfDoors);
+  }, [hideMdfDoors]);
+
+  useEffect(() => {
+    viewerRef.current?.setStudioElements(studioElements ?? [], studioRoomBounds ?? null, !!hideStudioDoors);
+  }, [studioElements, studioRoomBounds, hideStudioDoors, cabinets]);
+
+  useEffect(() => {
+    viewerRef.current?.setAssemblyExplode(assemblyExplode);
+  }, [assemblyExplode]);
+
+  useEffect(() => {
+    viewerRef.current?.setAssemblyBadges(assemblyBadges);
+  }, [assemblyBadges]);
 
   const sceneLabel = cabinets.length
     ? `3D preview showing ${cabinets.length} cabinet${cabinets.length === 1 ? "" : "s"}${panels.length ? ` and ${panels.length} raw panel${panels.length === 1 ? "" : "s"}` : ""}. Use the camera controls to change the view.${onCabinetClick || onSelectZone ? " Click a cabinet to select it." : ""}`

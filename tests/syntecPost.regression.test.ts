@@ -64,8 +64,8 @@ assert.equal(compiledK4.split("\r\n").length, 35, "golden K4 program contains ex
 // Also verify capability matrix preserves honest reference status separation
 assert.equal(
   SYNTEC_CAPABILITY_MATRIX.find((c) => c.id === "multitool-atc-sequence")?.status,
-  "configured",
-  "multi-tool ATC TOOLCHANGE sequence is honestly classified as configured (untested in K4.TXT)",
+  "confirmed",
+  "multi-tool ATC TOOLCHANGE sequence is confirmed via live S1-S10 (T4 -> T6) machine runs",
 );
 assert.equal(
   SYNTEC_CAPABILITY_MATRIX.find((c) => c.id === "machine-travel-and-magazine")?.status,
@@ -131,6 +131,11 @@ assert.equal(verifiedPreset.defaultSafeZ, 100);
 assert.equal(verifiedPreset.verificationMap?.controllerFormat, "confirmed");
 assert.equal(verifiedPreset.verificationMap?.multiToolSequence, "configured");
 assert.equal(verifiedPreset.verificationMap?.workAreaTravel, "unverified");
+assert.equal(
+  createIzzat12ToolPreset().verificationMap?.multiToolSequence,
+  "confirmed",
+  "Syntec ATC · عزات (12-Tool) defaults to confirmed multi-tool ATC after S1-S10 live runs",
+);
 
 assert.equal(recommendAtcToolForOperation("drill-hinge", 35, verifiedPreset)?.toolNumber, 5, "hinge cup recommends 35mm hinge boring tool T5");
 assert.equal(recommendAtcToolForOperation("drill-shelf", 5, verifiedPreset)?.toolNumber, 3, "5mm shelf pin recommends 5mm drill T3");

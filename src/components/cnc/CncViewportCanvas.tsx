@@ -11,17 +11,25 @@ import {
 import {
   ChevronLeft,
   ChevronRight,
+  Compass,
   Crosshair,
   Expand,
+  FlipHorizontal,
+  FlipVertical,
+  GripHorizontal,
   ListOrdered,
   Lock,
   Maximize2,
   Minimize2,
   Minus,
+  Move,
+  PanelLeft,
+  PanelRight,
   Pause,
   Play,
   Plus,
   RefreshCw,
+  RotateCcw,
   RotateCw,
   Scan,
   SkipBack,
@@ -29,6 +37,8 @@ import {
   Square,
   Trash2,
   Unlock,
+  X,
+  Zap,
 } from "lucide-react";
 import type {
   CncController,
@@ -53,6 +63,7 @@ import { generateOperationToolpaths, partCanonicalKey } from "../../lib/camEngin
 import { CncCut3DCanvas } from "../CncCut3DCanvas";
 import { CncCodeViewer } from "./CncCodeViewer";
 import { Btn } from "../ui";
+import { useContextMenu, type ContextMenuItem } from "../ContextMenu";
 import {
   CUT_SWEEP_COLOR,
   PATH_COLORS,
@@ -213,6 +224,11 @@ export function CncViewportCanvas({
   onToggleSpareKickSelect,
   onDeleteSelectedSpareKicks,
   onClearSpareSelection,
+  isSheetFrozen = false,
+  hasMirroredParts = false,
+  onMirrorSheet,
+  onResetSheetMirror,
+  onTransformPart,
   screwHoles,
   // Point-to-Point data
   activePart,
@@ -325,6 +341,11 @@ export function CncViewportCanvas({
   onToggleSpareKickSelect?: (placedIndex: number) => void;
   onDeleteSelectedSpareKicks?: () => void;
   onClearSpareSelection?: () => void;
+  isSheetFrozen?: boolean;
+  hasMirroredParts?: boolean;
+  onMirrorSheet?: (axis: "x" | "y") => void;
+  onResetSheetMirror?: () => void;
+  onTransformPart?: (partIndex: number, next: { rotDeg?: RotDeg; mirrorX?: boolean; mirrorY?: boolean }) => void;
   screwHoles: { x: number; y: number; diameter: number; depth: number; toolNumber: number }[];
   activePart: Part | null;
   activePartKey: string | null;
@@ -398,6 +419,7 @@ export function CncViewportCanvas({
   validationBadgeStatus?: "green" | "amber" | "red";
   previewTruthLabel?: string;
 }) {
+  const { openContextMenu } = useContextMenu();
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [bedOrientation, setBedOrientation] = useState<CncBedOrientation>("vertical");
@@ -418,6 +440,85 @@ export function CncViewportCanvas({
   };
   const [hoveredEntity, setHoveredEntity] = useState<HoveredCadEntity>(null);
   const [isPanning, setIsPanning] = useState(false);
+
+  // Movable / dockable floating status banner for Arrange Order & placement hints
+  const [statusHudSide, setStatusHudSide] = useState<"left" | "right">(() => {
+    try {
+      return localStorage.getItem("cnc-arrange-hud-side") === "left" ? "left" : "right";
+    } catch {
+      return "right";
+    }
+  });
+  const [statusHudPos, setStatusHudPos] = useState<{ x: number; y: number } | null>(null);
+  const [statusHudCollapsed, setStatusHudCollapsed] = useState(false);
+  const [dismissedPlacementMsg, setDismissedPlacementMsg] = useState<string>("");
+  const canvasWrapRef = useRef<HTMLDivElement>(null);
+  const statusHudRef = useRef<HTMLDivElement>(null);
+  const statusHudDragRef = useRef<{
+    pointerId: number;
+    startClientX: number;
+    startClientY: number;
+    startX: number;
+    startY: number;
+  } | null>(null);
+
+  useEffect(() => {
+    setDismissedPlacementMsg("");
+  }, [placementMessage]);
+
+  useEffect(() => {
+    if (!arrangeSequenceActive) {
+      setStatusHudCollapsed(false);
+    }
+  }, [arrangeSequenceActive]);
+
+  const setHudDockSide = useCallback((side: "left" | "right") => {
+    setStatusHudSide(side);
+    setStatusHudPos(null);
+    try {
+      localStorage.setItem("cnc-arrange-hud-side", side);
+    } catch {}
+  }, []);
+
+  const beginStatusHudDrag = (e: PointerEventType<HTMLButtonElement>) => {
+    e.stopPropagation();
+    const wrap = canvasWrapRef.current;
+    const card = statusHudRef.current;
+    if (!wrap || !card) return;
+    const wrapRect = wrap.getBoundingClientRect();
+    const cardRect = card.getBoundingClientRect();
+    statusHudDragRef.current = {
+      pointerId: e.pointerId,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      startX: cardRect.left - wrapRect.left,
+      startY: cardRect.top - wrapRect.top,
+    };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const updateStatusHudDrag = (e: PointerEventType<HTMLButtonElement>) => {
+    const drag = statusHudDragRef.current;
+    const wrap = canvasWrapRef.current;
+    const card = statusHudRef.current;
+    if (!drag || drag.pointerId !== e.pointerId || !wrap || !card) return;
+    e.stopPropagation();
+    const maxX = Math.max(8, wrap.clientWidth - card.offsetWidth - 8);
+    const maxY = Math.max(8, wrap.clientHeight - card.offsetHeight - 8);
+    const nextX = Math.min(maxX, Math.max(8, drag.startX + (e.clientX - drag.startClientX)));
+    const nextY = Math.min(maxY, Math.max(8, drag.startY + (e.clientY - drag.startClientY)));
+    setStatusHudPos({ x: nextX, y: nextY });
+  };
+
+  const endStatusHudDrag = (e: PointerEventType<HTMLButtonElement>) => {
+    const drag = statusHudDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    e.stopPropagation();
+    statusHudDragRef.current = null;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {}
+  };
 
   const sheetSvgRef = useRef<SVGSVGElement>(null);
   const dragState = useRef<{
@@ -665,7 +766,7 @@ export function CncViewportCanvas({
 
   // Part drag in exact 1:1 mm bed coordinates
   const beginPartDrag = (event: PointerEventType<SVGGElement>, partIndex: number) => {
-    if (event.button === 1) return; // let middle-mouse pan bubble to SVG
+    if (event.button !== 0) return; // let middle-mouse pan & right-click context menu work cleanly
     if (!placedSheet) return;
     if (arrangeSequenceActive && onArrangePickPart) {
       event.stopPropagation();
@@ -1377,22 +1478,313 @@ export function CncViewportCanvas({
       )}
 
       {/* Interactive Main Canvas Area (100% height when side rails active!) */}
-      <div className="relative h-[420px] sm:h-[520px] lg:h-auto lg:flex-1 lg:min-w-0 lg:min-h-0 overflow-hidden flex flex-col items-center justify-center select-none">
-        {placementMessage && mode === "nesting" && viewMode === "2d" && (
-          <div className={`pointer-events-none absolute left-1/2 -translate-x-1/2 z-20 rounded-[5px] border border-sky-500/40 bg-white/95 dark:bg-[#1a1714]/95 px-3 py-1 text-[10.5px] font-medium text-sky-700 dark:text-sky-200 shadow-sm ${arrangeSequenceActive && placedSheet ? "top-11" : "top-3"}`}>
-            {placementMessage}
-          </div>
-        )}
-        {arrangeSequenceActive && mode === "nesting" && viewMode === "2d" && placedSheet && (
-          <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-20 rounded-[5px] border border-teal-500/50 bg-white/95 dark:bg-[#1a1714]/95 px-3 py-1 text-[10.5px] font-medium text-teal-800 dark:text-teal-200 shadow-sm">
-            Arrange Order active (Sheet {activeSheetIndex + 1}/{allSheets.length}) — click parts in cut order (next: #{arrangePickedOrder.length + 1}; stops automatically after final sheet · click Done to stop early)
-          </div>
-        )}
+      <div
+        ref={canvasWrapRef}
+        className="relative h-[420px] sm:h-[520px] lg:h-auto lg:flex-1 lg:min-w-0 lg:min-h-0 overflow-hidden flex flex-col items-center justify-center select-none"
+        onContextMenu={(e) => {
+          if (e.defaultPrevented) return;
+          if (viewMode === "gcode") return;
+          if ((e.target as HTMLElement)?.closest("input, textarea, select, [data-native-context-menu], button")) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const items: ContextMenuItem[] = [];
+          if (viewMode === "2d") {
+            items.push(
+              {
+                id: "cnc-fit-sheet",
+                label: "Fit Active Sheet",
+                icon: <Scan size={13} />,
+                onSelect: handleFitSheet,
+              },
+              {
+                id: "cnc-fit-bed",
+                label: "Fit Full Bed",
+                icon: <Maximize2 size={13} />,
+                onSelect: handleFitBed,
+              },
+              {
+                id: "cnc-rot-orient",
+                label: "Rotate View 90°",
+                icon: <RotateCw size={13} />,
+                onSelect: handleRotateOrientation,
+              },
+            );
+          }
+          if (mode === "nesting" && placedSheet) {
+            if (onToggleArrangeSequence) {
+              items.push(
+                { kind: "separator", id: "cnc-sep-seq" },
+                {
+                  id: "cnc-arrange-seq",
+                  label: arrangeSequenceActive ? "Exit Arrange Cut Order" : "Arrange Cut Order",
+                  icon: <ListOrdered size={13} />,
+                  checked: arrangeSequenceActive,
+                  onSelect: onToggleArrangeSequence,
+                },
+              );
+            }
+            if (onMirrorSheet || onResetSheetMirror) {
+              items.push({ kind: "separator", id: "cnc-sep-mirror" });
+            }
+            if (onMirrorSheet) {
+              items.push(
+                {
+                  id: "cnc-mirror-x",
+                  label: "Mirror Sheet X (Left ↔ Right)",
+                  icon: <FlipHorizontal size={13} />,
+                  disabled: isSheetFrozen,
+                  locked: isSheetFrozen,
+                  disabledReason: "Frozen cut sheet is locked",
+                  onSelect: () => onMirrorSheet("x"),
+                },
+                {
+                  id: "cnc-mirror-y",
+                  label: "Mirror Sheet Y (Top ↔ Bottom)",
+                  icon: <FlipVertical size={13} />,
+                  disabled: isSheetFrozen,
+                  locked: isSheetFrozen,
+                  disabledReason: "Frozen cut sheet is locked",
+                  onSelect: () => onMirrorSheet("y"),
+                },
+              );
+            }
+            if (onResetSheetMirror && hasMirroredParts) {
+              items.push({
+                id: "cnc-reset-mirror",
+                label: "Reset Sheet Mirror",
+                icon: <RotateCcw size={13} />,
+                danger: true,
+                disabled: isSheetFrozen,
+                locked: isSheetFrozen,
+                disabledReason: "Frozen cut sheet is locked",
+                confirmLabel: "Clear mirror flags?",
+                onSelect: onResetSheetMirror,
+              });
+            }
+            items.push(
+              { kind: "separator", id: "cnc-sep-overlays" },
+              {
+                id: "cnc-toggle-env",
+                label: "Tool Diameter Envelope",
+                icon: <Crosshair size={13} />,
+                checked: showToolEnvelope,
+                onSelect: onToggleToolEnvelope,
+              },
+              {
+                id: "cnc-toggle-arrows",
+                label: "Direction Arrows",
+                icon: <Compass size={13} />,
+                checked: showDirectionArrows,
+                onSelect: () => setShowDirectionArrows((v) => !v),
+              },
+              {
+                id: "cnc-toggle-rapids",
+                label: "Rapid Moves",
+                icon: <Zap size={13} />,
+                checked: showRapids,
+                onSelect: () => setShowRapids((v) => !v),
+              },
+              {
+                id: "cnc-toggle-entry",
+                label: "Entry / Exit Markers",
+                icon: <Move size={13} />,
+                checked: showEntryExit,
+                onSelect: () => setShowEntryExit((v) => !v),
+              },
+              { kind: "separator", id: "cnc-sep-renest" },
+              {
+                id: "cnc-renest-unlocked",
+                label: "Re-nest Unlocked Parts",
+                icon: <RefreshCw size={13} />,
+                disabled: isSheetFrozen,
+                locked: isSheetFrozen,
+                disabledReason: "Frozen cut sheet is locked",
+                confirmLabel: "Re-nest unlocked parts?",
+                onSelect: onReNestUnlocked,
+              },
+            );
+          }
+          if (onToggleFullscreen || controlledFullscreen !== undefined) {
+            items.push(
+              { kind: "separator", id: "cnc-sep-fs" },
+              {
+                id: "cnc-fullscreen",
+                label: isFullscreen ? "Exit Fullscreen" : "Fullscreen Viewport",
+                icon: isFullscreen ? <Minimize2 size={13} /> : <Expand size={13} />,
+                onSelect: () => setIsFullscreen((v) => !v),
+              },
+            );
+          }
+          if (!items.length) return;
+          openContextMenu({
+            x: e.clientX,
+            y: e.clientY,
+            header: {
+              title: placedSheet ? `Sheet #${placedSheet.index + 1}` : "CNC Viewport",
+              subtitle: viewMode === "3d" ? "3D Cut Simulation" : mode === "point-to-point" ? "Point-to-Point View" : `${bedLayout.sheetW}×${bedLayout.sheetH} mm`,
+              badge: isSheetFrozen ? "Frozen" : arrangeSequenceActive ? "Order" : undefined,
+              badgeTone: isSheetFrozen ? "ok" : arrangeSequenceActive ? "info" : "default",
+            },
+            items,
+          });
+        }}
+      >
+        {(() => {
+          const showArrange = arrangeSequenceActive && mode === "nesting" && viewMode === "2d" && Boolean(placedSheet);
+          const showMsg = Boolean(placementMessage) && placementMessage !== dismissedPlacementMsg && mode === "nesting" && viewMode === "2d";
+          if (!showArrange && !showMsg) return null;
+          const posStyle = statusHudPos
+            ? { left: statusHudPos.x, top: statusHudPos.y }
+            : statusHudSide === "left"
+              ? { left: 12, top: 12 }
+              : { right: 12, top: 12 };
+          if (showArrange && statusHudCollapsed) {
+            return (
+              <div
+                ref={statusHudRef}
+                style={posStyle}
+                onPointerDown={(e) => e.stopPropagation()}
+                className="absolute z-20 inline-flex items-center gap-1 rounded-[5px] border border-teal-500/50 bg-white/95 dark:bg-[#1a1714]/95 px-2 py-1 text-[10px] font-semibold text-teal-800 dark:text-teal-200 shadow-md backdrop-blur-xs"
+              >
+                <button
+                  type="button"
+                  onPointerDown={beginStatusHudDrag}
+                  onPointerMove={updateStatusHudDrag}
+                  onPointerUp={endStatusHudDrag}
+                  onPointerCancel={endStatusHudDrag}
+                  title="Drag to move"
+                  className="cursor-grab active:cursor-grabbing text-ink-400 hover:text-ink-100 p-0.5"
+                >
+                  <GripHorizontal size={12} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStatusHudCollapsed(false)}
+                  className="hover:underline whitespace-nowrap"
+                  title="Expand Arrange Order bar"
+                >
+                  Arrange #{arrangePickedOrder.length + 1} · S{activeSheetIndex + 1}/{allSheets.length}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setHudDockSide(statusHudSide === "left" ? "right" : "left")}
+                  title={statusHudSide === "left" ? "Move to right" : "Move to left"}
+                  className="text-ink-400 hover:text-ink-100 p-0.5"
+                >
+                  {statusHudSide === "left" ? <PanelRight size={11} /> : <PanelLeft size={11} />}
+                </button>
+              </div>
+            );
+          }
+          return (
+            <div
+              ref={statusHudRef}
+              style={posStyle}
+              onPointerDown={(e) => e.stopPropagation()}
+              className={`absolute z-20 w-[248px] max-w-[calc(100%-24px)] rounded-[6px] border bg-white/95 dark:bg-[#1a1714]/95 shadow-md backdrop-blur-xs text-[10.5px] ${
+                showArrange
+                  ? "border-teal-500/50 text-teal-900 dark:text-teal-100"
+                  : "border-sky-500/40 text-sky-900 dark:text-sky-100"
+              }`}
+            >
+              <div
+                className={`flex items-center justify-between gap-1 rounded-t-[5px] px-2 py-1 border-b ${
+                  showArrange
+                    ? "border-teal-500/25 bg-teal-50/90 dark:bg-teal-950/40"
+                    : "border-sky-500/20 bg-sky-50/90 dark:bg-sky-950/35"
+                }`}
+              >
+                <button
+                  type="button"
+                  onPointerDown={beginStatusHudDrag}
+                  onPointerMove={updateStatusHudDrag}
+                  onPointerUp={endStatusHudDrag}
+                  onPointerCancel={endStatusHudDrag}
+                  title="Drag to move anywhere on the sheet"
+                  className="inline-flex min-w-0 flex-1 items-center gap-1 text-left cursor-grab active:cursor-grabbing font-semibold text-[10px]"
+                >
+                  <GripHorizontal size={12} className="shrink-0 opacity-65" />
+                  <span className="truncate">
+                    {showArrange
+                      ? `Arrange Order · Sheet ${activeSheetIndex + 1}/${allSheets.length}`
+                      : "CNC Status"}
+                  </span>
+                </button>
+                <div className="flex items-center gap-0.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setHudDockSide("left")}
+                    title="Dock to left side"
+                    aria-label="Dock status box to left"
+                    className={`rounded-[3px] p-0.5 transition-colors ${
+                      !statusHudPos && statusHudSide === "left"
+                        ? "bg-black/10 dark:bg-white/15 text-ink-100"
+                        : "text-ink-400 hover:bg-black/5 dark:hover:bg-white/10 hover:text-ink-100"
+                    }`}
+                  >
+                    <PanelLeft size={11} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setHudDockSide("right")}
+                    title="Dock to right side"
+                    aria-label="Dock status box to right"
+                    className={`rounded-[3px] p-0.5 transition-colors ${
+                      !statusHudPos && statusHudSide === "right"
+                        ? "bg-black/10 dark:bg-white/15 text-ink-100"
+                        : "text-ink-400 hover:bg-black/5 dark:hover:bg-white/10 hover:text-ink-100"
+                    }`}
+                  >
+                    <PanelRight size={11} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (showArrange) setStatusHudCollapsed(true);
+                      else setDismissedPlacementMsg(placementMessage);
+                    }}
+                    title={showArrange ? "Minimize to small badge" : "Dismiss message"}
+                    aria-label={showArrange ? "Minimize Arrange Order box" : "Dismiss status message"}
+                    className="rounded-[3px] p-0.5 text-ink-400 hover:bg-black/5 dark:hover:bg-white/10 hover:text-ink-100"
+                  >
+                    {showArrange ? <Minus size={11} /> : <X size={11} />}
+                  </button>
+                </div>
+              </div>
+              <div className="px-2.5 py-1.5 space-y-1 text-[10px] leading-snug">
+                {showArrange && placedSheet && (
+                  <div className="flex items-center justify-between gap-2 font-medium">
+                    <span>Click parts in cut order (next: <b>#{arrangePickedOrder.length + 1}</b>)</span>
+                    <span className="font-mono text-[9.5px] tabular-nums opacity-75 shrink-0">
+                      {arrangePickedOrder.length}/{placedSheet.placed.length}
+                    </span>
+                  </div>
+                )}
+                {showMsg && (
+                  <div className={showArrange ? "text-[9.5px] opacity-80 border-t border-teal-500/15 pt-1" : "font-medium"}>
+                    {placementMessage}
+                  </div>
+                )}
+                {showArrange && (
+                  <div className="text-[9.5px] opacity-65">
+                    Auto-advances across sheets · click Done to stop early
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })()}
 
         {/* Crisp Floating CAD Hover Inspector Card */}
         {mode === "nesting" && viewMode === "2d" && placedSheet && hoveredEntity && (
           <div
-            className="pointer-events-none absolute top-3 left-3 z-20 w-[268px] rounded-[6px] border border-stone-300/90 dark:border-white/[0.13] bg-white/95 dark:bg-[#1a1714]/95 shadow-md backdrop-blur-xs overflow-hidden text-[10.5px]"
+            className={`pointer-events-none absolute top-3 ${
+              !statusHudPos &&
+              statusHudSide === "left" &&
+              (arrangeSequenceActive || (placementMessage && placementMessage !== dismissedPlacementMsg))
+                ? "right-3"
+                : "left-3"
+            } z-20 w-[268px] rounded-[6px] border border-stone-300/90 dark:border-white/[0.13] bg-white/95 dark:bg-[#1a1714]/95 shadow-md backdrop-blur-xs overflow-hidden text-[10.5px]`}
             role="status"
           >
             {hoveredEntity.kind === "part" ? (
@@ -2113,6 +2505,106 @@ export function CncViewportCanvas({
                     onPointerUp={endPartDrag}
                     onPointerCancel={endPartDrag}
                     onDoubleClick={(e) => handlePartDoubleClick(e, placed, index)}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      const deg = effectiveRotDeg(placed);
+                      const mutLocked = isSheetFrozen || isLocked;
+                      const lockReason = isSheetFrozen ? "Frozen cut sheet is locked" : "Part placement is locked";
+                      const items: ContextMenuItem[] = [
+                        {
+                          id: `cnc-part-lock-${index}`,
+                          label: isLocked ? "Unlock Part Placement" : "Lock Part Placement",
+                          icon: isLocked ? <Unlock size={13} /> : <Lock size={13} />,
+                          checked: isLocked,
+                          disabled: isSheetFrozen,
+                          locked: isSheetFrozen,
+                          disabledReason: "Frozen cut sheet is locked",
+                          onSelect: () => onToggleLockPart(pKey),
+                        },
+                        {
+                          id: `cnc-part-focus-${index}`,
+                          label: focusBoard === index ? "Show All Parts" : "Focus This Part",
+                          icon: <Crosshair size={13} />,
+                          checked: focusBoard === index,
+                          onSelect: () => {
+                            const next = focusBoard === index ? null : index;
+                            onFocusBoard(next);
+                            onSelectTarget({ kind: "part", partKey: pKey, placedIndex: index });
+                          },
+                        },
+                      ];
+                      if (arrangeSequenceActive && onArrangePickPart) {
+                        items.push({
+                          id: `cnc-part-pick-${index}`,
+                          label: isPickedInSequence ? "Unpick from Cut Order" : "Pick Next in Cut Order",
+                          icon: <ListOrdered size={13} />,
+                          onSelect: () => onArrangePickPart(index),
+                        });
+                      }
+                      if (onTransformPart) {
+                        const nextDeg = (((deg + 90) % 360) as RotDeg);
+                        items.push(
+                          { kind: "separator", id: `cnc-part-sep-xf-${index}` },
+                          {
+                            id: `cnc-part-rot-${index}`,
+                            label: "Rotate Part 90°",
+                            icon: <RotateCw size={13} />,
+                            disabled: mutLocked,
+                            locked: mutLocked,
+                            disabledReason: lockReason,
+                            onSelect: () => onTransformPart(index, { rotDeg: nextDeg }),
+                          },
+                          {
+                            id: `cnc-part-mx-${index}`,
+                            label: "Mirror Part X",
+                            icon: <FlipHorizontal size={13} />,
+                            checked: Boolean(placed.mirrorX),
+                            disabled: mutLocked,
+                            locked: mutLocked,
+                            disabledReason: lockReason,
+                            onSelect: () => onTransformPart(index, { mirrorX: !placed.mirrorX }),
+                          },
+                          {
+                            id: `cnc-part-my-${index}`,
+                            label: "Mirror Part Y",
+                            icon: <FlipVertical size={13} />,
+                            checked: Boolean(placed.mirrorY),
+                            disabled: mutLocked,
+                            locked: mutLocked,
+                            disabledReason: lockReason,
+                            onSelect: () => onTransformPart(index, { mirrorY: !placed.mirrorY }),
+                          },
+                        );
+                      }
+                      if (isSpareKick && onDeleteSpareKick) {
+                        items.push(
+                          { kind: "separator", id: `cnc-part-sep-del-${index}` },
+                          {
+                            id: `cnc-part-del-spare-${index}`,
+                            label: "Delete Extra Toe Kick",
+                            icon: <Trash2 size={13} />,
+                            danger: true,
+                            disabled: mutLocked,
+                            locked: mutLocked,
+                            disabledReason: lockReason,
+                            confirmLabel: "Delete extra kick?",
+                            onSelect: () => onDeleteSpareKick(index),
+                          },
+                        );
+                      }
+                      openContextMenu({
+                        x: e.clientX,
+                        y: e.clientY,
+                        header: {
+                          title: placed.part.name,
+                          subtitle: `#${cutSequence} · ${Math.round(placed.w)}×${Math.round(placed.h)} mm`,
+                          badge: isSheetFrozen ? "Frozen" : isLocked ? "Locked" : isSpareKick ? "Extra" : undefined,
+                          badgeTone: isSheetFrozen ? "ok" : isLocked ? "warn" : isSpareKick ? "info" : "default",
+                        },
+                        items,
+                      });
+                    }}
                     onPointerEnter={() =>
                       setHoveredEntity({
                         kind: "part",

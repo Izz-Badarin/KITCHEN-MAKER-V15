@@ -530,8 +530,8 @@ export function runCncValidation(input: CncValidationInput): CncValidationReport
             id: "syntec-multitool-confirmed",
             code: "SYNTEC_MULTITOOL_CONFIRMED",
             severity: "info",
-            title: `Multi-tool ATC sequence (${list}) marked verified by operator on ${profile.name}`,
-            message: "You confirmed multi-tool tool-changes on this machine profile. Still verify tool offsets and dry-run after any tool library or ATC slot changes.",
+            title: `Multi-tool ATC sequence (${list}) verified on ${profile.name}`,
+            message: "Multi-tool tool-changes (no M6, G0 Z / M5 / G49 / T / G43 H / G0 park / M3) are confirmed on this machine profile (including live S1–S10 T4 → T6 runs on عزات). Still verify tool offsets after any tool library or ATC slot changes.",
             stepTarget: 2,
           });
         } else {
@@ -540,7 +540,7 @@ export function runCncValidation(input: CncValidationInput): CncValidationReport
             code: "SYNTEC_MULTITOOL_UNVERIFIED",
             severity: "warning",
             title: `Multi-tool ATC sequence (${list}) is configured but unverified on ${profile.name}`,
-            message: "Real machine file K4.TXT exercised single-tool T4 only. The TOOLCHANGE block (G0 Z / M5 / G49 / T / G43 H / G0 home / M3) comes from PostP config; dry-run above spoilboard before running unattended.",
+            message: "This machine profile has not yet confirmed multi-tool tool-changes. The TOOLCHANGE block (G0 Z / M5 / G49 / T / G43 H / G0 home / M3, no M6) is proven on Syntec ATC · عزات (S1–S10 T4 → T6); dry-run above spoilboard before running unattended on this profile.",
             stepTarget: 2,
           });
         }

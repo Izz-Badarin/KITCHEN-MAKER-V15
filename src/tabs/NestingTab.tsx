@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowDown, ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, Check, ChevronDown, ChevronUp, CircleStop, FileSpreadsheet, FlipHorizontal2, FlipVertical2, Info, Lock, Magnet, Maximize2, Minus, Move, Package, PackageOpen, Play, Plus, Printer, Recycle, Redo2, RotateCcw, RotateCw, Search, StickyNote, TriangleAlert, Trash2, Undo2, X, ZoomIn, ZoomOut } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, Check, ChevronDown, ChevronUp, CircleStop, Download, FileSpreadsheet, FlipHorizontal2, FlipVertical2, Info, Lock, Magnet, Maximize2, Minus, Move, Package, PackageOpen, PanelLeftClose, PanelLeftOpen, Play, Plus, Printer, Recycle, Redo2, RotateCcw, RotateCw, Search, SlidersHorizontal, StickyNote, TriangleAlert, Trash2, Undo2, X, ZoomIn, ZoomOut } from "lucide-react";
 import type { Cabinet, ManualSheetPlacementMap, OffcutStockItem, PanelItem, PartMaterial, ProjectInfo, Settings } from "../types";
 import { HOLE_COLOR, MATERIAL_LABEL } from "../types";
 import { allProjectPartsMerged, partToggleId, type CutListOverrides, type GrainOverrides, type RotationOverrides, type SizeOverrides, type SkipNestOverrides } from "../lib/model";
@@ -16,6 +16,7 @@ import { buildDxf, buildDxfFromSheets, dxfFileDefs, plyGroupMatch } from "../lib
 import { download, downloadRaw, nestingCsv, openPrintWindow, stickersHtml } from "../lib/export";
 import { csvCell } from "../lib/csv";
 import { Btn, Chip, Empty, Stat } from "../components/ui";
+import { useContextMenu, type ContextMenuItem } from "../components/ContextMenu";
 import { LabelTemplateModal } from "../components/LabelTemplateDesigner";
 import { CutStatusSummaryPanel } from "../components/CutStatusSummaryPanel";
 import { CutExcludedPartsModal } from "../components/CutExcludedPartsModal";
@@ -130,6 +131,33 @@ export function NestingTab({
   const [frozenModalOpen, setFrozenModalOpen] = useState(false);
   const [filterGroup, setFilterGroup] = useState<string>("all");
   const [singleMatRunning, setSingleMatRunning] = useState<string | null>(null);
+  const [showOptions, setShowOptions] = useState<boolean>(() => {
+    try { return window.localStorage.getItem("nesting-show-options") === "1"; } catch { return false; }
+  });
+  const [showExportTools, setShowExportTools] = useState<boolean>(() => {
+    try { return window.localStorage.getItem("nesting-show-export") === "1"; } catch { return false; }
+  });
+  const [summaryOpen, setSummaryOpen] = useState<boolean>(() => {
+    try { return window.localStorage.getItem("nesting-batch-summary-open") !== "0"; } catch { return true; }
+  });
+  const toggleOptionsPanel = () => {
+    setShowOptions((prev) => {
+      const next = !prev;
+      try { window.localStorage.setItem("nesting-show-options", next ? "1" : "0"); } catch {}
+      return next;
+    });
+  };
+  const toggleExportToolsPanel = () => {
+    setShowExportTools((prev) => {
+      const next = !prev;
+      try { window.localStorage.setItem("nesting-show-export", next ? "1" : "0"); } catch {}
+      return next;
+    });
+  };
+  const setSummaryOpenPersist = (next: boolean) => {
+    setSummaryOpen(next);
+    try { window.localStorage.setItem("nesting-batch-summary-open", next ? "1" : "0"); } catch {}
+  };
   const projectGroups = useMemo(() => getCabinetGroups(project), [project]);
   const cabGroupIdById = useMemo(() => {
     const m = new Map<string, string | null>();
@@ -1384,13 +1412,13 @@ export function NestingTab({
   };
   return (
     <div className="cad-pane flex flex-1 min-h-0 flex-col lg:overflow-hidden bg-ink-900 dark:bg-[#0b121e]">
-      {/* Header bar */}
-      <div className="cad-pane-header shrink-0 flex-wrap gap-2 py-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <Package size={15} className="text-sky-600 dark:text-sky-400 shrink-0" />
-          <span className="font-display text-[13px] font-semibold text-ink-100 truncate">Nesting Optimization — Sheet Layouts</span>
-          <span className="hidden md:inline-block text-[11px] font-mono tabular-nums text-ink-400">
-            · {partsToNestCount} part{partsToNestCount === 1 ? "" : "s"} to nest
+      {/* Header bar — clean & airy */}
+      <div className="cad-pane-header shrink-0 flex-wrap gap-3 !px-4 !py-2.5">
+        <div className="flex items-center gap-2.5 min-w-0 flex-wrap">
+          <Package size={16} className="text-sky-600 dark:text-sky-400 shrink-0" />
+          <span className="font-display text-[14px] font-semibold text-ink-100 truncate">Sheet Nesting</span>
+          <span className="hidden sm:inline-block text-[11.5px] font-mono tabular-nums text-ink-400">
+            {partsToNestCount} part{partsToNestCount === 1 ? "" : "s"}
             {cutPartsCount > 0 && (
               <>
                 {" "}
@@ -1406,23 +1434,21 @@ export function NestingTab({
             )}
             {" "}·{" "}
             {frozenSheetsTotal > 0
-              ? `${uncutSheetsTotal} uncut + ${frozenSheetsTotal} frozen = ${sheetsTotal} sheet${sheetsTotal === 1 ? "" : "s"}`
+              ? `${uncutSheetsTotal} uncut + ${frozenSheetsTotal} frozen`
               : `${sheetsTotal} sheet${sheetsTotal === 1 ? "" : "s"}`}
-            {minSheetsByGroup > 0 ? ` (min ${minSheetsByGroup.toFixed(2)})` : ""}
-            {" "}· {(avgUtil * 100).toFixed(1)}% util · bit Ø{settings.bitDiameter}mm · gap {settings.partClearance}mm · margin {settings.sheetMargin}mm · X+Y auto
-            {!settings.grainLock && rotLockedNonGrain > 0 ? ` · ${rotLockedNonGrain} rot-locked` : ""}
-            {deferredTotal > 0 ? ` · ${deferredTotal} toe kick${deferredTotal === 1 ? "" : "s"} deferred` : ""}
+            {" "}· {(avgUtil * 100).toFixed(1)}% util · Ø{settings.bitDiameter}mm
+            {deferredTotal > 0 ? ` · ${deferredTotal} deferred` : ""}
           </span>
           {autoBitCounts.hasAny && (
             <span
-              className="hidden sm:inline-flex items-center gap-1 rounded-[4px] border border-teal-500/40 bg-teal-50/90 dark:bg-teal-500/15 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-teal-900 dark:text-teal-200 tabular-nums shrink-0"
+              className="hidden lg:inline-flex items-center gap-1 rounded-[4px] border border-teal-500/40 bg-teal-50/90 dark:bg-teal-500/15 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-teal-900 dark:text-teal-200 tabular-nums shrink-0"
               title="Auto bit optimizer tests 6mm (6.01mm gap) first, then inspects every 4mm sheet individually to upgrade to 6mm when all parts still fit."
             >
-              Auto bit: {autoBitCounts.count6}× Ø6mm · {autoBitCounts.count4}× Ø4mm
+              Auto: {autoBitCounts.count6}× Ø6 · {autoBitCounts.count4}× Ø4
             </span>
           )}
         </div>
-        <div className="flex items-center gap-1.5 flex-wrap">
+        <div className="flex items-center gap-2 flex-wrap">
           {prog.running ? (
             <Btn size="sm" variant="danger" onClick={() => {
               stopRef.current = true;
@@ -1443,7 +1469,7 @@ export function NestingTab({
           ) : (
             <>
               {(isOutOfDate || pendingCutChanges) && (
-                <span className="inline-flex items-center gap-1 rounded-[4px] border border-amber-400/50 bg-amber-500/10 px-2 py-1 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                <span className="inline-flex items-center gap-1 rounded-[4px] border border-amber-400/50 bg-amber-500/10 px-2.5 py-1 text-[11px] font-medium text-amber-700 dark:text-amber-300">
                   <TriangleAlert size={12} /> {pendingCutChanges ? "Cut changes pending" : "Layout out of date"}
                 </span>
               )}
@@ -1453,35 +1479,29 @@ export function NestingTab({
                 onClick={() => start("none", true)}
                 title={cutState.stagedCutKeys.length > 0 || cutState.frozenSheets.length > 0 ? "Freeze marked cut sheets and re-nest only uncut & revised parts" : "Run nesting and save the new layout"}
               >
-                <RotateCcw size={13} /> {cutState.stagedCutKeys.length > 0 || cutState.frozenSheets.length > 0 ? "Re-nest Uncut Parts" : "Re-nest"}
+                <RotateCcw size={13} /> {cutState.stagedCutKeys.length > 0 || cutState.frozenSheets.length > 0 ? "Re-nest Uncut" : "Re-nest"}
               </Btn>
               <Btn size="sm" variant="primary" onClick={() => start("labels", true)} title="Optimize sheets and save DXF output">
                 <Play size={13} /> Nest + DXF
               </Btn>
-              <Btn size="sm" variant="ok" onClick={() => start("nolabel", true)} title="Optimize and export DXF without part text — fastest for CNC">
-                <Play size={13} /> Nest (no label) + DXF
-              </Btn>
             </>
           )}
-          <Btn size="sm" onClick={() => download("nesting.csv", nestingCsv(cabinets, settings, panels, grain, rotation, skipNest, sizeOverride, cutListOverrides, project), "text/csv")}>
-            <FileSpreadsheet size={13} /> Nesting CSV
-          </Btn>
           {onOpenWorkshopPack && (
-            <Btn size="sm" variant="primary" onClick={onOpenWorkshopPack} title={ti("pack.subtitle")}>
+            <Btn size="sm" variant="default" onClick={onOpenWorkshopPack} title={ti("pack.subtitle")}>
               <FileArchive size={13} /> {ti("action.workshopPack")}
             </Btn>
           )}
         </div>
       </div>
 
-      {/* Primary CAM toolbar: material filter, search, flags, and batch selection */}
-      <div className="cad-toolbar shrink-0 justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
+      {/* Relaxed primary filter bar with collapsible Options & Export/Print drawers */}
+      <div className="cad-toolbar shrink-0 justify-between gap-3 !px-4 !py-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
           {(matGroups.length > 1 || groups.length > 1) && (
-            <div className="flex items-center gap-1.5">
-              <span className="text-[11px] text-ink-400">Material:</span>
+            <div className="flex items-center gap-2">
+              <span className="text-[11.5px] text-ink-400">Material</span>
               <select
-                className="inp !w-[200px] !py-1 !px-2 text-[11.5px] rounded-[4px]"
+                className="inp !w-[205px] !py-1.5 !px-2.5 text-[12px] rounded-[5px]"
                 value={matSelEff}
                 onChange={(e) => setMatSel(e.target.value)}
                 title="Nest and export ONE material at a time"
@@ -1502,10 +1522,10 @@ export function NestingTab({
           )}
 
           {projectGroups.length > 0 && (
-            <div className="flex items-center gap-1.5">
-              <span className="text-[11px] text-ink-400">Group:</span>
+            <div className="flex items-center gap-2">
+              <span className="text-[11.5px] text-ink-400">Group</span>
               <select
-                className="inp !w-[165px] !py-1 !px-2 text-[11.5px] rounded-[4px]"
+                className="inp !w-[165px] !py-1.5 !px-2.5 text-[12px] rounded-[5px]"
                 value={filterGroup}
                 onChange={(e) => setFilterGroup(e.target.value)}
                 aria-label="Filter nesting sheets by cabinet group"
@@ -1526,9 +1546,9 @@ export function NestingTab({
           )}
 
           <div className="relative w-56 sm:w-64">
-            <Search size={13} className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-sky-700 dark:text-sky-300" />
+            <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-sky-700 dark:text-sky-300" />
             <input
-              className="inp !py-1 !pl-7 !pr-2 text-[11px] rounded-[4px]"
+              className="inp !py-1.5 !pl-8 !pr-2.5 text-[12px] rounded-[5px]"
               value={partSearch}
               onChange={(event) => {
                 setPartSearch(event.target.value);
@@ -1548,7 +1568,7 @@ export function NestingTab({
                       key={key}
                       role="option"
                       aria-selected={partTarget?.key === key}
-                      className="block w-full rounded-[4px] px-2 py-1.5 text-left text-[10.5px] text-ink-200 hover:bg-sky-500/10 dark:hover:bg-sky-400/[0.1]"
+                      className="block w-full rounded-[4px] px-2.5 py-1.5 text-left text-[11px] text-ink-200 hover:bg-sky-500/10 dark:hover:bg-sky-400/[0.1]"
                       onClick={() => {
                         setPartTarget({
                           key,
@@ -1564,11 +1584,13 @@ export function NestingTab({
                       <span className="text-ink-400"> · {part.groupName ? `[${part.groupName}] ` : ""}{part.cabName} · {partMatName(settings, { material: part.material, matId: part.matId ?? null })} {part.thickness}mm · {part.w}×{part.h}</span>
                     </button>
                   );
-                }) : <p className="px-2 py-1.5 text-[10.5px] text-ink-400">No matching parts.</p>}
+                }) : <p className="px-2 py-1.5 text-[11px] text-ink-400">No matching parts.</p>}
               </div>
             )}
           </div>
+        </div>
 
+        <div className="flex flex-wrap items-center gap-2">
           {setSettings && (() => {
             const activeMachine =
               settings.machineProfiles?.find((m) => m.id === settings.activeMachineProfileId) ??
@@ -1587,213 +1609,289 @@ export function NestingTab({
             const resolvedDia = resolvedNestTool.cutTool?.diameter ?? settings.bitDiameter;
             const gapTooSmall = settings.partClearance + 1e-4 < resolvedDia;
             const marginTooSmall = settings.sheetMargin + 1e-4 < resolvedDia;
+            if (!gapTooSmall && !marginTooSmall) return null;
             return (
-            <div className="flex flex-wrap items-center gap-1.5">
-              <label className="inline-flex items-center gap-1 rounded-[4px] border border-sky-500/40 bg-sky-50/70 dark:bg-sky-400/10 px-2 py-0.5 text-[11px] text-ink-200" title="Auto-updates sheet margin & part gap to Bit Ø + 0.01mm (e.g. 4mm → 4.01mm, 6mm → 6.01mm) and syncs CNC Auto-from-Gap tool selection">
-                <span className="font-medium whitespace-nowrap">Cut Bit</span>
-                <select
-                  className="inp !w-auto !py-0.5 !px-1 font-mono text-[10.5px]"
-                  value={[4, 6, 8, 10, 12].includes(settings.bitDiameter) ? settings.bitDiameter : "custom"}
-                  onChange={(e) => {
-                    const d = Number(e.target.value);
-                    if (!Number.isFinite(d) || d <= 0) return;
-                    const gap = gapForCutBit(d);
-                    setSettings({
-                      ...settings,
-                      bitDiameter: d,
-                      sheetMargin: gap,
-                      partClearance: gap,
-                      cncSimulation: {
-                        ...settings.cncSimulation,
-                        cutBitMode: "auto-from-gap",
-                        cutToolNumber: undefined,
-                      },
-                    });
-                    emitToast(`Cut bit set to Ø${d}mm — sheet margin & part gap auto-set to ${gap}mm.`, "ok");
+              <div className="inline-flex items-center gap-1.5 rounded-[5px] border border-amber-500/50 bg-amber-50 dark:bg-amber-400/10 px-2.5 py-1 text-[11px] text-amber-900 dark:text-amber-200">
+                <TriangleAlert size={12} className="shrink-0 text-amber-600 dark:text-amber-400" />
+                <span>
+                  {gapTooSmall && marginTooSmall
+                    ? `Margin ${settings.sheetMargin.toFixed(2)} / Gap ${settings.partClearance.toFixed(2)}mm`
+                    : marginTooSmall
+                      ? `Margin ${settings.sheetMargin.toFixed(2)}mm`
+                      : `Gap ${settings.partClearance.toFixed(2)}mm`} &lt; Ø{resolvedDia}mm
+                </span>
+                <button
+                  type="button"
+                  className="underline font-semibold hover:text-amber-700 dark:hover:text-amber-100 whitespace-nowrap"
+                  onClick={() => {
+                    const fixed = gapForCutBit(resolvedDia);
+                    setSettings({ ...settings, bitDiameter: resolvedDia, sheetMargin: fixed, partClearance: fixed });
+                    emitToast(`Sheet margin & part gap updated to ${fixed}mm for Ø${resolvedDia}mm cutter.`, "ok");
                   }}
                 >
-                  {[4, 6, 8, 10, 12].map((d) => (
-                    <option key={d} value={d}>Ø{d}mm ({gapForCutBit(d)}mm)</option>
-                  ))}
-                  {![4, 6, 8, 10, 12].includes(settings.bitDiameter) && (
-                    <option value="custom">Ø{settings.bitDiameter}mm ({settings.partClearance}mm)</option>
-                  )}
-                </select>
-                {resolvedNestTool.cutTool && (
-                  <span
-                    className="font-mono text-[10px] font-semibold text-sky-700 dark:text-sky-300 whitespace-nowrap"
-                    title={`Resolved ATC outer cut tool: ${resolvedNestTool.cutTool.name} (holes/drawer grooves: T${resolvedNestTool.holeTool?.toolNumber ?? "?"})`}
-                  >
-                    → T{resolvedNestTool.cutTool.toolNumber}
-                  </span>
-                )}
-              </label>
-              {(gapTooSmall || marginTooSmall) && (
-                <div className="inline-flex items-center gap-1.5 rounded-[4px] border border-amber-500/50 bg-amber-50 dark:bg-amber-400/10 px-2 py-0.5 text-[10.5px] text-amber-900 dark:text-amber-200">
-                  <TriangleAlert size={12} className="shrink-0 text-amber-600 dark:text-amber-400" />
-                  <span>
-                    {gapTooSmall && marginTooSmall
-                      ? `Margin ${settings.sheetMargin.toFixed(2)} / Gap ${settings.partClearance.toFixed(2)}mm`
-                      : marginTooSmall
-                        ? `Margin ${settings.sheetMargin.toFixed(2)}mm`
-                        : `Gap ${settings.partClearance.toFixed(2)}mm`} &lt; Ø{resolvedDia}mm
-                  </span>
-                  <button
-                    type="button"
-                    className="underline font-semibold hover:text-amber-700 dark:hover:text-amber-100 whitespace-nowrap"
-                    onClick={() => {
-                      const fixed = gapForCutBit(resolvedDia);
-                      setSettings({ ...settings, bitDiameter: resolvedDia, sheetMargin: fixed, partClearance: fixed });
-                      emitToast(`Sheet margin & part gap updated to ${fixed}mm for Ø${resolvedDia}mm cutter.`, "ok");
-                    }}
-                  >
-                    Set {gapForCutBit(resolvedDia)}mm
-                  </button>
-                </div>
-              )}
-              <label className={`inline-flex cursor-pointer items-center gap-1.5 rounded-[4px] border px-2 py-1 text-[11px] transition-colors ${
-                settings.kickInNesting !== false
-                  ? "border-sky-500/45 bg-sky-50 text-sky-900 dark:border-sky-400/35 dark:bg-sky-400/12 dark:text-sky-100 font-medium"
-                  : "border-slate-200 dark:border-white/[0.08] bg-white dark:bg-ink-900/60 text-ink-300"
-              }`}>
-                <input
-                  type="checkbox"
-                  className="chk !h-3.5 !w-3.5"
-                  checked={settings.kickInNesting !== false}
-                  onChange={(e) => setSettings({ ...settings, kickInNesting: e.target.checked })}
-                />
-                Toe Kicks
-              </label>
-              <label
-                className={`inline-flex items-center gap-1.5 rounded-[4px] border px-2 py-1 text-[11px] transition-colors ${
-                  settings.kickInNesting === false
-                    ? "cursor-not-allowed opacity-50 border-slate-200 dark:border-white/[0.08] bg-white dark:bg-ink-900/40 text-ink-400"
-                    : settings.kickFitExistingSheets !== false
-                      ? "cursor-pointer border-amber-500/45 bg-amber-50 text-amber-900 dark:border-amber-400/35 dark:bg-amber-400/12 dark:text-amber-100 font-medium"
-                      : "cursor-pointer border-slate-200 dark:border-white/[0.08] bg-white dark:bg-ink-900/60 text-ink-300"
-                }`}
-                title="Keep toe kicks & continuous plinths from opening extra sheets — fits the best subset into main sheets and lists leftovers as deferred"
-              >
-                <input
-                  type="checkbox"
-                  className="chk !h-3.5 !w-3.5"
-                  disabled={settings.kickInNesting === false}
-                  checked={settings.kickFitExistingSheets !== false}
-                  onChange={(e) => {
-                    const next = e.target.checked;
-                    setSettings({ ...settings, kickFitExistingSheets: next });
-                    emitToast(
-                      next
-                        ? "Fit Toe Kicks ON — toe kicks won't open extra sheets (leftovers shown as deferred)."
-                        : "Fit Toe Kicks OFF — all toe kicks will nest even if an extra sheet is needed.",
-                      "ok",
-                    );
-                  }}
-                />
-                Fit Toe Kicks
-              </label>
-              {(() => {
-                const spareOn = isSpareToeKickFillEnabled(settings);
-                const spareW = resolveSpareToeKickWidthMm(settings);
-                return (
-                  <label
-                    className={`inline-flex items-center gap-1.5 rounded-[4px] border px-2 py-1 text-[11px] transition-colors cursor-pointer ${
-                      spareOn
-                        ? "border-emerald-500/45 bg-emerald-50 text-emerald-900 dark:border-emerald-400/35 dark:bg-emerald-400/12 dark:text-emerald-100 font-medium"
-                        : "border-slate-200 dark:border-white/[0.08] bg-white dark:bg-ink-900/60 text-ink-300"
-                    }`}
-                    title={`Automatically fill leftover space on existing plywood sheets with ${spareW}mm × ≥400mm toe-kick strips without adding extra sheets (edit width in Settings)`}
-                  >
-                    <input
-                      type="checkbox"
-                      className="chk !h-3.5 !w-3.5"
-                      checked={spareOn}
-                      onChange={(e) => {
-                        const next = e.target.checked;
-                        setSettings({
-                          ...settings,
-                          spareKickFillEnabled: next,
-                          qarnawiSpareKick115Fill: next,
-                        });
-                        emitToast(
-                          next
-                            ? `Spare ${spareW}mm Kicks ON — leftover plywood space fills automatically with ${spareW}mm toe kicks (no extra sheets).`
-                            : `Spare ${spareW}mm Kicks OFF — sheets will contain only project cut-list parts.`,
-                          "ok",
-                        );
-                      }}
-                    />
-                    Spare {spareW}mm Kicks
-                  </label>
-                );
-              })()}
-              <label className={`inline-flex cursor-pointer items-center gap-1.5 rounded-[4px] border px-2 py-1 text-[11px] transition-colors ${
-                settings.clampHoles !== false
-                  ? "border-sky-500/45 bg-sky-50 text-sky-900 dark:border-sky-400/35 dark:bg-sky-400/12 dark:text-sky-100 font-medium"
-                  : "border-slate-200 dark:border-white/[0.08] bg-white dark:bg-ink-900/60 text-ink-300"
-              }`} title="10mm vacuum clamps in sheet free areas on DXF">
-                <input
-                  type="checkbox"
-                  className="chk !h-3.5 !w-3.5"
-                  checked={settings.clampHoles !== false}
-                  onChange={(e) => setSettings({ ...settings, clampHoles: e.target.checked })}
-                />
-                Clamps
-              </label>
-              <label className={`inline-flex cursor-pointer items-center gap-1.5 rounded-[4px] border px-2 py-1 text-[11px] transition-colors ${
-                settings.bandMarkers !== false
-                  ? "border-teal-500/45 bg-teal-50 text-teal-900 dark:border-teal-400/35 dark:bg-teal-400/12 dark:text-teal-100 font-medium"
-                  : "border-slate-200 dark:border-white/[0.08] bg-white dark:bg-ink-900/60 text-ink-300"
-              }`} title="Edge-banding triangle arrows on the DXF BANDING layer">
-                <input
-                  type="checkbox"
-                  className="chk !h-3.5 !w-3.5"
-                  checked={settings.bandMarkers !== false}
-                  onChange={(e) => setSettings({ ...settings, bandMarkers: e.target.checked })}
-                />
-                Edge Arrows
-              </label>
-              <label className={`inline-flex cursor-pointer items-center gap-1.5 rounded-[4px] border px-2 py-1 text-[11px] transition-colors ${
-                settings.useSavedOffcuts === true
-                  ? "border-emerald-500/45 bg-emerald-50 text-emerald-900 dark:border-emerald-400/35 dark:bg-emerald-400/12 dark:text-emerald-100 font-medium"
-                  : "border-slate-200 dark:border-white/[0.08] bg-white dark:bg-ink-900/60 text-ink-300"
-              }`} title="Pack matching saved remnants from the Offcut Library before opening full stock sheets">
-                <input
-                  type="checkbox"
-                  className="chk !h-3.5 !w-3.5"
-                  checked={settings.useSavedOffcuts === true}
-                  onChange={(e) => setSettings({ ...settings, useSavedOffcuts: e.target.checked })}
-                />
-                Use Offcuts ({savedOffcuts.length})
-              </label>
-              <label className={`inline-flex cursor-pointer items-center gap-1.5 rounded-[4px] border px-2 py-1 text-[11px] transition-colors ${
-                settings.ignoreNoRotate === true
-                  ? "border-amber-500/45 bg-amber-50 text-amber-900 dark:border-amber-400/35 dark:bg-amber-400/12 dark:text-amber-100 font-medium"
-                  : "border-slate-200 dark:border-white/[0.08] bg-white dark:bg-ink-900/60 text-ink-300"
-              }`} title="Allow grain-free shelves, tops, bottoms, and stretchers to rotate 90° for tighter nesting (explicit wood-grain parts remain locked)">
-                <input
-                  type="checkbox"
-                  className="chk !h-3.5 !w-3.5"
-                  checked={settings.ignoreNoRotate === true}
-                  onChange={(e) => {
-                    const next = e.target.checked;
-                    setSettings({ ...settings, ignoreNoRotate: next });
-                    emitToast(
-                      next
-                        ? "Non-grain part rotation unlocked — wood-grain parts stay locked."
-                        : "Default non-grain rotation locks restored.",
-                      "ok",
-                    );
-                  }}
-                />
-                Rotate Non-Grain{rotLockedNonGrain > 0 && !settings.ignoreNoRotate ? ` (${rotLockedNonGrain} locked)` : ""}
-              </label>
-            </div>
+                  Set {gapForCutBit(resolvedDia)}mm
+                </button>
+              </div>
             );
           })()}
-        </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
+          <Btn
+            size="sm"
+            variant={showOptions ? "primary" : "default"}
+            onClick={toggleOptionsPanel}
+            aria-expanded={showOptions}
+            title="Show or hide cut bit, toe-kick, clamp, edge-arrow, offcut, and rotation options"
+          >
+            <SlidersHorizontal size={13} />
+            <span>Options</span>
+            {showOptions ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+          </Btn>
+
+          <Btn
+            size="sm"
+            variant={showExportTools ? "primary" : "default"}
+            onClick={toggleExportToolsPanel}
+            aria-expanded={showExportTools}
+            title="Show or hide DXF, PDF, sticker, label, and CSV export tools"
+          >
+            <Download size={13} />
+            <span>Export &amp; Print{selectedRefs.length > 0 ? ` (${selectedRefs.length})` : ""}</span>
+            {showExportTools ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+          </Btn>
+
+          <Btn
+            size="sm"
+            variant={summaryOpen ? "default" : "ghost"}
+            onClick={() => setSummaryOpenPersist(!summaryOpen)}
+            aria-expanded={summaryOpen}
+            title={summaryOpen ? "Fold Batch Summary & Offcuts panel" : "Show Batch Summary & Offcuts panel"}
+          >
+            {summaryOpen ? <PanelLeftClose size={13} /> : <PanelLeftOpen size={13} />}
+            <span className="hidden sm:inline">{summaryOpen ? "Fold Summary" : "Summary"}</span>
+          </Btn>
+        </div>
+      </div>
+
+      {/* Collapsible Options drawer */}
+      {showOptions && (
+        <div className="shrink-0 flex flex-wrap items-center gap-2.5 border-b border-slate-200 dark:border-white/[0.08] bg-slate-50/90 dark:bg-[#0c1524] px-4 py-2.5">
+          {setSettings && (() => {
+            const activeMachine =
+              settings.machineProfiles?.find((m) => m.id === settings.activeMachineProfileId) ??
+              settings.machineProfiles?.[0];
+            const resolvedNestTool = resolveJobTooling(
+              activeMachine,
+              settings.partClearance,
+              settings.cncSimulation?.cutBitMode ?? "auto-from-gap",
+              {
+                holeToolNumber: settings.cncSimulation?.holeToolNumber,
+                drawerGrooveToolNumber: settings.cncSimulation?.drawerGrooveToolNumber,
+                linearGrooveToolNumber: settings.cncSimulation?.linearGrooveToolNumber,
+                cutToolNumber: settings.cncSimulation?.cutToolNumber,
+              },
+            );
+            return (
+              <>
+                <label className="inline-flex items-center gap-1.5 rounded-[5px] border border-sky-500/40 bg-sky-50/70 dark:bg-sky-400/10 px-2.5 py-1 text-[11.5px] text-ink-200" title="Auto-updates sheet margin & part gap to Bit Ø + 0.01mm (e.g. 4mm → 4.01mm, 6mm → 6.01mm) and syncs CNC Auto-from-Gap tool selection">
+                  <span className="font-medium whitespace-nowrap">Cut Bit</span>
+                  <select
+                    className="inp !w-auto !py-0.5 !px-1.5 font-mono text-[11px]"
+                    value={[4, 6, 8, 10, 12].includes(settings.bitDiameter) ? settings.bitDiameter : "custom"}
+                    onChange={(e) => {
+                      const d = Number(e.target.value);
+                      if (!Number.isFinite(d) || d <= 0) return;
+                      const gap = gapForCutBit(d);
+                      setSettings({
+                        ...settings,
+                        bitDiameter: d,
+                        sheetMargin: gap,
+                        partClearance: gap,
+                        cncSimulation: {
+                          ...settings.cncSimulation,
+                          cutBitMode: "auto-from-gap",
+                          cutToolNumber: undefined,
+                        },
+                      });
+                      emitToast(`Cut bit set to Ø${d}mm — sheet margin & part gap auto-set to ${gap}mm.`, "ok");
+                    }}
+                  >
+                    {[4, 6, 8, 10, 12].map((d) => (
+                      <option key={d} value={d}>Ø{d}mm ({gapForCutBit(d)}mm)</option>
+                    ))}
+                    {![4, 6, 8, 10, 12].includes(settings.bitDiameter) && (
+                      <option value="custom">Ø{settings.bitDiameter}mm ({settings.partClearance}mm)</option>
+                    )}
+                  </select>
+                  {resolvedNestTool.cutTool && (
+                    <span
+                      className="font-mono text-[10.5px] font-semibold text-sky-700 dark:text-sky-300 whitespace-nowrap"
+                      title={`Resolved ATC outer cut tool: ${resolvedNestTool.cutTool.name} (holes/drawer grooves: T${resolvedNestTool.holeTool?.toolNumber ?? "?"})`}
+                    >
+                      → T{resolvedNestTool.cutTool.toolNumber}
+                    </span>
+                  )}
+                </label>
+
+                <label className={`inline-flex cursor-pointer items-center gap-1.5 rounded-[5px] border px-2.5 py-1 text-[11.5px] transition-colors ${
+                  settings.kickInNesting !== false
+                    ? "border-sky-500/45 bg-sky-50 text-sky-900 dark:border-sky-400/35 dark:bg-sky-400/12 dark:text-sky-100 font-medium"
+                    : "border-slate-200 dark:border-white/[0.08] bg-white dark:bg-ink-900/60 text-ink-300"
+                }`}>
+                  <input
+                    type="checkbox"
+                    className="chk !h-3.5 !w-3.5"
+                    checked={settings.kickInNesting !== false}
+                    onChange={(e) => setSettings({ ...settings, kickInNesting: e.target.checked })}
+                  />
+                  Toe Kicks
+                </label>
+
+                <label
+                  className={`inline-flex items-center gap-1.5 rounded-[5px] border px-2.5 py-1 text-[11.5px] transition-colors ${
+                    settings.kickInNesting === false
+                      ? "cursor-not-allowed opacity-50 border-slate-200 dark:border-white/[0.08] bg-white dark:bg-ink-900/40 text-ink-400"
+                      : settings.kickFitExistingSheets !== false
+                        ? "cursor-pointer border-amber-500/45 bg-amber-50 text-amber-900 dark:border-amber-400/35 dark:bg-amber-400/12 dark:text-amber-100 font-medium"
+                        : "cursor-pointer border-slate-200 dark:border-white/[0.08] bg-white dark:bg-ink-900/60 text-ink-300"
+                  }`}
+                  title="Keep toe kicks & continuous plinths from opening extra sheets — fits the best subset into main sheets and lists leftovers as deferred"
+                >
+                  <input
+                    type="checkbox"
+                    className="chk !h-3.5 !w-3.5"
+                    disabled={settings.kickInNesting === false}
+                    checked={settings.kickFitExistingSheets !== false}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setSettings({ ...settings, kickFitExistingSheets: next });
+                      emitToast(
+                        next
+                          ? "Fit Toe Kicks ON — toe kicks won't open extra sheets (leftovers shown as deferred)."
+                          : "Fit Toe Kicks OFF — all toe kicks will nest even if an extra sheet is needed.",
+                        "ok",
+                      );
+                    }}
+                  />
+                  Fit Toe Kicks
+                </label>
+
+                {(() => {
+                  const spareOn = isSpareToeKickFillEnabled(settings);
+                  const spareW = resolveSpareToeKickWidthMm(settings);
+                  return (
+                    <label
+                      className={`inline-flex items-center gap-1.5 rounded-[5px] border px-2.5 py-1 text-[11.5px] transition-colors cursor-pointer ${
+                        spareOn
+                          ? "border-emerald-500/45 bg-emerald-50 text-emerald-900 dark:border-emerald-400/35 dark:bg-emerald-400/12 dark:text-emerald-100 font-medium"
+                          : "border-slate-200 dark:border-white/[0.08] bg-white dark:bg-ink-900/60 text-ink-300"
+                      }`}
+                      title={`Automatically fill leftover space on existing plywood sheets with ${spareW}mm × ≥400mm toe-kick strips without adding extra sheets (edit width in Settings)`}
+                    >
+                      <input
+                        type="checkbox"
+                        className="chk !h-3.5 !w-3.5"
+                        checked={spareOn}
+                        onChange={(e) => {
+                          const next = e.target.checked;
+                          setSettings({
+                            ...settings,
+                            spareKickFillEnabled: next,
+                            qarnawiSpareKick115Fill: next,
+                          });
+                          emitToast(
+                            next
+                              ? `Spare ${spareW}mm Kicks ON — leftover plywood space fills automatically with ${spareW}mm toe kicks (no extra sheets).`
+                              : `Spare ${spareW}mm Kicks OFF — sheets will contain only project cut-list parts.`,
+                            "ok",
+                          );
+                        }}
+                      />
+                      Spare {spareW}mm Kicks
+                    </label>
+                  );
+                })()}
+
+                <label className={`inline-flex cursor-pointer items-center gap-1.5 rounded-[5px] border px-2.5 py-1 text-[11.5px] transition-colors ${
+                  settings.clampHoles !== false
+                    ? "border-sky-500/45 bg-sky-50 text-sky-900 dark:border-sky-400/35 dark:bg-sky-400/12 dark:text-sky-100 font-medium"
+                    : "border-slate-200 dark:border-white/[0.08] bg-white dark:bg-ink-900/60 text-ink-300"
+                }`} title="10mm vacuum clamps in sheet free areas on DXF">
+                  <input
+                    type="checkbox"
+                    className="chk !h-3.5 !w-3.5"
+                    checked={settings.clampHoles !== false}
+                    onChange={(e) => setSettings({ ...settings, clampHoles: e.target.checked })}
+                  />
+                  Clamps
+                </label>
+
+                <label className={`inline-flex cursor-pointer items-center gap-1.5 rounded-[5px] border px-2.5 py-1 text-[11.5px] transition-colors ${
+                  settings.bandMarkers !== false
+                    ? "border-teal-500/45 bg-teal-50 text-teal-900 dark:border-teal-400/35 dark:bg-teal-400/12 dark:text-teal-100 font-medium"
+                    : "border-slate-200 dark:border-white/[0.08] bg-white dark:bg-ink-900/60 text-ink-300"
+                }`} title="Edge-banding triangle arrows on the DXF BANDING layer">
+                  <input
+                    type="checkbox"
+                    className="chk !h-3.5 !w-3.5"
+                    checked={settings.bandMarkers !== false}
+                    onChange={(e) => setSettings({ ...settings, bandMarkers: e.target.checked })}
+                  />
+                  Edge Arrows
+                </label>
+
+                <label className={`inline-flex cursor-pointer items-center gap-1.5 rounded-[5px] border px-2.5 py-1 text-[11.5px] transition-colors ${
+                  settings.useSavedOffcuts === true
+                    ? "border-emerald-500/45 bg-emerald-50 text-emerald-900 dark:border-emerald-400/35 dark:bg-emerald-400/12 dark:text-emerald-100 font-medium"
+                    : "border-slate-200 dark:border-white/[0.08] bg-white dark:bg-ink-900/60 text-ink-300"
+                }`} title="Pack matching saved remnants from the Offcut Library before opening full stock sheets">
+                  <input
+                    type="checkbox"
+                    className="chk !h-3.5 !w-3.5"
+                    checked={settings.useSavedOffcuts === true}
+                    onChange={(e) => setSettings({ ...settings, useSavedOffcuts: e.target.checked })}
+                  />
+                  Use Offcuts ({savedOffcuts.length})
+                </label>
+
+                <label className={`inline-flex cursor-pointer items-center gap-1.5 rounded-[5px] border px-2.5 py-1 text-[11.5px] transition-colors ${
+                  settings.ignoreNoRotate === true
+                    ? "border-amber-500/45 bg-amber-50 text-amber-900 dark:border-amber-400/35 dark:bg-amber-400/12 dark:text-amber-100 font-medium"
+                    : "border-slate-200 dark:border-white/[0.08] bg-white dark:bg-ink-900/60 text-ink-300"
+                }`} title="Allow grain-free shelves, tops, bottoms, and stretchers to rotate 90° for tighter nesting (explicit wood-grain parts remain locked)">
+                  <input
+                    type="checkbox"
+                    className="chk !h-3.5 !w-3.5"
+                    checked={settings.ignoreNoRotate === true}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setSettings({ ...settings, ignoreNoRotate: next });
+                      emitToast(
+                        next
+                          ? "Non-grain part rotation unlocked — wood-grain parts stay locked."
+                          : "Default non-grain rotation locks restored.",
+                        "ok",
+                      );
+                    }}
+                  />
+                  Rotate Non-Grain{rotLockedNonGrain > 0 && !settings.ignoreNoRotate ? ` (${rotLockedNonGrain} locked)` : ""}
+                </label>
+              </>
+            );
+          })()}
+          <span className="ml-auto font-mono text-[11px] text-ink-400 tabular-nums">
+            gap {settings.partClearance}mm · margin {settings.sheetMargin}mm{minSheetsByGroup > 0 ? ` · min ${minSheetsByGroup.toFixed(2)} sh` : ""}
+          </span>
+        </div>
+      )}
+
+      {/* Collapsible Export & Print drawer */}
+      {showExportTools && (
+        <div className="shrink-0 flex flex-wrap items-center gap-2 border-b border-slate-200 dark:border-white/[0.08] bg-slate-50/90 dark:bg-[#0c1524] px-4 py-2.5">
+          {!prog.running && (
+            <Btn size="sm" variant="ok" onClick={() => start("nolabel", true)} title="Optimize and export DXF without part text — fastest for CNC">
+              <Play size={12} /> Nest (no label) + DXF
+            </Btn>
+          )}
           <Btn size="sm" variant="ok" disabled={selectedRefs.length === 0} onClick={() => exportSelected(true)}>
             <Package size={12} /> Selected ({selectedRefs.length}) DXF
           </Btn>
@@ -1802,7 +1900,7 @@ export function NestingTab({
           </Btn>
           {(cutState.frozenSheets.length > 0 || cutState.stagedCutKeys.length > 0) && (
             <label
-              className={`inline-flex cursor-pointer items-center gap-1 rounded-[4px] border px-2 py-1 text-[11px] transition-colors ${
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-[5px] border px-2.5 py-1 text-[11.5px] transition-colors ${
                 includeCutInExport
                   ? "border-teal-500/50 bg-teal-50 text-teal-900 dark:bg-teal-400/15 dark:text-teal-100 font-medium"
                   : "border-slate-200 dark:border-white/[0.08] bg-white dark:bg-ink-900/60 text-ink-300"
@@ -1852,26 +1950,32 @@ export function NestingTab({
           >
             <Printer size={12} /> Job Sheet PDF
           </Btn>
+          <Btn size="sm" onClick={() => download("nesting.csv", nestingCsv(cabinets, settings, panels, grain, rotation, skipNest, sizeOverride, cutListOverrides, project), "text/csv")}>
+            <FileSpreadsheet size={12} /> Nesting CSV
+          </Btn>
           <Btn size="sm" variant="ok" onClick={exportOffcutInventory} disabled={offcutInventory.length === 0} title="Download stock list of all reusable remnants">
             <FileSpreadsheet size={12} /> Offcuts CSV ({offcutInventory.length})
           </Btn>
         </div>
-      </div>
+      )}
 
-      {/* Remnant Auto-Suggest & Status Strip (always visible) */}
+      {/* Remnant Auto-Suggest Strip — shown when matches exist or Options is expanded */}
       {(() => {
         const rem = suggestSavedRemnantsForParts(uncutNestableParts, settings.offcutLibrary, settings);
         const libCount = savedOffcuts.length;
         const alreadyActive = settings.useSavedOffcuts === true;
         const hasMatches = rem.suggestions.length > 0 && !alreadyActive;
         const scrollToLib = () => {
-          document.getElementById("nest-remnant-library")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+          setSummaryOpenPersist(true);
+          window.setTimeout(() => {
+            document.getElementById("nest-remnant-library")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+          }, 60);
         };
         if (hasMatches) {
           return (
             <div
               id="nest-remnant-suggest"
-              className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-emerald-500/30 bg-emerald-50 dark:bg-emerald-500/10 px-3 py-1.5 text-[11.5px] text-emerald-950 dark:text-emerald-100"
+              className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-emerald-500/30 bg-emerald-50 dark:bg-emerald-500/10 px-4 py-2 text-[11.5px] text-emerald-950 dark:text-emerald-100"
             >
               <span>
                 <strong>{rem.suggestions.length}</strong> saved remnant{rem.suggestions.length === 1 ? "" : "s"} match{" "}
@@ -1899,10 +2003,11 @@ export function NestingTab({
             </div>
           );
         }
+        if (!showOptions) return null;
         return (
           <div
             id="nest-remnant-suggest"
-            className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-white/[0.07] bg-slate-50/80 dark:bg-[#0b1424] px-3 py-1 text-[11px] text-ink-300"
+            className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-white/[0.07] bg-slate-50/80 dark:bg-[#0b1424] px-4 py-1.5 text-[11.5px] text-ink-300"
           >
             <span className="tabular-nums">
               <strong className="text-ink-100">Remnants:</strong>{" "}
@@ -2014,25 +2119,27 @@ export function NestingTab({
         </div>
       )}
 
-      {/* Live solver progress strip */}
-      <div className="shrink-0 flex items-center gap-3 border-b border-slate-200 dark:border-white/[0.07] bg-slate-50/70 dark:bg-[#09101a] px-3 py-1">
-        <div className="h-1.5 w-36 sm:w-48 overflow-hidden rounded-[2px] bg-slate-200 dark:bg-ink-700 shrink-0">
-          <div
-            className={`h-full transition-all duration-300 ${prog.running ? "bg-sky-500" : "bg-teal-500"}`}
-            style={{ width: `${pct}%` }}
-          />
+      {/* Live solver progress strip — visible when running, searching, printing error, or Options expanded */}
+      {(prog.running || printError || Boolean(partTarget && targetSheetKey) || showOptions) && (
+        <div className="shrink-0 flex items-center gap-3 border-b border-slate-200 dark:border-white/[0.07] bg-slate-50/70 dark:bg-[#09101a] px-4 py-1.5">
+          <div className="h-1.5 w-36 sm:w-48 overflow-hidden rounded-[2px] bg-slate-200 dark:bg-ink-700 shrink-0">
+            <div
+              className={`h-full transition-all duration-300 ${prog.running ? "bg-sky-500" : "bg-teal-500"}`}
+              style={{ width: `${pct}%` }}
+            />
+          </div>
+          <span className="font-mono text-[11px] font-semibold tabular-nums text-ink-200">{pct}%</span>
+          <span className="text-[11px] text-ink-300 truncate">{prog.phase}</span>
+          {partTarget && targetSheetKey && (
+            <span className="ml-auto text-[11px] font-medium text-sky-700 dark:text-sky-300" role="status">
+              Located in {partMatName(settings, { material: partTarget.material, matId: partTarget.matId })} {partTarget.thickness}mm · Sheet {Number(targetSheetKey.split("#")[1]) + 1}
+            </span>
+          )}
+          {printError && (
+            <span role="alert" className="ml-auto text-[11px] text-red-700 dark:text-red-300">{printError}</span>
+          )}
         </div>
-        <span className="font-mono text-[11px] font-semibold tabular-nums text-ink-200">{pct}%</span>
-        <span className="text-[11px] text-ink-300 truncate">{prog.phase}</span>
-        {partTarget && targetSheetKey && (
-          <span className="ml-auto text-[11px] font-medium text-sky-700 dark:text-sky-300" role="status">
-            Located in {partMatName(settings, { material: partTarget.material, matId: partTarget.matId })} {partTarget.thickness}mm · Sheet {Number(targetSheetKey.split("#")[1]) + 1}
-          </span>
-        )}
-        {printError && (
-          <span role="alert" className="ml-auto text-[11px] text-red-700 dark:text-red-300">{printError}</span>
-        )}
-      </div>
+      )}
 
       {deferredTotal > 0 && (
         <div
@@ -2370,28 +2477,62 @@ export function NestingTab({
         </div>
       )}
 
-      {/* Docked Workspace Split: Left Summary/Offcuts/Panels | Right Sheets Canvas */}
+      {/* Docked Workspace Split: Foldable Left Summary/Offcuts | Roomy Right Sheets Canvas */}
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row lg:overflow-hidden">
-        <aside className="lg:w-[300px] xl:w-[340px] shrink-0 lg:min-h-0 border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-white/[0.08] bg-slate-50/50 dark:bg-[#09101a] lg:overflow-y-auto overscroll-contain">
-          <div className="cad-pane-header">
-            <span className="flex items-center gap-1.5">
-              <span>Batch Summary &amp; Offcuts</span>
+        {!summaryOpen ? (
+          <aside className="shrink-0 border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-white/[0.08] bg-slate-50/80 dark:bg-[#09101a] flex lg:flex-col items-center justify-between lg:justify-start gap-2 px-4 py-2 lg:w-11 lg:px-1.5 lg:py-3">
+            <button
+              type="button"
+              onClick={() => setSummaryOpenPersist(true)}
+              aria-label="Expand Batch Summary and Offcuts"
+              title="Expand Batch Summary & Offcuts"
+              className="inline-flex items-center gap-2 rounded-[5px] border border-slate-200 dark:border-white/[0.1] bg-white dark:bg-[#0f1826] px-2.5 py-1.5 lg:px-1.5 lg:py-2 text-[11.5px] font-semibold text-ink-200 hover:border-sky-500/60 hover:text-sky-700 dark:hover:text-sky-300 transition-colors cursor-pointer"
+            >
+              <PanelLeftOpen size={14} className="shrink-0 text-sky-600 dark:text-sky-400" />
+              <span className="lg:hidden">Batch Summary &amp; Offcuts ({sheetsTotal} sh · {(avgUtil * 100).toFixed(1)}%)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSummaryOpenPersist(true)}
+              className="hidden lg:block [writing-mode:vertical-rl] rotate-180 select-none text-[11px] font-semibold tracking-wide text-ink-400 hover:text-sky-600 dark:hover:text-sky-300 py-2 cursor-pointer"
+            >
+              Batch Summary · {sheetsTotal} sh
+            </button>
+          </aside>
+        ) : (
+        <aside className="lg:w-[320px] xl:w-[350px] shrink-0 lg:min-h-0 border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-white/[0.08] bg-slate-50/50 dark:bg-[#09101a] lg:overflow-y-auto overscroll-contain">
+          <div className="cad-pane-header !px-3.5 !py-2.5">
+            <span className="flex items-center gap-1.5 min-w-0">
+              <span className="truncate">Batch Summary &amp; Offcuts</span>
               <span
                 title={`Origin ${settings.cncSimulation.origin}: ${NEST_ORIGIN_EDGE_CLEARANCE}mm Bottom & Left when room permits; ${Math.max(NEST_OTHER_EDGE_CLEARANCE, settings.sheetMargin, gapForCutBit(settings.bitDiameter))}mm min edge & gap (Bit Ø + 0.01mm). Reserves +${NEST_SHIFT_HEADROOM_MM}mm shift headroom. Direction ${settings.nestDirection}, from "${settings.nestFrom}"${settings.grainLock ? ", grain locked" : ""}.`}
                 aria-label="Nesting margin and origin rules"
-                className="inline-flex cursor-help text-ink-400 hover:text-sky-600 dark:hover:text-sky-400"
+                className="inline-flex cursor-help text-ink-400 hover:text-sky-600 dark:hover:text-sky-400 shrink-0"
               >
                 <Info size={12} />
               </span>
             </span>
-            {visibleGroups.length > 0 && (
-              <span className="font-mono text-[10.5px] tabular-nums text-ink-400">
-                {visibleGroups.length} mat{visibleGroups.length === 1 ? "" : "s"}
-              </span>
-            )}
+            <div className="flex items-center gap-2 shrink-0">
+              {visibleGroups.length > 0 && (
+                <span className="font-mono text-[10.5px] tabular-nums text-ink-400">
+                  {visibleGroups.length} mat{visibleGroups.length === 1 ? "" : "s"}
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={() => setSummaryOpenPersist(false)}
+                aria-label="Fold Batch Summary and Offcuts"
+                title="Fold Batch Summary & Offcuts to give more space to sheets"
+                className="inline-flex h-6 items-center gap-1 rounded-[4px] border border-slate-200 dark:border-white/[0.1] bg-white dark:bg-[#0f1826] px-1.5 text-[10.5px] font-medium text-ink-300 hover:border-sky-500/60 hover:text-sky-700 dark:hover:text-sky-300 transition-colors cursor-pointer"
+              >
+                <PanelLeftClose size={12} className="hidden lg:inline" />
+                <ChevronUp size={12} className="lg:hidden" />
+                <span>Fold</span>
+              </button>
+            </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-1.5 p-2.5 border-b border-slate-200 dark:border-white/[0.07]">
+          <div className="grid grid-cols-2 gap-2.5 p-3.5 border-b border-slate-200 dark:border-white/[0.07]">
             <Stat label="Parts" value={String(partsToNestCount)} tone="#0284c7" />
             <Stat
               label={frozenSheetsTotal > 0 ? "Uncut / Total" : "Sheets"}
@@ -2882,8 +3023,9 @@ export function NestingTab({
             </div>
           )}
         </aside>
+        )}
 
-        <div className="flex-1 min-h-0 lg:overflow-y-auto overscroll-contain p-3 lg:p-4 blueprint-grid">
+        <div className="flex-1 min-h-0 lg:overflow-y-auto overscroll-contain p-4 lg:p-6 blueprint-grid">
           {visibleGroups.length === 0 && uncutNestableParts.length === 0 && cutPartsCount > 0 && (
             <div className="rounded-[5px] border border-emerald-500/40 bg-emerald-50/80 dark:bg-emerald-500/10 p-6 text-center text-[13px] text-emerald-900 dark:text-emerald-200">
               All {cutPartsCount} part{cutPartsCount === 1 ? "" : "s"} are marked Cut — <strong>0 parts left to nest</strong>. Restore any part from Cut List → Cut Parts to put it back on the board.
@@ -2927,6 +3069,59 @@ export function NestingTab({
               onMirrorSheet={setManualSheetPlacements ? handleMirrorSheet : undefined}
               onFixDrawerGrooves={setManualSheetPlacements ? handleFixSheetDrawerGrooves : undefined}
               swapArmedKey={swapArmedKey}
+              onArmSwap={setManualSheetPlacements ? setSwapArmedKey : undefined}
+              onResetPlacedPart={
+                setManualSheetPlacements
+                  ? (ikey) => {
+                      pushUndoSnapshot();
+                      setManualSheetPlacements((prev) => {
+                        const next = { ...prev };
+                        delete next[ikey];
+                        return next;
+                      });
+                      emitToast("Reset part to automatic nested position.", "ok");
+                    }
+                  : undefined
+              }
+              onDeleteSpareKickByKey={
+                setManualSheetPlacements
+                  ? (ikey, partName) => {
+                      let found: { sheet: Sheet; placed: PlacedPart } | null = null;
+                      for (const grp of groups) {
+                        for (const s of grp.sheets) {
+                          const pp = s.placed.find((item) => item.instanceKey === ikey);
+                          if (pp) {
+                            found = { sheet: s, placed: pp };
+                            break;
+                          }
+                        }
+                        if (found) break;
+                      }
+                      pushUndoSnapshot();
+                      setManualSheetPlacements((prev) => ({
+                        ...prev,
+                        [ikey]: {
+                          ...(prev[ikey] ?? {
+                            sheetIndex: found?.sheet.index ?? 0,
+                            x: found?.placed.x ?? 0,
+                            y: found?.placed.y ?? 0,
+                            rotated: found?.placed.rotated ?? false,
+                          }),
+                          removed: true,
+                        },
+                      }));
+                      setSelectedPlacedKey((cur) => (cur === ikey ? null : cur));
+                      emitToast(`Removed extra toe kick ${partName}.`, "ok");
+                    }
+                  : undefined
+              }
+              onOpenRemnantLibrary={() => {
+                setSummaryOpenPersist(true);
+                window.setTimeout(() => {
+                  document.getElementById("nest-remnant-library")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+                }, 60);
+              }}
+              manualKeys={new Set(Object.keys(manualSheetPlacements))}
               cutState={cutState}
               onToggleCutSheet={handleToggleCutSheet}
               replacementKeys={cutState.replacementKeys}
@@ -3056,6 +3251,11 @@ function GroupView({
   onMirrorSheet,
   onFixDrawerGrooves,
   swapArmedKey,
+  onArmSwap,
+  onResetPlacedPart,
+  onDeleteSpareKickByKey,
+  onOpenRemnantLibrary,
+  manualKeys,
   onQuickSaveOffcut,
   cutState,
   onToggleCutSheet,
@@ -3082,6 +3282,11 @@ function GroupView({
   onMirrorSheet?: (sheet: Sheet, axis: "x" | "y") => void;
   onFixDrawerGrooves?: (sheet: Sheet) => void;
   swapArmedKey: string | null;
+  onArmSwap?: (instanceKey: string | null) => void;
+  onResetPlacedPart?: (instanceKey: string) => void;
+  onDeleteSpareKickByKey?: (instanceKey: string, partName: string) => void;
+  onOpenRemnantLibrary?: () => void;
+  manualKeys?: Set<string>;
   onQuickSaveOffcut?: (sheetIndex: number, offcut: { x: number; y: number; w: number; h: number }) => void;
   cutState?: ReturnType<typeof normalizeCutSheetState>;
   onToggleCutSheet?: (sheetKey: string) => void;
@@ -3090,11 +3295,11 @@ function GroupView({
   renestingGroup?: boolean;
 }) {
   return (
-    <div className="mb-6 last:mb-0">
-      <div className="flex items-center gap-2 mb-2.5 flex-wrap rounded-[4px] border border-slate-200 dark:border-white/[0.08] bg-white/90 dark:bg-[#0f1826] px-2.5 py-1.5">
+    <div className="mb-8 last:mb-0">
+      <div className="flex items-center gap-2.5 mb-4 flex-wrap rounded-[6px] border border-slate-200 dark:border-white/[0.08] bg-white/95 dark:bg-[#0f1826] px-3.5 py-2.5 shadow-sm">
         {g.material === "plywood" && <span className="inline-block h-3 w-3 rounded-[2px] border border-black/15" style={{ background: plyMaterialById(S, g.matId).color }} />}
         {g.material === "back" && <span className="inline-block h-3 w-3 rounded-[2px] border border-black/15 opacity-70" style={{ background: plyMaterialById(S, g.matId).color }} />}
-        <span className="font-display text-[13px] font-semibold text-ink-100">
+        <span className="font-display text-[13.5px] font-semibold text-ink-100">
           {g.material === "plywood"
             ? plyMaterialById(S, g.matId).name
             : g.material === "back"
@@ -3141,7 +3346,7 @@ function GroupView({
           </div>
         )}
       </div>
-      <div className="grid gap-3.5 xl:grid-cols-2">
+      <div className="grid gap-5 xl:grid-cols-2">
         {g.sheets.map((s) => {
           const k = sheetKey(s);
           return (
@@ -3166,6 +3371,11 @@ function GroupView({
               onMirrorSheet={onMirrorSheet}
               onFixDrawerGrooves={onFixDrawerGrooves}
               swapArmedKey={swapArmedKey}
+              onArmSwap={onArmSwap}
+              onResetPlacedPart={onResetPlacedPart}
+              onDeleteSpareKickByKey={onDeleteSpareKickByKey}
+              onOpenRemnantLibrary={onOpenRemnantLibrary}
+              manualKeys={manualKeys}
               onQuickSaveOffcut={onQuickSaveOffcut}
               isCut={isSheetKeyCut(cutState, k)}
               isFrozen={isSheetKeyFrozen(cutState, k)}
@@ -3207,6 +3417,11 @@ const SheetView = memo(function SheetView({
   onMirrorSheet,
   onFixDrawerGrooves,
   swapArmedKey,
+  onArmSwap,
+  onResetPlacedPart,
+  onDeleteSpareKickByKey,
+  onOpenRemnantLibrary,
+  manualKeys,
   onQuickSaveOffcut,
   isCut = false,
   isFrozen = false,
@@ -3232,6 +3447,11 @@ const SheetView = memo(function SheetView({
   onMirrorSheet?: (sheet: Sheet, axis: "x" | "y") => void;
   onFixDrawerGrooves?: (sheet: Sheet) => void;
   swapArmedKey: string | null;
+  onArmSwap?: (instanceKey: string | null) => void;
+  onResetPlacedPart?: (instanceKey: string) => void;
+  onDeleteSpareKickByKey?: (instanceKey: string, partName: string) => void;
+  onOpenRemnantLibrary?: () => void;
+  manualKeys?: Set<string>;
   onQuickSaveOffcut?: (sheetIndex: number, offcut: { x: number; y: number; w: number; h: number }) => void;
   isCut?: boolean;
   isFrozen?: boolean;
@@ -3240,6 +3460,7 @@ const SheetView = memo(function SheetView({
 }) {
   const theme = useUiTheme();
   const isDark = theme === "dark";
+  const { openContextMenu } = useContextMenu();
   const [zoomOpen, setZoomOpen] = useState(false);
   const [zoom, setZoom] = useState(1);
   const [dragPreview, setDragPreview] = useState<{ index: number; key: string; x: number; y: number; swapTargetIndex: number | null } | null>(null);
@@ -3392,7 +3613,7 @@ const SheetView = memo(function SheetView({
     <>
       <div
         id={sheetKey ? `nesting-sheet-${encodeURIComponent(sheetKey)}` : undefined}
-        className={`nest-sheet-card relative cursor-pointer rounded-[5px] border p-2 transition-colors ${
+        className={`nest-sheet-card cursor-pointer rounded-[6px] border p-3.5 transition-colors shadow-sm ${
           sheetHasWarning
             ? "border-red-500 bg-red-50/40 dark:bg-red-950/20 ring-2 ring-red-500/40"
             : isFrozen && isCut
@@ -3403,154 +3624,264 @@ const SheetView = memo(function SheetView({
                   ? "border-sky-500 dark:border-sky-400 bg-sky-50/70 dark:bg-sky-400/[0.08] ring-2 ring-sky-500/40"
                   : selected
                     ? "border-sky-600 dark:border-sky-400/80 bg-sky-50/50 dark:bg-sky-400/[0.06]"
-                    : "border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0a0f18] hover:border-slate-300 dark:hover:border-white/[0.18]"
+                    : "border-slate-200 dark:border-white/[0.09] bg-white dark:bg-[#0a0f18] hover:border-slate-300 dark:hover:border-white/[0.18]"
         }`}
         onClick={onToggle}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const items: ContextMenuItem[] = [
+            {
+              id: `sheet-toggle-sel-${sheet.index}`,
+              label: selected ? "Deselect Sheet for DXF" : "Select Sheet for DXF",
+              icon: <Check size={13} />,
+              checked: selected,
+              onSelect: onToggle,
+            },
+            {
+              id: `sheet-zoom-${sheet.index}`,
+              label: "Magnify Sheet",
+              icon: <Maximize2 size={13} />,
+              onSelect: () => setZoomOpen(true),
+            },
+          ];
+          if (onMirrorSheet || onShiftSheet || (misorientedGrooves.length > 0 && onFixDrawerGrooves)) {
+            items.push({ kind: "separator", id: `sheet-sep-xform-${sheet.index}` });
+          }
+          if (onMirrorSheet) {
+            items.push(
+              {
+                id: `sheet-mx-${sheet.index}`,
+                label: "Mirror Sheet X (Left ↔ Right)",
+                icon: <FlipHorizontal2 size={13} />,
+                disabled: isFrozen,
+                locked: isFrozen,
+                disabledReason: "Frozen cut sheet is locked",
+                onSelect: () => onMirrorSheet(sheet, "x"),
+              },
+              {
+                id: `sheet-my-${sheet.index}`,
+                label: "Mirror Sheet Y (Top ↔ Bottom)",
+                icon: <FlipVertical2 size={13} />,
+                disabled: isFrozen,
+                locked: isFrozen,
+                disabledReason: "Frozen cut sheet is locked",
+                onSelect: () => onMirrorSheet(sheet, "y"),
+              },
+            );
+          }
+          if (onShiftSheet) {
+            items.push({
+              id: `sheet-shift-${sheet.index}`,
+              label: "Shift +10X / +10Y mm",
+              icon: <Move size={13} />,
+              disabled: isFrozen || !canShiftAny,
+              locked: isFrozen,
+              disabledReason: isFrozen ? "Frozen cut sheet is locked" : "No safe shift room left on this sheet",
+              onSelect: () => onShiftSheet(sheet),
+            });
+          }
+          if (misorientedGrooves.length > 0 && onFixDrawerGrooves) {
+            items.push({
+              id: `sheet-fix-grooves-${sheet.index}`,
+              label: `Fix ${misorientedGrooves.length} Drawer Groove${misorientedGrooves.length === 1 ? "" : "s"} (180°)`,
+              icon: <TriangleAlert size={13} />,
+              disabled: isFrozen,
+              locked: isFrozen,
+              disabledReason: "Frozen cut sheet is locked",
+              onSelect: () => onFixDrawerGrooves(liveCanonicalSheet),
+            });
+          }
+          if (onToggleCut) {
+            items.push(
+              { kind: "separator", id: `sheet-sep-cut-${sheet.index}` },
+              {
+                id: `sheet-cut-${sheet.index}`,
+                label: isCut ? "Unmark Cut Sheet" : "Mark Sheet as Cut",
+                icon: <Check size={13} />,
+                danger: isFrozen && isCut,
+                confirmLabel: isFrozen && isCut ? "Unmark frozen sheet?" : undefined,
+                onSelect: () => onToggleCut(),
+              },
+            );
+          }
+          openContextMenu({
+            x: e.clientX,
+            y: e.clientY,
+            header: {
+              title: `Sheet #${sheet.index + 1}`,
+              subtitle: `${SW}×${SH} mm · ${(sheet.util * 100).toFixed(1)}% util`,
+              badge: isFrozen ? "Frozen" : isCut ? "Cut" : selected ? "DXF" : undefined,
+              badgeTone: isFrozen ? "ok" : isCut ? "warn" : selected ? "info" : "default",
+            },
+            items,
+          });
+        }}
         title={selected ? "Selected for DXF — click to unmark" : "Click empty area to select this board for DXF export; drag parts to reposition"}
       >
+        {/* Sheet header bar ABOVE the board border — keeps the entire sheet & rulers unobstructed */}
         <div
-          className={`absolute left-3 top-3 z-10 flex h-5 w-5 items-center justify-center rounded-[3px] border text-[11px] font-bold ${
-            selected ? "border-sky-600 bg-sky-600 dark:border-sky-400 dark:bg-sky-400 text-white dark:text-slate-950" : "border-slate-400/70 dark:border-white/30 bg-white/85 dark:bg-black/60 text-transparent"
-          }`}
+          className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 dark:border-white/[0.08] pb-2.5"
+          onClick={(event) => event.stopPropagation()}
         >
-          ✓
-        </div>
-        {isCut && (
-          <div
-            className={`absolute left-10 top-3 z-10 rounded-[3px] px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-white ${
-              isFrozen ? "bg-emerald-600" : "bg-amber-600"
-            }`}
-          >
-            {isFrozen ? "CUT ✓ (Frozen)" : "CUT (Pending Re-nest)"}
-          </div>
-        )}
-        {sheetHasWarning && (
-          <div className={`absolute ${isCut ? "left-40" : "left-10"} top-3 z-10 rounded-[3px] border border-red-500/50 bg-red-600 px-1.5 py-0.5 text-[10px] font-semibold text-white`}>
-            Collision / Margin
-          </div>
-        )}
-        <div className="absolute right-3 top-3 z-10 flex items-center gap-1.5">
-          {cutParams.isAutoBit && (
-            <span
-              className={`rounded-[3px] border px-1.5 py-0.5 font-mono text-[9.5px] font-bold tabular-nums backdrop-blur-sm ${
-                cutParams.bitMm === 6
-                  ? "border-teal-600/50 bg-teal-50/95 text-teal-900 dark:border-teal-400/50 dark:bg-teal-950/85 dark:text-teal-200"
-                  : "border-amber-600/45 bg-amber-50/95 text-amber-900 dark:border-amber-400/45 dark:bg-amber-950/80 dark:text-amber-200"
-              }`}
-              title={`${formatSheetBitReason(sheet.bitDecisionReason)} · Gap ${cutParams.gapMm.toFixed(2)}mm · Margin ${cutParams.marginMm.toFixed(2)}mm${
-                sheet.headroomX && sheet.headroomY
-                  ? " · +10mm X & Y headroom"
-                  : sheet.headroomX
-                    ? " · +10mm X headroom"
-                    : sheet.headroomY
-                      ? " · +10mm Y headroom"
-                      : ""
-              }`}
-            >
-              Ø{cutParams.bitMm}mm · {cutParams.gapMm.toFixed(2)}
-              {sheet.headroomX && sheet.headroomY ? " · +10XY" : sheet.headroomX ? " · +10X" : sheet.headroomY ? " · +10Y" : ""}
-            </span>
-          )}
-          <span
-            className={`rounded-[3px] border px-1.5 py-0.5 font-mono text-[9.5px] font-medium tabular-nums backdrop-blur-sm ${
-              shiftSlack.canShiftBoth10
-                ? "border-emerald-500/45 bg-emerald-50/90 text-emerald-800 dark:bg-emerald-950/75 dark:text-emerald-200"
-                : "border-amber-500/45 bg-amber-50/90 text-amber-800 dark:bg-amber-950/75 dark:text-amber-200"
-            }`}
-            title={`Remaining safe shift room before hitting ${shiftSlack.minEdge}mm cut-bit edge margin`}
-          >
-            X {shiftSlack.slackRight.toFixed(1)} · Y {shiftSlack.slackTop.toFixed(1)}mm
-          </span>
-          {misorientedGrooves.length > 0 && !isFrozen && (
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
             <button
               type="button"
-              onClick={(event) => {
-                event.stopPropagation();
-                onFixDrawerGrooves?.(liveCanonicalSheet);
-              }}
-              className="flex h-7 items-center gap-1 rounded-[4px] border border-amber-500/60 bg-amber-50/95 dark:bg-amber-950/75 px-1.5 text-[10px] font-semibold text-amber-800 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/70"
-              title="Flip misoriented drawer sides 180° in place so grooves face visual top or right"
+              onClick={onToggle}
+              aria-label={selected ? `Deselect sheet ${sheet.index + 1}` : `Select sheet ${sheet.index + 1}`}
+              aria-pressed={selected}
+              className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] border text-[11px] font-bold transition-colors cursor-pointer ${
+                selected
+                  ? "border-sky-600 bg-sky-600 dark:border-sky-400 dark:bg-sky-400 text-white dark:text-slate-950"
+                  : "border-slate-400/70 dark:border-white/30 bg-white dark:bg-black/40 text-transparent hover:border-sky-500"
+              }`}
             >
-              <TriangleAlert size={11} />
-              <span>Fix {misorientedGrooves.length} groove{misorientedGrooves.length === 1 ? "" : "s"} (180°)</span>
+              ✓
             </button>
-          )}
-          {onMirrorSheet && !isFrozen && (
-            <>
+            <span className="font-display text-[12.5px] font-semibold text-ink-100 whitespace-nowrap">
+              Sheet #{sheet.index + 1}
+            </span>
+            <span className="font-mono text-[10.5px] text-ink-400 tabular-nums whitespace-nowrap">
+              {(sheet.util * 100).toFixed(1)}%
+            </span>
+            {isCut && (
+              <span
+                className={`rounded-[4px] px-2 py-0.5 text-[10px] font-bold tracking-wide text-white ${
+                  isFrozen ? "bg-emerald-600" : "bg-amber-600"
+                }`}
+              >
+                {isFrozen ? "CUT ✓ (Frozen)" : "CUT (Pending Re-nest)"}
+              </span>
+            )}
+            {sheetHasWarning && (
+              <span className="rounded-[4px] border border-red-500/50 bg-red-600 px-2 py-0.5 text-[10px] font-semibold text-white">
+                Collision / Margin
+              </span>
+            )}
+            {cutParams.isAutoBit && (
+              <span
+                className={`rounded-[4px] border px-2 py-0.5 font-mono text-[10px] font-bold tabular-nums ${
+                  cutParams.bitMm === 6
+                    ? "border-teal-600/50 bg-teal-50 text-teal-900 dark:border-teal-400/50 dark:bg-teal-950/80 dark:text-teal-200"
+                    : "border-amber-600/45 bg-amber-50 text-amber-900 dark:border-amber-400/45 dark:bg-amber-950/75 dark:text-amber-200"
+                }`}
+                title={`${formatSheetBitReason(sheet.bitDecisionReason)} · Gap ${cutParams.gapMm.toFixed(2)}mm · Margin ${cutParams.marginMm.toFixed(2)}mm${
+                  sheet.headroomX && sheet.headroomY
+                    ? " · +10mm X & Y headroom"
+                    : sheet.headroomX
+                      ? " · +10mm X headroom"
+                      : sheet.headroomY
+                        ? " · +10mm Y headroom"
+                        : ""
+                }`}
+              >
+                Ø{cutParams.bitMm}mm · {cutParams.gapMm.toFixed(2)}
+                {sheet.headroomX && sheet.headroomY ? " · +10XY" : sheet.headroomX ? " · +10X" : sheet.headroomY ? " · +10Y" : ""}
+              </span>
+            )}
+            <span
+              className={`rounded-[4px] border px-2 py-0.5 font-mono text-[10px] font-medium tabular-nums ${
+                shiftSlack.canShiftBoth10
+                  ? "border-emerald-500/45 bg-emerald-50 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-200"
+                  : "border-amber-500/45 bg-amber-50 text-amber-800 dark:bg-amber-950/70 dark:text-amber-200"
+              }`}
+              title={`Remaining safe shift room before hitting ${shiftSlack.minEdge}mm cut-bit edge margin`}
+            >
+              X {shiftSlack.slackRight.toFixed(1)} · Y {shiftSlack.slackTop.toFixed(1)}mm
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {misorientedGrooves.length > 0 && !isFrozen && (
               <button
                 type="button"
-                onClick={(event) => { event.stopPropagation(); onMirrorSheet(sheet, "x"); }}
-                className="flex h-7 items-center gap-1 rounded-[4px] border border-slate-300 dark:border-white/20 bg-white/90 dark:bg-black/75 px-1.5 text-[10px] font-medium text-slate-700 dark:text-ink-200 hover:border-sky-500 dark:hover:border-sky-400 hover:text-sky-700 dark:hover:text-sky-200"
-                aria-label={`Mirror sheet ${sheet.index + 1} horizontally`}
-                title={`Mirror all parts on Sheet #${sheet.index + 1} horizontally (left ↔ right)`}
+                onClick={() => onFixDrawerGrooves?.(liveCanonicalSheet)}
+                className="flex h-7 items-center gap-1 rounded-[4px] border border-amber-500/60 bg-amber-50 dark:bg-amber-950/75 px-2 text-[10.5px] font-semibold text-amber-800 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/70 cursor-pointer"
+                title="Flip misoriented drawer sides 180° in place so grooves face visual top or right"
               >
-                <FlipHorizontal2 size={11} />
-                <span>Mirror X</span>
+                <TriangleAlert size={11} />
+                <span>Fix {misorientedGrooves.length} groove{misorientedGrooves.length === 1 ? "" : "s"} (180°)</span>
               </button>
+            )}
+            {onMirrorSheet && !isFrozen && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onMirrorSheet(sheet, "x")}
+                  className="flex h-7 items-center gap-1 rounded-[4px] border border-slate-300 dark:border-white/20 bg-slate-50 dark:bg-white/[0.05] px-2 text-[10.5px] font-medium text-slate-700 dark:text-ink-200 hover:border-sky-500 dark:hover:border-sky-400 hover:text-sky-700 dark:hover:text-sky-200 cursor-pointer"
+                  aria-label={`Mirror sheet ${sheet.index + 1} horizontally`}
+                  title={`Mirror all parts on Sheet #${sheet.index + 1} horizontally (left ↔ right)`}
+                >
+                  <FlipHorizontal2 size={12} />
+                  <span>Mirror X</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onMirrorSheet(sheet, "y")}
+                  className="flex h-7 items-center gap-1 rounded-[4px] border border-slate-300 dark:border-white/20 bg-slate-50 dark:bg-white/[0.05] px-2 text-[10.5px] font-medium text-slate-700 dark:text-ink-200 hover:border-sky-500 dark:hover:border-sky-400 hover:text-sky-700 dark:hover:text-sky-200 cursor-pointer"
+                  aria-label={`Mirror sheet ${sheet.index + 1} vertically`}
+                  title={`Mirror all parts on Sheet #${sheet.index + 1} vertically (top ↔ bottom)`}
+                >
+                  <FlipVertical2 size={12} />
+                  <span>Mirror Y</span>
+                </button>
+              </>
+            )}
+            {onShiftSheet && !isFrozen && (
               <button
                 type="button"
-                onClick={(event) => { event.stopPropagation(); onMirrorSheet(sheet, "y"); }}
-                className="flex h-7 items-center gap-1 rounded-[4px] border border-slate-300 dark:border-white/20 bg-white/90 dark:bg-black/75 px-1.5 text-[10px] font-medium text-slate-700 dark:text-ink-200 hover:border-sky-500 dark:hover:border-sky-400 hover:text-sky-700 dark:hover:text-sky-200"
-                aria-label={`Mirror sheet ${sheet.index + 1} vertically`}
-                title={`Mirror all parts on Sheet #${sheet.index + 1} vertically (top ↔ bottom)`}
+                disabled={!canShiftAny}
+                onClick={() => onShiftSheet(sheet)}
+                className="flex h-7 items-center gap-1 rounded-[4px] border border-slate-300 dark:border-white/20 bg-slate-50 dark:bg-white/[0.05] px-2 text-[10.5px] font-medium text-slate-700 dark:text-ink-200 hover:border-sky-500 dark:hover:border-sky-400 hover:text-sky-700 dark:hover:text-sky-200 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                aria-label={`Shift sheet ${sheet.index + 1} by +10mm X and +10mm Y`}
+                title={`Safely shift all parts on Sheet #${sheet.index + 1} by up to +${NEST_SHIFT_HEADROOM_MM}mm in X & Y (clamped to ${shiftSlack.minEdge}mm min edge)`}
               >
-                <FlipVertical2 size={11} />
-                <span>Mirror Y</span>
+                <Move size={12} />
+                <span>Shift +10X/+10Y</span>
               </button>
-            </>
-          )}
-          {onShiftSheet && !isFrozen && (
+            )}
+            {isFrozen && (
+              <span
+                className="flex h-7 items-center gap-1 rounded-[4px] border border-emerald-500/45 bg-emerald-50 dark:bg-emerald-950/75 px-2 text-[10.5px] font-semibold text-emerald-700 dark:text-emerald-300"
+                title="Frozen cut board — drag, swap, nudge, shift, and delete are locked"
+              >
+                <Lock size={11} />
+                <span>Locked</span>
+              </span>
+            )}
+            {onToggleCut && (
+              <button
+                type="button"
+                onClick={() => onToggleCut()}
+                className={`flex h-7 items-center gap-1 rounded-[4px] border px-2 text-[10.5px] font-semibold transition-colors cursor-pointer ${
+                  isCut
+                    ? isFrozen
+                      ? "border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-700"
+                      : "border-amber-600 bg-amber-600 text-white hover:bg-amber-700"
+                    : "border-slate-300 dark:border-white/20 bg-slate-50 dark:bg-white/[0.05] text-slate-700 dark:text-ink-200 hover:border-emerald-600 hover:text-emerald-700 dark:hover:text-emerald-300"
+                }`}
+                title={
+                  isCut
+                    ? "Unmark this sheet as cut (click Re-nest Uncut Parts to apply)"
+                    : "Mark this sheet as cut (pick all cut boards, then click Re-nest Uncut Parts)"
+                }
+              >
+                <Check size={12} />
+                <span>{isCut ? "Cut ✓" : "Mark Cut"}</span>
+              </button>
+            )}
             <button
               type="button"
-              disabled={!canShiftAny}
-              onClick={(event) => { event.stopPropagation(); onShiftSheet(sheet); }}
-              className="flex h-7 items-center gap-1 rounded-[4px] border border-slate-300 dark:border-white/20 bg-white/90 dark:bg-black/75 px-1.5 text-[10px] font-medium text-slate-700 dark:text-ink-200 hover:border-sky-500 dark:hover:border-sky-400 hover:text-sky-700 dark:hover:text-sky-200 disabled:opacity-40 disabled:cursor-not-allowed"
-              aria-label={`Shift sheet ${sheet.index + 1} by +10mm X and +10mm Y`}
-              title={`Safely shift all parts on Sheet #${sheet.index + 1} by up to +${NEST_SHIFT_HEADROOM_MM}mm in X & Y (clamped to ${shiftSlack.minEdge}mm min edge)`}
+              onClick={() => setZoomOpen(true)}
+              className="flex h-7 w-7 items-center justify-center rounded-[4px] border border-slate-300 dark:border-white/20 bg-slate-50 dark:bg-white/[0.05] text-slate-700 dark:text-ink-200 hover:border-sky-500 dark:hover:border-sky-400 hover:text-sky-700 dark:hover:text-sky-200 cursor-pointer"
+              aria-label={`Magnify sheet ${sheet.index + 1}`}
+              title="Magnify sheet"
             >
-              <Move size={11} />
-              <span>Shift +10X/+10Y</span>
+              <Maximize2 size={13} />
             </button>
-          )}
-          {isFrozen && (
-            <span
-              className="flex h-7 items-center gap-1 rounded-[4px] border border-emerald-500/45 bg-emerald-50/95 dark:bg-emerald-950/75 px-2 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300"
-              title="Frozen cut board — drag, swap, nudge, shift, and delete are locked"
-            >
-              <Lock size={11} />
-              <span>Locked</span>
-            </span>
-          )}
-          {onToggleCut && (
-            <button
-              type="button"
-              onClick={(event) => {
-                event.stopPropagation();
-                onToggleCut();
-              }}
-              className={`flex h-7 items-center gap-1 rounded-[4px] border px-2 text-[10px] font-semibold transition-colors ${
-                isCut
-                  ? isFrozen
-                    ? "border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-700"
-                    : "border-amber-600 bg-amber-600 text-white hover:bg-amber-700"
-                  : "border-slate-300 dark:border-white/20 bg-white/95 dark:bg-black/75 text-slate-700 dark:text-ink-200 hover:border-emerald-600 hover:text-emerald-700 dark:hover:text-emerald-300"
-              }`}
-              title={
-                isCut
-                  ? "Unmark this sheet as cut (click Re-nest Uncut Parts to apply)"
-                  : "Mark this sheet as cut (pick all cut boards, then click Re-nest Uncut Parts)"
-              }
-            >
-              <Check size={11} />
-              <span>{isCut ? "Cut ✓" : "Mark Cut"}</span>
-            </button>
-          )}
-          <button type="button" onClick={(event) => { event.stopPropagation(); setZoomOpen(true); }}
-            className="flex h-7 w-7 items-center justify-center rounded-[4px] border border-slate-300 dark:border-white/20 bg-white/90 dark:bg-black/75 text-slate-700 dark:text-ink-200 hover:border-sky-500 dark:hover:border-sky-400 hover:text-sky-700 dark:hover:text-sky-200"
-            aria-label={`Magnify sheet ${sheet.index + 1}`} title="Magnify sheet">
-            <Maximize2 size={14} />
-          </button>
+          </div>
         </div>
+        <div className="overflow-hidden rounded-[4px] border border-slate-200/70 dark:border-white/[0.06]">
         <svg
           ref={sheetSvgRef}
           viewBox={`0 0 ${vw} ${vh}`}
@@ -3598,6 +3929,38 @@ const SheetView = memo(function SheetView({
                     }
                   : undefined
               }
+              onContextMenu={(ev) => {
+                ev.preventDefault();
+                ev.stopPropagation();
+                const items: ContextMenuItem[] = [];
+                if (onQuickSaveOffcut) {
+                  items.push({
+                    id: `offcut-save-${sheet.index}-${i}`,
+                    label: "Save Remnant to Library",
+                    icon: <Recycle size={13} />,
+                    onSelect: () => onQuickSaveOffcut(sheet.index, sheet.offcuts[i]),
+                  });
+                }
+                if (onOpenRemnantLibrary) {
+                  items.push({
+                    id: `offcut-lib-${sheet.index}-${i}`,
+                    label: "Open Remnant Library",
+                    icon: <PackageOpen size={13} />,
+                    onSelect: onOpenRemnantLibrary,
+                  });
+                }
+                openContextMenu({
+                  x: ev.clientX,
+                  y: ev.clientY,
+                  header: {
+                    title: `Offcut Remnant`,
+                    subtitle: `${Math.round(o.w)}×${Math.round(o.h)} mm · Sheet #${sheet.index + 1}`,
+                    badge: "Reusable",
+                    badgeTone: "ok",
+                  },
+                  items,
+                });
+              }}
             >
               <title>
                 {`Remnant ${Math.round(o.w)}×${Math.round(o.h)} mm${onQuickSaveOffcut ? " — click to save to Offcut Library" : ""}`}
@@ -3698,10 +4061,151 @@ const SheetView = memo(function SheetView({
                 }
                 onSelectPlacedPart(ikey);
               }}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (ikey) onSelectPlacedPart(ikey);
+                const curDeg = effectiveRotDeg(pp);
+                const grainLocked = Boolean(pp.part.grain);
+                const partMoved = Boolean(ikey && manualKeys?.has(ikey));
+                const items: ContextMenuItem[] = [];
+                if (ikey && onMovePlacedPart) {
+                  items.push(
+                    {
+                      id: `part-rot90-${ikey}`,
+                      label: "Rotate 90° CW",
+                      icon: <RotateCw size={13} />,
+                      shortcut: "R",
+                      disabled: isFrozen || grainLocked,
+                      locked: isFrozen || grainLocked,
+                      disabledReason: isFrozen ? "Frozen cut sheet is locked" : "Grain-locked part cannot rotate",
+                      onSelect: () => {
+                        const nextDeg = ((curDeg + 90) % 360) as RotDeg;
+                        onMovePlacedPart(ikey, sheet.index, canon.x, canon.y, nextDeg === 90 || nextDeg === 270, {
+                          rotDeg: nextDeg,
+                          mirrorX: pp.mirrorX,
+                          mirrorY: pp.mirrorY,
+                        });
+                        emitToast(`Rotated ${pp.part.name} to ${nextDeg}°.`, "ok");
+                      },
+                    },
+                    {
+                      id: `part-flip180-${ikey}`,
+                      label: "Flip 180° in Place",
+                      icon: <RotateCw size={13} />,
+                      disabled: isFrozen,
+                      locked: isFrozen,
+                      disabledReason: "Frozen cut sheet is locked",
+                      onSelect: () => {
+                        const nextDeg = ((curDeg + 180) % 360) as RotDeg;
+                        onMovePlacedPart(ikey, sheet.index, canon.x, canon.y, nextDeg === 90 || nextDeg === 270, {
+                          rotDeg: nextDeg,
+                          mirrorX: pp.mirrorX,
+                          mirrorY: pp.mirrorY,
+                        });
+                        emitToast(`Flipped ${pp.part.name} 180°.`, "ok");
+                      },
+                    },
+                    { kind: "separator", id: `part-sep-mir-${ikey}` },
+                    {
+                      id: `part-mx-${ikey}`,
+                      label: "Mirror Part X",
+                      icon: <FlipHorizontal2 size={13} />,
+                      checked: Boolean(pp.mirrorX),
+                      disabled: isFrozen,
+                      locked: isFrozen,
+                      disabledReason: "Frozen cut sheet is locked",
+                      onSelect: () => {
+                        onMovePlacedPart(ikey, sheet.index, canon.x, canon.y, pp.rotated, {
+                          rotDeg: curDeg,
+                          mirrorX: !pp.mirrorX,
+                          mirrorY: pp.mirrorY,
+                        });
+                        emitToast(`${!pp.mirrorX ? "Mirrored" : "Un-mirrored"} ${pp.part.name} horizontally (X).`, "ok");
+                      },
+                    },
+                    {
+                      id: `part-my-${ikey}`,
+                      label: "Mirror Part Y",
+                      icon: <FlipVertical2 size={13} />,
+                      checked: Boolean(pp.mirrorY),
+                      disabled: isFrozen,
+                      locked: isFrozen,
+                      disabledReason: "Frozen cut sheet is locked",
+                      onSelect: () => {
+                        onMovePlacedPart(ikey, sheet.index, canon.x, canon.y, pp.rotated, {
+                          rotDeg: curDeg,
+                          mirrorX: pp.mirrorX,
+                          mirrorY: !pp.mirrorY,
+                        });
+                        emitToast(`${!pp.mirrorY ? "Mirrored" : "Un-mirrored"} ${pp.part.name} vertically (Y).`, "ok");
+                      },
+                    },
+                  );
+                }
+                if (ikey && onArmSwap && !isFrozen) {
+                  items.push({
+                    id: `part-swap-${ikey}`,
+                    label: swapArmedKey === ikey ? "Cancel Swap" : "Swap with Another Part…",
+                    icon: <ArrowLeftRight size={13} />,
+                    onSelect: () => {
+                      if (swapArmedKey === ikey) onArmSwap(null);
+                      else {
+                        onArmSwap(ikey);
+                        emitToast(`Click any compatible part to swap with ${pp.part.name} (Esc to cancel).`, "ok");
+                      }
+                    },
+                  });
+                }
+                if (ikey && partMoved && onResetPlacedPart) {
+                  items.push(
+                    { kind: "separator", id: `part-sep-reset-${ikey}` },
+                    {
+                      id: `part-reset-${ikey}`,
+                      label: "Reset Manual Position",
+                      icon: <RotateCcw size={13} />,
+                      disabled: isFrozen,
+                      locked: isFrozen,
+                      disabledReason: "Frozen cut sheet is locked",
+                      onSelect: () => onResetPlacedPart(ikey),
+                    },
+                  );
+                }
+                if (ikey && isSpareKick && onDeleteSpareKickByKey) {
+                  items.push(
+                    { kind: "separator", id: `part-sep-del-${ikey}` },
+                    {
+                      id: `part-del-spare-${ikey}`,
+                      label: "Delete Extra Toe Kick",
+                      icon: <Trash2 size={13} />,
+                      shortcut: "Del",
+                      danger: true,
+                      disabled: isFrozen,
+                      locked: isFrozen,
+                      disabledReason: "Frozen cut sheet is locked",
+                      confirmLabel: "Delete extra kick?",
+                      onSelect: () => onDeleteSpareKickByKey(ikey, pp.part.name),
+                    },
+                  );
+                }
+                if (!items.length) return;
+                openContextMenu({
+                  x: e.clientX,
+                  y: e.clientY,
+                  header: {
+                    title: pp.part.name,
+                    subtitle: `${Math.round(pp.w)}×${Math.round(pp.h)} mm · Sheet #${sheet.index + 1}`,
+                    badge: isFrozen ? "Frozen" : grainLocked ? "Grain" : isSpareKick ? "Extra" : undefined,
+                    badgeTone: isFrozen ? "ok" : grainLocked ? "warn" : isSpareKick ? "info" : "default",
+                  },
+                  items,
+                });
+              }}
               onPointerDown={(e) => {
                 e.stopPropagation();
+                if (e.button !== 0) return;
                 if (!ikey) return;
-                if (e.shiftKey && e.button === 0 && isSpareKick && onToggleSpareKick && !isFrozen) {
+                if (e.shiftKey && isSpareKick && onToggleSpareKick && !isFrozen) {
                   onToggleSpareKick(ikey);
                   return;
                 }
@@ -3877,6 +4381,7 @@ const SheetView = memo(function SheetView({
           </text>
         )}
         </svg>
+        </div>
         {(() => {
           const usableArea = Math.max(1, useW * useH);
           let realArea = 0;
@@ -3890,7 +4395,7 @@ const SheetView = memo(function SheetView({
           const sparePct = Math.min(Math.max(0, 100 - realPct), (spareArea / usableArea) * 100);
           const wastePct = Math.max(0, 100 - realPct - sparePct);
           return (
-            <div className="mt-1.5 flex items-center gap-2 text-[10px] tabular-nums text-ink-400">
+            <div className="mt-2.5 flex items-center gap-2 text-[10.5px] tabular-nums text-ink-400">
               <div className="flex h-1.5 flex-1 overflow-hidden rounded-full bg-slate-200 dark:bg-white/10" aria-label={`Sheet ${sheet.index + 1} yield breakdown`}>
                 <div className="h-full bg-emerald-500 dark:bg-emerald-400" style={{ width: `${realPct.toFixed(2)}%` }} />
                 {sparePct > 0.05 && (

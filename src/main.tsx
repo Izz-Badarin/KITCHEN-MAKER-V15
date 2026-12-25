@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import "./index.css";
 import App from "./App";
 import { I18nProvider } from "./lib/i18n";
+import { ContextMenuProvider } from "./components/ContextMenu";
 import { ClientQuoteApprovalView } from "./components/ClientQuoteApprovalView";
 
 // --- Offline reliability: service worker, error logging, online/offline ---
@@ -299,7 +300,9 @@ createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <Boundary>
       <I18nProvider>
-        {quoteTokenParam ? <ClientQuoteApprovalView token={quoteTokenParam} /> : <App />}
+        <ContextMenuProvider>
+          {quoteTokenParam ? <ClientQuoteApprovalView token={quoteTokenParam} /> : <App />}
+        </ContextMenuProvider>
       </I18nProvider>
     </Boundary>
   </StrictMode>

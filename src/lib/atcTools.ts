@@ -512,12 +512,12 @@ export function createIzzat12ToolPreset(id = IZZAT_MACHINE_PROFILE_ID): MachineT
       toolChangeParkCoords: "confirmed",
       spindleRpm: "confirmed",
       safeZHeight: "confirmed",
-      multiToolSequence: "configured",
+      multiToolSequence: "confirmed",
       workAreaTravel: "configured",
       toolChangerSlots: "confirmed",
     },
     machineNotes:
-      "عزات ابو رياش shared Syntec controller · 1220×3050 mm bed · 12-Tool ATC · Locked Bottom Z0 (Z0.0000 final cut) · Safe Z70 / Park Z120 / Home X0 Y3050 · T4 (4.000 mm) handles all holes ≤ 6 mm (incl. Ø4.9 mm shelf/slide & Ø6 mm drawer connectors) · T5 empty/disabled.",
+      "عزات ابو رياش shared Syntec controller · 1220×3050 mm bed · 12-Tool ATC · Locked Bottom Z0 (Z0.0000 final cut) · Safe Z70 / Park Z120 / Home X0 Y3050 · Verified on S1–S10 (16.5mm Polyboard WHITE): T4 → T6 ATC tool change (no M6), F9000 plunge/drill, F12000 cut, S15000, M5/M30 · T4 (4.000 mm) handles all holes ≤ 6 mm · T5 empty/disabled.",
     postDialectId: "syntec-e60-atc",
     customConfigured: true,
     controller: "syntec-atc",
@@ -610,7 +610,7 @@ export const BUILTIN_MACHINE_PRESETS: ReadonlyArray<{
   {
     id: IZZAT_MACHINE_PROFILE_ID,
     label: "Syntec ATC · عزات (12-Tool)",
-    subtitle: "1220×3050 mm Bed · 12-Slot ATC · T4 (4mm) · Safe Z25 · Park Z120 · Bottom Z0",
+    subtitle: "1220×3050 mm Bed · 12-Slot ATC · T4 (4mm) · Safe Z70 · Park Z120 · Bottom Z0",
     factory: () => createIzzat12ToolPreset(IZZAT_MACHINE_PROFILE_ID),
   },
   {

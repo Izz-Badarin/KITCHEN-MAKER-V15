@@ -1343,3 +1343,151 @@ export function directionArrowLabel(angleDeg: number): string {
   return "↗";
 }
 
+export const CORNER_COVER_EDGE_EXT_MM = 20;
+
+/**
+ * Signed mitered polygon edge offset (positive values expand outward along the
+ * outward normal). Used for corner cabinet cover panels (+20 mm MDF door edges).
+ */
+function offsetPolygonEdgesOutwardSigned(
+  pts: [number, number][],
+  outwardOffsets: number[],
+): [number, number][] {
+  const n = pts.length;
+  if (n < 3) return pts.map(([x, y]) => [r1(x), r1(y)]);
+  const areaSign = polygonSignedArea(pts) >= 0 ? 1 : -1;
+
+  const lines: { px: number; py: number; dx: number; dy: number }[] = [];
+  for (let i = 0; i < n; i++) {
+    const [x1, y1] = pts[i];
+    const [x2, y2] = pts[(i + 1) % n];
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const len = Math.hypot(dx, dy);
+    if (len < 1e-6) continue;
+    const off = outwardOffsets[i] ?? 0;
+    // Inward normal is (-dy/len * areaSign, dx/len * areaSign); outward is negated.
+    const nx = (dy / len) * areaSign;
+    const ny = (-dx / len) * areaSign;
+    lines.push({
+      px: x1 + nx * off,
+      py: y1 + ny * off,
+      dx: dx / len,
+      dy: dy / len,
+    });
+  }
+  const m = lines.length;
+  if (m < 3) return pts.map(([x, y]) => [r1(x), r1(y)]);
+
+  const result: [number, number][] = [];
+  for (let i = 0; i < m; i++) {
+    const l1 = lines[(i - 1 + m) % m];
+    const l2 = lines[i];
+    const denom = l1.dx * l2.dy - l1.dy * l2.dx;
+    if (Math.abs(denom) < 1e-6) {
+      result.push([r1(l2.px), r1(l2.py)]);
+    } else {
+      const t = ((l2.px - l1.px) * l2.dy - (l2.py - l1.py) * l2.dx) / denom;
+      result.push([r1(l1.px + l1.dx * t), r1(l1.py + l1.dy * t)]);
+    }
+  }
+  return result;
+}
+
+function edgeMatchesSeg(
+  a: [number, number],
+  b: [number, number],
+  seg: { x1: number; y1: number; x2: number; y2: number } | null,
+): boolean {
+  if (!seg) return false;
+  const tol = 2;
+  const fwd =
+    Math.hypot(a[0] - seg.x1, a[1] - seg.y1) < tol &&
+    Math.hypot(b[0] - seg.x2, b[1] - seg.y2) < tol;
+  const rev =
+    Math.hypot(a[0] - seg.x2, a[1] - seg.y2) < tol &&
+    Math.hypot(b[0] - seg.x1, b[1] - seg.y1) < tol;
+  return fwd || rev;
+}
+
+/** Describes which door-facing edge(s) can accept the optional +20mm extension on a corner cabinet. */
+export function getCornerCoverExtensionEdges(cab: Cabinet): {
+  canExtendE3: boolean;
+  canExtendE4: boolean;
+  e3Label: string;
+  e4Label: string;
+} {
+  const geom = resolveCornerGeometry(cab);
+  if (geom.style === "diagonal") {
+    return {
+      canExtendE3: Boolean(geom.doorSegment),
+      canExtendE4: false,
+      e3Label: "e3 (diagonal door edge +20mm)",
+      e4Label: "",
+    };
+  }
+  if (geom.style === "magic" || geom.style === "lazySusan") {
+    return {
+      canExtendE3: Boolean(geom.doorSegment),
+      canExtendE4: Boolean(geom.doorSegment2),
+      e3Label: "e3 (door edge +20mm)",
+      e4Label: "e4 (door edge +20mm)",
+    };
+  }
+  return {
+    canExtendE3: Boolean(geom.doorSegment),
+    canExtendE4: false,
+    e3Label: "e3 (front edge +20mm)",
+    e4Label: "",
+  };
+}
+
+/**
+ * Build a shape-matched polygon outline for a Top/Bottom cover panel on a corner cabinet.
+ * Applies optional independent +20mm (2 cm) outward extension on door edges e3 / e4.
+ */
+export function buildCornerCoverOutline(
+  cab: Cabinet,
+  opts: { extendE3?: boolean; extendE4?: boolean; extMm?: number } = {},
+): {
+  outline: [number, number][];
+  w: number;
+  h: number;
+  offsetX: number;
+  offsetZ: number;
+  extendedEdges: string[];
+} {
+  const geom = resolveCornerGeometry(cab);
+  const ext = typeof opts.extMm === "number" && Number.isFinite(opts.extMm) ? opts.extMm : CORNER_COVER_EDGE_EXT_MM;
+  const extendedEdges: string[] = [];
+  const offsets = geom.outline.map((p1, i) => {
+    const p2 = geom.outline[(i + 1) % geom.outline.length];
+    if (opts.extendE3 && edgeMatchesSeg(p1, p2, geom.doorSegment)) {
+      extendedEdges.push("e3");
+      return ext;
+    }
+    if (opts.extendE4 && edgeMatchesSeg(p1, p2, geom.doorSegment2)) {
+      extendedEdges.push("e4");
+      return ext;
+    }
+    return 0;
+  });
+  const expanded = offsets.some((o) => o !== 0)
+    ? offsetPolygonEdgesOutwardSigned(geom.outline, offsets)
+    : geom.outline.map(([x, y]): [number, number] => [r1(x), r1(y)]);
+  const minX = Math.min(...expanded.map((p) => p[0]));
+  const minY = Math.min(...expanded.map((p) => p[1]));
+  const maxX = Math.max(...expanded.map((p) => p[0]));
+  const maxY = Math.max(...expanded.map((p) => p[1]));
+  const normalized: [number, number][] = expanded.map(([x, y]) => [r1(x - minX), r1(y - minY)]);
+  return {
+    outline: normalized,
+    w: r1(Math.max(5, maxX - minX)),
+    h: r1(Math.max(5, maxY - minY)),
+    offsetX: r1(minX),
+    offsetZ: r1(minY),
+    extendedEdges,
+  };
+}
+
+

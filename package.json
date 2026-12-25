@@ -59,7 +59,8 @@
     "test:polySafetyCorner": "esbuild tests/polySafetyCornerCutCustom.test.ts --bundle --platform=node --format=cjs --outfile=.tmp/polySafetyCorner.cjs --log-level=warning && node .tmp/polySafetyCorner.cjs",
     "test:rotateMirrorDepth": "esbuild tests/rotateMirrorDepth.regression.test.ts --bundle --platform=node --format=cjs --outfile=.tmp/rotateMirrorDepth.cjs --log-level=warning && node .tmp/rotateMirrorDepth.cjs",
     "test:svgZoom": "esbuild tests/svgZoom.regression.test.ts --bundle --platform=node --format=cjs --outfile=.tmp/svgZoom.cjs --log-level=warning && node .tmp/svgZoom.cjs",
-    "test:drawerGrooveZip": "esbuild tests/drawerGrooveAndQarnawiZip.test.ts --bundle --platform=node --format=cjs --outfile=.tmp/drawerGrooveZip.cjs --log-level=warning && node .tmp/drawerGrooveZip.cjs"
+    "test:drawerGrooveZip": "esbuild tests/drawerGrooveAndQarnawiZip.test.ts --bundle --platform=node --format=cjs --outfile=.tmp/drawerGrooveZip.cjs --log-level=warning && node .tmp/drawerGrooveZip.cjs",
+    "test:assembly": "esbuild tests/assemblyModel.regression.test.ts --bundle --platform=node --format=cjs --outfile=.tmp/assemblyModel.cjs --log-level=warning && node .tmp/assemblyModel.cjs"
   },
   "dependencies": {
     "@firebase/eslint-plugin-security-rules": "^0.0.2",

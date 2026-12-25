@@ -582,7 +582,16 @@ function patchColumnsRecursive(
     const nextRows = col.rows
       ? col.rows.map((r) => ({ ...r, columns: patchColumnsRecursive(r.columns, updater) }))
       : undefined;
-    return updater(nextRows ? { ...col, rows: nextRows } : col);
+    const nextSub = col.sub
+      ? col.sub.map((s) => {
+          if (s.shelfMode !== "manual" && !(s.shelfPositions && s.shelfPositions.length > 0)) return s;
+          return { ...s, shelfMode: "auto" as const, shelfPositions: undefined };
+        })
+      : undefined;
+    let next = col;
+    if (nextRows) next = { ...next, rows: nextRows };
+    if (nextSub) next = { ...next, sub: nextSub };
+    return updater(next);
   });
 }
 
@@ -625,6 +634,7 @@ export function applyRunShelfAlignment(cabinets: Cabinet[], plan: RunAlignmentPl
 /** Reset manual shelf alignments back to automatic distribution for the specified cabinet IDs. */
 export function resetRunShelfAlignment(cabinets: Cabinet[], cabinetIds: string[]): Cabinet[] {
   const idSet = new Set(cabinetIds);
+  if (idSet.size === 0) return cabinets;
   return cabinets.map((cab) => {
     if (!idSet.has(cab.id)) return cab;
     return {
@@ -632,7 +642,14 @@ export function resetRunShelfAlignment(cabinets: Cabinet[], cabinetIds: string[]
       rows: cab.rows.map((row) => ({
         ...row,
         columns: patchColumnsRecursive(row.columns, (col) => {
-          if (col.shelfMode !== "manual" && col.railShelfMode !== "manual") return col;
+          const hasStalePositions = Array.isArray(col.shelfPositions) && col.shelfPositions.length > 0;
+          if (
+            col.shelfMode !== "manual" &&
+            col.railShelfMode !== "manual" &&
+            !hasStalePositions
+          ) {
+            return col;
+          }
           return {
             ...col,
             shelfMode: col.shelfMode === "manual" ? "auto" : col.shelfMode,
@@ -644,4 +661,17 @@ export function resetRunShelfAlignment(cabinets: Cabinet[], cabinetIds: string[]
       })),
     };
   });
+}
+
+/** Collect all unique cabinet IDs referenced by a run's grid cells or flat cabinet list. */
+export function collectRunCabinetIds(run?: Pick<CabinetRun, "cabinetIds" | "gridCells"> | null): string[] {
+  if (!run) return [];
+  const ids = new Set<string>();
+  for (const id of run.cabinetIds ?? []) {
+    if (id) ids.add(id);
+  }
+  for (const cell of run.gridCells ?? []) {
+    if (cell?.cabinetId) ids.add(cell.cabinetId);
+  }
+  return [...ids];
 }

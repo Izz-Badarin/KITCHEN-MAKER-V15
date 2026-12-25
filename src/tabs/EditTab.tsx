@@ -18,6 +18,8 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  FileCode2,
+  Printer,
   RefreshCw,
   Check,
   Undo2,
@@ -35,6 +37,23 @@ import { defaultManufacturingMethods, resolveCabinetMethod, resolveCabinetShelfS
 import { ROUTED_DOOR_PRESETS, generateRoutedDoorToolpaths, type RoutedDoorConfig, type RoutedDoorProfileKind } from "../lib/routedDoors";
 import { applyCabinetFinishColor } from "../lib/cabinetFinishes";
 import { emitToast } from "../lib/toast";
+import { getCornerCoverExtensionEdges } from "../lib/cornerGeometry";
+import {
+  CONSTRUCTION_COLORS,
+  INTEGRATED_HANDLE_FINISHES,
+  cabinetHasMdfDoors,
+  resolveBlackFrameGlass,
+  resolveCabinetConstructionRoles,
+  resolveDecorativeEngraving,
+  resolveVisualDoorHandleConfig,
+} from "../lib/constructionViz";
+import { findSpatialNeighborCabinet, solveAssembly } from "../lib/assemblyModel";
+import {
+  buildCabinetStudioReportHtml,
+  downloadCabinetStudioHtml,
+  printCabinetStudioPdf,
+} from "../lib/cabinetStudioReport";
+import type { BlackFrameGlassConfig, DecorativeEngravingConfig, IntegratedHandleFinish, VisualDoorHandleConfig } from "../types";
 import { CabinetSwapper } from "../components/CabinetSwapper";
 import { CornerControlsPanel } from "../components/CornerControlsPanel";
 import { InfoTip } from "../components/InfoTip";
@@ -290,6 +309,33 @@ export function EditTab({
   const toggleInspector = onToggleInspector ?? (() => setInternalInspectorCollapsed((v) => !v));
 
   const [selectionLocked, setSelectionLocked] = useState(false);
+  const [constructionColorMode, setConstructionColorMode] = useState(settings.constructionColorMode ?? true);
+  // Spatial arrow-key navigation strictly inside the currently active cabinet group
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+      const t = e.target as HTMLElement | null;
+      if (t) {
+        const tag = t.tagName;
+        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || t.isContentEditable) return;
+      }
+      const dir =
+        e.key === "ArrowRight" ? "right" :
+        e.key === "ArrowLeft" ? "left" :
+        e.key === "ArrowUp" ? "up" :
+        e.key === "ArrowDown" ? "down" : null;
+      if (!dir || !cab) return;
+      const activeRun = (project?.cabinetRuns ?? []).find((r) => r.cabinetIds.includes(cab.id));
+      const solved = activeRun ? solveAssembly(activeRun, cabinets, settings) : null;
+      const nextId = findSpatialNeighborCabinet(cabinets, cab.id, cab.groupId ?? null, dir, solved);
+      if (nextId) {
+        e.preventDefault();
+        setSelectedId(nextId);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [cab, cabinets, project?.cabinetRuns, settings, setSelectedId]);
   const [layers, setLayers] = useState<Record<string, boolean>>({});
   const [inspectorTab, setInspectorTab] = useState<"box" | "divisions" | "covers" | "parts">("box");
   const [inspectorMode, setInspectorMode] = useState<"simple" | "pro">("simple");
@@ -826,6 +872,100 @@ export function EditTab({
                   </div>
                 )}
 
+                <div className="absolute right-2.5 top-2.5 z-20 flex items-center gap-1.5 flex-wrap justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setConstructionColorMode((v) => !v)}
+                    title="Highlight overpass panels in Amber and inner/underpass panels in Slate (visualization only)"
+                    className={`inline-flex items-center gap-1.5 rounded-[4px] border px-2 py-1 text-[10.5px] font-semibold whitespace-nowrap shadow-sm transition-colors ${
+                      constructionColorMode
+                        ? "border-amber-600 bg-amber-500/95 text-slate-950"
+                        : "border-slate-300 dark:border-white/[0.14] bg-white/95 dark:bg-[#0c1523]/95 text-ink-200 hover:border-amber-500"
+                    }`}
+                  >
+                    <span
+                      className="inline-block h-2.5 w-2.5 rounded-[2px] border border-amber-800"
+                      style={{ backgroundColor: CONSTRUCTION_COLORS.overpass }}
+                    />
+                    Construction Colors
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      try {
+                        const hasMdf = cabinetHasMdfDoors(cab);
+                        const captures = viewer.current?.captureStudioSixViews({
+                          includeNoDoorsFront: hasMdf,
+                          constructionColorMode,
+                          scale: 1.55,
+                        });
+                        const grpName = project?.cabinetGroups?.find((g) => g.id === cab.groupId)?.name;
+                        const html = buildCabinetStudioReportHtml(cab, {
+                          project: project ?? { name: "Cabinet Project", type: "kitchen", customerId: null, status: "draft", notes: "" },
+                          settings,
+                          captures,
+                          constructionColorMode,
+                          groupName: grpName || cab.name,
+                        });
+                        printCabinetStudioPdf(html);
+                        emitToast("Opened 6+ page Cabinet Studio PDF report.", "ok");
+                      } catch {
+                        emitToast("Could not generate PDF report.", "warn");
+                      }
+                    }}
+                    title="Generate complete 6+ page Cabinet Studio PDF report (Overview, Elevations, Internal, Exploded, Cut List, Construction Details)"
+                    className="inline-flex items-center gap-1 rounded-[4px] border border-sky-600 bg-sky-600 px-2 py-1 text-[10.5px] font-semibold text-white whitespace-nowrap shadow-sm hover:bg-sky-500"
+                  >
+                    <Printer size={11} /> PDF Report
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      try {
+                        const hasMdf = cabinetHasMdfDoors(cab);
+                        const captures = viewer.current?.captureStudioSixViews({
+                          includeNoDoorsFront: hasMdf,
+                          constructionColorMode,
+                          scale: 1.55,
+                        });
+                        const grpName = project?.cabinetGroups?.find((g) => g.id === cab.groupId)?.name;
+                        const html = buildCabinetStudioReportHtml(cab, {
+                          project: project ?? { name: "Cabinet Project", type: "kitchen", customerId: null, status: "draft", notes: "" },
+                          settings,
+                          captures,
+                          constructionColorMode,
+                          groupName: grpName || cab.name,
+                        });
+                        const file = downloadCabinetStudioHtml(html, grpName || cab.name);
+                        emitToast(`Downloaded ${file}.`, "ok");
+                      } catch {
+                        emitToast("Could not export HTML report.", "warn");
+                      }
+                    }}
+                    title="Download standalone HTML Cabinet Studio report"
+                    className="inline-flex items-center gap-1 rounded-[4px] border border-slate-300 dark:border-white/[0.14] bg-white/95 dark:bg-[#0c1523]/95 px-2 py-1 text-[10.5px] font-semibold text-ink-200 whitespace-nowrap shadow-sm hover:border-sky-500"
+                  >
+                    <FileCode2 size={11} /> HTML
+                  </button>
+                </div>
+
+                {constructionColorMode && (() => {
+                  const cr = resolveCabinetConstructionRoles(cab, settings);
+                  return (
+                    <div className="absolute bottom-2.5 left-2.5 z-20 rounded-[5px] border border-amber-500/40 bg-white/95 dark:bg-[#0c1523]/95 px-2.5 py-1.5 text-[10px] shadow-md space-y-0.5 max-w-[270px]">
+                      <div className="font-semibold text-amber-800 dark:text-amber-200">{cr.shortLabel}</div>
+                      <div className="flex items-center gap-1.5 text-ink-200">
+                        <span className="inline-block h-2 w-2 rounded-[2px]" style={{ backgroundColor: CONSTRUCTION_COLORS.overpass }} />
+                        <span>Amber: {cr.overpassLabel}</span>
+                      </div>
+                      <div className="flex items-center gap-1.5 text-ink-300">
+                        <span className="inline-block h-2 w-2 rounded-[2px]" style={{ backgroundColor: CONSTRUCTION_COLORS.inner }} />
+                        <span>Slate: {cr.innerLabel}</span>
+                      </div>
+                    </div>
+                  );
+                })()}
+
                 <ThreeCanvas
                   cabinets={single}
                   settings={settings}
@@ -834,6 +974,7 @@ export function EditTab({
                   doorsOpen={doorsOpen}
                   drawersOpen={drawersOpen}
                   explodeAmount={explodeAmount}
+                  constructionColorMode={constructionColorMode}
                   selectedCabinetId={cab.id}
                   selectedPanelKey={activePanelKey}
                   selectionLocked={selectionLocked}
@@ -2032,6 +2173,41 @@ export function EditTab({
                             return `${Math.round(dims.w * 10) / 10} × ${Math.round(dims.h * 10) / 10} × ${cv.thk > 0 ? `${cv.thk}mm` : `auto (${cv.mat === "plywood" ? settings.bodyThk : settings.mdfThk}mm)`}`;
                           })()}
                         </div>
+                        {isCorner(cab.type) && (cv.side === "T" || cv.side === "B") && (() => {
+                          const extEdges = getCornerCoverExtensionEdges(cab);
+                          if (!extEdges.canExtendE3 && !extEdges.canExtendE4) return null;
+                          return (
+                            <div className="w-full flex items-center gap-3 flex-wrap pt-1 border-t border-slate-200/70 dark:border-white/[0.06] text-[10.5px] text-ink-300">
+                              <span className="font-semibold text-sky-700 dark:text-sky-300">Shape-matched corner cover</span>
+                              {extEdges.canExtendE3 && (
+                                <label className="flex items-center gap-1.5 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    className="chk"
+                                    checked={Boolean(cv.extendE3)}
+                                    onChange={(e) =>
+                                      patchCovers((cs) => cs.map((x) => (x.id === cv.id ? { ...x, extendE3: e.target.checked } : x)))
+                                    }
+                                  />
+                                  <span>{extEdges.e3Label}</span>
+                                </label>
+                              )}
+                              {extEdges.canExtendE4 && (
+                                <label className="flex items-center gap-1.5 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    className="chk"
+                                    checked={Boolean(cv.extendE4)}
+                                    onChange={(e) =>
+                                      patchCovers((cs) => cs.map((x) => (x.id === cv.id ? { ...x, extendE4: e.target.checked } : x)))
+                                    }
+                                  />
+                                  <span>{extEdges.e4Label}</span>
+                                </label>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </div>
                     ))}
                   </div>
@@ -3142,6 +3318,226 @@ function ColumnEditor({
                         {routedPaths.length} CNC pass{routedPaths.length === 1 ? "" : "es"} · {Math.round(previewW)}×{Math.round(previewH)}mm
                       </span>
                     </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
+          {col.door.material === "mdf" && (() => {
+            const vh = resolveVisualDoorHandleConfig(col.door, settings);
+            const setVh = (patch: Partial<VisualDoorHandleConfig>) =>
+              patchDoor(r.id, col.id, { visualHandle: { ...vh, ...patch } });
+            return (
+              <div className="rounded-md border border-amber-500/30 bg-amber-50/50 dark:bg-amber-500/[0.06] p-2 space-y-1.5">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[10.5px] font-semibold text-amber-900 dark:text-amber-200">
+                      Visual MDF Handle
+                    </span>
+                    <span className="text-[9.5px] font-medium text-amber-700 dark:text-amber-300/80">
+                      (Visualization only — not in CNC)
+                    </span>
+                  </div>
+                  <label className="flex items-center gap-1 text-[10.5px] text-ink-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      className="chk"
+                      checked={vh.enabled}
+                      onChange={(e) => setVh({ enabled: e.target.checked })}
+                    />
+                    Show
+                  </label>
+                </div>
+                {vh.enabled && (
+                  <div className="space-y-1.5">
+                    <div className="grid grid-cols-2 gap-1">
+                      {([
+                        { v: "recessed", l: "Recessed (400mm)" },
+                        { v: "engraved", l: "CNC Engraved (12mm)" },
+                      ] as const).map((opt) => (
+                        <button
+                          key={opt.v}
+                          type="button"
+                          onClick={() => setVh({ style: opt.v })}
+                          className={`rounded-[4px] border py-1 px-1.5 text-[10px] font-semibold whitespace-nowrap transition-colors ${
+                            vh.style === opt.v
+                              ? "border-amber-600 bg-amber-500 text-slate-950"
+                              : "border-slate-300 dark:border-white/[0.12] text-ink-300 hover:text-ink-100"
+                          }`}
+                        >
+                          {opt.l}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[10px] text-ink-300">
+                      <label className="flex flex-col gap-0.5">
+                        <span>Length mm</span>
+                        <Num className="!py-0.5 !px-1.5" min={80} max={1200} value={vh.lengthMm} onChange={(v) => setVh({ lengthMm: Math.round(v) })} />
+                      </label>
+                      <label className="flex flex-col gap-0.5">
+                        <span>Floor Y mm</span>
+                        <Num className="!py-0.5 !px-1.5" min={0} max={2000} value={vh.bottomFromFloorMm} onChange={(v) => setVh({ bottomFromFloorMm: Math.round(v) })} />
+                      </label>
+                      {vh.style === "engraved" && (
+                        <>
+                          <label className="flex flex-col gap-0.5">
+                            <span>Edge offset</span>
+                            <Num className="!py-0.5 !px-1.5" min={15} max={250} value={vh.edgeOffsetMm} onChange={(v) => setVh({ edgeOffsetMm: Math.round(v) })} />
+                          </label>
+                          <label className="flex flex-col gap-0.5">
+                            <span>Bit Ø mm</span>
+                            <Num className="!py-0.5 !px-1.5" min={6} max={28} value={vh.bitDiaMm} onChange={(v) => setVh({ bitDiaMm: Math.round(v) })} />
+                          </label>
+                        </>
+                      )}
+                    </div>
+                    {vh.style === "recessed" && (
+                      <div className="space-y-1">
+                        <span className="text-[9.5px] text-ink-400">Integrated edge handle finish</span>
+                        <div className="flex flex-wrap gap-1">
+                          {(Object.keys(INTEGRATED_HANDLE_FINISHES) as IntegratedHandleFinish[]).map((fk) => {
+                            const meta = INTEGRATED_HANDLE_FINISHES[fk];
+                            const active = (vh.finish ?? "match") === fk;
+                            return (
+                              <button
+                                key={fk}
+                                type="button"
+                                onClick={() => setVh({ finish: fk })}
+                                className={`inline-flex items-center gap-1 rounded-[4px] border px-1.5 py-0.5 text-[9.5px] font-semibold transition-colors ${
+                                  active
+                                    ? "border-amber-600 bg-amber-500/20 text-amber-900 dark:text-amber-100"
+                                    : "border-slate-300 dark:border-white/[0.12] text-ink-300"
+                                }`}
+                              >
+                                <span
+                                  className="inline-block h-2.5 w-2.5 rounded-full border border-slate-400/60"
+                                  style={{ backgroundColor: meta.color }}
+                                />
+                                {meta.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                    {vh.style === "engraved" && (
+                      <div className="flex items-center gap-2 flex-wrap text-[10px] text-ink-300">
+                        <Seg
+                          options={[{ v: "vertical", l: "Vertical" }, { v: "horizontal", l: "Horizontal" }]}
+                          value={vh.orientation}
+                          onChange={(v) => setVh({ orientation: v as VisualDoorHandleConfig["orientation"] })}
+                        />
+                        <Seg
+                          options={[{ v: "ball-nose", l: "Ball-nose" }, { v: "u-channel", l: "U-Channel" }]}
+                          value={vh.grooveProfile}
+                          onChange={(v) => setVh({ grooveProfile: v as VisualDoorHandleConfig["grooveProfile"] })}
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
+          {col.door.material === "mdf" && (() => {
+            const eng = resolveDecorativeEngraving(col.door);
+            const setEng = (patch: Partial<DecorativeEngravingConfig>) =>
+              patchDoor(r.id, col.id, { decorativeEngraving: { ...eng, ...patch } });
+            return (
+              <div className="rounded-md border border-slate-300 dark:border-white/[0.12] bg-slate-50/70 dark:bg-white/[0.03] p-2 space-y-1.5">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[10.5px] font-semibold text-ink-100">Decorative Engraved Door</span>
+                    <span className="text-[9.5px] text-ink-400">(Visual only — no CNC)</span>
+                  </div>
+                  <label className="flex items-center gap-1 text-[10.5px] text-ink-200 cursor-pointer">
+                    <input type="checkbox" className="chk" checked={eng.enabled} onChange={(e) => setEng({ enabled: e.target.checked })} />
+                    Enable
+                  </label>
+                </div>
+                {eng.enabled && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <Seg
+                        options={[{ v: "lines", l: "Lines" }, { v: "fluted", l: "Fluted" }, { v: "miter-frame", l: "Miter Frame" }]}
+                        value={eng.pattern}
+                        onChange={(v) => setEng({ pattern: v as DecorativeEngravingConfig["pattern"] })}
+                      />
+                      {eng.pattern !== "miter-frame" && (
+                        <Seg
+                          options={[{ v: "vertical", l: "Vertical" }, { v: "horizontal", l: "Horizontal" }]}
+                          value={eng.orientation}
+                          onChange={(v) => setEng({ orientation: v as DecorativeEngravingConfig["orientation"] })}
+                        />
+                      )}
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[10px] text-ink-300">
+                      <label className="flex flex-col gap-0.5">
+                        <span>Spacing mm</span>
+                        <Num className="!py-0.5 !px-1.5" min={14} max={260} value={eng.spacingMm} onChange={(v) => setEng({ spacingMm: Math.round(v) })} />
+                      </label>
+                      <label className="flex flex-col gap-0.5">
+                        <span>Groove W</span>
+                        <Num className="!py-0.5 !px-1.5" min={3} max={30} value={eng.grooveWidthMm} onChange={(v) => setEng({ grooveWidthMm: Math.round(v) })} />
+                      </label>
+                      <label className="flex flex-col gap-0.5">
+                        <span>Depth vis</span>
+                        <Num className="!py-0.5 !px-1.5" min={1} max={12} value={eng.grooveDepthMm} onChange={(v) => setEng({ grooveDepthMm: Math.round(v) })} />
+                      </label>
+                      <label className="flex flex-col gap-0.5">
+                        <span>Edge mm</span>
+                        <Num className="!py-0.5 !px-1.5" min={10} max={200} value={eng.edgeOffsetMm} onChange={(v) => setEng({ edgeOffsetMm: Math.round(v) })} />
+                      </label>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
+          {(() => {
+            const bfg = resolveBlackFrameGlass(col.door);
+            const setBfg = (patch: Partial<BlackFrameGlassConfig>) =>
+              patchDoor(r.id, col.id, { blackFrameGlass: { ...bfg, ...patch } });
+            return (
+              <div className="rounded-md border border-slate-400/40 bg-slate-900/[0.04] dark:bg-white/[0.04] p-2 space-y-1.5">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-1.5">
+                    <span className="inline-block h-2.5 w-2.5 rounded-[2px] bg-[#14171c] border border-slate-500" />
+                    <span className="text-[10.5px] font-semibold text-ink-100">Black Frame Glass Door</span>
+                    <span className="text-[9.5px] text-ink-400">(Presentation)</span>
+                  </div>
+                  <label className="flex items-center gap-1 text-[10.5px] text-ink-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      className="chk"
+                      checked={bfg.enabled}
+                      onChange={(e) => setBfg({ enabled: e.target.checked })}
+                    />
+                    Use Style
+                  </label>
+                </div>
+                {bfg.enabled && (
+                  <div className="grid grid-cols-3 gap-1.5 text-[10px] text-ink-300">
+                    <label className="flex flex-col gap-0.5">
+                      <span>Frame mm</span>
+                      <Num className="!py-0.5 !px-1.5" min={12} max={80} value={bfg.frameWidthMm} onChange={(v) => setBfg({ frameWidthMm: Math.round(v) })} />
+                    </label>
+                    <label className="flex flex-col gap-0.5">
+                      <span>Opacity %</span>
+                      <Num className="!py-0.5 !px-1.5" min={10} max={95} value={Math.round(bfg.glassOpacity * 100)} onChange={(v) => setBfg({ glassOpacity: Math.max(0.1, Math.min(0.95, v / 100)) })} />
+                    </label>
+                    <label className="flex flex-col gap-0.5">
+                      <span>Glass tint</span>
+                      <input
+                        type="color"
+                        className="h-6 w-full cursor-pointer rounded border border-slate-300 dark:border-white/[0.15] bg-transparent p-0"
+                        value={bfg.glassTint}
+                        onChange={(e) => setBfg({ glassTint: e.target.value })}
+                      />
+                    </label>
                   </div>
                 )}
               </div>

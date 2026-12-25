@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Camera, Download, Eye, EyeOff, FileText, Move3d, Paintbrush, Palette, PencilRuler, SlidersHorizontal, X } from "lucide-react";
+import { Camera, Download, Eye, EyeOff, FileText, Move3d, Paintbrush, Palette, PencilRuler, RotateCcw, Ruler, SlidersHorizontal, X } from "lucide-react";
 import type { Cabinet, Customer, PanelItem, ProjectInfo, RoomConfig, Settings } from "../types";
 import { Btn, Empty, Field, Num } from "../components/ui";
+import { useContextMenu, type ContextMenuItem } from "../components/ContextMenu";
 import { ThreeCanvas } from "../components/ThreeCanvas";
 import { ViewportDock } from "../components/ViewportDock";
 import { CabinetMaterialStudio } from "../components/CabinetMaterialStudio";
@@ -68,6 +69,8 @@ export function View3DTab({
   onSetAllGroupsVisible?: (visible: boolean) => void;
 }) {
   const viewer = useRef<CabinetViewer | null>(null);
+  const { openContextMenu } = useContextMenu();
+  const rightDownRef = useRef<{ x: number; y: number } | null>(null);
   const [spacing, setSpacing] = useState(0);
 
   const [internalDoors, setInternalDoors] = useState(false);
@@ -358,6 +361,118 @@ export function View3DTab({
 
       <div
         className="relative h-[380px] sm:h-[460px] lg:h-auto lg:flex-1 lg:min-h-0 bg-[#eef2f7] dark:bg-[#070b12]"
+        onPointerDown={(e) => {
+          if (e.button === 2) {
+            rightDownRef.current = { x: e.clientX, y: e.clientY };
+          }
+        }}
+        onContextMenu={(e) => {
+          if (e.defaultPrevented) return;
+          if ((e.target as HTMLElement)?.closest("input, textarea, select, [data-native-context-menu], button")) return;
+          const down = rightDownRef.current;
+          rightDownRef.current = null;
+          if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) >= 6) {
+            return;
+          }
+          e.preventDefault();
+          e.stopPropagation();
+          const items: ContextMenuItem[] = [];
+          if (selectedCab && onEditCabinet) {
+            items.push(
+              {
+                id: "v3d-edit-cab",
+                label: `Edit ${selectedCab.name}`,
+                icon: <PencilRuler size={13} />,
+                onSelect: () => onEditCabinet(selectedCab.id),
+              },
+              { kind: "separator", id: "v3d-sep-cab" },
+            );
+          }
+          items.push(
+            {
+              id: "v3d-doors",
+              label: "Doors Open",
+              icon: <Eye size={13} />,
+              checked: doorsOpen,
+              onSelect: toggleDoors,
+            },
+            {
+              id: "v3d-drawers",
+              label: "Drawers Open",
+              icon: <Eye size={13} />,
+              checked: drawersOpen,
+              onSelect: toggleDrawers,
+            },
+            {
+              id: "v3d-dims",
+              label: "Dimensions",
+              icon: <Ruler size={13} />,
+              checked: showDims,
+              onSelect: toggleDims,
+            },
+            { kind: "separator", id: "v3d-sep-cam" },
+            {
+              id: "v3d-cam-reset",
+              label: "Reset Camera View",
+              icon: <RotateCcw size={13} />,
+              onSelect: () => viewer.current?.setView("reset"),
+            },
+            {
+              id: "v3d-cam-iso",
+              label: "Isometric View",
+              icon: <Move3d size={13} />,
+              onSelect: () => viewer.current?.setView("iso"),
+            },
+            {
+              id: "v3d-cam-front",
+              label: "Front Elevation",
+              icon: <Move3d size={13} />,
+              onSelect: () => viewer.current?.setView("front"),
+            },
+            {
+              id: "v3d-cam-top",
+              label: "Top Plan View",
+              icon: <Move3d size={13} />,
+              onSelect: () => viewer.current?.setView("top"),
+            },
+            { kind: "separator", id: "v3d-sep-panels" },
+          );
+          if (setCabinets) {
+            items.push({
+              id: "v3d-materials",
+              label: "Materials & Colors",
+              icon: <Paintbrush size={13} />,
+              checked: panelMode === "materials",
+              onSelect: () => setPanelMode((m) => (m === "materials" ? "none" : "materials")),
+            });
+          }
+          items.push(
+            {
+              id: "v3d-spacing",
+              label: "Spacing & Opacity",
+              icon: <SlidersHorizontal size={13} />,
+              checked: panelMode === "spacing",
+              onSelect: () => setPanelMode((m) => (m === "spacing" ? "none" : "spacing")),
+            },
+            {
+              id: "v3d-png",
+              label: "Capture Hi-Res PNG",
+              icon: <Camera size={13} />,
+              onSelect: handleCapturePng,
+            },
+          );
+          openContextMenu({
+            x: e.clientX,
+            y: e.clientY,
+            header: {
+              title: selectedCab ? selectedCab.name : "3D Full Run",
+              subtitle: `Run ${Math.round(totalRun)} mm · ${visibleCabinets.length} cabinet${visibleCabinets.length === 1 ? "" : "s"}`,
+              badge: selectedCab ? getCabinetTypeInfo(selectedCab.type).label : undefined,
+              badgeTone: "info",
+            },
+            items,
+          });
+        }}
         onDragOver={(e) => {
           if (!onDropCatalogPreset || !e.dataTransfer.types.includes(CATALOG_DRAG_MIME)) return;
           e.preventDefault();

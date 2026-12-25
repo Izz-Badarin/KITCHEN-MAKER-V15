@@ -193,6 +193,92 @@ export interface DoorSpec {
   wOverride?: number;
   /** Parametric CNC routed face profile (Shaker, J-Pull, V-Groove, Cathedral, Raised Panel, Custom). */
   routedProfile?: RoutedDoorConfig;
+  /**
+   * VISUALIZATION-ONLY door handle override (recessed integrated handle or
+   * CNC-style engraved groove). NEVER enters CNC toolpaths, DXF, drilling,
+   * nesting, cut lists, or door manufacturing geometry.
+   */
+  visualHandle?: Partial<VisualDoorHandleConfig>;
+  /**
+   * VISUALIZATION-ONLY "Black Frame Glass Door" appearance (anodized black aluminum
+   * perimeter frame + tinted translucent glass). Never modifies CNC operations.
+   */
+  blackFrameGlass?: Partial<BlackFrameGlassConfig>;
+  /**
+   * VISUALIZATION-ONLY decorative engraved linear/fluted/mitered groove pattern.
+   * NEVER silently generates CNC toolpaths or alters cut lists.
+   */
+  decorativeEngraving?: Partial<DecorativeEngravingConfig>;
+}
+
+/**
+ * Presentation-only handle visualization for MDF doors (reference-matched
+ * edge-recessed concealed pull or CNC-style engraved groove).
+ * Strictly isolated from CNC, drilling, nesting, DXF, and cut lists.
+ */
+export type VisualHandleStyle = "recessed" | "engraved";
+export type VisualHandleOrientation = "vertical" | "horizontal";
+export type VisualHandleGrooveProfile = "ball-nose" | "u-channel";
+export type VisualHandleEdge = "auto" | "left" | "right" | "top" | "bottom";
+export type IntegratedHandleFinish = "match" | "white" | "beige" | "grey" | "black" | "green";
+
+export interface VisualDoorHandleConfig {
+  enabled: boolean;
+  style: VisualHandleStyle;
+  /** Handle or groove length in mm (default 400mm). */
+  lengthMm: number;
+  /** Bottom elevation from cabinet floor datum in mm (default 900mm → spans 900–1300mm). */
+  bottomFromFloorMm: number;
+  /** Inset distance from the door edge in mm (default 60mm for engraved, 0mm edge pull for recessed). */
+  edgeOffsetMm: number;
+  /** Ball-nose bit appearance diameter in mm (default 12mm). */
+  bitDiaMm: number;
+  orientation: VisualHandleOrientation;
+  grooveProfile: VisualHandleGrooveProfile;
+  placementEdge: VisualHandleEdge;
+  /** Solid finish color for the integrated concealed edge handle (default matches door or solid color). */
+  finish?: IntegratedHandleFinish;
+}
+
+export interface BlackFrameGlassConfig {
+  enabled: boolean;
+  /** Perimeter black aluminum frame width in mm (default 32mm). */
+  frameWidthMm: number;
+  /** Glass tint hex color (default "#1e293b" smoked dark). */
+  glassTint: string;
+  /** Glass opacity 0.1..0.95 (default 0.34). */
+  glassOpacity: number;
+}
+
+export type DecorativeEngravingPattern = "lines" | "fluted" | "miter-frame";
+
+export interface DecorativeEngravingConfig {
+  enabled: boolean;
+  pattern: DecorativeEngravingPattern;
+  orientation: "vertical" | "horizontal";
+  /** Center-to-center spacing between repeated linear grooves (mm, default 45mm). */
+  spacingMm: number;
+  /** Groove width appearance (mm, default 6mm or 12mm ball-nose). */
+  grooveWidthMm: number;
+  /** Simulated recessed groove depth appearance (mm, default 4mm). */
+  grooveDepthMm: number;
+  /** Edge margin / border offset from door perimeter (mm, default 60mm). */
+  edgeOffsetMm: number;
+  /** Simulated tool bit diameter (mm, default 12mm ball-nose). */
+  bitDiaMm: number;
+}
+
+export interface DimensionVisibilityConfig {
+  overall: boolean;
+  panels: boolean;
+  shelves: boolean;
+  dividers: boolean;
+  compartments: boolean;
+  drawers: boolean;
+  doors: boolean;
+  thicknesses: boolean;
+  toeKick: boolean;
+  assemblyOffsets: boolean;
 }
 
 /**
@@ -217,6 +303,13 @@ export interface CoverPanel {
   finish?: MdfFinish;
   /** plywood material id when mat === "plywood" (matches Settings.plyMaterials[].id) — null = project default */
   matId?: string | null;
+  /**
+   * Corner cabinet cover panel edge extension (+20mm / 2cm) — OFF by default.
+   * Chamfer/diagonal: e3 is the front diagonal door edge.
+   * Magic L / Lazy Susan: e3 and e4 are the two inner door edges.
+   */
+  extendE3?: boolean;
+  extendE4?: boolean;
 }
 
 /**
@@ -655,15 +748,73 @@ export interface CabinetGroup {
   order?: number;
 }
 
+export type AssemblyWallId = "back" | "left" | "right";
+export type AssemblyShape = "straight" | "l-left" | "l-right" | "u-shape";
+export type AssemblyDrawingStyle = "cad";
+
 export interface CabinetGridCell {
   cabinetId: string;
   /** Row index: 0 = floor row, higher rows stack upward */
   row: number;
   /** Column index: 0 = leftmost, higher columns move right */
   col: number;
+  /** Optional vertical span in grid rows (default 1) */
+  rowSpan?: number;
+  /** Optional horizontal span in grid columns (default 1) */
+  colSpan?: number;
+  /** Optional wall leg for L-shape / U-shape kitchens (default "back") */
+  wall?: AssemblyWallId;
 }
 
 export type GridColumnAlign = "left" | "center" | "right";
+export type AssemblyDepthAlign = "back" | "front" | "offset";
+export type DepthAlignReference =
+  | "assembly-back"
+  | "assembly-front"
+  | "column-bottom"
+  | "adjacent";
+
+export type StudioPresentationElementKind =
+  | "hinged-door"
+  | "sliding-door"
+  | "black-frame-glass"
+  | "side-cover-l"
+  | "side-cover-r"
+  | "top-cover"
+  | "bottom-cover"
+  | "filler"
+  | "end-panel";
+
+/**
+ * Assembly-level presentation-only door / cover / filler panel.
+ * Strictly separate from cabinet manufacturing definitions and CNC output.
+ */
+export interface StudioPresentationElement {
+  id: string;
+  name: string;
+  kind: StudioPresentationElementKind;
+  /** Wall this element belongs to (default "back"). */
+  wall?: AssemblyWallId;
+  /** Cabinets spanned/covered by this presentation element. */
+  targetCabinetIds: string[];
+  /** Panel thickness (mm, default 18mm). */
+  thicknessMm?: number;
+  /** Optional door leaf count for spanning hinged/sliding doors (default auto). */
+  doorCount?: number;
+  /** Optional width/depth override for filler or decorative end panel (mm). */
+  widthOverrideMm?: number;
+  depthOverrideMm?: number;
+  /** Finish color hex (default "#e5e7eb" matte light or "#14171c" black frame). */
+  color?: string;
+  /** Optional black-frame glass appearance overrides. */
+  frameWidthMm?: number;
+  glassOpacity?: number;
+  /** Optional vertical handle finish on studio doors. */
+  handleFinish?: IntegratedHandleFinish;
+  /** Presentation flag: always true unless user explicitly moves to manufacturing. */
+  presentationOnly: true;
+  visible?: boolean;
+}
 
 export interface CabinetRun {
   id: string;
@@ -672,6 +823,8 @@ export interface CabinetRun {
   cabinetIds: string[];
   /** Optional 2D wall grid placements; if omitted, legacy cabinetIds load into row 0 left-to-right */
   gridCells?: CabinetGridCell[];
+  /** Cabinet Group IDs assigned to this assembly (prevents accidental duplicate assignment across assemblies). */
+  assignedGroupIds?: string[];
   /** Horizontal gap between grid columns (mm), default 0 (flush) */
   colGapMm?: number;
   /** Default vertical gap when stacking a row above another (mm), default 0 (flush) */
@@ -680,6 +833,46 @@ export interface CabinetRun {
   rowGapsMm?: Record<number, number>;
   /** Edge alignment when stacking different-width cabinets in the same column (default "left") */
   columnAlign?: GridColumnAlign;
+  /** Depth alignment across mixed-depth cabinets: "back" (flush rear wall), "front" (flush doors), or "offset" (manual mm) */
+  depthAlign?: AssemblyDepthAlign;
+  /** Alignment reference plane: assembly back/front, bottom cabinet in same column, or adjacent cabinet. */
+  depthAlignRef?: DepthAlignReference;
+  /** Specific cabinet ID used when depthAlignRef === "adjacent". */
+  depthAlignRefCabinetId?: string;
+  /** Global depth offset (mm) from reference datum when depthAlign === "offset" (default 0) */
+  customDepthOffsetMm?: number;
+  /** Per-cabinet depth offset override (mm) from reference datum when depthAlign === "offset" */
+  depthOffsetsByCabinetId?: Record<string, number>;
+  /** Construction-rule color coding mode (default ON — H-33 / overpass amber vs inner slate) */
+  constructionColorMode?: boolean;
+  /** Dimension category visibility flags for CAD drawings */
+  dimVisibility?: Partial<DimensionVisibilityConfig>;
+  /** Expand cabinets with qty > 1 into adjacent visual instances [A1][A2][A3] without duplicating CNC qty. */
+  expandQuantities?: boolean;
+  /** Spacing gap (mm) between expanded quantity instances (default = colGapMm). */
+  quantitySpacingMm?: number;
+  /** Assembly-level presentation-only doors & decorative cover panels (never exported to CNC). */
+  studioElements?: StudioPresentationElement[];
+  /** Temporary viewport toggle to hide studio presentation doors and inspect internal construction. */
+  hideStudioDoors?: boolean;
+  /** Layout shape for Assembly Studio (default "straight") */
+  shape?: AssemblyShape;
+  /** Extra filler clearance (mm) at 90° L/U inside corners beyond adjacent wall max depth */
+  cornerGapMm?: number;
+  /** CAD drafting style (hand-sketch mode removed) */
+  drawingStyle?: AssemblyDrawingStyle;
+  /** Keep intentionally empty columns/rows as open alcoves instead of collapsing them */
+  preserveEmptyCells?: boolean;
+  /** Reserved width (mm) for completely empty columns when preserveEmptyCells is true (default 600) */
+  emptyColWidthMm?: number;
+  /** Reserved height (mm) for completely empty rows when preserveEmptyCells is true (default 600) */
+  emptyRowHeightMm?: number;
+  /** Optional custom callout tags per cabinetId (default auto-numbered #1..#N) */
+  labelsByCabinetId?: Record<string, string>;
+  /** Optional notes printed in the Assembly Studio A3 drawing title block */
+  drawingNotes?: string;
+  /** Optional separation factor (0..1) for the 3D Exploded Assembly view */
+  explodeSpread?: number;
   /** Merge candidate floor-datum lines within this tolerance (mm), default 40 */
   toleranceMm?: number;
   /** Keep drawer-bank tops and rail-above-shelf heights as hard anchors */
@@ -1242,6 +1435,13 @@ export interface Settings {
   drawerSideLengthMode?: "auto" | "boxDepth" | "slidePlusExtra";
   /** Extra length (mm) added to nominal slide length when drawerSideLengthMode is "slidePlusExtra" (default 25). */
   drawerSideExtraLengthMm?: number;
+  /**
+   * Global VISUALIZATION-ONLY default handle configuration for eligible MDF doors.
+   * Never enters CNC toolpaths, drilling, DXF, nesting, or cut lists.
+   */
+  visualMdfHandle?: Partial<VisualDoorHandleConfig>;
+  /** Default Construction Color Mode state across Cabinet Studio & Assembly Studio. */
+  constructionColorMode?: boolean;
 }
 
 export interface ManualSheetPlacement {

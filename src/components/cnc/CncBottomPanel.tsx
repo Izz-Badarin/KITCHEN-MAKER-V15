@@ -405,9 +405,15 @@ export function CncBottomPanel({
                     Planned ATC Tool-Change Sequence ({mode === "nesting" ? "Sheet Machining" : "Single Panel"})
                   </span>
                   {atcPlan.steps.length > 1 && isSyntec && (
-                    <span className="font-mono text-[9.5px] text-amber-700 dark:text-amber-300">
-                      Multi-tool TOOLCHANGE configured · verify on machine
-                    </span>
+                    profile?.verificationMap?.multiToolSequence === "confirmed" ? (
+                      <span className="font-mono text-[9.5px] text-emerald-700 dark:text-emerald-300">
+                        Multi-tool TOOLCHANGE verified on machine
+                      </span>
+                    ) : (
+                      <span className="font-mono text-[9.5px] text-amber-700 dark:text-amber-300">
+                        Multi-tool TOOLCHANGE configured · verify on machine
+                      </span>
+                    )
                   )}
                 </div>
                 <div className="flex flex-wrap gap-1.5">

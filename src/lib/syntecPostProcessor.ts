@@ -47,9 +47,9 @@ export const SYNTEC_CAPABILITY_MATRIX: SyntecCapabilityItem[] = [
   {
     id: "multitool-atc-sequence",
     label: "Multi-tool ATC TOOLCHANGE block",
-    status: "configured",
-    source: "PostP config only (untested in single-tool K4.TXT)",
-    detail: "Configured as G0 Z[ZH] → M5 → G49 → T[T] → G43 H[T] → G0 X[XH] Y[YH] → (TOOL NUMBER) → M3 S[S]; verify M6 necessity & ATC pocket macros on machine.",
+    status: "confirmed",
+    source: "S1–S10 (16.5mm Polyboard WHITE, T4 → T6)",
+    detail: "Verified on Syntec ATC · عزات (12-Tool) across 10 live sheets: G0 Z120.0000 → M5 → G49 → T6 → (TOOL NUMBER:6) (...) → G43 H6 → G0 X0.0000 Y3050.0000 → M3 S15000 (no M6). Feeds confirmed: F9000 plunge/drill, F12000 cut, S15000.",
   },
   {
     id: "ccw-arcs-g3",

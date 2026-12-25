@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, CheckCircle2, ChevronDown, Circle, Compass, Download, FileSpreadsheet, FileText, LayoutList, Pencil, Plus, Printer, Search, Tags, Trash2, Lock, RotateCw, X } from "lucide-react";
+import { ArrowDown, ArrowUp, CheckCircle2, ChevronDown, Circle, Compass, Copy, Download, FileSpreadsheet, FileText, LayoutList, Pencil, Plus, Printer, Search, Tags, Trash2, Lock, RotateCw, X } from "lucide-react";
 import type { Cabinet, PanelItem, ProjectInfo, Settings } from "../types";
 import { MATERIAL_LABEL } from "../types";
 import { allProjectPartsMerged, bandLengthMm, bandStr, isCorner, partToggleId, type CutListOverrides, type GrainOverrides, type RotationOverrides, type SizeOverrides, type SkipNestOverrides } from "../lib/model";
@@ -9,6 +9,7 @@ import { getCabinetGroups } from "../lib/cabinetGroups";
 import { partColor } from "../lib/nesting";
 import { getSavedNesting, hydrateSavedNesting } from "../lib/savedNesting";
 import { Btn, Chip, Empty, Num, Stat } from "../components/ui";
+import { useContextMenu, type ContextMenuItem } from "../components/ContextMenu";
 import { LabelTemplateModal } from "../components/LabelTemplateDesigner";
 import { CustomPartModal } from "../components/CustomPartModal";
 import { collectProductionIssues, type ProductionIssue } from "../lib/preflight";
@@ -99,6 +100,7 @@ export function CutListTab({
   const onlyChecked = externalOnlyChecked ?? localOnlyChecked;
   const setOnlyChecked = (v: boolean) => (onToggleOnlyChecked ? onToggleOnlyChecked(v) : setLocalOnlyChecked(v));
   const cabById = useMemo(() => new Map(cabinets.map((c) => [c.id, c])), [cabinets]);
+  const { openContextMenu } = useContextMenu();
   const [labelDesignerOpen, setLabelDesignerOpen] = useState(false);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const exportMenuRef = useRef<HTMLDivElement>(null);
@@ -957,7 +959,119 @@ export function CutListTab({
                     const id = partToggleId(p);
                     const rotated = !!rotation[id];
                     return (
-                      <tr key={id + i} className={p.skipNest ? "opacity-55 bg-emerald-50/40 dark:bg-emerald-500/[0.04]" : rotated ? "bg-cyan-50/80 dark:bg-cyan-400/[0.06]" : undefined}>
+                      <tr
+                        key={id + i}
+                        className={p.skipNest ? "opacity-55 bg-emerald-50/40 dark:bg-emerald-500/[0.04]" : rotated ? "bg-cyan-50/80 dark:bg-cyan-400/[0.06]" : undefined}
+                        onContextMenu={(e) => {
+                          if ((e.target as HTMLElement)?.closest("input, textarea, select")) return;
+                          e.preventDefault();
+                          e.stopPropagation();
+                          const isCustomPanel = panels.some((pn) => pn.id === p.cabId);
+                          const hasOverride = Boolean(sizeOverride[id]);
+                          const dimsText = `${Math.round(p.h)}×${Math.round(p.w)} mm — ${p.name} (${p.cabName})`;
+                          const items: ContextMenuItem[] = [
+                            {
+                              id: `cut-toggle-${id}`,
+                              label: p.skipNest ? "Restore to To Cut" : "Mark Part as Cut",
+                              icon: p.skipNest ? <Circle size={13} /> : <CheckCircle2 size={13} />,
+                              onSelect: () => toggleSkipNest(id, p.name),
+                            },
+                            {
+                              id: `cut-grain-${id}`,
+                              label: grain[id] ? "Unlock Grain Direction" : "Lock Grain Direction",
+                              icon: <Lock size={13} />,
+                              checked: Boolean(grain[id]),
+                              onSelect: () =>
+                                setGrain((g) => {
+                                  const n = { ...g };
+                                  if (n[id]) delete n[id];
+                                  else n[id] = true;
+                                  return n;
+                                }),
+                            },
+                          ];
+                          if (setRotation) {
+                            items.push({
+                              id: `cut-rot-${id}`,
+                              label: rotated ? "Reset 90° Rotation" : "Rotate Part 90°",
+                              icon: <RotateCw size={13} />,
+                              checked: rotated,
+                              onSelect: () =>
+                                setRotation((r) => {
+                                  const n = { ...r };
+                                  if (n[id]) delete n[id];
+                                  else n[id] = true;
+                                  return n;
+                                }),
+                            });
+                          }
+                          if (hasOverride) {
+                            items.push({
+                              id: `cut-clear-ovr-${id}`,
+                              label: "Reset Size Override",
+                              icon: <X size={13} />,
+                              danger: true,
+                              confirmLabel: "Reset size override?",
+                              onSelect: () => clearSizeOverride(id),
+                            });
+                          }
+                          const savedMatch = onJumpToNestedSheet ? savedSheetByPartId.get(id) : undefined;
+                          if (savedMatch && onJumpToNestedSheet) {
+                            items.push({
+                              id: `cut-jump-sheet-${id}`,
+                              label: `Jump to Nested Sheet #${savedMatch.sheetIndex + 1}`,
+                              icon: <Compass size={13} />,
+                              onSelect: () => onJumpToNestedSheet({ ...savedMatch, partToggleId: id }),
+                            });
+                          }
+                          items.push(
+                            { kind: "separator", id: `cut-sep-util-${id}` },
+                            {
+                              id: `cut-copy-${id}`,
+                              label: "Copy Dimensions",
+                              icon: <Copy size={13} />,
+                              onSelect: () => {
+                                try {
+                                  navigator.clipboard?.writeText(dimsText);
+                                  emitToast(`Copied: ${dimsText}`, "ok");
+                                } catch {
+                                  emitToast(dimsText, "ok");
+                                }
+                              },
+                            },
+                          );
+                          if (isCustomPanel && setPanels) {
+                            items.push(
+                              { kind: "separator", id: `cut-sep-custom-${id}` },
+                              {
+                                id: `cut-edit-custom-${id}`,
+                                label: "Edit Custom Part",
+                                icon: <Pencil size={13} />,
+                                onSelect: () => openEditPartModal(p.cabId),
+                              },
+                              {
+                                id: `cut-del-custom-${id}`,
+                                label: "Delete Custom Part",
+                                icon: <Trash2 size={13} />,
+                                danger: true,
+                                confirmLabel: "Delete custom part?",
+                                onSelect: () => removeCustomPanel(p.cabId),
+                              },
+                            );
+                          }
+                          openContextMenu({
+                            x: e.clientX,
+                            y: e.clientY,
+                            header: {
+                              title: p.name,
+                              subtitle: `${Math.round(p.h)}×${Math.round(p.w)} mm · ${p.cabName}`,
+                              badge: p.skipNest ? "Cut" : hasOverride ? "Override" : grain[id] ? "Grain" : undefined,
+                              badgeTone: p.skipNest ? "ok" : hasOverride ? "warn" : grain[id] ? "info" : "default",
+                            },
+                            items,
+                          });
+                        }}
+                      >
                         <td className="!text-center">
                           <button
                             type="button"
