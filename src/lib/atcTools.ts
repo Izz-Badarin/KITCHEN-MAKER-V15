@@ -865,8 +865,8 @@ export function findEnabled35mmHingeBoringTool(profile: MachineToolProfile | und
 /**
  * Unified automatic hole bit resolver:
  * - Hinge cup (Ø35mm) -> T15 (or enabled Ø35mm hinge-boring drill)
- * - Holes <= 6mm (incl. 4, 4.02, 4.9, 5, 6mm) -> enabled 4mm flat router
- * - Holes > 6mm (incl. Ø8mm MDF hinge companion bores, Ø10mm dowels) -> enabled 6mm flat router
+ * - Holes 4mm–10mm (incl. 4, 4.02, 4.9, 5, 6, 8, 10mm) -> enabled 4mm flat router (T4 / T2)
+ * - Holes > 10mm (non-hinge) -> enabled 6mm flat router
  */
 export function resolveAutoHoleTool(
   profile: MachineToolProfile | undefined,
@@ -881,7 +881,7 @@ export function resolveAutoHoleTool(
   if (holeKind === "hinge" || Math.abs(holeDia - 35) <= 1) {
     return t35 ?? t4 ?? fallbackCutTool;
   }
-  if (holeDia <= 6.05) {
+  if (holeDia <= 10.05) {
     return t4 ?? fallbackCutTool;
   }
   return t6 ?? t4 ?? fallbackCutTool;
@@ -994,8 +994,8 @@ export interface ResolveJobToolingOptions {
 
 /**
  * Resolves the exact ATC tool slots for each operation family using the 4 / 6 / T15 (35mm) rules:
- * - Holes <= 6mm & grooves <= 6mm -> 4mm flat router (T2 on Qarnawi, T4 on Izzat)
- * - Holes > 6mm–12mm (incl. Ø8mm MDF hinge bores), linear slots, grooves > 6mm & cutouts -> 6mm flat router (T6)
+ * - Holes 4mm–10mm & grooves <= 6mm -> 4mm flat router (T2 on Qarnawi, T4 on Izzat)
+ * - Holes > 10mm (non-hinge), linear slots, grooves > 6mm & cutouts -> 6mm flat router (T6)
  * - Ø35mm hinge cups -> T15 hinge boring drill (fallback T7/T5 on 12-tool racks)
  * - Outer cuts -> inferred from gap (4.01 -> 4mm, 6.01 -> T6 6mm) or explicit override.
  *

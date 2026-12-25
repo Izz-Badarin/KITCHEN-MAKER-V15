@@ -87,6 +87,7 @@ import {
   renameGroupPrefixOnCabinets,
   renumberCabinetsInGroup,
   stripGroupPrefix,
+  type ViewGroupFilter,
 } from "./lib/cabinetGroups";
 import { applyMethodWorkshopSettings, defaultManufacturingMethods, extractMethodFromCabinet, migrateRoomConfig } from "./lib/polyboard";
 import { BUILTIN_MACHINE_PRESETS, SYNTEC_E60_VERIFIED_MACHINE_ID } from "./lib/atcTools";
@@ -444,6 +445,13 @@ export default function App() {
   const [rotation, setRotationState] = useState<RotationOverrides>(boot.state.rotation);
   const [skipNest, setSkipNestState] = useState<SkipNestOverrides>(boot.state.skipNest);
   const [activeGroupId, setActiveGroupId] = useState<string | null>(null);
+  const [viewGroupFilter, setViewGroupFilter] = useState<ViewGroupFilter>("all");
+  useEffect(() => {
+    if (viewGroupFilter === "all" || viewGroupFilter === "__ungrouped__") return;
+    if (!(project.cabinetGroups ?? []).some((g) => g.id === viewGroupFilter)) {
+      setViewGroupFilter("all");
+    }
+  }, [project.cabinetGroups, viewGroupFilter]);
   const [nestingJumpTarget, setNestingJumpTarget] = useState<{
     groupKey: string;
     sheetIndex: number;
@@ -3931,6 +3939,8 @@ export default function App() {
               customers={customers}
               onToggleGroupVisible={handleToggleGroupVisible}
               onSetAllGroupsVisible={handleSetAllGroupsVisible}
+              viewGroupFilter={viewGroupFilter}
+              onChangeViewGroupFilter={setViewGroupFilter}
             />
           )}
 
@@ -3951,6 +3961,8 @@ export default function App() {
               project={project}
               onToggleGroupVisible={handleToggleGroupVisible}
               onSetAllGroupsVisible={handleSetAllGroupsVisible}
+              viewGroupFilter={viewGroupFilter}
+              onChangeViewGroupFilter={setViewGroupFilter}
             />
           )}
 
@@ -3970,6 +3982,10 @@ export default function App() {
                 setSelectedZone(null);
               }}
               onDropCatalogPreset={(payload) => addCabinetFromCatalog(payload, { placeInLayout: true })}
+              onToggleGroupVisible={handleToggleGroupVisible}
+              onSetAllGroupsVisible={handleSetAllGroupsVisible}
+              viewGroupFilter={viewGroupFilter}
+              onChangeViewGroupFilter={setViewGroupFilter}
             />
           )}
 
@@ -3995,6 +4011,10 @@ export default function App() {
               onDropCatalogPreset={(payload) => addCabinetFromCatalog(payload, { placeInRoom: true })}
               onNavigateToManufacturing={() => navigateToLegacyTab("cut")}
               customers={customers}
+              onToggleGroupVisible={handleToggleGroupVisible}
+              onSetAllGroupsVisible={handleSetAllGroupsVisible}
+              viewGroupFilter={viewGroupFilter}
+              onChangeViewGroupFilter={setViewGroupFilter}
             />
           )}
 

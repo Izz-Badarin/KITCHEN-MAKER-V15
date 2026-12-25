@@ -4,6 +4,11 @@ import { effectiveRotDeg, rotatedDims, type PlacedPart, type RotDeg, type Sheet 
 export interface SheetMirrorOptions {
   /** Instance keys that must remain pinned (e.g. locked in CNC). */
   lockedInstanceKeys?: ReadonlySet<string>;
+  /**
+   * When true (default for legacy parity), flips each part's mirrorX/mirrorY flag along with its position.
+   * When false, rearranges part coordinates across the sheet centerline while keeping each part un-mirrored.
+   */
+  flipPartFlags?: boolean;
 }
 
 export interface SheetMirrorResult {
@@ -17,8 +22,9 @@ const round1 = (n: number) => Math.round(n * 10) / 10;
 
 /**
  * Build a ManualSheetPlacementMap patch that mirrors every eligible part on a sheet
- * across the sheet's horizontal (X) or vertical (Y) centerline and flips the
- * matching per-part mirror flag so holes, grooves, cutouts, and banding stay aligned.
+ * across the sheet's horizontal (X) or vertical (Y) centerline.
+ * By default flips the matching per-part mirror flag; pass { flipPartFlags: false }
+ * to rearrange positions only while keeping each part's orientation unchanged.
  */
 export function buildSheetMirrorPatch(
   sheet: Sheet,
@@ -27,6 +33,7 @@ export function buildSheetMirrorPatch(
   options: SheetMirrorOptions = {},
 ): SheetMirrorResult {
   const locked = options.lockedInstanceKeys;
+  const flipFlags = options.flipPartFlags !== false;
   const useW = Math.max(0, sheet.sheetW - 2 * marginMm);
   const useH = Math.max(0, sheet.sheetH - 2 * marginMm);
   const patch: ManualSheetPlacementMap = {};
@@ -46,8 +53,8 @@ export function buildSheetMirrorPatch(
     const deg = effectiveRotDeg(p);
     const nextX = axis === "x" ? useW - p.x - p.w : p.x;
     const nextY = axis === "y" ? useH - p.y - p.h : p.y;
-    const nextMX = axis === "x" ? !p.mirrorX : Boolean(p.mirrorX);
-    const nextMY = axis === "y" ? !p.mirrorY : Boolean(p.mirrorY);
+    const nextMX = flipFlags && axis === "x" ? !p.mirrorX : Boolean(p.mirrorX);
+    const nextMY = flipFlags && axis === "y" ? !p.mirrorY : Boolean(p.mirrorY);
     patch[p.instanceKey] = {
       sheetIndex: sheet.index,
       x: round1(nextX),

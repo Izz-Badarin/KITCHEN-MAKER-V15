@@ -36,6 +36,15 @@ import { ThreeCanvas } from "../components/ThreeCanvas";
 import { CabinetMaterialStudio } from "../components/CabinetMaterialStudio";
 import { emitToast } from "../lib/toast";
 import { resolvePlanMove, type PlanBox, type RoomBounds } from "../lib/cabinetCollision";
+import {
+  applyGridArrangeToCabinets,
+  filterCabinetsForView,
+  getCabinetGroups,
+  type GridArrangeOptions,
+  type ViewGroupFilter,
+} from "../lib/cabinetGroups";
+import { ViewGroupFilterBar } from "../components/ViewGroupFilterBar";
+import { ArrangeGridPopover } from "../components/ArrangeGridPopover";
 
 /* Room & Plan View — multi-wall architectural floor plan, countertops, fillers, 90° rotation & optional 3D preview. */
 const SCALE = 0.12;
@@ -102,6 +111,10 @@ export function PlanTab({
   selectedId = null,
   onSelectCabinet,
   onDropCatalogPreset,
+  onToggleGroupVisible,
+  onSetAllGroupsVisible,
+  viewGroupFilter = "all",
+  onChangeViewGroupFilter,
 }: {
   cabinets: Cabinet[];
   settings: Settings;
@@ -114,6 +127,10 @@ export function PlanTab({
   selectedId?: string | null;
   onSelectCabinet?: (id: string) => void;
   onDropCatalogPreset?: (payload: CatalogDragPayload) => void;
+  onToggleGroupVisible?: (groupId: string) => void;
+  onSetAllGroupsVisible?: (visible: boolean) => void;
+  viewGroupFilter?: ViewGroupFilter;
+  onChangeViewGroupFilter?: (next: ViewGroupFilter) => void;
 }) {
   const [zoom, setZoom] = useState(1);
   const [show3DPreview, setShow3DPreview] = useState(false);
@@ -151,9 +168,35 @@ export function PlanTab({
     }));
   };
 
+  const projectGroups = useMemo(() => getCabinetGroups(project), [project]);
+  const visibleCabinets = useMemo(
+    () => filterCabinetsForView(cabinets, project?.cabinetGroups, viewGroupFilter),
+    [cabinets, project?.cabinetGroups, viewGroupFilter],
+  );
+  const viewScopeLabel = useMemo(() => {
+    if (viewGroupFilter === "all") return "visible cabinets";
+    if (viewGroupFilter === "__ungrouped__") return "Ungrouped";
+    return projectGroups.find((g) => g.id === viewGroupFilter)?.name ?? "selected group";
+  }, [viewGroupFilter, projectGroups]);
+
+  const handleArrangeGrid = (options: GridArrangeOptions) => {
+    const targetIds = new Set(visibleCabinets.map((c) => c.id));
+    if (targetIds.size === 0) return;
+    let arrangedMeta = { rows: 0, cols: 0, count: 0 };
+    setCabinets((cs) => {
+      const res = applyGridArrangeToCabinets(cs, targetIds, options);
+      arrangedMeta = { rows: res.rows, cols: res.cols, count: res.count };
+      return res.cabinets;
+    });
+    emitToast(
+      `Arranged ${arrangedMeta.count} cabinet${arrangedMeta.count === 1 ? "" : "s"} in ${arrangedMeta.rows}×${arrangedMeta.cols} grid.`,
+      "ok",
+    );
+  };
+
   const planPos = useMemo(() => {
     let auto = 0;
-    return cabinets.map((c) => {
+    return visibleCabinets.map((c) => {
       const fp = cabFootprint(c);
       const x = c.plan ? c.plan.x : c.layout ? c.layout.x : auto;
       auto += fp.w + 40;
@@ -166,7 +209,7 @@ export function PlanTab({
         rotDeg: fp.rotDeg,
       };
     });
-  }, [cabinets]);
+  }, [visibleCabinets]);
 
   const panelPlan = useMemo(() => {
     const right = planPos.length ? Math.max(...planPos.map((p) => p.x + p.w)) : 0;
@@ -787,11 +830,26 @@ export function PlanTab({
           >
             <RotateCcw size={12} /> Reset
           </Btn>
+          <ArrangeGridPopover
+            targetCount={visibleCabinets.length}
+            scopeLabel={viewScopeLabel}
+            onApply={handleArrangeGrid}
+          />
           <Btn size="sm" variant="ok" onClick={exportSvg}>
             <Download size={12} /> SVG
           </Btn>
         </div>
       </div>
+
+      <ViewGroupFilterBar
+        cabinets={cabinets}
+        visibleCount={visibleCabinets.length}
+        groups={projectGroups}
+        viewGroupFilter={viewGroupFilter}
+        onChangeViewGroupFilter={onChangeViewGroupFilter}
+        onToggleGroupVisible={onToggleGroupVisible}
+        onSetAllGroupsVisible={onSetAllGroupsVisible}
+      />
 
       {/* Docked Room automation & architectural toggles bar */}
       <div className="shrink-0 flex flex-wrap items-center gap-1.5 border-b border-slate-200 dark:border-white/[0.08] bg-slate-50/90 dark:bg-[#09111e] px-3 py-1.5 text-[11px]">
@@ -916,6 +974,21 @@ export function PlanTab({
               </span>
             ))}
           </div>
+          {viewGroupFilter !== "all" && visibleCabinets.length === 0 && (
+            <div className="pointer-events-auto absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-slate-50/80 dark:bg-[#09121e]/80 backdrop-blur-[1px] p-4 text-center">
+              <div className="text-[12.5px] font-semibold text-ink-200">
+                No cabinets in {viewScopeLabel}
+              </div>
+              <div className="text-[11px] text-ink-400">
+                Other groups are hidden from view only. Manufacturing exports still include the full project.
+              </div>
+              {onChangeViewGroupFilter && (
+                <Btn size="sm" variant="primary" onClick={() => onChangeViewGroupFilter("all")}>
+                  Show All Groups
+                </Btn>
+              )}
+            </div>
+          )}
           <svg width={W} height={H} style={{ display: "block" }} onPointerDown={() => setSelId(null)}>
             {/* Architectural room walls */}
             {room.walls.map((w) => {

@@ -214,7 +214,9 @@ function pathsForGroove(part: Part, grooveIndex: number, toolRadius: number, ste
   const toolDiameter = toolRadius * 2;
   if (groove.width < toolDiameter - 1e-6) return [];
 
-  const laneSpacing = Math.max(0.25, toolDiameter * Math.min(stepOverPercent, DEFAULT_CLEARANCE_STEPOVER_PERCENT) / 100);
+  const crossSpan = Math.max(0, groove.width - toolDiameter);
+  const maxSafeStepover = toolDiameter * 0.75;
+  const laneSpacing = Math.max(0.25, Math.min(toolDiameter * Math.min(stepOverPercent, DEFAULT_CLEARANCE_STEPOVER_PERCENT) / 100, maxSafeStepover));
   const centerX = (groove.x1 + groove.x2) / 2;
   const centerY = (groove.y1 + groove.y2) / 2;
 
@@ -241,8 +243,25 @@ function pathsForGroove(part: Part, grooveIndex: number, toolRadius: number, ste
     }];
   }
 
-  // ArtCAM 2018 Offset Area Clearance: concentric inward rings emitted INSIDE-OUT,
-  // ending with a clean finish pass on the exact groove pocket boundary.
+  // Standard two-wall groove (positive floor overlap: grooveWidth < 2 * toolDiameter - 0.1):
+  // One closed 4-move rectangular loop completely clears the floor because the two
+  // opposing passes overlap by > 0.1mm — no redundant center spine.
+  if (crossSpan < toolDiameter - 0.1) {
+    return [{
+      id: `groove-${grooveIndex}-pass-1`,
+      kind: "groove",
+      points: [
+        [maxX, maxY],
+        [minX, maxY],
+        [minX, minY],
+        [maxX, minY],
+      ],
+      closed: true,
+    }];
+  }
+
+  // Wide groove (grooveWidth >= 2 * toolDiameter - 0.1): concentric inward rings emitted INSIDE-OUT,
+  // ending with the exact closed rectangular finish pass on the groove pocket boundary.
   const rings: { points: [number, number][]; closed: boolean }[] = [];
   let inset = 0;
   for (let guard = 0; guard < 200; guard++) {
@@ -251,7 +270,6 @@ function pathsForGroove(part: Part, grooveIndex: number, toolRadius: number, ste
     const b = minY + inset;
     const t = maxY - inset;
     if (r - l <= 0.05 || t - b <= 0.05) {
-      // Final collapsed center spine pass inside the pocket
       if (horizontal && r > l + 0.01) {
         const my = (minY + maxY) / 2;
         rings.push({ points: [[l, my], [r, my]], closed: false });
@@ -374,15 +392,15 @@ export function generateToolpaths(
     const holeTool = assignedHoleTool;
     const effectiveHoleDia = Math.max(holeTool.diameter, hole.dia + holeDiameterOffsetMm);
     const pathRadius = (effectiveHoleDia - holeTool.diameter) / 2;
-    if (pathRadius > 0.1) {
-      const laneSpacing = holeTool.diameter * stepoverPercent(holeTool) / 100;
+    if (pathRadius > 0.05) {
+      const laneSpacing = Math.max(0.25, Math.min(holeTool.diameter * stepoverPercent(holeTool) / 100, holeTool.diameter * 0.75));
       const radii: number[] = [];
-      for (let radius = pathRadius; radius > 0.1; radius -= laneSpacing) {
+      for (let radius = pathRadius; radius > 0.05; radius -= laneSpacing) {
         radii.push(radius);
       }
-      // ArtCAM 2018 Offset Area Clearance: clear center core first, then step outward
-      // from the innermost ring to the exact perimeter finish ring.
-      if (atcTooling || radii.length === 0 || pathRadius > holeTool.diameter / 2) {
+      // Clear center core first only when the hole exceeds 2× tool diameter (prevents a loose center slug).
+      // For holes <= 2× tool diameter (e.g. Ø4.9–Ø8mm on a 4mm slot drill), a single circular orbit clears 100%.
+      if (pathRadius > holeTool.diameter / 2) {
         paths.push({
           id: `hole-${index}-center`,
           kind: "hole",
@@ -396,7 +414,8 @@ export function generateToolpaths(
         });
       }
       const insideOutRadii = radii.reverse();
-      insideOutRadii.forEach((radius, idx) => {
+      const emitRings = pathRadius > holeTool.diameter / 2 ? insideOutRadii : [pathRadius];
+      emitRings.forEach((radius, idx) => {
         paths.push({
           id: `hole-${index}-ring-${idx + 1}`,
           kind: "hole",

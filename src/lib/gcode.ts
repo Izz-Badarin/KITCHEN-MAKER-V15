@@ -1492,8 +1492,36 @@ function renderProgram(
       const totalPasses = schedule.length;
       const emittedSubComments = new Set<string>([leadPath.id]);
 
+      const machToSheet = ([mx, my]: [number, number]): [number, number] => [
+        stockLeft + (setup.origin.includes("right") ? setup.stockWidth - mx : mx),
+        stockBottom + (setup.origin.includes("top") ? setup.stockHeight - my : my),
+      ];
+      const isSyntecQuadHole = (candidate: Toolpath) =>
+        isSyntec && candidate.kind === "hole" && Boolean(candidate.center) && candidate.radius != null && candidate.radius > 0;
+      const syntecHoleQuadWaypoints = (centerMach: [number, number], radius: number): [number, number][] => {
+        const startPt: [number, number] = [
+          centerMach[0] - radius * Math.SQRT1_2,
+          centerMach[1] - radius * Math.SQRT1_2,
+        ];
+        return [
+          startPt, // ~225° entry lead-in
+          [centerMach[0], centerMach[1] - radius], // 270° bottom
+          [centerMach[0] + radius, centerMach[1]], // 0° right
+          [centerMach[0], centerMach[1] + radius], // 90° top
+          [centerMach[0] - radius, centerMach[1]], // 180° left
+          startPt, // overlap back to ~225° to eliminate witness nib
+        ];
+      };
+
       // Entry rapid at safe Z happens ONCE for the entire feature.
-      const entrySheetPt = singleEntry.rawSheetPts[0];
+      const entrySheetPt: [number, number] = isSyntecQuadHole(singleEntry.subPath)
+        ? machToSheet(
+            syntecHoleQuadWaypoints(
+              xyAtOrigin(singleEntry.subPath.center!, setup, stockLeft, stockBottom),
+              singleEntry.subPath.radius!,
+            )[0],
+          )
+        : singleEntry.rawSheetPts[0];
       const entryMachPt = xyAtOrigin(entrySheetPt, setup, stockLeft, stockBottom);
       const lEntryClear = emitLine(`G0 Z${clearanceZ}`);
       recordMove(lEntryClear, {
@@ -1536,8 +1564,11 @@ function renderProgram(
           const sheetPassPts = useTabs ? distances.map((distance) => pointAtDistance(rawSheetPts, distance)) : rawSheetPts;
           const xy = sheetPassPts.map((point) => xyAtOrigin(point, setup, stockLeft, stockBottom));
 
-          const startSheet = sheetPassPts[0];
-          const startMach = xy[0];
+          const quadHoleMode = isSyntecQuadHole(path) && !useTabs;
+          const quadCenterMach = quadHoleMode ? xyAtOrigin(path.center!, setup, stockLeft, stockBottom) : undefined;
+          const quadWaypoints = quadHoleMode && quadCenterMach ? syntecHoleQuadWaypoints(quadCenterMach, path.radius!) : undefined;
+          const startMach = quadWaypoints ? quadWaypoints[0] : xy[0];
+          const startSheet = quadWaypoints ? machToSheet(quadWaypoints[0]) : sheetPassPts[0];
           const isDirectDrill = path.kind === "hole" && path.radius === 0;
           const useArc = useArcForAllPosts && path.center && path.radius != null && path.radius > 0 && !useTabs;
 
@@ -1574,15 +1605,68 @@ function renderProgram(
 
           // Use helical/line ramp on initial entry into the feature; subsequent rings step over
           // flat at cut depth and subsequent Z layers plunge directly inside the cleared region.
-          const useRampHere = rampEnabled && (!isMultiRing || (passIdx === 0 && subIdx === 0));
+          // Syntec drawer-side groove closed loops and G3 quadrant holes plunge cleanly to cut Z.
+          const isSyntecClosedDrawerGroove =
+            isSyntec && path.kind === "groove" && path.stage === "groove" && path.closed;
+          const useRampHere =
+            rampEnabled &&
+            !quadHoleMode &&
+            !isSyntecClosedDrawerGroove &&
+            (!isMultiRing || (passIdx === 0 && subIdx === 0));
 
           if (useArc) {
             const centerSheet = path.center!;
-            const center = xyAtOrigin(centerSheet, setup, stockLeft, stockBottom);
+            const center = quadCenterMach ?? xyAtOrigin(centerSheet, setup, stockLeft, stockBottom);
+            const originMirrors = setup.origin.includes("right") !== setup.origin.includes("top");
+
+            if (quadHoleMode && quadWaypoints) {
+              // Syntec CCW G3 quadrant circular interpolation with incremental I/J and lead-in overlap
+              const sheetClockwise = originMirrors; // machine-space CCW (false) flips to CW when mirrored
+              if (Math.abs(lastToolDepth - passDepth) > 1e-5 || (passIdx === 0 && subIdx === 0)) {
+                const lPlunge = emitLine(`G1 Z${cutZ} F${plungeFeedStr}`);
+                recordMove(lPlunge, {
+                  kind: "plunge", operationKind: path.kind, operationId: path.id,
+                  toolNumber, toolDiameter: path.toolDiameter, passNumber, totalPasses,
+                  to: [startSheet[0], startSheet[1], -passDepth], feedRate: tool.plungeRate,
+                });
+              }
+              for (let qIdx = 1; qIdx < quadWaypoints.length; qIdx++) {
+                const prevMach = quadWaypoints[qIdx - 1];
+                const nextMach = quadWaypoints[qIdx];
+                const qi = center[0] - prevMach[0];
+                const qj = center[1] - prevMach[1];
+                const feedSuffix = qIdx === 1 ? ` F${cutFeedStr}` : "";
+                const lQuad = emitLine(
+                  `G3 X${format(nextMach[0])} Y${format(nextMach[1])} I${format(qi)} J${format(qj)}${feedSuffix}`,
+                );
+                emitArcSubMoves(
+                  lQuad,
+                  centerSheet,
+                  machToSheet(prevMach),
+                  machToSheet(nextMach),
+                  -passDepth,
+                  -passDepth,
+                  sheetClockwise,
+                  path.kind,
+                  path.id,
+                  toolNumber,
+                  path.toolDiameter,
+                  passNumber,
+                  totalPasses,
+                  tool.feedRate,
+                );
+              }
+              lastToolX = startSheet[0];
+              lastToolY = startSheet[1];
+              lastToolDepth = passDepth;
+              lastOpKind = path.kind;
+              lastOpId = path.id;
+              continue;
+            }
+
             const start = xy[0];
             const oppositeSheet: [number, number] = [centerSheet[0] - path.radius!, centerSheet[1]];
             const opposite = xyAtOrigin(oppositeSheet, setup, stockLeft, stockBottom);
-            const originMirrors = setup.origin.includes("right") !== setup.origin.includes("top");
             const clockwise = path.kind !== "profile";
             const sheetClockwise = originMirrors ? !clockwise : clockwise;
             const motion = clockwise ? "G2" : "G3";
@@ -1796,6 +1880,9 @@ function renderProgram(
             });
           }
 
+          let modalMoveX = startMach[0];
+          let modalMoveY = startMach[1];
+          let modalMoveZ = -passDepth;
           for (let index = 1; index < xy.length; index++) {
             const point = xy[index];
             const sPt = sheetPassPts[index];
@@ -1804,7 +1891,25 @@ function renderProgram(
             const z = inTab
               ? -Math.max(0, passDepth - options.tabThickness)
               : -passDepth;
-            if (isSyntec || isArtcamReference || isBottomReferenced) {
+            if (isSyntecClosedDrawerGroove) {
+              const xChanged = Math.abs(point[0] - modalMoveX) > 1e-5;
+              const yChanged = Math.abs(point[1] - modalMoveY) > 1e-5;
+              const zChanged = Math.abs(z - modalMoveZ) > 1e-5;
+              const parts: string[] = [];
+              if (xChanged) parts.push(`X${artcamNumber(point[0])}`);
+              if (yChanged) parts.push(`Y${artcamNumber(point[1])}`);
+              if (zChanged) parts.push(`Z${zCoord(z)}`);
+              const body = parts.length ? parts.join(" ") : `X${artcamNumber(point[0])} Y${artcamNumber(point[1])}`;
+              const lc = emitLine(index === 1 ? `G1 ${body} F${cutFeedStr}` : ` ${body}`);
+              recordMove(lc, {
+                kind: "cut", operationKind: path.kind, operationId: path.id,
+                toolNumber, toolDiameter: path.toolDiameter, passNumber, totalPasses,
+                to: [sPt[0], sPt[1], z], feedRate: tool.feedRate,
+              });
+              modalMoveX = point[0];
+              modalMoveY = point[1];
+              modalMoveZ = z;
+            } else if (isSyntec || isArtcamReference || isBottomReferenced) {
               const move = `X${artcamNumber(point[0])} Y${artcamNumber(point[1])} Z${zCoord(z)}`;
               const lc = emitLine(isSyntec && index > 1 ? move : `G1 ${move} F${cutFeedStr}`);
               recordMove(lc, {

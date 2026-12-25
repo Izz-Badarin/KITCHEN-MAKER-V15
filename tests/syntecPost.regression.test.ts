@@ -533,7 +533,7 @@ for (const [mat, thk] of [["plywood", 16.5], ["mdf", 19], ["back", 5]] as const)
   );
   assert.deepEqual(out.issues, [], `${mat} ${thk}mm bottom-Z0 Syntec program builds cleanly`);
   assert.ok(out.program.includes("Z0.0000"), `${mat} ${thk}mm bottom-Z0 cuts down to spoilerboard Z0.0000`);
-  assert.ok(out.program.includes("T2\n") && out.program.includes("G2 ") && out.program.includes("G0 Z120.0000"), `${mat} uses T2, clockwise G2 internal arc, and Z120 park`);
+  assert.ok(out.program.includes("T2\n") && out.program.includes("G3 ") && out.program.includes("G0 Z120.0000"), `${mat} uses T2, CCW G3 quadrant hole arc, and Z120 park`);
   assert.ok(!out.program.includes("Z2.0000"), `${mat} final through-cut runs continuously at Z0.0000 with zero bridges`);
 }
 
@@ -1297,8 +1297,8 @@ const allRulesPart: Part = {
     { x: 40, y: 80, dia: 4.9, depth: 12, kind: "shelf" }, // <= 6mm -> T2 (4mm)
     { x: 40, y: 120, dia: 4.9, depth: 12, kind: "slide" }, // <= 6mm -> T2 (4mm)
     { x: 40, y: 160, dia: 6, depth: 18, kind: "through" }, // <= 6mm -> T2 (4mm)
-    { x: 40, y: 210, dia: 8, depth: 12, kind: "hinge-screw" }, // >6 & <=12 (MDF hinge bore) -> T6 (6mm)
-    { x: 40, y: 260, dia: 10, depth: 12, kind: "fitting" }, // >6 & <=12 -> T6 (6mm)
+    { x: 40, y: 210, dia: 8, depth: 12, kind: "hinge-screw" }, // 4–10mm -> T2 (4mm)
+    { x: 40, y: 260, dia: 10, depth: 12, kind: "fitting" }, // 4–10mm -> T2 (4mm)
     { x: 40, y: 340, dia: 35, depth: 12, kind: "hinge" }, // Ø35mm hinge cup -> T15 (drill)
   ],
   grooves: [
@@ -1315,8 +1315,8 @@ const opsCut6 = recognizePartOperations(allRulesPart, qarnawiCut6, DEFAULT_SETTI
 assert.equal(opsCut6.find((o) => o.label.includes("Ø4.02"))?.toolNumber, 2, "Ø4.02 hole -> T2 (4mm)");
 assert.equal(opsCut6.find((o) => o.label.includes("Shelf Pin Ø4.9"))?.toolNumber, 2, "Ø4.9 shelf hole -> T2 (4mm)");
 assert.equal(opsCut6.find((o) => o.label.includes("Through Bore Ø6"))?.toolNumber, 2, "Ø6 hole -> T2 (4mm)");
-assert.equal(opsCut6.find((o) => o.label.includes("Hinge Screw Ø8"))?.toolNumber, 6, "Ø8 MDF hinge bore -> T6 (6mm)");
-assert.equal(opsCut6.find((o) => o.label.includes("Fitting Ø10"))?.toolNumber, 6, "Ø10 hole -> T6 (6mm)");
+assert.equal(opsCut6.find((o) => o.label.includes("Hinge Screw Ø8"))?.toolNumber, 2, "Ø8 MDF hinge bore (4–10mm) -> T2 (4mm)");
+assert.equal(opsCut6.find((o) => o.label.includes("Fitting Ø10"))?.toolNumber, 2, "Ø10 hole (4–10mm) -> T2 (4mm)");
 assert.equal(opsCut6.find((o) => o.type === "drill-hinge")?.toolNumber, 15, "Ø35 hinge cup -> T15 (35mm drill)");
 assert.equal(opsCut6.find((o) => o.label.includes("Drawer Groove"))?.toolNumber, 2, "5.7mm drawer groove -> T2 (4mm)");
 assert.equal(opsCut6.find((o) => o.label.includes("Back Groove (5mm)"))?.toolNumber, 2, "5mm back groove -> T2 (4mm)");
@@ -1378,6 +1378,92 @@ assert.deepEqual(
   `12-tool fallback should sequence T4 -> T7 -> T6, got: ${phase12.phases.map((p) => `T${p.toolNumber}`).join(" -> ")}`,
 );
 
+// 13. Syntec G3 CCW quadrant holes (4–10mm on active 4mm slot drill, Ø35 separate) & closed 4-move drawer-side groove clearing
+const refUpgradeProfile = {
+  ...createIzzat12ToolPreset(),
+  activeDrillToolNumber: 0,
+  activeCutToolNumber: 4,
+  tools: createIzzat12ToolPreset().tools.map((t) =>
+    t.toolNumber === 4 ? { ...t, maxStepDown: 18 } : t,
+  ),
+};
+const refUpgradePart: Part = {
+  ...mixedPart,
+  name: "RefUpgradePanel",
+  w: 800,
+  h: 600,
+  thickness: 16.5,
+  holes: [
+    { x: 671.51, y: 200.0, dia: 6, depth: 12, kind: "shelf" }, // r=1.0, Z4.5000, 5 G3 arcs
+    { x: 100.0, y: 100.0, dia: 4, depth: 12, kind: "shelf" }, // exact 4mm -> direct plunge, 0 G3 arcs
+    { x: 200.0, y: 100.0, dia: 10, depth: 12, kind: "fitting" }, // >2x4mm -> center clear + outer G3 quad
+    { x: 320.0, y: 100.0, dia: 35, depth: 12, kind: "hinge" }, // separate T7 hinge boring drill
+  ],
+  grooves: [
+    { x1: 7.0, y1: 210.15, x2: 502.0, y2: 210.15, width: 5.7, kind: "drawer" }, // horizontal 5.7mm -> 1.7mm stepover, 1 closed loop
+    { x1: 688.66, y1: 100.0, x2: 688.66, y2: 500.0, width: 5.7, kind: "drawer" }, // vertical 5.7mm -> 1.7mm stepover, 1 closed loop
+    { x1: 50.0, y1: 420.0, x2: 450.0, y2: 420.0, width: 14.0, kind: "back-groove" }, // wide 14mm groove (>2x6mm T6) -> multi-pass inside-out
+  ],
+  cutouts: [],
+};
+const refUpgradePaths = generateToolpaths(refUpgradePart, refUpgradeProfile);
+assert.equal(refUpgradePaths.filter((p) => p.id.startsWith("hole-0")).length, 1, "Ø6mm hole on 4mm slot drill uses 1 G3 quadrant orbit (no redundant center plunge)");
+assert.equal(refUpgradePaths.find((p) => p.id === "hole-0-ring-1")?.radius, 1, "Ø6mm hole orbit radius is (6 - 4)/2 = 1.0mm");
+assert.equal(refUpgradePaths.find((p) => p.id === "hole-1")?.radius, 0, "exact Ø4mm hole uses direct plunge with zero radius");
+assert.ok(refUpgradePaths.some((p) => p.id === "hole-2-center"), "Ø10mm hole (>2x4mm) clears center core before outer orbit to prevent loose slug");
+assert.ok(refUpgradePaths.filter((p) => p.id.startsWith("hole-2")).every((p) => p.toolNumber === 4), "Ø10mm hole routes to T4 (4mm slot drill)");
+assert.equal(refUpgradePaths.find((p) => p.id === "hole-3")?.toolNumber, 7, "Ø35mm hinge cup stays strictly separate on T7 (12-tool Izzat)");
+assert.equal(refUpgradePaths.filter((p) => p.id.startsWith("groove-0-pass-")).length, 1, "horizontal 5.7mm drawer groove emits exactly 1 closed loop (no center spine)");
+assert.equal(refUpgradePaths.filter((p) => p.id.startsWith("groove-1-pass-")).length, 1, "vertical 5.7mm drawer groove emits exactly 1 closed loop (no center spine)");
+assert.ok(refUpgradePaths.filter((p) => p.id.startsWith("groove-2-pass-")).length >= 2, "wide 14mm groove (>2x6mm T6) emits multi-pass inside-out clearing");
+
+const refSheet: Sheet = {
+  index: 0,
+  key: "plywood@16.5@ref",
+  material: "plywood",
+  matId: null,
+  thickness: 16.5,
+  sheetW: 1220,
+  sheetH: 2440,
+  placed: [{ part: refUpgradePart, x: 0, y: 0, w: refUpgradePart.w, h: refUpgradePart.h, rotated: false }],
+  offcuts: [],
+  util: 0.2,
+  usedArea: 480000,
+  strategy: "test",
+};
+const refNc = generateCncSheetProgram(
+  refSheet,
+  refUpgradeProfile,
+  { stockWidth: 1220, stockHeight: 2440, stockThickness: 16.5, safeZ: 70, origin: "bottom-left", clamps: [] },
+  {
+    grooveDepth: 10,
+    tabCount: 4,
+    tabWidth: 10,
+    tabThickness: 2,
+    sheetMargin: 4.1,
+    workOffset: "G54",
+    materialZZero: "bottom",
+    holdDownMode: "none",
+    rampEnabled: true,
+    machineHomeX: 0,
+    machineHomeY: 3050,
+    machineParkZ: 120,
+  },
+);
+assert.deepEqual(refNc.issues, [], "reference Syntec upgrade sheet produces zero errors");
+// Verify exact G3 quadrant I/J lines for Ø6mm hole at (671.51 + 4.1, 200.0 + 4.1) = (675.61, 204.1), r=1.0, Z4.5000 (16.5 - 12.0)
+assert.ok(refNc.program.includes("G1 Z4.5000"), "12mm hole in 16.5mm stock cuts at bottom-referenced Z4.5000");
+assert.ok(refNc.program.includes("G3 X675.6100 Y203.1000 I0.7071 J0.7071"), "G3 lead-in arc arrives at bottom cardinal (675.6100, 203.1000)");
+assert.ok(refNc.program.includes("G3 X676.6100 Y204.1000 I0.0000 J1.0000"), "G3 quadrant 1 (bottom -> right) uses I0.0000 J1.0000");
+assert.ok(refNc.program.includes("G3 X675.6100 Y205.1000 I-1.0000 J0.0000"), "G3 quadrant 2 (right -> top) uses I-1.0000 J0.0000");
+assert.ok(refNc.program.includes("G3 X674.6100 Y204.1000 I0.0000 J-1.0000"), "G3 quadrant 3 (top -> left) uses I0.0000 J-1.0000");
+assert.ok(refNc.program.includes("G3 X674.9029 Y203.3929 I1.0000 J0.0000"), "G3 quadrant 4 overlaps back to entry start (674.9029, 203.3929)");
+// Verify closed rectangular drawer-side groove depth Z6.5000 (16.5 - 10.0) and modal 1.7000mm stepover (+4.1mm sheetMargin)
+assert.ok(refNc.program.includes("G1 Z6.5000"), "10mm drawer groove in 16.5mm stock plunges directly to Z6.5000 even when rampEnabled is true");
+assert.ok(refNc.program.includes("G0 X504.1000 Y215.1000") && refNc.program.includes(" Y213.4000"), "horizontal 5.7mm drawer groove steps over 1.7000mm (215.1000 -> 213.4000)");
+assert.ok(refNc.program.includes("G0 X693.6100 Y502.1000") && refNc.program.includes("X691.9100"), "vertical 5.7mm drawer groove steps over 1.7000mm (693.6100 -> 691.9100)");
+// Verify exact Syntec safety headers/park preserved
+assert.ok(refNc.program.includes("G0 Z70.0000") && refNc.program.includes("G0 Z120.0000") && refNc.program.includes("G0 X0.0000 Y3050.0000"), "active profile Safe Z 70, Park Z 120, Home X0 Y3050 are preserved");
+assert.ok(!refNc.program.includes("M6") && !refNc.program.includes("G21") && !refNc.program.includes("%"), "Syntec output contains no M6, G21, or %");
+
 console.log("syntecPost.regression.test.ts: ALL PASSED");
-
-

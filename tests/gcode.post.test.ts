@@ -521,7 +521,7 @@ const drawerSideSheet: Sheet = {
   placed: [{ part: drawerSide, x: 0, y: 0, w: drawerSide.w, h: drawerSide.h, rotated: false }],
 };
 const drawerPartGrooves = generateToolpaths(drawerSide, syntecProfile).filter((path) => path.kind === "groove");
-assert.equal(drawerPartGrooves.length, 2, "the 4mm T4 cutter clears the 5.7mm drawer groove with an inside-out ArtCAM area-clearance pocket");
+assert.equal(drawerPartGrooves.length, 1, "the 4mm T4 cutter clears the 5.7mm drawer groove in one closed 4-move rectangular loop with auto 1.7mm stepover");
 assert.equal(drawerPartGrooves[drawerPartGrooves.length - 1]?.closed, true, "outer drawer groove pass closes cleanly on the pocket boundary");
 assert.ok(drawerPartGrooves.every((path) => path.toolNumber === 4 && (path.points?.[0][0] ?? 0) > drawerSide.grooves[0].x1),
   "part-level paths use T4 without extending the modeled groove beyond the part");
@@ -813,13 +813,13 @@ assert.ok(syntecWithG61.program.includes("G90 G80 G54\nG61\nT4\n"), "Syntec outp
 assert.ok(!syntec.program.includes("T5\n"), "Syntec ATC stays on T4 for holes, drawer slots, drawer grooves, and profile without switching to T5");
 assert.ok(syntec.program.includes("Z4.5000") && syntec.program.includes("Z6.5000"), "Syntec output uses positive bottom-referenced depth coordinates");
 assert.ok(!syntec.program.includes("T4 M6") && !syntec.program.includes("T0 M6") && !syntec.program.includes("T2 M6"), "Syntec output never emits unsupported M6 or invented tool changes");
-assert.ok(syntec.program.includes("G2 X") && syntec.program.includes(" I") && syntec.program.includes(" J"), "Syntec post emits internal circular holes as clockwise G2 I/J arcs");
+assert.ok(syntec.program.includes("G3 X") && syntec.program.includes(" I") && syntec.program.includes(" J"), "Syntec post emits internal circular holes as CCW G3 quadrant I/J arcs");
 assert.ok(!syntec.program.includes("G21") && !syntec.program.endsWith("%") && syntec.program.endsWith("G0 Z120.0000\nG0 X0.0000 Y3050.0000\nM5\nM30"), "Syntec output follows the post's unit/header and configured park/home ending");
 assert.ok(generateCncProgram(syntecPart, syntecProfile, { ...syntecSetup, safeZ: 10 }, options).issues.some((issue) => issue.includes("safe Z must be above")), "Syntec output blocks a clearance below the stock top");
 assert.ok(generateCncProgram(syntecPart, syntecProfile, syntecSetup, { ...options, machineParkZ: 16.5 }).issues.some((issue) => issue.includes("park Z must be a finite value above the stock thickness")), "Syntec output blocks a park height that does not clear the stock");
 assert.ok(generateCncProgram(syntecPart, syntecProfile, syntecSetup, { ...options, machineHomeX: Number.NaN }).issues.some((issue) => issue.includes("home X and Y coordinates must be finite")), "Syntec output rejects invalid machine-home coordinates");
 const mirroredSyntec = generateCncProgram(syntecPart, syntecProfile, { ...syntecSetup, origin: "top-left" }, options);
-assert.ok(mirroredSyntec.program.includes("G2 X"), "internal arcs keep the conventional clockwise direction with mirrored work origins");
+assert.ok(mirroredSyntec.program.includes("G3 X"), "Syntec hole arcs emit CCW G3 quadrant moves in machine coordinates even with mirrored work origins");
 assert.ok(mirroredSyntec.program.includes("(Cut direction: conventional; external profiles CCW, internal contours CW)"), "program documents its conventional milling direction");
 assert.equal(cncProgramExtension("syntec-atc"), ".TXT", "Syntec export uses the requested TXT extension");
 assert.equal(cncProgramFormatLabel("syntec-atc"), "Syntec-MM-Arcs-ATC (*.TXT)", "Syntec format label matches the machine format");

@@ -64,6 +64,15 @@ import {
   buildRoomLayoutPreset,
   ROOM_LAYOUT_PRESETS,
 } from "../lib/workshopOps";
+import {
+  applyGridArrangeToCabinets,
+  filterCabinetsForView,
+  getCabinetGroups,
+  type GridArrangeOptions,
+  type ViewGroupFilter,
+} from "../lib/cabinetGroups";
+import { ViewGroupFilterBar } from "../components/ViewGroupFilterBar";
+import { ArrangeGridPopover } from "../components/ArrangeGridPopover";
 import type { CabinetViewer } from "../three/scene";
 import { RoomPlan2DCanvas } from "../components/room/RoomPlan2DCanvas";
 import { RoomLeftPanel } from "../components/room/RoomLeftPanel";
@@ -101,6 +110,10 @@ export function RoomPlannerTab({
   onDropCatalogPreset,
   onNavigateToManufacturing,
   customers = [],
+  onToggleGroupVisible,
+  onSetAllGroupsVisible,
+  viewGroupFilter = "all",
+  onChangeViewGroupFilter,
 }: {
   cabinets: Cabinet[];
   settings: Settings;
@@ -114,6 +127,10 @@ export function RoomPlannerTab({
   onDropCatalogPreset: (payload: CatalogDragPayload) => void;
   onNavigateToManufacturing?: () => void;
   customers?: Customer[];
+  onToggleGroupVisible?: (groupId: string) => void;
+  onSetAllGroupsVisible?: (visible: boolean) => void;
+  viewGroupFilter?: ViewGroupFilter;
+  onChangeViewGroupFilter?: (next: ViewGroupFilter) => void;
 }) {
   const viewer = useRef<CabinetViewer | null>(null);
   const room = useMemo(() => migrateRoomConfig(project.room), [project.room]);
@@ -472,17 +489,48 @@ export function RoomPlannerTab({
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [commitRoom, confirmAutoArrange, handleDeleteCabinetDirect, handleRedo, handleSelect, handleUndo, lightboxPng, quickRoomOpen, selection, snapPopoverOpen, tool]);
 
-  // 3D Cabinets payload preserving wall elevation Y
+  const projectGroups = useMemo(() => getCabinetGroups(project), [project]);
+  const visibleCabinets = useMemo(
+    () => filterCabinetsForView(cabinets, project.cabinetGroups, viewGroupFilter),
+    [cabinets, project.cabinetGroups, viewGroupFilter],
+  );
+  const viewScopeLabel = useMemo(() => {
+    if (viewGroupFilter === "all") return "visible cabinets";
+    if (viewGroupFilter === "__ungrouped__") return "Ungrouped";
+    return projectGroups.find((g) => g.id === viewGroupFilter)?.name ?? "selected group";
+  }, [viewGroupFilter, projectGroups]);
+
+  const handleArrangeGrid = (options: GridArrangeOptions) => {
+    const targetIds = new Set(visibleCabinets.map((c) => c.id));
+    if (targetIds.size === 0) return;
+    const minWallX = room.walls.length ? Math.min(...room.walls.flatMap((w) => [w.x1, w.x2])) : 0;
+    const minWallZ = room.walls.length ? Math.min(...room.walls.flatMap((w) => [w.y1, w.y2])) : 0;
+    const res = applyGridArrangeToCabinets(cabinets, targetIds, {
+      ...options,
+      startX: Math.round(minWallX + 120),
+      startZ: Math.round(minWallZ + 120),
+    });
+    commitCabinets(res.cabinets, `Arrange ${viewScopeLabel} on ${res.rows}×${res.cols} grid`);
+    setStatusBanner(
+      `Arranged ${res.count} cabinet${res.count === 1 ? "" : "s"} (${viewScopeLabel}) in a ${res.rows}×${res.cols} grid.`,
+    );
+    emitToast(
+      `Arranged ${res.count} cabinet${res.count === 1 ? "" : "s"} in ${res.rows}×${res.cols} grid.`,
+      "ok",
+    );
+  };
+
+  // 3D Cabinets payload preserving wall elevation Y (filtered for view only)
   const roomCabinets = useMemo(
     () =>
-      cabinets.map((cabinet) => ({
+      visibleCabinets.map((cabinet) => ({
         ...cabinet,
         layout: {
           x: cabinet.plan?.x ?? cabinet.layout?.x ?? 0,
           y: cabinet.layout?.y ?? (isWallCabinetType(cabinet.type) ? 1400 : 0),
         },
       })),
-    [cabinets],
+    [visibleCabinets],
   );
 
   const selectedCabinet = useMemo(
@@ -1170,6 +1218,11 @@ export function RoomPlannerTab({
         >
           <FileText size={12} /> Wall Elevations PDF
         </button>
+        <ArrangeGridPopover
+          targetCount={visibleCabinets.length}
+          scopeLabel={viewScopeLabel}
+          onApply={handleArrangeGrid}
+        />
         <button
           type="button"
           className="cad-toolbtn"
@@ -1179,6 +1232,16 @@ export function RoomPlannerTab({
           <LayoutGrid size={12} /> Auto Arrange
         </button>
       </div>
+
+      <ViewGroupFilterBar
+        cabinets={cabinets}
+        visibleCount={visibleCabinets.length}
+        groups={projectGroups}
+        viewGroupFilter={viewGroupFilter}
+        onChangeViewGroupFilter={onChangeViewGroupFilter}
+        onToggleGroupVisible={onToggleGroupVisible}
+        onSetAllGroupsVisible={onSetAllGroupsVisible}
+      />
 
       {/* Confirmation bar for Auto Arrange */}
       {confirmAutoArrange && (
@@ -1237,7 +1300,7 @@ export function RoomPlannerTab({
             >
               <RoomPlan2DCanvas
                 room={room}
-                cabinets={cabinets}
+                cabinets={visibleCabinets}
                 tool={tool}
                 selection={selection}
                 showDimensions={room.showDimensions !== false}
@@ -1254,6 +1317,21 @@ export function RoomPlannerTab({
                 onMeasureReadout={setMeasureReadout}
                 fitTrigger={fitTrigger}
               />
+              {viewGroupFilter !== "all" && visibleCabinets.length === 0 && (
+                <div className="pointer-events-auto absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-slate-50/85 dark:bg-[#09121e]/85 backdrop-blur-[1px] p-4 text-center">
+                  <div className="text-[12.5px] font-semibold text-ink-200">
+                    No cabinets in {viewScopeLabel}
+                  </div>
+                  <div className="text-[11px] text-ink-400">
+                    Other groups are hidden from view only.
+                  </div>
+                  {onChangeViewGroupFilter && (
+                    <Btn size="sm" variant="primary" onClick={() => onChangeViewGroupFilter("all")}>
+                      Show All Groups
+                    </Btn>
+                  )}
+                </div>
+              )}
             </div>
           )}
 

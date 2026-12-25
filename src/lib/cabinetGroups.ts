@@ -260,3 +260,108 @@ export function formatPartCabLabel(part: Pick<Part, "cabName" | "groupName">): s
   if (hasGroupNamePrefix(part.cabName, part.groupName)) return part.cabName;
   return `[${part.groupName}] ${part.cabName}`;
 }
+
+export type ViewGroupFilter = "all" | "__ungrouped__" | string;
+
+export function matchesViewGroupFilter(cab: Cabinet, viewFilter: ViewGroupFilter): boolean {
+  if (!viewFilter || viewFilter === "all") return true;
+  if (viewFilter === "__ungrouped__") return !cab.groupId;
+  return cab.groupId === viewFilter;
+}
+
+/**
+ * Filter cabinets for visual layout/2D/3D/Room views without mutating saved group visibility flags
+ * or affecting manufacturing exports (Cut List, BOM, Nesting, DXF, CNC).
+ */
+export function filterCabinetsForView(
+  cabs: Cabinet[],
+  groups?: CabinetGroup[] | null,
+  viewFilter: ViewGroupFilter = "all",
+): Cabinet[] {
+  if (!viewFilter || viewFilter === "all") {
+    return filterVisibleCabinets(cabs, groups);
+  }
+  return cabs.filter((c) => matchesViewGroupFilter(c, viewFilter));
+}
+
+export interface GridArrangeOptions {
+  columns: number | "auto";
+  gapXMm: number;
+  gapYMm: number;
+  startX?: number;
+  startZ?: number;
+}
+
+function rotatedCabinetFootprint(cab: Cabinet): { w: number; d: number } {
+  const rotDeg = ((cab.plan?.rotDeg ?? 0) % 360 + 360) % 360;
+  const swapped = Math.round(rotDeg / 90) % 2 !== 0;
+  return {
+    w: Math.max(50, swapped ? cab.depth : cab.width),
+    d: Math.max(50, swapped ? cab.width : cab.depth),
+  };
+}
+
+export function resolveGridColumns(count: number, columns: number | "auto"): number {
+  if (count <= 0) return 1;
+  if (columns === "auto") return Math.max(1, Math.ceil(Math.sqrt(count)));
+  return Math.max(1, Math.min(count, Math.round(columns)));
+}
+
+/**
+ * Arrange only the target cabinet IDs into a non-overlapping rows-and-columns grid
+ * while preserving each cabinet's rotation and leaving non-target cabinets untouched.
+ */
+export function applyGridArrangeToCabinets(
+  allCabinets: Cabinet[],
+  targetIds: Set<string>,
+  options: GridArrangeOptions,
+): { cabinets: Cabinet[]; rows: number; cols: number; count: number } {
+  const targets = allCabinets.filter((c) => targetIds.has(c.id));
+  if (targets.length === 0) {
+    return { cabinets: allCabinets, rows: 0, cols: 0, count: 0 };
+  }
+  const cols = resolveGridColumns(targets.length, options.columns);
+  const gapX = Math.max(0, Number.isFinite(options.gapXMm) ? options.gapXMm : 120);
+  const gapY = Math.max(0, Number.isFinite(options.gapYMm) ? options.gapYMm : 250);
+  const startX = Number.isFinite(options.startX) ? Math.round(options.startX!) : 100;
+  const startZ = Number.isFinite(options.startZ) ? Math.round(options.startZ!) : 100;
+
+  const placements = new Map<string, { x: number; z: number }>();
+  const rows = Math.ceil(targets.length / cols);
+  let cursorZ = startZ;
+
+  for (let r = 0; r < rows; r++) {
+    const rowItems = targets.slice(r * cols, (r + 1) * cols);
+    let cursorX = startX;
+    let maxRowD = 0;
+    for (const cab of rowItems) {
+      const fp = rotatedCabinetFootprint(cab);
+      placements.set(cab.id, { x: Math.round(cursorX), z: Math.round(cursorZ) });
+      cursorX += fp.w + gapX;
+      if (fp.d > maxRowD) maxRowD = fp.d;
+    }
+    cursorZ += maxRowD + gapY;
+  }
+
+  const nextCabinets = allCabinets.map((c) => {
+    const pos = placements.get(c.id);
+    if (!pos) return c;
+    const { rotDeg: _keepRot, ...restPlan } = c.plan ?? {};
+    return {
+      ...c,
+      plan: {
+        ...restPlan,
+        x: pos.x,
+        z: pos.z,
+        ...(c.plan?.rotDeg ? { rotDeg: c.plan.rotDeg } : {}),
+      },
+      layout: {
+        x: pos.x,
+        y: c.layout?.y ?? 0,
+      },
+    };
+  });
+
+  return { cabinets: nextCabinets, rows, cols, count: targets.length };
+}
+

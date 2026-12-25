@@ -23,6 +23,7 @@ import { CutExcludedPartsModal } from "../components/CutExcludedPartsModal";
 import { UnplacedPartsModal } from "../components/UnplacedPartsModal";
 import { FrozenSheetsModal } from "../components/FrozenSheetsModal";
 import { buildDrawerGrooveFixPatch, findMisorientedDrawerGroovesOnSheet, fixFrozenSheetDrawerGrooves, inspectPlacedDrawerGroove } from "../lib/drawerGrooveOrientation";
+import { buildSheetMirrorPatch } from "../lib/sheetMirror";
 import { getCabinetGroups } from "../lib/cabinetGroups";
 import { useUiTheme } from "../lib/theme";
 import { FileArchive, Tags } from "lucide-react";
@@ -201,6 +202,7 @@ export function NestingTab({
   const [selSheets, setSelSheets] = useState<Set<string>>(new Set());
   const [includeCutInExport, setIncludeCutInExport] = useState(false);
   const [confirmResetCut, setConfirmResetCut] = useState(false);
+  const [confirmResetAllManual, setConfirmResetAllManual] = useState(false);
   const [localCutState, setLocalCutState] = useState(() => normalizeCutSheetState(project?.cutSheets));
   useEffect(() => {
     if (project?.cutSheets) {
@@ -1146,37 +1148,75 @@ export function NestingTab({
       emitToast("This board is marked Cut (Frozen) — unmark and click Re-nest Uncut Parts to unlock.", "warn");
       return;
     }
-    const SW = sheet.sheetW || settings.sheetW;
-    const SH = sheet.sheetH || settings.sheetH;
-    const useW = SW - 2 * settings.sheetMargin;
-    const useH = SH - 2 * settings.sheetMargin;
-    const patch: ManualSheetPlacementMap = {};
-    let count = 0;
-    for (const p of sheet.placed) {
-      if (!p.instanceKey) continue;
-      const deg = effectiveRotDeg(p);
-      const nextX = axis === "x" ? useW - p.x - p.w : p.x;
-      const nextY = axis === "y" ? useH - p.y - p.h : p.y;
-      const nextMX = axis === "x" ? !p.mirrorX : Boolean(p.mirrorX);
-      const nextMY = axis === "y" ? !p.mirrorY : Boolean(p.mirrorY);
-      patch[p.instanceKey] = {
-        sheetIndex: sheet.index,
-        x: Math.round(nextX * 10) / 10,
-        y: Math.round(nextY * 10) / 10,
-        rotated: deg === 90 || deg === 270,
-        rotDeg: deg,
-        ...(nextMX ? { mirrorX: true } : {}),
-        ...(nextMY ? { mirrorY: true } : {}),
-      };
-      count += 1;
-    }
-    if (count === 0) {
-      emitToast(`No parts found to mirror on Sheet #${sheet.index + 1}.`, "warn");
+    const normalizedSheet: Sheet = {
+      ...sheet,
+      sheetW: sheet.sheetW || settings.sheetW,
+      sheetH: sheet.sheetH || settings.sheetH,
+    };
+    const res = buildSheetMirrorPatch(normalizedSheet, axis, settings.sheetMargin, {
+      flipPartFlags: false,
+    });
+    if (res.mirroredCount === 0) {
+      emitToast(`No parts found to rearrange on Sheet #${sheet.index + 1}.`, "warn");
       return;
     }
     pushUndoSnapshot();
-    setManualSheetPlacements((prev) => ({ ...prev, ...patch }));
-    emitToast(`Mirrored Sheet #${sheet.index + 1} ${axis === "x" ? "horizontally (X)" : "vertically (Y)"} (${count} parts).`, "ok");
+    setManualSheetPlacements((prev) => ({ ...prev, ...res.patch }));
+    emitToast(
+      `Rearranged Sheet #${sheet.index + 1} ${axis === "x" ? "horizontally (X)" : "vertically (Y)"} without mirroring parts (${res.mirroredCount} part${res.mirroredCount === 1 ? "" : "s"}).`,
+      "ok",
+    );
+  };
+
+  const handleResetSheet = (sheet: Sheet) => {
+    if (!setManualSheetPlacements) return;
+    if (sheet.placed.some((p) => isFrozenPlacedPartKey(cutState.frozenSheets, p.instanceKey)) || (sheet.key && isSheetFrozen(cutState, sheet.key, sheet.index))) {
+      emitToast("This board is marked Cut (Frozen) — unmark and click Re-nest Uncut Parts to unlock.", "warn");
+      return;
+    }
+    const sheetKeys = new Set(
+      sheet.placed
+        .map((p) => p.instanceKey)
+        .filter((k): k is string => Boolean(k)),
+    );
+    let clearedCount = 0;
+    for (const k of sheetKeys) {
+      const entry = manualSheetPlacements[k];
+      if (entry && !entry.removed) clearedCount += 1;
+    }
+    if (clearedCount === 0) {
+      emitToast(`Sheet #${sheet.index + 1} has no manual edits to reset.`, "warn");
+      return;
+    }
+    pushUndoSnapshot();
+    setManualSheetPlacements((prev) => {
+      const next: ManualSheetPlacementMap = {};
+      for (const [k, v] of Object.entries(prev)) {
+        if (sheetKeys.has(k) && !v.removed) continue;
+        next[k] = v;
+      }
+      return next;
+    });
+    if (selectedPlacedKey && sheetKeys.has(selectedPlacedKey)) {
+      setSelectedPlacedKey(null);
+    }
+    emitToast(`Reset ${clearedCount} manual edit${clearedCount === 1 ? "" : "s"} on Sheet #${sheet.index + 1}.`, "ok");
+  };
+
+  const handleResetAllSheets = () => {
+    if (!setManualSheetPlacements || movedManualCount === 0) return;
+    pushUndoSnapshot();
+    const count = movedManualCount;
+    setManualSheetPlacements((prev) => {
+      const next: ManualSheetPlacementMap = {};
+      for (const [k, v] of Object.entries(prev)) {
+        if (v.removed) next[k] = v;
+      }
+      return next;
+    });
+    setSelectedPlacedKey(null);
+    setConfirmResetAllManual(false);
+    emitToast(`Reset ${count} manual edit${count === 1 ? "" : "s"} across all sheets.`, "ok");
   };
 
   const handleSwapPlacedParts = (sourceKey: string, targetKey: string) => {
@@ -2459,19 +2499,46 @@ export function NestingTab({
                 <RotateCcw size={11} /> Restore Removed Kicks ({removedSpareCount})
               </Btn>
             )}
+            {selectedPlacement && (() => {
+              const selSheet = selectedPlacement.sheet;
+              const selSheetManualCount = selSheet.placed.reduce(
+                (n, p) => n + (p.instanceKey && manualSheetPlacements[p.instanceKey] && !manualSheetPlacements[p.instanceKey]!.removed ? 1 : 0),
+                0,
+              );
+              const selSheetFrozen =
+                isSheetFrozen(cutState, selectedPlacement.group.key, selSheet.index) ||
+                selSheet.placed.some((p) => isFrozenPlacedPartKey(cutState.frozenSheets, p.instanceKey));
+              if (selSheetManualCount === 0 || selSheetFrozen) return null;
+              return (
+                <Btn
+                  size="sm"
+                  onClick={() => handleResetSheet(selSheet)}
+                  title={`Reset manual edits on Sheet #${selSheet.index + 1} only (keeps all other sheets unchanged)`}
+                >
+                  <RotateCcw size={11} /> Reset Sheet #{selSheet.index + 1} ({selSheetManualCount})
+                </Btn>
+              );
+            })()}
             {movedManualCount > 0 && (
-              <Btn size="sm" variant="danger" onClick={() => {
-                setManualSheetPlacements((prev) => {
-                  const next: ManualSheetPlacementMap = {};
-                  for (const [k, v] of Object.entries(prev)) {
-                    if (v.removed) next[k] = v;
-                  }
-                  return next;
-                });
-                setSelectedPlacedKey(null);
-              }}>
-                <RotateCcw size={11} /> Reset All Manual ({movedManualCount})
-              </Btn>
+              confirmResetAllManual ? (
+                <div className="inline-flex items-center gap-1">
+                  <Btn size="sm" variant="danger" onClick={handleResetAllSheets}>
+                    <RotateCcw size={11} /> Confirm Reset All ({movedManualCount})
+                  </Btn>
+                  <Btn size="sm" variant="ghost" onClick={() => setConfirmResetAllManual(false)}>
+                    Cancel
+                  </Btn>
+                </div>
+              ) : (
+                <Btn
+                  size="sm"
+                  variant="danger"
+                  onClick={() => setConfirmResetAllManual(true)}
+                  title="Reset manual moves, rotations, and mirrors across every sheet"
+                >
+                  <RotateCcw size={11} /> Reset All Sheets ({movedManualCount})
+                </Btn>
+              )
             )}
           </div>
         </div>
@@ -3067,6 +3134,16 @@ export function NestingTab({
               onSwapPlacedParts={setManualSheetPlacements ? handleSwapPlacedParts : undefined}
               onShiftSheet={setManualSheetPlacements ? handleShiftSheet : undefined}
               onMirrorSheet={setManualSheetPlacements ? handleMirrorSheet : undefined}
+              onResetSheet={setManualSheetPlacements ? handleResetSheet : undefined}
+              onResetAllManual={setManualSheetPlacements ? handleResetAllSheets : undefined}
+              totalMovedManualCount={movedManualCount}
+              onUndoManual={setManualSheetPlacements ? undoManualPlacement : undefined}
+              onRedoManual={setManualSheetPlacements ? redoManualPlacement : undefined}
+              canUndoManual={manualUndoStack.length > 0}
+              canRedoManual={manualRedoStack.length > 0}
+              onToggleSnap={() => setSnapEnabled((s) => !s)}
+              nudgeStep={nudgeStep}
+              onToggleNudgeStep={() => setNudgeStep((s) => (s === 1 ? 10 : 1))}
               onFixDrawerGrooves={setManualSheetPlacements ? handleFixSheetDrawerGrooves : undefined}
               swapArmedKey={swapArmedKey}
               onArmSwap={setManualSheetPlacements ? setSwapArmedKey : undefined}
@@ -3121,7 +3198,7 @@ export function NestingTab({
                   document.getElementById("nest-remnant-library")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
                 }, 60);
               }}
-              manualKeys={new Set(Object.keys(manualSheetPlacements))}
+              manualKeys={new Set(Object.entries(manualSheetPlacements).filter(([, v]) => !v.removed).map(([k]) => k))}
               cutState={cutState}
               onToggleCutSheet={handleToggleCutSheet}
               replacementKeys={cutState.replacementKeys}
@@ -3249,6 +3326,16 @@ function GroupView({
   onSwapPlacedParts,
   onShiftSheet,
   onMirrorSheet,
+  onResetSheet,
+  onResetAllManual,
+  totalMovedManualCount = 0,
+  onUndoManual,
+  onRedoManual,
+  canUndoManual = false,
+  canRedoManual = false,
+  onToggleSnap,
+  nudgeStep = 10,
+  onToggleNudgeStep,
   onFixDrawerGrooves,
   swapArmedKey,
   onArmSwap,
@@ -3280,6 +3367,16 @@ function GroupView({
   onSwapPlacedParts?: (sourceKey: string, targetKey: string) => void;
   onShiftSheet?: (sheet: Sheet) => void;
   onMirrorSheet?: (sheet: Sheet, axis: "x" | "y") => void;
+  onResetSheet?: (sheet: Sheet) => void;
+  onResetAllManual?: () => void;
+  totalMovedManualCount?: number;
+  onUndoManual?: () => void;
+  onRedoManual?: () => void;
+  canUndoManual?: boolean;
+  canRedoManual?: boolean;
+  onToggleSnap?: () => void;
+  nudgeStep?: 1 | 10;
+  onToggleNudgeStep?: () => void;
   onFixDrawerGrooves?: (sheet: Sheet) => void;
   swapArmedKey: string | null;
   onArmSwap?: (instanceKey: string | null) => void;
@@ -3369,6 +3466,16 @@ function GroupView({
               onSwapPlacedParts={onSwapPlacedParts}
               onShiftSheet={onShiftSheet}
               onMirrorSheet={onMirrorSheet}
+              onResetSheet={onResetSheet}
+              onResetAllManual={onResetAllManual}
+              totalMovedManualCount={totalMovedManualCount}
+              onUndoManual={onUndoManual}
+              onRedoManual={onRedoManual}
+              canUndoManual={canUndoManual}
+              canRedoManual={canRedoManual}
+              onToggleSnap={onToggleSnap}
+              nudgeStep={nudgeStep}
+              onToggleNudgeStep={onToggleNudgeStep}
               onFixDrawerGrooves={onFixDrawerGrooves}
               swapArmedKey={swapArmedKey}
               onArmSwap={onArmSwap}
@@ -3415,6 +3522,16 @@ const SheetView = memo(function SheetView({
   onSwapPlacedParts,
   onShiftSheet,
   onMirrorSheet,
+  onResetSheet,
+  onResetAllManual,
+  totalMovedManualCount = 0,
+  onUndoManual,
+  onRedoManual,
+  canUndoManual = false,
+  canRedoManual = false,
+  onToggleSnap,
+  nudgeStep = 10,
+  onToggleNudgeStep,
   onFixDrawerGrooves,
   swapArmedKey,
   onArmSwap,
@@ -3445,6 +3562,16 @@ const SheetView = memo(function SheetView({
   onSwapPlacedParts?: (sourceKey: string, targetKey: string) => void;
   onShiftSheet?: (sheet: Sheet) => void;
   onMirrorSheet?: (sheet: Sheet, axis: "x" | "y") => void;
+  onResetSheet?: (sheet: Sheet) => void;
+  onResetAllManual?: () => void;
+  totalMovedManualCount?: number;
+  onUndoManual?: () => void;
+  onRedoManual?: () => void;
+  canUndoManual?: boolean;
+  canRedoManual?: boolean;
+  onToggleSnap?: () => void;
+  nudgeStep?: 1 | 10;
+  onToggleNudgeStep?: () => void;
   onFixDrawerGrooves?: (sheet: Sheet) => void;
   swapArmedKey: string | null;
   onArmSwap?: (instanceKey: string | null) => void;
@@ -3463,6 +3590,8 @@ const SheetView = memo(function SheetView({
   const { openContextMenu } = useContextMenu();
   const [zoomOpen, setZoomOpen] = useState(false);
   const [zoom, setZoom] = useState(1);
+  const [fitBox, setFitBox] = useState<{ w: number; h: number }>({ w: 960, h: 640 });
+  const [confirmZoomResetAll, setConfirmZoomResetAll] = useState(false);
   const [dragPreview, setDragPreview] = useState<{ index: number; key: string; x: number; y: number; swapTargetIndex: number | null } | null>(null);
   const dragStateRef = useRef<{
     index: number;
@@ -3480,7 +3609,7 @@ const SheetView = memo(function SheetView({
     moved: boolean;
   } | null>(null);
   const sheetSvgRef = useRef<SVGSVGElement>(null);
-  const zoomedSheetRef = useRef<HTMLDivElement>(null);
+  const zoomViewportRef = useRef<HTMLDivElement>(null);
   const m = 26;
   // per-sheet size (plywood 1220×2440 · MDF possibly 1220×3050)
   const SW = sheet.sheetW || S.sheetW;
@@ -3533,33 +3662,68 @@ const SheetView = memo(function SheetView({
     return { ...o, x, y };
   });
 
+  const sheetManualCount = useMemo(
+    () =>
+      sheet.placed.reduce(
+        (n, p) => n + (p.instanceKey && manualKeys?.has(p.instanceKey) ? 1 : 0),
+        0,
+      ),
+    [sheet.placed, manualKeys],
+  );
+  const selectedPartOnSheet = useMemo(
+    () =>
+      selectedPlacedKey
+        ? liveCanonicalSheet.placed.find((p) => p.instanceKey === selectedPlacedKey) ?? null
+        : null,
+    [liveCanonicalSheet.placed, selectedPlacedKey],
+  );
+
   useEffect(() => {
-    if (!zoomOpen || !sheetSvgRef.current || !zoomedSheetRef.current) return;
-    const zoomedSvg = sheetSvgRef.current.cloneNode(true) as SVGSVGElement;
-    zoomedSvg.style.width = `${zoom * 100}%`;
-    zoomedSvg.style.height = "auto";
-    zoomedSheetRef.current.replaceChildren(zoomedSvg);
-  }, [zoomOpen, zoom, theme]);
+    if (!zoomOpen) return;
+    setZoom(1);
+    setConfirmZoomResetAll(false);
+    const el = zoomViewportRef.current;
+    if (!el) return;
+    const measure = () => {
+      const w = Math.max(120, el.clientWidth - 16);
+      const h = Math.max(120, el.clientHeight - 16);
+      setFitBox({ w, h });
+    };
+    measure();
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+    ro?.observe(el);
+    window.addEventListener("resize", measure);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [zoomOpen]);
 
   useEffect(() => {
     if (!zoomOpen) return;
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.stopPropagation();
-        setZoomOpen(false);
+        if (confirmZoomResetAll) {
+          setConfirmZoomResetAll(false);
+        } else if (swapArmedKey && onArmSwap) {
+          onArmSwap(null);
+        } else {
+          setZoomOpen(false);
+        }
       }
     };
     window.addEventListener("keydown", closeOnEscape, true);
     return () => window.removeEventListener("keydown", closeOnEscape, true);
-  }, [zoomOpen]);
+  }, [zoomOpen, confirmZoomResetAll, swapArmedKey, onArmSwap]);
 
   const dxSign = S.nestFrom.includes("right") ? -1 : 1;
   const dySign = S.nestFrom.includes("bottom") ? -1 : 1;
 
   const handleSvgPointerMove = (event: React.PointerEvent<SVGSVGElement>) => {
     const st = dragStateRef.current;
-    if (!st || !sheetSvgRef.current) return;
-    const rect = sheetSvgRef.current.getBoundingClientRect();
+    if (!st) return;
+    const rect = event.currentTarget.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
     const deltaPxX = event.clientX - st.startClientX;
     const deltaPxY = event.clientY - st.startClientY;
@@ -3609,294 +3773,8 @@ const SheetView = memo(function SheetView({
     setDragPreview(null);
   };
 
-  return (
+  const sheetSvgBody = (
     <>
-      <div
-        id={sheetKey ? `nesting-sheet-${encodeURIComponent(sheetKey)}` : undefined}
-        className={`nest-sheet-card cursor-pointer rounded-[6px] border p-3.5 transition-colors shadow-sm ${
-          sheetHasWarning
-            ? "border-red-500 bg-red-50/40 dark:bg-red-950/20 ring-2 ring-red-500/40"
-            : isFrozen && isCut
-              ? "border-emerald-600/80 dark:border-emerald-400/70 bg-emerald-50/35 dark:bg-emerald-950/15 ring-1 ring-emerald-500/35"
-              : isCut
-                ? "border-dashed border-amber-500/80 bg-amber-50/35 dark:bg-amber-950/15"
-                : highlighted
-                  ? "border-sky-500 dark:border-sky-400 bg-sky-50/70 dark:bg-sky-400/[0.08] ring-2 ring-sky-500/40"
-                  : selected
-                    ? "border-sky-600 dark:border-sky-400/80 bg-sky-50/50 dark:bg-sky-400/[0.06]"
-                    : "border-slate-200 dark:border-white/[0.09] bg-white dark:bg-[#0a0f18] hover:border-slate-300 dark:hover:border-white/[0.18]"
-        }`}
-        onClick={onToggle}
-        onContextMenu={(e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          const items: ContextMenuItem[] = [
-            {
-              id: `sheet-toggle-sel-${sheet.index}`,
-              label: selected ? "Deselect Sheet for DXF" : "Select Sheet for DXF",
-              icon: <Check size={13} />,
-              checked: selected,
-              onSelect: onToggle,
-            },
-            {
-              id: `sheet-zoom-${sheet.index}`,
-              label: "Magnify Sheet",
-              icon: <Maximize2 size={13} />,
-              onSelect: () => setZoomOpen(true),
-            },
-          ];
-          if (onMirrorSheet || onShiftSheet || (misorientedGrooves.length > 0 && onFixDrawerGrooves)) {
-            items.push({ kind: "separator", id: `sheet-sep-xform-${sheet.index}` });
-          }
-          if (onMirrorSheet) {
-            items.push(
-              {
-                id: `sheet-mx-${sheet.index}`,
-                label: "Mirror Sheet X (Left ↔ Right)",
-                icon: <FlipHorizontal2 size={13} />,
-                disabled: isFrozen,
-                locked: isFrozen,
-                disabledReason: "Frozen cut sheet is locked",
-                onSelect: () => onMirrorSheet(sheet, "x"),
-              },
-              {
-                id: `sheet-my-${sheet.index}`,
-                label: "Mirror Sheet Y (Top ↔ Bottom)",
-                icon: <FlipVertical2 size={13} />,
-                disabled: isFrozen,
-                locked: isFrozen,
-                disabledReason: "Frozen cut sheet is locked",
-                onSelect: () => onMirrorSheet(sheet, "y"),
-              },
-            );
-          }
-          if (onShiftSheet) {
-            items.push({
-              id: `sheet-shift-${sheet.index}`,
-              label: "Shift +10X / +10Y mm",
-              icon: <Move size={13} />,
-              disabled: isFrozen || !canShiftAny,
-              locked: isFrozen,
-              disabledReason: isFrozen ? "Frozen cut sheet is locked" : "No safe shift room left on this sheet",
-              onSelect: () => onShiftSheet(sheet),
-            });
-          }
-          if (misorientedGrooves.length > 0 && onFixDrawerGrooves) {
-            items.push({
-              id: `sheet-fix-grooves-${sheet.index}`,
-              label: `Fix ${misorientedGrooves.length} Drawer Groove${misorientedGrooves.length === 1 ? "" : "s"} (180°)`,
-              icon: <TriangleAlert size={13} />,
-              disabled: isFrozen,
-              locked: isFrozen,
-              disabledReason: "Frozen cut sheet is locked",
-              onSelect: () => onFixDrawerGrooves(liveCanonicalSheet),
-            });
-          }
-          if (onToggleCut) {
-            items.push(
-              { kind: "separator", id: `sheet-sep-cut-${sheet.index}` },
-              {
-                id: `sheet-cut-${sheet.index}`,
-                label: isCut ? "Unmark Cut Sheet" : "Mark Sheet as Cut",
-                icon: <Check size={13} />,
-                danger: isFrozen && isCut,
-                confirmLabel: isFrozen && isCut ? "Unmark frozen sheet?" : undefined,
-                onSelect: () => onToggleCut(),
-              },
-            );
-          }
-          openContextMenu({
-            x: e.clientX,
-            y: e.clientY,
-            header: {
-              title: `Sheet #${sheet.index + 1}`,
-              subtitle: `${SW}×${SH} mm · ${(sheet.util * 100).toFixed(1)}% util`,
-              badge: isFrozen ? "Frozen" : isCut ? "Cut" : selected ? "DXF" : undefined,
-              badgeTone: isFrozen ? "ok" : isCut ? "warn" : selected ? "info" : "default",
-            },
-            items,
-          });
-        }}
-        title={selected ? "Selected for DXF — click to unmark" : "Click empty area to select this board for DXF export; drag parts to reposition"}
-      >
-        {/* Sheet header bar ABOVE the board border — keeps the entire sheet & rulers unobstructed */}
-        <div
-          className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 dark:border-white/[0.08] pb-2.5"
-          onClick={(event) => event.stopPropagation()}
-        >
-          <div className="flex flex-wrap items-center gap-2 min-w-0">
-            <button
-              type="button"
-              onClick={onToggle}
-              aria-label={selected ? `Deselect sheet ${sheet.index + 1}` : `Select sheet ${sheet.index + 1}`}
-              aria-pressed={selected}
-              className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] border text-[11px] font-bold transition-colors cursor-pointer ${
-                selected
-                  ? "border-sky-600 bg-sky-600 dark:border-sky-400 dark:bg-sky-400 text-white dark:text-slate-950"
-                  : "border-slate-400/70 dark:border-white/30 bg-white dark:bg-black/40 text-transparent hover:border-sky-500"
-              }`}
-            >
-              ✓
-            </button>
-            <span className="font-display text-[12.5px] font-semibold text-ink-100 whitespace-nowrap">
-              Sheet #{sheet.index + 1}
-            </span>
-            <span className="font-mono text-[10.5px] text-ink-400 tabular-nums whitespace-nowrap">
-              {(sheet.util * 100).toFixed(1)}%
-            </span>
-            {isCut && (
-              <span
-                className={`rounded-[4px] px-2 py-0.5 text-[10px] font-bold tracking-wide text-white ${
-                  isFrozen ? "bg-emerald-600" : "bg-amber-600"
-                }`}
-              >
-                {isFrozen ? "CUT ✓ (Frozen)" : "CUT (Pending Re-nest)"}
-              </span>
-            )}
-            {sheetHasWarning && (
-              <span className="rounded-[4px] border border-red-500/50 bg-red-600 px-2 py-0.5 text-[10px] font-semibold text-white">
-                Collision / Margin
-              </span>
-            )}
-            {cutParams.isAutoBit && (
-              <span
-                className={`rounded-[4px] border px-2 py-0.5 font-mono text-[10px] font-bold tabular-nums ${
-                  cutParams.bitMm === 6
-                    ? "border-teal-600/50 bg-teal-50 text-teal-900 dark:border-teal-400/50 dark:bg-teal-950/80 dark:text-teal-200"
-                    : "border-amber-600/45 bg-amber-50 text-amber-900 dark:border-amber-400/45 dark:bg-amber-950/75 dark:text-amber-200"
-                }`}
-                title={`${formatSheetBitReason(sheet.bitDecisionReason)} · Gap ${cutParams.gapMm.toFixed(2)}mm · Margin ${cutParams.marginMm.toFixed(2)}mm${
-                  sheet.headroomX && sheet.headroomY
-                    ? " · +10mm X & Y headroom"
-                    : sheet.headroomX
-                      ? " · +10mm X headroom"
-                      : sheet.headroomY
-                        ? " · +10mm Y headroom"
-                        : ""
-                }`}
-              >
-                Ø{cutParams.bitMm}mm · {cutParams.gapMm.toFixed(2)}
-                {sheet.headroomX && sheet.headroomY ? " · +10XY" : sheet.headroomX ? " · +10X" : sheet.headroomY ? " · +10Y" : ""}
-              </span>
-            )}
-            <span
-              className={`rounded-[4px] border px-2 py-0.5 font-mono text-[10px] font-medium tabular-nums ${
-                shiftSlack.canShiftBoth10
-                  ? "border-emerald-500/45 bg-emerald-50 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-200"
-                  : "border-amber-500/45 bg-amber-50 text-amber-800 dark:bg-amber-950/70 dark:text-amber-200"
-              }`}
-              title={`Remaining safe shift room before hitting ${shiftSlack.minEdge}mm cut-bit edge margin`}
-            >
-              X {shiftSlack.slackRight.toFixed(1)} · Y {shiftSlack.slackTop.toFixed(1)}mm
-            </span>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5">
-            {misorientedGrooves.length > 0 && !isFrozen && (
-              <button
-                type="button"
-                onClick={() => onFixDrawerGrooves?.(liveCanonicalSheet)}
-                className="flex h-7 items-center gap-1 rounded-[4px] border border-amber-500/60 bg-amber-50 dark:bg-amber-950/75 px-2 text-[10.5px] font-semibold text-amber-800 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/70 cursor-pointer"
-                title="Flip misoriented drawer sides 180° in place so grooves face visual top or right"
-              >
-                <TriangleAlert size={11} />
-                <span>Fix {misorientedGrooves.length} groove{misorientedGrooves.length === 1 ? "" : "s"} (180°)</span>
-              </button>
-            )}
-            {onMirrorSheet && !isFrozen && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => onMirrorSheet(sheet, "x")}
-                  className="flex h-7 items-center gap-1 rounded-[4px] border border-slate-300 dark:border-white/20 bg-slate-50 dark:bg-white/[0.05] px-2 text-[10.5px] font-medium text-slate-700 dark:text-ink-200 hover:border-sky-500 dark:hover:border-sky-400 hover:text-sky-700 dark:hover:text-sky-200 cursor-pointer"
-                  aria-label={`Mirror sheet ${sheet.index + 1} horizontally`}
-                  title={`Mirror all parts on Sheet #${sheet.index + 1} horizontally (left ↔ right)`}
-                >
-                  <FlipHorizontal2 size={12} />
-                  <span>Mirror X</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onMirrorSheet(sheet, "y")}
-                  className="flex h-7 items-center gap-1 rounded-[4px] border border-slate-300 dark:border-white/20 bg-slate-50 dark:bg-white/[0.05] px-2 text-[10.5px] font-medium text-slate-700 dark:text-ink-200 hover:border-sky-500 dark:hover:border-sky-400 hover:text-sky-700 dark:hover:text-sky-200 cursor-pointer"
-                  aria-label={`Mirror sheet ${sheet.index + 1} vertically`}
-                  title={`Mirror all parts on Sheet #${sheet.index + 1} vertically (top ↔ bottom)`}
-                >
-                  <FlipVertical2 size={12} />
-                  <span>Mirror Y</span>
-                </button>
-              </>
-            )}
-            {onShiftSheet && !isFrozen && (
-              <button
-                type="button"
-                disabled={!canShiftAny}
-                onClick={() => onShiftSheet(sheet)}
-                className="flex h-7 items-center gap-1 rounded-[4px] border border-slate-300 dark:border-white/20 bg-slate-50 dark:bg-white/[0.05] px-2 text-[10.5px] font-medium text-slate-700 dark:text-ink-200 hover:border-sky-500 dark:hover:border-sky-400 hover:text-sky-700 dark:hover:text-sky-200 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-                aria-label={`Shift sheet ${sheet.index + 1} by +10mm X and +10mm Y`}
-                title={`Safely shift all parts on Sheet #${sheet.index + 1} by up to +${NEST_SHIFT_HEADROOM_MM}mm in X & Y (clamped to ${shiftSlack.minEdge}mm min edge)`}
-              >
-                <Move size={12} />
-                <span>Shift +10X/+10Y</span>
-              </button>
-            )}
-            {isFrozen && (
-              <span
-                className="flex h-7 items-center gap-1 rounded-[4px] border border-emerald-500/45 bg-emerald-50 dark:bg-emerald-950/75 px-2 text-[10.5px] font-semibold text-emerald-700 dark:text-emerald-300"
-                title="Frozen cut board — drag, swap, nudge, shift, and delete are locked"
-              >
-                <Lock size={11} />
-                <span>Locked</span>
-              </span>
-            )}
-            {onToggleCut && (
-              <button
-                type="button"
-                onClick={() => onToggleCut()}
-                className={`flex h-7 items-center gap-1 rounded-[4px] border px-2 text-[10.5px] font-semibold transition-colors cursor-pointer ${
-                  isCut
-                    ? isFrozen
-                      ? "border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-700"
-                      : "border-amber-600 bg-amber-600 text-white hover:bg-amber-700"
-                    : "border-slate-300 dark:border-white/20 bg-slate-50 dark:bg-white/[0.05] text-slate-700 dark:text-ink-200 hover:border-emerald-600 hover:text-emerald-700 dark:hover:text-emerald-300"
-                }`}
-                title={
-                  isCut
-                    ? "Unmark this sheet as cut (click Re-nest Uncut Parts to apply)"
-                    : "Mark this sheet as cut (pick all cut boards, then click Re-nest Uncut Parts)"
-                }
-              >
-                <Check size={12} />
-                <span>{isCut ? "Cut ✓" : "Mark Cut"}</span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setZoomOpen(true)}
-              className="flex h-7 w-7 items-center justify-center rounded-[4px] border border-slate-300 dark:border-white/20 bg-slate-50 dark:bg-white/[0.05] text-slate-700 dark:text-ink-200 hover:border-sky-500 dark:hover:border-sky-400 hover:text-sky-700 dark:hover:text-sky-200 cursor-pointer"
-              aria-label={`Magnify sheet ${sheet.index + 1}`}
-              title="Magnify sheet"
-            >
-              <Maximize2 size={13} />
-            </button>
-          </div>
-        </div>
-        <div className="overflow-hidden rounded-[4px] border border-slate-200/70 dark:border-white/[0.06]">
-        <svg
-          ref={sheetSvgRef}
-          viewBox={`0 0 ${vw} ${vh}`}
-          width={vw}
-          height={vh}
-          className="block h-auto w-full touch-none"
-          fontFamily="JetBrains Mono, monospace"
-          data-nesting-sheet-key={sheetKey}
-          onPointerMove={handleSvgPointerMove}
-          onPointerUp={handleSvgPointerUp}
-          onPointerCancel={() => {
-            dragStateRef.current = null;
-            setDragPreview(null);
-          }}
-        >
         <rect x="0" y="0" width={vw} height={vh} fill={isDark ? "#0a0f18" : "#ffffff"} />
         {gridX.map((x) => (
           <g key={x}>
@@ -4228,7 +4106,7 @@ const SheetView = memo(function SheetView({
                   moved: false,
                 };
                 try {
-                  sheetSvgRef.current?.setPointerCapture?.(e.pointerId);
+                  (e.currentTarget.ownerSVGElement ?? sheetSvgRef.current)?.setPointerCapture?.(e.pointerId);
                 } catch {}
               }}
             >
@@ -4380,6 +4258,321 @@ const SheetView = memo(function SheetView({
             Green arrows = grain axis along part length
           </text>
         )}
+    </>
+  );
+
+  return (
+    <>
+      <div
+        id={sheetKey ? `nesting-sheet-${encodeURIComponent(sheetKey)}` : undefined}
+        className={`nest-sheet-card cursor-pointer rounded-[6px] border p-3.5 transition-colors shadow-sm ${
+          sheetHasWarning
+            ? "border-red-500 bg-red-50/40 dark:bg-red-950/20 ring-2 ring-red-500/40"
+            : isFrozen && isCut
+              ? "border-emerald-600/80 dark:border-emerald-400/70 bg-emerald-50/35 dark:bg-emerald-950/15 ring-1 ring-emerald-500/35"
+              : isCut
+                ? "border-dashed border-amber-500/80 bg-amber-50/35 dark:bg-amber-950/15"
+                : highlighted
+                  ? "border-sky-500 dark:border-sky-400 bg-sky-50/70 dark:bg-sky-400/[0.08] ring-2 ring-sky-500/40"
+                  : selected
+                    ? "border-sky-600 dark:border-sky-400/80 bg-sky-50/50 dark:bg-sky-400/[0.06]"
+                    : "border-slate-200 dark:border-white/[0.09] bg-white dark:bg-[#0a0f18] hover:border-slate-300 dark:hover:border-white/[0.18]"
+        }`}
+        onClick={onToggle}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const items: ContextMenuItem[] = [
+            {
+              id: `sheet-toggle-sel-${sheet.index}`,
+              label: selected ? "Deselect Sheet for DXF" : "Select Sheet for DXF",
+              icon: <Check size={13} />,
+              checked: selected,
+              onSelect: onToggle,
+            },
+            {
+              id: `sheet-zoom-${sheet.index}`,
+              label: "Magnify Sheet",
+              icon: <Maximize2 size={13} />,
+              onSelect: () => setZoomOpen(true),
+            },
+          ];
+          if (onMirrorSheet || onShiftSheet || (misorientedGrooves.length > 0 && onFixDrawerGrooves)) {
+            items.push({ kind: "separator", id: `sheet-sep-xform-${sheet.index}` });
+          }
+          if (onMirrorSheet) {
+            items.push(
+              {
+                id: `sheet-mx-${sheet.index}`,
+                label: "Mirror Sheet X (Rearrange Only)",
+                icon: <FlipHorizontal2 size={13} />,
+                disabled: isFrozen,
+                locked: isFrozen,
+                disabledReason: "Frozen cut sheet is locked",
+                onSelect: () => onMirrorSheet(sheet, "x"),
+              },
+              {
+                id: `sheet-my-${sheet.index}`,
+                label: "Mirror Sheet Y (Rearrange Only)",
+                icon: <FlipVertical2 size={13} />,
+                disabled: isFrozen,
+                locked: isFrozen,
+                disabledReason: "Frozen cut sheet is locked",
+                onSelect: () => onMirrorSheet(sheet, "y"),
+              },
+            );
+          }
+          if (onResetSheet && sheetManualCount > 0) {
+            items.push({
+              id: `sheet-reset-${sheet.index}`,
+              label: `Reset This Sheet (${sheetManualCount})`,
+              icon: <RotateCcw size={13} />,
+              disabled: isFrozen,
+              locked: isFrozen,
+              disabledReason: "Frozen cut sheet is locked",
+              onSelect: () => onResetSheet(sheet),
+            });
+          }
+          if (onShiftSheet) {
+            items.push({
+              id: `sheet-shift-${sheet.index}`,
+              label: "Shift +10X / +10Y mm",
+              icon: <Move size={13} />,
+              disabled: isFrozen || !canShiftAny,
+              locked: isFrozen,
+              disabledReason: isFrozen ? "Frozen cut sheet is locked" : "No safe shift room left on this sheet",
+              onSelect: () => onShiftSheet(sheet),
+            });
+          }
+          if (misorientedGrooves.length > 0 && onFixDrawerGrooves) {
+            items.push({
+              id: `sheet-fix-grooves-${sheet.index}`,
+              label: `Fix ${misorientedGrooves.length} Drawer Groove${misorientedGrooves.length === 1 ? "" : "s"} (180°)`,
+              icon: <TriangleAlert size={13} />,
+              disabled: isFrozen,
+              locked: isFrozen,
+              disabledReason: "Frozen cut sheet is locked",
+              onSelect: () => onFixDrawerGrooves(liveCanonicalSheet),
+            });
+          }
+          if (onToggleCut) {
+            items.push(
+              { kind: "separator", id: `sheet-sep-cut-${sheet.index}` },
+              {
+                id: `sheet-cut-${sheet.index}`,
+                label: isCut ? "Unmark Cut Sheet" : "Mark Sheet as Cut",
+                icon: <Check size={13} />,
+                danger: isFrozen && isCut,
+                confirmLabel: isFrozen && isCut ? "Unmark frozen sheet?" : undefined,
+                onSelect: () => onToggleCut(),
+              },
+            );
+          }
+          openContextMenu({
+            x: e.clientX,
+            y: e.clientY,
+            header: {
+              title: `Sheet #${sheet.index + 1}`,
+              subtitle: `${SW}×${SH} mm · ${(sheet.util * 100).toFixed(1)}% util`,
+              badge: isFrozen ? "Frozen" : isCut ? "Cut" : selected ? "DXF" : undefined,
+              badgeTone: isFrozen ? "ok" : isCut ? "warn" : selected ? "info" : "default",
+            },
+            items,
+          });
+        }}
+        title={selected ? "Selected for DXF — click to unmark" : "Click empty area to select this board for DXF export; drag parts to reposition"}
+      >
+        {/* Sheet header bar ABOVE the board border — keeps the entire sheet & rulers unobstructed */}
+        <div
+          className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 dark:border-white/[0.08] pb-2.5"
+          onClick={(event) => event.stopPropagation()}
+        >
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={onToggle}
+              aria-label={selected ? `Deselect sheet ${sheet.index + 1}` : `Select sheet ${sheet.index + 1}`}
+              aria-pressed={selected}
+              className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] border text-[11px] font-bold transition-colors cursor-pointer ${
+                selected
+                  ? "border-sky-600 bg-sky-600 dark:border-sky-400 dark:bg-sky-400 text-white dark:text-slate-950"
+                  : "border-slate-400/70 dark:border-white/30 bg-white dark:bg-black/40 text-transparent hover:border-sky-500"
+              }`}
+            >
+              ✓
+            </button>
+            <span className="font-display text-[12.5px] font-semibold text-ink-100 whitespace-nowrap">
+              Sheet #{sheet.index + 1}
+            </span>
+            <span className="font-mono text-[10.5px] text-ink-400 tabular-nums whitespace-nowrap">
+              {(sheet.util * 100).toFixed(1)}%
+            </span>
+            {isCut && (
+              <span
+                className={`rounded-[4px] px-2 py-0.5 text-[10px] font-bold tracking-wide text-white ${
+                  isFrozen ? "bg-emerald-600" : "bg-amber-600"
+                }`}
+              >
+                {isFrozen ? "CUT ✓ (Frozen)" : "CUT (Pending Re-nest)"}
+              </span>
+            )}
+            {sheetHasWarning && (
+              <span className="rounded-[4px] border border-red-500/50 bg-red-600 px-2 py-0.5 text-[10px] font-semibold text-white">
+                Collision / Margin
+              </span>
+            )}
+            {cutParams.isAutoBit && (
+              <span
+                className={`rounded-[4px] border px-2 py-0.5 font-mono text-[10px] font-bold tabular-nums ${
+                  cutParams.bitMm === 6
+                    ? "border-teal-600/50 bg-teal-50 text-teal-900 dark:border-teal-400/50 dark:bg-teal-950/80 dark:text-teal-200"
+                    : "border-amber-600/45 bg-amber-50 text-amber-900 dark:border-amber-400/45 dark:bg-amber-950/75 dark:text-amber-200"
+                }`}
+                title={`${formatSheetBitReason(sheet.bitDecisionReason)} · Gap ${cutParams.gapMm.toFixed(2)}mm · Margin ${cutParams.marginMm.toFixed(2)}mm${
+                  sheet.headroomX && sheet.headroomY
+                    ? " · +10mm X & Y headroom"
+                    : sheet.headroomX
+                      ? " · +10mm X headroom"
+                      : sheet.headroomY
+                        ? " · +10mm Y headroom"
+                        : ""
+                }`}
+              >
+                Ø{cutParams.bitMm}mm · {cutParams.gapMm.toFixed(2)}
+                {sheet.headroomX && sheet.headroomY ? " · +10XY" : sheet.headroomX ? " · +10X" : sheet.headroomY ? " · +10Y" : ""}
+              </span>
+            )}
+            <span
+              className={`rounded-[4px] border px-2 py-0.5 font-mono text-[10px] font-medium tabular-nums ${
+                shiftSlack.canShiftBoth10
+                  ? "border-emerald-500/45 bg-emerald-50 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-200"
+                  : "border-amber-500/45 bg-amber-50 text-amber-800 dark:bg-amber-950/70 dark:text-amber-200"
+              }`}
+              title={`Remaining safe shift room before hitting ${shiftSlack.minEdge}mm cut-bit edge margin`}
+            >
+              X {shiftSlack.slackRight.toFixed(1)} · Y {shiftSlack.slackTop.toFixed(1)}mm
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {misorientedGrooves.length > 0 && !isFrozen && (
+              <button
+                type="button"
+                onClick={() => onFixDrawerGrooves?.(liveCanonicalSheet)}
+                className="flex h-7 items-center gap-1 rounded-[4px] border border-amber-500/60 bg-amber-50 dark:bg-amber-950/75 px-2 text-[10.5px] font-semibold text-amber-800 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/70 cursor-pointer"
+                title="Flip misoriented drawer sides 180° in place so grooves face visual top or right"
+              >
+                <TriangleAlert size={11} />
+                <span>Fix {misorientedGrooves.length} groove{misorientedGrooves.length === 1 ? "" : "s"} (180°)</span>
+              </button>
+            )}
+            {onMirrorSheet && !isFrozen && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onMirrorSheet(sheet, "x")}
+                  className="flex h-7 items-center gap-1 rounded-[4px] border border-slate-300 dark:border-white/20 bg-slate-50 dark:bg-white/[0.05] px-2 text-[10.5px] font-medium text-slate-700 dark:text-ink-200 hover:border-sky-500 dark:hover:border-sky-400 hover:text-sky-700 dark:hover:text-sky-200 cursor-pointer"
+                  aria-label={`Rearrange sheet ${sheet.index + 1} horizontally without mirroring parts`}
+                  title={`Rearrange parts on Sheet #${sheet.index + 1} horizontally (left ↔ right) without mirroring part geometry`}
+                >
+                  <FlipHorizontal2 size={12} />
+                  <span>Mirror X</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onMirrorSheet(sheet, "y")}
+                  className="flex h-7 items-center gap-1 rounded-[4px] border border-slate-300 dark:border-white/20 bg-slate-50 dark:bg-white/[0.05] px-2 text-[10.5px] font-medium text-slate-700 dark:text-ink-200 hover:border-sky-500 dark:hover:border-sky-400 hover:text-sky-700 dark:hover:text-sky-200 cursor-pointer"
+                  aria-label={`Rearrange sheet ${sheet.index + 1} vertically without mirroring parts`}
+                  title={`Rearrange parts on Sheet #${sheet.index + 1} vertically (top ↔ bottom) without mirroring part geometry`}
+                >
+                  <FlipVertical2 size={12} />
+                  <span>Mirror Y</span>
+                </button>
+              </>
+            )}
+            {onResetSheet && !isFrozen && sheetManualCount > 0 && (
+              <button
+                type="button"
+                onClick={() => onResetSheet(sheet)}
+                className="flex h-7 items-center gap-1 rounded-[4px] border border-slate-300 dark:border-white/20 bg-slate-50 dark:bg-white/[0.05] px-2 text-[10.5px] font-medium text-slate-700 dark:text-ink-200 hover:border-rose-500 hover:text-rose-700 dark:hover:text-rose-300 cursor-pointer"
+                aria-label={`Reset manual edits on sheet ${sheet.index + 1}`}
+                title={`Reset ${sheetManualCount} manual edit${sheetManualCount === 1 ? "" : "s"} on Sheet #${sheet.index + 1} only`}
+              >
+                <RotateCcw size={11} />
+                <span className="tabular-nums">Reset ({sheetManualCount})</span>
+              </button>
+            )}
+            {onShiftSheet && !isFrozen && (
+              <button
+                type="button"
+                disabled={!canShiftAny}
+                onClick={() => onShiftSheet(sheet)}
+                className="flex h-7 items-center gap-1 rounded-[4px] border border-slate-300 dark:border-white/20 bg-slate-50 dark:bg-white/[0.05] px-2 text-[10.5px] font-medium text-slate-700 dark:text-ink-200 hover:border-sky-500 dark:hover:border-sky-400 hover:text-sky-700 dark:hover:text-sky-200 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                aria-label={`Shift sheet ${sheet.index + 1} by +10mm X and +10mm Y`}
+                title={`Safely shift all parts on Sheet #${sheet.index + 1} by up to +${NEST_SHIFT_HEADROOM_MM}mm in X & Y (clamped to ${shiftSlack.minEdge}mm min edge)`}
+              >
+                <Move size={12} />
+                <span>Shift +10X/+10Y</span>
+              </button>
+            )}
+            {isFrozen && (
+              <span
+                className="flex h-7 items-center gap-1 rounded-[4px] border border-emerald-500/45 bg-emerald-50 dark:bg-emerald-950/75 px-2 text-[10.5px] font-semibold text-emerald-700 dark:text-emerald-300"
+                title="Frozen cut board — drag, swap, nudge, shift, and delete are locked"
+              >
+                <Lock size={11} />
+                <span>Locked</span>
+              </span>
+            )}
+            {onToggleCut && (
+              <button
+                type="button"
+                onClick={() => onToggleCut()}
+                className={`flex h-7 items-center gap-1 rounded-[4px] border px-2 text-[10.5px] font-semibold transition-colors cursor-pointer ${
+                  isCut
+                    ? isFrozen
+                      ? "border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-700"
+                      : "border-amber-600 bg-amber-600 text-white hover:bg-amber-700"
+                    : "border-slate-300 dark:border-white/20 bg-slate-50 dark:bg-white/[0.05] text-slate-700 dark:text-ink-200 hover:border-emerald-600 hover:text-emerald-700 dark:hover:text-emerald-300"
+                }`}
+                title={
+                  isCut
+                    ? "Unmark this sheet as cut (click Re-nest Uncut Parts to apply)"
+                    : "Mark this sheet as cut (pick all cut boards, then click Re-nest Uncut Parts)"
+                }
+              >
+                <Check size={12} />
+                <span>{isCut ? "Cut ✓" : "Mark Cut"}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setZoomOpen(true)}
+              className="flex h-7 w-7 items-center justify-center rounded-[4px] border border-slate-300 dark:border-white/20 bg-slate-50 dark:bg-white/[0.05] text-slate-700 dark:text-ink-200 hover:border-sky-500 dark:hover:border-sky-400 hover:text-sky-700 dark:hover:text-sky-200 cursor-pointer"
+              aria-label={`Magnify sheet ${sheet.index + 1}`}
+              title="Magnify sheet"
+            >
+              <Maximize2 size={13} />
+            </button>
+          </div>
+        </div>
+        <div className="overflow-hidden rounded-[4px] border border-slate-200/70 dark:border-white/[0.06]">
+        <svg
+          ref={sheetSvgRef}
+          viewBox={`0 0 ${vw} ${vh}`}
+          width={vw}
+          height={vh}
+          className="block h-auto w-full touch-none"
+          fontFamily="JetBrains Mono, monospace"
+          data-nesting-sheet-key={sheetKey}
+          onPointerMove={handleSvgPointerMove}
+          onPointerUp={handleSvgPointerUp}
+          onPointerCancel={() => {
+            dragStateRef.current = null;
+            setDragPreview(null);
+          }}
+        >
+          {sheetSvgBody}
         </svg>
         </div>
         {(() => {
@@ -4413,27 +4606,317 @@ const SheetView = memo(function SheetView({
         })()}
       </div>
       {zoomOpen && createPortal(
-        <div data-esc-layer="lightbox" className="fixed inset-0 z-[100] flex flex-col bg-slate-900/75 dark:bg-[#070b12]/95 p-3 sm:p-5" role="dialog" aria-modal="true" aria-label={`Magnified sheet ${sheet.index + 1}`}>
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0a0f18] p-2.5 shadow-lg dark:shadow-none">
-            <div className="text-sm font-semibold text-ink-100">Sheet {sheet.index + 1} · {SW} × {SH} mm</div>
-            <div className="flex items-center gap-2">
-              <button type="button" onClick={() => setZoom((value) => Math.max(1, value - 0.25))} disabled={zoom <= 1}
-                className="rounded border border-slate-300 dark:border-white/15 p-2 text-ink-200 hover:bg-slate-900/[0.05] dark:hover:bg-white/[0.06] disabled:opacity-40" aria-label="Zoom out">
-                <ZoomOut size={16} />
+        <div
+          data-esc-layer="lightbox"
+          className="fixed inset-0 z-[100] flex flex-col bg-slate-900/80 dark:bg-[#060a11]/95 p-2 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Interactive magnified sheet ${sheet.index + 1}`}
+        >
+          {/* Top toolbar: sheet identity, full-sheet actions, reset choices, fit/zoom controls */}
+          <div className="mb-2 shrink-0 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0a0f18] px-3 py-2 shadow-lg dark:shadow-none">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              <span className="text-[13px] font-semibold text-ink-100 whitespace-nowrap">
+                {sheet.isOffcut ? `Offcut #${sheet.index + 1}` : `Sheet ${sheet.index + 1}`} ·{" "}
+                <span className="font-mono tabular-nums">{SW} × {SH} mm</span>
+              </span>
+              <span className="text-[11px] font-mono tabular-nums text-ink-400 whitespace-nowrap">
+                {(liveCanonicalSheet.util * 100).toFixed(1)}% · {liveCanonicalSheet.placed.length} parts
+                {sheetManualCount > 0 ? ` · ${sheetManualCount} manual` : ""}
+              </span>
+              {isFrozen && (
+                <span className="inline-flex items-center gap-1 rounded-[4px] border border-emerald-500/45 bg-emerald-50 dark:bg-emerald-950/75 px-1.5 py-0.5 text-[10.5px] font-semibold text-emerald-700 dark:text-emerald-300">
+                  <Lock size={11} /> Locked
+                </span>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {misorientedGrooves.length > 0 && !isFrozen && onFixDrawerGrooves && (
+                <Btn size="sm" variant="warn" onClick={() => onFixDrawerGrooves(liveCanonicalSheet)}>
+                  <TriangleAlert size={11} /> Fix {misorientedGrooves.length} Groove{misorientedGrooves.length === 1 ? "" : "s"}
+                </Btn>
+              )}
+              {onMirrorSheet && !isFrozen && (
+                <>
+                  <Btn
+                    size="sm"
+                    onClick={() => onMirrorSheet(sheet, "x")}
+                    title="Rearrange all parts left ↔ right without mirroring part geometry"
+                  >
+                    <FlipHorizontal2 size={12} /> Mirror X
+                  </Btn>
+                  <Btn
+                    size="sm"
+                    onClick={() => onMirrorSheet(sheet, "y")}
+                    title="Rearrange all parts top ↔ bottom without mirroring part geometry"
+                  >
+                    <FlipVertical2 size={12} /> Mirror Y
+                  </Btn>
+                </>
+              )}
+              {onShiftSheet && !isFrozen && (
+                <Btn
+                  size="sm"
+                  disabled={!canShiftAny}
+                  onClick={() => onShiftSheet(sheet)}
+                  title={`Shift sheet safely by up to +${NEST_SHIFT_HEADROOM_MM}mm X/Y`}
+                >
+                  <Move size={12} /> Shift
+                </Btn>
+              )}
+              {onToggleSnap && !isFrozen && (
+                <Btn size="sm" variant={snapEnabled ? "ok" : "ghost"} onClick={onToggleSnap}>
+                  <Magnet size={11} /> {snapEnabled ? "Snap ON" : "Snap OFF"}
+                </Btn>
+              )}
+              {onUndoManual && (
+                <Btn size="sm" variant="ghost" disabled={!canUndoManual} onClick={onUndoManual} title="Undo (Ctrl+Z)">
+                  <Undo2 size={12} />
+                </Btn>
+              )}
+              {onRedoManual && (
+                <Btn size="sm" variant="ghost" disabled={!canRedoManual} onClick={onRedoManual} title="Redo (Ctrl+Y)">
+                  <Redo2 size={12} />
+                </Btn>
+              )}
+              {onResetSheet && !isFrozen && (
+                <Btn
+                  size="sm"
+                  disabled={sheetManualCount === 0}
+                  onClick={() => onResetSheet(sheet)}
+                  title="Reset manual edits on this sheet only (keeps all other sheets untouched)"
+                >
+                  <RotateCcw size={11} /> Reset This Sheet{sheetManualCount > 0 ? ` (${sheetManualCount})` : ""}
+                </Btn>
+              )}
+              {onResetAllManual && totalMovedManualCount > 0 && (
+                confirmZoomResetAll ? (
+                  <div className="inline-flex items-center gap-1">
+                    <Btn size="sm" variant="danger" onClick={() => { setConfirmZoomResetAll(false); onResetAllManual(); }}>
+                      Confirm All ({totalMovedManualCount})
+                    </Btn>
+                    <Btn size="sm" variant="ghost" onClick={() => setConfirmZoomResetAll(false)}>
+                      Cancel
+                    </Btn>
+                  </div>
+                ) : (
+                  <Btn
+                    size="sm"
+                    variant="danger"
+                    onClick={() => setConfirmZoomResetAll(true)}
+                    title="Reset manual edits across ALL sheets"
+                  >
+                    <RotateCcw size={11} /> Reset All ({totalMovedManualCount})
+                  </Btn>
+                )
+              )}
+
+              <span className="mx-0.5 h-5 w-px bg-slate-200 dark:bg-white/[0.12]" />
+
+              <button
+                type="button"
+                onClick={() => setZoom((v) => Math.max(0.5, Math.round((v - 0.25) * 100) / 100))}
+                disabled={zoom <= 0.5}
+                className="rounded border border-slate-300 dark:border-white/15 p-1.5 text-ink-200 hover:bg-slate-100 dark:hover:bg-white/[0.06] disabled:opacity-40 cursor-pointer"
+                aria-label="Zoom out"
+              >
+                <ZoomOut size={14} />
               </button>
-              <span className="min-w-12 text-center text-xs text-ink-300">{Math.round(zoom * 100)}%</span>
-              <button type="button" onClick={() => setZoom((value) => Math.min(4, value + 0.25))} disabled={zoom >= 4}
-                className="rounded border border-slate-300 dark:border-white/15 p-2 text-ink-200 hover:bg-slate-900/[0.05] dark:hover:bg-white/[0.06] disabled:opacity-40" aria-label="Zoom in">
-                <ZoomIn size={16} />
+              <span className="min-w-[44px] text-center font-mono tabular-nums text-[11px] text-ink-300">
+                {Math.round(zoom * 100)}%
+              </span>
+              <button
+                type="button"
+                onClick={() => setZoom((v) => Math.min(4, Math.round((v + 0.25) * 100) / 100))}
+                disabled={zoom >= 4}
+                className="rounded border border-slate-300 dark:border-white/15 p-1.5 text-ink-200 hover:bg-slate-100 dark:hover:bg-white/[0.06] disabled:opacity-40 cursor-pointer"
+                aria-label="Zoom in"
+              >
+                <ZoomIn size={14} />
               </button>
-              <button type="button" onClick={() => setZoom(1)} className="rounded border border-slate-300 dark:border-white/15 px-2 py-2 text-xs text-ink-300 hover:bg-slate-900/[0.05] dark:hover:bg-white/[0.06]">Fit</button>
-              <button type="button" onClick={() => setZoomOpen(false)} className="rounded border border-slate-300 dark:border-white/15 p-2 text-ink-200 hover:text-slate-950 dark:hover:text-white" aria-label="Close magnified sheet">
-                <X size={16} />
+              <button
+                type="button"
+                onClick={() => setZoom(1)}
+                className={`rounded border px-2 py-1 text-[11px] font-medium cursor-pointer ${
+                  Math.abs(zoom - 1) < 0.01
+                    ? "border-sky-500 bg-sky-50 text-sky-800 dark:border-sky-400/50 dark:bg-sky-400/15 dark:text-sky-200"
+                    : "border-slate-300 dark:border-white/15 text-ink-300 hover:bg-slate-100 dark:hover:bg-white/[0.06]"
+                }`}
+              >
+                Fit
+              </button>
+              <button
+                type="button"
+                onClick={() => setZoomOpen(false)}
+                className="rounded border border-slate-300 dark:border-white/15 p-1.5 text-ink-200 hover:text-slate-950 dark:hover:text-white cursor-pointer"
+                aria-label="Close magnified sheet"
+              >
+                <X size={15} />
               </button>
             </div>
           </div>
-          <div className="min-h-0 flex-1 overflow-auto rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0a0f18] p-2">
-            <div ref={zoomedSheetRef} className="min-h-full min-w-full" />
+
+          {/* Selected-part action bar inside the enlarged sheet modal */}
+          {selectedPartOnSheet && (() => {
+            const p = selectedPartOnSheet;
+            const ikey = p.instanceKey!;
+            const curDeg = effectiveRotDeg(p);
+            const canRotate = !isFrozen && !p.part.grain && Boolean(onMovePlacedPart);
+            const isMoved = Boolean(manualKeys?.has(ikey));
+            const moveBy = (dx: number, dy: number) => {
+              if (!onMovePlacedPart || isFrozen) return;
+              onMovePlacedPart(ikey, sheet.index, p.x + dx, p.y + dy, p.rotated, {
+                rotDeg: curDeg,
+                mirrorX: p.mirrorX,
+                mirrorY: p.mirrorY,
+              });
+            };
+            return (
+              <div className="mb-2 shrink-0 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-500/35 bg-sky-50/95 dark:bg-[#0d1929] px-3 py-1.5 text-[11px]">
+                <div className="flex flex-wrap items-center gap-2 text-ink-200 min-w-0">
+                  <span className="font-semibold text-ink-100 truncate max-w-[260px]">{p.part.name}</span>
+                  <span className="font-mono tabular-nums text-[10.5px] text-ink-400">
+                    {p.part.w}×{p.part.h}mm · X {Math.round(p.x)} · Y {Math.round(p.y)}
+                    {curDeg !== 0 ? ` · ${curDeg}°` : ""}
+                    {p.mirrorX ? " · MX" : ""}
+                    {p.mirrorY ? " · MY" : ""}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-1">
+                  {onToggleNudgeStep && (
+                    <Btn size="sm" onClick={onToggleNudgeStep} title="Toggle nudge step (1mm / 10mm)">
+                      {nudgeStep}mm
+                    </Btn>
+                  )}
+                  <Btn size="sm" disabled={isFrozen || !onMovePlacedPart} onClick={() => moveBy(-nudgeStep, 0)} aria-label="Nudge left">
+                    <ArrowLeft size={11} />
+                  </Btn>
+                  <Btn size="sm" disabled={isFrozen || !onMovePlacedPart} onClick={() => moveBy(nudgeStep, 0)} aria-label="Nudge right">
+                    <ArrowRight size={11} />
+                  </Btn>
+                  <Btn size="sm" disabled={isFrozen || !onMovePlacedPart} onClick={() => moveBy(0, -nudgeStep)} aria-label="Nudge down">
+                    <ArrowDown size={11} />
+                  </Btn>
+                  <Btn size="sm" disabled={isFrozen || !onMovePlacedPart} onClick={() => moveBy(0, nudgeStep)} aria-label="Nudge up">
+                    <ArrowUp size={11} />
+                  </Btn>
+                  <Btn
+                    size="sm"
+                    disabled={!canRotate}
+                    title={p.part.grain ? "Grain-locked part cannot rotate" : "Rotate part 90° clockwise (R)"}
+                    onClick={() => {
+                      const nextDeg = ((curDeg + 90) % 360) as RotDeg;
+                      onMovePlacedPart?.(ikey, sheet.index, p.x, p.y, nextDeg === 90 || nextDeg === 270, {
+                        rotDeg: nextDeg,
+                        mirrorX: p.mirrorX,
+                        mirrorY: p.mirrorY,
+                      });
+                    }}
+                  >
+                    <RotateCw size={11} /> 90°
+                  </Btn>
+                  <Btn
+                    size="sm"
+                    disabled={isFrozen || !onMovePlacedPart}
+                    variant={p.mirrorX ? "ok" : "ghost"}
+                    title="Mirror only this selected part horizontally (X)"
+                    onClick={() => {
+                      onMovePlacedPart?.(ikey, sheet.index, p.x, p.y, p.rotated, {
+                        rotDeg: curDeg,
+                        mirrorX: !p.mirrorX,
+                        mirrorY: p.mirrorY,
+                      });
+                    }}
+                  >
+                    <FlipHorizontal2 size={11} /> Part MX
+                  </Btn>
+                  <Btn
+                    size="sm"
+                    disabled={isFrozen || !onMovePlacedPart}
+                    variant={p.mirrorY ? "ok" : "ghost"}
+                    title="Mirror only this selected part vertically (Y)"
+                    onClick={() => {
+                      onMovePlacedPart?.(ikey, sheet.index, p.x, p.y, p.rotated, {
+                        rotDeg: curDeg,
+                        mirrorX: p.mirrorX,
+                        mirrorY: !p.mirrorY,
+                      });
+                    }}
+                  >
+                    <FlipVertical2 size={11} /> Part MY
+                  </Btn>
+                  {onArmSwap && (
+                    <Btn
+                      size="sm"
+                      disabled={isFrozen}
+                      variant={swapArmedKey === ikey ? "warn" : "ghost"}
+                      onClick={() => onArmSwap(swapArmedKey === ikey ? null : ikey)}
+                    >
+                      <ArrowLeftRight size={11} /> {swapArmedKey === ikey ? "Cancel Swap" : "Swap"}
+                    </Btn>
+                  )}
+                  {isMoved && onResetPlacedPart && !isFrozen && (
+                    <Btn size="sm" onClick={() => onResetPlacedPart(ikey)}>
+                      <RotateCcw size={11} /> Reset Part
+                    </Btn>
+                  )}
+                  {isSpareToeKickPart(p.part) && !isFrozen && onDeleteSpareKickByKey && (
+                    <Btn size="sm" variant="danger" onClick={() => onDeleteSpareKickByKey(ikey, p.part.name)}>
+                      <Trash2 size={11} /> Delete Kick
+                    </Btn>
+                  )}
+                  <Btn size="sm" variant="ghost" onClick={() => onSelectPlacedPart(null)} aria-label="Deselect part">
+                    <X size={11} />
+                  </Btn>
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* Live fit-to-screen interactive SVG viewport */}
+          <div
+            ref={zoomViewportRef}
+            onWheel={(e) => {
+              if (!e.ctrlKey && !e.metaKey) return;
+              e.preventDefault();
+              setZoom((v) => {
+                const next = e.deltaY < 0 ? v + 0.2 : v - 0.2;
+                return Math.max(0.5, Math.min(4, Math.round(next * 100) / 100));
+              });
+            }}
+            className="min-h-0 flex-1 overflow-auto rounded-lg border border-slate-200 dark:border-white/10 bg-slate-100/90 dark:bg-[#070b12] p-2 flex items-center justify-center"
+          >
+            {(() => {
+              const fitScale = Math.min(fitBox.w / vw, fitBox.h / vh);
+              const dispW = Math.max(120, Math.round(vw * fitScale * zoom));
+              const dispH = Math.max(120, Math.round(vh * fitScale * zoom));
+              return (
+                <div
+                  className="shrink-0 rounded shadow-xl ring-1 ring-slate-300/60 dark:ring-white/10 overflow-hidden"
+                  style={{ width: dispW, height: dispH }}
+                >
+                  <svg
+                    viewBox={`0 0 ${vw} ${vh}`}
+                    width={dispW}
+                    height={dispH}
+                    className="block touch-none select-none"
+                    style={{ width: dispW, height: dispH }}
+                    fontFamily="JetBrains Mono, monospace"
+                    data-nesting-sheet-key={sheetKey}
+                    data-enlarged-sheet="true"
+                    onPointerMove={handleSvgPointerMove}
+                    onPointerUp={handleSvgPointerUp}
+                    onPointerCancel={() => {
+                      dragStateRef.current = null;
+                      setDragPreview(null);
+                    }}
+                  >
+                    {sheetSvgBody}
+                  </svg>
+                </div>
+              );
+            })()}
           </div>
         </div>,
         document.body,
