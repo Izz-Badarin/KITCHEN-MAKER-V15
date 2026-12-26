@@ -1424,8 +1424,10 @@ export interface Settings {
   qarnawiSpareKick115Fill?: boolean;
   /** Optional nesting optimization goal (defaults to balanced max_util with minimum sheets). */
   nestObjective?: "min_sheets" | "max_util" | "max_offcut";
-  /** Sequential group-by-group nesting mode (defaults to "group-priority" when groups exist). */
+  /** Group nesting mode: defaults to "min-sheets" (global optimizer across all groups for fewest sheets). */
   groupNestMode?: "group-priority" | "min-sheets" | "balanced";
+  /** One-time migration flag indicating legacy default "group-priority" has been switched to "min-sheets". */
+  groupNestDefaultMinSheetsMigrated?: boolean;
   /** Maximum additional sheets allowed in "balanced" group nesting mode (default 1). */
   groupNestMaxExtraSheets?: number;
   /** Ordered cabinet group IDs (Group 1 -> Group 2 -> ...) passed to the nesting engine. */

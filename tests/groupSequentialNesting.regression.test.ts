@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { DEFAULT_SETTINGS } from "../src/lib/defaults";
+import { DEFAULT_SETTINGS, migrateSettings } from "../src/lib/defaults";
 import {
   applyGroupNestModeChoice,
   auditSheetPlacementsDetailed,
@@ -361,4 +361,17 @@ const fixtureB: Part[] = [
   console.log("  PASS TEST 10: Full-width sequential filler parts stay inside margins across all bit/margin configs");
 }
 
-console.log("\nAll 10 sequential group nesting acceptance tests passed!");
+// TEST 11: Default mode is Minimum Sheets (global optimal) with one-time migration from legacy default
+{
+  assert.equal(DEFAULT_SETTINGS.groupNestMode, "min-sheets", "TEST 11: default groupNestMode must be min-sheets");
+  const migratedLegacy = migrateSettings({ groupNestMode: "group-priority" });
+  assert.equal(migratedLegacy.groupNestMode, "min-sheets", "TEST 11: legacy saved group-priority migrates once to min-sheets");
+  assert.equal(migratedLegacy.groupNestDefaultMinSheetsMigrated, true, "TEST 11: migration flag stamped");
+  const keptExplicit = migrateSettings({ groupNestMode: "group-priority", groupNestDefaultMinSheetsMigrated: true });
+  assert.equal(keptExplicit.groupNestMode, "group-priority", "TEST 11: post-migration explicit group-priority choice is preserved");
+  const defaultRun = nestParts(fixtureB, { ...baseSettings(), groupNestMode: undefined })[0];
+  assert.equal(defaultRun.sheets.length, 2, "TEST 11: unset groupNestMode uses Minimum Sheets (2-sheet global optimum)");
+  console.log("  PASS TEST 11: Default mode is Minimum Sheets with safe one-time legacy migration");
+}
+
+console.log("\nAll 11 sequential group nesting acceptance tests passed!");

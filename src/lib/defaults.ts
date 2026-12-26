@@ -979,6 +979,10 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
         }))
     : [];
   base.useSavedOffcuts = raw?.useSavedOffcuts === true;
+  if (!raw?.groupNestDefaultMinSheetsMigrated) {
+    base.groupNestMode = "min-sheets";
+    base.groupNestDefaultMinSheetsMigrated = true;
+  }
   // plywood material library — always a valid non-empty list with a resolvable default
   const savedLib = Array.isArray((raw ?? {}).plyMaterials) ? (raw ?? {}).plyMaterials : null;
   const lib = (savedLib && savedLib.length ? savedLib : defaultPlyMaterials()).map((m) => {
@@ -1200,7 +1204,8 @@ export const DEFAULT_SETTINGS: Settings = {
   kickFitExistingSheets: true,
   spareKickFillEnabled: true,
   qarnawiSpareKick115Fill: true,
-  groupNestMode: "group-priority",
+  groupNestMode: "min-sheets",
+  groupNestDefaultMinSheetsMigrated: true,
   groupNestMaxExtraSheets: 1,
   clampHoles: true,
   plyMaterials: defaultPlyMaterials(),

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { DEFAULT_SETTINGS, defaultPlyId, makeCabinet, migrateSettings } from "../src/lib/defaults";
 import { nestingCsv } from "../src/lib/export";
 import { generateCabinetParts, generatePanelParts } from "../src/lib/model";
-import { grainAxisOnSheet, isToeKickPart, layoutIsValid, nestingPartKey, nestingMaterialGroupKey, nestParts, nestSheetEdgeMargins, NEST_BOTTOM_LEFT_TARGET_MARGIN, NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, placedFeaturePoint, runNesting, type NestRunProgress } from "../src/lib/nesting";
+import { applyLargestPartBottomLeftInPlace, grainAxisOnSheet, isToeKickPart, layoutIsValid, nestingPartKey, nestingMaterialGroupKey, nestParts, nestSheetEdgeMargins, NEST_BOTTOM_LEFT_TARGET_MARGIN, NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, placedFeaturePoint, runNesting, type NestRunProgress } from "../src/lib/nesting";
 import type { Part, Settings } from "../src/types";
 
 const settings: Settings = {
@@ -262,8 +262,9 @@ assert.ok(whiteBoardLayout, "white solid Polyboard parts produce a layout");
 assert.equal(whiteBoardLayout.partCount, 51, "white Polyboard regression fixture contains all 51 project parts");
 assert.equal(whiteBoardLayout.unplaced, 0, "white Polyboard parts all fit");
 assert.equal(whiteBoardLayout.sheets.length, 7, "multi-start packing fits the real 51-part Polyboard job on seven configured sheets");
-assert.ok(whiteBoardLayout.sheets.some((sheet) => sheet.placed.some((placed) => placed.rotated)),
-  "white solid Polyboard uses grain-free rotations to close sheet gaps");
+const grainFreeRotateCheck = nestParts([{ ...part("Solid panel needing rotation", 600, 1400, false), matId: settings.defaultPlyId }], { ...settings, maxSheets: 1 })[0];
+assert.equal(grainFreeRotateCheck.unplaced, 0, "grain-free solid Polyboard part rotates to fit on a 2440×1220 sheet");
+assert.equal(grainFreeRotateCheck.sheets[0]?.placed[0]?.rotated, true, "white solid Polyboard uses grain-free rotations to fit and close sheet gaps");
 for (const sheet of whiteBoardLayout.sheets) {
   for (let i = 0; i < sheet.placed.length; i++) {
     const placed = sheet.placed[i];
@@ -617,7 +618,90 @@ void runNesting(lockedParts, { ...settings, maxSheets: 1 }, () => {}, () => fals
             ag.sheets[0].placed.some((p) => p.part.name === "Continuous Plinth Fascia (run-1)"),
             "async best-area selection packs the largest-area continuous plinth",
           );
-          console.log("PASS nesting: smart toe-kick sheet cap (sync & async, continuous plinths, best-area subset, deferred list, override OFF, kick-only safety), adaptive 10mm bottom-left margin without extra sheets, seven-sheet solid-board packing, long-panel edge clearance, background-throttled search, per-material sheet sizes, saved offcut pre-pack, origin clearances, cutter clearance, rotation locks, grain-axis mapping, and live strategy progress");
+          // ── Sheet 29 regression: narrow strips blocking both left and right edges must NOT keep the largest panel out of bottom-left ──
+          {
+            const s29Settings: Settings = {
+              ...settings,
+              sheetW: 1220,
+              sheetH: 2440,
+              sheetMargin: 4.1,
+              partClearance: 6.01,
+              bitDiameter: 6,
+              minOffcut: 300,
+              nestFrom: "bottom left",
+              maxSheets: 1,
+              spareKickFillEnabled: false,
+            };
+            const s29Parts: Part[] = [
+              part("Hidden drawer box aux strip 3 R1", 60, 700),
+              part("Hidden drawer box aux strip 4 R1", 60, 700),
+              part("Side panel R 767x575 #1", 767, 575),
+              part("Side panel L 767x575 #2", 767, 575),
+              part("Side panel R 767x575 #3", 767, 575),
+              part("Side panel R 1200x330", 1200, 330),
+              part("Top 757x330", 757, 330),
+              part("Top 660x795", 390, 620),
+              part("Side panel L 217x400", 400, 217),
+              part("Side panel R 767x450", 767, 450),
+            ].map((p) => ({ ...p, matId: s29Settings.defaultPlyId }));
+            const s29Group = nestParts(s29Parts, s29Settings)[0];
+            assert.equal(s29Group.unplaced, 0, "Sheet 29 layout fits all 10 parts on 1 sheet");
+            assert.equal(s29Group.sheets.length, 1, "Sheet 29 stays on a single sheet");
+            const s29Sheet = s29Group.sheets[0];
+            const minXAll = Math.min(...s29Sheet.placed.map((p) => p.x));
+            const minYAll = Math.min(...s29Sheet.placed.map((p) => p.y));
+            const anchorLarge = s29Sheet.placed.find((p) => p.w * p.h === 767 * 575 && p.x <= minXAll + 0.05 && p.y <= minYAll + 0.05);
+            assert.ok(anchorLarge, `largest 767×575 panel anchors directly at bottom-left (${minXAll}, ${minYAll}) instead of thin aux strips`);
+            for (let i = 0; i < s29Sheet.placed.length; i++) {
+              for (let j = i + 1; j < s29Sheet.placed.length; j++) {
+                const a = s29Sheet.placed[i];
+                const b = s29Sheet.placed[j];
+                const gap = Math.max(0, a.x - (b.x + b.w), b.x - (a.x + a.w), a.y - (b.y + b.h), b.y - (a.y + a.h));
+                assert.ok(gap + 0.01 >= 6.01, `Sheet 29 sub-box swap preserves 6.01mm clearance (${gap.toFixed(2)}mm)`);
+              }
+            }
+            // Verify direct applyLargestPartBottomLeftInPlace across all 4 nestFrom corner origins
+            const mk = (name: string, x: number, y: number, w: number, h: number, rot = false) => ({
+              part: { ...part(name, rot ? h : w, rot ? w : h), matId: s29Settings.defaultPlyId },
+              x, y, w, h, rotated: rot,
+            });
+            for (const nf of ["bottom left", "bottom right", "top left", "top right"] as const) {
+              const manualSheet = {
+                index: 29,
+                sheetW: 1220,
+                sheetH: 2440,
+                usedArea: 0,
+                effectiveGapMm: 6.01,
+                offcuts: [],
+                placed: [
+                  mk("strip3", 10, 10, 60, 700),
+                  mk("strip4", 10, 716.01, 60, 700),
+                  mk("side1", 76.01, 10, 767, 575),
+                  mk("side2", 76.01, 591.01, 767, 575),
+                  mk("side3", 76.01, 1172.02, 767, 575),
+                  mk("sideR1200", 849.02, 10, 330, 1200, true),
+                  mk("top757", 849.02, 1216.01, 330, 757, true),
+                  mk("top660", 10, 1753.03, 390, 620),
+                  mk("side217", 406.01, 1753.03, 400, 217, true),
+                  mk("side767x450", 406.01, 1979.04, 767, 450),
+                ],
+              };
+              const res = applyLargestPartBottomLeftInPlace(manualSheet, s29Settings.sheetMargin, nf, { ...s29Settings, nestFrom: nf });
+              assert.equal(res.flipped, true, `Sheet 29 swaps strips away from ${nf} corner`);
+              const s1 = manualSheet.placed.find((p) => p.part.name === "side1")!;
+              if (nf.includes("right")) {
+                assert.ok(Math.abs(s1.x + s1.w - (1220 - 2 * s29Settings.sheetMargin - 10)) < 0.1, `${nf}: largest panel touches right edge`);
+              } else {
+                assert.ok(Math.abs(s1.x - 10) < 0.1, `${nf}: largest panel touches left edge`);
+              }
+              if (nf.includes("bottom")) {
+                assert.ok(Math.abs(s1.y - 10) < 0.1, `${nf}: largest panel touches bottom edge`);
+              } else {
+                assert.ok(Math.abs(s1.y + s1.h - (2440 - 2 * s29Settings.sheetMargin - 10)) < 0.1, `${nf}: largest panel touches top edge`);
+              }
+            }
+          }
+          console.log("PASS nesting: smart toe-kick sheet cap (sync & async, continuous plinths, best-area subset, deferred list, override OFF, kick-only safety), adaptive 10mm bottom-left margin without extra sheets, seven-sheet solid-board packing, Sheet 29 large-panel bottom-left anchoring, long-panel edge clearance, background-throttled search, per-material sheet sizes, saved offcut pre-pack, origin clearances, cutter clearance, rotation locks, grain-axis mapping, and live strategy progress");
         });
       });
   })

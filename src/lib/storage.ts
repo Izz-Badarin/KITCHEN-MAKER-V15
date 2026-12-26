@@ -224,6 +224,8 @@ export async function clearIdbBackups(currentVersion: number, userId?: string | 
 export function rotateBackups(currentVersion: number, currentData: string, userId?: string | null) {
   // Always mirror into IndexedDB asynchronously (much higher quota than localStorage)
   void rotateIdbBackup(currentVersion, currentData, userId);
+  // Skip duplicate localStorage backups for large payloads or tight storage to keep main saves fast & safe
+  if (currentData.length > 512_000 || storageInfo().percent >= 65) return;
   try {
     const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
     localStorage.setItem(`${backupScope(currentVersion, userId)}${stamp}`, currentData);

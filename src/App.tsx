@@ -679,9 +679,9 @@ export default function App() {
     };
   }, []);
 
-  // Silent online-only startup check for new GitHub releases or newer main commits (15-min cooldown, plane-mode safe).
+  // Silent online-only startup check for new GitHub releases or newer main commits on Desktop only (15-min cooldown, plane-mode safe).
   useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (typeof window === "undefined" || !window.cncDesktop?.isDesktop) return;
     if (!shouldRunAutoUpdateCheck()) return;
     let cancelled = false;
     const timer = window.setTimeout(() => {
@@ -880,17 +880,21 @@ export default function App() {
     return () => window.removeEventListener("beforeinstallprompt", handler);
   }, []);
 
+  const shareLinkHandledRef = useRef(false);
   useEffect(() => {
+    if (shareLinkHandledRef.current) return;
     const p = shareParamFromUrl();
     if (!p) return;
+    shareLinkHandledRef.current = true;
     void decodeProject(p).then((data) => {
       if (!data) return;
-      if (data.settings) setSettingsState(migrateSettings(data.settings as Partial<Settings>));
+      const nextSettings = data.settings ? migrateSettings(data.settings as Partial<Settings>) : settings;
+      if (data.settings) setSettingsState(nextSettings);
       if (Array.isArray(data.cabinets)) setCabinetsState((data.cabinets as Cabinet[]).map(migrateCabinet));
       if (data.project) setProjectState(sanitizeProject({ ...defaultProject(), ...(data.project as object) }));
       if (Array.isArray(data.customers)) setCustomersState(data.customers as Customer[]);
       if (Array.isArray(data.library))
-        setLibraryState([...builtinLibrary(settings), ...(data.library as LibraryItem[]).filter((l) => !l.builtin)]);
+        setLibraryState([...builtinLibrary(nextSettings), ...(data.library as LibraryItem[]).filter((l) => !l.builtin)]);
       if (data.grain && typeof data.grain === "object") setGrainState(data.grain as GrainOverrides);
       if (data.rotation && typeof data.rotation === "object") setRotationState(data.rotation as RotationOverrides);
       if (data.skipNest && typeof data.skipNest === "object") setSkipNestState(data.skipNest as SkipNestOverrides);
@@ -900,11 +904,17 @@ export default function App() {
       clearShareParam();
       showToast("Shared project loaded from link.", "ok");
     });
-  }, [settings, showToast]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const userLsKey = userStorageKey(activeUserId, SETTINGS_VERSION);
+  const autosaveMountedRef = useRef<string | null>(null);
 
   useEffect(() => {
+    if (autosaveMountedRef.current !== userLsKey) {
+      autosaveMountedRef.current = userLsKey;
+      return;
+    }
     dirtyRef.current = true;
     setIsDirty(true);
     const t = setTimeout(() => {
@@ -1106,7 +1116,8 @@ export default function App() {
           prev.glassOpacity !== next.glassOpacity ||
           prev.frameColor !== next.frameColor ||
           prev.defaultPlyId !== next.defaultPlyId ||
-          JSON.stringify(prev.plyMaterials ?? []) !== JSON.stringify(next.plyMaterials ?? []);
+          (prev.plyMaterials !== next.plyMaterials &&
+            JSON.stringify(prev.plyMaterials ?? []) !== JSON.stringify(next.plyMaterials ?? []));
         if (appearanceChanged) {
           queueMicrotask(revealFinishMode);
         }
@@ -1144,7 +1155,8 @@ export default function App() {
             existing.backMaterial !== updated.backMaterial ||
             existing.roomFinishColor !== updated.roomFinishColor ||
             existing.roomFinishScope !== updated.roomFinishScope ||
-            JSON.stringify(existing.panelOverrides ?? {}) !== JSON.stringify(updated.panelOverrides ?? {}) ||
+            (existing.panelOverrides !== updated.panelOverrides &&
+              JSON.stringify(existing.panelOverrides ?? {}) !== JSON.stringify(updated.panelOverrides ?? {})) ||
             doorFinishChanged(existing, updated);
           if (materialOrColorChanged) {
             revealFinishMode();
@@ -1183,7 +1195,22 @@ export default function App() {
     setHistoryCounts({ past: 0, future: 0 });
   }, []);
 
+  const historyMountedRef = useRef(false);
   useEffect(() => {
+    return () => {
+      if (historyBurstTimerRef.current !== null) {
+        window.clearTimeout(historyBurstTimerRef.current);
+        historyBurstTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!historyMountedRef.current) {
+      historyMountedRef.current = true;
+      settledHistoryRef.current = cloneSnap({ cabinets, project });
+      return;
+    }
     if (skipHistoryRef.current) {
       skipHistoryRef.current = false;
       settledHistoryRef.current = cloneSnap({ cabinets, project });

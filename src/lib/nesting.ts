@@ -200,7 +200,7 @@ export function nestingSettingsSig(S: Settings): string {
     S.cncSimulation?.origin ?? "bottom-left",
     S.nestObjective ?? "min_sheets",
     (S.spareKickMaterials ?? ["plywood"]).slice().sort().join(","),
-    S.groupNestMode ?? "group-priority",
+    S.groupNestMode ?? "min-sheets",
     Math.max(0, Math.floor(S.groupNestMaxExtraSheets ?? 1)),
     (S.groupNestOrderIds ?? []).join(","),
     mats,
@@ -1562,7 +1562,7 @@ function applyGroupNestingToMaterialGroup(
     return counts;
   };
 
-  const mode: GroupNestMode = S.groupNestMode ?? "group-priority";
+  const mode: GroupNestMode = S.groupNestMode ?? "min-sheets";
   const maxExtra = Math.max(0, Math.floor(S.groupNestMaxExtraSheets ?? 1));
   const fitToeKicksActive = S.kickInNesting !== false && S.kickFitExistingSheets !== false;
 
@@ -2771,7 +2771,15 @@ function consolidateSparseSheets(
 
       const rotFlag = allowRot;
       outerLns: for (const minFree of [20, 10]) {
-        // First try fast Skyline & FFD packers that often drop an entire trailing sheet
+        // First try Best-Pair dense packing when collapsing sparse sheets (highest yield per sheet)
+        if (k <= 6 && minFree === 20) {
+          for (let mIdx = 0; mIdx < BEST_PAIR_MODES.length; mIdx++) {
+            if (tryCandidate(bestPairSheetPack(subsetItems, packW, packH, rotFlag, clr, k - 1, minOff, BEST_PAIR_MODES[mIdx], 3, 200 + k * 13 + mIdx))) {
+              break outerLns;
+            }
+          }
+        }
+        // Try fast Skyline & FFD packers that often drop an entire trailing sheet
         for (const sort of CORE_MR_SORTS) {
           if (tryCandidate(skylinePack(subsetItems, packW, packH, sort, rotFlag, clr, k - 1, minOff))) {
             break outerLns;
@@ -2880,11 +2888,19 @@ function tryReduceSheetCount(
       acceptReduction(bp, "+bp-red");
     }
     if (!found) {
-      const redSorts = ["area_desc", "max_side", "height_desc", "perimeter", "diff_desc"];
+      const redSorts = ["area_desc", "max_side", "height_desc", "width_desc", "perimeter", "diff_desc", "min_side"];
       for (const sort of redSorts) {
         if (found || (deadlineMs != null && Date.now() >= deadlineMs)) break;
         const sky = skylinePack(itemsIn, packW, packH, sort, allowRot, clr, target, minOff);
         if (acceptReduction(sky, "+sky-red")) break;
+        for (const heur of ["BSSF", "BAF", "CP"] as const) {
+          const mr = maxRectsPack(itemsIn, packW, packH, sort, heur, allowRot, clr, target, minOff, 0, 8, {
+            sheetFirst: true,
+            rotFirst: true,
+          });
+          if (acceptReduction(mr, "+mr-red")) break;
+        }
+        if (found) break;
         for (const sp of GUILLOTINE_SPLITS) {
           const gui = guillotinePack(itemsIn, packW, packH, sort, sp, allowRot, clr, target, minOff);
           if (acceptReduction(gui, "+gui-red")) break;
@@ -2970,8 +2986,8 @@ function tryReduceSheetCount(
  * tuple that yields exact edge matches, avoids unfillable slivers, and packs
  * each sheet to 95–98%+ density before opening the next sheet.
  */
-type BestPairMode = "TIGHT" | "EXACT" | "AREA" | "WIDTH_MATCH";
-const BEST_PAIR_MODES: BestPairMode[] = ["TIGHT", "EXACT", "AREA", "WIDTH_MATCH"];
+type BestPairMode = "TIGHT" | "EXACT" | "AREA" | "WIDTH_MATCH" | "HEIGHT_MATCH" | "CORNER_COMPACT";
+const BEST_PAIR_MODES: BestPairMode[] = ["TIGHT", "EXACT", "AREA", "WIDTH_MATCH", "HEIGHT_MATCH", "CORNER_COMPACT"];
 
 function fillOneSheetBestPair(
   pool: Item[],
@@ -3030,6 +3046,15 @@ function fillOneSheetBestPair(
   }
 
   while (avail.length > 0 && free.length > 0) {
+    // Dynamic smallest remaining part dimension so any gap narrower than EVERY remaining part is penalized as unfillable waste
+    let minAvailPackSide = Infinity;
+    for (let i = 0; i < avail.length; i++) {
+      const it = avail[i];
+      const s = Math.min(it.w, it.h);
+      if (s < minAvailPackSide) minAvailPackSide = s;
+    }
+    minAvailPackSide += clr;
+
     let best: { ai: number; fr: FreeRect; w: number; h: number; rot: boolean; score: number } | null = null;
     for (let ai = 0; ai < avail.length; ai++) {
       const it = avail[ai];
@@ -3047,17 +3072,62 @@ function fillOneSheetBestPair(
           const dw = fr.w - w;
           const dh = fr.h - h;
           const exact = (dw < 1 ? 1 : 0) + (dh < 1 ? 1 : 0);
+          const unfillableX = dw > 0.5 && dw < minAvailPackSide - 0.1 ? 1 : 0;
+          const unfillableY = dh > 0.5 && dh < minAvailPackSide - 0.1 ? 1 : 0;
+          const unfillableSliver = unfillableX + unfillableY;
           const tinySliver = (dw > 0.5 && dw < 45 ? 1 : 0) + (dh > 0.5 && dh < 45 ? 1 : 0);
           const maxSide = Math.max(w, h);
           let score: number;
           if (mode === "TIGHT") {
-            score = exact * 5e5 - tinySliver * 8e4 + area * 3.0 + maxSide * 200 - Math.min(dw, dh) * 600 - Math.max(dw, dh) * 10;
+            score =
+              exact * 5e5 -
+              unfillableSliver * 1.1e5 -
+              tinySliver * 6e4 +
+              area * 3.0 +
+              maxSide * 200 -
+              Math.min(dw, dh) * 600 -
+              Math.max(dw, dh) * 10;
           } else if (mode === "EXACT") {
-            score = exact * 5e5 + area * 1.5 + maxSide * 150 - Math.min(dw, dh) * 1200 - Math.max(dw, dh) * 100;
+            score =
+              exact * 5.2e5 -
+              unfillableSliver * 1.2e5 +
+              area * 1.5 +
+              maxSide * 150 -
+              Math.min(dw, dh) * 1200 -
+              Math.max(dw, dh) * 100;
           } else if (mode === "AREA") {
-            score = area * 4.0 + maxSide * 400 + exact * 120000 - Math.min(dw, dh) * 300;
+            score =
+              area * 4.0 +
+              maxSide * 400 +
+              exact * 140000 -
+              unfillableSliver * 9e4 -
+              Math.min(dw, dh) * 300;
+          } else if (mode === "HEIGHT_MATCH") {
+            const dhExact = dh < 1 ? 1 : 0;
+            score =
+              dhExact * 4.5e5 +
+              exact * 2e5 -
+              unfillableSliver * 1.1e5 +
+              area * 2.2 -
+              dh * 900 -
+              dw * 120 -
+              (fr.x + w) * 12;
+          } else if (mode === "CORNER_COMPACT") {
+            score =
+              area * 3.4 +
+              maxSide * 300 +
+              exact * 3e5 -
+              unfillableSliver * 1e5 -
+              (fr.x + fr.y) * 120 -
+              Math.min(dw, dh) * 450;
           } else {
-            score = area * 1.5 + maxSide * 150 - Math.min(dw, dh) * 1500 + exact * 2e5 - (fr.y + h) * 15;
+            score =
+              area * 1.5 +
+              maxSide * 150 -
+              Math.min(dw, dh) * 1500 +
+              exact * 2e5 -
+              unfillableSliver * 9e4 -
+              (fr.y + h) * 15;
           }
           if (seed > 0) score += (rnd() - 0.5) * 25000;
           if (!best || score > best.score) best = { ai, fr, w, h, rot, score };
@@ -4156,8 +4226,10 @@ function nestGroupSync(items: Item[], key: string, S: Settings): NestGroup {
     if (better(c.score, best.score)) best = c;
   });
   consolidateSparseSheets(best, items, SW, SH, packW, packH, clr, allowRot, S.minOffcut);
-  tryReduceSheetCount(best, items, SW, SH, packW, packH, clr, allowRot, S.minOffcut, items.length <= 160 ? 220 : 120);
-  eliminateLastSheetLNS(best, items, SW, SH, packW, packH, clr, allowRot, S.minOffcut, items.length <= 160 ? 900 : 600);
+  tryReduceSheetCount(best, items, SW, SH, packW, packH, clr, allowRot, S.minOffcut, items.length <= 160 ? 260 : 140);
+  if (eliminateLastSheetLNS(best, items, SW, SH, packW, packH, clr, allowRot, S.minOffcut, items.length <= 160 ? 900 : 600)) {
+    consolidateSparseSheets(best, items, SW, SH, packW, packH, clr, allowRot, S.minOffcut);
+  }
   if (refineSheetRemnants(best.sheets, items, SW, SH, packW, packH, clr, allowRot, S.minOffcut, isSpareToeKickFillEnabled(S) && key.startsWith("plywood@"))) {
     best.score = scoreOf(best.unplaced, best.sheets, sheetArea);
     best.strategy = `${best.strategy}+remnant`;
@@ -4973,7 +5045,7 @@ export function nestParts(parts: Part[], S: Settings): NestGroup[] {
     g.sheets.forEach((s) => normalizeSheetDrawerGrooves(s, S.nestFrom));
     if (S.autoPlaceLargestBottomLeft !== false) {
       g.sheets.forEach((s) => {
-        if (applyLargestPartBottomLeftInPlace(s, S.sheetMargin ?? 0, S.nestFrom).flipped) {
+        if (applyLargestPartBottomLeftInPlace(s, S.sheetMargin ?? 0, S.nestFrom, S).flipped) {
           normalizeSheetDrawerGrooves(s, S.nestFrom);
         }
       });
@@ -6834,7 +6906,7 @@ export async function runNesting(
     g.sheets.forEach((s) => normalizeSheetDrawerGrooves(s, S.nestFrom));
     if (S.autoPlaceLargestBottomLeft !== false) {
       g.sheets.forEach((s) => {
-        if (applyLargestPartBottomLeftInPlace(s, S.sheetMargin ?? 0, S.nestFrom).flipped) {
+        if (applyLargestPartBottomLeftInPlace(s, S.sheetMargin ?? 0, S.nestFrom, S).flipped) {
           normalizeSheetDrawerGrooves(s, S.nestFrom);
         }
       });
@@ -7071,7 +7143,9 @@ async function nestGroupBudget(
     started + Math.max(budgetMs, 1200) + 1200,
   );
   if (!shouldStop()) {
-    eliminateLastSheetLNS(best, itemsIn, SW, SH, packW, packH, clr, allowRot, S.minOffcut, itemsIn.length <= 180 ? 1200 : 900);
+    if (eliminateLastSheetLNS(best, itemsIn, SW, SH, packW, packH, clr, allowRot, S.minOffcut, itemsIn.length <= 180 ? 1200 : 900)) {
+      consolidateSparseSheets(best, itemsIn, SW, SH, packW, packH, clr, allowRot, S.minOffcut);
+    }
   }
   if (refineSheetRemnants(best.sheets, itemsIn, SW, SH, packW, packH, clr, allowRot, S.minOffcut, isSpareToeKickFillEnabled(S) && key.startsWith("plywood@"))) {
     best.score = scoreOf(best.unplaced, best.sheets, sheetArea);
@@ -8710,43 +8784,567 @@ export function planLargestPartBottomLeft(
   };
 }
 
+function visualLargestCornerMetrics(
+  placed: PlacedPart[],
+  targetIdx: number,
+  useW: number,
+  useH: number,
+  nestFrom: Settings["nestFrom"],
+): { cornerDist: number; centerDist: number } {
+  const t = placed[targetIdx];
+  const dispX = nestFrom.includes("right") ? useW - t.x - t.w : t.x;
+  const dispY = nestFrom.includes("bottom") ? useH - t.y - t.h : t.y;
+  return {
+    cornerDist: Math.hypot(dispX, useH - (dispY + t.h)),
+    centerDist: Math.hypot(dispX + t.w / 2, useH - (dispY + t.h / 2)),
+  };
+}
+
+function findLargestRealPartIndex(placed: PlacedPart[]): number {
+  const hasRealParts = placed.some((p) => !isSpareToeKickPart(p.part));
+  let targetIndex = -1;
+  let bestArea = -1;
+  let bestMaxDim = -1;
+  for (let i = 0; i < placed.length; i++) {
+    const p = placed[i];
+    if (hasRealParts && isSpareToeKickPart(p.part)) continue;
+    const area = p.w * p.h;
+    const maxDim = Math.max(p.w, p.h);
+    if (area > bestArea + 0.01 || (Math.abs(area - bestArea) <= 0.01 && maxDim > bestMaxDim + 0.01)) {
+      bestArea = area;
+      bestMaxDim = maxDim;
+      targetIndex = i;
+    }
+  }
+  return targetIndex;
+}
+
 /**
- * In-place post-nesting transform: reflects part coordinates and offcut rectangles across X/Y
- * so the largest part lands closest to visual bottom-left while keeping every part's own
- * geometry un-mirrored (uses rigid 180° rotation when flipping X+Y on non-rect polygon sheets).
+ * Splits a subset of rectangle indices into disjoint non-overlapping guillotine bands
+ * along `axis` ("x" = vertical columns, "y" = horizontal rows), keeping exact inter-band gaps.
+ */
+function splitGuillotineBands(
+  placed: PlacedPart[],
+  indices: number[],
+  axis: "x" | "y",
+): { items: number[]; min: number; max: number }[] {
+  if (indices.length <= 1) return [];
+  const startOf = (i: number) => (axis === "x" ? placed[i].x : placed[i].y);
+  const endOf = (i: number) => (axis === "x" ? placed[i].x + placed[i].w : placed[i].y + placed[i].h);
+  const sorted = [...indices].sort((a, b) => startOf(a) - startOf(b) || endOf(a) - endOf(b));
+  const bands: { items: number[]; min: number; max: number }[] = [];
+  let curItems = [sorted[0]];
+  let curMin = startOf(sorted[0]);
+  let curMax = endOf(sorted[0]);
+
+  for (let k = 1; k < sorted.length; k++) {
+    const idx = sorted[k];
+    const s = startOf(idx);
+    const e = endOf(idx);
+    if (s >= curMax - 0.001) {
+      bands.push({ items: curItems, min: curMin, max: curMax });
+      curItems = [idx];
+      curMin = s;
+      curMax = e;
+    } else {
+      curItems.push(idx);
+      if (s < curMin) curMin = s;
+      if (e > curMax) curMax = e;
+    }
+  }
+  bands.push({ items: curItems, min: curMin, max: curMax });
+  return bands;
+}
+
+/**
+ * Recursively reorders disjoint guillotine columns/rows so the band containing the largest
+ * real part moves to the visual bottom-left corner without losing a single mm² of utilization
+ * or changing any part's orientation, mirror flags, or cutter clearance.
+ */
+function reorderGuillotineBandsToBottomLeft(
+  placedIn: PlacedPart[],
+  targetIdx: number,
+  nestFrom: Settings["nestFrom"],
+): { placed: PlacedPart[]; changed: boolean } {
+  const placed = placedIn.map((p) => ({ ...p }));
+  let changed = false;
+  const wantLeftMin = !nestFrom.includes("right");
+  const wantBottomMin = nestFrom.includes("bottom");
+
+  const reorderSubset = (indices: number[], depth: number) => {
+    if (indices.length <= 1 || depth > 3) return;
+    let targetBandPos = -1;
+
+    for (const axis of ["x", "y"] as const) {
+      const bands = splitGuillotineBands(placed, indices, axis);
+      if (bands.length < 2) continue;
+      targetBandPos = bands.findIndex((b) => b.items.includes(targetIdx));
+      if (targetBandPos < 0) continue;
+
+      const wantFirst = axis === "x" ? wantLeftMin : wantBottomMin;
+      const desiredPos = wantFirst ? 0 : bands.length - 1;
+      if (targetBandPos !== desiredPos) {
+        const gaps: number[] = [];
+        for (let i = 0; i < bands.length - 1; i++) {
+          gaps.push(Math.max(0, bands[i + 1].min - bands[i].max));
+        }
+        const reordered = wantFirst
+          ? [bands[targetBandPos], ...bands.slice(0, targetBandPos), ...bands.slice(targetBandPos + 1)]
+          : [...bands.slice(0, targetBandPos), ...bands.slice(targetBandPos + 1), bands[targetBandPos]];
+        let cursor = bands[0].min;
+        for (let i = 0; i < reordered.length; i++) {
+          const b = reordered[i];
+          const delta = roundMm2(cursor - b.min);
+          if (Math.abs(delta) > 0.005) {
+            for (const pi of b.items) {
+              if (axis === "x") placed[pi].x = roundMm2(placed[pi].x + delta);
+              else placed[pi].y = roundMm2(placed[pi].y + delta);
+            }
+            changed = true;
+          }
+          cursor += (b.max - b.min) + (gaps[i] ?? 0);
+        }
+      }
+
+      const targetBand = bands[targetBandPos];
+      if (targetBand.items.length > 1) {
+        reorderSubset(targetBand.items, depth + 1);
+      }
+    }
+  };
+
+  reorderSubset(placed.map((_, i) => i), 0);
+  return { placed, changed };
+}
+
+/**
+ * Finds a minimal axis-aligned sub-rectangle that cleanly separates the largest part's
+ * block (`T`) from the narrow strip block (`L`) sitting between `T` and the corner edge
+ * along `axis` ("x" or "y"), with zero straddling parts and zero outside overlaps.
+ * Swapping `L` and `T` inside that sub-rectangle slides `T` flush to the corner edge
+ * while preserving every inter-part clearance, orientation, and utilization.
+ */
+function tryLocalSubBoxSwapAxis(
+  placed: PlacedPart[],
+  targetIdx: number,
+  axis: "x" | "y",
+  wantMin: boolean,
+): boolean {
+  const n = placed.length;
+  if (n < 2) return false;
+  const startOf = (i: number) => (axis === "x" ? placed[i].x : placed[i].y);
+  const endOf = (i: number) => (axis === "x" ? placed[i].x + placed[i].w : placed[i].y + placed[i].h);
+  const oStartOf = (i: number) => (axis === "x" ? placed[i].y : placed[i].x);
+  const oEndOf = (i: number) => (axis === "x" ? placed[i].y + placed[i].h : placed[i].x + placed[i].w);
+
+  const cut = wantMin ? startOf(targetIdx) : endOf(targetIdx);
+  // Find the nearest blocker strictly on the corner side overlapping target on the orthogonal axis
+  let hasBlocker = false;
+  let blockEdge = wantMin ? Infinity : -Infinity;
+  const tO0 = oStartOf(targetIdx);
+  const tO1 = oEndOf(targetIdx);
+  for (let i = 0; i < n; i++) {
+    if (i === targetIdx) continue;
+    if (oEndOf(i) <= tO0 + 0.01 || oStartOf(i) >= tO1 - 0.01) continue;
+    if (wantMin && endOf(i) <= cut + 0.01) {
+      hasBlocker = true;
+      if (startOf(i) < blockEdge) blockEdge = startOf(i);
+    } else if (!wantMin && startOf(i) >= cut - 0.01) {
+      hasBlocker = true;
+      if (endOf(i) > blockEdge) blockEdge = endOf(i);
+    }
+  }
+  if (!hasBlocker) return false;
+
+  const side = new Int8Array(n); // 0 = outside, 1 = L (blocker side), 2 = T (target side)
+  side[targetIdx] = 2;
+  let rMin = wantMin ? blockEdge : startOf(targetIdx);
+  let rMax = wantMin ? endOf(targetIdx) : blockEdge;
+  let oMin = tO0;
+  let oMax = tO1;
+
+  // Close L ∪ T under bounding-box overlap without crossing the cut line
+  let expanded = true;
+  let guard = 0;
+  while (expanded && guard++ < n * 2 + 4) {
+    expanded = false;
+    for (let i = 0; i < n; i++) {
+      if (side[i] !== 0) continue;
+      const s = startOf(i);
+      const e = endOf(i);
+      const os = oStartOf(i);
+      const oe = oEndOf(i);
+      if (e <= rMin + 0.005 || s >= rMax - 0.005 || oe <= oMin + 0.005 || os >= oMax - 0.005) {
+        continue;
+      }
+      if (wantMin) {
+        if (e <= cut + 0.01) {
+          side[i] = 1;
+        } else if (s >= cut - 0.01) {
+          side[i] = 2;
+        } else {
+          return false; // Straddles cut line — no clean local column/row swap
+        }
+      } else {
+        if (s >= cut - 0.01) {
+          side[i] = 1;
+        } else if (e <= cut + 0.01) {
+          side[i] = 2;
+        } else {
+          return false;
+        }
+      }
+      if (s < rMin) rMin = s;
+      if (e > rMax) rMax = e;
+      if (os < oMin) oMin = os;
+      if (oe > oMax) oMax = oe;
+      expanded = true;
+    }
+  }
+
+  let lMin = Infinity, lMax = -Infinity, tMin = Infinity, tMax = -Infinity;
+  let lCount = 0, tCount = 0;
+  for (let i = 0; i < n; i++) {
+    if (side[i] === 1) {
+      lCount++;
+      if (startOf(i) < lMin) lMin = startOf(i);
+      if (endOf(i) > lMax) lMax = endOf(i);
+    } else if (side[i] === 2) {
+      tCount++;
+      if (startOf(i) < tMin) tMin = startOf(i);
+      if (endOf(i) > tMax) tMax = endOf(i);
+    }
+  }
+  if (lCount === 0 || tCount === 0) return false;
+
+  let shiftL = 0;
+  let shiftT = 0;
+  if (wantMin) {
+    if (lMax > tMin + 0.01) return false;
+    const gap = Math.max(0, tMin - lMax);
+    const tSpan = tMax - tMin;
+    shiftT = roundMm2(lMin - tMin);
+    shiftL = roundMm2(tSpan + gap);
+    if (Math.abs(shiftT) < 0.5) return false;
+  } else {
+    if (tMax > lMin + 0.01) return false;
+    const gap = Math.max(0, lMin - tMax);
+    const tSpan = tMax - tMin;
+    shiftT = roundMm2(lMax - tMax);
+    shiftL = roundMm2(-(tSpan + gap));
+    if (Math.abs(shiftT) < 0.5) return false;
+  }
+
+  for (let i = 0; i < n; i++) {
+    const delta = side[i] === 1 ? shiftL : side[i] === 2 ? shiftT : 0;
+    if (delta === 0) continue;
+    if (axis === "x") placed[i].x = roundMm2(placed[i].x + delta);
+    else placed[i].y = roundMm2(placed[i].y + delta);
+  }
+  return true;
+}
+
+function tryLocalSubBoxSwapToBottomLeft(
+  placedIn: PlacedPart[],
+  targetIdx: number,
+  nestFrom: Settings["nestFrom"],
+): { placed: PlacedPart[]; changed: boolean } {
+  const placed = placedIn.map((p) => ({ ...p }));
+  const wantLeftMin = !nestFrom.includes("right");
+  const wantBottomMin = nestFrom.includes("bottom");
+  let changed = false;
+  for (let pass = 0; pass < 3; pass++) {
+    const cx = tryLocalSubBoxSwapAxis(placed, targetIdx, "x", wantLeftMin);
+    const cy = tryLocalSubBoxSwapAxis(placed, targetIdx, "y", wantBottomMin);
+    if (!cx && !cy) break;
+    changed = true;
+  }
+  return { placed, changed };
+}
+
+function measureMinRectGapMm(placed: PlacedPart[]): number {
+  let minGap = Infinity;
+  for (let i = 0; i < placed.length; i++) {
+    const a = placed[i];
+    for (let j = i + 1; j < placed.length; j++) {
+      const b = placed[j];
+      const gx = Math.max(0, a.x - (b.x + b.w), b.x - (a.x + a.w));
+      const gy = Math.max(0, a.y - (b.y + b.h), b.y - (a.y + a.h));
+      const gap = Math.max(gx, gy);
+      if (gap < minGap) minGap = gap;
+    }
+  }
+  return Number.isFinite(minGap) ? minGap : Infinity;
+}
+
+/**
+ * Rebuilds a single valid offcut rectangle when guillotine band swaps move parts across the sheet.
+ */
+function refreshOffcutsAfterBandReorder(
+  sheet: Sheet,
+  placed: PlacedPart[],
+  origBounds: { minX: number; minY: number; maxX: number; maxY: number },
+  minOff: number,
+  gap: number,
+): Offcut[] {
+  if (!sheet.offcuts.length) return [];
+  let free: FreeRectLike[] = [
+    {
+      x: origBounds.minX,
+      y: origBounds.minY,
+      w: Math.max(0, origBounds.maxX - origBounds.minX),
+      h: Math.max(0, origBounds.maxY - origBounds.minY),
+    },
+  ];
+  const pad = Math.max(0, gap);
+  for (const p of placed) {
+    free = subtractRectFromFree(free, p.x - pad, p.y - pad, p.w + pad * 2, p.h + pad * 2);
+  }
+  const threshold = Math.max(50, minOff || 0);
+  return free
+    .filter((r) => r.w >= threshold && r.h >= threshold)
+    .sort((a, b) => b.w * b.h - a.w * a.h)
+    .slice(0, 1)
+    .map((r) => ({ x: roundMm2(r.x), y: roundMm2(r.y), w: roundMm2(r.w), h: roundMm2(r.h) }));
+}
+
+/**
+ * Last-resort single-sheet repack with the largest real part strictly pinned at the visual
+ * bottom-left corner (0, 0). Only accepted if ALL parts fit back with valid clearance,
+ * zero extra sheets, strictly better corner distance, and no meaningful offcut loss.
+ */
+function tryRepackSheetLargestPinnedBottomLeft(
+  sheet: Sheet,
+  marginMm: number,
+  nestFrom: Settings["nestFrom"],
+  S?: Settings,
+): { placed: PlacedPart[]; offcuts: Offcut[]; improved: boolean } | null {
+  if (!S || sheet.tightMarginBack || sheet.placed.length < 2) return null;
+  if (sheet.placed.some((p) => isNonRectPolygonPart(p.part) || isSpareToeKickPart(p.part))) return null;
+  const targetIdx = findLargestRealPartIndex(sheet.placed);
+  if (targetIdx < 0) return null;
+
+  const SW = sheet.sheetW;
+  const SH = sheet.sheetH;
+  const useW = Math.max(0, SW - 2 * marginMm);
+  const useH = Math.max(0, SH - 2 * marginMm);
+  const beforeCorner = visualLargestCornerMetrics(sheet.placed, targetIdx, useW, useH, nestFrom).cornerDist;
+  if (beforeCorner <= 45) return null;
+
+  const origGap = measureMinRectGapMm(sheet.placed);
+  const clr = Math.max(sheet.effectiveGapMm ?? 0, S.partClearance || 0, S.bitDiameter ? S.bitDiameter + 0.01 : 0, Math.min(origGap, 10));
+  if (!Number.isFinite(clr) || clr < 0) return null;
+
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const p of sheet.placed) {
+    if (p.x < minX) minX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.x + p.w > maxX) maxX = p.x + p.w;
+    if (p.y + p.h > maxY) maxY = p.y + p.h;
+  }
+  const boxW = maxX - minX;
+  const boxH = maxY - minY;
+  const packW = boxW + clr;
+  const packH = boxH + clr;
+  const allowRot = !S.grainLock;
+  const beforeOffcut = sheet.offcuts.reduce((m, o) => Math.max(m, o.w * o.h), 0);
+
+  const items: Item[] = sheet.placed.map((p) => {
+    const solidPlywood = p.part.material === "plywood" && plyMaterialById(S, p.part.matId ?? null).solid === true;
+    const canRotate = !p.part.grain && (solidPlywood || S.ignoreNoRotate === true || !p.part.noRotate);
+    return {
+      part: p.part,
+      w: p.w,
+      h: p.h,
+      canRotate,
+      baseRotated: p.rotated,
+    };
+  });
+  const anchorItem = items[targetIdx];
+
+  for (let mode = 0; mode < 4; mode++) {
+    const res = fillSheetWithOptions(items, packW, packH, clr, allowRot, mode, 700 + mode * 17, 0, anchorItem, [anchorItem]);
+    if (!res || res.remaining.length > 0 || res.sheet.placed.length !== items.length) continue;
+
+    // Reflect internal coordinates so the pinned anchor at (0,0) lands at visual bottom-left
+    const flipX = nestFrom.includes("right");
+    const flipY = !nestFrom.includes("bottom");
+    const mapped: PlacedPart[] = res.sheet.placed.map((p) => ({
+      ...p,
+      x: roundMm2(minX + (flipX ? boxW - p.x - p.w : p.x)),
+      y: roundMm2(minY + (flipY ? boxH - p.y - p.h : p.y)),
+    }));
+    const newTargetIdx = findLargestRealPartIndex(mapped);
+    if (newTargetIdx < 0) continue;
+    const afterCorner = visualLargestCornerMetrics(mapped, newTargetIdx, useW, useH, nestFrom).cornerDist;
+    if (afterCorner > Math.min(25, beforeCorner * 0.5)) continue;
+
+    // Strict clearance & bounds check
+    const minAfterGap = measureMinRectGapMm(mapped);
+    if (minAfterGap + 0.01 < origGap && minAfterGap + 0.01 < clr) continue;
+    const inBounds = mapped.every(
+      (p) => p.x >= minX - 0.01 && p.y >= minY - 0.01 && p.x + p.w <= maxX + 0.01 && p.y + p.h <= maxY + 0.01,
+    );
+    if (!inBounds) continue;
+
+    const newOffcuts = refreshOffcutsAfterBandReorder(
+      sheet,
+      mapped,
+      { minX: 0, minY: 0, maxX: useW, maxY: useH },
+      S.minOffcut ?? 0,
+      clr,
+    );
+    const afterOffcut = newOffcuts.reduce((m, o) => Math.max(m, o.w * o.h), 0);
+    if (beforeOffcut > 0 && afterOffcut + 500 < beforeOffcut * 0.96) continue;
+
+    return { placed: mapped, offcuts: newOffcuts, improved: true };
+  }
+
+  return null;
+}
+
+/**
+ * In-place post-nesting transform:
+ *  1) Reflects part coordinates and offcut rectangles across X/Y (None/FlipX/FlipY/FlipXY)
+ *     so the largest real part lands closest to visual bottom-left (geometry un-mirrored).
+ *  2) If the largest part is STILL blocked by narrow strips along the edge (as happens on dense
+ *     sheets where every corner has a slim strip), recursively swaps disjoint guillotine X/Y
+ *     bands so the largest part slides directly into the visual bottom-left corner with zero
+ *     utilization loss and identical cut clearances.
+ *  3) As a final safe fallback, tries a single-sheet largest-first pinned repack if the largest
+ *     part is still > 45mm from bottom-left (never losing sheets or shrinking large offcuts).
  */
 export function applyLargestPartBottomLeftInPlace(
   sheet: Sheet,
   marginMm: number,
   nestFrom: Settings["nestFrom"] = "bottom left",
+  S?: Settings,
 ): { flipped: boolean; flipX: boolean; flipY: boolean; targetName: string | null } {
   const plan = planLargestPartBottomLeft(sheet, marginMm, nestFrom);
-  if (!plan.improved || !plan.targetPart) {
-    return { flipped: false, flipX: false, flipY: false, targetName: plan.targetPart?.part.name ?? null };
-  }
+  let didChange = false;
   const { flipX, flipY, rotate180, useW, useH } = plan;
-  sheet.placed = sheet.placed.map((p) => {
-    const nextDeg = rotate180 ? (((effectiveRotDeg(p) + 180) % 360) as RotDeg) : undefined;
-    return {
-      ...p,
-      x: flipX ? roundMm2(useW - p.x - p.w) : p.x,
-      y: flipY ? roundMm2(useH - p.y - p.h) : p.y,
-      ...(nextDeg !== undefined ? { rotDeg: nextDeg, rotated: nextDeg === 90 || nextDeg === 270 } : {}),
-      // Keep each part's own mirror flags unchanged so geometry/holes/grooves stay right-way-round.
-    };
-  });
-  if (Array.isArray(sheet.offcuts) && sheet.offcuts.length > 0) {
-    sheet.offcuts = sheet.offcuts.map((o) => ({
-      ...o,
-      x: flipX ? roundMm2(useW - o.x - o.w) : o.x,
-      y: flipY ? roundMm2(useH - o.y - o.h) : o.y,
-    }));
+
+  if (plan.improved && plan.targetPart) {
+    sheet.placed = sheet.placed.map((p) => {
+      const nextDeg = rotate180 ? (((effectiveRotDeg(p) + 180) % 360) as RotDeg) : undefined;
+      return {
+        ...p,
+        x: flipX ? roundMm2(useW - p.x - p.w) : p.x,
+        y: flipY ? roundMm2(useH - p.y - p.h) : p.y,
+        ...(nextDeg !== undefined ? { rotDeg: nextDeg, rotated: nextDeg === 90 || nextDeg === 270 } : {}),
+        // Keep each part's own mirror flags unchanged so geometry/holes/grooves stay right-way-round.
+      };
+    });
+    if (Array.isArray(sheet.offcuts) && sheet.offcuts.length > 0) {
+      sheet.offcuts = sheet.offcuts.map((o) => ({
+        ...o,
+        x: flipX ? roundMm2(useW - o.x - o.w) : o.x,
+        y: flipY ? roundMm2(useH - o.y - o.h) : o.y,
+      }));
+    }
+    didChange = true;
   }
+
+  // Stage 2: Guillotine column/row band reordering on rectangular sheets when narrow strips still guard the corner
+  const hasNonRect = sheet.placed.some((p) => isNonRectPolygonPart(p.part));
+  if (!hasNonRect && !sheet.tightMarginBack && sheet.placed.length >= 2) {
+    const tIdx = findLargestRealPartIndex(sheet.placed);
+    if (tIdx >= 0) {
+      const before = visualLargestCornerMetrics(sheet.placed, tIdx, useW, useH, nestFrom);
+      if (before.cornerDist > 2) {
+        const origMinGap = measureMinRectGapMm(sheet.placed);
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        for (const p of sheet.placed) {
+          if (p.x < minX) minX = p.x;
+          if (p.y < minY) minY = p.y;
+          if (p.x + p.w > maxX) maxX = p.x + p.w;
+          if (p.y + p.h > maxY) maxY = p.y + p.h;
+        }
+        const beforeOffcut = sheet.offcuts.reduce((m, o) => Math.max(m, o.w * o.h), 0);
+        const bandRes = reorderGuillotineBandsToBottomLeft(sheet.placed, tIdx, nestFrom);
+        if (bandRes.changed) {
+          const after = visualLargestCornerMetrics(bandRes.placed, tIdx, useW, useH, nestFrom);
+          const afterMinGap = measureMinRectGapMm(bandRes.placed);
+          const sameBounds = bandRes.placed.every(
+            (p) => p.x >= minX - 0.05 && p.y >= minY - 0.05 && p.x + p.w <= maxX + 0.05 && p.y + p.h <= maxY + 0.05,
+          );
+          if (after.cornerDist < before.cornerDist - 1 && afterMinGap + 0.01 >= origMinGap && sameBounds) {
+            const newOffcuts = refreshOffcutsAfterBandReorder(
+              sheet,
+              bandRes.placed,
+              { minX: 0, minY: 0, maxX: useW, maxY: useH },
+              S?.minOffcut ?? 0,
+              Math.max(0, sheet.effectiveGapMm ?? origMinGap),
+            );
+            const afterOffcut = newOffcuts.reduce((m, o) => Math.max(m, o.w * o.h), 0);
+            if (!(beforeOffcut > 0 && afterOffcut + 500 < beforeOffcut * 0.96)) {
+              sheet.placed = bandRes.placed;
+              sheet.offcuts = newOffcuts;
+              didChange = true;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Stage 2b: Local sub-box column/row swap (handles Sheet 29–style layouts where staggered top
+  // parts prevent a full-sheet guillotine cut, yet narrow strips in a clean sub-rectangle
+  // directly block the largest real part from the visual bottom-left corner).
+  if (!hasNonRect && !sheet.tightMarginBack && sheet.placed.length >= 2) {
+    const tIdx = findLargestRealPartIndex(sheet.placed);
+    if (tIdx >= 0) {
+      const before = visualLargestCornerMetrics(sheet.placed, tIdx, useW, useH, nestFrom);
+      if (before.cornerDist > 2) {
+        const origMinGap = measureMinRectGapMm(sheet.placed);
+        const beforeOffcut = sheet.offcuts.reduce((m, o) => Math.max(m, o.w * o.h), 0);
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        for (const p of sheet.placed) {
+          if (p.x < minX) minX = p.x;
+          if (p.y < minY) minY = p.y;
+          if (p.x + p.w > maxX) maxX = p.x + p.w;
+          if (p.y + p.h > maxY) maxY = p.y + p.h;
+        }
+        const subRes = tryLocalSubBoxSwapToBottomLeft(sheet.placed, tIdx, nestFrom);
+        if (subRes.changed) {
+          const after = visualLargestCornerMetrics(subRes.placed, tIdx, useW, useH, nestFrom);
+          const afterMinGap = measureMinRectGapMm(subRes.placed);
+          const sameBounds = subRes.placed.every(
+            (p) => p.x >= minX - 0.05 && p.y >= minY - 0.05 && p.x + p.w <= maxX + 0.05 && p.y + p.h <= maxY + 0.05,
+          );
+          if (after.cornerDist < before.cornerDist - 1 && afterMinGap + 0.01 >= origMinGap && sameBounds) {
+            const newOffcuts = refreshOffcutsAfterBandReorder(
+              sheet,
+              subRes.placed,
+              { minX: 0, minY: 0, maxX: useW, maxY: useH },
+              S?.minOffcut ?? 0,
+              Math.max(0, sheet.effectiveGapMm ?? origMinGap),
+            );
+            const afterOffcut = newOffcuts.reduce((m, o) => Math.max(m, o.w * o.h), 0);
+            if (!(beforeOffcut > 0 && afterOffcut + 500 < beforeOffcut * 0.96)) {
+              sheet.placed = subRes.placed;
+              sheet.offcuts = newOffcuts;
+              didChange = true;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Stage 3: Single-sheet largest-first pinned repack fallback (only when corner is still blocked > 45mm)
+  const pinned = tryRepackSheetLargestPinnedBottomLeft(sheet, marginMm, nestFrom, S);
+  if (pinned && pinned.improved) {
+    sheet.placed = pinned.placed;
+    sheet.offcuts = pinned.offcuts;
+    didChange = true;
+  }
+
   return {
-    flipped: true,
-    flipX,
-    flipY,
-    targetName: plan.targetPart.part.name,
+    flipped: didChange,
+    flipX: plan.flipX,
+    flipY: plan.flipY,
+    targetName: plan.targetPart?.part.name ?? null,
   };
 }
 

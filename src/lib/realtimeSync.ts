@@ -132,37 +132,63 @@ export function useRealtimeSync(
     };
   }, [projectId, displayName]);
 
+  const pendingCabTimersRef = useRef<Map<string, number>>(new Map());
+  const pendingRoomTimersRef = useRef<Map<string, number>>(new Map());
+
+  useEffect(() => {
+    const cabTimers = pendingCabTimersRef.current;
+    const roomTimers = pendingRoomTimersRef.current;
+    return () => {
+      cabTimers.forEach((t) => window.clearTimeout(t));
+      cabTimers.clear();
+      roomTimers.forEach((t) => window.clearTimeout(t));
+      roomTimers.clear();
+    };
+  }, [projectId]);
+
   const emitCabinetParams = useCallback((cabinet: Cabinet, settings?: Partial<Settings>) => {
     if (isRemoteUpdateRef.current) return;
-    const ws = wsRef.current;
-    if (!ws || ws.readyState !== WebSocket.OPEN) return;
-    lastSendTimeRef.current = performance.now();
-    ws.send(
-      JSON.stringify({
-        type: "cabinet:update_params",
-        requestId: `${cabinet.id}-${Date.now()}`,
-        projectId,
-        cabinet,
-        settings,
-        updatedAt: Date.now(),
-        baseHash: cabinetRevisionHash(cabinet),
-      }),
-    );
+    const prev = pendingCabTimersRef.current.get(cabinet.id);
+    if (prev !== undefined) window.clearTimeout(prev);
+    const timer = window.setTimeout(() => {
+      pendingCabTimersRef.current.delete(cabinet.id);
+      const ws = wsRef.current;
+      if (!ws || ws.readyState !== WebSocket.OPEN) return;
+      lastSendTimeRef.current = performance.now();
+      ws.send(
+        JSON.stringify({
+          type: "cabinet:update_params",
+          requestId: `${cabinet.id}-${Date.now()}`,
+          projectId,
+          cabinet,
+          settings,
+          updatedAt: Date.now(),
+          baseHash: cabinetRevisionHash(cabinet),
+        }),
+      );
+    }, 120);
+    pendingCabTimersRef.current.set(cabinet.id, timer);
   }, [projectId]);
 
   const emitRoomMove = useCallback((cabinet: Cabinet, room?: RoomConfig) => {
     if (isRemoteUpdateRef.current) return;
-    const ws = wsRef.current;
-    if (!ws || ws.readyState !== WebSocket.OPEN) return;
-    ws.send(
-      JSON.stringify({
-        type: "room:move_cabinet",
-        requestId: `${cabinet.id}-${Date.now()}`,
-        projectId,
-        cabinet,
-        room,
-      }),
-    );
+    const prev = pendingRoomTimersRef.current.get(cabinet.id);
+    if (prev !== undefined) window.clearTimeout(prev);
+    const timer = window.setTimeout(() => {
+      pendingRoomTimersRef.current.delete(cabinet.id);
+      const ws = wsRef.current;
+      if (!ws || ws.readyState !== WebSocket.OPEN) return;
+      ws.send(
+        JSON.stringify({
+          type: "room:move_cabinet",
+          requestId: `${cabinet.id}-${Date.now()}`,
+          projectId,
+          cabinet,
+          room,
+        }),
+      );
+    }, 100);
+    pendingRoomTimersRef.current.set(cabinet.id, timer);
   }, [projectId]);
 
   return { connected, presence, lastSyncMs, emitCabinetParams, emitRoomMove };

@@ -906,7 +906,7 @@ export function NestingTab({
   };
   const handleAcceptGroupNestLayout = (targetGroupKey: string) => {
     const target = prog.groups.find((g) => g.key === targetGroupKey);
-    const chosenMode = target?.groupComparison?.selectedMode ?? settings.groupNestMode ?? "group-priority";
+    const chosenMode = target?.groupComparison?.selectedMode ?? settings.groupNestMode ?? "min-sheets";
     const nextSettings: Settings = {
       ...effectiveNestSettings,
       groupNestMode: chosenMode,
@@ -2661,30 +2661,30 @@ export function NestingTab({
 
                 <label
                   className={`inline-flex items-center gap-1.5 rounded-[5px] border px-2.5 py-1 text-[11.5px] transition-colors ${
-                    (settings.groupNestMode ?? "group-priority") === "group-priority"
+                    (settings.groupNestMode ?? "min-sheets") === "group-priority"
                       ? "border-indigo-500/45 bg-indigo-50/80 text-indigo-900 dark:border-indigo-400/35 dark:bg-indigo-400/12 dark:text-indigo-100"
-                      : (settings.groupNestMode ?? "group-priority") === "balanced"
+                      : (settings.groupNestMode ?? "min-sheets") === "balanced"
                         ? "border-sky-500/45 bg-sky-50/80 text-sky-900 dark:border-sky-400/35 dark:bg-sky-400/12 dark:text-sky-100"
                         : "border-slate-200 dark:border-white/[0.08] bg-white dark:bg-ink-900/60 text-ink-200"
                   }`}
-                  title="Group Priority finishes Group 1 then pulls Group 2, 3... into leftover space. Balanced caps extra sheets vs global optimization. Minimum Sheets minimizes total sheet count."
+                  title="Minimum Sheets (default) optimizes across all groups together for fewest total sheets. Balanced caps extra sheets vs global optimization. Group Priority finishes Group 1 then pulls Group 2, 3... into leftover space."
                 >
                   <span className="font-medium whitespace-nowrap">Group Nest</span>
                   <select
                     className="inp !w-auto !py-0.5 !px-1.5 text-[11px] font-medium"
-                    value={settings.groupNestMode ?? "group-priority"}
+                    value={settings.groupNestMode ?? "min-sheets"}
                     onChange={(e) => {
                       const nextMode = e.target.value as GroupNestMode;
                       setSettings({ ...settings, groupNestMode: nextMode });
                     }}
                   >
-                    <option value="group-priority">Group Priority</option>
-                    <option value="balanced">Balanced</option>
                     <option value="min-sheets">Minimum Sheets</option>
+                    <option value="balanced">Balanced</option>
+                    <option value="group-priority">Group Priority</option>
                   </select>
                 </label>
 
-                {(settings.groupNestMode ?? "group-priority") === "balanced" && (
+                {(settings.groupNestMode ?? "min-sheets") === "balanced" && (
                   <label
                     className="inline-flex items-center gap-1.5 rounded-[5px] border border-sky-500/40 bg-sky-50/60 dark:bg-sky-400/10 px-2 py-1 text-[11px] text-ink-200"
                     title="Maximum additional sheets allowed above Minimum Sheets global nesting"
@@ -4515,6 +4515,11 @@ function GroupView({
                   Include All Toe Kicks
                 </Btn>
               )}
+            </div>
+          )}
+          {cmp.selectedMode === "min-sheets" && cmp.extraSheets > 0 && (
+            <div className="mt-2 text-[11px] text-emerald-800 dark:text-emerald-200">
+              Minimum Sheets saved {cmp.extraSheets} sheet{cmp.extraSheets === 1 ? "" : "s"} compared with Group Priority using full global optimization.
             </div>
           )}
           {cmp.selectedMode === "group-priority" && cmp.extraSheets > 0 && (
