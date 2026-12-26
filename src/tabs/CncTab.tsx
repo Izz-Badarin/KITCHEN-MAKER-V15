@@ -3798,9 +3798,9 @@ export function CncTab({
                     return (
                       <>
                         {/* Cut-Bit Mode Toggle */}
-                        <div className="inline-flex items-center rounded-[4px] border border-stone-200 dark:border-white/[0.08] bg-stone-50 dark:bg-black/25 p-0.5 text-[10px]" role="group" aria-label="Cut bit mode">
+                        <div className="inline-flex items-center rounded-[4px] border border-stone-200 dark:border-white/[0.08] bg-stone-50 dark:bg-black/25 p-0.5 text-[10px]" role="group" aria-label="Cut bit mode" title="Auto (4/6mm) nests both bits and picks the fewest sheets (6mm on a tie)">
                           {([
-                            { id: "auto-from-gap", label: "Auto (Gap)" },
+                            { id: "auto-from-gap", label: "Auto (4/6mm)" },
                             { id: "force-4mm", label: "4mm" },
                             { id: "force-6mm", label: "T6 (6mm)" },
                             { id: "manual", label: "Custom" },

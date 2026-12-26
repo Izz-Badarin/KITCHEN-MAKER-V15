@@ -696,6 +696,54 @@ export function SettingsTab({
               ))}
               {!query && g === "Nesting" && (
                 <>
+                  <Field label="Cut bit mode">
+                    <select
+                      className="inp !py-2 text-[13px]"
+                      aria-label="Cut bit mode"
+                      value={settings.cncSimulation?.cutBitMode ?? "auto-from-gap"}
+                      onChange={(e) => {
+                        const mode = e.target.value as "auto-from-gap" | "force-4mm" | "force-6mm" | "manual";
+                        if (mode === "auto-from-gap") {
+                          setSettings({
+                            ...settings,
+                            bitDiameter: 4,
+                            partClearance: 4.01,
+                            sheetMargin: 4.01,
+                            cncSimulation: { ...settings.cncSimulation, cutBitMode: mode, cutToolNumber: undefined },
+                          });
+                          emitToast("Cut bit set to Auto (4 / 6mm) — nests both and picks fewest sheets (6mm on a tie).", "ok");
+                        } else if (mode === "force-4mm") {
+                          setSettings({
+                            ...settings,
+                            bitDiameter: 4,
+                            partClearance: 4.01,
+                            sheetMargin: 4.01,
+                            cncSimulation: { ...settings.cncSimulation, cutBitMode: mode, cutToolNumber: undefined },
+                          });
+                          emitToast("Cut bit fixed to Ø4mm (4.01mm gap & margin).", "ok");
+                        } else if (mode === "force-6mm") {
+                          setSettings({
+                            ...settings,
+                            bitDiameter: 6,
+                            partClearance: 6.01,
+                            sheetMargin: 6.01,
+                            cncSimulation: { ...settings.cncSimulation, cutBitMode: mode, cutToolNumber: undefined },
+                          });
+                          emitToast("Cut bit fixed to Ø6mm (6.01mm gap & margin).", "ok");
+                        } else {
+                          setSettings({
+                            ...settings,
+                            cncSimulation: { ...settings.cncSimulation, cutBitMode: "manual" },
+                          });
+                        }
+                      }}
+                    >
+                      <option value="auto-from-gap">Auto (4 / 6mm best fit)</option>
+                      <option value="force-4mm">Ø4mm (fixed)</option>
+                      <option value="force-6mm">Ø6mm (fixed)</option>
+                      <option value="manual">Custom</option>
+                    </select>
+                  </Field>
                   <Field label="Grain lock">
                     <label className="flex items-center gap-2 inp !py-2 cursor-pointer text-[13px] text-ink-200">
                       <input type="checkbox" className="chk" checked={settings.grainLock} onChange={(e) => setSettings({ ...settings, grainLock: e.target.checked })} />

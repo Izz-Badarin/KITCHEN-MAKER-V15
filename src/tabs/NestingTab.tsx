@@ -8,7 +8,7 @@ import { gapForCutBit, partMatName, plyMaterialById, uid } from "../lib/defaults
 import { resolveJobTooling } from "../lib/atcTools";
 import { emitToast } from "../lib/toast";
 import { buildSwapPlacementUpdate, consumeSavedRemnant, DEFAULT_REMNANT_MIN_H, DEFAULT_REMNANT_MIN_W, filterSavedRemnants, findSwapCandidate, mergeDetectedRemnants, remnantLabelsHtml, remnantQtyOf } from "../lib/workshopSpeed";
-import { NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, NEST_SHIFT_HEADROOM_MM, applyGroupNestModeChoice, applyManualPlacementsToGroups, auditSheetPlacementsDetailed, autoSpaceSheetPlacements, canonicalNestableParts, computeSafeWholeSheetShift, computeSheetShiftSlack, effectiveMaxSheets, effectiveRotDeg, evaluateSheetPlacements, filterNestGroupsByMaterial, formatSheetBitReason, isCncPlacementLocked, isNonRectPolygonPart, isSpareToeKickFillEnabled, isSpareToeKickPart, offsetPolygonOutward, planLargestPartBottomLeft, resolveSheetCutParams, resolveSheetTargetSpacing, resolveSpareToeKickWidthMm, roundMm2, runNesting, stripGroupComparisonCandidates, nestingPartKey, nestingPartsSig, nestingSettingsSig, nestingMaterialGroupKey, partColor, placedDisplayOutline, placedFeaturePoint, grainAxisOnSheet, primeNestCache, solveManualMoveWithPush, verifyNestConservation, weightedGroupsAvgUtil, type GroupNestMode, type NestGroup, type NestRunProgress, type PlacedPart, type PushedNeighborMove, type RotDeg, type Sheet } from "../lib/nesting";
+import { NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, NEST_SHIFT_HEADROOM_MM, applyManualPlacementsToGroups, auditSheetPlacementsDetailed, autoSpaceSheetPlacements, canonicalNestableParts, computeSafeWholeSheetShift, computeSheetShiftSlack, effectiveMaxSheets, effectiveRotDeg, evaluateSheetPlacements, filterNestGroupsByMaterial, formatSheetBitReason, isCncPlacementLocked, isNonRectPolygonPart, isSpareToeKickFillEnabled, isSpareToeKickPart, offsetPolygonOutward, planLargestPartBottomLeft, resolveSheetCutParams, resolveSheetTargetSpacing, resolveSpareToeKickWidthMm, roundMm2, runNesting, nestingPartKey, nestingPartsSig, nestingSettingsSig, nestingMaterialGroupKey, partColor, placedDisplayOutline, placedFeaturePoint, grainAxisOnSheet, primeNestCache, solveManualMoveWithPush, verifyNestConservation, weightedGroupsAvgUtil, type NestGroup, type NestRunProgress, type PlacedPart, type PushedNeighborMove, type RotDeg, type Sheet } from "../lib/nesting";
 import { partCanonicalKey } from "../lib/camEngine";
 import { clearSavedNesting, getSavedNesting, hydrateSavedNesting, saveNestingSnapshot, type SavedNestingSnapshot } from "../lib/savedNesting";
 import { buildCabinetCutStatusSummaries, buildRenestPlan, computeCutSheetDiff, emptyCutSheetState, filterGroupsForExport, filterManualPlacementsForFrozenSheets, hasPendingCutStageChanges, isFrozenPlacedPartKey, isReplacementPart, isSheetFrozen, isSheetKeyCut, isSheetKeyFrozen, mergeFrozenWithUncutGroups, normalizeCutSheetState, sheetKeyOf, skipNestSignature, toggleStagedCutSheet } from "../lib/cutSheets";
@@ -108,14 +108,7 @@ export function NestingTab({
   );
   const partsSig = useMemo(() => nestingPartsSig(nestableParts), [nestableParts]);
   const currentSkipSig = useMemo(() => skipNestSignature(skipNest), [skipNest]);
-  const groupNestOrderIds = useMemo(
-    () => getCabinetGroups(project).map((g) => g.id),
-    [project],
-  );
-  const effectiveNestSettings = useMemo<Settings>(
-    () => (groupNestOrderIds.length > 0 ? { ...settings, groupNestOrderIds } : settings),
-    [settings, groupNestOrderIds],
-  );
+  const effectiveNestSettings = settings;
   const nestSettingsSig = useMemo(() => nestingSettingsSig(effectiveNestSettings), [effectiveNestSettings]);
   const [savedSnap, setSavedSnap] = useState<SavedNestingSnapshot | null>(() => getSavedNesting(savedNestingScope));
   const [prog, setProg] = useState<NestRunProgress>(() => {
@@ -502,9 +495,8 @@ export function NestingTab({
 
   const persistSnapshot = (nextGroups: NestGroup[], runPartsSig: string, runSettingsSig: string, runMatKey: string, runSkipSig = currentSkipSig) => {
     if (!nextGroups.length) return;
-    const strippedGroups = stripGroupComparisonCandidates(nextGroups);
     const snap: SavedNestingSnapshot = {
-      groups: strippedGroups,
+      groups: nextGroups,
       partsSig: runPartsSig,
       settingsSig: runSettingsSig,
       matKey: runMatKey,
@@ -566,9 +558,7 @@ export function NestingTab({
   };
 
   const start = (mode: Mode = "none", commitCutSheets = true, preserveFrozenOnly = false, settingsOverride?: Settings) => {
-    const activeSettings = settingsOverride
-      ? (groupNestOrderIds.length > 0 ? { ...settingsOverride, groupNestOrderIds } : settingsOverride)
-      : effectiveNestSettings;
+    const activeSettings = settingsOverride ?? effectiveNestSettings;
     if (workerRef.current) {
       workerRef.current.terminate();
       workerRef.current = null;
@@ -883,46 +873,6 @@ export function NestingTab({
     } finally {
       setSingleMatRunning(null);
     }
-  };
-  const handlePreviewGroupNestMode = (targetGroupKey: string, nextMode: GroupNestMode) => {
-    const target = prog.groups.find((g) => g.key === targetGroupKey);
-    if (target?.groupComparison?.candidateSheets?.[nextMode]) {
-      const updated = prog.groups.map((g) => (g.key === targetGroupKey ? applyGroupNestModeChoice(g, nextMode) : g));
-      setProg((p) => ({ ...p, groups: updated }));
-      const modeLabel =
-        nextMode === "group-priority"
-          ? "Group Priority"
-          : nextMode === "balanced"
-            ? "Balanced"
-            : "Minimum Sheets";
-      emitToast(`Previewing ${modeLabel} — click Accept Layout to save.`, "ok");
-      return;
-    }
-    if (setSettings) {
-      const nextSettings: Settings = { ...settings, groupNestMode: nextMode };
-      setSettings(nextSettings);
-      start("none", true, false, nextSettings);
-    }
-  };
-  const handleAcceptGroupNestLayout = (targetGroupKey: string) => {
-    const target = prog.groups.find((g) => g.key === targetGroupKey);
-    const chosenMode = target?.groupComparison?.selectedMode ?? settings.groupNestMode ?? "min-sheets";
-    const nextSettings: Settings = {
-      ...effectiveNestSettings,
-      groupNestMode: chosenMode,
-    };
-    const nextSig = nestingSettingsSig(nextSettings);
-    if (setSettings && settings.groupNestMode !== chosenMode) {
-      setSettings({ ...settings, groupNestMode: chosenMode });
-    }
-    persistSnapshot(prog.groups, partsSig, nextSig, matSelEff);
-    const modeLabel =
-      chosenMode === "group-priority"
-        ? "Group Priority"
-        : chosenMode === "balanced"
-          ? "Balanced"
-          : "Minimum Sheets";
-    emitToast(`Accepted ${modeLabel} layout (${target?.sheets.length ?? 0} sheets).`, "ok");
   };
   const manualEntries = Object.values(manualSheetPlacements);
   const manualCount = manualEntries.length;
@@ -2475,15 +2425,39 @@ export function NestingTab({
             );
             return (
               <>
-                <label className="inline-flex items-center gap-1.5 rounded-[5px] border border-sky-500/40 bg-sky-50/70 dark:bg-sky-400/10 px-2.5 py-1 text-[11.5px] text-ink-200" title="Auto-updates sheet margin & part gap to Bit Ø + 0.01mm (e.g. 4mm → 4.01mm, 6mm → 6.01mm) and syncs CNC Auto-from-Gap tool selection">
+                <label className="inline-flex items-center gap-1.5 rounded-[5px] border border-sky-500/40 bg-sky-50/70 dark:bg-sky-400/10 px-2.5 py-1 text-[11.5px] text-ink-200" title="Auto (4 / 6mm) nests both bits and picks the fewest sheets (uses 6mm on a tie). Picking a fixed bit locks spacing to Bit Ø + 0.01mm.">
                   <span className="font-medium whitespace-nowrap">Cut Bit</span>
                   <select
                     className="inp !w-auto !py-0.5 !px-1.5 font-mono text-[11px]"
-                    value={[4, 6, 8, 10, 12].includes(settings.bitDiameter) ? settings.bitDiameter : "custom"}
+                    aria-label="Cut Bit"
+                    value={(() => {
+                      const mode = settings.cncSimulation?.cutBitMode ?? "auto-from-gap";
+                      if (mode === "auto-from-gap" && settings.partClearance <= 6.5) return "auto";
+                      if (mode === "force-4mm") return "4";
+                      if (mode === "force-6mm") return "6";
+                      return [4, 6, 8, 10, 12].includes(settings.bitDiameter) ? String(settings.bitDiameter) : "custom";
+                    })()}
                     onChange={(e) => {
-                      const d = Number(e.target.value);
+                      const raw = e.target.value;
+                      if (raw === "auto") {
+                        setSettings({
+                          ...settings,
+                          bitDiameter: 4,
+                          sheetMargin: 4.01,
+                          partClearance: 4.01,
+                          cncSimulation: {
+                            ...settings.cncSimulation,
+                            cutBitMode: "auto-from-gap",
+                            cutToolNumber: undefined,
+                          },
+                        });
+                        emitToast("Cut bit set to Auto (4 / 6mm) — nests both and picks fewest sheets (6mm on a tie).", "ok");
+                        return;
+                      }
+                      const d = Number(raw);
                       if (!Number.isFinite(d) || d <= 0) return;
                       const gap = gapForCutBit(d);
+                      const nextMode = d === 4 ? "force-4mm" : d === 6 ? "force-6mm" : "auto-from-gap";
                       setSettings({
                         ...settings,
                         bitDiameter: d,
@@ -2491,28 +2465,36 @@ export function NestingTab({
                         partClearance: gap,
                         cncSimulation: {
                           ...settings.cncSimulation,
-                          cutBitMode: "auto-from-gap",
+                          cutBitMode: nextMode,
                           cutToolNumber: undefined,
                         },
                       });
-                      emitToast(`Cut bit set to Ø${d}mm — sheet margin & part gap auto-set to ${gap}mm.`, "ok");
+                      emitToast(`Cut bit fixed to Ø${d}mm — sheet margin & part gap auto-set to ${gap}mm.`, "ok");
                     }}
                   >
+                    <option value="auto">Auto (4 / 6mm best fit)</option>
                     {[4, 6, 8, 10, 12].map((d) => (
-                      <option key={d} value={d}>Ø{d}mm ({gapForCutBit(d)}mm)</option>
+                      <option key={d} value={String(d)}>Ø{d}mm ({gapForCutBit(d)}mm)</option>
                     ))}
                     {![4, 6, 8, 10, 12].includes(settings.bitDiameter) && (
                       <option value="custom">Ø{settings.bitDiameter}mm ({settings.partClearance}mm)</option>
                     )}
                   </select>
-                  {resolvedNestTool.cutTool && (
+                  {(settings.cncSimulation?.cutBitMode ?? "auto-from-gap") === "auto-from-gap" && settings.partClearance <= 6.5 ? (
+                    <span
+                      className="font-mono text-[10.5px] font-semibold text-sky-700 dark:text-sky-300 whitespace-nowrap"
+                      title="Automatically tests 4mm and 6mm during nesting and picks whichever needs fewer sheets (6mm on a tie)"
+                    >
+                      → 4/6
+                    </span>
+                  ) : resolvedNestTool.cutTool ? (
                     <span
                       className="font-mono text-[10.5px] font-semibold text-sky-700 dark:text-sky-300 whitespace-nowrap"
                       title={`Resolved ATC outer cut tool: ${resolvedNestTool.cutTool.name} (holes/drawer grooves: T${resolvedNestTool.holeTool?.toolNumber ?? "?"})`}
                     >
                       → T{resolvedNestTool.cutTool.toolNumber}
                     </span>
-                  )}
+                  ) : null}
                 </label>
 
                 <label className={`inline-flex cursor-pointer items-center gap-1.5 rounded-[5px] border px-2.5 py-1 text-[11.5px] transition-colors ${
@@ -2658,53 +2640,6 @@ export function NestingTab({
                   />
                   Rotate Non-Grain{rotLockedNonGrain > 0 && !settings.ignoreNoRotate ? ` (${rotLockedNonGrain} locked)` : ""}
                 </label>
-
-                <label
-                  className={`inline-flex items-center gap-1.5 rounded-[5px] border px-2.5 py-1 text-[11.5px] transition-colors ${
-                    (settings.groupNestMode ?? "min-sheets") === "group-priority"
-                      ? "border-indigo-500/45 bg-indigo-50/80 text-indigo-900 dark:border-indigo-400/35 dark:bg-indigo-400/12 dark:text-indigo-100"
-                      : (settings.groupNestMode ?? "min-sheets") === "balanced"
-                        ? "border-sky-500/45 bg-sky-50/80 text-sky-900 dark:border-sky-400/35 dark:bg-sky-400/12 dark:text-sky-100"
-                        : "border-slate-200 dark:border-white/[0.08] bg-white dark:bg-ink-900/60 text-ink-200"
-                  }`}
-                  title="Minimum Sheets (default) optimizes across all groups together for fewest total sheets. Balanced caps extra sheets vs global optimization. Group Priority finishes Group 1 then pulls Group 2, 3... into leftover space."
-                >
-                  <span className="font-medium whitespace-nowrap">Group Nest</span>
-                  <select
-                    className="inp !w-auto !py-0.5 !px-1.5 text-[11px] font-medium"
-                    value={settings.groupNestMode ?? "min-sheets"}
-                    onChange={(e) => {
-                      const nextMode = e.target.value as GroupNestMode;
-                      setSettings({ ...settings, groupNestMode: nextMode });
-                    }}
-                  >
-                    <option value="min-sheets">Minimum Sheets</option>
-                    <option value="balanced">Balanced</option>
-                    <option value="group-priority">Group Priority</option>
-                  </select>
-                </label>
-
-                {(settings.groupNestMode ?? "min-sheets") === "balanced" && (
-                  <label
-                    className="inline-flex items-center gap-1.5 rounded-[5px] border border-sky-500/40 bg-sky-50/60 dark:bg-sky-400/10 px-2 py-1 text-[11px] text-ink-200"
-                    title="Maximum additional sheets allowed above Minimum Sheets global nesting"
-                  >
-                    <span className="whitespace-nowrap font-medium">Max extra</span>
-                    <input
-                      type="number"
-                      min={0}
-                      max={10}
-                      step={1}
-                      className="inp !w-12 !py-0.5 !px-1.5 font-mono text-[11px] tabular-nums text-center"
-                      value={Math.max(0, Math.floor(settings.groupNestMaxExtraSheets ?? 1))}
-                      onChange={(e) => {
-                        const raw = Number.parseInt(e.target.value, 10);
-                        const clamped = Number.isFinite(raw) ? Math.max(0, Math.min(10, raw)) : 1;
-                        setSettings({ ...settings, groupNestMaxExtraSheets: clamped });
-                      }}
-                    />
-                  </label>
-                )}
 
                 <label className={`inline-flex cursor-pointer items-center gap-1.5 rounded-[5px] border px-2.5 py-1 text-[11.5px] transition-colors ${
                   settings.autoPlaceLargestBottomLeft !== false
@@ -4031,18 +3966,6 @@ export function NestingTab({
               onToggle={toggleSheet}
               onRenestGroup={prog.running || Boolean(singleMatRunning) ? undefined : () => renestSingleMaterial(g.key)}
               renestingGroup={singleMatRunning === g.key}
-              onPreviewGroupNestMode={prog.running ? undefined : (m) => handlePreviewGroupNestMode(g.key, m)}
-              onAcceptGroupNestLayout={prog.running ? undefined : () => handleAcceptGroupNestLayout(g.key)}
-              onIncludeAllToeKicks={
-                setSettings && !prog.running && (settings.kickFitExistingSheets !== false)
-                  ? () => {
-                      const nextSettings: Settings = { ...settings, kickFitExistingSheets: false };
-                      setSettings(nextSettings);
-                      emitToast("Fit Toe Kicks OFF — re-nesting with every toe kick placed on sheets.", "ok");
-                    }
-                  : undefined
-              }
-              onInspectUnplaced={() => setUnplacedModalOpen(true)}
               sheetKey={(s) => sheetKey(g, s)}
               targetSheetKey={targetSheetKey}
               targetPartKey={partTarget?.key ?? null}
@@ -4315,10 +4238,6 @@ function GroupView({
   replacementKeys,
   onRenestGroup,
   renestingGroup,
-  onPreviewGroupNestMode,
-  onAcceptGroupNestLayout,
-  onIncludeAllToeKicks,
-  onInspectUnplaced,
 }: {
   g: NestGroup;
   S: Settings;
@@ -4377,10 +4296,6 @@ function GroupView({
   replacementKeys?: string[];
   onRenestGroup?: () => void;
   renestingGroup?: boolean;
-  onPreviewGroupNestMode?: (mode: GroupNestMode) => void;
-  onAcceptGroupNestLayout?: () => void;
-  onIncludeAllToeKicks?: () => void;
-  onInspectUnplaced?: () => void;
 }) {
   return (
     <div className="mb-8 last:mb-0">
@@ -4434,183 +4349,6 @@ function GroupView({
           </div>
         )}
       </div>
-      {g.groupComparison && (() => {
-        const cmp = g.groupComparison;
-        const deferredList = g.deferredParts ?? [];
-        const deferredCount = cmp.activeDeferredCount ?? deferredList.length;
-        const trulyUnplaced = g.unplaced;
-        const hasMissing = cmp.groupMetrics.some((m) => (m.deferredParts ?? 0) > 0 || (m.unplacedParts ?? 0) > 0 || m.completedParts < m.totalParts);
-        return (
-        <div className="mb-4 rounded-[6px] border border-indigo-200 dark:border-indigo-500/30 bg-indigo-50/45 dark:bg-indigo-950/25 px-3.5 py-3 shadow-sm">
-          <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-indigo-200/70 dark:border-indigo-500/20">
-            <div className="flex flex-wrap items-center gap-2 text-[11.5px]">
-              <span className="font-display font-semibold text-ink-100">Group Sequence Comparison</span>
-              <Chip tone="cobalt">Sequential: {cmp.sequentialSheets} sheet{cmp.sequentialSheets === 1 ? "" : "s"}</Chip>
-              <Chip>Global: {cmp.globalSheets} sheet{cmp.globalSheets === 1 ? "" : "s"}</Chip>
-              <Chip tone={cmp.extraSheets > 0 ? "amber" : "green"}>
-                {cmp.extraSheets > 0 ? `+${cmp.extraSheets} extra` : cmp.extraSheets === 0 ? "0 extra" : `${cmp.extraSheets} fewer`}
-              </Chip>
-              <Chip tone="cyan">
-                Util {(g.avgUtil * 100).toFixed(1)}% (Seq {(cmp.sequentialUtil * 100).toFixed(1)}% · Global {(cmp.globalUtil * 100).toFixed(1)}%)
-              </Chip>
-              {trulyUnplaced > 0 || !cmp.partConservationOk ? (
-                <button
-                  type="button"
-                  onClick={onInspectUnplaced}
-                  className="cursor-pointer"
-                  title="Click to inspect unplaced parts"
-                >
-                  <Chip tone="red">
-                    {trulyUnplaced > 0 ? `${trulyUnplaced} unplaced` : "Check unplaced parts"}
-                  </Chip>
-                </button>
-              ) : deferredCount > 0 ? (
-                <Chip tone="amber">
-                  {deferredCount} toe kick{deferredCount === 1 ? "" : "s"} deferred (Fit Toe Kicks ON)
-                </Chip>
-              ) : (
-                <Chip tone="green">All parts verified</Chip>
-              )}
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {(
-                [
-                  { id: "group-priority", label: "Group Priority" },
-                  { id: "balanced", label: `Balanced (≤+${cmp.maxExtraSheets})` },
-                  { id: "min-sheets", label: "Minimum Sheets" },
-                ] as { id: GroupNestMode; label: string }[]
-              ).map((opt) => {
-                const active = cmp.selectedMode === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    disabled={!onPreviewGroupNestMode}
-                    onClick={() => onPreviewGroupNestMode?.(opt.id)}
-                    className={`rounded-[4px] border px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-50 ${
-                      active
-                        ? "border-indigo-600 bg-indigo-600 text-white dark:border-indigo-400 dark:bg-indigo-500 dark:text-slate-950"
-                        : "border-slate-300 dark:border-white/15 bg-white dark:bg-ink-900/70 text-ink-200 hover:border-indigo-400"
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                );
-              })}
-              {onAcceptGroupNestLayout && (
-                <Btn size="sm" variant="primary" onClick={onAcceptGroupNestLayout}>
-                  <Check size={12} /> Accept Layout
-                </Btn>
-              )}
-            </div>
-          </div>
-          {deferredCount > 0 && (
-            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-[4px] border border-amber-500/35 bg-amber-50/90 dark:bg-amber-400/10 px-2.5 py-1.5 text-[11px] text-amber-900 dark:text-amber-200">
-              <span>
-                <strong>{deferredCount} toe-kick piece{deferredCount === 1 ? "" : "s"} intentionally deferred</strong> because{" "}
-                <strong>Fit Toe Kicks</strong> is ON (prevents opening extra stock sheets). No parts were lost.
-              </span>
-              {onIncludeAllToeKicks && (
-                <Btn size="sm" variant="ghost" onClick={onIncludeAllToeKicks}>
-                  Include All Toe Kicks
-                </Btn>
-              )}
-            </div>
-          )}
-          {cmp.selectedMode === "min-sheets" && cmp.extraSheets > 0 && (
-            <div className="mt-2 text-[11px] text-emerald-800 dark:text-emerald-200">
-              Minimum Sheets saved {cmp.extraSheets} sheet{cmp.extraSheets === 1 ? "" : "s"} compared with Group Priority using full global optimization.
-            </div>
-          )}
-          {cmp.selectedMode === "group-priority" && cmp.extraSheets > 0 && (
-            <div className="mt-2 text-[11px] text-amber-800 dark:text-amber-200">
-              Group Priority remains active with +{cmp.extraSheets} extra sheet{cmp.extraSheets === 1 ? "" : "s"} so groups finish in order. Switch to Balanced or Minimum Sheets to cap sheet count.
-            </div>
-          )}
-          {cmp.selectedMode === "balanced" && cmp.balancedLimitApplied && (
-            <div className="mt-2 text-[11px] text-sky-800 dark:text-sky-200">
-              Balanced capped extra sheets at ≤+{cmp.maxExtraSheets} using{" "}
-              <strong>{cmp.appliedLayout === "global" ? "ordered Minimum Sheets" : "tight best-fit group fill"}</strong>.
-            </div>
-          )}
-          {cmp.groupMetrics.length > 0 && (
-            <div className="mt-2.5 overflow-x-auto">
-              <table className="w-full text-left text-[11px] border-collapse">
-                <thead>
-                  <tr className="border-b border-indigo-200/70 dark:border-indigo-500/20 text-ink-400">
-                    <th className="py-1 pr-3 font-medium">Group</th>
-                    <th className="py-1 px-2 font-medium text-right">First Sheet</th>
-                    <th className="py-1 px-2 font-medium text-right">Last Sheet</th>
-                    <th className="py-1 px-2 font-medium text-right">Completed / Total</th>
-                    {hasMissing && (
-                      <th className="py-1 px-2 font-medium text-right">Deferred / Missing</th>
-                    )}
-                    <th className="py-1 pl-2 font-medium text-right">Sheets Touched</th>
-                  </tr>
-                </thead>
-                <tbody className="font-mono tabular-nums text-ink-200">
-                  {cmp.groupMetrics.map((m) => {
-                    const defN = m.deferredParts ?? 0;
-                    const unpN = m.unplacedParts ?? Math.max(0, m.totalParts - m.completedParts - defN);
-                    return (
-                    <tr key={m.groupId} className="border-b border-slate-200/50 dark:border-white/[0.05] last:border-b-0">
-                      <td className="py-1 pr-3 font-sans font-semibold text-ink-100">{m.groupName}</td>
-                      <td className="py-1 px-2 text-right">{m.firstSheet > 0 ? `#${m.firstSheet}` : "—"}</td>
-                      <td className="py-1 px-2 text-right">{m.lastSheet > 0 ? `#${m.lastSheet}` : "—"}</td>
-                      <td className="py-1 px-2 text-right">
-                        <span className={m.completedParts === m.totalParts ? "text-emerald-700 dark:text-emerald-300 font-semibold" : unpN > 0 ? "text-rose-700 dark:text-rose-300 font-semibold" : "text-amber-700 dark:text-amber-300 font-semibold"}>
-                          {m.completedParts} / {m.totalParts}
-                        </span>
-                      </td>
-                      {hasMissing && (
-                        <td className="py-1 px-2 text-right font-sans">
-                          {unpN > 0 ? (
-                            <span className="text-rose-700 dark:text-rose-300 font-semibold">{unpN} unplaced</span>
-                          ) : defN > 0 ? (
-                            <span className="text-amber-700 dark:text-amber-300 font-medium">{defN} deferred</span>
-                          ) : (
-                            <span className="text-emerald-700/70 dark:text-emerald-400/70">—</span>
-                          )}
-                        </td>
-                      )}
-                      <td className="py-1 pl-2 text-right">{m.sheetCount}</td>
-                    </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-          {deferredList.length > 0 && (
-            <details className="mt-2.5 text-[11px]">
-              <summary className="cursor-pointer font-medium text-amber-800 dark:text-amber-200 select-none">
-                Show {deferredList.length} deferred toe-kick part{deferredList.length === 1 ? "" : "s"}
-              </summary>
-              <div className="mt-1.5 max-h-44 overflow-y-auto rounded-[4px] border border-amber-500/25 bg-white/80 dark:bg-ink-900/60">
-                <table className="w-full text-left text-[10.5px] border-collapse">
-                  <thead className="sticky top-0 bg-amber-50 dark:bg-ink-900 text-ink-400">
-                    <tr>
-                      <th className="py-1 px-2 font-medium">Cabinet</th>
-                      <th className="py-1 px-2 font-medium">Part</th>
-                      <th className="py-1 px-2 font-medium text-right">Size (mm)</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {deferredList.map((u, idx) => (
-                      <tr key={idx} className="border-t border-slate-200/50 dark:border-white/[0.05]">
-                        <td className="py-1 px-2 text-ink-200">{u.cabName}</td>
-                        <td className="py-1 px-2 font-medium text-ink-100">{u.name}</td>
-                        <td className="py-1 px-2 text-right font-mono tabular-nums text-ink-300">{u.w}×{u.h}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </details>
-          )}
-        </div>
-        );
-      })()}
       <div className="grid gap-5 xl:grid-cols-2">
         {g.sheets.map((s) => {
           const k = sheetKey(s);
