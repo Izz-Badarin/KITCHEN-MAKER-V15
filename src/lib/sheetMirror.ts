@@ -419,12 +419,13 @@ export function buildLargestBottomLeftPatch(
       };
     }
   }
-  const { flipX, flipY, useW, useH } = plan;
+  const { flipX, flipY, rotate180, useW, useH } = plan;
   const patch: ManualSheetPlacementMap = {};
   let mirroredCount = 0;
   for (const p of sheet.placed) {
     if (!p.instanceKey) continue;
-    const deg = effectiveRotDeg(p);
+    const baseDeg = effectiveRotDeg(p);
+    const deg = (rotate180 ? (baseDeg + 180) % 360 : baseDeg) as RotDeg;
     patch[p.instanceKey] = {
       sheetIndex: sheet.index,
       x: flipX ? roundMm2(useW - p.x - p.w) : roundMm2(p.x),

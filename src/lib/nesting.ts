@@ -7107,6 +7107,7 @@ export interface LargestBottomLeftPlan {
   targetPart: PlacedPart | null;
   flipX: boolean;
   flipY: boolean;
+  rotate180?: boolean;
   beforeCornerDistMm: number;
   afterCornerDistMm: number;
   improved: boolean;
@@ -7118,7 +7119,9 @@ export interface LargestBottomLeftPlan {
  * Picks the largest real part on a sheet (falling back to spare strips only if a sheet
  * contains nothing else) and evaluates None / Flip X / Flip Y / Flip X+Y in visual screen
  * coordinates to bring that part closest to the visual bottom-left corner.
- * Part geometry stays un-mirrored (position-only reflection).
+ * Rectangular parts keep un-mirrored geometry via position-only reflection; sheets with
+ * interlocked non-rect polygons reject unsafe single-axis flips and use rigid 180°
+ * rotation for X+Y so every polygon, hole, groove, and interlock clearance stays exact.
  */
 export function planLargestPartBottomLeft(
   sheet: Sheet,
@@ -7135,6 +7138,7 @@ export function planLargestPartBottomLeft(
       targetPart: null,
       flipX: false,
       flipY: false,
+      rotate180: false,
       beforeCornerDistMm: 0,
       afterCornerDistMm: 0,
       improved: false,
@@ -7166,6 +7170,7 @@ export function planLargestPartBottomLeft(
       targetPart: null,
       flipX: false,
       flipY: false,
+      rotate180: false,
       beforeCornerDistMm: 0,
       afterCornerDistMm: 0,
       improved: false,
@@ -7173,6 +7178,44 @@ export function planLargestPartBottomLeft(
       useH,
     };
   }
+
+  const hasNonRect = sheet.placed.some((p) => isNonRectPolygonPart(p.part));
+  const origPolys = hasNonRect ? sheet.placed.map((p) => placedPolyPoints(p)) : null;
+
+  const isSingleAxisFlipSafe = (flipX: boolean, flipY: boolean): boolean => {
+    if (!hasNonRect || !origPolys || flipX === flipY) return true;
+    const n = sheet.placed.length;
+    const refl = sheet.placed.map((p) => ({
+      ...p,
+      x: flipX ? useW - p.x - p.w : p.x,
+      y: flipY ? useH - p.y - p.h : p.y,
+    }));
+    const reflPolys: (ReturnType<typeof placedPolyPoints> | null)[] = new Array(n).fill(null);
+    const getReflPoly = (idx: number) => {
+      let poly = reflPolys[idx];
+      if (!poly) {
+        poly = placedPolyPoints(refl[idx]);
+        reflPolys[idx] = poly;
+      }
+      return poly;
+    };
+    for (let i = 0; i < n; i++) {
+      const a = refl[i];
+      for (let j = i + 1; j < n; j++) {
+        const b = refl[j];
+        if (!isNonRectPolygonPart(a.part) && !isNonRectPolygonPart(b.part)) continue;
+        // Skip pairs well beyond any cut-bit clearance; close-packed polygons can have
+        // smaller BB gaps than their true diagonal polygon distance.
+        const bbGapX = Math.max(0, a.x - (b.x + b.w), b.x - (a.x + a.w));
+        const bbGapY = Math.max(0, a.y - (b.y + b.h), b.y - (a.y + a.h));
+        if (Math.hypot(bbGapX, bbGapY) > 25) continue;
+        const beforeDist = polygonsMinDistance(origPolys[i], origPolys[j]);
+        const afterDist = polygonsMinDistance(getReflPoly(i), getReflPoly(j));
+        if (afterDist < beforeDist - 0.05) return false;
+      }
+    }
+    return true;
+  };
 
   const scoreCandidate = (flipX: boolean, flipY: boolean) => {
     const cx = flipX ? useW - target.x - target.w : target.x;
@@ -7183,7 +7226,8 @@ export function planLargestPartBottomLeft(
     const cornerDist = Math.hypot(dispX, useH - (dispY + target.h));
     const centerDist = Math.hypot(dispX + target.w / 2, useH - (dispY + target.h / 2));
     const flipCount = (flipX ? 1 : 0) + (flipY ? 1 : 0);
-    return { flipX, flipY, cornerDist, centerDist, flipCount };
+    const rotate180 = hasNonRect && flipX && flipY;
+    return { flipX, flipY, rotate180, cornerDist, centerDist, flipCount };
   };
 
   const candidates = [
@@ -7197,6 +7241,7 @@ export function planLargestPartBottomLeft(
   const EPS = 0.5;
   for (let i = 1; i < candidates.length; i++) {
     const c = candidates[i];
+    if (!isSingleAxisFlipSafe(c.flipX, c.flipY)) continue;
     if (c.cornerDist < best.cornerDist - EPS) {
       best = c;
     } else if (Math.abs(c.cornerDist - best.cornerDist) <= EPS) {
@@ -7213,6 +7258,7 @@ export function planLargestPartBottomLeft(
     targetPart: target,
     flipX: best.flipX,
     flipY: best.flipY,
+    rotate180: best.rotate180,
     beforeCornerDistMm: roundMm2(orig.cornerDist),
     afterCornerDistMm: roundMm2(best.cornerDist),
     improved: best.flipX || best.flipY,
@@ -7224,7 +7270,7 @@ export function planLargestPartBottomLeft(
 /**
  * In-place post-nesting transform: reflects part coordinates and offcut rectangles across X/Y
  * so the largest part lands closest to visual bottom-left while keeping every part's own
- * orientation flags (mirrorX / mirrorY / rotDeg) untouched (re-mirrored back to true shape).
+ * geometry un-mirrored (uses rigid 180° rotation when flipping X+Y on non-rect polygon sheets).
  */
 export function applyLargestPartBottomLeftInPlace(
   sheet: Sheet,
@@ -7235,13 +7281,17 @@ export function applyLargestPartBottomLeftInPlace(
   if (!plan.improved || !plan.targetPart) {
     return { flipped: false, flipX: false, flipY: false, targetName: plan.targetPart?.part.name ?? null };
   }
-  const { flipX, flipY, useW, useH } = plan;
-  sheet.placed = sheet.placed.map((p) => ({
-    ...p,
-    x: flipX ? roundMm2(useW - p.x - p.w) : p.x,
-    y: flipY ? roundMm2(useH - p.y - p.h) : p.y,
-    // Keep each part's own mirror flags unchanged so geometry/holes/grooves stay right-way-round.
-  }));
+  const { flipX, flipY, rotate180, useW, useH } = plan;
+  sheet.placed = sheet.placed.map((p) => {
+    const nextDeg = rotate180 ? (((effectiveRotDeg(p) + 180) % 360) as RotDeg) : undefined;
+    return {
+      ...p,
+      x: flipX ? roundMm2(useW - p.x - p.w) : p.x,
+      y: flipY ? roundMm2(useH - p.y - p.h) : p.y,
+      ...(nextDeg !== undefined ? { rotDeg: nextDeg, rotated: nextDeg === 90 || nextDeg === 270 } : {}),
+      // Keep each part's own mirror flags unchanged so geometry/holes/grooves stay right-way-round.
+    };
+  });
   if (Array.isArray(sheet.offcuts) && sheet.offcuts.length > 0) {
     sheet.offcuts = sheet.offcuts.map((o) => ({
       ...o,

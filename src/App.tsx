@@ -1640,12 +1640,12 @@ export default function App() {
 
   const handleCreateGroup = useCallback((customName?: string): string => {
     const newId = uid();
-    const fallbackName = customName?.trim() || "";
-    let toastName = fallbackName;
+    const fallbackName = typeof customName === "string" ? customName.trim() : "";
+    const existingNow = project.cabinetGroups ?? [];
+    const predictedName = fallbackName || nextGroupName(existingNow);
     setProjectState((prev) => {
       const existing = prev.cabinetGroups ?? [];
       const name = fallbackName || nextGroupName(existing);
-      toastName = name;
       return {
         ...prev,
         cabinetGroups: [
@@ -1655,9 +1655,9 @@ export default function App() {
       };
     });
     setActiveGroupId(newId);
-    showToast(`Created ${toastName || "group"}.`, "ok");
+    showToast(`Created ${predictedName}.`, "ok");
     return newId;
-  }, [showToast]);
+  }, [project.cabinetGroups, showToast]);
 
   const handleRenameGroup = useCallback((groupId: string, name: string) => {
     const trimmed = name.trim();
@@ -1823,16 +1823,30 @@ export default function App() {
 
   const withActiveGroup = useCallback(
     (incoming: Cabinet[]): Cabinet[] => {
-      if (!activeGroupId || !project.cabinetGroups?.some((g) => g.id === activeGroupId)) {
-        return incoming;
+      const groups = project.cabinetGroups ?? [];
+      const validIds = new Set(groups.map((g) => g.id));
+      const defaultGroupId = activeGroupId && validIds.has(activeGroupId) ? activeGroupId : null;
+      let acc = cabinets;
+      const result: Cabinet[] = [];
+      for (const cab of incoming) {
+        const targetGroupId =
+          cab.groupId && validIds.has(cab.groupId) ? cab.groupId : defaultGroupId;
+        if (!targetGroupId) {
+          acc = [...acc, cab];
+          result.push(cab);
+          continue;
+        }
+        const combined = assignCabinetsToGroupWithNames(
+          [...acc, cab],
+          [cab.id],
+          targetGroupId,
+          groups,
+        );
+        const namedCab = combined[combined.length - 1];
+        acc = combined;
+        result.push(namedCab);
       }
-      const combined = assignCabinetsToGroupWithNames(
-        [...cabinets, ...incoming],
-        incoming.map((c) => c.id),
-        activeGroupId,
-        project.cabinetGroups,
-      );
-      return combined.slice(cabinets.length);
+      return result;
     },
     [activeGroupId, cabinets, project.cabinetGroups],
   );

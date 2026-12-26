@@ -76,7 +76,13 @@ import {
   applyCabinetFinishColor,
   applyStudioThemeToProject,
 } from "../lib/cabinetFinishes";
-import { filterVisibleCabinets, getCabinetGroups, nextGroupName } from "../lib/cabinetGroups";
+import {
+  assignCabinetsToGroupWithNames,
+  filterVisibleCabinets,
+  getCabinetGroups,
+  nextGroupName,
+  stripGroupPrefix,
+} from "../lib/cabinetGroups";
 import { createRectangularRoom, createRoomOpening, findRoomPlacement, getRoomDimensions } from "../lib/roomPlanner";
 import { effectiveDrawerHoleY } from "../lib/model";
 import { clientPresentationPackHtml, openPrintWindow } from "../lib/export";
@@ -798,10 +804,17 @@ export function EasyModeWorkspace({
 
   const createGroup = () => {
     const name = newGroupName.trim() || nextGroupName(groups);
-    const grp: CabinetGroup = { id: uid(), name, visible: true };
-    onSetProject({ ...project, cabinetGroups: [...groups, grp] });
+    const grp: CabinetGroup = {
+      id: uid(),
+      name,
+      collapsed: false,
+      visible: true,
+      order: groups.length,
+    };
+    const nextGroups = [...groups, grp];
+    onSetProject({ ...project, cabinetGroups: nextGroups });
     if (selectedCab) {
-      updateSelectedCabinet((c) => ({ ...c, groupId: grp.id }));
+      onSetCabinets(assignCabinetsToGroupWithNames(cabinets, [selectedCab.id], grp.id, nextGroups));
     }
     setNewGroupName("");
     onToast(`Created group "${name}"`, "ok");
@@ -815,8 +828,16 @@ export function EasyModeWorkspace({
   };
 
   const deleteGroup = (groupId: string) => {
+    const oldName = groups.find((g) => g.id === groupId)?.name;
     onSetProject({ ...project, cabinetGroups: groups.filter((g) => g.id !== groupId) });
-    onSetCabinets(cabinets.map((c) => (c.groupId === groupId ? { ...c, groupId: undefined } : c)));
+    onSetCabinets(
+      cabinets.map((c) =>
+        c.groupId === groupId
+          ? { ...c, groupId: null, name: stripGroupPrefix(c.name, groups, oldName) }
+          : c,
+      ),
+    );
+    onToast(`Deleted group${oldName ? ` "${oldName}"` : ""} (cabinets moved to Ungrouped).`, "warn");
   };
 
   const handleSaveHighResPng = () => {
@@ -1643,6 +1664,12 @@ export function EasyModeWorkspace({
                         type="text"
                         value={newGroupName}
                         onChange={(e) => setNewGroupName(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            createGroup();
+                          }
+                        }}
                         placeholder="Group name (e.g. Master Closet)"
                         className={`min-w-0 flex-1 rounded-lg border bg-transparent px-2.5 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-emerald-500 ${dividerClass}`}
                       />

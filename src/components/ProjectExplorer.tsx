@@ -692,7 +692,7 @@ export function ProjectExplorer({
               {onCreateGroup && (
                 <button
                   type="button"
-                  onClick={onCreateGroup}
+                  onClick={() => onCreateGroup()}
                   title="Create a collapsible wardrobe/room group (Group 1, Group 2, ...)"
                   className="inline-flex items-center gap-1 rounded-[4px] border border-sky-500/40 bg-sky-500/10 px-1.5 py-0.5 text-[10.5px] font-semibold text-sky-700 hover:bg-sky-500/20 dark:text-sky-300"
                 >
