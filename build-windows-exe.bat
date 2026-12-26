@@ -93,7 +93,7 @@ if not exist "build\icon.png" (
 )
 
 echo [6/6] Packaging Windows Setup & Portable EXEs...
-call npx electron-builder --win --x64
+call npx electron-builder --win --x64 --publish never
 if errorlevel 1 (
   echo ERROR: Windows EXE packaging failed. See log above.
   pause
