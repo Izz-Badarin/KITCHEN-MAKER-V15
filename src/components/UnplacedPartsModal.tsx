@@ -17,6 +17,7 @@ interface UnplacedPartsModalProps {
   groups: NestGroup[];
   settings: Settings;
   onOpenCutList?: () => void;
+  onSetUnlimitedAndRenest?: () => void;
 }
 
 function unplacedMatLabel(row: UnplacedRow, settings: Settings): string {
@@ -36,6 +37,7 @@ export function UnplacedPartsModal({
   groups,
   settings,
   onOpenCutList,
+  onSetUnlimitedAndRenest,
 }: UnplacedPartsModalProps) {
   const [searchQuery, setSearchQuery] = useState("");
   const [filterMat, setFilterMat] = useState("all");
@@ -87,6 +89,11 @@ export function UnplacedPartsModal({
       return `${r.name} ${r.cabName} ${r.reason} ${sz}`.toLowerCase().includes(q);
     });
   }, [rows, filterMat, searchQuery]);
+
+  const hasSheetLimitRow = useMemo(
+    () => rows.some((r) => /sheet limit/i.test(r.reason)),
+    [rows],
+  );
 
   if (!open) return null;
 
@@ -206,7 +213,19 @@ export function UnplacedPartsModal({
           <div className="font-mono text-[11px] tabular-nums text-ink-400">
             Showing {filtered.length} of {rows.length} unplaced part{rows.length === 1 ? "" : "s"}
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {hasSheetLimitRow && onSetUnlimitedAndRenest && (
+              <Btn
+                size="sm"
+                variant="primary"
+                onClick={() => {
+                  onClose();
+                  onSetUnlimitedAndRenest();
+                }}
+              >
+                Set Max Sheets to 0 &amp; Re-nest
+              </Btn>
+            )}
             {onOpenCutList && (
               <Btn size="sm" variant="ghost" onClick={() => { onClose(); onOpenCutList(); }}>
                 Open Cut List

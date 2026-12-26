@@ -2901,11 +2901,10 @@ function orientItemsForSheet(items: Item[], dims: { w: number; h: number }, S?: 
   const maxW = S ? usableSheetSize(dims.w, dims.h, S).width : dims.w;
   const maxH = S ? usableSheetSize(dims.w, dims.h, S).height : dims.h;
   return items.map((it) => {
-    // Non-grain parts marked noRotate should stay unswapped if swapping would
-    // push their length past the usable narrow sheet dimension while unswapped fits.
+    // Non-rotatable parts should stay unswapped if swapping would push them past
+    // the usable sheet dimensions while the unswapped orientation fits.
     if (
       !it.canRotate &&
-      !it.part.grain &&
       it.w <= maxW + 1e-6 &&
       it.h <= maxH + 1e-6 &&
       (it.h > maxW + 1e-6 || it.w > maxH + 1e-6)

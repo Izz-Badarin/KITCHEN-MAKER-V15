@@ -8,7 +8,7 @@ import { gapForCutBit, partMatName, plyMaterialById, uid } from "../lib/defaults
 import { resolveJobTooling } from "../lib/atcTools";
 import { emitToast } from "../lib/toast";
 import { buildSwapPlacementUpdate, consumeSavedRemnant, DEFAULT_REMNANT_MIN_H, DEFAULT_REMNANT_MIN_W, filterSavedRemnants, findSwapCandidate, mergeDetectedRemnants, remnantLabelsHtml, remnantQtyOf } from "../lib/workshopSpeed";
-import { NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, NEST_SHIFT_HEADROOM_MM, applyManualPlacementsToGroups, auditSheetPlacementsDetailed, autoSpaceSheetPlacements, canonicalNestableParts, computeSafeWholeSheetShift, computeSheetShiftSlack, effectiveRotDeg, evaluateSheetPlacements, filterNestGroupsByMaterial, formatSheetBitReason, isCncPlacementLocked, isNonRectPolygonPart, isSpareToeKickFillEnabled, isSpareToeKickPart, offsetPolygonOutward, planLargestPartBottomLeft, resolveSheetCutParams, resolveSheetTargetSpacing, resolveSpareToeKickWidthMm, roundMm2, runNesting, nestingPartKey, nestingPartsSig, nestingSettingsSig, nestingMaterialGroupKey, partColor, placedDisplayOutline, placedFeaturePoint, grainAxisOnSheet, primeNestCache, solveManualMoveWithPush, verifyNestConservation, weightedGroupsAvgUtil, type NestGroup, type NestRunProgress, type PlacedPart, type PushedNeighborMove, type RotDeg, type Sheet } from "../lib/nesting";
+import { NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, NEST_SHIFT_HEADROOM_MM, applyManualPlacementsToGroups, auditSheetPlacementsDetailed, autoSpaceSheetPlacements, canonicalNestableParts, computeSafeWholeSheetShift, computeSheetShiftSlack, effectiveMaxSheets, effectiveRotDeg, evaluateSheetPlacements, filterNestGroupsByMaterial, formatSheetBitReason, isCncPlacementLocked, isNonRectPolygonPart, isSpareToeKickFillEnabled, isSpareToeKickPart, offsetPolygonOutward, planLargestPartBottomLeft, resolveSheetCutParams, resolveSheetTargetSpacing, resolveSpareToeKickWidthMm, roundMm2, runNesting, nestingPartKey, nestingPartsSig, nestingSettingsSig, nestingMaterialGroupKey, partColor, placedDisplayOutline, placedFeaturePoint, grainAxisOnSheet, primeNestCache, solveManualMoveWithPush, verifyNestConservation, weightedGroupsAvgUtil, type NestGroup, type NestRunProgress, type PlacedPart, type PushedNeighborMove, type RotDeg, type Sheet } from "../lib/nesting";
 import { partCanonicalKey } from "../lib/camEngine";
 import { clearSavedNesting, getSavedNesting, hydrateSavedNesting, saveNestingSnapshot, type SavedNestingSnapshot } from "../lib/savedNesting";
 import { buildCabinetCutStatusSummaries, buildRenestPlan, computeCutSheetDiff, emptyCutSheetState, filterGroupsForExport, filterManualPlacementsForFrozenSheets, hasPendingCutStageChanges, isFrozenPlacedPartKey, isReplacementPart, isSheetFrozen, isSheetKeyCut, isSheetKeyFrozen, mergeFrozenWithUncutGroups, normalizeCutSheetState, sheetKeyOf, skipNestSignature, toggleStagedCutSheet } from "../lib/cutSheets";
@@ -526,13 +526,14 @@ export function NestingTab({
     emitToast(frozenToMerge.length > 0 ? "Re-nested uncut parts (cut sheets kept frozen)" : "Nesting saved", "ok");
   };
 
-  const start = (mode: Mode = "none", commitCutSheets = true, preserveFrozenOnly = false) => {
+  const start = (mode: Mode = "none", commitCutSheets = true, preserveFrozenOnly = false, settingsOverride?: Settings) => {
+    const activeSettings = settingsOverride ?? settings;
     if (workerRef.current) {
       workerRef.current.terminate();
       workerRef.current = null;
     }
     stopRef.current = false;
-    const currentDisplayGroups = applyManualPlacementsToGroups(prog.groups, safeManualPlacements, settings);
+    const currentDisplayGroups = applyManualPlacementsToGroups(prog.groups, safeManualPlacements, activeSettings);
     const hasCutWorkflow = preserveFrozenOnly
       ? cutState.frozenSheets.length > 0
       : commitCutSheets && (cutState.stagedCutKeys.length > 0 || cutState.frozenSheets.length > 0);
@@ -558,11 +559,11 @@ export function NestingTab({
     const runParts = plan ? plan.partsToNest : uncutNestableParts;
     const frozenToMerge = plan ? plan.nextFrozenSheets : [];
     const runPartsSig = partsSig;
-    const runSettingsSig = nestSettingsSig;
+    const runSettingsSig = settingsOverride ? nestingSettingsSig(settingsOverride) : nestSettingsSig;
     const runMatKey = "all";
 
     if (plan && runParts.length === 0) {
-      const mergedOnly = mergeFrozenWithUncutGroups(frozenToMerge, [], settings);
+      const mergedOnly = mergeFrozenWithUncutGroups(frozenToMerge, [], activeSettings);
       persistSnapshot(mergedOnly, runPartsSig, runSettingsSig, runMatKey);
       setProg({
         running: false,
@@ -578,10 +579,10 @@ export function NestingTab({
       return;
     }
 
-    setProg({ running: true, phase: frozenToMerge.length > 0 ? "Re-nesting uncut parts…" : "Starting…", done: 0, total: 0, groups: frozenToMerge.length > 0 ? mergeFrozenWithUncutGroups(frozenToMerge, [], settings) : [] });
+    setProg({ running: true, phase: frozenToMerge.length > 0 ? "Re-nesting uncut parts…" : "Starting…", done: 0, total: 0, groups: frozenToMerge.length > 0 ? mergeFrozenWithUncutGroups(frozenToMerge, [], activeSettings) : [] });
     const run = (pp: typeof nestableParts) =>
-      runNesting(pp, settings, (p) => {
-        setProg(frozenToMerge.length > 0 ? { ...p, groups: mergeFrozenWithUncutGroups(frozenToMerge, p.groups, settings) } : p);
+      runNesting(pp, activeSettings, (p) => {
+        setProg(frozenToMerge.length > 0 ? { ...p, groups: mergeFrozenWithUncutGroups(frozenToMerge, p.groups, activeSettings) } : p);
       }, () => stopRef.current).then((groups) => finish(mode, stopRef.current, groups, runPartsSig, runSettingsSig, runMatKey, frozenToMerge));
     // preferred path: Web Worker (UI never freezes — the optimizer runs off-thread)
     try {
@@ -599,12 +600,12 @@ export function NestingTab({
           if (important || now - lastProgPush >= 110) {
             lastProgPush = now;
             lastDone = m.p.done;
-            setProg(frozenToMerge.length > 0 ? { ...m.p, groups: mergeFrozenWithUncutGroups(frozenToMerge, m.p.groups, settings) } : m.p);
+            setProg(frozenToMerge.length > 0 ? { ...m.p, groups: mergeFrozenWithUncutGroups(frozenToMerge, m.p.groups, activeSettings) } : m.p);
           }
         } else if (m.type === "done") {
           w.terminate();
           workerRef.current = null;
-          if (lastGroups.length > 0 && !stopRef.current && frozenToMerge.length === 0) primeNestCache(runParts, settings, lastGroups);
+          if (lastGroups.length > 0 && !stopRef.current && frozenToMerge.length === 0) primeNestCache(runParts, activeSettings, lastGroups);
           if (lastGroups.length === 0 && !stopRef.current && runParts.length > 0) {
             emitToast("Nesting worker returned no layouts — retrying in main thread.", "warn");
             void run(runParts);
@@ -623,7 +624,7 @@ export function NestingTab({
         workerRef.current = null;
         void run(runParts);
       };
-      w.postMessage({ type: "run", parts: runParts, settings });
+      w.postMessage({ type: "run", parts: runParts, settings: activeSettings });
       return;
     } catch {
       workerRef.current = null;
@@ -695,12 +696,18 @@ export function NestingTab({
           ? existing.skipNestSig !== currentSkipSig
           : currentSkipSig.length > 0),
     );
+    const staleSheetLimit = Boolean(
+      existing &&
+        !Number.isFinite(effectiveMaxSheets(settings)) &&
+        existing.groups.some((g) => (g.unplacedParts ?? []).some((u) => /sheet limit/i.test(u.reason))),
+    );
     const matchesSaved = Boolean(
       existing &&
         existing.groups.length > 0 &&
         existing.partsSig === partsSig &&
         existing.settingsSig === nestSettingsSig &&
-        !skipChanged,
+        !skipChanged &&
+        !staleSheetLimit,
     );
     if (matchesSaved) {
       initialAutoRanRef.current = true;
@@ -708,8 +715,9 @@ export function NestingTab({
       return;
     }
     // Keep frozen/staged sheets locked for general edits — ONLY auto-renest when
-    // parts are explicitly marked Cut or Restored in Cut List (preserving frozen records).
-    if (!skipChanged && (cutState.frozenSheets.length > 0 || cutState.stagedCutKeys.length > 0)) {
+    // parts are explicitly marked Cut or Restored in Cut List (preserving frozen records),
+    // or when clearing a stale sheet-limit snapshot while maxSheets is unlimited.
+    if (!skipChanged && !staleSheetLimit && (cutState.frozenSheets.length > 0 || cutState.stagedCutKeys.length > 0)) {
       initialAutoRanRef.current = true;
       lastAutoSigRef.current = currentNestSig;
       return;
@@ -723,7 +731,7 @@ export function NestingTab({
     lastAutoSigRef.current = currentNestSig;
     stopRef.current = false;
     if (timer.current) window.clearTimeout(timer.current);
-    const preserveFrozen = skipChanged && cutState.frozenSheets.length > 0;
+    const preserveFrozen = (skipChanged || staleSheetLimit) && cutState.frozenSheets.length > 0;
     timer.current = window.setTimeout(() => start("none", preserveFrozen, preserveFrozen), 180);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentNestSig, uncutNestableParts.length, cutState.frozenSheets.length, cutState.stagedCutKeys.length]);
@@ -4058,6 +4066,12 @@ export function NestingTab({
         groups={visibleGroups}
         settings={settings}
         onOpenCutList={onOpenCutList}
+        onSetUnlimitedAndRenest={() => {
+          const nextSettings = settings.maxSheets === 0 ? settings : { ...settings, maxSheets: 0 };
+          if (setSettings && settings.maxSheets !== 0) setSettings(nextSettings);
+          const preserveFrozen = cutState.frozenSheets.length > 0;
+          start("none", preserveFrozen, preserveFrozen, nextSettings);
+        }}
       />
       <FrozenSheetsModal
         open={frozenModalOpen}
