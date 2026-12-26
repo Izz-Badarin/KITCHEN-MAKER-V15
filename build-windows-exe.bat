@@ -105,6 +105,6 @@ echo Build succeeded! Generated EXEs in release\:
 dir /b release\*.exe
 echo.
 echo Note: Run the Setup EXE over an existing install to upgrade in place (all saved data is preserved).
-echo Portable EXEs run standalone and do not overwrite older portable EXE copies.
+echo Note: Both Setup and Portable builds update in place from Settings -^> Updates ^& Audit (zero duplicate EXEs).
 if exist "release" start "" explorer "release"
 endlocal

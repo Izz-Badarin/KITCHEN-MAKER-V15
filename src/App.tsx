@@ -130,19 +130,19 @@ import { buildUnifiedWorkshopAudit } from "./lib/workshopAudit";
 import { useI18n, type I18nKey } from "./lib/i18n";
 import {
   GITHUB_UPDATE_EVENT,
-  buildPendingUpdateFromCheck,
-  checkGitHubUpdates,
   dismissPendingGitHubUpdate,
-  getPendingUpdateKey,
-  loadDismissedGitHubUpdateKey,
   loadPendingGitHubUpdate,
-  openGitHubUrlSafe,
-  saveLastUpdateCheck,
-  savePendingGitHubUpdate,
   shouldRunAutoUpdateCheck,
   type PendingGitHubUpdate,
 } from "./lib/appUpdates";
-import { APP_VERSION, GITHUB_ACTIONS_EXE_URL } from "./lib/appVersion";
+import {
+  cancelActiveUpdate,
+  checkForAppUpdates,
+  runOneClickUpdate,
+  stopPreparingPoll,
+  useUpdateController,
+} from "./lib/updateController";
+import { APP_VERSION } from "./lib/appVersion";
 import { MethodsModal } from "./components/MethodsModal";
 import { StartModeModal } from "./components/StartModeModal";
 import { RoleChooserModal } from "./components/RoleChooserModal";
@@ -534,6 +534,7 @@ export default function App() {
   const [globalAuditOpen, setGlobalAuditOpen] = useState(false);
   const [updateAvailable, setUpdateAvailable] = useState(false);
   const [githubUpdateBanner, setGithubUpdateBanner] = useState<PendingGitHubUpdate | null>(() => loadPendingGitHubUpdate());
+  const updateCtrl = useUpdateController();
   const waitingSwRegRef = useRef<ServiceWorkerRegistration | null>(null);
   const initialBuildSigRef = useRef<string | null>(null);
   const [startModeOpen, setStartModeOpen] = useState(false);
@@ -655,28 +656,14 @@ export default function App() {
     };
   }, []);
 
-  // Silent online-only startup check for new GitHub EXE Releases or newer main commits (15-min cooldown, plane-mode safe).
+  // Silent online-only startup check for new GitHub releases or newer main commits (15-min cooldown, plane-mode safe).
   useEffect(() => {
     if (typeof window === "undefined") return;
     if (!shouldRunAutoUpdateCheck()) return;
     let cancelled = false;
-    const timer = window.setTimeout(async () => {
+    const timer = window.setTimeout(() => {
       if (cancelled || (typeof navigator !== "undefined" && navigator.onLine === false)) return;
-      try {
-        const res = await checkGitHubUpdates();
-        if (cancelled || !res.ok) return;
-        saveLastUpdateCheck(res.checkedAt);
-        const pending = buildPendingUpdateFromCheck(res);
-        if (!pending) {
-          savePendingGitHubUpdate(null);
-          return;
-        }
-        const dismissed = loadDismissedGitHubUpdateKey();
-        if (dismissed && dismissed === getPendingUpdateKey(pending)) return;
-        savePendingGitHubUpdate(pending);
-      } catch {
-        // Silent failure: never interrupt offline/plane-mode startup
-      }
+      void checkForAppUpdates({ silent: true });
     }, 1500);
     return () => {
       cancelled = true;
@@ -3126,60 +3113,117 @@ export default function App() {
           </div>
         )}
         {githubUpdateBanner && (() => {
-          const isMainCommit = githubUpdateBanner.kind === "main_commit";
+          const isPreparing = githubUpdateBanner.kind === "main_commit";
+          const isUpdating = updateCtrl.isBusy;
+          const pct = Math.max(0, Math.min(100, updateCtrl.downloadState?.percent || 0));
           return (
             <div
               role="status"
               aria-live="polite"
-              className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-300/80 dark:border-amber-400/35 bg-amber-50 dark:bg-amber-500/15 px-3 py-1.5 text-[11.5px] text-amber-950 dark:text-amber-100"
+              className="border-b border-amber-300/80 dark:border-amber-400/35 bg-amber-50 dark:bg-amber-500/15 text-[11.5px] text-amber-950 dark:text-amber-100"
             >
-              <span className="flex min-w-0 items-center gap-1.5 font-medium">
-                <Sparkles size={13} className="shrink-0 text-amber-600 dark:text-amber-400" />
-                {isMainCommit ? (
-                  <span className="truncate">
-                    New changes on GitHub main:{" "}
-                    <strong className="font-mono">{githubUpdateBanner.tag}</strong>
-                    {githubUpdateBanner.commitMessage ? (
-                      <span className="text-[11px] opacity-85"> — {githubUpdateBanner.commitMessage}</span>
-                    ) : null}
-                  </span>
-                ) : (
-                  <span>
-                    There is an update version available: <strong className="font-mono">{githubUpdateBanner.tag}</strong>{" "}
-                    <span className="font-mono text-[10.5px] opacity-80">
-                      (current v{window.cncDesktop?.version || APP_VERSION} → v{githubUpdateBanner.version})
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5">
+                <span className="flex min-w-0 items-center gap-1.5 font-medium">
+                  {isUpdating || (isPreparing && updateCtrl.isPolling) ? (
+                    <RefreshCw size={13} className="shrink-0 animate-spin text-amber-600 dark:text-amber-400" />
+                  ) : (
+                    <Sparkles size={13} className="shrink-0 text-amber-600 dark:text-amber-400" />
+                  )}
+                  {isUpdating ? (
+                    <span className="truncate">{updateCtrl.phaseLabel || "Updating app in place..."}</span>
+                  ) : isPreparing ? (
+                    <span className="truncate">
+                      Preparing update <strong className="font-mono">{githubUpdateBanner.tag}</strong>
+                      {githubUpdateBanner.commitMessage ? (
+                        <span className="text-[11px] opacity-85"> — {githubUpdateBanner.commitMessage}</span>
+                      ) : null}
+                      <span className="text-[11px] opacity-80"> (checking automatically until ready)</span>
                     </span>
-                  </span>
-                )}
-              </span>
-              <div className="flex shrink-0 items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setStage("design");
-                    setDesignView("settings");
-                    setFocusUpdatesNonce((n) => n + 1);
-                  }}
-                  className="inline-flex items-center gap-1 rounded-[4px] border border-amber-500/70 bg-amber-600 px-2.5 py-0.5 text-[11px] font-semibold text-white hover:bg-amber-700"
-                >
-                  <RefreshCw size={11} /> {isMainCommit ? "View Updates" : "Update Now"}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => openGitHubUrlSafe(isMainCommit ? GITHUB_ACTIONS_EXE_URL : githubUpdateBanner.url)}
-                  className="inline-flex items-center gap-1 rounded-[4px] border border-amber-400/60 bg-white dark:bg-amber-400/20 px-2 py-0.5 text-[11px] font-semibold text-amber-900 dark:text-amber-100 hover:bg-amber-100 dark:hover:bg-amber-400/30"
-                >
-                  {isMainCommit ? "Build EXE" : "GitHub"}
-                </button>
-                <button
-                  type="button"
-                  aria-label="Dismiss update banner"
-                  onClick={() => dismissPendingGitHubUpdate(githubUpdateBanner)}
-                  className="rounded p-0.5 text-amber-800/80 hover:bg-amber-200/70 dark:text-amber-200 dark:hover:bg-amber-400/20"
-                >
-                  <X size={13} />
-                </button>
+                  ) : (
+                    <span>
+                      Update ready: <strong className="font-mono">{githubUpdateBanner.tag}</strong>{" "}
+                      <span className="font-mono text-[10.5px] opacity-80">
+                        (current v{window.cncDesktop?.version || APP_VERSION} → v{githubUpdateBanner.version})
+                      </span>
+                    </span>
+                  )}
+                </span>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {isUpdating ? (
+                    updateCtrl.isDownloading ? (
+                      <button
+                        type="button"
+                        onClick={() => void cancelActiveUpdate()}
+                        className="inline-flex items-center gap-1 rounded-[4px] border border-red-400/70 bg-white dark:bg-red-500/20 px-2 py-0.5 text-[11px] font-semibold text-red-700 dark:text-red-200 hover:bg-red-50"
+                      >
+                        <X size={11} /> Cancel
+                      </button>
+                    ) : null
+                  ) : isPreparing ? (
+                    <>
+                      <button
+                        type="button"
+                        disabled={updateCtrl.checkStatus === "checking"}
+                        onClick={() => void checkForAppUpdates({ clearDismissed: true })}
+                        className="inline-flex items-center gap-1 rounded-[4px] border border-amber-500/70 bg-amber-600 px-2.5 py-0.5 text-[11px] font-semibold text-white hover:bg-amber-700 disabled:opacity-60"
+                      >
+                        <RefreshCw size={11} className={updateCtrl.checkStatus === "checking" ? "animate-spin" : ""} /> Check Now
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setStage("design");
+                          setDesignView("settings");
+                          setFocusUpdatesNonce((n) => n + 1);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-[4px] border border-amber-400/60 bg-white dark:bg-amber-400/20 px-2 py-0.5 text-[11px] font-semibold text-amber-900 dark:text-amber-100 hover:bg-amber-100 dark:hover:bg-amber-400/30"
+                      >
+                        Details
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => void runOneClickUpdate()}
+                        className="inline-flex items-center gap-1 rounded-[4px] border border-amber-500/70 bg-amber-600 px-2.5 py-0.5 text-[11px] font-semibold text-white hover:bg-amber-700"
+                      >
+                        <RefreshCw size={11} /> Update App
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setStage("design");
+                          setDesignView("settings");
+                          setFocusUpdatesNonce((n) => n + 1);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-[4px] border border-amber-400/60 bg-white dark:bg-amber-400/20 px-2 py-0.5 text-[11px] font-semibold text-amber-900 dark:text-amber-100 hover:bg-amber-100 dark:hover:bg-amber-400/30"
+                      >
+                        Details
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    aria-label="Dismiss update banner"
+                    onClick={() => {
+                      stopPreparingPoll();
+                      dismissPendingGitHubUpdate(githubUpdateBanner);
+                    }}
+                    className="rounded p-0.5 text-amber-800/80 hover:bg-amber-200/70 dark:text-amber-200 dark:hover:bg-amber-400/20"
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
               </div>
+              {isUpdating && (
+                <div className="h-1 w-full bg-amber-200/80 dark:bg-amber-400/20 overflow-hidden">
+                  <div
+                    className={`h-full transition-all ${updateCtrl.isLaunching ? "bg-emerald-500" : "bg-amber-600"}`}
+                    style={{ width: `${Math.max(4, pct)}%` }}
+                  />
+                </div>
+              )}
             </div>
           );
         })()}

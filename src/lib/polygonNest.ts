@@ -992,6 +992,57 @@ function sheetBBoxArea(sheet: Sheet): number {
   return Math.max(0, b.maxX - b.minX) * Math.max(0, b.maxY - b.minY);
 }
 
+function tryRoundPolyPlacement(
+  base: PlacedPart,
+  fit: { x: number; y: number; w: number; h: number; rotDeg: RotDeg },
+  existing: PlacedPolyCache[],
+  minX: number,
+  minY: number,
+  maxX: number,
+  maxY: number,
+  clr: number,
+): { placed: PlacedPart; entry: PlacedPolyCache } | null {
+  const rx = Math.round(fit.x * 100) / 100;
+  const ry = Math.round(fit.y * 100) / 100;
+  const cx = Math.ceil(fit.x * 100) / 100;
+  const cy = Math.ceil(fit.y * 100) / 100;
+  const fx = Math.floor(fit.x * 100) / 100;
+  const fy = Math.floor(fit.y * 100) / 100;
+  const candidates: Array<[number, number]> = [
+    [rx, ry],
+    [cx, ry],
+    [rx, cy],
+    [cx, cy],
+    [fx, ry],
+    [rx, fy],
+    [fx, fy],
+  ];
+  const seen = new Set<string>();
+  for (const [tx, ty] of candidates) {
+    const key = `${tx},${ty}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const placed: PlacedPart = {
+      ...base,
+      x: tx,
+      y: ty,
+      w: fit.w,
+      h: fit.h,
+      rotated: fit.rotDeg === 90 || fit.rotDeg === 270,
+      rotDeg: fit.rotDeg,
+    };
+    const entry = buildCacheEntry(placed);
+    const ok =
+      entry.bounds.minX >= minX - EPS &&
+      entry.bounds.minY >= minY - EPS &&
+      entry.bounds.maxX <= maxX + EPS &&
+      entry.bounds.maxY <= maxY + EPS &&
+      existing.every((ex) => polygonsClear(entry.poly, ex.poly, clr, entry.bounds, ex.bounds, 0.001));
+    if (ok) return { placed, entry };
+  }
+  return null;
+}
+
 /**
  * Post-pass on already-packed sheets (in real physical stock coordinates relative
  * to baseMargin): attempts to pull parts from later sheets into real polygon voids
@@ -1035,26 +1086,11 @@ export function compactSheetsWithPolygonInterlock(
         const { maxX: curMaxX, maxY: curMaxY } = sheetClusterBounds(dstCache);
         const fit = findBestPolyPlacement(pp.part, canRot, dstCache, minX, minY, maxX, maxY, clr, curMaxX, curMaxY);
         if (fit) {
-          const nextPlaced: PlacedPart = {
-            ...pp,
-            x: Math.round(fit.x * 100) / 100,
-            y: Math.round(fit.y * 100) / 100,
-            w: fit.w,
-            h: fit.h,
-            rotated: fit.rotDeg === 90 || fit.rotDeg === 270,
-            rotDeg: fit.rotDeg,
-          };
-          // Re-verify exact safety after 0.01mm rounding
-          const nextEntry = buildCacheEntry(nextPlaced);
-          const roundOk =
-            nextEntry.bounds.minX >= minX - EPS &&
-            nextEntry.bounds.minY >= minY - EPS &&
-            nextEntry.bounds.maxX <= maxX + EPS &&
-            nextEntry.bounds.maxY <= maxY + EPS &&
-            dstCache.every((ex) => polygonsClear(nextEntry.poly, ex.poly, clr, nextEntry.bounds, ex.bounds, 0.02));
-          if (roundOk) {
-            cloned[dstIdx].placed.push(nextPlaced);
-            dstCache.push(nextEntry);
+          // Re-verify exact safety after 0.01mm rounding (trying adjacent 0.01mm grid points if needed).
+          const rounded = tryRoundPolyPlacement(pp, fit, dstCache, minX, minY, maxX, maxY, clr);
+          if (rounded) {
+            cloned[dstIdx].placed.push(rounded.placed);
+            dstCache.push(rounded.entry);
             moved.add(pi);
             changed = true;
             break;
@@ -1146,25 +1182,10 @@ export function repackGroupWithPolygons(
         const { maxX: curMaxX, maxY: curMaxY } = sheetClusterBounds(os.cache);
         const fit = findBestPolyPlacement(orig.part, canRot, os.cache, minX, minY, maxX, maxY, clr, curMaxX, curMaxY);
         if (!fit) continue;
-        const pp: PlacedPart = {
-          ...orig,
-          x: Math.round(fit.x * 100) / 100,
-          y: Math.round(fit.y * 100) / 100,
-          w: fit.w,
-          h: fit.h,
-          rotated: fit.rotDeg === 90 || fit.rotDeg === 270,
-          rotDeg: fit.rotDeg,
-        };
-        const entry = buildCacheEntry(pp);
-        const ok =
-          entry.bounds.minX >= minX - EPS &&
-          entry.bounds.minY >= minY - EPS &&
-          entry.bounds.maxX <= maxX + EPS &&
-          entry.bounds.maxY <= maxY + EPS &&
-          os.cache.every((ex) => polygonsClear(entry.poly, ex.poly, clr, entry.bounds, ex.bounds, 0.02));
-        if (ok) {
-          os.sheet.placed.push(pp);
-          os.cache.push(entry);
+        const rounded = tryRoundPolyPlacement(orig, fit, os.cache, minX, minY, maxX, maxY, clr);
+        if (rounded) {
+          os.sheet.placed.push(rounded.placed);
+          os.cache.push(rounded.entry);
           placedOk = true;
           break;
         }

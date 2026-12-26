@@ -31,6 +31,7 @@ export interface DesktopReleaseCheckResult {
     publishedAt: string;
     body: string;
     prerelease: boolean;
+    buildCommit?: string;
     assets: DesktopUpdateAsset[];
   };
   mainHeadCommit?: DesktopCommitSummary;

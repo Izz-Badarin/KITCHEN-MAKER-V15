@@ -125,6 +125,28 @@ export const UPGRADE_AUDIT_ITEMS: UpgradeAuditItem[] = [
       "Both Portable and Setup now download strictly to OS temp, check target folder writability before exiting, replace/upgrade silently via an env-var-driven PowerShell helper with rollback backup, clean up backups and temp files after verified startup, and display a confirmation or rollback toast.",
   },
   {
+    id: "one-click-update-detection",
+    title: "One-click Update App button & commit-SHA release detection",
+    category: "Desktop & Security",
+    severity: "recommended",
+    status: "fixed",
+    summary:
+      "Locally bumped versions (e.g. v12.0.1 Build: local) hid newer v12.0.0-build.N releases, prereleases were skipped by /releases/latest, and the banner told users to Build EXE instead of updating in one click.",
+    recommendation:
+      "Now scans recent releases including prereleases, matches embedded Build Commit SHAs, polls every 60s while Preparing until ready, and chains download → SHA-256 verify → in-place replace → relaunch from one Update App button.",
+  },
+  {
+    id: "cut-bit-move-clearance",
+    title: "Cut-bit + 0.01 mm clearance guard on manual part moves",
+    category: "Geometry & Quality",
+    severity: "recommended",
+    status: "fixed",
+    summary:
+      "Manual moves, snapping, and Pull-Inside rounded coordinates to 0.1 mm (turning 4.01 mm into 4.00 mm), and the placement audit allowed 0.15 mm slack below required clearance.",
+    recommendation:
+      "Enforces at least bitDiameter + 0.01 mm with 0.01 mm outward rounding across CNC Output and Sheet Simulation drags, nudges, coordinate edits, rotations, snaps, and Pull-Inside actions, with a strict 0.001 mm audit epsilon.",
+  },
+  {
     id: "exe-code-signing",
     title: "Unsigned Windows executables trigger SmartScreen prompts",
     category: "Desktop & Security",
@@ -241,30 +263,72 @@ export function getInstalledVersionInfo(): {
   };
 }
 
+export function extractBuildCommitFromReleaseBody(body?: string, targetCommitish?: string): string {
+  const text = String(body || "");
+  const match = text.match(/\*\*Build Commit\*\*:\s*`([a-f0-9]{7,40})`/i);
+  if (match) return match[1].toLowerCase().slice(0, 12);
+  const tc = String(targetCommitish || "").trim().toLowerCase();
+  if (/^[a-f0-9]{7,40}$/.test(tc)) return tc.slice(0, 12);
+  return "";
+}
+
+function shaMatches(a: string, b: string): boolean {
+  const aa = a.trim().toLowerCase();
+  const bb = b.trim().toLowerCase();
+  if (!aa || !bb || aa === "local" || aa === "dev" || bb === "local" || bb === "dev") return false;
+  return aa.startsWith(bb) || bb.startsWith(aa);
+}
+
 export function evaluateUpdateStatus(result: DesktopReleaseCheckResult): UpdateCheckStatus {
   if (!result.ok) return "error";
   const curSha = result.currentCommit.trim().toLowerCase();
-  const headSha = result.mainHeadCommit?.shortSha?.trim().toLowerCase() ?? "";
-  const commitDiffers =
-    Boolean(headSha) &&
-    Boolean(curSha) &&
-    curSha !== "local" &&
-    curSha !== "dev" &&
-    !result.mainHeadCommit?.sha.toLowerCase().startsWith(curSha);
+  const isLocalBuild = !curSha || curSha === "local" || curSha === "dev";
+  const headFull = result.mainHeadCommit?.sha?.trim().toLowerCase() ?? "";
+  const headSha = headFull || result.mainHeadCommit?.shortSha?.trim().toLowerCase() || "";
+  const commitDiffersFromHead = Boolean(headSha) && !isLocalBuild && !shaMatches(headSha, curSha);
 
   if (result.hasRelease && result.release) {
-    const cmp = compareSemver(result.release.version, result.currentVersion);
-    if (cmp > 0) return "update_available";
     const hasExeAsset = result.release.assets.some((a) => a.kind === "setup" || a.kind === "portable");
+    const relSha = (result.release.buildCommit || extractBuildCommitFromReleaseBody(result.release.body)).toLowerCase();
+    const cmp = compareSemver(result.release.version, result.currentVersion);
     const isBuildRelease = /-build\.\d+/i.test(result.release.tag);
-    if (cmp === 0 && hasExeAsset && isBuildRelease && (commitDiffers || curSha === "local" || curSha === "dev")) {
-      return "update_available";
+
+    if (hasExeAsset) {
+      // Exact same commit already installed: only flag changes_on_main if newer commits exist on main.
+      if (relSha && !isLocalBuild && shaMatches(relSha, curSha)) {
+        return commitDiffersFromHead ? "changes_on_main" : "up_to_date";
+      }
+      // Strictly higher semver release is always an update.
+      if (cmp > 0) return "update_available";
+      // Release matches latest main commit (even when local bump made currentVersion > repo version, e.g., 12.0.1 local vs 12.0.0-build.N).
+      if (relSha && headSha && shaMatches(relSha, headSha)) {
+        return "update_available";
+      }
+      // Local unstamped builds can jump directly onto any published build/equal-version release with EXEs.
+      if (isLocalBuild && (isBuildRelease || cmp === 0 || Boolean(relSha))) {
+        return "update_available";
+      }
+      // Build release whose commit differs from installed commit and is newer in recentCommits.
+      if (relSha && !isLocalBuild && !shaMatches(relSha, curSha)) {
+        const relIdx = result.recentCommits.findIndex((c) => shaMatches(c.sha, relSha));
+        const curIdx = result.recentCommits.findIndex((c) => shaMatches(c.sha, curSha));
+        if (relIdx !== -1 && (curIdx === -1 || relIdx < curIdx)) {
+          return "update_available";
+        }
+        if (cmp === 0 && isBuildRelease) {
+          return "update_available";
+        }
+      }
+      if (cmp === 0 && isBuildRelease && commitDiffersFromHead) {
+        return "update_available";
+      }
     }
   }
-  if (commitDiffers) {
+
+  if (commitDiffersFromHead) {
     return "changes_on_main";
   }
-  if ((curSha === "local" || curSha === "dev") && result.recentCommits.length > 0 && !result.hasRelease) {
+  if (isLocalBuild && result.recentCommits.length > 0) {
     return "changes_on_main";
   }
   return "up_to_date";
@@ -281,6 +345,8 @@ export const PENDING_GITHUB_UPDATE_KEY = "cnc-pending-github-update";
 export const DISMISSED_GITHUB_UPDATE_KEY = "cnc-dismissed-github-update";
 export const GITHUB_UPDATE_EVENT = "cnc:github-update-available";
 export const AUTO_UPDATE_CHECK_COOLDOWN_MS = 15 * 60 * 1000;
+export const PREPARING_UPDATE_POLL_MS = 60 * 1000;
+export const PREPARING_UPDATE_MAX_POLL_MS = 15 * 60 * 1000;
 
 export type PendingGitHubUpdateKind = "release" | "main_commit";
 
@@ -291,6 +357,7 @@ export interface PendingGitHubUpdate {
   url: string;
   detectedAt: string;
   commitMessage?: string;
+  buildCommit?: string;
 }
 
 export function getPendingUpdateKey(update: PendingGitHubUpdate): string {
@@ -335,12 +402,15 @@ export function shouldRunAutoUpdateCheck(nowMs: number = Date.now()): boolean {
 export function buildPendingUpdateFromCheck(result: DesktopReleaseCheckResult): PendingGitHubUpdate | null {
   const status = evaluateUpdateStatus(result);
   if (status === "update_available" && result.release) {
+    const buildCommit =
+      result.release.buildCommit || extractBuildCommitFromReleaseBody(result.release.body);
     return {
       kind: "release",
       version: result.release.version,
       tag: result.release.tag,
       url: result.release.url,
       detectedAt: result.checkedAt,
+      ...(buildCommit ? { buildCommit } : {}),
     };
   }
   if (status === "changes_on_main" && result.mainHeadCommit) {
@@ -364,18 +434,24 @@ export function loadPendingGitHubUpdate(): PendingGitHubUpdate | null {
     if (!parsed?.version || !parsed?.tag || !parsed?.url) return null;
     const installed = getInstalledVersionInfo();
     const kind: PendingGitHubUpdateKind = parsed.kind === "main_commit" ? "main_commit" : "release";
+    const curSha = installed.buildCommit.trim().toLowerCase();
+    const isLocalBuild = !curSha || curSha === "local" || curSha === "dev";
 
     if (kind === "main_commit") {
-      const curSha = installed.buildCommit.trim().toLowerCase();
       const targetSha = String(parsed.tag).trim().toLowerCase();
-      if (curSha && curSha !== "local" && curSha !== "dev" && targetSha.startsWith(curSha)) {
+      if (!isLocalBuild && shaMatches(targetSha, curSha)) {
         localStorage.removeItem(PENDING_GITHUB_UPDATE_KEY);
         return null;
       }
     } else {
+      const relSha = typeof parsed.buildCommit === "string" ? parsed.buildCommit.trim().toLowerCase() : "";
+      if (relSha && !isLocalBuild && shaMatches(relSha, curSha)) {
+        localStorage.removeItem(PENDING_GITHUB_UPDATE_KEY);
+        return null;
+      }
       const cmp = compareSemver(parsed.version, installed.version);
       const isBuildTag = /-build\.\d+/i.test(parsed.tag);
-      if (cmp < 0 || (cmp === 0 && !isBuildTag)) {
+      if (cmp < 0 && !isBuildTag && !(relSha && !shaMatches(relSha, curSha))) {
         localStorage.removeItem(PENDING_GITHUB_UPDATE_KEY);
         return null;
       }
@@ -389,6 +465,9 @@ export function loadPendingGitHubUpdate(): PendingGitHubUpdate | null {
       detectedAt: String(parsed.detectedAt || ""),
       ...(typeof parsed.commitMessage === "string" && parsed.commitMessage.trim()
         ? { commitMessage: parsed.commitMessage.trim() }
+        : {}),
+      ...(typeof parsed.buildCommit === "string" && parsed.buildCommit.trim()
+        ? { buildCommit: parsed.buildCommit.trim() }
         : {}),
     };
     const dismissed = loadDismissedGitHubUpdateKey();
@@ -497,14 +576,17 @@ export function mapGitHubReleaseResponse(raw: Record<string, unknown>) {
     })
     .filter((a) => Boolean(a.name && a.url));
 
+  const body = String(raw.body || "");
+  const buildCommit = extractBuildCommitFromReleaseBody(body, typeof raw.target_commitish === "string" ? raw.target_commitish : undefined);
   return {
     tag: tag || `v${APP_VERSION}`,
     version: normalizeVersion(tag || APP_VERSION),
     name: String(raw.name || tag || "Latest Release"),
     url: String(raw.html_url || GITHUB_RELEASES_URL),
     publishedAt: String(raw.published_at || raw.created_at || ""),
-    body: String(raw.body || ""),
+    body,
     prerelease: Boolean(raw.prerelease),
+    ...(buildCommit ? { buildCommit } : {}),
     assets,
   };
 }
@@ -530,23 +612,23 @@ export function mapGitHubCommitsResponse(raw: unknown): DesktopCommitSummary[] {
 }
 
 /**
- * Manual, on-click GitHub check for browser/PWA environments.
- * Never called automatically on app load.
+ * GitHub check for browser/PWA environments.
+ * Scans recent releases (including prereleases) so build releases are never missed.
  */
 export async function checkGitHubUpdatesWeb(): Promise<DesktopReleaseCheckResult> {
   const installed = getInstalledVersionInfo();
   const checkedAt = new Date().toISOString();
   const apiBase = `https://api.github.com/repos/${GITHUB_REPO_SLUG}`;
 
-  const [releaseRes, commitsRes] = await Promise.all([
-    fetchJsonWithTimeout(`${apiBase}/releases/latest`),
+  const [releasesRes, commitsRes] = await Promise.all([
+    fetchJsonWithTimeout(`${apiBase}/releases?per_page=8`),
     fetchJsonWithTimeout(`${apiBase}/commits?sha=main&per_page=5`),
   ]);
 
-  if (!releaseRes.ok && releaseRes.status !== 404 && !commitsRes.ok) {
+  if (!releasesRes.ok && releasesRes.status !== 404 && !commitsRes.ok) {
     return {
       ok: false,
-      error: releaseRes.error || commitsRes.error || "Unable to reach GitHub.",
+      error: releasesRes.error || commitsRes.error || "Unable to reach GitHub.",
       checkedAt,
       currentVersion: installed.version,
       currentCommit: installed.buildCommit,
@@ -555,10 +637,10 @@ export async function checkGitHubUpdatesWeb(): Promise<DesktopReleaseCheckResult
     };
   }
 
-  if (releaseRes.status === 404 && commitsRes.status === 404) {
+  if (releasesRes.status === 404 && commitsRes.status === 404) {
     return {
       ok: false,
-      error: `GitHub returned HTTP 404 for ${GITHUB_REPO_SLUG}. If this repository is private, unauthenticated in-app updates cannot access it — make it public or use a public releases repo.`,
+      error: `GitHub returned HTTP 404 for ${GITHUB_REPO_SLUG}. If this repository is private, unauthenticated in-app updates cannot access it.`,
       checkedAt,
       currentVersion: installed.version,
       currentCommit: installed.buildCommit,
@@ -567,10 +649,16 @@ export async function checkGitHubUpdatesWeb(): Promise<DesktopReleaseCheckResult
     };
   }
 
-  const release =
-    releaseRes.ok && releaseRes.data && typeof releaseRes.data === "object"
-      ? mapGitHubReleaseResponse(releaseRes.data as Record<string, unknown>)
-      : undefined;
+  let release: DesktopReleaseCheckResult["release"] | undefined;
+  if (releasesRes.ok && releasesRes.data) {
+    const list = Array.isArray(releasesRes.data) ? releasesRes.data : [releasesRes.data];
+    const mapped = list
+      .filter((entry) => entry && typeof entry === "object" && !(entry as Record<string, unknown>).draft)
+      .map((entry) => mapGitHubReleaseResponse(entry as Record<string, unknown>));
+    release =
+      mapped.find((r) => r.assets.some((a) => a.kind === "setup" || a.kind === "portable")) ??
+      mapped[0];
+  }
 
   const recentCommits = commitsRes.ok ? mapGitHubCommitsResponse(commitsRes.data) : [];
 

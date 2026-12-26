@@ -394,7 +394,7 @@ export function resolveSheetCutParams(sheet: Sheet | null | undefined, S: Settin
     const realGap = sheet.placed.length >= 2 ? measureSheetMinPartGapMm(sheet.placed) : null;
     if (!hasTag || sheet.bitDecisionReason === "manual-measured") {
       if (realGap !== null) {
-        const bitMm: 4 | 6 = realGap >= 6.01 - 0.05 ? 6 : 4;
+        const bitMm: 4 | 6 = realGap >= 6.01 - 0.001 ? 6 : 4;
         return {
           bitMm,
           gapMm: bitMm === 6 ? 6.01 : realGap,
@@ -408,7 +408,7 @@ export function resolveSheetCutParams(sheet: Sheet | null | undefined, S: Settin
     }
     if (hasTag) {
       // Safety guard: never run a 6mm cutter if actual spacing between parts dropped below 6.01mm.
-      if (sheet.recommendedCutBitMm === 6 && realGap !== null && realGap < 6.01 - 0.05) {
+      if (sheet.recommendedCutBitMm === 6 && realGap !== null && realGap < 6.01 - 0.001) {
         return {
           bitMm: 4,
           gapMm: Number(Math.min(Math.max(0, realGap), 5.95).toFixed(2)),
@@ -4913,7 +4913,7 @@ export function ensureSheetBitMeta(sheet: Sheet, S: Settings): void {
   if (sheet.placed.length >= 2) {
     const measuredGap = measureSheetMinPartGapMm(sheet.placed);
     if (measuredGap !== null) {
-      const bitMm: 4 | 6 = measuredGap >= SMART_BIT_6_GAP - 0.05 ? 6 : 4;
+      const bitMm: 4 | 6 = measuredGap >= SMART_BIT_6_GAP - 0.001 ? 6 : 4;
       stampSheetBitMeta(sheet, baseMargin, bitMm, measuredGap, baseMargin, "manual-measured");
       return;
     }
@@ -5859,7 +5859,7 @@ export function applyManualPlacementsToGroups(
       if (editedSheets.has(idx)) {
         const realGap = measureSheetMinPartGapMm(s.placed);
         if (realGap !== null) {
-          s.recommendedCutBitMm = realGap >= SMART_BIT_6_GAP - 0.05 ? 6 : 4;
+          s.recommendedCutBitMm = realGap >= SMART_BIT_6_GAP - 0.001 ? 6 : 4;
           s.effectiveGapMm = realGap;
           s.bitDecisionReason = "manual-measured";
         }
@@ -5886,6 +5886,24 @@ export function applyManualPlacementsToGroups(
   });
 }
 
+export function roundMm2(v: number): number {
+  return Math.round(v * 100) / 100;
+}
+
+/**
+ * Returns the minimum safe spacing between adjacent cut parts:
+ * always at least (active cut bit diameter + 0.01 mm), honoring wider user clearance.
+ */
+export function minCutBitSpacing(bitDiameter?: number, clearance?: number): number {
+  const bitFloor =
+    typeof bitDiameter === "number" && Number.isFinite(bitDiameter) && bitDiameter > 0
+      ? roundMm2(bitDiameter + 0.01)
+      : 0;
+  const configured =
+    typeof clearance === "number" && Number.isFinite(clearance) ? Math.max(0, clearance) : 0;
+  return roundMm2(Math.max(configured, bitFloor));
+}
+
 export function evaluateSheetPlacements(
   sheet: Sheet,
   S: Settings,
@@ -5895,10 +5913,11 @@ export function evaluateSheetPlacements(
   const cutParams = resolveSheetCutParams(sheet, S);
   const baseMargin = S.sheetMargin ?? 0;
   const effMargin = cutParams.marginMm;
+  const minGap = minCutBitSpacing(cutParams.bitMm, cutParams.gapMm);
   const collidingIndices = new Set<number>();
   const outOfBoundsIndices = new Set<number>();
   const EPS = 0.05;
-  const clrSep = cutParams.gapMm > 0.25 ? Math.max(0, cutParams.gapMm - 0.15) : -0.05;
+  const clrSep = minGap > 0 ? Math.max(0, minGap - 0.001) : -0.001;
 
   for (let i = 0; i < sheet.placed.length; i++) {
     const a = sheet.placed[i];
@@ -5932,7 +5951,7 @@ export function evaluateSheetPlacements(
       if (isPolyA || isPolyB) {
         const ptsA = polyA ?? placedPolyPoints(a);
         const ptsB = placedPolyPoints(b);
-        if (polygonsClear(ptsA, ptsB, Math.max(0, clrSep), undefined, undefined, 0.05)) {
+        if (polygonsClear(ptsA, ptsB, Math.max(0, clrSep), undefined, undefined, 0.001)) {
           continue;
         }
       }
@@ -5957,14 +5976,25 @@ export function snapPlacementPosition(
   const SH = sheet.sheetH || S.sheetH;
   const useW = Math.max(w, SW - 2 * S.sheetMargin);
   const useH = Math.max(h, SH - 2 * S.sheetMargin);
-  const clr = S.partClearance || S.bitDiameter * 1.05;
+  const cutParams = resolveSheetCutParams(sheet, S);
+  const clr = minCutBitSpacing(cutParams.bitMm, cutParams.gapMm);
 
   const xs: number[] = [0, useW - w];
   const ys: number[] = [0, useH - h];
   sheet.placed.forEach((other, i) => {
     if (i === movedIdx) return;
-    xs.push(other.x, other.x + other.w - w, other.x + other.w + clr, other.x - w - clr);
-    ys.push(other.y, other.y + other.h - h, other.y + other.h + clr, other.y - h - clr);
+    xs.push(
+      other.x,
+      other.x + other.w - w,
+      Math.ceil((other.x + other.w + clr) * 100) / 100,
+      Math.floor((other.x - w - clr) * 100) / 100,
+    );
+    ys.push(
+      other.y,
+      other.y + other.h - h,
+      Math.ceil((other.y + other.h + clr) * 100) / 100,
+      Math.floor((other.y - h - clr) * 100) / 100,
+    );
   });
 
   let bestX = candX;
@@ -5985,7 +6015,7 @@ export function snapPlacementPosition(
       bestY = cy;
     }
   }
-  return { x: Math.round(bestX * 10) / 10, y: Math.round(bestY * 10) / 10 };
+  return { x: roundMm2(bestX), y: roundMm2(bestY) };
 }
 
 export interface PlacementAuditParams {
@@ -6035,7 +6065,7 @@ export function auditSheetPlacementsDetailed(
   const SW = sheet.sheetW;
   const SH = sheet.sheetH;
   const baseMargin = Math.max(0, params.margin);
-  const clearance = Math.max(0, params.clearance);
+  const clearance = minCutBitSpacing(params.bitDiameter, params.clearance);
   const margins = nestSheetEdgeMargins(
     baseMargin,
     clearance,
@@ -6044,7 +6074,7 @@ export function auditSheetPlacementsDetailed(
     params.bitDiameter,
   );
   const EPS = 0.05;
-  const clrSep = clearance > 0.25 ? Math.max(0, clearance - 0.15) : -0.05;
+  const clrSep = clearance > 0 ? Math.max(0, clearance - 0.001) : -0.001;
 
   const outOfBoundsIndices = new Set<number>();
   const collidingIndices = new Set<number>();
@@ -6102,13 +6132,13 @@ export function auditSheetPlacementsDetailed(
       if (polyA || polyB) {
         const ptsA = polyA ?? placedPolyPoints(a);
         const ptsB = polyB ?? placedPolyPoints(b);
-        if (polygonsClear(ptsA, ptsB, Math.max(0, clrSep), undefined, undefined, 0.05)) {
+        if (polygonsClear(ptsA, ptsB, Math.max(0, clrSep), undefined, undefined, 0.001)) {
           continue;
         }
       }
 
       const sep = Math.max(gapX, gapY);
-      const shortfall = Math.max(0.1, Math.round((clearance - sep) * 10) / 10);
+      const shortfall = Math.max(0.01, roundMm2(clearance - sep));
 
       collidingIndices.add(i);
       collidingIndices.add(j);
@@ -6187,7 +6217,7 @@ export function findPullInsidePosition(
   const SW = sheet.sheetW;
   const SH = sheet.sheetH;
   const baseMargin = Math.max(0, params.margin);
-  const clearance = Math.max(0, params.clearance);
+  const clearance = minCutBitSpacing(params.bitDiameter, params.clearance);
   const margins = nestSheetEdgeMargins(
     baseMargin,
     clearance,
@@ -6195,22 +6225,22 @@ export function findPullInsidePosition(
     params.clampAxis ?? "X",
     params.bitDiameter,
   );
-  const minX = margins.left - baseMargin;
-  const minY = margins.bottom - baseMargin;
-  const maxX = Math.max(minX, SW - margins.right - baseMargin - moving.w);
-  const maxY = Math.max(minY, SH - margins.top - baseMargin - moving.h);
+  const minX = Math.ceil((margins.left - baseMargin) * 100) / 100;
+  const minY = Math.ceil((margins.bottom - baseMargin) * 100) / 100;
+  const maxX = Math.max(minX, Math.floor((SW - margins.right - baseMargin - moving.w) * 100) / 100);
+  const maxY = Math.max(minY, Math.floor((SH - margins.top - baseMargin - moving.h) * 100) / 100);
 
-  const clampedX = Math.round(Math.min(maxX, Math.max(minX, moving.x)) * 10) / 10;
-  const clampedY = Math.round(Math.min(maxY, Math.max(minY, moving.y)) * 10) / 10;
+  const clampedX = roundMm2(Math.min(maxX, Math.max(minX, moving.x)));
+  const clampedY = roundMm2(Math.min(maxY, Math.max(minY, moving.y)));
 
   const isFreeAt = (tx: number, ty: number): boolean => {
-    if (tx < minX - 0.05 || ty < minY - 0.05 || tx > maxX + 0.05 || ty > maxY + 0.05) return false;
+    if (tx < minX - 0.001 || ty < minY - 0.001 || tx > maxX + 0.001 || ty > maxY + 0.001) return false;
     const isPolyM = isNonRectPolygonPart(moving.part);
     const candPoly = isPolyM ? placedPolyPoints({ ...moving, x: tx, y: ty }) : null;
     for (let j = 0; j < sheet.placed.length; j++) {
       if (j === partIndex) continue;
       const other = sheet.placed[j];
-      const clr = Math.max(0, clearance);
+      const clr = Math.max(0, clearance - 0.001);
       const aabbOverlap =
         tx + moving.w + clr > other.x &&
         other.x + other.w + clr > tx &&
@@ -6220,7 +6250,7 @@ export function findPullInsidePosition(
       if (isPolyM || isNonRectPolygonPart(other.part)) {
         const ptsA = candPoly ?? placedPolyPoints({ ...moving, x: tx, y: ty });
         const ptsB = placedPolyPoints(other);
-        if (polygonsClear(ptsA, ptsB, clr, undefined, undefined, 0.05)) continue;
+        if (polygonsClear(ptsA, ptsB, clearance, undefined, undefined, 0.001)) continue;
       }
       return false;
     }
@@ -6234,8 +6264,8 @@ export function findPullInsidePosition(
   // First try tight edge-snapped spots around neighbors, then coarse grid inside sheet margins
   let best: { x: number; y: number; dist: number } | null = null;
   const tryCand = (tx: number, ty: number) => {
-    const rx = Math.round(tx * 10) / 10;
-    const ry = Math.round(ty * 10) / 10;
+    const rx = roundMm2(tx);
+    const ry = roundMm2(ty);
     if (!isFreeAt(rx, ry)) return;
     const d = Math.hypot(rx - clampedX, ry - clampedY);
     if (!best || d < best.dist) best = { x: rx, y: ry, dist: d };
@@ -6243,21 +6273,21 @@ export function findPullInsidePosition(
 
   const candXs = new Set<number>([minX, maxX, clampedX]);
   const candYs = new Set<number>([minY, maxY, clampedY]);
-  const pad = Math.max(0, clearance) + 0.1;
+  const pad = Math.max(0, clearance);
   for (let j = 0; j < sheet.placed.length; j++) {
     if (j === partIndex) continue;
     const o = sheet.placed[j];
-    candXs.add(o.x + o.w + pad);
-    candXs.add(o.x - moving.w - pad);
-    candXs.add(o.x);
-    candYs.add(o.y + o.h + pad);
-    candYs.add(o.y - moving.h - pad);
-    candYs.add(o.y);
+    candXs.add(Math.ceil((o.x + o.w + pad) * 100) / 100);
+    candXs.add(Math.floor((o.x - moving.w - pad) * 100) / 100);
+    candXs.add(roundMm2(o.x));
+    candYs.add(Math.ceil((o.y + o.h + pad) * 100) / 100);
+    candYs.add(Math.floor((o.y - moving.h - pad) * 100) / 100);
+    candYs.add(roundMm2(o.y));
   }
   for (const cx of candXs) {
-    if (cx < minX - 0.05 || cx > maxX + 0.05) continue;
+    if (cx < minX - 0.001 || cx > maxX + 0.001) continue;
     for (const cy of candYs) {
-      if (cy < minY - 0.05 || cy > maxY + 0.05) continue;
+      if (cy < minY - 0.001 || cy > maxY + 0.001) continue;
       tryCand(cx, cy);
     }
   }
@@ -6296,9 +6326,9 @@ export function snapFreePlacementPosition(
   thresholdMm = 14,
 ): { x: number; y: number } {
   const moving = sheet.placed[movedIdx];
-  if (!moving) return { x: Math.round(candX * 10) / 10, y: Math.round(candY * 10) / 10 };
+  if (!moving) return { x: roundMm2(candX), y: roundMm2(candY) };
   const baseMargin = Math.max(0, params.margin);
-  const clr = Math.max(0, params.clearance);
+  const clr = minCutBitSpacing(params.bitDiameter, params.clearance);
   const margins = nestSheetEdgeMargins(
     baseMargin,
     clr,
@@ -6306,17 +6336,27 @@ export function snapFreePlacementPosition(
     params.clampAxis ?? "X",
     params.bitDiameter,
   );
-  const minX = margins.left - baseMargin;
-  const minY = margins.bottom - baseMargin;
-  const maxX = sheet.sheetW - margins.right - baseMargin - moving.w;
-  const maxY = sheet.sheetH - margins.top - baseMargin - moving.h;
+  const minX = Math.ceil((margins.left - baseMargin) * 100) / 100;
+  const minY = Math.ceil((margins.bottom - baseMargin) * 100) / 100;
+  const maxX = Math.floor((sheet.sheetW - margins.right - baseMargin - moving.w) * 100) / 100;
+  const maxY = Math.floor((sheet.sheetH - margins.top - baseMargin - moving.h) * 100) / 100;
 
   const xs: number[] = [minX, maxX];
   const ys: number[] = [minY, maxY];
   sheet.placed.forEach((other, i) => {
     if (i === movedIdx) return;
-    xs.push(other.x, other.x + other.w - moving.w, other.x + other.w + clr, other.x - moving.w - clr);
-    ys.push(other.y, other.y + other.h - moving.h, other.y + other.h + clr, other.y - moving.h - clr);
+    xs.push(
+      other.x,
+      other.x + other.w - moving.w,
+      Math.ceil((other.x + other.w + clr) * 100) / 100,
+      Math.floor((other.x - moving.w - clr) * 100) / 100,
+    );
+    ys.push(
+      other.y,
+      other.y + other.h - moving.h,
+      Math.ceil((other.y + other.h + clr) * 100) / 100,
+      Math.floor((other.y - moving.h - clr) * 100) / 100,
+    );
   });
 
   let bestX = candX;
@@ -6337,7 +6377,152 @@ export function snapFreePlacementPosition(
       bestY = cy;
     }
   }
-  return { x: Math.round(bestX * 10) / 10, y: Math.round(bestY * 10) / 10 };
+  return { x: roundMm2(bestX), y: roundMm2(bestY) };
+}
+
+/**
+ * Enforces safe sheet margins and minimum cut-bit spacing (at least bitDiameter + 0.01 mm)
+ * whenever a part is manually moved, dragged, nudged, or rotated in CNC Output or Sheet Simulation.
+ */
+export function enforceMinCutBitPlacement(
+  sheet: Sheet,
+  movedIdx: number,
+  candX: number,
+  candY: number,
+  params: PlacementAuditParams,
+  opts?: {
+    w?: number;
+    h?: number;
+    rotated?: boolean;
+    rotDeg?: RotDeg;
+    mirrorX?: boolean;
+    mirrorY?: boolean;
+    fallbackX?: number;
+    fallbackY?: number;
+  },
+): { x: number; y: number; adjusted: boolean; blocked: boolean; minGapMm: number } {
+  const moving = sheet.placed[movedIdx];
+  const minGap = minCutBitSpacing(params.bitDiameter, params.clearance);
+  const rawRx = roundMm2(candX);
+  const rawRy = roundMm2(candY);
+  if (!moving) {
+    return { x: rawRx, y: rawRy, adjusted: false, blocked: false, minGapMm: minGap };
+  }
+
+  const moveW = opts?.w ?? moving.w;
+  const moveH = opts?.h ?? moving.h;
+  const baseMargin = Math.max(0, params.margin);
+  const margins = nestSheetEdgeMargins(
+    baseMargin,
+    minGap,
+    params.origin ?? "bottom-left",
+    params.clampAxis ?? "X",
+    params.bitDiameter,
+  );
+  const minX = Math.ceil((margins.left - baseMargin) * 100) / 100;
+  const minY = Math.ceil((margins.bottom - baseMargin) * 100) / 100;
+  const maxX = Math.max(minX, Math.floor((sheet.sheetW - margins.right - baseMargin - moveW) * 100) / 100);
+  const maxY = Math.max(minY, Math.floor((sheet.sheetH - margins.top - baseMargin - moveH) * 100) / 100);
+
+  const clampedX = roundMm2(Math.min(maxX, Math.max(minX, rawRx)));
+  const clampedY = roundMm2(Math.min(maxY, Math.max(minY, rawRy)));
+  const isPolyM = isNonRectPolygonPart(moving.part);
+
+  const makeMovingAt = (tx: number, ty: number): PlacedPart => ({
+    ...moving,
+    x: tx,
+    y: ty,
+    w: moveW,
+    h: moveH,
+    rotated: opts?.rotated ?? moving.rotated,
+    ...(opts?.rotDeg !== undefined ? { rotDeg: opts.rotDeg } : {}),
+    ...(opts?.mirrorX !== undefined ? { mirrorX: opts.mirrorX } : {}),
+    ...(opts?.mirrorY !== undefined ? { mirrorY: opts.mirrorY } : {}),
+  });
+
+  const gapCheckEps = 0.001;
+  const isClearAt = (tx: number, ty: number): boolean => {
+    if (tx < minX - gapCheckEps || ty < minY - gapCheckEps || tx > maxX + gapCheckEps || ty > maxY + gapCheckEps) {
+      return false;
+    }
+    const candPoly = isPolyM ? placedPolyPoints(makeMovingAt(tx, ty)) : null;
+    for (let j = 0; j < sheet.placed.length; j++) {
+      if (j === movedIdx) continue;
+      const other = sheet.placed[j];
+      const gapX = Math.max(other.x - (tx + moveW), tx - (other.x + other.w));
+      const gapY = Math.max(other.y - (ty + moveH), ty - (other.y + other.h));
+      const tooClose = gapX < minGap - gapCheckEps && gapY < minGap - gapCheckEps;
+      if (!tooClose) continue;
+      if (isPolyM || isNonRectPolygonPart(other.part)) {
+        const ptsA = candPoly ?? placedPolyPoints(makeMovingAt(tx, ty));
+        const ptsB = placedPolyPoints(other);
+        if (polygonsClear(ptsA, ptsB, Math.max(0, minGap - gapCheckEps), undefined, undefined, 0.001)) {
+          continue;
+        }
+      }
+      return false;
+    }
+    return true;
+  };
+
+  if (isClearAt(clampedX, clampedY)) {
+    return {
+      x: clampedX,
+      y: clampedY,
+      adjusted: Math.abs(clampedX - rawRx) > 0.001 || Math.abs(clampedY - rawRy) > 0.001,
+      blocked: false,
+      minGapMm: minGap,
+    };
+  }
+
+  // Push cleanly out to the nearest valid neighbor boundary keeping >= minGap (rounded outward to 0.01 mm).
+  let best: { x: number; y: number; dist: number } | null = null;
+  const tryCand = (tx: number, ty: number) => {
+    const rx = roundMm2(tx);
+    const ry = roundMm2(ty);
+    if (!isClearAt(rx, ry)) return;
+    const d = Math.hypot(rx - clampedX, ry - clampedY);
+    if (!best || d < best.dist) best = { x: rx, y: ry, dist: d };
+  };
+
+  const candXs: number[] = [minX, maxX, clampedX];
+  const candYs: number[] = [minY, maxY, clampedY];
+  for (let j = 0; j < sheet.placed.length; j++) {
+    if (j === movedIdx) continue;
+    const o = sheet.placed[j];
+    const gapX = Math.max(o.x - (clampedX + moveW), clampedX - (o.x + o.w));
+    const gapY = Math.max(o.y - (clampedY + moveH), clampedY - (o.y + o.h));
+    if (gapX < minGap - gapCheckEps && gapY < minGap - gapCheckEps) {
+      const pushR = Math.ceil((o.x + o.w + minGap) * 100) / 100;
+      const pushL = Math.floor((o.x - moveW - minGap) * 100) / 100;
+      const pushT = Math.ceil((o.y + o.h + minGap) * 100) / 100;
+      const pushB = Math.floor((o.y - moveH - minGap) * 100) / 100;
+      tryCand(pushR, clampedY);
+      tryCand(pushL, clampedY);
+      tryCand(clampedX, pushT);
+      tryCand(clampedX, pushB);
+      candXs.push(pushR, pushL);
+      candYs.push(pushT, pushB);
+    }
+  }
+
+  for (const cx of candXs) {
+    if (cx < minX - gapCheckEps || cx > maxX + gapCheckEps) continue;
+    for (const cy of candYs) {
+      if (cy < minY - gapCheckEps || cy > maxY + gapCheckEps) continue;
+      tryCand(cx, cy);
+    }
+  }
+
+  if (best) {
+    const chosen = best as { x: number; y: number };
+    return { x: chosen.x, y: chosen.y, adjusted: true, blocked: false, minGapMm: minGap };
+  }
+
+  // Fallback to previous valid spot when completely boxed in between parts.
+  const fbX = roundMm2(opts?.fallbackX ?? moving.x);
+  const fbY = roundMm2(opts?.fallbackY ?? moving.y);
+  return { x: fbX, y: fbY, adjusted: true, blocked: true, minGapMm: minGap };
 }
 
 /**

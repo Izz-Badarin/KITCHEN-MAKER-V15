@@ -543,6 +543,33 @@ function normalizeVersion(raw) {
   return String(raw || "").trim().replace(/^v/i, "");
 }
 
+function extractBuildCommitFromBody(body, targetCommitish) {
+  const text = String(body || "");
+  const match = text.match(/\*\*Build Commit\*\*:\s*`([a-f0-9]{7,40})`/i);
+  if (match) return match[1].toLowerCase().slice(0, 12);
+  const tc = String(targetCommitish || "").trim().toLowerCase();
+  if (/^[a-f0-9]{7,40}$/.test(tc)) return tc.slice(0, 12);
+  return "";
+}
+
+function cleanupStaleTempDownloads(updatesDir, keepFileName) {
+  try {
+    if (!fs.existsSync(updatesDir)) return;
+    const keepLower = String(keepFileName || "").toLowerCase();
+    for (const entry of fs.readdirSync(updatesDir)) {
+      const lower = entry.toLowerCase();
+      if (!lower.endsWith(".exe")) continue;
+      if (keepLower && lower === keepLower) continue;
+      const full = path.join(updatesDir, entry);
+      if (isPathInsideDir(full, updatesDir)) {
+        fs.rmSync(full, { force: true });
+      }
+    }
+  } catch {
+    // best-effort temp cleanup
+  }
+}
+
 function httpsGetBuffer(rawUrl, { timeoutMs = 12000, maxRedirects = 5, maxBytes = 2 * 1024 * 1024, followRedirects = true } = {}) {
   return new Promise((resolve, reject) => {
     if (!isAllowedHost(rawUrl, ALLOWED_DOWNLOAD_HOSTS)) {
@@ -729,12 +756,12 @@ function registerUpdateIpcHandlers() {
     const apiBase = `https://api.github.com/repos/${GITHUB_REPO_SLUG}`;
 
     try {
-      const [releaseRes, commitsRes] = await Promise.all([
-        httpsGetBuffer(`${apiBase}/releases/latest`).catch(() => ({ status: 0, buffer: Buffer.alloc(0) })),
+      const [releasesRes, commitsRes] = await Promise.all([
+        httpsGetBuffer(`${apiBase}/releases?per_page=8`).catch(() => ({ status: 0, buffer: Buffer.alloc(0) })),
         httpsGetBuffer(`${apiBase}/commits?sha=main&per_page=5`).catch(() => ({ status: 0, buffer: Buffer.alloc(0) })),
       ]);
 
-      if (releaseRes.status === 0 && commitsRes.status === 0) {
+      if (releasesRes.status === 0 && commitsRes.status === 0) {
         return {
           ok: false,
           error: "Could not reach GitHub. Check your internet connection or plane mode.",
@@ -746,8 +773,7 @@ function registerUpdateIpcHandlers() {
         };
       }
 
-      if (releaseRes.status === 403) {
-        // Fallback: check the non-API web redirect /releases/latest (does not consume the 60/hr API quota)
+      if (releasesRes.status === 403) {
         const webLatest = await httpsGetBuffer(`${GITHUB_RELEASES_URL}/latest`, { followRedirects: false }).catch(() => null);
         const location = webLatest?.headers?.location ? String(webLatest.headers.location) : "";
         const tagMatch = location.match(/\/releases\/tag\/([^/?#]+)/);
@@ -765,7 +791,7 @@ function registerUpdateIpcHandlers() {
               name: `Release ${tag}`,
               url: `${GITHUB_RELEASES_URL}/tag/${encodeURIComponent(tag)}`,
               publishedAt: "",
-              body: "GitHub REST API rate limit reached (HTTP 403). Found the latest release tag directly — click Open GitHub Releases or try again later for direct in-app download.",
+              body: "GitHub API rate limit reached (HTTP 403). Found the latest release tag — retry in a few minutes to update automatically.",
               prerelease: /-(alpha|beta|rc|build)/i.test(tag),
               assets: [],
             },
@@ -775,18 +801,18 @@ function registerUpdateIpcHandlers() {
 
         let apiMsg = "";
         try {
-          const parsed = JSON.parse(releaseRes.buffer.toString("utf8"));
+          const parsed = JSON.parse(releasesRes.buffer.toString("utf8"));
           if (typeof parsed?.message === "string") apiMsg = parsed.message;
         } catch {}
-        const remaining = releaseRes.headers?.["x-ratelimit-remaining"];
-        const resetSec = Number(releaseRes.headers?.["x-ratelimit-reset"] || 0);
+        const remaining = releasesRes.headers?.["x-ratelimit-remaining"];
+        const resetSec = Number(releasesRes.headers?.["x-ratelimit-reset"] || 0);
         const resetTime = resetSec > 0 ? new Date(resetSec * 1000).toLocaleTimeString() : "";
         const reason =
           String(remaining) === "0" || /rate limit/i.test(apiMsg)
-            ? `GitHub API rate limit reached${resetTime ? ` (resets at ${resetTime})` : ""}. Wait a few minutes or click Open GitHub Releases.`
+            ? `GitHub API rate limit reached${resetTime ? ` (resets at ${resetTime})` : ""}. Wait a few minutes and try again.`
             : apiMsg
               ? `GitHub returned HTTP 403: ${apiMsg}`
-              : `GitHub returned HTTP 403 for ${GITHUB_REPO_SLUG}. If this repo is private or blocked by network policy, make it public or check Open GitHub Releases.`;
+              : `GitHub returned HTTP 403 for ${GITHUB_REPO_SLUG}. If this repo is private or blocked by network policy, check your access settings.`;
         return {
           ok: false,
           error: reason,
@@ -798,10 +824,10 @@ function registerUpdateIpcHandlers() {
         };
       }
 
-      if (releaseRes.status >= 400 && releaseRes.status !== 404 && commitsRes.status >= 400) {
+      if (releasesRes.status >= 400 && releasesRes.status !== 404 && commitsRes.status >= 400) {
         return {
           ok: false,
-          error: `GitHub returned HTTP ${releaseRes.status}.`,
+          error: `GitHub returned HTTP ${releasesRes.status}.`,
           checkedAt,
           currentVersion,
           currentCommit,
@@ -810,10 +836,10 @@ function registerUpdateIpcHandlers() {
         };
       }
 
-      if (releaseRes.status === 404 && commitsRes.status === 404) {
+      if (releasesRes.status === 404 && commitsRes.status === 404) {
         return {
           ok: false,
-          error: `GitHub returned HTTP 404 for ${GITHUB_REPO_SLUG}. If this repository is private, unauthenticated in-app updates cannot access it — make it public or use a public releases repo.`,
+          error: `GitHub returned HTTP 404 for ${GITHUB_REPO_SLUG}. If this repository is private, unauthenticated in-app updates cannot access it.`,
           checkedAt,
           currentVersion,
           currentCommit,
@@ -823,27 +849,38 @@ function registerUpdateIpcHandlers() {
       }
 
       let release;
-      if (releaseRes.status >= 200 && releaseRes.status < 300) {
-        const raw = JSON.parse(releaseRes.buffer.toString("utf8"));
-        const tag = String(raw.tag_name || "").trim();
-        const assets = (Array.isArray(raw.assets) ? raw.assets : [])
-          .map((a) => ({
-            name: String(a.name || ""),
-            url: String(a.browser_download_url || ""),
-            size: Number(a.size || 0),
-            kind: classifyAsset(a.name),
-          }))
-          .filter((a) => a.name && a.url);
-        release = {
-          tag: tag || `v${currentVersion}`,
-          version: normalizeVersion(tag || currentVersion),
-          name: String(raw.name || tag || "Latest Release"),
-          url: String(raw.html_url || GITHUB_RELEASES_URL),
-          publishedAt: String(raw.published_at || raw.created_at || ""),
-          body: String(raw.body || ""),
-          prerelease: Boolean(raw.prerelease),
-          assets,
+      if (releasesRes.status >= 200 && releasesRes.status < 300) {
+        const parsedReleases = JSON.parse(releasesRes.buffer.toString("utf8"));
+        const list = Array.isArray(parsedReleases) ? parsedReleases : parsedReleases ? [parsedReleases] : [];
+        const nonDraft = list.filter((r) => r && !r.draft);
+        const mapOne = (raw) => {
+          const tag = String(raw.tag_name || "").trim();
+          const body = String(raw.body || "");
+          const assets = (Array.isArray(raw.assets) ? raw.assets : [])
+            .map((a) => ({
+              name: String(a.name || ""),
+              url: String(a.browser_download_url || ""),
+              size: Number(a.size || 0),
+              kind: classifyAsset(a.name),
+            }))
+            .filter((a) => a.name && a.url);
+          const buildCommit = extractBuildCommitFromBody(body, raw.target_commitish);
+          return {
+            tag: tag || `v${currentVersion}`,
+            version: normalizeVersion(tag || currentVersion),
+            name: String(raw.name || tag || "Latest Release"),
+            url: String(raw.html_url || GITHUB_RELEASES_URL),
+            publishedAt: String(raw.published_at || raw.created_at || ""),
+            body,
+            prerelease: Boolean(raw.prerelease),
+            ...(buildCommit ? { buildCommit } : {}),
+            assets,
+          };
         };
+        const mapped = nonDraft.map(mapOne);
+        release =
+          mapped.find((r) => r.assets.some((a) => a.kind === "setup" || a.kind === "portable")) ||
+          mapped[0];
       }
 
       let recentCommits = [];
@@ -923,6 +960,7 @@ function registerUpdateIpcHandlers() {
     // Always download into the OS temp folder so neither Portable nor Setup creates duplicate EXEs in Downloads.
     const updatesDir = getUpdatesDir();
     fs.mkdirSync(updatesDir, { recursive: true });
+    cleanupStaleTempDownloads(updatesDir, "");
     const destPath = path.join(updatesDir, fileName);
 
     activeDownloadCancelled = false;

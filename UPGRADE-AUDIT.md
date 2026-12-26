@@ -49,6 +49,14 @@ This checklist tracks real, verified items from inspecting the **CNC Cabinet Des
   - Previously, Portable updates downloaded to `Downloads` and launched a duplicate copy alongside the original EXE, and Setup updates ran interactively without rollback protection or temp cleanup.
   - **Status**: Fixed — both Setup and Portable now download strictly to OS temp, verify SHA-256 and target folder writability before quitting, swap/upgrade silently in place via an env-var-driven PowerShell helper with rollback backup, delete temp files and backups after verified startup, and show a confirmation or rollback toast.
 
+- **[FIXED] One-click automatic updater & commit-SHA release detection** (*Desktop & Security*)
+  - Locally bumped versions (e.g., `v12.0.1` `Build: local`) previously hid published `v12.0.0-build.N` releases, prereleases were missed by `/releases/latest`, and updating required multiple clicks or showed `"Build EXE"` prompts while GitHub was building.
+  - **Status**: Fixed — scans recent releases including prereleases, matches embedded `Build Commit` SHA alongside semver, shows **Preparing update…** with automatic 60-second background polling until ready, and runs download → SHA-256 verify → in-place replace → relaunch from one **Update App** button.
+
+- **[FIXED] Cut-bit + 0.01 mm clearance guard when moving parts** (*Geometry & Quality*)
+  - Manual part moves, snapping, and Pull-Inside rounded coordinates to `0.1 mm` (truncating `4.01 mm` to `4.00 mm`), and placement audits allowed `0.15 mm` slack below required clearance.
+  - **Status**: Fixed — enforced `max(clearance, bitDiameter + 0.01 mm)` across all drags, nudges, coordinate edits, rotations, snaps, and Pull-Inside actions in both CNC Output and Sheet Simulation with `0.01 mm` precision and strict `0.001 mm` audit tolerance.
+
 - **[OPEN] Unsigned Windows executables trigger SmartScreen warnings** (*Desktop & Security*)
   - `electron-builder.yml` sets `signExecutable: false`, so Windows Defender SmartScreen may show an "Unknown publisher" warning when running downloaded EXEs.
   - **Next step**: Add a code-signing certificate via GitHub Actions secrets before distributing broadly outside your own shop PCs.

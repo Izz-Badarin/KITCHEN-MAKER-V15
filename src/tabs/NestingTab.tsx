@@ -8,7 +8,7 @@ import { gapForCutBit, partMatName, plyMaterialById, uid } from "../lib/defaults
 import { resolveJobTooling } from "../lib/atcTools";
 import { emitToast } from "../lib/toast";
 import { buildSwapPlacementUpdate, consumeSavedRemnant, DEFAULT_REMNANT_MIN_H, DEFAULT_REMNANT_MIN_W, filterSavedRemnants, findSwapCandidate, mergeDetectedRemnants, remnantLabelsHtml, remnantQtyOf } from "../lib/workshopSpeed";
-import { NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, NEST_SHIFT_HEADROOM_MM, applyManualPlacementsToGroups, auditSheetPlacementsDetailed, canonicalNestableParts, computeSafeWholeSheetShift, computeSheetShiftSlack, effectiveRotDeg, evaluateSheetPlacements, filterNestGroupsByMaterial, formatSheetBitReason, isCncPlacementLocked, isNonRectPolygonPart, isSpareToeKickFillEnabled, isSpareToeKickPart, offsetPolygonOutward, resolveSheetCutParams, resolveSpareToeKickWidthMm, runNesting, nestingPartKey, nestingPartsSig, nestingSettingsSig, nestingMaterialGroupKey, partColor, placedDisplayOutline, placedFeaturePoint, grainAxisOnSheet, primeNestCache, snapPlacementPosition, verifyNestConservation, weightedGroupsAvgUtil, type NestGroup, type NestRunProgress, type PlacedPart, type RotDeg, type Sheet } from "../lib/nesting";
+import { NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, NEST_SHIFT_HEADROOM_MM, applyManualPlacementsToGroups, auditSheetPlacementsDetailed, canonicalNestableParts, computeSafeWholeSheetShift, computeSheetShiftSlack, effectiveRotDeg, enforceMinCutBitPlacement, evaluateSheetPlacements, filterNestGroupsByMaterial, formatSheetBitReason, isCncPlacementLocked, isNonRectPolygonPart, isSpareToeKickFillEnabled, isSpareToeKickPart, offsetPolygonOutward, resolveSheetCutParams, resolveSpareToeKickWidthMm, roundMm2, runNesting, nestingPartKey, nestingPartsSig, nestingSettingsSig, nestingMaterialGroupKey, partColor, placedDisplayOutline, placedFeaturePoint, grainAxisOnSheet, primeNestCache, snapPlacementPosition, verifyNestConservation, weightedGroupsAvgUtil, type NestGroup, type NestRunProgress, type PlacedPart, type RotDeg, type Sheet } from "../lib/nesting";
 import { partCanonicalKey } from "../lib/camEngine";
 import { clearSavedNesting, getSavedNesting, hydrateSavedNesting, saveNestingSnapshot, type SavedNestingSnapshot } from "../lib/savedNesting";
 import { buildCabinetCutStatusSummaries, buildRenestPlan, computeCutSheetDiff, emptyCutSheetState, filterGroupsForExport, filterManualPlacementsForFrozenSheets, hasPendingCutStageChanges, isFrozenPlacedPartKey, isReplacementPart, isSheetFrozen, isSheetKeyCut, isSheetKeyFrozen, mergeFrozenWithUncutGroups, normalizeCutSheetState, sheetKeyOf, skipNestSignature, toggleStagedCutSheet } from "../lib/cutSheets";
@@ -1203,13 +1203,69 @@ export function NestingTab({
     }
     const rotDeg: RotDeg = xform?.rotDeg ?? (rotated ? 90 : 0);
     const nextRot = rotDeg === 90 || rotDeg === 270;
+    let safeX = roundMm2(x);
+    let safeY = roundMm2(y);
+
+    // Enforce safe margins and minimum cut-bit spacing (bitDiameter + 0.01 mm) on the active sheet.
+    let targetSheet: Sheet | null = null;
+    let targetClampAxis: "X" | "Y" = settings.nestDirection === "Y" ? "Y" : "X";
+    let targetIdx = -1;
+    for (const grp of groups) {
+      for (const sh of grp.sheets) {
+        if (sh.index !== sheetIndex) continue;
+        const foundIdx = sh.placed.findIndex((p) => p.instanceKey === instanceKey);
+        if (foundIdx !== -1) {
+          targetSheet = sh;
+          targetClampAxis = grp.clampAxis ?? (settings.nestDirection === "Y" ? "Y" : "X");
+          targetIdx = foundIdx;
+          break;
+        }
+      }
+      if (targetSheet) break;
+    }
+
+    if (targetSheet && targetIdx !== -1) {
+      const moving = targetSheet.placed[targetIdx];
+      const cp = resolveSheetCutParams(targetSheet, settings);
+      const dimsSwap = nextRot !== moving.rotated;
+      const enforced = enforceMinCutBitPlacement(
+        targetSheet,
+        targetIdx,
+        safeX,
+        safeY,
+        {
+          margin: settings.sheetMargin ?? 0,
+          clearance: cp.gapMm,
+          origin: settings.cncSimulation?.origin ?? "bottom-left",
+          clampAxis: targetClampAxis,
+          bitDiameter: cp.bitMm,
+        },
+        {
+          w: dimsSwap ? moving.h : moving.w,
+          h: dimsSwap ? moving.w : moving.h,
+          rotated: nextRot,
+          rotDeg,
+          mirrorX: xform?.mirrorX,
+          mirrorY: xform?.mirrorY,
+          fallbackX: moving.x,
+          fallbackY: moving.y,
+        },
+      );
+      safeX = enforced.x;
+      safeY = enforced.y;
+      if (enforced.blocked) {
+        emitToast(`Cannot move closer than cut-bit spacing (${enforced.minGapMm.toFixed(2)}mm) between parts.`, "warn");
+        return;
+      }
+    }
+
     pushUndoSnapshot();
     setManualSheetPlacements((prev) => ({
       ...prev,
       [instanceKey]: {
         sheetIndex,
-        x: Math.round(x * 10) / 10,
-        y: Math.round(y * 10) / 10,
+        x: safeX,
+        y: safeY,
         rotated: nextRot,
         rotDeg,
         ...(xform?.mirrorX ? { mirrorX: true } : {}),
@@ -3824,13 +3880,36 @@ const SheetView = memo(function SheetView({
     const scaleY = vh / rect.height;
     const rawCanonX = st.origCanonX + deltaPxX * scaleX * dxSign;
     const rawCanonY = st.origCanonY + deltaPxY * scaleY * dySign;
-    const next = snapEnabled
+    const snapped = snapEnabled
       ? snapPlacementPosition(sheet, st.index, rawCanonX, rawCanonY, st.w, st.h, S, 14)
-      : { x: Math.round(rawCanonX * 10) / 10, y: Math.round(rawCanonY * 10) / 10 };
+      : { x: roundMm2(rawCanonX), y: roundMm2(rawCanonY) };
+    const enforced = enforceMinCutBitPlacement(
+      sheet,
+      st.index,
+      snapped.x,
+      snapped.y,
+      {
+        margin: S.sheetMargin ?? 0,
+        clearance: cutParams.gapMm,
+        origin: S.cncSimulation?.origin ?? "bottom-left",
+        clampAxis: S.nestDirection === "Y" ? "Y" : "X",
+        bitDiameter: cutParams.bitMm,
+      },
+      {
+        w: st.w,
+        h: st.h,
+        rotated: st.rotated,
+        rotDeg: st.rotDeg,
+        mirrorX: st.mirrorX,
+        mirrorY: st.mirrorY,
+        fallbackX: st.origCanonX,
+        fallbackY: st.origCanonY,
+      },
+    );
     const swapTargetIndex = onSwapPlacedParts
       ? findSwapCandidate(sheet, st.index, rawCanonX, rawCanonY, st.w, st.h)
       : null;
-    setDragPreview({ index: st.index, key: st.key, x: next.x, y: next.y, swapTargetIndex });
+    setDragPreview({ index: st.index, key: st.key, x: enforced.x, y: enforced.y, swapTargetIndex });
   };
 
   const handleSvgPointerUp = (event: React.PointerEvent<SVGSVGElement>) => {

@@ -62,7 +62,7 @@ import {
   type SizeOverrides,
   type SkipNestOverrides,
 } from "../lib/model";
-import { applyManualPlacementsToGroups, auditSheetPlacementsDetailed, canonicalNestableParts, effectiveRotDeg, ensureSheetBitMeta, findPullInsidePosition, isCncPlacementLocked, isSpareToeKickPart, nestingPartsSig, nestingSettingsSig, primeNestCache, resolveSheetCutParams, runNesting, snapFreePlacementPosition, type NestGroup, type NestRunProgress, type RotDeg, type Sheet, type SheetPlacementAudit } from "../lib/nesting";
+import { applyManualPlacementsToGroups, auditSheetPlacementsDetailed, canonicalNestableParts, effectiveRotDeg, enforceMinCutBitPlacement, ensureSheetBitMeta, findPullInsidePosition, isCncPlacementLocked, isSpareToeKickPart, nestingPartsSig, nestingSettingsSig, primeNestCache, resolveSheetCutParams, roundMm2, runNesting, snapFreePlacementPosition, type NestGroup, type NestRunProgress, type RotDeg, type Sheet, type SheetPlacementAudit } from "../lib/nesting";
 import { buildDrawerGrooveFixPatch } from "../lib/drawerGrooveOrientation";
 import { buildQarnawiCncArchivePath, countSheetsByMaterial, isQarnawiMethod } from "../lib/qarnawiZipLayout";
 import { buildPartTransformPlacement, buildResetSheetMirrorPatch, buildSheetMirrorPatch } from "../lib/sheetMirror";
@@ -1195,8 +1195,25 @@ export function CncTab({
       if (isCncPlacementLocked(cncState.lockedPlacements, partCanonicalKey(target.part), target.instanceKey)) {
         return false;
       }
-      const nextX = Math.round(x * 10) / 10;
-      const nextY = Math.round(y * 10) / 10;
+      const enforced = enforceMinCutBitPlacement(
+        activeSheet,
+        pIdx,
+        x,
+        y,
+        {
+          margin,
+          clearance: activeSheetCutParams.gapMm,
+          origin,
+          clampAxis,
+          bitDiameter: activeSheetCutParams.bitMm,
+        },
+        { fallbackX: target.x, fallbackY: target.y },
+      );
+      if (enforced.blocked) {
+        emitToast(`Cannot move closer than cut-bit spacing (${enforced.minGapMm.toFixed(2)}mm) between parts.`, "warn");
+      }
+      const nextX = roundMm2(enforced.x);
+      const nextY = roundMm2(enforced.y);
       if (Math.abs(target.x - nextX) < 1e-4 && Math.abs(target.y - nextY) < 1e-4) {
         return false;
       }
@@ -1216,7 +1233,7 @@ export function CncTab({
       setPlacementMessage("");
       return true;
     },
-    [setManualSheetPlacements, activeSheet, activeSheetIsFrozen, cutState.frozenSheets, cncState.lockedPlacements],
+    [setManualSheetPlacements, activeSheet, activeSheetIsFrozen, cutState.frozenSheets, cncState.lockedPlacements, margin, activeSheetCutParams.gapMm, activeSheetCutParams.bitMm, origin, clampAxis],
   );
 
   const handleBeginPartDrag = useCallback(
@@ -1241,18 +1258,26 @@ export function CncTab({
       if (!target || !Number.isFinite(x) || !Number.isFinite(y)) return false;
       if (activeSheetIsFrozen || isFrozenPlacedPartKey(cutState.frozenSheets, target.instanceKey)) return false;
       if (isCncPlacementLocked(cncState.lockedPlacements, partCanonicalKey(target.part), target.instanceKey)) return false;
-      let nextX = Math.round(x * 10) / 10;
-      let nextY = Math.round(y * 10) / 10;
+      let nextX = roundMm2(x);
+      let nextY = roundMm2(y);
+      const auditParams = {
+        margin,
+        clearance: activeSheetCutParams.gapMm,
+        origin,
+        clampAxis,
+        bitDiameter: activeSheetCutParams.bitMm,
+      };
       if (snapEnabled && !opts?.skipSnap) {
-        const snapped = snapFreePlacementPosition(placedSheet, pIdx, nextX, nextY, {
-          margin,
-          clearance: activeSheetCutParams.gapMm,
-          origin,
-          clampAxis,
-        });
+        const snapped = snapFreePlacementPosition(placedSheet, pIdx, nextX, nextY, auditParams);
         nextX = snapped.x;
         nextY = snapped.y;
       }
+      const enforced = enforceMinCutBitPlacement(placedSheet, pIdx, nextX, nextY, auditParams, {
+        fallbackX: target.x,
+        fallbackY: target.y,
+      });
+      nextX = enforced.x;
+      nextY = enforced.y;
       if (opts?.commit) {
         dragPreviewRef.current = null;
         setDragPreview(null);
@@ -1264,7 +1289,7 @@ export function CncTab({
       setPlacementMessage("");
       return true;
     },
-    [placedSheet, activeLayoutKey, activeSheetIsFrozen, cutState.frozenSheets, cncState.lockedPlacements, snapEnabled, margin, activeSheetCutParams.gapMm, origin, clampAxis, commitPartPlacementToManual],
+    [placedSheet, activeLayoutKey, activeSheetIsFrozen, cutState.frozenSheets, cncState.lockedPlacements, snapEnabled, margin, activeSheetCutParams.gapMm, activeSheetCutParams.bitMm, origin, clampAxis, commitPartPlacementToManual],
   );
 
   const handleEndPartDrag = useCallback(
@@ -1330,6 +1355,7 @@ export function CncTab({
         clearance: activeSheetCutParams.gapMm,
         origin,
         clampAxis,
+        bitDiameter: activeSheetCutParams.bitMm,
       });
       if (!solved) continue;
       nextPlaced[idx] = { ...part, x: solved.x, y: solved.y };
