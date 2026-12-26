@@ -589,7 +589,13 @@ function pathHitsClamp(path: Toolpath, clamp: ClampZone, toolRadius: number): bo
   return segments.some(([a, b]) => segmentRectDistance(a, b, rect) <= toolRadius);
 }
 
-export function validateToolpathSetup(part: Part, profile: MachineToolProfile, setup: ToolpathSetup, paths = generateToolpaths(part, profile)): ToolpathIssue[] {
+export function validateToolpathSetup(
+  part: Part,
+  profile: MachineToolProfile,
+  setup: ToolpathSetup,
+  paths = generateToolpaths(part, profile),
+  validateOpts?: { allowCutterEdgeOverhang?: boolean },
+): ToolpathIssue[] {
   const issues: ToolpathIssue[] = [];
   for (const message of cutoutGeometryIssues(part)) issues.push({ level: "error", message });
   for (let i = 0; i < part.holes.length; i++) {
@@ -727,8 +733,10 @@ export function validateToolpathSetup(part: Part, profile: MachineToolProfile, s
       if (swept.top > stockBottom + setup.stockHeight + 0.01) over.push(`Top by ${(swept.top - (stockBottom + setup.stockHeight)).toFixed(1)}mm`);
       if (over.length) {
         issues.push({
-          level: "error",
-          message: `The ${path.kind} cutter path (T${path.toolNumber} Ø${path.toolDiameter}mm) overhangs the configured stock: ${over.join(", ")}. Increase sheet margin (≥${Number((path.toolDiameter + 0.01).toFixed(2))}mm) and re-nest, or switch to a smaller bit.`,
+          level: validateOpts?.allowCutterEdgeOverhang ? "warning" : "error",
+          message: validateOpts?.allowCutterEdgeOverhang
+            ? `Reduced margin: the ${path.kind} cutter path (T${path.toolNumber} Ø${path.toolDiameter}mm) passes close to/past the raw stock edge (${over.join(", ")}). Back panel fits physically — verify clamps before cutting.`
+            : `The ${path.kind} cutter path (T${path.toolNumber} Ø${path.toolDiameter}mm) overhangs the configured stock: ${over.join(", ")}. Increase sheet margin (≥${Number((path.toolDiameter + 0.01).toFixed(2))}mm) and re-nest, or switch to a smaller bit.`,
         });
         break;
       }

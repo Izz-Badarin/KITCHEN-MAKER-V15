@@ -215,6 +215,7 @@ export function DxfTab({
             if (mat === "plywood" || mat === "back") return plyGroupMatch(g, matId ?? null, settings.defaultPlyId);
             return true;
           });
+    let tightMarginCount = 0;
     for (const g of targetAuditGroups) {
       const clampAxis = g.clampAxis ?? (settings.nestDirection === "Y" ? "Y" : "X");
       for (const s of g.sheets) {
@@ -224,6 +225,7 @@ export function DxfTab({
           clearance: cp.gapMm,
           origin,
           clampAxis,
+          bitDiameter: cp.bitMm,
         });
         if (!audit.isValid) {
           const msg = `DXF export blocked: Sheet #${s.index + 1} (${g.material.toUpperCase()} ${g.thickness}mm) has ${audit.totalConflicts} red part${audit.totalConflicts === 1 ? "" : "s"} outside margins or overlapping.`;
@@ -231,7 +233,11 @@ export function DxfTab({
           setPreview(msg);
           return;
         }
+        if (audit.hasTightMarginWarning) tightMarginCount++;
       }
+    }
+    if (tightMarginCount > 0) {
+      emitToast(`Note: ${tightMarginCount} back sheet(s) use reduced edge margin. Verify clamps before cutting.`, "warn");
     }
     if (exportBlocked && !bypassAudit) {
       setPendingExport({ mat, labels, matId });

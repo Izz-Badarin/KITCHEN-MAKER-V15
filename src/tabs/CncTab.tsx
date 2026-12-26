@@ -2933,7 +2933,11 @@ export function CncTab({
           : `sheet_1_${postController}${activeProgramExt}`;
     setLastValidatedRevHash(exportRevisionHash);
     downloadRaw(fname, payload, "text/plain");
-    emitToast(`Downloaded ${fname}.`, "ok");
+    if (workflowMode === "nesting" && activePlacementAudit?.hasTightMarginWarning) {
+      emitToast(`Downloaded ${fname} — reduced back margin detected; verify clamps before cutting.`, "warn");
+    } else {
+      emitToast(`Downloaded ${fname}.`, "ok");
+    }
   };
 
   const runWithMeasurementCheck = (label: string, action: () => void) => {
@@ -2998,6 +3002,7 @@ export function CncTab({
           clearance: sCutParams.gapMm,
           origin,
           clampAxis: grpClampAxis,
+          bitDiameter: sCutParams.bitMm,
         });
         if (!sPlacementAudit.isValid) {
           const msg = `Batch export blocked on ${formatCncSheetLabel(settings, s, s.index)}: ${sPlacementAudit.totalConflicts} red part(s) outside margins or overlapping.`;

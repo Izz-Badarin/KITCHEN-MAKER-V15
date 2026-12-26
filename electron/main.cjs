@@ -63,6 +63,136 @@ function getUpdateMarkerPath() {
   return path.join(app.getPath("userData"), "pending-update-status.json");
 }
 
+function getReadyUpdateMetaPath() {
+  return path.join(app.getPath("userData"), "ready-update.json");
+}
+
+function getHelperLogPath() {
+  return path.join(app.getPath("userData"), "update-helper.log");
+}
+
+function persistReadyUpdateState(meta) {
+  try {
+    const metaPath = getReadyUpdateMetaPath();
+    fs.mkdirSync(path.dirname(metaPath), { recursive: true });
+    fs.writeFileSync(metaPath, JSON.stringify(meta, null, 2), "utf8");
+  } catch (err) {
+    logDesktop("WARN", `Could not persist ready-update metadata: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+function clearReadyUpdateState() {
+  lastDownloadedFilePath = null;
+  lastDownloadedVersion = "";
+  lastDownloadedCommit = "";
+  lastDownloadedSha256 = "";
+  lastDownloadedChecksumStatus = "missing";
+  installOnCloseState = null;
+  try {
+    fs.rmSync(getReadyUpdateMetaPath(), { force: true });
+  } catch {
+    // ignore unlink errors
+  }
+}
+
+function compareSemverBasic(aRaw, bRaw) {
+  const parse = (v) => {
+    const clean = normalizeVersion(v).split("-")[0];
+    const parts = clean.split(".").map((n) => {
+      const parsed = Number.parseInt(n, 10);
+      return Number.isFinite(parsed) ? parsed : 0;
+    });
+    return [parts[0] ?? 0, parts[1] ?? 0, parts[2] ?? 0];
+  };
+  const a = parse(aRaw);
+  const b = parse(bRaw);
+  for (let i = 0; i < 3; i++) {
+    if (a[i] !== b[i]) return a[i] - b[i];
+  }
+  return 0;
+}
+
+function isAlreadyOnTarget(targetVersion, targetCommit) {
+  const actualVersion = normalizeVersion(app.getVersion());
+  const actualCommit = readBuildCommit().toLowerCase();
+  const expCommit = String(targetCommit || "").trim().toLowerCase();
+  if (expCommit && actualCommit && actualCommit !== "local" && actualCommit !== "dev") {
+    return actualCommit.startsWith(expCommit) || expCommit.startsWith(actualCommit);
+  }
+  const expVer = normalizeVersion(targetVersion || "");
+  if (expVer && actualVersion) {
+    const cmp = compareSemverBasic(actualVersion, expVer);
+    if (cmp > 0) return true;
+    if (cmp === 0 && !expCommit && actualVersion === expVer) return true;
+  }
+  return false;
+}
+
+function restoreReadyUpdateState() {
+  const metaPath = getReadyUpdateMetaPath();
+  if (!fs.existsSync(metaPath)) return;
+  try {
+    const raw = fs.readFileSync(metaPath, "utf8").replace(/^\uFEFF/, "");
+    const parsed = JSON.parse(raw);
+    const filePath = typeof parsed?.filePath === "string" ? path.resolve(parsed.filePath) : "";
+    const updatesDir = getUpdatesDir();
+    if (!filePath || !isPathInsideDir(filePath, updatesDir) || !filePath.toLowerCase().endsWith(".exe")) {
+      clearReadyUpdateState();
+      return;
+    }
+    if (!fs.existsSync(filePath)) {
+      clearReadyUpdateState();
+      return;
+    }
+    const stat = fs.statSync(filePath);
+    if (!stat.isFile() || stat.size < 1024 * 1024) {
+      clearReadyUpdateState();
+      return;
+    }
+    const version = typeof parsed.version === "string" ? normalizeVersion(parsed.version) : "";
+    const targetCommit = typeof parsed.targetCommit === "string" ? parsed.targetCommit.trim().toLowerCase().slice(0, 12) : "";
+    if (isAlreadyOnTarget(version, targetCommit)) {
+      try { fs.rmSync(filePath, { force: true }); } catch {}
+      clearReadyUpdateState();
+      return;
+    }
+    lastDownloadedFilePath = filePath;
+    lastDownloadedVersion = version;
+    lastDownloadedCommit = targetCommit;
+    lastDownloadedSha256 = typeof parsed.sha256 === "string" ? parsed.sha256.trim().toLowerCase() : "";
+    lastDownloadedChecksumStatus =
+      parsed.checksumStatus === "verified" || parsed.checksumStatus === "mismatch"
+        ? parsed.checksumStatus
+        : "missing";
+    logDesktop(
+      "INFO",
+      `Restored verified update from disk: ${path.basename(filePath)} (v${version || "?"}, ${targetCommit || "no-commit"})`,
+    );
+  } catch (err) {
+    logDesktop("WARN", `Could not restore ready-update metadata: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+function waitForFileExists(filePath, timeoutMs, isAborted) {
+  return new Promise((resolve) => {
+    const start = Date.now();
+    const tick = () => {
+      try {
+        if (fs.existsSync(filePath)) {
+          resolve(true);
+          return;
+        }
+      } catch {}
+      if ((typeof isAborted === "function" && isAborted()) || Date.now() - start >= timeoutMs) {
+        resolve(false);
+        return;
+      }
+      setTimeout(tick, 120);
+    };
+    tick();
+  });
+}
+
 function isPathInsideDir(candidatePath, baseDir) {
   const resolvedCandidate = path.resolve(candidatePath);
   const resolvedBase = path.resolve(baseDir);
@@ -163,23 +293,68 @@ function resolveInPlaceTarget(mode) {
   return { ok: true, mode: "setup", targetExe, installDir: path.dirname(targetExe) };
 }
 
-function buildPortableUpdateScript() {
+function buildPortableUpdateScript(defaultConfigPath = "") {
+  const escapedCfg = String(defaultConfigPath || "").replace(/'/g, "''");
   return [
+    `param([string]$ConfigPath = '${escapedCfg}')`,
     '$ErrorActionPreference = "Stop"',
     "",
-    "$targetExe = $env:CNC_TARGET_EXE",
-    "$newExe = $env:CNC_NEW_EXE",
-    "$backupPath = $env:CNC_BACKUP_PATH",
-    "$stagedPath = $env:CNC_STAGED_PATH",
-    "$markerFile = $env:CNC_MARKER_FILE",
-    "$helperScript = $env:CNC_HELPER_SCRIPT",
-    "$targetVersion = $env:CNC_TARGET_VERSION",
-    "$targetCommit = $env:CNC_TARGET_COMMIT",
-    "$expectedSha256 = $env:CNC_EXPECTED_SHA256",
-    "$relaunch = $env:CNC_RELAUNCH -ne \"0\"",
-    "$oldPidRaw = $env:CNC_OLD_PID",
+    "$cfg = $null",
+    "if ($ConfigPath -and (Test-Path -LiteralPath $ConfigPath)) {",
+    '  $cfgRaw = [System.IO.File]::ReadAllText($ConfigPath, [System.Text.Encoding]::UTF8).TrimStart([char]0xFEFF)',
+    "  $cfg = $cfgRaw | ConvertFrom-Json",
+    "}",
+    "",
+    "function Get-CfgVal {",
+    "  param([string]$PropName, [string]$EnvName)",
+    '  if ($cfg -and $null -ne $cfg.PSObject.Properties[$PropName]) { return [string]$cfg.$PropName }',
+    "  $ev = [System.Environment]::GetEnvironmentVariable($EnvName)",
+    '  if ($null -ne $ev) { return [string]$ev }',
+    '  return ""',
+    "}",
+    "",
+    '$targetExe = Get-CfgVal "targetExe" "CNC_TARGET_EXE"',
+    '$newExe = Get-CfgVal "newExe" "CNC_NEW_EXE"',
+    '$backupPath = Get-CfgVal "backupPath" "CNC_BACKUP_PATH"',
+    '$stagedPath = Get-CfgVal "stagedPath" "CNC_STAGED_PATH"',
+    '$markerFile = Get-CfgVal "markerFile" "CNC_MARKER_FILE"',
+    '$helperScript = Get-CfgVal "helperScript" "CNC_HELPER_SCRIPT"',
+    '$helperLog = Get-CfgVal "helperLogPath" "CNC_HELPER_LOG"',
+    '$startupFlag = Get-CfgVal "startupFlagPath" "CNC_STARTUP_FLAG"',
+    '$targetVersion = Get-CfgVal "targetVersion" "CNC_TARGET_VERSION"',
+    '$targetCommit = Get-CfgVal "targetCommit" "CNC_TARGET_COMMIT"',
+    '$expectedSha256 = Get-CfgVal "expectedSha256" "CNC_EXPECTED_SHA256"',
+    '$relaunch = (Get-CfgVal "relaunch" "CNC_RELAUNCH") -ne "0"',
+    '$oldPidRaw = Get-CfgVal "oldPid" "CNC_OLD_PID"',
     "$oldPid = 0",
     "[int]::TryParse($oldPidRaw, [ref]$oldPid) | Out-Null",
+    'if (-not $helperLog -and $markerFile) { $helperLog = Join-Path (Split-Path -Parent $markerFile) "update-helper.log" }',
+    "",
+    "function Write-StartupFlag {",
+    "  if (-not $startupFlag) { return }",
+    "  try {",
+    "    $dir = Split-Path -Parent $startupFlag",
+    "    if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }",
+    '    [System.IO.File]::WriteAllText($startupFlag, [string]$PID, [System.Text.Encoding]::ASCII)',
+    "  } catch {}",
+    "}",
+    "",
+    "function Write-HelperLog {",
+    "  param([string]$Msg)",
+    "  if (-not $helperLog) { return }",
+    "  try {",
+    "    $dir = Split-Path -Parent $helperLog",
+    "    if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }",
+    '    $line = "[" + (Get-Date).ToUniversalTime().ToString("o") + "] [portable] " + $Msg + [Environment]::NewLine',
+    "    [System.IO.File]::AppendAllText($helperLog, $line, [System.Text.Encoding]::UTF8)",
+    "  } catch {}",
+    "}",
+    "",
+    "function Clear-StaleElectronEnv {",
+    '  foreach ($name in @("PORTABLE_EXECUTABLE_FILE","PORTABLE_EXECUTABLE_DIR","PORTABLE_EXECUTABLE_APP_FILENAME","CHROME_CRASHPAD_PIPE_NAME","ELECTRON_RUN_AS_NODE","ELECTRON_NO_ATTACH_CONSOLE","ELECTRON_ENABLE_STACK_DUMPING")) {',
+    "    try { [System.Environment]::SetEnvironmentVariable($name, $null, [System.EnvironmentVariableTarget]::Process) } catch {}",
+    "  }",
+    "}",
     "",
     "function Write-Marker {",
     "  param([string]$Status, [string]$ErrMsg, [string]$ActualSha = \"\")",
@@ -198,6 +373,7 @@ function buildPortableUpdateScript() {
     "      targetExe = $targetExe",
     "      backupPath = $backupPath",
     "      helperScriptPath = $helperScript",
+    "      configPath = $ConfigPath",
     "      tempDownloadPath = $newExe",
     '      completedAt = (Get-Date).ToUniversalTime().ToString("o")',
     "    }",
@@ -211,18 +387,6 @@ function buildPortableUpdateScript() {
     "  }",
     "}",
     "",
-    "$helperLog = if ($markerFile) { Join-Path (Split-Path -Parent $markerFile) \"update-helper.log\" } else { \"\" }",
-    "function Write-HelperLog {",
-    "  param([string]$Msg)",
-    "  if (-not $helperLog) { return }",
-    "  try {",
-    "    $dir = Split-Path -Parent $helperLog",
-    "    if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }",
-    '    $line = "[" + (Get-Date).ToUniversalTime().ToString("o") + "] [portable] " + $Msg + [Environment]::NewLine',
-    "    [System.IO.File]::AppendAllText($helperLog, $line, [System.Text.Encoding]::UTF8)",
-    "  } catch {}",
-    "}",
-    "",
     "function Show-UpdateError {",
     "  param([string]$Title, [string]$Message)",
     "  try {",
@@ -231,19 +395,27 @@ function buildPortableUpdateScript() {
     "  } catch {}",
     "}",
     "",
-    "function Test-TargetRunning {",
-    "  if (-not $targetExe) { return $false }",
+    "function Get-TargetProcesses {",
+    "  $list = @()",
+    "  if (-not $targetExe) { return $list }",
     "  $norm = $targetExe.ToLowerInvariant()",
     "  try {",
     "    $procs = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.ToLowerInvariant() -eq $norm }",
-    "    if ($procs) { return $true }",
+    "    if ($procs) { $list += $procs }",
     "  } catch {}",
-    "  $baseName = [System.IO.Path]::GetFileNameWithoutExtension($targetExe)",
-    "  if ($baseName) {",
-    "    $byName = Get-Process -Name $baseName -ErrorAction SilentlyContinue",
-    "    if ($byName) { return $true }",
+    "  if ($list.Count -eq 0) {",
+    "    $baseName = [System.IO.Path]::GetFileNameWithoutExtension($targetExe)",
+    "    if ($baseName) {",
+    "      $byName = Get-Process -Name $baseName -ErrorAction SilentlyContinue",
+    "      if ($byName) { $list += $byName }",
+    "    }",
     "  }",
-    "  return $false",
+    "  return $list",
+    "}",
+    "",
+    "function Test-TargetRunning {",
+    "  $p = @(Get-TargetProcesses)",
+    "  return ($p.Count -gt 0)",
     "}",
     "",
     "function Wait-ForOldPid {",
@@ -255,10 +427,20 @@ function buildPortableUpdateScript() {
     "      Start-Sleep -Milliseconds 300",
     "    }",
     "  }",
-    "  $extraDeadline = (Get-Date).AddSeconds(12)",
+    "  $extraDeadline = (Get-Date).AddSeconds(15)",
     "  while ((Get-Date) -lt $extraDeadline) {",
-    "    if (-not (Test-TargetRunning)) { break }",
+    "    if (-not (Test-TargetRunning)) { return }",
     "    Start-Sleep -Milliseconds 350",
+    "  }",
+    "  $norm = if ($targetExe) { $targetExe.ToLowerInvariant() } else { \"\" }",
+    "  if ($norm) {",
+    "    try {",
+    "      $lingering = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.ToLowerInvariant() -eq $norm }",
+    "      foreach ($lp in $lingering) {",
+    '        Write-HelperLog "Stopping lingering target process PID=$($lp.ProcessId)"',
+    "        Stop-Process -Id $lp.ProcessId -Force -ErrorAction SilentlyContinue",
+    "      }",
+    "    } catch {}",
     "  }",
     "}",
     "",
@@ -280,13 +462,14 @@ function buildPortableUpdateScript() {
     '    Write-HelperLog "Relaunch skipped: targetExe missing ($targetExe)"',
     "    return $false",
     "  }",
+    "  Clear-StaleElectronEnv",
     "  $workDir = Split-Path -Parent $targetExe",
-    "  Start-Sleep -Milliseconds 800",
+    "  Start-Sleep -Milliseconds 1000",
     "  try {",
     '    Write-HelperLog "Relaunching via Start-Process -WindowStyle Normal: $targetExe"',
-    "    Start-Process -FilePath $targetExe -WorkingDirectory $workDir -WindowStyle Normal | Out-Null",
-    "    Start-Sleep -Milliseconds 2000",
-    "    if (Test-TargetRunning) {",
+    "    $started = Start-Process -FilePath $targetExe -WorkingDirectory $workDir -WindowStyle Normal -PassThru -ErrorAction Stop",
+    "    Start-Sleep -Milliseconds 4000",
+    "    if (($started -and -not $started.HasExited) -or (Test-TargetRunning)) {",
     '      Write-HelperLog "Relaunch confirmed running."',
     "      return $true",
     "    }",
@@ -294,30 +477,31 @@ function buildPortableUpdateScript() {
     '    Write-HelperLog "Start-Process relaunch failed: $($_.Exception.Message)"',
     "  }",
     "  try {",
-    '    Write-HelperLog "Fallback relaunch via cmd start: $targetExe"',
-    '    $cmdLine = "/c start `"`" /D `"$workDir`" `"$targetExe`""',
-    '    Start-Process -FilePath "cmd.exe" -ArgumentList $cmdLine -WindowStyle Hidden | Out-Null',
-    "    Start-Sleep -Milliseconds 2000",
+    '    Write-HelperLog "Fallback relaunch via explorer.exe: $targetExe"',
+    '    Start-Process -FilePath "explorer.exe" -ArgumentList (\'"\' + $targetExe + \'"\') -WorkingDirectory $workDir | Out-Null',
+    "    Start-Sleep -Milliseconds 4500",
     "    if (Test-TargetRunning) {",
-    '      Write-HelperLog "Fallback cmd start confirmed running."',
+    '      Write-HelperLog "Fallback explorer.exe confirmed running."',
     "      return $true",
     "    }",
     "  } catch {",
-    '    Write-HelperLog "Fallback relaunch failed: $($_.Exception.Message)"',
+    '    Write-HelperLog "Fallback explorer.exe failed: $($_.Exception.Message)"',
     "  }",
     "  return $false",
     "}",
     "",
+    "Write-StartupFlag",
     "$backupCreated = $false",
     "try {",
-    '  Write-HelperLog "Helper started (oldPid=$oldPid, relaunch=$relaunch, target=$targetExe)"',
+    '  Write-HelperLog "Helper started (pid=$PID, oldPid=$oldPid, relaunch=$relaunch, target=$targetExe)"',
     "  if (-not $targetExe -or -not $newExe -or -not (Test-Path -LiteralPath $newExe)) {",
     '    throw "Update files were missing before replacement."',
     "  }",
+    "  try { Unblock-File -LiteralPath $newExe -ErrorAction SilentlyContinue } catch {}",
     "",
     "  Wait-ForOldPid",
     '  Write-HelperLog "Old process exited."',
-    "  Start-Sleep -Milliseconds 500",
+    "  Start-Sleep -Milliseconds 600",
     "",
     "  $expectedSize = (Get-Item -LiteralPath $newExe).Length",
     "  if ($expectedSize -lt 1048576) {",
@@ -353,8 +537,6 @@ function buildPortableUpdateScript() {
     "    }",
     "  }",
     "",
-    "  Remove-Item -LiteralPath $newExe -Force -ErrorAction SilentlyContinue",
-    "",
     '  Write-HelperLog "Portable replace succeeded (sha=$actualSha)"',
     '  Write-Marker -Status "success" -ErrMsg "" -ActualSha $actualSha',
     "  if ($relaunch) {",
@@ -379,7 +561,7 @@ function buildPortableUpdateScript() {
     "    }",
     "  }",
     '  Write-Marker -Status "rolled_back" -ErrMsg $errText',
-    '  Show-UpdateError -Title "CNC Cabinet Designer Pro Update Failed" -Message "Could not apply the update:`r`n$errText`r`n`r`nLog: $helperLog"',
+    '  Show-UpdateError -Title "CNC Cabinet Designer Pro Update Failed" -Message "Could not apply the update:`r`n$errText`r`n`r`nDownloaded update kept at:`r`n$newExe`r`n`r`nLog: $helperLog"',
     "  if ($relaunch) { Relaunch-App | Out-Null }",
     "  exit 1",
     "}",
@@ -413,6 +595,8 @@ function buildSetupUpdateScript(defaultConfigPath = "") {
     '$backupPath = Get-CfgVal "backupPath" "CNC_BACKUP_PATH"',
     '$markerFile = Get-CfgVal "markerFile" "CNC_MARKER_FILE"',
     '$helperScript = Get-CfgVal "helperScript" "CNC_HELPER_SCRIPT"',
+    '$helperLog = Get-CfgVal "helperLogPath" "CNC_HELPER_LOG"',
+    '$startupFlag = Get-CfgVal "startupFlagPath" "CNC_STARTUP_FLAG"',
     '$targetVersion = Get-CfgVal "targetVersion" "CNC_TARGET_VERSION"',
     '$targetCommit = Get-CfgVal "targetCommit" "CNC_TARGET_COMMIT"',
     '$expectedSha256 = Get-CfgVal "expectedSha256" "CNC_EXPECTED_SHA256"',
@@ -422,6 +606,33 @@ function buildSetupUpdateScript(defaultConfigPath = "") {
     '$oldPidRaw = Get-CfgVal "oldPid" "CNC_OLD_PID"',
     "$oldPid = 0",
     "[int]::TryParse($oldPidRaw, [ref]$oldPid) | Out-Null",
+    'if (-not $helperLog -and $markerFile) { $helperLog = Join-Path (Split-Path -Parent $markerFile) "update-helper.log" }',
+    "",
+    "function Write-StartupFlag {",
+    "  if (-not $startupFlag) { return }",
+    "  try {",
+    "    $dir = Split-Path -Parent $startupFlag",
+    "    if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }",
+    '    [System.IO.File]::WriteAllText($startupFlag, [string]$PID, [System.Text.Encoding]::ASCII)',
+    "  } catch {}",
+    "}",
+    "",
+    "function Write-HelperLog {",
+    "  param([string]$Msg)",
+    "  if (-not $helperLog) { return }",
+    "  try {",
+    "    $dir = Split-Path -Parent $helperLog",
+    "    if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }",
+    '    $line = "[" + (Get-Date).ToUniversalTime().ToString("o") + "] [setup] " + $Msg + [Environment]::NewLine',
+    "    [System.IO.File]::AppendAllText($helperLog, $line, [System.Text.Encoding]::UTF8)",
+    "  } catch {}",
+    "}",
+    "",
+    "function Clear-StaleElectronEnv {",
+    '  foreach ($name in @("PORTABLE_EXECUTABLE_FILE","PORTABLE_EXECUTABLE_DIR","PORTABLE_EXECUTABLE_APP_FILENAME","CHROME_CRASHPAD_PIPE_NAME","ELECTRON_RUN_AS_NODE","ELECTRON_NO_ATTACH_CONSOLE","ELECTRON_ENABLE_STACK_DUMPING")) {',
+    "    try { [System.Environment]::SetEnvironmentVariable($name, $null, [System.EnvironmentVariableTarget]::Process) } catch {}",
+    "  }",
+    "}",
     "",
     "function Write-Marker {",
     "  param([string]$Status, [string]$ErrMsg, [string]$NewProductVersion = \"\")",
@@ -453,24 +664,29 @@ function buildSetupUpdateScript(defaultConfigPath = "") {
     "  }",
     "}",
     "",
-    "$helperLog = if ($markerFile) { Join-Path (Split-Path -Parent $markerFile) \"update-helper.log\" } else { \"\" }",
-    "function Write-HelperLog {",
-    "  param([string]$Msg)",
-    "  if (-not $helperLog) { return }",
-    "  try {",
-    "    $dir = Split-Path -Parent $helperLog",
-    "    if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }",
-    '    $line = "[" + (Get-Date).ToUniversalTime().ToString("o") + "] [setup] " + $Msg + [Environment]::NewLine',
-    "    [System.IO.File]::AppendAllText($helperLog, $line, [System.Text.Encoding]::UTF8)",
-    "  } catch {}",
-    "}",
-    "",
     "function Show-UpdateError {",
     "  param([string]$Title, [string]$Message)",
     "  try {",
     "    Add-Type -AssemblyName System.Windows.Forms -ErrorAction Stop | Out-Null",
     "    [System.Windows.Forms.MessageBox]::Show($Message, $Title, [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null",
     "  } catch {}",
+    "}",
+    "",
+    "function Get-InstallDirProcesses {",
+    "  $list = @()",
+    "  if (-not $installDir) { return $list }",
+    "  $dirNorm = $installDir.TrimEnd('\\').ToLowerInvariant() + '\\'",
+    "  $exeNorm = if ($targetExe) { $targetExe.ToLowerInvariant() } else { \"\" }",
+    "  try {",
+    "    $procs = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {",
+    "      $_.ProcessId -ne $PID -and $_.ExecutablePath -and (",
+    "        $_.ExecutablePath.ToLowerInvariant() -eq $exeNorm -or",
+    "        $_.ExecutablePath.ToLowerInvariant().StartsWith($dirNorm)",
+    "      )",
+    "    }",
+    "    if ($procs) { $list += $procs }",
+    "  } catch {}",
+    "  return $list",
     "}",
     "",
     "function Test-TargetRunning {",
@@ -497,11 +713,17 @@ function buildSetupUpdateScript(defaultConfigPath = "") {
     "      Start-Sleep -Milliseconds 300",
     "    }",
     "  }",
-    "  $extraDeadline = (Get-Date).AddSeconds(12)",
+    "  $extraDeadline = (Get-Date).AddSeconds(15)",
     "  while ((Get-Date) -lt $extraDeadline) {",
-    "    if (-not (Test-TargetRunning)) { break }",
+    "    if (-not (Test-TargetRunning)) { return }",
     "    Start-Sleep -Milliseconds 350",
     "  }",
+    "  $lingering = @(Get-InstallDirProcesses)",
+    "  foreach ($lp in $lingering) {",
+    '    Write-HelperLog "Stopping lingering process in installDir PID=$($lp.ProcessId) ($($lp.Name))"',
+    "    Stop-Process -Id $lp.ProcessId -Force -ErrorAction SilentlyContinue",
+    "  }",
+    "  Start-Sleep -Milliseconds 500",
     "}",
     "",
     "function Relaunch-App {",
@@ -509,13 +731,14 @@ function buildSetupUpdateScript(defaultConfigPath = "") {
     '    Write-HelperLog "Relaunch skipped: targetExe missing ($targetExe)"',
     "    return $false",
     "  }",
+    "  Clear-StaleElectronEnv",
     "  $workDir = Split-Path -Parent $targetExe",
-    "  Start-Sleep -Milliseconds 800",
+    "  Start-Sleep -Milliseconds 1000",
     "  if ($elevated) {",
     "    try {",
     '      Write-HelperLog "Relaunching unelevated via explorer.exe: $targetExe"',
     '      Start-Process -FilePath "explorer.exe" -ArgumentList (\'"\' + $targetExe + \'"\') -WorkingDirectory $workDir | Out-Null',
-    "      Start-Sleep -Milliseconds 2500",
+    "      Start-Sleep -Milliseconds 3500",
     "      if (Test-TargetRunning) {",
     '        Write-HelperLog "Relaunch via explorer.exe confirmed running."',
     "        return $true",
@@ -526,9 +749,9 @@ function buildSetupUpdateScript(defaultConfigPath = "") {
     "  }",
     "  try {",
     '    Write-HelperLog "Relaunching via Start-Process -WindowStyle Normal: $targetExe"',
-    "    Start-Process -FilePath $targetExe -WorkingDirectory $workDir -WindowStyle Normal | Out-Null",
-    "    Start-Sleep -Milliseconds 2200",
-    "    if (Test-TargetRunning) {",
+    "    $started = Start-Process -FilePath $targetExe -WorkingDirectory $workDir -WindowStyle Normal -PassThru -ErrorAction Stop",
+    "    Start-Sleep -Milliseconds 3500",
+    "    if (($started -and -not $started.HasExited) -or (Test-TargetRunning)) {",
     '      Write-HelperLog "Start-Process relaunch confirmed running."',
     "      return $true",
     "    }",
@@ -536,26 +759,27 @@ function buildSetupUpdateScript(defaultConfigPath = "") {
     '    Write-HelperLog "Start-Process relaunch failed: $($_.Exception.Message)"',
     "  }",
     "  try {",
-    '    Write-HelperLog "Fallback relaunch via cmd start: $targetExe"',
-    '    $cmdLine = "/c start `"`" /D `"$workDir`" `"$targetExe`""',
-    '    Start-Process -FilePath "cmd.exe" -ArgumentList $cmdLine -WindowStyle Hidden | Out-Null',
-    "    Start-Sleep -Milliseconds 2200",
+    '    Write-HelperLog "Fallback relaunch via explorer.exe: $targetExe"',
+    '    Start-Process -FilePath "explorer.exe" -ArgumentList (\'"\' + $targetExe + \'"\') -WorkingDirectory $workDir | Out-Null',
+    "    Start-Sleep -Milliseconds 3500",
     "    if (Test-TargetRunning) {",
-    '      Write-HelperLog "Fallback cmd start confirmed running."',
+    '      Write-HelperLog "Fallback explorer.exe confirmed running."',
     "      return $true",
     "    }",
     "  } catch {",
-    '    Write-HelperLog "Fallback relaunch failed: $($_.Exception.Message)"',
+    '    Write-HelperLog "Fallback explorer.exe failed: $($_.Exception.Message)"',
     "  }",
     "  return $false",
     "}",
     "",
+    "Write-StartupFlag",
     "$backupCreated = $false",
     "try {",
-    '  Write-HelperLog "Helper started (oldPid=$oldPid, relaunch=$relaunch, elevated=$elevated, target=$targetExe)"',
+    '  Write-HelperLog "Helper started (pid=$PID, oldPid=$oldPid, relaunch=$relaunch, elevated=$elevated, target=$targetExe)"',
     "  if (-not $targetExe -or -not $installDir -or -not $newExe -or -not (Test-Path -LiteralPath $newExe)) {",
     '    throw "Update files were missing before silent install."',
     "  }",
+    "  try { Unblock-File -LiteralPath $newExe -ErrorAction SilentlyContinue } catch {}",
     "",
     "  Wait-ForOldPid",
     '  Write-HelperLog "Old process exited."',
@@ -580,6 +804,18 @@ function buildSetupUpdateScript(defaultConfigPath = "") {
     "    try { $beforeAppAsarHash = (Get-FileHash -LiteralPath $asarPath -Algorithm SHA256).Hash.ToLower() } catch {}",
     "  }",
     "",
+    "  try {",
+    "    $backupDrive = [System.IO.Path]::GetPathRoot($backupPath)",
+    "    if ($backupDrive) {",
+    "      $di = New-Object System.IO.DriveInfo($backupDrive)",
+    "      if ($di.IsReady -and $di.AvailableFreeSpace -lt 150MB) {",
+    '        throw "Not enough free disk space on $backupDrive to prepare rollback backup."',
+    "      }",
+    "    }",
+    "  } catch {",
+    '    if ($_.Exception.Message -match "Not enough free disk space") { throw }',
+    "  }",
+    "",
     '  Write-HelperLog "Backing up $installDir -> $backupPath"',
     "  if (Test-Path -LiteralPath $backupPath) {",
     "    Remove-Item -LiteralPath $backupPath -Recurse -Force -ErrorAction SilentlyContinue",
@@ -591,7 +827,8 @@ function buildSetupUpdateScript(defaultConfigPath = "") {
     "  $backupCreated = $true",
     '  Write-HelperLog "Backup complete."',
     "",
-    '  $installerArgs = if ($useDArg -eq "1") { "/S /D=$installDir" } else { "/S" }',
+    "  $installDirClean = if ($installDir.Length -gt 3) { $installDir.TrimEnd('\\') } else { $installDir }",
+    '  $installerArgs = if ($useDArg -eq "1") { "/S /D=$installDirClean" } else { "/S" }',
     '  Write-HelperLog "Launching installer: $newExe $installerArgs"',
     "  $proc = Start-Process -FilePath $newExe -ArgumentList $installerArgs -Wait -PassThru -ErrorAction Stop",
     "  if (-not $proc) {",
@@ -602,7 +839,7 @@ function buildSetupUpdateScript(defaultConfigPath = "") {
     '    throw "Silent installer exited with code $($proc.ExitCode)."',
     "  }",
     "",
-    "  $verifyDeadline = (Get-Date).AddSeconds(20)",
+    "  $verifyDeadline = (Get-Date).AddSeconds(30)",
     "  $replaced = $false",
     "  while ((Get-Date) -lt $verifyDeadline) {",
     "    if (Test-Path -LiteralPath $targetExe) {",
@@ -625,12 +862,10 @@ function buildSetupUpdateScript(defaultConfigPath = "") {
     '    throw "Installed executable was not found after upgrade."',
     "  }",
     "  if (-not $replaced -and ($beforeAppAsarHash -or $beforeHash)) {",
-    '    throw "Installer exited 0, but files in $installDir were not replaced. Run the downloaded Setup EXE manually from: $newExe"',
+    '    throw "Installer exited 0, but files in $installDirClean were not replaced. Run the downloaded Setup EXE manually from: $newExe"',
     "  }",
     "  $newProductVer = \"\"",
     "  try { $newProductVer = [string](Get-Item -LiteralPath $targetExe).VersionInfo.ProductVersion } catch {}",
-    "",
-    "  Remove-Item -LiteralPath $newExe -Force -ErrorAction SilentlyContinue",
     "",
     '  Write-HelperLog "Installer verified updated; newProductVer=$newProductVer"',
     '  Write-Marker -Status "success" -ErrMsg "" -NewProductVersion $newProductVer',
@@ -704,18 +939,6 @@ function handlePendingUpdateMarker() {
       return isPathInsideDir(resolved, updatesDir);
     });
 
-    tryRemove(parsed.helperScriptPath, (resolved) => {
-      return isPathInsideDir(resolved, updatesDir) && resolved.toLowerCase().endsWith(".ps1");
-    });
-
-    tryRemove(parsed.configPath, (resolved) => {
-      return isPathInsideDir(resolved, updatesDir) && resolved.toLowerCase().endsWith(".json");
-    });
-
-    tryRemove(parsed.tempDownloadPath, (resolved) => {
-      return isPathInsideDir(resolved, updatesDir) && resolved.toLowerCase().endsWith(".exe");
-    });
-
     const expectedVersion = typeof parsed.version === "string" && parsed.version.trim() ? normalizeVersion(parsed.version.trim()) : "";
     const expectedCommit = typeof parsed.targetCommit === "string" && parsed.targetCommit.trim() ? parsed.targetCommit.trim().toLowerCase().slice(0, 12) : "";
     const actualVersion = normalizeVersion(app.getVersion());
@@ -729,6 +952,28 @@ function handlePendingUpdateMarker() {
           (actualCommit.startsWith(expectedCommit) || expectedCommit.startsWith(actualCommit)),
       );
     const verified = status === "success" ? (expectedCommit ? commitMatches : versionMatches) : false;
+
+    tryRemove(parsed.helperScriptPath, (resolved) => {
+      return isPathInsideDir(resolved, updatesDir) && resolved.toLowerCase().endsWith(".ps1");
+    });
+
+    tryRemove(parsed.configPath, (resolved) => {
+      return isPathInsideDir(resolved, updatesDir) && resolved.toLowerCase().endsWith(".json");
+    });
+
+    // Only delete the downloaded installer/EXE when the update succeeded AND the new version/commit is verified.
+    // On rollback or mismatch, keep it so the user can retry immediately without re-downloading.
+    if (status === "success" && verified) {
+      tryRemove(parsed.tempDownloadPath, (resolved) => {
+        return isPathInsideDir(resolved, updatesDir) && resolved.toLowerCase().endsWith(".exe");
+      });
+      clearReadyUpdateState();
+    } else if (typeof parsed.tempDownloadPath === "string" && parsed.tempDownloadPath.trim()) {
+      const keptPath = path.resolve(parsed.tempDownloadPath);
+      if (isPathInsideDir(keptPath, updatesDir) && keptPath.toLowerCase().endsWith(".exe") && fs.existsSync(keptPath)) {
+        logDesktop("INFO", `Kept downloaded update installer for retry: ${keptPath}`);
+      }
+    }
 
     statusPayload = {
       status,
@@ -1392,6 +1637,15 @@ function registerUpdateIpcHandlers() {
       lastDownloadedChecksumStatus = checksumStatus;
       installOnCloseState = null;
       skippedClosePromptForPath = "";
+      persistReadyUpdateState({
+        filePath: destPath,
+        fileName,
+        version,
+        targetCommit,
+        sha256: lastDownloadedSha256,
+        checksumStatus,
+        downloadedAt: new Date().toISOString(),
+      });
       const done = {
         phase: "ready",
         receivedBytes: downloaded.receivedBytes,
@@ -1546,13 +1800,15 @@ async function launchInPlaceUpdateHelper({ filePath, version, targetCommit, rela
 
   const updatesDir = getUpdatesDir();
   const markerFile = getUpdateMarkerPath();
+  const helperLogPath = getHelperLogPath();
   const targetVersion =
     (version ? normalizeVersion(version) : "") || lastDownloadedVersion || app.getVersion();
   const resolvedCommit =
     (targetCommit ? String(targetCommit).trim().toLowerCase().slice(0, 12) : "") || lastDownloadedCommit || "";
   const helperFileName = mode === "portable" ? "apply-portable-update.ps1" : "apply-setup-update.ps1";
   const helperScriptPath = path.join(updatesDir, helperFileName);
-  const configPath = path.join(updatesDir, "setup-update-job.json");
+  const configPath = path.join(updatesDir, mode === "portable" ? "portable-update-job.json" : "setup-update-job.json");
+  const startupFlagPath = path.join(updatesDir, `helper-started-${process.pid}-${Date.now()}.flag`);
   const backupPath =
     mode === "portable"
       ? `${resolvedTarget.targetExe}.bak`
@@ -1561,7 +1817,34 @@ async function launchInPlaceUpdateHelper({ filePath, version, targetCommit, rela
 
   try {
     fs.mkdirSync(updatesDir, { recursive: true });
-    const scriptContent = mode === "portable" ? buildPortableUpdateScript() : buildSetupUpdateScript(configPath);
+    try { fs.rmSync(startupFlagPath, { force: true }); } catch {}
+
+    // Persist job metadata as UTF-8 JSON for BOTH portable and setup (elevated & non-elevated)
+    // so neither UAC elevation nor detached spawn can ever lose parameters.
+    const jobConfig = {
+      targetExe: resolvedTarget.targetExe,
+      installDir: resolvedTarget.installDir,
+      newExe: filePath,
+      backupPath,
+      stagedPath,
+      markerFile,
+      helperScript: helperScriptPath,
+      helperLogPath,
+      startupFlagPath,
+      targetVersion,
+      targetCommit: resolvedCommit,
+      expectedSha256: lastDownloadedSha256 || "",
+      relaunch: relaunch ? "1" : "0",
+      oldPid: String(process.pid),
+      useDArg: "1",
+      elevated: needsElevation ? "1" : "0",
+    };
+    fs.writeFileSync(configPath, JSON.stringify(jobConfig, null, 2), "utf8");
+
+    const scriptContent =
+      mode === "portable"
+        ? buildPortableUpdateScript(configPath)
+        : buildSetupUpdateScript(configPath);
     fs.writeFileSync(helperScriptPath, `\uFEFF${scriptContent}`, "utf8");
 
     const systemRoot = process.env.SystemRoot || process.env.WINDIR || "C:\\Windows";
@@ -1577,6 +1860,8 @@ async function launchInPlaceUpdateHelper({ filePath, version, targetCommit, rela
       CNC_STAGED_PATH: stagedPath,
       CNC_MARKER_FILE: markerFile,
       CNC_HELPER_SCRIPT: helperScriptPath,
+      CNC_HELPER_LOG: helperLogPath,
+      CNC_STARTUP_FLAG: startupFlagPath,
       CNC_TARGET_VERSION: targetVersion,
       CNC_TARGET_COMMIT: resolvedCommit,
       CNC_EXPECTED_SHA256: lastDownloadedSha256 || "",
@@ -1587,32 +1872,6 @@ async function launchInPlaceUpdateHelper({ filePath, version, targetCommit, rela
     };
 
     if (mode === "setup" && needsElevation) {
-      // Custom env vars do not survive Start-Process -Verb RunAs, so embed configPath inside the
-      // generated script and keep the elevated argument list to a single cleanly quoted -File.
-      fs.writeFileSync(
-        configPath,
-        JSON.stringify(
-          {
-            targetExe: resolvedTarget.targetExe,
-            installDir: resolvedTarget.installDir,
-            newExe: filePath,
-            backupPath,
-            markerFile,
-            helperScript: helperScriptPath,
-            targetVersion,
-            targetCommit: resolvedCommit,
-            expectedSha256: lastDownloadedSha256 || "",
-            relaunch: relaunch ? "1" : "0",
-            oldPid: String(process.pid),
-            useDArg: "1",
-            elevated: "1",
-          },
-          null,
-          2,
-        ),
-        "utf8",
-      );
-
       const elevateErrLog = path.join(updatesDir, "elevate-error.log");
       try { fs.rmSync(elevateErrLog, { force: true }); } catch {}
 
@@ -1658,6 +1917,7 @@ async function launchInPlaceUpdateHelper({ filePath, version, targetCommit, rela
           }
         } catch {}
         try { fs.rmSync(configPath, { force: true }); } catch {}
+        try { fs.rmSync(startupFlagPath, { force: true }); } catch {}
         const isCancel = !detail || /cancel|1223|denied/i.test(detail);
         logDesktop("WARN", `Elevated setup update ${isCancel ? "cancelled/denied" : "failed to launch"} for ${resolvedTarget.installDir}${detail ? `: ${detail}` : ""}`);
         return {
@@ -1668,7 +1928,19 @@ async function launchInPlaceUpdateHelper({ filePath, version, targetCommit, rela
             : `Could not launch elevated updater: ${detail}`,
         };
       }
+
+      const confirmed = await waitForFileExists(startupFlagPath, 8000);
+      try { fs.rmSync(startupFlagPath, { force: true }); } catch {}
+      if (!confirmed) {
+        logDesktop("ERROR", `Elevated updater did not confirm startup (flag missing). Check ${helperLogPath}`);
+        return {
+          ok: false,
+          error: `The updater helper did not start properly. Your app was kept open and your download is saved. Log: ${helperLogPath}`,
+        };
+      }
     } else {
+      let spawnError = null;
+      let exitedEarlyCode = null;
       const child = spawn(
         psBin,
         [
@@ -1688,10 +1960,34 @@ async function launchInPlaceUpdateHelper({ filePath, version, targetCommit, rela
           env: helperEnv,
         },
       );
-      child.on("error", (err) => {
+      child.once("error", (err) => {
+        spawnError = err;
         logDesktop("ERROR", `Failed to launch in-place updater helper: ${err.message}`);
       });
+      child.once("exit", (code) => {
+        exitedEarlyCode = code;
+      });
       child.unref();
+
+      const confirmed = await waitForFileExists(
+        startupFlagPath,
+        5000,
+        () => Boolean(spawnError) || exitedEarlyCode !== null,
+      );
+      try { fs.rmSync(startupFlagPath, { force: true }); } catch {}
+
+      if (spawnError || !confirmed) {
+        const reason = spawnError
+          ? `Could not launch PowerShell updater: ${spawnError.message}`
+          : exitedEarlyCode !== null
+            ? `Updater helper exited immediately (code ${exitedEarlyCode}) before starting.`
+            : "Updater helper did not confirm startup within 5 seconds (possibly blocked by antivirus or Windows policy).";
+        logDesktop("ERROR", `${reason} Log: ${helperLogPath}`);
+        return {
+          ok: false,
+          error: `${reason} Your app was kept open and the downloaded update was saved.`,
+        };
+      }
     }
 
     updateHelperLaunched = true;
@@ -1702,6 +1998,7 @@ async function launchInPlaceUpdateHelper({ filePath, version, targetCommit, rela
     );
     return { ok: true, mode, elevated: needsElevation, filePath, targetPath: resolvedTarget.targetExe };
   } catch (err) {
+    updateHelperLaunched = false;
     logDesktop("ERROR", `Could not prepare in-place update: ${err instanceof Error ? err.message : String(err)}`);
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
@@ -2105,6 +2402,7 @@ if (!gotLock) {
   app.whenReady().then(() => {
     app.setAppUserModelId("com.cncworkbench.cabinetdesigner");
     pendingPostUpdateStatus = handlePendingUpdateMarker();
+    restoreReadyUpdateState();
     registerUpdateIpcHandlers();
     buildAppMenu();
     createMainWindow();

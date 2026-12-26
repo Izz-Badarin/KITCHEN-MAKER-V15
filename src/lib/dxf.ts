@@ -323,10 +323,14 @@ export function buildDxf(
   cutListOverrides: CutListOverrides = {},
   cabinetGroups?: CabinetGroup[] | null,
 ): string {
+  const effS =
+    cabinetGroups && cabinetGroups.length > 0
+      ? { ...S, groupNestOrderIds: cabinetGroups.map((g) => g.id) }
+      : S;
   const nested = applyManualPlacementsToGroups(
-    nestParts(allParts(cabs, S, ov, panels, rot, skip, size, cutListOverrides, cabinetGroups), S),
+    nestParts(allParts(cabs, S, ov, panels, rot, skip, size, cutListOverrides, cabinetGroups), effS),
     manualPlacements,
-    S,
+    effS,
   );
   const groups = nested.filter(
     (g) =>

@@ -1200,6 +1200,8 @@ export const DEFAULT_SETTINGS: Settings = {
   kickFitExistingSheets: true,
   spareKickFillEnabled: true,
   qarnawiSpareKick115Fill: true,
+  groupNestMode: "group-priority",
+  groupNestMaxExtraSheets: 1,
   clampHoles: true,
   plyMaterials: defaultPlyMaterials(),
   defaultPlyId: DEFAULT_PLY_ID,

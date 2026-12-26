@@ -1262,14 +1262,13 @@ function buildBody(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
     if (backPlan.mode === "full") {
       const backW = joint.backW;
       const backH = joint.backH;
-      const backUsable = {
-        w: Math.max(100, (S.sheetW || 1220) - 2 * Math.max(0, S.sheetMargin || 0)),
-        h: Math.max(100, (S.sheetH || 2440) - 2 * Math.max(0, S.sheetMargin || 0)),
-      };
-      const maxSheetDim = Math.max(backUsable.w, backUsable.h);
-      const minSheetDim = Math.min(backUsable.w, backUsable.h);
+      const rawSheetW = Math.max(200, S.materialSheets?.back?.w ?? S.sheetW ?? 1220);
+      const rawSheetH = Math.max(200, S.materialSheets?.back?.h ?? S.sheetH ?? 2440);
+      const maxSheetDim = Math.max(2440, rawSheetW, rawSheetH);
+      const minSheetDim = Math.max(1220, Math.min(rawSheetW, rawSheetH));
       const fitsSheet =
-        (Math.max(backW, backH) <= maxSheetDim + 0.01 && Math.min(backW, backH) <= minSheetDim + 0.01);
+        Math.max(backW, backH) <= maxSheetDim + 0.01 &&
+        Math.min(backW, backH) <= minSheetDim + 0.01;
       const baseNote = plyBack
         ? `full cabinet back · PLYWOOD ${backT}mm · follows ${cabinetPly.name}${cabinetPly.solid !== true ? " · grain locked" : ""}${modeNote}`
         : `full cabinet back · follows ${cabinetPly.name} · ${S.backThk}mm${cabinetPly.solid !== true ? " · grain locked" : ""}${modeNote}`;
@@ -1588,12 +1587,10 @@ function buildStackedBody(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
       if (boxBackPlan.mode === "full") {
         const backW = joint.backW;
         const backH = joint.backH;
-        const backUsable = {
-          w: Math.max(100, (S.sheetW || 1220) - 2 * Math.max(0, S.sheetMargin || 0)),
-          h: Math.max(100, (S.sheetH || 2440) - 2 * Math.max(0, S.sheetMargin || 0)),
-        };
-        const maxSheetDim = Math.max(backUsable.w, backUsable.h);
-        const minSheetDim = Math.min(backUsable.w, backUsable.h);
+        const rawSheetW = Math.max(200, S.materialSheets?.back?.w ?? S.sheetW ?? 1220);
+        const rawSheetH = Math.max(200, S.materialSheets?.back?.h ?? S.sheetH ?? 2440);
+        const maxSheetDim = Math.max(2440, rawSheetW, rawSheetH);
+        const minSheetDim = Math.max(1220, Math.min(rawSheetW, rawSheetH));
         const fitsSheet =
           Math.max(backW, backH) <= maxSheetDim + 0.01 &&
           Math.min(backW, backH) <= minSheetDim + 0.01;
@@ -4319,14 +4316,26 @@ export function validateCabinet(c: Cabinet, S: Settings): { level: "err" | "warn
     });
   });
   if (effectiveHasBack(c) && !stackOn(c)) {
-    const usableLong = Math.max(S.sheetW || 1220, S.sheetH || 2440) - 2 * Math.max(0, S.sheetMargin || 0);
-    const usableShort = Math.min(S.sheetW || 1220, S.sheetH || 2440) - 2 * Math.max(0, S.sheetMargin || 0);
-    if (Math.max(c.width, BH) > usableLong + 0.5 || Math.min(c.width, BH) > usableShort + 0.5) {
+    const rawW = Math.max(200, S.materialSheets?.back?.w ?? S.sheetW ?? 1220);
+    const rawH = Math.max(200, S.materialSheets?.back?.h ?? S.sheetH ?? 2440);
+    const rawLong = Math.max(2440, rawW, rawH);
+    const rawShort = Math.max(1220, Math.min(rawW, rawH));
+    const margin = Math.max(0, S.sheetMargin || 0);
+    const usableLong = Math.max(rawW, rawH) - 2 * margin;
+    const usableShort = Math.min(rawW, rawH) - 2 * margin;
+    const fitsRaw = Math.max(c.width, BH) <= rawLong + 0.01 && Math.min(c.width, BH) <= rawShort + 0.01;
+    const fitsUsable = Math.max(c.width, BH) <= usableLong + 0.5 && Math.min(c.width, BH) <= usableShort + 0.5;
+    if (!fitsRaw) {
       out.push({
         level: "warn",
         msg: c.splitBack !== false
-          ? `Oversized back (${Math.round(c.width)}×${Math.round(BH)}mm) will auto-split into Back A + Back B to fit sheet`
-          : `Oversized back (${Math.round(c.width)}×${Math.round(BH)}mm) exceeds usable sheet (${Math.round(usableShort)}×${Math.round(usableLong)}mm) — enable Auto-Split Back`,
+          ? `Oversized back (${Math.round(c.width)}×${Math.round(BH)}mm) exceeds 2440×1220mm — will auto-split into Back A + Back B to fit sheet`
+          : `Oversized back (${Math.round(c.width)}×${Math.round(BH)}mm) exceeds raw sheet (${Math.round(rawShort)}×${Math.round(rawLong)}mm) — enable Auto-Split Back`,
+      });
+    } else if (!fitsUsable) {
+      out.push({
+        level: "warn",
+        msg: `Tight-margin back (${Math.round(c.width)}×${Math.round(BH)}mm) kept as 1 piece — fits raw sheet with less than ${Math.round(margin)}mm margin; verify clamps before cutting`,
       });
     }
   }

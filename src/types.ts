@@ -1424,6 +1424,12 @@ export interface Settings {
   qarnawiSpareKick115Fill?: boolean;
   /** Optional nesting optimization goal (defaults to balanced max_util with minimum sheets). */
   nestObjective?: "min_sheets" | "max_util" | "max_offcut";
+  /** Sequential group-by-group nesting mode (defaults to "group-priority" when groups exist). */
+  groupNestMode?: "group-priority" | "min-sheets" | "balanced";
+  /** Maximum additional sheets allowed in "balanced" group nesting mode (default 1). */
+  groupNestMaxExtraSheets?: number;
+  /** Ordered cabinet group IDs (Group 1 -> Group 2 -> ...) passed to the nesting engine. */
+  groupNestOrderIds?: string[];
   /** Materials eligible for auto spare toe-kick strips (defaults strictly to ["plywood"]). */
   spareKickMaterials?: PartMaterial[];
   /** add 10mm CNC vacuum-table clamping holes in free areas of the sheet when exporting DXF */

@@ -200,6 +200,9 @@ export function nestingSettingsSig(S: Settings): string {
     S.cncSimulation?.origin ?? "bottom-left",
     S.nestObjective ?? "min_sheets",
     (S.spareKickMaterials ?? ["plywood"]).slice().sort().join(","),
+    S.groupNestMode ?? "group-priority",
+    Math.max(0, Math.floor(S.groupNestMaxExtraSheets ?? 1)),
+    (S.groupNestOrderIds ?? []).join(","),
     mats,
     offcuts,
   ].join("|");
@@ -212,9 +215,21 @@ function cloneNestGroups(groups: NestGroup[]): NestGroup[] {
     deferredParts: g.deferredParts ? g.deferredParts.slice() : undefined,
     sheets: g.sheets.map((s) => ({
       ...s,
+      groupNames: s.groupNames ? s.groupNames.slice() : undefined,
       placed: s.placed.map((p) => ({ ...p })),
       offcuts: s.offcuts.map((o) => ({ ...o })),
     })),
+    groupComparison: g.groupComparison
+      ? {
+          ...g.groupComparison,
+          groupMetrics: g.groupComparison.groupMetrics.map((m) => ({ ...m })),
+          sequentialGroupMetrics: g.groupComparison.sequentialGroupMetrics.map((m) => ({ ...m })),
+          globalGroupMetrics: g.groupComparison.globalGroupMetrics.map((m) => ({ ...m })),
+          candidateSheets: undefined,
+          candidateDeferredParts: undefined,
+          candidateGroupMetrics: undefined,
+        }
+      : undefined,
   }));
 }
 
@@ -320,6 +335,10 @@ export interface Sheet {
   headroomY?: boolean;
   /** Reason explaining why this sheet received 6mm or 4mm. */
   bitDecisionReason?: SheetBitDecisionReason;
+  /** True when a single cabinet back fits raw sheet bounds but violates configured edge margins. */
+  tightMarginBack?: boolean;
+  /** Ordered unique cabinet group names present on this sheet (e.g. ["Group 1", "Group 2"]). */
+  groupNames?: string[];
 }
 
 export interface ResolvedSheetCutParams {
@@ -484,6 +503,257 @@ export function isToeKickPart(part: Pick<Part, "cabId" | "name">): boolean {
   );
 }
 
+/** True for full/split cabinet back panels (both veneer/MDF "back" and plywood-back variants), excluding drawer bottoms. */
+export function isBackPanelPart(part: Pick<Part, "material" | "name" | "panelKey">): boolean {
+  if (part.panelKey === "back" || part.panelKey?.startsWith("back:")) return true;
+  const n = part.name.trim();
+  if (/^drawer\b/i.test(n)) return false;
+  return /^Back(\s+[AB0-9]|\s*$)/i.test(n);
+}
+
+/** Checks whether a part fits inside the given box with optional rotation override. */
+function itemFitsBox(it: Item, boxW: number, boxH: number, allowRot: boolean): boolean {
+  if (it.w <= boxW + 0.01 && it.h <= boxH + 0.01) return true;
+  if (allowRot && it.h <= boxW + 0.01 && it.w <= boxH + 0.01) return true;
+  return false;
+}
+
+/**
+ * Splits out back panels that exceed the margin-reduced usable sheet but still fit
+ * inside the raw physical sheet (either orientation), so normal parts pack with full
+ * margins while each tight back gets its own centered single-piece sheet.
+ */
+function partitionTightBackItems(
+  items: Item[],
+  usableW: number,
+  usableH: number,
+  rawW: number,
+  rawH: number,
+  S: Settings,
+): { normalItems: Item[]; tightBackItems: Item[] } {
+  const allowRot = !S.grainLock;
+  const normalItems: Item[] = [];
+  const tightBackItems: Item[] = [];
+  for (const it of items) {
+    const canRot = allowRot && it.canRotate;
+    if (itemFitsBox(it, usableW, usableH, canRot)) {
+      normalItems.push(it);
+      continue;
+    }
+    if (isBackPanelPart(it.part) && itemFitsBox(it, rawW, rawH, true)) {
+      tightBackItems.push(it);
+      continue;
+    }
+    normalItems.push(it);
+  }
+  return { normalItems, tightBackItems };
+}
+
+interface FreeRectLike {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** Subtracts a padded obstacle rectangle from a list of free rectangles (MaxRects split + prune). */
+function subtractRectFromFree(rects: FreeRectLike[], ox: number, oy: number, ow: number, oh: number): FreeRectLike[] {
+  const ox2 = ox + ow;
+  const oy2 = oy + oh;
+  const out: FreeRectLike[] = [];
+  for (const r of rects) {
+    const rx2 = r.x + r.w;
+    const ry2 = r.y + r.h;
+    if (ox >= rx2 - 0.001 || ox2 <= r.x + 0.001 || oy >= ry2 - 0.001 || oy2 <= r.y + 0.001) {
+      out.push(r);
+      continue;
+    }
+    if (ox > r.x + 0.001) {
+      out.push({ x: r.x, y: r.y, w: ox - r.x, h: r.h });
+    }
+    if (ox2 < rx2 - 0.001) {
+      out.push({ x: ox2, y: r.y, w: rx2 - ox2, h: r.h });
+    }
+    if (oy > r.y + 0.001) {
+      out.push({ x: r.x, y: r.y, w: r.w, h: oy - r.y });
+    }
+    if (oy2 < ry2 - 0.001) {
+      out.push({ x: r.x, y: oy2, w: r.w, h: ry2 - oy2 });
+    }
+  }
+  const pruned: FreeRectLike[] = [];
+  for (let i = 0; i < out.length; i++) {
+    const a = out[i];
+    if (a.w < 1 || a.h < 1) continue;
+    let contained = false;
+    for (let j = 0; j < out.length; j++) {
+      if (i === j) continue;
+      const b = out[j];
+      if (
+        a.x >= b.x - 0.001 &&
+        a.y >= b.y - 0.001 &&
+        a.x + a.w <= b.x + b.w + 0.001 &&
+        a.y + a.h <= b.y + b.h + 0.001
+      ) {
+        contained = true;
+        break;
+      }
+    }
+    if (!contained) pruned.push(a);
+  }
+  return pruned;
+}
+
+/**
+ * Builds one sheet per tight-fitting back panel inside raw [0..rawW, 0..rawH] bounds.
+ * Tight axes are centered inside the raw sheet; non-tight axes are anchored to the
+ * normal configured margin so the remaining sheet area forms a contiguous usable zone.
+ * Compatible normal items are packed into that zone (honoring normal edge margins and
+ * part clearance) before remaining items spill onto new sheets.
+ */
+function buildTightBackSheets(
+  tightItems: Item[],
+  normalItems: Item[],
+  startIndex: number,
+  key: string,
+  rawW: number,
+  rawH: number,
+  S: Settings,
+): { sheets: Sheet[]; remainingNormal: Item[] } {
+  const [mat, thk, mid] = key.split("@");
+  const baseMargin = Math.max(0, S.sheetMargin ?? 0);
+  const edges = sheetEdgeMargins(S);
+  const rawArea = Math.max(1, rawW * rawH);
+  const minClr = Math.max(S.partClearance || 0, (S.bitDiameter || 0) * 1.05, 0);
+  const gap = Math.ceil(minClr * 100) / 100;
+  const allowRotGlobal = !S.grainLock;
+
+  // Normal-margin bounds expressed in sheet-relative coordinates (bl = baseMargin + x)
+  const normMinX = edges.left - baseMargin;
+  const normMaxX = rawW - edges.right - baseMargin;
+  const normMinY = edges.bottom - baseMargin;
+  const normMaxY = rawH - edges.top - baseMargin;
+  const normW = Math.max(0, normMaxX - normMinX);
+  const normH = Math.max(0, normMaxY - normMinY);
+
+  // Track which normal items remain unpacked (largest area first packs best)
+  const remainingIndices = normalItems
+    .map((_, idx) => idx)
+    .sort((ia, ib) => normalItems[ib].w * normalItems[ib].h - normalItems[ia].w * normalItems[ia].h);
+  const usedNormalSet = new Set<number>();
+
+  const sheets: Sheet[] = tightItems.map((it, offset) => {
+    const fitsNatural = it.w <= rawW + 0.01 && it.h <= rawH + 0.01;
+    const rot = !fitsNatural;
+    const pw = rot ? it.h : it.w;
+    const ph = rot ? it.w : it.h;
+
+    const xTight = pw > normW + 0.01;
+    const yTight = ph > normH + 0.01;
+    const rawX = xTight ? Math.max(0, (rawW - pw) / 2) : edges.left;
+    const rawY = yTight ? Math.max(0, (rawH - ph) / 2) : edges.bottom;
+    const x = roundMm2(rawX - baseMargin);
+    const y = roundMm2(rawY - baseMargin);
+
+    const placed: PlacedPart[] = [
+      {
+        part: it.part,
+        x,
+        y,
+        w: pw,
+        h: ph,
+        rotated: Boolean(it.baseRotated) !== rot,
+      },
+    ];
+    let usedArea = it.w * it.h;
+
+    let freeRects: FreeRectLike[] =
+      normW > 1 && normH > 1 ? [{ x: normMinX, y: normMinY, w: normW, h: normH }] : [];
+
+    if (freeRects.length > 0) {
+      freeRects = subtractRectFromFree(freeRects, x - gap, y - gap, pw + gap * 2, ph + gap * 2);
+
+      for (const idx of remainingIndices) {
+        if (usedNormalSet.has(idx) || freeRects.length === 0) continue;
+        const nIt = normalItems[idx];
+        const canRot = allowRotGlobal && nIt.canRotate;
+        let bestRect: FreeRectLike | null = null;
+        let bestRot = false;
+        let bestShortSide = Infinity;
+        let bestAreaFit = Infinity;
+
+        for (const r of freeRects) {
+          const tries: { tw: number; th: number; tRot: boolean }[] = [{ tw: nIt.w, th: nIt.h, tRot: false }];
+          if (canRot && Math.abs(nIt.w - nIt.h) > 0.01) {
+            tries.push({ tw: nIt.h, th: nIt.w, tRot: true });
+          }
+          for (const t of tries) {
+            if (t.tw <= r.w + 0.001 && t.th <= r.h + 0.001) {
+              const shortSide = Math.min(r.w - t.tw, r.h - t.th);
+              const areaFit = r.w * r.h - t.tw * t.th;
+              if (shortSide < bestShortSide - 0.01 || (Math.abs(shortSide - bestShortSide) <= 0.01 && areaFit < bestAreaFit)) {
+                bestRect = r;
+                bestRot = t.tRot;
+                bestShortSide = shortSide;
+                bestAreaFit = areaFit;
+              }
+            }
+          }
+        }
+
+        if (!bestRect) continue;
+        const nw = bestRot ? nIt.h : nIt.w;
+        const nh = bestRot ? nIt.w : nIt.h;
+        // Snap placement inward (ceil) inside the free rect so clearance and margins stay >= required
+        const nx = Math.ceil(bestRect.x * 100) / 100;
+        const ny = Math.ceil(bestRect.y * 100) / 100;
+        if (nx + nw > bestRect.x + bestRect.w + 0.001 || ny + nh > bestRect.y + bestRect.h + 0.001) continue;
+        if (nx < normMinX - 0.001 || ny < normMinY - 0.001 || nx + nw > normMaxX + 0.001 || ny + nh > normMaxY + 0.001) {
+          continue;
+        }
+
+        placed.push({
+          part: nIt.part,
+          x: nx,
+          y: ny,
+          w: nw,
+          h: nh,
+          rotated: Boolean(nIt.baseRotated) !== bestRot,
+        });
+        usedArea += nw * nh;
+        usedNormalSet.add(idx);
+        freeRects = subtractRectFromFree(freeRects, nx - gap, ny - gap, nw + gap * 2, nh + gap * 2);
+      }
+    }
+
+    const minOffcut = Math.max(0, S.minOffcut ?? 0);
+    const offcuts = freeRects
+      .filter((r) => r.w >= minOffcut && r.h >= minOffcut && Math.min(r.w, r.h) >= 50)
+      .sort((a, b) => b.w * b.h - a.w * a.h)
+      .slice(0, 1)
+      .map((r) => ({ x: roundMm2(r.x), y: roundMm2(r.y), w: roundMm2(r.w), h: roundMm2(r.h) }));
+
+    return {
+      index: startIndex + offset,
+      key,
+      material: mat as PartMaterial,
+      matId: mid && mid !== "def" ? mid : null,
+      thickness: parseFloat(thk),
+      sheetW: rawW,
+      sheetH: rawH,
+      placed,
+      offcuts,
+      util: Math.min(1, usedArea / rawArea),
+      usedArea,
+      strategy: placed.length > 1 ? "tight-margin-back+packed" : "tight-margin-back",
+      tightMarginBack: true,
+    };
+  });
+
+  const remainingNormal = normalItems.filter((_, idx) => !usedNormalSet.has(idx));
+  return { sheets, remainingNormal };
+}
+
 export interface NestGroup {
   key: string;
   material: PartMaterial;
@@ -508,7 +778,1046 @@ export interface NestGroup {
   spareKickWidthMm?: number;
   /** Distinct spare toe-kick strip widths placed in this group (largest first). */
   spareKickWidthsUsed?: number[];
+  /** Sequential group-by-group nesting comparison & per-group completion metrics (present when multiple groups exist). */
+  groupComparison?: GroupNestComparison;
   strategy: string;
+}
+
+export type GroupNestMode = "group-priority" | "min-sheets" | "balanced";
+
+export interface GroupCompletionMetric {
+  groupId: string;
+  groupName: string;
+  /** 1-based first sheet containing parts of this group (0 if unplaced). */
+  firstSheet: number;
+  /** 1-based last sheet containing parts of this group (0 if unplaced). */
+  lastSheet: number;
+  totalParts: number;
+  completedParts: number;
+  /** Toe-kick / plinth parts intentionally deferred by Fit Toe Kicks (not lost). */
+  deferredParts?: number;
+  /** Parts truly unplaced (oversized or sheet limit) — excluding deferred toe kicks. */
+  unplacedParts?: number;
+  /** Number of distinct sheets containing parts of this group. */
+  sheetCount: number;
+}
+
+export interface GroupNestComparison {
+  sequentialSheets: number;
+  globalSheets: number;
+  /** sequentialSheets - globalSheets (may be > 0 in Group Priority). */
+  extraSheets: number;
+  sequentialUtil: number;
+  globalUtil: number;
+  selectedMode: GroupNestMode;
+  appliedLayout: "sequential" | "balanced-tight" | "global";
+  maxExtraSheets: number;
+  balancedLimitApplied: boolean;
+  /** True when Fit Toe Kicks (kickFitExistingSheets) was active for this run. */
+  fitToeKicksActive?: boolean;
+  /** Deferred toe-kick counts per mode. */
+  sequentialDeferredCount?: number;
+  globalDeferredCount?: number;
+  activeDeferredCount?: number;
+  /** Completion metrics for the currently active/applied sheet order. */
+  groupMetrics: GroupCompletionMetric[];
+  sequentialGroupMetrics: GroupCompletionMetric[];
+  globalGroupMetrics: GroupCompletionMetric[];
+  /** In-memory precomputed layouts for instant switching before accepting (stripped on localStorage save). */
+  candidateSheets?: Partial<Record<GroupNestMode, Sheet[]>>;
+  candidateUtils?: Partial<Record<GroupNestMode, number>>;
+  candidateStrategies?: Partial<Record<GroupNestMode, string>>;
+  candidateAppliedLayouts?: Partial<Record<GroupNestMode, "sequential" | "balanced-tight" | "global">>;
+  candidateGroupMetrics?: Partial<Record<GroupNestMode, GroupCompletionMetric[]>>;
+  candidateDeferredParts?: Partial<Record<GroupNestMode, UnplacedPart[]>>;
+  candidateDeferredCounts?: Partial<Record<GroupNestMode, number>>;
+  candidateKickCapSheetsSaved?: Partial<Record<GroupNestMode, number>>;
+  candidateUnplacedCounts?: Partial<Record<GroupNestMode, number>>;
+  candidateConservationOk?: Partial<Record<GroupNestMode, boolean>>;
+  candidateBalancedLimitApplied?: boolean;
+  /** True when placed + deferred toe kicks match expected input count (zero missing, zero duplicated). */
+  partConservationOk: boolean;
+}
+
+const UNGROUPED_NEST_KEY = "__ungrouped__";
+const UNGROUPED_NEST_LABEL = "Ungrouped";
+
+function partGroupBucket(part: Pick<Part, "groupId" | "groupName">): { groupId: string; groupName: string } {
+  const gid = part.groupId ? String(part.groupId).trim() : "";
+  if (gid) {
+    return { groupId: gid, groupName: (part.groupName && part.groupName.trim()) || gid };
+  }
+  return { groupId: UNGROUPED_NEST_KEY, groupName: UNGROUPED_NEST_LABEL };
+}
+
+function hasMultipleNestGroups(parts: Part[]): boolean {
+  const named = new Set<string>();
+  const all = new Set<string>();
+  for (const p of parts) {
+    if (isSpareToeKickPart(p)) continue;
+    const b = partGroupBucket(p);
+    all.add(b.groupId);
+    if (b.groupId !== UNGROUPED_NEST_KEY) named.add(b.groupId);
+  }
+  return named.size >= 1 && all.size >= 2;
+}
+
+function resolveOrderedGroupBuckets(
+  items: Item[],
+  S: Settings,
+): { groupId: string; groupName: string }[] {
+  const found = new Map<string, string>();
+  for (const it of items) {
+    if (isSpareToeKickPart(it.part)) continue;
+    const b = partGroupBucket(it.part);
+    if (!found.has(b.groupId)) found.set(b.groupId, b.groupName);
+  }
+  const orderIds = Array.isArray(S.groupNestOrderIds) ? S.groupNestOrderIds : [];
+  const ordered: { groupId: string; groupName: string }[] = [];
+  const added = new Set<string>();
+
+  for (const rawId of orderIds) {
+    const id = String(rawId || "").trim();
+    if (!id || id === UNGROUPED_NEST_KEY || added.has(id) || !found.has(id)) continue;
+    ordered.push({ groupId: id, groupName: found.get(id)! });
+    added.add(id);
+  }
+
+  const extras: { groupId: string; groupName: string }[] = [];
+  for (const [id, name] of found.entries()) {
+    if (id === UNGROUPED_NEST_KEY || added.has(id)) continue;
+    extras.push({ groupId: id, groupName: name });
+  }
+  extras.sort((a, b) => a.groupName.localeCompare(b.groupName, undefined, { numeric: true }));
+  ordered.push(...extras);
+
+  if (found.has(UNGROUPED_NEST_KEY)) {
+    ordered.push({ groupId: UNGROUPED_NEST_KEY, groupName: UNGROUPED_NEST_LABEL });
+  }
+  return ordered;
+}
+
+function stampSheetGroupNames(
+  sheets: Sheet[],
+  orderedBuckets: { groupId: string; groupName: string }[],
+): void {
+  const rankById = new Map<string, number>();
+  orderedBuckets.forEach((b, i) => rankById.set(b.groupId, i));
+  for (const sh of sheets) {
+    const seen = new Map<string, { name: string; rank: number }>();
+    for (const p of sh.placed) {
+      if (isSpareToeKickPart(p.part)) continue;
+      const b = partGroupBucket(p.part);
+      if (!seen.has(b.groupId)) {
+        seen.set(b.groupId, { name: b.groupName, rank: rankById.get(b.groupId) ?? 9999 });
+      }
+    }
+    sh.groupNames = Array.from(seen.values())
+      .sort((a, b) => a.rank - b.rank)
+      .map((x) => x.name);
+  }
+}
+
+export function computeGroupCompletionMetrics(
+  sheets: Sheet[],
+  orderedBuckets: { groupId: string; groupName: string }[],
+  totalByGroup: Map<string, number>,
+  deferredByGroup?: Map<string, number>,
+): GroupCompletionMetric[] {
+  const firstMap = new Map<string, number>();
+  const lastMap = new Map<string, number>();
+  const doneMap = new Map<string, number>();
+  const sheetSetMap = new Map<string, Set<number>>();
+
+  sheets.forEach((sh, idx) => {
+    const sheetNo = idx + 1;
+    for (const p of sh.placed) {
+      if (isSpareToeKickPart(p.part)) continue;
+      const b = partGroupBucket(p.part);
+      if (!firstMap.has(b.groupId)) firstMap.set(b.groupId, sheetNo);
+      lastMap.set(b.groupId, sheetNo);
+      doneMap.set(b.groupId, (doneMap.get(b.groupId) ?? 0) + 1);
+      let sset = sheetSetMap.get(b.groupId);
+      if (!sset) {
+        sset = new Set<number>();
+        sheetSetMap.set(b.groupId, sset);
+      }
+      sset.add(sheetNo);
+    }
+  });
+
+  return orderedBuckets.map((b) => {
+    const totalParts = totalByGroup.get(b.groupId) ?? 0;
+    const completedParts = doneMap.get(b.groupId) ?? 0;
+    const deferredParts = deferredByGroup?.get(b.groupId) ?? 0;
+    const unplacedParts = Math.max(0, totalParts - completedParts - deferredParts);
+    return {
+      groupId: b.groupId,
+      groupName: b.groupName,
+      firstSheet: firstMap.get(b.groupId) ?? 0,
+      lastSheet: lastMap.get(b.groupId) ?? 0,
+      totalParts,
+      completedParts,
+      deferredParts,
+      unplacedParts,
+      sheetCount: sheetSetMap.get(b.groupId)?.size ?? 0,
+    };
+  });
+}
+
+function calcSheetsAvgUtil(sheets: Sheet[], S: Settings): number {
+  if (!sheets.length) return 0;
+  let sum = 0;
+  for (const s of sheets) {
+    const sw = s.sheetW || S.sheetW;
+    const sh = s.sheetH || S.sheetH;
+    const denom = s.tightMarginBack
+      ? Math.max(1, sw * sh)
+      : (() => {
+          const u = usableSheetSize(sw, sh, S);
+          return Math.max(1, u.width * u.height);
+        })();
+    const used = s.placed.reduce((a, p) => a + p.w * p.h, 0);
+    sum += Math.min(1, used / denom);
+  }
+  return sum / sheets.length;
+}
+
+function cloneSheetList(sheets: Sheet[]): Sheet[] {
+  return sheets.map((s) => ({
+    ...s,
+    groupNames: s.groupNames ? s.groupNames.slice() : undefined,
+    placed: s.placed.map((p) => ({ ...p })),
+    offcuts: s.offcuts.map((o) => ({ ...o })),
+  }));
+}
+
+function sortGlobalSheetsByEarliestGroup(
+  sheets: Sheet[],
+  orderedBuckets: { groupId: string; groupName: string }[],
+): Sheet[] {
+  const rankById = new Map<string, number>();
+  orderedBuckets.forEach((b, i) => rankById.set(b.groupId, i));
+  const scored = sheets.map((sh, origIdx) => {
+    let minRank = 9999;
+    let countAtMin = 0;
+    for (const p of sh.placed) {
+      if (isSpareToeKickPart(p.part)) continue;
+      const r = rankById.get(partGroupBucket(p.part).groupId) ?? 9999;
+      if (r < minRank) {
+        minRank = r;
+        countAtMin = 1;
+      } else if (r === minRank) {
+        countAtMin++;
+      }
+    }
+    return { sh, origIdx, minRank, countAtMin };
+  });
+  scored.sort((a, b) => a.minRank - b.minRank || b.countAtMin - a.countAtMin || a.origIdx - b.origIdx);
+  return scored.map((entry, idx) => ({ ...entry.sh, index: idx }));
+}
+
+function computeSheetFreeRects(
+  sh: Sheet,
+  normMinX: number,
+  normMinY: number,
+  normMaxX: number,
+  normMaxY: number,
+  gap: number,
+): FreeRectLike[] {
+  const normW = Math.max(0, normMaxX - normMinX);
+  const normH = Math.max(0, normMaxY - normMinY);
+  let free: FreeRectLike[] =
+    normW > 1 && normH > 1 ? [{ x: normMinX, y: normMinY, w: normW, h: normH }] : [];
+  for (const p of sh.placed) {
+    if (free.length === 0) break;
+    free = subtractRectFromFree(free, p.x - gap, p.y - gap, p.w + gap * 2, p.h + gap * 2);
+  }
+  return free;
+}
+
+function buildSequentialGroupLayout(
+  rawItems: Item[],
+  key: string,
+  S: Settings,
+  orderedBuckets: { groupId: string; groupName: string }[],
+  variant: "strict-order" | "best-fit-tight",
+): { sheets: Sheet[]; unplaced: Item[]; deferred: Item[] } {
+  const dims = dimsForGroup(key, S);
+  const baseMargin = Math.max(0, S.sheetMargin ?? 0);
+  const edges = sheetEdgeMargins(S);
+  const clr = minCutBitSpacing(S.bitDiameter, S.partClearance);
+  const gap = Math.ceil(clr * 100) / 100;
+  const allowRotGlobal = !S.grainLock;
+  const rawArea = Math.max(1, dims.w * dims.h);
+  const minOffcut = Math.max(0, S.minOffcut ?? 0);
+
+  // Normal-margin bounds in sheet-relative coordinates (physical sheet pos = baseMargin + x)
+  const normMinX = edges.left - baseMargin;
+  const normMaxX = dims.w - edges.right - baseMargin;
+  const normMinY = edges.bottom - baseMargin;
+  const normMaxY = dims.h - edges.top - baseMargin;
+  const usableW = Math.max(0, normMaxX - normMinX);
+  const usableH = Math.max(0, normMaxY - normMinY);
+
+  // Respect Fit Toe Kicks consistently with global nesting (unless all items are toe kicks).
+  const hasMainItems = rawItems.some((it) => !isToeKickPart(it.part));
+  const capKicks = S.kickInNesting !== false && S.kickFitExistingSheets !== false && hasMainItems;
+
+  // Separate raw items into per-group remaining pools (no part can ever be duplicated)
+  const bucketPools: Item[][] = orderedBuckets.map(() => []);
+  const deferredKickPools: Item[][] = orderedBuckets.map(() => []);
+  const bucketIdxById = new Map<string, number>();
+  orderedBuckets.forEach((b, idx) => bucketIdxById.set(b.groupId, idx));
+  for (const it of rawItems) {
+    const idx = bucketIdxById.get(partGroupBucket(it.part).groupId);
+    if (idx === undefined) continue;
+    if (capKicks && isToeKickPart(it.part)) deferredKickPools[idx].push(it);
+    else bucketPools[idx].push(it);
+  }
+
+  const bucketS: Settings = {
+    ...S,
+    sheetW: dims.w,
+    sheetH: dims.h,
+    kickFitExistingSheets: false,
+  };
+  const allSheets: Sheet[] = [];
+  const allUnplaced: Item[] = [];
+  const allDeferred: Item[] = [];
+
+  for (let bIdx = 0; bIdx < orderedBuckets.length; bIdx++) {
+    const pool = bucketPools[bIdx];
+    if (pool.length === 0) continue;
+    bucketPools[bIdx] = [];
+
+    const oriented = orientItemsForSheet(pool, dims, bucketS);
+    const { normalItems, tightBackItems } = partitionTightBackItems(
+      oriented,
+      usableW,
+      usableH,
+      dims.w,
+      dims.h,
+      bucketS,
+    );
+
+    const groupSheets: Sheet[] = [];
+    let remainingNormal = normalItems;
+
+    // 1. Place this group's tight-margin backs WITH this group (pre-packed with this group's own normal items first)
+    if (tightBackItems.length > 0) {
+      const tb = buildTightBackSheets(tightBackItems, remainingNormal, 0, key, dims.w, dims.h, bucketS);
+      groupSheets.push(...tb.sheets);
+      remainingNormal = tb.remainingNormal;
+    }
+
+    // 2. Pack this group's remaining normal parts using the normal nesting engine
+    if (remainingNormal.length > 0) {
+      const dir = chooseNestDirection(remainingNormal, dims, bucketS);
+      const altDir: Settings["nestDirection"] = dir === "X" ? "Y" : "X";
+      const runDir = (d: Settings["nestDirection"]): NestGroup => {
+        const itemsInFrame = d === "Y" ? remainingNormal.map((i) => ({ ...i, w: i.h, h: i.w })) : remainingNormal;
+        const S2 = makeFrameSettings(bucketS, dims, d);
+        const res = nestGroupSync(itemsInFrame, key, S2);
+        res.clampAxis = d;
+        res.sheets.forEach((s) => {
+          s.sheetW = dims.w;
+          s.sheetH = dims.h;
+        });
+        if (res.clampAxis === "Y") untransposeGroup(res);
+        optimizeSheetsBottomLeft(res.sheets, bucketS);
+        return res;
+      };
+      let packed = runDir(dir);
+      if (fitsInDirection(remainingNormal, dims, bucketS, altDir) > 0) {
+        const alt = runDir(altDir);
+        packed = pickBetterGroup(packed, alt);
+      }
+      groupSheets.push(...packed.sheets);
+      if (packed.unplacedParts.length > 0) {
+        const remSet = new Map<string, number>();
+        for (const up of packed.unplacedParts) {
+          const uk = `${up.cabName}|${up.name}|${up.w}|${up.h}`;
+          remSet.set(uk, (remSet.get(uk) ?? 0) + 1);
+        }
+        for (const it of remainingNormal) {
+          const uk = `${it.part.cabName}|${it.part.name}|${it.part.w}|${it.part.h}`;
+          const c = remSet.get(uk) ?? 0;
+          if (c > 0) {
+            allUnplaced.push(it);
+            remSet.set(uk, c - 1);
+          }
+        }
+      }
+    }
+
+    // 3. Fill leftover free space on THIS group's sheets with later groups' parts
+    if (groupSheets.length > 0 && bIdx < orderedBuckets.length - 1) {
+      unpadSheetsSlideGrooves(groupSheets, S);
+      const sheetFree = groupSheets.map((sh) =>
+        computeSheetFreeRects(sh, normMinX, normMinY, normMaxX, normMaxY, gap),
+      );
+      const sheetPulled = groupSheets.map(() => false);
+
+      const tryPlaceOnGroupSheets = (candItem: Item, orientDims: Item): { sIdx: number; rect: FreeRectLike; rot: boolean; score: number } | null => {
+        const canRot = allowRotGlobal && orientDims.canRotate;
+        let best: { sIdx: number; rect: FreeRectLike; rot: boolean; score: number } | null = null;
+        for (let sIdx = 0; sIdx < groupSheets.length; sIdx++) {
+          const freeRects = sheetFree[sIdx];
+          if (freeRects.length === 0) continue;
+          for (const r of freeRects) {
+            const tries: { tw: number; th: number; tRot: boolean }[] = [{ tw: orientDims.w, th: orientDims.h, tRot: false }];
+            if (canRot && Math.abs(orientDims.w - orientDims.h) > 0.01) {
+              tries.push({ tw: orientDims.h, th: orientDims.w, tRot: true });
+            }
+            for (const t of tries) {
+              if (t.tw <= r.w + 0.001 && t.th <= r.h + 0.001) {
+                const nx = Math.ceil(r.x * 100) / 100;
+                const ny = Math.ceil(r.y * 100) / 100;
+                if (nx + t.tw > r.x + r.w + 0.001 || ny + t.th > r.y + r.h + 0.001) continue;
+                if (nx < normMinX - 0.001 || ny < normMinY - 0.001 || nx + t.tw > normMaxX + 0.001 || ny + t.th > normMaxY + 0.001) {
+                  continue;
+                }
+                const shortSide = Math.min(r.w - t.tw, r.h - t.th);
+                if (!best || shortSide < best.score - 0.01) {
+                  best = { sIdx, rect: r, rot: t.tRot, score: shortSide };
+                }
+              }
+            }
+          }
+        }
+        return best && candItem ? best : null;
+      };
+
+      if (variant === "strict-order") {
+        // Exhaust Group G+1 completely before considering Group G+2, etc.
+        for (let fIdx = bIdx + 1; fIdx < orderedBuckets.length; fIdx++) {
+          const laterPool = bucketPools[fIdx];
+          if (laterPool.length === 0) continue;
+          const orientedLater = orientItemsForSheet(laterPool, dims, bucketS);
+          const idxOrder = orientedLater
+            .map((_, idx) => idx)
+            .sort((ia, ib) => orientedLater[ib].w * orientedLater[ib].h - orientedLater[ia].w * orientedLater[ia].h);
+          const pulled = new Set<number>();
+
+          for (const li of idxOrder) {
+            const fit = tryPlaceOnGroupSheets(laterPool[li], orientedLater[li]);
+            if (!fit) continue;
+            const oIt = orientedLater[li];
+            const nw = fit.rot ? oIt.h : oIt.w;
+            const nh = fit.rot ? oIt.w : oIt.h;
+            const nx = Math.ceil(fit.rect.x * 100) / 100;
+            const ny = Math.ceil(fit.rect.y * 100) / 100;
+            const sh = groupSheets[fit.sIdx];
+            sh.placed.push({
+              part: oIt.part,
+              x: nx,
+              y: ny,
+              w: nw,
+              h: nh,
+              rotated: Boolean(oIt.baseRotated) !== fit.rot,
+            });
+            sheetFree[fit.sIdx] = subtractRectFromFree(sheetFree[fit.sIdx], nx - gap, ny - gap, nw + gap * 2, nh + gap * 2);
+            sheetPulled[fit.sIdx] = true;
+            pulled.add(li);
+          }
+
+          if (pulled.size > 0) {
+            bucketPools[fIdx] = laterPool.filter((_, idx) => !pulled.has(idx));
+          }
+        }
+      } else {
+        // Best-fit tight pass across all later buckets (still prefers earlier groups on ties)
+        const candidates: { fIdx: number; poolIdx: number; orig: Item; oriented: Item; area: number }[] = [];
+        for (let fIdx = bIdx + 1; fIdx < orderedBuckets.length; fIdx++) {
+          const laterPool = bucketPools[fIdx];
+          if (laterPool.length === 0) continue;
+          const orientedLater = orientItemsForSheet(laterPool, dims, bucketS);
+          laterPool.forEach((orig, poolIdx) => {
+            candidates.push({
+              fIdx,
+              poolIdx,
+              orig,
+              oriented: orientedLater[poolIdx],
+              area: orientedLater[poolIdx].w * orientedLater[poolIdx].h,
+            });
+          });
+        }
+        candidates.sort((a, b) => b.area - a.area || a.fIdx - b.fIdx);
+        const pulledByBucket = new Map<number, Set<number>>();
+        for (const c of candidates) {
+          const fit = tryPlaceOnGroupSheets(c.orig, c.oriented);
+          if (!fit) continue;
+          const oIt = c.oriented;
+          const nw = fit.rot ? oIt.h : oIt.w;
+          const nh = fit.rot ? oIt.w : oIt.h;
+          const nx = Math.ceil(fit.rect.x * 100) / 100;
+          const ny = Math.ceil(fit.rect.y * 100) / 100;
+          groupSheets[fit.sIdx].placed.push({
+            part: oIt.part,
+            x: nx,
+            y: ny,
+            w: nw,
+            h: nh,
+            rotated: Boolean(oIt.baseRotated) !== fit.rot,
+          });
+          sheetFree[fit.sIdx] = subtractRectFromFree(sheetFree[fit.sIdx], nx - gap, ny - gap, nw + gap * 2, nh + gap * 2);
+          sheetPulled[fit.sIdx] = true;
+          let s = pulledByBucket.get(c.fIdx);
+          if (!s) {
+            s = new Set<number>();
+            pulledByBucket.set(c.fIdx, s);
+          }
+          s.add(c.poolIdx);
+        }
+        for (const [fIdx, pset] of pulledByBucket.entries()) {
+          bucketPools[fIdx] = bucketPools[fIdx].filter((_, idx) => !pset.has(idx));
+        }
+      }
+
+      // Refresh area, util, offcuts, and strategy label on modified sheets
+      for (let sIdx = 0; sIdx < groupSheets.length; sIdx++) {
+        if (!sheetPulled[sIdx]) continue;
+        const sh = groupSheets[sIdx];
+        const used = sh.placed.reduce((acc, p) => acc + p.w * p.h, 0);
+        const denom = sh.tightMarginBack ? rawArea : Math.max(1, usableW * usableH);
+        sh.usedArea = used;
+        sh.util = Math.min(1, used / denom);
+        sh.offcuts = sheetFree[sIdx]
+          .filter((r) => r.w >= minOffcut && r.h >= minOffcut && Math.min(r.w, r.h) >= 50)
+          .sort((a, b) => b.w * b.h - a.w * a.h)
+          .slice(0, 1)
+          .map((r) => ({ x: roundMm2(r.x), y: roundMm2(r.y), w: roundMm2(r.w), h: roundMm2(r.h) }));
+        if (!sh.strategy.includes("+grp-fill")) sh.strategy = `${sh.strategy}+grp-fill`;
+      }
+    }
+
+    allSheets.push(...groupSheets);
+  }
+
+  // Eliminate sparse tail/intermediate sheets by packing all their parts into earlier sheets
+  // (keeps strict margins, clearances, rotation locks, and tight-margin back sheets intact).
+  if (allSheets.length > 1) {
+    unpadSheetsSlideGrooves(allSheets, S);
+    const tryRelocateParts = (
+      source: Sheet,
+      targetSheets: Sheet[],
+      sortMode: "area" | "maxSide",
+    ): { moves: { tIdx: number; placed: PlacedPart }[]; freeByTarget: FreeRectLike[][] } | null => {
+      const freeByTarget = targetSheets.map((sh) =>
+        computeSheetFreeRects(sh, normMinX, normMinY, normMaxX, normMaxY, gap),
+      );
+      const parts = source.placed.slice().sort((a, b) => {
+        if (sortMode === "maxSide") {
+          return Math.max(b.w, b.h) - Math.max(a.w, a.h) || b.w * b.h - a.w * a.h;
+        }
+        return b.w * b.h - a.w * a.h;
+      });
+      const moves: { tIdx: number; placed: PlacedPart }[] = [];
+      for (const pp of parts) {
+        const canRot = allowRotGlobal && !pp.part.noRotate && !(S.grainLock && pp.part.grain);
+        let best: { tIdx: number; rect: FreeRectLike; nw: number; nh: number; rot: boolean; score: number } | null = null;
+        for (let tIdx = 0; tIdx < targetSheets.length; tIdx++) {
+          const freeRects = freeByTarget[tIdx];
+          if (freeRects.length === 0) continue;
+          const tries: { tw: number; th: number; tRot: boolean }[] = [{ tw: pp.w, th: pp.h, tRot: pp.rotated }];
+          if (canRot && Math.abs(pp.w - pp.h) > 0.01) {
+            tries.push({ tw: pp.h, th: pp.w, tRot: !pp.rotated });
+          }
+          for (const r of freeRects) {
+            for (const t of tries) {
+              if (t.tw <= r.w + 0.001 && t.th <= r.h + 0.001) {
+                const nx = Math.ceil(r.x * 100) / 100;
+                const ny = Math.ceil(r.y * 100) / 100;
+                if (nx + t.tw > r.x + r.w + 0.001 || ny + t.th > r.y + r.h + 0.001) continue;
+                if (nx < normMinX - 0.001 || ny < normMinY - 0.001 || nx + t.tw > normMaxX + 0.001 || ny + t.th > normMaxY + 0.001) {
+                  continue;
+                }
+                const shortSide = Math.min(r.w - t.tw, r.h - t.th);
+                if (!best || shortSide < best.score - 0.01) {
+                  best = { tIdx, rect: r, nw: t.tw, nh: t.th, rot: t.tRot, score: shortSide };
+                }
+              }
+            }
+          }
+        }
+        if (!best) return null;
+        const nx = Math.ceil(best.rect.x * 100) / 100;
+        const ny = Math.ceil(best.rect.y * 100) / 100;
+        moves.push({
+          tIdx: best.tIdx,
+          placed: { ...pp, x: nx, y: ny, w: best.nw, h: best.nh, rotated: best.rot },
+        });
+        freeByTarget[best.tIdx] = subtractRectFromFree(
+          freeByTarget[best.tIdx],
+          nx - gap,
+          ny - gap,
+          best.nw + gap * 2,
+          best.nh + gap * 2,
+        );
+      }
+      return { moves, freeByTarget };
+    };
+
+    let eliminated = true;
+    while (eliminated && allSheets.length > 1) {
+      eliminated = false;
+      for (let sIdx = allSheets.length - 1; sIdx >= 1; sIdx--) {
+        const src = allSheets[sIdx];
+        if (src.tightMarginBack) continue;
+        const targets = allSheets.slice(0, sIdx);
+        const plan =
+          tryRelocateParts(src, targets, "area") ??
+          tryRelocateParts(src, targets, "maxSide");
+        if (!plan) continue;
+        const touched = new Set<number>();
+        for (const m of plan.moves) {
+          targets[m.tIdx].placed.push(m.placed);
+          touched.add(m.tIdx);
+        }
+        for (const tIdx of touched) {
+          const sh = targets[tIdx];
+          const used = sh.placed.reduce((acc, p) => acc + p.w * p.h, 0);
+          const denom = sh.tightMarginBack ? rawArea : Math.max(1, usableW * usableH);
+          sh.usedArea = used;
+          sh.util = Math.min(1, used / denom);
+          sh.offcuts = plan.freeByTarget[tIdx]
+            .filter((r) => r.w >= minOffcut && r.h >= minOffcut && Math.min(r.w, r.h) >= 50)
+            .sort((a, b) => b.w * b.h - a.w * a.h)
+            .slice(0, 1)
+            .map((r) => ({ x: roundMm2(r.x), y: roundMm2(r.y), w: roundMm2(r.w), h: roundMm2(r.h) }));
+          if (!sh.strategy.includes("+grp-fill")) sh.strategy = `${sh.strategy}+grp-fill`;
+        }
+        allSheets.splice(sIdx, 1);
+        eliminated = true;
+        break;
+      }
+    }
+  }
+
+  // When Fit Toe Kicks is active, pack toe kicks ONLY into remaining free space on main sheets
+  // (never opening an extra sheet for toe kicks), honoring group order first.
+  if (capKicks && allSheets.length > 0 && deferredKickPools.some((p) => p.length > 0)) {
+    const sheetFree = allSheets.map((sh) =>
+      computeSheetFreeRects(sh, normMinX, normMinY, normMaxX, normMaxY, gap),
+    );
+    const sheetTouched = allSheets.map(() => false);
+    const tryPlaceKick = (orientDims: Item): { sIdx: number; rect: FreeRectLike; rot: boolean; score: number } | null => {
+      const canRot = allowRotGlobal && orientDims.canRotate;
+      let best: { sIdx: number; rect: FreeRectLike; rot: boolean; score: number } | null = null;
+      for (let sIdx = 0; sIdx < allSheets.length; sIdx++) {
+        const freeRects = sheetFree[sIdx];
+        if (freeRects.length === 0) continue;
+        for (const r of freeRects) {
+          const tries: { tw: number; th: number; tRot: boolean }[] = [{ tw: orientDims.w, th: orientDims.h, tRot: false }];
+          if (canRot && Math.abs(orientDims.w - orientDims.h) > 0.01) {
+            tries.push({ tw: orientDims.h, th: orientDims.w, tRot: true });
+          }
+          for (const t of tries) {
+            if (t.tw <= r.w + 0.001 && t.th <= r.h + 0.001) {
+              const nx = Math.ceil(r.x * 100) / 100;
+              const ny = Math.ceil(r.y * 100) / 100;
+              if (nx + t.tw > r.x + r.w + 0.001 || ny + t.th > r.y + r.h + 0.001) continue;
+              if (nx < normMinX - 0.001 || ny < normMinY - 0.001 || nx + t.tw > normMaxX + 0.001 || ny + t.th > normMaxY + 0.001) {
+                continue;
+              }
+              const shortSide = Math.min(r.w - t.tw, r.h - t.th);
+              if (!best || shortSide < best.score - 0.01) {
+                best = { sIdx, rect: r, rot: t.tRot, score: shortSide };
+              }
+            }
+          }
+        }
+      }
+      return best;
+    };
+
+    for (let bIdx = 0; bIdx < deferredKickPools.length; bIdx++) {
+      const kPool = deferredKickPools[bIdx];
+      if (kPool.length === 0) continue;
+      const orientedK = orientItemsForSheet(kPool, dims, bucketS);
+      const idxOrder = orientedK
+        .map((_, idx) => idx)
+        .sort((ia, ib) => orientedK[ib].w * orientedK[ib].h - orientedK[ia].w * orientedK[ia].h);
+      for (const li of idxOrder) {
+        const fit = tryPlaceKick(orientedK[li]);
+        if (!fit) {
+          allDeferred.push(kPool[li]);
+          continue;
+        }
+        const oIt = orientedK[li];
+        const nw = fit.rot ? oIt.h : oIt.w;
+        const nh = fit.rot ? oIt.w : oIt.h;
+        const nx = Math.ceil(fit.rect.x * 100) / 100;
+        const ny = Math.ceil(fit.rect.y * 100) / 100;
+        allSheets[fit.sIdx].placed.push({
+          part: oIt.part,
+          x: nx,
+          y: ny,
+          w: nw,
+          h: nh,
+          rotated: Boolean(oIt.baseRotated) !== fit.rot,
+        });
+        sheetFree[fit.sIdx] = subtractRectFromFree(sheetFree[fit.sIdx], nx - gap, ny - gap, nw + gap * 2, nh + gap * 2);
+        sheetTouched[fit.sIdx] = true;
+      }
+    }
+
+    for (let sIdx = 0; sIdx < allSheets.length; sIdx++) {
+      if (!sheetTouched[sIdx]) continue;
+      const sh = allSheets[sIdx];
+      const used = sh.placed.reduce((acc, p) => acc + p.w * p.h, 0);
+      const denom = sh.tightMarginBack ? rawArea : Math.max(1, usableW * usableH);
+      sh.usedArea = used;
+      sh.util = Math.min(1, used / denom);
+      sh.offcuts = sheetFree[sIdx]
+        .filter((r) => r.w >= minOffcut && r.h >= minOffcut && Math.min(r.w, r.h) >= 50)
+        .sort((a, b) => b.w * b.h - a.w * a.h)
+        .slice(0, 1)
+        .map((r) => ({ x: roundMm2(r.x), y: roundMm2(r.y), w: roundMm2(r.w), h: roundMm2(r.h) }));
+    }
+  } else if (capKicks) {
+    for (const kp of deferredKickPools) allDeferred.push(...kp);
+  }
+
+  allSheets.forEach((s, idx) => {
+    s.index = idx;
+  });
+  return { sheets: allSheets, unplaced: allUnplaced, deferred: allDeferred };
+}
+
+function unpadSheetsSlideGrooves(sheets: Sheet[], S: Settings): void {
+  const clr = S.partClearance || S.bitDiameter * 1.05;
+  if (!(clr > 0)) return;
+  for (const s of sheets) {
+    let touched = false;
+    for (const pp of s.placed) {
+      const trueW = pp.rotated ? pp.part.h : pp.part.w;
+      const trueH = pp.rotated ? pp.part.w : pp.part.h;
+      if (pp.w > trueW + 1e-4 || pp.h > trueH + 1e-4) {
+        pp.x += (pp.w - trueW) / 2;
+        pp.y += (pp.h - trueH) / 2;
+        pp.w = trueW;
+        pp.h = trueH;
+        touched = true;
+      }
+    }
+    if (touched) {
+      const SW = s.sheetW || S.sheetW;
+      const SH = s.sheetH || S.sheetH;
+      const denom = s.tightMarginBack
+        ? Math.max(1, SW * SH)
+        : (() => {
+            const u = usableSheetSize(SW, SH, S);
+            return Math.max(1, u.width * u.height);
+          })();
+      s.usedArea = s.placed.reduce((a, p) => a + p.w * p.h, 0);
+      s.util = Math.min(1, s.usedArea / denom);
+    }
+  }
+}
+
+function applyGroupNestingToMaterialGroup(
+  globalGroup: NestGroup,
+  plist: Part[],
+  rawItems: Item[],
+  key: string,
+  S: Settings,
+): NestGroup {
+  if (!hasMultipleNestGroups(plist)) return globalGroup;
+  const orderedBuckets = resolveOrderedGroupBuckets(rawItems, S);
+  if (orderedBuckets.length < 2) return globalGroup;
+
+  const totalByGroup = new Map<string, number>();
+  const placedRawQueue = new Map<string, string[]>();
+  for (const it of rawItems) {
+    if (isSpareToeKickPart(it.part)) continue;
+    const b = partGroupBucket(it.part);
+    totalByGroup.set(b.groupId, (totalByGroup.get(b.groupId) ?? 0) + 1);
+    const rk = `${it.part.cabName}|${it.part.name}|${it.part.w}|${it.part.h}`;
+    const q = placedRawQueue.get(rk);
+    if (q) q.push(b.groupId);
+    else placedRawQueue.set(rk, [b.groupId]);
+  }
+
+  const mapUnplacedPartsToGroups = (list: UnplacedPart[] | undefined): Map<string, number> => {
+    const counts = new Map<string, number>();
+    if (!list || list.length === 0) return counts;
+    const queues = new Map<string, string[]>();
+    for (const [k, v] of placedRawQueue.entries()) queues.set(k, v.slice());
+    for (const u of list) {
+      const rk = `${u.cabName}|${u.name}|${u.w}|${u.h}`;
+      const q = queues.get(rk);
+      const gid = q && q.length > 0 ? q.shift()! : UNGROUPED_NEST_KEY;
+      counts.set(gid, (counts.get(gid) ?? 0) + 1);
+    }
+    return counts;
+  };
+  const mapItemsToGroups = (items: Item[]): Map<string, number> => {
+    const counts = new Map<string, number>();
+    for (const it of items) {
+      const gid = partGroupBucket(it.part).groupId;
+      counts.set(gid, (counts.get(gid) ?? 0) + 1);
+    }
+    return counts;
+  };
+
+  const mode: GroupNestMode = S.groupNestMode ?? "group-priority";
+  const maxExtra = Math.max(0, Math.floor(S.groupNestMaxExtraSheets ?? 1));
+  const fitToeKicksActive = S.kickInNesting !== false && S.kickFitExistingSheets !== false;
+
+  // Global candidate (already computed cleanly)
+  const globalSheets = cloneSheetList(globalGroup.sheets);
+  stampSheetGroupNames(globalSheets, orderedBuckets);
+  const globalDeferredParts = globalGroup.deferredParts ? globalGroup.deferredParts.slice() : [];
+  const globalDeferredByGroup = mapUnplacedPartsToGroups(globalDeferredParts);
+  const globalMetrics = computeGroupCompletionMetrics(globalSheets, orderedBuckets, totalByGroup, globalDeferredByGroup);
+  const globalUtil = calcSheetsAvgUtil(globalSheets, S);
+
+  // Strict sequential candidate (Group Priority)
+  const seqRun = buildSequentialGroupLayout(rawItems, key, S, orderedBuckets, "strict-order");
+  unpadSheetsSlideGrooves(seqRun.sheets, S);
+  stampSheetGroupNames(seqRun.sheets, orderedBuckets);
+  const seqDeferredParts = toDeferredParts(seqRun.deferred);
+  const seqDeferredByGroup = mapItemsToGroups(seqRun.deferred);
+  const seqMetrics = computeGroupCompletionMetrics(seqRun.sheets, orderedBuckets, totalByGroup, seqDeferredByGroup);
+  const seqUtil = calcSheetsAvgUtil(seqRun.sheets, S);
+
+  const extraSheets = seqRun.sheets.length - globalSheets.length;
+
+  // Balanced candidate (respects maxExtra strictly)
+  let balancedSheets: Sheet[] = seqRun.sheets;
+  let balancedUnplacedCount = seqRun.unplaced.length;
+  let balancedDeferredParts: UnplacedPart[] = seqDeferredParts;
+  let balancedDeferredByGroup: Map<string, number> = seqDeferredByGroup;
+  let balancedKickCapSaved = seqDeferredParts.length > 0 ? Math.max(1, globalGroup.kickCapSheetsSaved ?? 1) : 0;
+  let balancedAppliedLayout: "sequential" | "balanced-tight" | "global" = "sequential";
+  let balancedLimitApplied = false;
+  if (extraSheets > maxExtra) {
+    const tightRun = buildSequentialGroupLayout(rawItems, key, S, orderedBuckets, "best-fit-tight");
+    unpadSheetsSlideGrooves(tightRun.sheets, S);
+    stampSheetGroupNames(tightRun.sheets, orderedBuckets);
+    if (tightRun.sheets.length - globalSheets.length <= maxExtra && tightRun.unplaced.length === 0) {
+      balancedSheets = tightRun.sheets;
+      balancedUnplacedCount = tightRun.unplaced.length;
+      balancedDeferredParts = toDeferredParts(tightRun.deferred);
+      balancedDeferredByGroup = mapItemsToGroups(tightRun.deferred);
+      balancedKickCapSaved = balancedDeferredParts.length > 0 ? Math.max(1, globalGroup.kickCapSheetsSaved ?? 1) : 0;
+      balancedAppliedLayout = "balanced-tight";
+      balancedLimitApplied = true;
+    } else {
+      balancedSheets = sortGlobalSheetsByEarliestGroup(cloneSheetList(globalSheets), orderedBuckets);
+      stampSheetGroupNames(balancedSheets, orderedBuckets);
+      balancedUnplacedCount = globalGroup.unplaced;
+      balancedDeferredParts = globalDeferredParts;
+      balancedDeferredByGroup = globalDeferredByGroup;
+      balancedKickCapSaved = globalGroup.kickCapSheetsSaved ?? 0;
+      balancedAppliedLayout = "global";
+      balancedLimitApplied = true;
+    }
+  }
+  const balancedUtil = calcSheetsAvgUtil(balancedSheets, S);
+  const balancedMetrics = computeGroupCompletionMetrics(balancedSheets, orderedBuckets, totalByGroup, balancedDeferredByGroup);
+
+  const expectedCount = rawItems.filter((it) => !isSpareToeKickPart(it.part)).length;
+  const countPlaced = (sheets: Sheet[]) =>
+    sheets.reduce((sum, sh) => sum + sh.placed.filter((p) => !isSpareToeKickPart(p.part)).length, 0);
+  const seqPlacedCount = countPlaced(seqRun.sheets);
+  const globalPlacedCount = countPlaced(globalSheets);
+  const balancedPlacedCount = countPlaced(balancedSheets);
+
+  const seqConservationOk =
+    seqPlacedCount + seqDeferredParts.length === expectedCount && seqRun.unplaced.length === 0;
+  const globalConservationOk =
+    globalPlacedCount + globalDeferredParts.length === expectedCount && globalGroup.unplaced === 0;
+  const balancedConservationOk =
+    balancedPlacedCount + balancedDeferredParts.length === expectedCount && balancedUnplacedCount === 0;
+
+  const seqKickCapSaved = seqDeferredParts.length > 0 ? Math.max(1, globalGroup.kickCapSheetsSaved ?? 1) : 0;
+  const globalKickCapSaved = globalGroup.kickCapSheetsSaved ?? 0;
+
+  const activeSheets =
+    mode === "min-sheets" ? globalSheets : mode === "balanced" ? balancedSheets : seqRun.sheets;
+  const activeUtil =
+    mode === "min-sheets" ? globalUtil : mode === "balanced" ? balancedUtil : seqUtil;
+  const activeLayout: "sequential" | "balanced-tight" | "global" =
+    mode === "min-sheets" ? "global" : mode === "balanced" ? balancedAppliedLayout : "sequential";
+  const activeMetrics =
+    mode === "min-sheets" ? globalMetrics : mode === "balanced" ? balancedMetrics : seqMetrics;
+  const activeDeferredParts =
+    mode === "min-sheets" ? globalDeferredParts : mode === "balanced" ? balancedDeferredParts : seqDeferredParts;
+  const activeKickCapSaved =
+    mode === "min-sheets" ? globalKickCapSaved : mode === "balanced" ? balancedKickCapSaved : seqKickCapSaved;
+  const activeUnplacedCount =
+    mode === "min-sheets" ? globalGroup.unplaced : mode === "balanced" ? balancedUnplacedCount : seqRun.unplaced.length;
+  const partConservationOk =
+    mode === "min-sheets" ? globalConservationOk : mode === "balanced" ? balancedConservationOk : seqConservationOk;
+  const activeStrategy =
+    mode === "min-sheets"
+      ? globalGroup.strategy
+      : mode === "balanced"
+        ? balancedAppliedLayout === "global"
+          ? `${globalGroup.strategy} · balanced`
+          : balancedAppliedLayout === "balanced-tight"
+            ? "group-balanced-tight"
+            : "group-priority"
+        : "group-priority";
+
+  const totalArea = activeSheets.reduce((sum, s) => sum + s.placed.reduce((pa, p) => pa + p.w * p.h, 0), 0);
+  const comparison: GroupNestComparison = {
+    sequentialSheets: seqRun.sheets.length,
+    globalSheets: globalSheets.length,
+    extraSheets,
+    sequentialUtil: seqUtil,
+    globalUtil,
+    selectedMode: mode,
+    appliedLayout: activeLayout,
+    maxExtraSheets: maxExtra,
+    balancedLimitApplied: mode === "balanced" ? balancedLimitApplied : false,
+    fitToeKicksActive,
+    sequentialDeferredCount: seqDeferredParts.length,
+    globalDeferredCount: globalDeferredParts.length,
+    activeDeferredCount: activeDeferredParts.length,
+    groupMetrics: activeMetrics,
+    sequentialGroupMetrics: seqMetrics,
+    globalGroupMetrics: globalMetrics,
+    candidateSheets: {
+      "group-priority": cloneSheetList(seqRun.sheets),
+      "min-sheets": cloneSheetList(globalSheets),
+      balanced: cloneSheetList(balancedSheets),
+    },
+    candidateUtils: {
+      "group-priority": seqUtil,
+      "min-sheets": globalUtil,
+      balanced: balancedUtil,
+    },
+    candidateStrategies: {
+      "group-priority": "group-priority",
+      "min-sheets": globalGroup.strategy,
+      balanced:
+        balancedAppliedLayout === "global"
+          ? `${globalGroup.strategy} · balanced`
+          : balancedAppliedLayout === "balanced-tight"
+            ? "group-balanced-tight"
+            : "group-priority",
+    },
+    candidateAppliedLayouts: {
+      "group-priority": "sequential",
+      "min-sheets": "global",
+      balanced: balancedAppliedLayout,
+    },
+    candidateGroupMetrics: {
+      "group-priority": seqMetrics,
+      "min-sheets": globalMetrics,
+      balanced: balancedMetrics,
+    },
+    candidateDeferredParts: {
+      "group-priority": seqDeferredParts,
+      "min-sheets": globalDeferredParts,
+      balanced: balancedDeferredParts,
+    },
+    candidateDeferredCounts: {
+      "group-priority": seqDeferredParts.length,
+      "min-sheets": globalDeferredParts.length,
+      balanced: balancedDeferredParts.length,
+    },
+    candidateKickCapSheetsSaved: {
+      "group-priority": seqKickCapSaved,
+      "min-sheets": globalKickCapSaved,
+      balanced: balancedKickCapSaved,
+    },
+    candidateUnplacedCounts: {
+      "group-priority": seqRun.unplaced.length,
+      "min-sheets": globalGroup.unplaced,
+      balanced: balancedUnplacedCount,
+    },
+    candidateConservationOk: {
+      "group-priority": seqConservationOk,
+      "min-sheets": globalConservationOk,
+      balanced: balancedConservationOk,
+    },
+    candidateBalancedLimitApplied: balancedLimitApplied,
+    partConservationOk,
+  };
+
+  return {
+    ...globalGroup,
+    sheets: activeSheets,
+    avgUtil: activeUtil,
+    totalArea,
+    unplaced: activeUnplacedCount,
+    deferredParts: activeDeferredParts,
+    kickCapSheetsSaved: activeKickCapSaved,
+    strategy: activeStrategy,
+    groupComparison: comparison,
+  };
+}
+
+/** Switches a material group instantaneously between precomputed candidate layouts before accepting. */
+export function applyGroupNestModeChoice(group: NestGroup, mode: GroupNestMode): NestGroup {
+  const cmp = group.groupComparison;
+  const candSheets = cmp?.candidateSheets?.[mode];
+  if (!cmp || !candSheets) return group;
+  const sheets = cloneSheetList(candSheets);
+  const avgUtil = cmp.candidateUtils?.[mode] ?? group.avgUtil;
+  const strategy = cmp.candidateStrategies?.[mode] ?? group.strategy;
+  const appliedLayout = cmp.candidateAppliedLayouts?.[mode] ?? "sequential";
+  const deferredParts = cmp.candidateDeferredParts?.[mode] ?? group.deferredParts ?? [];
+  const deferredCount = cmp.candidateDeferredCounts?.[mode] ?? deferredParts.length;
+  const kickCapSheetsSaved = cmp.candidateKickCapSheetsSaved?.[mode] ?? group.kickCapSheetsSaved ?? 0;
+  const unplaced = cmp.candidateUnplacedCounts?.[mode] ?? group.unplaced;
+  const partConservationOk = cmp.candidateConservationOk?.[mode] ?? cmp.partConservationOk;
+  const totalArea = sheets.reduce((sum, s) => sum + s.placed.reduce((pa, p) => pa + p.w * p.h, 0), 0);
+  const groupMetrics =
+    cmp.candidateGroupMetrics?.[mode] ??
+    (mode === "min-sheets"
+      ? cmp.globalGroupMetrics
+      : mode === "group-priority"
+        ? cmp.sequentialGroupMetrics
+        : (() => {
+            const sourceMetrics =
+              appliedLayout === "global" ? cmp.globalGroupMetrics : cmp.sequentialGroupMetrics;
+            const buckets = sourceMetrics.map((m) => ({ groupId: m.groupId, groupName: m.groupName }));
+            const totals = new Map<string, number>(sourceMetrics.map((m) => [m.groupId, m.totalParts]));
+            const deferredByGroup = new Map<string, number>();
+            for (const m of sourceMetrics) {
+              if ((m.deferredParts ?? 0) > 0) deferredByGroup.set(m.groupId, m.deferredParts!);
+            }
+            return computeGroupCompletionMetrics(sheets, buckets, totals, deferredByGroup);
+          })());
+  return {
+    ...group,
+    sheets,
+    avgUtil,
+    totalArea,
+    unplaced,
+    deferredParts,
+    kickCapSheetsSaved,
+    strategy,
+    groupComparison: {
+      ...cmp,
+      selectedMode: mode,
+      appliedLayout,
+      activeDeferredCount: deferredCount,
+      partConservationOk,
+      balancedLimitApplied: mode === "balanced" ? Boolean(cmp.candidateBalancedLimitApplied) : false,
+      groupMetrics,
+    },
+  };
+}
+
+/** Strips large duplicate candidate sheet arrays before saving snapshot metadata to localStorage. */
+export function stripGroupComparisonCandidates(groups: NestGroup[]): NestGroup[] {
+  return groups.map((g) => {
+    if (!g.groupComparison?.candidateSheets) return g;
+    return {
+      ...g,
+      groupComparison: {
+        ...g.groupComparison,
+        candidateSheets: undefined,
+      },
+    };
+  });
 }
 
 interface Item {
@@ -2684,6 +3993,51 @@ function noValidNestGroup(items: Item[], key: string, S: Settings): NestGroup {
 
 function nestGroupSync(items: Item[], key: string, S: Settings): NestGroup {
   const { width: SW, height: SH } = usableSheetSize(S.sheetW, S.sheetH, S);
+  const { normalItems, tightBackItems } = partitionTightBackItems(items, SW, SH, S.sheetW, S.sheetH, S);
+  if (tightBackItems.length > 0) {
+    const [mat, thk, mid] = key.split("@");
+    const { sheets: tightSheets, remainingNormal } = buildTightBackSheets(
+      tightBackItems,
+      normalItems,
+      0,
+      key,
+      S.sheetW,
+      S.sheetH,
+      S,
+    );
+    const baseGroup =
+      remainingNormal.length > 0
+        ? nestGroupSync(remainingNormal, key, S)
+        : {
+            key,
+            material: mat as PartMaterial,
+            matId: mid && mid !== "def" ? mid : null,
+            thickness: parseFloat(thk),
+            sheets: [] as Sheet[],
+            partCount: 0,
+            totalArea: 0,
+            avgUtil: 0,
+            unplaced: 0,
+            unplacedParts: [] as UnplacedPart[],
+            strategy: "tight-margin-back",
+          };
+    const reindexedTight = tightSheets.map((s, idx) => ({ ...s, index: baseGroup.sheets.length + idx }));
+    const sheets = [...baseGroup.sheets, ...reindexedTight];
+    const totalArea = items.reduce((a, i) => a + i.w * i.h, 0);
+    const packedExtra = tightSheets.some((s) => s.placed.length > 1);
+    return {
+      ...baseGroup,
+      sheets,
+      partCount: items.length,
+      totalArea,
+      avgUtil: sheets.length ? sheets.reduce((a, s) => a + s.util, 0) / sheets.length : 0,
+      strategy: baseGroup.sheets.length
+        ? `${baseGroup.strategy}+tight-back`
+        : packedExtra
+          ? "tight-margin-back+packed"
+          : "tight-margin-back",
+    };
+  }
   const clr = S.partClearance || S.bitDiameter * 1.05;
   // Clearance separates adjacent parts, but should not also be required at the
   // outside of a sheet. The displayed cut geometry is validated against SW/SH.
@@ -3613,6 +4967,7 @@ export function nestParts(parts: Part[], S: Settings): NestGroup[] {
       if (!g.strategy.endsWith("]")) g.strategy = `${g.strategy} [${g.clampAxis}]`;
     }
     g = unpadGroupSlideGrooves(finalizeGroupWithOffcuts(g, offcutSheets, rawItems), S);
+    g = applyGroupNestingToMaterialGroup(g, plist, rawItems, key, S);
     optimizeGroupPolygonInterlock(g, S);
     g = fillQarnawiSpareToeKicks(g, S);
     g.sheets.forEach((s) => normalizeSheetDrawerGrooves(s, S.nestFrom));
@@ -4456,7 +5811,7 @@ export function computeSafeWholeSheetShift(
  * 4. Tight fit: >= 10mm Bottom/Left if possible, otherwise exact minEdge (bit Ø + 0.01mm) on all edges.
  */
 function optimizeSheetBottomLeftMargin(sheet: Sheet, S: Settings) {
-  if (!sheet.placed.length) return;
+  if (!sheet.placed.length || sheet.tightMarginBack) return;
   const W = sheet.sheetW || S.sheetW;
   const H = sheet.sheetH || S.sheetH;
   const bitSafe =
@@ -5473,6 +6828,7 @@ export async function runNesting(
     }
 
     let g = chosenPack!.group;
+    g = applyGroupNestingToMaterialGroup(g, plist, chosenPack!.rawItems, key, S);
     optimizeGroupPolygonInterlock(g, S);
     g = fillQarnawiSpareToeKicks(g, S);
     g.sheets.forEach((s) => normalizeSheetDrawerGrooves(s, S.nestFrom));
@@ -5510,6 +6866,50 @@ async function nestGroupBudget(
   const started = Date.now();
   const budgetMs = budgetOverrideMs ?? Math.max(300, S.timeBudget * 1000);
   const { width: SW, height: SH } = usableSheetSize(S.sheetW, S.sheetH, S);
+  const { normalItems, tightBackItems } = partitionTightBackItems(itemsIn, SW, SH, S.sheetW, S.sheetH, S);
+  if (tightBackItems.length > 0) {
+    const [mat, thk, mid] = key.split("@");
+    const { sheets: tightSheets, remainingNormal } = buildTightBackSheets(
+      tightBackItems,
+      normalItems,
+      0,
+      key,
+      S.sheetW,
+      S.sheetH,
+      S,
+    );
+    const baseGroup =
+      remainingNormal.length > 0
+        ? await nestGroupBudget(remainingNormal, key, S, shouldStop, onStrategy, budgetOverrideMs)
+        : {
+            key,
+            material: mat as PartMaterial,
+            matId: mid && mid !== "def" ? mid : null,
+            thickness: parseFloat(thk),
+            sheets: [] as Sheet[],
+            partCount: 0,
+            totalArea: 0,
+            avgUtil: 0,
+            unplaced: 0,
+            unplacedParts: [] as UnplacedPart[],
+            strategy: "tight-margin-back",
+          };
+    const reindexedTight = tightSheets.map((s, idx) => ({ ...s, index: baseGroup.sheets.length + idx }));
+    const sheets = [...baseGroup.sheets, ...reindexedTight];
+    const packedExtra = tightSheets.some((s) => s.placed.length > 1);
+    return {
+      ...baseGroup,
+      sheets,
+      partCount: itemsIn.length,
+      totalArea: itemsIn.reduce((a, i) => a + i.w * i.h, 0),
+      avgUtil: sheets.length ? sheets.reduce((a, s) => a + s.util, 0) / sheets.length : 0,
+      strategy: baseGroup.sheets.length
+        ? `${baseGroup.strategy}+tight-back`
+        : packedExtra
+          ? "tight-margin-back+packed"
+          : "tight-margin-back",
+    };
+  }
   const clr = S.partClearance || S.bitDiameter * 1.05;
   const packW = SW + clr;
   const packH = SH + clr;
@@ -5942,59 +7342,24 @@ export function minCutBitSpacing(bitDiameter?: number, clearance?: number): numb
 export function evaluateSheetPlacements(
   sheet: Sheet,
   S: Settings,
-): { collidingIndices: Set<number>; outOfBoundsIndices: Set<number> } {
-  const SW = sheet.sheetW || S.sheetW;
-  const SH = sheet.sheetH || S.sheetH;
+): {
+  collidingIndices: Set<number>;
+  outOfBoundsIndices: Set<number>;
+  tightMarginIndices: Set<number>;
+} {
   const cutParams = resolveSheetCutParams(sheet, S);
-  const baseMargin = S.sheetMargin ?? 0;
-  const effMargin = cutParams.marginMm;
-  const minGap = minCutBitSpacing(cutParams.bitMm, cutParams.gapMm);
-  const collidingIndices = new Set<number>();
-  const outOfBoundsIndices = new Set<number>();
-  const EPS = 0.05;
-  const clrSep = minGap > 0 ? Math.max(0, minGap - 0.001) : -0.001;
-
-  for (let i = 0; i < sheet.placed.length; i++) {
-    const a = sheet.placed[i];
-    const isPolyA = isNonRectPolygonPart(a.part);
-    const polyA = isPolyA ? placedPolyPoints(a) : null;
-    if (polyA) {
-      const ba = polyBounds(polyA);
-      const bl = baseMargin + ba.minX;
-      const bb = baseMargin + ba.minY;
-      const br = baseMargin + ba.maxX;
-      const bt = baseMargin + ba.maxY;
-      if (bl < effMargin - EPS || bb < effMargin - EPS || br > SW - effMargin + EPS || bt > SH - effMargin + EPS) {
-        outOfBoundsIndices.add(i);
-      }
-    } else {
-      const bl = baseMargin + a.x;
-      const bb = baseMargin + a.y;
-      if (bl < effMargin - EPS || bb < effMargin - EPS || bl + a.w > SW - effMargin + EPS || bb + a.h > SH - effMargin + EPS) {
-        outOfBoundsIndices.add(i);
-      }
-    }
-    for (let j = i + 1; j < sheet.placed.length; j++) {
-      const b = sheet.placed[j];
-      const aabbOverlap =
-        a.x + a.w + clrSep > b.x &&
-        b.x + b.w + clrSep > a.x &&
-        a.y + a.h + clrSep > b.y &&
-        b.y + b.h + clrSep > a.y;
-      if (!aabbOverlap) continue;
-      const isPolyB = isNonRectPolygonPart(b.part);
-      if (isPolyA || isPolyB) {
-        const ptsA = polyA ?? placedPolyPoints(a);
-        const ptsB = placedPolyPoints(b);
-        if (polygonsClear(ptsA, ptsB, Math.max(0, clrSep), undefined, undefined, 0.001)) {
-          continue;
-        }
-      }
-      collidingIndices.add(i);
-      collidingIndices.add(j);
-    }
-  }
-  return { collidingIndices, outOfBoundsIndices };
+  const audit = auditSheetPlacementsDetailed(sheet, {
+    margin: Math.max(0, S.sheetMargin ?? 0),
+    clearance: cutParams.gapMm,
+    origin: S.cncSimulation?.origin ?? "bottom-left",
+    clampAxis: S.nestDirection === "Y" ? "Y" : "X",
+    bitDiameter: cutParams.bitMm,
+  });
+  return {
+    collidingIndices: audit.collidingIndices,
+    outOfBoundsIndices: audit.outOfBoundsIndices,
+    tightMarginIndices: audit.tightMarginIndices,
+  };
 }
 
 export function snapPlacementPosition(
@@ -6074,12 +7439,26 @@ export interface PartPlacementConflict {
   reasons: string[];
 }
 
+export interface TightMarginWarning {
+  partIndex: number;
+  partName: string;
+  edgeClearanceMm: { left: number; right: number; bottom: number; top: number };
+  requiredMarginMm: { left: number; right: number; bottom: number; top: number };
+  shortfallMm: { left: number; right: number; bottom: number; top: number };
+  minClearanceMm: number;
+  message: string;
+}
+
 export interface SheetPlacementAudit {
   conflictsByIndex: Map<number, PartPlacementConflict>;
   conflictingIndices: number[];
   outOfBoundsIndices: Set<number>;
   collidingIndices: Set<number>;
   totalConflicts: number;
+  tightMarginIndices: Set<number>;
+  tightMarginByIndex: Map<number, TightMarginWarning>;
+  tightMarginCount: number;
+  hasTightMarginWarning: boolean;
   isValid: boolean;
   margins: { left: number; right: number; bottom: number; top: number };
 }
@@ -6113,6 +7492,8 @@ export function auditSheetPlacementsDetailed(
 
   const outOfBoundsIndices = new Set<number>();
   const collidingIndices = new Set<number>();
+  const tightMarginIndices = new Set<number>();
+  const tightMarginByIndex = new Map<number, TightMarginWarning>();
   const overhangByIdx = new Map<number, { left: number; right: number; bottom: number; top: number }>();
   const collisionsByIdx = new Map<number, { partIndex: number; partName: string; overlapMm: number }[]>();
 
@@ -6140,13 +7521,51 @@ export function auditSheetPlacementsDetailed(
     const overT = bt > SH - margins.top + EPS ? bt - (SH - margins.top) : 0;
 
     if (overL > 0 || overB > 0 || overR > 0 || overT > 0) {
-      outOfBoundsIndices.add(i);
-      overhangByIdx.set(i, {
-        left: Math.round(overL * 10) / 10,
-        right: Math.round(overR * 10) / 10,
-        bottom: Math.round(overB * 10) / 10,
-        top: Math.round(overT * 10) / 10,
-      });
+      const fitsRawSheet = bl >= -EPS && bb >= -EPS && br <= SW + EPS && bt <= SH + EPS;
+      if (fitsRawSheet && isBackPanelPart(a.part)) {
+        const edgeClearanceMm = {
+          left: Math.max(0, roundMm2(bl)),
+          right: Math.max(0, roundMm2(SW - br)),
+          bottom: Math.max(0, roundMm2(bb)),
+          top: Math.max(0, roundMm2(SH - bt)),
+        };
+        const shortfallMm = {
+          left: Math.round(overL * 10) / 10,
+          right: Math.round(overR * 10) / 10,
+          bottom: Math.round(overB * 10) / 10,
+          top: Math.round(overT * 10) / 10,
+        };
+        const minClearanceMm = Math.min(
+          edgeClearanceMm.left,
+          edgeClearanceMm.right,
+          edgeClearanceMm.bottom,
+          edgeClearanceMm.top,
+        );
+        const edgeNotes: string[] = [];
+        if (overL > 0) edgeNotes.push(`L ${fmtMm(edgeClearanceMm.left)}mm`);
+        if (overR > 0) edgeNotes.push(`R ${fmtMm(edgeClearanceMm.right)}mm`);
+        if (overB > 0) edgeNotes.push(`B ${fmtMm(edgeClearanceMm.bottom)}mm`);
+        if (overT > 0) edgeNotes.push(`T ${fmtMm(edgeClearanceMm.top)}mm`);
+        const reqMax = Math.max(margins.left, margins.right, margins.bottom, margins.top);
+        tightMarginIndices.add(i);
+        tightMarginByIndex.set(i, {
+          partIndex: i,
+          partName: a.part.name,
+          edgeClearanceMm,
+          requiredMarginMm: margins,
+          shortfallMm,
+          minClearanceMm,
+          message: `Reduced margin on "${a.part.name}" (${edgeNotes.join(" · ")} vs ${fmtMm(reqMax)}mm margin) — fits raw sheet, verify clamps before cutting.`,
+        });
+      } else {
+        outOfBoundsIndices.add(i);
+        overhangByIdx.set(i, {
+          left: Math.round(overL * 10) / 10,
+          right: Math.round(overR * 10) / 10,
+          bottom: Math.round(overB * 10) / 10,
+          top: Math.round(overT * 10) / 10,
+        });
+      }
     }
   }
 
@@ -6233,6 +7652,10 @@ export function auditSheetPlacementsDetailed(
     outOfBoundsIndices,
     collidingIndices,
     totalConflicts: conflictingIndices.length,
+    tightMarginIndices,
+    tightMarginByIndex,
+    tightMarginCount: tightMarginIndices.size,
+    hasTightMarginWarning: tightMarginIndices.size > 0,
     isValid: conflictingIndices.length === 0,
     margins,
   };

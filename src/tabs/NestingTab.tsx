@@ -8,7 +8,7 @@ import { gapForCutBit, partMatName, plyMaterialById, uid } from "../lib/defaults
 import { resolveJobTooling } from "../lib/atcTools";
 import { emitToast } from "../lib/toast";
 import { buildSwapPlacementUpdate, consumeSavedRemnant, DEFAULT_REMNANT_MIN_H, DEFAULT_REMNANT_MIN_W, filterSavedRemnants, findSwapCandidate, mergeDetectedRemnants, remnantLabelsHtml, remnantQtyOf } from "../lib/workshopSpeed";
-import { NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, NEST_SHIFT_HEADROOM_MM, applyManualPlacementsToGroups, auditSheetPlacementsDetailed, autoSpaceSheetPlacements, canonicalNestableParts, computeSafeWholeSheetShift, computeSheetShiftSlack, effectiveMaxSheets, effectiveRotDeg, evaluateSheetPlacements, filterNestGroupsByMaterial, formatSheetBitReason, isCncPlacementLocked, isNonRectPolygonPart, isSpareToeKickFillEnabled, isSpareToeKickPart, offsetPolygonOutward, planLargestPartBottomLeft, resolveSheetCutParams, resolveSheetTargetSpacing, resolveSpareToeKickWidthMm, roundMm2, runNesting, nestingPartKey, nestingPartsSig, nestingSettingsSig, nestingMaterialGroupKey, partColor, placedDisplayOutline, placedFeaturePoint, grainAxisOnSheet, primeNestCache, solveManualMoveWithPush, verifyNestConservation, weightedGroupsAvgUtil, type NestGroup, type NestRunProgress, type PlacedPart, type PushedNeighborMove, type RotDeg, type Sheet } from "../lib/nesting";
+import { NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, NEST_SHIFT_HEADROOM_MM, applyGroupNestModeChoice, applyManualPlacementsToGroups, auditSheetPlacementsDetailed, autoSpaceSheetPlacements, canonicalNestableParts, computeSafeWholeSheetShift, computeSheetShiftSlack, effectiveMaxSheets, effectiveRotDeg, evaluateSheetPlacements, filterNestGroupsByMaterial, formatSheetBitReason, isCncPlacementLocked, isNonRectPolygonPart, isSpareToeKickFillEnabled, isSpareToeKickPart, offsetPolygonOutward, planLargestPartBottomLeft, resolveSheetCutParams, resolveSheetTargetSpacing, resolveSpareToeKickWidthMm, roundMm2, runNesting, stripGroupComparisonCandidates, nestingPartKey, nestingPartsSig, nestingSettingsSig, nestingMaterialGroupKey, partColor, placedDisplayOutline, placedFeaturePoint, grainAxisOnSheet, primeNestCache, solveManualMoveWithPush, verifyNestConservation, weightedGroupsAvgUtil, type GroupNestMode, type NestGroup, type NestRunProgress, type PlacedPart, type PushedNeighborMove, type RotDeg, type Sheet } from "../lib/nesting";
 import { partCanonicalKey } from "../lib/camEngine";
 import { clearSavedNesting, getSavedNesting, hydrateSavedNesting, saveNestingSnapshot, type SavedNestingSnapshot } from "../lib/savedNesting";
 import { buildCabinetCutStatusSummaries, buildRenestPlan, computeCutSheetDiff, emptyCutSheetState, filterGroupsForExport, filterManualPlacementsForFrozenSheets, hasPendingCutStageChanges, isFrozenPlacedPartKey, isReplacementPart, isSheetFrozen, isSheetKeyCut, isSheetKeyFrozen, mergeFrozenWithUncutGroups, normalizeCutSheetState, sheetKeyOf, skipNestSignature, toggleStagedCutSheet } from "../lib/cutSheets";
@@ -108,7 +108,15 @@ export function NestingTab({
   );
   const partsSig = useMemo(() => nestingPartsSig(nestableParts), [nestableParts]);
   const currentSkipSig = useMemo(() => skipNestSignature(skipNest), [skipNest]);
-  const nestSettingsSig = useMemo(() => nestingSettingsSig(settings), [settings]);
+  const groupNestOrderIds = useMemo(
+    () => getCabinetGroups(project).map((g) => g.id),
+    [project],
+  );
+  const effectiveNestSettings = useMemo<Settings>(
+    () => (groupNestOrderIds.length > 0 ? { ...settings, groupNestOrderIds } : settings),
+    [settings, groupNestOrderIds],
+  );
+  const nestSettingsSig = useMemo(() => nestingSettingsSig(effectiveNestSettings), [effectiveNestSettings]);
   const [savedSnap, setSavedSnap] = useState<SavedNestingSnapshot | null>(() => getSavedNesting(savedNestingScope));
   const [prog, setProg] = useState<NestRunProgress>(() => {
     const initial = getSavedNesting(savedNestingScope);
@@ -391,6 +399,7 @@ export function NestingTab({
           clearance: cp.gapMm,
           origin,
           clampAxis,
+          bitDiameter: cp.bitMm,
         });
         if (!audit.isValid) {
           return `DXF export blocked: Sheet #${s.index + 1} (${g.material.toUpperCase()} ${g.thickness}mm) has ${audit.totalConflicts} red part${audit.totalConflicts === 1 ? "" : "s"} outside margins or overlapping.`;
@@ -398,6 +407,27 @@ export function NestingTab({
       }
     }
     return null;
+  };
+
+  const countTightMarginSheets = (targetGroups: NestGroup[]): number => {
+    const origin = settings.cncSimulation?.origin ?? "bottom-left";
+    const margin = Math.max(0, settings.sheetMargin ?? 0);
+    let count = 0;
+    for (const g of targetGroups) {
+      const clampAxis = g.clampAxis ?? (settings.nestDirection === "Y" ? "Y" : "X");
+      for (const s of g.sheets) {
+        const cp = resolveSheetCutParams(s, settings);
+        const audit = auditSheetPlacementsDetailed(s, {
+          margin,
+          clearance: cp.gapMm,
+          origin,
+          clampAxis,
+          bitDiameter: cp.bitMm,
+        });
+        if (audit.hasTightMarginWarning) count++;
+      }
+    }
+    return count;
   };
 
   const exportDxf = (labels: boolean, sourceGroups: NestGroup[] = prog.groups) => {
@@ -416,6 +446,7 @@ export function NestingTab({
         setProg((p) => ({ ...p, phase: redErr }));
         return 0;
       }
+      const tightCount = countTightMarginSheets(filteredGroups);
       for (const g of filteredGroups) {
         const refs = g.sheets.map((sheet) => ({ key: g.key, sheet }));
         if (!refs.length) continue;
@@ -426,6 +457,9 @@ export function NestingTab({
           downloadRaw(`${safeMat}${suffix}${labels ? "" : "_nolabel"}.dxf`, dxf);
           n++;
         }
+      }
+      if (tightCount > 0) {
+        emitToast(`Exported ${n} DXF file(s) — ${tightCount} back sheet(s) use reduced edge margin. Verify clamps before cutting.`, "warn");
       }
       return n;
     }
@@ -438,6 +472,10 @@ export function NestingTab({
       emitToast(redErr, "err");
       setProg((p) => ({ ...p, phase: redErr }));
       return 0;
+    }
+    const tightCount = countTightMarginSheets(groupsToAudit);
+    if (tightCount > 0) {
+      emitToast(`Note: ${tightCount} back sheet(s) use reduced edge margin. Verify clamps before cutting.`, "warn");
     }
     const defs = dxfFileDefs(settings);
     // one-material mode → export ONLY that material's file. Plywood AND
@@ -453,7 +491,7 @@ export function NestingTab({
             return true;
           });
     defsToExport.forEach((d) => {
-      const dxf = buildDxf(cabinets, settings, d.material, labelCfg, grain, d.matId, panels, rotation, skipNest, sizeOverride, safeManualPlacements, cutListOverrides, project?.cabinetGroups);
+      const dxf = buildDxf(cabinets, effectiveNestSettings, d.material, labelCfg, grain, d.matId, panels, rotation, skipNest, sizeOverride, safeManualPlacements, cutListOverrides, project?.cabinetGroups);
       if (dxf.includes("LINE")) {
         downloadRaw(`${d.filename}${labels ? "" : "_nolabel"}.dxf`, dxf);
         n++;
@@ -464,8 +502,9 @@ export function NestingTab({
 
   const persistSnapshot = (nextGroups: NestGroup[], runPartsSig: string, runSettingsSig: string, runMatKey: string, runSkipSig = currentSkipSig) => {
     if (!nextGroups.length) return;
+    const strippedGroups = stripGroupComparisonCandidates(nextGroups);
     const snap: SavedNestingSnapshot = {
-      groups: nextGroups,
+      groups: strippedGroups,
       partsSig: runPartsSig,
       settingsSig: runSettingsSig,
       matKey: runMatKey,
@@ -527,7 +566,9 @@ export function NestingTab({
   };
 
   const start = (mode: Mode = "none", commitCutSheets = true, preserveFrozenOnly = false, settingsOverride?: Settings) => {
-    const activeSettings = settingsOverride ?? settings;
+    const activeSettings = settingsOverride
+      ? (groupNestOrderIds.length > 0 ? { ...settingsOverride, groupNestOrderIds } : settingsOverride)
+      : effectiveNestSettings;
     if (workerRef.current) {
       workerRef.current.terminate();
       workerRef.current = null;
@@ -559,7 +600,7 @@ export function NestingTab({
     const runParts = plan ? plan.partsToNest : uncutNestableParts;
     const frozenToMerge = plan ? plan.nextFrozenSheets : [];
     const runPartsSig = partsSig;
-    const runSettingsSig = settingsOverride ? nestingSettingsSig(settingsOverride) : nestSettingsSig;
+    const runSettingsSig = nestingSettingsSig(activeSettings);
     const runMatKey = "all";
 
     if (plan && runParts.length === 0) {
@@ -818,10 +859,10 @@ export function NestingTab({
     emitToast(`Re-nesting ${label} (${thk}mm)…`, "ok");
     try {
       const nextForGroup = partsToRun.length > 0
-        ? await runNesting(partsToRun, settings, () => {}, () => false)
+        ? await runNesting(partsToRun, effectiveNestSettings, () => {}, () => false)
         : [];
       const mergedTarget = frozenForGroup.length > 0
-        ? mergeFrozenWithUncutGroups(frozenForGroup, nextForGroup, settings)
+        ? mergeFrozenWithUncutGroups(frozenForGroup, nextForGroup, effectiveNestSettings)
         : nextForGroup;
       const updated = prog.groups.flatMap((g) => (g.key === targetGroupKey ? mergedTarget : [g]));
       // If group didn't exist in previous state (unlikely), append it
@@ -842,6 +883,46 @@ export function NestingTab({
     } finally {
       setSingleMatRunning(null);
     }
+  };
+  const handlePreviewGroupNestMode = (targetGroupKey: string, nextMode: GroupNestMode) => {
+    const target = prog.groups.find((g) => g.key === targetGroupKey);
+    if (target?.groupComparison?.candidateSheets?.[nextMode]) {
+      const updated = prog.groups.map((g) => (g.key === targetGroupKey ? applyGroupNestModeChoice(g, nextMode) : g));
+      setProg((p) => ({ ...p, groups: updated }));
+      const modeLabel =
+        nextMode === "group-priority"
+          ? "Group Priority"
+          : nextMode === "balanced"
+            ? "Balanced"
+            : "Minimum Sheets";
+      emitToast(`Previewing ${modeLabel} — click Accept Layout to save.`, "ok");
+      return;
+    }
+    if (setSettings) {
+      const nextSettings: Settings = { ...settings, groupNestMode: nextMode };
+      setSettings(nextSettings);
+      start("none", true, false, nextSettings);
+    }
+  };
+  const handleAcceptGroupNestLayout = (targetGroupKey: string) => {
+    const target = prog.groups.find((g) => g.key === targetGroupKey);
+    const chosenMode = target?.groupComparison?.selectedMode ?? settings.groupNestMode ?? "group-priority";
+    const nextSettings: Settings = {
+      ...effectiveNestSettings,
+      groupNestMode: chosenMode,
+    };
+    const nextSig = nestingSettingsSig(nextSettings);
+    if (setSettings && settings.groupNestMode !== chosenMode) {
+      setSettings({ ...settings, groupNestMode: chosenMode });
+    }
+    persistSnapshot(prog.groups, partsSig, nextSig, matSelEff);
+    const modeLabel =
+      chosenMode === "group-priority"
+        ? "Group Priority"
+        : chosenMode === "balanced"
+          ? "Balanced"
+          : "Minimum Sheets";
+    emitToast(`Accepted ${modeLabel} layout (${target?.sheets.length ?? 0} sheets).`, "ok");
   };
   const manualEntries = Object.values(manualSheetPlacements);
   const manualCount = manualEntries.length;
@@ -1304,6 +1385,7 @@ export function NestingTab({
     }
     const origin = settings.cncSimulation?.origin ?? "bottom-left";
     const margin = Math.max(0, settings.sheetMargin ?? 0);
+    let tightMarginCount = 0;
     for (const ref of refsToExport) {
       const grp = groups.find((g) => g.key === ref.key);
       const cp = resolveSheetCutParams(ref.sheet, settings);
@@ -1312,6 +1394,7 @@ export function NestingTab({
         clearance: cp.gapMm,
         origin,
         clampAxis: grp?.clampAxis ?? (settings.nestDirection === "Y" ? "Y" : "X"),
+        bitDiameter: cp.bitMm,
       });
       if (!audit.isValid) {
         const msg = `DXF export blocked: Sheet #${ref.sheet.index + 1} has ${audit.totalConflicts} red part${audit.totalConflicts === 1 ? "" : "s"} outside margins or overlapping.`;
@@ -1319,10 +1402,14 @@ export function NestingTab({
         setProg((p) => ({ ...p, phase: msg }));
         return;
       }
+      if (audit.hasTightMarginWarning) tightMarginCount++;
     }
     const labelCfg = labels ? (settings.dxfLabelOptions ?? true) : false;
     const dxf = buildDxfFromSheets(refsToExport, settings, labelCfg);
     downloadRaw(`nested_selected${labels ? "" : "_nolabel"}.dxf`, dxf);
+    if (tightMarginCount > 0) {
+      emitToast(`Exported ${refsToExport.length} sheet(s) — ${tightMarginCount} back sheet(s) use reduced edge margin. Verify clamps before cutting.`, "warn");
+    }
     setProg((p) => ({ ...p, phase: `Exported ${refsToExport.length} selected sheet(s) to DXF${labels ? "" : " (no labels)"}.` }));
   };
 
@@ -2571,6 +2658,53 @@ export function NestingTab({
                   />
                   Rotate Non-Grain{rotLockedNonGrain > 0 && !settings.ignoreNoRotate ? ` (${rotLockedNonGrain} locked)` : ""}
                 </label>
+
+                <label
+                  className={`inline-flex items-center gap-1.5 rounded-[5px] border px-2.5 py-1 text-[11.5px] transition-colors ${
+                    (settings.groupNestMode ?? "group-priority") === "group-priority"
+                      ? "border-indigo-500/45 bg-indigo-50/80 text-indigo-900 dark:border-indigo-400/35 dark:bg-indigo-400/12 dark:text-indigo-100"
+                      : (settings.groupNestMode ?? "group-priority") === "balanced"
+                        ? "border-sky-500/45 bg-sky-50/80 text-sky-900 dark:border-sky-400/35 dark:bg-sky-400/12 dark:text-sky-100"
+                        : "border-slate-200 dark:border-white/[0.08] bg-white dark:bg-ink-900/60 text-ink-200"
+                  }`}
+                  title="Group Priority finishes Group 1 then pulls Group 2, 3... into leftover space. Balanced caps extra sheets vs global optimization. Minimum Sheets minimizes total sheet count."
+                >
+                  <span className="font-medium whitespace-nowrap">Group Nest</span>
+                  <select
+                    className="inp !w-auto !py-0.5 !px-1.5 text-[11px] font-medium"
+                    value={settings.groupNestMode ?? "group-priority"}
+                    onChange={(e) => {
+                      const nextMode = e.target.value as GroupNestMode;
+                      setSettings({ ...settings, groupNestMode: nextMode });
+                    }}
+                  >
+                    <option value="group-priority">Group Priority</option>
+                    <option value="balanced">Balanced</option>
+                    <option value="min-sheets">Minimum Sheets</option>
+                  </select>
+                </label>
+
+                {(settings.groupNestMode ?? "group-priority") === "balanced" && (
+                  <label
+                    className="inline-flex items-center gap-1.5 rounded-[5px] border border-sky-500/40 bg-sky-50/60 dark:bg-sky-400/10 px-2 py-1 text-[11px] text-ink-200"
+                    title="Maximum additional sheets allowed above Minimum Sheets global nesting"
+                  >
+                    <span className="whitespace-nowrap font-medium">Max extra</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={10}
+                      step={1}
+                      className="inp !w-12 !py-0.5 !px-1.5 font-mono text-[11px] tabular-nums text-center"
+                      value={Math.max(0, Math.floor(settings.groupNestMaxExtraSheets ?? 1))}
+                      onChange={(e) => {
+                        const raw = Number.parseInt(e.target.value, 10);
+                        const clamped = Number.isFinite(raw) ? Math.max(0, Math.min(10, raw)) : 1;
+                        setSettings({ ...settings, groupNestMaxExtraSheets: clamped });
+                      }}
+                    />
+                  </label>
+                )}
 
                 <label className={`inline-flex cursor-pointer items-center gap-1.5 rounded-[5px] border px-2.5 py-1 text-[11.5px] transition-colors ${
                   settings.autoPlaceLargestBottomLeft !== false
@@ -3897,6 +4031,18 @@ export function NestingTab({
               onToggle={toggleSheet}
               onRenestGroup={prog.running || Boolean(singleMatRunning) ? undefined : () => renestSingleMaterial(g.key)}
               renestingGroup={singleMatRunning === g.key}
+              onPreviewGroupNestMode={prog.running ? undefined : (m) => handlePreviewGroupNestMode(g.key, m)}
+              onAcceptGroupNestLayout={prog.running ? undefined : () => handleAcceptGroupNestLayout(g.key)}
+              onIncludeAllToeKicks={
+                setSettings && !prog.running && (settings.kickFitExistingSheets !== false)
+                  ? () => {
+                      const nextSettings: Settings = { ...settings, kickFitExistingSheets: false };
+                      setSettings(nextSettings);
+                      emitToast("Fit Toe Kicks OFF — re-nesting with every toe kick placed on sheets.", "ok");
+                    }
+                  : undefined
+              }
+              onInspectUnplaced={() => setUnplacedModalOpen(true)}
               sheetKey={(s) => sheetKey(g, s)}
               targetSheetKey={targetSheetKey}
               targetPartKey={partTarget?.key ?? null}
@@ -4169,6 +4315,10 @@ function GroupView({
   replacementKeys,
   onRenestGroup,
   renestingGroup,
+  onPreviewGroupNestMode,
+  onAcceptGroupNestLayout,
+  onIncludeAllToeKicks,
+  onInspectUnplaced,
 }: {
   g: NestGroup;
   S: Settings;
@@ -4227,6 +4377,10 @@ function GroupView({
   replacementKeys?: string[];
   onRenestGroup?: () => void;
   renestingGroup?: boolean;
+  onPreviewGroupNestMode?: (mode: GroupNestMode) => void;
+  onAcceptGroupNestLayout?: () => void;
+  onIncludeAllToeKicks?: () => void;
+  onInspectUnplaced?: () => void;
 }) {
   return (
     <div className="mb-8 last:mb-0">
@@ -4280,6 +4434,178 @@ function GroupView({
           </div>
         )}
       </div>
+      {g.groupComparison && (() => {
+        const cmp = g.groupComparison;
+        const deferredList = g.deferredParts ?? [];
+        const deferredCount = cmp.activeDeferredCount ?? deferredList.length;
+        const trulyUnplaced = g.unplaced;
+        const hasMissing = cmp.groupMetrics.some((m) => (m.deferredParts ?? 0) > 0 || (m.unplacedParts ?? 0) > 0 || m.completedParts < m.totalParts);
+        return (
+        <div className="mb-4 rounded-[6px] border border-indigo-200 dark:border-indigo-500/30 bg-indigo-50/45 dark:bg-indigo-950/25 px-3.5 py-3 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-indigo-200/70 dark:border-indigo-500/20">
+            <div className="flex flex-wrap items-center gap-2 text-[11.5px]">
+              <span className="font-display font-semibold text-ink-100">Group Sequence Comparison</span>
+              <Chip tone="cobalt">Sequential: {cmp.sequentialSheets} sheet{cmp.sequentialSheets === 1 ? "" : "s"}</Chip>
+              <Chip>Global: {cmp.globalSheets} sheet{cmp.globalSheets === 1 ? "" : "s"}</Chip>
+              <Chip tone={cmp.extraSheets > 0 ? "amber" : "green"}>
+                {cmp.extraSheets > 0 ? `+${cmp.extraSheets} extra` : cmp.extraSheets === 0 ? "0 extra" : `${cmp.extraSheets} fewer`}
+              </Chip>
+              <Chip tone="cyan">
+                Util {(g.avgUtil * 100).toFixed(1)}% (Seq {(cmp.sequentialUtil * 100).toFixed(1)}% · Global {(cmp.globalUtil * 100).toFixed(1)}%)
+              </Chip>
+              {trulyUnplaced > 0 || !cmp.partConservationOk ? (
+                <button
+                  type="button"
+                  onClick={onInspectUnplaced}
+                  className="cursor-pointer"
+                  title="Click to inspect unplaced parts"
+                >
+                  <Chip tone="red">
+                    {trulyUnplaced > 0 ? `${trulyUnplaced} unplaced` : "Check unplaced parts"}
+                  </Chip>
+                </button>
+              ) : deferredCount > 0 ? (
+                <Chip tone="amber">
+                  {deferredCount} toe kick{deferredCount === 1 ? "" : "s"} deferred (Fit Toe Kicks ON)
+                </Chip>
+              ) : (
+                <Chip tone="green">All parts verified</Chip>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { id: "group-priority", label: "Group Priority" },
+                  { id: "balanced", label: `Balanced (≤+${cmp.maxExtraSheets})` },
+                  { id: "min-sheets", label: "Minimum Sheets" },
+                ] as { id: GroupNestMode; label: string }[]
+              ).map((opt) => {
+                const active = cmp.selectedMode === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    disabled={!onPreviewGroupNestMode}
+                    onClick={() => onPreviewGroupNestMode?.(opt.id)}
+                    className={`rounded-[4px] border px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-50 ${
+                      active
+                        ? "border-indigo-600 bg-indigo-600 text-white dark:border-indigo-400 dark:bg-indigo-500 dark:text-slate-950"
+                        : "border-slate-300 dark:border-white/15 bg-white dark:bg-ink-900/70 text-ink-200 hover:border-indigo-400"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+              {onAcceptGroupNestLayout && (
+                <Btn size="sm" variant="primary" onClick={onAcceptGroupNestLayout}>
+                  <Check size={12} /> Accept Layout
+                </Btn>
+              )}
+            </div>
+          </div>
+          {deferredCount > 0 && (
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-[4px] border border-amber-500/35 bg-amber-50/90 dark:bg-amber-400/10 px-2.5 py-1.5 text-[11px] text-amber-900 dark:text-amber-200">
+              <span>
+                <strong>{deferredCount} toe-kick piece{deferredCount === 1 ? "" : "s"} intentionally deferred</strong> because{" "}
+                <strong>Fit Toe Kicks</strong> is ON (prevents opening extra stock sheets). No parts were lost.
+              </span>
+              {onIncludeAllToeKicks && (
+                <Btn size="sm" variant="ghost" onClick={onIncludeAllToeKicks}>
+                  Include All Toe Kicks
+                </Btn>
+              )}
+            </div>
+          )}
+          {cmp.selectedMode === "group-priority" && cmp.extraSheets > 0 && (
+            <div className="mt-2 text-[11px] text-amber-800 dark:text-amber-200">
+              Group Priority remains active with +{cmp.extraSheets} extra sheet{cmp.extraSheets === 1 ? "" : "s"} so groups finish in order. Switch to Balanced or Minimum Sheets to cap sheet count.
+            </div>
+          )}
+          {cmp.selectedMode === "balanced" && cmp.balancedLimitApplied && (
+            <div className="mt-2 text-[11px] text-sky-800 dark:text-sky-200">
+              Balanced capped extra sheets at ≤+{cmp.maxExtraSheets} using{" "}
+              <strong>{cmp.appliedLayout === "global" ? "ordered Minimum Sheets" : "tight best-fit group fill"}</strong>.
+            </div>
+          )}
+          {cmp.groupMetrics.length > 0 && (
+            <div className="mt-2.5 overflow-x-auto">
+              <table className="w-full text-left text-[11px] border-collapse">
+                <thead>
+                  <tr className="border-b border-indigo-200/70 dark:border-indigo-500/20 text-ink-400">
+                    <th className="py-1 pr-3 font-medium">Group</th>
+                    <th className="py-1 px-2 font-medium text-right">First Sheet</th>
+                    <th className="py-1 px-2 font-medium text-right">Last Sheet</th>
+                    <th className="py-1 px-2 font-medium text-right">Completed / Total</th>
+                    {hasMissing && (
+                      <th className="py-1 px-2 font-medium text-right">Deferred / Missing</th>
+                    )}
+                    <th className="py-1 pl-2 font-medium text-right">Sheets Touched</th>
+                  </tr>
+                </thead>
+                <tbody className="font-mono tabular-nums text-ink-200">
+                  {cmp.groupMetrics.map((m) => {
+                    const defN = m.deferredParts ?? 0;
+                    const unpN = m.unplacedParts ?? Math.max(0, m.totalParts - m.completedParts - defN);
+                    return (
+                    <tr key={m.groupId} className="border-b border-slate-200/50 dark:border-white/[0.05] last:border-b-0">
+                      <td className="py-1 pr-3 font-sans font-semibold text-ink-100">{m.groupName}</td>
+                      <td className="py-1 px-2 text-right">{m.firstSheet > 0 ? `#${m.firstSheet}` : "—"}</td>
+                      <td className="py-1 px-2 text-right">{m.lastSheet > 0 ? `#${m.lastSheet}` : "—"}</td>
+                      <td className="py-1 px-2 text-right">
+                        <span className={m.completedParts === m.totalParts ? "text-emerald-700 dark:text-emerald-300 font-semibold" : unpN > 0 ? "text-rose-700 dark:text-rose-300 font-semibold" : "text-amber-700 dark:text-amber-300 font-semibold"}>
+                          {m.completedParts} / {m.totalParts}
+                        </span>
+                      </td>
+                      {hasMissing && (
+                        <td className="py-1 px-2 text-right font-sans">
+                          {unpN > 0 ? (
+                            <span className="text-rose-700 dark:text-rose-300 font-semibold">{unpN} unplaced</span>
+                          ) : defN > 0 ? (
+                            <span className="text-amber-700 dark:text-amber-300 font-medium">{defN} deferred</span>
+                          ) : (
+                            <span className="text-emerald-700/70 dark:text-emerald-400/70">—</span>
+                          )}
+                        </td>
+                      )}
+                      <td className="py-1 pl-2 text-right">{m.sheetCount}</td>
+                    </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {deferredList.length > 0 && (
+            <details className="mt-2.5 text-[11px]">
+              <summary className="cursor-pointer font-medium text-amber-800 dark:text-amber-200 select-none">
+                Show {deferredList.length} deferred toe-kick part{deferredList.length === 1 ? "" : "s"}
+              </summary>
+              <div className="mt-1.5 max-h-44 overflow-y-auto rounded-[4px] border border-amber-500/25 bg-white/80 dark:bg-ink-900/60">
+                <table className="w-full text-left text-[10.5px] border-collapse">
+                  <thead className="sticky top-0 bg-amber-50 dark:bg-ink-900 text-ink-400">
+                    <tr>
+                      <th className="py-1 px-2 font-medium">Cabinet</th>
+                      <th className="py-1 px-2 font-medium">Part</th>
+                      <th className="py-1 px-2 font-medium text-right">Size (mm)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {deferredList.map((u, idx) => (
+                      <tr key={idx} className="border-t border-slate-200/50 dark:border-white/[0.05]">
+                        <td className="py-1 px-2 text-ink-200">{u.cabName}</td>
+                        <td className="py-1 px-2 font-medium text-ink-100">{u.name}</td>
+                        <td className="py-1 px-2 text-right font-mono tabular-nums text-ink-300">{u.w}×{u.h}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </details>
+          )}
+        </div>
+        );
+      })()}
       <div className="grid gap-5 xl:grid-cols-2">
         {g.sheets.map((s) => {
           const k = sheetKey(s);
@@ -4679,10 +5005,21 @@ const SheetView = memo(function SheetView({
     return s;
   }, [dragPreview]);
 
-  const { collidingIndices, outOfBoundsIndices } = useMemo(
-    () => evaluateSheetPlacements(liveCanonicalSheet, S),
-    [liveCanonicalSheet, S],
+  const cutParams = useMemo(() => resolveSheetCutParams(sheet, S), [sheet, S]);
+  const livePlacementAudit = useMemo(
+    () =>
+      auditSheetPlacementsDetailed(liveCanonicalSheet, {
+        margin: Math.max(0, S.sheetMargin ?? 0),
+        clearance: cutParams.gapMm,
+        origin: S.cncSimulation?.origin ?? "bottom-left",
+        clampAxis: S.nestDirection === "Y" ? "Y" : "X",
+        bitDiameter: cutParams.bitMm,
+      }),
+    [liveCanonicalSheet, S.sheetMargin, S.cncSimulation?.origin, S.nestDirection, cutParams.gapMm, cutParams.bitMm],
   );
+  const { collidingIndices, outOfBoundsIndices, tightMarginIndices, tightMarginByIndex } = livePlacementAudit;
+  const tightMarginWarnings = useMemo(() => Array.from(tightMarginByIndex.values()), [tightMarginByIndex]);
+  const hasTightMarginWarning = tightMarginIndices.size > 0;
   const outsideCount = outOfBoundsIndices.size;
   const sheetHasWarning = collidingIndices.size > 0 || outOfBoundsIndices.size > 0;
   const misorientedGrooves = useMemo(
@@ -4694,7 +5031,6 @@ const SheetView = memo(function SheetView({
     for (const item of misorientedGrooves) m.set(item.index, item.grooveEdge);
     return m;
   }, [misorientedGrooves]);
-  const cutParams = useMemo(() => resolveSheetCutParams(sheet, S), [sheet, S]);
   const shiftSlack = useMemo(
     () => computeSheetShiftSlack(sheet, S),
     [sheet, S],
@@ -5346,6 +5682,7 @@ const SheetView = memo(function SheetView({
           const isSwapTarget = dragPreview?.swapTargetIndex === i;
           const isPushedPreview = !isSwapTarget && pushedPreviewIndices.has(i);
           const isErrorPart = !isSwapTarget && (collidingIndices.has(i) || outOfBoundsIndices.has(i));
+          const isTightMarginPart = !isSwapTarget && !isErrorPart && tightMarginIndices.has(i);
           const isSpareKick = isSpareToeKickPart(pp.part);
           const isRepl = !isCut && isReplacementPart(pp.part, replacementKeys);
           const strokeColor = isSwapTarget
@@ -5354,39 +5691,43 @@ const SheetView = memo(function SheetView({
               ? "#0284c7"
               : isErrorPart
                 ? "#ef4444"
-                : isPushedPreview
-                  ? "#f59e0b"
-                  : isSpareMultiSelected
-                    ? "#d97706"
-                    : isSelectedPart
-                      ? "#0284c7"
-                      : isTargetPart
-                        ? "#22d3ee"
-                        : isRepl
-                          ? "#d97706"
-                          : isSpareKick
-                            ? "#059669"
-                            : partColor(pp.part);
+                : isTightMarginPart
+                  ? "#d97706"
+                  : isPushedPreview
+                    ? "#f59e0b"
+                    : isSpareMultiSelected
+                      ? "#d97706"
+                      : isSelectedPart
+                        ? "#0284c7"
+                        : isTargetPart
+                          ? "#22d3ee"
+                          : isRepl
+                            ? "#d97706"
+                            : isSpareKick
+                              ? "#059669"
+                              : partColor(pp.part);
           const fillColor = isSwapTarget
             ? "rgba(2,132,199,0.28)"
             : isGroupSelectedPart
               ? "rgba(2,132,199,0.30)"
               : isErrorPart
                 ? "rgba(239,68,68,0.24)"
-                : isPushedPreview
-                  ? isDark ? "rgba(245,158,11,0.28)" : "rgba(245,158,11,0.22)"
-                  : isSpareMultiSelected
-                    ? isDark ? "rgba(245,158,11,0.34)" : "rgba(245,158,11,0.28)"
-                    : isSelectedPart
-                      ? "rgba(2,132,199,0.24)"
-                      : isTargetPart
-                        ? "rgba(34,211,238,0.28)"
-                        : isRepl
-                          ? isDark ? "rgba(245,158,11,0.25)" : "rgba(245,158,11,0.22)"
-                          : isSpareKick
-                            ? isDark ? "rgba(16,185,129,0.20)" : "rgba(16,185,129,0.16)"
-                            : `${partColor(pp.part)}26`;
-          const strokeW = isSwapTarget || isGroupSelectedPart || isErrorPart || isPushedPreview || isSpareMultiSelected || isSelectedPart || isTargetPart ? "4" : isRepl ? "3" : isSpareKick ? "1.8" : "1.3";
+                : isTightMarginPart
+                  ? isDark ? "rgba(245,158,11,0.22)" : "rgba(245,158,11,0.18)"
+                  : isPushedPreview
+                    ? isDark ? "rgba(245,158,11,0.28)" : "rgba(245,158,11,0.22)"
+                    : isSpareMultiSelected
+                      ? isDark ? "rgba(245,158,11,0.34)" : "rgba(245,158,11,0.28)"
+                      : isSelectedPart
+                        ? "rgba(2,132,199,0.24)"
+                        : isTargetPart
+                          ? "rgba(34,211,238,0.28)"
+                          : isRepl
+                            ? isDark ? "rgba(245,158,11,0.25)" : "rgba(245,158,11,0.22)"
+                            : isSpareKick
+                              ? isDark ? "rgba(16,185,129,0.20)" : "rgba(16,185,129,0.16)"
+                              : `${partColor(pp.part)}26`;
+          const strokeW = isSwapTarget || isGroupSelectedPart || isErrorPart || isTightMarginPart || isPushedPreview || isSpareMultiSelected || isSelectedPart || isTargetPart ? "4" : isRepl ? "3" : isSpareKick ? "1.8" : "1.3";
           const grainAxis = grainAxisOnSheet(pp.part, pp.rotated);
           const axisSize = grainAxis === "X" ? pp.w : pp.h;
           const arrowLength = Math.min(axisSize * 0.62, 180);
@@ -6067,15 +6408,17 @@ const SheetView = memo(function SheetView({
         className={`nest-sheet-card cursor-pointer rounded-[6px] border p-3.5 transition-colors shadow-sm ${
           sheetHasWarning
             ? "border-red-500 bg-red-50/40 dark:bg-red-950/20 ring-2 ring-red-500/40"
-            : isFrozen && isCut
-              ? "border-emerald-600/80 dark:border-emerald-400/70 bg-emerald-50/35 dark:bg-emerald-950/15 ring-1 ring-emerald-500/35"
-              : isCut
-                ? "border-dashed border-amber-500/80 bg-amber-50/35 dark:bg-amber-950/15"
-                : highlighted
-                  ? "border-sky-500 dark:border-sky-400 bg-sky-50/70 dark:bg-sky-400/[0.08] ring-2 ring-sky-500/40"
-                  : selected
-                    ? "border-sky-600 dark:border-sky-400/80 bg-sky-50/50 dark:bg-sky-400/[0.06]"
-                    : "border-slate-200 dark:border-white/[0.09] bg-white dark:bg-[#0a0f18] hover:border-slate-300 dark:hover:border-white/[0.18]"
+            : hasTightMarginWarning
+              ? "border-amber-500/80 bg-amber-50/40 dark:bg-amber-950/20 ring-1 ring-amber-500/40"
+              : isFrozen && isCut
+                ? "border-emerald-600/80 dark:border-emerald-400/70 bg-emerald-50/35 dark:bg-emerald-950/15 ring-1 ring-emerald-500/35"
+                : isCut
+                  ? "border-dashed border-amber-500/80 bg-amber-50/35 dark:bg-amber-950/15"
+                  : highlighted
+                    ? "border-sky-500 dark:border-sky-400 bg-sky-50/70 dark:bg-sky-400/[0.08] ring-2 ring-sky-500/40"
+                    : selected
+                      ? "border-sky-600 dark:border-sky-400/80 bg-sky-50/50 dark:bg-sky-400/[0.06]"
+                      : "border-slate-200 dark:border-white/[0.09] bg-white dark:bg-[#0a0f18] hover:border-slate-300 dark:hover:border-white/[0.18]"
         }`}
         onClick={() => {
           if (suppressClickRef.current) return;
@@ -6219,6 +6562,14 @@ const SheetView = memo(function SheetView({
             <span className="font-display text-[12.5px] font-semibold text-ink-100 whitespace-nowrap">
               Sheet #{sheet.index + 1}
             </span>
+            {sheet.groupNames && sheet.groupNames.length > 0 && (
+              <span
+                className="rounded-[4px] border border-indigo-500/40 bg-indigo-50 dark:bg-indigo-950/70 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-800 dark:text-indigo-200 whitespace-nowrap"
+                title={`Cabinet groups on this sheet: ${sheet.groupNames.join(", ")}`}
+              >
+                {sheet.groupNames.join(" · ")}
+              </span>
+            )}
             <span className="font-mono text-[10.5px] text-ink-400 tabular-nums whitespace-nowrap">
               {(sheet.util * 100).toFixed(1)}%
             </span>
@@ -6238,6 +6589,11 @@ const SheetView = memo(function SheetView({
                   : outsideCount > 0
                     ? `${outsideCount} Outside Sheet`
                     : "Collision / Margin"}
+              </span>
+            )}
+            {!sheetHasWarning && hasTightMarginWarning && (
+              <span className="rounded-[4px] border border-amber-500/60 bg-amber-500 px-2 py-0.5 text-[10px] font-semibold text-amber-950">
+                Tight Margin (Can Cut)
               </span>
             )}
             {cutParams.isAutoBit && (
@@ -6417,6 +6773,25 @@ const SheetView = memo(function SheetView({
             </button>
           </div>
         </div>
+        {hasTightMarginWarning && (
+          <div
+            role="status"
+            onClick={(event) => event.stopPropagation()}
+            className="mb-2.5 flex items-start gap-2 rounded-[5px] border border-amber-500/55 bg-amber-50/95 dark:bg-amber-950/45 px-2.5 py-2 text-[11px] leading-snug text-amber-950 dark:text-amber-100"
+          >
+            <TriangleAlert size={14} className="mt-0.5 shrink-0 text-amber-600 dark:text-amber-400" />
+            <div className="min-w-0 space-y-0.5">
+              <div className="font-semibold">
+                Margin is smaller than configured — safe to cut as 1 piece
+              </div>
+              {tightMarginWarnings.map((w) => (
+                <div key={w.partIndex} className="font-mono text-[10.5px] tabular-nums text-amber-900 dark:text-amber-200/95">
+                  {w.message}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
         {/* Inline on-sheet quick transform toolbar for selected group or single part */}
         {!isFrozen && sheetGroupKeysList.length > 1 && (
           <div

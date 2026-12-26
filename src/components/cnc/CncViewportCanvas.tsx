@@ -1731,15 +1731,17 @@ export function CncViewportCanvas({
           const totalProjectRed = projectPlacementConflicts?.totalRedParts ?? activeRedCount;
           const otherRedSheets = projectPlacementConflicts?.otherSheetsCount ?? 0;
           const hasRed = totalProjectRed > 0 && mode === "nesting" && viewMode === "2d";
+          const hasTightMargin = Boolean(placementAudit?.hasTightMarginWarning) && mode === "nesting" && viewMode === "2d";
+          const tightMarginList = hasTightMargin && placementAudit ? Array.from(placementAudit.tightMarginByIndex.values()) : [];
           const showArrange = arrangeSequenceActive && mode === "nesting" && viewMode === "2d" && Boolean(placedSheet);
           const showMsg = Boolean(placementMessage) && placementMessage !== dismissedPlacementMsg && mode === "nesting" && viewMode === "2d";
-          if (!showArrange && !showMsg && !hasRed) return null;
+          if (!showArrange && !showMsg && !hasRed && !hasTightMargin) return null;
           const posStyle = statusHudPos
             ? { left: statusHudPos.x, top: statusHudPos.y }
             : statusHudSide === "left"
               ? { left: 12, top: 12 }
               : { right: 12, top: 12 };
-          if (showArrange && statusHudCollapsed && !hasRed) {
+          if (showArrange && statusHudCollapsed && !hasRed && !hasTightMargin) {
             return (
               <div
                 ref={statusHudRef}
@@ -1782,22 +1784,26 @@ export function CncViewportCanvas({
               ref={statusHudRef}
               style={posStyle}
               onPointerDown={(e) => e.stopPropagation()}
-              className={`absolute z-20 w-[268px] max-w-[calc(100%-24px)] rounded-[6px] border bg-white/95 dark:bg-[#1a1714]/95 shadow-md backdrop-blur-xs text-[10.5px] ${
+              className={`absolute z-20 w-[280px] max-w-[calc(100%-24px)] rounded-[6px] border bg-white/95 dark:bg-[#1a1714]/95 shadow-md backdrop-blur-xs text-[10.5px] ${
                 hasRed
                   ? "border-red-500/70 text-red-950 dark:text-red-100"
-                  : showArrange
-                    ? "border-teal-500/50 text-teal-900 dark:text-teal-100"
-                    : "border-sky-500/40 text-sky-900 dark:text-sky-100"
+                  : hasTightMargin
+                    ? "border-amber-500/70 text-amber-950 dark:text-amber-100"
+                    : showArrange
+                      ? "border-teal-500/50 text-teal-900 dark:text-teal-100"
+                      : "border-sky-500/40 text-sky-900 dark:text-sky-100"
               }`}
-              role={hasRed ? "alert" : undefined}
+              role={hasRed ? "alert" : hasTightMargin ? "status" : undefined}
             >
               <div
                 className={`flex items-center justify-between gap-1 rounded-t-[5px] px-2 py-1 border-b ${
                   hasRed
                     ? "border-red-500/30 bg-red-50/95 dark:bg-red-950/60"
-                    : showArrange
-                      ? "border-teal-500/25 bg-teal-50/90 dark:bg-teal-950/40"
-                      : "border-sky-500/20 bg-sky-50/90 dark:bg-sky-950/35"
+                    : hasTightMargin
+                      ? "border-amber-500/35 bg-amber-50/95 dark:bg-amber-950/55"
+                      : showArrange
+                        ? "border-teal-500/25 bg-teal-50/90 dark:bg-teal-950/40"
+                        : "border-sky-500/20 bg-sky-50/90 dark:bg-sky-950/35"
                 }`}
               >
                 <button
@@ -1811,12 +1817,15 @@ export function CncViewportCanvas({
                 >
                   <GripHorizontal size={12} className="shrink-0 opacity-65" />
                   {hasRed && <AlertTriangle size={11} className="shrink-0 text-red-600 dark:text-red-400" />}
+                  {!hasRed && hasTightMargin && <AlertTriangle size={11} className="shrink-0 text-amber-600 dark:text-amber-400" />}
                   <span className="truncate">
                     {hasRed
                       ? `Export Blocked · ${totalProjectRed} Red Part${totalProjectRed === 1 ? "" : "s"}`
-                      : showArrange
-                        ? `Arrange Order · Sheet ${activeSheetIndex + 1}/${allSheets.length}`
-                        : "CNC Status"}
+                      : hasTightMargin
+                        ? "Reduced Margin · Can Cut"
+                        : showArrange
+                          ? `Arrange Order · Sheet ${activeSheetIndex + 1}/${allSheets.length}`
+                          : "CNC Status"}
                   </span>
                 </button>
                 <div className="flex items-center gap-0.5 shrink-0">
@@ -1906,8 +1915,18 @@ export function CncViewportCanvas({
                     </div>
                   </>
                 )}
+                {hasTightMargin && (
+                  <div className={`space-y-1 text-[10px] text-amber-900 dark:text-amber-200 ${hasRed ? "border-t border-amber-500/30 pt-1" : ""}`}>
+                    <div className="font-semibold">Back fits sheet with smaller edge margin:</div>
+                    {tightMarginList.map((w) => (
+                      <div key={w.partIndex} className="font-mono text-[9.5px] tabular-nums leading-snug">
+                        {w.message}
+                      </div>
+                    ))}
+                  </div>
+                )}
                 {showArrange && placedSheet && (
-                  <div className={`flex items-center justify-between gap-2 font-medium ${hasRed ? "border-t border-red-500/20 pt-1" : ""}`}>
+                  <div className={`flex items-center justify-between gap-2 font-medium ${hasRed || hasTightMargin ? "border-t border-current/20 pt-1" : ""}`}>
                     <span>Click parts in cut order (next: <b>#{arrangePickedOrder.length + 1}</b>)</span>
                     <span className="font-mono text-[9.5px] tabular-nums opacity-75 shrink-0">
                       {arrangePickedOrder.length}/{placedSheet.placed.length}
@@ -2643,30 +2662,35 @@ export function CncViewportCanvas({
                 }
 
                 const conflict = placementAudit?.conflictsByIndex.get(index);
+                const isTightMargin = !conflict && Boolean(placementAudit?.tightMarginIndices.has(index));
                 const partFill = conflict
                   ? isDark ? "#450a0a" : "#fee2e2"
-                  : isPickedInSequence
-                    ? isDark ? "#134e4a" : "#ccfbf1"
-                    : isSpareMultiSelected
-                      ? isDark ? "#452a08" : "#fef3c7"
-                      : isSpareKick
-                        ? isDark ? "#0d2e24" : "#ecfdf5"
-                        : focusBoard === index
-                          ? isDark ? "#332b21" : "#f7ebd5"
-                          : isDark ? "#201c17" : "#fffdf8";
+                  : isTightMargin
+                    ? isDark ? "#452a08" : "#fef3c7"
+                    : isPickedInSequence
+                      ? isDark ? "#134e4a" : "#ccfbf1"
+                      : isSpareMultiSelected
+                        ? isDark ? "#452a08" : "#fef3c7"
+                        : isSpareKick
+                          ? isDark ? "#0d2e24" : "#ecfdf5"
+                          : focusBoard === index
+                            ? isDark ? "#332b21" : "#f7ebd5"
+                            : isDark ? "#201c17" : "#fffdf8";
                 const partStroke = conflict
                   ? isDark ? "#f87171" : "#dc2626"
-                  : isPickedInSequence
-                    ? "#14b8a6"
-                    : isSpareMultiSelected
-                      ? "#d97706"
-                      : isSpareKick
-                        ? "#10b981"
-                        : isLocked
-                          ? "#d97706"
-                          : focusBoard === index
-                            ? isDark ? "#e0a458" : "#a85b14"
-                            : isDark ? "#9f9382" : "#3d3730";
+                  : isTightMargin
+                    ? "#d97706"
+                    : isPickedInSequence
+                      ? "#14b8a6"
+                      : isSpareMultiSelected
+                        ? "#d97706"
+                        : isSpareKick
+                          ? "#10b981"
+                          : isLocked
+                            ? "#d97706"
+                            : focusBoard === index
+                              ? isDark ? "#e0a458" : "#a85b14"
+                              : isDark ? "#9f9382" : "#3d3730";
 
                 return (
                   <g

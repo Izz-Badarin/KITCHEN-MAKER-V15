@@ -399,7 +399,11 @@ export function nestingCsv(cabs: Cabinet[], S: Settings, panels: PanelItem[] = [
   const cabTypeMap = new Map<string, string>(cabs.map((c) => [c.id, getCabinetTypePrintLabel(c.type)]));
   const rows: (string | number)[][] = [["Sheet group", "Sheet #", "Cut-list #", "Group", "Cabinet", "Type", "Part", "X mm", "Y mm", "W mm", "H mm", "Rotated", "Grain axis on sheet"]];
   const uncutParts = allParts(cabs, S, ov, panels, rot, skip, size, cutList, project?.cabinetGroups).filter((p) => !p.skipNest);
-  nestParts(uncutParts, S).forEach((g) =>
+  const effS =
+    project?.cabinetGroups && project.cabinetGroups.length > 0
+      ? { ...S, groupNestOrderIds: project.cabinetGroups.map((g) => g.id) }
+      : S;
+  nestParts(uncutParts, effS).forEach((g) =>
     g.sheets.forEach((s) =>
       s.placed.forEach((pp) =>
         rows.push([g.key, s.index + 1, pp.part.partNumber ?? "", pp.part.groupName ?? "", formatPartCabLabel(pp.part), cabTypeMap.get(pp.part.cabId) ?? "PANEL", pp.part.name, pp.x, pp.y, pp.w, pp.h, pp.rotated ? "yes" : "no", grainAxisOnSheet(pp.part, pp.rotated)]),

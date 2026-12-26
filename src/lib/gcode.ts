@@ -8,7 +8,7 @@ import type {
   MachineToolProfile,
   Part,
 } from "../types";
-import { DRAWER_SLIDE_GROOVE_OVERHANG_MM, effectiveRotDeg, nestSheetEdgeMargins, transformLocalPoint, type Sheet, type PlacedPart } from "./nesting";
+import { DRAWER_SLIDE_GROOVE_OVERHANG_MM, effectiveRotDeg, isBackPanelPart, nestSheetEdgeMargins, transformLocalPoint, type Sheet, type PlacedPart } from "./nesting";
 export { DRAWER_SLIDE_GROOVE_OVERHANG_MM };
 import { computeEqualStepDownDepths, generateToolpaths, orderItemsNearestNeighbor, validateToolpathSetup, type Toolpath, type ToolpathSetup } from "./toolpath";
 import {
@@ -675,7 +675,9 @@ export function canMoveCncPart(
   const moving = sheet.placed[partIndex];
   if (!moving || ![x, y, margin, clearance].every(Number.isFinite) || margin < 0 || clearance < 0) return false;
   const { left: leftMargin, right: rightMargin, bottom: bottomMargin, top: topMargin } =
-    nestSheetEdgeMargins(margin, clearance, origin, clampAxis);
+    isBackPanelPart(moving.part)
+      ? { left: 0, right: 0, bottom: 0, top: 0 }
+      : nestSheetEdgeMargins(margin, clearance, origin, clampAxis);
   if (x + margin < leftMargin || y + margin < bottomMargin ||
     x + moving.w + margin > sheet.sheetW - rightMargin ||
     y + moving.h + margin > sheet.sheetH - topMargin) return false;
@@ -868,9 +870,30 @@ export function generateCncSheetProgram(
       issues.push(`Part ${index + 1} (${placed.part.name}): groove depth must be greater than zero and no deeper than the part.`);
     }
   }
-  issues.push(...validateToolpathSetup(sheetPart, profile, setup, paths)
-    .filter((issue) => issue.level === "error")
-    .map((issue) => issue.message));
+  const allowTightBackStockOverhang =
+    sheet.placed.length > 0 &&
+    sheet.placed.every((p) => {
+      const bl = options.sheetMargin + p.x;
+      const bb = options.sheetMargin + p.y;
+      const br = bl + p.w;
+      const bt = bb + p.h;
+      const insideRaw = bl >= -0.05 && bb >= -0.05 && br <= sheet.sheetW + 0.05 && bt <= sheet.sheetH + 0.05;
+      if (!insideRaw) return false;
+      const minEdge = Math.max(0, options.sheetMargin, (activeCutTool?.diameter ?? 0) + 0.01);
+      const insideSafe =
+        bl >= minEdge - 0.05 &&
+        bb >= minEdge - 0.05 &&
+        br <= sheet.sheetW - minEdge + 0.05 &&
+        bt <= sheet.sheetH - minEdge + 0.05;
+      return insideSafe || isBackPanelPart(p.part);
+    });
+  issues.push(
+    ...validateToolpathSetup(sheetPart, profile, setup, paths, {
+      allowCutterEdgeOverhang: allowTightBackStockOverhang,
+    })
+      .filter((issue) => issue.level === "error")
+      .map((issue) => issue.message),
+  );
   if (usesTabs) {
     for (const path of paths.filter((candidate) => candidate.closed && candidate.kind !== "hole")) {
       const length = pathLength(contourPoints(path));
