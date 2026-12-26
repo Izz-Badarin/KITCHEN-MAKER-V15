@@ -1,7 +1,7 @@
 {
   "name": "cnc-cabinet-designer-pro",
   "private": true,
-  "version": "12.0.0",
+  "version": "15.0.0",
   "description": "CNC Cabinet Designer Pro — Offline CAD/CAM cabinet design, room planner, nesting, and G-code workbench",
   "author": "CNC Cabinet Designer Pro",
   "main": "electron/main.cjs",

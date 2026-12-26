@@ -8,7 +8,7 @@ const commit = rawCommit && /^[a-zA-Z0-9._-]+$/.test(rawCommit) ? rawCommit.slic
 const rootDir = process.cwd();
 const pkgPath = path.join(rootDir, "package.json");
 const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
-const version = String(pkg.version || "12.0.0").trim();
+const version = String(pkg.version || "15.0.0").trim();
 
 const electronDir = path.join(rootDir, "electron");
 fs.mkdirSync(electronDir, { recursive: true });

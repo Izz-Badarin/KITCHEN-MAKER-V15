@@ -2637,17 +2637,22 @@ export function effectiveMaxSheets(S: Pick<Settings, "maxSheets">): number {
   return typeof n === "number" && Number.isFinite(n) && n > 0 ? Math.floor(n) : Number.POSITIVE_INFINITY;
 }
 
-const toUnplaced = (items: Item[] = [], S: Settings): UnplacedPart[] =>
-  items.map((it) => {
+const toUnplaced = (items: Item[] = [], S: Settings): UnplacedPart[] => {
+  const maxSheets = effectiveMaxSheets(S);
+  const usable = usableSheetSize(S.sheetW, S.sheetH, S);
+  const sheetMax = Math.max(usable.width, usable.height);
+  const sheetMin = Math.min(usable.width, usable.height);
+  return items.map((it) => {
     const maxSide = Math.max(it.w, it.h);
-    const usable = usableSheetSize(S.sheetW, S.sheetH, S);
-    const sheetMax = Math.max(usable.width, usable.height);
+    const minSide = Math.min(it.w, it.h);
     const reason =
-      maxSide > sheetMax
-        ? `too large for the sheet (${Math.round(maxSide)}mm > ${Math.round(sheetMax)}mm)`
-        : it.part.grain
+      maxSide > sheetMax || minSide > sheetMin
+        ? `too large for the usable sheet (${Math.round(it.w)}×${Math.round(it.h)}mm vs ${Math.round(usable.width)}×${Math.round(usable.height)}mm)`
+        : it.part.grain || S.grainLock || (it.part.noRotate && !S.ignoreNoRotate)
           ? "no space left with grain locked (rotation not allowed)"
-          : "sheet limit reached — set max sheets to 0 for unlimited";
+          : Number.isFinite(maxSheets)
+            ? `sheet limit reached (${maxSheets}) — set max sheets to 0 for unlimited`
+            : `could not fit on usable sheet (${Math.round(it.w)}×${Math.round(it.h)}mm vs ${Math.round(usable.width)}×${Math.round(usable.height)}mm)`;
     return {
       name: it.part.name,
       cabName: it.part.cabName,
@@ -2658,6 +2663,7 @@ const toUnplaced = (items: Item[] = [], S: Settings): UnplacedPart[] =>
       reason,
     };
   });
+};
 
 function noValidNestGroup(items: Item[], key: string, S: Settings): NestGroup {
   const [mat, thk, mid] = key.split("@");
@@ -2890,14 +2896,29 @@ function expand(parts: Part[], S: Settings): Item[] {
  * or 1220 × 3050 — 1220 on X, 3050 on Y), align items' long/grain axis along Y
  * (`w = part.h, h = part.w, baseRotated = true`).
  */
-function orientItemsForSheet(items: Item[], dims: { w: number; h: number }): Item[] {
+function orientItemsForSheet(items: Item[], dims: { w: number; h: number }, S?: Settings): Item[] {
   if (dims.h <= dims.w) return items;
-  return items.map((it) => ({
-    ...it,
-    w: it.h,
-    h: it.w,
-    baseRotated: !it.baseRotated,
-  }));
+  const maxW = S ? usableSheetSize(dims.w, dims.h, S).width : dims.w;
+  const maxH = S ? usableSheetSize(dims.w, dims.h, S).height : dims.h;
+  return items.map((it) => {
+    // Non-grain parts marked noRotate should stay unswapped if swapping would
+    // push their length past the usable narrow sheet dimension while unswapped fits.
+    if (
+      !it.canRotate &&
+      !it.part.grain &&
+      it.w <= maxW + 1e-6 &&
+      it.h <= maxH + 1e-6 &&
+      (it.h > maxW + 1e-6 || it.w > maxH + 1e-6)
+    ) {
+      return it;
+    }
+    return {
+      ...it,
+      w: it.h,
+      h: it.w,
+      baseRotated: !it.baseRotated,
+    };
+  });
 }
 
 /* ---- public sync API (used by DXF / cut list) ---- */
@@ -2972,7 +2993,7 @@ function prepackSavedOffcuts(
   for (const offcut of matching) {
     if (!remaining.length) break;
     const transposed = direction === "Y";
-    const oriented = orientItemsForSheet(remaining, offcut);
+    const oriented = orientItemsForSheet(remaining, offcut, S);
     const frameItems = transposed ? oriented.map((i) => ({ ...i, w: i.h, h: i.w })) : oriented;
     const rawW = transposed ? offcut.h : offcut.w;
     const rawH = transposed ? offcut.w : offcut.h;
@@ -3470,10 +3491,10 @@ export function nestParts(parts: Part[], S: Settings): NestGroup[] {
     const dims = dimsForGroup(key, S);
     const clr = S.partClearance || S.bitDiameter * 1.05;
     const rawItems = padItemsForSlideGroove(expand(plist, S), clr);
-    const orientedForStock = orientItemsForSheet(rawItems, dims);
+    const orientedForStock = orientItemsForSheet(rawItems, dims, S);
     const direction = chooseNestDirection(orientedForStock, dims, S);
     const { offcutSheets, remaining } = prepackSavedOffcuts(rawItems, key, S, direction);
-    const remainingOriented = orientItemsForSheet(remaining, dims);
+    const remainingOriented = orientItemsForSheet(remaining, dims, S);
     const runRaw = (itemsList: Item[], dir: Settings["nestDirection"]): { group: NestGroup; S2: Settings } => {
       const itemsInFrame = dir === "Y" ? itemsList.map((i) => ({ ...i, w: i.h, h: i.w })) : itemsList;
       const S2 = makeFrameSettings(S, dims, dir);
@@ -5185,10 +5206,10 @@ export async function runNesting(
     const clr = runS.partClearance || runS.bitDiameter * 1.05;
     const rawItems = padItemsForSlideGroove(expand(plist, runS), clr);
     const dims = dimsForGroup(key, runS);
-    const orientedForStock = orientItemsForSheet(rawItems, dims);
+    const orientedForStock = orientItemsForSheet(rawItems, dims, runS);
     const direction = chooseNestDirection(orientedForStock, dims, runS);
     const { offcutSheets, remaining } = prepackSavedOffcuts(rawItems, key, runS, direction);
-    const remainingOriented = orientItemsForSheet(remaining, dims);
+    const remainingOriented = orientItemsForSheet(remaining, dims, runS);
     const runDirRawAsync = async (
       itemsList: Item[],
       dir: Settings["nestDirection"],

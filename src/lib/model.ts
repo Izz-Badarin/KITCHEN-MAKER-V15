@@ -1274,7 +1274,7 @@ function buildBody(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
         ? `full cabinet back · PLYWOOD ${backT}mm · follows ${cabinetPly.name}${cabinetPly.solid !== true ? " · grain locked" : ""}${modeNote}`
         : `full cabinet back · follows ${cabinetPly.name} · ${S.backThk}mm${cabinetPly.solid !== true ? " · grain locked" : ""}${modeNote}`;
       if (!fitsSheet && cab.splitBack !== false) {
-        const splitH = backH >= backW;
+        const splitH = (backH > minSheetDim && backW <= maxSheetDim) || backH >= backW;
         const halfA = splitH ? Math.round((backH / 2) * 10) / 10 : Math.round((backW / 2) * 10) / 10;
         const halfB = splitH ? Math.round((backH - halfA) * 10) / 10 : Math.round((backW - halfA) * 10) / 10;
         const jointAt = Math.round(halfA);
@@ -1287,7 +1287,7 @@ function buildBody(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
           thickness: backT,
           matId: cabinetPly.id,
           grain: cabinetPly.solid !== true,
-          noRotate: true,
+          noRotate: cabinetPly.solid !== true,
           note: `split back (1/2) · joint @ ${jointAt}mm · ${baseNote}`,
         });
         mk({
@@ -1299,7 +1299,7 @@ function buildBody(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
           thickness: backT,
           matId: cabinetPly.id,
           grain: cabinetPly.solid !== true,
-          noRotate: true,
+          noRotate: cabinetPly.solid !== true,
           note: `split back (2/2) · joint @ ${jointAt}mm · ${baseNote}`,
         });
       } else {
@@ -1312,7 +1312,7 @@ function buildBody(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
           thickness: backT,
           matId: cabinetPly.id,
           grain: cabinetPly.solid !== true,
-          noRotate: true,
+          noRotate: cabinetPly.solid !== true,
           note: baseNote,
         });
       }
@@ -1592,14 +1592,16 @@ function buildStackedBody(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
           w: Math.max(100, (S.sheetW || 1220) - 2 * Math.max(0, S.sheetMargin || 0)),
           h: Math.max(100, (S.sheetH || 2440) - 2 * Math.max(0, S.sheetMargin || 0)),
         };
+        const maxSheetDim = Math.max(backUsable.w, backUsable.h);
+        const minSheetDim = Math.min(backUsable.w, backUsable.h);
         const fitsSheet =
-          Math.max(backW, backH) <= Math.max(backUsable.w, backUsable.h) + 0.01 &&
-          Math.min(backW, backH) <= Math.min(backUsable.w, backUsable.h) + 0.01;
+          Math.max(backW, backH) <= maxSheetDim + 0.01 &&
+          Math.min(backW, backH) <= minSheetDim + 0.01;
         const baseNote = plyBack
           ? `box ${bi + 1} back · PLYWOOD ${backT}mm · follows ${cabinetPly.name}${cabinetPly.solid !== true ? " · grain locked" : ""}${modeNote}`
           : `box ${bi + 1} back · follows ${cabinetPly.name}${cabinetPly.solid !== true ? " · grain locked" : ""}${modeNote}`;
         if (!fitsSheet && cab.splitBack !== false) {
-          const splitH = backH >= backW;
+          const splitH = (backH > minSheetDim && backW <= maxSheetDim) || backH >= backW;
           const halfA = splitH ? Math.round((backH / 2) * 10) / 10 : Math.round((backW / 2) * 10) / 10;
           const halfB = splitH ? Math.round((backH - halfA) * 10) / 10 : Math.round((backW - halfA) * 10) / 10;
           const jointAt = Math.round(halfA);
@@ -1611,7 +1613,7 @@ function buildStackedBody(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
             thickness: backT,
             matId: cabinetPly.id,
             grain: cabinetPly.solid !== true,
-            noRotate: true,
+            noRotate: cabinetPly.solid !== true,
             note: `split back (1/2) · joint @ ${jointAt}mm · ${baseNote}`,
           });
           mk({
@@ -1622,7 +1624,7 @@ function buildStackedBody(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
             thickness: backT,
             matId: cabinetPly.id,
             grain: cabinetPly.solid !== true,
-            noRotate: true,
+            noRotate: cabinetPly.solid !== true,
             note: `split back (2/2) · joint @ ${jointAt}mm · ${baseNote}`,
           });
         } else {
@@ -1634,7 +1636,7 @@ function buildStackedBody(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
             thickness: backT,
             matId: cabinetPly.id,
             grain: cabinetPly.solid !== true,
-            noRotate: true,
+            noRotate: cabinetPly.solid !== true,
             note: baseNote,
           });
         }
@@ -1649,7 +1651,7 @@ function buildStackedBody(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
             thickness: backT,
             matId: cabinetPly.id,
             grain: cabinetPly.solid !== true,
-            noRotate: true,
+            noRotate: cabinetPly.solid !== true,
             note: plyBack
               ? `box ${bi + 1} partial back ${p.label} (${boxBackPlan.enabledDivisions}/${boxBackPlan.totalDivisions}) · PLYWOOD ${backT}mm · follows ${cabinetPly.name}${cabinetPly.solid !== true ? " · grain locked" : ""}${modeNote}`
               : `box ${bi + 1} partial back ${p.label} (${boxBackPlan.enabledDivisions}/${boxBackPlan.totalDivisions}) · follows ${cabinetPly.name} · ${S.backThk}mm${cabinetPly.solid !== true ? " · grain locked" : ""}${modeNote}`,

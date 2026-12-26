@@ -669,6 +669,15 @@ export function SettingsTab({
                         Unlimited
                       </span>
                     )}
+                    {m.key === "maxSheets" && num(m.key) > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setSettings({ ...settings, maxSheets: 0 })}
+                        className="rounded-[3px] border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-300 hover:bg-amber-500/20"
+                      >
+                        Set 0 (Unlimited)
+                      </button>
+                    )}
                     <Num
                       className="!w-[112px] shrink-0 !py-1.5 text-right text-[12px]"
                       value={num(m.key)}
