@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Columns3, ArrowDownUp, Rows3, Layers, ScanEye, PanelTop, ZoomIn, ZoomOut, Maximize2 } from "lucide-react";
 import type { Cabinet, ColumnSpec, RowSpec, Settings } from "../types";
-import { backThkOf, boxHeight, carcassDepth, columnLayout, doorDims, drawerBank, effectiveCarcassDepth, effectiveHasBack, frontThk, isCorner, isNarrowEmptyCabinet, kickH, railShelfYs, resolveHiddenDrawerBox, resolvedBottomRailDepth, resolvedTopRailDepth, stackOn } from "../lib/model";
+import { backThkOf, boxHeight, carcassDepth, columnLayout, doorDims, drawerBank, effectiveCarcassDepth, effectiveHasBack, effectiveRailHeight, frontThk, isCorner, isNarrowEmptyCabinet, kickH, railShelfYs, resolveHiddenDrawerBox, resolvedBottomRailDepth, resolvedTopRailDepth, stackOn } from "../lib/model";
 import { resolveCabinetMethod, resolveCabinetShelfSettings, solveCarcassJoints } from "../lib/polyboard";
 import { mkColumn, mkDrawer, slideDepthForCabinet, uid } from "../lib/defaults";
 import { manualShelfPositions, splitColumnIntoRows } from "../lib/editCabinet";
@@ -33,10 +33,10 @@ function shelfYsInZone(col: ColumnSpec, rowH: number, S: Settings): number[] {
   return Array.from({ length: count }, (_, si) => zoneY + (zoneH * (si + 1)) / (count + 1));
 }
 
-function resolveRailHeight(col: ColumnSpec, S: Settings): number | null {
+function resolveRailHeight(col: ColumnSpec, S: Settings, rowH: number): number | null {
   const rail = col.rail ?? "off";
   if (rail === "off") return null;
-  return col.railHeight ?? (rail === "suits" ? S.railSuitsH : rail === "dresses" ? S.railDressesH : S.railDouble1);
+  return effectiveRailHeight(col, S, rowH);
 }
 
 type DragState =
@@ -752,7 +752,7 @@ export function CadSplit2DCanvas({
                     const cabS = resolveCabinetShelfSettings(cabinet, settings);
                     const bank = narrowEmpty ? { y: 0, h: 0 } : drawerBank(col, row.h, settings);
                     const shelvesYs = !narrowEmpty ? shelfYsInZone(col, row.h, cabS) : [];
-                    const railY = !narrowEmpty && col.rail && col.rail !== "off" ? resolveRailHeight(col, settings) : null;
+                    const railY = !narrowEmpty && col.rail && col.rail !== "off" ? resolveRailHeight(col, settings, row.h) : null;
                     const doorInfo = col.door ? doorDims(cellW, col.door.full ? BH : row.h, col.door, settings) : null;
 
                     return (

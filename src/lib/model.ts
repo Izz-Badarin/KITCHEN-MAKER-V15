@@ -2290,9 +2290,10 @@ function buildColumn(
         clamp(topRef - offset2, minY, maxY),
       ];
       if (rail === "double") {
-        ys.push(clamp(y0 + S.railDouble2 - yOff, minY, maxY));
+        const dbl2 = Math.min(S.railDouble2, Math.max(0, rowH));
+        ys.push(clamp(y0 + dbl2 - yOff, minY, maxY));
         if (railSpacing > 0.01) {
-          ys.push(clamp(y0 + S.railDouble2 - railSpacing - yOff, minY, maxY));
+          ys.push(clamp(y0 + dbl2 - railSpacing - yOff, minY, maxY));
         }
       }
       const seen = new Set<string>();
@@ -2364,11 +2365,42 @@ function buildColumn(
  *    (250mm default) between them. The leftovers spread evenly, so every gap
  *    except the fixed 60mm one still respects the minimum.
  */
+/**
+ * Effective hanging rail height (mm from the division/section bottom),
+ * clamped so the rail never exceeds the division height (`rowH`).
+ */
+export function effectiveRailHeight(col: ColumnSpec, S: Settings, rowH: number): number {
+  const rail = col.rail ?? "off";
+  const maxH = Math.max(0, Number.isFinite(rowH) ? rowH : 0);
+  const raw =
+    col.railHeight ??
+    (rail === "suits" ? S.railSuitsH : rail === "dresses" ? S.railDressesH : S.railDouble1);
+  return Math.max(0, Math.min(raw, maxH));
+}
+
+/**
+ * Effective hanging rail heights for single (`suits`/`dresses`) or `double` rails,
+ * both clamped to the division height (`rowH`).
+ */
+export function effectiveRailHeights(
+  col: ColumnSpec,
+  S: Settings,
+  rowH: number,
+): { primary: number; secondary: number | null } {
+  const rail = col.rail ?? "off";
+  if (rail === "off") return { primary: 0, secondary: null };
+  const maxH = Math.max(0, Number.isFinite(rowH) ? rowH : 0);
+  const primary = effectiveRailHeight(col, S, maxH);
+  const secondary = rail === "double" ? Math.max(0, Math.min(S.railDouble2, maxH)) : null;
+  return { primary, secondary };
+}
+
 export function railShelfYs(col: ColumnSpec, S: Settings, rowH: number): number[] {
   const rail = col.rail ?? "off";
   if (rail === "off" || !col.railShelf) return [];
-  const rh = col.railHeight ?? (rail === "suits" ? S.railSuitsH : rail === "dresses" ? S.railDressesH : S.railDouble1);
+  const rh = effectiveRailHeight(col, S, rowH);
   const space = Math.max(0, rowH - rh);
+  if (space < 20) return [];
   const lo = rh + 10;
   const hi = Math.max(lo, rowH - 10);
   if ((col.railShelfMode ?? "auto") === "manual" && (col.shelfPositions?.length ?? 0) > 0) {

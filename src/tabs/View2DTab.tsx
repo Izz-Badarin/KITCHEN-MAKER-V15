@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AlignHorizontalJustifyStart, AlertTriangle, FileImage, Layers2, Maximize2, Paintbrush, RotateCcw, RotateCw, Ruler, X, ZoomIn, ZoomOut } from "lucide-react";
 import type { Cabinet, CabinetRun, PanelItem, ProjectInfo, Settings } from "../types";
-import { appliedBackThickness, appliedFrontThickness, backThkOf, boxHeight, collectDoorObstacleBands, columnFaceWidth, columnHasDrawers, columnLayout, coverPanelDims, doorDims, drawerBank, effectiveHasBack, effectiveHingeCount, hingeCupYs, isCorner, isNarrowEmptyCabinet, kickH, mdfBanded, railShelfYs, resolveCabinetBackPlan, resolveHiddenDrawerBox, resolvedBottomRailDepth, resolvedTopRailDepth, solveMdfHingePositions, stackOn, stackedHeights, totalCabinetDepth } from "../lib/model";
+import { appliedBackThickness, appliedFrontThickness, backThkOf, boxHeight, collectDoorObstacleBands, columnFaceWidth, columnHasDrawers, columnLayout, coverPanelDims, doorDims, drawerBank, effectiveHasBack, effectiveHingeCount, effectiveRailHeights, hingeCupYs, isCorner, isNarrowEmptyCabinet, kickH, mdfBanded, railShelfYs, resolveCabinetBackPlan, resolveHiddenDrawerBox, resolvedBottomRailDepth, resolvedTopRailDepth, solveMdfHingePositions, stackOn, stackedHeights, totalCabinetDepth } from "../lib/model";
 import { manualShelfPositions } from "../lib/editCabinet";
 import { resolveCabinetShelfSettings } from "../lib/polyboard";
 import { computeGridRunShelfAlignment } from "../lib/cabinetGrid";
@@ -1503,10 +1503,13 @@ export function buildFrontSvg(cabs: Cabinet[], S: Settings, opts?: SvgOpts, pane
             out += `<circle cx="${f(colX + colW - 6)}" cy="${f(ry)}" r="3" fill="${pal.railColor}"/>`;
             out += `<text x="${f(colX + colW / 2)}" y="${f(ry - 4)}" fill="${pal.railColor}" font-size="7.5" text-anchor="middle">${label}</text>`;
           };
-          const rh = col.railHeight ?? (rail === "suits" ? S.railSuitsH : rail === "dresses" ? S.railDressesH : S.railDouble1);
+          const { primary: rh, secondary: rh2 } = effectiveRailHeights(col, S, row.h);
           if (rail === "suits") drawRail(rh, "SUITS");
           else if (rail === "dresses") drawRail(rh, "DRESSES");
-          else if (rail === "double") { drawRail(rh, "SUITS"); drawRail(S.railDouble2, "DRESSES"); }
+          else if (rail === "double") {
+            drawRail(rh, "SUITS");
+            if (rh2 !== null) drawRail(rh2, "DRESSES");
+          }
 
           // shelves above the rail (auto = max count with gap ≥ railShelfMinGap, evenly spaced; manual = Y positions)
           if (col.railShelf) {

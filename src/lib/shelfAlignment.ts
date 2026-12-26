@@ -1,5 +1,5 @@
 import type { Cabinet, CabinetRun, ColumnSpec, RowSpec, Settings } from "../types";
-import { columnHasDrawers, drawerBank, isNarrowEmptyCabinet, kickH, railShelfYs, stackOn, stackedHeights } from "./model";
+import { columnHasDrawers, drawerBank, effectiveRailHeight, isNarrowEmptyCabinet, kickH, railShelfYs, stackOn, stackedHeights } from "./model";
 
 export type DatumAnchorSource = "drawer-top" | "rail-shelf" | "row-divider" | "free-shelf";
 
@@ -239,8 +239,8 @@ export function extractCabAlignmentLayout(
       }
 
       if (rail !== "off") {
-        const rh = col.railHeight ?? (rail === "suits" ? S.railSuitsH : rail === "dresses" ? S.railDressesH : S.railDouble1);
-        const railFloorY = sectionBottomFloorY + Math.min(sectionH, rh);
+        const rh = effectiveRailHeight(col, S, sectionH);
+        const railFloorY = sectionBottomFloorY + rh;
         protectedBands.push({
           cabId: cab.id,
           colId: col.id,

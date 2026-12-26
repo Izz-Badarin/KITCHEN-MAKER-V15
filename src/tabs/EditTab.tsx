@@ -29,7 +29,7 @@ import {
 } from "lucide-react";
 import type { Cabinet, CabinetRun, ColumnSpec, CoverPanel, DrawerSpec, DoorSpec, ProjectInfo, RowSpec, Settings } from "../types";
 import { AVAILABLE_DRAWER_DEPTHS, duplicateCabinet, HINGE_BRANDS, mkColumn, mkDoor, mkDrawer, nextCopyName, plyMaterialById, plyMaterialsOf, recommendedShelves, resolveDrawerProfile, selectableDrawerProfiles, shelfGap, slideDepthForCabinet, TYPE_META, uid, type LibraryItem } from "../lib/defaults";
-import { appliedBackThickness, appliedFrontThickness, boxHeight, carcassDepth, columnFaceWidth, columnHasDrawers, columnLayout, coverPanelDims, coverSpanWidth, DEFAULT_SINK_RAIL_DEPTH_MM, DEFAULT_STRETCHER_RAIL_DEPTH_MM, doorDims, drawerBank, drawerSettingsFor, effectiveDrawerHoleY, effectiveHingeCount, generateCabinetParts, isCorner, isNarrowEmptyCabinet, isNotched, kickH, kitchenHiddenDeductMm, railShelfYs, resolveCabinetBackPlan, resolveHiddenDrawerBox, resolvedBottomRailDepth, resolvedTopRailDepth, stackOn, stackedHeights, totalCabinetDepth, validateCabinet } from "../lib/model";
+import { appliedBackThickness, appliedFrontThickness, boxHeight, carcassDepth, columnFaceWidth, columnHasDrawers, columnLayout, coverPanelDims, coverSpanWidth, DEFAULT_SINK_RAIL_DEPTH_MM, DEFAULT_STRETCHER_RAIL_DEPTH_MM, doorDims, drawerBank, drawerSettingsFor, effectiveDrawerHoleY, effectiveHingeCount, effectiveRailHeight, generateCabinetParts, isCorner, isNarrowEmptyCabinet, isNotched, kickH, kitchenHiddenDeductMm, railShelfYs, resolveCabinetBackPlan, resolveHiddenDrawerBox, resolvedBottomRailDepth, resolvedTopRailDepth, stackOn, stackedHeights, totalCabinetDepth, validateCabinet } from "../lib/model";
 import { CabinetRunAlignModal } from "../components/CabinetRunAlignModal";
 import { addCabinetToRunCells, normalizeRunGridCells, removeCabinetFromRunCells, syncRunCabinetIdsFromCells } from "../lib/cabinetGrid";
 import { assignCabinetsToGroupWithNames } from "../lib/cabinetGroups";
@@ -2436,7 +2436,7 @@ function ColumnEditor({
   const doorDim = col.door ? doorDims(faceW, leafH, col.door, settings) : null;
   const autoHinges = col.door ? effectiveHingeCount(col.door, leafH) : 0;
   // shelves above the rail (rule D) — auto preview count / manual Y list
-  const railH = col.railHeight ?? (col.rail === "suits" ? settings.railSuitsH : col.rail === "dresses" ? settings.railDressesH : settings.railDouble1);
+  const railH = effectiveRailHeight(col, settings, r.h);
   const railMode = col.railShelfMode ?? "auto";
   const autoRailYs = col.railShelf ? railShelfYs({ ...col, railShelfMode: "auto" }, cabS, r.h) : [];
   const manualRailCount = Math.max(1, Math.round(col.railShelfCount ?? (col.shelfPositions?.length || 1)));
@@ -3156,10 +3156,12 @@ function ColumnEditor({
               </Chip>
               <Num
                 className="!w-[86px] !py-1 !px-2"
-                value={col.railHeight ?? (col.rail === "dresses" ? settings.railDressesH : settings.railSuitsH)}
-                onChange={(v) => patchCol(r.id, col.id, { railHeight: Math.max(0, Math.round(v)) })}
+                min={0}
+                max={Math.max(0, Math.round(r.h))}
+                value={Math.round(railH)}
+                onChange={(v) => patchCol(r.id, col.id, { railHeight: Math.min(Math.max(0, Math.round(r.h)), Math.max(0, Math.round(v))) })}
               />
-              <span className="text-[10.5px] text-ink-400">mm height</span>
+              <span className="text-[10.5px] text-ink-400">mm height (max {Math.round(r.h)})</span>
               <label className="flex items-center gap-1.5 cursor-pointer rounded-md border border-slate-200 dark:border-white/10 px-2 py-1 text-[11px]" title="Add shelves directly above the rail — Auto: max count with every gap ≥ the min gap from Settings; Manual: exact Y positions">
                 <input type="checkbox" className="chk !h-3 !w-3" checked={!!col.railShelf} onChange={(e) => patchCol(r.id, col.id, { railShelf: e.target.checked })} />
                 <span className={col.railShelf ? "text-amber-700 dark:text-amber-200" : "text-ink-300"}>Shelf above</span>

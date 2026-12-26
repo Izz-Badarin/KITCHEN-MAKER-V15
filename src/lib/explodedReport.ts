@@ -24,6 +24,7 @@ import {
   totalCabinetDepth as modelTotalDepth,
   stackOn as modelStackOn,
   stackedHeights as modelStackedHeights,
+  effectiveRailHeight,
   railShelfYs,
   columnHasDrawers,
 } from "./model";
@@ -732,10 +733,10 @@ function openDoorViewSvg(cab: Cabinet, S: Settings): string {
         });
         // rail
         if (col.rail && col.rail!=='off'){
-          const rh = col.railHeight ?? (col.rail==='suits'? S.railSuitsH : col.rail==='dresses'? S.railDressesH : S.railDouble1);
+          const rh = effectiveRailHeight(col, S, row.h);
           const ry = base - (y0+rh)*sc;
           out += `<line x1="${f(colX+4)}" y1="${f(ry)}" x2="${f(colX+colW-4)}" y2="${f(ry)}" stroke="#d4af37" stroke-width="2"/>`;
-          out += `<text x="${f(colX+colW/2)}" y="${f(ry-3)}" font-size="7" fill="#8a6a20" text-anchor="middle">${col.rail.toUpperCase()} ${rh}mm</text>`;
+          out += `<text x="${f(colX+colW/2)}" y="${f(ry-3)}" font-size="7" fill="#8a6a20" text-anchor="middle">${col.rail.toUpperCase()} ${Math.round(rh)}mm</text>`;
           if (col.railShelf){
             railShelfYs(col,S,row.h).forEach(syMm=>{
               const sy = base - (y0+syMm)*sc;

@@ -39,6 +39,7 @@ import {
   isNotched,
   kickH,
   kitchenHiddenDeductMm,
+  effectiveRailHeights,
   railShelfYs,
   resolveHiddenDrawerBox,
   resolvedBottomRailDepth,
@@ -1143,10 +1144,13 @@ function buildColumn3D(
           wg.add(sup);
         });
       };
-      const rh = col.railHeight ?? (rail === "suits" ? S.railSuitsH : rail === "dresses" ? S.railDressesH : S.railDouble1);
+      const { primary: rh, secondary: rh2 } = effectiveRailHeights(col, S, rowH);
       if (rail === "suits") drawRail(rh);
       else if (rail === "dresses") drawRail(rh);
-      else if (rail === "double") { drawRail(rh); drawRail(S.railDouble2); }
+      else if (rail === "double") {
+        drawRail(rh);
+        if (rh2 !== null) drawRail(rh2);
+      }
 
       // shelf(es) above the rail — the SAME railShelfYs() the part generator
       // uses (60mm-first rule: #1 sits railShelfGap above the rail, extras

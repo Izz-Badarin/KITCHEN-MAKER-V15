@@ -19,6 +19,7 @@ import {
   hasKick,
   isCorner,
   kickH,
+  effectiveRailHeights,
   railShelfYs,
   stackOn,
   stackedHeights,
@@ -564,25 +565,26 @@ export const CabinetFaceSchematic = memo(function CabinetFaceSchematic({
                     {/* Hanging Rail */}
                     {col.rail && col.rail !== "off" && (
                       <g>
-                        {(col.rail === "double"
-                          ? [settings.railDouble1, settings.railDouble2]
-                          : [col.railHeight ?? (col.rail === "dresses" ? settings.railDressesH : settings.railSuitsH)]
-                        ).map((ry, idx) => {
-                          const yPx = svgTop + svgHeight - Math.min(row.h - 10, Math.max(10, ry)) * scale;
-                          return (
-                            <g key={idx}>
-                              <line x1={cx + 3} y1={yPx} x2={cx + cw - 3} y2={yPx} stroke={accentAmber} strokeWidth="1.8" />
-                              {cw > 24 && (
-                                <path
-                                  d={`M${cx + cw / 2 - 4},${yPx} L${cx + cw / 2},${yPx + 6} L${cx + cw / 2 + 4},${yPx}`}
-                                  fill="none"
-                                  stroke={hangerStroke}
-                                  strokeWidth="0.9"
-                                />
-                              )}
-                            </g>
-                          );
-                        })}
+                        {(() => {
+                          const { primary, secondary } = effectiveRailHeights(col, settings, row.h);
+                          const ys = secondary !== null ? [primary, secondary] : [primary];
+                          return ys.map((ry, idx) => {
+                            const yPx = svgTop + svgHeight - Math.max(0, Math.min(row.h, ry)) * scale;
+                            return (
+                              <g key={idx}>
+                                <line x1={cx + 3} y1={yPx} x2={cx + cw - 3} y2={yPx} stroke={accentAmber} strokeWidth="1.8" />
+                                {cw > 24 && (
+                                  <path
+                                    d={`M${cx + cw / 2 - 4},${yPx} L${cx + cw / 2},${yPx + 6} L${cx + cw / 2 + 4},${yPx}`}
+                                    fill="none"
+                                    stroke={hangerStroke}
+                                    strokeWidth="0.9"
+                                  />
+                                )}
+                              </g>
+                            );
+                          });
+                        })()}
                       </g>
                     )}
 
