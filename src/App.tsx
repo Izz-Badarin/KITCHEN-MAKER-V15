@@ -574,36 +574,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (typeof window === "undefined" || window.location.protocol === "file:") return;
-    let active = true;
-    const check = async () => {
-      if (document.visibilityState === "hidden") return;
-      try {
-        const res = await fetch("/api/v1/health", { cache: "no-store" });
-        if (!res.ok) return;
-        const data = (await res.json()) as { buildSignature?: string };
-        if (!active || !data.buildSignature) return;
-        if (!initialBuildSigRef.current) {
-          initialBuildSigRef.current = data.buildSignature;
-        } else if (data.buildSignature !== initialBuildSigRef.current) {
-          setUpdateAvailable(true);
-        }
-      } catch {
-        // offline or restricted mode — stay silent
-      }
-    };
-    void check();
-    const timer = window.setInterval(() => void check(), 90_000);
-    const onVis = () => {
-      if (document.visibilityState === "visible") void check();
-    };
-    document.addEventListener("visibilitychange", onVis);
-    const onSwUpdate = (ev: Event) => {
-      const reg = (ev as CustomEvent<{ reg?: ServiceWorkerRegistration }>).detail?.reg;
-      if (reg) waitingSwRegRef.current = reg;
-      setUpdateAvailable(true);
-    };
-    window.addEventListener("cnc:sw-update", onSwUpdate);
+    if (typeof window === "undefined") return;
     const onGithubUpdate = (ev: Event) => {
       const detail = (ev as CustomEvent<PendingGitHubUpdate | null>).detail ?? null;
       setGithubUpdateBanner(detail);
@@ -645,6 +616,44 @@ export default function App() {
     void window.cncDesktop?.consumePostUpdateStatus?.().then((info) => {
       showPostUpdateToast(info);
     });
+
+    if (window.location.protocol === "file:") {
+      return () => {
+        window.removeEventListener(GITHUB_UPDATE_EVENT, onGithubUpdate);
+        unsubOpenUpdates?.();
+        unsubPostUpdate?.();
+      };
+    }
+
+    let active = true;
+    const check = async () => {
+      if (document.visibilityState === "hidden") return;
+      try {
+        const res = await fetch("/api/v1/health", { cache: "no-store" });
+        if (!res.ok) return;
+        const data = (await res.json()) as { buildSignature?: string };
+        if (!active || !data.buildSignature) return;
+        if (!initialBuildSigRef.current) {
+          initialBuildSigRef.current = data.buildSignature;
+        } else if (data.buildSignature !== initialBuildSigRef.current) {
+          setUpdateAvailable(true);
+        }
+      } catch {
+        // offline or restricted mode — stay silent
+      }
+    };
+    void check();
+    const timer = window.setInterval(() => void check(), 90_000);
+    const onVis = () => {
+      if (document.visibilityState === "visible") void check();
+    };
+    document.addEventListener("visibilitychange", onVis);
+    const onSwUpdate = (ev: Event) => {
+      const reg = (ev as CustomEvent<{ reg?: ServiceWorkerRegistration }>).detail?.reg;
+      if (reg) waitingSwRegRef.current = reg;
+      setUpdateAvailable(true);
+    };
+    window.addEventListener("cnc:sw-update", onSwUpdate);
     return () => {
       active = false;
       window.clearInterval(timer);

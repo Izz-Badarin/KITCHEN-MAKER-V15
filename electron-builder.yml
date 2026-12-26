@@ -8,10 +8,12 @@ directories:
 files:
   - dist/**/*
   - "!dist/assets/aistudio/**/*"
+  - "!node_modules/**/*"
   - electron/**/*
   - build/icon.ico
   - build/icon.png
   - package.json
+npmRebuild: false
 asar: true
 publish: null
 win:

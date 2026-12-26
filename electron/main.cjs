@@ -936,6 +936,9 @@ function registerUpdateIpcHandlers() {
   });
 
   ipcMain.handle("cnc:update:consume-post-status", async () => {
+    if (!pendingPostUpdateStatus) {
+      pendingPostUpdateStatus = handlePendingUpdateMarker();
+    }
     const out = pendingPostUpdateStatus;
     pendingPostUpdateStatus = null;
     return out;
@@ -1378,6 +1381,19 @@ function createMainWindow() {
     if (url === "cnc-retry://reload") {
       event.preventDefault();
       loadWorkspace();
+      return;
+    }
+    if (url.startsWith("data:text/html")) return;
+    if (isDev && process.env.ELECTRON_DEV_URL && url.startsWith(process.env.ELECTRON_DEV_URL)) return;
+    if (!isDev && url.startsWith("file://")) {
+      const targetIndex = path.join(__dirname, "..", "dist", "index.html").replace(/\\/g, "/").toLowerCase();
+      if (decodeURI(url).replace(/\\/g, "/").toLowerCase().includes(targetIndex)) return;
+    }
+    event.preventDefault();
+    if (isAllowedHost(url, ALLOWED_EXTERNAL_HOSTS) || isAllowedHost(url, ALLOWED_DOWNLOAD_HOSTS)) {
+      shell.openExternal(url).catch(() => {});
+    } else {
+      logDesktop("WARN", `Blocked unexpected navigation URL: ${url}`);
     }
   });
 
@@ -1449,6 +1465,7 @@ if (!gotLock) {
 
   app.whenReady().then(() => {
     app.setAppUserModelId("com.cncworkbench.cabinetdesigner");
+    pendingPostUpdateStatus = handlePendingUpdateMarker();
     registerUpdateIpcHandlers();
     buildAppMenu();
     createMainWindow();
