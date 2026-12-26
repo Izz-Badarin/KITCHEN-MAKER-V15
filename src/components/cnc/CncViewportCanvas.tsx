@@ -222,6 +222,8 @@ export function CncViewportCanvas({
   onToggleSnap,
   autoPushEnabled = true,
   onToggleAutoPush,
+  freeDragEnabled = true,
+  onToggleFreeDrag,
   focusRedNonce = 0,
   onJumpToRed,
   onPullInside,
@@ -352,6 +354,8 @@ export function CncViewportCanvas({
   onToggleSnap?: () => void;
   autoPushEnabled?: boolean;
   onToggleAutoPush?: () => void;
+  freeDragEnabled?: boolean;
+  onToggleFreeDrag?: () => void;
   focusRedNonce?: number;
   onJumpToRed?: () => void;
   onPullInside?: () => void;
@@ -1496,14 +1500,27 @@ export function CncViewportCanvas({
                       <Magnet size={11} /> Snap
                     </Btn>
                   )}
+                  {onToggleFreeDrag && (
+                    <Btn
+                      size="sm"
+                      variant={freeDragEnabled ? "primary" : "ghost"}
+                      className="!py-0.5 !px-1.5 text-[10px] whitespace-nowrap shrink-0"
+                      onClick={onToggleFreeDrag}
+                      aria-pressed={freeDragEnabled}
+                      title={freeDragEnabled ? "Free Drag ON: drag parts outside the sheet and rearrange freely" : "Free Drag OFF: keep parts clamped inside sheet margins"}
+                    >
+                      <Move size={11} /> Free
+                    </Btn>
+                  )}
                   {onToggleAutoPush && (
                     <Btn
                       size="sm"
                       variant={autoPushEnabled ? "primary" : "ghost"}
                       className="!py-0.5 !px-1.5 text-[10px] whitespace-nowrap shrink-0"
+                      disabled={freeDragEnabled}
                       onClick={onToggleAutoPush}
                       aria-pressed={autoPushEnabled}
-                      title={autoPushEnabled ? "Auto Push ON: slides unlocked neighbors aside while keeping cut-bit + 0.01mm spacing" : "Auto Push OFF: jumps to nearest free spot without pushing neighbors"}
+                      title={freeDragEnabled ? "Turn off Free Drag to use Auto Push" : autoPushEnabled ? "Auto Push ON: slides unlocked neighbors aside while keeping cut-bit + 0.01mm spacing" : "Auto Push OFF: jumps to nearest free spot without pushing neighbors"}
                     >
                       <Move size={11} /> Push
                     </Btn>

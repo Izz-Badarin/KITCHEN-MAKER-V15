@@ -151,3 +151,213 @@ export function formatPlacementTransformBadge(
   if (pp.mirrorY) bits.push(style === "symbols" ? "↕Y" : "MY");
   return bits.join(" ");
 }
+
+export interface GroupTransformResult {
+  patch: ManualSheetPlacementMap;
+  count: number;
+  skippedLockedCount: number;
+  skippedGrainCount: number;
+}
+
+function getEligibleGroupParts(
+  sheet: Sheet,
+  instanceKeys: ReadonlySet<string>,
+  lockedInstanceKeys?: ReadonlySet<string>,
+): { parts: PlacedPart[]; skippedLockedCount: number } {
+  const parts: PlacedPart[] = [];
+  let skippedLockedCount = 0;
+  for (const p of sheet.placed) {
+    if (!p.instanceKey || !instanceKeys.has(p.instanceKey)) continue;
+    if (lockedInstanceKeys?.has(p.instanceKey)) {
+      skippedLockedCount += 1;
+      continue;
+    }
+    parts.push(p);
+  }
+  return { parts, skippedLockedCount };
+}
+
+function getGroupBounds(parts: PlacedPart[]) {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const p of parts) {
+    if (p.x < minX) minX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.x + p.w > maxX) maxX = p.x + p.w;
+    if (p.y + p.h > maxY) maxY = p.y + p.h;
+  }
+  return {
+    minX,
+    minY,
+    maxX,
+    maxY,
+    cx: (minX + maxX) / 2,
+    cy: (minY + maxY) / 2,
+  };
+}
+
+/**
+ * Move a group of selected parts together by (dx, dy) in canonical sheet coordinates.
+ * Never clamps — supports staging parts freely outside the sheet boundary.
+ */
+export function buildGroupMovePatch(
+  sheet: Sheet,
+  instanceKeys: ReadonlySet<string>,
+  dx: number,
+  dy: number,
+  options: Pick<SheetMirrorOptions, "lockedInstanceKeys"> = {},
+): GroupTransformResult {
+  const { parts, skippedLockedCount } = getEligibleGroupParts(
+    sheet,
+    instanceKeys,
+    options.lockedInstanceKeys,
+  );
+  const patch: ManualSheetPlacementMap = {};
+  for (const p of parts) {
+    const key = p.instanceKey!;
+    const deg = effectiveRotDeg(p);
+    patch[key] = {
+      sheetIndex: sheet.index,
+      x: round1(p.x + dx),
+      y: round1(p.y + dy),
+      rotated: deg === 90 || deg === 270,
+      rotDeg: deg,
+      mirrorX: Boolean(p.mirrorX),
+      mirrorY: Boolean(p.mirrorY),
+    };
+  }
+  return { patch, count: parts.length, skippedLockedCount, skippedGrainCount: 0 };
+}
+
+/**
+ * Mirror a group of selected parts across the group's own bounding-box centerline.
+ * When flipPartFlags is true, also flips each part's mirrorX/mirrorY geometry flag.
+ * When flipPartFlags is false, rearranges positions in place without mirroring part geometry.
+ */
+export function buildGroupMirrorPatch(
+  sheet: Sheet,
+  instanceKeys: ReadonlySet<string>,
+  axis: "x" | "y",
+  options: SheetMirrorOptions = {},
+): GroupTransformResult {
+  const { parts, skippedLockedCount } = getEligibleGroupParts(
+    sheet,
+    instanceKeys,
+    options.lockedInstanceKeys,
+  );
+  const patch: ManualSheetPlacementMap = {};
+  if (parts.length === 0) {
+    return { patch, count: 0, skippedLockedCount, skippedGrainCount: 0 };
+  }
+  const flipFlags = options.flipPartFlags !== false;
+  const { minX, maxX, minY, maxY } = getGroupBounds(parts);
+  for (const p of parts) {
+    const key = p.instanceKey!;
+    const deg = effectiveRotDeg(p);
+    const nextX = axis === "x" ? minX + maxX - p.x - p.w : p.x;
+    const nextY = axis === "y" ? minY + maxY - p.y - p.h : p.y;
+    const nextMX = flipFlags && axis === "x" ? !p.mirrorX : Boolean(p.mirrorX);
+    const nextMY = flipFlags && axis === "y" ? !p.mirrorY : Boolean(p.mirrorY);
+    patch[key] = {
+      sheetIndex: sheet.index,
+      x: round1(nextX),
+      y: round1(nextY),
+      rotated: deg === 90 || deg === 270,
+      rotDeg: deg,
+      mirrorX: nextMX,
+      mirrorY: nextMY,
+    };
+  }
+  return { patch, count: parts.length, skippedLockedCount, skippedGrainCount: 0 };
+}
+
+/**
+ * Rotate a group of selected parts 90° clockwise around the group's bounding-box center
+ * in canonical coordinates (+X right, +Y up). Skips orientation change for grain-locked parts.
+ */
+export function buildGroupRotatePatch(
+  sheet: Sheet,
+  instanceKeys: ReadonlySet<string>,
+  options: Pick<SheetMirrorOptions, "lockedInstanceKeys"> = {},
+): GroupTransformResult {
+  const { parts, skippedLockedCount } = getEligibleGroupParts(
+    sheet,
+    instanceKeys,
+    options.lockedInstanceKeys,
+  );
+  const patch: ManualSheetPlacementMap = {};
+  if (parts.length === 0) {
+    return { patch, count: 0, skippedLockedCount, skippedGrainCount: 0 };
+  }
+  const { cx, cy } = getGroupBounds(parts);
+  let skippedGrainCount = 0;
+  for (const p of parts) {
+    const key = p.instanceKey!;
+    const curDeg = effectiveRotDeg(p);
+    const grainLocked = Boolean(p.part.grain);
+    if (grainLocked) skippedGrainCount += 1;
+    const nextDeg = (grainLocked ? curDeg : (curDeg + 90) % 360) as RotDeg;
+    const nextDims = rotatedDims(p.part.w, p.part.h, nextDeg);
+    const pcx = p.x + p.w / 2;
+    const pcy = p.y + p.h / 2;
+    const rx = pcx - cx;
+    const ry = pcy - cy;
+    // CW 90° in canonical (+X right, +Y up): (rx, ry) -> (ry, -rx)
+    const ncx = cx + ry;
+    const ncy = cy - rx;
+    patch[key] = {
+      sheetIndex: sheet.index,
+      x: round1(ncx - nextDims.w / 2),
+      y: round1(ncy - nextDims.h / 2),
+      rotated: nextDeg === 90 || nextDeg === 270,
+      rotDeg: nextDeg,
+      mirrorX: Boolean(p.mirrorX),
+      mirrorY: Boolean(p.mirrorY),
+    };
+  }
+  return { patch, count: parts.length, skippedLockedCount, skippedGrainCount };
+}
+
+/**
+ * Align all selected parts to the group's left, right, top, or bottom bounding edge.
+ */
+export function buildGroupAlignPatch(
+  sheet: Sheet,
+  instanceKeys: ReadonlySet<string>,
+  edge: "left" | "right" | "top" | "bottom",
+  options: Pick<SheetMirrorOptions, "lockedInstanceKeys"> = {},
+): GroupTransformResult {
+  const { parts, skippedLockedCount } = getEligibleGroupParts(
+    sheet,
+    instanceKeys,
+    options.lockedInstanceKeys,
+  );
+  const patch: ManualSheetPlacementMap = {};
+  if (parts.length < 2) {
+    return { patch, count: 0, skippedLockedCount, skippedGrainCount: 0 };
+  }
+  const { minX, maxX, minY, maxY } = getGroupBounds(parts);
+  for (const p of parts) {
+    const key = p.instanceKey!;
+    const deg = effectiveRotDeg(p);
+    let nextX = p.x;
+    let nextY = p.y;
+    if (edge === "left") nextX = minX;
+    else if (edge === "right") nextX = maxX - p.w;
+    else if (edge === "bottom") nextY = minY;
+    else if (edge === "top") nextY = maxY - p.h;
+    patch[key] = {
+      sheetIndex: sheet.index,
+      x: round1(nextX),
+      y: round1(nextY),
+      rotated: deg === 90 || deg === 270,
+      rotDeg: deg,
+      mirrorX: Boolean(p.mirrorX),
+      mirrorY: Boolean(p.mirrorY),
+    };
+  }
+  return { patch, count: parts.length, skippedLockedCount, skippedGrainCount: 0 };
+}
+

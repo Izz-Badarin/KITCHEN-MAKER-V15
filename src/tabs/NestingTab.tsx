@@ -24,7 +24,13 @@ import { CutExcludedPartsModal } from "../components/CutExcludedPartsModal";
 import { UnplacedPartsModal } from "../components/UnplacedPartsModal";
 import { FrozenSheetsModal } from "../components/FrozenSheetsModal";
 import { buildDrawerGrooveFixPatch, findMisorientedDrawerGroovesOnSheet, fixFrozenSheetDrawerGrooves, inspectPlacedDrawerGroove } from "../lib/drawerGrooveOrientation";
-import { buildSheetMirrorPatch } from "../lib/sheetMirror";
+import {
+  buildGroupAlignPatch,
+  buildGroupMirrorPatch,
+  buildGroupMovePatch,
+  buildGroupRotatePatch,
+  buildSheetMirrorPatch,
+} from "../lib/sheetMirror";
 import { getCabinetGroups } from "../lib/cabinetGroups";
 import { useUiTheme } from "../lib/theme";
 import { FileArchive, Tags } from "lucide-react";
@@ -259,12 +265,34 @@ export function NestingTab({
   const [newOffcutH, setNewOffcutH] = useState(600);
   const [newOffcutMat, setNewOffcutMat] = useState<PartMaterial>("plywood");
   const [selectedPlacedKey, setSelectedPlacedKey] = useState<string | null>(null);
+  const [selectedGroupKeys, setSelectedGroupKeys] = useState<Set<string>>(() => new Set());
   const [selectedSpareKeys, setSelectedSpareKeys] = useState<Set<string>>(() => new Set());
   const [swapArmedKey, setSwapArmedKey] = useState<string | null>(null);
   const [manualUndoStack, setManualUndoStack] = useState<ManualSheetPlacementMap[]>([]);
   const [manualRedoStack, setManualRedoStack] = useState<ManualSheetPlacementMap[]>([]);
   const [snapEnabled, setSnapEnabled] = useState(true);
   const [autoPushEnabled, setAutoPushEnabled] = useState(true);
+  const [freeDragEnabled, setFreeDragEnabled] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem("nesting-free-drag");
+      return saved === null ? true : saved === "1";
+    } catch {
+      return true;
+    }
+  });
+  const toggleFreeDrag = () => {
+    setFreeDragEnabled((prev) => {
+      const next = !prev;
+      try { window.localStorage.setItem("nesting-free-drag", next ? "1" : "0"); } catch {}
+      emitToast(
+        next
+          ? "Free Drag ON — drag parts anywhere outside the sheet and rearrange freely."
+          : "Free Drag OFF — parts stay clamped inside safe sheet margins.",
+        "ok",
+      );
+      return next;
+    });
+  };
   const [nudgeStep, setNudgeStep] = useState<1 | 10>(10);
   const [remnantMatFilter, setRemnantMatFilter] = useState<"all" | PartMaterial>("all");
   const [remnantQuery, setRemnantQuery] = useState("");
@@ -822,6 +850,113 @@ export function NestingTab({
     return null;
   }, [groups, selectedPlacedKey]);
 
+  const selectedGroupInfo = useMemo(() => {
+    if (selectedGroupKeys.size === 0) return null;
+    for (const g of groups) {
+      for (const s of g.sheets) {
+        const partsOnSheet = s.placed.filter((p) => p.instanceKey && selectedGroupKeys.has(p.instanceKey));
+        if (partsOnSheet.length > 0) {
+          const isFrozen =
+            isSheetFrozen(cutState, g.key, s.index) ||
+            partsOnSheet.some((p) => isFrozenPlacedPartKey(cutState.frozenSheets, p.instanceKey));
+          const spareKeys = partsOnSheet
+            .filter((p) => isSpareToeKickPart(p.part) && p.instanceKey)
+            .map((p) => p.instanceKey!);
+          return { group: g, sheet: s, parts: partsOnSheet, isFrozen, spareKeys };
+        }
+      }
+    }
+    return null;
+  }, [groups, selectedGroupKeys, cutState]);
+
+  useEffect(() => {
+    if (selectedGroupKeys.size === 0) return;
+    const valid = new Set<string>();
+    for (const g of groups) {
+      for (const s of g.sheets) {
+        for (const p of s.placed) {
+          if (p.instanceKey && selectedGroupKeys.has(p.instanceKey)) {
+            valid.add(p.instanceKey);
+          }
+        }
+      }
+    }
+    if (valid.size !== selectedGroupKeys.size) {
+      setSelectedGroupKeys(valid);
+    }
+  }, [groups, selectedGroupKeys]);
+
+  const toggleGroupPartSelection = (instanceKey: string, sheetKeyScope?: string) => {
+    if (!setManualSheetPlacements) return;
+    let found: { group: NestGroup; sheet: Sheet; placed: PlacedPart } | null = null;
+    for (const g of groups) {
+      for (const s of g.sheets) {
+        const pp = s.placed.find((p) => p.instanceKey === instanceKey);
+        if (pp) {
+          found = { group: g, sheet: s, placed: pp };
+          break;
+        }
+      }
+      if (found) break;
+    }
+    if (!found) return;
+    if (isSheetFrozen(cutState, found.group.key, found.sheet.index) || isFrozenPlacedPartKey(cutState.frozenSheets, instanceKey)) {
+      emitToast("This board is marked Cut (Frozen) — unmark and click Re-nest Uncut Parts to unlock.", "warn");
+      return;
+    }
+    const targetSheetKey = sheetKeyScope ?? `${found.group.key}#${found.sheet.index}`;
+    setSelectedSpareKeys(new Set());
+    setSelectedGroupKeys((prev) => {
+      // If switching to a different sheet, start a fresh group selection on that sheet
+      const base = new Set<string>();
+      for (const k of prev) {
+        const onTarget = found!.sheet.placed.some((p) => p.instanceKey === k);
+        if (onTarget && targetSheetKey) base.add(k);
+      }
+      if (base.size === 0 && selectedPlacedKey && selectedPlacedKey !== instanceKey) {
+        const prevSingleOnTarget = found!.sheet.placed.some((p) => p.instanceKey === selectedPlacedKey);
+        if (prevSingleOnTarget) base.add(selectedPlacedKey);
+      }
+      if (base.has(instanceKey)) base.delete(instanceKey);
+      else base.add(instanceKey);
+      if (base.size === 1) {
+        setSelectedPlacedKey([...base][0]);
+      } else if (base.size > 1) {
+        setSelectedPlacedKey(null);
+      } else {
+        setSelectedPlacedKey(null);
+      }
+      return base;
+    });
+  };
+
+  const handleSelectGroupKeys = (keys: string[]) => {
+    setSelectedSpareKeys(new Set());
+    const unique = new Set(keys.filter(Boolean));
+    setSelectedGroupKeys(unique);
+    if (unique.size === 1) {
+      setSelectedPlacedKey([...unique][0]);
+    } else {
+      setSelectedPlacedKey(null);
+    }
+  };
+
+  const handleSelectSameCabinet = (cabId: string, sheet: Sheet) => {
+    const keys = sheet.placed
+      .filter((p) => p.part.cabId === cabId && p.instanceKey)
+      .map((p) => p.instanceKey!);
+    if (keys.length === 0) return;
+    handleSelectGroupKeys(keys);
+    emitToast(`Selected ${keys.length} part${keys.length === 1 ? "" : "s"} from same cabinet on Sheet #${sheet.index + 1}.`, "ok");
+  };
+
+  const handleSelectAllOnSheet = (sheet: Sheet) => {
+    const keys = sheet.placed.map((p) => p.instanceKey).filter((k): k is string => Boolean(k));
+    if (keys.length === 0) return;
+    handleSelectGroupKeys(keys);
+    emitToast(`Selected all ${keys.length} parts on Sheet #${sheet.index + 1}.`, "ok");
+  };
+
   const deleteSelectedSpareKick = () => {
     if (!setManualSheetPlacements || !selectedPlacement) return;
     const { group, sheet, placed } = selectedPlacement;
@@ -949,11 +1084,12 @@ export function NestingTab({
   }, [groups, selectedSpareKeys]);
 
   useEffect(() => {
-    if (!selectedPlacedKey && selectedSpareKeys.size === 0) return;
+    if (!selectedPlacedKey && selectedSpareKeys.size === 0 && selectedGroupKeys.size === 0) return;
     const onKey = (e: KeyboardEvent) => {
       if (document.querySelector('[role="dialog"]')) return;
       if (e.key === "Escape") {
         setSelectedPlacedKey(null);
+        setSelectedGroupKeys(new Set());
         setSelectedSpareKeys(new Set());
         return;
       }
@@ -964,6 +1100,25 @@ export function NestingTab({
         if (selectedSpareKeys.size > 0 && setManualSheetPlacements) {
           e.preventDefault();
           deleteSelectedSpareKicksBulk();
+          return;
+        }
+        if (selectedGroupInfo && selectedGroupInfo.spareKeys.length > 0 && !selectedGroupInfo.isFrozen && setManualSheetPlacements) {
+          e.preventDefault();
+          const { sheet, spareKeys } = selectedGroupInfo;
+          const byKey = new Map(sheet.placed.filter((p) => p.instanceKey).map((p) => [p.instanceKey!, p]));
+          pushUndoSnapshot();
+          setManualSheetPlacements((prev) => {
+            const next = { ...prev };
+            for (const k of spareKeys) {
+              const p = byKey.get(k);
+              if (!p) continue;
+              next[k] = { sheetIndex: sheet.index, x: p.x, y: p.y, rotated: p.rotated, removed: true };
+            }
+            return next;
+          });
+          setSelectedGroupKeys(new Set());
+          setSelectedPlacedKey(null);
+          emitToast(`Removed ${spareKeys.length} extra toe kick${spareKeys.length === 1 ? "" : "s"} — leftover remnants restored.`, "ok");
           return;
         }
         if (selectedPlacement && isSpareToeKickPart(selectedPlacement.placed.part) && setManualSheetPlacements) {
@@ -989,7 +1144,7 @@ export function NestingTab({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selectedPlacedKey, selectedSpareKeys, selectedPlacement, setManualSheetPlacements, groups, cutState]);
+  }, [selectedPlacedKey, selectedSpareKeys, selectedGroupKeys, selectedGroupInfo, selectedPlacement, setManualSheetPlacements, groups, cutState]);
 
   useEffect(() => {
     if (!onSummaryChange) return;
@@ -1226,7 +1381,7 @@ export function NestingTab({
     }
 
     let pushedMoves: PushedNeighborMove[] = [];
-    if (targetSheet && targetIdx !== -1) {
+    if (!freeDragEnabled && targetSheet && targetIdx !== -1) {
       const moving = targetSheet.placed[targetIdx];
       const cp = resolveSheetCutParams(targetSheet, settings);
       const dimsSwap = nextRot !== moving.rotated;
@@ -1339,6 +1494,85 @@ export function NestingTab({
       `Rearranged Sheet #${sheet.index + 1} ${axis === "x" ? "horizontally (X)" : "vertically (Y)"} without mirroring parts (${res.mirroredCount} part${res.mirroredCount === 1 ? "" : "s"}).`,
       "ok",
     );
+  };
+
+  const handleGroupMove = (sheet: Sheet, keys: ReadonlySet<string>, dx: number, dy: number) => {
+    if (!setManualSheetPlacements || keys.size === 0) return;
+    if (sheet.placed.some((p) => p.instanceKey && keys.has(p.instanceKey) && isFrozenPlacedPartKey(cutState.frozenSheets, p.instanceKey)) || (sheet.key && isSheetFrozen(cutState, sheet.key, sheet.index))) {
+      emitToast("This board is marked Cut (Frozen) — unmark and click Re-nest Uncut Parts to unlock.", "warn");
+      return;
+    }
+    const res = buildGroupMovePatch(sheet, keys, dx, dy, { lockedInstanceKeys: cncLockedInstanceKeys });
+    if (res.count === 0) return;
+    pushUndoSnapshot();
+    setManualSheetPlacements((prev) => ({ ...prev, ...res.patch }));
+  };
+
+  const handleGroupMirror = (sheet: Sheet, keys: ReadonlySet<string>, axis: "x" | "y", flipPartFlags: boolean) => {
+    if (!setManualSheetPlacements || keys.size === 0) return;
+    if (sheet.placed.some((p) => p.instanceKey && keys.has(p.instanceKey) && isFrozenPlacedPartKey(cutState.frozenSheets, p.instanceKey)) || (sheet.key && isSheetFrozen(cutState, sheet.key, sheet.index))) {
+      emitToast("This board is marked Cut (Frozen) — unmark and click Re-nest Uncut Parts to unlock.", "warn");
+      return;
+    }
+    const res = buildGroupMirrorPatch(sheet, keys, axis, { flipPartFlags, lockedInstanceKeys: cncLockedInstanceKeys });
+    if (res.count === 0) {
+      emitToast("No movable parts selected to mirror.", "warn");
+      return;
+    }
+    pushUndoSnapshot();
+    setManualSheetPlacements((prev) => ({ ...prev, ...res.patch }));
+    emitToast(
+      `Mirrored ${res.count} selected part${res.count === 1 ? "" : "s"} ${axis === "x" ? "horizontally (X)" : "vertically (Y)"}${flipPartFlags ? " (geometry flipped)" : " (positions rearranged)"}.`,
+      "ok",
+    );
+  };
+
+  const handleGroupRotate = (sheet: Sheet, keys: ReadonlySet<string>) => {
+    if (!setManualSheetPlacements || keys.size === 0) return;
+    if (sheet.placed.some((p) => p.instanceKey && keys.has(p.instanceKey) && isFrozenPlacedPartKey(cutState.frozenSheets, p.instanceKey)) || (sheet.key && isSheetFrozen(cutState, sheet.key, sheet.index))) {
+      emitToast("This board is marked Cut (Frozen) — unmark and click Re-nest Uncut Parts to unlock.", "warn");
+      return;
+    }
+    const res = buildGroupRotatePatch(sheet, keys, { lockedInstanceKeys: cncLockedInstanceKeys });
+    if (res.count === 0) {
+      emitToast("No movable parts selected to rotate.", "warn");
+      return;
+    }
+    pushUndoSnapshot();
+    setManualSheetPlacements((prev) => ({ ...prev, ...res.patch }));
+    emitToast(
+      `Rotated group of ${res.count} part${res.count === 1 ? "" : "s"} 90° CW.${res.skippedGrainCount > 0 ? ` (${res.skippedGrainCount} grain-locked kept upright)` : ""}`,
+      res.skippedGrainCount > 0 ? "warn" : "ok",
+    );
+  };
+
+  const handleGroupAlign = (sheet: Sheet, keys: ReadonlySet<string>, edge: "left" | "right" | "top" | "bottom") => {
+    if (!setManualSheetPlacements || keys.size < 2) return;
+    if (sheet.placed.some((p) => p.instanceKey && keys.has(p.instanceKey) && isFrozenPlacedPartKey(cutState.frozenSheets, p.instanceKey)) || (sheet.key && isSheetFrozen(cutState, sheet.key, sheet.index))) {
+      emitToast("This board is marked Cut (Frozen) — unmark and click Re-nest Uncut Parts to unlock.", "warn");
+      return;
+    }
+    const res = buildGroupAlignPatch(sheet, keys, edge, { lockedInstanceKeys: cncLockedInstanceKeys });
+    if (res.count < 2) return;
+    pushUndoSnapshot();
+    setManualSheetPlacements((prev) => ({ ...prev, ...res.patch }));
+    emitToast(`Aligned ${res.count} selected parts to group ${edge} edge.`, "ok");
+  };
+
+  const handleGroupReset = (sheet: Sheet, keys: ReadonlySet<string>) => {
+    if (!setManualSheetPlacements || keys.size === 0) return;
+    const toClear = [...keys].filter((k) => manualSheetPlacements[k] && !manualSheetPlacements[k]!.removed && !cncLockedInstanceKeys.has(k));
+    if (toClear.length === 0) {
+      emitToast("Selected parts are already at their nested positions.", "ok");
+      return;
+    }
+    pushUndoSnapshot();
+    setManualSheetPlacements((prev) => {
+      const next = { ...prev };
+      for (const k of toClear) delete next[k];
+      return next;
+    });
+    emitToast(`Reset ${toClear.length} selected part${toClear.length === 1 ? "" : "s"} on Sheet #${sheet.index + 1}.`, "ok");
   };
 
   const handleResetSheet = (sheet: Sheet) => {
@@ -1510,7 +1744,25 @@ export function NestingTab({
         return;
       }
 
-      if (!selectedPlacement || !selectedPlacement.placed.instanceKey) return;
+      if (!selectedPlacement || !selectedPlacement.placed.instanceKey) {
+        if (selectedGroupInfo && selectedGroupInfo.parts.length > 1) {
+          if (selectedGroupInfo.isFrozen) return;
+          if (e.key.toLowerCase() === "r" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+            e.preventDefault();
+            handleGroupRotate(selectedGroupInfo.sheet, selectedGroupKeys);
+            return;
+          }
+          if (e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "ArrowUp" || e.key === "ArrowDown") {
+            e.preventDefault();
+            const step = e.shiftKey ? 10 : 1;
+            const dx = e.key === "ArrowLeft" ? -step : e.key === "ArrowRight" ? step : 0;
+            const dy = e.key === "ArrowUp" ? step : e.key === "ArrowDown" ? -step : 0;
+            handleGroupMove(selectedGroupInfo.sheet, selectedGroupKeys, dx, dy);
+            return;
+          }
+        }
+        return;
+      }
       const { group, sheet, placed } = selectedPlacement;
       const ikey = placed.instanceKey!;
       const lockedCut = isSheetFrozen(cutState, group.key, sheet.index) || isFrozenPlacedPartKey(cutState.frozenSheets, ikey);
@@ -1544,7 +1796,7 @@ export function NestingTab({
         }
         const step = e.shiftKey ? 10 : 1;
         const dx = e.key === "ArrowLeft" ? -step : e.key === "ArrowRight" ? step : 0;
-        const dy = e.key === "ArrowUp" ? -step : e.key === "ArrowDown" ? step : 0;
+        const dy = e.key === "ArrowUp" ? step : e.key === "ArrowDown" ? -step : 0;
         const curDeg = effectiveRotDeg(placed);
         commitPlacedMove(ikey, sheet.index, placed.x + dx, placed.y + dy, placed.rotated, {
           rotDeg: curDeg,
@@ -1556,7 +1808,7 @@ export function NestingTab({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedPlacement, selectedPlacedKey, swapArmedKey, manualUndoStack, manualRedoStack, manualSheetPlacements, setManualSheetPlacements, cutState]);
+  }, [selectedPlacement, selectedPlacedKey, selectedGroupInfo, selectedGroupKeys, swapArmedKey, manualUndoStack, manualRedoStack, manualSheetPlacements, setManualSheetPlacements, cutState, freeDragEnabled]);
   const openSheetsPdf = (refs: typeof previewRefs, title: string) => {
     const drawings = new Map(
       Array.from(document.querySelectorAll<SVGSVGElement>(".nest-sheet-card svg[data-nesting-sheet-key]"))
@@ -2425,7 +2677,7 @@ export function NestingTab({
       )}
 
       {/* Interactive Part Position & 4-Corner Coordinate Bar */}
-      {setManualSheetPlacements && (selectedSpareKeys.size > 0 || selectedPlacement || manualCount > 0) && (
+      {setManualSheetPlacements && (selectedSpareKeys.size > 0 || (selectedGroupInfo && selectedGroupInfo.parts.length > 1) || selectedPlacement || manualCount > 0) && (
         <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-sky-500/30 bg-sky-50/75 dark:bg-[#0d1726] px-3 py-1.5 text-[11px]">
           {selectedSpareKeys.size > 0 ? (
             <div className="flex flex-wrap items-center justify-between gap-2 w-full">
@@ -2449,7 +2701,88 @@ export function NestingTab({
                 )}
               </div>
             </div>
-          ) : selectedPlacement ? (() => {
+          ) : selectedGroupInfo && selectedGroupInfo.parts.length > 1 ? (() => {
+            const { sheet, parts: groupParts, isFrozen: grpFrozen, spareKeys } = selectedGroupInfo;
+            const grpKeys = new Set(groupParts.map((p) => p.instanceKey!).filter(Boolean));
+            const uniqueCabs = new Set(groupParts.map((p) => p.part.cabId));
+            return (
+              <div className="flex flex-wrap items-center justify-between gap-2 w-full">
+                <div className="flex flex-wrap items-center gap-2 min-w-0">
+                  <Chip tone="cobalt">{groupParts.length} parts selected</Chip>
+                  <span className="font-mono text-[10.5px] text-ink-300 tabular-nums whitespace-nowrap">
+                    Sht #{sheet.index + 1} · Drag any selected part to move group · <b>R</b> rotate · <b>Arrows</b> nudge
+                  </span>
+                  {grpFrozen && <Chip tone="green"><Lock size={10} /> Frozen</Chip>}
+                </div>
+                <div className="flex flex-wrap items-center gap-1">
+                  <div className="inline-flex items-center gap-0.5">
+                    <Btn size="sm" onClick={() => setNudgeStep((s) => (s === 1 ? 10 : 1))} title="Toggle nudge increment (1mm / 10mm)">{nudgeStep}mm</Btn>
+                    <Btn size="sm" disabled={grpFrozen} onClick={() => handleGroupMove(sheet, grpKeys, -nudgeStep, 0)} aria-label="Move group left"><ArrowLeft size={11} /></Btn>
+                    <Btn size="sm" disabled={grpFrozen} onClick={() => handleGroupMove(sheet, grpKeys, nudgeStep, 0)} aria-label="Move group right"><ArrowRight size={11} /></Btn>
+                    <Btn size="sm" disabled={grpFrozen} onClick={() => handleGroupMove(sheet, grpKeys, 0, -nudgeStep)} aria-label="Move group down"><ArrowDown size={11} /></Btn>
+                    <Btn size="sm" disabled={grpFrozen} onClick={() => handleGroupMove(sheet, grpKeys, 0, nudgeStep)} aria-label="Move group up"><ArrowUp size={11} /></Btn>
+                  </div>
+                  <Btn size="sm" disabled={grpFrozen} onClick={() => handleGroupRotate(sheet, grpKeys)} title="Rotate entire selected group 90° CW around its center (R)">
+                    <RotateCw size={11} /> 90°
+                  </Btn>
+                  <Btn size="sm" disabled={grpFrozen} onClick={() => handleGroupMirror(sheet, grpKeys, "x", false)} title="Rearrange selected group horizontally (left ↔ right) without flipping part geometry">
+                    <FlipHorizontal2 size={11} /> Mirror X
+                  </Btn>
+                  <Btn size="sm" disabled={grpFrozen} onClick={() => handleGroupMirror(sheet, grpKeys, "y", false)} title="Rearrange selected group vertically (top ↔ bottom) without flipping part geometry">
+                    <FlipVertical2 size={11} /> Mirror Y
+                  </Btn>
+                  <Btn size="sm" disabled={grpFrozen} variant="ghost" onClick={() => handleGroupMirror(sheet, grpKeys, "x", true)} title="Rigid mirror X: swap group positions AND flip each part's geometry X">
+                    <FlipHorizontal2 size={11} /> Flip MX
+                  </Btn>
+                  <Btn size="sm" disabled={grpFrozen} variant="ghost" onClick={() => handleGroupMirror(sheet, grpKeys, "y", true)} title="Rigid mirror Y: swap group positions AND flip each part's geometry Y">
+                    <FlipVertical2 size={11} /> Flip MY
+                  </Btn>
+                  <span className="h-4 w-px bg-slate-300 dark:bg-white/[0.1]" />
+                  <Btn size="sm" disabled={grpFrozen} variant="ghost" onClick={() => handleGroupAlign(sheet, grpKeys, "left")} title="Align group left edges">L</Btn>
+                  <Btn size="sm" disabled={grpFrozen} variant="ghost" onClick={() => handleGroupAlign(sheet, grpKeys, "right")} title="Align group right edges">R</Btn>
+                  <Btn size="sm" disabled={grpFrozen} variant="ghost" onClick={() => handleGroupAlign(sheet, grpKeys, "top")} title="Align group top edges">T</Btn>
+                  <Btn size="sm" disabled={grpFrozen} variant="ghost" onClick={() => handleGroupAlign(sheet, grpKeys, "bottom")} title="Align group bottom edges">B</Btn>
+                  <Btn size="sm" variant={freeDragEnabled ? "ok" : "ghost"} onClick={toggleFreeDrag} title="Free Drag ON: drag parts outside the sheet and rearrange freely">
+                    <Move size={11} /> {freeDragEnabled ? "Free Drag ON" : "Free Drag OFF"}
+                  </Btn>
+                  {uniqueCabs.size === 1 && groupParts.length < sheet.placed.filter((p) => p.part.cabId === groupParts[0].part.cabId).length && (
+                    <Btn size="sm" variant="ghost" onClick={() => handleSelectSameCabinet(groupParts[0].part.cabId, sheet)}>
+                      Same Cab
+                    </Btn>
+                  )}
+                  <Btn size="sm" variant="ghost" disabled={grpFrozen} onClick={() => handleGroupReset(sheet, grpKeys)} title="Reset selected parts to automatic nested positions">
+                    <RotateCcw size={11} /> Reset Group
+                  </Btn>
+                  {spareKeys.length > 0 && !grpFrozen && (
+                    <Btn
+                      size="sm"
+                      variant="danger"
+                      onClick={() => {
+                        const byKey = new Map(sheet.placed.filter((p) => p.instanceKey).map((p) => [p.instanceKey!, p]));
+                        pushUndoSnapshot();
+                        setManualSheetPlacements((prev) => {
+                          const next = { ...prev };
+                          for (const k of spareKeys) {
+                            const p = byKey.get(k);
+                            if (!p) continue;
+                            next[k] = { sheetIndex: sheet.index, x: p.x, y: p.y, rotated: p.rotated, removed: true };
+                          }
+                          return next;
+                        });
+                        setSelectedGroupKeys(new Set());
+                        emitToast(`Removed ${spareKeys.length} extra toe kick${spareKeys.length === 1 ? "" : "s"}.`, "ok");
+                      }}
+                    >
+                      <Trash2 size={11} /> Delete Kicks ({spareKeys.length})
+                    </Btn>
+                  )}
+                  <Btn size="sm" variant="ghost" onClick={() => { setSelectedGroupKeys(new Set()); setSelectedPlacedKey(null); }} aria-label="Clear group selection">
+                    <X size={11} />
+                  </Btn>
+                </div>
+              </div>
+            );
+          })() : selectedPlacement ? (() => {
             const { sheet, placed } = selectedPlacement;
             const ikey = placed.instanceKey!;
             const margin = settings.sheetMargin;
@@ -2623,11 +2956,17 @@ export function NestingTab({
                       <Redo2 size={11} /> Redo
                     </Btn>
                   )}
-                  <Btn size="sm" variant={snapEnabled ? "ok" : "ghost"} onClick={() => setSnapEnabled((s) => !s)} title="Toggle edge & clearance snap-assist while dragging">
+                  <Btn size="sm" variant={freeDragEnabled ? "ok" : "ghost"} onClick={toggleFreeDrag} title="Free Drag ON: drag parts outside the sheet and rearrange freely (off = clamped inside sheet margins)">
+                    <Move size={11} /> {freeDragEnabled ? "Free Drag ON" : "Free Drag OFF"}
+                  </Btn>
+                  <Btn size="sm" variant={snapEnabled ? "ok" : "ghost"} onClick={() => setSnapEnabled((s) => !s)} title="Toggle edge & clearance snap-assist while dragging (hold Alt to bypass)">
                     <Magnet size={11} /> {snapEnabled ? "Snap ON" : "Snap OFF"}
                   </Btn>
-                  <Btn size="sm" variant={autoPushEnabled ? "ok" : "ghost"} onClick={() => setAutoPushEnabled((s) => !s)} title="Automatically slide unlocked neighbor parts aside while keeping cut-bit spacing">
+                  <Btn size="sm" variant={autoPushEnabled ? "ok" : "ghost"} disabled={freeDragEnabled} onClick={() => setAutoPushEnabled((s) => !s)} title={freeDragEnabled ? "Turn off Free Drag to use Auto Push" : "Automatically slide unlocked neighbor parts aside while keeping cut-bit spacing"}>
                     <Move size={11} /> {autoPushEnabled ? "Auto Push ON" : "Auto Push OFF"}
+                  </Btn>
+                  <Btn size="sm" variant="ghost" onClick={() => handleSelectSameCabinet(placed.part.cabId, sheet)} title="Select all parts from this cabinet on this sheet to move, rotate, or mirror as a group">
+                    Same Cab
                   </Btn>
                   {manualSheetPlacements[ikey] && (
                     <Btn
@@ -2678,7 +3017,7 @@ export function NestingTab({
                   <><b>{removedSpareCount}</b> extra toe kick{removedSpareCount === 1 ? "" : "s"} removed to keep cleaner remnants (synced to DXF &amp; CNC).</>
                 )}
                 {removedSpareCount === 0 && movedManualCount > 0 && (
-                  <><b>{movedManualCount}</b> manual placement{movedManualCount === 1 ? "" : "s"} active · Drag a part onto another to swap · <b>R</b> rotate · <b>Arrows</b> nudge · <b>Ctrl+Z</b> undo.</>
+                  <><b>{movedManualCount}</b> manual placement{movedManualCount === 1 ? "" : "s"} active · Drag parts freely (even outside sheet) · <b>Shift+Click</b> or drag box on empty space to select a group · <b>R</b> rotate · <b>Ctrl+Z</b> undo.</>
                 )}
               </span>
             </div>
@@ -3313,16 +3652,29 @@ export function NestingTab({
               targetSheetKey={targetSheetKey}
               targetPartKey={partTarget?.key ?? null}
               selectedPlacedKey={selectedPlacedKey}
+              selectedGroupKeys={selectedGroupKeys}
               selectedSpareKeys={selectedSpareKeys}
               onToggleSpareKick={setManualSheetPlacements ? toggleSpareKickSelection : undefined}
+              onToggleGroupPart={setManualSheetPlacements ? toggleGroupPartSelection : undefined}
+              onSelectGroupKeys={setManualSheetPlacements ? handleSelectGroupKeys : undefined}
+              onSelectSameCabinet={setManualSheetPlacements ? handleSelectSameCabinet : undefined}
+              onSelectAllOnSheet={setManualSheetPlacements ? handleSelectAllOnSheet : undefined}
               onSelectPlacedPart={(k) => {
                 if (k !== null && selectedSpareKeys.size > 0) setSelectedSpareKeys(new Set());
+                if (k === null) setSelectedGroupKeys(new Set());
+                else setSelectedGroupKeys(new Set([k]));
                 setSelectedPlacedKey(k);
               }}
               snapEnabled={snapEnabled}
               autoPushEnabled={autoPushEnabled}
+              freeDragEnabled={freeDragEnabled}
               lockedInstanceKeys={cncLockedInstanceKeys}
               onMovePlacedPart={setManualSheetPlacements ? commitPlacedMove : undefined}
+              onMoveGroupParts={setManualSheetPlacements ? handleGroupMove : undefined}
+              onMirrorGroupParts={setManualSheetPlacements ? handleGroupMirror : undefined}
+              onRotateGroupParts={setManualSheetPlacements ? handleGroupRotate : undefined}
+              onAlignGroupParts={setManualSheetPlacements ? handleGroupAlign : undefined}
+              onResetGroupParts={setManualSheetPlacements ? handleGroupReset : undefined}
               onSwapPlacedParts={setManualSheetPlacements ? handleSwapPlacedParts : undefined}
               onShiftSheet={setManualSheetPlacements ? handleShiftSheet : undefined}
               onMirrorSheet={setManualSheetPlacements ? handleMirrorSheet : undefined}
@@ -3335,6 +3687,7 @@ export function NestingTab({
               canRedoManual={manualRedoStack.length > 0}
               onToggleSnap={() => setSnapEnabled((s) => !s)}
               onToggleAutoPush={() => setAutoPushEnabled((s) => !s)}
+              onToggleFreeDrag={toggleFreeDrag}
               nudgeStep={nudgeStep}
               onToggleNudgeStep={() => setNudgeStep((s) => (s === 1 ? 10 : 1))}
               onFixDrawerGrooves={setManualSheetPlacements ? handleFixSheetDrawerGrooves : undefined}
@@ -3511,13 +3864,24 @@ function GroupView({
   targetSheetKey,
   targetPartKey,
   selectedPlacedKey,
+  selectedGroupKeys,
   selectedSpareKeys,
   onToggleSpareKick,
+  onToggleGroupPart,
+  onSelectGroupKeys,
+  onSelectSameCabinet,
+  onSelectAllOnSheet,
   onSelectPlacedPart,
   snapEnabled,
   autoPushEnabled = true,
+  freeDragEnabled = true,
   lockedInstanceKeys,
   onMovePlacedPart,
+  onMoveGroupParts,
+  onMirrorGroupParts,
+  onRotateGroupParts,
+  onAlignGroupParts,
+  onResetGroupParts,
   onSwapPlacedParts,
   onShiftSheet,
   onMirrorSheet,
@@ -3530,6 +3894,7 @@ function GroupView({
   canRedoManual = false,
   onToggleSnap,
   onToggleAutoPush,
+  onToggleFreeDrag,
   nudgeStep = 10,
   onToggleNudgeStep,
   onFixDrawerGrooves,
@@ -3555,13 +3920,24 @@ function GroupView({
   targetSheetKey: string | null;
   targetPartKey: string | null;
   selectedPlacedKey: string | null;
+  selectedGroupKeys?: Set<string>;
   selectedSpareKeys?: Set<string>;
   onToggleSpareKick?: (instanceKey: string) => void;
+  onToggleGroupPart?: (instanceKey: string, sheetKeyScope?: string) => void;
+  onSelectGroupKeys?: (keys: string[]) => void;
+  onSelectSameCabinet?: (cabId: string, sheet: Sheet) => void;
+  onSelectAllOnSheet?: (sheet: Sheet) => void;
   onSelectPlacedPart: (instanceKey: string | null) => void;
   snapEnabled: boolean;
   autoPushEnabled?: boolean;
+  freeDragEnabled?: boolean;
   lockedInstanceKeys?: Set<string>;
   onMovePlacedPart?: (instanceKey: string, sheetIndex: number, x: number, y: number, rotated: boolean, xform?: { rotDeg?: RotDeg; mirrorX?: boolean; mirrorY?: boolean }) => void;
+  onMoveGroupParts?: (sheet: Sheet, keys: ReadonlySet<string>, dx: number, dy: number) => void;
+  onMirrorGroupParts?: (sheet: Sheet, keys: ReadonlySet<string>, axis: "x" | "y", flipPartFlags: boolean) => void;
+  onRotateGroupParts?: (sheet: Sheet, keys: ReadonlySet<string>) => void;
+  onAlignGroupParts?: (sheet: Sheet, keys: ReadonlySet<string>, edge: "left" | "right" | "top" | "bottom") => void;
+  onResetGroupParts?: (sheet: Sheet, keys: ReadonlySet<string>) => void;
   onSwapPlacedParts?: (sourceKey: string, targetKey: string) => void;
   onShiftSheet?: (sheet: Sheet) => void;
   onMirrorSheet?: (sheet: Sheet, axis: "x" | "y") => void;
@@ -3574,6 +3950,7 @@ function GroupView({
   canRedoManual?: boolean;
   onToggleSnap?: () => void;
   onToggleAutoPush?: () => void;
+  onToggleFreeDrag?: () => void;
   nudgeStep?: 1 | 10;
   onToggleNudgeStep?: () => void;
   onFixDrawerGrooves?: (sheet: Sheet) => void;
@@ -3657,11 +4034,21 @@ function GroupView({
               highlighted={targetSheetKey === k}
               targetPartKey={targetSheetKey === k ? targetPartKey : null}
               selectedPlacedKey={selectedPlacedKey}
+              selectedGroupKeys={selectedGroupKeys}
               selectedSpareKeys={selectedSpareKeys}
               onToggleSpareKick={onToggleSpareKick}
+              onToggleGroupPart={onToggleGroupPart}
+              onSelectGroupKeys={onSelectGroupKeys}
+              onSelectSameCabinet={onSelectSameCabinet}
+              onSelectAllOnSheet={onSelectAllOnSheet}
               onSelectPlacedPart={onSelectPlacedPart}
               snapEnabled={snapEnabled}
               onMovePlacedPart={onMovePlacedPart}
+              onMoveGroupParts={onMoveGroupParts}
+              onMirrorGroupParts={onMirrorGroupParts}
+              onRotateGroupParts={onRotateGroupParts}
+              onAlignGroupParts={onAlignGroupParts}
+              onResetGroupParts={onResetGroupParts}
               onSwapPlacedParts={onSwapPlacedParts}
               onShiftSheet={onShiftSheet}
               onMirrorSheet={onMirrorSheet}
@@ -3674,8 +4061,10 @@ function GroupView({
               canRedoManual={canRedoManual}
               onToggleSnap={onToggleSnap}
               autoPushEnabled={autoPushEnabled}
+              freeDragEnabled={freeDragEnabled}
               lockedInstanceKeys={lockedInstanceKeys}
               onToggleAutoPush={onToggleAutoPush}
+              onToggleFreeDrag={onToggleFreeDrag}
               nudgeStep={nudgeStep}
               onToggleNudgeStep={onToggleNudgeStep}
               onFixDrawerGrooves={onFixDrawerGrooves}
@@ -3716,13 +4105,24 @@ const SheetView = memo(function SheetView({
   highlighted,
   targetPartKey,
   selectedPlacedKey,
+  selectedGroupKeys,
   selectedSpareKeys,
   onToggleSpareKick,
+  onToggleGroupPart,
+  onSelectGroupKeys,
+  onSelectSameCabinet,
+  onSelectAllOnSheet,
   onSelectPlacedPart,
   snapEnabled,
   autoPushEnabled = true,
+  freeDragEnabled = true,
   lockedInstanceKeys,
   onMovePlacedPart,
+  onMoveGroupParts,
+  onMirrorGroupParts,
+  onRotateGroupParts,
+  onAlignGroupParts,
+  onResetGroupParts,
   onSwapPlacedParts,
   onShiftSheet,
   onMirrorSheet,
@@ -3735,6 +4135,7 @@ const SheetView = memo(function SheetView({
   canRedoManual = false,
   onToggleSnap,
   onToggleAutoPush,
+  onToggleFreeDrag,
   nudgeStep = 10,
   onToggleNudgeStep,
   onFixDrawerGrooves,
@@ -3759,13 +4160,24 @@ const SheetView = memo(function SheetView({
   highlighted: boolean;
   targetPartKey: string | null;
   selectedPlacedKey: string | null;
+  selectedGroupKeys?: Set<string>;
   selectedSpareKeys?: Set<string>;
   onToggleSpareKick?: (instanceKey: string) => void;
+  onToggleGroupPart?: (instanceKey: string, sheetKeyScope?: string) => void;
+  onSelectGroupKeys?: (keys: string[]) => void;
+  onSelectSameCabinet?: (cabId: string, sheet: Sheet) => void;
+  onSelectAllOnSheet?: (sheet: Sheet) => void;
   onSelectPlacedPart: (instanceKey: string | null) => void;
   snapEnabled: boolean;
   autoPushEnabled?: boolean;
+  freeDragEnabled?: boolean;
   lockedInstanceKeys?: Set<string>;
   onMovePlacedPart?: (instanceKey: string, sheetIndex: number, x: number, y: number, rotated: boolean, xform?: { rotDeg?: RotDeg; mirrorX?: boolean; mirrorY?: boolean }) => void;
+  onMoveGroupParts?: (sheet: Sheet, keys: ReadonlySet<string>, dx: number, dy: number) => void;
+  onMirrorGroupParts?: (sheet: Sheet, keys: ReadonlySet<string>, axis: "x" | "y", flipPartFlags: boolean) => void;
+  onRotateGroupParts?: (sheet: Sheet, keys: ReadonlySet<string>) => void;
+  onAlignGroupParts?: (sheet: Sheet, keys: ReadonlySet<string>, edge: "left" | "right" | "top" | "bottom") => void;
+  onResetGroupParts?: (sheet: Sheet, keys: ReadonlySet<string>) => void;
   onSwapPlacedParts?: (sourceKey: string, targetKey: string) => void;
   onShiftSheet?: (sheet: Sheet) => void;
   onMirrorSheet?: (sheet: Sheet, axis: "x" | "y") => void;
@@ -3778,6 +4190,7 @@ const SheetView = memo(function SheetView({
   canRedoManual?: boolean;
   onToggleSnap?: () => void;
   onToggleAutoPush?: () => void;
+  onToggleFreeDrag?: () => void;
   nudgeStep?: 1 | 10;
   onToggleNudgeStep?: () => void;
   onFixDrawerGrooves?: (sheet: Sheet) => void;
@@ -3809,9 +4222,24 @@ const SheetView = memo(function SheetView({
     cursorY: number;
     w: number;
     h: number;
+    dx: number;
+    dy: number;
+    groupKeys: string[] | null;
     mode: "exact" | "pushed" | "relocated" | "blocked";
     pushed: PushedNeighborMove[];
     swapTargetIndex: number | null;
+  } | null>(null);
+  const [marqueeBox, setMarqueeBox] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
+  const suppressClickRef = useRef(false);
+  const marqueeRef = useRef<{
+    pointerId: number;
+    startClientX: number;
+    startClientY: number;
+    startSvgX: number;
+    startSvgY: number;
+    scaleX: number;
+    scaleY: number;
+    moved: boolean;
   } | null>(null);
   const dragStateRef = useRef<{
     index: number;
@@ -3820,12 +4248,15 @@ const SheetView = memo(function SheetView({
     startClientY: number;
     origCanonX: number;
     origCanonY: number;
+    scaleX: number;
+    scaleY: number;
     w: number;
     h: number;
     rotated: boolean;
     rotDeg: RotDeg;
     mirrorX: boolean;
     mirrorY: boolean;
+    groupKeys: string[] | null;
     moved: boolean;
   } | null>(null);
   const sheetSvgRef = useRef<SVGSVGElement>(null);
@@ -3836,8 +4267,8 @@ const SheetView = memo(function SheetView({
   const SH = sheet.sheetH || S.sheetH;
   const useW = SW - 2 * S.sheetMargin;
   const useH = SH - 2 * S.sheetMargin;
-  const vw = SW + m * 2;
-  const vh = SH + m * 2 + 30;
+  const baseVw = SW + m * 2;
+  const baseVh = SH + m * 2 + 30;
   const gridX: number[] = [];
   for (let x = 200; x < SW; x += 200) gridX.push(x);
   const gridY: number[] = [];
@@ -3845,6 +4276,18 @@ const SheetView = memo(function SheetView({
 
   const liveCanonicalSheet = useMemo(() => {
     if (!dragPreview) return sheet;
+    if (dragPreview.groupKeys && dragPreview.groupKeys.length > 1) {
+      const grpSet = new Set(dragPreview.groupKeys);
+      return {
+        ...sheet,
+        placed: sheet.placed.map((p) => {
+          if (p.instanceKey && grpSet.has(p.instanceKey)) {
+            return { ...p, x: roundMm2(p.x + dragPreview.dx), y: roundMm2(p.y + dragPreview.dy) };
+          }
+          return p;
+        }),
+      };
+    }
     const pushedMap = new Map<number, PushedNeighborMove>();
     for (const pm of dragPreview.pushed) pushedMap.set(pm.index, pm);
     return {
@@ -3868,6 +4311,7 @@ const SheetView = memo(function SheetView({
     () => evaluateSheetPlacements(liveCanonicalSheet, S),
     [liveCanonicalSheet, S],
   );
+  const outsideCount = outOfBoundsIndices.size;
   const sheetHasWarning = collidingIndices.size > 0 || outOfBoundsIndices.size > 0;
   const misorientedGrooves = useMemo(
     () => findMisorientedDrawerGroovesOnSheet(liveCanonicalSheet, S.nestFrom),
@@ -3892,6 +4336,41 @@ const SheetView = memo(function SheetView({
     if (S.nestFrom.includes("bottom")) y = useH - y - o.h;
     return { ...o, x, y };
   });
+
+  // Dynamic viewBox expands automatically to keep any parts parked outside the sheet visible & draggable.
+  // While actively dragging, freeze the viewBox to prevent coordinate-scale jitter.
+  const settledPlaced = useMemo(
+    () => sheet.placed.map((p) => mirrorForDisplay(p, useW, useH, S.nestFrom)),
+    [sheet.placed, useW, useH, S.nestFrom],
+  );
+  const { minVx, minVy, vw, vh, hasOutsideParts } = useMemo(() => {
+    let minX = 0;
+    let minY = 0;
+    let maxX = baseVw;
+    let maxY = baseVh;
+    let outside = false;
+    const pad = 44;
+    for (const pp of settledPlaced) {
+      const x1 = m + S.sheetMargin + pp.x;
+      const y1 = m + S.sheetMargin + pp.y;
+      const x2 = x1 + pp.w;
+      const y2 = y1 + pp.h;
+      if (x1 < m - 1 || y1 < m - 1 || x2 > m + SW + 1 || y2 > m + SH + 1) {
+        outside = true;
+      }
+      if (x1 - pad < minX) minX = x1 - pad;
+      if (y1 - pad < minY) minY = y1 - pad;
+      if (x2 + pad > maxX) maxX = x2 + pad;
+      if (y2 + pad > maxY) maxY = y2 + pad;
+    }
+    return {
+      minVx: Math.floor(minX),
+      minVy: Math.floor(minY),
+      vw: Math.ceil(maxX - minX),
+      vh: Math.ceil(maxY - minY),
+      hasOutsideParts: outside,
+    };
+  }, [settledPlaced, baseVw, baseVh, m, S.sheetMargin, SW, SH]);
 
   const sheetManualCount = useMemo(
     () =>
@@ -3951,22 +4430,106 @@ const SheetView = memo(function SheetView({
   const dxSign = S.nestFrom.includes("right") ? -1 : 1;
   const dySign = S.nestFrom.includes("bottom") ? -1 : 1;
 
+  const handleBgPointerDown = (event: React.PointerEvent<SVGRectElement>) => {
+    if (event.button !== 0 || !onSelectGroupKeys || isFrozen) return;
+    const svg = event.currentTarget.ownerSVGElement;
+    if (!svg) return;
+    const rect = svg.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const scaleX = vw / rect.width;
+    const scaleY = vh / rect.height;
+    const startSvgX = minVx + (event.clientX - rect.left) * scaleX;
+    const startSvgY = minVy + (event.clientY - rect.top) * scaleY;
+    marqueeRef.current = {
+      pointerId: event.pointerId,
+      startClientX: event.clientX,
+      startClientY: event.clientY,
+      startSvgX,
+      startSvgY,
+      scaleX,
+      scaleY,
+      moved: false,
+    };
+    try {
+      svg.setPointerCapture?.(event.pointerId);
+    } catch {}
+  };
+
   const handleSvgPointerMove = (event: React.PointerEvent<SVGSVGElement>) => {
+    const mq = marqueeRef.current;
+    if (mq && mq.pointerId === event.pointerId) {
+      const dpx = event.clientX - mq.startClientX;
+      const dpy = event.clientY - mq.startClientY;
+      if (!mq.moved && Math.hypot(dpx, dpy) < 5) return;
+      mq.moved = true;
+      const curSvgX = mq.startSvgX + dpx * mq.scaleX;
+      const curSvgY = mq.startSvgY + dpy * mq.scaleY;
+      setMarqueeBox({
+        x1: Math.min(mq.startSvgX, curSvgX),
+        y1: Math.min(mq.startSvgY, curSvgY),
+        x2: Math.max(mq.startSvgX, curSvgX),
+        y2: Math.max(mq.startSvgY, curSvgY),
+      });
+      return;
+    }
     const st = dragStateRef.current;
     if (!st) return;
-    const rect = event.currentTarget.getBoundingClientRect();
-    if (!rect.width || !rect.height) return;
     const deltaPxX = event.clientX - st.startClientX;
     const deltaPxY = event.clientY - st.startClientY;
     if (!st.moved && Math.hypot(deltaPxX, deltaPxY) < 3) return;
     st.moved = true;
-    const scaleX = vw / rect.width;
-    const scaleY = vh / rect.height;
-    const rawCanonX = st.origCanonX + deltaPxX * scaleX * dxSign;
-    const rawCanonY = st.origCanonY + deltaPxY * scaleY * dySign;
-    const snapped = snapEnabled
+    const dxMm = roundMm2(deltaPxX * st.scaleX * dxSign);
+    const dyMm = roundMm2(deltaPxY * st.scaleY * dySign);
+    const rawCanonX = st.origCanonX + dxMm;
+    const rawCanonY = st.origCanonY + dyMm;
+
+    // Multi-part group drag moves every selected part together with zero clamping.
+    if (st.groupKeys && st.groupKeys.length > 1) {
+      setDragPreview({
+        index: st.index,
+        key: st.key,
+        x: roundMm2(rawCanonX),
+        y: roundMm2(rawCanonY),
+        cursorX: roundMm2(rawCanonX),
+        cursorY: roundMm2(rawCanonY),
+        w: st.w,
+        h: st.h,
+        dx: dxMm,
+        dy: dyMm,
+        groupKeys: st.groupKeys,
+        mode: "exact",
+        pushed: [],
+        swapTargetIndex: null,
+      });
+      return;
+    }
+
+    const skipSnap = event.altKey;
+    const snapped = snapEnabled && !skipSnap
       ? snapPlacementPosition(sheet, st.index, rawCanonX, rawCanonY, st.w, st.h, S, 14)
       : { x: roundMm2(rawCanonX), y: roundMm2(rawCanonY) };
+
+    // Free Drag mode: place anywhere — including completely outside the sheet — with zero clamping or pushing.
+    if (freeDragEnabled) {
+      setDragPreview({
+        index: st.index,
+        key: st.key,
+        x: snapped.x,
+        y: snapped.y,
+        cursorX: roundMm2(rawCanonX),
+        cursorY: roundMm2(rawCanonY),
+        w: st.w,
+        h: st.h,
+        dx: roundMm2(snapped.x - st.origCanonX),
+        dy: roundMm2(snapped.y - st.origCanonY),
+        groupKeys: null,
+        mode: "exact",
+        pushed: [],
+        swapTargetIndex: null,
+      });
+      return;
+    }
+
     const lockedIndices = new Set<number>();
     if (lockedInstanceKeys && lockedInstanceKeys.size > 0) {
       sheet.placed.forEach((pp, idx) => {
@@ -4030,6 +4593,9 @@ const SheetView = memo(function SheetView({
       cursorY: roundMm2(rawCanonY),
       w: st.w,
       h: st.h,
+      dx: roundMm2(solved.x - st.origCanonX),
+      dy: roundMm2(solved.y - st.origCanonY),
+      groupKeys: null,
       mode: solved.mode,
       pushed: swapTargetIndex !== null ? [] : solved.pushed,
       swapTargetIndex,
@@ -4037,6 +4603,30 @@ const SheetView = memo(function SheetView({
   };
 
   const handleSvgPointerUp = (event: React.PointerEvent<SVGSVGElement>) => {
+    const mq = marqueeRef.current;
+    if (mq && mq.pointerId === event.pointerId) {
+      marqueeRef.current = null;
+      try {
+        (event.currentTarget as Element).releasePointerCapture?.(event.pointerId);
+      } catch {}
+      if (mq.moved && marqueeBox && onSelectGroupKeys) {
+        suppressClickRef.current = true;
+        window.setTimeout(() => { suppressClickRef.current = false; }, 0);
+        const hits: string[] = [];
+        settledPlaced.forEach((pp) => {
+          if (!pp.instanceKey) return;
+          const x1 = m + S.sheetMargin + pp.x;
+          const y1 = m + S.sheetMargin + pp.y;
+          const x2 = x1 + pp.w;
+          const y2 = y1 + pp.h;
+          const intersects = x2 >= marqueeBox.x1 && x1 <= marqueeBox.x2 && y2 >= marqueeBox.y1 && y1 <= marqueeBox.y2;
+          if (intersects) hits.push(pp.instanceKey);
+        });
+        onSelectGroupKeys(hits);
+      }
+      setMarqueeBox(null);
+      return;
+    }
     const st = dragStateRef.current;
     if (!st) return;
     dragStateRef.current = null;
@@ -4044,6 +4634,15 @@ const SheetView = memo(function SheetView({
       (event.currentTarget as Element).releasePointerCapture?.(event.pointerId);
     } catch {}
     if (st.moved && dragPreview) {
+      suppressClickRef.current = true;
+      window.setTimeout(() => { suppressClickRef.current = false; }, 0);
+      if (st.groupKeys && st.groupKeys.length > 1 && onMoveGroupParts) {
+        if (Math.abs(dragPreview.dx) > 0.01 || Math.abs(dragPreview.dy) > 0.01) {
+          onMoveGroupParts(sheet, new Set(st.groupKeys), dragPreview.dx, dragPreview.dy);
+        }
+        setDragPreview(null);
+        return;
+      }
       if (dragPreview.swapTargetIndex !== null && onSwapPlacedParts) {
         const targetKey = sheet.placed[dragPreview.swapTargetIndex]?.instanceKey;
         if (targetKey && targetKey !== st.key) {
@@ -4061,7 +4660,7 @@ const SheetView = memo(function SheetView({
       }
     } else if (swapArmedKey && swapArmedKey !== st.key && onSwapPlacedParts) {
       onSwapPlacedParts(swapArmedKey, st.key);
-    } else {
+    } else if (!st.groupKeys || st.groupKeys.length <= 1) {
       onSelectPlacedPart(st.key);
     }
     setDragPreview(null);
@@ -4069,21 +4668,39 @@ const SheetView = memo(function SheetView({
 
   const sheetSvgBody = (
     <>
-        <rect x="0" y="0" width={vw} height={vh} fill={isDark ? "#0a0f18" : "#ffffff"} />
+        <rect
+          x={minVx}
+          y={minVy}
+          width={vw}
+          height={vh}
+          fill={isDark ? (hasOutsideParts ? "#0d1522" : "#0a0f18") : (hasOutsideParts ? "#f1f5f9" : "#ffffff")}
+          onPointerDown={handleBgPointerDown}
+          style={{ cursor: isFrozen ? "pointer" : "crosshair" }}
+        />
+        {hasOutsideParts && (
+          <rect
+            x={m}
+            y={m}
+            width={SW}
+            height={SH}
+            fill={isDark ? "#0a0f18" : "#ffffff"}
+            pointerEvents="none"
+          />
+        )}
         {gridX.map((x) => (
           <g key={x}>
-            <line x1={m + x} y1={m} x2={m + x} y2={m + SH} stroke={isDark ? "#152238" : "#e2e8f0"} strokeWidth="1" />
-            <text x={m + x} y={m - 6} fill={isDark ? "#33465f" : "#64748b"} fontSize="9" textAnchor="middle">{x}</text>
+            <line x1={m + x} y1={m} x2={m + x} y2={m + SH} stroke={isDark ? "#152238" : "#e2e8f0"} strokeWidth="1" pointerEvents="none" />
+            <text x={m + x} y={m - 6} fill={isDark ? "#33465f" : "#64748b"} fontSize="9" textAnchor="middle" pointerEvents="none">{x}</text>
           </g>
         ))}
         {gridY.map((y) => (
           <g key={y}>
-            <line x1={m} y1={m + y} x2={m + SW} y2={m + y} stroke={isDark ? "#152238" : "#e2e8f0"} strokeWidth="1" />
-            <text x={m - 5} y={m + y + 3} fill={isDark ? "#33465f" : "#64748b"} fontSize="9" textAnchor="end">{y}</text>
+            <line x1={m} y1={m + y} x2={m + SW} y2={m + y} stroke={isDark ? "#152238" : "#e2e8f0"} strokeWidth="1" pointerEvents="none" />
+            <text x={m - 5} y={m + y + 3} fill={isDark ? "#33465f" : "#64748b"} fontSize="9" textAnchor="end" pointerEvents="none">{y}</text>
           </g>
         ))}
         {/* sheet board outline only */}
-        <rect x={m} y={m} width={SW} height={SH} fill="none" stroke={isDark ? "#3d5878" : "#475569"} strokeWidth="1.6" />
+        <rect x={m} y={m} width={SW} height={SH} fill="none" stroke={hasOutsideParts ? "#d97706" : isDark ? "#3d5878" : "#475569"} strokeWidth={hasOutsideParts ? "2.4" : "1.6"} strokeDasharray={hasOutsideParts ? "10 5" : undefined} pointerEvents="none" />
         {/* offcuts — click any dashed remnant to quick-save into Offcut Stock Library */}
         {offcuts.map((o, i) => {
           const rx = m + S.sheetMargin + o.x;
@@ -4174,7 +4791,8 @@ const SheetView = memo(function SheetView({
           const pts = pp.part.shape === "poly" ? placedDisplayOutline(pp, S.nestFrom) : null;
           const label = pp.part.name.replace(/ \(row.*\)/, "");
           const isTargetPart = targetPartKey !== null && nestingPartKey(pp.part) === targetPartKey;
-          const isSelectedPart = selectedPlacedKey !== null && ikey !== "" && ikey === selectedPlacedKey;
+          const isGroupSelectedPart = Boolean(selectedGroupKeys && selectedGroupKeys.size > 1 && ikey !== "" && selectedGroupKeys.has(ikey));
+          const isSelectedPart = isGroupSelectedPart || (selectedPlacedKey !== null && ikey !== "" && ikey === selectedPlacedKey);
           const isSpareMultiSelected = Boolean(selectedSpareKeys && ikey !== "" && selectedSpareKeys.has(ikey));
           const isSwapTarget = dragPreview?.swapTargetIndex === i;
           const isPushedPreview = !isSwapTarget && pushedPreviewIndices.has(i);
@@ -4183,39 +4801,43 @@ const SheetView = memo(function SheetView({
           const isRepl = !isCut && isReplacementPart(pp.part, replacementKeys);
           const strokeColor = isSwapTarget
             ? "#0284c7"
-            : isErrorPart
-              ? "#ef4444"
-              : isPushedPreview
-                ? "#f59e0b"
-                : isSpareMultiSelected
-                  ? "#d97706"
-                  : isSelectedPart
-                    ? "#0284c7"
-                    : isTargetPart
-                      ? "#22d3ee"
-                      : isRepl
-                        ? "#d97706"
-                        : isSpareKick
-                          ? "#059669"
-                          : partColor(pp.part);
+            : isGroupSelectedPart
+              ? "#0284c7"
+              : isErrorPart
+                ? "#ef4444"
+                : isPushedPreview
+                  ? "#f59e0b"
+                  : isSpareMultiSelected
+                    ? "#d97706"
+                    : isSelectedPart
+                      ? "#0284c7"
+                      : isTargetPart
+                        ? "#22d3ee"
+                        : isRepl
+                          ? "#d97706"
+                          : isSpareKick
+                            ? "#059669"
+                            : partColor(pp.part);
           const fillColor = isSwapTarget
             ? "rgba(2,132,199,0.28)"
-            : isErrorPart
-              ? "rgba(239,68,68,0.24)"
-              : isPushedPreview
-                ? isDark ? "rgba(245,158,11,0.28)" : "rgba(245,158,11,0.22)"
-                : isSpareMultiSelected
-                  ? isDark ? "rgba(245,158,11,0.34)" : "rgba(245,158,11,0.28)"
-                  : isSelectedPart
-                    ? "rgba(2,132,199,0.24)"
-                    : isTargetPart
-                      ? "rgba(34,211,238,0.28)"
-                      : isRepl
-                        ? isDark ? "rgba(245,158,11,0.25)" : "rgba(245,158,11,0.22)"
-                        : isSpareKick
-                          ? isDark ? "rgba(16,185,129,0.20)" : "rgba(16,185,129,0.16)"
-                          : `${partColor(pp.part)}26`;
-          const strokeW = isSwapTarget || isErrorPart || isPushedPreview || isSpareMultiSelected || isSelectedPart || isTargetPart ? "4" : isRepl ? "3" : isSpareKick ? "1.8" : "1.3";
+            : isGroupSelectedPart
+              ? "rgba(2,132,199,0.30)"
+              : isErrorPart
+                ? "rgba(239,68,68,0.24)"
+                : isPushedPreview
+                  ? isDark ? "rgba(245,158,11,0.28)" : "rgba(245,158,11,0.22)"
+                  : isSpareMultiSelected
+                    ? isDark ? "rgba(245,158,11,0.34)" : "rgba(245,158,11,0.28)"
+                    : isSelectedPart
+                      ? "rgba(2,132,199,0.24)"
+                      : isTargetPart
+                        ? "rgba(34,211,238,0.28)"
+                        : isRepl
+                          ? isDark ? "rgba(245,158,11,0.25)" : "rgba(245,158,11,0.22)"
+                          : isSpareKick
+                            ? isDark ? "rgba(16,185,129,0.20)" : "rgba(16,185,129,0.16)"
+                            : `${partColor(pp.part)}26`;
+          const strokeW = isSwapTarget || isGroupSelectedPart || isErrorPart || isPushedPreview || isSpareMultiSelected || isSelectedPart || isTargetPart ? "4" : isRepl ? "3" : isSpareKick ? "1.8" : "1.3";
           const grainAxis = grainAxisOnSheet(pp.part, pp.rotated);
           const axisSize = grainAxis === "X" ? pp.w : pp.h;
           const arrowLength = Math.min(axisSize * 0.62, 180);
@@ -4230,8 +4852,9 @@ const SheetView = memo(function SheetView({
               style={{ cursor: isSpareKick && !isFrozen ? "pointer" : onMovePlacedPart && !isFrozen ? "grab" : "pointer" }}
               onClick={(e) => {
                 e.stopPropagation();
+                if (suppressClickRef.current) return;
                 if (!ikey) return;
-                if (e.shiftKey && isSpareKick && onToggleSpareKick) return;
+                if (e.shiftKey || e.ctrlKey || e.metaKey) return;
                 if (swapArmedKey && swapArmedKey !== ikey && onSwapPlacedParts && !isFrozen) {
                   onSwapPlacedParts(swapArmedKey, ikey);
                   return;
@@ -4241,11 +4864,68 @@ const SheetView = memo(function SheetView({
               onContextMenu={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
+                const sheetGroupKeys = selectedGroupKeys && selectedGroupKeys.size > 1 && ikey && selectedGroupKeys.has(ikey)
+                  ? new Set([...selectedGroupKeys].filter((k) => sheet.placed.some((p) => p.instanceKey === k)))
+                  : null;
+                if (sheetGroupKeys && sheetGroupKeys.size > 1) {
+                  const grpItems: ContextMenuItem[] = [];
+                  if (onMirrorGroupParts) {
+                    grpItems.push(
+                      { id: "grp-mx", label: `Mirror Group X (Rearrange ${sheetGroupKeys.size})`, icon: <FlipHorizontal2 size={13} />, disabled: isFrozen, onSelect: () => onMirrorGroupParts(sheet, sheetGroupKeys, "x", false) },
+                      { id: "grp-my", label: `Mirror Group Y (Rearrange ${sheetGroupKeys.size})`, icon: <FlipVertical2 size={13} />, disabled: isFrozen, onSelect: () => onMirrorGroupParts(sheet, sheetGroupKeys, "y", false) },
+                      { id: "grp-fmx", label: `Flip Group Geometry X (MX)`, icon: <FlipHorizontal2 size={13} />, disabled: isFrozen, onSelect: () => onMirrorGroupParts(sheet, sheetGroupKeys, "x", true) },
+                      { id: "grp-fmy", label: `Flip Group Geometry Y (MY)`, icon: <FlipVertical2 size={13} />, disabled: isFrozen, onSelect: () => onMirrorGroupParts(sheet, sheetGroupKeys, "y", true) },
+                    );
+                  }
+                  if (onRotateGroupParts) {
+                    grpItems.push({ id: "grp-rot", label: `Rotate Group 90° CW`, icon: <RotateCw size={13} />, shortcut: "R", disabled: isFrozen, onSelect: () => onRotateGroupParts(sheet, sheetGroupKeys) });
+                  }
+                  if (onAlignGroupParts) {
+                    grpItems.push(
+                      { kind: "separator", id: "grp-sep-align" },
+                      { id: "grp-al", label: "Align Group Left", icon: <ArrowLeft size={13} />, disabled: isFrozen, onSelect: () => onAlignGroupParts(sheet, sheetGroupKeys, "left") },
+                      { id: "grp-ar", label: "Align Group Right", icon: <ArrowRight size={13} />, disabled: isFrozen, onSelect: () => onAlignGroupParts(sheet, sheetGroupKeys, "right") },
+                      { id: "grp-at", label: "Align Group Top", icon: <ArrowUp size={13} />, disabled: isFrozen, onSelect: () => onAlignGroupParts(sheet, sheetGroupKeys, "top") },
+                      { id: "grp-ab", label: "Align Group Bottom", icon: <ArrowDown size={13} />, disabled: isFrozen, onSelect: () => onAlignGroupParts(sheet, sheetGroupKeys, "bottom") },
+                    );
+                  }
+                  if (onResetGroupParts) {
+                    grpItems.push(
+                      { kind: "separator", id: "grp-sep-reset" },
+                      { id: "grp-reset", label: `Reset Group Positions`, icon: <RotateCcw size={13} />, disabled: isFrozen, onSelect: () => onResetGroupParts(sheet, sheetGroupKeys) },
+                    );
+                  }
+                  grpItems.push({ id: "grp-clear", label: "Clear Selection", icon: <X size={13} />, onSelect: () => onSelectPlacedPart(null) });
+                  openContextMenu({
+                    x: e.clientX,
+                    y: e.clientY,
+                    header: { title: `${sheetGroupKeys.size} Parts Selected`, subtitle: `Sheet #${sheet.index + 1}`, badge: "Group", badgeTone: "info" },
+                    items: grpItems,
+                  });
+                  return;
+                }
                 if (ikey) onSelectPlacedPart(ikey);
                 const curDeg = effectiveRotDeg(pp);
                 const grainLocked = Boolean(pp.part.grain);
                 const partMoved = Boolean(ikey && manualKeys?.has(ikey));
                 const items: ContextMenuItem[] = [];
+                if (onSelectSameCabinet) {
+                  items.push({
+                    id: `part-sel-cab-${ikey}`,
+                    label: "Select Same Cabinet on Sheet",
+                    icon: <Package size={13} />,
+                    onSelect: () => onSelectSameCabinet(pp.part.cabId, sheet),
+                  });
+                }
+                if (onSelectAllOnSheet) {
+                  items.push({
+                    id: `part-sel-all-${sheet.index}`,
+                    label: `Select All Parts on Sheet (${sheet.placed.length})`,
+                    icon: <Maximize2 size={13} />,
+                    onSelect: () => onSelectAllOnSheet(sheet),
+                  });
+                }
+                if (items.length > 0) items.push({ kind: "separator", id: `part-sep-sel-${ikey}` });
                 if (ikey && onMovePlacedPart) {
                   items.push(
                     {
@@ -4382,13 +5062,29 @@ const SheetView = memo(function SheetView({
                 e.stopPropagation();
                 if (e.button !== 0) return;
                 if (!ikey) return;
-                if (e.shiftKey && isSpareKick && onToggleSpareKick && !isFrozen) {
-                  onToggleSpareKick(ikey);
-                  return;
+                if ((e.shiftKey || e.ctrlKey || e.metaKey) && !isFrozen) {
+                  if (onToggleGroupPart) {
+                    onToggleGroupPart(ikey, sheetKey);
+                    return;
+                  }
+                  if (e.shiftKey && isSpareKick && onToggleSpareKick) {
+                    onToggleSpareKick(ikey);
+                    return;
+                  }
                 }
                 if (swapArmedKey && swapArmedKey !== ikey && onSwapPlacedParts && !isFrozen) return;
-                onSelectPlacedPart(ikey);
+                const activeGroupKeys =
+                  selectedGroupKeys && selectedGroupKeys.size > 1 && selectedGroupKeys.has(ikey)
+                    ? [...selectedGroupKeys].filter((k) => sheet.placed.some((p) => p.instanceKey === k))
+                    : null;
+                if (!activeGroupKeys || activeGroupKeys.length <= 1) {
+                  onSelectPlacedPart(ikey);
+                }
                 if (!onMovePlacedPart || isFrozen) return;
+                const svgEl = e.currentTarget.ownerSVGElement ?? sheetSvgRef.current;
+                const rect = svgEl?.getBoundingClientRect();
+                const scaleX = rect && rect.width ? vw / rect.width : 1;
+                const scaleY = rect && rect.height ? vh / rect.height : 1;
                 dragStateRef.current = {
                   index: i,
                   key: ikey,
@@ -4396,16 +5092,19 @@ const SheetView = memo(function SheetView({
                   startClientY: e.clientY,
                   origCanonX: canon.x,
                   origCanonY: canon.y,
+                  scaleX,
+                  scaleY,
                   w: pp.w,
                   h: pp.h,
                   rotated: pp.rotated,
                   rotDeg: effectiveRotDeg(pp),
                   mirrorX: Boolean(pp.mirrorX),
                   mirrorY: Boolean(pp.mirrorY),
+                  groupKeys: activeGroupKeys && activeGroupKeys.length > 1 ? activeGroupKeys : null,
                   moved: false,
                 };
                 try {
-                  (e.currentTarget.ownerSVGElement ?? sheetSvgRef.current)?.setPointerCapture?.(e.pointerId);
+                  svgEl?.setPointerCapture?.(e.pointerId);
                 } catch {}
               }}
             >
@@ -4574,15 +5273,29 @@ const SheetView = memo(function SheetView({
               />
             );
           })()}
-        <text x={m} y={vh - 10} fill={isDark ? "#38bdf8" : "#0284c7"} fontSize="13" fontWeight="700">
+        {marqueeBox && (
+          <rect
+            x={marqueeBox.x1}
+            y={marqueeBox.y1}
+            width={Math.max(1, marqueeBox.x2 - marqueeBox.x1)}
+            height={Math.max(1, marqueeBox.y2 - marqueeBox.y1)}
+            fill="rgba(2,132,199,0.14)"
+            stroke="#0284c7"
+            strokeWidth="2.5"
+            strokeDasharray="8 5"
+            pointerEvents="none"
+          />
+        )}
+        <text x={m} y={baseVh - 10} fill={isDark ? "#38bdf8" : "#0284c7"} fontSize="13" fontWeight="700" pointerEvents="none">
           {sheet.isOffcut ? `OFFCUT #${sheet.index + 1}` : `Sheet ${sheet.index + 1}`} · {SW}×{SH}mm · util {(liveCanonicalSheet.util * 100).toFixed(1)}% · {liveCanonicalSheet.placed.length} parts
           {(sheet.spareKickCount ?? 0) > 0
             ? ` · +${sheet.spareKickCount} spare ${sheet.spareKickWidthsUsed?.length ? sheet.spareKickWidthsUsed.join("/") : sheet.spareKickWidthMm ?? resolveSpareToeKickWidthMm(S)}mm`
             : ""}
           {sheet.offcuts.length > 0 ? ` · ${sheet.offcuts.length} offcut${sheet.offcuts.length > 1 ? "s" : ""}` : ""}
+          {outsideCount > 0 ? ` · ${outsideCount} outside sheet` : ""}
         </text>
         {sheet.placed.some((pp) => pp.part.grain) && (
-          <text x={m + SW} y={vh - 10} fill={isDark ? "#a3e635" : "#4d7c0f"} fontSize="11" textAnchor="end">
+          <text x={m + SW} y={baseVh - 10} fill={isDark ? "#a3e635" : "#4d7c0f"} fontSize="11" textAnchor="end" pointerEvents="none">
             Green arrows = grain axis along part length
           </text>
         )}
@@ -4606,7 +5319,10 @@ const SheetView = memo(function SheetView({
                     ? "border-sky-600 dark:border-sky-400/80 bg-sky-50/50 dark:bg-sky-400/[0.06]"
                     : "border-slate-200 dark:border-white/[0.09] bg-white dark:bg-[#0a0f18] hover:border-slate-300 dark:hover:border-white/[0.18]"
         }`}
-        onClick={onToggle}
+        onClick={() => {
+          if (suppressClickRef.current) return;
+          onToggle();
+        }}
         onContextMenu={(e) => {
           e.preventDefault();
           e.stopPropagation();
@@ -4746,7 +5462,11 @@ const SheetView = memo(function SheetView({
             )}
             {sheetHasWarning && (
               <span className="rounded-[4px] border border-red-500/50 bg-red-600 px-2 py-0.5 text-[10px] font-semibold text-white">
-                Collision / Margin
+                {outsideCount > 0 && collidingIndices.size > 0
+                  ? `${outsideCount} Outside · Collision`
+                  : outsideCount > 0
+                    ? `${outsideCount} Outside Sheet`
+                    : "Collision / Margin"}
               </span>
             )}
             {cutParams.isAutoBit && (
@@ -4884,19 +5604,21 @@ const SheetView = memo(function SheetView({
             </button>
           </div>
         </div>
-        <div className="overflow-hidden rounded-[4px] border border-slate-200/70 dark:border-white/[0.06]">
+        <div className={`${dragPreview ? "overflow-visible relative z-20" : "overflow-hidden"} rounded-[4px] border border-slate-200/70 dark:border-white/[0.06]`}>
         <svg
           ref={sheetSvgRef}
-          viewBox={`0 0 ${vw} ${vh}`}
+          viewBox={`${minVx} ${minVy} ${vw} ${vh}`}
           width={vw}
           height={vh}
-          className="block h-auto w-full touch-none"
+          className={`block h-auto w-full touch-none ${dragPreview ? "overflow-visible" : ""}`}
           fontFamily="JetBrains Mono, monospace"
           data-nesting-sheet-key={sheetKey}
           onPointerMove={handleSvgPointerMove}
           onPointerUp={handleSvgPointerUp}
           onPointerCancel={() => {
             dragStateRef.current = null;
+            marqueeRef.current = null;
+            setMarqueeBox(null);
             setDragPreview(null);
           }}
         >
@@ -4998,12 +5720,23 @@ const SheetView = memo(function SheetView({
                   <Magnet size={11} /> {snapEnabled ? "Snap ON" : "Snap OFF"}
                 </Btn>
               )}
+              {onToggleFreeDrag && !isFrozen && (
+                <Btn
+                  size="sm"
+                  variant={freeDragEnabled ? "ok" : "ghost"}
+                  onClick={onToggleFreeDrag}
+                  title="Free Drag ON: drag parts outside the sheet and rearrange freely"
+                >
+                  <Move size={11} /> {freeDragEnabled ? "Free Drag ON" : "Free Drag OFF"}
+                </Btn>
+              )}
               {onToggleAutoPush && !isFrozen && (
                 <Btn
                   size="sm"
                   variant={autoPushEnabled ? "ok" : "ghost"}
+                  disabled={freeDragEnabled}
                   onClick={onToggleAutoPush}
-                  title="Slide unlocked neighbor parts aside automatically while keeping cut-bit spacing"
+                  title={freeDragEnabled ? "Turn off Free Drag to use Auto Push" : "Slide unlocked neighbor parts aside automatically while keeping cut-bit spacing"}
                 >
                   <Move size={11} /> {autoPushEnabled ? "Auto Push ON" : "Auto Push OFF"}
                 </Btn>
@@ -5231,14 +5964,14 @@ const SheetView = memo(function SheetView({
               const dispH = Math.max(120, Math.round(vh * fitScale * zoom));
               return (
                 <div
-                  className="shrink-0 rounded shadow-xl ring-1 ring-slate-300/60 dark:ring-white/10 overflow-hidden"
+                  className={`shrink-0 rounded shadow-xl ring-1 ring-slate-300/60 dark:ring-white/10 ${dragPreview ? "overflow-visible relative z-20" : "overflow-hidden"}`}
                   style={{ width: dispW, height: dispH }}
                 >
                   <svg
-                    viewBox={`0 0 ${vw} ${vh}`}
+                    viewBox={`${minVx} ${minVy} ${vw} ${vh}`}
                     width={dispW}
                     height={dispH}
-                    className="block touch-none select-none"
+                    className={`block touch-none select-none ${dragPreview ? "overflow-visible" : ""}`}
                     style={{ width: dispW, height: dispH }}
                     fontFamily="JetBrains Mono, monospace"
                     data-nesting-sheet-key={sheetKey}
@@ -5247,6 +5980,8 @@ const SheetView = memo(function SheetView({
                     onPointerUp={handleSvgPointerUp}
                     onPointerCancel={() => {
                       dragStateRef.current = null;
+                      marqueeRef.current = null;
+                      setMarqueeBox(null);
                       setDragPreview(null);
                     }}
                   >

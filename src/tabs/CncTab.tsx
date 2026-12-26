@@ -877,6 +877,14 @@ export function CncTab({
   }, [activeSheetKey]);
   const [snapEnabled, setSnapEnabled] = useState<boolean>(true);
   const [autoPushEnabled, setAutoPushEnabled] = useState<boolean>(true);
+  const [freeDragEnabled, setFreeDragEnabled] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem("cnc-free-drag");
+      return saved === null ? true : saved === "1";
+    } catch {
+      return true;
+    }
+  });
   const [focusRedNonce, setFocusRedNonce] = useState<number>(0);
   const [startNodePreferences, setStartNodePreferences] = useState<Record<string, number>>({});
   const [applyStartNodeToSimilar, setApplyStartNodeToSimilar] = useState(false);
@@ -1226,36 +1234,42 @@ export function CncTab({
           lockedIndices.add(idx);
         }
       });
-      const solved = solveManualMoveWithPush(
-        activeSheet,
-        pIdx,
-        x,
-        y,
-        {
-          margin,
-          clearance: activeSheetCutParams.gapMm,
-          origin,
-          clampAxis,
-          bitDiameter: activeSheetCutParams.bitMm,
-        },
-        { fallbackX: target.x, fallbackY: target.y, lockedIndices, allowPush: autoPushEnabled },
-      );
-      if (solved.blocked) {
-        emitToast(`No open space fits on this sheet while keeping ${solved.minGapMm.toFixed(2)}mm cut-bit spacing.`, "warn");
-        return false;
-      }
-      const nextX = roundMm2(solved.x);
-      const nextY = roundMm2(solved.y);
-      if (Math.abs(target.x - nextX) < 1e-4 && Math.abs(target.y - nextY) < 1e-4 && solved.pushed.length === 0) {
-        return false;
-      }
-      if (solved.mode === "pushed" && solved.pushed.length > 0) {
-        emitToast(
-          `Moved & slid ${solved.pushed.length} part${solved.pushed.length === 1 ? "" : "s"} aside (${solved.minGapMm.toFixed(2)}mm gap kept).`,
-          "ok",
+      let nextX = roundMm2(x);
+      let nextY = roundMm2(y);
+      let pushed: PushedNeighborMove[] = [];
+      if (!freeDragEnabled) {
+        const solved = solveManualMoveWithPush(
+          activeSheet,
+          pIdx,
+          x,
+          y,
+          {
+            margin,
+            clearance: activeSheetCutParams.gapMm,
+            origin,
+            clampAxis,
+            bitDiameter: activeSheetCutParams.bitMm,
+          },
+          { fallbackX: target.x, fallbackY: target.y, lockedIndices, allowPush: autoPushEnabled },
         );
-      } else if (solved.mode === "relocated") {
-        emitToast(`Placed in nearest open spot (${solved.minGapMm.toFixed(2)}mm gap kept).`, "ok");
+        if (solved.blocked) {
+          emitToast(`No open space fits on this sheet while keeping ${solved.minGapMm.toFixed(2)}mm cut-bit spacing.`, "warn");
+          return false;
+        }
+        nextX = roundMm2(solved.x);
+        nextY = roundMm2(solved.y);
+        pushed = solved.pushed;
+        if (solved.mode === "pushed" && solved.pushed.length > 0) {
+          emitToast(
+            `Moved & slid ${solved.pushed.length} part${solved.pushed.length === 1 ? "" : "s"} aside (${solved.minGapMm.toFixed(2)}mm gap kept).`,
+            "ok",
+          );
+        } else if (solved.mode === "relocated") {
+          emitToast(`Placed in nearest open spot (${solved.minGapMm.toFixed(2)}mm gap kept).`, "ok");
+        }
+      }
+      if (Math.abs(target.x - nextX) < 1e-4 && Math.abs(target.y - nextY) < 1e-4 && pushed.length === 0) {
+        return false;
       }
       const instanceKey = target.instanceKey;
       setManualSheetPlacements((prev) => {
@@ -1271,7 +1285,7 @@ export function CncTab({
             ...(target.mirrorY ? { mirrorY: true } : {}),
           },
         };
-        for (const pm of solved.pushed) {
+        for (const pm of pushed) {
           const orig = activeSheet.placed[pm.index];
           const pKey = pm.instanceKey ?? orig?.instanceKey;
           if (!pKey || !orig) continue;
@@ -1290,7 +1304,7 @@ export function CncTab({
       setPlacementMessage("");
       return true;
     },
-    [setManualSheetPlacements, activeSheet, activeSheetIsFrozen, cutState.frozenSheets, cncState.lockedPlacements, margin, activeSheetCutParams.gapMm, activeSheetCutParams.bitMm, origin, clampAxis, autoPushEnabled],
+    [setManualSheetPlacements, activeSheet, activeSheetIsFrozen, cutState.frozenSheets, cncState.lockedPlacements, margin, activeSheetCutParams.gapMm, activeSheetCutParams.bitMm, origin, clampAxis, autoPushEnabled, freeDragEnabled],
   );
 
   const handleBeginPartDrag = useCallback(
@@ -1339,26 +1353,30 @@ export function CncTab({
           lockedIndices.add(idx);
         }
       });
-      const solved = solveManualMoveWithPush(activeSheet, pIdx, nextX, nextY, auditParams, {
-        fallbackX: target.x,
-        fallbackY: target.y,
-        lockedIndices,
-        allowPush: autoPushEnabled,
-      });
-      nextX = solved.x;
-      nextY = solved.y;
+      let pushed: PushedNeighborMove[] = [];
+      if (!freeDragEnabled) {
+        const solved = solveManualMoveWithPush(activeSheet, pIdx, nextX, nextY, auditParams, {
+          fallbackX: target.x,
+          fallbackY: target.y,
+          lockedIndices,
+          allowPush: autoPushEnabled,
+        });
+        nextX = solved.x;
+        nextY = solved.y;
+        pushed = solved.pushed;
+      }
       if (opts?.commit) {
         dragPreviewRef.current = null;
         setDragPreview(null);
         return commitPartPlacementToManual(pIdx, nextX, nextY);
       }
-      const nextPreview = { sheetKey: activeLayoutKey, partIndex: pIdx, x: nextX, y: nextY, pushed: solved.pushed };
+      const nextPreview = { sheetKey: activeLayoutKey, partIndex: pIdx, x: nextX, y: nextY, pushed };
       dragPreviewRef.current = nextPreview;
       setDragPreview(nextPreview);
       setPlacementMessage("");
       return true;
     },
-    [activeSheet, activeLayoutKey, activeSheetIsFrozen, cutState.frozenSheets, cncState.lockedPlacements, snapEnabled, autoPushEnabled, margin, activeSheetCutParams.gapMm, activeSheetCutParams.bitMm, origin, clampAxis, commitPartPlacementToManual],
+    [activeSheet, activeLayoutKey, activeSheetIsFrozen, cutState.frozenSheets, cncState.lockedPlacements, snapEnabled, autoPushEnabled, freeDragEnabled, margin, activeSheetCutParams.gapMm, activeSheetCutParams.bitMm, origin, clampAxis, commitPartPlacementToManual],
   );
 
   const handleEndPartDrag = useCallback(
@@ -4397,6 +4415,20 @@ export function CncTab({
           onToggleSnap={() => setSnapEnabled((v) => !v)}
           autoPushEnabled={autoPushEnabled}
           onToggleAutoPush={() => setAutoPushEnabled((v) => !v)}
+          freeDragEnabled={freeDragEnabled}
+          onToggleFreeDrag={() => {
+            setFreeDragEnabled((prev) => {
+              const next = !prev;
+              try { window.localStorage.setItem("cnc-free-drag", next ? "1" : "0"); } catch {}
+              emitToast(
+                next
+                  ? "Free Drag ON — drag parts outside the sheet and rearrange freely."
+                  : "Free Drag OFF — parts stay clamped inside safe sheet margins.",
+                "ok",
+              );
+              return next;
+            });
+          }}
           focusRedNonce={focusRedNonce}
           onJumpToRed={handleJumpToRed}
           onPullInside={handlePullInside}
