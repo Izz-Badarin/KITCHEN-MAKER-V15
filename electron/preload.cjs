@@ -19,6 +19,8 @@ contextBridge.exposeInMainWorld("cncDesktop", {
   downloadUpdate: (payload) => ipcRenderer.invoke("cnc:update:download", payload),
   cancelUpdateDownload: () => ipcRenderer.invoke("cnc:update:cancel"),
   installUpdate: (payload) => ipcRenderer.invoke("cnc:update:install", payload),
+  setInstallOnClose: (payload) => ipcRenderer.invoke("cnc:update:set-install-on-close", payload),
+  getReadyUpdateState: () => ipcRenderer.invoke("cnc:update:get-ready-state"),
   openExternalSafe: (url) => ipcRenderer.invoke("cnc:open-external-safe", url),
   showItemInFolder: (filePath) => ipcRenderer.invoke("cnc:show-item-in-folder", filePath),
   consumePostUpdateStatus: () => ipcRenderer.invoke("cnc:update:consume-post-status"),
@@ -27,6 +29,12 @@ contextBridge.exposeInMainWorld("cncDesktop", {
     const handler = (_event, data) => cb(data);
     ipcRenderer.on("cnc:update:progress", handler);
     return () => ipcRenderer.removeListener("cnc:update:progress", handler);
+  },
+  onUpdateReadyChanged: (cb) => {
+    if (typeof cb !== "function") return () => {};
+    const handler = (_event, data) => cb(data);
+    ipcRenderer.on("cnc:update:ready-changed", handler);
+    return () => ipcRenderer.removeListener("cnc:update:ready-changed", handler);
   },
   onPostUpdateStatus: (cb) => {
     if (typeof cb !== "function") return () => {};

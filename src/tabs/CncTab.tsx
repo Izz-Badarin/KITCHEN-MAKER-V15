@@ -126,7 +126,7 @@ import {
   type CncValidationIssue,
   type SheetManufacturingRecord,
 } from "../lib/cncValidation";
-import { downloadBlob, downloadRaw } from "../lib/export";
+import { downloadBlob, downloadRaw, sanitizeExportFilename } from "../lib/export";
 import { createZipArchive } from "../lib/zip";
 import { useUiTheme } from "../lib/theme";
 import { emitToast } from "../lib/toast";
@@ -3171,10 +3171,11 @@ export function CncTab({
       ),
     });
     const zipBytes = createZipArchive(files, { allowSubdirs: useQarnawiFolders });
-    const zipName = allProjectGroups
-      ? `all-project-sheets-${postController}.zip`
-      : `${activeGroup?.material ?? "sheet"}-${activeGroup?.thickness ?? 18}mm-all-sheets-${postController}.zip`;
-    const safeZip = zipName.replace(/[^\w.-]+/g, "_");
+    const projectLabel = project?.name?.trim() || "Cabinet Project";
+    const zipSuffix = allProjectGroups
+      ? `all-sheets-${postController}`
+      : `${activeGroup?.material ?? "sheet"}-${activeGroup?.thickness ?? 18}mm-${postController}`;
+    const safeZip = sanitizeExportFilename(projectLabel, zipSuffix, "zip");
     downloadBlob(safeZip, new Blob([zipBytes as unknown as BlobPart], { type: "application/zip" }));
     setBatchExportMessage(
       `Exported ${manifestRecords.length} ready NC files + export-manifest.json into ${safeZip}${useQarnawiFolders ? " (organized by polybords / vanner back / MDF)" : ""}.`,

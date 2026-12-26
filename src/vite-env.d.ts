@@ -46,14 +46,30 @@ export interface DesktopUpdateProgress {
   fileName?: string;
   filePath?: string;
   sha256?: string;
+  expectedVersion?: string;
+  targetCommit?: string;
   checksumStatus?: "verified" | "missing" | "mismatch";
   error?: string;
+}
+
+export interface DesktopReadyUpdateState {
+  hasReadyUpdate: boolean;
+  filePath?: string;
+  fileName?: string;
+  version?: string;
+  targetCommit?: string;
+  checksumStatus?: "verified" | "missing" | "mismatch";
+  installOnClose: boolean;
+  mode: "setup" | "portable";
 }
 
 export interface DesktopPostUpdateStatus {
   status: "success" | "rolled_back";
   mode: "setup" | "portable";
   version?: string;
+  actualVersion?: string;
+  actualCommit?: string;
+  verified?: boolean;
   error?: string;
   cleanedUp?: boolean;
 }
@@ -70,17 +86,29 @@ interface CncDesktopBridge {
     fileName: string;
     checksumsUrl?: string;
     version?: string;
+    targetCommit?: string;
   }) => Promise<DesktopUpdateProgress>;
   cancelUpdateDownload?: () => Promise<{ ok: boolean }>;
   installUpdate?: (payload: {
     filePath: string;
     mode: "setup" | "portable";
     version?: string;
+    targetCommit?: string;
+    relaunch?: boolean;
+    confirmed?: boolean;
   }) => Promise<{ ok: boolean; mode?: "setup" | "portable"; targetPath?: string; error?: string }>;
+  setInstallOnClose?: (payload: {
+    enabled: boolean;
+    filePath?: string;
+    version?: string;
+    targetCommit?: string;
+  }) => Promise<{ ok: boolean; enabled: boolean; error?: string }>;
+  getReadyUpdateState?: () => Promise<DesktopReadyUpdateState>;
   openExternalSafe?: (url: string) => Promise<{ ok: boolean; error?: string }>;
   showItemInFolder?: (filePath: string) => Promise<{ ok: boolean }>;
   consumePostUpdateStatus?: () => Promise<DesktopPostUpdateStatus | null>;
   onUpdateProgress?: (cb: (progress: DesktopUpdateProgress) => void) => () => void;
+  onUpdateReadyChanged?: (cb: (state: DesktopReadyUpdateState) => void) => () => void;
   onPostUpdateStatus?: (cb: (status: DesktopPostUpdateStatus) => void) => () => void;
   onOpenUpdatesRequested?: (cb: () => void) => () => void;
 }

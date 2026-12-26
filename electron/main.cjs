@@ -28,6 +28,14 @@ let activeDownloadReq = null;
 let activeDownloadCancelled = false;
 let lastDownloadedFilePath = null;
 let lastDownloadedVersion = "";
+let lastDownloadedCommit = "";
+let lastDownloadedSha256 = "";
+let lastDownloadedChecksumStatus = "missing";
+let installOnCloseState = null;
+let updateHelperLaunched = false;
+let isCloseApproved = false;
+let isCloseDialogOpen = false;
+let skippedClosePromptForPath = "";
 let pendingPostUpdateStatus = null;
 
 function readBuildCommit() {
@@ -126,12 +134,15 @@ function buildPortableUpdateScript() {
     "$markerFile = $env:CNC_MARKER_FILE",
     "$helperScript = $env:CNC_HELPER_SCRIPT",
     "$targetVersion = $env:CNC_TARGET_VERSION",
+    "$targetCommit = $env:CNC_TARGET_COMMIT",
+    "$expectedSha256 = $env:CNC_EXPECTED_SHA256",
+    "$relaunch = $env:CNC_RELAUNCH -ne \"0\"",
     "$oldPidRaw = $env:CNC_OLD_PID",
     "$oldPid = 0",
     "[int]::TryParse($oldPidRaw, [ref]$oldPid) | Out-Null",
     "",
     "function Write-Marker {",
-    "  param([string]$Status, [string]$ErrMsg)",
+    "  param([string]$Status, [string]$ErrMsg, [string]$ActualSha = \"\")",
     "  try {",
     "    $parent = Split-Path -Parent $markerFile",
     "    if ($parent -and -not (Test-Path -LiteralPath $parent)) {",
@@ -141,6 +152,9 @@ function buildPortableUpdateScript() {
     "      status = $Status",
     '      mode = "portable"',
     "      version = $targetVersion",
+    "      targetCommit = $targetCommit",
+    "      expectedSha256 = $expectedSha256",
+    "      actualSha256 = $ActualSha",
     "      targetExe = $targetExe",
     "      backupPath = $backupPath",
     "      helperScriptPath = $helperScript",
@@ -222,11 +236,18 @@ function buildPortableUpdateScript() {
     "  if ($finalSize -ne $expectedSize) {",
     '    throw "Replaced EXE size check failed."',
     "  }",
+    "  $actualSha = \"\"",
+    "  if ($expectedSha256) {",
+    "    $actualSha = (Get-FileHash -LiteralPath $targetExe -Algorithm SHA256).Hash.ToLower()",
+    "    if ($actualSha -ne $expectedSha256.ToLower()) {",
+    '      throw "Replaced EXE SHA-256 verification failed."',
+    "    }",
+    "  }",
     "",
     "  Remove-Item -LiteralPath $newExe -Force -ErrorAction SilentlyContinue",
     "",
-    '  Write-Marker -Status "success" -ErrMsg ""',
-    "  Relaunch-App",
+    '  Write-Marker -Status "success" -ErrMsg "" -ActualSha $actualSha',
+    "  if ($relaunch) { Relaunch-App }",
     "  exit 0",
     "} catch {",
     "  $errText = $_.Exception.Message",
@@ -241,7 +262,7 @@ function buildPortableUpdateScript() {
     "    }",
     "  }",
     '  Write-Marker -Status "rolled_back" -ErrMsg $errText',
-    "  Relaunch-App",
+    "  if ($relaunch) { Relaunch-App }",
     "  exit 1",
     "}",
     "",
@@ -259,13 +280,16 @@ function buildSetupUpdateScript() {
     "$markerFile = $env:CNC_MARKER_FILE",
     "$helperScript = $env:CNC_HELPER_SCRIPT",
     "$targetVersion = $env:CNC_TARGET_VERSION",
+    "$targetCommit = $env:CNC_TARGET_COMMIT",
+    "$expectedSha256 = $env:CNC_EXPECTED_SHA256",
+    "$relaunch = $env:CNC_RELAUNCH -ne \"0\"",
     "$useDArg = $env:CNC_USE_D_ARG",
     "$oldPidRaw = $env:CNC_OLD_PID",
     "$oldPid = 0",
     "[int]::TryParse($oldPidRaw, [ref]$oldPid) | Out-Null",
     "",
     "function Write-Marker {",
-    "  param([string]$Status, [string]$ErrMsg)",
+    "  param([string]$Status, [string]$ErrMsg, [string]$NewProductVersion = \"\")",
     "  try {",
     "    $parent = Split-Path -Parent $markerFile",
     "    if ($parent -and -not (Test-Path -LiteralPath $parent)) {",
@@ -275,6 +299,8 @@ function buildSetupUpdateScript() {
     "      status = $Status",
     '      mode = "setup"',
     "      version = $targetVersion",
+    "      targetCommit = $targetCommit",
+    "      newProductVersion = $NewProductVersion",
     "      targetExe = $targetExe",
     "      backupPath = $backupPath",
     "      helperScriptPath = $helperScript",
@@ -316,6 +342,13 @@ function buildSetupUpdateScript() {
     "  Wait-ForOldPid",
     "  Start-Sleep -Milliseconds 500",
     "",
+    "  if ($expectedSha256) {",
+    "    $downloadSha = (Get-FileHash -LiteralPath $newExe -Algorithm SHA256).Hash.ToLower()",
+    "    if ($downloadSha -ne $expectedSha256.ToLower()) {",
+    '      throw "Installer SHA-256 verification failed before launch."',
+    "    }",
+    "  }",
+    "",
     "  if (Test-Path -LiteralPath $backupPath) {",
     "    Remove-Item -LiteralPath $backupPath -Recurse -Force -ErrorAction SilentlyContinue",
     "  }",
@@ -349,11 +382,13 @@ function buildSetupUpdateScript() {
     "  if (-not (Test-Path -LiteralPath $targetExe)) {",
     '    throw "Installed executable was not found after upgrade."',
     "  }",
+    "  $newProductVer = \"\"",
+    "  try { $newProductVer = [string](Get-Item -LiteralPath $targetExe).VersionInfo.ProductVersion } catch {}",
     "",
     "  Remove-Item -LiteralPath $newExe -Force -ErrorAction SilentlyContinue",
     "",
-    '  Write-Marker -Status "success" -ErrMsg ""',
-    "  Relaunch-App",
+    '  Write-Marker -Status "success" -ErrMsg "" -NewProductVersion $newProductVer',
+    "  if ($relaunch) { Relaunch-App }",
     "  exit 0",
     "} catch {",
     "  $errText = $_.Exception.Message",
@@ -367,7 +402,7 @@ function buildSetupUpdateScript() {
     "    }",
     "  }",
     '  Write-Marker -Status "rolled_back" -ErrMsg $errText',
-    "  Relaunch-App",
+    "  if ($relaunch) { Relaunch-App }",
     "  exit 1",
     "}",
     "",
@@ -423,16 +458,33 @@ function handlePendingUpdateMarker() {
       return isPathInsideDir(resolved, updatesDir) && resolved.toLowerCase().endsWith(".exe");
     });
 
+    const expectedVersion = typeof parsed.version === "string" && parsed.version.trim() ? normalizeVersion(parsed.version.trim()) : "";
+    const expectedCommit = typeof parsed.targetCommit === "string" && parsed.targetCommit.trim() ? parsed.targetCommit.trim().toLowerCase().slice(0, 12) : "";
+    const actualVersion = normalizeVersion(app.getVersion());
+    const actualCommit = readBuildCommit().toLowerCase();
+    const versionMatches = !expectedVersion || actualVersion === expectedVersion || actualVersion.split("-")[0] === expectedVersion.split("-")[0];
+    const commitMatches =
+      !expectedCommit ||
+      Boolean(
+        actualCommit &&
+          actualCommit !== "local" &&
+          (actualCommit.startsWith(expectedCommit) || expectedCommit.startsWith(actualCommit)),
+      );
+    const verified = status === "success" ? (expectedCommit ? commitMatches : versionMatches) : false;
+
     statusPayload = {
       status,
       mode,
-      version: typeof parsed.version === "string" && parsed.version.trim() ? parsed.version.trim() : app.getVersion(),
+      version: expectedVersion || actualVersion,
+      actualVersion,
+      actualCommit,
+      verified,
       ...(typeof parsed.error === "string" && parsed.error.trim() ? { error: parsed.error.trim() } : {}),
       cleanedUp,
     };
     logDesktop(
-      status === "success" ? "INFO" : "WARN",
-      `Post-update status: ${status} (${mode}, v${statusPayload.version}, cleanedUp=${cleanedUp})${statusPayload.error ? ` — ${statusPayload.error}` : ""}`,
+      status === "success" && verified ? "INFO" : "WARN",
+      `Post-update status: ${status} (${mode}, expected=${expectedVersion || "?"}/${expectedCommit || "?"}, actual=${actualVersion}/${actualCommit}, verified=${verified}, cleanedUp=${cleanedUp})${statusPayload.error ? ` — ${statusPayload.error}` : ""}`,
     );
   } catch (err) {
     logDesktop("WARN", `Failed reading update marker: ${err instanceof Error ? err.message : String(err)}`);
@@ -621,6 +673,44 @@ function sendUpdateProgress(payload) {
   }
 }
 
+function getReadyUpdateStatePayload() {
+  const mode = isPortableRuntime() ? "portable" : "setup";
+  const hasReadyUpdate = Boolean(lastDownloadedFilePath && fs.existsSync(lastDownloadedFilePath));
+  if (!hasReadyUpdate) {
+    return {
+      hasReadyUpdate: false,
+      installOnClose: false,
+      mode,
+    };
+  }
+  return {
+    hasReadyUpdate: true,
+    filePath: lastDownloadedFilePath,
+    fileName: path.basename(lastDownloadedFilePath),
+    version: lastDownloadedVersion || undefined,
+    targetCommit: lastDownloadedCommit || undefined,
+    checksumStatus: lastDownloadedChecksumStatus,
+    installOnClose: Boolean(installOnCloseState && installOnCloseState.filePath === lastDownloadedFilePath),
+    mode,
+  };
+}
+
+function broadcastReadyUpdateState() {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send("cnc:update:ready-changed", getReadyUpdateStatePayload());
+  }
+}
+
+function computeFileSha256(filePath) {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash("sha256");
+    const stream = fs.createReadStream(filePath);
+    stream.on("data", (chunk) => hash.update(chunk));
+    stream.on("end", () => resolve(hash.digest("hex")));
+    stream.on("error", reject);
+  });
+}
+
 function downloadFileWithProgress(rawUrl, destPath, { maxRedirects = 5, timeoutMs = 60000 } = {}) {
   return new Promise((resolve, reject) => {
     if (!isAllowedHost(rawUrl, ALLOWED_DOWNLOAD_HOSTS)) {
@@ -757,7 +847,7 @@ function registerUpdateIpcHandlers() {
 
     try {
       const [releasesRes, commitsRes] = await Promise.all([
-        httpsGetBuffer(`${apiBase}/releases?per_page=8`).catch(() => ({ status: 0, buffer: Buffer.alloc(0) })),
+        httpsGetBuffer(`${apiBase}/releases?per_page=15`).catch(() => ({ status: 0, buffer: Buffer.alloc(0) })),
         httpsGetBuffer(`${apiBase}/commits?sha=main&per_page=5`).catch(() => ({ status: 0, buffer: Buffer.alloc(0) })),
       ]);
 
@@ -878,7 +968,9 @@ function registerUpdateIpcHandlers() {
           };
         };
         const mapped = nonDraft.map(mapOne);
+        const preferredKind = isPortableRuntime() ? "portable" : "setup";
         release =
+          mapped.find((r) => r.assets.some((a) => a.kind === preferredKind)) ||
           mapped.find((r) => r.assets.some((a) => a.kind === "setup" || a.kind === "portable")) ||
           mapped[0];
       }
@@ -949,6 +1041,7 @@ function registerUpdateIpcHandlers() {
     const checksumsUrl = payload?.checksumsUrl ? String(payload.checksumsUrl) : "";
     const fileName = sanitizeDownloadFileName(payload?.fileName);
     const version = payload?.version ? normalizeVersion(payload.version) : "";
+    const targetCommit = payload?.targetCommit ? String(payload.targetCommit).trim().toLowerCase().slice(0, 12) : "";
 
     if (!isAllowedHost(assetUrl, ALLOWED_DOWNLOAD_HOSTS)) {
       return {
@@ -1015,8 +1108,32 @@ function registerUpdateIpcHandlers() {
         }
       }
 
+      if (isPortableRuntime() && process.env.PORTABLE_EXECUTABLE_FILE && fs.existsSync(process.env.PORTABLE_EXECUTABLE_FILE)) {
+        try {
+          const runningSha = await computeFileSha256(process.env.PORTABLE_EXECUTABLE_FILE);
+          if (runningSha.toLowerCase() === downloaded.sha256.toLowerCase()) {
+            try { fs.unlinkSync(destPath); } catch {}
+            return {
+              phase: "error",
+              receivedBytes: downloaded.receivedBytes,
+              totalBytes: downloaded.totalBytes,
+              percent: 0,
+              checksumStatus,
+              error: "Downloaded EXE is identical to the currently running version.",
+            };
+          }
+        } catch {
+          // ignore if running EXE hash cannot be read
+        }
+      }
+
       lastDownloadedFilePath = destPath;
       lastDownloadedVersion = version;
+      lastDownloadedCommit = targetCommit;
+      lastDownloadedSha256 = downloaded.sha256.toLowerCase();
+      lastDownloadedChecksumStatus = checksumStatus;
+      installOnCloseState = null;
+      skippedClosePromptForPath = "";
       const done = {
         phase: "ready",
         receivedBytes: downloaded.receivedBytes,
@@ -1025,10 +1142,13 @@ function registerUpdateIpcHandlers() {
         fileName,
         filePath: destPath,
         sha256: downloaded.sha256,
+        expectedVersion: version || undefined,
+        targetCommit: targetCommit || undefined,
         checksumStatus,
       };
       sendUpdateProgress(done);
-      logDesktop("INFO", `Downloaded update ${fileName} (${downloaded.receivedBytes} bytes, checksum=${checksumStatus}) to temp`);
+      broadcastReadyUpdateState();
+      logDesktop("INFO", `Downloaded update ${fileName} (${downloaded.receivedBytes} bytes, checksum=${checksumStatus}, target=${version || "?"}/${targetCommit || "?"}) to temp`);
       return done;
     } catch (err) {
       activeDownloadReq = null;
@@ -1051,115 +1171,195 @@ function registerUpdateIpcHandlers() {
     }
   });
 
-  ipcMain.handle("cnc:update:install", async (_event, payload) => {
-    const filePath = String(payload?.filePath || "");
+  ipcMain.handle("cnc:update:get-ready-state", async () => {
+    return getReadyUpdateStatePayload();
+  });
+
+  ipcMain.handle("cnc:update:set-install-on-close", async (_event, payload) => {
+    const enabled = Boolean(payload?.enabled);
+    if (!enabled) {
+      installOnCloseState = null;
+      broadcastReadyUpdateState();
+      return { ok: true, enabled: false };
+    }
+    const filePath = String(payload?.filePath || lastDownloadedFilePath || "");
     if (!filePath || filePath !== lastDownloadedFilePath || !fs.existsSync(filePath)) {
-      return { ok: false, error: "Verified update file could not be found." };
+      return { ok: false, enabled: false, error: "Verified update file could not be found." };
     }
     if (isDev || process.platform !== "win32") {
       return {
         ok: false,
-        error: "In-place EXE replacement is only supported inside a packaged Windows desktop build.",
+        enabled: false,
+        error: "Update on Close is only supported inside a packaged Windows desktop build.",
       };
     }
-
     const mode = isPortableRuntime() ? "portable" : "setup";
     const assetKind = classifyAsset(path.basename(filePath));
     if (mode === "portable" && assetKind === "setup") {
       return {
         ok: false,
-        error: "This release does not include a Portable EXE asset. Download the Setup installer manually to switch modes.",
+        enabled: false,
+        error: "This release does not include a Portable EXE asset.",
       };
     }
     if (mode === "setup" && assetKind === "portable") {
       return {
         ok: false,
-        error: "This release only includes a Portable EXE asset, which cannot silently upgrade a Setup installation.",
+        enabled: false,
+        error: "This release only includes a Portable EXE asset, which cannot upgrade a Setup installation.",
       };
     }
-
     const resolvedTarget = resolveInPlaceTarget(mode);
     if (!resolvedTarget.ok) {
-      return { ok: false, error: resolvedTarget.error };
+      return { ok: false, enabled: false, error: resolvedTarget.error };
     }
-
     const writeCheck = ensureDirWritable(resolvedTarget.installDir);
     if (!writeCheck.ok) {
-      return { ok: false, error: writeCheck.error };
+      return { ok: false, enabled: false, error: writeCheck.error };
     }
-
-    const updatesDir = getUpdatesDir();
-    const markerFile = getUpdateMarkerPath();
-    const targetVersion =
-      (payload?.version ? normalizeVersion(payload.version) : "") || lastDownloadedVersion || app.getVersion();
-    const helperFileName = mode === "portable" ? "apply-portable-update.ps1" : "apply-setup-update.ps1";
-    const helperScriptPath = path.join(updatesDir, helperFileName);
-    const backupPath =
-      mode === "portable"
-        ? `${resolvedTarget.targetExe}.bak`
-        : path.join(updatesDir, `setup-backup-${Date.now()}`);
-    const stagedPath = `${resolvedTarget.targetExe}.new.tmp`;
-
-    try {
-      fs.mkdirSync(updatesDir, { recursive: true });
-      const scriptContent = mode === "portable" ? buildPortableUpdateScript() : buildSetupUpdateScript();
-      fs.writeFileSync(helperScriptPath, `\uFEFF${scriptContent}`, "utf8");
-
-      const systemRoot = process.env.SystemRoot || process.env.WINDIR || "C:\\Windows";
-      const psExe = path.join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-      const psBin = fs.existsSync(psExe) ? psExe : "powershell.exe";
-
-      const helperEnv = {
-        ...process.env,
-        CNC_TARGET_EXE: resolvedTarget.targetExe,
-        CNC_INSTALL_DIR: resolvedTarget.installDir,
-        CNC_NEW_EXE: filePath,
-        CNC_BACKUP_PATH: backupPath,
-        CNC_STAGED_PATH: stagedPath,
-        CNC_MARKER_FILE: markerFile,
-        CNC_HELPER_SCRIPT: helperScriptPath,
-        CNC_TARGET_VERSION: targetVersion,
-        CNC_OLD_PID: String(process.pid),
-        CNC_USE_D_ARG: "1",
-      };
-
-      const child = spawn(
-        psBin,
-        [
-          "-NoProfile",
-          "-NonInteractive",
-          "-WindowStyle",
-          "Hidden",
-          "-ExecutionPolicy",
-          "Bypass",
-          "-File",
-          helperScriptPath,
-        ],
-        {
-          detached: true,
-          stdio: "ignore",
-          windowsHide: true,
-          env: helperEnv,
-        },
-      );
-      child.on("error", (err) => {
-        logDesktop("ERROR", `Failed to launch in-place updater helper: ${err.message}`);
-      });
-      child.unref();
-
-      logDesktop(
-        "INFO",
-        `Scheduled in-place ${mode} update to v${targetVersion}: target=${resolvedTarget.targetExe}`,
-      );
-      setTimeout(() => {
-        app.quit();
-      }, 450);
-      return { ok: true, mode, filePath, targetPath: resolvedTarget.targetExe };
-    } catch (err) {
-      logDesktop("ERROR", `Could not prepare in-place update: ${err instanceof Error ? err.message : String(err)}`);
-      return { ok: false, error: err instanceof Error ? err.message : String(err) };
-    }
+    const version = (payload?.version ? normalizeVersion(payload.version) : "") || lastDownloadedVersion || app.getVersion();
+    const targetCommit = payload?.targetCommit ? String(payload.targetCommit).trim().toLowerCase().slice(0, 12) : lastDownloadedCommit;
+    installOnCloseState = { filePath, version, targetCommit, mode };
+    broadcastReadyUpdateState();
+    logDesktop("INFO", `Armed update-on-close for ${mode} v${version} (${targetCommit || "no-commit"})`);
+    return { ok: true, enabled: true };
   });
+
+  ipcMain.handle("cnc:update:install", async (_event, payload) => {
+    if (payload?.confirmed !== true) {
+      return { ok: false, error: "Update requires explicit user confirmation before closing the app." };
+    }
+    const relaunch = payload?.relaunch !== false;
+    const filePath = String(payload?.filePath || "");
+    const launchRes = launchInPlaceUpdateHelper({
+      filePath,
+      version: payload?.version,
+      targetCommit: payload?.targetCommit,
+      relaunch,
+    });
+    if (!launchRes.ok) return launchRes;
+    isCloseApproved = true;
+    setTimeout(() => {
+      app.quit();
+    }, 450);
+    return launchRes;
+  });
+}
+
+function launchInPlaceUpdateHelper({ filePath, version, targetCommit, relaunch }) {
+  if (updateHelperLaunched) {
+    return { ok: true, alreadyLaunched: true };
+  }
+  if (!filePath || filePath !== lastDownloadedFilePath || !fs.existsSync(filePath)) {
+    return { ok: false, error: "Verified update file could not be found." };
+  }
+  if (isDev || process.platform !== "win32") {
+    return {
+      ok: false,
+      error: "In-place EXE replacement is only supported inside a packaged Windows desktop build.",
+    };
+  }
+
+  const mode = isPortableRuntime() ? "portable" : "setup";
+  const assetKind = classifyAsset(path.basename(filePath));
+  if (mode === "portable" && assetKind === "setup") {
+    return {
+      ok: false,
+      error: "This release does not include a Portable EXE asset. Download the Setup installer manually to switch modes.",
+    };
+  }
+  if (mode === "setup" && assetKind === "portable") {
+    return {
+      ok: false,
+      error: "This release only includes a Portable EXE asset, which cannot silently upgrade a Setup installation.",
+    };
+  }
+
+  const resolvedTarget = resolveInPlaceTarget(mode);
+  if (!resolvedTarget.ok) {
+    return { ok: false, error: resolvedTarget.error };
+  }
+
+  const writeCheck = ensureDirWritable(resolvedTarget.installDir);
+  if (!writeCheck.ok) {
+    return { ok: false, error: writeCheck.error };
+  }
+
+  const updatesDir = getUpdatesDir();
+  const markerFile = getUpdateMarkerPath();
+  const targetVersion =
+    (version ? normalizeVersion(version) : "") || lastDownloadedVersion || app.getVersion();
+  const resolvedCommit =
+    (targetCommit ? String(targetCommit).trim().toLowerCase().slice(0, 12) : "") || lastDownloadedCommit || "";
+  const helperFileName = mode === "portable" ? "apply-portable-update.ps1" : "apply-setup-update.ps1";
+  const helperScriptPath = path.join(updatesDir, helperFileName);
+  const backupPath =
+    mode === "portable"
+      ? `${resolvedTarget.targetExe}.bak`
+      : path.join(updatesDir, `setup-backup-${Date.now()}`);
+  const stagedPath = `${resolvedTarget.targetExe}.new.tmp`;
+
+  try {
+    fs.mkdirSync(updatesDir, { recursive: true });
+    const scriptContent = mode === "portable" ? buildPortableUpdateScript() : buildSetupUpdateScript();
+    fs.writeFileSync(helperScriptPath, `\uFEFF${scriptContent}`, "utf8");
+
+    const systemRoot = process.env.SystemRoot || process.env.WINDIR || "C:\\Windows";
+    const psExe = path.join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+    const psBin = fs.existsSync(psExe) ? psExe : "powershell.exe";
+
+    const helperEnv = {
+      ...process.env,
+      CNC_TARGET_EXE: resolvedTarget.targetExe,
+      CNC_INSTALL_DIR: resolvedTarget.installDir,
+      CNC_NEW_EXE: filePath,
+      CNC_BACKUP_PATH: backupPath,
+      CNC_STAGED_PATH: stagedPath,
+      CNC_MARKER_FILE: markerFile,
+      CNC_HELPER_SCRIPT: helperScriptPath,
+      CNC_TARGET_VERSION: targetVersion,
+      CNC_TARGET_COMMIT: resolvedCommit,
+      CNC_EXPECTED_SHA256: lastDownloadedSha256 || "",
+      CNC_RELAUNCH: relaunch ? "1" : "0",
+      CNC_OLD_PID: String(process.pid),
+      CNC_USE_D_ARG: "1",
+    };
+
+    const child = spawn(
+      psBin,
+      [
+        "-NoProfile",
+        "-NonInteractive",
+        "-WindowStyle",
+        "Hidden",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        helperScriptPath,
+      ],
+      {
+        detached: true,
+        stdio: "ignore",
+        windowsHide: true,
+        env: helperEnv,
+      },
+    );
+    child.on("error", (err) => {
+      logDesktop("ERROR", `Failed to launch in-place updater helper: ${err.message}`);
+    });
+    child.unref();
+
+    updateHelperLaunched = true;
+    installOnCloseState = null;
+    logDesktop(
+      "INFO",
+      `Scheduled in-place ${mode} update to v${targetVersion} (${resolvedCommit || "no-commit"}, relaunch=${relaunch}): target=${resolvedTarget.targetExe}`,
+    );
+    return { ok: true, mode, filePath, targetPath: resolvedTarget.targetExe };
+  } catch (err) {
+    logDesktop("ERROR", `Could not prepare in-place update: ${err instanceof Error ? err.message : String(err)}`);
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
 }
 
 function buildErrorHtml(title, detail) {
@@ -1427,7 +1627,84 @@ function createMainWindow() {
     }
   });
 
-  mainWindow.on("close", () => saveWindowState(mainWindow));
+  mainWindow.on("close", (event) => {
+    saveWindowState(mainWindow);
+    if (isDev || process.platform !== "win32" || updateHelperLaunched || isCloseApproved) {
+      return;
+    }
+
+    if (installOnCloseState && installOnCloseState.filePath === lastDownloadedFilePath && fs.existsSync(lastDownloadedFilePath)) {
+      const launchRes = launchInPlaceUpdateHelper({
+        filePath: installOnCloseState.filePath,
+        version: installOnCloseState.version,
+        targetCommit: installOnCloseState.targetCommit,
+        relaunch: false,
+      });
+      if (!launchRes.ok) {
+        event.preventDefault();
+        dialog.showMessageBox(mainWindow, {
+          type: "error",
+          title: "Update on Close Failed",
+          message: "Could not start the pending update.",
+          detail: launchRes.error || "Unknown error.",
+          buttons: ["OK"],
+        }).catch(() => {});
+        return;
+      }
+      isCloseApproved = true;
+      return;
+    }
+
+    if (lastDownloadedFilePath && fs.existsSync(lastDownloadedFilePath) && skippedClosePromptForPath !== lastDownloadedFilePath) {
+      event.preventDefault();
+      if (isCloseDialogOpen) return;
+      isCloseDialogOpen = true;
+      const targetLabel = lastDownloadedVersion ? `v${lastDownloadedVersion}` : "new version";
+      dialog
+        .showMessageBox(mainWindow, {
+          type: "question",
+          title: "Update Ready to Install",
+          message: `Update ${targetLabel} is downloaded and ready.`,
+          detail:
+            "Choose 'Update & Close' to install the new version in place now without reopening the app, or 'Close Without Updating' to keep your current version.",
+          buttons: ["Update & Close", "Close Without Updating", "Cancel"],
+          defaultId: 0,
+          cancelId: 2,
+          noLink: true,
+        })
+        .then(({ response }) => {
+          isCloseDialogOpen = false;
+          if (!mainWindow || mainWindow.isDestroyed()) return;
+          if (response === 0) {
+            const launchRes = launchInPlaceUpdateHelper({
+              filePath: lastDownloadedFilePath,
+              version: lastDownloadedVersion,
+              targetCommit: lastDownloadedCommit,
+              relaunch: false,
+            });
+            if (!launchRes.ok) {
+              dialog.showMessageBox(mainWindow, {
+                type: "error",
+                title: "Update Failed",
+                message: "Could not apply the update on close.",
+                detail: launchRes.error || "Unknown error.",
+                buttons: ["OK"],
+              }).catch(() => {});
+              return;
+            }
+            isCloseApproved = true;
+            mainWindow.close();
+          } else if (response === 1) {
+            skippedClosePromptForPath = lastDownloadedFilePath;
+            isCloseApproved = true;
+            mainWindow.close();
+          }
+        })
+        .catch(() => {
+          isCloseDialogOpen = false;
+        });
+    }
+  });
   mainWindow.on("closed", () => {
     clearTimeout(showFallbackTimer);
     mainWindow = null;

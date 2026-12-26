@@ -1,5 +1,5 @@
-import type { ManualSheetPlacement, ManualSheetPlacementMap } from "../types";
-import { effectiveRotDeg, rotatedDims, type PlacedPart, type RotDeg, type Sheet } from "./nesting";
+import type { ManualSheetPlacement, ManualSheetPlacementMap, Settings } from "../types";
+import { effectiveRotDeg, planLargestPartBottomLeft, rotatedDims, roundMm2, type PlacedPart, type RotDeg, type Sheet } from "./nesting";
 
 export interface SheetMirrorOptions {
   /** Instance keys that must remain pinned (e.g. locked in CNC). */
@@ -360,4 +360,93 @@ export function buildGroupAlignPatch(
   }
   return { patch, count: parts.length, skippedLockedCount, skippedGrainCount: 0 };
 }
+
+export interface LargestBottomLeftPatchResult {
+  patch: ManualSheetPlacementMap;
+  flipped: boolean;
+  flipX: boolean;
+  flipY: boolean;
+  mirroredCount: number;
+  blockedByLockedCount: number;
+  targetName: string | null;
+  beforeCornerDistMm: number;
+  afterCornerDistMm: number;
+}
+
+/**
+ * Builds a position-only ManualSheetPlacementMap patch that mirrors a sheet along X and/or Y
+ * so its largest real part lands closest to visual bottom-left, while keeping every part's
+ * own geometry flags (mirrorX / mirrorY / rotDeg) untouched.
+ * Blocks full-sheet flips if any part on the sheet is CNC-locked so parts never collide.
+ */
+export function buildLargestBottomLeftPatch(
+  sheet: Sheet,
+  marginMm: number,
+  nestFrom: Settings["nestFrom"] = "bottom left",
+  options: { lockedInstanceKeys?: ReadonlySet<string> } = {},
+): LargestBottomLeftPatchResult {
+  const locked = options.lockedInstanceKeys;
+  const plan = planLargestPartBottomLeft(sheet, marginMm, nestFrom);
+  if (!plan.improved || !plan.targetPart) {
+    return {
+      patch: {},
+      flipped: false,
+      flipX: false,
+      flipY: false,
+      mirroredCount: 0,
+      blockedByLockedCount: 0,
+      targetName: plan.targetPart?.part.name ?? null,
+      beforeCornerDistMm: plan.beforeCornerDistMm,
+      afterCornerDistMm: plan.afterCornerDistMm,
+    };
+  }
+  let blockedByLockedCount = 0;
+  if (locked && locked.size > 0) {
+    for (const p of sheet.placed) {
+      if (p.instanceKey && locked.has(p.instanceKey)) blockedByLockedCount += 1;
+    }
+    if (blockedByLockedCount > 0) {
+      return {
+        patch: {},
+        flipped: false,
+        flipX: plan.flipX,
+        flipY: plan.flipY,
+        mirroredCount: 0,
+        blockedByLockedCount,
+        targetName: plan.targetPart.part.name,
+        beforeCornerDistMm: plan.beforeCornerDistMm,
+        afterCornerDistMm: plan.afterCornerDistMm,
+      };
+    }
+  }
+  const { flipX, flipY, useW, useH } = plan;
+  const patch: ManualSheetPlacementMap = {};
+  let mirroredCount = 0;
+  for (const p of sheet.placed) {
+    if (!p.instanceKey) continue;
+    const deg = effectiveRotDeg(p);
+    patch[p.instanceKey] = {
+      sheetIndex: sheet.index,
+      x: flipX ? roundMm2(useW - p.x - p.w) : roundMm2(p.x),
+      y: flipY ? roundMm2(useH - p.y - p.h) : roundMm2(p.y),
+      rotated: deg === 90 || deg === 270,
+      rotDeg: deg,
+      mirrorX: Boolean(p.mirrorX),
+      mirrorY: Boolean(p.mirrorY),
+    };
+    mirroredCount += 1;
+  }
+  return {
+    patch,
+    flipped: mirroredCount > 0,
+    flipX,
+    flipY,
+    mirroredCount,
+    blockedByLockedCount: 0,
+    targetName: plan.targetPart.part.name,
+    beforeCornerDistMm: plan.beforeCornerDistMm,
+    afterCornerDistMm: plan.afterCornerDistMm,
+  };
+}
+
 

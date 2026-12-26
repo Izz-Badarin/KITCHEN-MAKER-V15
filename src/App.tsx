@@ -136,9 +136,13 @@ import {
   type PendingGitHubUpdate,
 } from "./lib/appUpdates";
 import {
+  acceptAndRestartUpdate,
   cancelActiveUpdate,
   checkForAppUpdates,
+  dismissUpdateConfirmPrompt,
+  openUpdateConfirmPrompt,
   runOneClickUpdate,
+  scheduleUpdateOnClose,
   stopPreparingPoll,
   useUpdateController,
 } from "./lib/updateController";
@@ -590,19 +594,29 @@ export default function App() {
       status: "success" | "rolled_back";
       mode: "setup" | "portable";
       version?: string;
+      actualVersion?: string;
+      actualCommit?: string;
+      verified?: boolean;
       error?: string;
       cleanedUp?: boolean;
     } | null) => {
       if (!info || handledPostUpdate) return;
       handledPostUpdate = true;
-      const verLabel = info.version ? ` v${info.version}` : "";
+      const verLabel = info.actualVersion ? ` v${info.actualVersion}` : info.version ? ` v${info.version}` : "";
       if (info.status === "success") {
-        emitToast(
-          info.cleanedUp === false
-            ? `Updated in place to${verLabel} (some temp backup files could not be removed yet).`
-            : `Updated in place to${verLabel} — temporary files and backup cleaned up.`,
-          "ok",
-        );
+        if (info.verified === false) {
+          emitToast(
+            `Update ran, but the installed version (${verLabel.trim() || "unknown"}) did not match the target (v${info.version || "?"}). Please check Settings → Updates & Audit.`,
+            "warn",
+          );
+        } else {
+          emitToast(
+            info.cleanedUp === false
+              ? `Updated in place to${verLabel} (some temp backup files could not be removed yet).`
+              : `Updated in place to${verLabel} — verified & temporary files cleaned up.`,
+            "ok",
+          );
+        }
       } else {
         emitToast(
           `Update failed and was rolled back to the previous version${info.error ? `: ${info.error}` : "."}`,
@@ -3124,6 +3138,9 @@ export default function App() {
         {githubUpdateBanner && (() => {
           const isPreparing = githubUpdateBanner.kind === "main_commit";
           const isUpdating = updateCtrl.isBusy;
+          const isReady = Boolean(updateCtrl.downloadState?.phase === "ready" || updateCtrl.readyUpdate?.hasReadyUpdate);
+          const isQueuedOnClose = isReady && updateCtrl.installOnClose;
+          const readyVer = updateCtrl.downloadState?.expectedVersion || updateCtrl.readyUpdate?.version || githubUpdateBanner.version;
           const pct = Math.max(0, Math.min(100, updateCtrl.downloadState?.percent || 0));
           return (
             <div
@@ -3139,7 +3156,15 @@ export default function App() {
                     <Sparkles size={13} className="shrink-0 text-amber-600 dark:text-amber-400" />
                   )}
                   {isUpdating ? (
-                    <span className="truncate">{updateCtrl.phaseLabel || "Updating app in place..."}</span>
+                    <span className="truncate">{updateCtrl.phaseLabel || "Downloading update..."}</span>
+                  ) : isQueuedOnClose ? (
+                    <span className="truncate">
+                      Update <strong className="font-mono">v{readyVer}</strong> is ready — it will install when you close the app.
+                    </span>
+                  ) : isReady ? (
+                    <span className="truncate">
+                      Update <strong className="font-mono">v{readyVer}</strong> downloaded &amp; ready — will not close until you accept.
+                    </span>
                   ) : isPreparing ? (
                     <span className="truncate">
                       Preparing update <strong className="font-mono">{githubUpdateBanner.tag}</strong>
@@ -3150,7 +3175,7 @@ export default function App() {
                     </span>
                   ) : (
                     <span>
-                      Update ready: <strong className="font-mono">{githubUpdateBanner.tag}</strong>{" "}
+                      Update available: <strong className="font-mono">{githubUpdateBanner.tag}</strong>{" "}
                       <span className="font-mono text-[10.5px] opacity-80">
                         (current v{window.cncDesktop?.version || APP_VERSION} → v{githubUpdateBanner.version})
                       </span>
@@ -3168,6 +3193,33 @@ export default function App() {
                         <X size={11} /> Cancel
                       </button>
                     ) : null
+                  ) : isReady && window.cncDesktop?.isDesktop ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => openUpdateConfirmPrompt()}
+                        className="inline-flex items-center gap-1 rounded-[4px] border border-amber-500/70 bg-amber-600 px-2.5 py-0.5 text-[11px] font-semibold text-white hover:bg-amber-700"
+                      >
+                        <RefreshCw size={11} /> Restart &amp; Update
+                      </button>
+                      {isQueuedOnClose ? (
+                        <button
+                          type="button"
+                          onClick={() => void scheduleUpdateOnClose(false)}
+                          className="inline-flex items-center gap-1 rounded-[4px] border border-amber-400/60 bg-white dark:bg-amber-400/20 px-2 py-0.5 text-[11px] font-semibold text-amber-900 dark:text-amber-100 hover:bg-amber-100 dark:hover:bg-amber-400/30"
+                        >
+                          Cancel on Close
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => void scheduleUpdateOnClose(true)}
+                          className="inline-flex items-center gap-1 rounded-[4px] border border-amber-400/60 bg-white dark:bg-amber-400/20 px-2 py-0.5 text-[11px] font-semibold text-amber-900 dark:text-amber-100 hover:bg-amber-100 dark:hover:bg-amber-400/30"
+                        >
+                          Update on Close
+                        </button>
+                      )}
+                    </>
                   ) : isPreparing ? (
                     <>
                       <button
@@ -3197,7 +3249,7 @@ export default function App() {
                         onClick={() => void runOneClickUpdate()}
                         className="inline-flex items-center gap-1 rounded-[4px] border border-amber-500/70 bg-amber-600 px-2.5 py-0.5 text-[11px] font-semibold text-white hover:bg-amber-700"
                       >
-                        <RefreshCw size={11} /> Update App
+                        <RefreshCw size={11} /> {window.cncDesktop?.isDesktop ? "Download Update" : "Download Installer"}
                       </button>
                       <button
                         type="button"
@@ -4494,6 +4546,63 @@ export default function App() {
           showToast(`Accepted remote changes to ${cf.cabinetName}`, "ok");
         }}
       />
+      {updateCtrl.confirmOpen && (updateCtrl.downloadState?.phase === "ready" || updateCtrl.readyUpdate?.hasReadyUpdate) && (() => {
+        const curVer = window.cncDesktop?.version || APP_VERSION;
+        const targetVer = updateCtrl.downloadState?.expectedVersion || updateCtrl.readyUpdate?.version || githubUpdateBanner?.version || "latest";
+        const targetCommit = updateCtrl.downloadState?.targetCommit || updateCtrl.readyUpdate?.targetCommit;
+        const checksumStatus = updateCtrl.downloadState?.checksumStatus || updateCtrl.readyUpdate?.checksumStatus;
+        return (
+          <div
+            className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-[2px]"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="update-confirm-title"
+          >
+            <div className="w-full max-w-md rounded-lg border border-slate-300 dark:border-white/15 bg-white dark:bg-[#0f1826] p-5 shadow-2xl space-y-4">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h2 id="update-confirm-title" className="text-[15px] font-bold text-ink-100">
+                    Update Ready to Install
+                  </h2>
+                  <p className="mt-1 font-mono text-[11.5px] text-sky-700 dark:text-sky-300">
+                    v{curVer} → v{targetVer}{targetCommit ? ` · ${targetCommit.slice(0, 7)}` : ""}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Close update prompt"
+                  onClick={() => dismissUpdateConfirmPrompt()}
+                  className="rounded p-1 text-ink-400 hover:bg-slate-100 dark:hover:bg-white/10"
+                >
+                  <X size={15} />
+                </button>
+              </div>
+              <p className="text-[12.5px] leading-relaxed text-ink-200">
+                The new version is downloaded{checksumStatus === "verified" ? " and SHA-256 verified" : ""}.
+                Your app will <b>not close until you accept</b>. Choose whether to restart now or install the update automatically when you close the app.
+              </p>
+              {checksumStatus !== "verified" && (
+                <div className="flex items-center gap-2 rounded-[4px] border border-amber-300/70 bg-amber-50 dark:bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-900 dark:text-amber-200">
+                  <AlertTriangle size={13} className="shrink-0" />
+                  <span>No checksum file was attached to this release.</span>
+                </div>
+              )}
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                <Btn variant="ghost" onClick={() => dismissUpdateConfirmPrompt()}>
+                  Later
+                </Btn>
+                <Btn onClick={() => void scheduleUpdateOnClose(true)}>
+                  Update When I Close
+                </Btn>
+                <Btn variant="primary" disabled={updateCtrl.isBusy} onClick={() => void acceptAndRestartUpdate()}>
+                  <RefreshCw size={13} className={updateCtrl.isLaunching ? "animate-spin" : ""} />
+                  Restart &amp; Update Now
+                </Btn>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

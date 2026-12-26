@@ -1394,6 +1394,8 @@ export interface Settings {
   grainLock: boolean;
   nestFrom: "top left" | "top right" | "bottom left" | "bottom right";
   nestDirection: "X" | "Y";
+  /** Automatically mirror each sheet X/Y after nesting so the largest part lands closest to visual bottom-left (keeping every part un-mirrored). Defaults to true. */
+  autoPlaceLargestBottomLeft?: boolean;
   minOffcut: number;
 
   colorPlywood: string;

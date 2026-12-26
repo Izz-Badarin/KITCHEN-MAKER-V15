@@ -31,9 +31,11 @@ import {
   OFFLINE_CACHE_VERSION,
 } from "../lib/appVersion";
 import {
+  acceptAndRestartUpdate,
   cancelActiveUpdate,
   checkForAppUpdates,
   runOneClickUpdate,
+  scheduleUpdateOnClose,
   useUpdateController,
 } from "../lib/updateController";
 import { emitToast } from "../lib/toast";
@@ -43,7 +45,9 @@ type AuditFilter = "all" | AuditSeverity;
 export function UpdatesAuditCard() {
   const installed = useMemo(() => getInstalledVersionInfo(), []);
   const ctrl = useUpdateController();
-  const { checkStatus, result, lastChecked, downloadState, isBusy, isDownloading, isLaunching, isPolling, phaseLabel } = ctrl;
+  const { checkStatus, result, lastChecked, downloadState, readyUpdate, installOnClose, isBusy, isDownloading, isLaunching, isPolling, phaseLabel } = ctrl;
+  const hasReadyUpdate = Boolean(downloadState?.phase === "ready" || readyUpdate?.hasReadyUpdate);
+  const readyVersion = downloadState?.expectedVersion || readyUpdate?.version || result?.release?.version || "";
   const [auditFilter, setAuditFilter] = useState<AuditFilter>("all");
   const [copiedReport, setCopiedReport] = useState(false);
   const [swWaitingReg, setSwWaitingReg] = useState<ServiceWorkerRegistration | null>(null);
@@ -179,7 +183,27 @@ export function UpdatesAuditCard() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {checkStatus === "update_available" && preferredAsset ? (
+            {hasReadyUpdate && installed.isDesktop ? (
+              <>
+                <Btn
+                  variant="primary"
+                  disabled={isBusy}
+                  onClick={() => void acceptAndRestartUpdate()}
+                >
+                  {isLaunching ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
+                  {isLaunching ? (phaseLabel || "Restarting...") : `Restart & Update${readyVersion ? ` (v${readyVersion})` : ""}`}
+                </Btn>
+                {installOnClose ? (
+                  <Btn disabled={isBusy} onClick={() => void scheduleUpdateOnClose(false)}>
+                    <X size={13} /> Cancel Update on Close
+                  </Btn>
+                ) : (
+                  <Btn disabled={isBusy} onClick={() => void scheduleUpdateOnClose(true)}>
+                    Update When I Close
+                  </Btn>
+                )}
+              </>
+            ) : checkStatus === "update_available" && preferredAsset ? (
               <Btn
                 variant="primary"
                 disabled={isBusy}
@@ -190,7 +214,7 @@ export function UpdatesAuditCard() {
                 ) : (
                   <Download size={14} />
                 )}
-                {isBusy ? (phaseLabel || "Updating app...") : "Update App"}
+                {isBusy ? (phaseLabel || "Downloading update...") : installed.isDesktop ? "Download Update" : "Download Installer"}
               </Btn>
             ) : (
               <Btn
@@ -300,7 +324,27 @@ export function UpdatesAuditCard() {
               )}
 
               <div className="flex flex-wrap items-center gap-2">
-                {preferredAsset && (
+                {hasReadyUpdate && installed.isDesktop ? (
+                  <>
+                    <Btn
+                      variant="primary"
+                      disabled={isBusy}
+                      onClick={() => void acceptAndRestartUpdate()}
+                    >
+                      {isLaunching ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
+                      {isLaunching ? "Restarting..." : "Restart & Update Now"}
+                    </Btn>
+                    {installOnClose ? (
+                      <Btn disabled={isBusy} onClick={() => void scheduleUpdateOnClose(false)}>
+                        <X size={13} /> Cancel Update on Close
+                      </Btn>
+                    ) : (
+                      <Btn disabled={isBusy} onClick={() => void scheduleUpdateOnClose(true)}>
+                        Update When I Close
+                      </Btn>
+                    )}
+                  </>
+                ) : preferredAsset ? (
                   <Btn
                     variant="primary"
                     disabled={isBusy}
@@ -308,12 +352,12 @@ export function UpdatesAuditCard() {
                   >
                     {isBusy ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
                     {isBusy
-                      ? (phaseLabel || "Updating app...")
+                      ? (phaseLabel || "Downloading update...")
                       : installed.isDesktop
-                        ? `Update App (${formatBytes(preferredAsset.size)})`
+                        ? `Download Update (${formatBytes(preferredAsset.size)})`
                         : `Download ${preferredAsset.kind === "portable" ? "Portable EXE" : "Setup EXE"} (${formatBytes(preferredAsset.size)})`}
                   </Btn>
-                )}
+                ) : null}
                 {!installed.isDesktop && setupAsset && portableAsset && (
                   <Btn onClick={() => openGitHubUrlSafe(portableAsset.url)}>
                     <Download size={13} /> Portable EXE ({formatBytes(portableAsset.size)})
@@ -322,7 +366,9 @@ export function UpdatesAuditCard() {
               </div>
               {installed.isDesktop && preferredAsset && (
                 <p className="text-[11px] text-sky-900/80 dark:text-sky-200/80">
-                  One click downloads into a temporary folder, verifies SHA-256, replaces this app in place (with rollback backup), removes temporary files, and restarts automatically.
+                  {installOnClose
+                    ? `Queued: v${readyVersion} will install silently in place when you close the app (without reopening).`
+                    : "Downloading never closes your app. After SHA-256 verification, you choose to restart & update now or install automatically when you close the app."}
                 </p>
               )}
             </div>
@@ -359,17 +405,24 @@ export function UpdatesAuditCard() {
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[11px] font-mono">
                   {downloadState.checksumStatus === "verified" ? (
                     <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-300">
-                      <ShieldCheck size={13} /> SHA-256 verified
+                      <ShieldCheck size={13} /> SHA-256 verified · ready for your confirmation
                     </span>
                   ) : (
                     <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-300">
-                      <AlertTriangle size={13} /> No checksum file attached on this release
+                      <AlertTriangle size={13} /> No checksum file attached · ready for your confirmation
                     </span>
                   )}
-                  {!isLaunching && (
-                    <Btn size="sm" variant="primary" disabled={isBusy} onClick={() => void runOneClickUpdate()}>
-                      <Download size={12} /> Retry Update
-                    </Btn>
+                  {!isLaunching && installed.isDesktop && (
+                    <div className="flex items-center gap-1.5">
+                      <Btn size="sm" variant="primary" disabled={isBusy} onClick={() => void acceptAndRestartUpdate()}>
+                        <Download size={12} /> Restart &amp; Update
+                      </Btn>
+                      {!installOnClose && (
+                        <Btn size="sm" disabled={isBusy} onClick={() => void scheduleUpdateOnClose(true)}>
+                          Update on Close
+                        </Btn>
+                      )}
+                    </div>
                   )}
                 </div>
               )}

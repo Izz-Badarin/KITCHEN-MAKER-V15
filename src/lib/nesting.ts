@@ -183,6 +183,7 @@ export function nestingSettingsSig(S: Settings): string {
     S.grainLock ? 1 : 0,
     S.nestFrom,
     S.nestDirection,
+    S.autoPlaceLargestBottomLeft !== false ? 1 : 0,
     S.minOffcut,
     S.mdfSheet,
     ms?.plywood ? `${ms.plywood.w}x${ms.plywood.h}` : "",
@@ -3595,6 +3596,13 @@ export function nestParts(parts: Part[], S: Settings): NestGroup[] {
     optimizeGroupPolygonInterlock(g, S);
     g = fillQarnawiSpareToeKicks(g, S);
     g.sheets.forEach((s) => normalizeSheetDrawerGrooves(s, S.nestFrom));
+    if (S.autoPlaceLargestBottomLeft !== false) {
+      g.sheets.forEach((s) => {
+        if (applyLargestPartBottomLeftInPlace(s, S.sheetMargin ?? 0, S.nestFrom).flipped) {
+          normalizeSheetDrawerGrooves(s, S.nestFrom);
+        }
+      });
+    }
     alignSheetsAfterNest(g.sheets, S);
     g.sheets.forEach((s) => ensureSheetBitMeta(s, S));
     out.push(stampGroupInstanceKeys(g));
@@ -5448,6 +5456,13 @@ export async function runNesting(
     optimizeGroupPolygonInterlock(g, S);
     g = fillQarnawiSpareToeKicks(g, S);
     g.sheets.forEach((s) => normalizeSheetDrawerGrooves(s, S.nestFrom));
+    if (S.autoPlaceLargestBottomLeft !== false) {
+      g.sheets.forEach((s) => {
+        if (applyLargestPartBottomLeftInPlace(s, S.sheetMargin ?? 0, S.nestFrom).flipped) {
+          normalizeSheetDrawerGrooves(s, S.nestFrom);
+        }
+      });
+    }
     alignSheetsAfterNest(g.sheets, S);
     g.sheets.forEach((s) => ensureSheetBitMeta(s, S));
     groups.push(stampGroupInstanceKeys(g));
@@ -6815,4 +6830,432 @@ export function isCncPlacementLocked(
   }
   return false;
 }
+
+export interface AutoSpaceSheetParams {
+  baseMargin: number;
+  bitDiameter: number;
+  clearance?: number;
+  origin?: Settings["cncSimulation"]["origin"];
+  clampAxis?: "X" | "Y";
+  /** Indices the user just moved — kept as close to their dropped spot as possible. */
+  anchorIndices?: ReadonlySet<number>;
+  /** Indices that MUST NOT move (frozen / CNC-locked parts). */
+  lockedIndices?: ReadonlySet<number>;
+  /** If true (default), every unlocked part is kept inside sheet border margins.
+   *  If false, parts completely outside the sheet stay staged outside while still being spaced apart. */
+  enforceSheetBounds?: boolean;
+  maxIterations?: number;
+}
+
+export interface AutoSpaceSheetResult {
+  placed: PlacedPart[];
+  movedIndices: number[];
+  movedCount: number;
+  minGapMm: number;
+  marginMm: number;
+  allClear: boolean;
+  stillCollidingCount: number;
+  stillOutOfBoundsCount: number;
+}
+
+/**
+ * Resolves the intended cut bit diameter (mm), minimum gap (>= bit + 0.01 mm),
+ * and safe border margin for a sheet WITHOUT letting a temporarily too-close
+ * manual drop downgrade the sheet's target bit from 6mm to 4mm.
+ */
+export function resolveSheetTargetSpacing(
+  sheet: Sheet,
+  S: Settings,
+  clampAxis: "X" | "Y" = "X",
+): { bitMm: number; minGapMm: number; marginMm: number; baseMargin: number } {
+  const mode = S.cncSimulation?.cutBitMode ?? "auto-from-gap";
+  const baseMargin = Math.max(0, Number(S.sheetMargin ?? 0));
+  const fallbackBit = Number(S.bitDiameter || 4);
+  const cp = resolveSheetCutParams(sheet, S);
+  const targetBit =
+    mode === "auto-from-gap" && (sheet.recommendedCutBitMm === 4 || sheet.recommendedCutBitMm === 6)
+      ? sheet.recommendedCutBitMm
+      : cp.bitMm > 0
+        ? cp.bitMm
+        : fallbackBit;
+  const configuredGap =
+    mode === "auto-from-gap" && (sheet.recommendedCutBitMm === 4 || sheet.recommendedCutBitMm === 6)
+      ? Math.max(sheet.effectiveGapMm ?? 0, roundMm2(targetBit + 0.01))
+      : cp.gapMm;
+  const minGapMm = minCutBitSpacing(targetBit, configuredGap);
+  const margins = nestSheetEdgeMargins(
+    baseMargin,
+    minGapMm,
+    S.cncSimulation?.origin ?? "bottom-left",
+    clampAxis,
+    targetBit,
+  );
+  return {
+    bitMm: targetBit,
+    minGapMm,
+    marginMm: margins.left,
+    baseMargin,
+  };
+}
+
+/**
+ * Gently separates overlapping / too-close parts to at least (bitDiameter + 0.01 mm)
+ * and clamps parts inside the safe sheet border margins — moving parts by the
+ * smallest possible distance WITHOUT re-nesting, rotating, or reordering.
+ */
+export function autoSpaceSheetPlacements(
+  sheet: Sheet,
+  params: AutoSpaceSheetParams,
+): AutoSpaceSheetResult {
+  const SW = sheet.sheetW;
+  const SH = sheet.sheetH;
+  const baseMargin = Math.max(0, params.baseMargin);
+  const minGap = minCutBitSpacing(params.bitDiameter, params.clearance);
+  const margins = nestSheetEdgeMargins(
+    baseMargin,
+    minGap,
+    params.origin ?? "bottom-left",
+    params.clampAxis ?? "X",
+    params.bitDiameter,
+  );
+  const enforceBounds = params.enforceSheetBounds !== false;
+  const locked = params.lockedIndices;
+  const anchors = params.anchorIndices;
+  const maxIters = params.maxIterations ?? Math.max(80, Math.min(200, sheet.placed.length * 4));
+  const eps = 0.001;
+
+  const minX = Math.ceil((margins.left - baseMargin) * 100) / 100;
+  const minY = Math.ceil((margins.bottom - baseMargin) * 100) / 100;
+  const maxXFor = (p: PlacedPart) => Math.max(minX, Math.floor((SW - margins.right - baseMargin - p.w) * 100) / 100);
+  const maxYFor = (p: PlacedPart) => Math.max(minY, Math.floor((SH - margins.top - baseMargin - p.h) * 100) / 100);
+
+  const isFullyOutsideSheet = (p: PlacedPart): boolean => {
+    const rightLimit = SW - margins.right - baseMargin;
+    const topLimit = SH - margins.top - baseMargin;
+    return p.x + p.w <= minX - 1 || p.x >= rightLimit + 1 || p.y + p.h <= minY - 1 || p.y >= topLimit + 1;
+  };
+
+  // Determine which parts are constrained to the sheet borders.
+  const sim: PlacedPart[] = sheet.placed.map((p) => ({ ...p }));
+  const boundIndices = new Set<number>();
+  for (let i = 0; i < sim.length; i++) {
+    if (enforceBounds || !isFullyOutsideSheet(sim[i])) {
+      boundIndices.add(i);
+    }
+  }
+
+  const clampPart = (idx: number) => {
+    if (locked?.has(idx) || !boundIndices.has(idx)) return;
+    const p = sim[idx];
+    const mx = maxXFor(p);
+    const my = maxYFor(p);
+    const nx = roundMm2(Math.min(mx, Math.max(minX, p.x)));
+    const ny = roundMm2(Math.min(my, Math.max(minY, p.y)));
+    if (nx !== p.x || ny !== p.y) sim[idx] = { ...p, x: nx, y: ny };
+  };
+
+  const partsClear = (a: PlacedPart, b: PlacedPart): boolean => {
+    const gapX = Math.max(b.x - (a.x + a.w), a.x - (b.x + b.w));
+    const gapY = Math.max(b.y - (a.y + a.h), a.y - (b.y + b.h));
+    if (gapX >= minGap - eps || gapY >= minGap - eps) return true;
+    if (isNonRectPolygonPart(a.part) || isNonRectPolygonPart(b.part)) {
+      return polygonsClear(placedPolyPoints(a), placedPolyPoints(b), Math.max(0, minGap - eps), undefined, undefined, eps);
+    }
+    return false;
+  };
+
+  // Step 1: clamp all bound unlocked parts inside the safe sheet border margins.
+  for (let i = 0; i < sim.length; i++) clampPart(i);
+
+  // Step 2: iterative minimum-displacement pairwise separation (preserves user layout).
+  for (let iter = 0; iter < maxIters; iter++) {
+    let movedAny = false;
+    for (let i = 0; i < sim.length; i++) {
+      for (let j = i + 1; j < sim.length; j++) {
+        const a = sim[i];
+        const b = sim[j];
+        if (partsClear(a, b)) continue;
+        // Skip pushing a staged-outside part against an inside part (already clear or intentionally parked outside).
+        if (boundIndices.has(i) !== boundIndices.has(j)) continue;
+        const aLocked = Boolean(locked?.has(i));
+        const bLocked = Boolean(locked?.has(j));
+        if (aLocked && bLocked) continue;
+
+        const pushRight = a.x + a.w + minGap - b.x; // push b +x / a -x
+        const pushLeft = b.x + b.w + minGap - a.x;  // push b -x / a +x
+        const pushUp = a.y + a.h + minGap - b.y;    // push b +y / a -y
+        const pushDown = b.y + b.h + minGap - a.y;  // push b -y / a +y
+
+        const candidates: Array<{ axis: "x" | "y"; dir: 1 | -1; amt: number }> = [
+          { axis: "x", dir: 1, amt: Math.max(0, pushRight) },
+          { axis: "x", dir: -1, amt: Math.max(0, pushLeft) },
+          { axis: "y", dir: 1, amt: Math.max(0, pushUp) },
+          { axis: "y", dir: -1, amt: Math.max(0, pushDown) },
+        ];
+        // Prefer pushing along the smallest overlap axis (minimal layout disturbance).
+        // If that axis is pinned between sheet walls, try the other candidate directions.
+        candidates.sort((c1, c2) => c1.amt - c2.amt);
+        const aAnchor = Boolean(anchors?.has(i));
+        const bAnchor = Boolean(anchors?.has(j));
+        let bShare = 0.5;
+        if (aLocked) bShare = 1;
+        else if (bLocked) bShare = 0;
+        else if (aAnchor && !bAnchor) bShare = 1;
+        else if (bAnchor && !aAnchor) bShare = 0;
+
+        let clearedPair = false;
+        let partialBest: { a: PlacedPart; b: PlacedPart } | null = null;
+        for (const pick of candidates) {
+          const need = Math.ceil(Math.max(0.01, pick.amt) * 100) / 100;
+          const moveB = pick.dir * Math.ceil(need * bShare * 100) / 100;
+          const saveA = sim[i];
+          const saveB = sim[j];
+
+          const applyAxis = (idx: number, delta: number): number => {
+            if (locked?.has(idx) || Math.abs(delta) < 0.001) return 0;
+            const p = sim[idx];
+            if (pick.axis === "x") {
+              const raw = roundMm2(p.x + delta);
+              const next = boundIndices.has(idx) ? roundMm2(Math.min(maxXFor(p), Math.max(minX, raw))) : raw;
+              const actual = next - p.x;
+              sim[idx] = { ...p, x: next };
+              return actual;
+            } else {
+              const raw = roundMm2(p.y + delta);
+              const next = boundIndices.has(idx) ? roundMm2(Math.min(maxYFor(p), Math.max(minY, raw))) : raw;
+              const actual = next - p.y;
+              sim[idx] = { ...p, y: next };
+              return actual;
+            }
+          };
+
+          const actualB = applyAxis(j, moveB);
+          const remainingForA = -pick.dir * Math.max(0, Math.ceil((need - Math.abs(actualB)) * 100) / 100);
+          const actualA = applyAxis(i, aLocked ? 0 : remainingForA);
+          const covered = Math.abs(actualB) + Math.abs(actualA);
+          if (!bLocked && covered < need - 0.005) {
+            const extraB = pick.dir * Math.ceil((need - covered) * 100) / 100;
+            applyAxis(j, extraB);
+          }
+
+          const didMove =
+            Math.abs(sim[i].x - saveA.x) > 0.001 ||
+            Math.abs(sim[i].y - saveA.y) > 0.001 ||
+            Math.abs(sim[j].x - saveB.x) > 0.001 ||
+            Math.abs(sim[j].y - saveB.y) > 0.001;
+
+          if (partsClear(sim[i], sim[j])) {
+            if (didMove) movedAny = true;
+            clearedPair = true;
+            break;
+          }
+          if (didMove && !partialBest) {
+            partialBest = { a: sim[i], b: sim[j] };
+          }
+          sim[i] = saveA;
+          sim[j] = saveB;
+        }
+        if (!clearedPair && partialBest) {
+          sim[i] = partialBest.a;
+          sim[j] = partialBest.b;
+          movedAny = true;
+        }
+      }
+    }
+    if (!movedAny) break;
+  }
+
+  // Step 3: audit results and collect moved indices.
+  const movedIndices: number[] = [];
+  for (let i = 0; i < sim.length; i++) {
+    const orig = sheet.placed[i];
+    const next = sim[i];
+    if (Math.abs(next.x - orig.x) > 0.005 || Math.abs(next.y - orig.y) > 0.005) {
+      movedIndices.push(i);
+    }
+  }
+
+  const collidingSet = new Set<number>();
+  const outSet = new Set<number>();
+  for (let i = 0; i < sim.length; i++) {
+    const p = sim[i];
+    if (p.x < minX - 0.05 || p.y < minY - 0.05 || p.x > maxXFor(p) + 0.05 || p.y > maxYFor(p) + 0.05) {
+      outSet.add(i);
+    }
+    for (let j = i + 1; j < sim.length; j++) {
+      if (!partsClear(p, sim[j])) {
+        collidingSet.add(i);
+        collidingSet.add(j);
+      }
+    }
+  }
+
+  return {
+    placed: sim,
+    movedIndices,
+    movedCount: movedIndices.length,
+    minGapMm: minGap,
+    marginMm: margins.left,
+    allClear: collidingSet.size === 0 && outSet.size === 0,
+    stillCollidingCount: collidingSet.size,
+    stillOutOfBoundsCount: outSet.size,
+  };
+}
+
+export interface LargestBottomLeftPlan {
+  targetIndex: number;
+  targetPart: PlacedPart | null;
+  flipX: boolean;
+  flipY: boolean;
+  beforeCornerDistMm: number;
+  afterCornerDistMm: number;
+  improved: boolean;
+  useW: number;
+  useH: number;
+}
+
+/**
+ * Picks the largest real part on a sheet (falling back to spare strips only if a sheet
+ * contains nothing else) and evaluates None / Flip X / Flip Y / Flip X+Y in visual screen
+ * coordinates to bring that part closest to the visual bottom-left corner.
+ * Part geometry stays un-mirrored (position-only reflection).
+ */
+export function planLargestPartBottomLeft(
+  sheet: Sheet,
+  marginMm: number,
+  nestFrom: Settings["nestFrom"] = "bottom left",
+): LargestBottomLeftPlan {
+  const SW = sheet.sheetW;
+  const SH = sheet.sheetH;
+  const useW = Math.max(0, SW - 2 * marginMm);
+  const useH = Math.max(0, SH - 2 * marginMm);
+  if (!sheet.placed.length) {
+    return {
+      targetIndex: -1,
+      targetPart: null,
+      flipX: false,
+      flipY: false,
+      beforeCornerDistMm: 0,
+      afterCornerDistMm: 0,
+      improved: false,
+      useW,
+      useH,
+    };
+  }
+
+  // Prefer real cabinet panels over spare filler strips when picking the largest anchor part.
+  const hasRealParts = sheet.placed.some((p) => !isSpareToeKickPart(p.part));
+  let targetIndex = -1;
+  let bestArea = -1;
+  let bestMaxDim = -1;
+  for (let i = 0; i < sheet.placed.length; i++) {
+    const p = sheet.placed[i];
+    if (hasRealParts && isSpareToeKickPart(p.part)) continue;
+    const area = p.w * p.h;
+    const maxDim = Math.max(p.w, p.h);
+    if (area > bestArea + 0.01 || (Math.abs(area - bestArea) <= 0.01 && maxDim > bestMaxDim + 0.01)) {
+      bestArea = area;
+      bestMaxDim = maxDim;
+      targetIndex = i;
+    }
+  }
+  const target = targetIndex >= 0 ? sheet.placed[targetIndex] : null;
+  if (!target) {
+    return {
+      targetIndex: -1,
+      targetPart: null,
+      flipX: false,
+      flipY: false,
+      beforeCornerDistMm: 0,
+      afterCornerDistMm: 0,
+      improved: false,
+      useW,
+      useH,
+    };
+  }
+
+  const scoreCandidate = (flipX: boolean, flipY: boolean) => {
+    const cx = flipX ? useW - target.x - target.w : target.x;
+    const cy = flipY ? useH - target.y - target.h : target.y;
+    const dispX = nestFrom.includes("right") ? useW - cx - target.w : cx;
+    const dispY = nestFrom.includes("bottom") ? useH - cy - target.h : cy;
+    // Visual bottom-left corner in SVG-oriented display space is (0, useH).
+    const cornerDist = Math.hypot(dispX, useH - (dispY + target.h));
+    const centerDist = Math.hypot(dispX + target.w / 2, useH - (dispY + target.h / 2));
+    const flipCount = (flipX ? 1 : 0) + (flipY ? 1 : 0);
+    return { flipX, flipY, cornerDist, centerDist, flipCount };
+  };
+
+  const candidates = [
+    scoreCandidate(false, false),
+    scoreCandidate(true, false),
+    scoreCandidate(false, true),
+    scoreCandidate(true, true),
+  ];
+  const orig = candidates[0];
+  let best = orig;
+  const EPS = 0.5;
+  for (let i = 1; i < candidates.length; i++) {
+    const c = candidates[i];
+    if (c.cornerDist < best.cornerDist - EPS) {
+      best = c;
+    } else if (Math.abs(c.cornerDist - best.cornerDist) <= EPS) {
+      if (c.centerDist < best.centerDist - EPS) {
+        best = c;
+      } else if (Math.abs(c.centerDist - best.centerDist) <= EPS && c.flipCount < best.flipCount) {
+        best = c;
+      }
+    }
+  }
+
+  return {
+    targetIndex,
+    targetPart: target,
+    flipX: best.flipX,
+    flipY: best.flipY,
+    beforeCornerDistMm: roundMm2(orig.cornerDist),
+    afterCornerDistMm: roundMm2(best.cornerDist),
+    improved: best.flipX || best.flipY,
+    useW,
+    useH,
+  };
+}
+
+/**
+ * In-place post-nesting transform: reflects part coordinates and offcut rectangles across X/Y
+ * so the largest part lands closest to visual bottom-left while keeping every part's own
+ * orientation flags (mirrorX / mirrorY / rotDeg) untouched (re-mirrored back to true shape).
+ */
+export function applyLargestPartBottomLeftInPlace(
+  sheet: Sheet,
+  marginMm: number,
+  nestFrom: Settings["nestFrom"] = "bottom left",
+): { flipped: boolean; flipX: boolean; flipY: boolean; targetName: string | null } {
+  const plan = planLargestPartBottomLeft(sheet, marginMm, nestFrom);
+  if (!plan.improved || !plan.targetPart) {
+    return { flipped: false, flipX: false, flipY: false, targetName: plan.targetPart?.part.name ?? null };
+  }
+  const { flipX, flipY, useW, useH } = plan;
+  sheet.placed = sheet.placed.map((p) => ({
+    ...p,
+    x: flipX ? roundMm2(useW - p.x - p.w) : p.x,
+    y: flipY ? roundMm2(useH - p.y - p.h) : p.y,
+    // Keep each part's own mirror flags unchanged so geometry/holes/grooves stay right-way-round.
+  }));
+  if (Array.isArray(sheet.offcuts) && sheet.offcuts.length > 0) {
+    sheet.offcuts = sheet.offcuts.map((o) => ({
+      ...o,
+      x: flipX ? roundMm2(useW - o.x - o.w) : o.x,
+      y: flipY ? roundMm2(useH - o.y - o.h) : o.y,
+    }));
+  }
+  return {
+    flipped: true,
+    flipX,
+    flipY,
+    targetName: plan.targetPart.part.name,
+  };
+}
+
+
 
