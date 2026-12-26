@@ -220,6 +220,8 @@ export function CncViewportCanvas({
   projectPlacementConflicts,
   snapEnabled = true,
   onToggleSnap,
+  autoPushEnabled = true,
+  onToggleAutoPush,
   focusRedNonce = 0,
   onJumpToRed,
   onPullInside,
@@ -348,6 +350,8 @@ export function CncViewportCanvas({
   projectPlacementConflicts?: { totalRedParts: number; sheetCount: number; otherSheetsCount: number };
   snapEnabled?: boolean;
   onToggleSnap?: () => void;
+  autoPushEnabled?: boolean;
+  onToggleAutoPush?: () => void;
   focusRedNonce?: number;
   onJumpToRed?: () => void;
   onPullInside?: () => void;
@@ -1490,6 +1494,18 @@ export function CncViewportCanvas({
                       title={snapEnabled ? "Snap ON: snaps gently to margins & neighbor parts (hold Alt while dragging to bypass)" : "Snap OFF: pure free-form dragging anywhere"}
                     >
                       <Magnet size={11} /> Snap
+                    </Btn>
+                  )}
+                  {onToggleAutoPush && (
+                    <Btn
+                      size="sm"
+                      variant={autoPushEnabled ? "primary" : "ghost"}
+                      className="!py-0.5 !px-1.5 text-[10px] whitespace-nowrap shrink-0"
+                      onClick={onToggleAutoPush}
+                      aria-pressed={autoPushEnabled}
+                      title={autoPushEnabled ? "Auto Push ON: slides unlocked neighbors aside while keeping cut-bit + 0.01mm spacing" : "Auto Push OFF: jumps to nearest free spot without pushing neighbors"}
+                    >
+                      <Move size={11} /> Push
                     </Btn>
                   )}
                   <div className="mx-0.5 h-3.5 w-px bg-stone-200 dark:bg-white/[0.08]" aria-hidden />

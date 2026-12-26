@@ -6514,6 +6514,38 @@ export function enforceMinCutBitPlacement(
     }
   }
 
+  // Full-sheet nearest-free-slot fallback: scan every neighbor edge/corner anchor so dragging
+  // across crowded parts always drops smoothly into the closest open pocket instead of freezing.
+  if (!best) {
+    const allXs = new Set<number>([minX, maxX, clampedX]);
+    const allYs = new Set<number>([minY, maxY, clampedY]);
+    for (let j = 0; j < sheet.placed.length; j++) {
+      if (j === movedIdx) continue;
+      const o = sheet.placed[j];
+      const pushR = Math.ceil((o.x + o.w + minGap) * 100) / 100;
+      const pushL = Math.floor((o.x - moveW - minGap) * 100) / 100;
+      const pushT = Math.ceil((o.y + o.h + minGap) * 100) / 100;
+      const pushB = Math.floor((o.y - moveH - minGap) * 100) / 100;
+      const alignL = roundMm2(o.x);
+      const alignB = roundMm2(o.y);
+      if (pushR >= minX - gapCheckEps && pushR <= maxX + gapCheckEps) allXs.add(pushR);
+      if (pushL >= minX - gapCheckEps && pushL <= maxX + gapCheckEps) allXs.add(pushL);
+      if (alignL >= minX - gapCheckEps && alignL <= maxX + gapCheckEps) allXs.add(alignL);
+      if (pushT >= minY - gapCheckEps && pushT <= maxY + gapCheckEps) allYs.add(pushT);
+      if (pushB >= minY - gapCheckEps && pushB <= maxY + gapCheckEps) allYs.add(pushB);
+      if (alignB >= minY - gapCheckEps && alignB <= maxY + gapCheckEps) allYs.add(alignB);
+    }
+    const sortedXs = [...allXs].sort((a, b) => Math.abs(a - clampedX) - Math.abs(b - clampedX)).slice(0, 48);
+    const sortedYs = [...allYs].sort((a, b) => Math.abs(a - clampedY) - Math.abs(b - clampedY)).slice(0, 48);
+    for (const cx of sortedXs) {
+      for (const cy of sortedYs) {
+        const curBest = best as { x: number; y: number; dist: number } | null;
+        if (curBest && Math.hypot(cx - clampedX, cy - clampedY) >= curBest.dist) continue;
+        tryCand(cx, cy);
+      }
+    }
+  }
+
   if (best) {
     const chosen = best as { x: number; y: number };
     return { x: chosen.x, y: chosen.y, adjusted: true, blocked: false, minGapMm: minGap };
@@ -6523,6 +6555,244 @@ export function enforceMinCutBitPlacement(
   const fbX = roundMm2(opts?.fallbackX ?? moving.x);
   const fbY = roundMm2(opts?.fallbackY ?? moving.y);
   return { x: fbX, y: fbY, adjusted: true, blocked: true, minGapMm: minGap };
+}
+
+export interface PushedNeighborMove {
+  index: number;
+  instanceKey?: string;
+  x: number;
+  y: number;
+}
+
+export interface ManualMovePushResult {
+  x: number;
+  y: number;
+  adjusted: boolean;
+  blocked: boolean;
+  minGapMm: number;
+  pushed: PushedNeighborMove[];
+  mode: "exact" | "pushed" | "relocated" | "blocked";
+}
+
+/**
+ * Effortless manual part mover for crowded nesting sheets:
+ * 1) Places directly at the clamped cursor position if clear (>= bitDiameter + 0.01 mm).
+ * 2) If `allowPush` is enabled and unlocked neighbors are in the way, smoothly slides bumped
+ *    neighbors outward in a chained wave while preserving exact >= minGap spacing and sheet bounds.
+ * 3) Falls back to full-sheet nearest-free-slot relocation if pushing hits a wall or locked part.
+ * 4) Only returns `blocked: true` when the part literally cannot fit anywhere on the sheet.
+ */
+export function solveManualMoveWithPush(
+  sheet: Sheet,
+  movedIdx: number,
+  candX: number,
+  candY: number,
+  params: PlacementAuditParams,
+  opts?: {
+    w?: number;
+    h?: number;
+    rotated?: boolean;
+    rotDeg?: RotDeg;
+    mirrorX?: boolean;
+    mirrorY?: boolean;
+    fallbackX?: number;
+    fallbackY?: number;
+    lockedIndices?: Set<number>;
+    allowPush?: boolean;
+  },
+): ManualMovePushResult {
+  const moving = sheet.placed[movedIdx];
+  const minGap = minCutBitSpacing(params.bitDiameter, params.clearance);
+  const rawRx = roundMm2(candX);
+  const rawRy = roundMm2(candY);
+  if (!moving) {
+    return { x: rawRx, y: rawRy, adjusted: false, blocked: false, minGapMm: minGap, pushed: [], mode: "exact" };
+  }
+
+  const moveW = opts?.w ?? moving.w;
+  const moveH = opts?.h ?? moving.h;
+  const baseMargin = Math.max(0, params.margin);
+  const margins = nestSheetEdgeMargins(
+    baseMargin,
+    minGap,
+    params.origin ?? "bottom-left",
+    params.clampAxis ?? "X",
+    params.bitDiameter,
+  );
+  const minX = Math.ceil((margins.left - baseMargin) * 100) / 100;
+  const minY = Math.ceil((margins.bottom - baseMargin) * 100) / 100;
+  const maxX = Math.max(minX, Math.floor((sheet.sheetW - margins.right - baseMargin - moveW) * 100) / 100);
+  const maxY = Math.max(minY, Math.floor((sheet.sheetH - margins.top - baseMargin - moveH) * 100) / 100);
+
+  const clampedX = roundMm2(Math.min(maxX, Math.max(minX, rawRx)));
+  const clampedY = roundMm2(Math.min(maxY, Math.max(minY, rawRy)));
+  const eps = 0.001;
+  const locked = opts?.lockedIndices;
+
+  const makePlaced = (idx: number, tx: number, ty: number): PlacedPart => {
+    const p = sheet.placed[idx];
+    if (idx !== movedIdx) return { ...p, x: tx, y: ty };
+    return {
+      ...p,
+      x: tx,
+      y: ty,
+      w: moveW,
+      h: moveH,
+      rotated: opts?.rotated ?? p.rotated,
+      ...(opts?.rotDeg !== undefined ? { rotDeg: opts.rotDeg } : {}),
+      ...(opts?.mirrorX !== undefined ? { mirrorX: opts.mirrorX } : {}),
+      ...(opts?.mirrorY !== undefined ? { mirrorY: opts.mirrorY } : {}),
+    };
+  };
+
+  const partsClear = (a: PlacedPart, b: PlacedPart): boolean => {
+    const gapX = Math.max(b.x - (a.x + a.w), a.x - (b.x + b.w));
+    const gapY = Math.max(b.y - (a.y + a.h), a.y - (b.y + b.h));
+    if (gapX >= minGap - eps || gapY >= minGap - eps) return true;
+    if (isNonRectPolygonPart(a.part) || isNonRectPolygonPart(b.part)) {
+      return polygonsClear(placedPolyPoints(a), placedPolyPoints(b), Math.max(0, minGap - eps), undefined, undefined, eps);
+    }
+    return false;
+  };
+
+  // Fast path: direct clamped cursor spot is completely clear.
+  const movedCand = makePlaced(movedIdx, clampedX, clampedY);
+  const directClear = sheet.placed.every((_, j) => {
+    if (j === movedIdx) return true;
+    return partsClear(movedCand, sheet.placed[j]);
+  });
+  if (directClear) {
+    return {
+      x: clampedX,
+      y: clampedY,
+      adjusted: Math.abs(clampedX - rawRx) > 0.001 || Math.abs(clampedY - rawRy) > 0.001,
+      blocked: false,
+      minGapMm: minGap,
+      pushed: [],
+      mode: "exact",
+    };
+  }
+
+  // Try chained neighbor push wave when enabled.
+  if (opts?.allowPush !== false && sheet.placed.length > 1) {
+    const dx = rawRx - (opts?.fallbackX ?? moving.x);
+    const dy = rawRy - (opts?.fallbackY ?? moving.y);
+    type PushDir = "right" | "left" | "up" | "down";
+    const dirScores: Array<{ dir: PushDir; score: number }> = [
+      { dir: "right", score: dx },
+      { dir: "left", score: -dx },
+      { dir: "up", score: dy },
+      { dir: "down", score: -dy },
+    ];
+    dirScores.sort((a, b) => b.score - a.score);
+
+    let bestPush: { pushed: PushedNeighborMove[]; totalDist: number; count: number } | null = null;
+    const maxIters = Math.min(48, sheet.placed.length * 3);
+
+    for (const { dir } of dirScores) {
+      const sim: PlacedPart[] = sheet.placed.map((p, idx) =>
+        idx === movedIdx ? makePlaced(idx, clampedX, clampedY) : { ...p },
+      );
+      const waveMoved = new Set<number>([movedIdx]);
+      let valid = true;
+
+      for (let iter = 0; iter < maxIters && valid; iter++) {
+        let changedAny = false;
+        for (let aIdx = 0; aIdx < sim.length && valid; aIdx++) {
+          if (!waveMoved.has(aIdx)) continue;
+          const a = sim[aIdx];
+          for (let bIdx = 0; bIdx < sim.length; bIdx++) {
+            if (bIdx === aIdx || bIdx === movedIdx) continue;
+            const b = sim[bIdx];
+            if (partsClear(a, b)) continue;
+            if (locked?.has(bIdx)) {
+              valid = false;
+              break;
+            }
+            const bMaxX = Math.floor((sheet.sheetW - margins.right - baseMargin - b.w) * 100) / 100;
+            const bMaxY = Math.floor((sheet.sheetH - margins.top - baseMargin - b.h) * 100) / 100;
+            let nx = b.x;
+            let ny = b.y;
+            if (dir === "right") nx = Math.ceil((a.x + a.w + minGap) * 100) / 100;
+            else if (dir === "left") nx = Math.floor((a.x - b.w - minGap) * 100) / 100;
+            else if (dir === "up") ny = Math.ceil((a.y + a.h + minGap) * 100) / 100;
+            else ny = Math.floor((a.y - b.h - minGap) * 100) / 100;
+
+            if (nx < minX - eps || nx > bMaxX + eps || ny < minY - eps || ny > bMaxY + eps) {
+              valid = false;
+              break;
+            }
+            if (Math.abs(nx - b.x) > 0.001 || Math.abs(ny - b.y) > 0.001) {
+              sim[bIdx] = { ...b, x: nx, y: ny };
+              waveMoved.add(bIdx);
+              changedAny = true;
+            }
+          }
+        }
+        if (!changedAny) break;
+      }
+
+      if (!valid) continue;
+
+      // Full pairwise safety audit (ensures zero accidental collisions with non-wave or locked parts).
+      for (let i = 0; i < sim.length && valid; i++) {
+        const pi = sim[i];
+        const iMaxX = Math.floor((sheet.sheetW - margins.right - baseMargin - pi.w) * 100) / 100;
+        const iMaxY = Math.floor((sheet.sheetH - margins.top - baseMargin - pi.h) * 100) / 100;
+        if (pi.x < minX - eps || pi.x > iMaxX + eps || pi.y < minY - eps || pi.y > iMaxY + eps) {
+          valid = false;
+          break;
+        }
+        for (let j = i + 1; j < sim.length; j++) {
+          if (!partsClear(pi, sim[j])) {
+            valid = false;
+            break;
+          }
+        }
+      }
+      if (!valid) continue;
+
+      const pushed: PushedNeighborMove[] = [];
+      let totalDist = 0;
+      for (let idx = 0; idx < sim.length; idx++) {
+        if (idx === movedIdx) continue;
+        const orig = sheet.placed[idx];
+        const next = sim[idx];
+        const d = Math.hypot(next.x - orig.x, next.y - orig.y);
+        if (d > 0.001) {
+          pushed.push({ index: idx, instanceKey: orig.instanceKey, x: next.x, y: next.y });
+          totalDist += d;
+        }
+      }
+      if (
+        !bestPush ||
+        totalDist < bestPush.totalDist - 0.01 ||
+        (Math.abs(totalDist - bestPush.totalDist) <= 0.01 && pushed.length < bestPush.count)
+      ) {
+        bestPush = { pushed, totalDist, count: pushed.length };
+      }
+    }
+
+    if (bestPush) {
+      return {
+        x: clampedX,
+        y: clampedY,
+        adjusted: Math.abs(clampedX - rawRx) > 0.001 || Math.abs(clampedY - rawRy) > 0.001,
+        blocked: false,
+        minGapMm: minGap,
+        pushed: bestPush.pushed,
+        mode: bestPush.pushed.length > 0 ? "pushed" : "exact",
+      };
+    }
+  }
+
+  // Fallback: smart nearest-free-slot scan across the whole sheet without moving neighbors.
+  const fallback = enforceMinCutBitPlacement(sheet, movedIdx, rawRx, rawRy, params, opts);
+  return {
+    ...fallback,
+    pushed: [],
+    mode: fallback.blocked ? "blocked" : "relocated",
+  };
 }
 
 /**
