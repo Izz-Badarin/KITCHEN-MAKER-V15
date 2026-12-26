@@ -1678,20 +1678,15 @@ export default function App() {
     (groupId: string) => {
       const grp = project.cabinetGroups?.find((g) => g.id === groupId);
       if (!grp) return;
-      let updatedCount = 0;
-      setCabinetsState((curr) => {
-        const res = renumberCabinetsInGroup(curr, groupId, project.cabinetGroups);
-        updatedCount = res.count;
-        return res.cabinets;
+      const res = renumberCabinetsInGroup(cabinets, groupId, project.cabinetGroups);
+      if (res.count === 0) return;
+      setCabinetsState(res.cabinets);
+      showToast(`Renumbered ${res.count} cabinet${res.count === 1 ? "" : "s"} in ${grp.name} starting from 1.`, "ok", {
+        actionLabel: "Undo",
+        undoGlobal: true,
       });
-      if (updatedCount > 0) {
-        showToast(`Renumbered ${updatedCount} cabinet${updatedCount === 1 ? "" : "s"} in ${grp.name} starting from 1.`, "ok", {
-          actionLabel: "Undo",
-          undoGlobal: true,
-        });
-      }
     },
-    [project.cabinetGroups, showToast],
+    [cabinets, project.cabinetGroups, showToast],
   );
 
   const handleMarkGroupCut = useCallback(

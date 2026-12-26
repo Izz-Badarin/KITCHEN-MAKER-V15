@@ -71,10 +71,15 @@ function isPathInsideDir(candidatePath, baseDir) {
   return Boolean(rel && !rel.startsWith("..") && !path.isAbsolute(rel));
 }
 
+function isProtectedWindowsDir(dirPath) {
+  const normalized = String(dirPath || "").replace(/\//g, "\\").toLowerCase();
+  return /^[a-z]:\\(program files|program files \(x86\)|windows)(\\|$)/.test(normalized);
+}
+
 function ensureDirWritable(dirPath) {
   try {
     if (!fs.existsSync(dirPath)) {
-      return { ok: false, error: `Target folder does not exist: ${dirPath}` };
+      return { ok: false, missing: true, error: `Target folder does not exist: ${dirPath}` };
     }
     const probe = path.join(dirPath, `.cnc-write-probe-${process.pid}-${Date.now()}.tmp`);
     const fd = fs.openSync(probe, "wx");
@@ -86,12 +91,47 @@ function ensureDirWritable(dirPath) {
     fs.unlinkSync(probe);
     return { ok: true };
   } catch (err) {
+    const code = err && typeof err === "object" && "code" in err ? String(err.code || "") : "";
+    const isPermissionError = code === "EPERM" || code === "EACCES" || code === "EROFS";
     const detail = err instanceof Error ? err.message : String(err);
+    const hint = isProtectedWindowsDir(dirPath)
+      ? "Windows protects Program Files folders from non-admin writes."
+      : "Move the app to a writable folder (not a read-only USB or locked directory) and try again.";
     return {
       ok: false,
-      error: `Cannot write to app folder (${dirPath}). Move the app to a writable folder (not a read-only USB or locked directory) and try again. Details: ${detail}`,
+      code,
+      isPermissionError,
+      error: `Cannot write to app folder (${dirPath}). ${hint} Details: ${detail}`,
     };
   }
+}
+
+function resolveWriteStrategy(mode, installDir) {
+  const updatesDir = getUpdatesDir();
+  try {
+    fs.mkdirSync(updatesDir, { recursive: true });
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    return { ok: false, needsElevation: false, error: `Cannot prepare update temp folder (${updatesDir}): ${detail}` };
+  }
+  const tempCheck = ensureDirWritable(updatesDir);
+  if (!tempCheck.ok) {
+    return { ok: false, needsElevation: false, error: tempCheck.error };
+  }
+
+  const installCheck = ensureDirWritable(installDir);
+  if (installCheck.ok) {
+    return { ok: true, needsElevation: false };
+  }
+  if (installCheck.missing) {
+    return { ok: false, needsElevation: false, error: installCheck.error };
+  }
+  if (mode === "setup" && (installCheck.isPermissionError || isProtectedWindowsDir(installDir))) {
+    // Setup mode stages downloads, backups, and scripts inside %TEMP% and runs the NSIS installer
+    // via a UAC-elevated helper when Program Files blocks non-admin writes.
+    return { ok: true, needsElevation: true };
+  }
+  return { ok: false, needsElevation: false, error: installCheck.error };
 }
 
 function resolveInPlaceTarget(mode) {
@@ -271,20 +311,36 @@ function buildPortableUpdateScript() {
 
 function buildSetupUpdateScript() {
   return [
+    'param([string]$ConfigPath = "")',
     '$ErrorActionPreference = "Stop"',
     "",
-    "$targetExe = $env:CNC_TARGET_EXE",
-    "$installDir = $env:CNC_INSTALL_DIR",
-    "$newExe = $env:CNC_NEW_EXE",
-    "$backupPath = $env:CNC_BACKUP_PATH",
-    "$markerFile = $env:CNC_MARKER_FILE",
-    "$helperScript = $env:CNC_HELPER_SCRIPT",
-    "$targetVersion = $env:CNC_TARGET_VERSION",
-    "$targetCommit = $env:CNC_TARGET_COMMIT",
-    "$expectedSha256 = $env:CNC_EXPECTED_SHA256",
-    "$relaunch = $env:CNC_RELAUNCH -ne \"0\"",
-    "$useDArg = $env:CNC_USE_D_ARG",
-    "$oldPidRaw = $env:CNC_OLD_PID",
+    "$cfg = $null",
+    "if ($ConfigPath -and (Test-Path -LiteralPath $ConfigPath)) {",
+    '  $cfgRaw = [System.IO.File]::ReadAllText($ConfigPath, [System.Text.Encoding]::UTF8).TrimStart([char]0xFEFF)',
+    "  $cfg = $cfgRaw | ConvertFrom-Json",
+    "}",
+    "",
+    "function Get-CfgVal {",
+    "  param([string]$PropName, [string]$EnvName)",
+    '  if ($cfg -and $null -ne $cfg.PSObject.Properties[$PropName]) { return [string]$cfg.$PropName }',
+    "  $ev = [System.Environment]::GetEnvironmentVariable($EnvName)",
+    '  if ($null -ne $ev) { return [string]$ev }',
+    '  return ""',
+    "}",
+    "",
+    '$targetExe = Get-CfgVal "targetExe" "CNC_TARGET_EXE"',
+    '$installDir = Get-CfgVal "installDir" "CNC_INSTALL_DIR"',
+    '$newExe = Get-CfgVal "newExe" "CNC_NEW_EXE"',
+    '$backupPath = Get-CfgVal "backupPath" "CNC_BACKUP_PATH"',
+    '$markerFile = Get-CfgVal "markerFile" "CNC_MARKER_FILE"',
+    '$helperScript = Get-CfgVal "helperScript" "CNC_HELPER_SCRIPT"',
+    '$targetVersion = Get-CfgVal "targetVersion" "CNC_TARGET_VERSION"',
+    '$targetCommit = Get-CfgVal "targetCommit" "CNC_TARGET_COMMIT"',
+    '$expectedSha256 = Get-CfgVal "expectedSha256" "CNC_EXPECTED_SHA256"',
+    '$relaunch = (Get-CfgVal "relaunch" "CNC_RELAUNCH") -ne "0"',
+    '$useDArg = Get-CfgVal "useDArg" "CNC_USE_D_ARG"',
+    '$elevated = (Get-CfgVal "elevated" "CNC_ELEVATED") -eq "1"',
+    '$oldPidRaw = Get-CfgVal "oldPid" "CNC_OLD_PID"',
     "$oldPid = 0",
     "[int]::TryParse($oldPidRaw, [ref]$oldPid) | Out-Null",
     "",
@@ -304,6 +360,7 @@ function buildSetupUpdateScript() {
     "      targetExe = $targetExe",
     "      backupPath = $backupPath",
     "      helperScriptPath = $helperScript",
+    "      configPath = $ConfigPath",
     "      tempDownloadPath = $newExe",
     '      completedAt = (Get-Date).ToUniversalTime().ToString("o")',
     "    }",
@@ -329,7 +386,11 @@ function buildSetupUpdateScript() {
     "",
     "function Relaunch-App {",
     "  if ($targetExe -and (Test-Path -LiteralPath $targetExe)) {",
-    "    Start-Process -FilePath $targetExe -WorkingDirectory $installDir | Out-Null",
+    "    if ($elevated) {",
+    '      Start-Process -FilePath "explorer.exe" -ArgumentList (\'"\' + $targetExe + \'"\') | Out-Null',
+    "    } else {",
+    "      Start-Process -FilePath $targetExe -WorkingDirectory $installDir | Out-Null",
+    "    }",
     "  }",
     "}",
     "",
@@ -452,6 +513,10 @@ function handlePendingUpdateMarker() {
 
     tryRemove(parsed.helperScriptPath, (resolved) => {
       return isPathInsideDir(resolved, updatesDir) && resolved.toLowerCase().endsWith(".ps1");
+    });
+
+    tryRemove(parsed.configPath, (resolved) => {
+      return isPathInsideDir(resolved, updatesDir) && resolved.toLowerCase().endsWith(".json");
     });
 
     tryRemove(parsed.tempDownloadPath, (resolved) => {
@@ -1213,16 +1278,16 @@ function registerUpdateIpcHandlers() {
     if (!resolvedTarget.ok) {
       return { ok: false, enabled: false, error: resolvedTarget.error };
     }
-    const writeCheck = ensureDirWritable(resolvedTarget.installDir);
-    if (!writeCheck.ok) {
-      return { ok: false, enabled: false, error: writeCheck.error };
+    const writeStrategy = resolveWriteStrategy(mode, resolvedTarget.installDir);
+    if (!writeStrategy.ok) {
+      return { ok: false, enabled: false, error: writeStrategy.error };
     }
     const version = (payload?.version ? normalizeVersion(payload.version) : "") || lastDownloadedVersion || app.getVersion();
     const targetCommit = payload?.targetCommit ? String(payload.targetCommit).trim().toLowerCase().slice(0, 12) : lastDownloadedCommit;
-    installOnCloseState = { filePath, version, targetCommit, mode };
+    installOnCloseState = { filePath, version, targetCommit, mode, needsElevation: writeStrategy.needsElevation };
     broadcastReadyUpdateState();
-    logDesktop("INFO", `Armed update-on-close for ${mode} v${version} (${targetCommit || "no-commit"})`);
-    return { ok: true, enabled: true };
+    logDesktop("INFO", `Armed update-on-close for ${mode} v${version} (${targetCommit || "no-commit"}, needsElevation=${writeStrategy.needsElevation})`);
+    return { ok: true, enabled: true, needsElevation: writeStrategy.needsElevation };
   });
 
   ipcMain.handle("cnc:update:install", async (_event, payload) => {
@@ -1231,7 +1296,7 @@ function registerUpdateIpcHandlers() {
     }
     const relaunch = payload?.relaunch !== false;
     const filePath = String(payload?.filePath || "");
-    const launchRes = launchInPlaceUpdateHelper({
+    const launchRes = await launchInPlaceUpdateHelper({
       filePath,
       version: payload?.version,
       targetCommit: payload?.targetCommit,
@@ -1246,7 +1311,7 @@ function registerUpdateIpcHandlers() {
   });
 }
 
-function launchInPlaceUpdateHelper({ filePath, version, targetCommit, relaunch }) {
+async function launchInPlaceUpdateHelper({ filePath, version, targetCommit, relaunch }) {
   if (updateHelperLaunched) {
     return { ok: true, alreadyLaunched: true };
   }
@@ -1280,10 +1345,11 @@ function launchInPlaceUpdateHelper({ filePath, version, targetCommit, relaunch }
     return { ok: false, error: resolvedTarget.error };
   }
 
-  const writeCheck = ensureDirWritable(resolvedTarget.installDir);
-  if (!writeCheck.ok) {
-    return { ok: false, error: writeCheck.error };
+  const writeStrategy = resolveWriteStrategy(mode, resolvedTarget.installDir);
+  if (!writeStrategy.ok) {
+    return { ok: false, error: writeStrategy.error };
   }
+  const needsElevation = Boolean(writeStrategy.needsElevation);
 
   const updatesDir = getUpdatesDir();
   const markerFile = getUpdateMarkerPath();
@@ -1293,6 +1359,7 @@ function launchInPlaceUpdateHelper({ filePath, version, targetCommit, relaunch }
     (targetCommit ? String(targetCommit).trim().toLowerCase().slice(0, 12) : "") || lastDownloadedCommit || "";
   const helperFileName = mode === "portable" ? "apply-portable-update.ps1" : "apply-setup-update.ps1";
   const helperScriptPath = path.join(updatesDir, helperFileName);
+  const configPath = path.join(updatesDir, "setup-update-job.json");
   const backupPath =
     mode === "portable"
       ? `${resolvedTarget.targetExe}.bak`
@@ -1323,39 +1390,108 @@ function launchInPlaceUpdateHelper({ filePath, version, targetCommit, relaunch }
       CNC_RELAUNCH: relaunch ? "1" : "0",
       CNC_OLD_PID: String(process.pid),
       CNC_USE_D_ARG: "1",
+      CNC_ELEVATED: needsElevation ? "1" : "0",
     };
 
-    const child = spawn(
-      psBin,
-      [
-        "-NoProfile",
-        "-NonInteractive",
-        "-WindowStyle",
-        "Hidden",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-File",
-        helperScriptPath,
-      ],
-      {
-        detached: true,
-        stdio: "ignore",
-        windowsHide: true,
-        env: helperEnv,
-      },
-    );
-    child.on("error", (err) => {
-      logDesktop("ERROR", `Failed to launch in-place updater helper: ${err.message}`);
-    });
-    child.unref();
+    if (mode === "setup" && needsElevation) {
+      // Custom env vars do not survive Start-Process -Verb RunAs, so pass job settings via JSON in temp.
+      fs.writeFileSync(
+        configPath,
+        JSON.stringify(
+          {
+            targetExe: resolvedTarget.targetExe,
+            installDir: resolvedTarget.installDir,
+            newExe: filePath,
+            backupPath,
+            markerFile,
+            helperScript: helperScriptPath,
+            targetVersion,
+            targetCommit: resolvedCommit,
+            expectedSha256: lastDownloadedSha256 || "",
+            relaunch: relaunch ? "1" : "0",
+            oldPid: String(process.pid),
+            useDArg: "1",
+            elevated: "1",
+          },
+          null,
+          2,
+        ),
+        "utf8",
+      );
+
+      const elevateCmd = [
+        "try {",
+        "  $qScript = '\"' + $env:CNC_HELPER_SCRIPT.Replace('\"', '\\\"') + '\"'",
+        "  $qCfg = '\"' + $env:CNC_CONFIG_PATH.Replace('\"', '\\\"') + '\"'",
+        "  $argList = @('-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', $qScript, '-ConfigPath', $qCfg)",
+        "  Start-Process -FilePath $env:CNC_PS_BIN -ArgumentList $argList -Verb RunAs -WindowStyle Hidden -ErrorAction Stop | Out-Null",
+        "  exit 0",
+        "} catch {",
+        "  exit 1",
+        "}",
+      ].join("; ");
+
+      const elevatedOk = await new Promise((resolve) => {
+        const launcher = spawn(
+          psBin,
+          ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-Command", elevateCmd],
+          {
+            stdio: "ignore",
+            windowsHide: true,
+            env: {
+              ...process.env,
+              CNC_PS_BIN: psBin,
+              CNC_HELPER_SCRIPT: helperScriptPath,
+              CNC_CONFIG_PATH: configPath,
+            },
+          },
+        );
+        launcher.once("error", () => resolve(false));
+        launcher.once("close", (code) => resolve(code === 0));
+      });
+
+      if (!elevatedOk) {
+        try { fs.rmSync(configPath, { force: true }); } catch {}
+        logDesktop("WARN", `Elevated setup update cancelled or denied for ${resolvedTarget.installDir}`);
+        return {
+          ok: false,
+          cancelled: true,
+          error: "Administrator permission was cancelled or denied. The app was kept open and not updated.",
+        };
+      }
+    } else {
+      const child = spawn(
+        psBin,
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-WindowStyle",
+          "Hidden",
+          "-ExecutionPolicy",
+          "Bypass",
+          "-File",
+          helperScriptPath,
+        ],
+        {
+          detached: true,
+          stdio: "ignore",
+          windowsHide: true,
+          env: helperEnv,
+        },
+      );
+      child.on("error", (err) => {
+        logDesktop("ERROR", `Failed to launch in-place updater helper: ${err.message}`);
+      });
+      child.unref();
+    }
 
     updateHelperLaunched = true;
     installOnCloseState = null;
     logDesktop(
       "INFO",
-      `Scheduled in-place ${mode} update to v${targetVersion} (${resolvedCommit || "no-commit"}, relaunch=${relaunch}): target=${resolvedTarget.targetExe}`,
+      `Scheduled in-place ${mode} update to v${targetVersion} (${resolvedCommit || "no-commit"}, relaunch=${relaunch}, elevated=${needsElevation}): target=${resolvedTarget.targetExe}`,
     );
-    return { ok: true, mode, filePath, targetPath: resolvedTarget.targetExe };
+    return { ok: true, mode, elevated: needsElevation, filePath, targetPath: resolvedTarget.targetExe };
   } catch (err) {
     logDesktop("ERROR", `Could not prepare in-place update: ${err instanceof Error ? err.message : String(err)}`);
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
@@ -1634,24 +1770,35 @@ function createMainWindow() {
     }
 
     if (installOnCloseState && installOnCloseState.filePath === lastDownloadedFilePath && fs.existsSync(lastDownloadedFilePath)) {
-      const launchRes = launchInPlaceUpdateHelper({
-        filePath: installOnCloseState.filePath,
-        version: installOnCloseState.version,
-        targetCommit: installOnCloseState.targetCommit,
+      event.preventDefault();
+      if (isCloseDialogOpen) return;
+      isCloseDialogOpen = true;
+      const pendingState = installOnCloseState;
+      void launchInPlaceUpdateHelper({
+        filePath: pendingState.filePath,
+        version: pendingState.version,
+        targetCommit: pendingState.targetCommit,
         relaunch: false,
-      });
-      if (!launchRes.ok) {
-        event.preventDefault();
-        dialog.showMessageBox(mainWindow, {
-          type: "error",
-          title: "Update on Close Failed",
-          message: "Could not start the pending update.",
-          detail: launchRes.error || "Unknown error.",
-          buttons: ["OK"],
-        }).catch(() => {});
-        return;
-      }
-      isCloseApproved = true;
+      })
+        .then((launchRes) => {
+          isCloseDialogOpen = false;
+          if (!mainWindow || mainWindow.isDestroyed()) return;
+          if (!launchRes.ok) {
+            dialog.showMessageBox(mainWindow, {
+              type: launchRes.cancelled ? "info" : "error",
+              title: launchRes.cancelled ? "Update Cancelled" : "Update on Close Failed",
+              message: launchRes.cancelled ? "Update was not started." : "Could not start the pending update.",
+              detail: launchRes.error || "Unknown error.",
+              buttons: ["OK"],
+            }).catch(() => {});
+            return;
+          }
+          isCloseApproved = true;
+          mainWindow.close();
+        })
+        .catch(() => {
+          isCloseDialogOpen = false;
+        });
       return;
     }
 
@@ -1672,21 +1819,24 @@ function createMainWindow() {
           cancelId: 2,
           noLink: true,
         })
-        .then(({ response }) => {
-          isCloseDialogOpen = false;
-          if (!mainWindow || mainWindow.isDestroyed()) return;
+        .then(async ({ response }) => {
+          if (!mainWindow || mainWindow.isDestroyed()) {
+            isCloseDialogOpen = false;
+            return;
+          }
           if (response === 0) {
-            const launchRes = launchInPlaceUpdateHelper({
+            const launchRes = await launchInPlaceUpdateHelper({
               filePath: lastDownloadedFilePath,
               version: lastDownloadedVersion,
               targetCommit: lastDownloadedCommit,
               relaunch: false,
             });
+            isCloseDialogOpen = false;
             if (!launchRes.ok) {
               dialog.showMessageBox(mainWindow, {
-                type: "error",
-                title: "Update Failed",
-                message: "Could not apply the update on close.",
+                type: launchRes.cancelled ? "info" : "error",
+                title: launchRes.cancelled ? "Update Cancelled" : "Update Failed",
+                message: launchRes.cancelled ? "Update was not started." : "Could not apply the update on close.",
                 detail: launchRes.error || "Unknown error.",
                 buttons: ["OK"],
               }).catch(() => {});
@@ -1695,9 +1845,12 @@ function createMainWindow() {
             isCloseApproved = true;
             mainWindow.close();
           } else if (response === 1) {
+            isCloseDialogOpen = false;
             skippedClosePromptForPath = lastDownloadedFilePath;
             isCloseApproved = true;
             mainWindow.close();
+          } else {
+            isCloseDialogOpen = false;
           }
         })
         .catch(() => {

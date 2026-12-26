@@ -96,13 +96,13 @@ interface CncDesktopBridge {
     targetCommit?: string;
     relaunch?: boolean;
     confirmed?: boolean;
-  }) => Promise<{ ok: boolean; mode?: "setup" | "portable"; targetPath?: string; error?: string }>;
+  }) => Promise<{ ok: boolean; cancelled?: boolean; elevated?: boolean; mode?: "setup" | "portable"; targetPath?: string; error?: string }>;
   setInstallOnClose?: (payload: {
     enabled: boolean;
     filePath?: string;
     version?: string;
     targetCommit?: string;
-  }) => Promise<{ ok: boolean; enabled: boolean; error?: string }>;
+  }) => Promise<{ ok: boolean; enabled: boolean; needsElevation?: boolean; error?: string }>;
   getReadyUpdateState?: () => Promise<DesktopReadyUpdateState>;
   openExternalSafe?: (url: string) => Promise<{ ok: boolean; error?: string }>;
   showItemInFolder?: (filePath: string) => Promise<{ ok: boolean }>;

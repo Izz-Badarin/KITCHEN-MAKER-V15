@@ -442,12 +442,13 @@ export async function acceptAndRestartUpdate(): Promise<void> {
       confirmed: true,
     });
     if (!installRes.ok) {
+      const msg = installRes.error || "Could not start in-place update.";
       setState({
         isBusy: false,
         isLaunching: false,
-        phaseLabel: installRes.error || "Could not start in-place update.",
+        phaseLabel: installRes.cancelled ? "Update cancelled — app kept open." : msg,
       });
-      emitToast(installRes.error || "Could not start in-place update.", "err");
+      emitToast(msg, installRes.cancelled ? "warn" : "err");
       return;
     }
     stopPreparingPoll();

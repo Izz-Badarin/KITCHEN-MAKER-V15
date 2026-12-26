@@ -78,7 +78,7 @@ import {
 import { assignDrawerProfile, isLastDrawerSelected, toggleDrawerLastRule } from "../lib/drawerHardware";
 import { applyCabinetFinishColor, CABINET_FINISH_PRESETS } from "../lib/cabinetFinishes";
 import { defaultManufacturingMethods, resolveCabinetMethod, resolveCabinetShelfSettings, solveCarcassJoints } from "../lib/polyboard";
-import { resizeRowsToTarget } from "../lib/editCabinet";
+import { remainingSectionHeight, resizeRowsToTarget } from "../lib/editCabinet";
 import {
   CATALOG_CATEGORIES,
   CATALOG_PRESETS,
@@ -429,23 +429,33 @@ export function QuickAddWizardModal({
     });
   };
 
+  const addRowRemaining = Math.round(
+    remainingSectionHeight(
+      boxHeight(customCab, settings),
+      customCab.rows.map((r) => r.h),
+    ),
+  );
+
   const handleAddRow = () => {
-    updateCustom((prev) => {
-      const targetBH = boxHeight(prev, settings);
-      const nextCount = prev.rows.length + 1;
-      const baseH = Math.max(80, Math.floor(targetBH / nextCount));
-      const newRows: RowSpec[] = prev.rows.map((r) => ({ ...r, h: baseH }));
-      const used = baseH * prev.rows.length;
-      const newRow: RowSpec = {
-        id: uid(),
-        h: Math.max(80, targetBH - used),
-        columns: [mkColumn({ shelves: 1 })],
-      };
-      const all = [...newRows, newRow];
-      setSelectedRowId(newRow.id);
-      setSelectedColId(newRow.columns[0]!.id);
-      return { ...prev, rows: resizeRowsToTarget(all, targetBH) };
-    });
+    const targetBH = boxHeight(customCab, settings);
+    const rem = Math.round(
+      remainingSectionHeight(
+        targetBH,
+        customCab.rows.map((r) => r.h),
+      ),
+    );
+    if (rem < 1) return;
+    const newRow: RowSpec = {
+      id: uid(),
+      h: rem,
+      columns: [mkColumn({ shelves: 1 })],
+    };
+    setCustomCab((prev) => ({
+      ...prev,
+      rows: [...prev.rows, newRow],
+    }));
+    setSelectedRowId(newRow.id);
+    setSelectedColId(newRow.columns[0]!.id);
   };
 
   const handleBalanceRows = () => {
@@ -1359,12 +1369,23 @@ export function QuickAddWizardModal({
                       <button
                         type="button"
                         onClick={handleAddRow}
-                        className="inline-flex items-center gap-1 rounded border border-sky-500/40 bg-sky-500/12 px-2 py-0.5 text-[11px] font-semibold text-sky-800 dark:text-sky-200 hover:bg-sky-500/20"
+                        disabled={addRowRemaining < 1}
+                        title={
+                          addRowRemaining < 1
+                            ? "No remaining cabinet height left. Lower a row height first to add another row."
+                            : `Add a new row using the remaining ${addRowRemaining}mm height`
+                        }
+                        className="inline-flex items-center gap-1 rounded border border-sky-500/40 bg-sky-500/12 px-2 py-0.5 text-[11px] font-semibold text-sky-800 dark:text-sky-200 hover:bg-sky-500/20 disabled:opacity-45 disabled:cursor-not-allowed"
                       >
                         <Rows3 size={12} /> + Add Row
                       </button>
                     </div>
                   </div>
+                  {addRowRemaining > 0 && (
+                    <div className="text-[11px] font-mono tabular-nums text-amber-700 dark:text-amber-300">
+                      {addRowRemaining}mm remaining — click + Add Row to fill it
+                    </div>
+                  )}
 
                   {/* Row selector */}
                   <div className="flex flex-wrap gap-1.5">
