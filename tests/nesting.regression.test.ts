@@ -307,10 +307,10 @@ for (const origin of ["bottom-left", "bottom-right", "top-left", "top-right"] as
       settings.sheetMargin,
       sheet.recommendedCutBitMm === 6 ? 6.01 : 4.01,
     );
-    assert.ok(Math.abs(left - (minEdgeExpected + 10)) < 0.05,
-      `${origin} ${nestDirection}: spacious sheet (>30mm L/R margin) shifts Left (X) to minEdge+10mm (${left})`);
-    assert.ok(Math.abs(bottom - (minEdgeExpected + 10)) < 0.05,
-      `${origin} ${nestDirection}: spacious sheet (>30mm L/R margin) shifts Bottom (Y) to minEdge+10mm (${bottom})`);
+    assert.ok(Math.abs(left - 10) < 0.05,
+      `${origin} ${nestDirection}: spacious sheet (>65mm L+R margin) sets Left (X) to 10mm (${left})`);
+    assert.ok(Math.abs(bottom - 10) < 0.05,
+      `${origin} ${nestDirection}: spacious sheet (>65mm B+T margin) sets Bottom (Y) to 10mm (${bottom})`);
   }
 }
 
@@ -352,8 +352,8 @@ const nearMinEdgeExpected = nearSheet.minSheetMarginFallback && nearSheet.effect
       settings.sheetMargin,
       nearSheet.recommendedCutBitMm === 6 ? 6.01 : 4.01,
     );
-assert.ok(Math.abs(nearPhysicalMinY - (nearMinEdgeExpected + 10)) < 0.05,
-  `unconstrained Y axis shifts +10mm to minEdge+10mm (${nearPhysicalMinY}) even when X length is tight`);
+assert.ok(Math.abs(nearPhysicalMinY - 10) < 0.05,
+  `unconstrained Y axis sets bottom margin to 10mm (${nearPhysicalMinY}) even when X length is tight`);
 assert.ok(nearSheetLengthGroup.sheets[0].sheetW - nearPhysicalMaxX >= settings.sheetMargin - 0.01,
   "tight 2430mm axis still preserves >= 4.1mm right edge clearance");
 assert.ok(
@@ -399,20 +399,18 @@ void runNesting(lockedParts, { ...settings, maxSheets: 1 }, () => {}, () => fals
       ? asyncNearSheet.effectiveMarginMm
       : Math.max(NEST_OTHER_EDGE_CLEARANCE, asyncNearSheet.effectiveMarginMm ?? settings.sheetMargin, asyncNearBitSafe);
     const asyncNearMinY = Math.min(...asyncNearSheet.placed.map((p) => p.y + settings.sheetMargin));
-    assert.ok(Math.abs(asyncNearMinY - (asyncNearMinEdge + 10)) < 0.05,
-      `live nesting shifts Y by +10mm to minEdge+10mm (${asyncNearMinY} vs ${asyncNearMinEdge + 10}) on the unconstrained axis`);
+    assert.ok(Math.abs(asyncNearMinY - 10) < 0.05,
+      `live nesting sets Y bottom margin to 10mm (${asyncNearMinY}) on the unconstrained axis`);
     return runNesting([part("async-origin-margin", 100, 100)], settings, () => {}, () => false);
   })
   .then((groups) => {
     const asyncSheet = groups[0]?.sheets[0];
     const asyncPlaced = asyncSheet?.placed[0];
     assert.ok(asyncPlaced && asyncSheet, "the live async optimizer returns a placement");
-    const asyncBitSafe = asyncSheet.recommendedCutBitMm ? Number((asyncSheet.recommendedCutBitMm + 0.01).toFixed(2)) : 0;
-    const asyncMinEdge = Math.max(NEST_OTHER_EDGE_CLEARANCE, asyncSheet.effectiveMarginMm ?? settings.sheetMargin, asyncBitSafe);
-    assert.ok(Math.abs(asyncPlaced.x + settings.sheetMargin - (asyncMinEdge + 10)) < 0.05,
-      `async nesting shifts Left to minEdge+10mm (${asyncPlaced.x + settings.sheetMargin} vs ${asyncMinEdge + 10}) when centered margin > 30mm`);
-    assert.ok(Math.abs(asyncPlaced.y + settings.sheetMargin - (asyncMinEdge + 10)) < 0.05,
-      `async nesting shifts Bottom to minEdge+10mm (${asyncPlaced.y + settings.sheetMargin} vs ${asyncMinEdge + 10}) when centered margin > 30mm`);
+    assert.ok(Math.abs(asyncPlaced.x + settings.sheetMargin - 10) < 0.05,
+      `async nesting sets Left to 10mm (${asyncPlaced.x + settings.sheetMargin}) when L+R margin > 65mm`);
+    assert.ok(Math.abs(asyncPlaced.y + settings.sheetMargin - 10) < 0.05,
+      `async nesting sets Bottom to 10mm (${asyncPlaced.y + settings.sheetMargin}) when B+T margin > 65mm`);
     const progress: NestRunProgress[] = [];
     return runNesting([part("async-progress", 100, 100)], { ...settings, timeBudget: 5 }, (value) => progress.push(value), () => false)
       .then((progressGroups) => {
@@ -547,24 +545,18 @@ void runNesting(lockedParts, { ...settings, maxSheets: 1 }, () => {}, () => fals
         assert.equal(mixedGroup.sheets.length, 2, "tight+spacious batch uses exactly 2 sheets");
         const sheetWithSmallPart = mixedGroup.sheets.find((s) => s.placed.some((p) => p.part.name === "Spacious Second"));
         assert.ok(sheetWithSmallPart, "spacious sheet exists in the 2-sheet batch");
-        const sheetExpectedMinEdge = (sh: typeof sheetWithSmallPart) =>
-          sh.minSheetMarginFallback && sh.effectiveMarginMm != null
-            ? sh.effectiveMarginMm
-            : Math.max(NEST_OTHER_EDGE_CLEARANCE, stdSettings.sheetMargin, sh.recommendedCutBitMm === 6 ? 6.01 : 4.01);
-        const smallMinEdge = sheetExpectedMinEdge(sheetWithSmallPart);
-        assert.ok(Math.abs((sheetWithSmallPart.placed[0].x + stdSettings.sheetMargin) - (smallMinEdge + 10)) < 0.05,
-          "spacious sheet receives full +10mm Left shift independently of tight sheet");
-        assert.ok(Math.abs((sheetWithSmallPart.placed[0].y + stdSettings.sheetMargin) - (smallMinEdge + 10)) < 0.05,
-          "spacious sheet receives full +10mm Bottom shift independently of tight sheet");
+        assert.ok(Math.abs((sheetWithSmallPart.placed[0].x + stdSettings.sheetMargin) - 10) < 0.05,
+          "spacious sheet sets Left margin to 10mm independently of tight sheet");
+        assert.ok(Math.abs((sheetWithSmallPart.placed[0].y + stdSettings.sheetMargin) - 10) < 0.05,
+          "spacious sheet sets Bottom margin to 10mm independently of tight sheet");
 
-        // 3. Single-axis tight sheet (1210 x 500 on 1220 x 2440): Bottom gets +10mm, Right keeps >= 4.1mm
+        // 3. Single-axis tight sheet (1210 x 500 on 1220 x 2440): Bottom = 10mm (>65mm), X centered (5/5 <=65mm)
         const singleAxisGroup = nestParts([part("Wide Short", 1210, 500)], stdSettings)[0];
         assert.equal(singleAxisGroup.sheets.length, 1, "single-axis tight panel stays on 1 sheet");
         const saSheet = singleAxisGroup.sheets[0];
         const saPlaced = saSheet.placed[0];
-        const saMinEdge = sheetExpectedMinEdge(saSheet);
-        assert.ok(Math.abs((saPlaced.y + stdSettings.sheetMargin) - (saMinEdge + 10)) < 0.05,
-          "unconstrained Bottom edge gets full +10mm shift");
+        assert.ok(Math.abs((saPlaced.y + stdSettings.sheetMargin) - 10) < 0.05,
+          "unconstrained Bottom edge is set to 10mm");
         assert.ok(1220 - (saPlaced.x + stdSettings.sheetMargin + saPlaced.w) >= stdSettings.sheetMargin - 0.01,
           "constrained Right edge preserves >= 4.1mm clearance");
 

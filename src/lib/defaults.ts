@@ -7,7 +7,9 @@ import {
   ATC_TDB_TOOL_LIBRARY_ID,
   ATC_TOOL_LIBRARY,
   IZZAT_MACHINE_PROFILE_ID,
+  DEFAULT_4MM_FEED_RATE,
   DEFAULT_6MM_FEED_RATE,
+  QARNAWI_T6_FEED_RATE,
   MIN_CNC_FEED_RATE,
   MIN_CNC_PLUNGE_RATE,
   QARNAWI_MACHINE_PROFILE_ID,
@@ -17,14 +19,15 @@ import {
   createFlat6mmT6Slot,
   createHinge35mmT15Slot,
   createIzzat12ToolPreset,
-  createIzzatEmptyT5Slot,
+  createIzzatT5DrillSlot,
   createQarnawi20ToolPreset,
   createSyntecAtcProfile,
   createSyntecE60AtcPreset,
   createSyntecE60VerifiedPreset,
+  minFeedRateForTool,
   safeMarginForCutBit,
 } from "./atcTools";
-export { MIN_CNC_FEED_RATE, MIN_CNC_PLUNGE_RATE, safeMarginForCutBit };
+export { DEFAULT_4MM_FEED_RATE, MIN_CNC_FEED_RATE, MIN_CNC_PLUNGE_RATE, minFeedRateForTool, safeMarginForCutBit };
 import { ARTCAM_TDB_TOOL_LIBRARY_ID } from "./artcamTdb";
 import {
   DEFAULT_METHOD_ID,
@@ -425,19 +428,24 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
           ) {
             return createFlat6mmT6Slot();
           }
-          // Safe migration: disable retired Izzat T5 Ø4.9mm drill (or legacy upcut T5) so all holes ≤ 6 mm use T4 (Ø4 mm)
+          // Safe migration: restore active Izzat T5 Ø4.9mm drill (matching T6 feeds/plunges) for shelf & drawer slide holes.
+          // Preserve custom user-edited T5 tools.
           if (
             profile.id === IZZAT_MACHINE_PROFILE_ID &&
             merged.toolNumber === 5 &&
-            (merged.toolId === "TL-05-DRILL49" ||
+            (merged.toolId === "TL-05-EMPTY" ||
               merged.toolId === "TL-05-UP5" ||
-              (merged.kind === "drill" && Math.abs(merged.diameter - 4.9) <= 0.15) ||
+              merged.toolId === "TL-05-DRILL49" ||
               (merged.kind === "router" &&
                 merged.toolShape === "upcut" &&
                 merged.name === "T5 Upcut Groove Ø5mm" &&
                 Math.abs(merged.diameter - 5) <= 0.05))
           ) {
-            return createIzzatEmptyT5Slot();
+            const savedT6 = Array.isArray(profile.tools) ? profile.tools.find((t) => t.toolNumber === 6) : undefined;
+            const t6Ref = savedT6 && savedT6.enabled && Math.abs(savedT6.diameter - 6) <= 0.1
+              ? savedT6
+              : createFlat6mmT6Slot();
+            return createIzzatT5DrillSlot(t6Ref);
           }
           // Workshop standard: محمد (Qarnawi) -> T2 = Ø4mm, T6 = Ø6mm; عزات (Izzat) -> T4 = Ø4mm, T6 = Ø6mm
           if (
@@ -749,7 +757,16 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
       savedCncSimulation.cutToolNumber > 0
         ? savedCncSimulation.cutToolNumber
         : undefined,
-    shelfDrawerHoleToolChoice: "t4",
+    shelfDrawerHoleToolChoice:
+      savedCncSimulation?.shelfDrawerHoleToolChoice === "t4" ||
+      savedCncSimulation?.shelfDrawerHoleToolChoice === "t5" ||
+      savedCncSimulation?.shelfDrawerHoleToolChoice === "ask"
+        ? savedCncSimulation.shelfDrawerHoleToolChoice
+        : "t5",
+    use4mmForSmallPartsOn6mmSheet:
+      typeof savedCncSimulation?.use4mmForSmallPartsOn6mmSheet === "boolean"
+        ? savedCncSimulation.use4mmForSmallPartsOn6mmSheet
+        : true,
   };
   base.edgeBandDeductionEnabled = base.edgeBandDeductionEnabled === true;
   base.edgeBandThicknessMm =
@@ -800,7 +817,7 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
         tool.enabled && tool.diameter > 0 && !tool.preserveExactRates
           ? {
               ...tool,
-              feedRate: Math.max(MIN_CNC_FEED_RATE, tool.feedRate || 0),
+              feedRate: Math.max(minFeedRateForTool(tool), tool.feedRate || 0),
               plungeRate: Math.max(MIN_CNC_PLUNGE_RATE, tool.plungeRate || 0),
             }
           : tool,
@@ -818,9 +835,13 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
       profile.tools = profile.tools.map((tool) => {
         if (tool.diameter <= 0 || tool.preserveExactRates) return tool;
         const is6mm = Math.abs(tool.diameter - 6) <= 0.1;
+        const target6mmFeed =
+          profile.id === QARNAWI_MACHINE_PROFILE_ID && tool.toolNumber === 6
+            ? QARNAWI_T6_FEED_RATE
+            : DEFAULT_6MM_FEED_RATE;
         return {
           ...tool,
-          feedRate: is6mm ? DEFAULT_6MM_FEED_RATE : (tool.feedRate > 0 ? tool.feedRate : MIN_CNC_FEED_RATE),
+          feedRate: is6mm ? target6mmFeed : (tool.feedRate > 0 ? tool.feedRate : minFeedRateForTool(tool)),
           plungeRate: MIN_CNC_PLUNGE_RATE,
         };
       });
@@ -831,6 +852,37 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
         };
       }
       profile.feed6mm12000PlungeAll9000MigratedV1 = true;
+    }
+
+    if (profile.id === QARNAWI_MACHINE_PROFILE_ID) {
+      profile.tools = profile.tools.map((tool) =>
+        tool.toolNumber === 6 &&
+        !tool.preserveExactRates &&
+        tool.feedRate === DEFAULT_6MM_FEED_RATE &&
+        Math.abs(tool.diameter - 6) <= 0.1
+          ? { ...tool, feedRate: QARNAWI_T6_FEED_RATE }
+          : tool,
+      );
+    }
+
+    if (profile.id === IZZAT_MACHINE_PROFILE_ID || profile.id === QARNAWI_MACHINE_PROFILE_ID) {
+      const target4mmSlot = profile.id === IZZAT_MACHINE_PROFILE_ID ? 4 : 2;
+      let updated4mm = false;
+      profile.tools = profile.tools.map((tool) => {
+        if (
+          tool.toolNumber === target4mmSlot &&
+          !tool.preserveExactRates &&
+          tool.feedRate === MIN_CNC_FEED_RATE &&
+          Math.abs(tool.diameter - 4) <= 0.1
+        ) {
+          updated4mm = true;
+          return { ...tool, feedRate: DEFAULT_4MM_FEED_RATE };
+        }
+        return tool;
+      });
+      if (updated4mm && profile.activeCutToolNumber === target4mmSlot && profile.feedRate === MIN_CNC_FEED_RATE) {
+        profile.feedRate = DEFAULT_4MM_FEED_RATE;
+      }
     }
 
     if (
@@ -1308,6 +1360,7 @@ export const DEFAULT_SETTINGS: Settings = {
     exactStopMigratedV1: true,
     cutBitMode: "auto-from-gap",
     tooling4635MigratedV1: true,
+    use4mmForSmallPartsOn6mmSheet: true,
   },
   toolpathValidationRecords: [],
   manufacturingMethods: defaultManufacturingMethods(),
@@ -2319,13 +2372,21 @@ export function validateSettings(settings: Settings): SettingsIssue[] {
       (profile.spindleSpeedConfigured && profile.spindleSpeed <= 0)) {
       issues.push({ level: "error", message: `${profile.name}: spindle speed must be a finite, non-negative value.` });
     }
-    const slotCount = profile.toolChangerSlots === 20 || profile.tools.length > 12 ? 20 : 12;
+    const slotCount = profile.toolChangerSlots === 20
+      ? 20
+      : profile.toolChangerSlots === 13
+        ? 13
+        : profile.tools.length > 12
+          ? 20
+          : 12;
     if (profile.tools.length !== slotCount || new Set(profile.tools.map((tool) => tool.toolNumber)).size !== slotCount) {
       issues.push({
         level: "error",
         message: slotCount === 20
           ? `${profile.name}: configure all 20 unique tool slots (T1–T20).`
-          : `${profile.name}: configure all twelve unique tool slots (T1–T12).`,
+          : slotCount === 13
+            ? `${profile.name}: configure all 13 unique tool slots (T1–T13).`
+            : `${profile.name}: configure all twelve unique tool slots (T1–T12).`,
       });
     }
     for (const tool of profile.tools) {

@@ -43,6 +43,8 @@ export function selectToolForOperation(
   opType: CncOperationType,
   featureDiameterOrWidth: number,
   face: CncPanelFace = "top",
+  holeKind?: string,
+  izzatShelfDrawerChoice?: CncJobToolOverrides["shelfDrawerHoleToolChoice"],
 ): { tool: MachineToolSlot | null; drillSpindle: ExtensionDrillSpindle | null } {
   const drillUnit = profile.extensionDrillUnit;
 
@@ -101,7 +103,13 @@ export function selectToolForOperation(
 
   if (opType === "drill-shelf" || opType === "drill-blind" || opType === "drill-through") {
     if (useAuto4635) {
-      const picked = resolveAutoHoleTool(profile, featureDiameterOrWidth, undefined, activeCut ?? undefined);
+      const picked = resolveAutoHoleTool(
+        profile,
+        featureDiameterOrWidth,
+        holeKind,
+        activeCut ?? undefined,
+        izzatShelfDrawerChoice,
+      );
       if (picked) return { tool: picked, drillSpindle: null };
     }
     const exactDrill = enabled.find((t) => t.kind === "drill" && Math.abs(t.diameter - featureDiameterOrWidth) <= 0.35);
@@ -192,7 +200,14 @@ export function recognizePartOperations(
           : "drill-blind";
 
     const overrideHoleTool = findEnabledToolByNumber(profile, toolOverrides?.holeToolNumber, true);
-    const { tool: pickedTool, drillSpindle: pickedSpindle } = selectToolForOperation(profile, opType, hole.dia, "top");
+    const { tool: pickedTool, drillSpindle: pickedSpindle } = selectToolForOperation(
+      profile,
+      opType,
+      hole.dia,
+      "top",
+      hole.kind,
+      toolOverrides?.shelfDrawerHoleToolChoice,
+    );
     const tool = overrideHoleTool ?? pickedTool;
     const drillSpindle = overrideHoleTool ? null : pickedSpindle;
     const toolNumber = tool?.toolNumber ?? profile.activeDrillToolNumber ?? profile.activeCutToolNumber;

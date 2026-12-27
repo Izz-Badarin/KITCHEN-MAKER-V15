@@ -26,16 +26,28 @@ export const ATC_DEFAULT_STEPOVER_PERCENT = 30;
 export const ATC_MM_PER_SECOND_TO_MM_PER_MINUTE = 60;
 export const ATC_HINGE_CUP_PREFERRED_TOOL_NUMBER = 15;
 export const MIN_CNC_FEED_RATE = 9000;
+export const DEFAULT_4MM_FEED_RATE = 6000;
 export const DEFAULT_6MM_FEED_RATE = 12000;
+export const QARNAWI_T6_FEED_RATE = 10000;
 export const MIN_CNC_PLUNGE_RATE = 9000;
+
+/** Minimum allowed cutting feed rate (mm/min) for a given tool slot (4mm tools allow 6000). */
+export function minFeedRateForTool(tool: { diameter?: number | null } | null | undefined): number {
+  const dia = tool?.diameter;
+  if (typeof dia === "number" && Number.isFinite(dia) && Math.abs(dia - 4) <= 0.1) {
+    return DEFAULT_4MM_FEED_RATE;
+  }
+  return MIN_CNC_FEED_RATE;
+}
 
 /** Returns the exact configured feed rate without silent clamping when preserveExactRates is set. */
 export function resolveEffectiveToolFeed(tool: MachineToolSlot | null | undefined, fallbackFeed: number): number {
   if (tool?.preserveExactRates && Number.isFinite(tool.feedRate) && tool.feedRate > 0) {
     return tool.feedRate;
   }
-  const raw = tool?.feedRate && tool.feedRate > 0 ? tool.feedRate : fallbackFeed || MIN_CNC_FEED_RATE;
-  return Math.max(MIN_CNC_FEED_RATE, raw);
+  const minFeed = minFeedRateForTool(tool);
+  const raw = tool?.feedRate && tool.feedRate > 0 ? tool.feedRate : fallbackFeed || minFeed;
+  return Math.max(minFeed, raw);
 }
 
 /** Returns the exact configured plunge rate without silent clamping when preserveExactRates is set. */
@@ -229,7 +241,8 @@ export const ATC_DRILL_UNIT_MACHINE_ID = "atc-12-extension-drill-unit";
 export const IZZAT_MACHINE_PROFILE_ID = "syntec-izzat-12";
 export const IZZAT_T5_DRILL_TOOL_NUMBER = 5;
 export const IZZAT_T5_DRILL_DIAMETER_MM = 4.9;
-export const IZZAT_T5_DRILL_PLUNGE_RATE = 18000;
+export const IZZAT_T5_DRILL_FEED_RATE = DEFAULT_6MM_FEED_RATE;
+export const IZZAT_T5_DRILL_PLUNGE_RATE = MIN_CNC_PLUNGE_RATE;
 export const QARNAWI_MACHINE_PROFILE_ID = "syntec-qarnawi-20";
 
 export type ShelfDrawerHoleToolChoice = "ask" | "t4" | "t5";
@@ -241,7 +254,7 @@ export function createIzzatEmptyT5Slot(): MachineToolSlot {
     name: "Empty (Spare)",
     kind: "router",
     toolShape: "unknown",
-    holderInfo: "Removed — holes ≤ 6 mm use T4 (Ø4 mm)",
+    holderInfo: "Empty ATC slot 5",
     enabled: false,
     diameter: 0,
     maxStepDown: 0,
@@ -252,25 +265,56 @@ export function createIzzatEmptyT5Slot(): MachineToolSlot {
   };
 }
 
-export function createIzzatT5DrillSlot(): MachineToolSlot {
-  // T5 Ø4.9mm drill retired per workshop standard; slot kept empty/disabled.
-  return createIzzatEmptyT5Slot();
+export function createIzzatT5DrillSlot(t6Ref?: Pick<MachineToolSlot, "spindleSpeed" | "feedRate" | "plungeRate">): MachineToolSlot {
+  const allMat: PartMaterial[] = ["plywood", "mdf", "back"];
+  const spindleSpeed = t6Ref?.spindleSpeed && t6Ref.spindleSpeed > 0 ? t6Ref.spindleSpeed : 15000;
+  const feedRate = t6Ref?.feedRate && t6Ref.feedRate > 0 ? t6Ref.feedRate : IZZAT_T5_DRILL_FEED_RATE;
+  const plungeRate = t6Ref?.plungeRate && t6Ref.plungeRate > 0 ? t6Ref.plungeRate : IZZAT_T5_DRILL_PLUNGE_RATE;
+  return {
+    toolNumber: IZZAT_T5_DRILL_TOOL_NUMBER,
+    toolId: "TL-05-DRILL49",
+    name: "T5 Drill Ø4.9mm",
+    kind: "drill",
+    toolShape: "drill",
+    holderInfo: "ISO30-ER32 Collet 4.9mm (عزات Shelf & Slide Drill)",
+    enabled: true,
+    diameter: IZZAT_T5_DRILL_DIAMETER_MM,
+    cuttingLength: 35,
+    overallLength: 70,
+    rotationDir: "CW",
+    compatibleMaterials: allMat,
+    maxStepDown: 15,
+    stepOverPercent: 100,
+    spindleSpeed,
+    feedRate,
+    plungeRate,
+  };
 }
 
 export function isIzzatProfile(profile: MachineToolProfile | undefined): boolean {
   return Boolean(profile && profile.id === IZZAT_MACHINE_PROFILE_ID);
 }
 
-export function findIzzatT5DrillTool(_profile: MachineToolProfile | undefined): MachineToolSlot | undefined {
-  return undefined;
+export function findIzzatT5DrillTool(profile: MachineToolProfile | undefined): MachineToolSlot | undefined {
+  if (!isIzzatProfile(profile) || !profile) return undefined;
+  return profile.tools.find(
+    (t) =>
+      t.toolNumber === IZZAT_T5_DRILL_TOOL_NUMBER &&
+      t.enabled &&
+      t.kind === "drill" &&
+      Math.abs(t.diameter - IZZAT_T5_DRILL_DIAMETER_MM) <= 0.15,
+  );
 }
 
 export function resolveIzzatShelfDrawerHoleTool(
-  _profile: MachineToolProfile | undefined,
-  _holeKind: string | undefined,
-  _choice: ShelfDrawerHoleToolChoice | undefined,
+  profile: MachineToolProfile | undefined,
+  holeKind: string | undefined,
+  choice: ShelfDrawerHoleToolChoice | undefined,
 ): MachineToolSlot | undefined {
-  return undefined;
+  if (!isIzzatProfile(profile)) return undefined;
+  if (choice === "t4") return undefined;
+  if (holeKind !== "shelf" && holeKind !== "slide") return undefined;
+  return findIzzatT5DrillTool(profile);
 }
 
 function buildFullCabinet12ToolRack(): MachineToolSlot[] {
@@ -279,7 +323,7 @@ function buildFullCabinet12ToolRack(): MachineToolSlot[] {
     { toolNumber: 1, toolId: "TL-01-COMP6", name: "T1 Compression Ø6mm", kind: "router", toolShape: "compression", holderInfo: "ISO30-ER32 Collet 6mm", enabled: true, diameter: 6, cuttingLength: 24, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 9, stepOverPercent: 30, spindleSpeed: 18000, feedRate: 12000, plungeRate: 9000 },
     { toolNumber: 2, toolId: "TL-02-COMP8", name: "T2 Compression Ø8mm", kind: "router", toolShape: "compression", holderInfo: "ISO30-ER32 Collet 8mm", enabled: true, diameter: 8, cuttingLength: 32, overallLength: 80, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 10, stepOverPercent: 30, spindleSpeed: 18000, feedRate: 9000, plungeRate: 9000 },
     { toolNumber: 3, toolId: "TL-03-EM12", name: "T3 End Mill Ø12.7mm", kind: "router", toolShape: "end-mill", holderInfo: "ISO30-ER32 Collet 12.7mm", enabled: true, diameter: 12.7, cuttingLength: 35, overallLength: 85, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 12, stepOverPercent: 30, spindleSpeed: 16000, feedRate: 9000, plungeRate: 9000 },
-    { toolNumber: 4, toolId: "TL-04-SLOT4", name: "4.000 mm dia. slot drill", kind: "router", toolShape: "slot-drill", holderInfo: "ISO30-ER32 Collet 4mm (Verified K4)", enabled: true, diameter: 4, cuttingLength: 24, overallLength: 60, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8.25, stepOverPercent: 30, spindleSpeed: 15000, feedRate: 9000, plungeRate: 9000 },
+    { toolNumber: 4, toolId: "TL-04-SLOT4", name: "4.000 mm dia. slot drill", kind: "router", toolShape: "slot-drill", holderInfo: "ISO30-ER32 Collet 4mm (Verified K4)", enabled: true, diameter: 4, cuttingLength: 24, overallLength: 60, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8.25, stepOverPercent: 30, spindleSpeed: 15000, feedRate: DEFAULT_4MM_FEED_RATE, plungeRate: 9000 },
     { toolNumber: 5, toolId: "TL-05-UP5", name: "T5 Upcut Groove Ø5mm", kind: "router", toolShape: "upcut", holderInfo: "ISO30-ER32 Collet 5mm", enabled: true, diameter: 5, cuttingLength: 22, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 6, stepOverPercent: 30, spindleSpeed: 18000, feedRate: 9000, plungeRate: 9000 },
     createFlat6mmT6Slot(),
     { toolNumber: 7, toolId: "TL-07-HINGE35", name: "T7 Hinge Boring Ø35mm", kind: "drill", toolShape: "hinge-boring", holderInfo: "ISO30 Boring Arbor 10mm Shank", enabled: true, diameter: 35, cuttingLength: 20, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 15, stepOverPercent: 100, spindleSpeed: 4500, feedRate: 9000, plungeRate: 9000 },
@@ -295,7 +339,7 @@ function buildFullCabinet20ToolRack(): MachineToolSlot[] {
   const allMat: PartMaterial[] = ["plywood", "mdf", "back"];
   return [
     { toolNumber: 1, toolId: "TL-01-COMP6", name: "T1 Compression Ø6mm", kind: "router", toolShape: "compression", holderInfo: "ISO30-ER32 Collet 6mm", enabled: true, diameter: 6, cuttingLength: 24, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 9, stepOverPercent: 30, spindleSpeed: 18000, feedRate: 12000, plungeRate: 9000 },
-    { toolNumber: 2, toolId: "TL-02-SLOT4", name: "4.000 mm dia. slot drill", kind: "router", toolShape: "slot-drill", holderInfo: "ISO30-ER32 Collet 4mm (S1-S11/V1-V6)", enabled: true, diameter: 4, cuttingLength: 24, overallLength: 60, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8.25, stepOverPercent: 30, spindleSpeed: 15000, feedRate: 9000, plungeRate: 9000 },
+    { toolNumber: 2, toolId: "TL-02-SLOT4", name: "4.000 mm dia. slot drill", kind: "router", toolShape: "slot-drill", holderInfo: "ISO30-ER32 Collet 4mm (S1-S11/V1-V6)", enabled: true, diameter: 4, cuttingLength: 24, overallLength: 60, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8.25, stepOverPercent: 30, spindleSpeed: 15000, feedRate: DEFAULT_4MM_FEED_RATE, plungeRate: 9000 },
     { toolNumber: 3, toolId: "TL-03-COMP8", name: "T3 Compression Ø8mm", kind: "router", toolShape: "compression", holderInfo: "ISO30-ER32 Collet 8mm", enabled: true, diameter: 8, cuttingLength: 32, overallLength: 80, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 10, stepOverPercent: 30, spindleSpeed: 18000, feedRate: 9000, plungeRate: 9000 },
     { toolNumber: 4, toolId: "TL-04-EM10", name: "T4 End Mill Ø10mm", kind: "router", toolShape: "end-mill", holderInfo: "ISO30-ER32 Collet 10mm", enabled: true, diameter: 10, cuttingLength: 32, overallLength: 80, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 10, stepOverPercent: 30, spindleSpeed: 18000, feedRate: 9000, plungeRate: 9000 },
     { toolNumber: 5, toolId: "TL-05-UP5", name: "T5 Upcut Groove Ø5mm", kind: "router", toolShape: "upcut", holderInfo: "ISO30-ER32 Collet 5mm", enabled: true, diameter: 5, cuttingLength: 22, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 6, stepOverPercent: 30, spindleSpeed: 18000, feedRate: 9000, plungeRate: 9000 },
@@ -505,8 +549,10 @@ export function createAtcWithDrillUnitPreset(id = ATC_DRILL_UNIT_MACHINE_ID): Ma
  * Shared Syntec E60 ATC profile for عزات ابو رياش (12-Tool ATC magazine, T4 = 4mm main cut & hole bit).
  */
 export function createIzzat12ToolPreset(id = IZZAT_MACHINE_PROFILE_ID): MachineToolProfile {
-  const tools = buildFullCabinet12ToolRack().map((t) =>
-    t.toolNumber === IZZAT_T5_DRILL_TOOL_NUMBER ? createIzzatEmptyT5Slot() : t,
+  const baseRack = buildFullCabinet12ToolRack();
+  const t6 = baseRack.find((t) => t.toolNumber === 6);
+  const tools = baseRack.map((t) =>
+    t.toolNumber === IZZAT_T5_DRILL_TOOL_NUMBER ? createIzzatT5DrillSlot(t6) : t,
   );
   const primaryCut = tools.find((t) => t.toolNumber === 4)!;
   return {
@@ -536,7 +582,7 @@ export function createIzzat12ToolPreset(id = IZZAT_MACHINE_PROFILE_ID): MachineT
       toolChangerSlots: "confirmed",
     },
     machineNotes:
-      "عزات ابو رياش shared Syntec controller · 1220×3050 mm bed · 12-Tool ATC · Locked Bottom Z0 (Z0.0000 final cut) · Safe Z70 / Park Z120 / Home X0 Y3050 · Verified on S1–S10 (16.5mm Polyboard WHITE): T4 → T6 ATC tool change (no M6), F9000 plunge/drill, F12000 cut, S15000, M5/M30 · T4 (4.000 mm) handles all holes ≤ 6 mm · T5 empty/disabled.",
+      "عزات ابو رياش shared Syntec controller · 1220×3050 mm bed · 12-Tool ATC · Locked Bottom Z0 (Z0.0000 final cut) · Safe Z70 / Park Z120 / Home X0 Y3050 · Verified on S1–S10 (16.5mm Polyboard WHITE): T4 → T6 ATC tool change (no M6), F9000 plunge/drill, F12000 cut, S15000, M5/M30 · T5 (Ø4.9 mm drill, F12000/F9000 matching T6) handles shelf & drawer slide holes · T6 (Ø6 mm) straight-drills Ø6 mm holes.",
     postDialectId: "syntec-e60-atc",
     customConfigured: true,
     controller: "syntec-atc",
@@ -562,7 +608,9 @@ export function createIzzat12ToolPreset(id = IZZAT_MACHINE_PROFILE_ID): MachineT
  * Shared Syntec E60 ATC profile for محمد القرناوي (20-Tool ATC magazine, T2 = 4mm main cut & hole bit).
  */
 export function createQarnawi20ToolPreset(id = QARNAWI_MACHINE_PROFILE_ID): MachineToolProfile {
-  const tools = buildFullCabinet20ToolRack();
+  const tools = buildFullCabinet20ToolRack().map((t) =>
+    t.toolNumber === 6 ? { ...t, feedRate: QARNAWI_T6_FEED_RATE } : t,
+  );
   const primaryCut = tools.find((t) => t.toolNumber === 2)!;
   return {
     id,
@@ -892,7 +940,9 @@ export function findEnabled35mmHingeBoringTool(profile: MachineToolProfile | und
 /**
  * Unified automatic hole bit resolver:
  * - Hinge cup (Ø35mm) -> T15 (or enabled Ø35mm hinge-boring drill)
- * - Holes 4mm–10mm (incl. 4, 4.02, 4.9, 5, 6, 8, 10mm) -> enabled 4mm flat router (T4 / T2)
+ * - Ø6mm holes (both عزات & محمد) -> enabled 6mm flat router (T6 straight drill)
+ * - عزات shelf & drawer slide holes (≤ 5.15mm) -> enabled T5 Ø4.9mm drill (unless explicitly overridden to "t4")
+ * - Other holes 4mm–10mm (incl. 4mm, 1mm rail mark, 8mm, 10mm) -> enabled 4mm flat router (T4 / T2)
  * - Holes > 10mm (non-hinge) -> enabled 6mm flat router
  */
 export function resolveAutoHoleTool(
@@ -900,6 +950,7 @@ export function resolveAutoHoleTool(
   holeDia: number,
   holeKind?: string,
   fallbackCutTool?: MachineToolSlot,
+  izzatShelfDrawerChoice?: ShelfDrawerHoleToolChoice,
 ): MachineToolSlot | undefined {
   if (!profile) return fallbackCutTool;
   const t4 = findEnabled4mmFlatRouter(profile);
@@ -907,6 +958,18 @@ export function resolveAutoHoleTool(
   const t35 = findEnabled35mmHingeBoringTool(profile);
   if (holeKind === "hinge" || Math.abs(holeDia - 35) <= 1) {
     return t35 ?? t4 ?? fallbackCutTool;
+  }
+  if (Math.abs(holeDia - 6) <= 0.1 && t6) {
+    return t6;
+  }
+  if (
+    isIzzatProfile(profile) &&
+    (holeKind === "shelf" || holeKind === "slide") &&
+    holeDia >= 4.75 &&
+    holeDia <= 5.15
+  ) {
+    const izzatT5 = resolveIzzatShelfDrawerHoleTool(profile, holeKind, izzatShelfDrawerChoice);
+    if (izzatT5) return izzatT5;
   }
   if (holeDia <= 10.05) {
     return t4 ?? fallbackCutTool;
@@ -1303,7 +1366,7 @@ export function importToolLibraryJson(jsonText: string): { tools: MachineToolSlo
         spindleSpeed: Number.isFinite(r.spindleSpeed) && Number(r.spindleSpeed) >= 0 ? Number(r.spindleSpeed) : 15000,
         feedRate: r.preserveExactRates && Number.isFinite(r.feedRate) && Number(r.feedRate) > 0
           ? Number(r.feedRate)
-          : Math.max(MIN_CNC_FEED_RATE, Number.isFinite(r.feedRate) && Number(r.feedRate) > 0 ? Number(r.feedRate) : MIN_CNC_FEED_RATE),
+          : Math.max(minFeedRateForTool(r), Number.isFinite(r.feedRate) && Number(r.feedRate) > 0 ? Number(r.feedRate) : minFeedRateForTool(r)),
         plungeRate: r.preserveExactRates && Number.isFinite(r.plungeRate) && Number(r.plungeRate) > 0
           ? Number(r.plungeRate)
           : Math.max(MIN_CNC_PLUNGE_RATE, Number.isFinite(r.plungeRate) && Number(r.plungeRate) > 0 ? Number(r.plungeRate) : MIN_CNC_PLUNGE_RATE),

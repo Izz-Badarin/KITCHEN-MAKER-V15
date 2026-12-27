@@ -168,9 +168,9 @@ function makePart(overrides: Partial<Part>): Part {
   const rb = realSheetBounds(sh);
   const leftGap = S.sheetMargin + rb.minX;
   const bottomGap = S.sheetMargin + rb.minY;
-  assert.ok(Math.abs(leftGap - 20) <= 0.1, `partial sheet shifts left to minEdge+10 = 20mm (got ${leftGap.toFixed(2)})`);
-  assert.ok(Math.abs(bottomGap - 20) <= 0.1, `partial sheet shifts bottom to minEdge+10 = 20mm (got ${bottomGap.toFixed(2)})`);
-  console.log(`PASS 2b: Partial sheet shifted to minEdge+10mm (L=${leftGap.toFixed(2)} B=${bottomGap.toFixed(2)})`);
+  assert.ok(Math.abs(leftGap - 10) <= 0.1, `partial sheet sets left to 10mm when L+R > 65mm (got ${leftGap.toFixed(2)})`);
+  assert.ok(Math.abs(bottomGap - 10) <= 0.1, `partial sheet sets bottom to 10mm when B+T > 65mm (got ${bottomGap.toFixed(2)})`);
+  console.log(`PASS 2b: Partial sheet aligned to 10mm origin margin (L=${leftGap.toFixed(2)} B=${bottomGap.toFixed(2)})`);
 }
 
 // 2c. Multi-sheet run: full sheet 0 (L/R ≤ 30mm) centered, trailing sheet 1 (>30mm) shifted minEdge+10mm
@@ -194,11 +194,11 @@ function makePart(overrides: Partial<Part>): Part {
   const rb1 = realSheetBounds(s1);
   const l1 = S.sheetMargin + rb1.minX;
   const b1 = S.sheetMargin + rb1.minY;
-  assert.ok(Math.abs(l1 - 20) <= 0.1 && Math.abs(b1 - 20) <= 0.1, `trailing partial sheet 1 shifted to minEdge+10mm (L=${l1},B=${b1})`);
+  assert.ok(Math.abs(l1 - 10) <= 0.1 && Math.abs(b1 - 10) <= 0.1, `trailing partial sheet 1 aligned to 10mm (L=${l1},B=${b1})`);
   // Also ensure alignSheetsAfterNest is idempotent and never changes sheet count
   alignSheetsAfterNest(g.sheets, S);
   assert.equal(g.sheets.length, 2);
-  console.log("PASS 2c: Multi-sheet full (L/R ≤ 30mm) centered + trailing partial shifted minEdge+10mm");
+  console.log("PASS 2c: Multi-sheet full (L+R ≤ 65mm) centered + trailing partial aligned to 10mm");
 }
 
 /* ================= 3. GLOBAL NEAREST-HOLE DRILLING ORDER ================= */

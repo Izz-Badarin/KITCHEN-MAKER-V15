@@ -1578,7 +1578,7 @@ const overrideRoundTrip = (async () => {
   const hbDrawerMdfFronts = hbParts.filter((p) => /drawer front/i.test(p.name) && p.material === "mdf");
   const hbAux = hbParts.filter((p) => /Hidden drawer box aux strip/i.test(p.name));
   check("custom hidden box: 2 vertical inner walls (no top/bottom)", hbWalls.length === 2 && hbWalls.every((w) => w.w === 450 && w.h === 900), `${hbWalls.length}`);
-  check("custom hidden box: 2 auxiliary 12mm × length parts in box material", hbAux.length === 2 && hbAux.every((a) => a.w === 12 && a.h === 900 && a.material === "plywood" && a.thickness === S.bodyThk), `${hbAux.length}`);
+  check("custom hidden box: 2 auxiliary 120mm × length parts in box material", hbAux.length === 2 && hbAux.every((a) => a.w === 120 && a.h === 900 && a.material === "plywood" && a.thickness === S.bodyThk), `${hbAux.length}`);
   check("custom hidden box: zero inner top/bottom parts", !hbParts.some((p) => /Hidden drawer box (top|bottom)/i.test(p.name)));
   check("custom hidden box: auto-generates 4 normal drawer boxes (no hidden -50mm, no MDF fronts)",
     hbDrawerSidesQty === 8 && hbDrawerBacks.length === 4 && hbDrawerFronts.length === 4 && hbDrawerBottoms.length === 4 && hbDrawerMdfFronts.length === 0,
@@ -1607,9 +1607,9 @@ const overrideRoundTrip = (async () => {
     const pWalls = presetParts.filter((p) => p.name.includes("Hidden drawer box side"));
     const pFronts = presetParts.filter((p) => /^Drawer box front\b/i.test(p.name));
     const pMdfFronts = presetParts.filter((p) => /drawer front/i.test(p.name) && p.material === "mdf");
-    check(`hidden box ${preset}×: walls ${expectedLen}mm + 2 aux 12×${expectedLen}mm + ${expectedDrw} normal drawers (no MDF fronts)`,
+    check(`hidden box ${preset}×: walls ${expectedLen}mm + 2 aux 120×${expectedLen}mm + ${expectedDrw} normal drawers (no MDF fronts)`,
       pWalls.length === 2 && pWalls.every((w) => w.h === expectedLen) &&
-      pAux.length === 2 && pAux.every((a) => a.w === 12 && a.h === expectedLen && a.material === "plywood") &&
+      pAux.length === 2 && pAux.every((a) => a.w === 120 && a.h === expectedLen && a.material === "plywood") &&
       pFronts.length === expectedDrw && pMdfFronts.length === 0,
       `walls=${pWalls.map((w) => w.h).join(",")} aux=${pAux.map((a) => `${a.w}x${a.h}`).join(",")} fronts=${pFronts.length} mdf=${pMdfFronts.length}`);
   }
@@ -1686,9 +1686,32 @@ const overrideRoundTrip = (async () => {
     const qBotDepth = qBot ? Math.max(qBot.w, qBot.h) : -1;
     const qBotShort = qBot ? Math.min(qBot.w, qBot.h) : -1;
     const qGrooveW = qSide?.grooves.find((g) => g.kind !== "slot")?.width ?? -1;
-    check("محمد القرناوي: drawer side = slide-7mm (443mm), groove 5.85mm wide, +3mm/end overhang",
-      qSideLen === 443 && qSide?.drawerSlideLengthMm === 443 && qSide?.drawerSlideGrooveOverhangMm === 3 && Math.abs(qGrooveW - 5.85) < 1e-6,
+    check("محمد القرناوي: drawer side = slide-7mm (443mm), groove 5.85mm wide, +3.5mm/end overhang",
+      qSideLen === 443 && qSide?.drawerSlideLengthMm === 443 && qSide?.drawerSlideGrooveOverhangMm === 3.5 && Math.abs(qGrooveW - 5.85) < 1e-6,
       `len=${qSideLen} ref=${qSide?.drawerSlideLengthMm} oh=${qSide?.drawerSlideGrooveOverhangMm} gw=${qGrooveW}`);
+    const qSideH = qSide ? (qSideHoriz ? qSide.h : qSide.w) : -1;
+    const iSideH = iSide ? (iSideHoriz ? iSide.h : iSide.w) : -1;
+    const qBoxBack = qParts.find((p) => /^Drawer box back\b/i.test(p.name));
+    const iBoxBack = iParts.find((p) => /^Drawer box back\b/i.test(p.name));
+    const qBackH = qBoxBack ? Math.min(qBoxBack.w, qBoxBack.h) : -1;
+    const iBackH = iBoxBack ? Math.min(iBoxBack.w, iBoxBack.h) : -1;
+    check("محمد القرناوي: drawer box front/back height = sideH - 17.85mm",
+      Math.abs(qBackH - Math.round((qSideH - 17.85) * 10) / 10) < 1e-3,
+      `backH=${qBackH} sideH=${qSideH}`);
+    check("عزات ابو رياش: drawer box front/back height stays sideH - 25mm",
+      Math.abs(iBackH - Math.round((iSideH - 25) * 10) / 10) < 1e-3,
+      `backH=${iBackH} sideH=${iSideH}`);
+    const qCornerHoles = qBoxBack?.holes.filter((h) => h.kind === "fitting") ?? [];
+    const qBackLen = qBoxBack ? Math.max(qBoxBack.w, qBoxBack.h) : -1;
+    const qBackIsHoriz = qBoxBack ? qBoxBack.w >= qBoxBack.h : true;
+    check("محمد القرناوي: drawer back corner blind holes are Ø6mm × 12mm deep @ 7mm inset",
+      qCornerHoles.length === 2 && qCornerHoles.every((h) => {
+        const bottomDist = qBackIsHoriz ? h.y : h.x;
+        const sideDist = qBackIsHoriz ? h.x : h.y;
+        return h.dia === 6 && h.depth === 12 && Math.abs(bottomDist - 7) < 1e-6 &&
+          (Math.abs(sideDist - 7) < 1e-6 || Math.abs(sideDist - (qBackLen - 7)) < 1e-6);
+      }),
+      `holes=${JSON.stringify(qCornerHoles)}`);
     check("محمد القرناوي: drawer bottom depth matches 443mm drawer side",
       qBotDepth === 443 || qBotShort === 443,
       `bot=${qBot?.w}x${qBot?.h}`);
@@ -1716,8 +1739,8 @@ const overrideRoundTrip = (async () => {
     if (qSide && iSide) {
       const qGeom = drawerSlideGrooveGeometry(qSide);
       const iGeom = drawerSlideGrooveGeometry(iSide);
-      check("nesting groove geometry: both methods overhang 3mm/end past cut side (no extra padding at 4.01mm clearance)",
-        !!qGeom && Math.abs(qGeom.overhang - 3) < 1e-6 && !!iGeom && Math.abs(iGeom.overhang - 3) < 1e-6,
+      check("nesting groove geometry: Mohammed overhangs 3.5mm/end, Izzat stays 3mm/end",
+        !!qGeom && Math.abs(qGeom.overhang - 3.5) < 1e-6 && !!iGeom && Math.abs(iGeom.overhang - 3) < 1e-6,
         `q=${qGeom?.overhang} i=${iGeom?.overhang}`);
       const qNewLen = qSideLen + 50;
       const qOv = allParts([drwCab], S_qarnawi, {}, [], {}, {}, {
@@ -1726,8 +1749,8 @@ const overrideRoundTrip = (async () => {
       const qg = qOv?.grooves.find((g) => g.kind !== "slot");
       const qgStart = qg ? (qSideHoriz ? Math.min(qg.x1, qg.x2) : Math.min(qg.y1, qg.y2)) : NaN;
       const qgEnd = qg ? (qSideHoriz ? Math.max(qg.x1, qg.x2) : Math.max(qg.y1, qg.y2)) : NaN;
-      check("محمد القرناوي cut-list slide override: extends groove ±3mm past each end",
-        !!qg && Math.abs(qgStart - (-3)) < 1e-6 && Math.abs(qgEnd - (qNewLen + 3)) < 1e-6,
+      check("محمد القرناوي cut-list slide override: extends groove ±3.5mm past each end",
+        !!qg && Math.abs(qgStart - (-3.5)) < 1e-6 && Math.abs(qgEnd - (qNewLen + 3.5)) < 1e-6,
         `g=[${qgStart},${qgEnd}]`);
       const qSlideHoles = qCarcassL?.holes.filter((h) => h.kind === "slide") ?? [];
       const iSlideHoles = iCarcassL?.holes.filter((h) => h.kind === "slide") ?? [];
@@ -2037,7 +2060,7 @@ const overrideRoundTrip = (async () => {
     h: 700,
     qty: 1,
     band: [0, 0, 0, 0],
-    holes: [{ x: 50, y: 50, dia: 4.9, depth: 12, kind: "shelf" }],
+    holes: [{ x: 50, y: 50, dia: 7, depth: 12, kind: "shelf" }],
     grooves: [],
   };
   const baseProf = createIzzat12ToolPreset();

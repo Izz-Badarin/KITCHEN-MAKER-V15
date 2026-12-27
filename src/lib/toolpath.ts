@@ -329,12 +329,22 @@ export function generateToolpaths(
     profileObj && typeof profileObj.holeDiameterOffsetMm === "number" && Number.isFinite(profileObj.holeDiameterOffsetMm)
       ? Math.max(-0.5, Math.min(0.5, profileObj.holeDiameterOffsetMm))
       : 0;
-  const radius = Math.max(0.1, toolDiameter / 2 + kerfOffsetMm);
+  const use4mmSmallPartsOn6mm = toolOverrides?.use4mmForSmallPartsOn6mmSheet !== false;
+  const profileTool =
+    use4mmSmallPartsOn6mm &&
+    Math.abs(cutTool.diameter - 6) <= 0.1 &&
+    default4mmRouter &&
+    default4mmRouter.toolNumber !== cutTool.toolNumber &&
+    Math.min(part.w, part.h) <= 120
+      ? default4mmRouter
+      : cutTool;
+  const profileToolDiameter = profileTool.diameter;
+  const radius = Math.max(0.1, profileToolDiameter / 2 + kerfOffsetMm);
   const boundary = part.shape === "poly" && part.outline.length >= 3
     ? offsetPolygon(part.outline, radius)
     : rectanglePath(0, 0, part.w, part.h, radius);
   const paths: Toolpath[] = [];
-  if (boundary) paths.push({ id: "part-profile", kind: "profile", stage: "profile", points: boundary, closed: true, toolNumber: cutTool.toolNumber, toolDiameter });
+  if (boundary) paths.push({ id: "part-profile", kind: "profile", stage: "profile", points: boundary, closed: true, toolNumber: profileTool.toolNumber, toolDiameter: profileToolDiameter });
 
   const useAuto4635Rules = Boolean(
     profileObj &&
@@ -366,7 +376,13 @@ export function generateToolpaths(
     const assignedHoleTool =
       holeOverrideTool ??
       (useAuto4635Rules
-        ? resolveAutoHoleTool(profileObj, hole.dia, hole.kind, default4mmRouter ?? cutTool) ?? cutTool
+        ? resolveAutoHoleTool(
+            profileObj,
+            hole.dia,
+            hole.kind,
+            default4mmRouter ?? cutTool,
+            toolOverrides?.shelfDrawerHoleToolChoice,
+          ) ?? cutTool
         : atcTooling
           ? default4mmRouter ?? cutTool
           : drillTool.kind === "drill" && Math.abs(hole.dia - drillTool.diameter) <= 0.1
@@ -375,7 +391,16 @@ export function generateToolpaths(
     const holeDepth = atcTooling && (hole.kind === "shelf" || hole.kind === "slide")
       ? ATC_SHELF_DRAWER_HOLE_DEPTH
       : hole.depth;
-    if (assignedHoleTool.kind === "drill" && Math.abs(hole.dia - assignedHoleTool.diameter) <= 0.1) {
+    const isIzzatT5StraightHole =
+      assignedHoleTool.kind === "drill" &&
+      assignedHoleTool.toolNumber === 5 &&
+      (hole.kind === "shelf" || hole.kind === "slide") &&
+      hole.dia >= 4.75 &&
+      hole.dia <= 5.15 &&
+      Math.abs(assignedHoleTool.diameter - 4.9) <= 0.15;
+    const isExactStraightDrill =
+      Math.abs(hole.dia - assignedHoleTool.diameter) <= 0.1 || isIzzatT5StraightHole;
+    if (isExactStraightDrill) {
       paths.push({
         id: `hole-${index}`,
         kind: "hole",

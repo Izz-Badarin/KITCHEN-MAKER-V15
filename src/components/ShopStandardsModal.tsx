@@ -74,23 +74,23 @@ export function ShopStandardsModal({ open, onClose, settings, activeUserName }: 
         items: [
           {
             label: "Shelf pin holes",
-            izzat: `Ø${settings.holeDiameter} mm × ${settings.shelfPinDepth ?? ATC_SHELF_DRAWER_HOLE_DEPTH} mm blind (via T4 Ø4 mm)`,
-            qarnawi: `Ø${settings.holeDiameter} mm × ${settings.shelfPinDepth ?? ATC_SHELF_DRAWER_HOLE_DEPTH} mm blind`,
+            izzat: `Ø${settings.holeDiameter} mm × ${settings.shelfPinDepth ?? ATC_SHELF_DRAWER_HOLE_DEPTH} mm blind (via T5 Ø4.9 mm drill, F12000 / F9000)`,
+            qarnawi: `Ø${settings.holeDiameter} mm × ${settings.shelfPinDepth ?? ATC_SHELF_DRAWER_HOLE_DEPTH} mm blind (via T2 Ø4 mm)`,
           },
           {
             label: "Drawer slide holes",
-            izzat: `Ø${settings.slideHoleDiameter} mm × ${settings.slideHoleDepth ?? ATC_SHELF_DRAWER_HOLE_DEPTH} mm blind (via T4 Ø4 mm)`,
-            qarnawi: `Ø${settings.slideHoleDiameter} mm × ${settings.slideHoleDepth ?? ATC_SHELF_DRAWER_HOLE_DEPTH} mm blind`,
+            izzat: `Ø${settings.slideHoleDiameter} mm × ${settings.slideHoleDepth ?? ATC_SHELF_DRAWER_HOLE_DEPTH} mm blind (via T5 Ø4.9 mm drill, F12000 / F9000)`,
+            qarnawi: `Ø${settings.slideHoleDiameter} mm × ${settings.slideHoleDepth ?? ATC_SHELF_DRAWER_HOLE_DEPTH} mm blind (via T2 Ø4 mm)`,
           },
           {
             label: "Drawer back corner connectors",
-            izzat: `Ø${settings.drawerCornerHoleDiameter} mm × ${settings.drawerCornerHoleDepth ?? 10} mm blind (${settings.drawerCornerHoleOffset} mm inset)`,
-            qarnawi: `Ø${settings.drawerCornerHoleDiameter} mm × ${settings.drawerCornerHoleDepth ?? 10} mm blind (${settings.drawerCornerHoleOffset} mm inset)`,
+            izzat: `Ø${settings.drawerCornerHoleDiameter} mm × ${settings.drawerCornerHoleDepth ?? 10} mm blind (${settings.drawerCornerHoleOffset} mm inset · straight drill T6 Ø6 mm)`,
+            qarnawi: `Ø${settings.drawerCornerHoleDiameter} mm × ${settings.drawerCornerHoleDepth == null || settings.drawerCornerHoleDepth === 10 ? 12 : settings.drawerCornerHoleDepth} mm blind (${settings.drawerCornerHoleOffset} mm inset · straight drill T6 Ø6 mm)`,
           },
           {
-            label: "Confirmat / dowel carcass",
-            izzat: "Via T4 (Ø4 mm) / T6 (Ø6 mm) per ATC rules",
-            qarnawi: "Direct Ø tool match per ATC rules",
+            label: "Ø6 mm & other holes",
+            izzat: "All Ø6 mm → T6 straight drill; others → T4 (Ø4 mm) / T15 (Ø35 mm)",
+            qarnawi: "All Ø6 mm → T6 straight drill; others → T2 (Ø4 mm) / T15 (Ø35 mm)",
           },
         ],
       },
@@ -115,7 +115,20 @@ export function ShopStandardsModal({ open, onClose, settings, activeUserName }: 
           {
             label: "Drawer bottom groove length",
             izzat: `Cut side length + ${(settings.drawerGrooveOverhangMm ?? 3) * 2} mm (+${settings.drawerGrooveOverhangMm ?? 3} mm each end)`,
-            qarnawi: `Cut side length + ${(settings.drawerGrooveOverhangMm ?? 3) * 2} mm (+${settings.drawerGrooveOverhangMm ?? 3} mm each end)`,
+            qarnawi: (() => {
+              const oh = settings.drawerGrooveOverhangMm == null || settings.drawerGrooveOverhangMm === 3 ? 3.5 : settings.drawerGrooveOverhangMm;
+              return `Cut side length + ${oh * 2} mm (+${oh} mm each end)`;
+            })(),
+          },
+          {
+            label: "Drawer box front & back height",
+            izzat: `Side height − ${settings.drawerFrontBackHeightDeduct} mm`,
+            qarnawi: "Side height − 12 − 5.85 mm (sideH − 17.85 mm)",
+          },
+          {
+            label: "Toe kick default & spare fill",
+            izzat: `${settings.kickHeight} mm default · 115→80 mm spare cascade`,
+            qarnawi: "115 mm default · strictly 115 mm spare strips only",
           },
           {
             label: "Drawer side length rule",
@@ -128,7 +141,7 @@ export function ShopStandardsModal({ open, onClose, settings, activeUserName }: 
             qarnawi:
               settings.drawerSideLengthMode === "slidePlusExtra"
                 ? `Slide + ${settings.drawerSideExtraLengthMm ?? 25} mm`
-                : `Slide − ${settings.drawerBoxDepthFix} mm (groove 5.85 mm)`,
+                : `Slide − ${settings.drawerBoxDepthFix} mm (groove 5.85 mm @ 12 mm)`,
           },
         ],
       },

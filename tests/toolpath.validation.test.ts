@@ -29,7 +29,7 @@ const profile = {
     ? { ...tool, enabled: true, diameter: 4, maxStepDown: 6, feedRate: 1000, plungeRate: 300 }
     : tool.toolNumber === 2
       ? { ...tool, kind: "drill" as const, enabled: true, diameter: 4.9, maxStepDown: 3, feedRate: 1200, plungeRate: 400 }
-      : tool),
+      : { ...tool, enabled: false }),
 };
 
 function fixture(overrides: Partial<Part> = {}): Part {

@@ -13,7 +13,7 @@ import { LabelTemplateDesigner } from "../components/LabelTemplateDesigner";
 import { ParametersPanel } from "../components/ParametersPanel";
 import { ShopStandardsModal } from "../components/ShopStandardsModal";
 import { UpdatesAuditCard } from "../components/UpdatesAuditCard";
-import { ATC_MM_PER_SECOND_TO_MM_PER_MINUTE, ATC_OPERATION_TOOLING_RULES_ID, ATC_T4_CUT_TOOL_NUMBER, ATC_TDB_GROUP_NOTES, ATC_TDB_TOOL_LIBRARY_ID, MIN_CNC_FEED_RATE, MIN_CNC_PLUNGE_RATE, createSyntecAtcProfile } from "../lib/atcTools";
+import { ATC_MM_PER_SECOND_TO_MM_PER_MINUTE, ATC_OPERATION_TOOLING_RULES_ID, ATC_T4_CUT_TOOL_NUMBER, ATC_TDB_GROUP_NOTES, ATC_TDB_TOOL_LIBRARY_ID, MIN_CNC_PLUNGE_RATE, createSyntecAtcProfile, minFeedRateForTool } from "../lib/atcTools";
 import { ARTCAM_TDB_TOOL_LIBRARY_ID, createArtcamTdbProfile, parseArtcamTdb, type ArtcamTdbGroup } from "../lib/artcamTdb";
 import { cncProgramFormatLabel } from "../lib/gcode";
 import { isSpareToeKickFillEnabled, resolveSpareToeKickWidthMm } from "../lib/nesting";
@@ -1397,7 +1397,7 @@ export function SettingsTab({
                             {(() => {
                               const isLinearRate = key === "feedRate" || key === "plungeRate";
                               const displayValue = isLinearRate ? Number((value / ATC_MM_PER_SECOND_TO_MM_PER_MINUTE).toFixed(2)) : value;
-                              const minMmPerMin = key === "feedRate" ? MIN_CNC_FEED_RATE : key === "plungeRate" ? MIN_CNC_PLUNGE_RATE : 0;
+                              const minMmPerMin = key === "feedRate" ? minFeedRateForTool(tool) : key === "plungeRate" ? MIN_CNC_PLUNGE_RATE : 0;
                               const minDisplay = key === "stepOverPercent"
                                 ? 1
                                 : isLinearRate

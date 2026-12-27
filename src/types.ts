@@ -1967,6 +1967,8 @@ export interface CncJobToolOverrides {
   cutToolNumber?: number;
   /** عزات ابو رياش: explicit choice for shelf & drawer slide holes ("ask" | "t4" | "t5"). */
   shelfDrawerHoleToolChoice?: "ask" | "t4" | "t5";
+  /** When cutting a sheet with a 6mm bit, switch parts with shortest side ≤ 120mm to the 4mm flat router (default true). */
+  use4mmForSmallPartsOn6mmSheet?: boolean;
 }
 
 export interface CncSimulationSettings {
@@ -2008,6 +2010,8 @@ export interface CncSimulationSettings {
   cutToolNumber?: number;
   /** عزات ابو رياش: choose T5 (Ø4.9mm drill) or stay with T4 (Ø4mm) for shelf & drawer slide holes */
   shelfDrawerHoleToolChoice?: "ask" | "t4" | "t5";
+  /** When cutting a sheet with a 6mm bit, automatically cut parts with shortest side ≤ 120mm using 4mm (default true). */
+  use4mmForSmallPartsOn6mmSheet?: boolean;
 }
 
 export type WorkOriginSetting = "bottom-left" | "bottom-right" | "top-left" | "top-right";

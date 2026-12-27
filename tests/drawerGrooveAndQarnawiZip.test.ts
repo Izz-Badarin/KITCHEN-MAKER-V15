@@ -280,8 +280,8 @@ const partialNarrowX: Sheet = {
 alignSheetsAfterNest([partialNarrowX], partialSlackS);
 const pL = partialSlackS.sheetMargin + partialNarrowX.placed[0].x;
 const pB = partialSlackS.sheetMargin + partialNarrowX.placed[0].y;
-assert.equal(pL, 20, "X slack >= 10mm retains minEdge + 10mm headroom");
-assert.equal(Math.round(pB * 100) / 100, 14.2, "Y partial slack (4.2mm) is claimed in full for bottom-left margin instead of dropping to 10mm");
+assert.equal(pL, 10, "X total margin (120mm > 65mm) sets left margin to 10mm");
+assert.equal(Math.round(pB * 100) / 100, 12.1, "Y total margin (24.2mm <= 65mm) centers evenly to 12.1mm");
 assert.ok(pB + partialNarrowX.placed[0].h <= partialNarrowX.sheetH - 10 + 1e-4, "Must never push part out of bounds");
 // Unused variable guard
 assert.ok(tightPartialSheet.placed.length === 1);

@@ -4255,6 +4255,9 @@ export const SPARE_TOE_KICK_MIN_LEN_MM = 400;
 export function resolveSpareToeKickWidthsMm(
   S: Pick<Settings, "activeMethodId" | "spareKickWidthMm">,
 ): number[] {
+  if (S.activeMethodId === QARNAWI_SPARE_METHOD_ID) {
+    return [115];
+  }
   const raw = Number(S.spareKickWidthMm);
   if (Number.isFinite(raw) && raw >= 40 && raw <= 300) {
     const cap = Math.round(raw * 10) / 10;
@@ -5335,136 +5338,71 @@ export function isFullSheetForCentering(
  * Rigidly centers a full sheet's part cluster so left≈right and bottom≈top outer
  * margins are as equal as possible without changing part spacing or sheet count.
  */
-function centerFullSheet(sheet: Sheet, S: Settings) {
-  if (!sheet.placed.length) return;
-  const W = sheet.sheetW || S.sheetW;
-  const H = sheet.sheetH || S.sheetH;
-  const baseMargin = S.sheetMargin ?? 0;
-  const cutParams = resolveSheetCutParams(sheet, S);
-  const bitSafe =
-    typeof cutParams.bitMm === "number" && Number.isFinite(cutParams.bitMm) && cutParams.bitMm > 0
-      ? Number((cutParams.bitMm + 0.01).toFixed(2))
-      : 0;
-  const minEdge = effectiveMinEdgeForSheet(sheet, cutParams.marginMm, bitSafe);
-  const minBoundX = minEdge - baseMargin;
-  const minBoundY = minEdge - baseMargin;
-  const maxBoundX = W - minEdge - baseMargin;
-  const maxBoundY = H - minEdge - baseMargin;
-
-  const rb = realSheetBounds(sheet);
-  const curMinX = baseMargin + rb.minX;
-  const curMaxX = baseMargin + rb.maxX;
-  const curMinY = baseMargin + rb.minY;
-  const curMaxY = baseMargin + rb.maxY;
-
-  const minAllowedDx = minEdge - curMinX;
-  const maxAllowedDx = (W - minEdge) - curMaxX;
-  const minAllowedDy = minEdge - curMinY;
-  const maxAllowedDy = (H - minEdge) - curMaxY;
-
-  let dx = 0;
-  if (minAllowedDx <= maxAllowedDx) {
-    const desiredDx = (W - (curMinX + curMaxX)) / 2;
-    dx = Math.max(minAllowedDx, Math.min(maxAllowedDx, desiredDx));
-    dx = Math.max(minAllowedDx, Math.min(maxAllowedDx, Math.round(dx * 100) / 100));
-  }
-  let dy = 0;
-  if (minAllowedDy <= maxAllowedDy) {
-    const desiredDy = (H - (curMinY + curMaxY)) / 2;
-    dy = Math.max(minAllowedDy, Math.min(maxAllowedDy, desiredDy));
-    dy = Math.max(minAllowedDy, Math.min(maxAllowedDy, Math.round(dy * 100) / 100));
-  }
-
-  if (Math.abs(dx) <= 1e-6 && Math.abs(dy) <= 1e-6) return;
-  sheet.placed = sheet.placed.map((p) => ({
-    ...p,
-    x: Math.round((p.x + dx) * 100) / 100,
-    y: Math.round((p.y + dy) * 100) / 100,
-  }));
-  refreshSheetOffcutsInBounds(sheet, dx, dy, minBoundX, minBoundY, maxBoundX, maxBoundY, S.minOffcut);
-}
-
-export const CENTER_MAX_LR_MARGIN_MM = 30;
-
-function shiftSheetToOriginPlusHeadroom(sheet: Sheet, S: Settings) {
-  if (!sheet.placed.length) return;
-  const W = sheet.sheetW || S.sheetW;
-  const H = sheet.sheetH || S.sheetH;
-  const baseMargin = S.sheetMargin ?? 0;
-  const cutParams = resolveSheetCutParams(sheet, S);
-  const bitSafe =
-    typeof cutParams.bitMm === "number" && Number.isFinite(cutParams.bitMm) && cutParams.bitMm > 0
-      ? Number((cutParams.bitMm + 0.01).toFixed(2))
-      : 0;
-  const minEdge = effectiveMinEdgeForSheet(sheet, cutParams.marginMm, bitSafe);
-  const minBoundX = minEdge - baseMargin;
-  const minBoundY = minEdge - baseMargin;
-  const maxBoundX = W - minEdge - baseMargin;
-  const maxBoundY = H - minEdge - baseMargin;
-
-  const rb = realSheetBounds(sheet);
-  const curMinX = baseMargin + rb.minX;
-  const curMaxX = baseMargin + rb.maxX;
-  const curMinY = baseMargin + rb.minY;
-  const curMaxY = baseMargin + rb.maxY;
-  const clusterW = curMaxX - curMinX;
-  const clusterH = curMaxY - curMinY;
-
-  const slackX = W - 2 * minEdge - clusterW;
-  const slackY = H - 2 * minEdge - clusterH;
-  // Claim every available millimeter of slack up to NEST_SHIFT_HEADROOM_MM on each axis independently:
-  // - slack >= 10mm → minEdge + 10mm (preserves large reusable offcuts on partial sheets)
-  // - 0 < slack < 10mm → minEdge + slack (maximizes bottom-left margin instead of dropping to 0)
-  // - slack <= 0 → tight at minEdge (never adds a sheet or overflows bounds)
-  const shiftX = Math.max(0, Math.min(NEST_SHIFT_HEADROOM_MM, Math.floor((slackX + 1e-6) * 100) / 100));
-  const shiftY = Math.max(0, Math.min(NEST_SHIFT_HEADROOM_MM, Math.floor((slackY + 1e-6) * 100) / 100));
-  const targetMinX = minEdge + shiftX;
-  const targetMinY = minEdge + shiftY;
-
-  const minAllowedDx = minEdge - curMinX;
-  const maxAllowedDx = (W - minEdge) - curMaxX;
-  const minAllowedDy = minEdge - curMinY;
-  const maxAllowedDy = (H - minEdge) - curMaxY;
-
-  let dx = 0;
-  if (minAllowedDx <= maxAllowedDx) {
-    dx = Math.max(minAllowedDx, Math.min(maxAllowedDx, Math.round((targetMinX - curMinX) * 100) / 100));
-  }
-  let dy = 0;
-  if (minAllowedDy <= maxAllowedDy) {
-    dy = Math.max(minAllowedDy, Math.min(maxAllowedDy, Math.round((targetMinY - curMinY) * 100) / 100));
-  }
-
-  if (Math.abs(dx) <= 1e-6 && Math.abs(dy) <= 1e-6) return;
-  sheet.placed = sheet.placed.map((p) => ({
-    ...p,
-    x: Math.round((p.x + dx) * 100) / 100,
-    y: Math.round((p.y + dy) * 100) / 100,
-  }));
-  refreshSheetOffcutsInBounds(sheet, dx, dy, minBoundX, minBoundY, maxBoundX, maxBoundY, S.minOffcut);
-}
+export const ALIGN_TOTAL_MARGIN_THRESHOLD_MM = 65;
+export const ALIGN_ORIGIN_MARGIN_MM = 10;
+export const CENTER_MAX_LR_MARGIN_MM = ALIGN_TOTAL_MARGIN_THRESHOLD_MM / 2;
 
 /**
- * Post-nest alignment across ALL materials:
- *  · Centers full sheets ONLY when centered left & right margin is ≤ 30mm.
- *  · When centered left or right margin exceeds 30mm (or on partial sheets),
- *    keeps parts near the origin and shifts +10mm in X & Y (else X-only, else
- *    Y-only, else tight at minEdge) to preserve large reusable offcuts.
+ * Post-nest alignment across ALL materials and EVERY sheet (including partial/last sheets):
+ * Evaluated independently on X (left/right) and Y (bottom/top):
+ *  · If total margin (left + right, or bottom + top) > 65 mm -> place origin-side margin at 10 mm
+ *    (clamped to safe minEdge bounds) so the large remnant stays together on the right/top.
+ *  · If total margin <= 65 mm -> center evenly so left = right (or bottom = top).
  */
 export function alignSheetsAfterNest(sheets: Sheet[], S: Settings) {
-  const total = sheets.length;
-  for (let i = 0; i < total; i++) {
+  for (let i = 0; i < sheets.length; i++) {
     const sheet = sheets[i];
     if (!sheet.placed.length) continue;
     const W = sheet.sheetW || S.sheetW;
+    const H = sheet.sheetH || S.sheetH;
+    const baseMargin = S.sheetMargin ?? 0;
+    const cutParams = resolveSheetCutParams(sheet, S);
+    const bitSafe =
+      typeof cutParams.bitMm === "number" && Number.isFinite(cutParams.bitMm) && cutParams.bitMm > 0
+        ? Number((cutParams.bitMm + 0.01).toFixed(2))
+        : 0;
+    const minEdge = effectiveMinEdgeForSheet(sheet, cutParams.marginMm, bitSafe);
+    const minBoundX = minEdge - baseMargin;
+    const minBoundY = minEdge - baseMargin;
+    const maxBoundX = W - minEdge - baseMargin;
+    const maxBoundY = H - minEdge - baseMargin;
+
     const rb = realSheetBounds(sheet);
-    const clusterW = rb.maxX - rb.minX;
-    const centeredMarginX = (W - clusterW) / 2;
-    if (isFullSheetForCentering(sheet, i, total, S) && centeredMarginX <= CENTER_MAX_LR_MARGIN_MM + 0.01) {
-      centerFullSheet(sheet, S);
-    } else {
-      shiftSheetToOriginPlusHeadroom(sheet, S);
+    const curMinX = baseMargin + rb.minX;
+    const curMaxX = baseMargin + rb.maxX;
+    const curMinY = baseMargin + rb.minY;
+    const curMaxY = baseMargin + rb.maxY;
+    const totalMarginX = W - (curMaxX - curMinX);
+    const totalMarginY = H - (curMaxY - curMinY);
+
+    const minAllowedDx = minEdge - curMinX;
+    const maxAllowedDx = (W - minEdge) - curMaxX;
+    const minAllowedDy = minEdge - curMinY;
+    const maxAllowedDy = (H - minEdge) - curMaxY;
+
+    let dx = 0;
+    if (minAllowedDx <= maxAllowedDx) {
+      const desiredDx = totalMarginX > ALIGN_TOTAL_MARGIN_THRESHOLD_MM + 1e-6
+        ? ALIGN_ORIGIN_MARGIN_MM - curMinX
+        : (W - (curMinX + curMaxX)) / 2;
+      dx = Math.max(minAllowedDx, Math.min(maxAllowedDx, Math.round(desiredDx * 100) / 100));
     }
+
+    let dy = 0;
+    if (minAllowedDy <= maxAllowedDy) {
+      const desiredDy = totalMarginY > ALIGN_TOTAL_MARGIN_THRESHOLD_MM + 1e-6
+        ? ALIGN_ORIGIN_MARGIN_MM - curMinY
+        : (H - (curMinY + curMaxY)) / 2;
+      dy = Math.max(minAllowedDy, Math.min(maxAllowedDy, Math.round(desiredDy * 100) / 100));
+    }
+
+    if (Math.abs(dx) <= 1e-6 && Math.abs(dy) <= 1e-6) continue;
+    sheet.placed = sheet.placed.map((p) => ({
+      ...p,
+      x: Math.round((p.x + dx) * 100) / 100,
+      y: Math.round((p.y + dy) * 100) / 100,
+    }));
+    refreshSheetOffcutsInBounds(sheet, dx, dy, minBoundX, minBoundY, maxBoundX, maxBoundY, S.minOffcut);
   }
 }
 

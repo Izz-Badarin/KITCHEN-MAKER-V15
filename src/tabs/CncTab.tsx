@@ -62,7 +62,7 @@ import {
   type SizeOverrides,
   type SkipNestOverrides,
 } from "../lib/model";
-import { applyManualPlacementsToGroups, auditSheetPlacementsDetailed, canonicalNestableParts, effectiveRotDeg, ensureSheetBitMeta, findPullInsidePosition, isCncPlacementLocked, isSpareToeKickPart, nestingPartsSig, nestingSettingsSig, primeNestCache, resolveSheetCutParams, roundMm2, runNesting, snapFreePlacementPosition, solveManualMoveWithPush, type NestGroup, type NestRunProgress, type PushedNeighborMove, type RotDeg, type Sheet, type SheetPlacementAudit } from "../lib/nesting";
+import { applyManualPlacementsToGroups, auditSheetPlacementsDetailed, canonicalNestableParts, effectiveRotDeg, ensureSheetBitMeta, findPullInsidePosition, isCncPlacementLocked, isSpareToeKickPart, measureSheetMinPartGapMm, nestingPartsSig, nestingSettingsSig, primeNestCache, resolveSheetCutParams, roundMm2, runNesting, snapFreePlacementPosition, solveManualMoveWithPush, type NestGroup, type NestRunProgress, type PushedNeighborMove, type RotDeg, type Sheet, type SheetPlacementAudit } from "../lib/nesting";
 import { buildDrawerGrooveFixPatch } from "../lib/drawerGrooveOrientation";
 import { buildQarnawiCncArchivePath, countSheetsByMaterial, isQarnawiMethod } from "../lib/qarnawiZipLayout";
 import { buildPartTransformPlacement, buildResetSheetMirrorPatch, buildSheetMirrorPatch } from "../lib/sheetMirror";
@@ -100,8 +100,8 @@ import {
   ATC_CLAMP_HOLE_DEFAULT_DEPTH,
   ATC_CLAMP_HOLE_DIAMETER,
   BUILTIN_MACHINE_PRESETS,
-  MIN_CNC_FEED_RATE,
   MIN_CNC_PLUNGE_RATE,
+  minFeedRateForTool,
   applyJobToolingToProfile,
   buildAtcPhaseSummary,
   optimizeAtcOperationSequence,
@@ -1026,13 +1026,16 @@ export function CncTab({
       drawerGrooveToolNumber: settings.cncSimulation.drawerGrooveToolNumber,
       linearGrooveToolNumber: settings.cncSimulation.linearGrooveToolNumber,
       cutToolNumber: settings.cncSimulation.cutToolNumber,
-      shelfDrawerHoleToolChoice: "t4",
+      shelfDrawerHoleToolChoice: settings.cncSimulation.shelfDrawerHoleToolChoice ?? "t5",
+      use4mmForSmallPartsOn6mmSheet: settings.cncSimulation.use4mmForSmallPartsOn6mmSheet !== false,
     }),
     [
       settings.cncSimulation.holeToolNumber,
       settings.cncSimulation.drawerGrooveToolNumber,
       settings.cncSimulation.linearGrooveToolNumber,
       settings.cncSimulation.cutToolNumber,
+      settings.cncSimulation.shelfDrawerHoleToolChoice,
+      settings.cncSimulation.use4mmForSmallPartsOn6mmSheet,
     ],
   );
   const patchCncToolSim = useCallback(
@@ -2437,7 +2440,7 @@ export function CncTab({
       depth: type === "drill-through" ? part.thickness : type === "drill-edge" ? 24 : type === "engrave" ? 1 : 12,
       stepDown: tool?.maxStepDown || 5,
       stepOverPercent: tool?.stepOverPercent || 40,
-      feedRate: Math.max(MIN_CNC_FEED_RATE, tool?.feedRate || 0),
+      feedRate: Math.max(minFeedRateForTool(tool), tool?.feedRate || 0),
       plungeRate: Math.max(MIN_CNC_PLUNGE_RATE, tool?.plungeRate || 0),
       spindleRpm: tool?.spindleSpeed || 15000,
       entryStrategy: type === "pocket" ? "ramp" : "plunge",
@@ -2741,7 +2744,7 @@ export function CncTab({
     if (!picked) return;
     const nextGap = picked.diameter > 0 ? gapForCutBit(picked.diameter) : settings.partClearance;
     const nextMargin = picked.diameter > 0 ? Math.max(settings.sheetMargin, safeMarginForCutBit(picked.diameter)) : settings.sheetMargin;
-    const nextFeed = Math.max(MIN_CNC_FEED_RATE, picked.feedRate || 0);
+    const nextFeed = Math.max(minFeedRateForTool(picked), picked.feedRate || 0);
     const nextPlunge = Math.max(MIN_CNC_PLUNGE_RATE, picked.plungeRate || 0);
     const needsRenest = nextMargin !== settings.sheetMargin || nextGap !== settings.partClearance;
     setAcknowledged(false);
@@ -2780,9 +2783,10 @@ export function CncTab({
 
   const handleQuickActiveToolPatch = (patch: { maxStepDown?: number; feedRate?: number; plungeRate?: number }) => {
     if (!profile) return;
+    const activeToolForPatch = profile.tools.find((t) => t.toolNumber === profile.activeCutToolNumber);
     const clampedPatch = {
       ...patch,
-      ...(patch.feedRate != null ? { feedRate: Math.max(MIN_CNC_FEED_RATE, patch.feedRate) } : {}),
+      ...(patch.feedRate != null ? { feedRate: Math.max(minFeedRateForTool(activeToolForPatch), patch.feedRate) } : {}),
       ...(patch.plungeRate != null ? { plungeRate: Math.max(MIN_CNC_PLUNGE_RATE, patch.plungeRate) } : {}),
     };
     setAcknowledged(false);
@@ -3817,6 +3821,7 @@ export function CncTab({
                     const activeCutTool = resolvedTooling.cutTool ?? profile.tools.find((t) => t.toolNumber === profile.activeCutToolNumber);
                     const curStepDown = activeCutTool?.maxStepDown ?? profile.maxStepDown ?? 10;
                     const curFeed = activeCutTool?.feedRate ?? profile.feedRate ?? 0;
+                    const curMinFeed = minFeedRateForTool(activeCutTool);
                     const stockThk = activeSheet?.thickness ?? settings.bodyThk;
                     const passDepths = computeEqualStepDownDepths(stockThk, curStepDown);
                     const passSize = passDepths.length > 0 ? passDepths[0] : stockThk;
@@ -3951,6 +3956,43 @@ export function CncTab({
                             ))}
                           </select>
                         </label>
+                        <label
+                          className="inline-flex items-center gap-1.5 text-[10px] text-ink-300 cursor-pointer select-none px-1.5 py-0.5 rounded border border-ink-700/60 bg-surface-2/60 hover:border-cyan-500/40"
+                          title="When cutting a sheet with a 6mm bit, parts with shortest side ≤ 120mm automatically switch to the 4mm flat router. Holes and grooves run first, then outer profiles follow arrange-number order (e.g., 6 → 4 → 6). The gap between parts must always exceed the largest bit diameter (> 6mm on 6mm sheets, > 4mm on 4mm sheets)."
+                        >
+                          <input
+                            type="checkbox"
+                            className="accent-cyan-500 h-3 w-3"
+                            checked={settings.cncSimulation.use4mmForSmallPartsOn6mmSheet !== false}
+                            onChange={(e) =>
+                              patchCncToolSim({ use4mmForSmallPartsOn6mmSheet: e.target.checked })
+                            }
+                            aria-label="Cut parts ≤ 120 mm with 4 mm on 6 mm sheets"
+                          />
+                          <span className="whitespace-nowrap">≤120mm → 4mm</span>
+                        </label>
+                        {activeSheet && activeSheet.placed.length >= 2 && (() => {
+                          const minGapMm = measureSheetMinPartGapMm(activeSheet.placed);
+                          const cutDiaMm = resolvedTooling.cutTool?.diameter ?? activeSheetCutParams.bitMm;
+                          if (minGapMm === null) return null;
+                          const gapSafe = minGapMm > cutDiaMm + 1e-6;
+                          return (
+                            <span
+                              className={`inline-flex items-center gap-1 text-[10px] font-mono px-1.5 py-0.5 rounded border whitespace-nowrap ${
+                                gapSafe
+                                  ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                                  : "border-rose-500/60 bg-rose-500/15 text-rose-300 font-semibold"
+                              }`}
+                              title={
+                                gapSafe
+                                  ? `Minimum gap between parts (${minGapMm.toFixed(2)}mm) strictly exceeds Ø${cutDiaMm}mm bit diameter.`
+                                  : `UNSAFE: Minimum gap (${minGapMm.toFixed(2)}mm) must be strictly greater than Ø${cutDiaMm}mm bit diameter so no neighbor part is cut shorter.`
+                              }
+                            >
+                              Gap {minGapMm.toFixed(2)}mm {gapSafe ? ">" : "≤"} Ø{cutDiaMm}mm
+                            </span>
+                          );
+                        })()}
                         {(settings.cncSimulation.holeToolNumber != null ||
                           settings.cncSimulation.drawerGrooveToolNumber != null ||
                           settings.cncSimulation.linearGrooveToolNumber != null ||
@@ -4027,21 +4069,21 @@ export function CncTab({
                             onChange={(e) => setSafeZ(Math.max(1, Number(e.target.value) || 1))}
                           />
                         </label>
-                        <label className="inline-flex items-center gap-1 text-[10px] text-ink-400" title={`Cutting feed rate (mm/min, minimum ${MIN_CNC_FEED_RATE})`}>
+                        <label className="inline-flex items-center gap-1 text-[10px] text-ink-400" title={`Cutting feed rate (mm/min, minimum ${curMinFeed})`}>
                           <span className="whitespace-nowrap">Feed</span>
                           <input
                             type="number"
                             step="100"
-                            min={MIN_CNC_FEED_RATE}
+                            min={curMinFeed}
                             className="inp !w-[58px] !py-0.5 !px-1.5 font-mono text-[10px] tabular-nums text-right"
-                            value={Math.max(MIN_CNC_FEED_RATE, curFeed)}
+                            value={Math.max(curMinFeed, curFeed)}
                             onChange={(e) => {
                               const v = Number(e.target.value);
-                              if (Number.isFinite(v) && v >= MIN_CNC_FEED_RATE) handleQuickActiveToolPatch({ feedRate: v });
+                              if (Number.isFinite(v) && v >= curMinFeed) handleQuickActiveToolPatch({ feedRate: v });
                             }}
                             onBlur={(e) => {
                               const v = Number(e.target.value);
-                              if (!Number.isFinite(v) || v < MIN_CNC_FEED_RATE) handleQuickActiveToolPatch({ feedRate: MIN_CNC_FEED_RATE });
+                              if (!Number.isFinite(v) || v < curMinFeed) handleQuickActiveToolPatch({ feedRate: curMinFeed });
                             }}
                           />
                         </label>
@@ -4864,7 +4906,8 @@ export function CncTab({
                       machineHomeX,
                       machineHomeY,
                       machineParkZ,
-                      shelfDrawerHoleToolChoice: "t4",
+                      shelfDrawerHoleToolChoice: settings.cncSimulation.shelfDrawerHoleToolChoice ?? "t5",
+                      use4mmForSmallPartsOn6mmSheet: settings.cncSimulation.use4mmForSmallPartsOn6mmSheet !== false,
                     },
                   });
                   setBatchExportMessage("Saved CNC defaults.");
@@ -4963,12 +5006,13 @@ export function CncTab({
         open={presetsModalOpen}
         onClose={() => setPresetsModalOpen(false)}
         activeRpm={profile?.spindleSpeed ?? 18000}
-        activeFeed={Math.max(MIN_CNC_FEED_RATE, profile?.feedRate ?? 12000)}
+        activeFeed={Math.max(minFeedRateForTool(profile?.tools.find((t) => t.toolNumber === profile.activeCutToolNumber)), profile?.feedRate ?? 12000)}
         activePlunge={Math.max(MIN_CNC_PLUNGE_RATE, profile?.plungeRate ?? MIN_CNC_PLUNGE_RATE)}
         activeStepDown={profile?.maxStepDown ?? 9}
         onApply={(preset) => {
           if (!profile || !setSettings) return;
-          const nextFeed = Math.max(MIN_CNC_FEED_RATE, preset.feedRate);
+          const activeTool = profile.tools.find((t) => t.toolNumber === profile.activeCutToolNumber);
+          const nextFeed = Math.max(minFeedRateForTool(activeTool), preset.feedRate);
           const nextPlunge = Math.max(MIN_CNC_PLUNGE_RATE, preset.plungeRate);
           const nextProfiles = (settings.machineProfiles ?? []).map((m) =>
             m.id === profile.id

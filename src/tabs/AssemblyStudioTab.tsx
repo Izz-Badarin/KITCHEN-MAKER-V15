@@ -682,7 +682,7 @@ export function AssemblyStudioTab({
     // Rich internal geometry so X-ray & 2D technical drawings read immediately
     [c1, c3].forEach((cab, idx) => {
       cab.hasToeKick = true;
-      cab.kickHeight = 100;
+      cab.kickHeight = 115;
       cab.rows = [
         {
           id: uid(),
@@ -699,7 +699,7 @@ export function AssemblyStudioTab({
       ];
     });
     c2.hasToeKick = true;
-    c2.kickHeight = 100;
+    c2.kickHeight = 115;
     c2.rows = [
       {
         id: uid(),

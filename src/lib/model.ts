@@ -702,7 +702,12 @@ export function drawerBoxDims(
       ? drawer.frontHeight - (drawer.frontHeight >= 250 ? 100 : 80)
       : drawer.frontHeight - drawerSettings.drawerSideHeightDeduct,
   );
-  const fbH = Math.max(drawerSettings.drawerFrontBackMinHeight, sideH - drawerSettings.drawerFrontBackHeightDeduct);
+  const fbH = Math.max(
+    drawerSettings.drawerFrontBackMinHeight,
+    isQarnawi
+      ? sideH - 12 - 5.85
+      : sideH - drawerSettings.drawerFrontBackHeightDeduct,
+  );
   return { slideMm, boxW, boxD, sideH, fbH, backDeduct, profile: prof };
 }
 
@@ -2045,12 +2050,12 @@ function buildColumn(
       band: { left: true },
       note: boxNote,
     });
-    const auxNote = `hidden drawer box aux strip (12×${Math.round(innerBoxH)}mm · ${boxCount} drawer${boxCount > 1 ? "s" : ""})`;
+    const auxNote = `hidden drawer box aux strip (120×${Math.round(innerBoxH)}mm · ${boxCount} drawer${boxCount > 1 ? "s" : ""})`;
     for (let k = 1; k <= 2; k++) {
       mk({
         panelKey: `hidden-box-aux-${k}:${col.id}`,
         name: `Hidden drawer box aux strip ${k}${tag}`,
-        w: 12,
+        w: 120,
         h: innerBoxH,
         material: "plywood",
         thickness: T,
@@ -2618,7 +2623,7 @@ function genStandardDrawer(
 
   // box sides (left + right plywood sliders) — both محمد القرناوي and عزات ابو رياش default to boxD (slideLength − depthFix).
   // Bottom groove runs strictly +6 mm longer than the CUT side length (+3 mm past each end).
-  // محمد القرناوي normal drawers use a 5.85mm groove width.
+  // محمد القرناوي normal drawers use a 5.85mm groove width and +3.5mm overhang/end (+7mm total).
   const cabMethod = cab ? resolveCabinetMethod(cab, S) : null;
   const isQarnawi = cabMethod?.id === QARNAWI_METHOD_ID;
   const sideMode = drawerSettings.drawerSideLengthMode ?? "auto";
@@ -2628,7 +2633,10 @@ function genStandardDrawer(
   const usesSlidePlusExtra = sideMode === "slidePlusExtra";
   const sideLen = usesSlidePlusExtra ? Math.max(40, slideMm + sideExtraMm) : boxD;
   const grooveW = isQarnawi ? 5.85 : drawerSettings.grooveWidth;
-  const slideOverhangMm = resolveNonNegSetting(drawerSettings.drawerGrooveOverhangMm, 3);
+  const rawOverhang = drawerSettings.drawerGrooveOverhangMm;
+  const slideOverhangMm = isQarnawi && (rawOverhang == null || rawOverhang === 3)
+    ? 3.5
+    : resolveNonNegSetting(rawOverhang, isQarnawi ? 3.5 : 3);
   const grooveLen = sideLen + 2 * slideOverhangMm;
   const gInset = -slideOverhangMm;
   const side = mk({
@@ -2658,8 +2666,14 @@ function genStandardDrawer(
     thickness: dt,
     note: `outer width − ${drawerSettings.drawerBoxFrontDeduct} − ${backDeduct}${dr.hidden ? ` − ${drawerSettings.drawerBoxHiddenExtra} (hidden)` : ""}`,
   });
-  // corner connector blind holes (default 6mm × 10mm deep)
-  const cornerHoleDepth = Math.min(dt, resolvePositiveSetting(drawerSettings.drawerCornerHoleDepth, 10));
+  // corner connector blind holes (محمد: Ø6mm × 12mm deep @ 7mm inset; default: 6mm × 10mm deep)
+  const rawCornerDepth = drawerSettings.drawerCornerHoleDepth;
+  const cornerHoleDepth = Math.min(
+    dt,
+    isQarnawi && (rawCornerDepth == null || rawCornerDepth === 10)
+      ? 12
+      : resolvePositiveSetting(rawCornerDepth, isQarnawi ? 12 : 10),
+  );
   back.holes.push({ x: drawerSettings.drawerCornerHoleOffset, y: drawerSettings.drawerCornerHoleOffset, dia: drawerSettings.drawerCornerHoleDiameter, depth: cornerHoleDepth, kind: "fitting" });
   back.holes.push({ x: fbW - drawerSettings.drawerCornerHoleOffset, y: drawerSettings.drawerCornerHoleOffset, dia: drawerSettings.drawerCornerHoleDiameter, depth: cornerHoleDepth, kind: "fitting" });
   mk({

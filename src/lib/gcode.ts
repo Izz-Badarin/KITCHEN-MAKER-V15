@@ -20,6 +20,7 @@ import {
   findEnabledToolByNumber,
 } from "./atcTools";
 import { buildPartMiterToolpaths, resolveMiterVBitTool } from "./miterDesigner";
+import { isNonRectPolygonPart, placedPolyPoints, polygonsMinDistance } from "./polygonNest";
 
 function isWorkshopLockedBottomZProfile(profile: MachineToolProfile): boolean {
   return (
@@ -558,13 +559,29 @@ export function generateCncSheetToolpaths(
     if (path.stage === "profile" || path.kind === "profile") return 4;
     return 1;
   };
-  const partPaths = rawPartPaths.sort((a, b) =>
-    toolPhaseRank(a.path.toolNumber) - toolPhaseRank(b.path.toolNumber) ||
-    a.path.toolNumber - b.path.toolNumber ||
-    stagePriority(a.path) - stagePriority(b.path) ||
-    (partRanks.get(a.partIndex) ?? 0) - (partRanks.get(b.partIndex) ?? 0) ||
-    a.operationIndex - b.operationIndex,
-  ).map(({ path }) => path);
+  const profileToolSet = new Set<number>();
+  for (const item of rawPartPaths) {
+    if (item.path.kind === "profile") profileToolSet.add(item.path.toolNumber);
+  }
+  const hasInterleavedOrSwappedProfiles =
+    toolOverrides?.use4mmForSmallPartsOn6mmSheet !== false &&
+    (profileToolSet.size > 1 || (profileToolSet.size === 1 && !profileToolSet.has(activeCutNum)));
+  const partPaths = rawPartPaths.sort((a, b) => {
+    if (hasInterleavedOrSwappedProfiles) {
+      const aProf = a.path.kind === "profile" ? 1 : 0;
+      const bProf = b.path.kind === "profile" ? 1 : 0;
+      if (aProf !== bProf) return aProf - bProf;
+      if (aProf === 1) {
+        return (partRanks.get(a.partIndex) ?? 0) - (partRanks.get(b.partIndex) ?? 0) ||
+          a.operationIndex - b.operationIndex;
+      }
+    }
+    return toolPhaseRank(a.path.toolNumber) - toolPhaseRank(b.path.toolNumber) ||
+      a.path.toolNumber - b.path.toolNumber ||
+      stagePriority(a.path) - stagePriority(b.path) ||
+      (partRanks.get(a.partIndex) ?? 0) - (partRanks.get(b.partIndex) ?? 0) ||
+      a.operationIndex - b.operationIndex;
+  }).map(({ path }) => path);
 
   const screwHolePaths: Toolpath[] = (screwHoles ?? []).map((hole, index) => ({
     id: `sheet-screw-hole-${index + 1}`,
@@ -944,6 +961,61 @@ export function generateCncSheetProgram(
       const length = pathLength(contourPoints(path));
       if (options.tabCount > 0 && options.tabWidth * options.tabCount >= length) issues.push(`${path.id}: tab width/count exceed the contour length.`);
       if (activeCutTool && options.tabWidth <= activeCutTool.diameter) issues.push(`${path.id}: holding tab width must exceed the ${number(activeCutTool.diameter)}mm cutter diameter.`);
+    }
+  }
+  // Hard safety guard: inter-part gap MUST be strictly greater than the larger profile bit
+  // diameter cutting either neighbor so the outer cut can never clip or shorten an adjacent part.
+  if (sheet.placed.length >= 2) {
+    const profileDiaByPart = new Map<number, number>();
+    for (const path of paths) {
+      if (path.kind !== "profile") continue;
+      const m = /^part-(\d+)-/.exec(path.id);
+      if (!m) continue;
+      const idx = Number(m[1]) - 1;
+      if (Number.isInteger(idx) && idx >= 0 && idx < sheet.placed.length) {
+        profileDiaByPart.set(idx, Math.max(profileDiaByPart.get(idx) ?? 0, path.toolDiameter));
+      }
+    }
+    const polys: ([number, number][] | null)[] = new Array(sheet.placed.length).fill(null);
+    const getPoly = (idx: number): [number, number][] => {
+      let poly = polys[idx];
+      if (!poly) {
+        const pp = sheet.placed[idx];
+        poly = isNonRectPolygonPart(pp.part)
+          ? placedPolyPoints(pp)
+          : [
+              [pp.x, pp.y],
+              [pp.x + pp.w, pp.y],
+              [pp.x + pp.w, pp.y + pp.h],
+              [pp.x, pp.y + pp.h],
+            ];
+        polys[idx] = poly;
+      }
+      return poly;
+    };
+    const defaultDia = activeCutTool?.diameter ?? 0;
+    for (let i = 0; i < sheet.placed.length; i++) {
+      const a = sheet.placed[i];
+      const diaA = profileDiaByPart.get(i) ?? defaultDia;
+      const aPoly = isNonRectPolygonPart(a.part);
+      for (let j = i + 1; j < sheet.placed.length; j++) {
+        const b = sheet.placed[j];
+        const diaB = profileDiaByPart.get(j) ?? defaultDia;
+        const requiredGap = Math.max(diaA, diaB);
+        if (requiredGap <= 0) continue;
+        const dx = Math.max(0, a.x - (b.x + b.w), b.x - (a.x + a.w));
+        const dy = Math.max(0, a.y - (b.y + b.h), b.y - (a.y + a.h));
+        const boxDist = dx > 0 && dy > 0 ? Math.hypot(dx, dy) : Math.max(dx, dy);
+        if (boxDist > requiredGap + 0.001) continue;
+        const dist = aPoly || isNonRectPolygonPart(b.part)
+          ? polygonsMinDistance(getPoly(i), getPoly(j))
+          : boxDist;
+        if (dist <= requiredGap + 1e-6) {
+          issues.push(
+            `Part ${i + 1} (${a.part.name}) & Part ${j + 1} (${b.part.name}): gap ${dist.toFixed(2)}mm must be strictly greater than Ø${number(requiredGap)}mm bit diameter to avoid cutting a neighbor shorter.`,
+          );
+        }
+      }
     }
   }
   if (issues.length) return { program: "", issues: [...new Set(issues)], moves: [] };
@@ -1554,9 +1626,16 @@ function renderProgram(
       const leadPieceNumber = leadOwnerNumber > 0 ? options.pieceNumbersByPartIndex?.[leadOwnerNumber - 1] : null;
       if (leadPieceNumber != null && Number.isFinite(leadPieceNumber)) emitLine(`(PIECE NUMBER: ${leadPieceNumber})`);
 
-      const schedule = isMultiRing
-        ? computeEqualStepDownDepths(groupDepth, stepDown).map((passDepth) => ({ passDepth, useTabs: false }))
-        : buildPassSchedule(singleEntry.subPath, groupDepth, stepDown, options, isArtcamReference, singleEntry.rawSheetPts.length);
+      const isSyntecDirectDrill =
+        isSyntec &&
+        !isMultiRing &&
+        singleEntry.subPath.kind === "hole" &&
+        singleEntry.subPath.radius === 0;
+      const schedule = isSyntecDirectDrill
+        ? [{ passDepth: groupDepth, useTabs: false }]
+        : isMultiRing
+          ? computeEqualStepDownDepths(groupDepth, stepDown).map((passDepth) => ({ passDepth, useTabs: false }))
+          : buildPassSchedule(singleEntry.subPath, groupDepth, stepDown, options, isArtcamReference, singleEntry.rawSheetPts.length);
       const totalPasses = schedule.length;
       const emittedSubComments = new Set<string>([leadPath.id]);
 
@@ -1657,6 +1736,15 @@ function renderProgram(
           }
 
           if (isDirectDrill) {
+            if (isSyntec && lastToolDepth === 0) {
+              const stockTopZ = zCoord(0);
+              const lTopRapid = emitLine(`G0 Z${stockTopZ}`);
+              recordMove(lTopRapid, {
+                kind: "rapid", operationKind: path.kind, operationId: path.id,
+                toolNumber, toolDiameter: path.toolDiameter, passNumber, totalPasses,
+                to: [startSheet[0], startSheet[1], 0], feedRate: rapidRate,
+              });
+            }
             const lPlunge = emitLine(`G1 Z${cutZ} F${plungeFeedStr}`);
             recordMove(lPlunge, {
               kind: "plunge", operationKind: path.kind, operationId: path.id,

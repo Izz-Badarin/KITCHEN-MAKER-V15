@@ -2651,7 +2651,7 @@ function ColumnEditor({
                       />
                     </label>
                     <Chip tone="cyan">
-                      {hbWidth} × {hbHeight} × {hbDepth}mm · {hbCount} drw · + 2× 12×{hbHeight}mm aux
+                      {hbWidth} × {hbHeight} × {hbDepth}mm · {hbCount} drw · + 2× 120×{hbHeight}mm aux
                     </Chip>
                     {hbClamped && (
                       <Chip tone="amber">

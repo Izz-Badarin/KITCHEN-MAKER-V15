@@ -282,14 +282,24 @@ check("Qarnawi spare 115mm toe kicks fill leftover plywood space without adding 
   assert.ok(otherSpares.every((s) => (SPARE_TOE_KICK_WIDTHS_MM as readonly number[]).includes(Math.min(s.w, s.h))), "uses standard 115→80mm cascade for all methods");
   assert.ok(otherSpares.some((s) => Math.min(s.w, s.h) === 115), "starts at largest 115mm for non-Qarnawi methods too");
 
-  // Editable custom strip width overrides method default
+  // Mohammed strictly uses 115mm spare toe kicks even if spareKickWidthMm is set differently
+  const qarnawiStrict = fillQarnawiSpareToeKicks(makeGroup("plywood", 1000, 1180), {
+    ...qarnawiSettings,
+    spareKickWidthMm: 80,
+  });
+  const qarnawiStrictSpares = qarnawiStrict.sheets[0].placed.filter((p) => isSpareToeKickPart(p.part));
+  assert.ok(qarnawiStrictSpares.length >= 1);
+  assert.ok(qarnawiStrictSpares.every((s) => Math.min(s.w, s.h) === 115), "Mohammed spare toe kicks strictly stay 115mm");
+
+  // Editable custom strip width overrides method default on non-Qarnawi methods (e.g. Izzat)
   const customWidth = fillQarnawiSpareToeKicks(makeGroup("plywood", 1000, 1180), {
     ...qarnawiSettings,
+    activeMethodId: "method-izzat-abu-rayash",
     spareKickWidthMm: 80,
   });
   const customSpares = customWidth.sheets[0].placed.filter((p) => isSpareToeKickPart(p.part));
   assert.ok(customSpares.length >= 2);
-  assert.ok(customSpares.every((s) => Math.min(s.w, s.h) === 80), "custom spareKickWidthMm overrides default width");
+  assert.ok(customSpares.every((s) => Math.min(s.w, s.h) === 80), "custom spareKickWidthMm overrides default width for Izzat");
 
   // Explicit general Toggle OFF skips for all methods
   const disabledAll = fillQarnawiSpareToeKicks(makeGroup("plywood", 1000, 1180), {
@@ -607,13 +617,17 @@ check("placedDisplayOutline and placedFeaturePoint match mirrorForDisplay with z
     const gapR = sh.sheetW - (cfg.sheetMargin + rb.maxX);
     const gapB = cfg.sheetMargin + rb.minY;
     const gapT = sh.sheetH - (cfg.sheetMargin + rb.maxY);
-    const centeredMarginX = (sh.sheetW - (rb.maxX - rb.minX)) / 2;
-    if (centeredMarginX <= CENTER_MAX_LR_MARGIN_MM + 0.01) {
-      assert.ok(Math.abs(gapL - gapR) <= 0.5, `${nestFrom}: X margins balanced after spare fill (${gapL} vs ${gapR})`);
-      assert.ok(Math.abs(gapB - gapT) <= 0.5, `${nestFrom}: Y margins balanced after spare fill (${gapB} vs ${gapT})`);
+    const totalX = sh.sheetW - (rb.maxX - rb.minX);
+    const totalY = sh.sheetH - (rb.maxY - rb.minY);
+    if (totalX <= 65 + 0.01) {
+      assert.ok(Math.abs(gapL - gapR) <= 0.5, `${nestFrom}: X margins balanced when L+R <= 65mm (${gapL} vs ${gapR})`);
     } else {
-      assert.ok(gapL >= 13.5 && gapL <= 14.5, `${nestFrom}: >30mm margin skips centering and shifts X to minEdge+10 (${gapL})`);
-      assert.ok(gapB >= 4.0 && gapB <= 14.5, `${nestFrom}: >30mm margin keeps Y at minEdge or minEdge+10 (${gapB})`);
+      assert.ok(Math.abs(gapL - 10) <= 0.5, `${nestFrom}: X margin set to 10mm when L+R > 65mm (${gapL})`);
+    }
+    if (totalY <= 65 + 0.01) {
+      assert.ok(Math.abs(gapB - gapT) <= 0.5, `${nestFrom}: Y margins balanced when B+T <= 65mm (${gapB} vs ${gapT})`);
+    } else {
+      assert.ok(Math.abs(gapB - 10) <= 0.5, `${nestFrom}: Y margin set to 10mm when B+T > 65mm (${gapB})`);
     }
   }
 });
@@ -766,6 +780,10 @@ check("Multi-width spare toe kicks cascade 115 → 110 → 100 → 90 → 80mm f
   );
   assert.deepEqual(
     resolveSpareToeKickWidthsMm({ activeMethodId: QARNAWI_SPARE_METHOD_ID, spareKickWidthMm: 100 }),
+    [115],
+  );
+  assert.deepEqual(
+    resolveSpareToeKickWidthsMm({ activeMethodId: "method-izzat-abu-rayash", spareKickWidthMm: 100 }),
     [100, 90, 80],
   );
   const S = {
@@ -824,8 +842,8 @@ check("Multi-width spare toe kicks cascade 115 → 110 → 100 → 90 → 80mm f
   assert.equal(res.outOfBoundsIndices.size, 0, "cascaded strips must remain within sheet bounds");
 });
 
-check("30mm centering rule: center if L/R ≤ 30mm, else shift +10mm in X+Y → X → Y across all materials", () => {
-  assert.equal(CENTER_MAX_LR_MARGIN_MM, 30);
+check("65mm alignment rule: center if L+R (or B+T) ≤ 65mm, else set left (or bottom) to 10mm on every sheet", () => {
+  assert.equal(CENTER_MAX_LR_MARGIN_MM, 32.5);
   const makeTestSheet = (mat: "plywood" | "mdf" | "back", w: number, h: number, sheetW = 1220, sheetH = 2440): Sheet => ({
     index: 0,
     material: mat,
@@ -844,7 +862,7 @@ check("30mm centering rule: center if L/R ≤ 30mm, else shift +10mm in X+Y → 
   for (const mat of ["plywood", "mdf", "back"] as const) {
     const S = { ...DEFAULT_SETTINGS, sheetW: 1220, sheetH: 2440, sheetMargin: 10, partClearance: 6 };
 
-    // 1) Tight sheet (centered L/R = 25mm ≤ 30mm) → CENTERED
+    // 1) Tight sheet (L+R = 50mm ≤ 65mm, B+T = 50mm ≤ 65mm) → CENTERED on both axes
     const tight = makeTestSheet(mat, 1170, 2390);
     alignSheetsAfterNest([tight], S);
     const tL = S.sheetMargin + tight.placed[0].x;
@@ -853,28 +871,28 @@ check("30mm centering rule: center if L/R ≤ 30mm, else shift +10mm in X+Y → 
     const tT = tight.sheetH - (S.sheetMargin + tight.placed[0].y + tight.placed[0].h);
     assert.ok(Math.abs(tL - tR) <= 0.5 && Math.abs(tB - tT) <= 0.5, `${mat} tight sheet should center (L=${tL}, R=${tR}, B=${tB}, T=${tT})`);
 
-    // 2) Wide margin (centered L/R = 60mm > 30mm), plenty of Y → NOT centered, shifted minEdge+10 in X AND Y
+    // 2) Wide margin (L+R = 120mm > 65mm, B+T = 140mm > 65mm) → left=10mm, bottom=10mm
     const wide = makeTestSheet(mat, 1100, 2300);
     alignSheetsAfterNest([wide], S);
     const wL = S.sheetMargin + wide.placed[0].x;
     const wB = S.sheetMargin + wide.placed[0].y;
-    assert.equal(wL, 20, `${mat} wide sheet must shift +10mm in X (minEdge=10 → 20), got ${wL}`);
-    assert.equal(wB, 20, `${mat} wide sheet must shift +10mm in Y (minEdge=10 → 20), got ${wB}`);
+    assert.equal(wL, 10, `${mat} wide sheet must set left margin to 10mm, got ${wL}`);
+    assert.equal(wB, 10, `${mat} wide sheet must set bottom margin to 10mm, got ${wB}`);
 
-    // 3) Wide X (>30mm), tight Y (slackY = 0) → X-only +10mm, Y stays at minEdge
+    // 3) Wide X (L+R = 120mm > 65mm), tight Y (B+T = 20mm ≤ 65mm) → left=10mm, Y centered (10/10)
     const xOnly = makeTestSheet(mat, 1100, 2420);
     alignSheetsAfterNest([xOnly], S);
-    assert.equal(S.sheetMargin + xOnly.placed[0].x, 20, `${mat} X-only fallback shifts X by +10mm`);
-    assert.equal(S.sheetMargin + xOnly.placed[0].y, 10, `${mat} X-only fallback keeps Y at minEdge`);
+    assert.equal(S.sheetMargin + xOnly.placed[0].x, 10, `${mat} X-only wide sets left to 10mm`);
+    assert.equal(S.sheetMargin + xOnly.placed[0].y, 10, `${mat} Y centered when B+T=20mm`);
   }
 
-  // 4) Single-axis Y-only check (tight X where slackX = 0, large Y offcut → partial sheet)
+  // 4) Single-axis Y-only wide check (L+R = 50mm ≤ 65mm -> centered 25/25; B+T = 1240mm > 65mm -> bottom=10mm)
   const S = { ...DEFAULT_SETTINGS, sheetW: 1220, sheetH: 2440, sheetMargin: 10, partClearance: 6 };
-  const yOnly = makeTestSheet("plywood", 1200, 1200);
-  yOnly.offcuts = [{ x: 0, y: 1200, w: 1200, h: 1200 }];
+  const yOnly = makeTestSheet("plywood", 1170, 1200);
+  yOnly.offcuts = [{ x: 0, y: 1200, w: 1170, h: 1200 }];
   alignSheetsAfterNest([yOnly], S);
-  assert.equal(S.sheetMargin + yOnly.placed[0].x, 10, "Y-only fallback keeps X at minEdge");
-  assert.equal(S.sheetMargin + yOnly.placed[0].y, 20, "Y-only fallback shifts Y by +10mm");
+  assert.equal(S.sheetMargin + yOnly.placed[0].x, 25, "X centers to 25/25 when L+R=50mm <= 65mm");
+  assert.equal(S.sheetMargin + yOnly.placed[0].y, 10, "Y sets bottom to 10mm when B+T=1240mm > 65mm");
 });
 
 async function runAsyncChecks() {
