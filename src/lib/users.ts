@@ -263,7 +263,7 @@ export function applySharedSyntecToMachineProfile(
       toolId: `SYN-T${slotNum}-CUT`,
       name: `T${slotNum} - 4 mm End Mill`,
       kind: "router",
-      toolShape: "slot-drill",
+      toolShape: "end-mill",
       enabled: true,
       diameter: 4,
       cuttingLength: 22,
@@ -273,8 +273,8 @@ export function applySharedSyntecToMachineProfile(
       maxStepDown: 9.5,
       stepOverPercent: 40,
       spindleSpeed: 15000,
-      feedRate: 3600,
-      plungeRate: 2400,
+      feedRate: 6000,
+      plungeRate: 9000,
     };
     tools.push(chosenTool);
     tools.sort((a, b) => a.toolNumber - b.toolNumber);
@@ -285,8 +285,8 @@ export function applySharedSyntecToMachineProfile(
       kind: chosenTool.kind === "drill" ? "router" : chosenTool.kind,
       diameter: chosenTool.diameter > 0 ? chosenTool.diameter : 4,
       spindleSpeed: chosenTool.spindleSpeed > 0 ? chosenTool.spindleSpeed : 15000,
-      feedRate: chosenTool.feedRate > 0 ? chosenTool.feedRate : 3600,
-      plungeRate: chosenTool.plungeRate > 0 ? chosenTool.plungeRate : 2400,
+      feedRate: chosenTool.feedRate > 0 ? chosenTool.feedRate : 6000,
+      plungeRate: chosenTool.plungeRate > 0 ? chosenTool.plungeRate : 9000,
     };
     const idx = tools.findIndex((t) => t.toolNumber === slotNum);
     if (idx >= 0) tools[idx] = chosenTool;

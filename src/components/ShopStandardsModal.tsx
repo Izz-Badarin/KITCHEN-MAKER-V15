@@ -74,12 +74,12 @@ export function ShopStandardsModal({ open, onClose, settings, activeUserName }: 
         items: [
           {
             label: "Shelf pin holes",
-            izzat: `Ø${settings.holeDiameter} mm × ${settings.shelfPinDepth ?? ATC_SHELF_DRAWER_HOLE_DEPTH} mm blind (via T5 Ø4.9 mm drill, F12000 / F9000)`,
+            izzat: `Ø${settings.holeDiameter} mm × ${settings.shelfPinDepth ?? ATC_SHELF_DRAWER_HOLE_DEPTH} mm blind (via T5 Ø4.9 mm drill, F6000 / F9000)`,
             qarnawi: `Ø${settings.holeDiameter} mm × ${settings.shelfPinDepth ?? ATC_SHELF_DRAWER_HOLE_DEPTH} mm blind (via T2 Ø4 mm)`,
           },
           {
             label: "Drawer slide holes",
-            izzat: `Ø${settings.slideHoleDiameter} mm × ${settings.slideHoleDepth ?? ATC_SHELF_DRAWER_HOLE_DEPTH} mm blind (via T5 Ø4.9 mm drill, F12000 / F9000)`,
+            izzat: `Ø${settings.slideHoleDiameter} mm × ${settings.slideHoleDepth ?? ATC_SHELF_DRAWER_HOLE_DEPTH} mm blind (via T5 Ø4.9 mm drill, F6000 / F9000)`,
             qarnawi: `Ø${settings.slideHoleDiameter} mm × ${settings.slideHoleDepth ?? ATC_SHELF_DRAWER_HOLE_DEPTH} mm blind (via T2 Ø4 mm)`,
           },
           {

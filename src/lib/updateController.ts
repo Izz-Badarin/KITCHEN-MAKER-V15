@@ -167,80 +167,92 @@ function startPreparingPoll() {
   }, PREPARING_UPDATE_POLL_MS);
 }
 
+let inFlightCheckPromise: Promise<DesktopReleaseCheckResult | null> | null = null;
+
 export async function checkForAppUpdates(opts?: {
   silent?: boolean;
   clearDismissed?: boolean;
 }): Promise<DesktopReleaseCheckResult | null> {
   ensureBridgeSubscriptions();
   const silent = Boolean(opts?.silent);
-  if (!silent) {
+  if (!silent && snapshot.checkStatus !== "checking") {
     setState({ checkStatus: "checking" });
   }
-  try {
-    const res = await checkGitHubUpdates();
-    if (res.checkedAt) saveLastUpdateCheck(res.checkedAt);
-    const nextStatus = evaluateUpdateStatus(res);
-    setState({
-      result: res,
-      lastChecked: res.checkedAt || snapshot.lastChecked,
-      checkStatus: silent && !res.ok ? snapshot.checkStatus : nextStatus,
-    });
+  if (inFlightCheckPromise) {
+    return inFlightCheckPromise;
+  }
 
-    if (!res.ok) {
-      if (!silent) {
-        emitToast(res.error || "Could not check GitHub for updates.", "err");
+  inFlightCheckPromise = (async () => {
+    try {
+      const res = await checkGitHubUpdates({ force: Boolean(opts?.clearDismissed) });
+      if (res.checkedAt) saveLastUpdateCheck(res.checkedAt);
+      const nextStatus = evaluateUpdateStatus(res);
+      setState({
+        result: res,
+        lastChecked: res.checkedAt || snapshot.lastChecked,
+        checkStatus: silent && !res.ok ? snapshot.checkStatus : nextStatus,
+      });
+
+      if (!res.ok) {
+        if (!silent) {
+          emitToast(res.error || "Could not check GitHub for updates.", "err");
+        }
+        return res;
+      }
+
+      const pending = buildPendingUpdateFromCheck(res);
+      if (nextStatus === "update_available" && pending) {
+        stopPreparingPoll();
+        if (opts?.clearDismissed) clearDismissedGitHubUpdate();
+        const dismissed = !opts?.clearDismissed ? loadDismissedGitHubUpdateKey() : null;
+        if (!dismissed || dismissed !== getPendingUpdateKey(pending)) {
+          savePendingGitHubUpdate(pending);
+        }
+        if (!silent) {
+          emitToast(`Update ready: ${pending.tag}`, "ok");
+        }
+      } else if (nextStatus === "changes_on_main" && pending) {
+        if (opts?.clearDismissed) clearDismissedGitHubUpdate();
+        const dismissed = !opts?.clearDismissed ? loadDismissedGitHubUpdateKey() : null;
+        if (!dismissed || dismissed !== getPendingUpdateKey(pending)) {
+          savePendingGitHubUpdate(pending);
+          startPreparingPoll();
+        } else {
+          stopPreparingPoll();
+        }
+        if (!silent) {
+          emitToast("Preparing the newest update automatically — it will be ready in a few minutes.", "ok");
+        }
+      } else if (nextStatus === "up_to_date") {
+        stopPreparingPoll();
+        clearDismissedGitHubUpdate();
+        savePendingGitHubUpdate(null);
+        if (!silent) {
+          emitToast("You are already on the latest version.", "ok");
+        }
       }
       return res;
+    } catch (err) {
+      const installed = getInstalledVersionInfo();
+      const fallback: DesktopReleaseCheckResult = {
+        ok: false,
+        error: err instanceof Error ? err.message : "Could not check GitHub for updates.",
+        checkedAt: new Date().toISOString(),
+        currentVersion: installed.version,
+        currentCommit: installed.buildCommit,
+        hasRelease: false,
+        recentCommits: [],
+      };
+      if (!silent) {
+        setState({ checkStatus: "error", result: fallback });
+      }
+      return fallback;
+    } finally {
+      inFlightCheckPromise = null;
     }
+  })();
 
-    const pending = buildPendingUpdateFromCheck(res);
-    if (nextStatus === "update_available" && pending) {
-      stopPreparingPoll();
-      if (opts?.clearDismissed) clearDismissedGitHubUpdate();
-      const dismissed = !opts?.clearDismissed ? loadDismissedGitHubUpdateKey() : null;
-      if (!dismissed || dismissed !== getPendingUpdateKey(pending)) {
-        savePendingGitHubUpdate(pending);
-      }
-      if (!silent) {
-        emitToast(`Update ready: ${pending.tag}`, "ok");
-      }
-    } else if (nextStatus === "changes_on_main" && pending) {
-      if (opts?.clearDismissed) clearDismissedGitHubUpdate();
-      const dismissed = !opts?.clearDismissed ? loadDismissedGitHubUpdateKey() : null;
-      if (!dismissed || dismissed !== getPendingUpdateKey(pending)) {
-        savePendingGitHubUpdate(pending);
-        startPreparingPoll();
-      } else {
-        stopPreparingPoll();
-      }
-      if (!silent) {
-        emitToast("Preparing the newest update automatically — it will be ready in a few minutes.", "ok");
-      }
-    } else if (nextStatus === "up_to_date") {
-      stopPreparingPoll();
-      clearDismissedGitHubUpdate();
-      savePendingGitHubUpdate(null);
-      if (!silent) {
-        emitToast("You are already on the latest version.", "ok");
-      }
-    }
-    return res;
-  } catch (err) {
-    const installed = getInstalledVersionInfo();
-    const fallback: DesktopReleaseCheckResult = {
-      ok: false,
-      error: err instanceof Error ? err.message : "Could not check GitHub for updates.",
-      checkedAt: new Date().toISOString(),
-      currentVersion: installed.version,
-      currentCommit: installed.buildCommit,
-      hasRelease: false,
-      recentCommits: [],
-    };
-    if (!silent) {
-      setState({ checkStatus: "error", result: fallback });
-    }
-    return fallback;
-  }
+  return inFlightCheckPromise;
 }
 
 export function openUpdateConfirmPrompt(): void {

@@ -3,6 +3,7 @@ const crypto = require("crypto");
 const fs = require("fs");
 const https = require("https");
 const path = require("path");
+const zlib = require("zlib");
 const { spawn } = require("child_process");
 
 const isDev = !!process.env.ELECTRON_DEV_URL;
@@ -1125,48 +1126,92 @@ function cleanupStaleTempDownloads(updatesDir, keepFileName) {
   }
 }
 
-function httpsGetBuffer(rawUrl, { timeoutMs = 12000, maxRedirects = 5, maxBytes = 2 * 1024 * 1024, followRedirects = true } = {}) {
+function httpsGetBuffer(
+  rawUrl,
+  { timeoutMs = 6000, maxRedirects = 5, maxBytes = 2 * 1024 * 1024, followRedirects = true, ifNoneMatch = "" } = {},
+) {
   return new Promise((resolve, reject) => {
     if (!isAllowedHost(rawUrl, ALLOWED_DOWNLOAD_HOSTS)) {
       reject(new Error(`Blocked disallowed host for URL: ${rawUrl}`));
       return;
     }
-    const req = https.get(
+    let settled = false;
+    let req = null;
+    const finish = (fn, val) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(deadlineTimer);
+      fn(val);
+    };
+    const deadlineTimer = setTimeout(() => {
+      const err = new Error("Timed out connecting to GitHub.");
+      if (req) {
+        try { req.destroy(err); } catch {}
+      }
+      finish(reject, err);
+    }, timeoutMs);
+
+    const headers = {
+      "User-Agent": `CNC-Cabinet-Designer-Pro/${app.getVersion()}`,
+      Accept: "application/vnd.github+json",
+      "Accept-Encoding": "gzip, deflate, br",
+    };
+    if (ifNoneMatch) headers["If-None-Match"] = ifNoneMatch;
+
+    req = https.get(
       rawUrl,
-      {
-        headers: {
-          "User-Agent": `CNC-Cabinet-Designer-Pro/${app.getVersion()}`,
-          Accept: "application/vnd.github+json",
-        },
-        timeout: timeoutMs,
-      },
+      { headers, timeout: timeoutMs },
       (res) => {
         const status = res.statusCode || 0;
         if (followRedirects && status >= 300 && status < 400 && res.headers.location && maxRedirects > 0) {
           res.resume();
           const nextUrl = new URL(res.headers.location, rawUrl).toString();
-          httpsGetBuffer(nextUrl, { timeoutMs, maxRedirects: maxRedirects - 1, maxBytes, followRedirects })
-            .then(resolve)
-            .catch(reject);
+          clearTimeout(deadlineTimer);
+          httpsGetBuffer(nextUrl, { timeoutMs, maxRedirects: maxRedirects - 1, maxBytes, followRedirects, ifNoneMatch })
+            .then((v) => finish(resolve, v))
+            .catch((e) => finish(reject, e));
           return;
+        }
+        if (status === 304) {
+          res.resume();
+          finish(resolve, { status: 304, headers: res.headers || {}, buffer: Buffer.alloc(0) });
+          return;
+        }
+        const encoding = String(res.headers["content-encoding"] || "").toLowerCase();
+        let stream = res;
+        if (encoding === "gzip") {
+          stream = res.pipe(zlib.createGunzip());
+        } else if (encoding === "deflate") {
+          stream = res.pipe(zlib.createInflate());
+        } else if (encoding === "br" && typeof zlib.createBrotliDecompress === "function") {
+          stream = res.pipe(zlib.createBrotliDecompress());
         }
         const chunks = [];
         let received = 0;
-        res.on("data", (chunk) => {
+        stream.on("data", (chunk) => {
           received += chunk.length;
           if (received > maxBytes) {
-            req.destroy(new Error("Response exceeded maximum allowed size."));
+            const err = new Error("Response exceeded maximum allowed size.");
+            try { req.destroy(err); } catch {}
+            finish(reject, err);
             return;
           }
           chunks.push(chunk);
         });
-        res.on("end", () => {
-          resolve({ status, headers: res.headers || {}, buffer: Buffer.concat(chunks) });
+        stream.on("end", () => {
+          finish(resolve, { status, headers: res.headers || {}, buffer: Buffer.concat(chunks) });
+        });
+        stream.on("error", (err) => {
+          finish(reject, err);
         });
       },
     );
-    req.on("timeout", () => req.destroy(new Error("Timed out connecting to GitHub.")));
-    req.on("error", reject);
+    req.on("timeout", () => {
+      const err = new Error("Timed out connecting to GitHub.");
+      try { req.destroy(err); } catch {}
+      finish(reject, err);
+    });
+    req.on("error", (err) => finish(reject, err));
   });
 }
 
@@ -1342,183 +1387,245 @@ function registerUpdateIpcHandlers() {
     return { ok: true };
   });
 
-  ipcMain.handle("cnc:update:check", async () => {
-    const checkedAt = new Date().toISOString();
+  const UPDATE_CHECK_CACHE_TTL_MS = 45 * 1000;
+  let updateCache = null;
+  let releasesEtag = "";
+  let cachedRelease = undefined;
+  let commitsEtag = "";
+  let cachedRecentCommits = [];
+  let activeUpdateCheckPromise = null;
+
+  ipcMain.handle("cnc:update:check", async (_event, opts) => {
+    const force = Boolean(opts && opts.force);
     const currentVersion = app.getVersion();
     const currentCommit = readBuildCommit();
-    const apiBase = `https://api.github.com/repos/${GITHUB_REPO_SLUG}`;
+    if (!force && updateCache && Date.now() - updateCache.checkedAtMs < UPDATE_CHECK_CACHE_TTL_MS) {
+      return {
+        ...updateCache.result,
+        currentVersion,
+        currentCommit,
+      };
+    }
+    if (activeUpdateCheckPromise) {
+      return activeUpdateCheckPromise;
+    }
 
-    try {
-      const [releasesRes, commitsRes] = await Promise.all([
-        httpsGetBuffer(`${apiBase}/releases?per_page=15`).catch(() => ({ status: 0, buffer: Buffer.alloc(0) })),
-        httpsGetBuffer(`${apiBase}/commits?sha=main&per_page=5`).catch(() => ({ status: 0, buffer: Buffer.alloc(0) })),
-      ]);
+    activeUpdateCheckPromise = (async () => {
+      const checkedAt = new Date().toISOString();
+      const apiBase = `https://api.github.com/repos/${GITHUB_REPO_SLUG}`;
 
-      if (releasesRes.status === 0 && commitsRes.status === 0) {
-        return {
-          ok: false,
-          error: "Could not reach GitHub. Check your internet connection or plane mode.",
-          checkedAt,
-          currentVersion,
-          currentCommit,
-          hasRelease: false,
-          recentCommits: [],
-        };
-      }
+      try {
+        const [releasesRes, commitsRes] = await Promise.all([
+          httpsGetBuffer(`${apiBase}/releases?per_page=5`, { timeoutMs: 6000, ifNoneMatch: releasesEtag }).catch(() => ({
+            status: 0,
+            headers: {},
+            buffer: Buffer.alloc(0),
+          })),
+          httpsGetBuffer(`${apiBase}/commits?sha=main&per_page=5`, { timeoutMs: 3500, ifNoneMatch: commitsEtag }).catch(() => ({
+            status: 0,
+            headers: {},
+            buffer: Buffer.alloc(0),
+          })),
+        ]);
 
-      if (releasesRes.status === 403) {
-        const webLatest = await httpsGetBuffer(`${GITHUB_RELEASES_URL}/latest`, { followRedirects: false }).catch(() => null);
-        const location = webLatest?.headers?.location ? String(webLatest.headers.location) : "";
-        const tagMatch = location.match(/\/releases\/tag\/([^/?#]+)/);
-        if (webLatest && webLatest.status >= 300 && webLatest.status < 400 && tagMatch) {
-          const tag = decodeURIComponent(tagMatch[1]);
+        if (releasesRes.status === 0 && commitsRes.status === 0) {
+          if (updateCache) {
+            return { ...updateCache.result, currentVersion, currentCommit };
+          }
           return {
-            ok: true,
+            ok: false,
+            error: "Could not reach GitHub. Check your internet connection or plane mode.",
             checkedAt,
             currentVersion,
             currentCommit,
-            hasRelease: true,
-            release: {
-              tag,
-              version: normalizeVersion(tag),
-              name: `Release ${tag}`,
-              url: `${GITHUB_RELEASES_URL}/tag/${encodeURIComponent(tag)}`,
-              publishedAt: "",
-              body: "GitHub API rate limit reached (HTTP 403). Found the latest release tag — retry in a few minutes to update automatically.",
-              prerelease: /-(alpha|beta|rc|build)/i.test(tag),
-              assets: [],
-            },
+            hasRelease: false,
             recentCommits: [],
           };
         }
 
-        let apiMsg = "";
-        try {
-          const parsed = JSON.parse(releasesRes.buffer.toString("utf8"));
-          if (typeof parsed?.message === "string") apiMsg = parsed.message;
-        } catch {}
-        const remaining = releasesRes.headers?.["x-ratelimit-remaining"];
-        const resetSec = Number(releasesRes.headers?.["x-ratelimit-reset"] || 0);
-        const resetTime = resetSec > 0 ? new Date(resetSec * 1000).toLocaleTimeString() : "";
-        const reason =
-          String(remaining) === "0" || /rate limit/i.test(apiMsg)
-            ? `GitHub API rate limit reached${resetTime ? ` (resets at ${resetTime})` : ""}. Wait a few minutes and try again.`
-            : apiMsg
-              ? `GitHub returned HTTP 403: ${apiMsg}`
-              : `GitHub returned HTTP 403 for ${GITHUB_REPO_SLUG}. If this repo is private or blocked by network policy, check your access settings.`;
-        return {
-          ok: false,
-          error: reason,
-          checkedAt,
-          currentVersion,
-          currentCommit,
-          hasRelease: false,
-          recentCommits: [],
-        };
-      }
-
-      if (releasesRes.status >= 400 && releasesRes.status !== 404 && commitsRes.status >= 400) {
-        return {
-          ok: false,
-          error: `GitHub returned HTTP ${releasesRes.status}.`,
-          checkedAt,
-          currentVersion,
-          currentCommit,
-          hasRelease: false,
-          recentCommits: [],
-        };
-      }
-
-      if (releasesRes.status === 404 && commitsRes.status === 404) {
-        return {
-          ok: false,
-          error: `GitHub returned HTTP 404 for ${GITHUB_REPO_SLUG}. If this repository is private, unauthenticated in-app updates cannot access it.`,
-          checkedAt,
-          currentVersion,
-          currentCommit,
-          hasRelease: false,
-          recentCommits: [],
-        };
-      }
-
-      let release;
-      if (releasesRes.status >= 200 && releasesRes.status < 300) {
-        const parsedReleases = JSON.parse(releasesRes.buffer.toString("utf8"));
-        const list = Array.isArray(parsedReleases) ? parsedReleases : parsedReleases ? [parsedReleases] : [];
-        const nonDraft = list.filter((r) => r && !r.draft);
-        const mapOne = (raw) => {
-          const tag = String(raw.tag_name || "").trim();
-          const body = String(raw.body || "");
-          const assets = (Array.isArray(raw.assets) ? raw.assets : [])
-            .map((a) => ({
-              name: String(a.name || ""),
-              url: String(a.browser_download_url || ""),
-              size: Number(a.size || 0),
-              kind: classifyAsset(a.name),
-            }))
-            .filter((a) => a.name && a.url);
-          const buildCommit = extractBuildCommitFromBody(body, raw.target_commitish);
-          return {
-            tag: tag || `v${currentVersion}`,
-            version: normalizeVersion(tag || currentVersion),
-            name: String(raw.name || tag || "Latest Release"),
-            url: String(raw.html_url || GITHUB_RELEASES_URL),
-            publishedAt: String(raw.published_at || raw.created_at || ""),
-            body,
-            prerelease: Boolean(raw.prerelease),
-            ...(buildCommit ? { buildCommit } : {}),
-            assets,
-          };
-        };
-        const mapped = nonDraft.map(mapOne);
-        const preferredKind = isPortableRuntime() ? "portable" : "setup";
-        release =
-          mapped.find((r) => r.assets.some((a) => a.kind === preferredKind)) ||
-          mapped.find((r) => r.assets.some((a) => a.kind === "setup" || a.kind === "portable")) ||
-          mapped[0];
-      }
-
-      let recentCommits = [];
-      if (commitsRes.status >= 200 && commitsRes.status < 300) {
-        const rawCommits = JSON.parse(commitsRes.buffer.toString("utf8"));
-        if (Array.isArray(rawCommits)) {
-          recentCommits = rawCommits.slice(0, 5).map((c) => {
-            const sha = String(c.sha || "");
-            const msg = String(c.commit?.message || "").trim().split(/\r?\n/)[0] || "(no message)";
+        if (releasesRes.status === 403) {
+          if (updateCache) {
+            return { ...updateCache.result, currentVersion, currentCommit };
+          }
+          const webLatest = await httpsGetBuffer(`${GITHUB_RELEASES_URL}/latest`, {
+            followRedirects: false,
+            timeoutMs: 4000,
+          }).catch(() => null);
+          const location = webLatest?.headers?.location ? String(webLatest.headers.location) : "";
+          const tagMatch = location.match(/\/releases\/tag\/([^/?#]+)/);
+          if (webLatest && webLatest.status >= 300 && webLatest.status < 400 && tagMatch) {
+            const tag = decodeURIComponent(tagMatch[1]);
             return {
-              sha,
-              shortSha: sha.slice(0, 7),
-              message: msg,
-              date: String(c.commit?.author?.date || ""),
-              author: String(c.commit?.author?.name || "Unknown"),
-              url: String(c.html_url || GITHUB_REPO_URL),
+              ok: true,
+              checkedAt,
+              currentVersion,
+              currentCommit,
+              hasRelease: true,
+              release: {
+                tag,
+                version: normalizeVersion(tag),
+                name: `Release ${tag}`,
+                url: `${GITHUB_RELEASES_URL}/tag/${encodeURIComponent(tag)}`,
+                publishedAt: "",
+                body: "GitHub API rate limit reached (HTTP 403). Found the latest release tag — retry in a few minutes to update automatically.",
+                prerelease: /-(alpha|beta|rc|build)/i.test(tag),
+                assets: [],
+              },
+              recentCommits: [],
             };
-          });
-        }
-      }
+          }
 
-      return {
-        ok: true,
-        checkedAt,
-        currentVersion,
-        currentCommit,
-        hasRelease: Boolean(release),
-        release,
-        mainHeadCommit: recentCommits[0],
-        recentCommits,
-      };
-    } catch (err) {
-      logDesktop("WARN", `Update check failed: ${err instanceof Error ? err.message : String(err)}`);
-      return {
-        ok: false,
-        error: err instanceof Error ? err.message : "Update check failed.",
-        checkedAt,
-        currentVersion,
-        currentCommit,
-        hasRelease: false,
-        recentCommits: [],
-      };
-    }
+          let apiMsg = "";
+          try {
+            const parsed = JSON.parse(releasesRes.buffer.toString("utf8"));
+            if (typeof parsed?.message === "string") apiMsg = parsed.message;
+          } catch {}
+          const remaining = releasesRes.headers?.["x-ratelimit-remaining"];
+          const resetSec = Number(releasesRes.headers?.["x-ratelimit-reset"] || 0);
+          const resetTime = resetSec > 0 ? new Date(resetSec * 1000).toLocaleTimeString() : "";
+          const reason =
+            String(remaining) === "0" || /rate limit/i.test(apiMsg)
+              ? `GitHub API rate limit reached${resetTime ? ` (resets at ${resetTime})` : ""}. Wait a few minutes and try again.`
+              : apiMsg
+                ? `GitHub returned HTTP 403: ${apiMsg}`
+                : `GitHub returned HTTP 403 for ${GITHUB_REPO_SLUG}. If this repo is private or blocked by network policy, check your access settings.`;
+          return {
+            ok: false,
+            error: reason,
+            checkedAt,
+            currentVersion,
+            currentCommit,
+            hasRelease: false,
+            recentCommits: [],
+          };
+        }
+
+        if (releasesRes.status >= 400 && releasesRes.status !== 404 && commitsRes.status >= 400) {
+          if (updateCache) {
+            return { ...updateCache.result, currentVersion, currentCommit };
+          }
+          return {
+            ok: false,
+            error: `GitHub returned HTTP ${releasesRes.status}.`,
+            checkedAt,
+            currentVersion,
+            currentCommit,
+            hasRelease: false,
+            recentCommits: [],
+          };
+        }
+
+        if (releasesRes.status === 404 && commitsRes.status === 404) {
+          return {
+            ok: false,
+            error: `GitHub returned HTTP 404 for ${GITHUB_REPO_SLUG}. If this repository is private, unauthenticated in-app updates cannot access it.`,
+            checkedAt,
+            currentVersion,
+            currentCommit,
+            hasRelease: false,
+            recentCommits: [],
+          };
+        }
+
+        let release = cachedRelease;
+        if (releasesRes.status === 304) {
+          if (releasesRes.headers?.etag) releasesEtag = String(releasesRes.headers.etag);
+        } else if (releasesRes.status >= 200 && releasesRes.status < 300) {
+          if (releasesRes.headers?.etag) releasesEtag = String(releasesRes.headers.etag);
+          const parsedReleases = JSON.parse(releasesRes.buffer.toString("utf8"));
+          const list = Array.isArray(parsedReleases) ? parsedReleases : parsedReleases ? [parsedReleases] : [];
+          const nonDraft = list.filter((r) => r && !r.draft);
+          const mapOne = (raw) => {
+            const tag = String(raw.tag_name || "").trim();
+            const bodyFull = String(raw.body || "");
+            const assets = (Array.isArray(raw.assets) ? raw.assets : [])
+              .map((a) => ({
+                name: String(a.name || ""),
+                url: String(a.browser_download_url || ""),
+                size: Number(a.size || 0),
+                kind: classifyAsset(a.name),
+              }))
+              .filter((a) => a.name && a.url);
+            const buildCommit = extractBuildCommitFromBody(bodyFull, raw.target_commitish);
+            return {
+              tag: tag || `v${currentVersion}`,
+              version: normalizeVersion(tag || currentVersion),
+              name: String(raw.name || tag || "Latest Release"),
+              url: String(raw.html_url || GITHUB_RELEASES_URL),
+              publishedAt: String(raw.published_at || raw.created_at || ""),
+              body: bodyFull.slice(0, 4000),
+              prerelease: Boolean(raw.prerelease),
+              ...(buildCommit ? { buildCommit } : {}),
+              assets,
+            };
+          };
+          const mapped = nonDraft.map(mapOne);
+          const preferredKind = isPortableRuntime() ? "portable" : "setup";
+          release =
+            mapped.find((r) => r.assets.some((a) => a.kind === preferredKind)) ||
+            mapped.find((r) => r.assets.some((a) => a.kind === "setup" || a.kind === "portable")) ||
+            mapped[0];
+          cachedRelease = release;
+        } else if (releasesRes.status === 404) {
+          release = undefined;
+          cachedRelease = undefined;
+        }
+
+        let recentCommits = cachedRecentCommits;
+        if (commitsRes.status === 304) {
+          if (commitsRes.headers?.etag) commitsEtag = String(commitsRes.headers.etag);
+        } else if (commitsRes.status >= 200 && commitsRes.status < 300) {
+          if (commitsRes.headers?.etag) commitsEtag = String(commitsRes.headers.etag);
+          const rawCommits = JSON.parse(commitsRes.buffer.toString("utf8"));
+          if (Array.isArray(rawCommits)) {
+            recentCommits = rawCommits.slice(0, 5).map((c) => {
+              const sha = String(c.sha || "");
+              const msg = String(c.commit?.message || "").trim().split(/\r?\n/)[0] || "(no message)";
+              return {
+                sha,
+                shortSha: sha.slice(0, 7),
+                message: msg,
+                date: String(c.commit?.author?.date || ""),
+                author: String(c.commit?.author?.name || "Unknown"),
+                url: String(c.html_url || GITHUB_REPO_URL),
+              };
+            });
+            cachedRecentCommits = recentCommits;
+          }
+        }
+
+        const result = {
+          ok: true,
+          checkedAt,
+          currentVersion,
+          currentCommit,
+          hasRelease: Boolean(release),
+          release,
+          mainHeadCommit: recentCommits[0],
+          recentCommits,
+        };
+        updateCache = { checkedAtMs: Date.now(), result };
+        return result;
+      } catch (err) {
+        logDesktop("WARN", `Update check failed: ${err instanceof Error ? err.message : String(err)}`);
+        if (updateCache) {
+          return { ...updateCache.result, currentVersion, currentCommit };
+        }
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : "Update check failed.",
+          checkedAt,
+          currentVersion,
+          currentCommit,
+          hasRelease: false,
+          recentCommits: [],
+        };
+      } finally {
+        activeUpdateCheckPromise = null;
+      }
+    })();
+
+    return activeUpdateCheckPromise;
   });
 
   ipcMain.handle("cnc:update:cancel", async () => {

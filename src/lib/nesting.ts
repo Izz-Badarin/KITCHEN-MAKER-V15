@@ -5486,14 +5486,14 @@ export function resolveActiveProfileCutTool(
       }
       return (
         compatibleList.find((t) => t.toolNumber === active.activeCutToolNumber) ??
-        compatibleList.find((t) => t.toolShape === "slot-drill") ??
+        compatibleList.find((t) => t.toolShape === "end-mill" || t.toolShape === "slot-drill") ??
         compatibleList[0]
       );
     }
     // For Ø6mm, prefer T6 (for both محمد/Qarnawi and عزات/Izzat, and any rack with T6) before T1.
     return (
       compatibleList.find((t) => t.toolNumber === 6) ??
-      compatibleList.find((t) => t.toolShape === "grooving-cutter") ??
+      compatibleList.find((t) => t.toolShape === "end-mill" || t.toolShape === "grooving-cutter") ??
       compatibleList.find((t) => t.toolShape === "compression" || t.toolShape === "slot-drill") ??
       compatibleList[0]
     );

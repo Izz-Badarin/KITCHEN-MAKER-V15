@@ -513,21 +513,40 @@ export function saveLastUpdateCheck(iso: string): void {
   }
 }
 
-async function fetchJsonWithTimeout(url: string, timeoutMs = 10000): Promise<{ ok: boolean; status: number; data?: unknown; error?: string }> {
+const WEB_UPDATE_CACHE_TTL_MS = 45_000;
+let webUpdateCache: { checkedAtMs: number; result: DesktopReleaseCheckResult } | null = null;
+let webReleasesEtag = "";
+let webCachedRelease: DesktopReleaseCheckResult["release"] | undefined;
+let webCommitsEtag = "";
+let webCachedCommits: DesktopCommitSummary[] = [];
+let webInFlightCheck: Promise<DesktopReleaseCheckResult> | null = null;
+
+async function fetchJsonWithTimeout(
+  url: string,
+  timeoutMs = 5500,
+  opts?: { ifNoneMatch?: string; accept?: string; cache?: RequestCache },
+): Promise<{ ok: boolean; status: number; notModified?: boolean; etag?: string; data?: unknown; error?: string }> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
+    const headers: Record<string, string> = {};
+    if (opts?.accept !== "") headers.Accept = opts?.accept ?? "application/vnd.github+json";
+    if (opts?.ifNoneMatch) headers["If-None-Match"] = opts.ifNoneMatch;
     const res = await fetch(url, {
       method: "GET",
-      headers: { Accept: "application/vnd.github+json" },
+      headers,
       signal: controller.signal,
-      cache: "no-store",
+      cache: opts?.cache ?? "no-cache",
     });
+    if (res.status === 304) {
+      return { ok: true, status: 304, notModified: true, etag: res.headers.get("etag") || opts?.ifNoneMatch || "" };
+    }
     if (!res.ok) {
       let apiMsg = "";
       try {
-        const errJson = (await res.json()) as { message?: string };
+        const errJson = (await res.json()) as { message?: string; error?: string };
         if (typeof errJson?.message === "string") apiMsg = errJson.message;
+        else if (typeof errJson?.error === "string") apiMsg = errJson.error;
       } catch {
         // ignore non-JSON body
       }
@@ -551,7 +570,7 @@ async function fetchJsonWithTimeout(url: string, timeoutMs = 10000): Promise<{ o
       return { ok: false, status: res.status, error: apiMsg ? `GitHub returned HTTP ${res.status}: ${apiMsg}` : `GitHub returned HTTP ${res.status}` };
     }
     const data = await res.json();
-    return { ok: true, status: res.status, data };
+    return { ok: true, status: res.status, etag: res.headers.get("etag") || "", data };
   } catch (err) {
     const msg =
       err instanceof Error && err.name === "AbortError"
@@ -576,15 +595,15 @@ export function mapGitHubReleaseResponse(raw: Record<string, unknown>) {
     })
     .filter((a) => Boolean(a.name && a.url));
 
-  const body = String(raw.body || "");
-  const buildCommit = extractBuildCommitFromReleaseBody(body, typeof raw.target_commitish === "string" ? raw.target_commitish : undefined);
+  const bodyFull = String(raw.body || "");
+  const buildCommit = extractBuildCommitFromReleaseBody(bodyFull, typeof raw.target_commitish === "string" ? raw.target_commitish : undefined);
   return {
     tag: tag || `v${APP_VERSION}`,
     version: normalizeVersion(tag || APP_VERSION),
     name: String(raw.name || tag || "Latest Release"),
     url: String(raw.html_url || GITHUB_RELEASES_URL),
     publishedAt: String(raw.published_at || raw.created_at || ""),
-    body,
+    body: bodyFull.slice(0, 4000),
     prerelease: Boolean(raw.prerelease),
     ...(buildCommit ? { buildCommit } : {}),
     assets,
@@ -613,23 +632,17 @@ export function mapGitHubCommitsResponse(raw: unknown): DesktopCommitSummary[] {
 
 /**
  * GitHub check for browser/PWA environments.
- * Scans recent releases (including prereleases) so build releases are never missed.
+ * Uses the cached server-side proxy when available, with a fast ETag-aware direct GitHub fallback.
  */
-export async function checkGitHubUpdatesWeb(): Promise<DesktopReleaseCheckResult> {
+export async function checkGitHubUpdatesWeb(opts?: { force?: boolean }): Promise<DesktopReleaseCheckResult> {
   const installed = getInstalledVersionInfo();
-  const checkedAt = new Date().toISOString();
-  const apiBase = `https://api.github.com/repos/${GITHUB_REPO_SLUG}`;
+  const force = Boolean(opts?.force);
 
-  const [releasesRes, commitsRes] = await Promise.all([
-    fetchJsonWithTimeout(`${apiBase}/releases?per_page=8`),
-    fetchJsonWithTimeout(`${apiBase}/commits?sha=main&per_page=5`),
-  ]);
-
-  if (!releasesRes.ok && releasesRes.status !== 404 && !commitsRes.ok) {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
     return {
       ok: false,
-      error: releasesRes.error || commitsRes.error || "Unable to reach GitHub.",
-      checkedAt,
+      error: "You are offline. Reconnect to check for updates.",
+      checkedAt: new Date().toISOString(),
       currentVersion: installed.version,
       currentCommit: installed.buildCommit,
       hasRelease: false,
@@ -637,49 +650,141 @@ export async function checkGitHubUpdatesWeb(): Promise<DesktopReleaseCheckResult
     };
   }
 
-  if (releasesRes.status === 404 && commitsRes.status === 404) {
+  if (!force && webUpdateCache && Date.now() - webUpdateCache.checkedAtMs < WEB_UPDATE_CACHE_TTL_MS) {
     return {
-      ok: false,
-      error: `GitHub returned HTTP 404 for ${GITHUB_REPO_SLUG}. If this repository is private, unauthenticated in-app updates cannot access it.`,
-      checkedAt,
+      ...webUpdateCache.result,
       currentVersion: installed.version,
       currentCommit: installed.buildCommit,
-      hasRelease: false,
-      recentCommits: [],
     };
   }
 
-  let release: DesktopReleaseCheckResult["release"] | undefined;
-  if (releasesRes.ok && releasesRes.data) {
-    const list = Array.isArray(releasesRes.data) ? releasesRes.data : [releasesRes.data];
-    const mapped = list
-      .filter((entry) => entry && typeof entry === "object" && !(entry as Record<string, unknown>).draft)
-      .map((entry) => mapGitHubReleaseResponse(entry as Record<string, unknown>));
-    release =
-      mapped.find((r) => r.assets.some((a) => a.kind === "setup" || a.kind === "portable")) ??
-      mapped[0];
+  if (webInFlightCheck) {
+    return webInFlightCheck;
   }
 
-  const recentCommits = commitsRes.ok ? mapGitHubCommitsResponse(commitsRes.data) : [];
+  webInFlightCheck = (async () => {
+    const checkedAt = new Date().toISOString();
 
-  return {
-    ok: true,
-    checkedAt,
-    currentVersion: installed.version,
-    currentCommit: installed.buildCommit,
-    hasRelease: Boolean(release),
-    release,
-    mainHeadCommit: recentCommits[0],
-    recentCommits,
-  };
+    // Fast path: server-side cached proxy (ETag + shared cache + tight timeouts)
+    if (typeof window !== "undefined" && (window.location.protocol === "http:" || window.location.protocol === "https:")) {
+      const proxyUrl = `/api/v1/updates/check${force ? "?force=1" : ""}`;
+      const proxyRes = await fetchJsonWithTimeout(proxyUrl, 6000, { accept: "application/json", cache: "no-store" });
+      if (proxyRes.ok && proxyRes.data && typeof proxyRes.data === "object") {
+        const d = proxyRes.data as Partial<DesktopReleaseCheckResult>;
+        if (d.ok) {
+          const merged: DesktopReleaseCheckResult = {
+            ok: true,
+            checkedAt: d.checkedAt || checkedAt,
+            currentVersion: installed.version,
+            currentCommit: installed.buildCommit,
+            hasRelease: Boolean(d.hasRelease),
+            release: d.release,
+            mainHeadCommit: d.mainHeadCommit,
+            recentCommits: Array.isArray(d.recentCommits) ? d.recentCommits : [],
+          };
+          webUpdateCache = { checkedAtMs: Date.now(), result: merged };
+          return merged;
+        }
+      }
+      // If proxy responded with a definitive GitHub error (e.g. 403 rate limit / 404 private repo), surface it immediately instead of double-hitting GitHub.
+      if (!proxyRes.ok && (proxyRes.status === 403 || proxyRes.status === 429)) {
+        return {
+          ok: false,
+          error: proxyRes.error || "GitHub API rate limit reached.",
+          checkedAt,
+          currentVersion: installed.version,
+          currentCommit: installed.buildCommit,
+          hasRelease: false,
+          recentCommits: [],
+        };
+      }
+    }
+
+    const apiBase = `https://api.github.com/repos/${GITHUB_REPO_SLUG}`;
+    const [releasesRes, commitsRes] = await Promise.all([
+      fetchJsonWithTimeout(`${apiBase}/releases?per_page=5`, 5500, { ifNoneMatch: webReleasesEtag }),
+      fetchJsonWithTimeout(`${apiBase}/commits?sha=main&per_page=5`, 3500, { ifNoneMatch: webCommitsEtag }),
+    ]);
+
+    if (!releasesRes.ok && releasesRes.status !== 404) {
+      if (webUpdateCache) {
+        return { ...webUpdateCache.result, currentVersion: installed.version, currentCommit: installed.buildCommit };
+      }
+      return {
+        ok: false,
+        error: releasesRes.error || commitsRes.error || "Unable to reach GitHub.",
+        checkedAt,
+        currentVersion: installed.version,
+        currentCommit: installed.buildCommit,
+        hasRelease: false,
+        recentCommits: [],
+      };
+    }
+
+    if (releasesRes.status === 404 && commitsRes.status === 404) {
+      return {
+        ok: false,
+        error: `GitHub returned HTTP 404 for ${GITHUB_REPO_SLUG}. If this repository is private, unauthenticated in-app updates cannot access it.`,
+        checkedAt,
+        currentVersion: installed.version,
+        currentCommit: installed.buildCommit,
+        hasRelease: false,
+        recentCommits: [],
+      };
+    }
+
+    let release = webCachedRelease;
+    if (releasesRes.ok && releasesRes.notModified) {
+      if (releasesRes.etag) webReleasesEtag = releasesRes.etag;
+    } else if (releasesRes.ok && releasesRes.data) {
+      if (releasesRes.etag) webReleasesEtag = releasesRes.etag;
+      const list = Array.isArray(releasesRes.data) ? releasesRes.data : [releasesRes.data];
+      const mapped = list
+        .filter((entry) => entry && typeof entry === "object" && !(entry as Record<string, unknown>).draft)
+        .map((entry) => mapGitHubReleaseResponse(entry as Record<string, unknown>));
+      release =
+        mapped.find((r) => r.assets.some((a) => a.kind === "setup" || a.kind === "portable")) ??
+        mapped[0];
+      webCachedRelease = release;
+    } else if (releasesRes.status === 404) {
+      release = undefined;
+      webCachedRelease = undefined;
+    }
+
+    let recentCommits = webCachedCommits;
+    if (commitsRes.ok && commitsRes.notModified) {
+      if (commitsRes.etag) webCommitsEtag = commitsRes.etag;
+    } else if (commitsRes.ok && commitsRes.data) {
+      if (commitsRes.etag) webCommitsEtag = commitsRes.etag;
+      recentCommits = mapGitHubCommitsResponse(commitsRes.data);
+      webCachedCommits = recentCommits;
+    }
+
+    const result: DesktopReleaseCheckResult = {
+      ok: true,
+      checkedAt,
+      currentVersion: installed.version,
+      currentCommit: installed.buildCommit,
+      hasRelease: Boolean(release),
+      release,
+      mainHeadCommit: recentCommits[0],
+      recentCommits,
+    };
+    webUpdateCache = { checkedAtMs: Date.now(), result };
+    return result;
+  })().finally(() => {
+    webInFlightCheck = null;
+  });
+
+  return webInFlightCheck;
 }
 
-export async function checkGitHubUpdates(): Promise<DesktopReleaseCheckResult> {
+export async function checkGitHubUpdates(opts?: { force?: boolean }): Promise<DesktopReleaseCheckResult> {
   const bridge = typeof window !== "undefined" ? window.cncDesktop : undefined;
   if (bridge?.isDesktop && typeof bridge.checkForUpdates === "function") {
-    return bridge.checkForUpdates();
+    return bridge.checkForUpdates(opts);
   }
-  return checkGitHubUpdatesWeb();
+  return checkGitHubUpdatesWeb(opts);
 }
 
 export function openGitHubUrlSafe(url: string): void {

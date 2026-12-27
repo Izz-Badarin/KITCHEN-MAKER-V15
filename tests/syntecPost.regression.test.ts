@@ -714,10 +714,10 @@ const qarnawiFresh = createQarnawi20ToolPreset();
 const izzatT6 = izzatFresh.tools.find((t) => t.toolNumber === 6)!;
 const qarnawiT6 = qarnawiFresh.tools.find((t) => t.toolNumber === 6)!;
 assert.equal(izzatT6.toolId, "TL-06-FLAT6");
-assert.equal(izzatT6.toolShape, "grooving-cutter");
+assert.equal(izzatT6.toolShape, "end-mill");
 assert.equal(izzatT6.diameter, 6);
 assert.equal(qarnawiT6.toolId, "TL-06-FLAT6");
-assert.equal(qarnawiT6.toolShape, "grooving-cutter");
+assert.equal(qarnawiT6.toolShape, "end-mill");
 assert.equal(qarnawiT6.diameter, 6);
 
 // 2. Migration upgrades unmodified TL-06-BALL6 without touching custom-edited T6
@@ -1382,8 +1382,8 @@ const syntec12Paths = generateCncSheetToolpaths(allRulesSheet, syntec12, 6.1, 8)
 const phase12 = buildAtcPhaseSummary(syntec12Paths, syntec12);
 assert.deepEqual(
   phase12.phases.map((p) => p.toolNumber),
-  [4, 5, 7, 6],
-  `12-tool fallback should sequence T4 -> T5 -> T7 -> T6, got: ${phase12.phases.map((p) => `T${p.toolNumber}`).join(" -> ")}`,
+  [5, 7, 4, 6],
+  `Izzat 12-tool Ø6mm sheet should sequence T5 -> T7 -> T4 -> T6, got: ${phase12.phases.map((p) => `T${p.toolNumber}`).join(" -> ")}`,
 );
 
 // 13. Syntec G3 CCW quadrant holes (4–10mm on active 4mm slot drill, Ø35 separate) & closed 4-move drawer-side groove clearing

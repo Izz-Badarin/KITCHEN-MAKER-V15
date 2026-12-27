@@ -244,5 +244,263 @@ export function createApiV1Router(): Router {
     res.json({ widthMm: w, heightMm: h, thicknessMm: thk, toolpaths });
   });
 
+  // Fast cached GitHub update check proxy (ETag + 45s TTL + in-flight dedup + tight timeouts)
+  const GITHUB_REPO_SLUG = "Izz-Badarin/KITCHEN-MAKER-V15";
+  const GITHUB_REPO_URL = `https://github.com/${GITHUB_REPO_SLUG}`;
+  const GITHUB_RELEASES_URL = `${GITHUB_REPO_URL}/releases`;
+  const UPDATE_CACHE_TTL_MS = 45_000;
+
+  type CachedPayload = {
+    checkedAt: string;
+    checkedAtMs: number;
+    hasRelease: boolean;
+    release?: {
+      tag: string;
+      version: string;
+      name: string;
+      url: string;
+      publishedAt: string;
+      body: string;
+      prerelease: boolean;
+      buildCommit?: string;
+      assets: Array<{ name: string; url: string; size: number; kind: "setup" | "portable" | "checksums" | "other" }>;
+    };
+    mainHeadCommit?: { sha: string; shortSha: string; message: string; date: string; author: string; url: string };
+    recentCommits: Array<{ sha: string; shortSha: string; message: string; date: string; author: string; url: string }>;
+  };
+
+  let releasesEtag = "";
+  let cachedReleases: CachedPayload["release"] | undefined;
+  let commitsEtag = "";
+  let cachedCommits: CachedPayload["recentCommits"] = [];
+  let cachedUpdatePayload: CachedPayload | null = null;
+  let inFlightUpdateCheck: Promise<{ ok: true; payload: CachedPayload; cached: boolean } | { ok: false; status: number; error: string }> | null = null;
+
+  const classifyAssetServer = (name: string): "setup" | "portable" | "checksums" | "other" => {
+    const lower = name.toLowerCase();
+    if (lower.includes("sha256") || lower.endsWith(".sha256")) return "checksums";
+    if (lower.endsWith(".exe") && lower.includes("portable")) return "portable";
+    if (lower.endsWith(".exe")) return "setup";
+    return "other";
+  };
+
+  const extractCommitServer = (body: string, targetCommitish?: string): string => {
+    const m = body.match(/\*\*Build Commit\*\*:\s*`([a-f0-9]{7,40})`/i);
+    if (m) return m[1].toLowerCase().slice(0, 12);
+    const tc = String(targetCommitish || "").trim().toLowerCase();
+    return /^[a-f0-9]{7,40}$/.test(tc) ? tc.slice(0, 12) : "";
+  };
+
+  const fetchGithubJson = async (
+    url: string,
+    etag: string,
+    timeoutMs: number,
+  ): Promise<{ ok: boolean; status: number; notModified?: boolean; etag?: string; data?: unknown; error?: string; rateLimitReset?: string }> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    timer.unref?.();
+    try {
+      const headers: Record<string, string> = {
+        Accept: "application/vnd.github+json",
+        "User-Agent": "CNC-Cabinet-Designer-Pro/15.0.0",
+      };
+      if (etag) headers["If-None-Match"] = etag;
+      const response = await fetch(url, { method: "GET", headers, signal: controller.signal });
+      if (response.status === 304) {
+        return { ok: true, status: 304, notModified: true, etag: response.headers.get("etag") || etag };
+      }
+      if (!response.ok) {
+        let apiMsg = "";
+        try {
+          const errBody = (await response.json()) as { message?: string };
+          if (typeof errBody?.message === "string") apiMsg = errBody.message;
+        } catch {
+          // ignore non-json error body
+        }
+        if (response.status === 403 && (response.headers.get("x-ratelimit-remaining") === "0" || /rate limit/i.test(apiMsg))) {
+          const resetSec = Number(response.headers.get("x-ratelimit-reset") || 0);
+          const resetTime = resetSec > 0 ? new Date(resetSec * 1000).toLocaleTimeString() : "";
+          return {
+            ok: false,
+            status: 403,
+            rateLimitReset: resetTime,
+            error: `GitHub API rate limit reached${resetTime ? ` (resets at ${resetTime})` : ""}. Wait a few minutes or open GitHub Releases directly.`,
+          };
+        }
+        return {
+          ok: false,
+          status: response.status,
+          error: apiMsg ? `GitHub returned HTTP ${response.status}: ${apiMsg}` : `GitHub returned HTTP ${response.status}`,
+        };
+      }
+      const data = await response.json();
+      return { ok: true, status: response.status, etag: response.headers.get("etag") || "", data };
+    } catch (err) {
+      return {
+        ok: false,
+        status: 0,
+        error: err instanceof Error && err.name === "AbortError" ? "Timed out connecting to GitHub." : "Could not reach GitHub.",
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  router.get("/updates/check", async (req, res) => {
+    const force = req.query.force === "1" || req.query.force === "true";
+    const now = Date.now();
+    if (!force && cachedUpdatePayload && now - cachedUpdatePayload.checkedAtMs < UPDATE_CACHE_TTL_MS) {
+      res.setHeader("Cache-Control", "no-store");
+      res.json({
+        ok: true,
+        cached: true,
+        checkedAt: cachedUpdatePayload.checkedAt,
+        currentVersion: "15.0.0",
+        currentCommit: "local",
+        hasRelease: cachedUpdatePayload.hasRelease,
+        release: cachedUpdatePayload.release,
+        mainHeadCommit: cachedUpdatePayload.mainHeadCommit,
+        recentCommits: cachedUpdatePayload.recentCommits,
+      });
+      return;
+    }
+
+    if (!inFlightUpdateCheck) {
+      inFlightUpdateCheck = (async () => {
+        const apiBase = `https://api.github.com/repos/${GITHUB_REPO_SLUG}`;
+        const [releasesRes, commitsRes] = await Promise.all([
+          fetchGithubJson(`${apiBase}/releases?per_page=5`, releasesEtag, 5500),
+          fetchGithubJson(`${apiBase}/commits?sha=main&per_page=5`, commitsEtag, 3500),
+        ]);
+
+        if (!releasesRes.ok && releasesRes.status !== 404) {
+          if (cachedUpdatePayload) {
+            return { ok: true as const, payload: cachedUpdatePayload, cached: true };
+          }
+          return { ok: false as const, status: releasesRes.status || 502, error: releasesRes.error || "Unable to reach GitHub." };
+        }
+
+        if (releasesRes.status === 404 && commitsRes.status === 404) {
+          return {
+            ok: false as const,
+            status: 404,
+            error: `GitHub returned HTTP 404 for ${GITHUB_REPO_SLUG}. If this repository is private, unauthenticated in-app updates cannot access it.`,
+          };
+        }
+
+        let release = cachedReleases;
+        if (releasesRes.ok && !releasesRes.notModified && releasesRes.data) {
+          if (releasesRes.etag) releasesEtag = releasesRes.etag;
+          const list = Array.isArray(releasesRes.data) ? releasesRes.data : [releasesRes.data];
+          const mapped = list
+            .filter((entry) => entry && typeof entry === "object" && !(entry as Record<string, unknown>).draft)
+            .map((entry) => {
+              const raw = entry as Record<string, unknown>;
+              const tag = String(raw.tag_name || "").trim();
+              const bodyFull = String(raw.body || "");
+              const rawAssets = Array.isArray(raw.assets) ? raw.assets : [];
+              const assets = rawAssets
+                .map((a) => {
+                  const rec = a as Record<string, unknown>;
+                  const name = String(rec.name || "");
+                  return {
+                    name,
+                    url: String(rec.browser_download_url || ""),
+                    size: Number(rec.size || 0),
+                    kind: classifyAssetServer(name),
+                  };
+                })
+                .filter((a) => Boolean(a.name && a.url));
+              const buildCommit = extractCommitServer(
+                bodyFull,
+                typeof raw.target_commitish === "string" ? raw.target_commitish : undefined,
+              );
+              return {
+                tag: tag || "v15.0.0",
+                version: (tag || "15.0.0").replace(/^v/i, ""),
+                name: String(raw.name || tag || "Latest Release"),
+                url: String(raw.html_url || GITHUB_RELEASES_URL),
+                publishedAt: String(raw.published_at || raw.created_at || ""),
+                body: bodyFull.slice(0, 4000),
+                prerelease: Boolean(raw.prerelease),
+                ...(buildCommit ? { buildCommit } : {}),
+                assets,
+              };
+            });
+          release = mapped.find((r) => r.assets.some((a) => a.kind === "setup" || a.kind === "portable")) ?? mapped[0];
+          cachedReleases = release;
+        } else if (releasesRes.status === 404) {
+          release = undefined;
+          cachedReleases = undefined;
+        }
+
+        let recentCommits = cachedCommits;
+        if (commitsRes.ok && !commitsRes.notModified && Array.isArray(commitsRes.data)) {
+          if (commitsRes.etag) commitsEtag = commitsRes.etag;
+          recentCommits = commitsRes.data.slice(0, 5).map((entry) => {
+            const c = entry as Record<string, unknown>;
+            const commitObj = (c.commit as Record<string, unknown> | undefined) ?? {};
+            const authorObj = (commitObj.author as Record<string, unknown> | undefined) ?? {};
+            const sha = String(c.sha || "");
+            const msg = String(commitObj.message || "").trim().split(/\r?\n/)[0] || "(no commit message)";
+            return {
+              sha,
+              shortSha: sha.slice(0, 7),
+              message: msg,
+              date: String(authorObj.date || ""),
+              author: String(authorObj.name || "Unknown"),
+              url: String(c.html_url || GITHUB_REPO_URL),
+            };
+          });
+          cachedCommits = recentCommits;
+        }
+
+        const checkedAt = new Date().toISOString();
+        const payload: CachedPayload = {
+          checkedAt,
+          checkedAtMs: Date.now(),
+          hasRelease: Boolean(release),
+          release,
+          mainHeadCommit: recentCommits[0],
+          recentCommits,
+        };
+        cachedUpdatePayload = payload;
+        return {
+          ok: true as const,
+          payload,
+          cached: Boolean(releasesRes.notModified && (commitsRes.notModified || !commitsRes.ok)),
+        };
+      })().finally(() => {
+        inFlightUpdateCheck = null;
+      });
+    }
+
+    const result = await inFlightUpdateCheck;
+    res.setHeader("Cache-Control", "no-store");
+    if (!result.ok) {
+      res.status(result.status >= 400 && result.status < 600 ? result.status : 502).json({
+        ok: false,
+        error: result.error,
+        checkedAt: new Date().toISOString(),
+        currentVersion: "15.0.0",
+        currentCommit: "local",
+        hasRelease: false,
+        recentCommits: [],
+      });
+      return;
+    }
+    res.json({
+      ok: true,
+      cached: result.cached,
+      checkedAt: result.payload.checkedAt,
+      currentVersion: "15.0.0",
+      currentCommit: "local",
+      hasRelease: result.payload.hasRelease,
+      release: result.payload.release,
+      mainHeadCommit: result.payload.mainHeadCommit,
+      recentCommits: result.payload.recentCommits,
+    });
+  });
+
   return router;
 }

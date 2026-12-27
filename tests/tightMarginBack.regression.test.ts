@@ -1073,7 +1073,7 @@ async function testMinSheetFallback() {
     const t4 = izzatPreset.tools.find((t) => t.toolNumber === 4)!;
     assert.equal(t1.diameter, 3, "Izzat T1 must be Ø3mm");
     assert.equal(t1.feedRate, 6000, "Izzat T1 cut feed must be F6000");
-    assert.equal(t1.plungeRate, 6000, "Izzat T1 plunge feed must be F6000");
+    assert.equal(t1.plungeRate, 9000, "Izzat T1 plunge feed must be F9000");
     assert.equal(t1.enabled, true);
     assert.equal(t4.diameter, 4, "Izzat T4 must stay Ø4mm");
     assert.equal(t4.feedRate, 6000, "Izzat T4 cut feed must stay unchanged (DEFAULT_4MM_FEED_RATE = F6000)");
@@ -1105,7 +1105,7 @@ async function testMinSheetFallback() {
     const migratedT1 = migratedSettings.machineProfiles[0].tools.find((t) => t.toolNumber === 1)!;
     assert.equal(migratedT1.diameter, 3, "Legacy placeholder Izzat T1 must auto-migrate to Ø3mm");
     assert.equal(migratedT1.feedRate, 6000);
-    assert.equal(migratedT1.plungeRate, 6000);
+    assert.equal(migratedT1.plungeRate, 9000);
 
     // Custom user-edited T1 is preserved after migration flag is set
     const customIzzat = {

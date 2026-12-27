@@ -695,7 +695,7 @@ const migratedArtcam = migrateSettings({
 assert.equal(migratedArtcam.machineProfiles[0].controller, "syntec-atc", "legacy post profiles migrate to the only supported Syntec output");
 assert.equal(migratedArtcam.machineProfiles[0].tools[2].name, "T3 End Mill 12.7 mm", "migrated profiles use the supplied ATC TDB slot names");
 assert.equal(migratedArtcam.machineProfiles[0].tools[3].kind, "router", "migrated profiles do not fabricate a non-TDB drill slot");
-assert.equal(migratedArtcam.machineProfiles[0].tools[3].feedRate, 9000, "legacy tool feed migrates to updated rate");
+assert.equal(migratedArtcam.machineProfiles[0].tools[3].feedRate, 6000, "legacy Ø4mm tool feed migrates to F6000");
 assert.equal(migratedSyntec.machineProfiles[0].toolLibraryId, "atc-tools-tdb-v2", "migration marks the Syntec profile as sourced from the corrected TDB library");
 assert.equal(migratedSyntec.machineProfiles[0].activeDrillToolNumber, 0, "migration does not assign the T5 5mm end mill as an Ø10 clamp drill");
 assert.equal(migratedSyntec.machineProfiles[0].operationToolingId, ATC_OPERATION_TOOLING_RULES_ID, "migration records the current operation-tooling map");
@@ -760,7 +760,7 @@ const repairedAtcProfile = migrateSettings({
 assert.equal(repairedAtcProfile.tools[8].sourceStepOverMm, 0.667, "migration restores T9's source stepover from the supplied TDB");
 assert.equal(repairedAtcProfile.tools[0].feedRate, 0, "unassigned tool slots remain empty rather than acquiring guessed TDB values");
 assert.equal(repairedAtcProfile.tools[3].maxStepDown, 0, "migration does not retain an unsupported step-down value");
-assert.equal(repairedAtcProfile.tools[3].feedRate, 9000, "migration applies the updated T4 feed rate");
+assert.equal(repairedAtcProfile.tools[3].feedRate, 6000, "migration applies the updated Ø4mm T4 feed rate");
 assert.equal(repairedAtcProfile.tools[3].plungeRate, 9000, "migration applies the updated T4 plunge rate");
 assert.equal(repairedAtcProfile.tools[3].stepOverPercent, 40, "migration initializes T4 stepover from its source value");
 assert.equal(repairedAtcProfile.spindleSpeed, 15000, "migration applies the reference spindle speed to older tool profiles");

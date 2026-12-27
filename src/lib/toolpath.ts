@@ -10,6 +10,7 @@ import {
   findEnabled4mmFlatRouter,
   findEnabled6mmFlatRouter,
   findEnabledToolByNumber,
+  isIzzatProfile,
   resolveAutoCutoutTool,
   resolveAutoGrooveTool,
   resolveAutoHoleTool,
@@ -329,7 +330,9 @@ export function generateToolpaths(
     profileObj && typeof profileObj.holeDiameterOffsetMm === "number" && Number.isFinite(profileObj.holeDiameterOffsetMm)
       ? Math.max(-0.5, Math.min(0.5, profileObj.holeDiameterOffsetMm))
       : 0;
-  const use4mmSmallPartsOn6mm = toolOverrides?.use4mmForSmallPartsOn6mmSheet !== false;
+  const use4mmSmallPartsOn6mm =
+    toolOverrides?.use4mmForSmallPartsOn6mmSheet !== false &&
+    !isIzzatProfile(profileObj);
   const profileTool =
     use4mmSmallPartsOn6mm &&
     Math.abs(cutTool.diameter - 6) <= 0.1 &&
@@ -495,8 +498,8 @@ export function generateToolpaths(
             : (profileObj.tools
                 .filter((tool) => tool.enabled && tool.kind === "router" && tool.diameter > 0 && tool.diameter <= groove.width + 0.01)
                 .sort((a, b) => {
-                  const aPref = a.toolShape === "grooving-cutter" ? 1 : 0;
-                  const bPref = b.toolShape === "grooving-cutter" ? 1 : 0;
+                  const aPref = a.toolShape === "end-mill" || a.toolShape === "grooving-cutter" ? 1 : 0;
+                  const bPref = b.toolShape === "end-mill" || b.toolShape === "grooving-cutter" ? 1 : 0;
                   if (aPref !== bPref) return bPref - aPref;
                   return b.diameter - a.diameter;
                 })[0] ?? default4mmRouter ?? cutTool);
@@ -510,8 +513,8 @@ export function generateToolpaths(
         const fittingRouters = profileObj.tools
           .filter((tool) => tool.enabled && tool.kind === "router" && tool.diameter > 0 && tool.diameter <= groove.width + 0.01)
           .sort((a, b) => {
-            const aPref = a.toolShape === "grooving-cutter" ? 1 : 0;
-            const bPref = b.toolShape === "grooving-cutter" ? 1 : 0;
+            const aPref = a.toolShape === "end-mill" || a.toolShape === "grooving-cutter" ? 1 : 0;
+            const bPref = b.toolShape === "end-mill" || b.toolShape === "grooving-cutter" ? 1 : 0;
             if (aPref !== bPref) return bPref - aPref;
             return b.diameter - a.diameter;
           });

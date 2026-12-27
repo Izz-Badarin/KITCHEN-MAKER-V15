@@ -440,7 +440,7 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
           ) {
             return createFlat6mmT6Slot();
           }
-          // Safe migration: restore active Izzat T5 Ø4.9mm drill (matching T6 feeds/plunges) for shelf & drawer slide holes.
+          // Safe migration: restore active Izzat T5 Ø4.9mm drill (F6000 / plunge F9000) for shelf & drawer slide holes.
           // Preserve custom user-edited T5 tools.
           if (
             profile.id === IZZAT_MACHINE_PROFILE_ID &&
@@ -849,17 +849,18 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
     if (!profile.feed6mm12000PlungeAll9000MigratedV1) {
       profile.tools = profile.tools.map((tool) => {
         if (tool.diameter <= 0 || tool.preserveExactRates) return tool;
-        if (profile.id === IZZAT_MACHINE_PROFILE_ID && tool.toolNumber === 1 && Math.abs(tool.diameter - 3) <= 0.15) {
-          return tool;
-        }
+        const is3mm = Math.abs(tool.diameter - 3) <= 0.15;
+        const is4mm = Math.abs(tool.diameter - 4) <= 0.1;
+        const is49mm = Math.abs(tool.diameter - 4.9) <= 0.15;
         const is6mm = Math.abs(tool.diameter - 6) <= 0.1;
-        const target6mmFeed =
-          profile.id === QARNAWI_MACHINE_PROFILE_ID && tool.toolNumber === 6
-            ? QARNAWI_T6_FEED_RATE
-            : DEFAULT_6MM_FEED_RATE;
+        const targetFeed = is6mm
+          ? DEFAULT_6MM_FEED_RATE
+          : is3mm || is4mm || is49mm
+            ? DEFAULT_4MM_FEED_RATE
+            : (tool.feedRate > 0 ? tool.feedRate : minFeedRateForTool(tool));
         return {
           ...tool,
-          feedRate: is6mm ? target6mmFeed : (tool.feedRate > 0 ? tool.feedRate : minFeedRateForTool(tool)),
+          feedRate: targetFeed,
           plungeRate: MIN_CNC_PLUNGE_RATE,
         };
       });
@@ -913,6 +914,76 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
       });
       profile.izzatT1Back3mmMigratedV1 = true;
     }
+
+    // Ensure built-in Ø3mm/Ø4mm/Ø6mm router bits use end-mill shape (while Ø4.9mm stays drill).
+    profile.tools = profile.tools.map((tool) => {
+      if (
+        tool.kind === "router" &&
+        tool.toolShape === "slot-drill" &&
+        Math.abs(tool.diameter - 4) <= 0.1 &&
+        (tool.toolId === "TL-04-SLOT4" || tool.toolId === "TL-02-SLOT4" || tool.toolId === "SYN-T4-SLOT4")
+      ) {
+        return {
+          ...tool,
+          toolShape: "end-mill",
+          name: tool.name === "4.000 mm dia. slot drill" ? `T${tool.toolNumber} End Mill Ø4mm` : tool.name,
+        };
+      }
+      if (
+        tool.kind === "router" &&
+        tool.toolShape === "grooving-cutter" &&
+        Math.abs(tool.diameter - 6) <= 0.1 &&
+        (tool.toolId === "TL-06-FLAT6" || tool.toolId === "SYN-T6-GROOVE6")
+      ) {
+        return {
+          ...tool,
+          toolShape: "end-mill",
+          name:
+            tool.name === "T6 Flat Router Ø6mm" || tool.name === "T6 - 6 mm Groove Cutter"
+              ? `T${tool.toolNumber} End Mill Ø6mm`
+              : tool.name,
+        };
+      }
+      return tool;
+    });
+
+    // Migrate unmodified default Ø3mm, Ø4mm, Ø4.9mm, and Ø6mm slots to the workshop feed/plunge standard
+    // (Ø3mm F6000 / P9000, Ø4mm F6000 / P9000, Ø4.9mm drill F6000 / P9000, Ø6mm F12000 / P9000).
+    // Respects preserveExactRates and custom user-edited tool IDs/rates.
+    profile.tools = profile.tools.map((tool) => {
+      if (tool.diameter <= 0 || tool.preserveExactRates) return tool;
+      if (tool.toolId === "TL-01-BACK3" && Math.abs(tool.diameter - 3) <= 0.15) {
+        if (tool.feedRate === 6000 && tool.plungeRate === 6000) {
+          return { ...tool, plungeRate: MIN_CNC_PLUNGE_RATE };
+        }
+        return tool;
+      }
+      if (
+        (tool.toolId === "TL-04-SLOT4" || tool.toolId === "TL-02-SLOT4" || tool.toolId === "SYN-T4-SLOT4") &&
+        Math.abs(tool.diameter - 4) <= 0.1
+      ) {
+        if (tool.feedRate === MIN_CNC_FEED_RATE || tool.feedRate === 3600 || tool.plungeRate === 2400 || tool.plungeRate === 4500) {
+          return { ...tool, feedRate: DEFAULT_4MM_FEED_RATE, plungeRate: MIN_CNC_PLUNGE_RATE };
+        }
+        return tool;
+      }
+      if (tool.toolId === "TL-05-DRILL49" && Math.abs(tool.diameter - 4.9) <= 0.15) {
+        if (tool.feedRate === DEFAULT_6MM_FEED_RATE || tool.plungeRate !== MIN_CNC_PLUNGE_RATE) {
+          return { ...tool, feedRate: DEFAULT_4MM_FEED_RATE, plungeRate: MIN_CNC_PLUNGE_RATE };
+        }
+        return tool;
+      }
+      if (
+        (tool.toolId === "TL-06-FLAT6" || tool.toolId === "SYN-T6-GROOVE6") &&
+        Math.abs(tool.diameter - 6) <= 0.1
+      ) {
+        if (tool.feedRate === 10000) {
+          return { ...tool, feedRate: DEFAULT_6MM_FEED_RATE, plungeRate: MIN_CNC_PLUNGE_RATE };
+        }
+        return tool;
+      }
+      return tool;
+    });
 
     if (
       profile.toolLibraryId !== ATC_TDB_TOOL_LIBRARY_ID &&

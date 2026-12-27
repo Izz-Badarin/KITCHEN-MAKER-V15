@@ -80,7 +80,7 @@ interface CncDesktopBridge {
   version: string;
   isPortable?: boolean;
   buildCommit?: string;
-  checkForUpdates?: () => Promise<DesktopReleaseCheckResult>;
+  checkForUpdates?: (opts?: { force?: boolean }) => Promise<DesktopReleaseCheckResult>;
   downloadUpdate?: (payload: {
     assetUrl: string;
     fileName: string;

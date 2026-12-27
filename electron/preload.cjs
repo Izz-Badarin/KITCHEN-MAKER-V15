@@ -15,7 +15,7 @@ contextBridge.exposeInMainWorld("cncDesktop", {
   version,
   buildCommit,
   isPortable,
-  checkForUpdates: () => ipcRenderer.invoke("cnc:update:check"),
+  checkForUpdates: (opts) => ipcRenderer.invoke("cnc:update:check", opts),
   downloadUpdate: (payload) => ipcRenderer.invoke("cnc:update:download", payload),
   cancelUpdateDownload: () => ipcRenderer.invoke("cnc:update:cancel"),
   installUpdate: (payload) => ipcRenderer.invoke("cnc:update:install", payload),

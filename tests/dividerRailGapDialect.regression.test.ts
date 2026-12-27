@@ -18,6 +18,7 @@ import {
   buildAtcPhaseSummary,
   createIzzat12ToolPreset,
   createQarnawi20ToolPreset,
+  optimizeAtcOperationSequence,
   resolveCutBitFromGap,
   resolveJobTooling,
 } from "../src/lib/atcTools";
@@ -357,7 +358,7 @@ function placedRect(name: string, x: number, y: number, w: number, h: number, in
   assert.equal(exact.fileExtension, ".TXT", "Syntec 6MA ATC file extension must be .TXT");
 }
 
-// 6. Izzat T5 preset (Ø4.9mm drill matching T6 F12000/F9000), safe migration, and Qarnawi isolation
+// 6. Izzat T5 preset (Ø4.9mm drill F6000/F9000), safe migration, and Qarnawi isolation
 {
   const izzat = createIzzat12ToolPreset();
   const izzatT5 = izzat.tools.find((t) => t.toolNumber === 5);
@@ -366,10 +367,10 @@ function placedRect(name: string, x: number, y: number, w: number, h: number, in
   assert.equal(izzatT5.enabled, true, "Izzat T5 must be enabled");
   assert.equal(izzatT5.kind, "drill", "Izzat T5 must be a drill");
   assert.equal(izzatT5.diameter, 4.9, "Izzat T5 diameter must be 4.9mm");
-  assert.equal(izzatT5.feedRate, izzatT6.feedRate, "Izzat T5 feedRate must match T6");
-  assert.equal(izzatT5.plungeRate, izzatT6.plungeRate, "Izzat T5 plungeRate must match T6");
-  assert.equal(izzatT5.feedRate, 12000, "Izzat T5 feedRate must match T6 (12000)");
-  assert.equal(izzatT5.plungeRate, 9000, "Izzat T5 plungeRate must match T6 (9000)");
+  assert.equal(izzatT5.feedRate, 6000, "Izzat T5 feedRate must be 6000");
+  assert.equal(izzatT5.plungeRate, 9000, "Izzat T5 plungeRate must be 9000");
+  assert.equal(izzatT6.feedRate, 12000, "Izzat T6 feedRate must be 12000");
+  assert.equal(izzatT6.plungeRate, 9000, "Izzat T6 plungeRate must be 9000");
 
   // Qarnawi profile must remain untouched
   const qarnawi = createQarnawi20ToolPreset();
@@ -377,7 +378,7 @@ function placedRect(name: string, x: number, y: number, w: number, h: number, in
   assert.ok(qarnawiT5, "Qarnawi profile must still have T5");
   assert.notEqual(qarnawiT5.toolId, izzatT5.toolId, "Qarnawi T5 must not be altered by Izzat T5 preset");
 
-  // Legacy disabled TL-05-EMPTY migrates cleanly to enabled T5 Ø4.9mm matching T6 rates
+  // Legacy disabled TL-05-EMPTY migrates cleanly to enabled T5 Ø4.9mm F6000/F9000
   const legacyEmptySettings = migrateSettings({
     ...DEFAULT_SETTINGS,
     machineProfiles: [
@@ -395,7 +396,7 @@ function placedRect(name: string, x: number, y: number, w: number, h: number, in
   assert.equal(migratedEmptyT5.enabled, true, "Legacy empty Izzat T5 must migrate to enabled Ø4.9mm drill");
   assert.equal(migratedEmptyT5.toolId, "TL-05-DRILL49");
   assert.equal(migratedEmptyT5.diameter, 4.9);
-  assert.equal(migratedEmptyT5.feedRate, 12000);
+  assert.equal(migratedEmptyT5.feedRate, 6000);
   assert.equal(migratedEmptyT5.plungeRate, 9000);
   assert.equal(legacyEmptySettings.cncSimulation.shelfDrawerHoleToolChoice, "t5", "Default choice must be t5");
 
@@ -416,10 +417,10 @@ function placedRect(name: string, x: number, y: number, w: number, h: number, in
   const migratedT5 = legacySettings.machineProfiles[0].tools.find((t) => t.toolNumber === 5)!;
   assert.equal(migratedT5.enabled, true, "Legacy unmodified Izzat T5 must migrate to active Ø4.9mm drill");
   assert.equal(migratedT5.toolId, "TL-05-DRILL49");
-  assert.equal(migratedT5.feedRate, 12000);
+  assert.equal(migratedT5.feedRate, 6000);
   assert.equal(migratedT5.plungeRate, 9000);
 
-  // Legacy TL-05-DRILL49 with old F18000 plunge migrates to match T6 F12000/F9000
+  // Legacy TL-05-DRILL49 with old F18000 plunge migrates to F6000/F9000
   const legacyDrill49Settings = migrateSettings({
     ...DEFAULT_SETTINGS,
     machineProfiles: [
@@ -435,7 +436,7 @@ function placedRect(name: string, x: number, y: number, w: number, h: number, in
   });
   const migratedDrill49 = legacyDrill49Settings.machineProfiles[0].tools.find((t) => t.toolNumber === 5)!;
   assert.equal(migratedDrill49.enabled, true);
-  assert.equal(migratedDrill49.feedRate, 12000);
+  assert.equal(migratedDrill49.feedRate, 6000);
   assert.equal(migratedDrill49.plungeRate, 9000);
 
   // Custom user-edited T5 on Izzat profile must be preserved
@@ -655,45 +656,31 @@ function placedRect(name: string, x: number, y: number, w: number, h: number, in
   const qarnawi6 = { ...createQarnawi20ToolPreset(), activeCutToolNumber: 6 };
   const arrangeOrder = [0, 1, 2, 3, 4];
 
-  // 10a. Izzat: default ON -> internal ops first (T4 groove, T5 4.9mm hole, T6 6mm straight drill), then profiles [6, 4, 4, 6, 4]
+  // 10a. Izzat: strict single-pass T5 -> T4 -> T6 with ALL profiles (including ≤120mm strips) kept on T6
   const izzatPaths = generateCncSheetToolpaths(mixedSheet, izzat6, 6.01, 10, arrangeOrder, {}, [], {
     shelfDrawerHoleToolChoice: "t5",
   });
-  const firstProfIdx = izzatPaths.findIndex((p) => p.kind === "profile");
-  assert.ok(firstProfIdx > 0, "Izzat internal ops must exist before profiles");
-  assert.ok(
-    izzatPaths.slice(0, firstProfIdx).every((p) => p.kind !== "profile"),
-    "All Izzat internal holes/grooves must finish before any outer profile cut",
+  const izzatSummary = buildAtcPhaseSummary(izzatPaths, izzat6);
+  assert.deepEqual(
+    izzatSummary.phases.map((p) => p.toolNumber),
+    [5, 4, 6],
+    `Izzat Ø6mm sheet must strictly sequence T5 -> T4 -> T6, got ${izzatSummary.phases.map((p) => `T${p.toolNumber}`).join(" -> ")}`,
   );
-  assert.ok(
-    izzatPaths.slice(firstProfIdx).every((p) => p.kind === "profile"),
-    "All Izzat profile cuts must stay contiguous in Phase 2",
-  );
-  const izzatProfiles = izzatPaths.slice(firstProfIdx);
+  const izzatProfiles = izzatPaths.filter((p) => p.kind === "profile");
   assert.deepEqual(
     izzatProfiles.map((p) => p.id),
     arrangeOrder.map((i) => `part-${i + 1}-part-profile`),
     "Izzat profiles must follow strict arrange-number order",
   );
-  assert.deepEqual(
-    izzatProfiles.map((p) => p.toolNumber),
-    [6, 4, 4, 6, 4],
-    "Izzat profiles must switch T6 -> T4 (120mm) -> T4 (115mm) -> T6 -> T4 (100mm rotated)",
+  assert.ok(
+    izzatProfiles.every((p) => p.toolNumber === 6 && p.toolDiameter === 6),
+    "Izzat Ø6mm sheet must keep ALL profiles (including ≤120mm strips) on T6",
   );
-  assert.deepEqual(
-    izzatProfiles.map((p) => p.toolDiameter),
-    [6, 4, 4, 6, 4],
-    "Izzat profiles must carry exact 6mm / 4mm tool diameters",
-  );
-  // Check exact perimeter offsets (3mm for 6mm T6, 2mm for 4mm T4)
+  // Check exact perimeter offsets (all 3mm for 6mm T6 on Izzat)
   const bigProfPts = generateToolpaths(mixedSheet.placed[0].part, izzat6).find((p) => p.kind === "profile")!.points!;
   assert.equal(Math.min(...bigProfPts.map((pt) => pt[0])), -3, "500x700 part keeps 3mm offset (6mm bit)");
   const auxProfPts = generateToolpaths(mixedSheet.placed[1].part, izzat6).find((p) => p.kind === "profile")!.points!;
-  assert.equal(Math.min(...auxProfPts.map((pt) => pt[0])), -2, "120x700 boundary part uses 2mm offset (4mm bit)");
-  // Check G-code emits real consecutive ATC tool changes T6 -> T4 -> T6 -> T4
-  const izzatSummary = buildAtcPhaseSummary(izzatPaths, izzat6);
-  const tailSeq = izzatSummary.phases.slice(-4).map((p) => p.toolNumber);
-  assert.deepEqual(tailSeq, [6, 4, 6, 4], `Expected interleaved tail T6->T4->T6->T4, got ${tailSeq.join("->")}`);
+  assert.equal(Math.min(...auxProfPts.map((pt) => pt[0])), -3, "Izzat 120x700 strip keeps 3mm offset (6mm bit)");
   const izzatNc = generateCncSheetProgram(
     mixedSheet,
     izzat6,
@@ -713,8 +700,9 @@ function placedRect(name: string, x: number, y: number, w: number, h: number, in
       toolOverrides: { shelfDrawerHoleToolChoice: "t5" },
     },
   );
-  assert.deepEqual(izzatNc.issues, [], "Mixed 6mm/4mm Izzat sheet produces zero NC errors");
-  assert.match(izzatNc.program, /\nT6\n[\s\S]*\nT4\n[\s\S]*\nT6\n[\s\S]*\nT4\n/, "G-code must emit interleaved T6 -> T4 -> T6 -> T4 ATC changes");
+  assert.deepEqual(izzatNc.issues, [], "Izzat Ø6mm sheet produces zero NC errors");
+  const izzatNcTools = [...izzatNc.program.matchAll(/^T(\d+)\s*$/gm)].map((m) => Number(m[1]));
+  assert.deepEqual(izzatNcTools, [5, 4, 6], `G-code must emit exact T5 -> T4 -> T6 with zero repeats, got ${izzatNcTools.join(" -> ")}`);
 
   // 10b. Mohammed (Qarnawi): default ON -> T2 (4mm) & T6 (Ø6mm straight drill) first, then profiles [6, 2, 2, 6, 2]
   const qPaths = generateCncSheetToolpaths(mixedSheet, qarnawi6, 6.01, 10, arrangeOrder);
@@ -779,6 +767,236 @@ function placedRect(name: string, x: number, y: number, w: number, h: number, in
     tightNc.issues.some((msg) => msg.includes("gap 5.50mm") && msg.includes("Ø6mm")),
     `Expected clear gap blocker error, got: ${tightNc.issues.join(" | ")}`,
   );
+}
+
+// 11. Complete Izzat single-pass ATC tool sequencing matrix (Scenarios 1–16)
+{
+  const mkIzzatSheet = (parts: Part[], thickness = 16.5): Sheet => ({
+    index: 0,
+    key: `plywood@${thickness}@izzat-seq`,
+    material: "plywood",
+    matId: null,
+    thickness,
+    sheetW: 1220,
+    sheetH: 2440,
+    placed: parts.map((part, i) => ({
+      part: { ...part, thickness },
+      x: 10 + (i % 2) * 520,
+      y: 10 + Math.floor(i / 2) * 760,
+      w: part.w,
+      h: part.h,
+      rotated: false,
+    })),
+    offcuts: [],
+    util: 0.4,
+    usedArea: 1,
+    strategy: "test",
+  });
+  const baseNcOpts = (margin: number) => ({
+    grooveDepth: 10,
+    tabCount: 0,
+    tabWidth: 10,
+    tabThickness: 2,
+    sheetMargin: margin,
+    workOffset: "G54" as const,
+    materialZZero: "bottom" as const,
+    holdDownMode: "none" as const,
+    machineHomeX: 0,
+    machineHomeY: 3050,
+    machineParkZ: 120,
+    toolOverrides: { shelfDrawerHoleToolChoice: "t5" as const },
+  });
+  const emitToolSeq = (nc: ReturnType<typeof generateCncSheetProgram>) =>
+    [...nc.program.matchAll(/^T(\d+)\s*$/gm)].map((m) => Number(m[1]));
+
+  const izzatCut6 = { ...createIzzat12ToolPreset(), activeCutToolNumber: 6 };
+  const izzatCut4 = { ...createIzzat12ToolPreset(), activeCutToolNumber: 4 };
+  const izzatCut3 = { ...createIzzat12ToolPreset(), activeCutToolNumber: 1 };
+  const stock16 = { stockWidth: 1220, stockHeight: 2440, stockThickness: 16.5, safeZ: 70, origin: "bottom-left" as const, clamps: [] };
+
+  const assertIzzatScenario = (
+    name: string,
+    profile: typeof izzatCut6,
+    parts: Part[],
+    margin: number,
+    expectedTools: number[],
+    stock = stock16,
+  ) => {
+    const sh = mkIzzatSheet(parts, stock.stockThickness);
+    const paths = generateCncSheetToolpaths(sh, profile, margin, 10, undefined, {}, [], {
+      shelfDrawerHoleToolChoice: "t5",
+    });
+    const phaseOrder = buildAtcPhaseSummary(paths, profile).phases.map((p) => p.toolNumber);
+    assert.deepEqual(phaseOrder, expectedTools, `${name}: phase order expected ${expectedTools.join("->")}, got ${phaseOrder.join("->")}`);
+    // Verify zero duplicate exact path IDs and unique tool per logical feature
+    const seen = new Set<string>();
+    const featTool = new Map<string, number>();
+    for (const p of paths) {
+      assert.ok(!seen.has(p.id), `${name}: duplicate toolpath ${p.id}`);
+      seen.add(p.id);
+      const fk = p.id.replace(/-(?:center|ring-\d+)$/, "");
+      const prev = featTool.get(fk);
+      assert.ok(prev == null || prev === p.toolNumber, `${name}: feature ${fk} split across T${prev} and T${p.toolNumber}`);
+      featTool.set(fk, p.toolNumber);
+    }
+    const nc = generateCncSheetProgram(sh, profile, stock, baseNcOpts(margin));
+    assert.deepEqual(nc.issues, [], `${name}: expected zero NC issues, got ${nc.issues.join(" | ")}`);
+    assert.deepEqual(emitToolSeq(nc), expectedTools, `${name}: G-code tool sequence mismatch`);
+  };
+
+  // Scenario 1: Ø6mm cut — full (T5 4.9 -> T4 holes/grooves -> T6 6 holes/slots/profiles)
+  assertIzzatScenario("S1 6mm full", izzatCut6, [
+    {
+      ...rectPart("Side", 450, 700),
+      holes: [
+        { x: 40, y: 40, dia: 4.9, depth: 12, kind: "shelf" },
+        { x: 80, y: 40, dia: 4, depth: 10, kind: "rail" },
+        { x: 120, y: 40, dia: 6, depth: 12, kind: "fitting" },
+      ],
+      grooves: [
+        { x1: 0, y1: 12, x2: 450, y2: 17.85, width: 5.85, kind: "drawer" },
+        { x1: 0, y1: 600, x2: 450, y2: 618.5, width: 18.5, kind: "slot" },
+      ],
+    },
+    rectPart("NarrowRail", 100, 700),
+  ], 6.01, [5, 4, 6]);
+
+  // Scenario 2: Ø6mm cut — no T5 -> T4 -> T6
+  assertIzzatScenario("S2 6mm no-T5", izzatCut6, [
+    {
+      ...rectPart("Drawer", 450, 400),
+      holes: [{ x: 20, y: 80, dia: 6, depth: 10, kind: "fitting" }],
+      grooves: [{ x1: 0, y1: 12, x2: 450, y2: 17.85, width: 5.85, kind: "drawer" }],
+    },
+  ], 6.01, [4, 6]);
+
+  // Scenario 3: Ø6mm cut — no T4 -> T5 -> T6
+  assertIzzatScenario("S3 6mm no-T4", izzatCut6, [
+    {
+      ...rectPart("SideNo4", 450, 700),
+      holes: [
+        { x: 40, y: 40, dia: 4.9, depth: 12, kind: "shelf" },
+        { x: 120, y: 40, dia: 6, depth: 12, kind: "fitting" },
+      ],
+    },
+  ], 6.01, [5, 6]);
+
+  // Scenario 4/5: Ø6mm cut — profiles only -> T6 only
+  assertIzzatScenario("S5 6mm profile-only", izzatCut6, [rectPart("Plain", 450, 700), rectPart("Strip", 90, 500)], 6.01, [6]);
+
+  // Scenario 7: Ø4mm cut — full incl. wide 18.5mm linear slot (T5 -> T6 -> T4)
+  assertIzzatScenario("S7 4mm full+slot", izzatCut4, [
+    {
+      ...rectPart("Side4", 450, 700),
+      holes: [
+        { x: 40, y: 40, dia: 4.9, depth: 12, kind: "shelf" },
+        { x: 80, y: 40, dia: 4, depth: 10, kind: "rail" },
+        { x: 120, y: 40, dia: 6, depth: 12, kind: "fitting" },
+      ],
+      grooves: [
+        { x1: 0, y1: 12, x2: 450, y2: 17.85, width: 5.85, kind: "drawer" },
+        { x1: 0, y1: 600, x2: 450, y2: 618.5, width: 18.5, kind: "slot" },
+      ],
+    },
+  ], 4.01, [5, 6, 4]);
+
+  // Scenario 8: Ø4mm cut — no T5 -> T6 -> T4
+  assertIzzatScenario("S8 4mm no-T5", izzatCut4, [
+    {
+      ...rectPart("DrawerBack4", 450, 200),
+      holes: [{ x: 10, y: 80, dia: 6, depth: 10, kind: "fitting" }],
+      grooves: [{ x1: 0, y1: 12, x2: 450, y2: 17.85, width: 5.85, kind: "drawer" }],
+    },
+  ], 4.01, [6, 4]);
+
+  // Scenario 9: Ø4mm cut — no T6 -> T5 -> T4
+  assertIzzatScenario("S9 4mm no-T6", izzatCut4, [
+    {
+      ...rectPart("Side4No6", 450, 700),
+      holes: [{ x: 40, y: 40, dia: 4.9, depth: 12, kind: "shelf" }],
+      grooves: [{ x1: 0, y1: 12, x2: 450, y2: 17.85, width: 5.85, kind: "drawer" }],
+    },
+  ], 4.01, [5, 4]);
+
+  // Scenario 10/11: Ø4mm cut — profiles only -> T4 only
+  assertIzzatScenario("S11 4mm profile-only", izzatCut4, [rectPart("Plain4", 450, 700)], 4.01, [4]);
+
+  // Scenario 13: Ø3mm cut — tight veneer back -> T1 only
+  assertIzzatScenario(
+    "S13 3mm tight-back",
+    izzatCut3,
+    [{ ...rectPart("Back", 450, 700), material: "back", panelKey: "back" }],
+    3.01,
+    [1],
+    { stockWidth: 1220, stockHeight: 2440, stockThickness: 5, safeZ: 70, origin: "bottom-left", clamps: [] },
+  );
+
+  // Scenario 14: Ø35mm hinge cup (T7 on 12-tool Izzat) -> T5 -> T7 -> T6 -> T4 (on Ø4mm sheet)
+  assertIzzatScenario("S14 4mm+hinge", izzatCut4, [
+    {
+      ...rectPart("DoorHinge", 450, 700),
+      holes: [
+        { x: 40, y: 40, dia: 4.9, depth: 12, kind: "shelf" },
+        { x: 80, y: 120, dia: 35, depth: 12, kind: "hinge" },
+        { x: 120, y: 40, dia: 6, depth: 12, kind: "fitting" },
+      ],
+    },
+  ], 4.01, [5, 7, 6, 4]);
+
+  // Scenario 15: 45° V-bit miter (T11 on 12-tool Izzat) runs FIRST -> T5 -> T4 -> T6 (on Ø6mm sheet)
+  assertIzzatScenario("S15 6mm+miter", izzatCut6, [
+    {
+      ...rectPart("MiterSide", 450, 700),
+      holes: [
+        { x: 100, y: 120, dia: 4.9, depth: 12, kind: "shelf" },
+        { x: 180, y: 120, dia: 6, depth: 12, kind: "fitting" },
+      ],
+      grooves: [{ x1: 60, y1: 600, x2: 450, y2: 605.85, width: 5.85, kind: "drawer" }],
+      miterEdges: [
+        {
+          edgeId: "e-left",
+          side: "left",
+          mode: "miter-45",
+          miterAngleDeg: 45,
+          bevelFace: "back",
+          toolNumber: 11,
+          cutDepthMm: 15,
+          skinThicknessMm: 1.5,
+          centerlineOffsetMm: 15,
+        },
+      ],
+    },
+  ], 6.01, [11, 5, 4, 6]);
+
+  // Scenario 16: Wrong-diameter shelf holes (Ø4mm -> T4, Ø6mm -> T6; T5 skipped!)
+  assertIzzatScenario("S16 wrong-dia shelf holes", izzatCut6, [
+    {
+      ...rectPart("ShelfAlt", 450, 700),
+      holes: [
+        { x: 40, y: 40, dia: 4, depth: 12, kind: "shelf" },
+        { x: 80, y: 40, dia: 6, depth: 12, kind: "shelf" },
+      ],
+    },
+  ], 6.01, [4, 6]);
+
+  // Optimizer parity check: optimizeAtcOperationSequence matches exact Izzat order on both Ø6mm and Ø4mm
+  const samplePart: Part = {
+    ...rectPart("OptSide", 450, 700),
+    thickness: 16.5,
+    holes: [
+      { x: 40, y: 40, dia: 4.9, depth: 12, kind: "shelf" },
+      { x: 80, y: 40, dia: 4, depth: 10, kind: "rail" },
+      { x: 120, y: 40, dia: 6, depth: 12, kind: "fitting" },
+      { x: 160, y: 120, dia: 35, depth: 12, kind: "hinge" },
+    ],
+    grooves: [{ x1: 0, y1: 12, x2: 450, y2: 17.85, width: 5.85, kind: "drawer" }],
+  };
+  const ops6 = recognizePartOperations(samplePart, izzatCut6, DEFAULT_SETTINGS, undefined, { shelfDrawerHoleToolChoice: "t5" });
+  const plan6 = optimizeAtcOperationSequence(ops6, izzatCut6);
+  assert.deepEqual(plan6.steps.map((s) => s.toolNumber), [5, 7, 4, 6], "optimizeAtcOperationSequence Ø6mm parity");
+  const ops4 = recognizePartOperations(samplePart, izzatCut4, DEFAULT_SETTINGS, undefined, { shelfDrawerHoleToolChoice: "t5" });
+  const plan4 = optimizeAtcOperationSequence(ops4, izzatCut4);
+  assert.deepEqual(plan4.steps.map((s) => s.toolNumber), [5, 7, 6, 4], "optimizeAtcOperationSequence Ø4mm parity");
 }
 
 console.log("PASS dividerRailGapDialect.regression.test.ts");

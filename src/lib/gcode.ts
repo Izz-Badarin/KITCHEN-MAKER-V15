@@ -18,6 +18,8 @@ import {
   QARNAWI_MACHINE_PROFILE_ID,
   findEnabled4mmFlatRouter,
   findEnabledToolByNumber,
+  isIzzatProfile,
+  izzatToolPhaseRank,
 } from "./atcTools";
 import { buildPartMiterToolpaths, resolveMiterVBitTool } from "./miterDesigner";
 import { isNonRectPolygonPart, placedPolyPoints, polygonsMinDistance } from "./polygonNest";
@@ -541,7 +543,11 @@ export function generateCncSheetToolpaths(
         (profile.activeDrillToolNumber > 0
           ? profile.activeDrillToolNumber
           : (fourMmToolNum ?? activeCutNum)));
+  const isIzzat = isIzzatProfile(profile);
   const toolPhaseRank = (toolNumber: number) => {
+    if (isIzzat) {
+      return izzatToolPhaseRank(profile, toolNumber, activeCutNum, Boolean(toolHasMiterOp.get(toolNumber)));
+    }
     if (toolHasMiterOp.get(toolNumber)) return -1;
     const slot = profile.tools.find((t) => t.toolNumber === toolNumber);
     if (toolNumber === preferredPhase1Tool && toolHasInternalOp.get(toolNumber) && toolNumber !== activeCutNum) return 0;
@@ -564,6 +570,7 @@ export function generateCncSheetToolpaths(
     if (item.path.kind === "profile") profileToolSet.add(item.path.toolNumber);
   }
   const hasInterleavedOrSwappedProfiles =
+    !isIzzat &&
     toolOverrides?.use4mmForSmallPartsOn6mmSheet !== false &&
     (profileToolSet.size > 1 || (profileToolSet.size === 1 && !profileToolSet.has(activeCutNum)));
   const partPaths = rawPartPaths.sort((a, b) => {
@@ -794,6 +801,43 @@ export function generateCncSheetProgram(
   const paths = generateCncSheetToolpaths(
     sheet, profile, options.sheetMargin, options.grooveDepth, options.partOrder, options.startNodesByPart, options.screwHoles, options.toolOverrides,
   );
+  // Safety guard: guarantee every logical feature is machined by exactly ONE tool and never duplicated,
+  // and on Izzat profiles verify each bit runs in at most one contiguous phase (zero tool ping-pong).
+  {
+    const featureToolMap = new Map<string, number>();
+    const seenExactIds = new Set<string>();
+    for (const p of paths) {
+      if (seenExactIds.has(p.id)) {
+        issues.push(`Duplicate toolpath detected for "${p.id}" — blocked to avoid re-cutting.`);
+      } else {
+        seenExactIds.add(p.id);
+      }
+      const featureKey = p.id.replace(/-(?:center|ring-\d+)$/, "");
+      const prevTool = featureToolMap.get(featureKey);
+      if (prevTool != null && prevTool !== p.toolNumber) {
+        issues.push(
+          `Feature "${featureKey}" assigned to multiple tools (T${prevTool} and T${p.toolNumber}) — blocked to avoid double machining.`,
+        );
+      } else {
+        featureToolMap.set(featureKey, p.toolNumber);
+      }
+    }
+    if (isIzzatProfile(profile)) {
+      const finishedTools = new Set<number>();
+      let prevTn: number | null = null;
+      for (const p of paths) {
+        if (prevTn !== null && p.toolNumber !== prevTn) {
+          finishedTools.add(prevTn);
+          if (finishedTools.has(p.toolNumber)) {
+            issues.push(
+              `Izzat ATC sequence repeats tool T${p.toolNumber} across separate phases — blocked to prevent extra tool changes.`,
+            );
+          }
+        }
+        prevTn = p.toolNumber;
+      }
+    }
+  }
   // Strict V-bit reach & presence guard for MDF Miter Designer parts
   for (const [pIdx, placed] of sheet.placed.entries()) {
     const miterEdges = placed.part.miterEdges?.filter((e) => e.mode === "miter-45") ?? [];

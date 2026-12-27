@@ -22,6 +22,8 @@ import {
   findEnabled35mmHingeBoringTool,
   findEnabled4mmFlatRouter,
   findEnabledToolByNumber,
+  isIzzatProfile,
+  izzatToolPhaseRank,
   isValidMCodeToken,
   resolveAutoCutoutTool,
   resolveAutoGrooveTool,
@@ -134,6 +136,7 @@ export function selectToolForOperation(
       if (flat6) return { tool: flat6, drillSpindle: null };
     }
     const groover =
+      enabled.find((t) => (t.toolShape === "grooving-cutter" || t.toolShape === "end-mill") && t.diameter <= featureDiameterOrWidth + 0.05 && Math.abs(t.diameter - featureDiameterOrWidth) <= 0.1) ??
       enabled.find((t) => t.toolShape === "grooving-cutter" && t.diameter <= featureDiameterOrWidth + 0.05) ??
       enabled.find((t) => t.toolNumber === 5 && t.diameter <= featureDiameterOrWidth + 0.05) ??
       enabled
@@ -1146,9 +1149,13 @@ export function generatePointToPointProgram(
     profile.activeDrillToolNumber > 0
       ? profile.activeDrillToolNumber
       : (findEnabled4mmFlatRouter(profile)?.toolNumber ?? profile.activeCutToolNumber);
+  const isIzzat = isIzzatProfile(profile);
   const phaseRankFor = (op: CncOperationSpec | undefined, path: Toolpath): number => {
     if (op?.drillSpindleId && drillUnit?.enabled) return 0;
     const tn = op?.toolNumber ?? path.toolNumber;
+    if (isIzzat) {
+      return izzatToolPhaseRank(profile, tn, profile.activeCutToolNumber, path.stage === "miter");
+    }
     const key = `T${tn}`;
     if (tn === preferred4mmNum && toolHasInternalOp.get(key)) return 1;
     if (toolHasInternalOp.get(key)) return 2;
