@@ -16,12 +16,12 @@ import {
 } from "./atcTools";
 
 export type ToolpathKind = "profile" | "cutout" | "hole" | "groove";
-export type ToolpathStage = "hole" | "groove" | "linear" | "cutout" | "profile";
+export type ToolpathStage = "miter" | "hole" | "groove" | "linear" | "cutout" | "profile";
 
 export interface Toolpath {
   id: string;
   kind: ToolpathKind;
-  /** Fine-grained machining order stage: hole -> groove (drawer) -> linear (slot/back-groove) -> cutout -> profile. */
+  /** Fine-grained machining order stage: miter (T11 bevels) -> hole -> groove (drawer) -> linear (slot/back-groove) -> cutout -> profile. */
   stage?: ToolpathStage;
   points?: [number, number][];
   center?: [number, number];

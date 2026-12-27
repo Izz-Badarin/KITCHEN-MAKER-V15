@@ -133,10 +133,28 @@ export function CncSpeedPresetModal({
                 {presets.map((p) => (
                   <tr key={p.id}>
                     <td>
-                      <div className="font-semibold text-ink-100">{p.name}</div>
+                      <div className="flex items-center gap-1.5 font-semibold text-ink-100">
+                        <span>{p.name}</span>
+                        {p.presetStatus === "unverified" && (
+                          <span className="rounded-[3px] border border-amber-500/50 bg-amber-500/15 px-1.5 py-0.5 text-[9.5px] font-bold uppercase text-amber-800 dark:text-amber-200">
+                            Unverified
+                          </span>
+                        )}
+                        {p.presetStatus === "blocked" && (
+                          <span className="rounded-[3px] border border-red-500/50 bg-red-500/15 px-1.5 py-0.5 text-[9.5px] font-bold uppercase text-red-700 dark:text-red-300">
+                            Blocked
+                          </span>
+                        )}
+                        {p.presetStatus === "verified" && (
+                          <span className="rounded-[3px] border border-emerald-500/50 bg-emerald-500/15 px-1.5 py-0.5 text-[9.5px] font-bold uppercase text-emerald-700 dark:text-emerald-300">
+                            Verified
+                          </span>
+                        )}
+                      </div>
                       <div className="text-[10px] text-ink-400">
                         {p.material}
                         {p.builtIn ? " · default" : " · custom"}
+                        {p.preserveExactRates ? " · exact rates" : ""}
                       </div>
                     </td>
                     <td className="font-mono text-[10.5px] uppercase text-ink-300">{p.operation}</td>

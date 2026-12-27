@@ -29,6 +29,24 @@ export const MIN_CNC_FEED_RATE = 9000;
 export const DEFAULT_6MM_FEED_RATE = 12000;
 export const MIN_CNC_PLUNGE_RATE = 9000;
 
+/** Returns the exact configured feed rate without silent clamping when preserveExactRates is set. */
+export function resolveEffectiveToolFeed(tool: MachineToolSlot | null | undefined, fallbackFeed: number): number {
+  if (tool?.preserveExactRates && Number.isFinite(tool.feedRate) && tool.feedRate > 0) {
+    return tool.feedRate;
+  }
+  const raw = tool?.feedRate && tool.feedRate > 0 ? tool.feedRate : fallbackFeed || MIN_CNC_FEED_RATE;
+  return Math.max(MIN_CNC_FEED_RATE, raw);
+}
+
+/** Returns the exact configured plunge rate without silent clamping when preserveExactRates is set. */
+export function resolveEffectiveToolPlunge(tool: MachineToolSlot | null | undefined, fallbackPlunge: number): number {
+  if (tool?.preserveExactRates && Number.isFinite(tool.plungeRate) && tool.plungeRate > 0) {
+    return tool.plungeRate;
+  }
+  const raw = tool?.plungeRate && tool.plungeRate > 0 ? tool.plungeRate : fallbackPlunge || MIN_CNC_PLUNGE_RATE;
+  return Math.max(MIN_CNC_PLUNGE_RATE, raw);
+}
+
 /** Minimum sheet-edge margin (mm) so the full outer cutter sweep of any bit stays inside raw stock with zero overhang and maximum sheet yield. */
 export function safeMarginForCutBit(bitDiameter: number): number {
   if (!Number.isFinite(bitDiameter) || bitDiameter <= 0) return 4.01;
@@ -288,7 +306,7 @@ function buildFullCabinet20ToolRack(): MachineToolSlot[] {
     { toolNumber: 10, toolId: "TL-10-DRILL10", name: "T10 Dowel/Clamp Drill Ø10mm", kind: "drill", toolShape: "drill", holderInfo: "ISO30-ER32 Collet 10mm", enabled: true, diameter: 10, cuttingLength: 40, overallLength: 75, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 18, stepOverPercent: 100, spindleSpeed: 5000, feedRate: 9000, plungeRate: 9000 },
     { toolNumber: 11, toolId: "TL-11-VBIT32", name: "T11 V-Bit 90° Ø32mm", kind: "router", toolShape: "v-bit", holderInfo: "ISO30-ER32 Collet 12mm", enabled: true, diameter: 32, cuttingLength: 16, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 4, stepOverPercent: 25, spindleSpeed: 16000, feedRate: 9000, plungeRate: 9000 },
     { toolNumber: 12, toolId: "TL-12-SHAKER19", name: "T12 Pocket Clear Ø19.05mm", kind: "router", toolShape: "end-mill", holderInfo: "ISO30-ER32 Collet 12.7mm", enabled: true, diameter: 19.05, cuttingLength: 30, overallLength: 75, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8, stepOverPercent: 30, spindleSpeed: 16000, feedRate: 9000, plungeRate: 9000 },
-    { toolNumber: 13, toolId: "TL-13-EM12", name: "T13 End Mill Ø12.7mm", kind: "router", toolShape: "end-mill", holderInfo: "ISO30-ER32 Collet 12.7mm", enabled: true, diameter: 12.7, cuttingLength: 35, overallLength: 85, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 12, stepOverPercent: 30, spindleSpeed: 16000, feedRate: 9000, plungeRate: 9000 },
+    { toolNumber: 13, toolId: "TL-13-V90-40", name: "T13 V90 40mm (90° V-Bit)", kind: "router", toolShape: "v-bit", holderInfo: "ISO30-ER32 Collet 12mm", enabled: true, diameter: 40, includedAngleDeg: 90, cuttingLength: 20, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 5, stepOverPercent: 25, spindleSpeed: 15000, feedRate: 9000, plungeRate: 9000 },
     { toolNumber: 14, toolId: "TL-14-DOWN6", name: "T14 Downcut Ø6mm", kind: "router", toolShape: "downcut", holderInfo: "ISO30-ER32 Collet 6mm", enabled: true, diameter: 6, cuttingLength: 24, overallLength: 70, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 8, stepOverPercent: 30, spindleSpeed: 18000, feedRate: 12000, plungeRate: 9000 },
     createHinge35mmT15Slot(),
     { toolNumber: 16, toolId: "TL-16-GROOVE57", name: "T16 Back Groove Ø5.7mm", kind: "router", toolShape: "grooving-cutter", holderInfo: "ISO30-ER32 Collet 6mm", enabled: true, diameter: 5.7, cuttingLength: 22, overallLength: 65, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 7, stepOverPercent: 30, spindleSpeed: 16000, feedRate: 9000, plungeRate: 9000 },
@@ -321,6 +339,7 @@ export function createSyntecE60VerifiedPreset(id = SYNTEC_E60_VERIFIED_MACHINE_I
     { toolNumber: 10, toolId: "SYN-T10-EM12", name: "T10 - 12.7 mm Pocket Mill", kind: "router", toolShape: "end-mill", holderInfo: "Configurable ATC Holder #10", enabled: false, diameter: 12.7, cuttingLength: 32, overallLength: 80, rotationDir: "CW", compatibleMaterials: allMat, maxStepDown: 10, stepOverPercent: 30, spindleSpeed: 15000, feedRate: 9000, plungeRate: 9000 },
     { toolNumber: 11, toolId: "SYN-T11-VBIT", name: "T11 - 90° V-Bit Engraver", kind: "router", toolShape: "v-bit", holderInfo: "Configurable ATC Holder #11", enabled: false, diameter: 22, cuttingLength: 14, overallLength: 65, rotationDir: "CW", compatibleMaterials: ["mdf", "plywood"], maxStepDown: 4, stepOverPercent: 25, spindleSpeed: 15000, feedRate: 9000, plungeRate: 9000 },
     { toolNumber: 12, toolId: "SYN-T12-SPARE", name: "Spare ATC Slot 12", kind: "router", toolShape: "unknown", holderInfo: "Empty", enabled: false, diameter: 0, maxStepDown: 0, stepOverPercent: 30, spindleSpeed: 0, feedRate: 0, plungeRate: 0 },
+    { toolNumber: 13, toolId: "SYN-T13-V90-40", name: "T13 - V90 40mm (90° V-Bit)", kind: "router", toolShape: "v-bit", holderInfo: "ISO30-ER32 Collet 12mm (Miter 45°)", enabled: true, diameter: 40, includedAngleDeg: 90, cuttingLength: 20, overallLength: 70, rotationDir: "CW", compatibleMaterials: ["mdf", "plywood"], maxStepDown: 5, stepOverPercent: 25, spindleSpeed: 15000, feedRate: 9000, plungeRate: 9000 },
   ];
   const t4 = tools.find((t) => t.toolNumber === 4)!;
   return {
@@ -334,7 +353,7 @@ export function createSyntecE60VerifiedPreset(id = SYNTEC_E60_VERIFIED_MACHINE_I
     workAreaY: 3060,
     workAreaZ: 160,
     maxSpindleRpm: 24000,
-    toolChangerSlots: 12,
+    toolChangerSlots: 13,
     homeX: 0,
     homeY: 3060,
     parkZ: 100,
@@ -1177,8 +1196,8 @@ export function applyJobToolingToProfile(
     toolDiameter: ct.diameter,
     maxStepDown: ct.maxStepDown,
     spindleSpeed: ct.spindleSpeed || profile.spindleSpeed,
-    feedRate: Math.max(MIN_CNC_FEED_RATE, ct.feedRate || profile.feedRate || 0),
-    plungeRate: Math.max(MIN_CNC_PLUNGE_RATE, ct.plungeRate || profile.plungeRate || 0),
+    feedRate: resolveEffectiveToolFeed(ct, profile.feedRate),
+    plungeRate: resolveEffectiveToolPlunge(ct, profile.plungeRate),
   };
 }
 
@@ -1274,8 +1293,30 @@ export function importToolLibraryJson(jsonText: string): { tools: MachineToolSlo
         maxStepDown: Number.isFinite(r.maxStepDown) && Number(r.maxStepDown) > 0 ? Number(r.maxStepDown) : 5,
         stepOverPercent: Number.isFinite(r.stepOverPercent) && Number(r.stepOverPercent) > 0 ? Number(r.stepOverPercent) : 30,
         spindleSpeed: Number.isFinite(r.spindleSpeed) && Number(r.spindleSpeed) >= 0 ? Number(r.spindleSpeed) : 15000,
-        feedRate: Math.max(MIN_CNC_FEED_RATE, Number.isFinite(r.feedRate) && Number(r.feedRate) > 0 ? Number(r.feedRate) : MIN_CNC_FEED_RATE),
-        plungeRate: Math.max(MIN_CNC_PLUNGE_RATE, Number.isFinite(r.plungeRate) && Number(r.plungeRate) > 0 ? Number(r.plungeRate) : MIN_CNC_PLUNGE_RATE),
+        feedRate: r.preserveExactRates && Number.isFinite(r.feedRate) && Number(r.feedRate) > 0
+          ? Number(r.feedRate)
+          : Math.max(MIN_CNC_FEED_RATE, Number.isFinite(r.feedRate) && Number(r.feedRate) > 0 ? Number(r.feedRate) : MIN_CNC_FEED_RATE),
+        plungeRate: r.preserveExactRates && Number.isFinite(r.plungeRate) && Number(r.plungeRate) > 0
+          ? Number(r.plungeRate)
+          : Math.max(MIN_CNC_PLUNGE_RATE, Number.isFinite(r.plungeRate) && Number(r.plungeRate) > 0 ? Number(r.plungeRate) : MIN_CNC_PLUNGE_RATE),
+        ...(r.preserveExactRates ? { preserveExactRates: true } : {}),
+        ...(typeof r.fluteCount === "number" && r.fluteCount >= 1 ? { fluteCount: Math.round(r.fluteCount) } : {}),
+        ...(typeof r.maxRecommendedFeedMmMin === "number" ? { maxRecommendedFeedMmMin: r.maxRecommendedFeedMmMin } : {}),
+        ...(typeof r.minRpm === "number" ? { minRpm: r.minRpm } : {}),
+        ...(typeof r.maxRpm === "number" ? { maxRpm: r.maxRpm } : {}),
+        ...(typeof r.chipLoadMinMm === "number" ? { chipLoadMinMm: r.chipLoadMinMm } : {}),
+        ...(typeof r.chipLoadMaxMm === "number" ? { chipLoadMaxMm: r.chipLoadMaxMm } : {}),
+        ...(typeof r.measuredRunoutMm === "number" ? { measuredRunoutMm: r.measuredRunoutMm } : {}),
+        ...(typeof r.toolLengthVerified === "boolean" ? { toolLengthVerified: r.toolLengthVerified } : {}),
+        ...(typeof r.vacuumHoldVerified === "boolean" ? { vacuumHoldVerified: r.vacuumHoldVerified } : {}),
+        ...(typeof r.testCutVerifiedAt === "string" ? { testCutVerifiedAt: r.testCutVerifiedAt } : {}),
+        ...(typeof r.testCutNotes === "string" ? { testCutNotes: r.testCutNotes } : {}),
+        ...(r.presetStatus ? { presetStatus: r.presetStatus } : {}),
+        ...(typeof r.includedAngleDeg === "number" ? { includedAngleDeg: r.includedAngleDeg } : {}),
+        ...(typeof r.tipFlatWidthMm === "number" ? { tipFlatWidthMm: r.tipFlatWidthMm } : {}),
+        ...(typeof r.tipRadiusMm === "number" ? { tipRadiusMm: r.tipRadiusMm } : {}),
+        ...(typeof r.calibratedOffsetMm === "number" ? { calibratedOffsetMm: r.calibratedOffsetMm } : {}),
+        ...(typeof r.calibrationVerifiedAt === "string" ? { calibrationVerifiedAt: r.calibrationVerifiedAt } : {}),
       });
     });
     const maxSlot = Math.max(12, ...Array.from(byNum.keys()));

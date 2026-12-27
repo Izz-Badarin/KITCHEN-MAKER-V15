@@ -9,6 +9,12 @@ export interface CncSpeedFeedPreset {
   stepDownMm: number;
   notes?: string;
   builtIn?: boolean;
+  /** Target cutter diameter (mm) when this preset applies to a specific cutter size. */
+  targetDiameterMm?: number;
+  /** Keep configured feedRate and plungeRate exact without clamping to legacy 9000 mm/min floors. */
+  preserveExactRates?: boolean;
+  /** Safety verification status (never auto-approved for unverified high-speed targets). */
+  presetStatus?: "verified" | "unverified" | "blocked";
 }
 
 export const CNC_PRESETS_STORAGE_KEY = "cnc-speed-feed-presets:v1";
@@ -76,6 +82,21 @@ export const BUILT_IN_CNC_PRESETS: CncSpeedFeedPreset[] = [
     notes: "Lower RPM prevents melting; single-flute O-flute recommended.",
     builtIn: true,
   },
+  {
+    id: "builtin-mdf-6-10000-target",
+    name: "MDF Ø6mm — 10,000 mm/min Profile Target (UNVERIFIED)",
+    material: "MDF 18mm",
+    operation: "cutout",
+    targetDiameterMm: 6,
+    spindleRpm: 18000,
+    feedRate: 10000,
+    plungeRate: 3000,
+    stepDownMm: 9.0,
+    preserveExactRates: true,
+    presetStatus: "unverified",
+    notes: "Target profile feed ONLY (never applied to plunging/drilling). Complete all 10 safety checks and a supervised test cut in Tool Library before production export.",
+    builtIn: true,
+  },
 ];
 
 export interface PresetValidationIssue {
@@ -84,20 +105,25 @@ export interface PresetValidationIssue {
 }
 
 export function validateCncSpeedFeedPreset(
-  preset: Pick<CncSpeedFeedPreset, "spindleRpm" | "feedRate" | "plungeRate" | "stepDownMm">,
+  preset: Pick<CncSpeedFeedPreset, "spindleRpm" | "feedRate" | "plungeRate" | "stepDownMm" | "preserveExactRates">,
   limits?: { maxRpm?: number; maxFeed?: number },
 ): PresetValidationIssue[] {
   const issues: PresetValidationIssue[] = [];
   const maxRpm = limits?.maxRpm ?? 24000;
   const maxFeed = limits?.maxFeed ?? 30000;
+  const minFeed = preset.preserveExactRates ? 500 : 9000;
+  const minPlunge = preset.preserveExactRates ? 200 : 9000;
   if (!Number.isFinite(preset.spindleRpm) || preset.spindleRpm < 3000 || preset.spindleRpm > maxRpm) {
     issues.push({ field: "spindleRpm", message: `Spindle RPM must be between 3000 and ${maxRpm}.` });
   }
-  if (!Number.isFinite(preset.feedRate) || preset.feedRate < 9000 || preset.feedRate > maxFeed) {
-    issues.push({ field: "feedRate", message: `Feed rate must be between 9000 and ${maxFeed} mm/min.` });
+  if (!Number.isFinite(preset.feedRate) || preset.feedRate < minFeed || preset.feedRate > maxFeed) {
+    issues.push({ field: "feedRate", message: `Feed rate must be between ${minFeed} and ${maxFeed} mm/min.` });
   }
-  if (!Number.isFinite(preset.plungeRate) || preset.plungeRate < 9000 || preset.plungeRate > 12000) {
-    issues.push({ field: "plungeRate", message: "Plunge rate must be between 9000 and 12000 mm/min." });
+  if (!Number.isFinite(preset.plungeRate) || preset.plungeRate < minPlunge || preset.plungeRate > 12000) {
+    issues.push({ field: "plungeRate", message: `Plunge rate must be between ${minPlunge} and 12000 mm/min.` });
+  }
+  if (preset.preserveExactRates && preset.feedRate >= 10000 && preset.plungeRate >= preset.feedRate) {
+    issues.push({ field: "plungeRate", message: "Plunge rate must be lower than high profile feed rate (never copy 10,000 mm/min to plunging)." });
   }
   if (!Number.isFinite(preset.stepDownMm) || preset.stepDownMm < 0.5 || preset.stepDownMm > 25) {
     issues.push({ field: "stepDownMm", message: "Step-down must be between 0.5 and 25 mm." });

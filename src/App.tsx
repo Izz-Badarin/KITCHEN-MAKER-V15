@@ -37,6 +37,7 @@ import {
   Redo2,
   RefreshCw,
   Save,
+  Scissors,
   Settings2,
   ShieldCheck,
   SlidersHorizontal,
@@ -161,6 +162,7 @@ import { ProjectTab } from "./tabs/ProjectTab";
 import { EditTab } from "./tabs/EditTab";
 import { View3DTab } from "./tabs/View3DTab";
 import { AssemblyStudioTab } from "./tabs/AssemblyStudioTab";
+import { MiterDesignerTab } from "./tabs/MiterDesignerTab";
 import { View2DTab } from "./tabs/View2DTab";
 import { CutListTab } from "./tabs/CutListTab";
 import { NestingTab } from "./tabs/NestingTab";
@@ -174,9 +176,9 @@ import { RoomPlannerTab } from "./tabs/RoomPlannerTab";
 import { ShopFloorTab } from "./tabs/ShopFloorTab";
 import { findRoomPlacement } from "./lib/roomPlanner";
 
-type LegacyTabId = "project" | "edit" | "assembly" | "view3d" | "view2d" | "plan" | "room3d" | "cut" | "nest" | "bom" | "shop" | "drill" | "cnc" | "dxf" | "settings";
+type LegacyTabId = "project" | "edit" | "assembly" | "miter" | "view3d" | "view2d" | "plan" | "room3d" | "cut" | "nest" | "bom" | "shop" | "drill" | "cnc" | "dxf" | "settings";
 type StageId = "design" | "layout" | "nest" | "cam";
-type DesignView = "studio" | "assembly" | "project" | "settings";
+type DesignView = "studio" | "assembly" | "miter" | "project" | "settings";
 type LayoutView = "view3d" | "view2d" | "plan" | "room3d";
 type NestView = "cut" | "nest" | "bom" | "shop";
 type CamView = "drill" | "cnc" | "dxf";
@@ -232,6 +234,7 @@ type DocTabDef = {
 const DOC_TABS: DocTabDef[] = [
   { id: "edit", stage: "design", sub: "studio", label: "Cabinet Studio", i18nKey: "tab.edit", icon: <PencilRuler size={12} /> },
   { id: "assembly", stage: "design", sub: "assembly", label: "Assembly Studio", i18nKey: "tab.assembly", icon: <Layers2 size={12} /> },
+  { id: "miter", stage: "design", sub: "miter", label: "MDF Miter Designer", i18nKey: "tab.miter", icon: <Scissors size={12} /> },
   { id: "view3d", stage: "layout", sub: "view3d", label: "3D Run", i18nKey: "tab.view3d", icon: <Move3d size={12} /> },
   { id: "view2d", stage: "layout", sub: "view2d", label: "2D Elevation", i18nKey: "tab.view2d", icon: <Layers2 size={12} /> },
   { id: "plan", stage: "layout", sub: "plan", label: "Floor Plan", i18nKey: "tab.plan", icon: <LayoutGrid size={12} /> },
@@ -1465,6 +1468,9 @@ export default function App() {
     } else if (target === "assembly") {
       setStage("design");
       setDesignView("assembly");
+    } else if (target === "miter") {
+      setStage("design");
+      setDesignView("miter");
     } else if (target === "settings") {
       setStage("design");
       setDesignView("settings");
@@ -2356,7 +2362,7 @@ export default function App() {
           : camView;
 
   const isViewportLockedHeight =
-    (stage === "design" && (designView === "studio" || designView === "assembly")) ||
+    (stage === "design" && (designView === "studio" || designView === "assembly" || designView === "miter")) ||
     stage === "layout" ||
     (stage === "nest" && nestView === "nest") ||
     (stage === "cam" && (camView === "drill" || camView === "cnc"));
@@ -4141,6 +4147,16 @@ export default function App() {
                 setSelectedZone(null);
                 setDesignView("studio");
               }}
+            />
+          )}
+
+          {stage === "design" && designView === "miter" && (
+            <MiterDesignerTab
+              project={project}
+              setProject={setProjectState}
+              settings={settings}
+              onGoToNesting={() => navigateToLegacyTab("nest")}
+              onGoToCnc={() => navigateToLegacyTab("cnc")}
             />
           )}
 

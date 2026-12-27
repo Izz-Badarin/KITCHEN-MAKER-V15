@@ -17,7 +17,6 @@ import { cncProfileStartNodePoints, conventionalCutPoints, type CncSimMove } fro
 import {
   CUSTOM_CNC_TOOL_LIBRARY_ID,
   IZZAT_MACHINE_PROFILE_ID,
-  MIN_CNC_FEED_RATE,
   MIN_CNC_PLUNGE_RATE,
   QARNAWI_MACHINE_PROFILE_ID,
   findEnabled35mmHingeBoringTool,
@@ -27,6 +26,8 @@ import {
   resolveAutoCutoutTool,
   resolveAutoGrooveTool,
   resolveAutoHoleTool,
+  resolveEffectiveToolFeed,
+  resolveEffectiveToolPlunge,
 } from "./atcTools";
 
 export function partCanonicalKey(part: Part): string {
@@ -197,10 +198,10 @@ export function recognizePartOperations(
     const toolNumber = tool?.toolNumber ?? profile.activeDrillToolNumber ?? profile.activeCutToolNumber;
     const dia = drillSpindle ? drillSpindle.diameter : (tool?.diameter || hole.dia);
     const stepDown = (tool?.maxStepDown && tool.maxStepDown > 0) ? tool.maxStepDown : Math.max(3, profile.maxStepDown || 5);
-    const feed = Math.max(MIN_CNC_FEED_RATE, tool?.feedRate && tool.feedRate > 0 ? tool.feedRate : profile.feedRate || MIN_CNC_FEED_RATE);
+    const feed = resolveEffectiveToolFeed(tool, profile.feedRate);
     const plunge = drillSpindle
       ? Math.max(MIN_CNC_PLUNGE_RATE, profile.extensionDrillUnit?.plungeRate ?? MIN_CNC_PLUNGE_RATE)
-      : Math.max(MIN_CNC_PLUNGE_RATE, tool?.plungeRate && tool.plungeRate > 0 ? tool.plungeRate : profile.plungeRate || MIN_CNC_PLUNGE_RATE);
+      : resolveEffectiveToolPlunge(tool, profile.plungeRate);
     const rpm = drillSpindle
       ? profile.extensionDrillUnit?.rpm ?? 4500
       : tool?.spindleSpeed && tool.spindleSpeed > 0 ? tool.spindleSpeed : Math.max(1000, profile.spindleSpeed || 15000);
@@ -274,8 +275,8 @@ export function recognizePartOperations(
     const tool = overrideDrawerGroove ?? overrideLinearGroove ?? autoGroove ?? preferred4mm ?? pickedTool;
     const toolNumber = tool?.toolNumber ?? profile.activeCutToolNumber;
     const stepDown = (tool?.maxStepDown && tool.maxStepDown > 0) ? tool.maxStepDown : Math.max(3, profile.maxStepDown || 5);
-    const feed = Math.max(MIN_CNC_FEED_RATE, tool?.feedRate && tool.feedRate > 0 ? tool.feedRate : profile.feedRate || MIN_CNC_FEED_RATE);
-    const plunge = Math.max(MIN_CNC_PLUNGE_RATE, tool?.plungeRate && tool.plungeRate > 0 ? tool.plungeRate : profile.plungeRate || MIN_CNC_PLUNGE_RATE);
+    const feed = resolveEffectiveToolFeed(tool, profile.feedRate);
+    const plunge = resolveEffectiveToolPlunge(tool, profile.plungeRate);
     const rpm = tool?.spindleSpeed && tool.spindleSpeed > 0 ? tool.spindleSpeed : Math.max(1000, profile.spindleSpeed || 15000);
 
     const opId = `${partKey}::groove-${index}`;
@@ -322,8 +323,8 @@ export function recognizePartOperations(
     const tool = overrideCutTool ?? autoCutoutTool ?? pickedCutoutTool;
     const toolNumber = tool?.toolNumber ?? profile.activeCutToolNumber;
     const stepDown = (tool?.maxStepDown && tool.maxStepDown > 0) ? tool.maxStepDown : Math.max(3, profile.maxStepDown || 5);
-    const feed = Math.max(MIN_CNC_FEED_RATE, tool?.feedRate && tool.feedRate > 0 ? tool.feedRate : profile.feedRate || MIN_CNC_FEED_RATE);
-    const plunge = Math.max(MIN_CNC_PLUNGE_RATE, tool?.plungeRate && tool.plungeRate > 0 ? tool.plungeRate : profile.plungeRate || MIN_CNC_PLUNGE_RATE);
+    const feed = resolveEffectiveToolFeed(tool, profile.feedRate);
+    const plunge = resolveEffectiveToolPlunge(tool, profile.plungeRate);
     const rpm = tool?.spindleSpeed && tool.spindleSpeed > 0 ? tool.spindleSpeed : Math.max(1000, profile.spindleSpeed || 15000);
 
     const opId = `${partKey}::cutout-${cutout.id || index}`;
@@ -379,8 +380,8 @@ export function recognizePartOperations(
   const cutTool = overrideProfileCutTool ?? pickedProfileTool;
   const cutToolNumber = cutTool?.toolNumber ?? profile.activeCutToolNumber;
   const cutStepDown = (cutTool?.maxStepDown && cutTool.maxStepDown > 0) ? cutTool.maxStepDown : Math.max(3, profile.maxStepDown || 6);
-  const cutFeed = Math.max(MIN_CNC_FEED_RATE, cutTool?.feedRate && cutTool.feedRate > 0 ? cutTool.feedRate : profile.feedRate || MIN_CNC_FEED_RATE);
-  const cutPlunge = Math.max(MIN_CNC_PLUNGE_RATE, cutTool?.plungeRate && cutTool.plungeRate > 0 ? cutTool.plungeRate : profile.plungeRate || MIN_CNC_PLUNGE_RATE);
+  const cutFeed = resolveEffectiveToolFeed(cutTool, profile.feedRate);
+  const cutPlunge = resolveEffectiveToolPlunge(cutTool, profile.plungeRate);
   const cutRpm = cutTool?.spindleSpeed && cutTool.spindleSpeed > 0 ? cutTool.spindleSpeed : Math.max(1000, profile.spindleSpeed || 15000);
 
   ops.push(applyOverride({

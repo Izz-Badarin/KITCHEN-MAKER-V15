@@ -107,8 +107,11 @@ import {
   optimizeAtcOperationSequence,
   recommendAtcToolForOperation,
   resolveJobTooling,
+  resolveEffectiveToolFeed,
+  resolveEffectiveToolPlunge,
   safeMarginForCutBit,
 } from "../lib/atcTools";
+import { evaluateFeedSafetyGate } from "../lib/toolSafety";
 import { toSyntecCrlf } from "../lib/syntecPostProcessor";
 import { toolpathGeometrySignature, computeEqualStepDownDepths, type Toolpath, type ToolpathSetup, type WorkOrigin } from "../lib/toolpath";
 import { formatCncSheetFilename, formatCncSheetLabel, gapForCutBit, makeUniqueFilename } from "../lib/defaults";
@@ -1063,8 +1066,8 @@ export function CncTab({
     if (!applied) return applied;
     return {
       ...applied,
-      feedRate: Math.max(MIN_CNC_FEED_RATE, applied.feedRate || 0),
-      plungeRate: Math.max(MIN_CNC_PLUNGE_RATE, applied.plungeRate || 0),
+      feedRate: resolveEffectiveToolFeed(resolvedTooling.cutTool, applied.feedRate),
+      plungeRate: resolveEffectiveToolPlunge(resolvedTooling.cutTool, applied.plungeRate),
       ...(applied.extensionDrillUnit
         ? {
             extensionDrillUnit: {
@@ -1077,8 +1080,8 @@ export function CncTab({
         t.enabled && t.diameter > 0
           ? {
               ...t,
-              feedRate: Math.max(MIN_CNC_FEED_RATE, t.feedRate || 0),
-              plungeRate: Math.max(MIN_CNC_PLUNGE_RATE, t.plungeRate || 0),
+              feedRate: resolveEffectiveToolFeed(t, applied.feedRate),
+              plungeRate: resolveEffectiveToolPlunge(t, applied.plungeRate),
             }
           : t,
       ),
@@ -1825,19 +1828,24 @@ export function CncTab({
         ? {
             ...effectiveBaseProfile,
             controller: postController,
-            spindleSpeed: spindleRpm,
+            spindleSpeed:
+              resolvedTooling.cutTool?.preserveExactRates && resolvedTooling.cutTool.spindleSpeed > 0
+                ? resolvedTooling.cutTool.spindleSpeed
+                : spindleRpm,
             tools: effectiveBaseProfile.tools.map((t) => ({
               ...t,
               spindleSpeed:
-                t.kind === "router" || t.spindleSpeed <= 0
-                  ? spindleRpm > 0
-                    ? spindleRpm
-                    : t.spindleSpeed
-                  : t.spindleSpeed,
+                t.preserveExactRates && t.spindleSpeed > 0
+                  ? t.spindleSpeed
+                  : t.kind === "router" || t.spindleSpeed <= 0
+                    ? spindleRpm > 0
+                      ? spindleRpm
+                      : t.spindleSpeed
+                    : t.spindleSpeed,
             })),
           }
         : undefined,
-    [effectiveBaseProfile, postController, spindleRpm],
+    [effectiveBaseProfile, resolvedTooling.cutTool, postController, spindleRpm],
   );
 
   const nestingPaths = useMemo(
@@ -3021,14 +3029,31 @@ export function CncTab({
           emitToast(msg, "err");
           return;
         }
+        if (sTooling.cutTool?.preserveExactRates) {
+          const sSafety = evaluateFeedSafetyGate({
+            tool: sTooling.cutTool,
+            profile,
+            stockThicknessMm: s.thickness,
+            material: s.material,
+          });
+          if (!sSafety.canProductionExport) {
+            const firstReason = (sSafety.status === "blocked" ? sSafety.blockers : sSafety.unverifiedReasons)[0] ?? "Complete 10-point safety verification.";
+            const msg = `Batch export blocked on ${formatCncSheetLabel(settings, s, s.index)} (T${sTooling.cutTool.toolNumber} ${sSafety.status.toUpperCase()}): ${firstReason}`;
+            setBatchExportMessage(msg);
+            emitToast(msg, "err");
+            return;
+          }
+        }
         const sBaseProfile = applyJobToolingToProfile(profile, sTooling);
         const sProfile = sBaseProfile
           ? {
               ...sBaseProfile,
               controller: postController,
-              spindleSpeed: spindleRpm,
-              feedRate: Math.max(MIN_CNC_FEED_RATE, sBaseProfile.feedRate || 0),
-              plungeRate: Math.max(MIN_CNC_PLUNGE_RATE, sBaseProfile.plungeRate || 0),
+              spindleSpeed: sTooling.cutTool?.preserveExactRates && sTooling.cutTool.spindleSpeed > 0
+                ? sTooling.cutTool.spindleSpeed
+                : spindleRpm,
+              feedRate: resolveEffectiveToolFeed(sTooling.cutTool, sBaseProfile.feedRate),
+              plungeRate: resolveEffectiveToolPlunge(sTooling.cutTool, sBaseProfile.plungeRate),
               ...(sBaseProfile.extensionDrillUnit
                 ? {
                     extensionDrillUnit: {
@@ -3040,15 +3065,17 @@ export function CncTab({
               tools: sBaseProfile.tools.map((t) => ({
                 ...t,
                 spindleSpeed:
-                  t.kind === "router" || t.spindleSpeed <= 0
-                    ? spindleRpm > 0
-                      ? spindleRpm
-                      : t.spindleSpeed
-                    : t.spindleSpeed,
+                  t.preserveExactRates && t.spindleSpeed > 0
+                    ? t.spindleSpeed
+                    : t.kind === "router" || t.spindleSpeed <= 0
+                      ? spindleRpm > 0
+                        ? spindleRpm
+                        : t.spindleSpeed
+                      : t.spindleSpeed,
                 ...(t.enabled && t.diameter > 0
                   ? {
-                      feedRate: Math.max(MIN_CNC_FEED_RATE, t.feedRate || 0),
-                      plungeRate: Math.max(MIN_CNC_PLUNGE_RATE, t.plungeRate || 0),
+                      feedRate: resolveEffectiveToolFeed(t, sBaseProfile.feedRate),
+                      plungeRate: resolveEffectiveToolPlunge(t, sBaseProfile.plungeRate),
                     }
                   : {}),
               })),

@@ -8,7 +8,7 @@ import { gapForCutBit, partMatName, plyMaterialById, uid } from "../lib/defaults
 import { resolveJobTooling } from "../lib/atcTools";
 import { emitToast } from "../lib/toast";
 import { buildSwapPlacementUpdate, consumeSavedRemnant, DEFAULT_REMNANT_MIN_H, DEFAULT_REMNANT_MIN_W, filterSavedRemnants, findSwapCandidate, mergeDetectedRemnants, remnantLabelsHtml, remnantQtyOf } from "../lib/workshopSpeed";
-import { NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, NEST_SHIFT_HEADROOM_MM, applyManualPlacementsToGroups, auditSheetPlacementsDetailed, autoSpaceSheetPlacements, canonicalNestableParts, computeSafeWholeSheetShift, computeSheetShiftSlack, effectiveMaxSheets, effectiveRotDeg, evaluateSheetPlacements, filterNestGroupsByMaterial, formatSheetBitReason, isCncPlacementLocked, isNonRectPolygonPart, isSpareToeKickFillEnabled, isSpareToeKickPart, offsetPolygonOutward, planLargestPartBottomLeft, resolveSheetCutParams, resolveSheetTargetSpacing, resolveSpareToeKickWidthMm, roundMm2, runNesting, nestingPartKey, nestingPartsSig, nestingSettingsSig, nestingMaterialGroupKey, partColor, placedDisplayOutline, placedFeaturePoint, grainAxisOnSheet, primeNestCache, solveManualMoveWithPush, verifyNestConservation, weightedGroupsAvgUtil, type NestGroup, type NestRunProgress, type PlacedPart, type PushedNeighborMove, type RotDeg, type Sheet } from "../lib/nesting";
+import { NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, NEST_SHIFT_HEADROOM_MM, applyManualPlacementsToGroups, applyManualSheetCutBit, auditSheetPlacementsDetailed, autoSpaceSheetPlacements, canonicalNestableParts, computeSafeWholeSheetShift, computeSheetShiftSlack, effectiveMaxSheets, effectiveRotDeg, evaluateSheetPlacements, filterNestGroupsByMaterial, formatSheetBitReason, isCncPlacementLocked, isNonRectPolygonPart, isSpareToeKickFillEnabled, isSpareToeKickPart, offsetPolygonOutward, planLargestPartBottomLeft, resolveSheetCutParams, resolveSheetTargetSpacing, resolveSpareToeKickWidthMm, roundMm2, runNesting, nestingPartKey, nestingPartsSig, nestingSettingsSig, nestingMaterialGroupKey, partColor, placedDisplayOutline, placedFeaturePoint, grainAxisOnSheet, primeNestCache, solveManualMoveWithPush, verifyNestConservation, weightedGroupsAvgUtil, type NestGroup, type NestRunProgress, type PlacedPart, type PushedNeighborMove, type RotDeg, type Sheet } from "../lib/nesting";
 import { partCanonicalKey } from "../lib/camEngine";
 import { clearSavedNesting, getSavedNesting, hydrateSavedNesting, saveNestingSnapshot, type SavedNestingSnapshot } from "../lib/savedNesting";
 import { buildCabinetCutStatusSummaries, buildRenestPlan, computeCutSheetDiff, emptyCutSheetState, filterGroupsForExport, filterManualPlacementsForFrozenSheets, hasPendingCutStageChanges, isFrozenPlacedPartKey, isReplacementPart, isSheetFrozen, isSheetKeyCut, isSheetKeyFrozen, mergeFrozenWithUncutGroups, normalizeCutSheetState, sheetKeyOf, skipNestSignature, toggleStagedCutSheet } from "../lib/cutSheets";
@@ -1632,6 +1632,32 @@ export function NestingTab({
     );
   };
 
+  const handleChangeSheetCutBit = (sheet: Sheet, targetBitMm: 4 | 6) => {
+    if (!savedSnap) return;
+    if (sheet.placed.some((p) => isFrozenPlacedPartKey(cutState.frozenSheets, p.instanceKey)) || (sheet.key && isSheetFrozen(cutState, sheet.key, sheet.index))) {
+      emitToast("This board is marked Cut (Frozen) — unmark before changing its cutter.", "warn");
+      return;
+    }
+    const res = applyManualSheetCutBit(sheet, targetBitMm, effectiveNestSettings);
+    if (!res.ok) {
+      emitToast(res.reason ?? "Cannot switch cutter on this sheet.", "err");
+      return;
+    }
+    const nextGroups = savedSnap.groups.map((grp) => ({
+      ...grp,
+      sheets: grp.sheets.map((s) =>
+        (s.key && sheet.key ? s.key === sheet.key : s.material === sheet.material && s.thickness === sheet.thickness && s.index === sheet.index)
+          ? res.sheet
+          : s,
+      ),
+    }));
+    persistSnapshot(nextGroups, savedSnap.partsSig, savedSnap.settingsSig, savedSnap.matKey, savedSnap.skipNestSig);
+    emitToast(
+      `Sheet #${sheet.index + 1} switched to Ø${targetBitMm}mm${res.sheet.assignedCutToolNumber ? ` (T${res.sheet.assignedCutToolNumber})` : ""} — regenerate CNC output before cutting.`,
+      "ok",
+    );
+  };
+
   const handleLargestBottomLeft = (sheet: Sheet) => {
     if (!setManualSheetPlacements) return;
     if (sheet.placed.some((p) => isFrozenPlacedPartKey(cutState.frozenSheets, p.instanceKey)) || (sheet.key && isSheetFrozen(cutState, sheet.key, sheet.index))) {
@@ -2174,8 +2200,8 @@ export function NestingTab({
           </span>
           {autoBitCounts.hasAny && (
             <span
-              className="hidden lg:inline-flex items-center gap-1 rounded-[4px] border border-teal-500/40 bg-teal-50/90 dark:bg-teal-500/15 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-teal-900 dark:text-teal-200 tabular-nums shrink-0"
-              title="Auto bit optimizer tests 6mm (6.01mm gap) first, then inspects every 4mm sheet individually to upgrade to 6mm when all parts still fit."
+              className="inline-flex items-center gap-1 rounded-[4px] border border-teal-500/40 bg-teal-50/90 dark:bg-teal-500/15 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-teal-900 dark:text-teal-200 tabular-nums shrink-0"
+              title="Auto (4/6mm): nests at 4.01mm first, re-nests at 6.01mm gap & outer margin, picks 6mm on a tie, or upgrades each qualifying 4mm sheet individually to strict 6.01mm gap & margin."
             >
               Auto: {autoBitCounts.count6}× Ø6 · {autoBitCounts.count4}× Ø4
             </span>
@@ -3996,6 +4022,7 @@ export function NestingTab({
               onSwapPlacedParts={setManualSheetPlacements ? handleSwapPlacedParts : undefined}
               onShiftSheet={setManualSheetPlacements ? handleShiftSheet : undefined}
               onMirrorSheet={setManualSheetPlacements ? handleMirrorSheet : undefined}
+              onChangeSheetBit={handleChangeSheetCutBit}
               onLargestBottomLeft={setManualSheetPlacements ? handleLargestBottomLeft : undefined}
               onPullSheetInside={setManualSheetPlacements ? handlePullSheetInside : undefined}
               onResetSheet={setManualSheetPlacements ? handleResetSheet : undefined}
@@ -4211,6 +4238,7 @@ function GroupView({
   onSwapPlacedParts,
   onShiftSheet,
   onMirrorSheet,
+  onChangeSheetBit,
   onLargestBottomLeft,
   onPullSheetInside,
   onResetSheet,
@@ -4269,6 +4297,7 @@ function GroupView({
   onSwapPlacedParts?: (sourceKey: string, targetKey: string) => void;
   onShiftSheet?: (sheet: Sheet) => void;
   onMirrorSheet?: (sheet: Sheet, axis: "x" | "y") => void;
+  onChangeSheetBit?: (sheet: Sheet, targetBitMm: 4 | 6) => void;
   onLargestBottomLeft?: (sheet: Sheet) => void;
   onPullSheetInside?: (sheet: Sheet) => void;
   onResetSheet?: (sheet: Sheet) => void;
@@ -4321,10 +4350,18 @@ function GroupView({
         {(() => {
           const c6 = g.sheets.filter((s) => s.recommendedCutBitMm === 6).length;
           const c4 = g.sheets.filter((s) => s.recommendedCutBitMm === 4).length;
-          if (c6 === 0 && c4 === 0) return null;
+          const totalSec = g.sheets.reduce((sum, s) => sum + (s.estimatedCycleSec ?? 0), 0);
+          const timeLabel =
+            totalSec > 0
+              ? totalSec >= 60
+                ? ` · ~${Math.floor(totalSec / 60)}m ${Math.round(totalSec % 60)}s`
+                : ` · ~${Math.round(totalSec)}s`
+              : "";
+          if (c6 === 0 && c4 === 0 && !timeLabel) return null;
           return (
             <Chip tone={c6 > 0 ? "green" : "amber"}>
-              {c6 > 0 && c4 > 0 ? `${c6}× Ø6mm · ${c4}× Ø4mm` : c6 > 0 ? `${c6}× Ø6mm` : `${c4}× Ø4mm`}
+              {c6 > 0 && c4 > 0 ? `${c6}× Ø6mm · ${c4}× Ø4mm` : c6 > 0 ? `${c6}× Ø6mm` : c4 > 0 ? `${c4}× Ø4mm` : "Cycle"}
+              {timeLabel}
             </Chip>
           );
         })()}
@@ -4382,6 +4419,7 @@ function GroupView({
               onSwapPlacedParts={onSwapPlacedParts}
               onShiftSheet={onShiftSheet}
               onMirrorSheet={onMirrorSheet}
+              onChangeSheetBit={onChangeSheetBit}
               onLargestBottomLeft={onLargestBottomLeft}
               onPullSheetInside={onPullSheetInside}
               onResetSheet={onResetSheet}
@@ -4539,6 +4577,7 @@ const SheetView = memo(function SheetView({
   onSwapPlacedParts,
   onShiftSheet,
   onMirrorSheet,
+  onChangeSheetBit,
   onLargestBottomLeft,
   onPullSheetInside,
   onResetSheet,
@@ -4596,6 +4635,7 @@ const SheetView = memo(function SheetView({
   onSwapPlacedParts?: (sourceKey: string, targetKey: string) => void;
   onShiftSheet?: (sheet: Sheet) => void;
   onMirrorSheet?: (sheet: Sheet, axis: "x" | "y") => void;
+  onChangeSheetBit?: (sheet: Sheet, targetBitMm: 4 | 6) => void;
   onLargestBottomLeft?: (sheet: Sheet) => void;
   onPullSheetInside?: (sheet: Sheet) => void;
   onResetSheet?: (sheet: Sheet) => void;
@@ -6339,25 +6379,44 @@ const SheetView = memo(function SheetView({
                 Tight Margin (Can Cut)
               </span>
             )}
-            {cutParams.isAutoBit && (
-              <span
-                className={`rounded-[4px] border px-2 py-0.5 font-mono text-[10px] font-bold tabular-nums ${
-                  cutParams.bitMm === 6
-                    ? "border-teal-600/50 bg-teal-50 text-teal-900 dark:border-teal-400/50 dark:bg-teal-950/80 dark:text-teal-200"
-                    : "border-amber-600/45 bg-amber-50 text-amber-900 dark:border-amber-400/45 dark:bg-amber-950/75 dark:text-amber-200"
-                }`}
-                title={`${formatSheetBitReason(sheet.bitDecisionReason)} · Gap ${cutParams.gapMm.toFixed(2)}mm · Margin ${cutParams.marginMm.toFixed(2)}mm${
-                  sheet.headroomX && sheet.headroomY
-                    ? " · +10mm X & Y headroom"
-                    : sheet.headroomX
-                      ? " · +10mm X headroom"
-                      : sheet.headroomY
-                        ? " · +10mm Y headroom"
-                        : ""
-                }`}
-              >
-                Ø{cutParams.bitMm}mm · {cutParams.gapMm.toFixed(2)}
-                {sheet.headroomX && sheet.headroomY ? " · +10XY" : sheet.headroomX ? " · +10X" : sheet.headroomY ? " · +10Y" : ""}
+            {(cutParams.isAutoBit || sheet.assignedCutToolNumber != null) && (
+              <span className="inline-flex items-center gap-1">
+                <span
+                  className={`rounded-[4px] border px-2 py-0.5 font-mono text-[10px] font-bold tabular-nums ${
+                    cutParams.bitMm === 6
+                      ? "border-teal-600/50 bg-teal-50 text-teal-900 dark:border-teal-400/50 dark:bg-teal-950/80 dark:text-teal-200"
+                      : "border-amber-600/45 bg-amber-50 text-amber-900 dark:border-amber-400/45 dark:bg-amber-950/75 dark:text-amber-200"
+                  }`}
+                  title={`${formatSheetBitReason(sheet.bitDecisionReason)} · Gap ${cutParams.gapMm.toFixed(2)}mm · Margin ${cutParams.marginMm.toFixed(2)}mm${
+                    sheet.assignedCutToolNumber != null ? ` · ATC Tool T${sheet.assignedCutToolNumber}` : ""
+                  }${
+                    sheet.estimatedCycleSec ? ` · Est. cycle ~${Math.round(sheet.estimatedCycleSec)}s` : ""
+                  }${
+                    sheet.headroomX && sheet.headroomY
+                      ? " · +10mm X & Y headroom"
+                      : sheet.headroomX
+                        ? " · +10mm X headroom"
+                        : sheet.headroomY
+                          ? " · +10mm Y headroom"
+                          : ""
+                  }`}
+                >
+                  {sheet.assignedCutToolNumber != null ? `T${sheet.assignedCutToolNumber} · ` : ""}
+                  Ø{cutParams.bitMm}mm · G{cutParams.gapMm.toFixed(2)} · M{cutParams.marginMm.toFixed(2)}
+                  {sheet.cutToolSource === "manual" ? " (manual)" : ""}
+                  {sheet.estimatedCycleSec ? ` · ~${Math.round(sheet.estimatedCycleSec)}s` : ""}
+                  {sheet.headroomX && sheet.headroomY ? " · +10XY" : sheet.headroomX ? " · +10X" : sheet.headroomY ? " · +10Y" : ""}
+                </span>
+                {onChangeSheetBit && !isFrozen && (
+                  <button
+                    type="button"
+                    onClick={() => onChangeSheetBit(liveCanonicalSheet, cutParams.bitMm === 6 ? 4 : 6)}
+                    className="rounded-[4px] border border-slate-300 dark:border-white/[0.14] bg-white dark:bg-[#0d1626] px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-ink-300 hover:bg-slate-100 dark:hover:bg-white/[0.08] cursor-pointer"
+                    title={`Switch Sheet #${sheet.index + 1} cutter to Ø${cutParams.bitMm === 6 ? 4 : 6}mm (verifies clearance & invalidates stale CNC output)`}
+                  >
+                    →Ø{cutParams.bitMm === 6 ? 4 : 6}
+                  </button>
+                )}
               </span>
             )}
             <span

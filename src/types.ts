@@ -735,7 +735,110 @@ export interface ProjectInfo {
   cabinetRuns?: CabinetRun[];
   /** Named collapsible project groups for organizing large multi-wardrobe jobs (separate from cabinetRuns). */
   cabinetGroups?: CabinetGroup[];
+  /** MDF Miter Designer assemblies integrated into Cut List, Nesting & Syntec E60 export */
+  miterAssemblies?: MiterAssembly[];
 }
+
+export type MiterEdgeSide = "top" | "right" | "bottom" | "left";
+export type MiterEdgeMode = "miter-45" | "straight" | "none";
+export type MiterPresetKind =
+  | "tabletop-4"
+  | "tabletop-3"
+  | "tabletop-2"
+  | "tabletop-1"
+  | "box"
+  | "custom";
+export type MiterPanelRole =
+  | "main-face"
+  | "edge-front"
+  | "edge-back"
+  | "edge-left"
+  | "edge-right"
+  | "top"
+  | "bottom"
+  | "side-left"
+  | "side-right"
+  | "front"
+  | "back"
+  | "custom";
+
+export interface MiterEdge {
+  id: string;
+  side: MiterEdgeSide;
+  mode: MiterEdgeMode;
+  matingEdgeId?: string;
+  miterAngleDeg: number;
+  bevelFace: "back" | "front";
+  toolNumber: number;
+}
+
+export interface MiterJoint {
+  id: string;
+  edgeAId: string;
+  edgeBId: string;
+  status: "accepted" | "suggested";
+  angleDeg: number;
+  lengthMatchOk: boolean;
+  thicknessMatchOk: boolean;
+}
+
+export interface MiterPanel {
+  id: string;
+  label: string;
+  role: MiterPanelRole;
+  finishedW: number;
+  finishedH: number;
+  blankW: number;
+  blankH: number;
+  thickness: number;
+  grainLock: boolean;
+  edges: Record<MiterEdgeSide, MiterEdge>;
+  pos3d?: { x: number; y: number; z: number; rxDeg: number; ryDeg: number; rzDeg: number };
+}
+
+export interface MiterCalibrationRecord {
+  verified: boolean;
+  bevelAngleOk: boolean;
+  jointFitOk: boolean;
+  remainingSkinOk: boolean;
+  surfaceQualityOk: boolean;
+  measuredOffsetMm: number;
+  operatorName: string;
+  verifiedAt?: string;
+  notes?: string;
+}
+
+export interface MiterAssembly {
+  id: string;
+  name: string;
+  preset: MiterPresetKind;
+  finishedWidth: number;
+  finishedDepth: number;
+  edgeHeight: number;
+  thickness: number;
+  materialId?: string;
+  skinThicknessMm: number;
+  includeInProject: boolean;
+  panels: MiterPanel[];
+  joints: MiterJoint[];
+  dismissedSuggestionKeys?: string[];
+  calibration: MiterCalibrationRecord;
+}
+
+export interface MiterPartEdgeMeta {
+  edgeId: string;
+  side: MiterEdgeSide;
+  mode: MiterEdgeMode;
+  matingEdgeId?: string;
+  miterAngleDeg: number;
+  bevelFace: "back" | "front";
+  toolNumber: number;
+  cutDepthMm: number;
+  skinThicknessMm: number;
+  centerlineOffsetMm: number;
+}
+
+export type ToolPresetVerificationStatus = "verified" | "unverified" | "blocked";
 
 export interface CabinetGroup {
   id: string;
@@ -1221,6 +1324,31 @@ export interface MachineToolSlot {
   feedRate: number;
   plungeRate: number;
   passDepth?: number;
+  /** When true, emit exact configured feedRate / plungeRate without silent upward clamping. */
+  preserveExactRates?: boolean;
+  /** Verified flute count used for chip-load safety calculation (f_z = feed / (rpm * flutes)). */
+  fluteCount?: number;
+  /** Tool manufacturer's maximum recommended cutting feed rate (mm/min). */
+  maxRecommendedFeedMmMin?: number;
+  /** Permitted spindle RPM range for this cutter. */
+  minRpm?: number;
+  maxRpm?: number;
+  /** Recommended chip load per tooth window (mm/tooth). */
+  chipLoadMinMm?: number;
+  chipLoadMaxMm?: number;
+  /** Physical verification metadata for 10-point feed-rate safety gating. */
+  measuredRunoutMm?: number;
+  toolLengthVerified?: boolean;
+  vacuumHoldVerified?: boolean;
+  testCutVerifiedAt?: string;
+  testCutNotes?: string;
+  presetStatus?: ToolPresetVerificationStatus;
+  /** Optional V-bit geometry extensions (e.g., T11 90° miter V-bit). */
+  includedAngleDeg?: number;
+  tipFlatWidthMm?: number;
+  tipRadiusMm?: number;
+  calibratedOffsetMm?: number;
+  calibrationVerifiedAt?: string;
 }
 
 export type CncWorkflowMode = "nesting" | "point-to-point";
@@ -2005,6 +2133,10 @@ export interface Part {
   panelKey?: string;
   /** Applied edge-banding tape gauge (mm) */
   edgeThicknessMm?: EdgeBandingThickness;
+  /** Optional rotation-safe miter edge descriptors (in panel-local coords: top/right/bottom/left). */
+  miterEdges?: MiterPartEdgeMeta[];
+  miterAssemblyId?: string;
+  miterPanelId?: string;
 }
 
 export const MATERIAL_LABEL: Record<PartMaterial, string> = {

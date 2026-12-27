@@ -775,7 +775,7 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
 
     if (profile.toolLibraryId !== ATC_TDB_TOOL_LIBRARY_ID && !profile.minFeed9000Plunge5000MigratedV1) {
       profile.tools = profile.tools.map((tool) =>
-        tool.enabled && tool.diameter > 0
+        tool.enabled && tool.diameter > 0 && !tool.preserveExactRates
           ? {
               ...tool,
               feedRate: Math.max(MIN_CNC_FEED_RATE, tool.feedRate || 0),
@@ -794,7 +794,7 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
 
     if (!profile.feed6mm12000PlungeAll9000MigratedV1) {
       profile.tools = profile.tools.map((tool) => {
-        if (tool.diameter <= 0) return tool;
+        if (tool.diameter <= 0 || tool.preserveExactRates) return tool;
         const is6mm = Math.abs(tool.diameter - 6) <= 0.1;
         return {
           ...tool,

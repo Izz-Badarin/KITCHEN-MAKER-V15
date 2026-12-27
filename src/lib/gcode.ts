@@ -19,6 +19,7 @@ import {
   findEnabled4mmFlatRouter,
   findEnabledToolByNumber,
 } from "./atcTools";
+import { buildPartMiterToolpaths, resolveMiterVBitTool } from "./miterDesigner";
 
 function isWorkshopLockedBottomZProfile(profile: MachineToolProfile): boolean {
   return (
@@ -487,7 +488,11 @@ export function generateCncSheetToolpaths(
   const rawPartPaths = orderedIndexes.flatMap((index) => {
     const placed = sheet.placed[index];
     const cncPart = drawerSlideGrooveForCnc(placed.part, profile, toolOverrides);
-    return generateToolpaths(cncPart, profile, undefined, toolOverrides)
+    const miterPaths = placed.part.miterEdges?.length
+      ? buildPartMiterToolpaths(placed.part, profile)
+      : [];
+    const basePaths = generateToolpaths(cncPart, profile, undefined, toolOverrides);
+    return [...miterPaths, ...basePaths]
       .map((path, operationIndex) => ({ path, operationIndex }))
       .map(({ path, operationIndex }) => {
         const requestedNode = startNodesByPart[index] ?? defaultStartNodes[index] ?? 0;
@@ -516,10 +521,12 @@ export function generateCncSheetToolpaths(
   });
 
   // Two-phase ATC grouping: keep all ops for the same tool strictly contiguous,
-  // running Phase 1 (holes/drawer-groove/4mm router) first and profile-only tools last
-  // so the sheet produces at most 1 ATC change for 4mm+T6 jobs and parts stay held down.
+  // running T11 miter bevels first (if present), then Phase 1 (holes/drawer-groove/4mm router),
+  // and profile-only tools last so parts stay held down during beveling and auxiliary ops.
+  const toolHasMiterOp = new Map<number, boolean>();
   const toolHasInternalOp = new Map<number, boolean>();
   for (const item of rawPartPaths) {
+    if (item.path.stage === "miter") toolHasMiterOp.set(item.path.toolNumber, true);
     if (item.path.kind !== "profile") toolHasInternalOp.set(item.path.toolNumber, true);
   }
   const fourMmToolNum = findEnabled4mmFlatRouter(profile)?.toolNumber;
@@ -534,6 +541,7 @@ export function generateCncSheetToolpaths(
           ? profile.activeDrillToolNumber
           : (fourMmToolNum ?? activeCutNum)));
   const toolPhaseRank = (toolNumber: number) => {
+    if (toolHasMiterOp.get(toolNumber)) return -1;
     const slot = profile.tools.find((t) => t.toolNumber === toolNumber);
     if (toolNumber === preferredPhase1Tool && toolHasInternalOp.get(toolNumber) && toolNumber !== activeCutNum) return 0;
     if (slot?.kind === "drill" && toolHasInternalOp.get(toolNumber)) return 1;
@@ -542,6 +550,7 @@ export function generateCncSheetToolpaths(
     return 4;
   };
   const stagePriority = (path: Toolpath): number => {
+    if (path.stage === "miter") return -1;
     if (path.stage === "hole" || path.kind === "hole") return 0;
     if (path.stage === "groove") return 1;
     if (path.stage === "linear") return 2;
@@ -766,6 +775,32 @@ export function generateCncSheetProgram(
   const paths = generateCncSheetToolpaths(
     sheet, profile, options.sheetMargin, options.grooveDepth, options.partOrder, options.startNodesByPart, options.screwHoles, options.toolOverrides,
   );
+  // Strict V-bit reach & presence guard for MDF Miter Designer parts
+  for (const [pIdx, placed] of sheet.placed.entries()) {
+    const miterEdges = placed.part.miterEdges?.filter((e) => e.mode === "miter-45") ?? [];
+    if (!miterEdges.length) continue;
+    const vbit = resolveMiterVBitTool(profile, miterEdges[0].toolNumber);
+    if (!vbit) {
+      issues.push(`Part ${pIdx + 1} (${placed.part.name}): missing V-bit miter tool (T${miterEdges[0].toolNumber}) in machine library.`);
+      continue;
+    }
+    if (!vbit.enabled) {
+      issues.push(`Part ${pIdx + 1} (${placed.part.name}): V-bit tool T${vbit.toolNumber} is disabled in machine library.`);
+      continue;
+    }
+    const angle = vbit.includedAngleDeg ?? 90;
+    if (Math.abs(angle - 90) > 0.5) {
+      issues.push(`Part ${pIdx + 1} (${placed.part.name}): V-bit T${vbit.toolNumber} included angle is ${angle}°, expected 90°.`);
+    }
+    const cuttingLength = vbit.cuttingLength ?? 0;
+    for (const me of miterEdges) {
+      if (me.cutDepthMm > cuttingLength + 1e-4) {
+        issues.push(
+          `Part ${pIdx + 1} (${placed.part.name}): miter depth ${me.cutDepthMm.toFixed(2)}mm exceeds T${vbit.toolNumber} cutting length (${cuttingLength.toFixed(2)}mm).`,
+        );
+      }
+    }
+  }
   for (const path of paths) {
     if (path.kind !== "groove" || !path.points?.length) continue;
     const ownerIndex = Number(path.id.match(/^part-(\d+)-/)?.[1]) - 1;

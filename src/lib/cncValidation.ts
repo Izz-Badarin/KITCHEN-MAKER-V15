@@ -11,6 +11,7 @@ import { effectiveRotDeg, transformLocalPoint, type Sheet } from "./nesting";
 import { findMisorientedDrawerGroovesOnSheet } from "./drawerGrooveOrientation";
 import type { ResolvedJobTooling } from "./atcTools";
 import { partCanonicalKey } from "./camEngine";
+import { evaluateFeedSafetyGate } from "./toolSafety";
 
 export type ValidationSeverity = "error" | "warning" | "info";
 
@@ -513,6 +514,43 @@ export function runCncValidation(input: CncValidationInput): CncValidationReport
         affectedPartName: grp.samplePartName,
         affectedOperationId: grp.sampleOp.id,
         stepTarget: 3,
+      });
+    }
+
+    // 3a. 10-point feed-rate safety gate for exact-rate / high-speed presets (e.g. Ø6mm @ 10,000 mm/min)
+    if (resolvedTooling?.cutTool?.preserveExactRates) {
+      const safety = evaluateFeedSafetyGate({
+        tool: resolvedTooling.cutTool,
+        profile,
+        stockThicknessMm: activeSheet?.thickness,
+        material: activeSheet?.material,
+      });
+      if (!safety.canProductionExport) {
+        const isBlocked = safety.status === "blocked";
+        issues.push({
+          id: `feed-safety-${resolvedTooling.cutTool.toolNumber}`,
+          code: isBlocked ? "FEED_SAFETY_BLOCKED" : "FEED_SAFETY_UNVERIFIED",
+          severity: "error",
+          title: isBlocked
+            ? `T${resolvedTooling.cutTool.toolNumber} feed preset BLOCKED (limit exceeded)`
+            : `T${resolvedTooling.cutTool.toolNumber} feed preset UNVERIFIED for production`,
+          message: (isBlocked ? safety.blockers : safety.unverifiedReasons)[0] ?? "Complete the 10-point cutter safety checklist before production export.",
+          stepTarget: 2,
+        });
+      }
+    }
+    if (
+      activeSheet?.sheetLayoutHash &&
+      activeSheet?.cncOutputHash &&
+      activeSheet.sheetLayoutHash !== activeSheet.cncOutputHash
+    ) {
+      issues.push({
+        id: `stale-cnc-output-${activeSheet.index}`,
+        code: "STALE_CNC_OUTPUT",
+        severity: "warning",
+        title: "Toolpaths out of date after sheet/tool change",
+        message: "This sheet's layout or assigned cutter changed after the last CNC generation. Regenerate toolpaths before exporting.",
+        stepTarget: 4,
       });
     }
 

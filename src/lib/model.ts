@@ -1,6 +1,7 @@
 import { isCuttablePart } from "../types";
 import type { Banding, Cabinet, CabinetGroup, CabinetType, ColumnSpec, CoverPanel, CutoutGeometry, DrawerLengthParameters, DrawerSlideProfile, DrawerSpec, DoorSpec, MdfFinish, PanelItem, Part, ProjectInfo, RowSpec, Settings } from "../types";
 import { stampPartGroups } from "./cabinetGroups";
+import { buildMiterPartsForProject } from "./miterDesigner";
 import {
   DOOR_GAP_BETWEEN_DOUBLE,
   DRAWER_HEIGHT_INCREMENT,
@@ -4085,7 +4086,12 @@ export function allProjectPartsMerged(
   size: SizeOverrides = {},
   cutList: CutListOverrides = {},
 ): Part[] {
-  return allPartsMerged(cabs, S, ov, panels, rot, skip, size, cutList, project?.cabinetGroups).filter(isCuttablePart);
+  const base = allPartsMerged(cabs, S, ov, panels, rot, skip, size, cutList, project?.cabinetGroups).filter(isCuttablePart);
+  if (!project?.miterAssemblies?.length) return base;
+  const activeProfile = S.machineProfiles?.find((m) => m.id === S.activeMachineProfileId) ?? null;
+  const miterParts = buildMiterPartsForProject(project.miterAssemblies, activeProfile);
+  if (!miterParts.length) return base;
+  return [...base, ...miterParts].filter(isCuttablePart);
 }
 
 /* ================= drilling ================= */

@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { Copy, Download, Gauge, RotateCcw, Upload, Wrench, X } from "lucide-react";
 import type { ExtendedToolType, MachineToolProfile, MachineToolSlot, PartMaterial, Settings } from "../../types";
 import { exportToolLibraryJson, importToolLibraryJson } from "../../lib/atcTools";
+import { evaluateFeedSafetyGate } from "../../lib/toolSafety";
 import { downloadRaw } from "../../lib/export";
 import {
   getToolWear,
@@ -289,6 +290,7 @@ export function CncToolLibraryModal({
                           spindleSpeed: 15000,
                           feedRate: 3600,
                           plungeRate: 2400,
+                          preserveExactRates: true,
                           enabled: true,
                         });
                         setStatusMsg("Applied confirmed K4.TXT T4 feed (3600), plunge (2400), and S15000 parameters.");
@@ -297,8 +299,141 @@ export function CncToolLibraryModal({
                       Load K4.TXT T4 Defaults
                     </button>
                   )}
+                  {Math.abs(activeTool.diameter - 6) <= 0.25 && activeTool.kind === "router" && (
+                    <button
+                      type="button"
+                      className="rounded-[3px] border border-amber-500/50 bg-amber-500/10 px-2 py-0.5 text-[9.5px] font-medium text-amber-800 dark:text-amber-300 hover:bg-amber-500/20"
+                      onClick={() => {
+                        updateTool(activeTool.toolNumber, {
+                          feedRate: 10000,
+                          plungeRate: 3000,
+                          spindleSpeed: 18000,
+                          preserveExactRates: true,
+                          presetStatus: "unverified",
+                          testCutVerifiedAt: undefined,
+                        });
+                        setStatusMsg(`Loaded Ø6mm 10,000 mm/min profile target on T${activeTool.toolNumber} (plunge kept separate at 3000 mm/min, UNVERIFIED until all 10 checks pass).`);
+                      }}
+                    >
+                      Load 10k Profile Target (UNVERIFIED)
+                    </button>
+                  )}
                 </div>
               </div>
+
+              {/* 10-Point Feed-Rate Safety & Chip-Load Gate */}
+              {(() => {
+                const safety = evaluateFeedSafetyGate({
+                  tool: activeTool,
+                  profile,
+                  material: activeTool.compatibleMaterials?.[0] ?? "mdf",
+                  stockThicknessMm: 18,
+                });
+                const badgeCls =
+                  safety.status === "verified"
+                    ? "border-emerald-500/50 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300"
+                    : safety.status === "blocked"
+                      ? "border-red-500/50 bg-red-500/10 text-red-800 dark:text-red-300"
+                      : "border-amber-500/50 bg-amber-500/10 text-amber-800 dark:text-amber-300";
+                return (
+                  <div className="rounded-[5px] border border-slate-200 dark:border-white/[0.08] bg-slate-50/70 dark:bg-black/20 p-3 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="text-[11px] font-semibold text-ink-200">Feed-Rate Safety & Chip-Load Gate</span>
+                        <span className={`rounded-[3px] border px-1.5 py-0.5 font-mono text-[9.5px] font-bold uppercase ${badgeCls}`}>
+                          {safety.status}
+                        </span>
+                      </div>
+                      <label className="flex items-center gap-1.5 text-[10.5px] text-ink-300 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          className="chk !h-3.5 !w-3.5"
+                          checked={Boolean(activeTool.preserveExactRates)}
+                          onChange={(e) => updateTool(activeTool.toolNumber, { preserveExactRates: e.target.checked })}
+                        />
+                        Preserve exact feed/plunge/RPM (no silent clamping)
+                      </label>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      <label className="text-[10px] text-ink-400">Flute Count
+                        <input type="number" min={1} max={8} step={1} className="inp mt-0.5 font-mono" value={activeTool.fluteCount ?? ""} placeholder="Required" onChange={(e) => updateTool(activeTool.toolNumber, { fluteCount: e.target.value ? Number(e.target.value) : undefined })} />
+                      </label>
+                      <label className="text-[10px] text-ink-400">Mfr Max Feed (mm/min)
+                        <input type="number" min={100} step={500} className="inp mt-0.5 font-mono" value={activeTool.maxRecommendedFeedMmMin ?? ""} placeholder="Required" onChange={(e) => updateTool(activeTool.toolNumber, { maxRecommendedFeedMmMin: e.target.value ? Number(e.target.value) : undefined })} />
+                      </label>
+                      <label className="text-[10px] text-ink-400">Min RPM
+                        <input type="number" min={1000} step={1000} className="inp mt-0.5 font-mono" value={activeTool.minRpm ?? ""} placeholder="e.g. 12000" onChange={(e) => updateTool(activeTool.toolNumber, { minRpm: e.target.value ? Number(e.target.value) : undefined })} />
+                      </label>
+                      <label className="text-[10px] text-ink-400">Max RPM
+                        <input type="number" min={1000} step={1000} className="inp mt-0.5 font-mono" value={activeTool.maxRpm ?? ""} placeholder="e.g. 24000" onChange={(e) => updateTool(activeTool.toolNumber, { maxRpm: e.target.value ? Number(e.target.value) : undefined })} />
+                      </label>
+                      <label className="text-[10px] text-ink-400">Chip Load Min (mm/t)
+                        <input type="number" min={0.01} step={0.01} className="inp mt-0.5 font-mono" value={activeTool.chipLoadMinMm ?? ""} placeholder="e.g. 0.15" onChange={(e) => updateTool(activeTool.toolNumber, { chipLoadMinMm: e.target.value ? Number(e.target.value) : undefined })} />
+                      </label>
+                      <label className="text-[10px] text-ink-400">Chip Load Max (mm/t)
+                        <input type="number" min={0.01} step={0.01} className="inp mt-0.5 font-mono" value={activeTool.chipLoadMaxMm ?? ""} placeholder="e.g. 0.35" onChange={(e) => updateTool(activeTool.toolNumber, { chipLoadMaxMm: e.target.value ? Number(e.target.value) : undefined })} />
+                      </label>
+                      <label className="text-[10px] text-ink-400">Measured Runout (mm)
+                        <input type="number" min={0} step={0.005} className="inp mt-0.5 font-mono" value={activeTool.measuredRunoutMm ?? ""} placeholder="≤ 0.05" onChange={(e) => updateTool(activeTool.toolNumber, { measuredRunoutMm: e.target.value !== "" ? Number(e.target.value) : undefined })} />
+                      </label>
+                      <div className="rounded-[4px] border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-black/30 px-2 py-1 flex flex-col justify-center">
+                        <span className="text-[9.5px] text-ink-400">Calculated Chip Load</span>
+                        <span className="font-mono text-[11px] font-bold text-ink-100 tabular-nums">
+                          {safety.chipLoadMmPerTooth !== null ? `${safety.chipLoadMmPerTooth.toFixed(4)} mm/t` : "— (set flutes)"}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-3 text-[10.5px] text-ink-200">
+                      <label className="flex items-center gap-1.5 cursor-pointer">
+                        <input type="checkbox" className="chk !h-3.5 !w-3.5" checked={Boolean(activeTool.toolLengthVerified)} onChange={(e) => updateTool(activeTool.toolNumber, { toolLengthVerified: e.target.checked })} />
+                        Tool length & holder verified
+                      </label>
+                      <label className="flex items-center gap-1.5 cursor-pointer">
+                        <input type="checkbox" className="chk !h-3.5 !w-3.5" checked={Boolean(activeTool.vacuumHoldVerified)} onChange={(e) => updateTool(activeTool.toolNumber, { vacuumHoldVerified: e.target.checked })} />
+                        Vacuum hold-down verified
+                      </label>
+                      <Btn
+                        size="sm"
+                        variant={activeTool.testCutVerifiedAt ? "ok" : "default"}
+                        onClick={() => updateTool(activeTool.toolNumber, { testCutVerifiedAt: activeTool.testCutVerifiedAt ? undefined : new Date().toISOString() })}
+                      >
+                        {activeTool.testCutVerifiedAt ? `Test Cut Verified (${activeTool.testCutVerifiedAt.slice(0, 10)})` : "Record Supervised Test Cut"}
+                      </Btn>
+                    </div>
+                    {(safety.blockers.length > 0 || safety.unverifiedReasons.length > 0) && (
+                      <div className="space-y-0.5 text-[10px]">
+                        {safety.blockers.slice(0, 3).map((b, i) => (
+                          <div key={`b-${i}`} className="text-red-700 dark:text-red-300">✕ {b}</div>
+                        ))}
+                        {safety.unverifiedReasons.slice(0, 3).map((u, i) => (
+                          <div key={`u-${i}`} className="text-amber-700 dark:text-amber-300">⚠ {u}</div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {/* V-Bit Miter Geometry Fields (used by MDF Miter Designer) */}
+              {activeTool.toolShape === "v-bit" && (
+                <div className="rounded-[5px] border border-red-500/30 bg-red-50/50 dark:bg-red-950/20 p-3 space-y-2">
+                  <div className="text-[11px] font-semibold text-red-900 dark:text-red-200">90° V-Bit Miter Geometry</div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    <label className="text-[10px] text-ink-400">Included Angle (°)
+                      <input type="number" step={0.5} min={30} max={150} className="inp mt-0.5 font-mono" value={activeTool.includedAngleDeg ?? 90} onChange={(e) => updateTool(activeTool.toolNumber, { includedAngleDeg: Number(e.target.value) || 90 })} />
+                    </label>
+                    <label className="text-[10px] text-ink-400">Tip Flat Width (mm)
+                      <input type="number" step={0.05} min={0} max={5} className="inp mt-0.5 font-mono" value={activeTool.tipFlatWidthMm ?? 0} onChange={(e) => updateTool(activeTool.toolNumber, { tipFlatWidthMm: Number(e.target.value) || 0 })} />
+                    </label>
+                    <label className="text-[10px] text-ink-400">Tip Radius (mm)
+                      <input type="number" step={0.05} min={0} max={3} className="inp mt-0.5 font-mono" value={activeTool.tipRadiusMm ?? 0} onChange={(e) => updateTool(activeTool.toolNumber, { tipRadiusMm: Number(e.target.value) || 0 })} />
+                    </label>
+                    <label className="text-[10px] text-ink-400">Calibrated Offset (mm)
+                      <input type="number" step={0.05} min={-5} max={5} className="inp mt-0.5 font-mono" value={activeTool.calibratedOffsetMm ?? 0} onChange={(e) => updateTool(activeTool.toolNumber, { calibratedOffsetMm: Number(e.target.value) || 0 })} />
+                    </label>
+                  </div>
+                </div>
+              )}
 
               <div className="rounded-[5px] border border-slate-200 dark:border-white/[0.08] p-3">
                 <div className="mb-1.5 text-[11px] font-semibold text-ink-200">Compatible Stock Materials</div>
