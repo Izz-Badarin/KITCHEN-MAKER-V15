@@ -11,7 +11,7 @@ import {
   SquareSplitHorizontal,
   Trash2,
 } from "lucide-react";
-import type { Cabinet, FillerStrip, RoomConfig, RoomOpening, RoomOpeningKind, WallSegment } from "../../types";
+import type { Cabinet, FillerStrip, RoomConfig, RoomOpening, RoomOpeningKind, Settings, WallSegment } from "../../types";
 import { CATALOG_DRAG_MIME, findCatalogPreset, type CatalogDragPayload } from "../../lib/catalog";
 import { isCorner } from "../../lib/model";
 import {
@@ -19,7 +19,7 @@ import {
   buildLeMansKidneyPath,
   resolveCornerGeometry,
 } from "../../lib/cornerGeometry";
-import { computeAutoCountertopRuns } from "../../lib/polyboard";
+import { cabinetConstructionBadge, computeAutoCountertopRuns } from "../../lib/polyboard";
 import {
   cabinetFootprint,
   computeCabinetDistances,
@@ -66,6 +66,7 @@ interface InlineDimEditorState {
 export function RoomPlan2DCanvas({
   room,
   cabinets,
+  settings,
   tool,
   selection,
   showDimensions,
@@ -84,6 +85,7 @@ export function RoomPlan2DCanvas({
 }: {
   room: RoomConfig;
   cabinets: Cabinet[];
+  settings?: Settings;
   tool: RoomTool;
   selection: RoomSelection;
   showDimensions: boolean;
@@ -1527,7 +1529,11 @@ export function RoomPlan2DCanvas({
                     className="pointer-events-none"
                   >
                     {Math.round(fp.width)}×{Math.round(fp.depth)}
-                    {isCorner(cab.type) && cab.cornerSpec?.constructionMethod === "h-minus-33" ? " · H−33" : ""}
+                    {settings
+                      ? ` · ${cabinetConstructionBadge(cab, settings)}`
+                      : isCorner(cab.type) && cab.cornerSpec?.constructionMethod === "h-minus-33"
+                        ? " · H−33"
+                        : ""}
                   </text>
                 </>
               )}

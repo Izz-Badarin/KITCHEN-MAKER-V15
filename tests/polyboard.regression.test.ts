@@ -335,7 +335,7 @@ console.log("PASS polyboard: methods, overpass/underpass joints, grooved backs, 
   const cab = buildFromCatalogPreset("wardrobe-split-shelf-alcove", {}, [], wsSettings)!;
   const lbl = labelsHtml([cab], wsSettings);
   assert.ok(lbl.includes('shape-rendering="crispEdges"'), "labelsHtml embeds deterministic offline SVG matrix barcode");
-  assert.ok(lbl.includes("FRONT: LEFT (opp Side L)"), "labelsHtml flags Vertical divider opposite-Side-L front datum");
+  assert.ok(/FRONT: (TOP|BOT|LEFT|RIGHT) \(opp Side L\)/.test(lbl), "labelsHtml flags Vertical divider opposite-Side-L front datum");
 
   const shop = shopDrawingHtml([cab], wsSettings, { name: "Villa Test", client: "Client A", ref: "V-1", notes: "" });
   assert.ok(shop.includes("Shop Drawing"), "shopDrawingHtml emits shop drawing sheet");

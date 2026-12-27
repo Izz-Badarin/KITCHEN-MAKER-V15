@@ -30,7 +30,9 @@ import {
 export { DEFAULT_4MM_FEED_RATE, MIN_CNC_FEED_RATE, MIN_CNC_PLUNGE_RATE, minFeedRateForTool, safeMarginForCutBit };
 import { ARTCAM_TDB_TOOL_LIBRARY_ID } from "./artcamTdb";
 import {
+  DEFAULT_KITCHEN_SLIDE_PATTERN,
   DEFAULT_METHOD_ID,
+  IZZAT_KITCHEN_SLIDE_PATTERN,
   IZZAT_METHOD_ID,
   QARNAWI_METHOD_ID,
   QARNAWI_WORKSHOP_SNAPSHOT,
@@ -38,6 +40,7 @@ import {
   defaultManufacturingMethods,
   migrateManufacturingMethods,
   resolveCabinetShelfSettings,
+  sameSlidePattern,
 } from "./polyboard";
 
 export const DEFAULT_LABEL_FIELDS: LabelTemplateFields = {
@@ -71,13 +74,15 @@ export const DEFAULT_LABEL_TEMPLATE: LabelTemplateSettings = {
   widthMm: 80,
   heightMm: 50,
   gapMm: 2,
-  paddingMm: 2.5,
+  paddingMm: 2.2,
   borderRadiusMm: 2,
   fontScale: 1,
-  qrScale: 1,
+  qrScale: 0.95,
   bandingScale: 1,
-  sheetMapScale: 1.35,
-  sideColumnPercent: 40,
+  sheetMapScale: 1.5,
+  sideColumnPercent: 48,
+  printMode: "thermal",
+  includeOffcuts: true,
   showBorder: true,
   language: "en",
   customHeader: "",
@@ -93,6 +98,10 @@ export function resolveLabelTemplate(raw?: Partial<LabelTemplateSettings> | null
     raw?.language === "ar" || raw?.language === "both" || raw?.language === "en"
       ? raw.language
       : DEFAULT_LABEL_TEMPLATE.language;
+  const printMode =
+    raw?.printMode === "thermal" || raw?.printMode === "grid"
+      ? raw.printMode
+      : DEFAULT_LABEL_TEMPLATE.printMode;
   const rawFields = raw?.fields;
   const fields: LabelTemplateFields = {
     sheetNo: rawFields?.sheetNo ?? DEFAULT_LABEL_FIELDS.sheetNo,
@@ -127,10 +136,12 @@ export function resolveLabelTemplate(raw?: Partial<LabelTemplateSettings> | null
     paddingMm: clampNum(raw?.paddingMm, 0.5, 12, DEFAULT_LABEL_TEMPLATE.paddingMm),
     borderRadiusMm: clampNum(raw?.borderRadiusMm, 0, 10, DEFAULT_LABEL_TEMPLATE.borderRadiusMm),
     fontScale: clampNum(raw?.fontScale, 0.5, 2, DEFAULT_LABEL_TEMPLATE.fontScale),
-    qrScale: clampNum(raw?.qrScale, 0.5, 2.5, DEFAULT_LABEL_TEMPLATE.qrScale ?? 1),
+    qrScale: clampNum(raw?.qrScale, 0.5, 2.5, DEFAULT_LABEL_TEMPLATE.qrScale ?? 0.95),
     bandingScale: clampNum(raw?.bandingScale, 0.5, 2.5, DEFAULT_LABEL_TEMPLATE.bandingScale ?? 1),
-    sheetMapScale: clampNum(raw?.sheetMapScale, 0.5, 3, DEFAULT_LABEL_TEMPLATE.sheetMapScale ?? 1.35),
-    sideColumnPercent: clampNum(raw?.sideColumnPercent, 24, 64, DEFAULT_LABEL_TEMPLATE.sideColumnPercent ?? 40),
+    sheetMapScale: clampNum(raw?.sheetMapScale, 0.5, 3, DEFAULT_LABEL_TEMPLATE.sheetMapScale ?? 1.5),
+    sideColumnPercent: clampNum(raw?.sideColumnPercent, 24, 65, DEFAULT_LABEL_TEMPLATE.sideColumnPercent ?? 48),
+    printMode,
+    includeOffcuts: raw?.includeOffcuts ?? DEFAULT_LABEL_TEMPLATE.includeOffcuts ?? true,
     showBorder: raw?.showBorder ?? DEFAULT_LABEL_TEMPLATE.showBorder,
     language: lang,
     customHeader: typeof raw?.customHeader === "string" ? raw.customHeader.slice(0, 120) : "",
@@ -1110,6 +1121,15 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
     base.railHoleDiameter = raw?.railHoleDiameter == null || Math.abs(raw.railHoleDiameter - 4.02) < 0.005 ? 4 : raw.railHoleDiameter;
     if (raw?.kickHeight == null || raw.kickHeight === 100) base.kickHeight = 115;
     if (raw?.slotWidth == null || raw.slotWidth === 18.5) base.slotWidth = 18;
+  }
+  if (
+    base.activeMethodId === IZZAT_METHOD_ID &&
+    (!base.slideHolePatterns.kitchen?.length || sameSlidePattern(base.slideHolePatterns.kitchen, DEFAULT_KITCHEN_SLIDE_PATTERN))
+  ) {
+    base.slideHolePatterns = {
+      ...base.slideHolePatterns,
+      kitchen: [...IZZAT_KITCHEN_SLIDE_PATTERN],
+    };
   }
   if (raw?.shelfPinDepth == null || !Number.isFinite(raw.shelfPinDepth) || raw.shelfPinDepth <= 0) {
     base.shelfPinDepth = 12;

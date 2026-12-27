@@ -10,6 +10,7 @@ import { CATALOG_DRAG_MIME, findCatalogPreset, type CatalogDragPayload } from ".
 import { filterCabinetsForView, getCabinetGroups, type ViewGroupFilter } from "../lib/cabinetGroups";
 import { ViewGroupFilterBar } from "../components/ViewGroupFilterBar";
 import { getCabinetTypeInfo, getCabinetTypeTip } from "../lib/workshopTypes";
+import { cabinetConstructionBadge } from "../lib/polyboard";
 import {
   clientPresentationPackHtml,
   frontElevationSvg,
@@ -240,6 +241,22 @@ export function View3DTab({
               >
                 {getCabinetTypeInfo(selectedCab.type).label}
               </span>
+              {(() => {
+                const badge = cabinetConstructionBadge(selectedCab, settings);
+                const isH = badge.startsWith("H−");
+                return (
+                  <span
+                    className={`inline-block rounded-[3px] border px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-none normal-case ${
+                      isH
+                        ? "border-amber-500/45 bg-amber-50 text-amber-800 dark:border-amber-400/40 dark:bg-amber-400/15 dark:text-amber-200"
+                        : "border-sky-500/40 bg-sky-50 text-sky-800 dark:border-sky-400/35 dark:bg-sky-400/15 dark:text-sky-200"
+                    }`}
+                    title={`Construction rule: ${badge}`}
+                  >
+                    {badge}
+                  </span>
+                );
+              })()}
             </>
           )}
         </div>

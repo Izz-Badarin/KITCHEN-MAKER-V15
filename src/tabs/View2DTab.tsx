@@ -3,7 +3,7 @@ import { AlignHorizontalJustifyStart, AlertTriangle, FileImage, Layers2, Maximiz
 import type { Cabinet, CabinetRun, PanelItem, ProjectInfo, Settings } from "../types";
 import { appliedBackThickness, appliedFrontThickness, backThkOf, boxHeight, collectDoorObstacleBands, columnFaceWidth, columnHasDrawers, columnLayout, coverPanelDims, doorDims, drawerBank, effectiveHasBack, effectiveHingeCount, effectiveRailHeights, hingeCupYs, isCorner, isNarrowEmptyCabinet, kickH, mdfBanded, railShelfYs, resolveCabinetBackPlan, resolveHiddenDrawerBox, resolvedBottomRailDepth, resolvedTopRailDepth, solveMdfHingePositions, stackOn, stackedHeights, totalCabinetDepth } from "../lib/model";
 import { manualShelfPositions } from "../lib/editCabinet";
-import { resolveCabinetShelfSettings } from "../lib/polyboard";
+import { cabinetConstructionBadge, resolveCabinetShelfSettings } from "../lib/polyboard";
 import { computeGridRunShelfAlignment } from "../lib/cabinetGrid";
 import { filterCabinetsForView, getCabinetGroups, type ViewGroupFilter } from "../lib/cabinetGroups";
 import { ViewGroupFilterBar } from "../components/ViewGroupFilterBar";
@@ -1720,7 +1720,7 @@ export function buildFrontSvg(cabs: Cabinet[], S: Settings, opts?: SvgOpts, pane
     const typeTag = getCabinetTypePrintLabel(cab.type);
     const cornerMethodTag = isPolyCorner
       ? ` · ${isCornerH33 ? `H−${Math.round(S.bodyThk * 2 * 10) / 10} (full T/B)` : `W−${Math.round(S.bodyThk * 2 * 10) / 10} (inset T/B)`}`
-      : "";
+      : ` · ${cabinetConstructionBadge(cab, S)}`;
     const cabKick = Math.round(kickH(cab, S) * 10) / 10;
     const cabBoxH = Math.round(boxHeight(cab, S) * 10) / 10;
     const backAddElev = Math.round(appliedBackThickness(cab, S) * 10) / 10;
@@ -2009,9 +2009,9 @@ export function buildSideSvg(cabs: Cabinet[], S: Settings, panels: PanelItem[] =
         : "";
     const sideTypeTag = getCabinetTypePrintLabel(cab.type);
     const sideCornerTag =
-      isCorner(cab.type) && cab.cornerSpec?.style !== "blindBase"
+      isCorner(cab.type) && cab.cornerSpec?.style !== "blindBase" && cab.cornerSpec?.style !== "leMans"
         ? ` · ${cab.cornerSpec?.constructionMethod === "h-minus-33" ? `H−${Math.round(S.bodyThk * 2 * 10) / 10} (full T/B)` : `W−${Math.round(S.bodyThk * 2 * 10) / 10} (inset T/B)`}`
-        : "";
+        : ` · ${cabinetConstructionBadge(cab, S)}`;
     const frontAdd = Math.round(appliedFrontThickness(cab, S) * 10) / 10;
     const totalD = totalCabinetDepth(cab, S);
     const sideDepthLabel =

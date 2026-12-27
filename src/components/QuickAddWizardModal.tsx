@@ -161,6 +161,7 @@ export function QuickAddWizardModal({
   groups = [],
   onCreateGroup,
   initialMode = "preset",
+  izzatLocked = false,
 }: {
   open: boolean;
   onClose: () => void;
@@ -174,6 +175,7 @@ export function QuickAddWizardModal({
   groups?: CabinetGroup[];
   onCreateGroup?: (customName?: string) => string;
   initialMode?: WizardMode;
+  izzatLocked?: boolean;
 }) {
   const { lang } = useI18n();
   const [mode, setMode] = useState<WizardMode>(initialMode);
@@ -1103,8 +1105,13 @@ export function QuickAddWizardModal({
                     <Field label="Manufacturing Method">
                       <select
                         className="inp"
-                        value={customCab.methodId ?? settings.activeMethodId ?? methods[0]?.id ?? ""}
-                        onChange={(e) => updateCustom((prev) => ({ ...prev, methodId: e.target.value }))}
+                        disabled={izzatLocked}
+                        title={izzatLocked ? "Locked to Izzat's standard (W−33 boxes / H−33 polygon corners)" : undefined}
+                        value={izzatLocked ? (settings.activeMethodId ?? methods[0]?.id ?? "") : (customCab.methodId ?? settings.activeMethodId ?? methods[0]?.id ?? "")}
+                        onChange={(e) => {
+                          if (izzatLocked) return;
+                          updateCustom((prev) => ({ ...prev, methodId: e.target.value }));
+                        }}
                       >
                         {methods.map((m) => (
                           <option key={m.id} value={m.id}>
@@ -1201,17 +1208,22 @@ export function QuickAddWizardModal({
                           <span className="text-ink-400">Box type:</span>
                           <button
                             type="button"
-                            onClick={() =>
+                            disabled={izzatLocked}
+                            title={izzatLocked ? "Izzat always uses W−33 for standard cabinets (H−33 is for polygon corners only)." : undefined}
+                            onClick={() => {
+                              if (izzatLocked) return;
                               updateCustom((prev) => ({
                                 ...prev,
                                 boxType: "bottom",
                                 structureOverride: { ...(prev.structureOverride ?? {}), topPriority: "overpass", bottomPriority: "overpass" },
-                              }))
-                            }
+                              }));
+                            }}
                             className={`rounded border px-2.5 py-0.5 text-[11px] font-medium ${
-                              isBottom
-                                ? "border-sky-500 bg-sky-500/15 text-sky-800 dark:text-sky-200"
-                                : "border-slate-200 dark:border-white/[0.08] bg-white dark:bg-ink-900 text-ink-300"
+                              izzatLocked
+                                ? "cursor-not-allowed border-slate-200 dark:border-white/[0.06] bg-slate-100/60 dark:bg-white/[0.02] text-slate-400 dark:text-slate-600"
+                                : isBottom
+                                  ? "border-sky-500 bg-sky-500/15 text-sky-800 dark:text-sky-200"
+                                  : "border-slate-200 dark:border-white/[0.08] bg-white dark:bg-ink-900 text-ink-300"
                             }`}
                           >
                             Bottom Kitchen (H−33 · Y−16.5)
@@ -1251,6 +1263,11 @@ export function QuickAddWizardModal({
                           >
                             Kitchen Sink (3×80 Top)
                           </button>
+                          {izzatLocked && (
+                            <span className="text-[10.5px] text-sky-700 dark:text-sky-300">
+                              Izzat uses W−33 (H−33 for polygon corners)
+                            </span>
+                          )}
                           {isNarrowEmptyCabinet(customCab) && (
                             <span className="rounded border border-amber-500/40 bg-amber-50 dark:bg-amber-400/10 px-2 py-0.5 text-[10.5px] font-medium text-amber-800 dark:text-amber-200">
                               &lt; 200mm W or D: empty cabinet, no back

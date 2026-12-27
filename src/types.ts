@@ -1732,6 +1732,8 @@ export interface LabelTemplateFields {
   customFooter: boolean;
 }
 
+export type LabelPrintMode = "thermal" | "grid";
+
 export interface LabelTemplateSettings {
   widthMm: number;
   heightMm: number;
@@ -1743,6 +1745,8 @@ export interface LabelTemplateSettings {
   bandingScale?: number;
   sheetMapScale?: number;
   sideColumnPercent?: number;
+  printMode?: LabelPrintMode;
+  includeOffcuts?: boolean;
   showBorder: boolean;
   language: LabelLanguage;
   customHeader: string;
@@ -1784,6 +1788,7 @@ export interface MethodWorkshopSnapshot {
   shelfIncrease?: number;
   holeDiameter?: number;
   slideHoleDiameter?: number;
+  kitchenSlideHolePattern?: number[];
   railHoleDiameter?: number;
   railHoleTopOffset1?: number;
   railHoleTopOffset2?: number;

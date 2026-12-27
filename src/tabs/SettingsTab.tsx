@@ -9,6 +9,7 @@ import { OFFLINE_CACHE_VERSION } from "../lib/appVersion";
 import { userStorageKey } from "../lib/users";
 import { UserSelectModal } from "../components/UserSelectModal";
 import { DrawerHardwareCard } from "../components/DrawerHardwareCard";
+import { DrawerDrillingBlueprint } from "../components/DrawerDrillingBlueprint";
 import { LabelTemplateDesigner } from "../components/LabelTemplateDesigner";
 import { ParametersPanel } from "../components/ParametersPanel";
 import { ShopStandardsModal } from "../components/ShopStandardsModal";
@@ -18,6 +19,7 @@ import { ARTCAM_TDB_TOOL_LIBRARY_ID, createArtcamTdbProfile, parseArtcamTdb, typ
 import { cncProgramFormatLabel } from "../lib/gcode";
 import { isSpareToeKickFillEnabled, resolveSpareToeKickWidthMm } from "../lib/nesting";
 import { setUiDensity, useUiDensity } from "../lib/density";
+import { IZZAT_KITCHEN_SLIDE_PATTERN, IZZAT_METHOD_ID } from "../lib/polyboard";
 
 const MATERIALS: { color: keyof Settings; opacity: keyof Settings; label: string }[] = [
   { color: "colorPlywood", opacity: "opacityPlywood", label: "Plywood / carcass" },
@@ -102,7 +104,6 @@ export function SettingsTab({
   onDeleteUser?: (id: string) => void;
   focusUpdatesNonce?: number;
 }) {
-  const [patDepth, setPatDepth] = useState("50");
   const [search, setSearch] = useState("");
   const [activeSection, setActiveSection] = useState("build");
   useEffect(() => {
@@ -110,7 +111,7 @@ export function SettingsTab({
       setActiveSection("updates");
     }
   }, [focusUpdatesNonce]);
-  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({ Materials: true });
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({ Materials: true, Drilling: true });
   const [saveResult, setSaveResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [resetGroupArmed, setResetGroupArmed] = useState<string | null>(null);
   const [resetAllArmed, setResetAllArmed] = useState(false);
@@ -347,7 +348,11 @@ export function SettingsTab({
         const key = String(depth);
         drillingSettings = updateSlideHolePattern(drillingSettings, key, DEFAULT_SETTINGS.slideHolePatterns[key]);
       }
-      drillingSettings = updateSlideHolePattern(drillingSettings, "kitchen", DEFAULT_SETTINGS.slideHolePatterns.kitchen);
+      const kitchenDefault =
+        settings.activeMethodId === IZZAT_METHOD_ID
+          ? [...IZZAT_KITCHEN_SLIDE_PATTERN]
+          : DEFAULT_SETTINGS.slideHolePatterns.kitchen;
+      drillingSettings = updateSlideHolePattern(drillingSettings, "kitchen", kitchenDefault);
       setSettings(drillingSettings);
     } else {
       setSettings(restored);
@@ -359,10 +364,22 @@ export function SettingsTab({
     <div className="anim-rise max-w-[1280px] space-y-3">
       <div className="cad-pane rounded-[5px] border border-slate-200 dark:border-white/[0.08] overflow-hidden">
         <div className="cad-pane-header flex-wrap">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
             <Settings2 size={15} className="text-sky-600 dark:text-sky-400" />
             <span className="font-display text-[13px] font-semibold text-ink-100">Shop settings</span>
-            {activeUser && <Chip tone="cobalt">Active: {activeUser.name}</Chip>}
+            {activeUser && (
+              <span className="text-[11.5px] text-ink-400">
+                · <span className="font-semibold text-ink-100">{activeUser.name}</span>
+                {" · "}
+                <span className="font-mono tabular-nums text-[11px]">
+                  {settings.activeMethodId === IZZAT_METHOD_ID ? "W−33 boxes / H−33 corners" : "Dual W−33 / H−33"}
+                </span>
+                {" · "}
+                <span className="font-mono tabular-nums text-[11px] text-sky-700 dark:text-sky-300">
+                  Kitchen X: {(settings.slideHolePatterns?.kitchen ?? []).join(", ") || "—"}
+                </span>
+              </span>
+            )}
           </div>
           <div className="flex items-center gap-2">
             {saveResult && (
@@ -453,15 +470,38 @@ export function SettingsTab({
             activeUserId={activeUserId}
             externalSearch={search}
             onClearExternalSearch={() => setSearch("")}
+            onJumpToDrawerSlides={() => setActiveSection("slides")}
           />
         </div>
       )}
 
       {activeSection === "build" && <div id="settings-panel-build" role="tabpanel" aria-labelledby="settings-tab-build" tabIndex={0} className="cad-pane rounded-[5px] border border-slate-200 dark:border-white/[0.08] overflow-hidden focus:outline-none">
-        <div className="cad-pane-header">
+        <div className="cad-pane-header flex-wrap gap-2">
           <span className="flex items-center gap-1.5 font-display text-[12.5px] font-semibold text-ink-100">
-            <Settings2 size={14} className="text-sky-600 dark:text-sky-400" /> Build rules &amp; plywood materials
+            <Settings2 size={14} className="text-sky-600 dark:text-sky-400" /> Build rules, drilling &amp; plywood materials
           </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setOpenGroups((prev) => ({ ...prev, Drilling: true }));
+                setTimeout(() => {
+                  document.getElementById(groupId("Drilling"))?.scrollIntoView({ behavior: "smooth", block: "start" });
+                }, 40);
+              }}
+              className="text-[11px] font-medium text-sky-700 hover:underline dark:text-sky-300"
+            >
+              Jump to Kitchen Drawer Holes ↓
+            </button>
+            <span className="text-ink-500">·</span>
+            <button
+              type="button"
+              onClick={() => setActiveSection("slides")}
+              className="text-[11px] font-medium text-ink-300 hover:text-ink-100 hover:underline"
+            >
+              Open Drawer Slides →
+            </button>
+          </div>
         </div>
         <div className="p-4">
         {/* ---- 3 main materials + custom material library ---- */}
@@ -639,12 +679,21 @@ export function SettingsTab({
           >
             <summary className="flex cursor-pointer list-none items-center gap-2 bg-slate-50/90 dark:bg-[#0f1826] px-3 py-2 hover:bg-slate-100/90 dark:hover:bg-[#142033] [&::-webkit-details-marker]:hidden">
               <ChevronDown size={14} className="shrink-0 text-sky-600 dark:text-sky-400 transition-transform group-open:rotate-180" />
-              <span className="font-display text-[12.5px] font-semibold text-ink-100">{g}</span>
+              <span className="font-display text-[12.5px] font-semibold text-ink-100">{g === "Drilling" ? "Drilling & Kitchen Drawer Holes" : g}</span>
               <span className="font-mono text-[10px] tabular-nums text-ink-500">{matchingSettings.length} parameters</span>
+              {g === "Drilling" && (
+                <span className="ml-auto hidden sm:inline font-mono tabular-nums text-[10.5px] text-sky-700 dark:text-sky-300">
+                  Kitchen X: {(settings.slideHolePatterns?.kitchen ?? []).join(", ") || "—"} mm
+                </span>
+              )}
             </summary>
             {!query && (
-              <div className="flex items-center justify-between gap-2 px-2 pb-2">
-                <span className="text-[10px] text-ink-500">Section defaults are independent from other settings.</span>
+              <div className="flex items-center justify-between gap-2 px-3 pt-2 pb-1">
+                <span className="text-[10.5px] text-ink-500">
+                  {g === "Drilling"
+                    ? "Live side-panel diagram, always-visible Kitchen & Standard X patterns, and Y-height calculator."
+                    : "Section defaults are independent from other settings."}
+                </span>
                 <div className="flex items-center gap-1.5">
                   {resetGroupArmed === g && <button type="button" className="rounded-md px-2 py-1 text-[10px] text-ink-400 hover:bg-slate-100 dark:hover:bg-white/[0.04]" onClick={() => setResetGroupArmed(null)}>Cancel</button>}
                   <button
@@ -925,33 +974,15 @@ export function SettingsTab({
                 </>
               )}
               {!query && g === "Drilling" && (
-                <Field label={`Drawer slide-hole X pattern — ${patDepth === "kitchen" ? "Kitchen" : patDepth + "cm"} (mm from front)`}>
-                  <div className="flex gap-2">
-                    <select
-                      className="inp !w-[104px] shrink-0"
-                      value={patDepth}
-                      onChange={(e) => setPatDepth(e.target.value)}
-                      title="Slide depth to edit"
-                    >
-                      {AVAILABLE_DRAWER_DEPTHS.map((d) => (
-                        <option key={d} value={d}>{d} cm</option>
-                      ))}
-                      <option value="kitchen">Kitchen</option>
-                    </select>
-                    <input
-                      className="inp flex-1"
-                      value={(settings.slideHolePatterns?.[patDepth] ?? []).join(", ")}
-                      onChange={(e) => {
-                        const nums = (e.target.value.match(/\d+(\.\d+)?/g) ?? []).map((n) => parseFloat(n));
-                        setSettings(updateSlideHolePattern(settings, patDepth, nums));
-                      }}
-                      placeholder="39, 71, 167, 231"
-                    />
-                  </div>
-                  <p className="hint mt-1 text-[11px]">
-                    This table drives drawers using “Legacy · Settings drilling table” and stays synchronized with the built-in DOMICILE profile. Other slide profiles keep their own per-length patterns.
-                  </p>
-                </Field>
+                <div className="col-span-full pt-2 pb-2">
+                  <DrawerDrillingBlueprint
+                    settings={settings}
+                    setSettings={setSettings}
+                    activeUser={activeUser}
+                    showComparison
+                    onJumpToDrawerSlides={() => setActiveSection("slides")}
+                  />
+                </div>
               )}
               {!query && g === "Drilling" && (
                 <>
@@ -1212,7 +1243,9 @@ export function SettingsTab({
       </div>}
 
       {activeSection === "slides" && (
-        <div id="settings-panel-slides" role="tabpanel" aria-labelledby="settings-tab-slides" tabIndex={0} className="scroll-mt-24 focus:outline-none"><DrawerHardwareCard settings={settings} setSettings={setSettings} /></div>
+        <div id="settings-panel-slides" role="tabpanel" aria-labelledby="settings-tab-slides" tabIndex={0} className="scroll-mt-24 focus:outline-none">
+          <DrawerHardwareCard settings={settings} setSettings={setSettings} activeUser={activeUser} />
+        </div>
       )}
 
       {activeSection === "labels" && (

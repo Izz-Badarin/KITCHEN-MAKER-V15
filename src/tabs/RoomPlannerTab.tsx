@@ -1301,6 +1301,7 @@ export function RoomPlannerTab({
               <RoomPlan2DCanvas
                 room={room}
                 cabinets={visibleCabinets}
+                settings={settings}
                 tool={tool}
                 selection={selection}
                 showDimensions={room.showDimensions !== false}

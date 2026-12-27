@@ -41,6 +41,8 @@ export interface WorkshopPackModalProps {
   cutListOverrides?: CutListOverrides;
   manualSheetPlacements?: ManualSheetPlacementMap;
   savedNestingScope?: string;
+  savedByUserId?: string;
+  savedByUserName?: string;
   onDone?: (msg: string) => void;
   onNavigateToIssue?: (issue: UnifiedAuditIssue) => void;
 }
@@ -60,6 +62,8 @@ export function WorkshopPackModal({
   cutListOverrides,
   manualSheetPlacements,
   savedNestingScope,
+  savedByUserId,
+  savedByUserName,
   onDone,
   onNavigateToIssue,
 }: WorkshopPackModalProps) {
@@ -88,8 +92,10 @@ export function WorkshopPackModal({
       includeCnc,
       includeCutSheets,
       savedNestingScope,
+      savedByUserId,
+      savedByUserName,
     }),
-    [cabinets, settings, project, customers, library, grain, rotation, skipNest, sizeOverride, cutListOverrides, manualSheetPlacements, includeCnc, includeCutSheets, savedNestingScope],
+    [cabinets, settings, project, customers, library, grain, rotation, skipNest, sizeOverride, cutListOverrides, manualSheetPlacements, includeCnc, includeCutSheets, savedNestingScope, savedByUserId, savedByUserName],
   );
 
   const auditReport = useMemo(() => {

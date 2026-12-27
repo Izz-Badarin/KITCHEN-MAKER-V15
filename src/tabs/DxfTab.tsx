@@ -8,9 +8,10 @@ import { getCabinetGroups } from "../lib/cabinetGroups";
 import { DEFAULT_DXF_LABEL_OPTIONS } from "../lib/defaults";
 import { allPartsMerged, type CutListOverrides, type GrainOverrides, type RotationOverrides, type SizeOverrides, type SkipNestOverrides } from "../lib/model";
 import { applyManualPlacementsToGroups, auditSheetPlacementsDetailed, nestParts, nestingPartsSig, nestingSettingsSig, resolveSheetCutParams } from "../lib/nesting";
-import { downloadRaw, openPrintWindow, stickersHtml } from "../lib/export";
+import { downloadRaw } from "../lib/export";
 import { Btn, Empty, Stat } from "../components/ui";
 import { LabelTemplateModal } from "../components/LabelTemplateDesigner";
+import { PrintLabelsModal } from "../components/PrintLabelsModal";
 import { ProductionPreflight } from "../components/ProductionPreflight";
 import { collectProductionIssues, type ProductionIssue } from "../lib/preflight";
 import { WorkshopAuditModal } from "../components/WorkshopAuditModal";
@@ -57,6 +58,7 @@ export function DxfTab({
 }) {
   const defs = useMemo(() => dxfFileDefs(settings), [settings]);
   const [labelDesignerOpen, setLabelDesignerOpen] = useState(false);
+  const [printLabelsOpen, setPrintLabelsOpen] = useState(false);
   const projectGroups = useMemo(() => getCabinetGroups(project), [project]);
   const [filterGroup, setFilterGroup] = useState<string>("all");
   const activeCabinets = useMemo(() => {
@@ -368,8 +370,8 @@ export function DxfTab({
           >
             {auditReport.blocking > 0 ? <ShieldAlert size={13} /> : <ShieldCheck size={13} />} {auditReport.label}
           </Btn>
-          <Btn size="sm" onClick={() => openPrintWindow(stickersHtml(groups, settings, project, cabinets))} disabled={groups.length === 0} title="Print sheet-grouped grain direction & offcut remnant stickers">
-            <StickyNote size={13} /> Sticker Sheet
+          <Btn size="sm" onClick={() => setPrintLabelsOpen(true)} disabled={groups.length === 0} title="Choose label size, Thermal Roll vs A4 Grid, and sheets to print in cut order">
+            <StickyNote size={13} /> Print Labels
           </Btn>
           {setSettings && (
             <Btn size="sm" onClick={() => setLabelDesignerOpen(true)} title="Customize label template, Arabic RTL, banding arrows, and sheet mini-map">
@@ -622,6 +624,16 @@ export function DxfTab({
           projectName={project?.name}
         />
       )}
+      <PrintLabelsModal
+        open={printLabelsOpen}
+        onClose={() => setPrintLabelsOpen(false)}
+        groups={groups}
+        settings={settings}
+        setSettings={setSettings}
+        project={project}
+        cabinets={cabinets}
+        onOpenTemplateDesigner={setSettings ? () => setLabelDesignerOpen(true) : undefined}
+      />
       <WorkshopAuditModal
         open={auditOpen}
         onClose={() => {

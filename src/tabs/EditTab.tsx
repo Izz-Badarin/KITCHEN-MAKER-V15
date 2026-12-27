@@ -242,6 +242,7 @@ export function EditTab({
   setProject,
   setCabinets,
   onAssignCabinetGroup,
+  izzatLocked = false,
 }: {
   cabinets: Cabinet[];
   settings: Settings;
@@ -274,6 +275,7 @@ export function EditTab({
   setProject?: React.Dispatch<React.SetStateAction<ProjectInfo>>;
   setCabinets?: (fn: (c: Cabinet[]) => Cabinet[]) => void;
   onAssignCabinetGroup?: (cabId: string, groupId: string | null) => void;
+  izzatLocked?: boolean;
 }) {
   const cab = cabinets.find((c) => c.id === selectedId) ?? cabinets[0] ?? null;
   const cabId = cab?.id ?? null;
@@ -1232,10 +1234,13 @@ export function EditTab({
                     <PropRow label="Method">
                       <select
                         className="inp !py-1.5 text-[12.5px]"
-                        value={cab.methodId ?? ""}
-                        onChange={(e) =>
-                          runCabinetUpdate((c) => ({ ...c, methodId: e.target.value || undefined }))
-                        }
+                        disabled={izzatLocked}
+                        title={izzatLocked ? "Locked to Izzat's standard (W−33 boxes / H−33 polygon corners)" : undefined}
+                        value={izzatLocked ? (activeMethod.id ?? "") : (cab.methodId ?? "")}
+                        onChange={(e) => {
+                          if (izzatLocked) return;
+                          runCabinetUpdate((c) => ({ ...c, methodId: e.target.value || undefined }));
+                        }}
                       >
                         <option value="">Default ({activeMethod.name})</option>
                         {availableMethods.map((m) => (
@@ -1264,6 +1269,7 @@ export function EditTab({
                           backThk={settings.backThk}
                           sheetW={settings.sheetW}
                           sheetH={settings.sheetH}
+                          izzatCornerH33Locked={izzatLocked}
                           onUpdateCabinet={runCabinetUpdate}
                         />
                       </div>
@@ -1396,12 +1402,22 @@ export function EditTab({
                             <div className="grid grid-cols-3 gap-1">
                               <button
                                 type="button"
-                                onClick={() => setBoxType("bottom")}
-                                title="Bottom Kitchen: Top & Bottom full width (W), Sides H − 33mm. Side-panel hole Y includes −16.5mm bottom-panel offset automatically."
+                                disabled={izzatLocked}
+                                onClick={() => {
+                                  if (izzatLocked) return;
+                                  setBoxType("bottom");
+                                }}
+                                title={
+                                  izzatLocked
+                                    ? "Izzat always uses W−33 for standard cabinets (H−33 is for polygon corners only)."
+                                    : "Bottom Kitchen: Top & Bottom full width (W), Sides H − 33mm. Side-panel hole Y includes −16.5mm bottom-panel offset automatically."
+                                }
                                 className={`rounded-[4px] border px-1 py-1 text-[10px] font-medium transition-colors ${
-                                  isBottomKitchen
-                                    ? "border-sky-500/60 bg-sky-50 text-sky-800 dark:border-sky-400/50 dark:bg-sky-400/15 dark:text-sky-200"
-                                    : "border-slate-300 dark:border-white/[0.1] bg-white dark:bg-[#0b121e] text-ink-400 hover:text-ink-200"
+                                  izzatLocked
+                                    ? "cursor-not-allowed border-slate-200 dark:border-white/[0.06] bg-slate-100/60 dark:bg-white/[0.02] text-slate-400 dark:text-slate-600"
+                                    : isBottomKitchen
+                                      ? "border-sky-500/60 bg-sky-50 text-sky-800 dark:border-sky-400/50 dark:bg-sky-400/15 dark:text-sky-200"
+                                      : "border-slate-300 dark:border-white/[0.1] bg-white dark:bg-[#0b121e] text-ink-400 hover:text-ink-200"
                                 }`}
                               >
                                 Bottom
@@ -1434,6 +1450,11 @@ export function EditTab({
                                 <span className="block font-mono text-[8.5px] opacity-75">3×80 Top</span>
                               </button>
                             </div>
+                            {izzatLocked && (
+                              <div className="text-[9.5px] text-sky-700 dark:text-sky-300">
+                                Izzat uses W−33 for cabinets (H−33 for polygon corners).
+                              </div>
+                            )}
                           </div>
                         );
                       })()}

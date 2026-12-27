@@ -5,6 +5,8 @@
  */
 
 export interface SharePayload {
+  savedByUserId?: string;
+  savedByUserName?: string;
   settings: unknown;
   cabinets: unknown;
   project: unknown;

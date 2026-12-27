@@ -56,10 +56,18 @@ export const WORKSHOP_165_SNAPSHOT: MethodWorkshopSnapshot = {
   plySolid: true,
 };
 
+export const DEFAULT_KITCHEN_SLIDE_PATTERN: readonly number[] = [38, 61, 261.5, 294.5];
+export const IZZAT_KITCHEN_SLIDE_PATTERN: readonly number[] = [36.5, 69.5, 252.5, 293.5];
+
+export function sameSlidePattern(a: readonly number[] | undefined | null, b: readonly number[]): boolean {
+  return Array.isArray(a) && a.length === b.length && a.every((v, i) => Math.abs(Number(v) - b[i]!) < 0.001);
+}
+
 export const QARNAWI_WORKSHOP_SNAPSHOT: MethodWorkshopSnapshot = {
   ...WORKSHOP_165_SNAPSHOT,
   holeDiameter: 4.9,
   slideHoleDiameter: 4.9,
+  kitchenSlideHolePattern: [...DEFAULT_KITCHEN_SLIDE_PATTERN],
   railHoleDiameter: 4,
   railHoleTopOffset1: 70,
   railHoleTopOffset2: 102,
@@ -162,7 +170,10 @@ export function defaultManufacturingMethods(): ManufacturingMethod[] {
         fixedShelfJoin: { ...NO_FITTING },
         backJoin: { ...NO_FITTING },
       },
-      workshopSettings: { ...WORKSHOP_165_SNAPSHOT },
+      workshopSettings: {
+        ...WORKSHOP_165_SNAPSHOT,
+        kitchenSlideHolePattern: [...IZZAT_KITCHEN_SLIDE_PATTERN],
+      },
     },
     {
       id: QARNAWI_METHOD_ID,
@@ -304,8 +315,18 @@ export function migrateManufacturingMethods(raw?: Partial<ManufacturingMethod>[]
       description: item.description ? String(item.description) : matchingBuiltin.description,
       builtin: item.builtin ?? matchingBuiltin.builtin,
       structure: {
-        topPriority: item.structure?.topPriority === "overpass" ? "overpass" : "underpass",
-        bottomPriority: item.structure?.bottomPriority === "overpass" ? "overpass" : "underpass",
+        topPriority:
+          item.id === IZZAT_METHOD_ID
+            ? "underpass"
+            : item.structure?.topPriority === "overpass"
+              ? "overpass"
+              : "underpass",
+        bottomPriority:
+          item.id === IZZAT_METHOD_ID
+            ? "underpass"
+            : item.structure?.bottomPriority === "overpass"
+              ? "overpass"
+              : "underpass",
         backMode:
           item.structure?.backMode === "grooved" ||
           item.structure?.backMode === "rabbeted" ||
@@ -385,12 +406,21 @@ export function migrateManufacturingMethods(raw?: Partial<ManufacturingMethod>[]
           };
         }
         if (item.id === IZZAT_METHOD_ID || item.id === WORKSHOP_METHOD_ID) {
+          const isIzzat = item.id === IZZAT_METHOD_ID;
+          const nextKitchenPattern = isIzzat
+            ? !Array.isArray(rawWs.kitchenSlideHolePattern) ||
+              rawWs.kitchenSlideHolePattern.length === 0 ||
+              sameSlidePattern(rawWs.kitchenSlideHolePattern, DEFAULT_KITCHEN_SLIDE_PATTERN)
+              ? [...IZZAT_KITCHEN_SLIDE_PATTERN]
+              : rawWs.kitchenSlideHolePattern.map(Number)
+            : rawWs.kitchenSlideHolePattern;
           return {
             workshopSettings: {
               ...WORKSHOP_165_SNAPSHOT,
               ...rawWs,
               holeDiameter: rawWs.holeDiameter ?? 4.9,
               slideHoleDiameter: rawWs.slideHoleDiameter ?? 4.9,
+              ...(nextKitchenPattern ? { kitchenSlideHolePattern: nextKitchenPattern } : {}),
               railHoleDiameter: rawWs.railHoleDiameter == null || Math.abs(rawWs.railHoleDiameter - 4.02) < 0.005 ? 4 : rawWs.railHoleDiameter,
               railHoleTopOffset1: rawWs.railHoleTopOffset1 ?? 70,
               railHoleTopOffset2: rawWs.railHoleTopOffset2 ?? 102,
@@ -618,6 +648,14 @@ export function applyMethodWorkshopSettings(S: Settings, method: ManufacturingMe
     dividerDeduct: ws.dividerDeduct ?? S.dividerDeduct,
     holeDiameter: ws.holeDiameter ?? S.holeDiameter,
     slideHoleDiameter: ws.slideHoleDiameter ?? S.slideHoleDiameter,
+    ...(Array.isArray(ws.kitchenSlideHolePattern) && ws.kitchenSlideHolePattern.length > 0
+      ? {
+          slideHolePatterns: {
+            ...(S.slideHolePatterns ?? {}),
+            kitchen: ws.kitchenSlideHolePattern.map(Number),
+          },
+        }
+      : {}),
     railHoleDiameter: ws.railHoleDiameter ?? S.railHoleDiameter ?? 4,
     railHoleTopOffset1: ws.railHoleTopOffset1 ?? S.railHoleTopOffset1 ?? 70,
     railHoleTopOffset2: ws.railHoleTopOffset2 ?? S.railHoleTopOffset2 ?? 102,
@@ -666,11 +704,13 @@ export function resolveCabinetShelfSettings(
   S: Settings,
 ): Settings {
   const list = S.manufacturingMethods?.length ? S.manufacturingMethods : defaultManufacturingMethods();
+  const forceIzzat = S.activeMethodId === IZZAT_METHOD_ID;
+  const effectiveCabMethodId = forceIzzat ? undefined : cab?.methodId;
   const method =
-    (cab?.methodId ? list.find((m) => m.id === cab.methodId) : undefined) ??
+    (effectiveCabMethodId ? list.find((m) => m.id === effectiveCabMethodId) : undefined) ??
     list.find((m) => m.id === S.activeMethodId);
   if (!method) return S;
-  const isExplicitCabMethod = Boolean(cab?.methodId && cab.methodId !== S.activeMethodId);
+  const isExplicitCabMethod = Boolean(effectiveCabMethodId && effectiveCabMethodId !== S.activeMethodId);
   const isQarnawi = method.id === QARNAWI_METHOD_ID;
   const ws = isQarnawi
     ? { ...QARNAWI_WORKSHOP_SNAPSHOT, ...(method.workshopSettings ?? {}) }
@@ -693,13 +733,20 @@ export function resolveCabinetShelfSettings(
 
 export function resolveCabinetMethod(cab: Cabinet, S: Settings): ManufacturingMethod {
   const list = S.manufacturingMethods?.length ? S.manufacturingMethods : defaultManufacturingMethods();
+  const projectIsIzzat = S.activeMethodId === IZZAT_METHOD_ID;
   const base =
+    (projectIsIzzat ? list.find((m) => m.id === IZZAT_METHOD_ID) : undefined) ??
     list.find((m) => m.id === cab.methodId) ??
     list.find((m) => m.id === S.activeMethodId) ??
     list[0]!;
   const ov = cab.panelOverrides;
-  const topPriority = ov?.["top"]?.priority ?? cab.structureOverride?.topPriority ?? base.structure.topPriority;
-  const bottomPriority = ov?.["bottom"]?.priority ?? cab.structureOverride?.bottomPriority ?? base.structure.bottomPriority;
+  const forceIzzatW33 = projectIsIzzat || base.id === IZZAT_METHOD_ID;
+  const topPriority = forceIzzatW33
+    ? "underpass"
+    : ov?.["top"]?.priority ?? cab.structureOverride?.topPriority ?? base.structure.topPriority;
+  const bottomPriority = forceIzzatW33
+    ? "underpass"
+    : ov?.["bottom"]?.priority ?? cab.structureOverride?.bottomPriority ?? base.structure.bottomPriority;
   return {
     ...base,
     structure: {
@@ -709,6 +756,27 @@ export function resolveCabinetMethod(cab: Cabinet, S: Settings): ManufacturingMe
       bottomPriority,
     },
   };
+}
+
+/** Concise construction label ("W−33" / "H−33" scaled to 2×bodyThk) used consistently across 2D, Plan, Cut List, and Nesting. */
+export function cabinetConstructionBadge(cab: Cabinet, S: Settings): string {
+  const d2T = Math.round((Number.isFinite(S.bodyThk) ? S.bodyThk : 16.5) * 2 * 10) / 10;
+  const isPoly =
+    (cab.type === "cornerBase" || cab.type === "cornerWall") &&
+    cab.cornerSpec?.style !== "blindBase" &&
+    cab.cornerSpec?.style !== "leMans";
+  if (isPoly) {
+    return cab.cornerSpec?.constructionMethod === "h-minus-33" ? `H−${d2T}` : `W−${d2T}`;
+  }
+  const method = resolveCabinetMethod(cab, S);
+  if (method.structure.topPriority === "overpass" && method.structure.bottomPriority === "overpass") {
+    return `H−${d2T}`;
+  }
+  if (method.structure.topPriority === "underpass" && method.structure.bottomPriority === "underpass") {
+    return `W−${d2T}`;
+  }
+  if (cab.boxType === "sink") return `Sink`;
+  return `Mixed`;
 }
 
 export function methodUsesCustomGeometry(method: ManufacturingMethod): boolean {
@@ -1371,13 +1439,13 @@ export function generateRoomParts(project: ProjectInfo | undefined | null, cabs:
       material: mat,
       thickness: thk,
       matId: mat === "plywood" ? (f.matId ?? S.defaultPlyId) : undefined,
-      band: mat === "plywood" || isOak ? { top: true, bottom: true, left: true, right: true } : {},
+      band: { top: true, bottom: true, left: true, right: true },
       holes: [],
       grooves: [],
       shape: "rect",
       outline: [],
       grain: mat === "plywood" || isOak,
-      note: `Room filler strip · ${Math.round(f.width)}×${Math.round(f.height)}×${thk}mm`,
+      note: `Room filler strip · ${Math.round(f.width)}×${Math.round(f.height)}×${thk}mm · banding: LWLW`,
     });
   }
 

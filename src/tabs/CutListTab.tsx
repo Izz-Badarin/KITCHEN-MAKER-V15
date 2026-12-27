@@ -4,18 +4,20 @@ import type { Cabinet, PanelItem, ProjectInfo, Settings } from "../types";
 import { MATERIAL_LABEL } from "../types";
 import { allProjectPartsMerged, bandLengthMm, bandStr, isCorner, partToggleId, type CutListOverrides, type GrainOverrides, type RotationOverrides, type SizeOverrides, type SkipNestOverrides } from "../lib/model";
 import { partMatName, plyMaterialById } from "../lib/defaults";
-import { cutListCsv, cutListHtml, cutPartsLogCsv, cutPartsLogHtml, download, labelsHtml, openPrintWindow, shopDrawingHtml } from "../lib/export";
+import { cutListCsv, cutListHtml, cutPartsLogCsv, cutPartsLogHtml, download, openPrintWindow, shopDrawingHtml } from "../lib/export";
 import { getCabinetGroups } from "../lib/cabinetGroups";
-import { partColor } from "../lib/nesting";
+import { nestParts, partColor } from "../lib/nesting";
 import { getSavedNesting, hydrateSavedNesting } from "../lib/savedNesting";
 import { Btn, Chip, Empty, Num, Stat } from "../components/ui";
 import { useContextMenu, type ContextMenuItem } from "../components/ContextMenu";
 import { LabelTemplateModal } from "../components/LabelTemplateDesigner";
+import { PrintLabelsModal } from "../components/PrintLabelsModal";
 import { CustomPartModal } from "../components/CustomPartModal";
 import { collectProductionIssues, type ProductionIssue } from "../lib/preflight";
 import { ProductionPreflight } from "../components/ProductionPreflight";
 import { emitToast } from "../lib/toast";
 import { getCabinetTypeInfo, getCabinetTypeLabel, getCabinetTypePrintLabel, WORKSHOP_TIPS } from "../lib/workshopTypes";
+import { cabinetConstructionBadge } from "../lib/polyboard";
 import { InfoTip } from "../components/InfoTip";
 
 /* English-only labels */
@@ -102,6 +104,7 @@ export function CutListTab({
   const cabById = useMemo(() => new Map(cabinets.map((c) => [c.id, c])), [cabinets]);
   const { openContextMenu } = useContextMenu();
   const [labelDesignerOpen, setLabelDesignerOpen] = useState(false);
+  const [printLabelsOpen, setPrintLabelsOpen] = useState(false);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const exportMenuRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -184,6 +187,13 @@ export function CutListTab({
     }
     return map;
   }, [savedNestingScope, parts, hydratedNestRev]);
+  const cutListNestGroups = useMemo(() => {
+    if (!printLabelsOpen) return [];
+    const snap = getSavedNesting(savedNestingScope);
+    if (snap?.groups?.length) return snap.groups;
+    const nestable = parts.filter((p) => !p.skipNest);
+    return nestable.length > 0 ? nestParts(nestable, settings) : [];
+  }, [printLabelsOpen, savedNestingScope, parts, settings, hydratedNestRev]);
   const autoPartNumber = useMemo(() => new Map(parts.map((p, index) => [partToggleId(p), index + 1])), [parts]);
   const projectGroups = useMemo(() => getCabinetGroups(project), [project]);
   const [filterGroup, setFilterGroup] = useState<string>("all");
@@ -270,17 +280,12 @@ export function CutListTab({
       if (map.has(p.cabId)) continue;
       const cab = cabById.get(p.cabId);
       const typeLbl = cab ? getCabinetTypeLabel(cab.type) : "";
-      const methodBadge =
-        cab && isCorner(cab.type) && cab.cornerSpec?.style !== "blindBase"
-          ? cab.cornerSpec?.constructionMethod === "h-minus-33"
-            ? " · H−33"
-            : " · W−33"
-          : "";
+      const methodBadge = cab ? ` · ${cabinetConstructionBadge(cab, settings)}` : "";
       const label = typeLbl ? `${p.cabName} (${typeLbl}${methodBadge})` : p.cabName;
       map.set(p.cabId, { value: p.cabId, label });
     }
     return [...map.values()].sort((a, b) => a.label.localeCompare(b.label));
-  }, [parts, cabById]);
+  }, [parts, cabById, settings]);
   const cornerCabCount = useMemo(
     () => cabinets.filter((c) => isCorner(c.type)).length,
     [cabinets],
@@ -459,7 +464,7 @@ export function CutListTab({
                 <button
                   type="button"
                   disabled={exportBlocked}
-                  onClick={() => { setExportMenuOpen(false); openPrintWindow(labelsHtml(cabinets, settings, grain, panels, rotation, sizeOverride, cutListOverrides, project, undefined, skipNest)); }}
+                  onClick={() => { setExportMenuOpen(false); setPrintLabelsOpen(true); }}
                   className="flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-slate-100 dark:hover:bg-white/[0.06] disabled:opacity-40"
                 >
                   <Tags size={13} /> Print Labels
@@ -1117,12 +1122,26 @@ export function CutListTab({
                             const cab = cabById.get(p.cabId);
                             if (!cab) return <span className="text-[11px] text-ink-400">Panel</span>;
                             const ti = getCabinetTypeInfo(cab.type);
+                            const badge = cabinetConstructionBadge(cab, settings);
+                            const isH = badge.startsWith("H−");
                             return (
-                              <span
-                                className={`cab-type-chip ${ti.badgeClass}`}
-                                title={getCabinetTypePrintLabel(cab.type)}
-                              >
-                                {ti.label}
+                              <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                                <span
+                                  className={`cab-type-chip ${ti.badgeClass}`}
+                                  title={getCabinetTypePrintLabel(cab.type)}
+                                >
+                                  {ti.label}
+                                </span>
+                                <span
+                                  className={`inline-block rounded-[3px] border px-1 py-0.5 font-mono text-[9.5px] font-semibold leading-none ${
+                                    isH
+                                      ? "border-amber-500/45 bg-amber-50 text-amber-800 dark:border-amber-400/40 dark:bg-amber-400/15 dark:text-amber-200"
+                                      : "border-sky-500/40 bg-sky-50 text-sky-800 dark:border-sky-400/35 dark:bg-sky-400/15 dark:text-sky-200"
+                                  }`}
+                                  title={`Construction rule: ${badge}`}
+                                >
+                                  {badge}
+                                </span>
                               </span>
                             );
                           })()}
@@ -1300,6 +1319,17 @@ export function CutListTab({
           projectName={project?.name}
         />
       )}
+      <PrintLabelsModal
+        open={printLabelsOpen}
+        onClose={() => setPrintLabelsOpen(false)}
+        groups={cutListNestGroups}
+        settings={settings}
+        setSettings={setSettings}
+        project={project}
+        cabinets={cabinets}
+        defaultIncludeOffcuts={false}
+        onOpenTemplateDesigner={setSettings ? () => setLabelDesignerOpen(true) : undefined}
+      />
       {renderAddPartModal()}
     </div>
   );

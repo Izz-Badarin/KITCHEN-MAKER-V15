@@ -29,6 +29,7 @@ interface Props {
   backThk?: number;
   sheetW?: number;
   sheetH?: number;
+  izzatCornerH33Locked?: boolean;
   onUpdateCabinet: (fn: (c: Cabinet) => Cabinet) => void;
 }
 
@@ -85,7 +86,16 @@ const StyleThumb: React.FC<{ style: CornerCabinetStyle; active: boolean }> = ({ 
   );
 };
 
-export const CornerControlsPanel: React.FC<Props> = ({ cab, kickH, bodyThk = 16.5, backThk = 5, sheetW, sheetH, onUpdateCabinet }) => {
+export const CornerControlsPanel: React.FC<Props> = ({
+  cab,
+  kickH,
+  bodyThk = 16.5,
+  backThk = 5,
+  sheetW,
+  sheetH,
+  izzatCornerH33Locked = false,
+  onUpdateCabinet,
+}) => {
   const [editorOpen, setEditorOpen] = useState(false);
 
   const spec = useMemo<CornerCabinetSpec>(() => {
@@ -391,7 +401,7 @@ export const CornerControlsPanel: React.FC<Props> = ({ cab, kickH, bodyThk = 16.
         </div>
       )}
 
-      {/* Corner construction method toggle: W-33 vs H-33 */}
+      {/* Corner construction method toggle: W-33 vs H-33 (Izzat locked to H-33) */}
       {!isBlind && (
         <div className="rounded border border-slate-200/80 bg-slate-50/70 p-2 dark:border-white/[0.08] dark:bg-white/[0.02]">
           <div className="flex items-center justify-between gap-2">
@@ -405,17 +415,25 @@ export const CornerControlsPanel: React.FC<Props> = ({ cab, kickH, bodyThk = 16.
                   { id: "h-minus-33", label: "H−33", tip: "Top & Bottom full outer polygon; sides shortened by 2×T (H−33 at 16.5mm)" },
                 ] as const
               ).map((m) => {
-                const active = (spec.constructionMethod ?? "w-minus-33") === m.id;
+                const effectiveMethod = izzatCornerH33Locked ? "h-minus-33" : (spec.constructionMethod ?? "w-minus-33");
+                const active = effectiveMethod === m.id;
+                const lockedOut = Boolean(izzatCornerH33Locked && m.id === "w-minus-33");
                 return (
                   <button
                     key={m.id}
                     type="button"
-                    title={m.tip}
-                    onClick={() => patchSpec({ constructionMethod: m.id })}
+                    disabled={lockedOut}
+                    title={lockedOut ? "Izzat always uses H−33 for corner cabinets" : m.tip}
+                    onClick={() => {
+                      if (lockedOut) return;
+                      patchSpec({ constructionMethod: m.id });
+                    }}
                     className={`rounded px-2 py-0.5 font-mono text-[10.5px] font-semibold transition-colors whitespace-nowrap ${
                       active
                         ? "bg-sky-600 text-white shadow-sm"
-                        : "text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white"
+                        : lockedOut
+                          ? "cursor-not-allowed text-slate-300 dark:text-slate-600"
+                          : "text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white"
                     }`}
                   >
                     {m.label}
@@ -425,15 +443,17 @@ export const CornerControlsPanel: React.FC<Props> = ({ cab, kickH, bodyThk = 16.
             </div>
           </div>
           <div className="mt-1 text-[10px] text-slate-500 dark:text-slate-400">
-            {(spec.constructionMethod ?? "w-minus-33") === "h-minus-33"
-              ? "Top & Bottom keep full outer polygon · Sides & walls = H − 2×T"
-              : "Sides & walls keep full height · Top & Bottom inset by T"}
+            {izzatCornerH33Locked
+              ? "Izzat uses H−33 for corners · Top & Bottom full outer polygon · Sides = H − 2×T"
+              : (spec.constructionMethod ?? "w-minus-33") === "h-minus-33"
+                ? "Top & Bottom keep full outer polygon · Sides & walls = H − 2×T"
+                : "Sides & walls keep full height · Top & Bottom inset by T"}
           </div>
           {(() => {
             const boxH = Math.max(40, Math.round((cab.height - kickH) * 10) / 10);
             const deduct2T = Math.round(bodyThk * 2 * 10) / 10;
             const sideH = Math.max(40, Math.round((boxH - deduct2T) * 10) / 10);
-            const isH33 = (spec.constructionMethod ?? "w-minus-33") === "h-minus-33";
+            const isH33 = izzatCornerH33Locked || (spec.constructionMethod ?? "w-minus-33") === "h-minus-33";
             const plyBack = cab.backMaterial === "plywood";
             // Live cross-section schematic (side elevation of carcass joint: top/bottom vs side walls)
             const topBotColor = isH33 ? "#0284c7" : "#64748b";

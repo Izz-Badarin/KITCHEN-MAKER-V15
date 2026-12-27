@@ -24,7 +24,7 @@ import type {
 } from "../types";
 import { isCorner } from "../lib/model";
 import { resolveCornerGeometry } from "../lib/cornerGeometry";
-import { applyRoomPreset, arrangeCabinetsForPreset, computeAutoCountertopRuns, migrateRoomConfig } from "../lib/polyboard";
+import { applyRoomPreset, arrangeCabinetsForPreset, cabinetConstructionBadge, computeAutoCountertopRuns, migrateRoomConfig } from "../lib/polyboard";
 import { CATALOG_DRAG_MIME, findCatalogPreset, type CatalogDragPayload } from "../lib/catalog";
 import { useUiTheme } from "../lib/theme";
 import { getArchitecturalPalette, getCabinetCategoryColors, ROOM_LEGEND_ITEMS } from "../lib/roomPalette";
@@ -704,8 +704,8 @@ export function PlanTab({
             : isCorner(p.cab.type)
               ? rect + ` M${px},${py} L${px + w},${py + d}`
               : rect;
-        const h33Tag = isCorner(p.cab.type) && p.cab.cornerSpec?.constructionMethod === "h-minus-33" ? " · H−33" : "";
-        return `<path d="${shape}" fill="none" stroke="#0f172a" stroke-width="1.2"/><text x="${px + 6}" y="${py + 16}" font-size="9">${esc(p.cab.name)} · ${esc(getCabinetTypeLabel(p.cab.type))}${h33Tag}</text><text x="${px + 6}" y="${py + 28}" font-size="8">${Math.round(p.w)} x ${Math.round(p.d)} (${p.rotDeg}°)</text>`;
+        const methodTag = ` · ${cabinetConstructionBadge(p.cab, settings)}`;
+        return `<path d="${shape}" fill="none" stroke="#0f172a" stroke-width="1.2"/><text x="${px + 6}" y="${py + 16}" font-size="9">${esc(p.cab.name)} · ${esc(getCabinetTypeLabel(p.cab.type))}${methodTag}</text><text x="${px + 6}" y="${py + 28}" font-size="8">${Math.round(p.w)} x ${Math.round(p.d)} (${p.rotDeg}°)</text>`;
       })
       .join("");
     const fillersSvg = activeFillers
@@ -1203,8 +1203,7 @@ export function PlanTab({
                     {getCabinetTypeLabel(p.cab.type)}
                   </text>
                   <text x={px + 5} y={py + 36} fill={textFill} fillOpacity={0.8} fontSize={8.5}>
-                    {Math.round(p.w)}×{Math.round(p.d)} {p.rotDeg ? `· ${p.rotDeg}°` : ""}
-                    {isCorner(p.cab.type) && p.cab.cornerSpec?.constructionMethod === "h-minus-33" ? " · H−33" : ""}
+                    {Math.round(p.w)}×{Math.round(p.d)} {p.rotDeg ? `· ${p.rotDeg}°` : ""} · {cabinetConstructionBadge(p.cab, settings)}
                   </text>
                   <line
                     x1={tick.x1}

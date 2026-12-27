@@ -90,7 +90,7 @@ import {
   stripGroupPrefix,
   type ViewGroupFilter,
 } from "./lib/cabinetGroups";
-import { applyMethodWorkshopSettings, defaultManufacturingMethods, extractMethodFromCabinet, migrateRoomConfig } from "./lib/polyboard";
+import { applyMethodWorkshopSettings, defaultManufacturingMethods, extractMethodFromCabinet, IZZAT_METHOD_ID, migrateRoomConfig } from "./lib/polyboard";
 import { BUILTIN_MACHINE_PRESETS, SYNTEC_E60_VERIFIED_MACHINE_ID } from "./lib/atcTools";
 import { DEFAULT_MACHINE_PROFILE_ID } from "./lib/defaults";
 import {
@@ -109,7 +109,21 @@ import { defaultCornerSpec } from "./lib/cornerGeometry";
 import { download, readProjectFile } from "./lib/export";
 import { buildShareUrl, clearShareParam, decodeProject, shareParamFromUrl } from "./lib/share";
 import { findLatestPersistedKey, loadRaw, saveRaw, rotateBackups, idbSet, idbGet, storageInfo, safeParse, listBackups } from "./lib/storage";
-import { buildNewUserSettings, createUser, deleteUser, ensureActiveUser, listUsers, renameUser, setActiveUserId, userStorageKey } from "./lib/users";
+import {
+  adaptImportedCabinetsForActiveUser,
+  applyUserLinkedMethod,
+  buildNewUserSettings,
+  createUser,
+  deleteUser,
+  enforceIzzatCabinetRule,
+  ensureActiveUser,
+  isIzzatConstructionLocked,
+  listUsers,
+  renameUser,
+  resolveImportedProjectNotice,
+  setActiveUserId,
+  userStorageKey,
+} from "./lib/users";
 import { collectProductionIssues, summarizeProductionIssues, type ProductionIssue } from "./lib/preflight";
 import { useDebounced } from "./lib/useDebounced";
 import { toggleUiTheme, useUiTheme } from "./lib/theme";
@@ -414,9 +428,11 @@ function freshStateForUser(user?: User | null): PersistState {
     }
   }
   nextSettings = applyUserMachineProfile(nextSettings, user, true);
+  const baseDemo = demoCabinets(nextSettings);
+  const finalCabs = isIzzatConstructionLocked(user, nextSettings) ? baseDemo.map(enforceIzzatCabinetRule) : baseDemo;
   return {
     settings: nextSettings,
-    cabinets: demoCabinets(nextSettings),
+    cabinets: finalCabs,
     project: defaultProject(),
     customers: [],
     library: builtinLibrary(nextSettings),
@@ -430,13 +446,28 @@ function freshStateForUser(user?: User | null): PersistState {
 }
 
 function loadPersistedForUser(userId: string, user?: User | null): PersistState {
-  const raw = loadRaw(userStorageKey(userId, SETTINGS_VERSION));
+  const lsKey = userStorageKey(userId, SETTINGS_VERSION);
+  const raw = loadRaw(lsKey);
   if (raw) {
     const parsed = parsePersisted(raw);
     if (parsed) {
+      const methodRes = applyUserLinkedMethod(parsed.settings, user, false);
+      const nextSettings = applyUserMachineProfile(methodRes.settings, user, false);
+      let cabsChanged = false;
+      const nextCabinets = isIzzatConstructionLocked(user, nextSettings)
+        ? parsed.cabinets.map((c) => {
+            const fixed = enforceIzzatCabinetRule(c);
+            if (fixed !== c) cabsChanged = true;
+            return fixed;
+          })
+        : parsed.cabinets;
+      if (methodRes.changed || cabsChanged) {
+        clearSavedNesting(lsKey);
+      }
       return {
         ...parsed,
-        settings: applyUserMachineProfile(parsed.settings, user, false),
+        cabinets: nextCabinets,
+        settings: nextSettings,
       };
     }
     try {
@@ -891,21 +922,33 @@ export default function App() {
     shareLinkHandledRef.current = true;
     void decodeProject(p).then((data) => {
       if (!data) return;
-      const nextSettings = data.settings ? migrateSettings(data.settings as Partial<Settings>) : settings;
-      if (data.settings) setSettingsState(nextSettings);
-      if (Array.isArray(data.cabinets)) setCabinetsState((data.cabinets as Cabinet[]).map(migrateCabinet));
+      const curUser = activeUserRef.current;
+      const activeSettings = stateRef.current.settings;
+      const lockedIzzat = isIzzatConstructionLocked(curUser, activeSettings);
+      if (Array.isArray(data.cabinets)) {
+        const adapted = adaptImportedCabinetsForActiveUser(
+          (data.cabinets as Cabinet[]).map(migrateCabinet),
+          curUser,
+          activeSettings,
+        );
+        setCabinetsState(adapted);
+      }
       if (data.project) setProjectState(sanitizeProject({ ...defaultProject(), ...(data.project as object) }));
       if (Array.isArray(data.customers)) setCustomersState(data.customers as Customer[]);
       if (Array.isArray(data.library))
-        setLibraryState([...builtinLibrary(nextSettings), ...(data.library as LibraryItem[]).filter((l) => !l.builtin)]);
+        setLibraryState([...builtinLibrary(activeSettings), ...(data.library as LibraryItem[]).filter((l) => !l.builtin)]);
       if (data.grain && typeof data.grain === "object") setGrainState(data.grain as GrainOverrides);
       if (data.rotation && typeof data.rotation === "object") setRotationState(data.rotation as RotationOverrides);
       if (data.skipNest && typeof data.skipNest === "object") setSkipNestState(data.skipNest as SkipNestOverrides);
       if (data.sizeOverride && typeof data.sizeOverride === "object") setSizeOverrideState(data.sizeOverride as SizeOverrides);
       setCutListOverridesState(data.cutListOverrides && typeof data.cutListOverrides === "object" ? (data.cutListOverrides as CutListOverrides) : {});
       setManualSheetPlacementsState(data.manualSheetPlacements && typeof data.manualSheetPlacements === "object" ? (data.manualSheetPlacements as ManualSheetPlacementMap) : {});
+      clearSavedNesting(userLsKey);
       clearShareParam();
-      showToast("Shared project loaded from link.", "ok");
+      showToast(
+        resolveImportedProjectNotice("shared link", curUser, data.savedByUserId, data.savedByUserName, lockedIzzat),
+        "ok",
+      );
     });
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -1006,8 +1049,15 @@ export default function App() {
         const parsed = parsePersisted(fb);
         if (!parsed || parsed.cabinets.length === 0) return;
         if (saveRaw(userLsKey, fb).ok) {
-          setSettingsState(parsed.settings);
-          setCabinetsState(parsed.cabinets);
+          const curUser = activeUserRef.current;
+          const methodRes = applyUserLinkedMethod(parsed.settings, curUser, false);
+          const nextSettings = applyUserMachineProfile(methodRes.settings, curUser, false);
+          const nextCabs = isIzzatConstructionLocked(curUser, nextSettings)
+            ? parsed.cabinets.map(enforceIzzatCabinetRule)
+            : parsed.cabinets;
+          if (methodRes.changed) clearSavedNesting(userLsKey);
+          setSettingsState(nextSettings);
+          setCabinetsState(nextCabs);
           setProjectState(parsed.project);
           setCustomersState(parsed.customers);
           setLibraryState(parsed.library);
@@ -1053,7 +1103,11 @@ export default function App() {
   });
   stateRef.current = { settings, cabinets, project, customers, library, grain, rotation, skipNest, sizeOverride, cutListOverrides, manualSheetPlacements };
 
-  const activeUserDisplay = users.find((u) => u.id === activeUserId)?.name ?? "User";
+  const activeUser = useMemo(() => users.find((u) => u.id === activeUserId) ?? null, [users, activeUserId]);
+  const activeUserRef = useRef<User | null>(activeUser);
+  activeUserRef.current = activeUser;
+  const izzatLocked = useMemo(() => isIzzatConstructionLocked(activeUser, settings), [activeUser, settings]);
+  const activeUserDisplay = activeUser?.name ?? "User";
   const {
     connected: wsConnected,
     presence: wsPresence,
@@ -1133,8 +1187,10 @@ export default function App() {
   const updateCabinet = useCallback(
     (id: string, fn: (c: Cabinet) => Cabinet) => {
       const existing = stateRef.current.cabinets.find((c) => c.id === id);
-      const updated = existing ? fn(existing) : null;
-      setCabinetsState((prev) => prev.map((c) => (c.id === id ? (updated ?? fn(c)) : c)));
+      const lockIzzat = isIzzatConstructionLocked(activeUserRef.current, stateRef.current.settings);
+      const applyRule = (nextCab: Cabinet) => (lockIzzat ? enforceIzzatCabinetRule(nextCab) : nextCab);
+      const updated = existing ? applyRule(fn(existing)) : null;
+      setCabinetsState((prev) => prev.map((c) => (c.id === id ? (updated ?? applyRule(fn(c))) : c)));
       if (updated) {
         lastLocalCabEditRef.current.set(id, Date.now());
         emitCabinetParams(updated, stateRef.current.settings);
@@ -1881,8 +1937,9 @@ export default function App() {
 
   const addCabinetFromCatalog = useCallback(
     (payload: CatalogDragPayload, opts?: { openStudio?: boolean; placeInLayout?: boolean; placeInRoom?: boolean }) => {
-      const built = buildFromCatalogPreset(payload.presetId, payload, cabinets, settings);
-      if (!built) return;
+      const rawBuilt = buildFromCatalogPreset(payload.presetId, payload, cabinets, settings);
+      if (!rawBuilt) return;
+      const built = izzatLocked ? enforceIzzatCabinetRule(rawBuilt) : rawBuilt;
       const [cab] = withActiveGroup([built]);
       if (opts?.placeInRoom) {
         const placement = findRoomPlacement(cab, cabinets, migrateRoomConfig(project.room));
@@ -1936,12 +1993,13 @@ export default function App() {
       }
       showToast(`Added ${cab.name} (${cab.width}×${cab.height}×${cab.depth} mm)`, "ok");
     },
-    [cabinets, project.room, settings, showToast, withActiveGroup],
+    [cabinets, izzatLocked, project.room, settings, showToast, withActiveGroup],
   );
 
   const handleWizardCreate = useCallback(
     (cab: Cabinet, opts?: { keepOpen?: boolean }) => {
-      const [named] = withActiveGroup([cab]);
+      const normalized = izzatLocked ? enforceIzzatCabinetRule(cab) : cab;
+      const [named] = withActiveGroup([normalized]);
       setCabinetsState((cs) => [...cs, named]);
       setSelectedId(named.id);
       setSelectedZone(null);
@@ -1954,13 +2012,14 @@ export default function App() {
         undoGlobal: true,
       });
     },
-    [showToast, withActiveGroup],
+    [izzatLocked, showToast, withActiveGroup],
   );
 
   const handleWizardCreateBatch = useCallback(
     (cabs: Cabinet[]) => {
       if (cabs.length === 0) return;
-      const named = withActiveGroup(cabs);
+      const normalized = izzatLocked ? cabs.map(enforceIzzatCabinetRule) : cabs;
+      const named = withActiveGroup(normalized);
       setCabinetsState((cs) => [...cs, ...named]);
       setSelectedId(named[named.length - 1].id);
       setSelectedZone(null);
@@ -1969,7 +2028,7 @@ export default function App() {
         undoGlobal: true,
       });
     },
-    [showToast, withActiveGroup],
+    [izzatLocked, showToast, withActiveGroup],
   );
 
   const handleSaveCustomTemplate = useCallback(
@@ -2072,6 +2131,8 @@ export default function App() {
       JSON.stringify(
         {
           version: SETTINGS_VERSION,
+          savedByUserId: activeUserId,
+          savedByUserName: activeUserDisplay,
           settings,
           cabinets,
           project: { ...project, name: rawName.trim() || clean },
@@ -2115,6 +2176,8 @@ export default function App() {
   const performShareLink = async (): Promise<boolean> => {
     try {
       const url = await buildShareUrl({
+        savedByUserId: activeUserId,
+        savedByUserName: activeUserDisplay,
         settings,
         cabinets,
         project,
@@ -2165,24 +2228,18 @@ export default function App() {
 
   const loadProject = async (f: File) => {
     try {
-      const data = (await readProjectFile(f)) as {
-        cabinets: Cabinet[];
-        settings?: Settings;
-        project?: ProjectInfo;
-        customers?: Customer[];
-        grain?: GrainOverrides;
-        rotation?: RotationOverrides;
-        skipNest?: SkipNestOverrides;
-        sizeOverride?: SizeOverrides;
-        cutListOverrides?: CutListOverrides;
-        manualSheetPlacements?: ManualSheetPlacementMap;
-        library?: LibraryItem[];
-      };
-      const loadedCabs = (data.cabinets ?? []).map(migrateCabinet);
+      const data = await readProjectFile(f);
+      const curUser = activeUserRef.current;
+      const activeSettings = stateRef.current.settings;
+      const lockedIzzat = isIzzatConstructionLocked(curUser, activeSettings);
+      const loadedCabs = adaptImportedCabinetsForActiveUser(
+        (data.cabinets ?? []).map(migrateCabinet),
+        curUser,
+        activeSettings,
+      );
       const loadedProj = sanitizeProject({ ...defaultProject(), ...(data.project ?? {}) });
       resetGlobalHistory(loadedCabs, loadedProj);
       setCabinetsState(loadedCabs);
-      setSettingsState(migrateSettings(data.settings ?? DEFAULT_SETTINGS));
       setProjectState(loadedProj);
       setCustomersState(data.customers ?? []);
       setGrainState((data.grain ?? {}) as GrainOverrides);
@@ -2191,7 +2248,8 @@ export default function App() {
       setSizeOverrideState((data.sizeOverride ?? {}) as SizeOverrides);
       setCutListOverridesState((data.cutListOverrides ?? {}) as CutListOverrides);
       setManualSheetPlacementsState((data.manualSheetPlacements ?? {}) as ManualSheetPlacementMap);
-      setLibraryState([...builtinLibrary(settings), ...((data.library ?? []) as LibraryItem[]).filter((l) => !l.builtin)]);
+      setLibraryState([...builtinLibrary(activeSettings), ...((data.library ?? []) as LibraryItem[]).filter((l) => !l.builtin)]);
+      clearSavedNesting(userLsKey);
       setSelectedId(loadedCabs[0]?.id ?? null);
       setSelectedZone(null);
       lastFileRef.current = f.name;
@@ -2199,7 +2257,10 @@ export default function App() {
       setIsDirty(false);
       setLastSavedAt(new Date());
       setMenuOpen(false);
-      showToast(`Loaded ${f.name}`, "ok");
+      showToast(
+        resolveImportedProjectNotice(f.name, curUser, data.savedByUserId, data.savedByUserName, lockedIzzat),
+        "ok",
+      );
     } catch (e) {
       showToast("Could not load project file: " + (e as Error).message, "err");
     }
@@ -2273,11 +2334,17 @@ export default function App() {
       try {
         const res = await loadProjectFromCloud(firebaseUser, projectId);
         if (res) {
-          const loadedCabs = (res.cabinets ?? []).map(migrateCabinet);
+          const curUser = activeUserRef.current;
+          const activeSettings = stateRef.current.settings;
+          const lockedIzzat = isIzzatConstructionLocked(curUser, activeSettings);
+          const loadedCabs = adaptImportedCabinetsForActiveUser(
+            (res.cabinets ?? []).map(migrateCabinet),
+            curUser,
+            activeSettings,
+          );
           const loadedProj = sanitizeProject({ ...defaultProject(), ...res.project });
           resetGlobalHistory(loadedCabs, loadedProj);
           setCabinetsState(loadedCabs);
-          setSettingsState(migrateSettings(res.settings));
           setProjectState(loadedProj);
           setGrainState(res.overrides?.grain ?? {});
           setRotationState(res.overrides?.rotation ?? {});
@@ -2285,10 +2352,14 @@ export default function App() {
           setSizeOverrideState(res.overrides?.sizeOverride ?? {});
           setCutListOverridesState(res.overrides?.cutListOverrides ?? {});
           setManualSheetPlacementsState(res.overrides?.manualSheetPlacements ?? {});
+          clearSavedNesting(userLsKey);
           setSelectedId(loadedCabs[0]?.id ?? null);
           setSelectedZone(null);
           setCloudProjectsOpen(false);
-          showToast(`Loaded "${res.project.name || projectId}" from Cloud.`, "ok");
+          showToast(
+            resolveImportedProjectNotice(`"${res.project.name || projectId}"`, curUser, undefined, undefined, lockedIzzat),
+            "ok",
+          );
         }
       } catch {
         showToast("Could not load selected Cloud project.", "err");
@@ -2703,6 +2774,8 @@ export default function App() {
           cutListOverrides={cutListOverrides}
           manualSheetPlacements={manualSheetPlacements}
           savedNestingScope={userLsKey}
+          savedByUserId={activeUserId}
+          savedByUserName={activeUserDisplay}
           onDone={(msg) => showToast(msg, "ok")}
           onNavigateToIssue={(issue) => {
             setWorkshopPackOpen(false);
@@ -2834,6 +2907,7 @@ export default function App() {
         groups={project.cabinetGroups ?? []}
         onCreateGroup={handleCreateGroup}
         initialMode={wizardMode}
+        izzatLocked={izzatLocked}
       />
 
       <CustomPartModal
@@ -2878,7 +2952,8 @@ export default function App() {
                 rows: stripDoors(cab.rows),
                 cornerSpec: nextSpec,
               };
-              const [created] = withActiveGroup([rawCreated]);
+              const normalizedCreated = izzatLocked ? enforceIzzatCabinetRule(rawCreated) : rawCreated;
+              const [created] = withActiveGroup([normalizedCreated]);
               setCabinetsState((cs) => [...cs, created]);
               setSelectedId(created.id);
               setSelectedZone(null);
@@ -2929,6 +3004,8 @@ export default function App() {
         cutListOverrides={cutListOverrides}
         manualSheetPlacements={manualSheetPlacements}
         savedNestingScope={userLsKey}
+        savedByUserId={activeUserId}
+        savedByUserName={activeUserDisplay}
         onDone={(msg) => showToast(msg, "ok")}
         onNavigateToIssue={(issue) => {
           setWorkshopPackOpen(false);
@@ -2948,17 +3025,31 @@ export default function App() {
         cabinets={cabinets}
         selectedCabinetId={selectedId}
         activeCabinetName={activeCab?.name ?? null}
+        izzatLocked={izzatLocked}
         onApplyToCabinet={(methodId) => {
           if (!selectedId) return;
+          if (izzatLocked && methodId !== IZZAT_METHOD_ID) {
+            showToast("Izzat is locked to Izzat's method (W−33 boxes / H−33 corners).", "warn");
+            return;
+          }
           updateCabinet(selectedId, (c) => ({ ...c, methodId }));
           showToast("Applied manufacturing method to selected cabinet.", "ok");
         }}
         onApplyToAllCabinets={(methodId) => {
-          setCabinetsState((cs) => cs.map((c) => ({ ...c, methodId })));
+          const effectiveMethodId = izzatLocked ? IZZAT_METHOD_ID : methodId;
+          setCabinetsState((cs) =>
+            cs.map((c) => {
+              const next = { ...c, methodId: izzatLocked ? undefined : effectiveMethodId };
+              return izzatLocked ? enforceIzzatCabinetRule(next) : next;
+            }),
+          );
           showToast("Applied manufacturing method to all cabinets.", "ok");
         }}
         onSyncWorkshopSettings={(method) => {
-          setSettingsState((prev) => applyMethodWorkshopSettings(prev, method));
+          setSettingsState((prev) => {
+            const synced = applyMethodWorkshopSettings(prev, method);
+            return izzatLocked ? applyUserLinkedMethod(synced, activeUserRef.current, true).settings : synced;
+          });
           showToast(`Synced workshop thicknesses & boring from "${method.name}".`, "ok");
         }}
       />
@@ -4126,6 +4217,7 @@ export default function App() {
                 setProject={setProjectState}
                 setCabinets={setCabinets}
                 onAssignCabinetGroup={handleAssignCabinetGroup}
+                izzatLocked={izzatLocked}
               />
             )
           )}
@@ -4574,7 +4666,14 @@ export default function App() {
           globalPastRef.current = [...globalPastRef.current.slice(-34), currentSnap];
           globalFutureRef.current = [];
           skipHistoryRef.current = true;
-          const nextCabs = (snap.cabinets ?? []).map(migrateCabinet);
+          const curUser = activeUserRef.current;
+          const restoredSettings = snap.settings
+            ? applyUserLinkedMethod(migrateSettings(snap.settings), curUser, false).settings
+            : stateRef.current.settings;
+          const rawNextCabs = (snap.cabinets ?? []).map(migrateCabinet);
+          const nextCabs = isIzzatConstructionLocked(curUser, restoredSettings)
+            ? rawNextCabs.map(enforceIzzatCabinetRule)
+            : rawNextCabs;
           const nextProj = sanitizeProject({
             ...defaultProject(),
             ...snap.project,
@@ -4583,7 +4682,7 @@ export default function App() {
           settledHistoryRef.current = cloneSnap({ cabinets: nextCabs, project: nextProj });
           setCabinetsState(nextCabs);
           setProjectState(nextProj);
-          if (snap.settings) setSettingsState(migrateSettings(snap.settings));
+          if (snap.settings) setSettingsState(restoredSettings);
           setSelectedId((cur) => (cur && nextCabs.some((c) => c.id === cur) ? cur : (nextCabs[0]?.id ?? null)));
           setHistoryCounts({ past: globalPastRef.current.length, future: 0 });
         }}

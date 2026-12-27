@@ -1,4 +1,4 @@
-import type { Cabinet, CabinetGroup, Customer, ManualSheetPlacementMap, PanelItem, ProjectInfo, Settings } from "../types";
+import type { Cabinet, CabinetGroup, Customer, LabelPrintMode, LabelTemplateSettings, ManualSheetPlacementMap, PanelItem, ProjectInfo, Settings } from "../types";
 import { toCsv } from "./csv";
 import {
   allPartsMerged,
@@ -29,13 +29,12 @@ import {
   glassDoorRefs as modelGlassDoorRefs,
 } from "./model";
 import { countertopBomRows, fittingHardwareBom } from "./polyboard";
-import { grainAxisOnSheet, nestParts, resolveSheetCutParams, type NestGroup } from "./nesting";
+import { grainAxisOnSheet, nestParts, resolveSheetCutParams, type NestGroup, type Sheet } from "./nesting";
 import { layoutCabs, panelPositions } from "./layout2d";
 import { plyMaterialById, partMatName, resolveLabelTemplate, SETTINGS_VERSION, wastePctOf, applyWaste, bomOrderQty, type LibraryItem } from "./defaults";
 import { bomCostKey, formatBomMoney, normalizeBomCurrency } from "./bomCosting";
 import {
   buildLabelDocumentHtml,
-  buildNestLookupByPart,
   renderOffcutLabelCardHtml,
   renderPartLabelCardHtml,
   resolveSheetMatLabel,
@@ -485,6 +484,158 @@ export function cutListHtml(cabs: Cabinet[], S: Settings, ov: GrainOverrides = {
   <tbody>${trs}</tbody></table><script>window.onload=()=>window.print()</script></body></html>`;
 }
 
+export interface OrderedLabelSheet {
+  /** Unique key across all material groups: `${group.key}::${sheet.index}` */
+  sheetKey: string;
+  /** 1-based global sequence number across the full job (1..totalSheets) */
+  seqNo: number;
+  /** 1-based sheet number within its material group */
+  sheetNo: number;
+  group: NestGroup;
+  sheet: Sheet;
+  materialLabel: string;
+  partCount: number;
+  offcutCount: number;
+}
+
+export interface SheetLabelPrintOptions {
+  /** Selected sheetKeys (if omitted, prints all sheets) */
+  selectedKeys?: Set<string> | string[];
+  /** Include each sheet's reusable offcut remnant stickers right after its part labels */
+  includeOffcuts?: boolean;
+  /** Print layout mode override (defaults to tpl.printMode ?? "thermal") */
+  printMode?: LabelPrintMode;
+  /** Label template override (defaults to resolveLabelTemplate(S.labelTemplate)) */
+  template?: LabelTemplateSettings;
+}
+
+/** Flatten all nested groups into strict sheet-by-sheet order (Group order → Sheet #1, #2, …). */
+export function buildOrderedSheetList(groups: NestGroup[], S: Settings): OrderedLabelSheet[] {
+  const out: OrderedLabelSheet[] = [];
+  let seqNo = 1;
+  groups.forEach((g) => {
+    const materialLabel = resolveSheetMatLabel(S, g);
+    const sortedSheets = [...g.sheets].sort((a, b) => a.index - b.index);
+    sortedSheets.forEach((s) => {
+      out.push({
+        sheetKey: `${g.key}::${s.index}`,
+        seqNo: seqNo++,
+        sheetNo: s.index + 1,
+        group: g,
+        sheet: s,
+        materialLabel,
+        partCount: s.placed.length,
+        offcutCount: s.offcuts.length,
+      });
+    });
+  });
+  return out;
+}
+
+/** Build label print HTML strictly Sheet 1 → N, Arrange #1 → K inside each sheet. */
+export function buildSelectedSheetLabelsHtml(
+  groups: NestGroup[],
+  S: Settings,
+  project?: ProjectInfo | null,
+  cabs?: Cabinet[],
+  opts?: SheetLabelPrintOptions,
+): string {
+  const tpl = resolveLabelTemplate(opts?.template ?? S.labelTemplate);
+  const mode: LabelPrintMode = opts?.printMode ?? tpl.printMode ?? "thermal";
+  const isThermal = mode === "thermal";
+  const includeOffcuts = opts?.includeOffcuts ?? tpl.includeOffcuts ?? true;
+  const lang = tpl.language;
+  const projName = project?.name?.trim() || "CNC Production Batch";
+  const cabTypeMap = cabs ? new Map<string, string>(cabs.map((c) => [c.id, getCabinetTypePrintLabel(c.type)])) : null;
+
+  const allSheets = buildOrderedSheetList(groups, S);
+  const filterSet = opts?.selectedKeys
+    ? opts.selectedKeys instanceof Set
+      ? opts.selectedKeys
+      : new Set(opts.selectedKeys)
+    : null;
+  const selected = filterSet ? allSheets.filter((item) => filterSet.has(item.sheetKey)) : allSheets;
+
+  let totalParts = 0;
+  let totalOffcuts = 0;
+  const thermalCards: string[] = [];
+  const gridSections: string[] = [];
+
+  selected.forEach((entry) => {
+    const { sheet: s, group: g, materialLabel, sheetNo, seqNo } = entry;
+    const bitMm = resolveSheetCutParams(s, S).bitMm;
+    const sheetCards: string[] = [];
+
+    s.placed.forEach((pp, idx) => {
+      const p = pp.part;
+      const partNo = idx + 1;
+      const card = renderPartLabelCardHtml(
+        {
+          part: p,
+          partNo,
+          materialLabel,
+          projectName: project?.name,
+          sheetNo,
+          rotated: pp.rotated,
+          rotDeg: pp.rotDeg,
+          mirrorX: pp.mirrorX,
+          mirrorY: pp.mirrorY,
+          boardX: S.sheetMargin + pp.x,
+          boardY: S.sheetMargin + pp.y,
+          cutW: pp.w,
+          cutH: pp.h,
+          sheet: s,
+          sheetPlacedIndex: idx,
+          marginMm: S.sheetMargin,
+          cabinetTypeLabel: cabTypeMap?.get(p.cabId),
+          cutBitLabel: `BIT Ø${bitMm}mm`,
+        },
+        tpl,
+      );
+      sheetCards.push(card);
+      thermalCards.push(card);
+      totalParts += 1;
+    });
+
+    if (includeOffcuts && s.offcuts.length > 0) {
+      s.offcuts.forEach((o, oi) => {
+        const card = renderOffcutLabelCardHtml(o, oi, s, materialLabel, g.thickness, S.sheetMargin, tpl);
+        sheetCards.push(card);
+        thermalCards.push(card);
+        totalOffcuts += 1;
+      });
+    }
+
+    if (!isThermal) {
+      const heading =
+        lang === "ar"
+          ? `لوح ${seqNo} (#${sheetNo}) — ${escH(materialLabel)} · ${s.placed.length} قطعة${includeOffcuts && s.offcuts.length ? ` · ${s.offcuts.length} فضلة` : ""}`
+          : lang === "both"
+            ? `Sheet ${seqNo} (#${sheetNo}) / لوح #${sheetNo} — ${escH(materialLabel)} · ${s.placed.length} parts${includeOffcuts && s.offcuts.length ? ` · ${s.offcuts.length} offcuts` : ""}`
+            : `Sheet ${seqNo} (#${sheetNo}) — ${escH(materialLabel)} · ${s.placed.length} part${s.placed.length === 1 ? "" : "s"}${includeOffcuts && s.offcuts.length ? ` · ${s.offcuts.length} offcut${s.offcuts.length === 1 ? "" : "s"}` : ""}`;
+      gridSections.push(`<div class="lbl-section">${heading}</div><div class="lbl-grid">${sheetCards.join("")}</div>`);
+    }
+  });
+
+  if (isThermal) {
+    const body = `<div class="lbl-grid">${thermalCards.join("") || '<p style="font-size:9pt;color:#64748b">No labels selected.</p>'}</div>`;
+    return buildLabelDocumentHtml(`Labels — ${projName}`, body, tpl, project, "thermal");
+  }
+
+  const headerTitle =
+    lang === "ar"
+      ? `${escH(projName)} — ملصقات القطع والفضلات`
+      : lang === "both"
+        ? `${escH(projName)} — Stickers / ملصقات القطع`
+        : `${escH(projName)} — Nested Part &amp; Offcut Stickers`;
+
+  const body = `
+    <div class="lbl-hdr"><strong>${headerTitle}</strong><span dir="ltr">${selected.length} sheet${selected.length === 1 ? "" : "s"} · ${totalParts} parts${includeOffcuts ? ` · ${totalOffcuts} offcuts` : ""} · ${tpl.widthMm}×${tpl.heightMm}mm · ${escH(new Date().toLocaleDateString())}</span></div>
+    ${gridSections.join("") || '<p style="font-size:9pt;color:#64748b">No nested parts yet.</p>'}
+  `;
+  return buildLabelDocumentHtml(`Stickers — ${projName}`, body, tpl, project, "grid");
+}
+
 export function labelsHtml(
   cabs: Cabinet[],
   S: Settings,
@@ -500,24 +651,25 @@ export function labelsHtml(
   const tpl = resolveLabelTemplate(S.labelTemplate);
   const parts = allParts(cabs, S, ov, panels, rot, skip, size, cutList, project?.cabinetGroups).filter((p) => !p.skipNest);
   const nestGroups =
-    tpl.fields.sheetMap && parts.length > 0
+    parts.length > 0
       ? (groups && groups.length > 0 ? groups : nestParts(parts, S))
       : [];
-  const nestLookup = nestGroups.length > 0 ? buildNestLookupByPart(nestGroups) : null;
-  const cabTypeMap = new Map<string, string>(cabs.map((c) => [c.id, getCabinetTypePrintLabel(c.type)]));
-  const usedCount = new Map<string, number>();
 
+  // Always print strictly sheet-by-sheet in exact arrange/cut order when nested sheets exist
+  if (nestGroups.length > 0 && nestGroups.some((g) => g.sheets.length > 0)) {
+    return buildSelectedSheetLabelsHtml(nestGroups, S, project, cabs, {
+      includeOffcuts: false,
+      template: tpl,
+    });
+  }
+
+  // Fallback only when no sheets exist yet
+  const cabTypeMap = new Map<string, string>(cabs.map((c) => [c.id, getCabinetTypePrintLabel(c.type)]));
   const cards: string[] = [];
   parts.forEach((p, idx) => {
     const partNo = p.partNumber ?? idx + 1;
-    const lookupKey = `${p.cabId}|${p.name}|${Math.round(p.w * 10)}x${Math.round(p.h * 10)}|${p.material}`;
     const matNameStr = matLabel(S, p);
     for (let i = 0; i < p.qty; i++) {
-      const occ = usedCount.get(lookupKey) ?? 0;
-      usedCount.set(lookupKey, occ + 1);
-      const match = nestLookup?.get(lookupKey)?.[occ];
-      const boardX = match ? S.sheetMargin + match.pp.x : undefined;
-      const boardY = match ? S.sheetMargin + match.pp.y : undefined;
       cards.push(
         renderPartLabelCardHtml(
           {
@@ -525,21 +677,11 @@ export function labelsHtml(
             partNo,
             materialLabel: `${matNameStr} ${p.thickness}mm`,
             projectName: project?.name,
-            sheetNo: match ? match.sheet.index + 1 : undefined,
             qtyTag: p.qty > 1 ? `(${i + 1}/${p.qty})` : undefined,
-            rotated: match?.pp.rotated ?? false,
-            rotDeg: match?.pp.rotDeg,
-            mirrorX: match?.pp.mirrorX,
-            mirrorY: match?.pp.mirrorY,
-            boardX,
-            boardY,
-            cutW: match?.pp.w ?? p.w,
-            cutH: match?.pp.h ?? p.h,
-            sheet: match?.sheet,
-            sheetPlacedIndex: match?.placedIndex,
+            cutW: p.w,
+            cutH: p.h,
             marginMm: S.sheetMargin,
             cabinetTypeLabel: cabTypeMap.get(p.cabId),
-            cutBitLabel: match ? `BIT Ø${resolveSheetCutParams(match.sheet, S).bitMm}mm` : undefined,
           },
           tpl,
         ),
@@ -551,83 +693,15 @@ export function labelsHtml(
   return buildLabelDocumentHtml("Production Part Labels", body, tpl, project);
 }
 
-/** Grain-direction & Offcut Remnant Sticker Sheet grouped by nested board. */
-export function stickersHtml(groups: NestGroup[], S: Settings, project?: ProjectInfo | null, cabs?: Cabinet[]): string {
-  const tpl = resolveLabelTemplate(S.labelTemplate);
-  const lang = tpl.language;
-  const projName = project?.name?.trim() || "CNC Production Batch";
-  const cabTypeMap = cabs ? new Map<string, string>(cabs.map((c) => [c.id, getCabinetTypePrintLabel(c.type)])) : null;
-  const partCards: string[] = [];
-  const offcutCards: string[] = [];
-
-  groups.forEach((g) => {
-    const matLabelStr = resolveSheetMatLabel(S, g);
-    g.sheets.forEach((s) => {
-      const sheetNo = s.index + 1;
-      s.placed.forEach((pp, idx) => {
-        const p = pp.part;
-        const partNo = p.partNumber ?? idx + 1;
-        partCards.push(
-          renderPartLabelCardHtml(
-            {
-              part: p,
-              partNo,
-              materialLabel: matLabelStr,
-              projectName: project?.name,
-              sheetNo,
-              rotated: pp.rotated,
-              rotDeg: pp.rotDeg,
-              mirrorX: pp.mirrorX,
-              mirrorY: pp.mirrorY,
-              boardX: S.sheetMargin + pp.x,
-              boardY: S.sheetMargin + pp.y,
-              cutW: pp.w,
-              cutH: pp.h,
-              sheet: s,
-              sheetPlacedIndex: idx,
-              marginMm: S.sheetMargin,
-              cabinetTypeLabel: cabTypeMap?.get(p.cabId),
-              cutBitLabel: `BIT Ø${resolveSheetCutParams(s, S).bitMm}mm`,
-            },
-            tpl,
-          ),
-        );
-      });
-
-      s.offcuts.forEach((o, oi) => {
-        offcutCards.push(
-          renderOffcutLabelCardHtml(o, oi, s, matLabelStr, g.thickness, S.sheetMargin, tpl),
-        );
-      });
-    });
-  });
-
-  const headerTitle =
-    lang === "ar"
-      ? `${escH(projName)} — ملصقات القطع والفضلات`
-      : lang === "both"
-        ? `${escH(projName)} — Stickers / ملصقات القطع`
-        : `${escH(projName)} — Nested Part &amp; Offcut Stickers`;
-  const partsHeading =
-    lang === "ar"
-      ? `القطع المُرتّبة (${partCards.length})`
-      : lang === "both"
-        ? `Nested Cut Parts / القطع (${partCards.length})`
-        : `Nested Cut Parts (${partCards.length})`;
-  const offcutsHeading =
-    lang === "ar"
-      ? `الفضلات القابلة للاستخدام (${offcutCards.length})`
-      : lang === "both"
-        ? `Reusable Offcut Remnants / الفضلات (${offcutCards.length})`
-        : `Reusable Offcut Remnants (${offcutCards.length})`;
-
-  const body = `
-    <div class="lbl-hdr"><strong>${headerTitle}</strong><span dir="ltr">${partCards.length} parts · ${offcutCards.length} offcuts · ${tpl.widthMm}×${tpl.heightMm}mm · ${escH(new Date().toLocaleDateString())}</span></div>
-    <div class="lbl-section">${partsHeading}</div>
-    <div class="lbl-grid">${partCards.join("") || '<p style="font-size:9pt;color:#64748b">No nested parts yet.</p>'}</div>
-    ${offcutCards.length > 0 ? `<div class="lbl-section">${offcutsHeading}</div><div class="lbl-grid">${offcutCards.join("")}</div>` : ""}
-  `;
-  return buildLabelDocumentHtml(`Stickers — ${projName}`, body, tpl, project);
+/** Grain-direction & Offcut Remnant Sticker Sheet grouped strictly by nested board in cut order. */
+export function stickersHtml(
+  groups: NestGroup[],
+  S: Settings,
+  project?: ProjectInfo | null,
+  cabs?: Cabinet[],
+  opts?: SheetLabelPrintOptions,
+): string {
+  return buildSelectedSheetLabelsHtml(groups, S, project, cabs, opts);
 }
 
 /** Workshop Shop Drawing sheet: Front Elevation + Carcass/Divider Boring Reference + Full Cut List. */
@@ -1625,6 +1699,10 @@ export function bomReportHtml(
 
 export interface ProjectFileData {
   version?: number;
+  /** Optional local user ID active when the file was exported */
+  savedByUserId?: string;
+  /** Optional local user display name active when the file was exported */
+  savedByUserName?: string;
   settings?: Settings;
   cabinets: Cabinet[];
   project?: ProjectInfo;
@@ -1654,10 +1732,15 @@ export function projectJson(
   sizeOverride?: SizeOverrides,
   cutListOverrides?: CutListOverrides,
   manualSheetPlacements?: ManualSheetPlacementMap,
+  author?: { id?: string; name?: string } | null,
 ): string {
+  const savedByUserId = typeof author?.id === "string" && author.id.trim() ? author.id.trim().slice(0, 120) : undefined;
+  const savedByUserName = typeof author?.name === "string" && author.name.trim() ? author.name.trim().slice(0, 80) : undefined;
   return JSON.stringify(
     {
       version: SETTINGS_VERSION,
+      ...(savedByUserId ? { savedByUserId } : {}),
+      ...(savedByUserName ? { savedByUserName } : {}),
       settings: S,
       cabinets: cabs,
       project,
@@ -1685,8 +1768,18 @@ export async function readProjectFile(file: File): Promise<ProjectFileData> {
   const text = await file.text();
   const data = JSON.parse(text);
   if (Array.isArray(data)) return { cabinets: data };
-  if (data.cabinets)
+  if (data.cabinets) {
+    const savedByUserId =
+      typeof data.savedByUserId === "string" && data.savedByUserId.trim()
+        ? data.savedByUserId.trim().slice(0, 120)
+        : undefined;
+    const savedByUserName =
+      typeof data.savedByUserName === "string" && data.savedByUserName.trim()
+        ? data.savedByUserName.trim().slice(0, 80)
+        : undefined;
     return {
+      ...(savedByUserId ? { savedByUserId } : {}),
+      ...(savedByUserName ? { savedByUserName } : {}),
       cabinets: data.cabinets,
       settings: data.settings,
       project: data.project,
@@ -1702,5 +1795,6 @@ export async function readProjectFile(file: File): Promise<ProjectFileData> {
       manualSheetPlacements:
         data.manualSheetPlacements && typeof data.manualSheetPlacements === "object" ? data.manualSheetPlacements : {},
     };
+  }
   throw new Error("Invalid project file");
 }

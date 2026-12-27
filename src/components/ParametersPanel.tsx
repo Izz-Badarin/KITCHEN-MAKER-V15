@@ -7,9 +7,11 @@ import {
   SETTINGS_VERSION,
   gapForCutBit,
 } from "../lib/defaults";
+import { IZZAT_METHOD_ID } from "../lib/polyboard";
 import { readUserTemplateSettings } from "../lib/users";
 import { emitToast } from "../lib/toast";
-import { Btn, Chip, Num } from "./ui";
+import { DrawerDrillingBlueprint } from "./DrawerDrillingBlueprint";
+import { Btn, Num } from "./ui";
 
 type ParamCategory =
   | "all"
@@ -79,6 +81,7 @@ export function ParametersPanel({
   activeUserId,
   externalSearch,
   onClearExternalSearch,
+  onJumpToDrawerSlides,
 }: {
   settings: Settings;
   setSettings: (s: Settings) => void;
@@ -86,6 +89,7 @@ export function ParametersPanel({
   activeUserId?: string;
   externalSearch?: string;
   onClearExternalSearch?: () => void;
+  onJumpToDrawerSlides?: () => void;
 }) {
   const [localSearch, setLocalSearch] = useState("");
   const [category, setCategory] = useState<ParamCategory>("all");
@@ -136,6 +140,21 @@ export function ParametersPanel({
     });
   }, [category, search]);
 
+  const groupedMeta = useMemo(() => {
+    const order: string[] = [];
+    const buckets = new Map<string, (typeof SETTINGS_META)[number][]>();
+    for (const m of filteredMeta) {
+      let arr = buckets.get(m.group);
+      if (!arr) {
+        arr = [];
+        buckets.set(m.group, arr);
+        order.push(m.group);
+      }
+      arr.push(m);
+    }
+    return order.map((group) => ({ group, items: buckets.get(group)! }));
+  }, [filteredMeta]);
+
   const customCount = useMemo(
     () => SETTINGS_META.filter((m) => isCustomNumber(settings, m.key)).length,
     [settings],
@@ -181,31 +200,55 @@ export function ParametersPanel({
     emitToast(`Copied parameters from ${srcUser.name}. Your edits remain independent.`, "ok");
   };
 
+  const qLower = search.trim().toLowerCase();
+  const showDrillingBlueprint =
+    category === "holes" ||
+    category === "drawer" ||
+    Boolean(qLower && /kitchen|slide|hole|drawer/.test(qLower));
+
   const showDrawerModeControl =
     (category === "all" || category === "drawer") &&
-    (!search.trim() || "drawer side length mode auto box depth slide extra".includes(search.trim().toLowerCase()));
+    (!qLower || "drawer side length mode auto box depth slide extra".includes(qLower));
 
   const showCarcassModeControls =
     activeMethod &&
     (category === "all" || category === "carcass") &&
-    (!search.trim() || "back mode groove applied rabbet inset carcass depth deduct front".includes(search.trim().toLowerCase()));
+    (!qLower || "back mode groove applied rabbet inset carcass depth deduct front".includes(qLower));
 
   const showSheetsControls =
     (category === "all" || category === "sheets") &&
-    (!search.trim() || "edge band deduction grain lock toe kick mdf finish sheet size".includes(search.trim().toLowerCase()));
+    (!qLower || "edge band deduction grain lock toe kick mdf finish sheet size".includes(qLower));
+
+  const kitchenPatternStr = (settings.slideHolePatterns?.kitchen ?? []).join(", ");
 
   return (
     <div className="cad-pane rounded-[5px] border border-slate-200 dark:border-white/[0.08] overflow-hidden focus:outline-none">
       <div className="cad-pane-header flex-wrap gap-2">
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
           <SlidersHorizontal size={14} className="text-sky-600 dark:text-sky-400" />
           <span className="font-display text-[12.5px] font-semibold text-ink-100">
-            All Parameters (Per-User)
+            Parameters
           </span>
-          {activeUser && <Chip tone="cobalt">Active: {activeUser.name}</Chip>}
+          {activeUser && (
+            <span className="text-[11px] text-ink-400">
+              · <span className="font-semibold text-ink-100">{activeUser.name}</span>
+              {" · "}
+              <span className="font-mono tabular-nums">
+                {settings.activeMethodId === IZZAT_METHOD_ID ? "W−33 / H−33 corners" : "Dual W−33 / H−33"}
+              </span>
+              {kitchenPatternStr && (
+                <>
+                  {" · "}
+                  <span className="font-mono tabular-nums text-sky-700 dark:text-sky-300">
+                    Kitchen X: {kitchenPatternStr}
+                  </span>
+                </>
+              )}
+            </span>
+          )}
           {customCount > 0 && (
-            <span className="rounded-[3px] border border-amber-500/40 bg-amber-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-800 dark:border-amber-400/35 dark:bg-amber-400/15 dark:text-amber-200">
-              {customCount} custom
+            <span className="text-[11px] font-mono tabular-nums text-amber-700 dark:text-amber-300">
+              · {customCount} custom
             </span>
           )}
         </div>
@@ -228,21 +271,50 @@ export function ParametersPanel({
         </div>
       </div>
 
-      <div className="p-4 space-y-3.5">
-        <p className="hint">
-          Every editable build, drilling, groove, drawer box, carcass, nesting, and BOM parameter for{" "}
-          <b className="text-ink-100">{activeUser?.name ?? "the active user"}</b>. Changes save independently per user profile.
-        </p>
+      <div className="p-4 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-ink-400">
+          <span>
+            Grouped engineering rules for{" "}
+            <strong className="font-semibold text-ink-100">{activeUser?.name ?? "the active user"}</strong>.
+            Edits apply immediately and save per user profile.
+          </span>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {category !== "holes" && (
+              <button
+                type="button"
+                onClick={() => {
+                  setCategory("holes");
+                  setResetCatArmed(false);
+                }}
+                className="font-medium text-sky-700 hover:underline dark:text-sky-300"
+              >
+                Jump to Kitchen Drawer Holes
+              </button>
+            )}
+            {onJumpToDrawerSlides && (
+              <>
+                {category !== "holes" && <span className="text-ink-500">·</span>}
+                <button
+                  type="button"
+                  onClick={onJumpToDrawerSlides}
+                  className="font-medium text-ink-300 hover:text-ink-100 hover:underline"
+                >
+                  Open Drawer Slides →
+                </button>
+              </>
+            )}
+          </div>
+        </div>
 
         {/* Search + Copy from another user */}
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="relative min-w-[220px] flex-1 max-w-[360px]">
+          <div className="relative min-w-[220px] flex-1 max-w-[380px]">
             <Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-400" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search drawer, groove, depth, shelf, sheet…"
+              placeholder="Search kitchen, drawer, groove, depth, shelf, sheet…"
               aria-label="Filter parameters"
               className="inp !py-1.5 !pl-8 !pr-7 text-[12px]"
             />
@@ -295,7 +367,7 @@ export function ParametersPanel({
           )}
         </div>
 
-        {/* Category chips */}
+        {/* Category segmented buttons */}
         <div className="flex flex-wrap items-center gap-1">
           {CATEGORIES.map((c) => {
             const count =
@@ -311,17 +383,31 @@ export function ParametersPanel({
                   setCategory(c.id);
                   setResetCatArmed(false);
                 }}
-                className={`rounded-[4px] border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                className={`rounded-[4px] border px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap ${
                   active
                     ? "border-sky-600 bg-sky-600 text-white dark:border-sky-400 dark:bg-sky-400 dark:text-slate-950 font-semibold"
                     : "border-slate-300/80 dark:border-white/[0.1] bg-white dark:bg-white/[0.03] text-ink-300 hover:text-ink-100"
                 }`}
               >
-                {c.label} <span className="font-mono text-[10px] opacity-75">{count}</span>
+                {c.label} <span className="font-mono tabular-nums text-[10px] opacity-75">{count}</span>
               </button>
             );
           })}
         </div>
+
+        {/* Embedded Interactive Drilling Blueprint for Holes, Drawer Box & Kitchen, or matching search */}
+        {showDrillingBlueprint && (
+          <div className="pt-0.5">
+            <DrawerDrillingBlueprint
+              settings={settings}
+              setSettings={setSettings}
+              activeUser={activeUser}
+              compact
+              showComparison={category === "holes" || category === "drawer"}
+              onJumpToDrawerSlides={onJumpToDrawerSlides}
+            />
+          </div>
+        )}
 
         {/* Mode / Selector Controls */}
         {(showDrawerModeControl || showCarcassModeControls || showSheetsControls) && (
@@ -445,68 +531,125 @@ export function ParametersPanel({
           </div>
         )}
 
-        {/* Dense 2-column grid of all numeric parameters */}
-        <div className="grid gap-x-6 gap-y-0.5 sm:grid-cols-2">
-          {filteredMeta.map((m) => {
-            const custom = isCustomNumber(settings, m.key);
-            const hint = FORMULA_HINTS[m.key];
-            const defVal = DEFAULT_SETTINGS[m.key];
+        {/* Grouped hairline-bordered engineering tables */}
+        <div className="space-y-4">
+          {groupedMeta.map(({ group, items }) => {
+            const groupCustomCount = items.filter((m) => isCustomNumber(settings, m.key)).length;
             return (
-              <div
-                key={m.key}
-                className="flex min-w-0 items-center justify-between gap-2 border-b border-slate-200/70 dark:border-white/[0.05] py-2"
+              <section
+                key={group}
+                className="overflow-hidden rounded-[4px] border border-slate-200 dark:border-white/[0.08]"
               >
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5 text-[12px] leading-snug text-ink-100">
-                    {custom && (
-                      <span
-                        title={`Custom (default: ${String(defVal)})`}
-                        className="inline-block h-1.5 w-1.5 rounded-full bg-amber-500 shrink-0"
-                      />
-                    )}
-                    <span className="truncate font-medium">{m.label}</span>
-                    <span className="rounded bg-slate-100 dark:bg-white/[0.06] px-1 font-mono text-[10px] text-ink-400 shrink-0">
-                      {m.unit}
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-white/[0.08] bg-slate-50/90 dark:bg-[#0e1726] px-3 py-1.5">
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-[11px] font-semibold uppercase tracking-[0.08em] text-ink-200">
+                      {group}
+                    </h3>
+                    <span className="font-mono tabular-nums text-[10px] text-ink-500">
+                      {items.length}
                     </span>
-                  </div>
-                  <div className="flex items-center gap-2 text-[10.5px] text-ink-400">
-                    <span>{m.group}</span>
-                    {hint && <span className="truncate">· {hint}</span>}
+                    {groupCustomCount > 0 && (
+                      <span className="font-mono tabular-nums text-[10px] text-amber-700 dark:text-amber-300">
+                        · {groupCustomCount} custom
+                      </span>
+                    )}
                   </div>
                 </div>
-                <div className="flex items-center gap-1 shrink-0">
-                  {custom && (
-                    <button
-                      type="button"
-                      title={`Reset ${m.label} to default (${String(defVal)})`}
-                      onClick={() =>
-                        setSettings({ ...settings, [m.key]: DEFAULT_SETTINGS[m.key] })
-                      }
-                      className="rounded p-1 text-amber-700 hover:bg-amber-500/15 dark:text-amber-300"
-                    >
-                      <RotateCcw size={11} />
-                    </button>
-                  )}
-                  <Num
-                    className="!w-[96px] !py-1 text-right font-mono text-[12px]"
-                    value={numVal(m.key)}
-                    onChange={(v) => {
-                      if (m.key === "bitDiameter" && v > 0) {
-                        const nextGap = gapForCutBit(v);
-                        setSettings({
-                          ...settings,
-                          bitDiameter: v,
-                          partClearance: nextGap,
-                          sheetMargin: nextGap,
-                        });
-                        emitToast(`Cut bit Ø${v}mm — margin & part gap auto-set to ${nextGap}mm.`, "ok");
-                      } else {
-                        setSettings({ ...settings, [m.key]: v });
-                      }
-                    }}
-                  />
+
+                <div className="overflow-x-auto">
+                  <table className="w-full border-collapse text-left">
+                    <thead>
+                      <tr className="border-b border-slate-200/80 dark:border-white/[0.06] bg-white dark:bg-[#0a111c] text-[10px] font-semibold uppercase tracking-[0.06em] text-ink-500">
+                        <th className="py-1.5 pl-3 pr-2 w-[32%]">Parameter</th>
+                        <th className="py-1.5 px-2 hidden md:table-cell">Formula / Rule</th>
+                        <th className="py-1.5 px-2 text-right w-[138px]">Value</th>
+                        <th className="py-1.5 pl-2 pr-3 text-right w-[130px]">Status / Reset</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {items.map((m) => {
+                        const custom = isCustomNumber(settings, m.key);
+                        const hint = FORMULA_HINTS[m.key];
+                        const defVal = DEFAULT_SETTINGS[m.key];
+                        return (
+                          <tr
+                            key={m.key}
+                            className={`border-b last:border-b-0 border-slate-200/70 dark:border-white/[0.05] transition-colors ${
+                              custom
+                                ? "bg-amber-50/35 dark:bg-amber-400/[0.03]"
+                                : "bg-white dark:bg-[#0b121d] hover:bg-slate-50/70 dark:hover:bg-white/[0.02]"
+                            }`}
+                          >
+                            <td className="py-2 pl-3 pr-2 align-middle">
+                              <div className="text-[12px] font-medium leading-snug text-ink-100">
+                                {m.label}
+                              </div>
+                              {hint && (
+                                <div className="mt-0.5 text-[10.5px] leading-snug text-ink-400 md:hidden">
+                                  {hint}
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-2 px-2 align-middle hidden md:table-cell text-[11px] leading-snug text-ink-400">
+                              {hint ?? <span className="text-ink-500">—</span>}
+                            </td>
+                            <td className="py-1.5 px-2 align-middle text-right">
+                              <div className="inline-flex items-center justify-end gap-1.5">
+                                <Num
+                                  aria-label={m.label}
+                                  className="!w-[86px] !py-1 text-right font-mono tabular-nums text-[12px]"
+                                  value={numVal(m.key)}
+                                  onChange={(v) => {
+                                    if (m.key === "bitDiameter" && v > 0) {
+                                      const nextGap = gapForCutBit(v);
+                                      setSettings({
+                                        ...settings,
+                                        bitDiameter: v,
+                                        partClearance: nextGap,
+                                        sheetMargin: nextGap,
+                                      });
+                                      emitToast(`Cut bit Ø${v}mm — margin & part gap auto-set to ${nextGap}mm.`, "ok");
+                                    } else {
+                                      setSettings({ ...settings, [m.key]: v });
+                                    }
+                                  }}
+                                />
+                                <span className="w-[34px] text-left font-mono text-[10.5px] text-ink-400 shrink-0">
+                                  {m.unit}
+                                </span>
+                              </div>
+                            </td>
+                            <td className="py-2 pl-2 pr-3 align-middle text-right whitespace-nowrap">
+                              {custom ? (
+                                <div className="inline-flex items-center justify-end gap-1.5">
+                                  <span
+                                    className="text-[10.5px] font-mono tabular-nums text-amber-700 dark:text-amber-300"
+                                    title={`Default value: ${String(defVal)} ${m.unit}`}
+                                  >
+                                    Custom · {String(defVal)}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    title={`Reset ${m.label} to default (${String(defVal)} ${m.unit})`}
+                                    onClick={() =>
+                                      setSettings({ ...settings, [m.key]: DEFAULT_SETTINGS[m.key] })
+                                    }
+                                    className="rounded p-1 text-amber-700 hover:bg-amber-500/15 dark:text-amber-300"
+                                  >
+                                    <RotateCcw size={11} />
+                                  </button>
+                                </div>
+                              ) : (
+                                <span className="text-[10.5px] text-ink-500">Default</span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
                 </div>
-              </div>
+              </section>
             );
           })}
         </div>

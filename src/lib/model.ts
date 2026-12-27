@@ -26,6 +26,8 @@ import {
   shelfGap,
 } from "./defaults";
 import {
+  IZZAT_KITCHEN_SLIDE_PATTERN,
+  IZZAT_METHOD_ID,
   QARNAWI_METHOD_ID,
   applyJointFittings,
   applyPanelOverrideToPart,
@@ -33,6 +35,7 @@ import {
   methodUsesCustomGeometry,
   resolveCabinetMethod,
   resolveCabinetShelfSettings,
+  sameSlidePattern,
   solveCarcassJoints,
 } from "./polyboard";
 import {
@@ -830,7 +833,23 @@ export function resolveSlidePatternX(
     if (pat && pat.length) return pat;
   }
   const pats = normalizeSlidePatterns(S.slideHolePatterns);
-  if (isKitchen && (dCm === 45 || dCm === KITCHEN_SLIDE_CM)) return pats["kitchen"] ?? KITCHEN_SLIDE_PATTERN;
+  if (isKitchen && (dCm === 45 || dCm === KITCHEN_SLIDE_CM)) {
+    const isIzzatMethod =
+      S.activeMethodId === IZZAT_METHOD_ID ||
+      (cab ? resolveCabinetMethod(cab, S).id === IZZAT_METHOD_ID : false);
+    if (isIzzatMethod) {
+      const curK = pats["kitchen"];
+      if (!curK?.length || sameSlidePattern(curK, KITCHEN_SLIDE_PATTERN)) {
+        const methodK = (cab
+          ? resolveCabinetMethod(cab, S)
+          : (S.manufacturingMethods ?? []).find((m) => m.id === IZZAT_METHOD_ID)
+        )?.workshopSettings?.kitchenSlideHolePattern;
+        return methodK?.length ? [...methodK] : [...IZZAT_KITCHEN_SLIDE_PATTERN];
+      }
+      return curK;
+    }
+    return pats["kitchen"] ?? KITCHEN_SLIDE_PATTERN;
+  }
   return pats[String(dCm)] ?? getDrawerHolePattern(dCm);
 }
 
@@ -889,12 +908,16 @@ export function effectiveHingeCount(door: Pick<DoorSpec, "type" | "hingeCount" |
 }
 
 /* ---- MDF finish → edge-banding & grain rules ----
- * Rule (user): MDF does NOT get edge banding all the time. Plywood is always
- * banded; MDF is banded ONLY when it is "oak" finish. "white" MDF is never banded. */
+ * Rule: Front-facing panels (doors, drawer fronts, fixed panels, cover panels)
+ * always receive all 4 edges banded on BOTH white and oak MDF.
+ * Grain lock remains strictly tied to visible wood-grain (oak / plywood) finishes
+ * so solid white MDF can still rotate freely during nesting. */
 
-/** true when this MDF finish gets edge banding ("oak"), false for "white" */
+/** all 4 edges banded (used for doors, drawer fronts, sub-section fronts, and decorative fronts) */
+export const ALL_FRONT_BAND: Banding = { top: true, bottom: true, left: true, right: true };
+/** true when this MDF finish has a visible wood grain / oak finish */
 export const mdfBanded = (S: Settings, finish?: MdfFinish): boolean => (finish ?? S.mdfFinish) === "oak";
-/** banding flags for an MDF part: 4 edges when oak, none when white */
+/** banding flags for an MDF part: 4 edges when oak, none when white (non-front raw panels) */
 export const mdfBand = (S: Settings, finish?: MdfFinish): Banding => (mdfBanded(S, finish) ? { top: true, bottom: true, left: true, right: true } : {});
 /** nesting grain lock: true when the panel has a visible wood grain that must not rotate */
 export const mdfGrainLocked = (S: Settings, finish?: MdfFinish): boolean => mdfBanded(S, finish);
@@ -992,10 +1015,10 @@ export function generateCabinetParts(cab: Cabinet, S: Settings): Part[] {
         material: mat,
         thickness: thk,
         matId,
-        band: mat === "plywood" ? { top: true, bottom: true, left: true, right: true } : mdfBand(S, finish),
+        band: { ...ALL_FRONT_BAND },
         grain: mat === "plywood" || finish === "oak",
         noRotate: true,
-        note: `cover ${label.toLowerCase()} · ${matName}${spanNote}${extNote} · ${mat === "plywood" || finish === "oak" ? "banding: LWLW" : "white MDF · no banding"}`,
+        note: `cover ${label.toLowerCase()} · ${matName}${spanNote}${extNote} · banding: LWLW`,
       });
       return;
     }
@@ -1006,10 +1029,10 @@ export function generateCabinetParts(cab: Cabinet, S: Settings): Part[] {
       material: mat,
       thickness: thk,
       matId,
-      band: mat === "plywood" ? { top: true, bottom: true, left: true, right: true } : mdfBand(S, finish),
+      band: { ...ALL_FRONT_BAND },
       grain: mat === "plywood" || finish === "oak",
       noRotate: tB,
-      note: `cover ${label.toLowerCase()} · ${matName}${spanNote} · ${mat === "plywood" || finish === "oak" ? "banding: LWLW" : "white MDF · no banding"}`,
+      note: `cover ${label.toLowerCase()} · ${matName}${spanNote} · banding: LWLW`,
     });
   });
 
@@ -1068,6 +1091,13 @@ function buildBody(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
   const notch = isNotched(cab.type);
   const outline = sidePanelOutline(cab, joint.sideH, D);
 
+  const d2TLabel = Math.round(T * 2 * 10) / 10;
+  const boxMethodTag =
+    joint.topOver && joint.bottomOver
+      ? `H−${d2TLabel}`
+      : !joint.topOver && !joint.bottomOver
+        ? `W−${d2TLabel}`
+        : `mixed`;
   // ---- side panels: always separate LEFT + RIGHT (mirrored) ----
   const sideL = mk({
     panelKey: "side-L",
@@ -1077,7 +1107,7 @@ function buildBody(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
     material: "plywood",
     thickness: T,
     band: methodDefaultBand("side-L", method, { right: true }),
-    note: `${notch ? `${cab.type} notched · ` : ""}${customMethod ? `${joint.topOver || joint.bottomOver ? "underpass · " : ""}` : ""}banding: front`,
+    note: `${boxMethodTag} · ${notch ? `${cab.type} notched · ` : ""}${customMethod ? `${joint.topOver || joint.bottomOver ? "underpass · " : ""}` : ""}banding: front`,
   });
   const sideR = mk({
     panelKey: "side-R",
@@ -1087,7 +1117,7 @@ function buildBody(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
     material: "plywood",
     thickness: T,
     band: methodDefaultBand("side-R", method, { left: true }),
-    note: `${notch ? `${cab.type} notched · ` : ""}mirrored · banding: front`,
+    note: `${boxMethodTag} · ${notch ? `${cab.type} notched · ` : ""}mirrored · banding: front`,
   });
   if (notch) {
     sideL.shape = "poly";
@@ -1156,7 +1186,7 @@ function buildBody(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
           material: "plywood",
           thickness: T,
           band: methodDefaultBand("top", method, { top: true }),
-          note: joint.topOver ? "overpassing · banding: front" : "banding: front",
+          note: `${joint.topOver ? `H−${d2TLabel} overpassing` : `W−${d2TLabel} inset`} · banding: front`,
           noRotate: true,
         });
   const bottomPart = bottomRailsMode
@@ -1180,7 +1210,7 @@ function buildBody(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
         material: "plywood",
         thickness: T,
         band: methodDefaultBand("bottom", method, { top: true }),
-        note: joint.bottomOver ? "overpassing · banding: front" : "banding: front",
+        note: `${joint.bottomOver ? `H−${d2TLabel} overpassing` : `W−${d2TLabel} inset`} · banding: front`,
         noRotate: true,
       });
 
@@ -1244,7 +1274,8 @@ function buildBody(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
       material: "plywood",
       thickness: T,
       matId: defaultPlyId(S),
-      note: "front plinth (W - 10) · 75mm front setback",
+      band: { top: true },
+      note: "front plinth (W - 10) · 75mm front setback · banding: front",
     });
     mk({
       panelKey: "kick-side",
@@ -1569,7 +1600,8 @@ function buildStackedBody(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
         material: "plywood",
         thickness: T,
         matId: defaultPlyId(S),
-        note: "front plinth (W - 10) · 75mm front setback",
+        band: { top: true },
+        note: "front plinth (W - 10) · 75mm front setback · banding: front",
       });
       mk({
         panelKey: "kick-side",
@@ -2144,9 +2176,9 @@ function buildColumn(
           h: subH - S.doorGap,
           material: "mdf",
           thickness: S.mdfThk,
-          band: mdfBand(S),
+          band: { ...ALL_FRONT_BAND },
           grain: false,
-          note: mdfBanded(S) ? "sub-section MDF oak · banding: LWLW" : "sub-section MDF white · no banding",
+          note: mdfBanded(S) ? "sub-section MDF oak · banding: LWLW" : "sub-section MDF white · banding: LWLW",
         });
       } else if (sub.shelves > 0) {
         const subManual = sub.shelfMode === "manual" && (sub.shelfPositions?.length ?? 0) > 0;
@@ -2227,9 +2259,9 @@ function buildColumn(
       h: rowH - S.doorGap,
       material: "mdf",
       thickness: S.mdfThk,
-      band: mdfBand(S),
+      band: { ...ALL_FRONT_BAND },
       grain: false,
-      note: mdfBanded(S) ? "MDF oak · banding: LWLW" : "MDF white · no banding",
+      note: mdfBanded(S) ? "MDF oak · banding: LWLW" : "MDF white · banding: LWLW",
     });
 
   /* ---- decorative MDF back panel (niche back) ----
@@ -2602,9 +2634,9 @@ function genStandardDrawer(
         h: dr.frontHeight - S.doorGap,
         material: "mdf",
         thickness: S.mdfThk,
-        band: mdfBand(S),
+        band: { ...ALL_FRONT_BAND },
         grain: false,
-        note: `inlaid ${drawerSettings.hiddenFrontInset}mm inside · section width − ${drawerSettings.hiddenFrontDeduct} · ${mdfBanded(S) ? "MDF oak · banding: LWLW" : "MDF white · no banding"}`,
+        note: `inlaid ${drawerSettings.hiddenFrontInset}mm inside · section width − ${drawerSettings.hiddenFrontDeduct} · ${mdfBanded(S) ? "MDF oak" : "MDF white"} · banding: LWLW`,
       });
     } else {
       // visible front sits ON the overlay plane (flush with doors)
@@ -2614,9 +2646,9 @@ function genStandardDrawer(
         h: dr.frontHeight - S.doorGap,
         material: "mdf",
         thickness: S.mdfThk,
-        band: mdfBand(S),
+        band: { ...ALL_FRONT_BAND },
         grain: false,
-        note: `overlay front · ${slideMm}mm slide · ${mdfBanded(S) ? "MDF oak · banding: LWLW" : "MDF white · no banding"}`,
+        note: `overlay front · ${slideMm}mm slide · ${mdfBanded(S) ? "MDF oak" : "MDF white"} · banding: LWLW`,
       });
     }
   }
@@ -2732,9 +2764,9 @@ function genKitchenDrawer(
       h: dr.frontHeight - S.doorGap,
       material: "mdf",
       thickness: S.mdfThk,
-      band: mdfBand(S),
+      band: { ...ALL_FRONT_BAND },
       grain: false,
-      note: `${dr.hidden ? `inlaid ${drawerSettings.hiddenFrontInset}mm inside · ${hiddenModeLabel}` : "overlay front"} · kitchen · ${mdfBanded(S) ? "MDF oak · banding: LWLW" : "MDF white · no banding"}`,
+      note: `${dr.hidden ? `inlaid ${drawerSettings.hiddenFrontInset}mm inside · ${hiddenModeLabel}` : "overlay front"} · kitchen · ${mdfBanded(S) ? "MDF oak" : "MDF white"} · banding: LWLW`,
     });
   mk({
     name: `${label} bottom${tag} #${i + 1}`,
@@ -3108,9 +3140,9 @@ function genDoor(S: Settings, mk: MkFn, door: DoorSpec, faceW: number, rowH: num
   const matNote = door.material === "mdf" ? `MDF ${thk}mm` : `Plywood ${thk}mm`;
   const fullNote = door.full ? " · FULL HEIGHT (spans all boxes)" : "";
   const finish = door.material === "mdf" ? (door.finish ?? S.mdfFinish) : "white";
-  // banding rule: plywood always banded · MDF banded only when oak
-  const band: Banding = door.material === "mdf" ? mdfBand(S, finish) : { top: true, bottom: true, left: true, right: true };
-  const finishNote = door.material === "mdf" ? (finish === "oak" ? " · MDF oak · banding: LWLW" : " · MDF white · no banding") : " · banding: LWLW";
+  // banding rule: all doors get all 4 edges banded (white & oak MDF + plywood); grain lock stays oak/plywood only
+  const band: Banding = { ...ALL_FRONT_BAND };
+  const finishNote = door.material === "mdf" ? (finish === "oak" ? " · MDF oak · banding: LWLW" : " · MDF white · banding: LWLW") : " · banding: LWLW";
   // universal 35mm hinge — MDF doors get Ø35mm cup + 2 fixing screws (shelf-collision checked).
   // Polyboard doors intentionally get 0 hinge holes and 0 hinge notes.
   const nHinges = effectiveHingeCount(door, dh);
@@ -3191,8 +3223,9 @@ function buildCorner(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
       h: Math.max(40, D - T),
       material: "plywood",
       thickness: T,
+      band: { top: true },
       grain: false,
-      note: `5-sided · inset −${T}mm from walls`,
+      note: `5-sided · inset −${T}mm from walls · banding: front`,
     });
     bot.shape = "poly";
     bot.outline = pentagonOutline(bot.w, bot.h, K);
@@ -3203,8 +3236,9 @@ function buildCorner(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
         h: Math.max(40, D - T),
         material: "plywood",
         thickness: T,
+        band: { top: true },
         grain: false,
-        note: `5-sided · inset −${T}mm from walls`,
+        note: `5-sided · inset −${T}mm from walls · banding: front`,
       });
       top.shape = "poly";
       top.outline = pentagonOutline(top.w, top.h, K);
@@ -3218,7 +3252,8 @@ function buildCorner(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
         material: "plywood",
         thickness: T,
         matId: defaultPlyId(S),
-        note: "corner front plinth · 75mm front setback",
+        band: { top: true },
+        note: "corner front plinth · 75mm front setback · banding: front",
       });
       mk({
         panelKey: "kick-side",
@@ -3244,8 +3279,9 @@ function buildCorner(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
           qty: col.shelves,
           material: "plywood",
           thickness: T,
+          band: { top: true },
           grain: false,
-          note: `5-sided · inset −${T + 2}mm from walls`,
+          note: `5-sided · inset −${T + 2}mm from walls · banding: front`,
         });
         sh.shape = "poly";
         sh.outline = pentagonOutline(sh.w, sh.h, K);
@@ -3364,8 +3400,9 @@ function buildCorner(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
       h: Math.max(40, D - backT),
       material: "plywood",
       thickness: T,
+      band: { top: true },
       grain: false,
-      note: `${style} inset bottom (W − 2T, D − ${backT}mm back)`,
+      note: `${style} inset bottom (W − 2T, D − ${backT}mm back) · banding: front`,
     });
     mk({
       name: "Top",
@@ -3373,8 +3410,9 @@ function buildCorner(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
       h: Math.max(40, D - backT),
       material: "plywood",
       thickness: T,
+      band: { top: true },
       grain: false,
-      note: `${style} inset top (W − 2T, D − ${backT}mm back)`,
+      note: `${style} inset top (W − 2T, D − ${backT}mm back) · banding: front`,
     });
     mk({
       name: "Blind front panel",
@@ -3405,7 +3443,8 @@ function buildCorner(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
         material: "plywood",
         thickness: T,
         matId: defaultPlyId(S),
-        note: `${style} plinth`,
+        band: { top: true },
+        note: `${style} plinth · banding: front`,
       });
       mk({
         panelKey: "kick-side",
@@ -3430,8 +3469,9 @@ function buildCorner(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
           qty: col.shelves,
           material: "plywood",
           thickness: T,
+          band: { top: true },
           grain: false,
-          note: `${style} shelf · −${T + 2}mm sides / −${backT + 2}mm back`,
+          note: `${style} shelf · −${T + 2}mm sides / −${backT + 2}mm back · banding: front`,
         });
       }
       if (col.door) genDoor(S, mk, col.door, blindInfo.doorOpeningMm, row.h, ` R${ri + 1}`);
@@ -3482,9 +3522,10 @@ function buildCorner(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
     h: topBotNorm.d,
     material: "plywood",
     thickness: T,
+    band: { top: true },
     grain: false,
     holes: spindleHole,
-    note: `${shapeNote} · ${insetNote}`,
+    note: `${shapeNote} · ${insetNote} · banding: front`,
   });
   bot.shape = "poly";
   bot.outline = topBotNorm.outline;
@@ -3495,8 +3536,9 @@ function buildCorner(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
     h: topBotNorm.d,
     material: "plywood",
     thickness: T,
+    band: { top: true },
     grain: false,
-    note: `${shapeNote} · ${insetNote}`,
+    note: `${shapeNote} · ${insetNote} · banding: front`,
   });
   top.shape = "poly";
   top.outline = topBotNorm.outline;
@@ -3572,7 +3614,8 @@ function buildCorner(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
       material: "plywood",
       thickness: T,
       matId: defaultPlyId(S),
-      note: `${style} front plinth`,
+      band: { top: true },
+      note: `${style} front plinth · banding: front`,
     });
     const retA = returnEdges[0]?.lengthMm ?? D;
     const retB = returnEdges[1]?.lengthMm ?? D;
@@ -3646,9 +3689,10 @@ function buildCorner(cab: Cabinet, S: Settings, mk: MkFn, T: number) {
         qty: col.shelves,
         material: "plywood",
         thickness: T,
+        band: { top: true },
         grain: false,
         holes: shelfHole,
-        note: `${shapeNote} · inset −${T + 2}mm sides / −${backT + 2}mm back`,
+        note: `${shapeNote} · inset −${T + 2}mm sides / −${backT + 2}mm back · banding: front`,
       });
       sh.shape = "poly";
       sh.outline = insetNorm.outline;

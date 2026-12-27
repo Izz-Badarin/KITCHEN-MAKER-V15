@@ -1,20 +1,28 @@
 import assert from "node:assert/strict";
 import {
+  adaptImportedCabinetsForActiveUser,
+  applyUserLinkedMethod,
   buildNewUserSettings,
   createUser,
+  enforceIzzatCabinetRule,
   ensureActiveUser,
   getActiveUserId,
+  isIzzatConstructionLocked,
   IZZAT_USER_NAME,
   listUsers,
   QARNAWI_USER_NAME,
   readUserTemplateSettings,
+  resolveImportedProjectNotice,
   setActiveUserId,
   SHARED_SYNTEC_STANDARD,
   userStorageKey,
 } from "../src/lib/users";
-import { DEFAULT_SETTINGS, migrateSettings } from "../src/lib/defaults";
+import { DEFAULT_SETTINGS, makeCabinet, migrateSettings } from "../src/lib/defaults";
 import { IZZAT_MACHINE_PROFILE_ID, QARNAWI_MACHINE_PROFILE_ID, SYNTEC_E60_VERIFIED_MACHINE_ID } from "../src/lib/atcTools";
-import { IZZAT_METHOD_ID, QARNAWI_METHOD_ID } from "../src/lib/polyboard";
+import { cabinetConstructionBadge, DEFAULT_KITCHEN_SLIDE_PATTERN, defaultManufacturingMethods, IZZAT_KITCHEN_SLIDE_PATTERN, IZZAT_METHOD_ID, migrateManufacturingMethods, QARNAWI_METHOD_ID, resolveCabinetMethod, resolveCabinetShelfSettings } from "../src/lib/polyboard";
+import { resolveSlidePatternX } from "../src/lib/model";
+import { defaultCornerSpec } from "../src/lib/cornerGeometry";
+import { projectJson, readProjectFile } from "../src/lib/export";
 import { listBackups, rotateBackups } from "../src/lib/storage";
 
 const values = new Map<string, string>();
@@ -165,5 +173,194 @@ assert.equal(
   "source user's stored settings remain untouched after cloning",
 );
 
-console.log("PASS users: creation ordering, isolated storage keys, template cloning, and Syntec new-user setup");
+// Verify Izzat's method stays locked to W-33 (underpass/underpass) even if migrated data had overpass
+const tamperedMethods = defaultManufacturingMethods().map((m) =>
+  m.id === IZZAT_METHOD_ID
+    ? { ...m, structure: { ...m.structure, topPriority: "overpass" as const, bottomPriority: "overpass" as const } }
+    : m,
+);
+const migratedMethods = migrateManufacturingMethods(tamperedMethods);
+const izzatMethodAfter = migratedMethods.find((m) => m.id === IZZAT_METHOD_ID)!;
+assert.equal(izzatMethodAfter.structure.topPriority, "underpass", "Izzat method topPriority locked to underpass (W-33)");
+assert.equal(izzatMethodAfter.structure.bottomPriority, "underpass", "Izzat method bottomPriority locked to underpass (W-33)");
 
+// Verify Mohammad's H-33 box + W-33 polygon corner + blind corner adapt cleanly for Izzat vs Mohammad
+assert.equal(isIzzatConstructionLocked(izzat, DEFAULT_SETTINGS), true);
+assert.equal(isIzzatConstructionLocked(qarnawi, DEFAULT_SETTINGS), false);
+
+const mohammadBox = {
+  ...makeCabinet("base", 600, 720, 560, "Base-H33"),
+  methodId: QARNAWI_METHOD_ID,
+  boxType: "bottom" as const,
+  structureOverride: { topPriority: "overpass" as const, bottomPriority: "overpass" as const },
+  panelOverrides: {
+    top: { priority: "overpass" as const, customColor: "#ff0000" },
+    bottom: { priority: "overpass" as const },
+  },
+};
+const mohammadCorner = {
+  ...makeCabinet("cornerBase", 900, 720, 900, "Corner-W33"),
+  methodId: QARNAWI_METHOD_ID,
+  cornerSpec: { ...defaultCornerSpec("diagonal"), constructionMethod: "w-minus-33" as const },
+};
+const mohammadBlind = {
+  ...makeCabinet("cornerBase", 1000, 720, 560, "Blind-H33"),
+  methodId: QARNAWI_METHOD_ID,
+  boxType: "bottom" as const,
+  structureOverride: { topPriority: "overpass" as const, bottomPriority: "overpass" as const },
+  cornerSpec: { ...defaultCornerSpec("blindBase"), constructionMethod: "w-minus-33" as const },
+};
+
+const izzatSettings: typeof DEFAULT_SETTINGS = { ...DEFAULT_SETTINGS, activeMethodId: IZZAT_METHOD_ID, manufacturingMethods: migratedMethods };
+const qarnawiSettings: typeof DEFAULT_SETTINGS = { ...DEFAULT_SETTINGS, activeMethodId: QARNAWI_METHOD_ID, manufacturingMethods: migratedMethods };
+
+const adaptedForIzzat = adaptImportedCabinetsForActiveUser([mohammadBox, mohammadCorner, mohammadBlind], izzat, izzatSettings);
+assert.equal(adaptedForIzzat[0].methodId, undefined, "imported box clears source methodId");
+assert.equal(adaptedForIzzat[0].width, 600, "physical cabinet width preserved");
+assert.equal(adaptedForIzzat[0].boxType, "top", "Izzat standard box converts from H-33 bottom preset to W-33 top preset");
+assert.equal(adaptedForIzzat[0].panelOverrides?.top?.customColor, "#ff0000", "non-priority panel override preserved");
+assert.equal(adaptedForIzzat[0].panelOverrides?.top?.priority, undefined, "top panel priority override cleared for Izzat");
+assert.equal(adaptedForIzzat[0].panelOverrides?.bottom, undefined, "empty bottom panel override object pruned");
+const izzatBoxMethod = resolveCabinetMethod(adaptedForIzzat[0], izzatSettings);
+assert.equal(izzatBoxMethod.structure.topPriority, "underpass", "Izzat box resolves to W-33 top");
+assert.equal(izzatBoxMethod.structure.bottomPriority, "underpass", "Izzat box resolves to W-33 bottom");
+
+assert.equal(adaptedForIzzat[1].methodId, undefined, "imported corner clears source methodId");
+assert.equal(adaptedForIzzat[1].cornerSpec?.constructionMethod, "h-minus-33", "Izzat polygon corner always forced to H-33");
+
+assert.equal(adaptedForIzzat[2].methodId, undefined, "imported blind corner clears source methodId");
+assert.equal(adaptedForIzzat[2].boxType, "top", "Izzat blind corner box stays W-33");
+const izzatBlindMethod = resolveCabinetMethod(adaptedForIzzat[2], izzatSettings);
+assert.equal(izzatBlindMethod.structure.topPriority, "underpass");
+assert.equal(izzatBlindMethod.structure.bottomPriority, "underpass");
+
+const adaptedForMohammad = adaptImportedCabinetsForActiveUser([mohammadBox, mohammadCorner], qarnawi, qarnawiSettings);
+assert.equal(adaptedForMohammad[0].methodId, undefined, "Mohammad import clears source methodId");
+assert.equal(adaptedForMohammad[0].structureOverride?.topPriority, "overpass", "Mohammad keeps W-33/H-33 override flexibility");
+assert.equal(adaptedForMohammad[1].cornerSpec?.constructionMethod, "w-minus-33", "Mohammad keeps corner W-33/H-33 flexibility");
+
+// Direct enforceIzzatCabinetRule check on corner cabinet with legacy undefined constructionMethod
+const legacyCorner = {
+  ...makeCabinet("cornerBase", 900, 720, 900, "LegacyCorner"),
+  cornerSpec: { ...defaultCornerSpec("lazySusan"), constructionMethod: undefined },
+};
+assert.equal(enforceIzzatCabinetRule(legacyCorner).cornerSpec?.constructionMethod, "h-minus-33");
+
+// Shared badge helper + hard resolveCabinetMethod lock for IZZAT_METHOD_ID even with stale overpass overrides
+const rawStaleIzzatBox = {
+  ...makeCabinet("base", 600, 720, 560, "StaleIzzatBox"),
+  methodId: IZZAT_METHOD_ID,
+  structureOverride: { topPriority: "overpass" as const, bottomPriority: "overpass" as const },
+  panelOverrides: {
+    top: { priority: "overpass" as const },
+    bottom: { priority: "overpass" as const },
+  },
+};
+const resolvedStaleIzzat = resolveCabinetMethod(rawStaleIzzatBox, izzatSettings);
+assert.equal(resolvedStaleIzzat.structure.topPriority, "underpass", "resolveCabinetMethod forces W-33 top for IZZAT_METHOD_ID");
+assert.equal(resolvedStaleIzzat.structure.bottomPriority, "underpass", "resolveCabinetMethod forces W-33 bottom for IZZAT_METHOD_ID");
+assert.equal(cabinetConstructionBadge(rawStaleIzzatBox, izzatSettings), "W−33", "badge shows W−33 for Izzat standard box");
+assert.equal(cabinetConstructionBadge(adaptedForIzzat[2], izzatSettings), "W−33", "badge shows W−33 for Izzat blind corner");
+assert.equal(cabinetConstructionBadge(adaptedForIzzat[1], izzatSettings), "H−33", "badge shows H−33 for Izzat polygon corner");
+assert.equal(cabinetConstructionBadge(adaptedForMohammad[0], qarnawiSettings), "H−33", "badge shows H−33 for Mohammad H-33 box");
+assert.equal(cabinetConstructionBadge(adaptedForMohammad[1], qarnawiSettings), "W−33", "badge shows W−33 for Mohammad W-33 polygon corner");
+
+// User-switch method enforcement: persisted Izzat blob stuck on Mohammad's method heals immediately
+const izzatStuckOnMohammad = applyUserLinkedMethod(
+  { ...qarnawiSettings, activeMethodId: QARNAWI_METHOD_ID },
+  izzat,
+);
+assert.equal(izzatStuckOnMohammad.changed, true, "switching to Izzat detects stale Mohammad activeMethodId");
+assert.equal(izzatStuckOnMohammad.settings.activeMethodId, IZZAT_METHOD_ID, "Izzat activeMethodId forced back to IZZAT_METHOD_ID");
+
+// Mohammad stuck on Izzat's method heals back to Mohammad's method
+const mohammadStuckOnIzzat = applyUserLinkedMethod(
+  { ...izzatSettings, activeMethodId: IZZAT_METHOD_ID },
+  qarnawi,
+);
+assert.equal(mohammadStuckOnIzzat.changed, true, "switching to Mohammad detects stale Izzat activeMethodId");
+assert.equal(mohammadStuckOnIzzat.settings.activeMethodId, QARNAWI_METHOD_ID, "Mohammad activeMethodId restored to QARNAWI_METHOD_ID");
+
+// Stale cab.methodId pointing to Mohammad inside Izzat workspace is stripped & ignored
+const enforcedIzzatCab = enforceIzzatCabinetRule({ ...mohammadBox });
+assert.equal(enforcedIzzatCab.methodId, undefined, "enforceIzzatCabinetRule clears foreign methodId from Izzat cabinets");
+assert.equal(resolveCabinetMethod(mohammadBox, izzatSettings).id, IZZAT_METHOD_ID, "resolveCabinetMethod ignores Mohammad cab.methodId when activeMethodId is IZZAT_METHOD_ID");
+assert.equal(resolveCabinetMethod(mohammadBox, izzatSettings).structure.topPriority, "underpass");
+assert.equal(cabinetConstructionBadge(mohammadBox, izzatSettings), "W−33", "badge stays W−33 even with stale cab.methodId when project is Izzat");
+assert.equal(resolveCabinetShelfSettings(mohammadBox, izzatSettings).shelfHoleCenter, izzatSettings.shelfHoleCenter, "shelf settings ignore stale Mohammad cab.methodId when project is Izzat");
+
+// Izzat kitchen drawer slide-hole X pattern: [36.5, 69.5, 252.5, 293.5] for 45cm & 50cm; Mohammad stays [38, 61, 261.5, 294.5]
+assert.deepEqual(izzatMethodAfter.workshopSettings?.kitchenSlideHolePattern, [36.5, 69.5, 252.5, 293.5]);
+assert.deepEqual(izzatStuckOnMohammad.settings.slideHolePatterns.kitchen, [...IZZAT_KITCHEN_SLIDE_PATTERN]);
+assert.deepEqual(mohammadStuckOnIzzat.settings.slideHolePatterns.kitchen, [...DEFAULT_KITCHEN_SLIDE_PATTERN]);
+const alreadyIzzatStalePattern = applyUserLinkedMethod(
+  {
+    ...izzatSettings,
+    slideHolePatterns: { ...izzatSettings.slideHolePatterns, kitchen: [...DEFAULT_KITCHEN_SLIDE_PATTERN] },
+  },
+  izzat,
+);
+assert.equal(alreadyIzzatStalePattern.changed, true, "existing Izzat workspace upgrades stale default kitchen X pattern");
+assert.deepEqual(alreadyIzzatStalePattern.settings.slideHolePatterns.kitchen, [36.5, 69.5, 252.5, 293.5]);
+assert.deepEqual(
+  resolveSlidePatternX({ slideDepthCm: 45 }, true, izzatSettings, adaptedForIzzat[0]),
+  [36.5, 69.5, 252.5, 293.5],
+  "Izzat 45cm kitchen drawer resolves to [36.5, 69.5, 252.5, 293.5]",
+);
+assert.deepEqual(
+  resolveSlidePatternX({ slideDepthCm: 50 }, true, izzatSettings, adaptedForIzzat[0]),
+  [36.5, 69.5, 252.5, 293.5],
+  "Izzat 50cm kitchen drawer resolves to [36.5, 69.5, 252.5, 293.5]",
+);
+assert.deepEqual(
+  resolveSlidePatternX({ slideDepthCm: 50 }, true, qarnawiSettings, adaptedForMohammad[0]),
+  [38, 61, 261.5, 294.5],
+  "Mohammad 50cm kitchen drawer stays [38, 61, 261.5, 294.5]",
+);
+const migratedIzzatSettings = migrateSettings({
+  ...DEFAULT_SETTINGS,
+  activeMethodId: IZZAT_METHOD_ID,
+  slideHolePatterns: { ...DEFAULT_SETTINGS.slideHolePatterns, kitchen: [...DEFAULT_KITCHEN_SLIDE_PATTERN] },
+});
+assert.deepEqual(migratedIzzatSettings.slideHolePatterns.kitchen, [36.5, 69.5, 252.5, 293.5]);
+
+// Export stamps author metadata and readProjectFile round-trips it cleanly
+const jsonText = projectJson(
+  [mohammadBox],
+  qarnawiSettings,
+  undefined,
+  undefined,
+  undefined,
+  undefined,
+  undefined,
+  undefined,
+  undefined,
+  undefined,
+  undefined,
+  { id: qarnawi.id, name: qarnawi.name },
+);
+const fakeFile = { text: async () => jsonText } as File;
+void readProjectFile(fakeFile).then((parsed) => {
+  assert.equal(parsed.savedByUserId, qarnawi.id, "readProjectFile preserves savedByUserId");
+  assert.equal(parsed.savedByUserName, qarnawi.name, "readProjectFile preserves savedByUserName");
+
+  // Toast notice wording checks
+  assert.equal(
+    resolveImportedProjectNotice("job.json", qarnawi, qarnawi.id, qarnawi.name, false),
+    "Loaded job.json",
+  );
+  assert.match(
+    resolveImportedProjectNotice("job.json", izzat, qarnawi.id, qarnawi.name, true),
+    /عزات ابو رياش.*W-33 boxes \/ H-33 corners.*محمد القرناوي/,
+  );
+  assert.match(
+    resolveImportedProjectNotice("legacy.json", izzat, undefined, undefined, true),
+    /عزات ابو رياش.*W-33 boxes \/ H-33 corners/,
+  );
+  assert.match(
+    resolveImportedProjectNotice("job.json", qarnawi, izzat.id, izzat.name, false),
+    /محمد القرناوي.*عزات ابو رياش/,
+  );
+
+  console.log("PASS users: creation ordering, isolated storage keys, template cloning, Syntec setup, per-user JSON import, and Izzat W-33/H-33 corner rules");
+});

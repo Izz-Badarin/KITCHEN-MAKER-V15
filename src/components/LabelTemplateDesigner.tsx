@@ -80,7 +80,7 @@ export function LabelTemplateDesigner({
 
   const previewDoc = useMemo(() => {
     const cardHtml = buildSampleLabelCardHtml(tpl, previewMode, projectName || "Villa Kitchen");
-    const css = buildLabelPrintCss(tpl);
+    const css = buildLabelPrintCss(tpl, "grid");
     const dir = tpl.language === "ar" ? "rtl" : "ltr";
     // Compute comfortable zoom factor so 65..240mm stickers preview clearly inside the pane
     const zoom = Math.min(1.45, Math.max(0.45, 98 / Math.max(tpl.widthMm, tpl.heightMm * 1.45)));
@@ -96,7 +96,7 @@ export function LabelTemplateDesigner({
         background: transparent;
       }
       .stage { transform: scale(${zoom.toFixed(3)}); transform-origin: center center; }
-      .lbl-card { box-shadow: 0 2px 10px rgba(15, 23, 42, 0.14); }
+      .lbl-card { box-shadow: 0 2px 10px rgba(15, 23, 42, 0.14); page-break-after: auto; break-after: auto; }
     </style></head><body><div class="stage">${cardHtml}</div></body></html>`;
   }, [tpl, previewMode, projectName]);
 
@@ -228,12 +228,12 @@ export function LabelTemplateDesigner({
                 min={0.5}
                 max={3}
                 step={0.05}
-                value={tpl.sheetMapScale ?? 1.35}
+                value={tpl.sheetMapScale ?? 1.5}
                 onChange={(e) => update({ sheetMapScale: Number(e.target.value) })}
                 className="flex-1 min-w-0 accent-sky-600"
               />
               <span className="font-mono text-[11px] tabular-nums text-ink-400 w-11 text-right">
-                {Math.round((tpl.sheetMapScale ?? 1.35) * 100)}%
+                {Math.round((tpl.sheetMapScale ?? 1.5) * 100)}%
               </span>
             </label>
 
@@ -258,26 +258,52 @@ export function LabelTemplateDesigner({
               <input
                 type="range"
                 min={24}
-                max={64}
+                max={65}
                 step={1}
-                value={tpl.sideColumnPercent ?? 40}
+                value={tpl.sideColumnPercent ?? 48}
                 onChange={(e) => update({ sideColumnPercent: Number(e.target.value) })}
                 className="flex-1 min-w-0 accent-sky-600"
               />
               <span className="font-mono text-[11px] tabular-nums text-ink-400 w-11 text-right">
-                {Math.round(tpl.sideColumnPercent ?? 40)}%
+                {Math.round(tpl.sideColumnPercent ?? 48)}%
               </span>
             </label>
 
-            <label className="flex items-center gap-1.5 text-[12px] text-ink-200 cursor-pointer self-center">
-              <input
-                type="checkbox"
-                checked={tpl.showBorder}
-                onChange={(e) => update({ showBorder: e.target.checked })}
-                className="accent-sky-600"
-              />
-              Show border
-            </label>
+            <div className="flex flex-wrap items-center gap-3 self-center">
+              <div className="inline-flex items-center gap-0.5 p-0.5 rounded-[5px] bg-slate-100 dark:bg-white/[0.06] border border-slate-200 dark:border-white/10">
+                <button
+                  type="button"
+                  onClick={() => update({ printMode: "thermal" })}
+                  className={`px-2 py-0.5 text-[11px] font-medium rounded-[4px] whitespace-nowrap ${
+                    (tpl.printMode ?? "thermal") === "thermal"
+                      ? "bg-white dark:bg-slate-900 text-ink-100 shadow-sm"
+                      : "text-ink-400 hover:text-ink-200"
+                  }`}
+                >
+                  Thermal Roll
+                </button>
+                <button
+                  type="button"
+                  onClick={() => update({ printMode: "grid" })}
+                  className={`px-2 py-0.5 text-[11px] font-medium rounded-[4px] whitespace-nowrap ${
+                    tpl.printMode === "grid"
+                      ? "bg-white dark:bg-slate-900 text-ink-100 shadow-sm"
+                      : "text-ink-400 hover:text-ink-200"
+                  }`}
+                >
+                  A4 Grid
+                </button>
+              </div>
+              <label className="flex items-center gap-1.5 text-[12px] text-ink-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={tpl.showBorder}
+                  onChange={(e) => update({ showBorder: e.target.checked })}
+                  className="accent-sky-600"
+                />
+                Border
+              </label>
+            </div>
           </div>
         </section>
 

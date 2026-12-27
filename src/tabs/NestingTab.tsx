@@ -14,11 +14,12 @@ import { clearSavedNesting, getSavedNesting, hydrateSavedNesting, saveNestingSna
 import { buildCabinetCutStatusSummaries, buildRenestPlan, computeCutSheetDiff, emptyCutSheetState, filterGroupsForExport, filterManualPlacementsForFrozenSheets, hasPendingCutStageChanges, isFrozenPlacedPartKey, isReplacementPart, isSheetFrozen, isSheetKeyCut, isSheetKeyFrozen, mergeFrozenWithUncutGroups, normalizeCutSheetState, sheetKeyOf, skipNestSignature, toggleStagedCutSheet } from "../lib/cutSheets";
 import NestWorker from "../lib/nesting.worker?worker&inline";
 import { buildDxf, buildDxfFromSheets, dxfFileDefs, plyGroupMatch } from "../lib/dxf";
-import { download, downloadRaw, nestingCsv, openPrintWindow, stickersHtml } from "../lib/export";
+import { download, downloadRaw, nestingCsv, openPrintWindow } from "../lib/export";
 import { csvCell } from "../lib/csv";
 import { Btn, Chip, Empty, Stat } from "../components/ui";
 import { useContextMenu, type ContextMenuItem } from "../components/ContextMenu";
 import { LabelTemplateModal } from "../components/LabelTemplateDesigner";
+import { PrintLabelsModal } from "../components/PrintLabelsModal";
 import { CutStatusSummaryPanel } from "../components/CutStatusSummaryPanel";
 import { CutExcludedPartsModal } from "../components/CutExcludedPartsModal";
 import { UnplacedPartsModal } from "../components/UnplacedPartsModal";
@@ -38,6 +39,7 @@ import { FileArchive, Tags } from "lucide-react";
 import { useI18n } from "../lib/i18n";
 import { operatorJobSheetHtml, suggestSavedRemnantsForParts } from "../lib/workshopOps";
 import { getCabinetTypeLabel } from "../lib/workshopTypes";
+import { cabinetConstructionBadge } from "../lib/polyboard";
 
 export function NestingTab({
   cabinets,
@@ -90,8 +92,11 @@ export function NestingTab({
     [cabinets, settings, project, grain, panels, rotation, skipNest, sizeOverride, cutListOverrides],
   );
   const cabTypeById = useMemo(
-    () => new Map<string, string>(cabinets.map((c) => [c.id, getCabinetTypeLabel(c.type)])),
-    [cabinets],
+    () =>
+      new Map<string, string>(
+        cabinets.map((c) => [c.id, `${getCabinetTypeLabel(c.type)} · ${cabinetConstructionBadge(c, settings)}`]),
+      ),
+    [cabinets, settings],
   );
   // nesting must re-run when ANY manufacturing input changes — not just
   // name/size/qty. Holes, grooves, material ids, grain, skip flags and banding
@@ -136,6 +141,7 @@ export function NestingTab({
   }, [savedNestingScope, savedSnap]);
   const initialAutoRanRef = useRef(false);
   const [labelDesignerOpen, setLabelDesignerOpen] = useState(false);
+  const [printLabelsOpen, setPrintLabelsOpen] = useState(false);
   const [excludedModalOpen, setExcludedModalOpen] = useState(false);
   const [unplacedModalOpen, setUnplacedModalOpen] = useState(false);
   const [frozenModalOpen, setFrozenModalOpen] = useState(false);
@@ -2771,8 +2777,8 @@ export function NestingTab({
           <Btn size="sm" onClick={() => openSheetsPdf(previewRefs.filter((ref) => selSheets.has(ref.key)), "Selected nesting sheets")} disabled={selectedRefs.length === 0} title="Open only selected sheets in a separate print-ready page">
             <Printer size={12} /> Sel PDF
           </Btn>
-          <Btn size="sm" onClick={() => openPrintWindow(stickersHtml(visibleGroups, settings, project, cabinets))} disabled={visibleGroups.length === 0} title="Print sheet-grouped grain direction & offcut remnant stickers">
-            <StickyNote size={12} /> Sticker Sheet
+          <Btn size="sm" onClick={() => setPrintLabelsOpen(true)} disabled={visibleGroups.length === 0} title="Choose label size, Thermal Roll vs A4 Grid, and sheets to print in cut order">
+            <StickyNote size={12} /> Print Labels
           </Btn>
           {setSettings && (
             <Btn size="sm" onClick={() => setLabelDesignerOpen(true)} title="Customize label template, Arabic RTL, banding arrows, and sheet mini-map">
@@ -4178,6 +4184,17 @@ export function NestingTab({
           projectName={project?.name}
         />
       )}
+      <PrintLabelsModal
+        open={printLabelsOpen}
+        onClose={() => setPrintLabelsOpen(false)}
+        groups={visibleGroups}
+        settings={settings}
+        setSettings={setSettings}
+        project={project}
+        cabinets={cabinets}
+        initialSheetKey={selectedRefs.length === 1 ? `${selectedRefs[0].key}::${selectedRefs[0].sheet.index}` : undefined}
+        onOpenTemplateDesigner={setSettings ? () => setLabelDesignerOpen(true) : undefined}
+      />
       <CutExcludedPartsModal
         open={excludedModalOpen}
         onClose={() => setExcludedModalOpen(false)}

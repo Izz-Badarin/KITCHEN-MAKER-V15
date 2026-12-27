@@ -15,7 +15,7 @@ import {
 import { applyManualPlacementsToGroups, nestParts, nestingPartsSig, nestingSettingsSig } from "../lib/nesting";
 import { filterManualPlacementsForFrozenSheets, normalizeCutSheetState } from "../lib/cutSheets";
 import { partMatName } from "../lib/defaults";
-import { labelsHtml, openPrintWindow } from "../lib/export";
+import { openPrintWindow } from "../lib/export";
 import {
   saveShopLabelStage,
   saveShopLabelStagesBatch,
@@ -24,6 +24,7 @@ import {
 } from "../lib/firebase";
 import { Btn, Empty } from "../components/ui";
 import { LabelTemplateModal } from "../components/LabelTemplateDesigner";
+import { PrintLabelsModal } from "../components/PrintLabelsModal";
 import { QrCameraScannerModal } from "../components/QrCameraScannerModal";
 import { emitToast } from "../lib/toast";
 import {
@@ -147,6 +148,7 @@ export function ShopFloorTab({
     firebaseUser ? "syncing" : "local",
   );
   const [labelDesignerOpen, setLabelDesignerOpen] = useState(false);
+  const [printLabelsOpen, setPrintLabelsOpen] = useState(false);
   const [cameraScanOpen, setCameraScanOpen] = useState(false);
 
   useEffect(() => {
@@ -505,8 +507,8 @@ export function ShopFloorTab({
             <Btn
               size="sm"
               variant="ok"
-              onClick={() => openPrintWindow(labelsHtml(cabinets, settings, grain, panels, rotation, sizeOverride, cutListOverrides, project, undefined, skipNest))}
-              title="Print formatted shop-floor QR & edge-banding label cards"
+              onClick={() => setPrintLabelsOpen(true)}
+              title="Choose label size, Thermal Roll vs A4 Grid, and sheets to print in cut order"
             >
               <Printer size={12} /> Print Labels
             </Btn>
@@ -804,6 +806,17 @@ export function ShopFloorTab({
           projectName={project?.name}
         />
       )}
+      <PrintLabelsModal
+        open={printLabelsOpen}
+        onClose={() => setPrintLabelsOpen(false)}
+        groups={nestedGroups}
+        settings={settings}
+        setSettings={setSettings}
+        project={project}
+        cabinets={cabinets}
+        defaultIncludeOffcuts={false}
+        onOpenTemplateDesigner={setSettings ? () => setLabelDesignerOpen(true) : undefined}
+      />
       <QrCameraScannerModal
         open={cameraScanOpen}
         onClose={() => setCameraScanOpen(false)}

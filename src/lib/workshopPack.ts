@@ -61,6 +61,8 @@ export interface WorkshopPackInput {
   includeCutSheets?: boolean;
   savedNestingScope?: string;
   appVersion?: string;
+  savedByUserId?: string;
+  savedByUserName?: string;
 }
 
 export interface WorkshopPackManifest {
@@ -586,6 +588,7 @@ export function createWorkshopPackZip(input: WorkshopPackInput): WorkshopPackRes
         size,
         cutList,
         input.manualSheetPlacements,
+        { id: input.savedByUserId, name: input.savedByUserName },
       ),
     },
     {

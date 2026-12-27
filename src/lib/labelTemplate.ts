@@ -1,4 +1,4 @@
-import type { LabelLanguage, LabelTemplateSettings, Part, ProjectInfo, Settings } from "../types";
+import type { LabelLanguage, LabelPrintMode, LabelTemplateSettings, Part, ProjectInfo, Settings } from "../types";
 import type { NestGroup, Offcut, PlacedPart, Sheet } from "./nesting";
 import { grainAxisOnSheet, mapPlacedBandEdges, type RotDeg } from "./nesting";
 import { partMatName, resolveLabelTemplate } from "./defaults";
@@ -46,6 +46,7 @@ type DictKey =
   | "frontRight"
   | "frontLeft"
   | "frontTop"
+  | "frontBottom"
   | "offcutTitle"
   | "reusableStock"
   | "remnant"
@@ -73,6 +74,7 @@ const DICT: Record<DictKey, { en: string; ar: string }> = {
   frontRight: { en: "FRONT: RIGHT", ar: "الأمام: يمين" },
   frontLeft: { en: "FRONT: LEFT", ar: "الأمام: يسار" },
   frontTop: { en: "FRONT: TOP", ar: "الأمام: علوي" },
+  frontBottom: { en: "FRONT: BOT", ar: "الأمام: سفلي" },
   offcutTitle: { en: "OFFCUT REMNANT", ar: "فضلة قابلة للاستخدام" },
   reusableStock: { en: "REUSABLE STOCK", ar: "مخزون قابل لإعادة الاستخدام" },
   remnant: { en: "REMNANT", ar: "فضلة" },
@@ -294,25 +296,29 @@ function getCardMetrics(tpl: LabelTemplateSettings) {
   const MM_TO_PX = 3.7795;
   const innerWpx = Math.max(80, (tpl.widthMm - tpl.paddingMm * 2) * MM_TO_PX);
   const innerHpx = Math.max(60, (tpl.heightMm - tpl.paddingMm * 2) * MM_TO_PX);
-  const sidePct = Math.min(64, Math.max(24, tpl.sideColumnPercent ?? 40));
-  const sideWpx = Math.max(48, (innerWpx * sidePct) / 100);
-  const qrScale = tpl.qrScale ?? 1;
+  const sidePct = Math.min(65, Math.max(24, tpl.sideColumnPercent ?? 48));
+  const sideWpx = Math.max(54, (innerWpx * sidePct) / 100);
+  const qrScale = tpl.qrScale ?? 0.95;
   const bandScale = tpl.bandingScale ?? 1;
-  const mapScale = tpl.sheetMapScale ?? 1.35;
+  const mapScale = tpl.sheetMapScale ?? 1.5;
 
-  // Base scale derived from card dimensions relative to 80×50mm standard sticker
-  const scale = Math.min(1.65, Math.max(0.65, Math.min(tpl.widthMm / 80, tpl.heightMm / 50))) * tpl.fontScale;
-  const qrSize = Math.round(Math.min(innerHpx * 0.72, Math.max(18, Math.min(52, tpl.heightMm * 0.62) * qrScale)));
+  // Base scale derived from card dimensions relative to 80×50mm standard sticker,
+  // tightening slightly on compact presets so multi-line text wraps without clipping.
+  const dimRatio = Math.min(tpl.widthMm / 80, tpl.heightMm / 50);
+  const wrapFactor = dimRatio < 0.9 ? 0.92 : 0.95;
+  const scale = Math.min(1.55, Math.max(0.6, dimRatio * wrapFactor)) * tpl.fontScale;
+  const qrSize = Math.round(Math.min(innerHpx * 0.42, Math.max(18, Math.min(44, tpl.heightMm * 0.52) * qrScale)));
 
+  // Give the nested sheet mini-map ~70% height when paired with the banding diagram (~96% when alone)
   const hasBothSide = tpl.fields.sheetMap && tpl.fields.bandingDiagram;
-  const mapBaseH = hasBothSide ? innerHpx * 0.58 : innerHpx * 0.94;
-  const bandBaseH = hasBothSide ? innerHpx * 0.36 : innerHpx * 0.82;
+  const mapBaseH = hasBothSide ? innerHpx * 0.70 : innerHpx * 0.96;
+  const bandBaseH = hasBothSide ? innerHpx * 0.27 : innerHpx * 0.82;
 
-  const mapW = Math.round(Math.min(innerWpx * 0.68, Math.max(28, sideWpx * 0.96 * Math.min(1.4, mapScale))));
-  const mapH = Math.round(Math.min(innerHpx * 0.98, Math.max(28, mapBaseH * Math.min(1.75, mapScale))));
+  const mapW = Math.round(Math.min(sideWpx * 0.98, Math.max(36, sideWpx * 0.94 * Math.min(1.2, Math.max(0.75, mapScale / 1.35)))));
+  const mapH = Math.round(Math.min(innerHpx * 0.96, Math.max(34, mapBaseH * Math.min(1.35, Math.max(0.7, mapScale / 1.35)))));
 
-  const diagW = Math.round(Math.min(innerWpx * 0.66, Math.max(28, sideWpx * 0.94 * Math.min(1.35, bandScale))));
-  const diagH = Math.round(Math.min(innerHpx * 0.85, Math.max(24, bandBaseH * Math.min(1.75, bandScale))));
+  const diagW = Math.round(Math.min(sideWpx * 0.96, Math.max(30, sideWpx * 0.88 * Math.min(1.3, bandScale))));
+  const diagH = Math.round(Math.min(hasBothSide ? innerHpx * 0.34 : innerHpx * 0.84, Math.max(22, bandBaseH * Math.min(1.4, bandScale))));
 
   return { scale, qrSize, diagW, diagH, mapW, mapH, sidePct };
 }
@@ -341,15 +347,52 @@ export function renderPartLabelCardHtml(input: LabelPartCardInput, tplIn?: Label
     /vertical divider|sub col divider/i.test(p.name) &&
     ((!!p.band.left && !p.band.right) || (!!p.band.top && !p.band.bottom));
 
-  const frontTagStr = isDivOpp
-    ? lblText("frontLeftOpp", lang)
+  // Derive the front-edge note directly from the post-rotation, post-mirror orientation
+  // so the text, banding arrows, and diagram always agree with the physical sheet.
+  const localFront: "top" | "bottom" | "left" | "right" | null = isDivOpp
+    ? (p.band.left && !p.band.right ? "left" : p.band.top && !p.band.bottom ? "top" : null)
     : /side panel L/i.test(p.name)
-      ? lblText("frontRight", lang)
+      ? "right"
       : /side panel R/i.test(p.name)
-        ? lblText("frontLeft", lang)
-        : p.band.top
-          ? lblText("frontTop", lang)
-          : "";
+        ? "left"
+        : (p.band.top && !(p.band.bottom && p.band.left && p.band.right))
+          ? "top"
+          : null;
+
+  const physFrontSide: "top" | "bottom" | "left" | "right" | null = localFront
+    ? (() => {
+        const mapped = mapPlacedBandEdges({ [localFront]: true }, rotDeg, mirrorX, mirrorY);
+        if (mapped.top) return "top";
+        if (mapped.bottom) return "bottom";
+        if (mapped.left) return "left";
+        if (mapped.right) return "right";
+        return null;
+      })()
+    : null;
+
+  const frontTagStr = physFrontSide
+    ? isDivOpp
+      ? (() => {
+          const base =
+            physFrontSide === "top"
+              ? lblText("frontTop", lang)
+              : physFrontSide === "bottom"
+                ? lblText("frontBottom", lang)
+                : physFrontSide === "left"
+                  ? lblText("frontLeft", lang)
+                  : lblText("frontRight", lang);
+          return physFrontSide === "left"
+            ? lblText("frontLeftOpp", lang)
+            : `${base} ${lang === "ar" ? "(مقابل الجنب)" : "(opp Side L)"}`;
+        })()
+      : physFrontSide === "top"
+        ? lblText("frontTop", lang)
+        : physFrontSide === "bottom"
+          ? lblText("frontBottom", lang)
+          : physFrontSide === "left"
+            ? lblText("frontLeft", lang)
+            : lblText("frontRight", lang)
+    : "";
 
   const headerBits: string[] = [];
   if (f.sheetNo && input.sheetNo != null) {
@@ -533,65 +576,89 @@ export function renderOffcutLabelCardHtml(
 </div>`;
 }
 
-export function buildLabelPrintCss(tplIn?: LabelTemplateSettings): string {
+export function buildLabelPrintCss(tplIn?: LabelTemplateSettings, modeOverride?: LabelPrintMode): string {
   const tpl = resolveLabelTemplate(tplIn);
+  const mode: LabelPrintMode = modeOverride ?? tpl.printMode ?? "thermal";
+  const isThermal = mode === "thermal";
   const { scale, sidePct } = getCardMetrics(tpl);
   const fz = (pt: number) => `${(pt * scale).toFixed(2)}pt`;
+  const pageRule = isThermal
+    ? `@page { size: ${tpl.widthMm}mm ${tpl.heightMm}mm; margin: 0; }`
+    : `@page { size: A4 portrait; margin: 5mm; }`;
+  const sideGapCss = tpl.fields.sheetMap && tpl.fields.bandingDiagram ? "gap: 0.9mm;" : "gap: 0;";
+  const mapFlexCss = tpl.fields.bandingDiagram ? "flex: 7 1 0;" : "flex: 1 1 0;";
+  const bandFlexCss = tpl.fields.sheetMap ? "flex: 3 1 0;" : "flex: 1 1 0;";
   return `
-  @page { margin: 5mm; size: auto; }
+  ${pageRule}
   * { box-sizing: border-box; }
-  body { font-family: ${LABEL_FONT_STACK}; color: #0f172a; margin: 0; padding: 3mm; background: #fff; }
-  .lbl-hdr { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 1.5px solid #0f172a; padding-bottom: 1.8mm; margin-bottom: 2.5mm; font-size: 8.5pt; }
-  .lbl-section { margin: 3mm 0 1.5mm; font-size: 8pt; font-weight: 700; letter-spacing: .04em; color: #334155; }
-  .lbl-grid { display: flex; flex-wrap: wrap; gap: ${tpl.gapMm}mm; align-items: flex-start; }
+  body {
+    font-family: ${LABEL_FONT_STACK};
+    color: #0f172a;
+    margin: 0;
+    padding: ${isThermal ? "0" : "2.5mm"};
+    background: #fff;
+  }
+  .lbl-hdr { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 2mm; border-bottom: 1.5px solid #0f172a; padding-bottom: 1.6mm; margin-bottom: 2.2mm; font-size: 8.2pt; }
+  .lbl-section { margin: 2.8mm 0 1.4mm; font-size: 7.8pt; font-weight: 800; letter-spacing: .04em; color: #334155; border-bottom: 0.8px solid #cbd5e1; padding-bottom: 0.6mm; break-after: avoid; page-break-after: avoid; }
+  .lbl-grid {
+    display: ${isThermal ? "block" : "flex"};
+    flex-wrap: wrap;
+    gap: ${isThermal ? "0" : `${tpl.gapMm}mm`};
+    align-items: flex-start;
+  }
   .lbl-card {
-    display: inline-flex; flex-direction: row; align-items: stretch; gap: 1.6mm;
+    display: ${isThermal ? "flex" : "inline-flex"};
+    flex-direction: row; align-items: stretch; gap: 1.4mm;
     width: ${tpl.widthMm}mm; height: ${tpl.heightMm}mm;
     padding: ${tpl.paddingMm}mm;
     border: 1.2px solid #0f172a; border-radius: ${tpl.borderRadiusMm}mm;
-    background: #fff; color: #0f172a; overflow: hidden; page-break-inside: avoid; break-inside: avoid;
-    font-family: ${LABEL_FONT_STACK}; line-height: 1.18; vertical-align: top;
+    background: #fff; color: #0f172a; overflow: hidden;
+    page-break-inside: avoid; break-inside: avoid;
+    ${isThermal ? "page-break-after: always; break-after: page; margin: 0;" : ""}
+    font-family: ${LABEL_FONT_STACK}; line-height: 1.13; vertical-align: top;
   }
+  ${isThermal ? ".lbl-card:last-child { page-break-after: auto; break-after: auto; }" : ""}
   .lbl-card.no-border { border-color: transparent; }
   .lbl-card.lbl-offcut { border-color: #059669; background: #f0fdf4; }
-  .lbl-main-col { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; justify-content: space-between; overflow: hidden; }
+  .lbl-main-col { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; justify-content: space-between; overflow: hidden; gap: 0.45mm; }
   .lbl-side-col {
     flex: 0 0 ${sidePct.toFixed(1)}%; width: ${sidePct.toFixed(1)}%; min-width: 0;
-    display: flex; flex-direction: column; align-items: center; justify-content: space-between; gap: 1mm;
-    border-inline-start: 0.7px solid #cbd5e1; padding-inline-start: 1.2mm; overflow: hidden;
+    display: flex; flex-direction: column; align-items: center; justify-content: space-between; ${sideGapCss}
+    border-inline-start: 0.75px solid #cbd5e1; padding-inline-start: 1.1mm; overflow: hidden;
   }
-  .lbl-map-wrap { flex: 1 1 auto; width: 100%; min-height: 0; display: flex; align-items: center; justify-content: center; line-height: 0; }
-  .lbl-band-wrap { flex: 0 0 auto; width: 100%; display: flex; align-items: center; justify-content: center; line-height: 0; }
+  .lbl-map-wrap { ${mapFlexCss} width: 100%; min-height: 0; display: flex; align-items: center; justify-content: center; line-height: 0; overflow: hidden; }
+  .lbl-band-wrap { ${bandFlexCss} width: 100%; min-height: 0; display: flex; align-items: center; justify-content: center; line-height: 0; overflow: hidden; }
   .lbl-map-wrap svg, .lbl-band-wrap svg { max-width: 100%; max-height: 100%; width: auto; height: auto; display: block; }
-  .lbl-custom-hdr { font-size: ${fz(6.3)}; font-weight: 700; color: #0f172a; border-bottom: 0.7px solid #cbd5e1; padding-bottom: 0.4mm; margin-bottom: 0.4mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .lbl-custom-name { font-size: ${fz(6.6)}; font-weight: 600; color: #0369a1; margin-top: 0.3mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .lbl-custom-ftr { font-size: ${fz(5.6)}; color: #475569; margin-top: 0.4mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .lbl-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 1.4mm; min-width: 0; }
-  .lbl-head-info { flex: 1; min-width: 0; }
-  .lbl-qr { flex: none; border: 0.7px solid #cbd5e1; padding: 0.5mm; background: #fff; line-height: 0; }
-  .lbl-hd-row { display: flex; flex-wrap: wrap; align-items: center; gap: 1.0mm; min-width: 0; margin-bottom: 0.35mm; }
-  .lbl-group-pill { flex: none; display: inline-block; padding: 0.35mm 1.15mm; border: 0.9px solid #0284c7; border-radius: 0.8mm; background: #e0f2fe; color: #075985; font-size: ${fz(6.3)}; font-weight: 800; letter-spacing: 0.03em; line-height: 1.05; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .lbl-type-pill { flex: none; display: inline-block; padding: 0.35mm 1.25mm; border: 0.9px solid #0f172a; border-radius: 0.8mm; background: #0f172a; color: #ffffff; font-size: ${fz(6.8)}; font-weight: 800; letter-spacing: 0.05em; line-height: 1.05; }
-  .lbl-bit-pill { flex: none; display: inline-block; padding: 0.35mm 1.1mm; border: 0.9px solid #b45309; border-radius: 0.8mm; background: #fffbeb; color: #78350f; font-size: ${fz(6.4)}; font-weight: 800; letter-spacing: 0.03em; line-height: 1.05; }
+  .lbl-custom-hdr { font-size: ${fz(6.0)}; font-weight: 700; color: #0f172a; border-bottom: 0.7px solid #cbd5e1; padding-bottom: 0.35mm; margin-bottom: 0.25mm; white-space: normal; overflow-wrap: anywhere; word-break: break-word; line-height: 1.1; }
+  .lbl-custom-name { font-size: ${fz(6.2)}; font-weight: 600; color: #0369a1; margin-top: 0.2mm; white-space: normal; overflow-wrap: anywhere; word-break: break-word; line-height: 1.1; }
+  .lbl-custom-ftr { font-size: ${fz(5.4)}; color: #475569; margin-top: 0.25mm; white-space: normal; overflow-wrap: anywhere; word-break: break-word; line-height: 1.1; }
+  .lbl-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 1.1mm; min-width: 0; }
+  .lbl-head-info { flex: 1 1 0; min-width: 0; }
+  .lbl-qr { flex: none; border: 0.7px solid #cbd5e1; padding: 0.4mm; background: #fff; line-height: 0; }
+  .lbl-hd-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.7mm; min-width: 0; margin-bottom: 0.25mm; }
+  .lbl-group-pill { flex: 0 1 auto; display: inline-block; padding: 0.25mm 0.95mm; border: 0.85px solid #0284c7; border-radius: 0.7mm; background: #e0f2fe; color: #075985; font-size: ${fz(5.8)}; font-weight: 800; letter-spacing: 0.02em; line-height: 1.08; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+  .lbl-type-pill { flex: none; display: inline-block; padding: 0.25mm 1.05mm; border: 0.85px solid #0f172a; border-radius: 0.7mm; background: #0f172a; color: #ffffff; font-size: ${fz(6.1)}; font-weight: 800; letter-spacing: 0.04em; line-height: 1.08; }
+  .lbl-bit-pill { flex: none; display: inline-block; padding: 0.25mm 0.95mm; border: 0.85px solid #b45309; border-radius: 0.7mm; background: #fffbeb; color: #78350f; font-size: ${fz(5.8)}; font-weight: 800; letter-spacing: 0.02em; line-height: 1.08; }
   .lbl-bit-pill.is-6mm { border-color: #0f766e; background: #f0fdfa; color: #115e59; }
-  .lbl-hd { flex: 1; min-width: 0; font-size: ${fz(6.1)}; color: #475569; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lbl-hd { flex: 1 1 auto; min-width: 0; font-size: ${fz(5.7)}; color: #475569; font-weight: 700; white-space: normal; overflow-wrap: anywhere; word-break: break-word; line-height: 1.1; }
   .lbl-offcut-hd { color: #047857; }
-  .lbl-nm { font-size: ${fz(9.0)}; font-weight: 800; color: #0f172a; margin-top: 0.3mm; line-height: 1.12; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .lbl-rot { font-size: ${fz(6.8)}; color: #0284c7; font-weight: 800; }
+  .lbl-nm { font-size: ${fz(8.0)}; font-weight: 800; color: #0f172a; margin-top: 0.2mm; line-height: 1.12; white-space: normal; overflow-wrap: anywhere; word-break: break-word; }
+  .lbl-rot { font-size: ${fz(6.2)}; color: #0284c7; font-weight: 800; white-space: nowrap; }
   .lbl-rot.is-mirrored { color: #b45309; }
-  .lbl-dm { font-size: ${fz(7.8)}; font-weight: 700; margin-top: 0.35mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lbl-dm { font-size: ${fz(7.0)}; font-weight: 700; margin-top: 0.2mm; white-space: normal; overflow-wrap: anywhere; word-break: break-word; line-height: 1.12; }
   .lbl-num { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; font-weight: 800; unicode-bidi: isolate; }
-  .lbl-mat { font-size: ${fz(6.2)}; color: #475569; font-weight: 500; }
-  .lbl-coords { font-size: ${fz(5.9)}; color: #334155; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .lbl-meta { font-size: ${fz(5.7)}; font-weight: 700; color: #1e293b; display: flex; flex-wrap: wrap; align-items: center; gap: 0.7mm; margin-top: 0.25mm; }
+  .lbl-mat { font-size: ${fz(5.7)}; color: #475569; font-weight: 500; }
+  .lbl-coords { font-size: ${fz(5.5)}; color: #334155; font-variant-numeric: tabular-nums; white-space: normal; overflow-wrap: anywhere; line-height: 1.12; }
+  .lbl-meta { font-size: ${fz(5.3)}; font-weight: 700; color: #1e293b; display: flex; flex-wrap: wrap; align-items: center; gap: 0.55mm; margin-top: 0.15mm; line-height: 1.12; }
+  .lbl-tag { white-space: normal; overflow-wrap: anywhere; }
   .lbl-tag.g { color: #92400e; }
   .lbl-tag.h { color: #075985; }
   .lbl-tag.f { color: #1d4ed8; }
   .sep { color: #94a3b8; font-weight: 400; }
-  .lbl-bottom { display: flex; align-items: flex-end; justify-content: space-between; gap: 1mm; margin-top: auto; }
-  .lbl-band-col { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; }
-  .lbl-edges { display: flex; flex-wrap: wrap; gap: 0.7mm; align-items: center; }
-  .lbl-edge { font-size: ${fz(5.7)}; font-weight: 800; color: #0f172a; white-space: nowrap; }
+  .lbl-bottom { display: flex; align-items: flex-end; justify-content: space-between; gap: 0.8mm; margin-top: auto; border-top: 0.6px dashed #cbd5e1; padding-top: 0.45mm; }
+  .lbl-band-col { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; gap: 0.2mm; }
+  .lbl-edges { display: flex; flex-wrap: wrap; gap: 0.55mm 0.85mm; align-items: center; }
+  .lbl-edge { font-size: ${fz(5.4)}; font-weight: 800; color: #0f172a; white-space: nowrap; }
   .lbl-edge-h { color: #b91c1c; }
   .lbl-edge-v { color: #0369a1; }
   .lbl-edge.off { color: #64748b; font-weight: 600; }
@@ -716,9 +783,11 @@ export function buildLabelDocumentHtml(
   bodyHtml: string,
   tplIn?: LabelTemplateSettings,
   project?: ProjectInfo | null,
+  modeOverride?: LabelPrintMode,
 ): string {
   const tpl = resolveLabelTemplate(tplIn);
-  const css = buildLabelPrintCss(tpl);
+  const mode = modeOverride ?? tpl.printMode ?? "thermal";
+  const css = buildLabelPrintCss(tpl, mode);
   const dir = tpl.language === "ar" ? "rtl" : "ltr";
   const projLine = project?.name?.trim() ? ` · ${escH(project.name.trim())}` : "";
   return `<!doctype html><html dir="${dir}"><head><meta charset="utf-8"><title>${escH(title)}${projLine}</title><style>${css}</style></head><body>${bodyHtml}<script>window.onload=()=>window.print()</script></body></html>`;
