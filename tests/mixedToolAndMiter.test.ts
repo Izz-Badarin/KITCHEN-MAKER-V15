@@ -132,12 +132,13 @@ async function run() {
     const sheetW = 1000;
     const sheetH = 1000;
     const margin = 10;
-    // Usable = 980x980. Two 487.5mm parts fit with 4.01mm gap (487.5+4.01+487.5 = 979.01 <= 980)
-    // but NOT with 6.01mm gap (487.5+6.01+487.5 = 981.01 > 980).
+    // With the >=2.5mm minimum outer margin floor, max usable width is 995mm.
+    // Two 495mm parts fit with 4.01mm gap (495+4.01+495 = 994.01 <= 995, ~2.995mm margin/side)
+    // but NOT with 6.01mm gap (495+6.01+495 = 996.01 > 995, <2.5mm margin/side).
     const sTight: Settings = { ...baseSettings, sheetW, sheetH, sheetMargin: margin };
     const parts = [
-      makeRectPart("t1", 487.5, 960),
-      makeRectPart("t2", 487.5, 960),
+      makeRectPart("t1", 495, 960),
+      makeRectPart("t2", 495, 960),
     ];
     const groups = await runNesting(parts, sTight, () => {}, () => false);
     assert.equal(groups[0].sheets.length, 1, "TC-01: Ø4mm must pack tight pair onto 1 sheet");
@@ -176,8 +177,8 @@ async function run() {
       sheetW: 1000,
       sheetH: 1000,
       placed: [
-        { part: makeRectPart("k1", 487.5, 960), x: 0, y: 0, w: 487.5, h: 960, rotated: false, instanceKey: "k1" },
-        { part: makeRectPart("k2", 487.5, 960), x: 491.51, y: 0, w: 487.5, h: 960, rotated: false, instanceKey: "k2" },
+        { part: makeRectPart("k1", 495, 960), x: -7.005, y: 0, w: 495, h: 960, rotated: false, instanceKey: "k1" },
+        { part: makeRectPart("k2", 495, 960), x: 492.005, y: 0, w: 495, h: 960, rotated: false, instanceKey: "k2" },
       ],
       recommendedCutBitMm: 4,
     };
@@ -545,7 +546,18 @@ async function run() {
     };
     assert.equal(measureSheetMinEdgeMarginMm(tightOuterSheet, 4.01), 4.01);
     const resolvedTight = resolveSheetCutParams(tightOuterSheet, sMargin);
-    assert.equal(resolvedTight.bitMm, 4, "sheet with 6.01mm gap but only 4.01mm outer margin MUST stay Ø4mm");
+    assert.equal(resolvedTight.bitMm, 6, "sheet with 6.01mm gap and 4.01mm outer margin (>=2.5mm floor) may use Ø6mm");
+
+    const below25Sheet: Sheet = {
+      ...tightOuterSheet,
+      effectiveMarginMm: 2.0,
+      placed: [
+        { part: makeRectPart("m1", 500, 600), x: -2.01, y: 0, w: 500, h: 600, rotated: false, instanceKey: "m1" },
+        { part: makeRectPart("m2", 500, 600), x: 504.0, y: 0, w: 500, h: 600, rotated: false, instanceKey: "m2" },
+      ],
+    };
+    const resolvedBelow25 = resolveSheetCutParams(below25Sheet, sMargin);
+    assert.equal(resolvedBelow25.bitMm, 4, "sheet with 6.01mm gap but <2.5mm outer margin MUST stay Ø4mm");
 
     // Outer cut toolpath offset check: Ø6mm -> radius 3.00mm, Ø4mm -> radius 2.00mm
     const pSingle: Sheet = {

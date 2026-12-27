@@ -1633,7 +1633,8 @@ export function NestingTab({
   };
 
   const handleChangeSheetCutBit = (sheet: Sheet, targetBitMm: 4 | 6) => {
-    if (!savedSnap) return;
+    const sourceGroups = savedSnap?.groups?.length ? savedSnap.groups : prog.groups;
+    if (!sourceGroups.length) return;
     if (sheet.placed.some((p) => isFrozenPlacedPartKey(cutState.frozenSheets, p.instanceKey)) || (sheet.key && isSheetFrozen(cutState, sheet.key, sheet.index))) {
       emitToast("This board is marked Cut (Frozen) — unmark before changing its cutter.", "warn");
       return;
@@ -1643,17 +1644,48 @@ export function NestingTab({
       emitToast(res.reason ?? "Cannot switch cutter on this sheet.", "err");
       return;
     }
-    const nextGroups = savedSnap.groups.map((grp) => ({
+    const nextGroups = sourceGroups.map((grp) => ({
       ...grp,
-      sheets: grp.sheets.map((s) =>
-        (s.key && sheet.key ? s.key === sheet.key : s.material === sheet.material && s.thickness === sheet.thickness && s.index === sheet.index)
-          ? res.sheet
-          : s,
-      ),
+      sheets: grp.sheets.map((s) => {
+        const sameGroup =
+          s.key && sheet.key
+            ? s.key === sheet.key
+            : s.material === sheet.material && s.thickness === sheet.thickness;
+        return sameGroup && s.index === sheet.index ? res.sheet : s;
+      }),
     }));
-    persistSnapshot(nextGroups, savedSnap.partsSig, savedSnap.settingsSig, savedSnap.matKey, savedSnap.skipNestSig);
+    const movedKeys = new Set<string>();
+    const prevByKey = new Map(sheet.placed.map((p) => [p.instanceKey, p]));
+    for (const np of res.sheet.placed) {
+      if (!np.instanceKey) continue;
+      const pp = prevByKey.get(np.instanceKey);
+      if (pp && (Math.abs(np.x - pp.x) > 0.01 || Math.abs(np.y - pp.y) > 0.01 || np.rotated !== pp.rotated)) {
+        movedKeys.add(np.instanceKey);
+      }
+    }
+    if (movedKeys.size > 0 && setManualSheetPlacements) {
+      setManualSheetPlacements((prev) => {
+        let changed = false;
+        const next = { ...prev };
+        for (const k of movedKeys) {
+          if (k in next) {
+            delete next[k];
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+    }
+    // Immediately update live UI state so the cutter badge, tool number, margins, and shift room refresh right away.
+    setProg((p) => ({ ...p, groups: nextGroups }));
+    if (savedSnap) {
+      persistSnapshot(nextGroups, savedSnap.partsSig, savedSnap.settingsSig, savedSnap.matKey, savedSnap.skipNestSig);
+    } else {
+      persistSnapshot(nextGroups, partsSig, nestSettingsSig, matSelEff, currentSkipSig);
+    }
+    const toastNote = movedKeys.size > 0 ? ` — spacing & edge margin adjusted to Ø${targetBitMm}mm` : "";
     emitToast(
-      `Sheet #${sheet.index + 1} switched to Ø${targetBitMm}mm${res.sheet.assignedCutToolNumber ? ` (T${res.sheet.assignedCutToolNumber})` : ""} — regenerate CNC output before cutting.`,
+      `Sheet #${sheet.index + 1} switched to Ø${targetBitMm}mm${res.sheet.assignedCutToolNumber ? ` (T${res.sheet.assignedCutToolNumber})` : ""}${toastNote} — regenerate CNC output before cutting.`,
       "ok",
     );
   };
@@ -4788,7 +4820,7 @@ const SheetView = memo(function SheetView({
     return s;
   }, [dragPreview]);
 
-  const cutParams = useMemo(() => resolveSheetCutParams(sheet, S), [sheet, S]);
+  const cutParams = useMemo(() => resolveSheetCutParams(liveCanonicalSheet, S), [liveCanonicalSheet, S]);
   const livePlacementAudit = useMemo(
     () =>
       auditSheetPlacementsDetailed(liveCanonicalSheet, {
@@ -4815,9 +4847,11 @@ const SheetView = memo(function SheetView({
     return m;
   }, [misorientedGrooves]);
   const shiftSlack = useMemo(
-    () => computeSheetShiftSlack(sheet, S),
-    [sheet, S],
+    () => computeSheetShiftSlack(liveCanonicalSheet, S),
+    [liveCanonicalSheet, S],
   );
+  const actualMinEdgeX = Math.min(shiftSlack.minLeft, shiftSlack.minRight);
+  const actualMinEdgeY = Math.min(shiftSlack.minBottom, shiftSlack.minTop);
   const canShiftAny = shiftSlack.slackRight >= 0.1 || shiftSlack.slackTop >= 0.1;
   const largestPlan = useMemo(
     () => planLargestPartBottomLeft({ ...sheet, sheetW: SW, sheetH: SH }, S.sheetMargin, S.nestFrom),
@@ -6421,13 +6455,15 @@ const SheetView = memo(function SheetView({
             )}
             <span
               className={`rounded-[4px] border px-2 py-0.5 font-mono text-[10px] font-medium tabular-nums ${
-                shiftSlack.canShiftBoth10
-                  ? "border-emerald-500/45 bg-emerald-50 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-200"
-                  : "border-amber-500/45 bg-amber-50 text-amber-800 dark:bg-amber-950/70 dark:text-amber-200"
+                actualMinEdgeX < 2.5 || actualMinEdgeY < 2.5
+                  ? "border-rose-500/50 bg-rose-50 text-rose-800 dark:bg-rose-950/70 dark:text-rose-200"
+                  : actualMinEdgeX >= 4.01 && actualMinEdgeY >= 4.01
+                    ? "border-emerald-500/45 bg-emerald-50 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-200"
+                    : "border-amber-500/45 bg-amber-50 text-amber-800 dark:bg-amber-950/70 dark:text-amber-200"
               }`}
-              title={`Remaining safe shift room before hitting ${shiftSlack.minEdge}mm cut-bit edge margin`}
+              title={`Actual outer margins — L ${shiftSlack.minLeft.toFixed(2)} / R ${shiftSlack.minRight.toFixed(2)} / B ${shiftSlack.minBottom.toFixed(2)} / T ${shiftSlack.minTop.toFixed(2)}mm · Extra shift room beyond ${shiftSlack.minEdge.toFixed(2)}mm safe edge: +X ${shiftSlack.slackRight.toFixed(1)} / +Y ${shiftSlack.slackTop.toFixed(1)}mm`}
             >
-              X {shiftSlack.slackRight.toFixed(1)} · Y {shiftSlack.slackTop.toFixed(1)}mm
+              Edge X {actualMinEdgeX.toFixed(1)} · Y {actualMinEdgeY.toFixed(1)}mm · Shift +{shiftSlack.slackRight.toFixed(1)}/+{shiftSlack.slackTop.toFixed(1)}
             </span>
           </div>
 
@@ -6584,7 +6620,9 @@ const SheetView = memo(function SheetView({
             <TriangleAlert size={14} className="mt-0.5 shrink-0 text-amber-600 dark:text-amber-400" />
             <div className="min-w-0 space-y-0.5">
               <div className="font-semibold">
-                Margin is smaller than configured — safe to cut as 1 piece
+                {sheet.minSheetMarginFallback && !sheet.tightMarginBack
+                  ? "Edge margin relaxed to ≥2.5mm to keep minimum sheet count"
+                  : "Margin is smaller than configured — safe to cut as 1 piece (exempt oversized back / ≥2.5mm min)"}
               </div>
               {tightMarginWarnings.map((w) => (
                 <div key={w.partIndex} className="font-mono text-[10.5px] tabular-nums text-amber-900 dark:text-amber-200/95">

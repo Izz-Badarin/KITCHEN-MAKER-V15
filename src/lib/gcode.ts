@@ -8,7 +8,7 @@ import type {
   MachineToolProfile,
   Part,
 } from "../types";
-import { DRAWER_SLIDE_GROOVE_OVERHANG_MM, effectiveRotDeg, isBackPanelPart, nestSheetEdgeMargins, transformLocalPoint, type Sheet, type PlacedPart } from "./nesting";
+import { DRAWER_SLIDE_GROOVE_OVERHANG_MM, NEST_MIN_EDGE_MARGIN_MM, effectiveRotDeg, isBackPanelPart, nestSheetEdgeMargins, transformLocalPoint, type Sheet, type PlacedPart } from "./nesting";
 export { DRAWER_SLIDE_GROOVE_OVERHANG_MM };
 import { computeEqualStepDownDepths, generateToolpaths, orderItemsNearestNeighbor, validateToolpathSetup, type Toolpath, type ToolpathSetup } from "./toolpath";
 import {
@@ -686,7 +686,9 @@ export function canMoveCncPart(
   const { left: leftMargin, right: rightMargin, bottom: bottomMargin, top: topMargin } =
     isBackPanelPart(moving.part)
       ? { left: 0, right: 0, bottom: 0, top: 0 }
-      : nestSheetEdgeMargins(margin, clearance, origin, clampAxis);
+      : sheet.minSheetMarginFallback
+        ? { left: NEST_MIN_EDGE_MARGIN_MM, right: NEST_MIN_EDGE_MARGIN_MM, bottom: NEST_MIN_EDGE_MARGIN_MM, top: NEST_MIN_EDGE_MARGIN_MM }
+        : nestSheetEdgeMargins(margin, clearance, origin, clampAxis);
   if (x + margin < leftMargin || y + margin < bottomMargin ||
     x + moving.w + margin > sheet.sheetW - rightMargin ||
     y + moving.h + margin > sheet.sheetH - topMargin) return false;
@@ -920,7 +922,15 @@ export function generateCncSheetProgram(
         bb >= minEdge - 0.05 &&
         br <= sheet.sheetW - minEdge + 0.05 &&
         bt <= sheet.sheetH - minEdge + 0.05;
-      return insideSafe || isBackPanelPart(p.part);
+      const isVerified6mmMinEdge =
+        sheet.recommendedCutBitMm === 6 && (sheet.effectiveGapMm ?? 0) >= 6.01 - 0.001;
+      const insideMin25 =
+        (Boolean(sheet.minSheetMarginFallback) || isVerified6mmMinEdge) &&
+        bl >= NEST_MIN_EDGE_MARGIN_MM - 0.05 &&
+        bb >= NEST_MIN_EDGE_MARGIN_MM - 0.05 &&
+        br <= sheet.sheetW - NEST_MIN_EDGE_MARGIN_MM + 0.05 &&
+        bt <= sheet.sheetH - NEST_MIN_EDGE_MARGIN_MM + 0.05;
+      return insideSafe || insideMin25 || isBackPanelPart(p.part);
     });
   issues.push(
     ...validateToolpathSetup(sheetPart, profile, setup, paths, {

@@ -695,7 +695,13 @@ export function drawerBoxDims(
   const depthFix = drawer.boxDepthFixOverride ?? drawerSettings.drawerBoxDepthFix;
   const boxW = Math.max(drawerSettings.drawerBoxMinWidth, faceW - S.bodyThk - backDeduct - (drawer.hidden ? drawerSettings.drawerBoxHiddenExtra : 0));
   const boxD = Math.max(drawerSettings.drawerBoxMinDepth, slideMm - depthFix);
-  const sideH = Math.max(drawerSettings.drawerSideMinHeight, drawer.frontHeight - drawerSettings.drawerSideHeightDeduct);
+  const isQarnawi = Boolean(cab && resolveCabinetMethod(cab, S)?.id === QARNAWI_METHOD_ID);
+  const sideH = Math.max(
+    drawerSettings.drawerSideMinHeight,
+    isQarnawi
+      ? drawer.frontHeight - (drawer.frontHeight >= 250 ? 100 : 80)
+      : drawer.frontHeight - drawerSettings.drawerSideHeightDeduct,
+  );
   const fbH = Math.max(drawerSettings.drawerFrontBackMinHeight, sideH - drawerSettings.drawerFrontBackHeightDeduct);
   return { slideMm, boxW, boxD, sideH, fbH, backDeduct, profile: prof };
 }
@@ -2039,12 +2045,12 @@ function buildColumn(
       band: { left: true },
       note: boxNote,
     });
-    const auxNote = `hidden drawer box aux strip (50×${Math.round(innerBoxH)}mm · ${boxCount} drawer${boxCount > 1 ? "s" : ""})`;
-    for (let k = 1; k <= 4; k++) {
+    const auxNote = `hidden drawer box aux strip (12×${Math.round(innerBoxH)}mm · ${boxCount} drawer${boxCount > 1 ? "s" : ""})`;
+    for (let k = 1; k <= 2; k++) {
       mk({
         panelKey: `hidden-box-aux-${k}:${col.id}`,
         name: `Hidden drawer box aux strip ${k}${tag}`,
-        w: 50,
+        w: 12,
         h: innerBoxH,
         material: "plywood",
         thickness: T,
@@ -2610,17 +2616,18 @@ function genStandardDrawer(
     }
   }
 
-  // box sides (left + right plywood sliders) — محمد القرناوي uses slideLength + 25mm;
-  // عزات ابو رياش and other methods keep boxD (slideLength − depthFix).
+  // box sides (left + right plywood sliders) — both محمد القرناوي and عزات ابو رياش default to boxD (slideLength − depthFix).
   // Bottom groove runs strictly +6 mm longer than the CUT side length (+3 mm past each end).
+  // محمد القرناوي normal drawers use a 5.85mm groove width.
   const cabMethod = cab ? resolveCabinetMethod(cab, S) : null;
   const isQarnawi = cabMethod?.id === QARNAWI_METHOD_ID;
   const sideMode = drawerSettings.drawerSideLengthMode ?? "auto";
   const sideExtraMm = typeof drawerSettings.drawerSideExtraLengthMm === "number" && Number.isFinite(drawerSettings.drawerSideExtraLengthMm)
     ? drawerSettings.drawerSideExtraLengthMm
     : 25;
-  const usesSlidePlusExtra = sideMode === "slidePlusExtra" || (sideMode === "auto" && isQarnawi);
+  const usesSlidePlusExtra = sideMode === "slidePlusExtra";
   const sideLen = usesSlidePlusExtra ? Math.max(40, slideMm + sideExtraMm) : boxD;
+  const grooveW = isQarnawi ? 5.85 : drawerSettings.grooveWidth;
   const slideOverhangMm = resolveNonNegSetting(drawerSettings.drawerGrooveOverhangMm, 3);
   const grooveLen = sideLen + 2 * slideOverhangMm;
   const gInset = -slideOverhangMm;
@@ -2635,11 +2642,11 @@ function genStandardDrawer(
     material: "plywood",
     thickness: dt,
     band: { top: true },
-    note: `groove ${drawerSettings.grooveWidth}mm × ${Math.round(grooveLen)}mm (slider ${Math.round(sideLen)}mm${usesSlidePlusExtra ? ` · slide+${sideExtraMm}` : ""} + ${2 * slideOverhangMm}mm) · overhang +${slideOverhangMm}mm/end @ ${drawerSettings.grooveFromBottom}mm from bottom`,
+    note: `groove ${grooveW}mm × ${Math.round(grooveLen)}mm (slider ${Math.round(sideLen)}mm${usesSlidePlusExtra ? ` · slide+${sideExtraMm}` : ""} + ${2 * slideOverhangMm}mm) · overhang +${slideOverhangMm}mm/end @ ${drawerSettings.grooveFromBottom}mm from bottom`,
   });
-  // rectangle pocket: (sideLen + 2*overhang) × grooveWidth, extending overhang past each end
+  // rectangle pocket: (sideLen + 2*overhang) × grooveW, extending overhang past each end
   const gy = drawerSettings.grooveFromBottom;
-  side.grooves.push({ x1: gInset, y1: gy, x2: gInset + grooveLen, y2: gy + drawerSettings.grooveWidth, width: drawerSettings.grooveWidth });
+  side.grooves.push({ x1: gInset, y1: gy, x2: gInset + grooveLen, y2: gy + grooveW, width: grooveW });
 
   // plywood box front/back = cabinet OUTER width − 33 − 49 (− 50 more when hidden)
   const fbW = Math.max(drawerSettings.drawerBoxMinWidth, outerW - drawerSettings.drawerBoxFrontDeduct - backDeduct - (dr.hidden ? drawerSettings.drawerBoxHiddenExtra : 0));

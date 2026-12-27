@@ -331,4 +331,617 @@ assert.equal(isBackPanelPart({ material: "back", name: "Drawer bottom R1 #1", pa
   console.log("  PASS: tight-margin back (L 9.5mm / R 9.5mm) packs 2 normal parts onto the same sheet cleanly");
 }
 
-console.log("ALL tight-margin back regression tests passed!");
+// 9. 1216x2000 back on 1220x2440 -> exempt below 2.5mm minimum (L 2mm / R 2mm), isValid=true, G-code ok
+{
+  const back1216: Part = {
+    cabId: "cab-1216",
+    cabName: "Cab_1216",
+    name: "Back",
+    panelKey: "back",
+    w: 1216,
+    h: 2000,
+    qty: 1,
+    material: "back",
+    thickness: 6,
+    band: {},
+    holes: [],
+    grooves: [],
+    shape: "rect",
+    outline: [],
+    grain: true,
+    noRotate: true,
+    note: "1216 back exempt below 2.5mm",
+  };
+  const S4 = { ...S, sheetMargin: 4.01, bitDiameter: 4, partClearance: 4.01 };
+  const groups = nestParts([back1216], S4);
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].unplaced, 0);
+  assert.equal(groups[0].sheets.length, 1);
+  const sh = groups[0].sheets[0];
+  const audit = auditSheetPlacementsDetailed(sh, {
+    margin: S4.sheetMargin,
+    clearance: S4.partClearance,
+    origin: S4.cncSimulation.origin,
+    clampAxis: groups[0].clampAxis ?? "X",
+    bitDiameter: S4.bitDiameter,
+  });
+  assert.equal(audit.isValid, true, "1216mm back must be exempt and valid");
+  assert.equal(audit.hasTightMarginWarning, true);
+  const w = audit.tightMarginByIndex.get(0)!;
+  assert.ok(w.edgeClearanceMm.left >= 1.9 && w.edgeClearanceMm.left <= 2.1, `Expected ~2mm left, got ${w.edgeClearanceMm.left}`);
+  assert.ok(w.edgeClearanceMm.right >= 1.9 && w.edgeClearanceMm.right <= 2.1, `Expected ~2mm right, got ${w.edgeClearanceMm.right}`);
+  assert.ok(w.edgeClearanceMm.bottom >= 2.5, `Expected >=2.5mm bottom, got ${w.edgeClearanceMm.bottom}`);
+  assert.ok(w.message.toLowerCase().includes("exempt"), `Expected exempt message, got: ${w.message}`);
+  console.log("  PASS: 1216x2000 back exempted at L2/R2mm while keeping >=2.5mm on non-tight axes");
+}
+
+// 10. Multiple 1216mm tight backs pack onto ONE sheet to minimize sheet count
+{
+  const mkBack = (
+    id: string,
+    w: number,
+    h: number,
+    grainLocked: boolean,
+  ): Part => ({
+    cabId: id,
+    cabName: id,
+    name: "Back",
+    panelKey: "back",
+    w,
+    h,
+    qty: 1,
+    material: "back",
+    thickness: 6,
+    band: {},
+    holes: [],
+    grooves: [],
+    shape: "rect",
+    outline: [],
+    grain: grainLocked,
+    noRotate: grainLocked,
+    note: "",
+  });
+  const S4 = { ...S, sheetMargin: 4.01, bitDiameter: 4, partClearance: 4.01 };
+
+  // 10a. Landscape 2440x1220 sheet with grain-locked 1000x1216 & 1215x1216 backs -> 1 sheet
+  const SLand = { ...S4, sheetW: 2440, sheetH: 1220, grainLock: true };
+  const gLand = nestParts([mkBack("bl1", 1000, 1216, true), mkBack("bl2", 1000, 1216, true)], SLand);
+  assert.equal(gLand[0].unplaced, 0);
+  assert.equal(gLand[0].sheets.length, 1, `Two grain-locked 1000x1216 backs on 2440x1220 MUST share 1 sheet, got ${gLand[0].sheets.length}`);
+  assert.equal(gLand[0].sheets[0].placed.length, 2);
+  const auditLand = auditSheetPlacementsDetailed(gLand[0].sheets[0], {
+    margin: SLand.sheetMargin,
+    clearance: SLand.partClearance,
+    origin: SLand.cncSimulation.origin,
+    clampAxis: gLand[0].clampAxis ?? "X",
+    bitDiameter: SLand.bitDiameter,
+  });
+  assert.equal(auditLand.isValid, true);
+  assert.equal(auditLand.totalConflicts, 0);
+
+  const gLandTight = nestParts([mkBack("bl3", 1215, 1216, true), mkBack("bl4", 1215, 1216, true)], SLand);
+  assert.equal(gLandTight[0].unplaced, 0);
+  assert.equal(gLandTight[0].sheets.length, 1, `Two grain-locked 1215x1216 backs on 2440x1220 MUST share 1 sheet using >=2.5mm X margin, got ${gLandTight[0].sheets.length}`);
+  const auditLandT = auditSheetPlacementsDetailed(gLandTight[0].sheets[0], {
+    margin: SLand.sheetMargin,
+    clearance: SLand.partClearance,
+    origin: SLand.cncSimulation.origin,
+    clampAxis: gLandTight[0].clampAxis ?? "X",
+    bitDiameter: SLand.bitDiameter,
+  });
+  assert.equal(auditLandT.isValid, true);
+  for (const w of auditLandT.tightMarginByIndex.values()) {
+    assert.ok(w.edgeClearanceMm.left >= 2.5 - 0.05 && w.edgeClearanceMm.right >= 2.5 - 0.05, `Expected >=2.5mm left/right, got L=${w.edgeClearanceMm.left} R=${w.edgeClearanceMm.right}`);
+  }
+
+  // 10b. Portrait 1220x2440 sheet with non-grain-locked 1216x1000 & 1216x1215 backs -> 1 sheet via cross-axis fallback (sync)
+  const SPortOpen = { ...S4, sheetW: 1220, sheetH: 2440, grainLock: false };
+  const gPort = nestParts([mkBack("bp1", 1216, 1000, false), mkBack("bp2", 1216, 1000, false)], SPortOpen);
+  assert.equal(gPort[0].unplaced, 0);
+  assert.equal(gPort[0].sheets.length, 1, `Two rotatable 1216x1000 backs on 1220x2440 MUST share 1 sheet, got ${gPort[0].sheets.length}`);
+  const auditPort = auditSheetPlacementsDetailed(gPort[0].sheets[0], {
+    margin: SPortOpen.sheetMargin,
+    clearance: SPortOpen.partClearance,
+    origin: SPortOpen.cncSimulation.origin,
+    clampAxis: gPort[0].clampAxis ?? "X",
+    bitDiameter: SPortOpen.bitDiameter,
+  });
+  assert.equal(auditPort.isValid, true);
+  assert.equal(auditPort.totalConflicts, 0);
+
+  const gPortTight = nestParts([mkBack("bp3", 1216, 1215, false), mkBack("bp4", 1216, 1215, false)], SPortOpen);
+  assert.equal(gPortTight[0].unplaced, 0);
+  assert.equal(gPortTight[0].sheets.length, 1, `Two rotatable 1216x1215 backs on 1220x2440 MUST share 1 sheet using >=2.5mm Y margin, got ${gPortTight[0].sheets.length}`);
+  const auditPortT = auditSheetPlacementsDetailed(gPortTight[0].sheets[0], {
+    margin: SPortOpen.sheetMargin,
+    clearance: SPortOpen.partClearance,
+    origin: SPortOpen.cncSimulation.origin,
+    clampAxis: gPortTight[0].clampAxis ?? "X",
+    bitDiameter: SPortOpen.bitDiameter,
+  });
+  assert.equal(auditPortT.isValid, true);
+  for (const w of auditPortT.tightMarginByIndex.values()) {
+    assert.ok(w.edgeClearanceMm.bottom >= 2.5 - 0.05 && w.edgeClearanceMm.top >= 2.5 - 0.05, `Expected >=2.5mm top/bottom, got B=${w.edgeClearanceMm.bottom} T=${w.edgeClearanceMm.top}`);
+  }
+
+  // 10c. Portrait 1220x2440 with grain-locked 1000x1216 backs respects grain lock (does NOT silently rotate)
+  const gLocked = nestParts([mkBack("bg1", 1000, 1216, true), mkBack("bg2", 1000, 1216, true)], S4);
+  assert.equal(gLocked[0].unplaced, 0);
+  for (const sh of gLocked[0].sheets) {
+    for (const p of sh.placed) {
+      assert.equal(p.rotated, false, "Grain-locked back must not silently rotate");
+    }
+  }
+  console.log("  PASS: multiple 1216mm tight backs pack onto 1 sheet (landscape + rotatable portrait) while respecting grain lock");
+}
+
+// 11. Normal parts that need 2 sheets at 4.01mm margin pack onto 1 sheet at >=2.5mm margin (sync + async)
+async function testMinSheetFallback() {
+  const { runNesting } = await import("../src/lib/nesting");
+  const S4 = { ...S, sheetMargin: 4.01, bitDiameter: 4, partClearance: 4.01, grainLock: false, timeBudget: 1 };
+  const mkSide = (id: string): Part => ({
+    cabId: id,
+    cabName: id,
+    name: "Side panel",
+    panelKey: "side-L",
+    w: 605,
+    h: 1200,
+    qty: 1,
+    material: "plywood",
+    thickness: 18,
+    band: {},
+    holes: [],
+    grooves: [],
+    shape: "rect",
+    outline: [],
+    grain: false,
+    note: "",
+  });
+  const syncGroups = nestParts([mkSide("s1"), mkSide("s2")], S4);
+  assert.equal(syncGroups[0].unplaced, 0);
+  assert.equal(syncGroups[0].sheets.length, 1, `Two 605x1200 parts must fit 1 sheet, got ${syncGroups[0].sheets.length}`);
+
+  const mkWide = (id: string): Part => ({
+    cabId: id,
+    cabName: id,
+    name: "Wide panel",
+    panelKey: "top",
+    w: 605,
+    h: 2400,
+    qty: 1,
+    material: "plywood",
+    thickness: 18,
+    band: {},
+    holes: [],
+    grooves: [],
+    shape: "rect",
+    outline: [],
+    grain: true,
+    noRotate: true,
+    note: "",
+  });
+  // 605 + 4.01 + 605 = 1214.01 > 1211.98 (4.01mm margin), <= 1215 (2.5mm margin)!
+  const syncTight = nestParts([mkWide("w1"), mkWide("w2")], S4);
+  assert.equal(syncTight[0].unplaced, 0);
+  assert.equal(syncTight[0].sheets.length, 1, `Two 605x2400 parts must use >=2.5mm margin to fit 1 sheet, got ${syncTight[0].sheets.length}`);
+  assert.equal(syncTight[0].sheets[0].minSheetMarginFallback, true);
+  const auditSync = auditSheetPlacementsDetailed(syncTight[0].sheets[0], {
+    margin: S4.sheetMargin,
+    clearance: S4.partClearance,
+    origin: S4.cncSimulation.origin,
+    clampAxis: syncTight[0].clampAxis ?? "X",
+    bitDiameter: S4.bitDiameter,
+  });
+  assert.equal(auditSync.isValid, true, "Minimum-sheet >=2.5mm layout must stay valid");
+  assert.equal(auditSync.totalConflicts, 0);
+  for (const w of auditSync.tightMarginByIndex.values()) {
+    assert.ok(w.minClearanceMm >= 2.5 - 0.05, `Non-back part must keep >=2.5mm margin, got ${w.minClearanceMm}`);
+  }
+  const gcodeRes = generateCncSheetProgram(
+    syncTight[0].sheets[0],
+    S4.machineProfiles[0],
+    {
+      stockWidth: syncTight[0].sheets[0].sheetW,
+      stockHeight: syncTight[0].sheets[0].sheetH,
+      stockThickness: syncTight[0].sheets[0].thickness,
+      origin: "bottom-left",
+      safeZ: 70,
+      clamps: [],
+    },
+    {
+      sheetMargin: S4.sheetMargin,
+      grooveDepth: 4,
+      materialZZero: "bottom",
+    },
+    0,
+  );
+  assert.equal(gcodeRes.issues.length, 0, `Expected 0 G-code issues on >=2.5mm min-sheet layout, got: ${gcodeRes.issues.join(" | ")}`);
+
+  const asyncTight = await runNesting([mkWide("w1"), mkWide("w2")], S4, () => {}, () => false);
+  assert.equal(asyncTight[0].unplaced, 0);
+  assert.equal(asyncTight[0].sheets.length, 1, `Async runNesting must also fit two 605x2400 parts onto 1 sheet, got ${asyncTight[0].sheets.length}`);
+
+  // Also test sheetMargin=2.5 explicit, fixed Ø6/6.01, 2x 1216x1215 @ Ø6/6.01, and 3x 1216x800 backs
+  const { resolveSheetCutParams } = await import("../src/lib/nesting");
+  const S25 = { ...S4, sheetMargin: 2.5 };
+  const g25 = nestParts([mkWide("w25a"), mkWide("w25b")], S25);
+  assert.equal(g25[0].sheets.length, 1, `Explicit sheetMargin=2.5 must fit two 605x2400 parts onto 1 sheet, got ${g25[0].sheets.length}`);
+  const cp25 = resolveSheetCutParams(g25[0].sheets[0], S25);
+  assert.equal(auditSheetPlacementsDetailed(g25[0].sheets[0], { margin: S25.sheetMargin, clearance: cp25.gapMm, origin: "bottom-left", clampAxis: g25[0].clampAxis ?? "X", bitDiameter: cp25.bitMm }).isValid, true);
+
+  const S6 = { ...S, sheetMargin: 6.01, bitDiameter: 6, partClearance: 6.01, grainLock: false, timeBudget: 1 };
+  const g6 = nestParts([mkWide("w6a"), mkWide("w6b")], S6);
+  assert.equal(g6[0].sheets.length, 1, `Ø6/6.01 must relax to Ø4/4.01 at >=2.5mm to keep two 605x2400 parts on 1 sheet, got ${g6[0].sheets.length}`);
+  const cp6 = resolveSheetCutParams(g6[0].sheets[0], S6);
+  assert.equal(cp6.bitMm, 4);
+  assert.equal(auditSheetPlacementsDetailed(g6[0].sheets[0], { margin: S6.sheetMargin, clearance: cp6.gapMm, origin: "bottom-left", clampAxis: g6[0].clampAxis ?? "X", bitDiameter: cp6.bitMm }).isValid, true);
+
+  const mkBack = (id: string, w: number, h: number): Part => ({
+    cabId: id, cabName: id, name: "Back", panelKey: "back", w, h, qty: 1,
+    material: "back", thickness: 6, band: {}, holes: [], grooves: [],
+    shape: "rect", outline: [], grain: false, noRotate: false, note: "",
+  });
+  const gB2 = nestParts([mkBack("b6a", 1216, 1215), mkBack("b6b", 1216, 1215)], S6);
+  assert.equal(gB2[0].sheets.length, 1, `Two 1216x1215 backs at Ø6/6.01 MUST share 1 sheet, got ${gB2[0].sheets.length}`);
+  const cpB2 = resolveSheetCutParams(gB2[0].sheets[0], S6);
+  assert.equal(cpB2.bitMm, 4);
+  assert.equal(auditSheetPlacementsDetailed(gB2[0].sheets[0], { margin: S6.sheetMargin, clearance: cpB2.gapMm, origin: "bottom-left", clampAxis: gB2[0].clampAxis ?? "X", bitDiameter: cpB2.bitMm }).isValid, true);
+
+  const gB3 = await runNesting([mkBack("b8a", 1216, 800), mkBack("b8b", 1216, 800), mkBack("b8c", 1216, 800)], S4, () => {}, () => false);
+  assert.equal(gB3[0].sheets.length, 1, `Three 1216x800 backs MUST share 1 sheet, got ${gB3[0].sheets.length}`);
+  const cpB3 = resolveSheetCutParams(gB3[0].sheets[0], S4);
+  assert.equal(auditSheetPlacementsDetailed(gB3[0].sheets[0], { margin: S4.sheetMargin, clearance: cpB3.gapMm, origin: "bottom-left", clampAxis: gB3[0].clampAxis ?? "X", bitDiameter: cpB3.bitMm }).isValid, true);
+
+  console.log("  PASS: sync & async nesting use >=2.5mm margin to minimize sheet count (2 -> 1) cleanly across Ø4, 2.5mm, and Ø6 settings");
+
+  // 12. Non-back part dropping below 2.5mm stays BLOCKED RED even on minSheetMarginFallback sheet
+  const fakeBelow25 = {
+    index: 0,
+    key: "plywood@18@def",
+    material: "plywood" as const,
+    matId: null,
+    thickness: 18,
+    sheetW: 1220,
+    sheetH: 2440,
+    minSheetMarginFallback: true,
+    placed: [{ part: { ...mkWide("bad"), w: 1216 }, x: -2.01, y: 0, w: 1216, h: 2400, rotated: false }],
+    offcuts: [],
+    util: 0.98,
+    usedArea: 1216 * 2400,
+    strategy: "manual",
+  };
+  const auditBad = auditSheetPlacementsDetailed(fakeBelow25, {
+    margin: 4.01,
+    clearance: 4.01,
+    origin: "bottom-left",
+    clampAxis: "X",
+    bitDiameter: 4,
+  });
+  assert.equal(auditBad.isValid, false, "Non-back part below 2.5mm MUST stay blocked red");
+  console.log("  PASS: non-back part below 2.5mm stays blocked red");
+
+  // 13. Full 4-stage rule (4mm -> 6mm -> tie=6mm -> per-sheet 6mm upgrade) in sync + async
+  const { applyManualSheetCutBit } = await import("../src/lib/nesting");
+  const SAuto = {
+    ...S,
+    sheetMargin: 4.01,
+    bitDiameter: 4,
+    partClearance: 4.01,
+    grainLock: true,
+    timeBudget: 1,
+    cncSimulation: { ...S.cncSimulation, cutBitMode: "auto-from-gap" as const },
+  };
+  const mk604 = (id: string): Part => ({ ...mkWide(id), w: 604, h: 2400 });
+  // 604 + 6.01 + 604 = 1214.01 <= 1215 -> Ø6mm matches Ø4mm at 1 sheet using ~2.99mm outer margin (>=2.5mm)!
+  const sync604 = nestParts([mk604("a1"), mk604("a2")], SAuto);
+  const async604 = await runNesting([mk604("a1"), mk604("a2")], SAuto, () => {}, () => false);
+  for (const [label, gs] of [["sync", sync604], ["async", async604]] as const) {
+    assert.equal(gs[0].sheets.length, 1, `${label} 2x 604x2400 must fit 1 sheet`);
+    assert.equal(gs[0].sheets[0].recommendedCutBitMm, 6, `${label} 2x 604x2400 must pick Ø6mm on 1-sheet tie using >=2.5mm outer margin`);
+    const cp = resolveSheetCutParams(gs[0].sheets[0], SAuto);
+    assert.equal(cp.bitMm, 6);
+    assert.equal(cp.gapMm, 6.01);
+    const au = auditSheetPlacementsDetailed(gs[0].sheets[0], { margin: SAuto.sheetMargin, clearance: cp.gapMm, origin: "bottom-left", clampAxis: gs[0].clampAxis ?? "X", bitDiameter: cp.bitMm });
+    assert.equal(au.isValid, true, `${label} Ø6mm at >=2.5mm outer margin must remain valid`);
+    assert.equal(au.hasTightMarginWarning, true, `${label} Ø6mm at <4.01mm outer margin must show amber warning`);
+    const gcode604 = generateCncSheetProgram(gs[0].sheets[0], SAuto.machineProfiles[0], { stockWidth: 1220, stockHeight: 2440, stockThickness: 18, origin: "bottom-left", safeZ: 70, clamps: [] }, { sheetMargin: SAuto.sheetMargin, grooveDepth: 4, materialZZero: "bottom" }, 0);
+    assert.equal(gcode604.issues.length, 0, `${label} Ø6mm G-code must pass cleanly, got: ${gcode604.issues.join(" | ")}`);
+  }
+
+  // 2x 605x2400: 605 + 6.01 + 605 = 1216.01 > 1215 -> Ø6mm needs 2 sheets, so Ø4mm wins at 1 sheet!
+  const sync605 = nestParts([mkWide("b1"), mkWide("b2")], SAuto);
+  const async605 = await runNesting([mkWide("b1"), mkWide("b2")], SAuto, () => {}, () => false);
+  assert.equal(sync605[0].sheets.length, 1);
+  assert.equal(sync605[0].sheets[0].recommendedCutBitMm, 4, "sync 2x 605x2400 must stay Ø4mm");
+  assert.equal(async605[0].sheets.length, 1);
+  assert.equal(async605[0].sheets[0].recommendedCutBitMm, 4, "async 2x 605x2400 must stay Ø4mm");
+
+  // Mixed 2-sheet group: two 605x2400 (must share Sheet 1 on Ø4mm) + one 700x2400 (alone on Sheet 2 -> upgrades to Ø6mm)!
+  const roomyAlone: Part = { ...mkWide("roomy"), w: 700, h: 2400 };
+  const mixedSync = nestParts([mkWide("m1"), mkWide("m2"), roomyAlone], SAuto);
+  const mixedAsync = await runNesting([mkWide("m1"), mkWide("m2"), roomyAlone], SAuto, () => {}, () => false);
+  for (const [label, gs] of [["sync", mixedSync], ["async", mixedAsync]] as const) {
+    assert.equal(gs[0].sheets.length, 2, `${label} mixed group must stay at 2 sheets`);
+    const bits = gs[0].sheets.map((s) => s.recommendedCutBitMm).sort();
+    assert.deepEqual(bits, [4, 6], `${label} mixed group must keep tight sheet on Ø4mm and upgrade roomy sheet to Ø6mm, got ${bits.join(",")}`);
+  }
+
+  // Exempt oversized back (1216x2000) stays locked on Ø4mm even in auto6mm, and rejects manual Ø6mm switch
+  const exemptBack: Part = { ...mkBack("ex1", 1216, 2000), grain: true, noRotate: true };
+  const exSync = nestParts([exemptBack], SAuto);
+  assert.equal(exSync[0].sheets.length, 1);
+  assert.equal(exSync[0].sheets[0].recommendedCutBitMm, 4, "Exempt 1216mm back must stay on Ø4mm");
+  const manualFlip = applyManualSheetCutBit(exSync[0].sheets[0], 6, SAuto);
+  assert.equal(manualFlip.ok, false, "Manual switch of exempt 1216mm back to Ø6mm must be rejected");
+  console.log("  PASS: full 4-stage pipeline (4mm -> 6mm -> tie=6mm -> per-sheet 6mm upgrade) verified in sync & async");
+
+  // 14. Specific-sheet rule: if outer margin < 2.5mm on ANY sheet (back or non-back, 1-part or multi-part,
+  //     auto-from-gap or fixed Ø6mm), that specific sheet MUST use Ø4mm instead of Ø6mm.
+  {
+    const { ensureSheetBitMeta: ensureMeta } = await import("../src/lib/nesting");
+    const SFixed6 = {
+      ...S,
+      sheetMargin: 4.01,
+      bitDiameter: 6,
+      partClearance: 6.01,
+      cncSimulation: { ...S.cncSimulation, cutBitMode: "fixed" as const },
+    };
+    const mkAny = (id: string, w: number, h: number): Part => ({
+      cabId: id,
+      cabName: id,
+      name: `Side ${id}`,
+      w,
+      h,
+      qty: 1,
+      material: "mdf",
+      thickness: 18,
+      band: {},
+      holes: [],
+      grooves: [],
+      shape: "rect",
+      outline: [],
+      grain: true,
+      noRotate: true,
+      note: "",
+    });
+    const singleBelow25 = {
+      material: "mdf" as const,
+      thickness: 18,
+      index: 0,
+      sheetW: 1220,
+      sheetH: 2440,
+      recommendedCutBitMm: 6 as const,
+      effectiveGapMm: 6.01,
+      effectiveMarginMm: 6.01,
+      placed: [{ part: mkAny("s1", 1216, 2000), x: -2.01, y: 10, w: 1216, h: 2000, rotated: false, instanceKey: "s1" }],
+      offcuts: [],
+      util: 0.8,
+      usedArea: 1216 * 2000,
+    };
+    assert.equal(resolveSheetCutParams(singleBelow25, SAuto).bitMm, 4, "1-part sheet <2.5mm margin must resolve to Ø4mm in auto mode");
+    assert.equal(resolveSheetCutParams({ ...singleBelow25, recommendedCutBitMm: undefined }, SFixed6).bitMm, 4, "1-part untagged sheet <2.5mm margin must resolve to Ø4mm even in fixed Ø6mm mode");
+    ensureMeta(singleBelow25, SAuto);
+    assert.equal(singleBelow25.recommendedCutBitMm, 4, "ensureSheetBitMeta must downgrade stale Ø6mm 1-part sheet <2.5mm margin to Ø4mm");
+
+    const singleUntaggedBelow25 = {
+      ...singleBelow25,
+      recommendedCutBitMm: undefined,
+      effectiveGapMm: undefined,
+      effectiveMarginMm: undefined,
+      bitDecisionReason: undefined,
+    };
+    ensureMeta(singleUntaggedBelow25, SFixed6);
+    assert.equal(singleUntaggedBelow25.recommendedCutBitMm, 4, "ensureSheetBitMeta must tag untagged 1-part sheet <2.5mm margin as Ø4mm");
+
+    const twoBelow25 = {
+      ...singleBelow25,
+      recommendedCutBitMm: 6 as const,
+      placed: [
+        { part: mkAny("p1", 605, 2000), x: -2.01, y: 10, w: 605, h: 2000, rotated: false, instanceKey: "p1" },
+        { part: mkAny("p2", 605, 2000), x: 609.0, y: 10, w: 605, h: 2000, rotated: false, instanceKey: "p2" },
+      ],
+    };
+    assert.equal(resolveSheetCutParams(twoBelow25, SAuto).bitMm, 4, "2-part sheet with 6.01mm gap and 2mm margin must use Ø4mm");
+    assert.equal(resolveSheetCutParams({ ...twoBelow25, minSheetMarginFallback: true }, SFixed6).bitMm, 4, "2-part fallback sheet <2.5mm margin must use Ø4mm even outside auto-from-gap");
+    ensureMeta(twoBelow25, SAuto);
+    assert.equal(twoBelow25.recommendedCutBitMm, 4, "ensureSheetBitMeta must downgrade 2-part sheet <2.5mm margin to Ø4mm");
+
+    const exact25 = {
+      ...twoBelow25,
+      recommendedCutBitMm: 6 as const,
+      minSheetMarginFallback: true,
+      placed: [
+        { part: mkAny("e1", 604.4, 2000), x: -1.51, y: 10, w: 604.4, h: 2000, rotated: false, instanceKey: "e1" },
+        { part: mkAny("e2", 604.4, 2000), x: 608.9, y: 10, w: 604.4, h: 2000, rotated: false, instanceKey: "e2" },
+      ],
+    };
+    assert.equal(resolveSheetCutParams(exact25, SAuto).bitMm, 6, "2-part sheet with 6.01mm gap and >=2.5mm margin stays Ø6mm");
+    console.log("  PASS: any specific sheet with outer margin <2.5mm strictly uses Ø4mm instead of Ø6mm");
+  }
+
+  // 15. Manual 6 -> 4 switch physically tightens part gaps & outer edge margins to fit Ø4mm (4.01mm),
+  //     maximizes X/Y shift slack, keeps tool assignments (محمد T2 / عزات T4), and refreshes offcuts cleanly.
+  {
+    const {
+      measureSheetMinPartGapMm,
+      measureSheetMinEdgeMarginMm,
+      computeSheetShiftSlack,
+      verifySheetConservation,
+    } = await import("../src/lib/nesting");
+    const { createQarnawi20ToolPreset, createIzzat12ToolPreset } = await import("../src/lib/atcTools");
+    const mkP = (id: string, w: number, h: number): Part => ({
+      cabId: id,
+      cabName: id,
+      name: `Panel ${id}`,
+      w,
+      h,
+      qty: 1,
+      material: "mdf",
+      thickness: 18,
+      band: {},
+      holes: [],
+      grooves: [],
+      shape: "rect",
+      outline: [],
+      grain: true,
+      noRotate: true,
+      note: "",
+    });
+    const baseSettingsForProfile = (profileId: string, preset: ReturnType<typeof createQarnawi20ToolPreset>, margin: number) => ({
+      ...S,
+      sheetMargin: margin,
+      bitDiameter: 6,
+      partClearance: 6.01,
+      cncSimulation: {
+        ...S.cncSimulation,
+        cutBitMode: "auto-from-gap" as const,
+      },
+      activeMachineProfileId: profileId,
+      machineProfiles: [preset],
+    });
+    const qarnawiS6 = baseSettingsForProfile("syntec-qarnawi-20", createQarnawi20ToolPreset(), 6.01);
+    const izzatS4Base = baseSettingsForProfile("syntec-izzat-12", createIzzat12ToolPreset(), 4.01);
+
+    // 15a. Multi-part 2x2 grid spaced at 6.01mm gap and 6.01mm outer margin
+    const multi6 = {
+      material: "mdf" as const,
+      thickness: 18,
+      index: 0,
+      sheetW: 1220,
+      sheetH: 2440,
+      recommendedCutBitMm: 6 as const,
+      effectiveGapMm: 6.01,
+      effectiveMarginMm: 6.01,
+      placed: [
+        { part: mkP("a", 500, 900), x: 0, y: 0, w: 500, h: 900, rotated: false, instanceKey: "a" },
+        { part: mkP("b", 500, 900), x: 506.01, y: 0, w: 500, h: 900, rotated: false, instanceKey: "b" },
+        { part: mkP("c", 500, 900), x: 0, y: 906.01, w: 500, h: 900, rotated: false, instanceKey: "c" },
+        { part: mkP("d", 500, 900), x: 506.01, y: 906.01, w: 500, h: 900, rotated: false, instanceKey: "d" },
+      ],
+      offcuts: [{ x: 1012.02, y: 0, w: 195, h: 2420 }],
+      util: 0.6,
+      usedArea: 4 * 500 * 900,
+    };
+    const slackBefore = computeSheetShiftSlack(multi6, qarnawiS6);
+    const flippedQ = applyManualSheetCutBit(multi6, 4, qarnawiS6);
+    assert.equal(flippedQ.ok, true, "Multi-part 6 -> 4 switch must succeed (Qarnawi)");
+    assert.equal(flippedQ.sheet.recommendedCutBitMm, 4);
+    assert.equal(flippedQ.sheet.assignedCutToolNumber, 2, "محمد (Qarnawi) must use T2 for Ø4mm");
+    assert.equal(verifySheetConservation(multi6.placed, flippedQ.sheet.placed), true, "Conservation must hold");
+    const gapQ = measureSheetMinPartGapMm(flippedQ.sheet.placed);
+    const edgeQ = measureSheetMinEdgeMarginMm(flippedQ.sheet, 6.01);
+    const slackAfter = computeSheetShiftSlack(flippedQ.sheet, qarnawiS6);
+    assert.ok(gapQ !== null && gapQ >= 4.00 && gapQ <= 4.05, `Expected physical part gap ~4.01mm after 6->4, got ${gapQ}`);
+    assert.ok(edgeQ !== null && edgeQ >= 6.95 && edgeQ <= 7.10, `Expected outer edge margin to INCREASE from 6.01 -> ~7.01mm after 6->4, got ${edgeQ}`);
+    assert.ok(slackAfter.slackRight > slackBefore.slackRight + 2.5, `Expected right shift slack to grow by >2.5mm (${slackBefore.slackRight} -> ${slackAfter.slackRight})`);
+    assert.ok(slackAfter.slackTop > slackBefore.slackTop + 2.5, `Expected top shift slack to grow by >2.5mm (${slackBefore.slackTop} -> ${slackAfter.slackTop})`);
+    // Verify no offcut overlaps any placed part
+    for (const o of flippedQ.sheet.offcuts) {
+      for (const p of flippedQ.sheet.placed) {
+        const overlaps = o.x < p.x + p.w - 0.01 && o.x + o.w > p.x + 0.01 && o.y < p.y + p.h - 0.01 && o.y + o.h > p.y + 0.01;
+        assert.equal(overlaps, false, "Offcut must not overlap any placed part after 6->4 compaction");
+      }
+    }
+
+    // Same sheet with baseMargin = 4.01 and Izzat profile (T4)
+    const multi6On4Base = {
+      ...multi6,
+      placed: multi6.placed.map((p) => ({ ...p, x: p.x + 2, y: p.y + 2 })),
+    };
+    const flippedI = applyManualSheetCutBit(multi6On4Base, 4, izzatS4Base);
+    assert.equal(flippedI.ok, true);
+    assert.equal(flippedI.sheet.assignedCutToolNumber, 4, "عزات (Izzat) must use T4 for Ø4mm");
+    const gapI = measureSheetMinPartGapMm(flippedI.sheet.placed);
+    const edgeI = measureSheetMinEdgeMarginMm(flippedI.sheet, 4.01);
+    assert.ok(gapI !== null && gapI >= 4.00 && gapI <= 4.05, `Expected physical gap ~4.01mm (4.01 base), got ${gapI}`);
+    assert.ok(edgeI !== null && edgeI >= 6.95 && edgeI <= 7.10, `Expected outer edge to INCREASE from 6.01 -> ~7.01mm (4.01 base), got ${edgeI}`);
+
+    // 15a-exact. User scenario: full 2x3 sheet with Edge X 10.0 / Edge Y 7.0 on Ø6mm ->
+    //            switching to Ø4mm saves 2mm in X (1 gap) and 4mm in Y (2 gaps), so Edge X increases 10 -> 11 and Edge Y increases 7 -> 9!
+    const qarnawiS10 = baseSettingsForProfile("syntec-qarnawi-20", createQarnawi20ToolPreset(), 4.01);
+    const wCol = 596.995; // 10 + 596.995 + 6.01 + 596.995 + 10 = 1220.00
+    const hRow = 804.66;  // 7 + 804.66 + 6.01 + 804.66 + 6.01 + 804.66 + 7 = 2440.00
+    const base4 = 4.01;
+    const x10y7Sheet = {
+      ...multi6,
+      effectiveMarginMm: 4.01,
+      placed: [
+        { part: mkP("g00", wCol, hRow), x: 10 - base4, y: 7 - base4, w: wCol, h: hRow, rotated: false, instanceKey: "g00" },
+        { part: mkP("g10", wCol, hRow), x: 10 + wCol + 6.01 - base4, y: 7 - base4, w: wCol, h: hRow, rotated: false, instanceKey: "g10" },
+        { part: mkP("g01", wCol, hRow), x: 10 - base4, y: 7 + hRow + 6.01 - base4, w: wCol, h: hRow, rotated: false, instanceKey: "g01" },
+        { part: mkP("g11", wCol, hRow), x: 10 + wCol + 6.01 - base4, y: 7 + hRow + 6.01 - base4, w: wCol, h: hRow, rotated: false, instanceKey: "g11" },
+        { part: mkP("g02", wCol, hRow), x: 10 - base4, y: 7 + 2 * (hRow + 6.01) - base4, w: wCol, h: hRow, rotated: false, instanceKey: "g02" },
+        { part: mkP("g12", wCol, hRow), x: 10 + wCol + 6.01 - base4, y: 7 + 2 * (hRow + 6.01) - base4, w: wCol, h: hRow, rotated: false, instanceKey: "g12" },
+      ],
+      offcuts: [],
+    };
+    const beforeXY = computeSheetShiftSlack(x10y7Sheet, qarnawiS10);
+    assert.ok(Math.abs(Math.min(beforeXY.minLeft, beforeXY.minRight) - 10) < 0.05, "Precondition: Edge X = 10");
+    assert.ok(Math.abs(Math.min(beforeXY.minBottom, beforeXY.minTop) - 7) < 0.05, "Precondition: Edge Y = 7");
+    const flippedXY = applyManualSheetCutBit(x10y7Sheet, 4, qarnawiS10);
+    assert.equal(flippedXY.ok, true);
+    const afterXY = computeSheetShiftSlack(flippedXY.sheet, qarnawiS10);
+    const gapXY = measureSheetMinPartGapMm(flippedXY.sheet.placed);
+    const afterEdgeX = Math.min(afterXY.minLeft, afterXY.minRight);
+    const afterEdgeY = Math.min(afterXY.minBottom, afterXY.minTop);
+    assert.ok(gapXY !== null && gapXY >= 4.00 && gapXY <= 4.05, `X10/Y7 sheet 6->4 gap should be ~4.01mm, got ${gapXY}`);
+    assert.ok(afterEdgeX >= 10.9 && afterEdgeX <= 11.1, `Edge X must INCREASE from 10 -> ~11mm (not drop to 4!), got ${afterEdgeX}`);
+    assert.ok(afterEdgeY >= 8.9 && afterEdgeY <= 9.1, `Edge Y must INCREASE from 7 -> ~9mm (not drop to 4!), got ${afterEdgeY}`);
+
+    // 15b. Tight sheet (2x604mm on 1220mm: 2.995mm edge, 6.01mm gap, 2.995mm right) -> gap 4.01mm, Edge X increases ~3.0 -> ~4.0mm!
+    const tight6 = {
+      ...multi6,
+      effectiveMarginMm: 3.0,
+      minSheetMarginFallback: true,
+      placed: [
+        { part: mkP("t1", 604, 2000), x: -3.015, y: 0, w: 604, h: 2000, rotated: false, instanceKey: "t1" },
+        { part: mkP("t2", 604, 2000), x: 606.995, y: 0, w: 604, h: 2000, rotated: false, instanceKey: "t2" },
+      ],
+      offcuts: [],
+    };
+    const flippedTight = applyManualSheetCutBit(tight6, 4, qarnawiS6);
+    assert.equal(flippedTight.ok, true);
+    const gapT = measureSheetMinPartGapMm(flippedTight.sheet.placed);
+    const edgeT = measureSheetMinEdgeMarginMm(flippedTight.sheet, 6.01);
+    const slackT = computeSheetShiftSlack(flippedTight.sheet, qarnawiS6);
+    assert.ok(gapT !== null && gapT >= 4.00 && gapT <= 4.05, `Tight sheet 6->4 gap should be ~4.01mm, got ${gapT}`);
+    assert.ok(edgeT !== null && edgeT >= 3.9 && edgeT <= 4.05, `Tight sheet 6->4 Edge X should INCREASE from ~3.0 -> ~4.0mm, got ${edgeT}`);
+    assert.ok(slackT.minLeft >= 3.9 && slackT.minRight >= 3.9, `Tight sheet 6->4 L/R margins should both be ~4.0mm, got L=${slackT.minLeft} R=${slackT.minRight}`);
+
+    // 15c. 1-part sheet at (6.01, 6.01) keeps its outer edge at (6.01, 6.01) (never drops to 4.01!) while Shift slack grows +2.0mm
+    const single6 = {
+      ...multi6,
+      placed: [{ part: mkP("one", 1000, 2000), x: 0, y: 0, w: 1000, h: 2000, rotated: false, instanceKey: "one" }],
+      offcuts: [],
+    };
+    const singleBefore = computeSheetShiftSlack(single6, qarnawiS6);
+    const flippedOne = applyManualSheetCutBit(single6, 4, qarnawiS6);
+    assert.equal(flippedOne.ok, true);
+    const singleAfter = computeSheetShiftSlack(flippedOne.sheet, qarnawiS6);
+    assert.ok(Math.abs(singleAfter.minLeft - 6.01) < 0.05 && Math.abs(singleAfter.minBottom - 6.01) < 0.05, `1-part 6->4 should preserve (6.01,6.01), got (${singleAfter.minLeft},${singleAfter.minBottom})`);
+    assert.ok(Math.abs((singleAfter.slackRight - singleBefore.slackRight) - 2.0) < 0.05, `1-part right shift slack should grow by +2.0mm, got ${singleBefore.slackRight} -> ${singleAfter.slackRight}`);
+    assert.ok(Math.abs((singleAfter.slackTop - singleBefore.slackTop) - 2.0) < 0.05, `1-part top shift slack should grow by +2.0mm, got ${singleBefore.slackTop} -> ${singleAfter.slackTop}`);
+
+    // 15d. Exempt oversized back (1216mm) stays intact on Ø4mm without error
+    const exemptBack: Part = { ...mkBack("ex2", 1216, 2000), grain: true, noRotate: true };
+    const exemptSheet = {
+      ...multi6,
+      recommendedCutBitMm: 4 as const,
+      placed: [{ part: exemptBack, x: -4.01, y: 0, w: 1216, h: 2000, rotated: false, instanceKey: "ex2" }],
+      offcuts: [],
+    };
+    const flippedExempt = applyManualSheetCutBit(exemptSheet, 4, qarnawiS6);
+    assert.equal(flippedExempt.ok, true);
+    assert.equal(flippedExempt.sheet.placed.length, 1);
+    assert.equal(flippedExempt.sheet.placed[0].x, -4.01, "Exempt oversized back position must remain untouched");
+    console.log("  PASS: manual 6->4 tightens gaps to 4.01mm and uses saved space to INCREASE Edge X / Edge Y (incl. X10/Y7 -> X11/Y9)");
+  }
+
+  console.log("ALL tight-margin back regression tests passed!");
+}
+
+testMinSheetFallback().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
+

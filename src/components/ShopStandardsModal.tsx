@@ -126,9 +126,9 @@ export function ShopStandardsModal({ open, onClose, settings, activeUserName }: 
                   ? `Slide − ${settings.drawerBoxDepthFix} mm`
                   : `Auto (boxDepth = slide − ${settings.drawerBoxDepthFix} mm)`,
             qarnawi:
-              settings.drawerSideLengthMode === "boxDepth"
-                ? `Slide − ${settings.drawerBoxDepthFix} mm`
-                : `Slide + ${settings.drawerSideExtraLengthMm ?? 25} mm`,
+              settings.drawerSideLengthMode === "slidePlusExtra"
+                ? `Slide + ${settings.drawerSideExtraLengthMm ?? 25} mm`
+                : `Slide − ${settings.drawerBoxDepthFix} mm (groove 5.85 mm)`,
           },
         ],
       },

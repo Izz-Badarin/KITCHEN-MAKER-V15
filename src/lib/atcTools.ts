@@ -844,11 +844,19 @@ export function isFlatRouterSlot(t: MachineToolSlot): boolean {
   );
 }
 
-/** Dynamically locate the enabled 4mm flat router slot (e.g. T2 on Qarnawi 20-tool, T4 on Izzat 12-tool). Never hardcode T4. */
+/** Dynamically locate the enabled 4mm flat router slot (T2 on Qarnawi/محمد, T4 on Izzat/عزات). */
 export function findEnabled4mmFlatRouter(profile: MachineToolProfile | undefined): MachineToolSlot | undefined {
   if (!profile) return undefined;
   const candidates = profile.tools.filter((t) => isFlatRouterSlot(t) && Math.abs(t.diameter - 4) <= 0.1);
   if (!candidates.length) return undefined;
+  if (profile.id === QARNAWI_MACHINE_PROFILE_ID) {
+    const t2 = candidates.find((t) => t.toolNumber === 2);
+    if (t2) return t2;
+  }
+  if (profile.id === IZZAT_MACHINE_PROFILE_ID) {
+    const t4 = candidates.find((t) => t.toolNumber === 4);
+    if (t4) return t4;
+  }
   const active = candidates.find((t) => t.toolNumber === profile.activeCutToolNumber);
   if (active) return active;
   return candidates.find((t) => t.toolShape === "slot-drill") ?? candidates[0];

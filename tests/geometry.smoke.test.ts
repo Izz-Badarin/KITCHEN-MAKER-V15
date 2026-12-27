@@ -1578,7 +1578,7 @@ const overrideRoundTrip = (async () => {
   const hbDrawerMdfFronts = hbParts.filter((p) => /drawer front/i.test(p.name) && p.material === "mdf");
   const hbAux = hbParts.filter((p) => /Hidden drawer box aux strip/i.test(p.name));
   check("custom hidden box: 2 vertical inner walls (no top/bottom)", hbWalls.length === 2 && hbWalls.every((w) => w.w === 450 && w.h === 900), `${hbWalls.length}`);
-  check("custom hidden box: 4 auxiliary 50mm × length parts in box material", hbAux.length === 4 && hbAux.every((a) => a.w === 50 && a.h === 900 && a.material === "plywood" && a.thickness === S.bodyThk), `${hbAux.length}`);
+  check("custom hidden box: 2 auxiliary 12mm × length parts in box material", hbAux.length === 2 && hbAux.every((a) => a.w === 12 && a.h === 900 && a.material === "plywood" && a.thickness === S.bodyThk), `${hbAux.length}`);
   check("custom hidden box: zero inner top/bottom parts", !hbParts.some((p) => /Hidden drawer box (top|bottom)/i.test(p.name)));
   check("custom hidden box: auto-generates 4 normal drawer boxes (no hidden -50mm, no MDF fronts)",
     hbDrawerSidesQty === 8 && hbDrawerBacks.length === 4 && hbDrawerFronts.length === 4 && hbDrawerBottoms.length === 4 && hbDrawerMdfFronts.length === 0,
@@ -1607,9 +1607,9 @@ const overrideRoundTrip = (async () => {
     const pWalls = presetParts.filter((p) => p.name.includes("Hidden drawer box side"));
     const pFronts = presetParts.filter((p) => /^Drawer box front\b/i.test(p.name));
     const pMdfFronts = presetParts.filter((p) => /drawer front/i.test(p.name) && p.material === "mdf");
-    check(`hidden box ${preset}×: walls ${expectedLen}mm + 4 aux 50×${expectedLen}mm + ${expectedDrw} normal drawers (no MDF fronts)`,
+    check(`hidden box ${preset}×: walls ${expectedLen}mm + 2 aux 12×${expectedLen}mm + ${expectedDrw} normal drawers (no MDF fronts)`,
       pWalls.length === 2 && pWalls.every((w) => w.h === expectedLen) &&
-      pAux.length === 4 && pAux.every((a) => a.w === 50 && a.h === expectedLen && a.material === "plywood") &&
+      pAux.length === 2 && pAux.every((a) => a.w === 12 && a.h === expectedLen && a.material === "plywood") &&
       pFronts.length === expectedDrw && pMdfFronts.length === 0,
       `walls=${pWalls.map((w) => w.h).join(",")} aux=${pAux.map((a) => `${a.w}x${a.h}`).join(",")} fronts=${pFronts.length} mdf=${pMdfFronts.length}`);
   }
@@ -1667,8 +1667,9 @@ const overrideRoundTrip = (async () => {
       !!ovBack && Math.abs(ovNear - origBackNear) < 1e-6 && Math.abs(ovFarOffset - origBackFarOffset) < 1e-6,
       `axis=${backHoriz ? "x" : "y"} near=${ovNear}/${origBackNear} farOffset=${ovFarOffset}/${origBackFarOffset}`);
 
-    // 1c. Per-method drawer side sizing: محمد القرناوي = slide+25mm (475mm) + 2.5mm/end overhang (480mm groove);
-    // عزات ابو رياش = boxD (443mm) + 450mm ref + 2.5mm/end overhang (455mm groove); slide holes stay unchanged.
+    // 1c. Per-method drawer side sizing: محمد القرناوي = boxD (slide-7mm = 443mm), 5.85mm groove width,
+    // stepped height rule (<250 => -80, >=250 => -100), +3mm/end groove overhang;
+    // عزات ابو رياش = boxD (443mm), global groove width, +3mm/end overhang; slide holes stay unchanged.
     const S_qarnawi: Settings = { ...S, activeMethodId: QARNAWI_METHOD_ID };
     const S_izzat: Settings = { ...S, activeMethodId: IZZAT_METHOD_ID };
     const qParts = allParts([drwCab], S_qarnawi);
@@ -1684,12 +1685,31 @@ const overrideRoundTrip = (async () => {
     const iSideLen = iSide ? (iSideHoriz ? iSide.w : iSide.h) : -1;
     const qBotDepth = qBot ? Math.max(qBot.w, qBot.h) : -1;
     const qBotShort = qBot ? Math.min(qBot.w, qBot.h) : -1;
-    check("محمد القرناوي: drawer side = slide+25mm (475mm) and groove ref = 475mm with 3mm/end overhang",
-      qSideLen === 475 && qSide?.drawerSlideLengthMm === 475 && qSide?.drawerSlideGrooveOverhangMm === 3,
-      `len=${qSideLen} ref=${qSide?.drawerSlideLengthMm} oh=${qSide?.drawerSlideGrooveOverhangMm}`);
-    check("محمد القرناوي: drawer bottom depth matches 475mm drawer side",
-      qBotDepth === 475 || qBotShort === 475,
+    const qGrooveW = qSide?.grooves.find((g) => g.kind !== "slot")?.width ?? -1;
+    check("محمد القرناوي: drawer side = slide-7mm (443mm), groove 5.85mm wide, +3mm/end overhang",
+      qSideLen === 443 && qSide?.drawerSlideLengthMm === 443 && qSide?.drawerSlideGrooveOverhangMm === 3 && Math.abs(qGrooveW - 5.85) < 1e-6,
+      `len=${qSideLen} ref=${qSide?.drawerSlideLengthMm} oh=${qSide?.drawerSlideGrooveOverhangMm} gw=${qGrooveW}`);
+    check("محمد القرناوي: drawer bottom depth matches 443mm drawer side",
+      qBotDepth === 443 || qBotShort === 443,
       `bot=${qBot?.w}x${qBot?.h}`);
+    for (const [fh, expH] of [[200, 120], [210, 130], [250, 150], [260, 160], [300, 200]] as const) {
+      const hCab = makeCabinet("base", 600, 720, 560, `QH-${fh}`);
+      hCab.rows = [{
+        id: "r1",
+        h: 720,
+        columns: [{
+          id: "c1",
+          width: 0,
+          shelves: 0,
+          fixed: false,
+          drawers: [{ id: "d1", frontHeight: fh, hidden: false, slideDepthCm: 45, frontMdf: false, yOffset: 0 }],
+          door: null,
+        }],
+      }];
+      const hs = allParts([hCab], S_qarnawi).find((p) => /^Drawer side\b/i.test(p.name));
+      const hVal = hs ? (hs.drawerSlideAxis === "x" ? hs.h : hs.w) : -1;
+      check(`محمد القرناوي: frontHeight ${fh} -> drawer side height ${expH}`, hVal === expH, `got=${hVal}`);
+    }
     check("عزات ابو رياش: drawer side keeps boxD (443mm), 443mm groove ref, and 3mm/end overhang",
       iSideLen === 443 && iSide?.drawerSlideLengthMm === 443 && iSide?.drawerSlideGrooveOverhangMm === 3,
       `len=${iSideLen} ref=${iSide?.drawerSlideLengthMm} oh=${iSide?.drawerSlideGrooveOverhangMm}`);

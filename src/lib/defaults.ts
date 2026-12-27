@@ -439,6 +439,28 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
           ) {
             return createIzzatEmptyT5Slot();
           }
+          // Workshop standard: محمد (Qarnawi) -> T2 = Ø4mm, T6 = Ø6mm; عزات (Izzat) -> T4 = Ø4mm, T6 = Ø6mm
+          if (
+            profile.id === QARNAWI_MACHINE_PROFILE_ID &&
+            merged.toolNumber === 2 &&
+            (!merged.enabled || merged.kind !== "router" || Math.abs(merged.diameter - 4) > 0.1)
+          ) {
+            return createQarnawi20ToolPreset().tools.find((t) => t.toolNumber === 2) ?? { ...fb, enabled: true, kind: "router" as const, diameter: 4 };
+          }
+          if (
+            profile.id === IZZAT_MACHINE_PROFILE_ID &&
+            merged.toolNumber === 4 &&
+            (!merged.enabled || merged.kind !== "router" || Math.abs(merged.diameter - 4) > 0.1)
+          ) {
+            return createIzzat12ToolPreset().tools.find((t) => t.toolNumber === 4) ?? { ...fb, enabled: true, kind: "router" as const, diameter: 4 };
+          }
+          if (
+            (profile.id === QARNAWI_MACHINE_PROFILE_ID || profile.id === IZZAT_MACHINE_PROFILE_ID) &&
+            merged.toolNumber === 6 &&
+            (!merged.enabled || merged.kind !== "router" || Math.abs(merged.diameter - 6) > 0.1)
+          ) {
+            return createFlat6mmT6Slot();
+          }
           return merged;
         });
         const validControllers = new Set(["grbl", "mach3", "linuxcnc", "syntec-atc", "artcam-atc", "iso-tap"]);

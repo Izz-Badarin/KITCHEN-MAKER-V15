@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { DEFAULT_SETTINGS, defaultPlyId, makeCabinet, migrateSettings } from "../src/lib/defaults";
 import { nestingCsv } from "../src/lib/export";
 import { generateCabinetParts, generatePanelParts } from "../src/lib/model";
-import { applyLargestPartBottomLeftInPlace, grainAxisOnSheet, isToeKickPart, layoutIsValid, nestingPartKey, nestingMaterialGroupKey, nestParts, nestSheetEdgeMargins, NEST_BOTTOM_LEFT_TARGET_MARGIN, NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, placedFeaturePoint, runNesting, type NestRunProgress } from "../src/lib/nesting";
+import { applyLargestPartBottomLeftInPlace, grainAxisOnSheet, isToeKickPart, layoutIsValid, nestingPartKey, nestingMaterialGroupKey, nestParts, nestSheetEdgeMargins, NEST_BOTTOM_LEFT_TARGET_MARGIN, NEST_MIN_EDGE_MARGIN_MM, NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, placedFeaturePoint, runNesting, type NestRunProgress } from "../src/lib/nesting";
 import type { Part, Settings } from "../src/types";
 
 const settings: Settings = {
@@ -266,11 +266,18 @@ const grainFreeRotateCheck = nestParts([{ ...part("Solid panel needing rotation"
 assert.equal(grainFreeRotateCheck.unplaced, 0, "grain-free solid Polyboard part rotates to fit on a 2440×1220 sheet");
 assert.equal(grainFreeRotateCheck.sheets[0]?.placed[0]?.rotated, true, "white solid Polyboard uses grain-free rotations to fit and close sheet gaps");
 for (const sheet of whiteBoardLayout.sheets) {
+  const minEdgeAllowed = sheet.minSheetMarginFallback ? NEST_MIN_EDGE_MARGIN_MM - settings.sheetMargin : 0;
+  const maxXAllowed = sheet.minSheetMarginFallback
+    ? sheet.sheetW - settings.sheetMargin - NEST_MIN_EDGE_MARGIN_MM
+    : sheet.sheetW - settings.sheetMargin - NEST_OTHER_EDGE_CLEARANCE;
+  const maxYAllowed = sheet.minSheetMarginFallback
+    ? sheet.sheetH - settings.sheetMargin - NEST_MIN_EDGE_MARGIN_MM
+    : sheet.sheetH - settings.sheetMargin - NEST_OTHER_EDGE_CLEARANCE;
   for (let i = 0; i < sheet.placed.length; i++) {
     const placed = sheet.placed[i];
-    assert.ok(placed.x >= -0.01, "solid-board rotation stays inside configured left edge margin");
-    assert.ok(placed.x + placed.w <= sheet.sheetW - settings.sheetMargin - NEST_OTHER_EDGE_CLEARANCE + 0.01, "solid-board rotation stays within the far sheet edge");
-    assert.ok(placed.y >= -0.01 && placed.y + placed.h <= sheet.sheetH - settings.sheetMargin - NEST_OTHER_EDGE_CLEARANCE + 0.01, "solid-board rotation stays within sheet height");
+    assert.ok(placed.x >= minEdgeAllowed - 0.01, "solid-board rotation stays inside configured left edge margin");
+    assert.ok(placed.x + placed.w <= maxXAllowed + 0.01, "solid-board rotation stays within the far sheet edge");
+    assert.ok(placed.y >= minEdgeAllowed - 0.01 && placed.y + placed.h <= maxYAllowed + 0.01, "solid-board rotation stays within sheet height");
     for (let j = i + 1; j < sheet.placed.length; j++) {
       const other = sheet.placed[j];
       const gapX = Math.max(other.x - (placed.x + placed.w), placed.x - (other.x + other.w), 0);
@@ -295,7 +302,11 @@ for (const origin of ["bottom-left", "bottom-right", "top-left", "top-right"] as
     const bottom = placed.y + settings.sheetMargin;
     assert.ok(left >= expectedMargins.left, `${origin} ${nestDirection}: X keeps minimum safe edge clearance`);
     assert.ok(bottom >= expectedMargins.bottom, `${origin} ${nestDirection}: Y keeps minimum safe edge clearance`);
-    const minEdgeExpected = Math.max(NEST_OTHER_EDGE_CLEARANCE, settings.sheetMargin, 4.01);
+    const minEdgeExpected = Math.max(
+      NEST_OTHER_EDGE_CLEARANCE,
+      settings.sheetMargin,
+      sheet.recommendedCutBitMm === 6 ? 6.01 : 4.01,
+    );
     assert.ok(Math.abs(left - (minEdgeExpected + 10)) < 0.05,
       `${origin} ${nestDirection}: spacious sheet (>30mm L/R margin) shifts Left (X) to minEdge+10mm (${left})`);
     assert.ok(Math.abs(bottom - (minEdgeExpected + 10)) < 0.05,
@@ -333,7 +344,14 @@ assert.equal(nearSheetLengthGroup.sheets.length, 1, "adaptive 10mm margin never 
 assert.equal(nearSheetLengthGroup.sheets[0]?.placed.length, 2, "both long panels fit on one sheet with configured part clearance");
 const nearPhysicalMinY = Math.min(...nearSheetLengthGroup.sheets[0].placed.map((p) => p.y + settings.sheetMargin));
 const nearPhysicalMaxX = Math.max(...nearSheetLengthGroup.sheets[0].placed.map((p) => p.x + settings.sheetMargin + p.w));
-const nearMinEdgeExpected = Math.max(NEST_OTHER_EDGE_CLEARANCE, settings.sheetMargin, 4.01);
+const nearSheet = nearSheetLengthGroup.sheets[0];
+const nearMinEdgeExpected = nearSheet.minSheetMarginFallback && nearSheet.effectiveMarginMm != null
+  ? nearSheet.effectiveMarginMm
+  : Math.max(
+      NEST_OTHER_EDGE_CLEARANCE,
+      settings.sheetMargin,
+      nearSheet.recommendedCutBitMm === 6 ? 6.01 : 4.01,
+    );
 assert.ok(Math.abs(nearPhysicalMinY - (nearMinEdgeExpected + 10)) < 0.05,
   `unconstrained Y axis shifts +10mm to minEdge+10mm (${nearPhysicalMinY}) even when X length is tight`);
 assert.ok(nearSheetLengthGroup.sheets[0].sheetW - nearPhysicalMaxX >= settings.sheetMargin - 0.01,
@@ -377,7 +395,9 @@ void runNesting(lockedParts, { ...settings, maxSheets: 1 }, () => {}, () => fals
     assert.equal(groups[0]?.sheets.length, 1, "live nesting keeps 2430mm panels on a single sheet");
     const asyncNearSheet = groups[0].sheets[0];
     const asyncNearBitSafe = asyncNearSheet.recommendedCutBitMm ? Number((asyncNearSheet.recommendedCutBitMm + 0.01).toFixed(2)) : 0;
-    const asyncNearMinEdge = Math.max(NEST_OTHER_EDGE_CLEARANCE, asyncNearSheet.effectiveMarginMm ?? settings.sheetMargin, asyncNearBitSafe);
+    const asyncNearMinEdge = asyncNearSheet.minSheetMarginFallback && asyncNearSheet.effectiveMarginMm != null
+      ? asyncNearSheet.effectiveMarginMm
+      : Math.max(NEST_OTHER_EDGE_CLEARANCE, asyncNearSheet.effectiveMarginMm ?? settings.sheetMargin, asyncNearBitSafe);
     const asyncNearMinY = Math.min(...asyncNearSheet.placed.map((p) => p.y + settings.sheetMargin));
     assert.ok(Math.abs(asyncNearMinY - (asyncNearMinEdge + 10)) < 0.05,
       `live nesting shifts Y by +10mm to minEdge+10mm (${asyncNearMinY} vs ${asyncNearMinEdge + 10}) on the unconstrained axis`);
@@ -527,17 +547,23 @@ void runNesting(lockedParts, { ...settings, maxSheets: 1 }, () => {}, () => fals
         assert.equal(mixedGroup.sheets.length, 2, "tight+spacious batch uses exactly 2 sheets");
         const sheetWithSmallPart = mixedGroup.sheets.find((s) => s.placed.some((p) => p.part.name === "Spacious Second"));
         assert.ok(sheetWithSmallPart, "spacious sheet exists in the 2-sheet batch");
-        const stdMinEdge = Math.max(NEST_OTHER_EDGE_CLEARANCE, stdSettings.sheetMargin, 4.01);
-        assert.ok(Math.abs((sheetWithSmallPart.placed[0].x + stdSettings.sheetMargin) - (stdMinEdge + 10)) < 0.05,
+        const sheetExpectedMinEdge = (sh: typeof sheetWithSmallPart) =>
+          sh.minSheetMarginFallback && sh.effectiveMarginMm != null
+            ? sh.effectiveMarginMm
+            : Math.max(NEST_OTHER_EDGE_CLEARANCE, stdSettings.sheetMargin, sh.recommendedCutBitMm === 6 ? 6.01 : 4.01);
+        const smallMinEdge = sheetExpectedMinEdge(sheetWithSmallPart);
+        assert.ok(Math.abs((sheetWithSmallPart.placed[0].x + stdSettings.sheetMargin) - (smallMinEdge + 10)) < 0.05,
           "spacious sheet receives full +10mm Left shift independently of tight sheet");
-        assert.ok(Math.abs((sheetWithSmallPart.placed[0].y + stdSettings.sheetMargin) - (stdMinEdge + 10)) < 0.05,
+        assert.ok(Math.abs((sheetWithSmallPart.placed[0].y + stdSettings.sheetMargin) - (smallMinEdge + 10)) < 0.05,
           "spacious sheet receives full +10mm Bottom shift independently of tight sheet");
 
         // 3. Single-axis tight sheet (1210 x 500 on 1220 x 2440): Bottom gets +10mm, Right keeps >= 4.1mm
         const singleAxisGroup = nestParts([part("Wide Short", 1210, 500)], stdSettings)[0];
         assert.equal(singleAxisGroup.sheets.length, 1, "single-axis tight panel stays on 1 sheet");
-        const saPlaced = singleAxisGroup.sheets[0].placed[0];
-        assert.ok(Math.abs((saPlaced.y + stdSettings.sheetMargin) - (stdMinEdge + 10)) < 0.05,
+        const saSheet = singleAxisGroup.sheets[0];
+        const saPlaced = saSheet.placed[0];
+        const saMinEdge = sheetExpectedMinEdge(saSheet);
+        assert.ok(Math.abs((saPlaced.y + stdSettings.sheetMargin) - (saMinEdge + 10)) < 0.05,
           "unconstrained Bottom edge gets full +10mm shift");
         assert.ok(1220 - (saPlaced.x + stdSettings.sheetMargin + saPlaced.w) >= stdSettings.sheetMargin - 0.01,
           "constrained Right edge preserves >= 4.1mm clearance");
