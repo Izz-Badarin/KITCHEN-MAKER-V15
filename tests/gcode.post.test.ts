@@ -125,7 +125,7 @@ const cncSheet: Sheet = {
   sheetH: 160,
   placed: [
     { part, x: 0, y: 0, w: part.w, h: part.h, rotated: false },
-    { part: { ...part, name: "Panel 2", holes: [], grooves: [] }, x: 150, y: 0, w: part.w, h: part.h, rotated: false },
+    { part: { ...part, name: "Panel 2", holes: [], grooves: [] }, x: 140, y: 0, w: part.w, h: part.h, rotated: false },
     { part, x: 250, y: 35, w: part.h, h: part.w, rotated: true },
   ],
   offcuts: [],
@@ -249,9 +249,11 @@ assert.ok(nestedLeft >= NEST_ORIGIN_EDGE_CLEARANCE, "Nesting offsets Left to 10m
 assert.ok(nestedBottom >= NEST_ORIGIN_EDGE_CLEARANCE, "Nesting offsets Bottom to 10mm when the sheet has room");
 assert.ok(nestedClampSheet.sheetW - originTestSettings.sheetMargin - nestedPart.x - nestedPart.w >= NEST_OTHER_EDGE_CLEARANCE, "the opposite X edge keeps at least 4mm clearance");
 assert.ok(nestedClampSheet.sheetH - originTestSettings.sheetMargin - nestedPart.y - nestedPart.h >= NEST_OTHER_EDGE_CLEARANCE, "the opposite Y edge keeps at least 4mm clearance");
-const expectedOriginOffset = Number((NEST_OTHER_EDGE_CLEARANCE + NEST_SHIFT_HEADROOM_MM).toFixed(2));
-assert.equal(nestedLeft, expectedOriginOffset, "Nesting starts at minEdge + 10mm headroom on Left instead of centering the part");
-assert.equal(nestedBottom, expectedOriginOffset, "Nesting starts at minEdge + 10mm headroom on Bottom instead of centering the part");
+const expectedFarHeadroom = Number((NEST_OTHER_EDGE_CLEARANCE + NEST_SHIFT_HEADROOM_MM).toFixed(2));
+assert.equal(nestedLeft, NEST_ORIGIN_EDGE_CLEARANCE, "Nesting starts at the 10mm target margin on Left instead of centering the part");
+assert.equal(nestedBottom, NEST_ORIGIN_EDGE_CLEARANCE, "Nesting starts at the 10mm target margin on Bottom instead of centering the part");
+assert.ok(nestedClampSheet.sheetW - originTestSettings.sheetMargin - nestedPart.x - nestedPart.w >= expectedFarHeadroom - 0.01, "the opposite X edge reserves +10mm shift headroom");
+assert.ok(nestedClampSheet.sheetH - originTestSettings.sheetMargin - nestedPart.y - nestedPart.h >= expectedFarHeadroom - 0.01, "the opposite Y edge reserves +10mm shift headroom");
 const clampLocations = cncSheetClampHoleLocations(
   nestedClampSheet,
   DEFAULT_SETTINGS.sheetMargin,

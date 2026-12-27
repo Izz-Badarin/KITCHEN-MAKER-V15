@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { DEFAULT_SETTINGS, makeCabinet, migrateSettings } from "../src/lib/defaults";
 import { allPartsMerged, partToggleId } from "../src/lib/model";
-import { canonicalNestableParts, effectiveMaxSheets, isSpareToeKickPart, nestParts, resolveSheetCutParams, runNesting, verifyNestConservation } from "../src/lib/nesting";
+import { canonicalNestableParts, effectiveMaxSheets, isSpareToeKickPart, nestParts, NEST_MIN_EDGE_MARGIN_MM, resolveSheetCutParams, runNesting, verifyNestConservation } from "../src/lib/nesting";
 import { buildDxfFromSheets } from "../src/lib/dxf";
 import { applyJobToolingToProfile, createSyntecE60AtcPreset } from "../src/lib/atcTools";
 import { cncSheetClampHoleLocations, cncSheetPartOrder, generateCncSheetProgram } from "../src/lib/gcode";
@@ -11,10 +11,14 @@ function assertClearanceAndBounds(groups: ReturnType<typeof nestParts>, S: Setti
   for (const g of groups) {
     for (const s of g.sheets) {
       const gap = s.effectiveGapMm ?? (S.partClearance || S.bitDiameter * 1.05);
+      const minEdge = s.minSheetMarginFallback ? NEST_MIN_EDGE_MARGIN_MM : S.sheetMargin;
+      const minRel = minEdge - S.sheetMargin;
+      const maxXRel = s.sheetW - S.sheetMargin - minEdge;
+      const maxYRel = s.sheetH - S.sheetMargin - minEdge;
       for (const p of s.placed) {
         assert.ok(
-          p.x >= -0.05 && p.y >= -0.05 && p.x + p.w <= s.sheetW + 0.05 && p.y + p.h <= s.sheetH + 0.05,
-          `[${label}] Out of bounds on ${g.key} S${s.index}: ${p.part.name} @ (${p.x},${p.y}) ${p.w}x${p.h} in ${s.sheetW}x${s.sheetH}`,
+          p.x >= minRel - 0.05 && p.y >= minRel - 0.05 && p.x + p.w <= maxXRel + 0.05 && p.y + p.h <= maxYRel + 0.05,
+          `[${label}] Out of bounds on ${g.key} S${s.index}: ${p.part.name} @ (${p.x},${p.y}) ${p.w}x${p.h} in ${s.sheetW}x${s.sheetH} (minEdge=${minEdge})`,
         );
       }
       for (let i = 0; i < s.placed.length; i++) {

@@ -66,8 +66,12 @@ const splitBoxRows = splitRowsAcrossBoxes([{ id: "r1", h: 720 }], [360, 360]);
 assert.deepEqual(splitBoxRows.map((row) => ({ h: row.h, box: row.box })), [{ h: 360, box: 0 }, { h: 360, box: 1 }], "split stacks divide a single tall row across the two boxes");
 
 // Independent per-drawer kitchen last-drawer Y-offset rule
-const kStart = DEFAULT_SETTINGS.kitchenHoleYStart ?? 37;
-const kLast = DEFAULT_SETTINGS.kitchenHoleLastOffset ?? 55;
+const kStart = DEFAULT_SETTINGS.kitchenHoleYStart ?? 75;
+const kLast = DEFAULT_SETTINGS.kitchenHoleLastOffset ?? 45;
+assert.equal(kStart, 75, "kitchenHoleYStart default is 75mm");
+assert.equal(kLast, 45, "kitchenHoleLastOffset default is 45mm");
+assert.equal(DEFAULT_SETTINGS.kitchenDrawerBottomYOffset, 34, "kitchenDrawerBottomYOffset default is 34mm");
+assert.equal(DEFAULT_SETTINGS.kitchenDrawerBackYOffset, 80, "kitchenDrawerBackYOffset default is 80mm");
 const kStackDefault = [mkDrawer(180), mkDrawer(180), mkDrawer(240)];
 assert.equal(effectiveDrawerHoleY(kStackDefault[0], kStackDefault, true, 0, DEFAULT_SETTINGS), kStart, "default drawer 0 uses start offset");
 assert.equal(effectiveDrawerHoleY(kStackDefault[1], kStackDefault, true, 1, DEFAULT_SETTINGS), kStart + 180, "default drawer 1 uses start + cumulative height");
@@ -84,5 +88,19 @@ const kStackMixed = [
 assert.equal(effectiveDrawerHoleY(kStackMixed[0], kStackMixed, true, 0, DEFAULT_SETTINGS), kLast, "isLastDrawer=true on drawer 0 uses last-drawer offset");
 assert.equal(effectiveDrawerHoleY(kStackMixed[1], kStackMixed, true, 1, DEFAULT_SETTINGS), kStart + 180, "isLastDrawer=false on drawer 1 stays standard independently");
 assert.equal(effectiveDrawerHoleY(kStackMixed[2], kStackMixed, true, 2, DEFAULT_SETTINGS), 360 + kLast, "undefined drawer 2 still defaults to last-drawer offset independently");
+
+// 760mm example check: 3 × 240mm fronts and 260 + 250 + 250 = 760mm
+const k760Triple240 = [mkDrawer(240), mkDrawer(240), mkDrawer(240)];
+assert.deepEqual(
+  k760Triple240.map((d, i) => effectiveDrawerHoleY(d, k760Triple240, true, i, DEFAULT_SETTINGS)),
+  [75, 315, 525],
+  "3×240mm kitchen stack resolves to [75, 315, 525]mm",
+);
+const k760Full = [mkDrawer(260), mkDrawer(250), mkDrawer(250)];
+assert.deepEqual(
+  k760Full.map((d, i) => effectiveDrawerHoleY(d, k760Full, true, i, DEFAULT_SETTINGS)),
+  [75, 335, 555],
+  "260+250+250 (760mm) kitchen stack resolves to [75, 335, 555]mm",
+);
 
 console.log("PASS edit: manual Y positions, stacked-box add preserves heights, remaining row space, and independent kitchen last-drawer rule");

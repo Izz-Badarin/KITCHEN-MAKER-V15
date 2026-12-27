@@ -2720,7 +2720,7 @@ function ColumnEditor({
                           Start Y
                           <input
                             type="number"
-                            placeholder={`${settings.kitchenHoleYStart ?? 50}`}
+                            placeholder={`${settings.kitchenHoleYStart ?? 75}`}
                             className="inp !w-16 !py-0.5 !px-1.5 !text-[11px] font-mono tabular-nums"
                             value={col.hiddenDrawerBoxYOffset ?? ""}
                             onChange={(e) => {

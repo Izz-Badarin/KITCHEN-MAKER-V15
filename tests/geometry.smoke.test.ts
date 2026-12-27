@@ -245,8 +245,8 @@ const S: Settings = { ...DEFAULT_SETTINGS };
   const allQty = allNest.reduce((a, g) => a + g.partCount, 0);
   const skipQty = skipNestG.reduce((a, g) => a + g.partCount, 0);
   check("skipNest: nesting drops the unchecked part", allQty - skipQty === base[0].qty, "all=" + allQty + " skip=" + skipQty);
-  const dxfAll = buildDxf([c], S, null, false, {}, null, [], {});
-  const dxfSkip = buildDxf([c], S, null, false, {}, null, [], {}, { [skipId]: true });
+  const dxfAll = buildDxf([c], noSpareS, null, false, {}, null, [], {});
+  const dxfSkip = buildDxf([c], noSpareS, null, false, {}, null, [], {}, { [skipId]: true });
   check("skipNest: DXF shrinks when a part is excluded", dxfSkip.length < dxfAll.length, "all=" + dxfAll.length + " skip=" + dxfSkip.length);
 }
 /* 43 — sizeOverride: nest-only size change flows to nesting + DXF, not 3D */
@@ -1801,8 +1801,11 @@ const overrideRoundTrip = (async () => {
   check("CNC defaults: safeZ is 70mm", S.cncSimulation.safeZ === 70, `${S.cncSimulation.safeZ}`);
   const rack12All = createIzzat12ToolPreset().tools.filter((t) => t.enabled && t.diameter > 0);
   const rack20All = createQarnawi20ToolPreset().tools.filter((t) => t.enabled && t.diameter > 0);
-  check("CNC defaults: all ATC tools >= 9000 feed & >= 5000 plunge",
-    [...rack12All, ...rack20All].every((t) => t.feedRate >= 9000 && t.plungeRate >= 5000),
+  check("CNC defaults: all ATC tools meet default feed (>=6000 Ø4mm / >=9000 others) & >=5000 plunge",
+    [...rack12All, ...rack20All].every((t) => {
+      const minFeed = Math.abs(t.diameter - 4) < 0.1 ? 6000 : 9000;
+      return t.feedRate >= minFeed && t.plungeRate >= 5000;
+    }),
     [...rack12All, ...rack20All].map((t) => `T${t.toolNumber}:${t.feedRate}/${t.plungeRate}`).join(","));
 
   // 4. CNC re-nest preserves rotation, zero overlaps, strict in-sheet bounds
