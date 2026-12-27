@@ -221,7 +221,7 @@ check("Qarnawi spare 115mm toe kicks fill leftover plywood space without adding 
   assert.ok((sh.spareKickCount ?? 0) >= 2, "packs multiple parallel 115mm strips into wide remnant");
   const spares = sh.placed.filter((p) => isSpareToeKickPart(p.part));
   assert.equal(spares.length, sh.spareKickCount);
-  assert.ok(spares.every((s) => (SPARE_TOE_KICK_WIDTHS_MM as readonly number[]).includes(Math.min(s.w, s.h))), "every spare width comes from [115,110,100,90,80]");
+  assert.ok(spares.every((s) => (SPARE_TOE_KICK_WIDTHS_MM as readonly number[]).includes(Math.min(s.w, s.h))), "every spare width comes from [115,110,105,100,95,90,85,80,75]");
   assert.ok(spares.some((s) => Math.min(s.w, s.h) === SPARE_TOE_KICK_WIDTH_MM), "starts with largest width 115mm first");
   assert.ok(spares.every((s) => Math.max(s.w, s.h) >= SPARE_TOE_KICK_MIN_LEN_MM));
   const checkRes = evaluateSheetPlacements(sh, qarnawiSettings);
@@ -271,7 +271,7 @@ check("Qarnawi spare 115mm toe kicks fill leftover plywood space without adding 
   const back = fillQarnawiSpareToeKicks(makeGroup("back", 1000, 1180), qarnawiSettings);
   assert.equal(back.sheets[0].placed.length, 1);
 
-  // Non-Qarnawi method (e.g. عزات ابو رياش / standard) also cascades 115 → 110 → 100 → 90 → 80mm
+  // Non-Qarnawi method (e.g. عزات ابو رياش / standard) also cascades 115 → 110 → 105 → 100 → 95 → 90 → 85 → 80 → 75mm
   const otherMethod = fillQarnawiSpareToeKicks(makeGroup("plywood", 1000, 1180), {
     ...qarnawiSettings,
     activeMethodId: "method-izzat-abu-rayash",
@@ -279,7 +279,7 @@ check("Qarnawi spare 115mm toe kicks fill leftover plywood space without adding 
   });
   const otherSpares = otherMethod.sheets[0].placed.filter((p) => isSpareToeKickPart(p.part));
   assert.ok(otherSpares.length >= 2, "non-Qarnawi method fills leftover plywood by default");
-  assert.ok(otherSpares.every((s) => (SPARE_TOE_KICK_WIDTHS_MM as readonly number[]).includes(Math.min(s.w, s.h))), "uses standard 115→80mm cascade for all methods");
+  assert.ok(otherSpares.every((s) => (SPARE_TOE_KICK_WIDTHS_MM as readonly number[]).includes(Math.min(s.w, s.h))), "uses standard 115→75mm cascade for all methods");
   assert.ok(otherSpares.some((s) => Math.min(s.w, s.h) === 115), "starts at largest 115mm for non-Qarnawi methods too");
 
   // Mohammed strictly uses 115mm spare toe kicks even if spareKickWidthMm is set differently
@@ -299,7 +299,8 @@ check("Qarnawi spare 115mm toe kicks fill leftover plywood space without adding 
   });
   const customSpares = customWidth.sheets[0].placed.filter((p) => isSpareToeKickPart(p.part));
   assert.ok(customSpares.length >= 2);
-  assert.ok(customSpares.every((s) => Math.min(s.w, s.h) === 80), "custom spareKickWidthMm overrides default width for Izzat");
+  assert.ok(customSpares.some((s) => Math.min(s.w, s.h) === 80), "custom spareKickWidthMm starts at chosen 80mm width for Izzat");
+  assert.ok(customSpares.every((s) => Math.min(s.w, s.h) <= 80 && (SPARE_TOE_KICK_WIDTHS_MM as readonly number[]).includes(Math.min(s.w, s.h))), "custom spareKickWidthMm caps cascade at 80mm (80, 75)");
 
   // Explicit general Toggle OFF skips for all methods
   const disabledAll = fillQarnawiSpareToeKicks(makeGroup("plywood", 1000, 1180), {
@@ -427,7 +428,7 @@ check("Polygon-aware spare 100mm toe-kick fill tucks strips cleanly into corner 
   const sh = filled.sheets[0];
   const spares = sh.placed.filter((p) => isSpareToeKickPart(p.part));
   assert.ok(spares.length >= 1, "packs spare strips around corner polygon");
-  assert.ok(spares.every((s) => (SPARE_TOE_KICK_WIDTHS_MM as readonly number[]).includes(Math.min(s.w, s.h))), "all spare widths are from [115,110,100,90,80]");
+  assert.ok(spares.every((s) => (SPARE_TOE_KICK_WIDTHS_MM as readonly number[]).includes(Math.min(s.w, s.h))), "all spare widths are from [115,110,105,100,95,90,85,80,75]");
   assert.equal(sh.spareKickWidthMm, Math.max(...spares.map((s) => Math.min(s.w, s.h))), "records widest spare strip width placed on sheet");
   const evalRes = evaluateSheetPlacements(sh, S);
   assert.equal(evalRes.collidingIndices.size, 0, "no spare strip overlaps polygon contour or breaks clearance");
@@ -773,10 +774,10 @@ check("Bulk removal via manualSheetPlacements removes only selected spare toe ki
   assert.equal(after.sheets[0].spareKickCount, spares.length - toDelete.length);
 });
 
-check("Multi-width spare toe kicks cascade 115 → 110 → 100 → 90 → 80mm from large to small", () => {
+check("Multi-width spare toe kicks cascade 115 → 110 → 105 → 100 → 95 → 90 → 85 → 80 → 75mm from large to small", () => {
   assert.deepEqual(
     resolveSpareToeKickWidthsMm({ activeMethodId: "method-izzat-abu-rayash", spareKickWidthMm: undefined }),
-    [115, 110, 100, 90, 80],
+    [115, 110, 105, 100, 95, 90, 85, 80, 75],
   );
   assert.deepEqual(
     resolveSpareToeKickWidthsMm({ activeMethodId: QARNAWI_SPARE_METHOD_ID, spareKickWidthMm: 100 }),
@@ -784,7 +785,7 @@ check("Multi-width spare toe kicks cascade 115 → 110 → 100 → 90 → 80mm f
   );
   assert.deepEqual(
     resolveSpareToeKickWidthsMm({ activeMethodId: "method-izzat-abu-rayash", spareKickWidthMm: 100 }),
-    [100, 90, 80],
+    [100, 95, 90, 85, 80, 75],
   );
   const S = {
     ...DEFAULT_SETTINGS,
@@ -799,7 +800,7 @@ check("Multi-width spare toe kicks cascade 115 → 110 → 100 → 90 → 80mm f
   };
   // Usable 1200x2420. Place a main panel leaving:
   //   · Right pocket: 122mm wide × 2420mm tall → fits 115mm strip!
-  //   · Top pocket:   1072mm wide × 95mm tall → cannot fit 115/110/100, fits 90mm strip!
+  //   · Top pocket:   1072mm wide × 95mm tall → cannot fit 115/110/105/100, fits 95mm strip!
   const mainPanel = mkPart("Main", 1072, 2319, "plywood");
   const grp: NestGroup = {
     key: "plywood::16.5",
@@ -835,8 +836,8 @@ check("Multi-width spare toe kicks cascade 115 → 110 → 100 → 90 → 80mm f
   const spares = filled.sheets[0].placed.filter((p) => isSpareToeKickPart(p.part));
   const widths = spares.map((s) => Math.min(s.w, s.h));
   assert.ok(widths.includes(115), `expected 115mm strip in wide right pocket, got ${widths.join(",")}`);
-  assert.ok(widths.includes(90), `expected 90mm strip in 95mm top pocket, got ${widths.join(",")}`);
-  assert.deepEqual(filled.sheets[0].spareKickWidthsUsed, [115, 90]);
+  assert.ok(widths.includes(95), `expected 95mm strip in 95mm top pocket, got ${widths.join(",")}`);
+  assert.deepEqual(filled.sheets[0].spareKickWidthsUsed, [115, 95]);
   const res = evaluateSheetPlacements(filled.sheets[0], S);
   assert.equal(res.collidingIndices.size, 0, "cascaded strips must not overlap");
   assert.equal(res.outOfBoundsIndices.size, 0, "cascaded strips must remain within sheet bounds");

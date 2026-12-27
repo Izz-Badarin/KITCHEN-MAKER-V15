@@ -6,7 +6,18 @@ import type {
   Settings,
 } from "../types";
 import { bomOrderQty, partMatName, uid } from "./defaults";
-import { evaluateSheetPlacements, type NestGroup, type PlacedPart, type Sheet } from "./nesting";
+import {
+  auditSheetPlacementsDetailed,
+  effectiveRotDeg,
+  evaluateSheetPlacements,
+  isSpareToeKickPart,
+  nestSheetEdgeMargins,
+  resolveSheetCutParams,
+  roundMm2,
+  type NestGroup,
+  type PlacedPart,
+  type Sheet,
+} from "./nesting";
 
 /* ============================================================================
  * 1. One-Action Nesting Drag-to-Swap Helpers
@@ -191,6 +202,325 @@ export function buildSwapPlacementUpdate(
     message: sameSheet
       ? `Swapped ${src.placed.part.name} ↔ ${dst.placed.part.name} on Sheet #${src.sheet.index + 1}.`
       : `Swapped ${src.placed.part.name} (Sht #${src.sheet.index + 1}) ↔ ${dst.placed.part.name} (Sht #${dst.sheet.index + 1}).`,
+  };
+}
+
+export type MoveToSheetResult =
+  | {
+      ok: true;
+      patch: ManualSheetPlacementMap;
+      targetSheetIndex: number;
+      message: string;
+      hasWarning: boolean;
+      warningDetail?: string;
+    }
+  | {
+      ok: false;
+      reason: string;
+    };
+
+/**
+ * Move a nested part from its current sheet to another sheet in the same material
+ * + thickness group, automatically picking the cleanest open non-overlapping slot
+ * (keeping the part's rotation/mirror, or rotating 90° if allowed and needed to fit).
+ */
+export function buildMovePartToSheetUpdate(
+  groups: NestGroup[],
+  sourceInstanceKey: string,
+  targetSheetIndex: number,
+  S: Settings,
+): MoveToSheetResult {
+  if (!sourceInstanceKey) {
+    return { ok: false, reason: "Select a part to move." };
+  }
+  const src = locatePlacedByKey(groups, sourceInstanceKey);
+  if (!src) {
+    return { ok: false, reason: "This part is no longer available in the current layout." };
+  }
+  const dstSheet = src.group.sheets.find((s) => s.index === targetSheetIndex);
+  if (!dstSheet) {
+    return { ok: false, reason: "Target sheet not found in this material group." };
+  }
+  if (dstSheet.index === src.sheet.index) {
+    return { ok: false, reason: `Part is already on Sheet #${dstSheet.index + 1}.` };
+  }
+
+  const baseMargin = Math.max(0, S.sheetMargin ?? 0);
+  const cp = resolveSheetCutParams(dstSheet, S);
+  const gap = Math.max(0, cp.gapMm);
+  const SW = dstSheet.sheetW || S.sheetW;
+  const SH = dstSheet.sheetH || S.sheetH;
+  const clampAxis = src.group.clampAxis ?? (S.nestDirection === "Y" ? "Y" : "X");
+  const origin = S.cncSimulation?.origin ?? "bottom-left";
+  const margins = nestSheetEdgeMargins(baseMargin, gap, origin, clampAxis, cp.bitMm);
+
+  const minX = Math.max(0, margins.left - baseMargin);
+  const minY = Math.max(0, margins.bottom - baseMargin);
+  const maxX = SW - baseMargin - margins.right;
+  const maxY = SH - baseMargin - margins.top;
+
+  const baseDeg = effectiveRotDeg(src.placed);
+  const canRot =
+    !S.grainLock &&
+    !src.placed.part.grain &&
+    (S.ignoreNoRotate === true || !src.placed.part.noRotate);
+  const altDeg = ((baseDeg + 90) % 360) as 0 | 90 | 180 | 270;
+
+  const orientations: { deg: 0 | 90 | 180 | 270; w: number; h: number }[] = [
+    { deg: baseDeg, w: src.placed.w, h: src.placed.h },
+  ];
+  if (canRot && Math.abs(src.placed.w - src.placed.h) > 0.01) {
+    orientations.push({ deg: altDeg, w: src.placed.h, h: src.placed.w });
+  }
+
+  const existing = dstSheet.placed.filter((p) => p.instanceKey !== sourceInstanceKey);
+  const evalParams = {
+    ...S,
+    sheetMargin: baseMargin,
+    partClearance: gap,
+    bitDiameter: cp.bitMm,
+  };
+
+  // Build candidate anchor points (bottom-left + adjacent to every existing part & offcut).
+  const xs = new Set<number>([minX]);
+  const ys = new Set<number>([minY]);
+  for (const p of existing) {
+    xs.add(Math.round((p.x + p.w + gap) * 100) / 100);
+    ys.add(Math.round((p.y + p.h + gap) * 100) / 100);
+    xs.add(Math.round(p.x * 100) / 100);
+    ys.add(Math.round(p.y * 100) / 100);
+  }
+  for (const o of dstSheet.offcuts ?? []) {
+    xs.add(Math.round(o.x * 100) / 100);
+    ys.add(Math.round(o.y * 100) / 100);
+  }
+
+  let best: { x: number; y: number; deg: 0 | 90 | 180 | 270; w: number; h: number; rotated: boolean } | null = null;
+
+  for (const ori of orientations) {
+    const validXs = [...xs].filter((x) => x >= minX - 0.05 && x + ori.w <= maxX + 0.05).sort((a, b) => a - b);
+    const validYs = [...ys].filter((y) => y >= minY - 0.05 && y + ori.h <= maxY + 0.05).sort((a, b) => a - b);
+    for (const cy of validYs) {
+      for (const cx of validXs) {
+        const candPlaced: PlacedPart = {
+          ...src.placed,
+          x: Math.round(cx * 10) / 10,
+          y: Math.round(cy * 10) / 10,
+          w: ori.w,
+          h: ori.h,
+          rotated: ori.deg === 90 || ori.deg === 270,
+          rotDeg: ori.deg,
+        };
+        const ev = evaluateSheetPlacements({ ...dstSheet, placed: [...existing, candPlaced] }, evalParams);
+        if (ev.collidingIndices.size === 0 && ev.outOfBoundsIndices.size === 0) {
+          best = {
+            x: candPlaced.x,
+            y: candPlaced.y,
+            deg: ori.deg,
+            w: ori.w,
+            h: ori.h,
+            rotated: candPlaced.rotated,
+          };
+          break;
+        }
+      }
+      if (best) break;
+    }
+    if (best) break;
+  }
+
+  const chosen = best ?? {
+    x: Math.max(minX, Math.min(Math.max(minX, maxX - src.placed.w), Math.round(src.placed.x * 10) / 10)),
+    y: Math.max(minY, Math.min(Math.max(minY, maxY - src.placed.h), Math.round(src.placed.y * 10) / 10)),
+    deg: baseDeg,
+    w: src.placed.w,
+    h: src.placed.h,
+    rotated: baseDeg === 90 || baseDeg === 270,
+  };
+
+  const patch: ManualSheetPlacementMap = {
+    [sourceInstanceKey]: {
+      sheetIndex: dstSheet.index,
+      x: Math.round(chosen.x * 10) / 10,
+      y: Math.round(chosen.y * 10) / 10,
+      rotated: chosen.rotated,
+      rotDeg: chosen.deg,
+      ...(src.placed.mirrorX ? { mirrorX: true } : {}),
+      ...(src.placed.mirrorY ? { mirrorY: true } : {}),
+    },
+  };
+
+  const rotatedNote = chosen.deg !== baseDeg ? " (rotated 90° to fit)" : "";
+  return {
+    ok: true,
+    patch,
+    targetSheetIndex: dstSheet.index,
+    hasWarning: !best,
+    warningDetail: !best
+      ? "Sheet is tight — nudge, rotate, or swap a part to clear the red highlight."
+      : undefined,
+    message: `Moved ${src.placed.part.name} from Sheet #${src.sheet.index + 1} to Sheet #${dstSheet.index + 1}${rotatedNote}.`,
+  };
+}
+
+export type MergeSpareKicksResult =
+  | {
+      ok: true;
+      patch: ManualSheetPlacementMap;
+      keptKey: string;
+      removedKey: string;
+      mergedW: number;
+      mergedH: number;
+      message: string;
+    }
+  | {
+      ok: false;
+      reason: string;
+    };
+
+/**
+ * Merge two adjacent extra spare toe-kick strips on the same sheet into one
+ * combined strip. Strictly verifies:
+ *   - Both parts are extra spare toe-kick strips (never real cut-list parts)
+ *   - Both are on the same material/thickness group and same sheet
+ *   - They are physically near each other and aligned along one shared edge
+ *   - The merged rectangle does not overlap any other part or exceed sheet bounds
+ */
+export function buildMergeSpareToeKicksUpdate(
+  groups: NestGroup[],
+  keyA: string,
+  keyB: string,
+  S: Settings,
+): MergeSpareKicksResult {
+  if (!keyA || !keyB || keyA === keyB) {
+    return { ok: false, reason: "Select two different extra toe kicks to merge." };
+  }
+  const locA = locatePlacedByKey(groups, keyA);
+  const locB = locatePlacedByKey(groups, keyB);
+  if (!locA || !locB) {
+    return { ok: false, reason: "One of the selected extra toe kicks is no longer available." };
+  }
+  if (!isSpareToeKickPart(locA.placed.part) || !isSpareToeKickPart(locB.placed.part)) {
+    return { ok: false, reason: "Only extra spare toe-kick strips can be merged (real cut-list parts are protected)." };
+  }
+  if (locA.group.key !== locB.group.key || locA.sheet.index !== locB.sheet.index) {
+    return { ok: false, reason: "Both extra toe kicks must be on the same sheet to merge." };
+  }
+
+  const sheet = locA.sheet;
+  const a = locA.placed;
+  const b = locB.placed;
+  const cp = resolveSheetCutParams(sheet, S);
+  const maxNearGap = Math.max(cp.gapMm * 2 + 2, 15);
+  const alignTol = 15;
+
+  const gapX = Math.max(0, b.x - (a.x + a.w), a.x - (b.x + b.w));
+  const gapY = Math.max(0, b.y - (a.y + a.h), a.y - (b.y + b.h));
+  const overlapX = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+  const overlapY = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+
+  const nearInX =
+    gapX <= maxNearGap + 0.05 &&
+    overlapY >= 0.5 * Math.min(a.h, b.h) &&
+    Math.abs(a.y - b.y) <= alignTol &&
+    Math.abs((a.y + a.h) - (b.y + b.h)) <= alignTol;
+
+  const nearInY =
+    gapY <= maxNearGap + 0.05 &&
+    overlapX >= 0.5 * Math.min(a.w, b.w) &&
+    Math.abs(a.x - b.x) <= alignTol &&
+    Math.abs((a.x + a.w) - (b.x + b.w)) <= alignTol;
+
+  if (!nearInX && !nearInY) {
+    const distMm = Math.round(Math.hypot(gapX, gapY));
+    return {
+      ok: false,
+      reason: `These extra toe kicks are not close enough or aligned to merge (${distMm}mm apart, max ${Math.round(maxNearGap)}mm). Move them beside each other first.`,
+    };
+  }
+
+  const minX = roundMm2(Math.min(a.x, b.x));
+  const minY = roundMm2(Math.min(a.y, b.y));
+  const maxX = roundMm2(Math.max(a.x + a.w, b.x + b.w));
+  const maxY = roundMm2(Math.max(a.y + a.h, b.y + b.h));
+  const mergedW = roundMm2(maxX - minX);
+  const mergedH = roundMm2(maxY - minY);
+  const shortDim = Math.round(Math.min(mergedW, mergedH));
+  const longDim = Math.round(Math.max(mergedW, mergedH));
+  const mergedName = `Toe Kick Spare ${shortDim}×${longDim}`;
+
+  const mergedPlaced: PlacedPart = {
+    ...a,
+    part: {
+      ...a.part,
+      name: mergedName,
+      w: mergedW,
+      h: mergedH,
+    },
+    x: minX,
+    y: minY,
+    w: mergedW,
+    h: mergedH,
+    rotated: false,
+    rotDeg: 0,
+    mirrorX: false,
+    mirrorY: false,
+  };
+
+  const others = sheet.placed.filter((p) => p.instanceKey !== keyA && p.instanceKey !== keyB);
+  const baseMargin = Math.max(0, S.sheetMargin ?? 0);
+  const auditRes = auditSheetPlacementsDetailed(
+    { ...sheet, placed: [...others, mergedPlaced] },
+    {
+      margin: baseMargin,
+      clearance: cp.gapMm,
+      origin: S.cncSimulation?.origin ?? "bottom-left",
+      clampAxis: locA.group.clampAxis ?? (S.nestDirection === "Y" ? "Y" : "X"),
+      bitDiameter: cp.bitMm,
+    },
+  );
+  const mergedIdx = others.length;
+  const collidesOther = auditRes.collidingIndices.has(mergedIdx);
+  const mergedOutOfBounds = auditRes.outOfBoundsIndices.has(mergedIdx);
+  if (collidesOther || mergedOutOfBounds) {
+    return {
+      ok: false,
+      reason: collidesOther
+        ? "Cannot merge — another part lies between these strips or too close to the merged strip."
+        : "Cannot merge — the merged strip would exceed safe sheet bounds.",
+    };
+  }
+
+  const patch: ManualSheetPlacementMap = {
+    [keyA]: {
+      sheetIndex: sheet.index,
+      x: minX,
+      y: minY,
+      rotated: false,
+      rotDeg: 0,
+      mirrorX: false,
+      mirrorY: false,
+      overrideW: mergedW,
+      overrideH: mergedH,
+      overrideName: mergedName,
+    },
+    [keyB]: {
+      sheetIndex: sheet.index,
+      x: b.x,
+      y: b.y,
+      rotated: b.rotated,
+      removed: true,
+    },
+  };
+
+  return {
+    ok: true,
+    patch,
+    keptKey: keyA,
+    removedKey: keyB,
+    mergedW,
+    mergedH,
+    message: `Merged 2 extra toe kicks into one ${shortDim}×${longDim} mm strip on Sheet #${sheet.index + 1}.`,
   };
 }
 

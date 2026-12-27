@@ -287,6 +287,7 @@ export type SheetBitDecisionReason =
   | "sheet-repack-6mm"
   | "kept-4mm"
   | "kept-4mm-tool-invalid"
+  | "tight-back-3mm"
   | "manual-override"
   | "manual-measured";
 
@@ -313,19 +314,21 @@ export interface Sheet {
   /** Distinct spare toe-kick strip widths placed on this sheet (largest first). */
   spareKickWidthsUsed?: number[];
   strategy: string;
-  /** Auto-selected outer profile bit diameter for THIS sheet (4 or 6 mm). */
-  recommendedCutBitMm?: 4 | 6;
-  /** Actual verified part-to-part clearance gap on THIS sheet (mm, e.g. 4.01 or 6.01). */
+  /** Auto-selected outer profile bit diameter for THIS sheet (3, 4, or 6 mm). */
+  recommendedCutBitMm?: 3 | 4 | 6;
+  /** Actual verified part-to-part clearance gap on THIS sheet (mm, e.g. 3.00, 4.01, or 6.01). */
   effectiveGapMm?: number;
-  /** Actual guaranteed outer edge margin on THIS sheet (mm, e.g. 6.01, 4.01, or 10). */
+  /** Actual guaranteed outer edge margin on THIS sheet (mm, e.g. 0.5, 4.01, 6.01, or 10). */
   effectiveMarginMm?: number;
   /** Whether +10mm shift headroom is preserved on X and/or Y. */
   headroomX?: boolean;
   headroomY?: boolean;
-  /** Reason explaining why this sheet received 6mm or 4mm. */
+  /** Reason explaining why this sheet received 3mm, 4mm, or 6mm. */
   bitDecisionReason?: SheetBitDecisionReason;
   /** True when a single cabinet back fits raw sheet bounds but violates configured edge margins. */
   tightMarginBack?: boolean;
+  /** True when two back/veneer panels are paired tightly (3mm gap + 0.5mm X/Y margin on Izzat T1 Ø3mm, or 4mm gap + 0mm margin on Ø4mm). */
+  zeroMarginBackPair?: boolean;
   /** True when outer edge margin was relaxed down to >=2.5mm (still strictly >=2.5mm on all 4 sides) to avoid an extra sheet or rescue unplaced parts. */
   minSheetMarginFallback?: boolean;
   /** Ordered unique cabinet group names present on this sheet (e.g. ["Group 1", "Group 2"]). */
@@ -456,8 +459,19 @@ export function resolveSheetCutParams(sheet: Sheet | null | undefined, S: Settin
   const sheetRealMargin = sheet ? measureSheetMinEdgeMarginMm(sheet, baseMargin) : null;
   const sheetHasExemptBack = sheet ? sheetHasExemptBackBelowMin(sheet, baseMargin) : false;
   const sheetBelowMin25 = sheetHasExemptBack || (sheetRealMargin !== null && sheetRealMargin < NEST_MIN_EDGE_MARGIN_MM - 0.001);
+  if (sheet?.zeroMarginBackPair && sheet.recommendedCutBitMm === 3) {
+    return {
+      bitMm: 3,
+      gapMm: sheet.effectiveGapMm ?? EXACT_BACK_PAIR_3MM_GAP,
+      marginMm: sheet.effectiveMarginMm ?? TIGHT_BACK_3MM_MARGIN_MM,
+      headroomX: Boolean(sheet.headroomX),
+      headroomY: Boolean(sheet.headroomY),
+      reason: sheet.bitDecisionReason ?? "tight-back-3mm",
+      isAutoBit: true,
+    };
+  }
   if (mode === "auto-from-gap" && sheet) {
-    const hasTag = sheet.recommendedCutBitMm === 4 || sheet.recommendedCutBitMm === 6;
+    const hasTag = sheet.recommendedCutBitMm === 3 || sheet.recommendedCutBitMm === 4 || sheet.recommendedCutBitMm === 6;
     const realGap = sheet.placed.length >= 2 ? measureSheetMinPartGapMm(sheet.placed) : null;
     const realMargin = sheetRealMargin;
     const hasExemptBack = sheetHasExemptBack;
@@ -542,7 +556,7 @@ export function resolveSheetCutParams(sheet: Sheet | null | undefined, S: Settin
   if (sheet && sheetBelowMin25 && baseBit > 4) {
     return {
       bitMm: 4,
-      gapMm: Math.min(baseGap, SMART_BIT_4_GAP),
+      gapMm: sheet.zeroMarginBackPair ? 4 : Math.min(baseGap, SMART_BIT_4_GAP),
       marginMm: Math.max(0, sheetRealMargin ?? 0),
       headroomX: Boolean(sheet.headroomX),
       headroomY: Boolean(sheet.headroomY),
@@ -573,6 +587,8 @@ export function formatSheetBitReason(reason: SheetBitDecisionReason | undefined)
       return "Kept 4mm (tight sheet — 6.01mm would not fit)";
     case "kept-4mm-tool-invalid":
       return "Kept 4mm (Ø6mm tool missing, disabled, or failed validation)";
+    case "tight-back-3mm":
+      return "Tight veneer back sheet — T1 Ø3mm (3mm gap, 0.5mm X/Y margin) to save a sheet";
     case "manual-override":
       return "Manually assigned cutter for this sheet";
     case "manual-measured":
@@ -1548,7 +1564,7 @@ function refineSheetRemnants(
     });
     const isLastSheet = si === sheets.length - 1;
     const spareRoom = SW * SH - sheet.usedArea;
-    const optimizeStrips = enableStripBonus && spareRoom >= 80 * SPARE_TOE_KICK_MIN_LEN_MM;
+    const optimizeStrips = enableStripBonus && spareRoom >= 75 * SPARE_TOE_KICK_MIN_LEN_MM;
     const baseOffcut = sheet.offcuts.reduce((area, offcut) => Math.max(area, offcut.w * offcut.h), 0);
     const baseStripArea = optimizeStrips
       ? estimateStripBandArea(sheet.placed, SW, SH, clr, allowRot)
@@ -4216,6 +4232,7 @@ export function nestParts(parts: Part[], S: Settings): NestGroup[] {
         g = tryMinimizeSheetCountWithFloor(g, rawItems, key, dims, S, baseMargin);
       }
     }
+    g = tryZeroMarginBackPairFallback(g, rawItems, key, dims, S, baseMargin);
     optimizeGroupPolygonInterlock(g, S);
     g = fillQarnawiSpareToeKicks(g, S);
     g.sheets.forEach((s) => normalizeSheetDrawerGrooves(s, S.nestFrom));
@@ -4242,15 +4259,15 @@ export function nestParts(parts: Part[], S: Settings): NestGroup[] {
 export const QARNAWI_SPARE_METHOD_ID = "method-mohammad-qarnawi";
 export const SPARE_TOE_KICK_DEFAULT_WIDTH_MM = 100;
 export const SPARE_TOE_KICK_WIDTH_MM = 115;
-export const SPARE_TOE_KICK_WIDTHS_MM = [115, 110, 100, 90, 80] as const;
+export const SPARE_TOE_KICK_WIDTHS_MM = [115, 110, 105, 100, 95, 90, 85, 80, 75] as const;
 export const SPARE_TOE_KICK_MIN_LEN_MM = 400;
 
 /**
  * Descending width cascade for extra toe-kick remnant filling.
- *   · Default (no custom max set): [115, 110, 100, 90, 80] for ALL users.
+ *   · Default (no custom max set): [115, 110, 105, 100, 95, 90, 85, 80, 75] for ALL users.
  *   · Explicit custom max (Settings → spareKickWidthMm): starts at the chosen
- *     width and steps down through smaller standard sizes (e.g. 100 → 100, 90, 80;
- *     80 → 80).
+ *     width and steps down through smaller standard sizes (e.g. 100 → 100, 95, 90, 85, 80, 75;
+ *     75 → 75).
  */
 export function resolveSpareToeKickWidthsMm(
   S: Pick<Settings, "activeMethodId" | "spareKickWidthMm">,
@@ -4679,7 +4696,7 @@ export function fillQarnawiSpareToeKicks(group: NestGroup, S: Settings): NestGro
         }
       } else {
         // Best-fit width & orientation selection per open pocket:
-        // tests every width in [115, 110, 100, 90, 80] and picks full parallel packs
+        // tests every width in [115, 110, 105, 100, 95, 90, 85, 80, 75] and picks full parallel packs
         // that maximize actual filled strip area instead of stranding dead gaps.
         const freeRects = buildBaseFreeRects(localPlaced, smallestW);
         for (let guard = 0; guard < 300 && freeRects.length > 0; guard++) {
@@ -5353,6 +5370,8 @@ export function alignSheetsAfterNest(sheets: Sheet[], S: Settings) {
   for (let i = 0; i < sheets.length; i++) {
     const sheet = sheets[i];
     if (!sheet.placed.length) continue;
+    // Keep tight T1 Ø3mm veneer back sheets pinned exactly at their 0.5mm X/Y margins.
+    if (sheet.zeroMarginBackPair && sheet.recommendedCutBitMm === 3) continue;
     const W = sheet.sheetW || S.sheetW;
     const H = sheet.sheetH || S.sheetH;
     const baseMargin = S.sheetMargin ?? 0;
@@ -5419,7 +5438,7 @@ function getActiveProfileFromSettings(S: Settings) {
 
 export function resolveActiveProfileCutTool(
   S: Settings,
-  targetBitMm: 4 | 6,
+  targetBitMm: 3 | 4 | 6,
   material?: PartMaterial,
   thicknessMm?: number,
 ): { valid: boolean; toolNumber?: number; diameter?: number; feedRate?: number; plungeRate?: number; maxStepDown?: number; reason?: string } {
@@ -5449,6 +5468,13 @@ export function resolveActiveProfileCutTool(
   });
   const compatible = (() => {
     if (!compatibleList.length) return undefined;
+    if (targetBitMm === 3) {
+      return (
+        compatibleList.find((t) => t.toolNumber === 1) ??
+        compatibleList.find((t) => t.toolShape === "end-mill" || t.toolShape === "slot-drill") ??
+        compatibleList[0]
+      );
+    }
     if (targetBitMm === 4) {
       if (active.id === QARNAWI_MACHINE_PROFILE_ID) {
         const t2 = compatibleList.find((t) => t.toolNumber === 2);
@@ -5533,10 +5559,10 @@ export function computeSheetLayoutHash(sheet: Sheet): string {
 }
 
 /** Estimates single-sheet cutting time (seconds) from perimeter length, pass count, plunges, and rapids. */
-export function estimateSheetCutTimeSec(sheet: Sheet, bitMm: 4 | 6, S: Settings): number {
+export function estimateSheetCutTimeSec(sheet: Sheet, bitMm: 3 | 4 | 6, S: Settings): number {
   const resolved = resolveActiveProfileCutTool(S, bitMm, sheet.material, sheet.thickness);
-  const feedMmMin = resolved.feedRate ?? (bitMm === 6 ? 10000 : 9000);
-  const plungeMmMin = resolved.plungeRate ?? 4500;
+  const feedMmMin = resolved.feedRate ?? (bitMm === 6 ? 10000 : bitMm === 3 ? 6000 : 9000);
+  const plungeMmMin = resolved.plungeRate ?? (bitMm === 3 ? 6000 : 4500);
   const maxStepDown = resolved.maxStepDown ?? Math.max(4, sheet.thickness / (bitMm === 6 ? 2 : 3));
   const passes = Math.max(1, Math.ceil((sheet.thickness || 18) / Math.max(1, maxStepDown)));
   const rapidMmMin = 24000;
@@ -6029,7 +6055,7 @@ function measurePlacedHeadroom(
 function stampSheetBitMeta(
   sheet: Sheet,
   baseMargin: number,
-  bitMm: 4 | 6,
+  bitMm: 3 | 4 | 6,
   gapMm: number,
   marginMm: number,
   reason: SheetBitDecisionReason,
@@ -6067,19 +6093,29 @@ export function ensureSheetBitMeta(sheet: Sheet, S: Settings): void {
   if (sheet.recommendedCutBitMm === 6) {
     reverifySheetBitAfterPostPasses(sheet, S);
   }
-  if (sheet.recommendedCutBitMm === 4 || sheet.recommendedCutBitMm === 6) {
+  if (sheet.recommendedCutBitMm === 3 || sheet.recommendedCutBitMm === 4 || sheet.recommendedCutBitMm === 6) {
     const effMargin = sheet.effectiveMarginMm ?? baseMargin;
     const { headroomX, headroomY } = measurePlacedHeadroom(sheet.placed, W, H, baseMargin, effMargin);
     sheet.headroomX = headroomX;
     sheet.headroomY = headroomY;
     if (sheet.effectiveGapMm == null) {
-      sheet.effectiveGapMm = sheet.recommendedCutBitMm === 6 ? SMART_BIT_6_GAP : SMART_BIT_4_GAP;
+      sheet.effectiveGapMm =
+        sheet.recommendedCutBitMm === 6
+          ? SMART_BIT_6_GAP
+          : sheet.recommendedCutBitMm === 3
+            ? EXACT_BACK_PAIR_3MM_GAP
+            : SMART_BIT_4_GAP;
     }
     if (sheet.effectiveMarginMm == null) {
-      sheet.effectiveMarginMm = Number(baseMargin.toFixed(2));
+      sheet.effectiveMarginMm = Number((sheet.recommendedCutBitMm === 3 ? TIGHT_BACK_3MM_MARGIN_MM : baseMargin).toFixed(2));
     }
     if (!sheet.bitDecisionReason) {
-      sheet.bitDecisionReason = sheet.recommendedCutBitMm === 6 ? "group-6mm" : "kept-4mm";
+      sheet.bitDecisionReason =
+        sheet.recommendedCutBitMm === 6
+          ? "group-6mm"
+          : sheet.recommendedCutBitMm === 3
+            ? "tight-back-3mm"
+            : "kept-4mm";
     }
     const resolved = resolveActiveProfileCutTool(S, sheet.recommendedCutBitMm, sheet.material, sheet.thickness);
     if (resolved.valid) {
@@ -6517,6 +6553,275 @@ function tryTightBackCrossAxisFallback(
     },
     S,
   );
+}
+
+/** Exact Ø4mm bit kerf gap for paired zero-margin back/veneer sheets (e.g. 608 + 4 + 608 = 1220mm). */
+const EXACT_BACK_PAIR_4MM_GAP = 4.0;
+/** Exact Ø3mm T1 bit kerf gap for paired tight back/veneer sheets on Izzat (0.5 + 608 + 3 + 608 + 0.5 = 1220mm). */
+const EXACT_BACK_PAIR_3MM_GAP = 3.0;
+/** Outer X/Y edge margin (mm) kept around tight T1 Ø3mm veneer back sheets. */
+const TIGHT_BACK_3MM_MARGIN_MM = 0.5;
+
+/**
+ * For back/veneer sheets (`material === "back"`), tries pairing two back panels tightly
+ * whenever normal >=2.5mm Ø4mm margins cannot fit them together (e.g. 2×608mm on a 1220mm sheet).
+ * Uses Izzat's T1 Ø3mm router (3.0mm gap + 0.5mm X/Y margin) when available; otherwise falls back
+ * to the existing Ø4mm 4.0mm-gap / 0mm-margin pairing.
+ * Returns the improved group ONLY when it strictly reduces unplaced count or sheet count.
+ */
+function tryZeroMarginBackPairFallback(
+  current: NestGroup,
+  rawItems: Item[],
+  key: string,
+  dims: { w: number; h: number },
+  S: Settings,
+  baseMargin: number,
+): NestGroup {
+  const [mat, thkStr, mid] = key.split("@");
+  if (mat !== "back") return current;
+  if (current.sheets.length < 2 && current.unplaced === 0) return current;
+  const thk = parseFloat(thkStr);
+  const t3Tool = resolveActiveProfileCutTool(S, 3, "back", thk);
+  const useT1Back3mm = t3Tool.valid && t3Tool.toolNumber === 1;
+  const pairBitMm: 3 | 4 = useT1Back3mm ? 3 : 4;
+  const pairGapMm = useT1Back3mm ? EXACT_BACK_PAIR_3MM_GAP : EXACT_BACK_PAIR_4MM_GAP;
+  const pairEdgeMarginMm = useT1Back3mm ? TIGHT_BACK_3MM_MARGIN_MM : 0;
+  const strategyName = useT1Back3mm ? "tight-back-zero-margin-3mm" : "tight-back-zero-margin-4mm";
+
+  if (!useT1Back3mm) {
+    const canUse4mm =
+      Number(S.bitDiameter || 4) <= 4 ||
+      resolveActiveProfileCutTool(S, 4, "back", thk).valid;
+    if (!canUse4mm) return current;
+  }
+
+  const backIndices: number[] = [];
+  for (let i = 0; i < rawItems.length; i++) {
+    if (isBackPanelPart(rawItems[i].part)) backIndices.push(i);
+  }
+  if (backIndices.length < 2) return current;
+
+  const rawW = dims.w;
+  const rawH = dims.h;
+  const rawArea = Math.max(1, rawW * rawH);
+  const minNormalFitGap = SMART_BIT_4_GAP;
+  const minNormalMargin = NEST_MIN_EDGE_MARGIN_MM;
+
+  type Ori = { idx: number; span: number; cross: number; rot: boolean };
+  type BackPair = { a: Ori; b: Ori; rowCross: number; gapUsed: number };
+
+  const buildForAxis = (axis: "x" | "y"): NestGroup | null => {
+    const rawSpan = axis === "x" ? rawW : rawH;
+    const rawCross = axis === "x" ? rawH : rawW;
+    const normalThreshold = rawSpan - 2 * minNormalMargin;
+
+    const usableSpan = rawSpan - 2 * pairEdgeMarginMm;
+    const usableCross = rawCross - 2 * pairEdgeMarginMm;
+
+    const getOris = (idx: number): Ori[] => {
+      const it = rawItems[idx];
+      const out: Ori[] = [];
+      const nSpan = axis === "x" ? it.w : it.h;
+      const nCross = axis === "x" ? it.h : it.w;
+      if (nSpan <= usableSpan + 0.01 && nCross <= usableCross + 0.01) {
+        out.push({ idx, span: nSpan, cross: nCross, rot: false });
+      }
+      const canRot = !S.grainLock && it.canRotate && Math.abs(it.w - it.h) > 0.01;
+      if (canRot && nCross <= usableSpan + 0.01 && nSpan <= usableCross + 0.01) {
+        out.push({ idx, span: nCross, cross: nSpan, rot: true });
+      }
+      return out;
+    };
+
+    const used = new Set<number>();
+    const pairs: BackPair[] = [];
+
+    // Greedily pick best tight zero-margin pairs (highest span fill, then closest cross lengths).
+    while (true) {
+      let bestPair: BackPair | null = null;
+      let bestScore = -Infinity;
+      for (let ii = 0; ii < backIndices.length; ii++) {
+        const idxA = backIndices[ii];
+        if (used.has(idxA)) continue;
+        const orisA = getOris(idxA);
+        if (!orisA.length) continue;
+        for (let jj = ii + 1; jj < backIndices.length; jj++) {
+          const idxB = backIndices[jj];
+          if (used.has(idxB)) continue;
+          const orisB = getOris(idxB);
+          if (!orisB.length) continue;
+          for (const oa of orisA) {
+            for (const ob of orisB) {
+              const spanSum = oa.span + ob.span;
+              // Must fit with pairGapMm gap and pairEdgeMarginMm X/Y edge margin...
+              if (spanSum + pairGapMm > usableSpan + 0.01) continue;
+              // ...and NOT already fit inside normal >=2.5mm margins + 4.01mm gap.
+              if (spanSum + minNormalFitGap <= normalThreshold + 0.01) continue;
+              const gapUsed = usableSpan - spanSum;
+              const rowCross = Math.max(oa.cross, ob.cross);
+              const crossDiff = Math.abs(oa.cross - ob.cross);
+              const score = spanSum * 10 - crossDiff * 2 + rowCross * 0.05;
+              if (score > bestScore) {
+                bestScore = score;
+                bestPair = { a: oa, b: ob, rowCross, gapUsed };
+              }
+            }
+          }
+        }
+      }
+      if (!bestPair) break;
+      used.add(bestPair.a.idx);
+      used.add(bestPair.b.idx);
+      pairs.push(bestPair);
+    }
+
+    if (pairs.length === 0) return null;
+
+    // Pack pair rows tightly along the cross axis (largest rowCross first, First-Fit Decreasing).
+    pairs.sort((p1, p2) => p2.rowCross - p1.rowCross);
+    const bins: { rows: BackPair[]; usedCross: number }[] = [];
+    for (const pair of pairs) {
+      let placed = false;
+      for (const bin of bins) {
+        const nextUsed = bin.usedCross + pairGapMm + pair.rowCross;
+        if (nextUsed <= usableCross + 0.01) {
+          bin.rows.push(pair);
+          bin.usedCross = nextUsed;
+          placed = true;
+          break;
+        }
+      }
+      if (!placed) {
+        bins.push({ rows: [pair], usedCross: pair.rowCross });
+      }
+    }
+
+    const pairSheets: Sheet[] = bins.map((bin, bi) => {
+      const placed: PlacedPart[] = [];
+      let usedArea = 0;
+      const spareCross = Math.max(0, usableCross - bin.usedCross);
+      // Keep tight T1 Ø3mm sheets anchored at exact 0.5mm X/Y margin; center Ø4mm sheets when slack permits.
+      let cursorCross = useT1Back3mm ? pairEdgeMarginMm : roundMm2(pairEdgeMarginMm + spareCross / 2);
+      for (const row of bin.rows) {
+        const itA = rawItems[row.a.idx];
+        const itB = rawItems[row.b.idx];
+        const wA = axis === "x" ? row.a.span : row.a.cross;
+        const hA = axis === "x" ? row.a.cross : row.a.span;
+        const wB = axis === "x" ? row.b.span : row.b.cross;
+        const hB = axis === "x" ? row.b.cross : row.b.span;
+
+        const rawStartA = pairEdgeMarginMm;
+        const rawStartB = roundMm2(rawSpan - pairEdgeMarginMm - row.b.span);
+        const rawXA = axis === "x" ? rawStartA : cursorCross;
+        const rawYA = axis === "x" ? cursorCross : rawStartA;
+        const rawXB = axis === "x" ? rawStartB : cursorCross;
+        const rawYB = axis === "x" ? cursorCross : rawStartB;
+
+        placed.push({
+          part: itA.part,
+          x: roundMm2(rawXA - baseMargin),
+          y: roundMm2(rawYA - baseMargin),
+          w: wA,
+          h: hA,
+          rotated: Boolean(itA.baseRotated) !== row.a.rot,
+        });
+        placed.push({
+          part: itB.part,
+          x: roundMm2(rawXB - baseMargin),
+          y: roundMm2(rawYB - baseMargin),
+          w: wB,
+          h: hB,
+          rotated: Boolean(itB.baseRotated) !== row.b.rot,
+        });
+        usedArea += wA * hA + wB * hB;
+        cursorCross = roundMm2(cursorCross + row.rowCross + pairGapMm);
+      }
+      const effGap = Number(
+        Math.max(pairGapMm, measureSheetMinPartGapMm(placed) ?? pairGapMm).toFixed(2),
+      );
+      const sObj: Sheet = {
+        index: bi,
+        key,
+        material: "back",
+        matId: mid && mid !== "def" ? mid : null,
+        thickness: thk,
+        sheetW: rawW,
+        sheetH: rawH,
+        placed,
+        offcuts: [],
+        util: Math.min(1, usedArea / rawArea),
+        usedArea,
+        strategy: strategyName,
+        tightMarginBack: true,
+        zeroMarginBackPair: true,
+        recommendedCutBitMm: pairBitMm,
+        effectiveGapMm: effGap,
+        effectiveMarginMm: pairEdgeMarginMm,
+        bitDecisionReason: useT1Back3mm ? "tight-back-3mm" : "kept-4mm",
+        ...(useT1Back3mm
+          ? {
+              assignedCutToolNumber: t3Tool.toolNumber ?? 1,
+              assignedToolDiameterMm: t3Tool.diameter ?? 3,
+            }
+          : {}),
+      };
+      return sObj;
+    });
+
+    const leftoverItems = rawItems.filter((_, idx) => !used.has(idx));
+    let restGroup: NestGroup | null = null;
+    if (leftoverItems.length > 0) {
+      const S4Rest: Settings = {
+        ...S,
+        bitDiameter: Math.min(Number(S.bitDiameter || 4), 4),
+        partClearance: SMART_BIT_4_GAP,
+        sheetMargin: baseMargin,
+      };
+      restGroup = packGroupSyncCore(leftoverItems, key, dims, S4Rest, []);
+    }
+
+    const totalSheets = pairSheets.length + (restGroup?.sheets.length ?? 0);
+    const totalUnplaced = restGroup?.unplaced ?? 0;
+    const improves =
+      totalUnplaced < current.unplaced ||
+      (totalUnplaced === current.unplaced && totalSheets < current.sheets.length);
+    if (!improves) return null;
+
+    const restSheets = restGroup?.sheets ?? [];
+    const combined: Sheet[] = [
+      ...pairSheets,
+      ...restSheets.map((s, idx) => ({ ...s, index: pairSheets.length + idx })),
+    ];
+    const totalArea = rawItems.reduce((a, i) => a + i.w * i.h, 0);
+    return unpadGroupSlideGrooves(
+      {
+        key,
+        material: "back",
+        matId: mid && mid !== "def" ? mid : null,
+        thickness: thk,
+        sheets: combined,
+        partCount: rawItems.length,
+        totalArea,
+        avgUtil: combined.length ? combined.reduce((a, s) => a + s.util, 0) / combined.length : 0,
+        unplaced: totalUnplaced,
+        unplacedParts: restGroup?.unplacedParts ?? [],
+        strategy: strategyName,
+        clampAxis: axis === "y" ? "Y" : "X",
+      },
+      S,
+    );
+  };
+
+  let best = current;
+  for (const axis of ["x", "y"] as const) {
+    const cand = buildForAxis(axis);
+    if (!cand) continue;
+    const better =
+      cand.unplaced < best.unplaced ||
+      (cand.unplaced === best.unplaced && cand.sheets.length < best.sheets.length);
+    if (better) best = cand;
+  }
+  return best;
 }
 
 /**
@@ -7195,6 +7500,7 @@ export async function runNesting(
     }
 
     let g = chosenPack!.group;
+    g = tryZeroMarginBackPairFallback(g, chosenPack!.rawItems, key, dimsForGroup(key, S), S, baseMargin);
     optimizeGroupPolygonInterlock(g, S);
     g = fillQarnawiSpareToeKicks(g, S);
     g.sheets.forEach((s) => normalizeSheetDrawerGrooves(s, S.nestFrom));
@@ -7627,12 +7933,29 @@ export function applyManualPlacementsToGroups(
         const baseDims = rotatedDims(pp.part.w, pp.part.h, nextDeg);
         const nextMirrorX = ov.mirrorX !== undefined ? Boolean(ov.mirrorX) : Boolean(pp.mirrorX);
         const nextMirrorY = ov.mirrorY !== undefined ? Boolean(ov.mirrorY) : Boolean(pp.mirrorY);
+        const hasSpareResize =
+          isSpareToeKickPart(pp.part) &&
+          Number.isFinite(Number(ov.overrideW)) &&
+          Number(ov.overrideW) > 0 &&
+          Number.isFinite(Number(ov.overrideH)) &&
+          Number(ov.overrideH) > 0;
+        const effW = hasSpareResize ? roundMm2(Number(ov.overrideW)) : baseDims.w;
+        const effH = hasSpareResize ? roundMm2(Number(ov.overrideH)) : baseDims.h;
+        const nextPart = hasSpareResize
+          ? {
+              ...pp.part,
+              w: nextRot ? effH : effW,
+              h: nextRot ? effW : effH,
+              ...(ov.overrideName ? { name: ov.overrideName } : {}),
+            }
+          : pp.part;
         sheets[tgtIdx].placed.push({
           ...pp,
-          x: Math.round(ov.x * 10) / 10,
-          y: Math.round(ov.y * 10) / 10,
-          w: baseDims.w,
-          h: baseDims.h,
+          part: nextPart,
+          x: hasSpareResize ? roundMm2(ov.x) : Math.round(ov.x * 10) / 10,
+          y: hasSpareResize ? roundMm2(ov.y) : Math.round(ov.y * 10) / 10,
+          w: effW,
+          h: effH,
           rotated: nextRot,
           rotDeg: nextDeg,
           ...(nextMirrorX ? { mirrorX: true } : { mirrorX: false }),
@@ -7964,15 +8287,22 @@ export function auditSheetPlacementsDetailed(
       const bb = boundsCache[j];
       const polyB = polyCache[j];
 
+      const isExactBackPair =
+        Boolean(sheet.zeroMarginBackPair) &&
+        isBackPanelPart(a.part) &&
+        isBackPanelPart(b.part);
+      const exactPairGap = sheet.recommendedCutBitMm === 3 ? EXACT_BACK_PAIR_3MM_GAP : EXACT_BACK_PAIR_4MM_GAP;
+      const pairClrSep = isExactBackPair ? Math.min(clrSep, exactPairGap - 0.001) : clrSep;
+
       const gapX = Math.max(bb.minX - ba.maxX, ba.minX - bb.maxX);
       const gapY = Math.max(bb.minY - ba.maxY, ba.minY - bb.maxY);
-      const aabbOverlap = gapX < clrSep && gapY < clrSep;
+      const aabbOverlap = gapX < pairClrSep && gapY < pairClrSep;
       if (!aabbOverlap) continue;
 
       if (polyA || polyB) {
         const ptsA = polyA ?? placedPolyPoints(a);
         const ptsB = polyB ?? placedPolyPoints(b);
-        if (polygonsClear(ptsA, ptsB, Math.max(0, clrSep), undefined, undefined, 0.001)) {
+        if (polygonsClear(ptsA, ptsB, Math.max(0, pairClrSep), undefined, undefined, 0.001)) {
           continue;
         }
       }

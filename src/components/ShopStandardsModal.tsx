@@ -127,7 +127,7 @@ export function ShopStandardsModal({ open, onClose, settings, activeUserName }: 
           },
           {
             label: "Toe kick default & spare fill",
-            izzat: `${settings.kickHeight} mm default · 115→80 mm spare cascade`,
+            izzat: `${settings.kickHeight} mm default · 115→75 mm spare cascade`,
             qarnawi: "115 mm default · strictly 115 mm spare strips only",
           },
           {

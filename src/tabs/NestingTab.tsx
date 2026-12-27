@@ -7,7 +7,7 @@ import { allProjectPartsMerged, partToggleId, type CutListOverrides, type GrainO
 import { gapForCutBit, partMatName, plyMaterialById, uid } from "../lib/defaults";
 import { resolveJobTooling } from "../lib/atcTools";
 import { emitToast } from "../lib/toast";
-import { buildSwapPlacementUpdate, consumeSavedRemnant, DEFAULT_REMNANT_MIN_H, DEFAULT_REMNANT_MIN_W, filterSavedRemnants, findSwapCandidate, mergeDetectedRemnants, remnantLabelsHtml, remnantQtyOf } from "../lib/workshopSpeed";
+import { buildMergeSpareToeKicksUpdate, buildMovePartToSheetUpdate, buildSwapPlacementUpdate, consumeSavedRemnant, DEFAULT_REMNANT_MIN_H, DEFAULT_REMNANT_MIN_W, filterSavedRemnants, findSwapCandidate, mergeDetectedRemnants, remnantLabelsHtml, remnantQtyOf } from "../lib/workshopSpeed";
 import { NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, NEST_SHIFT_HEADROOM_MM, applyManualPlacementsToGroups, applyManualSheetCutBit, auditSheetPlacementsDetailed, autoSpaceSheetPlacements, canonicalNestableParts, computeSafeWholeSheetShift, computeSheetShiftSlack, effectiveMaxSheets, effectiveRotDeg, evaluateSheetPlacements, filterNestGroupsByMaterial, formatSheetBitReason, isCncPlacementLocked, isNonRectPolygonPart, isSpareToeKickFillEnabled, isSpareToeKickPart, offsetPolygonOutward, planLargestPartBottomLeft, resolveSheetCutParams, resolveSheetTargetSpacing, resolveSpareToeKickWidthMm, roundMm2, runNesting, nestingPartKey, nestingPartsSig, nestingSettingsSig, nestingMaterialGroupKey, partColor, placedDisplayOutline, placedFeaturePoint, grainAxisOnSheet, primeNestCache, solveManualMoveWithPush, verifyNestConservation, weightedGroupsAvgUtil, type NestGroup, type NestRunProgress, type PlacedPart, type PushedNeighborMove, type RotDeg, type Sheet } from "../lib/nesting";
 import { partCanonicalKey } from "../lib/camEngine";
 import { clearSavedNesting, getSavedNesting, hydrateSavedNesting, saveNestingSnapshot, type SavedNestingSnapshot } from "../lib/savedNesting";
@@ -1104,12 +1104,66 @@ export function NestingTab({
     setManualSheetPlacements((prev) => {
       const next: ManualSheetPlacementMap = {};
       for (const [k, v] of Object.entries(prev)) {
-        if (!v.removed) next[k] = v;
+        if (!v.removed && !(v.overrideW && v.overrideH)) next[k] = v;
       }
       return next;
     });
     setSelectedSpareKeys(new Set());
     emitToast("Restored removed extra toe kicks.", "ok");
+  };
+
+  const handleMergeSpareToeKicks = (keyA: string, keyB: string) => {
+    if (!setManualSheetPlacements) return;
+    if (isFrozenPlacedPartKey(cutState.frozenSheets, keyA) || isFrozenPlacedPartKey(cutState.frozenSheets, keyB)) {
+      emitToast("Cannot merge extra toe kicks on a frozen Cut sheet — unmark and click Re-nest Uncut Parts to unlock.", "warn");
+      return;
+    }
+    const res = buildMergeSpareToeKicksUpdate(groups, keyA, keyB, settings);
+    if (!res.ok) {
+      emitToast(res.reason, "warn");
+      return;
+    }
+    pushUndoSnapshot();
+    setManualSheetPlacements((prev) => ({ ...prev, ...res.patch }));
+    setSelectedSpareKeys(new Set());
+    setSelectedGroupKeys(new Set());
+    setSelectedPlacedKey(res.keptKey);
+    emitToast(res.message, "ok");
+  };
+
+  /** Keeps merged spare toe-kick dimensions/name intact across drag, nudge, rotate, shift, and auto-space. */
+  const mergePatchPreservingSpareOverrides = (
+    prev: ManualSheetPlacementMap,
+    patch: ManualSheetPlacementMap,
+  ): ManualSheetPlacementMap => {
+    const next: ManualSheetPlacementMap = { ...prev };
+    for (const [k, entry] of Object.entries(patch)) {
+      const old = prev[k];
+      if (
+        old &&
+        !entry.removed &&
+        entry.overrideW === undefined &&
+        old.overrideW !== undefined &&
+        old.overrideH !== undefined
+      ) {
+        const oldDeg = old.rotDeg === 0 || old.rotDeg === 90 || old.rotDeg === 180 || old.rotDeg === 270
+          ? old.rotDeg
+          : old.rotated ? 90 : 0;
+        const newDeg = entry.rotDeg === 0 || entry.rotDeg === 90 || entry.rotDeg === 180 || entry.rotDeg === 270
+          ? entry.rotDeg
+          : entry.rotated ? 90 : 0;
+        const swapped = (oldDeg === 90 || oldDeg === 270) !== (newDeg === 90 || newDeg === 270);
+        next[k] = {
+          ...entry,
+          overrideW: swapped ? old.overrideH : old.overrideW,
+          overrideH: swapped ? old.overrideW : old.overrideH,
+          ...(old.overrideName ? { overrideName: old.overrideName } : {}),
+        };
+      } else {
+        next[k] = entry;
+      }
+    }
+    return next;
   };
 
   useEffect(() => {
@@ -1235,11 +1289,14 @@ export function NestingTab({
         } else if (s.recommendedCutBitMm === 4) {
           acc.hasAny = true;
           acc.count4 += 1;
+        } else if (s.recommendedCutBitMm === 3) {
+          acc.hasAny = true;
+          acc.count3 += 1;
         }
       });
       return acc;
     },
-    { hasAny: false, count6: 0, count4: 0 },
+    { hasAny: false, count6: 0, count4: 0, count3: 0 },
   );
   const avgUtil = weightedGroupsAvgUtil(visibleGroups, settings);
   const unplaced = visibleGroups.reduce((a, g) => a + g.unplaced, 0);
@@ -1515,7 +1572,7 @@ export function NestingTab({
         };
       }
       const spaced = applyAutoSpaceToPatch(targetSheet, basePatch, new Set([instanceKey]), targetClampAxis, !freeDragEnabled);
-      setManualSheetPlacements((prev) => ({ ...prev, ...spaced.patch }));
+      setManualSheetPlacements((prev) => mergePatchPreservingSpareOverrides(prev, spaced.patch));
       if (freeDragEnabled && spaced.autoMovedCount > 0) {
         emitToast(
           spaced.allClear
@@ -1526,7 +1583,7 @@ export function NestingTab({
       }
       return;
     }
-    setManualSheetPlacements((prev) => ({ ...prev, ...basePatch }));
+    setManualSheetPlacements((prev) => mergePatchPreservingSpareOverrides(prev, basePatch));
   };
 
   /** Applies post-move minimum-displacement auto-spacing (>= bit + 0.01mm) & border margins without renesting. */
@@ -1631,7 +1688,7 @@ export function NestingTab({
     }
     pushUndoSnapshot();
     const spaced = applyAutoSpaceToPatch(normalizedSheet, res.patch, new Set(), settings.nestDirection === "Y" ? "Y" : "X", true);
-    setManualSheetPlacements((prev) => ({ ...prev, ...spaced.patch }));
+    setManualSheetPlacements((prev) => mergePatchPreservingSpareOverrides(prev, spaced.patch));
     emitToast(
       `Rearranged Sheet #${sheet.index + 1} ${axis === "x" ? "horizontally (X)" : "vertically (Y)"} (${res.mirroredCount} parts · ${spaced.minGapMm.toFixed(2)}mm gap).`,
       spaced.allClear ? "ok" : "warn",
@@ -1736,7 +1793,7 @@ export function NestingTab({
     const mergedPatch: ManualSheetPlacementMap = { ...res.patch, ...grooveFix.patch };
     const spaced = applyAutoSpaceToPatch(normalizedSheet, mergedPatch, new Set(), settings.nestDirection === "Y" ? "Y" : "X", true);
     pushUndoSnapshot();
-    setManualSheetPlacements((prev) => ({ ...prev, ...spaced.patch }));
+    setManualSheetPlacements((prev) => mergePatchPreservingSpareOverrides(prev, spaced.patch));
     const axisLabel = res.flipX && res.flipY ? "X+Y" : res.flipX ? "X" : "Y";
     emitToast(
       `Flipped Sheet #${sheet.index + 1} (${axisLabel}, parts kept un-mirrored) to place ${res.targetName || "largest part"} bottom-left · ${spaced.minGapMm.toFixed(2)}mm gap.`,
@@ -1754,7 +1811,7 @@ export function NestingTab({
     if (res.count === 0) return;
     pushUndoSnapshot();
     const spaced = applyAutoSpaceToPatch(sheet, res.patch, keys, settings.nestDirection === "Y" ? "Y" : "X", !freeDragEnabled);
-    setManualSheetPlacements((prev) => ({ ...prev, ...spaced.patch }));
+    setManualSheetPlacements((prev) => mergePatchPreservingSpareOverrides(prev, spaced.patch));
     if (spaced.autoMovedCount > 0) {
       emitToast(
         spaced.allClear
@@ -1778,7 +1835,7 @@ export function NestingTab({
     }
     pushUndoSnapshot();
     const spaced = applyAutoSpaceToPatch(sheet, res.patch, keys, settings.nestDirection === "Y" ? "Y" : "X", !freeDragEnabled);
-    setManualSheetPlacements((prev) => ({ ...prev, ...spaced.patch }));
+    setManualSheetPlacements((prev) => mergePatchPreservingSpareOverrides(prev, spaced.patch));
     emitToast(
       `Mirrored ${res.count} selected part${res.count === 1 ? "" : "s"} ${axis === "x" ? "horizontally (X)" : "vertically (Y)"}${flipPartFlags ? " (geometry flipped)" : " (positions rearranged)"} · ${spaced.minGapMm.toFixed(2)}mm gap kept.`,
       spaced.allClear ? "ok" : "warn",
@@ -1798,7 +1855,7 @@ export function NestingTab({
     }
     pushUndoSnapshot();
     const spaced = applyAutoSpaceToPatch(sheet, res.patch, keys, settings.nestDirection === "Y" ? "Y" : "X", !freeDragEnabled);
-    setManualSheetPlacements((prev) => ({ ...prev, ...spaced.patch }));
+    setManualSheetPlacements((prev) => mergePatchPreservingSpareOverrides(prev, spaced.patch));
     emitToast(
       `Rotated group of ${res.count} part${res.count === 1 ? "" : "s"} 90° CW · ${spaced.minGapMm.toFixed(2)}mm gap kept.${res.skippedGrainCount > 0 ? ` (${res.skippedGrainCount} grain-locked kept upright)` : ""}`,
       res.skippedGrainCount > 0 || !spaced.allClear ? "warn" : "ok",
@@ -1815,7 +1872,7 @@ export function NestingTab({
     if (res.count < 2) return;
     pushUndoSnapshot();
     const spaced = applyAutoSpaceToPatch(sheet, res.patch, keys, settings.nestDirection === "Y" ? "Y" : "X", !freeDragEnabled);
-    setManualSheetPlacements((prev) => ({ ...prev, ...spaced.patch }));
+    setManualSheetPlacements((prev) => mergePatchPreservingSpareOverrides(prev, spaced.patch));
     emitToast(
       `Aligned ${res.count} selected parts to group ${edge} edge · ${spaced.minGapMm.toFixed(2)}mm gap kept.`,
       spaced.allClear ? "ok" : "warn",
@@ -1855,7 +1912,7 @@ export function NestingTab({
       return;
     }
     pushUndoSnapshot();
-    setManualSheetPlacements((prev) => ({ ...prev, ...spaced.patch }));
+    setManualSheetPlacements((prev) => mergePatchPreservingSpareOverrides(prev, spaced.patch));
     emitToast(
       spaced.allClear
         ? `Auto-spaced ${spaced.autoMovedCount} part${spaced.autoMovedCount === 1 ? "" : "s"} inside Sheet #${sheet.index + 1} (${spaced.minGapMm.toFixed(2)}mm gap · ${spaced.marginMm.toFixed(2)}mm border).`
@@ -1933,10 +1990,43 @@ export function NestingTab({
       return;
     }
     pushUndoSnapshot();
-    setManualSheetPlacements((prev) => ({ ...prev, ...res.patch }));
+    setManualSheetPlacements((prev) => mergePatchPreservingSpareOverrides(prev, res.patch));
     setSwapArmedKey(null);
     setSelectedPlacedKey(sourceKey);
     emitToast(res.hasWarning && res.warningDetail ? `${res.message} ${res.warningDetail}` : res.message, res.hasWarning ? "warn" : "ok");
+  };
+
+  const handleMovePartToSheet = (sourceKey: string, targetSheetIndex: number) => {
+    if (!setManualSheetPlacements) return;
+    if (isFrozenPlacedPartKey(cutState.frozenSheets, sourceKey)) {
+      emitToast("Cannot move a part from a frozen Cut sheet — unmark and click Re-nest Uncut Parts to unlock.", "warn");
+      return;
+    }
+    if (cncLockedInstanceKeys.has(sourceKey)) {
+      emitToast("Cannot move a part locked in CNC Output — unlock it there first.", "warn");
+      return;
+    }
+    const srcGrp = groups.find((grp) => grp.sheets.some((sh) => sh.placed.some((p) => p.instanceKey === sourceKey)));
+    if (srcGrp && isSheetFrozen(cutState, srcGrp.key, targetSheetIndex)) {
+      emitToast(`Sheet #${targetSheetIndex + 1} is marked Cut (Frozen) — unmark it before moving parts there.`, "warn");
+      return;
+    }
+    const res = buildMovePartToSheetUpdate(groups, sourceKey, targetSheetIndex, settings);
+    if (!res.ok) {
+      emitToast(res.reason, "warn");
+      return;
+    }
+    pushUndoSnapshot();
+    setManualSheetPlacements((prev) => mergePatchPreservingSpareOverrides(prev, res.patch));
+    setSwapArmedKey(null);
+    setSelectedPlacedKey(sourceKey);
+    if (srcGrp) {
+      setTargetSheetKey(`${srcGrp.key}#${res.targetSheetIndex}`);
+    }
+    emitToast(
+      res.hasWarning && res.warningDetail ? `${res.message} ${res.warningDetail}` : res.message,
+      res.hasWarning ? "warn" : "ok",
+    );
   };
 
   const handleShiftSheet = (sheet: Sheet) => {
@@ -1976,7 +2066,7 @@ export function NestingTab({
       return;
     }
     pushUndoSnapshot();
-    setManualSheetPlacements((prev) => ({ ...prev, ...patch }));
+    setManualSheetPlacements((prev) => mergePatchPreservingSpareOverrides(prev, patch));
     const partial = dx + 1e-4 < NEST_SHIFT_HEADROOM_MM || dy + 1e-4 < NEST_SHIFT_HEADROOM_MM;
     emitToast(
       `Shifted Sheet #${sheet.index + 1} by +${dx}mm X / +${dy}mm Y (${movedCount} parts, ${slack.minEdge}mm min edge).${partial ? " Clamped to safe sheet limit." : ""}`,
@@ -1996,7 +2086,7 @@ export function NestingTab({
       return;
     }
     pushUndoSnapshot();
-    setManualSheetPlacements((prev) => ({ ...prev, ...patch }));
+    setManualSheetPlacements((prev) => mergePatchPreservingSpareOverrides(prev, patch));
     emitToast(`Flipped ${fixedCount} drawer side${fixedCount === 1 ? "" : "s"} 180° in place on Sheet #${sheet.index + 1}.`, "ok");
   };
 
@@ -2241,7 +2331,7 @@ export function NestingTab({
               className="inline-flex items-center gap-1 rounded-[4px] border border-teal-500/40 bg-teal-50/90 dark:bg-teal-500/15 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-teal-900 dark:text-teal-200 tabular-nums shrink-0"
               title="Auto (4/6mm): nests at 4.01mm first, re-nests at 6.01mm gap & outer margin, picks 6mm on a tie, or upgrades each qualifying 4mm sheet individually to strict 6.01mm gap & margin."
             >
-              Auto: {autoBitCounts.count6}× Ø6 · {autoBitCounts.count4}× Ø4
+              Auto: {autoBitCounts.count6}× Ø6 · {autoBitCounts.count4}× Ø4{autoBitCounts.count3 > 0 ? ` · ${autoBitCounts.count3}× Ø3` : ""}
             </span>
           )}
         </div>
@@ -3066,10 +3156,23 @@ export function NestingTab({
               <div className="flex flex-wrap items-center gap-2 text-amber-900 dark:text-amber-200">
                 <Chip tone="amber">{selectedSpareKeys.size} selected</Chip>
                 <span>
-                  <b>{selectedSpareKeys.size}</b> extra toe kick{selectedSpareKeys.size === 1 ? "" : "s"} selected · Hold <b>Left Shift</b> and click more to add or unselect.
+                  <b>{selectedSpareKeys.size}</b> extra toe kick{selectedSpareKeys.size === 1 ? "" : "s"} selected · Hold <b>Left Shift</b> and click more to add, merge (2 nearby), or unselect.
                 </span>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
+                {selectedSpareKeys.size === 2 && (
+                  <Btn
+                    size="sm"
+                    variant="ok"
+                    onClick={() => {
+                      const [ka, kb] = Array.from(selectedSpareKeys);
+                      handleMergeSpareToeKicks(ka, kb);
+                    }}
+                    title="Merge both adjacent extra toe kicks into one combined strip"
+                  >
+                    Merge into one
+                  </Btn>
+                )}
                 <Btn size="sm" variant="danger" onClick={deleteSelectedSpareKicksBulk} title="Remove all selected extra toe-kick strips (Delete)">
                   <Trash2 size={11} /> Remove Selected ({selectedSpareKeys.size})
                 </Btn>
@@ -3135,6 +3238,16 @@ export function NestingTab({
                   <Btn size="sm" variant="ghost" disabled={grpFrozen} onClick={() => handleGroupReset(sheet, grpKeys)} title="Reset selected parts to automatic nested positions">
                     <RotateCcw size={11} /> Reset Group
                   </Btn>
+                  {groupParts.length === 2 && spareKeys.length === 2 && !grpFrozen && (
+                    <Btn
+                      size="sm"
+                      variant="ok"
+                      onClick={() => handleMergeSpareToeKicks(spareKeys[0], spareKeys[1])}
+                      title="Merge both adjacent extra toe kicks into one combined strip"
+                    >
+                      Merge into one
+                    </Btn>
+                  )}
                   {spareKeys.length > 0 && !grpFrozen && (
                     <Btn
                       size="sm"
@@ -3328,6 +3441,31 @@ export function NestingTab({
                   >
                     <ArrowLeftRight size={11} /> {swapArmedKey === ikey ? "Cancel Swap" : "Swap"}
                   </Btn>
+                  {selectedPlacement.group.sheets.length > 1 && (
+                    <select
+                      aria-label="Move selected part to another sheet"
+                      title="Move this part to another sheet in the same material group"
+                      className="h-[26px] rounded-[4px] border border-sky-500/40 bg-white/90 px-1.5 text-[10.5px] font-medium text-ink-200 dark:bg-white/[0.06] cursor-pointer disabled:opacity-50"
+                      disabled={isLockedCut || cncLockedInstanceKeys.has(ikey)}
+                      value=""
+                      onChange={(e) => {
+                        const idx = Number(e.target.value);
+                        if (Number.isInteger(idx)) handleMovePartToSheet(ikey, idx);
+                      }}
+                    >
+                      <option value="">Move to sheet…</option>
+                      {selectedPlacement.group.sheets
+                        .filter((sh) => sh.index !== sheet.index)
+                        .map((sh) => {
+                          const dstFrozen = isSheetFrozen(cutState, selectedPlacement.group.key, sh.index);
+                          return (
+                            <option key={sh.index} value={sh.index} disabled={dstFrozen}>
+                              Sheet #{sh.index + 1} ({sh.placed.length} pcs{dstFrozen ? " · Frozen" : ""})
+                            </option>
+                          );
+                        })}
+                    </select>
+                  )}
                   {manualUndoStack.length > 0 && (
                     <Btn size="sm" variant="ghost" title="Undo last nesting move, swap, or rotation (Ctrl+Z)" onClick={undoManualPlacement}>
                       <Undo2 size={11} /> Undo
@@ -4058,6 +4196,7 @@ export function NestingTab({
               onAlignGroupParts={setManualSheetPlacements ? handleGroupAlign : undefined}
               onResetGroupParts={setManualSheetPlacements ? handleGroupReset : undefined}
               onSwapPlacedParts={setManualSheetPlacements ? handleSwapPlacedParts : undefined}
+              onMovePartToSheet={setManualSheetPlacements ? handleMovePartToSheet : undefined}
               onShiftSheet={setManualSheetPlacements ? handleShiftSheet : undefined}
               onMirrorSheet={setManualSheetPlacements ? handleMirrorSheet : undefined}
               onChangeSheetBit={handleChangeSheetCutBit}
@@ -4091,6 +4230,7 @@ export function NestingTab({
                     }
                   : undefined
               }
+              onMergeSpareKicks={setManualSheetPlacements ? handleMergeSpareToeKicks : undefined}
               onDeleteSpareKickByKey={
                 setManualSheetPlacements
                   ? (ikey, partName) => {
@@ -4285,6 +4425,7 @@ function GroupView({
   onAlignGroupParts,
   onResetGroupParts,
   onSwapPlacedParts,
+  onMovePartToSheet,
   onShiftSheet,
   onMirrorSheet,
   onChangeSheetBit,
@@ -4306,6 +4447,7 @@ function GroupView({
   swapArmedKey,
   onArmSwap,
   onResetPlacedPart,
+  onMergeSpareKicks,
   onDeleteSpareKickByKey,
   onOpenRemnantLibrary,
   manualKeys,
@@ -4344,6 +4486,7 @@ function GroupView({
   onAlignGroupParts?: (sheet: Sheet, keys: ReadonlySet<string>, edge: "left" | "right" | "top" | "bottom") => void;
   onResetGroupParts?: (sheet: Sheet, keys: ReadonlySet<string>) => void;
   onSwapPlacedParts?: (sourceKey: string, targetKey: string) => void;
+  onMovePartToSheet?: (sourceKey: string, targetSheetIndex: number) => void;
   onShiftSheet?: (sheet: Sheet) => void;
   onMirrorSheet?: (sheet: Sheet, axis: "x" | "y") => void;
   onChangeSheetBit?: (sheet: Sheet, targetBitMm: 4 | 6) => void;
@@ -4365,6 +4508,7 @@ function GroupView({
   swapArmedKey: string | null;
   onArmSwap?: (instanceKey: string | null) => void;
   onResetPlacedPart?: (instanceKey: string) => void;
+  onMergeSpareKicks?: (keyA: string, keyB: string) => void;
   onDeleteSpareKickByKey?: (instanceKey: string, partName: string) => void;
   onOpenRemnantLibrary?: () => void;
   manualKeys?: Set<string>;
@@ -4399,6 +4543,7 @@ function GroupView({
         {(() => {
           const c6 = g.sheets.filter((s) => s.recommendedCutBitMm === 6).length;
           const c4 = g.sheets.filter((s) => s.recommendedCutBitMm === 4).length;
+          const c3 = g.sheets.filter((s) => s.recommendedCutBitMm === 3).length;
           const totalSec = g.sheets.reduce((sum, s) => sum + (s.estimatedCycleSec ?? 0), 0);
           const timeLabel =
             totalSec > 0
@@ -4406,10 +4551,14 @@ function GroupView({
                 ? ` · ~${Math.floor(totalSec / 60)}m ${Math.round(totalSec % 60)}s`
                 : ` · ~${Math.round(totalSec)}s`
               : "";
-          if (c6 === 0 && c4 === 0 && !timeLabel) return null;
+          if (c6 === 0 && c4 === 0 && c3 === 0 && !timeLabel) return null;
+          const parts: string[] = [];
+          if (c6 > 0) parts.push(`${c6}× Ø6mm`);
+          if (c4 > 0) parts.push(`${c4}× Ø4mm`);
+          if (c3 > 0) parts.push(`${c3}× T1 Ø3mm`);
           return (
-            <Chip tone={c6 > 0 ? "green" : "amber"}>
-              {c6 > 0 && c4 > 0 ? `${c6}× Ø6mm · ${c4}× Ø4mm` : c6 > 0 ? `${c6}× Ø6mm` : c4 > 0 ? `${c4}× Ø4mm` : "Cycle"}
+            <Chip tone={c3 > 0 ? "amber" : c6 > 0 ? "green" : "amber"}>
+              {parts.length ? parts.join(" · ") : "Cycle"}
               {timeLabel}
             </Chip>
           );
@@ -4466,6 +4615,12 @@ function GroupView({
               onAlignGroupParts={onAlignGroupParts}
               onResetGroupParts={onResetGroupParts}
               onSwapPlacedParts={onSwapPlacedParts}
+              onMovePartToSheet={onMovePartToSheet}
+              groupSheetOptions={g.sheets.map((gs) => ({
+                index: gs.index,
+                partCount: gs.placed.length,
+                frozen: isSheetKeyFrozen(cutState, sheetKey(gs)),
+              }))}
               onShiftSheet={onShiftSheet}
               onMirrorSheet={onMirrorSheet}
               onChangeSheetBit={onChangeSheetBit}
@@ -4490,6 +4645,7 @@ function GroupView({
               swapArmedKey={swapArmedKey}
               onArmSwap={onArmSwap}
               onResetPlacedPart={onResetPlacedPart}
+              onMergeSpareKicks={onMergeSpareKicks}
               onDeleteSpareKickByKey={onDeleteSpareKickByKey}
               onOpenRemnantLibrary={onOpenRemnantLibrary}
               manualKeys={manualKeys}
@@ -4624,6 +4780,8 @@ const SheetView = memo(function SheetView({
   onAlignGroupParts,
   onResetGroupParts,
   onSwapPlacedParts,
+  onMovePartToSheet,
+  groupSheetOptions,
   onShiftSheet,
   onMirrorSheet,
   onChangeSheetBit,
@@ -4645,6 +4803,7 @@ const SheetView = memo(function SheetView({
   swapArmedKey,
   onArmSwap,
   onResetPlacedPart,
+  onMergeSpareKicks,
   onDeleteSpareKickByKey,
   onOpenRemnantLibrary,
   manualKeys,
@@ -4682,6 +4841,8 @@ const SheetView = memo(function SheetView({
   onAlignGroupParts?: (sheet: Sheet, keys: ReadonlySet<string>, edge: "left" | "right" | "top" | "bottom") => void;
   onResetGroupParts?: (sheet: Sheet, keys: ReadonlySet<string>) => void;
   onSwapPlacedParts?: (sourceKey: string, targetKey: string) => void;
+  onMovePartToSheet?: (sourceKey: string, targetSheetIndex: number) => void;
+  groupSheetOptions?: { index: number; partCount: number; frozen: boolean }[];
   onShiftSheet?: (sheet: Sheet) => void;
   onMirrorSheet?: (sheet: Sheet, axis: "x" | "y") => void;
   onChangeSheetBit?: (sheet: Sheet, targetBitMm: 4 | 6) => void;
@@ -4703,6 +4864,7 @@ const SheetView = memo(function SheetView({
   swapArmedKey: string | null;
   onArmSwap?: (instanceKey: string | null) => void;
   onResetPlacedPart?: (instanceKey: string) => void;
+  onMergeSpareKicks?: (keyA: string, keyB: string) => void;
   onDeleteSpareKickByKey?: (instanceKey: string, partName: string) => void;
   onOpenRemnantLibrary?: () => void;
   manualKeys?: Set<string>;
@@ -5738,6 +5900,23 @@ const SheetView = memo(function SheetView({
                     },
                   });
                 }
+                if (ikey && onMovePartToSheet && groupSheetOptions && groupSheetOptions.length > 1 && !isFrozen) {
+                  const targets = groupSheetOptions.filter((opt) => opt.index !== sheet.index);
+                  if (targets.length > 0) {
+                    items.push({ kind: "label", id: `part-move-lbl-${ikey}`, label: "Move to sheet" });
+                    for (const opt of targets) {
+                      items.push({
+                        id: `part-move-${ikey}-s${opt.index}`,
+                        label: `Sheet #${opt.index + 1} (${opt.partCount} pcs)`,
+                        icon: <Move size={12} />,
+                        disabled: opt.frozen,
+                        locked: opt.frozen,
+                        disabledReason: "Target sheet is frozen",
+                        onSelect: () => onMovePartToSheet(ikey, opt.index),
+                      });
+                    }
+                  }
+                }
                 if (ikey && partMoved && onResetPlacedPart) {
                   items.push(
                     { kind: "separator", id: `part-sep-reset-${ikey}` },
@@ -5751,6 +5930,48 @@ const SheetView = memo(function SheetView({
                       onSelect: () => onResetPlacedPart(ikey),
                     },
                   );
+                }
+                if (ikey && isSpareKick && onMergeSpareKicks) {
+                  let mergePair: [string, string] | null = null;
+                  const onSheetSpareKeys = (keys: Iterable<string> | undefined) => {
+                    if (!keys) return [] as string[];
+                    const out: string[] = [];
+                    for (const k of keys) {
+                      if (sheet.placed.some((sp) => sp.instanceKey === k && isSpareToeKickPart(sp.part))) {
+                        out.push(k);
+                      }
+                    }
+                    return out;
+                  };
+                  const grpArr = onSheetSpareKeys(selectedGroupKeys);
+                  const multiArr = onSheetSpareKeys(selectedSpareKeys);
+                  if (grpArr.length === 2 && (grpArr[0] === ikey || grpArr[1] === ikey)) {
+                    mergePair = [grpArr[0], grpArr[1]];
+                  } else if (multiArr.length === 2 && (multiArr[0] === ikey || multiArr[1] === ikey)) {
+                    mergePair = [multiArr[0], multiArr[1]];
+                  } else if (grpArr.length === 1 && grpArr[0] !== ikey) {
+                    mergePair = [grpArr[0], ikey];
+                  } else if (multiArr.length === 1 && multiArr[0] !== ikey) {
+                    mergePair = [multiArr[0], ikey];
+                  } else if (selectedPlacedKey && selectedPlacedKey !== ikey) {
+                    const otherOnSheet = sheet.placed.find((sp) => sp.instanceKey === selectedPlacedKey && isSpareToeKickPart(sp.part));
+                    if (otherOnSheet) mergePair = [selectedPlacedKey, ikey];
+                  }
+                  if (mergePair) {
+                    const [pairA, pairB] = mergePair;
+                    items.push(
+                      { kind: "separator", id: `part-sep-merge-${ikey}` },
+                      {
+                        id: `part-merge-spare-${ikey}`,
+                        label: "Merge into one",
+                        icon: <Move size={13} />,
+                        disabled: isFrozen,
+                        locked: isFrozen,
+                        disabledReason: "Frozen cut sheet is locked",
+                        onSelect: () => onMergeSpareKicks(pairA, pairB),
+                      },
+                    );
+                  }
                 }
                 if (ikey && isSpareKick && onDeleteSpareKickByKey) {
                   items.push(
@@ -6637,9 +6858,13 @@ const SheetView = memo(function SheetView({
             <TriangleAlert size={14} className="mt-0.5 shrink-0 text-amber-600 dark:text-amber-400" />
             <div className="min-w-0 space-y-0.5">
               <div className="font-semibold">
-                {sheet.minSheetMarginFallback && !sheet.tightMarginBack
-                  ? "Edge margin relaxed to ≥2.5mm to keep minimum sheet count"
-                  : "Margin is smaller than configured — safe to cut as 1 piece (exempt oversized back / ≥2.5mm min)"}
+                {sheet.zeroMarginBackPair
+                  ? sheet.recommendedCutBitMm === 3
+                    ? "T1 · Ø3mm · 3mm gap · 0.5mm X/Y margin — full outer contour cut; verify clamps before cutting"
+                    : "Back/veneer paired with 0mm outer edge margin & 4mm gap (Ø4mm bit) — verify clamps before cutting"
+                  : sheet.minSheetMarginFallback && !sheet.tightMarginBack
+                    ? "Edge margin relaxed to ≥2.5mm to keep minimum sheet count"
+                    : "Margin is smaller than configured — safe to cut as 1 piece (exempt oversized back / ≥2.5mm min)"}
               </div>
               {tightMarginWarnings.map((w) => (
                 <div key={w.partIndex} className="font-mono text-[10.5px] tabular-nums text-amber-900 dark:text-amber-200/95">
@@ -6817,6 +7042,27 @@ const SheetView = memo(function SheetView({
                 >
                   <ArrowLeftRight size={10} /> {swapArmedKey === ikey ? "Cancel" : "Swap"}
                 </button>
+              )}
+              {onMovePartToSheet && groupSheetOptions && groupSheetOptions.length > 1 && (
+                <select
+                  aria-label="Move part to another sheet"
+                  title="Move this part to another sheet in the same material group"
+                  className="h-6 rounded-[3px] border border-sky-500/30 bg-white/80 dark:bg-white/[0.06] px-1 text-[10px] font-medium text-ink-200 hover:border-sky-500 cursor-pointer"
+                  value=""
+                  onChange={(e) => {
+                    const idx = Number(e.target.value);
+                    if (Number.isInteger(idx)) onMovePartToSheet(ikey, idx);
+                  }}
+                >
+                  <option value="">Move to…</option>
+                  {groupSheetOptions
+                    .filter((opt) => opt.index !== sheet.index)
+                    .map((opt) => (
+                      <option key={opt.index} value={opt.index} disabled={opt.frozen}>
+                        Sht #{opt.index + 1} ({opt.partCount}{opt.frozen ? " 🔒" : ""})
+                      </option>
+                    ))}
+                </select>
               )}
               {partMoved && onResetPlacedPart && (
                 <button
@@ -7188,6 +7434,28 @@ const SheetView = memo(function SheetView({
                     >
                       <ArrowLeftRight size={11} /> {swapArmedKey === ikey ? "Cancel Swap" : "Swap"}
                     </Btn>
+                  )}
+                  {onMovePartToSheet && groupSheetOptions && groupSheetOptions.length > 1 && (
+                    <select
+                      aria-label="Move part to sheet"
+                      title="Move this part to another sheet in the same material group"
+                      disabled={isFrozen}
+                      className="h-[26px] rounded-[4px] border border-sky-500/35 bg-white/85 dark:bg-white/[0.06] px-1.5 text-[10.5px] font-medium text-ink-200 cursor-pointer disabled:opacity-50"
+                      value=""
+                      onChange={(e) => {
+                        const idx = Number(e.target.value);
+                        if (Number.isInteger(idx)) onMovePartToSheet(ikey, idx);
+                      }}
+                    >
+                      <option value="">Move to sheet…</option>
+                      {groupSheetOptions
+                        .filter((opt) => opt.index !== sheet.index)
+                        .map((opt) => (
+                          <option key={opt.index} value={opt.index} disabled={opt.frozen}>
+                            Sheet #{opt.index + 1} ({opt.partCount} pcs{opt.frozen ? " · Frozen" : ""})
+                          </option>
+                        ))}
+                    </select>
                   )}
                   {isMoved && onResetPlacedPart && !isFrozen && (
                     <Btn size="sm" onClick={() => onResetPlacedPart(ikey)}>

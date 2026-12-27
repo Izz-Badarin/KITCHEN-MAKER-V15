@@ -305,7 +305,7 @@ function placedRect(name: string, x: number, y: number, w: number, h: number, in
     bitDiameter: 4,
     partClearance: 4.01,
     fillSpareToeKicks: true,
-    spareToeKickWidths: [115, 110, 100, 90, 80],
+    spareToeKickWidths: [115, 110, 105, 100, 95, 90, 85, 80, 75],
   });
   const grp6: NestGroup = {
     key: "plywood:16.5",

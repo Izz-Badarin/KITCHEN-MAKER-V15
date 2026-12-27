@@ -839,9 +839,9 @@ export function SettingsTab({
                                   });
                                 }}
                               />
-                              Auto-fill ({isCustomW ? `≤${activeW}mm` : "115→80mm"} × ≥400mm)
+                              Auto-fill ({isCustomW ? `≤${activeW}mm` : "115→75mm"} × ≥400mm)
                             </label>
-                            <div className="flex items-center gap-1 shrink-0" title="Max spare toe-kick strip width in mm (cascades large → small through 115, 110, 100, 90, 80mm)">
+                            <div className="flex items-center gap-1 shrink-0" title="Max spare toe-kick strip width in mm (cascades large → small through 115, 110, 105, 100, 95, 90, 85, 80, 75mm)">
                               <Num
                                 className="!w-16 !py-2 text-center"
                                 min={40}
@@ -888,14 +888,14 @@ export function SettingsTab({
                             })}
                           </div>
                           <div className="flex items-center justify-between text-[10.5px] text-ink-400">
-                            <span>All users cascade large → small: 115 → 110 → 100 → 90 → 80mm</span>
+                            <span>All users cascade large → small: 115 → 110 → 105 → 100 → 95 → 90 → 85 → 80 → 75mm</span>
                             {isCustomW && (
                               <button
                                 type="button"
                                 className="text-sky-600 hover:underline dark:text-sky-400"
                                 onClick={() => setSettings({ ...settings, spareKickWidthMm: undefined })}
                               >
-                                Reset (115→80mm)
+                                Reset (115→75mm)
                               </button>
                             )}
                           </div>

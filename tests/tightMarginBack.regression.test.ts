@@ -937,6 +937,294 @@ async function testMinSheetFallback() {
     console.log("  PASS: manual 6->4 tightens gaps to 4.01mm and uses saved space to INCREASE Edge X / Edge Y (incl. X10/Y7 -> X11/Y9)");
   }
 
+  // 16. Back veneer zero-margin pairing (non-Izzat Ø4mm fallback): 2×608mm side-by-side on 1220mm sheet with 4mm gap & Ø4mm bit (no outer edge margin)
+  {
+    const { createQarnawi20ToolPreset } = await import("../src/lib/atcTools");
+    const mkBack608 = (id: string, w: number, h: number): Part => ({
+      cabId: id,
+      cabName: id,
+      name: `Back ${id}`,
+      panelKey: "back",
+      w,
+      h,
+      qty: 1,
+      material: "back",
+      thickness: 5,
+      band: {},
+      holes: [],
+      grooves: [],
+      shape: "rect",
+      outline: [],
+      grain: false,
+      noRotate: false,
+      note: "",
+    });
+    const S4Back = {
+      ...DEFAULT_SETTINGS,
+      sheetW: 1220,
+      sheetH: 2440,
+      sheetMargin: 4.01,
+      bitDiameter: 4,
+      partClearance: 4.01,
+      grainLock: false,
+      activeMachineProfileId: "syntec-qarnawi-20",
+      machineProfiles: [createQarnawi20ToolPreset()],
+      cncSimulation: {
+        ...DEFAULT_SETTINGS.cncSimulation,
+        cutBitMode: "auto-from-gap" as const,
+      },
+    };
+    const twoBacks = [mkBack608("b1", 608, 2400), mkBack608("b2", 608, 2400)];
+    const g2 = nestParts(twoBacks, S4Back).filter((g) => g.material === "back");
+    assert.equal(g2.length, 1);
+    assert.equal(g2[0].sheets.length, 1, `Two 608×2400 back veneer panels MUST fit on 1×(1220×2440) sheet with 0mm margin & 4mm gap, got ${g2[0].sheets.length}`);
+    const sh2 = g2[0].sheets[0];
+    assert.equal(sh2.zeroMarginBackPair, true, "sheet flagged zeroMarginBackPair");
+    assert.equal(sh2.recommendedCutBitMm, 4, "paired sheet uses Ø4mm bit on non-Izzat profile");
+    assert.equal(sh2.effectiveMarginMm, 0, "paired sheet uses 0mm outer edge margin");
+    assert.equal(sh2.effectiveGapMm, 4, "paired sheet uses exact 4mm gap between 608mm parts");
+    const sortedX = [...sh2.placed].sort((a, b) => a.x - b.x);
+    assert.equal(Math.round((S4Back.sheetMargin + sortedX[0].x) * 100) / 100, 0, "left part flush at raw X=0");
+    assert.equal(Math.round((S4Back.sheetMargin + sortedX[1].x + sortedX[1].w) * 100) / 100, 1220, "right part flush at raw X=1220");
+    assert.equal(Math.round((sortedX[1].x - (sortedX[0].x + sortedX[0].w)) * 100) / 100, 4, "exact 4.00mm gap between paired 608mm backs");
+
+    const audit2 = auditSheetPlacementsDetailed(sh2, {
+      margin: S4Back.sheetMargin,
+      clearance: S4Back.partClearance,
+      bitDiameter: 4,
+      origin: "bottom-left",
+      clampAxis: "X",
+    });
+    assert.equal(audit2.isValid, true, `paired 608mm back sheet must be valid (no blocking red error), got ${audit2.totalConflicts} conflicts`);
+    assert.equal(audit2.collidingIndices.size, 0, "paired 608mm backs with 4mm gap must NOT flag collision");
+    assert.equal(audit2.hasTightMarginWarning, true, "paired 608mm backs must show amber tight-margin warning");
+
+    const profile4 = S4Back.machineProfiles[0];
+    const gcode2 = generateCncSheetProgram(
+      sh2,
+      profile4,
+      {
+        stockWidth: sh2.sheetW,
+        stockHeight: sh2.sheetH,
+        stockThickness: sh2.thickness,
+        origin: "bottom-left",
+        safeZ: 70,
+        clamps: [],
+      },
+      {
+        sheetMargin: S4Back.sheetMargin,
+        grooveDepth: 4,
+        materialZZero: "bottom",
+        toolOverrides: { cut: { diameter: 4, toolNumber: 2 } },
+      },
+      0,
+    );
+    assert.equal(gcode2.issues.length, 0, `Expected 0 G-code issues for paired 608mm backs with Ø4mm bit, got: ${gcode2.issues.join(" | ")}`);
+    assert.ok(gcode2.program.length > 0, "Expected non-empty G-code program");
+
+    // 4×608×1200 back veneer panels stack in 2 pairs on 1 single 1220×2440 sheet!
+    const fourBacks = [
+      mkBack608("f1", 608, 1200),
+      mkBack608("f2", 608, 1200),
+      mkBack608("f3", 608, 1200),
+      mkBack608("f4", 608, 1200),
+    ];
+    const g4 = nestParts(fourBacks, S4Back).filter((g) => g.material === "back");
+    assert.equal(g4[0].sheets.length, 1, `Four 608×1200 back veneer panels MUST fit on 1×(1220×2440) sheet, got ${g4[0].sheets.length}`);
+
+    // Also works when global settings use Ø6mm/6.01mm gap if the active profile has a Ø4mm tool (auto-from-gap)!
+    const S6Auto = {
+      ...DEFAULT_SETTINGS,
+      sheetW: 1220,
+      sheetH: 2440,
+      sheetMargin: 6.01,
+      bitDiameter: 6,
+      partClearance: 6.01,
+      grainLock: false,
+      activeMachineProfileId: "syntec-qarnawi-20",
+      machineProfiles: [createQarnawi20ToolPreset()],
+      cncSimulation: {
+        ...DEFAULT_SETTINGS.cncSimulation,
+        cutBitMode: "auto-from-gap" as const,
+      },
+    };
+    const g6 = nestParts(twoBacks, S6Auto).filter((g) => g.material === "back");
+    assert.equal(g6[0].sheets.length, 1, `Two 608×2400 backs with global Ø6mm + Ø4mm profile tool MUST pack on 1 sheet using Ø4mm`);
+    assert.equal(g6[0].sheets[0].recommendedCutBitMm, 4);
+    assert.equal(g6[0].sheets[0].effectiveGapMm, 4);
+    assert.equal(g6[0].sheets[0].effectiveMarginMm, 0);
+
+    console.log("  PASS: back veneer 2×608mm & 4×608mm pack onto 1 sheet with 0mm margin, 4mm gap & Ø4mm bit on non-Izzat profile");
+  }
+
+  // 17. Izzat T1 Ø3mm tight veneer back: preset, migration, 2×608mm (3mm gap + 0.5mm X/Y margin), normal T4 unchanged, Syntec G-code T1 F6000
+  {
+    const {
+      createIzzat12ToolPreset,
+      resolveJobTooling,
+      applyJobToolingToProfile,
+      IZZAT_MACHINE_PROFILE_ID,
+    } = await import("../src/lib/atcTools");
+    const { migrateSettings } = await import("../src/lib/defaults");
+
+    // 17a. Preset check
+    const izzatPreset = createIzzat12ToolPreset();
+    const t1 = izzatPreset.tools.find((t) => t.toolNumber === 1)!;
+    const t4 = izzatPreset.tools.find((t) => t.toolNumber === 4)!;
+    assert.equal(t1.diameter, 3, "Izzat T1 must be Ø3mm");
+    assert.equal(t1.feedRate, 6000, "Izzat T1 cut feed must be F6000");
+    assert.equal(t1.plungeRate, 6000, "Izzat T1 plunge feed must be F6000");
+    assert.equal(t1.enabled, true);
+    assert.equal(t4.diameter, 4, "Izzat T4 must stay Ø4mm");
+    assert.equal(t4.feedRate, 6000, "Izzat T4 cut feed must stay unchanged (DEFAULT_4MM_FEED_RATE = F6000)");
+    assert.equal(t4.plungeRate, 9000, "Izzat T4 plunge feed must stay unchanged (F9000)");
+
+    // 17b. Legacy saved profile migration upgrades placeholder T1 Ø6mm once
+    const legacyIzzat = {
+      ...izzatPreset,
+      izzatT1Back3mmMigratedV1: undefined,
+      tools: izzatPreset.tools.map((tool) =>
+        tool.toolNumber === 1
+          ? {
+              ...tool,
+              toolId: "TL-01-COMP6",
+              name: "T1 Compression Ø6mm",
+              toolShape: "compression" as const,
+              diameter: 6,
+              feedRate: 12000,
+              plungeRate: 9000,
+            }
+          : tool,
+      ),
+    };
+    const migratedSettings = migrateSettings({
+      ...DEFAULT_SETTINGS,
+      activeMachineProfileId: IZZAT_MACHINE_PROFILE_ID,
+      machineProfiles: [legacyIzzat],
+    });
+    const migratedT1 = migratedSettings.machineProfiles[0].tools.find((t) => t.toolNumber === 1)!;
+    assert.equal(migratedT1.diameter, 3, "Legacy placeholder Izzat T1 must auto-migrate to Ø3mm");
+    assert.equal(migratedT1.feedRate, 6000);
+    assert.equal(migratedT1.plungeRate, 6000);
+
+    // Custom user-edited T1 is preserved after migration flag is set
+    const customIzzat = {
+      ...migratedSettings.machineProfiles[0],
+      tools: migratedSettings.machineProfiles[0].tools.map((tool) =>
+        tool.toolNumber === 1 ? { ...tool, diameter: 3, feedRate: 5200, plungeRate: 4800 } : tool,
+      ),
+    };
+    const reNormalized = migrateSettings({
+      ...DEFAULT_SETTINGS,
+      activeMachineProfileId: IZZAT_MACHINE_PROFILE_ID,
+      machineProfiles: [customIzzat],
+    });
+    const keptT1 = reNormalized.machineProfiles[0].tools.find((t) => t.toolNumber === 1)!;
+    assert.equal(keptT1.feedRate, 5200, "Custom Izzat T1 feedRate must be preserved");
+
+    // 17c. Tight 2×608×2400 back veneer sheet on Izzat packs onto 1 sheet with 3mm gap & 0.5mm X/Y margin
+    const mkBackIzz = (id: string, w: number, h: number): Part => ({
+      cabId: id,
+      cabName: id,
+      name: `Back ${id}`,
+      panelKey: "back",
+      w,
+      h,
+      qty: 1,
+      material: "back",
+      thickness: 5,
+      band: {},
+      holes: [],
+      grooves: [],
+      shape: "rect",
+      outline: [],
+      grain: false,
+      noRotate: false,
+      note: "",
+    });
+    const SIzz = {
+      ...DEFAULT_SETTINGS,
+      sheetW: 1220,
+      sheetH: 2440,
+      sheetMargin: 4.01,
+      bitDiameter: 4,
+      partClearance: 4.01,
+      grainLock: false,
+      activeMachineProfileId: IZZAT_MACHINE_PROFILE_ID,
+      machineProfiles: [izzatPreset],
+      cncSimulation: {
+        ...DEFAULT_SETTINGS.cncSimulation,
+        cutBitMode: "auto-from-gap" as const,
+      },
+    };
+    const gTight = nestParts([mkBackIzz("i1", 608, 2400), mkBackIzz("i2", 608, 2400)], SIzz).filter((g) => g.material === "back");
+    assert.equal(gTight.length, 1);
+    assert.equal(gTight[0].sheets.length, 1, "Two 608×2400 veneer backs MUST pack onto 1 sheet on Izzat");
+    const shT1 = gTight[0].sheets[0];
+    assert.equal(shT1.zeroMarginBackPair, true);
+    assert.equal(shT1.recommendedCutBitMm, 3, "Izzat tight back sheet must select Ø3mm");
+    assert.equal(shT1.assignedCutToolNumber, 1, "Izzat tight back sheet must assign T1");
+    assert.equal(shT1.effectiveGapMm, 3, "Izzat tight back sheet must use exact 3.0mm gap");
+    assert.equal(shT1.effectiveMarginMm, 0.5, "Izzat tight back sheet must use 0.5mm X/Y margin");
+    const sx = [...shT1.placed].sort((a, b) => a.x - b.x);
+    assert.equal(Math.round((SIzz.sheetMargin + sx[0].x) * 100) / 100, 0.5, "left part at raw X=0.5mm");
+    assert.equal(Math.round((SIzz.sheetMargin + sx[0].y) * 100) / 100, 0.5, "bottom edge at raw Y=0.5mm");
+    assert.equal(Math.round((SIzz.sheetMargin + sx[1].x + sx[1].w) * 100) / 100, 1219.5, "right part at raw X=1219.5mm");
+    assert.equal(Math.round((sx[1].x - (sx[0].x + sx[0].w)) * 100) / 100, 3, "exact 3.00mm gap between paired backs");
+
+    const auditT1 = auditSheetPlacementsDetailed(shT1, {
+      margin: SIzz.sheetMargin,
+      clearance: 3,
+      bitDiameter: 3,
+      origin: "bottom-left",
+      clampAxis: gTight[0].clampAxis ?? "X",
+    });
+    assert.equal(auditT1.isValid, true, `Izzat T1 tight back sheet must be valid, got ${auditT1.totalConflicts} conflicts`);
+    assert.equal(auditT1.collidingIndices.size, 0, "exact 3.0mm gap must NOT flag collision on T1 tight back");
+    assert.equal(auditT1.hasTightMarginWarning, true, "0.5mm margin must show amber tight-margin warning");
+
+    // 17d. Tool resolution & Syntec G-code output emit T1 + F6000 cut/plunge with full outer contours
+    const resolved = resolveJobTooling(izzatPreset, 3, "auto-from-gap", undefined, {
+      stockThicknessMm: shT1.thickness,
+      material: shT1.material,
+    });
+    assert.equal(resolved.cutTool?.toolNumber, 1, "resolveJobTooling must select T1 for 3mm gap");
+    assert.equal(resolved.cutTool?.diameter, 3);
+    const profT1 = applyJobToolingToProfile(izzatPreset, resolved)!;
+    const gcodeT1 = generateCncSheetProgram(
+      shT1,
+      profT1,
+      {
+        stockWidth: shT1.sheetW,
+        stockHeight: shT1.sheetH,
+        stockThickness: shT1.thickness,
+        origin: "bottom-left",
+        safeZ: 70,
+        clamps: [],
+      },
+      {
+        sheetMargin: SIzz.sheetMargin,
+        grooveDepth: 4,
+        materialZZero: "bottom",
+      },
+      0,
+    );
+    assert.equal(gcodeT1.issues.length, 0, `Expected 0 G-code issues for Izzat T1 tight back sheet, got: ${gcodeT1.issues.join(" | ")}`);
+    assert.ok(/\bT1\b/.test(gcodeT1.program), "Syntec G-code must call T1");
+    assert.ok(/\bF6000\b/.test(gcodeT1.program), "Syntec G-code must emit F6000 for T1");
+
+    // 17e. Normal back panels that fit normally stay on auto T4/T6 (never switched to T1)
+    const gNormal = nestParts([mkBackIzz("n1", 500, 1000), mkBackIzz("n2", 500, 1000)], SIzz).filter((g) => g.material === "back");
+    assert.equal(gNormal[0].sheets.length, 1);
+    assert.notEqual(gNormal[0].sheets[0].recommendedCutBitMm, 3, "Normal back panels must NOT activate T1 Ø3mm fallback");
+    assert.ok(
+      gNormal[0].sheets[0].assignedCutToolNumber === 4 || gNormal[0].sheets[0].assignedCutToolNumber === 6,
+      `Normal back panels stay on Izzat T4 or T6, got T${gNormal[0].sheets[0].assignedCutToolNumber}`,
+    );
+
+    console.log("  PASS: Izzat T1 Ø3mm tight veneer back (preset, migration, 3mm gap, 0.5mm X/Y margin, normal T4 kept, Syntec T1 F6000 G-code clean)");
+  }
+
   console.log("ALL tight-margin back regression tests passed!");
 }
 

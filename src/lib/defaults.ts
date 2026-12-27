@@ -19,6 +19,7 @@ import {
   createFlat6mmT6Slot,
   createHinge35mmT15Slot,
   createIzzat12ToolPreset,
+  createIzzatT1Back3mmSlot,
   createIzzatT5DrillSlot,
   createQarnawi20ToolPreset,
   createSyntecAtcProfile,
@@ -825,7 +826,10 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
 
     if (profile.toolLibraryId !== ATC_TDB_TOOL_LIBRARY_ID && !profile.minFeed9000Plunge5000MigratedV1) {
       profile.tools = profile.tools.map((tool) =>
-        tool.enabled && tool.diameter > 0 && !tool.preserveExactRates
+        tool.enabled &&
+        tool.diameter > 0 &&
+        !tool.preserveExactRates &&
+        !(profile.id === IZZAT_MACHINE_PROFILE_ID && tool.toolNumber === 1 && Math.abs(tool.diameter - 3) <= 0.15)
           ? {
               ...tool,
               feedRate: Math.max(minFeedRateForTool(tool), tool.feedRate || 0),
@@ -845,6 +849,9 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
     if (!profile.feed6mm12000PlungeAll9000MigratedV1) {
       profile.tools = profile.tools.map((tool) => {
         if (tool.diameter <= 0 || tool.preserveExactRates) return tool;
+        if (profile.id === IZZAT_MACHINE_PROFILE_ID && tool.toolNumber === 1 && Math.abs(tool.diameter - 3) <= 0.15) {
+          return tool;
+        }
         const is6mm = Math.abs(tool.diameter - 6) <= 0.1;
         const target6mmFeed =
           profile.id === QARNAWI_MACHINE_PROFILE_ID && tool.toolNumber === 6
@@ -894,6 +901,17 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
       if (updated4mm && profile.activeCutToolNumber === target4mmSlot && profile.feedRate === MIN_CNC_FEED_RATE) {
         profile.feedRate = DEFAULT_4MM_FEED_RATE;
       }
+    }
+
+    if (profile.id === IZZAT_MACHINE_PROFILE_ID && !profile.izzatT1Back3mmMigratedV1) {
+      profile.tools = profile.tools.map((tool) => {
+        if (tool.toolNumber !== 1) return tool;
+        const isPlaceholderT1 =
+          tool.toolId === "TL-01-COMP6" ||
+          (tool.kind === "router" && tool.name === "T1 Compression Ø6mm" && Math.abs(tool.diameter - 6) <= 0.1);
+        return isPlaceholderT1 ? createIzzatT1Back3mmSlot() : tool;
+      });
+      profile.izzatT1Back3mmMigratedV1 = true;
     }
 
     if (

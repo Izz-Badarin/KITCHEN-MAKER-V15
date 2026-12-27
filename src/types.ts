@@ -1270,6 +1270,8 @@ export interface MachineToolProfile {
   /** Tracks one-time migration setting all 6mm bits to 12000 feed and all active bits to 9000 plunge. */
   feed6mm12000PlungeAll9000MigratedV1?: boolean;
   hingeT15MigratedV1?: boolean;
+  /** Tracks one-time migration updating Izzat's placeholder T1 Ø6mm slot to Ø3mm tight-back cutter (F6000 / F6000). */
+  izzatT1Back3mmMigratedV1?: boolean;
   /** Optional CAM-only kerf/profile offset (mm, clamped -0.5..+0.5). Positive widens part cut slightly; negative trims tighter. */
   kerfOffsetMm?: number;
   /** Optional CAM-only hole diameter offset (mm, clamped -0.5..+0.5). Positive enlarges milled bores slightly; negative tightens fit. */
@@ -1686,6 +1688,12 @@ export interface ManualSheetPlacement {
   mirrorY?: boolean;
   /** True only for deleted bonus spare 115mm toe-kick strips (ignored on real cut-list parts). */
   removed?: boolean;
+  /** Optional width override (mm) when two adjacent extra spare toe kicks are merged into one (ignored on real cut-list parts). */
+  overrideW?: number;
+  /** Optional height override (mm) when two adjacent extra spare toe kicks are merged into one (ignored on real cut-list parts). */
+  overrideH?: number;
+  /** Optional renamed label for merged extra spare toe kicks. */
+  overrideName?: string;
 }
 
 export type ManualSheetPlacementMap = Record<string, ManualSheetPlacement>;

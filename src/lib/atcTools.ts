@@ -291,6 +291,34 @@ export function createIzzatT5DrillSlot(t6Ref?: Pick<MachineToolSlot, "spindleSpe
   };
 }
 
+export const IZZAT_T1_BACK3_TOOL_NUMBER = 1;
+export const IZZAT_T1_BACK3_DIAMETER_MM = 3;
+export const IZZAT_T1_BACK3_FEED_RATE = 6000;
+export const IZZAT_T1_BACK3_PLUNGE_RATE = 6000;
+
+export function createIzzatT1Back3mmSlot(): MachineToolSlot {
+  const allMat: PartMaterial[] = ["back", "plywood", "mdf"];
+  return {
+    toolNumber: IZZAT_T1_BACK3_TOOL_NUMBER,
+    toolId: "TL-01-BACK3",
+    name: "T1 Tight-Back Ø3mm",
+    kind: "router",
+    toolShape: "end-mill",
+    holderInfo: "ISO30-ER32 Collet 3mm (عزات Tight Veneer Back)",
+    enabled: true,
+    diameter: IZZAT_T1_BACK3_DIAMETER_MM,
+    cuttingLength: 18,
+    overallLength: 60,
+    rotationDir: "CW",
+    compatibleMaterials: allMat,
+    maxStepDown: 6,
+    stepOverPercent: 30,
+    spindleSpeed: 15000,
+    feedRate: IZZAT_T1_BACK3_FEED_RATE,
+    plungeRate: IZZAT_T1_BACK3_PLUNGE_RATE,
+  };
+}
+
 export function isIzzatProfile(profile: MachineToolProfile | undefined): boolean {
   return Boolean(profile && profile.id === IZZAT_MACHINE_PROFILE_ID);
 }
@@ -551,9 +579,11 @@ export function createAtcWithDrillUnitPreset(id = ATC_DRILL_UNIT_MACHINE_ID): Ma
 export function createIzzat12ToolPreset(id = IZZAT_MACHINE_PROFILE_ID): MachineToolProfile {
   const baseRack = buildFullCabinet12ToolRack();
   const t6 = baseRack.find((t) => t.toolNumber === 6);
-  const tools = baseRack.map((t) =>
-    t.toolNumber === IZZAT_T5_DRILL_TOOL_NUMBER ? createIzzatT5DrillSlot(t6) : t,
-  );
+  const tools = baseRack.map((t) => {
+    if (t.toolNumber === IZZAT_T1_BACK3_TOOL_NUMBER) return createIzzatT1Back3mmSlot();
+    if (t.toolNumber === IZZAT_T5_DRILL_TOOL_NUMBER) return createIzzatT5DrillSlot(t6);
+    return t;
+  });
   const primaryCut = tools.find((t) => t.toolNumber === 4)!;
   return {
     id,
@@ -892,6 +922,18 @@ export function isFlatRouterSlot(t: MachineToolSlot): boolean {
   );
 }
 
+/** Dynamically locate an enabled Ø3mm flat router slot (preferring T1 on Izzat/عزات for tight veneer backs). */
+export function findEnabled3mmFlatRouter(profile: MachineToolProfile | undefined): MachineToolSlot | undefined {
+  if (!profile) return undefined;
+  const candidates = profile.tools.filter((t) => isFlatRouterSlot(t) && Math.abs(t.diameter - 3) <= 0.15);
+  if (!candidates.length) return undefined;
+  return (
+    candidates.find((t) => t.toolNumber === 1) ??
+    candidates.find((t) => t.toolShape === "end-mill" || t.toolShape === "slot-drill") ??
+    candidates[0]
+  );
+}
+
 /** Dynamically locate the enabled 4mm flat router slot (T2 on Qarnawi/محمد, T4 on Izzat/عزات). */
 export function findEnabled4mmFlatRouter(profile: MachineToolProfile | undefined): MachineToolSlot | undefined {
   if (!profile) return undefined;
@@ -1043,9 +1085,10 @@ export function findEnabledToolByNumber(
   );
 }
 
-/** Infer intended cut bit diameter (4mm or 6mm) from nesting partClearance gap (±0.05mm). */
-export function resolveCutBitFromGap(partClearance: number | undefined): 4 | 6 | null {
+/** Infer intended cut bit diameter (3mm, 4mm, or 6mm) from nesting partClearance gap (±0.05mm). */
+export function resolveCutBitFromGap(partClearance: number | undefined): 3 | 4 | 6 | null {
   if (typeof partClearance !== "number" || !Number.isFinite(partClearance)) return null;
+  if (partClearance >= 2.95 && partClearance < 3.95) return 3;
   if (Math.abs(partClearance - 4.01) <= 0.05) return 4;
   if (Math.abs(partClearance - 6.01) <= 0.05) return 6;
   if (partClearance >= 4 && partClearance < 5.96) return 4;
@@ -1056,7 +1099,7 @@ export function resolveCutBitFromGap(partClearance: number | undefined): 4 | 6 |
 export interface ResolvedJobTooling {
   mode: CutBitMode;
   gapMm: number;
-  inferredDiameterMm: 4 | 6 | null;
+  inferredDiameterMm: 3 | 4 | 6 | null;
   /** Diameter explicitly required by mode/gap/override (null when unrestricted). */
   requiredBitMm: number | null;
   holeTool: MachineToolSlot | undefined;
@@ -1102,6 +1145,7 @@ export function resolveJobTooling(
   const warnings: string[] = [];
   const incompatibleTools: string[] = [];
   const profileLabel = profile?.name ? `"${profile.name}"` : "the active machine profile";
+  const t3 = findEnabled3mmFlatRouter(profile);
   const t4 = findEnabled4mmFlatRouter(profile);
   const t6 = findEnabled6mmFlatRouter(profile);
   const t35 = findEnabled35mmHingeBoringTool(profile);
@@ -1151,7 +1195,10 @@ export function resolveJobTooling(
       cutTool = t6;
     }
   } else if (mode === "auto-from-gap") {
-    if (inferredDiameterMm === 4) {
+    if (inferredDiameterMm === 3 && t3) {
+      requiredBitMm = 3;
+      cutTool = t3;
+    } else if (inferredDiameterMm === 4) {
       requiredBitMm = 4;
       if (!t4) {
         missingRequiredTool = true;

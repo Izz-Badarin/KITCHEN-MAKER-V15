@@ -1010,7 +1010,14 @@ export function generateCncSheetProgram(
         const dist = aPoly || isNonRectPolygonPart(b.part)
           ? polygonsMinDistance(getPoly(i), getPoly(j))
           : boxDist;
-        if (dist <= requiredGap + 1e-6) {
+        const exactBackGapCap = sheet.recommendedCutBitMm === 3 ? 3.001 : 4.001;
+        const allowExactBackPair =
+          Boolean(sheet.zeroMarginBackPair) &&
+          isBackPanelPart(a.part) &&
+          isBackPanelPart(b.part) &&
+          requiredGap <= exactBackGapCap &&
+          dist >= requiredGap - 0.001;
+        if (!allowExactBackPair && dist <= requiredGap + 1e-6) {
           issues.push(
             `Part ${i + 1} (${a.part.name}) & Part ${j + 1} (${b.part.name}): gap ${dist.toFixed(2)}mm must be strictly greater than Ø${number(requiredGap)}mm bit diameter to avoid cutting a neighbor shorter.`,
           );
