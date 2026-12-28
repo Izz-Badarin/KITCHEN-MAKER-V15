@@ -38,6 +38,24 @@ async function startServer() {
     next(err);
   });
 
+  // Safe hardcoded download for generated remaining-parts JSON
+  app.get("/api/download/group-2-remaining", (_req, res) => {
+    const fileName = "GROUP_2_S45_S49_REMAINING.json";
+    const candidates = [
+      path.resolve(__dirname, "public", "assets", "aistudio", fileName),
+      path.resolve(__dirname, "dist", "assets", "aistudio", fileName),
+    ];
+    res.download(candidates[0], fileName, (err) => {
+      if (err && !res.headersSent) {
+        res.download(candidates[1], fileName, (err2) => {
+          if (err2 && !res.headersSent) {
+            res.status(404).json({ error: "Remaining parts JSON not found" });
+          }
+        });
+      }
+    });
+  });
+
   // Modular domain API router
   app.use("/api/v1", createApiV1Router());
   app.use("/api", (_req, res) => {

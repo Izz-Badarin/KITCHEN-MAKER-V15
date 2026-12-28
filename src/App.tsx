@@ -106,7 +106,7 @@ import {
   type SkipNestOverrides,
 } from "./lib/model";
 import { defaultCornerSpec } from "./lib/cornerGeometry";
-import { download, readProjectFile } from "./lib/export";
+import { download, downloadRaw, readProjectFile } from "./lib/export";
 import { buildShareUrl, clearShareParam, decodeProject, shareParamFromUrl } from "./lib/share";
 import { findLatestPersistedKey, loadRaw, saveRaw, rotateBackups, idbSet, idbGet, storageInfo, safeParse, listBackups } from "./lib/storage";
 import {
@@ -3449,6 +3449,28 @@ export default function App() {
                     <button type="button" onClick={() => { setCadMenuOpen(null); fileRef.current?.click(); }} className="flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-slate-100 dark:hover:bg-white/[0.06]"><FolderOpen size={13} /> Open .json…</button>
                     <button type="button" onClick={() => { setCadMenuOpen(null); saveProject(false); }} className="flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-slate-100 dark:hover:bg-white/[0.06]"><Save size={13} /> Export .json</button>
                     <button type="button" onClick={() => { setCadMenuOpen(null); saveProject(true); }} className="flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-slate-100 dark:hover:bg-white/[0.06]"><Save size={13} /> Save As…</button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        setCadMenuOpen(null);
+                        try {
+                          const r = await fetch("/api/download/group-2-remaining");
+                          if (!r.ok) throw new Error(`HTTP ${r.status}`);
+                          const text = await r.text();
+                          downloadRaw("GROUP_2_S45_S49_REMAINING.json", text, "application/json");
+                        } catch {
+                          try {
+                            const r2 = await fetch("/assets/aistudio/GROUP_2_S45_S49_REMAINING.json");
+                            if (!r2.ok) throw new Error(`HTTP ${r2.status}`);
+                            const text = await r2.text();
+                            downloadRaw("GROUP_2_S45_S49_REMAINING.json", text, "application/json");
+                          } catch {
+                            showToast("Could not download GROUP_2_S45_S49_REMAINING.json", "err");
+                          }
+                        }
+                      }}
+                      className="flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left text-[12px] text-sky-700 dark:text-sky-300 hover:bg-slate-100 dark:hover:bg-white/[0.06]"
+                    ><FolderDown size={13} /> Download S45–S49 JSON</button>
                     <button type="button" onClick={() => { setCadMenuOpen(null); void handleSaveToCloud(); }} className="flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-slate-100 dark:hover:bg-white/[0.06]"><Cloud size={13} /> Save to Cloud</button>
                     <button type="button" onClick={() => { setCadMenuOpen(null); void handleOpenCloudProjects(); }} className="flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-slate-100 dark:hover:bg-white/[0.06]"><FolderKanban size={13} /> Cloud Projects…</button>
                     <button type="button" onClick={() => { setCadMenuOpen(null); shareLink(); }} className="flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-slate-100 dark:hover:bg-white/[0.06]"><Link2 size={13} /> Copy Share Link</button>
@@ -3631,6 +3653,31 @@ export default function App() {
                 <span>{wsPresence.length || 1} live</span>
               </span>
             )}
+
+            <Btn
+              size="sm"
+              variant="ghost"
+              onClick={async () => {
+                try {
+                  const r = await fetch("/api/download/group-2-remaining");
+                  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+                  const text = await r.text();
+                  downloadRaw("GROUP_2_S45_S49_REMAINING.json", text, "application/json");
+                } catch {
+                  try {
+                    const r2 = await fetch("/assets/aistudio/GROUP_2_S45_S49_REMAINING.json");
+                    if (!r2.ok) throw new Error(`HTTP ${r2.status}`);
+                    const text = await r2.text();
+                    downloadRaw("GROUP_2_S45_S49_REMAINING.json", text, "application/json");
+                  } catch {
+                    showToast("Could not download GROUP_2_S45_S49_REMAINING.json", "err");
+                  }
+                }
+              }}
+              title="Download GROUP_2_S45_S49_REMAINING.json"
+            >
+              <FolderDown size={12} /> S45–S49 JSON
+            </Btn>
 
             <Btn
               size="sm"

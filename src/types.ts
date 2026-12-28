@@ -1558,6 +1558,8 @@ export interface Settings {
   spareKickMaterials?: PartMaterial[];
   /** add 10mm CNC vacuum-table clamping holes in free areas of the sheet when exporting DXF */
   clampHoles: boolean;
+  /** Mohammad (syntec-qarnawi-20): add 2–3 Ø10mm clamp markers below the last-cut part, plunging only Ø4mm × 5mm with T2 first (default OFF). */
+  qarnawiBottomClampHolesEnabled?: boolean;
 
   /* ---- plywood material library (same thickness, different colors/names) ---- */
   /** every plywood material available in this project */

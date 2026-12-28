@@ -15,10 +15,13 @@ import {
   ATC_CLAMP_HOLE_DIAMETER,
   ATC_OPERATION_TOOLING_RULES_ID,
   IZZAT_MACHINE_PROFILE_ID,
+  QARNAWI_CLAMP_PILOT_DEPTH,
+  QARNAWI_CLAMP_PILOT_DIAMETER,
   QARNAWI_MACHINE_PROFILE_ID,
   findEnabled4mmFlatRouter,
   findEnabledToolByNumber,
   isIzzatProfile,
+  isQarnawiProfile,
   izzatToolPhaseRank,
 } from "./atcTools";
 import { buildPartMiterToolpaths, resolveMiterVBitTool } from "./miterDesigner";
@@ -103,10 +106,20 @@ function validateSyntecMachineCoordinates(
     : [];
 }
 
+export interface CncSheetScrewHoleSpec {
+  x: number;
+  y: number;
+  diameter: number;
+  depth: number;
+  toolNumber: number;
+  markerDiameter?: number;
+  pilotMode?: "t2-pilot";
+}
+
 export interface CncSheetOptions extends CncProgramOptions {
   sheetMargin: number;
   partOrder?: number[];
-  screwHoles?: { x: number; y: number; diameter: number; depth: number; toolNumber: number }[];
+  screwHoles?: CncSheetScrewHoleSpec[];
   requireClampHoles?: boolean;
   screwHolePartClearance?: number;
   /** Optional per-operation ATC tool overrides (holes / drawer grooves / linear grooves / cuts). */
@@ -600,6 +613,7 @@ export function generateCncSheetToolpaths(
     toolNumber: hole.toolNumber,
     toolDiameter: hole.diameter,
     depth: hole.depth,
+    ...(hole.markerDiameter != null ? { markerDiameter: hole.markerDiameter } : {}),
   }));
   return [...screwHolePaths, ...partPaths];
 }
@@ -693,6 +707,151 @@ export function cncSheetClampHoleLocations(
     holes.push(candidate);
   }
   return holes;
+}
+
+/**
+ * Finds the enabled T2 Ø4mm tool used for Mohammad (Qarnawi) clamp pilot plunges.
+ */
+export function findQarnawiClampPilotTool(profile: MachineToolProfile | undefined) {
+  if (!profile || !isQarnawiProfile(profile)) return undefined;
+  const t2 = profile.tools.find(
+    (t) =>
+      t.toolNumber === 2 &&
+      t.enabled &&
+      Math.abs(t.diameter - QARNAWI_CLAMP_PILOT_DIAMETER) <= 0.15,
+  );
+  return t2 ?? findEnabled4mmFlatRouter(profile);
+}
+
+/**
+ * Places 2 (width < 260mm) or 3 (width >= 260mm) Ø10mm-marker clamp pilot holes
+ * centered strictly outside the bottom edge of the last-cut part in free margin.
+ * Each hole emits a direct vertical Ø4mm × 5mm plunge on T2 (no Ø10 clear, no pause).
+ */
+export function buildQarnawiBottomClampHoles(
+  sheet: Sheet,
+  profile: MachineToolProfile | undefined,
+  margin: number,
+  partOrder: number[] = [],
+  partClearance = 5,
+): CncSheetScrewHoleSpec[] {
+  if (!sheet.placed.length || !isQarnawiProfile(profile) || !Number.isFinite(margin) || margin < 0) return [];
+  const t2Tool = findQarnawiClampPilotTool(profile);
+  if (!t2Tool) return [];
+  if (sheet.thickness <= QARNAWI_CLAMP_PILOT_DEPTH) return [];
+
+  const lastIdxCandidate = partOrder.length > 0 ? partOrder[partOrder.length - 1] : sheet.placed.length - 1;
+  const lastIdx =
+    Number.isInteger(lastIdxCandidate) && lastIdxCandidate >= 0 && lastIdxCandidate < sheet.placed.length
+      ? lastIdxCandidate
+      : sheet.placed.length - 1;
+  const lastPlaced = sheet.placed[lastIdx];
+  if (!lastPlaced) return [];
+
+  const markerDiameter = ATC_CLAMP_HOLE_DIAMETER;
+  const markerRadius = markerDiameter / 2;
+  const edgeSafe = markerRadius + CNC_CLAMP_HOLE_EDGE_CLEARANCE;
+  const minPartGap = 2;
+  const preferredGap = Math.max(minPartGap, Math.min(Number.isFinite(partClearance) ? partClearance : 5, 5));
+  const minSpacing = 30;
+
+  const left = lastPlaced.x + margin;
+  const right = left + lastPlaced.w;
+  const bottomY = lastPlaced.y + margin;
+
+  const maxY = Math.min(sheet.sheetH - edgeSafe, bottomY - markerRadius - minPartGap);
+  if (maxY < edgeSafe) return [];
+
+  const targetCount = lastPlaced.w >= 260 ? 3 : 2;
+  const fractions = targetCount === 3 ? [0.2, 0.5, 0.8] : [0.3, 0.7];
+
+  const isFree = (x: number, y: number, chosen: CncSheetScrewHoleSpec[]): boolean => {
+    if (x < edgeSafe || x > sheet.sheetW - edgeSafe || y < edgeSafe || y > sheet.sheetH - edgeSafe) return false;
+    if (chosen.some((h) => Math.hypot(h.x - x, h.y - y) < minSpacing)) return false;
+    const minDist = markerRadius + minPartGap;
+    return sheet.placed.every((placed) => {
+      const pLeft = placed.x + margin;
+      const pRight = pLeft + placed.w;
+      const pBottom = placed.y + margin;
+      const pTop = pBottom + placed.h;
+      const dx = Math.max(pLeft - x, 0, x - pRight);
+      const dy = Math.max(pBottom - y, 0, y - pTop);
+      return Math.hypot(dx, dy) >= minDist;
+    });
+  };
+
+  // Search strictly below the last-cut part's bottom edge, starting at the preferred margin offset.
+  const preferredY = Math.max(edgeSafe, Math.min(maxY, bottomY - markerRadius - preferredGap));
+  const yCandidates: number[] = [];
+  const pushY = (val: number) => {
+    const rounded = Math.round(val * 100) / 100;
+    if (rounded >= edgeSafe && rounded <= maxY && !yCandidates.some((c) => Math.abs(c - rounded) < 0.5)) {
+      yCandidates.push(rounded);
+    }
+  };
+  pushY(preferredY);
+  for (let offset = preferredGap; offset <= bottomY - edgeSafe; offset += 2) {
+    pushY(bottomY - markerRadius - offset);
+  }
+  pushY(maxY);
+  pushY(edgeSafe);
+
+  const minX = Math.max(edgeSafe, left + markerRadius);
+  const maxX = Math.min(sheet.sheetW - edgeSafe, right - markerRadius);
+  if (maxX < minX) return [];
+
+  for (const y of yCandidates) {
+    const holes: CncSheetScrewHoleSpec[] = [];
+    for (const frac of fractions) {
+      const idealX = left + lastPlaced.w * frac;
+      const clampedIdealX = Math.max(minX, Math.min(maxX, idealX));
+      const offsets = [0, -10, 10, -20, 20, -35, 35, -50, 50];
+      for (const dx of offsets) {
+        const cx = Math.round((clampedIdealX + dx) * 100) / 100;
+        if (cx < minX || cx > maxX) continue;
+        if (isFree(cx, y, holes)) {
+          holes.push({
+            x: cx,
+            y,
+            diameter: QARNAWI_CLAMP_PILOT_DIAMETER,
+            depth: QARNAWI_CLAMP_PILOT_DEPTH,
+            toolNumber: t2Tool.toolNumber,
+            markerDiameter,
+            pilotMode: "t2-pilot",
+          });
+          break;
+        }
+      }
+    }
+    if (holes.length === targetCount) {
+      return holes.sort((a, b) => a.x - b.x);
+    }
+  }
+
+  // Fallback: if the full target count cannot fit on a single row, return at least 2 valid holes if possible.
+  for (const y of yCandidates) {
+    const holes: CncSheetScrewHoleSpec[] = [];
+    const fallbackFracs = targetCount === 3 ? [0.3, 0.7, 0.5, 0.15, 0.85] : [0.3, 0.7, 0.5];
+    for (const frac of fallbackFracs) {
+      const cx = Math.round(Math.max(minX, Math.min(maxX, left + lastPlaced.w * frac)) * 100) / 100;
+      if (isFree(cx, y, holes)) {
+        holes.push({
+          x: cx,
+          y,
+          diameter: QARNAWI_CLAMP_PILOT_DIAMETER,
+          depth: QARNAWI_CLAMP_PILOT_DEPTH,
+          toolNumber: t2Tool.toolNumber,
+          markerDiameter,
+          pilotMode: "t2-pilot",
+        });
+        if (holes.length >= targetCount) break;
+      }
+    }
+    if (holes.length >= Math.min(2, targetCount)) {
+      return holes.sort((a, b) => a.x - b.x);
+    }
+  }
+  return [];
 }
 
 export function canMoveCncPart(
@@ -891,6 +1050,7 @@ export function generateCncSheetProgram(
     }
   }
   for (const [index, hole] of (options.screwHoles ?? []).entries()) {
+    const isPilot = hole.pilotMode === "t2-pilot";
     if (![hole.x, hole.y, hole.diameter, hole.depth].every(Number.isFinite) || hole.diameter <= 0 ||
       hole.depth <= 0 || hole.depth > sheet.thickness) {
       issues.push(`Screw hole ${index + 1} must have finite coordinates and a positive depth no greater than the sheet thickness.`);
@@ -899,20 +1059,33 @@ export function generateCncSheetProgram(
     if (hole.depth >= sheet.thickness) {
       issues.push(`Sheet clamping hole ${index + 1} must not pass through the sheet.`);
     }
-    if (Math.abs(hole.diameter - ATC_CLAMP_HOLE_DIAMETER) > 0.1) {
+    if (isPilot) {
+      const markerDia = hole.markerDiameter ?? ATC_CLAMP_HOLE_DIAMETER;
+      if (Math.abs(hole.diameter - QARNAWI_CLAMP_PILOT_DIAMETER) > 0.15) {
+        issues.push(`Clamp pilot hole ${index + 1} must use a Ø${QARNAWI_CLAMP_PILOT_DIAMETER}mm pilot bit.`);
+      }
+      if (Math.abs(markerDia - ATC_CLAMP_HOLE_DIAMETER) > 0.1) {
+        issues.push(`Clamp pilot hole ${index + 1} marker must be Ø${ATC_CLAMP_HOLE_DIAMETER}mm.`);
+      }
+    } else if (Math.abs(hole.diameter - ATC_CLAMP_HOLE_DIAMETER) > 0.1) {
       issues.push(`Sheet clamping hole ${index + 1} must be Ø${ATC_CLAMP_HOLE_DIAMETER}mm.`);
     }
-    const holeRadius = hole.diameter / 2;
-    if (hole.x < holeRadius + CNC_CLAMP_HOLE_EDGE_CLEARANCE ||
-      sheet.sheetW - hole.x < holeRadius + CNC_CLAMP_HOLE_EDGE_CLEARANCE ||
-      hole.y < holeRadius + CNC_CLAMP_HOLE_EDGE_CLEARANCE ||
-      sheet.sheetH - hole.y < holeRadius + CNC_CLAMP_HOLE_EDGE_CLEARANCE) {
+    const markerRadius = Math.max(hole.diameter, hole.markerDiameter ?? hole.diameter) / 2;
+    if (hole.x < markerRadius + CNC_CLAMP_HOLE_EDGE_CLEARANCE ||
+      sheet.sheetW - hole.x < markerRadius + CNC_CLAMP_HOLE_EDGE_CLEARANCE ||
+      hole.y < markerRadius + CNC_CLAMP_HOLE_EDGE_CLEARANCE ||
+      sheet.sheetH - hole.y < markerRadius + CNC_CLAMP_HOLE_EDGE_CLEARANCE) {
       issues.push(`Screw hole ${index + 1} must keep at least ${CNC_CLAMP_HOLE_EDGE_CLEARANCE}mm between the hole edge and the sheet edge.`);
     }
     const tool = profile.tools.find((candidate) => candidate.toolNumber === hole.toolNumber);
-    if (!tool?.enabled || tool.kind !== "drill" || Math.abs(tool.diameter - hole.diameter) > 0.1) {
+    if (isPilot) {
+      if (!tool?.enabled || (tool.kind !== "router" && tool.kind !== "drill") || Math.abs(tool.diameter - hole.diameter) > 0.15) {
+        issues.push(`Clamp pilot hole ${index + 1} requires an enabled T${hole.toolNumber} Ø${number(hole.diameter)}mm bit.`);
+      }
+    } else if (!tool?.enabled || tool.kind !== "drill" || Math.abs(tool.diameter - hole.diameter) > 0.1) {
       issues.push(`Screw hole ${index + 1} requires an enabled T${hole.toolNumber} drill matching the Ø${number(hole.diameter)}mm hole.`);
     }
+    const partGapReq = isPilot ? Math.min(options.screwHolePartClearance ?? 0, 2) : (options.screwHolePartClearance ?? 0);
     for (const placed of sheet.placed) {
       const left = placed.x + options.sheetMargin;
       const right = left + placed.w;
@@ -920,8 +1093,8 @@ export function generateCncSheetProgram(
       const top = bottom + placed.h;
       const dx = Math.max(left - hole.x, 0, hole.x - right);
       const dy = Math.max(bottom - hole.y, 0, hole.y - top);
-      const minDistance = hole.diameter / 2 + (options.screwHolePartClearance ?? 0);
-      if (Math.hypot(dx, dy) < minDistance) {
+      const minDistance = markerRadius + partGapReq;
+      if (Math.hypot(dx, dy) < minDistance - 1e-4) {
         issues.push(`Screw hole ${index + 1} is too close to part "${placed.part.name}"; move the part or disable screw holes.`);
         break;
       }
@@ -1619,7 +1792,9 @@ function renderProgram(
       const singleEntry = preparedSubPaths[0]!;
       const isSingleDirectDrill = !isMultiRing && singleEntry.subPath.kind === "hole" && singleEntry.subPath.radius === 0;
 
-      if (isSingleDirectDrill && useCannedDrill) {
+      const isClampPilotDrill =
+        singleEntry.subPath.id.startsWith("sheet-screw-hole-") && singleEntry.subPath.markerDiameter != null;
+      if (isSingleDirectDrill && useCannedDrill && !isClampPilotDrill) {
         const path = singleEntry.subPath;
         const sheetPt = singleEntry.rawSheetPts[0];
         const mPt = xyAtOrigin(sheetPt, setup, stockLeft, stockBottom);
@@ -1672,7 +1847,13 @@ function renderProgram(
       }
 
       emitLine("");
-      emitLine(`(${safeComment(leadPath.kind)}: ${safeComment(leadPath.id)})`);
+      if (leadPath.id.startsWith("sheet-screw-hole-") && leadPath.markerDiameter != null) {
+        emitLine(
+          `(clamp-pilot: ${safeComment(leadPath.id)} marker Ø${number(leadPath.markerDiameter)}mm · pilot Ø${number(leadPath.toolDiameter)}mm x ${number(groupDepth)}mm)`,
+        );
+      } else {
+        emitLine(`(${safeComment(leadPath.kind)}: ${safeComment(leadPath.id)})`);
+      }
       const leadOwnerNumber = Number(leadPath.id.match(/^part-(\d+)-/)?.[1]);
       const leadPieceNumber = leadOwnerNumber > 0 ? options.pieceNumbersByPartIndex?.[leadOwnerNumber - 1] : null;
       if (leadPieceNumber != null && Number.isFinite(leadPieceNumber)) emitLine(`(PIECE NUMBER: ${leadPieceNumber})`);

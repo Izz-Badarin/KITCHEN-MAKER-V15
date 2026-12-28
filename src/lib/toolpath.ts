@@ -30,6 +30,8 @@ export interface Toolpath {
   closed: boolean;
   toolNumber: number;
   toolDiameter: number;
+  /** Optional visual outer marker diameter (mm), e.g., Ø10mm clamp ring around a Ø4mm T2 pilot plunge. */
+  markerDiameter?: number;
   depth?: number;
 }
 

@@ -2704,7 +2704,7 @@ export function NestingTab({
                           ? "border-emerald-500/45 bg-emerald-50 text-emerald-900 dark:border-emerald-400/35 dark:bg-emerald-400/12 dark:text-emerald-100 font-medium"
                           : "border-slate-200 dark:border-white/[0.08] bg-white dark:bg-ink-900/60 text-ink-300"
                       }`}
-                      title={`Automatically fill leftover space on existing plywood sheets with ${spareW}mm × ≥400mm toe-kick strips without adding extra sheets (edit width in Settings)`}
+                      title={`Automatically fill leftover space on existing plywood sheets with ${spareW}mm × ≥450mm toe-kick strips without adding extra sheets (edit width in Settings)`}
                     >
                       <input
                         type="checkbox"

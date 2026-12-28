@@ -1,0 +1,6090 @@
+﻿{
+  "version": 14,
+  "settings": {
+    "bodyThk": 16.5,
+    "mdfThk": 19,
+    "backThk": 5,
+    "glassThk": 19,
+    "drawerThk": 16.5,
+    "drawerBottomThk": 5,
+    "bitDiameter": 6,
+    "holeDiameter": 4.9,
+    "slideHoleDiameter": 4.9,
+    "railHoleDiameter": 4,
+    "railHoleTopOffset1": 70,
+    "railHoleTopOffset2": 102,
+    "railHoleDepth": 1,
+    "handleHolesEnabled": false,
+    "handleHoleSpacingMm": 128,
+    "handleHoleEdgeOffsetMm": 45,
+    "handleHoleDiameterMm": 5,
+    "shelfGapMin": 300,
+    "shelfGapMax": 350,
+    "shelfGapTarget": 325,
+    "shelfIncrease": 0.5,
+    "shelfFrontSetback": 5,
+    "shelfHoleCenter": 39,
+    "shelfHoleSpacing": 32,
+    "shelfHolesPerSide": 3,
+    "kickHeight": 115,
+    "kickDepth": 50,
+    "doorGap": 3,
+    "dividerDeduct": 33,
+    "grooveWidth": 5.7,
+    "grooveFromBottom": 12,
+    "grooveShorter": 20,
+    "slotWidth": 18,
+    "slotFromFront": 80,
+    "sheetW": 1220,
+    "sheetH": 2440,
+    "mdfSheet": "1220x3050",
+    "bandMarkers": false,
+    "railSuitsH": 1100,
+    "railDressesH": 1750,
+    "railDouble1": 1000,
+    "railDouble2": 2000,
+    "railShelfGap": 60,
+    "railShelfMinGap": 250,
+    "hingeCupDiameter": 35,
+    "hingeCupDepth": 12.5,
+    "hingeCupEdge": 21.5,
+    "mdfFinish": "white",
+    "glassColor": "#bcd8e8",
+    "glassOpacity": 0.32,
+    "frameColor": "#c9ccd4",
+    "sheetMargin": 10.01,
+    "partClearance": 6.01,
+    "maxSheets": 0,
+    "timeBudget": 8,
+    "sheetFullThreshold": 0.9,
+    "grainLock": false,
+    "nestFrom": "bottom left",
+    "nestDirection": "X",
+    "minOffcut": 300,
+    "colorPlywood": "#c29b6c",
+    "colorMdf": "#d6cfc3",
+    "colorBack": "#9a8268",
+    "colorKick": "#b28a5d",
+    "colorEdge": "#0284c7",
+    "opacityPlywood": 1,
+    "opacityMdf": 1,
+    "opacityBack": 1,
+    "opacityKick": 1,
+    "hiddenFrontDeduct": 57,
+    "hiddenFrontInset": 30,
+    "kickInNesting": true,
+    "kickFitExistingSheets": true,
+    "spareKickFillEnabled": true,
+    "qarnawiSpareKick115Fill": true,
+    "clampHoles": false,
+    "plyMaterials": [
+      {
+        "id": "ply-ws-mxyd73jy",
+        "name": "Polyboard WHITE",
+        "color": "#ffffff",
+        "opacity": 1,
+        "solid": true,
+        "grainRot": 0
+      },
+      {
+        "id": "ply-default",
+        "name": "Plywood",
+        "color": "#c29b6c",
+        "opacity": 1,
+        "solid": false,
+        "grainRot": 0
+      }
+    ],
+    "defaultPlyId": "ply-ws-mxyd73jy",
+    "slideHolePatterns": {
+      "25": [
+        39,
+        71,
+        167,
+        231
+      ],
+      "30": [
+        39,
+        71,
+        167,
+        231
+      ],
+      "35": [
+        39,
+        71,
+        167,
+        231
+      ],
+      "40": [
+        39,
+        71,
+        167,
+        263
+      ],
+      "45": [
+        39,
+        71,
+        167,
+        263
+      ],
+      "50": [
+        39,
+        71,
+        263,
+        341
+      ],
+      "kitchen": [
+        38,
+        61,
+        261.5,
+        294.5
+      ]
+    },
+    "drawerHoleYStart": 60,
+    "drawerHoleYStep": 55,
+    "kitchenHoleYStart": 75,
+    "kitchenHoleLastOffset": 45,
+    "drawerBoxFrontDeduct": 33,
+    "drawerBoxBackDeduct": 49,
+    "drawerBoxHiddenExtra": 50,
+    "drawerBoxDepthFix": 7,
+    "drawerSideHeightDeduct": 50,
+    "drawerFrontBackHeightDeduct": 25,
+    "drawerSideMinHeight": 60,
+    "drawerFrontBackMinHeight": 40,
+    "drawerBoxMinWidth": 100,
+    "drawerBoxMinDepth": 50,
+    "drawerGrooveMinLength": 20,
+    "drawerBottomWidthExtra": 18,
+    "drawerCornerHoleOffset": 7,
+    "drawerCornerHoleDiameter": 6,
+    "kitchenDrawerBottomWidthDeduct": 108,
+    "kitchenDrawerBackWidthDeduct": 120,
+    "kitchenDrawerHiddenExtra": 50,
+    "kitchenDrawerBottomDepthDeduct": 5,
+    "kitchenDrawerMinWidth": 120,
+    "kitchenDrawerMinDepth": 60,
+    "kitchenDrawerBottomThicknessRatio": 0.8,
+    "kitchenDrawerBoxThk": 16.5,
+    "kitchenDrawerBottomYOffset": 34,
+    "kitchenDrawerBackMaxHeight": 120,
+    "kitchenDrawerBackYOffset": 80,
+    "kitchenDrawerBackInset": 10,
+    "kitchenDrawerBackHeightThreshold": 200,
+    "kitchenDrawerBackHeightShort": 68,
+    "kitchenDrawerBackHeightTall": 183,
+    "drawerProfiles": [
+      {
+        "id": "universal-standard",
+        "brand": "Universal",
+        "model": "Universal Standard (By-Hand / Settings)",
+        "lengthsCm": [
+          25,
+          30,
+          35,
+          40,
+          45,
+          50
+        ],
+        "holePatterns": {
+          "25": [
+            39,
+            71,
+            167,
+            231
+          ],
+          "30": [
+            39,
+            71,
+            167,
+            231
+          ],
+          "35": [
+            39,
+            71,
+            167,
+            231
+          ],
+          "40": [
+            39,
+            71,
+            167,
+            263
+          ],
+          "45": [
+            39,
+            71,
+            167,
+            263
+          ],
+          "50": [
+            39,
+            71,
+            263,
+            341
+          ]
+        },
+        "verified": false,
+        "boxBackDeductByLength": {},
+        "boxDepthFixByLength": {},
+        "parametersByLength": {},
+        "notes": "Universal default baseline — tracks your active Settings → Drilling & Drawer construction rules and preserves manual per-drawer overrides.",
+        "archived": false
+      },
+      {
+        "id": "blum-tandem",
+        "brand": "Blum",
+        "model": "TANDEM / MOVENTO Concealed Slide",
+        "lengthsCm": [
+          25,
+          30,
+          35,
+          40,
+          45,
+          50
+        ],
+        "holePatterns": {
+          "25": [
+            37,
+            69,
+            165,
+            229
+          ],
+          "30": [
+            37,
+            69,
+            165,
+            229
+          ],
+          "35": [
+            37,
+            69,
+            165,
+            261
+          ],
+          "40": [
+            37,
+            69,
+            165,
+            293
+          ],
+          "45": [
+            37,
+            69,
+            261,
+            357
+          ],
+          "50": [
+            37,
+            69,
+            261,
+            389
+          ]
+        },
+        "verified": false,
+        "boxBackDeductByLength": {},
+        "boxDepthFixByLength": {},
+        "parametersByLength": {},
+        "notes": "Blum concealed runner starting pattern (37mm System-32 front setback). Verify hole positions and box deductions against your specific Blum series before CNC production.",
+        "archived": false
+      },
+      {
+        "id": "domicile-standard",
+        "brand": "DOMICILE",
+        "model": "DOMICILE Local Ball-Bearing",
+        "lengthsCm": [
+          25,
+          30,
+          35,
+          40,
+          45,
+          50
+        ],
+        "holePatterns": {
+          "25": [
+            39,
+            71,
+            167,
+            231
+          ],
+          "30": [
+            39,
+            71,
+            167,
+            231
+          ],
+          "35": [
+            39,
+            71,
+            167,
+            231
+          ],
+          "40": [
+            39,
+            71,
+            167,
+            263
+          ],
+          "45": [
+            39,
+            71,
+            167,
+            263
+          ],
+          "50": [
+            39,
+            71,
+            263,
+            341
+          ]
+        },
+        "verified": false,
+        "boxBackDeductByLength": {},
+        "boxDepthFixByLength": {},
+        "parametersByLength": {},
+        "notes": "Local brand baseline — numbers come from the project per-depth table, NOT a manufacturer drawing. Measure the slide you actually buy, correct the patterns, then tick Verified and record the source.",
+        "archived": false
+      }
+    ],
+    "defaultDrawerProfileId": "universal-standard",
+    "bomWastePct": 10,
+    "machineProfiles": [
+      {
+        "id": "syntec-izzat-12",
+        "name": "Syntec ATC · عزات (12-Tool)",
+        "manufacturer": "Syntec",
+        "controllerModel": "Syntec E60 (Syntec-MM-Arcs-ATC *.TXT)",
+        "machineCategory": "nesting",
+        "axisConfig": "3-Axis XYZ · 12-Tool Linear ATC",
+        "workAreaX": 1220,
+        "workAreaY": 3050,
+        "workAreaZ": 160,
+        "maxSpindleRpm": 24000,
+        "toolChangerSlots": 12,
+        "homeX": 0,
+        "homeY": 3050,
+        "parkZ": 120,
+        "defaultSafeZ": 70,
+        "defaultWorkOffset": "G54",
+        "verificationMap": {
+          "controllerFormat": "confirmed",
+          "toolChangeParkCoords": "confirmed",
+          "spindleRpm": "confirmed",
+          "safeZHeight": "confirmed",
+          "multiToolSequence": "confirmed",
+          "workAreaTravel": "configured",
+          "toolChangerSlots": "confirmed"
+        },
+        "machineNotes": "عزات ابو رياش shared Syntec controller · 1220×3050 mm bed · 12-Tool ATC · Locked Bottom Z0 (Z0.0000 final cut) · Safe Z25 / Park Z120 / Home X0 Y3050 · T4 (4.000 mm) default.",
+        "postDialectId": "syntec-e60-atc",
+        "customConfigured": true,
+        "controller": "syntec-atc",
+        "toolLibraryId": "custom-cnc-v1",
+        "spindleSpeed": 15000,
+        "spindleSpeedConfigured": true,
+        "toolDiameter": 6,
+        "maxStepDown": 9,
+        "feedRate": 12000,
+        "plungeRate": 9000,
+        "rapidRate": 15000,
+        "tools": [
+          {
+            "toolNumber": 1,
+            "name": "T1 Compression Ø6mm",
+            "kind": "router",
+            "enabled": true,
+            "diameter": 6,
+            "maxStepDown": 9,
+            "stepOverPercent": 30,
+            "spindleSpeed": 18000,
+            "feedRate": 12000,
+            "plungeRate": 9000,
+            "toolId": "TL-01-COMP6",
+            "toolShape": "compression",
+            "holderInfo": "ISO30-ER32 Collet 6mm",
+            "cuttingLength": 24,
+            "overallLength": 70,
+            "rotationDir": "CW",
+            "compatibleMaterials": [
+              "plywood",
+              "mdf",
+              "back"
+            ]
+          },
+          {
+            "toolNumber": 2,
+            "name": "T2 Compression Ø8mm",
+            "kind": "router",
+            "enabled": true,
+            "diameter": 8,
+            "maxStepDown": 10,
+            "stepOverPercent": 30,
+            "spindleSpeed": 18000,
+            "feedRate": 9000,
+            "plungeRate": 9000,
+            "toolId": "TL-02-COMP8",
+            "toolShape": "compression",
+            "holderInfo": "ISO30-ER32 Collet 8mm",
+            "cuttingLength": 32,
+            "overallLength": 80,
+            "rotationDir": "CW",
+            "compatibleMaterials": [
+              "plywood",
+              "mdf",
+              "back"
+            ]
+          },
+          {
+            "toolNumber": 3,
+            "name": "T3 End Mill Ø12.7mm",
+            "kind": "router",
+            "enabled": true,
+            "diameter": 12.7,
+            "maxStepDown": 12,
+            "stepOverPercent": 30,
+            "spindleSpeed": 16000,
+            "feedRate": 9000,
+            "plungeRate": 9000,
+            "passDepth": 3,
+            "toolId": "TL-03-EM12",
+            "toolShape": "end-mill",
+            "holderInfo": "ISO30-ER32 Collet 12.7mm",
+            "cuttingLength": 35,
+            "overallLength": 85,
+            "rotationDir": "CW",
+            "compatibleMaterials": [
+              "plywood",
+              "mdf",
+              "back"
+            ]
+          },
+          {
+            "toolNumber": 4,
+            "name": "4.000 mm dia. slot drill",
+            "kind": "router",
+            "enabled": true,
+            "diameter": 4,
+            "maxStepDown": 8.25,
+            "stepOverPercent": 30,
+            "spindleSpeed": 15000,
+            "feedRate": 9000,
+            "plungeRate": 9000,
+            "passDepth": 3,
+            "toolId": "TL-04-SLOT4",
+            "toolShape": "slot-drill",
+            "holderInfo": "ISO30-ER32 Collet 4mm (Verified K4)",
+            "cuttingLength": 24,
+            "overallLength": 60,
+            "rotationDir": "CW",
+            "compatibleMaterials": [
+              "plywood",
+              "mdf",
+              "back"
+            ]
+          },
+          {
+            "toolNumber": 5,
+            "name": "Empty (Spare)",
+            "kind": "router",
+            "enabled": false,
+            "diameter": 0,
+            "maxStepDown": 0,
+            "stepOverPercent": 30,
+            "spindleSpeed": 0,
+            "feedRate": 0,
+            "plungeRate": 0,
+            "passDepth": 3,
+            "toolId": "TL-05-EMPTY",
+            "toolShape": "unknown",
+            "holderInfo": "Removed — holes ≤ 6 mm use T4 (Ø4 mm)"
+          },
+          {
+            "toolNumber": 6,
+            "name": "T6 Flat Router Ø6mm",
+            "kind": "router",
+            "enabled": true,
+            "diameter": 6,
+            "maxStepDown": 9,
+            "stepOverPercent": 30,
+            "spindleSpeed": 15000,
+            "feedRate": 12000,
+            "plungeRate": 9000,
+            "passDepth": 3,
+            "toolId": "TL-06-FLAT6",
+            "toolShape": "grooving-cutter",
+            "holderInfo": "ISO30-ER32 Collet 6mm",
+            "cuttingLength": 24,
+            "overallLength": 70,
+            "rotationDir": "CW",
+            "compatibleMaterials": [
+              "plywood",
+              "mdf",
+              "back"
+            ]
+          },
+          {
+            "toolNumber": 7,
+            "name": "T7 Hinge Boring Ø35mm",
+            "kind": "drill",
+            "enabled": true,
+            "diameter": 35,
+            "maxStepDown": 15,
+            "stepOverPercent": 100,
+            "spindleSpeed": 4500,
+            "feedRate": 9000,
+            "plungeRate": 9000,
+            "passDepth": 3,
+            "toolId": "TL-07-HINGE35",
+            "toolShape": "hinge-boring",
+            "holderInfo": "ISO30 Boring Arbor 10mm Shank",
+            "cuttingLength": 20,
+            "overallLength": 70,
+            "rotationDir": "CW",
+            "compatibleMaterials": [
+              "plywood",
+              "mdf",
+              "back"
+            ]
+          },
+          {
+            "toolNumber": 8,
+            "name": "T8 Brad-Point Drill Ø5mm",
+            "kind": "drill",
+            "enabled": true,
+            "diameter": 5,
+            "maxStepDown": 15,
+            "stepOverPercent": 100,
+            "spindleSpeed": 6000,
+            "feedRate": 9000,
+            "plungeRate": 9000,
+            "passDepth": 3,
+            "toolId": "TL-08-DRILL5",
+            "toolShape": "drill",
+            "holderInfo": "ISO30-ER32 Collet 5mm",
+            "cuttingLength": 35,
+            "overallLength": 70,
+            "rotationDir": "CW",
+            "compatibleMaterials": [
+              "plywood",
+              "mdf",
+              "back"
+            ]
+          },
+          {
+            "toolNumber": 9,
+            "name": "T9 Grooving Cutter Ø8mm",
+            "kind": "router",
+            "enabled": true,
+            "diameter": 8,
+            "maxStepDown": 8,
+            "stepOverPercent": 30,
+            "spindleSpeed": 18000,
+            "feedRate": 9000,
+            "plungeRate": 9000,
+            "passDepth": 3,
+            "toolId": "TL-09-GROOVE8",
+            "toolShape": "grooving-cutter",
+            "holderInfo": "ISO30-ER32 Collet 8mm",
+            "cuttingLength": 25,
+            "overallLength": 70,
+            "rotationDir": "CW",
+            "compatibleMaterials": [
+              "plywood",
+              "mdf",
+              "back"
+            ]
+          },
+          {
+            "toolNumber": 10,
+            "name": "T10 Dowel/Clamp Drill Ø10mm",
+            "kind": "drill",
+            "enabled": true,
+            "diameter": 10,
+            "maxStepDown": 18,
+            "stepOverPercent": 100,
+            "spindleSpeed": 5000,
+            "feedRate": 9000,
+            "plungeRate": 9000,
+            "passDepth": 3,
+            "toolId": "TL-10-DRILL10",
+            "toolShape": "drill",
+            "holderInfo": "ISO30-ER32 Collet 10mm",
+            "cuttingLength": 40,
+            "overallLength": 75,
+            "rotationDir": "CW",
+            "compatibleMaterials": [
+              "plywood",
+              "mdf",
+              "back"
+            ]
+          },
+          {
+            "toolNumber": 11,
+            "name": "T11 V-Bit 90° Ø32mm",
+            "kind": "router",
+            "enabled": true,
+            "diameter": 32,
+            "maxStepDown": 4,
+            "stepOverPercent": 25,
+            "spindleSpeed": 16000,
+            "feedRate": 9000,
+            "plungeRate": 9000,
+            "passDepth": 3,
+            "toolId": "TL-11-VBIT32",
+            "toolShape": "v-bit",
+            "holderInfo": "ISO30-ER32 Collet 12mm",
+            "cuttingLength": 16,
+            "overallLength": 65,
+            "rotationDir": "CW",
+            "compatibleMaterials": [
+              "plywood",
+              "mdf",
+              "back"
+            ]
+          },
+          {
+            "toolNumber": 12,
+            "name": "T12 Pocket Clear Ø19.05mm",
+            "kind": "router",
+            "enabled": true,
+            "diameter": 19.05,
+            "maxStepDown": 8,
+            "stepOverPercent": 30,
+            "spindleSpeed": 16000,
+            "feedRate": 9000,
+            "plungeRate": 9000,
+            "passDepth": 3,
+            "toolId": "TL-12-SHAKER19",
+            "toolShape": "end-mill",
+            "holderInfo": "ISO30-ER32 Collet 12.7mm",
+            "cuttingLength": 30,
+            "overallLength": 75,
+            "rotationDir": "CW",
+            "compatibleMaterials": [
+              "plywood",
+              "mdf",
+              "back"
+            ]
+          }
+        ],
+        "activeCutToolNumber": 6,
+        "activeDrillToolNumber": 0,
+        "supportedOperations": [
+          "profile",
+          "pocket",
+          "drill-through",
+          "drill-blind",
+          "drill-hinge",
+          "drill-shelf",
+          "groove",
+          "rabbet",
+          "cutout",
+          "engrave"
+        ],
+        "routerPlunge4500MigratedV1": true,
+        "minFeed9000Plunge5000MigratedV1": true,
+        "feed6mm12000PlungeAll9000MigratedV1": true,
+        "kerfOffsetMm": 0,
+        "holeDiameterOffsetMm": 0
+      },
+      {
+        "id": "syntec-qarnawi-20",
+        "name": "Syntec ATC · محمد (20-Tool)",
+        "manufacturer": "Syntec",
+        "controllerModel": "Syntec E60 (Syntec-MM-Arcs-ATC *.TXT)",
+        "machineCategory": "nesting",
+        "axisConfig": "3-Axis XYZ · 20-Tool Linear ATC",
+        "workAreaX": 1220,
+        "workAreaY": 3050,
+        "workAreaZ": 160,
+        "maxSpindleRpm": 24000,
+        "toolChangerSlots": 20,
+        "homeX": 0,
+        "homeY": 3050,
+        "parkZ": 120,
+        "defaultSafeZ": 70,
+        "defaultWorkOffset": "G54",
+        "verificationMap": {
+          "controllerFormat": "confirmed",
+          "toolChangeParkCoords": "confirmed",
+          "spindleRpm": "confirmed",
+          "safeZHeight": "confirmed",
+          "multiToolSequence": "configured",
+          "workAreaTravel": "configured",
+          "toolChangerSlots": "confirmed"
+        },
+        "machineNotes": "محمد القرناوي shared Syntec controller · 1220×3050 mm bed · 20-Tool ATC · Locked Bottom Z0 (Z0.0000 final cut) · Safe Z25 / Park Z120 / Home X0 Y3050 · T2 (4.000 mm) default.",
+        "postDialectId": "syntec-e60-atc",
+        "customConfigured": true,
+        "controller": "syntec-atc",
+        "toolLibraryId": "custom-cnc-v1",
+        "spindleSpeed": 15000,
+        "spindleSpeedConfigured": true,
+        "toolDiameter": 4,
+        "maxStepDown": 8.25,
+        "feedRate": 9000,
+        "plungeRate": 9000,
+        "rapidRate": 15000,
+        "tools": [
+          {
+            "toolNumber": 1,
+            "name": "T1 Compression Ø6mm",
+            "kind": "router",
+            "enabled": true,
+            "diameter": 6,
+            "maxStepDown": 9,
+            "stepOverPercent": 30,
+            "spindleSpeed": 18000,
+            "feedRate": 12000,
+            "plungeRate": 9000,
+            "toolId": "TL-01-COMP6",
+            "toolShape": "compression",
+            "holderInfo": "ISO30-ER32 Collet 6mm",
+            "cuttingLength": 24,
+            "overallLength": 70,
+            "rotationDir": "CW",
+            "compatibleMaterials": [
+              "plywood",
+              "mdf",
+              "back"
+            ]
+          },
+          {
+            "toolNumber": 2,
+            "name": "4.000 mm dia. slot drill",
+            "kind": "router",
+            "enabled": true,
+            "diameter": 4,
+            "maxStepDown": 8.25,
+            "stepOverPercent": 30,
+            "spindleSpeed": 15000,
+            "feedRate": 9000,
+            "plungeRate": 9000,
+            "toolId": "TL-02-SLOT4",
+            "toolShape": "slot-drill",
+            "holderInfo": "ISO30-ER32 Collet 4mm (S1-S11/V1-V6)",
+            "cuttingLength": 24,
+            "overallLength": 60,
+            "rotationDir": "CW",
+            "compatibleMaterials": [
+              "plywood",
+              "mdf",
+              "back"
+            ]
+          },
+          {
+            "toolNumber": 3,
+            "name": "T3 Compression Ø8mm",
+            "kind": "router",
+            "enabled": true,
+            "diameter": 8,
+            "maxStepDown": 10,
+            "stepOverPercent": 30,
+            "spindleSpeed": 18000,
+            "feedRate": 9000,
+            "plungeRate": 9000,
+            "passDepth": 3,
+            "toolId": "TL-03-COMP8",
+            "toolShape": "compression",
+            "holderInfo": "ISO30-ER32 Collet 8mm",
+            "cuttingLength": 32,
+            "overallLength": 80,
+            "rotationDir": "CW",
+            "compatibleMaterials": [
+              "plywood",
+              "mdf",
+              "back"
+            ]
+          },
+          {
+            "toolNumber": 4,
+            "name": "T4 End Mill Ø10mm",
+            "kind": "router",
+            "enabled": true,
+            "diameter": 10,
+            "maxStepDown": 10,
+            "stepOverPercent": 26,
+            "spindleSpeed": 18000,
+            "feedRate": 9000,
+            "plungeRate": 9000,
+            "passDepth": 3,
+            "toolId": "TL-04-EM10",
+            "toolShape": "end-mill",
+            "holderInfo": "ISO30-ER32 Collet 10mm",
+            "cuttingLength": 32,
+            "overallLength": 80,
+            "rotationDir": "CW",
+            "compatibleMaterials": [
+              "plywood",
+              "mdf",
+              "back"
+            ]
+          },
+          {
+            "toolNumber": 5,
+            "name": "T5 Upcut Groove Ø5mm",
+            "kind": "router",
+            "enabled": true,
+            "diameter": 5,
+            "maxStepDown": 6,
+            "stepOverPercent": 30,
+            "spindleSpeed": 18000,
+            "feedRate": 9000,
+            "plungeRate": 9000,
+            "passDepth": 3,
+            "toolId": "TL-05-UP5",
+            "toolShape": "upcut",
+            "holderInfo": "ISO30-ER32 Collet 5mm",
+            "cuttingLength": 22,
+            "overallLength": 65,
+            "rotationDir": "CW",
+            "compatibleMaterials": [
+              "plywood",
+              "mdf",
+              "back"
+            ]
+          },
+          {
+            "toolNumber": 6,
+            "name": "T6 Flat Router Ø6mm",
+            "kind": "router",
+            "enabled": true,
+            "diameter": 6,
+            "maxStepDown": 9,
+            "stepOverPercent": 30,
+            "spindleSpeed": 15000,
+            "feedRate": 12000,
+            "plungeRate": 9000,
+            "passDepth": 3,
+            "toolId": "TL-06-FLAT6",
+            "toolShape": "grooving-cutter",
+            "holderInfo": "ISO30-ER32 Collet 6mm",
+            "cuttingLength": 24,
+            "overallLength": 70,
+            "rotationDir": "CW",
+            "compatibleMaterials": [
+              "plywood",
+              "mdf",
+              "back"
+            ]
+          },
+          {
+            "toolNumber": 7,
+            "name": "Spare ATC Slot 7",
+            "kind": "router",
+            "enabled": false,
+            "diameter": 0,
+            "maxStepDown": 0,
+            "stepOverPercent": 30,
+            "spindleSpeed": 0,
+            "feedRate": 0,
+            "plungeRate": 0,
+            "passDepth": 3,
+            "toolId": "TL-07-SPARE",
+            "toolShape": "unknown",
+            "holderInfo": "Empty (Hinge Ø35mm moved to T15)"
+          },
+          {
+            "toolNumber": 8,
+            "name": "T8 Brad-Point Drill Ø5mm",
+            "kind": "drill",
+            "enabled": true,
+            "diameter": 5,
+            "maxStepDown": 15,
+            "stepOverPercent": 100,
+            "spindleSpeed": 6000,
+            "feedRate": 9000,
+            "plungeRate": 9000,
+            "passDepth": 3,
+            "toolId": "TL-08-DRILL5",
+            "toolShape": "drill",
+            "holderInfo": "ISO30-ER32 Collet 5mm",
+            "cuttingLength": 35,
+            "overallLength": 70,
+            "rotationDir": "CW",
+            "compatibleMaterials": [
+              "plywood",
+              "mdf",
+              "back"
+            ]
+          },
+          {
+            "toolNumber": 9,
+            "name": "T9 Grooving Cutter Ø8mm",
+            "kind": "router",
+            "enabled": true,
+            "diameter": 8,
+            "maxStepDown": 8,
+            "stepOverPercent": 30,
+            "spindleSpeed": 18000,
+            "feedRate": 9000,
+            "plungeRate": 9000,
+            "passDepth": 3,
+            "toolId": "TL-09-GROOVE8",
+            "toolShape": "grooving-cutter",
+            "holderInfo": "ISO30-ER32 Collet 8mm",
+            "cuttingLength": 25,
+            "overallLength": 70,
+            "rotationDir": "CW",
+            "compatibleMaterials": [
+              "plywood",
+              "mdf",
+              "back"
+            ]
+          },
+          {
+            "toolNumber": 10,
+            "name": "T10 Dowel/Clamp Drill Ø10mm",
+            "kind": "drill",
+            "enabled": true,
+            "diameter": 10,
+            "maxStepDown": 18,
+            "stepOverPercent": 100,
+            "spindleSpeed": 5000,
+            "feedRate": 9000,
+            "plungeRate": 9000,
+            "passDepth": 3,
+            "toolId": "TL-10-DRILL10",
+            "toolShape": "drill",
+            "holderInfo": "ISO30-ER32 Collet 10mm",
+            "cuttingLength": 40,
+            "overallLength": 75,
+            "rotationDir": "CW",
+            "compatibleMaterials": [
+              "plywood",
+              "mdf",
+              "back"
+            ]
+          },
+          {
+            "toolNumber": 11,
+            "name": "T11 V-Bit 90° Ø32mm",
+            "kind": "router",
+            "enabled": true,
+            "diameter": 32,
+            "maxStepDown": 4,
+            "stepOverPercent": 25,
+            "spindleSpeed": 16000,
+            "feedRate": 9000,
+            "plungeRate": 9000,
+            "passDepth": 3,
+            "toolId": "TL-11-VBIT32",
+            "toolShape": "v-bit",
+            "holderInfo": "ISO30-ER32 Collet 12mm",
+            "cuttingLength": 16,
+            "overallLength": 65,
+            "rotationDir": "CW",
+            "compatibleMaterials": [
+              "plywood",
+              "mdf",
+              "back"
+            ]
+          },
+          {
+            "toolNumber": 12,
+            "name": "T12 Pocket Clear Ø19.05mm",
+            "kind": "router",
+            "enabled": true,
+            "diameter": 19.05,
+            "maxStepDown": 8,
+            "stepOverPercent": 30,
+            "spindleSpeed": 16000,
+            "feedRate": 9000,
+            "plungeRate": 9000,
+            "passDepth": 3,
+            "toolId": "TL-12-SHAKER19",
+            "toolShape": "end-mill",
+            "holderInfo": "ISO30-ER32 Collet 12.7mm",
+            "cuttingLength": 30,
+            "overallLength": 75,
+            "rotationDir": "CW",
+            "compatibleMaterials": [
+              "plywood",
+              "mdf",
+              "back"
+            ]
+          },
+          {
+            "toolNumber": 13,
+            "name": "T13 End Mill Ø12.7mm",
+            "kind": "router",
+            "enabled": true,
+            "diameter": 12.7,
+            "maxStepDown": 12,
+            "stepOverPercent": 30,
+            "spindleSpeed": 16000,
+            "feedRate": 9000,
+            "plungeRate": 9000,
+            "passDepth": 3,
+            "toolId": "TL-13-EM12",
+            "toolShape": "end-mill",
+            "holderInfo": "ISO30-ER32 Collet 12.7mm",
+            "cuttingLength": 35,
+            "overallLength": 85,
+            "rotationDir": "CW",
+            "compatibleMaterials": [
+              "plywood",
+              "mdf",
+              "back"
+            ]
+          },
+          {
+            "toolNumber": 14,
+            "name": "T14 Downcut Ø6mm",
+            "kind": "router",
+            "enabled": true,
+            "diameter": 6,
+            "maxStepDown": 8,
+            "stepOverPercent": 30,
+            "spindleSpeed": 18000,
+            "feedRate": 12000,
+            "plungeRate": 9000,
+            "passDepth": 3,
+            "toolId": "TL-14-DOWN6",
+            "toolShape": "downcut",
+            "holderInfo": "ISO30-ER32 Collet 6mm",
+            "cuttingLength": 24,
+            "overallLength": 70,
+            "rotationDir": "CW",
+            "compatibleMaterials": [
+              "plywood",
+              "mdf",
+              "back"
+            ]
+          },
+          {
+            "toolNumber": 15,
+            "name": "T15 Hinge Boring Ø35mm",
+            "kind": "drill",
+            "enabled": true,
+            "diameter": 35,
+            "maxStepDown": 15,
+            "stepOverPercent": 100,
+            "spindleSpeed": 4500,
+            "feedRate": 9000,
+            "plungeRate": 9000,
+            "passDepth": 3,
+            "toolId": "TL-15-HINGE35",
+            "toolShape": "hinge-boring",
+            "holderInfo": "ISO30 Boring Arbor 10mm Shank",
+            "cuttingLength": 20,
+            "overallLength": 70,
+            "rotationDir": "CW",
+            "compatibleMaterials": [
+              "plywood",
+              "mdf",
+              "back"
+            ]
+          },
+          {
+            "toolNumber": 16,
+            "name": "T16 Back Groove Ø5.7mm",
+            "kind": "router",
+            "enabled": true,
+            "diameter": 5.7,
+            "maxStepDown": 7,
+            "stepOverPercent": 30,
+            "spindleSpeed": 16000,
+            "feedRate": 9000,
+            "plungeRate": 9000,
+            "passDepth": 3,
+            "toolId": "TL-16-GROOVE57",
+            "toolShape": "grooving-cutter",
+            "holderInfo": "ISO30-ER32 Collet 6mm",
+            "cuttingLength": 22,
+            "overallLength": 65,
+            "rotationDir": "CW",
+            "compatibleMaterials": [
+              "plywood",
+              "mdf",
+              "back"
+            ]
+          },
+          {
+            "toolNumber": 17,
+            "name": "T17 Dowel Drill Ø8mm",
+            "kind": "drill",
+            "enabled": true,
+            "diameter": 8,
+            "maxStepDown": 16,
+            "stepOverPercent": 100,
+            "spindleSpeed": 5500,
+            "feedRate": 9000,
+            "plungeRate": 9000,
+            "passDepth": 3,
+            "toolId": "TL-17-DRILL8",
+            "toolShape": "drill",
+            "holderInfo": "ISO30-ER32 Collet 8mm",
+            "cuttingLength": 35,
+            "overallLength": 70,
+            "rotationDir": "CW",
+            "compatibleMaterials": [
+              "plywood",
+              "mdf",
+              "back"
+            ]
+          },
+          {
+            "toolNumber": 18,
+            "name": "T18 Roundover Ø9.525mm",
+            "kind": "router",
+            "enabled": true,
+            "diameter": 9.525,
+            "maxStepDown": 5,
+            "stepOverPercent": 30,
+            "spindleSpeed": 15000,
+            "feedRate": 9000,
+            "plungeRate": 9000,
+            "passDepth": 3,
+            "toolId": "TL-18-ROUND9",
+            "toolShape": "roundover",
+            "holderInfo": "ISO30-ER32 Collet 9.5mm",
+            "cuttingLength": 18,
+            "overallLength": 65,
+            "rotationDir": "CW",
+            "compatibleMaterials": [
+              "plywood",
+              "mdf",
+              "back"
+            ]
+          },
+          {
+            "toolNumber": 19,
+            "name": "T19 Surfacing Mill Ø38mm",
+            "kind": "router",
+            "enabled": true,
+            "diameter": 38,
+            "maxStepDown": 2,
+            "stepOverPercent": 30,
+            "spindleSpeed": 15000,
+            "feedRate": 9000,
+            "plungeRate": 9000,
+            "passDepth": 3,
+            "toolId": "TL-19-SURF38",
+            "toolShape": "hand",
+            "holderInfo": "ISO30-ER32 Collet 12mm",
+            "cuttingLength": 14,
+            "overallLength": 65,
+            "rotationDir": "CW",
+            "compatibleMaterials": [
+              "plywood",
+              "mdf",
+              "back"
+            ]
+          },
+          {
+            "toolNumber": 20,
+            "name": "T20 Compression Ø10mm",
+            "kind": "router",
+            "enabled": true,
+            "diameter": 10,
+            "maxStepDown": 11,
+            "stepOverPercent": 30,
+            "spindleSpeed": 18000,
+            "feedRate": 9000,
+            "plungeRate": 9000,
+            "passDepth": 3,
+            "toolId": "TL-20-COMP10",
+            "toolShape": "compression",
+            "holderInfo": "ISO30-ER32 Collet 10mm",
+            "cuttingLength": 35,
+            "overallLength": 85,
+            "rotationDir": "CW",
+            "compatibleMaterials": [
+              "plywood",
+              "mdf",
+              "back"
+            ]
+          }
+        ],
+        "extensionDrillUnit": {
+          "enabled": false,
+          "unitName": "9-Spindle Drill Unit (Auto-PLC)",
+          "drillToolCode": "T21",
+          "rpm": 4500,
+          "plungeRate": 9000,
+          "safeRetractMm": 45,
+          "dustHose": {
+            "mode": "auto-plc",
+            "spindleOpenMCode": "",
+            "spindleCloseMCode": "",
+            "drillOpenMCode": "",
+            "drillCloseMCode": "",
+            "dwellSeconds": 0
+          },
+          "verticalSpindles": [
+            {
+              "id": "v1",
+              "label": "V1 Ø5mm System-32 X0",
+              "orientation": "vertical",
+              "diameter": 5,
+              "offsetX": 0,
+              "offsetY": 0,
+              "maxDepth": 45,
+              "spindleCode": "T101",
+              "enabled": true
+            },
+            {
+              "id": "v2",
+              "label": "V2 Ø5mm System-32 X32",
+              "orientation": "vertical",
+              "diameter": 5,
+              "offsetX": 32,
+              "offsetY": 0,
+              "maxDepth": 45,
+              "spindleCode": "T102",
+              "enabled": true
+            },
+            {
+              "id": "v3",
+              "label": "V3 Ø5mm System-32 X64",
+              "orientation": "vertical",
+              "diameter": 5,
+              "offsetX": 64,
+              "offsetY": 0,
+              "maxDepth": 45,
+              "spindleCode": "T103",
+              "enabled": true
+            },
+            {
+              "id": "v4",
+              "label": "V4 Ø5mm System-32 X96",
+              "orientation": "vertical",
+              "diameter": 5,
+              "offsetX": 96,
+              "offsetY": 0,
+              "maxDepth": 45,
+              "spindleCode": "T104",
+              "enabled": true
+            },
+            {
+              "id": "v5",
+              "label": "V5 Ø5mm System-32 X128",
+              "orientation": "vertical",
+              "diameter": 5,
+              "offsetX": 128,
+              "offsetY": 0,
+              "maxDepth": 45,
+              "spindleCode": "T105",
+              "enabled": true
+            },
+            {
+              "id": "v6",
+              "label": "V6 Ø8mm Dowel Y0",
+              "orientation": "vertical",
+              "diameter": 8,
+              "offsetX": 0,
+              "offsetY": 32,
+              "maxDepth": 45,
+              "spindleCode": "T106",
+              "enabled": true
+            },
+            {
+              "id": "v7",
+              "label": "V7 Ø8mm Dowel Y32",
+              "orientation": "vertical",
+              "diameter": 8,
+              "offsetX": 0,
+              "offsetY": 64,
+              "maxDepth": 45,
+              "spindleCode": "T107",
+              "enabled": true
+            },
+            {
+              "id": "v8",
+              "label": "V8 Ø15mm Cam Housing",
+              "orientation": "vertical",
+              "diameter": 15,
+              "offsetX": 32,
+              "offsetY": 64,
+              "maxDepth": 35,
+              "spindleCode": "T108",
+              "enabled": true
+            },
+            {
+              "id": "v9",
+              "label": "V9 Ø35mm Hinge Cup",
+              "orientation": "vertical",
+              "diameter": 35,
+              "offsetX": 64,
+              "offsetY": 64,
+              "maxDepth": 25,
+              "spindleCode": "T109",
+              "enabled": true
+            }
+          ],
+          "horizontalSpindles": [
+            {
+              "id": "h1",
+              "label": "H1 Edge X+ Ø8mm Dowel",
+              "orientation": "horizontal-x+",
+              "diameter": 8,
+              "offsetX": 0,
+              "offsetY": 96,
+              "maxDepth": 40,
+              "spindleCode": "T110",
+              "enabled": true
+            },
+            {
+              "id": "h2",
+              "label": "H2 Edge X- Ø8mm Dowel",
+              "orientation": "horizontal-x-",
+              "diameter": 8,
+              "offsetX": 0,
+              "offsetY": 96,
+              "maxDepth": 40,
+              "spindleCode": "T111",
+              "enabled": true
+            },
+            {
+              "id": "h3",
+              "label": "H3 Edge Y+ Ø8mm Dowel",
+              "orientation": "horizontal-y+",
+              "diameter": 8,
+              "offsetX": 32,
+              "offsetY": 96,
+              "maxDepth": 40,
+              "spindleCode": "T112",
+              "enabled": true
+            },
+            {
+              "id": "h4",
+              "label": "H4 Edge Y- Ø8mm Dowel",
+              "orientation": "horizontal-y-",
+              "diameter": 8,
+              "offsetX": 32,
+              "offsetY": 96,
+              "maxDepth": 40,
+              "spindleCode": "T113",
+              "enabled": true
+            },
+            {
+              "id": "h5",
+              "label": "H5 Edge X+ Ø5mm Pilot",
+              "orientation": "horizontal-x+",
+              "diameter": 5,
+              "offsetX": 64,
+              "offsetY": 96,
+              "maxDepth": 35,
+              "spindleCode": "T114",
+              "enabled": true
+            },
+            {
+              "id": "h6",
+              "label": "H6 Edge X- Ø5mm Pilot",
+              "orientation": "horizontal-x-",
+              "diameter": 5,
+              "offsetX": 64,
+              "offsetY": 96,
+              "maxDepth": 35,
+              "spindleCode": "T115",
+              "enabled": true
+            }
+          ]
+        },
+        "activeCutToolNumber": 2,
+        "activeDrillToolNumber": 0,
+        "supportedOperations": [
+          "profile",
+          "pocket",
+          "drill-through",
+          "drill-blind",
+          "drill-hinge",
+          "drill-shelf",
+          "groove",
+          "rabbet",
+          "cutout",
+          "engrave"
+        ],
+        "routerPlunge4500MigratedV1": true,
+        "minFeed9000Plunge5000MigratedV1": true,
+        "feed6mm12000PlungeAll9000MigratedV1": true,
+        "hingeT15MigratedV1": true,
+        "kerfOffsetMm": 0,
+        "holeDiameterOffsetMm": 0
+      }
+    ],
+    "activeMachineProfileId": "syntec-qarnawi-20",
+    "cncSimulation": {
+      "safeZ": 70,
+      "origin": "bottom-left",
+      "materialZZero": "bottom",
+      "grooveDepth": 10,
+      "tabCount": 4,
+      "tabWidth": 12,
+      "tabThickness": 2,
+      "playbackSpeed": 1,
+      "showToolEnvelope": true,
+      "showTabMarkers": false,
+      "controller": "syntec-atc",
+      "emitMetricG21": true,
+      "workOffset": "G54",
+      "rampEnabled": true,
+      "rampLengthMm": 24,
+      "holdDownMode": "none",
+      "holdDownMigratedV2": true,
+      "onionSkinMm": 0.3,
+      "useCannedDrill": false,
+      "vacuumControl": false,
+      "parkMode": "safe-z",
+      "optimizeRapids": true,
+      "viewMode": "2d",
+      "machineHomeX": 0,
+      "machineHomeY": 3050,
+      "machineParkZ": 120,
+      "exactStopG61": false,
+      "exactStopMigratedV1": true,
+      "cutBitMode": "auto-from-gap",
+      "tooling4635MigratedV1": true,
+      "shelfDrawerHoleToolChoice": "t4"
+    },
+    "toolpathValidationRecords": [],
+    "manufacturingMethods": [
+      {
+        "id": "method-standard-flush",
+        "name": "Standard Flush-Top Overlay",
+        "description": "Classic shop standard: sides full height, nail-on/applied back, separate kick box, no fitting bores.",
+        "builtin": true,
+        "structure": {
+          "topPriority": "underpass",
+          "bottomPriority": "underpass",
+          "backMode": "applied",
+          "carcassDepthMode": "deduct-front-and-back",
+          "backGrooveDepthMm": 8,
+          "backRearClearanceMm": 12,
+          "plinthMode": "separate-box",
+          "dividerOppositeSideL": true,
+          "dividerCenterY": true,
+          "shortDividerThresholdMm": 330
+        },
+        "edgeRules": "carcassFrontOnly",
+        "edgeThicknessMm": 1,
+        "defaultDrawerProfileId": "universal-standard",
+        "fittings": {
+          "topSide": {
+            "type": "none",
+            "edgeInsetMm": 37,
+            "countRule": "auto"
+          },
+          "bottomSide": {
+            "type": "none",
+            "edgeInsetMm": 37,
+            "countRule": "auto"
+          },
+          "divisionJoin": {
+            "type": "none",
+            "edgeInsetMm": 37,
+            "countRule": "auto"
+          },
+          "fixedShelfJoin": {
+            "type": "none",
+            "edgeInsetMm": 37,
+            "countRule": "auto"
+          },
+          "backJoin": {
+            "type": "none",
+            "edgeInsetMm": 37,
+            "countRule": "auto"
+          }
+        }
+      },
+      {
+        "id": "method-workshop-white",
+        "name": "Workshop 16.5mm White (JSON Spec)",
+        "description": "Imported shop profile: 16.5mm Polyboard WHITE carcass, 19mm MDF, 5mm back, 33mm divider deduct, 39/32×3 shelf boring, mirrored Side L dividers.",
+        "builtin": true,
+        "structure": {
+          "topPriority": "underpass",
+          "bottomPriority": "underpass",
+          "backMode": "applied",
+          "carcassDepthMode": "deduct-front-and-back",
+          "backGrooveDepthMm": 8,
+          "backRearClearanceMm": 12,
+          "plinthMode": "separate-box",
+          "dividerOppositeSideL": true,
+          "dividerCenterY": true,
+          "shortDividerThresholdMm": 330
+        },
+        "edgeRules": "carcassFrontOnly",
+        "edgeThicknessMm": 1,
+        "defaultDrawerProfileId": "universal-standard",
+        "fittings": {
+          "topSide": {
+            "type": "none",
+            "edgeInsetMm": 37,
+            "countRule": "auto"
+          },
+          "bottomSide": {
+            "type": "none",
+            "edgeInsetMm": 37,
+            "countRule": "auto"
+          },
+          "divisionJoin": {
+            "type": "none",
+            "edgeInsetMm": 37,
+            "countRule": "auto"
+          },
+          "fixedShelfJoin": {
+            "type": "none",
+            "edgeInsetMm": 37,
+            "countRule": "auto"
+          },
+          "backJoin": {
+            "type": "none",
+            "edgeInsetMm": 37,
+            "countRule": "auto"
+          }
+        },
+        "workshopSettings": {
+          "bodyThk": 16.5,
+          "mdfThk": 19,
+          "backThk": 5,
+          "dividerDeduct": 33,
+          "holeDiameter": 4.9,
+          "slideHoleDiameter": 4.9,
+          "railHoleDiameter": 4,
+          "railHoleTopOffset1": 70,
+          "railHoleTopOffset2": 102,
+          "railHoleDepth": 1,
+          "kickHeight": 115,
+          "shelfHoleCenter": 39,
+          "shelfHoleSpacing": 32,
+          "shelfHolesPerSide": 3,
+          "shelfFrontSetback": 5,
+          "shelfIncrease": 0.5,
+          "slotWidth": 18,
+          "slotFromFront": 80,
+          "kickInNesting": true,
+          "clampHoles": false,
+          "bandMarkers": false,
+          "mdfSheet": "1220x3050",
+          "plyName": "Polyboard WHITE",
+          "plyColor": "#ffffff",
+          "plySolid": true
+        }
+      },
+      {
+        "id": "method-izzat-abu-rayash",
+        "name": "عزات ابو رياش",
+        "description": "Sides full height (H), top & bottom inside sides (W - 33), 16.5mm carcass, Universal slides first.",
+        "builtin": false,
+        "structure": {
+          "topPriority": "underpass",
+          "bottomPriority": "underpass",
+          "backMode": "applied",
+          "carcassDepthMode": "deduct-front-and-back",
+          "backGrooveDepthMm": 8,
+          "backRearClearanceMm": 12,
+          "plinthMode": "separate-box",
+          "dividerOppositeSideL": true,
+          "dividerCenterY": true,
+          "shortDividerThresholdMm": 330
+        },
+        "edgeRules": "carcassFrontOnly",
+        "edgeThicknessMm": 1,
+        "defaultDrawerProfileId": "universal-standard",
+        "fittings": {
+          "topSide": {
+            "type": "none",
+            "edgeInsetMm": 37,
+            "countRule": "auto"
+          },
+          "bottomSide": {
+            "type": "none",
+            "edgeInsetMm": 37,
+            "countRule": "auto"
+          },
+          "divisionJoin": {
+            "type": "none",
+            "edgeInsetMm": 37,
+            "countRule": "auto"
+          },
+          "fixedShelfJoin": {
+            "type": "none",
+            "edgeInsetMm": 37,
+            "countRule": "auto"
+          },
+          "backJoin": {
+            "type": "none",
+            "edgeInsetMm": 37,
+            "countRule": "auto"
+          }
+        },
+        "workshopSettings": {
+          "bodyThk": 16.5,
+          "mdfThk": 19,
+          "backThk": 5,
+          "dividerDeduct": 33,
+          "holeDiameter": 4.9,
+          "slideHoleDiameter": 4.9,
+          "railHoleDiameter": 4,
+          "railHoleTopOffset1": 70,
+          "railHoleTopOffset2": 102,
+          "railHoleDepth": 1,
+          "kickHeight": 115,
+          "shelfHoleCenter": 39,
+          "shelfHoleSpacing": 32,
+          "shelfHolesPerSide": 3,
+          "shelfFrontSetback": 5,
+          "shelfIncrease": 0.5,
+          "slotWidth": 18,
+          "slotFromFront": 80,
+          "kickInNesting": true,
+          "clampHoles": false,
+          "bandMarkers": false,
+          "mdfSheet": "1220x3050",
+          "plyName": "Polyboard WHITE",
+          "plyColor": "#ffffff",
+          "plySolid": true
+        }
+      },
+      {
+        "id": "method-mohammad-qarnawi",
+        "name": "محمد القرناوي",
+        "description": "Top & bottom full width overpass (W × D-5), sides inside (H-33 × D-5), 5mm back-only depth deduction, Universal slides first.",
+        "builtin": false,
+        "structure": {
+          "topPriority": "overpass",
+          "bottomPriority": "overpass",
+          "backMode": "applied",
+          "carcassDepthMode": "deduct-front-and-back",
+          "backGrooveDepthMm": 8,
+          "backRearClearanceMm": 12,
+          "plinthMode": "separate-box",
+          "dividerOppositeSideL": true,
+          "dividerCenterY": true,
+          "shortDividerThresholdMm": 330
+        },
+        "edgeRules": "carcassFrontOnly",
+        "edgeThicknessMm": 1,
+        "defaultDrawerProfileId": "universal-standard",
+        "fittings": {
+          "topSide": {
+            "type": "none",
+            "edgeInsetMm": 37,
+            "countRule": "auto"
+          },
+          "bottomSide": {
+            "type": "none",
+            "edgeInsetMm": 37,
+            "countRule": "auto"
+          },
+          "divisionJoin": {
+            "type": "none",
+            "edgeInsetMm": 37,
+            "countRule": "auto"
+          },
+          "fixedShelfJoin": {
+            "type": "none",
+            "edgeInsetMm": 37,
+            "countRule": "auto"
+          },
+          "backJoin": {
+            "type": "none",
+            "edgeInsetMm": 37,
+            "countRule": "auto"
+          }
+        },
+        "workshopSettings": {
+          "bodyThk": 16.5,
+          "mdfThk": 19,
+          "backThk": 5,
+          "dividerDeduct": 33,
+          "holeDiameter": 4.9,
+          "slideHoleDiameter": 4.9,
+          "railHoleDiameter": 4,
+          "railHoleTopOffset1": 70,
+          "railHoleTopOffset2": 102,
+          "railHoleDepth": 1,
+          "kickHeight": 115,
+          "shelfHoleCenter": 59,
+          "shelfHoleSpacing": 32,
+          "shelfHolesPerSide": 1,
+          "shelfFrontSetback": 20,
+          "shelfIncrease": 0.5,
+          "slotWidth": 18,
+          "slotFromFront": 80,
+          "kickInNesting": true,
+          "clampHoles": false,
+          "bandMarkers": false,
+          "mdfSheet": "1220x3050",
+          "plyName": "Polyboard WHITE",
+          "plyColor": "#ffffff",
+          "plySolid": true,
+          "shelfGapMin": 400,
+          "shelfGapMax": 450,
+          "shelfGapTarget": 425
+        }
+      },
+      {
+        "id": "method-euro-minifix",
+        "name": "Euro Cam-Lock (Minifix + Dowel)",
+        "description": "Sides overpass top & bottom, 8mm grooved recessed back, Ø15 Minifix cam pockets + Ø8 dowels, levelling legs.",
+        "builtin": true,
+        "structure": {
+          "topPriority": "underpass",
+          "bottomPriority": "underpass",
+          "backMode": "grooved",
+          "carcassDepthMode": "deduct-front-and-back",
+          "backGrooveDepthMm": 8,
+          "backRearClearanceMm": 12,
+          "plinthMode": "legs",
+          "dividerOppositeSideL": true,
+          "dividerCenterY": true,
+          "shortDividerThresholdMm": 330
+        },
+        "edgeRules": "visibleSidesAndFront",
+        "edgeThicknessMm": 1,
+        "defaultDrawerProfileId": "universal-standard",
+        "fittings": {
+          "topSide": {
+            "type": "minifix",
+            "edgeInsetMm": 37,
+            "countRule": "auto"
+          },
+          "bottomSide": {
+            "type": "minifix",
+            "edgeInsetMm": 37,
+            "countRule": "auto"
+          },
+          "divisionJoin": {
+            "type": "dowel",
+            "edgeInsetMm": 37,
+            "countRule": "2"
+          },
+          "fixedShelfJoin": {
+            "type": "minifix",
+            "edgeInsetMm": 37,
+            "countRule": "2"
+          },
+          "backJoin": {
+            "type": "none",
+            "edgeInsetMm": 37,
+            "countRule": "auto"
+          }
+        }
+      },
+      {
+        "id": "method-grooved-kitchen",
+        "name": "Heavy Overpass Kitchen",
+        "description": "Top & bottom overpass sides for load bearing, grooved 9mm back, Confirmat 7×50 joints, 2mm PVC edges.",
+        "builtin": true,
+        "structure": {
+          "topPriority": "overpass",
+          "bottomPriority": "overpass",
+          "backMode": "grooved",
+          "carcassDepthMode": "deduct-front-and-back",
+          "backGrooveDepthMm": 9,
+          "backRearClearanceMm": 14,
+          "plinthMode": "separate-box",
+          "dividerOppositeSideL": true,
+          "dividerCenterY": true,
+          "shortDividerThresholdMm": 330
+        },
+        "edgeRules": "allSides",
+        "edgeThicknessMm": 2,
+        "defaultDrawerProfileId": "universal-standard",
+        "fittings": {
+          "topSide": {
+            "type": "confirmat",
+            "edgeInsetMm": 37,
+            "countRule": "auto"
+          },
+          "bottomSide": {
+            "type": "confirmat",
+            "edgeInsetMm": 37,
+            "countRule": "auto"
+          },
+          "divisionJoin": {
+            "type": "dowel",
+            "edgeInsetMm": 37,
+            "countRule": "2"
+          },
+          "fixedShelfJoin": {
+            "type": "cabineo",
+            "edgeInsetMm": 37,
+            "countRule": "2"
+          },
+          "backJoin": {
+            "type": "none",
+            "edgeInsetMm": 37,
+            "countRule": "auto"
+          }
+        }
+      },
+      {
+        "id": "method-confirmat-nail",
+        "name": "Confirmat + Integrated Plinth Sides",
+        "description": "Top overpasses sides, applied rear back, notched integrated kick sides, Confirmat screw pilots.",
+        "builtin": true,
+        "structure": {
+          "topPriority": "overpass",
+          "bottomPriority": "underpass",
+          "backMode": "applied",
+          "carcassDepthMode": "deduct-front-and-back",
+          "backGrooveDepthMm": 8,
+          "backRearClearanceMm": 10,
+          "plinthMode": "integrated-sides",
+          "dividerOppositeSideL": true,
+          "dividerCenterY": true,
+          "shortDividerThresholdMm": 330
+        },
+        "edgeRules": "carcassFrontOnly",
+        "edgeThicknessMm": 0.4,
+        "defaultDrawerProfileId": "universal-standard",
+        "fittings": {
+          "topSide": {
+            "type": "confirmat",
+            "edgeInsetMm": 37,
+            "countRule": "auto"
+          },
+          "bottomSide": {
+            "type": "confirmat",
+            "edgeInsetMm": 37,
+            "countRule": "auto"
+          },
+          "divisionJoin": {
+            "type": "confirmat",
+            "edgeInsetMm": 37,
+            "countRule": "2"
+          },
+          "fixedShelfJoin": {
+            "type": "dowel",
+            "edgeInsetMm": 37,
+            "countRule": "2"
+          },
+          "backJoin": {
+            "type": "none",
+            "edgeInsetMm": 37,
+            "countRule": "auto"
+          }
+        }
+      }
+    ],
+    "activeMethodId": "method-mohammad-qarnawi",
+    "materialSheets": {
+      "plywood": {
+        "w": 1220,
+        "h": 2440
+      },
+      "back": {
+        "w": 1220,
+        "h": 2440
+      },
+      "mdf": {
+        "w": 1220,
+        "h": 2440
+      }
+    },
+    "offcutLibrary": [],
+    "useSavedOffcuts": false,
+    "dxfLabelOptions": {
+      "enabled": true,
+      "cabName": true,
+      "groupName": true,
+      "partName": true,
+      "dimensions": true,
+      "material": true,
+      "banding": true,
+      "grain": true,
+      "partIndex": true,
+      "fontScale": 1
+    },
+    "labelTemplate": {
+      "widthMm": 80,
+      "heightMm": 50,
+      "gapMm": 2,
+      "paddingMm": 2.5,
+      "borderRadiusMm": 2,
+      "fontScale": 1,
+      "qrScale": 1,
+      "bandingScale": 1,
+      "sheetMapScale": 1.35,
+      "sideColumnPercent": 40,
+      "showBorder": true,
+      "language": "en",
+      "customHeader": "",
+      "customName": "",
+      "customFooter": "",
+      "fields": {
+        "sheetNo": true,
+        "partNo": true,
+        "projectName": false,
+        "groupName": true,
+        "cabinetName": true,
+        "partName": true,
+        "rotation": true,
+        "qrCode": true,
+        "dimensions": true,
+        "cutSize": true,
+        "material": true,
+        "boardXY": true,
+        "grain": true,
+        "holeCount": true,
+        "frontTag": true,
+        "bandingText": true,
+        "bandingDiagram": true,
+        "bandingArrows": true,
+        "sheetMap": true,
+        "sheetMapMargins": true,
+        "sheetMapSheetNumber": true,
+        "customHeader": false,
+        "customName": false,
+        "customFooter": false
+      }
+    },
+    "edgeBandDeductionEnabled": false,
+    "edgeBandThicknessMm": 1,
+    "shelfPinDepth": 12,
+    "slideHoleDepth": 12,
+    "drawerCornerHoleDepth": 10,
+    "linearSlotOverhangMm": 3,
+    "drawerGrooveOverhangMm": 3,
+    "drawerSideLengthMode": "auto",
+    "drawerSideExtraLengthMm": 25,
+    "constructionColorMode": true,
+    "groupNestMode": "min-sheets",
+    "groupNestMaxExtraSheets": 1
+  },
+  "cabinets": [
+    {
+      "lCutW": 27,
+      "lCutH": 58,
+      "cCutW": 27,
+      "cCutTopH": 58,
+      "cCutMidH": 75,
+      "cCutOffsetFromBottom": 290,
+      "id": "mgs47tu9",
+      "name": "سلمان خزانة - Custom Cab 1",
+      "type": "custom",
+      "width": 800,
+      "height": 2465,
+      "depth": 530,
+      "qty": 2,
+      "isKitchen": false,
+      "hasToeKick": true,
+      "kickHeight": 115,
+      "hasFronts": false,
+      "hasBack": true,
+      "rows": [
+        {
+          "id": "ga32kkpw",
+          "h": 500,
+          "columns": [
+            {
+              "id": "12eybyaw",
+              "width": 0,
+              "shelves": 0,
+              "door": null,
+              "drawers": [],
+              "drawerAlign": "bottom"
+            }
+          ]
+        },
+        {
+          "id": "gn2b2g9z",
+          "h": 1130,
+          "columns": [
+            {
+              "id": "mog7j249",
+              "width": 0,
+              "shelves": 0,
+              "door": null,
+              "drawers": [],
+              "drawerAlign": "bottom",
+              "fixed": false,
+              "rail": "suits",
+              "railShelf": false,
+              "railShelfMode": "auto"
+            }
+          ]
+        },
+        {
+          "id": "67cixc74",
+          "h": 720,
+          "columns": [
+            {
+              "id": "xyhl7dbp",
+              "width": 0,
+              "shelves": 1,
+              "door": null,
+              "drawers": [],
+              "drawerAlign": "bottom"
+            }
+          ]
+        }
+      ],
+      "backMaterial": "veneer",
+      "matId": "ply-ws-mxyd73jy",
+      "methodId": "method-mohammad-qarnawi",
+      "groupId": "5jpt6baf",
+      "layout": null,
+      "plan": null
+    },
+    {
+      "lCutW": 27,
+      "lCutH": 58,
+      "cCutW": 27,
+      "cCutTopH": 58,
+      "cCutMidH": 75,
+      "cCutOffsetFromBottom": 290,
+      "id": "98f854ag",
+      "name": "سلمان خزانة - Custom Cab 2",
+      "type": "custom",
+      "width": 800,
+      "height": 2465,
+      "depth": 530,
+      "qty": 2,
+      "isKitchen": false,
+      "hasToeKick": true,
+      "kickHeight": 115,
+      "hasFronts": false,
+      "hasBack": true,
+      "rows": [
+        {
+          "id": "hna6zo7o",
+          "h": 500,
+          "columns": [
+            {
+              "id": "48p3n9zf",
+              "width": 0,
+              "shelves": 0,
+              "door": null,
+              "drawers": [],
+              "drawerAlign": "bottom",
+              "hiddenDrawerBox": "2",
+              "hiddenDrawerBoxCount": 2,
+              "hiddenDrawerBoxHeight": 500,
+              "hiddenDrawerBoxDepth": 470
+            }
+          ]
+        },
+        {
+          "id": "l2ogviio",
+          "h": 1130,
+          "columns": [
+            {
+              "id": "a5cddi3j",
+              "width": 0,
+              "shelves": 2,
+              "door": null,
+              "drawers": [],
+              "drawerAlign": "bottom"
+            }
+          ]
+        },
+        {
+          "id": "jxi7zwzh",
+          "h": 720,
+          "columns": [
+            {
+              "id": "meo3jjng",
+              "width": 0,
+              "shelves": 1,
+              "door": null,
+              "drawers": [],
+              "drawerAlign": "bottom"
+            }
+          ]
+        }
+      ],
+      "backMaterial": "veneer",
+      "matId": "ply-ws-mxyd73jy",
+      "methodId": "method-mohammad-qarnawi",
+      "groupId": "5jpt6baf",
+      "layout": null,
+      "plan": null
+    },
+    {
+      "lCutW": 27,
+      "lCutH": 58,
+      "cCutW": 27,
+      "cCutTopH": 58,
+      "cCutMidH": 75,
+      "cCutOffsetFromBottom": 290,
+      "id": "r8a92gwu",
+      "name": "سلمان خزانة - Custom Cab 3",
+      "type": "custom",
+      "width": 550,
+      "height": 1200,
+      "depth": 250,
+      "qty": 1,
+      "isKitchen": false,
+      "hasToeKick": false,
+      "kickHeight": 0,
+      "hasFronts": false,
+      "hasBack": true,
+      "rows": [
+        {
+          "id": "f5ymwf1c",
+          "h": 1200,
+          "columns": [
+            {
+              "id": "d4xhae5f",
+              "width": 0,
+              "shelves": 3,
+              "door": null,
+              "drawers": [],
+              "drawerAlign": "bottom"
+            }
+          ]
+        }
+      ],
+      "backMaterial": "veneer",
+      "matId": "ply-ws-mxyd73jy",
+      "methodId": "method-mohammad-qarnawi",
+      "groupId": "5jpt6baf",
+      "layout": null,
+      "plan": null
+    },
+    {
+      "lCutW": 27,
+      "lCutH": 58,
+      "cCutW": 27,
+      "cCutTopH": 58,
+      "cCutMidH": 75,
+      "cCutOffsetFromBottom": 290,
+      "id": "ejzw1ocp",
+      "name": "سلمان خزانة - Custom Cab 4",
+      "type": "custom",
+      "width": 550,
+      "height": 915,
+      "depth": 450,
+      "qty": 1,
+      "isKitchen": false,
+      "hasToeKick": true,
+      "kickHeight": 115,
+      "hasFronts": false,
+      "hasBack": true,
+      "rows": [
+        {
+          "id": "aaa7we2j",
+          "h": 800,
+          "columns": [
+            {
+              "id": "enysmjpf",
+              "width": 0,
+              "shelves": 0,
+              "door": null,
+              "drawers": [
+                {
+                  "id": "thzadsft",
+                  "frontHeight": 250,
+                  "hidden": false,
+                  "slideDepthCm": 40,
+                  "frontMdf": false
+                },
+                {
+                  "id": "iae1xxqc",
+                  "frontHeight": 250,
+                  "hidden": false,
+                  "slideDepthCm": 40,
+                  "frontMdf": false
+                },
+                {
+                  "id": "6hrait4q",
+                  "frontHeight": 250,
+                  "hidden": false,
+                  "slideDepthCm": 40,
+                  "frontMdf": false
+                }
+              ],
+              "drawerAlign": "bottom",
+              "fixed": false
+            }
+          ]
+        }
+      ],
+      "backMaterial": "veneer",
+      "matId": "ply-ws-mxyd73jy",
+      "methodId": "method-mohammad-qarnawi",
+      "groupId": "5jpt6baf",
+      "layout": null,
+      "plan": null
+    },
+    {
+      "lCutW": 27,
+      "lCutH": 58,
+      "cCutW": 27,
+      "cCutTopH": 58,
+      "cCutMidH": 75,
+      "cCutOffsetFromBottom": 290,
+      "id": "uccj8qj7",
+      "name": "سلمان خزانة - Custom Cab 5",
+      "type": "custom",
+      "width": 500,
+      "height": 250,
+      "depth": 500,
+      "qty": 2,
+      "isKitchen": false,
+      "hasToeKick": false,
+      "kickHeight": 0,
+      "hasFronts": false,
+      "hasBack": true,
+      "rows": [
+        {
+          "id": "vgym1puz",
+          "h": 250,
+          "columns": [
+            {
+              "id": "59h2sj22",
+              "width": 0,
+              "shelves": 0,
+              "door": null,
+              "drawers": [
+                {
+                  "id": "ellbryyw",
+                  "frontHeight": 250,
+                  "hidden": false,
+                  "slideDepthCm": 45,
+                  "frontMdf": false
+                }
+              ],
+              "drawerAlign": "bottom",
+              "fixed": false
+            }
+          ]
+        }
+      ],
+      "backMaterial": "veneer",
+      "matId": "ply-ws-mxyd73jy",
+      "methodId": "method-mohammad-qarnawi",
+      "groupId": "5jpt6baf",
+      "layout": null,
+      "plan": null
+    },
+    {
+      "lCutW": 27,
+      "lCutH": 58,
+      "cCutW": 27,
+      "cCutTopH": 58,
+      "cCutMidH": 75,
+      "cCutOffsetFromBottom": 290,
+      "id": "uaq2pmsr",
+      "name": "راجي مزنون - Custom Cab 2",
+      "type": "custom",
+      "width": 800,
+      "height": 300,
+      "depth": 370,
+      "qty": 4,
+      "isKitchen": false,
+      "hasToeKick": false,
+      "kickHeight": 0,
+      "hasFronts": false,
+      "hasBack": true,
+      "rows": [
+        {
+          "id": "gt835otn",
+          "h": 300,
+          "columns": [
+            {
+              "id": "qht54k2b",
+              "width": 0,
+              "shelves": 0,
+              "door": null,
+              "drawers": [
+                {
+                  "id": "1g95r7sk",
+                  "frontHeight": 300,
+                  "hidden": false,
+                  "slideDepthCm": 35,
+                  "frontMdf": false,
+                  "profileId": "universal-standard",
+                  "profileSnapshot": {
+                    "id": "universal-standard",
+                    "brand": "Universal",
+                    "model": "Universal Standard (By-Hand / Settings)",
+                    "lengthsCm": [
+                      25,
+                      30,
+                      35,
+                      40,
+                      45,
+                      50
+                    ],
+                    "holePatterns": {
+                      "25": [
+                        39,
+                        71,
+                        167,
+                        231
+                      ],
+                      "30": [
+                        39,
+                        71,
+                        167,
+                        231
+                      ],
+                      "35": [
+                        39,
+                        71,
+                        167,
+                        231
+                      ],
+                      "40": [
+                        39,
+                        71,
+                        167,
+                        263
+                      ],
+                      "45": [
+                        39,
+                        71,
+                        167,
+                        263
+                      ],
+                      "50": [
+                        39,
+                        71,
+                        263,
+                        341
+                      ]
+                    },
+                    "verified": false,
+                    "boxBackDeductByLength": {},
+                    "boxDepthFixByLength": {},
+                    "parametersByLength": {},
+                    "notes": "Universal default baseline — tracks your active Settings → Drilling & Drawer construction rules and preserves manual per-drawer overrides.",
+                    "archived": false,
+                    "boxBackDeduct": 49,
+                    "boxDepthFix": 7
+                  },
+                  "pinnedProfileId": "universal-standard",
+                  "pinnedProfileSig": "b-|d-|25:39,71,167,231|30:39,71,167,231|35:39,71,167,231|40:39,71,167,263|45:39,71,167,263|50:39,71,263,341"
+                }
+              ],
+              "drawerAlign": "bottom",
+              "fixed": false,
+              "rail": "off",
+              "splitter": false
+            }
+          ]
+        }
+      ],
+      "backMaterial": "veneer",
+      "matId": "ply-ws-mxyd73jy",
+      "methodId": "method-mohammad-qarnawi",
+      "groupId": "3pk2grlj",
+      "layout": null,
+      "plan": null
+    },
+    {
+      "lCutW": 27,
+      "lCutH": 58,
+      "cCutW": 27,
+      "cCutTopH": 58,
+      "cCutMidH": 75,
+      "cCutOffsetFromBottom": 290,
+      "id": "axsf77hc",
+      "name": "راجي مزنون - Custom Cab 1",
+      "type": "custom",
+      "width": 450,
+      "height": 2100,
+      "depth": 250,
+      "qty": 2,
+      "isKitchen": false,
+      "hasToeKick": false,
+      "kickHeight": 0,
+      "hasFronts": false,
+      "hasBack": true,
+      "rows": [
+        {
+          "id": "m6k70rsu",
+          "h": 2100,
+          "columns": [
+            {
+              "id": "r2ewjndn",
+              "width": 0,
+              "shelves": 5,
+              "door": null,
+              "drawers": [],
+              "drawerAlign": "bottom"
+            }
+          ]
+        }
+      ],
+      "backMaterial": "veneer",
+      "matId": "ply-ws-mxyd73jy",
+      "methodId": "method-mohammad-qarnawi",
+      "groupId": "3pk2grlj",
+      "layout": null,
+      "plan": null
+    },
+    {
+      "lCutW": 27,
+      "lCutH": 58,
+      "cCutW": 27,
+      "cCutTopH": 58,
+      "cCutMidH": 75,
+      "cCutOffsetFromBottom": 290,
+      "id": "m6v6hekl",
+      "name": "اسماعيل خزانة 1 - Custom Cab 1",
+      "type": "custom",
+      "width": 730,
+      "height": 800,
+      "depth": 530,
+      "qty": 2,
+      "isKitchen": false,
+      "hasToeKick": false,
+      "kickHeight": 0,
+      "hasFronts": false,
+      "hasBack": true,
+      "rows": [
+        {
+          "id": "0xn8dmlk",
+          "h": 800,
+          "columns": [
+            {
+              "id": "jeuuwz5c",
+              "width": 0,
+              "shelves": 1,
+              "door": null,
+              "drawers": [],
+              "drawerAlign": "bottom"
+            }
+          ]
+        }
+      ],
+      "backMaterial": "veneer",
+      "matId": "ply-ws-mxyd73jy",
+      "methodId": "method-mohammad-qarnawi",
+      "groupId": "oiy8nusx",
+      "layout": {
+        "x": 1600,
+        "y": 1915
+      },
+      "plan": null
+    },
+    {
+      "lCutW": 27,
+      "lCutH": 58,
+      "cCutW": 27,
+      "cCutTopH": 58,
+      "cCutMidH": 75,
+      "cCutOffsetFromBottom": 290,
+      "id": "1mzsvd09",
+      "name": "اسماعيل خزانة 1 - Custom Cab 2",
+      "type": "custom",
+      "width": 800,
+      "height": 800,
+      "depth": 530,
+      "qty": 1,
+      "isKitchen": false,
+      "hasToeKick": false,
+      "kickHeight": 0,
+      "hasFronts": false,
+      "hasBack": true,
+      "rows": [
+        {
+          "id": "0xn8dmlk",
+          "h": 800,
+          "columns": [
+            {
+              "id": "jeuuwz5c",
+              "width": 0,
+              "shelves": 1,
+              "door": null,
+              "drawers": [],
+              "drawerAlign": "bottom"
+            }
+          ]
+        }
+      ],
+      "backMaterial": "veneer",
+      "matId": "ply-ws-mxyd73jy",
+      "methodId": "method-mohammad-qarnawi",
+      "groupId": "oiy8nusx",
+      "layout": {
+        "x": 0,
+        "y": 1915
+      },
+      "plan": null
+    },
+    {
+      "lCutW": 27,
+      "lCutH": 58,
+      "cCutW": 27,
+      "cCutTopH": 58,
+      "cCutMidH": 75,
+      "cCutOffsetFromBottom": 290,
+      "id": "oxzdxz38",
+      "name": "اسماعيل خزانة 1 - Custom Cab 3",
+      "type": "custom",
+      "width": 800,
+      "height": 1915,
+      "depth": 530,
+      "qty": 1,
+      "isKitchen": false,
+      "hasToeKick": true,
+      "kickHeight": 115,
+      "hasFronts": false,
+      "hasBack": true,
+      "rows": [
+        {
+          "id": "8divumpd",
+          "h": 765,
+          "columns": [
+            {
+              "id": "34ofbg4m",
+              "width": 0,
+              "shelves": 0,
+              "door": null,
+              "drawers": [],
+              "drawerAlign": "bottom",
+              "hiddenDrawerBox": "custom",
+              "hiddenDrawerBoxCount": 3,
+              "hiddenDrawerBoxHeight": 750,
+              "hiddenDrawerBoxDepth": 470
+            }
+          ]
+        },
+        {
+          "id": "6attptja",
+          "h": 1035,
+          "columns": [
+            {
+              "id": "0wcziog3",
+              "width": 0,
+              "shelves": 0,
+              "door": null,
+              "drawers": [],
+              "drawerAlign": "bottom",
+              "fixed": false,
+              "rail": "suits",
+              "railShelf": false,
+              "railShelfMode": "auto",
+              "railHeight": 1035
+            }
+          ]
+        }
+      ],
+      "backMaterial": "veneer",
+      "matId": "ply-ws-mxyd73jy",
+      "methodId": "method-mohammad-qarnawi",
+      "groupId": "oiy8nusx",
+      "layout": {
+        "x": 0,
+        "y": 0
+      },
+      "plan": null
+    },
+    {
+      "lCutW": 27,
+      "lCutH": 58,
+      "cCutW": 27,
+      "cCutTopH": 58,
+      "cCutMidH": 75,
+      "cCutOffsetFromBottom": 290,
+      "id": "9uyk9hjc",
+      "name": "اسماعيل خزانة 1 - Custom Cab 4",
+      "type": "custom",
+      "width": 730,
+      "height": 1915,
+      "depth": 530,
+      "qty": 2,
+      "isKitchen": false,
+      "hasToeKick": true,
+      "kickHeight": 115,
+      "hasFronts": false,
+      "hasBack": true,
+      "rows": [
+        {
+          "id": "8divumpd",
+          "h": 765,
+          "columns": [
+            {
+              "id": "34ofbg4m",
+              "width": 0,
+              "shelves": 1,
+              "door": null,
+              "drawers": [],
+              "drawerAlign": "bottom",
+              "hiddenDrawerBox": "off",
+              "hiddenDrawerBoxCount": 3,
+              "hiddenDrawerBoxHeight": 750,
+              "hiddenDrawerBoxDepth": 470
+            }
+          ]
+        },
+        {
+          "id": "6attptja",
+          "h": 1035,
+          "columns": [
+            {
+              "id": "0wcziog3",
+              "width": 0,
+              "shelves": 0,
+              "door": null,
+              "drawers": [],
+              "drawerAlign": "bottom",
+              "fixed": false,
+              "rail": "suits",
+              "railShelf": false,
+              "railShelfMode": "auto",
+              "railHeight": 1050
+            }
+          ]
+        }
+      ],
+      "backMaterial": "veneer",
+      "matId": "ply-ws-mxyd73jy",
+      "methodId": "method-mohammad-qarnawi",
+      "groupId": "oiy8nusx",
+      "layout": {
+        "x": 1600,
+        "y": 0
+      },
+      "plan": null
+    },
+    {
+      "lCutW": 27,
+      "lCutH": 58,
+      "cCutW": 27,
+      "cCutTopH": 58,
+      "cCutMidH": 75,
+      "cCutOffsetFromBottom": 290,
+      "id": "7yuro48o",
+      "name": "اسماعيل خزانة 1 - Custom Cab 5",
+      "type": "custom",
+      "width": 725,
+      "height": 250,
+      "depth": 400,
+      "qty": 2,
+      "isKitchen": false,
+      "hasToeKick": false,
+      "kickHeight": 0,
+      "hasFronts": false,
+      "hasBack": true,
+      "rows": [
+        {
+          "id": "o2kot9cs",
+          "h": 250,
+          "columns": [
+            {
+              "id": "i0r532kd",
+              "width": 0,
+              "shelves": 0,
+              "door": null,
+              "drawers": [
+                {
+                  "id": "8b81yubl",
+                  "frontHeight": 250,
+                  "hidden": false,
+                  "slideDepthCm": 35,
+                  "frontMdf": false
+                }
+              ],
+              "drawerAlign": "bottom",
+              "fixed": false
+            }
+          ]
+        }
+      ],
+      "backMaterial": "veneer",
+      "matId": "ply-ws-mxyd73jy",
+      "methodId": "method-mohammad-qarnawi",
+      "groupId": "oiy8nusx",
+      "layout": {
+        "x": 3725,
+        "y": 0
+      },
+      "plan": null
+    },
+    {
+      "lCutW": 27,
+      "lCutH": 58,
+      "cCutW": 27,
+      "cCutTopH": 58,
+      "cCutMidH": 75,
+      "cCutOffsetFromBottom": 290,
+      "id": "r34roj47",
+      "name": "مالك خزانة - Custom Cab 1",
+      "type": "custom",
+      "width": 800,
+      "height": 800,
+      "depth": 530,
+      "qty": 2,
+      "isKitchen": false,
+      "hasToeKick": false,
+      "kickHeight": 0,
+      "hasFronts": false,
+      "hasBack": true,
+      "rows": [
+        {
+          "id": "usesx39l",
+          "h": 800,
+          "columns": [
+            {
+              "id": "pq2eslbb",
+              "width": 0,
+              "shelves": 1,
+              "door": null,
+              "drawers": [],
+              "drawerAlign": "bottom"
+            }
+          ]
+        }
+      ],
+      "backMaterial": "veneer",
+      "matId": "ply-ws-mxyd73jy",
+      "methodId": "method-mohammad-qarnawi",
+      "groupId": "xzwglz48",
+      "layout": null,
+      "plan": null
+    },
+    {
+      "lCutW": 27,
+      "lCutH": 58,
+      "cCutW": 27,
+      "cCutTopH": 58,
+      "cCutMidH": 75,
+      "cCutOffsetFromBottom": 290,
+      "id": "leecfs49",
+      "name": "مالك خزانة - Custom Cab 2",
+      "type": "custom",
+      "width": 900,
+      "height": 800,
+      "depth": 530,
+      "qty": 1,
+      "isKitchen": false,
+      "hasToeKick": false,
+      "kickHeight": 0,
+      "hasFronts": false,
+      "hasBack": true,
+      "rows": [
+        {
+          "id": "usesx39l",
+          "h": 800,
+          "columns": [
+            {
+              "id": "pq2eslbb",
+              "width": 0,
+              "shelves": 1,
+              "door": null,
+              "drawers": [],
+              "drawerAlign": "bottom"
+            }
+          ]
+        }
+      ],
+      "backMaterial": "veneer",
+      "matId": "ply-ws-mxyd73jy",
+      "methodId": "method-mohammad-qarnawi",
+      "groupId": "xzwglz48",
+      "layout": null,
+      "plan": null
+    },
+    {
+      "lCutW": 27,
+      "lCutH": 58,
+      "cCutW": 27,
+      "cCutTopH": 58,
+      "cCutMidH": 75,
+      "cCutOffsetFromBottom": 290,
+      "id": "gecszc2h",
+      "name": "مالك خزانة - Custom Cab 3",
+      "type": "custom",
+      "width": 800,
+      "height": 1995,
+      "depth": 530,
+      "qty": 2,
+      "isKitchen": false,
+      "hasToeKick": true,
+      "kickHeight": 115,
+      "hasFronts": false,
+      "hasBack": true,
+      "rows": [
+        {
+          "id": "usesx39l",
+          "h": 515,
+          "columns": [
+            {
+              "id": "pq2eslbb",
+              "width": 0,
+              "shelves": 0,
+              "door": null,
+              "drawers": [],
+              "drawerAlign": "bottom",
+              "hiddenDrawerBox": "2",
+              "hiddenDrawerBoxCount": 2,
+              "hiddenDrawerBoxHeight": 500,
+              "hiddenDrawerBoxDepth": 470
+            }
+          ]
+        },
+        {
+          "id": "llidgelg",
+          "h": 1365,
+          "columns": [
+            {
+              "id": "9gaco3cq",
+              "width": 0,
+              "shelves": 2,
+              "door": null,
+              "drawers": [],
+              "drawerAlign": "bottom"
+            }
+          ]
+        }
+      ],
+      "backMaterial": "veneer",
+      "matId": "ply-ws-mxyd73jy",
+      "methodId": "method-mohammad-qarnawi",
+      "groupId": "xzwglz48",
+      "layout": null,
+      "plan": null
+    },
+    {
+      "lCutW": 27,
+      "lCutH": 58,
+      "cCutW": 27,
+      "cCutTopH": 58,
+      "cCutMidH": 75,
+      "cCutOffsetFromBottom": 290,
+      "id": "jkun524j",
+      "name": "مالك خزانة - Custom Cab 4",
+      "type": "custom",
+      "width": 900,
+      "height": 1995,
+      "depth": 530,
+      "qty": 1,
+      "isKitchen": false,
+      "hasToeKick": true,
+      "kickHeight": 115,
+      "hasFronts": false,
+      "hasBack": true,
+      "rows": [
+        {
+          "id": "usesx39l",
+          "h": 765,
+          "columns": [
+            {
+              "id": "pq2eslbb",
+              "width": 0,
+              "shelves": 0,
+              "door": null,
+              "drawers": [],
+              "drawerAlign": "bottom",
+              "hiddenDrawerBox": "3",
+              "hiddenDrawerBoxCount": 3,
+              "hiddenDrawerBoxHeight": 750,
+              "hiddenDrawerBoxDepth": 470,
+              "hiddenDrawerBoxKitchen": true
+            }
+          ]
+        },
+        {
+          "id": "llidgelg",
+          "h": 1115,
+          "columns": [
+            {
+              "id": "9gaco3cq",
+              "width": 0,
+              "shelves": 2,
+              "door": null,
+              "drawers": [],
+              "drawerAlign": "bottom"
+            }
+          ]
+        }
+      ],
+      "backMaterial": "veneer",
+      "matId": "ply-ws-mxyd73jy",
+      "methodId": "method-mohammad-qarnawi",
+      "groupId": "xzwglz48",
+      "layout": null,
+      "plan": null
+    },
+    {
+      "lCutW": 27,
+      "lCutH": 58,
+      "cCutW": 27,
+      "cCutTopH": 58,
+      "cCutMidH": 75,
+      "cCutOffsetFromBottom": 290,
+      "id": "u1b0xa1c",
+      "name": "مالك خزانة - Custom Cab 5",
+      "type": "custom",
+      "width": 600,
+      "height": 1000,
+      "depth": 200,
+      "qty": 1,
+      "isKitchen": false,
+      "hasToeKick": false,
+      "kickHeight": 0,
+      "hasFronts": false,
+      "hasBack": true,
+      "rows": [
+        {
+          "id": "cqyaca1b",
+          "h": 1000,
+          "columns": [
+            {
+              "id": "aj3rt8i8",
+              "width": 0,
+              "shelves": 2,
+              "door": null,
+              "drawers": [],
+              "drawerAlign": "bottom"
+            }
+          ]
+        }
+      ],
+      "backMaterial": "veneer",
+      "matId": "ply-ws-mxyd73jy",
+      "methodId": "method-mohammad-qarnawi",
+      "groupId": "xzwglz48",
+      "layout": null,
+      "plan": null
+    },
+    {
+      "lCutW": 27,
+      "lCutH": 58,
+      "cCutW": 27,
+      "cCutTopH": 58,
+      "cCutMidH": 75,
+      "cCutOffsetFromBottom": 290,
+      "id": "aums0zbm",
+      "name": "مالك خزانة - Custom Cab 6",
+      "type": "custom",
+      "width": 1203,
+      "height": 1470,
+      "depth": 550,
+      "qty": 1,
+      "isKitchen": false,
+      "hasToeKick": false,
+      "kickHeight": 0,
+      "hasFronts": false,
+      "hasBack": true,
+      "rows": [
+        {
+          "id": "0xutp0da",
+          "h": 1470,
+          "columns": [
+            {
+              "id": "issf92rd",
+              "width": 0,
+              "shelves": 3,
+              "door": null,
+              "drawers": [],
+              "drawerAlign": "bottom"
+            }
+          ]
+        }
+      ],
+      "backMaterial": "veneer",
+      "matId": "ply-ws-mxyd73jy",
+      "methodId": "method-mohammad-qarnawi",
+      "groupId": "xzwglz48",
+      "boxType": "top",
+      "structureOverride": {
+        "topPriority": "underpass",
+        "bottomPriority": "underpass"
+      },
+      "layout": null,
+      "plan": null
+    },
+    {
+      "lCutW": 27,
+      "lCutH": 58,
+      "cCutW": 27,
+      "cCutTopH": 58,
+      "cCutMidH": 75,
+      "cCutOffsetFromBottom": 290,
+      "id": "nzq4iigv",
+      "name": "سامي كهرباء - Custom Cab 1",
+      "type": "custom",
+      "width": 820,
+      "height": 2250,
+      "depth": 110,
+      "qty": 1,
+      "isKitchen": false,
+      "hasToeKick": false,
+      "kickHeight": 0,
+      "hasFronts": false,
+      "hasBack": true,
+      "rows": [
+        {
+          "id": "9s7kg5lh",
+          "h": 2250,
+          "columns": [
+            {
+              "id": "xvqkjboe",
+              "width": 0,
+              "shelves": 1,
+              "door": null,
+              "drawers": [],
+              "drawerAlign": "bottom"
+            }
+          ]
+        }
+      ],
+      "backMaterial": "veneer",
+      "matId": "ply-ws-mxyd73jy",
+      "methodId": "method-mohammad-qarnawi",
+      "groupId": "4pgk7mao",
+      "layout": null,
+      "plan": null
+    },
+    {
+      "lCutW": 27,
+      "lCutH": 58,
+      "cCutW": 27,
+      "cCutTopH": 58,
+      "cCutMidH": 75,
+      "cCutOffsetFromBottom": 290,
+      "id": "gxgyfrtf",
+      "name": "سامي كهرباء - Custom Cab 2",
+      "type": "custom",
+      "width": 410,
+      "height": 2250,
+      "depth": 110,
+      "qty": 1,
+      "isKitchen": false,
+      "hasToeKick": false,
+      "kickHeight": 0,
+      "hasFronts": false,
+      "hasBack": true,
+      "rows": [
+        {
+          "id": "9s7kg5lh",
+          "h": 2250,
+          "columns": [
+            {
+              "id": "xvqkjboe",
+              "width": 0,
+              "shelves": 1,
+              "door": null,
+              "drawers": [],
+              "drawerAlign": "bottom"
+            }
+          ]
+        }
+      ],
+      "backMaterial": "veneer",
+      "matId": "ply-ws-mxyd73jy",
+      "methodId": "method-mohammad-qarnawi",
+      "groupId": "4pgk7mao",
+      "layout": null,
+      "plan": null
+    },
+    {
+      "lCutW": 27,
+      "lCutH": 58,
+      "cCutW": 27,
+      "cCutTopH": 58,
+      "cCutMidH": 75,
+      "cCutOffsetFromBottom": 290,
+      "id": "rx7f4r2h",
+      "name": "سامي كهرباء - Custom Cab 3",
+      "type": "custom",
+      "width": 443,
+      "height": 2250,
+      "depth": 110,
+      "qty": 1,
+      "isKitchen": false,
+      "hasToeKick": false,
+      "kickHeight": 0,
+      "hasFronts": false,
+      "hasBack": true,
+      "rows": [
+        {
+          "id": "9s7kg5lh",
+          "h": 2250,
+          "columns": [
+            {
+              "id": "xvqkjboe",
+              "width": 0,
+              "shelves": 1,
+              "door": null,
+              "drawers": [],
+              "drawerAlign": "bottom"
+            }
+          ]
+        }
+      ],
+      "backMaterial": "veneer",
+      "matId": "ply-ws-mxyd73jy",
+      "methodId": "method-mohammad-qarnawi",
+      "groupId": "4pgk7mao",
+      "layout": null,
+      "plan": null
+    },
+    {
+      "lCutW": 27,
+      "lCutH": 58,
+      "cCutW": 27,
+      "cCutTopH": 58,
+      "cCutMidH": 75,
+      "cCutOffsetFromBottom": 290,
+      "id": "ny994ngw",
+      "name": "سامي كهرباء - Custom Cab 4",
+      "type": "custom",
+      "width": 886,
+      "height": 2250,
+      "depth": 110,
+      "qty": 1,
+      "isKitchen": false,
+      "hasToeKick": false,
+      "kickHeight": 0,
+      "hasFronts": false,
+      "hasBack": true,
+      "rows": [
+        {
+          "id": "9s7kg5lh",
+          "h": 2250,
+          "columns": [
+            {
+              "id": "xvqkjboe",
+              "width": 0,
+              "shelves": 1,
+              "door": null,
+              "drawers": [],
+              "drawerAlign": "bottom"
+            }
+          ]
+        }
+      ],
+      "backMaterial": "veneer",
+      "matId": "ply-ws-mxyd73jy",
+      "methodId": "method-mohammad-qarnawi",
+      "groupId": "4pgk7mao",
+      "layout": null,
+      "plan": null
+    },
+    {
+      "lCutW": 27,
+      "lCutH": 58,
+      "cCutW": 27,
+      "cCutTopH": 58,
+      "cCutMidH": 75,
+      "cCutOffsetFromBottom": 290,
+      "id": "90u4qeep",
+      "name": "سامي كهرباء - Custom Cab 5",
+      "type": "custom",
+      "width": 886,
+      "height": 200,
+      "depth": 110,
+      "qty": 1,
+      "isKitchen": false,
+      "hasToeKick": false,
+      "kickHeight": 0,
+      "hasFronts": false,
+      "hasBack": true,
+      "rows": [
+        {
+          "id": "9s7kg5lh",
+          "h": 200,
+          "columns": [
+            {
+              "id": "xvqkjboe",
+              "width": 0,
+              "shelves": 1,
+              "door": null,
+              "drawers": [],
+              "drawerAlign": "bottom"
+            }
+          ]
+        }
+      ],
+      "backMaterial": "veneer",
+      "matId": "ply-ws-mxyd73jy",
+      "methodId": "method-mohammad-qarnawi",
+      "groupId": "4pgk7mao",
+      "layout": null,
+      "plan": null
+    },
+    {
+      "lCutW": 27,
+      "lCutH": 58,
+      "cCutW": 27,
+      "cCutTopH": 58,
+      "cCutMidH": 75,
+      "cCutOffsetFromBottom": 290,
+      "id": "m2q1tdmm",
+      "name": "سامي كهرباء - Custom Cab 6",
+      "type": "custom",
+      "width": 443,
+      "height": 200,
+      "depth": 110,
+      "qty": 1,
+      "isKitchen": false,
+      "hasToeKick": false,
+      "kickHeight": 0,
+      "hasFronts": false,
+      "hasBack": true,
+      "rows": [
+        {
+          "id": "9s7kg5lh",
+          "h": 200,
+          "columns": [
+            {
+              "id": "xvqkjboe",
+              "width": 0,
+              "shelves": 1,
+              "door": null,
+              "drawers": [],
+              "drawerAlign": "bottom"
+            }
+          ]
+        }
+      ],
+      "backMaterial": "veneer",
+      "matId": "ply-ws-mxyd73jy",
+      "methodId": "method-mohammad-qarnawi",
+      "groupId": "4pgk7mao",
+      "layout": null,
+      "plan": null
+    },
+    {
+      "lCutW": 27,
+      "lCutH": 58,
+      "cCutW": 27,
+      "cCutTopH": 58,
+      "cCutMidH": 75,
+      "cCutOffsetFromBottom": 290,
+      "id": "558crxvf",
+      "name": "سامي كهرباء - Custom Cab 7",
+      "type": "custom",
+      "width": 410,
+      "height": 200,
+      "depth": 110,
+      "qty": 1,
+      "isKitchen": false,
+      "hasToeKick": false,
+      "kickHeight": 0,
+      "hasFronts": false,
+      "hasBack": true,
+      "rows": [
+        {
+          "id": "9s7kg5lh",
+          "h": 200,
+          "columns": [
+            {
+              "id": "xvqkjboe",
+              "width": 0,
+              "shelves": 1,
+              "door": null,
+              "drawers": [],
+              "drawerAlign": "bottom"
+            }
+          ]
+        }
+      ],
+      "backMaterial": "veneer",
+      "matId": "ply-ws-mxyd73jy",
+      "methodId": "method-mohammad-qarnawi",
+      "groupId": "4pgk7mao",
+      "layout": null,
+      "plan": null
+    },
+    {
+      "lCutW": 27,
+      "lCutH": 58,
+      "cCutW": 27,
+      "cCutTopH": 58,
+      "cCutMidH": 75,
+      "cCutOffsetFromBottom": 290,
+      "id": "ov70aljz",
+      "name": "سامي كهرباء - Custom Cab 8",
+      "type": "custom",
+      "width": 820,
+      "height": 200,
+      "depth": 110,
+      "qty": 1,
+      "isKitchen": false,
+      "hasToeKick": false,
+      "kickHeight": 0,
+      "hasFronts": false,
+      "hasBack": true,
+      "rows": [
+        {
+          "id": "9s7kg5lh",
+          "h": 200,
+          "columns": [
+            {
+              "id": "xvqkjboe",
+              "width": 0,
+              "shelves": 1,
+              "door": null,
+              "drawers": [],
+              "drawerAlign": "bottom"
+            }
+          ]
+        }
+      ],
+      "backMaterial": "veneer",
+      "matId": "ply-ws-mxyd73jy",
+      "methodId": "method-mohammad-qarnawi",
+      "groupId": "4pgk7mao",
+      "layout": null,
+      "plan": null
+    },
+    {
+      "lCutW": 27,
+      "lCutH": 58,
+      "cCutW": 27,
+      "cCutTopH": 58,
+      "cCutMidH": 75,
+      "cCutOffsetFromBottom": 290,
+      "id": "wwyllltu",
+      "name": "اسماعيل 2 - Custom Cab 1",
+      "type": "custom",
+      "width": 800,
+      "height": 800,
+      "depth": 530,
+      "qty": 4,
+      "isKitchen": false,
+      "hasToeKick": false,
+      "kickHeight": 0,
+      "hasFronts": false,
+      "hasBack": true,
+      "rows": [
+        {
+          "id": "59c9aih4",
+          "h": 800,
+          "columns": [
+            {
+              "id": "zvwhoggg",
+              "width": 0,
+              "shelves": 1,
+              "door": null,
+              "drawers": [],
+              "drawerAlign": "bottom"
+            }
+          ]
+        }
+      ],
+      "backMaterial": "veneer",
+      "matId": "ply-ws-mxyd73jy",
+      "methodId": "method-mohammad-qarnawi",
+      "groupId": "f86sy402",
+      "layout": null,
+      "plan": null
+    },
+    {
+      "lCutW": 27,
+      "lCutH": 58,
+      "cCutW": 27,
+      "cCutTopH": 58,
+      "cCutMidH": 75,
+      "cCutOffsetFromBottom": 290,
+      "id": "7uktruu6",
+      "name": "اسماعيل 2 - Custom Cab 2",
+      "type": "custom",
+      "width": 340,
+      "height": 800,
+      "depth": 530,
+      "qty": 1,
+      "isKitchen": false,
+      "hasToeKick": false,
+      "kickHeight": 0,
+      "hasFronts": false,
+      "hasBack": true,
+      "rows": [
+        {
+          "id": "59c9aih4",
+          "h": 800,
+          "columns": [
+            {
+              "id": "zvwhoggg",
+              "width": 0,
+              "shelves": 1,
+              "door": null,
+              "drawers": [],
+              "drawerAlign": "bottom"
+            }
+          ]
+        }
+      ],
+      "backMaterial": "veneer",
+      "matId": "ply-ws-mxyd73jy",
+      "methodId": "method-mohammad-qarnawi",
+      "groupId": "f86sy402",
+      "layout": null,
+      "plan": null
+    },
+    {
+      "lCutW": 27,
+      "lCutH": 58,
+      "cCutW": 27,
+      "cCutTopH": 58,
+      "cCutMidH": 75,
+      "cCutOffsetFromBottom": 290,
+      "id": "df41s5rf",
+      "name": "اسماعيل 2 - Custom Cab 3",
+      "type": "custom",
+      "width": 340,
+      "height": 1580,
+      "depth": 530,
+      "qty": 1,
+      "isKitchen": false,
+      "hasToeKick": false,
+      "kickHeight": 0,
+      "hasFronts": false,
+      "hasBack": true,
+      "rows": [
+        {
+          "id": "59c9aih4",
+          "h": 1580,
+          "columns": [
+            {
+              "id": "zvwhoggg",
+              "width": 0,
+              "shelves": 3,
+              "door": null,
+              "drawers": [],
+              "drawerAlign": "bottom"
+            }
+          ]
+        }
+      ],
+      "backMaterial": "veneer",
+      "matId": "ply-ws-mxyd73jy",
+      "methodId": "method-mohammad-qarnawi",
+      "groupId": "f86sy402",
+      "layout": null,
+      "plan": null
+    },
+    {
+      "lCutW": 27,
+      "lCutH": 58,
+      "cCutW": 27,
+      "cCutTopH": 58,
+      "cCutMidH": 75,
+      "cCutOffsetFromBottom": 290,
+      "id": "valacihl",
+      "name": "اسماعيل 2 - Custom Cab 4",
+      "type": "custom",
+      "width": 800,
+      "height": 1580,
+      "depth": 530,
+      "qty": 3,
+      "isKitchen": false,
+      "hasToeKick": false,
+      "kickHeight": 0,
+      "hasFronts": false,
+      "hasBack": true,
+      "rows": [
+        {
+          "id": "59c9aih4",
+          "h": 1580,
+          "columns": [
+            {
+              "id": "zvwhoggg",
+              "width": 0,
+              "shelves": 3,
+              "door": null,
+              "drawers": [],
+              "drawerAlign": "bottom"
+            }
+          ]
+        }
+      ],
+      "backMaterial": "veneer",
+      "matId": "ply-ws-mxyd73jy",
+      "methodId": "method-mohammad-qarnawi",
+      "groupId": "f86sy402",
+      "layout": null,
+      "plan": null
+    },
+    {
+      "lCutW": 27,
+      "lCutH": 58,
+      "cCutW": 27,
+      "cCutTopH": 58,
+      "cCutMidH": 75,
+      "cCutOffsetFromBottom": 290,
+      "id": "lu6o53vt",
+      "name": "اسماعيل 2 - Custom Cab 5",
+      "type": "custom",
+      "width": 800,
+      "height": 1580,
+      "depth": 530,
+      "qty": 1,
+      "isKitchen": false,
+      "hasToeKick": false,
+      "kickHeight": 0,
+      "hasFronts": false,
+      "hasBack": true,
+      "rows": [
+        {
+          "id": "59c9aih4",
+          "h": 765,
+          "columns": [
+            {
+              "id": "zvwhoggg",
+              "width": 0,
+              "shelves": 0,
+              "door": null,
+              "drawers": [],
+              "drawerAlign": "bottom",
+              "hiddenDrawerBox": "3",
+              "hiddenDrawerBoxCount": 3,
+              "hiddenDrawerBoxHeight": 750,
+              "hiddenDrawerBoxDepth": 470
+            }
+          ]
+        },
+        {
+          "id": "d9ff70o4",
+          "h": 815,
+          "columns": [
+            {
+              "id": "iy4lcbmz",
+              "width": 0,
+              "shelves": 1,
+              "door": null,
+              "drawers": [],
+              "drawerAlign": "bottom"
+            }
+          ]
+        }
+      ],
+      "backMaterial": "veneer",
+      "matId": "ply-ws-mxyd73jy",
+      "methodId": "method-mohammad-qarnawi",
+      "groupId": "f86sy402",
+      "layout": null,
+      "plan": null
+    },
+    {
+      "lCutW": 27,
+      "lCutH": 58,
+      "cCutW": 27,
+      "cCutTopH": 58,
+      "cCutMidH": 75,
+      "cCutOffsetFromBottom": 290,
+      "id": "qud85a2m",
+      "name": "سامي خزانة - Custom Cab 1",
+      "type": "custom",
+      "width": 950,
+      "height": 800,
+      "depth": 575,
+      "qty": 3,
+      "isKitchen": false,
+      "hasToeKick": false,
+      "kickHeight": 0,
+      "hasFronts": false,
+      "hasBack": true,
+      "rows": [
+        {
+          "id": "jr6mk6a4",
+          "h": 800,
+          "columns": [
+            {
+              "id": "dpvw4ky8",
+              "width": 0,
+              "shelves": 1,
+              "door": null,
+              "drawers": [],
+              "drawerAlign": "bottom"
+            }
+          ]
+        }
+      ],
+      "backMaterial": "veneer",
+      "matId": "ply-ws-mxyd73jy",
+      "methodId": "method-mohammad-qarnawi",
+      "groupId": "e4eim4y1",
+      "layout": null,
+      "plan": null
+    },
+    {
+      "lCutW": 27,
+      "lCutH": 58,
+      "cCutW": 27,
+      "cCutTopH": 58,
+      "cCutMidH": 75,
+      "cCutOffsetFromBottom": 290,
+      "id": "g4i48jri",
+      "name": "سامي خزانة - Custom Cab 2",
+      "type": "custom",
+      "width": 950,
+      "height": 1725,
+      "depth": 575,
+      "qty": 1,
+      "isKitchen": false,
+      "hasToeKick": true,
+      "kickHeight": 115,
+      "hasFronts": false,
+      "hasBack": true,
+      "rows": [
+        {
+          "id": "dehjmwfp",
+          "h": 765,
+          "columns": [
+            {
+              "id": "z1cjc5oz",
+              "width": 0,
+              "shelves": 0,
+              "door": null,
+              "drawers": [],
+              "drawerAlign": "bottom",
+              "hiddenDrawerBox": "3",
+              "hiddenDrawerBoxCount": 3,
+              "hiddenDrawerBoxHeight": 750,
+              "hiddenDrawerBoxDepth": 470,
+              "hiddenDrawerBoxKitchen": true
+            }
+          ]
+        },
+        {
+          "id": "3383k1xb",
+          "h": 845,
+          "columns": [
+            {
+              "id": "kpdc7074",
+              "width": 0,
+              "shelves": 1,
+              "door": null,
+              "drawers": [],
+              "drawerAlign": "bottom"
+            }
+          ]
+        }
+      ],
+      "backMaterial": "veneer",
+      "matId": "ply-ws-mxyd73jy",
+      "methodId": "method-mohammad-qarnawi",
+      "groupId": "e4eim4y1",
+      "layout": null,
+      "plan": null
+    },
+    {
+      "lCutW": 27,
+      "lCutH": 58,
+      "cCutW": 27,
+      "cCutTopH": 58,
+      "cCutMidH": 75,
+      "cCutOffsetFromBottom": 290,
+      "id": "8heqp189",
+      "name": "سامي خزانة - Custom Cab 3",
+      "type": "custom",
+      "width": 950,
+      "height": 1725,
+      "depth": 575,
+      "qty": 2,
+      "isKitchen": false,
+      "hasToeKick": true,
+      "kickHeight": 115,
+      "hasFronts": false,
+      "hasBack": true,
+      "rows": [
+        {
+          "id": "dehjmwfp",
+          "h": 510,
+          "columns": [
+            {
+              "id": "z1cjc5oz",
+              "width": 0,
+              "shelves": 0,
+              "door": null,
+              "drawers": [],
+              "drawerAlign": "bottom",
+              "hiddenDrawerBox": "off",
+              "hiddenDrawerBoxCount": 3,
+              "hiddenDrawerBoxHeight": 750,
+              "hiddenDrawerBoxDepth": 470,
+              "hiddenDrawerBoxKitchen": true
+            }
+          ]
+        },
+        {
+          "id": "3383k1xb",
+          "h": 1100,
+          "columns": [
+            {
+              "id": "kpdc7074",
+              "width": 0,
+              "shelves": 0,
+              "door": null,
+              "drawers": [],
+              "drawerAlign": "bottom",
+              "fixed": false,
+              "rail": "suits",
+              "railShelf": true,
+              "railShelfMode": "auto"
+            }
+          ]
+        }
+      ],
+      "backMaterial": "veneer",
+      "matId": "ply-ws-mxyd73jy",
+      "methodId": "method-mohammad-qarnawi",
+      "groupId": "e4eim4y1",
+      "layout": null,
+      "plan": null
+    },
+    {
+      "lCutW": 27,
+      "lCutH": 58,
+      "cCutW": 27,
+      "cCutTopH": 58,
+      "cCutMidH": 75,
+      "cCutOffsetFromBottom": 290,
+      "id": "9cm1pjs4",
+      "name": "سامي خزانة - Custom Cab 4",
+      "type": "custom",
+      "width": 500,
+      "height": 2115,
+      "depth": 400,
+      "qty": 1,
+      "isKitchen": false,
+      "hasToeKick": true,
+      "kickHeight": 115,
+      "hasFronts": false,
+      "hasBack": true,
+      "rows": [
+        {
+          "id": "tjlhujqp",
+          "h": 2000,
+          "columns": [
+            {
+              "id": "6v50imi7",
+              "width": 0,
+              "shelves": 4,
+              "door": null,
+              "drawers": [],
+              "drawerAlign": "bottom"
+            }
+          ]
+        }
+      ],
+      "backMaterial": "veneer",
+      "matId": "ply-ws-mxyd73jy",
+      "methodId": "method-mohammad-qarnawi",
+      "groupId": "e4eim4y1",
+      "boxType": "top",
+      "structureOverride": {
+        "topPriority": "underpass",
+        "bottomPriority": "underpass"
+      },
+      "layout": null,
+      "plan": null
+    },
+    {
+      "lCutW": 27,
+      "lCutH": 58,
+      "cCutW": 27,
+      "cCutTopH": 58,
+      "cCutMidH": 75,
+      "cCutOffsetFromBottom": 290,
+      "id": "g38268dl",
+      "name": "سامي خزانة - Custom Cab 5",
+      "type": "custom",
+      "width": 750,
+      "height": 200,
+      "depth": 400,
+      "qty": 2,
+      "isKitchen": false,
+      "hasToeKick": false,
+      "kickHeight": 0,
+      "hasFronts": false,
+      "hasBack": true,
+      "rows": [
+        {
+          "id": "tjlhujqp",
+          "h": 200,
+          "columns": [
+            {
+              "id": "6v50imi7",
+              "width": 0,
+              "shelves": 0,
+              "door": null,
+              "drawers": [
+                {
+                  "id": "ahzlabiw",
+                  "frontHeight": 200,
+                  "hidden": false,
+                  "slideDepthCm": 35,
+                  "frontMdf": false,
+                  "profileId": "universal-standard",
+                  "profileSnapshot": {
+                    "id": "universal-standard",
+                    "brand": "Universal",
+                    "model": "Universal Standard (By-Hand / Settings)",
+                    "lengthsCm": [
+                      25,
+                      30,
+                      35,
+                      40,
+                      45,
+                      50
+                    ],
+                    "holePatterns": {
+                      "25": [
+                        39,
+                        71,
+                        167,
+                        231
+                      ],
+                      "30": [
+                        39,
+                        71,
+                        167,
+                        231
+                      ],
+                      "35": [
+                        39,
+                        71,
+                        167,
+                        231
+                      ],
+                      "40": [
+                        39,
+                        71,
+                        167,
+                        263
+                      ],
+                      "45": [
+                        39,
+                        71,
+                        167,
+                        263
+                      ],
+                      "50": [
+                        39,
+                        71,
+                        263,
+                        341
+                      ]
+                    },
+                    "verified": false,
+                    "boxBackDeductByLength": {},
+                    "boxDepthFixByLength": {},
+                    "parametersByLength": {},
+                    "notes": "Universal default baseline — tracks your active Settings → Drilling & Drawer construction rules and preserves manual per-drawer overrides.",
+                    "archived": false,
+                    "boxBackDeduct": 49,
+                    "boxDepthFix": 7
+                  },
+                  "pinnedProfileId": "universal-standard",
+                  "pinnedProfileSig": "b-|d-|25:39,71,167,231|30:39,71,167,231|35:39,71,167,231|40:39,71,167,263|45:39,71,167,263|50:39,71,263,341"
+                }
+              ],
+              "drawerAlign": "bottom",
+              "fixed": false,
+              "rail": "off",
+              "splitter": false
+            }
+          ]
+        }
+      ],
+      "backMaterial": "veneer",
+      "matId": "ply-ws-mxyd73jy",
+      "methodId": "method-mohammad-qarnawi",
+      "groupId": "e4eim4y1",
+      "layout": null,
+      "plan": null
+    },
+    {
+      "lCutW": 27,
+      "lCutH": 58,
+      "cCutW": 27,
+      "cCutTopH": 58,
+      "cCutMidH": 75,
+      "cCutOffsetFromBottom": 290,
+      "id": "g8enkw4f",
+      "name": "سامي خزانة - Custom Cab 6",
+      "type": "custom",
+      "width": 660,
+      "height": 795,
+      "depth": 400,
+      "qty": 1,
+      "isKitchen": false,
+      "hasToeKick": true,
+      "kickHeight": 115,
+      "hasFronts": false,
+      "hasBack": true,
+      "rows": [
+        {
+          "id": "tjlhujqp",
+          "h": 680,
+          "columns": [
+            {
+              "id": "6v50imi7",
+              "width": 0,
+              "shelves": 0,
+              "door": null,
+              "drawers": [
+                {
+                  "id": "ahzlabiw",
+                  "frontHeight": 200,
+                  "hidden": false,
+                  "slideDepthCm": 35,
+                  "frontMdf": false,
+                  "profileId": "universal-standard",
+                  "profileSnapshot": {
+                    "id": "universal-standard",
+                    "brand": "Universal",
+                    "model": "Universal Standard (By-Hand / Settings)",
+                    "lengthsCm": [
+                      25,
+                      30,
+                      35,
+                      40,
+                      45,
+                      50
+                    ],
+                    "holePatterns": {
+                      "25": [
+                        39,
+                        71,
+                        167,
+                        231
+                      ],
+                      "30": [
+                        39,
+                        71,
+                        167,
+                        231
+                      ],
+                      "35": [
+                        39,
+                        71,
+                        167,
+                        231
+                      ],
+                      "40": [
+                        39,
+                        71,
+                        167,
+                        263
+                      ],
+                      "45": [
+                        39,
+                        71,
+                        167,
+                        263
+                      ],
+                      "50": [
+                        39,
+                        71,
+                        263,
+                        341
+                      ]
+                    },
+                    "verified": false,
+                    "boxBackDeductByLength": {},
+                    "boxDepthFixByLength": {},
+                    "parametersByLength": {},
+                    "notes": "Universal default baseline — tracks your active Settings → Drilling & Drawer construction rules and preserves manual per-drawer overrides.",
+                    "archived": false,
+                    "boxBackDeduct": 49,
+                    "boxDepthFix": 7
+                  },
+                  "pinnedProfileId": "universal-standard",
+                  "pinnedProfileSig": "b-|d-|25:39,71,167,231|30:39,71,167,231|35:39,71,167,231|40:39,71,167,263|45:39,71,167,263|50:39,71,263,341"
+                },
+                {
+                  "id": "gwql6jvr",
+                  "frontHeight": 200,
+                  "hidden": false,
+                  "slideDepthCm": 35,
+                  "frontMdf": false,
+                  "profileId": "universal-standard",
+                  "profileSnapshot": {
+                    "id": "universal-standard",
+                    "brand": "Universal",
+                    "model": "Universal Standard (By-Hand / Settings)",
+                    "lengthsCm": [
+                      25,
+                      30,
+                      35,
+                      40,
+                      45,
+                      50
+                    ],
+                    "holePatterns": {
+                      "25": [
+                        39,
+                        71,
+                        167,
+                        231
+                      ],
+                      "30": [
+                        39,
+                        71,
+                        167,
+                        231
+                      ],
+                      "35": [
+                        39,
+                        71,
+                        167,
+                        231
+                      ],
+                      "40": [
+                        39,
+                        71,
+                        167,
+                        263
+                      ],
+                      "45": [
+                        39,
+                        71,
+                        167,
+                        263
+                      ],
+                      "50": [
+                        39,
+                        71,
+                        263,
+                        341
+                      ]
+                    },
+                    "verified": false,
+                    "boxBackDeductByLength": {},
+                    "boxDepthFixByLength": {},
+                    "parametersByLength": {},
+                    "notes": "Universal default baseline — tracks your active Settings → Drilling & Drawer construction rules and preserves manual per-drawer overrides.",
+                    "archived": false,
+                    "boxBackDeduct": 49,
+                    "boxDepthFix": 7
+                  },
+                  "pinnedProfileId": "universal-standard",
+                  "pinnedProfileSig": "b-|d-|25:39,71,167,231|30:39,71,167,231|35:39,71,167,231|40:39,71,167,263|45:39,71,167,263|50:39,71,263,341"
+                },
+                {
+                  "id": "kgiidn08",
+                  "frontHeight": 200,
+                  "hidden": false,
+                  "slideDepthCm": 35,
+                  "frontMdf": false,
+                  "profileId": "universal-standard",
+                  "profileSnapshot": {
+                    "id": "universal-standard",
+                    "brand": "Universal",
+                    "model": "Universal Standard (By-Hand / Settings)",
+                    "lengthsCm": [
+                      25,
+                      30,
+                      35,
+                      40,
+                      45,
+                      50
+                    ],
+                    "holePatterns": {
+                      "25": [
+                        39,
+                        71,
+                        167,
+                        231
+                      ],
+                      "30": [
+                        39,
+                        71,
+                        167,
+                        231
+                      ],
+                      "35": [
+                        39,
+                        71,
+                        167,
+                        231
+                      ],
+                      "40": [
+                        39,
+                        71,
+                        167,
+                        263
+                      ],
+                      "45": [
+                        39,
+                        71,
+                        167,
+                        263
+                      ],
+                      "50": [
+                        39,
+                        71,
+                        263,
+                        341
+                      ]
+                    },
+                    "verified": false,
+                    "boxBackDeductByLength": {},
+                    "boxDepthFixByLength": {},
+                    "parametersByLength": {},
+                    "notes": "Universal default baseline — tracks your active Settings → Drilling & Drawer construction rules and preserves manual per-drawer overrides.",
+                    "archived": false,
+                    "boxBackDeduct": 49,
+                    "boxDepthFix": 7
+                  },
+                  "pinnedProfileId": "universal-standard",
+                  "pinnedProfileSig": "b-|d-|25:39,71,167,231|30:39,71,167,231|35:39,71,167,231|40:39,71,167,263|45:39,71,167,263|50:39,71,263,341"
+                }
+              ],
+              "drawerAlign": "bottom",
+              "fixed": false,
+              "rail": "off",
+              "splitter": false
+            }
+          ]
+        }
+      ],
+      "backMaterial": "veneer",
+      "matId": "ply-ws-mxyd73jy",
+      "methodId": "method-mohammad-qarnawi",
+      "groupId": "e4eim4y1",
+      "boxType": "top",
+      "structureOverride": {
+        "topPriority": "underpass",
+        "bottomPriority": "underpass"
+      },
+      "layout": null,
+      "plan": null
+    },
+    {
+      "lCutW": 27,
+      "lCutH": 58,
+      "cCutW": 27,
+      "cCutTopH": 58,
+      "cCutMidH": 75,
+      "cCutOffsetFromBottom": 290,
+      "id": "mldazr75",
+      "name": "راجي خزانة - Custom Cab 1",
+      "type": "custom",
+      "width": 800,
+      "height": 1100,
+      "depth": 530,
+      "qty": 2,
+      "isKitchen": false,
+      "hasToeKick": false,
+      "kickHeight": 0,
+      "hasFronts": false,
+      "hasBack": true,
+      "rows": [
+        {
+          "id": "v6kz62f9",
+          "h": 1100,
+          "columns": [
+            {
+              "id": "bij0mbkb",
+              "width": 0,
+              "shelves": 1,
+              "door": null,
+              "drawers": [],
+              "drawerAlign": "bottom"
+            }
+          ]
+        }
+      ],
+      "backMaterial": "veneer",
+      "matId": "ply-ws-mxyd73jy",
+      "methodId": "method-mohammad-qarnawi",
+      "groupId": "lh0vcg30",
+      "layout": null,
+      "plan": null
+    },
+    {
+      "lCutW": 27,
+      "lCutH": 58,
+      "cCutW": 27,
+      "cCutTopH": 58,
+      "cCutMidH": 75,
+      "cCutOffsetFromBottom": 290,
+      "id": "tx3plch6",
+      "name": "راجي خزانة - Custom Cab 2",
+      "type": "custom",
+      "width": 800,
+      "height": 1100,
+      "depth": 530,
+      "qty": 2,
+      "isKitchen": false,
+      "hasToeKick": false,
+      "kickHeight": 0,
+      "hasFronts": false,
+      "hasBack": true,
+      "rows": [
+        {
+          "id": "v6kz62f9",
+          "h": 1100,
+          "columns": [
+            {
+              "id": "bij0mbkb",
+              "width": 0,
+              "shelves": 0,
+              "door": null,
+              "drawers": [],
+              "drawerAlign": "bottom"
+            }
+          ]
+        }
+      ],
+      "backMaterial": "veneer",
+      "matId": "ply-ws-mxyd73jy",
+      "methodId": "method-mohammad-qarnawi",
+      "groupId": "lh0vcg30",
+      "layout": null,
+      "plan": null
+    },
+    {
+      "lCutW": 27,
+      "lCutH": 58,
+      "cCutW": 27,
+      "cCutTopH": 58,
+      "cCutMidH": 75,
+      "cCutOffsetFromBottom": 290,
+      "id": "0ouq4q9m",
+      "name": "راجي خزانة - Custom Cab 3",
+      "type": "custom",
+      "width": 800,
+      "height": 1675,
+      "depth": 530,
+      "qty": 2,
+      "isKitchen": false,
+      "hasToeKick": true,
+      "kickHeight": 115,
+      "hasFronts": false,
+      "hasBack": true,
+      "rows": [
+        {
+          "id": "v6kz62f9",
+          "h": 515,
+          "columns": [
+            {
+              "id": "bij0mbkb",
+              "width": 0,
+              "shelves": 0,
+              "door": null,
+              "drawers": [],
+              "drawerAlign": "bottom",
+              "hiddenDrawerBox": "2",
+              "hiddenDrawerBoxCount": 2,
+              "hiddenDrawerBoxHeight": 500,
+              "hiddenDrawerBoxDepth": 470
+            }
+          ]
+        },
+        {
+          "id": "78ho14ol",
+          "h": 1045,
+          "columns": [
+            {
+              "id": "po5x7pkl",
+              "width": 0,
+              "shelves": 2,
+              "door": null,
+              "drawers": [],
+              "drawerAlign": "bottom",
+              "fixed": false,
+              "rail": "off",
+              "railShelf": false,
+              "railShelfMode": "auto",
+              "railHeight": 1045,
+              "hiddenDrawerBox": "off"
+            }
+          ]
+        }
+      ],
+      "backMaterial": "veneer",
+      "matId": "ply-ws-mxyd73jy",
+      "methodId": "method-mohammad-qarnawi",
+      "groupId": "lh0vcg30",
+      "layout": null,
+      "plan": null
+    },
+    {
+      "lCutW": 27,
+      "lCutH": 58,
+      "cCutW": 27,
+      "cCutTopH": 58,
+      "cCutMidH": 75,
+      "cCutOffsetFromBottom": 290,
+      "id": "9ivesvoh",
+      "name": "راجي خزانة - Custom Cab 4",
+      "type": "custom",
+      "width": 800,
+      "height": 1675,
+      "depth": 530,
+      "qty": 2,
+      "isKitchen": false,
+      "hasToeKick": true,
+      "kickHeight": 115,
+      "hasFronts": false,
+      "hasBack": true,
+      "rows": [
+        {
+          "id": "xcb5lh69",
+          "h": 460,
+          "columns": [
+            {
+              "id": "quq8192g",
+              "width": 0,
+              "shelves": 0,
+              "door": null,
+              "drawers": [],
+              "drawerAlign": "bottom",
+              "hiddenDrawerBox": "off",
+              "hiddenDrawerBoxCount": 2,
+              "hiddenDrawerBoxHeight": 500,
+              "hiddenDrawerBoxDepth": 470
+            }
+          ]
+        },
+        {
+          "id": "zjnbgjg2",
+          "h": 1100,
+          "columns": [
+            {
+              "id": "kgq5jjd0",
+              "width": 0,
+              "shelves": 0,
+              "door": null,
+              "drawers": [],
+              "drawerAlign": "bottom",
+              "fixed": false,
+              "rail": "suits",
+              "railShelf": false,
+              "railShelfMode": "auto",
+              "railHeight": 1045
+            }
+          ]
+        }
+      ],
+      "backMaterial": "veneer",
+      "matId": "ply-ws-mxyd73jy",
+      "methodId": "method-mohammad-qarnawi",
+      "groupId": "lh0vcg30",
+      "layout": null,
+      "plan": null
+    },
+    {
+      "lCutW": 27,
+      "lCutH": 58,
+      "cCutW": 27,
+      "cCutTopH": 58,
+      "cCutMidH": 75,
+      "cCutOffsetFromBottom": 290,
+      "id": "pnx46nid",
+      "name": "راجي خزانة - Custom Cab 5",
+      "type": "custom",
+      "width": 500,
+      "height": 2415,
+      "depth": 400,
+      "qty": 1,
+      "isKitchen": false,
+      "hasToeKick": true,
+      "kickHeight": 115,
+      "hasFronts": false,
+      "hasBack": true,
+      "rows": [
+        {
+          "id": "5nb2g2mi",
+          "h": 2300,
+          "columns": [
+            {
+              "id": "djj6k8oq",
+              "width": 0,
+              "shelves": 5,
+              "door": null,
+              "drawers": [],
+              "drawerAlign": "bottom"
+            }
+          ]
+        }
+      ],
+      "backMaterial": "veneer",
+      "matId": "ply-ws-mxyd73jy",
+      "methodId": "method-mohammad-qarnawi",
+      "groupId": "lh0vcg30",
+      "layout": null,
+      "plan": null
+    },
+    {
+      "lCutW": 27,
+      "lCutH": 58,
+      "cCutW": 27,
+      "cCutTopH": 58,
+      "cCutMidH": 75,
+      "cCutOffsetFromBottom": 290,
+      "id": "w5zlvopg",
+      "name": "راجي خزانة - Custom Cab 6",
+      "type": "custom",
+      "width": 500,
+      "height": 250,
+      "depth": 500,
+      "qty": 2,
+      "isKitchen": false,
+      "hasToeKick": false,
+      "kickHeight": 0,
+      "hasFronts": false,
+      "hasBack": true,
+      "rows": [
+        {
+          "id": "n9xquyxs",
+          "h": 250,
+          "columns": [
+            {
+              "id": "jn9l0fs6",
+              "width": 0,
+              "shelves": 0,
+              "door": null,
+              "drawers": [
+                {
+                  "id": "lkk45eo1",
+                  "frontHeight": 250,
+                  "hidden": false,
+                  "slideDepthCm": 45,
+                  "frontMdf": false
+                }
+              ],
+              "drawerAlign": "bottom",
+              "fixed": false
+            }
+          ]
+        }
+      ],
+      "backMaterial": "veneer",
+      "matId": "ply-ws-mxyd73jy",
+      "methodId": "method-mohammad-qarnawi",
+      "groupId": "lh0vcg30",
+      "layout": null,
+      "plan": null
+    },
+    {
+      "lCutW": 27,
+      "lCutH": 58,
+      "cCutW": 27,
+      "cCutTopH": 58,
+      "cCutMidH": 75,
+      "cCutOffsetFromBottom": 290,
+      "id": "e43v0dm2",
+      "name": "راجي مطبخ - Custom Cab 1",
+      "type": "custom",
+      "width": 790,
+      "height": 1000,
+      "depth": 330,
+      "qty": 1,
+      "isKitchen": true,
+      "hasToeKick": false,
+      "kickHeight": 0,
+      "hasFronts": false,
+      "hasBack": true,
+      "rows": [
+        {
+          "id": "aowd9482",
+          "h": 1000,
+          "columns": [
+            {
+              "id": "xasxxe0a",
+              "width": 0,
+              "shelves": 1,
+              "door": null,
+              "drawers": [],
+              "drawerAlign": "bottom"
+            }
+          ]
+        }
+      ],
+      "backMaterial": "veneer",
+      "matId": "ply-ws-mxyd73jy",
+      "methodId": "method-mohammad-qarnawi",
+      "boxType": "top",
+      "structureOverride": {
+        "topPriority": "underpass",
+        "bottomPriority": "underpass"
+      },
+      "groupId": "atxdnve8",
+      "layout": null,
+      "plan": null
+    },
+    {
+      "lCutW": 27,
+      "lCutH": 58,
+      "cCutW": 27,
+      "cCutTopH": 58,
+      "cCutMidH": 75,
+      "cCutOffsetFromBottom": 290,
+      "id": "oyxq4f4s",
+      "name": "راجي مطبخ - Custom Cab 2",
+      "type": "custom",
+      "width": 790,
+      "height": 1200,
+      "depth": 330,
+      "qty": 3,
+      "isKitchen": true,
+      "hasToeKick": false,
+      "kickHeight": 0,
+      "hasFronts": false,
+      "hasBack": true,
+      "rows": [
+        {
+          "id": "aowd9482",
+          "h": 1200,
+          "columns": [
+            {
+              "id": "xasxxe0a",
+              "width": 0,
+              "shelves": 2,
+              "door": null,
+              "drawers": [],
+              "drawerAlign": "bottom"
+            }
+          ]
+        }
+      ],
+      "backMaterial": "veneer",
+      "matId": "ply-ws-mxyd73jy",
+      "methodId": "method-mohammad-qarnawi",
+      "boxType": "top",
+      "structureOverride": {
+        "topPriority": "underpass",
+        "bottomPriority": "underpass"
+      },
+      "groupId": "atxdnve8",
+      "layout": null,
+      "plan": null
+    },
+    {
+      "lCutW": 27,
+      "lCutH": 58,
+      "cCutW": 27,
+      "cCutTopH": 58,
+      "cCutMidH": 75,
+      "cCutOffsetFromBottom": 290,
+      "id": "xtaelvsf",
+      "name": "راجي مطبخ - Custom Cab 3",
+      "type": "custom",
+      "width": 600,
+      "height": 925,
+      "depth": 530,
+      "qty": 1,
+      "isKitchen": true,
+      "hasToeKick": false,
+      "kickHeight": 0,
+      "hasFronts": false,
+      "hasBack": true,
+      "rows": [
+        {
+          "id": "aowd9482",
+          "h": 925,
+          "columns": [
+            {
+              "id": "xasxxe0a",
+              "width": 0,
+              "shelves": 1,
+              "door": null,
+              "drawers": [],
+              "drawerAlign": "bottom"
+            }
+          ]
+        }
+      ],
+      "backMaterial": "veneer",
+      "matId": "ply-ws-mxyd73jy",
+      "methodId": "method-mohammad-qarnawi",
+      "boxType": "top",
+      "structureOverride": {
+        "topPriority": "underpass",
+        "bottomPriority": "underpass"
+      },
+      "groupId": "atxdnve8",
+      "layout": null,
+      "plan": null,
+      "topPanelMode": "full",
+      "topRailDepth": 100,
+      "bottomPanelMode": "full",
+      "bottomRailDepth": 100
+    },
+    {
+      "lCutW": 27,
+      "lCutH": 58,
+      "cCutW": 27,
+      "cCutTopH": 58,
+      "cCutMidH": 75,
+      "cCutOffsetFromBottom": 290,
+      "id": "422jt3g9",
+      "name": "راجي مطبخ - Custom Cab 4",
+      "type": "custom",
+      "width": 600,
+      "height": 1815,
+      "depth": 530,
+      "qty": 1,
+      "isKitchen": true,
+      "hasToeKick": true,
+      "kickHeight": 115,
+      "hasFronts": false,
+      "hasBack": true,
+      "rows": [
+        {
+          "id": "aowd9482",
+          "h": 600,
+          "columns": [
+            {
+              "id": "xasxxe0a",
+              "width": 0,
+              "shelves": 0,
+              "door": null,
+              "drawers": [
+                {
+                  "id": "emaivmzj",
+                  "frontHeight": 300,
+                  "hidden": false,
+                  "slideDepthCm": 50,
+                  "frontMdf": false,
+                  "profileId": "universal-standard",
+                  "profileSnapshot": {
+                    "id": "universal-standard",
+                    "brand": "Universal",
+                    "model": "Universal Standard (By-Hand / Settings)",
+                    "lengthsCm": [
+                      25,
+                      30,
+                      35,
+                      40,
+                      45,
+                      50
+                    ],
+                    "holePatterns": {
+                      "25": [
+                        39,
+                        71,
+                        167,
+                        231
+                      ],
+                      "30": [
+                        39,
+                        71,
+                        167,
+                        231
+                      ],
+                      "35": [
+                        39,
+                        71,
+                        167,
+                        231
+                      ],
+                      "40": [
+                        39,
+                        71,
+                        167,
+                        263
+                      ],
+                      "45": [
+                        39,
+                        71,
+                        167,
+                        263
+                      ],
+                      "50": [
+                        39,
+                        71,
+                        263,
+                        341
+                      ]
+                    },
+                    "verified": false,
+                    "boxBackDeductByLength": {},
+                    "boxDepthFixByLength": {},
+                    "parametersByLength": {},
+                    "notes": "Universal default baseline — tracks your active Settings → Drilling & Drawer construction rules and preserves manual per-drawer overrides.",
+                    "archived": false,
+                    "boxBackDeduct": 49,
+                    "boxDepthFix": 7
+                  },
+                  "pinnedProfileId": "universal-standard",
+                  "pinnedProfileSig": "b-|d-|25:39,71,167,231|30:39,71,167,231|35:39,71,167,231|40:39,71,167,263|45:39,71,167,263|50:39,71,263,341"
+                },
+                {
+                  "id": "e9r89yrp",
+                  "frontHeight": 300,
+                  "hidden": false,
+                  "slideDepthCm": 50,
+                  "frontMdf": false,
+                  "profileId": "universal-standard",
+                  "profileSnapshot": {
+                    "id": "universal-standard",
+                    "brand": "Universal",
+                    "model": "Universal Standard (By-Hand / Settings)",
+                    "lengthsCm": [
+                      25,
+                      30,
+                      35,
+                      40,
+                      45,
+                      50
+                    ],
+                    "holePatterns": {
+                      "25": [
+                        39,
+                        71,
+                        167,
+                        231
+                      ],
+                      "30": [
+                        39,
+                        71,
+                        167,
+                        231
+                      ],
+                      "35": [
+                        39,
+                        71,
+                        167,
+                        231
+                      ],
+                      "40": [
+                        39,
+                        71,
+                        167,
+                        263
+                      ],
+                      "45": [
+                        39,
+                        71,
+                        167,
+                        263
+                      ],
+                      "50": [
+                        39,
+                        71,
+                        263,
+                        341
+                      ]
+                    },
+                    "verified": false,
+                    "boxBackDeductByLength": {},
+                    "boxDepthFixByLength": {},
+                    "parametersByLength": {},
+                    "notes": "Universal default baseline — tracks your active Settings → Drilling & Drawer construction rules and preserves manual per-drawer overrides.",
+                    "archived": false,
+                    "boxBackDeduct": 49,
+                    "boxDepthFix": 7
+                  },
+                  "pinnedProfileId": "universal-standard",
+                  "pinnedProfileSig": "b-|d-|25:39,71,167,231|30:39,71,167,231|35:39,71,167,231|40:39,71,167,263|45:39,71,167,263|50:39,71,263,341",
+                  "isLastDrawer": true
+                }
+              ],
+              "drawerAlign": "bottom",
+              "fixed": false,
+              "rail": "off",
+              "splitter": false
+            }
+          ]
+        },
+        {
+          "id": "v8tecw9e",
+          "h": 616,
+          "columns": [
+            {
+              "id": "8lg7gcbv",
+              "width": 0,
+              "shelves": 0,
+              "door": null,
+              "drawers": [],
+              "drawerAlign": "bottom"
+            }
+          ]
+        },
+        {
+          "id": "9lvahqqh",
+          "h": 484,
+          "columns": [
+            {
+              "id": "kuedqwz7",
+              "width": 0,
+              "shelves": 0,
+              "door": null,
+              "drawers": [],
+              "drawerAlign": "bottom"
+            }
+          ]
+        }
+      ],
+      "backMaterial": "veneer",
+      "matId": "ply-ws-mxyd73jy",
+      "methodId": "method-mohammad-qarnawi",
+      "boxType": "bottom",
+      "structureOverride": {
+        "topPriority": "overpass",
+        "bottomPriority": "overpass"
+      },
+      "groupId": "atxdnve8",
+      "layout": null,
+      "plan": null
+    },
+    {
+      "lCutW": 27,
+      "lCutH": 58,
+      "cCutW": 27,
+      "cCutTopH": 58,
+      "cCutMidH": 75,
+      "cCutOffsetFromBottom": 290,
+      "id": "p3h884c3",
+      "name": "راجي مطبخ - Custom Cab 5",
+      "type": "custom",
+      "width": 560,
+      "height": 755,
+      "depth": 530,
+      "qty": 1,
+      "isKitchen": true,
+      "hasToeKick": false,
+      "kickHeight": 0,
+      "hasFronts": false,
+      "hasBack": true,
+      "rows": [
+        {
+          "id": "mfvffg5i",
+          "h": 755,
+          "columns": [
+            {
+              "id": "o7jf89ih",
+              "width": 0,
+              "shelves": 1,
+              "door": null,
+              "drawers": [
+                {
+                  "id": "apvgnc75",
+                  "frontHeight": 300,
+                  "hidden": false,
+                  "slideDepthCm": 50,
+                  "frontMdf": false
+                },
+                {
+                  "id": "5sb4r5dc",
+                  "frontHeight": 300,
+                  "hidden": false,
+                  "slideDepthCm": 50,
+                  "frontMdf": false
+                },
+                {
+                  "id": "xqzssz93",
+                  "frontHeight": 155,
+                  "hidden": false,
+                  "slideDepthCm": 50,
+                  "frontMdf": false
+                }
+              ],
+              "drawerAlign": "bottom",
+              "fixed": false
+            }
+          ]
+        }
+      ],
+      "backMaterial": "veneer",
+      "matId": "ply-ws-mxyd73jy",
+      "methodId": "method-mohammad-qarnawi",
+      "boxType": "top",
+      "structureOverride": {
+        "topPriority": "underpass",
+        "bottomPriority": "underpass"
+      },
+      "groupId": "atxdnve8",
+      "layout": null,
+      "plan": null,
+      "topPanelMode": "rails",
+      "topRailDepth": 100
+    },
+    {
+      "lCutW": 27,
+      "lCutH": 58,
+      "cCutW": 27,
+      "cCutTopH": 58,
+      "cCutMidH": 75,
+      "cCutOffsetFromBottom": 290,
+      "id": "p63jndxa",
+      "name": "راجي مطبخ - Custom Cab 6",
+      "type": "custom",
+      "width": 810,
+      "height": 755,
+      "depth": 90,
+      "qty": 1,
+      "isKitchen": true,
+      "hasToeKick": false,
+      "kickHeight": 0,
+      "hasFronts": false,
+      "hasBack": true,
+      "rows": [
+        {
+          "id": "7zz8ra96",
+          "h": 755,
+          "columns": [
+            {
+              "id": "dt7vs1pr",
+              "width": 0,
+              "shelves": 0,
+              "door": null,
+              "drawers": [],
+              "drawerAlign": "bottom"
+            }
+          ]
+        }
+      ],
+      "backMaterial": "veneer",
+      "matId": "ply-ws-mxyd73jy",
+      "methodId": "method-mohammad-qarnawi",
+      "boxType": "top",
+      "structureOverride": {
+        "topPriority": "underpass",
+        "bottomPriority": "underpass"
+      },
+      "groupId": "atxdnve8",
+      "layout": null,
+      "plan": null
+    },
+    {
+      "lCutW": 27,
+      "lCutH": 58,
+      "cCutW": 27,
+      "cCutTopH": 58,
+      "cCutMidH": 75,
+      "cCutOffsetFromBottom": 290,
+      "id": "fiycgjo8",
+      "name": "راجي مطبخ - Custom Cab 7",
+      "type": "custom",
+      "width": 950,
+      "height": 755,
+      "depth": 90,
+      "qty": 1,
+      "isKitchen": true,
+      "hasToeKick": false,
+      "kickHeight": 0,
+      "hasFronts": false,
+      "hasBack": true,
+      "rows": [
+        {
+          "id": "l2w79ro4",
+          "h": 755,
+          "columns": [
+            {
+              "id": "drgr4dy4",
+              "width": 0,
+              "shelves": 0,
+              "door": null,
+              "drawers": [],
+              "drawerAlign": "bottom"
+            }
+          ]
+        }
+      ],
+      "backMaterial": "veneer",
+      "matId": "ply-ws-mxyd73jy",
+      "methodId": "method-mohammad-qarnawi",
+      "boxType": "top",
+      "structureOverride": {
+        "topPriority": "underpass",
+        "bottomPriority": "underpass"
+      },
+      "groupId": "atxdnve8",
+      "layout": null,
+      "plan": null
+    },
+    {
+      "lCutW": 27,
+      "lCutH": 58,
+      "cCutW": 27,
+      "cCutTopH": 58,
+      "cCutMidH": 75,
+      "cCutOffsetFromBottom": 290,
+      "id": "r7yns0s3",
+      "name": "راجي مطبخ - Custom Cab 8",
+      "type": "custom",
+      "width": 820,
+      "height": 755,
+      "depth": 90,
+      "qty": 2,
+      "isKitchen": true,
+      "hasToeKick": false,
+      "kickHeight": 0,
+      "hasFronts": false,
+      "hasBack": true,
+      "rows": [
+        {
+          "id": "u3k9qanw",
+          "h": 755,
+          "columns": [
+            {
+              "id": "eggo449u",
+              "width": 0,
+              "shelves": 0,
+              "door": null,
+              "drawers": [],
+              "drawerAlign": "bottom"
+            }
+          ]
+        }
+      ],
+      "backMaterial": "veneer",
+      "matId": "ply-ws-mxyd73jy",
+      "methodId": "method-mohammad-qarnawi",
+      "boxType": "top",
+      "structureOverride": {
+        "topPriority": "underpass",
+        "bottomPriority": "underpass"
+      },
+      "groupId": "atxdnve8",
+      "layout": null,
+      "plan": null
+    },
+    {
+      "lCutW": 27,
+      "lCutH": 58,
+      "cCutW": 27,
+      "cCutTopH": 58,
+      "cCutMidH": 75,
+      "cCutOffsetFromBottom": 290,
+      "id": "9hg8m2lm",
+      "name": "راجي مطبخ - Custom Cab 9",
+      "type": "custom",
+      "width": 1100,
+      "height": 755,
+      "depth": 530,
+      "qty": 1,
+      "isKitchen": true,
+      "hasToeKick": false,
+      "kickHeight": 0,
+      "hasFronts": false,
+      "hasBack": true,
+      "rows": [
+        {
+          "id": "xygrio2z",
+          "h": 755,
+          "columns": [
+            {
+              "id": "780q6tu7",
+              "width": 0,
+              "shelves": 1,
+              "door": null,
+              "drawers": [
+                {
+                  "id": "3ks5eu55",
+                  "frontHeight": 300,
+                  "hidden": false,
+                  "slideDepthCm": 50,
+                  "frontMdf": false
+                },
+                {
+                  "id": "gatgmkv1",
+                  "frontHeight": 300,
+                  "hidden": false,
+                  "slideDepthCm": 50,
+                  "frontMdf": false
+                },
+                {
+                  "id": "g8zjrvpj",
+                  "frontHeight": 155,
+                  "hidden": false,
+                  "slideDepthCm": 50,
+                  "frontMdf": false
+                }
+              ],
+              "drawerAlign": "bottom",
+              "fixed": false
+            }
+          ]
+        }
+      ],
+      "backMaterial": "veneer",
+      "matId": "ply-ws-mxyd73jy",
+      "methodId": "method-mohammad-qarnawi",
+      "boxType": "top",
+      "structureOverride": {
+        "topPriority": "underpass",
+        "bottomPriority": "underpass"
+      },
+      "groupId": "atxdnve8",
+      "layout": null,
+      "plan": null,
+      "topPanelMode": "rails",
+      "topRailDepth": 100
+    }
+  ],
+  "project": {
+    "name": "GROUP 2",
+    "type": "Kitchen",
+    "customerId": null,
+    "status": "draft",
+    "notes": "",
+    "bomCurrency": "USD",
+    "bomUnitCosts": {},
+    "panels": [],
+    "room": {
+      "preset": "straight",
+      "walls": [
+        {
+          "id": "wall-back",
+          "label": "Back Wall",
+          "x1": 0,
+          "y1": 0,
+          "x2": 3600,
+          "y2": 0,
+          "height": 2400,
+          "thickness": 120
+        }
+      ],
+      "openings": [],
+      "fillers": [],
+      "countertop": {
+        "enabled": true,
+        "autoFromBase": true,
+        "thickness": 38,
+        "frontOverhang": 30,
+        "sideOverhang": 0,
+        "backsplashH": 100,
+        "materialName": "Compact Quartz 38mm",
+        "color": "#cbd5e1",
+        "edgeProfile": "eased",
+        "cutouts": []
+      },
+      "continuousPlinth": false,
+      "snapToWall": true,
+      "snapToNeighbor": true,
+      "snapToGrid": true,
+      "snapGridMm": 25,
+      "cabinetClearanceMm": 0,
+      "showWallsIn3D": true,
+      "showCountertopIn3D": true,
+      "showDimensions": true,
+      "roomColorMode": "finish"
+    },
+    "cabinetGroups": [
+      {
+        "id": "5jpt6baf",
+        "name": "سلمان خزانة",
+        "collapsed": true,
+        "visible": true,
+        "order": 0
+      },
+      {
+        "id": "3pk2grlj",
+        "name": "راجي مزنون",
+        "collapsed": true,
+        "visible": true,
+        "order": 1
+      },
+      {
+        "id": "oiy8nusx",
+        "name": "اسماعيل خزانة 1",
+        "collapsed": true,
+        "visible": true,
+        "order": 2
+      },
+      {
+        "id": "xzwglz48",
+        "name": "مالك خزانة",
+        "collapsed": true,
+        "visible": true,
+        "order": 3
+      },
+      {
+        "id": "4pgk7mao",
+        "name": "سامي كهرباء",
+        "collapsed": true,
+        "visible": true,
+        "order": 4
+      },
+      {
+        "id": "f86sy402",
+        "name": "اسماعيل 2",
+        "collapsed": true,
+        "visible": true,
+        "order": 5
+      },
+      {
+        "id": "e4eim4y1",
+        "name": "سامي خزانة",
+        "collapsed": true,
+        "visible": true,
+        "order": 6
+      },
+      {
+        "id": "lh0vcg30",
+        "name": "راجي خزانة",
+        "collapsed": true,
+        "visible": true,
+        "order": 7
+      },
+      {
+        "id": "atxdnve8",
+        "name": "راجي مطبخ",
+        "collapsed": false,
+        "visible": true,
+        "order": 8
+      }
+    ],
+    "cabinetRuns": [
+      {
+        "id": "m9zuhvuo",
+        "name": "اسماعيل خزانة 1",
+        "cabinetIds": [
+          "oxzdxz38",
+          "9uyk9hjc",
+          "7yuro48o",
+          "1mzsvd09",
+          "m6v6hekl"
+        ],
+        "gridCells": [
+          {
+            "cabinetId": "1mzsvd09",
+            "row": 1,
+            "col": 0
+          },
+          {
+            "cabinetId": "m6v6hekl",
+            "row": 1,
+            "col": 1
+          },
+          {
+            "cabinetId": "9uyk9hjc",
+            "row": 0,
+            "col": 1
+          },
+          {
+            "cabinetId": "oxzdxz38",
+            "row": 0,
+            "col": 0
+          },
+          {
+            "cabinetId": "7yuro48o",
+            "row": 0,
+            "col": 3
+          }
+        ],
+        "colGapMm": 0,
+        "defaultRowGapMm": 0,
+        "columnAlign": "left",
+        "toleranceMm": 40,
+        "lockAnchors": true
+      }
+    ],
+    "cncState": {
+      "workflowMode": "nesting",
+      "basicMode": true,
+      "selectedPartKeys": [],
+      "operationOverrides": {},
+      "customOperations": {},
+      "partGeometrySignatures": {},
+      "lockedPlacements": {},
+      "partOrderBySheet": {
+        "plywood@16.5@ply-ws-mxyd73jy::0": [
+          4,
+          3,
+          2,
+          1,
+          0
+        ],
+        "plywood@16.5@ply-ws-mxyd73jy::1": [
+          4,
+          3,
+          2,
+          1,
+          0
+        ],
+        "plywood@16.5@ply-ws-mxyd73jy::2": [
+          4,
+          3,
+          2,
+          1,
+          0
+        ],
+        "plywood@16.5@ply-ws-mxyd73jy::3": [
+          4,
+          3,
+          2,
+          1,
+          0
+        ],
+        "plywood@16.5@ply-ws-mxyd73jy::4": [
+          5,
+          6,
+          3,
+          4,
+          0,
+          1,
+          2
+        ],
+        "plywood@16.5@ply-ws-mxyd73jy::5": [
+          5,
+          6,
+          3,
+          0,
+          4,
+          1,
+          2
+        ],
+        "plywood@16.5@ply-ws-mxyd73jy::6": [
+          4,
+          2,
+          3,
+          1,
+          0
+        ],
+        "plywood@16.5@ply-ws-mxyd73jy::7": [
+          2,
+          4,
+          3,
+          1,
+          0
+        ],
+        "plywood@16.5@ply-ws-mxyd73jy::8": [
+          4,
+          3,
+          2,
+          1,
+          0
+        ],
+        "plywood@16.5@ply-ws-mxyd73jy::9": [
+          4,
+          3,
+          2,
+          1,
+          0
+        ],
+        "plywood@16.5@ply-ws-mxyd73jy::10": [
+          4,
+          3,
+          2,
+          1,
+          0
+        ],
+        "plywood@16.5@ply-ws-mxyd73jy::11": [
+          6,
+          0,
+          4,
+          5,
+          3,
+          1,
+          8,
+          7,
+          2
+        ],
+        "plywood@16.5@ply-ws-mxyd73jy::12": [
+          3,
+          2,
+          1,
+          0
+        ],
+        "plywood@16.5@ply-ws-mxyd73jy::13": [
+          3,
+          2,
+          1,
+          0
+        ],
+        "plywood@16.5@ply-ws-mxyd73jy::14": [
+          3,
+          2,
+          5,
+          4,
+          1,
+          6,
+          0
+        ],
+        "plywood@16.5@ply-ws-mxyd73jy::15": [
+          3,
+          1,
+          5,
+          4,
+          0,
+          2
+        ],
+        "plywood@16.5@ply-ws-mxyd73jy::16": [
+          6,
+          5,
+          4,
+          3,
+          2,
+          1,
+          0
+        ],
+        "plywood@16.5@ply-ws-mxyd73jy::17": [
+          6,
+          5,
+          4,
+          3,
+          2,
+          1,
+          0
+        ],
+        "plywood@16.5@ply-ws-mxyd73jy::18": [
+          5,
+          3,
+          2,
+          9,
+          6,
+          8,
+          7,
+          4,
+          1,
+          0
+        ],
+        "plywood@16.5@ply-ws-mxyd73jy::19": [
+          4,
+          3,
+          7,
+          6,
+          2,
+          5,
+          1,
+          0
+        ],
+        "plywood@16.5@ply-ws-mxyd73jy::20": [
+          4,
+          3,
+          7,
+          6,
+          5,
+          2,
+          1,
+          0
+        ],
+        "plywood@16.5@ply-ws-mxyd73jy::21": [
+          4,
+          2,
+          7,
+          3,
+          6,
+          5,
+          1,
+          0
+        ],
+        "plywood@16.5@ply-ws-mxyd73jy::22": [
+          5,
+          4,
+          3,
+          8,
+          2,
+          7,
+          6,
+          1,
+          0
+        ],
+        "plywood@16.5@ply-ws-mxyd73jy::23": [
+          8,
+          5,
+          4,
+          6,
+          2,
+          3,
+          10,
+          9,
+          7,
+          1,
+          0
+        ],
+        "plywood@16.5@ply-ws-mxyd73jy::24": [
+          5,
+          3,
+          4,
+          2,
+          7,
+          6,
+          1,
+          0
+        ],
+        "plywood@16.5@ply-ws-mxyd73jy::25": [
+          4,
+          5,
+          3,
+          2,
+          7,
+          6,
+          1,
+          0
+        ],
+        "plywood@16.5@ply-ws-mxyd73jy::26": [
+          5,
+          9,
+          4,
+          3,
+          8,
+          2,
+          7,
+          6,
+          1,
+          0
+        ],
+        "plywood@16.5@ply-ws-mxyd73jy::27": [
+          7,
+          6,
+          8,
+          4,
+          5,
+          3,
+          2,
+          1,
+          0
+        ],
+        "plywood@16.5@ply-ws-mxyd73jy::28": [
+          6,
+          5,
+          7,
+          9,
+          8,
+          3,
+          4,
+          2,
+          1,
+          0
+        ],
+        "plywood@16.5@ply-ws-mxyd73jy::29": [
+          7,
+          9,
+          8,
+          11,
+          10,
+          1,
+          2,
+          5,
+          0,
+          3,
+          6,
+          4
+        ],
+        "plywood@16.5@ply-ws-mxyd73jy::30": [
+          5,
+          6,
+          7,
+          3,
+          4,
+          0,
+          1,
+          10,
+          9,
+          8,
+          2
+        ],
+        "plywood@16.5@ply-ws-mxyd73jy::31": [
+          10,
+          6,
+          4,
+          9,
+          8,
+          7,
+          5,
+          2,
+          3,
+          1,
+          0
+        ],
+        "plywood@16.5@ply-ws-mxyd73jy::32": [
+          11,
+          10,
+          8,
+          6,
+          7,
+          3,
+          9,
+          5,
+          2,
+          4,
+          1,
+          0
+        ],
+        "plywood@16.5@ply-ws-mxyd73jy::33": [
+          7,
+          6,
+          9,
+          8,
+          5,
+          13,
+          12,
+          11,
+          10,
+          2,
+          4,
+          3,
+          1,
+          0
+        ],
+        "plywood@16.5@ply-ws-mxyd73jy::34": [
+          8,
+          5,
+          6,
+          4,
+          12,
+          10,
+          11,
+          9,
+          7,
+          3,
+          2,
+          1,
+          0
+        ],
+        "plywood@16.5@ply-ws-mxyd73jy::35": [
+          0,
+          4,
+          1,
+          2,
+          7,
+          3,
+          8,
+          5,
+          6
+        ],
+        "plywood@16.5@ply-ws-mxyd73jy::36": [
+          0,
+          1,
+          4,
+          2,
+          7,
+          3,
+          9,
+          8,
+          5,
+          6
+        ],
+        "plywood@16.5@ply-ws-mxyd73jy::37": [
+          7,
+          8,
+          9,
+          10,
+          5,
+          3,
+          0,
+          6,
+          4,
+          2,
+          1
+        ],
+        "plywood@16.5@ply-ws-mxyd73jy::38": [
+          9,
+          13,
+          10,
+          7,
+          8,
+          4,
+          6,
+          5,
+          12,
+          11,
+          2,
+          3,
+          1,
+          0
+        ],
+        "plywood@16.5@ply-ws-mxyd73jy::39": [
+          15,
+          13,
+          16,
+          14,
+          12,
+          10,
+          7,
+          9,
+          8,
+          11,
+          5,
+          17,
+          6,
+          3,
+          4,
+          2,
+          1,
+          0
+        ],
+        "plywood@16.5@ply-ws-mxyd73jy::40": [
+          13,
+          8,
+          9,
+          12,
+          11,
+          10,
+          7,
+          6,
+          5,
+          4,
+          3,
+          1,
+          2,
+          0
+        ],
+        "plywood@16.5@ply-ws-mxyd73jy::41": [
+          13,
+          8,
+          9,
+          11,
+          10,
+          6,
+          7,
+          4,
+          5,
+          12,
+          2,
+          3,
+          1,
+          0
+        ],
+        "plywood@16.5@ply-ws-mxyd73jy::42": [
+          14,
+          13,
+          12,
+          11,
+          10,
+          7,
+          9,
+          15,
+          8,
+          2,
+          5,
+          6,
+          4,
+          3,
+          1,
+          0
+        ],
+        "plywood@16.5@ply-ws-mxyd73jy::43": [
+          18,
+          17,
+          16,
+          14,
+          11,
+          10,
+          15,
+          13,
+          8,
+          3,
+          7,
+          12,
+          5,
+          9,
+          6,
+          2,
+          4,
+          1,
+          0
+        ],
+        "plywood@16.5@ply-ws-mxyd73jy::44": [
+          15,
+          17,
+          19,
+          23,
+          24,
+          13,
+          16,
+          18,
+          20,
+          22,
+          7,
+          14,
+          0,
+          12,
+          10,
+          8,
+          6,
+          4,
+          3,
+          1,
+          21,
+          11,
+          9,
+          5,
+          2
+        ],
+        "plywood@16.5@ply-ws-mxyd73jy::45": [
+          0,
+          8,
+          14,
+          21,
+          1,
+          3,
+          5,
+          7,
+          9,
+          11,
+          13,
+          15,
+          17,
+          19,
+          20,
+          23,
+          24,
+          2,
+          4,
+          6,
+          10,
+          12,
+          16,
+          18,
+          25,
+          22
+        ],
+        "plywood@16.5@ply-ws-mxyd73jy::46": [
+          27,
+          26,
+          24,
+          22,
+          23,
+          25,
+          19,
+          20,
+          21,
+          17,
+          18,
+          13,
+          12,
+          9,
+          6,
+          4,
+          2,
+          16,
+          14,
+          15,
+          11,
+          10,
+          7,
+          8,
+          5,
+          3,
+          1,
+          0
+        ],
+        "plywood@16.5@ply-ws-mxyd73jy::47": [
+          2,
+          7,
+          12,
+          19,
+          27,
+          0,
+          1,
+          4,
+          6,
+          9,
+          3,
+          5,
+          8,
+          11,
+          14,
+          16,
+          10,
+          13,
+          15,
+          18,
+          26,
+          17,
+          25,
+          24,
+          23,
+          22,
+          21,
+          20
+        ],
+        "plywood@16.5@ply-ws-mxyd73jy::48": [
+          28,
+          23,
+          30,
+          29,
+          19,
+          18,
+          24,
+          22,
+          17,
+          16,
+          9,
+          6,
+          8,
+          27,
+          26,
+          25,
+          21,
+          20,
+          15,
+          14,
+          13,
+          12,
+          11,
+          7,
+          5,
+          10,
+          3,
+          4,
+          1,
+          2,
+          0
+        ],
+        "back@5@ply-ws-mxyd73jy::0": [
+          2,
+          1,
+          0
+        ],
+        "back@5@ply-ws-mxyd73jy::1": [
+          3,
+          2,
+          1,
+          0
+        ],
+        "back@5@ply-ws-mxyd73jy::2": [
+          3,
+          2,
+          1,
+          0
+        ],
+        "back@5@ply-ws-mxyd73jy::3": [
+          3,
+          2,
+          1,
+          0
+        ],
+        "back@5@ply-ws-mxyd73jy::4": [
+          2,
+          1,
+          4,
+          3,
+          0
+        ],
+        "back@5@ply-ws-mxyd73jy::5": [
+          1,
+          3,
+          2,
+          0
+        ],
+        "back@5@ply-ws-mxyd73jy::6": [
+          1,
+          0
+        ],
+        "back@5@ply-ws-mxyd73jy::7": [
+          1,
+          0
+        ],
+        "back@5@ply-ws-mxyd73jy::8": [
+          2,
+          1,
+          5,
+          4,
+          3,
+          0
+        ],
+        "back@5@ply-ws-mxyd73jy::9": [
+          1,
+          0,
+          3,
+          4,
+          2
+        ],
+        "back@5@ply-ws-mxyd73jy::10": [
+          0,
+          2,
+          3,
+          1
+        ],
+        "back@5@ply-ws-mxyd73jy::11": [
+          2,
+          1,
+          0
+        ],
+        "back@5@ply-ws-mxyd73jy::12": [
+          3,
+          2,
+          1,
+          0
+        ],
+        "back@5@ply-ws-mxyd73jy::13": [
+          3,
+          2,
+          1,
+          0
+        ],
+        "back@5@ply-ws-mxyd73jy::14": [
+          2,
+          3,
+          1,
+          0
+        ],
+        "back@5@ply-ws-mxyd73jy::15": [
+          0,
+          1
+        ],
+        "back@5@ply-ws-mxyd73jy::16": [
+          0,
+          1
+        ],
+        "back@5@ply-ws-mxyd73jy::17": [
+          0,
+          1
+        ]
+      }
+    }
+  },
+  "customers": [],
+  "library": [],
+  "grain": {},
+  "rotation": {},
+  "skipNest": {
+    "mgs47tu9|Top|5300x8000|plywood|16.5|h0g0|": true,
+    "mgs47tu9|Bottom|5300x8000|plywood|16.5|h0g0|": true,
+    "98f854ag|Top|5300x8000|plywood|16.5|h0g0|": true,
+    "98f854ag|Bottom|5300x8000|plywood|16.5|h0g0|": true,
+    "98f854ag|Shelf R2|5100x7665|plywood|16.5|h0g0|": true,
+    "98f854ag|Shelf R3|5100x7665|plywood|16.5|h0g0|": true,
+    "mgs47tu9|Shelf R3|5100x7665|plywood|16.5|h0g0|": true,
+    "mgs47tu9|Row section R1/R2|5100x7665|plywood|16.5|h0g0|": true,
+    "mgs47tu9|Row section R2/R3|5100x7665|plywood|16.5|h0g0|": true,
+    "98f854ag|Row section R1/R2|5100x7665|plywood|16.5|h0g0|": true,
+    "98f854ag|Row section R2/R3|5100x7665|plywood|16.5|h0g0|": true,
+    "m6v6hekl|Top|5300x7300|plywood|16.5|h0g0|": true,
+    "m6v6hekl|Bottom|5300x7300|plywood|16.5|h0g0|": true,
+    "m6v6hekl|Shelf R1|5100x6965|plywood|16.5|h0g0|": true,
+    "1mzsvd09|Bottom|5300x8000|plywood|16.5|h0g0|": true,
+    "1mzsvd09|Shelf R1|5100x7665|plywood|16.5|h0g0|": true,
+    "1mzsvd09|Top|5300x8000|plywood|16.5|h0g0|": true,
+    "oxzdxz38|Bottom|5300x7300|plywood|16.5|h0g0|": true,
+    "oxzdxz38|Top|5300x7300|plywood|16.5|h0g0|": true,
+    "oxzdxz38|Row section R1/R2|5100x6965|plywood|16.5|h0g0|": true,
+    "9uyk9hjc|Bottom|5300x8000|plywood|16.5|h0g0|": true,
+    "9uyk9hjc|Top|5300x8000|plywood|16.5|h0g0|": true,
+    "9uyk9hjc|Row section R1/R2|5100x7665|plywood|16.5|h0g0|": true,
+    "9uyk9hjc|Shelf R1|5100x7665|plywood|16.5|h0g0|": true,
+    "r34roj47|Bottom|5300x8000|plywood|16.5|h0g0|": true,
+    "r34roj47|Top|5300x8000|plywood|16.5|h0g0|": true,
+    "r34roj47|Shelf R1|5100x7665|plywood|16.5|h0g0|": true,
+    "leecfs49|Top|5300x9000|plywood|16.5|h0g0|": true,
+    "leecfs49|Bottom|5300x9000|plywood|16.5|h0g0|": true,
+    "leecfs49|Shelf R1|5100x8665|plywood|16.5|h0g0|": true,
+    "gecszc2h|Bottom|5300x8000|plywood|16.5|h0g0|": true,
+    "gecszc2h|Top|5300x8000|plywood|16.5|h0g0|": true,
+    "gecszc2h|Shelf R2|5100x7665|plywood|16.5|h0g0|": true,
+    "gecszc2h|Row section R1/R2|5100x7665|plywood|16.5|h0g0|": true,
+    "jkun524j|Bottom|5300x9000|plywood|16.5|h0g0|": true,
+    "jkun524j|Top|5300x9000|plywood|16.5|h0g0|": true,
+    "jkun524j|Shelf R2|5100x8665|plywood|16.5|h0g0|": true,
+    "jkun524j|Row section R1/R2|5100x8665|plywood|16.5|h0g0|": true,
+    "wwyllltu|Top|5300x8000|plywood|16.5|h0g0|": true,
+    "wwyllltu|Bottom|5300x8000|plywood|16.5|h0g0|": true,
+    "wwyllltu|Shelf R1|5100x7665|plywood|16.5|h0g0|": true,
+    "valacihl|Bottom|5300x8000|plywood|16.5|h0g0|": true,
+    "valacihl|Top|5300x8000|plywood|16.5|h0g0|": true,
+    "valacihl|Shelf R1|5100x7665|plywood|16.5|h0g0|": true,
+    "lu6o53vt|Bottom|5300x8000|plywood|16.5|h0g0|": true,
+    "lu6o53vt|Top|5300x8000|plywood|16.5|h0g0|": true,
+    "lu6o53vt|Shelf R2|5100x7665|plywood|16.5|h0g0|": true,
+    "lu6o53vt|Row section R1/R2|5100x7665|plywood|16.5|h0g0|": true,
+    "qud85a2m|Shelf R1|5550x9165|plywood|16.5|h0g0|": true,
+    "qud85a2m|Bottom|5750x9500|plywood|16.5|h0g0|": true,
+    "qud85a2m|Top|5750x9500|plywood|16.5|h0g0|": true,
+    "g4i48jri|Bottom|5750x9500|plywood|16.5|h0g0|": true,
+    "g4i48jri|Top|5750x9500|plywood|16.5|h0g0|": true,
+    "g4i48jri|Shelf R2|5550x9165|plywood|16.5|h0g0|": true,
+    "g4i48jri|Row section R1/R2|5550x9165|plywood|16.5|h0g0|": true,
+    "8heqp189|Bottom|5750x9500|plywood|16.5|h0g0|": true,
+    "8heqp189|Top|5750x9500|plywood|16.5|h0g0|": true,
+    "8heqp189|Row section R1/R2|5550x9165|plywood|16.5|h0g0|": true,
+    "mldazr75|Shelf R1|5100x7665|plywood|16.5|h0g0|": true,
+    "mldazr75|Bottom|5300x8000|plywood|16.5|h0g0|": true,
+    "mldazr75|Top|5300x8000|plywood|16.5|h0g0|": true,
+    "tx3plch6|Bottom|5300x8000|plywood|16.5|h0g0|": true,
+    "tx3plch6|Top|5300x8000|plywood|16.5|h0g0|": true,
+    "0ouq4q9m|Bottom|5300x8000|plywood|16.5|h0g0|": true,
+    "0ouq4q9m|Top|5300x8000|plywood|16.5|h0g0|": true,
+    "0ouq4q9m|Shelf R2|5100x7665|plywood|16.5|h0g0|": true,
+    "0ouq4q9m|Row section R1/R2|5100x7665|plywood|16.5|h0g0|": true,
+    "9ivesvoh|Bottom|5300x8000|plywood|16.5|h0g0|": true,
+    "9ivesvoh|Top|5300x8000|plywood|16.5|h0g0|": true,
+    "xtaelvsf|Shelf R1|5100x5665|plywood|16.5|h0g0|": true,
+    "422jt3g9|Top|5300x6000|plywood|16.5|h0g0|": true,
+    "422jt3g9|Bottom|5300x6000|plywood|16.5|h0g0|": true,
+    "422jt3g9|Row section R2/R3|5100x5665|plywood|16.5|h0g0|": true,
+    "p3h884c3|Side panel L|5300x7220|plywood|16.5|h12g0|": true,
+    "p3h884c3|Bottom|5300x5600|plywood|16.5|h0g0|": true,
+    "p3h884c3|Bottom|5270x5300|plywood|16.5|h0g0|": true,
+    "422jt3g9|Row section R1/R2|5100x5665|plywood|16.5|h0g0|": true,
+    "xtaelvsf|Bottom|5300x5670|plywood|16.5|h0g0|": true,
+    "xtaelvsf|Top|5300x5670|plywood|16.5|h0g0|": true
+  },
+  "sizeOverride": {},
+  "cutListOverrides": {},
+  "manualSheetPlacements": {}
+}

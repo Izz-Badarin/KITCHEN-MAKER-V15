@@ -214,7 +214,7 @@ check("Qarnawi spare 115mm toe kicks fill leftover plywood space without adding 
     strategy: "test",
   });
 
-  // Plywood sheet with large leftover pocket fills parallel 115mm x >=400mm strips without adding sheets
+  // Plywood sheet with large leftover pocket fills parallel 115mm x >=450mm strips without adding sheets
   const filled = fillQarnawiSpareToeKicks(makeGroup("plywood", 1000, 1180), qarnawiSettings);
   assert.equal(filled.sheets.length, 1);
   const sh = filled.sheets[0];
@@ -229,7 +229,7 @@ check("Qarnawi spare 115mm toe kicks fill leftover plywood space without adding 
   assert.equal(checkRes.outOfBoundsIndices.size, 0, "no spare strip goes out of usable sheet bounds");
   assert.ok(filled.totalArea > 1000 * 1180, "totalArea increases with spare strips");
 
-  // With grainLock ON, a 314x1200 vertical strip cannot rotate and horizontal width is < 400mm -> skipped
+  // With grainLock ON, a 314x1200 vertical strip cannot rotate and horizontal width is < 450mm -> skipped
   const grainBlocked = fillQarnawiSpareToeKicks(makeGroup("plywood", 2100, 1180), {
     ...qarnawiSettings,
     grainLock: true,
@@ -241,13 +241,13 @@ check("Qarnawi spare 115mm toe kicks fill leftover plywood space without adding 
   const rotatedFill = fillQarnawiSpareToeKicks(makeGroup("plywood", 2100, 1180), qarnawiSettings);
   assert.ok((rotatedFill.spareKickCount ?? 0) >= 1, "fills vertical 115mm strips when grainLock is false");
 
-  // A pocket shorter than 400mm on all sides is skipped even with grainLock OFF
+  // A pocket shorter than 450mm on all sides is skipped even with grainLock OFF
   const shortGroup = makeGroup("plywood", 2420, 820); // leaves 2420x374 below/above
   const shortPocket = fillQarnawiSpareToeKicks(shortGroup, {
     ...qarnawiSettings,
     sheetW: 2440,
     sheetH: 1220,
-    // Add a blocker on the right so only <400mm x <400mm pocket remains
+    // Add a blocker on the right so only <450mm x <450mm pocket remains
     grainLock: false,
   });
   // Actually add a second full-width blocker to leave a 300x300 corner pocket

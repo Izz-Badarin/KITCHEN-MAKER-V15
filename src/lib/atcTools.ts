@@ -20,6 +20,8 @@ export const ATC_T4_CUT_TOOL_NUMBER = 4;
 export const ATC_T5_TOOL_NUMBER = 5;
 export const ATC_CLAMP_HOLE_DIAMETER = 10;
 export const ATC_CLAMP_HOLE_DEFAULT_DEPTH = 6;
+export const QARNAWI_CLAMP_PILOT_DIAMETER = 4;
+export const QARNAWI_CLAMP_PILOT_DEPTH = 5;
 export const ATC_SHELF_DRAWER_HOLE_DEPTH = 12;
 export const ATC_DRAWER_SLOT_DEPTH = 10;
 export const ATC_DEFAULT_STEPOVER_PERCENT = 30;
@@ -325,6 +327,10 @@ export function createIzzatT1Back3mmSlot(): MachineToolSlot {
 
 export function isIzzatProfile(profile: MachineToolProfile | undefined): boolean {
   return Boolean(profile && profile.id === IZZAT_MACHINE_PROFILE_ID);
+}
+
+export function isQarnawiProfile(profile: MachineToolProfile | undefined): boolean {
+  return Boolean(profile && profile.id === QARNAWI_MACHINE_PROFILE_ID);
 }
 
 export function findIzzatT5DrillTool(profile: MachineToolProfile | undefined): MachineToolSlot | undefined {

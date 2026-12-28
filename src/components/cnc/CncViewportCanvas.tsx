@@ -379,7 +379,7 @@ export function CncViewportCanvas({
   onMirrorSheet?: (axis: "x" | "y") => void;
   onResetSheetMirror?: () => void;
   onTransformPart?: (partIndex: number, next: { rotDeg?: RotDeg; mirrorX?: boolean; mirrorY?: boolean }) => void;
-  screwHoles: { x: number; y: number; diameter: number; depth: number; toolNumber: number }[];
+  screwHoles: { x: number; y: number; diameter: number; depth: number; toolNumber: number; markerDiameter?: number; pilotMode?: "t2-pilot" }[];
   activePart: Part | null;
   activePartKey: string | null;
   partOps: CncOperationSpec[];
@@ -3197,19 +3197,44 @@ export function CncViewportCanvas({
                 const ownerIndex = Number(path.id.match(/^part-(\d+)-/)?.[1] ?? 0) - 1;
                 const ownerPlaced = ownerIndex >= 0 ? placedSheet.placed[ownerIndex] : undefined;
                 const dimmed = !isSheetClampHole && focusBoard !== null && focusBoard !== ownerIndex;
+                const isSheetClampPilot =
+                  isSheetClampHole &&
+                  path.markerDiameter != null &&
+                  path.markerDiameter > path.toolDiameter;
                 const hoverPath = () =>
                   setHoveredEntity({
                     kind: "path",
                     path,
                     depthMm: path.depth ?? (path.kind === "groove" ? 9 : placedSheet.thickness),
-                    partName: ownerPlaced?.part.name ?? (isSheetClampHole ? "Sheet Clamp Bore" : undefined),
+                    partName:
+                      ownerPlaced?.part.name ??
+                      (isSheetClampPilot
+                        ? `Clamp Marker Ø${path.markerDiameter}mm · Pilot Ø${path.toolDiameter}mm × ${path.depth ?? 5}mm (T${path.toolNumber})`
+                        : isSheetClampHole
+                          ? "Sheet Clamp Bore"
+                          : undefined),
                   });
 
                 if (path.center && path.radius === 0) {
                   const [cx, cy] = sxy(path.center[0], path.center[1]);
                   const rTool = (path.toolDiameter / 2) * baseScale;
+                  const rMarker = isSheetClampPilot ? (path.markerDiameter! / 2) * baseScale : 0;
                   return (
                     <g key={path.id} opacity={dimmed ? 0.14 : 0.95} onPointerEnter={hoverPath}>
+                      {isSheetClampPilot && (
+                        <>
+                          <circle
+                            cx={cx}
+                            cy={cy}
+                            r={Math.max(4 * uiScale, rMarker)}
+                            fill="#ef4444"
+                            fillOpacity="0.1"
+                            stroke="#ef4444"
+                            strokeWidth={1.15 * uiScale}
+                            strokeDasharray={`${3 * uiScale} ${2 * uiScale}`}
+                          />
+                        </>
+                      )}
                       {showToolEnvelope && (
                         <circle
                           cx={cx}
@@ -3226,9 +3251,9 @@ export function CncViewportCanvas({
                         cy={cy}
                         r={showToolEnvelope ? rTool : Math.max(1.8 * uiScale, rTool)}
                         fill={color}
-                        fillOpacity="0.9"
-                        stroke={color}
-                        strokeWidth={(showToolEnvelope ? 0.7 : 1.1) * uiScale}
+                        fillOpacity="0.92"
+                        stroke={isSheetClampPilot ? "#7f1d1d" : color}
+                        strokeWidth={(showToolEnvelope ? 0.7 : 1.0) * uiScale}
                       />
                     </g>
                   );

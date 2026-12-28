@@ -4260,7 +4260,7 @@ export const QARNAWI_SPARE_METHOD_ID = "method-mohammad-qarnawi";
 export const SPARE_TOE_KICK_DEFAULT_WIDTH_MM = 100;
 export const SPARE_TOE_KICK_WIDTH_MM = 115;
 export const SPARE_TOE_KICK_WIDTHS_MM = [115, 110, 105, 100, 95, 90, 85, 80, 75] as const;
-export const SPARE_TOE_KICK_MIN_LEN_MM = 400;
+export const SPARE_TOE_KICK_MIN_LEN_MM = 450;
 
 /**
  * Descending width cascade for extra toe-kick remnant filling.
@@ -4322,7 +4322,7 @@ function rectsOverlapWithGap(
  * Post-nest spare toe-kick remnant filler (ON by default for all methods):
  * Scans every EXISTING plywood sheet's remaining usable space (including real
  * voids around non-rectangular corner polygons) and packs bonus strips of
- * `resolveSpareToeKickWidthMm(S)` × (>=400mm) strictly without adding extra sheets,
+ * `resolveSpareToeKickWidthMm(S)` × (>=450mm) strictly without adding extra sheets,
  * moving real parts, or violating edge/cutter clearances.
  */
 export function resolveSpareKickMaterials(

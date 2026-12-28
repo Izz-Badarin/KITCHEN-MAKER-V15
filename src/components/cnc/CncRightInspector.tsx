@@ -178,6 +178,10 @@ export function CncRightInspector({
   onChangeScrewHoleDepth,
   screwDrillVerified,
   onChangeScrewDrillVerified,
+  isQarnawiMode = false,
+  qarnawiBottomClampHolesEnabled = false,
+  onChangeQarnawiBottomClampHolesEnabled,
+  qarnawiBottomClampStatus = null,
   onSaveTabSettings,
   // Export props
   clampAxis,
@@ -313,6 +317,10 @@ export function CncRightInspector({
   onChangeScrewHoleDepth: (v: number) => void;
   screwDrillVerified: boolean;
   onChangeScrewDrillVerified: (v: boolean) => void;
+  isQarnawiMode?: boolean;
+  qarnawiBottomClampHolesEnabled?: boolean;
+  onChangeQarnawiBottomClampHolesEnabled?: (v: boolean) => void;
+  qarnawiBottomClampStatus?: { tone: "ok" | "warn"; text: string } | null;
   onSaveTabSettings: () => void;
   clampAxis: "X" | "Y";
   program: string;
@@ -1568,26 +1576,56 @@ export function CncRightInspector({
               {/* Sheet Clamp Screw Holes */}
               {mode === "nesting" && placedSheet && (
                 <div className="border-t border-slate-200 dark:border-white/[0.08] pt-2.5 space-y-2">
-                  <label className="flex items-start gap-2 text-[11px] text-ink-200 cursor-pointer">
-                    <input type="checkbox" className="chk mt-0.5 !h-3.5 !w-3.5" checked={screwHolesEnabled} disabled={!clampDrillTools.length}
-                      onChange={(e) => onChangeScrewHolesEnabled(e.target.checked)} />
-                    <span className="inline-flex items-center gap-1">
-                      Add Ø{ATC_CLAMP_HOLE_DIAMETER}mm clamp screw holes along sheet edge
-                      <InfoTip text="Pre-drills shallow pilot holes along the sheet border so you can screw down the board before cutting." />
-                    </span>
-                  </label>
-                  {screwHolesEnabled && clampDrillTools.length > 0 && (
-                    <div className="pl-5 space-y-1.5">
-                      <select className="inp !py-1 text-[11px]" value={screwHoleToolNumber} onChange={(e) => { onChangeScrewHoleToolNumber(Number(e.target.value)); onChangeScrewDrillVerified(false); }}>
-                        {clampDrillTools.map((t) => <option key={t.toolNumber} value={t.toolNumber}>T{t.toolNumber} · {t.name}</option>)}
-                      </select>
-                      <input type="number" step="0.5" min="0.5" max={placedSheet.thickness - 0.5} className="inp !py-1 font-mono text-[11px]" value={screwHoleDepth}
-                        onChange={(e) => { onChangeScrewHoleDepth(Number(e.target.value) || 0); onChangeScrewDrillVerified(false); }} />
-                      <label className="flex items-start gap-2 text-[10.5px] text-amber-800 dark:text-amber-200 cursor-pointer">
-                        <input type="checkbox" className="chk mt-0.5 !h-3.5 !w-3.5" checked={screwDrillVerified} onChange={(e) => onChangeScrewDrillVerified(e.target.checked)} />
-                        Verified physical Ø10mm clamp drill &amp; shallow depth
+                  {isQarnawiMode && onChangeQarnawiBottomClampHolesEnabled ? (
+                    <div className="space-y-1.5">
+                      <label className="flex items-start gap-2 text-[11px] text-ink-200 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          className="chk mt-0.5 !h-3.5 !w-3.5"
+                          checked={qarnawiBottomClampHolesEnabled}
+                          onChange={(e) => onChangeQarnawiBottomClampHolesEnabled(e.target.checked)}
+                        />
+                        <span className="inline-flex items-center gap-1 leading-snug">
+                          Bottom clamp holes for last-cut part (Ø10mm marker · Ø4mm × 5mm T2)
+                          <InfoTip text="Shows Ø10mm clamp marker circles in free margin below the last-cut part and runs only a direct vertical Ø4mm × 5mm plunge on T2 first (no Ø10 clear, no pause)." />
+                        </span>
                       </label>
+                      {qarnawiBottomClampHolesEnabled && qarnawiBottomClampStatus && (
+                        <p
+                          className={`pl-5 text-[10.5px] leading-snug ${
+                            qarnawiBottomClampStatus.tone === "warn"
+                              ? "text-amber-700 dark:text-amber-300"
+                              : "text-emerald-700 dark:text-emerald-300"
+                          }`}
+                        >
+                          {qarnawiBottomClampStatus.text}
+                        </p>
+                      )}
                     </div>
+                  ) : (
+                    <>
+                      <label className="flex items-start gap-2 text-[11px] text-ink-200 cursor-pointer">
+                        <input type="checkbox" className="chk mt-0.5 !h-3.5 !w-3.5" checked={screwHolesEnabled} disabled={!clampDrillTools.length}
+                          onChange={(e) => onChangeScrewHolesEnabled(e.target.checked)} />
+                        <span className="inline-flex items-center gap-1">
+                          Add Ø{ATC_CLAMP_HOLE_DIAMETER}mm clamp screw holes along sheet edge
+                          <InfoTip text="Pre-drills shallow pilot holes along the sheet border so you can screw down the board before cutting." />
+                        </span>
+                      </label>
+                      {screwHolesEnabled && clampDrillTools.length > 0 && (
+                        <div className="pl-5 space-y-1.5">
+                          <select className="inp !py-1 text-[11px]" value={screwHoleToolNumber} onChange={(e) => { onChangeScrewHoleToolNumber(Number(e.target.value)); onChangeScrewDrillVerified(false); }}>
+                            {clampDrillTools.map((t) => <option key={t.toolNumber} value={t.toolNumber}>T{t.toolNumber} · {t.name}</option>)}
+                          </select>
+                          <input type="number" step="0.5" min="0.5" max={placedSheet.thickness - 0.5} className="inp !py-1 font-mono text-[11px]" value={screwHoleDepth}
+                            onChange={(e) => { onChangeScrewHoleDepth(Number(e.target.value) || 0); onChangeScrewDrillVerified(false); }} />
+                          <label className="flex items-start gap-2 text-[10.5px] text-amber-800 dark:text-amber-200 cursor-pointer">
+                            <input type="checkbox" className="chk mt-0.5 !h-3.5 !w-3.5" checked={screwDrillVerified} onChange={(e) => onChangeScrewDrillVerified(e.target.checked)} />
+                            Verified physical Ø10mm clamp drill &amp; shallow depth
+                          </label>
+                        </div>
+                      )}
+                    </>
                   )}
                 </div>
               )}

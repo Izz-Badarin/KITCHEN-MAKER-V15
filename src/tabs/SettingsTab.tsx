@@ -839,7 +839,7 @@ export function SettingsTab({
                                   });
                                 }}
                               />
-                              Auto-fill ({isCustomW ? `≤${activeW}mm` : "115→75mm"} × ≥400mm)
+                              Auto-fill ({isCustomW ? `≤${activeW}mm` : "115→75mm"} × ≥450mm)
                             </label>
                             <div className="flex items-center gap-1 shrink-0" title="Max spare toe-kick strip width in mm (cascades large → small through 115, 110, 105, 100, 95, 90, 85, 80, 75mm)">
                               <Num
