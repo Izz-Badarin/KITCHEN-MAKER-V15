@@ -5,10 +5,11 @@ import type { Cabinet, ManualSheetPlacementMap, OffcutStockItem, PanelItem, Part
 import { HOLE_COLOR, MATERIAL_LABEL } from "../types";
 import { allProjectPartsMerged, partToggleId, type CutListOverrides, type GrainOverrides, type RotationOverrides, type SizeOverrides, type SkipNestOverrides } from "../lib/model";
 import { gapForCutBit, partMatName, plyMaterialById, uid } from "../lib/defaults";
-import { resolveJobTooling } from "../lib/atcTools";
+import { isQarnawiProfile, qarnawiClampPilotDepthForMaterial, resolveJobTooling } from "../lib/atcTools";
+import { cncSheetPartOrder, resolveQarnawiSheetClampHoles } from "../lib/gcode";
 import { emitToast } from "../lib/toast";
 import { buildMergeSpareToeKicksUpdate, buildMovePartToSheetUpdate, buildSwapPlacementUpdate, consumeSavedRemnant, DEFAULT_REMNANT_MIN_H, DEFAULT_REMNANT_MIN_W, filterSavedRemnants, findSwapCandidate, mergeDetectedRemnants, remnantLabelsHtml, remnantQtyOf } from "../lib/workshopSpeed";
-import { NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, NEST_SHIFT_HEADROOM_MM, applyManualPlacementsToGroups, applyManualSheetCutBit, auditSheetPlacementsDetailed, autoSpaceSheetPlacements, canonicalNestableParts, computeSafeWholeSheetShift, computeSheetShiftSlack, effectiveMaxSheets, effectiveRotDeg, evaluateSheetPlacements, filterNestGroupsByMaterial, formatSheetBitReason, isCncPlacementLocked, isNonRectPolygonPart, isSpareToeKickFillEnabled, isSpareToeKickPart, offsetPolygonOutward, planLargestPartBottomLeft, resolveSheetCutParams, resolveSheetTargetSpacing, resolveSpareToeKickWidthMm, roundMm2, runNesting, nestingPartKey, nestingPartsSig, nestingSettingsSig, nestingMaterialGroupKey, partColor, placedDisplayOutline, placedFeaturePoint, grainAxisOnSheet, primeNestCache, solveManualMoveWithPush, verifyNestConservation, weightedGroupsAvgUtil, type NestGroup, type NestRunProgress, type PlacedPart, type PushedNeighborMove, type RotDeg, type Sheet } from "../lib/nesting";
+import { NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, NEST_SHIFT_HEADROOM_MM, applyManualPlacementsToGroups, applyManualSheetCutBit, auditSheetPlacementsDetailed, autoSpaceSheetPlacements, canonicalNestableParts, compareNestGroups, computeSafeWholeSheetShift, computeSheetShiftSlack, effectiveMaxSheets, effectiveRotDeg, evaluateSheetPlacements, filterNestGroupsByMaterial, formatSheetBitReason, isCncPlacementLocked, isNonRectPolygonPart, isSpareToeKickFillEnabled, isSpareToeKickPart, offsetPolygonOutward, planLargestPartBottomLeft, resolveSheetCutParams, resolveSheetTargetSpacing, resolveSpareToeKickWidthMm, roundMm2, runNesting, nestingPartKey, nestingPartsSig, nestingSettingsSig, nestingMaterialGroupKey, nestingMaterialSortRank, partColor, placedDisplayOutline, placedFeaturePoint, grainAxisOnSheet, primeNestCache, solveManualMoveWithPush, verifyNestConservation, weightedGroupsAvgUtil, type NestGroup, type NestRunProgress, type PlacedPart, type PushedNeighborMove, type RotDeg, type Sheet } from "../lib/nesting";
 import { partCanonicalKey } from "../lib/camEngine";
 import { clearSavedNesting, getSavedNesting, hydrateSavedNesting, saveNestingSnapshot, type SavedNestingSnapshot } from "../lib/savedNesting";
 import { buildCabinetCutStatusSummaries, buildRenestPlan, computeCutSheetDiff, emptyCutSheetState, filterGroupsForExport, filterManualPlacementsForFrozenSheets, hasPendingCutStageChanges, isFrozenPlacedPartKey, isReplacementPart, isSheetFrozen, isSheetKeyCut, isSheetKeyFrozen, mergeFrozenWithUncutGroups, normalizeCutSheetState, sheetKeyOf, skipNestSignature, toggleStagedCutSheet } from "../lib/cutSheets";
@@ -276,6 +277,8 @@ export function NestingTab({
   const [selectedGroupKeys, setSelectedGroupKeys] = useState<Set<string>>(() => new Set());
   const [selectedSpareKeys, setSelectedSpareKeys] = useState<Set<string>>(() => new Set());
   const [swapArmedKey, setSwapArmedKey] = useState<string | null>(null);
+  const [zoomSheetKey, setZoomSheetKey] = useState<string | null>(null);
+  const [editHolesMode, setEditHolesMode] = useState(false);
   const [manualUndoStack, setManualUndoStack] = useState<ManualSheetPlacementMap[]>([]);
   const [manualRedoStack, setManualRedoStack] = useState<ManualSheetPlacementMap[]>([]);
   const [snapEnabled, setSnapEnabled] = useState(true);
@@ -323,7 +326,11 @@ export function NestingTab({
       e.count += p.qty;
       m.set(k, e);
     });
-    return [...m.entries()];
+    return [...m.entries()].sort((a, b) => {
+      const rankDiff = nestingMaterialSortRank(a[1].material) - nestingMaterialSortRank(b[1].material);
+      if (rankDiff !== 0) return rankDiff;
+      return a[0].localeCompare(b[0]);
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [uncutNestableParts]);
   const [matSel, setMatSel] = useState("all");
@@ -817,7 +824,7 @@ export function NestingTab({
     return set;
   }, [groups, cncLockedPlacements]);
   const visibleGroups = useMemo(
-    () => filterNestGroupsByMaterial(groups, matSelEff, settings),
+    () => [...filterNestGroupsByMaterial(groups, matSelEff, settings)].sort(compareNestGroups),
     [groups, matSelEff, settings],
   );
   const displayedGroups = useMemo(() => {
@@ -2744,6 +2751,37 @@ export function NestingTab({
                   Clamps
                 </label>
 
+                {isQarnawiProfile(
+                  settings.machineProfiles?.find((mp) => mp.id === settings.activeMachineProfileId) ??
+                    settings.machineProfiles?.[0],
+                ) && (
+                  <label
+                    className={`inline-flex cursor-pointer items-center gap-1.5 rounded-[5px] border px-2.5 py-1 text-[11.5px] transition-colors ${
+                      settings.qarnawiBottomClampHolesEnabled
+                        ? "border-amber-500/55 bg-amber-50 text-amber-900 dark:border-amber-400/45 dark:bg-amber-400/15 dark:text-amber-100 font-medium"
+                        : "border-slate-200 dark:border-white/[0.08] bg-white dark:bg-ink-900/60 text-ink-300"
+                    }`}
+                    title="Synced with CNC tab: 2–3 Ø10mm markers below last-cut part (≥5mm clear of all parts). T2 Ø4mm plunge first: 2mm on veneer back (>2mm), 5mm on Polyboard/MDF."
+                  >
+                    <input
+                      type="checkbox"
+                      className="chk !h-3.5 !w-3.5"
+                      checked={Boolean(settings.qarnawiBottomClampHolesEnabled)}
+                      onChange={(e) => {
+                        const next = e.target.checked;
+                        setSettings({ ...settings, qarnawiBottomClampHolesEnabled: next });
+                        emitToast(
+                          next
+                            ? "Bottom clamp pilot holes enabled (Ø10mm marker · 2mm back / 5mm board · ≥5mm clear)."
+                            : "Bottom clamp pilot holes disabled.",
+                          "ok",
+                        );
+                      }}
+                    />
+                    Bottom Clamps (T2)
+                  </label>
+                )}
+
                 <label className={`inline-flex cursor-pointer items-center gap-1.5 rounded-[5px] border px-2.5 py-1 text-[11.5px] transition-colors ${
                   settings.bandMarkers !== false
                     ? "border-teal-500/45 bg-teal-50 text-teal-900 dark:border-teal-400/35 dark:bg-teal-400/12 dark:text-teal-100 font-medium"
@@ -4158,7 +4196,17 @@ export function NestingTab({
               <Btn size="sm" variant="ghost" onClick={() => setFilterGroup("all")}>Show all groups</Btn>
             </div>
           )}
-          {displayedGroups.map((g) => (
+          {(() => {
+            const allOrderedSheetKeys = displayedGroups.flatMap((grp) => grp.sheets.map((sh) => sheetKey(grp, sh)));
+            const activeZoomIdx = zoomSheetKey ? allOrderedSheetKeys.indexOf(zoomSheetKey) : -1;
+            const handleNavigateZoomSheet = (delta: -1 | 1) => {
+              if (activeZoomIdx < 0 || allOrderedSheetKeys.length === 0) return;
+              const nextIdx = activeZoomIdx + delta;
+              if (nextIdx >= 0 && nextIdx < allOrderedSheetKeys.length) {
+                setZoomSheetKey(allOrderedSheetKeys[nextIdx]);
+              }
+            };
+            return displayedGroups.map((g) => (
             <GroupView
               key={g.key}
               g={g}
@@ -4169,6 +4217,13 @@ export function NestingTab({
               onRenestGroup={prog.running || Boolean(singleMatRunning) ? undefined : () => renestSingleMaterial(g.key)}
               renestingGroup={singleMatRunning === g.key}
               sheetKey={(s) => sheetKey(g, s)}
+              zoomSheetKey={zoomSheetKey}
+              onSetZoomSheetKey={setZoomSheetKey}
+              allOrderedSheetKeys={allOrderedSheetKeys}
+              onNavigateZoomSheet={handleNavigateZoomSheet}
+              editHolesMode={editHolesMode}
+              onToggleEditHolesMode={() => setEditHolesMode((v) => !v)}
+              onSetEditHolesMode={setEditHolesMode}
               targetSheetKey={targetSheetKey}
               targetPartKey={partTarget?.key ?? null}
               selectedPlacedKey={selectedPlacedKey}
@@ -4202,6 +4257,16 @@ export function NestingTab({
               onChangeSheetBit={handleChangeSheetCutBit}
               onLargestBottomLeft={setManualSheetPlacements ? handleLargestBottomLeft : undefined}
               onPullSheetInside={setManualSheetPlacements ? handlePullSheetInside : undefined}
+              onUpdateManualClampHoles={setSettings ? (clampKey, holes) => {
+                const prevMap = settings.qarnawiManualClampHolesBySheet ?? {};
+                const nextMap = { ...prevMap };
+                if (holes === null) {
+                  delete nextMap[clampKey];
+                } else {
+                  nextMap[clampKey] = holes;
+                }
+                setSettings({ ...settings, qarnawiManualClampHolesBySheet: nextMap });
+              } : undefined}
               onResetSheet={setManualSheetPlacements ? handleResetSheet : undefined}
               onResetAllManual={setManualSheetPlacements ? handleResetAllSheets : undefined}
               totalMovedManualCount={movedManualCount}
@@ -4312,7 +4377,8 @@ export function NestingTab({
                   : undefined
               }
             />
-          ))}
+          ));
+          })()}
         </div>
       </div>
       {setSettings && (
@@ -4403,6 +4469,13 @@ function GroupView({
   selected,
   onToggle,
   sheetKey,
+  zoomSheetKey = null,
+  onSetZoomSheetKey,
+  allOrderedSheetKeys = [],
+  onNavigateZoomSheet,
+  editHolesMode = false,
+  onToggleEditHolesMode,
+  onSetEditHolesMode,
   targetSheetKey,
   targetPartKey,
   selectedPlacedKey,
@@ -4431,6 +4504,7 @@ function GroupView({
   onChangeSheetBit,
   onLargestBottomLeft,
   onPullSheetInside,
+  onUpdateManualClampHoles,
   onResetSheet,
   onResetAllManual,
   totalMovedManualCount = 0,
@@ -4464,6 +4538,13 @@ function GroupView({
   selected: Set<string>;
   onToggle: (k: string) => void;
   sheetKey: (s: Sheet) => string;
+  zoomSheetKey?: string | null;
+  onSetZoomSheetKey?: (k: string | null) => void;
+  allOrderedSheetKeys?: string[];
+  onNavigateZoomSheet?: (delta: -1 | 1) => void;
+  editHolesMode?: boolean;
+  onToggleEditHolesMode?: () => void;
+  onSetEditHolesMode?: (next: boolean) => void;
   targetSheetKey: string | null;
   targetPartKey: string | null;
   selectedPlacedKey: string | null;
@@ -4492,6 +4573,7 @@ function GroupView({
   onChangeSheetBit?: (sheet: Sheet, targetBitMm: 4 | 6) => void;
   onLargestBottomLeft?: (sheet: Sheet) => void;
   onPullSheetInside?: (sheet: Sheet) => void;
+  onUpdateManualClampHoles?: (clampKey: string, holes: Array<{ x: number; y: number; side?: "bottom" | "left" }> | null) => void;
   onResetSheet?: (sheet: Sheet) => void;
   onResetAllManual?: () => void;
   totalMovedManualCount?: number;
@@ -4587,6 +4669,7 @@ function GroupView({
       <div className="grid gap-5 xl:grid-cols-2">
         {g.sheets.map((s) => {
           const k = sheetKey(s);
+          const globalIdx = allOrderedSheetKeys.indexOf(k);
           return (
             <SheetView
               key={s.index}
@@ -4596,6 +4679,13 @@ function GroupView({
               selected={selected.has(k)}
               onToggle={() => onToggle(k)}
               sheetKey={k}
+              zoomOpenControlled={onSetZoomSheetKey ? zoomSheetKey === k : undefined}
+              onSetZoomOpenControlled={onSetZoomSheetKey ? (open) => onSetZoomSheetKey(open ? k : null) : undefined}
+              globalSheetPos={globalIdx >= 0 && allOrderedSheetKeys.length > 0 ? { index: globalIdx, total: allOrderedSheetKeys.length } : undefined}
+              onNavigateZoomSheet={onNavigateZoomSheet}
+              editHolesMode={editHolesMode}
+              onToggleEditHolesMode={onToggleEditHolesMode}
+              onSetEditHolesMode={onSetEditHolesMode}
               highlighted={targetSheetKey === k}
               targetPartKey={targetSheetKey === k ? targetPartKey : null}
               selectedPlacedKey={selectedPlacedKey}
@@ -4626,6 +4716,7 @@ function GroupView({
               onChangeSheetBit={onChangeSheetBit}
               onLargestBottomLeft={onLargestBottomLeft}
               onPullSheetInside={onPullSheetInside}
+              onUpdateManualClampHoles={onUpdateManualClampHoles}
               onResetSheet={onResetSheet}
               onResetAllManual={onResetAllManual}
               totalMovedManualCount={totalMovedManualCount}
@@ -4758,6 +4849,13 @@ const SheetView = memo(function SheetView({
   selected,
   onToggle,
   sheetKey,
+  zoomOpenControlled,
+  onSetZoomOpenControlled,
+  globalSheetPos,
+  onNavigateZoomSheet,
+  editHolesMode = false,
+  onToggleEditHolesMode,
+  onSetEditHolesMode,
   highlighted,
   targetPartKey,
   selectedPlacedKey,
@@ -4787,6 +4885,7 @@ const SheetView = memo(function SheetView({
   onChangeSheetBit,
   onLargestBottomLeft,
   onPullSheetInside,
+  onUpdateManualClampHoles,
   onResetSheet,
   onResetAllManual,
   totalMovedManualCount = 0,
@@ -4819,6 +4918,13 @@ const SheetView = memo(function SheetView({
   selected: boolean;
   onToggle: () => void;
   sheetKey?: string;
+  zoomOpenControlled?: boolean;
+  onSetZoomOpenControlled?: (open: boolean) => void;
+  globalSheetPos?: { index: number; total: number };
+  onNavigateZoomSheet?: (delta: -1 | 1) => void;
+  editHolesMode?: boolean;
+  onToggleEditHolesMode?: () => void;
+  onSetEditHolesMode?: (next: boolean) => void;
   highlighted: boolean;
   targetPartKey: string | null;
   selectedPlacedKey: string | null;
@@ -4848,6 +4954,7 @@ const SheetView = memo(function SheetView({
   onChangeSheetBit?: (sheet: Sheet, targetBitMm: 4 | 6) => void;
   onLargestBottomLeft?: (sheet: Sheet) => void;
   onPullSheetInside?: (sheet: Sheet) => void;
+  onUpdateManualClampHoles?: (clampKey: string, holes: Array<{ x: number; y: number; side?: "bottom" | "left" }> | null) => void;
   onResetSheet?: (sheet: Sheet) => void;
   onResetAllManual?: () => void;
   totalMovedManualCount?: number;
@@ -4877,7 +4984,12 @@ const SheetView = memo(function SheetView({
   const theme = useUiTheme();
   const isDark = theme === "dark";
   const { openContextMenu } = useContextMenu();
-  const [zoomOpen, setZoomOpen] = useState(false);
+  const [zoomOpenLocal, setZoomOpenLocal] = useState(false);
+  const zoomOpen = zoomOpenControlled !== undefined ? zoomOpenControlled : zoomOpenLocal;
+  const setZoomOpen = (next: boolean) => {
+    if (onSetZoomOpenControlled) onSetZoomOpenControlled(next);
+    else setZoomOpenLocal(next);
+  };
   const [zoom, setZoom] = useState(1);
   const [fitBox, setFitBox] = useState<{ w: number; h: number }>({ w: 960, h: 640 });
   const [confirmZoomResetAll, setConfirmZoomResetAll] = useState(false);
@@ -5036,6 +5148,84 @@ const SheetView = memo(function SheetView({
     () => planLargestPartBottomLeft({ ...sheet, sheetW: SW, sheetH: SH }, S.sheetMargin, S.nestFrom),
     [sheet, SW, SH, S.sheetMargin, S.nestFrom],
   );
+  const activeMachineProfile = useMemo(
+    () =>
+      S.machineProfiles?.find((mp) => mp.id === S.activeMachineProfileId) ??
+      S.machineProfiles?.[0],
+    [S.machineProfiles, S.activeMachineProfileId],
+  );
+  const clampKey = `${sheet.key}::${sheet.index}`;
+  const manualClampHolesList = S.qarnawiManualClampHolesBySheet?.[clampKey];
+  const hasManualClampOverride = manualClampHolesList !== undefined;
+  const qarnawiClampActive = Boolean(
+    isQarnawiProfile(activeMachineProfile) &&
+      sheet.placed.length > 0 &&
+      sheet.thickness > qarnawiClampPilotDepthForMaterial(sheet.material),
+  );
+  const [clampAddMode, setClampAddMode] = useState(false);
+  const [localEditHolesMode, setLocalEditHolesMode] = useState(false);
+  const effectiveEditHoles = onToggleEditHolesMode ? editHolesMode : localEditHolesMode;
+  const toggleEditHoles = () => {
+    if (onToggleEditHolesMode) onToggleEditHolesMode();
+    else setLocalEditHolesMode((v) => !v);
+    setClampAddMode(false);
+  };
+  const ensureEditHolesOn = () => {
+    if (onSetEditHolesMode) onSetEditHolesMode(true);
+    else if (onToggleEditHolesMode && !editHolesMode) onToggleEditHolesMode();
+    else setLocalEditHolesMode(true);
+  };
+  const clampLockedParts = Boolean(qarnawiClampActive && effectiveEditHoles && onUpdateManualClampHoles);
+  const clampDragRef = useRef<{ idx: number; pointerId: number; startX: number; startY: number } | null>(null);
+  const [clampDragPreview, setClampDragPreview] = useState<{ idx: number; x: number; y: number } | null>(null);
+  useEffect(() => {
+    if (!zoomOpen) setClampAddMode(false);
+  }, [zoomOpen, clampKey]);
+  const qarnawiClampHoles = useMemo(() => {
+    if (!isQarnawiProfile(activeMachineProfile)) return [];
+    const margin = Math.max(0, S.sheetMargin ?? 0);
+    const sheetForClamp: Sheet = { ...liveCanonicalSheet, sheetW: SW, sheetH: SH };
+    const order = cncSheetPartOrder(sheetForClamp, [], margin);
+    return resolveQarnawiSheetClampHoles(
+      sheetForClamp,
+      activeMachineProfile,
+      margin,
+      order,
+      Math.max(5, cutParams.gapMm),
+      manualClampHolesList,
+      { autoEnabled: Boolean(S.qarnawiBottomClampHolesEnabled) },
+    );
+  }, [S.qarnawiBottomClampHolesEnabled, activeMachineProfile, liveCanonicalSheet, SW, SH, S.sheetMargin, cutParams.gapMm, manualClampHolesList]);
+  const clientToCanonClampPoint = (targetSvg: SVGSVGElement | null, clientX: number, clientY: number): { x: number; y: number } | null => {
+    const svg = targetSvg ?? sheetSvgRef.current;
+    if (!svg) return null;
+    const ctm = svg.getScreenCTM();
+    if (!ctm) return null;
+    const pt = svg.createSVGPoint();
+    pt.x = clientX;
+    pt.y = clientY;
+    const svgPt = pt.matrixTransform(ctm.inverse());
+    const dispX = Math.max(2, Math.min(SW - 2, svgPt.x - m));
+    const dispY = Math.max(2, Math.min(SH - 2, svgPt.y - m));
+    const cx = S.nestFrom.includes("right") ? SW - dispX : dispX;
+    const cy = S.nestFrom.includes("bottom") ? SH - dispY : dispY;
+    return { x: roundMm2(cx), y: roundMm2(cy) };
+  };
+  const commitClampHoleList = (next: Array<{ x: number; y: number; side?: "bottom" | "left" }>) => {
+    onUpdateManualClampHoles?.(clampKey, next);
+  };
+  const handleAddClampHoleAtEvent = (e: React.MouseEvent<SVGSVGElement>) => {
+    if (!clampAddMode || !onUpdateManualClampHoles || !qarnawiClampActive) return;
+    const pt = clientToCanonClampPoint(e.currentTarget, e.clientX, e.clientY);
+    if (!pt) return;
+    const base = qarnawiClampHoles.map((ch) => ({
+      x: ch.x,
+      y: ch.y,
+      ...(ch.side ? { side: ch.side } : {}),
+    }));
+    base.push({ x: pt.x, y: pt.y });
+    commitClampHoleList(base);
+  };
 
   const placed = liveCanonicalSheet.placed.map((p) => mirrorForDisplay(p, useW, useH, S.nestFrom));
   const offcuts = sheet.offcuts.map((o) => {
@@ -5151,26 +5341,39 @@ const SheetView = memo(function SheetView({
 
   useEffect(() => {
     if (!zoomOpen) return;
-    const closeOnEscape = (event: KeyboardEvent) => {
+    const handleKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      const inInput = target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable);
       if (event.key === "Escape") {
         event.stopPropagation();
         if (confirmZoomResetAll) {
           setConfirmZoomResetAll(false);
+        } else if (clampAddMode) {
+          setClampAddMode(false);
         } else if (swapArmedKey && onArmSwap) {
           onArmSwap(null);
         } else {
           setZoomOpen(false);
         }
+      } else if (!inInput && onNavigateZoomSheet && globalSheetPos) {
+        if (event.key === "ArrowLeft" && globalSheetPos.index > 0) {
+          event.preventDefault();
+          onNavigateZoomSheet(-1);
+        } else if (event.key === "ArrowRight" && globalSheetPos.index < globalSheetPos.total - 1) {
+          event.preventDefault();
+          onNavigateZoomSheet(1);
+        }
       }
     };
-    window.addEventListener("keydown", closeOnEscape, true);
-    return () => window.removeEventListener("keydown", closeOnEscape, true);
-  }, [zoomOpen, confirmZoomResetAll, swapArmedKey, onArmSwap]);
+    window.addEventListener("keydown", handleKey, true);
+    return () => window.removeEventListener("keydown", handleKey, true);
+  }, [zoomOpen, confirmZoomResetAll, clampAddMode, swapArmedKey, onArmSwap, onNavigateZoomSheet, globalSheetPos]);
 
   const dxSign = S.nestFrom.includes("right") ? -1 : 1;
   const dySign = S.nestFrom.includes("bottom") ? -1 : 1;
 
   const handleBgPointerDown = (event: React.PointerEvent<SVGRectElement>) => {
+    if (clampLockedParts || clampAddMode) return;
     if (event.button !== 0 || !onSelectGroupKeys || isFrozen) return;
     const svg = event.currentTarget.ownerSVGElement;
     if (!svg) return;
@@ -5735,8 +5938,11 @@ const SheetView = memo(function SheetView({
           return (
             <g
               key={ikey || i}
-              style={{ cursor: isSpareKick && !isFrozen ? "pointer" : onMovePlacedPart && !isFrozen ? "grab" : "pointer" }}
+              pointerEvents={clampLockedParts ? "none" : undefined}
+              opacity={clampLockedParts ? 0.68 : undefined}
+              style={{ cursor: clampLockedParts ? "default" : isSpareKick && !isFrozen ? "pointer" : onMovePlacedPart && !isFrozen ? "grab" : "pointer" }}
               onClick={(e) => {
+                if (clampLockedParts) return;
                 e.stopPropagation();
                 if (suppressClickRef.current) return;
                 if (!ikey) return;
@@ -6427,6 +6633,117 @@ const SheetView = memo(function SheetView({
             </g>
           );
         })()}
+        {qarnawiClampHoles.length > 0 && (() => {
+          const depthMm = qarnawiClampPilotDepthForMaterial(liveCanonicalSheet.material);
+          const hasWarn = qarnawiClampHoles.some((h) => h.warnCloseMm !== undefined);
+          const color = hasWarn
+            ? (isDark ? "#fb7185" : "#be123c")
+            : (isDark ? "#fbbf24" : "#b45309");
+          const effectiveHoles = qarnawiClampHoles.map((h, idx) =>
+            clampDragPreview && clampDragPreview.idx === idx
+              ? { ...h, x: clampDragPreview.x, y: clampDragPreview.y }
+              : h,
+          );
+          const isLeftSide = effectiveHoles.some((h) => h.side === "left");
+          const dispPoints = effectiveHoles.map((h) => ({
+            hx: m + (S.nestFrom.includes("right") ? SW - h.x : h.x),
+            hy: m + (S.nestFrom.includes("bottom") ? SH - h.y : h.y),
+          }));
+          const avgX = dispPoints.reduce((s, p) => s + p.hx, 0) / dispPoints.length;
+          const avgY = dispPoints.reduce((s, p) => s + p.hy, 0) / dispPoints.length;
+          const labelY = isLeftSide
+            ? Math.max(m + 14, Math.min(m + SH - 8, avgY))
+            : Math.min(m + SH - 4, dispPoints[0].hy + 18);
+          const labelX = isLeftSide ? Math.max(m + 14, Math.min(m + SW - 14, avgX)) : avgX;
+          const sideLabel = hasManualClampOverride ? "MANUAL" : isLeftSide ? "LEFT" : "BOTTOM";
+          return (
+            <g data-qarnawi-clamp-preview="true">
+              {effectiveHoles.map((h, idx) => {
+                const { hx, hy } = dispPoints[idx];
+                const outerR = (h.markerDiameter ?? 10) / 2;
+                const innerR = Math.max(1.5, h.diameter / 2);
+                const holeWarn = h.warnCloseMm !== undefined;
+                const strokeCol = holeWarn
+                  ? (isDark ? "#fb7185" : "#e11d48")
+                  : (isDark ? "#fbbf24" : "#b45309");
+                return (
+                  <g
+                    key={`qclamp-${idx}`}
+                    style={{ cursor: onUpdateManualClampHoles ? "grab" : "default" }}
+                    onPointerDown={(e) => {
+                      if (!onUpdateManualClampHoles || e.button !== 0 || clampAddMode) return;
+                      e.stopPropagation();
+                      e.currentTarget.setPointerCapture?.(e.pointerId);
+                      clampDragRef.current = { idx, pointerId: e.pointerId, startX: h.x, startY: h.y };
+                      setClampDragPreview({ idx, x: h.x, y: h.y });
+                    }}
+                    onPointerMove={(e) => {
+                      const d = clampDragRef.current;
+                      if (!d || d.idx !== idx || d.pointerId !== e.pointerId) return;
+                      e.stopPropagation();
+                      const pt = clientToCanonClampPoint(e.currentTarget.ownerSVGElement, e.clientX, e.clientY);
+                      if (pt) setClampDragPreview({ idx, x: pt.x, y: pt.y });
+                    }}
+                    onPointerUp={(e) => {
+                      const d = clampDragRef.current;
+                      if (!d || d.idx !== idx || d.pointerId !== e.pointerId) return;
+                      e.stopPropagation();
+                      e.currentTarget.releasePointerCapture?.(e.pointerId);
+                      const pt = clientToCanonClampPoint(e.currentTarget.ownerSVGElement, e.clientX, e.clientY);
+                      clampDragRef.current = null;
+                      setClampDragPreview(null);
+                      if (pt) {
+                        const base = qarnawiClampHoles.map((ch) => ({
+                          x: ch.x,
+                          y: ch.y,
+                          ...(ch.side ? { side: ch.side } : {}),
+                        }));
+                        base[idx] = { ...base[idx], x: pt.x, y: pt.y };
+                        commitClampHoleList(base);
+                      }
+                    }}
+                    onContextMenu={(e) => {
+                      if (!onUpdateManualClampHoles) return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      const next = qarnawiClampHoles
+                        .filter((_, i) => i !== idx)
+                        .map((ch) => ({ x: ch.x, y: ch.y, ...(ch.side ? { side: ch.side } : {}) }));
+                      commitClampHoleList(next);
+                    }}
+                  >
+                    <title>
+                      {`${holeWarn ? `⚠ ${h.warnCloseMm}mm center offset (<12.5mm) · ` : ""}${sideLabel} clamp #${idx + 1}: Ø${h.markerDiameter ?? 10}mm · T${h.toolNumber} Ø${h.diameter}mm × ${depthMm}mm (drag to move · right-click to delete)`}
+                    </title>
+                    <circle cx={hx} cy={hy} r={Math.max(outerR + 4, 12)} fill="transparent" />
+                    <circle
+                      cx={hx}
+                      cy={hy}
+                      r={outerR}
+                      fill={holeWarn ? "rgba(225,29,72,0.16)" : (isDark ? "rgba(251,191,36,0.12)" : "rgba(180,83,9,0.10)")}
+                      stroke={strokeCol}
+                      strokeWidth="1.6"
+                      strokeDasharray="3 2"
+                    />
+                    <circle cx={hx} cy={hy} r={innerR} fill={strokeCol} />
+                  </g>
+                );
+              })}
+              <text
+                x={labelX}
+                y={labelY}
+                fill={color}
+                fontSize="11"
+                fontWeight="700"
+                textAnchor="middle"
+                pointerEvents="none"
+                transform={isLeftSide && !hasManualClampOverride ? `rotate(-90 ${labelX} ${labelY}) translate(0 -12)` : undefined}
+              >
+                {`CLAMP ×${effectiveHoles.length} · ${sideLabel} · Ø4×${depthMm}mm ${hasWarn ? "⚠ <12.5mm ctr" : "(≥12.5mm ctr)"}`}
+              </text>
+            </g>
+          );
+        })()}
         {marqueeBox && (
           <rect
             x={marqueeBox.x1}
@@ -6728,6 +7045,52 @@ const SheetView = memo(function SheetView({
                 <span>{hasOutsideParts ? "Pull Inside & Space" : "Auto-Space"}</span>
               </button>
             )}
+            {qarnawiClampActive && onUpdateManualClampHoles && (
+              <>
+                <button
+                  type="button"
+                  onClick={toggleEditHoles}
+                  className={`flex h-7 items-center gap-1 rounded-[4px] border px-2 text-[10.5px] font-semibold cursor-pointer ${
+                    effectiveEditHoles
+                      ? "border-sky-500 bg-sky-500/20 text-sky-900 dark:text-sky-100"
+                      : "border-stone-200 dark:border-white/[0.1] bg-white/80 dark:bg-ink-900/60 text-ink-300 hover:border-sky-400"
+                  }`}
+                  title="Lock all parts on this sheet while adding, dragging, or deleting clamp holes"
+                >
+                  <Lock size={10} />
+                  <span>{effectiveEditHoles ? "Holes Mode (Locked)" : "Edit Holes"}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !clampAddMode;
+                    setClampAddMode(next);
+                    if (next) ensureEditHolesOn();
+                  }}
+                  className={`flex h-7 items-center gap-1 rounded-[4px] border px-2 text-[10.5px] font-semibold cursor-pointer ${
+                    clampAddMode
+                      ? "border-amber-500 bg-amber-500/25 text-amber-900 dark:text-amber-100"
+                      : "border-stone-200 dark:border-white/[0.1] bg-white/80 dark:bg-ink-900/60 text-ink-300 hover:border-amber-400"
+                  }`}
+                  title="Click on the sheet to place a manual T2 Ø4mm clamp hole (locks parts, drag to move, right-click to delete)"
+                >
+                  <span>{clampAddMode ? "Click Sheet…" : "+ Clamp Hole"}</span>
+                </button>
+                {hasManualClampOverride && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setClampAddMode(false);
+                      onUpdateManualClampHoles(clampKey, null);
+                    }}
+                    className="flex h-7 items-center gap-1 rounded-[4px] border border-stone-200 dark:border-white/[0.1] bg-white/80 dark:bg-ink-900/60 px-2 text-[10.5px] font-semibold text-ink-300 hover:border-amber-400 cursor-pointer"
+                    title={S.qarnawiBottomClampHolesEnabled ? "Reset clamp holes back to automatic placement" : "Clear manual clamp holes from this sheet"}
+                  >
+                    <span>Reset Clamps</span>
+                  </button>
+                )}
+              </>
+            )}
             {onMirrorSheet && !isFrozen && (
               <>
                 <button
@@ -6973,7 +7336,7 @@ const SheetView = memo(function SheetView({
             </button>
           </div>
         )}
-        {!isFrozen && sheetGroupKeysList.length <= 1 && selectedPartOnSheet && selectedPartOnSheet.instanceKey && onMovePlacedPart && (() => {
+        {!isFrozen && !clampLockedParts && sheetGroupKeysList.length <= 1 && selectedPartOnSheet && selectedPartOnSheet.instanceKey && onMovePlacedPart && (() => {
           const p = selectedPartOnSheet;
           const ikey = p.instanceKey!;
           const curDeg = effectiveRotDeg(p);
@@ -7091,9 +7454,10 @@ const SheetView = memo(function SheetView({
           viewBox={`${minVx} ${minVy} ${vw} ${vh}`}
           width={vw}
           height={vh}
-          className={`block h-auto w-full touch-none ${dragPreview ? "overflow-visible" : ""}`}
+          className={`block h-auto w-full touch-none ${clampAddMode ? "cursor-crosshair" : ""} ${dragPreview ? "overflow-visible" : ""}`}
           fontFamily="JetBrains Mono, monospace"
           data-nesting-sheet-key={sheetKey}
+          onClick={handleAddClampHoleAtEvent}
           onPointerMove={handleSvgPointerMove}
           onPointerUp={handleSvgPointerUp}
           onPointerCancel={() => {
@@ -7149,6 +7513,33 @@ const SheetView = memo(function SheetView({
           {/* Top toolbar: sheet identity, full-sheet actions, reset choices, fit/zoom controls */}
           <div className="mb-2 shrink-0 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0a0f18] px-3 py-2 shadow-lg dark:shadow-none">
             <div className="flex flex-wrap items-center gap-2 min-w-0">
+              {globalSheetPos && onNavigateZoomSheet && globalSheetPos.total > 1 && (
+                <div className="inline-flex items-center gap-0.5 rounded-[4px] border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-white/[0.04] p-0.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => onNavigateZoomSheet(-1)}
+                    disabled={globalSheetPos.index <= 0}
+                    className="flex h-6 w-6 items-center justify-center rounded-[3px] text-ink-200 hover:bg-white dark:hover:bg-white/[0.08] disabled:opacity-35 cursor-pointer disabled:cursor-default"
+                    aria-label="Previous sheet"
+                    title="Previous sheet (Left Arrow)"
+                  >
+                    <ArrowLeft size={13} />
+                  </button>
+                  <span className="px-1.5 font-mono text-[10.5px] font-semibold tabular-nums text-ink-200 whitespace-nowrap">
+                    {globalSheetPos.index + 1} / {globalSheetPos.total}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onNavigateZoomSheet(1)}
+                    disabled={globalSheetPos.index >= globalSheetPos.total - 1}
+                    className="flex h-6 w-6 items-center justify-center rounded-[3px] text-ink-200 hover:bg-white dark:hover:bg-white/[0.08] disabled:opacity-35 cursor-pointer disabled:cursor-default"
+                    aria-label="Next sheet"
+                    title="Next sheet (Right Arrow)"
+                  >
+                    <ArrowRight size={13} />
+                  </button>
+                </div>
+              )}
               <span className="text-[13px] font-semibold text-ink-100 whitespace-nowrap">
                 {sheet.isOffcut ? `Offcut #${sheet.index + 1}` : `Sheet ${sheet.index + 1}`} ·{" "}
                 <span className="font-mono tabular-nums">{SW} × {SH} mm</span>
@@ -7156,15 +7547,59 @@ const SheetView = memo(function SheetView({
               <span className="text-[11px] font-mono tabular-nums text-ink-400 whitespace-nowrap">
                 {(liveCanonicalSheet.util * 100).toFixed(1)}% · {liveCanonicalSheet.placed.length} parts
                 {sheetManualCount > 0 ? ` · ${sheetManualCount} manual` : ""}
+                {qarnawiClampActive ? ` · ${qarnawiClampHoles.length} clamp${qarnawiClampHoles.length === 1 ? "" : "s"}` : ""}
               </span>
               {isFrozen && (
                 <span className="inline-flex items-center gap-1 rounded-[4px] border border-emerald-500/45 bg-emerald-50 dark:bg-emerald-950/75 px-1.5 py-0.5 text-[10.5px] font-semibold text-emerald-700 dark:text-emerald-300">
                   <Lock size={11} /> Locked
                 </span>
               )}
+              {clampLockedParts && (
+                <span className="inline-flex items-center gap-1 rounded-[4px] border border-sky-500/45 bg-sky-50 dark:bg-sky-950/70 px-1.5 py-0.5 text-[10.5px] font-semibold text-sky-700 dark:text-sky-200">
+                  <Lock size={11} /> Parts Locked — Editing Holes
+                </span>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
+              {qarnawiClampActive && onUpdateManualClampHoles && (
+                <>
+                  <Btn
+                    size="sm"
+                    variant={effectiveEditHoles ? "ok" : "default"}
+                    onClick={toggleEditHoles}
+                    title="Lock all parts on this sheet so you can safely add, move, or delete clamp holes"
+                  >
+                    <Lock size={11} /> {effectiveEditHoles ? "Edit Holes ON" : "Edit Holes"}
+                  </Btn>
+                  <Btn
+                    size="sm"
+                    variant={clampAddMode ? "warn" : "default"}
+                    onClick={() => {
+                      const next = !clampAddMode;
+                      setClampAddMode(next);
+                      if (next) ensureEditHolesOn();
+                    }}
+                    title="Click anywhere on the sheet to place a clamp hole (right-click hole to delete, drag to move)"
+                  >
+                    <Plus size={11} /> {clampAddMode ? "Click Sheet…" : "Add Hole"}
+                  </Btn>
+                  {hasManualClampOverride && (
+                    <Btn
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        setClampAddMode(false);
+                        onUpdateManualClampHoles(clampKey, null);
+                      }}
+                      title={S.qarnawiBottomClampHolesEnabled ? "Restore automatic clamp holes" : "Clear manual clamp holes"}
+                    >
+                      <RotateCcw size={11} /> Reset Clamps
+                    </Btn>
+                  )}
+                  <span className="mx-0.5 h-5 w-px bg-slate-200 dark:bg-white/[0.12]" />
+                </>
+              )}
               {misorientedGrooves.length > 0 && !isFrozen && onFixDrawerGrooves && (
                 <Btn size="sm" variant="warn" onClick={() => onFixDrawerGrooves(liveCanonicalSheet)}>
                   <TriangleAlert size={11} /> Fix {misorientedGrooves.length} Groove{misorientedGrooves.length === 1 ? "" : "s"}
@@ -7337,7 +7772,7 @@ const SheetView = memo(function SheetView({
           </div>
 
           {/* Selected-part action bar inside the enlarged sheet modal */}
-          {selectedPartOnSheet && (() => {
+          {!clampLockedParts && selectedPartOnSheet && (() => {
             const p = selectedPartOnSheet;
             const ikey = p.instanceKey!;
             const curDeg = effectiveRotDeg(p);
@@ -7501,11 +7936,12 @@ const SheetView = memo(function SheetView({
                     viewBox={`${minVx} ${minVy} ${vw} ${vh}`}
                     width={dispW}
                     height={dispH}
-                    className={`block touch-none select-none ${dragPreview ? "overflow-visible" : ""}`}
+                    className={`block touch-none select-none ${clampAddMode ? "cursor-crosshair" : ""} ${dragPreview ? "overflow-visible" : ""}`}
                     style={{ width: dispW, height: dispH }}
                     fontFamily="JetBrains Mono, monospace"
                     data-nesting-sheet-key={sheetKey}
                     data-enlarged-sheet="true"
+                    onClick={handleAddClampHoleAtEvent}
                     onPointerMove={handleSvgPointerMove}
                     onPointerUp={handleSvgPointerUp}
                     onPointerCancel={() => {

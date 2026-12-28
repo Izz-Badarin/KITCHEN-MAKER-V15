@@ -22,6 +22,10 @@ export const ATC_CLAMP_HOLE_DIAMETER = 10;
 export const ATC_CLAMP_HOLE_DEFAULT_DEPTH = 6;
 export const QARNAWI_CLAMP_PILOT_DIAMETER = 4;
 export const QARNAWI_CLAMP_PILOT_DEPTH = 5;
+export const QARNAWI_CLAMP_PILOT_DEPTH_BACK = 2;
+export function qarnawiClampPilotDepthForMaterial(material: string | undefined): number {
+  return material === "back" ? QARNAWI_CLAMP_PILOT_DEPTH_BACK : QARNAWI_CLAMP_PILOT_DEPTH;
+}
 export const ATC_SHELF_DRAWER_HOLE_DEPTH = 12;
 export const ATC_DRAWER_SLOT_DEPTH = 10;
 export const ATC_DEFAULT_STEPOVER_PERCENT = 30;

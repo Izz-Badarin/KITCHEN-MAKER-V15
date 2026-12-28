@@ -170,9 +170,13 @@ export function analyzeToolpathSafety(input: AnalyzeToolpathSafetyInput): Toolpa
       }
     }
 
-    // 3. Clamp screw collision & near-miss check
+    // 3. Clamp screw collision & near-miss check (skip each clamp hole's own drill/pilot operation)
+    const selfClampMatch = m.operationId?.match(/^sheet-screw-hole-(\d+)$/);
+    const selfClampIdx = selfClampMatch ? Number(selfClampMatch[1]) - 1 : -1;
     if (screwHoles.length > 0 && (m.kind === "cut" || m.kind === "plunge" || m.kind === "ramp" || (m.kind === "rapid" && minZ < 8))) {
-      for (const hole of screwHoles) {
+      for (let holeIdx = 0; holeIdx < screwHoles.length; holeIdx++) {
+        if (holeIdx === selfClampIdx) continue;
+        const hole = screwHoles[holeIdx];
         const clampR = Math.max(2, (hole.diameter || 6) / 2);
         const { dist, cx, cy } = pointToSegmentDist2D(hole.x, hole.y, x1, y1, x2, y2);
         const hitDist = clampR + bitR;

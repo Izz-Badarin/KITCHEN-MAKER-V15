@@ -248,6 +248,16 @@ export function CncViewportCanvas({
   onResetSheetMirror,
   onTransformPart,
   screwHoles,
+  clampEditEnabled = false,
+  editHolesMode = false,
+  onToggleEditHolesMode,
+  clampAddMode = false,
+  onToggleClampAddMode,
+  onMoveClampHole,
+  onAddClampHole,
+  onDeleteClampHole,
+  onResetClampHoles,
+  hasManualClampHoles = false,
   // Point-to-Point data
   activePart,
   activePartKey,
@@ -379,7 +389,17 @@ export function CncViewportCanvas({
   onMirrorSheet?: (axis: "x" | "y") => void;
   onResetSheetMirror?: () => void;
   onTransformPart?: (partIndex: number, next: { rotDeg?: RotDeg; mirrorX?: boolean; mirrorY?: boolean }) => void;
-  screwHoles: { x: number; y: number; diameter: number; depth: number; toolNumber: number; markerDiameter?: number; pilotMode?: "t2-pilot" }[];
+  screwHoles: { x: number; y: number; diameter: number; depth: number; toolNumber: number; markerDiameter?: number; pilotMode?: "t2-pilot"; side?: "bottom" | "left"; manual?: boolean; warnCloseMm?: number }[];
+  clampEditEnabled?: boolean;
+  editHolesMode?: boolean;
+  onToggleEditHolesMode?: () => void;
+  clampAddMode?: boolean;
+  onToggleClampAddMode?: () => void;
+  onMoveClampHole?: (index: number, x: number, y: number) => void;
+  onAddClampHole?: (x: number, y: number) => void;
+  onDeleteClampHole?: (index: number) => void;
+  onResetClampHoles?: () => void;
+  hasManualClampHoles?: boolean;
   activePart: Part | null;
   activePartKey: string | null;
   partOps: CncOperationSpec[];
@@ -554,6 +574,8 @@ export function CncViewportCanvas({
   };
 
   const sheetSvgRef = useRef<SVGSVGElement>(null);
+  const clampDragRef = useRef<{ index: number; pointerId: number } | null>(null);
+  const [clampDragPreview, setClampDragPreview] = useState<{ index: number; x: number; y: number } | null>(null);
   const dragState = useRef<{
     index: number;
     pointerId: number;
@@ -627,6 +649,25 @@ export function CncViewportCanvas({
       return bedToSvg(u, v);
     },
     [bedLayout, bedToSvg],
+  );
+
+  const clientToSheetMm = useCallback(
+    (clientX: number, clientY: number): [number, number] | null => {
+      const el = sheetSvgRef.current;
+      if (!el || !baseScale) return null;
+      const ctm = el.getScreenCTM();
+      if (!ctm) return null;
+      const pt = el.createSVGPoint();
+      pt.x = clientX;
+      pt.y = clientY;
+      const svgPt = pt.matrixTransform(ctm.inverse());
+      const bx = (svgPt.x - PIVOT_X - panRef.current.x) / zoomRef.current + PIVOT_X;
+      const by = (svgPt.y - PIVOT_Y - panRef.current.y) / zoomRef.current + PIVOT_Y;
+      const u = bedOrientation === "horizontal" ? (bx - bedLeft) / baseScale : (bedBottom - by) / baseScale;
+      const v = bedOrientation === "horizontal" ? (bedBottom - by) / baseScale : (bx - bedLeft) / baseScale;
+      return bedLayout.sheetMappedAlongLong ? [u, v] : [v, u];
+    },
+    [baseScale, bedOrientation, bedLeft, bedBottom, bedLayout],
   );
 
   // Sheet bounding box in base SVG space
@@ -777,6 +818,7 @@ export function CncViewportCanvas({
     const isBackgroundLeft = event.button === 0 && event.target === event.currentTarget;
     if (!isMiddle && !isBackgroundLeft) return;
     if (mode === "point-to-point" && ptpTool !== "select" && !isMiddle) return;
+    if (clampAddMode && mode === "nesting" && !isMiddle) return;
     event.preventDefault();
     panState.current = {
       pointerId: event.pointerId,
@@ -1174,6 +1216,33 @@ export function CncViewportCanvas({
                   Reset TR→BL
                 </Btn>
               )}
+              {clampEditEnabled && onToggleEditHolesMode && (
+                <Btn
+                  size="sm"
+                  variant={editHolesMode ? "ok" : "default"}
+                  className="w-full justify-center !py-1 text-[10px]"
+                  onClick={onToggleEditHolesMode}
+                  title="Lock all parts on this sheet while adding, moving, or deleting clamp holes"
+                >
+                  <Lock size={11} /> {editHolesMode ? "Holes Mode (Locked)" : "Edit Holes"}
+                </Btn>
+              )}
+              {clampEditEnabled && onToggleClampAddMode && (
+                <Btn
+                  size="sm"
+                  variant={clampAddMode ? "ok" : "default"}
+                  className="w-full justify-center !py-1 text-[10px]"
+                  onClick={onToggleClampAddMode}
+                  title="Click the sheet to place a manual clamp hole. Drag holes to move, right-click to delete."
+                >
+                  <Plus size={11} /> {clampAddMode ? "Click Sheet…" : "Clamp Hole"}
+                </Btn>
+              )}
+              {clampEditEnabled && hasManualClampHoles && onResetClampHoles && (
+                <Btn size="sm" variant="ghost" className="w-full justify-center !py-0.5 text-[10px]" onClick={onResetClampHoles} title="Restore default clamp holes">
+                  <RotateCcw size={10} /> Reset Clamps
+                </Btn>
+              )}
               <Btn size="sm" variant="default" className="w-full justify-center !py-1 text-[10px]" onClick={onReNestUnlocked}>
                 <RefreshCw size={11} /> Re-nest
               </Btn>
@@ -1396,6 +1465,33 @@ export function CncViewportCanvas({
               {arrangeSequenceActive && onResetPartOrder && (
                 <Btn size="sm" variant="ghost" className="!py-0.5 !px-1.5 text-[10px] whitespace-nowrap shrink-0" onClick={onResetPartOrder} title="Reset to Top-Right → Bottom-Left">
                   Reset TR→BL
+                </Btn>
+              )}
+              {clampEditEnabled && onToggleEditHolesMode && (
+                <Btn
+                  size="sm"
+                  variant={editHolesMode ? "ok" : "default"}
+                  className="!py-0.5 !px-2 text-[10px] whitespace-nowrap shrink-0"
+                  onClick={onToggleEditHolesMode}
+                  title="Lock all parts on this sheet while adding, moving, or deleting clamp holes"
+                >
+                  <Lock size={11} /> {editHolesMode ? "Holes Mode (Locked)" : "Edit Holes"}
+                </Btn>
+              )}
+              {clampEditEnabled && onToggleClampAddMode && (
+                <Btn
+                  size="sm"
+                  variant={clampAddMode ? "ok" : "default"}
+                  className="!py-0.5 !px-2 text-[10px] whitespace-nowrap shrink-0"
+                  onClick={onToggleClampAddMode}
+                  title="Click the sheet to place a manual clamp hole. Drag holes to move, right-click to delete."
+                >
+                  <Plus size={11} /> {clampAddMode ? "Click Sheet…" : "Clamp Hole"}
+                </Btn>
+              )}
+              {clampEditEnabled && hasManualClampHoles && onResetClampHoles && (
+                <Btn size="sm" variant="ghost" className="!py-0.5 !px-1.5 text-[10px] whitespace-nowrap shrink-0" onClick={onResetClampHoles} title="Restore default clamp holes">
+                  Reset Clamps
                 </Btn>
               )}
               <Btn size="sm" variant="default" className="!py-0.5 !px-2 text-[10px] whitespace-nowrap shrink-0" onClick={onReNestUnlocked} title="Keep locked parts fixed and re-pack remaining parts">
@@ -2275,9 +2371,16 @@ export function CncViewportCanvas({
             onPointerMove={updateCanvasPan}
             onPointerUp={endCanvasPan}
             onPointerCancel={endCanvasPan}
+            onClick={(event) => {
+              if (!clampAddMode || !onAddClampHole || !placedSheet) return;
+              if (event.button !== 0) return;
+              const pt = clientToSheetMm(event.clientX, event.clientY);
+              if (!pt) return;
+              onAddClampHole(pt[0], pt[1]);
+            }}
             onPointerLeave={() => setHoveredEntity(null)}
             className={`block h-full w-full bg-[#e9e3d8] dark:bg-[#12110f] ${
-              arrangeSequenceActive ? "cursor-crosshair" : isPanning ? "cursor-grabbing" : "cursor-grab"
+              arrangeSequenceActive || clampAddMode ? "cursor-crosshair" : isPanning ? "cursor-grabbing" : "cursor-grab"
             }`}
             role="img"
             aria-label={`1:1 CNC bed (${bedLayout.bedShort}×${bedLayout.bedLong}mm) and sheet ${placedSheet.index + 1} (${bedLayout.sheetW}×${bedLayout.sheetH}mm)`}
@@ -2695,14 +2798,23 @@ export function CncViewportCanvas({
                 return (
                   <g
                     key={`${placed.part.name}-${index}`}
-                    role="button"
-                    tabIndex={0}
-                    onPointerDown={(e) => beginPartDrag(e, index)}
+                    role={editHolesMode ? undefined : "button"}
+                    tabIndex={editHolesMode ? undefined : 0}
+                    pointerEvents={editHolesMode ? "none" : undefined}
+                    opacity={editHolesMode ? 0.68 : undefined}
+                    onPointerDown={(e) => {
+                      if (editHolesMode) return;
+                      beginPartDrag(e, index);
+                    }}
                     onPointerMove={updatePartDrag}
                     onPointerUp={endPartDrag}
                     onPointerCancel={endPartDrag}
-                    onDoubleClick={(e) => handlePartDoubleClick(e, placed, index)}
+                    onDoubleClick={(e) => {
+                      if (editHolesMode) return;
+                      handlePartDoubleClick(e, placed, index);
+                    }}
                     onContextMenu={(e) => {
+                      if (editHolesMode) return;
                       e.preventDefault();
                       e.stopPropagation();
                       const deg = effectiveRotDeg(placed);
@@ -3216,24 +3328,108 @@ export function CncViewportCanvas({
                   });
 
                 if (path.center && path.radius === 0) {
-                  const [cx, cy] = sxy(path.center[0], path.center[1]);
+                  const clampHoleIdx = isSheetClampHole
+                    ? Number(path.id.replace("sheet-screw-hole-", "")) - 1
+                    : -1;
+                  const clampHoleSpec = clampHoleIdx >= 0 ? screwHoles[clampHoleIdx] : undefined;
+                  const isClampWarnClose = clampHoleSpec?.warnCloseMm !== undefined;
+                  const canEditThisHole = Boolean(
+                    isSheetClampHole &&
+                    clampEditEnabled &&
+                    clampHoleIdx >= 0 &&
+                    (onMoveClampHole || onDeleteClampHole),
+                  );
+                  const previewPt =
+                    clampDragPreview && clampDragPreview.index === clampHoleIdx
+                      ? clampDragPreview
+                      : null;
+                  const [cx, cy] = sxy(previewPt ? previewPt.x : path.center[0], previewPt ? previewPt.y : path.center[1]);
                   const rTool = (path.toolDiameter / 2) * baseScale;
                   const rMarker = isSheetClampPilot ? (path.markerDiameter! / 2) * baseScale : 0;
+                  const markerColor = isClampWarnClose ? "#ea580c" : color;
                   return (
-                    <g key={path.id} opacity={dimmed ? 0.14 : 0.95} onPointerEnter={hoverPath}>
+                    <g
+                      key={path.id}
+                      opacity={dimmed ? 0.14 : 0.95}
+                      onPointerEnter={hoverPath}
+                      style={canEditThisHole ? { cursor: previewPt ? "grabbing" : "grab", touchAction: "none" } : undefined}
+                      onPointerDown={
+                        canEditThisHole && onMoveClampHole
+                          ? (e) => {
+                              if (e.button !== 0 || clampAddMode) return;
+                              e.stopPropagation();
+                              clampDragRef.current = { index: clampHoleIdx, pointerId: e.pointerId };
+                              setClampDragPreview({ index: clampHoleIdx, x: path.center![0], y: path.center![1] });
+                              e.currentTarget.setPointerCapture(e.pointerId);
+                            }
+                          : undefined
+                      }
+                      onPointerMove={
+                        canEditThisHole && onMoveClampHole
+                          ? (e) => {
+                              const drag = clampDragRef.current;
+                              if (!drag || drag.index !== clampHoleIdx || drag.pointerId !== e.pointerId) return;
+                              e.stopPropagation();
+                              const pt = clientToSheetMm(e.clientX, e.clientY);
+                              if (!pt) return;
+                              setClampDragPreview({ index: clampHoleIdx, x: pt[0], y: pt[1] });
+                            }
+                          : undefined
+                      }
+                      onPointerUp={
+                        canEditThisHole && onMoveClampHole
+                          ? (e) => {
+                              const drag = clampDragRef.current;
+                              if (!drag || drag.index !== clampHoleIdx || drag.pointerId !== e.pointerId) return;
+                              e.stopPropagation();
+                              clampDragRef.current = null;
+                              const pt = clientToSheetMm(e.clientX, e.clientY) ?? (previewPt ? [previewPt.x, previewPt.y] : null);
+                              setClampDragPreview(null);
+                              try {
+                                e.currentTarget.releasePointerCapture(e.pointerId);
+                              } catch {}
+                              if (pt) onMoveClampHole(clampHoleIdx, pt[0], pt[1]);
+                            }
+                          : undefined
+                      }
+                      onPointerCancel={
+                        canEditThisHole
+                          ? () => {
+                              clampDragRef.current = null;
+                              setClampDragPreview(null);
+                            }
+                          : undefined
+                      }
+                      onContextMenu={
+                        canEditThisHole && onDeleteClampHole
+                          ? (e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              onDeleteClampHole(clampHoleIdx);
+                            }
+                          : undefined
+                      }
+                    >
+                      {isSheetClampHole && (
+                        <title>
+                          {isClampWarnClose
+                            ? `⚠ ${clampHoleSpec!.warnCloseMm!.toFixed(1)}mm center offset (<12.5mm — manual override allowed). Drag to move, right-click to delete.`
+                            : canEditThisHole
+                              ? `Clamp hole #${clampHoleIdx + 1}${clampHoleSpec?.manual ? " (MANUAL)" : ""}. Drag to move, right-click to delete.`
+                              : `Clamp hole #${clampHoleIdx + 1}`}
+                        </title>
+                      )}
                       {isSheetClampPilot && (
-                        <>
-                          <circle
-                            cx={cx}
-                            cy={cy}
-                            r={Math.max(4 * uiScale, rMarker)}
-                            fill="#ef4444"
-                            fillOpacity="0.1"
-                            stroke="#ef4444"
-                            strokeWidth={1.15 * uiScale}
-                            strokeDasharray={`${3 * uiScale} ${2 * uiScale}`}
-                          />
-                        </>
+                        <circle
+                          cx={cx}
+                          cy={cy}
+                          r={Math.max(4 * uiScale, rMarker)}
+                          fill={markerColor}
+                          fillOpacity={isClampWarnClose ? "0.22" : "0.1"}
+                          stroke={markerColor}
+                          strokeWidth={(isClampWarnClose ? 1.7 : 1.15) * uiScale}
+                          strokeDasharray={`${3 * uiScale} ${2 * uiScale}`}
+                        />
                       )}
                       {showToolEnvelope && (
                         <circle
@@ -3250,9 +3446,9 @@ export function CncViewportCanvas({
                         cx={cx}
                         cy={cy}
                         r={showToolEnvelope ? rTool : Math.max(1.8 * uiScale, rTool)}
-                        fill={color}
+                        fill={markerColor}
                         fillOpacity="0.92"
-                        stroke={isSheetClampPilot ? "#7f1d1d" : color}
+                        stroke={isClampWarnClose ? "#7c2d12" : isSheetClampPilot ? "#7f1d1d" : markerColor}
                         strokeWidth={(showToolEnvelope ? 0.7 : 1.0) * uiScale}
                       />
                     </g>

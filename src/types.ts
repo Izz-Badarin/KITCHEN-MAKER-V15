@@ -1558,8 +1558,12 @@ export interface Settings {
   spareKickMaterials?: PartMaterial[];
   /** add 10mm CNC vacuum-table clamping holes in free areas of the sheet when exporting DXF */
   clampHoles: boolean;
-  /** Mohammad (syntec-qarnawi-20): add 2–3 Ø10mm clamp markers below the last-cut part, plunging only Ø4mm × 5mm with T2 first (default OFF). */
+  /** Mohammad (syntec-qarnawi-20): add 2–3 Ø10mm clamp markers below/left of the last-cut part, plunging only Ø4mm × 2/5mm with T2 first (default OFF). */
   qarnawiBottomClampHolesEnabled?: boolean;
+  /** Manual clamp-hole overrides keyed by `${groupKey}::${sheetIndex}` (shared & synced between Nesting and CNC). */
+  qarnawiManualClampHolesBySheet?: Record<string, Array<{ x: number; y: number; side?: "bottom" | "left" }>>;
+  /** All profiles: cut the entire outer profile (all passes) of the last-cut part at 1/3 XY cutting feed rate using the same bit; plunge rate unchanged (default OFF). */
+  slowLastPartCutEnabled?: boolean;
 
   /* ---- plywood material library (same thickness, different colors/names) ---- */
   /** every plywood material available in this project */

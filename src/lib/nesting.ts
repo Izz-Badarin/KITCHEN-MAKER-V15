@@ -1,6 +1,13 @@
 import type { ManualSheetPlacementMap, Part, PartMaterial, Settings } from "../types";
 import { defaultPlyId, plyMaterialById } from "./defaults";
-import { IZZAT_MACHINE_PROFILE_ID, QARNAWI_MACHINE_PROFILE_ID } from "./atcTools";
+import {
+  ATC_CLAMP_HOLE_DIAMETER,
+  IZZAT_MACHINE_PROFILE_ID,
+  QARNAWI_CLAMP_PILOT_DIAMETER,
+  QARNAWI_MACHINE_PROFILE_ID,
+  isQarnawiProfile,
+  qarnawiClampPilotDepthForMaterial,
+} from "./atcTools";
 import {
   compactSheetsWithPolygonInterlock,
   effectiveRotDeg,
@@ -201,6 +208,9 @@ export function nestingSettingsSig(S: Settings): string {
     S.cncSimulation?.origin ?? "bottom-left",
     S.nestObjective ?? "min_sheets",
     (S.spareKickMaterials ?? ["plywood"]).slice().sort().join(","),
+    S.qarnawiBottomClampHolesEnabled ? 1 : 0,
+    S.activeMachineProfileId ?? "",
+    hasQarnawiClampPilotToolInSettings(S) ? 1 : 0,
     mats,
     offcuts,
   ].join("|");
@@ -255,6 +265,27 @@ export function nestingMaterialGroupKey(part: Pick<Part, "material" | "matId">, 
   }
   // MDF and other materials merge strictly by material + thickness
   return `${part.material}@def`;
+}
+
+/**
+ * Canonical Nesting material order: Polyboard (plywood) -> MDF -> Veneer (back) -> other.
+ */
+export function nestingMaterialSortRank(material: PartMaterial): number {
+  if (material === "plywood") return 0;
+  if (material === "mdf") return 1;
+  if (material === "back") return 2;
+  return 3;
+}
+
+export function compareNestGroups(
+  a: Pick<NestGroup, "material" | "thickness" | "key">,
+  b: Pick<NestGroup, "material" | "thickness" | "key">,
+): number {
+  const rankDiff = nestingMaterialSortRank(a.material) - nestingMaterialSortRank(b.material);
+  if (rankDiff !== 0) return rankDiff;
+  const thkDiff = a.thickness - b.thickness;
+  if (Math.abs(thkDiff) > 1e-4) return thkDiff;
+  return a.key.localeCompare(b.key);
 }
 
 /**
@@ -347,6 +378,12 @@ export interface Sheet {
   sheetLayoutHash?: string;
   /** Hash of the last generated/exported CNC program; invalidated on layout or tool change. */
   cncOutputHash?: string;
+  /** True when this sheet is the last sheet in its material group (allows left-edge clamp holes). */
+  isLastSheetInGroup?: boolean;
+  /** Auto-selected clamp side when Mohammad clamp auto-fit runs during nesting. */
+  qarnawiClampSide?: "bottom" | "left";
+  /** Auto-selected last-cut part index when nesting reorders the last-cut part for clamp clearance. */
+  qarnawiClampLastPartIndex?: number;
 }
 
 export interface ResolvedSheetCutParams {
@@ -4244,11 +4281,12 @@ export function nestParts(parts: Part[], S: Settings): NestGroup[] {
       });
     }
     alignSheetsAfterNest(g.sheets, S);
+    autoFitQarnawiClampSpaceForGroup(g.sheets, S);
     g.sheets.forEach((s) => reverifySheetBitAfterPostPasses(s, S));
     g.sheets.forEach((s) => ensureSheetBitMeta(s, S));
     out.push(stampGroupInstanceKeys(g));
   });
-  out.sort((a, b) => a.key.localeCompare(b.key));
+  out.sort(compareNestGroups);
   primeNestCache(parts, S, out);
   return out;
   } finally {
@@ -5422,6 +5460,634 @@ export function alignSheetsAfterNest(sheets: Sheet[], S: Settings) {
       y: Math.round((p.y + dy) * 100) / 100,
     }));
     refreshSheetOffcutsInBounds(sheet, dx, dy, minBoundX, minBoundY, maxBoundX, maxBoundY, S.minOffcut);
+  }
+}
+
+/* ---- Mohammad clamp-hole auto-fit pass (zero extra sheets) ---- */
+
+const QARNAWI_CLAMP_EDGE_CLEARANCE_MM = 10;
+// Minimum 12.5mm from hole center to nearest part edge (7.5mm from Ø10mm marker edge).
+const QARNAWI_CLAMP_PART_GAP_MM = 7.5;
+const QARNAWI_CLAMP_MIN_SPACING_MM = 30;
+const QARNAWI_CLAMP_MIN_BAND_MM = QARNAWI_CLAMP_EDGE_CLEARANCE_MM + ATC_CLAMP_HOLE_DIAMETER + QARNAWI_CLAMP_PART_GAP_MM; // 27.5mm
+const QARNAWI_CLAMP_TARGET_LEFT_BAND_MM = 30; // Preferred 30mm left-edge band (27.5mm minimum fallback)
+
+function hasQarnawiClampPilotToolInSettings(S: Settings): boolean {
+  const profile = getActiveProfileFromSettings(S);
+  if (!profile || !isQarnawiProfile(profile)) return false;
+  return profile.tools.some(
+    (t) =>
+      t.enabled &&
+      (t.kind === "router" || t.kind === "drill") &&
+      Math.abs(t.diameter - QARNAWI_CLAMP_PILOT_DIAMETER) <= 0.15,
+  );
+}
+
+function defaultClampLastPartOrder(placed: PlacedPart[], margin: number): number[] {
+  if (!placed.length) return [];
+  const items = placed.map((p, index) => ({
+    index,
+    partNumber: p.part.partNumber,
+    originDistance: Math.hypot(p.x + margin, p.y + margin),
+    area: p.w * p.h,
+    x: p.x,
+    y: p.y,
+  }));
+  if (items.some((item) => Number.isFinite(item.partNumber))) {
+    return items
+      .sort((a, b) => {
+        const aNum = Number.isFinite(a.partNumber) ? a.partNumber! : Number.POSITIVE_INFINITY;
+        const bNum = Number.isFinite(b.partNumber) ? b.partNumber! : Number.POSITIVE_INFINITY;
+        return aNum - bNum || a.index - b.index;
+      })
+      .map((item) => item.index);
+  }
+  return items
+    .sort((a, b) =>
+      b.originDistance - a.originDistance ||
+      a.area - b.area ||
+      b.y - a.y || b.x - a.x || a.index - b.index,
+    )
+    .map((item) => item.index);
+}
+
+function canFitClampSide(
+  placed: PlacedPart[],
+  sheetW: number,
+  sheetH: number,
+  margin: number,
+  dx: number,
+  dy: number,
+  lastIdx: number,
+  side: "bottom" | "left",
+): boolean {
+  const last = placed[lastIdx];
+  if (!last) return false;
+  const markerRadius = ATC_CLAMP_HOLE_DIAMETER / 2;
+  const edgeSafe = markerRadius + QARNAWI_CLAMP_EDGE_CLEARANCE_MM;
+  const minDist = markerRadius + QARNAWI_CLAMP_PART_GAP_MM;
+  const lastLeft = last.x + dx + margin;
+  const lastBottom = last.y + dy + margin;
+
+  const isFree = (cx: number, cy: number, chosen: Array<[number, number]>): boolean => {
+    if (cx < edgeSafe || cx > sheetW - edgeSafe || cy < edgeSafe || cy > sheetH - edgeSafe) return false;
+    if (chosen.some(([hx, hy]) => Math.hypot(hx - cx, hy - cy) < QARNAWI_CLAMP_MIN_SPACING_MM)) return false;
+    const partClear = placed.every((p) => {
+      const pL = p.x + dx + margin;
+      const pR = pL + p.w;
+      const pB = p.y + dy + margin;
+      const pT = pB + p.h;
+      const ddx = Math.max(pL - cx, 0, cx - pR);
+      const ddy = Math.max(pB - cy, 0, cy - pT);
+      return Math.hypot(ddx, ddy) >= minDist;
+    });
+    if (!partClear) return false;
+    // Direct corridor check: no other part may sit between the clamp hole and the guarded edge of `last`.
+    return placed.every((p, idx) => {
+      if (idx === lastIdx) return true;
+      const pL = p.x + dx + margin;
+      const pR = pL + p.w;
+      const pB = p.y + dy + margin;
+      const pT = pB + p.h;
+      if (side === "bottom") {
+        const cLeft = cx - markerRadius;
+        const cRight = cx + markerRadius;
+        const cBottom = cy + markerRadius;
+        const cTop = lastBottom;
+        if (cTop <= cBottom) return true;
+        return !(pR > cLeft + 1e-4 && pL < cRight - 1e-4 && pT > cBottom + 1e-4 && pB < cTop - 1e-4);
+      }
+      const cLeft = cx + markerRadius;
+      const cRight = lastLeft;
+      const cBottom = cy - markerRadius;
+      const cTop = cy + markerRadius;
+      if (cRight <= cLeft) return true;
+      return !(pR > cLeft + 1e-4 && pL < cRight - 1e-4 && pT > cBottom + 1e-4 && pB < cTop - 1e-4);
+    });
+  };
+
+  const buildCentered = (lo: number, hi: number): number[] => {
+    const out: number[] = [];
+    const push = (val: number) => {
+      const rounded = Math.round(val * 100) / 100;
+      if (rounded >= lo - 1e-6 && rounded <= hi + 1e-6 && !out.some((c) => Math.abs(c - rounded) < 0.5)) {
+        out.push(Math.max(lo, Math.min(hi, rounded)));
+      }
+    };
+    const mid = (lo + hi) / 2;
+    const maxOff = (hi - lo) / 2;
+    push(mid);
+    for (let off = 2; off <= maxOff; off += 2) {
+      push(mid - off);
+      push(mid + off);
+    }
+    push(lo);
+    push(hi);
+    return out;
+  };
+
+  const left = lastLeft;
+  const right = left + last.w;
+  const bottomY = lastBottom;
+  const topY = bottomY + last.h;
+
+  if (side === "bottom") {
+    const maxY = Math.min(sheetH - edgeSafe, bottomY - minDist);
+    if (maxY < edgeSafe) return false;
+    const targetCount = last.w >= 260 ? 3 : 2;
+    const fracs = targetCount === 3 ? [0.2, 0.5, 0.8] : [0.3, 0.7];
+    const minX = Math.max(edgeSafe, left + markerRadius);
+    const maxX = Math.min(sheetW - edgeSafe, right - markerRadius);
+    if (maxX < minX) return false;
+
+    const minNeeded = Math.min(2, targetCount);
+    const yCands = buildCentered(edgeSafe, maxY);
+    for (const y of yCands) {
+      const chosen: Array<[number, number]> = [];
+      for (const f of fracs) {
+        const ideal = Math.max(minX, Math.min(maxX, left + last.w * f));
+        for (const ox of [0, -10, 10, -20, 20, -35, 35, -50, 50]) {
+          const cx = Math.round((ideal + ox) * 100) / 100;
+          if (cx < minX || cx > maxX) continue;
+          if (isFree(cx, y, chosen)) {
+            chosen.push([cx, y]);
+            break;
+          }
+        }
+      }
+      if (chosen.length >= targetCount) return true;
+    }
+    for (const y of yCands) {
+      const chosen: Array<[number, number]> = [];
+      const fallbackFracs = targetCount === 3 ? [0.3, 0.7, 0.5, 0.15, 0.85] : [0.3, 0.7, 0.5];
+      for (const f of fallbackFracs) {
+        const cx = Math.round(Math.max(minX, Math.min(maxX, left + last.w * f)) * 100) / 100;
+        if (isFree(cx, y, chosen)) {
+          chosen.push([cx, y]);
+          if (chosen.length >= minNeeded) return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  // Left side vertical column
+  const maxX = Math.min(sheetW - edgeSafe, left - minDist);
+  if (maxX < edgeSafe) return false;
+  const targetCount = last.h >= 260 ? 3 : 2;
+  const fracs = targetCount === 3 ? [0.2, 0.5, 0.8] : [0.3, 0.7];
+  const minY = Math.max(edgeSafe, bottomY + markerRadius);
+  const maxY = Math.min(sheetH - edgeSafe, topY - markerRadius);
+  if (maxY < minY) return false;
+
+  const minNeeded = Math.min(2, targetCount);
+  const xCands = buildCentered(edgeSafe, maxX);
+  for (const x of xCands) {
+    const chosen: Array<[number, number]> = [];
+    for (const f of fracs) {
+      const ideal = Math.max(minY, Math.min(maxY, bottomY + last.h * f));
+      for (const oy of [0, -10, 10, -20, 20, -35, 35, -50, 50]) {
+        const cy = Math.round((ideal + oy) * 100) / 100;
+        if (cy < minY || cy > maxY) continue;
+        if (isFree(x, cy, chosen)) {
+          chosen.push([x, cy]);
+          break;
+        }
+      }
+    }
+    if (chosen.length >= targetCount) return true;
+  }
+  for (const x of xCands) {
+    const chosen: Array<[number, number]> = [];
+    const fallbackFracs = targetCount === 3 ? [0.3, 0.7, 0.5, 0.15, 0.85] : [0.3, 0.7, 0.5];
+    for (const f of fallbackFracs) {
+      const cy = Math.round(Math.max(minY, Math.min(maxY, bottomY + last.h * f)) * 100) / 100;
+      if (isFree(x, cy, chosen)) {
+        chosen.push([x, cy]);
+        if (chosen.length >= minNeeded) return true;
+      }
+    }
+  }
+  return false;
+}
+
+function allPairsMaintainGap(placed: PlacedPart[], minGap: number, movedIndices?: Set<number>): boolean {
+  const req = Math.max(0, minGap - 0.01);
+  for (let i = 0; i < placed.length; i++) {
+    const a = placed[i];
+    for (let j = i + 1; j < placed.length; j++) {
+      if (movedIndices && !movedIndices.has(i) && !movedIndices.has(j)) continue;
+      const b = placed[j];
+      const gapX = Math.max(b.x - (a.x + a.w), a.x - (b.x + b.w));
+      const gapY = Math.max(b.y - (a.y + a.h), a.y - (b.y + b.h));
+      const overlapX = gapX < -1e-4;
+      const overlapY = gapY < -1e-4;
+      if (overlapX && overlapY) return false;
+      const dist = Math.hypot(Math.max(0, gapX), Math.max(0, gapY));
+      if (dist < req) return false;
+    }
+  }
+  return true;
+}
+
+function measureDirectLeftGap(placed: PlacedPart[], margin: number, targetIdx: number, minGap: number): number {
+  const target = placed[targetIdx];
+  if (!target) return 0;
+  const targetLeft = target.x + margin;
+  let nearestLeftRightEdge = 0;
+  for (let i = 0; i < placed.length; i++) {
+    if (i === targetIdx) continue;
+    const p = placed[i];
+    const pRight = p.x + p.w + margin;
+    if (pRight > targetLeft + 0.05) continue;
+    const overlapsY = p.y < target.y + target.h + minGap - 0.05 && p.y + p.h > target.y - minGap + 0.05;
+    if (overlapsY && pRight > nearestLeftRightEdge) {
+      nearestLeftRightEdge = pRight;
+    }
+  }
+  return Math.max(0, targetLeft - nearestLeftRightEdge);
+}
+
+/**
+ * Slides `targetIdx` and only the vertically overlapping neighbors blocking it to the right
+ * to open a left-edge clamp band (30mm target, 25mm minimum fallback). Unrelated parts stay put.
+ */
+function tryLocalClusterRightShift(
+  placed: PlacedPart[],
+  sheetW: number,
+  sheetH: number,
+  margin: number,
+  rightEdgeFloor: number,
+  minGap: number,
+  targetIdx: number,
+): { placed: PlacedPart[]; shift: number; bandMm: number } | null {
+  const target = placed[targetIdx];
+  if (!target) return null;
+  const currentLeftGap = measureDirectLeftGap(placed, margin, targetIdx, minGap);
+  const tryBands: number[] = [];
+  for (let b = QARNAWI_CLAMP_TARGET_LEFT_BAND_MM; b > QARNAWI_CLAMP_MIN_BAND_MM + 0.01; b -= 1) {
+    tryBands.push(b);
+  }
+  tryBands.push(QARNAWI_CLAMP_MIN_BAND_MM);
+  const maxRightCoord = sheetW - rightEdgeFloor;
+
+  for (const band of tryBands) {
+    const rawShift = band - currentLeftGap;
+    const shift = Math.max(0, Math.ceil(rawShift * 100) / 100);
+    if (shift <= 0.01) {
+      if (canFitClampSide(placed, sheetW, sheetH, margin, 0, 0, targetIdx, "left")) {
+        return { placed, shift: 0, bandMm: band };
+      }
+      continue;
+    }
+
+    // Transitive push cluster strictly in +X for neighbors that would be encroached on by `shift`.
+    const cluster = new Set<number>([targetIdx]);
+    let changed = true;
+    let outOfBounds = false;
+    while (changed && !outOfBounds) {
+      changed = false;
+      for (const u of cluster) {
+        const pu = placed[u];
+        if (pu.x + pu.w + shift + margin > maxRightCoord + 1e-4) {
+          outOfBounds = true;
+          break;
+        }
+        const newRightU = pu.x + pu.w + shift;
+        for (let v = 0; v < placed.length; v++) {
+          if (cluster.has(v)) continue;
+          const pv = placed[v];
+          if (pv.x < pu.x + pu.w - 0.05) continue;
+          const overlapsY = pv.y < pu.y + pu.h + minGap - 0.05 && pv.y + pv.h > pu.y - minGap + 0.05;
+          if (!overlapsY) continue;
+          if (pv.x - newRightU < minGap - 0.01) {
+            cluster.add(v);
+            changed = true;
+          }
+        }
+      }
+    }
+    if (outOfBounds) continue;
+
+    const nextPlaced = placed.map((p, idx) =>
+      cluster.has(idx) ? { ...p, x: roundMm2(p.x + shift) } : p,
+    );
+    if (nextPlaced.some((p) => p.x + p.w + margin > maxRightCoord + 1e-4)) continue;
+    if (!allPairsMaintainGap(nextPlaced, minGap, cluster)) continue;
+    if (canFitClampSide(nextPlaced, sheetW, sheetH, margin, 0, 0, targetIdx, "left")) {
+      return { placed: nextPlaced, shift, bandMm: band };
+    }
+  }
+  return null;
+}
+
+/**
+ * Generates collision- and clearance-safe vertical swaps between `targetIdx`
+ * and directly adjacent parts above or below it (even if heights differ).
+ */
+function generateVerticalSwaps(
+  placed: PlacedPart[],
+  sheetW: number,
+  sheetH: number,
+  margin: number,
+  minEdgeTopBottom: number,
+  minGap: number,
+  targetIdx: number,
+): PlacedPart[][] {
+  const target = placed[targetIdx];
+  if (!target) return [];
+
+  const neighbors: Array<{ idx: number; dir: "above" | "below"; vDist: number }> = [];
+  for (let i = 0; i < placed.length; i++) {
+    if (i === targetIdx) continue;
+    const p = placed[i];
+    const overlapsX = p.x < target.x + target.w - 0.05 && p.x + p.w > target.x + 0.05;
+    if (!overlapsX) continue;
+    if (p.y >= target.y + target.h - 0.05) {
+      neighbors.push({ idx: i, dir: "above", vDist: p.y - (target.y + target.h) });
+    } else if (target.y >= p.y + p.h - 0.05) {
+      neighbors.push({ idx: i, dir: "below", vDist: target.y - (p.y + p.h) });
+    }
+  }
+  // Prefer swapping with the closest part directly above first (matching the Sheet 2 workflow), then below.
+  neighbors.sort((a, b) => {
+    if (a.dir !== b.dir) return a.dir === "above" ? -1 : 1;
+    return a.vDist - b.vDist;
+  });
+
+  const out: PlacedPart[][] = [];
+  const maxTopCoord = sheetH - minEdgeTopBottom;
+  for (const nb of neighbors) {
+    const other = placed[nb.idx];
+    const loY = Math.min(target.y, other.y);
+    const preservedGap = Math.max(minGap, nb.vDist);
+    const newTargetY = nb.dir === "above" ? roundMm2(loY + other.h + preservedGap) : roundMm2(loY);
+    const newOtherY = nb.dir === "above" ? roundMm2(loY) : roundMm2(loY + target.h + preservedGap);
+
+    if (
+      newTargetY + margin < minEdgeTopBottom - 1e-4 ||
+      newOtherY + margin < minEdgeTopBottom - 1e-4 ||
+      newTargetY + target.h + margin > maxTopCoord + 1e-4 ||
+      newOtherY + other.h + margin > maxTopCoord + 1e-4
+    ) {
+      continue;
+    }
+
+    const candidate = placed.map((p, idx) => {
+      if (idx === targetIdx) return { ...p, y: newTargetY };
+      if (idx === nb.idx) return { ...p, y: newOtherY };
+      return p;
+    });
+    if (
+      candidate.some(
+        (p) =>
+          p.x + margin < -1e-4 ||
+          p.y + margin < -1e-4 ||
+          p.x + p.w + margin > sheetW + 1e-4 ||
+          p.y + p.h + margin > sheetH + 1e-4,
+      )
+    ) {
+      continue;
+    }
+    if (!allPairsMaintainGap(candidate, minGap, new Set([targetIdx, nb.idx]))) continue;
+    out.push(candidate);
+  }
+  return out;
+}
+
+/**
+ * Ensures every eligible sheet has a DIRECT, unobstructed band for Mohammad T2 clamp pilot holes
+ * WITHOUT adding sheets:
+ * 1) As-is direct check: bottom (≥25mm), then left (≥25mm) — allowed on ALL eligible sheets.
+ * 2) Minimal whole-sheet shift: UP (25mm bottom band), then RIGHT (30mm target, 25mm fallback).
+ * 3) Local-cluster RIGHT shift (30mm target, 25mm fallback) keeping unrelated parts locked.
+ * 4) Collision-safe vertical SWAP with the part above/below (+ optional local right shift).
+ * 5) Same-sheet last-cut-part reorder (only if 1–4 cannot fit).
+ */
+export function autoFitQarnawiClampSpaceForGroup(sheets: Sheet[], S: Settings): void {
+  if (!sheets.length) return;
+  const active = Boolean(S.qarnawiBottomClampHolesEnabled) && hasQarnawiClampPilotToolInSettings(S);
+  const margin = Math.max(0, Number(S.sheetMargin ?? 0));
+
+  for (let i = 0; i < sheets.length; i++) {
+    const sheet = sheets[i];
+    const isLastSheet = i === sheets.length - 1;
+    sheet.isLastSheetInGroup = isLastSheet;
+    delete sheet.qarnawiClampSide;
+    delete sheet.qarnawiClampLastPartIndex;
+
+    if (!active || !sheet.placed.length) continue;
+    const pilotDepth = qarnawiClampPilotDepthForMaterial(sheet.material);
+    if (sheet.thickness <= pilotDepth) continue;
+
+    const W = sheet.sheetW || S.sheetW;
+    const H = sheet.sheetH || S.sheetH;
+    const baseOrder = defaultClampLastPartOrder(sheet.placed, margin);
+    const defaultLastIdx = baseOrder[baseOrder.length - 1];
+    const candidates = [defaultLastIdx, ...baseOrder.slice(0, -1).reverse()];
+
+    const rb = realSheetBounds(sheet);
+    const curMinX = margin + rb.minX;
+    const curMaxX = margin + rb.maxX;
+    const curMinY = margin + rb.minY;
+    const curMaxY = margin + rb.maxY;
+    const bitMm = sheet.recommendedCutBitMm ?? S.bitDiameter ?? 4;
+    const measuredGap = sheet.placed.length >= 2 ? measureMinRectGapMm(sheet.placed) : 0;
+    const targetCutGap = Math.max(4, sheet.effectiveGapMm ?? (S.partClearance > 0 ? S.partClearance : bitMm));
+    const sheetMinGap =
+      Number.isFinite(measuredGap) && measuredGap > 0.1
+        ? Math.min(measuredGap, targetCutGap)
+        : targetCutGap;
+    const curTopEdge = H - curMaxY;
+    const curRightEdge = W - curMaxX;
+    const prefEdgeFloor = Math.min(margin, Math.max(0, Math.min(curTopEdge, curRightEdge, curMinX, curMinY)));
+    const prefMaxDy = Math.max(0, Math.floor((curTopEdge - margin) * 100) / 100);
+    const prefMaxDx = Math.max(0, Math.floor((curRightEdge - margin) * 100) / 100);
+    const safeTopEdgeFloor = Math.min(curTopEdge, Math.max(2.5, bitMm / 2));
+    const safeRightEdgeFloor = Math.min(curRightEdge, Math.max(2.5, bitMm / 2));
+    const absMaxDy = Math.max(0, Math.floor((curTopEdge - safeTopEdgeFloor) * 100) / 100);
+    const absMaxDx = Math.max(0, Math.floor((curRightEdge - safeRightEdgeFloor) * 100) / 100);
+
+    type FitChoice = {
+      lastIdx: number;
+      side: "bottom" | "left";
+      placed: PlacedPart[];
+      shiftDx: number;
+      shiftDy: number;
+      wholeSheetShift: boolean;
+    };
+
+    const shiftWholePlaced = (placed: PlacedPart[], dx: number, dy: number): PlacedPart[] => {
+      if (Math.abs(dx) <= 1e-6 && Math.abs(dy) <= 1e-6) return placed;
+      const sdx = roundMm2(dx);
+      const sdy = roundMm2(dy);
+      return placed.map((p) => ({
+        ...p,
+        x: roundMm2(p.x + sdx),
+        y: roundMm2(p.y + sdy),
+      }));
+    };
+
+    const findMinimalWholeShiftFor = (
+      placed: PlacedPart[],
+      idx: number,
+      side: "bottom" | "left",
+      maxShift: number,
+      targetBandMm: number,
+    ): number | null => {
+      const p = placed[idx];
+      if (!p || maxShift <= 0) return null;
+      const curBand = side === "bottom" ? p.y + margin : p.x + margin;
+      const minStart = Math.max(0, Math.ceil((QARNAWI_CLAMP_MIN_BAND_MM - curBand) * 100) / 100);
+      if (minStart > maxShift) return null;
+
+      // For left side, try opening the target 30mm band first, then step down to 27.5mm minimum.
+      if (side === "left" && targetBandMm > QARNAWI_CLAMP_MIN_BAND_MM) {
+        const tryBands: number[] = [];
+        for (let b = targetBandMm; b > QARNAWI_CLAMP_MIN_BAND_MM + 0.01; b -= 1) tryBands.push(b);
+        tryBands.push(QARNAWI_CLAMP_MIN_BAND_MM);
+        for (const b of tryBands) {
+          const s = Math.max(0, Math.ceil((b - curBand) * 100) / 100);
+          if (s <= maxShift && canFitClampSide(placed, W, H, margin, s, 0, idx, "left")) return s;
+        }
+      }
+
+      const tryList: number[] = [];
+      if (minStart > 0) tryList.push(minStart);
+      for (let step = Math.max(1, Math.ceil(minStart)); step <= Math.floor(maxShift); step += 1) {
+        if (Math.abs(step - minStart) > 0.01) tryList.push(step);
+      }
+      if (maxShift > Math.floor(maxShift) + 0.01 && maxShift >= minStart) {
+        tryList.push(maxShift);
+      }
+      for (const s of tryList) {
+        const dx = side === "left" ? s : 0;
+        const dy = side === "bottom" ? s : 0;
+        if (canFitClampSide(placed, W, H, margin, dx, dy, idx, side)) return s;
+      }
+      return null;
+    };
+
+    const tryCandidateWithoutReorder = (
+      idx: number,
+      maxDy: number,
+      maxDx: number,
+      rightEdgeFloor: number,
+      topBottomEdgeFloor: number,
+    ): FitChoice | null => {
+      // 1) As-is direct bottom, then as-is direct left.
+      if (canFitClampSide(sheet.placed, W, H, margin, 0, 0, idx, "bottom")) {
+        return { lastIdx: idx, side: "bottom", placed: sheet.placed, shiftDx: 0, shiftDy: 0, wholeSheetShift: false };
+      }
+      if (canFitClampSide(sheet.placed, W, H, margin, 0, 0, idx, "left")) {
+        return { lastIdx: idx, side: "left", placed: sheet.placed, shiftDx: 0, shiftDy: 0, wholeSheetShift: false };
+      }
+      // 2) Whole-sheet minimal UP shift for direct bottom (25mm band, max top slack).
+      const dy = findMinimalWholeShiftFor(sheet.placed, idx, "bottom", maxDy, QARNAWI_CLAMP_MIN_BAND_MM);
+      if (dy !== null) {
+        return {
+          lastIdx: idx,
+          side: "bottom",
+          placed: shiftWholePlaced(sheet.placed, 0, dy),
+          shiftDx: 0,
+          shiftDy: dy,
+          wholeSheetShift: true,
+        };
+      }
+      // 3) Whole-sheet minimal RIGHT shift for direct left (30mm target, 25mm fallback).
+      const dx = findMinimalWholeShiftFor(sheet.placed, idx, "left", maxDx, QARNAWI_CLAMP_TARGET_LEFT_BAND_MM);
+      if (dx !== null) {
+        return {
+          lastIdx: idx,
+          side: "left",
+          placed: shiftWholePlaced(sheet.placed, dx, 0),
+          shiftDx: dx,
+          shiftDy: 0,
+          wholeSheetShift: true,
+        };
+      }
+      // 4) Local-cluster RIGHT shift (30mm target, 25mm fallback) keeping unrelated parts locked.
+      const localRight = tryLocalClusterRightShift(sheet.placed, W, H, margin, rightEdgeFloor, sheetMinGap, idx);
+      if (localRight) {
+        return {
+          lastIdx: idx,
+          side: "left",
+          placed: localRight.placed,
+          shiftDx: localRight.shift,
+          shiftDy: 0,
+          wholeSheetShift: false,
+        };
+      }
+      // 5) Vertical swap with directly adjacent part above/below (+ optional local right shift).
+      const swaps = generateVerticalSwaps(sheet.placed, W, H, margin, topBottomEdgeFloor, sheetMinGap, idx);
+      for (const swapped of swaps) {
+        if (canFitClampSide(swapped, W, H, margin, 0, 0, idx, "left")) {
+          return { lastIdx: idx, side: "left", placed: swapped, shiftDx: 0, shiftDy: 0, wholeSheetShift: false };
+        }
+        const swappedLocal = tryLocalClusterRightShift(swapped, W, H, margin, rightEdgeFloor, sheetMinGap, idx);
+        if (swappedLocal) {
+          return {
+            lastIdx: idx,
+            side: "left",
+            placed: swappedLocal.placed,
+            shiftDx: swappedLocal.shift,
+            shiftDy: 0,
+            wholeSheetShift: false,
+          };
+        }
+        if (canFitClampSide(swapped, W, H, margin, 0, 0, idx, "bottom")) {
+          return { lastIdx: idx, side: "bottom", placed: swapped, shiftDx: 0, shiftDy: 0, wholeSheetShift: false };
+        }
+      }
+      return null;
+    };
+
+    // Pass A: preserve preferred outer margins (default last-cut part first, then reorder only if needed).
+    let chosen: FitChoice | null = tryCandidateWithoutReorder(
+      defaultLastIdx,
+      prefMaxDy,
+      prefMaxDx,
+      Math.max(prefEdgeFloor, margin),
+      prefEdgeFloor,
+    );
+    if (!chosen) {
+      for (const idx of candidates) {
+        if (idx === defaultLastIdx) continue;
+        chosen = tryCandidateWithoutReorder(idx, prefMaxDy, prefMaxDx, Math.max(prefEdgeFloor, margin), prefEdgeFloor);
+        if (chosen) break;
+      }
+    }
+    // Pass B: relax outer edge floor down to safe bit floor (>=2.5mm) if preferred margin had no direct solution.
+    if (!chosen) {
+      chosen = tryCandidateWithoutReorder(defaultLastIdx, absMaxDy, absMaxDx, safeRightEdgeFloor, safeTopEdgeFloor);
+    }
+    if (!chosen) {
+      for (const idx of candidates) {
+        if (idx === defaultLastIdx) continue;
+        chosen = tryCandidateWithoutReorder(idx, absMaxDy, absMaxDx, safeRightEdgeFloor, safeTopEdgeFloor);
+        if (chosen) break;
+      }
+    }
+
+    if (!chosen) continue;
+
+    if (chosen.placed !== sheet.placed) {
+      sheet.placed = chosen.placed;
+      if (Array.isArray(sheet.offcuts)) {
+        const sdx = chosen.wholeSheetShift ? roundMm2(chosen.shiftDx) : 0;
+        const sdy = chosen.wholeSheetShift ? roundMm2(chosen.shiftDy) : 0;
+        const minBoundX = Math.max(0, Math.min(margin, curMinX + sdx)) - margin;
+        const minBoundY = Math.max(0, Math.min(margin, curMinY + sdy)) - margin;
+        const maxBoundX = W - Math.max(0, Math.min(margin, curRightEdge - sdx)) - margin;
+        const maxBoundY = H - Math.max(0, Math.min(margin, curTopEdge - sdy)) - margin;
+        refreshSheetOffcutsInBounds(sheet, sdx, sdy, minBoundX, minBoundY, maxBoundX, maxBoundY, S.minOffcut);
+      }
+    }
+
+    sheet.qarnawiClampSide = chosen.side;
+    if (chosen.lastIdx !== defaultLastIdx) {
+      sheet.qarnawiClampLastPartIndex = chosen.lastIdx;
+    }
   }
 }
 
@@ -7512,6 +8178,7 @@ export async function runNesting(
       });
     }
     alignSheetsAfterNest(g.sheets, S);
+    autoFitQarnawiClampSpaceForGroup(g.sheets, S);
     g.sheets.forEach((s) => reverifySheetBitAfterPostPasses(s, S));
     g.sheets.forEach((s) => ensureSheetBitMeta(s, S));
     groups.push(stampGroupInstanceKeys(g));
@@ -7952,8 +8619,8 @@ export function applyManualPlacementsToGroups(
         sheets[tgtIdx].placed.push({
           ...pp,
           part: nextPart,
-          x: hasSpareResize ? roundMm2(ov.x) : Math.round(ov.x * 10) / 10,
-          y: hasSpareResize ? roundMm2(ov.y) : Math.round(ov.y * 10) / 10,
+          x: roundMm2(ov.x),
+          y: roundMm2(ov.y),
           w: effW,
           h: effH,
           rotated: nextRot,

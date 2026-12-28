@@ -15,8 +15,8 @@ import {
   ATC_CLAMP_HOLE_DIAMETER,
   ATC_OPERATION_TOOLING_RULES_ID,
   IZZAT_MACHINE_PROFILE_ID,
-  QARNAWI_CLAMP_PILOT_DEPTH,
   QARNAWI_CLAMP_PILOT_DIAMETER,
+  qarnawiClampPilotDepthForMaterial,
   QARNAWI_MACHINE_PROFILE_ID,
   findEnabled4mmFlatRouter,
   findEnabledToolByNumber,
@@ -76,6 +76,10 @@ export interface CncProgramOptions {
   pieceNumbersByPartIndex?: Record<number, number | null>;
   /** Emit G61 exact-stop mode (defaults to false to match Syntec E60 G90 G80 G54 reference format) */
   exactStopG61?: boolean;
+  /** Slow the entire outer profile cut (all passes) of the last-cut part to 1/3 XY cutting feed using the same bit; plunge rate unchanged. */
+  slowLastPartCutEnabled?: boolean;
+  /** Internal target profile ID resolved from the active sheet cut order. */
+  slowLastPartProfileId?: string;
 }
 
 export interface CncProgramResult {
@@ -114,6 +118,12 @@ export interface CncSheetScrewHoleSpec {
   toolNumber: number;
   markerDiameter?: number;
   pilotMode?: "t2-pilot";
+  /** Edge of the last-cut part guarded by this clamp hole ("bottom" default, "left" on any sheet). */
+  side?: "bottom" | "left";
+  /** True when manually moved or added by the user (allows <12.5mm center offset with warning). */
+  manual?: boolean;
+  /** Center-to-nearest-part distance (mm) when strictly less than 12.5mm on a manual override hole. */
+  warnCloseMm?: number;
 }
 
 export interface CncSheetOptions extends CncProgramOptions {
@@ -423,22 +433,32 @@ export function cncSheetPartOrder(
     x: placed.x,
     y: placed.y,
   }));
-  if (parts.some((part) => Number.isFinite(part.partNumber))) {
-    return parts
-      .sort((a, b) => {
-        const aNumber = Number.isFinite(a.partNumber) ? a.partNumber! : Number.POSITIVE_INFINITY;
-        const bNumber = Number.isFinite(b.partNumber) ? b.partNumber! : Number.POSITIVE_INFINITY;
-        return aNumber - bNumber || a.index - b.index;
-      })
-      .map((placed) => placed.index);
+  const baseOrder = parts.some((part) => Number.isFinite(part.partNumber))
+    ? parts
+        .sort((a, b) => {
+          const aNumber = Number.isFinite(a.partNumber) ? a.partNumber! : Number.POSITIVE_INFINITY;
+          const bNumber = Number.isFinite(b.partNumber) ? b.partNumber! : Number.POSITIVE_INFINITY;
+          return aNumber - bNumber || a.index - b.index;
+        })
+        .map((placed) => placed.index)
+    : parts
+        .sort((a, b) =>
+          b.originDistance - a.originDistance ||
+          a.area - b.area ||
+          b.y - a.y || b.x - a.x || a.index - b.index,
+        )
+        .map((placed) => placed.index);
+
+  const hintLast = sheet.qarnawiClampLastPartIndex;
+  if (
+    typeof hintLast === "number" &&
+    Number.isInteger(hintLast) &&
+    hintLast >= 0 &&
+    hintLast < sheet.placed.length
+  ) {
+    return [...baseOrder.filter((idx) => idx !== hintLast), hintLast];
   }
-  return parts
-    .sort((a, b) =>
-      b.originDistance - a.originDistance ||
-      a.area - b.area ||
-      b.y - a.y || b.x - a.x || a.index - b.index,
-    )
-    .map((placed) => placed.index);
+  return baseOrder;
 }
 
 export function cncSheetDefaultStartNodes(
@@ -446,9 +466,20 @@ export function cncSheetDefaultStartNodes(
   profile: MachineToolProfile,
   margin: number,
   partOrder: number[],
+  screwHoles: CncSheetScrewHoleSpec[] = [],
 ): Record<number, number> {
-  void partOrder;
-  // Always start on the edge facing the SHORT side of the sheet (1220mm), never the long side (2440/3050mm).
+  const leftClampHoles = screwHoles.filter((h) => h.side === "left");
+  const lastIdx = partOrder.length > 0 ? partOrder[partOrder.length - 1] : sheet.placed.length - 1;
+  const leftHoleCentroid: [number, number] | null =
+    leftClampHoles.length > 0
+      ? [
+          leftClampHoles.reduce((s, h) => s + h.x, 0) / leftClampHoles.length,
+          leftClampHoles.reduce((s, h) => s + h.y, 0) / leftClampHoles.length,
+        ]
+      : null;
+
+  // Always start on the edge facing the SHORT side of the sheet (1220mm), never the long side (2440/3050mm),
+  // except on the last-cut part when clamp holes sit on its left edge (snap start point near those holes).
   const shortSideIsXLeft = sheet.sheetH < sheet.sheetW;
   return Object.fromEntries(sheet.placed.flatMap((placed, index) => {
     const profilePath = generateToolpaths(placed.part, profile)
@@ -456,6 +487,24 @@ export function cncSheetDefaultStartNodes(
     if (!profilePath?.points) return [];
     const nodes = cncProfileStartNodePoints(profilePath.points);
     const placedNodes = nodes.map((point) => placedPoint(placed, margin, point));
+    if (leftHoleCentroid && index === lastIdx) {
+      const minX = Math.min(...placedNodes.map(([x]) => x));
+      const leftEdgeNodes = placedNodes
+        .map((point, node) => ({ point, node }))
+        .filter(({ point }) => point[0] <= minX + 1e-5);
+      const candidates = leftEdgeNodes.length
+        ? leftEdgeNodes
+        : placedNodes.map((point, node) => ({ point, node }));
+      const nodeIndex = candidates.sort((a, b) => {
+        const da = Math.hypot(a.point[0] - leftHoleCentroid[0], a.point[1] - leftHoleCentroid[1]);
+        const db = Math.hypot(b.point[0] - leftHoleCentroid[0], b.point[1] - leftHoleCentroid[1]);
+        if (Math.abs(da - db) > 1e-4) return da - db;
+        const aMid = a.node % 2 === 1 ? 0 : 1;
+        const bMid = b.node % 2 === 1 ? 0 : 1;
+        return aMid - bMid || a.node - b.node;
+      })[0]?.node ?? 0;
+      return [[index, nodeIndex]];
+    }
     if (shortSideIsXLeft) {
       const minX = Math.min(...placedNodes.map(([x]) => x));
       const centerY = (Math.min(...placedNodes.map(([, y]) => y)) + Math.max(...placedNodes.map(([, y]) => y))) / 2;
@@ -499,7 +548,7 @@ export function generateCncSheetToolpaths(
   const requestedOrder = partOrder ?? cncSheetPartOrder(sheet);
   const orderIndexes = [...new Set(requestedOrder.filter((index) => Number.isInteger(index) && index >= 0 && index < indexes.length))];
   const orderedIndexes = [...orderIndexes, ...indexes.filter((index) => !orderIndexes.includes(index))];
-  const defaultStartNodes = cncSheetDefaultStartNodes(sheet, profile, margin, orderedIndexes);
+  const defaultStartNodes = cncSheetDefaultStartNodes(sheet, profile, margin, orderedIndexes, screwHoles);
   const partRanks = new Map(orderedIndexes.map((index, rank) => [index, rank]));
   const rawPartPaths = orderedIndexes.flatMap((index) => {
     const placed = sheet.placed[index];
@@ -723,53 +772,52 @@ export function findQarnawiClampPilotTool(profile: MachineToolProfile | undefine
   return t2 ?? findEnabled4mmFlatRouter(profile);
 }
 
-/**
- * Places 2 (width < 260mm) or 3 (width >= 260mm) Ø10mm-marker clamp pilot holes
- * centered strictly outside the bottom edge of the last-cut part in free margin.
- * Each hole emits a direct vertical Ø4mm × 5mm plunge on T2 (no Ø10 clear, no pause).
- */
-export function buildQarnawiBottomClampHoles(
-  sheet: Sheet,
-  profile: MachineToolProfile | undefined,
-  margin: number,
-  partOrder: number[] = [],
-  partClearance = 5,
-): CncSheetScrewHoleSpec[] {
-  if (!sheet.placed.length || !isQarnawiProfile(profile) || !Number.isFinite(margin) || margin < 0) return [];
-  const t2Tool = findQarnawiClampPilotTool(profile);
-  if (!t2Tool) return [];
-  if (sheet.thickness <= QARNAWI_CLAMP_PILOT_DEPTH) return [];
+export const QARNAWI_CLAMP_MIN_CENTER_OFFSET = 12.5;
 
-  const lastIdxCandidate = partOrder.length > 0 ? partOrder[partOrder.length - 1] : sheet.placed.length - 1;
-  const lastIdx =
-    Number.isInteger(lastIdxCandidate) && lastIdxCandidate >= 0 && lastIdxCandidate < sheet.placed.length
-      ? lastIdxCandidate
-      : sheet.placed.length - 1;
+export function measureMinClampCenterOffset(
+  sheet: Sheet,
+  margin: number,
+  x: number,
+  y: number,
+): number {
+  if (!sheet.placed.length) return Number.POSITIVE_INFINITY;
+  let best = Number.POSITIVE_INFINITY;
+  for (const placed of sheet.placed) {
+    const pLeft = placed.x + margin;
+    const pRight = pLeft + placed.w;
+    const pBottom = placed.y + margin;
+    const pTop = pBottom + placed.h;
+    const dx = Math.max(pLeft - x, 0, x - pRight);
+    const dy = Math.max(pBottom - y, 0, y - pTop);
+    const d = Math.hypot(dx, dy);
+    if (d < best) best = d;
+  }
+  return best;
+}
+
+function placeQarnawiSideClampHoles(
+  sheet: Sheet,
+  t2ToolNumber: number,
+  pilotDepth: number,
+  margin: number,
+  lastIdx: number,
+  side: "bottom" | "left",
+): CncSheetScrewHoleSpec[] {
   const lastPlaced = sheet.placed[lastIdx];
   if (!lastPlaced) return [];
 
   const markerDiameter = ATC_CLAMP_HOLE_DIAMETER;
   const markerRadius = markerDiameter / 2;
   const edgeSafe = markerRadius + CNC_CLAMP_HOLE_EDGE_CLEARANCE;
-  const minPartGap = 2;
-  const preferredGap = Math.max(minPartGap, Math.min(Number.isFinite(partClearance) ? partClearance : 5, 5));
+  // Minimum 12.5mm from hole center to nearest part edge (7.5mm from Ø10mm marker edge).
+  const minPartGap = QARNAWI_CLAMP_MIN_CENTER_OFFSET - markerRadius; // 7.5mm
   const minSpacing = 30;
-
-  const left = lastPlaced.x + margin;
-  const right = left + lastPlaced.w;
-  const bottomY = lastPlaced.y + margin;
-
-  const maxY = Math.min(sheet.sheetH - edgeSafe, bottomY - markerRadius - minPartGap);
-  if (maxY < edgeSafe) return [];
-
-  const targetCount = lastPlaced.w >= 260 ? 3 : 2;
-  const fractions = targetCount === 3 ? [0.2, 0.5, 0.8] : [0.3, 0.7];
+  const minDist = QARNAWI_CLAMP_MIN_CENTER_OFFSET; // 12.5mm
 
   const isFree = (x: number, y: number, chosen: CncSheetScrewHoleSpec[]): boolean => {
     if (x < edgeSafe || x > sheet.sheetW - edgeSafe || y < edgeSafe || y > sheet.sheetH - edgeSafe) return false;
     if (chosen.some((h) => Math.hypot(h.x - x, h.y - y) < minSpacing)) return false;
-    const minDist = markerRadius + minPartGap;
-    return sheet.placed.every((placed) => {
+    const partClear = sheet.placed.every((placed) => {
       const pLeft = placed.x + margin;
       const pRight = pLeft + placed.w;
       const pBottom = placed.y + margin;
@@ -778,80 +826,309 @@ export function buildQarnawiBottomClampHoles(
       const dy = Math.max(pBottom - y, 0, y - pTop);
       return Math.hypot(dx, dy) >= minDist;
     });
+    if (!partClear) return false;
+    // Direct corridor check: no other part may sit between the clamp hole and the guarded edge of lastPlaced.
+    const lastLeft = lastPlaced.x + margin;
+    const lastBottom = lastPlaced.y + margin;
+    return sheet.placed.every((placed, idx) => {
+      if (idx === lastIdx) return true;
+      const pLeft = placed.x + margin;
+      const pRight = pLeft + placed.w;
+      const pBottom = placed.y + margin;
+      const pTop = pBottom + placed.h;
+      if (side === "bottom") {
+        const cLeft = x - markerRadius;
+        const cRight = x + markerRadius;
+        const cBottom = y + markerRadius;
+        const cTop = lastBottom;
+        if (cTop <= cBottom) return true;
+        return !(pRight > cLeft + 1e-4 && pLeft < cRight - 1e-4 && pTop > cBottom + 1e-4 && pBottom < cTop - 1e-4);
+      }
+      const cLeft = x + markerRadius;
+      const cRight = lastLeft;
+      const cBottom = y - markerRadius;
+      const cTop = y + markerRadius;
+      if (cRight <= cLeft) return true;
+      return !(pRight > cLeft + 1e-4 && pLeft < cRight - 1e-4 && pTop > cBottom + 1e-4 && pBottom < cTop - 1e-4);
+    });
   };
 
-  // Search strictly below the last-cut part's bottom edge, starting at the preferred margin offset.
-  const preferredY = Math.max(edgeSafe, Math.min(maxY, bottomY - markerRadius - preferredGap));
-  const yCandidates: number[] = [];
-  const pushY = (val: number) => {
-    const rounded = Math.round(val * 100) / 100;
-    if (rounded >= edgeSafe && rounded <= maxY && !yCandidates.some((c) => Math.abs(c - rounded) < 0.5)) {
-      yCandidates.push(rounded);
+  const buildCenteredCandidates = (lo: number, hi: number, out: number[]) => {
+    const push = (val: number) => {
+      const rounded = Math.round(val * 100) / 100;
+      if (rounded >= lo - 1e-6 && rounded <= hi + 1e-6 && !out.some((c) => Math.abs(c - rounded) < 0.5)) {
+        out.push(Math.max(lo, Math.min(hi, rounded)));
+      }
+    };
+    const mid = (lo + hi) / 2;
+    const maxOffset = (hi - lo) / 2;
+    push(mid);
+    for (let offset = 2; offset <= maxOffset; offset += 2) {
+      push(mid - offset);
+      push(mid + offset);
     }
+    push(lo);
+    push(hi);
   };
-  pushY(preferredY);
-  for (let offset = preferredGap; offset <= bottomY - edgeSafe; offset += 2) {
-    pushY(bottomY - markerRadius - offset);
-  }
-  pushY(maxY);
-  pushY(edgeSafe);
 
-  const minX = Math.max(edgeSafe, left + markerRadius);
-  const maxX = Math.min(sheet.sheetW - edgeSafe, right - markerRadius);
-  if (maxX < minX) return [];
+  const left = lastPlaced.x + margin;
+  const right = left + lastPlaced.w;
+  const bottomY = lastPlaced.y + margin;
+  const topY = bottomY + lastPlaced.h;
 
-  for (const y of yCandidates) {
-    const holes: CncSheetScrewHoleSpec[] = [];
-    for (const frac of fractions) {
-      const idealX = left + lastPlaced.w * frac;
-      const clampedIdealX = Math.max(minX, Math.min(maxX, idealX));
-      const offsets = [0, -10, 10, -20, 20, -35, 35, -50, 50];
-      for (const dx of offsets) {
-        const cx = Math.round((clampedIdealX + dx) * 100) / 100;
-        if (cx < minX || cx > maxX) continue;
+  if (side === "bottom") {
+    const maxY = Math.min(sheet.sheetH - edgeSafe, bottomY - markerRadius - minPartGap);
+    if (maxY < edgeSafe) return [];
+
+    const targetCount = lastPlaced.w >= 260 ? 3 : 2;
+    const fractions = targetCount === 3 ? [0.2, 0.5, 0.8] : [0.3, 0.7];
+    const minX = Math.max(edgeSafe, left + markerRadius);
+    const maxX = Math.min(sheet.sheetW - edgeSafe, right - markerRadius);
+    if (maxX < minX) return [];
+
+    const blockedIntervals: Array<[number, number]> = [];
+    sheet.placed.forEach((placed, idx) => {
+      if (idx === lastIdx) return;
+      const pLeft = placed.x + margin;
+      const pRight = pLeft + placed.w;
+      if (pRight + minDist <= minX || pLeft - minDist >= maxX) return;
+      const bLo = Math.max(edgeSafe, placed.y + margin - minDist);
+      const bHi = Math.min(maxY, placed.y + margin + placed.h + minDist);
+      if (bHi > bLo) blockedIntervals.push([bLo, bHi]);
+    });
+    blockedIntervals.sort((a, b) => a[0] - b[0]);
+
+    const freeBands: Array<[number, number]> = [];
+    let cursor = edgeSafe;
+    for (const [bLo, bHi] of blockedIntervals) {
+      if (bLo > cursor) freeBands.push([cursor, bLo]);
+      cursor = Math.max(cursor, bHi);
+    }
+    if (maxY >= cursor) freeBands.push([cursor, maxY]);
+    freeBands.sort((a, b) => (b[1] - b[0]) - (a[1] - a[0]));
+
+    const yCandidates: number[] = [];
+    for (const [lo, hi] of freeBands) buildCenteredCandidates(lo, hi, yCandidates);
+    buildCenteredCandidates(edgeSafe, maxY, yCandidates);
+
+    for (const y of yCandidates) {
+      const holes: CncSheetScrewHoleSpec[] = [];
+      for (const frac of fractions) {
+        const clampedIdealX = Math.max(minX, Math.min(maxX, left + lastPlaced.w * frac));
+        for (const dx of [0, -10, 10, -20, 20, -35, 35, -50, 50]) {
+          const cx = Math.round((clampedIdealX + dx) * 100) / 100;
+          if (cx < minX || cx > maxX) continue;
+          if (isFree(cx, y, holes)) {
+            holes.push({
+              x: cx,
+              y,
+              diameter: QARNAWI_CLAMP_PILOT_DIAMETER,
+              depth: pilotDepth,
+              toolNumber: t2ToolNumber,
+              markerDiameter,
+              pilotMode: "t2-pilot",
+              side: "bottom",
+            });
+            break;
+          }
+        }
+      }
+      if (holes.length === targetCount) return holes.sort((a, b) => a.x - b.x);
+    }
+
+    for (const y of yCandidates) {
+      const holes: CncSheetScrewHoleSpec[] = [];
+      const fallbackFracs = targetCount === 3 ? [0.3, 0.7, 0.5, 0.15, 0.85] : [0.3, 0.7, 0.5];
+      for (const frac of fallbackFracs) {
+        const cx = Math.round(Math.max(minX, Math.min(maxX, left + lastPlaced.w * frac)) * 100) / 100;
         if (isFree(cx, y, holes)) {
           holes.push({
             x: cx,
             y,
             diameter: QARNAWI_CLAMP_PILOT_DIAMETER,
-            depth: QARNAWI_CLAMP_PILOT_DEPTH,
-            toolNumber: t2Tool.toolNumber,
+            depth: pilotDepth,
+            toolNumber: t2ToolNumber,
             markerDiameter,
             pilotMode: "t2-pilot",
+            side: "bottom",
+          });
+          if (holes.length >= targetCount) break;
+        }
+      }
+      if (holes.length >= Math.min(2, targetCount)) return holes.sort((a, b) => a.x - b.x);
+    }
+    return [];
+  }
+
+  // Left-edge vertical column of clamp pilot holes (allowed on the last sheet in a group).
+  const maxX = Math.min(sheet.sheetW - edgeSafe, left - markerRadius - minPartGap);
+  if (maxX < edgeSafe) return [];
+
+  const targetCount = lastPlaced.h >= 260 ? 3 : 2;
+  const fractions = targetCount === 3 ? [0.2, 0.5, 0.8] : [0.3, 0.7];
+  const minY = Math.max(edgeSafe, bottomY + markerRadius);
+  const maxY = Math.min(sheet.sheetH - edgeSafe, topY - markerRadius);
+  if (maxY < minY) return [];
+
+  const blockedIntervals: Array<[number, number]> = [];
+  sheet.placed.forEach((placed, idx) => {
+    if (idx === lastIdx) return;
+    const pBottom = placed.y + margin;
+    const pTop = pBottom + placed.h;
+    if (pTop + minDist <= minY || pBottom - minDist >= maxY) return;
+    const bLo = Math.max(edgeSafe, placed.x + margin - minDist);
+    const bHi = Math.min(maxX, placed.x + margin + placed.w + minDist);
+    if (bHi > bLo) blockedIntervals.push([bLo, bHi]);
+  });
+  blockedIntervals.sort((a, b) => a[0] - b[0]);
+
+  const freeBands: Array<[number, number]> = [];
+  let cursor = edgeSafe;
+  for (const [bLo, bHi] of blockedIntervals) {
+    if (bLo > cursor) freeBands.push([cursor, bLo]);
+    cursor = Math.max(cursor, bHi);
+  }
+  if (maxX >= cursor) freeBands.push([cursor, maxX]);
+  freeBands.sort((a, b) => (b[1] - b[0]) - (a[1] - a[0]));
+
+  const xCandidates: number[] = [];
+  for (const [lo, hi] of freeBands) buildCenteredCandidates(lo, hi, xCandidates);
+  buildCenteredCandidates(edgeSafe, maxX, xCandidates);
+
+  for (const x of xCandidates) {
+    const holes: CncSheetScrewHoleSpec[] = [];
+    for (const frac of fractions) {
+      const clampedIdealY = Math.max(minY, Math.min(maxY, bottomY + lastPlaced.h * frac));
+      for (const dy of [0, -10, 10, -20, 20, -35, 35, -50, 50]) {
+        const cy = Math.round((clampedIdealY + dy) * 100) / 100;
+        if (cy < minY || cy > maxY) continue;
+        if (isFree(x, cy, holes)) {
+          holes.push({
+            x,
+            y: cy,
+            diameter: QARNAWI_CLAMP_PILOT_DIAMETER,
+            depth: pilotDepth,
+            toolNumber: t2ToolNumber,
+            markerDiameter,
+            pilotMode: "t2-pilot",
+            side: "left",
           });
           break;
         }
       }
     }
-    if (holes.length === targetCount) {
-      return holes.sort((a, b) => a.x - b.x);
-    }
+    if (holes.length === targetCount) return holes.sort((a, b) => a.y - b.y);
   }
 
-  // Fallback: if the full target count cannot fit on a single row, return at least 2 valid holes if possible.
-  for (const y of yCandidates) {
+  for (const x of xCandidates) {
     const holes: CncSheetScrewHoleSpec[] = [];
     const fallbackFracs = targetCount === 3 ? [0.3, 0.7, 0.5, 0.15, 0.85] : [0.3, 0.7, 0.5];
     for (const frac of fallbackFracs) {
-      const cx = Math.round(Math.max(minX, Math.min(maxX, left + lastPlaced.w * frac)) * 100) / 100;
-      if (isFree(cx, y, holes)) {
+      const cy = Math.round(Math.max(minY, Math.min(maxY, bottomY + lastPlaced.h * frac)) * 100) / 100;
+      if (isFree(x, cy, holes)) {
         holes.push({
-          x: cx,
-          y,
+          x,
+          y: cy,
           diameter: QARNAWI_CLAMP_PILOT_DIAMETER,
-          depth: QARNAWI_CLAMP_PILOT_DEPTH,
-          toolNumber: t2Tool.toolNumber,
+          depth: pilotDepth,
+          toolNumber: t2ToolNumber,
           markerDiameter,
           pilotMode: "t2-pilot",
+          side: "left",
         });
         if (holes.length >= targetCount) break;
       }
     }
-    if (holes.length >= Math.min(2, targetCount)) {
-      return holes.sort((a, b) => a.x - b.x);
-    }
+    if (holes.length >= Math.min(2, targetCount)) return holes.sort((a, b) => a.y - b.y);
   }
   return [];
+}
+
+/**
+ * Places 2 (span < 260mm) or 3 (span >= 260mm) Ø10mm-marker clamp pilot holes
+ * centered strictly outside the bottom edge (or left edge on the last sheet) of the last-cut part in free margin.
+ * Each hole emits a direct vertical Ø4mm × pilotDepth plunge on T2 (no Ø10 clear, no pause).
+ */
+export function buildQarnawiBottomClampHoles(
+  sheet: Sheet,
+  profile: MachineToolProfile | undefined,
+  margin: number,
+  partOrder: number[] = [],
+  partClearance = 5,
+  options?: { allowLeft?: boolean; preferredSide?: "bottom" | "left" },
+): CncSheetScrewHoleSpec[] {
+  if (!sheet.placed.length || !isQarnawiProfile(profile) || !Number.isFinite(margin) || margin < 0) return [];
+  const t2Tool = findQarnawiClampPilotTool(profile);
+  if (!t2Tool) return [];
+  const pilotDepth = qarnawiClampPilotDepthForMaterial(sheet.material);
+  if (sheet.thickness <= pilotDepth) return [];
+
+  const lastIdxCandidate = partOrder.length > 0 ? partOrder[partOrder.length - 1] : sheet.placed.length - 1;
+  const lastIdx =
+    Number.isInteger(lastIdxCandidate) && lastIdxCandidate >= 0 && lastIdxCandidate < sheet.placed.length
+      ? lastIdxCandidate
+      : sheet.placed.length - 1;
+
+  void partClearance;
+  const allowLeft = options?.allowLeft ?? true;
+  const preferredSide = options?.preferredSide ?? sheet.qarnawiClampSide ?? "bottom";
+  const sideOrder: Array<"bottom" | "left"> =
+    preferredSide === "left" && allowLeft
+      ? ["left", "bottom"]
+      : allowLeft
+        ? ["bottom", "left"]
+        : ["bottom"];
+
+  for (const side of sideOrder) {
+    const holes = placeQarnawiSideClampHoles(sheet, t2Tool.toolNumber, pilotDepth, margin, lastIdx, side);
+    if (holes.length > 0) return holes;
+  }
+  return [];
+}
+
+/**
+ * Resolves active Mohammad clamp pilot holes for a sheet:
+ * - If a manual override array is present (even empty), uses those exact coordinates with live
+ *   pilot depth / T2 tool number and flags `warnCloseMm` when center-to-part offset < 12.5mm.
+ * - Otherwise runs automatic placement (strictly ≥12.5mm center-to-part offset).
+ */
+export function resolveQarnawiSheetClampHoles(
+  sheet: Sheet,
+  profile: MachineToolProfile | undefined,
+  margin: number,
+  partOrder: number[] = [],
+  partClearance = 5,
+  manualHoles?: Array<{ x: number; y: number; side?: "bottom" | "left" }>,
+  options?: { allowLeft?: boolean; preferredSide?: "bottom" | "left"; autoEnabled?: boolean },
+): CncSheetScrewHoleSpec[] {
+  if (!sheet.placed.length || !isQarnawiProfile(profile) || !Number.isFinite(margin) || margin < 0) return [];
+  const t2Tool = findQarnawiClampPilotTool(profile);
+  if (!t2Tool) return [];
+  const pilotDepth = qarnawiClampPilotDepthForMaterial(sheet.material);
+  if (sheet.thickness <= pilotDepth) return [];
+
+  if (manualHoles !== undefined) {
+    return manualHoles.map((h) => {
+      const dist = measureMinClampCenterOffset(sheet, margin, h.x, h.y);
+      const warnCloseMm = dist < QARNAWI_CLAMP_MIN_CENTER_OFFSET - 1e-4
+        ? Math.max(0, Math.round(dist * 10) / 10)
+        : undefined;
+      return {
+        x: Math.round(h.x * 100) / 100,
+        y: Math.round(h.y * 100) / 100,
+        diameter: QARNAWI_CLAMP_PILOT_DIAMETER,
+        depth: pilotDepth,
+        toolNumber: t2Tool.toolNumber,
+        markerDiameter: ATC_CLAMP_HOLE_DIAMETER,
+        pilotMode: "t2-pilot" as const,
+        ...(h.side ? { side: h.side } : {}),
+        manual: true,
+        ...(warnCloseMm !== undefined ? { warnCloseMm } : {}),
+      };
+    });
+  }
+  if (options?.autoEnabled === false) return [];
+  return buildQarnawiBottomClampHoles(sheet, profile, margin, partOrder, partClearance, options);
 }
 
 export function canMoveCncPart(
@@ -1071,11 +1348,17 @@ export function generateCncSheetProgram(
       issues.push(`Sheet clamping hole ${index + 1} must be Ø${ATC_CLAMP_HOLE_DIAMETER}mm.`);
     }
     const markerRadius = Math.max(hole.diameter, hole.markerDiameter ?? hole.diameter) / 2;
-    if (hole.x < markerRadius + CNC_CLAMP_HOLE_EDGE_CLEARANCE ||
-      sheet.sheetW - hole.x < markerRadius + CNC_CLAMP_HOLE_EDGE_CLEARANCE ||
-      hole.y < markerRadius + CNC_CLAMP_HOLE_EDGE_CLEARANCE ||
-      sheet.sheetH - hole.y < markerRadius + CNC_CLAMP_HOLE_EDGE_CLEARANCE) {
-      issues.push(`Screw hole ${index + 1} must keep at least ${CNC_CLAMP_HOLE_EDGE_CLEARANCE}mm between the hole edge and the sheet edge.`);
+    const isManualOverride = isPilot && hole.manual === true;
+    const edgeReq = isManualOverride ? hole.diameter / 2 : markerRadius + CNC_CLAMP_HOLE_EDGE_CLEARANCE;
+    if (hole.x < edgeReq ||
+      sheet.sheetW - hole.x < edgeReq ||
+      hole.y < edgeReq ||
+      sheet.sheetH - hole.y < edgeReq) {
+      issues.push(
+        isManualOverride
+          ? `Manual clamp hole ${index + 1} must stay inside the sheet boundaries.`
+          : `Screw hole ${index + 1} must keep at least ${CNC_CLAMP_HOLE_EDGE_CLEARANCE}mm between the hole edge and the sheet edge.`,
+      );
     }
     const tool = profile.tools.find((candidate) => candidate.toolNumber === hole.toolNumber);
     if (isPilot) {
@@ -1085,18 +1368,20 @@ export function generateCncSheetProgram(
     } else if (!tool?.enabled || tool.kind !== "drill" || Math.abs(tool.diameter - hole.diameter) > 0.1) {
       issues.push(`Screw hole ${index + 1} requires an enabled T${hole.toolNumber} drill matching the Ø${number(hole.diameter)}mm hole.`);
     }
-    const partGapReq = isPilot ? Math.min(options.screwHolePartClearance ?? 0, 2) : (options.screwHolePartClearance ?? 0);
-    for (const placed of sheet.placed) {
-      const left = placed.x + options.sheetMargin;
-      const right = left + placed.w;
-      const bottom = placed.y + options.sheetMargin;
-      const top = bottom + placed.h;
-      const dx = Math.max(left - hole.x, 0, hole.x - right);
-      const dy = Math.max(bottom - hole.y, 0, hole.y - top);
-      const minDistance = markerRadius + partGapReq;
-      if (Math.hypot(dx, dy) < minDistance - 1e-4) {
-        issues.push(`Screw hole ${index + 1} is too close to part "${placed.part.name}"; move the part or disable screw holes.`);
-        break;
+    if (!isManualOverride) {
+      const partGapReq = isPilot ? Math.min(options.screwHolePartClearance ?? 0, 2) : (options.screwHolePartClearance ?? 0);
+      for (const placed of sheet.placed) {
+        const left = placed.x + options.sheetMargin;
+        const right = left + placed.w;
+        const bottom = placed.y + options.sheetMargin;
+        const top = bottom + placed.h;
+        const dx = Math.max(left - hole.x, 0, hole.x - right);
+        const dy = Math.max(bottom - hole.y, 0, hole.y - top);
+        const minDistance = markerRadius + partGapReq;
+        if (Math.hypot(dx, dy) < minDistance - 1e-4) {
+          issues.push(`Screw hole ${index + 1} is too close to part "${placed.part.name}"; move the part or disable screw holes.`);
+          break;
+        }
       }
     }
   }
@@ -1180,7 +1465,7 @@ export function generateCncSheetProgram(
       if (activeCutTool && options.tabWidth <= activeCutTool.diameter) issues.push(`${path.id}: holding tab width must exceed the ${number(activeCutTool.diameter)}mm cutter diameter.`);
     }
   }
-  // Hard safety guard: inter-part gap MUST be strictly greater than the larger profile bit
+  // Hard safety guard: inter-part gap MUST be at least the larger profile bit diameter
   // diameter cutting either neighbor so the outer cut can never clip or shorten an adjacent part.
   if (sheet.placed.length >= 2) {
     const profileDiaByPart = new Map<number, number>();
@@ -1234,9 +1519,9 @@ export function generateCncSheetProgram(
           isBackPanelPart(b.part) &&
           requiredGap <= exactBackGapCap &&
           dist >= requiredGap - 0.001;
-        if (!allowExactBackPair && dist <= requiredGap + 1e-6) {
+        if (!allowExactBackPair && dist < requiredGap - 0.001) {
           issues.push(
-            `Part ${i + 1} (${a.part.name}) & Part ${j + 1} (${b.part.name}): gap ${dist.toFixed(2)}mm must be strictly greater than Ø${number(requiredGap)}mm bit diameter to avoid cutting a neighbor shorter.`,
+            `Part ${i + 1} (${a.part.name}) & Part ${j + 1} (${b.part.name}): gap ${dist.toFixed(2)}mm must be at least Ø${number(requiredGap)}mm bit diameter to avoid cutting a neighbor shorter.`,
           );
         }
       }
@@ -1262,14 +1547,14 @@ export function generateCncSheetProgram(
       setup.origin.includes("top") ? setup.stockHeight : 0,
     ];
   })();
+  const requestedOrder = options.partOrder ?? cncSheetPartOrder(sheet);
+  const lastPartIdx = requestedOrder.at(-1);
+  const lastProfileId = lastPartIdx != null ? `part-${lastPartIdx + 1}-part-profile` : undefined;
   if (profile.controller === "syntec-atc") {
     // Syntec ATC: always order drill holes globally by nearest neighbor per tool,
     // while preserving printed piece-number order for outer profile cuts.
     outputPaths = optimizeSheetHolesOnly(outputPaths, setup.origin, sheetStartCursor);
   } else if (options.optimizeRapids === true) {
-    const requestedOrder = options.partOrder ?? cncSheetPartOrder(sheet);
-    const lastPartIdx = requestedOrder.at(-1);
-    const lastProfileId = lastPartIdx != null ? `part-${lastPartIdx + 1}-part-profile` : undefined;
     outputPaths = optimizeSheetPathOrder(outputPaths, setup.origin, lastProfileId, sheetStartCursor);
   } else {
     outputPaths = optimizeSheetHolesOnly(outputPaths, setup.origin, sheetStartCursor);
@@ -1277,11 +1562,12 @@ export function generateCncSheetProgram(
   const pieceNumbersByPartIndex = Object.fromEntries(
     sheet.placed.map((placed, index) => [index, Number.isFinite(placed.part.partNumber) ? placed.part.partNumber! : null]),
   );
+  const slowLastPartProfileId = options.slowLastPartCutEnabled === true ? lastProfileId : undefined;
   return renderProgram(
     sheetPart,
     profile,
     setup,
-    { ...options, pieceNumbersByPartIndex },
+    { ...options, pieceNumbersByPartIndex, slowLastPartProfileId },
     outputPaths,
     0,
     0,
@@ -1846,6 +2132,18 @@ function renderProgram(
         continue;
       }
 
+      const isSlowLastProfile = Boolean(
+        options.slowLastPartProfileId &&
+        leadPath.kind === "profile" &&
+        leadPath.id === options.slowLastPartProfileId,
+      );
+      const activeCutFeed = isSlowLastProfile
+        ? Math.max(1, isSyntec ? Math.round(tool.feedRate / 3) : Math.round((tool.feedRate / 3) * 100) / 100)
+        : tool.feedRate;
+      const activeCutFeedStr = isSlowLastProfile
+        ? (isSyntec ? String(Math.round(activeCutFeed)) : format(activeCutFeed))
+        : cutFeedStr;
+
       emitLine("");
       if (leadPath.id.startsWith("sheet-screw-hole-") && leadPath.markerDiameter != null) {
         emitLine(
@@ -1857,6 +2155,7 @@ function renderProgram(
       const leadOwnerNumber = Number(leadPath.id.match(/^part-(\d+)-/)?.[1]);
       const leadPieceNumber = leadOwnerNumber > 0 ? options.pieceNumbersByPartIndex?.[leadOwnerNumber - 1] : null;
       if (leadPieceNumber != null && Number.isFinite(leadPieceNumber)) emitLine(`(PIECE NUMBER: ${leadPieceNumber})`);
+      if (isSlowLastProfile) emitLine(`(last-part-slow-feed: F${activeCutFeedStr})`);
 
       const isSyntecDirectDrill =
         isSyntec &&
@@ -1956,11 +2255,11 @@ function renderProgram(
           if (passIdx > 0 || subIdx > 0) {
             if (needXYMove) {
               const linkZTopRel = -lastToolDepth;
-              const lLink = emitLine(`G1 X${format(startMach[0])} Y${format(startMach[1])} F${cutFeedStr}`);
+              const lLink = emitLine(`G1 X${format(startMach[0])} Y${format(startMach[1])} F${activeCutFeedStr}`);
               recordMove(lLink, {
                 kind: "cut", operationKind: path.kind, operationId: path.id,
                 toolNumber, toolDiameter: path.toolDiameter, passNumber, totalPasses,
-                to: [startSheet[0], startSheet[1], linkZTopRel], feedRate: tool.feedRate,
+                to: [startSheet[0], startSheet[1], linkZTopRel], feedRate: activeCutFeed,
               });
               lastToolX = startSheet[0];
               lastToolY = startSheet[1];
@@ -2023,7 +2322,7 @@ function renderProgram(
                 const nextMach = quadWaypoints[qIdx];
                 const qi = center[0] - prevMach[0];
                 const qj = center[1] - prevMach[1];
-                const feedSuffix = qIdx === 1 ? ` F${cutFeedStr}` : "";
+                const feedSuffix = qIdx === 1 ? ` F${activeCutFeedStr}` : "";
                 const lQuad = emitLine(
                   `G3 X${format(nextMach[0])} Y${format(nextMach[1])} I${format(qi)} J${format(qj)}${feedSuffix}`,
                 );
@@ -2041,7 +2340,7 @@ function renderProgram(
                   path.toolDiameter,
                   passNumber,
                   totalPasses,
-                  tool.feedRate,
+                  activeCutFeed,
                 );
               }
               lastToolX = startSheet[0];
@@ -2075,32 +2374,32 @@ function renderProgram(
                 });
               }
               const lHelix1 = emitLine(
-                `${motion} X${format(opposite[0])} Y${format(opposite[1])} Z${zCoord(midZTopRel)} I${format(i1)} J${format(j1)} F${cutFeedStr}`,
+                `${motion} X${format(opposite[0])} Y${format(opposite[1])} Z${zCoord(midZTopRel)} I${format(i1)} J${format(j1)} F${activeCutFeedStr}`,
               );
               emitArcSubMoves(
                 lHelix1, centerSheet, startSheet, oppositeSheet, entryZTopRel, midZTopRel,
-                sheetClockwise, path.kind, path.id, toolNumber, path.toolDiameter, passNumber, totalPasses, tool.feedRate,
+                sheetClockwise, path.kind, path.id, toolNumber, path.toolDiameter, passNumber, totalPasses, activeCutFeed,
               );
               const lHelix2 = emitLine(
                 `${motion} X${format(start[0])} Y${format(start[1])} Z${cutZ} I${format(i2)} J${format(j2)}`,
               );
               emitArcSubMoves(
                 lHelix2, centerSheet, oppositeSheet, startSheet, midZTopRel, -passDepth,
-                sheetClockwise, path.kind, path.id, toolNumber, path.toolDiameter, passNumber, totalPasses, tool.feedRate,
+                sheetClockwise, path.kind, path.id, toolNumber, path.toolDiameter, passNumber, totalPasses, activeCutFeed,
               );
               const lFlat1 = emitLine(
-                `${motion} X${format(opposite[0])} Y${format(opposite[1])} I${format(i1)} J${format(j1)} F${cutFeedStr}`,
+                `${motion} X${format(opposite[0])} Y${format(opposite[1])} I${format(i1)} J${format(j1)} F${activeCutFeedStr}`,
               );
               emitArcSubMoves(
                 lFlat1, centerSheet, startSheet, oppositeSheet, -passDepth, -passDepth,
-                sheetClockwise, path.kind, path.id, toolNumber, path.toolDiameter, passNumber, totalPasses, tool.feedRate,
+                sheetClockwise, path.kind, path.id, toolNumber, path.toolDiameter, passNumber, totalPasses, activeCutFeed,
               );
               const lFlat2 = emitLine(
-                `${motion} X${format(start[0])} Y${format(start[1])} I${format(i2)} J${format(j2)}${isSyntec ? "" : ` F${cutFeedStr}`}`,
+                `${motion} X${format(start[0])} Y${format(start[1])} I${format(i2)} J${format(j2)}${isSyntec ? "" : ` F${activeCutFeedStr}`}`,
               );
               emitArcSubMoves(
                 lFlat2, centerSheet, oppositeSheet, startSheet, -passDepth, -passDepth,
-                sheetClockwise, path.kind, path.id, toolNumber, path.toolDiameter, passNumber, totalPasses, tool.feedRate,
+                sheetClockwise, path.kind, path.id, toolNumber, path.toolDiameter, passNumber, totalPasses, activeCutFeed,
               );
             } else {
               if (Math.abs(lastToolDepth - passDepth) > 1e-5 || (passIdx === 0 && subIdx === 0)) {
@@ -2112,18 +2411,18 @@ function renderProgram(
                 });
               }
               const lArc1 = emitLine(
-                `${motion} X${format(opposite[0])} Y${format(opposite[1])} I${format(i1)} J${format(j1)} F${cutFeedStr}`,
+                `${motion} X${format(opposite[0])} Y${format(opposite[1])} I${format(i1)} J${format(j1)} F${activeCutFeedStr}`,
               );
               emitArcSubMoves(
                 lArc1, centerSheet, startSheet, oppositeSheet, -passDepth, -passDepth,
-                sheetClockwise, path.kind, path.id, toolNumber, path.toolDiameter, passNumber, totalPasses, tool.feedRate,
+                sheetClockwise, path.kind, path.id, toolNumber, path.toolDiameter, passNumber, totalPasses, activeCutFeed,
               );
               const lArc2 = emitLine(
-                `${motion} X${format(start[0])} Y${format(start[1])} I${format(i2)} J${format(j2)}${isSyntec ? "" : ` F${cutFeedStr}`}`,
+                `${motion} X${format(start[0])} Y${format(start[1])} I${format(i2)} J${format(j2)}${isSyntec ? "" : ` F${activeCutFeedStr}`}`,
               );
               emitArcSubMoves(
                 lArc2, centerSheet, oppositeSheet, startSheet, -passDepth, -passDepth,
-                sheetClockwise, path.kind, path.id, toolNumber, path.toolDiameter, passNumber, totalPasses, tool.feedRate,
+                sheetClockwise, path.kind, path.id, toolNumber, path.toolDiameter, passNumber, totalPasses, activeCutFeed,
               );
             }
             lastToolX = startSheet[0];
@@ -2154,22 +2453,22 @@ function renderProgram(
                 const frac = rampDistances[i] / rampSpan;
                 const rz = -(entryDepth + (midDepth - entryDepth) * frac);
                 const mp = xyAtOrigin(rampPts[i], setup, stockLeft, stockBottom);
-                const lr = emitLine(`G1 X${format(mp[0])} Y${format(mp[1])} Z${zCoord(rz)} F${cutFeedStr}`);
+                const lr = emitLine(`G1 X${format(mp[0])} Y${format(mp[1])} Z${zCoord(rz)} F${activeCutFeedStr}`);
                 recordMove(lr, {
                   kind: "ramp", operationKind: path.kind, operationId: path.id,
                   toolNumber, toolDiameter: path.toolDiameter, passNumber, totalPasses,
-                  to: [rampPts[i][0], rampPts[i][1], rz], feedRate: tool.feedRate,
+                  to: [rampPts[i][0], rampPts[i][1], rz], feedRate: activeCutFeed,
                 });
               }
               for (let i = rampPts.length - 2; i >= 0; i--) {
                 const frac = 1 - rampDistances[i] / rampSpan;
                 const rz = -(midDepth + (passDepth - midDepth) * frac);
                 const mp = xyAtOrigin(rampPts[i], setup, stockLeft, stockBottom);
-                const lr = emitLine(`G1 X${format(mp[0])} Y${format(mp[1])} Z${zCoord(rz)} F${cutFeedStr}`);
+                const lr = emitLine(`G1 X${format(mp[0])} Y${format(mp[1])} Z${zCoord(rz)} F${activeCutFeedStr}`);
                 recordMove(lr, {
                   kind: "ramp", operationKind: path.kind, operationId: path.id,
                   toolNumber, toolDiameter: path.toolDiameter, passNumber, totalPasses,
-                  to: [rampPts[i][0], rampPts[i][1], rz], feedRate: tool.feedRate,
+                  to: [rampPts[i][0], rampPts[i][1], rz], feedRate: activeCutFeed,
                 });
               }
               for (let index = 1; index < xy.length; index++) {
@@ -2178,18 +2477,18 @@ function renderProgram(
                 const z = -passDepth;
                 if (isSyntec || isArtcamReference || isBottomReferenced) {
                   const move = `X${artcamNumber(point[0])} Y${artcamNumber(point[1])} Z${zCoord(z)}`;
-                  const lc = emitLine(isSyntec && index > 1 ? move : `G1 ${move} F${cutFeedStr}`);
+                  const lc = emitLine(isSyntec && index > 1 ? move : `G1 ${move} F${activeCutFeedStr}`);
                   recordMove(lc, {
                     kind: "cut", operationKind: path.kind, operationId: path.id,
                     toolNumber, toolDiameter: path.toolDiameter, passNumber, totalPasses,
-                    to: [sPt[0], sPt[1], z], feedRate: tool.feedRate,
+                    to: [sPt[0], sPt[1], z], feedRate: activeCutFeed,
                   });
                 } else {
-                  const lc = emitLine(`G1 X${number(point[0])} Y${number(point[1])} Z${number(z)} F${number(tool.feedRate)}`);
+                  const lc = emitLine(`G1 X${number(point[0])} Y${number(point[1])} Z${number(z)} F${number(activeCutFeed)}`);
                   recordMove(lc, {
                     kind: "cut", operationKind: path.kind, operationId: path.id,
                     toolNumber, toolDiameter: path.toolDiameter, passNumber, totalPasses,
-                    to: [sPt[0], sPt[1], z], feedRate: tool.feedRate,
+                    to: [sPt[0], sPt[1], z], feedRate: activeCutFeed,
                   });
                 }
               }
@@ -2205,11 +2504,11 @@ function renderProgram(
                 const frac = rampDistances[i] / rampSpan;
                 const rz = -(entryDepth + (targetDepth - entryDepth) * frac);
                 const mp = xyAtOrigin(rampPts[i], setup, stockLeft, stockBottom);
-                const lr = emitLine(`G1 X${format(mp[0])} Y${format(mp[1])} Z${zCoord(rz)} F${cutFeedStr}`);
+                const lr = emitLine(`G1 X${format(mp[0])} Y${format(mp[1])} Z${zCoord(rz)} F${activeCutFeedStr}`);
                 recordMove(lr, {
                   kind: "ramp", operationKind: path.kind, operationId: path.id,
                   toolNumber, toolDiameter: path.toolDiameter, passNumber, totalPasses,
-                  to: [rampPts[i][0], rampPts[i][1], rz], feedRate: tool.feedRate,
+                  to: [rampPts[i][0], rampPts[i][1], rz], feedRate: activeCutFeed,
                 });
               }
               for (let index = rampEndIndex + 1; index < xy.length; index++) {
@@ -2221,18 +2520,18 @@ function renderProgram(
                 const z = inTab ? -Math.max(0, passDepth - options.tabThickness) : -passDepth;
                 if (isSyntec || isArtcamReference || isBottomReferenced) {
                   const move = `X${artcamNumber(point[0])} Y${artcamNumber(point[1])} Z${zCoord(z)}`;
-                  const lc = emitLine(isSyntec && index > rampEndIndex + 1 ? move : `G1 ${move} F${cutFeedStr}`);
+                  const lc = emitLine(isSyntec && index > rampEndIndex + 1 ? move : `G1 ${move} F${activeCutFeedStr}`);
                   recordMove(lc, {
                     kind: "cut", operationKind: path.kind, operationId: path.id,
                     toolNumber, toolDiameter: path.toolDiameter, passNumber, totalPasses,
-                    to: [sPt[0], sPt[1], z], feedRate: tool.feedRate,
+                    to: [sPt[0], sPt[1], z], feedRate: activeCutFeed,
                   });
                 } else {
-                  const lc = emitLine(`G1 X${number(point[0])} Y${number(point[1])} Z${number(z)} F${number(tool.feedRate)}`);
+                  const lc = emitLine(`G1 X${number(point[0])} Y${number(point[1])} Z${number(z)} F${number(activeCutFeed)}`);
                   recordMove(lc, {
                     kind: "cut", operationKind: path.kind, operationId: path.id,
                     toolNumber, toolDiameter: path.toolDiameter, passNumber, totalPasses,
-                    to: [sPt[0], sPt[1], z], feedRate: tool.feedRate,
+                    to: [sPt[0], sPt[1], z], feedRate: activeCutFeed,
                   });
                 }
               }
@@ -2242,11 +2541,11 @@ function renderProgram(
                 const inTab = useTabs && tabCenters.some((center) => Math.abs(midpoint - center) <= options.tabWidth / 2 + 1e-8);
                 const z = inTab ? -Math.max(0, passDepth - options.tabThickness) : -passDepth;
                 const mp = xyAtOrigin(rampPts[i], setup, stockLeft, stockBottom);
-                const lc = emitLine(`G1 X${format(mp[0])} Y${format(mp[1])} Z${zCoord(z)} F${cutFeedStr}`);
+                const lc = emitLine(`G1 X${format(mp[0])} Y${format(mp[1])} Z${zCoord(z)} F${activeCutFeedStr}`);
                 recordMove(lc, {
                   kind: "cut", operationKind: path.kind, operationId: path.id,
                   toolNumber, toolDiameter: path.toolDiameter, passNumber, totalPasses,
-                  to: [rampPts[i][0], rampPts[i][1], z], feedRate: tool.feedRate,
+                  to: [rampPts[i][0], rampPts[i][1], z], feedRate: activeCutFeed,
                 });
               }
               const endPt = rampPts[rampPts.length - 1] ?? sheetPassPts[sheetPassPts.length - 1];
@@ -2288,29 +2587,29 @@ function renderProgram(
               if (yChanged) parts.push(`Y${artcamNumber(point[1])}`);
               if (zChanged) parts.push(`Z${zCoord(z)}`);
               const body = parts.length ? parts.join(" ") : `X${artcamNumber(point[0])} Y${artcamNumber(point[1])}`;
-              const lc = emitLine(index === 1 ? `G1 ${body} F${cutFeedStr}` : ` ${body}`);
+              const lc = emitLine(index === 1 ? `G1 ${body} F${activeCutFeedStr}` : ` ${body}`);
               recordMove(lc, {
                 kind: "cut", operationKind: path.kind, operationId: path.id,
                 toolNumber, toolDiameter: path.toolDiameter, passNumber, totalPasses,
-                to: [sPt[0], sPt[1], z], feedRate: tool.feedRate,
+                to: [sPt[0], sPt[1], z], feedRate: activeCutFeed,
               });
               modalMoveX = point[0];
               modalMoveY = point[1];
               modalMoveZ = z;
             } else if (isSyntec || isArtcamReference || isBottomReferenced) {
               const move = `X${artcamNumber(point[0])} Y${artcamNumber(point[1])} Z${zCoord(z)}`;
-              const lc = emitLine(isSyntec && index > 1 ? move : `G1 ${move} F${cutFeedStr}`);
+              const lc = emitLine(isSyntec && index > 1 ? move : `G1 ${move} F${activeCutFeedStr}`);
               recordMove(lc, {
                 kind: "cut", operationKind: path.kind, operationId: path.id,
                 toolNumber, toolDiameter: path.toolDiameter, passNumber, totalPasses,
-                to: [sPt[0], sPt[1], z], feedRate: tool.feedRate,
+                to: [sPt[0], sPt[1], z], feedRate: activeCutFeed,
               });
             } else {
-              const lc = emitLine(`G1 X${number(point[0])} Y${number(point[1])} Z${number(z)} F${number(tool.feedRate)}`);
+              const lc = emitLine(`G1 X${number(point[0])} Y${number(point[1])} Z${number(z)} F${number(activeCutFeed)}`);
               recordMove(lc, {
                 kind: "cut", operationKind: path.kind, operationId: path.id,
                 toolNumber, toolDiameter: path.toolDiameter, passNumber, totalPasses,
-                to: [sPt[0], sPt[1], z], feedRate: tool.feedRate,
+                to: [sPt[0], sPt[1], z], feedRate: activeCutFeed,
               });
             }
           }

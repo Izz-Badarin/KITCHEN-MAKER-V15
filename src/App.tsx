@@ -91,7 +91,7 @@ import {
   type ViewGroupFilter,
 } from "./lib/cabinetGroups";
 import { applyMethodWorkshopSettings, defaultManufacturingMethods, extractMethodFromCabinet, IZZAT_METHOD_ID, migrateRoomConfig } from "./lib/polyboard";
-import { BUILTIN_MACHINE_PRESETS, SYNTEC_E60_VERIFIED_MACHINE_ID } from "./lib/atcTools";
+import { BUILTIN_MACHINE_PRESETS, SYNTEC_E60_VERIFIED_MACHINE_ID, isQarnawiProfile } from "./lib/atcTools";
 import { DEFAULT_MACHINE_PROFILE_ID } from "./lib/defaults";
 import {
   allParts,
@@ -188,13 +188,14 @@ import { BomTab } from "./tabs/BomTab";
 import { PlanTab } from "./tabs/PlanTab";
 import { RoomPlannerTab } from "./tabs/RoomPlannerTab";
 import { ShopFloorTab } from "./tabs/ShopFloorTab";
+import { ClampHolesTab } from "./tabs/ClampHolesTab";
 import { findRoomPlacement } from "./lib/roomPlanner";
 
-type LegacyTabId = "project" | "edit" | "assembly" | "miter" | "view3d" | "view2d" | "plan" | "room3d" | "cut" | "nest" | "bom" | "shop" | "drill" | "cnc" | "dxf" | "settings";
+type LegacyTabId = "project" | "edit" | "assembly" | "miter" | "view3d" | "view2d" | "plan" | "room3d" | "cut" | "nest" | "clamps" | "bom" | "shop" | "drill" | "cnc" | "dxf" | "settings";
 type StageId = "design" | "layout" | "nest" | "cam";
 type DesignView = "studio" | "assembly" | "miter" | "project" | "settings";
 type LayoutView = "view3d" | "view2d" | "plan" | "room3d";
-type NestView = "cut" | "nest" | "bom" | "shop";
+type NestView = "cut" | "nest" | "clamps" | "bom" | "shop";
 type CamView = "drill" | "cnc" | "dxf";
 
 const EMPTY_PANELS: PanelItem[] = [];
@@ -1533,7 +1534,7 @@ export default function App() {
     } else if (target === "view3d" || target === "view2d" || target === "plan" || target === "room3d") {
       setStage("layout");
       setLayoutView(target);
-    } else if (target === "cut" || target === "nest" || target === "bom" || target === "shop") {
+    } else if (target === "cut" || target === "nest" || target === "clamps" || target === "bom" || target === "shop") {
       setStage("nest");
       setNestView(target);
     } else {
@@ -3836,6 +3837,19 @@ export default function App() {
                   </button>
                 );
               })}
+              {stage === "nest" && isQarnawiProfile(settings.machineProfiles?.find((mp) => mp.id === settings.activeMachineProfileId) ?? settings.machineProfiles?.[0]) && (
+                <button
+                  id="app-doc-clamps"
+                  data-stage="nest"
+                  type="button"
+                  aria-current={nestView === "clamps" ? "page" : undefined}
+                  onClick={() => navigateToLegacyTab("clamps")}
+                  className={`cad-doctab !py-0.5 ${nestView === "clamps" ? "active" : ""}`}
+                >
+                  <Crosshair size={12} />
+                  <span>Clamp Holes</span>
+                </button>
+              )}
             </div>
           </div>
 
@@ -3928,21 +3942,35 @@ export default function App() {
           </div>
         </nav>
 
-        {/* BAND 3: 4-Step Production Pipeline Strip (Design & Room → Cut List → Sheet Nesting → CNC Output) */}
+        {/* BAND 3: Production Pipeline Strip (adds Step 4 Clamp Holes for Mohammad profile) */}
         {(() => {
-          const pipelineSteps: Array<{ num: number; label: string; target: LegacyTabId }> = [
-            { num: 1, label: "Design & Room", target: "room3d" },
-            { num: 2, label: "Cut List", target: "cut" },
-            { num: 3, label: "Sheet Nesting", target: "nest" },
-            { num: 4, label: "CNC Output", target: "cnc" },
-          ];
+          const activeMachineProfile =
+            settings.machineProfiles?.find((mp) => mp.id === settings.activeMachineProfileId) ??
+            settings.machineProfiles?.[0];
+          const isQarnawiActive = isQarnawiProfile(activeMachineProfile);
+          const pipelineSteps: Array<{ num: number; label: string; target: LegacyTabId }> = isQarnawiActive
+            ? [
+                { num: 1, label: "Design & Room", target: "room3d" },
+                { num: 2, label: "Cut List", target: "cut" },
+                { num: 3, label: "Sheet Nesting", target: "nest" },
+                { num: 4, label: "Clamp Holes", target: "clamps" },
+                { num: 5, label: "CNC Output", target: "cnc" },
+              ]
+            : [
+                { num: 1, label: "Design & Room", target: "room3d" },
+                { num: 2, label: "Cut List", target: "cut" },
+                { num: 3, label: "Sheet Nesting", target: "nest" },
+                { num: 4, label: "CNC Output", target: "cnc" },
+              ];
           const activeNum =
             stage === "cam"
-              ? 4
+              ? isQarnawiActive ? 5 : 4
               : stage === "nest"
-                ? nestView === "nest" || nestView === "bom" || nestView === "shop"
-                  ? 3
-                  : 2
+                ? nestView === "clamps"
+                  ? isQarnawiActive ? 4 : 3
+                  : nestView === "nest" || nestView === "bom" || nestView === "shop"
+                    ? 3
+                    : 2
                 : 1;
           const nextStep = pipelineSteps.find((s) => s.num === activeNum + 1) ?? null;
           return (
@@ -4520,6 +4548,17 @@ export default function App() {
                 setNestView("cut");
               }}
               jumpTarget={nestingJumpTarget}
+            />
+          )}
+
+          {stage === "nest" && nestView === "clamps" && (
+            <ClampHolesTab
+              settings={settings}
+              setSettings={setSettingsState}
+              manualSheetPlacements={manualSheetPlacements}
+              savedNestingScope={userLsKey}
+              onGoToNesting={() => navigateToLegacyTab("nest")}
+              onGoToCnc={() => navigateToLegacyTab("cnc")}
             />
           )}
 

@@ -1385,6 +1385,7 @@ export const DEFAULT_SETTINGS: Settings = {
   qarnawiSpareKick115Fill: true,
   clampHoles: true,
   qarnawiBottomClampHolesEnabled: false,
+  slowLastPartCutEnabled: false,
   plyMaterials: defaultPlyMaterials(),
   defaultPlyId: DEFAULT_PLY_ID,
 

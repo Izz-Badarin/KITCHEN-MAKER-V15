@@ -182,6 +182,9 @@ export function CncRightInspector({
   qarnawiBottomClampHolesEnabled = false,
   onChangeQarnawiBottomClampHolesEnabled,
   qarnawiBottomClampStatus = null,
+  slowLastPartCutEnabled = false,
+  onChangeSlowLastPartCutEnabled,
+  slowLastPartStatus = null,
   onSaveTabSettings,
   // Export props
   clampAxis,
@@ -321,6 +324,9 @@ export function CncRightInspector({
   qarnawiBottomClampHolesEnabled?: boolean;
   onChangeQarnawiBottomClampHolesEnabled?: (v: boolean) => void;
   qarnawiBottomClampStatus?: { tone: "ok" | "warn"; text: string } | null;
+  slowLastPartCutEnabled?: boolean;
+  onChangeSlowLastPartCutEnabled?: (v: boolean) => void;
+  slowLastPartStatus?: string | null;
   onSaveTabSettings: () => void;
   clampAxis: "X" | "Y";
   program: string;
@@ -1570,6 +1576,27 @@ export function CncRightInspector({
                     <input type="checkbox" className="chk !h-3.5 !w-3.5" checked={optimizeRapids} disabled={postController === "syntec-atc"} onChange={(e) => onChangeOptimizeRapids(e.target.checked)} />
                     <span>Optimize rapid travel path</span>
                   </label>
+                  {onChangeSlowLastPartCutEnabled && (
+                    <div className="space-y-1">
+                      <label className="flex items-start gap-2 text-[11px] text-ink-200 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          className="chk mt-0.5 !h-3.5 !w-3.5"
+                          checked={slowLastPartCutEnabled}
+                          onChange={(e) => onChangeSlowLastPartCutEnabled(e.target.checked)}
+                        />
+                        <span className="inline-flex items-center gap-1 leading-snug">
+                          Slow last-part cut (1/3 feed)
+                          <InfoTip text="Cuts the entire outer profile (all passes & ramps) of the last-cut part at 1/3 XY cutting feed rate using the same bit. Plunge rate stays unchanged." />
+                        </span>
+                      </label>
+                      {slowLastPartCutEnabled && slowLastPartStatus && (
+                        <p className="pl-5 text-[10.5px] leading-snug text-emerald-700 dark:text-emerald-300">
+                          {slowLastPartStatus}
+                        </p>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -1586,8 +1613,8 @@ export function CncRightInspector({
                           onChange={(e) => onChangeQarnawiBottomClampHolesEnabled(e.target.checked)}
                         />
                         <span className="inline-flex items-center gap-1 leading-snug">
-                          Bottom clamp holes for last-cut part (Ø10mm marker · Ø4mm × 5mm T2)
-                          <InfoTip text="Shows Ø10mm clamp marker circles in free margin below the last-cut part and runs only a direct vertical Ø4mm × 5mm plunge on T2 first (no Ø10 clear, no pause)." />
+                          Bottom clamp holes for last-cut part (Ø10mm marker · Ø4mm T2)
+                          <InfoTip text="Shows Ø10mm clamp marker circles ≥5mm clear of all parts below the last-cut part and runs only a direct vertical Ø4mm plunge on T2 first (2mm depth on veneer back >2mm, 5mm on Polyboard/MDF; no Ø10 clear, no pause)." />
                         </span>
                       </label>
                       {qarnawiBottomClampHolesEnabled && qarnawiBottomClampStatus && (

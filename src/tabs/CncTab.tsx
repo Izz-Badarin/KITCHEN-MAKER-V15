@@ -62,7 +62,7 @@ import {
   type SizeOverrides,
   type SkipNestOverrides,
 } from "../lib/model";
-import { applyManualPlacementsToGroups, auditSheetPlacementsDetailed, canonicalNestableParts, effectiveRotDeg, ensureSheetBitMeta, findPullInsidePosition, isCncPlacementLocked, isSpareToeKickPart, measureSheetMinPartGapMm, nestingPartsSig, nestingSettingsSig, primeNestCache, resolveSheetCutParams, roundMm2, runNesting, snapFreePlacementPosition, solveManualMoveWithPush, type NestGroup, type NestRunProgress, type PushedNeighborMove, type RotDeg, type Sheet, type SheetPlacementAudit } from "../lib/nesting";
+import { applyManualPlacementsToGroups, auditSheetPlacementsDetailed, autoSpaceSheetPlacements, canonicalNestableParts, effectiveRotDeg, ensureSheetBitMeta, findPullInsidePosition, isCncPlacementLocked, isSpareToeKickPart, measureSheetMinPartGapMm, nestingPartsSig, nestingSettingsSig, primeNestCache, resolveSheetCutParams, roundMm2, runNesting, snapFreePlacementPosition, solveManualMoveWithPush, type NestGroup, type NestRunProgress, type PushedNeighborMove, type RotDeg, type Sheet, type SheetPlacementAudit } from "../lib/nesting";
 import { buildDrawerGrooveFixPatch } from "../lib/drawerGrooveOrientation";
 import { buildQarnawiCncArchivePath, countSheetsByMaterial, isQarnawiMethod } from "../lib/qarnawiZipLayout";
 import { buildPartTransformPlacement, buildResetSheetMirrorPatch, buildSheetMirrorPatch } from "../lib/sheetMirror";
@@ -88,7 +88,7 @@ import { CutStatusSummaryPanel } from "../components/CutStatusSummaryPanel";
 import { PreCncMeasurementModal } from "../components/PreCncMeasurementModal";
 import NestWorker from "../lib/nesting.worker?worker&inline";
 import {
-  buildQarnawiBottomClampHoles,
+  QARNAWI_CLAMP_MIN_CENTER_OFFSET,
   cncProgramExtension,
   cncSheetClampHoleLocations,
   cncSheetDefaultStartNodes,
@@ -96,6 +96,8 @@ import {
   findQarnawiClampPilotTool,
   generateCncSheetProgram,
   generateCncSheetToolpaths,
+  resolveQarnawiSheetClampHoles,
+  type CncSheetScrewHoleSpec,
   type CncSimMove,
 } from "../lib/gcode";
 import {
@@ -103,8 +105,8 @@ import {
   ATC_CLAMP_HOLE_DIAMETER,
   BUILTIN_MACHINE_PRESETS,
   MIN_CNC_PLUNGE_RATE,
-  QARNAWI_CLAMP_PILOT_DEPTH,
   QARNAWI_CLAMP_PILOT_DIAMETER,
+  qarnawiClampPilotDepthForMaterial,
   minFeedRateForTool,
   applyJobToolingToProfile,
   buildAtcPhaseSummary,
@@ -1484,7 +1486,14 @@ export function CncTab({
   const sheetOrderKey = placedSheet ? `${groupKey}::${placedSheet.index}` : "";
   const isQarnawiMode = isQarnawiProfile(effectiveBaseProfile);
   const qarnawiBottomClampHolesEnabled = Boolean(settings.qarnawiBottomClampHolesEnabled);
-  const isQarnawiBottomClampMode = isQarnawiMode && qarnawiBottomClampHolesEnabled;
+  const slowLastPartCutEnabled = Boolean(settings.slowLastPartCutEnabled);
+  const manualClampHolesForSheet = sheetOrderKey
+    ? settings.qarnawiManualClampHolesBySheet?.[sheetOrderKey]
+    : undefined;
+  const hasManualClampHoles = Array.isArray(manualClampHolesForSheet);
+  const isQarnawiBottomClampMode =
+    isQarnawiMode &&
+    (qarnawiBottomClampHolesEnabled || (hasManualClampHoles && manualClampHolesForSheet.length > 0));
   const qarnawiPilotTool = useMemo(
     () => (isQarnawiMode ? findQarnawiClampPilotTool(effectiveBaseProfile) : undefined),
     [isQarnawiMode, effectiveBaseProfile],
@@ -1498,15 +1507,27 @@ export function CncTab({
     ? partOrderBySheet[sheetOrderKey] ?? baseDefaultPartOrder
     : [];
 
-  const screwHoles = useMemo(() => {
+  const [clampAddMode, setClampAddMode] = useState(false);
+  const [editHolesMode, setEditHolesMode] = useState(false);
+
+  useEffect(() => {
+    if (!isQarnawiMode) {
+      setClampAddMode(false);
+      setEditHolesMode(false);
+    }
+  }, [isQarnawiMode, sheetOrderKey]);
+
+  const screwHoles: CncSheetScrewHoleSpec[] = useMemo(() => {
     if (!placedSheet) return [];
     if (isQarnawiBottomClampMode) {
-      return buildQarnawiBottomClampHoles(
+      return resolveQarnawiSheetClampHoles(
         placedSheet,
         effectiveBaseProfile,
         margin,
         basePartOrderForClamp,
         Math.max(5, activeSheetCutParams.gapMm),
+        manualClampHolesForSheet,
+        { autoEnabled: qarnawiBottomClampHolesEnabled },
       );
     }
     if (screwHolesEnabled && screwHoleToolNumber > 0) {
@@ -1529,8 +1550,10 @@ export function CncTab({
   }, [
     placedSheet,
     isQarnawiBottomClampMode,
+    qarnawiBottomClampHolesEnabled,
     effectiveBaseProfile,
     basePartOrderForClamp,
+    manualClampHolesForSheet,
     screwHolesEnabled,
     screwHoleToolNumber,
     margin,
@@ -1539,6 +1562,70 @@ export function CncTab({
     clampAxis,
     screwHoleDepth,
   ]);
+
+  const commitManualClampHoles = useCallback(
+    (nextList: Array<{ x: number; y: number; side?: "bottom" | "left" }> | null) => {
+      if (!sheetOrderKey) return;
+      const curMap = settings.qarnawiManualClampHolesBySheet ?? {};
+      const nextMap = { ...curMap };
+      if (nextList === null) {
+        delete nextMap[sheetOrderKey];
+      } else {
+        nextMap[sheetOrderKey] = nextList.map((h) => ({
+          x: roundMm2(h.x),
+          y: roundMm2(h.y),
+          ...(h.side ? { side: h.side } : {}),
+        }));
+      }
+      setSettings({ ...settings, qarnawiManualClampHolesBySheet: nextMap });
+    },
+    [sheetOrderKey, settings, setSettings],
+  );
+
+  const handleMoveClampHole = useCallback(
+    (holeIndex: number, x: number, y: number) => {
+      if (!placedSheet || !isQarnawiMode) return;
+      const edgePad = ATC_CLAMP_HOLE_DIAMETER / 2;
+      const cx = roundMm2(Math.max(edgePad, Math.min(placedSheet.sheetW - edgePad, x)));
+      const cy = roundMm2(Math.max(edgePad, Math.min(placedSheet.sheetH - edgePad, y)));
+      const baseList = screwHoles.map((h) => ({ x: h.x, y: h.y, side: h.side }));
+      if (holeIndex < 0 || holeIndex >= baseList.length) return;
+      baseList[holeIndex] = { ...baseList[holeIndex], x: cx, y: cy };
+      commitManualClampHoles(baseList);
+    },
+    [placedSheet, isQarnawiMode, screwHoles, commitManualClampHoles],
+  );
+
+  const handleAddClampHole = useCallback(
+    (x: number, y: number) => {
+      if (!placedSheet || !isQarnawiMode) return;
+      const edgePad = ATC_CLAMP_HOLE_DIAMETER / 2;
+      const cx = roundMm2(Math.max(edgePad, Math.min(placedSheet.sheetW - edgePad, x)));
+      const cy = roundMm2(Math.max(edgePad, Math.min(placedSheet.sheetH - edgePad, y)));
+      const baseList = screwHoles.map((h) => ({ x: h.x, y: h.y, side: h.side }));
+      const inferredSide: "bottom" | "left" = cx <= cy ? "left" : "bottom";
+      baseList.push({ x: cx, y: cy, side: inferredSide });
+      commitManualClampHoles(baseList);
+      setClampAddMode(false);
+    },
+    [placedSheet, isQarnawiMode, screwHoles, commitManualClampHoles],
+  );
+
+  const handleDeleteClampHole = useCallback(
+    (holeIndex: number) => {
+      if (!isQarnawiMode) return;
+      const baseList = screwHoles.map((h) => ({ x: h.x, y: h.y, side: h.side }));
+      if (holeIndex < 0 || holeIndex >= baseList.length) return;
+      baseList.splice(holeIndex, 1);
+      commitManualClampHoles(baseList);
+    },
+    [isQarnawiMode, screwHoles, commitManualClampHoles],
+  );
+
+  const handleResetClampHoles = useCallback(() => {
+    commitManualClampHoles(null);
+    setClampAddMode(false);
+  }, [commitManualClampHoles]);
 
   const defaultPartOrder = useMemo(
     () =>
@@ -1555,29 +1642,67 @@ export function CncTab({
 
   const qarnawiBottomClampStatus = useMemo(() => {
     if (!isQarnawiBottomClampMode || !placedSheet) return null;
+    const pilotDepth = qarnawiClampPilotDepthForMaterial(placedSheet.material);
     if (!qarnawiPilotTool) {
       return {
         tone: "warn" as const,
-        text: `Enable T2 Ø${QARNAWI_CLAMP_PILOT_DIAMETER}mm in the tool rack to emit ${QARNAWI_CLAMP_PILOT_DEPTH}mm clamp pilot plunges.`,
+        text: `Enable T2 Ø${QARNAWI_CLAMP_PILOT_DIAMETER}mm in the tool rack to emit ${pilotDepth}mm clamp pilot plunges.`,
       };
     }
-    if (placedSheet.thickness <= QARNAWI_CLAMP_PILOT_DEPTH) {
+    if (placedSheet.thickness <= pilotDepth) {
       return {
         tone: "warn" as const,
-        text: `Sheet thickness (${placedSheet.thickness}mm) must exceed ${QARNAWI_CLAMP_PILOT_DEPTH}mm pilot depth.`,
+        text: `Sheet thickness (${placedSheet.thickness}mm) must exceed ${pilotDepth}mm pilot depth.`,
       };
     }
     if (screwHoles.length === 0) {
       return {
         tone: "warn" as const,
-        text: "No free margin below the last-cut part on this sheet; no clamp pilot holes added.",
+        text: hasManualClampHoles
+          ? "Manual clamp override: 0 holes on this sheet. Click + Clamp Hole to add or Reset Clamps."
+          : `No free margin (≥${QARNAWI_CLAMP_MIN_CENTER_OFFSET}mm center offset from parts) directly below or left of the last-cut part on this sheet; no clamp pilot holes added.`,
       };
     }
+    const closeWarnings = screwHoles.filter((h) => h.warnCloseMm !== undefined);
+    if (closeWarnings.length > 0) {
+      const closestMm = Math.min(...closeWarnings.map((h) => h.warnCloseMm!));
+      return {
+        tone: "warn" as const,
+        text: `${screwHoles.length} clamp hole${screwHoles.length === 1 ? "" : "s"} (MANUAL) · ⚠ ${closeWarnings.length} closer than ${QARNAWI_CLAMP_MIN_CENTER_OFFSET}mm center offset (closest ${closestMm.toFixed(1)}mm — override allowed) · T${qarnawiPilotTool.toolNumber} Ø${QARNAWI_CLAMP_PILOT_DIAMETER}mm × ${pilotDepth}mm.`,
+      };
+    }
+    const lastIdxCandidate =
+      basePartOrderForClamp.length > 0
+        ? basePartOrderForClamp[basePartOrderForClamp.length - 1]
+        : placedSheet.placed.length - 1;
+    const lastIdx =
+      Number.isInteger(lastIdxCandidate) && lastIdxCandidate >= 0 && lastIdxCandidate < placedSheet.placed.length
+        ? lastIdxCandidate
+        : placedSheet.placed.length - 1;
+    const lastPlaced = placedSheet.placed[lastIdx];
+    const markerRadius = ATC_CLAMP_HOLE_DIAMETER / 2;
+    const isLeftSide = screwHoles.some((h) => h.side === "left");
+    const clearanceNote = (() => {
+      if (!lastPlaced || hasManualClampHoles) return "";
+      if (isLeftSide) {
+        const sampleX = screwHoles[0].x;
+        const fromEdgeMm = Math.max(0, Math.round(sampleX - markerRadius));
+        const fromPartMm = Math.max(0, Math.round(lastPlaced.x + margin - (sampleX + markerRadius)));
+        return ` · ${fromPartMm}mm from part / ${fromEdgeMm}mm from left edge`;
+      }
+      const sampleY = screwHoles[0].y;
+      const fromEdgeMm = Math.max(0, Math.round(sampleY - markerRadius));
+      const fromPartMm = Math.max(0, Math.round(lastPlaced.y + margin - (sampleY + markerRadius)));
+      return ` · ${fromPartMm}mm from part / ${fromEdgeMm}mm from bottom edge`;
+    })();
+    const manualTag = hasManualClampHoles ? " (MANUAL)" : "";
     return {
       tone: "ok" as const,
-      text: `${screwHoles.length} clamp holes below last-cut part · Ø${ATC_CLAMP_HOLE_DIAMETER}mm marker · T${qarnawiPilotTool.toolNumber} Ø${QARNAWI_CLAMP_PILOT_DIAMETER}mm × ${QARNAWI_CLAMP_PILOT_DEPTH}mm plunge first (no pause).`,
+      text: isLeftSide
+        ? `${screwHoles.length} clamp holes${manualTag} centered left of last-cut part (≥${QARNAWI_CLAMP_MIN_CENTER_OFFSET}mm ctr, start cut snapped near holes)${clearanceNote} · Ø${ATC_CLAMP_HOLE_DIAMETER}mm marker · T${qarnawiPilotTool.toolNumber} Ø${QARNAWI_CLAMP_PILOT_DIAMETER}mm × ${pilotDepth}mm plunge first (no pause).`
+        : `${screwHoles.length} clamp holes${manualTag} centered below last-cut part (≥${QARNAWI_CLAMP_MIN_CENTER_OFFSET}mm ctr)${clearanceNote} · Ø${ATC_CLAMP_HOLE_DIAMETER}mm marker · T${qarnawiPilotTool.toolNumber} Ø${QARNAWI_CLAMP_PILOT_DIAMETER}mm × ${pilotDepth}mm plunge first (no pause).`,
     };
-  }, [isQarnawiBottomClampMode, placedSheet, qarnawiPilotTool, screwHoles.length]);
+  }, [isQarnawiBottomClampMode, placedSheet, qarnawiPilotTool, screwHoles, basePartOrderForClamp, margin, hasManualClampHoles]);
 
   const handleDeleteSpareKick = useCallback(
     (partIndex: number) => {
@@ -1851,8 +1976,8 @@ export function CncTab({
   const cutSequenceByPart = useMemo(() => new Map(partOrder.map((idx, order) => [idx, order + 1])), [partOrder]);
 
   const defaultStartNodes = useMemo(
-    () => (placedSheet && profile ? cncSheetDefaultStartNodes(placedSheet, profile, margin, partOrder) : {}),
-    [placedSheet, profile, margin, partOrder],
+    () => (placedSheet && profile ? cncSheetDefaultStartNodes(placedSheet, profile, margin, partOrder, screwHoles) : {}),
+    [placedSheet, profile, margin, partOrder, screwHoles],
   );
   const startNodesByPart = useMemo(
     () =>
@@ -1997,6 +2122,7 @@ export function CncTab({
     machineHomeY,
     machineParkZ,
     toolOverrides: jobToolOverrides,
+    slowLastPartCutEnabled,
   };
 
   const generatedSheetCnc = useMemo(() => {
@@ -3172,14 +3298,20 @@ export function CncTab({
           : configuredProfile;
         const candBaseOrder = cncSheetPartOrder(cand, [], margin);
         const candPartOrderForClamp = partOrderBySheet[`${grp.key}::${s.index}`] ?? candBaseOrder;
-        const candIsQarnawiPilot = isQarnawiProfile(sProfile) && qarnawiBottomClampHolesEnabled;
+        const candSheetKey = `${grp.key}::${s.index}`;
+        const candManualHoles = settings.qarnawiManualClampHolesBySheet?.[candSheetKey];
+        const candIsQarnawiPilot =
+          isQarnawiProfile(sProfile) &&
+          (qarnawiBottomClampHolesEnabled || (Array.isArray(candManualHoles) && candManualHoles.length > 0));
         const candScrewHoles = candIsQarnawiPilot
-          ? buildQarnawiBottomClampHoles(
+          ? resolveQarnawiSheetClampHoles(
               cand,
               sProfile,
               margin,
               candPartOrderForClamp,
               Math.max(5, sCutParams.gapMm),
+              candManualHoles,
+              { autoEnabled: qarnawiBottomClampHolesEnabled },
             )
           : screwHolesEnabled && screwHoleToolNumber > 0
             ? cncSheetClampHoleLocations(cand, margin, ATC_CLAMP_HOLE_DIAMETER, Math.max(5, sCutParams.gapMm), origin, grpClampAxis).map(([x, y]) => ({
@@ -3194,7 +3326,7 @@ export function CncTab({
           ? candBaseOrder
           : cncSheetPartOrder(cand, candScrewHoles.map((h) => [h.x, h.y]), margin);
         const candPartOrder = partOrderBySheet[`${grp.key}::${s.index}`] ?? candDefaultOrder;
-        const candDefaultStarts = sProfile ? cncSheetDefaultStartNodes(cand, sProfile, margin, candPartOrder) : {};
+        const candDefaultStarts = sProfile ? cncSheetDefaultStartNodes(cand, sProfile, margin, candPartOrder, candScrewHoles) : {};
         const candStartNodes = Object.fromEntries(
           cand.placed.map((placed, idx) => [
             idx,
@@ -4073,7 +4205,7 @@ export function CncTab({
                           const minGapMm = measureSheetMinPartGapMm(activeSheet.placed);
                           const cutDiaMm = resolvedTooling.cutTool?.diameter ?? activeSheetCutParams.bitMm;
                           if (minGapMm === null) return null;
-                          const gapSafe = minGapMm > cutDiaMm + 1e-6;
+                          const gapSafe = minGapMm >= cutDiaMm - 0.001;
                           return (
                             <span
                               className={`inline-flex items-center gap-1 text-[10px] font-mono px-1.5 py-0.5 rounded border whitespace-nowrap ${
@@ -4083,11 +4215,11 @@ export function CncTab({
                               }`}
                               title={
                                 gapSafe
-                                  ? `Minimum gap between parts (${minGapMm.toFixed(2)}mm) strictly exceeds Ø${cutDiaMm}mm bit diameter.`
-                                  : `UNSAFE: Minimum gap (${minGapMm.toFixed(2)}mm) must be strictly greater than Ø${cutDiaMm}mm bit diameter so no neighbor part is cut shorter.`
+                                  ? `Minimum gap between parts (${minGapMm.toFixed(2)}mm) meets or exceeds Ø${cutDiaMm}mm bit diameter.`
+                                  : `UNSAFE: Minimum gap (${minGapMm.toFixed(2)}mm) must be at least Ø${cutDiaMm}mm bit diameter so no neighbor part is cut shorter.`
                               }
                             >
-                              Gap {minGapMm.toFixed(2)}mm {gapSafe ? ">" : "≤"} Ø{cutDiaMm}mm
+                              Gap {minGapMm.toFixed(2)}mm {gapSafe ? "≥" : "<"} Ø{cutDiaMm}mm
                             </span>
                           );
                         })()}
@@ -4248,8 +4380,59 @@ export function CncTab({
                     type="button"
                     className="rounded-[3px] border border-amber-600/40 bg-white/80 dark:bg-black/30 px-1.5 py-0.5 font-semibold hover:bg-white"
                     onClick={() => {
-                      const fixed = gapForCutBit(resolvedTooling.cutTool!.diameter);
-                      setSettings({ ...settings, bitDiameter: resolvedTooling.cutTool!.diameter, partClearance: fixed });
+                      const targetBit = resolvedTooling.cutTool!.diameter;
+                      const fixed = gapForCutBit(targetBit);
+                      if (placedSheet && setManualSheetPlacements && !activeSheetIsFrozen) {
+                        const lockedSet = new Set<number>();
+                        placedSheet.placed.forEach((p, idx) => {
+                          if (isCncPlacementLocked(cncState.lockedPlacements, partCanonicalKey(p.part), p.instanceKey)) {
+                            lockedSet.add(idx);
+                          }
+                        });
+                        const res = autoSpaceSheetPlacements(placedSheet, {
+                          baseMargin: margin,
+                          clearance: fixed,
+                          bitDiameter: targetBit,
+                          origin,
+                          clampAxis,
+                          lockedIndices: lockedSet,
+                          enforceSheetBounds: true,
+                        });
+                        pushUndo();
+                        setSettings({ ...settings, bitDiameter: targetBit, partClearance: fixed });
+                        const manualPatch: ManualSheetPlacementMap = {};
+                        for (const idx of res.movedIndices) {
+                          const p = res.placed[idx];
+                          if (!p?.instanceKey) continue;
+                          manualPatch[p.instanceKey] = {
+                            sheetIndex: placedSheet.index,
+                            x: roundMm2(p.x),
+                            y: roundMm2(p.y),
+                            rotated: p.rotated,
+                            rotDeg: effectiveRotDeg(p),
+                            ...(p.mirrorX ? { mirrorX: true } : {}),
+                            ...(p.mirrorY ? { mirrorY: true } : {}),
+                          };
+                        }
+                        if (Object.keys(manualPatch).length > 0) {
+                          setManualSheetPlacements((prev) => ({ ...prev, ...manualPatch }));
+                        }
+                        const measuredAfter = measureSheetMinPartGapMm(res.placed);
+                        const achieved = res.allClear && (measuredAfter === null || measuredAfter >= targetBit - 0.001);
+                        if (achieved) {
+                          emitToast(
+                            `Sheet auto-spaced to ${fixed.toFixed(2)}mm (${res.movedCount} part${res.movedCount === 1 ? "" : "s"} adjusted).`,
+                            "ok",
+                          );
+                        } else {
+                          emitToast(
+                            `Gap target set to ${fixed.toFixed(2)}mm, but ${res.stillCollidingCount + res.stillOutOfBoundsCount} part${res.stillCollidingCount + res.stillOutOfBoundsCount === 1 ? "" : "s"} still too tight — try Re-nest or Switch to 4mm.`,
+                            "warn",
+                          );
+                        }
+                        return;
+                      }
+                      setSettings({ ...settings, bitDiameter: targetBit, partClearance: fixed });
                       emitToast(`Part gap updated to ${fixed}mm.`, "ok");
                     }}
                   >
@@ -4621,6 +4804,28 @@ export function CncTab({
           onResetSheetMirror={setManualSheetPlacements ? handleResetSheetMirror : undefined}
           onTransformPart={setManualSheetPlacements ? handleTransformPlacedPart : undefined}
           screwHoles={screwHoles}
+          clampEditEnabled={isQarnawiMode}
+          editHolesMode={editHolesMode}
+          onToggleEditHolesMode={() => {
+            setEditHolesMode((v) => {
+              const next = !v;
+              if (!next) setClampAddMode(false);
+              return next;
+            });
+          }}
+          clampAddMode={clampAddMode}
+          onToggleClampAddMode={() => {
+            setClampAddMode((v) => {
+              const next = !v;
+              if (next) setEditHolesMode(true);
+              return next;
+            });
+          }}
+          onMoveClampHole={handleMoveClampHole}
+          onAddClampHole={handleAddClampHole}
+          onDeleteClampHole={handleDeleteClampHole}
+          onResetClampHoles={handleResetClampHoles}
+          hasManualClampHoles={hasManualClampHoles}
           activePart={activePtpPart}
           activePartKey={activePtpPart ? partCanonicalKey(activePtpPart) : null}
           partOps={activePtpPart ? (operationsByPart.get(partCanonicalKey(activePtpPart)) ?? []) : []}
@@ -4978,12 +5183,34 @@ export function CncTab({
                   setSettings({ ...settings, qarnawiBottomClampHolesEnabled: v });
                   emitToast(
                     v
-                      ? "Mohammad bottom clamp pilot holes enabled (Ø10mm marker · Ø4mm × 5mm T2)."
+                      ? "Mohammad bottom clamp pilot holes enabled (Ø10mm marker · 2mm back / 5mm board · ≥5mm clear)."
                       : "Mohammad bottom clamp pilot holes disabled.",
                     "ok",
                   );
                 }}
                 qarnawiBottomClampStatus={qarnawiBottomClampStatus}
+                slowLastPartCutEnabled={slowLastPartCutEnabled}
+                onChangeSlowLastPartCutEnabled={(v) => {
+                  setSettings({ ...settings, slowLastPartCutEnabled: v });
+                  emitToast(
+                    v
+                      ? "Last-part outer profile cut set to 1/3 XY feed (same bit, plunge unchanged)."
+                      : "Last-part outer profile cut restored to normal feed rate.",
+                    "ok",
+                  );
+                }}
+                slowLastPartStatus={
+                  (() => {
+                    const cutTool =
+                      configuredProfile?.tools.find(
+                        (t) => t.enabled && t.toolNumber === (configuredProfile.activeCutToolNumber || 4),
+                      ) ?? activeTool;
+                    if (!cutTool) return null;
+                    const normal = Math.round(cutTool.feedRate);
+                    const slowed = Math.max(1, Math.round(cutTool.feedRate / 3));
+                    return `T${cutTool.toolNumber} · F${normal} → F${slowed} mm/min on last part · plunge unchanged`;
+                  })()
+                }
                 onSaveTabSettings={() => {
                   setSettings({
                     ...settings,
