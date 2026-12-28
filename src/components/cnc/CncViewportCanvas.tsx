@@ -258,6 +258,8 @@ export function CncViewportCanvas({
   onDeleteClampHole,
   onResetClampHoles,
   hasManualClampHoles = false,
+  slowLastPartCutEnabled = true,
+  onToggleSlowLastPartCutEnabled,
   // Point-to-Point data
   activePart,
   activePartKey,
@@ -400,6 +402,8 @@ export function CncViewportCanvas({
   onDeleteClampHole?: (index: number) => void;
   onResetClampHoles?: () => void;
   hasManualClampHoles?: boolean;
+  slowLastPartCutEnabled?: boolean;
+  onToggleSlowLastPartCutEnabled?: () => void;
   activePart: Part | null;
   activePartKey: string | null;
   partOps: CncOperationSpec[];
@@ -1243,6 +1247,21 @@ export function CncViewportCanvas({
                   <RotateCcw size={10} /> Reset Clamps
                 </Btn>
               )}
+              {onToggleSlowLastPartCutEnabled && (
+                <Btn
+                  size="sm"
+                  variant={slowLastPartCutEnabled ? "ok" : "default"}
+                  className="w-full justify-center !py-1 text-[10px]"
+                  onClick={onToggleSlowLastPartCutEnabled}
+                  title={
+                    slowLastPartCutEnabled
+                      ? "Slow last-part cut (1/3 feed): ON — cuts the entire outer profile of the last-cut part at 1/3 XY feed (same bit, plunge unchanged). Click to turn OFF."
+                      : "Slow last-part cut (1/3 feed): OFF — click to cut the last-cut part outer profile at 1/3 XY feed."
+                  }
+                >
+                  {slowLastPartCutEnabled ? "1/3 Last: ON" : "1/3 Last: OFF"}
+                </Btn>
+              )}
               <Btn size="sm" variant="default" className="w-full justify-center !py-1 text-[10px]" onClick={onReNestUnlocked}>
                 <RefreshCw size={11} /> Re-nest
               </Btn>
@@ -1492,6 +1511,21 @@ export function CncViewportCanvas({
               {clampEditEnabled && hasManualClampHoles && onResetClampHoles && (
                 <Btn size="sm" variant="ghost" className="!py-0.5 !px-1.5 text-[10px] whitespace-nowrap shrink-0" onClick={onResetClampHoles} title="Restore default clamp holes">
                   Reset Clamps
+                </Btn>
+              )}
+              {onToggleSlowLastPartCutEnabled && (
+                <Btn
+                  size="sm"
+                  variant={slowLastPartCutEnabled ? "ok" : "default"}
+                  className="!py-0.5 !px-2 text-[10px] whitespace-nowrap shrink-0"
+                  onClick={onToggleSlowLastPartCutEnabled}
+                  title={
+                    slowLastPartCutEnabled
+                      ? "Slow last-part cut (1/3 feed): ON — cuts the entire outer profile of the last-cut part at 1/3 XY feed (same bit, plunge unchanged). Click to turn OFF."
+                      : "Slow last-part cut (1/3 feed): OFF — click to cut the last-cut part outer profile at 1/3 XY feed."
+                  }
+                >
+                  {slowLastPartCutEnabled ? "1/3 Last: ON" : "1/3 Last: OFF"}
                 </Btn>
               )}
               <Btn size="sm" variant="default" className="!py-0.5 !px-2 text-[10px] whitespace-nowrap shrink-0" onClick={onReNestUnlocked} title="Keep locked parts fixed and re-pack remaining parts">

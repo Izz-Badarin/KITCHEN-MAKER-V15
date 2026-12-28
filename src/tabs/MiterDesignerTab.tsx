@@ -45,6 +45,8 @@ import {
   recalculateMiterAssembly,
   resolveMiterVBitTool,
   rotateMiterEdgeSide,
+  setMiterAssemblyGrainLock,
+  setMiterEdgeAngle,
   setMiterEdgeMode,
   suggestMiterMatingPairs,
   toggleTabletopEdgeStrip,
@@ -790,6 +792,20 @@ export function MiterDesignerTab({
                 />
                 Include in Cut List &amp; Sheet Nesting
               </label>
+              <label className="flex items-center gap-1.5 text-[11px] text-ink-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={activeAssembly.panels.length > 0 && activeAssembly.panels.every((p) => p.grainLock)}
+                  ref={(el) => {
+                    if (el) {
+                      const lockedCount = activeAssembly.panels.filter((p) => p.grainLock).length;
+                      el.indeterminate = lockedCount > 0 && lockedCount < activeAssembly.panels.length;
+                    }
+                  }}
+                  onChange={(e) => updateActive((a) => setMiterAssemblyGrainLock(a, e.target.checked))}
+                />
+                Grain lock (all panels)
+              </label>
             </div>
 
             {/* Tabletop Edge-Strip Toggles */}
@@ -1399,7 +1415,9 @@ export function MiterDesignerTab({
                   <div className="flex items-center justify-between font-semibold capitalize">
                     <span>{selectedEdgeSide} Edge</span>
                     <span className="font-mono text-[10px]" style={{ color: MITER_EDGE_COLORS[selectedEdge.mode] }}>
-                      {EDGE_MODE_SHORT[selectedEdge.mode]} · {EDGE_MODE_LABEL[selectedEdge.mode]}
+                      {selectedEdge.mode === "miter-45"
+                        ? `${selectedEdge.miterAngleDeg}° · ${selectedEdge.miterAngleDeg}° Miter`
+                        : `${EDGE_MODE_SHORT[selectedEdge.mode]} · ${EDGE_MODE_LABEL[selectedEdge.mode]}`}
                     </span>
                   </div>
                   <div className="font-mono text-[9.5px] text-ink-400 truncate" title={selectedEdge.id}>
@@ -1452,6 +1470,24 @@ export function MiterDesignerTab({
                       <option value="front">Front face</option>
                     </select>
                   </div>
+                  {selectedEdge.mode === "miter-45" && (
+                    <div className="flex items-center justify-between gap-2 text-[10.5px]">
+                      <span className="text-ink-400">Cut angle (°)</span>
+                      <input
+                        type="number"
+                        min={5}
+                        max={85}
+                        step={0.5}
+                        value={selectedEdge.miterAngleDeg}
+                        onChange={(e) => {
+                          const val = Number(e.target.value);
+                          if (!Number.isFinite(val)) return;
+                          updateActive((a) => setMiterEdgeAngle(a, selectedPanel.id, selectedEdgeSide, val));
+                        }}
+                        className="w-20 rounded border border-slate-300 dark:border-white/[0.14] bg-white dark:bg-[#0b1322] px-1.5 py-0.5 text-right font-mono text-[10.5px]"
+                      />
+                    </div>
+                  )}
                   <div className="flex items-center gap-1 pt-0.5">
                     <select
                       value={pairTargetEdgeId}

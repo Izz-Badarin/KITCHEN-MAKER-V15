@@ -222,7 +222,7 @@ function makePanel(
   thickness: number,
   edgeModes: Partial<Record<MiterEdgeSide, MiterEdgeMode>>,
   toolNumber: number,
-  grainLock = true,
+  grainLock = false,
   pos3d?: MiterPanel["pos3d"],
 ): MiterPanel {
   const edges: Record<MiterEdgeSide, MiterEdge> = {
@@ -709,6 +709,49 @@ export function setMiterEdgeMode(
       ? assembly.joints.filter((j) => j.edgeAId !== targetEdgeId && j.edgeBId !== targetEdgeId)
       : assembly.joints;
 
+  return { ...assembly, panels, joints };
+}
+
+/** Toggle grain lock across all panels in an MDF miter assembly (default OFF = no grain). */
+export function setMiterAssemblyGrainLock(
+  assembly: MiterAssembly,
+  grainLock: boolean,
+): MiterAssembly {
+  return {
+    ...assembly,
+    panels: assembly.panels.map((p) => ({ ...p, grainLock })),
+  };
+}
+
+/** Update a single edge's target miter/bevel angle (5°–85°, default 45°) for T13 V90 40mm angle cuts. */
+export function setMiterEdgeAngle(
+  assembly: MiterAssembly,
+  panelId: string,
+  side: MiterEdgeSide,
+  miterAngleDeg: number,
+): MiterAssembly {
+  const clamped = Math.max(5, Math.min(85, Number.isFinite(miterAngleDeg) ? Number(miterAngleDeg.toFixed(1)) : 45));
+  let targetEdgeId: string | undefined;
+  const panels = assembly.panels.map((p) => {
+    if (p.id !== panelId) return p;
+    const edge = p.edges[side];
+    targetEdgeId = edge.id;
+    return {
+      ...p,
+      edges: {
+        ...p.edges,
+        [side]: {
+          ...edge,
+          miterAngleDeg: clamped,
+        },
+      },
+    };
+  });
+  const joints = targetEdgeId
+    ? assembly.joints.map((j) =>
+        j.edgeAId === targetEdgeId || j.edgeBId === targetEdgeId ? { ...j, angleDeg: clamped } : j,
+      )
+    : assembly.joints;
   return { ...assembly, panels, joints };
 }
 

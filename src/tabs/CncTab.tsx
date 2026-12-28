@@ -3943,10 +3943,10 @@ export function CncTab({
             )}
           </div>
         </div>
-        {/* Material Selector & Cutting Parameters Ribbon (toggleable with Top / T) */}
-        {workflowMode === "nesting" && showSimParams && (
+        {/* Material Selector (always visible) & Cutting Parameters Ribbon (toggleable with Top / T) */}
+        {workflowMode === "nesting" && (
           <div className="border-t border-stone-200/70 dark:border-white/[0.06] pt-1.5 space-y-1.5 text-[10.5px]">
-            {/* Row 1: Material Output Tabs + Sheet Stock Presets */}
+            {/* Row 1: Material Output Tabs + Sheet Stock Presets (always visible) */}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2 min-w-0">
                 <div className="inline-flex items-center rounded-[5px] border border-stone-200 dark:border-white/[0.09] bg-stone-50 dark:bg-black/20 p-0.5 gap-0.5">
@@ -4043,7 +4043,8 @@ export function CncTab({
               )}
             </div>
 
-            {/* Row 2: Inline Cutting Parameters Strip + Auto 4mm/T6 & Per-Op Bit Selection */}
+            {/* Row 2: Inline Cutting Parameters Strip + Auto 4mm/T6 & Per-Op Bit Selection (toggleable with Top / T) */}
+            {showSimParams && (
             <div className="flex flex-col gap-1 pt-0.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
@@ -4479,6 +4480,7 @@ export function CncTab({
                 );
               })()}
             </div>
+            )}
           </div>
         )}
       </div>
@@ -4826,6 +4828,17 @@ export function CncTab({
           onDeleteClampHole={handleDeleteClampHole}
           onResetClampHoles={handleResetClampHoles}
           hasManualClampHoles={hasManualClampHoles}
+          slowLastPartCutEnabled={slowLastPartCutEnabled}
+          onToggleSlowLastPartCutEnabled={() => {
+            const next = !slowLastPartCutEnabled;
+            setSettings({ ...settings, slowLastPartCutEnabled: next });
+            emitToast(
+              next
+                ? "Last-part outer profile cut set to 1/3 XY feed (same bit, plunge unchanged)."
+                : "Last-part outer profile cut restored to full XY feed.",
+              "ok",
+            );
+          }}
           activePart={activePtpPart}
           activePartKey={activePtpPart ? partCanonicalKey(activePtpPart) : null}
           partOps={activePtpPart ? (operationsByPart.get(partCanonicalKey(activePtpPart)) ?? []) : []}

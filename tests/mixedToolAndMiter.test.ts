@@ -29,6 +29,8 @@ import {
   recalculateMiterAssembly,
   resolveMiterVBitTool,
   rotateMiterEdgeSide,
+  setMiterAssemblyGrainLock,
+  setMiterEdgeAngle,
   setMiterEdgeMode,
   toggleTabletopEdgeStrip,
   computeMiterStepDownPasses,
@@ -630,7 +632,35 @@ async function run() {
     console.log("PASS AT-15: strip toggles, step-down schedule, and unsafe sheet/skin blocking");
   }
 
-  console.log("ALL MIXED-TOOL (TC-01..TC-12) & MITER (AT-01..AT-15) TESTS PASSED");
+  // AT-16: MDF miter defaults to no grain lock (toggleable ON), 19mm MDF fits T13 V90 40mm, custom cut angle preserved
+  {
+    const baseProfile = cloneSyntecProfile();
+    const asm19 = createMiterAssembly("tabletop-4", { finishedWidth: 1200, finishedDepth: 600, thickness: 19, skinThicknessMm: 0 });
+    assert.ok(asm19.panels.every((p) => p.grainLock === false), "AT-16: new MDF miter panels must default to grainLock=false");
+    const locked = setMiterAssemblyGrainLock(asm19, true);
+    assert.ok(locked.panels.every((p) => p.grainLock === true), "AT-16: assembly grain toggle turns all panels ON");
+    const unlocked = setMiterAssemblyGrainLock(locked, false);
+    assert.ok(unlocked.panels.every((p) => p.grainLock === false), "AT-16: assembly grain toggle turns all panels OFF");
+
+    const t13 = resolveMiterVBitTool(baseProfile, 13);
+    assert.ok(t13 && t13.toolNumber === 13 && t13.diameter === 40 && t13.cuttingLength === 20, "AT-16: T13 V90 40mm ready for 19mm MDF");
+    const issues19 = validateMiterAssembly(asm19, baseProfile);
+    assert.ok(!issues19.some((i) => i.code === "VBIT_REACH_EXCEEDED"), "AT-16: 19mm MDF passes T13 V90 40mm reach check");
+
+    const mainId = asm19.panels[0].id;
+    const angled = setMiterEdgeAngle(asm19, mainId, "bottom", 30);
+    assert.equal(angled.panels[0].edges.bottom.miterAngleDeg, 30, "AT-16: custom miter angle saved on edge");
+    const angledParts = buildMiterPartsForProject([angled], baseProfile);
+    assert.equal(angledParts[0].grain, false, "AT-16: projected miter part keeps grain=false by default");
+    assert.equal(
+      angledParts[0].miterEdges?.find((e) => e.side === "bottom")?.miterAngleDeg,
+      30,
+      "AT-16: custom miter angle flows into projected part metadata",
+    );
+    console.log("PASS AT-16: default no-grain toggle, 19mm MDF on T13 V90 40mm, and custom cut angle");
+  }
+
+  console.log("ALL MIXED-TOOL (TC-01..TC-12) & MITER (AT-01..AT-16) TESTS PASSED");
 }
 
 run().catch((err) => {
