@@ -764,17 +764,17 @@ export function cncSheetClampHoleLocations(
 }
 
 /**
- * Finds the enabled T2 Ø4mm tool used for Mohammad (Qarnawi) clamp pilot plunges.
+ * Finds the enabled T4 Ø4mm tool used for Mohammad (Qarnawi) clamp pilot plunges (falls back to any enabled Ø4mm router).
  */
 export function findQarnawiClampPilotTool(profile: MachineToolProfile | undefined) {
   if (!profile || !isQarnawiProfile(profile)) return undefined;
-  const t2 = profile.tools.find(
+  const t4 = profile.tools.find(
     (t) =>
-      t.toolNumber === 2 &&
+      t.toolNumber === 4 &&
       t.enabled &&
       Math.abs(t.diameter - QARNAWI_CLAMP_PILOT_DIAMETER) <= 0.15,
   );
-  return t2 ?? findEnabled4mmFlatRouter(profile);
+  return t4 ?? findEnabled4mmFlatRouter(profile);
 }
 
 export const QARNAWI_CLAMP_MIN_CENTER_OFFSET = 12.5;

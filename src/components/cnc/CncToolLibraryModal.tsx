@@ -23,6 +23,7 @@ const TOOL_SHAPES: { value: ExtendedToolType; label: string; kind: "router" | "d
   { value: "v-bit", label: "V-Bit / Engraver", kind: "router" },
   { value: "ball-nose", label: "Ball Nose", kind: "router" },
   { value: "roundover", label: "Roundover", kind: "router" },
+  { value: "hand", label: "Hand / Double-Curve Finger Bit", kind: "router" },
   { value: "drill", label: "Brad-Point / Twist Drill", kind: "drill" },
   { value: "hinge-boring", label: "Hinge Cup Boring (Ø35mm)", kind: "drill" },
 ];
@@ -216,6 +217,25 @@ export function CncToolLibraryModal({
                   </Btn>
                 </div>
               </div>
+
+              {activeTool.imageUrl && (
+                <div className="flex flex-wrap items-center gap-3 rounded-[5px] border border-slate-200 dark:border-white/[0.1] bg-slate-50/80 dark:bg-black/25 p-2.5">
+                  <img
+                    src={activeTool.imageUrl}
+                    alt={activeTool.name}
+                    className="h-24 w-24 shrink-0 rounded-[4px] border border-slate-200 dark:border-white/[0.1] bg-white object-contain p-1"
+                  />
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="text-[11.5px] font-semibold text-ink-100">Cutter Profile Reference</div>
+                    <div className="text-[10.5px] text-ink-400">
+                      {activeTool.sourceDescription || `Reference photo for T${activeTool.toolNumber} (${activeTool.name}).`}
+                    </div>
+                    <div className="font-mono text-[10px] text-sky-700 dark:text-sky-300 tabular-nums">
+                      Ø{activeTool.diameter} mm · Height {activeTool.cuttingLength ?? "—"} mm · Overall {activeTool.overallLength ?? "—"} mm
+                    </div>
+                  </div>
+                </div>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 <label className="text-[10.5px] text-ink-400">Tool Name

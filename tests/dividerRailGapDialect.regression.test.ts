@@ -511,9 +511,9 @@ function placedRect(name: string, x: number, y: number, w: number, h: number, in
   assert.equal(opsT5[5].toolNumber, 6, "Ø6mm op must route to T6");
   assert.equal(opsT5[5].entryStrategy, "plunge");
 
-  // Qarnawi shelf/slide holes stay on T2 (not T5), while Ø6mm holes route straight to T6!
+  // Qarnawi shelf/slide holes stay on T4 (not T5), while Ø6mm holes route straight to T6!
   const pathsQ = generateToolpaths(samplePart, qarnawi);
-  assert.equal(pathsQ.find((p) => p.id === "hole-0")?.toolNumber, 2);
+  assert.equal(pathsQ.find((p) => p.id === "hole-0")?.toolNumber, 4);
   assert.equal(pathsQ.find((p) => p.id === "hole-5")?.toolNumber, 6, "Ø6mm hole routes straight to T6 on Qarnawi");
   assert.equal(pathsQ.find((p) => p.id === "hole-5")?.radius, 0, "Ø6mm hole on T6 must be a straight plunge on Qarnawi");
 
@@ -704,14 +704,14 @@ function placedRect(name: string, x: number, y: number, w: number, h: number, in
   const izzatNcTools = [...izzatNc.program.matchAll(/^T(\d+)\s*$/gm)].map((m) => Number(m[1]));
   assert.deepEqual(izzatNcTools, [5, 4, 6], `G-code must emit exact T5 -> T4 -> T6 with zero repeats, got ${izzatNcTools.join(" -> ")}`);
 
-  // 10b. Mohammed (Qarnawi): default ON -> T2 (4mm) & T6 (Ø6mm straight drill) first, then profiles [6, 2, 2, 6, 2]
+  // 10b. Mohammed (Qarnawi): default ON -> T4 (4mm) & T6 (Ø6mm straight drill) first, then profiles [6, 4, 4, 6, 4]
   const qPaths = generateCncSheetToolpaths(mixedSheet, qarnawi6, 6.01, 10, arrangeOrder);
   const qFirstProf = qPaths.findIndex((p) => p.kind === "profile");
   assert.ok(qFirstProf > 0 && qPaths.slice(0, qFirstProf).every((p) => p.kind !== "profile"));
   assert.deepEqual(
     qPaths.slice(qFirstProf).map((p) => p.toolNumber),
-    [6, 2, 2, 6, 2],
-    "Mohammed profiles must switch T6 -> T2 -> T2 -> T6 -> T2 in strict arrange order",
+    [6, 4, 4, 6, 4],
+    "Mohammed profiles must switch T6 -> T4 -> T4 -> T6 -> T4 in strict arrange order",
   );
 
   // 10c. Toggle OFF restores uniform T6 across every profile

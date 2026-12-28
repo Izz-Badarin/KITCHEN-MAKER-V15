@@ -648,14 +648,199 @@ export function createIzzat12ToolPreset(id = IZZAT_MACHINE_PROFILE_ID): MachineT
   };
 }
 
+export const QARNAWI_FINGER_BIT_IMAGE_URL = "/assets/aistudio/image_a60397e0.png";
+
 /**
- * Shared Syntec E60 ATC profile for محمد القرناوي (20-Tool ATC magazine, T2 = 4mm main cut & hole bit).
+ * Exact ATC tool rack for محمد القرناوي (20-Tool magazine):
+ *  T1  = Ø3mm End Mill
+ *  T2  = Ø12.7mm Clearance End Mill
+ *  T4  = Ø4mm End Mill (default main cutter & Ø4mm hole bit)
+ *  T6  = Ø6mm End Mill
+ *  T11 = V90 Ø32mm (90° V-Bit)
+ *  T12 = HAND Ø31.75mm Double-Curve Finger Bit (13/16" height, R 3/16" nose, 1/2" shank)
+ *  T13 = V90 Ø38mm (90° V-Bit)
+ *  T14 = Ø40mm Clearance End Mill
+ */
+export function buildQarnawi20ToolRack(): MachineToolSlot[] {
+  const allMat: PartMaterial[] = ["plywood", "mdf", "back"];
+  const mdfPly: PartMaterial[] = ["mdf", "plywood"];
+  const overrides = new Map<number, MachineToolSlot>([
+    [
+      1,
+      {
+        toolNumber: 1,
+        toolId: "TL-01-EM3",
+        name: "T1 End Mill Ø3mm",
+        kind: "router",
+        toolShape: "end-mill",
+        holderInfo: "ISO30-ER32 Collet 3mm (محمد)",
+        enabled: true,
+        diameter: 3,
+        cuttingLength: 18,
+        overallLength: 60,
+        rotationDir: "CW",
+        compatibleMaterials: allMat,
+        maxStepDown: 6,
+        stepOverPercent: 30,
+        spindleSpeed: 15000,
+        feedRate: 6000,
+        plungeRate: MIN_CNC_PLUNGE_RATE,
+      },
+    ],
+    [
+      2,
+      {
+        toolNumber: 2,
+        toolId: "TL-02-CLEAR127",
+        name: "T2 Clearance End Mill Ø12.7mm",
+        kind: "router",
+        toolShape: "end-mill",
+        holderInfo: "ISO30-ER32 Collet 12.7mm (1/2\" Clearance)",
+        enabled: true,
+        diameter: 12.7,
+        cuttingLength: 35,
+        overallLength: 85,
+        rotationDir: "CW",
+        compatibleMaterials: allMat,
+        maxStepDown: 10,
+        stepOverPercent: 40,
+        spindleSpeed: 16000,
+        feedRate: 9000,
+        plungeRate: MIN_CNC_PLUNGE_RATE,
+      },
+    ],
+    [
+      4,
+      {
+        toolNumber: 4,
+        toolId: "TL-04-SLOT4",
+        name: "T4 End Mill Ø4mm",
+        kind: "router",
+        toolShape: "end-mill",
+        holderInfo: "ISO30-ER32 Collet 4mm (محمد Main Cut)",
+        enabled: true,
+        diameter: 4,
+        cuttingLength: 24,
+        overallLength: 60,
+        rotationDir: "CW",
+        compatibleMaterials: allMat,
+        maxStepDown: 8.25,
+        stepOverPercent: 30,
+        spindleSpeed: 15000,
+        feedRate: DEFAULT_4MM_FEED_RATE,
+        plungeRate: MIN_CNC_PLUNGE_RATE,
+      },
+    ],
+    [
+      6,
+      {
+        ...createFlat6mmT6Slot(),
+        feedRate: QARNAWI_T6_FEED_RATE,
+      },
+    ],
+    [
+      11,
+      {
+        toolNumber: 11,
+        toolId: "TL-11-VBIT32",
+        name: "T11 V90 32mm (90° V-Bit)",
+        kind: "router",
+        toolShape: "v-bit",
+        holderInfo: "ISO30-ER32 Collet 12mm (V90)",
+        enabled: true,
+        diameter: 32,
+        includedAngleDeg: 90,
+        cuttingLength: 16,
+        overallLength: 65,
+        rotationDir: "CW",
+        compatibleMaterials: mdfPly,
+        maxStepDown: 7.5,
+        stepOverPercent: 25,
+        spindleSpeed: 16000,
+        feedRate: 9000,
+        plungeRate: MIN_CNC_PLUNGE_RATE,
+      },
+    ],
+    [
+      12,
+      {
+        toolNumber: 12,
+        toolId: "TL-12-HAND3175",
+        name: "T12 Hand Double-Curve Finger Bit Ø31.75mm",
+        kind: "router",
+        toolShape: "hand",
+        holderInfo: "ISO30-ER32 Collet 12.7mm (1/2\" Shank · R 3/16\" Double-Curve Finger Bit)",
+        enabled: true,
+        diameter: 31.75,
+        cuttingLength: 20.6,
+        overallLength: 68,
+        rotationDir: "CW",
+        compatibleMaterials: mdfPly,
+        maxStepDown: 6,
+        stepOverPercent: 30,
+        spindleSpeed: 15000,
+        feedRate: 9000,
+        plungeRate: MIN_CNC_PLUNGE_RATE,
+        imageUrl: QARNAWI_FINGER_BIT_IMAGE_URL,
+        sourceDescription: "Double-curve finger-pull router bit (Ø31.75mm / 1-1/4\" cutter, 13/16\" / 20.6mm height, R 3/16\" / 4.76mm upper nose, 1/2\" / 12.7mm shank).",
+      },
+    ],
+    [
+      13,
+      {
+        toolNumber: 13,
+        toolId: "TL-13-V90-38",
+        name: "T13 V90 38mm (90° V-Bit)",
+        kind: "router",
+        toolShape: "v-bit",
+        holderInfo: "ISO30-ER32 Collet 12mm (V90)",
+        enabled: true,
+        diameter: 38,
+        includedAngleDeg: 90,
+        cuttingLength: 19,
+        overallLength: 70,
+        rotationDir: "CW",
+        compatibleMaterials: mdfPly,
+        maxStepDown: 7.5,
+        stepOverPercent: 25,
+        spindleSpeed: 15000,
+        feedRate: 9000,
+        plungeRate: MIN_CNC_PLUNGE_RATE,
+      },
+    ],
+    [
+      14,
+      {
+        toolNumber: 14,
+        toolId: "TL-14-CLEAR40",
+        name: "T14 Clearance End Mill Ø40mm",
+        kind: "router",
+        toolShape: "end-mill",
+        holderInfo: "ISO30-ER32 Collet 12.7mm (40mm Surfacing / Clearance)",
+        enabled: true,
+        diameter: 40,
+        cuttingLength: 18,
+        overallLength: 70,
+        rotationDir: "CW",
+        compatibleMaterials: allMat,
+        maxStepDown: 3,
+        stepOverPercent: 45,
+        spindleSpeed: 15000,
+        feedRate: 9000,
+        plungeRate: MIN_CNC_PLUNGE_RATE,
+      },
+    ],
+  ]);
+
+  return buildFullCabinet20ToolRack().map((t) => overrides.get(t.toolNumber) ?? t);
+}
+
+/**
+ * Shared Syntec E60 ATC profile for محمد القرناوي (20-Tool ATC magazine, T4 = 4mm main cut & hole bit).
  */
 export function createQarnawi20ToolPreset(id = QARNAWI_MACHINE_PROFILE_ID): MachineToolProfile {
-  const tools = buildFullCabinet20ToolRack().map((t) =>
-    t.toolNumber === 6 ? { ...t, feedRate: QARNAWI_T6_FEED_RATE } : t,
-  );
-  const primaryCut = tools.find((t) => t.toolNumber === 2)!;
+  const tools = buildQarnawi20ToolRack();
+  const primaryCut = tools.find((t) => t.toolNumber === 4)!;
   return {
     id,
     name: "Syntec ATC · محمد (20-Tool)",
@@ -683,7 +868,8 @@ export function createQarnawi20ToolPreset(id = QARNAWI_MACHINE_PROFILE_ID): Mach
       toolChangerSlots: "confirmed",
     },
     machineNotes:
-      "محمد القرناوي shared Syntec controller · 1220×3050 mm bed · 20-Tool ATC · Locked Bottom Z0 (Z0.0000 final cut) · Safe Z25 / Park Z120 / Home X0 Y3050 · T2 (4.000 mm) default.",
+      "محمد القرناوي shared Syntec controller · 1220×3050 mm bed · 20-Tool ATC · Locked Bottom Z0 (Z0.0000 final cut) · Safe Z25 / Park Z120 / Home X0 Y3050 · T1=3mm EM, T2=12.7mm Clearance EM, T4=4mm EM (default), T6=6mm EM, T11=V90 32mm, T12=Hand Double-Curve Finger Bit 31.75mm, T13=V90 38mm, T14=40mm Clearance EM.",
+    qarnawiRack2026MigratedV1: true,
     postDialectId: "syntec-e60-atc",
     customConfigured: true,
     controller: "syntec-atc",
@@ -703,7 +889,7 @@ export function createQarnawi20ToolPreset(id = QARNAWI_MACHINE_PROFILE_ID): Mach
       drillToolCode: "T21",
       dustHose: createDefaultDustHoseConfig(),
     },
-    activeCutToolNumber: 2,
+    activeCutToolNumber: 4,
     activeDrillToolNumber: 0,
     supportedOperations: [
       "profile", "pocket", "drill-through", "drill-blind", "drill-hinge",
@@ -727,7 +913,7 @@ export const BUILTIN_MACHINE_PRESETS: ReadonlyArray<{
   {
     id: QARNAWI_MACHINE_PROFILE_ID,
     label: "Syntec ATC · محمد (20-Tool)",
-    subtitle: "1220×3050 mm Bed · 20-Slot ATC · T2 (4mm) · Safe Z25 · Park Z120 · Bottom Z0",
+    subtitle: "1220×3050 mm Bed · 20-Slot ATC · T4 (4mm) · T12 Finger 31.75mm · T13 V90 38mm · Bottom Z0",
     factory: () => createQarnawi20ToolPreset(QARNAWI_MACHINE_PROFILE_ID),
   },
   {
@@ -1000,14 +1186,16 @@ export function findEnabled3mmFlatRouter(profile: MachineToolProfile | undefined
   );
 }
 
-/** Dynamically locate the enabled 4mm flat router slot (T2 on Qarnawi/محمد, T4 on Izzat/عزات). */
+/** Dynamically locate the enabled 4mm flat router slot (T4 on both Qarnawi/محمد and Izzat/عزات; falls back to legacy T2). */
 export function findEnabled4mmFlatRouter(profile: MachineToolProfile | undefined): MachineToolSlot | undefined {
   if (!profile) return undefined;
   const candidates = profile.tools.filter((t) => isFlatRouterSlot(t) && Math.abs(t.diameter - 4) <= 0.1);
   if (!candidates.length) return undefined;
   if (profile.id === QARNAWI_MACHINE_PROFILE_ID) {
-    const t2 = candidates.find((t) => t.toolNumber === 2);
-    if (t2) return t2;
+    const t4 = candidates.find((t) => t.toolNumber === 4);
+    if (t4) return t4;
+    const legacyT2 = candidates.find((t) => t.toolNumber === 2);
+    if (legacyT2) return legacyT2;
   }
   if (profile.id === IZZAT_MACHINE_PROFILE_ID) {
     const t4 = candidates.find((t) => t.toolNumber === 4);

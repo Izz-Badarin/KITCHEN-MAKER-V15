@@ -459,13 +459,13 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
               : createFlat6mmT6Slot();
             return createIzzatT5DrillSlot(t6Ref);
           }
-          // Workshop standard: محمد (Qarnawi) -> T2 = Ø4mm, T6 = Ø6mm; عزات (Izzat) -> T4 = Ø4mm, T6 = Ø6mm
+          // Workshop standard: محمد (Qarnawi) -> T4 = Ø4mm, T6 = Ø6mm; عزات (Izzat) -> T4 = Ø4mm, T6 = Ø6mm
           if (
             profile.id === QARNAWI_MACHINE_PROFILE_ID &&
-            merged.toolNumber === 2 &&
+            merged.toolNumber === 4 &&
             (!merged.enabled || merged.kind !== "router" || Math.abs(merged.diameter - 4) > 0.1)
           ) {
-            return createQarnawi20ToolPreset().tools.find((t) => t.toolNumber === 2) ?? { ...fb, enabled: true, kind: "router" as const, diameter: 4 };
+            return createQarnawi20ToolPreset().tools.find((t) => t.toolNumber === 4) ?? { ...fb, enabled: true, kind: "router" as const, diameter: 4 };
           }
           if (
             profile.id === IZZAT_MACHINE_PROFILE_ID &&
@@ -873,6 +873,28 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
       profile.feed6mm12000PlungeAll9000MigratedV1 = true;
     }
 
+    if (profile.id === QARNAWI_MACHINE_PROFILE_ID && !profile.qarnawiRack2026MigratedV1) {
+      const qarnawiPreset = createQarnawi20ToolPreset();
+      const targetSlots = new Set([1, 2, 4, 6, 11, 12, 13, 14]);
+      const byNum = new Map(qarnawiPreset.tools.map((t) => [t.toolNumber, t]));
+      profile.tools = profile.tools.map((tool) =>
+        targetSlots.has(tool.toolNumber) && byNum.has(tool.toolNumber)
+          ? { ...byNum.get(tool.toolNumber)! }
+          : tool,
+      );
+      if (profile.activeCutToolNumber === 2) {
+        profile.activeCutToolNumber = 4;
+      }
+      const primaryCut = profile.tools.find((t) => t.toolNumber === profile.activeCutToolNumber) ?? byNum.get(4)!;
+      profile.toolDiameter = primaryCut.diameter;
+      profile.maxStepDown = primaryCut.maxStepDown;
+      profile.feedRate = primaryCut.feedRate;
+      profile.plungeRate = primaryCut.plungeRate;
+      profile.spindleSpeed = primaryCut.spindleSpeed;
+      profile.machineNotes = qarnawiPreset.machineNotes;
+      profile.qarnawiRack2026MigratedV1 = true;
+    }
+
     if (profile.id === QARNAWI_MACHINE_PROFILE_ID) {
       profile.tools = profile.tools.map((tool) =>
         tool.toolNumber === 6 &&
@@ -885,7 +907,7 @@ export function migrateSettings(raw: Partial<Settings> | undefined | null): Sett
     }
 
     if (profile.id === IZZAT_MACHINE_PROFILE_ID || profile.id === QARNAWI_MACHINE_PROFILE_ID) {
-      const target4mmSlot = profile.id === IZZAT_MACHINE_PROFILE_ID ? 4 : 2;
+      const target4mmSlot = 4;
       let updated4mm = false;
       profile.tools = profile.tools.map((tool) => {
         if (

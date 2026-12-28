@@ -193,6 +193,86 @@ export function buildCutterAssembly(spec: CutterGeometrySpec): CutterAssembly {
     rotor.add(shankMesh);
 
     topBodyY = coneH + shoulderH + shankH;
+  } else if (shape === "hand") {
+    // Double-Curve Finger-Pull Profile Bit (e.g. T12 Ø31.75mm, 13/16" / 20.6mm height, R 3/16" nose, 1/2" shank)
+    const cutH = Math.max(14, spec.cuttingLengthMm || 20.6) * scale;
+    const shankR = Math.min(radius * 0.55, 6.35 * scale); // Ø12.7mm (1/2") shank
+    const shankH = 30 * scale;
+    const heelR = radius * 0.94;
+    const coveMinR = radius * 0.68; // concave finger-pull recess
+    const noseR = radius; // full outer radius at R 3/16" upper rounded lip
+
+    // Trace cross-section from bottom tip (y = 0, facing workpiece bottom) upward to upper shank collar:
+    //  - 0..22%: convex rounded bullnose lip (R 3/16")
+    //  - 22..72%: deep concave finger-pull cove scoop
+    //  - 72..100%: straight lower cutting heel & body shoulder
+    const lathePts: THREE.Vector2[] = [
+      new THREE.Vector2(0.0001 * scale, 0),
+      new THREE.Vector2(radius * 0.62, 0),
+      // Upper rounded convex bead (bullnose R 3/16")
+      new THREE.Vector2(radius * 0.86, cutH * 0.04),
+      new THREE.Vector2(noseR * 0.98, cutH * 0.12),
+      new THREE.Vector2(noseR, cutH * 0.21),
+      new THREE.Vector2(noseR * 0.94, cutH * 0.30),
+      // Deep concave finger-pull cove curve
+      new THREE.Vector2(radius * 0.80, cutH * 0.39),
+      new THREE.Vector2(coveMinR * 1.03, cutH * 0.48),
+      new THREE.Vector2(coveMinR, cutH * 0.57),
+      new THREE.Vector2(coveMinR * 1.06, cutH * 0.65),
+      new THREE.Vector2(radius * 0.82, cutH * 0.72),
+      // Straight vertical heel + flange shoulder
+      new THREE.Vector2(heelR, cutH * 0.76),
+      new THREE.Vector2(heelR, cutH * 0.96),
+      new THREE.Vector2(radius * 0.92, cutH),
+      new THREE.Vector2(shankR, cutH + 2.5 * scale),
+      new THREE.Vector2(shankR, cutH + shankH),
+      new THREE.Vector2(0.0001 * scale, cutH + shankH),
+    ];
+    const bodyMesh = new THREE.Mesh(new THREE.LatheGeometry(lathePts, 36), carbideGold);
+    bodyMesh.castShadow = true;
+    rotor.add(bodyMesh);
+
+    // Subtle red measurement ring at the full outer radius of the bullnose curve
+    const lipBand = new THREE.Mesh(
+      new THREE.TorusGeometry(noseR * 0.995, Math.max(0.35 * scale, radius * 0.03), 8, 32),
+      accentTipMat,
+    );
+    lipBand.rotation.x = Math.PI / 2;
+    lipBand.position.y = cutH * 0.21;
+    rotor.add(lipBand);
+
+    // Two opposing carbide cutting-wing blades so the profile silhouette & spin read clearly
+    if (spec.showFlutes !== false) {
+      const wingThick = Math.max(1.2 * scale, radius * 0.09);
+      const wingShape = new THREE.Shape();
+      wingShape.moveTo(shankR * 0.4, 0);
+      wingShape.lineTo(radius * 0.62, 0);
+      wingShape.quadraticCurveTo(noseR * 1.02, cutH * 0.08, noseR, cutH * 0.21);
+      wingShape.quadraticCurveTo(noseR * 0.92, cutH * 0.34, coveMinR, cutH * 0.56);
+      wingShape.quadraticCurveTo(radius * 0.72, cutH * 0.70, heelR, cutH * 0.76);
+      wingShape.lineTo(heelR, cutH * 0.96);
+      wingShape.lineTo(shankR * 0.4, cutH * 0.96);
+      wingShape.closePath();
+
+      const wingGeo = new THREE.ExtrudeGeometry(wingShape, { depth: wingThick, bevelEnabled: false });
+      wingGeo.translate(0, 0, -wingThick / 2);
+      for (const side of [0, Math.PI]) {
+        const wing = new THREE.Mesh(wingGeo, carbideDark);
+        wing.rotation.y = side;
+        wing.castShadow = true;
+        rotor.add(wing);
+      }
+    }
+
+    // Polished 1/2" (12.7mm) steel shank sleeve
+    const shankMesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(shankR * 1.02, shankR * 1.02, shankH * 0.92, 24),
+      steelMat,
+    );
+    shankMesh.position.y = cutH + 2.5 * scale + shankH * 0.46;
+    rotor.add(shankMesh);
+
+    topBodyY = cutH + shankH;
   } else if (shape === "hinge-boring") {
     // Ø35mm Forstner hinge boring head with center brad spur + wide rim + arbor
     const headH = Math.max(10, Math.min(18, spec.cuttingLengthMm || 14)) * scale;

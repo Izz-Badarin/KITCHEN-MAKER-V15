@@ -80,7 +80,7 @@ const narrowSheet = makeSheet([
 const narrowHoles = buildQarnawiBottomClampHoles(narrowSheet, qarnawi, margin, [0, 1], 5);
 assert.equal(narrowHoles.length, 2, "Narrow last-cut part (<260mm) must get 2 clamp pilot holes");
 for (const h of narrowHoles) {
-  assert.equal(h.toolNumber, 2);
+  assert.equal(h.toolNumber, 4);
   assert.equal(h.diameter, QARNAWI_CLAMP_PILOT_DIAMETER);
   assert.equal(h.depth, QARNAWI_CLAMP_PILOT_DEPTH);
   assert.equal(h.markerDiameter, ATC_CLAMP_HOLE_DIAMETER);
@@ -118,7 +118,7 @@ assert.equal(toolpaths[0].id, "sheet-screw-hole-1");
 assert.equal(toolpaths[0].markerDiameter, 10);
 assert.equal(toolpaths[0].toolDiameter, 4);
 assert.equal(toolpaths[0].depth, 5);
-assert.equal(toolpaths[0].toolNumber, 2);
+assert.equal(toolpaths[0].toolNumber, 4);
 
 const gcodeRes = generateCncSheetProgram(
   wideSheet,
@@ -145,7 +145,7 @@ const lines = gcodeRes.program.split(/\r?\n/);
 
 // Must start with T2, no T10, no M0, no G81/G83, no G2/G3 before first part profile
 const firstToolIdx = lines.findIndex((l) => /^T\d+/.test(l));
-assert.equal(lines[firstToolIdx], "T2", "First tool run must be T2");
+assert.equal(lines[firstToolIdx], "T4", "First tool run must be T4");
 assert.ok(!lines.some((l) => /^T10\b/.test(l)), "Must NOT emit T10 tool change");
 assert.ok(!lines.some((l) => /^M0\b/.test(l)), "Must NOT emit M0 pause");
 assert.ok(!lines.some((l) => /^G8[13]\b/.test(l)), "Must NOT emit canned drill cycle for clamp pilots");
@@ -654,7 +654,7 @@ const autoOffWithManual = resolveQarnawiSheetClampHoles(
 );
 assert.equal(autoOffWithManual.length, 1, "Manual hole must resolve even when autoEnabled is false");
 assert.equal(autoOffWithManual[0].manual, true);
-assert.equal(autoOffWithManual[0].toolNumber, 2);
+assert.equal(autoOffWithManual[0].toolNumber, 4);
 const autoOffGcode = generateCncSheetProgram(
   wideSheet,
   qarnawi,

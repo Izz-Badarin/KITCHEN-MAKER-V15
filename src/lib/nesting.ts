@@ -6432,8 +6432,10 @@ export function resolveActiveProfileCutTool(
     }
     if (targetBitMm === 4) {
       if (active.id === QARNAWI_MACHINE_PROFILE_ID) {
-        const t2 = compatibleList.find((t) => t.toolNumber === 2);
-        if (t2) return t2;
+        const t4 = compatibleList.find((t) => t.toolNumber === 4);
+        if (t4) return t4;
+        const legacyT2 = compatibleList.find((t) => t.toolNumber === 2);
+        if (legacyT2) return legacyT2;
       }
       if (active.id === IZZAT_MACHINE_PROFILE_ID) {
         const t4 = compatibleList.find((t) => t.toolNumber === 4);

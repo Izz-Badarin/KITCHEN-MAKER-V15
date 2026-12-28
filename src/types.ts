@@ -1272,6 +1272,8 @@ export interface MachineToolProfile {
   hingeT15MigratedV1?: boolean;
   /** Tracks one-time migration updating Izzat's placeholder T1 Ø6mm slot to Ø3mm tight-back cutter (F6000 / F9000). */
   izzatT1Back3mmMigratedV1?: boolean;
+  /** Tracks one-time migration updating Mohammad's (Qarnawi) ATC slots T1/T2/T4/T6/T11/T12/T13/T14 and setting T4 Ø4mm default. */
+  qarnawiRack2026MigratedV1?: boolean;
   /** Optional CAM-only kerf/profile offset (mm, clamped -0.5..+0.5). Positive widens part cut slightly; negative trims tighter. */
   kerfOffsetMm?: number;
   /** Optional CAM-only hole diameter offset (mm, clamped -0.5..+0.5). Positive enlarges milled bores slightly; negative tightens fit. */
@@ -1351,6 +1353,8 @@ export interface MachineToolSlot {
   tipRadiusMm?: number;
   calibratedOffsetMm?: number;
   calibrationVerifiedAt?: string;
+  /** Optional reference photo URL shown in the Tool Library for specialty profile cutters (e.g., T12 double-curve finger bit). */
+  imageUrl?: string;
 }
 
 export type CncWorkflowMode = "nesting" | "point-to-point";
