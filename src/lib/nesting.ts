@@ -26,6 +26,16 @@ import {
 } from "./polygonNest";
 
 import { normalizeSheetDrawerGrooves } from "./drawerGrooveOrientation";
+import {
+  DEFAULT_MITER_EDGE_SAFETY_MM,
+  DEFAULT_MITER_VBIT_DIAMETER_MM,
+  miterClearanceGapMm,
+  partMiterSides,
+  requiredMiterGapBetweenRects,
+  resolveMiterVBitTool,
+  rotatedMiterSides,
+  type MiterRectLike,
+} from "./miterDesigner";
 
 export { effectiveRotDeg, isNonRectPolygonPart, mapPlacedBandEdges, offsetPolygonOutward, rotatedDims, rotPointDeg, transformLocalPoint, type RotDeg } from "./polygonNest";
 
@@ -66,7 +76,14 @@ export function nestingPartsSig(parts: Part[]): string {
     const p = parts[i];
     if (i > 0) s += "|";
     const bandCount = p.band ? (p.band.top ? 1 : 0) + (p.band.bottom ? 2 : 0) + (p.band.left ? 4 : 0) + (p.band.right ? 8 : 0) : 0;
-    s += `${p.cabId}:${p.name}:${p.w}x${p.h}:${p.qty}:${p.material}:${p.matId ?? ""}:${p.thickness ?? ""}:${p.grain ? 1 : 0}:${p.noRotate ? 1 : 0}:${p.skipNest ? 1 : 0}:${bandCount}:${p.holes.length}:${p.grooves.length}:${p.drawerSlideLengthMm ?? ""}:${p.drawerSlideAxis ?? ""}:${p.drawerSlideGrooveOverhangMm ?? ""}`;
+    const miterSig = p.miterEdges?.length
+      ? p.miterEdges
+          .filter((e) => e.mode === "miter-45")
+          .map((e) => `${e.side}${e.miterAngleDeg ?? 45}`)
+          .sort()
+          .join(",")
+      : "";
+    s += `${p.cabId}:${p.name}:${p.w}x${p.h}:${p.qty}:${p.material}:${p.matId ?? ""}:${p.thickness ?? ""}:${p.grain ? 1 : 0}:${p.noRotate ? 1 : 0}:${p.skipNest ? 1 : 0}:${bandCount}:${p.holes.length}:${p.grooves.length}:${p.drawerSlideLengthMm ?? ""}:${p.drawerSlideAxis ?? ""}:${p.drawerSlideGrooveOverhangMm ?? ""}:${miterSig}`;
     if (p.sizeOverride) {
       s += `:ov${p.sizeOverride.w}x${p.sizeOverride.h}`;
     }
@@ -4272,6 +4289,7 @@ export function nestParts(parts: Part[], S: Settings): NestGroup[] {
     g = tryZeroMarginBackPairFallback(g, rawItems, key, dims, S, baseMargin);
     optimizeGroupPolygonInterlock(g, S);
     g = fillQarnawiSpareToeKicks(g, S);
+    g = applyMiterV90NestProtection(g, dims, S);
     g.sheets.forEach((s) => normalizeSheetDrawerGrooves(s, S.nestFrom));
     if (S.autoPlaceLargestBottomLeft !== false) {
       g.sheets.forEach((s) => {
@@ -4292,6 +4310,277 @@ export function nestParts(parts: Part[], S: Settings): NestGroup[] {
   } finally {
     activeNestObjective = prevObjective;
   }
+}
+
+function activeV90DiameterForSettings(S: Settings): number {
+  const activeProfile = S.machineProfiles?.find((p) => p.id === S.activeMachineProfileId) ?? S.machineProfiles?.[0];
+  const vbit = resolveMiterVBitTool(activeProfile);
+  return vbit && Number.isFinite(vbit.diameter) && vbit.diameter > 0
+    ? vbit.diameter
+    : DEFAULT_MITER_VBIT_DIAMETER_MM;
+}
+
+function placedToMiterRect(p: PlacedPart): MiterRectLike {
+  const rot = effectiveRotDeg(p);
+  return {
+    x: p.x,
+    y: p.y,
+    w: p.w,
+    h: p.h,
+    miterSides: rotatedMiterSides(partMiterSides(p.part), rot, p.mirrorX, p.mirrorY),
+  };
+}
+
+function miterRectsPairClear(
+  a: MiterRectLike,
+  b: MiterRectLike,
+  baseGapMm: number,
+  vbitRadiusMm: number,
+  safetyMm: number,
+): boolean {
+  const safeMiterGap = Math.max(baseGapMm, vbitRadiusMm + safetyMm);
+  const sepX = a.x <= b.x ? b.x - (a.x + a.w) : a.x - (b.x + b.w);
+  const sepY = a.y <= b.y ? b.y - (a.y + a.h) : a.y - (b.y + b.h);
+  if (sepX >= safeMiterGap - 0.01 || sepY >= safeMiterGap - 0.01) return true;
+  const req = requiredMiterGapBetweenRects(a, b, baseGapMm, vbitRadiusMm, safetyMm);
+  const sep = req.axis === "x" ? sepX : req.axis === "y" ? sepY : Math.hypot(Math.max(0, sepX), Math.max(0, sepY));
+  return sep >= req.requiredGap - 0.01;
+}
+
+/**
+ * Protects any sheet containing 45° miter parts from the wide V90 cutter sweep (default Ø40mm):
+ * - Enforces `max(baseGap, vbitRadius + 2mm)` whenever a 45° miter edge faces another part.
+ * - Keeps tight `baseGap` whenever two non-miter (straight) edges face each other.
+ * - Rotates parts (0/90/180/270°, or 0/180° when grain-locked) to pair straight edges together
+ *   and point miter edges outward toward open margins whenever possible.
+ * Returns the original group untouched when no part in the group has a 45° miter edge.
+ */
+function applyMiterV90NestProtection(
+  group: NestGroup,
+  dims: { w: number; h: number },
+  S: Settings,
+): NestGroup {
+  const hasMiter = group.sheets.some((s) =>
+    s.placed.some((p) => p.part.miterEdges?.some((e) => e.mode === "miter-45")),
+  );
+  if (!hasMiter) return group;
+
+  const baseGap = Math.max(0, Number(S.partClearance || S.bitDiameter * 1.05 || 6.01));
+  const vbitDia = activeV90DiameterForSettings(S);
+  const vbitRadius = vbitDia / 2;
+  const miterGap = miterClearanceGapMm(baseGap, vbitDia, DEFAULT_MITER_EDGE_SAFETY_MM);
+  const margin = Math.max(0, Number(S.sheetMargin ?? 0));
+  const usableW = Math.max(50, dims.w - 2 * margin);
+  const usableH = Math.max(50, dims.h - 2 * margin);
+
+  // Check if all existing sheets already satisfy V90 clearance on every edge pair
+  const allSheetsClear = group.sheets.every((sheet) => {
+    const rects = sheet.placed.map(placedToMiterRect);
+    for (let i = 0; i < rects.length; i++) {
+      for (let j = i + 1; j < rects.length; j++) {
+        if (!miterRectsPairClear(rects[i], rects[j], baseGap, vbitRadius, DEFAULT_MITER_EDGE_SAFETY_MM)) {
+          return false;
+        }
+      }
+    }
+    return true;
+  });
+
+  if (allSheetsClear) {
+    // Still try harmless 180° flips that improve straight-edge pairing without moving boxes
+    group.sheets.forEach((sheet) => {
+      for (let i = 0; i < sheet.placed.length; i++) {
+        const cur = sheet.placed[i];
+        const localMit = partMiterSides(cur.part);
+        if (localMit.size === 0 || cur.part.noRotate) continue;
+        const curRot = effectiveRotDeg(cur);
+        const flipRot = ((curRot + 180) % 360) as RotDeg;
+        const scoreForRot = (rot: RotDeg) => {
+          const testRect: MiterRectLike = {
+            x: cur.x,
+            y: cur.y,
+            w: cur.w,
+            h: cur.h,
+            miterSides: rotatedMiterSides(localMit, rot, cur.mirrorX, cur.mirrorY),
+          };
+          let score = 0;
+          for (let j = 0; j < sheet.placed.length; j++) {
+            if (i === j) continue;
+            const other = placedToMiterRect(sheet.placed[j]);
+            if (!miterRectsPairClear(testRect, other, baseGap, vbitRadius, DEFAULT_MITER_EDGE_SAFETY_MM)) {
+              return Number.POSITIVE_INFINITY;
+            }
+            const req = requiredMiterGapBetweenRects(testRect, other, baseGap, vbitRadius, DEFAULT_MITER_EDGE_SAFETY_MM);
+            const sep = req.axis === "x"
+              ? (testRect.x <= other.x ? other.x - (testRect.x + testRect.w) : testRect.x - (other.x + other.w))
+              : (testRect.y <= other.y ? other.y - (testRect.y + testRect.h) : testRect.y - (other.y + other.h));
+            if (sep <= miterGap + 15) {
+              if (req.pairKind === "straight-straight") score -= 10;
+              else if (req.pairKind === "miter-straight") score += 8;
+              else if (req.pairKind === "miter-miter") score += 12;
+            }
+          }
+          return score;
+        };
+        const flipScore = scoreForRot(flipRot);
+        if (Number.isFinite(flipScore) && flipScore < scoreForRot(curRot)) {
+          sheet.placed[i] = { ...cur, rotDeg: flipRot, rotated: flipRot === 90 || flipRot === 270 };
+        }
+      }
+    });
+    return group;
+  }
+
+  // Re-pack all parts in this group with exact miter-edge clearance & straight-edge rotation pairing
+  const allPlaced = group.sheets.flatMap((s) => s.placed);
+  const templateSheet = group.sheets[0];
+  const sorted = [...allPlaced].sort((a, b) => {
+    const areaDiff = b.part.w * b.part.h - a.part.w * a.part.h;
+    if (Math.abs(areaDiff) > 5000) return areaDiff;
+    return partMiterSides(b.part).size - partMiterSides(a.part).size;
+  });
+
+  const packedSheets: { placed: PlacedPart[]; rects: MiterRectLike[] }[] = [];
+
+  const tryPlaceOnSheet = (
+    item: PlacedPart,
+    target: { placed: PlacedPart[]; rects: MiterRectLike[] },
+  ): { placed: PlacedPart; rect: MiterRectLike; score: number } | null => {
+    const localMit = partMiterSides(item.part);
+    const canSwap = !item.part.grain && !item.part.noRotate;
+    const rotOptions: RotDeg[] = item.part.noRotate
+      ? [effectiveRotDeg(item)]
+      : canSwap
+        ? [0, 90, 180, 270]
+        : [0, 180];
+
+    const xCoords = new Set<number>([0]);
+    const yCoords = new Set<number>([0]);
+    for (const pr of target.rects) {
+      xCoords.add(pr.x);
+      xCoords.add(pr.x + pr.w + baseGap);
+      xCoords.add(pr.x + pr.w + miterGap);
+      yCoords.add(pr.y);
+      yCoords.add(pr.y + pr.h + baseGap);
+      yCoords.add(pr.y + pr.h + miterGap);
+    }
+    const xs = Array.from(xCoords).filter((v) => v >= -0.01 && v <= usableW).sort((a, b) => a - b);
+    const ys = Array.from(yCoords).filter((v) => v >= -0.01 && v <= usableH).sort((a, b) => a - b);
+
+    let best: { placed: PlacedPart; rect: MiterRectLike; score: number } | null = null;
+    for (const rotDeg of rotOptions) {
+      const swap = rotDeg === 90 || rotDeg === 270;
+      const w = swap ? item.part.h : item.part.w;
+      const h = swap ? item.part.w : item.part.h;
+      if (w > usableW + 0.01 || h > usableH + 0.01) continue;
+      const rotSides = rotatedMiterSides(localMit, rotDeg, false, false);
+
+      for (const y of ys) {
+        if (y + h > usableH + 0.01) continue;
+        for (const x of xs) {
+          if (x + w > usableW + 0.01) continue;
+          const cand: MiterRectLike = { x, y, w, h, miterSides: rotSides };
+          let ok = true;
+          for (const pr of target.rects) {
+            if (!miterRectsPairClear(cand, pr, baseGap, vbitRadius, DEFAULT_MITER_EDGE_SAFETY_MM)) {
+              ok = false;
+              break;
+            }
+          }
+          if (!ok) continue;
+
+          let score = x * 1.1 + y * 0.9;
+          if (x <= 0.5 && rotSides.has("left")) score -= 35;
+          if (y <= 0.5 && rotSides.has("bottom")) score -= 35;
+          if (x + w >= usableW - 1 && rotSides.has("right")) score -= 25;
+          if (y + h >= usableH - 1 && rotSides.has("top")) score -= 25;
+
+          for (const pr of target.rects) {
+            const ovY = Math.min(cand.y + cand.h, pr.y + pr.h) - Math.max(cand.y, pr.y);
+            const ovX = Math.min(cand.x + cand.w, pr.x + pr.w) - Math.max(cand.x, pr.x);
+            const req = requiredMiterGapBetweenRects(cand, pr, baseGap, vbitRadius, DEFAULT_MITER_EDGE_SAFETY_MM);
+            const sep = req.axis === "x"
+              ? (cand.x <= pr.x ? pr.x - (cand.x + cand.w) : cand.x - (pr.x + pr.w))
+              : (cand.y <= pr.y ? pr.y - (cand.y + cand.h) : cand.y - (pr.y + pr.h));
+            if (((req.axis === "x" && ovY > 10) || (req.axis === "y" && ovX > 10)) && sep >= -0.01 && sep <= miterGap + 8) {
+              if (req.pairKind === "straight-straight" && sep <= baseGap + 2) score -= 220;
+              else if (req.pairKind === "miter-straight") score += 160;
+              else if (req.pairKind === "miter-miter") score += 70;
+            }
+          }
+          if (!best || score < best.score) {
+            best = {
+              placed: {
+                ...item,
+                x: Number(x.toFixed(2)),
+                y: Number(y.toFixed(2)),
+                w,
+                h,
+                rotDeg,
+                rotated: swap,
+                mirrorX: false,
+                mirrorY: false,
+              },
+              rect: cand,
+              score,
+            };
+          }
+        }
+      }
+    }
+    return best;
+  };
+
+  const unplaced: PlacedPart[] = [];
+  for (const item of sorted) {
+    let fitted = false;
+    for (const sh of packedSheets) {
+      const hit = tryPlaceOnSheet(item, sh);
+      if (hit) {
+        sh.placed.push(hit.placed);
+        sh.rects.push(hit.rect);
+        fitted = true;
+        break;
+      }
+    }
+    if (!fitted) {
+      const fresh = { placed: [] as PlacedPart[], rects: [] as MiterRectLike[] };
+      const hit = tryPlaceOnSheet(item, fresh);
+      if (hit) {
+        fresh.placed.push(hit.placed);
+        fresh.rects.push(hit.rect);
+        packedSheets.push(fresh);
+      } else {
+        unplaced.push(item);
+      }
+    }
+  }
+
+  if (unplaced.length > 0) return group;
+
+  const sheetArea = Math.max(1, dims.w * dims.h);
+  const newSheets: Sheet[] = packedSheets.map((sh, idx) => {
+    const used = sh.placed.reduce((s, p) => s + partRealArea(p.part), 0);
+    return {
+      ...(templateSheet ?? {}),
+      index: idx + 1,
+      material: group.material,
+      matId: group.matId,
+      thickness: group.thickness,
+      sheetW: dims.w,
+      sheetH: dims.h,
+      placed: sh.placed,
+      usedArea: used,
+      util: used / sheetArea,
+    };
+  });
+  const totalUsed = newSheets.reduce((s, sh) => s + sh.usedArea, 0);
+  return {
+    ...group,
+    sheets: newSheets,
+    totalArea: totalUsed,
+    avgUtil: newSheets.length ? newSheets.reduce((s, sh) => s + sh.util, 0) / newSheets.length : 0,
+  };
 }
 
 export const QARNAWI_SPARE_METHOD_ID = "method-mohammad-qarnawi";
@@ -8169,10 +8458,12 @@ export async function runNesting(
     g = tryZeroMarginBackPairFallback(g, chosenPack!.rawItems, key, dimsForGroup(key, S), S, baseMargin);
     optimizeGroupPolygonInterlock(g, S);
     g = fillQarnawiSpareToeKicks(g, S);
+    g = applyMiterV90NestProtection(g, dimsForGroup(key, S), S);
     g.sheets.forEach((s) => normalizeSheetDrawerGrooves(s, S.nestFrom));
     if (S.autoPlaceLargestBottomLeft !== false) {
       g.sheets.forEach((s) => {
-        if (applyLargestPartBottomLeftInPlace(s, S.sheetMargin ?? 0, S.nestFrom, S).flipped) {
+        const hasMiterOnSheet = s.placed.some((p) => p.part.miterEdges?.some((e) => e.mode === "miter-45"));
+        if (!hasMiterOnSheet && applyLargestPartBottomLeftInPlace(s, S.sheetMargin ?? 0, S.nestFrom, S).flipped) {
           normalizeSheetDrawerGrooves(s, S.nestFrom);
         }
       });

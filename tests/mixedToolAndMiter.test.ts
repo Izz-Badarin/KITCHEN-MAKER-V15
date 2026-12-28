@@ -18,8 +18,11 @@ import {
 import { generateCncSheetProgram, generateCncSheetToolpaths } from "../src/lib/gcode";
 import { runCncValidation } from "../src/lib/cncValidation";
 import {
+  DEFAULT_MITER_VBIT_DIAMETER_MM,
+  DEFAULT_MITER_VBIT_STEP_DOWN_MM,
   DEFAULT_MITER_VBIT_TOOL_NUMBER,
   addCustomMiterPanel,
+  buildMiterNestPreview,
   buildMiterPartsForProject,
   canExportMiterProduction,
   computeMiterCrossSection,
@@ -27,6 +30,7 @@ import {
   deleteMiterPanel,
   pairMiterEdges,
   recalculateMiterAssembly,
+  requiredMiterGapBetweenRects,
   resolveMiterVBitTool,
   rotateMiterEdgeSide,
   setMiterAssemblyGrainLock,
@@ -36,6 +40,7 @@ import {
   computeMiterStepDownPasses,
   validateMiterAssembly,
 } from "../src/lib/miterDesigner";
+import { computeCutWidthAtDepthMm } from "../src/three/cutterModels";
 import { allProjectPartsMerged } from "../src/lib/model";
 
 function cloneSyntecProfile(): MachineToolProfile {
@@ -660,7 +665,116 @@ async function run() {
     console.log("PASS AT-16: default no-grain toggle, 19mm MDF on T13 V90 40mm, and custom cut angle");
   }
 
-  console.log("ALL MIXED-TOOL (TC-01..TC-12) & MITER (AT-01..AT-16) TESTS PASSED");
+  // AT-17: V90 7.5mm step-down default, Ø40mm V90 nesting clearance + straight-side rotation pairing, and V-bit cut-width math
+  {
+    const preset = cloneSyntecProfile();
+    const t13 = resolveMiterVBitTool(preset, 13);
+    assert.ok(t13, "AT-17: T13 V90 40mm must exist in Syntec preset");
+    assert.equal(DEFAULT_MITER_VBIT_STEP_DOWN_MM, 7.5, "AT-17: default miter step-down constant is 7.5mm");
+    assert.equal(DEFAULT_MITER_VBIT_DIAMETER_MM, 40, "AT-17: default V90 diameter is 40mm");
+    assert.equal(t13!.maxStepDown, 7.5, "AT-17: built-in T13 V90 40mm maxStepDown must be 7.5mm");
+
+    const p18 = computeMiterStepDownPasses(18, 7.5);
+    assert.deepEqual(p18, [6, 12, 18], "AT-17: 18mm at 7.5mm step-down uses 3 equal 6mm passes");
+    const p19 = computeMiterStepDownPasses(19, 7.5);
+    assert.equal(p19.length, 3, "AT-17: 19mm at 7.5mm step-down uses 3 equal passes");
+    assert.equal(p19[p19.length - 1], 19);
+    assert.ok(p19[0] <= 7.5, "AT-17: each pass depth <= 7.5mm");
+
+    // Live miter nesting preview pairs straight sides tightly and keeps >=22mm on facing miter sides
+    const asm = createMiterAssembly("tabletop-1", { finishedWidth: 900, finishedDepth: 500, thickness: 18, skinThicknessMm: 0 });
+    const preview = buildMiterNestPreview(asm, 2440, 1220, 10, 6.01, 40);
+    assert.equal(preview.unplacedCount, 0, "AT-17: both panels placed on sheet");
+    assert.equal(preview.miterClearanceMm, 22, "AT-17: Ø40mm V90 clearance gap is 20mm radius + 2mm safety = 22mm");
+    assert.ok(preview.pairedStraightCount >= 1, "AT-17: packer rotates panels to pair straight-to-straight sides");
+    for (let i = 0; i < preview.items.length; i++) {
+      for (let j = i + 1; j < preview.items.length; j++) {
+        const a = preview.items[i];
+        const b = preview.items[j];
+        const aRect = { x: a.x, y: a.y, w: a.w, h: a.h, miterSides: new Set(a.rotatedMiterSides ?? []) };
+        const bRect = { x: b.x, y: b.y, w: b.w, h: b.h, miterSides: new Set(b.rotatedMiterSides ?? []) };
+        const ovY = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+        const ovX = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+        const req = requiredMiterGapBetweenRects(aRect, bRect, 6.01, 20, 2);
+        const sep = req.axis === "x"
+          ? (a.x <= b.x ? b.x - (a.x + a.w) : a.x - (b.x + b.w))
+          : (a.y <= b.y ? b.y - (a.y + a.h) : a.y - (b.y + b.h));
+        if ((req.axis === "x" && ovY > 1) || (req.axis === "y" && ovX > 1)) {
+          assert.ok(sep >= req.requiredGap - 0.05, `AT-17: expected sep >= ${req.requiredGap}mm (${req.pairKind}), got ${sep.toFixed(2)}mm`);
+        }
+      }
+    }
+
+    // Main runNesting engine protects miter-45 parts against Ø40mm V90 encroachment while keeping straight-straight tight
+    const mParts = buildMiterPartsForProject([asm], preset);
+    const mGroups = await runNesting(mParts, { ...baseSettings, machineProfiles: [preset], activeMachineProfileId: preset.id }, () => {}, () => false);
+    const mPlaced = mGroups.flatMap((g) => g.sheets.flatMap((s) => s.placed));
+    assert.equal(mPlaced.length, mParts.length, "AT-17: all miter parts placed by runNesting");
+    const expectedStraightGap = baseSettings.partClearance || 4.01;
+    for (const s of mGroups.flatMap((g) => g.sheets)) {
+      for (let i = 0; i < s.placed.length; i++) {
+        for (let j = i + 1; j < s.placed.length; j++) {
+          const a = s.placed[i];
+          const b = s.placed[j];
+          const aSides = new Set((a.part.miterEdges ?? []).filter((e) => e.mode === "miter-45").map((e) => rotateMiterEdgeSide(e.side, a.rotDeg ?? (a.rotated ? 90 : 0))));
+          const bSides = new Set((b.part.miterEdges ?? []).filter((e) => e.mode === "miter-45").map((e) => rotateMiterEdgeSide(e.side, b.rotDeg ?? (b.rotated ? 90 : 0))));
+          const req = requiredMiterGapBetweenRects(
+            { x: a.x, y: a.y, w: a.w, h: a.h, miterSides: aSides },
+            { x: b.x, y: b.y, w: b.w, h: b.h, miterSides: bSides },
+            expectedStraightGap,
+            20,
+            2,
+          );
+          const ovY = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+          const ovX = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+          const sep = req.axis === "x"
+            ? (a.x <= b.x ? b.x - (a.x + a.w) : a.x - (b.x + b.w))
+            : (a.y <= b.y ? b.y - (a.y + a.h) : a.y - (b.y + b.h));
+          if ((req.axis === "x" && ovY > 1) || (req.axis === "y" && ovX > 1)) {
+            assert.ok(sep >= req.requiredGap - 0.05, `AT-17 runNesting: expected sep >= ${req.requiredGap}mm (${req.pairKind}), got ${sep.toFixed(2)}mm`);
+          }
+        }
+      }
+    }
+
+    // All-4-sides mitered panels MUST keep >= 22mm spacing on every facing seam
+    const allMiterAsm = createMiterAssembly("tabletop-4", { finishedWidth: 600, finishedDepth: 500, thickness: 18, skinThicknessMm: 0 });
+    const allMiterParts = buildMiterPartsForProject([allMiterAsm], preset);
+    const allMiterGroups = await runNesting(allMiterParts, { ...baseSettings, machineProfiles: [preset], activeMachineProfileId: preset.id }, () => {}, () => false);
+    for (const s of allMiterGroups.flatMap((g) => g.sheets)) {
+      for (let i = 0; i < s.placed.length; i++) {
+        for (let j = i + 1; j < s.placed.length; j++) {
+          const a = s.placed[i];
+          const b = s.placed[j];
+          const aSides = new Set((a.part.miterEdges ?? []).filter((e) => e.mode === "miter-45").map((e) => rotateMiterEdgeSide(e.side, a.rotDeg ?? (a.rotated ? 90 : 0))));
+          const bSides = new Set((b.part.miterEdges ?? []).filter((e) => e.mode === "miter-45").map((e) => rotateMiterEdgeSide(e.side, b.rotDeg ?? (b.rotated ? 90 : 0))));
+          const req = requiredMiterGapBetweenRects(
+            { x: a.x, y: a.y, w: a.w, h: a.h, miterSides: aSides },
+            { x: b.x, y: b.y, w: b.w, h: b.h, miterSides: bSides },
+            expectedStraightGap,
+            20,
+            2,
+          );
+          const ovY = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+          const ovX = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+          const sep = req.axis === "x"
+            ? (a.x <= b.x ? b.x - (a.x + a.w) : a.x - (b.x + b.w))
+            : (a.y <= b.y ? b.y - (a.y + a.h) : a.y - (b.y + b.h));
+          if ((req.axis === "x" && ovY > 1) || (req.axis === "y" && ovX > 1)) {
+            assert.ok(sep >= req.requiredGap - 0.05, `AT-17 all-miter: expected sep >= ${req.requiredGap}mm (${req.pairKind}), got ${sep.toFixed(2)}mm`);
+          }
+        }
+      }
+    }
+
+    // V-bit 3D cut-width math
+    assert.ok(Math.abs(computeCutWidthAtDepthMm(40, 18, "v-bit", 90) - 36) < 1e-6, "AT-17: 90° V-bit width at 18mm depth is 36mm");
+    assert.ok(Math.abs(computeCutWidthAtDepthMm(40, 22, "v-bit", 90) - 40) < 1e-6, "AT-17: 90° V-bit width clamps to Ø40mm at >=20mm depth");
+    assert.equal(computeCutWidthAtDepthMm(6, 18, "end-mill"), 6, "AT-17: end-mill width stays constant Ø6mm");
+    console.log("PASS AT-17: V90 7.5mm step-down, Ø40mm nesting clearance & straight pairing, and V-bit width math");
+  }
+
+  console.log("ALL MIXED-TOOL (TC-01..TC-12) & MITER (AT-01..AT-17) TESTS PASSED");
 }
 
 run().catch((err) => {

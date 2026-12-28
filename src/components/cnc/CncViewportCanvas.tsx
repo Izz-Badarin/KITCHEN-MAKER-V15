@@ -2197,6 +2197,8 @@ export function CncViewportCanvas({
               theme={isDark ? "dark" : "light"}
               screwHoles={mode === "nesting" ? screwHoles : []}
               activeToolDiameter={activeTool?.diameter ?? 6}
+              activeToolShape={activeTool?.toolShape}
+              tools={profile?.tools ?? []}
               originCorner={origin}
               workAreaX={profile?.workAreaX ?? 1220}
               workAreaY={profile?.workAreaY ?? 3050}

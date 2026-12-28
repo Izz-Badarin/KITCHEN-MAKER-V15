@@ -3,8 +3,11 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import type { CncSimMove } from "../lib/gcode";
-import { placedOutline, type Sheet } from "../lib/nesting";
+import { effectiveRotDeg, placedOutline, type Sheet } from "../lib/nesting";
 import { analyzeToolpathSafety, type ToolpathSafetyFinding } from "../lib/toolpathSafety";
+import { rotateMiterEdgeSide } from "../lib/miterDesigner";
+import type { MachineToolSlot, MiterEdgeSide } from "../types";
+import { buildCutterAssembly, computeCutWidthAtDepthMm, cutterSpecKey, disposeObject3DResources, type CutterAssembly } from "../three/cutterModels";
 import { resolveMachineBedLayout, type CncBedOrientation } from "./cnc/cncTypes";
 import { Btn } from "./ui";
 
@@ -17,6 +20,8 @@ export interface CncCut3DCanvasProps {
   theme: "light" | "dark";
   screwHoles?: { x: number; y: number; diameter: number; depth: number }[];
   activeToolDiameter?: number;
+  activeToolShape?: MachineToolSlot["toolShape"];
+  tools?: MachineToolSlot[];
   originCorner?: "bottom-left" | "bottom-right" | "top-left" | "top-right";
   workAreaX?: number;
   workAreaY?: number;
@@ -94,6 +99,8 @@ export function CncCut3DCanvas({
   theme,
   screwHoles = [],
   activeToolDiameter = 6,
+  activeToolShape,
+  tools = [],
   originCorner = "bottom-left",
   workAreaX = 1220,
   workAreaY = 3050,
@@ -110,6 +117,16 @@ export function CncCut3DCanvas({
   const [contextLost, setContextLost] = useState(false);
   const [warningsOpen, setWarningsOpen] = useState(false);
   const [selectedWarningId, setSelectedWarningId] = useState<string | null>(null);
+  const hasMiterParts = useMemo(
+    () => sheet.placed.some((p) => p.part.miterEdges?.some((e) => e.mode === "miter-45")),
+    [sheet.placed],
+  );
+  const [partsViewMode, setPartsViewMode] = useState<"stock" | "both" | "parts">(() =>
+    sheet.placed.some((p) => p.part.miterEdges?.some((e) => e.mode === "miter-45")) ? "both" : "stock",
+  );
+  useEffect(() => {
+    if (hasMiterParts) setPartsViewMode("both");
+  }, [sheet.index, hasMiterParts]);
 
   const safety = useMemo(
     () =>
@@ -170,6 +187,9 @@ export function CncCut3DCanvas({
     theme,
     screwHoles,
     activeToolDiameter,
+    activeToolShape,
+    tools,
+    partsViewMode,
     originCorner,
     bedLayout,
     bedOrientation,
@@ -183,6 +203,9 @@ export function CncCut3DCanvas({
     theme,
     screwHoles,
     activeToolDiameter,
+    activeToolShape,
+    tools,
+    partsViewMode,
     originCorner,
     bedLayout,
     bedOrientation,
@@ -373,20 +396,164 @@ export function CncCut3DCanvas({
     rootGroup.add(new THREE.LineSegments(borderGeo, new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.45 })));
 
     // 2. Stock Sheet Slab seated on Machine Spoilboard
-    const sideMat = new THREE.MeshStandardMaterial({ color: pal.side, roughness: 0.78, metalness: 0.02 });
+    const sideMat = new THREE.MeshStandardMaterial({
+      color: pal.side,
+      roughness: 0.78,
+      metalness: 0.02,
+      transparent: partsViewMode !== "stock",
+      opacity: partsViewMode === "parts" ? 0.08 : partsViewMode === "both" ? 0.42 : 1,
+    });
     const topMat = new THREE.MeshStandardMaterial({
       map: albedoTex,
       bumpMap: bumpTex,
       bumpScale: Math.min(0.018, thkM * 0.85),
       roughness: 0.72,
       metalness: 0.02,
+      transparent: partsViewMode !== "stock",
+      opacity: partsViewMode === "parts" ? 0.08 : partsViewMode === "both" ? 0.56 : 1,
+      depthWrite: partsViewMode === "stock",
     });
     const slabGeo = new THREE.BoxGeometry(sheetLongM, thkM, sheetShortM);
     const slabMesh = new THREE.Mesh(slabGeo, [sideMat, sideMat, topMat, sideMat, sideMat, sideMat]);
     slabMesh.position.set(sheetCenterX, thkM / 2, sheetCenterZ);
-    slabMesh.castShadow = true;
+    slabMesh.castShadow = partsViewMode === "stock";
     slabMesh.receiveShadow = true;
     rootGroup.add(slabMesh);
+
+    // 2b. Finished 3D Beveled Part Solids (shows exact 45° mitered & straight cut part shapes)
+    const partsGroup = new THREE.Group();
+    if (partsViewMode !== "stock") {
+      const partBodyMat = new THREE.MeshStandardMaterial({
+        color: sheet.material === "mdf" ? 0xd4b58c : sheet.material === "back" ? 0xb49674 : 0xdcb882,
+        roughness: 0.62,
+        metalness: 0.04,
+        side: THREE.DoubleSide,
+      });
+      const partEdgeMat = new THREE.LineBasicMaterial({
+        color: theme === "light" ? 0x1e293b : 0xe2e8f0,
+        transparent: true,
+        opacity: 0.7,
+      });
+      const miterFaceAccentMat = new THREE.MeshStandardMaterial({
+        color: 0xdc2626,
+        emissive: 0x7f1d1d,
+        emissiveIntensity: 0.25,
+        roughness: 0.45,
+        metalness: 0.12,
+        side: THREE.DoubleSide,
+      });
+
+      const pushSheetQuad = (
+        arr: number[],
+        a: [number, number, number],
+        b: [number, number, number],
+        c: [number, number, number],
+        d: [number, number, number],
+      ) => {
+        arr.push(...a, ...b, ...c, ...a, ...c, ...d);
+      };
+
+      for (const placed of sheet.placed) {
+        const px0 = placed.x + margin;
+        const py0 = placed.y + margin;
+        const pw = placed.w;
+        const ph = placed.h;
+        const t = Math.max(2, sheet.thickness);
+        const rot = effectiveRotDeg(placed);
+        const miterMetas = placed.part.miterEdges?.filter((e) => e.mode === "miter-45") ?? [];
+
+        const insetTop: Record<MiterEdgeSide, number> = { top: 0, right: 0, bottom: 0, left: 0 };
+        const hasMiterSide: Record<MiterEdgeSide, boolean> = { top: false, right: false, bottom: false, left: false };
+        let skinMm = 0;
+
+        for (const meta of miterMetas) {
+          let rs = rotateMiterEdgeSide(meta.side, rot);
+          if (placed.mirrorX) {
+            if (rs === "left") rs = "right";
+            else if (rs === "right") rs = "left";
+          }
+          if (placed.mirrorY) {
+            if (rs === "top") rs = "bottom";
+            else if (rs === "bottom") rs = "top";
+          }
+          const eSkin = Math.max(0, Number.isFinite(meta.skinThicknessMm) ? meta.skinThicknessMm : 0);
+          skinMm = Math.max(skinMm, eSkin);
+          const cutD = Math.max(0.5, t - eSkin);
+          const ang = Math.max(5, Math.min(85, Number.isFinite(meta.miterAngleDeg) ? meta.miterAngleDeg! : 45));
+          const maxHalf = rs === "left" || rs === "right" ? pw / 2 : ph / 2;
+          insetTop[rs] = Math.max(insetTop[rs], Math.min(Math.max(0, maxHalf - 1), cutD * Math.tan((ang * Math.PI) / 180)));
+          hasMiterSide[rs] = true;
+        }
+
+        const zTopRel = 0.25; // tiny lift above spoilboard so top bevel reads cleanly
+        const zBotRel = -t;
+        const zMidRel = -t + Math.min(t - 0.5, skinMm);
+
+        const topW: [number, number, number][] = [
+          sheetToWorld(px0 + insetTop.left, py0 + insetTop.bottom, zTopRel),
+          sheetToWorld(px0 + pw - insetTop.right, py0 + insetTop.bottom, zTopRel),
+          sheetToWorld(px0 + pw - insetTop.right, py0 + ph - insetTop.top, zTopRel),
+          sheetToWorld(px0 + insetTop.left, py0 + ph - insetTop.top, zTopRel),
+        ];
+        const botW: [number, number, number][] = [
+          sheetToWorld(px0, py0, zBotRel),
+          sheetToWorld(px0 + pw, py0, zBotRel),
+          sheetToWorld(px0 + pw, py0 + ph, zBotRel),
+          sheetToWorld(px0, py0 + ph, zBotRel),
+        ];
+
+        const bodyPos: number[] = [];
+        const bevelPos: number[] = [];
+        pushSheetQuad(bodyPos, topW[0], topW[1], topW[2], topW[3]);
+        pushSheetQuad(bodyPos, botW[1], botW[0], botW[3], botW[2]);
+
+        const midW: [number, number, number][] = skinMm > 0.2
+          ? [
+              sheetToWorld(px0, py0, zMidRel),
+              sheetToWorld(px0 + pw, py0, zMidRel),
+              sheetToWorld(px0 + pw, py0 + ph, zMidRel),
+              sheetToWorld(px0, py0 + ph, zMidRel),
+            ]
+          : botW;
+
+        const sideOrder: [MiterEdgeSide, number, number][] = [
+          ["bottom", 0, 1],
+          ["right", 1, 2],
+          ["top", 2, 3],
+          ["left", 3, 0],
+        ];
+        for (const [side, i0, i1] of sideOrder) {
+          if (hasMiterSide[side]) {
+            pushSheetQuad(bevelPos, midW[i0], midW[i1], topW[i1], topW[i0]);
+          } else {
+            pushSheetQuad(bodyPos, midW[i0], midW[i1], topW[i1], topW[i0]);
+          }
+          if (skinMm > 0.2) {
+            pushSheetQuad(bodyPos, botW[i0], botW[i1], midW[i1], midW[i0]);
+          }
+        }
+
+        const bodyGeo = new THREE.BufferGeometry();
+        bodyGeo.setAttribute("position", new THREE.Float32BufferAttribute(bodyPos, 3));
+        bodyGeo.computeVertexNormals();
+        const bodyMesh = new THREE.Mesh(bodyGeo, partBodyMat);
+        bodyMesh.castShadow = true;
+        bodyMesh.receiveShadow = true;
+        partsGroup.add(bodyMesh);
+        partsGroup.add(new THREE.LineSegments(new THREE.EdgesGeometry(bodyGeo, 15), partEdgeMat));
+
+        if (bevelPos.length > 0) {
+          const bevGeo = new THREE.BufferGeometry();
+          bevGeo.setAttribute("position", new THREE.Float32BufferAttribute(bevelPos, 3));
+          bevGeo.computeVertexNormals();
+          const bevMesh = new THREE.Mesh(bevGeo, miterFaceAccentMat);
+          bevMesh.receiveShadow = true;
+          partsGroup.add(bevMesh);
+          partsGroup.add(new THREE.LineSegments(new THREE.EdgesGeometry(bevGeo, 12), partEdgeMat));
+        }
+      }
+      rootGroup.add(partsGroup);
+    }
 
     // 3. Nested part outlines on top surface
     const outlineVerts: number[] = [];
@@ -527,38 +694,45 @@ export function CncCut3DCanvas({
     const cutMat = new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.95 });
     rootGroup.add(new THREE.LineSegments(cutGeo, cutMat));
 
-    // 7. Animated CNC Spindle + Cutter Bit
+    // 7. Dynamic Multi-Part CNC Spindle + Exact Cutter Profile (V90 cone, fluted endmill, drill, hinge boring)
     const spindleGroup = new THREE.Group();
-    const bitRadiusM = Math.max(0.0015, (activeToolDiameter * MM) / 2);
-    const bitLenM = Math.max(0.028, thkM * 1.8);
-    const bitMesh = new THREE.Mesh(
-      new THREE.CylinderGeometry(bitRadiusM, bitRadiusM * 0.92, bitLenM, 16),
-      new THREE.MeshStandardMaterial({ color: 0xfbbf24, roughness: 0.25, metalness: 0.9 }),
-    );
-    bitMesh.position.y = bitLenM / 2;
-    bitMesh.castShadow = true;
-
-    const colletMesh = new THREE.Mesh(
-      new THREE.CylinderGeometry(Math.max(0.012, bitRadiusM * 2.4), Math.max(0.009, bitRadiusM * 1.9), 0.024, 10),
-      new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4, metalness: 0.7 }),
-    );
-    colletMesh.position.y = bitLenM + 0.012;
-
-    const noseMesh = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.024, 0.02, 0.055, 20),
-      new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.3, metalness: 0.8 }),
-    );
-    noseMesh.position.y = bitLenM + 0.051;
-
-    const contactRing = new THREE.Mesh(
-      new THREE.RingGeometry(bitRadiusM * 1.25, bitRadiusM * 1.95, 20),
-      new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide, transparent: true, opacity: 0.75 }),
-    );
-    contactRing.rotation.x = -Math.PI / 2;
-    contactRing.position.y = 0.0008;
-
-    spindleGroup.add(bitMesh, colletMesh, noseMesh, contactRing);
     rootGroup.add(spindleGroup);
+    const toolByNumber = new Map(tools.map((t) => [t.toolNumber, t]));
+    let activeCutter: CutterAssembly = buildCutterAssembly({
+      toolShape: activeToolShape ?? "end-mill",
+      diameterMm: activeToolDiameter,
+      includedAngleDeg: activeToolShape === "v-bit" ? 90 : undefined,
+      cuttingLengthMm: Math.max(sheet.thickness + 4, 20),
+      scale: MM,
+      showContactRing: true,
+      showSpindleNose: true,
+    });
+    spindleGroup.add(activeCutter.group);
+
+    const ensureCutterForMove = (move: CncSimMove | null) => {
+      const curTools = latestPropsRef.current.tools;
+      const meta = move ? (toolByNumber.get(move.toolNumber) ?? curTools.find((t) => t.toolNumber === move.toolNumber)) : undefined;
+      const desiredShape = move?.toolShape ?? meta?.toolShape ?? latestPropsRef.current.activeToolShape ?? "end-mill";
+      const desiredDia = move?.toolDiameter ?? meta?.diameter ?? latestPropsRef.current.activeToolDiameter ?? 6;
+      const desiredAngle = move?.includedAngleDeg ?? meta?.includedAngleDeg ?? (desiredShape === "v-bit" ? 90 : undefined);
+      const desiredLen = meta?.cuttingLength ?? (desiredShape === "v-bit" ? 20 : Math.max(sheet.thickness + 6, 24));
+      const nextSpec = {
+        toolShape: desiredShape,
+        diameterMm: desiredDia,
+        includedAngleDeg: desiredAngle,
+        cuttingLengthMm: desiredLen,
+        scale: MM,
+        showContactRing: true,
+        showSpindleNose: true,
+      };
+      const nextKey = cutterSpecKey(nextSpec);
+      if (nextKey !== activeCutter.key) {
+        spindleGroup.remove(activeCutter.group);
+        disposeObject3DResources(activeCutter.group);
+        activeCutter = buildCutterAssembly(nextSpec);
+        spindleGroup.add(activeCutter.group);
+      }
+    };
 
     const paintFreshStock = () => {
       albedoCtx.fillStyle = pal.base;
@@ -596,10 +770,41 @@ export function CncCut3DCanvas({
       const avgDepth = Math.max(0, -(m.from[2] + tz) / 2);
       if (avgDepth <= 0.01) return;
       const depthRatio = Math.min(1, avgDepth / Math.max(1, sheet.thickness));
-      const strokeW = Math.max(2, m.toolDiameter * Math.min(sxTex, syTex));
+      const toolMeta = toolByNumber.get(m.toolNumber);
+      const shape = m.toolShape ?? toolMeta?.toolShape;
+      const angleDeg = m.includedAngleDeg ?? toolMeta?.includedAngleDeg ?? 90;
+      const effCutWidthMm = computeCutWidthAtDepthMm(m.toolDiameter, avgDepth, shape, angleDeg);
+      const strokeW = Math.max(2, effCutWidthMm * Math.min(sxTex, syTex));
 
       albedoCtx.lineCap = "round";
       albedoCtx.lineJoin = "round";
+
+      if (shape === "v-bit") {
+        // Stepped sloped V-groove shading: outer wide lip (shallow) → inner deep tip (dark)
+        const steps = 4;
+        for (let s = 0; s < steps; s++) {
+          const fracW = 1 - s / steps;
+          const localDepthRatio = depthRatio * (0.35 + (s / (steps - 1)) * 0.65);
+          albedoCtx.lineWidth = Math.max(1.5, strokeW * fracW);
+          albedoCtx.strokeStyle = s === steps - 1 ? "#7f1d1d" : s >= 2 ? pal.deep : pal.shallow;
+          albedoCtx.beginPath();
+          albedoCtx.moveTo(x1, y1);
+          albedoCtx.lineTo(x2, y2);
+          albedoCtx.stroke();
+
+          const g = Math.max(0, Math.min(255, Math.round(255 * (1 - localDepthRatio))));
+          bumpCtx.lineCap = "round";
+          bumpCtx.lineJoin = "round";
+          bumpCtx.lineWidth = Math.max(1.5, strokeW * fracW);
+          bumpCtx.strokeStyle = `rgb(${g},${g},${g})`;
+          bumpCtx.beginPath();
+          bumpCtx.moveTo(x1, y1);
+          bumpCtx.lineTo(x2, y2);
+          bumpCtx.stroke();
+        }
+        return;
+      }
+
       albedoCtx.lineWidth = strokeW;
       albedoCtx.strokeStyle = depthRatio >= 0.97 ? spoilColor : depthRatio >= 0.55 ? pal.deep : pal.shallow;
       albedoCtx.beginPath();
@@ -710,11 +915,10 @@ export function CncCut3DCanvas({
         state.activeMove?.operationId === "program-end-home";
       const [tu, tv] = curBed.simPointToBed([state.toolPos[0], state.toolPos[1]], isHomeMove);
       const [tx, ty, tz] = bedToWorld(tu, tv, state.toolPos[2]);
+      ensureCutterForMove(state.activeMove);
       spindleGroup.position.set(tx, ty, tz);
-      const effDia = state.activeMove?.toolDiameter ?? curToolDia;
-      const scaleXZ = Math.max(0.4, effDia / Math.max(1, activeToolDiameter));
-      bitMesh.scale.set(scaleXZ, 1, scaleXZ);
-      contactRing.visible = state.toolPos[2] <= 0.5;
+      activeCutter.contactRing.visible = state.toolPos[2] <= 0.5;
+      void curToolDia;
     };
 
     const maxBedSpan = Math.max(totalLongM, totalShortM, 1.2);
@@ -793,7 +997,7 @@ export function CncCut3DCanvas({
       const ctrlMoved = controls.update();
       syncSimulationVisuals();
       if (latestPropsRef.current.playing) {
-        bitMesh.rotation.y += 0.35;
+        activeCutter.rotor.rotation.y += 0.35;
       }
       scene.background = new THREE.Color(latestPropsRef.current.theme === "light" ? "#eef2f6" : "#060a10");
       renderer.render(scene, camera);
@@ -857,6 +1061,8 @@ export function CncCut3DCanvas({
     moves.length,
     originCorner,
     activeToolDiameter,
+    activeToolShape,
+    partsViewMode,
     theme,
     bedLayout,
     safety,
@@ -865,7 +1071,7 @@ export function CncCut3DCanvas({
 
   useEffect(() => {
     requestSceneRedrawRef.current?.();
-  }, [progress, playing, moves, theme]);
+  }, [progress, playing, moves, theme, partsViewMode]);
 
   useEffect(() => {
     if (presetTick.tick > 0) applyPresetRef.current?.(presetTick.preset);
@@ -959,8 +1165,26 @@ export function CncCut3DCanvas({
         )}
       </div>
 
-      {/* Camera Framing Presets */}
+      {/* Camera Framing & 3D Part Shape Mode */}
       <div className="absolute right-2.5 top-2.5 z-10 flex flex-wrap items-center gap-1 rounded-[4px] border border-slate-300 dark:border-white/[0.12] bg-white/95 dark:bg-[#09101a]/95 p-1 shadow-sm">
+        {(
+          [
+            { id: "stock", label: "Stock" },
+            { id: "both", label: "Both" },
+            { id: "parts", label: "Parts" },
+          ] as const
+        ).map((m) => (
+          <Btn
+            key={m.id}
+            size="sm"
+            variant={partsViewMode === m.id ? "primary" : "ghost"}
+            className="!px-2 !py-0.5 text-[10px] whitespace-nowrap shrink-0"
+            onClick={() => setPartsViewMode(m.id)}
+          >
+            {m.label}
+          </Btn>
+        ))}
+        <span className="mx-0.5 h-3.5 w-px bg-slate-300 dark:bg-white/15" />
         {(
           [
             { id: "fit-bed", label: "Fit Bed" },
@@ -987,7 +1211,7 @@ export function CncCut3DCanvas({
       <div className="pointer-events-none absolute left-2.5 bottom-2.5 z-10 flex flex-wrap items-center gap-2 rounded-[4px] border border-slate-300/80 dark:border-white/[0.1] bg-white/90 dark:bg-[#09101a]/90 px-2 py-1 font-mono text-[9.5px] text-ink-300">
         <span><i className="mr-1 inline-block h-2 w-2 rounded-[1px] bg-[#fb923c]" />Profile</span>
         <span><i className="mr-1 inline-block h-2 w-2 rounded-[1px] bg-[#38bdf8]" />Ramp</span>
-        <span><i className="mr-1 inline-block h-2 w-2 rounded-[1px] bg-[#ef4444]" />Drill/Alert</span>
+        <span><i className="mr-1 inline-block h-2 w-2 rounded-[1px] bg-[#ef4444]" />Drill/Miter</span>
         <span><i className="mr-1 inline-block h-2 w-2 rounded-[1px] bg-[#22c55e]" />Rapid</span>
         <span className="text-ink-400">· Bed {bedLayout.bedShort}×{bedLayout.bedLong}mm · Drag orbit · Scroll zoom</span>
       </div>

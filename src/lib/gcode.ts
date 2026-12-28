@@ -6,6 +6,7 @@ import type {
   CncParkMode,
   CncWorkOffset,
   MachineToolProfile,
+  MachineToolSlot,
   Part,
 } from "../types";
 import { DRAWER_SLIDE_GROOVE_OVERHANG_MM, NEST_MIN_EDGE_MARGIN_MM, effectiveRotDeg, isBackPanelPart, nestSheetEdgeMargins, transformLocalPoint, type Sheet, type PlacedPart } from "./nesting";
@@ -43,6 +44,10 @@ export interface CncSimMove {
   operationId: string;
   toolNumber: number;
   toolDiameter: number;
+  /** Physical cutter profile (v-bit, end-mill, compression, drill, hinge-boring, etc.). */
+  toolShape?: MachineToolSlot["toolShape"];
+  /** Included tip angle in degrees (used for v-bit conical geometry & kerf width, e.g. 90°). */
+  includedAngleDeg?: number;
   passNumber: number;
   totalPasses: number;
   /** Sheet-space coordinates (mm): X=[0..W], Y=[0..H], Z relative to sheet top (0=top, <0=cut depth, >0=clearance) */
@@ -1841,6 +1846,7 @@ function renderProgram(
   const lines: string[] = [];
   const moves: CncSimMove[] = [];
   let curPos: [number, number, number] = [0, 0, clearanceTopRel];
+  const toolMetaByNumber = new Map(profile.tools.map((t) => [t.toolNumber, t]));
 
   const emitLine = (text: string) => {
     lines.push(text);
@@ -1864,6 +1870,7 @@ function renderProgram(
     const from: [number, number, number] = [curPos[0], curPos[1], curPos[2]];
     const to: [number, number, number] = [spec.to[0], spec.to[1], spec.to[2]];
     const distanceMm = Math.hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]);
+    const toolMeta = toolMetaByNumber.get(spec.toolNumber);
     moves.push({
       lineNumber,
       kind: spec.kind,
@@ -1871,6 +1878,8 @@ function renderProgram(
       operationId: spec.operationId,
       toolNumber: spec.toolNumber,
       toolDiameter: spec.toolDiameter,
+      ...(toolMeta?.toolShape ? { toolShape: toolMeta.toolShape } : {}),
+      ...(toolMeta?.includedAngleDeg ? { includedAngleDeg: toolMeta.includedAngleDeg } : {}),
       passNumber: spec.passNumber,
       totalPasses: spec.totalPasses,
       from,

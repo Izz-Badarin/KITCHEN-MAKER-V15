@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import {
   AlertTriangle,
   Box,
@@ -21,15 +22,17 @@ import {
   XCircle,
 } from "lucide-react";
 import type {
+  MachineToolSlot,
   MiterAssembly,
   MiterEdgeMode,
   MiterEdgeSide,
-  MiterPanel,
   MiterPresetKind,
   ProjectInfo,
   Settings,
 } from "../types";
 import {
+  DEFAULT_MITER_VBIT_DIAMETER_MM,
+  DEFAULT_MITER_VBIT_STEP_DOWN_MM,
   DEFAULT_MITER_VBIT_TOOL_NUMBER,
   MITER_EDGE_COLORS,
   MITER_EDGE_SIDES,
@@ -53,6 +56,7 @@ import {
   validateMiterAssembly,
 } from "../lib/miterDesigner";
 import { emitToast } from "../lib/toast";
+import { buildCutterAssembly, createBeveledMiterPanelGeometry, disposeObject3DResources } from "../three/cutterModels";
 import { Btn, Chip } from "../components/ui";
 
 type MiterViewportMode = "2d" | "3d" | "exploded" | "section" | "nest";
@@ -78,71 +82,22 @@ const EDGE_MODE_SHORT: Record<MiterEdgeMode, string> = {
   none: "NONE",
 };
 
-/**
- * Builds a real chamfered/beveled MDF panel BufferGeometry where every edge marked
- * `miter-45` physically slopes inward at 45° on the chosen face (front or back).
- */
-function createBeveledMiterPanelGeometry(panel: MiterPanel, skinThicknessMm = 0): THREE.BufferGeometry {
-  const hw = panel.finishedW / 2;
-  const hh = panel.finishedH / 2;
-  const ht = Math.max(2, panel.thickness) / 2;
-  const bevelDepth = Math.max(0.5, panel.thickness - Math.max(0, skinThicknessMm));
-
-  // Front face (+ht) and Back face (-ht) vertex insets per side
-  const fL = panel.edges.left.mode === "miter-45" && panel.edges.left.bevelFace === "front" ? Math.min(hw - 1, bevelDepth) : 0;
-  const fR = panel.edges.right.mode === "miter-45" && panel.edges.right.bevelFace === "front" ? Math.min(hw - 1, bevelDepth) : 0;
-  const fB = panel.edges.bottom.mode === "miter-45" && panel.edges.bottom.bevelFace === "front" ? Math.min(hh - 1, bevelDepth) : 0;
-  const fT = panel.edges.top.mode === "miter-45" && panel.edges.top.bevelFace === "front" ? Math.min(hh - 1, bevelDepth) : 0;
-
-  const bL = panel.edges.left.mode === "miter-45" && panel.edges.left.bevelFace !== "front" ? Math.min(hw - 1, bevelDepth) : 0;
-  const bR = panel.edges.right.mode === "miter-45" && panel.edges.right.bevelFace !== "front" ? Math.min(hw - 1, bevelDepth) : 0;
-  const bB = panel.edges.bottom.mode === "miter-45" && panel.edges.bottom.bevelFace !== "front" ? Math.min(hh - 1, bevelDepth) : 0;
-  const bT = panel.edges.top.mode === "miter-45" && panel.edges.top.bevelFace !== "front" ? Math.min(hh - 1, bevelDepth) : 0;
-
-  // 0..3 front CCW (BL, BR, TR, TL), 4..7 back CCW (BL, BR, TR, TL)
-  const v = [
-    [-hw + fL, -hh + fB, ht], // 0 fBL
-    [hw - fR, -hh + fB, ht], // 1 fBR
-    [hw - fR, hh - fT, ht], // 2 fTR
-    [-hw + fL, hh - fT, ht], // 3 fTL
-    [-hw + bL, -hh + bB, -ht], // 4 bBL
-    [hw - bR, -hh + bB, -ht], // 5 bBR
-    [hw - bR, hh - bT, -ht], // 6 bTR
-    [-hw + bL, hh - bT, -ht], // 7 bTL
-  ];
-
-  const quads: [number, number, number, number][] = [
-    [0, 1, 2, 3], // front
-    [5, 4, 7, 6], // back
-    [4, 5, 1, 0], // bottom
-    [2, 6, 7, 3], // top
-    [4, 0, 3, 7], // left
-    [1, 5, 6, 2], // right
-  ];
-
-  const positions: number[] = [];
-  for (const [a, b, c, d] of quads) {
-    positions.push(...v[a], ...v[b], ...v[c], ...v[a], ...v[c], ...v[d]);
-  }
-  const geom = new THREE.BufferGeometry();
-  geom.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-  geom.computeVertexNormals();
-  return geom;
-}
-
 function Miter3DViewport({
   assembly,
   explodeFactor,
   selectedPanelId,
   selectedEdgeSide,
+  vbitTool,
 }: {
   assembly: MiterAssembly;
   explodeFactor: number;
   selectedPanelId: string | null;
   selectedEdgeSide: MiterEdgeSide;
+  vbitTool?: MachineToolSlot | null;
 }) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const [webglError, setWebglError] = useState<string | null>(null);
+  const [showCutter, setShowCutter] = useState(true);
   const yawRef = useRef(0.65);
   const pitchRef = useRef(0.45);
   const distRef = useRef(Math.max(900, Math.max(assembly.finishedWidth, assembly.finishedDepth) * 1.45));
@@ -153,30 +108,50 @@ function Miter3DViewport({
     if (!host) return;
     let renderer: THREE.WebGLRenderer;
     try {
-      renderer = new THREE.WebGLRenderer({ antialias: true });
+      renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
       setWebglError(null);
     } catch {
       setWebglError("WebGL 3D preview is unavailable in this browser context. Use 2D Layout, Cross-Section, or Nesting Preview.");
       return;
     }
 
+    const isSoftwareGl = (() => {
+      try {
+        const gl = renderer.getContext();
+        const ext = gl.getExtension("WEBGL_debug_renderer_info");
+        const gpu = String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER) ?? "");
+        return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+      } catch {
+        return false;
+      }
+    })();
+
     const width = Math.max(320, host.clientWidth);
     const height = Math.max(260, host.clientHeight);
     const scene = new THREE.Scene();
     scene.background = new THREE.Color("#0f172a");
 
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environment = envTex;
+    scene.environmentIntensity = 0.58;
+    pmrem.dispose();
+
     const camera = new THREE.PerspectiveCamera(40, width / height, 1, 20000);
     renderer.setSize(width, height);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
     host.innerHTML = "";
     host.appendChild(renderer.domElement);
 
-    const ambient = new THREE.AmbientLight(0xffffff, 0.72);
-    scene.add(ambient);
-    const dir1 = new THREE.DirectionalLight(0xffffff, 0.9);
+    const hemi = new THREE.HemisphereLight(0xeef6ff, 0x261f1a, 0.72);
+    scene.add(hemi);
+    const dir1 = new THREE.DirectionalLight(0xfffaf0, 1.35);
     dir1.position.set(1200, 1600, 1000);
     scene.add(dir1);
-    const dir2 = new THREE.DirectionalLight(0x93c5fd, 0.35);
+    const dir2 = new THREE.DirectionalLight(0x93c5fd, 0.45);
     dir2.position.set(-1000, -500, -900);
     scene.add(dir2);
 
@@ -191,6 +166,7 @@ function Miter3DViewport({
     const matingEdgeId = assembly.panels.find((p) => p.id === selectedPanelId)?.edges[selectedEdgeSide]?.matingEdgeId;
 
     const expScale = explodeFactor * Math.max(120, assembly.edgeHeight * 2.6);
+    let cutterRotor: THREE.Group | null = null;
 
     assembly.panels.forEach((p, idx) => {
       const t = Math.max(2, p.thickness);
@@ -264,6 +240,37 @@ function Miter3DViewport({
         (pose.ryDeg * Math.PI) / 180,
         (pose.rzDeg * Math.PI) / 180,
       );
+      // Mount real 90° Ø40mm V-bit cutter assembly directly onto the selected 45° miter edge
+      if (showCutter && isSelectedPanel) {
+        const activeEdge = p.edges[selectedEdgeSide];
+        if (activeEdge.mode === "miter-45") {
+          const hw = p.finishedW / 2;
+          const hh = p.finishedH / 2;
+          const cutDepth = Math.max(0.5, t - Math.max(0, assembly.skinThicknessMm));
+          const isFront = activeEdge.bevelFace === "front";
+          const tipZ = isFront ? t / 2 - cutDepth : -t / 2 + cutDepth;
+          const cutter = buildCutterAssembly({
+            toolShape: vbitTool?.toolShape ?? "v-bit",
+            diameterMm: vbitTool?.diameter ?? DEFAULT_MITER_VBIT_DIAMETER_MM,
+            includedAngleDeg: vbitTool?.includedAngleDeg ?? 90,
+            cuttingLengthMm: vbitTool?.cuttingLength ?? 20,
+            tipFlatWidthMm: vbitTool?.tipFlatWidthMm ?? 0,
+            scale: 1,
+            showContactRing: true,
+            showSpindleNose: true,
+          });
+          // Position tip directly on the selected edge midpoint, pointing into the bevel face
+          if (selectedEdgeSide === "top") cutter.group.position.set(0, hh, tipZ);
+          else if (selectedEdgeSide === "bottom") cutter.group.position.set(0, -hh, tipZ);
+          else if (selectedEdgeSide === "left") cutter.group.position.set(-hw, 0, tipZ);
+          else cutter.group.position.set(hw, 0, tipZ);
+          cutter.group.rotation.x = isFront ? Math.PI / 2 : -Math.PI / 2;
+          cutter.contactRing.visible = false;
+          mesh.add(cutter.group);
+          cutterRotor = cutter.rotor;
+        }
+      }
+
       group.add(mesh);
     });
 
@@ -320,21 +327,35 @@ function Miter3DViewport({
     });
     ro.observe(host);
 
+    let animRaf = 0;
+    let disposed = false;
+    const renderFrame = () => {
+      if (disposed) return;
+      renderer.render(scene, camera);
+    };
+    const animate = () => {
+      if (disposed || isSoftwareGl || !cutterRotor) return;
+      cutterRotor.rotation.y += 0.04;
+      renderFrame();
+      animRaf = requestAnimationFrame(animate);
+    };
+    if (!isSoftwareGl && cutterRotor) {
+      animRaf = requestAnimationFrame(animate);
+    }
+
     return () => {
+      disposed = true;
+      cancelAnimationFrame(animRaf);
       ro.disconnect();
       dom.removeEventListener("pointerdown", onDown);
       dom.removeEventListener("pointermove", onMove);
       dom.removeEventListener("pointerup", onUp);
       dom.removeEventListener("wheel", onWheel);
-      scene.traverse((obj) => {
-        if ((obj as THREE.Mesh).geometry) (obj as THREE.Mesh).geometry.dispose();
-        const mat = (obj as THREE.Mesh).material;
-        if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
-        else if (mat) mat.dispose();
-      });
+      envTex.dispose();
+      disposeObject3DResources(scene);
       renderer.dispose();
     };
-  }, [assembly, explodeFactor, selectedPanelId, selectedEdgeSide]);
+  }, [assembly, explodeFactor, selectedPanelId, selectedEdgeSide, showCutter, vbitTool]);
 
   if (webglError) {
     return (
@@ -345,7 +366,23 @@ function Miter3DViewport({
   }
 
   return (
-    <div ref={hostRef} className="h-full w-full min-h-[320px] cursor-grab active:cursor-grabbing select-none" />
+    <div className="relative h-full w-full min-h-[320px]">
+      <div ref={hostRef} className="h-full w-full cursor-grab active:cursor-grabbing select-none" />
+      <div className="absolute right-2.5 top-2.5 z-10 flex items-center gap-1.5 rounded-[4px] border border-slate-700 bg-slate-900/95 px-2 py-1 text-[10.5px] text-slate-200 shadow-sm">
+        <button
+          type="button"
+          onClick={() => setShowCutter((v) => !v)}
+          className={`cursor-pointer rounded px-2 py-0.5 font-mono font-semibold transition-colors ${
+            showCutter ? "bg-amber-500 text-slate-950" : "bg-slate-800 text-slate-300 hover:bg-slate-700"
+          }`}
+        >
+          {showCutter ? `Hide V${vbitTool?.includedAngleDeg ?? 90} Ø${vbitTool?.diameter ?? DEFAULT_MITER_VBIT_DIAMETER_MM}mm` : "Show V90 Cutter"}
+        </button>
+      </div>
+      <div className="pointer-events-none absolute bottom-2.5 left-2.5 z-10 rounded-[4px] border border-slate-700 bg-slate-900/90 px-2 py-1 font-mono text-[9.5px] text-slate-300">
+        Studio 3D · Red = 45° bevel · Amber = mating joint · Drag orbit · Scroll zoom
+      </div>
+    </div>
   );
 }
 
@@ -531,9 +568,11 @@ export function MiterDesignerTab({
             settings.sheetW || 2440,
             settings.sheetH || 1220,
             settings.sheetMargin || 10,
+            settings.partClearance || 6.01,
+            vbitTool?.diameter ?? DEFAULT_MITER_VBIT_DIAMETER_MM,
           )
         : null,
-    [activeAssembly, settings.sheetW, settings.sheetH, settings.sheetMargin],
+    [activeAssembly, settings.sheetW, settings.sheetH, settings.sheetMargin, settings.partClearance, vbitTool?.diameter],
   );
 
   const totalMiterEdges = activeAssembly
@@ -1204,6 +1243,7 @@ export function MiterDesignerTab({
                     explodeFactor={explodeFactor}
                     selectedPanelId={selectedPanel?.id ?? null}
                     selectedEdgeSide={selectedEdgeSide}
+                    vbitTool={vbitTool}
                   />
                 </div>
               )}
@@ -1290,11 +1330,16 @@ export function MiterDesignerTab({
 
               {viewMode === "nest" && nestPreview && (
                 <div className="w-full max-w-[780px] rounded-md border border-slate-300 dark:border-white/[0.12] bg-white dark:bg-[#0d1626] p-4 space-y-2">
-                  <div className="flex items-center justify-between text-[12px]">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
                     <span className="font-semibold">
-                      Live Nesting Preview ({nestPreview.sheetW}×{nestPreview.sheetH}mm)
+                      Live Miter Nesting Preview ({nestPreview.sheetW}×{nestPreview.sheetH}mm)
                     </span>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Chip tone="cyan">Straight gap: {nestPreview.gapMm}mm</Chip>
+                      <Chip tone="amber">V90 gap: {nestPreview.miterClearanceMm}mm (Ø{nestPreview.vbitDiameterMm})</Chip>
+                      {nestPreview.pairedStraightCount > 0 && (
+                        <Chip tone="green">{nestPreview.pairedStraightCount} paired straight</Chip>
+                      )}
                       <Chip tone="green">{nestPreview.utilizationPct}% utilized</Chip>
                       {nestPreview.unplacedCount > 0 && <Chip tone="red">{nestPreview.unplacedCount} unplaced</Chip>}
                     </div>
@@ -1311,21 +1356,48 @@ export function MiterDesignerTab({
                       strokeWidth={3}
                     />
                     {nestPreview.items.map((it) => {
-                      const rotSides = it.miterSides.map((s) => rotateMiterEdgeSide(s, it.rotDeg));
+                      const rotSides = it.rotatedMiterSides ?? it.miterSides.map((s) => rotateMiterEdgeSide(s, it.rotDeg));
+                      const paired = it.pairedStraightSides ?? [];
+                      const sweep = nestPreview.vbitRadiusMm;
+                      // Convert bottom-left sheet coords (y increases upward) to SVG coords (y increases downward)
+                      const svgY = nestPreview.sheetH - (it.y + it.h);
                       return (
                         <g key={it.panelId}>
-                          <rect x={it.x} y={it.y} width={it.w} height={it.h} fill="#c8a97e" fillOpacity={0.35} stroke="#334155" strokeWidth={4} />
-                          {rotSides.includes("top") && <line x1={it.x} y1={it.y} x2={it.x + it.w} y2={it.y} stroke="#dc2626" strokeWidth={12} />}
-                          {rotSides.includes("bottom") && <line x1={it.x} y1={it.y + it.h} x2={it.x + it.w} y2={it.y + it.h} stroke="#dc2626" strokeWidth={12} />}
-                          {rotSides.includes("left") && <line x1={it.x} y1={it.y} x2={it.x} y2={it.y + it.h} stroke="#dc2626" strokeWidth={12} />}
-                          {rotSides.includes("right") && <line x1={it.x + it.w} y1={it.y} x2={it.x + it.w} y2={it.y + it.h} stroke="#dc2626" strokeWidth={12} />}
-                          <text x={it.x + it.w / 2} y={it.y + it.h / 2} textAnchor="middle" dominantBaseline="middle" className="fill-slate-800 dark:fill-slate-100 text-[34px] font-mono">
+                          {/* Translucent V90 sweep clearance halo outside every 45° miter edge */}
+                          {rotSides.includes("top") && (
+                            <rect x={it.x} y={svgY - sweep} width={it.w} height={sweep} fill="#ef4444" fillOpacity={0.14} stroke="#ef4444" strokeDasharray="8 6" strokeWidth={2} />
+                          )}
+                          {rotSides.includes("bottom") && (
+                            <rect x={it.x} y={svgY + it.h} width={it.w} height={sweep} fill="#ef4444" fillOpacity={0.14} stroke="#ef4444" strokeDasharray="8 6" strokeWidth={2} />
+                          )}
+                          {rotSides.includes("left") && (
+                            <rect x={it.x - sweep} y={svgY} width={sweep} height={it.h} fill="#ef4444" fillOpacity={0.14} stroke="#ef4444" strokeDasharray="8 6" strokeWidth={2} />
+                          )}
+                          {rotSides.includes("right") && (
+                            <rect x={it.x + it.w} y={svgY} width={sweep} height={it.h} fill="#ef4444" fillOpacity={0.14} stroke="#ef4444" strokeDasharray="8 6" strokeWidth={2} />
+                          )}
+                          <rect x={it.x} y={svgY} width={it.w} height={it.h} fill="#c8a97e" fillOpacity={0.38} stroke="#334155" strokeWidth={4} />
+                          {/* 45° miter edge highlights (red) */}
+                          {rotSides.includes("top") && <line x1={it.x} y1={svgY} x2={it.x + it.w} y2={svgY} stroke="#dc2626" strokeWidth={12} />}
+                          {rotSides.includes("bottom") && <line x1={it.x} y1={svgY + it.h} x2={it.x + it.w} y2={svgY + it.h} stroke="#dc2626" strokeWidth={12} />}
+                          {rotSides.includes("left") && <line x1={it.x} y1={svgY} x2={it.x} y2={svgY + it.h} stroke="#dc2626" strokeWidth={12} />}
+                          {rotSides.includes("right") && <line x1={it.x + it.w} y1={svgY} x2={it.x + it.w} y2={svgY + it.h} stroke="#dc2626" strokeWidth={12} />}
+                          {/* Paired straight edge highlights (teal) */}
+                          {paired.includes("top") && <line x1={it.x + 8} y1={svgY} x2={it.x + it.w - 8} y2={svgY} stroke="#0d9488" strokeWidth={10} />}
+                          {paired.includes("bottom") && <line x1={it.x + 8} y1={svgY + it.h} x2={it.x + it.w - 8} y2={svgY + it.h} stroke="#0d9488" strokeWidth={10} />}
+                          {paired.includes("left") && <line x1={it.x} y1={svgY + 8} x2={it.x} y2={svgY + it.h - 8} stroke="#0d9488" strokeWidth={10} />}
+                          {paired.includes("right") && <line x1={it.x + it.w} y1={svgY + 8} x2={it.x + it.w} y2={svgY + it.h - 8} stroke="#0d9488" strokeWidth={10} />}
+                          <text x={it.x + it.w / 2} y={svgY + it.h / 2} textAnchor="middle" dominantBaseline="middle" className="fill-slate-800 dark:fill-slate-100 text-[34px] font-mono">
                             {it.label} ({it.rotDeg}°)
                           </text>
                         </g>
                       );
                     })}
                   </svg>
+                  <div className="flex flex-wrap items-center gap-3 text-[10.5px] text-ink-400">
+                    <span><i className="mr-1 inline-block h-2.5 w-2.5 rounded-[2px] bg-[#dc2626]" />45° miter edge + {nestPreview.vbitRadiusMm}mm V90 sweep halo</span>
+                    <span><i className="mr-1 inline-block h-2.5 w-2.5 rounded-[2px] bg-[#0d9488]" />Paired straight side (tight {nestPreview.gapMm}mm kerf)</span>
+                  </div>
                 </div>
               )}
 
@@ -1541,12 +1613,21 @@ export function MiterDesignerTab({
                   <span className="text-right">{crossSection.cutDepthMm}mm</span>
                   <span className="text-ink-400">Offset:</span>
                   <span className="text-right">{crossSection.centerlineOffsetMm}mm</span>
+                  <span className="text-ink-400">Step-down:</span>
+                  <span className="text-right">
+                    {vbitTool ? `${vbitTool.maxStepDown}mm` : `${DEFAULT_MITER_VBIT_STEP_DOWN_MM}mm`}
+                  </span>
                   <span className="text-ink-400">Passes:</span>
                   <span className="text-right">{stepDownPasses.length}×</span>
                   <span className="text-ink-400">Feed / RPM:</span>
                   <span className="text-right">
                     {vbitTool ? `F${vbitTool.feedRate} / ${vbitTool.spindleSpeed}` : "—"}
                   </span>
+                </div>
+              )}
+              {vbitTool && Math.abs(vbitTool.maxStepDown - DEFAULT_MITER_VBIT_STEP_DOWN_MM) > 0.01 && (
+                <div className="rounded-[4px] border border-sky-500/35 bg-sky-500/10 px-2 py-1 text-[10px] text-sky-800 dark:text-sky-200">
+                  Tip: Recommended T13 V90 step-down is <span className="font-mono font-semibold">{DEFAULT_MITER_VBIT_STEP_DOWN_MM}mm</span> (currently {vbitTool.maxStepDown}mm in saved tool library).
                 </div>
               )}
               {validationIssues.length === 0 ? (

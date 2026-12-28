@@ -66,6 +66,10 @@ export interface MiterNestPreviewItem {
   h: number;
   rotDeg: RotDeg;
   miterSides: MiterEdgeSide[];
+  /** Sheet-space sides (after rotDeg) carrying a 45° miter cut. */
+  rotatedMiterSides?: MiterEdgeSide[];
+  /** Sheet-space non-miter sides paired cleanly beside a neighbor's non-miter side. */
+  pairedStraightSides?: MiterEdgeSide[];
   grainLock: boolean;
 }
 
@@ -74,6 +78,14 @@ export interface MiterNestPreviewResult {
   sheetH: number;
   marginMm: number;
   gapMm: number;
+  /** Active V90 cutter diameter used for sweep clearance (default 40mm). */
+  vbitDiameterMm: number;
+  /** Half of vbitDiameterMm (default 20mm). */
+  vbitRadiusMm: number;
+  /** Required edge-to-edge gap when a 45° miter edge faces another part (default 22mm). */
+  miterClearanceMm: number;
+  /** Number of adjacent non-miter straight-to-straight edge pairs achieved. */
+  pairedStraightCount: number;
   items: MiterNestPreviewItem[];
   unplacedCount: number;
   utilizationPct: number;
@@ -107,6 +119,15 @@ export function defaultCalibration(): MiterCalibrationRecord {
 
 /** Default ATC slot for the 90° Ø40mm miter V-bit (T13 V90 40mm). */
 export const DEFAULT_MITER_VBIT_TOOL_NUMBER = 13;
+
+/** Default maximum step-down per pass for the T13 V90 40mm cutter (mm). */
+export const DEFAULT_MITER_VBIT_STEP_DOWN_MM = 7.5;
+
+/** Default cutting diameter for the T13 V90 40mm cutter (mm). */
+export const DEFAULT_MITER_VBIT_DIAMETER_MM = 40;
+
+/** Extra safety margin beyond the V-bit radius when clearing a neighbor part (mm). */
+export const DEFAULT_MITER_EDGE_SAFETY_MM = 2;
 
 /** Find the active V-bit tool slot (prefers T13 V90 40mm if present, then any enabled/disabled V-bit slot). */
 export function resolveMiterVBitTool(
@@ -939,69 +960,309 @@ export function buildPartMiterToolpaths(
   return paths;
 }
 
-/** Fast deterministic shelf-pack preview for the in-tab Nesting Preview. */
+/** Extract local edge sides carrying a 45° miter cut from a project `Part`. */
+export function partMiterSides(part: Pick<Part, "miterEdges">): Set<MiterEdgeSide> {
+  const out = new Set<MiterEdgeSide>();
+  for (const e of part.miterEdges ?? []) {
+    if (e.mode === "miter-45") out.add(e.side);
+  }
+  return out;
+}
+
+/** Map local miter sides into sheet-space sides after orthogonal rotation and optional mirror flips. */
+export function rotatedMiterSides(
+  sides: Iterable<MiterEdgeSide>,
+  rotDeg: RotDeg,
+  mirrorX = false,
+  mirrorY = false,
+): Set<MiterEdgeSide> {
+  const out = new Set<MiterEdgeSide>();
+  for (const s of sides) {
+    let rs = rotateMiterEdgeSide(s, rotDeg);
+    if (mirrorX) {
+      if (rs === "left") rs = "right";
+      else if (rs === "right") rs = "left";
+    }
+    if (mirrorY) {
+      if (rs === "top") rs = "bottom";
+      else if (rs === "bottom") rs = "top";
+    }
+    out.add(rs);
+  }
+  return out;
+}
+
+/** Minimum edge-to-edge gap (mm) protecting a neighbor part from a V-bit miter sweep. */
+export function miterClearanceGapMm(
+  baseGapMm: number,
+  vbitDiameterMm = DEFAULT_MITER_VBIT_DIAMETER_MM,
+  safetyMm = DEFAULT_MITER_EDGE_SAFETY_MM,
+): number {
+  const safeBase = Math.max(0, Number.isFinite(baseGapMm) ? baseGapMm : 6.01);
+  const radius = Math.max(0, (Number.isFinite(vbitDiameterMm) && vbitDiameterMm > 0 ? vbitDiameterMm : DEFAULT_MITER_VBIT_DIAMETER_MM) / 2);
+  const safety = Math.max(0, Number.isFinite(safetyMm) ? safetyMm : DEFAULT_MITER_EDGE_SAFETY_MM);
+  return Number(Math.max(safeBase, radius + safety).toFixed(2));
+}
+
+export interface MiterRectLike {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** Sheet-space sides carrying a 45° miter cut. */
+  miterSides: Set<MiterEdgeSide>;
+}
+
+/**
+ * Determine the required clearance gap between two sheet-space rectangles based on
+ * which sides face each other. Straight-to-straight keeps `baseGapMm`; any pair where
+ * at least one facing side is `miter-45` requires `max(baseGapMm, vbitRadius + safetyMm)`.
+ */
+export function requiredMiterGapBetweenRects(
+  a: MiterRectLike,
+  b: MiterRectLike,
+  baseGapMm: number,
+  vbitRadiusMm = DEFAULT_MITER_VBIT_DIAMETER_MM / 2,
+  safetyMm = DEFAULT_MITER_EDGE_SAFETY_MM,
+): {
+  requiredGap: number;
+  axis: "x" | "y" | "diag";
+  pairKind: "straight-straight" | "miter-straight" | "miter-miter";
+  aSide: MiterEdgeSide;
+  bSide: MiterEdgeSide;
+} {
+  const safeMiterGap = Math.max(baseGapMm, vbitRadiusMm + safetyMm);
+  const overlapX = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+  const overlapY = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+  const gapX = a.x <= b.x ? b.x - (a.x + a.w) : a.x - (b.x + b.w);
+  const gapY = a.y <= b.y ? b.y - (a.y + a.h) : a.y - (b.y + b.h);
+
+  const pickPair = (aSide: MiterEdgeSide, bSide: MiterEdgeSide, axis: "x" | "y" | "diag") => {
+    const aMiter = a.miterSides.has(aSide);
+    const bMiter = b.miterSides.has(bSide);
+    const pairKind: "straight-straight" | "miter-straight" | "miter-miter" =
+      aMiter && bMiter ? "miter-miter" : aMiter || bMiter ? "miter-straight" : "straight-straight";
+    return {
+      requiredGap: pairKind === "straight-straight" ? baseGapMm : safeMiterGap,
+      axis,
+      pairKind,
+      aSide,
+      bSide,
+    };
+  };
+
+  if (overlapY > 0.5 && overlapX <= 0.5) {
+    return a.x <= b.x ? pickPair("right", "left", "x") : pickPair("left", "right", "x");
+  }
+  if (overlapX > 0.5 && overlapY <= 0.5) {
+    return a.y <= b.y ? pickPair("top", "bottom", "y") : pickPair("bottom", "top", "y");
+  }
+  if (gapX >= gapY) {
+    return a.x <= b.x ? pickPair("right", "left", "x") : pickPair("left", "right", "x");
+  }
+  return a.y <= b.y ? pickPair("top", "bottom", "y") : pickPair("bottom", "top", "y");
+}
+
+function rectsMiterClear(
+  a: MiterRectLike,
+  b: MiterRectLike,
+  baseGapMm: number,
+  vbitRadiusMm: number,
+  safetyMm: number,
+): boolean {
+  const safeMiterGap = Math.max(baseGapMm, vbitRadiusMm + safetyMm);
+  const sepX = a.x <= b.x ? b.x - (a.x + a.w) : a.x - (b.x + b.w);
+  const sepY = a.y <= b.y ? b.y - (a.y + a.h) : a.y - (b.y + b.h);
+  // Definitely far apart in both axes beyond the maximum possible V90 reach
+  if (sepX >= safeMiterGap - 0.01 || sepY >= safeMiterGap - 0.01) return true;
+  const req = requiredMiterGapBetweenRects(a, b, baseGapMm, vbitRadiusMm, safetyMm);
+  const sep = req.axis === "x" ? sepX : req.axis === "y" ? sepY : Math.hypot(Math.max(0, sepX), Math.max(0, sepY));
+  return sep >= req.requiredGap - 0.01;
+}
+
+/**
+ * Miter-aware nesting preview that protects every 45° edge from the V90 cutter sweep
+ * while rotating parts (0°/90°/180°/270°, or 0°/180° when grain-locked) so straight
+ * (non-45°) sides pair side-by-side at tight kerf spacing.
+ */
 export function buildMiterNestPreview(
   assembly: MiterAssembly,
   sheetW = 2440,
   sheetH = 1220,
   marginMm = 10,
   gapMm = 6.01,
+  vbitDiameterMm = DEFAULT_MITER_VBIT_DIAMETER_MM,
 ): MiterNestPreviewResult {
+  const safeDia = Number.isFinite(vbitDiameterMm) && vbitDiameterMm > 0 ? vbitDiameterMm : DEFAULT_MITER_VBIT_DIAMETER_MM;
+  const vbitRadiusMm = Number((safeDia / 2).toFixed(2));
+  const miterClearanceMm = miterClearanceGapMm(gapMm, safeDia, DEFAULT_MITER_EDGE_SAFETY_MM);
   const usableW = Math.max(100, sheetW - 2 * marginMm);
   const usableH = Math.max(100, sheetH - 2 * marginMm);
-  const sorted = [...assembly.panels].sort(
-    (a, b) => Math.max(b.blankW, b.blankH) - Math.max(a.blankW, a.blankH),
-  );
-  const items: MiterNestPreviewItem[] = [];
-  let cursorX = marginMm;
-  let cursorY = marginMm;
-  let rowH = 0;
+
+  const sorted = [...assembly.panels].sort((a, b) => {
+    const aMit = MITER_EDGE_SIDES.filter((s) => a.edges[s].mode === "miter-45").length;
+    const bMit = MITER_EDGE_SIDES.filter((s) => b.edges[s].mode === "miter-45").length;
+    const areaDiff = b.blankW * b.blankH - a.blankW * a.blankH;
+    if (Math.abs(areaDiff) > 5000) return areaDiff;
+    return bMit - aMit;
+  });
+
+  const placedItems: MiterNestPreviewItem[] = [];
+  const placedRects: MiterRectLike[] = [];
   let unplacedCount = 0;
 
   for (const p of sorted) {
-    const candidates: { w: number; h: number; rotDeg: RotDeg }[] = p.grainLock
-      ? [{ w: p.blankW, h: p.blankH, rotDeg: 0 }]
-      : [
-          { w: p.blankW, h: p.blankH, rotDeg: 0 },
-          { w: p.blankH, h: p.blankW, rotDeg: 90 },
-        ];
-    let placed: MiterNestPreviewItem | null = null;
-    for (const c of candidates) {
-      if (c.w > usableW || c.h > usableH) continue;
-      if (cursorX + c.w > marginMm + usableW) {
-        cursorX = marginMm;
-        cursorY += rowH + gapMm;
-        rowH = 0;
-      }
-      if (cursorY + c.h <= marginMm + usableH) {
-        placed = {
-          panelId: p.id,
-          label: p.label,
-          x: cursorX,
-          y: cursorY,
-          w: c.w,
-          h: c.h,
-          rotDeg: c.rotDeg,
-          miterSides: MITER_EDGE_SIDES.filter((s) => p.edges[s].mode === "miter-45"),
-          grainLock: p.grainLock,
-        };
-        cursorX += c.w + gapMm;
-        rowH = Math.max(rowH, c.h);
-        break;
+    const localMiterSides = MITER_EDGE_SIDES.filter((s) => p.edges[s].mode === "miter-45");
+    // 180° preserves wood grain direction, so grain-locked panels can still flip straight sides together.
+    const rotOptions: RotDeg[] = p.grainLock ? [0, 180] : [0, 90, 180, 270];
+
+    const xCoords = new Set<number>([marginMm]);
+    const yCoords = new Set<number>([marginMm]);
+    for (const pr of placedRects) {
+      xCoords.add(pr.x);
+      xCoords.add(pr.x + pr.w + gapMm);
+      xCoords.add(pr.x + pr.w + miterClearanceMm);
+      yCoords.add(pr.y);
+      yCoords.add(pr.y + pr.h + gapMm);
+      yCoords.add(pr.y + pr.h + miterClearanceMm);
+    }
+
+    const xs = Array.from(xCoords).filter((v) => v >= marginMm - 0.01 && v <= marginMm + usableW).sort((a, b) => a - b);
+    const ys = Array.from(yCoords).filter((v) => v >= marginMm - 0.01 && v <= marginMm + usableH).sort((a, b) => a - b);
+
+    let bestChoice: {
+      x: number;
+      y: number;
+      w: number;
+      h: number;
+      rotDeg: RotDeg;
+      rotSides: Set<MiterEdgeSide>;
+      score: number;
+    } | null = null;
+
+    for (const rotDeg of rotOptions) {
+      const swap = rotDeg === 90 || rotDeg === 270;
+      const w = swap ? p.blankH : p.blankW;
+      const h = swap ? p.blankW : p.blankH;
+      if (w > usableW + 0.01 || h > usableH + 0.01) continue;
+      const rotSides = rotatedMiterSides(localMiterSides, rotDeg);
+
+      for (const y of ys) {
+        if (y + h > marginMm + usableH + 0.01) continue;
+        for (const x of xs) {
+          if (x + w > marginMm + usableW + 0.01) continue;
+          const cand: MiterRectLike = { x, y, w, h, miterSides: rotSides };
+
+          let ok = true;
+          for (const pr of placedRects) {
+            if (!rectsMiterClear(cand, pr, gapMm, vbitRadiusMm, DEFAULT_MITER_EDGE_SAFETY_MM)) {
+              ok = false;
+              break;
+            }
+          }
+          if (!ok) continue;
+
+          // Score: prefer tight straight-to-straight neighbor pairing & miter sides facing sheet margin/open space
+          let score = x * 1.15 + y * 0.85;
+          // Reward placing non-miter sides right against outer sheet edges too
+          if (x <= marginMm + 0.5 && !rotSides.has("left")) score -= 8;
+          if (y <= marginMm + 0.5 && !rotSides.has("bottom")) score -= 8;
+          // Reward facing miter edges outward to empty outer margins (less V90 interference)
+          if (x <= marginMm + 0.5 && rotSides.has("left")) score -= 35;
+          if (y <= marginMm + 0.5 && rotSides.has("bottom")) score -= 35;
+          if (x + w >= marginMm + usableW - 1 && rotSides.has("right")) score -= 25;
+          if (y + h >= marginMm + usableH - 1 && rotSides.has("top")) score -= 25;
+
+          for (const pr of placedRects) {
+            const ovY = Math.min(cand.y + cand.h, pr.y + pr.h) - Math.max(cand.y, pr.y);
+            const ovX = Math.min(cand.x + cand.w, pr.x + pr.w) - Math.max(cand.x, pr.x);
+            const req = requiredMiterGapBetweenRects(cand, pr, gapMm, vbitRadiusMm, DEFAULT_MITER_EDGE_SAFETY_MM);
+            const sep = req.axis === "x"
+              ? (cand.x <= pr.x ? pr.x - (cand.x + cand.w) : cand.x - (pr.x + pr.w))
+              : (cand.y <= pr.y ? pr.y - (cand.y + cand.h) : cand.y - (pr.y + pr.h));
+
+            if (req.axis === "x" && ovY > 10 && sep >= -0.01 && sep <= miterClearanceMm + 8) {
+              if (req.pairKind === "straight-straight" && sep <= gapMm + 2) score -= 220;
+              else if (req.pairKind === "miter-straight") score += 160;
+              else if (req.pairKind === "miter-miter") score += 70;
+            } else if (req.axis === "y" && ovX > 10 && sep >= -0.01 && sep <= miterClearanceMm + 8) {
+              if (req.pairKind === "straight-straight" && sep <= gapMm + 2) score -= 220;
+              else if (req.pairKind === "miter-straight") score += 160;
+              else if (req.pairKind === "miter-miter") score += 70;
+            }
+          }
+
+          if (!bestChoice || score < bestChoice.score) {
+            bestChoice = { x, y, w, h, rotDeg, rotSides, score };
+          }
+        }
       }
     }
-    if (placed) items.push(placed);
-    else unplacedCount++;
+
+    if (bestChoice) {
+      const rect: MiterRectLike = {
+        x: bestChoice.x,
+        y: bestChoice.y,
+        w: bestChoice.w,
+        h: bestChoice.h,
+        miterSides: bestChoice.rotSides,
+      };
+      placedRects.push(rect);
+      placedItems.push({
+        panelId: p.id,
+        label: p.label,
+        x: Number(bestChoice.x.toFixed(2)),
+        y: Number(bestChoice.y.toFixed(2)),
+        w: bestChoice.w,
+        h: bestChoice.h,
+        rotDeg: bestChoice.rotDeg,
+        miterSides: localMiterSides,
+        rotatedMiterSides: Array.from(bestChoice.rotSides),
+        pairedStraightSides: [],
+        grainLock: p.grainLock,
+      });
+    } else {
+      unplacedCount++;
+    }
   }
 
-  const usedArea = items.reduce((s, it) => s + it.w * it.h, 0);
+  // Record which straight (non-45°) sides achieved tight pairing with a neighbor's straight side
+  const pairedSets: Set<MiterEdgeSide>[] = placedItems.map(() => new Set<MiterEdgeSide>());
+  let pairedStraightCount = 0;
+  for (let i = 0; i < placedRects.length; i++) {
+    for (let j = i + 1; j < placedRects.length; j++) {
+      const a = placedRects[i];
+      const b = placedRects[j];
+      const ovY = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+      const ovX = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+      const req = requiredMiterGapBetweenRects(a, b, gapMm, vbitRadiusMm, DEFAULT_MITER_EDGE_SAFETY_MM);
+      const sep = req.axis === "x"
+        ? (a.x <= b.x ? b.x - (a.x + a.w) : a.x - (b.x + b.w))
+        : (a.y <= b.y ? b.y - (a.y + a.h) : a.y - (b.y + b.h));
+      const hasOverlap = (req.axis === "x" && ovY > 10) || (req.axis === "y" && ovX > 10);
+      if (hasOverlap && req.pairKind === "straight-straight" && sep >= -0.01 && sep <= gapMm + 4) {
+        pairedSets[i].add(req.aSide);
+        pairedSets[j].add(req.bSide);
+        pairedStraightCount++;
+      }
+    }
+  }
+  placedItems.forEach((it, idx) => {
+    it.pairedStraightSides = Array.from(pairedSets[idx]);
+  });
+
+  const usedArea = placedItems.reduce((s, it) => s + it.w * it.h, 0);
   const sheetArea = Math.max(1, sheetW * sheetH);
   return {
     sheetW,
     sheetH,
     marginMm,
     gapMm,
-    items,
+    vbitDiameterMm: safeDia,
+    vbitRadiusMm,
+    miterClearanceMm,
+    pairedStraightCount,
+    items: placedItems,
     unplacedCount,
     utilizationPct: Number(((usedArea / sheetArea) * 100).toFixed(1)),
   };
