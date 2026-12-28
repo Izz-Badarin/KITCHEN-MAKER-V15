@@ -264,7 +264,7 @@ assert.deepEqual(
 );
 
 // 10. Toggleable 1/3 XY cutting feed rate on the entire last-part outer profile (all profiles)
-assert.equal(DEFAULT_SETTINGS.slowLastPartCutEnabled, false, "slowLastPartCutEnabled must default to OFF");
+assert.equal(DEFAULT_SETTINGS.slowLastPartCutEnabled, true, "slowLastPartCutEnabled must default to ON");
 
 const slowCutTool = qarnawi.tools.find((t) => t.enabled && t.toolNumber === (qarnawi.activeCutToolNumber || 4))!;
 assert.ok(slowCutTool, "Expected enabled cut tool on Mohammad profile");

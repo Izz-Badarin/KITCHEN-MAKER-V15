@@ -245,6 +245,7 @@ function buildCncEntries(
           machineHomeX: sim?.machineHomeX ?? 0,
           machineHomeY: sim?.machineHomeY ?? 0,
           machineParkZ: sim?.machineParkZ ?? 120,
+          slowLastPartCutEnabled: settings.slowLastPartCutEnabled !== false,
         },
         grp.unplaced,
       );
@@ -357,6 +358,7 @@ export function collectToolpathSafetyInputsForGroups(
           machineHomeX: sim?.machineHomeX ?? 0,
           machineHomeY: sim?.machineHomeY ?? 0,
           machineParkZ: sim?.machineParkZ ?? 120,
+          slowLastPartCutEnabled: settings.slowLastPartCutEnabled !== false,
         },
         grp.unplaced,
       );

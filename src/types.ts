@@ -1562,7 +1562,7 @@ export interface Settings {
   qarnawiBottomClampHolesEnabled?: boolean;
   /** Manual clamp-hole overrides keyed by `${groupKey}::${sheetIndex}` (shared & synced between Nesting and CNC). */
   qarnawiManualClampHolesBySheet?: Record<string, Array<{ x: number; y: number; side?: "bottom" | "left" }>>;
-  /** All profiles: cut the entire outer profile (all passes) of the last-cut part at 1/3 XY cutting feed rate using the same bit; plunge rate unchanged (default OFF). */
+  /** All profiles: cut the entire outer profile (all passes) of the last-cut part at 1/3 XY cutting feed rate using the same bit; plunge rate unchanged (default ON). */
   slowLastPartCutEnabled?: boolean;
 
   /* ---- plywood material library (same thickness, different colors/names) ---- */

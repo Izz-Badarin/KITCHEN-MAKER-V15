@@ -182,7 +182,7 @@ export function CncRightInspector({
   qarnawiBottomClampHolesEnabled = false,
   onChangeQarnawiBottomClampHolesEnabled,
   qarnawiBottomClampStatus = null,
-  slowLastPartCutEnabled = false,
+  slowLastPartCutEnabled = true,
   onChangeSlowLastPartCutEnabled,
   slowLastPartStatus = null,
   onSaveTabSettings,

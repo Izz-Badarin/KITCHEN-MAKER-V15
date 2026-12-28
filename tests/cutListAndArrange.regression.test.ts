@@ -34,7 +34,7 @@ function findNextSheetTarget(
   return null;
 }
 
-const S = { ...DEFAULT_SETTINGS, spareToeKickFill: false };
+const S = { ...DEFAULT_SETTINGS, spareKickFillEnabled: false };
 const cab = makeCabinet("base", 600, 720, 560, "Base Test Cab", S);
 
 // 1. skipNestSignature determinism
@@ -174,3 +174,27 @@ assert.ok(!packPlacedNames.includes(target.name), `stale snapshot must NOT leak 
 clearSavedNesting(packScope);
 console.log("PASS 5: Workshop Pack shows only uncut parts to nest and rejects stale saved snapshots");
 
+// 6. Auto-generated spare toe-kick strips on a frozen sheet never emit spurious deleted warnings
+const SWithSpare = { ...DEFAULT_SETTINGS, spareKickFillEnabled: true };
+const spareNested = nestParts(all, SWithSpare);
+const spareGroup = spareNested[0];
+const spareSheet = spareGroup.sheets[0];
+const spareSk = sheetKeyOf(spareGroup.key, spareSheet.index);
+const sparePlan = buildRenestPlan({
+  currentParts: all,
+  currentGroups: spareNested,
+  cutState: { ...emptyCutSheetState(), stagedCutKeys: [spareSk] },
+});
+const spareDiff = computeCutSheetDiff(all, sparePlan.nextFrozenSheets);
+assert.equal(
+  spareDiff.warnings.filter((w) => w.kind === "deleted").length,
+  0,
+  "spare toe-kick strips on frozen sheet must not emit deleted warnings",
+);
+const spareSummaries = buildCabinetCutStatusSummaries([cab], [], all, sparePlan.nextFrozenSheets);
+assert.equal(
+  spareSummaries.reduce((sum, s) => sum + s.deletedCount, 0),
+  0,
+  "cut status summary must not count spare toe-kick strips on frozen sheet as deleted",
+);
+console.log("PASS 6: Spare toe-kick strips on frozen sheets emit zero spurious deleted warnings");

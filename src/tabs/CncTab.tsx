@@ -1486,7 +1486,7 @@ export function CncTab({
   const sheetOrderKey = placedSheet ? `${groupKey}::${placedSheet.index}` : "";
   const isQarnawiMode = isQarnawiProfile(effectiveBaseProfile);
   const qarnawiBottomClampHolesEnabled = Boolean(settings.qarnawiBottomClampHolesEnabled);
-  const slowLastPartCutEnabled = Boolean(settings.slowLastPartCutEnabled);
+  const slowLastPartCutEnabled = settings.slowLastPartCutEnabled !== false;
   const manualClampHolesForSheet = sheetOrderKey
     ? settings.qarnawiManualClampHolesBySheet?.[sheetOrderKey]
     : undefined;

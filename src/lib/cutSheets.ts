@@ -9,7 +9,7 @@ import type {
   Part,
   Settings,
 } from "../types";
-import { canonicalNestableParts, type NestGroup, type PlacedPart, type Sheet, usableSheetSize } from "./nesting";
+import { canonicalNestableParts, isSpareToeKickPart, type NestGroup, type PlacedPart, type Sheet, usableSheetSize } from "./nesting";
 
 export function sheetKeyOf(groupKey: string, sheetIndex: number): string {
   return `${groupKey}#${sheetIndex}`;
@@ -292,6 +292,7 @@ export function computeCutSheetDiff(
   const frozenEntries: Array<{ sheet: FrozenCutSheet; entry: FrozenCutPartEntry; matched: boolean }> = [];
   for (const sheet of frozenSheets) {
     for (const entry of sheet.parts) {
+      if (isSpareToeKickPart({ cabId: entry.cabId })) continue;
       frozenEntries.push({ sheet, entry, matched: false });
     }
   }
@@ -721,6 +722,7 @@ export function buildCabinetCutStatusSummaries(
   const frozenEntries: Array<{ sheet: FrozenCutSheet; entry: FrozenCutPartEntry; matched: boolean }> = [];
   for (const sheet of frozen) {
     for (const entry of sheet.parts) {
+      if (isSpareToeKickPart({ cabId: entry.cabId })) continue;
       frozenEntries.push({ sheet, entry, matched: false });
     }
   }
