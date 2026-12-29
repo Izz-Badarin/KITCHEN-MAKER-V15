@@ -1698,6 +1698,8 @@ export interface ManualSheetPlacement {
   mirrorY?: boolean;
   /** True only for deleted bonus spare 115mm toe-kick strips (ignored on real cut-list parts). */
   removed?: boolean;
+  /** True when a real cut-list part is manually removed from a sheet into the Unplaced tray for re-nesting by hand. */
+  unplaced?: boolean;
   /** Optional width override (mm) when two adjacent extra spare toe kicks are merged into one (ignored on real cut-list parts). */
   overrideW?: number;
   /** Optional height override (mm) when two adjacent extra spare toe kicks are merged into one (ignored on real cut-list parts). */

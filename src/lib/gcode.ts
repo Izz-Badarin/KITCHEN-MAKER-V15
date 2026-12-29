@@ -16,11 +16,14 @@ import {
   ATC_CLAMP_HOLE_DIAMETER,
   ATC_OPERATION_TOOLING_RULES_ID,
   IZZAT_MACHINE_PROFILE_ID,
+  IZZAT_T5_DRILL_DIAMETER_MM,
   QARNAWI_CLAMP_PILOT_DIAMETER,
+  clampPilotDepthForProfile,
   qarnawiClampPilotDepthForMaterial,
   QARNAWI_MACHINE_PROFILE_ID,
   findEnabled4mmFlatRouter,
   findEnabledToolByNumber,
+  findIzzatT5DrillTool,
   isIzzatProfile,
   isQarnawiProfile,
   izzatToolPhaseRank,
@@ -122,7 +125,7 @@ export interface CncSheetScrewHoleSpec {
   depth: number;
   toolNumber: number;
   markerDiameter?: number;
-  pilotMode?: "t2-pilot";
+  pilotMode?: "t2-pilot" | "t5-pilot";
   /** Edge of the last-cut part guarded by this clamp hole ("bottom" default, "left" on any sheet). */
   side?: "bottom" | "left";
   /** True when manually moved or added by the user (allows <12.5mm center offset with warning). */
@@ -669,6 +672,24 @@ export function generateCncSheetToolpaths(
     depth: hole.depth,
     ...(hole.markerDiameter != null ? { markerDiameter: hole.markerDiameter } : {}),
   }));
+  if (isIzzat && screwHolePaths.length > 0) {
+    // Merge Izzat clamp pilot holes into the same phase-sorted pool so T5 runs in ONE contiguous phase.
+    const merged: Toolpath[] = [];
+    const entries: Array<{ path: Toolpath; isScrew: boolean; idx: number }> = [
+      ...screwHolePaths.map((path, idx) => ({ path, isScrew: true, idx })),
+      ...partPaths.map((path, idx) => ({ path, isScrew: false, idx })),
+    ];
+    entries.sort((a, b) => {
+      const ra = toolPhaseRank(a.path.toolNumber);
+      const rb = toolPhaseRank(b.path.toolNumber);
+      if (ra !== rb) return ra - rb;
+      if (a.path.toolNumber !== b.path.toolNumber) return a.path.toolNumber - b.path.toolNumber;
+      if (a.isScrew !== b.isScrew) return a.isScrew ? -1 : 1;
+      return a.idx - b.idx;
+    });
+    for (const e of entries) merged.push(e.path);
+    return merged;
+  }
   return [...screwHolePaths, ...partPaths];
 }
 
@@ -775,6 +796,24 @@ export function findQarnawiClampPilotTool(profile: MachineToolProfile | undefine
       Math.abs(t.diameter - QARNAWI_CLAMP_PILOT_DIAMETER) <= 0.15,
   );
   return t4 ?? findEnabled4mmFlatRouter(profile);
+}
+
+/** True for workshop profiles supporting clamp pilot holes (Mohammad T4 & Izzat T5). */
+export function isClampPilotCapableProfile(profile: MachineToolProfile | undefined): boolean {
+  return isQarnawiProfile(profile) || isIzzatProfile(profile);
+}
+
+/** Target clamp pilot hole diameter (mm) for the given machine profile. */
+export function clampPilotDiameterForProfile(profile: MachineToolProfile | undefined): number {
+  return isIzzatProfile(profile) ? IZZAT_T5_DRILL_DIAMETER_MM : QARNAWI_CLAMP_PILOT_DIAMETER;
+}
+
+/** Finds the active clamp pilot tool for Mohammad (T4 Ø4mm) or Izzat (T5 Ø4.9mm drill). */
+export function findClampPilotTool(profile: MachineToolProfile | undefined) {
+  if (!profile) return undefined;
+  if (isIzzatProfile(profile)) return findIzzatT5DrillTool(profile);
+  if (isQarnawiProfile(profile)) return findQarnawiClampPilotTool(profile);
+  return undefined;
 }
 
 export const QARNAWI_CLAMP_MIN_CENTER_OFFSET = 12.5;
@@ -1136,6 +1175,74 @@ export function resolveQarnawiSheetClampHoles(
   return buildQarnawiBottomClampHoles(sheet, profile, margin, partOrder, partClearance, options);
 }
 
+/**
+ * Resolves active clamp pilot holes for BOTH Mohammad (T4 Ø4mm, material-specific depth)
+ * and Izzat (T5 Ø4.9mm drill, fixed 3mm depth in ALL materials).
+ */
+export function resolveSheetClampHoles(
+  sheet: Sheet,
+  profile: MachineToolProfile | undefined,
+  margin: number,
+  partOrder: number[] = [],
+  partClearance = 5,
+  manualHoles?: Array<{ x: number; y: number; side?: "bottom" | "left" }>,
+  options?: { allowLeft?: boolean; preferredSide?: "bottom" | "left"; autoEnabled?: boolean },
+): CncSheetScrewHoleSpec[] {
+  if (!sheet.placed.length || !isClampPilotCapableProfile(profile) || !Number.isFinite(margin) || margin < 0) return [];
+  if (isQarnawiProfile(profile)) {
+    return resolveQarnawiSheetClampHoles(sheet, profile, margin, partOrder, partClearance, manualHoles, options);
+  }
+  // Izzat profile: T5 (Ø4.9mm) drill, fixed 3mm depth across ALL materials.
+  const t5Tool = findIzzatT5DrillTool(profile);
+  if (!t5Tool) return [];
+  const pilotDepth = clampPilotDepthForProfile(profile, sheet.material);
+  if (sheet.thickness <= pilotDepth) return [];
+  if (manualHoles !== undefined) {
+    return manualHoles.map((h) => {
+      const dist = measureMinClampCenterOffset(sheet, margin, h.x, h.y);
+      const warnCloseMm = dist < QARNAWI_CLAMP_MIN_CENTER_OFFSET - 1e-4
+        ? Math.max(0, Math.round(dist * 10) / 10)
+        : undefined;
+      return {
+        x: Math.round(h.x * 100) / 100,
+        y: Math.round(h.y * 100) / 100,
+        diameter: IZZAT_T5_DRILL_DIAMETER_MM,
+        depth: pilotDepth,
+        toolNumber: t5Tool.toolNumber,
+        markerDiameter: ATC_CLAMP_HOLE_DIAMETER,
+        pilotMode: "t5-pilot" as const,
+        ...(h.side ? { side: h.side } : {}),
+        manual: true,
+        ...(warnCloseMm !== undefined ? { warnCloseMm } : {}),
+      };
+    });
+  }
+  if (!options?.autoEnabled) return [];
+  // Reuse bottom/left free-margin placement geometry with Izzat's T5 Ø4.9mm @ 3mm spec.
+  const lastIdxCandidate = partOrder.length > 0 ? partOrder[partOrder.length - 1] : sheet.placed.length - 1;
+  const lastIdx =
+    Number.isInteger(lastIdxCandidate) && lastIdxCandidate >= 0 && lastIdxCandidate < sheet.placed.length
+      ? lastIdxCandidate
+      : sheet.placed.length - 1;
+  const allowLeft = options?.allowLeft ?? true;
+  const preferredSide = options?.preferredSide ?? sheet.qarnawiClampSide ?? "bottom";
+  const sideOrder: Array<"bottom" | "left"> =
+    preferredSide === "left" && allowLeft ? ["left", "bottom"] : allowLeft ? ["bottom", "left"] : ["bottom"];
+  for (const side of sideOrder) {
+    const base = placeQarnawiSideClampHoles(sheet, t5Tool.toolNumber, pilotDepth, margin, lastIdx, side);
+    if (base.length > 0) {
+      return base.map((h) => ({
+        ...h,
+        diameter: IZZAT_T5_DRILL_DIAMETER_MM,
+        depth: pilotDepth,
+        toolNumber: t5Tool.toolNumber,
+        pilotMode: "t5-pilot" as const,
+      }));
+    }
+  }
+  return [];
+}
+
 export function canMoveCncPart(
   sheet: Sheet,
   partIndex: number,
@@ -1332,7 +1439,9 @@ export function generateCncSheetProgram(
     }
   }
   for (const [index, hole] of (options.screwHoles ?? []).entries()) {
-    const isPilot = hole.pilotMode === "t2-pilot";
+    const isIzzatT5Pilot = hole.pilotMode === "t5-pilot";
+    const isPilot = hole.pilotMode === "t2-pilot" || isIzzatT5Pilot;
+    const expectedPilotDia = isIzzatT5Pilot ? IZZAT_T5_DRILL_DIAMETER_MM : QARNAWI_CLAMP_PILOT_DIAMETER;
     if (![hole.x, hole.y, hole.diameter, hole.depth].every(Number.isFinite) || hole.diameter <= 0 ||
       hole.depth <= 0 || hole.depth > sheet.thickness) {
       issues.push(`Screw hole ${index + 1} must have finite coordinates and a positive depth no greater than the sheet thickness.`);
@@ -1343,8 +1452,8 @@ export function generateCncSheetProgram(
     }
     if (isPilot) {
       const markerDia = hole.markerDiameter ?? ATC_CLAMP_HOLE_DIAMETER;
-      if (Math.abs(hole.diameter - QARNAWI_CLAMP_PILOT_DIAMETER) > 0.15) {
-        issues.push(`Clamp pilot hole ${index + 1} must use a Ø${QARNAWI_CLAMP_PILOT_DIAMETER}mm pilot bit.`);
+      if (Math.abs(hole.diameter - expectedPilotDia) > 0.15) {
+        issues.push(`Clamp pilot hole ${index + 1} must use a Ø${expectedPilotDia}mm pilot bit.`);
       }
       if (Math.abs(markerDia - ATC_CLAMP_HOLE_DIAMETER) > 0.1) {
         issues.push(`Clamp pilot hole ${index + 1} marker must be Ø${ATC_CLAMP_HOLE_DIAMETER}mm.`);
@@ -1696,26 +1805,49 @@ function optimizeSheetPathOrder(
     }
   };
 
-  if (screwHoles.length) {
+  // Only hoist screw holes before `rest` when doing so doesn't split another tool phase (e.g. Izzat V-bit before T5).
+  const firstHolePath = rest.find((p) => p.kind === "hole");
+  const firstNonScrewTool = rest[0]?.toolNumber;
+  const screwCanHoist =
+    screwHoles.length > 0 &&
+    screwHoles.every((sp) => {
+      const appearsInRest = rest.some((rp) => rp.toolNumber === sp.toolNumber);
+      if (!appearsInRest) return true;
+      return firstNonScrewTool === sp.toolNumber || (!firstHolePath && rest[0]?.kind !== "hole");
+    });
+
+  const mergedScrewByTool = new Map<number, Toolpath[]>();
+  if (screwCanHoist) {
     const { ordered: sortedScrews, endCursor } = orderHoleUnitsNearest(screwHoles, origin, cursor);
     ordered.push(...sortedScrews);
     cursor = endCursor;
+  } else {
+    for (const sp of screwHoles) {
+      const list = mergedScrewByTool.get(sp.toolNumber) ?? [];
+      list.push(sp);
+      mergedScrewByTool.set(sp.toolNumber, list);
+    }
   }
   const kinds: Toolpath["kind"][] = ["hole", "groove", "cutout", "profile"];
   for (const kind of kinds) {
     const bucket = rest.filter((p) => p.kind === kind);
-    if (!bucket.length) continue;
+    const extraTools = kind === "hole" ? [...mergedScrewByTool.keys()].filter((tn) => !bucket.some((p) => p.toolNumber === tn)) : [];
+    if (!bucket.length && !extraTools.length) continue;
     const toolOrder: number[] = [];
     for (const p of bucket) {
       if (!toolOrder.includes(p.toolNumber)) toolOrder.push(p.toolNumber);
     }
+    for (const tn of extraTools) toolOrder.push(tn);
     for (let ti = 0; ti < toolOrder.length; ti++) {
       const tn = toolOrder[ti];
       const sub = bucket.filter((p) => p.toolNumber === tn);
+      const mergedScrews = kind === "hole" ? mergedScrewByTool.get(tn) ?? [] : [];
       if (kind === "hole") {
-        const { ordered: sortedHoles, endCursor } = orderHoleUnitsNearest(sub, origin, cursor);
+        const combined = mergedScrews.length ? [...mergedScrews, ...sub] : sub;
+        const { ordered: sortedHoles, endCursor } = orderHoleUnitsNearest(combined, origin, cursor);
         ordered.push(...sortedHoles);
         cursor = endCursor;
+        mergedScrewByTool.delete(tn);
       } else {
         const pinId = kind === "profile" && lastProfileId && sub.some((p) => p.id === lastProfileId)
           ? lastProfileId

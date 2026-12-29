@@ -2331,7 +2331,7 @@ export function NestingTab({
               ? `${uncutSheetsTotal} uncut + ${frozenSheetsTotal} frozen`
               : `${sheetsTotal} sheet${sheetsTotal === 1 ? "" : "s"}`}
             {" "}· {(avgUtil * 100).toFixed(1)}% util · Ø{settings.bitDiameter}mm
-            {deferredTotal > 0 ? ` · ${deferredTotal} deferred` : ""}
+            {deferredTotal > 0 ? ` · ${deferredTotal} skipped kick${deferredTotal === 1 ? "" : "s"}` : ""}
           </span>
           {autoBitCounts.hasAny && (
             <span
@@ -2680,7 +2680,7 @@ export function NestingTab({
                         ? "cursor-pointer border-amber-500/45 bg-amber-50 text-amber-900 dark:border-amber-400/35 dark:bg-amber-400/12 dark:text-amber-100 font-medium"
                         : "cursor-pointer border-slate-200 dark:border-white/[0.08] bg-white dark:bg-ink-900/60 text-ink-300"
                   }`}
-                  title="Keep toe kicks & continuous plinths from opening extra sheets — fits the best subset into main sheets and lists leftovers as deferred"
+                  title="Cabinet parts nest first — toe kicks only fit existing sheets at full margin (never opens a new sheet or shortens margins; extras shown in Skipped Toe Kicks)"
                 >
                   <input
                     type="checkbox"
@@ -2692,7 +2692,7 @@ export function NestingTab({
                       setSettings({ ...settings, kickFitExistingSheets: next });
                       emitToast(
                         next
-                          ? "Fit Toe Kicks ON — toe kicks won't open extra sheets (leftovers shown as deferred)."
+                          ? "Fit Toe Kicks ON — toe kicks never open a new sheet or shorten margins (extras shown in Skipped Toe Kicks)."
                           : "Fit Toe Kicks OFF — all toe kicks will nest even if an extra sheet is needed.",
                         "ok",
                       );
@@ -3125,17 +3125,17 @@ export function NestingTab({
         <div
           className="shrink-0 border-b border-amber-500/35 bg-amber-50 dark:bg-amber-400/10 text-amber-900 dark:text-amber-200"
           role="region"
-          aria-label="Deferred toe kicks"
+          aria-label="Skipped toe kicks"
         >
           <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 text-[11.5px]">
             <div className="flex items-center gap-2 min-w-0">
               <TriangleAlert size={14} className="shrink-0 text-amber-600 dark:text-amber-400" />
               <span>
-                <b>{deferredTotal} toe-kick piece{deferredTotal === 1 ? "" : "s"} deferred</b>
+                <b>{deferredTotal} toe-kick piece{deferredTotal === 1 ? "" : "s"} skipped</b>
                 {deferredSheetsSaved > 0
-                  ? ` to save ${deferredSheetsSaved} sheet${deferredSheetsSaved === 1 ? "" : "s"}`
-                  : " to stay on main-part sheets"}
-                {" "}— kept intact in Cut List &amp; BOM.
+                  ? ` (saved ${deferredSheetsSaved} sheet${deferredSheetsSaved === 1 ? "" : "s"} · full margin kept)`
+                  : " (no extra sheet opened · full margin kept)"}
+                {" "}— cabinet parts unaffected; CNC Output not blocked.
               </span>
             </div>
             <button
@@ -3145,7 +3145,7 @@ export function NestingTab({
               aria-expanded={deferredOpen}
             >
               {deferredOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
-              {deferredOpen ? "Hide list" : "View deferred list"}
+              {deferredOpen ? "Hide list" : "Skipped Toe Kicks"}
             </button>
           </div>
           {deferredOpen && (

@@ -4157,8 +4157,28 @@ function fitBestToeKicksIntoMainSheets(
     }
   }
 
+  // Reject any candidate that shortens edge margin below the main cabinet sheet's usable margin.
+  const measureRawMinEdge = (s: Sheet): number => {
+    if (!s.placed.length) return Infinity;
+    let min = Infinity;
+    for (const pp of s.placed) {
+      const m = Math.min(pp.x, pp.y, SW - (pp.x + pp.w), SH - (pp.y + pp.h));
+      if (m < min) min = m;
+    }
+    return min;
+  };
+  const mainMinEdge = rawMainSheets.reduce((acc, s) => Math.min(acc, measureRawMinEdge(s)), Infinity);
+  const safeMainFloor = Number.isFinite(mainMinEdge) ? mainMinEdge : 0;
+
   if (!best) return null;
   const win = best as KickFitCandidate;
+  // Verify every sheet keeps at least the main-sheet usable margin (never shrunk for toe kicks).
+  for (const s of win.sheets) {
+    const edge = measureRawMinEdge(s);
+    if (Number.isFinite(edge) && edge < safeMainFloor - 0.05) {
+      return null;
+    }
+  }
   const [mat, thk, mid] = mainGroup.key.split("@");
   win.sheets.forEach((s, idx) => {
     s.key = mainGroup.key;
@@ -4191,6 +4211,12 @@ function fitBestToeKicksIntoMainSheets(
   };
   if (dir === "Y") untransposeGroup(group);
   optimizeSheetsBottomLeft(group.sheets, origS);
+  // Guarantee no post-pass flags a shortened 2.5mm fallback margin because of fitted toe kicks.
+  group.sheets.forEach((s) => {
+    if (!mainGroup.sheets.some((ms) => ms.minSheetMarginFallback)) {
+      s.minSheetMarginFallback = undefined;
+    }
+  });
   return {
     group,
     packedKickArea: win.packedKickArea,
@@ -7840,7 +7866,26 @@ function packGroupSyncCore(
     const mainOriented = canCapKicks ? remainingOriented.filter((it) => !isToeKickPart(it.part)) : [];
     const kickOriented = canCapKicks ? remainingOriented.filter((it) => isToeKickPart(it.part)) : [];
 
-    if (canCapKicks && mainOriented.length > 0 && kickOriented.length > 0) {
+    if (canCapKicks && mainOriented.length === 0 && kickOriented.length > 0 && offcutSheets.length === 0) {
+      // Never open a new sheet for a toe-kick-only material group; list them as skipped toe kicks.
+      const [mat, thk, mid] = key.split("@");
+      g = {
+        key,
+        material: mat as PartMaterial,
+        matId: mid && mid !== "def" ? mid : null,
+        thickness: parseFloat(thk),
+        sheets: [],
+        partCount: 0,
+        totalArea: 0,
+        avgUtil: 0,
+        unplaced: 0,
+        unplacedParts: [],
+        deferredParts: toDeferredParts(kickOriented),
+        kickCapSheetsSaved: 1,
+        strategy: "kick-skipped-no-main",
+        clampAxis: direction,
+      };
+    } else if (canCapKicks && mainOriented.length > 0 && kickOriented.length > 0) {
       const dirsToTry: Settings["nestDirection"][] = [direction];
       if (fitsInDirection(mainOriented, dims, SRun, altDir) > 0) dirsToTry.push(altDir);
 
@@ -7978,7 +8023,12 @@ function finalize46Selection(
 
   // Step 2b: If roomy Ø6mm needed more sheets than best4, try relaxing Ø6mm outer margin (4.01mm -> 2.5mm)
   // while keeping strict 6.01mm gap between parts so Ø6mm gets every chance to match best4's sheet count.
-  if (group6ToolValid && best4.sheets.length > 0 && (!best6 || !tiesOrBeats(best6, best4))) {
+  // Never relax outer margin down to 2.5mm solely to fit toe-kick parts.
+  const groupHasCappedKicks =
+    S.kickInNesting !== false &&
+    S.kickFitExistingSheets !== false &&
+    plist.some((p) => isToeKickPart(p));
+  if (!groupHasCappedKicks && group6ToolValid && best4.sheets.length > 0 && (!best6 || !tiesOrBeats(best6, best4))) {
     const relaxedMargins: number[] = [];
     if (baseMargin > SMART_BIT_4_GAP + 0.01 && baseMargin < newMargin - 0.01) relaxedMargins.push(baseMargin);
     if (newMargin > SMART_BIT_4_GAP + 0.01) relaxedMargins.push(SMART_BIT_4_GAP);
@@ -8106,7 +8156,11 @@ function tryMinimizeSheetCountWithFloor(
     Number(S.bitDiameter || 4) <= 4 ||
     resolveActiveProfileCutTool(S, 4, mat as PartMaterial, parseFloat(thk)).valid;
 
-  if (shouldTryMinEdgeMarginFallback(g, rawItems, dims, S)) {
+  const groupHasCappedKicks =
+    S.kickInNesting !== false &&
+    S.kickFitExistingSheets !== false &&
+    rawItems.some((it) => isToeKickPart(it.part));
+  if (!groupHasCappedKicks && shouldTryMinEdgeMarginFallback(g, rawItems, dims, S)) {
     const prevFloor = activeMinEdgeFloor;
     try {
       activeMinEdgeFloor = NEST_MIN_EDGE_MARGIN_MM;
@@ -8287,7 +8341,26 @@ export async function runNesting(
       const mainOriented = canCapKicks ? remainingOriented.filter((it) => !isToeKickPart(it.part)) : [];
       const kickOriented = canCapKicks ? remainingOriented.filter((it) => isToeKickPart(it.part)) : [];
 
-      if (canCapKicks && mainOriented.length > 0 && kickOriented.length > 0) {
+      if (canCapKicks && mainOriented.length === 0 && kickOriented.length > 0 && offcutSheets.length === 0) {
+        // Never open a new sheet for a toe-kick-only material group; list them as skipped toe kicks.
+        const [mat, thk, mid] = key.split("@");
+        g = {
+          key,
+          material: mat as PartMaterial,
+          matId: mid && mid !== "def" ? mid : null,
+          thickness: parseFloat(thk),
+          sheets: [],
+          partCount: 0,
+          totalArea: 0,
+          avgUtil: 0,
+          unplaced: 0,
+          unplacedParts: [],
+          deferredParts: toDeferredParts(kickOriented),
+          kickCapSheetsSaved: 1,
+          strategy: "kick-skipped-no-main",
+          clampAxis: direction,
+        };
+      } else if (canCapKicks && mainOriented.length > 0 && kickOriented.length > 0) {
         const dirsToTry: Settings["nestDirection"][] = [direction];
         if (fitsInDirection(mainOriented, dims, runS, altDir) > 0) dirsToTry.push(altDir);
         const rawBudget = budgetCapMs ?? Math.max(300, runS.timeBudget * 1000);
@@ -8854,9 +8927,33 @@ export function applyManualPlacementsToGroups(
   return groups.map((rawGroup) => {
     const g = stampGroupInstanceKeys(rawGroup);
     if (!hasManual) return g;
+    const baseSheetCount = g.sheets.length;
     const sheets: Sheet[] = g.sheets.map((s) => ({ ...s, placed: [] as PlacedPart[] }));
+    const ensureSheetIndex = (rawIdx: number): number => {
+      if (!sheets.length) return 0;
+      const clamped = Math.max(0, Math.min(baseSheetCount + 11, Math.round(rawIdx)));
+      while (sheets.length <= clamped) {
+        const tmpl = sheets[sheets.length - 1] ?? sheets[0];
+        const nextIdx = sheets.length;
+        sheets.push({
+          ...tmpl,
+          index: nextIdx,
+          key: `${g.key}#${nextIdx}`,
+          isOffcut: false,
+          offcutId: undefined,
+          placed: [],
+          offcuts: [],
+          util: 0,
+          usedArea: 0,
+          spareKickCount: 0,
+          strategy: "manual-overflow",
+        });
+      }
+      return clamped;
+    };
     const removedOnSheet = new Set<number>();
     const editedSheets = new Set<number>();
+    const manualUnplacedParts: UnplacedPart[] = [];
     let touched = false;
     g.sheets.forEach((srcSheet, srcIdx) => {
       srcSheet.placed.forEach((pp) => {
@@ -8866,11 +8963,26 @@ export function applyManualPlacementsToGroups(
           sheets[srcIdx].placed.push(pp);
           return;
         }
-        // Only bonus spare 115mm toe-kick strips may be removed; real cut-list parts are always kept.
+        // Only bonus spare 115mm toe-kick strips may be deleted; real cut-list parts use `unplaced` instead.
         if (ov.removed && isSpareToeKickPart(pp.part)) {
           touched = true;
           removedOnSheet.add(srcIdx);
           editedSheets.add(srcIdx);
+          return;
+        }
+        if (ov.unplaced && !isSpareToeKickPart(pp.part)) {
+          touched = true;
+          removedOnSheet.add(srcIdx);
+          editedSheets.add(srcIdx);
+          manualUnplacedParts.push({
+            name: pp.part.name,
+            cabName: pp.part.cabName ?? "",
+            w: pp.part.w,
+            h: pp.part.h,
+            material: pp.part.material,
+            thickness: pp.part.thickness,
+            reason: "Removed manually to Unplaced tray",
+          });
           return;
         }
         if (ov.removed && !isSpareToeKickPart(pp.part)) {
@@ -8878,7 +8990,7 @@ export function applyManualPlacementsToGroups(
           return;
         }
         touched = true;
-        const tgtIdx = Math.max(0, Math.min(sheets.length - 1, Math.round(ov.sheetIndex)));
+        const tgtIdx = ensureSheetIndex(ov.sheetIndex);
         editedSheets.add(srcIdx);
         editedSheets.add(tgtIdx);
         const nextDeg: RotDeg =
@@ -8924,6 +9036,10 @@ export function applyManualPlacementsToGroups(
       });
     });
     if (!touched) return g;
+    // Drop trailing empty manual overflow sheets created beyond the original sheet count.
+    while (sheets.length > baseSheetCount && sheets[sheets.length - 1].placed.length === 0) {
+      sheets.pop();
+    }
     const clr = Math.max(0, S.partClearance || (S.bitDiameter ? S.bitDiameter * 1.05 : 4.01));
     const margin = Math.max(0, S.sheetMargin ?? 0);
     const origin = S.cncSimulation?.origin ?? "bottom-left";
@@ -8968,6 +9084,9 @@ export function applyManualPlacementsToGroups(
       }
     });
     const avgUtil = sheets.length ? sheets.reduce((a, s) => a + s.util, 0) / sheets.length : 0;
+    const unplacedParts = manualUnplacedParts.length > 0
+      ? [...g.unplacedParts, ...manualUnplacedParts]
+      : g.unplacedParts;
     return {
       ...g,
       sheets,
@@ -8975,8 +9094,76 @@ export function applyManualPlacementsToGroups(
       partCount: totalParts,
       spareKickCount: totalSpareKicks,
       avgUtil,
+      unplaced: g.unplaced + manualUnplacedParts.length,
+      unplacedParts,
     };
   });
+}
+
+/**
+ * Finds the first clear (non-overlapping, margin-safe) placement coordinate `{ x, y }` on `sheet`
+ * for a part of size `w x h`, enforcing `max(clearance, bitDiameter + 0.01 mm)`.
+ */
+export function findFirstClearPlacementOnSheet(
+  sheet: Sheet,
+  w: number,
+  h: number,
+  S: Settings,
+  ignoreInstanceKey?: string,
+  clampAxis: "X" | "Y" = S.nestDirection === "Y" ? "Y" : "X",
+): { x: number; y: number } | null {
+  const cutParams = resolveSheetCutParams(sheet, S);
+  const gap = minCutBitSpacing(cutParams.bitMm, cutParams.gapMm);
+  const margin = Math.max(0, S.sheetMargin ?? 0);
+  const origin = S.cncSimulation?.origin ?? "bottom-left";
+  const margins = sheet.minSheetMarginFallback
+    ? { left: NEST_MIN_EDGE_MARGIN_MM, right: NEST_MIN_EDGE_MARGIN_MM, bottom: NEST_MIN_EDGE_MARGIN_MM, top: NEST_MIN_EDGE_MARGIN_MM }
+    : nestSheetEdgeMargins(margin, gap, origin, clampAxis);
+
+  const minX = roundMm2(Math.max(0, margins.left - margin));
+  const minY = roundMm2(Math.max(0, margins.bottom - margin));
+  const maxX = roundMm2(sheet.sheetW - margin - margins.right - w);
+  const maxY = roundMm2(sheet.sheetH - margin - margins.top - h);
+  if (maxX < minX - 1e-4 || maxY < minY - 1e-4) return null;
+
+  const others = sheet.placed.filter((p) => !ignoreInstanceKey || p.instanceKey !== ignoreInstanceKey);
+  const isClear = (cx: number, cy: number): boolean => {
+    if (cx < minX - 1e-4 || cy < minY - 1e-4 || cx > maxX + 1e-4 || cy > maxY + 1e-4) return false;
+    return others.every(
+      (o) =>
+        cx + w + gap <= o.x + 1e-4 ||
+        o.x + o.w + gap <= cx + 1e-4 ||
+        cy + h + gap <= o.y + 1e-4 ||
+        o.y + o.h + gap <= cy + 1e-4,
+    );
+  };
+
+  // Candidate coordinates derived from existing edges + outer bounds for tight exact fits.
+  const xs = new Set<number>([minX]);
+  const ys = new Set<number>([minY]);
+  for (const o of others) {
+    const rx = roundMm2(o.x + o.w + gap);
+    const ty = roundMm2(o.y + o.h + gap);
+    if (rx >= minX && rx <= maxX) xs.add(rx);
+    if (ty >= minY && ty <= maxY) ys.add(ty);
+  }
+  const sortedXs = [...xs].sort((a, b) => a - b);
+  const sortedYs = [...ys].sort((a, b) => a - b);
+  for (const cy of sortedYs) {
+    for (const cx of sortedXs) {
+      if (isClear(cx, cy)) return { x: roundMm2(cx), y: roundMm2(cy) };
+    }
+  }
+  // Coarse grid fallback for unusual pocket openings.
+  const step = Math.max(20, Math.round(Math.min(sheet.sheetW, sheet.sheetH) / 48));
+  for (let cy = minY; cy <= maxY; cy += step) {
+    for (let cx = minX; cx <= maxX; cx += step) {
+      const rx = roundMm2(cx);
+      const ry = roundMm2(cy);
+      if (isClear(rx, ry)) return { x: rx, y: ry };
+    }
+  }
+  return null;
 }
 
 export function roundMm2(v: number): number {

@@ -391,7 +391,7 @@ export function CncViewportCanvas({
   onMirrorSheet?: (axis: "x" | "y") => void;
   onResetSheetMirror?: () => void;
   onTransformPart?: (partIndex: number, next: { rotDeg?: RotDeg; mirrorX?: boolean; mirrorY?: boolean }) => void;
-  screwHoles: { x: number; y: number; diameter: number; depth: number; toolNumber: number; markerDiameter?: number; pilotMode?: "t2-pilot"; side?: "bottom" | "left"; manual?: boolean; warnCloseMm?: number }[];
+  screwHoles: { x: number; y: number; diameter: number; depth: number; toolNumber: number; markerDiameter?: number; pilotMode?: "t2-pilot" | "t5-pilot"; side?: "bottom" | "left"; manual?: boolean; warnCloseMm?: number }[];
   clampEditEnabled?: boolean;
   editHolesMode?: boolean;
   onToggleEditHolesMode?: () => void;

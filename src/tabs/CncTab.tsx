@@ -93,10 +93,12 @@ import {
   cncSheetClampHoleLocations,
   cncSheetDefaultStartNodes,
   cncSheetPartOrder,
-  findQarnawiClampPilotTool,
+  clampPilotDiameterForProfile,
+  findClampPilotTool,
   generateCncSheetProgram,
   generateCncSheetToolpaths,
-  resolveQarnawiSheetClampHoles,
+  isClampPilotCapableProfile,
+  resolveSheetClampHoles,
   type CncSheetScrewHoleSpec,
   type CncSimMove,
 } from "../lib/gcode";
@@ -105,12 +107,11 @@ import {
   ATC_CLAMP_HOLE_DIAMETER,
   BUILTIN_MACHINE_PRESETS,
   MIN_CNC_PLUNGE_RATE,
-  QARNAWI_CLAMP_PILOT_DIAMETER,
-  qarnawiClampPilotDepthForMaterial,
+  clampPilotDepthForProfile,
   minFeedRateForTool,
   applyJobToolingToProfile,
   buildAtcPhaseSummary,
-  isQarnawiProfile,
+  isIzzatProfile,
   optimizeAtcOperationSequence,
   recommendAtcToolForOperation,
   resolveJobTooling,
@@ -1484,7 +1485,8 @@ export function CncTab({
   }, [setManualSheetPlacements, placedSheet, activeSheetIsFrozen, cutState.frozenSheets, activePlacementAudit, pushUndo, focusBoard, cncState.lockedPlacements, margin, activeSheetCutParams.gapMm, origin, clampAxis, emitToast]);
 
   const sheetOrderKey = placedSheet ? `${groupKey}::${placedSheet.index}` : "";
-  const isQarnawiMode = isQarnawiProfile(effectiveBaseProfile);
+  const isQarnawiMode = isClampPilotCapableProfile(effectiveBaseProfile);
+  const isIzzatClampMode = isIzzatProfile(effectiveBaseProfile);
   const qarnawiBottomClampHolesEnabled = Boolean(settings.qarnawiBottomClampHolesEnabled);
   const slowLastPartCutEnabled = settings.slowLastPartCutEnabled !== false;
   const manualClampHolesForSheet = sheetOrderKey
@@ -1495,9 +1497,10 @@ export function CncTab({
     isQarnawiMode &&
     (qarnawiBottomClampHolesEnabled || (hasManualClampHoles && manualClampHolesForSheet.length > 0));
   const qarnawiPilotTool = useMemo(
-    () => (isQarnawiMode ? findQarnawiClampPilotTool(effectiveBaseProfile) : undefined),
+    () => (isQarnawiMode ? findClampPilotTool(effectiveBaseProfile) : undefined),
     [isQarnawiMode, effectiveBaseProfile],
   );
+  const activeClampPilotDia = clampPilotDiameterForProfile(effectiveBaseProfile);
 
   const baseDefaultPartOrder = useMemo(
     () => (placedSheet ? cncSheetPartOrder(placedSheet, [], margin) : []),
@@ -1520,7 +1523,7 @@ export function CncTab({
   const screwHoles: CncSheetScrewHoleSpec[] = useMemo(() => {
     if (!placedSheet) return [];
     if (isQarnawiBottomClampMode) {
-      return resolveQarnawiSheetClampHoles(
+      return resolveSheetClampHoles(
         placedSheet,
         effectiveBaseProfile,
         margin,
@@ -1642,11 +1645,12 @@ export function CncTab({
 
   const qarnawiBottomClampStatus = useMemo(() => {
     if (!isQarnawiBottomClampMode || !placedSheet) return null;
-    const pilotDepth = qarnawiClampPilotDepthForMaterial(placedSheet.material);
+    const pilotDepth = clampPilotDepthForProfile(effectiveBaseProfile, placedSheet.material);
+    const toolLabel = isIzzatClampMode ? `T5 Ø${activeClampPilotDia}mm drill` : `T2 Ø${activeClampPilotDia}mm`;
     if (!qarnawiPilotTool) {
       return {
         tone: "warn" as const,
-        text: `Enable T2 Ø${QARNAWI_CLAMP_PILOT_DIAMETER}mm in the tool rack to emit ${pilotDepth}mm clamp pilot plunges.`,
+        text: `Enable ${toolLabel} in the tool rack to emit ${pilotDepth}mm clamp pilot plunges.`,
       };
     }
     if (placedSheet.thickness <= pilotDepth) {
@@ -1668,7 +1672,7 @@ export function CncTab({
       const closestMm = Math.min(...closeWarnings.map((h) => h.warnCloseMm!));
       return {
         tone: "warn" as const,
-        text: `${screwHoles.length} clamp hole${screwHoles.length === 1 ? "" : "s"} (MANUAL) · ⚠ ${closeWarnings.length} closer than ${QARNAWI_CLAMP_MIN_CENTER_OFFSET}mm center offset (closest ${closestMm.toFixed(1)}mm — override allowed) · T${qarnawiPilotTool.toolNumber} Ø${QARNAWI_CLAMP_PILOT_DIAMETER}mm × ${pilotDepth}mm.`,
+        text: `${screwHoles.length} clamp hole${screwHoles.length === 1 ? "" : "s"} (MANUAL) · ⚠ ${closeWarnings.length} closer than ${QARNAWI_CLAMP_MIN_CENTER_OFFSET}mm center offset (closest ${closestMm.toFixed(1)}mm — override allowed) · T${qarnawiPilotTool.toolNumber} Ø${activeClampPilotDia}mm × ${pilotDepth}mm.`,
       };
     }
     const lastIdxCandidate =
@@ -1696,13 +1700,14 @@ export function CncTab({
       return ` · ${fromPartMm}mm from part / ${fromEdgeMm}mm from bottom edge`;
     })();
     const manualTag = hasManualClampHoles ? " (MANUAL)" : "";
+    const phaseNote = isIzzatClampMode ? "in single T5 drill phase" : "plunge first (no pause)";
     return {
       tone: "ok" as const,
       text: isLeftSide
-        ? `${screwHoles.length} clamp holes${manualTag} centered left of last-cut part (≥${QARNAWI_CLAMP_MIN_CENTER_OFFSET}mm ctr, start cut snapped near holes)${clearanceNote} · Ø${ATC_CLAMP_HOLE_DIAMETER}mm marker · T${qarnawiPilotTool.toolNumber} Ø${QARNAWI_CLAMP_PILOT_DIAMETER}mm × ${pilotDepth}mm plunge first (no pause).`
-        : `${screwHoles.length} clamp holes${manualTag} centered below last-cut part (≥${QARNAWI_CLAMP_MIN_CENTER_OFFSET}mm ctr)${clearanceNote} · Ø${ATC_CLAMP_HOLE_DIAMETER}mm marker · T${qarnawiPilotTool.toolNumber} Ø${QARNAWI_CLAMP_PILOT_DIAMETER}mm × ${pilotDepth}mm plunge first (no pause).`,
+        ? `${screwHoles.length} clamp holes${manualTag} centered left of last-cut part (≥${QARNAWI_CLAMP_MIN_CENTER_OFFSET}mm ctr, start cut snapped near holes)${clearanceNote} · Ø${ATC_CLAMP_HOLE_DIAMETER}mm marker · T${qarnawiPilotTool.toolNumber} Ø${activeClampPilotDia}mm × ${pilotDepth}mm ${phaseNote}.`
+        : `${screwHoles.length} clamp holes${manualTag} centered below last-cut part (≥${QARNAWI_CLAMP_MIN_CENTER_OFFSET}mm ctr)${clearanceNote} · Ø${ATC_CLAMP_HOLE_DIAMETER}mm marker · T${qarnawiPilotTool.toolNumber} Ø${activeClampPilotDia}mm × ${pilotDepth}mm ${phaseNote}.`,
     };
-  }, [isQarnawiBottomClampMode, placedSheet, qarnawiPilotTool, screwHoles, basePartOrderForClamp, margin, hasManualClampHoles]);
+  }, [isQarnawiBottomClampMode, isIzzatClampMode, activeClampPilotDia, effectiveBaseProfile, placedSheet, qarnawiPilotTool, screwHoles, basePartOrderForClamp, margin, hasManualClampHoles]);
 
   const handleDeleteSpareKick = useCallback(
     (partIndex: number) => {
@@ -2153,7 +2158,11 @@ export function CncTab({
   const screwToolIssues = useMemo(() => {
     if (isQarnawiBottomClampMode) {
       if (!qarnawiPilotTool) {
-        return [`Mohammad bottom clamp holes require an enabled T2 Ø${QARNAWI_CLAMP_PILOT_DIAMETER}mm bit.`];
+        return [
+          isIzzatClampMode
+            ? `Izzat clamp pilot holes require an enabled T5 Ø${activeClampPilotDia}mm drill bit.`
+            : `Mohammad bottom clamp holes require an enabled T2 Ø${activeClampPilotDia}mm bit.`,
+        ];
       }
       return [];
     }
@@ -2168,7 +2177,7 @@ export function CncTab({
       return ["Confirm the selected Ø10mm clamp drill and shallow depth."];
     }
     return [];
-  }, [isQarnawiBottomClampMode, qarnawiPilotTool, screwHolesEnabled, clampDrillTools, screwHoleToolNumber, screwHoleDepth, placedSheet, screwDrillVerified]);
+  }, [isQarnawiBottomClampMode, isIzzatClampMode, activeClampPilotDia, qarnawiPilotTool, screwHolesEnabled, clampDrillTools, screwHoleToolNumber, screwHoleDepth, placedSheet, screwDrillVerified]);
 
   const rawSheetIssues = useMemo(() => {
     if (workflowMode !== "nesting") return ptpProgramOut?.issues ?? [];
@@ -3301,10 +3310,10 @@ export function CncTab({
         const candSheetKey = `${grp.key}::${s.index}`;
         const candManualHoles = settings.qarnawiManualClampHolesBySheet?.[candSheetKey];
         const candIsQarnawiPilot =
-          isQarnawiProfile(sProfile) &&
+          isClampPilotCapableProfile(sProfile) &&
           (qarnawiBottomClampHolesEnabled || (Array.isArray(candManualHoles) && candManualHoles.length > 0));
         const candScrewHoles = candIsQarnawiPilot
-          ? resolveQarnawiSheetClampHoles(
+          ? resolveSheetClampHoles(
               cand,
               sProfile,
               margin,

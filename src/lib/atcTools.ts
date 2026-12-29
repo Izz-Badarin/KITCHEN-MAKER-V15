@@ -26,6 +26,15 @@ export const QARNAWI_CLAMP_PILOT_DEPTH_BACK = 2;
 export function qarnawiClampPilotDepthForMaterial(material: string | undefined): number {
   return material === "back" ? QARNAWI_CLAMP_PILOT_DEPTH_BACK : QARNAWI_CLAMP_PILOT_DEPTH;
 }
+/** Izzat T5 (Ø4.9mm) clamp pilot hole depth is always 3mm across all materials. */
+export const IZZAT_CLAMP_PILOT_DEPTH_MM = 3;
+export function clampPilotDepthForProfile(
+  profile: MachineToolProfile | undefined,
+  material: string | undefined,
+): number {
+  if (isIzzatProfile(profile)) return IZZAT_CLAMP_PILOT_DEPTH_MM;
+  return qarnawiClampPilotDepthForMaterial(material);
+}
 export const ATC_SHELF_DRAWER_HOLE_DEPTH = 12;
 export const ATC_DRAWER_SLOT_DEPTH = 10;
 export const ATC_DEFAULT_STEPOVER_PERCENT = 30;

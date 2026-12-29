@@ -814,7 +814,7 @@ export function SettingsTab({
                         checked={settings.kickFitExistingSheets !== false}
                         onChange={(e) => setSettings({ ...settings, kickFitExistingSheets: e.target.checked })}
                       />
-                      Prevent extra sheets (defer leftovers)
+                      Never open extra sheets or shorten margin (skip extras)
                     </label>
                   </Field>
                   <Field label="Spare toe kicks (remnant fill)">

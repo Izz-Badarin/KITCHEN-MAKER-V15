@@ -620,13 +620,37 @@ void runNesting(lockedParts, { ...settings, maxSheets: 1 }, () => {}, () => fals
         assert.equal(defaultCapGroup.sheets.length, 1, "undefined kickFitExistingSheets defaults to ON");
         assert.ok((defaultCapGroup.deferredParts?.length ?? 0) > 0, "default undefined also tracks deferred toe kicks");
 
-        // Verify toe-kick-only group never drops pieces
+        // Verify toe-kick-only group opens 0 sheets and lists every toe kick in Skipped Toe Kicks (deferredParts)
         const kickOnlyGroup = nestParts([capKickA, capKickB, capPlinth], { ...capSettings, sheetW: 1200, sheetH: 250, kickFitExistingSheets: true })[0];
-        assert.equal(kickOnlyGroup.deferredParts?.length ?? 0, 0, "toe-kick-only group never defers pieces");
-        assert.ok(kickOnlyGroup.sheets.length >= 2, "toe-kick-only group opens extra sheets as needed");
+        assert.equal(kickOnlyGroup.sheets.length, 0, "toe-kick-only group must never open a sheet");
+        assert.equal(kickOnlyGroup.unplaced, 0, "skipped toe-kick-only group reports zero blocking unplaced errors");
+        assert.equal(kickOnlyGroup.deferredParts?.length ?? 0, 3, "all toe kicks in a kick-only group appear in skipped/deferred list");
+        assert.equal(kickOnlyGroup.kickCapSheetsSaved, 1, "records sheet saved for skipped kick-only group");
 
-        // Verify async runNesting path matches sync sheet-cap behavior
-        return runNesting(capPool, { ...capSettings, kickFitExistingSheets: true, timeBudget: 4 }, () => {}, () => false).then((asyncGroups) => {
+        // Verify margin protection: a toe kick that only fits by relaxing margin down to 2.5mm must be skipped.
+        const marginGuardSettings: Settings = {
+          ...DEFAULT_SETTINGS,
+          sheetW: 1220,
+          sheetH: 2440,
+          sheetMargin: 10,
+          partClearance: 6.01,
+          bitDiameter: 6,
+          maxSheets: 10,
+          kickInNesting: true,
+          kickFitExistingSheets: true,
+          spareKickFillEnabled: false,
+        };
+        const mgMain = part("Cabinet Side Panel", 1190, 2300);
+        // Fits vertically inside 2440 - 2*2.5 - 6.01 - 2300 = 128.99mm, but NOT inside 2440 - 2*10 - 6.01 - 2300 = 113.99mm
+        const mgKick: Part = { ...part("Toe kick front", 600, 120), cabId: "cab-mg", cabName: "MG1" };
+        const mgGroup = nestParts([mgMain, mgKick], marginGuardSettings)[0];
+        assert.equal(mgGroup.sheets.length, 1, "margin-guard test stays on 1 main-part sheet");
+        assert.equal(mgGroup.unplaced, 0, "margin-guard skipped kick is never a blocking unplaced error");
+        assert.equal(mgGroup.deferredParts?.length ?? 0, 1, "toe kick that only fits at 2.5mm margin must be skipped");
+        assert.equal(mgGroup.sheets[0].minSheetMarginFallback, undefined, "must never drop to 2.5mm fallback margin for toe kick");
+
+        // Verify async runNesting path matches sync sheet-cap & kick-only skip behavior
+        return runNesting(capPool, { ...capSettings, kickFitExistingSheets: true, timeBudget: 4 }, () => {}, () => false).then(async (asyncGroups) => {
           const ag = asyncGroups[0];
           assert.equal(ag.sheets.length, 1, "async runNesting also caps toe kicks to 1 main-part sheet");
           assert.equal(ag.unplaced, 0, "async capped group reports zero unplaced errors");
@@ -636,6 +660,9 @@ void runNesting(lockedParts, { ...settings, maxSheets: 1 }, () => {}, () => fals
             ag.sheets[0].placed.some((p) => p.part.name === "Continuous Plinth Fascia (run-1)"),
             "async best-area selection packs the largest-area continuous plinth",
           );
+          const asyncKickOnly = (await runNesting([capKickA, capKickB, capPlinth], { ...capSettings, sheetW: 1200, sheetH: 250, kickFitExistingSheets: true, timeBudget: 2 }, () => {}, () => false))[0];
+          assert.equal(asyncKickOnly.sheets.length, 0, "async toe-kick-only group must open 0 sheets");
+          assert.equal(asyncKickOnly.deferredParts?.length ?? 0, 3, "async toe-kick-only group skips all 3 kicks");
           // ── Sheet 29 regression: narrow strips blocking both left and right edges must NOT keep the largest panel out of bottom-left ──
           {
             const s29Settings: Settings = {

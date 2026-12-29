@@ -91,7 +91,7 @@ import {
   type ViewGroupFilter,
 } from "./lib/cabinetGroups";
 import { applyMethodWorkshopSettings, defaultManufacturingMethods, extractMethodFromCabinet, IZZAT_METHOD_ID, migrateRoomConfig } from "./lib/polyboard";
-import { BUILTIN_MACHINE_PRESETS, SYNTEC_E60_VERIFIED_MACHINE_ID, isQarnawiProfile } from "./lib/atcTools";
+import { BUILTIN_MACHINE_PRESETS, SYNTEC_E60_VERIFIED_MACHINE_ID } from "./lib/atcTools";
 import { DEFAULT_MACHINE_PROFILE_ID } from "./lib/defaults";
 import {
   allParts,
@@ -3833,7 +3833,7 @@ export default function App() {
                   </button>
                 );
               })}
-              {stage === "nest" && isQarnawiProfile(settings.machineProfiles?.find((mp) => mp.id === settings.activeMachineProfileId) ?? settings.machineProfiles?.[0]) && (
+              {stage === "nest" && (
                 <button
                   id="app-doc-clamps"
                   data-stage="nest"
@@ -3938,32 +3938,21 @@ export default function App() {
           </div>
         </nav>
 
-        {/* BAND 3: Production Pipeline Strip (adds Step 4 Clamp Holes for Mohammad profile) */}
+        {/* BAND 3: Production Pipeline Strip (5 unified steps for both Izzat & Mohammad) */}
         {(() => {
-          const activeMachineProfile =
-            settings.machineProfiles?.find((mp) => mp.id === settings.activeMachineProfileId) ??
-            settings.machineProfiles?.[0];
-          const isQarnawiActive = isQarnawiProfile(activeMachineProfile);
-          const pipelineSteps: Array<{ num: number; label: string; target: LegacyTabId }> = isQarnawiActive
-            ? [
-                { num: 1, label: "Design & Room", target: "room3d" },
-                { num: 2, label: "Cut List", target: "cut" },
-                { num: 3, label: "Sheet Nesting", target: "nest" },
-                { num: 4, label: "Clamp Holes", target: "clamps" },
-                { num: 5, label: "CNC Output", target: "cnc" },
-              ]
-            : [
-                { num: 1, label: "Design & Room", target: "room3d" },
-                { num: 2, label: "Cut List", target: "cut" },
-                { num: 3, label: "Sheet Nesting", target: "nest" },
-                { num: 4, label: "CNC Output", target: "cnc" },
-              ];
+          const pipelineSteps: Array<{ num: number; label: string; target: LegacyTabId }> = [
+            { num: 1, label: "Design & Room", target: "room3d" },
+            { num: 2, label: "Cut List", target: "cut" },
+            { num: 3, label: "Sheet Nesting", target: "nest" },
+            { num: 4, label: "Clamp Holes", target: "clamps" },
+            { num: 5, label: "CNC Output", target: "cnc" },
+          ];
           const activeNum =
             stage === "cam"
-              ? isQarnawiActive ? 5 : 4
+              ? 5
               : stage === "nest"
                 ? nestView === "clamps"
-                  ? isQarnawiActive ? 4 : 3
+                  ? 4
                   : nestView === "nest" || nestView === "bom" || nestView === "shop"
                     ? 3
                     : 2
@@ -4552,6 +4541,7 @@ export default function App() {
               settings={settings}
               setSettings={setSettingsState}
               manualSheetPlacements={manualSheetPlacements}
+              setManualSheetPlacements={setManualSheetPlacementsState}
               savedNestingScope={userLsKey}
               onGoToNesting={() => navigateToLegacyTab("nest")}
               onGoToCnc={() => navigateToLegacyTab("cnc")}

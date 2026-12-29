@@ -5,6 +5,10 @@ import {
   QARNAWI_CLAMP_PILOT_DEPTH,
   QARNAWI_CLAMP_PILOT_DEPTH_BACK,
   QARNAWI_CLAMP_PILOT_DIAMETER,
+  IZZAT_CLAMP_PILOT_DEPTH_MM,
+  IZZAT_T5_DRILL_DIAMETER_MM,
+  IZZAT_T5_DRILL_TOOL_NUMBER,
+  clampPilotDepthForProfile,
   qarnawiClampPilotDepthForMaterial,
   createIzzat12ToolPreset,
   createQarnawi20ToolPreset,
@@ -18,13 +22,17 @@ import {
   generateCncSheetProgram,
   generateCncSheetToolpaths,
   resolveQarnawiSheetClampHoles,
+  resolveSheetClampHoles,
 } from "../src/lib/gcode";
 import {
+  applyManualPlacementsToGroups,
   autoFitQarnawiClampSpaceForGroup,
   autoSpaceSheetPlacements,
   compareNestGroups,
+  findFirstClearPlacementOnSheet,
   measureSheetMinPartGapMm,
   nestingMaterialSortRank,
+  type NestGroup,
   type Sheet,
 } from "../src/lib/nesting";
 import { analyzeToolpathSafety } from "../src/lib/toolpathSafety";
@@ -770,5 +778,149 @@ assert.ok(
   "Overlapping clamp hole drilling into a neighbor clamp hole must still trigger a blocking clamp collision error",
 );
 
+// 18. Izzat clamp pilot holes: T5 (Ø4.9mm drill) at fixed 3mm depth in ALL materials,
+//     merged into ONE contiguous T5 ATC phase with zero repeated-tool errors.
+assert.equal(clampPilotDepthForProfile(izzat, "plywood"), IZZAT_CLAMP_PILOT_DEPTH_MM);
+assert.equal(clampPilotDepthForProfile(izzat, "mdf"), IZZAT_CLAMP_PILOT_DEPTH_MM);
+assert.equal(clampPilotDepthForProfile(izzat, "back"), IZZAT_CLAMP_PILOT_DEPTH_MM);
+assert.equal(IZZAT_CLAMP_PILOT_DEPTH_MM, 3);
+
+for (const mat of ["plywood", "mdf", "back"] as const) {
+  const matSheet: Sheet = { ...wideSheet, material: mat, thickness: mat === "back" ? 6 : 18 };
+  const izzatHoles = resolveSheetClampHoles(
+    matSheet,
+    izzat,
+    margin,
+    [0, 1],
+    5,
+    [{ x: 400, y: 20, side: "bottom" }],
+    { autoEnabled: false },
+  );
+  assert.equal(izzatHoles.length, 1, `Expected 1 manual T5 clamp hole on ${mat}`);
+  assert.equal(izzatHoles[0].toolNumber, IZZAT_T5_DRILL_TOOL_NUMBER);
+  assert.equal(izzatHoles[0].diameter, IZZAT_T5_DRILL_DIAMETER_MM);
+  assert.equal(izzatHoles[0].depth, 3, `Izzat clamp depth on ${mat} must be 3mm`);
+  assert.equal(izzatHoles[0].pilotMode, "t5-pilot");
+}
+
+// Sheet containing BOTH a T5 shelf hole AND a T5 manual clamp hole must emit T5 in ONE contiguous phase.
+const izzatMixedSheet: Sheet = {
+  ...wideSheet,
+  placed: wideSheet.placed.map((pp, idx) =>
+    idx === 0
+      ? {
+          ...pp,
+          part: {
+            ...pp.part,
+            holes: [{ x: 100, y: 100, dia: 5, depth: 12, kind: "shelf" as const }],
+          },
+        }
+      : pp,
+  ),
+};
+const izzatClampHoles = resolveSheetClampHoles(
+  izzatMixedSheet,
+  izzat,
+  margin,
+  [0, 1],
+  5,
+  [{ x: 400, y: 20, side: "bottom" }],
+  { autoEnabled: false },
+);
+const izzatPaths = generateCncSheetToolpaths(
+  izzatMixedSheet,
+  izzat,
+  margin,
+  5,
+  [0, 1],
+  {},
+  izzatClampHoles,
+);
+const izzatFinished = new Set<number>();
+let izzatPrev: number | null = null;
+for (const tp of izzatPaths) {
+  if (izzatPrev !== null && tp.toolNumber !== izzatPrev) {
+    izzatFinished.add(izzatPrev);
+    assert.ok(!izzatFinished.has(tp.toolNumber), `Izzat toolpaths repeated tool T${tp.toolNumber}`);
+  }
+  izzatPrev = tp.toolNumber;
+}
+const izzatGcode = generateCncSheetProgram(
+  izzatMixedSheet,
+  izzat,
+  {
+    origin: "bottom-left",
+    stockWidth: izzatMixedSheet.sheetW,
+    stockHeight: izzatMixedSheet.sheetH,
+    stockThickness: izzatMixedSheet.thickness,
+    safeZ: 70,
+    clamps: [],
+  },
+  {
+    sheetMargin: margin,
+    grooveDepth: 5,
+    tabCount: 0,
+    tabWidth: 8,
+    tabThickness: 2,
+    partOrder: [0, 1],
+    screwHoles: izzatClampHoles,
+    requireClampHoles: false,
+    screwHolePartClearance: 6.01,
+    materialZZero: "bottom",
+  },
+  0,
+);
+assert.deepEqual(izzatGcode.issues, [], `Izzat T5 clamp G-code must pass single-phase guard, got: ${izzatGcode.issues.join("; ")}`);
+assert.ok(izzatGcode.program.includes("(clamp-pilot:"), "Izzat G-code must emit clamp-pilot comment");
+assert.ok(izzatGcode.program.includes("pilot Ø4.9mm x 3mm"), "Izzat clamp-pilot comment must report Ø4.9mm x 3mm");
+
+// 19. Manual unplaced parts tray, overflow sheet creation/cleanup, and clearance-safe slot finder.
+const baseGroup: NestGroup = {
+  key: "plywood@18@def",
+  material: "plywood",
+  matId: null,
+  thickness: 18,
+  sheets: [{
+    ...wideSheet,
+    key: "plywood@18@def#0",
+    placed: wideSheet.placed.map((pp, i) => ({
+      ...pp,
+      part: { ...pp.part, cabId: pp.part.cabId ?? `cab-test-${i}`, cabName: pp.part.cabName ?? "Test Cab" },
+    })),
+  }],
+  partCount: wideSheet.placed.length,
+  totalArea: wideSheet.usedArea,
+  avgUtil: wideSheet.util,
+  unplaced: 0,
+  unplacedParts: [],
+  strategy: "test",
+};
+const stampedGroup = applyManualPlacementsToGroups([baseGroup], {}, DEFAULT_SETTINGS)[0];
+const firstPartKey = stampedGroup.sheets[0].placed[0].instanceKey!;
+const unplacedApplied = applyManualPlacementsToGroups(
+  [baseGroup],
+  {
+    [firstPartKey]: { sheetIndex: 0, x: 0, y: 0, rotated: false, rotDeg: 0, unplaced: true },
+  },
+  DEFAULT_SETTINGS,
+)[0];
+assert.equal(unplacedApplied.unplaced, 1, "Unplaced real part must increment group unplaced count");
+assert.equal(unplacedApplied.unplacedParts.length, 1, "Unplaced real part must appear in unplacedParts");
+assert.equal(unplacedApplied.sheets[0].placed.length, wideSheet.placed.length - 1);
+
+const overflowApplied = applyManualPlacementsToGroups(
+  [baseGroup],
+  {
+    [firstPartKey]: { sheetIndex: 1, x: 10, y: 10, rotated: false, rotDeg: 0 },
+  },
+  DEFAULT_SETTINGS,
+)[0];
+assert.equal(overflowApplied.sheets.length, 2, "Moving part to sheetIndex 1 must create overflow sheet");
+assert.equal(overflowApplied.sheets[1].placed.length, 1);
+
+const clearSlot = findFirstClearPlacementOnSheet(unplacedApplied.sheets[0], 200, 200, DEFAULT_SETTINGS);
+assert.ok(clearSlot !== null, "findFirstClearPlacementOnSheet must find a valid open slot");
+
 console.log("PASS: qarnawiBottomClampHoles.regression.test.ts");
+
 
