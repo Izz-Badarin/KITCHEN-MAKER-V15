@@ -63,12 +63,7 @@ jobs:
 
       - name: Install dependencies
         shell: pwsh
-        run: |
-          if (Test-Path "package-lock.json") {
-            npm ci --no-audit --no-fund --prefer-offline
-          } else {
-            npm install --no-audit --no-fund --prefer-offline
-          }
+        run: npm ci --no-audit --no-fund --prefer-offline
 
       - name: Stamp build commit metadata
         id: meta

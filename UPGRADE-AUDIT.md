@@ -61,8 +61,8 @@ This checklist tracks real, verified items from inspecting the **CNC Cabinet Des
   - `electron-builder.yml` sets `signExecutable: false`, so Windows Defender SmartScreen may show an "Unknown publisher" warning when running downloaded EXEs.
   - **Next step**: Add a code-signing certificate via GitHub Actions secrets before distributing broadly outside your own shop PCs.
 
-- **[OPEN] Commit `package-lock.json` for deterministic CI installs** (*Build & Release*)
-  - **Next step**: Run `npm install` once locally, verify the build and tests, and commit `package-lock.json` so CI can use `npm ci` with caching enabled.
+- **[FIXED] Commit `package-lock.json` for deterministic CI installs** (*Build & Release*)
+  - **Status**: Fixed — generated `package-lock.json` and switched `.github/workflows/build-windows-exe.yml` to run deterministic `npm ci --no-audit --no-fund --prefer-offline` with lockfile caching.
 
 ## Planned / Future
 

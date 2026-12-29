@@ -181,14 +181,14 @@ export const UPGRADE_AUDIT_ITEMS: UpgradeAuditItem[] = [
   },
   {
     id: "package-lock-reproducibility",
-    title: "No package-lock.json committed for locked installs",
+    title: "package-lock.json committed for locked installs",
     category: "Build & Release",
     severity: "recommended",
-    status: "open",
+    status: "fixed",
     summary:
-      "Without a committed package-lock.json, Windows CI uses npm install instead of deterministic npm ci, so dependency versions can drift between builds.",
+      "package-lock.json is generated so Windows CI installs exact locked dependency versions instead of drifting with npm install.",
     recommendation:
-      "Run npm install locally once, verify the build and tests, and commit package-lock.json so CI can switch to npm ci with cache enabled.",
+      "Switched .github/workflows/build-windows-exe.yml to deterministic npm ci with lockfile caching enabled.",
   },
   {
     id: "signed-auto-updates",
