@@ -3,6 +3,7 @@ import path from "path";
 import { fileURLToPath } from "url";
 import express from "express";
 import { createApiV1Router } from "./server/routes/apiV1.ts";
+import { createDrawingImportRouter } from "./server/routes/drawingImport.ts";
 import { attachWebSocketSyncHub } from "./server/ws/syncHub.ts";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -29,6 +30,8 @@ async function startServer() {
     res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
     next();
   });
+  // Higher JSON body limit scoped strictly to rasterized architectural drawing pages
+  app.use("/api/v1/drawing", express.json({ limit: "25mb" }), createDrawingImportRouter());
   app.use(express.json({ limit: "8mb" }));
   app.use((err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
     if (err instanceof SyntaxError && "body" in err) {

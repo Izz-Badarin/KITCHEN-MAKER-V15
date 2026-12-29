@@ -603,6 +603,8 @@ export interface Cabinet {
   cornerSpec?: CornerCabinetSpec;
   /** Optional project group id for organizing large multi-wardrobe projects (separate from CabinetRun alignment runs). */
   groupId?: string | null;
+  /** Optional traceability link back to an AI Drawing Import cabinet entry (prevents duplicate generation). */
+  drawingRef?: CabinetDrawingRef | null;
 }
 
 /* ---------- project / business ---------- */
@@ -737,6 +739,182 @@ export interface ProjectInfo {
   cabinetGroups?: CabinetGroup[];
   /** MDF Miter Designer assemblies integrated into Cut List, Nesting & Syntec E60 export */
   miterAssemblies?: MiterAssembly[];
+  /** Persisted AI Drawing-to-Cabinet Studio state (heavy page images stored separately in IndexedDB). */
+  drawingImport?: DrawingImportState;
+}
+
+/* ---------- AI Drawing-to-Cabinet Studio ---------- */
+
+export type DrawingFieldStatus = "confirmed" | "inferred" | "missing" | "conflicting";
+export type DrawingCabinetStatus =
+  | "detected"
+  | "needs-review"
+  | "approved"
+  | "generated"
+  | "verified"
+  | "error";
+export type DrawingViewKind = "elevation" | "plan" | "section" | "detail" | "unknown";
+export type DrawingDoorKind = "none" | "single" | "double" | "sliding" | "glass" | "lift-up";
+
+export interface CabinetDrawingRef {
+  importId: string;
+  drawingCabId: string;
+  pageIds: string[];
+  originalLabel?: string;
+  translatedNotes?: string;
+  generatedAt: number;
+}
+
+export interface DrawingBoundingBox {
+  /** Normalized 0..1 coordinates relative to the page image */
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface DrawingSourceRef {
+  pageId: string;
+  pageIndex: number;
+  viewKind: DrawingViewKind;
+  wallLabel: string;
+  box: DrawingBoundingBox;
+  originalText?: string;
+}
+
+export interface DrawingDimensionChain {
+  id: string;
+  pageId: string;
+  wallLabel: string;
+  label: string;
+  /** Total wall/run measurement printed on the drawing (mm, null if unreadable) */
+  overallWidthMm: number | null;
+  /** Sum of individual cabinet widths + fillers + gaps belonging to this chain (mm) */
+  computedSumMm: number;
+  /** Difference (computedSumMm - overallWidthMm), null when overallWidthMm is missing */
+  deltaMm: number | null;
+  /** Declared filler/closing-panel widths included in the sum (mm) */
+  fillerWidthsMm: number[];
+  /** Declared appliance opening widths / gaps included in the sum (mm) */
+  gapWidthsMm: number[];
+  unitDetected: "mm" | "cm" | "m" | "unknown";
+  status: "ok" | "conflict" | "incomplete";
+  note?: string;
+  cabinetIds: string[];
+}
+
+export interface DrawingCabinetFieldStatus {
+  type?: DrawingFieldStatus;
+  widthMm?: DrawingFieldStatus;
+  heightMm?: DrawingFieldStatus;
+  depthMm?: DrawingFieldStatus;
+  drawers?: DrawingFieldStatus;
+  shelves?: DrawingFieldStatus;
+  doors?: DrawingFieldStatus;
+  material?: DrawingFieldStatus;
+  unit?: DrawingFieldStatus;
+}
+
+export interface DrawingExtractedCabinet {
+  id: string;
+  /** Unique drawing callout label, e.g. "C01", "W02", "T01" */
+  drawingId: string;
+  /** Clean English display name (Hebrew/Arabic labels translated) */
+  name: string;
+  /** Raw source label preserved strictly as a traceability note */
+  originalLabel?: string;
+  cabinetType: CabinetType;
+  /** Null whenever missing/unreadable — NEVER invented */
+  widthMm: number | null;
+  heightMm: number | null;
+  depthMm: number | null;
+  /** Original raw unit printed on the drawing before conversion */
+  sourceUnit: "mm" | "cm" | "m" | "unknown";
+  /** True when numeric values look ambiguous between cm and mm */
+  unitAmbiguous?: boolean;
+  qty: number;
+  wallLabel: string;
+  /** Horizontal ordering index along the wall (left-to-right) */
+  orderIndex: number;
+  /** Horizontal gap/filler before this cabinet on the wall (mm) */
+  gapBeforeMm?: number;
+  /** Elevation height above floor (mm) — e.g. 1420 for wall cabinets, 0 for base/tall */
+  elevationMm?: number | null;
+  isUpper: boolean;
+  hasToeKick: boolean;
+  toeKickHeightMm: number | null;
+  drawerCount: number;
+  /** Explicit drawer front heights in mm if annotated on the drawing */
+  drawerHeightsMm?: number[];
+  shelfCount: number;
+  fixedShelfCount?: number;
+  /** Explicit shelf positions from section bottom in mm if annotated */
+  shelfPositionsMm?: number[];
+  /** Number of vertical internal dividers inside the cabinet */
+  dividerCount: number;
+  doorKind: DrawingDoorKind;
+  doorSwing: SwingDir;
+  /** Appliance opening annotation (e.g., "Built-in Oven", "Microwave", "Sink Plumbing", "Fridge") */
+  applianceNote?: string;
+  /** Material name translated to English */
+  materialName?: string;
+  /** Matched project Settings.plyMaterials[].id if known */
+  matId?: string | null;
+  thicknessMm?: number | null;
+  /** Confidence 0..1 reported by vision analysis */
+  confidence: number;
+  fieldStatus: DrawingCabinetFieldStatus;
+  /** Validation warnings in plain English */
+  warnings: string[];
+  /** Translated notes / construction details */
+  notes?: string;
+  /** Multi-view source references (elevation + floor plan merged into one record) */
+  sourceRefs: DrawingSourceRef[];
+  status: DrawingCabinetStatus;
+  /** Checked in UI for batch actions ("Generate Selected Cabinets") */
+  selected: boolean;
+  /** Linked parametric Cabinet.id once generated */
+  generatedCabinetId?: string | null;
+  /** Timestamp when marked verified in the 3D side-by-side review */
+  verifiedAt?: number | null;
+  /** Error message when generation or validation fails */
+  errorMessage?: string | null;
+}
+
+export interface DrawingPageMeta {
+  id: string;
+  fileName: string;
+  pageIndex: number;
+  pageCount: number;
+  mimeType: string;
+  widthPx: number;
+  heightPx: number;
+  viewKind: DrawingViewKind;
+  wallLabel: string;
+  /** IndexedDB storage key holding the rasterized data URL */
+  imageKey: string;
+  analyzed: boolean;
+  analyzedAt?: number | null;
+  detectedUnit?: "mm" | "cm" | "m" | "unknown";
+  pageSummary?: string;
+  error?: string | null;
+}
+
+export interface DrawingImportState {
+  importId: string;
+  pages: DrawingPageMeta[];
+  cabinets: DrawingExtractedCabinet[];
+  dimensionChains: DrawingDimensionChain[];
+  lastRunAt?: number | null;
+  lastAssemblyRunId?: string | null;
+  activePageId?: string | null;
+  activeCabinetId?: string | null;
+  /** Optional explicit user-approved default depth when drawing elevation omits depth */
+  approvedDefaultDepths?: {
+    base?: number;
+    wall?: number;
+    tall?: number;
+  };
 }
 
 export type MiterEdgeSide = "top" | "right" | "bottom" | "left";

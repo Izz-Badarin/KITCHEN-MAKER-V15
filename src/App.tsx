@@ -189,11 +189,13 @@ import { PlanTab } from "./tabs/PlanTab";
 import { RoomPlannerTab } from "./tabs/RoomPlannerTab";
 import { ShopFloorTab } from "./tabs/ShopFloorTab";
 import { ClampHolesTab } from "./tabs/ClampHolesTab";
+import { DrawingImportTab } from "./tabs/DrawingImportTab";
+import { sanitizeDrawingImportState } from "./lib/drawingImport";
 import { findRoomPlacement } from "./lib/roomPlanner";
 
-type LegacyTabId = "project" | "edit" | "assembly" | "miter" | "view3d" | "view2d" | "plan" | "room3d" | "cut" | "nest" | "clamps" | "bom" | "shop" | "drill" | "cnc" | "dxf" | "settings";
+type LegacyTabId = "project" | "edit" | "assembly" | "drawingImport" | "miter" | "view3d" | "view2d" | "plan" | "room3d" | "cut" | "nest" | "clamps" | "bom" | "shop" | "drill" | "cnc" | "dxf" | "settings";
 type StageId = "design" | "layout" | "nest" | "cam";
-type DesignView = "studio" | "assembly" | "miter" | "project" | "settings";
+type DesignView = "studio" | "assembly" | "drawingImport" | "miter" | "project" | "settings";
 type LayoutView = "view3d" | "view2d" | "plan" | "room3d";
 type NestView = "cut" | "nest" | "clamps" | "bom" | "shop";
 type CamView = "drill" | "cnc" | "dxf";
@@ -249,6 +251,7 @@ type DocTabDef = {
 const DOC_TABS: DocTabDef[] = [
   { id: "edit", stage: "design", sub: "studio", label: "Cabinet Studio", i18nKey: "tab.edit", icon: <PencilRuler size={12} /> },
   { id: "assembly", stage: "design", sub: "assembly", label: "Assembly Studio", i18nKey: "tab.assembly", icon: <Layers2 size={12} /> },
+  { id: "drawingImport", stage: "design", sub: "drawingImport", label: "AI Drawing Import", i18nKey: "tab.drawingImport", icon: <Sparkles size={12} /> },
   { id: "miter", stage: "design", sub: "miter", label: "MDF Miter Designer", i18nKey: "tab.miter", icon: <Scissors size={12} /> },
   { id: "view3d", stage: "layout", sub: "view3d", label: "3D Run", i18nKey: "tab.view3d", icon: <Move3d size={12} /> },
   { id: "view2d", stage: "layout", sub: "view2d", label: "2D Elevation", i18nKey: "tab.view2d", icon: <Layers2 size={12} /> },
@@ -303,22 +306,27 @@ const sanitizeProject = (p: ProjectInfo): ProjectInfo => ({
     ? p.cabinetRuns
         .filter((r): r is NonNullable<ProjectInfo["cabinetRuns"]>[number] => !!r && typeof r.id === "string" && typeof r.name === "string")
         .map((r) => ({
+          ...r,
           id: r.id,
           name: r.name,
           cabinetIds: Array.isArray(r.cabinetIds) ? r.cabinetIds.filter((id): id is string => typeof id === "string") : [],
           gridCells: Array.isArray(r.gridCells)
             ? r.gridCells
                 .filter((c) => !!c && typeof c.cabinetId === "string" && Number.isFinite(c.row) && Number.isFinite(c.col))
-                .map((c) => ({ cabinetId: c.cabinetId, row: Math.max(0, Math.floor(c.row)), col: Math.max(0, Math.floor(c.col)) }))
+                .map((c) => ({
+                  ...c,
+                  cabinetId: c.cabinetId,
+                  row: Math.max(0, Math.floor(c.row)),
+                  col: Math.max(0, Math.floor(c.col)),
+                }))
             : undefined,
           colGapMm: typeof r.colGapMm === "number" && Number.isFinite(r.colGapMm) ? Math.max(0, Math.round(r.colGapMm)) : undefined,
           defaultRowGapMm: typeof r.defaultRowGapMm === "number" && Number.isFinite(r.defaultRowGapMm) ? Math.max(0, Math.round(r.defaultRowGapMm)) : undefined,
           rowGapsMm: r.rowGapsMm && typeof r.rowGapsMm === "object" ? r.rowGapsMm : undefined,
           columnAlign: r.columnAlign === "center" || r.columnAlign === "right" ? r.columnAlign : "left",
-          toleranceMm: typeof r.toleranceMm === "number" && Number.isFinite(r.toleranceMm) ? Math.max(5, Math.min(250, r.toleranceMm)) : 40,
-          lockAnchors: r.lockAnchors !== false,
         }))
     : undefined,
+  drawingImport: sanitizeDrawingImportState(p.drawingImport),
 });
 
 function demoCabinets(settings: Settings = DEFAULT_SETTINGS): Cabinet[] {
@@ -1525,6 +1533,9 @@ export default function App() {
     } else if (target === "assembly") {
       setStage("design");
       setDesignView("assembly");
+    } else if (target === "drawingImport") {
+      setStage("design");
+      setDesignView("drawingImport");
     } else if (target === "miter") {
       setStage("design");
       setDesignView("miter");
@@ -2434,7 +2445,7 @@ export default function App() {
           : camView;
 
   const isViewportLockedHeight =
-    (stage === "design" && (designView === "studio" || designView === "assembly" || designView === "miter")) ||
+    (stage === "design" && (designView === "studio" || designView === "assembly" || designView === "drawingImport" || designView === "miter")) ||
     stage === "layout" ||
     (stage === "nest" && nestView === "nest") ||
     (stage === "cam" && (camView === "drill" || camView === "cnc"));
@@ -4298,6 +4309,24 @@ export default function App() {
                 setSelectedId(id);
                 setSelectedZone(null);
                 setDesignView("studio");
+              }}
+            />
+          )}
+
+          {stage === "design" && designView === "drawingImport" && (
+            <DrawingImportTab
+              cabinets={cabinets}
+              setCabinets={setCabinets}
+              project={project}
+              setProject={setProjectState}
+              settings={settings}
+              onEditCabinet={(id) => {
+                setSelectedId(id);
+                setSelectedZone(null);
+                setDesignView("studio");
+              }}
+              onOpenAssembly={() => {
+                setDesignView("assembly");
               }}
             />
           )}
