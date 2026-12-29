@@ -3029,10 +3029,6 @@ export default function App() {
         izzatLocked={izzatLocked}
         onApplyToCabinet={(methodId) => {
           if (!selectedId) return;
-          if (izzatLocked && methodId !== IZZAT_METHOD_ID) {
-            showToast("Izzat is locked to Izzat's method (W−33 boxes / H−33 corners).", "warn");
-            return;
-          }
           updateCabinet(selectedId, (c) => ({ ...c, methodId }));
           showToast("Applied manufacturing method to selected cabinet.", "ok");
         }}

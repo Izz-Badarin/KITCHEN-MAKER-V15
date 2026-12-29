@@ -146,7 +146,7 @@ export function defaultManufacturingMethods(): ManufacturingMethod[] {
       id: IZZAT_METHOD_ID,
       name: "عزات ابو رياش",
       description:
-        "Sides full height (H), top & bottom inside sides (W - 33), 16.5mm carcass, Universal slides first.",
+        "Dual W-33 / H-33 (defaults to W-33: sides full height, top & bottom inside sides), 16.5mm carcass, Universal slides first.",
       builtin: false,
       structure: {
         topPriority: "underpass",
@@ -316,17 +316,13 @@ export function migrateManufacturingMethods(raw?: Partial<ManufacturingMethod>[]
       builtin: item.builtin ?? matchingBuiltin.builtin,
       structure: {
         topPriority:
-          item.id === IZZAT_METHOD_ID
-            ? "underpass"
-            : item.structure?.topPriority === "overpass"
-              ? "overpass"
-              : "underpass",
+          item.structure?.topPriority === "overpass"
+            ? "overpass"
+            : "underpass",
         bottomPriority:
-          item.id === IZZAT_METHOD_ID
-            ? "underpass"
-            : item.structure?.bottomPriority === "overpass"
-              ? "overpass"
-              : "underpass",
+          item.structure?.bottomPriority === "overpass"
+            ? "overpass"
+            : "underpass",
         backMode:
           item.structure?.backMode === "grooved" ||
           item.structure?.backMode === "rabbeted" ||
@@ -733,20 +729,15 @@ export function resolveCabinetShelfSettings(
 
 export function resolveCabinetMethod(cab: Cabinet, S: Settings): ManufacturingMethod {
   const list = S.manufacturingMethods?.length ? S.manufacturingMethods : defaultManufacturingMethods();
-  const projectIsIzzat = S.activeMethodId === IZZAT_METHOD_ID;
   const base =
-    (projectIsIzzat ? list.find((m) => m.id === IZZAT_METHOD_ID) : undefined) ??
     list.find((m) => m.id === cab.methodId) ??
     list.find((m) => m.id === S.activeMethodId) ??
     list[0]!;
   const ov = cab.panelOverrides;
-  const forceIzzatW33 = projectIsIzzat || base.id === IZZAT_METHOD_ID;
-  const topPriority = forceIzzatW33
-    ? "underpass"
-    : ov?.["top"]?.priority ?? cab.structureOverride?.topPriority ?? base.structure.topPriority;
-  const bottomPriority = forceIzzatW33
-    ? "underpass"
-    : ov?.["bottom"]?.priority ?? cab.structureOverride?.bottomPriority ?? base.structure.bottomPriority;
+  const topPriority =
+    ov?.["top"]?.priority ?? cab.structureOverride?.topPriority ?? base.structure.topPriority;
+  const bottomPriority =
+    ov?.["bottom"]?.priority ?? cab.structureOverride?.bottomPriority ?? base.structure.bottomPriority;
   return {
     ...base,
     structure: {

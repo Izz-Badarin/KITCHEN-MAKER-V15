@@ -173,7 +173,7 @@ assert.equal(
   "source user's stored settings remain untouched after cloning",
 );
 
-// Verify Izzat's method stays locked to W-33 (underpass/underpass) even if migrated data had overpass
+// Verify Izzat's method keeps saved overpass (H-33) or underpass (W-33) freely after migration
 const tamperedMethods = defaultManufacturingMethods().map((m) =>
   m.id === IZZAT_METHOD_ID
     ? { ...m, structure: { ...m.structure, topPriority: "overpass" as const, bottomPriority: "overpass" as const } }
@@ -181,11 +181,16 @@ const tamperedMethods = defaultManufacturingMethods().map((m) =>
 );
 const migratedMethods = migrateManufacturingMethods(tamperedMethods);
 const izzatMethodAfter = migratedMethods.find((m) => m.id === IZZAT_METHOD_ID)!;
-assert.equal(izzatMethodAfter.structure.topPriority, "underpass", "Izzat method topPriority locked to underpass (W-33)");
-assert.equal(izzatMethodAfter.structure.bottomPriority, "underpass", "Izzat method bottomPriority locked to underpass (W-33)");
+assert.equal(izzatMethodAfter.structure.topPriority, "overpass", "Izzat method preserves H-33 (overpass) topPriority after migration");
+assert.equal(izzatMethodAfter.structure.bottomPriority, "overpass", "Izzat method preserves H-33 (overpass) bottomPriority after migration");
 
-// Verify Mohammad's H-33 box + W-33 polygon corner + blind corner adapt cleanly for Izzat vs Mohammad
-assert.equal(isIzzatConstructionLocked(izzat, DEFAULT_SETTINGS), true);
+// Default built-in Izzat method still starts as W-33 (underpass/underpass)
+const izzatDefaultMethod = defaultManufacturingMethods().find((m) => m.id === IZZAT_METHOD_ID)!;
+assert.equal(izzatDefaultMethod.structure.topPriority, "underpass", "Izzat default topPriority starts at underpass (W-33)");
+assert.equal(izzatDefaultMethod.structure.bottomPriority, "underpass", "Izzat default bottomPriority starts at underpass (W-33)");
+
+// Verify Izzat and Mohammad BOTH have full W-33 / H-33 flexibility across all cabinet types
+assert.equal(isIzzatConstructionLocked(izzat, DEFAULT_SETTINGS), false);
 assert.equal(isIzzatConstructionLocked(qarnawi, DEFAULT_SETTINGS), false);
 
 const mohammadBox = {
@@ -211,44 +216,45 @@ const mohammadBlind = {
   cornerSpec: { ...defaultCornerSpec("blindBase"), constructionMethod: "w-minus-33" as const },
 };
 
-const izzatSettings: typeof DEFAULT_SETTINGS = { ...DEFAULT_SETTINGS, activeMethodId: IZZAT_METHOD_ID, manufacturingMethods: migratedMethods };
-const qarnawiSettings: typeof DEFAULT_SETTINGS = { ...DEFAULT_SETTINGS, activeMethodId: QARNAWI_METHOD_ID, manufacturingMethods: migratedMethods };
+const izzatDefaultMethods = defaultManufacturingMethods();
+const izzatSettings: typeof DEFAULT_SETTINGS = { ...DEFAULT_SETTINGS, activeMethodId: IZZAT_METHOD_ID, manufacturingMethods: izzatDefaultMethods };
+const qarnawiSettings: typeof DEFAULT_SETTINGS = { ...DEFAULT_SETTINGS, activeMethodId: QARNAWI_METHOD_ID, manufacturingMethods: izzatDefaultMethods };
 
 const adaptedForIzzat = adaptImportedCabinetsForActiveUser([mohammadBox, mohammadCorner, mohammadBlind], izzat, izzatSettings);
 assert.equal(adaptedForIzzat[0].methodId, undefined, "imported box clears source methodId");
 assert.equal(adaptedForIzzat[0].width, 600, "physical cabinet width preserved");
-assert.equal(adaptedForIzzat[0].boxType, "top", "Izzat standard box converts from H-33 bottom preset to W-33 top preset");
+assert.equal(adaptedForIzzat[0].boxType, "bottom", "Izzat keeps H-33 bottom preset on standard boxes");
 assert.equal(adaptedForIzzat[0].panelOverrides?.top?.customColor, "#ff0000", "non-priority panel override preserved");
-assert.equal(adaptedForIzzat[0].panelOverrides?.top?.priority, undefined, "top panel priority override cleared for Izzat");
-assert.equal(adaptedForIzzat[0].panelOverrides?.bottom, undefined, "empty bottom panel override object pruned");
+assert.equal(adaptedForIzzat[0].panelOverrides?.top?.priority, "overpass", "top panel priority override preserved for Izzat");
+assert.equal(adaptedForIzzat[0].panelOverrides?.bottom?.priority, "overpass", "bottom panel priority override preserved for Izzat");
 const izzatBoxMethod = resolveCabinetMethod(adaptedForIzzat[0], izzatSettings);
-assert.equal(izzatBoxMethod.structure.topPriority, "underpass", "Izzat box resolves to W-33 top");
-assert.equal(izzatBoxMethod.structure.bottomPriority, "underpass", "Izzat box resolves to W-33 bottom");
+assert.equal(izzatBoxMethod.structure.topPriority, "overpass", "Izzat box resolves to H-33 top when chosen");
+assert.equal(izzatBoxMethod.structure.bottomPriority, "overpass", "Izzat box resolves to H-33 bottom when chosen");
 
 assert.equal(adaptedForIzzat[1].methodId, undefined, "imported corner clears source methodId");
-assert.equal(adaptedForIzzat[1].cornerSpec?.constructionMethod, "h-minus-33", "Izzat polygon corner always forced to H-33");
+assert.equal(adaptedForIzzat[1].cornerSpec?.constructionMethod, "w-minus-33", "Izzat polygon corner keeps W-33 when chosen");
 
 assert.equal(adaptedForIzzat[2].methodId, undefined, "imported blind corner clears source methodId");
-assert.equal(adaptedForIzzat[2].boxType, "top", "Izzat blind corner box stays W-33");
+assert.equal(adaptedForIzzat[2].boxType, "bottom", "Izzat blind corner box keeps H-33 when chosen");
 const izzatBlindMethod = resolveCabinetMethod(adaptedForIzzat[2], izzatSettings);
-assert.equal(izzatBlindMethod.structure.topPriority, "underpass");
-assert.equal(izzatBlindMethod.structure.bottomPriority, "underpass");
+assert.equal(izzatBlindMethod.structure.topPriority, "overpass");
+assert.equal(izzatBlindMethod.structure.bottomPriority, "overpass");
 
 const adaptedForMohammad = adaptImportedCabinetsForActiveUser([mohammadBox, mohammadCorner], qarnawi, qarnawiSettings);
 assert.equal(adaptedForMohammad[0].methodId, undefined, "Mohammad import clears source methodId");
 assert.equal(adaptedForMohammad[0].structureOverride?.topPriority, "overpass", "Mohammad keeps W-33/H-33 override flexibility");
 assert.equal(adaptedForMohammad[1].cornerSpec?.constructionMethod, "w-minus-33", "Mohammad keeps corner W-33/H-33 flexibility");
 
-// Direct enforceIzzatCabinetRule check on corner cabinet with legacy undefined constructionMethod
+// Direct enforceIzzatCabinetRule check preserves W-33 / H-33 choices while still clearing foreign methodId
 const legacyCorner = {
   ...makeCabinet("cornerBase", 900, 720, 900, "LegacyCorner"),
-  cornerSpec: { ...defaultCornerSpec("lazySusan"), constructionMethod: undefined },
+  cornerSpec: { ...defaultCornerSpec("lazySusan"), constructionMethod: "w-minus-33" as const },
 };
-assert.equal(enforceIzzatCabinetRule(legacyCorner).cornerSpec?.constructionMethod, "h-minus-33");
+assert.equal(enforceIzzatCabinetRule(legacyCorner).cornerSpec?.constructionMethod, "w-minus-33");
 
-// Shared badge helper + hard resolveCabinetMethod lock for IZZAT_METHOD_ID even with stale overpass overrides
-const rawStaleIzzatBox = {
-  ...makeCabinet("base", 600, 720, 560, "StaleIzzatBox"),
+// Shared badge helper + resolveCabinetMethod honors both H-33 and W-33 overrides under IZZAT_METHOD_ID
+const rawIzzatH33Box = {
+  ...makeCabinet("base", 600, 720, 560, "IzzatH33Box"),
   methodId: IZZAT_METHOD_ID,
   structureOverride: { topPriority: "overpass" as const, bottomPriority: "overpass" as const },
   panelOverrides: {
@@ -256,12 +262,18 @@ const rawStaleIzzatBox = {
     bottom: { priority: "overpass" as const },
   },
 };
-const resolvedStaleIzzat = resolveCabinetMethod(rawStaleIzzatBox, izzatSettings);
-assert.equal(resolvedStaleIzzat.structure.topPriority, "underpass", "resolveCabinetMethod forces W-33 top for IZZAT_METHOD_ID");
-assert.equal(resolvedStaleIzzat.structure.bottomPriority, "underpass", "resolveCabinetMethod forces W-33 bottom for IZZAT_METHOD_ID");
-assert.equal(cabinetConstructionBadge(rawStaleIzzatBox, izzatSettings), "W−33", "badge shows W−33 for Izzat standard box");
-assert.equal(cabinetConstructionBadge(adaptedForIzzat[2], izzatSettings), "W−33", "badge shows W−33 for Izzat blind corner");
-assert.equal(cabinetConstructionBadge(adaptedForIzzat[1], izzatSettings), "H−33", "badge shows H−33 for Izzat polygon corner");
+const rawIzzatW33Box = {
+  ...makeCabinet("base", 600, 720, 560, "IzzatW33Box"),
+  methodId: IZZAT_METHOD_ID,
+  structureOverride: { topPriority: "underpass" as const, bottomPriority: "underpass" as const },
+};
+const resolvedIzzatH33 = resolveCabinetMethod(rawIzzatH33Box, izzatSettings);
+assert.equal(resolvedIzzatH33.structure.topPriority, "overpass", "resolveCabinetMethod honors H-33 top for IZZAT_METHOD_ID");
+assert.equal(resolvedIzzatH33.structure.bottomPriority, "overpass", "resolveCabinetMethod honors H-33 bottom for IZZAT_METHOD_ID");
+assert.equal(cabinetConstructionBadge(rawIzzatH33Box, izzatSettings), "H−33", "badge shows H−33 for Izzat H-33 standard box");
+assert.equal(cabinetConstructionBadge(rawIzzatW33Box, izzatSettings), "W−33", "badge shows W−33 for Izzat W-33 standard box");
+assert.equal(cabinetConstructionBadge(adaptedForIzzat[2], izzatSettings), "H−33", "badge shows H−33 for Izzat H-33 blind corner");
+assert.equal(cabinetConstructionBadge(adaptedForIzzat[1], izzatSettings), "W−33", "badge shows W−33 for Izzat W-33 polygon corner");
 assert.equal(cabinetConstructionBadge(adaptedForMohammad[0], qarnawiSettings), "H−33", "badge shows H−33 for Mohammad H-33 box");
 assert.equal(cabinetConstructionBadge(adaptedForMohammad[1], qarnawiSettings), "W−33", "badge shows W−33 for Mohammad W-33 polygon corner");
 
@@ -281,12 +293,12 @@ const mohammadStuckOnIzzat = applyUserLinkedMethod(
 assert.equal(mohammadStuckOnIzzat.changed, true, "switching to Mohammad detects stale Izzat activeMethodId");
 assert.equal(mohammadStuckOnIzzat.settings.activeMethodId, QARNAWI_METHOD_ID, "Mohammad activeMethodId restored to QARNAWI_METHOD_ID");
 
-// Stale cab.methodId pointing to Mohammad inside Izzat workspace is stripped & ignored
+// Stale cab.methodId pointing to Mohammad is cleared by enforceIzzatCabinetRule, while resolveCabinetMethod honors explicit cab.methodId / H-33 overrides
 const enforcedIzzatCab = enforceIzzatCabinetRule({ ...mohammadBox });
 assert.equal(enforcedIzzatCab.methodId, undefined, "enforceIzzatCabinetRule clears foreign methodId from Izzat cabinets");
-assert.equal(resolveCabinetMethod(mohammadBox, izzatSettings).id, IZZAT_METHOD_ID, "resolveCabinetMethod ignores Mohammad cab.methodId when activeMethodId is IZZAT_METHOD_ID");
-assert.equal(resolveCabinetMethod(mohammadBox, izzatSettings).structure.topPriority, "underpass");
-assert.equal(cabinetConstructionBadge(mohammadBox, izzatSettings), "W−33", "badge stays W−33 even with stale cab.methodId when project is Izzat");
+assert.equal(resolveCabinetMethod(mohammadBox, izzatSettings).id, QARNAWI_METHOD_ID, "resolveCabinetMethod honors explicit cab.methodId");
+assert.equal(resolveCabinetMethod(mohammadBox, izzatSettings).structure.topPriority, "overpass");
+assert.equal(cabinetConstructionBadge(mohammadBox, izzatSettings), "H−33", "badge shows H−33 when cab has overpass overrides");
 assert.equal(resolveCabinetShelfSettings(mohammadBox, izzatSettings).shelfHoleCenter, izzatSettings.shelfHoleCenter, "shelf settings ignore stale Mohammad cab.methodId when project is Izzat");
 
 // Izzat kitchen drawer slide-hole X pattern: [36.5, 69.5, 252.5, 293.5] for 45cm & 50cm; Mohammad stays [38, 61, 261.5, 294.5]
@@ -351,16 +363,16 @@ void readProjectFile(fakeFile).then((parsed) => {
   );
   assert.match(
     resolveImportedProjectNotice("job.json", izzat, qarnawi.id, qarnawi.name, true),
-    /عزات ابو رياش.*W-33 boxes \/ H-33 corners.*محمد القرناوي/,
+    /عزات ابو رياش.*Dual W-33 \/ H-33.*محمد القرناوي/,
   );
   assert.match(
     resolveImportedProjectNotice("legacy.json", izzat, undefined, undefined, true),
-    /عزات ابو رياش.*W-33 boxes \/ H-33 corners/,
+    /عزات ابو رياش.*Dual W-33 \/ H-33/,
   );
   assert.match(
     resolveImportedProjectNotice("job.json", qarnawi, izzat.id, izzat.name, false),
     /محمد القرناوي.*عزات ابو رياش/,
   );
 
-  console.log("PASS users: creation ordering, isolated storage keys, template cloning, Syntec setup, per-user JSON import, and Izzat W-33/H-33 corner rules");
+  console.log("PASS users: creation ordering, isolated storage keys, template cloning, Syntec setup, per-user JSON import, and Izzat dual W-33/H-33 support");
 });

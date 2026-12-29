@@ -372,7 +372,7 @@ export function SettingsTab({
                 · <span className="font-semibold text-ink-100">{activeUser.name}</span>
                 {" · "}
                 <span className="font-mono tabular-nums text-[11px]">
-                  {settings.activeMethodId === IZZAT_METHOD_ID ? "W−33 boxes / H−33 corners" : "Dual W−33 / H−33"}
+                  Dual W−33 / H−33
                 </span>
                 {" · "}
                 <span className="font-mono tabular-nums text-[11px] text-sky-700 dark:text-sky-300">

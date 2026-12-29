@@ -7,7 +7,6 @@ import {
   SETTINGS_VERSION,
   gapForCutBit,
 } from "../lib/defaults";
-import { IZZAT_METHOD_ID } from "../lib/polyboard";
 import { readUserTemplateSettings } from "../lib/users";
 import { emitToast } from "../lib/toast";
 import { DrawerDrillingBlueprint } from "./DrawerDrillingBlueprint";
@@ -234,7 +233,7 @@ export function ParametersPanel({
               · <span className="font-semibold text-ink-100">{activeUser.name}</span>
               {" · "}
               <span className="font-mono tabular-nums">
-                {settings.activeMethodId === IZZAT_METHOD_ID ? "W−33 / H−33 corners" : "Dual W−33 / H−33"}
+                Dual W−33 / H−33
               </span>
               {kitchenPatternStr && (
                 <>

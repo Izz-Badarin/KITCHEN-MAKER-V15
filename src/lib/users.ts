@@ -11,7 +11,6 @@
  */
 import type { Cabinet, MachineToolProfile, MachineToolSlot, NewUserSetupParams, Settings, User } from "../types";
 import { DEFAULT_SETTINGS, migrateSettings, uid } from "./defaults";
-import { defaultCornerSpec } from "./cornerGeometry";
 import {
   applyMethodWorkshopSettings,
   DEFAULT_KITCHEN_SLIDE_PATTERN,
@@ -551,16 +550,15 @@ export function applyUserLinkedMethod(
 }
 
 /**
- * True when Izzat's locked construction rule applies:
- *  · Standard / box cabinets (and blind-corner boxes) ALWAYS use W-33 (underpass / underpass).
- *  · Polygon corner cabinets (Diagonal, Lazy Susan, Magic, Custom) ALWAYS use H-33 (h-minus-33).
- * Mohammad and other users keep full W-33 / H-33 flexibility.
+ * Construction lock flag (now unlocked):
+ *  · Izzat, Mohammad, and all other users have full W-33 / H-33 flexibility
+ *    across standard boxes, blind-corner boxes, and polygon corners.
  */
 export function isIzzatConstructionLocked(
-  user?: Pick<User, "name" | "defaultMethodId"> | null,
-  settings?: Pick<Settings, "activeMethodId"> | null,
+  _user?: Pick<User, "name" | "defaultMethodId"> | null,
+  _settings?: Pick<Settings, "activeMethodId"> | null,
 ): boolean {
-  return isIzzatUser(user) || settings?.activeMethodId === IZZAT_METHOD_ID;
+  return false;
 }
 
 /** True when a cabinet is a polygon corner unit (excludes rectangular blindBase / leMans boxes). */
@@ -570,76 +568,23 @@ export function isPolygonCornerCab(cab: Pick<Cabinet, "type" | "cornerSpec">): b
   return style !== "blindBase" && style !== "leMans";
 }
 
-function stripTopBottomPriorityOverrides(cab: Cabinet): Cabinet {
-  let next = cab;
-  if (cab.structureOverride && (cab.structureOverride.topPriority !== undefined || cab.structureOverride.bottomPriority !== undefined)) {
-    const restStructure = { ...cab.structureOverride };
-    delete restStructure.topPriority;
-    delete restStructure.bottomPriority;
-    next = {
-      ...next,
-      structureOverride: Object.keys(restStructure).length > 0 ? restStructure : undefined,
-    };
-  }
-  if (cab.panelOverrides && (cab.panelOverrides.top?.priority !== undefined || cab.panelOverrides.bottom?.priority !== undefined)) {
-    const nextPanels = { ...cab.panelOverrides };
-    for (const key of ["top", "bottom"] as const) {
-      const ov = nextPanels[key];
-      if (!ov || ov.priority === undefined) continue;
-      const { priority: _drop, ...restOv } = ov;
-      if (Object.keys(restOv).length > 0) {
-        nextPanels[key] = restOv;
-      } else {
-        delete nextPanels[key];
-      }
-    }
-    next = {
-      ...next,
-      panelOverrides: Object.keys(nextPanels).length > 0 ? nextPanels : undefined,
-    };
-  }
-  return next;
-}
-
 /**
- * Enforce Izzat's construction standard on a single cabinet:
- *  · Polygon corner cabinets -> H-33 ("h-minus-33")
- *  · Standard box cabinets & blind-corner boxes -> W-33 (no overpass priority overrides)
+ * Normalize an Izzat cabinet without restricting W-33 / H-33 construction choices:
+ *  · Keeps all boxType, structureOverride, panelOverrides, and cornerSpec.constructionMethod settings.
+ *  · Still clears any foreign cab.methodId if invoked directly.
  */
 export function enforceIzzatCabinetRule(cab: Cabinet): Cabinet {
-  let cleaned = stripTopBottomPriorityOverrides(cab);
-  // Clear any foreign methodId (e.g. Mohammad's method) so Izzat cabinets always follow IZZAT_METHOD_ID.
-  if (cleaned.methodId && cleaned.methodId !== IZZAT_METHOD_ID) {
-    const { methodId: _dropMethod, ...rest } = cleaned;
-    cleaned = rest;
+  if (cab.methodId && cab.methodId !== IZZAT_METHOD_ID) {
+    const { methodId: _dropMethod, ...rest } = cab;
+    return rest;
   }
-  if (isPolygonCornerCab(cleaned)) {
-    const spec = cleaned.cornerSpec ?? defaultCornerSpec("diagonal", cleaned);
-    if (spec.constructionMethod === "h-minus-33" && cleaned.cornerSpec) {
-      return cleaned;
-    }
-    return {
-      ...cleaned,
-      cornerSpec: {
-        ...spec,
-        constructionMethod: "h-minus-33",
-      },
-    };
-  }
-  if (cleaned.boxType === "bottom") {
-    return {
-      ...cleaned,
-      boxType: "top",
-    };
-  }
-  return cleaned;
+  return cab;
 }
 
 /**
  * Adapt imported cabinets to follow the active user:
  *  · Always clears cab.methodId so the active user's method drives joinery & boring rules.
- *  · Keeps all physical cabinet dimensions, layouts, raw panels, and non-priority overrides.
- *  · When Izzat is active, enforces W-33 on standard/blind boxes and H-33 on polygon corners.
+ *  · Keeps all physical cabinet dimensions, layouts, raw panels, and W-33 / H-33 choices.
  */
 export function adaptImportedCabinetsForActiveUser(
   cabinets: Cabinet[],
@@ -671,7 +616,7 @@ export function resolveImportedProjectNotice(
   if (srcId && activeId && srcId === activeId) {
     return `Loaded ${label}`;
   }
-  const izzatTag = isIzzatLocked ? "W-33 boxes / H-33 corners" : "";
+  const izzatTag = isIzzatLocked ? "Dual W-33 / H-33" : "";
   if (srcName || srcId) {
     const createdBy = srcName || "another user";
     return izzatTag

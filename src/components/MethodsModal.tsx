@@ -15,7 +15,6 @@ import type {
 } from "../types";
 import {
   DEFAULT_METHOD_ID,
-  IZZAT_METHOD_ID,
   defaultManufacturingMethods,
   extractMethodFromCabinet,
   extractMethodFromProjectJson,
@@ -42,7 +41,7 @@ export function MethodsModal({
   onApplyToCabinet,
   onApplyToAllCabinets,
   onSyncWorkshopSettings,
-  izzatLocked = false,
+  izzatLocked: _izzatLocked = false,
 }: {
   open: boolean;
   onClose: () => void;
@@ -411,19 +410,12 @@ export function MethodsModal({
             {/* Section 1: Structure & Priorities */}
             <div className="rounded-xl border border-slate-200 dark:border-white/[0.08] bg-slate-50/70 dark:bg-ink-950/50 p-3.5 space-y-3">
               <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-200">Carcass Joint Priorities & Back Mounting</div>
-              {(active.id === IZZAT_METHOD_ID || izzatLocked) && (
-                <div className="text-[10.5px] text-sky-700 dark:text-sky-300">
-                  {active.id === IZZAT_METHOD_ID
-                    ? "Izzat's standard is locked to W−33 (underpass) for boxes and H−33 for polygon corners."
-                    : "Active user (Izzat) enforces W−33 (underpass) on standard boxes and H−33 on polygon corners."}
-                </div>
-              )}
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <Field label="Top Panel Priority">
                   <select
                     className="inp !py-1.5 text-[12px]"
-                    disabled={isBuiltin || active.id === IZZAT_METHOD_ID || izzatLocked}
-                    value={active.id === IZZAT_METHOD_ID ? "underpass" : active.structure.topPriority}
+                    disabled={isBuiltin}
+                    value={active.structure.topPriority}
                     onChange={(e) => updateMethod({ structure: { ...active.structure, topPriority: e.target.value as JointPriority } })}
                   >
                     <option value="overpass">Overpass (Top over Sides)</option>
@@ -433,8 +425,8 @@ export function MethodsModal({
                 <Field label="Bottom Panel Priority">
                   <select
                     className="inp !py-1.5 text-[12px]"
-                    disabled={isBuiltin || active.id === IZZAT_METHOD_ID || izzatLocked}
-                    value={active.id === IZZAT_METHOD_ID ? "underpass" : active.structure.bottomPriority}
+                    disabled={isBuiltin}
+                    value={active.structure.bottomPriority}
                     onChange={(e) => updateMethod({ structure: { ...active.structure, bottomPriority: e.target.value as JointPriority } })}
                   >
                     <option value="overpass">Overpass (Sides on Bottom)</option>
@@ -680,10 +672,7 @@ export function MethodsModal({
             {onApplyToCabinet && activeCabinetName && (
               <Btn
                 size="sm"
-                disabled={izzatLocked && active.id !== IZZAT_METHOD_ID}
-                title={izzatLocked && active.id !== IZZAT_METHOD_ID ? "Active user (Izzat) is locked to Izzat's method (W−33 boxes / H−33 corners)." : undefined}
                 onClick={() => {
-                  if (izzatLocked && active.id !== IZZAT_METHOD_ID) return;
                   onApplyToCabinet(active.id);
                   onClose();
                 }}
@@ -695,10 +684,7 @@ export function MethodsModal({
               <Btn
                 size="sm"
                 variant="ok"
-                disabled={izzatLocked && active.id !== IZZAT_METHOD_ID}
-                title={izzatLocked && active.id !== IZZAT_METHOD_ID ? "Active user (Izzat) is locked to Izzat's method (W−33 boxes / H−33 corners)." : undefined}
                 onClick={() => {
-                  if (izzatLocked && active.id !== IZZAT_METHOD_ID) return;
                   onUpdateSettings((s) => ({
                     ...s,
                     activeMethodId: active.id,
