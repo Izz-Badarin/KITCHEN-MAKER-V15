@@ -17,7 +17,7 @@ import { captureCabinetShots } from "../src/lib/cabShots";
 import { reNestUnlockedPartsOnSheet } from "../src/lib/camEngine";
 import { cncSheetDefaultStartNodes } from "../src/lib/gcode";
 import { createIzzat12ToolPreset, createQarnawi20ToolPreset, safeMarginForCutBit } from "../src/lib/atcTools";
-import { IZZAT_METHOD_ID, QARNAWI_METHOD_ID } from "../src/lib/polyboard";
+import { defaultManufacturingMethods, IZZAT_METHOD_ID, QARNAWI_METHOD_ID } from "../src/lib/polyboard";
 import { generateToolpaths } from "../src/lib/toolpath";
 import { runCncValidation } from "../src/lib/cncValidation";
 
@@ -1986,6 +1986,33 @@ const overrideRoundTrip = (async () => {
   check("Kitchen Sink Bottom = 800×530", !!sinkBot && sinkBot.w === 800 && sinkBot.h === 530, JSON.stringify(sinkBot));
   check("Kitchen Sink Side = 703.5×530", !!sinkSideL && sinkSideL.h === 703.5 && sinkSideL.w === 530, JSON.stringify(sinkSideL));
   check("Kitchen Sink Top = 3× 767×80", !!sinkTopRails && sinkTopRails.qty === 3 && sinkTopRails.w === 767 && sinkTopRails.h === 80, JSON.stringify(sinkTopRails));
+
+  // 14b. Izzat Kitchen Sink (800×760×575): full-height Sides = 760×575, Bottom = W−33 (767×575), Top = 3× (W−33)×80 (767×80)
+  const izzatSinkS: Settings = {
+    ...DEFAULT_SETTINGS,
+    bodyThk: 16.5,
+    mdfThk: 19,
+    backThk: 5,
+    activeMethodId: IZZAT_METHOD_ID,
+    manufacturingMethods: defaultManufacturingMethods(),
+  };
+  const izzatSinkCab = makeCabinet("base", 800, 760, 575, "Izzat Sink", izzatSinkS);
+  izzatSinkCab.boxType = "sink";
+  izzatSinkCab.kickHeight = 0;
+  izzatSinkCab.hasToeKick = false;
+  izzatSinkCab.hasBack = false;
+  izzatSinkCab.hasFronts = false;
+  // Even if stale overpass bottom override exists (e.g. imported from Mohammad), Izzat Sink stays W-33 bottom + full height sides
+  izzatSinkCab.structureOverride = { topPriority: "underpass", bottomPriority: "overpass" };
+  const izzatSinkParts = generateCabinetParts(izzatSinkCab, izzatSinkS);
+  const izSinkBot = izzatSinkParts.find((p) => p.name === "Bottom");
+  const izSinkSideL = izzatSinkParts.find((p) => p.name === "Side panel L");
+  const izSinkSideR = izzatSinkParts.find((p) => p.name === "Side panel R");
+  const izSinkTopRails = izzatSinkParts.find((p) => p.name === "Top sink rail");
+  check("Izzat Sink Bottom = W−33 (767×575)", !!izSinkBot && izSinkBot.w === 767 && izSinkBot.h === 575, JSON.stringify(izSinkBot));
+  check("Izzat Sink Side L = full H (760×575)", !!izSinkSideL && izSinkSideL.h === 760 && izSinkSideL.w === 575, JSON.stringify(izSinkSideL));
+  check("Izzat Sink Side R = full H (760×575)", !!izSinkSideR && izSinkSideR.h === 760 && izSinkSideR.w === 575, JSON.stringify(izSinkSideR));
+  check("Izzat Sink Top = 3× (W−33)×80 (767×80)", !!izSinkTopRails && izSinkTopRails.qty === 3 && izSinkTopRails.w === 767 && izSinkTopRails.h === 80, JSON.stringify(izSinkTopRails));
 
   // 15. 2D Front & Side SVGs include inter-cabinet gap badge and sink rail annotation
   const cabA = makeCabinet("base", 600, 720, 560, "A", qS);

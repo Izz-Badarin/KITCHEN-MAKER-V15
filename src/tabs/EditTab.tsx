@@ -36,7 +36,7 @@ import { assignCabinetsToGroupWithNames } from "../lib/cabinetGroups";
 import { MATERIAL_LABEL } from "../types";
 import { assignDrawerProfile, isLastDrawerSelected, toggleDrawerLastRule } from "../lib/drawerHardware";
 import { appendStackedBox, manualShelfPositions, remainingSectionHeight, removeStackedBox, resizeRowsToTarget, splitColumnIntoRows, splitRowsAcrossBoxes } from "../lib/editCabinet";
-import { defaultManufacturingMethods, resolveCabinetMethod, resolveCabinetShelfSettings } from "../lib/polyboard";
+import { defaultManufacturingMethods, IZZAT_METHOD_ID, resolveCabinetMethod, resolveCabinetShelfSettings } from "../lib/polyboard";
 import { ROUTED_DOOR_PRESETS, generateRoutedDoorToolpaths, type RoutedDoorConfig, type RoutedDoorProfileKind } from "../lib/routedDoors";
 import { applyCabinetFinishColor } from "../lib/cabinetFinishes";
 import { emitToast } from "../lib/toast";
@@ -1386,16 +1386,20 @@ export function EditTab({
                           resolvedMethod.structure.topPriority === "underpass" &&
                           resolvedMethod.structure.bottomPriority === "underpass";
                         const setBoxType = (mode: "bottom" | "top" | "sink") => {
-                          updateCabinet(cab.id, (c) => ({
-                            ...c,
-                            boxType: mode,
-                            topRailDepth: mode === "sink" ? (c.topRailDepth ?? DEFAULT_SINK_RAIL_DEPTH_MM) : c.topRailDepth,
-                            structureOverride: {
-                              ...(c.structureOverride ?? {}),
-                              topPriority: mode === "bottom" ? "overpass" : "underpass",
-                              bottomPriority: mode === "top" ? "underpass" : "overpass",
-                            },
-                          }));
+                          updateCabinet(cab.id, (c) => {
+                            const isIzzatBase = (c.methodId ?? settings.activeMethodId) === IZZAT_METHOD_ID;
+                            return {
+                              ...c,
+                              boxType: mode,
+                              topRailDepth: mode === "sink" ? (c.topRailDepth ?? DEFAULT_SINK_RAIL_DEPTH_MM) : c.topRailDepth,
+                              structureOverride: {
+                                ...(c.structureOverride ?? {}),
+                                topPriority: mode === "bottom" ? "overpass" : "underpass",
+                                bottomPriority:
+                                  mode === "top" || (mode === "sink" && isIzzatBase) ? "underpass" : "overpass",
+                              },
+                            };
+                          });
                         };
                         return (
                           <div className="space-y-1.5">
@@ -1439,7 +1443,11 @@ export function EditTab({
                               <button
                                 type="button"
                                 onClick={() => setBoxType("sink")}
-                                title="Kitchen Sink: Bottom full width (W), Sides H − 16.5mm, Top = 3 parts of (W − 33) × 80mm (front flat, front vertical apron, rear flat)."
+                                title={
+                                  (cab.methodId ?? settings.activeMethodId) === IZZAT_METHOD_ID
+                                    ? "Izzat Kitchen Sink: Sides full height (H), Bottom W − 33mm, Top = 3 parts of (W − 33) × 80mm (front flat, front vertical apron, rear flat)."
+                                    : "Kitchen Sink: Bottom full width (W), Sides H − 16.5mm, Top = 3 parts of (W − 33) × 80mm (front flat, front vertical apron, rear flat)."
+                                }
                                 className={`rounded-[4px] border px-1 py-1 text-[10px] font-medium transition-colors ${
                                   isSink
                                     ? "border-amber-500/60 bg-amber-50 text-amber-800 dark:border-amber-400/50 dark:bg-amber-400/15 dark:text-amber-200"
@@ -2560,7 +2568,7 @@ function ColumnEditor({
         {hasDr && col.shelves > 0 && <Chip tone="cyan">{aboveBank ? "shelves above · drawers below" : "shelves below · drawers top"} · +splitter</Chip>}
       </div>
 
-      {!isSplit && (() => {
+      {!isSplit && (cab.methodId ?? settings.activeMethodId) !== IZZAT_METHOD_ID && (() => {
         const hbMode = col.hiddenDrawerBox ?? "off";
         const hbActive = hbMode !== "off";
         const hbCount =

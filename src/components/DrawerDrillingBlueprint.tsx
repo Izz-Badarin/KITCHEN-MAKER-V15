@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { AlertTriangle, Plus, RotateCcw, Trash2 } from "lucide-react";
-import type { Settings, User } from "../types";
+import type { Cabinet, ColumnSpec, RowSpec, Settings, User } from "../types";
 import {
   AVAILABLE_DRAWER_DEPTHS,
   DEFAULT_SLIDE_HOLE_PATTERNS,
@@ -10,13 +10,24 @@ import {
   KITCHEN_LAST_DRAWER_OFFSET,
   updateSlideHolePattern,
 } from "../lib/defaults";
-import { autoDrawerHoleY, resolveSlidePatternX } from "../lib/model";
+import {
+  autoDrawerHoleY,
+  backThkOf,
+  drawerBank,
+  drawerSettingsFor,
+  effectiveDrawerHoleY,
+  frontThk,
+  kickH,
+  resolveSlidePatternX,
+} from "../lib/model";
 import {
   DEFAULT_KITCHEN_SLIDE_PATTERN,
   IZZAT_KITCHEN_SLIDE_PATTERN,
   IZZAT_METHOD_ID,
   QARNAWI_METHOD_ID,
+  resolveCabinetMethod,
   sameSlidePattern,
+  solveCarcassJoints,
 } from "../lib/polyboard";
 import { isIzzatUser, isQarnawiUser } from "../lib/users";
 import { Num } from "./ui";
@@ -246,9 +257,8 @@ export function DrawerDrillingBlueprint({
     return profiles.find((p) => p.id === settings.defaultDrawerProfileId) ?? profiles[0] ?? null;
   }, [settings.drawerProfiles, settings.defaultDrawerProfileId]);
 
-  const constructionSummary = isIzzatActive
-    ? "W−33 boxes / H−33 corners"
-    : isQarnawiActive
+  const constructionSummary =
+    isIzzatActive || isQarnawiActive
       ? "W−33 & H−33 (both allowed)"
       : activeMethod
         ? `${activeMethod.structure.topPriority}/${activeMethod.structure.bottomPriority}`
@@ -1204,6 +1214,419 @@ export function DrawerDrillingBlueprint({
               </tbody>
             </table>
           </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+interface CabinetDrawerBlueprintRow {
+  key: string;
+  label: string;
+  frontHeight: number;
+  slideDepthCm: number;
+  isLast: boolean;
+  isKitchen: boolean;
+  xPattern: number[];
+  rawY: number;
+  panelY: number;
+  dia: number;
+  depth: number;
+  outX: boolean;
+  outY: boolean;
+}
+
+/**
+ * Compact 2D Side-Panel Drilling Blueprint for the Custom Cabinet Builder.
+ * Uses the exact same visual language (FRONT X = 0 right, BOTTOM Y = 0 bottom)
+ * and real CNC/DXF hole math (`model.ts`) as Settings → DrawerDrillingBlueprint.
+ */
+export function CabinetDrawerSideBlueprint({
+  cabinet,
+  settings,
+  activeRow,
+  activeCol,
+}: {
+  cabinet: Cabinet;
+  settings: Settings;
+  activeRow?: RowSpec | null;
+  activeCol?: ColumnSpec | null;
+}) {
+  const [hoveredKey, setHoveredKey] = useState<string | null>(null);
+  const [hoveredInfo, setHoveredInfo] = useState<string | null>(null);
+
+  const data = useMemo(() => {
+    const kick = kickH(cabinet, settings);
+    const bh = Math.max(40, cabinet.height - kick);
+    const method = resolveCabinetMethod(cabinet, settings);
+    const joint = solveCarcassJoints(
+      cabinet,
+      settings,
+      method,
+      bh,
+      frontThk(cabinet, settings),
+      backThkOf(cabinet, settings),
+    );
+    const sideD = Math.max(40, joint.depthMm);
+    const sideH = Math.max(40, joint.sideH);
+    const yOff = joint.sideYOffset;
+
+    const targetRow = activeRow ?? cabinet.rows[0] ?? null;
+    const targetRowIdx = targetRow ? cabinet.rows.findIndex((r) => r.id === targetRow.id) : 0;
+    let rowY0 = 0;
+    for (let i = 0; i < Math.max(0, targetRowIdx); i++) {
+      rowY0 += cabinet.rows[i]?.h ?? 0;
+    }
+    const rowH = targetRow?.h ?? bh;
+    const col = activeCol ?? targetRow?.columns[0] ?? null;
+    const rows: CabinetDrawerBlueprintRow[] = [];
+
+    const pushDrawerList = (
+      drawers: NonNullable<ColumnSpec["drawers"]>,
+      bankBaseY: number,
+      labelPrefix: string,
+    ) => {
+      drawers.forEach((dr, di) => {
+        const isK = Boolean(cabinet.isKitchen);
+        const ds = drawerSettingsFor(dr, settings, isK, cabinet);
+        const xPat = resolveSlidePatternX(dr, isK, ds, cabinet);
+        const localY = effectiveDrawerHoleY(dr, drawers, isK, di, settings, cabinet);
+        const rawY = bankBaseY + localY;
+        const rawPanelY = rawY - yOff;
+        const panelY = Math.max(8, Math.min(sideH - 8, rawPanelY));
+        rows.push({
+          key: `${labelPrefix}-${dr.id ?? di}`,
+          label: `${labelPrefix}${di + 1}`,
+          frontHeight: dr.frontHeight,
+          slideDepthCm: dr.slideDepthCm,
+          isLast: Boolean(dr.isLastDrawer),
+          isKitchen: isK,
+          xPattern: xPat,
+          rawY,
+          panelY,
+          dia: ds.slideHoleDiameter,
+          depth: ds.slideHoleDepth ?? 12,
+          outX: xPat.some((x) => x <= 0 || x > sideD),
+          outY: rawPanelY < 8 || rawPanelY > sideH - 8,
+        });
+      });
+    };
+
+    if (col) {
+      if (col.drawers.length > 0) {
+        const bank = drawerBank(col, rowH, settings);
+        pushDrawerList(col.drawers, rowY0 + bank.y, "D");
+      } else if ((col.sub ?? []).length > 0) {
+        const subH = rowH / col.sub!.length;
+        col.sub!.forEach((sub, si) => {
+          if (sub.drawers.length === 0) return;
+          const bank = drawerBank(sub, subH, settings);
+          pushDrawerList(sub.drawers, rowY0 + si * subH + bank.y, `S${si + 1}.D`);
+        });
+      }
+    }
+
+    const railOff1 = Math.max(8, settings.railHoleTopOffset1 ?? 70);
+    const railOff2 = Math.max(8, settings.railHoleTopOffset2 ?? 102);
+
+    return {
+      sideD,
+      sideH,
+      yOff,
+      bottomOver: joint.bottomOver,
+      isKitchen: Boolean(cabinet.isKitchen),
+      rows,
+      hasOutOfBounds: rows.some((r) => r.outX || r.outY),
+      railOff1,
+      railOff2,
+    };
+  }, [cabinet, settings, activeRow, activeCol]);
+
+  if (data.rows.length === 0) return null;
+
+  const svgW = 360;
+  const svgH = 225;
+  const padL = 34;
+  const padR = 44;
+  const padT = 24;
+  const padB = 40;
+  const availW = svgW - padL - padR;
+  const availH = svgH - padT - padB;
+  const scale = Math.min(availW / data.sideD, availH / data.sideH);
+  const panelW = data.sideD * scale;
+  const panelH = data.sideH * scale;
+  const px0 = padL + (availW - panelW) / 2;
+  const py0 = padT + (availH - panelH) / 2;
+  const frontX = px0 + panelW;
+  const bottomY = py0 + panelH;
+  const xToSvg = (mmFromFront: number) => frontX - mmFromFront * scale;
+  const yToSvg = (mmFromBottom: number) => bottomY - mmFromBottom * scale;
+
+  const primaryX = data.rows[0]?.xPattern ?? [];
+  const lineTone = data.isKitchen
+    ? "stroke-sky-600 dark:stroke-sky-400"
+    : "stroke-amber-500 dark:stroke-amber-400";
+  const lineFaint = data.isKitchen
+    ? "stroke-sky-500/45"
+    : "stroke-amber-500/45";
+  const dotTone = data.isKitchen
+    ? "fill-sky-600 dark:fill-sky-400"
+    : "fill-amber-500/25 stroke-amber-600 dark:stroke-amber-400";
+  const textTone = data.isKitchen
+    ? "fill-sky-800 dark:fill-sky-200"
+    : "fill-amber-800 dark:fill-amber-200";
+  const tickStroke = data.isKitchen ? "stroke-sky-500/70" : "stroke-amber-500/70";
+  const tickText = data.isKitchen
+    ? "fill-sky-700 dark:fill-sky-300"
+    : "fill-amber-700 dark:fill-amber-300";
+
+  return (
+    <div className="rounded-lg border border-slate-200 dark:border-white/[0.08] bg-slate-50 dark:bg-[#08101b] p-2.5 space-y-2">
+      <div className="flex items-center justify-between gap-2 border-b border-slate-200 dark:border-white/[0.06] pb-1.5">
+        <span className="text-[11px] font-semibold text-ink-200">
+          2D Side-Panel Drilling Blueprint
+        </span>
+        <span className="font-mono text-[10px] tabular-nums text-sky-700 dark:text-sky-300 shrink-0">
+          {data.isKitchen ? "Kitchen" : "Standard"} · Y−{formatNum(data.yOff)}
+        </span>
+      </div>
+
+      <div className="rounded-[4px] border border-slate-200/80 dark:border-white/[0.06] bg-white dark:bg-[#060d17] p-1">
+        <svg
+          viewBox={`0 0 ${svgW} ${svgH}`}
+          className="w-full h-auto block select-none"
+          role="img"
+          aria-label="Drawer 2D side-panel hole drilling blueprint showing X and Y offsets"
+        >
+          {/* Side panel body */}
+          <rect
+            x={px0}
+            y={py0}
+            width={panelW}
+            height={panelH}
+            className="fill-slate-50/70 stroke-slate-400 dark:fill-[#0e1a2b] dark:stroke-slate-500"
+            strokeWidth={1.2}
+          />
+
+          {/* Subtle 100mm grid */}
+          {Array.from({ length: Math.floor((data.sideD - 1) / 100) }, (_, i) => (i + 1) * 100).map((gx) => (
+            <line
+              key={`cgx-${gx}`}
+              x1={xToSvg(gx)}
+              y1={py0}
+              x2={xToSvg(gx)}
+              y2={bottomY}
+              className="stroke-slate-200/80 dark:stroke-white/[0.05]"
+              strokeDasharray="2 3"
+            />
+          ))}
+          {Array.from({ length: Math.floor((data.sideH - 1) / 100) }, (_, i) => (i + 1) * 100).map((gy) => (
+            <line
+              key={`cgy-${gy}`}
+              x1={px0}
+              y1={yToSvg(gy)}
+              x2={frontX}
+              y2={yToSvg(gy)}
+              className="stroke-slate-200/80 dark:stroke-white/[0.05]"
+              strokeDasharray="2 3"
+            />
+          ))}
+
+          {/* FRONT datum (X = 0) */}
+          <line
+            x1={frontX}
+            y1={py0 - 6}
+            x2={frontX}
+            y2={bottomY + 8}
+            className="stroke-sky-600 dark:stroke-sky-400"
+            strokeWidth={1.8}
+          />
+          <text x={frontX + 4} y={py0 + panelH / 2 - 2} fontSize={7.5} fontWeight={700} className="fill-sky-700 dark:fill-sky-300">
+            FRONT
+          </text>
+          <text x={frontX + 4} y={py0 + panelH / 2 + 8} fontSize={7} className="fill-sky-600/80 dark:fill-sky-400/80 font-mono">
+            X=0
+          </text>
+
+          {/* Bottom datum (Y = 0) */}
+          <line
+            x1={px0 - 5}
+            y1={bottomY}
+            x2={frontX + 5}
+            y2={bottomY}
+            className="stroke-slate-500 dark:stroke-slate-400"
+            strokeWidth={1.4}
+          />
+
+          {/* Top panel size caption */}
+          <text
+            x={px0 + panelW / 2}
+            y={py0 - 8}
+            textAnchor="middle"
+            fontSize={7.5}
+            className="fill-slate-500 dark:fill-slate-400 font-mono"
+          >
+            Side {formatNum(data.sideD)} × {formatNum(data.sideH)} mm ({data.bottomOver ? "H−33" : "W−33"})
+          </text>
+
+          {/* Rear edge label */}
+          <text
+            x={px0 - 4}
+            y={py0 + panelH / 2 + 3}
+            textAnchor="end"
+            fontSize={7}
+            className="fill-slate-400 dark:fill-slate-500 font-mono"
+          >
+            {formatNum(data.sideD)}
+          </text>
+
+          {/* Optional rail holes */}
+          {[data.railOff1, data.railOff2].map((off, ri) => {
+            const yMm = data.sideH - off;
+            if (yMm <= 8 || yMm >= data.sideH - 2) return null;
+            const cy = yToSvg(yMm);
+            const cx = px0 + panelW / 2;
+            return (
+              <circle
+                key={`crail-${ri}`}
+                cx={cx}
+                cy={cy}
+                r={2.5}
+                className="fill-emerald-600/20 stroke-emerald-700 dark:fill-emerald-400/20 dark:stroke-emerald-300"
+                strokeWidth={1}
+              />
+            );
+          })}
+
+          {/* Drawer slide hole rows */}
+          {data.rows.map((row) => {
+            const active = hoveredKey === row.key;
+            const cy = yToSvg(row.panelY);
+            return (
+              <g key={row.key} opacity={hoveredKey && !active ? 0.35 : 1}>
+                <line
+                  x1={px0}
+                  y1={cy}
+                  x2={frontX}
+                  y2={cy}
+                  className={active ? lineTone : lineFaint}
+                  strokeWidth={active ? 1.4 : 0.85}
+                  strokeDasharray={data.isKitchen ? undefined : "3 2"}
+                />
+                <text
+                  x={frontX - 3}
+                  y={cy - 3}
+                  textAnchor="end"
+                  fontSize={7.2}
+                  fontWeight={active ? 700 : 600}
+                  className={`${textTone} font-mono`}
+                >
+                  {row.label}{row.isLast ? "*" : ""}: Y {formatNum(row.panelY)}
+                </text>
+                {row.xPattern.map((xMm, xi) => {
+                  const out = xMm <= 0 || xMm > data.sideD || row.outY;
+                  const cx = xToSvg(Math.max(0, Math.min(data.sideD, xMm)));
+                  return (
+                    <circle
+                      key={`${row.key}-${xi}`}
+                      cx={cx}
+                      cy={cy}
+                      r={active ? 4 : 3.1}
+                      className={
+                        out
+                          ? "fill-red-600/25 stroke-red-600 dark:stroke-red-400"
+                          : dotTone
+                      }
+                      strokeWidth={data.isKitchen ? 0.6 : 1.4}
+                      onMouseEnter={() => {
+                        setHoveredKey(row.key);
+                        setHoveredInfo(
+                          `${row.label} · Hole ${xi + 1}: X ${formatNum(xMm)} mm, Y ${formatNum(row.panelY)} mm (Ø${row.dia}×${row.depth})`,
+                        );
+                      }}
+                      onMouseLeave={() => {
+                        setHoveredKey(null);
+                        setHoveredInfo(null);
+                      }}
+                    />
+                  );
+                })}
+              </g>
+            );
+          })}
+
+          {/* Bottom X ruler ticks from FRONT edge */}
+          {primaryX.map((xMm, xi) => {
+            const cx = xToSvg(Math.max(0, Math.min(data.sideD, xMm)));
+            return (
+              <g key={`cxt-${xi}`}>
+                <line x1={cx} y1={bottomY} x2={cx} y2={bottomY + 6} className={tickStroke} strokeWidth={0.9} />
+                <text
+                  x={cx}
+                  y={bottomY + (xi % 2 === 0 ? 15 : 23)}
+                  textAnchor="middle"
+                  fontSize={6.8}
+                  className={`${tickText} font-mono`}
+                >
+                  {formatNum(xMm)}
+                </text>
+              </g>
+            );
+          })}
+
+          <text
+            x={px0 + panelW / 2}
+            y={bottomY + 33}
+            textAnchor="middle"
+            fontSize={7}
+            className="fill-slate-500 dark:fill-slate-400 font-mono"
+          >
+            ← X from FRONT (mm) · Y=0 bottom →
+          </text>
+        </svg>
+      </div>
+
+      {hoveredInfo && (
+        <div className="font-mono text-[10px] tabular-nums text-sky-800 dark:text-sky-200 px-0.5">
+          {hoveredInfo}
+        </div>
+      )}
+
+      {/* Compact X & Y offset readout table */}
+      <div className="space-y-1 text-[10px] font-mono tabular-nums">
+        <div className="flex items-center justify-between text-ink-400 border-b border-slate-200/80 dark:border-white/[0.06] pb-0.5">
+          <span>Drawer</span>
+          <span>Y (side)</span>
+          <span>X from front</span>
+        </div>
+        {data.rows.map((row) => (
+          <div
+            key={`tbl-${row.key}`}
+            onMouseEnter={() => setHoveredKey(row.key)}
+            onMouseLeave={() => setHoveredKey(null)}
+            className={`flex items-center justify-between gap-2 rounded px-1 py-0.5 transition-colors ${
+              hoveredKey === row.key
+                ? "bg-sky-500/10 text-ink-100"
+                : "text-ink-300"
+            }`}
+          >
+            <span className="font-semibold text-ink-100 shrink-0">
+              {row.label}{row.isLast ? "*" : ""}
+            </span>
+            <span className={row.outY ? "text-red-600 dark:text-red-400 font-semibold shrink-0" : "shrink-0"}>
+              {formatNum(row.panelY)}
+            </span>
+            <span className={`truncate text-right ${row.outX ? "text-red-600 dark:text-red-400 font-semibold" : "text-sky-700 dark:text-sky-300"}`}>
+              {row.xPattern.map(formatNum).join(", ")}
+            </span>
+          </div>
+        ))}
+      </div>
+
+      {data.hasOutOfBounds && (
+        <div className="flex items-center gap-1.5 rounded border border-red-300 bg-red-50 px-2 py-1 text-[10px] text-red-800 dark:border-red-400/30 dark:bg-red-400/10 dark:text-red-200">
+          <AlertTriangle size={11} className="shrink-0" />
+          <span>Hole offset exceeds side-panel bounds.</span>
         </div>
       )}
     </div>

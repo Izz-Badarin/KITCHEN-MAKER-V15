@@ -77,7 +77,7 @@ import {
 } from "../lib/model";
 import { assignDrawerProfile, isLastDrawerSelected, toggleDrawerLastRule } from "../lib/drawerHardware";
 import { applyCabinetFinishColor, CABINET_FINISH_PRESETS } from "../lib/cabinetFinishes";
-import { defaultManufacturingMethods, resolveCabinetMethod, resolveCabinetShelfSettings, solveCarcassJoints } from "../lib/polyboard";
+import { defaultManufacturingMethods, IZZAT_METHOD_ID, resolveCabinetMethod, resolveCabinetShelfSettings, solveCarcassJoints } from "../lib/polyboard";
 import { remainingSectionHeight, resizeRowsToTarget } from "../lib/editCabinet";
 import {
   CATALOG_CATEGORIES,
@@ -92,6 +92,7 @@ import {
 import { useI18n } from "../lib/i18n";
 import { CatalogThumb } from "./CatalogThumb";
 import { CabinetFaceSchematic } from "./CabinetFaceSchematic";
+import { CabinetDrawerSideBlueprint } from "./DrawerDrillingBlueprint";
 import { Btn, Field, Num } from "./ui";
 
 type WizardMode = "preset" | "custom";
@@ -1247,13 +1248,25 @@ export function QuickAddWizardModal({
                           </button>
                           <button
                             type="button"
+                            title={
+                              (customCab.methodId ?? settings.activeMethodId) === IZZAT_METHOD_ID
+                                ? "Izzat Kitchen Sink: Sides full height (H), Bottom W − 33mm, Top = 3× (W − 33) × 80mm."
+                                : "Kitchen Sink: Bottom full width (W), Sides H − 16.5mm, Top = 3× (W − 33) × 80mm."
+                            }
                             onClick={() =>
-                              updateCustom((prev) => ({
-                                ...prev,
-                                boxType: "sink",
-                                topRailDepth: prev.topRailDepth ?? DEFAULT_SINK_RAIL_DEPTH_MM,
-                                structureOverride: { ...(prev.structureOverride ?? {}), topPriority: "underpass", bottomPriority: "overpass" },
-                              }))
+                              updateCustom((prev) => {
+                                const isIzzatBase = (prev.methodId ?? settings.activeMethodId) === IZZAT_METHOD_ID;
+                                return {
+                                  ...prev,
+                                  boxType: "sink",
+                                  topRailDepth: prev.topRailDepth ?? DEFAULT_SINK_RAIL_DEPTH_MM,
+                                  structureOverride: {
+                                    ...(prev.structureOverride ?? {}),
+                                    topPriority: "underpass",
+                                    bottomPriority: isIzzatBase ? "underpass" : "overpass",
+                                  },
+                                };
+                              })
                             }
                             className={`rounded border px-2.5 py-0.5 text-[11px] font-medium ${
                               isSink
@@ -1787,8 +1800,8 @@ export function QuickAddWizardModal({
                             </div>
                           )}
 
-                          {/* Hidden Drawer Box (محمد قرناوي) — with Standard / Kitchen toggle & overrides */}
-                          {(() => {
+                          {/* Hidden Drawer Box (محمد قرناوي only) — hidden for Izzat */}
+                          {(customCab.methodId ?? settings.activeMethodId) !== IZZAT_METHOD_ID && (() => {
                             const hbMode = activeCol.hiddenDrawerBox ?? "off";
                             const hbActive = hbMode !== "off";
                             const hbCount =
@@ -2484,6 +2497,15 @@ export function QuickAddWizardModal({
                   }}
                   onUpdateCabinet={(mutator) => setCustomCab((prev) => mutator(prev))}
                 />
+
+                {Boolean(activeCol && (activeCol.drawers.length > 0 || (activeCol.sub ?? []).some((s) => s.drawers.length > 0))) && (
+                  <CabinetDrawerSideBlueprint
+                    cabinet={customCab}
+                    settings={settings}
+                    activeRow={activeRow}
+                    activeCol={activeCol}
+                  />
+                )}
 
                 {/* Exact Cut Sizes Breakdown for Selected Method */}
                 <div className="rounded-lg border border-slate-200 dark:border-white/[0.08] bg-slate-50 dark:bg-[#08101b] p-3 space-y-2 text-[11px]">

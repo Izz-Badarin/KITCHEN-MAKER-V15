@@ -734,10 +734,13 @@ export function resolveCabinetMethod(cab: Cabinet, S: Settings): ManufacturingMe
     list.find((m) => m.id === S.activeMethodId) ??
     list[0]!;
   const ov = cab.panelOverrides;
-  const topPriority =
-    ov?.["top"]?.priority ?? cab.structureOverride?.topPriority ?? base.structure.topPriority;
-  const bottomPriority =
-    ov?.["bottom"]?.priority ?? cab.structureOverride?.bottomPriority ?? base.structure.bottomPriority;
+  const isIzzatSink = cab.boxType === "sink" && base.id === IZZAT_METHOD_ID;
+  const topPriority = isIzzatSink
+    ? "underpass"
+    : ov?.["top"]?.priority ?? cab.structureOverride?.topPriority ?? base.structure.topPriority;
+  const bottomPriority = isIzzatSink
+    ? "underpass"
+    : ov?.["bottom"]?.priority ?? cab.structureOverride?.bottomPriority ?? base.structure.bottomPriority;
   return {
     ...base,
     structure: {
