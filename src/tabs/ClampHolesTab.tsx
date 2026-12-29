@@ -4,6 +4,8 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  ChevronLeft,
+  ChevronRight,
   Crosshair,
   Grid,
   Inbox,
@@ -33,6 +35,8 @@ import {
   findClampPilotTool,
   isClampPilotCapableProfile,
   resolveSheetClampHoles,
+  validateManualClampHolePlacement,
+  type ClampHolePlacementValidation,
   type CncSheetScrewHoleSpec,
 } from "../lib/gcode";
 import {
@@ -153,7 +157,17 @@ export function ClampHolesTab({
 
   const zoomViewportRef = useRef<HTMLDivElement>(null);
   const holeDragRef = useRef<{ idx: number; pointerId: number } | null>(null);
-  const [holeDragPreview, setHoleDragPreview] = useState<{ idx: number; x: number; y: number } | null>(null);
+  const [holeDragPreview, setHoleDragPreview] = useState<{
+    idx: number;
+    x: number;
+    y: number;
+    check: ClampHolePlacementValidation;
+  } | null>(null);
+  const [holeHoverPreview, setHoleHoverPreview] = useState<{
+    x: number;
+    y: number;
+    check: ClampHolePlacementValidation;
+  } | null>(null);
   const partDragRef = useRef<{
     key: string;
     pointerId: number;
@@ -169,7 +183,9 @@ export function ClampHolesTab({
     x: number;
     y: number;
     blocked: boolean;
+    outside: boolean;
   } | null>(null);
+  const frozenStageRef = useRef<{ minVx: number; minVy: number; vw: number; vh: number; dispW: number; dispH: number } | null>(null);
 
   const toastTimerRef = useRef<number | null>(null);
   const showNotice = useCallback((text: string, tone: "ok" | "warn" | "err" = "ok") => {
@@ -348,6 +364,17 @@ export function ClampHolesTab({
     return minCutBitSpacing(activeCutParams.bitMm, activeCutParams.gapMm);
   }, [activeCutParams]);
 
+  const validateClampPoint = useCallback(
+    (entry: SheetEntry, x: number, y: number): ClampHolePlacementValidation => {
+      const cp = resolveSheetCutParams(entry.sheet, settings);
+      return validateManualClampHolePlacement(entry.sheet, margin, x, y, {
+        activeCutBitDiameterMm: cp.bitMm,
+        pilotDiameterMm: entry.pilotDia,
+      });
+    },
+    [settings, margin],
+  );
+
   const selectedPlaced = useMemo(() => {
     if (!activeEntry || !selectedPartKey) return null;
     const idx = activeEntry.sheet.placed.findIndex((p) => p.instanceKey === selectedPartKey);
@@ -424,12 +451,14 @@ export function ClampHolesTab({
   const handleSwitchMode = useCallback((mode: EditorMode) => {
     setEditorMode(mode);
     setHoleDragPreview(null);
+    setHoleHoverPreview(null);
     setPartDragPreview(null);
     if (mode === "move") {
       // Prevent accidental hole drops while editing parts.
       setClampAddMode(false);
     } else {
       setSelectedPartKey(null);
+      setTrayOpen(false);
     }
   }, []);
 
@@ -445,7 +474,7 @@ export function ClampHolesTab({
       const maxX = sheet.sheetW - margin - margins.right;
       const maxY = sheet.sheetH - margin - margins.top;
       if (x < minX - 0.01 || y < minY - 0.01 || x + w > maxX + 0.01 || y + h > maxY + 0.01) {
-        return { blocked: true, gap, minX, minY, maxX, maxY };
+        return { blocked: true, outside: true, gap, minX, minY, maxX, maxY };
       }
       const overlaps = sheet.placed.some((other) => {
         if (other.instanceKey === ignoreKey) return false;
@@ -456,7 +485,7 @@ export function ClampHolesTab({
           other.y + other.h + gap <= y + 0.01
         );
       });
-      return { blocked: overlaps, gap, minX, minY, maxX, maxY };
+      return { blocked: overlaps, outside: false, gap, minX, minY, maxX, maxY };
     },
     [settings, margin, origin],
   );
@@ -861,7 +890,7 @@ export function ClampHolesTab({
       ro?.disconnect();
       window.removeEventListener("resize", measure);
     };
-  }, [viewLayout, activeEntry, trayOpen]);
+  }, [viewLayout, activeEntry, trayOpen, editorMode]);
 
   const clientToCanon = (svg: SVGSVGElement | null, entry: SheetEntry, clientX: number, clientY: number) => {
     if (!svg) return null;
@@ -873,9 +902,7 @@ export function ClampHolesTab({
     const svgPt = pt.matrixTransform(ctm.inverse());
     const SW = entry.sheet.sheetW;
     const SH = entry.sheet.sheetH;
-    const dispX = Math.max(2, Math.min(SW - 2, svgPt.x));
-    const dispY = Math.max(2, Math.min(SH - 2, svgPt.y));
-    const p = mirrorPoint(dispX, dispY, SW, SH, settings.nestFrom);
+    const p = mirrorPoint(svgPt.x, svgPt.y, SW, SH, settings.nestFrom);
     return { x: roundMm2(p.x), y: roundMm2(p.y) };
   };
 
@@ -1035,6 +1062,7 @@ export function ClampHolesTab({
 
           <button
             type="button"
+            aria-expanded={trayOpen}
             onClick={() => setTrayOpen((v) => !v)}
             className={`inline-flex items-center gap-1 rounded-[4px] border px-2 py-1 text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
               unplacedItems.length > 0
@@ -1043,7 +1071,7 @@ export function ClampHolesTab({
                   ? "border-sky-500/45 bg-sky-50 text-sky-800 dark:bg-sky-950/50 dark:text-sky-200"
                   : "border-slate-200 dark:border-white/15 bg-white dark:bg-white/[0.04] text-ink-200 hover:bg-slate-50 dark:hover:bg-white/[0.08]"
             }`}
-            title="Show/hide Unplaced Parts tray"
+            title={trayOpen ? "Fold Unplaced Parts tray" : "Unfold Unplaced Parts tray"}
           >
             <Inbox size={12} /> Unplaced <span className="font-mono tabular-nums">({unplacedItems.length})</span>
           </button>
@@ -1356,26 +1384,86 @@ export function ClampHolesTab({
                 {(() => {
                   const SW = activeEntry.sheet.sheetW;
                   const SH = activeEntry.sheet.sheetH;
-                  const fitScale = Math.min(fitBox.w / SW, fitBox.h / SH);
-                  const dispW = Math.max(180, Math.round(SW * fitScale * zoom));
-                  const dispH = Math.max(180, Math.round(SH * fitScale * zoom));
+                  const pad = 80;
+                  let minVx = 0;
+                  let minVy = 0;
+                  let maxVx = SW;
+                  let maxVy = SH;
+                  let hasOutsideParts = Boolean(activeAudit && activeAudit.outOfBoundsIndices.size > 0);
+                  for (const pp of activeEntry.sheet.placed) {
+                    const pos = mirrorRect(pp.x + margin, pp.y + margin, pp.w, pp.h, SW, SH, settings.nestFrom);
+                    if (pos.x < -0.5 || pos.y < -0.5 || pos.x + pp.w > SW + 0.5 || pos.y + pp.h > SH + 0.5) {
+                      hasOutsideParts = true;
+                    }
+                    if (pos.x - pad < minVx) minVx = pos.x - pad;
+                    if (pos.y - pad < minVy) minVy = pos.y - pad;
+                    if (pos.x + pp.w + pad > maxVx) maxVx = pos.x + pp.w + pad;
+                    if (pos.y + pp.h + pad > maxVy) maxVy = pos.y + pp.h + pad;
+                  }
+                  const computedVw = Math.ceil(maxVx - minVx);
+                  const computedVh = Math.ceil(maxVy - minVy);
+                  const fitScale = Math.min(fitBox.w / computedVw, fitBox.h / computedVh);
+                  const computedDispW = Math.max(180, Math.round(computedVw * fitScale * zoom));
+                  const computedDispH = Math.max(180, Math.round(computedVh * fitScale * zoom));
+
+                  // Freeze scale/viewBox during active part drag so cursor-to-part motion never jitters.
+                  const isActivelyDraggingPart = Boolean(partDragPreview);
+                  const stage =
+                    isActivelyDraggingPart && frozenStageRef.current
+                      ? frozenStageRef.current
+                      : {
+                          minVx: Math.floor(minVx),
+                          minVy: Math.floor(minVy),
+                          vw: computedVw,
+                          vh: computedVh,
+                          dispW: computedDispW,
+                          dispH: computedDispH,
+                        };
+                  if (!isActivelyDraggingPart) {
+                    frozenStageRef.current = stage;
+                  }
+                  const anyOutsideLive = hasOutsideParts || Boolean(partDragPreview?.outside);
                   return (
                     <div
-                      className="shrink-0 rounded shadow-md ring-1 ring-slate-300/70 dark:ring-white/12 overflow-hidden"
-                      style={{ width: dispW, height: dispH }}
+                      className={`shrink-0 rounded shadow-md ring-1 ring-slate-300/70 dark:ring-white/12 ${
+                        isActivelyDraggingPart ? "overflow-visible relative z-20" : "overflow-hidden"
+                      }`}
+                      style={{ width: stage.dispW, height: stage.dispH }}
                     >
                       <svg
-                        viewBox={`0 0 ${SW} ${SH}`}
-                        width={dispW}
-                        height={dispH}
+                        viewBox={`${stage.minVx} ${stage.minVy} ${stage.vw} ${stage.vh}`}
+                        width={stage.dispW}
+                        height={stage.dispH}
                         className={`block touch-none select-none ${
-                          editorMode === "clamps" && clampAddMode ? "cursor-crosshair" : ""
+                          isActivelyDraggingPart ? "overflow-visible" : ""
+                        } ${
+                          editorMode === "clamps" && clampAddMode
+                            ? holeHoverPreview && !holeHoverPreview.check.ok
+                              ? "cursor-not-allowed"
+                              : "cursor-crosshair"
+                            : ""
                         }`}
+                        onPointerMove={(e) => {
+                          if (editorMode === "clamps" && clampAddMode && activeEntry.eligible && !holeDragRef.current) {
+                            const pt = clientToCanon(e.currentTarget, activeEntry, e.clientX, e.clientY);
+                            if (pt) {
+                              setHoleHoverPreview({ x: pt.x, y: pt.y, check: validateClampPoint(activeEntry, pt.x, pt.y) });
+                            }
+                          }
+                        }}
+                        onPointerLeave={() => {
+                          if (holeHoverPreview) setHoleHoverPreview(null);
+                        }}
                         onClick={(e) => {
                           if (editorMode === "clamps") {
                             if (!clampAddMode || !activeEntry.eligible || !setSettings) return;
                             const pt = clientToCanon(e.currentTarget, activeEntry, e.clientX, e.clientY);
                             if (!pt) return;
+                            const check = validateClampPoint(activeEntry, pt.x, pt.y);
+                            if (!check.ok) {
+                              showNotice(check.message ?? "Blocked clamp-hole location.", "err");
+                              return;
+                            }
                             const next = activeEntry.holes.map((h) => ({
                               x: h.x,
                               y: h.y,
@@ -1388,14 +1476,26 @@ export function ClampHolesTab({
                           }
                         }}
                       >
+                        {/* Neutral outer staging apron */}
+                        {(anyOutsideLive || stage.minVx < 0 || stage.minVy < 0 || stage.vw > SW || stage.vh > SH) && (
+                          <rect
+                            x={stage.minVx}
+                            y={stage.minVy}
+                            width={stage.vw}
+                            height={stage.vh}
+                            fill={isDark ? "#060a11" : "#f1f5f9"}
+                          />
+                        )}
+                        {/* Sheet board outline */}
                         <rect
                           x={0}
                           y={0}
                           width={SW}
                           height={SH}
                           fill={isDark ? "#0f172a" : "#fcfaf6"}
-                          stroke={isDark ? "#475569" : "#94a3b8"}
-                          strokeWidth={3}
+                          stroke={anyOutsideLive ? "#ef4444" : isDark ? "#475569" : "#94a3b8"}
+                          strokeWidth={anyOutsideLive ? 5 : 3}
+                          strokeDasharray={anyOutsideLive ? "10 6" : undefined}
                         />
 
                         {/* Parts Layer: interactive in Move Parts mode, locked in Clamp Holes mode */}
@@ -1407,14 +1507,20 @@ export function ClampHolesTab({
                             const drawX = isDragging ? partDragPreview!.x : pp.x;
                             const drawY = isDragging ? partDragPreview!.y : pp.y;
                             const pos = mirrorRect(drawX + margin, drawY + margin, pp.w, pp.h, SW, SH, settings.nestFrom);
+                            const isOut =
+                              (isDragging && partDragPreview!.outside) ||
+                              Boolean(activeAudit?.outOfBoundsIndices.has(i));
                             const isBad =
+                              isOut ||
                               (isDragging && partDragPreview!.blocked) ||
-                              Boolean(activeAudit?.collidingIndices.has(i) || activeAudit?.outOfBoundsIndices.has(i));
-                            const fill = isBad
-                              ? isDark ? "rgba(239,68,68,0.28)" : "rgba(239,68,68,0.2)"
-                              : isSelected
-                                ? isDark ? "rgba(56,189,248,0.28)" : "rgba(14,165,233,0.22)"
-                                : isDark ? "rgba(100,116,139,0.26)" : "rgba(148,163,184,0.22)";
+                              Boolean(activeAudit?.collidingIndices.has(i));
+                            const fill = isOut
+                              ? "rgba(239,68,68,0.28)"
+                              : isBad
+                                ? isDark ? "rgba(239,68,68,0.28)" : "rgba(239,68,68,0.2)"
+                                : isSelected
+                                  ? isDark ? "rgba(56,189,248,0.28)" : "rgba(14,165,233,0.22)"
+                                  : isDark ? "rgba(100,116,139,0.26)" : "rgba(148,163,184,0.22)";
                             const stroke = isBad
                               ? "#ef4444"
                               : isSelected
@@ -1434,6 +1540,7 @@ export function ClampHolesTab({
                                   e.stopPropagation();
                                   setSelectedPartKey(key);
                                   e.currentTarget.setPointerCapture?.(e.pointerId);
+                                  frozenStageRef.current = stage;
                                   partDragRef.current = {
                                     key,
                                     pointerId: e.pointerId,
@@ -1444,7 +1551,8 @@ export function ClampHolesTab({
                                     w: pp.w,
                                     h: pp.h,
                                   };
-                                  setPartDragPreview({ key, x: pp.x, y: pp.y, blocked: false });
+                                  const initCheck = checkPartClearance(activeEntry.sheet, key, pp.x, pp.y, pp.w, pp.h, activeClampAxis);
+                                  setPartDragPreview({ key, x: pp.x, y: pp.y, blocked: initCheck.blocked, outside: initCheck.outside });
                                 }}
                                 onPointerMove={(e) => {
                                   const d = partDragRef.current;
@@ -1465,7 +1573,7 @@ export function ClampHolesTab({
                                     activeClampAxis,
                                   );
                                   const check = checkPartClearance(activeEntry.sheet, key, snapped.x, snapped.y, d.w, d.h, activeClampAxis);
-                                  setPartDragPreview({ key, x: snapped.x, y: snapped.y, blocked: check.blocked });
+                                  setPartDragPreview({ key, x: snapped.x, y: snapped.y, blocked: check.blocked, outside: check.outside });
                                 }}
                                 onPointerUp={(e) => {
                                   const d = partDragRef.current;
@@ -1503,7 +1611,9 @@ export function ClampHolesTab({
                                         unplaced: false,
                                       },
                                     }));
-                                    if (check.blocked) {
+                                    if (check.outside) {
+                                      showNotice("Part parked outside sheet — return inside before CNC export.", "err");
+                                    } else if (check.blocked) {
                                       showNotice(`Clearance conflict (min gap ${check.gap.toFixed(2)}mm).`, "warn");
                                     }
                                   }
@@ -1516,7 +1626,7 @@ export function ClampHolesTab({
                                   height={pp.h}
                                   fill={fill}
                                   stroke={stroke}
-                                  strokeWidth={isSelected ? 4 : 2}
+                                  strokeWidth={isSelected || isOut ? 4 : 2}
                                   strokeDasharray={isBad ? "10 6" : undefined}
                                 />
                                 <text
@@ -1524,7 +1634,7 @@ export function ClampHolesTab({
                                   y={pos.y + pp.h / 2}
                                   textAnchor="middle"
                                   dominantBaseline="middle"
-                                  fill={isDark ? "#e2e8f0" : "#1e293b"}
+                                  fill={isOut ? "#b91c1c" : isDark ? "#e2e8f0" : "#1e293b"}
                                   fontSize={Math.max(12, Math.min(28, Math.min(pp.w, pp.h) * 0.14))}
                                   fontFamily="JetBrains Mono, monospace"
                                   pointerEvents="none"
@@ -1532,6 +1642,29 @@ export function ClampHolesTab({
                                   {pp.part.partNumber ? `#${pp.part.partNumber} ` : ""}
                                   {pp.part.name.slice(0, 18)}
                                 </text>
+                                {isOut && (
+                                  <g pointerEvents="none">
+                                    <rect
+                                      x={pos.x + pp.w / 2 - 28}
+                                      y={pos.y - 26}
+                                      width={56}
+                                      height={22}
+                                      rx={4}
+                                      fill="#ef4444"
+                                    />
+                                    <text
+                                      x={pos.x + pp.w / 2}
+                                      y={pos.y - 11}
+                                      textAnchor="middle"
+                                      fill="#ffffff"
+                                      fontSize={13}
+                                      fontWeight="800"
+                                      fontFamily="JetBrains Mono, monospace"
+                                    >
+                                      OUT
+                                    </text>
+                                  </g>
+                                )}
                               </g>
                             );
                           })}
@@ -1540,30 +1673,48 @@ export function ClampHolesTab({
                         {/* Clamp Holes Layer: interactive in Clamp Holes mode, subtle reference in Move Parts mode */}
                         <g pointerEvents={editorMode === "clamps" ? "auto" : "none"} opacity={editorMode === "clamps" ? 1 : 0.45}>
                           {activeEntry.holes.map((h, idx) => {
-                            const liveX = holeDragPreview && holeDragPreview.idx === idx ? holeDragPreview.x : h.x;
-                            const liveY = holeDragPreview && holeDragPreview.idx === idx ? holeDragPreview.y : h.y;
+                            const isHoleDragging = holeDragPreview?.idx === idx;
+                            const liveX = isHoleDragging ? holeDragPreview!.x : h.x;
+                            const liveY = isHoleDragging ? holeDragPreview!.y : h.y;
                             const pt = mirrorPoint(liveX, liveY, SW, SH, settings.nestFrom);
+                            const dragBlocked = isHoleDragging && !holeDragPreview!.check.ok;
                             const isWarn = h.warnCloseMm !== undefined;
-                            const col = isWarn ? "#ea580c" : h.pilotMode === "t5-pilot" ? "#0284c7" : "#ef4444";
+                            const col = dragBlocked
+                              ? "#ef4444"
+                              : isWarn
+                                ? "#ea580c"
+                                : h.pilotMode === "t5-pilot"
+                                  ? "#0284c7"
+                                  : "#ef4444";
                             const outerR = Math.max(8, (h.markerDiameter ?? 10) / 2);
                             const innerR = Math.max(2, h.diameter / 2);
                             return (
                               <g
                                 key={`hole-${idx}`}
-                                style={{ cursor: editorMode === "clamps" ? (clampAddMode ? "crosshair" : "grab") : "default" }}
+                                style={{
+                                  cursor: editorMode === "clamps"
+                                    ? clampAddMode
+                                      ? "crosshair"
+                                      : dragBlocked
+                                        ? "not-allowed"
+                                        : "grab"
+                                    : "default",
+                                }}
                                 onPointerDown={(e) => {
                                   if (editorMode !== "clamps" || clampAddMode || !setSettings || e.button !== 0) return;
                                   e.stopPropagation();
                                   e.currentTarget.setPointerCapture?.(e.pointerId);
                                   holeDragRef.current = { idx, pointerId: e.pointerId };
-                                  setHoleDragPreview({ idx, x: h.x, y: h.y });
+                                  setHoleDragPreview({ idx, x: h.x, y: h.y, check: validateClampPoint(activeEntry, h.x, h.y) });
                                 }}
                                 onPointerMove={(e) => {
                                   const d = holeDragRef.current;
                                   if (!d || d.idx !== idx || d.pointerId !== e.pointerId) return;
                                   e.stopPropagation();
                                   const nextPt = clientToCanon(e.currentTarget.ownerSVGElement, activeEntry, e.clientX, e.clientY);
-                                  if (nextPt) setHoleDragPreview({ idx, x: nextPt.x, y: nextPt.y });
+                                  if (nextPt) {
+                                    setHoleDragPreview({ idx, x: nextPt.x, y: nextPt.y, check: validateClampPoint(activeEntry, nextPt.x, nextPt.y) });
+                                  }
                                 }}
                                 onPointerUp={(e) => {
                                   const d = holeDragRef.current;
@@ -1574,6 +1725,11 @@ export function ClampHolesTab({
                                   holeDragRef.current = null;
                                   setHoleDragPreview(null);
                                   if (nextPt) {
+                                    const check = validateClampPoint(activeEntry, nextPt.x, nextPt.y);
+                                    if (!check.ok) {
+                                      showNotice(`${check.message ?? "Blocked clamp-hole location"} — reverted.`, "err");
+                                      return;
+                                    }
                                     const base = activeEntry.holes.map((ch) => ({
                                       x: ch.x,
                                       y: ch.y,
@@ -1604,12 +1760,19 @@ export function ClampHolesTab({
                                   cy={pt.y}
                                   r={outerR}
                                   fill={col}
-                                  fillOpacity={isWarn ? 0.25 : 0.14}
+                                  fillOpacity={dragBlocked || isWarn ? 0.28 : 0.14}
                                   stroke={col}
-                                  strokeWidth={2.5}
+                                  strokeWidth={dragBlocked ? 3.5 : 2.5}
                                   strokeDasharray="4 3"
                                 />
-                                <circle cx={pt.x} cy={pt.y} r={innerR} fill={col} />
+                                {dragBlocked ? (
+                                  <g stroke="#ef4444" strokeWidth={3} strokeLinecap="round" pointerEvents="none">
+                                    <line x1={pt.x - 7} y1={pt.y - 7} x2={pt.x + 7} y2={pt.y + 7} />
+                                    <line x1={pt.x + 7} y1={pt.y - 7} x2={pt.x - 7} y2={pt.y + 7} />
+                                  </g>
+                                ) : (
+                                  <circle cx={pt.x} cy={pt.y} r={innerR} fill={col} />
+                                )}
                                 <text
                                   x={pt.x + outerR + 6}
                                   y={pt.y + 4}
@@ -1624,6 +1787,57 @@ export function ClampHolesTab({
                               </g>
                             );
                           })}
+                          {/* Live Add-Hole Hover Preview Ring */}
+                          {editorMode === "clamps" && clampAddMode && holeHoverPreview && !holeDragPreview && (() => {
+                            const pt = mirrorPoint(holeHoverPreview.x, holeHoverPreview.y, SW, SH, settings.nestFrom);
+                            const valid = holeHoverPreview.check.ok;
+                            const col = valid ? "#10b981" : "#ef4444";
+                            const outerR = Math.max(12, holeHoverPreview.check.requiredMm);
+                            return (
+                              <g pointerEvents="none">
+                                <circle
+                                  cx={pt.x}
+                                  cy={pt.y}
+                                  r={outerR}
+                                  fill={col}
+                                  fillOpacity={valid ? 0.16 : 0.22}
+                                  stroke={col}
+                                  strokeWidth={2.5}
+                                  strokeDasharray={valid ? undefined : "6 4"}
+                                />
+                                {valid ? (
+                                  <circle cx={pt.x} cy={pt.y} r={3.5} fill={col} />
+                                ) : (
+                                  <g stroke="#ef4444" strokeWidth={3} strokeLinecap="round">
+                                    <line x1={pt.x - 6} y1={pt.y - 6} x2={pt.x + 6} y2={pt.y + 6} />
+                                    <line x1={pt.x + 6} y1={pt.y - 6} x2={pt.x - 6} y2={pt.y + 6} />
+                                  </g>
+                                )}
+                                {!valid && holeHoverPreview.check.message && (
+                                  <g>
+                                    <rect
+                                      x={pt.x + outerR + 8}
+                                      y={pt.y - 12}
+                                      width={Math.max(96, holeHoverPreview.check.message.length * 7.5 + 16)}
+                                      height={22}
+                                      rx={4}
+                                      fill="#ef4444"
+                                    />
+                                    <text
+                                      x={pt.x + outerR + 16}
+                                      y={pt.y + 3}
+                                      fill="#ffffff"
+                                      fontSize={12}
+                                      fontWeight="700"
+                                      fontFamily="JetBrains Mono, monospace"
+                                    >
+                                      {holeHoverPreview.check.message}
+                                    </text>
+                                  </g>
+                                )}
+                              </g>
+                            );
+                          })()}
                         </g>
                       </svg>
                     </div>
@@ -1710,15 +1924,17 @@ export function ClampHolesTab({
                     <span aria-hidden="true" className="text-ink-400">·</span>
                     <span
                       className={
-                        activeAudit && (activeAudit.collidingIndices.size > 0 || activeAudit.outOfBoundsIndices.size > 0)
-                          ? "text-amber-700 dark:text-amber-300 font-semibold"
-                          : "text-emerald-700 dark:text-emerald-300"
+                        activeAudit && activeAudit.outOfBoundsIndices.size > 0
+                          ? "text-red-700 dark:text-red-400 font-semibold"
+                          : activeAudit && activeAudit.collidingIndices.size > 0
+                            ? "text-amber-700 dark:text-amber-300 font-semibold"
+                            : "text-emerald-700 dark:text-emerald-300"
                       }
                     >
-                      {activeAudit && activeAudit.collidingIndices.size > 0
-                        ? `${activeAudit.collidingIndices.size} overlap`
-                        : activeAudit && activeAudit.outOfBoundsIndices.size > 0
-                          ? `${activeAudit.outOfBoundsIndices.size} out of bounds`
+                      {activeAudit && activeAudit.outOfBoundsIndices.size > 0
+                        ? `${activeAudit.outOfBoundsIndices.size} outside sheet — return inside before CNC export`
+                        : activeAudit && activeAudit.collidingIndices.size > 0
+                          ? `${activeAudit.collidingIndices.size} overlap`
                           : `Clearance ≥${activeGapMm.toFixed(2)}mm OK`}
                     </span>
                   </div>
@@ -1733,6 +1949,25 @@ export function ClampHolesTab({
         )}
 
         {/* COLLAPSIBLE UNPLACED PARTS TRAY */}
+        {!trayOpen && editorMode === "move" && (
+          <button
+            type="button"
+            onClick={() => setTrayOpen(true)}
+            aria-label={`Unfold Unplaced Parts (${unplacedItems.length})`}
+            title={`Unfold Unplaced Parts (${unplacedItems.length})`}
+            className={`w-9 shrink-0 flex flex-col items-center justify-center gap-2 border-l border-slate-200 dark:border-white/10 cursor-pointer transition-colors ${
+              unplacedItems.length > 0
+                ? "bg-amber-50/90 text-amber-800 hover:bg-amber-100 dark:bg-amber-950/40 dark:text-amber-200 dark:hover:bg-amber-950/60"
+                : "bg-white text-ink-300 hover:bg-slate-50 hover:text-ink-100 dark:bg-[#0a0f18] dark:hover:bg-white/[0.05]"
+            }`}
+          >
+            <ChevronLeft size={14} className="shrink-0" />
+            <Inbox size={13} className="shrink-0" />
+            <span className="text-[11px] font-semibold whitespace-nowrap tracking-wide [writing-mode:vertical-rl] rotate-180">
+              Unplaced ({unplacedItems.length})
+            </span>
+          </button>
+        )}
         {trayOpen && (
           <aside className="w-72 shrink-0 flex flex-col border-l border-slate-200 dark:border-white/10 bg-white dark:bg-[#0a0f18]">
             <div className="shrink-0 flex items-center justify-between gap-2 border-b border-slate-200 dark:border-white/10 px-3 py-2">
@@ -1742,15 +1977,26 @@ export function ClampHolesTab({
                   Unplaced Parts <span className="font-mono tabular-nums text-ink-400">({unplacedItems.length})</span>
                 </h2>
               </div>
-              {unplacedItems.length > 0 && canEditParts && (
+              <div className="flex items-center gap-1.5 shrink-0">
+                {unplacedItems.length > 0 && canEditParts && (
+                  <button
+                    type="button"
+                    onClick={handleRestoreAllUnplaced}
+                    className="text-[11px] font-medium text-sky-700 dark:text-sky-300 hover:underline whitespace-nowrap cursor-pointer"
+                  >
+                    Restore All
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={handleRestoreAllUnplaced}
-                  className="text-[11px] font-medium text-sky-700 dark:text-sky-300 hover:underline whitespace-nowrap cursor-pointer"
+                  onClick={() => setTrayOpen(false)}
+                  aria-label="Fold Unplaced Parts tray"
+                  title="Fold Unplaced Parts tray"
+                  className="inline-flex h-6 w-6 items-center justify-center rounded-[4px] border border-slate-200 dark:border-white/10 text-ink-300 hover:bg-slate-100 hover:text-ink-100 dark:hover:bg-white/[0.08] cursor-pointer transition-colors"
                 >
-                  Restore All
+                  <ChevronRight size={14} />
                 </button>
-              )}
+              </div>
             </div>
             <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-slate-100 dark:divide-white/[0.06]">
               {unplacedItems.length === 0 ? (

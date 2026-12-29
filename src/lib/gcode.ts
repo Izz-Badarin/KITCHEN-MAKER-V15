@@ -839,6 +839,175 @@ export function measureMinClampCenterOffset(
   return best;
 }
 
+export interface ClampHolePlacementValidation {
+  ok: boolean;
+  reason?: "edge" | "on-part" | "bit-margin" | "between-parts";
+  message?: string;
+  minClearanceMm: number;
+  requiredMm: number;
+}
+
+function pointInPolygon2D(px: number, py: number, poly: [number, number][]): boolean {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const xi = poly[i][0], yi = poly[i][1];
+    const xj = poly[j][0], yj = poly[j][1];
+    const intersect = (yi > py) !== (yj > py) && px < ((xj - xi) * (py - yi)) / (yj - yi + 1e-12) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+function pointToSegmentDist2D(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
+  const vx = bx - ax;
+  const vy = by - ay;
+  const lenSq = vx * vx + vy * vy;
+  if (lenSq <= 1e-12) return Math.hypot(px - ax, py - ay);
+  const t = Math.max(0, Math.min(1, ((px - ax) * vx + (py - ay) * vy) / lenSq));
+  return Math.hypot(px - (ax + t * vx), py - (ay + t * vy));
+}
+
+function signedDistanceToPlacedPart(
+  placed: PlacedPart,
+  margin: number,
+  x: number,
+  y: number,
+): number {
+  if (isNonRectPolygonPart(placed.part)) {
+    const localPoly = placedPolyPoints(placed);
+    if (localPoly.length >= 3) {
+      const worldPoly: [number, number][] = localPoly.map(([lx, ly]) => [lx + margin, ly + margin]);
+      if (pointInPolygon2D(x, y, worldPoly)) return -1;
+      let minD = Number.POSITIVE_INFINITY;
+      for (let i = 0; i < worldPoly.length; i++) {
+        const a = worldPoly[i];
+        const b = worldPoly[(i + 1) % worldPoly.length];
+        const d = pointToSegmentDist2D(x, y, a[0], a[1], b[0], b[1]);
+        if (d < minD) minD = d;
+      }
+      return minD;
+    }
+  }
+  const pLeft = placed.x + margin;
+  const pRight = pLeft + placed.w;
+  const pBottom = placed.y + margin;
+  const pTop = pBottom + placed.h;
+  if (x >= pLeft && x <= pRight && y >= pBottom && y <= pTop) return -1;
+  const dx = Math.max(pLeft - x, 0, x - pRight);
+  const dy = Math.max(pBottom - y, 0, y - pTop);
+  return Math.hypot(dx, dy);
+}
+
+/**
+ * Shared safe center-to-part clearance threshold (mm) for manual clamp-hole placement.
+ * Guarantees at least 12.5mm center offset AND clears the active router bit travel path + pilot radius + 2mm safety margin.
+ * Any narrow gap between adjacent parts smaller than `2 * safeOffset` (i.e. < 25mm) is automatically blocked.
+ */
+export function clampHoleSafePartOffsetMm(
+  activeCutBitDiameterMm = 6,
+  pilotDiameterMm = IZZAT_T5_DRILL_DIAMETER_MM,
+): number {
+  const cutDia = Number.isFinite(activeCutBitDiameterMm) && activeCutBitDiameterMm > 0 ? activeCutBitDiameterMm : 6;
+  const pilotR = Number.isFinite(pilotDiameterMm) && pilotDiameterMm > 0 ? pilotDiameterMm / 2 : IZZAT_T5_DRILL_DIAMETER_MM / 2;
+  return Math.max(QARNAWI_CLAMP_MIN_CENTER_OFFSET, cutDia + pilotR + 2);
+}
+
+/**
+ * Hard-validates a candidate manual clamp-hole coordinate `(x, y)` in canonical sheet space `[0..sheetW] × [0..sheetH]`.
+ * Blocks placement on the sheet outer edge, inside rectangular or polygon parts, inside the router-bit cut path,
+ * and inside narrow margins/gaps between adjacent parts.
+ */
+export function validateManualClampHolePlacement(
+  sheet: Sheet,
+  margin: number,
+  x: number,
+  y: number,
+  options?: {
+    activeCutBitDiameterMm?: number;
+    pilotDiameterMm?: number;
+    markerDiameterMm?: number;
+    edgeClearanceMm?: number;
+  },
+): ClampHolePlacementValidation {
+  const markerDia = options?.markerDiameterMm ?? ATC_CLAMP_HOLE_DIAMETER;
+  const markerRadius = markerDia / 2;
+  const edgeClearance = options?.edgeClearanceMm ?? CNC_CLAMP_HOLE_EDGE_CLEARANCE;
+  const edgeSafe = markerRadius + edgeClearance;
+  const safeOffset = clampHoleSafePartOffsetMm(options?.activeCutBitDiameterMm, options?.pilotDiameterMm);
+
+  if (!Number.isFinite(x) || !Number.isFinite(y)) {
+    return {
+      ok: false,
+      reason: "edge",
+      message: "Invalid hole coordinates",
+      minClearanceMm: 0,
+      requiredMm: edgeSafe,
+    };
+  }
+
+  const edgeDist = Math.min(x, sheet.sheetW - x, y, sheet.sheetH - y);
+  if (edgeDist < edgeSafe - 1e-4) {
+    return {
+      ok: false,
+      reason: "edge",
+      message: "Too close to sheet edge",
+      minClearanceMm: Math.max(0, Math.round(edgeDist * 10) / 10),
+      requiredMm: edgeSafe,
+    };
+  }
+
+  let closest = Number.POSITIVE_INFINITY;
+  let secondClosest = Number.POSITIVE_INFINITY;
+  let closestPartName = "";
+
+  for (const placed of sheet.placed) {
+    const d = signedDistanceToPlacedPart(placed, margin, x, y);
+    if (d <= 0) {
+      return {
+        ok: false,
+        reason: "on-part",
+        message: "On part",
+        minClearanceMm: 0,
+        requiredMm: safeOffset,
+      };
+    }
+    if (d < closest) {
+      secondClosest = closest;
+      closest = d;
+      closestPartName = placed.part.name;
+    } else if (d < secondClosest) {
+      secondClosest = d;
+    }
+  }
+
+  if (closest < safeOffset - 1e-4) {
+    const rounded = Math.max(0, Math.round(closest * 10) / 10);
+    if (secondClosest < safeOffset - 1e-4) {
+      return {
+        ok: false,
+        reason: "between-parts",
+        message: "Inside bit margin between parts",
+        minClearanceMm: rounded,
+        requiredMm: safeOffset,
+      };
+    }
+    return {
+      ok: false,
+      reason: "bit-margin",
+      message: closestPartName ? `Too close to "${closestPartName}"` : "Inside router bit path",
+      minClearanceMm: rounded,
+      requiredMm: safeOffset,
+    };
+  }
+
+  return {
+    ok: true,
+    minClearanceMm: Number.isFinite(closest) ? Math.round(closest * 10) / 10 : Number.POSITIVE_INFINITY,
+    requiredMm: safeOffset,
+  };
+}
+
+
 function placeQarnawiSideClampHoles(
   sheet: Sheet,
   t2ToolNumber: number,

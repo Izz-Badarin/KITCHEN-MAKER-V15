@@ -6,7 +6,13 @@ import { HOLE_COLOR, MATERIAL_LABEL } from "../types";
 import { allProjectPartsMerged, partToggleId, type CutListOverrides, type GrainOverrides, type RotationOverrides, type SizeOverrides, type SkipNestOverrides } from "../lib/model";
 import { gapForCutBit, partMatName, plyMaterialById, uid } from "../lib/defaults";
 import { isQarnawiProfile, qarnawiClampPilotDepthForMaterial, resolveJobTooling } from "../lib/atcTools";
-import { cncSheetPartOrder, resolveQarnawiSheetClampHoles } from "../lib/gcode";
+import {
+  clampPilotDiameterForProfile,
+  cncSheetPartOrder,
+  resolveQarnawiSheetClampHoles,
+  validateManualClampHolePlacement,
+  type ClampHolePlacementValidation,
+} from "../lib/gcode";
 import { emitToast } from "../lib/toast";
 import { buildMergeSpareToeKicksUpdate, buildMovePartToSheetUpdate, buildSwapPlacementUpdate, consumeSavedRemnant, DEFAULT_REMNANT_MIN_H, DEFAULT_REMNANT_MIN_W, filterSavedRemnants, findSwapCandidate, mergeDetectedRemnants, remnantLabelsHtml, remnantQtyOf } from "../lib/workshopSpeed";
 import { NEST_ORIGIN_EDGE_CLEARANCE, NEST_OTHER_EDGE_CLEARANCE, NEST_SHIFT_HEADROOM_MM, applyManualPlacementsToGroups, applyManualSheetCutBit, auditSheetPlacementsDetailed, autoSpaceSheetPlacements, canonicalNestableParts, compareNestGroups, computeSafeWholeSheetShift, computeSheetShiftSlack, effectiveMaxSheets, effectiveRotDeg, evaluateSheetPlacements, filterNestGroupsByMaterial, formatSheetBitReason, isCncPlacementLocked, isNonRectPolygonPart, isSpareToeKickFillEnabled, isSpareToeKickPart, offsetPolygonOutward, planLargestPartBottomLeft, resolveSheetCutParams, resolveSheetTargetSpacing, resolveSpareToeKickWidthMm, roundMm2, runNesting, nestingPartKey, nestingPartsSig, nestingSettingsSig, nestingMaterialGroupKey, nestingMaterialSortRank, partColor, placedDisplayOutline, placedFeaturePoint, grainAxisOnSheet, primeNestCache, solveManualMoveWithPush, verifyNestConservation, weightedGroupsAvgUtil, type NestGroup, type NestRunProgress, type PlacedPart, type PushedNeighborMove, type RotDeg, type Sheet } from "../lib/nesting";
@@ -5177,9 +5183,22 @@ const SheetView = memo(function SheetView({
   };
   const clampLockedParts = Boolean(qarnawiClampActive && effectiveEditHoles && onUpdateManualClampHoles);
   const clampDragRef = useRef<{ idx: number; pointerId: number; startX: number; startY: number } | null>(null);
-  const [clampDragPreview, setClampDragPreview] = useState<{ idx: number; x: number; y: number } | null>(null);
+  const [clampDragPreview, setClampDragPreview] = useState<{
+    idx: number;
+    x: number;
+    y: number;
+    check: ClampHolePlacementValidation;
+  } | null>(null);
+  const [clampHoverPreview, setClampHoverPreview] = useState<{
+    x: number;
+    y: number;
+    check: ClampHolePlacementValidation;
+  } | null>(null);
   useEffect(() => {
-    if (!zoomOpen) setClampAddMode(false);
+    if (!zoomOpen) {
+      setClampAddMode(false);
+      setClampHoverPreview(null);
+    }
   }, [zoomOpen, clampKey]);
   const qarnawiClampHoles = useMemo(() => {
     if (!isQarnawiProfile(activeMachineProfile)) return [];
@@ -5196,6 +5215,14 @@ const SheetView = memo(function SheetView({
       { autoEnabled: Boolean(S.qarnawiBottomClampHolesEnabled) },
     );
   }, [S.qarnawiBottomClampHolesEnabled, activeMachineProfile, liveCanonicalSheet, SW, SH, S.sheetMargin, cutParams.gapMm, manualClampHolesList]);
+  const validateClampPointOnSheet = (x: number, y: number): ClampHolePlacementValidation => {
+    const margin = Math.max(0, S.sheetMargin ?? 0);
+    const sheetForClamp: Sheet = { ...liveCanonicalSheet, sheetW: SW, sheetH: SH };
+    return validateManualClampHolePlacement(sheetForClamp, margin, x, y, {
+      activeCutBitDiameterMm: cutParams.bitMm,
+      pilotDiameterMm: clampPilotDiameterForProfile(activeMachineProfile),
+    });
+  };
   const clientToCanonClampPoint = (targetSvg: SVGSVGElement | null, clientX: number, clientY: number): { x: number; y: number } | null => {
     const svg = targetSvg ?? sheetSvgRef.current;
     if (!svg) return null;
@@ -5205,8 +5232,8 @@ const SheetView = memo(function SheetView({
     pt.x = clientX;
     pt.y = clientY;
     const svgPt = pt.matrixTransform(ctm.inverse());
-    const dispX = Math.max(2, Math.min(SW - 2, svgPt.x - m));
-    const dispY = Math.max(2, Math.min(SH - 2, svgPt.y - m));
+    const dispX = svgPt.x - m;
+    const dispY = svgPt.y - m;
     const cx = S.nestFrom.includes("right") ? SW - dispX : dispX;
     const cy = S.nestFrom.includes("bottom") ? SH - dispY : dispY;
     return { x: roundMm2(cx), y: roundMm2(cy) };
@@ -5218,6 +5245,11 @@ const SheetView = memo(function SheetView({
     if (!clampAddMode || !onUpdateManualClampHoles || !qarnawiClampActive) return;
     const pt = clientToCanonClampPoint(e.currentTarget, e.clientX, e.clientY);
     if (!pt) return;
+    const check = validateClampPointOnSheet(pt.x, pt.y);
+    if (!check.ok) {
+      emitToast(check.message ?? "Blocked clamp-hole location.", "err");
+      return;
+    }
     const base = qarnawiClampHoles.map((ch) => ({
       x: ch.x,
       y: ch.y,
@@ -5602,6 +5634,12 @@ const SheetView = memo(function SheetView({
   };
 
   const handleSvgPointerMove = (event: React.PointerEvent<SVGSVGElement>) => {
+    if (clampAddMode && qarnawiClampActive && !clampDragRef.current) {
+      const pt = clientToCanonClampPoint(event.currentTarget, event.clientX, event.clientY);
+      if (pt) {
+        setClampHoverPreview({ x: pt.x, y: pt.y, check: validateClampPointOnSheet(pt.x, pt.y) });
+      }
+    }
     if (!marqueeRef.current && !dragStateRef.current) return;
     pendingMoveRef.current = {
       pointerId: event.pointerId,
@@ -5784,7 +5822,7 @@ const SheetView = memo(function SheetView({
           </g>
         ))}
         {/* sheet board outline only */}
-        <rect x={m} y={m} width={SW} height={SH} fill="none" stroke={hasOutsideParts ? "#d97706" : isDark ? "#3d5878" : "#475569"} strokeWidth={hasOutsideParts ? "2.4" : "1.6"} strokeDasharray={hasOutsideParts ? "10 5" : undefined} pointerEvents="none" />
+        <rect x={m} y={m} width={SW} height={SH} fill="none" stroke={hasOutsideParts || outsideCount > 0 ? "#ef4444" : isDark ? "#3d5878" : "#475569"} strokeWidth={hasOutsideParts || outsideCount > 0 ? "3" : "1.6"} strokeDasharray={hasOutsideParts || outsideCount > 0 ? "10 6" : undefined} pointerEvents="none" />
         {/* offcuts — click any dashed remnant to quick-save into Offcut Stock Library */}
         {offcuts.map((o, i) => {
           const rx = m + S.sheetMargin + o.x;
@@ -5910,7 +5948,7 @@ const SheetView = memo(function SheetView({
             : isGroupSelectedPart
               ? "rgba(2,132,199,0.30)"
               : isErrorPart
-                ? "rgba(239,68,68,0.24)"
+                ? "rgba(239,68,68,0.28)"
                 : isTightMarginPart
                   ? isDark ? "rgba(245,158,11,0.22)" : "rgba(245,158,11,0.18)"
                   : isPushedPreview
@@ -6297,12 +6335,20 @@ const SheetView = memo(function SheetView({
                       pointerEvents="none"
                     />
                   )}
-                  <polygon points={pts.map(([px, py]) => `${cx + px},${cy + py}`).join(" ")} fill={fillColor} stroke={strokeColor} strokeWidth={strokeW} strokeDasharray={isSpareKick && !isErrorPart && !isSelectedPart ? "8 4" : undefined} />
+                  <polygon points={pts.map(([px, py]) => `${cx + px},${cy + py}`).join(" ")} fill={fillColor} stroke={strokeColor} strokeWidth={strokeW} strokeDasharray={isErrorPart && outOfBoundsIndices.has(i) ? "10 6" : isSpareKick && !isErrorPart && !isSelectedPart ? "8 4" : undefined} />
                 </>
               ) : (
-                <rect x={cx} y={cy} width={pp.w} height={pp.h} fill={fillColor} stroke={strokeColor} strokeWidth={strokeW} strokeDasharray={isSpareKick && !isErrorPart && !isSelectedPart ? "8 4" : undefined}>
+                <rect x={cx} y={cy} width={pp.w} height={pp.h} fill={fillColor} stroke={strokeColor} strokeWidth={strokeW} strokeDasharray={isErrorPart && outOfBoundsIndices.has(i) ? "10 6" : isSpareKick && !isErrorPart && !isSelectedPart ? "8 4" : undefined}>
                   {isSpareKick && !isFrozen && <title>{`${pp.part.name} — Hold Left Shift + Click to multi-select extra kicks for bulk delete`}</title>}
                 </rect>
+              )}
+              {outOfBoundsIndices.has(i) && (
+                <g pointerEvents="none">
+                  <rect x={cx + pp.w / 2 - 26} y={cy - 24} width={52} height={20} rx={4} fill="#ef4444" />
+                  <text x={cx + pp.w / 2} y={cy - 10} fill="#ffffff" fontSize="12" fontWeight="800" textAnchor="middle">
+                    OUT
+                  </text>
+                </g>
               )}
               {isSpareMultiSelected && (
                 <g pointerEvents="none">
@@ -6662,27 +6708,33 @@ const SheetView = memo(function SheetView({
                 const { hx, hy } = dispPoints[idx];
                 const outerR = (h.markerDiameter ?? 10) / 2;
                 const innerR = Math.max(1.5, h.diameter / 2);
+                const isHoleDragging = clampDragPreview?.idx === idx;
+                const dragBlocked = isHoleDragging && !clampDragPreview!.check.ok;
                 const holeWarn = h.warnCloseMm !== undefined;
-                const strokeCol = holeWarn
-                  ? (isDark ? "#fb7185" : "#e11d48")
-                  : (isDark ? "#fbbf24" : "#b45309");
+                const strokeCol = dragBlocked
+                  ? "#ef4444"
+                  : holeWarn
+                    ? (isDark ? "#fb7185" : "#e11d48")
+                    : (isDark ? "#fbbf24" : "#b45309");
                 return (
                   <g
                     key={`qclamp-${idx}`}
-                    style={{ cursor: onUpdateManualClampHoles ? "grab" : "default" }}
+                    style={{ cursor: onUpdateManualClampHoles ? (dragBlocked ? "not-allowed" : "grab") : "default" }}
                     onPointerDown={(e) => {
                       if (!onUpdateManualClampHoles || e.button !== 0 || clampAddMode) return;
                       e.stopPropagation();
                       e.currentTarget.setPointerCapture?.(e.pointerId);
                       clampDragRef.current = { idx, pointerId: e.pointerId, startX: h.x, startY: h.y };
-                      setClampDragPreview({ idx, x: h.x, y: h.y });
+                      setClampDragPreview({ idx, x: h.x, y: h.y, check: validateClampPointOnSheet(h.x, h.y) });
                     }}
                     onPointerMove={(e) => {
                       const d = clampDragRef.current;
                       if (!d || d.idx !== idx || d.pointerId !== e.pointerId) return;
                       e.stopPropagation();
                       const pt = clientToCanonClampPoint(e.currentTarget.ownerSVGElement, e.clientX, e.clientY);
-                      if (pt) setClampDragPreview({ idx, x: pt.x, y: pt.y });
+                      if (pt) {
+                        setClampDragPreview({ idx, x: pt.x, y: pt.y, check: validateClampPointOnSheet(pt.x, pt.y) });
+                      }
                     }}
                     onPointerUp={(e) => {
                       const d = clampDragRef.current;
@@ -6693,6 +6745,11 @@ const SheetView = memo(function SheetView({
                       clampDragRef.current = null;
                       setClampDragPreview(null);
                       if (pt) {
+                        const check = validateClampPointOnSheet(pt.x, pt.y);
+                        if (!check.ok) {
+                          emitToast(`${check.message ?? "Blocked clamp-hole location"} — reverted.`, "err");
+                          return;
+                        }
                         const base = qarnawiClampHoles.map((ch) => ({
                           x: ch.x,
                           y: ch.y,
@@ -6720,12 +6777,19 @@ const SheetView = memo(function SheetView({
                       cx={hx}
                       cy={hy}
                       r={outerR}
-                      fill={holeWarn ? "rgba(225,29,72,0.16)" : (isDark ? "rgba(251,191,36,0.12)" : "rgba(180,83,9,0.10)")}
+                      fill={dragBlocked ? "rgba(239,68,68,0.26)" : holeWarn ? "rgba(225,29,72,0.16)" : (isDark ? "rgba(251,191,36,0.12)" : "rgba(180,83,9,0.10)")}
                       stroke={strokeCol}
-                      strokeWidth="1.6"
+                      strokeWidth={dragBlocked ? "2.6" : "1.6"}
                       strokeDasharray="3 2"
                     />
-                    <circle cx={hx} cy={hy} r={innerR} fill={strokeCol} />
+                    {dragBlocked ? (
+                      <g stroke="#ef4444" strokeWidth="2.4" strokeLinecap="round" pointerEvents="none">
+                        <line x1={hx - 6} y1={hy - 6} x2={hx + 6} y2={hy + 6} />
+                        <line x1={hx + 6} y1={hy - 6} x2={hx - 6} y2={hy + 6} />
+                      </g>
+                    ) : (
+                      <circle cx={hx} cy={hy} r={innerR} fill={strokeCol} />
+                    )}
                   </g>
                 );
               })}
@@ -6741,6 +6805,58 @@ const SheetView = memo(function SheetView({
               >
                 {`CLAMP ×${effectiveHoles.length} · ${sideLabel} · Ø4×${depthMm}mm ${hasWarn ? "⚠ <12.5mm ctr" : "(≥12.5mm ctr)"}`}
               </text>
+            </g>
+          );
+        })()}
+        {qarnawiClampActive && clampAddMode && clampHoverPreview && !clampDragPreview && (() => {
+          const dispX = S.nestFrom.includes("right") ? SW - clampHoverPreview.x : clampHoverPreview.x;
+          const dispY = S.nestFrom.includes("bottom") ? SH - clampHoverPreview.y : clampHoverPreview.y;
+          const hx = m + dispX;
+          const hy = m + dispY;
+          const valid = clampHoverPreview.check.ok;
+          const col = valid ? "#10b981" : "#ef4444";
+          const outerR = Math.max(12, clampHoverPreview.check.requiredMm);
+          return (
+            <g data-qarnawi-clamp-preview="true" pointerEvents="none">
+              <circle
+                cx={hx}
+                cy={hy}
+                r={outerR}
+                fill={col}
+                fillOpacity={valid ? 0.16 : 0.22}
+                stroke={col}
+                strokeWidth="2.2"
+                strokeDasharray={valid ? undefined : "6 4"}
+              />
+              {valid ? (
+                <circle cx={hx} cy={hy} r="3.5" fill={col} />
+              ) : (
+                <g stroke="#ef4444" strokeWidth="2.6" strokeLinecap="round">
+                  <line x1={hx - 6} y1={hy - 6} x2={hx + 6} y2={hy + 6} />
+                  <line x1={hx + 6} y1={hy - 6} x2={hx - 6} y2={hy + 6} />
+                </g>
+              )}
+              {!valid && clampHoverPreview.check.message && (
+                <g>
+                  <rect
+                    x={hx + outerR + 8}
+                    y={hy - 12}
+                    width={Math.max(96, clampHoverPreview.check.message.length * 7.5 + 16)}
+                    height={22}
+                    rx={4}
+                    fill="#ef4444"
+                  />
+                  <text
+                    x={hx + outerR + 16}
+                    y={hy + 3}
+                    fill="#ffffff"
+                    fontSize="12"
+                    fontWeight="700"
+                  >
+                    {clampHoverPreview.check.message}
+                  </text>
+                </g>
+              )}
             </g>
           );
         })()}
@@ -6957,9 +7073,9 @@ const SheetView = memo(function SheetView({
             {sheetHasWarning && (
               <span className="rounded-[4px] border border-red-500/50 bg-red-600 px-2 py-0.5 text-[10px] font-semibold text-white">
                 {outsideCount > 0 && collidingIndices.size > 0
-                  ? `${outsideCount} Outside · Collision`
+                  ? `${outsideCount} outside sheet — return inside before CNC export · Collision`
                   : outsideCount > 0
-                    ? `${outsideCount} Outside Sheet`
+                    ? `${outsideCount} outside sheet — return inside before CNC export`
                     : "Collision / Margin"}
               </span>
             )}
@@ -7460,6 +7576,9 @@ const SheetView = memo(function SheetView({
           onClick={handleAddClampHoleAtEvent}
           onPointerMove={handleSvgPointerMove}
           onPointerUp={handleSvgPointerUp}
+          onPointerLeave={() => {
+            if (clampHoverPreview) setClampHoverPreview(null);
+          }}
           onPointerCancel={() => {
             cancelPendingDragRaf();
             dragStateRef.current = null;
@@ -7944,6 +8063,9 @@ const SheetView = memo(function SheetView({
                     onClick={handleAddClampHoleAtEvent}
                     onPointerMove={handleSvgPointerMove}
                     onPointerUp={handleSvgPointerUp}
+                    onPointerLeave={() => {
+                      if (clampHoverPreview) setClampHoverPreview(null);
+                    }}
                     onPointerCancel={() => {
                       dragStateRef.current = null;
                       marqueeRef.current = null;

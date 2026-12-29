@@ -4251,6 +4251,152 @@ function pickBetterGroup(g: NestGroup, alt: NestGroup): NestGroup {
   return betterAlt ? alt : g;
 }
 
+/**
+ * Fits toe-kick items strictly into an already-locked cabinet-only `mainGroup`.
+ * Guarantees:
+ * - Output sheet count NEVER exceeds `mainGroup.sheets.length` (e.g. 13 stays 13).
+ * - Output real minimum edge margin NEVER shrinks below `mainGroup`'s floor by more than 0.05 mm.
+ * - Any toe kick that cannot fit cleanly is returned in `deferredParts` (Skipped Toe Kicks).
+ */
+function attachToeKicksToLockedMainGroup(
+  mainGroup: NestGroup,
+  kickPlist: Part[],
+  mainPlist: Part[],
+  dims: { w: number; h: number },
+  S: Settings,
+  baseMargin: number,
+): NestGroup {
+  if (!kickPlist.length) return mainGroup;
+  const fallbackKickClr = S.partClearance || S.bitDiameter * 1.05;
+  const fallbackKickItems = orientItemsForSheet(
+    padItemsForSlideGroove(expand(kickPlist, S), fallbackKickClr),
+    dims,
+    S,
+  );
+  if (!mainGroup.sheets.length) {
+    return {
+      ...mainGroup,
+      deferredParts: [...(mainGroup.deferredParts ?? []), ...toDeferredParts(fallbackKickItems)],
+      kickCapSheetsSaved: Math.max(mainGroup.kickCapSheetsSaved ?? 0, 1),
+    };
+  }
+
+  const baseSheetCount = mainGroup.sheets.length;
+  const mainMinEdgeRaw = mainGroup.sheets.reduce((acc, s) => {
+    const m = measureSheetMinEdgeMarginMm(s, baseMargin);
+    return m !== null ? Math.min(acc, m) : acc;
+  }, Infinity);
+  const mainMinEdgeFloor = Number.isFinite(mainMinEdgeRaw) ? Math.max(0, mainMinEdgeRaw) : baseMargin;
+  const fitMargin = Math.max(0, Math.floor((mainMinEdgeFloor + 1e-6) * 100) / 100);
+  const fitBit = mainGroup.sheets.every((s) => s.recommendedCutBitMm === 6)
+    ? 6
+    : Math.min(Number(S.bitDiameter || 4), ...mainGroup.sheets.map((s) => s.recommendedCutBitMm ?? Number(S.bitDiameter || 4)));
+  const maxActiveGap = mainGroup.sheets.reduce((mx, s) => {
+    const g = s.effectiveGapMm ?? (fitBit === 6 ? SMART_BIT_6_GAP : (S.partClearance || S.bitDiameter * 1.05));
+    return Math.max(mx, g);
+  }, 0);
+  const fitClr = maxActiveGap > 0 ? maxActiveGap : (S.partClearance || S.bitDiameter * 1.05);
+  const Sfit: Settings = {
+    ...S,
+    sheetW: dims.w,
+    sheetH: dims.h,
+    sheetMargin: fitMargin,
+    bitDiameter: Number.isFinite(fitBit) && fitBit > 0 ? fitBit : S.bitDiameter,
+    partClearance: fitClr,
+  };
+
+  const mainOriented = orientItemsForSheet(padItemsForSlideGroove(expand(mainPlist, Sfit), fitClr), dims, Sfit);
+  const kickOriented = orientItemsForSheet(padItemsForSlideGroove(expand(kickPlist, Sfit), fitClr), dims, Sfit);
+  if (!kickOriented.length) return mainGroup;
+
+  const dir: Settings["nestDirection"] = mainGroup.clampAxis ?? "X";
+  const frameMain: NestGroup = {
+    ...mainGroup,
+    sheets: mainGroup.sheets.map((s) => ({
+      ...s,
+      placed: s.placed.map((p) => ({ ...p })),
+      offcuts: s.offcuts.map((o) => ({ ...o })),
+    })),
+  };
+  shiftGroupCoordinates(frameMain, baseMargin, fitMargin);
+  if (dir === "Y") untransposeGroup(frameMain);
+
+  const mainItemsFrame = dir === "Y" ? mainOriented.map((i) => ({ ...i, w: i.h, h: i.w })) : mainOriented;
+  const kickItemsFrame = dir === "Y" ? kickOriented.map((i) => ({ ...i, w: i.h, h: i.w })) : kickOriented;
+  const S2 = makeFrameSettings(Sfit, dims, dir);
+
+  // Match the cabinet-only group's effective edge-margin floor while fitting toe kicks
+  // so sheets packed below bitSafe / NEST_OTHER_EDGE_CLEARANCE (e.g. 4.1mm on a 6mm bit)
+  // are not widened back out (which breaks pocket-fit checks on locked cabinet sheets).
+  const fitBitSafe = Number.isFinite(fitBit) && fitBit > 0 ? Number((fitBit + 0.01).toFixed(2)) : 0;
+  const prevEdgeFloor = activeMinEdgeFloor;
+  let capped: ReturnType<typeof fitBestToeKicksIntoMainSheets> = null;
+  try {
+    activeMinEdgeFloor =
+      fitMargin < Math.max(NEST_OTHER_EDGE_CLEARANCE, fitBitSafe)
+        ? Math.max(NEST_MIN_EDGE_MARGIN_MM, fitMargin)
+        : null;
+    capped = fitBestToeKicksIntoMainSheets(
+      frameMain,
+      mainItemsFrame,
+      kickItemsFrame,
+      S2,
+      dir,
+      dims,
+      baseSheetCount,
+      Sfit,
+    );
+  } finally {
+    activeMinEdgeFloor = prevEdgeFloor;
+  }
+  if (!capped || capped.group.sheets.length > baseSheetCount) {
+    return {
+      ...mainGroup,
+      deferredParts: toDeferredParts(kickOriented),
+      kickCapSheetsSaved: 1,
+    };
+  }
+
+  shiftGroupCoordinates(capped.group, fitMargin, baseMargin);
+
+  // Hard invariant check: never accept a toe-kick fit that shrinks any sheet's edge margin below the cabinet floor.
+  for (const s of capped.group.sheets) {
+    const edge = measureSheetMinEdgeMarginMm(s, baseMargin);
+    if (edge !== null && edge < mainMinEdgeFloor - 0.05) {
+      return {
+        ...mainGroup,
+        deferredParts: toDeferredParts(kickOriented),
+        kickCapSheetsSaved: 1,
+      };
+    }
+  }
+
+  // Preserve cabinet-only margin fallback flags cleanly
+  const mainHadFallback = mainGroup.sheets.some((ms) => ms.minSheetMarginFallback);
+  if (!mainHadFallback) {
+    capped.group.sheets.forEach((s) => {
+      s.minSheetMarginFallback = undefined;
+    });
+  } else {
+    tagMinSheetFallbackSheets(capped.group, baseMargin);
+  }
+
+  if (capped.deferredCount > 0) {
+    const usableBase = usableSheetSize(dims.w, dims.h, S);
+    const allRealArea =
+      mainOriented.reduce((sum, it) => sum + it.w * it.h, 0) +
+      kickOriented.reduce((sum, it) => sum + it.w * it.h, 0);
+    const minExtra = Math.max(
+      1,
+      Math.ceil(allRealArea / Math.max(1, usableBase.width * usableBase.height) - 1e-6) - capped.group.sheets.length,
+    );
+    capped.group.kickCapSheetsSaved = minExtra;
+  } else {
+    capped.group.kickCapSheetsSaved = 0;
+  }
+  return capped.group;
+}
+
 export function nestParts(parts: Part[], S: Settings): NestGroup[] {
   if (parts.length > 0) {
     const cKey = nestCacheKey(parts, S);
@@ -4274,16 +4420,41 @@ export function nestParts(parts: Part[], S: Settings): NestGroup[] {
     const { offcutSheets } = prepackSavedOffcuts(rawItems, key, S, direction);
     const baseMargin = Math.max(0, Number(S.sheetMargin ?? NEST_OTHER_EDGE_CLEARANCE));
     const auto6mmEnabled = shouldAutoOptimize6mm(S);
+    const canCapKicks = S.kickInNesting !== false && S.kickFitExistingSheets !== false;
+    const mainPlist = canCapKicks ? plist.filter((p) => !isToeKickPart(p)) : plist;
+    const kickPlist = canCapKicks ? plist.filter((p) => isToeKickPart(p)) : [];
+    const useCabinetFirstKickCap = canCapKicks && mainPlist.length > 0 && kickPlist.length > 0 && offcutSheets.length === 0;
+    const activePlist = useCabinetFirstKickCap ? mainPlist : plist;
+    const activeRawItems = useCabinetFirstKickCap ? padItemsForSlideGroove(expand(activePlist, S), clr) : rawItems;
+
     let g: NestGroup;
-    if (auto6mmEnabled && offcutSheets.length === 0) {
+    if (canCapKicks && mainPlist.length === 0 && kickPlist.length > 0 && offcutSheets.length === 0) {
+      const [mat, thk, mid] = key.split("@");
+      g = {
+        key,
+        material: mat as PartMaterial,
+        matId: mid && mid !== "def" ? mid : null,
+        thickness: parseFloat(thk),
+        sheets: [],
+        partCount: 0,
+        totalArea: 0,
+        avgUtil: 0,
+        unplaced: 0,
+        unplacedParts: [],
+        deferredParts: toDeferredParts(orientedForStock),
+        kickCapSheetsSaved: 1,
+        strategy: "kick-skipped-no-main",
+        clampAxis: direction,
+      };
+    } else if (auto6mmEnabled && offcutSheets.length === 0) {
       const baseIsAuto6Margin = Math.abs(baseMargin - SMART_BIT_6_GAP) <= 0.15;
       const margin4 = baseIsAuto6Margin ? SMART_BIT_4_GAP : baseMargin;
       const prevMargin = Math.max(NEST_OTHER_EDGE_CLEARANCE, margin4);
       const newMargin = Math.max(SMART_BIT_6_GAP, prevMargin);
 
-      // Step 1: Nest with Ø4 mm (4.01mm gap), relaxing outer margin down to 2.5mm only if it saves a sheet.
+      // Step 1: Nest cabinet parts with Ø4 mm (4.01mm gap), relaxing outer margin down to 2.5mm only if it saves a sheet.
       const S4: Settings = { ...S, bitDiameter: 4, partClearance: SMART_BIT_4_GAP, sheetMargin: margin4 };
-      const items4 = padItemsForSlideGroove(expand(plist, S4), S4.partClearance || S4.bitDiameter * 1.05);
+      const items4 = padItemsForSlideGroove(expand(activePlist, S4), S4.partClearance || S4.bitDiameter * 1.05);
       let best4 = packGroupSyncCore(items4, key, dims, S4, []);
       if (Math.abs(margin4 - baseMargin) > 1e-6) {
         shiftGroupCoordinates(best4, margin4, baseMargin);
@@ -4294,25 +4465,28 @@ export function nestParts(parts: Part[], S: Settings): NestGroup[] {
         best4.sheets.length > 0 &&
         resolveActiveProfileCutTool(S, 6, best4.material, best4.thickness).valid;
 
-      // Step 2: Nest with Ø6 mm (6.01mm part gap), trying roomy margin first then relaxing down to 2.5mm only to match/beat best4.
+      // Step 2: Nest cabinet parts with Ø6 mm (6.01mm part gap), trying roomy margin first then relaxing down to 2.5mm only to match/beat best4.
       let best6: NestGroup | null = null;
       if (group6ToolValid && best4.sheets.length > 0) {
         const S6: Settings = { ...S, bitDiameter: 6, partClearance: SMART_BIT_6_GAP, sheetMargin: newMargin };
-        const items6 = padItemsForSlideGroove(expand(plist, S6), S6.partClearance || S6.bitDiameter * 1.05);
+        const items6 = padItemsForSlideGroove(expand(activePlist, S6), S6.partClearance || S6.bitDiameter * 1.05);
         const cand6 = packGroupSyncCore(items6, key, dims, S6, []);
         shiftGroupCoordinates(cand6, newMargin, baseMargin);
         best6 = cand6;
       }
 
       // Steps 3 & 4: Pick Ø6mm on tie/win (else Ø4mm), then try upgrading every remaining Ø4mm sheet one by one.
-      g = finalize46Selection(best4, best6, plist, key, dims, S, baseMargin, prevMargin, newMargin, group6ToolValid);
+      g = finalize46Selection(best4, best6, activePlist, key, dims, S, baseMargin, prevMargin, newMargin, group6ToolValid);
     } else {
-      g = packGroupSyncCore(rawItems, key, dims, S, offcutSheets);
+      g = packGroupSyncCore(activeRawItems, key, dims, S, offcutSheets);
       if (offcutSheets.length === 0) {
-        g = tryMinimizeSheetCountWithFloor(g, rawItems, key, dims, S, baseMargin);
+        g = tryMinimizeSheetCountWithFloor(g, activeRawItems, key, dims, S, baseMargin);
       }
     }
-    g = tryZeroMarginBackPairFallback(g, rawItems, key, dims, S, baseMargin);
+    g = tryZeroMarginBackPairFallback(g, activeRawItems, key, dims, S, baseMargin);
+    if (useCabinetFirstKickCap) {
+      g = attachToeKicksToLockedMainGroup(g, kickPlist, mainPlist, dims, S, baseMargin);
+    }
     optimizeGroupPolygonInterlock(g, S);
     g = fillQarnawiSpareToeKicks(g, S);
     g = applyMiterV90NestProtection(g, dims, S);
@@ -8457,18 +8631,52 @@ export async function runNesting(
     onProgress({ running: true, phase: `Optimizing ${key} …`, done, total, groups: [...groups] });
     await yield0();
 
+    const canCapKicks = S.kickInNesting !== false && S.kickFitExistingSheets !== false;
+    const mainPlist = canCapKicks ? plist.filter((p) => !isToeKickPart(p)) : plist;
+    const kickPlist = canCapKicks ? plist.filter((p) => isToeKickPart(p)) : [];
+    const dimsForKey = dimsForGroup(key, S);
+    const clrForKey = S.partClearance || S.bitDiameter * 1.05;
+    const rawItemsForKey = padItemsForSlideGroove(expand(plist, S), clrForKey);
+    const orientForKey = orientItemsForSheet(rawItemsForKey, dimsForKey, S);
+    const dirForKey = chooseNestDirection(orientForKey, dimsForKey, S);
+    const { offcutSheets: offcutsForKey } = prepackSavedOffcuts(rawItemsForKey, key, S, dirForKey);
+    const useCabinetFirstKickCap = canCapKicks && mainPlist.length > 0 && kickPlist.length > 0 && offcutsForKey.length === 0;
+    const activePlist = useCabinetFirstKickCap ? mainPlist : plist;
+
     let chosenPack: { group: NestGroup; rawItems: Item[]; offcutSheets: Sheet[] };
 
-    if (auto6mmEnabled) {
-      const dims = dimsForGroup(key, S);
+    if (canCapKicks && mainPlist.length === 0 && kickPlist.length > 0 && offcutsForKey.length === 0) {
+      const [mat, thk, mid] = key.split("@");
+      chosenPack = {
+        group: {
+          key,
+          material: mat as PartMaterial,
+          matId: mid && mid !== "def" ? mid : null,
+          thickness: parseFloat(thk),
+          sheets: [],
+          partCount: 0,
+          totalArea: 0,
+          avgUtil: 0,
+          unplaced: 0,
+          unplacedParts: [],
+          deferredParts: toDeferredParts(orientForKey),
+          kickCapSheetsSaved: 1,
+          strategy: "kick-skipped-no-main",
+          clampAxis: dirForKey,
+        },
+        rawItems: rawItemsForKey,
+        offcutSheets: [],
+      };
+    } else if (auto6mmEnabled) {
+      const dims = dimsForKey;
       const baseIsAuto6Margin = Math.abs(baseMargin - SMART_BIT_6_GAP) <= 0.15;
       const margin4 = baseIsAuto6Margin ? SMART_BIT_4_GAP : baseMargin;
       const prevMargin = Math.max(NEST_OTHER_EDGE_CLEARANCE, margin4);
       const newMargin = Math.max(SMART_BIT_6_GAP, prevMargin);
 
-      // Step 1: Nest with Ø4 mm (4.01mm gap), relaxing outer margin down to 2.5mm only when needed to minimize sheet count.
+      // Step 1: Nest cabinet parts with Ø4 mm (4.01mm gap), relaxing outer margin down to 2.5mm only when needed to minimize sheet count.
       const S4: Settings = { ...S, bitDiameter: 4, partClearance: SMART_BIT_4_GAP, sheetMargin: margin4 };
-      const basePack = await packSingleGroup(key, plist, S4, "Optimizing (4mm)");
+      const basePack = await packSingleGroup(key, activePlist, S4, "Optimizing (4mm)");
       let best4 = unpadGroupSlideGrooves(
         finalizeGroupWithOffcuts(basePack.group, basePack.offcutSheets, basePack.rawItems),
         S4,
@@ -8484,14 +8692,14 @@ export async function runNesting(
         best4.sheets.length > 0 &&
         resolveActiveProfileCutTool(S, 6, best4.material, best4.thickness).valid;
 
-      // Step 2: Nest with Ø6 mm (6.01mm gap between parts) using equal budget.
+      // Step 2: Nest cabinet parts with Ø6 mm (6.01mm gap between parts) using equal budget.
       let best6: NestGroup | null = null;
       if (!shouldStop() && basePack.offcutSheets.length === 0 && best4.sheets.length > 0 && group6ToolValid) {
         onProgress({ running: true, phase: `Checking 6mm fit for ${key} …`, done, total, groups: [...groups] });
         await yield0();
         const equalBudgetMs = Math.max(500, Math.floor(S.timeBudget * 1000));
         const S6: Settings = { ...S, bitDiameter: 6, partClearance: SMART_BIT_6_GAP, sheetMargin: newMargin };
-        const candPack = await packSingleGroup(key, plist, S6, "Checking 6mm fit", equalBudgetMs);
+        const candPack = await packSingleGroup(key, activePlist, S6, "Checking 6mm fit", equalBudgetMs);
         const candFinal = unpadGroupSlideGrooves(
           finalizeGroupWithOffcuts(candPack.group, candPack.offcutSheets, candPack.rawItems),
           S6,
@@ -8505,13 +8713,13 @@ export async function runNesting(
       if (basePack.offcutSheets.length === 0) {
         onProgress({ running: true, phase: `Checking each sheet for 6mm upgrade (${key}) …`, done, total, groups: [...groups] });
         await yield0();
-        finalG = finalize46Selection(best4, best6, plist, key, dims, S, baseMargin, prevMargin, newMargin, group6ToolValid);
+        finalG = finalize46Selection(best4, best6, activePlist, key, dims, S, baseMargin, prevMargin, newMargin, group6ToolValid);
       } else {
         finalG = best4;
       }
       chosenPack = { group: finalG, rawItems: basePack.rawItems, offcutSheets: basePack.offcutSheets };
     } else {
-      const stdPack = await packSingleGroup(key, plist, S, "Optimizing");
+      const stdPack = await packSingleGroup(key, activePlist, S, "Optimizing");
       let stdFinal = unpadGroupSlideGrooves(
         finalizeGroupWithOffcuts(stdPack.group, stdPack.offcutSheets, stdPack.rawItems),
         S,
@@ -8521,7 +8729,7 @@ export async function runNesting(
           stdFinal,
           stdPack.rawItems,
           key,
-          dimsForGroup(key, S),
+          dimsForKey,
           S,
           baseMargin,
         );
@@ -8530,10 +8738,15 @@ export async function runNesting(
     }
 
     let g = chosenPack!.group;
-    g = tryZeroMarginBackPairFallback(g, chosenPack!.rawItems, key, dimsForGroup(key, S), S, baseMargin);
+    g = tryZeroMarginBackPairFallback(g, chosenPack!.rawItems, key, dimsForKey, S, baseMargin);
+    if (useCabinetFirstKickCap) {
+      onProgress({ running: true, phase: `Fitting toe kicks into ${g.sheets.length} cabinet sheet(s) (${key})`, done, total, groups: [...groups] });
+      await yield0();
+      g = attachToeKicksToLockedMainGroup(g, kickPlist, mainPlist, dimsForKey, S, baseMargin);
+    }
     optimizeGroupPolygonInterlock(g, S);
     g = fillQarnawiSpareToeKicks(g, S);
-    g = applyMiterV90NestProtection(g, dimsForGroup(key, S), S);
+    g = applyMiterV90NestProtection(g, dimsForKey, S);
     g.sheets.forEach((s) => normalizeSheetDrawerGrooves(s, S.nestFrom));
     if (S.autoPlaceLargestBottomLeft !== false) {
       g.sheets.forEach((s) => {
@@ -8643,23 +8856,7 @@ async function nestGroupBudget(
   const bpDeadline = itemsIn.length > 250
     ? started + Math.max(1200, Math.floor(budgetMs * 0.55))
     : started + Math.max(budgetMs, 1500);
-  // 0. OptiNest-style best-(item × freeRect × orientation) sequential sheet packer FIRST (ultra-dense, ~20ms)
-  for (let mIdx = 0; mIdx < BEST_PAIR_MODES.length; mIdx++) {
-    const mode = BEST_PAIR_MODES[mIdx];
-    plan.push(() => {
-      const r = bestPairSheetPack(itemsIn, packW, packH, allowRot, clr, maxSheets, S.minOffcut, mode, itemsIn.length <= 160 ? 6 : itemsIn.length <= 320 ? 3 : 2, mIdx, bpDeadline);
-      return toRunResult(r, `bestpair/${mode}`);
-    });
-  }
-  const bpRestartsAsync = itemsIn.length <= 160 ? 16 : itemsIn.length <= 300 ? 6 : 2;
-  for (let rs = 1; rs <= bpRestartsAsync; rs++) {
-    const mode = BEST_PAIR_MODES[rs % BEST_PAIR_MODES.length];
-    plan.push(() => {
-      const r = bestPairSheetPack(itemsIn, packW, packH, allowRot, clr, maxSheets, S.minOffcut, mode, itemsIn.length <= 240 ? 3 : 2, 10 + rs, bpDeadline);
-      return toRunResult(r, `bestpair/${mode}/${rs}`);
-    });
-  }
-  // 1. High-density deterministic heuristics FIRST (CP, BL, BSSF, BAF, WSSF with sheet-first & rot tie-break)
+  // 0. High-density deterministic MaxRects FIRST (fast, always runs before wall-clock cutoffs)
   for (const rf of smartRotOpts) {
     for (const sort of CORE_MR_SORTS) {
       for (const heur of SMART_HEUR) {
@@ -8673,7 +8870,15 @@ async function nestGroupBudget(
       }
     }
   }
-  // 2. Classic deterministic sweeps (FFD, global MaxRects, guillotine, shelf)
+  // 1. OptiNest-style best-(item × freeRect × orientation) primary passes
+  for (let mIdx = 0; mIdx < BEST_PAIR_MODES.length; mIdx++) {
+    const mode = BEST_PAIR_MODES[mIdx];
+    plan.push(() => {
+      const r = bestPairSheetPack(itemsIn, packW, packH, allowRot, clr, maxSheets, S.minOffcut, mode, itemsIn.length <= 160 ? 6 : itemsIn.length <= 320 ? 3 : 2, mIdx, bpDeadline);
+      return toRunResult(r, `bestpair/${mode}`);
+    });
+  }
+  // 2. Classic deterministic sweeps (FFD, global MaxRects, guillotine, skyline, shelf)
   for (const rot of rotOpts) {
     for (const sort of FFD_SORTS)
       plan.push(() => {
@@ -8702,6 +8907,15 @@ async function nestGroupBudget(
         const r = shelfPack(itemsIn, packW, packH, sort, rot, clr, maxSheets);
         return toRunResult(r, `shelf/${sort}${rot ? "+rot" : ""}`);
       });
+  }
+  // 2b. Additional Best-Pair restarts after the fast deterministic core completes
+  const bpRestartsAsync = itemsIn.length <= 160 ? 16 : itemsIn.length <= 300 ? 6 : 2;
+  for (let rs = 1; rs <= bpRestartsAsync; rs++) {
+    const mode = BEST_PAIR_MODES[rs % BEST_PAIR_MODES.length];
+    plan.push(() => {
+      const r = bestPairSheetPack(itemsIn, packW, packH, allowRot, clr, maxSheets, S.minOffcut, mode, itemsIn.length <= 240 ? 3 : 2, 10 + rs, bpDeadline);
+      return toRunResult(r, `bestpair/${mode}/${rs}`);
+    });
   }
   // 3. Large-first noisy perturbations (keeps tall/wide panels early while exploring order variations)
   const noisyBudget = itemsIn.length <= 120 ? 96 : 64;

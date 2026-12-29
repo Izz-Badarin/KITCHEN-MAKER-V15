@@ -760,7 +760,7 @@ async function testMinSheetFallback() {
   }
 
   // 15. Manual 6 -> 4 switch physically tightens part gaps & outer edge margins to fit Ø4mm (4.01mm),
-  //     maximizes X/Y shift slack, keeps tool assignments (محمد T2 / عزات T4), and refreshes offcuts cleanly.
+  //     maximizes X/Y shift slack, keeps tool assignments (محمد T4 / عزات T4), and refreshes offcuts cleanly.
   {
     const {
       measureSheetMinPartGapMm,
@@ -826,7 +826,7 @@ async function testMinSheetFallback() {
     const flippedQ = applyManualSheetCutBit(multi6, 4, qarnawiS6);
     assert.equal(flippedQ.ok, true, "Multi-part 6 -> 4 switch must succeed (Qarnawi)");
     assert.equal(flippedQ.sheet.recommendedCutBitMm, 4);
-    assert.equal(flippedQ.sheet.assignedCutToolNumber, 2, "محمد (Qarnawi) must use T2 for Ø4mm");
+    assert.equal(flippedQ.sheet.assignedCutToolNumber, 4, "محمد (Qarnawi) must use T4 for Ø4mm");
     assert.equal(verifySheetConservation(multi6.placed, flippedQ.sheet.placed), true, "Conservation must hold");
     const gapQ = measureSheetMinPartGapMm(flippedQ.sheet.placed);
     const edgeQ = measureSheetMinEdgeMarginMm(flippedQ.sheet, 6.01);
@@ -959,6 +959,10 @@ async function testMinSheetFallback() {
       noRotate: false,
       note: "",
     });
+    const qarnawiNoT1 = (() => {
+      const base = createQarnawi20ToolPreset();
+      return { ...base, tools: base.tools.map((t) => (t.toolNumber === 1 ? { ...t, enabled: false } : t)) };
+    })();
     const S4Back = {
       ...DEFAULT_SETTINGS,
       sheetW: 1220,
@@ -968,7 +972,7 @@ async function testMinSheetFallback() {
       partClearance: 4.01,
       grainLock: false,
       activeMachineProfileId: "syntec-qarnawi-20",
-      machineProfiles: [createQarnawi20ToolPreset()],
+      machineProfiles: [qarnawiNoT1],
       cncSimulation: {
         ...DEFAULT_SETTINGS.cncSimulation,
         cutBitMode: "auto-from-gap" as const,
@@ -1015,7 +1019,7 @@ async function testMinSheetFallback() {
         sheetMargin: S4Back.sheetMargin,
         grooveDepth: 4,
         materialZZero: "bottom",
-        toolOverrides: { cut: { diameter: 4, toolNumber: 2 } },
+        toolOverrides: { cut: { diameter: 4, toolNumber: 4 } },
       },
       0,
     );
@@ -1042,7 +1046,7 @@ async function testMinSheetFallback() {
       partClearance: 6.01,
       grainLock: false,
       activeMachineProfileId: "syntec-qarnawi-20",
-      machineProfiles: [createQarnawi20ToolPreset()],
+      machineProfiles: [qarnawiNoT1],
       cncSimulation: {
         ...DEFAULT_SETTINGS.cncSimulation,
         cutBitMode: "auto-from-gap" as const,
